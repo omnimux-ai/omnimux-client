@@ -43,8 +43,32 @@ function resolveCloudflareToken() {
   throw new Error('未找到 Cloudflare API Token。请设置 CLOUDFLARE_API_TOKEN 环境变量或通过 wrangler 登录。')
 }
 
+const DEFAULT_CLOUDFLARE_API_BASE_URL = 'https://api.cloudflare.com/client/v4'
+
+/**
+ * Allow overriding the Cloudflare API origin strictly with loopback HTTP servers
+ * for offline subprocess verification; reject all other origins so bearer tokens
+ * cannot be redirected to untrusted hosts.
+ */
+export function resolveCloudflareApiBaseUrl(rawOverride = process.env.CLOUDFLARE_API_BASE_URL) {
+  const trimmed = typeof rawOverride === 'string' ? rawOverride.trim() : ''
+  if (!trimmed) return DEFAULT_CLOUDFLARE_API_BASE_URL
+  let parsed
+  try {
+    parsed = new URL(trimmed)
+  } catch (cause) {
+    throw new Error(`CLOUDFLARE_API_BASE_URL is not a valid URL: ${trimmed}`, { cause })
+  }
+  const isOfficial = parsed.protocol === 'https:' && parsed.hostname === 'api.cloudflare.com'
+  const isLoopback = parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')
+  if (!isOfficial && !isLoopback) {
+    throw new Error('CLOUDFLARE_API_BASE_URL must target https://api.cloudflare.com or loopback http://127.0.0.1 / http://localhost')
+  }
+  return trimmed.replace(/\/+$/u, '')
+}
+
 async function cloudflare(token, path, init) {
-  const response = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
+  const response = await fetch(`${resolveCloudflareApiBaseUrl()}${path}`, {
     ...init,
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(init?.headers || {}) },
   })

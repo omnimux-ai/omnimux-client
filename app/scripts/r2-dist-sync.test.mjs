@@ -7,9 +7,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { generateEd25519KeyPair, signManifestBytes } from './sign-release-manifest.mjs'
+import { generateEd25519KeyPair, signManifestBytes, verifyManifestBytes } from './sign-release-manifest.mjs'
 
 const script = fileURLToPath(new URL('./r2-dist-sync.mjs', import.meta.url))
+const purgeScript = fileURLToPath(new URL('./cf-purge-cache.mjs', import.meta.url))
 const good = Buffer.from('good latest bytes')
 const tampered = Buffer.from('tampered latest bytes')
 
@@ -389,4 +390,364 @@ test('stop-bleed --dry-run checks live version, reason, signature, and HEAD reac
     server.closeAllConnections?.()
     await new Promise(resolve => server.close(resolve))
   }
+})
+
+function runNodeScript(scriptPath, cliArgs, env = {}) {
+  return new Promise(resolve => {
+    const child = spawn(process.execPath, [scriptPath].concat(cliArgs), {
+      env: Object.assign({}, process.env, env),
+    })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', chunk => { stdout += chunk })
+    child.stderr.on('data', chunk => { stderr += chunk })
+    child.on('close', status => resolve({ status, stdout, stderr }))
+  })
+}
+
+async function createMockCloudflareServer({
+  accountId = 'test-account-id',
+  bucketName = 'omnimux-dist-test',
+  zoneId = 'test-zone-id',
+  initialObjects = [],
+} = {}) {
+  const objects = new Map()
+  for (const item of initialObjects) {
+    objects.set(item.key, { body: item.body, contentType: item.contentType || 'application/octet-stream' })
+  }
+  const uploadLog = []
+  const purgeLog = []
+  let failPutOnceKey = null
+  let failPurgeStatus = 0
+  const listPrefix = `/client/v4/accounts/${accountId}/r2/buckets/${bucketName}/objects`
+  const purgePath = `/client/v4/zones/${zoneId}/purge_cache`
+
+  const readBody = req => new Promise((resolve, reject) => {
+    const chunks = []
+    req.on('data', chunk => { chunks.push(chunk) })
+    req.on('end', () => resolve(Buffer.concat(chunks)))
+    req.on('error', reject)
+  })
+
+  const server = createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://127.0.0.1')
+      const auth = String(req.headers.authorization || '')
+
+      if (req.method === 'GET' && url.pathname === listPrefix) {
+        const result = []
+        for (const [key, entry] of objects.entries()) {
+          result.push({ key, size: entry.body.length, uploaded: '2026-12-30T00:00:00.000Z' })
+        }
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ success: true, result }))
+        return
+      }
+
+      if (req.method === 'PUT' && url.pathname.startsWith(`${listPrefix}/`)) {
+        const key = decodeURIComponent(url.pathname.slice(listPrefix.length + 1))
+        const body = await readBody(req)
+        if (failPutOnceKey === key) {
+          failPutOnceKey = null
+          res.writeHead(500, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ success: false, errors: [{ code: 500, message: 'mock put failure' }] }))
+          return
+        }
+        const contentType = String(req.headers['content-type'] || 'application/octet-stream')
+        objects.set(key, { body, contentType })
+        uploadLog.push({ key, size: body.length, contentType, auth })
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ success: true, result: { etag: 'mock-etag' } }))
+        return
+      }
+
+      if (req.method === 'POST' && url.pathname === purgePath) {
+        const raw = await readBody(req)
+        const parsed = JSON.parse(raw.toString('utf8'))
+        const files = Array.isArray(parsed.files) ? parsed.files : []
+        if (failPurgeStatus > 0) {
+          res.writeHead(failPurgeStatus, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ success: false, errors: [{ code: failPurgeStatus, message: 'mock purge failure' }] }))
+          return
+        }
+        purgeLog.push({ files, auth })
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ success: true, result: { id: 'purge-ok' } }))
+        return
+      }
+
+      const cdnKey = url.pathname.slice(1)
+      if ((req.method === 'GET' || req.method === 'HEAD') && objects.has(cdnKey)) {
+        const entry = objects.get(cdnKey)
+        res.writeHead(200, {
+          'content-type': entry.contentType,
+          'content-length': String(entry.body.length),
+        })
+        res.end(req.method === 'HEAD' ? undefined : entry.body)
+        return
+      }
+
+      res.writeHead(404)
+      res.end('not found')
+    } catch (error) {
+      res.writeHead(500, { 'content-type': 'text/plain' })
+      res.end(error instanceof Error ? error.message : String(error))
+    }
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const port = server.address().port
+  const baseUrl = `http://127.0.0.1:${String(port)}`
+  const apiBaseUrl = `${baseUrl}/client/v4`
+  return {
+    baseUrl,
+    apiBaseUrl,
+    objects,
+    uploadLog,
+    purgeLog,
+    setFailPutOnceKey: key => { failPutOnceKey = key },
+    setFailPurgeStatus: status => { failPurgeStatus = status },
+    close: async () => {
+      server.closeAllConnections?.()
+      await new Promise(resolve => server.close(resolve))
+    },
+  }
+}
+
+function makeInstallerBytes(tag, isExe = false) {
+  if (isExe) {
+    const header = Buffer.alloc(128, 0)
+    header.write('MZ', 0, 'ascii')
+    header.writeUInt32LE(0x40, 0x3c)
+    Buffer.from([0x50, 0x45, 0x00, 0x00]).copy(header, 0x40)
+    return Buffer.concat([header, Buffer.from(`exe-${tag}`, 'utf8')])
+  }
+  const payload = Buffer.alloc(1024, 0x41)
+  payload.write(`dmg-${tag}`, 0, 'utf8')
+  const trailer = Buffer.alloc(512, 0)
+  trailer.write('koly', 0, 'ascii')
+  return Buffer.concat([payload, trailer])
+}
+
+test('live subprocess upload beta, rollout, stop-bleed, and cf-purge-cache work against loopback mock Cloudflare', async () => {
+  const pair = generateEd25519KeyPair()
+  const mock = await createMockCloudflareServer()
+  const workDir = mkdtempSync(join(tmpdir(), 'omnimux-mock-cf-'))
+  try {
+    const artifactsDir = join(workDir, 'artifacts')
+    const metadataDir = join(workDir, 'metadata')
+    const v2Dir = join(metadataDir, 'v2')
+    mkdirSync(artifactsDir, { recursive: true })
+    mkdirSync(v2Dir, { recursive: true })
+
+    const arm64 = makeInstallerBytes('2.0.45-arm64', false)
+    const x64 = makeInstallerBytes('2.0.45-x64', false)
+    const win = makeInstallerBytes('2.0.45-win', true)
+    writeFileSync(join(artifactsDir, 'OmniMux-2.0.45-arm64.dmg'), arm64)
+    writeFileSync(join(artifactsDir, 'OmniMux-2.0.45-x64.dmg'), x64)
+    writeFileSync(join(artifactsDir, 'OmniMux-2.0.45-x64-Setup.exe'), win)
+
+    const shaArm64 = createHash('sha256').update(arm64).digest('hex')
+    const shaX64 = createHash('sha256').update(x64).digest('hex')
+    const shaWin = createHash('sha256').update(win).digest('hex')
+
+    const v1BetaRaw = `${JSON.stringify({
+      version: '2.0.45',
+      channel: 'beta',
+      sha256: { macArm64: shaArm64, macX64: shaX64, windows: shaWin },
+    }, null, 2)}\n`
+    const v2BetaRaw = `${JSON.stringify({
+      schemaVersion: 2,
+      product: 'omnimux',
+      channel: 'beta',
+      version: '2.0.45',
+      publishedAt: '2026-12-30T00:00:00.000Z',
+      urgency: 'normal',
+      rollout: { percentage: 100, salt: '2.0.45-beta' },
+      releaseNotesUrl: 'https://github.com/omnimux-ai/omnimux-client/releases/tag/v2.0.45',
+      notes: { zh: [], en: [] },
+      artifacts: {
+        'darwin-arm64': { url: `${mock.baseUrl}/releases/v2.0.45/OmniMux-2.0.45-arm64.dmg`, sha256: shaArm64, size: arm64.length },
+        'darwin-x64': { url: `${mock.baseUrl}/releases/v2.0.45/OmniMux-2.0.45-x64.dmg`, sha256: shaX64, size: x64.length },
+        'win32-x64': { url: `${mock.baseUrl}/releases/v2.0.45/OmniMux-2.0.45-x64-Setup.exe`, sha256: shaWin, size: win.length },
+      },
+    }, null, 2)}\n`
+    const v2BetaSigRaw = `${JSON.stringify(signManifestBytes(Buffer.from(v2BetaRaw, 'utf8'), { privateKey: pair.privateKeyBase64, keyId: 'k1' }), null, 2)}\n`
+
+    writeFileSync(join(metadataDir, 'version-beta.json'), v1BetaRaw)
+    writeFileSync(join(v2Dir, 'beta.json'), v2BetaRaw)
+    writeFileSync(join(v2Dir, 'beta.json.sig'), v2BetaSigRaw)
+
+    // Pre-populate valid older metadata padded to identical byte lengths so we prove
+    // JSON/sig objects are never size-skipped while still passing version-advance checks.
+    const padToLength = (text, targetLen) => {
+      assert.ok(text.length <= targetLen, `seed payload (${String(text.length)}) must fit within target (${String(targetLen)})`)
+      return Buffer.from(text.padEnd(targetLen, ' '), 'utf8')
+    }
+    const seedV1Beta = JSON.stringify({ version: '2.0.44', channel: 'beta', sha256: {} })
+    const seedV2Beta = JSON.stringify({
+      schemaVersion: 2,
+      product: 'omnimux',
+      channel: 'beta',
+      version: '2.0.44',
+      rollout: { percentage: 100, salt: '2.0.44-beta' },
+      artifacts: {},
+    })
+    mock.objects.set('api/desktop/version-beta.json', { body: padToLength(seedV1Beta, v1BetaRaw.length), contentType: 'application/json' })
+    mock.objects.set('api/desktop/v2/beta.json', { body: padToLength(seedV2Beta, v2BetaRaw.length), contentType: 'application/json' })
+    mock.objects.set('api/desktop/v2/beta.json.sig', { body: Buffer.alloc(v2BetaSigRaw.length, 0x20), contentType: 'application/json' })
+
+    const baseEnv = {
+      OMNIMUX_DIST_BASE_URL: mock.baseUrl,
+      CLOUDFLARE_API_BASE_URL: mock.apiBaseUrl,
+      CLOUDFLARE_ACCOUNT_ID: 'test-account-id',
+      CLOUDFLARE_R2_BUCKET: 'omnimux-dist-test',
+      CLOUDFLARE_API_TOKEN: 'test-r2-token',
+      CLOUDFLARE_PURGE_TOKEN: 'test-purge-token',
+      CLOUDFLARE_ZONE_ID: 'test-zone-id',
+      OMNIMUX_UPDATE_SIGNING_PRIVATE_KEY: pair.privateKeyBase64,
+      OMNIMUX_UPDATE_PUBLIC_KEY: pair.publicKeyBase64,
+    }
+
+    // 1. Live upload --channel beta (including CDN HEAD verification, no --skip-verify).
+    const upRes = await runNodeScript(script, [
+      'upload', '--version', '2.0.45', '--channel', 'beta',
+      '--dir', artifactsDir, '--metadata-dir', metadataDir,
+    ], baseEnv)
+    assert.equal(upRes.status, 0, upRes.stdout + upRes.stderr)
+    const betaKeys = mock.uploadLog.map(item => item.key)
+    assert.ok(betaKeys.includes('releases/v2.0.45/OmniMux-2.0.45-arm64.dmg'))
+    assert.ok(betaKeys.includes('api/desktop/version-beta.json'))
+    assert.ok(betaKeys.includes('api/desktop/v2/beta.json.sig'))
+    assert.ok(betaKeys.includes('api/desktop/v2/beta.json'))
+    assert.ok(betaKeys.indexOf('api/desktop/v2/beta.json.sig') < betaKeys.indexOf('api/desktop/v2/beta.json'))
+    assert.equal(betaKeys.some(key => key.startsWith('releases/latest/')), false)
+    assert.equal(betaKeys.includes('plugins/dsh-index.json'), false)
+    assert.equal(mock.objects.get('api/desktop/v2/beta.json').body.toString('utf8'), v2BetaRaw)
+    assert.equal(mock.uploadLog.at(0).auth, 'Bearer test-r2-token')
+
+    // 2. Live rollout (10 -> 30) on stable, verifying uploaded signature against uploaded bytes.
+    mock.uploadLog.length = 0
+    const v2Stable10Raw = `${JSON.stringify({
+      schemaVersion: 2,
+      product: 'omnimux',
+      channel: 'stable',
+      version: '2.0.45',
+      publishedAt: '2026-12-30T00:00:00.000Z',
+      urgency: 'normal',
+      rollout: { percentage: 10, salt: '2.0.45-stable' },
+      releaseNotesUrl: 'https://github.com/omnimux-ai/omnimux-client/releases/tag/v2.0.45',
+      notes: { zh: [], en: [] },
+      artifacts: {
+        'darwin-arm64': { url: `${mock.baseUrl}/releases/v2.0.45/OmniMux-2.0.45-arm64.dmg`, sha256: shaArm64, size: arm64.length },
+      },
+    }, null, 2)}\n`
+    mock.objects.set('api/desktop/v2/stable.json', { body: Buffer.from(v2Stable10Raw, 'utf8'), contentType: 'application/json' })
+
+    const rollRes = await runNodeScript(script, [
+      'rollout', '--version', '2.0.45', '--channel', 'stable',
+      '--rollout-percentage', '30', '--min-supported-version', '2.0.40',
+      '--urgency', 'critical', '--key-id', 'k2', '--require-signature', '--json',
+    ], baseEnv)
+    assert.equal(rollRes.status, 0, rollRes.stdout + rollRes.stderr)
+    assert.deepEqual(mock.uploadLog.map(item => item.key), [
+      'api/desktop/v2/stable.json.sig',
+      'api/desktop/v2/stable.json',
+    ])
+    const uploadedStableRaw = mock.objects.get('api/desktop/v2/stable.json').body
+    const uploadedStableSig = JSON.parse(mock.objects.get('api/desktop/v2/stable.json.sig').body.toString('utf8'))
+    const uploadedStableObj = JSON.parse(uploadedStableRaw.toString('utf8'))
+    assert.equal(uploadedStableObj.rollout.percentage, 30)
+    assert.equal(uploadedStableObj.minSupportedVersion, '2.0.40')
+    assert.equal(uploadedStableObj.urgency, 'critical')
+    assert.equal(uploadedStableSig.keyId, 'k2')
+    assert.equal(verifyManifestBytes(uploadedStableRaw, uploadedStableSig, { k2: pair.publicKeyBase64 }).ok, true)
+
+    // 3. Live stop-bleed (2.0.45 -> 2.0.44) with byte-exact snapshot restoration.
+    mock.uploadLog.length = 0
+    const snapDir = join(workDir, 'snap-2.0.44')
+    const snapV2Dir = join(snapDir, 'api', 'desktop', 'v2')
+    mkdirSync(snapV2Dir, { recursive: true })
+    const oldArm64 = makeInstallerBytes('2.0.44-arm64', false)
+    const oldSha = createHash('sha256').update(oldArm64).digest('hex')
+    mock.objects.set('releases/v2.0.44/OmniMux-2.0.44-arm64.dmg', { body: oldArm64, contentType: 'application/x-apple-diskimage' })
+    const oldV2Raw = `${JSON.stringify({
+      schemaVersion: 2,
+      product: 'omnimux',
+      channel: 'stable',
+      version: '2.0.44',
+      publishedAt: '2026-12-29T00:00:00.000Z',
+      urgency: 'normal',
+      rollout: { percentage: 100, salt: '2.0.44-stable' },
+      releaseNotesUrl: 'https://github.com/omnimux-ai/omnimux-client/releases/tag/v2.0.44',
+      notes: { zh: [], en: [] },
+      artifacts: {
+        'darwin-arm64': { url: `${mock.baseUrl}/releases/v2.0.44/OmniMux-2.0.44-arm64.dmg`, sha256: oldSha, size: oldArm64.length },
+      },
+    }, null, 2)}\n`
+    const oldSigRaw = `${JSON.stringify(signManifestBytes(Buffer.from(oldV2Raw, 'utf8'), { privateKey: pair.privateKeyBase64, keyId: 'k1' }), null, 2)}\n`
+    const oldV1Raw = `${JSON.stringify({ version: '2.0.44', channel: 'stable', sha256: { macArm64: oldSha } }, null, 2)}\n`
+    writeFileSync(join(snapV2Dir, 'stable.json'), oldV2Raw)
+    writeFileSync(join(snapV2Dir, 'stable.json.sig'), oldSigRaw)
+    writeFileSync(join(snapDir, 'api', 'desktop', 'version-stable.json'), oldV1Raw)
+
+    const stopRes = await runNodeScript(script, [
+      'stop-bleed', '--channel', 'stable', '--expected-live-version', '2.0.45',
+      '--target-version', '2.0.44', '--snapshot-dir', snapDir,
+      '--reason', 'critical startup crash regression in 2.0.45',
+      '--require-signature', '--json',
+    ], baseEnv)
+    assert.equal(stopRes.status, 0, stopRes.stdout + stopRes.stderr)
+    assert.deepEqual(mock.uploadLog.map(item => item.key), [
+      'api/desktop/v2/stable.json.sig',
+      'api/desktop/v2/stable.json',
+      'api/desktop/version-stable.json',
+    ])
+    assert.equal(mock.objects.get('api/desktop/v2/stable.json').body.toString('utf8'), oldV2Raw)
+    assert.equal(mock.objects.get('api/desktop/v2/stable.json.sig').body.toString('utf8'), oldSigRaw)
+    assert.equal(mock.objects.get('api/desktop/version-stable.json').body.toString('utf8'), oldV1Raw)
+    assert.equal(mock.uploadLog.some(item => item.key.startsWith('releases/latest/')), false)
+
+    // 4. Live cf-purge-cache prefers CLOUDFLARE_PURGE_TOKEN and stays within 30 URLs/batch.
+    const purgeRes = await runNodeScript(purgeScript, ['--version', '2.0.45'], baseEnv)
+    assert.equal(purgeRes.status, 0, purgeRes.stdout + purgeRes.stderr)
+    assert.ok(mock.purgeLog.length >= 1)
+    const purgedUrls = []
+    for (const batch of mock.purgeLog) {
+      assert.equal(batch.auth, 'Bearer test-purge-token')
+      assert.ok(batch.files.length <= 30)
+      for (const fileUrl of batch.files) purgedUrls.push(fileUrl)
+    }
+    assert.ok(purgedUrls.includes(`${mock.baseUrl}/releases/latest/OmniMux-arm64.dmg`))
+    assert.ok(purgedUrls.includes(`${mock.baseUrl}/api/desktop/v2/stable.json`))
+    assert.ok(purgedUrls.includes(`${mock.baseUrl}/api/desktop/v2/stable.json.sig`))
+    assert.ok(purgedUrls.includes(`${mock.baseUrl}/api/desktop/v2/beta.json`))
+    assert.ok(purgedUrls.includes(`${mock.baseUrl}/api/desktop/v2/beta.json.sig`))
+    assert.ok(purgedUrls.includes(`${mock.baseUrl}/api/desktop/v2/next.json`))
+    assert.ok(purgedUrls.includes(`${mock.baseUrl}/api/desktop/v2/next.json.sig`))
+    assert.ok(purgedUrls.includes(`${mock.baseUrl}/api/desktop/version-stable.json`))
+    assert.ok(purgedUrls.includes(`${mock.baseUrl}/api/desktop/version-beta.json`))
+    assert.ok(purgedUrls.includes(`${mock.baseUrl}/api/desktop/version-next.json`))
+    assert.ok(purgedUrls.includes(`${mock.baseUrl}/plugins/dsh-index.json`))
+    assert.ok(purgedUrls.includes(`${mock.baseUrl}/releases/v2.0.45/OmniMux-2.0.45-arm64.dmg`))
+  } finally {
+    rmSync(workDir, { recursive: true, force: true })
+    await mock.close()
+  }
+})
+
+test('rejects non-official non-loopback CLOUDFLARE_API_BASE_URL in r2-dist-sync and cf-purge-cache', async () => {
+  const evilEnv = {
+    CLOUDFLARE_API_BASE_URL: 'https://evil.example.com/client/v4',
+    CLOUDFLARE_ACCOUNT_ID: 'test-account-id',
+    CLOUDFLARE_API_TOKEN: 'test-r2-token',
+    CLOUDFLARE_PURGE_TOKEN: 'test-purge-token',
+    CLOUDFLARE_ZONE_ID: 'test-zone-id',
+  }
+  const r2Bad = await runNodeScript(script, ['list'], evilEnv)
+  assert.equal(r2Bad.status, 1)
+  assert.match(r2Bad.stderr, /CLOUDFLARE_API_BASE_URL must target/)
+
+  const purgeBad = await runNodeScript(purgeScript, ['--version', '2.0.45'], evilEnv)
+  assert.equal(purgeBad.status, 1)
+  assert.match(purgeBad.stderr, /CLOUDFLARE_API_BASE_URL must target/)
 })

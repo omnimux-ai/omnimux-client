@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
+  captureLiveChannelSnapshot,
   executePlan,
   getStatus,
   planPromote,
@@ -422,5 +423,439 @@ test('planPromote captures raw signed snapshot for stop-bleed, parses Markdown n
   } finally {
     server.closeAllConnections?.()
     await new Promise(resolve => server.close(resolve))
+  }
+})
+
+async function createCtlMockCloudflareServer({
+  accountId = 'test-account-id',
+  bucketName = 'omnimux-dist-test',
+  zoneId = 'test-zone-id',
+} = {}) {
+  const objects = new Map()
+  const uploadLog = []
+  const purgeLog = []
+  let failPutOnceKey = null
+  let failPurgeStatus = 0
+  const listPrefix = `/client/v4/accounts/${accountId}/r2/buckets/${bucketName}/objects`
+  const purgePath = `/client/v4/zones/${zoneId}/purge_cache`
+
+  const readBody = req => new Promise((resolve, reject) => {
+    const chunks = []
+    req.on('data', chunk => { chunks.push(chunk) })
+    req.on('end', () => resolve(Buffer.concat(chunks)))
+    req.on('error', reject)
+  })
+
+  const server = createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://127.0.0.1')
+      if (req.method === 'GET' && url.pathname === listPrefix) {
+        const result = []
+        for (const [key, entry] of objects.entries()) {
+          result.push({ key, size: entry.body.length, uploaded: '2026-12-30T00:00:00.000Z' })
+        }
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ success: true, result }))
+        return
+      }
+      if (req.method === 'PUT' && url.pathname.startsWith(`${listPrefix}/`)) {
+        const key = decodeURIComponent(url.pathname.slice(listPrefix.length + 1))
+        const body = await readBody(req)
+        if (failPutOnceKey === key) {
+          failPutOnceKey = null
+          res.writeHead(500, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ success: false, errors: [{ code: 500, message: 'mock put error' }] }))
+          return
+        }
+        const contentType = String(req.headers['content-type'] || 'application/octet-stream')
+        objects.set(key, { body, contentType })
+        uploadLog.push({ key, size: body.length })
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ success: true, result: { etag: 'mock-etag' } }))
+        return
+      }
+      if (req.method === 'POST' && url.pathname === purgePath) {
+        const raw = await readBody(req)
+        const parsed = JSON.parse(raw.toString('utf8'))
+        if (failPurgeStatus > 0) {
+          res.writeHead(failPurgeStatus, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ success: false, errors: [{ code: failPurgeStatus, message: 'mock purge error' }] }))
+          return
+        }
+        purgeLog.push(Array.isArray(parsed.files) ? parsed.files : [])
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ success: true, result: { id: 'purge-ok' } }))
+        return
+      }
+      const cdnKey = url.pathname.slice(1)
+      if ((req.method === 'GET' || req.method === 'HEAD') && objects.has(cdnKey)) {
+        const entry = objects.get(cdnKey)
+        res.writeHead(200, { 'content-type': entry.contentType, 'content-length': String(entry.body.length) })
+        res.end(req.method === 'HEAD' ? undefined : entry.body)
+        return
+      }
+      res.writeHead(404)
+      res.end('not found')
+    } catch (error) {
+      res.writeHead(500, { 'content-type': 'text/plain' })
+      res.end(error instanceof Error ? error.message : String(error))
+    }
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const port = server.address().port
+  const baseUrl = `http://127.0.0.1:${String(port)}`
+  return {
+    baseUrl,
+    apiBaseUrl: `${baseUrl}/client/v4`,
+    objects,
+    uploadLog,
+    purgeLog,
+    setFailPutOnceKey: key => { failPutOnceKey = key },
+    setFailPurgeStatus: status => { failPurgeStatus = status },
+    close: async () => {
+      server.closeAllConnections?.()
+      await new Promise(resolve => server.close(resolve))
+    },
+  }
+}
+
+test('captureLiveChannelSnapshot clears stale .sig on 404 and rejects concurrent version drift', async () => {
+  const ledgerDir = makeTmp('omnimux-ctl-snap-')
+  const snapDir = join(ledgerDir, 'channels', 'stable', 'snapshots', '2.0.44')
+  const staleV2Path = join(snapDir, 'api', 'desktop', 'v2', 'stable.json')
+  const staleSigPath = `${staleV2Path}.sig`
+  mkdirSync(join(snapDir, 'api', 'desktop', 'v2'), { recursive: true })
+  writeFileSync(staleV2Path, '{"old":true}\n')
+  writeFileSync(staleSigPath, '{"stale":true}\n')
+
+  const validV2 = JSON.stringify({
+    schemaVersion: 2,
+    product: 'omnimux',
+    channel: 'stable',
+    version: '2.0.44',
+    rollout: { percentage: 100, salt: '2.0.44-stable' },
+    artifacts: {},
+  })
+  const mockNoSig = async url => {
+    const parsed = new URL(url)
+    if (parsed.pathname === '/api/desktop/v2/stable.json') {
+      return new Response(validV2, { status: 200 })
+    }
+    return new Response('missing', { status: 404 })
+  }
+  const writtenDir = await captureLiveChannelSnapshot({
+    ledgerDir,
+    channel: 'stable',
+    baseUrl: 'https://dl.omnimux.ai',
+    liveManifest: { version: '2.0.44', channel: 'stable' },
+    fetchImpl: mockNoSig,
+  })
+  assert.equal(writtenDir, snapDir)
+  assert.equal(existsSync(staleSigPath), false)
+  assert.equal(readFileSync(staleV2Path, 'utf8'), validV2)
+
+  const driftedV2 = JSON.stringify({
+    schemaVersion: 2,
+    product: 'omnimux',
+    channel: 'stable',
+    version: '2.0.46',
+    rollout: { percentage: 100, salt: '2.0.46-stable' },
+    artifacts: {},
+  })
+  const mockDrift = async url => {
+    const parsed = new URL(url)
+    if (parsed.pathname === '/api/desktop/v2/stable.json') {
+      return new Response(driftedV2, { status: 200 })
+    }
+    return new Response('missing', { status: 404 })
+  }
+  await assert.rejects(
+    () => captureLiveChannelSnapshot({
+      ledgerDir,
+      channel: 'stable',
+      baseUrl: 'https://dl.omnimux.ai',
+      liveManifest: { version: '2.0.44', channel: 'stable' },
+      fetchImpl: mockDrift,
+    }),
+    /snapshot version drift/,
+  )
+  // Valid snapshot written earlier must stay intact when concurrent drift throws.
+  assert.equal(readFileSync(staleV2Path, 'utf8'), validV2)
+})
+
+test('executePlan rejects unsigned promote plans with leftover .sig files', async () => {
+  const ledgerDir = makeTmp('omnimux-ctl-leftover-sig-')
+  const artifactsDir = makeArtifacts('2.0.45', 'unsigned-build')
+  registerCandidate({ version: '2.0.45', dir: artifactsDir, ledgerDir })
+  const qual = await qualifyCandidate({ version: '2.0.45', ledgerDir })
+  assert.equal(qual.ok, true)
+
+  const unsignedPlan = await planPromote({
+    version: '2.0.45',
+    channel: 'beta',
+    offline: true,
+    ledgerDir,
+  })
+  assert.equal(unsignedPlan.plan.signed, false)
+  const leftoverSig = `${unsignedPlan.plan.stagedFiles.v2}.sig`
+  writeFileSync(leftoverSig, '{"leftover":true}\n')
+
+  await assert.rejects(
+    () => executePlan({
+      planPath: unsignedPlan.planPath,
+      confirmHumanApproval: unsignedPlan.plan.approvalHash,
+      dryRun: true,
+      ledgerDir,
+    }),
+    /unexpected staged signature file/,
+  )
+})
+
+test('executePlan live lifecycle enforces single-use approvalHash replay protection and partial-failure semantics', async () => {
+  const mock = await createCtlMockCloudflareServer()
+  const ledgerDir = makeTmp('omnimux-ctl-live-')
+  const artifactsDir44 = makeArtifacts('2.0.44', 'live-44')
+  const artifactsDir45 = makeArtifacts('2.0.45', 'live-45')
+  const keys = generateEd25519KeyPair()
+  const mockEnv = {
+    CLOUDFLARE_API_BASE_URL: mock.apiBaseUrl,
+    CLOUDFLARE_ACCOUNT_ID: 'test-account-id',
+    CLOUDFLARE_R2_BUCKET: 'omnimux-dist-test',
+    CLOUDFLARE_API_TOKEN: 'test-r2-token',
+    CLOUDFLARE_PURGE_TOKEN: 'test-purge-token',
+    CLOUDFLARE_ZONE_ID: 'test-zone-id',
+    OMNIMUX_UPDATE_SIGNING_PRIVATE_KEY: keys.privateKeyBase64,
+    OMNIMUX_UPDATE_PUBLIC_KEY: keys.publicKeyBase64,
+  }
+
+  try {
+    // Seed live stable 2.0.44 signed feed + reachable artifacts so 2.0.45 captures a real rollback snapshot.
+    registerCandidate({ version: '2.0.44', dir: artifactsDir44, ledgerDir })
+    assert.equal((await qualifyCandidate({ version: '2.0.44', ledgerDir })).ok, true)
+    const seedStable = await planPromote({
+      version: '2.0.44',
+      channel: 'stable',
+      baseUrl: mock.baseUrl,
+      rolloutPercentage: 100,
+      allowDirectStableReason: 'seed initial stable baseline in mock Cloudflare test',
+      signingPrivateKey: keys.privateKeyBase64,
+      keyId: 'k1',
+      requireSignature: true,
+      ledgerDir,
+    })
+    assert.equal((await executePlan({
+      planPath: seedStable.planPath,
+      confirmHumanApproval: seedStable.plan.approvalHash,
+      dryRun: false,
+      ledgerDir,
+      env: mockEnv,
+    })).ok, true)
+
+    // Register & qualify 2.0.45, dry-run beta first (must NOT block subsequent live run).
+    registerCandidate({ version: '2.0.45', dir: artifactsDir45, ledgerDir })
+    assert.equal((await qualifyCandidate({ version: '2.0.45', ledgerDir })).ok, true)
+    const betaPlan = await planPromote({
+      version: '2.0.45',
+      channel: 'beta',
+      baseUrl: mock.baseUrl,
+      signingPrivateKey: keys.privateKeyBase64,
+      keyId: 'k1',
+      requireSignature: true,
+      ledgerDir,
+    })
+    assert.equal((await executePlan({
+      planPath: betaPlan.planPath,
+      confirmHumanApproval: betaPlan.plan.approvalHash,
+      dryRun: true,
+      ledgerDir,
+      env: mockEnv,
+    })).ok, true)
+
+    // Pre-upload R2 failure releases the marker so a clean retry succeeds.
+    mock.uploadLog.length = 0
+    mock.purgeLog.length = 0
+    mock.setFailPutOnceKey('api/desktop/v2/beta.json')
+    const failEnv = Object.assign({}, mockEnv, { OMNIMUX_TEST_NOOP: '1' })
+    // r2-dist-sync retries PUT up to 3 times; failPutOnceKey only fails attempt 1, so retry succeeds in-process.
+    const betaExec = await executePlan({
+      planPath: betaPlan.planPath,
+      confirmHumanApproval: betaPlan.plan.approvalHash,
+      dryRun: false,
+      ledgerDir,
+      env: failEnv,
+    })
+    assert.equal(betaExec.ok, true)
+    const betaUploadedKeys = mock.uploadLog.map(item => item.key)
+    assert.ok(betaUploadedKeys.indexOf('api/desktop/v2/beta.json.sig') < betaUploadedKeys.indexOf('api/desktop/v2/beta.json'))
+    assert.equal(betaUploadedKeys.some(key => key.startsWith('releases/latest/')), false)
+    assert.equal(mock.purgeLog.length, 1)
+
+    // Replaying the exact same approvalHash is blocked for both dryRun and live execution without extra R2 calls.
+    const uploadsBeforeReplay = mock.uploadLog.length
+    await assert.rejects(
+      () => executePlan({
+        planPath: betaPlan.planPath,
+        confirmHumanApproval: betaPlan.plan.approvalHash,
+        dryRun: true,
+        ledgerDir,
+        env: mockEnv,
+      }),
+      /replay blocked/,
+    )
+    await assert.rejects(
+      () => executePlan({
+        planPath: betaPlan.planPath,
+        confirmHumanApproval: betaPlan.plan.approvalHash,
+        dryRun: false,
+        ledgerDir,
+        env: mockEnv,
+      }),
+      /replay blocked/,
+    )
+    assert.equal(mock.uploadLog.length, uploadsBeforeReplay)
+
+    // Stable promotion succeeds WITHOUT allowDirectStableReason because live beta promotion was recorded.
+    mock.uploadLog.length = 0
+    mock.purgeLog.length = 0
+    const stablePlan = await planPromote({
+      version: '2.0.45',
+      channel: 'stable',
+      baseUrl: mock.baseUrl,
+      signingPrivateKey: keys.privateKeyBase64,
+      keyId: 'k1',
+      requireSignature: true,
+      ledgerDir,
+    })
+    // Simulate purge failure after R2 upload succeeded: marker must lock as partial-executed and block blind replay.
+    mock.setFailPurgeStatus(500)
+    await assert.rejects(
+      () => executePlan({
+        planPath: stablePlan.planPath,
+        confirmHumanApproval: stablePlan.plan.approvalHash,
+        dryRun: false,
+        ledgerDir,
+        env: mockEnv,
+      }),
+      /cf-purge-cache\.mjs/,
+    )
+    const partialMarker = JSON.parse(readFileSync(join(ledgerDir, 'audit', 'executed', `${stablePlan.plan.approvalHash}.json`), 'utf8'))
+    assert.equal(partialMarker.status, 'partial-executed')
+    assert.equal(partialMarker.r2Uploaded, true)
+    assert.equal(partialMarker.purgeFailed, true)
+    await assert.rejects(
+      () => executePlan({
+        planPath: stablePlan.planPath,
+        confirmHumanApproval: stablePlan.plan.approvalHash,
+        dryRun: false,
+        ledgerDir,
+        env: mockEnv,
+      }),
+      /partial-executed/,
+    )
+    mock.setFailPurgeStatus(0)
+
+    // Live rollout (10 -> 30) and replay guard.
+    mock.uploadLog.length = 0
+    const rolloutPlan = await planRollout({
+      version: '2.0.45',
+      channel: 'stable',
+      rolloutPercentage: 30,
+      baseUrl: mock.baseUrl,
+      signingPrivateKey: keys.privateKeyBase64,
+      keyId: 'k1',
+      requireSignature: true,
+      ledgerDir,
+    })
+    assert.equal((await executePlan({
+      planPath: rolloutPlan.planPath,
+      confirmHumanApproval: rolloutPlan.plan.approvalHash,
+      dryRun: false,
+      ledgerDir,
+      env: mockEnv,
+    })).ok, true)
+    assert.deepEqual(mock.uploadLog.map(item => item.key), [
+      'api/desktop/v2/stable.json.sig',
+      'api/desktop/v2/stable.json',
+    ])
+    await assert.rejects(
+      () => executePlan({
+        planPath: rolloutPlan.planPath,
+        confirmHumanApproval: rolloutPlan.plan.approvalHash,
+        dryRun: false,
+        ledgerDir,
+        env: mockEnv,
+      }),
+      /replay blocked/,
+    )
+
+    // Live stop-bleed (2.0.45 -> 2.0.44) using auto-captured snapshot and replay guard.
+    mock.uploadLog.length = 0
+    const stopPlan = await planStopBleed({
+      channel: 'stable',
+      expectedLiveVersion: '2.0.45',
+      targetVersion: '2.0.44',
+      reason: 'critical startup crash regression in 2.0.45',
+      baseUrl: mock.baseUrl,
+      publicKey: keys.publicKeyBase64,
+      requireSignature: true,
+      ledgerDir,
+    })
+    assert.equal((await executePlan({
+      planPath: stopPlan.planPath,
+      confirmHumanApproval: stopPlan.plan.approvalHash,
+      dryRun: false,
+      ledgerDir,
+      env: mockEnv,
+    })).ok, true)
+    assert.deepEqual(mock.uploadLog.map(item => item.key), [
+      'api/desktop/v2/stable.json.sig',
+      'api/desktop/v2/stable.json',
+      'api/desktop/version-stable.json',
+    ])
+    await assert.rejects(
+      () => executePlan({
+        planPath: stopPlan.planPath,
+        confirmHumanApproval: stopPlan.plan.approvalHash,
+        dryRun: false,
+        ledgerDir,
+        env: mockEnv,
+      }),
+      /replay blocked/,
+    )
+
+    // Pre-upload failure (non-loopback API URL rejected by r2-dist-sync before any upload) releases the marker for retry.
+    const beta2Dir = makeArtifacts('2.0.46', 'live-46')
+    registerCandidate({ version: '2.0.46', dir: beta2Dir, ledgerDir })
+    assert.equal((await qualifyCandidate({ version: '2.0.46', ledgerDir })).ok, true)
+    const retryPlan = await planPromote({
+      version: '2.0.46',
+      channel: 'beta',
+      baseUrl: mock.baseUrl,
+      signingPrivateKey: keys.privateKeyBase64,
+      keyId: 'k1',
+      requireSignature: true,
+      ledgerDir,
+    })
+    const badEnv = Object.assign({}, mockEnv, { CLOUDFLARE_API_BASE_URL: 'https://evil.example.com/client/v4' })
+    await assert.rejects(
+      () => executePlan({
+        planPath: retryPlan.planPath,
+        confirmHumanApproval: retryPlan.plan.approvalHash,
+        dryRun: false,
+        ledgerDir,
+        env: badEnv,
+      }),
+      /CLOUDFLARE_API_BASE_URL must target/,
+    )
+    assert.equal(existsSync(join(ledgerDir, 'audit', 'executed', `${retryPlan.plan.approvalHash}.json`)), false)
+    assert.equal((await executePlan({
+      planPath: retryPlan.planPath,
+      confirmHumanApproval: retryPlan.plan.approvalHash,
+      dryRun: false,
+      ledgerDir,
+      env: mockEnv,
+    })).ok, true)
+  } finally {
+    await mock.close()
   }
 })
