@@ -121,7 +121,7 @@ function loadInitialBindings(filePath: string): Map<string, SessionPageBinding> 
     return map;
   }
   const envelope = parsed as { version?: unknown; bindings?: unknown };
-  if (envelope.version !== SESSION_PAGE_STORE_VERSION || !envelope.bindings || typeof envelope.bindings !== 'object') {
+  if (envelope.version !== SESSION_PAGE_STORE_VERSION || !envelope.bindings || typeof envelope.bindings !== 'object' || Array.isArray(envelope.bindings)) {
     console.warn('[omnimux-workflow] unsupported session-pages store version; starting empty');
     return map;
   }
@@ -160,7 +160,7 @@ export function createSessionPageStore(opts: {
 
   function serializeSnapshot(): string {
     const sortedEntries = [...bindings.entries()].sort(([a], [b]) => a.localeCompare(b));
-    const record: Record<string, SessionPageBinding> = {};
+    const record: Record<string, SessionPageBinding> = Object.create(null);
     for (const [key, value] of sortedEntries) {
       record[key] = value;
     }

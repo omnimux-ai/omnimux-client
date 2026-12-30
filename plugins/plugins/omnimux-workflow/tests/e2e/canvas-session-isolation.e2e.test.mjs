@@ -36,6 +36,11 @@ test('E2E 契约: CanvasTab 按会话绑定创作页且仅在可见时挂载单�
     /visible && targetWorkspaceId && !isLoading \?/,
     'CanvasTab 仅在 visible 为 true 时挂载单活 CanvasBridge，防止后台 Tab 抢占根节点',
   )
+  assert.match(
+    canvasTabSrc,
+    /if \(contextForThisSession\?\.sessionPageSource === 'session' && !navAdvancedWhileMounted\) return/,
+    'CanvasTab 禁止用重挂载/延迟打开时的旧 tab.meta 覆写既有宿主会话绑定',
+  )
 })
 
 test('E2E 契约: ProjectLibraryPage 不再依赖全局 canvasPresence 或 active-canvas-changed 广播', () => {
@@ -64,6 +69,11 @@ test('E2E 契约: projectCanvas 与客户端事件桥隔离前后台会话', () 
     clientIndexSrc,
     /queueBackgroundOpen/,
     '后台会话开画布请求必须排队，严禁抢占前台焦点',
+  )
+  assert.match(
+    clientIndexSrc,
+    /queuedBackgroundSessions\.has\(targetSessionId\)/,
+    '后台会话已排队开画布后收到 openCanvas=false 的新切页事件必须刷新队列载荷',
   )
   assert.doesNotMatch(clientIndexSrc, /createCanvasPresence|canvas-presence/)
 })

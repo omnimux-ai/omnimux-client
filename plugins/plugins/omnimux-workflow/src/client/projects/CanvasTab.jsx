@@ -124,6 +124,7 @@ export function CanvasTab({
   const isLoading = !contextReady || (contextForThisSession?.status === 'loading-project' && !project)
   const hostRef = useRef(null)
   const lastSyncedNavRevRef = useRef(null)
+  const lastNavBaselineRef = useRef({ sessionId, rev: typeof navigation?.revision === 'number' ? navigation.revision : undefined })
   const [projectDialogOpen, setProjectDialogOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [createError, setCreateError] = useState('')
@@ -140,11 +141,17 @@ export function CanvasTab({
   })
   const liveWorkspaceId = mediaReturn.workspaceId || targetWorkspaceId
 
-  // Sync explicit navigation metadata (e.g. workbench_open_tab) to Host SessionPageStore.
+  // Sync explicit live navigation metadata (e.g. workbench_open_tab) to Host SessionPageStore.
+  // Never let a stale tab.meta on mount/flush/remount revert an existing Host session binding.
   useEffect(() => {
+    const prev = lastNavBaselineRef.current
+    const sameSession = prev.sessionId === sessionId
+    const navAdvancedWhileMounted = sameSession && prev.rev !== undefined && navRev !== undefined && navRev > prev.rev
+    lastNavBaselineRef.current = { sessionId, rev: navRev }
     if (!visible || !sessionId || !project || !metaMatchedPage || navRev === undefined) return
     const navKey = `${sessionId}:${navRev}:${metaMatchedPage.id}`
     if (lastSyncedNavRevRef.current === navKey) return
+    if (contextForThisSession?.sessionPageSource === 'session' && !navAdvancedWhileMounted) return
     lastSyncedNavRevRef.current = navKey
     if (contextForThisSession?.activePage?.id === metaMatchedPage.id
       && contextForThisSession?.sessionPageSource === 'session') return

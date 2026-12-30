@@ -174,6 +174,25 @@ test('workflow_page create, rename, and workflow_create bind only the calling se
     assert.equal(renamed.ok, true);
     assert.equal(renamed.page.title, '分镜终稿');
 
+    const renameMismatch = await pageTool.execute(
+      { action: 'rename', page_id: created.page.pageId, workspace_id: h.wsOther.id, title: '越界改名' },
+      h.execFor('sess-b'),
+    );
+    assert.equal(renameMismatch.error, 'outside-project-boundary');
+
+    const invalidSwitch = await pageTool.execute(
+      { action: 'switch', page_id: h.page1.id },
+      h.execFor('default'),
+    );
+    assert.equal(invalidSwitch.error, 'session-required');
+
+    const invalidCreate = await pageTool.execute(
+      { action: 'create', title: '无会话页', open_canvas: false },
+      h.execFor('default'),
+    );
+    assert.equal(invalidCreate.ok, true);
+    assert.equal(invalidCreate.boundToSession, false);
+
     const crossBoundary = await pageTool.execute(
       { action: 'switch', workspace_id: h.wsOther.id },
       h.execFor('sess-b'),

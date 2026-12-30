@@ -104,6 +104,7 @@ function mountSessionPageEventBridge({
   let stopped = false
   let unsubscribe = null
   let retryTimer = null
+  const queuedBackgroundSessions = new Set()
 
   const onSessionPageChanged = (event) => {
     const payload = event?.payload
@@ -128,6 +129,7 @@ function mountSessionPageEventBridge({
     }
 
     if (targetSessionId === foregroundSessionId) {
+      queuedBackgroundSessions.delete(targetSessionId)
       const existingTabId = findSessionCanvasTabId(sidebarRight, targetSessionId)
       if (existingTabId) {
         wb?.updateTab?.(existingTabId, { meta })
@@ -148,7 +150,10 @@ function mountSessionPageEventBridge({
     }
 
     // Background session: never navigate or steal foreground focus.
-    if (payload.openCanvas === true && typeof wb?.queueBackgroundOpen === 'function') {
+    // Also refresh any already-queued background open payload when a newer switch arrives with openCanvas=false.
+    const shouldRefreshQueued = queuedBackgroundSessions.has(targetSessionId)
+    if ((payload.openCanvas === true || shouldRefreshQueued) && typeof wb?.queueBackgroundOpen === 'function') {
+      queuedBackgroundSessions.add(targetSessionId)
       wb.queueBackgroundOpen({
         sessionId: targetSessionId,
         kind: CANVAS_TAB_ID,

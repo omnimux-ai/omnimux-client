@@ -10,6 +10,7 @@
 import { isValidMaxParallel } from '../../shared/canvasTypes.ts';
 import type { ProjectRecord } from '../../projects/ProjectStore.ts';
 import type { ProjectPage } from '../../projects/schema.ts';
+import { isValidSessionBindingId } from '../../projects/SessionPageStore.ts';
 import {
   type AgentToolSpec,
   type WorkflowAgentDeps,
@@ -212,7 +213,7 @@ export function createWorkflowPageTool(deps: WorkflowAgentDeps): AgentToolSpec {
           project = deps.projectStore?.findByCanvasWorkspaceId(workspace.id) ?? null;
           createdPage = project?.pages?.find((p) => p.canvasWorkspaceId === workspace.id);
         }
-        const shouldBind = args.bind !== false && Boolean(sessionId);
+        const shouldBind = args.bind !== false && Boolean(sessionId) && isValidSessionBindingId(sessionId);
         let boundToSession = false;
         if (shouldBind && sessionId && deps.sessionPageStore) {
           const binding = deps.sessionPageStore.set({
@@ -317,8 +318,8 @@ export function createWorkflowPageTool(deps: WorkflowAgentDeps): AgentToolSpec {
       }
 
       if (action === 'switch') {
-        if (!sessionId) {
-          return errorBody('session-required', 'workflow_page switch requires a session context');
+        if (!sessionId || !isValidSessionBindingId(sessionId)) {
+          return errorBody('session-required', 'workflow_page switch requires a valid session context');
         }
         if (!pageIdArg && !workspaceIdArg) {
           return errorBody('invalid-args', 'switch requires page_id or workspace_id');
@@ -446,6 +447,12 @@ export function createWorkflowPageTool(deps: WorkflowAgentDeps): AgentToolSpec {
           );
         }
         return errorBody('page-not-found', `page "${pageIdArg || workspaceIdArg || ''}" not found in project "${project.title}"`);
+      }
+      if (workspaceIdArg && targetPage.canvasWorkspaceId !== workspaceIdArg) {
+        return errorBody(
+          'outside-project-boundary',
+          `workspace "${workspaceIdArg}" does not match page "${targetPage.id}"`,
+        );
       }
       try {
         const updated = deps.projectStore.renamePage(project.id, targetPage.id, titleArg);

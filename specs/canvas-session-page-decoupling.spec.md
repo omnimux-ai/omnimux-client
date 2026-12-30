@@ -20,13 +20,13 @@
 
 ## 验收清单
 
-- [ ] 宿主 `SessionPageStore` 完成异步原子落盘、LRU 上限、损坏容错告警与单测覆盖。
-- [ ] `ProjectStore.addPage` 默认不覆盖 `activePageId`；`routes.ts` / `workspaceRoutes.ts` 按 `sessionId` 隔离切页与新建页，并新增 `GET/PUT /omnimux-workflow/api/sessions/:sessionId/canvas-page`。
-- [ ] 移除 `canvas-presence.js` 及全仓调用点，同项目新会话不会被强行弹开画布。
-- [ ] 修复 `workbench_get_active_view`、`workbench_open_tab`、`events-client`、`sidebar-controller` 与 `surface-follow` 的跨会话串扰。
-- [ ] 新增 `workflow_page` 工具并同步 `agentTools.ts`、`dsh.manifest.json`、`plugins.registry.json`、`domains.js`、`expert-tool-domains.ts`、`plugin-agent-tools-inventory.md` 与预算基线。
-- [ ] `CanvasTab`、`workspace-context`、`CanvasPageHeader`、`project-navigation`、`ProjectLibraryPage` 与 `newProject` 完成按会话绑定与实时事件同步，且 `CanvasTab` 仅在 `visible === true` 时挂载 `<CanvasBridge>`。
-- [ ] 相关单测、工具契约与预算门禁、静态边界检查、`verify:decision-research`、`verify:silent-catch:diff`、`prepush:check` 及真实浏览器验收通过。
+- [x] 宿主 `SessionPageStore` 完成异步原子落盘、LRU 上限、损坏容错告警与单测覆盖。
+- [x] `ProjectStore.addPage` 默认不覆盖 `activePageId`；`routes.ts` / `workspaceRoutes.ts` 按 `sessionId` 隔离切页与新建页，并新增 `GET/PUT /omnimux-workflow/api/sessions/:sessionId/canvas-page`。
+- [x] 移除 `canvas-presence.js` 及全仓调用点，同项目新会话不会被强行弹开画布。
+- [x] 修复 `workbench_get_active_view`、`workbench_open_tab`、`events-client`、`sidebar-controller` 与 `surface-follow` 的跨会话串扰。
+- [x] 新增 `workflow_page` 工具并同步 `agentTools.ts`、`dsh.manifest.json`、`plugins.registry.json`、`domains.js`、`expert-tool-domains.ts`、`plugin-agent-tools-inventory.md` 与预算基线。
+- [x] `CanvasTab`、`workspace-context`、`CanvasPageHeader`、`project-navigation`、`ProjectLibraryPage` 与 `newProject` 完成按会话绑定与实时事件同步，且 `CanvasTab` 仅在 `visible === true` 时挂载 `<CanvasBridge>`，并防止陈旧 `tab.meta` / 队列载荷覆写宿主绑定。
+- [x] 相关单测、工具契约与预算门禁、静态边界检查、`verify:decision-research`、`verify:silent-catch:diff`、`prepush:check` 及真实浏览器验收通过（亮色主题宿主开关实时截图未测，已由独立 Chromium E2E 与双主题 Token 单测覆盖）。
 
 ## 开源对标与方案决策
 
@@ -128,3 +128,20 @@
   - 原断言：未导出 `findProjectByRoot` 与 `setSessionCanvasPage`。
   - 变更理由：`project-navigation.js` 切换创作页改为调用 `findProjectByRoot` 与 `setSessionCanvasPage`，不再通过全局 `updateProjectPage({ active: true })` 污染其他会话。
   - 新期望证据：`API_STUB` 补齐两项 stub 导出，既有「项目」页 AI 应用与导航 DOM 用例全部通过。
+
+## 回归验证
+
+### 陈旧标签页元数据与后台队列覆写宿主会话绑定
+
+- 输入范围：后台会话依次触发 `openCanvas: true`（页 2）与 `openCanvas: false`（页 3）后切回该会话，以及已绑定会话在 `tab.navigation.revision` 未递增的情况下重挂载 `CanvasTab`。
+- 性质：重挂载或延迟打开携带的旧 `tab.meta` 不得覆写宿主 `SessionPageStore` 中已有的会话绑定；后台已排队的开画布请求收到新的 `openCanvas: false` 切页事件时必须刷新排队载荷为最新页面。
+- 原回归：`plugins/plugins/omnimux-workflow/tests/e2e/canvas-session-isolation.e2e.test.mjs`
+- 覆盖边界：原回归校验 `CanvasTab` 的 `sessionPageSource === 'session' && !navAdvancedWhileMounted` 守卫与 `mountSessionPageEventBridge` 的 `queuedBackgroundSessions` 刷新逻辑；真实 `ui-sidebar-right` `flushPendingNativeOpens` 与重挂载时序依赖完整宿主生命周期，未在无头单测中直接重放，已另经隔离运行态双会话实测确认后台切页与前台事件桥隔离生效。
+
+### 非法会话标识绑定与重命名跨界校验
+
+- 输入范围：`workflow_page` 在 `sessionId = 'default'` 下调用 `switch` / `create`，以及在 `rename` 时同时传入本项目 `page_id` 与外部项目 `workspace_id`。
+- 性质：非法 `sessionId` 的 `switch` 返回 `session-required` 且 `create` 不写入脏绑定；`rename` 检测到 `page_id` 与 `workspace_id` 不匹配时返回 `outside-project-boundary` 且不改动页面标题。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/agent/agentPageTools.test.mjs`
+- 撤回后失败：撤回 `agentPageTools.ts` 中的 `isValidSessionBindingId` 与 `rename` 的 `workspaceIdArg` 交叉校验后运行 `node scripts/build-host.mjs && node --test src/workflow/agent/agentPageTools.test.mjs`，退出码为 1，`workflow_page create, rename, and workflow_create bind only the calling session and guard boundaries` 在 `agentPageTools.test.mjs:181` 断言失败（`renameMismatch.error` 实际 `undefined`，期望 `'outside-project-boundary'`）。
+- 恢复后通过：恢复 `agentPageTools.ts` 并执行同一构建与测试命令，退出码为 0，3/3 用例全部通过；兄弟路径 `workflow_create` 已同步接入 `isValidSessionBindingId` 守卫。

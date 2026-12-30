@@ -22,6 +22,7 @@ import { mutationContext } from './agentMutationContext.ts';
 import { resolveMediaSource } from './mediaSourceResolver.ts';
 import { normalizeNodeIds } from '../execution/subgraph.ts';
 import { TableStorageService } from '../storage/TableStorageService.ts';
+import { isValidSessionBindingId } from '../../projects/SessionPageStore.ts';
 import {
   type AgentToolSpec,
   type WorkflowAgentDeps,
@@ -410,7 +411,9 @@ export function createWorkflowCreateTool(deps: WorkflowAgentDeps): AgentToolSpec
         const sessionContext = extractSessionContext(exec);
         await bindCanvasWorkspaceProject(deps, workspace.id, workspace.name, sessionContext);
 
-        const shouldBind = args.bind !== false && Boolean(sessionContext.sessionId);
+        const shouldBind = args.bind !== false
+          && Boolean(sessionContext.sessionId)
+          && isValidSessionBindingId(sessionContext.sessionId);
         let boundToSession = false;
         let pageInfo: { pageId: string; title: string; workspaceId: string } | undefined;
         if (shouldBind && sessionContext.sessionId) {
