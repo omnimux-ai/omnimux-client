@@ -6,10 +6,10 @@
 
 ## 假设
 
-1. 将 `BotFormModal` 收敛为极简主面板（顶部淡色渐变带、64px 圆角方形头像按钮与编辑浮层、大号无框名称输入、5 行职责输入框、`智能体` 全宽触发器、虚线 `+ 关联到项目` 胶囊、默认折叠的 `更多选项`，底部提供 `模板` 与带 `⌘↵` 提示的 `创建` 主按钮），并去掉单机环境下无意义的「电脑」单选下拉框，可在保持现有主 Bot、隐私模式、智能体预设、附加目录、分组与初始简报能力完整可达的前提下，让首屏创建路径与参考图 1:1 对齐。
+1. 将 `BotFormModal` 收敛为极简主面板（顶部淡色渐变带、64px 圆角方形头像按钮与编辑浮层、大号无框名称输入、5 行职责输入框、`智能体` 全宽触发器与虚线 `+ 关联到项目` 胶囊，底部提供 `模板` 与带 `⌘↵` 提示的 `创建` 主按钮），移除创建入口中的 `更多选项` 抽屉及单机环境下无意义的「电脑」单选下拉框；角色短标、主 Bot 身份、隐私模式、智能体预设、所属分组与附加可读目录统一在创建后通过 Bot 设置面板或编辑弹窗配置（从分组菜单新建仍静默保留目标分组 `defaultSectionId`）。
 2. 将原本扁平混排的 `<DropdownSelect>` 模型下拉替换为 1:1 对齐的三栏智能体选择器（顶部 `聊天默认`、全局搜索框与 `↻` 实时刷新按钮、左 `46px` 品牌图标轨、中模型列与懒探测状态、右 `176px` 推理强度列、底部按智能体能力过滤的 `权限` 行），可一次完成云端与本地 CLI 智能体切换、模型刷出、思考强度调节与权限配置，且严格遵守 `DESIGN.md` v3.0 L2 高不透明背板（无 `backdrop-filter`）与隐私 Bot 权限红线。
 3. 在 `src/host/local-agents/engines.js` 补齐 5 个走通用 ACP 协议的内置引擎（`local-opencode2`、`local-omp`、`local-hermes`、`local-mimo-code`、`local-dsh-cli`），并校准既有 20 个引擎的环境变量、版本探测参数（如 Hermes `['acp', '--version']`）、同名非 DSH 二进制拦截（`refusedVersionIsAnotherProgram`）、模型清单解析（Qoder `Display Name (model-id)` 与 OpenCode 详情输出）、`railOrder` 与 `permissionModes`，同时保持现有 24 个内置 CLI 与云端模型能力不退化。
-4. 底部 `模板` 入口直接复用主干已上线的场景模板库（`BotTemplatesDialog.jsx` + `src/templates.js`），保留首轮引导 `firstRun` 与默认只读起步开关，避免出现双套模板真源。阶段二再独立补齐 Pi（RPC）、Muse（MSP）与 ZCode（app-server）三个专有协议驱动。
+4. 底部 `模板` 入口直接复用主干已上线的场景模板库（`BotTemplatesDialog.jsx` + `src/templates.js`），保留首轮引导 `firstRun` 与套用模板后的默认只读起步开关，避免出现双套模板真源。阶段二再独立补齐 Pi（RPC）、Muse（MSP）与 ZCode（app-server）三个专有协议驱动。
 
 ## 证伪方式
 
@@ -109,10 +109,10 @@
 - 撤回后失败：临时将 `BotAgentPicker.jsx` 的 `onScroll` 改回无条件 `setOpen(false)` 后运行 `node --test --test-name-pattern="popover scroll anchoring" plugins/plugins/omnimux-bots/src/client/create-bot-1to1-align.e2e.test.js`，退出码 `1`（`BotAgentPicker: popover must stay open while trigger is in viewport`）。
 - 恢复后通过：恢复三处弹层视口边界判定与 `preventScroll` 聚焦后运行同一命令，退出码 `0`（`pass 1 / fail 0`）。
 
-### 套用模板后 1366×786 与 1280×720 首屏无裁切且展开高级项不挤出底栏
+### 套用模板后 1366×786 与 1280×720 首屏无裁切且编辑态高级项不挤出底栏
 
-- 输入范围：新建模式 `BotFormModal` 套用首套内置模板（含顶部模板来源条与「默认只读起步」开关）的折叠态与展开「更多选项」态；覆盖宿主 `Modal.tsx` 真实包裹结构（外层 `.content` 同时包住标题栏与表单主体）以及 `dsh-ui-kit` 默认 `min(56vh, 480px)` 高度限制。
-- 性质：折叠态下外层内容区 `.omx-bot-form-body` 通过弹性列布局自适应 `[role="dialog"]` 剩余高度且不触发垂直滚动裁切（`scrollHeight <= 490px`，覆盖 `1366×786` 与 `1280×720` 预算），`.omx-bot-meta-bar`（`+ 关联到项目` 与 `更多选项`）及底栏完整可见；展开「更多选项」后仅内容区内部滚动，底栏不收缩、不被挤出弹窗；空白新建与编辑模式复用同一弹性结构且高度更小，无兄弟路径退化。
+- 输入范围：新建模式 `BotFormModal` 套用首套内置模板（含顶部模板来源条与「默认只读起步」开关，不含 `更多选项` 抽屉）的创建态，以及编辑模式 `BotFormModal`（展开 `更多选项` 面板）；覆盖宿主 `Modal.tsx` 真实包裹结构（外层 `.content` 同时包住标题栏与表单主体）以及 `dsh-ui-kit` 默认 `min(56vh, 480px)` 高度限制。
+- 性质：新建模式下外层内容区 `.omx-bot-form-body` 通过弹性列布局自适应 `[role="dialog"]` 剩余高度且不触发垂直滚动裁切（`scrollHeight <= 490px`，覆盖 `1366×786` 与 `1280×720` 预算），`.omx-bot-meta-bar`（`+ 关联到项目`）及底栏完整可见；编辑模式下 `.omx-bot-advanced-panel` 仅在内容区内部滚动，底栏不收缩、不被挤出弹窗。
 - 属性用例：`plugins/plugins/omnimux-bots/src/client/create-bot-1to1-align.e2e.test.js`
 - 撤回后失败：临时撤回 `commands.jsx`（`contentClassName="omx-bot-form-body"`）与 `styles.css`（弹性高度与垂直间距收紧）后运行 `node --test --test-name-pattern="fits above the fold" plugins/plugins/omnimux-bots/src/client/create-bot-1to1-align.e2e.test.js`，退出码 `1`（`scrollHeight=484, clientHeight=391, class=_7dXmda_content dshUk-Dialog-body`）。
 - 恢复后通过：恢复两文件改动后重跑同一命令，退出码 `0`（`pass 1 / fail 0`）。
