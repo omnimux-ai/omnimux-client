@@ -243,6 +243,34 @@ test('readEnvProfiles, saveEnvProfile, checkEnvProfile, and deleteEnvProfile hit
   ])
 })
 
+test('createTeamBlueprint, readTeamReadiness, checkTeamReadiness, and recordTeamVerification hit /omnimux/bots/teams endpoints', async t => {
+  const seen = []
+  const client = createBotClient({
+    events,
+    readStorage: () => undefined,
+    async fetcher(path, options = {}) {
+      seen.push({ path, method: options.method ?? 'GET', body: options.body ? JSON.parse(options.body) : undefined })
+      if (path === '/omnimux/bots' && !options.body) return Response.json({ ok: true, snapshot })
+      if (path === '/omnimux/bots/teams') return Response.json({ ok: true, result: { ok: true, team: { id: 'room-t1' } } })
+      return Response.json({ ok: true, result: { teamId: 'room-t1' } })
+    },
+  })
+  t.after(() => client.dispose())
+
+  await client.createTeamBlueprint({ name: 'Team 1', members: ['a', 'b'] })
+  assert.equal(client.getActiveRoomId(), 'room-t1')
+  await client.readTeamReadiness('room-t1')
+  await client.checkTeamReadiness('room-t1')
+  await client.recordTeamVerification('room-t1', { kind: 'handoff', summary: 'ok', evidence: '#W1' })
+  const teamCalls = seen.filter(entry => entry.path.startsWith('/omnimux/bots/teams'))
+  assert.deepEqual(teamCalls, [
+    { path: '/omnimux/bots/teams', method: 'POST', body: { name: 'Team 1', members: ['a', 'b'] } },
+    { path: '/omnimux/bots/teams/room-t1/readiness', method: 'GET', body: undefined },
+    { path: '/omnimux/bots/teams/room-t1/readiness/check', method: 'POST', body: {} },
+    { path: '/omnimux/bots/teams/room-t1/readiness/verify', method: 'POST', body: { kind: 'handoff', summary: 'ok', evidence: '#W1' } },
+  ])
+})
+
 test('store normalizes M2 fields, subscribes to BOTS_APPROVAL, and calls all 7 M2 subroutes with JSON headers', async t => {
   const listeners = new Map()
   const mockEvents = {

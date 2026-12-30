@@ -559,6 +559,23 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     checkEnvProfile(id) {
       return mutateSubroute(`env-profiles/${encodeURIComponent(id)}/check`, {}, 'POST')
     },
+    async createTeamBlueprint(blueprint) {
+      const result = await mutateSubroute('teams', blueprint ?? {}, 'POST')
+      if (result?.team?.id) {
+        persistActiveRoomId(result.team.id)
+      }
+      return result
+    },
+    async readTeamReadiness(teamId) {
+      const { result } = await request(lifetime.signal, undefined, `${route}/teams/${encodeURIComponent(teamId)}/readiness`)
+      return result
+    },
+    checkTeamReadiness(teamId) {
+      return mutateSubroute(`teams/${encodeURIComponent(teamId)}/readiness/check`, {}, 'POST')
+    },
+    recordTeamVerification(teamId, payload) {
+      return mutateSubroute(`teams/${encodeURIComponent(teamId)}/readiness/verify`, payload ?? {}, 'POST')
+    },
     async readPrivateArchives() {
       const { result } = await request(lifetime.signal, undefined, `${route}/private-archives`)
       return Array.isArray(result?.archives) ? result.archives : empty

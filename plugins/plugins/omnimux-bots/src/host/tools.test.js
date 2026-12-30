@@ -171,7 +171,7 @@ test('5 M1 tools enforce when gating, execute double-checks, approval requests, 
 
   // Verify `when` gating across Main Bot, Member Bot, and Project session
   assert.deepEqual(toolNamesFor(projectAgent), [])
-  assert.deepEqual(toolNamesFor(memberAgent), ['omnimux_bot_env', 'omnimux_bot_list', 'omnimux_bot_list_models', 'omnimux_bot_update', 'omnimux_bot_workspace_skills'])
+  assert.deepEqual(toolNamesFor(memberAgent), ['omnimux_bot_env', 'omnimux_bot_list', 'omnimux_bot_list_models', 'omnimux_bot_team', 'omnimux_bot_update', 'omnimux_bot_workspace_skills'])
   assert.deepEqual(toolNamesFor(mainAgent), [
     'omnimux_bot_create',
     'omnimux_bot_delete_section',
@@ -179,6 +179,7 @@ test('5 M1 tools enforce when gating, execute double-checks, approval requests, 
     'omnimux_bot_list',
     'omnimux_bot_list_models',
     'omnimux_bot_stop',
+    'omnimux_bot_team',
     'omnimux_bot_update',
     'omnimux_bot_workspace_skills',
   ])
@@ -273,7 +274,7 @@ test('5 M1 tools enforce when gating, execute double-checks, approval requests, 
   assert.equal(helperBot.workDir, customMain.workDir)
 })
 
-test('all 31 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots', async t => {
+test('all 32 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots', async t => {
   const rootDir = mkdtempSync(join(tmpdir(), 'omx-tools-all-'))
   t.after(() => rmSync(rootDir, { recursive: true, force: true }))
   const dshHome = join(rootDir, 'dsh')
@@ -402,7 +403,7 @@ test('all 31 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
   })
 
   const defs = registered.map(r => r.def)
-  assert.equal(defs.length, 31)
+  assert.equal(defs.length, 32)
   const manifestPath = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dsh.manifest.json')
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
   const manifestNames = manifest.capabilities.tools.map(entry => entry.name).sort()
@@ -434,16 +435,21 @@ test('all 31 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
   assert.equal(byName.get('omnimux_bot_env')?.isConcurrencySafe?.({ action: 'check' }), false)
   assert.equal(byName.get('omnimux_bot_env')?.isConcurrencySafe?.({ action: 'save' }), false)
   assert.equal(byName.get('omnimux_bot_env')?.isConcurrencySafe?.({ action: 'delete' }), false)
+  assert.equal(byName.get('omnimux_bot_team')?.isConcurrencySafe?.({ action: 'readiness' }), true)
+  assert.equal(byName.get('omnimux_bot_team')?.isConcurrencySafe?.({ action: 'readiness', run_probes: true }), false)
+  assert.equal(byName.get('omnimux_bot_team')?.isConcurrencySafe?.({ action: 'create' }), false)
+  assert.equal(byName.get('omnimux_bot_team')?.isConcurrencySafe?.({ action: 'record_verification' }), false)
   assert.equal(byName.get('omnimux_bot_delete_section')?.isConcurrencySafe, undefined)
   assert.equal(byName.get('omnimux_bot_update')?.isConcurrencySafe, undefined)
 
-  // Every mutating tool outside the 8 read-only tools and 4 action-gated read verbs must never return true
+  // Every mutating tool outside the 8 read-only tools and 5 action-gated read verbs must never return true
   const readOnlySet = new Set(alwaysReadOnly.map(([name]) => name))
   const actionGatedReadVerbs = new Map([
     ['omnimux_bot_group_task', { action: 'open' }],
     ['omnimux_bot_group_todo', { action: 'add' }],
     ['omnimux_bot_group_goal', { action: 'start' }],
     ['omnimux_bot_env', { action: 'save' }],
+    ['omnimux_bot_team', { action: 'create' }],
   ])
   const sampleMutatingArgs = new Map([
     ['omnimux_bot_remember', { text: 'fact' }],
@@ -490,7 +496,7 @@ test('all 31 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
   assert.deepEqual(findDuplicatePairs(annotated), [])
 })
 
-test('all 31 omnimux_bot_* tools enforce exact when-gating across Project, Member, Group Member, Group Admin, Main Bot, and Local CLI', async t => {
+test('all 32 omnimux_bot_* tools enforce exact when-gating across Project, Member, Group Member, Group Admin, Main Bot, and Local CLI', async t => {
   const rootDir = mkdtempSync(join(tmpdir(), 'omx-tools-when-'))
   t.after(() => rmSync(rootDir, { recursive: true, force: true }))
   const dshHome = join(rootDir, 'dsh')

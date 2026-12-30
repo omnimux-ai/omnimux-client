@@ -1,8 +1,13 @@
 import { BotError } from '../state.js'
 import { NOT_HANDLED, decodePathParam } from './params.js'
 
-export async function handleGroupGet({ cleanSubpath, query, snapshot, services }) {
-  const { groups } = services
+export async function handleGroupGet({ cleanSubpath, query, snapshot, signal, services }) {
+  const { groups, teamBlueprint } = services
+  const teamReadinessMatch = /^teams\/([^/]+)\/readiness$/.exec(cleanSubpath)
+  if (teamReadinessMatch) {
+    if (!teamBlueprint) throw new BotError('unavailable', 'Team blueprint service is unavailable.')
+    return teamBlueprint.evaluateTeamReadiness(decodePathParam(teamReadinessMatch[1]), { runProbes: false, signal })
+  }
   if (cleanSubpath === 'room-rows') {
     const roomRows = groups.roomRowsView()
     if (query.roomId) {
@@ -49,7 +54,21 @@ export async function handleGroupGet({ cleanSubpath, query, snapshot, services }
 }
 
 export async function handleGroupWrite({ method, cleanSubpath, body, requestId, signal, roomRelay, services }) {
-  const { groups, groupTasks, groupGoals } = services
+  const { groups, groupTasks, groupGoals, teamBlueprint } = services
+  if (method === 'POST' && cleanSubpath === 'teams') {
+    if (!teamBlueprint) throw new BotError('unavailable', 'Team blueprint service is unavailable.')
+    return teamBlueprint.applyTeamBlueprint(body, { actor: 'user' })
+  }
+  const teamCheckMatch = /^teams\/([^/]+)\/readiness\/check$/.exec(cleanSubpath)
+  if (teamCheckMatch && method === 'POST') {
+    if (!teamBlueprint) throw new BotError('unavailable', 'Team blueprint service is unavailable.')
+    return teamBlueprint.evaluateTeamReadiness(decodePathParam(teamCheckMatch[1]), { runProbes: true, signal })
+  }
+  const teamVerifyMatch = /^teams\/([^/]+)\/readiness\/verify$/.exec(cleanSubpath)
+  if (teamVerifyMatch && method === 'POST') {
+    if (!teamBlueprint) throw new BotError('unavailable', 'Team blueprint service is unavailable.')
+    return teamBlueprint.recordTeamVerification(decodePathParam(teamVerifyMatch[1]), { ...(body ?? {}), verifiedBy: 'user' })
+  }
   if (method === 'POST' && cleanSubpath === 'groups') {
     return groups.createGroup(body, { actor: 'user' })
   }

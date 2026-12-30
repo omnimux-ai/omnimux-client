@@ -109,6 +109,13 @@ export function GroupDrawer({
   const [envProfileId, setEnvProfileId] = useState('')
   const [envCheckBusy, setEnvCheckBusy] = useState(false)
   const [envCheckError, setEnvCheckError] = useState('')
+  const [readiness, setReadiness] = useState(null)
+  const [readinessBusy, setReadinessBusy] = useState(false)
+  const [readinessError, setReadinessError] = useState('')
+  const [verifyOpen, setVerifyOpen] = useState(false)
+  const [verifyKind, setVerifyKind] = useState('handoff')
+  const [verifySummary, setVerifySummary] = useState('')
+  const [verifyEvidence, setVerifyEvidence] = useState('')
   const [sectionId, setSectionId] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -130,6 +137,7 @@ export function GroupDrawer({
   const roomIdRef = useRef(room?.id)
   const roomRef = useRef(room)
   const envCheckSeqRef = useRef(0)
+  const readinessSeqRef = useRef(0)
   const armedCancelTimerRef = useRef(null)
   const skipBlurCommitRef = useRef(null)
   const extraDirsRef = useRef(extraDirs)
@@ -174,9 +182,33 @@ export function GroupDrawer({
     setShowAllDelegations(false)
     clearArmedCancel()
     envCheckSeqRef.current += 1
+    readinessSeqRef.current += 1
     setEnvCheckBusy(false)
     setEnvCheckError('')
+    setReadiness(null)
+    setReadinessBusy(false)
+    setReadinessError('')
+    setVerifyOpen(false)
+    setVerifySummary('')
+    setVerifyEvidence('')
   }, [room?.id])
+
+  useEffect(() => {
+    if (!open || activeTab !== 'settings' || !room?.id || typeof botsClient?.readTeamReadiness !== 'function') return undefined
+    const targetRoomId = room.id
+    const seq = ++readinessSeqRef.current
+    botsClient.readTeamReadiness(targetRoomId).then(data => {
+      if (mountedRef.current && roomIdRef.current === targetRoomId && readinessSeqRef.current === seq && data) {
+        setReadiness(data)
+        setReadinessError('')
+      }
+    }).catch(err => {
+      if (mountedRef.current && roomIdRef.current === targetRoomId && readinessSeqRef.current === seq) {
+        setReadinessError(t(errorKey(err?.code ?? 'internal')))
+      }
+    })
+    return undefined
+  }, [open, activeTab, room?.id, room?.envProfileId, room?.workDir, room?.members?.length, room?.readinessVerification?.length, botsClient, t])
 
   useEffect(() => {
     if (!open || activeTab !== 'tasks') {
@@ -515,6 +547,153 @@ export function GroupDrawer({
     {actionError && <p className="omx-task-error" role="alert">{t(errorKey(actionError))}</p>}
 
     {activeTab === 'settings' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('groupTabSettings')}>
+      {typeof botsClient?.readTeamReadiness === 'function' && (
+        <InsetGroup
+          title={t('teamReadinessTitle')}
+          className="omx-room-readiness-card"
+          action={
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              loading={readinessBusy}
+              disabled={readOnly || readinessBusy || !botsClient?.checkTeamReadiness}
+              onClick={() => {
+                const targetRoomId = room.id
+                const seq = ++readinessSeqRef.current
+                setReadinessBusy(true)
+                setReadinessError('')
+                void Promise.resolve(botsClient.checkTeamReadiness(targetRoomId))
+                  .then(next => {
+                    if (mountedRef.current && roomIdRef.current === targetRoomId && readinessSeqRef.current === seq && next) {
+                      setReadiness(next)
+                    }
+                  })
+                  .catch(err => {
+                    if (mountedRef.current && roomIdRef.current === targetRoomId && readinessSeqRef.current === seq) {
+                      setReadinessError(t(errorKey(err?.code ?? 'internal')))
+                    }
+                  })
+                  .finally(() => {
+                    if (mountedRef.current && roomIdRef.current === targetRoomId && readinessSeqRef.current === seq) {
+                      setReadinessBusy(false)
+                    }
+                  })
+              }}
+            >
+              {readinessBusy ? t('teamReadinessChecking') : t('teamReadinessRecheck')}
+            </Button>
+          }
+        >
+          <div className="omx-inset-row omx-inset-row-stack" data-inset-row="true">
+            {readinessError && <p className="omx-task-error" role="alert">{readinessError}</p>}
+            {readiness && (
+              <div className="omx-readiness-body">
+                <div className="omx-readiness-pills">
+                  <Badge size="sm" variant={readiness.created?.status === 'ready' ? 'success' : 'warning'}>
+                    {readiness.created?.status === 'ready' ? t('teamReadinessCreatedOk') : t('teamReadinessCreatedIncomplete')}
+                  </Badge>
+                  <Badge
+                    size="sm"
+                    variant={readiness.env_ready?.status === 'ready' ? 'success' : (readiness.env_ready?.status === 'failed' ? 'error' : 'warning')}
+                  >
+                    {readiness.env_ready?.status === 'ready'
+                      ? t('teamReadinessEnvReady')
+                      : (readiness.env_ready?.status === 'failed' ? t('teamReadinessEnvFailed') : t('teamReadinessEnvUnchecked'))}
+                  </Badge>
+                  <Badge size="sm" variant={readiness.workflow_verified?.status === 'verified' ? 'success' : 'neutral'}>
+                    {readiness.workflow_verified?.status === 'verified' ? t('teamReadinessWorkflowVerified') : t('teamReadinessWorkflowPending')}
+                  </Badge>
+                </div>
+                <div className="omx-readiness-details">
+                  <span className="omx-bot-caption">{t('teamReadinessMembersLine', { count: readiness.created?.memberCount ?? members.length })}</span>
+                  <span className="omx-bot-caption">{t('teamReadinessDirsLine', { count: readiness.env_ready?.checkedDirCount ?? 0, issues: readiness.env_ready?.directoryIssues?.length ?? 0 })}</span>
+                  <span className="omx-bot-caption">{t('teamReadinessSkillsLine', { count: readiness.env_ready?.skillCount ?? 0, warnings: readiness.env_ready?.skillWarningCount ?? 0 })}</span>
+                  {readiness.env_ready?.reason === 'no-env-profile-bound' && (
+                    <span className="omx-bot-caption">{t('teamReadinessNoEnvProfile')}</span>
+                  )}
+                  <span className="omx-bot-caption">{t('teamReadinessWorkCountLine', { count: readiness.workflow_verified?.completedWorkCount ?? 0 })}</span>
+                </div>
+                {typeof botsClient?.recordTeamVerification === 'function' && (
+                  <div className="omx-readiness-verify">
+                    <Button type="button" size="xs" variant="ghost" disabled={readOnly} onClick={() => setVerifyOpen(prev => !prev)}>
+                      {t('teamReadinessVerifyToggle')}
+                    </Button>
+                    {verifyOpen && (
+                      <form
+                        className="omx-bot-form"
+                        onSubmit={event => {
+                          event.preventDefault()
+                          if (!verifySummary.trim() || !verifyEvidence.trim()) return
+                          const targetRoomId = room.id
+                          const seq = ++readinessSeqRef.current
+                          setReadinessBusy(true)
+                          setReadinessError('')
+                          void Promise.resolve(botsClient.recordTeamVerification(targetRoomId, {
+                            kind: verifyKind,
+                            summary: verifySummary.trim(),
+                            evidence: verifyEvidence.trim(),
+                          })).then(next => {
+                            if (mountedRef.current && roomIdRef.current === targetRoomId && readinessSeqRef.current === seq && next) {
+                              setReadiness(next)
+                              setVerifyOpen(false)
+                              setVerifySummary('')
+                              setVerifyEvidence('')
+                            }
+                          }).catch(err => {
+                            if (mountedRef.current && roomIdRef.current === targetRoomId && readinessSeqRef.current === seq) {
+                              setReadinessError(t(errorKey(err?.code ?? 'internal')))
+                            }
+                          }).finally(() => {
+                            if (mountedRef.current && roomIdRef.current === targetRoomId && readinessSeqRef.current === seq) {
+                              setReadinessBusy(false)
+                            }
+                          })
+                        }}
+                      >
+                        <DropdownSelect
+                          aria-label={t('teamReadinessVerifyKind')}
+                          value={verifyKind}
+                          options={[
+                            { value: 'handoff', label: t('teamReadinessVerifyKindHandoff') },
+                            { value: 'end_to_end', label: t('teamReadinessVerifyKindE2E') },
+                            { value: 'publish', label: t('teamReadinessVerifyKindPublish') },
+                            { value: 'custom', label: t('teamReadinessVerifyKindCustom') },
+                          ]}
+                          disabled={readOnly || readinessBusy}
+                          onChange={setVerifyKind}
+                        />
+                        <InputField
+                          placeholder={t('teamReadinessVerifySummary')}
+                          value={verifySummary}
+                          required
+                          disabled={readOnly || readinessBusy}
+                          onChange={e => setVerifySummary(e.target.value)}
+                        />
+                        <InputField
+                          placeholder={t('teamReadinessVerifyEvidence')}
+                          value={verifyEvidence}
+                          required
+                          disabled={readOnly || readinessBusy}
+                          onChange={e => setVerifyEvidence(e.target.value)}
+                        />
+                        <div className="omx-task-actions">
+                          <Button type="button" size="xs" variant="outline" disabled={readinessBusy} onClick={() => setVerifyOpen(false)}>
+                            {t('cancel')}
+                          </Button>
+                          <Button type="submit" size="xs" variant="primary" disabled={readOnly || readinessBusy || !verifySummary.trim() || !verifyEvidence.trim()}>
+                            {t('teamReadinessVerifySave')}
+                          </Button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </InsetGroup>
+      )}
       <InsetGroup
         title={t('goalLabel')}
         className="omx-room-goal-card"

@@ -6654,3 +6654,20 @@ button.omx-project-pill-dashed.omx-project-pill-dashed:hover {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.omx-readiness-body,
+.omx-readiness-details,
+.omx-readiness-verify {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+}
+
+.omx-readiness-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}

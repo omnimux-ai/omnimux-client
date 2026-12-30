@@ -251,6 +251,14 @@ const section = z.strictObject({
   collapsed: z.boolean().optional(),
   color: z.string().max(32).optional(),
 })
+const readinessVerificationSchema = z.strictObject({
+  id,
+  kind: z.enum(['handoff', 'end_to_end', 'publish', 'custom']),
+  summary: z.string().trim().min(1).max(300),
+  evidence: z.string().trim().min(1).max(1000),
+  verifiedBy: z.string().max(160),
+  verifiedAt: z.number().int().nonnegative(),
+})
 const room = z.strictObject({
   id,
   name: label,
@@ -265,6 +273,7 @@ const room = z.strictObject({
   extraDirs: z.array(z.string().min(1)).max(8).optional(),
   skillDirs: z.array(z.string().min(1)).max(8).optional(),
   envProfileId: z.union([id, z.null()]).optional(),
+  readinessVerification: z.array(readinessVerificationSchema).max(20).optional(),
   permission: z.string().max(64).optional(),
   sectionId: z.union([id, z.null()]).optional(),
   sessions: z.record(id, id).optional(),
