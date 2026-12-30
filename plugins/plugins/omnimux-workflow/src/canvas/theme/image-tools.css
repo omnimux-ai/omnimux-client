@@ -2438,6 +2438,9 @@
 .wf-imgtool-gridsplit-bar {
   gap: 6px;
   padding: 6px 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: calc(100vw - 24px);
 }
 
 .wf-imgtool-gridsplit-close,

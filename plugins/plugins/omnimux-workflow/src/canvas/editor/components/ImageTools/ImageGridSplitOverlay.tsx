@@ -6,7 +6,7 @@
  * `[× 宫格切分 | 已选择 N 项 | 创建分镜组 | 高清放大 v | 发送到画布]`.
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Group, Maximize2, Send, X } from 'lucide-react';
 import {
   listImageUpscaleModels,
@@ -52,6 +52,7 @@ export const ImageGridSplitOverlay: React.FC<ImageGridSplitOverlayProps> = ({
 }) => {
   const t = useT();
   const slotsCtx = useImageInlineSlots();
+  const menuWrapRef = useRef<HTMLDivElement | null>(null);
   const totalTiles = Math.max(0, rows * cols);
   const [selectedSet, setSelectedSet] = useState<Set<number>>(
     () => new Set(Array.from({ length: totalTiles }, (_, i) => i)),
@@ -83,6 +84,12 @@ export const ImageGridSplitOverlay: React.FC<ImageGridSplitOverlayProps> = ({
     return items;
   }, [catalog]);
 
+  const selectedIndices = useMemo(() => [...selectedSet].sort((a, b) => a - b), [selectedSet]);
+  const selectedCount = selectedIndices.length;
+  const disabled = selectedCount === 0;
+  const canGroup = selectedCount >= 2;
+  const hasUpscale = upscaleOptions.length > 0;
+
   useEffect(() => {
     if (!open) return;
     setSelectedSet(new Set(Array.from({ length: totalTiles }, (_, i) => i)));
@@ -90,32 +97,44 @@ export const ImageGridSplitOverlay: React.FC<ImageGridSplitOverlayProps> = ({
   }, [open, rows, cols, totalTiles]);
 
   useEffect(() => {
+    if (disabled || !hasUpscale) setMenuOpen(false);
+  }, [disabled, hasUpscale]);
+
+  // Keep Escape guard pure (read-only); keydown capture listener performs menu dismissal.
+  useEffect(() => {
     if (!open || !menuOpen || !slotsCtx) return undefined;
-    return slotsCtx.registerEscapeGuard(() => {
-      setMenuOpen(false);
-      return false;
-    });
+    return slotsCtx.registerEscapeGuard(() => false);
   }, [menuOpen, open, slotsCtx]);
 
   useEffect(() => {
     if (!open || !menuOpen) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.isComposing) {
+      if (
+        event.key === 'Escape'
+        && !event.isComposing
+        && event.keyCode !== 229
+        && !event.repeat
+      ) {
         event.preventDefault();
         event.stopPropagation();
+        event.stopImmediatePropagation?.();
         setMenuOpen(false);
       }
     };
+    const onPointerDown = (event: Event) => {
+      const target = event.target as Node | null;
+      if (target && menuWrapRef.current?.contains(target)) return;
+      setMenuOpen(false);
+    };
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('pointerdown', onPointerDown, true);
+    };
   }, [menuOpen, open]);
 
   if (!open || rows < 1 || cols < 1 || totalTiles < 2) return null;
-
-  const selectedIndices = [...selectedSet].sort((a, b) => a - b);
-  const selectedCount = selectedIndices.length;
-  const disabled = selectedCount === 0;
-  const hasUpscale = upscaleOptions.length > 0;
 
   const toggleTile = (index: number) => {
     setSelectedSet((prev) => {
@@ -128,6 +147,7 @@ export const ImageGridSplitOverlay: React.FC<ImageGridSplitOverlayProps> = ({
 
   const emitConfirm = (createGroup: boolean, upscale?: GridSplitConfirmPayload['upscale']) => {
     if (disabled) return;
+    if (createGroup && !canGroup) return;
     setMenuOpen(false);
     onConfirm({
       rows,
@@ -206,18 +226,18 @@ export const ImageGridSplitOverlay: React.FC<ImageGridSplitOverlayProps> = ({
             type="button"
             className="wf-imgtool-chip"
             data-image-gridsplit-group="true"
-            disabled={disabled}
+            disabled={!canGroup}
             onClick={() => emitConfirm(true)}
           >
             <Group size={14} aria-hidden="true" />
             <span>{t('imgTool.gridSplit.createGroup')}</span>
           </button>
-          <div className="wf-imgtool-gridsplit-menu-wrap">
+          <div ref={menuWrapRef} className="wf-imgtool-gridsplit-menu-wrap">
             <button
               type="button"
               className="wf-imgtool-chip"
               aria-haspopup="menu"
-              aria-expanded={menuOpen}
+              aria-expanded={menuOpen && hasUpscale && !disabled}
               data-image-gridsplit-upscale="true"
               disabled={disabled || !hasUpscale}
               title={!hasUpscale ? t('imgTool.gridSplit.upscaleUnavailable') : undefined}
@@ -227,7 +247,7 @@ export const ImageGridSplitOverlay: React.FC<ImageGridSplitOverlayProps> = ({
               <span>{t('imgTool.gridSplit.hdUpscale')}</span>
               <ChevronDown size={13} aria-hidden="true" />
             </button>
-            {menuOpen && hasUpscale ? (
+            {menuOpen && hasUpscale && !disabled ? (
               <div
                 className="wf-imgtool-gridsplit-menu"
                 role="menu"

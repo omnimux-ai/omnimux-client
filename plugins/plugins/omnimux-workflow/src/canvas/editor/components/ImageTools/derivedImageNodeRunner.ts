@@ -456,41 +456,49 @@ export async function runLocalGridSplitTool(input: {
           },
         });
         useCanvasStore.getState().applyCanvasInputMutation({ nodePatches: patches as never[] });
+        succeededIds.push(tile.nodeId);
         if (input.upscale) {
-          const liveStore = useCanvasStore.getState();
-          const tileNode = liveStore.nodes.find((n) => n.id === tile.nodeId);
-          if (tileNode) {
-            const tilePos = tileNode.position ?? { x: 0, y: 0 };
-            const upPlan = planImageUpscaleNode({
-              sourceImageNodeId: tile.nodeId,
-              sourcePosition: tilePos,
-              sourceNodeWidth: plan.tileWidth,
-              parentGroupId: tileNode.parentId,
-              label: `${tile.label} ${input.upscale.labelSuffix}`,
-              model: input.upscale.model,
-              validatedParams: input.upscale.validatedParams,
-              aspectWidth: item.width,
-              aspectHeight: item.height,
-              currentNodes: liveStore.nodes as unknown as ImageToolGraphNode[],
-            });
-            const upNodes = upPlan.addNodes.map((n) => ({
-              ...n,
-              selected: false,
-              data: { ...(n.data ?? {}), __workspaceId: input.workspaceId },
-            }));
-            const upGroupPatches = computeGroupExpansionPatches(
-              liveStore.nodes,
-              tileNode.parentId,
-              upNodes,
-            );
-            liveStore.applyCanvasInputMutation({
-              addNodes: upNodes as never[],
-              addEdges: upPlan.addEdges as never[],
-              nodePatches: upGroupPatches as never[],
-            });
+          try {
+            const liveStore = useCanvasStore.getState();
+            const tileNode = liveStore.nodes.find((n) => n.id === tile.nodeId);
+            if (tileNode) {
+              const tilePos = tileNode.position ?? { x: 0, y: 0 };
+              const upPlan = planImageUpscaleNode({
+                sourceImageNodeId: tile.nodeId,
+                sourcePosition: tilePos,
+                sourceNodeWidth: plan.tileWidth,
+                parentGroupId: tileNode.parentId,
+                label: `${tile.label} ${input.upscale.labelSuffix}`,
+                model: input.upscale.model,
+                validatedParams: input.upscale.validatedParams,
+                aspectWidth: item.width,
+                aspectHeight: item.height,
+                currentNodes: liveStore.nodes as unknown as ImageToolGraphNode[],
+              });
+              const upNodes = upPlan.addNodes.map((n) => ({
+                ...n,
+                selected: false,
+                data: { ...(n.data ?? {}), __workspaceId: input.workspaceId },
+              }));
+              const upGroupPatches = computeGroupExpansionPatches(
+                liveStore.nodes,
+                tileNode.parentId,
+                upNodes,
+              );
+              const upApplied = liveStore.applyCanvasInputMutation({
+                addNodes: upNodes as never[],
+                addEdges: upPlan.addEdges as never[],
+                nodePatches: upGroupPatches as never[],
+              });
+              if (upApplied.status !== 'allowed') {
+                input.onError('Upscale node creation skipped');
+              }
+            }
+          } catch (upErr) {
+            const upMsg = upErr instanceof Error && upErr.message ? upErr.message : 'Upscale node creation failed';
+            input.onError(upMsg);
           }
         }
-        succeededIds.push(tile.nodeId);
       } catch (error) {
         if (controller.signal.aborted || isAbortError(error) || !isImageTaskTargetLive(input.workspaceId, tile.nodeId, input.getCurrentWorkspaceId)) {
           continue;

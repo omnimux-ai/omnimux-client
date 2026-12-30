@@ -12,6 +12,7 @@ export const GRID_SPLIT_MIN_DIM = 1;
 export const GRID_SPLIT_MAX_DIM = 5;
 export const GRID_SPLIT_ORIGIN = 'image_grid_split';
 const GRID_GROUP_PADDING = 32;
+const GRID_MATERIAL_HEADER_OFFSET = 28;
 
 export const GRID_SPLIT_PRESETS: readonly { rows: number; cols: number; labelKey: string }[] = Object.freeze([
   { rows: 2, cols: 2, labelKey: 'imgTool.gridSplit.preset2x2' },
@@ -245,9 +246,10 @@ export function planGridSplitDownstream(input: {
       maxY = Math.max(maxY, y + h);
     }
     const groupX = minX - GRID_GROUP_PADDING;
-    const groupY = minY - GRID_GROUP_PADDING;
+    // Account for external 28px NodeHeader above top-row material cards (matches calculateGroupBounds).
+    const groupY = minY - GRID_MATERIAL_HEADER_OFFSET - GRID_GROUP_PADDING;
     const groupW = Math.max(240, maxX - minX + GRID_GROUP_PADDING * 2);
-    const groupH = Math.max(200, maxY - minY + GRID_GROUP_PADDING * 2);
+    const groupH = Math.max(200, maxY - (minY - GRID_MATERIAL_HEADER_OFFSET) + GRID_GROUP_PADDING * 2);
     const groupId = input.createGroupId?.()
       ?? `group_grid_${stamp}_${Math.random().toString(36).slice(2, 6)}`;
     const groupNode: ImageToolGraphNode = {

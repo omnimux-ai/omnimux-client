@@ -13,3 +13,10 @@
 ## 免调研声明
 
 本 PR 为 #1602 八步拆分规划中的第 3 步，沿用已合入的 `specs/img-tools-inline-carrier-foundation.spec.md`（PR #1611）与 `specs/img-tools-inline-crop-annotate.spec.md`（PR #1643）决策及 `https://www.libtv.com` 实机交互基准，不新增外部依赖、不改变公共网关协议。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-workflow/src/shared/imageTools/inlineCarrier.test.mjs` :: `isMigratedInlineImageToolMode activates only crop and annotate in PR 2`
+  - 原断言：校验 `INLINE_MIGRATED_IMAGE_TOOL_MODES` 仅包含 `['annotate', 'crop']`。
+  - 变更理由：本 PR 按 #1602 第 3 步将 `grid_split` 迁入 `INLINE_MIGRATED_IMAGE_TOOL_MODES`，测试集合与用例标题同步更新以覆盖新增已迁移模式。
+  - 新期望证据：用例重命名为 `isMigratedInlineImageToolMode activates crop, annotate, and grid_split in PR 3`，断言 `['annotate', 'crop', 'grid_split']` 均为已迁出内联模式且 `erase` / `multi_angle` 仍未迁出。

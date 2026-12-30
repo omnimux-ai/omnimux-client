@@ -163,7 +163,7 @@ test('ImageGridSplitOverlay renders selectable inline cells, toggles count, disa
   assert.equal(host.querySelector('[data-image-gridsplit-count]').getAttribute('data-image-gridsplit-count'), '4');
   assert.equal(host.querySelector('[data-image-gridsplit-upscale]').disabled, true);
 
-  // Deselect tile 0 and tile 2
+  // Deselect tile 0 and tile 2 -> 2 left (canGroup true)
   await act(async () => {
     host.querySelector('[data-grid-tile-index="0"]').click();
     host.querySelector('[data-grid-tile-index="2"]').click();
@@ -178,9 +178,16 @@ test('ImageGridSplitOverlay renders selectable inline cells, toggles count, disa
   assert.deepEqual(confirmed[0].selectedIndices, [1, 3]);
   assert.equal(confirmed[0].createGroup, true);
 
-  // Deselect remaining tiles -> actions disabled
+  // Deselect down to 1 tile -> createGroup disabled, sendToCanvas still enabled
   await act(async () => {
     host.querySelector('[data-grid-tile-index="1"]').click();
+  });
+  assert.equal(host.querySelector('[data-image-gridsplit-count]').getAttribute('data-image-gridsplit-count'), '1');
+  assert.equal(host.querySelector('[data-image-gridsplit-group]').disabled, true);
+  assert.equal(host.querySelector('[data-image-gridsplit-send]').disabled, false);
+
+  // Deselect last tile -> all actions disabled
+  await act(async () => {
     host.querySelector('[data-grid-tile-index="3"]').click();
   });
   assert.equal(host.querySelector('[data-image-gridsplit-count]').getAttribute('data-image-gridsplit-count'), '0');
@@ -232,7 +239,15 @@ test('ImageGridSplitOverlay Escape closes upscale menu before dismissing session
   assert.equal(host.querySelector('[data-image-gridsplit-upscale-menu]'), null);
   assert.equal(closes, 0);
 
-  // Re-open menu and choose 4K
+  // Re-open menu, deselect all tiles -> menu auto-closes
+  await act(async () => { upscaleBtn.click(); });
+  assert.ok(host.querySelector('[data-image-gridsplit-upscale-menu]'));
+  await act(async () => {
+    for (const i of [0, 1, 2, 3]) host.querySelector(`[data-grid-tile-index="${i}"]`).click();
+  });
+  assert.equal(host.querySelector('[data-image-gridsplit-upscale-menu]'), null);
+  // Restore tile 0 and confirm 4K upscale
+  await act(async () => { host.querySelector('[data-grid-tile-index="0"]').click(); });
   await act(async () => { upscaleBtn.click(); });
   await act(async () => {
     host.querySelector('[data-image-gridsplit-upscale-option="upscaler-live:4K"]').click();
@@ -240,4 +255,10 @@ test('ImageGridSplitOverlay Escape closes upscale menu before dismissing session
   assert.equal(confirmed.length, 1);
   assert.equal(confirmed[0].upscale?.model.modelId, 'upscaler-live');
   assert.deepEqual(confirmed[0].upscale?.validatedParams, { resolution: '4K' });
+
+  // 2nd Escape after menu closed dismisses the session
+  await act(async () => {
+    window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  });
+  assert.equal(closes, 1);
 });

@@ -167,6 +167,8 @@ test('planGridSplitDownstream wraps selected tiles in a parent group node before
   assert.equal(groupNode.id, 'grp_storyboard_1');
   assert.equal(groupNode.data.title, '分镜组');
   assert.deepEqual(groupNode.data.nodeIds, ['g_0_0', 'g_0_1', 'g_1_0']);
+  assert.equal(groupNode.position.y, -60, 'groupY shifts up by 28px headerOffset + 32px padding');
+  assert.equal(grouped.addNodes[1].position.y, 60, 'top-row child leaves 60px (32px pad + 28px header)');
   for (const child of grouped.addNodes.slice(1)) {
     assert.equal(child.parentId, 'grp_storyboard_1');
     assert.equal(child.extent, 'parent');
