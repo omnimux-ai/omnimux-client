@@ -541,6 +541,36 @@ jobs:
           OMNIMUX_STYLE_PROBE_RETRY: '1'
         run: node --test plugins/omnimux-viewer/src/media-viewer/session-highlights-lineage.e2e.test.js
 
+      - name: Resolve Playwright Chromium version for browser pairing E2E
+        id: pairing-playwright
+        if: matrix.shard == 'rest'
+        run: |
+          PW_VERSION="$(node -e "console.log(require('./plugins/omnimux-browser/node_modules/playwright-core/package.json').version)")"
+          test -n "$PW_VERSION"
+          echo "version=$PW_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright Chromium for browser pairing E2E
+        id: pairing-playwright-cache
+        if: matrix.shard == 'rest'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-chromium-${{ steps.pairing-playwright.outputs.version }}
+
+      - name: Install Playwright Chromium for browser pairing E2E
+        if: matrix.shard == 'rest'
+        timeout-minutes: 5
+        run: |
+          ./plugins/omnimux-browser/node_modules/.bin/playwright-core install --no-shell chromium
+          sudo env "PATH=$PATH" ./plugins/omnimux-browser/node_modules/.bin/playwright-core install-deps chromium
+
+      - name: Browser extension real-host pairing E2E
+        if: matrix.shard == 'rest'
+        timeout-minutes: 5
+        env:
+          OMNIMUX_REQUIRE_BROWSER_E2E: '1'
+        run: corepack pnpm --config.verify-deps-before-run=false --filter omnimux-browser run test:e2e:pairing
+
       - name: Stage plugin test logs for artifact upload
         if: ${{ always() }}
         run: |
