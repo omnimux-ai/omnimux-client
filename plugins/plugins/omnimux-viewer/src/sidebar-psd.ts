@@ -10,7 +10,7 @@ import { deflateSync } from 'node:zlib'
 
 export const PSD_MAX_FILE_BYTES = 100 * 1024 * 1024
 export const PSD_MAX_DIMENSION = 16_384
-export const PSD_MAX_PIXELS = 64 * 1024 * 1024
+export const PSD_MAX_PIXELS = 16 * 1024 * 1024
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256)
@@ -167,8 +167,8 @@ export function decodePsdToPngBuffer(buffer: Uint8Array): Buffer | null {
   const pixelCount = width * height
   const rgba = new Uint8Array(pixelCount * 4)
   const readSample = (plane: number, idx: number): number => {
-    const byteOffset = plane * planeBytes + idx * bytesPerSample
-    return depth === 16 ? planeData[byteOffset]! : planeData[byteOffset]!
+    // PSD stores big-endian samples, so byteOffset holds the high 8 bits for both 8-bit and 16-bit depth.
+    return planeData[plane * planeBytes + idx * bytesPerSample]!
   }
 
   for (let i = 0; i < pixelCount; i++) {

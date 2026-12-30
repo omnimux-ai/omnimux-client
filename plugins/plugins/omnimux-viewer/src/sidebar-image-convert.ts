@@ -54,7 +54,18 @@ async function trySipsToPng(inputPath: string, outputPath: string): Promise<bool
   }
 }
 
+let pruneInFlight: Promise<void> | null = null
+
 async function pruneImageCache(cacheDir: string): Promise<void> {
+  if (pruneInFlight) return pruneInFlight
+  const task = pruneImageCacheUnlocked(cacheDir).finally(() => {
+    if (pruneInFlight === task) pruneInFlight = null
+  })
+  pruneInFlight = task
+  return task
+}
+
+async function pruneImageCacheUnlocked(cacheDir: string): Promise<void> {
   let names: string[]
   try {
     names = await readdir(cacheDir)

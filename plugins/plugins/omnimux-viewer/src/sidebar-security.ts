@@ -113,6 +113,7 @@ export async function readBoundedJsonBody(
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
       total += buf.byteLength
       if (total > maxBytes) {
+        req.destroy()
         return { ok: false, status: 413, code: 'payload-too-large', message: 'Request body exceeds limit' }
       }
       chunks.push(buf)
@@ -141,6 +142,7 @@ const SENSITIVE_EXACT_NAMES = new Set([
   '.git-credentials',
   '.dsh-viewer-asset-key',
   'credentials',
+  'credentials.json',
   'id_rsa',
   'id_dsa',
   'id_ecdsa',
@@ -189,13 +191,7 @@ export function isSensitiveFilePath(canonicalPath: string, dshHomeDir?: string):
   if (dshHomeDir && dshHomeDir.trim().length > 0) {
     const homeNorm = dshHomeDir.replace(/\\/g, '/').replace(/\/+$/, '')
     if (norm === homeNorm || norm.startsWith(`${homeNorm}/`)) {
-      const rel = norm.slice(homeNorm.length + 1).toLowerCase()
-      if (
-        rel.startsWith('.')
-        || /(?:^|\/)(?:token|secret|credential|cookie|key|auth)(?:s)?(?:[._/-]|$)/i.test(rel)
-      ) {
-        return true
-      }
+      return true
     }
   }
   return false

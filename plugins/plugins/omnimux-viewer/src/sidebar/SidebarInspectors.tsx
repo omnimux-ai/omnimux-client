@@ -455,14 +455,14 @@ export function SidebarFontBody({ resourceAddress, content, t }: SidebarInspecto
   const [sampleText, setSampleText] = useState('OmniMux 字体排版与预览样例 ABC abc 123456')
   const [meta, setMeta] = useState<{ ext?: string; bytes?: number }>({})
   const revision = content.kind === 'renderer' ? (content.revision ?? 0) : 0
-  const cbRef = useRef({ loaded: content.loaded, failed: content.failed })
-  cbRef.current = { loaded: content.loaded, failed: content.failed }
+  const cbRef = useRef({ loaded: content.loaded, failed: content.failed, t })
+  cbRef.current = { loaded: content.loaded, failed: content.failed, t }
 
   useEffect(() => {
     const parsed = parseSidebarFileAddress(resourceAddress)
     if (!parsed) {
       setLoading(false)
-      setError(t('sidebar.loadFailed'))
+      setError(cbRef.current.t('sidebar.loadFailed'))
       cbRef.current.failed?.()
       return
     }
@@ -487,7 +487,7 @@ export function SidebarFontBody({ resourceAddress, content, t }: SidebarInspecto
         if (controller.signal.aborted) return
         if (!res.ok || !res.url) {
           setLoading(false)
-          setError(res.message || t('sidebar.loadFailed'))
+          setError(res.message || cbRef.current.t('sidebar.loadFailed'))
           cbRef.current.failed?.()
           return
         }
@@ -507,7 +507,7 @@ export function SidebarFontBody({ resourceAddress, content, t }: SidebarInspecto
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
         setLoading(false)
-        setError(err instanceof Error ? err.message : t('sidebar.loadFailed'))
+        setError(err instanceof Error ? err.message : cbRef.current.t('sidebar.loadFailed'))
         cbRef.current.failed?.()
       })
 
@@ -517,7 +517,7 @@ export function SidebarFontBody({ resourceAddress, content, t }: SidebarInspecto
         document.fonts.delete(loadedFace)
       }
     }
-  }, [resourceAddress, revision, t])
+  }, [resourceAddress, revision])
 
   const retryLoad = useCallback(() => {
     if (content.reload) content.reload()

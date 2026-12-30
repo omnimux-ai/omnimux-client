@@ -7,7 +7,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import { open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dirname, extname, join } from 'node:path'
 import { checkHostRequestRejection, type HostConnection } from './asset-route.ts'
@@ -91,10 +91,13 @@ async function readUtf8TextFile(filePath: string, size: number): Promise<
 }
 
 async function atomicWriteUtf8(filePath: string, content: string): Promise<{ hash: string; bytes: number; version: string }> {
+  const existingInfo = await stat(filePath)
+  const preservedMode = existingInfo.mode & 0o777
   const buf = Buffer.from(content, 'utf8')
   const tmpPath = join(dirname(filePath), `.omnimux-edit-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.tmp`)
   try {
-    await writeFile(tmpPath, buf, { mode: 0o644 })
+    await writeFile(tmpPath, buf, { mode: preservedMode, flag: 'wx' })
+    await chmod(tmpPath, preservedMode)
     await rename(tmpPath, filePath)
   } catch (err) {
     await rm(tmpPath, { force: true }).catch(() => {})
@@ -207,13 +210,23 @@ function wrapSidebarPost(
     try {
       await handler(parsed.body, req, res)
     } catch (err) {
+      console.error('[omnimux-viewer/sidebar-routes] unexpected error:', err)
       sendJson(res, 500, {
         ok: false,
         code: 'internal-error',
-        message: err instanceof Error ? err.message : 'Unexpected server error',
+        message: 'Unexpected server error',
       })
     }
   }
+}
+
+function parseOptionalHostId(body: Record<string, unknown>, res: ServerResponse): { ok: true; hostId?: string } | { ok: false } {
+  if (body.hostId === undefined) return { ok: true }
+  if (typeof body.hostId !== 'string') {
+    sendJson(res, 400, { ok: false, code: 'invalid-host-id', message: 'hostId must be a string' })
+    return { ok: false }
+  }
+  return { ok: true, hostId: body.hostId }
 }
 
 export function createSidebarRoutes(deps: SidebarRoutesDeps): readonly {
@@ -224,10 +237,12 @@ export function createSidebarRoutes(deps: SidebarRoutesDeps): readonly {
     {
       path: SIDEBAR_MEDIA_ROUTE,
       handler: wrapSidebarPost(deps, async (body, _req, res) => {
+        const hostIdArg = parseOptionalHostId(body, res)
+        if (!hostIdArg.ok) return
         const auth = await authorizeSidebarFile({
           sessionId: String(body.sessionId ?? ''),
           path: String(body.path ?? ''),
-          ...(typeof body.hostId === 'string' ? { hostId: body.hostId } : {}),
+          ...(hostIdArg.hostId !== undefined ? { hostId: hostIdArg.hostId } : {}),
           dshHomeDir: deps.dshHomeDir,
           getWorkspaceFiles: deps.getWorkspaceFiles,
         })
@@ -311,10 +326,12 @@ export function createSidebarRoutes(deps: SidebarRoutesDeps): readonly {
     {
       path: SIDEBAR_ARCHIVE_ROUTE,
       handler: wrapSidebarPost(deps, async (body, _req, res) => {
+        const hostIdArg = parseOptionalHostId(body, res)
+        if (!hostIdArg.ok) return
         const auth = await authorizeSidebarFile({
           sessionId: String(body.sessionId ?? ''),
           path: String(body.path ?? ''),
-          ...(typeof body.hostId === 'string' ? { hostId: body.hostId } : {}),
+          ...(hostIdArg.hostId !== undefined ? { hostId: hostIdArg.hostId } : {}),
           dshHomeDir: deps.dshHomeDir,
           getWorkspaceFiles: deps.getWorkspaceFiles,
         })
@@ -329,10 +346,12 @@ export function createSidebarRoutes(deps: SidebarRoutesDeps): readonly {
     {
       path: SIDEBAR_SQLITE_ROUTE,
       handler: wrapSidebarPost(deps, async (body, _req, res) => {
+        const hostIdArg = parseOptionalHostId(body, res)
+        if (!hostIdArg.ok) return
         const auth = await authorizeSidebarFile({
           sessionId: String(body.sessionId ?? ''),
           path: String(body.path ?? ''),
-          ...(typeof body.hostId === 'string' ? { hostId: body.hostId } : {}),
+          ...(hostIdArg.hostId !== undefined ? { hostId: hostIdArg.hostId } : {}),
           dshHomeDir: deps.dshHomeDir,
           getWorkspaceFiles: deps.getWorkspaceFiles,
         })
@@ -359,10 +378,12 @@ export function createSidebarRoutes(deps: SidebarRoutesDeps): readonly {
     {
       path: SIDEBAR_READ_TEXT_ROUTE,
       handler: wrapSidebarPost(deps, async (body, _req, res) => {
+        const hostIdArg = parseOptionalHostId(body, res)
+        if (!hostIdArg.ok) return
         const auth = await authorizeSidebarFile({
           sessionId: String(body.sessionId ?? ''),
           path: String(body.path ?? ''),
-          ...(typeof body.hostId === 'string' ? { hostId: body.hostId } : {}),
+          ...(hostIdArg.hostId !== undefined ? { hostId: hostIdArg.hostId } : {}),
           dshHomeDir: deps.dshHomeDir,
           getWorkspaceFiles: deps.getWorkspaceFiles,
         })
@@ -389,10 +410,12 @@ export function createSidebarRoutes(deps: SidebarRoutesDeps): readonly {
     {
       path: SIDEBAR_WRITE_TEXT_ROUTE,
       handler: wrapSidebarPost(deps, async (body, _req, res) => {
+        const hostIdArg = parseOptionalHostId(body, res)
+        if (!hostIdArg.ok) return
         const auth = await authorizeSidebarFile({
           sessionId: String(body.sessionId ?? ''),
           path: String(body.path ?? ''),
-          ...(typeof body.hostId === 'string' ? { hostId: body.hostId } : {}),
+          ...(hostIdArg.hostId !== undefined ? { hostId: hostIdArg.hostId } : {}),
           requireWritableRoot: true,
           dshHomeDir: deps.dshHomeDir,
           getWorkspaceFiles: deps.getWorkspaceFiles,
@@ -417,7 +440,15 @@ export function createSidebarRoutes(deps: SidebarRoutesDeps): readonly {
         }
         const expectedHash = typeof body.expectedHash === 'string' ? body.expectedHash : undefined
         const force = body.force === true
-        if (!force && expectedHash !== undefined && expectedHash !== current.hash) {
+        if (!force && expectedHash === undefined) {
+          sendJson(res, 400, {
+            ok: false,
+            code: 'missing-expected-hash',
+            message: 'expectedHash is required unless force is true',
+          })
+          return
+        }
+        if (!force && expectedHash !== current.hash) {
           sendJson(res, 409, {
             ok: false,
             code: 'version-conflict',

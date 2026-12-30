@@ -185,6 +185,7 @@ function parseTarBuffer(buf: Buffer, format: string): ArchiveListingResult {
   let unsafeCount = 0
   let truncated = false
   let pendingPaxPath: string | undefined
+  let pendingGnuLongName: string | undefined
 
   while (pos + 512 <= buf.length) {
     const header = buf.subarray(pos, pos + 512)
@@ -206,13 +207,21 @@ function parseTarBuffer(buf: Buffer, format: string): ArchiveListingResult {
       continue
     }
 
-    if (typeFlag !== 'g' && typeFlag !== 'L') {
+    if (typeFlag === 'L') {
+      const longRaw = buf.subarray(pos, Math.min(pos + size, buf.length)).toString('utf8').replace(/\0+$/, '')
+      if (longRaw) pendingGnuLongName = longRaw
+      pos += paddedSize
+      continue
+    }
+
+    if (typeFlag !== 'g') {
       if (entries.length >= ARCHIVE_MAX_ENTRIES) {
         truncated = true
         break
       }
-      const entryPath = pendingPaxPath ?? (prefix ? `${prefix}/${rawName}` : rawName)
+      const entryPath = pendingPaxPath ?? pendingGnuLongName ?? (prefix ? `${prefix}/${rawName}` : rawName)
       pendingPaxPath = undefined
+      pendingGnuLongName = undefined
       if (entryPath) {
         const isDir = typeFlag === '5' || entryPath.endsWith('/')
         const unsafePath = isUnsafeArchivePath(entryPath)
@@ -363,8 +372,8 @@ async function readTarOrGzipEntries(filePath: string, lowerName: string): Promis
 async function probeWithCli(filePath: string, format: string): Promise<ArchiveInspectResult> {
   const candidates: { bin: string; args: string[]; kind: 'tar' | '7z' }[] = [
     { bin: 'bsdtar', args: ['-tvf', filePath], kind: 'tar' },
-    { bin: '7z', args: ['l', '-slt', filePath], kind: '7z' },
-    { bin: '7zz', args: ['l', '-slt', filePath], kind: '7z' },
+    { bin: '7z', args: ['l', '-slt', '-p', '--', filePath], kind: '7z' },
+    { bin: '7zz', args: ['l', '-slt', '-p', '--', filePath], kind: '7z' },
   ]
   let lastError: string | undefined
   for (const candidate of candidates) {
@@ -385,8 +394,11 @@ async function probeWithCli(filePath: string, format: string): Promise<ArchiveIn
           if (!m) continue
           const isDir = m[1] === 'd'
           const size = Number(m[2]) || 0
-          const entryPath = m[3]!.trim()
-          const unsafePath = isUnsafeArchivePath(entryPath)
+          const rawEntryPath = m[3]!.trim()
+          const arrowIdx = m[1] === 'l' ? rawEntryPath.indexOf(' -> ') : -1
+          const entryPath = arrowIdx >= 0 ? rawEntryPath.slice(0, arrowIdx) : rawEntryPath
+          const linkTarget = arrowIdx >= 0 ? rawEntryPath.slice(arrowIdx + 4) : ''
+          const unsafePath = isUnsafeArchivePath(entryPath) || (linkTarget.length > 0 && isUnsafeArchivePath(linkTarget))
           if (unsafePath) unsafeCount++
           totalBytes += size
           entries.push({ path: entryPath, isDir, size, unsafePath })

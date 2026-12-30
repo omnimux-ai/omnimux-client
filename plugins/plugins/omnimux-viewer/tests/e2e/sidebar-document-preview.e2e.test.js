@@ -424,8 +424,15 @@ test('real browser E2E: right-sidebar media, PSD, ZIP, SQLite, font, header edit
     page.on('pageerror', err => pageErrors.push(err.message))
     await page.goto(baseUrl)
 
-    // 1. Video streaming & codec error fallback
+    // 1. Video streaming (assert HTTP 206 Range response) & codec error fallback
     if (hasMp4) {
+      const rangeStatuses = []
+      const onResp = (resp) => {
+        if (resp.url().includes('/omnimux-viewer/asset') && resp.request().headers().range) {
+          rangeStatuses.push(resp.status())
+        }
+      }
+      page.on('response', onResp)
       await page.evaluate((p) => window.__mountView('media', p), mp4Path)
       await page.waitForSelector('video', { timeout: 10_000 })
       const videoDims = await page.evaluate(async () => {
@@ -435,7 +442,9 @@ test('real browser E2E: right-sidebar media, PSD, ZIP, SQLite, font, header edit
         }
         return { w: v.videoWidth, h: v.videoHeight, d: v.duration }
       })
+      page.off('response', onResp)
       assert.ok(videoDims.w > 0 && videoDims.h > 0, `expected video frame dims, got ${JSON.stringify(videoDims)}`)
+      assert.ok(rangeStatuses.includes(206), `expected HTTP 206 Range response for video, got ${JSON.stringify(rangeStatuses)}`)
       if (screenshotDir) {
         await page.screenshot({ path: join(screenshotDir, 'e2e-real-dark-video.png') })
       }

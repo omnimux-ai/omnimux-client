@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -128,12 +128,19 @@ test('sidebar security blocks sensitive files, symlinks, remote hosts, outside w
     symlinkSync(outside, linkDir)
     const keyFile = join(home, '.dsh-viewer-asset-key')
     writeFileSync(keyFile, 'dummy')
+    const stateFile = join(home, 'config.yaml')
+    writeFileSync(stateFile, 'secret: state\n')
+    const execScript = join(ws, 'run.sh')
+    writeFileSync(execScript, '#!/bin/sh\necho hi\n')
+    chmodSync(execScript, 0o755)
 
     assert.equal(isSensitiveFilePath('/Users/demo/.ssh/id_rsa'), true)
     assert.equal(isSensitiveFilePath('/Users/demo/project/.env.production'), true)
     assert.equal(isSensitiveFilePath('/Users/demo/project/.env.example'), false)
     assert.equal(isSensitiveFilePath('/Users/demo/project/cert.pem'), true)
+    assert.equal(isSensitiveFilePath('/Users/demo/project/credentials.json'), true)
     assert.equal(isSensitiveFilePath(keyFile, home), true)
+    assert.equal(isSensitiveFilePath(stateFile, home), true)
 
     await withServer({ workspaceDir: ws, dshHomeDir: home, connection: { requestRejection: () => undefined } }, async (base) => {
       // Sensitive .env blocked
@@ -143,6 +150,34 @@ test('sidebar security blocks sensitive files, symlinks, remote hosts, outside w
         body: JSON.stringify({ sessionId: 'sess-ok', path: envFile }),
       })
       assert.equal(envRes.status, 403)
+
+      // Non-dotfile state under $DSH_HOME blocked
+      const dshStateRes = await fetch(`${base}${SIDEBAR_READ_TEXT_ROUTE}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: 'sess-ok', path: stateFile }),
+      })
+      assert.equal(dshStateRes.status, 403)
+
+      // Spoofed x-forwarded-host cannot bypass Origin vs Host check
+      const fwdRes = await fetch(`${base}${SIDEBAR_READ_TEXT_ROUTE}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'http://evil.example',
+          'x-forwarded-host': 'evil.example',
+        },
+        body: JSON.stringify({ sessionId: 'sess-ok', path: okFile }),
+      })
+      assert.equal(fwdRes.status, 403)
+
+      // Non-string hostId rejected with 400 (never silently dropped)
+      const badHostIdRes = await fetch(`${base}${SIDEBAR_MEDIA_ROUTE}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: 'sess-ok', path: okFile, hostId: 123 }),
+      })
+      assert.equal(badHostIdRes.status, 400)
 
       // Symlink target blocked
       const symRes = await fetch(`${base}${SIDEBAR_READ_TEXT_ROUTE}`, {
@@ -164,7 +199,7 @@ test('sidebar security blocks sensitive files, symlinks, remote hosts, outside w
       const outsideWrite = await fetch(`${base}${SIDEBAR_WRITE_TEXT_ROUTE}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ sessionId: 'sess-ok', path: outFile, content: 'hacked' }),
+        body: JSON.stringify({ sessionId: 'sess-ok', path: outFile, content: 'hacked', expectedHash: 'x' }),
       })
       assert.equal(outsideWrite.status, 403)
 
@@ -172,11 +207,11 @@ test('sidebar security blocks sensitive files, symlinks, remote hosts, outside w
       const ancestorWrite = await fetch(`${base}${SIDEBAR_WRITE_TEXT_ROUTE}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ sessionId: 'sess-ok', path: join(linkDir, 'external.txt'), content: 'hacked' }),
+        body: JSON.stringify({ sessionId: 'sess-ok', path: join(linkDir, 'external.txt'), content: 'hacked', expectedHash: 'x' }),
       })
       assert.equal(ancestorWrite.status, 403)
 
-      // Normal read -> save -> external modify -> 409 conflict -> force overwrite
+      // Normal read -> missing expectedHash rejected (400) -> save -> external modify -> 409 conflict -> force overwrite
       const read1 = await fetch(`${base}${SIDEBAR_READ_TEXT_ROUTE}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -187,6 +222,13 @@ test('sidebar security blocks sensitive files, symlinks, remote hosts, outside w
       assert.equal(r1.writable, true)
       assert.equal(r1.content, '# Initial\n')
 
+      const missingHash = await fetch(`${base}${SIDEBAR_WRITE_TEXT_ROUTE}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: 'sess-ok', path: okFile, content: '# Silent Overwrite\n' }),
+      })
+      assert.equal(missingHash.status, 400)
+
       const save1 = await fetch(`${base}${SIDEBAR_WRITE_TEXT_ROUTE}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -194,6 +236,23 @@ test('sidebar security blocks sensitive files, symlinks, remote hosts, outside w
       })
       assert.equal(save1.status, 200)
       assert.equal(readFileSync(okFile, 'utf8'), '# Updated\n')
+
+      // Preserves executable mode bits on atomic write
+      const scriptRead = await fetch(`${base}${SIDEBAR_READ_TEXT_ROUTE}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: 'sess-ok', path: execScript }),
+      })
+      const s1 = (await scriptRead.json()) as { hash: string }
+      const scriptSave = await fetch(`${base}${SIDEBAR_WRITE_TEXT_ROUTE}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: 'sess-ok', path: execScript, content: '#!/bin/sh\necho ok\n', expectedHash: s1.hash }),
+      })
+      assert.equal(scriptSave.status, 200)
+      if (process.platform !== 'win32') {
+        assert.equal(statSync(execScript).mode & 0o777, 0o755)
+      }
 
       // External update causes 409
       writeFileSync(okFile, '# External\n')

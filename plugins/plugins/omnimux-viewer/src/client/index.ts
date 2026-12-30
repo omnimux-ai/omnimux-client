@@ -187,14 +187,32 @@ export const name = 'omnimux-viewer'
 function makeLazyStageComponent(key: keyof SidebarStageComponents): ComponentType<any> {
   return function LazySidebarComponent(props: any) {
     const [mod, setMod] = useState<StageModule | null>(() => cachedStageModule)
+    const [loadErr, setLoadErr] = useState<string | null>(null)
+    const [attempt, setAttempt] = useState(0)
     useEffect(() => {
       if (mod) return undefined
       let cancelled = false
+      setLoadErr(null)
       loadStageChunk()
         .then((loaded) => { if (!cancelled) setMod(loaded) })
-        .catch(() => { /* keep empty fallback if lazy chunk fails */ })
+        .catch((err: unknown) => {
+          console.error('[omnimux-viewer/sidebar] failed to load stage chunk:', err)
+          if (!cancelled) setLoadErr(err instanceof Error ? err.message : 'Failed to load preview component')
+        })
       return () => { cancelled = true }
-    }, [mod])
+    }, [mod, attempt])
+    if (loadErr) {
+      return createElement(
+        'div',
+        { className: 'omxsv-root', 'data-omxsv-state': 'error' },
+        createElement('div', { className: 'omxsv-bannerErr' }, loadErr),
+        createElement(
+          'button',
+          { type: 'button', className: 'omxsv-pill', onClick: () => setAttempt(a => a + 1) },
+          props?.t ? props.t('state.retry') : 'Retry',
+        ),
+      )
+    }
     const Comp = mod?.[key]
     if (!Comp) return null
     return createElement(Comp, props)

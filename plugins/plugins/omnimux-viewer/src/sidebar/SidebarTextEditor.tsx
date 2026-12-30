@@ -135,8 +135,8 @@ export function SidebarTextEditorBody({ resourceAddress, content, t }: SidebarEd
   const [csvError, setCsvError] = useState<string | null>(null)
 
   const revision = content.kind === 'renderer' ? (content.revision ?? 0) : 0
-  const cbRef = useRef({ loaded: content.loaded, failed: content.failed })
-  cbRef.current = { loaded: content.loaded, failed: content.failed }
+  const cbRef = useRef({ loaded: content.loaded, failed: content.failed, t })
+  cbRef.current = { loaded: content.loaded, failed: content.failed, t }
 
   const dirty = draft !== originalText
 
@@ -172,7 +172,7 @@ export function SidebarTextEditorBody({ resourceAddress, content, t }: SidebarEd
   useEffect(() => {
     if (!parsed) {
       setLoading(false)
-      setLoadError(t('sidebar.loadFailed'))
+      setLoadError(cbRef.current.t('sidebar.loadFailed'))
       cbRef.current.failed?.()
       return
     }
@@ -194,21 +194,21 @@ export function SidebarTextEditorBody({ resourceAddress, content, t }: SidebarEd
         if (controller.signal.aborted) return
         setLoading(false)
         if (!res.ok || typeof res.content !== 'string') {
-          setLoadError(res.message || t('sidebar.loadFailed'))
+          setLoadError(res.message || cbRef.current.t('sidebar.loadFailed'))
           cbRef.current.failed?.()
           return
         }
-        hydrateFromText(res.content, res.hash, res.bytes ?? res.content.length, res.writable === true)
+        hydrateFromText(res.content, res.hash, res.bytes ?? new TextEncoder().encode(res.content).byteLength, res.writable === true)
         if (res.version) cbRef.current.loaded?.(res.version)
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
         setLoading(false)
-        setLoadError(err instanceof Error ? err.message : t('sidebar.loadFailed'))
+        setLoadError(err instanceof Error ? err.message : cbRef.current.t('sidebar.loadFailed'))
         cbRef.current.failed?.()
       })
     return () => { controller.abort() }
-  }, [parsed, revision, hydrateFromText, t])
+  }, [parsed, revision, hydrateFromText])
 
   const jsonStatus = useMemo(() => {
     if (!isJson) return null
@@ -252,7 +252,7 @@ export function SidebarTextEditorBody({ resourceAddress, content, t }: SidebarEd
       }
       setOriginalText(draft)
       setBaseHash(res.hash)
-      setBytes(res.bytes ?? draft.length)
+      setBytes(res.bytes ?? new TextEncoder().encode(draft).byteLength)
       setConflict(null)
       setSaveNotice({ kind: 'ok', text: t('sidebar.editorSaved') })
       if (res.version) cbRef.current.loaded?.(res.version)
