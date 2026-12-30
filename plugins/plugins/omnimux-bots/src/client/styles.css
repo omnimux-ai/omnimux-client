@@ -292,8 +292,6 @@ body[data-ds-dark-theme] .omx-bot-row-sub[data-urgent='true'] {
   opacity: 1;
   pointer-events: auto;
 }
-.omx-bot-line:hover .omx-bot-hover-action,
-.omx-bot-line:focus-within .omx-bot-hover-action,
 .omx-bot-section-head:hover .omx-bot-hover-action,
 .omx-bot-section-head:focus-within .omx-bot-hover-action {
   opacity: 1;
@@ -310,8 +308,8 @@ body[data-ds-dark-theme] .omx-bot-row-sub[data-urgent='true'] {
 }
 .omx-bot-line:hover > .omx-bot-session[data-row-kind='bot'] .omx-bot-row-body,
 .omx-bot-line:focus-within > .omx-bot-session[data-row-kind='bot'] .omx-bot-row-body {
-  mask-image: linear-gradient(to left, transparent 58px, currentColor 78px);
-  -webkit-mask-image: linear-gradient(to left, transparent 58px, currentColor 78px);
+  mask-image: linear-gradient(to left, transparent 30px, currentColor 50px);
+  -webkit-mask-image: linear-gradient(to left, transparent 30px, currentColor 50px);
 }
 .omx-bot-line[data-has-waits='true'] > .omx-bot-row-end-controls {
   position: static;

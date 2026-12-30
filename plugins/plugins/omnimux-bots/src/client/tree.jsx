@@ -331,7 +331,7 @@ function computeWaitingPopoverPosition(triggerEl, popoverEl) {
 }
 
 function BotRow({
-  bot, isMain, isPinned = false, readOnly = false, selected, t, createTask, openSession, onContextMenu,
+  bot, isMain, isPinned = false, readOnly = false, selected, t, openSession, onContextMenu,
   onDragStartEntry, onDragEndEntry, onHoverEnter, onHoverLeave, onDismissHover,
   statuses, approvals = [], pausedWorks = [], activity, waitingEntry, searchQuery = '',
   foldOverride, onSetFoldOverride, hideIdleTasks = false,
@@ -585,13 +585,6 @@ function BotRow({
             t={t}
           />
           <span className="omx-bot-row-end-controls">
-            <IconButton size="xs" variant="ghost" className="omx-bot-hover-action omx-bot-add-task-btn" title={t('createTask')} aria-label={t('createTask')}
-              disabled={readOnly}
-              onClick={event => {
-                event.stopPropagation()
-                onDismissHover?.()
-                createTask(() => onSetFoldOverride?.(bot.id, true))
-              }}><IconPlusOutlineRegular size={13} /></IconButton>
             <IconButton size="xs" variant="ghost" className="omx-bot-fold-btn" title={t(open ? 'collapse' : 'expand', { name: bot.name })}
               aria-label={t(open ? 'collapse' : 'expand', { name: bot.name })}
               aria-expanded={open} aria-controls={childrenId}
@@ -2274,7 +2267,6 @@ export function BotTree({
         onHoverEnter={handleRowHoverEnter}
         onHoverLeave={handleRowHoverLeave}
         onDismissHover={dismissHoverCard}
-        createTask={onCreated => setForm({ kind: 'createTask', botId: bot.id, onCreated })}
       />
     })()
 
