@@ -6,6 +6,7 @@
 import { useCallback, useMemo } from 'react';
 import { reversePromptVideo } from '../../bridge/apiClient.ts';
 import { getLocale } from '../../i18n';
+import type { VideoReversePromptIdentityMode } from '../../../shared/videoTools/reversePromptContract.ts';
 import { useCanvasStore } from '../../store/canvasStore';
 import { toast } from '../../ui';
 import {
@@ -32,6 +33,8 @@ export interface UseVideoReversePromptActionInput {
   relativePath?: string;
   sourceVideoNodeId?: string;
   sourceVideoPath?: string;
+  savedIdentityMode?: VideoReversePromptIdentityMode;
+  savedProductOrPropSwap?: string;
   getWorkspaceId: () => string | null;
   getCanvasWorkspaceId?: () => string | null;
   isTargetActive?: (workspaceId: string, nodeId: string) => boolean;
@@ -51,6 +54,8 @@ export function useVideoReversePromptAction(input: UseVideoReversePromptActionIn
     relativePath,
     sourceVideoNodeId,
     sourceVideoPath,
+    savedIdentityMode,
+    savedProductOrPropSwap,
     getWorkspaceId,
     getCanvasWorkspaceId,
     applyCanvasInputMutation,
@@ -72,7 +77,10 @@ export function useVideoReversePromptAction(input: UseVideoReversePromptActionIn
     [getCanvasWorkspaceId, getWorkspaceId],
   );
 
-  const runReversePrompt = useCallback(async () => {
+  const runReversePrompt = useCallback(async (options?: {
+    identityMode?: VideoReversePromptIdentityMode;
+    productOrPropSwap?: string;
+  }) => {
     const workspaceId = firstTrimmedString(getCanvasWorkspaceId?.(), getWorkspaceId());
     if (!workspaceId) {
       toast.error(t('reversePromptVideo.noWorkspace'));
@@ -84,6 +92,8 @@ export function useVideoReversePromptAction(input: UseVideoReversePromptActionIn
       return;
     }
 
+    const identityMode = options?.identityMode;
+    const productOrPropSwap = options?.productOrPropSwap?.trim() || undefined;
     const locale: 'zh' | 'en' = getLocale() === 'en' ? 'en' : 'zh';
     const nodeLabel = buildReversePromptNodeLabel(label, t('reversePromptVideo.nodeLabel'));
     const store = useCanvasStore.getState();
@@ -96,6 +106,8 @@ export function useVideoReversePromptAction(input: UseVideoReversePromptActionIn
       label: nodeLabel,
       runningMessage: t('reversePromptVideo.running'),
       sourceVideoPath: videoPath,
+      ...(identityMode ? { identityMode } : {}),
+      ...(productOrPropSwap ? { productOrPropSwap } : {}),
       currentNodes: store.nodes as any,
       currentEdges: store.edges as any,
     });
@@ -107,6 +119,8 @@ export function useVideoReversePromptAction(input: UseVideoReversePromptActionIn
       title: label,
       nodeLabel,
       locale,
+      ...(identityMode ? { identityMode } : {}),
+      ...(productOrPropSwap ? { productOrPropSwap } : {}),
       provision,
       fallbackError: t('reversePromptVideo.toast.failed'),
       applyCanvasInputMutation: applyCanvasInputMutation as any,
@@ -157,6 +171,8 @@ export function useVideoReversePromptAction(input: UseVideoReversePromptActionIn
       return;
     }
 
+    const identityMode = savedIdentityMode;
+    const productOrPropSwap = savedProductOrPropSwap?.trim() || undefined;
     const locale: 'zh' | 'en' = getLocale() === 'en' ? 'en' : 'zh';
     const nodeLabel = label || t('reversePromptVideo.nodeLabel');
     const sourceWidth = Number(sourceData?.nodeWidth) || nodeWidth;
@@ -167,6 +183,8 @@ export function useVideoReversePromptAction(input: UseVideoReversePromptActionIn
       label: nodeLabel,
       runningMessage: t('reversePromptVideo.running'),
       sourceVideoPath: resolvedVideoPath,
+      ...(identityMode ? { identityMode } : {}),
+      ...(productOrPropSwap ? { productOrPropSwap } : {}),
       existingNodeId: nodeId,
       currentNodes: store.nodes as any,
       currentEdges: store.edges as any,
@@ -180,6 +198,8 @@ export function useVideoReversePromptAction(input: UseVideoReversePromptActionIn
       title: typeof sourceData?.label === 'string' ? sourceData.label : label,
       nodeLabel,
       locale,
+      ...(identityMode ? { identityMode } : {}),
+      ...(productOrPropSwap ? { productOrPropSwap } : {}),
       provision,
       fallbackError: t('reversePromptVideo.toast.failed'),
       applyCanvasInputMutation: applyCanvasInputMutation as any,
@@ -196,6 +216,8 @@ export function useVideoReversePromptAction(input: UseVideoReversePromptActionIn
     label,
     nodeId,
     nodeWidth,
+    savedIdentityMode,
+    savedProductOrPropSwap,
     sourceVideoNodeId,
     sourceVideoPath,
     t,

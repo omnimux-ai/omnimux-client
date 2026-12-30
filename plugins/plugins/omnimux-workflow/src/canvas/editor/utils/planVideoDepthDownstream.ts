@@ -12,6 +12,7 @@
 
 import { buildParentGroupExpansionPatch } from './planVideoExtractionDownstream.ts';
 import { findDerivedDownstreamPosition } from './toolbarDerivedTaskContract.ts';
+import type { VideoDepthMode } from '../../../workflow/videoDepth/schema.ts';
 
 export const VIDEO_DEPTH_ORIGIN = 'video_depth';
 export const VIDEO_DEPTH_SOURCE_HANDLE = 'out';
@@ -82,6 +83,9 @@ export interface PlanVideoDepthProvisioningInput {
   parentGroupId?: string;
   label?: string;
   runningMessage?: string;
+  mode?: VideoDepthMode;
+  invert?: boolean;
+  sideBySide?: boolean;
   existingNodeId?: string;
   currentNodes: VideoDepthGraphNode[];
   currentEdges: VideoDepthGraphEdge[];
@@ -188,6 +192,9 @@ export function planVideoDepthProvisioning(
               previewUrl: undefined,
               origin: VIDEO_DEPTH_ORIGIN,
               sourceVideoNodeId: input.videoNodeId,
+              ...(input.mode ? { depthMode: input.mode } : {}),
+              ...(input.invert !== undefined ? { depthInvert: input.invert } : {}),
+              ...(input.sideBySide !== undefined ? { depthSideBySide: input.sideBySide } : {}),
             },
           },
         ],
@@ -226,6 +233,9 @@ export function planVideoDepthProvisioning(
       ...(runningMessage ? { executionProgressMessage: runningMessage } : {}),
       origin: VIDEO_DEPTH_ORIGIN,
       sourceVideoNodeId: input.videoNodeId,
+      ...(input.mode ? { depthMode: input.mode } : {}),
+      ...(input.invert !== undefined ? { depthInvert: input.invert } : {}),
+      ...(input.sideBySide !== undefined ? { depthSideBySide: input.sideBySide } : {}),
       params: {},
     },
   };

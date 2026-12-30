@@ -7,15 +7,26 @@ import React from 'react';
 import { Check, Eraser, Redo2, RotateCcw, Undo2, Volume2, VolumeX, X } from 'lucide-react';
 import { useT } from '../../../i18n';
 import { useCanvasDismissLayer } from '../../utils/canvasDismissLayer';
-import type { SubtitleRemoveMode } from '../../../../workflow/videoCleanRegion/schema.ts';
+import type {
+  SubtitleCleanMethod,
+  SubtitleRemoveMode,
+} from '../../../../workflow/videoCleanRegion/schema.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
+
+const SUBTITLE_CLEAN_METHODS: readonly { id: SubtitleCleanMethod; labelKey: string }[] = [
+  { id: 'auto', labelKey: 'removeSubtitle.methodAuto' },
+  { id: 'delogo', labelKey: 'removeSubtitle.methodDelogo' },
+  { id: 'blur', labelKey: 'removeSubtitle.methodBlur' },
+];
 
 export interface VideoSubtitleRemoveBarProps {
   mode: SubtitleRemoveMode;
+  method?: SubtitleCleanMethod;
   boxCount: number;
   canUndo: boolean;
   canRedo: boolean;
   keepAudio: boolean;
+  onSelectMethod?: (method: SubtitleCleanMethod) => void;
   onUndo: () => void;
   onRedo: () => void;
   onClear: () => void;
@@ -26,10 +37,12 @@ export interface VideoSubtitleRemoveBarProps {
 
 export const VideoSubtitleRemoveBar: React.FC<VideoSubtitleRemoveBarProps> = ({
   mode,
+  method = 'auto',
   boxCount,
   canUndo,
   canRedo,
   keepAudio,
+  onSelectMethod,
   onUndo,
   onRedo,
   onClear,
@@ -77,6 +90,28 @@ export const VideoSubtitleRemoveBar: React.FC<VideoSubtitleRemoveBarProps> = ({
             </span>
           ) : null}
         </span>
+
+        <div
+          className="wf-video-sub-bar__methods"
+          role="group"
+          aria-label={t('removeSubtitle.methodLabel')}
+        >
+          {SUBTITLE_CLEAN_METHODS.map((item) => {
+            const active = method === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`wf-video-sub-bar__method${active ? ' wf-video-sub-bar__method--active' : ''}`}
+                aria-pressed={active}
+                data-sub-method={item.id}
+                onClick={() => onSelectMethod?.(item.id)}
+              >
+                {t(item.labelKey)}
+              </button>
+            );
+          })}
+        </div>
 
         <div className="wf-video-sub-bar__actions">
           {mode === 'box' ? (

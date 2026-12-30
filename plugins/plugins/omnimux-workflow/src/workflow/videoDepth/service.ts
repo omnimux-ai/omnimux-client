@@ -6,7 +6,7 @@ import type { PersistProjectMediaFn } from '../ingest/persistProjectMedia.ts';
 import { localFileMediaUrl } from '../../shared/localMedia.ts';
 import { VideoDepthError } from './errors.ts';
 import { formatFfmpegInstallHint } from '../ffmpegHint.ts';
-import type { VideoDepthRequest, VideoDepthResult } from './schema.ts';
+import type { ParsedVideoDepthRequest, VideoDepthResult } from './schema.ts';
 
 export interface VideoDepthServiceDeps {
   store: WorkspaceStore;
@@ -76,7 +76,7 @@ export function mapVideoDepthExecutionError(error: unknown): VideoDepthError {
 }
 
 export function createVideoDepthService(deps: VideoDepthServiceDeps) {
-  return async (workspaceId: string, input: Required<VideoDepthRequest>): Promise<VideoDepthResult> => {
+  return async (workspaceId: string, input: ParsedVideoDepthRequest): Promise<VideoDepthResult> => {
     // 1. 验证工作区有效性
     deps.store.get(workspaceId);
 
@@ -123,14 +123,19 @@ export function createVideoDepthService(deps: VideoDepthServiceDeps) {
       throw new VideoDepthError('service-unavailable', '视频处理服务不可用，请检查视频插件配置', 503);
     }
 
-    // 5. 复用本地 Depth Anything 能力
+    // 5. 复用本地 Depth Anything 能力（缺省时保持最小载荷以兼容既有调用契约）
+    const depthInput: Record<string, unknown> = {
+      videoUrl: absVideoPath,
+      keepAudio: true,
+    };
+    if (input.mode) depthInput.mode = input.mode;
+    if (input.invert !== undefined) depthInput.invert = input.invert;
+    if (input.sideBySide !== undefined) depthInput.sideBySide = input.sideBySide;
+
     try {
       await videoProcess.execute({
         capability: 'video_depth',
-        input: {
-          videoUrl: absVideoPath,
-          keepAudio: true,
-        },
+        input: depthInput,
         dest: destDepthPath,
       });
     } catch (error) {
@@ -179,6 +184,9 @@ export function createVideoDepthService(deps: VideoDepthServiceDeps) {
           assetId: persisted.assetId,
           sizeBytes: persisted.sizeBytes,
           mimeType: persisted.mimeType,
+          ...(input.mode ? { mode: input.mode } : {}),
+          ...(input.invert !== undefined ? { invert: input.invert } : {}),
+          ...(input.sideBySide !== undefined ? { sideBySide: input.sideBySide } : {}),
           title: input.title,
         };
       }
@@ -188,6 +196,9 @@ export function createVideoDepthService(deps: VideoDepthServiceDeps) {
       depthPath: destDepthPath,
       mediaUrl: getMediaUrl(filename),
       previewUrl: localFileMediaUrl(destDepthPath),
+      ...(input.mode ? { mode: input.mode } : {}),
+      ...(input.invert !== undefined ? { invert: input.invert } : {}),
+      ...(input.sideBySide !== undefined ? { sideBySide: input.sideBySide } : {}),
       title: input.title,
     };
   };
