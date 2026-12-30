@@ -21,6 +21,7 @@ export const IMAGE_TOOL_CARRIER_MAP: Readonly<Record<ImageToolMode, ImageToolCar
   element_edit: 'inline',
   outpaint: 'inline',
   grid_split: 'inline',
+  layer_separation: 'inline',
   hd_upscale: 'inline',
   remove_background: 'inline',
   remove_watermark: 'inline',
@@ -44,6 +45,7 @@ export const INLINE_MIGRATED_IMAGE_TOOL_MODES: ReadonlySet<ImageToolMode> = new 
   'multi_angle',
   'relight',
   'emotion',
+  'layer_separation',
 ]);
 
 export function isMigratedInlineImageToolMode(mode: ImageToolMode): boolean {
@@ -57,6 +59,7 @@ export const INLINE_BOTTOM_PANEL_WIDTHS: Readonly<Partial<Record<ImageToolMode, 
   multi_angle: 480,
   relight: 460,
   emotion: 528,
+  layer_separation: 480,
 };
 
 export function resolveInlineBottomPanelWidth(mode: ImageToolMode): number | undefined {

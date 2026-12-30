@@ -6,6 +6,7 @@ import {
   Eraser,
   Expand,
   Grid3x3,
+  Layers,
   LayoutGrid,
   Maximize2,
   Mic,
@@ -72,6 +73,8 @@ import { planImageUpscaleNode } from '../../../../shared/imageTools/planImageUps
 import { planImageCutoutNode } from '../../../../shared/imageTools/planImageCutoutDownstream.ts';
 import { buildParentGroupExpansionPatch } from '../../utils/planVideoExtractionDownstream.ts';
 import type { ImageWatermarkSubmitPayload } from './ImageWatermarkRemoveOverlay';
+import type { LayerSeparationSubmitPayload } from './ImageLayerSeparationOverlay';
+import { runLayerSeparationTool } from './layerSeparationNodeRunner.ts';
 import { commitLipSyncNode } from '../../utils/commitLipSyncNode.ts';
 import type { MaskEditorSubmitPayload } from './ImageMaskEditorOverlay';
 import type { ElementEditSubmitPayload } from './ElementEditOverlay';
@@ -152,6 +155,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
   const maskSubmittingRef = useRef(false);
   const elementSubmittingRef = useRef(false);
   const outpaintingRef = useRef(false);
+  const layerSeparatingRef = useRef(false);
 
   useEffect(() => {
     if (mode !== 'relight') relightingRef.current = false;
@@ -181,6 +185,8 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     } else if (mode === 'outpaint' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     } else if (mode === 'remove_watermark' && (!previewUrl || isOffline || isGenerating)) {
+      setMode('idle');
+    } else if (mode === 'layer_separation' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     }
   }, [isGenerating, isOffline, mode, previewUrl]);
@@ -745,6 +751,47 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     },
     [canOperateImage, getCurrentWorkspaceId, label, nodeId, previewUrl, t, workspaceId],
   );
+  const handleSubmitLayerSeparation = useCallback(
+    (payload: LayerSeparationSubmitPayload) => {
+      if (!canOperateImage || !previewUrl || layerSeparatingRef.current) return;
+      if (!workspaceId) {
+        toast.error(t('imgTool.error.noWorkspace'));
+        return;
+      }
+      layerSeparatingRef.current = true;
+      setMode('idle');
+      const sourceNode = useCanvasStore.getState().nodes.find((n) => n.id === nodeId);
+      const sourceData = (sourceNode?.data as Record<string, unknown> | undefined) ?? {};
+      const resolvedImagePath =
+        (typeof sourceData.relativePath === 'string' && sourceData.relativePath)
+        || (typeof sourceData.mediaUrl === 'string' && sourceData.mediaUrl)
+        || (typeof sourceData.realPath === 'string' && sourceData.realPath)
+        || previewUrl;
+      const groupTitle = label
+        ? `${label} ${t('imgTool.layerSep.groupTitle')}`
+        : t('imgTool.layerSep.groupTitle');
+      void runLayerSeparationTool({
+        sourceNodeId: nodeId,
+        workspaceId,
+        imagePath: resolvedImagePath,
+        sourceLabel: label,
+        groupTitle,
+        layerLabelPrefix: t('imgTool.layerSep.layerPrefix'),
+        model: payload.model,
+        resolution: payload.resolution,
+        prompt: payload.prompt,
+        boxes: payload.boxes,
+        fallbackError: t('imgTool.layerSep.failed'),
+        createFailedError: t('imgTool.layerSep.createFailed'),
+        partialFailedMessage: (count) => t('imgTool.layerSep.partialFailed').replace('{count}', String(count)),
+        getCurrentWorkspaceId,
+        onError: (msg) => toast.error(msg || t('imgTool.layerSep.failed')),
+      }).finally(() => {
+        layerSeparatingRef.current = false;
+      });
+    },
+    [canOperateImage, getCurrentWorkspaceId, label, nodeId, previewUrl, t, workspaceId],
+  );
   const handleCreateLipSync = useCallback(() => {
     if (!canOperateImage || !previewUrl) return;
     if (getCurrentWorkspaceId && workspaceId && getCurrentWorkspaceId() !== workspaceId) {
@@ -774,6 +821,19 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       const meta = getImageToolMeta(id);
       if (!meta) return null;
       if (meta.importOnly && kind !== 'import') return null;
+      if (id === 'layer_separation') {
+        return {
+          key: 'image-layer-separation',
+          label: t('imgTool.layerSep.title'),
+          icon: Layers,
+          section: 'primary',
+          title: t('imgTool.layerSep.title'),
+          onClick: (event) => {
+            event.stopPropagation();
+            setMode('layer_separation');
+          },
+        };
+      }
       if (id === 'hd_upscale') {
         return {
           key: 'image-hd-upscale',
@@ -1004,6 +1064,14 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     const moreItems: FloatingPillMenuItem[] = [];
     for (const meta of listMoreMenuImageTools(pinnedIds)) {
       if (meta.importOnly && kind !== 'import') continue;
+      if (meta.id === 'layer_separation') {
+        moreItems.push({
+          key: 'image-layer-separation',
+          label: t('imgTool.layerSep.title'),
+          icon: Layers,
+          onClick: () => setMode('layer_separation'),
+        });
+      }
       if (meta.id === 'hd_upscale') {
         moreItems.push({
           key: 'image-hd-upscale',
@@ -1250,8 +1318,9 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     onSubmitOutpaint: handleSubmitOutpaint,
     onOutpaintError: handleOutpaintError,
     onSubmitRemoveWatermark: handleSubmitRemoveWatermark,
+    onSubmitLayerSeparation: handleSubmitLayerSeparation,
     onClose: closeMode,
-  }), [closeMode, gridSplitSpec, handleApplyCrop, handleConfirmGridSplit, handleElementEditError, handleMaskError, handleOutpaintError, handleSaveAnnotate, handleSubmitElementEdit, handleSubmitEmotion, handleSubmitMask, handleSubmitMultiAngle, handleSubmitOutpaint, handleSubmitRelight, handleSubmitRemoveWatermark, label, mode, pinnedIds, previewUrl, savePins]);
+  }), [closeMode, gridSplitSpec, handleApplyCrop, handleConfirmGridSplit, handleElementEditError, handleMaskError, handleOutpaintError, handleSaveAnnotate, handleSubmitElementEdit, handleSubmitEmotion, handleSubmitLayerSeparation, handleSubmitMask, handleSubmitMultiAngle, handleSubmitOutpaint, handleSubmitRelight, handleSubmitRemoveWatermark, label, mode, pinnedIds, previewUrl, savePins]);
 
   const inlineHostSlots = useMemo<ImageInlineHostSlots>(() => ({}), []);
 

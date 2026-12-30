@@ -118,6 +118,7 @@ export function mapValidatedPlanToVendor(args) {
   // H3 classifies image + audio as lip-sync only when there is no text.
   const isVideoUpscale = opId === 'video_upscale'
   const isImageUpscale = opId === 'image_upscale'
+  const isLayerDecomposition = opId === 'layer_decomposition'
   const suppressGenericPrompt = h3LipSync
     || (profileId === 'audioGenerate' && opId === 'voice_clone')
     || isVideoUpscale
@@ -299,6 +300,21 @@ export function mapValidatedPlanToVendor(args) {
     if (typeof extras.resolution === 'string' && extras.resolution) {
       vendor.resolution = extras.resolution.trim().toUpperCase()
       logical.resolution = vendor.resolution
+    }
+    if (typeof extras.outputFormat === 'string' && extras.outputFormat) {
+      vendor.output_format = extras.outputFormat
+      logical.outputFormat = extras.outputFormat
+    }
+  } else if (profileId === 'imageGenerate' && isLayerDecomposition) {
+    vendor.operation = 'layer_decomposition'
+    logical.operation = 'layer_decomposition'
+    if (typeof extras.resolution === 'string' && extras.resolution) {
+      vendor.resolution = extras.resolution.trim().toUpperCase()
+      logical.resolution = vendor.resolution
+    }
+    if (typeof extras.aspectRatio === 'string' && extras.aspectRatio) {
+      vendor.aspect_ratio = extras.aspectRatio.trim()
+      logical.aspectRatio = vendor.aspect_ratio
     }
     if (typeof extras.outputFormat === 'string' && extras.outputFormat) {
       vendor.output_format = extras.outputFormat

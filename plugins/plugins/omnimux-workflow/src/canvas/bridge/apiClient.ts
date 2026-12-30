@@ -579,6 +579,18 @@ export function cleanImageRegion(
   );
 }
 
+/** 图片节点：图层分离（调用 live imageGenerate layer_decomposition 并逐层容错落盘） */
+export function separateImageLayers(
+  workspaceId: string,
+  payload: import('../../workflow/layerSeparation/schema.ts').LayerSeparationRequest,
+  signal?: AbortSignal,
+): Promise<ApiResult<import('../../workflow/layerSeparation/schema.ts').LayerSeparationResponse>> {
+  return request<import('../../workflow/layerSeparation/schema.ts').LayerSeparationResponse>(
+    WORKFLOW_API_ROUTES.layerSeparation(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload, ...(signal ? { signal } : {}) },
+  );
+}
+
 export interface ProjectPageDto {
   id: string;
   title: string;

@@ -185,67 +185,124 @@ export function pickTaskId(raw) {
 }
 
 /**
- * First usable media URL from an OmniMux / OpenAI-compat envelope.
+ * All usable media URLs from an OmniMux / OpenAI-compat envelope in priority
+ * order, deduplicated while preserving order (for multi-layer outputs).
  * @param {unknown} raw
- * @returns {string | undefined}
+ * @returns {string[]}
  */
-export function pickMediaUrl(raw) {
-  if (!raw || typeof raw !== 'object') return undefined
+export function pickMediaUrls(raw) {
+  if (!raw || typeof raw !== 'object') return []
   const row = /** @type {Record<string, unknown>} */ (raw)
   const data = row.data && typeof row.data === 'object' && !Array.isArray(row.data)
     ? /** @type {Record<string, unknown>} */ (row.data)
     : undefined
   const dataRows = Array.isArray(row.data) ? row.data : undefined
-  const firstData = dataRows && dataRows[0] && typeof dataRows[0] === 'object'
-    ? /** @type {Record<string, unknown>} */ (dataRows[0])
-    : undefined
-  // Image task records contain the provider's actual output beneath data.data;
-  // prefer it over the gateway content proxy, which may lag the ready artifact.
   const providerResult = data?.data && typeof data.data === 'object' && !Array.isArray(data.data)
     ? data.data : undefined
-  const providerUrl = providerResult?.result_data?.[0]?.url ?? providerResult?.results?.[0]
-    ?? data?.result_data?.[0]?.url ?? data?.results?.[0] ?? row.result_data?.[0]?.url ?? row.results?.[0]
-  if (typeof providerUrl === 'string' && /^https?:\/\//i.test(providerUrl)) return providerUrl
-  const direct = row.videoUrl ?? row.video_url ?? row.imageUrl ?? row.image_url
-    ?? row.audioUrl ?? row.audio_url
-    ?? row.contentUrl ?? row.content_url
-    ?? row.url ?? row.result_url
-    ?? data?.videoUrl ?? data?.video_url ?? data?.imageUrl ?? data?.image_url
-    ?? data?.audioUrl ?? data?.audio_url
-    ?? data?.contentUrl ?? data?.content_url
-    ?? data?.url ?? data?.result_url
-    ?? firstData?.content_url ?? firstData?.contentUrl ?? firstData?.url
-  if (typeof direct === 'string' && direct) return direct
-  const b64 = firstData?.b64_json ?? row.b64_json ?? data?.b64_json
-  if (typeof b64 === 'string' && b64.trim()) return `data:image/png;base64,${b64.trim()}`
-  const list = row.videoUrls ?? row.video_urls ?? row.imageUrls ?? row.image_urls
-    ?? row.audioUrls ?? row.audio_urls
-    ?? row.images ?? data?.videoUrls ?? data?.video_urls ?? data?.imageUrls ?? data?.images
-    ?? data?.audioUrls ?? data?.audio_urls
-  if (Array.isArray(list) && typeof list[0] === 'string') return list[0]
-  const outputs = row.outputs
-  if (Array.isArray(outputs)) {
-    for (const item of outputs) {
-      if (item && typeof item === 'object') {
-        const link = item.content_url ?? item.contentUrl ?? item.url
-        if (typeof link === 'string' && /^https?:\/\//i.test(link)) return link
+
+  const urls = []
+  const seen = new Set()
+  const addUrl = (value) => {
+    if (typeof value !== 'string') return
+    const trimmed = value.trim()
+    if (!trimmed || seen.has(trimmed)) return
+    seen.add(trimmed)
+    urls.push(trimmed)
+  }
+  const addHttpUrl = (value) => {
+    if (typeof value === 'string' && /^https?:\/\//i.test(value.trim())) addUrl(value)
+  }
+  const addProviderList = (list) => {
+    if (!Array.isArray(list)) return
+    for (const item of list) {
+      if (typeof item === 'string') addHttpUrl(item)
+      else if (item && typeof item === 'object') addHttpUrl(item.url ?? item.content_url ?? item.contentUrl)
+    }
+  }
+
+  // Image task records contain the provider's actual outputs beneath data.data;
+  // prefer them over the gateway content proxy, which may lag ready artifacts.
+  addProviderList(providerResult?.result_data)
+  addProviderList(providerResult?.results)
+  addProviderList(data?.result_data)
+  addProviderList(data?.results)
+  addProviderList(row.result_data)
+  addProviderList(row.results)
+  if (urls.length > 0) return urls
+
+  for (const direct of [
+    row.videoUrl, row.video_url, row.imageUrl, row.image_url,
+    row.audioUrl, row.audio_url, row.contentUrl, row.content_url,
+    row.url, row.result_url,
+    data?.videoUrl, data?.video_url, data?.imageUrl, data?.image_url,
+    data?.audioUrl, data?.audio_url, data?.contentUrl, data?.content_url,
+    data?.url, data?.result_url,
+  ]) {
+    if (typeof direct === 'string' && direct.trim()) {
+      addUrl(direct)
+      break
+    }
+  }
+
+  if (dataRows) {
+    for (const entry of dataRows) {
+      if (!entry || typeof entry !== 'object') continue
+      const item = /** @type {Record<string, unknown>} */ (entry)
+      const link = item.content_url ?? item.contentUrl ?? item.url
+      if (typeof link === 'string' && link.trim()) {
+        addUrl(link)
+      } else if (typeof item.b64_json === 'string' && item.b64_json.trim()) {
+        addUrl(`data:image/png;base64,${item.b64_json.trim()}`)
       }
     }
   }
+  const topB64 = row.b64_json ?? data?.b64_json
+  if (typeof topB64 === 'string' && topB64.trim()) {
+    addUrl(`data:image/png;base64,${topB64.trim()}`)
+  }
+
+  for (const list of [
+    row.videoUrls, row.video_urls, row.imageUrls, row.image_urls,
+    row.audioUrls, row.audio_urls, row.images,
+    data?.videoUrls, data?.video_urls, data?.imageUrls, data?.images,
+    data?.audioUrls, data?.audio_urls,
+  ]) {
+    if (!Array.isArray(list)) continue
+    for (const item of list) {
+      if (typeof item === 'string') addUrl(item)
+    }
+  }
+
+  if (Array.isArray(row.outputs)) {
+    for (const item of row.outputs) {
+      if (item && typeof item === 'object') {
+        addHttpUrl(item.content_url ?? item.contentUrl ?? item.url)
+      }
+    }
+  }
+
   // AutoDL lane (`/v1/tasks/{id}/artifacts`): produced files are listed under
   // `artifacts`, each carrying a downloadable url.
   const artifacts = Array.isArray(row.artifacts) ? row.artifacts
     : Array.isArray(data?.artifacts) ? data.artifacts : undefined
   if (Array.isArray(artifacts)) {
     for (const item of artifacts) {
-      if (typeof item === 'string' && /^https?:\/\//i.test(item)) return item
-      if (item && typeof item === 'object') {
-        const link = item.content_url ?? item.contentUrl ?? item.url ?? item.download_url ?? item.downloadUrl ?? item.file_url ?? item.fileUrl
-        if (typeof link === 'string' && /^https?:\/\//i.test(link)) return link
+      if (typeof item === 'string') addHttpUrl(item)
+      else if (item && typeof item === 'object') {
+        addHttpUrl(item.content_url ?? item.contentUrl ?? item.url ?? item.download_url ?? item.downloadUrl ?? item.file_url ?? item.fileUrl)
       }
     }
   }
-  return undefined
+  return urls
+}
+
+/**
+ * First usable media URL from an OmniMux / OpenAI-compat envelope.
+ * @param {unknown} raw
+ * @returns {string | undefined}
+ */
+export function pickMediaUrl(raw) {
+  return pickMediaUrls(raw)[0]
 }
 
 /** @deprecated use pickMediaUrl */

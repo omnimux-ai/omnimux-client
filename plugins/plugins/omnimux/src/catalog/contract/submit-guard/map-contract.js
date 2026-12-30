@@ -23,6 +23,10 @@ export const DEFAULT_PROFILE_PAYLOADS = Object.freeze({
         allow: Object.freeze(['operation', 'image', 'images', 'image_urls', 'resolution', 'output_format']),
         require: Object.freeze(['operation']),
       }),
+      layer_decomposition: Object.freeze({
+        allow: Object.freeze(['operation', 'prompt', 'image', 'images', 'image_urls', 'resolution', 'aspect_ratio', 'output_format']),
+        require: Object.freeze(['operation']),
+      }),
     }),
   }),
   videoGenerate: Object.freeze({

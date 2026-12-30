@@ -2691,3 +2691,238 @@
   outline: 2px solid var(--omnimux-accent-ring, var(--dsw-alias-brand-primary));
   outline-offset: 1px;
 }
+
+/* ==================== 图层分离内联编辑 (ImageLayerSeparationOverlay) ==================== */
+
+.wf-imgtool-layer-title {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+  white-space: nowrap;
+}
+
+.wf-imgtool-layer-stage {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+
+.wf-imgtool-layer-hint {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  box-sizing: border-box;
+  max-width: calc(100% - 32px);
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--wb-border));
+  background: var(--dsw-alias-bg-elevated, var(--wb-surface-elevated));
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+  box-shadow: var(--wb-shadow-pop);
+  opacity: 0.92;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: center;
+  pointer-events: none;
+}
+
+.wf-imgtool-layer-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
+  background: var(--omnimux-accent-container, var(--dsw-alias-interactive-bg-hover));
+  border-radius: 6px;
+}
+
+.wf-imgtool-layer-box--draft {
+  pointer-events: none;
+  border-style: dashed;
+}
+
+.wf-imgtool-layer-box__badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
+  color: var(--omnimux-accent-on-solid, var(--dsw-alias-label-primary-foreground));
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  text-align: center;
+}
+
+.wf-imgtool-layer-box__delete {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: var(--dsw-alias-state-error-primary);
+  color: var(--dsw-alias-label-on-color, Canvas);
+  cursor: pointer;
+}
+
+.wf-imgtool-layer-box__delete:focus-visible {
+  outline: 2px solid var(--omnimux-accent-ring, var(--dsw-alias-brand-primary));
+  outline-offset: 1px;
+}
+
+.wf-imgtool-layer-panel {
+  max-width: calc(100vw - 24px);
+}
+
+.wf-imgtool-layer-panel__head {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wf-imgtool-layer-panel__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+}
+
+.wf-imgtool-layer-res {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l1, var(--wb-border));
+  background: var(--dsw-alias-bg-layer-1, var(--wb-surface-1));
+}
+
+.wf-imgtool-layer-res__btn {
+  box-sizing: border-box;
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, var(--wb-text-secondary));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wf-imgtool-layer-res__btn--active {
+  background: var(--dsw-alias-bg-layer-2, var(--wb-surface-2));
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+  font-weight: 600;
+}
+
+.wf-imgtool-layer-res__btn:focus-visible {
+  outline: 2px solid var(--omnimux-accent-ring, var(--dsw-alias-brand-primary));
+  outline-offset: 1px;
+}
+
+.wf-imgtool-layer-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 68px;
+  padding: 10px 12px;
+  resize: vertical;
+  border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--wb-border));
+  background: var(--dsw-alias-bg-layer-1, var(--wb-surface-1));
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.wf-imgtool-layer-textarea::placeholder {
+  color: var(--dsw-alias-label-tertiary, var(--wb-text-muted));
+}
+
+.wf-imgtool-layer-textarea:focus-visible {
+  outline: 2px solid var(--omnimux-accent-ring, var(--dsw-alias-brand-primary));
+  outline-offset: 1px;
+}
+
+.wf-imgtool-layer-panel__foot {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.wf-imgtool-layer-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wf-imgtool-layer-btn--cancel {
+  border: 1px solid var(--dsw-alias-border-l2, var(--wb-border));
+  background: var(--dsw-alias-interactive-bg-hover, var(--wb-surface-1));
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+}
+
+.wf-imgtool-layer-btn--cancel:hover {
+  background: var(--dsw-alias-bg-layer-3, var(--wb-surface-2));
+}
+
+.wf-imgtool-layer-btn--primary {
+  border: 1px solid var(--omnimux-accent-solid, var(--dsw-alias-button-primary-fill));
+  background: var(--omnimux-accent-solid, var(--dsw-alias-button-primary-fill));
+  color: var(--omnimux-accent-on-solid, var(--dsw-alias-label-primary-foreground));
+}
+
+.wf-imgtool-layer-btn--primary:hover:not(:disabled) {
+  background: var(--omnimux-accent-hover, var(--dsw-alias-button-primary-fill));
+}
+
+.wf-imgtool-layer-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.wf-imgtool-layer-btn:focus-visible {
+  outline: 2px solid var(--omnimux-accent-ring, var(--dsw-alias-brand-primary));
+  outline-offset: 2px;
+}

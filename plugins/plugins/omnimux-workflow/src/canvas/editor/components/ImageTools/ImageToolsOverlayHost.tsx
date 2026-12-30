@@ -9,6 +9,7 @@ import type { MaskEditorSubmitPayload } from './ImageMaskEditorOverlay';
 import type { ElementEditSubmitPayload } from './ElementEditOverlay';
 import type { OutpaintSubmitPayload } from './OutpaintOverlay';
 import type { ImageWatermarkSubmitPayload } from './ImageWatermarkRemoveOverlay';
+import type { LayerSeparationSubmitPayload } from './ImageLayerSeparationOverlay';
 
 export interface ImageToolsOverlayHostProps {
   mode: ImageToolMode;
@@ -30,6 +31,7 @@ export interface ImageToolsOverlayHostProps {
   onSubmitOutpaint?: (payload: OutpaintSubmitPayload) => void;
   onOutpaintError?: (message: string) => void;
   onSubmitRemoveWatermark?: (payload: ImageWatermarkSubmitPayload) => void;
+  onSubmitLayerSeparation?: (payload: LayerSeparationSubmitPayload) => void;
   onClose: () => void;
 }
 

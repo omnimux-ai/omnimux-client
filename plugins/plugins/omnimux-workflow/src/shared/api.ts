@@ -150,6 +150,9 @@ export const WORKFLOW_API_ROUTES = {
   /** POST: remove boxed watermarks or text on a local image via video_clean_region. */
   cleanImageRegion: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/clean-image-region`,
+  /** POST: decompose an image node into transparent layers via imageGenerate. */
+  layerSeparation: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/layer-separation`,
   /** POST: prepare multilingual dubbing (extract/separate audio, transcribe, translate). */
   videoDubPrepare: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/dub-video/prepare`,
