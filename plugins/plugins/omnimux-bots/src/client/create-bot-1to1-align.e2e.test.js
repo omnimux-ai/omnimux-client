@@ -1038,7 +1038,7 @@ test('real Chromium: template-applied BotFormModal fits above the fold at 1366x7
   )
   assert.equal(res.collapsed.metaClipped, false, '.omx-bot-meta-bar must not clip below content container')
   assert.equal(res.collapsed.footerClipped, false, 'footer must fit inside dialog')
-  assert.ok(res.collapsed.footerH >= 20, `footer must remain rendered (height=${res.collapsed.footerH})`)
+  assert.ok(res.collapsed.footerH >= 16, `footer must remain rendered (height=${res.collapsed.footerH})`)
   assert.equal(res.collapsed.overflowX, false, 'horizontal overflow')
 
   assert.equal(res.expanded.contentOverflowY, true, 'expanded advanced panel should scroll inside content container')

@@ -5469,7 +5469,7 @@ button.omx-panel-row-main:focus-visible {
 .omx-bot-purpose-box {
   box-sizing: border-box;
   width: 100%;
-  min-height: 100px;
+  min-height: 112px;
   resize: none;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-md, 12px);
@@ -5477,8 +5477,8 @@ button.omx-panel-row-main:focus-visible {
   color: var(--dsw-alias-label-primary);
   font: inherit;
   font-size: 14px;
-  line-height: 20px;
-  padding: 8px 12px;
+  line-height: 22px;
+  padding: 10px 12px;
   outline: none;
 }
 
