@@ -41,6 +41,8 @@ import {
   resolveTrackDisplayKind,
   getTrackKindLabelKey,
   getTrackKindShortKey,
+  isDefaultTrackName,
+  resolveTrackSourcePatchKind,
   type TrackDisplayKind,
 } from "./track-badge";
 import { clipNow } from "../../../../../i18n/index.js";
@@ -106,8 +108,9 @@ export const TrackHeader: React.FC<TrackHeaderProps> = React.memo(function Track
     return compact ? Math.max(48, height) : height;
   });
 
+  const displayKind = resolveTrackDisplayKind(project, track);
   // Premiere-style source patching: which track Insert/Overwrite place onto.
-  const targetKind = track.type === "audio" ? "audio" : track.type === "video" || track.type === "image" ? "video" : null;
+  const targetKind = resolveTrackSourcePatchKind(track.type, displayKind);
   const isTarget = useEditorWorkspaceStore((state) => targetKind !== null && state.targetTracks[targetKind] === track.id);
   const setTargetTrack = useEditorWorkspaceStore((state) => state.setTargetTrack);
   const toggleTarget = () => { if (targetKind) setTargetTrack(targetKind, isTarget ? null : track.id); };
@@ -132,15 +135,10 @@ export const TrackHeader: React.FC<TrackHeaderProps> = React.memo(function Track
 
   const trackInfo = getTrackInfo(track, index);
   const trackLabel = track.name || t(trackInfo.label);
-  const displayKind = resolveTrackDisplayKind(project, track);
   const trackKindLabel = t(getTrackKindLabelKey(displayKind, track.role));
-  const trackKindShort = t(getTrackKindShortKey(displayKind));
+  const trackKindShort = t(getTrackKindShortKey(displayKind, track.role));
   const TrackKindIcon = TRACK_KIND_ICON[displayKind];
-  const customTrackName =
-    track.name?.trim() &&
-    !/^(?:Video|Audio|Text|Image|Graphics|Track)\s*\d*$/i.test(track.name.trim())
-      ? track.name.trim()
-      : "";
+  const customTrackName = isDefaultTrackName(track.name) ? "" : track.name.trim();
   const deleteConfirmLabel = customTrackName || trackKindShort;
   const trackItemCount = React.useMemo(
     () => getTrackItems(project, track.id).length,

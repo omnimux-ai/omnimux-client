@@ -9,6 +9,8 @@ import {
   classifyTrackDisplayKind,
   getTrackKindLabelKey,
   getTrackKindShortKey,
+  isDefaultTrackName,
+  resolveTrackSourcePatchKind,
 } from "../../../../../track-display-kind.js";
 
 export type TrackDisplayKind = "video" | "audio" | "text" | "image" | "graphics";
@@ -42,4 +44,9 @@ export function resolveTrackDisplayKind(
   }) as TrackDisplayKind;
 }
 
-export { getTrackKindLabelKey, getTrackKindShortKey };
+export {
+  getTrackKindLabelKey,
+  getTrackKindShortKey,
+  isDefaultTrackName,
+  resolveTrackSourcePatchKind,
+};
