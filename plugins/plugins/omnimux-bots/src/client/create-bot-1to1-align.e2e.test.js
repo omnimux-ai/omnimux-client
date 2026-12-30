@@ -32,6 +32,7 @@ async function compileCreateBotBundle() {
         export { BotProjectPopover } from './BotProjectPopover.jsx'
         export { BotTemplatesModal } from './BotTemplatesModal.jsx'
         export { BOT_TEMPLATES, BOT_TEMPLATE_CATEGORIES } from './bot-templates.js'
+        export { DEFAULT_BOT_COLORS } from '../protocol.js'
         export { zh, en } from './locales.js'
       `,
       resolveDir: here,
@@ -298,6 +299,12 @@ test('BotFormModal converged layout: hero avatar popover, templates prefill, con
   assert.equal(calls[0].workDir, null)
   assert.equal(calls[0].workspaceId, undefined)
 
+  // Every built-in template must use a valid DEFAULT_BOT_COLORS key
+  const validColors = new Set(mod.DEFAULT_BOT_COLORS)
+  for (const tpl of mod.BOT_TEMPLATES) {
+    assert.equal(validColors.has(tpl.color), true, `template ${tpl.id} has invalid color "${tpl.color}"`)
+  }
+
   // Standalone Bot edit mode (no workspaceId and no workDir) keeps Save button enabled
   await React.act(async () => {
     root.render(React.createElement(mod.BotFormModal, {
@@ -321,6 +328,84 @@ test('BotFormModal converged layout: hero avatar popover, templates prefill, con
   await flush()
   const editSubmit = doc.querySelector('[role="dialog"].omx-bot-form-dialog button[type="submit"]')
   assert.equal(editSubmit?.disabled, false, 'standalone Bot edit mode must keep Save enabled')
+})
+
+test('PR #1524 review regressions: inline private workDir stays mounted per keystroke and lazily probed model keeps effort on submit', async t => {
+  const { doc, React, root, mod, setInputValue, flush } = mountDom(t)
+  const tr = makeTranslator(mod.zh)
+  const calls = []
+
+  await React.act(async () => {
+    root.render(React.createElement(mod.BotFormModal, {
+      open: true,
+      mode: 'create',
+      hasAnyBot: true,
+      bots: [],
+      rooms: [],
+      workspaces: [{ value: 'ws-1', label: 'Workspace 1' }],
+      sections: [],
+      localAgents: SAMPLE_LOCAL_AGENTS,
+      readCatalogs: async () => SAMPLE_CATALOGS,
+      readLocalAgents: async () => SAMPLE_LOCAL_AGENTS,
+      readLocalAgentModels: async route => ({
+        models: [{ id: `${route}-reasoner`, name: 'Hermes Reasoner', reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] } }],
+      }),
+      run: async payload => { calls.push(payload); return { botId: 'b-priv' } },
+      t: tr,
+      onClose: () => {},
+      onSaved: () => {},
+    }))
+  })
+  await flush()
+
+  const dlg = doc.querySelector('[role="dialog"].omx-bot-form-dialog')
+  const nameInput = dlg.querySelector('.omx-bot-hero-name')
+  await React.act(async () => { setInputValue(nameInput, '私密研报') })
+
+  // 1. Toggle privacy ON and type one character at a time — input element must remain mounted (same DOM node)
+  await React.act(async () => { dlg.querySelector('.omx-bot-advanced-toggle').click() })
+  await flush()
+  await React.act(async () => { dlg.querySelector('[role="switch"][aria-label="隐私模式"]').click() })
+  await flush()
+  const workDirInput = dlg.querySelector('input[placeholder="输入本地目录绝对路径"]')
+  assert.ok(workDirInput)
+  await React.act(async () => { setInputValue(workDirInput, '/') })
+  await flush()
+  assert.equal(dlg.querySelector('input[placeholder="输入本地目录绝对路径"]'), workDirInput, 'first keystroke must not unmount inline private workDir input')
+  await React.act(async () => { setInputValue(workDirInput, '/private/vault') })
+  await flush()
+  assert.equal(dlg.querySelector('input[placeholder="输入本地目录绝对路径"]'), workDirInput)
+
+  // 2. Pick a lazily probed local model with efforts, select 'high', and confirm submit carries effort: 'high'
+  await React.act(async () => { dlg.querySelector('.omx-agent-picker-trigger').click() })
+  await flush()
+  const pop = doc.body.querySelector('.omx-agent-picker-popover')
+  await React.act(async () => {
+    [...pop.querySelectorAll('.omx-agent-picker-rail-tab')].find(el => el.getAttribute('aria-label') === 'Hermes').click()
+  })
+  await flush()
+  const reasonerRow = [...pop.querySelectorAll('.omx-agent-picker-model-row')].find(el => el.textContent.includes('Hermes Reasoner'))
+  assert.ok(reasonerRow)
+  await React.act(async () => { reasonerRow.click() })
+  await flush()
+  await React.act(async () => { dlg.querySelector('.omx-agent-picker-trigger').click() })
+  await flush()
+  const pop2 = doc.body.querySelector('.omx-agent-picker-popover')
+  const highRadio = [...pop2.querySelectorAll('.omx-agent-picker-effort-row')].find(el => el.textContent.trim() === 'High')
+  assert.ok(highRadio)
+  assert.equal(highRadio.disabled, false)
+  await React.act(async () => { highRadio.click() })
+  await flush()
+  await React.act(async () => {
+    dlg.querySelector('button[type="submit"]').click()
+  })
+  await flush()
+
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].private, true)
+  assert.equal(calls[0].workDir, '/private/vault')
+  assert.equal(calls[0].model, 'local-hermes/local-hermes-reasoner')
+  assert.equal(calls[0].effort, 'high', 'lazily probed model effort must survive submit')
 })
 
 test('BotAgentPicker: rail switching from local model, lazy probe + retry, cross-agent search, permission filtering, and nested .omx-perm-menu guard', async t => {

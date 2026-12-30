@@ -61,27 +61,37 @@
 
 ## 回归验证
 
-### 宿主回归证伪：`local-dsh-cli` 同名非 DSH 可执行文件拦截
+### 同名非 DSH 可执行文件拦截与 `resolveRouteMeta` 失活保护
 
-- 目标文件：`plugins/plugins/omnimux-bots/src/host/local-agents/index.js`
-- 撤回点：临时禁用 `if (!probed && spec.refusedVersionIsAnotherProgram === true && !version) { versionRefused = true }`
-- 验证命令：`node --test --test-name-pattern="Phase 1 ACP engines catalog" src/host/local-agents/local-agents.test.js`
-- 撤回结果：exit `1`，`✖ Phase 1 ACP engines catalog, calibrated overrides, Hermes versionArgs, and local-dsh-cli refusal guard`（`AssertionError [ERR_ASSERTION]: unrelated dsh binary failing --version must not be marked available`）
-- 恢复结果：exit `0`，`✔ Phase 1 ACP engines catalog, calibrated overrides, Hermes versionArgs, and local-dsh-cli refusal guard (667.894167ms)`（`pass 1 / fail 0`）
+- 输入范围：存在可执行文件 `dsh` 但 `--version` 返回非零退出码（模拟无关同名程序），以及随后替换为返回有效版本的 `dsh` 可执行文件；覆盖 `scan({ probe: true })`、`scan({ probe: false })`、`localAgentCapability('local-dsh-cli')` 与 `localAgentLaunchPreset('local-dsh-cli')`。
+- 性质：对 `refusedVersionIsAnotherProgram: true` 引擎，版本探测失败时扫描面与单路由解析面必须同时 fail-closed 返回 `available: false` 且不暴露 `executable`；有效版本探测通过后恢复为可用。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/local-agents/local-agents.test.js`
+- 撤回后失败：临时关闭 `index.js` 中 `versionRefused` 标记并运行 `node --test --test-name-pattern="Phase 1 ACP engines catalog" src/host/local-agents/local-agents.test.js`，退出码 `1`（断言 `unrelated dsh binary failing --version must not be marked available`）；另临时关闭 `resolveRouteMeta` 中 `probeCache.get(baseRoute)?.versionRefused === true` 后重跑同一命令，退出码 `1`。
+- 恢复后通过：恢复两处判定后运行同一命令，退出码 `0`（`pass 1 / fail 0`）。
 
-### 客户端回归证伪：`BotAgentPicker` 宿主模型目录 `label` 字段回退
+### 宿主模型目录 `label` 字段显示名回退
 
-- 目标文件：`plugins/plugins/omnimux-bots/src/client/BotAgentPicker.jsx`
-- 撤回点：临时将 `modelDisplayName` 的回退链缩回 `return m.name || m.id || ''`（去掉 `m.label` 与 `splitRef(m.ref)?.model` 回退）
-- 验证命令：`node --test --test-name-pattern="custom creation modal loads catalogs" src/client/bot-team-ui.e2e.test.js`
-- 撤回结果：exit `1`，`✖ custom creation modal loads catalogs, disables broken/unselectable options, handles >24KB payload via /actions, and toggles collapsible sections`（`AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:`）
-- 恢复结果：exit `0`，`✔ custom creation modal loads catalogs, disables broken/unselectable options, handles >24KB payload via /actions, and toggles collapsible sections (11252.515667ms)`（`pass 1 / fail 0`）
+- 输入范围：仅提供 `ref` 与 `label`（缺 `name` 与 `id`）的宿主模型条目（如 `openai/gpt-5`），以及带 `name` 或 `default` 的本地与云端模型条目。
+- 性质：`BotAgentPicker` 在触发器、全局搜索与当前智能体列表三处均按 `name || label || id || splitRef(ref)?.model || ref` 稳定渲染可读显示名，不可用项同步展示缺密钥或未安装提示。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js`
+- 撤回后失败：临时将 `modelDisplayName` 回退链缩回 `return m.name || m.id || ''` 并运行 `node --test --test-name-pattern="custom creation modal loads catalogs" src/client/bot-team-ui.e2e.test.js`，退出码 `1`（未找到 `GPT-5` 选项断言失败）。
+- 恢复后通过：恢复完整回退链后运行同一命令，退出码 `0`（`pass 1 / fail 0`）。
 
-### 新增覆盖与边界排查
+### 隐私模式内联目录输入框逐字符挂载与懒探测模型思考强度保留
 
-- `src/host/local-agents/local-agents.test.js`：核验 5 个新增 ACP 引擎（`local-opencode2`、`local-omp`、`local-hermes`、`local-mimo-code`、`local-dsh-cli`）目录字段、`local-auggie` 空权限列表、`local-codebuddy` 的 `cbc` 命令别名、`local-qoder` 的 `--list-models` 参数、Hermes 的 `['acp', '--version']` 探测参数，以及 `parseModelListing` 对 Qoder `Display Name (model-id)`、OpenCode `--verbose` 行、截断省略号与旗标噪声的过滤及去重。
-- `src/host/roster.test.js`：核验 `createBot({ name, workDir: null })` 落入 `teamDir`、无 `workspaceId` 且无 `teamDir` 时抛 `workspace-not-found`，以及隐私 Bot 仍禁止 `workDir: null` 与 `danger-full-access`。
-- `src/client/create-bot-1to1-align.e2e.test.js`：覆盖收敛首屏、头像浮层色带联动与 `Escape` 层次、模板分类预填、重名冲突建议、`⌘↵` 与 IME 组合保护、独立 Bot 编辑态保存按钮可用性、左轨在已选本地模型时可自由切换不回弹、懒探测加载与失败重试、跨智能体搜索（含未安装 CLI）、权限过滤与 `.omx-perm-menu` 嵌套保护、隐私目录隔离，以及亮/暗双主题与 `390px` 窄屏真实 Chromium DOM/样式探针。
+- 输入范围：新建隐私 Bot 时逐字符输入目录（`/` -> `/private/vault`），以及通过左轨懒探测选择带 `reasoning.efforts` 的本地模型（`local-hermes/local-hermes-reasoner`）并设置 `high` 后提交创建。
+- 性质：隐私模式下内联目录 `<InputField>` 在整个输入过程中保持同一 DOM 节点挂载不失焦；懒探测本地模型选中的推理强度必须通过 `modelMeta` 透传并在 `createBot` 请求体中完整保留。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/create-bot-1to1-align.e2e.test.js`
+- 撤回后失败：临时将 `commands.jsx` 中 `{isPrivate && (` 改回 `{isPrivate && !hasCustomDir && (` 并运行 `node --test --test-name-pattern="PR #1524 review regressions" src/client/create-bot-1to1-align.e2e.test.js`，退出码 `1`（首字符输入后 DOM 节点被卸载）。
+- 恢复后通过：恢复条件后运行同一命令，退出码 `0`（`pass 1 / fail 0`）。
+
+### 内置模板主题色键白名单校验
+
+- 输入范围：`BOT_TEMPLATES` 全部 10 个内置模板（研发工程、内容运营、团队协作、个人效率）的 `color` 字段与 `DEFAULT_BOT_COLORS` 集合。
+- 性质：每个内置模板的 `color` 必须属于 `DEFAULT_BOT_COLORS`，保证头像色板选中态、顶部淡色带 CSS 变量与宿主 `isValidColor` 持久化一致。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/create-bot-1to1-align.e2e.test.js`
+- 撤回后失败：临时将 `bot-templates.js` 中 `release-scheduler` 的 `color` 改回 `'teal'` 并运行 `node --test --test-name-pattern="BotFormModal converged layout" src/client/create-bot-1to1-align.e2e.test.js`，退出码 `1`（模板颜色不在 `DEFAULT_BOT_COLORS`）。
+- 恢复后通过：恢复 `'cyan'`/`'cobalt'`/`'orange'` 后运行同一命令，退出码 `0`（`pass 1 / fail 0`）。
 
 ## 旧标准变更
 

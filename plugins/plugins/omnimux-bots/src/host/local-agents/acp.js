@@ -1,5 +1,5 @@
 /**
- * Generic ACP stdio JSON-RPC driver supporting 22 built-in CLIs and custom `local-acp-<id>`.
+ * Generic ACP stdio JSON-RPC driver supporting 27 built-in CLIs and custom `local-acp-<id>`.
  * Handles `initialize`, HTTP -> stdio -> none MCP fallback ladder (with standalone `0o700` ASAR
  * extraction for `mcp-stdio.js`), `session/new` / `session/load`, `session/set_config_option` +
  * legacy fallbacks, `cwdPerProcess` coordination (Antigravity), permission bridging, and catalog probing.
@@ -337,18 +337,18 @@ export function parseModelListing(stdout) {
   }
   for (const line of lines) {
     if (/^(?:id|model|available|--|─|═|\{|\[|\}|\]|")/i.test(line)) continue
+    const token = /^([a-z0-9][a-z0-9._:/-]{1,120})(?:\s+[-–|:]\s*(.+)|\s{2,}(.+))?$/iu.exec(line)
+    if (token) {
+      push(token[1], token[2] ?? token[3] ?? token[1])
+      continue
+    }
     const paren = /^(.+?)\s+\(([^()\s]+)\)$/u.exec(line)
     if (paren) {
       const id = paren[2]
       const label = paren[1].trim()
-      if (!id.endsWith('…') && !id.startsWith('-') && !(id.endsWith('…') && label.endsWith('…'))) {
+      if (!id.endsWith('…') && !id.startsWith('-')) {
         push(id, label)
       }
-      continue
-    }
-    const token = /^([a-z0-9][a-z0-9._:/-]{1,120})(?:\s+[-–|:]\s*(.+)|\s{2,}(.+))?$/iu.exec(line)
-    if (token) {
-      push(token[1], token[2] ?? token[3] ?? token[1])
     }
   }
   return items
@@ -880,7 +880,10 @@ class AcpWorker {
       const res = await runProbeCommand(this.executable, this.spec.modelsArgs, {
         env: probeEnv({ ...(this.spec.env ?? {}), ...extraEnv }),
         timeoutMs: 5_000,
-      }).catch(() => ({ ok: false, stdout: '' }))
+      }).catch(err => {
+        debug('models probe skipped', err)
+        return { ok: false, stdout: '' }
+      })
       if (res?.ok) listModels = parseModelListing(res.stdout)
     }
     const peer = await this.ensurePeer(cwd, extraEnv)

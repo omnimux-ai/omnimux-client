@@ -1607,6 +1607,8 @@ test('Phase 1 ACP engines catalog, calibrated overrides, Hermes versionArgs, and
   const dshCached = cached.builtIn.find(e => e.id === 'local-dsh-cli')
   assert.equal(dshCached.available, false)
   assert.equal(dshCached.versionRefused, true)
+  assert.equal(localSvc.localAgentCapability('local-dsh-cli')?.available, false, 'localAgentCapability must stay fail-closed when versionRefused is set')
+  assert.equal(localSvc.localAgentLaunchPreset('local-dsh-cli')?.available, false, 'localAgentLaunchPreset must stay fail-closed when versionRefused is set')
 
   // Valid dsh binary passes probe and becomes available
   dshOk = true
@@ -1616,6 +1618,8 @@ test('Phase 1 ACP engines catalog, calibrated overrides, Hermes versionArgs, and
   assert.equal(dshGood.available, true)
   assert.equal(dshGood.versionRefused, undefined)
   assert.ok(dshGood.executable)
+  assert.equal(localSvc.localAgentCapability('local-dsh-cli')?.available, true)
+  assert.equal(localSvc.localAgentLaunchPreset('local-dsh-cli')?.available, true)
 })
 
 test('parseModelListing supports Qoder display format, OpenCode verbose lines, dedup, and skips truncated/flag noise', () => {
@@ -1629,7 +1633,7 @@ test('parseModelListing supports Qoder display format, OpenCode verbose lines, d
     'Auto Model (auto)',
     'Truncated Name (very-long-id…)',
     'Flag Noise (--not-a-model)',
-    'opencode/big-pickle   Big Pickle',
+    'opencode/big-pickle   Big Pickle (fast)',
     'opencode/big-pickle   Big Pickle Duplicate',
     'provider/alpha-2026 - Alpha Model',
     'claude-sonnet-4-6',
@@ -1639,7 +1643,7 @@ test('parseModelListing supports Qoder display format, OpenCode verbose lines, d
   assert.deepEqual(parseModelListing(sample), [
     { id: 'qwen3-coder-plus', name: 'Qwen3 Coder Plus' },
     { id: 'auto', name: 'Auto Model' },
-    { id: 'opencode/big-pickle', name: 'Big Pickle' },
+    { id: 'opencode/big-pickle', name: 'Big Pickle (fast)' },
     { id: 'provider/alpha-2026', name: 'Alpha Model' },
     { id: 'claude-sonnet-4-6', name: 'claude-sonnet-4-6' },
   ])

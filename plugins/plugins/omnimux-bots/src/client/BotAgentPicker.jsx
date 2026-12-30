@@ -201,6 +201,7 @@ export function BotAgentPicker({
   const popRef = useRef(null)
   const searchInputRef = useRef(null)
   const probedOnceRef = useRef(new Set())
+  const probeGenRef = useRef(new Map())
   const wasOpenRef = useRef(false)
   const popId = useId()
 
@@ -307,8 +308,6 @@ export function BotAgentPicker({
         probingRoute === activeEntry?.id
         || activeEntry?.kind === 'codex'
         || activeEntry?.kind === 'claude'
-        || activeEntry?.id === 'local-codex'
-        || activeEntry?.id === 'local-claude-code'
       ) {
         return EFFORT_LEVELS.map(eid => ({ id: eid, name: eid }))
       }
@@ -352,6 +351,8 @@ export function BotAgentPicker({
     if (!route || route === CLOUD_AGENT_ID || typeof onProbeAgentModels !== 'function') return
     if (!force && probedOnceRef.current.has(route)) return
     probedOnceRef.current.add(route)
+    const gen = (probeGenRef.current.get(route) ?? 0) + 1
+    probeGenRef.current.set(route, gen)
     setProbingRoute(route)
     setProbeErrorByRoute(prev => {
       if (!prev[route]) return prev
@@ -361,14 +362,18 @@ export function BotAgentPicker({
     })
     try {
       const res = await onProbeAgentModels(route, { fresh: true })
+      if (probeGenRef.current.get(route) !== gen) return
       const list = Array.isArray(res?.models) ? res.models : []
       if (list.length > 0) {
         setProbedModelsByRoute(prev => ({ ...prev, [route]: list }))
       }
     } catch (err) {
+      if (probeGenRef.current.get(route) !== gen) return
       setProbeErrorByRoute(prev => ({ ...prev, [route]: err?.code || 'unavailable' }))
     } finally {
-      setProbingRoute(curr => (curr === route ? '' : curr))
+      if (probeGenRef.current.get(route) === gen) {
+        setProbingRoute(curr => (curr === route ? '' : curr))
+      }
     }
   }
 
@@ -416,7 +421,7 @@ export function BotAgentPicker({
     if (Array.isArray(targetModes) && nextPermission && !targetModes.includes(nextPermission)) {
       nextPermission = ''
     }
-    onChange?.({ model: nextRef, effort: nextEffort, permission: nextPermission })
+    onChange?.({ model: nextRef, effort: nextEffort, permission: nextPermission, modelMeta: nextModelMeta ?? null })
     setOpen(false)
     setSearch('')
     triggerRef.current?.focus?.()
@@ -638,7 +643,7 @@ export function BotAgentPicker({
                       variant="ghost"
                       staticScale
                       className="omx-agent-picker-model-row"
-                      disabled={!entry.available && entry.models.length === 0}
+                      disabled={!entry.available}
                       onClick={() => {
                         if (!entry.available) return
                         setSearch('')
@@ -759,9 +764,11 @@ export function BotAgentPicker({
                         staticScale
                         role="radio"
                         aria-checked={checked}
+                        disabled={!value || !effortTargetModel}
                         className="omx-agent-picker-effort-row"
                         onClick={() => {
-                          onChange?.({ model: value, effort: opt.id, permission })
+                          if (!value || !effortTargetModel) return
+                          onChange?.({ model: value, effort: opt.id, permission, modelMeta: selectedModelMeta ?? null })
                         }}
                       >
                         <span className="omx-agent-picker-effort-text">{opt.label}</span>

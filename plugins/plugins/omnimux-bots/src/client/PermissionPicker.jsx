@@ -174,7 +174,11 @@ export function PermissionPicker({
   const rawOptions = Array.isArray(options) && options.length > 0
     ? options
     : permissionsCatalog?.options
-  const allowedSet = Array.isArray(allowedValues) ? new Set(allowedValues) : null
+  const allowedKey = Array.isArray(allowedValues) ? allowedValues.join('\0') : null
+  const allowedSet = useMemo(
+    () => (allowedKey !== null ? new Set(allowedKey.split('\0').filter(Boolean)) : null),
+    [allowedKey],
+  )
   const filteredRawOptions = useMemo(() => {
     if (!allowedSet) return rawOptions
     if (!Array.isArray(rawOptions) || rawOptions.length === 0) {

@@ -115,7 +115,7 @@ export const BOT_TEMPLATES = Object.freeze([
   {
     id: 'release-scheduler',
     category: 'content',
-    color: 'teal',
+    color: 'cyan',
     dna: { variant: 'octo', accessory: 'headphones', outfit: 'scarf', eye: 'happy' },
     zh: {
       name: '排期发布助理',
@@ -135,7 +135,7 @@ export const BOT_TEMPLATES = Object.freeze([
   {
     id: 'weekly-digest',
     category: 'team',
-    color: 'indigo',
+    color: 'cobalt',
     dna: { variant: 'chubby', accessory: 'crown', outfit: 'cape', eye: 'happy' },
     zh: {
       name: '周报进展汇总',
@@ -195,7 +195,7 @@ export const BOT_TEMPLATES = Object.freeze([
   {
     id: 'meeting-prep',
     category: 'personal',
-    color: 'amber',
+    color: 'orange',
     dna: { variant: 'chubby', accessory: 'none', outfit: 'scarf', eye: 'curious' },
     zh: {
       name: '会议纪要筹备',

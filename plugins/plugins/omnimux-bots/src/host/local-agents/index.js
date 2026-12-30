@@ -1,5 +1,5 @@
 /**
- * Facade installing local CLI agents (Claude Code, Codex CLI, 22 built-in ACP CLIs,
+ * Facade installing local CLI agents (Claude Code, Codex CLI, 27 built-in ACP CLIs,
  * custom ACP definitions, and isolated profiles), loopback MCP & 28th approval tool
  * `omnimux_bot_approve_cli_action`, lazy probing, and HTTP/route registration.
  */
@@ -224,8 +224,11 @@ export function installLocalAgents(rt, opts = {}) {
     const dirs = Array.isArray(searchDirsOpt)
       ? searchDirsOpt
       : refreshSearchDirs({ env, home: homeDir })
+    const versionRefused = probeCache.get(baseRoute)?.versionRefused === true
     let executable
-    if (spec.custom) {
+    if (versionRefused) {
+      executable = undefined
+    } else if (spec.custom) {
       if (customEntry?.id && customEntry?.command) {
         executable = findExecutable(customEntry.command, { env, home: homeDir, searchDirs: dirs })
       }

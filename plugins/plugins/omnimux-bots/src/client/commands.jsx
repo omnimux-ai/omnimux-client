@@ -214,6 +214,7 @@ export function BotFormModal({
   }
 
   const [catalogs, setCatalogs] = useState({ models: [], agentPresets: [], permissions: { options: [] } })
+  const [pickedModelMeta, setPickedModelMeta] = useState(null)
   const [localAgentsState, setLocalAgentsState] = useState(() => localAgentsProp ?? {})
   const [loadingCatalogs, setLoadingCatalogs] = useState(() => Boolean(open && typeof readCatalogs === 'function'))
 
@@ -261,8 +262,10 @@ export function BotFormModal({
   })
 
   const selectedModelMeta = useMemo(
-    () => (catalogs.models ?? []).find(item => item.ref === model),
-    [catalogs.models, model],
+    () => (pickedModelMeta && pickedModelMeta.ref === model
+      ? pickedModelMeta
+      : (catalogs.models ?? []).find(item => item.ref === model)),
+    [pickedModelMeta, catalogs.models, model],
   )
   const isLocalModel = Boolean(model && (model.startsWith('local-') || selectedModelMeta?.isLocal === true))
   const hideEffort = isLocalModel && !(selectedModelMeta?.reasoning?.efforts?.length > 0)
@@ -350,6 +353,8 @@ export function BotFormModal({
       if (isNeverPermissionPreset(selectedOpt ?? permission)) {
         setPermission('')
       }
+    } else if (!isEdit && workspaceChoice === '__custom__' && !workDir.trim()) {
+      setWorkspaceChoice('')
     }
   }
 
@@ -360,9 +365,11 @@ export function BotFormModal({
     setExtraDirInput('')
   }
 
-  function handleAgentChange({ model: nextModel, effort: nextEffort, permission: nextPerm }) {
+  function handleAgentChange({ model: nextModel, effort: nextEffort, permission: nextPerm, modelMeta }) {
     const nextIsLocal = Boolean(nextModel && nextModel.startsWith('local-'))
     setModel(nextModel)
+    if (modelMeta !== undefined) setPickedModelMeta(modelMeta ?? null)
+    else if (!nextModel) setPickedModelMeta(null)
     setEffort(nextEffort)
     if (isPrivate && nextPerm && isNeverPermissionPreset(nextPerm)) {
       setPermission('')
@@ -629,7 +636,7 @@ export function BotFormModal({
           </Button>
         </div>
 
-        {isPrivate && !hasCustomDir && (
+        {isPrivate && (
           <div className="omx-bot-field">
             <div className="omx-bot-dir-add">
               <div className="omx-bot-dir-input">
@@ -660,7 +667,7 @@ export function BotFormModal({
                 </Button>
               )}
             </div>
-            <span className="omx-bot-caption">{t('privacyWorkspaceDisabledHint')}</span>
+            {!hasCustomDir && <span className="omx-bot-caption">{t('privacyWorkspaceDisabledHint')}</span>}
           </div>
         )}
 
