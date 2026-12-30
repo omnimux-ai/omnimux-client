@@ -2,7 +2,7 @@
 
 - 关联工单：[#1515](https://github.com/omnimux-ai/omnimux-client/issues/1515)
 - 关联契约：[DESIGN.md](../DESIGN.md)（v3.0.0）、[openreel-vendor-contract.md](../plugins/docs/contracts/openreel-vendor-contract.md)、[ui-copy-naming.md](../plugins/docs/contracts/ui-copy-naming.md)
-- 改动边界：仅覆盖 `plugins/plugins/omnimux-clip/src/client/`（新增 `useHostNonFullscreenSplit.js`、`theme/ClipTooltip.jsx`，调整 `OpenReelStudioTab.jsx`、`ClipStage.jsx`、`simple-mode/ClipDrawerToggle.jsx`、`simple-mode/ClipModeToggle.jsx`、`live/ClipAiEditButton.jsx`、`recipes/ClipExportRecipeButton.tsx`、`theme/apple-hig.css`、中文字典与最小 OpenReel vendor 接缝及对应单测/E2E）、`plugins/docs/contracts/openreel-vendor-contract.md` 与本规格；不改动 `app/`、`app/deepseek-harness`、Host 协议、工具契约或 npm 依赖。
+- 改动边界：仅覆盖 `plugins/plugins/omnimux-clip/src/client/`（新增 `useHostNonFullscreenSplit.js`、`theme/ClipTooltip.jsx`、`theme/splitShortcutLabel.js`，调整 `OpenReelStudioTab.jsx`、`simple-mode/ClipDrawerToggle.jsx`、`simple-mode/ClipModeToggle.jsx`、`live/ClipAiEditButton.jsx`、`recipes/ClipExportRecipeButton.tsx`、`theme/apple-hig.css`、中文字典与最小 OpenReel vendor 接缝及对应单测/E2E）、`plugins/docs/contracts/openreel-vendor-contract.md` 与本规格；不改动 `app/`、`app/deepseek-harness`、Host 协议、工具契约或 npm 依赖。
 
 ## 假设
 

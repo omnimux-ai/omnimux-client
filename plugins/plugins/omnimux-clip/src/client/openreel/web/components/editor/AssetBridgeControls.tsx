@@ -28,7 +28,7 @@ export function MediaImportActions({ trigger, onLocal, onRecord, ...bridge }: Br
   return (
     <>
       <DropdownMenu modal={false}>
-        <ClipTooltip label={t("Import media")} side="bottom">
+        <ClipTooltip label={t("Import media")} side="bottom" wrapTrigger>
           <DropdownMenuTrigger asChild>
             <Button
               ref={trigger}

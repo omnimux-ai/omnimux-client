@@ -5,6 +5,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import postcss from 'postcss'
 import { readHostNonFullscreenSplit } from './useHostNonFullscreenSplit.js'
+import { splitShortcutLabel } from './theme/splitShortcutLabel.js'
 
 const CLIENT_DIR = dirname(fileURLToPath(import.meta.url))
 const OPENREEL_UI_DIR = join(CLIENT_DIR, 'openreel', 'ui')
@@ -191,27 +192,18 @@ test('readHostNonFullscreenSplit distinguishes split non-fullscreen, fullscreen,
 })
 
 test('splitShortcutLabel extracts ASCII keyboard shortcuts while preserving Chinese explanatory parentheses', () => {
-  const src = readFileSync(join(CLIENT_DIR, 'theme', 'ClipTooltip.jsx'), 'utf8')
-  const match = /const TRAILING_SHORTCUT_RE = (\/.*\/)/.exec(src)
-  assert.ok(match, 'ClipTooltip.jsx must declare TRAILING_SHORTCUT_RE')
-  const re = new RegExp(match[1].slice(1, -1))
-  const split = (text) => {
-    const m = re.exec(text.trim())
-    return m ? { title: m[1].trim(), shortcut: m[2].trim() } : { title: text.trim(), shortcut: null }
-  }
-
-  assert.deepEqual(split('选择工具 (V)'), { title: '选择工具', shortcut: 'V' })
-  assert.deepEqual(split('撤销 (⌘Z)'), { title: '撤销', shortcut: '⌘Z' })
-  assert.deepEqual(split('重做 (⇧⌘Z)'), { title: '重做', shortcut: '⇧⌘Z' })
-  assert.deepEqual(split('跳至开头 (Home)'), { title: '跳至开头', shortcut: 'Home' })
-  assert.deepEqual(split('播放 (Space)'), { title: '播放', shortcut: 'Space' })
-  assert.deepEqual(split('删除 (Del)'), { title: '删除', shortcut: 'Del' })
-  assert.deepEqual(split('波纹删除 (Shift+Del)'), { title: '波纹删除', shortcut: 'Shift+Del' })
+  assert.deepEqual(splitShortcutLabel('选择工具 (V)'), { title: '选择工具', shortcut: 'V' })
+  assert.deepEqual(splitShortcutLabel('撤销 (⌘Z)'), { title: '撤销', shortcut: '⌘Z' })
+  assert.deepEqual(splitShortcutLabel('重做 (⇧⌘Z)'), { title: '重做', shortcut: '⇧⌘Z' })
+  assert.deepEqual(splitShortcutLabel('跳至开头 (Home)'), { title: '跳至开头', shortcut: 'Home' })
+  assert.deepEqual(splitShortcutLabel('播放 (Space)'), { title: '播放', shortcut: 'Space' })
+  assert.deepEqual(splitShortcutLabel('删除 (Del)'), { title: '删除', shortcut: 'Del' })
+  assert.deepEqual(splitShortcutLabel('波纹删除 (Shift+Del)'), { title: '波纹删除', shortcut: 'Shift+Del' })
   assert.deepEqual(
-    split('已保存（工程保存在此设备上）'),
+    splitShortcutLabel('已保存（工程保存在此设备上）'),
     { title: '已保存（工程保存在此设备上）', shortcut: null },
   )
-  assert.deepEqual(split('AI 剪辑'), { title: 'AI 剪辑', shortcut: null })
+  assert.deepEqual(splitShortcutLabel('AI 剪辑'), { title: 'AI 剪辑', shortcut: null })
 })
 
 test('non-fullscreen icon-first & unified ClipTooltip seams avoid clipped data-tip and duplicate native titles', () => {
@@ -250,7 +242,9 @@ test('non-fullscreen icon-first & unified ClipTooltip seams avoid clipped data-t
   assert.equal(/\btitle=/.test(transportTsx), false, 'PreviewTransportControls must not keep duplicate native title')
   assert.match(transportTsx, /Play \(Space\)/)
   assert.match(transportTsx, /Pause \(Space\)/)
-  assert.equal(/data-preview-tools[\s\S]*?\btitle=/.test(previewTsx.slice(previewTsx.indexOf('data-preview-tools'), previewTsx.indexOf('data-preview-tools') + 2600)), false)
+  const previewToolsMatch = /<div\s+data-preview-tools\b[\s\S]*?<\/div>/.exec(previewTsx)
+  assert.ok(previewToolsMatch, 'Preview.tsx must render data-preview-tools container')
+  assert.equal(/\btitle=/.test(previewToolsMatch[0]), false, 'data-preview-tools must not keep duplicate native title')
 
   assert.equal(timelineTsx.includes('data-tip-bottom='), false, 'Timeline must replace clipped data-tip-bottom with ClipTooltip')
   assert.match(timelineTsx, /workspace-track-trigger-label/)
@@ -258,15 +252,26 @@ test('non-fullscreen icon-first & unified ClipTooltip seams avoid clipped data-t
   assert.match(editorIfc, /editor-workspace-tab-label/)
   assert.match(bridgeTsx, /clip-media-import-label/)
   assert.equal(bridgeTsx.includes('<IconButton'), false, 'AssetBridgeControls Record button must avoid double Tooltip from dsh-ui-kit IconButton')
+  assert.match(bridgeTsx, /<ClipTooltip[^>]*wrapTrigger/)
+  assert.match(timelineTsx, /<ClipTooltip[^>]*wrapTrigger/)
 
   assert.equal(drawerJsx.includes('<IconButton'), false, 'ClipDrawerToggle must avoid double Tooltip from dsh-ui-kit IconButton')
   assert.equal(/\btitle=/.test(drawerJsx), false)
   assert.equal(/\btitle=/.test(aiBtnJsx), false)
   assert.equal(/\btitle=/.test(recipeTsx), false)
 
-  for (const entryPath of [STUDIO_TAB_PATH, CLIP_STAGE_PATH]) {
-    const src = readFileSync(entryPath, 'utf8')
-    assert.match(src, /useHostNonFullscreenSplit/, `${entryPath} must track host non-fullscreen split`)
-    assert.match(src, /data-clip-non-fullscreen=/, `${entryPath} must expose data-clip-non-fullscreen`)
-  }
+  const clipTooltipSrc = stripComments(readFileSync(join(CLIENT_DIR, 'theme', 'ClipTooltip.jsx'), 'utf8'))
+  assert.match(clipTooltipSrc, /data-clip-pro-only=/)
+  assert.match(clipTooltipSrc, /clip-tooltip-anchor/)
+
+  const appleCss = readFileSync(APPLE_CSS_PATH, 'utf8')
+  const reducedMotionIdx = appleCss.indexOf('@media (prefers-reduced-motion: reduce)')
+  assert.ok(reducedMotionIdx >= 0)
+  assert.match(appleCss.slice(reducedMotionIdx), /\.clip-tooltip-content\s*\{[^}]*animation:\s*none/)
+
+  const studioSrc = readFileSync(STUDIO_TAB_PATH, 'utf8')
+  assert.match(studioSrc, /useHostNonFullscreenSplit/, 'OpenReelStudioTab must track host non-fullscreen split')
+  assert.match(studioSrc, /data-clip-non-fullscreen=/, 'OpenReelStudioTab must expose data-clip-non-fullscreen')
+  const stageSrc = readFileSync(CLIP_STAGE_PATH, 'utf8')
+  assert.equal(/useHostNonFullscreenSplit|data-clip-non-fullscreen=/.test(stageSrc), false, 'ClipStage must rely on container width instead of rightbar state')
 })

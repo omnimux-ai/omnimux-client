@@ -140,7 +140,7 @@ const TLTool = ({
   const clipT = useClipT();
   const tooltipLabel = clipT(title) ?? clipT("Timeline tool");
   return (
-  <ClipTooltip label={tooltipLabel} side="bottom" disabled={Boolean(disabled)}>
+  <ClipTooltip label={tooltipLabel} side="bottom" disabled={Boolean(disabled)} proOnly={Boolean(proOnly)}>
     <ShadcnButton
       type="button" variant="ghost" size="icon-sm"
       aria-label={tooltipLabel}
@@ -1100,7 +1100,7 @@ export const Timeline: React.FC<{ onOpenMedia?: () => void }> = ({ onOpenMedia }
         <div className="contents" data-clip-pro-only="true"><EditPointTrimEntry /></div>
         <span className="workspace-toolbar-divider" />
         <DropdownMenu>
-          <ClipTooltip label={clipT("Add track")} side="bottom">
+          <ClipTooltip label={clipT("Add track")} side="bottom" wrapTrigger>
             <DropdownMenuTrigger asChild>
               <ShadcnButton
                 variant="ghost"
@@ -1189,7 +1189,7 @@ export const Timeline: React.FC<{ onOpenMedia?: () => void }> = ({ onOpenMedia }
             }
           }}
         >
-          <ClipTooltip label={clipT("Manage track layers")} side="bottom">
+          <ClipTooltip label={clipT("Manage track layers")} side="bottom" wrapTrigger>
             <PopoverTrigger asChild>
               <ShadcnButton variant="ghost" size="icon-sm" data-tooltip={clipT("Manage track layers")} aria-label={clipT("Manage track layers")} className={showLayersPanel ? "bg-bg-2 text-fg-2" : "text-fg-muted"}><Layers size={16} aria-hidden /></ShadcnButton>
             </PopoverTrigger>

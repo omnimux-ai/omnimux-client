@@ -9,7 +9,6 @@ import { computeHeaderPadLeft, computeStandaloneBox, readHostSidebarInset } from
 import { useCanvasIngestion } from './hooks/useCanvasIngestion.ts'
 import { findCanvasHost } from './findCanvasHost.js'
 import { useClipUiMode } from './simple-mode/uiModeStore.js'
-import { useHostNonFullscreenSplit } from './useHostNonFullscreenSplit.js'
 import './openreel/web/index.css'
 import './theme/dsw-map.css'
 import './theme/media-gallery-card.css'
@@ -131,7 +130,6 @@ export function ClipStage({ t, stage, locale, runtime }) {
   const stageRef = useRef(null)
   const visible = effectiveOpen && (!isCanvasMode || canvasHostVisible)
   const { mode: uiMode } = useClipUiMode()
-  const nonFullscreenSplit = useHostNonFullscreenSplit()
   const view = useEditorSeat(runtime, {
     mode: 'canvas', root: stageRef, sessionId: currentSessionId,
     isVisible: () => Boolean(visible && stageRef.current?.isConnected && stageRef.current.dataset.visible === 'true'
@@ -293,7 +291,6 @@ export function ClipStage({ t, stage, locale, runtime }) {
       <div
         className="omnimux-clip-stage-body openreel-studio-root"
         data-clip-ui-mode={uiMode}
-        data-clip-non-fullscreen={nonFullscreenSplit ? 'true' : undefined}
         data-clip-editing={(!runtime || view.phase === 'editing') ? 'true' : 'false'}
       >
         {runtime && visible && view.phase !== 'blocked' && (view.phase !== 'editing' || view.ingesting) && (

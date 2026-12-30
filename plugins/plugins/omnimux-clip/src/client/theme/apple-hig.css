@@ -305,11 +305,11 @@
   background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-base, var(--bg-elev)));
   color: var(--dsw-alias-label-primary, var(--fg));
   box-shadow: var(--dsw-elevation-panel, var(--dsw-shadow-lv2));
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 16px;
   font-weight: 500;
-  white-space: nowrap;
-  max-width: 260px;
+  white-space: normal;
+  max-width: 320px;
   pointer-events: none;
   user-select: none;
 }
@@ -319,8 +319,8 @@
 }
 
 .openreel-studio-root .clip-tooltip-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .openreel-studio-root .clip-tooltip-kbd {
@@ -334,9 +334,16 @@
   background: var(--dsw-alias-interactive-bg-hover, var(--hover));
   color: var(--dsw-alias-label-secondary, var(--fg-2));
   font-family: var(--clip-hig-mono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.openreel-studio-root .clip-tooltip-anchor {
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
 }
 
@@ -371,9 +378,7 @@
 .openreel-studio-root .editor-shell.editor-compact .workspace-topbar .workspace-export[data-export-state="idle"] .workspace-export-label,
 .openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-topbar .workspace-export[data-export-state="idle"] .workspace-export-label,
 .openreel-studio-root .editor-shell.editor-compact .workspace-timeline-toolbar .workspace-track-trigger-label,
-.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-timeline-toolbar .workspace-track-trigger-label,
-.openreel-studio-root .editor-shell.editor-compact .workspace-media-toolbar [data-media-action="import"] .clip-media-import-label,
-.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-media-toolbar [data-media-action="import"] .clip-media-import-label {
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-timeline-toolbar .workspace-track-trigger-label {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -383,6 +388,11 @@
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+.openreel-studio-root .editor-shell.editor-compact .workspace-media-toolbar [data-media-action="import"] > span:has(.clip-media-import-label),
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-media-toolbar [data-media-action="import"] > span:has(.clip-media-import-label) {
+  display: none;
 }
 
 .openreel-studio-root .editor-shell.editor-compact .workspace-topbar .workspace-saved:not([data-save-status="error"]),
@@ -430,8 +440,8 @@
 
 .openreel-studio-root .editor-shell.editor-compact .workspace-media-toolbar [data-media-action="import"],
 .openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-media-toolbar [data-media-action="import"] {
-  width: 34px;
-  min-width: 34px;
+  width: 38px;
+  min-width: 38px;
   padding: 0;
   gap: 2px;
   justify-content: center;
@@ -1095,6 +1105,7 @@
   .openreel-studio-root .editor-workspace-tabs-track > button,
   .openreel-studio-root .clip-tooltip-content {
     transition: none;
+    animation: none;
   }
 
   .openreel-studio-root .clip-drawer-toggle:active,

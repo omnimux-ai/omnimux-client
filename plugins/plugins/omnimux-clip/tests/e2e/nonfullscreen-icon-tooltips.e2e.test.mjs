@@ -359,13 +359,16 @@ async function readTooltipInBounds(page, studio, label) {
       text: tipEl.textContent.trim(),
       inBounds: tr.left >= rr.left - 1 && tr.right <= rr.right + 1 && tr.top >= rr.top - 1 && tr.bottom <= rr.bottom + 1,
       bg: getComputedStyle(tipEl).backgroundColor,
+      animationName: getComputedStyle(tipEl).animationName,
+      truncated: tipEl.scrollWidth > tipEl.clientWidth + 1,
     };
   }, studioEditor);
   assert.equal(info.count, 1, `expected single tooltip for ${label}, got ${info.count}`);
   assert.equal(info.inBounds, true, `tooltip clipped outside editor bounds for ${label}: ${JSON.stringify(info)}`);
+  assert.equal(info.truncated, false, `tooltip text truncated horizontally for ${label}: ${JSON.stringify(info)}`);
   assert.ok(info.text.length > 0, `tooltip text empty for ${label}`);
   assert.notEqual(info.bg, 'rgba(0, 0, 0, 0)', `tooltip must have opaque background for ${label}`);
-  return info.text;
+  return info;
 }
 
 test('non-fullscreen 760px and 1040px icon-first controls, menus, tooltips, and focus work cleanly', async (t) => {
@@ -400,37 +403,49 @@ test('non-fullscreen 760px and 1040px icon-first controls, menus, tooltips, and 
     assert.ok(sizes760.dockW <= 289, `dockW=${sizes760.dockW}`);
     assert.ok(sizes760.modeW > 40, `mode toggle must remain visible with labels, got ${sizes760.modeW}`);
 
+    // Simple Mode must hide disabled pro-only tooltip wrappers so no phantom flex gaps remain
+    const visibleProWraps = await studio.evaluate((el) => {
+      const wraps = [...el.querySelectorAll('[data-preview-playback] .clip-tooltip-disabled-wrap[data-clip-pro-only="true"], [data-preview-tools] .clip-tooltip-disabled-wrap[data-clip-pro-only="true"]')];
+      return {
+        total: wraps.length,
+        visible: wraps.filter((n) => getComputedStyle(n).display !== 'none').length,
+      };
+    });
+    assert.ok(visibleProWraps.total >= 4, `expected disabled pro-only wrappers on empty timeline, got ${JSON.stringify(visibleProWraps)}`);
+    assert.equal(visibleProWraps.visible, 0, `Simple Mode must hide pro-only tooltip wrappers: ${JSON.stringify(visibleProWraps)}`);
+
     // English hover tooltips
     const aiBtn = studio.locator('.omnimux-clip-ai-edit');
     await aiBtn.hover();
-    assert.match(await readTooltipInBounds(page, studio, 'AI Edit'), /AI Edit/);
+    assert.match((await readTooltipInBounds(page, studio, 'AI Edit')).text, /AI Edit/);
 
     const recipeWrap = studio.locator('.clip-tooltip-disabled-wrap').filter({ has: page.locator('.omnimux-clip-export-recipe') });
     await recipeWrap.hover();
-    assert.match(await readTooltipInBounds(page, studio, 'Save as recipe'), /Add clips before saving as a recipe/);
+    assert.match((await readTooltipInBounds(page, studio, 'Save as recipe')).text, /Add clips before saving as a recipe/);
 
     const exportWrap = studio.locator('.clip-tooltip-disabled-wrap').filter({ has: page.locator('.workspace-export') });
     await exportWrap.hover();
-    assert.match(await readTooltipInBounds(page, studio, 'Export'), /Add media or text to the timeline to export/);
+    assert.match((await readTooltipInBounds(page, studio, 'Export')).text, /Add media or text to the timeline to export/);
 
     const selectTool = studio.locator('.workspace-timeline-toolbar button').first();
     await selectTool.hover();
-    const selectTip = await readTooltipInBounds(page, studio, 'Selection tool');
+    const selectTip = (await readTooltipInBounds(page, studio, 'Selection tool')).text;
     assert.match(selectTip, /Selection tool/);
     assert.match(selectTip, /V/);
 
     const addTrackBtn = studio.locator('.workspace-timeline-track-trigger');
     await addTrackBtn.hover();
-    assert.match(await readTooltipInBounds(page, studio, 'Add track'), /Add track/);
+    assert.match((await readTooltipInBounds(page, studio, 'Add track')).text, /Add track/);
 
     const mediaTab = studio.locator('.editor-workspace-tabs-track button').nth(1);
     await mediaTab.hover();
-    assert.match(await readTooltipInBounds(page, studio, 'Media tab'), /Media/);
+    assert.match((await readTooltipInBounds(page, studio, 'Media tab')).text, /Media/);
 
-    // Clicking Add track still opens its dropdown menu without tooltip conflict
+    // Clicking Add track still opens its dropdown menu and preserves data-state="open"
     await addTrackBtn.click();
     const menu = studio.locator('[role="menu"]').last();
     await menu.waitFor({ state: 'visible', timeout: 3000 });
+    assert.equal(await addTrackBtn.getAttribute('data-state'), 'open', 'DropdownMenuTrigger must retain data-state="open" inside ClipTooltip');
     await page.keyboard.press('Escape');
     await menu.waitFor({ state: 'hidden', timeout: 3000 });
 
@@ -444,6 +459,13 @@ test('non-fullscreen 760px and 1040px icon-first controls, menus, tooltips, and 
     const afterEscCount = await studio.evaluate((el) =>
       [...el.querySelectorAll('.clip-tooltip-content')].filter((n) => n.getBoundingClientRect().width > 0).length);
     assert.equal(afterEscCount, 0, 'Escape must dismiss active tooltip');
+
+    // Reduced motion suppresses keyframe animation on tooltip content
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await aiBtn.hover();
+    const reducedTip = await readTooltipInBounds(page, studio, 'AI Edit reduced motion');
+    assert.equal(reducedTip.animationName, 'none', 'prefers-reduced-motion must disable tooltip keyframe animation');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
 
     // AI Edit keeps keyboard focus-visible state inside ClipTooltip
     await aiBtn.focus();
@@ -479,7 +501,7 @@ test('non-fullscreen 760px and 1040px icon-first controls, menus, tooltips, and 
 
     const drawerBtn = studio.locator('.clip-drawer-toggle');
     await drawerBtn.hover();
-    assert.match(await readTooltipInBounds(page, studio, 'Drawer toggle'), /library sidebar/i);
+    assert.match((await readTooltipInBounds(page, studio, 'Drawer toggle')).text, /library sidebar/i);
 
     t.diagnostic(JSON.stringify({ injectedBuild: clipBuild, sizes760, sizes1040 }));
   } finally {
@@ -508,21 +530,21 @@ test('zh-CN dark/light tooltips, sprite icons, 390px narrow dock menu, and 1440p
     // 760px dark AI Edit tooltip
     const aiBtn = studio.locator('.omnimux-clip-ai-edit');
     await aiBtn.hover();
-    assert.match(await readTooltipInBounds(page, studio, 'zh AI 剪辑'), /AI 剪辑/);
+    assert.match((await readTooltipInBounds(page, studio, 'zh AI 剪辑')).text, /AI 剪辑/);
     if (shotsDir) await page.screenshot({ path: join(shotsDir, 'verify-dark-760-ai-tooltip.png'), clip: { x: 0, y: 0, width: 760, height: 700 } });
 
     // Disabled Save as recipe & Add track & disabled Go to start
     const recipeWrap = studio.locator('.clip-tooltip-disabled-wrap').filter({ has: page.locator('.omnimux-clip-export-recipe') });
     await recipeWrap.hover();
-    assert.match(await readTooltipInBounds(page, studio, 'zh 保存配方'), /请先在时间轴添加片段后再保存配方/);
+    assert.match((await readTooltipInBounds(page, studio, 'zh 保存配方')).text, /请先在时间轴添加片段后再保存配方/);
 
     const addTrackBtn = studio.locator('.workspace-timeline-track-trigger');
     await addTrackBtn.hover();
-    assert.match(await readTooltipInBounds(page, studio, 'zh 添加轨道'), /添加轨道/);
+    assert.match((await readTooltipInBounds(page, studio, 'zh 添加轨道')).text, /添加轨道/);
 
     const goToStartWrap = studio.locator('.clip-tooltip-disabled-wrap').filter({ has: page.locator('[aria-label="跳至开头"]') });
     await goToStartWrap.hover();
-    const zhStartTip = await readTooltipInBounds(page, studio, 'zh 跳至开头');
+    const zhStartTip = (await readTooltipInBounds(page, studio, 'zh 跳至开头')).text;
     assert.match(zhStartTip, /跳至开头/);
     assert.match(zhStartTip, /Home/);
 
@@ -531,7 +553,7 @@ test('zh-CN dark/light tooltips, sprite icons, 390px narrow dock menu, and 1440p
     await page.waitForTimeout(150);
     const selectTool = studio.locator('.workspace-timeline-toolbar button').first();
     await selectTool.hover();
-    const zhSelectTip = await readTooltipInBounds(page, studio, 'zh Light 选择工具');
+    const zhSelectTip = (await readTooltipInBounds(page, studio, 'zh Light 选择工具')).text;
     assert.match(zhSelectTip, /选择工具/);
     assert.match(zhSelectTip, /V/);
     if (shotsDir) await page.screenshot({ path: join(shotsDir, 'verify-light-760-select-tooltip.png'), clip: { x: 0, y: 0, width: 760, height: 700 } });
@@ -551,15 +573,22 @@ test('zh-CN dark/light tooltips, sprite icons, 390px narrow dock menu, and 1440p
 
     const mediaTab = studio.locator('.editor-workspace-tabs-track button').nth(1);
     await mediaTab.hover();
-    assert.match(await readTooltipInBounds(page, studio, 'zh 390px 素材'), /素材/);
+    assert.match((await readTooltipInBounds(page, studio, 'zh 390px 素材')).text, /素材/);
     if (shotsDir) await page.screenshot({ path: join(shotsDir, 'verify-dark-390-media-tooltip.png'), clip: { x: 0, y: 0, width: 390, height: 700 } });
 
     await mediaTab.click();
     const importBtn = studio.locator('button[aria-label="导入媒体"]').first();
     await importBtn.waitFor({ state: 'visible', timeout: 3000 });
+    const importOverflow = await importBtn.evaluate((btn) => ({
+      scrollW: btn.scrollWidth,
+      clientW: btn.clientWidth,
+      width: btn.getBoundingClientRect().width,
+    }));
+    assert.ok(importOverflow.scrollW <= importOverflow.clientW + 1, `Import button overflows horizontally: ${JSON.stringify(importOverflow)}`);
     await importBtn.click();
     const importMenu = studio.locator('[role="menu"]').last();
     await importMenu.waitFor({ state: 'visible', timeout: 3000 });
+    assert.equal(await importBtn.getAttribute('data-state'), 'open', 'Import DropdownMenuTrigger must retain data-state="open" inside ClipTooltip');
     await page.keyboard.press('Escape');
     await importMenu.waitFor({ state: 'hidden', timeout: 3000 });
 
