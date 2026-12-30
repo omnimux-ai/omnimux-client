@@ -1,5 +1,4 @@
 import { stat } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { VideoError } from '../../errors.js'
 import { runControlled } from '../ffmpeg.js'
@@ -9,6 +8,7 @@ import {
   UV_DEFAULT_PYTHON_VERSION,
   buildUvRunArgs,
   createPythonRuntimeResolver,
+  resolveExecutableScriptPath,
 } from '../python-runtime.js'
 import { validateSafeLocalDestPath } from './clean-region.js'
 
@@ -167,7 +167,10 @@ export async function execute(input, ctx) {
     useUv: ctx.stemsUseUv !== false,
   })
 
-  const scriptPath = fileURLToPath(new URL('../../../scripts/stems_engine.py', import.meta.url))
+  const scriptPath = await resolveExecutableScriptPath(
+    new URL('../../../scripts/stems_engine.py', import.meta.url),
+    { tmpDir: ctx.tmpDir },
+  )
   const ffmpegBin = ctx.bin?.ffmpeg || 'ffmpeg'
   const origPath = join(ctx.dest, 'original.wav')
   const vocalsPath = join(ctx.dest, 'vocals.wav')

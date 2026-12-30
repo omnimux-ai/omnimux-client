@@ -253,8 +253,9 @@ async function compileMaterialNodeBundle() {
     'ResourcePickerModal': `export default function ResourcePickerModal() { return null; }`,
     'FloatingTopPill': `export default function FloatingTopPill() { return null; }`,
     'ImageTools': `
-      export const useImageNodeTools = () => ({ mode: 'idle', pinnedIds: [], pillActions: [], savePins: () => {}, closeMode: () => {} });
+      export const useImageNodeTools = () => ({ mode: 'idle', pinnedIds: [], pillActions: [], savePins: () => {}, closeMode: () => {}, inlineHostSlots: {} });
       export const ImageToolsOverlayHost = () => null;
+      export const ImageNodeInlineToolHost = () => null;
     `,
     'MaterialNodeHandles': `export function MaterialNodeHandles() { return null; }`,
     'GenerationStateContainer': `

@@ -1,4 +1,3 @@
-import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { VideoError } from '../../errors.js'
 import { runControlled } from '../ffmpeg.js'
@@ -13,6 +12,7 @@ import {
   createPythonRuntimeResolver,
   extractMissingModules,
   probeUv,
+  resolveExecutableScriptPath,
   resolveUvCandidates,
 } from '../python-runtime.js'
 
@@ -483,7 +483,10 @@ export async function execute(input, ctx) {
     pythonInput = { ...input, startSeconds: undefined, durationSeconds: undefined, fps: undefined }
   }
 
-  const scriptPath = fileURLToPath(new URL('../../../scripts/matting_engine.py', import.meta.url))
+  const scriptPath = await resolveExecutableScriptPath(
+    new URL('../../../scripts/matting_engine.py', import.meta.url),
+    { tmpDir: ctx.tmpDir },
+  )
   const tmpMatte = join(ctx.tmpDir, 'matte_raw.mp4')
   const pyArgs = buildMattingCliArgs(pythonInput, {
     scriptPath,
