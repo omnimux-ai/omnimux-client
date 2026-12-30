@@ -120,13 +120,48 @@ const UPSTREAM_STYLES = `
   .starter-guide-mock {
     height: 24px;
   }
+  .slot-contents-mock {
+    display: contents;
+  }
+  .heroWorkspaceRow {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+  }
 `
 
-function buildFixtureHtml({ htmlAttrs = '', bodyClass = '', rootWidth = 520, phase = 'active', embedded = false, starterHost = false, dockOpen = false, includeHeroShell = false, includeGuide = false, contentBox = false, light = false }) {
+function buildFixtureHtml({ htmlAttrs = '', bodyClass = '', rootWidth = 520, phase = 'active', embedded = false, starterHost = false, dockOpen = false, includeHeroShell = false, includeGuide = false, compactGuide = false, includeNotice = false, includeWorkspaceRow = false, useSlotWrappers = false, contentBox = false, light = false }) {
   const variantClass = phase === 'hero' ? 'InputBar_hero' : ''
   const hostAttrs = `${starterHost ? ' data-omnimux-starter-host=""' : ''}${dockOpen ? ' data-omnimux-dock-open=""' : ''}`
   const stackClass = phase === 'hero' ? 'composerStack composerHero' : 'composerStack'
   const cardClass = light ? 'InputBar_card InputBar_card_light' : 'InputBar_card'
+  const guideClasses = `starter-guide-mock omnimux-starter-guide${compactGuide ? ' is-compact' : ''}`
+  const guideAttrs = `data-omnimux-starter-guide=""${compactGuide ? ' data-compact="true"' : ''}`
+  const guideInner = `${includeNotice ? '<div class="omnimux-starter-notice" role="status">Notice</div>' : 'Guide'}`
+  const guideNode = includeGuide
+    ? `<section class="${guideClasses}" ${guideAttrs}>${guideInner}</section>`
+    : ''
+  const wrappedGuide = useSlotWrappers && includeGuide
+    ? `<div class="slot-contents-mock" data-slot="conversation.input.dock"><div class="slot-contents-mock" data-slot-item="">${guideNode}</div></div>`
+    : guideNode
+  const inputBarNode = `
+    <div class="InputBar_root ${variantClass}" data-probe-root>
+      <div class="${cardClass}" data-composer-card="">
+        <div>发消息或创建任务</div>
+        <div class="InputBar_row"><span>+</span><span>发送</span></div>
+      </div>
+      <div class="InputBar_dock" data-composer-dock="">
+        <div data-slot="conversation.composer.dock">
+          <span class="StatsLine_root">1 轮 2 步</span>
+        </div>
+        <span class="ContextMeter_root">35%</span>
+      </div>
+    </div>
+  `
+  const wrappedInputBar = useSlotWrappers
+    ? `<div class="slot-contents-mock" data-slot="conversation.composer.bar">${inputBarNode}</div>`
+    : inputBarNode
   return `
     <div id="probe-host" ${htmlAttrs} class="${contentBox ? 'cb-probe' : ''}" style="width:${rootWidth}px;">
       <div class="dshDesktopFrame frame_mock">
@@ -135,19 +170,9 @@ function buildFixtureHtml({ htmlAttrs = '', bodyClass = '', rootWidth = 520, pha
             <div class="composerSeat" data-composer-seat="">
               <div class="${stackClass}">
                 ${includeHeroShell ? '<div style="height:20px;">Hero</div>' : ''}
-                <div class="InputBar_root ${variantClass}" data-probe-root>
-                  <div class="${cardClass}" data-composer-card="">
-                    <div>发消息或创建任务</div>
-                    <div class="InputBar_row"><span>+</span><span>发送</span></div>
-                  </div>
-                  <div class="InputBar_dock" data-composer-dock="">
-                    <div data-slot="conversation.composer.dock">
-                      <span class="StatsLine_root">1 轮 2 步</span>
-                    </div>
-                    <span class="ContextMeter_root">35%</span>
-                  </div>
-                </div>
-                ${includeGuide ? '<div class="starter-guide-mock omnimux-starter-guide">Guide</div>' : ''}
+                ${includeWorkspaceRow ? '<div class="heroWorkspaceRow" data-probe-ws><span>工作区</span><span>OmniMux</span></div>' : ''}
+                ${wrappedGuide}
+                ${wrappedInputBar}
               </div>
             </div>
           </div>
@@ -158,8 +183,9 @@ function buildFixtureHtml({ htmlAttrs = '', bodyClass = '', rootWidth = 520, pha
 }
 
 const SCENARIO_CSS = `${UPSTREAM_STYLES}\n${HUB_CSS}\n${GUIDE_CSS}\n${COMPOSER_COMPACT_CSS}`
+const COMPACT_FIRST_CSS = `${UPSTREAM_STYLES}\n${HUB_CSS}\n${COMPOSER_COMPACT_CSS}\n${GUIDE_CSS}`
 
-function probeRealHtml({ name, htmlAttrs = {}, bodyClass = '', ...fixture }) {
+function probeRealHtml({ name, htmlAttrs = {}, bodyClass = '', styles = SCENARIO_CSS, ...fixture }) {
   const applyAttrs = Object.entries(htmlAttrs)
     .map(([k, v]) => `document.documentElement.setAttribute(${JSON.stringify(k)}, ${JSON.stringify(v)});`)
     .join('\n')
@@ -168,7 +194,7 @@ function probeRealHtml({ name, htmlAttrs = {}, bodyClass = '', ...fixture }) {
     : ''
   return runStyleDomProbe({
     name,
-    styles: SCENARIO_CSS,
+    styles,
     viewportHeight: 400,
     html: buildFixtureHtml(fixture),
     measure: `() => {
@@ -179,6 +205,8 @@ function probeRealHtml({ name, htmlAttrs = {}, bodyClass = '', ...fixture }) {
       const card = document.querySelector('[data-composer-card]');
       const dock = document.querySelector('[data-composer-dock]');
       const hero = document.querySelector('.composerHero');
+      const guide = document.querySelector('.omnimux-starter-guide');
+      const ws = document.querySelector('[data-probe-ws]');
       void seat.offsetHeight;
       const seatRect = seat.getBoundingClientRect();
       const rootRect = root.getBoundingClientRect();
@@ -187,10 +215,15 @@ function probeRealHtml({ name, htmlAttrs = {}, bodyClass = '', ...fixture }) {
       const dockStyle = getComputedStyle(dock);
       const rootStyle = getComputedStyle(root);
       const heroStyle = hero ? getComputedStyle(hero) : null;
+      const guideStyle = guide ? getComputedStyle(guide) : null;
+      const guideRect = guide ? guide.getBoundingClientRect() : null;
+      const wsRect = ws ? ws.getBoundingClientRect() : null;
       const r = (n) => Math.round(n * 10) / 10;
       return {
         dockDisplay: dockStyle.display,
         dockHeight: r(dockRect.height),
+        guideDisplay: guideStyle ? guideStyle.display : null,
+        guideHeight: guideRect ? r(guideRect.height) : 0,
         rootPaddingLeft: rootStyle.paddingLeft,
         rootPaddingRight: rootStyle.paddingRight,
         rootPaddingBottom: rootStyle.paddingBottom,
@@ -199,6 +232,9 @@ function probeRealHtml({ name, htmlAttrs = {}, bodyClass = '', ...fixture }) {
         rightGap: r(rootRect.right - cardRect.right),
         bottomGap: r(seatRect.bottom - cardRect.bottom),
         rootBottomGap: r(rootRect.bottom - cardRect.bottom),
+        rowLeftGap: wsRect ? r(wsRect.left - seatRect.left) : null,
+        rowRightGap: wsRect ? r(seatRect.right - wsRect.right) : null,
+        workspaceToCardGap: wsRect ? r(cardRect.top - wsRect.bottom) : null,
       };
     }`,
   })
@@ -324,4 +360,115 @@ test('composer bottom clearance matches side clearance across all 8 runtime stat
   })
   assert.equal(cbNarrow.dockDisplay, 'none')
   assert.ok(Math.abs(cbNarrow.bottomGap - 16) <= 1, `content-box narrow: bottomGap should be ~16px, got ${cbNarrow.bottomGap}`)
+})
+
+test('pre-submit hero and post-submit active composer share identical bottom and side clearances (#1642)', () => {
+  // Rightbar-open split mode: dark/light and both stylesheet injection orders must match at 12px.
+  const rightbarVariants = [
+    { label: 'dark_guide_last', light: false, styles: COMPACT_FIRST_CSS },
+    { label: 'light_guide_last', light: true, styles: COMPACT_FIRST_CSS },
+    { label: 'dark_compact_last', light: false, styles: SCENARIO_CSS },
+    { label: 'light_compact_last', light: true, styles: SCENARIO_CSS },
+  ]
+  for (const variant of rightbarVariants) {
+    const htmlAttrs = {
+      'data-omnimux-rightbar-open': 'true',
+      'data-omnimux-split-compact': 'true',
+    }
+    const bodyClass = variant.light ? '' : 'dark'
+    const hero = probeRealHtml({
+      name: `parity_rb_hero_${variant.label}`,
+      htmlAttrs,
+      bodyClass,
+      styles: variant.styles,
+      rootWidth: 520,
+      phase: 'hero',
+      starterHost: true,
+      includeHeroShell: true,
+      includeWorkspaceRow: true,
+      includeGuide: true,
+      compactGuide: true,
+      useSlotWrappers: true,
+      light: variant.light,
+    })
+    const active = probeRealHtml({
+      name: `parity_rb_active_${variant.label}`,
+      htmlAttrs,
+      bodyClass,
+      styles: variant.styles,
+      rootWidth: 520,
+      phase: 'active',
+      useSlotWrappers: true,
+      light: variant.light,
+    })
+    assert.equal(hero.guideDisplay, 'none', `${variant.label}: compact guide must leave flex flow`)
+    assert.equal(hero.guideHeight, 0, `${variant.label}: compact guide height must be 0`)
+    assert.ok(Math.abs(hero.bottomGap - 12) <= 1, `${variant.label}: hero bottomGap must be ~12px, got ${hero.bottomGap}`)
+    assert.ok(Math.abs(active.bottomGap - 12) <= 1, `${variant.label}: active bottomGap must be ~12px, got ${active.bottomGap}`)
+    assert.ok(Math.abs(hero.bottomGap - active.bottomGap) <= 1, `${variant.label}: bottomGap mismatch hero=${hero.bottomGap} active=${active.bottomGap}`)
+    assert.ok(Math.abs(hero.leftGap - 12) <= 1 && Math.abs(active.leftGap - 12) <= 1, `${variant.label}: leftGap mismatch hero=${hero.leftGap} active=${active.leftGap}`)
+    assert.ok(Math.abs(hero.rightGap - 12) <= 1 && Math.abs(active.rightGap - 12) <= 1, `${variant.label}: rightGap mismatch hero=${hero.rightGap} active=${active.rightGap}`)
+    assert.ok(Math.abs(hero.rowLeftGap - hero.leftGap) <= 1, `${variant.label}: heroWorkspaceRow leftGap (${hero.rowLeftGap}) must align with card (${hero.leftGap})`)
+    assert.ok(Math.abs(hero.rowRightGap - hero.rightGap) <= 1, `${variant.label}: heroWorkspaceRow rightGap (${hero.rowRightGap}) must align with card (${hero.rightGap})`)
+    assert.ok(hero.workspaceToCardGap >= 6, `${variant.label}: heroWorkspaceRow must not overlap card, got ${hero.workspaceToCardGap}`)
+  }
+
+  // Rightbar-closed narrow widths (390px and 520px): split-compact clears on unmount -> 16px parity.
+  for (const width of [390, 520]) {
+    const hero = probeRealHtml({
+      name: `parity_narrow_hero_${width}`,
+      htmlAttrs: { 'data-omnimux-split-compact': 'true' },
+      bodyClass: 'dark',
+      rootWidth: width,
+      phase: 'hero',
+      starterHost: true,
+      includeHeroShell: true,
+      includeWorkspaceRow: true,
+      includeGuide: true,
+      compactGuide: true,
+      useSlotWrappers: true,
+    })
+    const active = probeRealHtml({
+      name: `parity_narrow_active_${width}`,
+      bodyClass: 'dark',
+      rootWidth: width,
+      phase: 'active',
+      useSlotWrappers: true,
+    })
+    assert.equal(hero.guideDisplay, 'none', `narrow ${width}: compact guide must leave flex flow`)
+    assert.ok(Math.abs(hero.bottomGap - 16) <= 1, `narrow ${width}: hero bottomGap must be ~16px, got ${hero.bottomGap}`)
+    assert.ok(Math.abs(active.bottomGap - 16) <= 1, `narrow ${width}: active bottomGap must be ~16px, got ${active.bottomGap}`)
+    assert.ok(Math.abs(hero.bottomGap - active.bottomGap) <= 1, `narrow ${width}: bottomGap mismatch hero=${hero.bottomGap} active=${active.bottomGap}`)
+    assert.ok(Math.abs(hero.leftGap - active.leftGap) <= 1, `narrow ${width}: leftGap mismatch hero=${hero.leftGap} active=${active.leftGap}`)
+  }
+
+  // Compact guide with an active notice must stay visible.
+  const withNotice = probeRealHtml({
+    name: 'parity_compact_with_notice',
+    htmlAttrs: { 'data-omnimux-rightbar-open': 'true', 'data-omnimux-split-compact': 'true' },
+    bodyClass: 'dark',
+    rootWidth: 520,
+    phase: 'hero',
+    starterHost: true,
+    includeGuide: true,
+    compactGuide: true,
+    includeNotice: true,
+    useSlotWrappers: true,
+  })
+  assert.notEqual(withNotice.guideDisplay, 'none', 'compact guide containing notice must remain visible')
+
+  // Wide fullscreen welcome page (rightbar closed) keeps guide visible and InputBar paddingBottom at 0px.
+  const wideWelcome = probeRealHtml({
+    name: 'parity_wide_welcome',
+    bodyClass: 'dark',
+    rootWidth: 1440,
+    phase: 'hero',
+    starterHost: true,
+    includeHeroShell: true,
+    includeGuide: true,
+    compactGuide: false,
+    useSlotWrappers: true,
+  })
+  assert.notEqual(wideWelcome.guideDisplay, 'none', 'wide welcome guide must remain visible')
+  assert.equal(wideWelcome.rootPaddingBottom, '0px', `wide welcome rootPaddingBottom must stay 0px, got ${wideWelcome.rootPaddingBottom}`)
 })
