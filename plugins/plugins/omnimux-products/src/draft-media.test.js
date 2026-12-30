@@ -117,4 +117,43 @@ describe('draft media registry · read-only resolution', () => {
     assert.equal(registry.resolvePreview('med_1'), null)
     assert.equal(registry.size(), 0)
   })
+
+  it('supports draft folders, nested image/audio previews, UTF-8 text reads, and rejects traversal/symlinks/binary', async () => {
+    const { mediaDir, stray } = makeTree()
+    const folder = join(mediaDir, 'draft-pack')
+    mkdirSync(join(folder, 'sub'), { recursive: true })
+    const nestedImg = join(folder, 'sub', 'pic.png')
+    const wav = join(folder, 'clip.wav')
+    const md = join(folder, 'readme.md')
+    const bin = join(folder, 'bad.txt')
+    writeFileSync(nestedImg, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+    writeFileSync(wav, Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt ', 'latin1'))
+    writeFileSync(md, '# Draft Note')
+    writeFileSync(bin, Buffer.from([0x00, 0x01, 0x02]))
+
+    const registry = createDraftMediaRegistry({ mediaDir })
+    registry.register([
+      { id: 'med_dir', real_path: folder },
+      { id: 'med_wav', real_path: wav },
+      { id: 'med_md', real_path: md },
+    ])
+
+    const entries = registry.listEntries('med_dir', '')
+    assert.equal(entries.source, 'managed')
+    assert.equal(entries.entries.length, 4)
+
+    const nestedPreview = registry.resolvePreview('med_dir', 'sub/pic.png')
+    assert.equal(nestedPreview.mime, 'image/png')
+    assert.equal(registry.resolvePreview('med_wav').mime, 'audio/wav')
+
+    const textDirect = await registry.readText('med_md')
+    assert.equal(textDirect.content, '# Draft Note')
+    const textChild = await registry.readText('med_dir', 'readme.md')
+    assert.equal(textChild.content, '# Draft Note')
+
+    assert.equal(registry.resolvePreview('med_dir', '../outside/secret.png'), null)
+    assert.throws(() => registry.listEntries('med_dir', '../outside'), (err) => err.code === 'path-denied')
+    await assert.rejects(() => registry.readText('med_dir', 'bad.txt'), (err) => err.code === 'file-not-text')
+    assert.ok(stray)
+  })
 })

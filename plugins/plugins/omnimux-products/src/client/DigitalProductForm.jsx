@@ -29,11 +29,12 @@ import {
  *   error?: string,
  *   onPick: (kind: 'file' | 'directory') => Promise<string[]>,
  *   previewOf?: (file: object) => string,
+ *   productId?: string,
  *   nameRef?: any,
  * }} props
  */
 export function DigitalProductForm(props) {
-  const { t, state, setters, actions, busy = false, error = '', onPick, previewOf, nameRef } = props
+  const { t, state, setters, actions, busy = false, error = '', onPick, previewOf, productId = '', nameRef } = props
   const { strategyHandlers, mediaActions, categoryActions } = assembleFormHandlers(setters, actions)
 
   const handleLinkChange = (event) => { setters.setLink(event.target.value) }
@@ -120,6 +121,7 @@ export function DigitalProductForm(props) {
               mediaActions={mediaActions}
               onPick={onPick}
               previewOf={previewOf}
+              productId={productId}
             />
           </FormSection>
         </div>

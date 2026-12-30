@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -80,7 +80,6 @@ describe('LibraryStore path refs', () => {
       { media: [{ real_path: 'relative/hero.png' }], code: 'media-path-invalid' },
       { media: [{ real_path: `${realFile}\0` }], code: 'media-path-invalid' },
       { media: [{ real_path: join(root, 'missing.png') }], code: 'media-path-unavailable' },
-      { media: [{ real_path: root }], code: 'media-path-unavailable' },
     ]
   }
 
@@ -385,5 +384,218 @@ describe('LibraryStore corrupt JSON', () => {
       () => createLibraryStore({ paths: { libraryFile: file } }),
       (error) => error instanceof ProductsError && error.code === 'library-corrupt',
     )
+  })
+})
+
+describe('LibraryStore directories, multi-format & asset-ref live tracking', () => {
+  function makeMockAssetLibrary(initialAssets = []) {
+    const assets = new Map(initialAssets.map((a) => [a.id, a]))
+    const methods = {
+      getAsset: (id) => {
+        const a = assets.get(id)
+        return a ? JSON.parse(JSON.stringify(a)) : null
+      },
+      listAssets: () => [...assets.values()].map((a) => JSON.parse(JSON.stringify(a))),
+      resolveEntryPath: (assetId, fileId, subPath = '') => {
+        const a = assets.get(assetId)
+        if (!a) throw Object.assign(new Error('missing asset'), { code: 'asset-not-found' })
+        const f = (a.files || []).find((row) => row.id === fileId)
+        if (!f) throw Object.assign(new Error('missing file'), { code: 'path-not-found' })
+        if (subPath && subPath.includes('..')) throw Object.assign(new Error('denied'), { code: 'path-denied' })
+        const target = subPath ? join(f.real_path, subPath) : f.real_path
+        const st = statSync(target)
+        return { absolutePath: target, isDirectory: st.isDirectory(), file: f }
+      },
+      listFileEntries: (assetId, fileId, subPath = '') => {
+        const { absolutePath } = methods.resolveEntryPath(assetId, fileId, subPath)
+        return {
+          asset_id: assetId,
+          file_id: fileId,
+          path: subPath,
+          entries: [
+            { name: 'clip.mp4', relative_path: subPath ? `${subPath}/clip.mp4` : 'clip.mp4', ext: '.mp4', size: 12, mtime: '2026-01-01T00:00:00.000Z', is_dir: false, type: 'video' },
+            { name: 'script.md', relative_path: subPath ? `${subPath}/script.md` : 'script.md', ext: '.md', size: 10, mtime: '2026-01-01T00:00:00.000Z', is_dir: false, type: 'document' },
+          ],
+          dir: absolutePath,
+        }
+      },
+      resolvePreview: (assetId, fileId, subPath = '') => {
+        const { absolutePath } = methods.resolveEntryPath(assetId, fileId, subPath)
+        const st = statSync(absolutePath)
+        return { absolutePath, mime: absolutePath.endsWith('.wav') ? 'audio/wav' : 'image/png', size: st.size }
+      },
+      readTextFile: async (assetId, fileId, subPath = '') => {
+        const { absolutePath } = methods.resolveEntryPath(assetId, fileId, subPath)
+        return { content: readFileSync(absolutePath, 'utf8'), name: subPath || 'script.md', size: statSync(absolutePath).size, ext: '.md' }
+      },
+      __set: (asset) => assets.set(asset.id, asset),
+      __delete: (id) => assets.delete(id),
+    }
+    return methods
+  }
+
+  it('accepts local directories (skipping inner symlinks), rejects symlinked root dir, and classifies audio/text/document', async () => {
+    const dir = join(root, 'pack')
+    mkdirSync(join(dir, 'sub'), { recursive: true })
+    const note = join(dir, 'notes.md')
+    const wav = join(dir, 'voice.wav')
+    const pdf = join(dir, 'spec.pdf')
+    const symChild = join(dir, 'bad-link.png')
+    writeFileSync(note, '# Hello world')
+    writeFileSync(wav, Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt ', 'latin1'))
+    writeFileSync(pdf, '%PDF-1.4\n%%EOF\n')
+    symlinkSync(realFile, symChild)
+
+    const symDir = join(root, 'sym-pack')
+    symlinkSync(dir, symDir)
+
+    const store = makeStore()
+    assert.throws(
+      () => store.add({ name: '符号链接目录', media: [{ real_path: symDir }] }),
+      (error) => error instanceof ProductsError && error.code === 'media-path-unavailable',
+    )
+
+    const product = store.add({
+      name: '多格式素材包',
+      media: [
+        { real_path: dir, original_name: '素材包' },
+        { real_path: wav, original_name: 'voice.wav' },
+        { real_path: note, original_name: 'notes.md' },
+        { real_path: pdf, original_name: 'spec.pdf' },
+      ],
+    })
+    assert.equal(product.media.length, 4)
+    const [mDir, mAudio, mText, mDoc] = product.media
+    assert.equal(mDir.kind, 'directory')
+    assert.equal(mDir.is_dir, true)
+    assert.equal(mDir.entries_count, 4) // sub, notes.md, spec.pdf, voice.wav (symlink skipped)
+    assert.equal(mDir.entries.some((e) => e.name === 'bad-link.png'), false)
+    assert.equal(mAudio.kind, 'audio')
+    assert.equal(mText.kind, 'text')
+    assert.equal(mDoc.kind, 'document')
+
+    const listed = store.listMediaEntries(product.id, mDir.id, '')
+    assert.equal(listed.source, 'managed')
+    assert.equal(listed.entries.some((e) => e.name === 'bad-link.png'), false)
+
+    const readDoc = await store.readMediaText(product.id, mDir.id, 'notes.md')
+    assert.equal(readDoc.content, '# Hello world')
+
+    await assert.rejects(
+      () => store.readMediaText(product.id, mDir.id, '../hero.png'),
+      (error) => error instanceof ProductsError && error.code === 'path-denied',
+    )
+
+    const binPath = join(dir, 'binary.txt')
+    writeFileSync(binPath, Buffer.from([0x61, 0x00, 0x62]))
+    await assert.rejects(
+      () => store.readMediaText(product.id, mDir.id, 'binary.txt'),
+      (error) => error instanceof ProductsError && error.code === 'file-not-text',
+    )
+
+    const bigPath = join(dir, 'big.txt')
+    writeFileSync(bigPath, Buffer.alloc(2 * 1024 * 1024 + 10, 0x61))
+    await assert.rejects(
+      () => store.readMediaText(product.id, mDir.id, 'big.txt'),
+      (error) => error instanceof ProductsError && error.code === 'file-too-large',
+    )
+
+    const audioPreview = store.resolvePreview(product.id, mAudio.id)
+    assert.equal(audioPreview.mime, 'audio/wav')
+    const childPreview = store.resolvePreview(product.id, mDir.id, 'voice.wav')
+    assert.equal(childPreview.mime, 'audio/wav')
+  })
+
+  it('tracks asset-ref links live, deduplicates, preserves missing links on edit, degrades cleanly, and never deletes asset files', async () => {
+    const assetDir = join(root, 'asset-folder')
+    mkdirSync(join(assetDir, 'nested'), { recursive: true })
+    const scriptPath = join(assetDir, 'nested', 'script.md')
+    const wavPath = join(assetDir, 'voice.wav')
+    writeFileSync(scriptPath, 'v1 script')
+    writeFileSync(wavPath, Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt ', 'latin1'))
+
+    const assetLib = makeMockAssetLibrary([
+      {
+        id: 'ast_single',
+        name: '林晓',
+        type: 'character',
+        cite: '@角色/林晓',
+        files: [{ id: 'fil_wav', original_name: 'voice.wav', real_path: wavPath, kind: 'audio', size: 16 }],
+      },
+      {
+        id: 'ast_pack',
+        name: '脚本包',
+        type: 'knowledge',
+        cite: '@知识包/脚本包',
+        files: [
+          { id: 'fil_dir', original_name: 'asset-folder', real_path: assetDir, kind: 'directory', is_dir: true },
+          { id: 'fil_extra', original_name: 'hero.png', real_path: realFile, kind: 'image', size: 3 },
+        ],
+      },
+    ])
+
+    let activeLib = assetLib
+    const store = createLibraryStore({
+      paths: { libraryFile: join(root, 'store', 'library.json') },
+      getAssetLibrary: () => activeLib,
+    })
+
+    const created = store.add({
+      name: '联动产品',
+      media: [
+        { source: 'asset-ref', asset_ref: { asset_id: 'ast_single' } },
+        { source: 'asset-ref', asset_ref: { asset_id: 'ast_single' } }, // duplicate dropped
+        { source: 'asset-ref', asset_ref: { asset_id: 'ast_pack' } },
+        { source: 'asset-ref', asset_ref: { asset_id: 'ast_pack', file_id: 'fil_dir', sub_path: 'nested/script.md' } },
+      ],
+    })
+    assert.equal(created.media.length, 3)
+    assert.equal(created.linked_asset_count, 3)
+    assert.equal(created.missing_asset_count, 0)
+    assert.equal(created.linked_assets.length, 3)
+
+    // Live update in Asset Library reflects immediately on read.
+    assetLib.__set({
+      id: 'ast_single',
+      name: '林晓新名',
+      type: 'character',
+      cite: '@角色/林晓新名',
+      files: [{ id: 'fil_wav', original_name: 'voice-v2.wav', real_path: wavPath, kind: 'audio', size: 32 }],
+    })
+    const liveView = store.getView(created.id)
+    assert.equal(liveView.media[0].original_name, 'voice-v2.wav')
+    assert.equal(liveView.linked_assets[0].asset_name, '林晓新名')
+
+    const textDoc = await store.readMediaText(created.id, created.media[2].id)
+    assert.equal(textDoc.content, 'v1 script')
+    const listedPack = store.listMediaEntries(created.id, created.media[1].id, '')
+    assert.equal(listedPack.entries.length, 2)
+    const previewAudio = store.resolvePreview(created.id, created.media[0].id)
+    assert.equal(previewAudio.mime, 'audio/wav')
+
+    // Missing asset explicit degradation while retaining row in getForEdit and allowing unrelated updates.
+    assetLib.__delete('ast_single')
+    const degraded = store.getView(created.id)
+    assert.equal(degraded.missing_asset_count, 1)
+    assert.equal(degraded.linked_assets[0].status, 'missing')
+    const editView = store.getForEdit(created.id)
+    assert.equal(editView.media[0].status, 'missing')
+    assert.equal(editView.media.length, 3)
+
+    const updated = store.update(created.id, { price: '299', media: editView.media })
+    assert.equal(updated.price, '299')
+    assert.equal(updated.linked_asset_count, 3)
+
+    // Unavailable assetLibrary seam degrades to status: 'unavailable'.
+    activeLib = null
+    const unavail = store.getView(created.id)
+    assert.equal(unavail.linked_assets.every((a) => a.status === 'unavailable'), true)
+
+    // Deleting product never removes files or remaining assets in Asset Library.
+    activeLib = assetLib
+    store.remove(created.id)
+    assert.equal(existsSync(scriptPath), true)
+    assert.equal(existsSync(wavPath), true)
+    assert.ok(assetLib.getAsset('ast_pack'))
   })
 })

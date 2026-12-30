@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { emptyBrandStrategy, isDigitalProduct, normalizeBrandStrategy } from '../brand-strategy.js'
+import { assetRefKeyOf, isCoverEligibleMedia } from '../media-types.js'
 
 /* ------------------------------------------------------------------ 指纹常量 */
 
@@ -157,12 +158,15 @@ function safeStrategy(strategy) {
 }
 
 /**
- * 单条媒体的 canonical 片段：id 优先，路径与文件名兜底。
- * @param {{ id?: string, real_path?: string, original_name?: string } | null | undefined} row
+ * 单条媒体的 canonical 片段：id、来源、路径、关联索引与文件名。
+ * @param {Record<string, any> | null | undefined} row
  */
 function mediaPrintOf(row) {
   if (!row || typeof row !== 'object') return ''
-  return `${str(row.id)}|${str(row.real_path)}|${str(row.original_name)}`
+  const isRef = row.source === 'asset-ref' && row.asset_ref
+  const source = isRef ? 'asset-ref' : 'managed'
+  const refKey = isRef ? assetRefKeyOf(row.asset_ref) : ''
+  return `${str(row.id)}|${source}|${refKey}|${str(row.real_path)}|${str(row.original_name)}`
 }
 
 /**
@@ -358,9 +362,23 @@ export function mergeImportedMedia(current, incoming) {
   if (extra.length === 0) return list
   const ids = new Set(list.map((file) => file?.id).filter(Boolean))
   const paths = new Set(list.map((file) => file?.real_path).filter(Boolean))
+  const refKeys = new Set(
+    list
+      .filter((file) => file?.source === 'asset-ref' && file?.asset_ref)
+      .map((file) => assetRefKeyOf(file.asset_ref))
+      .filter(Boolean),
+  )
   const appended = []
   for (const file of extra) {
-    if (!file || !file.real_path) continue
+    if (!file || typeof file !== 'object') continue
+    if (file.source === 'asset-ref' && file.asset_ref) {
+      const refKey = assetRefKeyOf(file.asset_ref)
+      if (!refKey || refKeys.has(refKey)) continue
+      refKeys.add(refKey)
+      appended.push(file)
+      continue
+    }
+    if (!file.real_path) continue
     if (file.id && ids.has(file.id)) continue
     if (paths.has(file.real_path)) continue
     if (file.id) ids.add(file.id)
@@ -438,11 +456,25 @@ export function buildPayload(params) {
     kind,
     link,
     categories,
-    media: media.map((row) => ({
-      id: row.id,
-      real_path: row.real_path,
-      original_name: row.original_name,
-    })),
+    media: media.map((row) => {
+      if (row?.source === 'asset-ref' && row?.asset_ref) {
+        return {
+          ...(row.id ? { id: row.id } : {}),
+          source: 'asset-ref',
+          asset_ref: {
+            asset_id: row.asset_ref.asset_id,
+            ...(row.asset_ref.file_id ? { file_id: row.asset_ref.file_id } : {}),
+            ...(row.asset_ref.sub_path ? { sub_path: row.asset_ref.sub_path } : {}),
+          },
+          original_name: row.original_name,
+        }
+      }
+      return {
+        id: row.id,
+        real_path: row.real_path,
+        original_name: row.original_name,
+      }
+    }),
     cover_media_id: coverId,
   }
   if (physical) {
@@ -499,14 +531,39 @@ export function useMediaAndTags(initial, options = {}) {
       onStageError?.('')
       const staged = res.body.media.filter((item) => item && typeof item.real_path === 'string')
       setMedia((current) => mergeImportedMedia(current, staged))
-      if (staged[0]?.id) {
-        setCoverId((prev) => prev || staged[0].id)
+      const firstImage = staged.find((item) => isCoverEligibleMedia(item))
+      if (firstImage?.id) {
+        setCoverId((prev) => prev || firstImage.id)
       }
     } catch (err) {
       onStageError?.(err instanceof Error ? err.message : String(err))
     }
   }
+  const handleLinkAssets = (entries) => {
+    const incoming = Array.isArray(entries) ? entries.filter((entry) => entry && entry.asset_ref?.asset_id) : []
+    if (incoming.length === 0) return
+    const normalized = incoming.map((entry) => ({
+      source: 'asset-ref',
+      status: 'linked',
+      asset_ref: {
+        asset_id: entry.asset_ref.asset_id,
+        ...(entry.asset_ref.file_id ? { file_id: entry.asset_ref.file_id } : {}),
+        ...(entry.asset_ref.sub_path ? { sub_path: entry.asset_ref.sub_path } : {}),
+        ...(entry.asset_ref.resolved_file_id ? { resolved_file_id: entry.asset_ref.resolved_file_id } : {}),
+        ...(entry.asset_ref.asset_name ? { asset_name: entry.asset_ref.asset_name } : {}),
+        ...(entry.asset_ref.asset_type ? { asset_type: entry.asset_ref.asset_type } : {}),
+        ...(entry.asset_ref.asset_cite ? { asset_cite: entry.asset_ref.asset_cite } : {}),
+      },
+      original_name: entry.original_name || entry.asset_ref.asset_name || entry.asset_ref.asset_id,
+      kind: entry.kind || 'other',
+      is_dir: Boolean(entry.is_dir || entry.kind === 'directory'),
+      size: Number.isFinite(Number(entry.size)) ? Number(entry.size) : null,
+      ...(Number.isFinite(Number(entry.entries_count)) ? { entries_count: Number(entry.entries_count) } : {}),
+    }))
+    setMedia((current) => mergeImportedMedia(current, normalized))
+  }
   const handleSetCover = (file, index) => {
+    if (!isCoverEligibleMedia(file)) return
     setCoverId(file.id || null)
     if (file.id) return
     setMedia((current) => {
@@ -533,6 +590,7 @@ export function useMediaAndTags(initial, options = {}) {
     handleAddTag,
     handleRemoveTag,
     handleAddPaths,
+    handleLinkAssets,
     handleSetCover,
     handleRemoveMedia,
   }
@@ -755,6 +813,7 @@ export function bundleFormReturn(base, mediaState, strategyState, busy, refs = {
       handleAddTag: mediaState.handleAddTag,
       handleRemoveTag: mediaState.handleRemoveTag,
       handleAddPaths: mediaState.handleAddPaths,
+      handleLinkAssets: mediaState.handleLinkAssets,
       handleSetCover: mediaState.handleSetCover,
       handleRemoveMedia: mediaState.handleRemoveMedia,
     },

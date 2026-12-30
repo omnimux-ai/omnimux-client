@@ -363,4 +363,133 @@ describe('omnimux-products product-media provider and managed media resolver', (
     assert.equal(brokenResolved.ok, false)
     assert.equal(brokenResolved.reason, 'path-denied')
   })
+
+  it('delegates linked asset-ref entries through mediaResolver library-file (incl. subPath & sha mismatch) and rejects dirs/text', async () => {
+    const { home, paths, library } = makeWorkspace()
+    const folder = join(paths.mediaDir, 'local-dir')
+    mkdirSync(folder, { recursive: true })
+    const note = join(paths.mediaDir, 'brief.md')
+    writeFileSync(note, '# brief')
+
+    const assetBytes = Buffer.concat([PNG_MAGIC, Buffer.from('linked-asset-bytes')])
+    const assetSha = createHash('sha256').update(assetBytes).digest('hex')
+    const assetDir = join(home, 'assets-vault')
+    mkdirSync(join(assetDir, 'sub'), { recursive: true })
+    const assetChild = join(assetDir, 'sub', 'hero.png')
+    writeFileSync(assetChild, assetBytes)
+
+    const assetLibrary = {
+      getAsset: (id) => (id === 'ast_link' ? {
+        id: 'ast_link',
+        name: '共享图包',
+        type: 'style',
+        cite: '@风格包/共享图包',
+        files: [{ id: 'fil_pack', original_name: 'pack', real_path: assetDir, kind: 'directory', is_dir: true }],
+      } : null),
+      resolveEntryPath: (assetId, fileId, subPath = '') => {
+        if (assetId !== 'ast_link' || fileId !== 'fil_pack') throw Object.assign(new Error('missing'), { code: 'path-not-found' })
+        return { absolutePath: subPath ? join(assetDir, subPath) : assetDir, isDirectory: !subPath }
+      },
+      listFileEntries: () => ({ entries: [] }),
+    }
+    const seenHandles = []
+    const mediaResolver = {
+      async stat(h) {
+        seenHandles.push(['stat', h])
+        const mismatch = h.sha256 && h.sha256 !== assetSha
+        return {
+          status: mismatch ? 'digest_mismatch' : 'ok',
+          exists: true,
+          currentSha256: assetSha,
+          size: assetBytes.length,
+          mimeType: 'image/png',
+          displayName: 'hero.png',
+          canonicalHandle: { ...h, sha256: assetSha },
+        }
+      },
+      async open(h) {
+        seenHandles.push(['open', h])
+        if (h.sha256 && h.sha256 !== assetSha) {
+          throw Object.assign(new Error('mismatch'), { code: 'media-version-mismatch' })
+        }
+        return {
+          canonicalHandle: { ...h, sha256: assetSha },
+          sha256: assetSha,
+          size: assetBytes.length,
+          mimeType: 'image/png',
+          displayName: 'hero.png',
+          async *openRange(start, end) { yield assetBytes.subarray(start, end + 1) },
+        }
+      },
+    }
+
+    const linkedLibrary = createLibraryStore({ paths, getAssetLibrary: () => assetLibrary })
+    const product = linkedLibrary.add({
+      name: '委派测试商品',
+      media: [
+        { source: 'asset-ref', asset_ref: { asset_id: 'ast_link', file_id: 'fil_pack', sub_path: 'sub/hero.png' } },
+        { real_path: folder, original_name: 'local-dir' },
+        { real_path: note, original_name: 'brief.md' },
+      ],
+    })
+    const [mLinked, mDir, mText] = product.media
+    const provider = createProductMediaProvider({
+      library: linkedLibrary,
+      paths,
+      getAssetLibrary: () => assetLibrary,
+      getMediaResolver: () => mediaResolver,
+    })
+
+    const st = await provider.stat({ v: 1, scope: 'product-media', productId: product.id, mediaId: mLinked.id })
+    assert.equal(st.status, 'ok')
+    assert.deepEqual(st.canonicalHandle, { v: 1, scope: 'product-media', productId: product.id, mediaId: mLinked.id, sha256: assetSha })
+    assert.equal(seenHandles[0][1].scope, 'library-file')
+    assert.equal(seenHandles[0][1].subPath, 'sub/hero.png')
+
+    const opened = await provider.open({ v: 1, scope: 'product-media', productId: product.id, mediaId: mLinked.id, sha256: assetSha })
+    assert.equal(opened.canonicalHandle.scope, 'product-media')
+    assert.deepEqual(await collectBytes(opened.openRange(0, 7)), PNG_MAGIC)
+
+    const mismatch = await provider.stat({ v: 1, scope: 'product-media', productId: product.id, mediaId: mLinked.id, sha256: '0'.repeat(64) })
+    assert.equal(mismatch.status, 'digest_mismatch')
+
+    const resolvedRef = resolveProductManagedMedia({ library: linkedLibrary, paths, getAssetLibrary: () => assetLibrary }, `@product/${product.id}/${mLinked.id}`)
+    assert.equal(resolvedRef.ok, true)
+    assert.equal(resolvedRef.path, assetChild)
+
+    assert.equal((await provider.stat({ v: 1, scope: 'product-media', productId: product.id, mediaId: mDir.id })).status, 'unsupported')
+    assert.equal((await provider.stat({ v: 1, scope: 'product-media', productId: product.id, mediaId: mText.id })).status, 'unsupported')
+
+    // Regression: spoofed displayName on .svg, unsupported .wma, and delegated access_denied/unsupported errors on open().
+    const badSvgFile = join(assetDir, 'sub', 'evil.svg')
+    writeFileSync(badSvgFile, '<svg></svg>')
+    const badWmaFile = join(assetDir, 'sub', 'legacy.wma')
+    writeFileSync(badWmaFile, Buffer.from('3026b2758e66cf11a6d900aa0062ce6c00000000', 'hex'))
+    const denyResolver = {
+      async stat() { return { status: 'access_denied', exists: false } },
+      async open() { throw Object.assign(new Error('denied'), { code: 'access-denied' }) },
+    }
+    const edgeProduct = linkedLibrary.add({
+      name: '边界回归商品',
+      media: [
+        { source: 'asset-ref', asset_ref: { asset_id: 'ast_link', file_id: 'fil_pack', sub_path: 'sub/evil.svg' }, original_name: 'hero.png' },
+        { source: 'asset-ref', asset_ref: { asset_id: 'ast_link', file_id: 'fil_pack', sub_path: 'sub/legacy.wma' }, original_name: 'legacy.wma' },
+        { source: 'asset-ref', asset_ref: { asset_id: 'ast_link', file_id: 'fil_pack', sub_path: 'sub/hero.png' }, original_name: 'hero.png' },
+      ],
+    })
+    const [mSpoofSvg, mWma, mDenied] = edgeProduct.media
+    assert.equal(resolveProductManagedMedia({ library: linkedLibrary, paths, getAssetLibrary: () => assetLibrary }, `@product/${edgeProduct.id}/${mSpoofSvg.id}`).ok, false)
+    assert.equal((await provider.stat({ v: 1, scope: 'product-media', productId: edgeProduct.id, mediaId: mWma.id })).status, 'unsupported')
+    const denyProvider = createProductMediaProvider({
+      library: linkedLibrary,
+      paths,
+      getAssetLibrary: () => assetLibrary,
+      getMediaResolver: () => denyResolver,
+    })
+    await assert.rejects(
+      () => denyProvider.open({ v: 1, scope: 'product-media', productId: edgeProduct.id, mediaId: mDenied.id }),
+      (err) => err.code === 'access-denied',
+    )
+    assert.ok(library)
+  })
 })

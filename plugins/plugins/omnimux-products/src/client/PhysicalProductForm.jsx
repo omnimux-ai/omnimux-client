@@ -28,11 +28,12 @@ import {
  *   error?: string,
  *   onPick: (kind: 'file' | 'directory') => Promise<string[]>,
  *   previewOf?: (file: object) => string,
+ *   productId?: string,
  *   nameRef?: any,
  * }} props
  */
 export function PhysicalProductForm(props) {
-  const { t, state, setters, actions, busy = false, error = '', onPick, previewOf, nameRef } = props
+  const { t, state, setters, actions, busy = false, error = '', onPick, previewOf, productId = '', nameRef } = props
   const { mediaActions, categoryActions } = assembleFormHandlers(setters, actions)
 
   return (
@@ -104,6 +105,7 @@ export function PhysicalProductForm(props) {
               mediaActions={mediaActions}
               onPick={onPick}
               previewOf={previewOf}
+              productId={productId}
             />
           </FormSection>
         </div>

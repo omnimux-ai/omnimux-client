@@ -238,12 +238,14 @@ export async function importFromLink(url, kind, opts = {}) {
 }
 
 /**
- * Optional image preview (read-only stream). Card fallback is the first glyph.
+ * Optional image/video/audio preview (read-only stream). Card fallback is the first glyph.
  * @param {string} productId
  * @param {string} mediaId
+ * @param {string} [subPath]
  */
-export function previewUrl(productId, mediaId) {
+export function previewUrl(productId, mediaId, subPath = '') {
   const query = new URLSearchParams({ preview: mediaId })
+  if (subPath) query.set('path', subPath)
   return `/omnimux/products/${encodeURIComponent(productId)}?${query}`
 }
 
@@ -251,17 +253,110 @@ export function previewUrl(productId, mediaId) {
  * 草稿媒体只读预览：创建态下媒体已经写盘并带 id，但产品记录还不存在，
  * 走不了 `previewUrl`。这里只传 id，服务端按登记表解析绝对路径并做归属校验。
  * @param {string} mediaId
+ * @param {string} [subPath]
  */
-export function draftPreviewUrl(mediaId) {
-  return `/omnimux/products/draft-media/${encodeURIComponent(mediaId)}`
+export function draftPreviewUrl(mediaId, subPath = '') {
+  const base = `/omnimux/products/draft-media/${encodeURIComponent(mediaId)}`
+  if (!subPath) return base
+  const query = new URLSearchParams({ path: subPath })
+  return `${base}?${query}`
 }
 
 /**
- * 一个媒体行在两种形态下各自的预览地址。
- * @param {{ productId?: string | null, mediaId?: string | null }} params
+ * Read-only list of local asset library items (same-origin HTTP; zero cross-plugin package import).
+ */
+export function fetchAssetLibrary() {
+  return productsRequest('/omnimux/assets/library')
+}
+
+/**
+ * One-layer read-only listing of a linked asset file/folder entry.
+ * @param {string} assetId
+ * @param {string} fileId
+ * @param {string} [subPath]
+ */
+export function listAssetLibraryFiles(assetId, fileId, subPath = '') {
+  const query = new URLSearchParams({ id: assetId, file: fileId })
+  if (subPath !== '') query.set('path', subPath)
+  return productsRequest(`/omnimux/assets/library/files?${query}`)
+}
+
+/**
+ * Read-only preview stream URL for a linked asset library media file.
+ * @param {string} assetId
+ * @param {string} fileId
+ * @param {string} [subPath]
+ */
+export function assetLibraryPreviewUrl(assetId, fileId, subPath = '') {
+  const query = new URLSearchParams({ id: assetId, file: fileId })
+  if (subPath !== '') query.set('path', subPath)
+  return `/omnimux/assets/library/preview?${query}`
+}
+
+/**
+ * Read-only UTF-8 text fetch for a linked asset library text file.
+ * @param {string} assetId
+ * @param {string} fileId
+ * @param {string} [subPath]
+ */
+export async function readAssetLibraryText(assetId, fileId, subPath = '') {
+  const query = new URLSearchParams({ id: assetId, file: fileId })
+  if (subPath !== '') query.set('path', subPath)
+  const response = await fetch(`/omnimux/assets/library/text?${query}`, { method: 'GET' })
+  if (!response.ok) {
+    let body = {}
+    try { body = await response.json() } catch { body = { error: `HTTP ${String(response.status)}` } }
+    return { ok: false, status: response.status, text: '', body }
+  }
+  return { ok: true, status: response.status, text: await response.text(), body: null }
+}
+
+/**
+ * One-layer directory listing for a product managed folder or linked asset folder.
+ * @param {{ productId?: string | null, mediaId: string, subPath?: string }} params
+ */
+export function listProductMediaFiles({ productId, mediaId, subPath = '' }) {
+  const query = new URLSearchParams()
+  if (subPath !== '') query.set('path', subPath)
+  const suffix = query.toString() ? `?${query}` : ''
+  const base = productId
+    ? `/omnimux/products/${encodeURIComponent(productId)}/media/${encodeURIComponent(mediaId)}/files`
+    : `/omnimux/products/draft-media/${encodeURIComponent(mediaId)}/files`
+  return productsRequest(`${base}${suffix}`)
+}
+
+/**
+ * Read-only UTF-8 text fetch for a product managed text file or folder child.
+ * @param {{ productId?: string | null, mediaId: string, subPath?: string }} params
+ */
+export async function readProductMediaText({ productId, mediaId, subPath = '' }) {
+  const query = new URLSearchParams()
+  if (subPath !== '') query.set('path', subPath)
+  const suffix = query.toString() ? `?${query}` : ''
+  const base = productId
+    ? `/omnimux/products/${encodeURIComponent(productId)}/media/${encodeURIComponent(mediaId)}/text`
+    : `/omnimux/products/draft-media/${encodeURIComponent(mediaId)}/text`
+  const response = await fetch(`${base}${suffix}`, { method: 'GET' })
+  if (!response.ok) {
+    let body = {}
+    try { body = await response.json() } catch { body = { error: `HTTP ${String(response.status)}` } }
+    return { ok: false, status: response.status, text: '', body }
+  }
+  return { ok: true, status: response.status, text: await response.text(), body: null }
+}
+
+/**
+ * 一个媒体行在新建态、编辑态、资产库关联态各自的预览地址。
+ * @param {{ productId?: string | null, mediaId?: string | null, subPath?: string, file?: any }} params
  * @returns {string}
  */
-export function mediaPreviewUrl({ productId, mediaId }) {
+export function mediaPreviewUrl({ productId, mediaId, subPath = '', file }) {
+  if (file?.source === 'asset-ref' && file?.asset_ref?.asset_id && !productId) {
+    const fileId = file.asset_ref.file_id || file.asset_ref.resolved_file_id
+    if (!fileId) return ''
+    const combinedSub = [file.asset_ref.sub_path, subPath].filter(Boolean).join('/')
+    return assetLibraryPreviewUrl(file.asset_ref.asset_id, fileId, combinedSub)
+  }
   if (!mediaId) return ''
-  return productId ? previewUrl(productId, mediaId) : draftPreviewUrl(mediaId)
+  return productId ? previewUrl(productId, mediaId, subPath) : draftPreviewUrl(mediaId, subPath)
 }

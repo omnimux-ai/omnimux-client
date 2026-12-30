@@ -1,9 +1,47 @@
 import { useEffect, useState } from 'react'
 import { Button, IconButton, InputField } from 'dsh-ui-kit'
-import { CloseIcon, FileIcon } from './icons.jsx'
+import { assetRefKeyOf, inferMediaKind, isCoverEligibleMedia } from '../media-types.js'
+import { AudioIcon, CloseIcon, FileIcon, FolderIcon, TextFileIcon, VideoIcon } from './icons.jsx'
+
+function mediaRowKeyOf(file, index) {
+  if (file?.id) return file.id
+  if (file?.source === 'asset-ref' && file?.asset_ref) {
+    const k = assetRefKeyOf(file.asset_ref)
+    if (k) return k
+  }
+  return file?.real_path || `media-${index}`
+}
+
+function formatByteSize(bytes) {
+  const n = Number(bytes)
+  if (!Number.isFinite(n) || n < 0) return ''
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function kindLabelOf(kind, t) {
+  switch (kind) {
+    case 'directory': return t('media.kindFolder')
+    case 'image': return t('media.kindImage')
+    case 'video': return t('media.kindVideo')
+    case 'audio': return t('media.kindAudio')
+    case 'text': return t('media.kindText')
+    case 'document': return t('media.kindDocument')
+    default: return t('media.kindFile')
+  }
+}
+
+function MediaKindIcon({ kind, size = 16 }) {
+  if (kind === 'directory') return <FolderIcon size={size} />
+  if (kind === 'video') return <VideoIcon size={size} />
+  if (kind === 'audio') return <AudioIcon size={size} />
+  if (kind === 'text') return <TextFileIcon size={size} />
+  return <FileIcon size={size} />
+}
 
 export function CoverDropzone(props) {
-  const { t, onAddPaths, onPick } = props
+  const { t, onAddPaths, onPick, onOpenAssetPicker } = props
   const handleDragOver = (event) => {
     event.preventDefault()
   }
@@ -13,8 +51,11 @@ export function CoverDropzone(props) {
     const paths = dropped.map((file) => (typeof file.path === 'string' ? file.path : '')).filter(Boolean)
     onAddPaths(paths)
   }
-  const handlePick = () => {
+  const handlePickFiles = () => {
     void onPick('file').then(onAddPaths)
+  }
+  const handlePickFolders = () => {
+    void onPick('directory').then(onAddPaths)
   }
 
   return (
@@ -24,14 +65,32 @@ export function CoverDropzone(props) {
       onDrop={handleDrop}
     >
       <FileIcon size={22} />
-      {t('add.drop')}
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={handlePick}
-      >
-        {t('add.pickFiles')}
-      </Button>
+      <span>{t('add.drop')}</span>
+      <div className="omnimux-products-drop-actions">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={handlePickFiles}
+        >
+          {t('add.pickFiles')}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={handlePickFolders}
+        >
+          {t('add.pickFolders')}
+        </Button>
+        {typeof onOpenAssetPicker === 'function' ? (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onOpenAssetPicker}
+          >
+            {t('add.linkAsset')}
+          </Button>
+        ) : null}
+      </div>
     </div>
   )
 }
@@ -149,42 +208,124 @@ export function MediaThumb(props) {
 }
 
 /**
- * One media row. The row currently serving as the cover carries a visible
- * selected state — a badge and a left rule — so "which one is the cover" is
- * readable at a glance rather than inferred from a button label.
+ * One material row: supports managed files/folders and live Asset Library links.
+ * Cover selection is offered exclusively for live raster images.
  */
 export function MediaItem(props) {
   const { t, file, index, actions, previewOf, onViewLarge } = props
   const coverId = props.coverId || null
-  const isCover = Boolean(coverId) && coverId === file.id
+  const isAssetRef = file?.source === 'asset-ref'
+  const isMissing = file?.status === 'missing'
+  const isUnavailable = file?.status === 'unavailable'
+  const brokenLink = isMissing || isUnavailable
+  const kind = inferMediaKind(file)
+  const canBeCover = isCoverEligibleMedia(file)
+  const isCover = canBeCover && (coverId ? coverId === file.id : (index === 0 && !file?.id))
+  const hasUnpersistedWholeMultiFile = isAssetRef && !file?.id && !file?.asset_ref?.file_id && !file?.asset_ref?.resolved_file_id
+  const canPreviewModal = !brokenLink && !hasUnpersistedWholeMultiFile && (kind === 'directory' || kind === 'video' || kind === 'audio' || kind === 'text') && typeof actions?.onPreview === 'function'
   const onSetCover = () => actions.onSetCover(file, index)
   const onRemove = () => actions.onRemove(file, index)
-  const label = file.original_name || file.real_path
-  const src = typeof previewOf === 'function' ? previewOf(file) : ''
+  const onPreview = () => {
+    if (canPreviewModal) actions.onPreview(file)
+  }
+  const label = file.original_name || file.asset_ref?.asset_name || file.real_path || ''
+  const src = (!brokenLink && kind === 'image' && typeof previewOf === 'function') ? previewOf(file) : ''
+
+  const metaParts = []
+  if (isMissing || isUnavailable) {
+    if (file.asset_ref?.asset_cite) metaParts.push(file.asset_ref.asset_cite)
+  } else if (kind === 'directory') {
+    metaParts.push(kindLabelOf(kind, t))
+    if (Number.isFinite(Number(file.entries_count))) {
+      metaParts.push(t('media.folderCount').replace('{n}', String(file.entries_count)))
+    }
+  } else if (kind !== 'image') {
+    metaParts.push(kindLabelOf(kind, t))
+    const sizeText = formatByteSize(file.size)
+    if (sizeText) metaParts.push(sizeText)
+  } else if (isAssetRef && file.asset_ref?.asset_cite) {
+    metaParts.push(file.asset_ref.asset_cite)
+  }
+  const metaText = metaParts.join(' ')
+
+  const rowClass = [
+    'omnimux-products-filelist-row',
+    isCover ? 'is-cover' : '',
+    brokenLink ? 'is-missing' : '',
+  ].filter(Boolean).join(' ')
+
+  const removeLabel = isAssetRef ? t('media.unlinkMedia') : t('detail.removeMedia')
 
   return (
-    <li className={isCover ? 'omnimux-products-filelist-row is-cover' : 'omnimux-products-filelist-row'}>
-      <MediaThumb src={src} label={label} onViewLarge={onViewLarge} t={t} />
-      <span className="omnimux-products-filelist-name">
-        {label}
-      </span>
-      <Button
-        variant={isCover ? 'outline' : 'ghost'}
-        size="xs"
-        aria-pressed={isCover}
-        onClick={onSetCover}
-      >
-        {isCover ? t('add.shots.isCover') : t('detail.primary')}
-      </Button>
-      <IconButton
-        variant="ghost"
-        size="xs"
-        aria-label={t('detail.removeMedia')}
-        title={t('detail.removeMedia')}
-        onClick={onRemove}
-      >
-        <CloseIcon size={12} />
-      </IconButton>
+    <li className={rowClass}>
+      {kind === 'image' && !brokenLink ? (
+        <MediaThumb src={src} label={label} onViewLarge={onViewLarge} t={t} />
+      ) : canPreviewModal ? (
+        <IconButton
+          className="omnimux-products-media-kind-icon"
+          variant="ghost"
+          size="md"
+          aria-label={`${t('media.previewItem')}: ${label}`}
+          title={t('media.previewItem')}
+          onClick={onPreview}
+        >
+          <MediaKindIcon kind={kind} size={18} />
+        </IconButton>
+      ) : (
+        <span className="omnimux-products-media-kind-static" aria-hidden="true">
+          <MediaKindIcon kind={kind} size={16} />
+        </span>
+      )}
+
+      <div className="omnimux-products-filelist-main">
+        <div className="omnimux-products-filelist-title-row">
+          <span className="omnimux-products-filelist-name" title={label}>
+            {label}
+          </span>
+          {isAssetRef && !brokenLink ? (
+            <span className="omnimux-products-media-badge">{t('media.sourceAsset')}</span>
+          ) : null}
+          {brokenLink ? (
+            <span className="omnimux-products-media-badge omnimux-products-media-badge-missing">
+              {isMissing ? t('media.assetMissing') : t('media.assetUnavailable')}
+            </span>
+          ) : null}
+        </div>
+        {metaText ? (
+          <span className="omnimux-products-filelist-meta">{metaText}</span>
+        ) : null}
+      </div>
+
+      <div className="omnimux-products-filelist-actions">
+        {canPreviewModal ? (
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={onPreview}
+          >
+            {t('media.previewItem')}
+          </Button>
+        ) : null}
+        {canBeCover ? (
+          <Button
+            variant={isCover ? 'outline' : 'ghost'}
+            size="xs"
+            aria-pressed={isCover}
+            onClick={onSetCover}
+          >
+            {isCover ? t('add.shots.isCover') : t('detail.primary')}
+          </Button>
+        ) : null}
+        <IconButton
+          variant="ghost"
+          size="xs"
+          aria-label={removeLabel}
+          title={removeLabel}
+          onClick={onRemove}
+        >
+          <CloseIcon size={12} />
+        </IconButton>
+      </div>
     </li>
   )
 }
@@ -206,7 +347,7 @@ export function MediaList(props) {
       <ul className="omnimux-products-filelist">
         {media.map((file, index) => (
           <MediaItem
-            key={file.id || file.real_path}
+            key={mediaRowKeyOf(file, index)}
             t={t}
             file={file}
             index={index}

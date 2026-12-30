@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -28,10 +28,11 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-function harness(promptSections = []) {
+function harness(promptSections = [], services = {}) {
   /** @type {Map<string, any>} */
   const tools = new Map()
   const ctx = {
+    get: (name) => (name === 'assetLibrary' ? services.assetLibrary : undefined),
     tools: {
       register(tool) {
         tools.set(tool.name, tool)
@@ -161,5 +162,89 @@ describe('products tools', () => {
       () => tools.get('products_get').execute({ id: created.product.id }),
       (error) => error.code === 'product-not-found',
     )
+  })
+
+  it('links asset-ref objects and @asset/@角色 virtual refs without copying files, tracks live, and preserves assets on delete', async () => {
+    const assetPath = join(root, 'asset-linxiao.png')
+    writeFileSync(assetPath, VALID_PNG)
+    const assets = new Map([
+      ['ast_demo', {
+        id: 'ast_demo',
+        name: '林晓',
+        handle: '林晓',
+        type: 'character',
+        cite: '@角色/林晓',
+        files: [{ id: 'fil_1', original_name: 'linxiao.png', real_path: assetPath, kind: 'image', size: VALID_PNG.length }],
+      }],
+      ['ast_second', {
+        id: 'ast_second',
+        name: '棚拍背景',
+        handle: '棚拍背景',
+        type: 'scene',
+        cite: '@场景/棚拍背景',
+        files: [{ id: 'fil_2', original_name: 'bg.png', real_path: assetPath, kind: 'image', size: VALID_PNG.length }],
+      }],
+    ])
+    const assetLibrary = {
+      getAsset: (id) => assets.get(id) ?? [...assets.values()].find((a) => a.handle === id || a.name === id) ?? null,
+      listAssets: () => [...assets.values()],
+      resolveEntryPath: (assetId, fileId) => {
+        const a = assets.get(assetId)
+        const f = a?.files?.find((r) => r.id === fileId)
+        if (!f) throw Object.assign(new Error('missing'), { code: 'path-not-found' })
+        return { absolutePath: f.real_path, isDirectory: false }
+      },
+      listFileEntries: () => ({ entries: [] }),
+    }
+    const tools = harness([], { assetLibrary })
+
+    const created = await tools.get('products_create').execute({
+      name: '联动防晒',
+      selling_points: '轻薄防晒',
+      media: [
+        { source: 'asset-ref', asset_ref: { asset_id: 'ast_demo', file_id: 'fil_1' } },
+        { real_path: '@asset/ast_second' },
+        { real_path: '@角色/林晓' },
+      ],
+    })
+    assert.equal(created.product.linked_asset_count, 3)
+    const mediaDir = join(root, 'omnimux', 'products', 'media')
+    assert.equal(existsSync(mediaDir) ? readdirSync(mediaDir).length : 0, 0)
+
+    const listed = await tools.get('products_list').execute({})
+    assert.equal(listed.products[0].linked_asset_count, 3)
+    assert.equal(listed.products[0].linked_assets.length, 3)
+
+    const found = await tools.get('products_search').execute({ query: '棚拍背景' })
+    assert.equal(found.products.length, 1)
+
+    // Rename source asset and verify live tracking on get & read_media.
+    assets.get('ast_demo').name = '林晓新版'
+    const got = await tools.get('products_get').execute({ id: created.product.id })
+    assert.equal(got.product.linked_assets[0].asset_name, '林晓新版')
+
+    const readMedia = await tools.get('products_read_media').execute({ id: created.product.id })
+    assert.equal(readMedia.media.length, 3)
+    assert.equal(readMedia.media[2].asset_ref.asset_name, '林晓新版')
+
+    // Update removing one linked asset keeps the rest zero-copy.
+    const updated = await tools.get('products_update').execute({
+      id: created.product.id,
+      media: [{ real_path: '@角色/林晓新版' }],
+    })
+    assert.equal(updated.product.linked_asset_count, 1)
+    assert.equal(existsSync(mediaDir) ? readdirSync(mediaDir).length : 0, 0)
+
+    await assert.rejects(
+      () => tools.get('products_update').execute({
+        id: created.product.id,
+        media: [{ real_path: '@角色/棚拍背景' }],
+      }),
+      (err) => err.code === 'asset-not-found',
+    )
+
+    await tools.get('products_delete').execute({ id: created.product.id, confirm: true })
+    assert.equal(existsSync(assetPath), true)
+    assert.ok(assets.get('ast_demo'))
   })
 })

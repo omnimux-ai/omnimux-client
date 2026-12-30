@@ -56,7 +56,7 @@ export async function moveProductToTrash({ assetTrash, library, paths, id }) {
 
   const mediaList = Array.isArray(raw.media) ? raw.media : []
   for (const entry of mediaList) {
-    if (!entry || typeof entry.real_path !== 'string') continue
+    if (!entry || entry.source === 'asset-ref' || typeof entry.real_path !== 'string') continue
     const contained = await resolveContainedFile(entry.real_path, mediaDir)
     if (!contained) continue
     managedFilesMap[entry.id] = contained.relPath
