@@ -334,6 +334,7 @@ const EXACT_SKILL_DOMAIN_MAP = Object.freeze({
   'shoppable-carousel': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen']),
   'social-caption': Object.freeze(['products', 'social_data', 'publish_accounts', 'analytics']),
   'social-card': Object.freeze(['products', 'assets', 'workflow', 'media_gen']),
+  'talking-head-video': Object.freeze(['assets', 'workflow', 'clip', 'media_gen']),
   'tiktok-growth': Object.freeze(['social_data', 'analytics', 'publish_accounts']),
   'tiktok-selection-risk-audit': Object.freeze(['tiktok_selection', 'products']),
   'tiktok-selection-video-script': Object.freeze(['tiktok_selection', 'products', 'workflow', 'media_gen']),
