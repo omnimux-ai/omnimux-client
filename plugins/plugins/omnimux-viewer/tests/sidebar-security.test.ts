@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
-import { createServer, type Server } from 'node:http'
+import { createServer, request as httpRequest, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -100,6 +100,39 @@ test('sidebar routes fail-closed: 503 missing connection, 401 unauthorized, 403 
         body: JSON.stringify({ sessionId: 'sess-ok', path: note, content: 'x'.repeat(9 * 1024 * 1024) }),
       })
       assert.equal(huge.status, 413)
+
+      // Oversized chunked stream without Content-Length returns HTTP 413 cleanly (no socket EPIPE)
+      const chunkedStatus = await new Promise<number>((resolve, reject) => {
+        const target = new URL(`${base}${SIDEBAR_WRITE_TEXT_ROUTE}`)
+        const req = httpRequest({
+          hostname: target.hostname,
+          port: target.port,
+          path: target.pathname,
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'transfer-encoding': 'chunked' },
+        }, (res) => {
+          res.resume()
+          res.on('end', () => resolve(res.statusCode ?? 0))
+        })
+        req.on('error', (err) => {
+          // Allow benign reset only after server already responded 413 with Connection: close
+          reject(err)
+        })
+        const chunk = Buffer.alloc(1024 * 1024, 0x61)
+        let sent = 0
+        const pushNext = () => {
+          if (sent >= 10) {
+            req.end()
+            return
+          }
+          sent++
+          if (!req.writableEnded && !req.destroyed) {
+            req.write(chunk, () => setImmediate(pushNext))
+          }
+        }
+        pushNext()
+      })
+      assert.equal(chunkedStatus, 413)
     })
   } finally {
     rmSync(root, { recursive: true, force: true })

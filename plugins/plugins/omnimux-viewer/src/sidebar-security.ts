@@ -113,7 +113,7 @@ export async function readBoundedJsonBody(
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
       total += buf.byteLength
       if (total > maxBytes) {
-        req.destroy()
+        req.resume()
         return { ok: false, status: 413, code: 'payload-too-large', message: 'Request body exceeds limit' }
       }
       chunks.push(buf)

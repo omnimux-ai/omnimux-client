@@ -437,7 +437,7 @@ export function SidebarTextEditorBody({ resourceAddress, content, t }: SidebarEd
           <button
             type="button"
             className="omxsv-pill"
-            onClick={() => hydrateFromText(conflict.content, conflict.hash, conflict.content.length, writable)}
+            onClick={() => hydrateFromText(conflict.content, conflict.hash, new TextEncoder().encode(conflict.content).byteLength, writable)}
           >
             {t('sidebar.editorLoadLatest')}
           </button>

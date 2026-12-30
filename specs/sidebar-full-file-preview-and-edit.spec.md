@@ -65,3 +65,13 @@
 3. `authorizeSidebarFile` 强制拒绝远程 `hostId`、敏感凭据/私钥/`.env`/`$DSH_HOME` 路径、目标软链与写路径祖先软链；写入必须通过真实路径边界检查落在会话已授权的本地工作区根内。
 4. 压缩包只读列目录、绝不解压落盘，gzip 流强制 `maxOutputLength: 64 MiB`，标记绝对路径/驱动器盘符/`..` 穿越条目；SQLite 强制 16 字节魔数头、只读打开、表名白名单、参数化 `LIKE` 查询与分页上限；Markdown 分栏预览禁止直出裸 HTML。
 5. 所有 `/omnimux-viewer/asset` 响应固定输出 `X-Content-Type-Options: nosniff` 与 `Cross-Origin-Resource-Policy: same-origin`；未知/非媒体下载附加 `Content-Security-Policy: sandbox; default-src 'none'`。
+
+## 回归验证
+
+### DSH_HOME 非点文件拒绝与分块大请求 413 响应
+
+- 输入范围：`dshHomeDir` 下的非点文件（如 `config.yaml`）以及无 `Content-Length` 头且超过 8 MiB 的 chunked POST 请求体。
+- 性质：`isSensitiveFilePath` 对整个 `dshHomeDir` 目录树恒返回 `true` 并由读取接口返回 `403`；超限 chunked 流式请求返回 HTTP `413` 而不切断连接触发 `EPIPE`。
+- 属性用例：`plugins/plugins/omnimux-viewer/tests/sidebar-security.test.ts`
+- 撤回后失败：运行 `node --test plugins/plugins/omnimux-viewer/tests/sidebar-security.test.ts`，在撤回 `dshHomeDir` 全目录拦截后，`isSensitiveFilePath(stateFile, home)` 返回 `false`，断言 `false !== true` 失败；在流式超限调用 `req.destroy()` 时，客户端收到 socket 错误而非 `413`。
+- 恢复后通过：同一命令和输入全部通过，退出码为 0。
