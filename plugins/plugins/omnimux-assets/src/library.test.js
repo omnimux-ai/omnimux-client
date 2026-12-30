@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, sym
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
-import { createLibraryStore } from './library.js'
+import { createLibraryStore, isValidDynamicCategoryId } from './library.js'
 import { resolveAssetsPaths } from './paths.js'
 import { createMappingStore } from './mappings.js'
 import { AssetsError } from './mappings.js'
@@ -573,6 +573,11 @@ describe('LibraryStore cloud-aligned and custom categories', () => {
     assert.equal(reloaded.getView(cloudAsset.id)?.type, 'vehicle')
     assert.equal(reloaded.getView(customAsset.id)?.type, custom.id)
     assert.equal(reloaded.getView(promptAsset.id)?.cite, '@提示词/开场口播')
+    assert.deepEqual(reloaded.list({ type: 'vehicle' }).map((a) => a.id), [cloudAsset.id])
+    assert.deepEqual(reloaded.list({ type: 'cat_deleted01' }), [])
+    assert.equal(isValidDynamicCategoryId('constructor'), false)
+    assert.equal(isValidDynamicCategoryId('prototype'), false)
+    assert.equal(isValidDynamicCategoryId('__proto__'), false)
   })
 
   it('creates, renames, enforces uniqueness/limits, and deletes custom categories without losing assets', async () => {

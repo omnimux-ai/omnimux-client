@@ -567,6 +567,7 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
         return okJson({ category: { ...cat }, categories: builtInLocalCategories(), custom_categories: customCategories.map((c) => ({ ...c })), lrev })
       }
       if (payload.action === 'delete') {
+        assert.equal(payload.confirm, true)
         const idx = customCategories.findIndex((c) => c.id === payload.id)
         if (idx < 0) return okJson({ error: 'category-not-found' }, 404)
         customCategories.splice(idx, 1)

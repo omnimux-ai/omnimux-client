@@ -2927,7 +2927,11 @@ describe('custom category HTTP routes', () => {
     assert.equal(listRes.body.assets[0].cite, '@项目乙/封面图')
     assert.equal(listRes.body.custom_categories.length, 1)
 
-    const delRes = await dispatcher.dispatch(post('/omnimux/assets/categories', { action: 'delete', id: catId }))
+    const delDenied = await dispatcher.dispatch(post('/omnimux/assets/categories', { action: 'delete', id: catId }))
+    assert.equal(delDenied.status, 400)
+    assert.equal(delDenied.body.error, 'confirmation-required')
+
+    const delRes = await dispatcher.dispatch(post('/omnimux/assets/categories', { action: 'delete', id: catId, confirm: true }))
     assert.equal(delRes.status, 200)
     assert.equal(delRes.body.reassignedCount, 1)
 

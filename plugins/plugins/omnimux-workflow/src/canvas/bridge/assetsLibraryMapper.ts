@@ -99,10 +99,11 @@ export function resolveLibraryCategoryLabel(type: string, categories?: LibraryCa
     const match = categories.find((c) => c?.id === type);
     if (match) {
       if (match.kind === 'custom') return match.name || match.zh || type;
-      return match.zh || TYPE_CITE[type as LibraryAssetType] || match.en || type;
+      const fallbackCite = Object.hasOwn(TYPE_CITE, type) ? TYPE_CITE[type as LibraryAssetType] : '';
+      return match.zh || fallbackCite || match.en || type;
     }
   }
-  return TYPE_CITE[type as LibraryAssetType] || TYPE_CITE.custom;
+  return Object.hasOwn(TYPE_CITE, type) ? TYPE_CITE[type as LibraryAssetType] : TYPE_CITE.custom;
 }
 
 export function libraryPreviewUrl(assetId: string, fileId?: string): string {

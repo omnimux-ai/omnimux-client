@@ -56,7 +56,18 @@ export async function assertLocalVideo(source, opts = {}) {
     if (unwrappedAtPath !== null) {
       return assertLocalVideo(unwrappedAtPath)
     }
-    const entry = VIRTUAL_VIDEO_SEATS.find((item) => item.prefixes.some((prefix) => raw.startsWith(prefix)))
+    let entry = VIRTUAL_VIDEO_SEATS.find((item) => item.prefixes.some((prefix) => raw.startsWith(prefix)))
+    if (!entry && raw.startsWith('@') && raw.includes('/') && typeof opts?.assetLibrary?.listCategories === 'function') {
+      const categories = opts.assetLibrary.listCategories()
+      if (Array.isArray(categories) && categories.some((cat) => {
+        const label = (typeof cat?.name === 'string' && cat.name.trim())
+          ? cat.name.trim()
+          : (typeof cat?.zh === 'string' ? cat.zh.trim() : '')
+        return Boolean(label) && raw.startsWith(`@${label}/`)
+      })) {
+        entry = VIRTUAL_VIDEO_SEATS.find((item) => item.seatKey === 'assetLibrary')
+      }
+    }
     if (!entry) {
       throw new VideoError(
         'video-invalid-input',

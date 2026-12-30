@@ -148,6 +148,8 @@ describe('resolveAssetLocalVideo', () => {
       const styleAsset = await library.add({ name: '复古胶片', type: 'style', files: [img] })
       const costumeAsset = await library.add({ name: '风衣造型', type: 'costume', files: [img] })
       const customAsset = await library.add({ name: '主视觉', type: customCat.id, files: [img] })
+      const materialAsset = await library.add({ name: '粒子光斑', type: 'material', files: [img] })
+      const uncatAsset = await library.add({ name: '临时贴图', type: 'custom', files: [img] })
 
       for (const [ref, expectedId] of [
         ['@提示词/口播脚本', promptAsset.id],
@@ -156,6 +158,9 @@ describe('resolveAssetLocalVideo', () => {
         ['@风格包/复古胶片', styleAsset.id],
         ['@服饰/风衣造型', costumeAsset.id],
         ['@品牌组/主视觉', customAsset.id],
+        ['@素材/粒子光斑', materialAsset.id],
+        ['@未分类/临时贴图', uncatAsset.id],
+        ['@自定义/临时贴图', uncatAsset.id],
       ]) {
         const res = resolveAssetManagedMedia({ library, paths }, ref)
         assert.equal(res.ok, true, ref)

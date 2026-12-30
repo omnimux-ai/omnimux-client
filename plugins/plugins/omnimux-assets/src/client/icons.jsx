@@ -415,7 +415,7 @@ export function SceneIcon(props) {
   )
 }
 
-/** 风格包语义图标：调色盘轮廓 */
+/** 风格语义图标：调色盘轮廓 */
 export function StyleIcon(props) {
   return (
     <Icon {...props}>

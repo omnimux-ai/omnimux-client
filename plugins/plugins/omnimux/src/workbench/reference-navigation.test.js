@@ -7,6 +7,7 @@ import {
   extractVirtualReferences,
   withReferenceNavigation,
 } from './reference-navigation.js'
+import { classifyVirtualReference } from './virtual-ref-parser.js'
 
 describe('Reference navigation', () => {
   it('extracts inspiration references from real attached-context text', () => {
@@ -118,5 +119,19 @@ describe('Reference navigation', () => {
     const templateHint = buildReferenceNavigationHint('- [模板]: @materials/templates/tpl-demo-01.tpl')
     assert.match(templateHint, /@materials\/templates\/tpl-demo-01\.tpl/)
     assert.doesNotMatch(templateHint, /video_analyze/)
+
+    const categories = [{ id: 'cat_ab12cd34', name: '品牌组' }, { id: 'vehicle', zh: '载具' }]
+    assert.deepEqual(
+      extractVirtualReferences('请引用 @品牌组/主视觉 和 @载具/赛博摩托', { categories }),
+      ['@品牌组/主视觉', '@载具/赛博摩托'],
+    )
+    assert.deepEqual(
+      classifyVirtualReference('@品牌组/主视觉', { categories }),
+      { kind: 'asset', raw: '@品牌组/主视觉', assetType: 'cat_ab12cd34', normalized: '@品牌组/主视觉' },
+    )
+    assert.deepEqual(
+      classifyVirtualReference('@载具/赛博摩托', { categories }),
+      { kind: 'asset', raw: '@载具/赛博摩托', assetType: 'vehicle', normalized: '@载具/赛博摩托' },
+    )
   })
 })

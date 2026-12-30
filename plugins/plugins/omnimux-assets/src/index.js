@@ -265,8 +265,7 @@ export function apply(ctx, config) {
     const limit = Math.min(50, Math.max(1, Number(safeArgs.limit) || 10))
     const offset = Math.max(0, Number(safeArgs.offset) || 0)
     const includeFacets = safeArgs.include_facets === true
-    const isCloudOnlyCategory = Boolean(type && type !== 'all' && !library.isKnownType(type))
-    const hasCloudOnlyFilter = isCloudOnlyCategory || Boolean(subCategory) || Boolean(mediaType)
+    const hasCloudOnlyFilter = Boolean(subCategory) || Boolean(mediaType)
     const localAssets = hasCloudOnlyFilter
       ? []
       : library.list({ query, ...(type && type !== 'all' ? { type } : {}) })

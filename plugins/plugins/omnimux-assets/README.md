@@ -127,8 +127,9 @@ npm run build:cloud-catalog   # 重扫本地素材库 → cloud-catalog/ 静态�
   `meta.source_media_url`，换机器仍可播放。Loomi 的媒体已全部落盘，所以本地 `file:` 优先，远端只作兜底；
   某条源文件缺失时该行自动退回远端地址，不会写出打不开的定位符
 - 角色只收 `gxgen-data/character-library/pippit-local-avatars-source/` 的实景数字人；`素材库/AI 网红/` 一类的
-  零散图片不进清单，知识包（本地资产类型）也没有云端分类；风格只收三个策展预设文件 + `element-library/视频风格/`
+  零散图片不进清单，提示词（内部类型 ID `knowledge`，本地资产类型）也没有云端分类；风格只收三个策展预设文件 + `element-library/视频风格/`
   的模式预设，每条都带 `meta.prompt_text`；音效只收 `素材库/音频/音效/` 下的真实转场音效
+- `asset://<scope>/...` 协议白名单仅允许 12 个内置云端分类、`knowledge`、`custom`、`artifact`、`workspace`、`tmp` 与 `cat_*` 自定义分类；网关后续新增的未知分类 ID 仍可通过资产 ID/handle 或 `@<分类名>/` 引用解析
 - `all/` 分片与分类分片同一次构建产出，行按导航顺序拼接，所以「全部」的分页与各大类不会互相漂移
 
 Host 侧由 `src/cloud-catalog.js`、`src/gateway-catalog.js` 和 `src/http-routes.js` 提供同一目录视图。

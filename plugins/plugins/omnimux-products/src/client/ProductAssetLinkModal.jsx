@@ -192,32 +192,35 @@ export function ProductAssetLinkModal(props) {
     })
   }, [assets, category, query])
 
+  const isEn = t('assetPicker.catAll') === 'All'
+
   const categoryTabs = useMemo(() => {
     if (serverCategories.length === 0) return ASSET_CATEGORIES
     return [
       { id: 'all', labelKey: 'assetPicker.catAll', label: t('assetPicker.catAll') },
       ...serverCategories.map((cat) => {
-        const key = TYPE_LABEL_KEY[cat.id]
+        const key = Object.hasOwn(TYPE_LABEL_KEY, cat.id) ? TYPE_LABEL_KEY[cat.id] : ''
         const translated = key ? t(key) : ''
+        const localizedFallback = isEn ? (cat.en || cat.zh || cat.id) : (cat.zh || cat.en || cat.id)
         const label = cat.kind === 'custom'
           ? (cat.name || cat.zh || cat.id)
-          : (translated && translated !== key ? translated : (cat.zh || cat.en || cat.id))
+          : (translated && translated !== key ? translated : localizedFallback)
         return { id: cat.id, label }
       }),
     ]
-  }, [serverCategories, t])
+  }, [serverCategories, t, isEn])
 
   const labelForType = useCallback((typeId) => {
     const serverMatch = serverCategories.find((cat) => cat.id === typeId)
     if (serverMatch?.kind === 'custom') return serverMatch.name || serverMatch.zh || typeId
-    const key = TYPE_LABEL_KEY[typeId]
+    const key = Object.hasOwn(TYPE_LABEL_KEY, typeId) ? TYPE_LABEL_KEY[typeId] : ''
     if (key) {
       const translated = t(key)
       if (translated && translated !== key) return translated
     }
-    if (serverMatch) return serverMatch.zh || serverMatch.en || typeId
+    if (serverMatch) return isEn ? (serverMatch.en || serverMatch.zh || typeId) : (serverMatch.zh || serverMatch.en || typeId)
     return t('assetPicker.catCustom')
-  }, [serverCategories, t])
+  }, [serverCategories, t, isEn])
 
   const toggleSelection = useCallback((entry) => {
     const key = assetRefKeyOf(entry.asset_ref)

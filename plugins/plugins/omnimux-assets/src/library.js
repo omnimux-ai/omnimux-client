@@ -53,7 +53,10 @@ export const BUILT_IN_LOCAL_EXTENSION_CATEGORIES = Object.freeze([
   Object.freeze({ id: 'knowledge', zh: '提示词', en: 'Prompts' }),
 ])
 
-export const RESERVED_CATEGORY_IDS = Object.freeze(new Set(['all', '__trash__', 'artifact', 'workspace', 'tmp']))
+export const RESERVED_CATEGORY_IDS = Object.freeze(new Set([
+  'all', '__trash__', 'artifact', 'workspace', 'tmp',
+  'constructor', 'prototype', '__proto__', 'tostring', 'valueof', 'hasownproperty',
+]))
 export const RESERVED_CATEGORY_NAMES = Object.freeze(new Set([
   '全部', 'all', '垃圾箱', 'trash', '自定义', 'custom', '未分类', 'uncategorized',
 ]))
@@ -546,7 +549,7 @@ export function createLibraryStore(opts = {}) {
     const id = str(type).trim()
     const custom = state.custom_categories.find((entry) => entry.id === id)
     if (custom) return custom.name
-    if (TYPE_CITE[id]) return TYPE_CITE[id]
+    if (Object.hasOwn(TYPE_CITE, id)) return TYPE_CITE[id]
     const cloudMatch = resolveCloudCategories().find((entry) => entry.id === id)
     if (cloudMatch?.zh) return cloudMatch.zh
     return TYPE_CITE.custom
@@ -956,7 +959,7 @@ export function createLibraryStore(opts = {}) {
     const type = str(filter.type).trim()
     const query = str(filter.query).trim()
     let rows = state.assets.map((asset) => viewOf(materializeAssetSync(asset), fs, vaultRoot, citeLabelOf))
-    if (type && isKnownType(type)) rows = rows.filter((row) => row.type === type)
+    if (type && type !== 'all') rows = rows.filter((row) => row.type === type)
     if (query) {
       rows = rankCatalogItems(rows, query, {
         getFields: (row) => [

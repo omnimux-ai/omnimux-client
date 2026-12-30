@@ -868,4 +868,38 @@ test('assets_manage_categories supports list/create/rename/delete with confirm g
   const fetched = await registered.get('assets_get').execute({ id: customAsset.asset.id })
   assert.equal(fetched.asset.type, 'custom')
   assert.equal(fetched.asset.cite, '@未分类/Logo规范')
+
+  const missingCatSearch = await registered.get('assets_search').execute({ type: 'cat_deleted01', include_cloud: false })
+  assert.deepEqual(missingCatSearch.assets, [])
+
+  const offlineDir = join(tmp, 'offline-vehicle')
+  const offlineAssetsDir = join(offlineDir, 'omnimux', 'assets')
+  mkdirSync(offlineAssetsDir, { recursive: true })
+  writeFileSync(join(offlineAssetsDir, 'library.json'), JSON.stringify({
+    schema: 2,
+    revision: 1,
+    migrated_mappings: true,
+    custom_categories: [],
+    assets: [{
+      id: 'ast_veh01',
+      name: '赛博摩托',
+      handle: '赛博摩托',
+      type: 'vehicle',
+      description: '离线动态云端分类回归',
+      tags: [],
+      files: [],
+      cover_file_id: null,
+      source: 'cloud:veh-1',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    }],
+  }))
+  process.env.DSH_HOME = offlineDir
+  const offlineTools = new Map()
+  apply({
+    tools: { register: (tool) => offlineTools.set(tool.name, tool) },
+    systemPrompt: { section() {} },
+  })
+  const offlineVehicle = await offlineTools.get('assets_search').execute({ type: 'vehicle', include_cloud: false })
+  assert.deepEqual(offlineVehicle.assets.map((a) => a.id), ['ast_veh01'])
 })

@@ -890,7 +890,7 @@ export function createAssetsDispatcher(deps) {
       if (library && method === 'POST' && path === '/omnimux/assets/categories') {
         const problem = jsonBodyProblem(req)
         if (problem) return problem
-        const body = /** @type {{ action?: string, id?: string, name?: string }} */ (req.body)
+        const body = /** @type {{ action?: string, id?: string, name?: string, confirm?: boolean }} */ (req.body)
         const action = String(body.action ?? '').trim()
         if (action === 'create') {
           const category = library.addCustomCategory(body.name)
@@ -919,6 +919,9 @@ export function createAssetsDispatcher(deps) {
           }
         }
         if (action === 'delete') {
+          if (body.confirm !== true) {
+            throw new AssetsError('confirmation-required', 'deleting a custom category requires confirm=true')
+          }
           const deleted = library.removeCustomCategory(body.id)
           if (onAssetChanged) onAssetChanged('update', { id: deleted.id, type: 'custom' })
           return {

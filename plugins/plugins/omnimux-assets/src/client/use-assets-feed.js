@@ -228,7 +228,7 @@ function useFeedPolling(open, refreshState) {
 }
 
 function useFreshStateApplier(options) {
-  const { setAssets, setCategories, setCustomCategories, setDetail, setSelectedIds } = options
+  const { setAssets, setCategories, setCustomCategories, setFilterType, setDetail, setSelectedIds } = options
   return useCallback((body) => {
     if (body.unchanged) return
     const nextAssets = Array.isArray(body.assets) ? body.assets : []
@@ -238,6 +238,9 @@ function useFreshStateApplier(options) {
     }
     if (Array.isArray(body.custom_categories) && setCustomCategories) {
       setCustomCategories(body.custom_categories)
+      if (setFilterType) {
+        setFilterType((curr) => (curr && curr.startsWith('cat_') && !body.custom_categories.some((c) => c?.id === curr) ? '' : curr))
+      }
     }
     setDetail((curr) => {
       if (!curr) return curr
@@ -245,11 +248,11 @@ function useFreshStateApplier(options) {
       return fresh ?? curr
     })
     setSelectedIds((prev) => cleanRemovedSelection(prev, nextAssets))
-  }, [setAssets, setCategories, setCustomCategories, setDetail, setSelectedIds])
+  }, [setAssets, setCategories, setCustomCategories, setFilterType, setDetail, setSelectedIds])
 }
 
 function useFeedData(options) {
-  const { t, open, assets, setAssets, setCategories, setCustomCategories, setDetail, setSelectedIds } = options
+  const { t, open, assets, setAssets, setCategories, setCustomCategories, setFilterType, setDetail, setSelectedIds } = options
   const [error, setError] = useState('')
   const [formError, setFormError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -257,7 +260,7 @@ function useFeedData(options) {
   const revisionsRef = useRef(revisions)
   const fetchSeqRef = useRef(0)
 
-  const applyFreshState = useFreshStateApplier({ setAssets, setCategories, setCustomCategories, setDetail, setSelectedIds })
+  const applyFreshState = useFreshStateApplier({ setAssets, setCategories, setCustomCategories, setFilterType, setDetail, setSelectedIds })
 
   const refreshState = useCallback((force = false) => {
     return executeStateFetch({ revisionsRef, fetchSeqRef, force, t, setRevisions, applyFreshState, setError })
@@ -399,6 +402,7 @@ export function useAssetsFeed(options) {
     setAssets,
     setCategories,
     setCustomCategories,
+    setFilterType: filters.setFilterType,
     setDetail,
     setSelectedIds: selection.setSelectedIds,
   })

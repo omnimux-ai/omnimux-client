@@ -317,10 +317,29 @@ export function apply(ctx) {
   ]
 
   function resolveAssetVirtualRef(candidate) {
-    const prefix = ASSET_VIRTUAL_PREFIXES.find((p) => candidate.startsWith(p))
-    if (!prefix) return null
-    const expectedType = ASSET_VIRTUAL_TYPE_BY_PREFIX[prefix] || ''
+    let prefix = ASSET_VIRTUAL_PREFIXES.find((p) => candidate.startsWith(p)) || ''
+    let expectedType = prefix && Object.hasOwn(ASSET_VIRTUAL_TYPE_BY_PREFIX, prefix)
+      ? ASSET_VIRTUAL_TYPE_BY_PREFIX[prefix]
+      : ''
     const assetLib = getAssetLibrary()
+    if (!prefix && candidate.startsWith('@') && candidate.includes('/') && typeof assetLib?.listCategories === 'function') {
+      const categories = assetLib.listCategories()
+      if (Array.isArray(categories)) {
+        for (const cat of categories) {
+          const label = (typeof cat?.name === 'string' && cat.name.trim())
+            ? cat.name.trim()
+            : (typeof cat?.zh === 'string' ? cat.zh.trim() : '')
+          if (!label || !cat?.id) continue
+          const dynamicPrefix = `@${label}/`
+          if (candidate.startsWith(dynamicPrefix)) {
+            prefix = dynamicPrefix
+            expectedType = cat.id
+            break
+          }
+        }
+      }
+    }
+    if (!prefix) return null
     if (!assetLib || typeof assetLib.getAsset !== 'function') {
       throw new ProductsError('asset-library-unavailable', 'assetLibrary service is unavailable to link asset reference')
     }

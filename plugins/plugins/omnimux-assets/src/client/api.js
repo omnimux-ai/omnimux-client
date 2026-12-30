@@ -115,7 +115,7 @@ export function renameAssetCategory(id, name) {
 
 /** @param {string} id */
 export function deleteAssetCategory(id) {
-  return assetsRequest('/omnimux/assets/categories', { method: 'POST', body: { action: 'delete', id } })
+  return assetsRequest('/omnimux/assets/categories', { method: 'POST', body: { action: 'delete', id, confirm: true } })
 }
 
 /**

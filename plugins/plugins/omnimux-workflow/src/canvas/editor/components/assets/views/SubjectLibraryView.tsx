@@ -32,16 +32,19 @@ export const SubjectLibraryView: React.FC<SubjectLibraryViewProps> = ({
   onSelectFile,
   onCreateSubject,
 }) => {
+  const t = useT();
+  const isEn = t('assets.popover.all') === 'All';
   const categoryTabs = Array.isArray(categories) && categories.length > 0
     ? [
         { id: 'all', label: '全部' },
         ...categories.map((cat) => ({
           id: cat.id,
-          label: (cat.kind === 'custom' ? (cat.name || cat.zh) : (cat.zh || cat.en)) || cat.id,
+          label: (cat.kind === 'custom'
+            ? (cat.name || cat.zh)
+            : (isEn ? (cat.en || cat.zh) : (cat.zh || cat.en))) || cat.id,
         })),
       ]
     : SUBJECT_CATEGORY_TABS;
-  const t = useT();
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null);
   const selectedSubject = subjects.find((subject) => subject.id === selectedSubjectId);
   const [searchQuery, setSearchQuery] = useState('');

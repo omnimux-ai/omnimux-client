@@ -323,7 +323,18 @@ export async function materializeInput(input, tmpDir, label, opts = {}) {
     if (unwrappedAtPath !== null) {
       return unwrappedAtPath
     }
-    const entry = VIRTUAL_MEDIA_SEATS.find((item) => item.prefixes.some((prefix) => s.startsWith(prefix)))
+    let entry = VIRTUAL_MEDIA_SEATS.find((item) => item.prefixes.some((prefix) => s.startsWith(prefix)))
+    if (!entry && s.startsWith('@') && s.includes('/') && typeof opts?.assetLibrary?.listCategories === 'function') {
+      const categories = opts.assetLibrary.listCategories()
+      if (Array.isArray(categories) && categories.some((cat) => {
+        const label = (typeof cat?.name === 'string' && cat.name.trim())
+          ? cat.name.trim()
+          : (typeof cat?.zh === 'string' ? cat.zh.trim() : '')
+        return Boolean(label) && s.startsWith(`@${label}/`)
+      })) {
+        entry = VIRTUAL_MEDIA_SEATS.find((item) => item.seatKey === 'assetLibrary')
+      }
+    }
     if (!entry) {
       throw new VideoError(
         'video-invalid-input',

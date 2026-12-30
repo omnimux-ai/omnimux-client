@@ -308,11 +308,12 @@ export function PublishAssetLibraryModal({
       knowledge: t('pubAssetCatKnowledge'),
       custom: t('pubAssetCatCustom'),
     }
+    const isEn = t('pubAssetCatAll') === 'All'
     for (const cat of localCategories) {
       if (cat?.id && cat.kind === 'custom') {
         base[cat.id] = cat.name || cat.zh || cat.id
-      } else if (cat?.id && !base[cat.id]) {
-        base[cat.id] = cat.zh || cat.en || cat.id
+      } else if (cat?.id && !Object.hasOwn(base, cat.id)) {
+        base[cat.id] = isEn ? (cat.en || cat.zh || cat.id) : (cat.zh || cat.en || cat.id)
       }
     }
     return base
