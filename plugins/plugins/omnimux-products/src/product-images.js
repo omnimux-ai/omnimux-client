@@ -26,6 +26,9 @@ import {
 /** 一次导入最多沉淀多少张商品图：够做封面 + 画廊，又不至于把一批导入拖成下载器。 */
 export const PRODUCT_IMAGES_MAX = 6
 
+/** 并发下载上限，与单次商品图上限对齐。 */
+export const PRODUCT_IMAGE_CONCURRENCY = 6
+
 /** 单张图的上限。超出的图按「拿不到」处理，不做截断也不写半个文件。 */
 export { PRODUCT_IMAGE_MAX_BYTES }
 
@@ -441,32 +444,78 @@ async function rollbackImages(entries) {
 }
 
 /**
- * 下载并落盘商品图。
+ * Download candidate product images concurrently into memory, preserving their
+ * original candidate index so gallery slots match page order.
  *
  * @param {{
  *   images?: unknown,
- *   url?: string,
- *   host?: string,
- *   paths?: { mediaDir?: string, libraryFile?: string },
- *   mediaDir?: string,
  *   fetcher?: Function,
  *   timeoutMs?: number,
  *   maxBytes?: number,
+ *   signal?: AbortSignal,
+ *   concurrency?: number,
+ * }} [args]
+ * @returns {Promise<Array<{ index: number, buffer: Buffer, ext: string }>>}
+ */
+export async function downloadProductImages(args = {}) {
+  if (args.signal?.aborted) return []
+  const urls = productImageUrls(args.images)
+  if (urls.length === 0) return []
+  const fetcher = args.fetcher ?? publicFetch
+  if (typeof fetcher !== 'function') return []
+
+  const rawLimit = Number.isFinite(args.concurrency) ? Math.trunc(Number(args.concurrency)) : PRODUCT_IMAGE_CONCURRENCY
+  const limit = Math.max(1, Math.min(rawLimit, urls.length))
+  /** @type {Array<{ index: number, buffer: Buffer, ext: string } | null>} */
+  const slots = new Array(urls.length).fill(null)
+  let cursor = 0
+
+  const worker = async () => {
+    while (true) {
+      if (args.signal?.aborted) return
+      const index = cursor
+      if (index >= urls.length) return
+      cursor += 1
+      const downloaded = await downloadImage(fetcher, urls[index], {
+        timeoutMs: args.timeoutMs,
+        maxBytes: args.maxBytes,
+        signal: args.signal,
+      })
+      if (args.signal?.aborted) return
+      if (downloaded) {
+        slots[index] = { index, buffer: downloaded.buffer, ext: downloaded.ext }
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: limit }, () => worker()))
+  if (args.signal?.aborted) return []
+  return slots.filter((item) => item !== null)
+}
+
+/**
+ * Atomically persist previously downloaded raster images into `mediaDir` with
+ * ownership verification and full batch rollback on error or abort.
+ *
+ * @param {{
+ *   downloaded?: ReadonlyArray<{ index: number, buffer: Buffer, ext: string }>,
+ *   url?: string,
+ *   host?: string,
+ *   paths?: { mediaDir?: string, libraryFile?: string, trustedRoot?: string },
+ *   mediaDir?: string,
+ *   trustedRoot?: string,
  *   signal?: AbortSignal,
  *   deps?: { write?: (file: string, buffer: Buffer) => Promise<void>, open?: typeof open, chmod?: typeof chmod, rename?: typeof rename, rm?: typeof rm },
  * }} [args]
  * @returns {Promise<Array<{ id: string, real_path: string, original_name: string }>>}
  */
-export async function persistProductImages(args = {}) {
+export async function persistDownloadedProductImages(args = {}) {
   if (args.signal?.aborted) return []
-  const urls = productImageUrls(args.images)
-  if (urls.length === 0) return []
+  const items = Array.isArray(args.downloaded) ? args.downloaded.filter((item) => item && item.buffer && item.ext) : []
+  if (items.length === 0) return []
 
   const dir = args.mediaDir ?? mediaDirOf(args.paths)
   if (!dir) return []
-
-  const fetcher = args.fetcher ?? publicFetch
-  if (typeof fetcher !== 'function') return []
 
   const host = args.host ?? hostOf(args.url)
   const trustedRoot = args.trustedRoot ?? args.paths?.trustedRoot
@@ -484,23 +533,12 @@ export async function persistProductImages(args = {}) {
   }
 
   try {
-    for (let index = 0; index < urls.length; index += 1) {
+    for (const item of items) {
       if (args.signal?.aborted) {
         await rollbackImages(cleanupTargets)
         return []
       }
-      const downloaded = await downloadImage(fetcher, urls[index], {
-        timeoutMs: args.timeoutMs,
-        maxBytes: args.maxBytes,
-        signal: args.signal,
-      })
-      if (args.signal?.aborted) {
-        await rollbackImages(cleanupTargets)
-        return []
-      }
-      if (!downloaded) continue
-
-      // Re-verify parent directory after the async download wait and bind writeAtomic to its canonical identity.
+      // Re-verify parent directory before each atomic write and bind writeAtomic to its canonical identity.
       const verifiedDir = await ensureSafeMediaDir(dir, { trustedRoot })
       const write = hasCustomWrite
         ? args.deps.write
@@ -510,9 +548,10 @@ export async function persistProductImages(args = {}) {
             expectedDirIdentity: { dev: verifiedDir.dev, ino: verifiedDir.ino },
           })
 
+      const slotIndex = Number.isInteger(item.index) ? item.index : entries.length
       const { name, realPath, receipt } = await writeWithUniqueName(
         () => {
-          const candidateName = buildProductImageName(host, index + 1, downloaded.ext)
+          const candidateName = buildProductImageName(host, slotIndex + 1, item.ext)
           return {
             name: candidateName,
             realPath: join(dir, candidateName),
@@ -525,7 +564,7 @@ export async function persistProductImages(args = {}) {
             abortErr.name = 'AbortError'
             throw abortErr
           }
-          return write(candidate.realPath, downloaded.buffer)
+          return write(candidate.realPath, item.buffer)
         },
       )
       const ownedTarget = !hasCustomWrite && receipt?.dev != null && receipt?.ino != null
@@ -555,6 +594,65 @@ export async function persistProductImages(args = {}) {
     await rollbackImages(cleanupTargets)
     return []
   }
+}
+
+/**
+ * 下载并落盘商品图（并发下载，原子落盘）。
+ *
+ * @param {{
+ *   images?: unknown,
+ *   url?: string,
+ *   host?: string,
+ *   paths?: { mediaDir?: string, libraryFile?: string },
+ *   mediaDir?: string,
+ *   fetcher?: Function,
+ *   timeoutMs?: number,
+ *   maxBytes?: number,
+ *   concurrency?: number,
+ *   signal?: AbortSignal,
+ *   deps?: { write?: (file: string, buffer: Buffer) => Promise<void>, open?: typeof open, chmod?: typeof chmod, rename?: typeof rename, rm?: typeof rm },
+ * }} [args]
+ * @returns {Promise<Array<{ id: string, real_path: string, original_name: string }>>}
+ */
+export async function persistProductImages(args = {}) {
+  if (args.signal?.aborted) return []
+  const urls = productImageUrls(args.images)
+  if (urls.length === 0) return []
+
+  const dir = args.mediaDir ?? mediaDirOf(args.paths)
+  if (!dir) return []
+
+  const fetcher = args.fetcher ?? publicFetch
+  if (typeof fetcher !== 'function') return []
+
+  const trustedRoot = args.trustedRoot ?? args.paths?.trustedRoot
+  try {
+    await ensureSafeMediaDir(dir, { trustedRoot })
+  } catch (error) {
+    console.warn('[omnimux-products] product image directory check failed:', error?.message || error)
+    return []
+  }
+
+  const downloaded = await downloadProductImages({
+    images: urls,
+    fetcher,
+    timeoutMs: args.timeoutMs,
+    maxBytes: args.maxBytes,
+    concurrency: args.concurrency,
+    signal: args.signal,
+  })
+  if (args.signal?.aborted || downloaded.length === 0) return []
+
+  return persistDownloadedProductImages({
+    downloaded,
+    url: args.url,
+    host: args.host,
+    paths: args.paths,
+    mediaDir: dir,
+    trustedRoot,
+    signal: args.signal,
+    deps: args.deps,
+  })
 }
 
 /**

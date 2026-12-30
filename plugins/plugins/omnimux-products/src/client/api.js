@@ -144,17 +144,97 @@ export function retryImportJob(productId) {
 
 /**
  * Read a landing page into a product draft. Writes nothing to the library —
- * the dialog stays the only writer.
+ * the dialog stays the only writer. When `onStage` or `onPatch` is supplied,
+ * requests `application/x-ndjson` for progressive updates while falling back
+ * cleanly to plain JSON responses.
  * @param {string} url
  * @param {'physical' | 'digital'} [kind]
- * @param {{ signal?: AbortSignal }} [opts]
+ * @param {{
+ *   signal?: AbortSignal,
+ *   onStage?: (stage: string) => void,
+ *   onPatch?: (data: Record<string, unknown>, phase?: string) => void,
+ * }} [opts]
  */
-export function importFromLink(url, kind, opts = {}) {
-  return productsRequest('/omnimux/products/import-from-link', {
+export async function importFromLink(url, kind, opts = {}) {
+  const onStage = typeof opts?.onStage === 'function' ? opts.onStage : null
+  const onPatch = typeof opts?.onPatch === 'function' ? opts.onPatch : null
+  const body = kind === 'digital' || kind === 'physical' ? { url, kind } : { url }
+  if (!onStage && !onPatch) {
+    return productsRequest('/omnimux/products/import-from-link', {
+      method: 'POST',
+      body,
+      signal: opts?.signal,
+    })
+  }
+  const response = await fetch('/omnimux/products/import-from-link', {
     method: 'POST',
-    body: kind === 'digital' || kind === 'physical' ? { url, kind } : { url },
-    signal: opts?.signal,
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/x-ndjson, application/json',
+    },
+    body: JSON.stringify(body),
+    ...(opts?.signal ? { signal: opts.signal } : {}),
   })
+  const contentType = String(response.headers?.get?.('content-type') || '').toLowerCase()
+  if (contentType.includes('application/x-ndjson') && response.body && typeof response.body.getReader === 'function') {
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let finalResult = null
+    const handleLine = (rawLine) => {
+      const trimmed = rawLine.trim()
+      if (!trimmed) return
+      let event
+      try {
+        event = JSON.parse(trimmed)
+      } catch (err) {
+        console.debug('[omnimux-products] skipped malformed import NDJSON line:', err instanceof Error ? err.message : String(err))
+        return
+      }
+      if (event?.type === 'stage' && typeof event.stage === 'string') {
+        onStage?.(event.stage)
+      } else if (event?.type === 'patch' && event.data && typeof event.data === 'object') {
+        onPatch?.(event.data, typeof event.phase === 'string' ? event.phase : undefined)
+      } else if (event?.type === 'done') {
+        finalResult = {
+          ok: true,
+          status: 200,
+          body: { success: event.success !== false, data: event.data },
+        }
+      } else if (event?.type === 'error') {
+        finalResult = {
+          ok: false,
+          status: Number(event.status) || 500,
+          body: event,
+        }
+      }
+    }
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() ?? ''
+        for (const line of lines) handleLine(line)
+      }
+      buffer += decoder.decode()
+      if (buffer.trim()) handleLine(buffer)
+    } finally {
+      reader.releaseLock()
+    }
+    if (finalResult) return finalResult
+    const eofStatus = response.status >= 200 && response.status < 300 ? 502 : (response.status || 502)
+    return { ok: false, status: eofStatus, body: { error: 'link-import-failed', message: 'import stream ended unexpectedly' } }
+  }
+  let json = {}
+  try {
+    json = await response.json()
+  } catch (err) {
+    console.debug('[omnimux-products] import response JSON parse failed:', err instanceof Error ? err.message : String(err))
+    json = { error: `HTTP ${String(response.status)}` }
+  }
+  return { ok: response.ok, status: response.status, body: json }
 }
 
 /**

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-30T12:00:29.766Z",
+  "updatedAt": "2026-12-30T17:00:08.988Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 243,
+      "totalTools": 244,
       "totalSeams": 21
     }
   },
@@ -423,6 +423,13 @@
             "name": "omnimux_creative_template_get",
             "summary": "读取指定短视频创意模板的提示词、分镜与工作流结构",
             "category": "templates",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "omnimux_catalog_search",
+            "summary": "跨创意模板、营销预设、资产库与灵感库的一站式双语检索与详情直读",
+            "category": "catalog",
             "isWriteOperation": false,
             "requiresAuth": false
           },
@@ -848,7 +855,7 @@
           },
           {
             "name": "omnimux_bot_group_goal",
-            "summary": "查看或推进群聊分阶段目标生命周期（起草、启动、修订、指派、验收、返工与完成等）",
+            "summary": "查看或自报群聊分阶段目标任务（含交付物与阻塞项），并供主 Bot 与群管理员推进目标生命周期",
             "category": "bot",
             "isWriteOperation": true,
             "requiresAuth": true
@@ -1947,6 +1954,7 @@
       },
       "skills": [
         "skills/products-brand-strategy/SKILL.md",
+        "skills/products-digital-basics/SKILL.md",
         "skills/products-physical-import/SKILL.md"
       ],
       "dependencies": {
@@ -1957,6 +1965,11 @@
       },
       "skillMetadata": {
         "products-brand-strategy": {
+          "origin": "first-party",
+          "license": "SEE LICENSE IN LICENSE",
+          "owner": "omnimux-products"
+        },
+        "products-digital-basics": {
           "origin": "first-party",
           "license": "SEE LICENSE IN LICENSE",
           "owner": "omnimux-products"

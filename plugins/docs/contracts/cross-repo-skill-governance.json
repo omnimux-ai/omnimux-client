@@ -551,6 +551,14 @@
       "headlessOnly": true
     },
     {
+      "slug": "products-digital-basics",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "products-digital-basics",
+      "presetCategory": null,
+      "headlessOnly": true
+    },
+    {
       "slug": "products-physical-import",
       "quadrant": "desktop-only",
       "ssotRepo": "omnimux-client",

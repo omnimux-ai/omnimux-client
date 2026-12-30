@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { afterEach, describe, it } from 'node:test'
 import { createLibraryStore } from './library.js'
-import { LINK_IMPORT_FAILURE_REASONS } from './page-source-fetcher.js'
+import { LINK_IMPORT_FAILURE_REASONS, readPageSource } from './page-source-fetcher.js'
 import { resolveProductsPaths } from './paths.js'
+import { persistProductImages } from './product-images.js'
 import { SCREENSHOT_REASON, SCREENSHOT_STATUS, outcomeOf, reportOf } from './screenshot-contract.js'
 import {
   IMPORT_DRAFT_EXTRA_KEYS,
@@ -1324,5 +1325,274 @@ describe('link importer · ecommerce product images', () => {
       }),
       (err) => err instanceof LinkImportError && err.code === 'link-import-failed' && err.reason === LINK_IMPORT_FAILURE_REASONS.PROXY_BLOCKED,
     )
+  })
+})
+
+describe('link importer · local-first fetch, T=0 digital shots, concurrent images, and progressive events', () => {
+  it('returns rich local SSR HTML without waiting for a hanging cloud reader and aborts the reader signal', async () => {
+    let readerSignal = null
+    const hub = {
+      pageFetch: (_url, exec) => new Promise(() => {
+        readerSignal = exec?.signal ?? null
+      }),
+    }
+    const richHtml = `<!doctype html><html><head><title>星镜拍 | 定制出镜形象</title><meta name="description" content="星镜拍是专为女性创作者打造的形象妆造与动作复刻视频应用。"></head><body><h1>星镜拍</h1><p>${'一张基准照生成统一光影成片，支持多场景妆造与爆款动作复刻，适合短视频与电商创作者持续产出高品质视频内容。'.repeat(5)}</p></body></html>`
+    const start = performance.now()
+    const draft = await importProductFromUrl({
+      url: 'https://brand.example.com/ssr',
+      kind: 'digital',
+      hub,
+      readerTimeoutMs: 5000,
+      hubGraceMs: 40,
+      fetcher: async () => response(200, richHtml),
+    })
+    const elapsedMs = performance.now() - start
+    assert.equal(draft.name, '星镜拍')
+    assert.equal(elapsedMs < 350, true, `expected local-first return under 350ms, got ${Math.round(elapsedMs)}ms`)
+    assert.equal(readerSignal?.aborted, true)
+  })
+
+  it('waits for the bounded cloud reader when local HTML is a thin SPA shell', async () => {
+    const spaHtml = '<!doctype html><html><head><title></title></head><body><div id="app"></div></body></html>'
+    let hubCalled = 0
+    const draft = await importProductFromUrl({
+      url: 'https://spa.example.com/',
+      kind: 'digital',
+      readerTimeoutMs: 2000,
+      fetcher: async () => response(200, spaHtml),
+      hub: {
+        pageFetch: async () => {
+          hubCalled += 1
+          await new Promise((r) => setTimeout(r, 120))
+          return {
+            mode: 'live',
+            title: 'Cloud Rendered App',
+            pageContent: '# Cloud Rendered App\n\nComplete SaaS product description fetched by reader.',
+          }
+        },
+        headlessSkill: {
+          run: async () => ({ data: BRAND_REPORT_DATA, model: 'hub-model' }),
+        },
+      },
+    })
+    assert.equal(hubCalled, 1)
+    assert.equal(draft.kind, 'digital')
+    assert.equal(draft.name, 'MiniMax 开放平台')
+  })
+
+  it('starts digital screenshot capture at T=0 alongside readPageSource and cancels it if fetch fails', async () => {
+    let shotSignal = null
+    let shotStartedAtFetch = false
+    await assert.rejects(
+      () => importProductFromUrl({
+        url: DIGITAL_PAGE_URL,
+        kind: 'digital',
+        fetcher: async () => {
+          shotStartedAtFetch = shotSignal !== null
+          throw new Error('network failed')
+        },
+        captureScreenshots: ({ signal }) => {
+          shotSignal = signal
+          return new Promise(() => {})
+        },
+      }),
+      (err) => err.code === 'link-import-failed',
+    )
+    assert.equal(shotStartedAtFetch, true)
+    assert.equal(shotSignal?.aborted, true)
+  })
+
+  it('emits ordered progressive stage and patch events for digital imports', async () => {
+    const stages = []
+    const patches = []
+    const paths = resolveProductsPaths({ homeDir: shotsHome() })
+    const fetcher = async () => response(200, DIGITAL_HTML)
+    const { capture } = stubCapture()
+    const hub = {
+      async pageFetch(url) {
+        return { mode: 'live', url, title: 'MiniMax 开放平台', pageContent: '# MiniMax 开放平台\n\n一站式多模态模型服务' }
+      },
+      headlessSkill: {
+        async run(request) {
+          if (request.skillName === 'products-digital-basics') {
+            await new Promise((r) => setTimeout(r, 15))
+            return {
+              data: {
+                name: 'MiniMax 开放平台',
+                brand: 'MiniMax',
+                selling_points: '一站式多模态模型服务',
+                target_audience: 'AI 应用开发者',
+                categories: ['AI 平台'],
+              },
+              model: 'fast-model',
+            }
+          }
+          await new Promise((r) => setTimeout(r, 60))
+          return { data: BRAND_REPORT_DATA, model: 'strategy-model' }
+        },
+      },
+    }
+    const draft = await importProductFromUrl({
+      url: DIGITAL_PAGE_URL,
+      kind: 'digital',
+      fetcher,
+      hub,
+      paths,
+      captureScreenshots: capture,
+      onStage: (stage) => stages.push(stage),
+      onPatch: (data, phase) => patches.push({ phase, hasMedia: Array.isArray(data?.media) && data.media.length > 0, name: data?.name }),
+    })
+    assert.equal(draft.analysis.mode, 'model')
+    assert.equal(stages[0], 'fetching')
+    assert.equal(stages.includes('extracting'), true)
+    assert.equal(stages.includes('analyzing-strategy'), true)
+    assert.equal(patches[0].phase, 'heuristic')
+    assert.equal(patches.some((p) => p.phase === 'media' && p.hasMedia), true)
+    assert.equal(patches.some((p) => p.phase === 'basics' && p.name === 'MiniMax 开放平台'), true)
+  })
+
+  it('overlaps concurrent physical image downloads with analyzeLandingPage using default index.js wiring and rolls back streamed files on abort', async () => {
+    const html = `<!doctype html><html><head><title>Aurora Mug 350ml | Store</title><meta property="og:description" content="Double-wall ceramic mug that keeps drinks hot."></head><body><h1>Aurora Mug 350ml</h1><p>Price $24.90</p><img src="https://cdn.example.com/a.png" /><img src="https://cdn.example.com/b.png" /></body></html>`
+    const paths = resolveProductsPaths({ homeDir: shotsHome() })
+    const pngBuf = Buffer.from('89504e470d0a1a0a0000000d494844520000012c0000012c', 'hex')
+    let imageStartedWhileModelRunning = false
+    let releaseModel
+    const modelGate = new Promise((resolve) => { releaseModel = resolve })
+    let modelRunning = false
+    let downloadedCount = 0
+
+    const fetcher = async (target) => {
+      if (String(target).includes('cdn.example.com')) {
+        if (modelRunning) imageStartedWhileModelRunning = true
+        downloadedCount += 1
+        return new Response(pngBuf, { status: 200, headers: { 'content-type': 'image/png' } })
+      }
+      return response(200, html)
+    }
+
+    const hub = {
+      headlessSkill: {
+        run: async () => {
+          modelRunning = true
+          await modelGate
+          modelRunning = false
+          return { data: PHYSICAL_REPORT_DATA, model: 'fast-model' }
+        },
+      },
+    }
+
+    // Production index.js always passes default persistProductImages; preload must still overlap.
+    const pending = importProductFromUrl({
+      url: 'https://shop.example.com/p/aurora-mug',
+      kind: 'physical',
+      fetcher,
+      hub,
+      paths,
+      persistProductImages,
+    })
+
+    for (let i = 0; i < 40 && downloadedCount < 2; i += 1) {
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    assert.equal(imageStartedWhileModelRunning, true, 'physical images must start downloading while LLM is still running')
+    releaseModel()
+    const draft = await pending
+    assert.equal(draft.media.length, 2)
+    assert.equal(draft.cover_media_id, draft.media[0].id)
+
+    // Streaming abort after patch:media persisted files must roll back all written images.
+    const abortPaths = resolveProductsPaths({ homeDir: shotsHome() })
+    const controller = new AbortController()
+    let sawMediaPatch = false
+    const abortHub = {
+      headlessSkill: {
+        run: ({ signal }) => new Promise((_resolve, reject) => {
+          signal?.addEventListener?.('abort', () => {
+            const err = new Error('aborted')
+            err.name = 'AbortError'
+            reject(err)
+          }, { once: true })
+        }),
+      },
+    }
+    await assert.rejects(
+      () => importProductFromUrl({
+        url: 'https://shop.example.com/p/aurora-mug',
+        kind: 'physical',
+        fetcher,
+        hub: abortHub,
+        paths: abortPaths,
+        persistProductImages,
+        signal: controller.signal,
+        onPatch: (patchData, phase) => {
+          if (phase === 'media' && Array.isArray(patchData?.media) && patchData.media.length > 0) {
+            sawMediaPatch = true
+            controller.abort()
+          }
+        },
+      }),
+      (err) => err?.code === 'link-import-aborted',
+    )
+    assert.equal(sawMediaPatch, true)
+    const remainingFiles = existsSync(abortPaths.mediaDir) ? readdirSync(abortPaths.mediaDir) : []
+    assert.deepEqual(remainingFiles, [])
+  })
+
+  it('rolls back streamed digital screenshots when aborted after patch:media persists', async () => {
+    const abortPaths = resolveProductsPaths({ homeDir: shotsHome() })
+    const controller = new AbortController()
+    const { capture } = stubCapture()
+    let sawMediaPatch = false
+    const hub = {
+      headlessSkill: {
+        run: ({ signal }) => new Promise((_resolve, reject) => {
+          signal?.addEventListener?.('abort', () => {
+            const err = new Error('aborted')
+            err.name = 'AbortError'
+            reject(err)
+          }, { once: true })
+        }),
+      },
+    }
+    await assert.rejects(
+      () => importProductFromUrl({
+        url: DIGITAL_PAGE_URL,
+        kind: 'digital',
+        fetcher: async () => response(200, DIGITAL_HTML),
+        hub,
+        paths: abortPaths,
+        captureScreenshots: capture,
+        signal: controller.signal,
+        onPatch: (patchData, phase) => {
+          if (phase === 'media' && Array.isArray(patchData?.media) && patchData.media.length > 0) {
+            sawMediaPatch = true
+            controller.abort()
+          }
+        },
+      }),
+      (err) => err?.code === 'link-import-aborted',
+    )
+    assert.equal(sawMediaPatch, true)
+    const remainingFiles = existsSync(abortPaths.mediaDir) ? readdirSync(abortPaths.mediaDir) : []
+    assert.deepEqual(remainingFiles, [])
+  })
+
+  it('prefers hub markdown title over a bot-challenge local HTML title', async () => {
+    const challengeHtml = '<!doctype html><html><head><title>Just a moment...</title></head><body><p>Checking your browser before accessing the site.</p></body></html>'
+    const source = await readPageSource({
+      url: 'https://brand.example.com/challenge',
+      fetcher: async () => response(200, challengeHtml),
+      timeoutMs: 2000,
+      readerTimeoutMs: 2000,
+      hub: {
+        pageFetch: async () => ({
+          mode: 'live',
+          title: 'Real Cloud Product',
+          pageContent: '# Real Cloud Product\n\nSaaS platform helping teams automate product content workflows.',
+        }),
+      },
+    })
+    assert.equal(source.page.title, 'Real Cloud Product')
+    assert.equal(source.title, 'Real Cloud Product')
   })
 })

@@ -17,6 +17,7 @@ import {
   PRODUCT_IMAGE_MIN_LONG_EDGE,
   PRODUCT_IMAGE_MIN_SIDE,
   buildProductImageName,
+  downloadProductImages,
   isTinyProductImage,
   persistProductImages,
   productImageUrls,
@@ -403,6 +404,36 @@ describe('product image pixel dimension filtering', () => {
     assert.equal(rows.length, 2)
     assert.equal(rows[0].original_name.includes('-05-'), true)
     assert.equal(rows[1].original_name.includes('-06-'), true)
+  })
+
+  it('downloads candidate images concurrently while preserving slot order', async () => {
+    const urls = [
+      'https://cdn.example.com/1.png',
+      'https://cdn.example.com/2.png',
+      'https://cdn.example.com/3.png',
+      'https://cdn.example.com/4.png',
+    ]
+    let inFlight = 0
+    let maxInFlight = 0
+    const start = performance.now()
+    const downloaded = await downloadProductImages({
+      images: urls,
+      fetcher: async () => {
+        inFlight += 1
+        maxInFlight = Math.max(maxInFlight, inFlight)
+        await new Promise((r) => setTimeout(r, 80))
+        inFlight -= 1
+        return {
+          ok: true,
+          headers: { get: (name) => (name.toLowerCase() === 'content-type' ? 'image/png' : null) },
+          body: new Response(makePngWithDims(300, 300)).body,
+        }
+      },
+    })
+    const elapsedMs = performance.now() - start
+    assert.equal(maxInFlight, 4)
+    assert.equal(elapsedMs < 240, true, `expected concurrent download under 240ms, got ${Math.round(elapsedMs)}ms`)
+    assert.deepEqual(downloaded.map((row) => row.index), [0, 1, 2, 3])
   })
 
   it('property: PNG/GIF dimensions round-trip and tiny threshold matches exact bounds', () => {

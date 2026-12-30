@@ -31,12 +31,14 @@ export function mountReader(ctx, deps) {
    * exact function, so the capability gate, credential lane and error codes
    * cannot drift between them.
    * @param {{ url: string }} args
+   * @param {{ signal?: AbortSignal, timeoutMs?: number }} [exec]
    */
-  async function readPage(args) {
+  async function readPage(args, exec) {
     assertCapabilityEnabled(gate, toolName, 'tool')
     return fetchPage(
       { env: deps.env, fetcher: deps.fetcher, resolveApiKey: deps.resolveApiKey },
       args,
+      exec,
     )
   }
 
@@ -46,8 +48,11 @@ export function mountReader(ctx, deps) {
   // docs/contracts/headless-skill-execution.md.
   if (typeof ctx.provide === 'function') {
     ctx.provide('pageFetch', {
-      /** @param {{ url: string }} args */
-      fetch: (args) => readPage(args ?? {}),
+      /**
+       * @param {{ url: string }} args
+       * @param {{ signal?: AbortSignal, timeoutMs?: number }} [exec]
+       */
+      fetch: (args, exec) => readPage(args ?? {}, exec),
     })
   }
 
@@ -59,9 +64,9 @@ export function mountReader(ctx, deps) {
       url: { type: 'string', required: true, description: 'Public http(s) URL to read' },
     }),
     output: deps.jsonOut,
-    async execute(args) {
+    async execute(args, exec) {
       try {
-        return await readPage(args)
+        return await readPage(args, exec)
       } catch (error) {
         if (error instanceof OmnimuxError) throw error
         return deps.rethrow(error)

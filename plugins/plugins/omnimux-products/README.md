@@ -5,7 +5,7 @@ OmniMux **产品库**（P0）：一条产品是名称 + 怎么卖 + 可选主图
 - **媒体只记 `real_path`**：不拷贝、不移动、不改原文件。保存时拒绝无效、相对、不存在、非文件或不可读路径；校验失败不改变商品。已保存的文件后来消失时，该素材不显示
 - **删除只删 JSON 行**：`products_delete`（破坏性操作需 `confirm: true`）与页面删除均仅移除记录，永不 `rm` 用户原文件
 - **导入边界**覆盖页面、跳转、商品图片与数字产品双端首屏截图。HTTP 只用 80 端口，HTTPS 只用 443 端口；禁止内嵌凭据、裸私网/环回/元数据地址、单标签内网名与常见内网后缀。主动链接导入可继承宿主已发布的 `http:`/`https:` 系统代理（环回绕过、拒收 SOCKS 槽位且不跨协议误回退、`Proxy-Authorization` 仅发往代理）；透明 TUN / Fake-IP（规范 IPv4 `198.18.0.0/15`）仅对非 IP 多段公网域名的 `https:`/`wss:`（端口 443，强制公网 CA 证书校验与 SNI）放行，明文 `http:`、`https:` → `http:` 降级跳转与混合私有 DNS 应答继续拒绝，TikTok Shop 图床继续维持 `isTikTokShopCdnHost` 窄白名单。正文按解压后的字节数限制，Hub 阅读结果最多 2 MiB。图片按位图文件头识别格式，拒绝 SVG 和无法识别的内容。图片和网页截图写入前检查存储目录及上级路径，拒绝重定向目录。
-- **链接导入**：二级表单页左栏顶部粘贴商品落地页，`POST /omnimux/products/import-from-link` 从页面结构化数据和正文回填草稿。失败响应在保留既有 HTTP 状态码与 `error` 字段的同时附带机器可读 `reason`（如 `proxy-blocked`、`site-blocked`、`timeout`、`network-unreachable`、`cloud-unavailable`），供产品库与商品选择器展示可执行提示。配置可用时，Hub 的 `headlessSkill` 调用内置分析技能，数字商品提取品牌战略，实物商品提取卖点、价格、SKU 等字段。智能分析不可用但仍能回填时，表单提示已按网页信息回填。响应数据的 `analysis.reason` 记录降级原因。该 POST 仅限本机，用户确认保存后才写库
+- **链接导入**：二级表单页左栏顶部粘贴商品落地页，`POST /omnimux/products/import-from-link` 从页面结构化数据和正文回填草稿（本机充足静态 HTML 优先放行，薄壳 SPA/拦截页才等待带超时上限与取消透传的云端阅读器；实物商品图与大模型分析并行并发下载；请求携带 `Accept: application/x-ndjson` 时按 `stage`/`patch`/`done`/`error` 逐阶段流式回填）。失败响应在保留既有 HTTP 状态码与 `error` 字段的同时附带机器可读 `reason`（如 `proxy-blocked`、`site-blocked`、`timeout`、`network-unreachable`、`cloud-unavailable`），供产品库与商品选择器展示可执行提示。配置可用时，Hub 的 `headlessSkill` 调用内置分析技能：数字商品先以 `products-digital-basics`（`reasoning: 'minimal'`）快速提取基础字段，再由 `products-brand-strategy` 并行补全六维品牌战略；实物商品以 `products-physical-import`（`reasoning: 'minimal'`）提取卖点、价格、SKU 等字段。智能分析不可用但仍能回填时，表单提示已按网页信息回填。响应数据的 `analysis.reason` 记录降级原因。该 POST 仅限本机，用户确认保存后才写库
 - **二级表单页**：添加/编辑产品是同 Tab 内的整屏子视图（`position:absolute; inset:0`），不是弹窗：顶部常驻返回栏与面包屑，底部常驻动作条，中间双栏（左：解析 / 基础信息 / 商业化 / 品牌战略；右：双端首屏截图 / 分类标签 / 素材列表）。有未保存修改时，返回、取消与 Esc 会先弹三选一确认（继续编辑 / 放弃修改 / 保存并返回）；未修改则直接返回列表
 - **脏数据指纹**：`useProductFormState` 用 canonical 指纹比对初始快照，字段域与 `buildPayload` 严格对齐（数字产品不比对价格/SKU/促销，实体产品不比对隐藏战略），纯 UI 状态（标签草稿、面板展开）不参与判定
 - **草稿截图只读预览**：创建态下截图已写盘但产品记录还不存在，走 `GET /omnimux/products/draft-media/{id}`（内存登记表，TTL 15 分钟、容量 200，只放行本插件媒体目录内的文件）
@@ -41,4 +41,5 @@ omnimux/products/
 ## 内置技能
 
 - `skills/products-brand-strategy/SKILL.md`
+- `skills/products-digital-basics/SKILL.md`
 - `skills/products-physical-import/SKILL.md`
