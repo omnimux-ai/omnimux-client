@@ -73,10 +73,10 @@ DSH 原生 `ui-sidebar-right` 对按 `kind` 打开的页面默认执行**窗格�
 
 ### 浮窗单页复用保持停靠栏收起与挂载重试
 
-- 输入范围：会话中已存在处于浮窗的单页工作台标签（`data-dockkit-host="float"`），停靠栏处于收起态（`isExpanded() === false`），首次 `sidebarRight.focus()` 抛出 `no session surface is mounted`。
-- 性质：复用已有单页标签走 `focus` 重试且不新建副本，浮窗态下不得额外调用 `toggleExpanded()` 展开停靠栏，同时不劫持 DSH 内置 `guide`/`files`。
+- 输入范围：真实 DSH 嵌套浮窗 DOM（`div[data-sidebar-right-session]` 下 `div[data-dockkit-host="float"] > section[data-dockkit-float][data-dockkit-content]` 与 `FloatLayer` 的 `[data-dockkit-float] [data-sidebar-right-tab]`），含跨会话同名 `tabId` 负对照；停靠栏处于收起态（`isExpanded() === false`），首次 `sidebarRight.focus()` 抛出 `no session surface is mounted` 且目标浮窗在重试时才挂载。
+- 性质：`isTabInFloat` 在 `focus()` 重试成功后执行并按会话隔离，同会话浮窗复用不调用 `toggleExpanded()`，跨会话同名浮窗不得阻断当前会话停靠标签展开，且不劫持 DSH 内置 `guide`/`files`。
 - 属性用例：`plugins/plugins/omnimux/src/client/workbench/native-dedupe-and-focus.test.js`
-- 撤回后失败：在内存暂存并撤回 `reusedFloating = isTabInFloat(matchedTabId)` 后运行 `node --test plugins/plugins/omnimux/src/client/workbench/native-dedupe-and-focus.test.js`，断言退出码为 1，`retries focus() on SEAT_UNMOUNTED and preserves collapsed docked column when reusing a floating singleton tab` 报 `AssertionError [ERR_ASSERTION]`（`strictEqual` 失败）。
+- 撤回后失败：在内存暂存并把 `FLOAT_TAB_SELECTOR` 撤回为旧复合选择器 `[data-dockkit-host="float"][data-dockkit-content]` 后运行 `node --test plugins/plugins/omnimux/src/client/workbench/native-dedupe-and-focus.test.js`，退出码为 1（真实嵌套 DOM 下未识别浮窗并误触发 `toggleExpanded()`）。
 - 恢复后通过：恢复源码后同一命令全部通过，退出码为 0。
 
 ### 画布回流复用同步陈旧会话标识

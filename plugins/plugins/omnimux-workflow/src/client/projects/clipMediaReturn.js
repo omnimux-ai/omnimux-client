@@ -1,7 +1,7 @@
 import { isCanvasClipBinding, isClipProjectId, sameClipBinding } from '../../shared/clip/clipEvents.ts'
 import { WORKFLOW_API_ROUTES } from '../../shared/api.ts'
 import { workflowRequest } from '../api.js'
-import { CANVAS_SENTINEL_PATH, CANVAS_TAB_ID } from './projectCanvas.js'
+import { CANVAS_SENTINEL_PATH, CANVAS_TAB_ID, isTabRenderedInFloat } from './projectCanvas.js'
 
 const transferKey = (sessionId, workspaceId) => `${sessionId}\u0000${workspaceId}`
 
@@ -154,16 +154,8 @@ export function createClipMediaReturn({ workspaceContext, getSidebarRight, getSi
               || readCanvasTabs(transfer.sessionId, current.sidebarRight.openTabs)?.[0]?.id
             let reusedFloating = false
             if (existingCanvasId && typeof current.sidebarRight.focus === 'function') {
-              const doc = typeof globalThis !== 'undefined' && globalThis.window ? globalThis.window.document : undefined
-              if (doc && typeof doc.querySelectorAll === 'function') {
-                for (const node of doc.querySelectorAll('[data-dockkit-host="float"][data-dockkit-content], [data-dockkit-float] [data-dockkit-content]')) {
-                  if (node?.dataset?.dockkitContent === existingCanvasId || node?.getAttribute?.('data-dockkit-content') === existingCanvasId) {
-                    reusedFloating = true
-                    break
-                  }
-                }
-              }
               current.sidebarRight.focus(existingCanvasId, { reveal: true })
+              reusedFloating = isTabRenderedInFloat(existingCanvasId, transfer.sessionId)
             } else {
               await current.sidebarRight.openTab(CANVAS_TAB_ID, { params })
             }

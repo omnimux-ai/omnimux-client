@@ -466,7 +466,6 @@ async function openNativeWorkbenchTab({ opts, tabId, forcedFocus, reqSeq, sessio
     let focusedTabId = matchedTabId
     let reusedFloating = false
     if (matchedTabId) {
-      reusedFloating = isTabInFloat(matchedTabId)
       const focused = await runNativeActionWithSeatRetry(
         () => { sidebarRight.focus(matchedTabId, { reveal: opts.reveal !== false }) },
         {
@@ -477,6 +476,7 @@ async function openNativeWorkbenchTab({ opts, tabId, forcedFocus, reqSeq, sessio
       )
       if (!focused) return false
       if (getWorkbenchSidebarRight() !== sidebarRight || !contextMatches(expectedAfterReady)) return false
+      reusedFloating = isTabInFloat(matchedTabId, sessionId)
     } else {
       const opened = await openNativeTabWithSeatRetry(sidebarRight, tabId, Object.keys(params).length > 0 ? params : undefined, {
         timeoutMs,

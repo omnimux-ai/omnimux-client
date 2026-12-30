@@ -57,21 +57,31 @@ export function isSessionSingletonKind(kind, sidebarRightTabs) {
   return kind.startsWith('omnimux-') && (kind.includes(':') || kind.endsWith('-stage'))
 }
 
+const FLOAT_TAB_SELECTOR = '[data-dockkit-host="float"] [data-dockkit-content], [data-dockkit-float][data-dockkit-content], [data-dockkit-float] [data-sidebar-right-tab]'
+
 /**
- * Check whether `tabId` is currently rendered inside a DSH floating pane.
- * Uses attribute comparison instead of interpolated CSS selectors.
+ * Check whether `tabId` is currently rendered inside a DSH floating pane for `sessionId`.
+ * Matches both TabLayout (`div[data-dockkit-host="float"] > section[data-dockkit-float][data-dockkit-content]`)
+ * and FloatLayer (`[data-dockkit-float] [data-sidebar-right-tab]`), scoped to `[data-sidebar-right-session]`.
  * @param {string | undefined} tabId
+ * @param {string | undefined} [sessionId]
  * @param {Document | null | undefined} [doc]
  * @returns {boolean}
  */
-export function isTabInFloat(tabId, doc = hostDocument()) {
+export function isTabInFloat(tabId, sessionId = undefined, doc = hostDocument()) {
   if (!tabId || !doc || typeof doc.querySelectorAll !== 'function') return false
   try {
-    const floatNodes = doc.querySelectorAll('[data-dockkit-host="float"][data-dockkit-content], [data-dockkit-float] [data-dockkit-content]')
+    const floatNodes = doc.querySelectorAll(FLOAT_TAB_SELECTOR)
     for (const node of floatNodes) {
-      if (node?.dataset?.dockkitContent === tabId || node?.getAttribute?.('data-dockkit-content') === tabId) {
-        return true
+      const contentId = node?.dataset?.dockkitContent || node?.getAttribute?.('data-dockkit-content')
+      const sidebarTabId = node?.dataset?.sidebarRightTab || node?.getAttribute?.('data-sidebar-right-tab')
+      if (contentId !== tabId && sidebarTabId !== tabId) continue
+      if (sessionId) {
+        const ownerEl = typeof node.closest === 'function' ? node.closest('[data-sidebar-right-session]') : null
+        const ownerSession = ownerEl?.dataset?.sidebarRightSession || ownerEl?.getAttribute?.('data-sidebar-right-session')
+        if (ownerSession && ownerSession !== sessionId) continue
       }
+      return true
     }
   } catch (error) {
     console.debug('[omnimux-workbench] float tab probe failed:', tabId, error)

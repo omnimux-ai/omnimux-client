@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { JSDOM } from 'jsdom'
 import {
   activateProjectCanvas,
   APP_TAB_ID,
@@ -1018,12 +1019,21 @@ describe('P0 画布打开：右栏 seat 挂载后才允许 openTab（Issue #3928
     let toggleCalls = 0
     let focusAttempts = 0
     const opened = []
+    const dom = new JSDOM(`
+      <div data-sidebar-right-session="other-session">
+        <div data-dockkit-host="float">
+          <section data-dockkit-float="pane-other" data-dockkit-content="canvas-float"></section>
+        </div>
+      </div>
+      <div data-sidebar-right-session="sess-float" id="sess-float-root">
+        <div data-dockkit-host="float">
+          <section data-dockkit-float="pane-float" data-dockkit-content="canvas-float"></section>
+        </div>
+      </div>
+    `)
+    assert.equal(dom.window.document.querySelectorAll('[data-dockkit-host="float"][data-dockkit-content]').length, 0)
     globalThis.window = {
-      document: {
-        querySelectorAll: (selector) => (String(selector).includes('data-dockkit-host="float"')
-          ? [{ dataset: { dockkitContent: 'canvas-float' }, getAttribute: (k) => (k === 'data-dockkit-content' ? 'canvas-float' : null) }]
-          : []),
-      },
+      document: dom.window.document,
       __omnimuxWorkbench: {
         updateTab() {},
         setConversationCollapsed() {},
@@ -1058,6 +1068,22 @@ describe('P0 画布打开：右栏 seat 挂载后才允许 openTab（Issue #3928
       assert.equal(focusAttempts, 2)
       assert.equal(opened.length, 0)
       assert.equal(toggleCalls, 0)
+
+      // Negative control: other-session float with same tabId must NOT suppress expanding sess-float's dock.
+      dom.window.document.getElementById('sess-float-root').innerHTML =
+        '<div data-dockkit-host="dock"><section data-dockkit-pane="pane-d" data-dockkit-content="canvas-float"></section></div>'
+      const okDock = await activateProjectCanvas({
+        sidebarRight,
+        sidebarRightTabs,
+        sessionNavigation: { openSession() {} },
+        t: (key) => key,
+      }, {
+        sessionId: 'sess-float',
+        cwd: '/tmp/ws',
+        seatTimeoutMs: 400,
+      })
+      assert.equal(okDock, true)
+      assert.equal(toggleCalls, 1)
     } finally {
       if (previous === undefined) delete globalThis.window
       else globalThis.window = previous

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { JSDOM } from 'jsdom'
 import { collectStudioReturnOutputs, selectedStudioReturnRows } from '../../shared/clip/clipMediaOutputs.ts'
 import { CANVAS_TAB_ID } from './projectCanvas.js'
 import { createClipMediaReturn, readClipMediaReturn } from './clipMediaReturn.js'
@@ -367,12 +368,17 @@ test('clipMediaReturn refreshes stale canvasSessionId and leaves collapsed dock 
   const previousWindow = globalThis.window
   const updates = []
   let toggleCalls = 0
+  // Exercise FloatLayer DOM structure ([data-dockkit-float] wrapping [data-sidebar-right-tab]) scoped by session.
+  const dom = new JSDOM(`
+    <div data-sidebar-right-session="${sessionId}">
+      <div data-dockkit-float="pane-float">
+        <div data-sidebar-right-tab="${CANVAS_TAB_ID}"></div>
+      </div>
+    </div>
+  `)
+  assert.equal(dom.window.document.querySelectorAll('[data-dockkit-float] [data-dockkit-content]').length, 0)
   globalThis.window = {
-    document: {
-      querySelectorAll: (selector) => (String(selector).includes('data-dockkit-host="float"')
-        ? [{ dataset: { dockkitContent: CANVAS_TAB_ID }, getAttribute: (k) => (k === 'data-dockkit-content' ? CANVAS_TAB_ID : null) }]
-        : []),
-    },
+    document: dom.window.document,
     __omnimuxWorkbench: {
       updateTab(tabId, patch) { updates.push({ tabId, patch }) },
     },

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
+import { JSDOM } from 'jsdom'
 import {
   bindWorkbenchDeps,
   clearPendingNativeOpensForTests,
@@ -276,23 +277,35 @@ describe('native dedupeKey, rebound retry, and focus session fallback', () => {
     const { sidebarRight, sessions, calls } = makeNativeEnv({
       initialMounted: 's-1',
       openTabs: [
-        { sessionId: 's-1', tabId: 'assets-float-1', kind: 'omnimux-assets:library', contentId: 'sidebar://omnimux-assets:library' },
+        { sessionId: 's-1', tabId: 'tab1', kind: 'omnimux-assets:library', contentId: 'sidebar://omnimux-assets:library' },
       ],
     })
     sidebarRight.setExpanded(false)
+    // Start with only another session floating tab1; s-1 mounts its float only after SEAT_UNMOUNTED resolves.
+    const dom = new JSDOM(`
+      <div data-sidebar-right-session="s-2">
+        <div data-dockkit-host="float">
+          <section data-dockkit-float="pane-f2" data-dockkit-content="tab1">
+            <div data-sidebar-right-tab="tab1"></div>
+          </section>
+        </div>
+      </div>
+      <div data-sidebar-right-session="s-1" id="mount-s1"></div>
+    `)
+    assert.equal(dom.window.document.querySelectorAll('[data-dockkit-host="float"][data-dockkit-content]').length, 0)
+    const prevDoc = globalThis.window.document
+    globalThis.window.document = dom.window.document
+
     let focusAttempts = 0
     sidebarRight.focus = (tabId, options) => {
       focusAttempts += 1
       if (focusAttempts === 1) throw new Error('sidebarRight: no session surface is mounted')
+      if (focusAttempts === 2) {
+        const s1Root = dom.window.document.getElementById('mount-s1')
+        s1Root.innerHTML = '<div data-dockkit-host="float"><section data-dockkit-float="pane-f1" data-dockkit-content="tab1"></section></div>'
+      }
       calls.focusCalls = calls.focusCalls || []
       calls.focusCalls.push({ tabId, options })
-    }
-    const prevQueryAll = globalThis.window.document.querySelectorAll
-    globalThis.window.document.querySelectorAll = (selector) => {
-      if (String(selector).includes('data-dockkit-host="float"')) {
-        return [{ dataset: { dockkitContent: 'assets-float-1' }, getAttribute: (k) => (k === 'data-dockkit-content' ? 'assets-float-1' : null) }]
-      }
-      return prevQueryAll(selector)
     }
     const sidebarRightTabs = {
       get: (kind) => (kind === 'omnimux-assets:library'
@@ -301,15 +314,30 @@ describe('native dedupeKey, rebound retry, and focus session fallback', () => {
     }
     bindWorkbenchDeps({ sidebarRight, sidebarRightTabs, sessions })
 
-    const ok = await openWorkbench({
-      tabId: 'omnimux-assets:library',
-      title: 'Assets Float',
-      preserveLayout: true,
-    })
-    assert.equal(ok, true)
-    assert.equal(focusAttempts, 2)
-    assert.equal(calls.openTab.length, 0)
-    assert.equal(calls.toggleExpanded, 0)
+    try {
+      const ok = await openWorkbench({
+        tabId: 'omnimux-assets:library',
+        title: 'Assets Float',
+        preserveLayout: true,
+      })
+      assert.equal(ok, true)
+      assert.equal(focusAttempts, 2)
+      assert.equal(calls.openTab.length, 0)
+      assert.equal(calls.toggleExpanded, 0)
+
+      // Negative control: when only s-2 floats tab1 and s-1 holds a docked tab1, docked column expands.
+      dom.window.document.getElementById('mount-s1').innerHTML =
+        '<div data-dockkit-host="dock"><section data-dockkit-pane="pane-d1" data-dockkit-content="tab1"></section></div>'
+      const okDock = await openWorkbench({
+        tabId: 'omnimux-assets:library',
+        title: 'Assets Dock',
+        preserveLayout: true,
+      })
+      assert.equal(okDock, true)
+      assert.equal(calls.toggleExpanded, 1)
+    } finally {
+      globalThis.window.document = prevDoc
+    }
   })
 
   it('does not hijack DSH built-in kinds (guide, text, files) as OmniMux singletons', async () => {

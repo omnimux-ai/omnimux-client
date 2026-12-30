@@ -80,7 +80,7 @@ export function reconcileSessionSingletonTabs({
   if (activeReconciles.has(sid)) return 0
 
   const resolvedTabs = typeof getSidebarRightTabs === 'function'
-    ? (getSidebarRightTabs() ?? sidebarRightTabs)
+    ? getSidebarRightTabs()
     : sidebarRightTabs
   const openTabs = listNativeOpenTabs(sid, sidebarRight)
   if (!Array.isArray(openTabs) || openTabs.length < 2) {

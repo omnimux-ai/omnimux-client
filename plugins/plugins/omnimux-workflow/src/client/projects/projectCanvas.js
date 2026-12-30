@@ -11,6 +11,32 @@ export const CANVAS_TAB_ID = 'omnimux-workflow:canvas'
 export const APP_TAB_ID = 'omnimux-workflow:app'
 /** 原生 `sidebarRight.openTab` 去重与内容标识用的画布路径。 */
 export const CANVAS_SENTINEL_PATH = 'omnimux-workflow:canvas'
+
+const FLOAT_TAB_SELECTOR = '[data-dockkit-host="float"] [data-dockkit-content], [data-dockkit-float][data-dockkit-content], [data-dockkit-float] [data-sidebar-right-tab]'
+
+/**
+ * Check whether `tabId` is currently rendered inside a DSH floating pane for `sessionId`.
+ * Matches both TabLayout and FloatLayer DOM structures, scoped to `[data-sidebar-right-session]`.
+ */
+export function isTabRenderedInFloat(tabId, sessionId, doc = resolveHostWindow()?.document) {
+  if (!tabId || !doc || typeof doc.querySelectorAll !== 'function') return false
+  try {
+    for (const node of doc.querySelectorAll(FLOAT_TAB_SELECTOR)) {
+      const contentId = node?.dataset?.dockkitContent || node?.getAttribute?.('data-dockkit-content')
+      const sidebarTabId = node?.dataset?.sidebarRightTab || node?.getAttribute?.('data-sidebar-right-tab')
+      if (contentId !== tabId && sidebarTabId !== tabId) continue
+      if (sessionId) {
+        const ownerEl = typeof node.closest === 'function' ? node.closest('[data-sidebar-right-session]') : null
+        const ownerSession = ownerEl?.dataset?.sidebarRightSession || ownerEl?.getAttribute?.('data-sidebar-right-session')
+        if (ownerSession && ownerSession !== sessionId) continue
+      }
+      return true
+    }
+  } catch (error) {
+    console.debug('[omnimux-workflow] float tab probe failed', tabId, error)
+  }
+  return false
+}
 /** 会话对齐超时后的补位监听：一次点击只认最新目标（sessionId → watcher）。 */
 const PENDING_ALIGNMENTS = new Map()
 
@@ -552,21 +578,6 @@ export async function activateProjectCanvas(ctx, opts = {}) {
     ...(scope ? { scope } : {}),
   }
 
-  const isCanvasInFloat = (tabId) => {
-    const win = resolveHostWindow()
-    const doc = win?.document
-    if (!tabId || !doc || typeof doc.querySelectorAll !== 'function') return false
-    try {
-      const floatNodes = doc.querySelectorAll('[data-dockkit-host="float"][data-dockkit-content], [data-dockkit-float] [data-dockkit-content]')
-      for (const node of floatNodes) {
-        if (node?.dataset?.dockkitContent === tabId || node?.getAttribute?.('data-dockkit-content') === tabId) return true
-      }
-    } catch (error) {
-      console.debug('[omnimux-workflow] float canvas probe failed', tabId, error)
-    }
-    return false
-  }
-
   const findExistingCanvasTabId = () => {
     const openTabs = readOpenTabsList(sidebarRight, sessionId || mountedSessionOf({ sidebarRight }).sessionId)
     return openTabs?.find((row) => row.kind === CANVAS_TAB_ID)?.tabId
@@ -583,7 +594,12 @@ export async function activateProjectCanvas(ctx, opts = {}) {
     if (existingTabId && typeof sidebarRight.focus === 'function') {
       try {
         sidebarRight.focus(existingTabId, { reveal: true })
-        return { ok: true, tabId: existingTabId, reused: true, floating: isCanvasInFloat(existingTabId) }
+        return {
+          ok: true,
+          tabId: existingTabId,
+          reused: true,
+          floating: isTabRenderedInFloat(existingTabId, sessionId || mountedSessionOf({ sidebarRight }).sessionId),
+        }
       } catch (error) {
         return { ok: false, error }
       }
