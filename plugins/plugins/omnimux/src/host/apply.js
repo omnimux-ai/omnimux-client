@@ -38,6 +38,7 @@ import { createAccountAvatarStore } from '../official/account-avatar.js'
 import { createAccountMetaStore } from '../official/account-meta.js'
 import { createHubOfficialClient } from '../official/client.js'
 import { mountOfficial } from '../official/mount.js'
+import { mountCatalogSearchTool } from '../catalog-search/register.js'
 import { mountPresetsTools } from '../presets/register.js'
 import { mountReader } from '../reader/mount.js'
 import { mountSessionModelInjector } from '../session/context-injector.js'
@@ -479,6 +480,7 @@ export function apply(ctx, config = {}) {
   })
   mountPresetsTools(ctx)
   mountTemplatesTools(ctx)
+  mountCatalogSearchTool(ctx)
   mountRetiredPresetRedirect(ctx)
   void reclaimLegacyManagedPluginSkills(hubHomeDir(), { logger: ctx.logger }).catch((error) => {
     ctx.logger?.warn?.('omnimux: legacy managed skill reclaim failed', {

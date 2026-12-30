@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: 054a9479ac2602d1509e264bc80483a82552e90b9e32a2167c355f93ce474dce
+// Generated from @omnimux/host-kit; source-sha256: 5ccd9da7994d5e52ec5c81c0781e12a9578cff4f899a2fd300022837ce3ac39c
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -2176,9 +2176,426 @@ function createManagedMediaDirProvider(options) {
     }
   };
 }
+
+// src/catalog-search.js
+var BILINGUAL_SYNONYM_GROUPS = Object.freeze([
+  Object.freeze(["\u53E3\u64AD", "\u5E26\u8D27", "\u79CD\u8349", "\u6D4B\u8BC4", "\u8BC4\u6D4B", "\u771F\u5B9E\u79CD\u8349", "ugc", "review", "testimonial", "unboxing", "\u5F00\u7BB1", "\u63A8\u8350"]),
+  Object.freeze(["\u94A9\u5B50", "\u5F00\u5934", "\u5F00\u573A", "\u9EC4\u91D1\u524D3\u79D2", "\u524D3\u79D2", "\u5438\u775B", "hook", "intro", "opening", "scroll-stopper", "reveal", "\u53CD\u8F6C"]),
+  Object.freeze(["\u7F8E\u5986", "\u62A4\u80A4", "\u53E3\u7EA2", "\u5F69\u5986", "\u62A4\u80A4\u54C1", "\u9762\u819C", "\u7CBE\u534E", "beauty", "skincare", "cosmetic", "makeup", "lipstick", "serum"]),
+  Object.freeze(["\u7A7F\u642D", "\u8BD5\u7A7F", "\u670D\u88C5", "\u670D\u9970", "\u6A21\u7279", "\u65F6\u5C1A", "fashion", "try-on", "outfit", "clothing", "apparel", "garment", "hoodie"]),
+  Object.freeze(["\u8F6F\u4EF6", "\u5E94\u7528", "\u6F14\u793A", "\u5F55\u5C4F", "\u754C\u9762", "saas", "app", "software", "demo", "ui", "screen", "dashboard"]),
+  Object.freeze(["\u7279\u6548", "\u5927\u7247", "\u89C6\u6548", "\u7535\u5F71\u611F", "\u7535\u5F71", "3d", "vfx", "cinematic", "cgi", "billboard", "\u5E7F\u544A\u724C", "\u7279\u6548\u5927\u7247"]),
+  Object.freeze(["\u6297\u6454", "\u9632\u6454", "\u8010\u7528", "\u786C\u6838", "\u66B4\u529B\u6D4B\u8BD5", "\u6781\u9650\u6D4B\u8BD5", "\u8DCC\u843D", "\u6454\u843D", "durability", "drop", "crash", "tough", "impact"]),
+  Object.freeze(["\u5FAE\u8DDD", "\u7279\u5199", "\u7EC6\u8282", "\u8D28\u611F", "asmr", "macro", "close-up", "closeup", "texture", "detail"]),
+  Object.freeze(["\u8D5B\u535A\u670B\u514B", "\u9713\u8679", "\u672A\u6765\u611F", "\u79D1\u5E7B", "cyberpunk", "neon", "futuristic", "sci-fi"]),
+  Object.freeze(["\u5361\u901A", "\u52A8\u6F2B", "\u4E8C\u6B21\u5143", "\u77E2\u91CF", "\u624B\u7ED8", "\u6F2B\u753B", "cartoon", "anime", "vector", "2d", "illustration", "comic"]),
+  Object.freeze(["\u5496\u5561", "\u996E\u54C1", "\u7F8E\u98DF", "\u98DF\u54C1", "\u96F6\u98DF", "\u62B9\u8336", "coffee", "drink", "beverage", "food", "matcha", "cafe", "kitchen"]),
+  Object.freeze(["\u5BA0\u7269", "\u732B", "\u72D7", "pet", "cat", "dog", "puppy", "kitten"]),
+  Object.freeze(["\u5065\u8EAB", "\u8FD0\u52A8", "\u6237\u5916", "fitness", "workout", "gym", "sport", "outdoor"]),
+  Object.freeze(["\u4E3B\u64AD", "\u4EBA\u7269", "\u89D2\u8272", "\u8FBE\u4EBA", "\u7F51\u7EA2", "\u5973\u751F", "\u5973\u6027", "\u7537\u751F", "\u7537\u6027", "character", "influencer", "host", "avatar", "female", "male", "woman", "man"]),
+  Object.freeze(["\u573A\u666F", "\u80CC\u666F", "\u5BA4\u5185", "\u5BA2\u5385", "\u6444\u5F71\u68DA", "\u6D77\u8FB9", "\u8857\u5934", "scene", "background", "studio", "indoor", "street", "beach", "room"]),
+  Object.freeze(["\u914D\u97F3", "\u65C1\u767D", "\u97F3\u4E50", "\u97F3\u6548", "\u80CC\u666F\u97F3\u4E50", "bgm", "audio", "music", "voice", "voiceover", "sound"]),
+  Object.freeze(["\u7EFF\u5E55", "\u62A0\u50CF", "\u7D20\u6750", "\u8D34\u7EB8", "\u8F6C\u573A", "green-screen", "greenscreen", "chroma", "overlay", "transition", "material"]),
+  Object.freeze(["\u591A\u5DF4\u80FA", "\u9AD8\u9971\u548C", "\u6781\u7B80", "\u9AD8\u7EA7\u611F", "\u590D\u53E4", "\u80F6\u7247", "dopamine", "minimalist", "luxury", "vintage", "retro", "film"]),
+  Object.freeze(["\u75DB\u70B9", "\u89E3\u51B3\u65B9\u6848", "\u5BF9\u6BD4", "\u524D\u540E\u5BF9\u6BD4", "\u524D\u540E\u53CD\u5DEE", "before", "after", "problem", "solution", "comparison", "transformation"]),
+  Object.freeze(["\u91C7\u8BBF", "\u8857\u91C7", "\u8857\u5934\u91C7\u8BBF", "\u8BBF\u8C08", "interview", "street interview", "vox-pop", "podcast"])
+]);
+var CJK_RE = /[\u4e00-\u9fff]/;
+var HAS_CJK_RE = /[\u4e00-\u9fff]+/g;
+var ASCII_TOKEN_RE = /[a-z0-9]+(?:-[a-z0-9]+)*/g;
+var PUNCT_STRIP_RE = /[^\p{L}\p{N}\s-]+/gu;
+var WHITESPACE_RE = /\s+/g;
+var SOFT_STOP_TERMS = /* @__PURE__ */ new Set([
+  "\u7684",
+  "\u4E86",
+  "\u548C",
+  "\u4E0E",
+  "\u6216",
+  "\u7528",
+  "\u505A",
+  "\u6761",
+  "\u4E2A",
+  "\u6B3E",
+  "\u7C7B",
+  "\u98CE",
+  "\u8981",
+  "\u60F3",
+  "\u7ED9",
+  "\u627E",
+  "\u5728",
+  "\u5230",
+  "\u4E00\u4E2A",
+  "\u4E00\u6761",
+  "\u4E00\u6B3E",
+  "\u5E2E\u6211",
+  "\u505A\u4E00\u6761",
+  "\u505A\u4E00\u4E2A",
+  "\u505A\u4E2A",
+  "\u751F\u6210",
+  "\u5236\u4F5C",
+  "\u521B\u5EFA",
+  "\u89C6\u9891",
+  "\u77ED\u89C6\u9891",
+  "\u56FE\u7247",
+  "\u6D77\u62A5",
+  "\u6A21\u677F",
+  "\u811A\u672C",
+  "\u98CE\u683C",
+  "\u753B\u9762",
+  "\u5C55\u793A",
+  "\u6548\u679C",
+  "\u4EA7\u54C1",
+  "\u5546\u54C1",
+  "video",
+  "videos",
+  "short",
+  "shorts",
+  "image",
+  "images",
+  "poster",
+  "template",
+  "templates",
+  "script",
+  "style",
+  "styles",
+  "the",
+  "for",
+  "and",
+  "with"
+]);
+var CJK_SPLIT_RE = /[的和与或用做条个款类风要想给找在到]+/;
+var NORMALIZED_GROUPS = BILINGUAL_SYNONYM_GROUPS.map(
+  (group) => group.map((entry) => normalizeSearchText(entry)).filter(Boolean)
+);
+var SYNONYM_INDEX = /* @__PURE__ */ new Map();
+var SYNONYM_CLUSTERS = /* @__PURE__ */ new Map();
+NORMALIZED_GROUPS.forEach((group, clusterId) => {
+  for (const term of group) {
+    let bucket = SYNONYM_INDEX.get(term);
+    if (!bucket) {
+      bucket = /* @__PURE__ */ new Set();
+      SYNONYM_INDEX.set(term, bucket);
+    }
+    let clusters = SYNONYM_CLUSTERS.get(term);
+    if (!clusters) {
+      clusters = /* @__PURE__ */ new Set();
+      SYNONYM_CLUSTERS.set(term, clusters);
+    }
+    clusters.add(clusterId);
+    for (const peer of group) {
+      if (peer !== term) bucket.add(peer);
+    }
+  }
+});
+var CJK_LEXICON_TERMS = [...SYNONYM_INDEX.keys()].filter((term) => CJK_RE.test(term) && !/[0-9]/.test(term) && term.length >= 2).sort((a, b) => b.length - a.length);
+var MIXED_LEXICON_TERMS = [...SYNONYM_INDEX.keys()].filter((term) => CJK_RE.test(term) && /[0-9]/.test(term)).sort((a, b) => b.length - a.length);
+var SHORT_ASCII_PREFIX_CACHE = /* @__PURE__ */ new Map();
+var SHORT_ASCII_EXACT_CACHE = /* @__PURE__ */ new Map();
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function isShortAsciiTerm(term) {
+  return !CJK_RE.test(term) && term.length <= 3 && /^[a-z0-9-]+$/.test(term);
+}
+function matchesTermInText(text, term, { allowShortSubstring = false, exactWord = false } = {}) {
+  if (!text || !term) return false;
+  if (allowShortSubstring && term.length <= 2 && !CJK_RE.test(term)) {
+    return text.includes(term);
+  }
+  if (isShortAsciiTerm(term)) {
+    const cache = exactWord ? SHORT_ASCII_EXACT_CACHE : SHORT_ASCII_PREFIX_CACHE;
+    let re = cache.get(term);
+    if (!re) {
+      re = exactWord ? new RegExp(`(?<![a-z0-9])${escapeRegex(term)}(?![a-z0-9])`) : new RegExp(`(?<![a-z0-9])${escapeRegex(term)}`);
+      cache.set(term, re);
+    }
+    return re.test(text);
+  }
+  return text.includes(term);
+}
+function normalizeSearchText(input) {
+  if (input == null) return "";
+  return String(input).normalize("NFKC").toLowerCase().replace(PUNCT_STRIP_RE, " ").replace(WHITESPACE_RE, " ").trim();
+}
+function extractCjkLexiconMatches(chunk) {
+  const found = [];
+  for (const term of CJK_LEXICON_TERMS) {
+    if (chunk.includes(term)) found.push(term);
+  }
+  return found;
+}
+function maskLexiconSpans(chunk, lexTerms) {
+  if (!lexTerms || lexTerms.length === 0) return [chunk];
+  let masked = chunk;
+  for (const term of lexTerms) {
+    if (!term || !masked.includes(term)) continue;
+    masked = masked.split(term).join(" ");
+  }
+  return masked.split(/\s+/).filter(Boolean);
+}
+function extractCjkBigrams(chunk) {
+  const grams = [];
+  if (chunk.length < 3) return grams;
+  for (let i = 0; i <= chunk.length - 2; i += 1) {
+    const gram = chunk.slice(i, i + 2);
+    if (!SOFT_STOP_TERMS.has(gram)) grams.push(gram);
+  }
+  return grams;
+}
+function uniqueStrings(values) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const value of values) {
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value);
+  }
+  return out;
+}
+function tokenizeBilingualQuery(query) {
+  const raw = typeof query === "string" ? query : String(query ?? "");
+  const normalized = normalizeSearchText(raw);
+  if (!normalized) {
+    return {
+      raw,
+      normalized: "",
+      primaryTerms: [],
+      expandedGroups: []
+    };
+  }
+  const candidates = [];
+  let maskedNormalized = normalized;
+  const mixedMatches = [];
+  for (const term of MIXED_LEXICON_TERMS) {
+    if (maskedNormalized.includes(term)) {
+      mixedMatches.push(term);
+      candidates.push({ term, isBigram: false, isStop: SOFT_STOP_TERMS.has(term) });
+      maskedNormalized = maskedNormalized.split(term).join(" ");
+    }
+  }
+  const isSingleCharQuery = normalized.length === 1;
+  for (const match of maskedNormalized.matchAll(ASCII_TOKEN_RE)) {
+    const token = match[0];
+    if (!token) continue;
+    if (token.length === 1 && !/^[0-9]$/.test(token) && !isSingleCharQuery) continue;
+    candidates.push({ term: token, isBigram: false, isStop: SOFT_STOP_TERMS.has(token) });
+  }
+  for (const match of maskedNormalized.matchAll(HAS_CJK_RE)) {
+    const run = match[0];
+    if (!run) continue;
+    const lexMatches = extractCjkLexiconMatches(run);
+    for (const term of lexMatches) {
+      candidates.push({ term, isBigram: false, isStop: SOFT_STOP_TERMS.has(term) });
+    }
+    const uncoveredChunks = maskLexiconSpans(run, lexMatches);
+    for (const chunk of uncoveredChunks) {
+      const parts = chunk.split(CJK_SPLIT_RE).filter(Boolean);
+      for (const seg of parts) {
+        if (seg.length <= 6 && seg.length >= 2) {
+          candidates.push({ term: seg, isBigram: false, isStop: SOFT_STOP_TERMS.has(seg) });
+        }
+        if (seg.length >= 3) {
+          for (const gram of extractCjkBigrams(seg)) {
+            if (!lexMatches.includes(gram)) {
+              candidates.push({ term: gram, isBigram: true, isStop: SOFT_STOP_TERMS.has(gram) });
+            }
+          }
+        } else if (seg.length === 1 && lexMatches.length === 0 && mixedMatches.length === 0 && uncoveredChunks.length === 1 && parts.length === 1) {
+          candidates.push({ term: seg, isBigram: false, isStop: false });
+        }
+      }
+    }
+  }
+  const deduped = /* @__PURE__ */ new Map();
+  for (const item of candidates) {
+    const existing = deduped.get(item.term);
+    if (!existing || existing.isBigram && !item.isBigram) {
+      deduped.set(item.term, item);
+    }
+  }
+  const allEntries = [...deduped.values()];
+  const hasContentTerms = allEntries.some((entry) => !entry.isStop && !entry.isBigram);
+  const effectiveEntries = hasContentTerms ? allEntries.filter((entry) => !entry.isStop) : allEntries;
+  const lexiconMatched = effectiveEntries.filter((e) => !e.isBigram && SYNONYM_INDEX.has(e.term)).map((e) => e.term);
+  const finalEntries = effectiveEntries.filter((entry) => {
+    if (!entry.isBigram) return true;
+    if (lexiconMatched.some((lex) => lex.includes(entry.term))) return false;
+    return true;
+  });
+  const expandedGroups = finalEntries.map((entry) => {
+    const synSet = SYNONYM_INDEX.get(entry.term);
+    const synonyms = synSet ? uniqueStrings([...synSet]) : [];
+    return {
+      term: entry.term,
+      synonyms,
+      isBigram: entry.isBigram
+    };
+  });
+  return {
+    raw,
+    normalized,
+    primaryTerms: finalEntries.map((entry) => entry.term),
+    expandedGroups
+  };
+}
+function scoreCatalogItem(fields, parsedOrRaw) {
+  const parsed = typeof parsedOrRaw === "string" ? tokenizeBilingualQuery(parsedOrRaw) : parsedOrRaw;
+  if (!parsed || !parsed.normalized) {
+    return { score: 0, matchedTerms: [] };
+  }
+  const normalizedFields = [];
+  for (const field of Array.isArray(fields) ? fields : []) {
+    const text = normalizeSearchText(field?.text);
+    if (!text) continue;
+    const weight = Number.isFinite(field?.weight) && field.weight > 0 ? field.weight : 1;
+    normalizedFields.push({ text, weight });
+  }
+  if (normalizedFields.length === 0) {
+    return { score: 0, matchedTerms: [] };
+  }
+  let score = 0;
+  const matchedTerms = [];
+  const shortDirectAscii = parsed.normalized.length <= 2 && !CJK_RE.test(parsed.normalized);
+  let maxPhraseBonus = 0;
+  for (const field of normalizedFields) {
+    if (matchesTermInText(field.text, parsed.normalized, { allowShortSubstring: shortDirectAscii })) {
+      const bonus = 12 * field.weight;
+      if (bonus > maxPhraseBonus) maxPhraseBonus = bonus;
+    }
+  }
+  if (maxPhraseBonus > 0) {
+    score += maxPhraseBonus;
+  }
+  let matchedGroupCount = 0;
+  let matchedPrimaryCount = 0;
+  let totalPrimaryCount = 0;
+  let matchedLexiconGroup = false;
+  const seenMatchedClusters = /* @__PURE__ */ new Set();
+  const usedSynonymClusters = /* @__PURE__ */ new Set();
+  for (const group of parsed.expandedGroups) {
+    if (!group.isBigram) totalPrimaryCount += 1;
+    const termWeight = group.isBigram ? 0.45 : 1;
+    const clusterIds = SYNONYM_CLUSTERS.get(group.term);
+    let bestGroupScore = 0;
+    let matchedDirect = false;
+    let matchedLabel = "";
+    for (const field of normalizedFields) {
+      if (matchesTermInText(field.text, group.term, { allowShortSubstring: shortDirectAscii })) {
+        const directScore = 4 * field.weight * termWeight;
+        if (directScore > bestGroupScore) {
+          bestGroupScore = directScore;
+          matchedDirect = true;
+          matchedLabel = group.term;
+        }
+      } else if (group.synonyms.length > 0) {
+        for (const syn of group.synonyms) {
+          if (matchesTermInText(field.text, syn, { exactWord: true })) {
+            const synScore = 2.2 * field.weight * termWeight;
+            if (synScore > bestGroupScore) {
+              bestGroupScore = synScore;
+              matchedDirect = false;
+              matchedLabel = group.term;
+            }
+            break;
+          }
+        }
+      }
+    }
+    if (bestGroupScore > 0) {
+      if (!matchedDirect && clusterIds) {
+        const alreadyUsed = [...clusterIds].every((cid) => usedSynonymClusters.has(cid));
+        if (alreadyUsed) {
+          continue;
+        }
+        for (const cid of clusterIds) usedSynonymClusters.add(cid);
+      }
+      score += bestGroupScore;
+      if (!seenMatchedClusters.has(matchedLabel)) {
+        seenMatchedClusters.add(matchedLabel);
+        matchedTerms.push(matchedLabel);
+      }
+      if (!group.isBigram) {
+        matchedPrimaryCount += 1;
+        matchedGroupCount += 1;
+        if (group.synonyms.length > 0) matchedLexiconGroup = true;
+      } else if (matchedDirect) {
+        matchedGroupCount += 1;
+      }
+    }
+  }
+  if (matchedGroupCount >= 2) {
+    score += matchedGroupCount * 3.5;
+  }
+  if (totalPrimaryCount > 0 && matchedPrimaryCount === totalPrimaryCount && (totalPrimaryCount >= 2 || matchedLexiconGroup)) {
+    score += 6;
+  }
+  return {
+    score: Math.round(score * 100) / 100,
+    matchedTerms
+  };
+}
+function rankCatalogItems(items, query, options) {
+  const list = Array.isArray(items) ? items : [];
+  const getFields = options?.getFields;
+  const extraScore = typeof options?.extraScore === "function" ? options.extraScore : null;
+  const tieBreaker = typeof options?.tieBreaker === "function" ? options.tieBreaker : null;
+  const minScore = Number.isFinite(options?.minScore) ? options.minScore : 1;
+  const rawTrimmed = typeof query === "string" ? query.trim() : String(query ?? "").trim();
+  if (!rawTrimmed) {
+    const out = list.map((item) => ({ item, score: 0, matchedTerms: [] }));
+    if (tieBreaker) out.sort((a, b) => tieBreaker(a.item, b.item));
+    return out;
+  }
+  const parsed = tokenizeBilingualQuery(rawTrimmed);
+  if (!parsed.normalized) {
+    return [];
+  }
+  const scored = [];
+  for (let idx = 0; idx < list.length; idx += 1) {
+    const item = list[idx];
+    const fields = typeof getFields === "function" ? getFields(item) : [];
+    const base = scoreCatalogItem(fields, parsed);
+    const bonus = extraScore ? Number(extraScore(item, parsed)) || 0 : 0;
+    const totalScore = Math.round((base.score + bonus) * 100) / 100;
+    if (totalScore >= minScore) {
+      scored.push({ item, score: totalScore, matchedTerms: base.matchedTerms, idx });
+    }
+  }
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    if (tieBreaker) {
+      const tb = tieBreaker(a.item, b.item);
+      if (tb !== 0) return tb;
+    }
+    return a.idx - b.idx;
+  });
+  return scored.map(({ item, score, matchedTerms }) => ({ item, score, matchedTerms }));
+}
+function buildFacetCounts(items, extractors) {
+  const list = Array.isArray(items) ? items : [];
+  const result = {};
+  for (const [key, extractor] of Object.entries(extractors || {})) {
+    if (typeof extractor !== "function") continue;
+    const counts = /* @__PURE__ */ new Map();
+    for (const item of list) {
+      const extracted = extractor(item);
+      const values = Array.isArray(extracted) ? extracted : [extracted];
+      const seenPerItem = /* @__PURE__ */ new Set();
+      for (const rawVal of values) {
+        const val = typeof rawVal === "string" ? rawVal.trim() : "";
+        if (!val || seenPerItem.has(val)) continue;
+        seenPerItem.add(val);
+        counts.set(val, (counts.get(val) || 0) + 1);
+      }
+    }
+    result[key] = [...counts.entries()].map(([id, count]) => ({ id, count })).sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
+  }
+  return result;
+}
 export {
   ALLOWED_MANAGED_MEDIA_MIME_BY_EXT,
   ALLOWED_PUBLIC_PORTS,
+  BILINGUAL_SYNONYM_GROUPS,
   BLOCKED_HOSTNAMES,
   BLOCKED_HOST_SUFFIXES,
   BUNDLED_SKILL_RANK,
@@ -2198,6 +2615,7 @@ export {
   atomicWriteFileSync,
   atomicWriteJson,
   atomicWriteJsonSync,
+  buildFacetCounts,
   buildHeadlessChromeArgs,
   candidateChromePaths,
   createDomainGatedPromptText,
@@ -2225,6 +2643,7 @@ export {
   locateChromeBrowser,
   locateChromeBrowserAsync,
   normalizeHostname,
+  normalizeSearchText,
   objectParams,
   parseByteRange,
   parseDevToolsActivePort,
@@ -2232,6 +2651,7 @@ export {
   parseInvocationPolicy,
   parseNumericIpv4,
   parseSkillFrontmatter,
+  rankCatalogItems,
   readDevToolsActivePort,
   readJsonBody,
   readRawBody,
@@ -2242,7 +2662,9 @@ export {
   resolvePhysicalDir,
   resolvePublicHost,
   sanitizeLosslessJson,
+  scoreCatalogItem,
   sendJson,
   sniffManagedMediaMime,
+  tokenizeBilingualQuery,
   waitForDevToolsActivePort
 };

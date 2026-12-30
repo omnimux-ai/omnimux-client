@@ -293,6 +293,7 @@ test('real Cordis + dsh-tools + dsh-system-prompt: omni-agent hides lazy domains
   // Verify always-on, Hub core utilities, native built-ins, and external MCP remain visible on Turn 1
   for (const visible of [
     ACTIVATE_TOOLS_NAME,
+    'omnimux_catalog_search',
     'workbench_get_active_view',
     'workbench_open_tab',
     'display_file',
