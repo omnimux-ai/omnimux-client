@@ -120,8 +120,8 @@ superseded_by: null
 | 抓取网页并解析 Markdown | 灵感/知识库采集 | `omnimux_page_fetch` | L2 | `Implemented` | 否 |
 | 统一多模型文本与结构化生成 | 文本节点与大模型中继 | `omnimux_text_complete` | L2 | `Implemented` | 否 |
 | TypeSafe Jev 结构化决策与量化评估 | 智能体决策路由器与评估门禁 | `omnimux_jev_decision` | L2 | `Implemented` | 否 |
-| 读取右侧工作台的 Tab、视图和选中项 | 右侧工作台视口 | `workbench_get_active_view` | L2 | `Implemented` | 否 |
-| 打开或切换右侧工作台 Tab | 左栏 / Tab 条 / 对话内「打开」 | `workbench_open_tab` | L1 | `Implemented` | 否（受工作台设置、配额及撤销约束） |
+| 读取当前会话对应的右侧工作台 Tab、视图和选中项 | 右侧工作台视口（按会话隔离） | `workbench_get_active_view` | L2 | `Implemented` | 否 |
+| 打开或切换当前会话右侧工作台 Tab（后台会话静默排队，不抢占前台焦点） | 左栏 / Tab 条 / 对话内「打开」 | `workbench_open_tab` | L1 | `Implemented` | 否（受工作台设置、配额及撤销约束） |
 | 发起带视觉参考预览与商品/资产/本地素材挂载的创作提问确认卡 | 对话底部提问确认卡 / `POST /omnimux/creative-briefs/:id/resolve` | `omnimux_ask_creative_brief` | L1 | `Implemented` | 否 |
 | 按需激活指定 OmniMux 领域工具组，保持基础对话精简 | 中枢 `omni-agent` 动态域协调器 | `omnimux_activate_tools` | L1 | `Implemented` | 否 |
 
@@ -204,10 +204,11 @@ superseded_by: null
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 项目会话列出当前项目的创作页画布，有项目库和工作目录但未匹配项目时按会话查找，否则列出全部工作区。工具可用 `include_executions` 附带 Host 全局最近 5 条执行概览，不按当前项目过滤 | `GET /omnimux-workflow/api/workspaces` 列出全部工作区，不含执行记录 | `workflow_list` | L1 | `Implemented` | 否 |
+| 项目会话列出当前项目的创作页画布并标注当前会话绑定与其他会话软占用（`otherSessionIds` / `otherSessionCount`），有项目库和工作目录但未匹配项目时按会话查找，否则列出全部工作区。工具可用 `include_executions` 附带 Host 全局最近 5 条执行概览，不按当前项目过滤 | `GET /omnimux-workflow/api/workspaces` 列出全部工作区，不含执行记录 | `workflow_list` | L1 | `Implemented` | 否 |
+| 按会话独立管理项目创作页（`list` / `current` / `switch` / `create` / `rename`），暴露软占用信息（`otherSessionIds` / `otherSessionCount`），仅写入宿主会话绑定并在后台静默排队开画布，不覆写项目共享默认页 | `GET/PUT /omnimux-workflow/api/sessions/:sessionId/canvas-page`、`GET/POST /omnimux-workflow/api/workspaces/:id/project-pages`、`PATCH /omnimux-workflow/api/workspaces/:id/project-pages/:pageId` | `workflow_page` | L1 | `Implemented` | 否 |
 | 执行工作区或指定节点，使用与界面相同的[线路检查](canvas-generation.md#执行和恢复)。已受理任务按原标识恢复。用 `execution_id` 查询或等待已有执行；支持传入 `max_parallel`（1 到 16 整数，默认随工作区默认 4）覆盖单次运行并行度，以及 `dry_run`、`max_points`、`allow_unknown_cost` 做生前子图预算估算与拦截；就绪拒绝、终态失败与 `nodes[]` 摘要携带可选结构化 `errorDetail`（含 `model`/`group`/`operation`/`supportedOperations`/`suggestedGroups`/`pricing`） | 顶部「运行」及节点生成按钮 / `POST /workspaces/:id/executions` | `workflow_run` | L1 | `Implemented` | 否 |
 | 获取画布快照。用 `node_id` 查询指定节点及其分组生成选项；用 `include_diagnostics: true` 执行零 LLM 确定性图诊断 | 画布加载与节点配置 | `workflow_snapshot` | L1 | `Implemented` | 否 |
-| 创建新工作区与画布；支持可选 `max_parallel`（1 到 16 整数，默认 4）初始化执行并发度 | 新建工作区按钮 | `workflow_create` | L1 | `Implemented` | 否 |
+| 创建新工作区与画布；支持可选 `max_parallel`（1 到 16 整数，默认 4）、`bind`（默认仅绑定当前会话）与 `open_canvas` | 新建工作区按钮 | `workflow_create` | L1 | `Implemented` | 否 |
 | 向画布添加物料/AI生成节点（支持通过 `source` 导入本地路径/URL/`assetId`/`fileId` 媒体并校验非文本 `content`） | 左侧物料库拖拽入画布 | `workflow_node_add` | L1 | `Implemented` | 否 |
 | 更新指定节点的参数与配置。线路分组的选择、默认值及参数校验遵循[画布生成契约](canvas-generation.md#选择和素材)。图片节点的生成方式由参考图绑定派生，不在 patch 中单独选择。支持 `patch.set_media`（将空/生成/导入媒体节点原地导入或替换为本地路径/URL/`assetId`/`fileId`）与 `patch.relink`（恢复断链或重链既有媒体节点），同时拒绝非文本节点误传 `patch.content`；可用 `patch.swap_reference_images` 交换有序参考图卡槽的起始图 | 节点右侧属性面板、导入/替换/重新链接与参考图卡槽的起始图设置 | `workflow_node_update` | L1 | `Implemented` | 否 |
 | 移除画布上的指定节点及其相连边 | 节点选中按 Delete 键 | `workflow_node_remove` | L1 | `Implemented` | 否（可撤销画布编辑） |

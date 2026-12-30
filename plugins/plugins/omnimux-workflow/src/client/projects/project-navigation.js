@@ -2,10 +2,10 @@
  * ProjectNavigationService — one entry point for every project/canvas open.
  *
  * Workspace is the anchor: project.path -> WorkspaceView -> one live session
- * in that workspace -> official uiWorkspace.openSession -> canvas tab.
- * No project.sessionId and no ungrouped session creation are allowed here.
+ * in that workspace -> per-session page binding on Host -> official
+ * uiWorkspace.openSession -> canvas tab. Never mutates project.activePageId.
  */
-import { updateProjectPage } from '../api.js'
+import { findProjectByRoot, setSessionCanvasPage } from '../api.js'
 import { normalizeWorkspacePath } from './cwd.js'
 import { activateProjectCanvas, focusSessionForCanvas } from './projectCanvas.js'
 
@@ -22,7 +22,8 @@ function readCurrentSessionId(sessions, getSidebarRight) {
   try {
     const current = sessions?.list?.getSnapshot?.()?.current
     return typeof current === 'string' && current ? current : null
-  } catch {
+  } catch (error) {
+    console.debug('[omnimux-workflow] current session unavailable', error)
     return null
   }
 }
@@ -30,7 +31,8 @@ function readCurrentSessionId(sessions, getSidebarRight) {
 function readArchivedIds(sessions) {
   try {
     return sessions?.list?.getSnapshot?.()?.archivedSessionIds ?? []
-  } catch {
+  } catch (error) {
+    console.debug('[omnimux-workflow] archivedSessionIds unavailable', error)
     return []
   }
 }
@@ -42,7 +44,8 @@ function readSessionList(sessions) {
       byId: snapshot?.byId ?? {},
       archived: new Set(readArchivedIds(sessions)),
     }
-  } catch {
+  } catch (error) {
+    console.debug('[omnimux-workflow] sessions list unavailable', error)
     return { byId: {}, archived: new Set() }
   }
 }
@@ -51,13 +54,18 @@ function findWorkspaceByPath(workspaces, path) {
   try {
     const items = workspaces?.list?.getSnapshot?.()?.items ?? []
     return items.find((item) => samePath(item?.path, path)) ?? null
-  } catch {
+  } catch (error) {
+    console.debug('[omnimux-workflow] workspaces list unavailable', error)
     return null
   }
 }
 
-function pickPage(project, pageId) {
+function pickPage(project, pageId, canvasWorkspaceId) {
   if (!project || !Array.isArray(project.pages)) return null
+  if (canvasWorkspaceId) {
+    const byWs = project.pages.find((page) => page?.canvasWorkspaceId === canvasWorkspaceId)
+    if (byWs) return byWs
+  }
   if (pageId) {
     const exact = project.pages.find((page) => page?.id === pageId)
     if (exact) return exact
@@ -71,7 +79,8 @@ function sessionBelongsToWorkspace(sessionId, workspace, sessions, archive) {
   let row
   try {
     row = sessions?.list?.getSnapshot?.()?.byId?.[sessionId]
-  } catch {
+  } catch (error) {
+    console.debug('[omnimux-workflow] session lookup failed', error)
     return false
   }
   if (!row) return false
@@ -98,8 +107,10 @@ export function createProjectNavigation({
   getSessionNavigation,
   getSidebarRight,
   getSidebarRightTabs,
+  workspaceContext,
   t,
-  presence,
+  fetchProject = findProjectByRoot,
+  bindSessionPage = setSessionCanvasPage,
   activateCanvas = activateProjectCanvas,
 } = {}) {
   const resolveWorkspace = async (project) => {
@@ -154,13 +165,51 @@ export function createProjectNavigation({
   const openProject = async (project, options = {}) => {
     const resolved = await resolveWorkspace(project)
     if (!resolved.ok) return { ok: false, error: resolved.error }
-    const targetPage = pickPage(project, options.pageId)
-    if (options.pageId && project?.id) {
-      const updated = await updateProjectPage(project.id, options.pageId, { active: true })
-      if (!updated?.ok) return { ok: false, error: updated?.body?.message || updated?.body?.error || 'page-activate-failed' }
-    }
     const picked = await pickSession(resolved.workspace)
     if (!picked.ok) return { ok: false, error: picked.error }
+
+    let targetPage = null
+    if (options.pageId) {
+      targetPage = pickPage(project, options.pageId)
+      if (!targetPage) return { ok: false, error: 'page-not-found' }
+      const bound = await bindSessionPage(picked.sessionId, {
+        projectId: project?.id,
+        projectPath: resolved.workspace.path,
+        pageId: targetPage.id,
+        canvasWorkspaceId: targetPage.canvasWorkspaceId,
+      })
+      if (!bound?.ok) {
+        return { ok: false, error: bound?.body?.message || bound?.body?.error || 'page-activate-failed' }
+      }
+      workspaceContext?.setSessionPage?.(picked.sessionId, {
+        pageId: targetPage.id,
+        canvasWorkspaceId: targetPage.canvasWorkspaceId,
+      })
+    } else {
+      const cached = workspaceContext?.getSessionPage?.(picked.sessionId)
+      if (cached) {
+        targetPage = pickPage(project, cached.pageId, cached.canvasWorkspaceId)
+      }
+      if (!targetPage && typeof fetchProject === 'function') {
+        try {
+          const info = await fetchProject(resolved.workspace.path, picked.sessionId)
+          const sessionPage = info?.ok ? info.body?.sessionPage : null
+          if (sessionPage?.source === 'session') {
+            targetPage = pickPage(project, sessionPage.pageId, sessionPage.canvasWorkspaceId)
+            if (targetPage) {
+              workspaceContext?.setSessionPage?.(picked.sessionId, {
+                pageId: targetPage.id,
+                canvasWorkspaceId: targetPage.canvasWorkspaceId,
+              })
+            }
+          }
+        } catch (error) {
+          console.debug('[omnimux-workflow] session page lookup fallback to default', error)
+        }
+      }
+      if (!targetPage) targetPage = pickPage(project)
+    }
+
     const opened = await activateCanvas(
       { layout, t, sessions, getSessionNavigation, getSidebarRight, getSidebarRightTabs },
       {
@@ -173,7 +222,6 @@ export function createProjectNavigation({
         focusGroupId: options.focusGroupId,
       },
     )
-    if (opened) presence?.markVisible?.(resolved.workspace.path)
     return {
       ok: Boolean(opened),
       sessionId: picked.sessionId,

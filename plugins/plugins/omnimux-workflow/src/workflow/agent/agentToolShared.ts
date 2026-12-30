@@ -72,6 +72,8 @@ export interface WorkflowAgentDeps {
   directorHost?: import('../director/directorHost.ts').DirectorHost;
   directorOperations?: import('../director/directorOperations.ts').DirectorOperations;
   projectStore?: import('../../projects/ProjectStore.ts').ProjectStore;
+  sessionPageStore?: import('../../projects/SessionPageStore.ts').SessionPageStore;
+  emitHubEvent?: (event: { type: string; payload: Record<string, unknown> }) => void;
   assetsStore?: import('../workspace/ProjectAssetsStore.ts').ProjectAssetsStore;
   fetchLibraryDetail?: import('../workspace/ProjectAssetsStore.ts').FetchLibraryDetail;
   resolveSessionWorkspaceDir?: (sessionId: string) => string | undefined;
@@ -253,13 +255,20 @@ export function withWorkspace<T>(
   return fn(snapshot);
 }
 
-/** Extract current canvas workspaceId from workbench viewport envelope. */
+/** Extract current canvas workspaceId from workbench viewport envelope (session-scoped when sessionId is known). */
 export function readUiContextWorkspaceId(
   getActiveView?: WorkbenchMailboxSeat['getActiveView'],
+  sessionId?: string,
 ): string | undefined {
   if (typeof getActiveView !== 'function') return undefined;
   try {
-    const active = getActiveView();
+    const trimmedSessionId = typeof sessionId === 'string' && sessionId.trim() && sessionId.trim() !== 'default'
+      ? sessionId.trim()
+      : undefined;
+    const active = trimmedSessionId ? getActiveView(trimmedSessionId) : getActiveView();
+    if (trimmedSessionId && active?.sessionId && active.sessionId !== trimmedSessionId) {
+      return undefined;
+    }
     const view = active?.uiContext?.view;
     if (!view || typeof view !== 'object') return undefined;
     // Prefer canvas kind; still accept workspaceId when tab is workflow canvas without kind.
@@ -271,7 +280,8 @@ export function readUiContextWorkspaceId(
     // Reject path-like values (same rule as compact serializer).
     if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(trimmed)) return undefined;
     return trimmed;
-  } catch {
+  } catch (err) {
+    console.debug('[omnimux-workflow] readUiContextWorkspaceId failed:', err instanceof Error ? err.message : String(err));
     return undefined;
   }
 }
@@ -352,6 +362,7 @@ export async function bindCanvasWorkspaceProject(
 
 export type WorkspaceResolutionSource =
   | 'explicit'
+  | 'session-binding'
   | 'ui-context'
   | 'project-default'
   | 'name';
@@ -359,6 +370,7 @@ export type WorkspaceResolutionSource =
 export interface ResolveWorkspaceOptions {
   getActiveView?: WorkbenchMailboxSeat['getActiveView'];
   projectStore?: import('../../projects/ProjectStore.ts').ProjectStore;
+  sessionPageStore?: import('../../projects/SessionPageStore.ts').SessionPageStore;
   assetsStore?: import('../workspace/ProjectAssetsStore.ts').ProjectAssetsStore;
   fetchLibraryDetail?: import('../workspace/ProjectAssetsStore.ts').FetchLibraryDetail;
   resolveSessionWorkspaceDir?: (sessionId: string) => string | undefined;
@@ -366,9 +378,9 @@ export interface ResolveWorkspaceOptions {
 }
 
 /**
- * Resolve a workspace target with UI-context-aware defaults and project boundary guards.
- * Priority: explicit workspace_id > ui_context workspace > project active page > unique workspace_name.
- * Never falls back to "latest" or "only workspace in store".
+ * Resolve a workspace target with session-isolated bindings and project boundary guards.
+ * Priority: explicit workspace_id > session-binding (Host SSOT) > session-scoped ui_context > project default page > unique workspace_name.
+ * Never falls back to another session's viewport, "latest", or "only workspace in store".
  */
 export function resolveWorkspace(
   store: WorkspaceStore,
@@ -393,19 +405,17 @@ export function resolveWorkspace(
   const project = options?.projectStore && workspaceDir
     ? options.projectStore.findByRoot(workspaceDir)
     : null;
+  const allowedProjectCanvasIds = project
+    ? new Set((project.pages || []).map((p) => p.canvasWorkspaceId).filter(Boolean))
+    : null;
 
   if (workspaceId) {
     // Boundary Guard: 校验传入的 workspaceId 是否属于当前会话项目
-    if (project) {
-      const allowed = new Set(
-        (project.pages || []).map((p) => p.canvasWorkspaceId).filter(Boolean),
+    if (project && allowedProjectCanvasIds && !allowedProjectCanvasIds.has(workspaceId)) {
+      return errorBody(
+        'outside-project-boundary',
+        `workspace "${workspaceId}" does not belong to current project "${project.title}"`,
       );
-      if (!allowed.has(workspaceId)) {
-        return errorBody(
-          'outside-project-boundary',
-          `workspace "${workspaceId}" does not belong to current project "${project.title}"`,
-        );
-      }
     }
 
     const hit = withWorkspace(store, workspaceId, (snapshot) => ({
@@ -415,20 +425,32 @@ export function resolveWorkspace(
     return hit;
   }
 
-  const fromUi = readUiContextWorkspaceId(options?.getActiveView);
-  if (fromUi) {
+  // Host session page binding wins over potentially stale UI viewport heartbeats.
+  if (options?.sessionPageStore && sessionId) {
     if (project) {
-      const allowed = new Set(
-        (project.pages || []).map((p) => p.canvasWorkspaceId).filter(Boolean),
-      );
-      if (allowed.has(fromUi)) {
-        const hit = withWorkspace(store, fromUi, (snapshot) => ({
+      const bound = options.sessionPageStore.resolveForProject(sessionId, project);
+      if (bound.source === 'session' && bound.page?.canvasWorkspaceId) {
+        const hit = withWorkspace(store, bound.page.canvasWorkspaceId, (snapshot) => ({
           snapshot,
-          source: 'ui-context' as const,
+          source: 'session-binding' as const,
         }));
-        return hit;
+        if (!('error' in hit)) return hit;
       }
     } else {
+      const binding = options.sessionPageStore.get(sessionId);
+      if (binding?.canvasWorkspaceId) {
+        const hit = withWorkspace(store, binding.canvasWorkspaceId, (snapshot) => ({
+          snapshot,
+          source: 'session-binding' as const,
+        }));
+        if (!('error' in hit)) return hit;
+      }
+    }
+  }
+
+  const fromUi = readUiContextWorkspaceId(options?.getActiveView, sessionId);
+  if (fromUi) {
+    if (!allowedProjectCanvasIds || allowedProjectCanvasIds.has(fromUi)) {
       const hit = withWorkspace(store, fromUi, (snapshot) => ({
         snapshot,
         source: 'ui-context' as const,
@@ -437,7 +459,7 @@ export function resolveWorkspace(
     }
   }
 
-  // 兜底采用当前项目的活跃创作页
+  // 兜底采用当前项目的默认创作页
   if (project) {
     const activeCanvasId =
       project.pages?.find((p) => p.id === project.activePageId)?.canvasWorkspaceId ||
@@ -452,9 +474,18 @@ export function resolveWorkspace(
   }
 
   if (workspaceName) {
-    const matches = store.list().filter((row) => row.name === workspaceName);
+    const allMatches = store.list().filter((row) => row.name === workspaceName);
+    const matches = allowedProjectCanvasIds
+      ? allMatches.filter((row) => allowedProjectCanvasIds.has(row.id))
+      : allMatches;
     const first = matches[0];
     if (matches.length === 0 || !first) {
+      if (project && allMatches.length > 0) {
+        return errorBody(
+          'outside-project-boundary',
+          `workspace "${workspaceName}" does not belong to current project "${project.title}"`,
+        );
+      }
       return errorBody('workspace-not-found', `no workspace named "${workspaceName}"`);
     }
     if (matches.length > 1) {
@@ -496,7 +527,7 @@ export function resolveTargetWorkspaceId(
 
 /** Shared parameter description for optional workspace_id on write/read tools. */
 export const WORKSPACE_ID_PARAM_DESC =
-  'Workspace id. Prefer the current canvas workspace from <ui_context> (workspace: ws_…); omit to use that default. Use workflow_list only when no current canvas is available or the user must choose another workspace.';
+  'Workspace id. Omit to target the current session bound creation page (or ui_context fallback). Use workflow_page to switch/create pages independently per session.';
 
 export async function waitForTerminal(
   executionManager: ExecutionManager,

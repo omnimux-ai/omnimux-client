@@ -2,6 +2,7 @@ import type { DispatchResult, WorkflowDispatcherDeps, WorkflowDispatchRequest } 
 import type { WorkspaceStore } from '../../workspace/WorkspaceStore.ts';
 import type { ProjectAssetsStore } from '../../workspace/ProjectAssetsStore.ts';
 import type { ProjectStore } from '../../../projects/ProjectStore.ts';
+import type { SessionPageStore } from '../../../projects/SessionPageStore.ts';
 import type { GenerationGateway } from '../../seam/gateway.ts';
 import type { ExecutionManager } from '../../execution/ExecutionManager.ts';
 import type { TemplateStore } from '../../templates/TemplateStore.ts';
@@ -20,6 +21,8 @@ import { createMediaRoutes } from '../mediaRoutes.ts';
 export interface WorkspaceAssetRouteGroupDeps {
   store: WorkspaceStore;
   projectStore: ProjectStore;
+  sessionPageStore?: SessionPageStore;
+  emitHubEvent?: (event: { type: string; payload: Record<string, unknown> }) => void;
   assetsStore: ProjectAssetsStore;
   mediaDir: string;
   gateway: GenerationGateway;
@@ -48,7 +51,10 @@ export function createWorkspaceAssetRouteGroup(deps: WorkspaceAssetRouteGroupDep
     resolveAssetsRoot: deps.resolveAssetsRoot,
   });
   const mediaRelinkRoutes = createMediaRelinkRoutes(mediaRelinkService);
-  const workspaceRoutes = createWorkspaceRoutes(deps.store, deps.projectStore);
+  const workspaceRoutes = createWorkspaceRoutes(deps.store, deps.projectStore, {
+    sessionPageStore: deps.sessionPageStore,
+    emitHubEvent: deps.emitHubEvent,
+  });
   const projectAssetsRoutes = createProjectAssetsRoutes(
     deps.assetsStore,
     {},

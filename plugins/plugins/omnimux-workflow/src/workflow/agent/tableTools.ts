@@ -125,6 +125,7 @@ export function createCanvasWriteTableNodeTool(deps: WorkflowAgentDeps): AgentTo
       const target = resolveTargetWorkspaceId(store, args, {
         getActiveView: deps.getActiveView,
         projectStore: deps.projectStore,
+        sessionPageStore: deps.sessionPageStore,
         resolveSessionWorkspaceDir: deps.resolveSessionWorkspaceDir,
         sessionContext,
       });
@@ -206,6 +207,7 @@ export function createCanvasGetTableNodeTool(deps: WorkflowAgentDeps): AgentTool
         const target = resolveTargetWorkspaceId(store, args, {
           getActiveView: deps.getActiveView,
           projectStore: deps.projectStore,
+          sessionPageStore: deps.sessionPageStore,
           resolveSessionWorkspaceDir: deps.resolveSessionWorkspaceDir,
           sessionContext,
         });

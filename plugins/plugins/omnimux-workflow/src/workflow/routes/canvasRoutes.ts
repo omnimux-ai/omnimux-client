@@ -125,7 +125,13 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
   const media = deps.assetsStore ? undefined : {
     resolveFile: createProjectMediaResolver(store.workspacesDir, { allowFreeCanvas }), resolveProject,
   };
-  const projectDispatcher = createProjectDispatcher({ libraryRoot, projectStore, workspaceStore: store, resolveAssetsRoot: readRootOverride,
+  const projectDispatcher = createProjectDispatcher({
+    libraryRoot,
+    projectStore,
+    sessionPageStore: deps.sessionPageStore,
+    emitHubEvent: deps.emitHubEvent,
+    workspaceStore: store,
+    resolveAssetsRoot: readRootOverride,
     mediaRevision: createMediaRevision(mediaDir, (workspaceId, relativePath) => assetsStore.resolveProjectFile(workspaceId, relativePath)),
     listMediaRevision: media && createListMediaRevision(mediaDir, media.resolveFile),
     resolveSessionWorkspaceDir: deps.resolveSessionWorkspaceDir,
@@ -161,6 +167,8 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
   const workspaceAssetRouteGroup = createWorkspaceAssetRouteGroup({
     store,
     projectStore,
+    sessionPageStore: deps.sessionPageStore,
+    emitHubEvent: deps.emitHubEvent,
     assetsStore,
     mediaDir,
     gateway,

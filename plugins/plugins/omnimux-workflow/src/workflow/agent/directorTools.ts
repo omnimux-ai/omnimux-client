@@ -9,7 +9,7 @@ import {
 } from './agentToolShared.ts';
 
 export interface DirectorToolsDeps extends Pick<WorkflowAgentDeps,
-  'store' | 'getActiveView' | 'projectStore' | 'resolveSessionWorkspaceDir' | 'bindWorkspaceProject' | 'resolveAssetsRoot'> {
+  'store' | 'getActiveView' | 'projectStore' | 'sessionPageStore' | 'resolveSessionWorkspaceDir' | 'bindWorkspaceProject' | 'resolveAssetsRoot'> {
   host: DirectorHost;
   /** Trusted Host/browser boundary. The adapter owns capture, persistence and durable receipts. */
   operations?: {

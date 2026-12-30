@@ -65,12 +65,12 @@ const LEGACY_AGENT_TOOL_NAMES = [
   'canvas_get_table_node', 'canvas_write_table_node',
   'workflow_connect', 'workflow_create', 'workflow_disconnect', 'workflow_execution_control',
   'workflow_list', 'workflow_node_add', 'workflow_node_remove', 'workflow_node_update',
-  'workflow_run', 'workflow_snapshot',
+  'workflow_page', 'workflow_run', 'workflow_snapshot',
 ];
 const LEGACY_WORKFLOW_TOOL_NAMES = [
   'workflow_connect', 'workflow_create', 'workflow_disconnect', 'workflow_execution_control',
   'workflow_list', 'workflow_node_add', 'workflow_node_remove', 'workflow_node_update',
-  'workflow_run', 'workflow_snapshot',
+  'workflow_page', 'workflow_run', 'workflow_snapshot',
 ];
 
 function makeHarness({ gatewayLatency = { minLatencyMs: 10, maxLatencyMs: 30 }, catalog = null, gateway } = {}) {
@@ -179,7 +179,7 @@ function makeHarness({ gatewayLatency = { minLatencyMs: 10, maxLatencyMs: 30 }, 
   return { dir, libraryRoot, tools, promptSections, dispose, call, request: call, tool, seedWorkspace };
 }
 
-test('agent seats register the thirteen tools + workflow:ops prompt section', () => {
+test('agent seats register the fourteen tools + workflow:ops prompt section', () => {
   const h = makeHarness();
   try {
     assert.deepEqual(
@@ -196,6 +196,7 @@ test('agent seats register the thirteen tools + workflow:ops prompt section', ()
         'workflow_node_add',
         'workflow_node_remove',
         'workflow_node_update',
+        'workflow_page',
         'workflow_run',
         'workflow_snapshot',
       ],
@@ -206,7 +207,7 @@ test('agent seats register the thirteen tools + workflow:ops prompt section', ()
       h.tools.map(({ name }) => name).sort(),
       'manifest tool names must match the actual Host registrations',
     );
-    assert.equal(h.tools.length, 13);
+    assert.equal(h.tools.length, 14);
     assert.deepEqual(
       h.tools.map((t) => t.name).filter((name) => name !== 'workflow_director').sort(),
       LEGACY_AGENT_TOOL_NAMES,
@@ -221,7 +222,7 @@ test('agent seats register the thirteen tools + workflow:ops prompt section', ()
     assert.equal(section.order, 60);
     const sectionText = typeof section.text === 'function' ? section.text() : section.text;
     assert.match(sectionText, /workflow_run/);
-    assert.match(sectionText, /ui_context/);
+    assert.match(sectionText, /workflow_page/);
     assert.match(sectionText, /Do NOT call workflow_list merely/);
   } finally {
     h.dispose();
@@ -745,11 +746,12 @@ test('pinned schemas: workflow_* tool names and parameter contracts remain equal
       'workflow_node_add',
       'workflow_node_remove',
       'workflow_node_update',
+      'workflow_page',
       'workflow_run',
       'workflow_snapshot',
     ]);
 
-    assert.equal(names.length, 11);
+    assert.equal(names.length, 12);
     assert.deepEqual(names.filter((name) => name !== 'workflow_director'), LEGACY_WORKFLOW_TOOL_NAMES);
 
     const toolMap = new Map(workflowTools.map((t) => [t.name, t]));

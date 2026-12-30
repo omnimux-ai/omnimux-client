@@ -190,4 +190,45 @@ describe('Workbench Tools', () => {
     assert.match(blocked.message, /手动打开/, '必须给出可执行动作')
     assert.equal(opened, MAX_TAB_SWITCHES_PER_SESSION, '超额后不得再发 RPC')
   })
+
+  it('workbench_get_active_view and workbench_open_tab scope mailbox queries to exec sessionId', async () => {
+    const { tools, ctx } = captureTools()
+    const bus = createHubEventBus()
+    const mailbox = createWorkbenchMailbox({ hubEvents: bus })
+    mailbox.updateViewport({
+      schemaVersion: 1,
+      ok: true,
+      capturedAt: Date.now() - 10,
+      sessionId: 'sess-a',
+      surface: { tabId: 'omnimux-workflow:canvas', panelOpen: true },
+      view: { kind: 'canvas', extra: { workspaceId: 'ws_a' } },
+    })
+    mailbox.updateViewport({
+      schemaVersion: 1,
+      ok: true,
+      capturedAt: Date.now(),
+      sessionId: 'sess-b',
+      surface: { tabId: 'omnimux-assets:library', panelOpen: true },
+      view: { kind: 'library' },
+    })
+    const sent = []
+    mailbox.sendRpc = async (payload) => {
+      sent.push(payload)
+      return { ok: true, applied: true, code: 'queued', requestId: payload.requestId }
+    }
+    mountWorkbenchTools(ctx, { mailbox, jsonOut: JSON_TOOL_OUTPUT })
+
+    const viewA = await tools.get('workbench_get_active_view').execute({}, { agent: { session: { id: 'sess-a' } } })
+    assert.equal(viewA.sessionId, 'sess-a')
+    assert.equal(viewA.uiContext.view.extra.workspaceId, 'ws_a')
+
+    const openA = await tools.get('workbench_open_tab').execute(
+      { tabId: 'omnimux-workflow:canvas', reason: '切换到会话 A 的第二页', view: { extra: { workspaceId: 'ws_a2' } } },
+      { agent: { session: { id: 'sess-a' } } },
+    )
+    assert.equal(openA.applied, true)
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].sessionId, 'sess-a')
+    assert.equal(sent[0].view.extra.workspaceId, 'ws_a2')
+  })
 })
