@@ -160,6 +160,7 @@ import { resolveOriginConfigPanel, resolveConfigPanelShellWidth } from './origin
 import '../../VideoTools/VideoUpscaleConfigPanel';
 import '../../VideoTools/VideoDepthConfigPanel';
 import '../../VideoTools/VideoReversePromptConfigPanel';
+import '../../VideoTools/VideoElementReplaceOriginPanel';
 
 export { resolveConfigPanelShellWidth };
 
