@@ -43,3 +43,20 @@ it('does not resume its previous draft into another session or after the prepare
  s.io.clickNewSession=async()=>({ok:true,sessionId:'real-session'});
  await oneClickReplicate({...row,creation_reference:{...row.creation_reference,text:'修改后的其他草稿'}},s.io);assert.deepEqual(captured.map(request=>request.resumeOwnPrompt),[false,false]);
 })
+
+it('signals draftProtected without error toast for prepared handoff and forwards overwrite on retry',async()=>{
+ const seen=[];const statuses=[];
+ const s=setup({
+  onStatus:(key)=>statuses.push(key),
+  prefillPrompt:async(request)=>{
+   seen.push(request)
+   if(!request.overwrite) return {ok:false,error:'draft-protected'}
+   return request.attach()
+  },
+ });
+ const first=await oneClickReplicate(row,{...s.io,handleDraftProtected:true});
+ assert.equal(first.ok,false);assert.equal(first.draftProtected,true);assert.equal(s.added.length,0);
+ assert.equal(statuses.at(-1),null);
+ const second=await oneClickReplicate(row,{...s.io,overwrite:true});
+ assert.equal(second.ok,true);assert.equal(seen[1].overwrite,true);assert.equal(s.added.length,2);
+})

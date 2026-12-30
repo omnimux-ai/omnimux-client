@@ -439,6 +439,41 @@ describe('oneClickReplicate', () => {
     assert.deepEqual(io.status.at(-1), 'card.cta.draftProtected')
   })
 
+  it('handleDraftProtected suppresses error toast and signals caller confirmation; overwrite forwards flag', async () => {
+    const requests = []
+    const io = makeIo({
+      handleDraftProtected: true,
+      async prefillPrompt(request) {
+        requests.push(request)
+        if (!request.overwrite) return { ok: false, error: 'draft-protected' }
+        const attachment = request.attach()
+        return attachment?.ok ? { ok: true, via: 'input-actions' } : { ok: false, error: 'attach-failed' }
+      },
+    })
+    const blocked = await oneClickReplicate(ROW, io)
+    assert.deepEqual(blocked, { ok: false, error: 'draftProtected', draftProtected: true })
+    assert.equal(io.status.at(-1), null)
+    assert.equal(io.attaches.length, 0)
+    assert.equal(requests[0].overwrite, undefined)
+
+    const confirmed = await oneClickReplicate(ROW, { ...io, overwrite: true })
+    assert.equal(confirmed.ok, true)
+    assert.equal(requests[1].overwrite, true)
+    assert.equal(io.attaches.length, 1)
+  })
+
+  it('composer-busy maps to sendManual without raising draftProtected prompt', async () => {
+    const io = makeIo({
+      handleDraftProtected: true,
+      async prefillPrompt() {
+        return { ok: false, error: 'composer-busy' }
+      },
+    })
+    const result = await oneClickReplicate(ROW, io)
+    assert.deepEqual(result, { ok: false, error: 'sendManual' })
+    assert.equal(io.status.at(-1), 'card.cta.sendManual')
+  })
+
   it('fails explicitly when the official attachment store is unavailable', async () => {
     const events = []
     const win = {
