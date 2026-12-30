@@ -49,9 +49,11 @@
 - `plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js` :: `BotTree treats only-hidden bots as no visible bots so custom creation defaults Main Bot switch ON`
 - `plugins/plugins/omnimux/src/client/bot-workspace/sidebar-split.test.js` :: `PROJECTS_COLLAPSE_CSS includes dual-pane flex split, 4 fold states, bottom-pinned Projects, and zero forbidden tokens`
 - `plugins/plugins/omnimux/src/client/sidebar-split-layout.e2e.test.js` :: `real Chromium: active nav-rail eliminates top blank void above Bots across fold states, heights, and non-split sibling path`
+- `plugins/plugins/omnimux-bots/src/client/templates-first-run.e2e.test.js` :: `empty onboard card opens template gallery, filters, prefills readOnlyStart form, validates duplicate names, and submits templateId + firstRun`
 
 说明与新证据：
 
 1. 空态引导卡从双按钮（`创建默认主 Bot`、`自定义创建`）精简并新增跳过隐藏入口（`创建主 Bot`、`自定义`、`跳过`），因此更新上述两项空态引导测试中的按钮文案与第三按钮可用性断言，新覆盖见 `sidebar-p0-orca-align.e2e.test.js`。
 2. 经用户拍板取消收起“项目”后固定贴底的 `margin-top: auto`，改为自然贴合展开中 Bots 区域底部（长列表仍撑满并触发滚动），同时新增 `data-omnimux-bots-hidden="true"` 隐藏与恢复条样式，因此同步更新 `sidebar-split.test.js` 用例标题及 CSS 断言（原 4 折叠态与禁用令牌检查保留），新覆盖见 `sidebar-split.test.js` 与 `sidebar-split-layout.e2e.test.js`。
 3. `sidebar-split-layout.e2e.test.js` 中收起“项目”几何断言改为紧贴 Bots 底部（差值 ≤ 2px），空 Bots 不再拉伸占满侧栏，溢出 Bots 仍将收起“项目”推至底部；同时将隐藏 Bots 探测属性对齐到真实分栏容器 `splitEl` 并新增收起态无顶边框与恢复条位置断言。
+4. `templates-first-run.e2e.test.js`（由并发 PR #1501 合入）原断言为旧双按钮 `.omx-bot-onboard-actions` 文案，现随精简引导卡同步更新为三按钮（`创建主 Bot`、`自定义`、`跳过`），同级 `从模板新建` 模板入口与后续流程断言全部保留不变。
