@@ -1,0 +1,45 @@
+{
+  "task": "video-ref-duration-cost",
+  "issue": 1621,
+  "date": "2026-12-30",
+  "target": "Video reference duration badge visibility, explicit one-click auto (Xs) alignment, and real-time per-second/tiered cost estimate across omnimux-viewer and omnimux-workflow",
+  "verification": {
+    "interactiveDemo": {
+      "channel": "ego-browser",
+      "themes": ["dark", "light"],
+      "viewports": ["1200x820", "390x844"],
+      "status": "PASS",
+      "overflowX": false,
+      "screenshotVerified": true,
+      "checks": [
+        "Seedance 2.5 native auto pill coexists with 自动 (12s) alignment button",
+        "Wan 3.0 combined limit (14s + 18s > 30s) disables 自动 (18s) button cleanly",
+        "Unknown video duration renders no placeholder badge"
+      ]
+    },
+    "realComponentBrowserQa": {
+      "channel": "ego-browser",
+      "themes": ["dark", "light"],
+      "viewports": ["1280x900", "390x844"],
+      "status": "PASS",
+      "overflowX": false,
+      "screenshotVerified": true,
+      "checks": [
+        "Real MediaSlotGroup renders 8.4s and 14.2s badges only (no placeholder for unknown duration)",
+        "Real VideoParamPopover renders 自动 (15s) aligned active accent highlight and updates footer cost from ≈3.2 积分 to ≈12 积分",
+        "Real MediaConfigControls aligns to 15s and updates toolbar cost from ≈3.2 积分 to ≈12 积分; hover specificity fix keeps active accent border visible while pointer stays on button",
+        "Combined limit exceeded (22.6s > 20s) disables align button with reason tooltip on both surfaces in light theme",
+        "Unknown/per_token pricing hides both .omx-mv-cost and wf-video-cost-estimate on 390px narrow light viewport"
+      ]
+    },
+    "unitAndContractGates": {
+      "clientShared": "typecheck PASS; 76/76 tests PASS (converged onto PR #1638 estimateChannelMediaCost + modular reference-duration.js)",
+      "viewer": "build PASS; full omnimux-viewer test suite: 390 tests, 388 pass, 0 fail, 2 by-design skipped (zero weakened existing tests)",
+      "workflow": "build PASS; VideoParamPopover, VideoParamPopover.document, slotInteractionRefinement, panelVisualRestoration, asyncImports.runtime, ResourcePickerModal (81/81 PASS)",
+      "staticGates": "verify-model-contract-bundles PASS (model-contracts=2, generation-core=3, 5/5 tests PASS); verify-cross-plugin-model-alignment PASS; verify:dsw-tokens PASS; guard:popover PASS",
+      "postSpecRevisionCheck": "Re-ran after merging origin/main (PR #1638 & #1643) and converging pricing onto estimateChannelMediaCost (removing ## 旧标准变更): client-shared 76/76 PASS; omnimux-viewer 388/390 pass (0 fail, 2 skipped); omnimux-workflow 81/81 PASS; bundles & cross-plugin alignment PASS"
+    },
+    "notes": "Synthetic catalog pricing used for offline verification; no real paid video generation calls executed. No raw PNG screenshots committed to Git."
+  },
+  "pendingChecks": []
+}

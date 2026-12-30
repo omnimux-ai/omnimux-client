@@ -77,14 +77,16 @@ const baseParams = {
   hasSoundSupport: true,
 };
 
-function render(params = {}) {
+function render(params = {}, extraProps = {}) {
   const changes = [];
   const tree = VideoParamPopover({
     triggerRef: { current: null },
     isOpen: true,
     onClose() {},
     params: { ...baseParams, ...params },
-    schema: {},
+    schema: extraProps.schema ?? {},
+    referenceDurationAlignment: extraProps.referenceDurationAlignment,
+    estimatedCost: extraProps.estimatedCost,
     onParamChange: (...args) => changes.push(args),
   });
   const nodes = [];
@@ -166,4 +168,70 @@ test('webpage_to_video keeps its plain link input and never renders the document
   assert.equal(view.byTestId('wf-file-url-document'), undefined);
   const urlInput = view.nodes.find((node) => node.type === 'input' && node.props?.type === 'url');
   assert.equal(urlInput?.props?.value, 'https://example.com/article');
+});
+
+test('reference duration alignment button clicks target duration, reflects active/disabled states, and renders live cost footer', () => {
+  const durationSchema = { duration: { range: { min: 4, max: 30, step: 1 }, defaultValue: 4 } };
+  const refOp = { ...documentOperation, id: 'video_multi_ref', label: '全能参考', slots: [] };
+
+  const active = render(
+    { operation: 'video_multi_ref', operationLabel: '全能参考', effectiveOperations: [refOp], duration: 4 },
+    {
+      schema: durationSchema,
+      referenceDurationAlignment: {
+        available: true,
+        disabled: false,
+        targetDuration: 15,
+        maxRefDurationSec: 14.2,
+        clamped: false,
+        clampedBy: null,
+        label: '自动 (15s)',
+        alreadyAligned: false,
+      },
+      estimatedCost: { mode: 'exact', points: 12, text: '12' },
+    },
+  );
+  const alignBtn = active.byTestId('wf-video-duration-align-btn');
+  assert.ok(alignBtn);
+  assert.equal(alignBtn.props.children, '自动 (15s)');
+  assert.equal(alignBtn.props['aria-pressed'], false);
+  alignBtn.props.onClick();
+  assert.deepEqual(active.changes, [['duration', 15]]);
+  const costRow = active.byTestId('wf-video-cost-estimate');
+  assert.ok(costRow);
+  assert.equal(textOf(costRow), '预估消耗≈12 积分');
+
+  const disabled = render(
+    { operation: 'video_multi_ref', operationLabel: '全能参考', effectiveOperations: [refOp], duration: 4 },
+    {
+      schema: durationSchema,
+      referenceDurationAlignment: {
+        available: true,
+        disabled: true,
+        targetDuration: null,
+        maxRefDurationSec: 18,
+        clamped: true,
+        clampedBy: 'combined_limit',
+        label: '自动 (18s)',
+        alreadyAligned: false,
+        reason: 'combined_limit_exceeded',
+        message: '参考视频总时长已超出模型联合上限',
+      },
+      estimatedCost: null,
+    },
+  );
+  const disabledBtn = disabled.byTestId('wf-video-duration-align-btn');
+  assert.equal(disabledBtn.props.disabled, true);
+  disabledBtn.props.onClick();
+  assert.deepEqual(disabled.changes, []);
+  assert.equal(disabled.byTestId('wf-video-cost-estimate'), undefined);
+
+  const autoRate = render(
+    { operation: 'video_multi_ref', operationLabel: '全能参考', effectiveOperations: [refOp], duration: -1 },
+    {
+      schema: { duration: { range: { min: 4, max: 30, step: 1 }, defaultValue: 5, allowAuto: true } },
+      estimatedCost: { mode: 'rate', points: 4, text: '4', suffix: '/5秒' },
+    },
+  );
+  assert.equal(textOf(autoRate.byTestId('wf-video-cost-estimate')), '预估消耗≈4 积分/5秒');
 });

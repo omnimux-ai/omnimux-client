@@ -142,7 +142,6 @@ export function useResourcePicker(nodeId: string, workspaceId?: string | null): 
     const selections = payload.selections ?? [];
     if (selections.length !== payload.selectedCanvasNodeIds.length || payload.chosenRouteId !== undefined
       || payload.chosenOperationId !== undefined && payload.chosenOperationId !== intent.operationId) return false;
-    const readDuration = slotIntentNeedsDuration(slot.spec);
     const nativeSources = selections.flatMap(selection => {
       const node = before.nodes.find(item => item.id === selection.sourceNodeId);
       const source = node && readNodeInputSource(node);
@@ -150,6 +149,11 @@ export function useResourcePicker(nodeId: string, workspaceId?: string | null): 
       const draft = path && draftFromRealPath(path);
       return source && draft ? [{ source, draft }] : [];
     });
+    const requiresDuration = slotIntentNeedsDuration(slot.spec);
+    const readDuration = requiresDuration
+      || slot.spec.type === 'video'
+      || payload.localFiles.some(file => file.materialType === 'video')
+      || nativeSources.some(({ source }) => source.materialType === 'video');
     const verification = await Promise.all([
       probePickerDrafts(payload.localFiles, readDuration),
       probePickerDrafts(nativeSources.map(({ draft }) => draft), readDuration),
@@ -163,7 +167,7 @@ export function useResourcePicker(nodeId: string, workspaceId?: string | null): 
         const mime = feedAssetMime({ mimeType: metadata?.mimeType, declaredExtension: extensionOf(file.name) });
         return file.materialType === source.materialType && (!mime || feedAssetMime({ mimeType: file.mime }) === mime)
           && (metadata?.sizeBytes === undefined || metadata.sizeBytes === file.size)
-          && (!readDuration || metadata?.durationSec === file.durationSec)
+          && (!requiresDuration || metadata?.durationSec === file.durationSec)
           && (source.materialType !== 'document' || source.output.documentText === file.documentText);
       });
     if (!unchanged) {

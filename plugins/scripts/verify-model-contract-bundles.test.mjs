@@ -54,6 +54,7 @@ function minimalPackages() {
     'packages/client-shared/src/model-contracts/aspect-geometry.js': 'export const ASPECT_RATIO_GEOMETRIES = Object.freeze({})\n',
     'packages/client-shared/src/model-contracts/parameter-policy.js': 'export const CORE_CURATED_MEDIA_PARAMS = Object.freeze({ image: [], video: [] })\n',
     'packages/client-shared/src/model-contracts/pricing-estimate.js': 'export function estimateChannelMediaCost() { return null }\n',
+    'packages/client-shared/src/model-contracts/reference-duration.js': 'export function formatCompactVideoDuration() { return "" }\nexport function resolveReferenceDurationAlignment() { return null }\n',
   }
 }
 

@@ -25,6 +25,8 @@ before(async () => {
   await build({
     stdin: {
       contents: `export { MediaViewerTab } from './MediaViewerTab.jsx';
+export { MediaSlotGroup } from './MediaSlotGroup.jsx';
+export { MediaViewerComposer } from './MediaViewerComposer.jsx';
 export { useMediaGenerationConfig, MediaConfigControls } from './MediaConfigControls.jsx';
 export { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 export { peekComposerPrefill, resetComposerPrefill } from '@omnimux/client-shared/composer-prefill';`,
@@ -376,7 +378,6 @@ test('useMediaGenerationConfig 在视频目录异步到达后采用模型默认�
     renderElement: () => React.createElement(Probe),
   });
 });
-
 test('useMediaGenerationConfig 支持模型 allowAuto (-1) 与 fixed:-1 渠道并渲染「自动」', async () => {
   function Probe() {
     const config = production.useMediaGenerationConfig({ initialMode: 'video' });
@@ -428,4 +429,174 @@ test('useMediaGenerationConfig 支持模型 allowAuto (-1) 与 fixed:-1 渠道�
     }), { status: 200, headers: { 'content-type': 'application/json' } })),
     renderElement: () => React.createElement(Probe),
   });
+});
+
+test('视频模式渲染参考时长角标与一键对齐按钮并同步更新按秒预估消耗', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/' });
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevFetch = globalThis.fetch;
+  const prevActEnv = globalThis.IS_REACT_ACT_ENVIRONMENT;
+
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    image: [],
+    video: [{
+      id: 'synthetic-video-align',
+      label: 'Synthetic Video Align',
+      family: 'qa',
+      parameters: {
+        aspectRatio: { defaultValue: '16:9', options: ['16:9'] },
+        resolution: { defaultValue: '720p', options: ['720p', '1080p'] },
+        duration: { range: { min: 4, max: 30, step: 1 }, defaultValue: 4, allowAuto: true },
+      },
+      channelGroups: [{
+        id: 'standard',
+        label: '标准版',
+        default: true,
+        pricing: { billingMode: 'per_second', effectiveUnitPriceUsd: 0.08, pointsEstimate: 4 },
+      }],
+      operations: [{
+        id: 'video_multi_ref',
+        output: { type: 'video' },
+        inputs: [
+          { slot: 'prompt', type: 'text', role: 'prompt', min: 0, max: 1 },
+          { slot: 'reference_videos', type: 'video', role: 'reference', min: 0, max: 3 },
+        ],
+      }],
+    }],
+  }), { status: 200, headers: { 'content-type': 'application/json' } });
+
+  function Harness() {
+    const config = production.useMediaGenerationConfig({ initialMode: 'video' });
+    const [items, setItems] = React.useState([
+      { id: 'v1', name: 'a.mp4', type: 'video/mp4', url: 'https://example.test/a.mp4', durationSec: 8.4 },
+      { id: 'v2', name: 'b.mp4', type: 'video/mp4', url: 'https://example.test/b.mp4', durationSec: 14.2 },
+      { id: 'v3', name: 'c.mp4', type: 'video/mp4', url: 'https://example.test/c.mp4' },
+    ]);
+    return React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(production.MediaSlotGroup, {
+        slot: { slot: 'reference_videos', type: 'video', role: 'reference', max: 3, allowedMimes: ['video/mp4'] },
+        items,
+        onChange: setItems,
+      }),
+      React.createElement(production.MediaConfigControls, {
+        config,
+        showModeSwitch: false,
+        showOpMode: false,
+        referenceDurationAlignment: {
+          available: true,
+          disabled: false,
+          targetDuration: 15,
+          maxRefDurationSec: 14.2,
+          clamped: false,
+          clampedBy: null,
+          label: '自动 (15s)',
+          alreadyAligned: config.duration === 15,
+        },
+      }),
+      React.createElement('output', { id: 'align-dur' }, String(config.duration ?? '')),
+    );
+  }
+
+  const root = createRoot(document.getElementById('root'));
+  try {
+    await act(async () => { root.render(React.createElement(Harness)); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    assert.deepEqual(
+      [...document.querySelectorAll('.omx-slot-duration')].map((el) => el.textContent),
+      ['8.4s', '14.2s'],
+    );
+    await act(async () => { document.getElementById('paramSummaryTriggerBtn').click(); });
+    const btn = document.querySelector('.omx-duration-align-btn');
+    assert.ok(btn);
+    assert.equal(btn.textContent, '自动 (15s)');
+    await act(async () => { btn.click(); });
+    assert.equal(document.getElementById('align-dur').textContent, '15');
+    assert.equal(btn.getAttribute('aria-pressed'), 'true');
+  } finally {
+    await act(async () => { root.unmount(); });
+    dom.window.close();
+    globalThis.window = prevWindow;
+    globalThis.document = prevDocument;
+    globalThis.fetch = prevFetch;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+  }
+});
+
+test('视频模式从全能参考切到首帧/首尾帧时不泄漏未激活槽位的参考时长对齐按钮', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/' });
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevFetch = globalThis.fetch;
+  const prevActEnv = globalThis.IS_REACT_ACT_ENVIRONMENT;
+
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    image: [],
+    video: [{
+      id: 'synthetic-video-tabs',
+      label: 'Synthetic Video Tabs',
+      family: 'qa',
+      parameters: {
+        aspectRatio: { defaultValue: '16:9', options: ['16:9'] },
+        resolution: { defaultValue: '720p', options: ['720p'] },
+        duration: { range: { min: 4, max: 30, step: 1 }, defaultValue: 4 },
+      },
+      channelGroups: [{ id: 'standard', label: '标准版', default: true }],
+      operations: [
+        {
+          id: 'video_multi_ref',
+          output: { type: 'video' },
+          inputs: [
+            { slot: 'prompt', type: 'text', role: 'prompt', min: 0, max: 1 },
+            { slot: 'reference_videos', type: 'video', role: 'reference', min: 0, max: 2 },
+          ],
+        },
+        {
+          id: 'first_last_frame',
+          output: { type: 'video' },
+          inputs: [
+            { slot: 'prompt', type: 'text', role: 'prompt', min: 0, max: 1 },
+            { slot: 'first_frame', type: 'image', role: 'first_frame', min: 0, max: 1 },
+            { slot: 'last_frame', type: 'image', role: 'last_frame', min: 0, max: 1 },
+          ],
+        },
+      ],
+    }],
+  }), { status: 200, headers: { 'content-type': 'application/json' } });
+
+  const store = production.getGlobalMediaViewerStore();
+  const root = createRoot(document.getElementById('root'));
+  try {
+    await act(async () => {
+      root.render(React.createElement(production.MediaViewerComposer, {
+        store,
+        initialMode: 'video',
+      }));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    const tabs = [...document.querySelectorAll('[role="tab"]')];
+    const flfTab = tabs.find((el) => /首帧|首尾帧/.test(el.textContent || ''));
+    if (flfTab) {
+      await act(async () => { flfTab.click(); });
+      await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    }
+    const summaryBtn = document.getElementById('paramSummaryTriggerBtn');
+    if (summaryBtn) await act(async () => { summaryBtn.click(); });
+    assert.equal(document.querySelector('.omx-duration-align-btn'), null);
+  } finally {
+    await act(async () => { root.unmount(); });
+    dom.window.close();
+    globalThis.window = prevWindow;
+    globalThis.document = prevDocument;
+    globalThis.fetch = prevFetch;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+  }
 });

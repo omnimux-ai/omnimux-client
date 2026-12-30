@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { formatCompactVideoDuration } from '@omnimux/client-shared/model-contracts';
 import { MAX_INLINE_IMAGE_BYTES, acceptForSlot, inferMimeType, orderAfterRemoval, rejectionOf, resolveDesktopFilePath } from './media-slot.js';
 import { getSafePreviewMediaUrl } from './fullscreen-utils.js';
 
@@ -84,8 +85,10 @@ export function MediaSlotGroup({
   onPreviewItem,
   lockReason = '',
   framePair = null,
+  onVideoDurationResolved,
 }) {
   const [open, setOpen] = useState(false);
+  const [measuredDurations, setMeasuredDurations] = useState({});
   const inputRef = useRef(null);
   const count = items.length;
   const piled = count >= PILE_AT;
@@ -111,7 +114,8 @@ export function MediaSlotGroup({
         onReject?.(`最多添加 ${room} 个`);
         break;
       }
-      const duration = slot.durationMax != null && (slot.type === 'video' || slot.type === 'audio')
+      const shouldProbeDuration = slot.type === 'video' || (slot.durationMax != null && slot.type === 'audio');
+      const duration = shouldProbeDuration
         ? await readDuration(file)
         : null;
       if (slot.durationMax != null && !Number.isFinite(duration)) {
@@ -208,7 +212,27 @@ export function MediaSlotGroup({
                 {slot.type === 'audio' ? (
                   <span className="omx-slot-audio">{ICONS.audio}</span>
                 ) : slot.type === 'video' ? (
-                  <video src={item.url} muted playsInline preload="metadata" />
+                  <>
+                    <video
+                      src={item.url}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      onLoadedMetadata={(event) => {
+                        const rawDur = event.currentTarget?.duration;
+                        if (!Number.isFinite(rawDur) || rawDur <= 0) return;
+                        if (item.durationSec === undefined || item.durationSec === null) {
+                          setMeasuredDurations((prev) => (prev[item.id] === rawDur ? prev : { ...prev, [item.id]: rawDur }));
+                          onVideoDurationResolved?.(item.id, rawDur);
+                        }
+                      }}
+                    />
+                    {(() => {
+                      const resolved = item.durationSec ?? item.duration ?? item.metadata?.durationSec ?? item.metadata?.duration ?? measuredDurations[item.id];
+                      const durationLabel = formatCompactVideoDuration(resolved);
+                      return durationLabel ? <span className="omx-slot-duration">{durationLabel}</span> : null;
+                    })()}
+                  </>
                 ) : (
                   <img src={item.url} alt="" />
                 )}

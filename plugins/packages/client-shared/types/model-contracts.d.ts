@@ -233,3 +233,38 @@ export declare function estimateChannelMediaCost(input?: {
   readonly duration?: number | string | null;
   readonly dimensions?: Readonly<Record<string, unknown>>;
 }): EstimatedMediaCost | null;
+
+export interface ReferenceDurationAlignmentInput {
+  readonly referenceDurations?: readonly (number | null | undefined)[];
+  readonly durationSchema?: {
+    readonly range?: { readonly min?: number; readonly max?: number; readonly step?: number } | null;
+    readonly options?: readonly (number | { readonly value?: number | string })[] | null;
+    readonly allowAuto?: boolean;
+  } | null;
+  readonly combinedOutputMaxDurationSec?: number | null;
+  readonly operationId?: string | null;
+  readonly currentDuration?: number | string | null;
+}
+
+export interface ReferenceDurationAlignment {
+  readonly available: boolean;
+  readonly disabled?: boolean;
+  readonly targetDuration?: number | null;
+  readonly maxRefDurationSec?: number;
+  readonly clamped?: boolean;
+  readonly clampedBy?: 'model_max' | 'combined_limit' | null;
+  readonly label?: string;
+  readonly alreadyAligned?: boolean;
+  readonly reason?:
+    | 'operation_excluded'
+    | 'no_reference_video'
+    | 'no_numeric_duration'
+    | 'fixed_duration'
+    | 'combined_limit_exceeded';
+  readonly message?: string;
+}
+
+export declare function formatCompactVideoDuration(durationSec?: number | null): string | null;
+export declare function resolveReferenceDurationAlignment(
+  input?: ReferenceDurationAlignmentInput,
+): ReferenceDurationAlignment;

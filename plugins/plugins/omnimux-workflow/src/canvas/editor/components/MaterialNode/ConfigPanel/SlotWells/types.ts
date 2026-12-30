@@ -78,4 +78,6 @@ export interface SlotWellsProps {
   }) => void;
   /** 从左往右统一的活跃媒体 0-based 序号映射（key 为 slot:edgeId / edgeId / sourceNodeId）。 */
   mediaSlotOrdinals?: ReadonlyMap<string, number>;
+  /** 当上游视频缺乏元数据时长时，缩略图 loadedmetadata 解析完成后的只读回调。 */
+  onVideoDurationMeasured?: (nodeId: string, url: string, durationSec: number) => void;
 }

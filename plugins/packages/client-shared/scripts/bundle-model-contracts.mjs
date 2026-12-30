@@ -20,6 +20,7 @@ export const MODEL_CONTRACTS_SOURCES = Object.freeze([
   'src/model-contracts/aspect-geometry.js',
   'src/model-contracts/parameter-policy.js',
   'src/model-contracts/pricing-estimate.js',
+  'src/model-contracts/reference-duration.js',
 ])
 
 function loadEsbuild(clientSharedRoot) {

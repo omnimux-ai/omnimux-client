@@ -642,3 +642,8 @@ export {
   formatEstimatedPoints,
   estimateChannelMediaCost,
 } from './model-contracts/pricing-estimate.js'
+
+export {
+  formatCompactVideoDuration,
+  resolveReferenceDurationAlignment,
+} from './model-contracts/reference-duration.js'

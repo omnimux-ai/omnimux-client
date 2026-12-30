@@ -888,6 +888,21 @@ export const MEDIA_VIEWER_CSS = `
   justify-content: center;
   color: var(--dsw-alias-label-primary);
 }
+.omx-slot-duration {
+  position: absolute;
+  bottom: 3px;
+  left: 3px;
+  z-index: 5;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-mask-photo, var(--dsw-alias-bg-mask-3));
+  color: var(--dsw-alias-label-on-color);
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 12px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
 .omx-slot-remove {
   position: absolute;
   top: -6px;
@@ -1915,6 +1930,46 @@ button.omx-slot-add:hover,
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+}
+
+.omx-duration-header-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.omx-duration-align-btn {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.omx-duration-align-btn:hover:not(.is-active):not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.omx-duration-align-btn.is-active {
+  border-color: var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
+  background: var(--omnimux-accent-container, var(--dsw-alias-state-business-tertiary));
+  color: var(--omnimux-accent-on-container, var(--dsw-alias-label-primary));
+}
+
+.omx-duration-align-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .omx-duration-val-text {

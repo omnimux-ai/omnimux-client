@@ -13,6 +13,7 @@ import {
   findDefaultChannelGroup,
   findSelectedChannelGroup,
   formatBillingLabel,
+  formatCompactVideoDuration,
   formatOptionLabel,
   formatPointsLabel,
   formatPriceChip,
@@ -25,6 +26,7 @@ import {
   parseJsonEnvelope,
   parseModelAndGroup,
   readChannelRouting,
+  resolveReferenceDurationAlignment,
   sanitizeGenerationPricing,
 } from '../src/model-contracts.js'
 
@@ -213,5 +215,148 @@ describe('@omnimux/client-shared/model-contracts', () => {
 
     assert.equal(formatPointsLabel(4.86), '≈4.86 积分')
     assert.equal(formatPointsLabel(null), '当前参数不支持报价')
+  })
+
+  it('formats compact video durations without placeholders', () => {
+    assert.equal(formatCompactVideoDuration(null), null)
+    assert.equal(formatCompactVideoDuration(undefined), null)
+    assert.equal(formatCompactVideoDuration(0), null)
+    assert.equal(formatCompactVideoDuration(-3), null)
+    assert.equal(formatCompactVideoDuration(Number.NaN), null)
+    assert.equal(formatCompactVideoDuration(12.02), '12s')
+    assert.equal(formatCompactVideoDuration(8.4), '8.4s')
+    assert.equal(formatCompactVideoDuration(65), '1:05')
+    assert.equal(formatCompactVideoDuration(120), '2:00')
+  })
+
+  it('resolves explicit reference duration alignment across range, discrete, combined limit, and excluded ops', () => {
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_extend',
+        referenceDurations: [10],
+        durationSchema: { range: { min: 4, max: 30, step: 1 } },
+      }),
+      { available: false, reason: 'operation_excluded' },
+    )
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'digital_human',
+        referenceDurations: [10],
+        durationSchema: { range: { min: 4, max: 15, step: 1 } },
+      }),
+      { available: false, reason: 'operation_excluded' },
+    )
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_upscale',
+        referenceDurations: [10],
+        durationSchema: { range: { min: 4, max: 15, step: 1 } },
+      }),
+      { available: false, reason: 'operation_excluded' },
+    )
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_multi_ref',
+        referenceDurations: [null, 0, -1],
+        durationSchema: { range: { min: 4, max: 30, step: 1 } },
+      }),
+      { available: false, reason: 'no_reference_video' },
+    )
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_multi_ref',
+        referenceDurations: [8.4, 14.2],
+        durationSchema: { range: { min: 4, max: 30, step: 1 } },
+        currentDuration: 4,
+      }),
+      {
+        available: true,
+        disabled: false,
+        targetDuration: 15,
+        maxRefDurationSec: 14.2,
+        clamped: false,
+        clampedBy: null,
+        label: '自动 (15s)',
+        alreadyAligned: false,
+      },
+    )
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_multi_ref',
+        referenceDurations: [6.2],
+        durationSchema: { options: [5, 10, 15] },
+        currentDuration: 10,
+      }),
+      {
+        available: true,
+        disabled: false,
+        targetDuration: 10,
+        maxRefDurationSec: 6.2,
+        clamped: false,
+        clampedBy: null,
+        label: '自动 (10s)',
+        alreadyAligned: true,
+      },
+    )
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_multi_ref',
+        referenceDurations: [22],
+        durationSchema: { range: { min: 4, max: 15, step: 1 } },
+      }),
+      {
+        available: true,
+        disabled: false,
+        targetDuration: 15,
+        maxRefDurationSec: 22,
+        clamped: true,
+        clampedBy: 'model_max',
+        label: '自动 (15s)',
+        alreadyAligned: false,
+      },
+    )
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_multi_ref',
+        referenceDurations: [14, 12],
+        durationSchema: { range: { min: 2, max: 30, step: 1 } },
+        combinedOutputMaxDurationSec: 30,
+      }),
+      {
+        available: true,
+        disabled: false,
+        targetDuration: 4,
+        maxRefDurationSec: 14,
+        clamped: true,
+        clampedBy: 'combined_limit',
+        label: '自动 (4s)',
+        alreadyAligned: false,
+      },
+    )
+    const exceeded = resolveReferenceDurationAlignment({
+      operationId: 'video_multi_ref',
+      referenceDurations: [14, 18],
+      durationSchema: { range: { min: 2, max: 30, step: 1 } },
+      combinedOutputMaxDurationSec: 30,
+    })
+    assert.equal(exceeded.available, true)
+    assert.equal(exceeded.disabled, true)
+    assert.equal(exceeded.reason, 'combined_limit_exceeded')
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_multi_ref',
+        referenceDurations: [10],
+        durationSchema: { options: [5] },
+      }),
+      { available: false, reason: 'fixed_duration' },
+    )
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_edit',
+        referenceDurations: [10],
+        durationSchema: { options: [-1], allowAuto: true },
+      }),
+      { available: false, reason: 'no_numeric_duration' },
+    )
   })
 })

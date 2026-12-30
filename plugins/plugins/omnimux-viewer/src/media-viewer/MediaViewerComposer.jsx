@@ -5,6 +5,7 @@ import { ReferencePickerPopover } from './ReferencePickerPopover.jsx';
 import { peekComposerPrefill, subscribeComposerPrefill } from '@omnimux/client-shared/composer-prefill';
 import { claimPrefillWhenVisible, isElementShown } from './prefill-claim.js';
 import { clampPromptTextareaHeight } from './prompt-textarea-height.js';
+import { resolveReferenceDurationAlignment } from '@omnimux/client-shared/model-contracts';
 import { estimateMediaPoints } from './media-cost.js';
 import { flowAlignmentText } from './flow-alignment-copy.js';
 import {
@@ -133,8 +134,36 @@ export function MediaViewerComposer({
   const userPromptSuffixRef = useRef(userPromptSuffix);
   userPromptSuffixRef.current = userPromptSuffix;
   const [buckets, setBuckets] = useState({});
+  const [measuredVideoDurations, setMeasuredVideoDurations] = useState({});
   const bucketsRef = useRef(buckets);
   bucketsRef.current = buckets;
+  const handleVideoDurationResolved = useCallback((itemId, durationSec) => {
+    if (!itemId || !Number.isFinite(durationSec) || durationSec <= 0) return;
+    setMeasuredVideoDurations((prev) => (prev[itemId] === durationSec ? prev : { ...prev, [itemId]: durationSec }));
+    setBuckets((prev) => {
+      let changed = false;
+      const next = {};
+      for (const [key, list] of Object.entries(prev)) {
+        if (!Array.isArray(list)) {
+          next[key] = list;
+          continue;
+        }
+        let listChanged = false;
+        const updated = list.map((entry) => {
+          if (entry && entry.id === itemId && (entry.durationSec === undefined || entry.durationSec === null)) {
+            listChanged = true;
+            changed = true;
+            return { ...entry, durationSec };
+          }
+          return entry;
+        });
+        next[key] = listChanged ? updated : list;
+      }
+      if (!changed) return prev;
+      bucketsRef.current = next;
+      return next;
+    });
+  }, []);
 
   const unmountCleanupRef = useRef({ isFullscreenPreview, hasCustomPreviewHandler: false, store });
   unmountCleanupRef.current = {
@@ -973,9 +1002,10 @@ export function MediaViewerComposer({
       if (lock) return lock;
       const room = slot.max == null ? Infinity : slot.max;
       if (list.length >= room) return 'full';
-      const needsDuration = slot.durationMax != null && (slot.type === 'video' || slot.type === 'audio');
-      const duration = needsDuration ? await readDuration(file) : null;
-      if (needsDuration && !Number.isFinite(duration)) return '这个文件读不出来';
+      const requiresDuration = slot.durationMax != null && (slot.type === 'video' || slot.type === 'audio');
+      const shouldProbeDuration = slot.type === 'video' || requiresDuration;
+      const duration = shouldProbeDuration ? await readDuration(file) : null;
+      if (requiresDuration && !Number.isFinite(duration)) return '这个文件读不出来';
       const reason = rejectionOf(file, slot, duration, { existing: list });
       if (reason) return reason;
       const fileMime = inferMimeType({ file, name: file.name }) || file.type || '';
@@ -1322,6 +1352,49 @@ export function MediaViewerComposer({
     }
   }, [handleSend]);
 
+  const referenceVideoDurations = useMemo(() => {
+    if (mode !== 'video') return [];
+    const list = [];
+    for (const slot of slots) {
+      if (slot?.type !== 'video') continue;
+      const items = buckets[bucketKey(slot)] ?? [];
+      for (const item of items) {
+        if (!item) continue;
+        const rawDur = item.durationSec ?? item.duration ?? item.metadata?.durationSec ?? item.metadata?.duration ?? measuredVideoDurations[item.id];
+        if (typeof rawDur === 'number' && Number.isFinite(rawDur) && rawDur > 0) {
+          list.push(rawDur);
+        }
+      }
+    }
+    return list;
+  }, [mode, slots, buckets, bucketKey, measuredVideoDurations]);
+
+  const combinedOutputMaxDurationSec = useMemo(() => {
+    const inputs = Array.isArray(slotOperation?.inputs) ? slotOperation.inputs : [];
+    const limits = inputs
+      .filter((input) => input && input.type === 'video' && Number.isFinite(input.combinedOutputMaxDurationSec))
+      .map((input) => input.combinedOutputMaxDurationSec);
+    return limits.length > 0 ? Math.min(...limits) : undefined;
+  }, [slotOperation]);
+
+  const referenceDurationAlignment = useMemo(() => {
+    if (mode !== 'video') return null;
+    const dur = config.videoOptions?.duration;
+    if (!dur) return null;
+    const hasDiscrete = Array.isArray(dur.options);
+    return resolveReferenceDurationAlignment({
+      referenceDurations: referenceVideoDurations,
+      durationSchema: {
+        range: hasDiscrete ? undefined : { min: dur.min, max: dur.max, step: dur.step },
+        options: hasDiscrete ? dur.options : undefined,
+        allowAuto: dur.allowAuto,
+      },
+      combinedOutputMaxDurationSec,
+      operationId: currentOperationId,
+      currentDuration: config.duration,
+    });
+  }, [mode, config.videoOptions?.duration, config.duration, referenceVideoDurations, combinedOutputMaxDurationSec, currentOperationId]);
+
   // 生成前成本提示：消费共享维度/时长计价器，随所选清晰度、质量、声音、张数与时长实时联动。
   const estimatedPoints = estimateMediaPoints({
     pricing: config.catalogLive?.[mode] ? config.channel?.pricing : null,
@@ -1477,6 +1550,7 @@ export function MediaViewerComposer({
                   }}
                   onReject={setNotice}
                   onOpenReferencePicker={handleOpenPicker}
+                  onVideoDurationResolved={handleVideoDurationResolved}
                   onPreviewItem={handlePreviewSlotItem}
                   lockReason={slotLockReason(slot, buckets)}
                     />
@@ -1516,7 +1590,12 @@ export function MediaViewerComposer({
         {/* 3. 底部操作工具栏 (单行流不折行：移除内部模式切换与生成方式，仅保留模型与纯参数展示 ──► 发送) */}
         <div className="omx-mv-toolbar-bar">
           <div className="omx-mv-toolbar-left">
-            <MediaConfigControls config={config} showModeSwitch={false} showOpMode={false} />
+            <MediaConfigControls
+              config={config}
+              showModeSwitch={false}
+              showOpMode={false}
+              referenceDurationAlignment={referenceDurationAlignment}
+            />
           </div>
 
           <div className="omx-mv-toolbar-right">
