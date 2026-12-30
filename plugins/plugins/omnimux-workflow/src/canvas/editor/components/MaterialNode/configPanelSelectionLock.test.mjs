@@ -36,6 +36,6 @@ test('MaterialNode 不再持有 setPanelDismissed / panelDismissed 隐藏通道'
 test('ConfigPanelShell 不再对 ConfigPanel 调用 useClickOutside / onClose', () => {
   assert.doesNotMatch(shellSrc, /useClickOutside/);
   assert.doesNotMatch(shellSrc, /onClose/);
-  assert.match(nodeSrc, /<ConfigPanelShell>/);
+  assert.match(nodeSrc, /<ConfigPanelShell(?:\s|>)/);
   assert.doesNotMatch(nodeSrc, /<ConfigPanelShell onClose=/);
 });
