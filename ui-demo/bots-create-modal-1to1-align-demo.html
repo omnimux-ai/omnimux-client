@@ -1,0 +1,1224 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>新建 Bot 弹窗与三栏智能体选择器交互演示</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --dsw-alias-bg-base: #151517;
+      --dsw-alias-card-fill: #212123;
+      --dsw-alias-card-fill-hover: #292929;
+      --dsw-alias-bg-module-platform: #353638;
+      --dsw-alias-bg-layer-1: #232324;
+      --dsw-alias-bg-layer-2: #2c2c2e;
+      --dsw-alias-bg-layer-3: #353638;
+      --dsw-specific-menu: #303136;
+      --dsw-alias-label-primary: #f9fafb;
+      --dsw-alias-label-secondary: #cfd3d6;
+      --dsw-alias-label-tertiary: #adb2b8;
+      --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+      --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+      --dsw-alias-border-l3: rgba(255, 255, 255, 0.18);
+      --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+      --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+      --dsw-alias-state-warn-label: #fbbf24;
+      --dsw-alias-state-warn-tertiary: rgba(251, 191, 36, 0.14);
+      --dsw-alias-state-error-primary: #f87171;
+      --dsw-alias-state-success-primary: #4ade80;
+      --dsw-alias-button-primary-fill: #f4f4f5;
+      --dsw-alias-label-primary-foreground: #111318;
+      --omnimux-accent-solid: #b0b2ff;
+      --omnimux-accent-on-solid: #0b0d12;
+      --omnimux-accent-container: rgba(176, 178, 255, 0.17);
+      --omnimux-accent-on-container: #ceceff;
+      --omnimux-accent-ring: rgba(176, 178, 255, 0.62);
+      --dsw-elevation-panel: 0 18px 42px rgba(0, 0, 0, 0.42), 0 0 0 1px var(--dsw-alias-border-l2);
+      --omx-shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.56), 0 0 0 1px var(--dsw-alias-border-l2);
+      --omx-bot-tint: #60a5fa;
+      --omx-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+    }
+
+    body[data-theme="light"] {
+      color-scheme: light;
+      --dsw-alias-bg-base: #f4f5f7;
+      --dsw-alias-card-fill: #fafafa;
+      --dsw-alias-card-fill-hover: #f0f1f3;
+      --dsw-alias-bg-module-platform: #eff0f2;
+      --dsw-alias-bg-layer-1: #ffffff;
+      --dsw-alias-bg-layer-2: #ffffff;
+      --dsw-alias-bg-layer-3: #f3f4f6;
+      --dsw-specific-menu: #f8f9fa;
+      --dsw-alias-label-primary: #0f1115;
+      --dsw-alias-label-secondary: #4e545f;
+      --dsw-alias-label-tertiary: #606772;
+      --dsw-alias-border-l1: rgba(0, 0, 0, 0.05);
+      --dsw-alias-border-l2: rgba(0, 0, 0, 0.10);
+      --dsw-alias-border-l3: rgba(0, 0, 0, 0.16);
+      --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+      --dsw-alias-interactive-bg-active: rgba(38, 49, 72, 0.10);
+      --dsw-alias-state-warn-label: #b45309;
+      --dsw-alias-state-warn-tertiary: rgba(245, 158, 11, 0.14);
+      --dsw-alias-state-error-primary: #dc2626;
+      --dsw-alias-state-success-primary: #15803d;
+      --dsw-alias-button-primary-fill: #0f1115;
+      --dsw-alias-label-primary-foreground: #ffffff;
+      --omnimux-accent-solid: #4f46e5;
+      --omnimux-accent-on-solid: #ffffff;
+      --omnimux-accent-container: rgba(79, 70, 229, 0.11);
+      --omnimux-accent-on-container: #4338ca;
+      --omnimux-accent-ring: rgba(79, 70, 229, 0.72);
+      --dsw-elevation-panel: 0 18px 42px rgba(15, 17, 21, 0.16), 0 0 0 1px var(--dsw-alias-border-l2);
+      --omx-shadow-modal: 0 24px 64px rgba(15, 17, 21, 0.18), 0 0 0 1px var(--dsw-alias-border-l2);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      font-family: var(--omx-font);
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+      font-size: 13px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .demo-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 16px;
+      background: var(--dsw-alias-card-fill);
+      border-bottom: 1px solid var(--dsw-alias-border-l2);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .demo-toolbar-title {
+      font-weight: 600;
+      font-size: 13px;
+      margin-right: 8px;
+    }
+    .demo-btn {
+      appearance: none;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 9999px;
+      cursor: pointer;
+    }
+    .demo-btn[aria-pressed="true"] {
+      background: var(--omnimux-accent-container);
+      border-color: var(--omnimux-accent-ring);
+      color: var(--omnimux-accent-on-container);
+    }
+    .demo-spacer { flex: 1; }
+
+    .stage {
+      min-height: calc(100vh - 49px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      padding: 36px 16px 260px;
+      position: relative;
+      overflow-x: hidden;
+    }
+    body[data-viewport="narrow"] .stage {
+      max-width: 390px;
+      margin: 0 auto;
+      padding: 16px 12px 260px;
+      border-left: 1px dashed var(--dsw-alias-border-l2);
+      border-right: 1px dashed var(--dsw-alias-border-l2);
+    }
+
+    /* Dialog shell */
+    .modal {
+      position: relative;
+      width: min(460px, 100%);
+      border-radius: 16px;
+      background: var(--dsw-alias-bg-layer-2);
+      box-shadow: var(--omx-shadow-modal);
+      overflow: hidden;
+    }
+    .modal-band {
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 88px;
+      background: linear-gradient(180deg, color-mix(in srgb, var(--omx-bot-tint) 24%, transparent), transparent);
+      pointer-events: none;
+    }
+    .modal-inner {
+      position: relative;
+      padding: 18px 20px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .modal-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .icon-close {
+      appearance: none;
+      width: 28px;
+      height: 28px;
+      border: 0;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      border-radius: 9999px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .icon-close:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+
+    /* Hero row */
+    .hero-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .avatar-btn {
+      position: relative;
+      width: 64px;
+      height: 64px;
+      padding: 0;
+      border: 0;
+      border-radius: 18px;
+      background: color-mix(in srgb, var(--omx-bot-tint) 28%, var(--dsw-alias-bg-module-platform));
+      cursor: pointer;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 0 0 2px var(--dsw-alias-border-l2);
+    }
+    .avatar-btn:focus-visible { outline: 2px solid var(--omnimux-accent-ring); outline-offset: 2px; }
+    .avatar-pencil {
+      position: absolute;
+      right: -5px;
+      bottom: -5px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: var(--dsw-specific-menu);
+      color: var(--dsw-alias-label-secondary);
+      border: 1px solid var(--dsw-alias-border-l2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 0 0 2px var(--dsw-alias-bg-layer-2);
+    }
+    .hero-name-input {
+      appearance: none;
+      width: 100%;
+      min-width: 0;
+      border: 0;
+      background: transparent;
+      color: var(--dsw-alias-label-primary);
+      font: inherit;
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      padding: 6px 4px;
+      outline: none;
+      border-radius: 8px;
+    }
+    .hero-name-input::placeholder { color: var(--dsw-alias-label-tertiary); }
+    .hero-name-input:focus-visible { box-shadow: inset 0 0 0 1px var(--omnimux-accent-ring); }
+
+    /* Purpose box */
+    .purpose-box {
+      width: 100%;
+      min-height: 112px;
+      resize: none;
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: 12px;
+      background: color-mix(in srgb, var(--dsw-alias-bg-base) 45%, var(--dsw-alias-bg-layer-2));
+      color: var(--dsw-alias-label-primary);
+      font: inherit;
+      font-size: 14px;
+      line-height: 22px;
+      padding: 10px 12px;
+      outline: none;
+    }
+    .purpose-box::placeholder { color: var(--dsw-alias-label-tertiary); }
+    .purpose-box:focus-visible { border-color: var(--omnimux-accent-ring); box-shadow: 0 0 0 2px var(--omnimux-accent-container); }
+
+    /* Field */
+    .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+    .field-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--dsw-alias-label-secondary);
+    }
+    .agent-trigger {
+      appearance: none;
+      width: 100%;
+      height: 36px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: color-mix(in srgb, var(--dsw-alias-bg-base) 30%, var(--dsw-alias-bg-layer-2));
+      color: var(--dsw-alias-label-primary);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      text-align: left;
+    }
+    .agent-trigger:hover { border-color: var(--dsw-alias-border-l3); background: var(--dsw-alias-interactive-bg-hover); }
+    .agent-trigger-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--dsw-alias-label-tertiary);
+      flex-shrink: 0;
+    }
+    .agent-trigger-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .agent-trigger-meta {
+      font-size: 12px;
+      color: var(--dsw-alias-label-secondary);
+      flex-shrink: 0;
+    }
+
+    /* Project pill row */
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .project-pill {
+      appearance: none;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 9999px;
+      border: 1px dashed var(--dsw-alias-border-l3);
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .project-pill:hover { border-style: solid; background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+    .project-pill.linked {
+      border-style: solid;
+      border-color: var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-module-platform);
+      color: var(--dsw-alias-label-primary);
+      padding-right: 6px;
+    }
+    .pill-x {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--dsw-alias-label-secondary);
+    }
+    .pill-x:hover { background: var(--dsw-alias-interactive-bg-active); color: var(--dsw-alias-label-primary); }
+
+    .more-toggle {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 4px 6px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .more-toggle:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+
+    .advanced-panel {
+      border: 1px solid var(--dsw-alias-border-l1);
+      background: var(--dsw-alias-card-fill);
+      border-radius: 12px;
+      padding: 12px;
+      display: grid;
+      gap: 10px;
+    }
+    .advanced-panel[hidden] { display: none; }
+    .adv-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+    }
+    .adv-input {
+      height: 30px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: 8px;
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      font: inherit;
+      font-size: 12px;
+      padding: 0 8px;
+      width: 170px;
+    }
+
+    /* Footer */
+    .modal-footer {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      padding-top: 4px;
+    }
+    .btn-ghost {
+      appearance: none;
+      height: 34px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 9999px;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .btn-ghost:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+    .btn-primary {
+      appearance: none;
+      height: 34px;
+      padding: 0 14px;
+      border: 0;
+      border-radius: 9999px;
+      background: var(--dsw-alias-button-primary-fill);
+      color: var(--dsw-alias-label-primary-foreground);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+    }
+    .kbd-hint {
+      font-size: 12px;
+      font-weight: 500;
+      opacity: 0.72;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: color-mix(in srgb, currentColor 12%, transparent);
+    }
+
+    /* L2 Popovers (opaque, zero backdrop-filter) */
+    .popover {
+      position: fixed;
+      z-index: 60;
+      border-radius: 16px;
+      background: var(--dsw-specific-menu);
+      box-shadow: var(--dsw-elevation-panel);
+      overflow: hidden;
+    }
+    .popover[hidden] { display: none; }
+
+    /* 3-Column Agent Picker Popover */
+    .agent-picker-pop {
+      width: min(560px, calc(100vw - 24px));
+    }
+    .ap-top-row {
+      width: 100%;
+      appearance: none;
+      border: 0;
+      border-bottom: 1px solid var(--dsw-alias-border-l1);
+      background: transparent;
+      color: var(--dsw-alias-label-primary);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      height: 40px;
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      text-align: left;
+    }
+    .ap-top-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
+    .ap-top-label { flex: 1; }
+    .ap-search-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 10px 10px 8px;
+      height: 36px;
+      padding: 0 8px 0 10px;
+      border-radius: 10px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: color-mix(in srgb, var(--dsw-alias-bg-base) 55%, var(--dsw-specific-menu));
+    }
+    .ap-search-input {
+      appearance: none;
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      background: transparent;
+      color: var(--dsw-alias-label-primary);
+      font: inherit;
+      font-size: 13px;
+      outline: none;
+    }
+    .ap-search-input::placeholder { color: var(--dsw-alias-label-tertiary); }
+    .ap-refresh-btn {
+      appearance: none;
+      width: 26px;
+      height: 26px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .ap-refresh-btn:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+
+    .ap-body {
+      display: flex;
+      gap: 6px;
+      padding: 0 10px 10px;
+      height: 280px;
+      min-height: 0;
+    }
+    .ap-rail {
+      width: 46px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 0;
+      overflow-y: auto;
+      scrollbar-width: none;
+    }
+    .ap-rail::-webkit-scrollbar { display: none; }
+    .ap-rail-tab {
+      appearance: none;
+      width: 34px;
+      height: 34px;
+      border: 0;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .ap-rail-tab:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+    .ap-rail-tab[aria-selected="true"] {
+      background: var(--dsw-alias-interactive-bg-active);
+      color: var(--dsw-alias-label-primary);
+      box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l3);
+    }
+    .ap-models {
+      flex: 1;
+      min-width: 0;
+      border-radius: 12px;
+      background: color-mix(in srgb, var(--dsw-alias-bg-base) 42%, var(--dsw-specific-menu));
+      padding: 8px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .ap-models-loading {
+      padding: 10px 8px;
+      font-size: 13px;
+      color: var(--dsw-alias-label-secondary);
+    }
+    .ap-model-row {
+      appearance: none;
+      width: 100%;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--dsw-alias-label-primary);
+      font: inherit;
+      font-size: 13px;
+      min-height: 34px;
+      padding: 6px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .ap-model-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
+    .ap-model-row[aria-checked="true"] { background: var(--dsw-alias-interactive-bg-active); font-weight: 500; }
+    .ap-model-meta { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+    .ap-effort {
+      width: 164px;
+      flex-shrink: 0;
+      border-radius: 12px;
+      background: color-mix(in srgb, var(--dsw-alias-bg-base) 42%, var(--dsw-specific-menu));
+      padding: 8px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .ap-effort-head {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--dsw-alias-label-secondary);
+      padding: 4px 8px 6px;
+    }
+    .ap-effort-row {
+      appearance: none;
+      width: 100%;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--dsw-alias-label-primary);
+      font: inherit;
+      font-size: 13px;
+      height: 32px;
+      padding: 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      text-align: left;
+    }
+    .ap-effort-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
+    .ap-effort-row[aria-checked="true"] {
+      background: var(--dsw-alias-interactive-bg-active);
+      font-weight: 500;
+    }
+    .ap-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border-top: 1px solid var(--dsw-alias-border-l2);
+      gap: 10px;
+    }
+    .ap-footer-label { font-size: 13px; color: var(--dsw-alias-label-secondary); }
+    .perm-trigger {
+      appearance: none;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 9px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .perm-badge-default {
+      font-size: 12px;
+      padding: 1px 6px;
+      border-radius: 5px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      color: var(--dsw-alias-label-secondary);
+    }
+    .perm-danger { color: var(--dsw-alias-state-warn-label); display: inline-flex; align-items: center; gap: 4px; }
+
+    /* Searching mode hides rail and effort column */
+    .agent-picker-pop[data-searching="true"] .ap-rail,
+    .agent-picker-pop[data-searching="true"] .ap-effort { display: none; }
+
+    /* Narrow viewport stacks effort under model list cleanly */
+    body[data-viewport="narrow"] .agent-picker-pop { width: calc(100vw - 24px); }
+    body[data-viewport="narrow"] .ap-body { flex-wrap: wrap; height: auto; max-height: 320px; overflow-y: auto; }
+    body[data-viewport="narrow"] .ap-effort { width: 100%; }
+
+    /* Avatar popover */
+    .avatar-pop { width: min(312px, calc(100vw - 24px)); padding: 14px; }
+    .av-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+    .av-tab {
+      appearance: none; border: 0; border-radius: 9999px; height: 26px; padding: 0 10px;
+      background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; cursor: pointer;
+    }
+    .av-tab[aria-pressed="true"] { background: var(--omnimux-accent-container); color: var(--omnimux-accent-on-container); font-weight: 500; }
+    .av-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+    .av-tile {
+      appearance: none; height: 48px; border-radius: 12px; border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-card-fill); cursor: pointer; display: flex; align-items: center; justify-content: center;
+    }
+    .av-tile[aria-pressed="true"] { border-color: var(--omnimux-accent-solid); background: var(--omnimux-accent-container); }
+    .swatches { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+    .swatch {
+      appearance: none; width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer;
+    }
+    .swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--dsw-specific-menu), 0 0 0 4px var(--dsw-alias-label-primary); }
+
+    /* Project popover */
+    .project-pop { width: min(290px, calc(100vw - 24px)); padding: 8px; }
+    .proj-item {
+      appearance: none; width: 100%; border: 0; border-radius: 8px; background: transparent;
+      color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; height: 34px;
+      padding: 0 10px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; text-align: left;
+    }
+    .proj-item:hover { background: var(--dsw-alias-interactive-bg-hover); }
+
+    /* Templates modal */
+    .tpl-backdrop {
+      position: fixed; inset: 0; z-index: 80;
+      background: rgba(0, 0, 0, 0.56);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .tpl-backdrop[hidden] { display: none; }
+    .tpl-dialog {
+      width: min(720px, 100%);
+      max-height: min(560px, calc(100vh - 48px));
+      border-radius: 16px;
+      background: var(--dsw-specific-menu);
+      box-shadow: var(--omx-shadow-modal);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .tpl-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px 12px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
+    .tpl-cats { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 20px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+    .tpl-body { display: grid; grid-template-columns: 1fr 1fr; min-height: 280px; overflow: hidden; }
+    .tpl-list { padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; border-right: 1px solid var(--dsw-alias-border-l1); }
+    .tpl-item {
+      appearance: none; border: 1px solid transparent; border-radius: 12px; padding: 10px 12px;
+      background: transparent; color: var(--dsw-alias-label-primary); text-align: left; cursor: pointer;
+    }
+    .tpl-item:hover { background: var(--dsw-alias-interactive-bg-hover); }
+    .tpl-item[aria-pressed="true"] { background: var(--omnimux-accent-container); border-color: var(--omnimux-accent-ring); }
+    .tpl-detail { padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
+    .tpl-preview {
+      border-radius: 10px;
+      background: var(--dsw-alias-card-fill);
+      border: 1px solid var(--dsw-alias-border-l1);
+      padding: 10px 12px;
+      font-size: 12px;
+      color: var(--dsw-alias-label-secondary);
+      line-height: 1.5;
+    }
+    body[data-viewport="narrow"] .tpl-body { grid-template-columns: 1fr; }
+    body[data-viewport="narrow"] .tpl-list { border-right: 0; border-bottom: 1px solid var(--dsw-alias-border-l1); max-height: 160px; }
+
+    /* Color swatches */
+    .swatch[data-c="#3b82f6"] { background: #3b82f6; }
+    .swatch[data-c="#22c55e"] { background: #22c55e; }
+    .swatch[data-c="#f59e0b"] { background: #f59e0b; }
+    .swatch[data-c="#8b5cf6"] { background: #8b5cf6; }
+    .swatch[data-c="#f43f5e"] { background: #f43f5e; }
+    .swatch[data-c="#06b6d4"] { background: #06b6d4; }
+    .swatch[data-c="#fb923c"] { background: #fb923c; }
+    .swatch[data-c="#a1a1aa"] { background: #a1a1aa; }
+  </style>
+</head>
+<body data-theme="dark" data-viewport="desktop">
+  <div class="demo-toolbar">
+    <span class="demo-toolbar-title">新建 Bot 1:1 交互演示</span>
+    <button class="demo-btn" id="btn-theme-dark" aria-pressed="true" type="button">深色</button>
+    <button class="demo-btn" id="btn-theme-light" aria-pressed="false" type="button">浅色</button>
+    <button class="demo-btn" id="btn-vp-desktop" aria-pressed="true" type="button">桌面</button>
+    <button class="demo-btn" id="btn-vp-narrow" aria-pressed="false" type="button">390px</button>
+    <span class="demo-spacer"></span>
+    <button class="demo-btn" id="btn-state-default" type="button">默认态</button>
+    <button class="demo-btn" id="btn-state-agent" type="button">三栏智能体</button>
+    <button class="demo-btn" id="btn-state-loading" type="button">加载模型中</button>
+    <button class="demo-btn" id="btn-state-search" type="button">跨智能体搜</button>
+    <button class="demo-btn" id="btn-state-avatar" type="button">头像浮层</button>
+    <button class="demo-btn" id="btn-state-project" type="button">关联项目</button>
+    <button class="demo-btn" id="btn-state-templates" type="button">模板弹窗</button>
+  </div>
+
+  <main class="stage">
+    <section class="modal" role="dialog" aria-modal="true" aria-label="新建 Bot" id="main-modal">
+      <div class="modal-band" id="modal-band" aria-hidden="true"></div>
+      <div class="modal-inner">
+        <header class="modal-head">
+          <h1 class="modal-title">新建 Bot</h1>
+          <button class="icon-close" type="button" aria-label="关闭">✕</button>
+        </header>
+
+        <div class="hero-row">
+          <button class="avatar-btn" type="button" id="avatar-trigger" aria-label="编辑头像和主题色">
+            <svg width="42" height="42" viewBox="0 0 120 120" aria-hidden="true" id="hero-avatar-svg">
+              <path d="M26 56c0-22 15-36 34-36s34 14 34 36v26c0 12-10 20-34 20s-34-8-34-20z" fill="#60a5fa" />
+              <rect x="42" y="50" width="9" height="18" rx="4.5" fill="#0f1115" />
+              <rect x="69" y="50" width="9" height="18" rx="4.5" fill="#0f1115" />
+            </svg>
+            <span class="avatar-pencil" aria-hidden="true">
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+                <path d="M11.8 2.2a1.4 1.4 0 0 1 2 2L5.5 12.5 2.5 13.5l1-3L11.8 2.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+              </svg>
+            </span>
+          </button>
+          <input class="hero-name-input" id="bot-name-input" type="text" placeholder="名称" aria-label="Bot 名称" />
+        </div>
+
+        <textarea class="purpose-box" id="bot-purpose-input" placeholder="它是谁，负责什么" aria-label="角色指令"></textarea>
+
+        <div class="field">
+          <span class="field-label">智能体</span>
+          <button class="agent-trigger" type="button" id="agent-trigger" aria-haspopup="dialog" aria-expanded="false">
+            <span class="agent-trigger-dot" id="agent-trigger-dot"></span>
+            <span class="agent-trigger-label" id="agent-trigger-label">聊天默认</span>
+            <span class="agent-trigger-meta" id="agent-trigger-meta"></span>
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="m4.5 6.2 3.5 3.6 3.5-3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="meta-row">
+          <button class="project-pill" type="button" id="project-trigger">
+            <span id="project-pill-text">+ 关联到项目</span>
+          </button>
+          <button class="more-toggle" type="button" id="more-toggle" aria-expanded="false">
+            <span id="more-toggle-arrow">▸</span>
+            <span>更多选项</span>
+          </button>
+        </div>
+
+        <div class="advanced-panel" id="advanced-panel" hidden>
+          <div class="adv-row">
+            <span>角色短标</span>
+            <input class="adv-input" type="text" placeholder="例如 主编、评审" aria-label="角色短标" />
+          </div>
+          <div class="adv-row">
+            <span>设为团队主 Bot</span>
+            <input type="checkbox" aria-label="设为团队主 Bot" />
+          </div>
+          <div class="adv-row">
+            <span>隐私模式</span>
+            <input type="checkbox" aria-label="隐私模式" />
+          </div>
+          <div class="adv-row">
+            <span>所属分组</span>
+            <select class="adv-input" aria-label="所属分组">
+              <option>未分组</option>
+              <option>研发团队</option>
+              <option>内容团队</option>
+            </select>
+          </div>
+        </div>
+
+        <footer class="modal-footer">
+          <button class="btn-ghost" type="button" id="open-templates-btn">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="2" y="2" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.4" />
+              <rect x="9" y="2" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.4" />
+              <rect x="2" y="9" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.4" />
+              <rect x="9" y="9" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.4" />
+            </svg>
+            <span>模板</span>
+          </button>
+          <button class="btn-primary" type="button" id="create-btn">
+            <span>创建</span>
+            <span class="kbd-hint">⌘↵</span>
+          </button>
+        </footer>
+      </div>
+    </section>
+  </main>
+
+  <!-- 3-Column Agent Picker Popover -->
+  <div class="popover agent-picker-pop" id="agent-picker-pop" hidden role="dialog" aria-label="选择智能体">
+    <button class="ap-top-row" type="button" id="ap-chat-default">
+      <span class="agent-trigger-dot"></span>
+      <span class="ap-top-label">聊天默认</span>
+      <span id="ap-default-check">✓</span>
+    </button>
+    <div class="ap-search-wrap">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <circle cx="7.2" cy="7.2" r="4.5" stroke="currentColor" stroke-width="1.4" />
+        <path d="m10.7 10.7 3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+      </svg>
+      <input class="ap-search-input" id="ap-search" type="search" placeholder="搜索所有智能体和模型..." aria-label="搜索所有智能体和模型" />
+      <button class="ap-refresh-btn" type="button" id="ap-refresh" aria-label="刷新模型列表">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M13 8a5 5 0 1 1-1.5-3.5L13 6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          <path d="M13 3.2V6h-2.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+    </div>
+    <div class="ap-body">
+      <div class="ap-rail" role="tablist" aria-orientation="vertical" aria-label="智能体列表" id="ap-rail"></div>
+      <div class="ap-models" id="ap-models"></div>
+      <div class="ap-effort" role="radiogroup" aria-label="推理强度" id="ap-effort"></div>
+    </div>
+    <div class="ap-footer">
+      <span class="ap-footer-label">权限</span>
+      <button class="perm-trigger" type="button" id="ap-perm-trigger">
+        <span class="perm-badge-default">默认</span>
+        <span class="perm-danger">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 1.8 13.4 4v3.8c0 3.3-2.2 5.4-5.4 6.4C4.8 13.2 2.6 11.1 2.6 7.8V4L8 1.8Z" stroke="currentColor" stroke-width="1.4" />
+            <path d="M8 5.2v3.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+            <circle cx="8" cy="10.8" r="0.7" fill="currentColor" />
+          </svg>
+          <span>完全访问</span>
+        </span>
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="m4.5 6.2 3.5 3.6 3.5-3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Avatar Popover -->
+  <div class="popover avatar-pop" id="avatar-pop" hidden role="dialog" aria-label="编辑头像与主题色">
+    <div class="av-tabs">
+      <button class="av-tab" type="button" aria-pressed="true">形态</button>
+      <button class="av-tab" type="button" aria-pressed="false">配饰</button>
+      <button class="av-tab" type="button" aria-pressed="false">换装</button>
+      <button class="av-tab" type="button" aria-pressed="false">眼神</button>
+    </div>
+    <div class="av-grid" id="av-grid">
+      <button class="av-tile" type="button" aria-pressed="true">经典</button>
+      <button class="av-tile" type="button" aria-pressed="false">团子</button>
+      <button class="av-tile" type="button" aria-pressed="false">猫耳</button>
+      <button class="av-tile" type="button" aria-pressed="false">云朵</button>
+    </div>
+    <div class="field-label">主题色</div>
+    <div class="swatches" id="av-swatches">
+      <button class="swatch" type="button" data-c="#3b82f6" aria-pressed="true" aria-label="蓝色"></button>
+      <button class="swatch" type="button" data-c="#22c55e" aria-pressed="false" aria-label="绿色"></button>
+      <button class="swatch" type="button" data-c="#f59e0b" aria-pressed="false" aria-label="琥珀"></button>
+      <button class="swatch" type="button" data-c="#8b5cf6" aria-pressed="false" aria-label="紫罗兰"></button>
+      <button class="swatch" type="button" data-c="#f43f5e" aria-pressed="false" aria-label="玫瑰"></button>
+      <button class="swatch" type="button" data-c="#06b6d4" aria-pressed="false" aria-label="青色"></button>
+      <button class="swatch" type="button" data-c="#fb923c" aria-pressed="false" aria-label="橙色"></button>
+      <button class="swatch" type="button" data-c="#a1a1aa" aria-pressed="false" aria-label="灰白"></button>
+    </div>
+  </div>
+
+  <!-- Project Popover -->
+  <div class="popover project-pop" id="project-pop" hidden role="dialog" aria-label="关联到项目">
+    <button class="proj-item" type="button" data-proj="">
+      <span>独立运行（默认团队目录）</span>
+      <span>✓</span>
+    </button>
+    <button class="proj-item" type="button" data-proj="omnimux-client">
+      <span>omnimux-client</span>
+    </button>
+    <button class="proj-item" type="button" data-proj="睫毛膏换品实测-1227">
+      <span>睫毛膏换品实测-1227</span>
+    </button>
+    <button class="proj-item" type="button" data-proj="__custom__">
+      <span>自定义目录…</span>
+    </button>
+  </div>
+
+  <!-- Templates Modal -->
+  <div class="tpl-backdrop" id="tpl-backdrop" hidden>
+    <section class="tpl-dialog" role="dialog" aria-modal="true" aria-label="Bot 模板">
+      <header class="tpl-head">
+        <h2 class="modal-title">Bot 模板</h2>
+        <button class="icon-close" type="button" id="tpl-close" aria-label="关闭">✕</button>
+      </header>
+      <div class="tpl-cats">
+        <button class="demo-btn" type="button" aria-pressed="true">全部</button>
+        <button class="demo-btn" type="button" aria-pressed="false">研发工程</button>
+        <button class="demo-btn" type="button" aria-pressed="false">内容运营</button>
+        <button class="demo-btn" type="button" aria-pressed="false">团队协作</button>
+        <button class="demo-btn" type="button" aria-pressed="false">个人效率</button>
+      </div>
+      <div class="tpl-body">
+        <div class="tpl-list">
+          <button class="tpl-item" type="button" aria-pressed="true">
+            <div style="font-weight:600">代码评审助手</div>
+            <div style="font-size:12px;color:var(--dsw-alias-label-secondary)">审查变更风险、边界条件与回归测试</div>
+          </button>
+          <button class="tpl-item" type="button" aria-pressed="false">
+            <div style="font-weight:600">热点选题策划</div>
+            <div style="font-size:12px;color:var(--dsw-alias-label-secondary)">筛选爆款结构并给出脚本分镜提案</div>
+          </button>
+          <button class="tpl-item" type="button" aria-pressed="false">
+            <div style="font-weight:600">周报进展汇总</div>
+            <div style="font-size:12px;color:var(--dsw-alias-label-secondary)">聚合团队任务状态与阻塞事项</div>
+          </button>
+        </div>
+        <div class="tpl-detail">
+          <h3 style="margin:0;font-size:15px">代码评审助手</h3>
+          <p style="margin:0;font-size:13px;color:var(--dsw-alias-label-secondary)">逐行检查待合入变更，指出潜在空值、并发竞态与缺失的回归测试，并给出可执行修复建议。</p>
+          <div class="tpl-preview">示例输出：发现 2 处潜在风险。重试计数器在恢复后未清零；新增超时分支缺少失败回归用例。</div>
+          <div style="margin-top:auto;display:flex;justify-content:flex-end;gap:8px">
+            <button class="btn-primary" type="button" id="tpl-apply">使用模板</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const AGENTS = [
+      { id: 'local-codex-cli', name: 'Codex CLI', models: ['gpt-5-codex', 'gpt-5-mini'], glyph: 'OX' },
+      { id: 'local-antigravity', name: 'Antigravity', models: ['gemini-3.5-pro', 'claude-sonnet-4'], glyph: 'AG' },
+      { id: 'local-grok-cli', name: 'Grok Build', models: ['grok-4', 'grok-4-fast'], glyph: 'GK' },
+      { id: 'cloud', name: '云端模型', models: ['deepseek-chat', 'deepseek-reasoner', 'claude-sonnet-4.5'], glyph: 'DS' },
+      { id: 'local-gemini-cli', name: 'Gemini CLI', models: ['gemini-2.5-pro', 'gemini-2.5-flash'], glyph: 'GM' },
+      { id: 'local-claude-code', name: 'Claude Code', models: ['claude-sonnet-4.5', 'claude-opus-4.5'], glyph: 'CC' },
+      { id: 'local-omp', name: 'OMP', models: ['默认配置'], glyph: 'OM' },
+      { id: 'local-hermes', name: 'Hermes', models: ['默认配置'], glyph: 'HM' },
+      { id: 'local-opencode2', name: 'OpenCode 2', models: ['默认配置'], glyph: 'OC' },
+      { id: 'local-mimo-code', name: 'MiMo Code', models: ['默认配置'], glyph: 'MM' },
+      { id: 'local-dsh-cli', name: 'DeepSeek Harness', models: ['默认配置'], glyph: 'DH' },
+    ];
+    const EFFORTS = [
+      { id: '', label: '默认' },
+      { id: 'minimal', label: '最小' },
+      { id: 'low', label: 'Low' },
+      { id: 'medium', label: 'Medium' },
+      { id: 'high', label: 'High' },
+      { id: 'xhigh', label: '极高' },
+      { id: 'max', label: 'Max' },
+    ];
+
+    let state = { activeAgent: 'local-codex-cli', selectedRef: '', effort: '', loading: false, search: '' };
+    const agentPop = document.getElementById('agent-picker-pop');
+    const avatarPop = document.getElementById('avatar-pop');
+    const projectPop = document.getElementById('project-pop');
+    const tplBackdrop = document.getElementById('tpl-backdrop');
+    const agentTrigger = document.getElementById('agent-trigger');
+    const avatarTrigger = document.getElementById('avatar-trigger');
+    const projectTrigger = document.getElementById('project-trigger');
+
+    function closeAllPopovers() {
+      agentPop.hidden = true;
+      avatarPop.hidden = true;
+      projectPop.hidden = true;
+      tplBackdrop.hidden = true;
+      agentTrigger.setAttribute('aria-expanded', 'false');
+    }
+
+    function positionPopover(anchor, pop) {
+      const rect = anchor.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const w = pop.offsetWidth || 320;
+      const h = pop.offsetHeight || 280;
+      const left = Math.max(12, Math.min(rect.left, vw - w - 12));
+      const top = Math.max(12, Math.min(rect.bottom + 6, vh - h - 12));
+      pop.style.left = left + 'px';
+      pop.style.top = top + 'px';
+    }
+
+    function renderAgentPicker() {
+      const rail = document.getElementById('ap-rail');
+      const modelsBox = document.getElementById('ap-models');
+      const effortBox = document.getElementById('ap-effort');
+      const q = state.search.trim().toLowerCase();
+      agentPop.dataset.searching = q ? 'true' : 'false';
+      document.getElementById('ap-default-check').hidden = state.selectedRef !== '';
+
+      rail.innerHTML = AGENTS.map(a =>
+        `<button class="ap-rail-tab" type="button" role="tab" aria-selected="${a.id === state.activeAgent}" title="${a.name}" data-agent="${a.id}">
+          <span style="font-size:12px;font-weight:700">${a.glyph}</span>
+        </button>`
+      ).join('');
+      rail.querySelectorAll('.ap-rail-tab').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.activeAgent = btn.dataset.agent;
+          state.loading = false;
+          renderAgentPicker();
+        });
+      });
+
+      if (q) {
+        const rows = [];
+        for (const a of AGENTS) {
+          for (const m of a.models) {
+            if (a.name.toLowerCase().includes(q) || m.toLowerCase().includes(q)) {
+              rows.push(`<button class="ap-model-row" type="button" data-pick="${a.id}/${m}">
+                <span>${m}</span><span class="ap-model-meta">${a.name}</span>
+              </button>`);
+            }
+          }
+        }
+        modelsBox.innerHTML = rows.length ? rows.join('') : '<div class="ap-models-loading">没有匹配的智能体或模型</div>';
+      } else if (state.loading) {
+        modelsBox.innerHTML = '<div class="ap-models-loading">正在加载模型...</div>';
+      } else {
+        const current = AGENTS.find(a => a.id === state.activeAgent) || AGENTS[0];
+        modelsBox.innerHTML = current.models.map(m => {
+          const ref = current.id + '/' + m;
+          const active = state.selectedRef === ref;
+          return `<button class="ap-model-row" type="button" aria-checked="${active}" data-pick="${ref}">
+            <span>${m}</span><span>${active ? '✓' : ''}</span>
+          </button>`;
+        }).join('');
+      }
+      modelsBox.querySelectorAll('[data-pick]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.selectedRef = btn.dataset.pick;
+          const [aid, model] = state.selectedRef.split('/');
+          const found = AGENTS.find(a => a.id === aid);
+          document.getElementById('agent-trigger-label').textContent = (found ? found.name : aid) + ' / ' + model;
+          document.getElementById('agent-trigger-dot').hidden = true;
+          closeAllPopovers();
+        });
+      });
+
+      effortBox.innerHTML = '<div class="ap-effort-head">推理强度</div>' + EFFORTS.map(e =>
+        `<button class="ap-effort-row" type="button" role="radio" aria-checked="${e.id === state.effort}" data-effort="${e.id}">
+          <span>${e.label}</span><span>${e.id === state.effort ? '✓' : ''}</span>
+        </button>`
+      ).join('');
+      effortBox.querySelectorAll('[data-effort]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.effort = btn.dataset.effort;
+          const found = EFFORTS.find(e => e.id === state.effort);
+          document.getElementById('agent-trigger-meta').textContent = found && found.id ? found.label : '';
+          renderAgentPicker();
+        });
+      });
+    }
+
+    function openAgentPop({ loading = false, search = '' } = {}) {
+      closeAllPopovers();
+      state.loading = loading;
+      state.search = search;
+      document.getElementById('ap-search').value = search;
+      agentPop.hidden = false;
+      agentTrigger.setAttribute('aria-expanded', 'true');
+      renderAgentPicker();
+      positionPopover(agentTrigger, agentPop);
+    }
+
+    agentTrigger.addEventListener('click', () => openAgentPop());
+    document.getElementById('ap-search').addEventListener('input', e => {
+      state.search = e.target.value;
+      renderAgentPicker();
+    });
+    document.getElementById('ap-chat-default').addEventListener('click', () => {
+      state.selectedRef = '';
+      state.effort = '';
+      document.getElementById('agent-trigger-label').textContent = '聊天默认';
+      document.getElementById('agent-trigger-meta').textContent = '';
+      document.getElementById('agent-trigger-dot').hidden = false;
+      closeAllPopovers();
+    });
+
+    avatarTrigger.addEventListener('click', () => {
+      closeAllPopovers();
+      avatarPop.hidden = false;
+      positionPopover(avatarTrigger, avatarPop);
+    });
+    document.querySelectorAll('#av-swatches .swatch').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const c = btn.dataset.c;
+        document.documentElement.style.setProperty('--omx-bot-tint', c);
+        document.querySelectorAll('#av-swatches .swatch').forEach(s => s.setAttribute('aria-pressed', String(s === btn)));
+      });
+    });
+
+    projectTrigger.addEventListener('click', () => {
+      closeAllPopovers();
+      projectPop.hidden = false;
+      positionPopover(projectTrigger, projectPop);
+    });
+    document.querySelectorAll('#project-pop .proj-item').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const val = btn.dataset.proj;
+        const text = document.getElementById('project-pill-text');
+        if (!val) {
+          projectTrigger.classList.remove('linked');
+          text.textContent = '+ 关联到项目';
+        } else if (val === '__custom__') {
+          projectTrigger.classList.add('linked');
+          text.textContent = '自定义目录';
+        } else {
+          projectTrigger.classList.add('linked');
+          text.textContent = val;
+        }
+        closeAllPopovers();
+      });
+    });
+
+    document.getElementById('more-toggle').addEventListener('click', () => {
+      const panel = document.getElementById('advanced-panel');
+      const open = panel.hidden;
+      panel.hidden = !open;
+      document.getElementById('more-toggle').setAttribute('aria-expanded', String(open));
+      document.getElementById('more-toggle-arrow').textContent = open ? '▾' : '▸';
+    });
+
+    document.getElementById('open-templates-btn').addEventListener('click', () => {
+      closeAllPopovers();
+      tplBackdrop.hidden = false;
+    });
+    document.getElementById('tpl-close').addEventListener('click', closeAllPopovers);
+    document.getElementById('tpl-apply').addEventListener('click', () => {
+      document.getElementById('bot-name-input').value = '代码评审助手';
+      document.getElementById('bot-purpose-input').value = '逐行检查待合入变更，指出潜在空值、并发竞态与缺失的回归测试。';
+      closeAllPopovers();
+    });
+
+    // Toolbar controls
+    const setTheme = t => {
+      document.body.dataset.theme = t;
+      document.getElementById('btn-theme-dark').setAttribute('aria-pressed', String(t === 'dark'));
+      document.getElementById('btn-theme-light').setAttribute('aria-pressed', String(t === 'light'));
+    };
+    const setVp = v => {
+      document.body.dataset.viewport = v;
+      document.getElementById('btn-vp-desktop').setAttribute('aria-pressed', String(v === 'desktop'));
+      document.getElementById('btn-vp-narrow').setAttribute('aria-pressed', String(v === 'narrow'));
+      if (!agentPop.hidden) positionPopover(agentTrigger, agentPop);
+      if (!avatarPop.hidden) positionPopover(avatarTrigger, avatarPop);
+      if (!projectPop.hidden) positionPopover(projectTrigger, projectPop);
+    };
+    document.getElementById('btn-theme-dark').addEventListener('click', () => setTheme('dark'));
+    document.getElementById('btn-theme-light').addEventListener('click', () => setTheme('light'));
+    document.getElementById('btn-vp-desktop').addEventListener('click', () => setVp('desktop'));
+    document.getElementById('btn-vp-narrow').addEventListener('click', () => setVp('narrow'));
+    document.getElementById('btn-state-default').addEventListener('click', closeAllPopovers);
+    document.getElementById('btn-state-agent').addEventListener('click', () => openAgentPop({ loading: false, search: '' }));
+    document.getElementById('btn-state-loading').addEventListener('click', () => openAgentPop({ loading: true, search: '' }));
+    document.getElementById('btn-state-search').addEventListener('click', () => openAgentPop({ loading: false, search: 'claude' }));
+    document.getElementById('btn-state-avatar').addEventListener('click', () => { closeAllPopovers(); avatarPop.hidden = false; positionPopover(avatarTrigger, avatarPop); });
+    document.getElementById('btn-state-project').addEventListener('click', () => { closeAllPopovers(); projectPop.hidden = false; positionPopover(projectTrigger, projectPop); });
+    document.getElementById('btn-state-templates').addEventListener('click', () => { closeAllPopovers(); tplBackdrop.hidden = false; });
+
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAllPopovers(); });
+    renderAgentPicker();
+  </script>
+</body>
+</html>

@@ -107,6 +107,10 @@ export function refreshSearchDirs({ platform = process.platform, env = process.e
     '.local/bin',
     '.local/share/devin/cli/_versions/current/bin',
     '.opencode/bin',
+    '.mimocode/bin',
+    '.qoder-cn/bin',
+    '.qoder-cn/entry',
+    '.hermes/bin',
     '.bun/bin',
     '.cargo/bin',
     '.npm-global/bin',
@@ -1079,12 +1083,13 @@ export async function probeSignIn(executable, check, {
 }
 
 export async function probeVersion(executable, {
+  args = ['--version'],
   timeoutMs = 3_000,
   signal,
   platform = process.platform,
   runCommand = runProbeCommand,
 } = {}) {
-  const res = await runCommand(executable, ['--version'], {
+  const res = await runCommand(executable, Array.isArray(args) && args.length > 0 ? args : ['--version'], {
     env: probeEnv(),
     timeoutMs,
     signal,

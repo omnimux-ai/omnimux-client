@@ -457,3 +457,41 @@ test('cleanAvatarInput normalizes strings and objects and drops legacy image pay
   assert.deepEqual(cleanAvatarInput({ shape: 'g1:cloud.none.cape.wink', image: 'data:image/png;base64,AAAA' }), { shape: 'g1:cloud.none.cape.wink' })
   assert.throws(() => cleanAvatarInput(undefined), { code: 'invalid' })
 })
+
+test('standalone createBot(workDir: null) uses teamDir, fails explicitly without teamDir, and preserves private Bot guards', async t => {
+  const f = makeRosterFixture(t)
+  const standalone = await f.roster.createBot({ name: 'Solo', workDir: null })
+  assert.equal(standalone.workspaceId, undefined)
+  assert.equal(standalone.workDir, undefined)
+  const stored = Object.values(f.getState().bots).find(item => item.id === standalone.id)
+  assert.equal(stored.workspaceId, undefined)
+  assert.equal(stored.workDir, undefined)
+
+  // Private Bot still forbids workDir: null and danger-full-access
+  await assert.rejects(
+    () => f.roster.createBot({ name: 'PrivNoDir', workDir: null, private: true }),
+    { code: 'forbidden' },
+  )
+  const privDir = join(f.root, 'priv-solo')
+  mkdirSync(privDir, { recursive: true })
+  await assert.rejects(
+    () => f.roster.createBot({ name: 'PrivDanger', workDir: privDir, private: true, permission: 'danger-full-access' }),
+    { code: 'forbidden' },
+  )
+
+  // Missing both workspaceId and teamDir throws workspace-not-found before provisioning
+  const noDirRoster = createRosterService(f.ctx, {
+    getState: f.getState,
+    commitState: async () => {},
+    runtimeConfig: createRuntimeConfig(f.ctx, { getState: f.getState }),
+    getTeamDir: () => undefined,
+    getDataRoots: () => [f.dshHome],
+    provisionSession: async () => { throw new Error('must not provision without teamDir or workspaceId') },
+    deliverMessage: async () => {},
+    mintId: prefix => `${prefix}-nodir`,
+  })
+  await assert.rejects(
+    () => noDirRoster.createBot({ name: 'Orphan', workDir: null }),
+    { code: 'workspace-not-found' },
+  )
+})

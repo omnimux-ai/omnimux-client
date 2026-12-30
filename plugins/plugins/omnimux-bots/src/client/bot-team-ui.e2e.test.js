@@ -931,13 +931,15 @@ test('custom creation modal loads catalogs, disables broken/unselectable options
   const dialog = h.dom.window.document.querySelector('[role="dialog"]')
   assert.ok(dialog)
 
-  // Open model dropdown and verify broken/needsKey disabled state
-  const modelTrigger = dialog.querySelector('[aria-label="模型"]')
+  // Open 3-column agent picker and verify broken/needsKey disabled state
+  const agentTrigger = dialog.querySelector('[aria-label="智能体"]')
   await h.act(async () => {
-    modelTrigger.click()
+    agentTrigger.click()
   })
   await h.flush()
-  const menuItems = [...h.dom.window.document.querySelectorAll('[role="menu"] [role="menuitem"], [role="listbox"] [role="option"], [role="menu"] button')]
+  const agentPop = h.dom.window.document.body.querySelector('.omx-agent-picker-popover')
+  assert.ok(agentPop)
+  const menuItems = [...agentPop.querySelectorAll('[role="menuitemradio"]')]
   const gptItem = menuItems.find(el => el.textContent.includes('GPT-5'))
   assert.ok(gptItem)
   assert.equal(gptItem.getAttribute('aria-disabled') === 'true' || gptItem.disabled === true, true)
@@ -957,7 +959,7 @@ test('custom creation modal loads catalogs, disables broken/unselectable options
   // Fill name, large instructions (>24KB), extraDir, inline section
   const nameInput = dialog.querySelector('input[placeholder="输入 Bot 名称"]')
   const extraInput = dialog.querySelector('input[placeholder="输入附加目录绝对路径"]')
-  const instructionsArea = dialog.querySelector('textarea[placeholder="说明职责分工、输出标准或协作边界"]')
+  const instructionsArea = dialog.querySelector('textarea[placeholder="它是谁，负责什么"]')
   const setNativeValue = (el, val) => {
     const proto = el.tagName === 'TEXTAREA' ? h.dom.window.HTMLTextAreaElement.prototype : h.dom.window.HTMLInputElement.prototype
     const setter = Object.getOwnPropertyDescriptor(proto, 'value').set
@@ -1281,7 +1283,12 @@ test('BotFormModal Edit mode and BotInspector Settings clear permission via Foll
 
   const dialog = h.dom.window.document.querySelector('[role="dialog"]')
   assert.ok(dialog)
-  const permTrigger = dialog.querySelector('[aria-label="权限预设"]')
+  const agentTrigger = dialog.querySelector('[aria-label="智能体"]')
+  await h.act(async () => { agentTrigger.click() })
+  await h.flush()
+  const agentPop = h.dom.window.document.body.querySelector('.omx-agent-picker-popover')
+  assert.ok(agentPop)
+  const permTrigger = agentPop.querySelector('[aria-label="权限预设"]')
   await h.act(async () => { permTrigger.click() })
   await h.flush()
 
@@ -1291,7 +1298,12 @@ test('BotFormModal Edit mode and BotInspector Settings clear permission via Foll
   await h.act(async () => { defaultPermItem.click() })
   await h.flush()
 
-  const saveBtn = h.dom.window.document.querySelector('button[type="submit"]')
+  await h.act(async () => {
+    h.dom.window.document.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+  await h.flush()
+
+  const saveBtn = dialog.querySelector('button[type="submit"]')
   await h.act(async () => { saveBtn.click() })
   await h.flush()
 
@@ -1426,7 +1438,7 @@ test('BotInspector resets modal state and remounts form cleanly when switching b
   await h.flush()
   const betaDialog = h.dom.window.document.querySelector('[role="dialog"]')
   assert.equal(betaDialog?.querySelector('input[placeholder="输入 Bot 名称"]')?.value, 'BetaBot')
-  assert.equal(betaDialog?.querySelector('textarea[placeholder="说明职责分工、输出标准或协作边界"]')?.value, 'Beta instructions')
+  assert.equal(betaDialog?.querySelector('textarea[placeholder="它是谁，负责什么"]')?.value, 'Beta instructions')
 
   // Close edit modal, open delete modal on BetaBot, then switch back to AlphaBot -> delete modal closes
   const closeBtn = betaDialog?.querySelector('[aria-label="关闭"]')
@@ -3177,13 +3189,22 @@ test('M5 BotFormModal enforces dedicated workDir, extraDirs/main disable, and ne
   const mainSwitch = dialog.querySelector('[role="switch"][aria-label="设为团队主 Bot"]')
   assert.equal(privSwitch?.disabled, false)
 
-  // Select 'danger-full-access' before toggling private -> should be cleared & disabled on private toggle
-  const permTrigger = dialog.querySelector('[aria-label="权限预设"]')
+  // Select 'danger-full-access' inside BotAgentPicker before toggling private -> should be cleared & disabled on private toggle
+  const agentTrigger = dialog.querySelector('[aria-label="智能体"]')
+  await h.act(async () => { agentTrigger.click() })
+  await h.flush()
+  const agentPop = h.dom.window.document.body.querySelector('.omx-agent-picker-popover')
+  assert.ok(agentPop)
+  const permTrigger = agentPop.querySelector('[aria-label="权限预设"]')
   await h.act(async () => { permTrigger.click() })
   await h.flush()
   const neverItem = [...h.dom.window.document.querySelectorAll('[role="menu"] button, [role="menu"] [role="menuitem"], [role="listbox"] [role="option"]')].find(el => el.textContent.includes('Full access'))
   assert.ok(neverItem)
   await h.act(async () => { neverItem.click() })
+  await h.flush()
+  await h.act(async () => {
+    h.dom.window.document.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
   await h.flush()
 
   await h.act(async () => { privSwitch.click() })
@@ -3193,16 +3214,25 @@ test('M5 BotFormModal enforces dedicated workDir, extraDirs/main disable, and ne
   assert.equal(mainSwitch.getAttribute('aria-checked'), 'false')
   assert.equal(extraInput.disabled, true)
   assert.equal(dialog.querySelectorAll('.omx-bot-dir-chip').length, 0)
-  const wsTrigger = dialog.querySelector('[aria-label="工作目录"]')
-  assert.equal(wsTrigger.disabled, true)
+  // Project link pill opens directly into custom dedicated directory input in private mode
+  const projectPill = dialog.querySelector('.omx-project-pill-dashed')
+  assert.ok(projectPill)
 
-  // Permission dropdown now disables 'danger-full-access'
-  await h.act(async () => { permTrigger.click() })
+  // Permission dropdown inside BotAgentPicker now disables 'danger-full-access'
+  await h.act(async () => { agentTrigger.click() })
+  await h.flush()
+  const agentPop2 = h.dom.window.document.body.querySelector('.omx-agent-picker-popover')
+  const permTrigger2 = agentPop2.querySelector('[aria-label="权限预设"]')
+  await h.act(async () => { permTrigger2.click() })
   await h.flush()
   const disabledNeverItem = [...h.dom.window.document.querySelectorAll('[role="menu"] button, [role="menu"] [role="menuitem"], [role="listbox"] [role="option"]')].find(el => el.textContent.includes('Full access'))
   assert.equal(disabledNeverItem?.getAttribute('aria-disabled') === 'true' || disabledNeverItem?.disabled === true, true)
   const askItem = [...h.dom.window.document.querySelectorAll('[role="menu"] button, [role="menu"] [role="menuitem"], [role="listbox"] [role="option"]')].find(el => el.textContent.includes('Ask'))
   await h.act(async () => { askItem.click() })
+  await h.flush()
+  await h.act(async () => {
+    h.dom.window.document.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
   await h.flush()
 
   const workDirInput = dialog.querySelector('input[placeholder="输入本地目录绝对路径"]')
@@ -3699,12 +3729,16 @@ test('create dialog previews a random avatar, lets every trait be picked, and su
 
   const doc = h.dom.window.document
   const dialog = doc.querySelector('[role="dialog"]')
-  const preview = dialog.querySelector('.omx-avatar-preview')
-  assert.ok(preview, 'avatar preview is part of the create dialog')
+  await h.act(async () => { dialog.querySelector('.omx-bot-hero-avatar-btn').click() })
+  await h.flush()
+  const avPop = doc.body.querySelector('.omx-avatar-popover')
+  assert.ok(avPop, 'avatar popover opens from the hero avatar button')
+  const preview = avPop.querySelector('.omx-avatar-preview')
+  assert.ok(preview, 'avatar preview is part of the create dialog popover')
   assert.ok(parseAvatarShape(`g1:${preview.dataset.shape}.none.none.pill`), 'preview starts with a valid silhouette')
 
   const press = async label => {
-    const el = [...dialog.querySelectorAll('.omx-avatar-tab, .omx-avatar-tile')].find(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label)
+    const el = [...avPop.querySelectorAll('.omx-avatar-tab, .omx-avatar-tile')].find(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label)
     assert.ok(el, `missing control ${label}`)
     await h.act(async () => { el.click() })
     await h.flush()
@@ -3712,13 +3746,17 @@ test('create dialog previews a random avatar, lets every trait be picked, and su
   }
   const catTile = await press('猫耳')
   assert.equal(catTile.getAttribute('aria-pressed'), 'true')
-  assert.equal(dialog.querySelector('.omx-avatar-preview').dataset.shape, 'cat')
+  assert.equal(avPop.querySelector('.omx-avatar-preview').dataset.shape, 'cat')
   await press('配饰')
   await press('光环')
   await press('换装')
   await press('围巾')
   await press('眼神')
   await press('开心')
+  await h.act(async () => {
+    doc.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+  await h.flush()
 
   const nameInput = dialog.querySelector('input[placeholder="输入 Bot 名称"]')
   await h.act(async () => { typeInto(h.dom.window, nameInput, '头像测试员') })
@@ -3738,7 +3776,11 @@ test('create dialog shuffle button replaces the whole avatar and always yields a
   await h.act(async () => { customBtn.click() })
   await h.flush()
   const dialog = h.dom.window.document.querySelector('[role="dialog"]')
-  const shuffle = [...dialog.querySelectorAll('.omx-avatar-picker-head button')].find(b => b.textContent.trim() === '随机')
+  await h.act(async () => { dialog.querySelector('.omx-bot-hero-avatar-btn').click() })
+  await h.flush()
+  const avPop = h.dom.window.document.body.querySelector('.omx-avatar-popover')
+  assert.ok(avPop)
+  const shuffle = [...avPop.querySelectorAll('.omx-avatar-picker-head button')].find(b => b.textContent.trim() === '随机')
   assert.ok(shuffle)
   const realRandom = Math.random
   t.after(() => { Math.random = realRandom })
@@ -3748,7 +3790,7 @@ test('create dialog shuffle button replaces the whole avatar and always yields a
   for (let i = 0; i < 12; i += 1) {
     await h.act(async () => { shuffle.click() })
     await h.flush()
-    seen.add(dialog.querySelector('.omx-avatar-preview').dataset.shape)
+    seen.add(avPop.querySelector('.omx-avatar-preview').dataset.shape)
   }
   assert.ok(seen.size >= 3, `shuffle produced only ${seen.size} silhouettes in 12 clicks`)
   for (const variant of seen) assert.ok(parseAvatarShape(`g1:${variant}.none.none.pill`))
@@ -3770,17 +3812,31 @@ test('edit dialog shows the derived avatar for legacy Bots, sends nothing when u
     return h.dom.window.document.querySelector('[role="dialog"]')
   }
   let dialog = await openEdit()
-  assert.equal(dialog.querySelector('.omx-avatar-preview').dataset.shape, avatarFromSeed('bot-legacy').variant)
-  await h.act(async () => { h.dom.window.document.querySelector('button[type="submit"]').click() })
+  await h.act(async () => { dialog.querySelector('.omx-bot-hero-avatar-btn').click() })
+  await h.flush()
+  let avPop = h.dom.window.document.body.querySelector('.omx-avatar-popover')
+  assert.equal(avPop.querySelector('.omx-avatar-preview').dataset.shape, avatarFromSeed('bot-legacy').variant)
+  await h.act(async () => {
+    h.dom.window.document.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+  await h.flush()
+  await h.act(async () => { dialog.querySelector('button[type="submit"]').click() })
   await h.flush()
   const untouched = h.requests.find(r => r.method === 'POST' && r.body?.action === 'updateBot')
   assert.equal(Object.hasOwn(untouched.body, 'avatar'), false, 'saving without touching the avatar must not write one')
 
   dialog = await openEdit()
-  const hornTile = [...dialog.querySelectorAll('.omx-avatar-tile')].find(b => b.getAttribute('aria-label') === '双角')
+  await h.act(async () => { dialog.querySelector('.omx-bot-hero-avatar-btn').click() })
+  await h.flush()
+  avPop = h.dom.window.document.body.querySelector('.omx-avatar-popover')
+  const hornTile = [...avPop.querySelectorAll('.omx-avatar-tile')].find(b => b.getAttribute('aria-label') === '双角')
   await h.act(async () => { hornTile.click() })
   await h.flush()
-  await h.act(async () => { h.dom.window.document.querySelector('button[type="submit"]').click() })
+  await h.act(async () => {
+    h.dom.window.document.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+  await h.flush()
+  await h.act(async () => { dialog.querySelector('button[type="submit"]').click() })
   await h.flush()
   const changed = h.requests.filter(r => r.method === 'POST' && r.body?.action === 'updateBot').at(-1)
   assert.equal(parseAvatarShape(changed.body.avatar.shape).variant, 'horn')
@@ -4481,14 +4537,14 @@ test('Modal UI standard (#728): TeamSettingsDialog omits footer Close and locks 
   await h.flush()
   assert.equal(h.dom.window.document.querySelector('[role="dialog"]'), null)
 
-  // 2. BotFormModal: .omx-bot-form-dialog + outline Cancel + primary Submit
+  // 2. BotFormModal (converged create mode): .omx-bot-form-dialog + ghost Templates + primary Submit
   await h.act(async () => { h.container.querySelector('button[aria-label="新建"]').click() })
   await h.flush()
   await h.act(async () => { h.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="新建 Bot"]').click() })
   await h.flush()
   const botDlg = h.dom.window.document.querySelector('[role="dialog"].omx-bot-form-dialog')
   assert.ok(botDlg)
-  assert.match([...botDlg.querySelectorAll('.omx-bot-form-actions button')].find(b => b.textContent.trim() === '取消').className, /dshUk-Button-outline/)
+  assert.match(botDlg.querySelector('.omx-bot-form-actions .omx-bot-templates-btn').className, /dshUk-Button-ghost/)
   assert.match(botDlg.querySelector('.omx-bot-form-actions button[type="submit"]').className, /dshUk-Button-primary/)
   await h.act(async () => { botDlg.querySelector('button[aria-label="关闭"]').click() })
   await h.flush()
@@ -5695,26 +5751,26 @@ test('S7 DS Bot v0.4.15 UI polish: inline role tag, section tray, BotFormModal h
   assert.equal(sectionBlock?.getAttribute('data-color'), 'blue')
   assert.equal(sectionBlock?.getAttribute('data-collapsed'), 'false')
 
-  // BotFormModal places instructions ahead of workspace/model for clearer identity hierarchy
+  // BotFormModal places purpose input ahead of agent picker and project link pill for converged identity hierarchy
   await h.act(async () => { h.container.querySelector('button[aria-label="新建"]').click() })
   await h.flush()
   await h.act(async () => { h.dom.window.document.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="新建 Bot"]').click() })
   await h.flush()
   const dialog = h.dom.window.document.querySelector('[role="dialog"].omx-bot-form-dialog')
   assert.ok(dialog)
-  const instructionsEl = dialog.querySelector('textarea[placeholder="说明职责分工、输出标准或协作边界"]')
-  const workspaceEl = dialog.querySelector('[aria-label="工作目录"]')
-  const modelEl = dialog.querySelector('[aria-label="模型"]')
-  assert.ok(instructionsEl && workspaceEl && modelEl)
+  const instructionsEl = dialog.querySelector('textarea[placeholder="它是谁，负责什么"]')
+  const agentEl = dialog.querySelector('[aria-label="智能体"]')
+  const projectEl = dialog.querySelector('.omx-project-pill-dashed')
+  assert.ok(instructionsEl && agentEl && projectEl)
   assert.equal(
-    Boolean(instructionsEl.compareDocumentPosition(workspaceEl) & h.dom.window.Node.DOCUMENT_POSITION_FOLLOWING),
+    Boolean(instructionsEl.compareDocumentPosition(agentEl) & h.dom.window.Node.DOCUMENT_POSITION_FOLLOWING),
     true,
-    'instructions should precede workspace selector in BotFormModal',
+    'purpose should precede agent picker in BotFormModal',
   )
   assert.equal(
-    Boolean(workspaceEl.compareDocumentPosition(modelEl) & h.dom.window.Node.DOCUMENT_POSITION_FOLLOWING),
+    Boolean(agentEl.compareDocumentPosition(projectEl) & h.dom.window.Node.DOCUMENT_POSITION_FOLLOWING),
     true,
-    'workspace selector should precede model selector in BotFormModal',
+    'agent picker should precede project link pill in BotFormModal',
   )
   await h.act(async () => { dialog.querySelector('button[aria-label="关闭"]').click() })
   await h.flush()

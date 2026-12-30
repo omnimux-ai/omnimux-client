@@ -153,8 +153,10 @@ export function PermissionPicker({
   value = '',
   options,
   permissionsCatalog,
+  allowedValues,
   includeDefault = true,
   showResolvedDefault = false,
+  showDefaultBadge = false,
   disableNever = false,
   disabled = false,
   className = '',
@@ -172,9 +174,20 @@ export function PermissionPicker({
   const rawOptions = Array.isArray(options) && options.length > 0
     ? options
     : permissionsCatalog?.options
+  const allowedSet = Array.isArray(allowedValues) ? new Set(allowedValues) : null
+  const filteredRawOptions = useMemo(() => {
+    if (!allowedSet) return rawOptions
+    if (!Array.isArray(rawOptions) || rawOptions.length === 0) {
+      return PERMISSION_PRESETS.filter(v => allowedSet.has(v)).map(v => ({ value: v, name: v }))
+    }
+    return rawOptions.filter(item => {
+      const val = String(item?.value ?? item?.id ?? '').trim()
+      return !val || allowedSet.has(val)
+    })
+  }, [rawOptions, allowedSet])
   const { safe, danger } = useMemo(
-    () => orderPermissionOptions(rawOptions, { disableNever, currentValue: normalizedValue, t }),
-    [rawOptions, disableNever, normalizedValue, t],
+    () => orderPermissionOptions(filteredRawOptions, { disableNever, currentValue: normalizedValue, t }),
+    [filteredRawOptions, disableNever, normalizedValue, t],
   )
   const allPresets = useMemo(() => [...safe, ...danger], [safe, danger])
   const selectedPreset = normalizedValue
@@ -328,6 +341,9 @@ export function PermissionPicker({
         onKeyDown={handleTriggerKeyDown}
       >
         <span className="omx-perm-trigger-content">
+          {showDefaultBadge && !normalizedValue && (
+            <span className="omx-perm-default-badge">{t('permBadgeDefault')}</span>
+          )}
           <span className="omx-perm-icon" aria-hidden="true">
             <PermissionIcon value={normalizedValue} danger={selectedIsDanger} />
           </span>
