@@ -20,7 +20,6 @@ import {
   Archive,
   Globe,
   Music,
-  Star,
   Play,
   Clock,
   HardDrive,
@@ -34,10 +33,11 @@ import {
   Gauge,
   Zap,
   CheckCircle,
-  Info,
   Minimize2,
   ListPlus,
   AlertTriangle,
+  ChevronRight,
+  SlidersHorizontal,
   X,
 } from "@/icons/lucide-compat";
 import { isBroadcastCodec, isDolbyFormat, dolbyContainerProblem, defaultDolbyBitrate, DOLBY_LABEL, DOLBY_VIDEO_CONTAINERS, DOLBY_VIDEO_DESKTOP_ONLY_REASON, effectiveRateControl, twoPassAvailability, BURN_IN_POSITIONS, DEFAULT_TIMECODE_BURN_IN, type TimecodeBurnInSettings, type BurnInPosition } from "@openreel/core";
@@ -67,9 +67,6 @@ import {
   TabsContent,
   RadioGroup,
   RadioGroupItem,
-  Collapsible,
-  CollapsibleTrigger,
-  CollapsibleContent,
   Progress,
   cn,
 } from "@openreel/ui";
@@ -204,11 +201,11 @@ function getRecommendedPresetsForAspectRatio(
 function getAspectRatioLabel(aspectType: AspectRatioType, t: ReturnType<typeof useClipT>): string {
   switch (aspectType) {
     case "vertical":
-      return t("Vertical (TikTok, Reels, Shorts)");
+      return t("Vertical (9:16)");
     case "square":
-      return t("Square (Instagram Feed)");
+      return t("Square (1:1)");
     case "horizontal":
-      return t("Horizontal (YouTube, Twitter)");
+      return t("Horizontal (16:9)");
   }
 }
 
@@ -256,7 +253,7 @@ const PresetAspectFrame: React.FC<{
       aria-hidden
     >
       <span
-        className="overflow-hidden rounded-[3px] border border-fg-muted bg-bg-3"
+        className="clip-export-thumb-frame overflow-hidden bg-bg-3"
         style={{ width: w, height: h }}
       >
         {frameUrl ? (
@@ -284,16 +281,9 @@ function TimecodeBurnInControl({
   return (
     <div className="space-y-2" data-testid="export-timecode-burn-in">
       <div className="flex items-center justify-between gap-3">
-        <div>
-          <Label htmlFor="export-burn-in-timecode" className="text-[12px] font-semibold text-fg">
-            {t("Burn in timecode")}
-          </Label>
-          <p className="text-[10px] text-fg-muted">
-            {t("Draws the {0} timecode into every frame and re-encodes the video.", [
-              source === "source" ? t("source file") : t("sequence"),
-            ])}
-          </p>
-        </div>
+        <Label htmlFor="export-burn-in-timecode" className="text-[12px] font-medium text-fg">
+          {t("Burn in timecode")}
+        </Label>
         <Switch
           id="export-burn-in-timecode"
           aria-label={t("Burn in timecode")}
@@ -414,18 +404,27 @@ const UsePreviewsToggle: React.FC<{
     );
   }, [snapshot.frameCount, snapshot.frameRate, settings, projectWidth, projectHeight]);
   return (
-    <label
-      className="flex items-center gap-1.5"
+    <div
+      className="clip-export-more-row"
       title={
         match
           ? t("Frames already rendered with Render In to Out are reused instead of re-rendering. Cached frames are lossy-encoded previews, so output can differ slightly from a fresh render.")
           : t("No frames rendered with Render In to Out match this export's resolution and frame rate, so everything renders fresh.")
       }
     >
-      <Switch checked={checked} onCheckedChange={onCheckedChange} aria-label={t("Use previews")} />
-      <span>{t("Use previews")}</span>
-      <span className="text-fg-muted/70">{match ? t("Rendered frames available") : t("Nothing rendered yet")}</span>
-    </label>
+      <label htmlFor="export-use-previews" className="flex cursor-pointer items-center gap-2">
+        <span className="text-[12px] font-medium text-fg">
+          {t("Use previews")}
+        </span>
+        <span className="text-[11px] text-fg-muted">{match ? t("Rendered frames available") : t("Nothing rendered yet")}</span>
+      </label>
+      <Switch
+        id="export-use-previews"
+        checked={checked}
+        onCheckedChange={onCheckedChange}
+        aria-label={t("Use previews")}
+      />
+    </div>
   );
 };
 
@@ -459,8 +458,26 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
   const phone = usePhoneEditor() && !canvasMode;
   const paneStyle = useVisibleExportPane(isOpen && canvasMode);
   const [advanced, setAdvanced] = useState(false);
+  const [showPresetManager, setShowPresetManager] = useState(false);
+  const [showSavePreset, setShowSavePreset] = useState(false);
+  const [showMoreOptions, setShowMoreOptions] = useState(false);
+  const [openCustomSections, setOpenCustomSections] = useState({
+    encoding: false,
+    audio: false,
+    captions: false,
+    enhance: false,
+  });
+  const toggleCustomSection = useCallback((key: keyof typeof openCustomSections) => {
+    setOpenCustomSections((current) => ({ ...current, [key]: !current[key] }));
+  }, []);
   useEffect(() => {
-    if (!isOpen) setAdvanced(false);
+    if (!isOpen) {
+      setAdvanced(false);
+      setShowPresetManager(false);
+      setShowSavePreset(false);
+      setShowMoreOptions(false);
+      setOpenCustomSections({ encoding: false, audio: false, captions: false, enhance: false });
+    }
   }, [isOpen]);
   const [exportSection, setExportSection] = useState<"all" | "range">("all");
   const validMarkedRange =
@@ -805,7 +822,6 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
       session.version++;
     };
   }, [isOpen, projectWidth, projectHeight]);
-  const [showDeviceInfo, setShowDeviceInfo] = useState(false);
   const [h264FallbackAcknowledged, setH264FallbackAcknowledged] =
     useState(false);
 
@@ -1213,27 +1229,44 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
         hideCloseButton
         style={paneStyle}
         className={cn(
-          "clip-export-dialog absolute flex h-[calc(100%-32px)] max-h-[820px] w-[calc(100%-32px)] max-w-[1000px] flex-col gap-0 overflow-hidden rounded-xl border-border bg-bg p-0 text-fg",
+          "clip-export-dialog absolute flex h-[calc(100%-32px)] max-h-[680px] w-[calc(100%-32px)] max-w-[820px] flex-col gap-0 overflow-hidden rounded-2xl border-border bg-bg p-0 text-fg",
           phone && "mobile-export-advanced",
         )}
       >
-        <DialogHeader className="shrink-0 border-b border-border px-5 py-4 text-left sm:text-left [@media(max-height:760px)]:py-2.5">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <Download
-                size={20}
-                className="mt-0.5 shrink-0 text-primary"
-                aria-hidden
-              />
-              <div className="space-y-1">
-                <DialogTitle className="text-[15px] font-semibold">
-                  {t("Export Video")}
-                </DialogTitle>
-                <DialogDescription className="text-xs text-fg-muted">
-                  {t("Choose a ready-made preset or fine-tune every setting.")}
-                </DialogDescription>
-                <ExportSequencePicker />
-              </div>
+        <Tabs
+          value={activeTab}
+          onValueChange={(value) => setActiveTab(value as typeof activeTab)}
+          className="export-dialog-content flex min-h-0 flex-1 flex-col overflow-hidden bg-bg"
+        >
+        <DialogHeader className="clip-export-header shrink-0 border-b border-border bg-bg-1 px-5 py-3 text-left sm:text-left">
+          <div className="clip-export-header-row">
+            <div className="clip-export-header-title">
+              <DialogTitle className="truncate text-[15px] font-semibold tracking-[-0.01em] text-fg">
+                {t("Export Video")}
+              </DialogTitle>
+              <DialogDescription className="sr-only">
+                {t("Choose a ready-made preset or fine-tune every setting.")}
+              </DialogDescription>
+              <ExportSequencePicker />
+            </div>
+            <div className="clip-export-mode-tabs-wrap">
+              <TabsList
+                aria-label={t("Export mode")}
+                className="clip-export-mode-tabs"
+              >
+                <TabsTrigger value="presets">
+                  {t("Presets")}
+                </TabsTrigger>
+                <TabsTrigger value="reduce">
+                  {t("Smaller File")}
+                </TabsTrigger>
+                <TabsTrigger value="custom">
+                  {t("Custom")}
+                </TabsTrigger>
+                {!canvasMode && <TabsTrigger value="stills">
+                  {t("Images & GIF")}
+                </TabsTrigger>}
+              </TabsList>
             </div>
             <DialogClose asChild>
               <Button
@@ -1241,20 +1274,15 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                 size="icon"
                 aria-label={t("Close export dialog")}
                 className={cn(
-                  "size-7 shrink-0 text-fg-muted",
+                  "clip-export-close size-7 shrink-0 text-fg-muted",
                   phone && "size-11",
                 )}
               >
-                <X size={14} />
+                <X size={15} />
               </Button>
             </DialogClose>
           </div>
         </DialogHeader>
-        <Tabs
-          value={activeTab}
-          onValueChange={(value) => setActiveTab(value as typeof activeTab)}
-          className="export-dialog-content flex min-h-0 flex-1 flex-col overflow-hidden bg-bg"
-        >
           {phone && (
             <Button
               variant="ghost"
@@ -1267,169 +1295,91 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
               <span className="truncate">{t("Back to export summary")}</span>
             </Button>
           )}
-          <div className="shrink-0 space-y-3 border-b border-border bg-bg-1 px-5 py-4 [@media(max-height:760px)]:space-y-2 [@media(max-height:760px)]:py-2.5">
-            <fieldset className="space-y-2">
-              <legend className="text-[12px] font-semibold text-fg">
-                {t("Export section")}
-              </legend>
-              <RadioGroup
-                aria-label={t("Export section")}
-                name="export-section"
-                orientation="horizontal"
-                value={exportSection}
-                onValueChange={(value) =>
-                  setExportSection(value as "all" | "range")
-                }
-                className="flex flex-wrap items-center gap-5 text-[12px] text-fg"
-              >
-                <Label className="flex items-center gap-2 text-xs">
-                  <RadioGroupItem
-                    value="all"
-                    aria-label={t("Entire timeline")}
-                    className="size-3.5 [&_svg]:size-2"
-                  />
-                  {t("Entire timeline")}
-                </Label>
-                <Label
-                  className={`flex items-center gap-2 text-xs ${!validMarkedRange ? "text-fg-muted" : ""}`}
-                >
-                  <RadioGroupItem
-                    value="range"
-                    aria-label={t("Marked In/Out")}
-                    disabled={!validMarkedRange}
-                    className="size-3.5 [&_svg]:size-2"
-                  />
-                  {t("Marked In/Out")}
-                </Label>
-                <span className="text-fg-muted">
-                  {validMarkedRange
-                    ? `${formatFrameTimecode(validMarkedRange.startTime, frameRate)} – ${formatFrameTimecode(validMarkedRange.endTime, frameRate)}`
-                    : t("Mark In and Out on the timeline to export a section.")}
-                </span>
-              </RadioGroup>
-            </fieldset>
-            {activeTab !== "stills" && (
-              <TimecodeBurnInControl value={timecodeBurnIn} onChange={setTimecodeBurnIn} />
-            )}
-            <TabsList
-              aria-label={t("Export mode")}
-              className="h-8 w-full max-w-[440px] justify-start bg-bg-2 p-0.5"
-            >
-              <TabsTrigger value="presets" className="h-7 flex-1 text-xs">
-                {t("Presets")}
-              </TabsTrigger>
-              <TabsTrigger value="reduce" className="h-7 flex-1 text-xs">
-                {t("Smaller File")}
-              </TabsTrigger>
-              <TabsTrigger value="custom" className="h-7 flex-1 text-xs">
-                {t("Custom Settings")}
-              </TabsTrigger>
-              {!canvasMode && <TabsTrigger value="stills" className="h-7 flex-1 text-xs">
-                {t("Images & GIF")}
-              </TabsTrigger>}
-            </TabsList>
-
-            {sourceMatch && activeTab === "presets" && (
-              <div
-                data-testid="quick-export-card"
-                className="flex min-h-[72px] items-center justify-between gap-4 rounded-[10px] border border-accent/30 bg-accent/5 px-4 py-3 [@media(max-height:760px)]:min-h-[52px] [@media(max-height:760px)]:py-2"
-              >
-                <div className="flex min-w-0 items-start gap-3">
-                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-accent">
-                    <Zap size={16} aria-hidden />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-[13px] font-semibold text-fg">
-                      {t("Match source")}
-                    </div>
-                    <div className="mt-0.5 truncate text-[11px] text-fg-muted">
-                      {sourceMatch.width}×{sourceMatch.height}
-                      {sourceMatch.frameRate
-                        ? t(" · {0} fps", [sourceMatch.frameRate])
-                        : ""}
-                      {t(" · MP4 · ")}
-                      {sourceMatch.sourceName}
-                    </div>
-                    {matchSourceWebAdjustment?.wasAdjusted && (
-                      <div className="mt-1 flex items-center gap-1.5 text-[11px] text-status-warning">
-                        <AlertTriangle
-                          size={11}
-                          className="shrink-0"
-                          aria-hidden
-                        />
-                        {t("Browser limit: exports at")}{" "}
-                        {matchSourceWebAdjustment.settings.width}×
-                        {matchSourceWebAdjustment.settings.height} ·{" "}
-                        {matchSourceWebAdjustment.settings.frameRate} fps
-                      </div>
-                    )}
-                  </div>
-                </div>
-                <Button
-                  variant="default"
-                  size="sm"
-                  className="h-7 shrink-0 text-xs"
-                  onClick={handleMatchSourceExport}
-                  type="button"
-                  aria-label={t("Quick Export")}
-                  disabled={duration <= 0}
-                >
-                  <span className="flex h-4 w-4 shrink-0 items-center justify-center">
-                    {<Download size={14} aria-hidden />}
-                  </span>
-                  <span className="truncate">{t("Quick Export")}</span>
-                </Button>
-              </div>
-            )}
-          </div>
 
           <TabsContent
             value="presets"
             className={cn(
-              "export-preset-browser flex min-h-0 flex-1 overflow-hidden",
+              "flex min-h-0 flex-1 flex-col overflow-hidden",
               "mt-0 data-[state=inactive]:hidden",
             )}
           >
+            {sourceMatch && (
+              <div
+                data-testid="quick-export-card"
+                className="clip-export-quick-bar shrink-0"
+              >
+                <div className="clip-export-quick-bar-row flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <Zap size={14} className="shrink-0 text-fg-2" aria-hidden />
+                    <span className="shrink-0 text-[12px] font-semibold text-fg">
+                      {t("Match source")}
+                    </span>
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] tabular-nums text-fg-muted">
+                      <span className="shrink-0">{sourceMatch.width}×{sourceMatch.height}</span>
+                      {sourceMatch.frameRate ? <span className="shrink-0">{sourceMatch.frameRate} fps</span> : null}
+                      <span className="shrink-0">MP4</span>
+                      <span className="clip-export-quick-filename min-w-0 truncate">{sourceMatch.sourceName}</span>
+                    </div>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="clip-export-quick-btn h-7 shrink-0 text-xs"
+                    onClick={handleMatchSourceExport}
+                    type="button"
+                    aria-label={t("Quick Export")}
+                    disabled={duration <= 0}
+                  >
+                    <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                      <Download size={13} aria-hidden />
+                    </span>
+                    <span className="truncate">{t("Quick Export")}</span>
+                  </Button>
+                </div>
+                {matchSourceWebAdjustment?.wasAdjusted && (
+                  <div className="mt-1 flex items-center gap-1.5 text-[11px] text-status-warning">
+                    <AlertTriangle size={11} className="shrink-0" aria-hidden />
+                    <span>{t("Browser limit: exports at")}</span>
+                    <span className="tabular-nums">
+                      {matchSourceWebAdjustment.settings.width}×{matchSourceWebAdjustment.settings.height}
+                    </span>
+                    <span className="tabular-nums">
+                      {matchSourceWebAdjustment.settings.frameRate} fps
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="export-preset-browser flex min-h-0 flex-1 overflow-hidden">
             <RadioGroup
               aria-label={t("Export platform")}
               value={selectedPlatform ?? "recommended"}
               onValueChange={(value) => setSelectedPlatform(value)}
-              className="export-platforms block w-52 shrink-0 overflow-y-auto border-r border-border bg-bg-1 p-3"
+              className="export-platforms shrink-0 overflow-y-auto"
             >
-              <div className="px-2 pb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-fg-muted">
-                {t("Browse presets")}
-              </div>
               <Label
                 data-selected={
                   selectedPlatform === "recommended" ? "true" : undefined
                 }
-                className={cn(
-                  "relative block cursor-pointer rounded-md border border-transparent bg-transparent text-fg transition-colors hover:bg-bg-2 focus-within:ring-2 focus-within:ring-ring",
-                  selectedPlatform === "recommended" &&
-                    "border-accent bg-selected shadow-[0_0_0_1px_var(--accent)]",
-                  `mb-2 flex w-full flex-col items-start px-3 py-2.5 text-[12px] transition-colors ${
-                    selectedPlatform === "recommended"
-                      ? "border-accent/30 bg-selected text-fg shadow-none"
-                      : "text-fg-2"
-                  }`,
-                )}
-                htmlFor={`export-platform-${"recommended"}`}
+                className="clip-export-platform-item relative mb-1.5 flex w-full cursor-pointer flex-col items-start px-3 py-2 text-[12px] focus-within:ring-2 focus-within:ring-ring"
+                htmlFor="export-platform-recommended"
               >
                 <RadioGroupItem
-                  id={`export-platform-${"recommended"}`}
-                  value={"recommended"}
+                  id="export-platform-recommended"
+                  value="recommended"
                   aria-label={t("For Your Video")}
                   className="sr-only"
                 />
                 <div className="flex items-center gap-2">
-                  <Zap size={14} className="text-accent" />
-                  <span className="font-semibold">{t("Recommended")}</span>
+                  <Zap size={14} className={selectedPlatform === "recommended" ? "text-fg" : "text-fg-muted"} aria-hidden />
+                  <span>{t("Recommended")}</span>
                 </div>
-                <span className="ml-5 mt-1 text-[10px] leading-4 text-fg-muted">
+                <span className="clip-export-platform-sub ml-[22px] mt-0.5 text-[11px] leading-4 text-fg-muted">
                   {getAspectRatioLabel(aspectType, t)}
                 </span>
               </Label>
-              <div className="mb-2 h-px bg-border" />
+              <div className="clip-export-platform-sep mb-1.5 h-px bg-border" />
               {platforms.map((platform) => {
                 const PlatformIcon = PLATFORM_ICONS[platform] ?? Globe;
                 return (
@@ -1438,16 +1388,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                     data-selected={
                       selectedPlatform === platform ? "true" : undefined
                     }
-                    className={cn(
-                      "relative block cursor-pointer rounded-md border border-transparent bg-transparent text-fg transition-colors hover:bg-bg-2 focus-within:ring-2 focus-within:ring-ring",
-                      selectedPlatform === platform &&
-                        "border-accent bg-selected shadow-[0_0_0_1px_var(--accent)]",
-                      `mb-1 flex w-full items-center gap-2.5 px-3 py-2 text-[12px] transition-colors ${
-                        selectedPlatform === platform
-                          ? "border-accent/30 bg-selected text-fg shadow-none"
-                          : "text-fg-2"
-                      }`,
-                    )}
+                    className="clip-export-platform-item relative mb-0.5 flex w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-[12px] focus-within:ring-2 focus-within:ring-ring"
                     htmlFor={`export-platform-${platform}`}
                   >
                     <RadioGroupItem
@@ -1460,41 +1401,48 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                       size={14}
                       className={
                         selectedPlatform === platform
-                          ? "text-accent"
+                          ? "text-fg"
                           : "text-fg-muted"
                       }
+                      aria-hidden
                     />
-                    {t(platform)}
+                    <span>{t(platform)}</span>
                   </Label>
                 );
               })}
             </RadioGroup>
 
-            <main className="export-preset-list min-w-0 flex-1 overflow-y-auto p-5">
-              <div className="mb-4 flex items-end justify-between gap-4">
-                <div>
-                  <h3 className="text-[14px] font-semibold text-fg">
-                    {selectedPlatform === "recommended"
-                      ? t("Recommended for this video")
-                      : t(selectedPlatform)}
-                  </h3>
-                  <p className="mt-1 text-[11px] text-fg-muted">
-                    {t("Select a preset to see its estimated size and export time.")}
-                  </p>
-                </div>
-                <span className="shrink-0 rounded-full bg-bg-2 px-2.5 py-1 text-[10px] font-medium text-fg-muted">
-                  {filteredPresets.length} {filteredPresets.length === 1 ? t("option") : t("options")}
-                </span>
+            <main className="export-preset-list min-w-0 flex-1 overflow-y-auto px-5 py-4">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <h3 className="text-[13.5px] font-semibold text-fg">
+                  {selectedPlatform === "recommended"
+                    ? t("Recommended for this video")
+                    : t(selectedPlatform)}
+                </h3>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid="export-preset-manager-toggle"
+                  aria-expanded={showPresetManager}
+                  className="clip-export-disclosure-pill h-7 gap-1.5 px-2.5 text-[11.5px] text-fg-2"
+                  onClick={() => setShowPresetManager((current) => !current)}
+                >
+                  <SlidersHorizontal size={12} aria-hidden />
+                  <span>{t("Manage presets")}</span>
+                </Button>
               </div>
-              <ExportPresetManager
-                currentSettings={effectiveSettings}
-                selectedPreset={selectedPreset}
-                onSelect={selectSavedPreset}
-                onDeleted={() => {
-                  setSelectedPlatform("recommended");
-                  setSelectedPreset(projectPreset);
-                }}
-              />
+              {showPresetManager && (
+                <ExportPresetManager
+                  currentSettings={effectiveSettings}
+                  selectedPreset={selectedPreset}
+                  onSelect={selectSavedPreset}
+                  onDeleted={() => {
+                    setSelectedPlatform("recommended");
+                    setSelectedPreset(projectPreset);
+                  }}
+                />
+              )}
               <RadioGroup
                 aria-label={t("Export preset")}
                 value={selectedPreset?.id ?? ""}
@@ -1504,29 +1452,19 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                   );
                   if (preset) setSelectedPreset(preset);
                 }}
-                className="export-preset-grid grid grid-cols-2 gap-3"
+                className="export-preset-grid grid grid-cols-2 gap-2.5"
               >
                 {filteredPresets.map((preset) => {
                   const PlatformIcon = PLATFORM_ICONS[preset.platform] ?? Globe;
                   const isSelected = selectedPreset?.id === preset.id;
                   const custom = exportPresetsManager.isCustomPreset(preset.id);
                   const displayName = custom ? preset.name : t(preset.name);
+                  const overDuration = Boolean(preset.maxDuration && duration > preset.maxDuration);
                   return (
                     <Label
                       key={preset.id}
-                      data-selected={
-                        selectedPreset?.id === preset.id ? "true" : undefined
-                      }
-                      className={cn(
-                        "relative block cursor-pointer rounded-md border border-border bg-bg-1 text-fg transition-colors hover:bg-bg-2 focus-within:ring-2 focus-within:ring-ring",
-                        selectedPreset?.id === preset.id &&
-                          "border-accent bg-selected shadow-[0_0_0_1px_var(--accent)]",
-                        `rounded-[10px] p-2.5 text-left ${
-                          isSelected
-                            ? "border-accent bg-selected shadow-[0_0_0_1px_var(--accent)]"
-                            : "border-border bg-bg-1 hover:border-accent/40 hover:bg-bg-2"
-                        }`,
-                      )}
+                      data-selected={isSelected ? "true" : undefined}
+                      className="clip-export-preset-card relative block cursor-pointer text-left text-fg focus-within:ring-2 focus-within:ring-ring"
                       htmlFor={`export-preset-${preset.id}`}
                     >
                       <RadioGroupItem
@@ -1535,7 +1473,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                         aria-label={displayName}
                         className="sr-only"
                       />
-                      <div className="mb-1.5 flex items-start justify-between gap-3">
+                      <div className="mb-2 flex items-center justify-between gap-2.5">
                         <div className="flex min-w-0 items-center gap-2.5">
                           <PresetAspectFrame
                             width={"width" in preset.settings ? (preset.settings as VideoExportSettings).width : 0}
@@ -1543,55 +1481,40 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                             fallbackIcon={PlatformIcon}
                             frameUrl={programFrameUrl}
                           />
-                          <span className="truncate text-[12px] font-semibold text-fg">
+                          <span className="truncate text-[13px] font-semibold text-fg">
                             {displayName}
                           </span>
                         </div>
                         {isSelected ? (
                           <CheckCircle
                             size={15}
-                            className="shrink-0 text-accent"
+                            className="shrink-0 text-fg"
                             aria-hidden
-                          />
-                        ) : preset.recommended ? (
-                          <Star
-                            size={13}
-                            className="shrink-0 fill-status-warning text-status-warning"
                           />
                         ) : null}
                       </div>
-                      <span className="text-fg-2 font-normal mb-1.5 line-clamp-2 block text-[11px] leading-4">
+                      <span className="mb-2 line-clamp-1 block text-[11.5px] font-normal leading-4 text-fg-2">
                         {custom ? preset.description : t(preset.description)}
                       </span>
                       {"width" in preset.settings && (
-                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-fg-muted">
-                          <span className="rounded bg-bg-2 px-1.5 py-0.5">
-                            {(preset.settings as VideoExportSettings).width}x
-                            {(preset.settings as VideoExportSettings).height}
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11.5px] tabular-nums text-fg-muted">
+                          <span>
+                            {(preset.settings as VideoExportSettings).width}×{(preset.settings as VideoExportSettings).height}
                           </span>
-                          <span className="rounded bg-bg-2 px-1.5 py-0.5">
-                            {(preset.settings as VideoExportSettings).frameRate}
-                            {t(" fps")}
+                          <span>
+                            {(preset.settings as VideoExportSettings).frameRate} fps
                           </span>
-                          {preset.aspectRatio ? (
-                            <span className="rounded bg-bg-2 px-1.5 py-0.5">
-                              {preset.aspectRatio}
-                            </span>
-                          ) : null}
                           {presetSize(preset) ? (
-                            <span
-                              className="rounded bg-bg-2 px-1.5 py-0.5 text-fg-2"
-                              data-testid="preset-size"
-                            >
+                            <span data-testid="preset-size">
                               {presetSize(preset)}
                             </span>
                           ) : null}
                         </div>
                       )}
-                      {preset.maxDuration && (
-                        <div className="mt-2 flex items-center gap-1 text-[10px] text-status-warning">
-                          <Clock size={10} />
-                          {t("Max")} {preset.maxDuration}s
+                      {overDuration && (
+                        <div className="mt-1.5 flex items-center gap-1 text-[11px] text-status-warning">
+                          <Clock size={11} aria-hidden />
+                          <span>{t("Max")} {preset.maxDuration}s</span>
                         </div>
                       )}
                     </Label>
@@ -1599,6 +1522,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                 })}
               </RadioGroup>
             </main>
+            </div>
           </TabsContent>
 
           <TabsContent
@@ -1609,13 +1533,6 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
             )}
           >
             <div className="max-w-xl mx-auto space-y-5">
-              <div className="flex items-start gap-2.5 p-3 rounded-lg border border-border bg-background-tertiary/40">
-                <Minimize2 size={16} className="text-primary shrink-0 mt-0.5" />
-                <span className="text-fg-2 font-normal block text-xs">
-                  {t("Re-encode your project to a smaller file. Pick a quality tier, or a target size for sharing on email, WhatsApp, or Discord.")}
-                </span>
-              </div>
-
               <div>
                 <span className="text-fg-2 font-bold block mb-2 text-xs">
                   {t("Reduce by")}
@@ -1764,25 +1681,25 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
 
               {reducePlan ? (
                 <div className="rounded-lg border border-border bg-background-tertiary/40 p-4 space-y-2.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3">
                     <span className="text-xs text-text-secondary">
                       {t("Estimated output")}
                     </span>
-                    <span className="text-sm font-semibold text-text-primary">
-                      {reducePlan.width}×{reducePlan.height} · ~
-                      {formatBytes(reduceEstimatedBytes)}
+                    <span className="flex items-center gap-2 text-sm font-semibold tabular-nums text-text-primary">
+                      <span>{reducePlan.width}×{reducePlan.height}</span>
+                      <span>~{formatBytes(reduceEstimatedBytes)}</span>
                     </span>
                   </div>
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-text-muted">
-                      {reducePlan.videoBitrateKbps.toLocaleString()} {t("kbps video")}
-                      {reducePlan.audioBitrateKbps > 0
-                        ? t(" · {0} kbps audio", [reducePlan.audioBitrateKbps])
-                        : ""}{" "}
-                      · {reducePlan.frameRate}fps
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums">
+                    <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-text-muted">
+                      <span>{reducePlan.videoBitrateKbps.toLocaleString()} {t("kbps video")}</span>
+                      {reducePlan.audioBitrateKbps > 0 ? (
+                        <span>{t("{0} kbps audio", [reducePlan.audioBitrateKbps])}</span>
+                      ) : null}
+                      <span>{reducePlan.frameRate} fps</span>
                     </span>
                     {reduceSavingsPercent > 0 && (
-                      <span className="font-bold text-primary">
+                      <span className="font-semibold text-fg">
                         −{reduceSavingsPercent}{t("% vs source")}
                       </span>
                     )}
@@ -1803,40 +1720,40 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
               "mt-0 data-[state=inactive]:hidden",
             )}
           >
-            <div className="mx-auto max-w-[760px] space-y-4">
-              <div>
-                <h3 className="text-[14px] font-semibold text-fg">
+            <div className="mx-auto max-w-[720px] space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-[13.5px] font-semibold text-fg">
                   {t("Custom export")}
                 </h3>
-                <p className="mt-1 text-[11px] text-fg-muted">
-                  {t("Control the video, encoding, and audio settings for this file.")}
-                </p>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid="export-save-preset-toggle"
+                  aria-expanded={showSavePreset}
+                  className="clip-export-disclosure-pill h-7 gap-1.5 px-2.5 text-[11.5px] text-fg-2"
+                  onClick={() => setShowSavePreset((current) => !current)}
+                >
+                  <SlidersHorizontal size={12} aria-hidden />
+                  <span>{t("Save as preset")}</span>
+                </Button>
               </div>
 
-              <ExportPresetManager
-                variant="save"
-                currentSettings={effectiveSettings}
-                selectedPreset={selectedPreset}
-                onSelect={selectSavedPreset}
-              />
+              {showSavePreset && (
+                <ExportPresetManager
+                  variant="save"
+                  currentSettings={effectiveSettings}
+                  selectedPreset={selectedPreset}
+                  onSelect={selectSavedPreset}
+                />
+              )}
 
-              <section className="rounded-[10px] border border-border bg-bg-1 p-4">
-                <div className="mb-4 flex items-center gap-2.5">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-md bg-bg-2 text-fg-2">
-                    <Video size={14} aria-hidden />
-                  </span>
-                  <div>
-                    <h4 className="text-[12px] font-semibold text-fg">{t("Video")}</h4>
-                    <p className="text-[10px] text-fg-muted">
-                      {t("Container, codec, resolution, and frame rate")}
-                    </p>
-                  </div>
-                </div>
+              <section className="rounded-xl border border-border bg-bg-1 p-4">
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1.5">
                     <Label
                       htmlFor="export-format"
-                      className="text-[11px] text-fg-2"
+                      className="text-[11.5px] font-medium text-fg-2"
                     >
                       {t("Format")}
                     </Label>
@@ -1893,6 +1810,210 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                     </Select>
                   </div>
 
+                  <div className="space-y-1.5">
+                    <Label
+                      htmlFor="export-resolution"
+                      className="text-[11.5px] font-medium text-fg-2"
+                    >
+                      {t("Resolution")}
+                    </Label>
+                    <Select
+                      value={`${customSettings.width}x${customSettings.height}`}
+                      onValueChange={(value) => {
+                        const [w, h] = value.split("x").map(Number);
+                        setCustomSettings({
+                          ...customSettings,
+                          width: w,
+                          height: h,
+                        });
+                      }}
+                    >
+                      <SelectTrigger
+                        id="export-resolution"
+                        className="h-8 w-full text-xs"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {resolutionOptions.map((option) => (
+                          <SelectItem
+                            key={option.value}
+                            value={option.value}
+                            className="text-xs"
+                          >
+                            {t(option.label)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label
+                      htmlFor="export-frame-rate"
+                      className="text-[11.5px] font-medium text-fg-2"
+                    >
+                      {t("Frame rate")}
+                    </Label>
+                    <Select
+                      value={String(customSettings.frameRate)}
+                      onValueChange={(value) =>
+                        setCustomSettings({
+                          ...customSettings,
+                          frameRate: Number(value),
+                        })
+                      }
+                    >
+                      <SelectTrigger
+                        id="export-frame-rate"
+                        className="h-8 w-full text-xs"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {frameRateOptions.map((option) => (
+                          <SelectItem
+                            key={option.value}
+                            value={option.value}
+                            className="text-xs"
+                          >
+                            {t(option.label)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <Label
+                          htmlFor="export-quality"
+                          className="text-[11.5px] font-medium text-fg-2"
+                        >
+                          {t("Quality")}
+                        </Label>
+                        <span className="text-[11.5px] font-semibold tabular-nums text-fg">
+                          {customSettings.quality}%
+                        </span>
+                      </div>
+                      <Slider
+                        id="export-quality"
+                        aria-label={t("Quality")}
+                        value={[customSettings.quality]}
+                        onValueChange={([value]) =>
+                          setCustomSettings({
+                            ...customSettings,
+                            quality: value,
+                          })
+                        }
+                        min={50}
+                        max={100}
+                        step={1}
+                        className="py-1"
+                      />
+                    </div>
+                    <div className="mt-0.5 flex justify-between text-[11px] text-fg-muted">
+                      <span>{t("Smaller")}</span>
+                      <span>{t("Better")}</span>
+                    </div>
+                  </div>
+
+                  {(customSettings.codec === "prores" || customSettings.codec === "dnxhr") && (
+                    <div className="col-span-2 space-y-1.5" data-testid="export-pro-profile">
+                      <Label htmlFor="export-pro-profile" className="text-[11px] text-fg-2">
+                        {customSettings.codec === "prores" ? t("ProRes profile") : t("DNxHR profile")}
+                      </Label>
+                      <Select
+                        value={
+                          customSettings.codec === "prores"
+                            ? (customSettings.proresProfile ?? "hq")
+                            : (customSettings.dnxhrProfile ?? "hq")
+                        }
+                        onValueChange={(value) =>
+                          setCustomSettings(
+                            customSettings.codec === "prores"
+                              ? {
+                                  ...customSettings,
+                                  proresProfile: value as NonNullable<VideoExportSettings["proresProfile"]>,
+                                  alpha: value === "4444" || value === "4444xq" ? customSettings.alpha : undefined,
+                                }
+                              : { ...customSettings, dnxhrProfile: value as NonNullable<VideoExportSettings["dnxhrProfile"]> },
+                          )
+                        }
+                      >
+                        <SelectTrigger id="export-pro-profile" aria-label={t("Codec profile")} className="h-8 w-full text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {(customSettings.codec === "prores"
+                            ? [
+                                { value: "proxy", label: "422 Proxy" },
+                                { value: "lt", label: "422 LT" },
+                                { value: "standard", label: "422" },
+                                { value: "hq", label: "422 HQ" },
+                                { value: "4444", label: "4444" },
+                                { value: "4444xq", label: "4444 XQ" },
+                              ]
+                            : [
+                                { value: "lb", label: "LB (proxy)" },
+                                { value: "sq", label: "SQ" },
+                                { value: "hq", label: "HQ (8-bit 4:2:2)" },
+                                { value: "hqx", label: "HQX (10-bit 4:2:2)" },
+                                { value: "444", label: "444 (10-bit 4:4:4)" },
+                              ]
+                          ).map((option) => (
+                            <SelectItem key={option.value} value={option.value} className="text-xs">
+                              {t(option.label)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {customSettings.codec === "prores" &&
+                        (customSettings.proresProfile === "4444" || customSettings.proresProfile === "4444xq") && (
+                          <label className="flex items-center gap-2 pt-1 text-[11px] text-fg-2">
+                            <Switch
+                              checked={customSettings.alpha === true}
+                              onCheckedChange={(checked) => setCustomSettings({ ...customSettings, alpha: checked || undefined })}
+                              aria-label={t("Write alpha channel")}
+                            />
+                            {t("Write alpha channel (transparent background)")}
+                          </label>
+                        )}
+                    </div>
+                  )}
+
+                  <ExportBroadcastOptions
+                    settings={customSettings}
+                    onChange={setCustomSettings}
+                    isDesktop={isDesktop}
+                    sequenceStartTimecode={sequenceStartTimecode}
+                  />
+                </div>
+              </section>
+
+              <section className="clip-export-accordion" data-testid="export-custom-section-encoding">
+                <button
+                  type="button"
+                  className="clip-export-accordion-trigger"
+                  aria-expanded={openCustomSections.encoding}
+                  data-testid="export-custom-toggle-encoding"
+                  onClick={() => toggleCustomSection("encoding")}
+                >
+                  <span className="flex items-center gap-2">
+                    <ChevronRight
+                      size={14}
+                      className={cn("clip-export-chevron text-fg-muted", openCustomSections.encoding && "is-open")}
+                      aria-hidden
+                    />
+                    <span>{t("Encoding & color")}</span>
+                  </span>
+                  <span className={cn("text-[11.5px] font-normal tabular-nums", encoderBlocked ? "text-status-warning" : "text-fg-muted")}>
+                    {`${customSettings.codec.toUpperCase()}${!["prores", "dnxhr", "xdcamhd422", "avcintra100"].includes(customSettings.codec) ? `  ${customSettings.bitrate} kbps` : ""}  ${customSettings.hdr && customSettings.hdr !== "none" ? customSettings.hdr.toUpperCase() : "SDR"}`}
+                  </span>
+                </button>
+                <div className="clip-export-accordion-body" hidden={!openCustomSections.encoding}>
+                <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1.5">
                     <Label
                       htmlFor="export-codec"
@@ -1976,70 +2097,6 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                       </SelectContent>
                     </Select>
                   </div>
-
-                  {(customSettings.codec === "prores" || customSettings.codec === "dnxhr") && (
-                    <div className="space-y-1.5" data-testid="export-pro-profile">
-                      <Label htmlFor="export-pro-profile" className="text-[11px] text-fg-2">
-                        {customSettings.codec === "prores" ? t("ProRes profile") : t("DNxHR profile")}
-                      </Label>
-                      <Select
-                        value={
-                          customSettings.codec === "prores"
-                            ? (customSettings.proresProfile ?? "hq")
-                            : (customSettings.dnxhrProfile ?? "hq")
-                        }
-                        onValueChange={(value) =>
-                          setCustomSettings(
-                            customSettings.codec === "prores"
-                              ? {
-                                  ...customSettings,
-                                  proresProfile: value as NonNullable<VideoExportSettings["proresProfile"]>,
-                                  alpha: value === "4444" || value === "4444xq" ? customSettings.alpha : undefined,
-                                }
-                              : { ...customSettings, dnxhrProfile: value as NonNullable<VideoExportSettings["dnxhrProfile"]> },
-                          )
-                        }
-                      >
-                        <SelectTrigger id="export-pro-profile" aria-label={t("Codec profile")} className="h-8 w-full text-xs">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {(customSettings.codec === "prores"
-                            ? [
-                                { value: "proxy", label: "422 Proxy" },
-                                { value: "lt", label: "422 LT" },
-                                { value: "standard", label: "422" },
-                                { value: "hq", label: "422 HQ" },
-                                { value: "4444", label: "4444" },
-                                { value: "4444xq", label: "4444 XQ" },
-                              ]
-                            : [
-                                { value: "lb", label: "LB (proxy)" },
-                                { value: "sq", label: "SQ" },
-                                { value: "hq", label: "HQ (8-bit 4:2:2)" },
-                                { value: "hqx", label: "HQX (10-bit 4:2:2)" },
-                                { value: "444", label: "444 (10-bit 4:4:4)" },
-                              ]
-                          ).map((option) => (
-                            <SelectItem key={option.value} value={option.value} className="text-xs">
-                              {t(option.label)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      {customSettings.codec === "prores" &&
-                        (customSettings.proresProfile === "4444" || customSettings.proresProfile === "4444xq") && (
-                          <label className="flex items-center gap-2 pt-1 text-[11px] text-fg-2">
-                            <Switch
-                              checked={customSettings.alpha === true}
-                              onCheckedChange={(checked) => setCustomSettings({ ...customSettings, alpha: checked || undefined })}
-                              aria-label={t("Write alpha channel")}
-                            />
-                            {t("Write alpha channel (transparent background)")}
-                          </label>
-                        )}
-                    </div>
-                  )}
 
                   <div className="space-y-1.5" data-testid="export-hdr-control">
                     <Label
@@ -2133,104 +2190,6 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                       )}
                   </div>
 
-                  <ExportBroadcastOptions
-                    settings={customSettings}
-                    onChange={setCustomSettings}
-                    isDesktop={isDesktop}
-                    sequenceStartTimecode={sequenceStartTimecode}
-                  />
-
-                  <div className="space-y-1.5">
-                    <Label
-                      htmlFor="export-resolution"
-                      className="text-[11px] text-fg-2"
-                    >
-                      {t("Resolution")}
-                    </Label>
-                    <Select
-                      value={`${customSettings.width}x${customSettings.height}`}
-                      onValueChange={(value) => {
-                        const [w, h] = value.split("x").map(Number);
-                        setCustomSettings({
-                          ...customSettings,
-                          width: w,
-                          height: h,
-                        });
-                      }}
-                    >
-                      <SelectTrigger
-                        id="export-resolution"
-                        className="h-8 w-full text-xs"
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {resolutionOptions.map((option) => (
-                          <SelectItem
-                            key={option.value}
-                            value={option.value}
-                            className="text-xs"
-                          >
-                            {t(option.label)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label
-                      htmlFor="export-frame-rate"
-                      className="text-[11px] text-fg-2"
-                    >
-                      {t("Frame rate")}
-                    </Label>
-                    <Select
-                      value={String(customSettings.frameRate)}
-                      onValueChange={(value) =>
-                        setCustomSettings({
-                          ...customSettings,
-                          frameRate: Number(value),
-                        })
-                      }
-                    >
-                      <SelectTrigger
-                        id="export-frame-rate"
-                        className="h-8 w-full text-xs"
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {frameRateOptions.map((option) => (
-                          <SelectItem
-                            key={option.value}
-                            value={option.value}
-                            className="text-xs"
-                          >
-                            {t(option.label)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-              </section>
-
-              <section className="rounded-[10px] border border-border bg-bg-1 p-4">
-                <div className="mb-4 flex items-center gap-2.5">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-md bg-bg-2 text-fg-2">
-                    <Gauge size={14} aria-hidden />
-                  </span>
-                  <div>
-                    <h4 className="text-[12px] font-semibold text-fg">
-                      {t("Quality & encoding")}
-                    </h4>
-                    <p className="text-[10px] text-fg-muted">
-                      {t("Balance output quality, speed, and file size")}
-                    </p>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1.5">
                     <Label
                       htmlFor="export-bitrate"
@@ -2259,6 +2218,18 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                     />
                   </div>
 
+                  {["h264", "h265", "av1"].includes(customSettings.codec) && (
+                    <EncoderPicker
+                      codec={customSettings.codec}
+                      width={customSettings.width}
+                      height={customSettings.height}
+                      frameRate={customSettings.frameRate}
+                      value={customSettings.encoderChoice ?? "auto"}
+                      onChange={(encoderChoice) => setCustomSettings((current) => ({ ...current, encoderChoice }))}
+                      onBlockedChange={setEncoderBlocked}
+                    />
+                  )}
+
                   {!["prores", "dnxhr", "xdcamhd422", "avcintra100", "av1"].includes(customSettings.codec) && (
                     <div className="col-span-2 grid grid-cols-2 gap-4" data-testid="export-rate-control">
                       <div className="space-y-1.5">
@@ -2267,6 +2238,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                         </Label>
                         <select
                           id="export-rate-control"
+                          title={t("Target bitrate holds the average near the Bitrate above and keeps peaks under the max. The desktop app applies both; the browser applies the average only. Two-pass (desktop, H.264 / H.265) analyses the whole timeline first, keeps a lossless copy on disk, then encodes it to hit the target more precisely; it takes about twice as long and, on clips shorter than about 10 seconds, can overshoot the target by 6-7 %. Not available with Rec.2020 / HDR sequences. AV1 exports use constant quality.")}
                           value={effectiveRateControl(customSettings)}
                           onChange={(event) => {
                             const picked = event.currentTarget.value;
@@ -2313,61 +2285,12 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                           />
                         </div>
                       )}
-                      <p className="col-span-2 text-[10px] leading-snug text-fg-muted">
-                        {t("Target bitrate holds the average near the Bitrate above and keeps peaks under the max. The desktop app applies both; the browser applies the average only. Two-pass (desktop, H.264 / H.265) analyses the whole timeline first, keeps a lossless copy on disk, then encodes it to hit the target more precisely; it takes about twice as long and, on clips shorter than about 10 seconds, can overshoot the target by 6-7 %. Not available with Rec.2020 / HDR sequences. AV1 exports use constant quality.")}
-                      </p>
                     </div>
-                  )}
-
-                  <div>
-                    <div className="space-y-2">
-                      <Label
-                        htmlFor="export-quality"
-                        className="text-[11px] text-fg-2"
-                      >
-                        {t("Quality")}
-                      </Label>
-                      <Slider
-                        id="export-quality"
-                        aria-label={t("Quality")}
-                        value={[customSettings.quality]}
-                        onValueChange={([value]) =>
-                          ((quality: number) =>
-                            setCustomSettings({
-                              ...customSettings,
-                              quality,
-                            }))(value)
-                        }
-                        min={50}
-                        max={100}
-                        step={1}
-                        className="py-1"
-                      />
-                    </div>
-                    <div className="mt-1 flex justify-between text-[10px] text-fg-muted">
-                      <span>{t("Smaller")}</span>
-                      <span className="font-semibold text-fg-2">
-                        {customSettings.quality}%
-                      </span>
-                      <span>{t("Better")}</span>
-                    </div>
-                  </div>
-
-                  {["h264", "h265", "av1"].includes(customSettings.codec) && (
-                    <EncoderPicker
-                      codec={customSettings.codec}
-                      width={customSettings.width}
-                      height={customSettings.height}
-                      frameRate={customSettings.frameRate}
-                      value={customSettings.encoderChoice ?? "auto"}
-                      onChange={(encoderChoice) => setCustomSettings((current) => ({ ...current, encoderChoice }))}
-                      onBlockedChange={setEncoderBlocked}
-                    />
                   )}
 
                   {isDesktop && (
-                    <div className="col-span-2 border-t border-border pt-4">
-                      <span className="text-fg-2 font-bold block mb-2 text-[11px]">
+                    <div className="col-span-2 border-t border-border pt-3">
+                      <span className="mb-2 block text-[11px] font-semibold text-fg-2">
                         {t("Export mode")}
                       </span>
                       <RadioGroup
@@ -2404,7 +2327,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                               "relative block cursor-pointer rounded-md border border-border bg-bg-1 text-fg transition-colors hover:bg-bg-2 focus-within:ring-2 focus-within:ring-ring",
                               customSettings.encodeMode === value &&
                                 "border-accent bg-selected shadow-[0_0_0_1px_var(--accent)]",
-                              "min-h-[58px] px-3 py-2.5 text-left",
+                              "min-h-[54px] px-3 py-2 text-left",
                             )}
                             htmlFor={`export-encoding-${value}`}
                           >
@@ -2417,7 +2340,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                             <span className="block text-[11px] font-semibold text-fg">
                               {t(label)}
                             </span>
-                            <span className="mt-0.5 block text-[9px] leading-3 text-fg-muted">
+                            <span className="mt-0.5 block text-[10px] leading-3 text-fg-muted">
                               {t(hint)}
                             </span>
                           </Label>
@@ -2426,20 +2349,33 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                     </div>
                   )}
                 </div>
+                </div>
               </section>
 
-              <section className="rounded-[10px] border border-border bg-bg-1 p-4">
-                <div className="mb-4 flex items-center gap-2.5">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-md bg-bg-2 text-fg-2">
-                    <Music size={14} aria-hidden />
+              <section className="clip-export-accordion" data-testid="export-custom-section-audio">
+                <button
+                  type="button"
+                  className="clip-export-accordion-trigger"
+                  aria-expanded={openCustomSections.audio}
+                  data-testid="export-custom-toggle-audio"
+                  onClick={() => toggleCustomSection("audio")}
+                >
+                  <span className="flex items-center gap-2">
+                    <ChevronRight
+                      size={14}
+                      className={cn("clip-export-chevron text-fg-muted", openCustomSections.audio && "is-open")}
+                      aria-hidden
+                    />
+                    <span>{t("Audio")}</span>
                   </span>
-                  <div>
-                    <h4 className="text-[12px] font-semibold text-fg">{t("Audio")}</h4>
-                    <p className="text-[10px] text-fg-muted">
-                      {t("Format, sample rate, and bitrate")}
-                    </p>
-                  </div>
-                </div>
+                  <span className="text-[11.5px] font-normal tabular-nums text-fg-muted">
+                    {!hasAudio
+                      ? t("No audio")
+                      : `${customSettings.audioSettings.format.toUpperCase()}  ${(customSettings.audioSettings.sampleRate / 1000).toFixed(customSettings.audioSettings.sampleRate % 1000 === 0 ? 0 : 1)} kHz  ${customSettings.audioSettings.bitrate} kbps`}
+                  </span>
+                </button>
+                {openCustomSections.audio && (
+                <div className="clip-export-accordion-body space-y-3">
                 <div className="grid grid-cols-3 gap-2">
                   {!isDesktop ? (
                     <div className="space-y-1 text-[11px]">
@@ -2762,34 +2698,79 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                     </div>
                   )}
                 </div>
+
+                {!canvasMode && <ExportStemsSection onQueued={onClose} />}
+                </div>
+                )}
               </section>
 
-              {!canvasMode && <ExportStemsSection onQueued={onClose} />}
+              <section className="clip-export-accordion" data-testid="export-custom-section-captions">
+                <button
+                  type="button"
+                  className="clip-export-accordion-trigger"
+                  aria-expanded={openCustomSections.captions}
+                  data-testid="export-custom-toggle-captions"
+                  onClick={() => toggleCustomSection("captions")}
+                >
+                  <span className="flex items-center gap-2">
+                    <ChevronRight
+                      size={14}
+                      className={cn("clip-export-chevron text-fg-muted", openCustomSections.captions && "is-open")}
+                      aria-hidden
+                    />
+                    <span>{t("Captions")}</span>
+                  </span>
+                  <span className="text-[11.5px] font-normal tabular-nums text-fg-muted">
+                    {subtitles.length > 0 ? t("{0} captions", [subtitles.length]) : t("None")}
+                  </span>
+                </button>
+                {openCustomSections.captions && (
+                  <div className="clip-export-accordion-body">
+                    <ExportCaptionOptions
+                      subtitles={subtitles}
+                      value={captionExport}
+                      onChange={setCaptionExport}
+                      allowSidecars={!canvasMode}
+                      format={customSettings.format}
+                      isDesktop={isDesktop}
+                      frameRate={customSettings.frameRate}
+                    />
+                  </div>
+                )}
+              </section>
 
-              <ExportCaptionOptions
-                subtitles={subtitles}
-                value={captionExport}
-                onChange={setCaptionExport}
-                allowSidecars={!canvasMode}
-                format={customSettings.format}
-                isDesktop={isDesktop}
-                frameRate={customSettings.frameRate}
-              />
-
-              <section className="rounded-[10px] border border-border bg-bg-1 p-4">
+              <section className="clip-export-accordion" data-testid="export-custom-section-enhance">
+                <button
+                  type="button"
+                  className="clip-export-accordion-trigger"
+                  aria-expanded={openCustomSections.enhance}
+                  data-testid="export-custom-toggle-enhance"
+                  onClick={() => toggleCustomSection("enhance")}
+                >
+                  <span className="flex items-center gap-2">
+                    <ChevronRight
+                      size={14}
+                      className={cn("clip-export-chevron text-fg-muted", openCustomSections.enhance && "is-open")}
+                      aria-hidden
+                    />
+                    <span>{t("Enhance quality")}</span>
+                  </span>
+                  <span className="text-[11.5px] font-normal tabular-nums text-fg-muted">
+                    {customSettings.upscaling?.enabled
+                      ? `${t("On")} ${Math.round((customSettings.upscaling.sharpening ?? 0.3) * 100)}%`
+                      : t("Off")}
+                  </span>
+                </button>
+                {openCustomSections.enhance && (
+                <div className="clip-export-accordion-body space-y-4">
                 <div className="flex items-center justify-between gap-4">
-                  <div className="flex items-center gap-2.5">
-                    <span className="flex h-7 w-7 items-center justify-center rounded-md bg-accent/10 text-accent">
-                      <Zap size={14} aria-hidden />
-                    </span>
-                    <div>
-                      <h4 className="text-[12px] font-semibold text-fg">
-                        {t("Enhance quality")}
-                      </h4>
-                      <p className="text-[10px] text-fg-muted">
-                        {t("Sharpen exports above the source resolution")}
-                      </p>
-                    </div>
+                  <div>
+                    <h4 className="text-[12px] font-semibold text-fg">
+                      {t("Enhance quality")}
+                    </h4>
+                    <p className="text-[11px] text-fg-muted">
+                      {t("Sharpen exports above the source resolution")}
+                    </p>
                   </div>
                   <Switch
                     aria-label={t("Enhance quality with upscaling")}
@@ -2807,7 +2788,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                 </div>
 
                 {customSettings.upscaling?.enabled && (
-                  <div className="mt-4 space-y-4 border-t border-border pt-4">
+                  <div className="space-y-4 border-t border-border pt-4">
                     <div>
                       <span className="text-fg-2 block mb-2 text-[10px] font-semibold">
                         {t("Quality Mode")}
@@ -2874,14 +2855,13 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                             ),
                           ]}
                           onValueChange={([value]) =>
-                            ((value: number) =>
-                              setCustomSettings({
-                                ...customSettings,
-                                upscaling: {
-                                  ...customSettings.upscaling!,
-                                  sharpening: value / 100,
-                                },
-                              }))(value)
+                            setCustomSettings({
+                              ...customSettings,
+                              upscaling: {
+                                ...customSettings.upscaling!,
+                                sharpening: value / 100,
+                              },
+                            })
                           }
                           min={0}
                           max={100}
@@ -2906,6 +2886,8 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                     </p>
                   </div>
                 )}
+                </div>
+                )}
               </section>
             </div>
           </TabsContent>
@@ -2920,167 +2902,208 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
             />
           </TabsContent>
 
-          {deviceProfile && (
-            <Collapsible
-              open={showDeviceInfo}
-              onOpenChange={setShowDeviceInfo}
-              className="export-device-estimate shrink-0 border-t border-border bg-bg-1 px-5 py-2.5"
-            >
-              <div className="export-device-estimate-row flex items-center justify-between gap-4">
-                <CollapsibleTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="-ml-2 h-7 text-[11px] text-fg-muted [&_svg]:size-3"
-                    type="button"
-                    aria-label={t("Show device export estimate details")}
-                  >
-                    <Cpu size={12} />
-                    <span>{formatDeviceSummary(deviceProfile, t)}</span>
-                    <Info size={10} className="text-fg-muted" />
-                  </Button>
-                </CollapsibleTrigger>
+          <section className="clip-export-more-section shrink-0" aria-label={t("More export options")}>
+            <div className="clip-export-more-bar">
+              <button
+                type="button"
+                className="clip-export-more-toggle"
+                data-testid="export-more-options-toggle"
+                aria-expanded={showMoreOptions}
+                onClick={() => setShowMoreOptions((current) => !current)}
+              >
+                <ChevronRight
+                  size={13}
+                  className={cn("clip-export-chevron", showMoreOptions && "is-open")}
+                  aria-hidden
+                />
+                <span>{t("More options")}</span>
+                {timecodeBurnIn.enabled && activeTab !== "stills" ? (
+                  <span className="clip-export-active-chip">{t("Burn in timecode")}</span>
+                ) : null}
+                {!canvasMode && !isDesktop && delivery === "file" ? (
+                  <span className="clip-export-active-chip">{t("Choose a file location")}</span>
+                ) : null}
+              </button>
 
-                {timeEstimate && (
-                  <div className="export-estimate-actions flex items-center gap-3">
-                    <div className="flex items-center gap-1.5 rounded-full bg-bg-2 px-2.5 py-1 text-[11px]">
-                      {timeEstimate.confidence === "measured" ? (
-                        <CheckCircle
-                          size={12}
-                          className="text-status-success"
-                        />
-                      ) : (
-                        <Gauge size={12} className="text-status-warning" />
-                      )}
-                      <span className="text-fg-muted">{t("Estimate")}</span>
-                      <span className="font-semibold text-fg">
-                        {formatExportTime(timeEstimate.seconds, t)}
-                      </span>
-                    </div>
-
-                    {shouldRecommendBenchmark(deviceProfile) &&
-                      !isBenchmarking && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 text-[10px] text-accent [&_svg]:size-3"
-                          onClick={handleRunBenchmark}
-                          type="button"
-                          aria-label={t("Get accurate estimate")}
-                        >
-                          <Zap size={10} />
-                          {t("Get accurate estimate")}
-                        </Button>
-                      )}
-
-                    {isBenchmarking && !benchmarkProgress && (
-                      <span role="status" className="text-[10px] text-fg-muted">
-                        {t("Benchmark in progress…")}
-                      </span>
-                    )}
-                    {isBenchmarking && benchmarkProgress && (
-                      <div className="flex items-center gap-2 text-[10px] text-fg-muted">
-                        <Progress
-                          aria-label={t("Export benchmark progress")}
-                          value={benchmarkProgress.progress * 100}
-                          className="h-1 w-16"
-                        />
-                        <span>{t("Testing...")}</span>
-                      </div>
-                    )}
+              <div className="flex items-center gap-2">
+                {validMarkedRange && (
+                  <div className="clip-export-inline-range" role="group" aria-label={t("Export section")}>
+                    <button
+                      type="button"
+                      aria-pressed={exportSection === "all"}
+                      onClick={() => setExportSection("all")}
+                    >
+                      {t("Entire timeline")}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={exportSection === "range"}
+                      onClick={() => setExportSection("range")}
+                    >
+                      {t("Marked In/Out")}
+                    </button>
+                  </div>
+                )}
+                {isBenchmarking && !benchmarkProgress && (
+                  <span role="status" className="text-[11px] text-fg-muted">
+                    {t("Benchmark in progress…")}
+                  </span>
+                )}
+                {isBenchmarking && benchmarkProgress && (
+                  <div className="flex items-center gap-2 text-[11px] text-fg-muted">
+                    <Progress
+                      aria-label={t("Export benchmark progress")}
+                      value={benchmarkProgress.progress * 100}
+                      className="h-1 w-16"
+                    />
+                    <span>{t("Testing...")}</span>
                   </div>
                 )}
               </div>
-
-              <CollapsibleContent className="mt-2 grid grid-cols-3 gap-4 rounded-lg bg-bg-2 px-3 py-2.5 text-[10px]">
-                <div>
-                  <span className="text-fg-muted">CPU</span>
-                  <span className="text-[12px] leading-5 font-bold block text-fg">
-                    {t("{0} cores", [deviceProfile.cpu.cores])}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-fg-muted">GPU</span>
-                  <span className="text-[12px] leading-5 font-bold block truncate text-fg">
-                    {deviceProfile.gpu.renderer !== "Unknown"
-                      ? deviceProfile.gpu.renderer
-                          .replace(/ANGLE \(|, .*\)/g, "")
-                          .replace(/Direct3D11.*$/g, "")
-                          .trim()
-                      : t("Unknown")}
-                  </span>
-                  <span className="text-fg-2 font-normal block text-[9px]">
-                    {deviceProfile.gpu.hasHardwareEncoding
-                      ? t("HW Encode")
-                      : t("Software only")}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-fg-muted">{t("Codecs")}</span>
-                  <div className="flex flex-wrap gap-1">
-                    {codecRecommendations.slice(0, 3).map((rec) => (
-                      <span
-                        key={rec.codec}
-                        className={`px-1 py-0.5 rounded text-[9px] ${
-                          rec.speedRating === "fast"
-                            ? "bg-status-success/15 text-status-success"
-                            : rec.speedRating === "medium"
-                              ? "bg-status-warning/15 text-status-warning"
-                              : "bg-status-error/15 text-status-error"
-                        }`}
-                      >
-                        {rec.codec.toUpperCase()}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </CollapsibleContent>
-            </Collapsible>
-          )}
-        </Tabs>
-        <DialogFooter className="export-dialog-footer shrink-0 flex-col items-stretch gap-2 border-t border-border px-5 py-3 sm:flex-col sm:items-stretch sm:space-x-0">
-          {!canvasMode && !isDesktop && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <div className="flex items-center gap-2">
-                <Label
-                  htmlFor="export-save-video"
-                  className="text-[11px] text-fg-2"
-                >
-                  {t("Save video")}
-                </Label>
-                <Select
-                  value={delivery}
-                  onValueChange={(value) =>
-                    setDelivery(value as ExportDeliveryMode)
-                  }
-                >
-                  <SelectTrigger
-                    id="export-save-video"
-                    className="h-8 w-[220px] text-xs"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {[
-                      { value: "download", label: "Download to this device" },
-                      { value: "file", label: "Choose a file location" },
-                    ].map((option) => (
-                      <SelectItem
-                        key={option.value}
-                        value={option.value}
-                        className="text-xs"
-                      >
-                        {t(option.label)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <p className="min-w-0 flex-1 text-[11px] text-fg-muted">
-                {t("Choose a file location to stream large exports straight to disk.")}
-              </p>
             </div>
-          )}
+
+            {showMoreOptions && (
+              <div className="clip-export-more-panel">
+                <fieldset className="clip-export-more-row">
+                  <legend className="sr-only">{t("Export section")}</legend>
+                  <span className="text-[12px] font-medium text-fg">
+                    {t("Export section")}
+                  </span>
+                  <RadioGroup
+                    aria-label={t("Export section")}
+                    name="export-section"
+                    orientation="horizontal"
+                    value={exportSection}
+                    onValueChange={(value) =>
+                      setExportSection(value as "all" | "range")
+                    }
+                    className="flex flex-wrap items-center gap-4 text-[12px] text-fg"
+                  >
+                    <Label className="flex items-center gap-1.5 text-xs">
+                      <RadioGroupItem
+                        value="all"
+                        aria-label={t("Entire timeline")}
+                        className="size-3.5 [&_svg]:size-2"
+                      />
+                      {t("Entire timeline")}
+                    </Label>
+                    <Label
+                      className={`flex items-center gap-1.5 text-xs ${!validMarkedRange ? "text-fg-muted" : ""}`}
+                    >
+                      <RadioGroupItem
+                        value="range"
+                        aria-label={t("Marked In/Out")}
+                        disabled={!validMarkedRange}
+                        className="size-3.5 [&_svg]:size-2"
+                      />
+                      {t("Marked In/Out")}
+                    </Label>
+                    <span className="text-[11px] tabular-nums text-fg-muted">
+                      {validMarkedRange
+                        ? `${formatFrameTimecode(validMarkedRange.startTime, frameRate)} – ${formatFrameTimecode(validMarkedRange.endTime, frameRate)}`
+                        : t("Mark In and Out on the timeline to export a section.")}
+                    </span>
+                  </RadioGroup>
+                </fieldset>
+
+                {!canvasMode && !isDesktop && (
+                  <div className="clip-export-more-row">
+                    <Label
+                      htmlFor="export-save-video"
+                      className="text-[12px] font-medium text-fg"
+                    >
+                      {t("Save video")}
+                    </Label>
+                    <Select
+                      value={delivery}
+                      onValueChange={(value) =>
+                        setDelivery(value as ExportDeliveryMode)
+                      }
+                    >
+                      <SelectTrigger
+                        id="export-save-video"
+                        className="h-8 w-[200px] text-xs"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {[
+                          { value: "download", label: "Download to this device" },
+                          { value: "file", label: "Choose a file location" },
+                        ].map((option) => (
+                          <SelectItem
+                            key={option.value}
+                            value={option.value}
+                            className="text-xs"
+                          >
+                            {t(option.label)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
+                {activeTab !== "stills" && (
+                  <TimecodeBurnInControl value={timecodeBurnIn} onChange={setTimecodeBurnIn} />
+                )}
+
+                {duration > 0 && activeTab !== "stills" && (
+                  <UsePreviewsToggle
+                    checked={usePreviews}
+                    onCheckedChange={setUsePreviews}
+                    settings={effectiveSettings}
+                    projectWidth={projectWidth}
+                    projectHeight={projectHeight}
+                  />
+                )}
+
+                {deviceProfile && (
+                  <div className="export-device-estimate border-t border-border pt-2.5">
+                    <div className="export-device-estimate-row flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11.5px] text-fg-2">
+                        <Cpu size={13} className="shrink-0 text-fg-muted" aria-hidden />
+                        <span>{formatDeviceSummary(deviceProfile, t)}</span>
+                        <span className="text-fg-muted">
+                          {deviceProfile.gpu.hasHardwareEncoding
+                            ? t("HW Encode")
+                            : t("Software only")}
+                        </span>
+                        <span className="flex flex-wrap gap-1">
+                          {codecRecommendations.slice(0, 3).map((rec) => (
+                            <span
+                              key={rec.codec}
+                              className="rounded bg-bg-2 px-1.5 py-0.5 text-[10px] text-fg-2"
+                            >
+                              {rec.codec.toUpperCase()}
+                            </span>
+                          ))}
+                        </span>
+                      </div>
+                      <div className="export-estimate-actions flex items-center gap-2">
+                        {shouldRecommendBenchmark(deviceProfile) &&
+                          !isBenchmarking && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="clip-export-disclosure-pill h-7 text-[11px] text-fg [&_svg]:size-3"
+                              onClick={handleRunBenchmark}
+                              type="button"
+                              aria-label={t("Get accurate estimate")}
+                            >
+                              <Zap size={11} aria-hidden />
+                              <span>{t("Get accurate estimate")}</span>
+                            </Button>
+                          )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        </Tabs>
+        <DialogFooter className="export-dialog-footer shrink-0 flex-col items-stretch gap-2 sm:flex-col sm:items-stretch sm:space-x-0">
           {!isDesktop && (checkingCapability || capabilityError) && (
             <p role="status" className="text-[11px] text-fg-muted">
               {checkingCapability
@@ -3104,6 +3127,22 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
               {validationError}
             </Alert>
           )}
+          {encoderBlocked && activeTab === "custom" && !openCustomSections.encoding && (
+            <Alert
+              role="alert"
+              data-testid="encoder-blocked-banner"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-warning/30 bg-status-warning/10 px-3 py-2 text-[11px] text-status-warning"
+            >
+              <span>{t("Choose another encoder to export.")}</span>
+              <button
+                type="button"
+                className="underline"
+                onClick={() => setOpenCustomSections((current) => ({ ...current, encoding: true }))}
+              >
+                {t("Encoding & color")}
+              </button>
+            </Alert>
+          )}
           {webExportAdjustment?.wasAdjusted && (
             <Alert
               role="alert"
@@ -3114,10 +3153,13 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                 className="mt-0.5 shrink-0"
                 aria-hidden
               />
-              {t("Browser safety limits will export this video at")}{" "}
-              {webExportAdjustment.settings.width}×
-              {webExportAdjustment.settings.height} •{" "}
-              {webExportAdjustment.settings.frameRate}{t("fps.")}
+              <span>{t("Browser safety limits will export this video at")}</span>
+              <span className="tabular-nums">
+                {webExportAdjustment.settings.width}×{webExportAdjustment.settings.height}
+              </span>
+              <span className="tabular-nums">
+                {webExportAdjustment.settings.frameRate} {t("fps.")}
+              </span>
             </Alert>
           )}
           {guardrailActive && (
@@ -3153,16 +3195,17 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
               )}
             </Alert>
           )}
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11px] text-fg-muted">
+          <div className="clip-export-footer-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div className="clip-export-footer-meta flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] tabular-nums text-fg-2">
               {duration > 0 && (
                 <>
-                  <div className="flex items-center gap-1 rounded-full bg-bg-2 px-2.5 py-1">
-                    <Clock size={12} />
+                  <span className="inline-flex items-center gap-1">
+                    <Clock size={12} className="text-fg-muted" aria-hidden />
                     {formatDuration(duration)}
-                  </div>
-                  <div className="flex items-center gap-1 rounded-full bg-bg-2 px-2.5 py-1">
-                    <HardDrive size={12} />~
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <HardDrive size={12} className="text-fg-muted" aria-hidden />
+                    ~
                     {activeTab === "reduce" && reducePlan
                       ? formatBytes(reduceEstimatedBytes)
                       : activeTab === "presets" && selectedPreset && "width" in selectedPreset.settings
@@ -3174,31 +3217,26 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                             : customSettings.bitrate,
                           duration,
                         )}
-                  </div>
-                  <UsePreviewsToggle
-                    checked={usePreviews}
-                    onCheckedChange={setUsePreviews}
-                    settings={effectiveSettings}
-                    projectWidth={projectWidth}
-                    projectHeight={projectHeight}
-                  />
-                  {timeEstimate &&
-                    deviceProfile?.encoding[
-                      customSettings.codec as keyof typeof deviceProfile.encoding
-                    ]?.hardware && (
-                      <div className="flex items-center gap-1 text-green-500">
-                        <Zap size={12} />
-                        {t("Hardware accelerated")}
-                      </div>
-                    )}
+                  </span>
+                  {timeEstimate && (
+                    <button
+                      type="button"
+                      className="clip-export-estimate-link inline-flex items-center gap-1"
+                      onClick={() => setShowMoreOptions(true)}
+                      aria-label={t("Show device export estimate details")}
+                    >
+                      <Gauge size={12} className="text-fg-muted" aria-hidden />
+                      <span>{formatExportTime(timeEstimate.seconds, t)}</span>
+                    </button>
+                  )}
                 </>
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="clip-export-footer-actions ml-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-2">
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-8 text-xs text-fg-2"
+                className="clip-export-footer-cancel"
                 onClick={onClose}
                 type="button"
                 aria-label={t("Cancel")}
@@ -3209,14 +3247,14 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                 <Button
                   variant="secondary"
                   size="sm"
-                  className="h-8 text-xs"
+                  className="clip-export-footer-queue"
                   onClick={handleAddToQueue}
                   type="button"
                   aria-label={t("Add to queue")}
                   disabled={exportDisabled}
                 >
                   <span className="flex h-4 w-4 shrink-0 items-center justify-center">
-                    <ListPlus size={16} aria-hidden />
+                    <ListPlus size={15} aria-hidden />
                   </span>
                   <span className="truncate">{t("Add to queue")}</span>
                 </Button>
@@ -3224,22 +3262,21 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
               {activeTab !== "stills" && <Button
                 variant="default"
                 size="sm"
-                className="h-8 text-xs"
+                className="clip-export-footer-primary"
                 onClick={handleExport}
                 type="button"
                 aria-label={
-                  (activeTab === "reduce"
-                    ? "Compress & Export"
-                    : "Export Video"
-                  ).trim() || undefined
+                  activeTab === "reduce"
+                    ? t("Compress & Export")
+                    : t("Export Video")
                 }
                 disabled={exportDisabled}
               >
                 <span className="flex h-4 w-4 shrink-0 items-center justify-center">
                   {activeTab === "reduce" ? (
-                    <Minimize2 size={16} aria-hidden />
+                    <Minimize2 size={14} aria-hidden />
                   ) : (
-                    <Play size={16} aria-hidden />
+                    <Play size={14} aria-hidden />
                   )}
                 </span>
                 <span className="truncate">

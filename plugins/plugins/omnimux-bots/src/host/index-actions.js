@@ -53,6 +53,7 @@ export function hasV2CreateFields(input) {
     || input.workDir !== undefined
     || input.extraDirs !== undefined
     || input.skillDirs !== undefined
+    || input.envProfileId !== undefined
     || input.sectionId !== undefined
     || input.section !== undefined
     || input.main !== undefined

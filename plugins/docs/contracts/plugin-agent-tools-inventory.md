@@ -47,8 +47,8 @@ superseded_by: null
 | 统计指标 | 数值 | 说明 |
 |---|---|---|
 | **活跃插件总数** | 15 个 | 当前工作区包含 `ctx.tools` 工具注册的活跃产品插件与中枢 |
-| **已注册 Agent 工具总数** | 239 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
-| **中枢与核心域插件** | 5 个 | `omnimux` (58 tools), `omnimux-bots` (30 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (13 tools), `omnimux-clip` (18 tools) |
+| **已注册 Agent 工具总数** | 240 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
+| **中枢与核心域插件** | 5 个 | `omnimux` (58 tools), `omnimux-bots` (31 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (13 tools), `omnimux-clip` (18 tools) |
 | **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-social` (15), `omnimux-inspiration` (12), `omnimux-influencer` (10), `omnimux-assets` (8), `omnimux-products` (7), `omnimux-video` (5), `omnimux-analytics` (2), `omnimux-viewer` (1) |
 
 ---
@@ -400,6 +400,7 @@ superseded_by: null
 | 查询可用于 Bot 的模型清单（含本地 CLI 引擎与思考强度档位） | 模型选择器 / `GET /omnimux/bots/models` | `omnimux_bot_list_models` | L2 | `Implemented` | 否 |
 | 仅主 Bot 可用：按精确 ID 删除一个空白侧栏分组（不移动或删除条目） | 侧栏分组清理 | `omnimux_bot_delete_section` | L1 | `Implemented` | 否 (仅删除空分组，不移动或删除条目) |
 | 枚举指定工作区或查看 Bot 已绑定生效技能及断链、循环符号链接与无效元数据告警（隐私 Bot 对他人拦截） | 检查器技能来源 / `GET /omnimux/bots/skills`、`POST /omnimux/bots/skills/scan` | `omnimux_bot_workspace_skills` | L2 | `Implemented` | 否 |
+| 列出、查看、校验或（仅主 Bot）保存与删除共享非敏感运行环境配置和声明式探针（删除需二次确认并清理 Bot/群绑定） | 团队设置「运行环境」 / `GET/POST /omnimux/bots/env-profiles`、`DELETE /omnimux/bots/env-profiles/:id`、`POST /omnimux/bots/env-profiles/:id/check` | `omnimux_bot_env` | L1 | `Implemented` | 条件 (`action=delete` 需 `confirm: true`) |
 | 仅主 Bot 可用：新建 2 至 12 名非隐私成员群聊，配置管理员、回复模式、公告、工作目录与共享技能目录并返回完整成员名映射与配置回执 | 新建群聊 / `POST /omnimux/bots/groups` | `omnimux_bot_group_create` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 主 Bot 或群管理员可用：修改群聊名称、成员、管理员、回复策略与公告（目录、技能目录与分组仅主 Bot 可改）并返回完整成员名映射与配置回执 | 群聊设置 / `PATCH /omnimux/bots/groups/:id` | `omnimux_bot_group_update` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 仅主 Bot 可用：永久删除群聊并清理账本记录与进行中的成员回合 | 删除群聊确认框 / `DELETE /omnimux/bots/groups/:id` | `omnimux_bot_group_delete` | L1 | `Implemented` | 是 (`confirm: true`) |
@@ -414,7 +415,7 @@ superseded_by: null
 | 检索自有、群聊与团队长期记忆或读取指定主题与索引 | 记忆面板 / `GET /omnimux/bots/memory` | `omnimux_bot_recall` | L2 | `Implemented` | 否 |
 | 将本地 CLI 智能体的待审批操作桥接至用户审批弹窗并回传允许或拒绝决议 | 审批卡片 / 本地 CLI MCP 审批桥 | `omnimux_bot_approve_cli_action` | L1 | `Implemented` | 是 (按动作一次性审批) |
 
-工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，涵盖 M1 团队配置、M3 多 Bot 群聊、M4 长期记忆、M6 本地 CLI 审批桥及跨工作区技能发现全量工具（共 30 项，均声明 `output: { schema, render }`）。DSH 0.4.0-rc.1 通过 `ctx.tools.include` 提供按会话动态筛选的工具源，`get` 与 `getAll` 按当前角色和会话范围判断主对话、群聊与本地 CLI 工具的可见性。缺少作用域时不提供 Bot 工具，执行时再次校验权限，成员隐私开关与引擎切换仅允许用户经 HTTP 修改，群聊删除必须提供 `confirm: true`。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
+工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，涵盖 M1 团队配置、M3 多 Bot 群聊、M4 长期记忆、M6 本地 CLI 审批桥、跨工作区技能发现及共享运行环境配置全量工具（共 31 项，均声明 `output: { schema, render }`）。DSH 0.4.0-rc.1 通过 `ctx.tools.include` 提供按会话动态筛选的工具源，`get` 与 `getAll` 按当前角色和会话范围判断主对话、群聊与本地 CLI 工具的可见性。缺少作用域时不提供 Bot 工具，执行时再次校验权限，成员隐私开关与引擎切换仅允许用户经 HTTP 修改，群聊删除必须提供 `confirm: true`。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
 
 - 群聊发送的工具、HTTP 与原生入口共用持久化和成员投递服务。HTTP 发送与工具使用各自的请求标识，同一调用方在同一群内用同一标识重复提交一致的内容时查回原序号。原生入口按群、原会话和消息标识逐条核对拆批投递，已入账的用户消息只补缺失回显。未确认的原批次保留待核验。新标识的引用即使同文也单独核对，已舍弃的引用标识不用于恢复内容。原生失败恢复使用 `POST /omnimux/bots/groups/:id/relay-retry` 和原生发送记录的 `id`。该路由仅恢复当前群内的原始发送或补回显，不能替其他来源创建新消息。
 - `omnimux_bot_group_post` 和 HTTP 新投递遇到正在停止的收件人时返回冲突，不消耗新请求标识。停止完成后可重试。单成员停止保留其他成员的正常投递。停止前发起的旧核验不能重新唤醒该成员。有序群帖停止时解除对旧会话读取、挂载和图片能力查询的等待。若宿主仍在挂载某位已停止成员的会话，新帖中该成员的邀请保留为待核验，其他成员可继续回复。挂载完成后可单独继续该邀请。若挂载由权限设置等其他入口发起，停止后再次准备成员会话时，对冷读取和挂载的等待受群回复宽限期限制，默认 15 秒。

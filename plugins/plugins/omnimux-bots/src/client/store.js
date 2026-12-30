@@ -17,6 +17,7 @@ const loading = {
   mainBotIds: empty,
   sections: empty,
   rooms: empty,
+  envProfiles: empty,
   roomRows: empty,
   roomSpeakers: emptyObject,
   activeRoomId: undefined,
@@ -227,6 +228,7 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
         mainBotIds: Array.isArray(next.mainBotIds) ? next.mainBotIds : empty,
         sections: Array.isArray(next.sections) ? next.sections : empty,
         rooms: nextRooms,
+        envProfiles: Array.isArray(next.envProfiles) ? next.envProfiles : empty,
         roomRows: nextRoomRows,
         roomSpeakers: snapshotRoomSpeakers(),
         activeRoomId,
@@ -542,6 +544,20 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     async scanSkills({ path, botId, roomId } = {}) {
       const { result } = await request(lifetime.signal, { path, botId, roomId }, `${route}/skills/scan`, undefined, 'POST')
       return result
+    },
+    async readEnvProfiles() {
+      const { result } = await request(lifetime.signal, undefined, `${route}/env-profiles`)
+      return Array.isArray(result?.envProfiles) ? result.envProfiles : empty
+    },
+    async saveEnvProfile(profile) {
+      const result = await mutateSubroute('env-profiles', profile ?? {}, 'POST')
+      return result?.envProfile
+    },
+    deleteEnvProfile(id, { confirm = true } = {}) {
+      return mutateSubroute(`env-profiles/${encodeURIComponent(id)}`, { confirm: confirm === true }, 'DELETE')
+    },
+    checkEnvProfile(id) {
+      return mutateSubroute(`env-profiles/${encodeURIComponent(id)}/check`, {}, 'POST')
     },
     async readPrivateArchives() {
       const { result } = await request(lifetime.signal, undefined, `${route}/private-archives`)

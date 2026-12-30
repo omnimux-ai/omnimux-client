@@ -22,7 +22,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { signManifestBytes } from './sign-release-manifest.mjs'
-import { channelForVersion, compareVersions, parseVersion } from './verify-version-advance.mjs'
+import {
+  assertChannelVersionCompatible,
+  channelForVersion,
+  compareVersions,
+  parseVersion,
+} from './verify-version-advance.mjs'
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const REPO_ROOT = resolve(ROOT_DIR, '..')
@@ -59,6 +64,7 @@ export function parseArgs(argv) {
   }
   return {
     version: value('--version'),
+    channel: value('--channel'),
     dir: value('--dir'),
     requirePlatforms: value('--require-platforms'),
     baseUrl: value('--base-url') ?? process.env.OMNIMUX_DIST_BASE_URL ?? DEFAULT_BASE_URL,
@@ -75,6 +81,7 @@ export function parseArgs(argv) {
     requireSignature: argv.includes('--require-signature'),
     partial: argv.includes('--partial'),
     check: argv.includes('--check'),
+    json: argv.includes('--json'),
   }
 }
 
@@ -83,10 +90,7 @@ function splitPlatforms(value) {
 }
 
 function assertChannelVersion(version, channel) {
-  const resolved = channelForVersion(version)
-  if (resolved !== channel) {
-    throw new Error(`${version} belongs to channel ${resolved}, not ${channel}`)
-  }
+  assertChannelVersionCompatible(version, channel)
 }
 
 /** Read default bundled DSH runtime version from repo root dsh-version.json. */
@@ -241,7 +245,7 @@ export function buildManifestV2(dir, {
   let percentage
   if (typeof rolloutPercentage === 'number') {
     percentage = rolloutPercentage
-  } else if (typeof rolloutPercentage === 'string' && /^\d+$/u.test(rolloutPercentage.trim())) {
+  } else if (typeof rolloutPercentage === 'string' && /^(?:0|[1-9]\d*)$/u.test(rolloutPercentage.trim())) {
     percentage = Number(rolloutPercentage.trim())
   } else {
     percentage = Number.NaN
@@ -308,7 +312,8 @@ function main() {
   const dir = args.dir === undefined ? join(ROOT_DIR, 'dist', 'release-download') : resolve(args.dir)
   if (!existsSync(dir)) throw new Error(`release asset directory not found: ${dir}`)
 
-  const channel = channelForVersion(args.version)
+  const channel = args.channel ?? channelForVersion(args.version)
+  assertChannelVersionCompatible(args.version, channel)
   const requestedPlatforms = splitPlatforms(args.requirePlatforms)
   let requiredPlatforms
   if (args.partial) {
@@ -370,7 +375,18 @@ function main() {
     if (readFileSync(v1Path, 'utf8') !== serializedV1) throw new Error(`${v1Path} is stale; regenerate it`)
     if (!existsSync(v2Path)) throw new Error(`missing v2 release manifest: ${v2Path}`)
     if (readFileSync(v2Path, 'utf8') !== serializedV2) throw new Error(`${v2Path} is stale; regenerate it`)
-    console.log(`release metadata is current: ${channel} ${args.version}`)
+    if (args.json) {
+      process.stdout.write(`${JSON.stringify({
+        ok: true,
+        check: true,
+        version: args.version,
+        channel,
+        partial: args.partial,
+        files: { v1: v1Path, v2: v2Path, sig: existsSync(sigPath) ? sigPath : null },
+      }, null, 2)}\n`)
+    } else {
+      console.log(`release metadata is current: ${channel} ${args.version}`)
+    }
     return
   }
 
@@ -390,9 +406,30 @@ function main() {
   writeFileSync(v2Path, serializedV2)
   if (signatureEnvelope !== null) {
     writeFileSync(sigPath, `${JSON.stringify(signatureEnvelope, null, 2)}\n`)
-    console.log(`wrote ${sigPath} (keyId=${signatureEnvelope.keyId})`)
+    if (!args.json) console.log(`wrote ${sigPath} (keyId=${signatureEnvelope.keyId})`)
   } else {
     rmSync(sigPath, { force: true })
+  }
+
+  if (args.json) {
+    process.stdout.write(`${JSON.stringify({
+      ok: true,
+      version: args.version,
+      channel,
+      partial: args.partial,
+      rolloutPercentage: built.manifestV2.rollout.percentage,
+      urgency: built.manifestV2.urgency,
+      minSupportedVersion: built.manifestV2.minSupportedVersion ?? null,
+      signed: signatureEnvelope !== null,
+      keyId: signatureEnvelope?.keyId ?? null,
+      files: {
+        v1: v1Path,
+        v2: v2Path,
+        sig: signatureEnvelope !== null ? sigPath : null,
+      },
+      artifacts: built.manifestV2.artifacts,
+    }, null, 2)}\n`)
+    return
   }
 
   const parts = [

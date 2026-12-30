@@ -20,6 +20,16 @@
 - 运行桌面端 Electron E2E 时可设置 `OMNIMUX_E2E_BACKGROUND=1` 启用非抢焦点后台模式。
 - 日常仓库代谢与门禁自检入口：`corepack pnpm --dir plugins run audit:specs`（只读审计 `specs/` 生命周期与断链）与 `corepack pnpm --dir plugins run test:gate-mutations`（核心门禁变异测试）。
 
+## Agent 主导的本地发布控制面与演练
+
+桌面端本地发布流程统一收口于 `release-ctl` 状态机与零特权回环演练，完整操作规约见 [.agents/skills/agent-release-ops/SKILL.md](../.agents/skills/agent-release-ops/SKILL.md)：
+
+1. **状态与预检**：`corepack pnpm release:ctl status --json` 查看工作区版本、插件档位统计、候选账本与下一步合法动作；`corepack pnpm release:ctl preflight --version <x.y.z> --channel beta --json` 校验版本一致性、插件分层、DSH 元数据、公开仓边界与渠道准入。
+2. **解耦晋升与单调放量**：同一份签名 `x.y.z` 产物经 `register` 与 `qualify` 后，可先通过 `plan-promote --channel beta` 晋升测试渠道（不改动 `releases/latest/*` 与 `plugins/dsh-index.json`），再晋升 `stable`（默认 `10%` 灰度），随后仅通过 `plan-rollout` 单调推进至 `30%` / `100%`。
+3. **零特权回环演练**：`corepack pnpm release:drill --json` 无需管理员权限、不修改 `/etc/hosts` 或系统钥匙串，直接调用桌面端真实 Manifest v2 校验与下载器模块验证 7 项端到端场景（含篡改签名、篡改安装包、强更下限、止血不降级与前向修复）。
+4. **紧急止血与审批哈希**：遇严重线上故障使用 `plan-stop-bleed`（必填 `--expected-live-version`、`--target-version`、`--reason` 并校验已归档快照签名及产物可达性），所有真实写远端操作执行前必须向用户展示 `approvalSummaryZh` 并传入匹配的 `--confirm-human-approval <approvalHash>`；紧急回切仅拦截未升级设备，已升级设备仍须发布更高版本修复包向前覆盖。
+5. **账本边界**：本地不可变候选账本位于已忽略的 `app/.build/release-ledger/`，严禁提交进 Git 或写入凭据密钥。
+
 ## 界面改动实测证据与端到端门禁配合
 
 修改前端源码（`/src/client/`、`/extension/src/`、`/client/` 及 `.jsx`/`.tsx`/`.css`）时，质量闭环门禁与二进制媒体零新增门禁同时生效，按以下顺序落盘可一次通过：

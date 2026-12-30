@@ -30,6 +30,8 @@ test('buildGatePlan covers every fast pre-push gate and references existing scri
   for (const required of [
     'git-diff-check',
     'workspace-check',
+    'desktop-version-sync',
+    'release-guards',
     'test-standard-declarations',
     'fix-regression-test',
     'decision-research',

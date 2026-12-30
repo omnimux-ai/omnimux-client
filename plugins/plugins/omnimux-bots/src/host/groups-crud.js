@@ -92,6 +92,8 @@ export function createGroupCrudActions({
     extraDirs,
     skill_dirs,
     skillDirs,
+    env_profile,
+    envProfileId,
     permission,
     section,
     sectionId,
@@ -120,6 +122,15 @@ export function createGroupCrudActions({
     const resolvedPermission = validatePermission(permission, { actor })
     const { workDir: cleanDir, extraDirs: cleanExtras } = await resolveRoomWorkDirs(work_dir ?? workDir, extra_dirs ?? extraDirs, stateObj)
     const rawSkillDirs = skill_dirs !== undefined ? skill_dirs : skillDirs
+    const rawEnvProfile = env_profile !== undefined ? env_profile : envProfileId
+    let resolvedEnvProfileId = null
+    if (rawEnvProfile !== undefined && rawEnvProfile !== null && String(rawEnvProfile).trim() !== '') {
+      const cleanEnvId = String(rawEnvProfile).trim()
+      if (!stateObj.envProfiles || !Object.hasOwn(stateObj.envProfiles, cleanEnvId)) {
+        throw new BotError('not-found', `Unknown runtime env profile "${cleanEnvId}".`)
+      }
+      resolvedEnvProfileId = cleanEnvId
+    }
     const cleanSkills = rawSkillDirs !== undefined
       ? await cleanSkillDirs(rawSkillDirs, {
           teamDir: getTeamDir?.(),
@@ -161,6 +172,7 @@ export function createGroupCrudActions({
       ...(cleanDir ? { workDir: cleanDir } : {}),
       ...(cleanExtras.length > 0 ? { extraDirs: cleanExtras } : {}),
       ...(cleanSkills.length > 0 ? { skillDirs: cleanSkills } : {}),
+      ...(resolvedEnvProfileId ? { envProfileId: resolvedEnvProfileId } : {}),
       permission: resolvedPermission,
       ...(resolvedSectionId ? { sectionId: resolvedSectionId } : {}),
       ...(avatar && typeof avatar === 'object' ? { avatar } : {}),
@@ -176,6 +188,9 @@ export function createGroupCrudActions({
     }
 
     await mutateState((draft) => {
+      if (resolvedEnvProfileId && (!draft.envProfiles || !Object.hasOwn(draft.envProfiles, resolvedEnvProfileId))) {
+        throw new BotError('not-found', `Unknown runtime env profile "${resolvedEnvProfileId}".`)
+      }
       if (sectionsChanged) draft.sections = workingSections
       draft.rooms[roomId] = room
     })
@@ -254,6 +269,20 @@ export function createGroupCrudActions({
     const nextExtraInput = patch.extra_dirs !== undefined ? patch.extra_dirs : (patch.extraDirs !== undefined ? patch.extraDirs : existing.extraDirs)
     const { workDir: cleanDir, extraDirs: cleanExtras } = await resolveRoomWorkDirs(nextDirInput, nextExtraInput, stateObj)
     const hasSkillDirsPatch = patch.skill_dirs !== undefined || patch.skillDirs !== undefined
+    const hasEnvProfilePatch = patch.env_profile !== undefined || patch.envProfileId !== undefined
+    let nextEnvProfileId = existing.envProfileId
+    if (hasEnvProfilePatch) {
+      const rawEnv = patch.env_profile !== undefined ? patch.env_profile : patch.envProfileId
+      if (rawEnv === null || String(rawEnv).trim() === '') {
+        nextEnvProfileId = null
+      } else {
+        const cleanEnvId = String(rawEnv).trim()
+        if (!stateObj.envProfiles || !Object.hasOwn(stateObj.envProfiles, cleanEnvId)) {
+          throw new BotError('not-found', `Unknown runtime env profile "${cleanEnvId}".`)
+        }
+        nextEnvProfileId = cleanEnvId
+      }
+    }
     const cleanSkills = hasSkillDirsPatch
       ? await cleanSkillDirs(patch.skill_dirs !== undefined ? patch.skill_dirs : patch.skillDirs, {
           teamDir: getTeamDir?.(),
@@ -305,6 +334,14 @@ export function createGroupCrudActions({
       if (hasSkillDirsPatch) {
         if (cleanSkills.length > 0) target.skillDirs = cleanSkills
         else delete target.skillDirs
+      }
+      if (hasEnvProfilePatch) {
+        if (nextEnvProfileId) {
+          if (!draft.envProfiles || !Object.hasOwn(draft.envProfiles, nextEnvProfileId)) {
+            throw new BotError('not-found', `Unknown runtime env profile "${nextEnvProfileId}".`)
+          }
+          target.envProfileId = nextEnvProfileId
+        } else delete target.envProfileId
       }
       if (hasSectionPatch) {
         if (nextSectionId) target.sectionId = nextSectionId

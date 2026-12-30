@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { generateEd25519KeyPair, signManifestBytes } from './sign-release-manifest.mjs'
@@ -141,4 +144,249 @@ test('fails --require-v2 when Manifest v2 is missing', async () => {
     assert.equal(result.status, 1)
     assert.match(result.stdout, /\[MANIFEST v2\].*404/)
   })
+})
+
+function runR2(baseUrl, cliArgs, env = {}) {
+  return new Promise(resolve => {
+    const child = spawn(process.execPath, [script, ...cliArgs], {
+      env: { ...process.env, OMNIMUX_DIST_BASE_URL: baseUrl, ...env },
+    })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', chunk => { stdout += chunk })
+    child.stderr.on('data', chunk => { stderr += chunk })
+    child.on('close', status => resolve({ status, stdout, stderr }))
+  })
+}
+
+test('verify --channel beta validates plain x.y.z promotion without requiring releases/latest/*', async () => {
+  const sha = createHash('sha256').update(good).digest('hex')
+  const pair = generateEd25519KeyPair()
+  let baseUrl = ''
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1')
+    if (url.pathname.startsWith('/releases/latest/')) {
+      res.writeHead(404)
+      res.end()
+      return
+    }
+    if (url.pathname === '/api/desktop/version-beta.json') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ version: '2.0.45', channel: 'beta', sha256: { macArm64: sha } }))
+      return
+    }
+    const v2 = `${JSON.stringify({
+      schemaVersion: 2,
+      product: 'omnimux',
+      channel: 'beta',
+      version: '2.0.45',
+      publishedAt: '2026-12-30T00:00:00.000Z',
+      urgency: 'normal',
+      rollout: { percentage: 100, salt: '2.0.45-beta' },
+      releaseNotesUrl: 'https://github.com/omnimux-ai/omnimux-client/releases/tag/v2.0.45',
+      notes: { zh: [], en: [] },
+      artifacts: {
+        'darwin-arm64': {
+          url: `${baseUrl}/releases/v2.0.45/OmniMux-2.0.45-arm64.dmg`,
+          sha256: sha,
+          size: good.length,
+          minOsVersion: '13.0',
+        },
+      },
+    }, null, 2)}\n`
+    if (url.pathname === '/api/desktop/v2/beta.json') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(v2)
+      return
+    }
+    if (url.pathname === '/api/desktop/v2/beta.json.sig') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(signManifestBytes(Buffer.from(v2, 'utf8'), { privateKey: pair.privateKeyBase64, keyId: 'k1' })))
+      return
+    }
+    if (url.pathname === '/releases/v2.0.45/OmniMux-2.0.45-arm64.dmg'
+      || url.pathname === '/releases/v2.0.45/OmniMux-2.0.45-x64-Setup.exe') {
+      res.writeHead(200, { 'content-length': String(good.length) })
+      res.end(req.method === 'HEAD' ? undefined : good)
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  baseUrl = `http://127.0.0.1:${server.address().port}`
+  try {
+    const res = await runR2(baseUrl, [
+      'verify', '--version', '2.0.45', '--channel', 'beta',
+      '--required-platforms', 'mac-arm64', '--verify-hashes', '--require-v2',
+      '--public-key', pair.publicKeyBase64,
+    ])
+    assert.equal(res.status, 0, res.stdout + res.stderr)
+    assert.match(res.stdout, /\[MANIFEST v2 SIG\] verified Ed25519 signature/)
+    assert.match(res.stdout, /\[v2 SHA256\] mac-arm64/)
+  } finally {
+    server.closeAllConnections?.()
+    await new Promise(resolve => server.close(resolve))
+  }
+})
+
+test('rollout --dry-run enforces monotonic percentage and signs updated Manifest v2', async () => {
+  const sha = createHash('sha256').update(good).digest('hex')
+  const pair = generateEd25519KeyPair()
+  let baseUrl = ''
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1')
+    if (url.pathname === '/api/desktop/v2/stable.json') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({
+        schemaVersion: 2,
+        product: 'omnimux',
+        channel: 'stable',
+        version: '2.0.45',
+        publishedAt: '2026-12-30T00:00:00.000Z',
+        urgency: 'normal',
+        rollout: { percentage: 30, salt: '2.0.45-stable' },
+        releaseNotesUrl: 'https://github.com/omnimux-ai/omnimux-client/releases/tag/v2.0.45',
+        notes: { zh: [], en: [] },
+        artifacts: {
+          'darwin-arm64': { url: `${baseUrl}/releases/v2.0.45/OmniMux-2.0.45-arm64.dmg`, sha256: sha, size: good.length },
+        },
+      }))
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  baseUrl = `http://127.0.0.1:${server.address().port}`
+  try {
+    const up = await runR2(baseUrl, [
+      'rollout', '--version', '2.0.45', '--channel', 'stable',
+      '--rollout-percentage', '100', '--require-signature', '--dry-run', '--json',
+    ], { OMNIMUX_UPDATE_SIGNING_PRIVATE_KEY: pair.privateKeyBase64 })
+    assert.equal(up.status, 0, up.stderr)
+    const upJson = JSON.parse(up.stdout)
+    assert.equal(upJson.ok, true)
+    assert.equal(upJson.beforePercentage, 30)
+    assert.equal(upJson.afterPercentage, 100)
+    assert.equal(upJson.changed, true)
+    assert.equal(upJson.signed, true)
+
+    const same = await runR2(baseUrl, [
+      'rollout', '--version', '2.0.45', '--channel', 'stable',
+      '--rollout-percentage', '30', '--dry-run', '--json',
+    ])
+    assert.equal(same.status, 0, same.stderr)
+    assert.equal(JSON.parse(same.stdout).changed, false)
+
+    const down = await runR2(baseUrl, [
+      'rollout', '--version', '2.0.45', '--channel', 'stable',
+      '--rollout-percentage', '10', '--dry-run', '--json',
+    ])
+    assert.equal(down.status, 1)
+    assert.match(down.stderr, /cannot decrease/)
+
+    const mismatch = await runR2(baseUrl, [
+      'rollout', '--version', '2.0.46', '--channel', 'stable',
+      '--rollout-percentage', '100', '--dry-run', '--json',
+    ])
+    assert.equal(mismatch.status, 1)
+    assert.match(mismatch.stderr, /version mismatch/)
+  } finally {
+    server.closeAllConnections?.()
+    await new Promise(resolve => server.close(resolve))
+  }
+})
+
+test('stop-bleed --dry-run checks live version, reason, signature, and HEAD reachability', async () => {
+  const sha = createHash('sha256').update(good).digest('hex')
+  const pair = generateEd25519KeyPair()
+  const wrongPair = generateEd25519KeyPair()
+  let serveArtifact = true
+  let baseUrl = ''
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1')
+    if (url.pathname === '/api/desktop/v2/stable.json') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ schemaVersion: 2, product: 'omnimux', channel: 'stable', version: '2.0.46', rollout: { percentage: 100, salt: '2.0.46-stable' }, artifacts: {} }))
+      return
+    }
+    if (url.pathname === '/releases/v2.0.45/OmniMux-2.0.45-arm64.dmg' && serveArtifact) {
+      res.writeHead(200, { 'content-length': String(good.length) })
+      res.end()
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  baseUrl = `http://127.0.0.1:${server.address().port}`
+  const snapDir = mkdtempSync(join(tmpdir(), 'omnimux-stop-bleed-snap-'))
+  try {
+    const v2Dir = join(snapDir, 'api', 'desktop', 'v2')
+    mkdirSync(v2Dir, { recursive: true })
+    const rawV2 = `${JSON.stringify({
+      schemaVersion: 2,
+      product: 'omnimux',
+      channel: 'stable',
+      version: '2.0.45',
+      publishedAt: '2026-12-29T00:00:00.000Z',
+      urgency: 'normal',
+      rollout: { percentage: 100, salt: '2.0.45-stable' },
+      releaseNotesUrl: 'https://github.com/omnimux-ai/omnimux-client/releases/tag/v2.0.45',
+      notes: { zh: [], en: [] },
+      artifacts: {
+        'darwin-arm64': { url: `${baseUrl}/releases/v2.0.45/OmniMux-2.0.45-arm64.dmg`, sha256: sha, size: good.length },
+      },
+    }, null, 2)}\n`
+    writeFileSync(join(v2Dir, 'stable.json'), rawV2)
+    writeFileSync(join(v2Dir, 'stable.json.sig'), JSON.stringify(signManifestBytes(Buffer.from(rawV2, 'utf8'), { privateKey: pair.privateKeyBase64, keyId: 'k1' })))
+    writeFileSync(join(snapDir, 'api', 'desktop', 'version-stable.json'), JSON.stringify({ version: '2.0.45', channel: 'stable', sha256: { macArm64: sha } }))
+
+    const ok = await runR2(baseUrl, [
+      'stop-bleed', '--channel', 'stable', '--expected-live-version', '2.0.46',
+      '--target-version', '2.0.45', '--snapshot-dir', snapDir,
+      '--reason', 'critical startup crash regression in 2.0.46',
+      '--public-key', pair.publicKeyBase64, '--require-signature', '--dry-run', '--json',
+    ])
+    assert.equal(ok.status, 0, ok.stderr)
+    const plan = JSON.parse(ok.stdout)
+    assert.equal(plan.ok, true)
+    assert.equal(plan.signatureVerified, true)
+    assert.equal(plan.reachableArtifacts.length, 1)
+    assert.match(plan.warning, /releases\/latest\/*/)
+    assert.ok(plan.uploadKeys.indexOf('api/desktop/v2/stable.json.sig') < plan.uploadKeys.indexOf('api/desktop/v2/stable.json'))
+
+    const badSig = await runR2(baseUrl, [
+      'stop-bleed', '--channel', 'stable', '--expected-live-version', '2.0.46',
+      '--target-version', '2.0.45', '--snapshot-dir', snapDir,
+      '--reason', 'critical startup crash regression in 2.0.46',
+      '--public-key', wrongPair.publicKeyBase64, '--require-signature', '--dry-run', '--json',
+    ])
+    assert.equal(badSig.status, 1)
+    assert.match(badSig.stderr, /signature verification failed/)
+
+    const badExpected = await runR2(baseUrl, [
+      'stop-bleed', '--channel', 'stable', '--expected-live-version', '2.0.47',
+      '--target-version', '2.0.45', '--snapshot-dir', snapDir,
+      '--reason', 'critical startup crash regression in 2.0.46',
+      '--dry-run', '--json',
+    ])
+    assert.equal(badExpected.status, 1)
+    assert.match(badExpected.stderr, /live version mismatch/)
+
+    serveArtifact = false
+    const missingArtifact = await runR2(baseUrl, [
+      'stop-bleed', '--channel', 'stable', '--expected-live-version', '2.0.46',
+      '--target-version', '2.0.45', '--snapshot-dir', snapDir,
+      '--reason', 'critical startup crash regression in 2.0.46',
+      '--dry-run', '--json',
+    ])
+    assert.equal(missingArtifact.status, 1)
+    assert.match(missingArtifact.stderr, /unreachable/)
+  } finally {
+    rmSync(snapDir, { recursive: true, force: true })
+    server.closeAllConnections?.()
+    await new Promise(resolve => server.close(resolve))
+  }
 })
