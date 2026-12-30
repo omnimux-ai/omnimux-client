@@ -124,6 +124,33 @@ export function validateJsonSchema(schema, path = 'parameters', { isRoot = false
     }
   }
 
+  // 6. enum 结构完整性校验（非空、去重、与 type 一致）
+  if (schema.enum !== undefined) {
+    if (!Array.isArray(schema.enum) || schema.enum.length === 0) {
+      errors.push(`${path}.enum 必须是非空数组`);
+    } else {
+      const seen = new Set();
+      for (const value of schema.enum) {
+        const key = `${typeof value}:${JSON.stringify(value)}`;
+        if (seen.has(key)) {
+          errors.push(`${path}.enum 包含重复枚举值 ${JSON.stringify(value)}`);
+        }
+        seen.add(key);
+        if (schema.type === 'string' && typeof value !== 'string') {
+          errors.push(`${path}.enum 项 ${JSON.stringify(value)} 与声明类型 "string" 不一致`);
+        } else if (schema.type === 'integer' && !Number.isInteger(value)) {
+          errors.push(`${path}.enum 项 ${JSON.stringify(value)} 与声明类型 "integer" 不一致`);
+        } else if (schema.type === 'number' && (typeof value !== 'number' || !Number.isFinite(value))) {
+          errors.push(`${path}.enum 项 ${JSON.stringify(value)} 与声明类型 "number" 不一致`);
+        } else if (schema.type === 'boolean' && typeof value !== 'boolean') {
+          errors.push(`${path}.enum 项 ${JSON.stringify(value)} 与声明类型 "boolean" 不一致`);
+        } else if (schema.type === 'null' && value !== null) {
+          errors.push(`${path}.enum 项 ${JSON.stringify(value)} 与声明类型 "null" 不一致`);
+        }
+      }
+    }
+  }
+
   return {
     valid: errors.length === 0,
     errors,

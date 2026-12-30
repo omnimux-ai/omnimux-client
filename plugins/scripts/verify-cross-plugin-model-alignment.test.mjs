@@ -304,3 +304,45 @@ test('all channel groups pass pricing points integrity verification (Three Defen
   });
 });
 
+test('rotated Contract v2 snapshot catches stale retired text enum ids', () => {
+  const report = verifyCrossPluginModelAlignment({
+    resolveTextToolModelIds: () => ['synthetic-text-v2-9.0', 'gemini-3.8-flash'],
+    changedFiles: [],
+  });
+  assert.equal(report.ok, false);
+  assert.ok(
+    report.issues.some((i) => i.code === 'cross_plugin_rotated_text_enum_stale' && i.modelId === 'gemini-3.8-flash'),
+    JSON.stringify(report.issues),
+  );
+});
+
+test('rotated Contract v2 snapshot catches incompatible text-only default promotion', () => {
+  const report = verifyCrossPluginModelAlignment({
+    resolveTextToolModelIds: () => ['synthetic-text-only-9.0', 'synthetic-text-v2-9.0'],
+    changedFiles: [],
+  });
+  assert.equal(report.ok, false);
+  assert.ok(
+    report.issues.some((i) => i.code === 'cross_plugin_rotated_text_enum_default'),
+    JSON.stringify(report.issues),
+  );
+});
+
+test('rotated Contract v2 snapshot catches missing vision_chat alias derivation', async () => {
+  const { resolveReadOnlySnapshot } = await import('../plugins/omnimux/src/catalog/cloud/current.js');
+  const snapshot = structuredClone(resolveReadOnlySnapshot().snapshot);
+  for (const model of snapshot.models) {
+    if (model.id !== 'gemini-3.8-flash') continue;
+    const chatOp = model.contract?.operations?.find((op) => op.id === 'chat');
+    if (chatOp) {
+      chatOp.inputs = [{ slot: 'prompt', type: 'text', required: true }];
+    }
+  }
+  const report = verifyCrossPluginModelAlignment({ snapshot, changedFiles: [] });
+  assert.equal(report.ok, false);
+  assert.ok(
+    report.issues.some((i) => i.code === 'cross_plugin_rotated_v2_alias_missing'),
+    JSON.stringify(report.issues),
+  );
+});
+

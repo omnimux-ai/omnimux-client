@@ -22,6 +22,7 @@ export function createMockToolContext(options = {}) {
   const logs = [];
   const registeredTools = new Map();
   const providedServices = new Map();
+  const eventListeners = new Map();
   const disposers = [];
   // 插件注册的系统提示词贡献（section 与 context），供第 5 层上下文预算度量
   const promptContributions = [];
@@ -83,13 +84,30 @@ export function createMockToolContext(options = {}) {
       }
       return () => {};
     },
-    on() {
-      return () => {};
+    on(event, fn) {
+      if (typeof event !== 'string' || typeof fn !== 'function') return () => {};
+      let listeners = eventListeners.get(event);
+      if (!listeners) {
+        listeners = new Set();
+        eventListeners.set(event, listeners);
+      }
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+        if (listeners.size === 0) eventListeners.delete(event);
+      };
     },
     get(name) {
       return typeof name === 'string' ? providedServices.get(name) : undefined;
     },
-    emit() {},
+    emit(event, ...args) {
+      if (typeof event !== 'string') return;
+      const listeners = eventListeners.get(event);
+      if (!listeners) return;
+      for (const fn of [...listeners]) {
+        fn(...args);
+      }
+    },
     logger: {
       info: (...args) => logs.push({ level: 'info', args }),
       warn: (...args) => logs.push({ level: 'warn', args }),
@@ -117,6 +135,7 @@ export function createMockToolContext(options = {}) {
           // ignore cleanup errors from mock plugins
         }
       }
+      eventListeners.clear();
       try {
         rmSync(tempDir, { recursive: true, force: true });
       } catch {

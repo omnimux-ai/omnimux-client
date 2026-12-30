@@ -128,4 +128,29 @@ describe('strict DSH JSON Schema lint', () => {
     })
     assert.equal(nullParams.valid, false)
   })
+
+  it('rejects empty, duplicate, and type-mismatched enum declarations while accepting valid enums', () => {
+    assert.equal(validateJsonSchema({ type: 'string', enum: ['a', 'b'] }).valid, true)
+    assert.equal(validateJsonSchema({ type: 'integer', enum: [1, 2, 3] }).valid, true)
+
+    const emptyEnum = validateJsonSchema({ type: 'string', enum: [] })
+    assert.equal(emptyEnum.valid, false)
+    assert.ok(emptyEnum.errors.some((e) => e.includes('非空数组')))
+
+    const dupEnum = validateJsonSchema({ type: 'string', enum: ['a', 'a'] })
+    assert.equal(dupEnum.valid, false)
+    assert.ok(dupEnum.errors.some((e) => e.includes('重复枚举值')))
+
+    const mismatchInt = validateJsonSchema({ type: 'integer', enum: ['1'] })
+    assert.equal(mismatchInt.valid, false)
+    assert.ok(mismatchInt.errors.some((e) => e.includes('integer')))
+
+    const mismatchStr = validateJsonSchema({ type: 'string', enum: [1] })
+    assert.equal(mismatchStr.valid, false)
+    assert.ok(mismatchStr.errors.some((e) => e.includes('string')))
+
+    const mismatchBool = validateJsonSchema({ type: 'boolean', enum: ['true'] })
+    assert.equal(mismatchBool.valid, false)
+    assert.ok(mismatchBool.errors.some((e) => e.includes('boolean')))
+  })
 })

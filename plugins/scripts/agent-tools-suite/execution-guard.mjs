@@ -262,6 +262,203 @@ async function checkNullArgs(tool, mockCtx) {
   return null;
 }
 
+const PROBE_TIMEOUT = Symbol('probe-timeout');
+const NON_EMPTY_HINT = (value) => (
+  (typeof value === 'string' && value.trim().length > 0)
+  || (Array.isArray(value) && value.length > 0)
+  || (value !== null && typeof value === 'object' && Object.keys(value).length > 0)
+);
+
+/**
+ * 判断参数校验报错是否属于“无允许范围、无补救指引的笼统 invalid value”。
+ * @param {unknown} message
+ * @param {unknown} [errorOrResult]
+ * @returns {boolean}
+ */
+export function isBareOpaqueValidationError(message, errorOrResult) {
+  if (errorOrResult && typeof errorOrResult === 'object') {
+    if (
+      NON_EMPTY_HINT(errorOrResult.remediation)
+      || NON_EMPTY_HINT(errorOrResult.nextAction)
+      || NON_EMPTY_HINT(errorOrResult.hint)
+      || NON_EMPTY_HINT(errorOrResult.details?.remediation)
+      || NON_EMPTY_HINT(errorOrResult.allowed)
+      || NON_EMPTY_HINT(errorOrResult.range)
+    ) {
+      return false;
+    }
+  }
+  const text = String(message ?? '').trim();
+  if (!text) return false;
+  if (/\d/.test(text)) return false;
+  if (/(?:must be|expected|allowed|one of|supported|range|between|at least|at most|>=|<=|positive|non-negative|required|missing|choose|pass|use |instead|范围|之间|正整数|整数|可选|支持|必填|至少|不超过|有效值)/i.test(text)) {
+    return false;
+  }
+  return /^(?:\[[^\]]+\]\s*)?(?:[\w.-]+\s+)?(?:has an?\s+)?invalid(?:\s+value|\s+parameter|\s+argument)?\.?$/i.test(text)
+    || /^(?:\[[^\]]+\]\s*)?(?:invalid|bad)\s+(?:value|parameter|argument)(?:\s+(?:for\s+)?[\w.-]+)?\.?$/i.test(text);
+}
+
+async function runSingleProbe(tool, args, mockCtx, timeoutMs) {
+  const controller = new AbortController();
+  const probeCtx = { ...mockCtx, signal: controller.signal };
+  let timer;
+  try {
+    return await Promise.race([
+      tool.execute(args, probeCtx),
+      new Promise((resolve) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          resolve(PROBE_TIMEOUT);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function buildBoundaryProbes(parametersSchema, maxProbes = 8) {
+  const props = parametersSchema?.properties;
+  if (!props || typeof props !== 'object') return [];
+  const enumProbes = [];
+  const numericProbes = [];
+  for (const [key, prop] of Object.entries(props)) {
+    if (Array.isArray(prop?.enum) && prop.enum.length > 0) {
+      enumProbes.push({ prop: key, kind: 'invalid_enum', value: '__invalid_enum_probe__' });
+    } else if (prop?.type === 'integer' || prop?.type === 'number') {
+      numericProbes.push({ prop: key, kind: 'out_of_range', value: -1 });
+      numericProbes.push({ prop: key, kind: 'out_of_range', value: 999999 });
+    }
+  }
+  const picked = [];
+  if (enumProbes.length > 0 && picked.length < maxProbes) picked.push(enumProbes.shift());
+  if (numericProbes.length > 0 && picked.length < maxProbes) picked.push(numericProbes.shift());
+  if (numericProbes.length > 0 && picked.length < maxProbes) picked.push(numericProbes.shift());
+  for (const probe of [...enumProbes, ...numericProbes]) {
+    if (picked.length >= maxProbes) break;
+    picked.push(probe);
+  }
+  return picked;
+}
+
+/**
+ * 在内存沙箱中执行快速有界的参数边界探测（非法枚举与越界数值）。
+ * 若单个工具出现 RPC/IPC 等待超时，立即中止对该工具的后续探测避免拖慢全套门禁。
+ * @param {object} tool
+ * @param {object} mockArgs
+ * @param {object} mockCtx
+ * @param {{ timeoutMs?: number, maxProbes?: number }} [options]
+ * @returns {Promise<{ ok: false, toolName: string, phase: string, error: string } | null>}
+ */
+export async function probeParameterBoundaries(tool, mockArgs, mockCtx, options = {}) {
+  if (tool?._source === 'static') return null;
+  const timeoutMs = Number.isFinite(options.timeoutMs) ? Math.max(10, options.timeoutMs) : 60;
+  const maxProbes = Number.isFinite(options.maxProbes) ? Math.max(1, options.maxProbes) : 8;
+  const probes = buildBoundaryProbes(tool.parameters, maxProbes);
+  for (const probe of probes) {
+    const args = { ...mockArgs, [probe.prop]: probe.value };
+    try {
+      const result = await runSingleProbe(tool, args, mockCtx, timeoutMs);
+      if (result === PROBE_TIMEOUT) return null;
+      if (result !== undefined) {
+        const undefPaths = findUndefinedPaths(result);
+        if (undefPaths.length > 0) {
+          return {
+            ok: false,
+            toolName: tool.name,
+            phase: 'boundary_lossless_json',
+            error: `参数边界探测 (${probe.prop}=${JSON.stringify(probe.value)}) 返回值含 undefined -> ${undefPaths.slice(0, 3).join(', ')}`,
+          };
+        }
+      }
+      if (result && typeof result === 'object' && result.ok === false) {
+        const msg = result.error ?? result.message ?? '';
+        if (isBareOpaqueValidationError(msg, result)) {
+          return {
+            ok: false,
+            toolName: tool.name,
+            phase: 'non_actionable_validation_error',
+            error: `参数边界探测 (${probe.prop}=${JSON.stringify(probe.value)}) 返回笼统校验错误 "${String(msg)}"，缺少允许范围或修复指引`,
+          };
+        }
+      }
+    } catch (err) {
+      if (err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError) {
+        return {
+          ok: false,
+          toolName: tool.name,
+          phase: 'boundary_crash',
+          error: `参数边界探测 (${probe.prop}=${JSON.stringify(probe.value)}) 触发未受控崩溃: ${err.name}: ${err.message}`,
+        };
+      }
+      const msg = err?.message || String(err);
+      if (isBareOpaqueValidationError(msg, err)) {
+        return {
+          ok: false,
+          toolName: tool.name,
+          phase: 'non_actionable_validation_error',
+          error: `参数边界探测 (${probe.prop}=${JSON.stringify(probe.value)}) 抛出笼统校验错误 "${msg}"，缺少允许范围或修复指引`,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * 针对指定枚举属性遍历全部分支，在隔离沙箱中验证零崩溃、无损 JSON 与可自愈报错。
+ * @param {object} tool
+ * @param {{ prop: string, baseArgs?: object, timeoutMs?: number }} options
+ */
+export async function testEnumBranches(tool, options = {}) {
+  const { prop, baseArgs, timeoutMs = 1000 } = options;
+  const schemaProp = tool?.parameters?.properties?.[prop];
+  if (!Array.isArray(schemaProp?.enum) || schemaProp.enum.length === 0) {
+    return { ok: false, toolName: tool?.name || 'unknown', tested: 0, failures: [{ value: null, phase: 'invalid_enum_prop', error: `属性 "${prop}" 未声明非空 enum` }] };
+  }
+  const mockCtx = createMockToolContext();
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const target = typeof input === 'string' ? input : input?.url || 'unknown';
+    throw new Error(`Network unavailable in isolated tool sandbox: ${target}`);
+  };
+  const failures = [];
+  let tested = 0;
+  const resolvedBase = baseArgs ?? generateMockArgs(tool.parameters);
+  try {
+    for (const value of schemaProp.enum) {
+      tested++;
+      try {
+        const result = await runSingleProbe(tool, { ...resolvedBase, [prop]: value }, mockCtx, timeoutMs);
+        if (result === PROBE_TIMEOUT) {
+          failures.push({ value, phase: 'timeout', error: `枚举分支 ${prop}=${JSON.stringify(value)} 执行超时 (>${timeoutMs}ms)` });
+          continue;
+        }
+        if (result !== undefined) {
+          const undefPaths = findUndefinedPaths(result);
+          if (undefPaths.length > 0) {
+            failures.push({ value, phase: 'lossless_json', error: `枚举分支 ${prop}=${JSON.stringify(value)} 含 undefined -> ${undefPaths.slice(0, 3).join(', ')}` });
+          }
+        }
+        if (result && typeof result === 'object' && result.ok === false && isBareOpaqueValidationError(result.error ?? result.message ?? '', result)) {
+          failures.push({ value, phase: 'non_actionable_validation_error', error: String(result.error ?? result.message ?? '') });
+        }
+      } catch (err) {
+        const msg = err?.message || String(err);
+        if (err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError) {
+          failures.push({ value, phase: 'boundary_crash', error: `${err.name}: ${msg}` });
+        } else if (isBareOpaqueValidationError(msg, err)) {
+          failures.push({ value, phase: 'non_actionable_validation_error', error: msg });
+        }
+      }
+    }
+    return { ok: failures.length === 0, toolName: tool.name, tested, failures };
+  } finally {
+    globalThis.fetch = savedFetch;
+    mockCtx.cleanup();
+  }
+}
+
 export async function testToolExecution(tool) {
   const mockCtx = createMockToolContext();
   const savedFetch = globalThis.fetch;
@@ -391,6 +588,10 @@ export async function testToolExecution(tool) {
     // 3. null 参数崩溃防御探针：在既有空参/最小参/签名校验之后执行，避免遮蔽旧阶段断言
     const nullFail = await checkNullArgs(tool, mockCtx);
     if (nullFail) return nullFail;
+
+    // 4. 快速有界的参数边界探测：检查非法枚举与越界数值的崩溃与笼统报错
+    const boundaryFail = await probeParameterBoundaries(tool, mockArgs, mockCtx);
+    if (boundaryFail) return boundaryFail;
 
     return {
       ok: true,
