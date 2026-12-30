@@ -481,20 +481,38 @@ export function mountBotTeamTools(ctx, {
         rooms: state.rooms,
         privateArchives: state.privateArchives,
       }
-      const availableTools = typeof ctx.tools?.getAll === 'function'
-        ? ctx.tools.getAll(exec?.agent).map(tool => tool?.name).filter(Boolean)
-        : undefined
-      const availableModels = ctx.get?.('omnimuxBotLlmBridge') && typeof runtimeConfig?.listSelectableModels === 'function'
-        ? await runtimeConfig.listSelectableModels({ includeUnavailable: false }).catch(() => undefined)
-        : undefined
-      const formatResult = (header, boundDirs, skills, warnings, boundEnvProfileIds) => {
+      const bridge = ctx.get?.('omnimuxBotLlmBridge')
+      let availableModels
+      let modelAvailabilityError
+      if (typeof bridge?.listSelectableModels === 'function' && typeof runtimeConfig?.listSelectableModels === 'function') {
+        try {
+          availableModels = await runtimeConfig.listSelectableModels({ includeUnavailable: false })
+        } catch (err) {
+          modelAvailabilityError = String(err?.message ?? err?.code ?? 'model lookup failed').slice(0, 200)
+          ctx.logger?.warn?.('omnimux-bots: skill audit model lookup failed', err)
+        }
+      }
+      const resolveToolsForAgent = (agent) => {
+        if (!agent || typeof ctx.tools?.getAll !== 'function') return { tools: undefined, error: undefined }
+        try {
+          return {
+            tools: ctx.tools.getAll(agent).map(tool => tool?.name).filter(Boolean),
+            error: undefined,
+          }
+        } catch (err) {
+          ctx.logger?.warn?.('omnimux-bots: skill audit tool lookup failed', err)
+          return { tools: undefined, error: String(err?.message ?? err?.code ?? 'tool lookup failed').slice(0, 200) }
+        }
+      }
+      const formatResult = (header, boundDirs, skills, warnings, { envProfilesForAudit, boundEnvProfileIds, availableTools, toolAvailabilityError }) => {
         const audit = auditSkillCapabilities(skills, {
           availableTools,
           availableModels,
-          envProfiles: state.envProfiles,
+          toolAvailabilityError,
+          modelAvailabilityError,
+          envProfiles: envProfilesForAudit,
           boundEnvProfileIds,
         })
-        const auditByPath = new Map(audit.skills.map(entry => [entry.path ?? entry.name, entry]))
         const lines = [header]
         if (boundDirs) {
           lines.push(`Bound skillDirs: ${boundDirs.length > 0 ? boundDirs.join(', ') : 'none'}`)
@@ -503,8 +521,9 @@ export function mountBotTeamTools(ctx, {
           lines.push('Skills: none.')
         } else {
           lines.push(`Skills (${skills.length}):`)
-          for (const skill of skills) {
-            const auditEntry = auditByPath.get(skill.path ?? skill.name)
+          for (let i = 0; i < skills.length; i += 1) {
+            const skill = skills[i]
+            const auditEntry = audit.skills[i]
             const flags = [
               skill.source,
               skill.symlinked ? 'symlink' : '',
@@ -518,9 +537,9 @@ export function mountBotTeamTools(ctx, {
           for (const entry of audit.skills) {
             if (!entry.declared) continue
             const detail = [
-              ...entry.missingRequired.map(item => `missing_required ${item.kind}:${item.name}`),
+              ...entry.missingRequired.map(item => `missing_required ${item.kind}:${item.name}${item.reason ? ` (${item.reason})` : ''}`),
               ...entry.missingOptional.map(item => `missing_optional ${item.kind}:${item.name}`),
-              ...entry.unchecked.map(item => `unchecked ${item.kind}:${item.name}`),
+              ...entry.unchecked.map(item => `unchecked ${item.kind}:${item.name}${item.reason ? ` (${item.reason})` : ''}`),
             ]
             lines.push(`- ${entry.name} [${entry.status}]${detail.length > 0 ? `: ${detail.join(', ')}` : ': all declared capabilities available'}`)
             for (const alt of entry.alternatives) {
@@ -543,12 +562,13 @@ export function mountBotTeamTools(ctx, {
           isPrivate: owner.bot.private === true,
           excludeBotId: owner.bot.id,
         })
+        const { tools, error } = resolveToolsForAgent(exec?.agent)
         return formatResult(
           `Workspace skill scan: ${scanned.root}`,
           undefined,
           scanned.skills,
           scanned.warnings,
-          undefined,
+          { envProfilesForAudit: undefined, boundEnvProfileIds: undefined, availableTools: tools, toolAvailabilityError: error },
         )
       }
 
@@ -558,20 +578,22 @@ export function mountBotTeamTools(ctx, {
       if (target.private === true && target.id !== owner.bot.id) {
         throw new BotError('forbidden', 'Private Bot skills cannot be inspected by other Bots.')
       }
-      const room = target.id === owner.bot.id && owner.room?.id ? state.rooms?.[owner.room.id] : undefined
+      const room = target.private !== true && target.id === owner.bot.id && owner.room?.id ? state.rooms?.[owner.room.id] : undefined
       const dirs = resolveEffectiveBotSkillDirs(target, room)
       const scanned = await scanMultipleSkillDirs(dirs, {
         ...scanOpts,
         isPrivate: target.private === true,
         excludeBotId: target.id,
       })
+      const targetAgent = target.id === owner.bot.id ? exec?.agent : ctx.agents?.get?.(target.sessionId)
+      const { tools, error } = resolveToolsForAgent(targetAgent)
       const boundEnvProfileIds = [target.envProfileId, room?.envProfileId].filter(Boolean)
       return formatResult(
         `Effective skills for ${target.name} (${target.id}):`,
         dirs,
         scanned.skills,
         scanned.warnings,
-        boundEnvProfileIds,
+        { envProfilesForAudit: state.envProfiles, boundEnvProfileIds, availableTools: tools, toolAvailabilityError: error },
       )
     },
   })

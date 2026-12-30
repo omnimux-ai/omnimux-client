@@ -496,27 +496,36 @@ export function createTeamBlueprintService({
     }
 
     const skillWarnings = []
-    const seenSkills = new Map()
+    const uniqueSkillPaths = new Set()
+    const roomSkills = []
+    const memberSkillBuckets = []
     if (workspaceSkills) {
-      const recordScan = (scan) => {
+      const recordScan = (scan, targetBucket) => {
         for (const s of scan?.skills ?? []) {
-          if (s?.path && !seenSkills.has(s.path)) {
-            seenSkills.set(s.path, s)
-          }
+          if (s?.path) uniqueSkillPaths.add(s.path)
+          targetBucket.push(s)
         }
         for (const w of scan?.warnings ?? []) {
           if (SKILL_BLOCKING_WARNING_KINDS.has(w?.kind)) skillWarnings.push(w)
         }
       }
       if (Array.isArray(room.skillDirs) && room.skillDirs.length > 0) {
-        recordScan(await workspaceSkills.scanForTarget({ roomId: room.id, signal }).catch(err => ({ skills: [], warnings: [{ kind: 'missing-root', message: String(err?.message ?? err?.code ?? 'scan failed') }] })))
+        recordScan(
+          await workspaceSkills.scanForTarget({ roomId: room.id, signal }).catch(err => ({ skills: [], warnings: [{ kind: 'missing-root', message: String(err?.message ?? err?.code ?? 'scan failed') }] })),
+          roomSkills,
+        )
       }
       for (const bot of members) {
         if (!Array.isArray(bot.skillDirs) || bot.skillDirs.length === 0) continue
-        recordScan(await workspaceSkills.scanForTarget({ botId: bot.id, signal }).catch(err => ({ skills: [], warnings: [{ kind: 'missing-root', message: String(err?.message ?? err?.code ?? 'scan failed') }] })))
+        const bucket = []
+        recordScan(
+          await workspaceSkills.scanForTarget({ botId: bot.id, signal }).catch(err => ({ skills: [], warnings: [{ kind: 'missing-root', message: String(err?.message ?? err?.code ?? 'scan failed') }] })),
+          bucket,
+        )
+        memberSkillBuckets.push({ bot, skills: bucket })
       }
     }
-    const skillCount = seenSkills.size
+    const skillCount = uniqueSkillPaths.size
 
     const allEnvIds = new Set()
     if (room.envProfileId) allEnvIds.add(room.envProfileId)
@@ -569,30 +578,79 @@ export function createTeamBlueprintService({
         ? { ...profile, overrideStatus: override.status }
         : profile
     }
-    let effectiveTools = availableTools
-    if (effectiveTools === undefined && typeof ctx.tools?.getAll === 'function') {
-      const gathered = new Set()
-      let sawLiveAgent = false
-      for (const bot of members) {
-        const agent = ctx.agents?.get?.(bot.sessionId)
-        if (!agent) continue
-        sawLiveAgent = true
-        for (const tool of ctx.tools.getAll(agent) ?? []) {
-          if (tool?.name) gathered.add(tool.name)
+    const resolveMemberTools = (bot) => {
+      if (availableTools !== undefined) return { tools: availableTools, error: undefined }
+      if (typeof ctx.tools?.getAll !== 'function') return { tools: undefined, error: undefined }
+      const agent = ctx.agents?.get?.(bot.sessionId)
+      if (!agent) return { tools: undefined, error: undefined }
+      try {
+        return { tools: (ctx.tools.getAll(agent) ?? []).map(tool => tool?.name).filter(Boolean), error: undefined }
+      } catch (err) {
+        warn(`omnimux-bots: readiness tool lookup failed for "${bot.id}"`, err)
+        return { tools: undefined, error: String(err?.message ?? err?.code ?? 'tool lookup failed').slice(0, 200) }
+      }
+    }
+    const bridge = ctx.get?.('omnimuxBotLlmBridge')
+    let effectiveModels = availableModels
+    let modelAvailabilityError
+    if (effectiveModels === undefined && typeof bridge?.listSelectableModels === 'function' && typeof runtimeConfig?.listSelectableModels === 'function') {
+      try {
+        effectiveModels = await runtimeConfig.listSelectableModels({ includeUnavailable: false })
+      } catch (err) {
+        modelAvailabilityError = String(err?.message ?? err?.code ?? 'model lookup failed').slice(0, 200)
+        warn('omnimux-bots: readiness model lookup failed', err)
+      }
+    }
+    const auditItems = []
+    if (roomSkills.length > 0) {
+      let sharedTools = availableTools
+      let sharedToolsError
+      if (sharedTools === undefined && members.length > 0) {
+        const perMember = members.map(bot => resolveMemberTools(bot))
+        const firstErr = perMember.find(item => item.error)?.error
+        if (firstErr) {
+          sharedToolsError = firstErr
+        } else if (perMember.every(item => Array.isArray(item.tools))) {
+          let intersect = new Set(perMember[0].tools)
+          for (const item of perMember.slice(1)) {
+            const set = new Set(item.tools)
+            intersect = new Set([...intersect].filter(name => set.has(name)))
+          }
+          sharedTools = [...intersect]
         }
       }
-      if (sawLiveAgent) effectiveTools = [...gathered]
+      const roomAudit = auditSkillCapabilities(roomSkills, {
+        availableTools: sharedTools,
+        availableModels: effectiveModels,
+        toolAvailabilityError: sharedToolsError,
+        modelAvailabilityError,
+        envProfiles: effectiveEnvProfilesMap,
+        boundEnvProfileIds: room.envProfileId ? [room.envProfileId] : [],
+      })
+      for (const entry of roomAudit.skills) auditItems.push({ ...entry, ownerScope: 'room', ownerId: room.id })
     }
-    let effectiveModels = availableModels
-    if (effectiveModels === undefined && ctx.get?.('omnimuxBotLlmBridge') && typeof runtimeConfig?.listSelectableModels === 'function') {
-      effectiveModels = await runtimeConfig.listSelectableModels({ includeUnavailable: false }).catch(() => undefined)
+    for (const { bot, skills: botSkills } of memberSkillBuckets) {
+      const { tools: botTools, error: botToolsError } = resolveMemberTools(bot)
+      const botBoundEnvs = [bot.envProfileId, room.envProfileId].filter(Boolean)
+      const botAudit = auditSkillCapabilities(botSkills, {
+        availableTools: botTools,
+        availableModels: effectiveModels,
+        toolAvailabilityError: botToolsError,
+        modelAvailabilityError,
+        envProfiles: effectiveEnvProfilesMap,
+        boundEnvProfileIds: botBoundEnvs,
+      })
+      for (const entry of botAudit.skills) auditItems.push({ ...entry, ownerScope: 'bot', ownerId: bot.id })
     }
-    const skillCapabilityAudit = auditSkillCapabilities([...seenSkills.values()], {
-      availableTools: effectiveTools,
-      availableModels: effectiveModels,
-      envProfiles: effectiveEnvProfilesMap,
-      boundEnvProfileIds: [...allEnvIds],
-    })
+    const skillCapabilityAudit = {
+      skills: auditItems,
+      declaredCount: auditItems.filter(s => s.declared).length,
+      readyCount: auditItems.filter(s => s.status === 'ready').length,
+      degradedCount: auditItems.filter(s => s.status === 'degraded').length,
+      uncheckedCount: auditItems.filter(s => s.status === 'unchecked').length,
+      blockedCount: auditItems.filter(s => s.status === 'blocked').length,
+      hasBlocked: auditItems.some(s => s.status === 'blocked'),
+    }
 
     const hasEnvFailure = directoryIssues.length > 0
       || skillWarnings.length > 0

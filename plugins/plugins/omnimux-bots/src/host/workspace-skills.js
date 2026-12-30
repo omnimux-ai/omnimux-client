@@ -90,10 +90,39 @@ function splitInlineArray(raw) {
   return items
 }
 
+function stripInlineComment(raw) {
+  let quote = null
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < raw.length) {
+        i += 1
+        continue
+      }
+      if (ch === quote) {
+        if (quote === "'" && raw[i + 1] === "'") {
+          i += 1
+          continue
+        }
+        quote = null
+      }
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      continue
+    }
+    if (ch === '#' && (i === 0 || /\s/.test(raw[i - 1]))) {
+      return raw.slice(0, i).trim()
+    }
+  }
+  return raw.trim()
+}
+
 function toStringList(raw) {
   const source = Array.isArray(raw)
     ? raw
-    : (typeof raw === 'string' && raw.trim() !== '' ? raw.split(',') : [])
+    : (typeof raw === 'string' && raw.trim() !== '' ? [raw] : [])
   const out = []
   const seen = new Set()
   for (const item of source) {
@@ -110,9 +139,9 @@ function parseRequiresEnvProfile(raw) {
   if (typeof raw === 'boolean') return raw ? true : undefined
   const text = String(raw).trim()
   if (!text) return undefined
-  const parsedBool = parseBool(text)
-  if (parsedBool === true) return true
-  if (parsedBool === false) return undefined
+  const lower = text.toLowerCase()
+  if (lower === 'true') return true
+  if (lower === 'false') return undefined
   return text
 }
 
@@ -167,7 +196,7 @@ export function parseSkillFrontmatter(text) {
         const itemMatch = /^[ \t]*-[ \t]+(.*)$/.exec(next)
         if (!itemMatch) break
         sawList = true
-        const val = stripQuotes(itemMatch[1])
+        const val = stripQuotes(stripInlineComment(itemMatch[1]))
         if (val) listItems.push(val)
         j += 1
       }
@@ -177,10 +206,18 @@ export function parseSkillFrontmatter(text) {
       } else {
         metadata[key] = ''
       }
-    } else if (rest.startsWith('[') && rest.endsWith(']')) {
-      metadata[key] = splitInlineArray(rest)
     } else {
-      metadata[key] = stripQuotes(rest)
+      const cleanedRest = stripInlineComment(rest)
+      if (cleanedRest.startsWith('[') && cleanedRest.endsWith(']')) {
+        metadata[key] = splitInlineArray(cleanedRest)
+      } else {
+        const isQuoted = (cleanedRest.startsWith('"') && cleanedRest.endsWith('"'))
+          || (cleanedRest.startsWith("'") && cleanedRest.endsWith("'"))
+        const scalar = stripQuotes(cleanedRest)
+        metadata[key] = !isQuoted && /^requires_|^optional_/.test(key) && scalar.includes(',')
+          ? scalar.split(',').map(s => s.trim()).filter(Boolean)
+          : scalar
+      }
     }
   }
 
@@ -287,14 +324,20 @@ function matchesModel(requested, models) {
 
 function sanitizeAlternative(alt, fallbackKind, fallbackRequested) {
   if (!alt || typeof alt !== 'object') return undefined
+  const kind = alt.kind ?? fallbackKind
+  const requested = alt.requested ?? fallbackRequested
   const modelId = typeof alt.modelId === 'string' && alt.modelId.trim()
     ? alt.modelId.trim()
     : (typeof alt.candidateModelId === 'string' && alt.candidateModelId.trim() ? alt.candidateModelId.trim() : undefined)
+  if (kind === 'model') {
+    if (!modelId) return undefined
+    if (requested && modelId.toLowerCase() === String(requested).trim().toLowerCase()) return undefined
+  }
   const label = String(alt.label ?? modelId ?? alt.id ?? '').trim()
   if (!label) return undefined
   return {
-    kind: alt.kind ?? fallbackKind,
-    requested: alt.requested ?? fallbackRequested,
+    kind,
+    requested,
     ...(modelId ? { modelId } : {}),
     label,
     advisoryOnly: true,
@@ -312,6 +355,8 @@ function sanitizeAlternative(alt, fallbackKind, fallbackRequested) {
 export function auditSkillCapabilities(skills, {
   availableTools,
   availableModels,
+  toolAvailabilityError,
+  modelAvailabilityError,
   envProfiles,
   boundEnvProfileIds,
   alternatives,
@@ -375,7 +420,14 @@ export function auditSkillCapabilities(skills, {
     const checkToolList = (items, required) => {
       for (const name of items ?? []) {
         if (!toolSet) {
-          const entry = { kind: 'tool', name, required, status: 'unchecked', reason: 'tool-availability-unavailable' }
+          const entry = {
+            kind: 'tool',
+            name,
+            required,
+            status: 'unchecked',
+            reason: toolAvailabilityError ? 'tool-availability-error' : 'tool-availability-unavailable',
+            ...(toolAvailabilityError ? { error: toolAvailabilityError } : {}),
+          }
           checks.push(entry)
           unchecked.push(entry)
           continue
@@ -396,7 +448,14 @@ export function auditSkillCapabilities(skills, {
     const checkModelList = (items, required) => {
       for (const name of items ?? []) {
         if (!modelList) {
-          const entry = { kind: 'model', name, required, status: 'unchecked', reason: 'model-availability-unavailable' }
+          const entry = {
+            kind: 'model',
+            name,
+            required,
+            status: 'unchecked',
+            reason: modelAvailabilityError ? 'model-availability-error' : 'model-availability-unavailable',
+            ...(modelAvailabilityError ? { error: modelAvailabilityError } : {}),
+          }
           checks.push(entry)
           unchecked.push(entry)
           continue
@@ -465,6 +524,10 @@ export function auditSkillCapabilities(skills, {
           : Object.values(profilesMap).find(p => p && String(p.name ?? '').trim().toLowerCase() === req.toLowerCase())
         if (!target) {
           const entry = { kind: 'env_profile', name: req, required: true, status: 'missing_required', reason: 'env-profile-not-found' }
+          checks.push(entry)
+          missingRequired.push(entry)
+        } else if (boundSet && !boundSet.has(target.id)) {
+          const entry = { kind: 'env_profile', name: req, required: true, status: 'missing_required', reason: 'env-profile-not-bound', profileId: target.id }
           checks.push(entry)
           missingRequired.push(entry)
         } else {
@@ -973,6 +1036,7 @@ export function createBotSkillProvider(sessionId, {
         description: skill.description,
         ...(skill.whenToUse ? { whenToUse: skill.whenToUse } : {}),
         invocation: skill.invocation,
+        ...(skill.capabilities ? { capabilities: skill.capabilities } : {}),
         source: 'bot-linked',
         provider: BOT_LINKED_SKILLS_PROVIDER,
         rank: BOT_LINKED_SKILLS_RANK,

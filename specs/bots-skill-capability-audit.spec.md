@@ -21,5 +21,5 @@
   2. 缺失必需能力时技能状态为 `blocked` 且团队 `env_ready.status` 为 `failed`；未知可用性时为 `unchecked`。
   3. 候选替代始终使用真实 `modelId`，并带 `advisoryOnly: true`、`requiresUserApproval: true`、`mayIncurCost: true`，不自动调用。
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/skill-capability-audit.test.js`
-- 撤回后失败：在 `plugins/plugins/omnimux-bots/src/host/team-blueprint.js` 中临时移除 `|| skillCapabilityAudit.blockedCount > 0`，运行 `node --test plugins/plugins/omnimux-bots/src/host/skill-capability-audit.test.js` 失败（exit 1）。
-- 恢复后通过：恢复该条件后重跑同一测试通过（3/3，exit 0）。
+- 撤回后失败：逐项撤回 `team-blueprint.js` 的 `|| skillCapabilityAudit.blockedCount > 0`、`workspace-skills.js` 的字符串 `requires_env_profile` 绑定校验 `} else if (boundSet && !boundSet.has(target.id)) {`、以及 `tools.js` 跨 Bot 工具解析 `targetAgent` 后，分别运行 `node --test plugins/plugins/omnimux-bots/src/host/skill-capability-audit.test.js` 均失败（3 次均为 exit 1）。
+- 恢复后通过：恢复全部 3 处实现后重跑同一测试通过（4/4，exit 0）。
