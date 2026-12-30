@@ -1154,7 +1154,6 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
         readOnly={readOnly}
         botsClient={botsClient}
         t={t}
-        lang={activeLang}
       />
     )}
     {readOnly && <p className="omx-bot-caption">{t('readOnlyWindowHint')}</p>}

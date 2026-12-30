@@ -586,42 +586,9 @@ export function BotFormModal({
         />
       </div>
 
-      {!isEdit && !customDirMode ? (
-        <>
-          <div className="omx-bot-form-grid">
-            <div className="omx-bot-field">
-              <label className="omx-bot-field-label" htmlFor={workspaceField}>{t('workspace')}</label>
-              <DropdownSelect
-                id={workspaceField}
-                aria-label={t('workspace')}
-                value={isPrivate ? '__custom__' : workspaceChoice}
-                options={workspaceOptions}
-                onChange={setWorkspaceChoice}
-                placeholder={t('chooseWorkspace')}
-                disabled={busy || isPrivate}
-              />
-            </div>
-            <div className="omx-bot-field">
-              <label className="omx-bot-field-label" htmlFor={modelField}>{t('model')}</label>
-              <DropdownSelect
-                id={modelField}
-                aria-label={t('model')}
-                value={model}
-                options={modelOptions}
-                searchable
-                searchPlaceholder={t('modelSearchPlaceholder')}
-                emptyText={t('modelEmptySearch')}
-                onChange={handleModelChange}
-                disabled={busy}
-              />
-            </div>
-          </div>
-          {isPrivate && <span className="omx-bot-caption">{t('privacyWorkspaceDisabledHint')}</span>}
-          {loadingCatalogs && <p className="omx-bot-caption" role="status">{t('catalogsLoading')}</p>}
-        </>
-      ) : (
-        <>
-          {!isEdit && <div className="omx-bot-field">
+      <div className={(!isEdit && !customDirMode) ? 'omx-bot-form-grid' : 'omx-bot-form-stack'}>
+        {!isEdit && (
+          <div key="workspace" className="omx-bot-field">
             <label className="omx-bot-field-label" htmlFor={workspaceField}>{t('workspace')}</label>
             <DropdownSelect
               id={workspaceField}
@@ -633,9 +600,11 @@ export function BotFormModal({
               disabled={busy || isPrivate}
             />
             {isPrivate && <span className="omx-bot-caption">{t('privacyWorkspaceDisabledHint')}</span>}
-          </div>}
+          </div>
+        )}
 
-          {(isEdit || customDirMode) && <div className="omx-bot-field">
+        {(isEdit || customDirMode) && (
+          <div key="workDir" className="omx-bot-field">
             <div className="omx-bot-dir-add">
               <div className="omx-bot-dir-input">
                 <InputField
@@ -659,26 +628,25 @@ export function BotFormModal({
                 </Button>
               )}
             </div>
-          </div>}
-
-          {loadingCatalogs && <p className="omx-bot-caption" role="status">{t('catalogsLoading')}</p>}
-
-          <div className="omx-bot-field">
-            <label className="omx-bot-field-label" htmlFor={modelField}>{t('model')}</label>
-            <DropdownSelect
-              id={modelField}
-              aria-label={t('model')}
-              value={model}
-              options={modelOptions}
-              searchable
-              searchPlaceholder={t('modelSearchPlaceholder')}
-              emptyText={t('modelEmptySearch')}
-              onChange={handleModelChange}
-              disabled={busy}
-            />
           </div>
-        </>
-      )}
+        )}
+
+        <div key="model" className="omx-bot-field">
+          <label className="omx-bot-field-label" htmlFor={modelField}>{t('model')}</label>
+          <DropdownSelect
+            id={modelField}
+            aria-label={t('model')}
+            value={model}
+            options={modelOptions}
+            searchable
+            searchPlaceholder={t('modelSearchPlaceholder')}
+            emptyText={t('modelEmptySearch')}
+            onChange={handleModelChange}
+            disabled={busy}
+          />
+        </div>
+      </div>
+      {loadingCatalogs && <p className="omx-bot-caption" role="status">{t('catalogsLoading')}</p>}
 
       {isPrivate && isLocalModel && (
         <p className="omx-local-cli-disclosure" role="note">{t('privateLocalCliDisclosure')}</p>

@@ -798,6 +798,12 @@ body[data-ds-dark-theme] .omx-bot-swatch[data-color='graphite'] {
   gap: 10px;
   min-width: 0;
 }
+.omx-bot-form-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
 .omx-bot-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; font-size: 13px; min-width: 0; max-width: 100%; }
 .omx-bot-field > *,
 .omx-bot-field input,
@@ -5260,6 +5266,7 @@ button.omx-panel-row-main:focus-visible {
   max-width: min(960px, calc(100vw - 24px));
   height: min(640px, calc(100vh - 72px));
   padding: 0;
+  gap: 0;
   border-radius: var(--dsw-radius-lg, 16px);
   overflow: hidden;
   display: flex;
@@ -5382,9 +5389,18 @@ button.omx-panel-row-main:focus-visible {
   corner-shape: round;
 }
 
-.omx-tpl-chip[aria-pressed='true'] {
+[role="dialog"].omx-tpl-dialog .omx-tpl-chip[aria-pressed='true'] {
   background: var(--omnimux-accent-container, var(--dsw-alias-state-business-tertiary));
   color: var(--omnimux-accent-on-container, var(--dsw-alias-state-business-primary));
+  border-color: transparent;
+  box-shadow: none;
+}
+
+[role="dialog"].omx-tpl-dialog .omx-tpl-chip[aria-pressed='true']:hover:not(:disabled):not([aria-disabled='true']) {
+  background: var(--omnimux-accent-container, var(--dsw-alias-state-business-tertiary));
+  color: var(--omnimux-accent-on-container, var(--dsw-alias-state-business-primary));
+  border-color: transparent;
+  box-shadow: none;
 }
 
 .omx-tpl-list {
@@ -5413,24 +5429,35 @@ button.omx-panel-row-main:focus-visible {
   background: var(--dsw-alias-bg-base);
 }
 
-[role="option"].omx-tpl-row.omx-tpl-row {
+.omx-tpl-row-shell {
   box-sizing: border-box;
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 8px;
+  padding-right: 8px;
   border-radius: var(--dsw-radius-md, 12px);
-  cursor: pointer;
   transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 
-[role="option"].omx-tpl-row.omx-tpl-row:hover {
+.omx-tpl-row-shell:hover {
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-[role="option"].omx-tpl-row.omx-tpl-row[aria-selected='true'] {
+.omx-tpl-row-shell[data-selected='true'] {
   background: var(--omnimux-accent-container, var(--dsw-alias-state-business-tertiary));
+}
+
+[role="option"].omx-tpl-row.omx-tpl-row {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 6px 8px 10px;
+  border-radius: var(--dsw-radius-md, 12px);
+  cursor: pointer;
 }
 
 [role="option"].omx-tpl-row.omx-tpl-row:focus-visible {
@@ -5477,9 +5504,9 @@ button.omx-panel-row-main:focus-visible {
   transition: opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 
-.omx-tpl-row:hover .omx-tpl-row-use,
-.omx-tpl-row[aria-selected='true'] .omx-tpl-row-use,
-.omx-tpl-row:focus-within .omx-tpl-row-use {
+.omx-tpl-row-shell:hover .omx-tpl-row-use,
+.omx-tpl-row-shell[data-selected='true'] .omx-tpl-row-use,
+.omx-tpl-row-shell:focus-within .omx-tpl-row-use {
   opacity: 1;
   pointer-events: auto;
 }
@@ -5680,19 +5707,20 @@ button.omx-panel-row-main:focus-visible {
   color: var(--dsw-alias-label-secondary);
 }
 
-/* First-run attached setup tray (aligned inside the host composer shoulders) */
+/* First-run attached setup tray (opaque across all platforms, inset when attached-only) */
 .omx-first-run-card {
   box-sizing: border-box;
-  width: calc(100% - 40px);
-  margin: 0 auto;
+  width: 100%;
   min-width: 0;
   padding: 9px 14px;
   border-radius: var(--dsw-radius-md, 12px);
   border: 0.5px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-specific-menu, var(--dsw-alias-card-fill));
+  background: var(--dsw-alias-card-fill);
 }
 
 .omx-task-dock[data-attached-only='true'] .omx-first-run-card {
+  width: calc(100% - 40px);
+  margin: 0 auto;
   border-radius: var(--dsw-radius-lg, 16px) var(--dsw-radius-lg, 16px) 0 0;
   border-bottom: 0;
   padding: 9px 14px 14px;
@@ -5791,7 +5819,8 @@ button.omx-panel-row-main:focus-visible {
 
 @media (max-width: 840px) {
   [role="dialog"].omx-tpl-dialog.omx-tpl-dialog {
-    height: min(680px, calc(100vh - 36px));
+    height: min(680px, 100%);
+    max-height: min(680px, 100%);
   }
 
   .omx-tpl-shell {

@@ -477,7 +477,6 @@ test('BotTemplatesDialog toggles narrow drilldown state and BotFormModal blocks 
   await React.act(async () => {
     root.render(React.createElement(mod.BotTemplatesDialog, {
       open: true,
-      existingBots: [{ id: 'b-existing', name: '爆款脚本编导' }],
       t: tZh,
       onSelectTemplate: () => {},
       onCreateBlank: () => {},
@@ -535,9 +534,31 @@ test('BotTemplatesDialog supports keyboard navigation, Esc search reset, Enter/d
 
   const frame = dom.window.document.querySelector('.omx-tpl-modal-frame')
   assert.ok(frame)
-  // ArrowDown moves selection from viral-script-editor to visual-art-director
+  // Modifier combos must be ignored so system shortcuts are not hijacked
   await React.act(async () => {
-    frame.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    frame.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }))
+    frame.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', metaKey: true, bubbles: true, cancelable: true }))
+  })
+  assert.equal(picked.length, 0)
+  assert.equal(
+    dom.window.document.querySelector('[role="option"][aria-selected="true"]')?.getAttribute('data-tpl-id'),
+    'viral-script-editor',
+  )
+
+  // ArrowDown inside search moves selection from viral-script-editor to visual-art-director
+  const searchInput = dom.window.document.querySelector('.omx-tpl-search-input input')
+  await React.act(async () => {
+    searchInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+  })
+  assert.equal(
+    dom.window.document.querySelector('[role="option"][aria-selected="true"]')?.getAttribute('data-tpl-id'),
+    'visual-art-director',
+  )
+
+  // ArrowDown on header chip does NOT steal selection or focus
+  const headerBlankBtn = [...dom.window.document.querySelectorAll('.omx-tpl-header button')].find(b => b.textContent.trim() === '空白新建')
+  await React.act(async () => {
+    headerBlankBtn.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
   })
   assert.equal(
     dom.window.document.querySelector('[role="option"][aria-selected="true"]')?.getAttribute('data-tpl-id'),
@@ -546,13 +567,16 @@ test('BotTemplatesDialog supports keyboard navigation, Esc search reset, Enter/d
 
   // Enter confirms currently selected template
   await React.act(async () => {
-    frame.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    searchInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
   })
   assert.deepEqual(picked, ['visual-art-director'])
 
-  // Escape clears non-empty search query instead of closing the dialog
-  const searchInput = dom.window.document.querySelector('.omx-tpl-search-input input')
+  // Shift+Escape does not reset search; plain Escape clears non-empty search query instead of closing
   await React.act(async () => { setNativeValue(dom.window, searchInput, '代码评审') })
+  assert.equal(searchInput.value, '代码评审')
+  await React.act(async () => {
+    searchInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', shiftKey: true, bubbles: true, cancelable: true }))
+  })
   assert.equal(searchInput.value, '代码评审')
   await React.act(async () => {
     searchInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
@@ -560,12 +584,14 @@ test('BotTemplatesDialog supports keyboard navigation, Esc search reset, Enter/d
   assert.equal(searchInput.value, '')
   assert.equal(closed, 0)
 
-  // Quick-use button selects that specific row without closing via row toggle
-  const thirdRow = dom.window.document.querySelector('[role="option"][data-tpl-id="social-content-ops"]')
+  // Quick-use button is a sibling outside role="option" (valid ARIA 1.2)
+  const thirdShell = dom.window.document.querySelector('[data-tpl-shell="social-content-ops"]')
+  const thirdRow = thirdShell.querySelector('[role="option"]')
+  assert.equal(thirdRow.querySelector('button'), null)
   await React.act(async () => {
     thirdRow.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true }))
   })
-  const quickBtn = thirdRow.querySelector('.omx-tpl-row-use')
+  const quickBtn = thirdShell.querySelector('.omx-tpl-row-use')
   assert.ok(quickBtn)
   await React.act(async () => { quickBtn.click() })
   assert.deepEqual(picked, ['visual-art-director', 'social-content-ops', 'social-content-ops'])

@@ -44,6 +44,7 @@ export function BotTemplatesDialog({
   const [detailScrolled, setDetailScrolled] = useState(false)
 
   const searchWrapRef = useRef(null)
+  const detailScrollRef = useRef(null)
   const rowRefs = useRef(new Map())
 
   const filtered = useMemo(
@@ -59,12 +60,14 @@ export function BotTemplatesDialog({
 
   useEffect(() => {
     if (!open) return undefined
-    const raf = typeof requestAnimationFrame === 'function'
-      ? requestAnimationFrame(() => searchWrapRef.current?.querySelector?.('input')?.focus?.())
-      : 0
-    if (!raf) searchWrapRef.current?.querySelector?.('input')?.focus?.()
+    let rafId = null
+    if (typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(() => searchWrapRef.current?.querySelector?.('input')?.focus?.())
+    } else {
+      searchWrapRef.current?.querySelector?.('input')?.focus?.()
+    }
     return () => {
-      if (raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf)
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
     }
   }, [open])
 
@@ -79,6 +82,7 @@ export function BotTemplatesDialog({
 
   useEffect(() => {
     setDetailScrolled(false)
+    if (detailScrollRef.current) detailScrollRef.current.scrollTop = 0
   }, [selectedRaw?.id])
 
   const grouped = useMemo(() => {
@@ -98,9 +102,11 @@ export function BotTemplatesDialog({
 
   function handleKeyDownCapture(event) {
     if (isImeComposing(event)) return
+    if (event.metaKey || event.ctrlKey || event.altKey) return
     const target = event.target
     const searchInput = searchWrapRef.current?.querySelector?.('input')
     const inSearch = Boolean(searchInput && target === searchInput)
+    const inList = Boolean(target?.closest?.('.omx-tpl-list'))
     const isButton = Boolean(target?.closest?.('button'))
 
     if (event.key === '/' && !inSearch) {
@@ -108,14 +114,14 @@ export function BotTemplatesDialog({
       searchInput?.focus?.()
       return
     }
-    if (event.key === 'Escape' && query) {
+    if (event.key === 'Escape' && !event.shiftKey && query) {
       event.preventDefault()
       event.stopPropagation()
       setQuery('')
       searchInput?.focus?.()
       return
     }
-    if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && filtered.length > 0) {
+    if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && (inSearch || inList) && filtered.length > 0) {
       event.preventDefault()
       const idx = filtered.findIndex(item => item.id === selectedRaw?.id)
       const delta = event.key === 'ArrowDown' ? 1 : -1
@@ -167,6 +173,7 @@ export function BotTemplatesDialog({
                 <InputField
                   className="omx-tpl-search-input"
                   type="search"
+                  data-modal-autofocus=""
                   aria-label={t('templatesSearchPlaceholder')}
                   placeholder={t('templatesSearchPlaceholder')}
                   value={query}
@@ -222,33 +229,40 @@ export function BotTemplatesDialog({
                       return (
                         <div
                           key={raw.id}
-                          ref={el => {
-                            if (el) rowRefs.current.set(raw.id, el)
-                            else rowRefs.current.delete(raw.id)
-                          }}
-                          role="option"
-                          tabIndex={active ? 0 : -1}
-                          className="omx-tpl-row"
-                          data-tpl-id={raw.id}
-                          aria-selected={active}
-                          onClick={() => {
-                            setSelectedId(raw.id)
-                            setMobileDetail(true)
-                          }}
-                          onDoubleClick={() => onSelectTemplate?.(raw)}
+                          className="omx-tpl-row-shell"
+                          data-selected={active ? 'true' : 'false'}
+                          data-tpl-shell={raw.id}
                         >
-                          <span className="omx-bot-avatar-tile omx-tpl-avatar-tile" data-color={raw.color}>
-                            <BotAvatar bot={templatePreviewBot(raw)} dna={dna} size={26} />
-                          </span>
-                          <span className="omx-tpl-row-text">
-                            <span className="omx-tpl-row-name">{tpl.name}</span>
-                            <span className="omx-tpl-row-line">{tpl.line}</span>
-                          </span>
+                          <div
+                            ref={el => {
+                              if (el) rowRefs.current.set(raw.id, el)
+                              else rowRefs.current.delete(raw.id)
+                            }}
+                            role="option"
+                            tabIndex={active ? 0 : -1}
+                            className="omx-tpl-row"
+                            data-tpl-id={raw.id}
+                            aria-selected={active}
+                            onClick={() => {
+                              setSelectedId(raw.id)
+                              setMobileDetail(true)
+                            }}
+                            onDoubleClick={() => onSelectTemplate?.(raw)}
+                          >
+                            <span className="omx-bot-avatar-tile omx-tpl-avatar-tile" data-color={raw.color}>
+                              <BotAvatar bot={templatePreviewBot(raw)} dna={dna} size={26} />
+                            </span>
+                            <span className="omx-tpl-row-text">
+                              <span className="omx-tpl-row-name">{tpl.name}</span>
+                              <span className="omx-tpl-row-line">{tpl.line}</span>
+                            </span>
+                          </div>
                           <Button
                             size="xs"
                             variant="outline"
                             className="omx-tpl-row-use"
                             tabIndex={active ? 0 : -1}
+                            aria-label={`${t('templatesQuickUse')} ${tpl.name}`}
                             onClick={event => {
                               event.stopPropagation()
                               onSelectTemplate?.(raw)
@@ -315,6 +329,7 @@ export function BotTemplatesDialog({
                 </div>
 
                 <div
+                  ref={detailScrollRef}
                   className="omx-tpl-detail-scroll"
                   onScroll={event => setDetailScrolled(event.currentTarget.scrollTop > 0)}
                 >
