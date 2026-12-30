@@ -32,10 +32,34 @@ function parseCssRules(css) {
   return rules;
 }
 
+function extractTemplate(source, anchor) {
+  const start = source.indexOf(anchor);
+  assert.ok(start >= 0, `missing style anchor: ${anchor}`);
+  const bodyStart = start + anchor.length;
+  const end = source.indexOf('\n`', bodyStart);
+  assert.ok(end > bodyStart, `unterminated style template: ${anchor}`);
+  return source.slice(bodyStart, end);
+}
+
 test('no omnimux-workflow theme stylesheet uses display:grid on a *frame* selector colliding with host chrome', () => {
   const convBoxSrc = readFileSync(join(REPO_ROOT, 'plugins/plugins/omnimux/src/client/conversation-box.js'), 'utf8');
-  assert.ok(convBoxSrc.includes('[class*="frame"]'), 'host shell must still contain [class*="frame"]');
-  assert.ok(convBoxSrc.includes('grid-template-columns'), 'host shell must still override grid-template-columns');
+  const chromeCss = extractTemplate(convBoxSrc, 'export const PRODUCT_STAGE_CHROME = `');
+  const hostRules = parseCssRules(chromeCss);
+  const hostFrameGridCols = hostRules.filter(
+    ({ selector, body }) => selector.includes('[class*="frame"]') && /grid-template-columns\s*:/i.test(body),
+  );
+  assert.ok(
+    hostFrameGridCols.length > 0,
+    'PRODUCT_STAGE_CHROME must still contain [class*="frame"] rules overriding grid-template-columns',
+  );
+  const hostForcedDisplayGrid = hostRules.filter(
+    ({ selector, body }) => selector.includes('[class*="frame"]') && /display\s*:\s*(?:inline-)?grid\b/i.test(body),
+  );
+  assert.deepEqual(
+    hostForcedDisplayGrid,
+    [],
+    'PRODUCT_STAGE_CHROME [class*="frame"] rules must not force display:grid',
+  );
 
   const cssFiles = readdirSync(THEME_DIR).filter((name) => name.endsWith('.css')).sort();
   assert.ok(cssFiles.includes('comfyPage.css'), 'comfyPage.css must exist in theme directory');
@@ -64,5 +88,6 @@ test('.wf-comfy-page-panel__frame-paused uses flex centering immune to host grid
   assert.match(body, /display\s*:\s*flex\s*;/);
   assert.match(body, /align-items\s*:\s*center\s*;/);
   assert.match(body, /justify-content\s*:\s*center\s*;/);
+  assert.match(body, /text-align\s*:\s*center\s*;/);
   assert.doesNotMatch(body, /display\s*:\s*(?:inline-)?grid\b/i);
 });
