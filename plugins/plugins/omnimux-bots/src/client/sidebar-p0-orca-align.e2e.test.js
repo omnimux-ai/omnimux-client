@@ -447,8 +447,142 @@ test('P0 Orca alignment: collapse-all, options menu keyboard navigation & focus 
     undoBtn = doc.querySelector('.omx-bot-toast-action')
     assert.ok(undoBtn)
     undoBtn.click()
+    for (let i = 0; i < 6; i += 1) await Promise.resolve()
   })
   assert.ok(calls.some(c => c.action === 'setFlags' && c.botId === 'b-idle' && c.sectionId === 'sec-a'), 'Undo must restore previous sectionId even with stale closure')
   const hideTasksAfterUndo = [...doc.querySelectorAll('.omx-bot-options-menu [role="menuitemcheckbox"]')].find(el => el.textContent.includes('隐藏已结束任务'))
   assert.equal(hideTasksAfterUndo?.getAttribute('aria-checked'), 'true', 'Undo must preserve filter toggles changed after drop')
+})
+
+test('P0 Orca alignment: idle-only filter-empty card restores rows and in-flight cross-section drop Undo waits for move settlement', async t => {
+  const { dom, React, root, mod } = mountSidebar(t)
+  const doc = dom.window.document
+  const tr = makeTranslator(mod.zh)
+
+  // 1. Idle-bots-only snapshot: hiding idle bots shows filter-empty instead of onboarding card
+  const idleOnlySnap = {
+    phase: 'ready',
+    bots: [
+      { id: 'b-idle-1', name: '空闲甲', role: '助手', color: 'blue', sessionId: 's-idle-1', tasks: [] },
+      { id: 'b-idle-2', name: '空闲乙', role: '助手', color: 'green', sessionId: 's-idle-2', tasks: [] },
+    ],
+    mainBotIds: [],
+    sections: [],
+    rooms: [],
+    roomRows: [],
+    privateArchives: [],
+    approvals: [],
+    pausedWorks: [],
+    waiting: {},
+    botActivity: {},
+  }
+  await React.act(async () => {
+    root.render(React.createElement(mod.BotTree, {
+      t: tr,
+      wide: true,
+      expandSidebar() {},
+      useBots: fn => fn(idleOnlySnap),
+      useSessions: fn => fn({ ids: [], byId: {} }),
+      useWorkspaces: fn => fn({ items: [{ workspaceId: 'ws-1', title: 'Workspace' }] }),
+      useSessionStatus: fn => fn(new Map()),
+      run: async () => ({ ok: true }),
+      refresh() {},
+      openSession() {},
+      openRoom() {},
+      createGroup: async () => ({}),
+      updateGroup: async (roomId, patch) => ({ id: roomId, ...patch }),
+    }))
+  })
+
+  await React.act(async () => { doc.querySelector('[data-omx-options-toggle="true"]').click() })
+  const hideIdleBtn = [...doc.querySelectorAll('.omx-bot-options-menu [role="menuitemcheckbox"]')].find(el => el.textContent.includes('隐藏空闲 Bot'))
+  assert.ok(hideIdleBtn)
+  await React.act(async () => { hideIdleBtn.click() })
+  assert.ok(doc.querySelector('.omx-bot-filter-empty'), 'filter-empty card must render when all rows are hidden by filter')
+  assert.equal(doc.querySelector('.omx-bot-onboard-card'), null, 'filter-empty must not fall back to onboarding card')
+
+  const clearEmptyBtn = doc.querySelector('.omx-bot-filter-empty button')
+  assert.ok(clearEmptyBtn)
+  await React.act(async () => { clearEmptyBtn.click() })
+  assert.equal(doc.querySelector('.omx-bot-filter-empty'), null)
+  assert.equal(doc.querySelectorAll('button[data-row-kind="bot"]').length, 2)
+
+  // 2. In-flight cross-section drop: clicking Undo before drop IPC resolves must still dispatch rollback setFlags
+  const calls = []
+  let resolveDropMove
+  const inFlightSnap = {
+    phase: 'ready',
+    bots: [
+      { id: 'b-src', name: '源 Bot', role: '助手', color: 'blue', sectionId: 'sec-a', sessionId: 's-src', tasks: [] },
+      { id: 'b-dst', name: '目标 Bot', role: '助手', color: 'green', sectionId: 'sec-b', sessionId: 's-dst', tasks: [] },
+    ],
+    mainBotIds: [],
+    sections: [
+      { id: 'sec-a', name: '组 A', color: 'blue', order: 0 },
+      { id: 'sec-b', name: '组 B', color: 'green', order: 1 },
+    ],
+    rooms: [],
+    roomRows: [],
+    privateArchives: [],
+    approvals: [],
+    pausedWorks: [],
+    waiting: {},
+    botActivity: {
+      'b-src': { lastActivityAt: 10 },
+      'b-dst': { lastActivityAt: 100, runningTaskCount: 1 },
+    },
+  }
+  await React.act(async () => {
+    root.render(React.createElement(mod.BotTree, {
+      t: tr,
+      wide: true,
+      expandSidebar() {},
+      useBots: fn => fn(inFlightSnap),
+      useSessions: fn => fn({ ids: [], byId: {} }),
+      useWorkspaces: fn => fn({ items: [{ workspaceId: 'ws-1', title: 'Workspace' }] }),
+      useSessionStatus: fn => fn(new Map()),
+      run: payload => {
+        calls.push(payload)
+        if (payload.action === 'setFlags' && payload.sectionId === 'sec-b') {
+          return new Promise(resolve => { resolveDropMove = () => resolve({ ok: true }) })
+        }
+        return Promise.resolve({ ok: true })
+      },
+      refresh() {},
+      openSession() {},
+      openRoom() {},
+      createGroup: async () => ({}),
+      updateGroup: async (roomId, patch) => ({ id: roomId, ...patch }),
+    }))
+  })
+
+  const srcLine = doc.querySelector('button[data-bot-id="b-src"]').closest('.omx-bot-line')
+  const dstWrap = doc.querySelector('.omx-bot-row-wrap[data-bot-id="b-dst"]')
+  const dt = makeDragDataTransfer()
+  const makeDrag = (type, init = {}) => {
+    const ev = new dom.window.Event(type, { bubbles: true, cancelable: true })
+    ev.dataTransfer = dt
+    ev.clientY = init.clientY ?? 0
+    return ev
+  }
+  await React.act(async () => {
+    srcLine.dispatchEvent(makeDrag('dragstart'))
+    dstWrap.dispatchEvent(makeDrag('dragover', { clientY: 0 }))
+    dstWrap.dispatchEvent(makeDrag('drop', { clientY: 0 }))
+    srcLine.dispatchEvent(makeDrag('dragend'))
+  })
+  assert.equal(typeof resolveDropMove, 'function', 'initial drop setFlags request must be in flight')
+  await React.act(async () => {
+    const undoBtn = doc.querySelector('.omx-bot-toast-action')
+    assert.ok(undoBtn)
+    undoBtn.click()
+  })
+  await React.act(async () => {
+    resolveDropMove()
+    for (let i = 0; i < 6; i += 1) await Promise.resolve()
+  })
+  assert.ok(
+    calls.some(c => c.action === 'setFlags' && c.botId === 'b-src' && c.sectionId === 'sec-a'),
+    'Undo rollback setFlags must still fire after in-flight drop settles',
+  )
 })

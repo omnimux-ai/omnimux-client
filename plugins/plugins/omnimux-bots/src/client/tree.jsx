@@ -1446,21 +1446,23 @@ export function BotTree({
   }
 
   function moveBotToSection(bot, targetSectionId) {
-    if (!bot || readOnly) return
+    if (!bot || readOnly) return null
     const nextSectionId = targetSectionId || null
-    if ((bot.sectionId ?? null) === nextSectionId) return
-    void submit({ action: 'setFlags', botId: bot.id, sectionId: nextSectionId })
+    if ((bot.sectionId ?? null) === nextSectionId) return null
+    return submit({ action: 'setFlags', botId: bot.id, sectionId: nextSectionId })
   }
 
   function moveGroupToSection(room, targetSectionId) {
-    if (!room || readOnly) return
+    if (!room || readOnly) return null
     const nextSectionId = targetSectionId || null
-    if ((room.sectionId ?? null) === nextSectionId) return
+    if ((room.sectionId ?? null) === nextSectionId) return null
     if (nextSectionId) {
-      void submit({ action: 'saveSection', id: nextSectionId, add: [room.id] })
-    } else if (room.sectionId) {
-      void submit({ action: 'saveSection', id: room.sectionId, remove: [room.id] })
+      return submit({ action: 'saveSection', id: nextSectionId, add: [room.id] })
     }
+    if (room.sectionId) {
+      return submit({ action: 'saveSection', id: room.sectionId, remove: [room.id] })
+    }
+    return null
   }
 
   function startInlineRename(kind, item) {
@@ -1603,13 +1605,25 @@ export function BotTree({
     writeManualEntryOrder(typeof window !== 'undefined' ? window : undefined, nextOrder)
 
     const targetSectionId = targetEntry.kind === 'bot' ? (targetEntry.bot.sectionId ?? null) : (targetEntry.room.sectionId ?? null)
-    const prevSectionId = payload.sectionId || null
+    let didMoveSection = false
+    let movedFromSectionId = null
+    let sectionMovePromise = null
     if (payload.kind === 'bot') {
       const bot = botsById.get(payload.id)
-      if (bot && (bot.sectionId ?? null) !== targetSectionId) moveBotToSection(bot, targetSectionId)
+      const currentSectionId = bot ? (bot.sectionId ?? null) : null
+      if (bot && currentSectionId !== targetSectionId) {
+        didMoveSection = true
+        movedFromSectionId = currentSectionId
+        sectionMovePromise = moveBotToSection(bot, targetSectionId)
+      }
     } else if (payload.kind === 'group') {
       const room = rooms.find(r => r.id === payload.id)
-      if (room && (room.sectionId ?? null) !== targetSectionId) moveGroupToSection(room, targetSectionId)
+      const currentSectionId = room ? (room.sectionId ?? null) : null
+      if (room && currentSectionId !== targetSectionId) {
+        didMoveSection = true
+        movedFromSectionId = currentSectionId
+        sectionMovePromise = moveGroupToSection(room, targetSectionId)
+      }
     }
 
     if (prevView.sortBy !== 'manual') {
@@ -1624,15 +1638,25 @@ export function BotTree({
         })
         setManualOrder(prevOrder)
         writeManualEntryOrder(typeof window !== 'undefined' ? window : undefined, prevOrder)
-        if (prevSectionId !== targetSectionId && !readOnlyRef.current) {
+        if (didMoveSection && !readOnlyRef.current) {
+          let undoCmd = null
           if (payload.kind === 'bot') {
-            void submit({ action: 'setFlags', botId: payload.id, sectionId: prevSectionId })
+            undoCmd = { action: 'setFlags', botId: payload.id, sectionId: movedFromSectionId }
           } else if (payload.kind === 'group') {
-            if (prevSectionId) {
-              void submit({ action: 'saveSection', id: prevSectionId, add: [payload.id] })
+            if (movedFromSectionId) {
+              undoCmd = { action: 'saveSection', id: movedFromSectionId, add: [payload.id] }
             } else if (targetSectionId) {
-              void submit({ action: 'saveSection', id: targetSectionId, remove: [payload.id] })
+              undoCmd = { action: 'saveSection', id: targetSectionId, remove: [payload.id] }
             }
+          }
+          if (undoCmd) {
+            void Promise.resolve(sectionMovePromise).finally(() => {
+              if (readOnlyRef.current) return
+              void Promise.resolve(run(undoCmd)).catch(err => {
+                if (!mountedRef.current) return
+                setInlineError(err?.code ?? 'internal')
+              })
+            })
           }
         }
       })
@@ -1853,6 +1877,10 @@ export function BotTree({
           <span>{toastState.message}</span>
           {toastState.actionLabel && (
             <Button size="xs" variant="ghost" className="omx-bot-toast-action" onClick={() => {
+              if (copyTimerRef.current) {
+                clearTimeout(copyTimerRef.current)
+                copyTimerRef.current = null
+              }
               const fn = toastState.onAction
               setToastState(null)
               fn?.()
@@ -2467,6 +2495,10 @@ export function BotTree({
         <span>{toastState.message}</span>
         {toastState.actionLabel && (
           <Button size="xs" variant="ghost" className="omx-bot-toast-action" onClick={() => {
+            if (copyTimerRef.current) {
+              clearTimeout(copyTimerRef.current)
+              copyTimerRef.current = null
+            }
             const fn = toastState.onAction
             setToastState(null)
             fn?.()

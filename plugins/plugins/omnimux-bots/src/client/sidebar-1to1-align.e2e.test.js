@@ -455,7 +455,8 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
       <div class="probe-sidebar" id="probe-sidebar">${markup}</div>
       <div class="omx-bot-create-menu" id="probe-menu"></div>
       <div class="omx-bot-hover-popover" id="probe-hover"></div>
-      <div class="omx-bot-options-menu" id="probe-options"></div>
+      <div className="omx-bot-options-menu" id="probe-options"></div>
+      <span class="omx-bots-options-wrap" data-revealed="true" id="probe-options-revealed"></span>
     `,
     measure: () => {
       const parseColor = str => {
@@ -526,9 +527,8 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
         const optionsMenuStyle = getComputedStyle(document.getElementById('probe-options'))
         const optionsWrap = sidebar.querySelector('.omx-bots-options-wrap')
         const optionsRestOpacity = optionsWrap ? Number(getComputedStyle(optionsWrap).opacity) : -1
-        if (optionsWrap) optionsWrap.setAttribute('data-revealed', 'true')
-        const optionsRevealedOpacity = optionsWrap ? Number(getComputedStyle(optionsWrap).opacity) : -1
-        if (optionsWrap) optionsWrap.removeAttribute('data-revealed')
+        const optionsRevealedEl = document.getElementById('probe-options-revealed')
+        const optionsRevealedOpacity = optionsRevealedEl ? Number(getComputedStyle(optionsRevealedEl).opacity) : -1
         const secTest = sidebar.querySelector('.omx-bot-section-block[data-section-id="sec-test"]')
         const secPlain = sidebar.querySelector('.omx-bot-section-block[data-section-id="sec-plain"]')
         const secCollapsed = sidebar.querySelector('.omx-bot-section-block[data-section-id="sec-collapsed"]')
