@@ -138,4 +138,42 @@ test('checkEnvProfile distinguishes healthy binary, broken symlink, non-executab
   assert.match(ctxText, /3D Render Environment \(render-env\)/)
   assert.match(ctxText, /RENDER_MODE=studio/)
   assert.match(ctxText, /Probe failed \[broken-symlink\] broken-bin/)
+
+  // Prototype-pollution profile IDs and guarded probe executables are refused
+  await assert.rejects(() => validateEnvProfile({ id: '__proto__', name: 'Bad' }), { code: 'invalid' })
+  await assert.rejects(() => validateEnvProfile({ id: 'constructor', name: 'Bad' }), { code: 'invalid' })
+  await assert.rejects(
+    () => validateEnvProfile({ id: 'g-bin', name: 'Guarded', probes: [{ id: 'p', kind: 'binary', target: join(dshHome, 'x') }] }, { dataRoots: [dshHome] }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => validateEnvProfile({ id: 'g-py', name: 'Guarded', probes: [{ id: 'p', kind: 'python_module', pythonPath: join(dshHome, 'py'), module: 'json' }] }, { dataRoots: [dshHome] }),
+    { code: 'forbidden' },
+  )
+
+  // Parent process secrets and reserved host env vars are stripped before running probes
+  const envDumper = join(binDir, 'dump-env')
+  writeFileSync(envDumper, '#!/bin/sh\necho "API=$OPENAI_API_KEY DSH=$DSH_SECRET MODE=$RENDER_MODE"\n', 'utf8')
+  chmodSync(envDumper, 0o755)
+  const prevApiKey = process.env.OPENAI_API_KEY
+  const prevDshSecret = process.env.DSH_SECRET
+  process.env.OPENAI_API_KEY = 'parent-leak-should-not-pass'
+  process.env.DSH_SECRET = 'dsh-leak-should-not-pass'
+  try {
+    const cleanProfile = await validateEnvProfile({
+      id: 'env-isolation',
+      name: 'Isolation Check',
+      pathPrepend: [binDir],
+      envVars: { RENDER_MODE: 'safe' },
+      probes: [{ id: 'dump', kind: 'binary', target: 'dump-env' }],
+    }, { dataRoots: [dshHome] })
+    const isoReport = await checkEnvProfile(cleanProfile, { dataRoots: [dshHome] })
+    assert.equal(isoReport.probes[0].status, 'ok')
+    assert.equal(isoReport.probes[0].message, 'API= DSH= MODE=safe')
+  } finally {
+    if (prevApiKey === undefined) delete process.env.OPENAI_API_KEY
+    else process.env.OPENAI_API_KEY = prevApiKey
+    if (prevDshSecret === undefined) delete process.env.DSH_SECRET
+    else process.env.DSH_SECRET = prevDshSecret
+  }
 })

@@ -19,6 +19,7 @@ export const PROBE_MAX_BUFFER = 64 * 1024
 const OUTPUT_CLIP_CHARS = 600
 
 const PROFILE_ID_RE = /^[a-zA-Z0-9_.-]{1,160}$/
+const FORBIDDEN_PROFILE_IDS = new Set(['__proto__', 'constructor', 'prototype'])
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 const RESERVED_ENV_PREFIXES = ['DSH_', 'OMNIMUX_', 'DYLD_']
 const RESERVED_ENV_KEYS = new Set(['LD_PRELOAD', 'LD_LIBRARY_PATH', 'NODE_OPTIONS', 'PATH'])
@@ -55,7 +56,7 @@ export async function validateEnvProfile(raw, { teamDir, dataRoots } = {}) {
     throw new BotError('invalid', 'Runtime environment profile must be an object.')
   }
   const id = String(raw.id ?? '').trim()
-  if (!PROFILE_ID_RE.test(id)) {
+  if (!PROFILE_ID_RE.test(id) || FORBIDDEN_PROFILE_IDS.has(id)) {
     throw new BotError('invalid', 'Env profile id must contain only letters, digits, dots, underscores, or hyphens.')
   }
   const name = String(raw.name ?? '').trim()
@@ -112,8 +113,15 @@ export async function validateEnvProfile(raw, { teamDir, dataRoots } = {}) {
 
     if (probe.kind === 'binary') {
       const target = String(probe.target ?? '').trim()
-      if (!target || (!isAbsolute(expandHome(target)) && !BINARY_NAME_RE.test(target))) {
+      const expandedTarget = expandHome(target)
+      if (!target || (!isAbsolute(expandedTarget) && !BINARY_NAME_RE.test(target))) {
         throw new BotError('invalid', `Invalid binary probe target: "${target}".`)
+      }
+      if (isAbsolute(expandedTarget)) {
+        const canonicalTarget = await realBeyond(expandedTarget)
+        if (await isGuardedDataDir(canonicalTarget, { dataRoots, teamDir })) {
+          throw new BotError('forbidden', `Protected data path cannot be used as binary probe target: ${canonicalTarget}`)
+        }
       }
       const versionArgs = Array.isArray(probe.versionArgs)
         ? probe.versionArgs.slice(0, 6).map(arg => String(arg))
@@ -128,7 +136,7 @@ export async function validateEnvProfile(raw, { teamDir, dataRoots } = {}) {
         id: probeId,
         label,
         kind: 'binary',
-        target: isAbsolute(expandHome(target)) ? expandHome(target) : target,
+        target: isAbsolute(expandedTarget) ? expandedTarget : target,
         versionArgs,
         ...(expectedSubstr ? { expectedSubstr } : {}),
       })
@@ -142,6 +150,12 @@ export async function validateEnvProfile(raw, { teamDir, dataRoots } = {}) {
         : 'python3'
       if (!isAbsolute(rawPy) && !BINARY_NAME_RE.test(rawPy)) {
         throw new BotError('invalid', `Invalid pythonPath "${rawPy}" on probe "${probeId}".`)
+      }
+      if (isAbsolute(rawPy)) {
+        const canonicalPy = await realBeyond(rawPy)
+        if (await isGuardedDataDir(canonicalPy, { dataRoots, teamDir })) {
+          throw new BotError('forbidden', `Protected data path cannot be used as pythonPath: ${canonicalPy}`)
+        }
       }
       probes.push({
         id: probeId,
@@ -184,12 +198,21 @@ function scrubOutput(value) {
 }
 
 function buildProbeEnv(profile) {
+  const sanitized = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue
+    const upper = key.toUpperCase()
+    if (RESERVED_ENV_KEYS.has(upper) && upper !== 'PATH') continue
+    if (RESERVED_ENV_PREFIXES.some(prefix => upper.startsWith(prefix))) continue
+    if (SECRET_KEY_RE.test(key)) continue
+    sanitized[key] = value
+  }
   const basePath = process.env.PATH ?? ''
   const nextPath = profile?.pathPrepend?.length
     ? [...profile.pathPrepend, basePath].filter(Boolean).join(delimiter)
     : basePath
   return {
-    ...process.env,
+    ...sanitized,
     ...(profile?.envVars ?? {}),
     PATH: nextPath,
   }
@@ -295,9 +318,15 @@ async function runSingleProbe(probe, env, { dataRoots, teamDir, timeoutMs = PROB
     if (!candidate) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'missing', message: `Command not found on PATH: ${probe.target}`, durationMs: Date.now() - startedAt }
     }
+    if (await isGuardedDataDir(await realBeyond(candidate), { dataRoots, teamDir })) {
+      return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'guarded', message: 'Protected data executable refused.', durationMs: Date.now() - startedAt }
+    }
     const check = await inspectExecutablePath(candidate)
     if (!check.ok) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: check.status, message: check.message, durationMs: Date.now() - startedAt }
+    }
+    if (await isGuardedDataDir(check.resolvedPath, { dataRoots, teamDir })) {
+      return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'guarded', message: 'Protected data executable refused.', durationMs: Date.now() - startedAt }
     }
     const run = await runExecProbe(check.resolvedPath, probe.versionArgs ?? ['--version'], env, timeoutMs)
     const combined = scrubOutput(run.stdout || run.stderr)
@@ -318,9 +347,15 @@ async function runSingleProbe(probe, env, { dataRoots, teamDir, timeoutMs = PROB
     if (!pyCandidate) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'missing', message: `Python interpreter not found: ${probe.pythonPath || 'python3'}`, durationMs: Date.now() - startedAt }
     }
+    if (await isGuardedDataDir(await realBeyond(pyCandidate), { dataRoots, teamDir })) {
+      return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'guarded', message: 'Protected data interpreter refused.', durationMs: Date.now() - startedAt }
+    }
     const pyCheck = await inspectExecutablePath(pyCandidate)
     if (!pyCheck.ok) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: pyCheck.status, message: pyCheck.message, durationMs: Date.now() - startedAt }
+    }
+    if (await isGuardedDataDir(pyCheck.resolvedPath, { dataRoots, teamDir })) {
+      return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'guarded', message: 'Protected data interpreter refused.', durationMs: Date.now() - startedAt }
     }
     const code = 'import importlib, sys; m = importlib.import_module(sys.argv[1]); print(getattr(m, "__version__", "ok"))'
     const run = await runExecProbe(pyCheck.resolvedPath, ['-c', code, probe.module], env, timeoutMs)
