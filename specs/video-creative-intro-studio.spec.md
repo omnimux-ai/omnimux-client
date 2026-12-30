@@ -52,3 +52,13 @@ Upgrade `VideoCreativeIntroModal` from the legacy 2-step vertical text-wall wiza
   - *Falsified if*: `verify-dsw-tokens` flags any token or Light/Dark browser QA shows illegible specimen or title contrast.
 - **A2**: Removing the Step 1 -> Step 2 gate does not break any existing workflow test or caller contract.
   - *Falsified if*: `prepush:check`, `group-operation-compat.e2e.test.mjs`, or existing workflow tests reference removed step attributes.
+
+## 回归验证
+
+### 文字动效页签快速定格按钮被宿主三栏网格规则压扁叠压
+
+- 输入范围：`VideoCreativeIntroModal` 在 `文字动效` 页签渲染的三枚快速定格按钮（`首帧`、`25%`、`中段`）及其父容器，在桌面壳全屏画布（`data-omnimux-conversation-collapsed` + `data-omnimux-left-collapsed` + `data-omnimux-sidebar-toggle-topbar` + `data-omnimux-rightbar-open="true"`）与分屏画布（`data-omnimux-rightbar-open="true"` + `data-omnimux-sidebar-toggle-topbar`）两种 `<html>` 状态下与 `plugins/plugins/omnimux/src/client/conversation-box.js` 导出的 `PRODUCT_STAGE_CHROME` 全部 `grid-template-columns` 选择器进行真实跨样式表匹配。兄弟路径排查：`videoTools.css`、`components.css` 与 `image-tools.css` 中其余类名含 `frame` 的规则均未使用 `display: grid`；`comfyPage.css` 的 `.wf-comfy-page-panel__frame-paused` 使用 `display: grid` 且类名含 `frame`，不在本次修复范围内，单列后续跟进。
+- 性质：快速定格容器不匹配任何宿主 `PRODUCT_STAGE_CHROME` 网格选择器，类名为 `.wf-video-intro-quick-stops` 且保持 `display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));`，点击 `25%` 后时间读数更新为 `00:07.0` 且 `aria-pressed="true"`；`videoTools.css` 中不存在选择器含 `frame` 的 `display: grid` 规则。
+- 属性用例：`plugins/plugins/omnimux-workflow/tests/VideoCreativeIntroQuickStops.test.mjs`
+- 撤回后失败：修复前运行 `node --test plugins/plugins/omnimux-workflow/tests/VideoCreativeIntroQuickStops.test.mjs` 退出码为 1（2/2 失败），分别报 `in state fullscreen-canvas, host shell rule "html[data-omnimux-sidebar-toggle-topbar][data-omnimux-left-collapsed] [class*="frame"]" must not match quick-stop container ".wf-video-intro-quick-frames"` 与 `grid selector ".wf-video-intro-quick-frames" must avoid substring "frame"`。
+- 恢复后通过：将容器类名从 `wf-video-intro-quick-frames` 改为 `wf-video-intro-quick-stops` 后重跑同一命令，2/2 全部通过且退出码为 0。
