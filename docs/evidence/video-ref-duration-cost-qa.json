@@ -34,10 +34,10 @@
     },
     "unitAndContractGates": {
       "clientShared": "typecheck PASS; 70/70 tests PASS (including formatCompactVideoDuration, resolveReferenceDurationAlignment, estimateDynamicGenerationPoints)",
-      "viewer": "media-cost.test.js PASS; flow-alignment.dom.test.js 11/11 PASS (updated declared video cost case + ref alignment + tab-switch isolation + per_token hiding)",
-      "workflow": "VideoParamPopover.test.mjs, VideoParamPopover.document.test.mjs, slotInteractionRefinement.test.mjs (32/32 PASS); panelVisualRestoration.test.mjs (5/5 PASS)",
+      "viewer": "Full omnimux-viewer test suite: 381 tests, 379 pass, 0 fail, 2 by-design skipped (includes media-cost, flow-alignment DOM, video-ref-duration-cost e2e, and updated ux-overhaul-viewer cost assertion)",
+      "workflow": "VideoParamPopover.test.mjs, VideoParamPopover.document.test.mjs, slotInteractionRefinement.test.mjs (32/32 PASS); panelVisualRestoration.test.mjs (5/5 PASS); asyncImports.runtime.test.mjs (24/24 PASS); ResourcePickerModal.test.mjs (20/20 PASS)",
       "staticGates": "verify:dsw-tokens PASS (0 undefined); guard:popover PASS (0 blockers); verify:model-contracts PASS (21/21); verify-model-contract-bundles, verify-pricing-points-integrity, verify-anti-slop, verify-test-standard-declarations 40/40 PASS",
-      "postSpecRevisionCheck": "Re-ran after upgrading specs/video-ref-duration-cost.spec.md to L2-Heavy: @omnimux/client-shared 70/70 PASS; viewer media-cost (6/6), flow-alignment DOM (11/11), and video-ref-duration-cost e2e (2/2) PASS; workflow VideoParamPopover/slotInteractionRefinement (32/32) and panelVisualRestoration (5/5) PASS"
+      "postSpecRevisionCheck": "Re-ran full omnimux-viewer suite after updating ux-overhaul-viewer.test.js and adding its declared entry under ## 旧标准变更: 381 tests, 379 pass, 0 fail, 2 by-design skipped"
     },
     "notes": "Synthetic catalog pricing used for offline verification; no real paid video generation calls executed. No raw PNG screenshots committed to Git."
   },

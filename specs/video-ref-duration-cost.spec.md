@@ -59,3 +59,7 @@
   - 原断言：切换到视频模式后断言 `.omx-mv-cost` 为 `null`（因为旧实现未接入视频按秒与阶梯实时计费推导，避免把 5s 基准价误标为任意时长价格）。
   - 必须改的理由：本次需求明确要求视频模式按当前时长与维度实时显示预估消耗，同时在未知价格、BYOK 或词元计费场景保持隐藏。
   - 新期望证据：视频模式使用带 `billingMode: 'per_second'` 报价的合成目录时展示随 `duration` 变化的 `.omx-mv-cost`；使用无价格/词元/BYOK 报价时 `.omx-mv-cost` 仍为 `null`。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/ux-overhaul-viewer.test.js` :: `MediaViewerComposer eliminates Show-Dont-Tell notices & fake @ mention text, rejects local A/V early, and keeps per-second video cost hidden`
+  - 原断言：用源码正则匹配 `points: mode === 'image' && config.catalogLive?.image ? config.channel?.points : null`，硬编码仅图像模式展示成本、视频模式一律隐藏。
+  - 必须改的理由：本次需求将视频模式接入中枢目录 `pricing` 字段实时推导按秒/阶梯/按任务消耗，由 `estimateComposerCost` 统一收口并保留 `catalogLive` 校验，旧源码正则不再成立。
+  - 新期望证据：源码正则校验 `MediaViewerComposer.jsx` 统一通过 `estimateComposerCost({ mode, channel: config.channel, params: config.params, catalogLive: config.catalogLive })` 推导消耗，同时 `media-cost.test.js` 与 `flow-alignment.dom.test.js` 验证无报价、词元计费与目录未就绪时仍隐藏 `.omx-mv-cost`。
