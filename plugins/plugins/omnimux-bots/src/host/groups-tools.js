@@ -1,6 +1,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { registerBotTool } from './tool-admission.js'
 import { BotError } from './state.js'
+import { buildGroupReceipt } from './bot-readback.js'
 import { pickRoom } from './groups-helpers.js'
 
 export function createGroupTools({
@@ -85,14 +86,7 @@ export function createGroupTools({
         throw new BotError('forbidden', 'Only the user can change Bot permission settings.')
       }
       const room = await createGroup(args, { exec: { ...context, name: 'omnimux_bot_group_create' }, actor: 'bot' })
-      return JSON.stringify({
-        ok: true,
-        id: room.id,
-        name: room.name,
-        members: room.members,
-        admin: room.admin,
-        mode: room.mode,
-      })
+      return JSON.stringify(buildGroupReceipt(room, getState()))
     },
   })
 
@@ -129,14 +123,7 @@ export function createGroupTools({
         throw new BotError('forbidden', 'Only a Main Bot can change group work_dir, extra_dirs, or section.')
       }
       const updated = await updateGroup(room.id, args, { exec: { ...context, name: 'omnimux_bot_group_update' }, actor: 'bot' })
-      return JSON.stringify({
-        ok: true,
-        id: updated.id,
-        name: updated.name,
-        members: updated.members,
-        admin: updated.admin,
-        mode: updated.mode,
-      })
+      return JSON.stringify(buildGroupReceipt(updated, getState()))
     },
   })
 

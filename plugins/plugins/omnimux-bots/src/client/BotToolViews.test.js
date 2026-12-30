@@ -140,6 +140,21 @@ test('BotToolView renders compact silhouette/action cards for all 8 registered t
   assert.match(createHtml, /发布审核/)
   assert.match(createHtml, /打开/)
 
+  const multilineCreateHtml = renderToStaticMarkup(React.createElement(BotToolView, {
+    toolName: 'omnimux_bot_create',
+    phase: 'result',
+    block: {
+      // Omit a matching Bot name so resolution can only succeed via line-1 receipt ID parsing.
+      call: { argsRaw: '{"name":"旧名称","role":"检查合规与上线清单"}' },
+      content: '\nCreated 发布审核 (bot-b) working in /projects/launch.\nRole: 检查合规与上线清单\nSection: "上线组" [sec-1]\nInstructions: 42 chars',
+    },
+    botsClient: client,
+    openSession: () => {},
+    t: makeT(zh),
+  }))
+  assert.match(multilineCreateHtml, /data-color="tangerine"/)
+  assert.match(multilineCreateHtml, /打开/)
+
   const delegateStreamingHtml = renderToStaticMarkup(React.createElement(BotToolView, {
     toolName: 'omnimux_bot_delegate',
     phase: 'preparing',
