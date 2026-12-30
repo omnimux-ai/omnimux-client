@@ -438,6 +438,20 @@
   justify-content: center;
 }
 
+.openreel-studio-root :where(.workspace-media-toolbar .clip-tooltip-anchor) > [data-media-action="import"] {
+  height: 30px;
+  min-height: 30px;
+  flex-shrink: 0;
+  color: var(--dsw-alias-label-primary, var(--fg));
+  font-size: 12.5px;
+  line-height: normal;
+  font-weight: 500;
+  padding: 0 10px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--bg-3));
+  background: var(--text-button-bg);
+  border-radius: 7px;
+}
+
 .openreel-studio-root .editor-shell.editor-compact .workspace-media-toolbar [data-media-action="import"],
 .openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-media-toolbar [data-media-action="import"] {
   width: 38px;
@@ -448,10 +462,10 @@
 }
 
 .openreel-studio-root .workspace-media-toolbar [data-media-action="record"] {
-  width: 28px;
-  min-width: 28px;
-  height: 28px;
-  min-height: 28px;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
   padding: 0;
   justify-content: center;
 }
@@ -608,7 +622,9 @@
   border-bottom: 1px solid var(--clip-hig-hairline);
 }
 
-.openreel-studio-root .workspace-timeline-toolbar > button {
+.openreel-studio-root .workspace-timeline-toolbar > button,
+.openreel-studio-root .workspace-timeline-toolbar > .clip-tooltip-disabled-wrap > button,
+.openreel-studio-root .workspace-timeline-toolbar > .clip-tooltip-anchor > button:not(.workspace-timeline-track-trigger) {
   border-radius: 7px;
   color: var(--dsw-alias-label-secondary, var(--fg-2));
   transition:
@@ -617,19 +633,50 @@
     transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 
-.openreel-studio-root .workspace-timeline-toolbar > button:hover:not(:disabled) {
+.openreel-studio-root .workspace-timeline-toolbar > .clip-tooltip-disabled-wrap > button {
+  width: 28px;
+  height: 28px;
+  padding: 6px;
+}
+
+.openreel-studio-root .workspace-timeline-toolbar > button:hover:not(:disabled),
+.openreel-studio-root .workspace-timeline-toolbar > .clip-tooltip-disabled-wrap > button:hover:not(:disabled),
+.openreel-studio-root .workspace-timeline-toolbar > .clip-tooltip-anchor > button:not(.workspace-timeline-track-trigger):hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover, var(--hover));
   color: var(--dsw-alias-label-primary, var(--fg));
 }
 
-.openreel-studio-root .workspace-timeline-toolbar > button:active:not(:disabled) {
+.openreel-studio-root .workspace-timeline-toolbar > button:active:not(:disabled),
+.openreel-studio-root .workspace-timeline-toolbar > .clip-tooltip-disabled-wrap > button:active:not(:disabled),
+.openreel-studio-root .workspace-timeline-toolbar > .clip-tooltip-anchor > button:not(.workspace-timeline-track-trigger):active:not(:disabled) {
   transform: scale(var(--omnimux-motion-press-scale, 0.96));
 }
 
 .openreel-studio-root .workspace-timeline-toolbar > button.text-accent,
-.openreel-studio-root .workspace-timeline-toolbar > button[aria-pressed="true"] {
+.openreel-studio-root .workspace-timeline-toolbar > button[aria-pressed="true"],
+.openreel-studio-root .workspace-timeline-toolbar > .clip-tooltip-disabled-wrap > button.text-accent,
+.openreel-studio-root .workspace-timeline-toolbar > .clip-tooltip-disabled-wrap > button[aria-pressed="true"],
+.openreel-studio-root .workspace-timeline-toolbar > .clip-tooltip-anchor > button:not(.workspace-timeline-track-trigger).text-accent,
+.openreel-studio-root .workspace-timeline-toolbar > .clip-tooltip-anchor > button:not(.workspace-timeline-track-trigger)[aria-pressed="true"] {
   background: var(--clip-hig-accent-soft);
   color: var(--clip-hig-accent-text);
+}
+
+.openreel-studio-root .mobile-timeline-options .workspace-timeline-toolbar > .clip-tooltip-disabled-wrap > button,
+.openreel-studio-root .mobile-timeline-options .workspace-timeline-toolbar > .clip-tooltip-anchor > button:not(.workspace-timeline-track-trigger) {
+  width: 44px;
+  height: 44px;
+}
+
+.openreel-studio-root .mobile-timeline-options .workspace-timeline-toolbar > .clip-tooltip-anchor > button.workspace-timeline-track-trigger {
+  min-width: 44px;
+  width: auto;
+  height: 44px;
+}
+
+.openreel-studio-root .workspace-timeline-toolbar .workspace-timeline-track-trigger svg {
+  width: 14px;
+  height: 14px;
 }
 
 .openreel-studio-root .workspace-toolbar-divider {
@@ -1633,6 +1680,8 @@
   .openreel-studio-root .workspace-preview-controls [data-preview-playback] button,
   .openreel-studio-root .workspace-preview-controls [data-preview-tools] button,
   .openreel-studio-root .workspace-timeline-toolbar > button,
+  .openreel-studio-root .workspace-timeline-toolbar > .clip-tooltip-disabled-wrap > button,
+  .openreel-studio-root .workspace-timeline-toolbar > .clip-tooltip-anchor > button:not(.workspace-timeline-track-trigger),
   .openreel-studio-root .workspace-timeline-marker-pill[data-marker-strip-pill],
   .openreel-studio-root [data-timeline-transition],
   .openreel-studio-root .editor-workspace-tabs-track > button,
@@ -1662,6 +1711,8 @@
   .openreel-studio-root .workspace-preview-controls [data-preview-playback] button:active:not(:disabled),
   .openreel-studio-root .workspace-preview-controls [data-preview-tools] button:active:not(:disabled),
   .openreel-studio-root .workspace-timeline-toolbar > button:active:not(:disabled),
+  .openreel-studio-root .workspace-timeline-toolbar > .clip-tooltip-disabled-wrap > button:active:not(:disabled),
+  .openreel-studio-root .workspace-timeline-toolbar > .clip-tooltip-anchor > button:not(.workspace-timeline-track-trigger):active:not(:disabled),
   .openreel-studio-root .editor-workspace-tabs-track > button:active,
   .openreel-studio-root .clip-export-dialog .clip-export-close:active,
   .openreel-studio-root .clip-export-dialog .clip-export-quick-btn:active:not(:disabled),

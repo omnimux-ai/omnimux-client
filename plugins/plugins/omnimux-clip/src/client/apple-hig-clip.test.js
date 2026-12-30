@@ -275,3 +275,52 @@ test('non-fullscreen icon-first & unified ClipTooltip seams avoid clipped data-t
   const stageSrc = readFileSync(CLIP_STAGE_PATH, 'utf8')
   assert.equal(/useHostNonFullscreenSplit|data-clip-non-fullscreen=/.test(stageSrc), false, 'ClipStage must rely on container width instead of rightbar state')
 })
+
+test('apple-hig.css restores direct-child parity for ClipTooltip wrapper spans', () => {
+  const css = stripComments(readFileSync(APPLE_CSS_PATH, 'utf8'))
+
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+:where\(\.workspace-media-toolbar\s+\.clip-tooltip-anchor\)\s*>\s*\[data-media-action="import"\]\s*\{[^}]*height:\s*30px[^}]*border-radius:\s*7px/s,
+    'Import button inside .clip-tooltip-anchor must keep low-specificity 30px height and 7px radius so hover states still win',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\.workspace-media-toolbar\s+\[data-media-action="record"\]\s*\{[^}]*width:\s*30px[^}]*height:\s*30px/s,
+    'Record button must align to 30px height with search and Import buttons',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\.workspace-timeline-toolbar\s*>\s*\.clip-tooltip-disabled-wrap\s*>\s*button\s*\{[^}]*width:\s*28px[^}]*height:\s*28px/s,
+    'Disabled timeline tools inside .clip-tooltip-disabled-wrap must keep 28x28 sizing',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\.workspace-timeline-toolbar\s*>\s*button,\s*\.openreel-studio-root\s+\.workspace-timeline-toolbar\s*>\s*\.clip-tooltip-disabled-wrap\s*>\s*button,\s*\.openreel-studio-root\s+\.workspace-timeline-toolbar\s*>\s*\.clip-tooltip-anchor\s*>\s*button:not\(\.workspace-timeline-track-trigger\)\s*\{[^}]*border-radius:\s*7px/s,
+    'Wrapped timeline tools must restore 7px radius without overriding .workspace-timeline-track-trigger pill radius',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\.mobile-timeline-options\s+\.workspace-timeline-toolbar\s*>\s*\.clip-tooltip-disabled-wrap\s*>\s*button,\s*\.openreel-studio-root\s+\.mobile-timeline-options\s+\.workspace-timeline-toolbar\s*>\s*\.clip-tooltip-anchor\s*>\s*button:not\(\.workspace-timeline-track-trigger\)\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/s,
+    'Mobile timeline options popover must keep 44x44 touch targets while letting Add track expand for its label',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\.mobile-timeline-options\s+\.workspace-timeline-toolbar\s*>\s*\.clip-tooltip-anchor\s*>\s*button\.workspace-timeline-track-trigger\s*\{[^}]*min-width:\s*44px[^}]*width:\s*auto[^}]*height:\s*44px/s,
+    'Mobile Add track trigger must keep min-width 44px and width auto',
+  )
+
+  const reducedMotionIdx = css.indexOf('@media (prefers-reduced-motion: reduce)')
+  assert.ok(reducedMotionIdx >= 0)
+  const reducedCss = css.slice(reducedMotionIdx)
+  assert.match(
+    reducedCss,
+    /\.workspace-timeline-toolbar\s*>\s*\.clip-tooltip-disabled-wrap\s*>\s*button/,
+    'Reduced motion rules must cover disabled-wrapped timeline toolbar buttons',
+  )
+  assert.match(
+    reducedCss,
+    /\.workspace-timeline-toolbar\s*>\s*\.clip-tooltip-anchor\s*>\s*button:not\(\.workspace-timeline-track-trigger\)/,
+    'Reduced motion rules must cover anchor-wrapped timeline toolbar buttons without hitting track trigger',
+  )
+})
