@@ -259,7 +259,11 @@ test('Wave A: TaskActionDock shows startedAt age, sends follow-up on Enter, rele
   assert.match(pop.querySelector('.omx-worker-age')?.textContent ?? '', /3m/)
   assert.ok(pop.querySelector('.omx-task-name-text'))
 
-  // Enter sends follow-up
+  // Expand collapsed follow-up row, then Enter sends follow-up
+  const steerBtn = [...pop.querySelectorAll('button')].find(b => b.textContent.trim() === '插话')
+  assert.ok(steerBtn)
+  await h.act(async () => { steerBtn.click() })
+  await h.flush()
   const followUpInput = pop.querySelector('input[placeholder="输入追问或纠偏指令"]')
   assert.ok(followUpInput)
   await h.act(async () => { h.setInput(followUpInput, '先跑单测') })
