@@ -862,13 +862,15 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
     name: 'bots-l2-opaque-non-darwin',
     styles: `
       :root {
+        --omnimux-motion-dur-fast: 0ms;
+        --omnimux-motion-dur-press: 0ms;
         --dsw-specific-menu: rgba(252, 253, 254, 0.7);
         --dsw-alias-bg-layer-2: rgb(255, 255, 255);
         --dsw-alias-bg-base: rgb(255, 255, 255);
-        --dsw-alias-border-l2: rgba(0, 0, 0, 0.12);
+        --dsw-alias-border-l2: rgba(0, 0, 0, 0.1);
         --dsw-alias-label-primary: rgb(15, 17, 21);
-        --dsw-alias-label-secondary: rgb(78, 84, 95);
-        --dsw-alias-state-error-primary: rgb(220, 38, 38);
+        --dsw-alias-label-secondary: rgb(97, 102, 107);
+        --dsw-alias-state-error-primary: rgb(236, 19, 19);
         --dsw-alias-state-business-primary: rgb(65, 118, 230);
         --omnimux-accent-ring: rgb(79, 70, 229);
       }
@@ -886,7 +888,6 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
       ${buttonCss}
       ${css}
     `,
-    viewportWidth: 390,
     viewportHeight: 800,
     html: `
       ${surfaceClasses.map(cls => `<div class="${cls}" data-probe-surface="${cls}"></div>`).join('\n')}
@@ -895,6 +896,10 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
         <button type="button" class="button omx-bot-ctx-item omx-bot-ctx-danger">删除 Bot</button>
         <button type="button" class="omx-bot-ctx-swatch" id="probe-ctx-swatch" data-color="blue" aria-pressed="true"></button>
       </div>
+      <div class="omx-avatar-popover" id="probe-av-popover">
+        <button type="button" class="omx-bot-swatch" id="probe-av-swatch" data-color="blue" aria-pressed="true"></button>
+      </div>
+      <span class="omx-agent-brand-profile-dot" id="probe-profile-dot"></span>
     `,
     measure: () => {
       const parseColor = str => {
@@ -923,9 +928,13 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
         const itemColor = parseColor(getComputedStyle(document.querySelector('#probe-ctx-text .omx-bot-ctx-item')).color)
         const dangerColor = parseColor(getComputedStyle(document.querySelector('#probe-ctx-text .omx-bot-ctx-danger')).color)
         const swatchShadow = getComputedStyle(document.getElementById('probe-ctx-swatch')).boxShadow
+        const avatarSwatchShadow = getComputedStyle(document.getElementById('probe-av-swatch')).boxShadow
+        const profileDotShadow = getComputedStyle(document.getElementById('probe-profile-dot')).boxShadow
         return {
           surfaces,
           swatchShadow,
+          avatarSwatchShadow,
+          profileDotShadow,
           itemContrast: contrast(itemColor, menuBg),
           dangerContrast: contrast(dangerColor, menuBg),
         }
@@ -949,6 +958,10 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
     }
     assert.ok(res.swatchShadow.includes(expectedRgb), `${mode}: active swatch inner ring must use opaque ${expectedRgb}, got ${res.swatchShadow}`)
     assert.equal(/0\.64|0\.7\b/.test(res.swatchShadow), false, `${mode}: active swatch inner ring must not inherit translucent token`)
+    assert.ok(res.avatarSwatchShadow.includes(expectedRgb), `${mode}: avatar popover swatch inner ring must use opaque ${expectedRgb}, got ${res.avatarSwatchShadow}`)
+    assert.equal(/0\.64|0\.7\b/.test(res.avatarSwatchShadow), false, `${mode}: avatar popover swatch inner ring must not inherit translucent token`)
+    assert.ok(res.profileDotShadow.includes(expectedRgb), `${mode}: profile dot cutout ring must use opaque ${expectedRgb}, got ${res.profileDotShadow}`)
+    assert.equal(/0\.64|0\.7\b/.test(res.profileDotShadow), false, `${mode}: profile dot cutout ring must not inherit translucent token`)
     assert.ok(res.itemContrast >= 10, `${mode}: context menu item contrast ${res.itemContrast.toFixed(2)} must be >= 10:1`)
     assert.ok(res.dangerContrast >= 4.0, `${mode}: context menu danger item contrast ${res.dangerContrast.toFixed(2)} must be >= 4.0:1`)
   }

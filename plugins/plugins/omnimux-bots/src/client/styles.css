@@ -5465,7 +5465,7 @@ button.omx-panel-row-main:focus-visible {
   background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   color: var(--dsw-alias-label-secondary);
   border: 1px solid var(--dsw-alias-border-l2);
-  box-shadow: 0 0 0 2px var(--dsw-alias-bg-layer-2);
+  box-shadow: 0 0 0 2px var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
 }
 
 .omx-bot-hero-name-col {
