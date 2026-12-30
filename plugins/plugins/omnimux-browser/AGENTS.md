@@ -20,6 +20,8 @@ Browser capability plugin: background bridge, page-level overlay/capsule, and si
 - **Layout viewport alignment**: Right-pinned geometry MUST clamp against `documentElement.clientWidth` (layout viewport), never raw `innerWidth` with scrollbars.
 - **Visibility handling**: The overlay hides on genuine document `visibilitychange: hidden`. Never bypass pointer-loss safety based on synthetic test-tool events.
 - **Loopback transport**: Extension `fetch` to `127.0.0.1` MUST go through `extension/src/shared/loopback-fetch.ts` (`credentials: 'omit'`). A browser's 127.0.0.1 cookie jar accumulates `dsh-auth-*` entries across local instances (cookies ignore ports); an oversized Cookie header makes the host answer 431 before any route runs (#3440).
+- **Pairing & real-host auth tests**: Any change touching `/ext/pair*`, `/ext/bridge*`, cross-site navigation, host cookies, or desktop reveal/deep-link MUST test against real `@deepseek-ai/dsh-host-webserver` + `@deepseek-ai/dsh-client-connection` + active authentication (never treat a bare HTTP server with `authorizeHost: () => undefined` as acceptance), covering both unauthenticated desktop-only browser and authenticated cross-site browser paths.
+- **Read-only activation & product baseline**: Desktop reveal and custom URL scheme links MUST stay strictly read-only (never carry tokens or auto-approve). Never hardcode dev channel schemes (e.g. `omnimux-dev`) in plugin or extension runtime source; read and validate the scheme dynamically from host capabilities.
 
 ## Verify
 
@@ -29,3 +31,4 @@ Browser capability plugin: background bridge, page-level overlay/capsule, and si
 | Extension bundle build | `cd plugins/plugins/omnimux-browser/extension && node scripts/build.mjs` |
 | Extension typecheck | `cd plugins/plugins/omnimux-browser/extension && pnpm typecheck` |
 | Server plugin build | `pnpm --filter omnimux-browser build:server` |
+| Real Chromium + extension E2E | `pnpm --filter omnimux-browser test:e2e` (confirm executed, not skipped) |

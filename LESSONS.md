@@ -45,6 +45,11 @@
   - 为什么：无条件注入全部领域说明会挤爆上下文预算，把动态状态放进 `systemPrompt.section` 会破坏提示词缓存前缀命中率。
   - 正例：#1049（对齐 `systemPrompt.section` 契约）、#1080 / #1084（`omnimux_activate_tools` 按需激活与隐式解锁通知）、#1368（`host-kit` 按工具激活门控提示词）、#1382（迁至 `systemPrompt.context` 并加 `omnimux:task-anchor` 与缓存命中遥测）。
 
+- **跨源浏览器扩展与桌面壳联动改动必须挂接真实宿主鉴权链，覆盖外部浏览器未登录态，并保持唤起协议只读与通道动态注入**（`seen 1`，最近 `2026-12-29`）
+  - 为什么：用裸 HTTP Server 加放行假桩会完全绕过 `dsh-client-connection` 跨站拦截和 `SameSite=Strict` Cookie 边界，且漏测纯桌面端用户外部浏览器未登录场景；在插件层硬编码测试协议名会破坏产品基线。
+  - 反例：历史配对用例 `authorizeHost: () => undefined` 未拦住上游鉴权收紧后的跨站 `403` 与纯桌面 `401`；`tests/e2e/` 写死 macOS Chromium 路径且被默认 CI 排除。
+  - 正例：#1451（真 `WebServer` + `ClientConnection` 集成测进入默认 CI + 真浏览器配对 E2E + 桌面审批悬浮卡）、#1458（只读自动置前与动态协议读取，零基线白名单）。
+
 ### 打包与基线
 
 - **打包与恢复归档必须用真实物理产物树验证，防 `.asar` 虚拟视图、稀疏文件与误裁 `node_modules`**（`seen 2` · 最近 `2026-11-20`）
