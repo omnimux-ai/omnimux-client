@@ -872,7 +872,9 @@ async function mountRuntime(ctx, domain, options = {}) {
     },
     async scanForTarget({ botId, roomId, signal } = {}) {
       const bot = botId ? state.bots?.[botId] : undefined
+      if (botId && !bot) throw new BotError('not-found', `Bot "${botId}" not found.`)
       const room = roomId ? state.rooms?.[roomId] : undefined
+      if (roomId && !room) throw new BotError('not-found', `Group "${roomId}" not found.`)
       const dirs = bot
         ? resolveEffectiveBotSkillDirs(bot, room)
         : (Array.isArray(room?.skillDirs) ? room.skillDirs : [])

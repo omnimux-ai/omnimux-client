@@ -56,4 +56,25 @@
 
 ## 回归验证
 
-待实现与回归测试完成后补充实测回退失败与恢复通过记录。
+### 作用域级技能目录隔离、热失效刷新与双端绑定
+
+- 输入范围：通过真实 DSH `SkillRegistry` + `createScope` 创建两个 Bot 作用域（Bot A 绑定含 `.dsh/skills`、`.agents/skills`、`.claude/skills`、符号链接目录、重复链接、真实循环符号链接、断链、破损根与无效 frontmatter 的工作区，Bot B 不绑定），同时经 `omnimux_bot_create`/`update`、`omnimux_bot_group_create`/`update`、`omnimux_bot_workspace_skills` 及 HTTP `GET /omnimux/bots/skills`、`POST /omnimux/bots/skills/scan` 核验隐私与审批边界。
+- 性质：Bot A 可见并按需加载已绑定技能且与 Bot B 严格隔离；解绑并调用 `invalidateSkills` 后触发 `skills/change` 并立即清除；隐私 Bot 技能对其他 Bot 拦截，受保护数据目录与隐私重叠目录输出显式告警且不泄露内容。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/workspace-skills.test.js`
+- 撤回后失败：临时将 `src/host/agent-scopes.js` 中 `skillsSvc` 置为 `undefined`（跳过 `skillsSvc.registerProvider`），执行 `node --test plugins/plugins/omnimux-bots/src/host/workspace-skills.test.js` 退出码 `1`，`AssertionError`: `root.skills.list({ scope: agentA })` 返回 `[]`，期望 `['scene-assembly']`。
+- 恢复后通过：恢复 `agent.ctx.get('skills')` 后重跑同一命令退出码 `0`（`pass 4 / fail 0`）。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `5 M1 tools enforce when gating, execute double-checks, approval requests, and output.render`
+  - 原断言：`memberAgent` 与 `mainAgent` 的 `mountBotTeamTools` 工具集不含 `omnimux_bot_workspace_skills`（共 6 项团队配置工具）。
+  - 必须改的理由：#1496 新增面向所有活跃 Bot 会话的只读工具 `omnimux_bot_workspace_skills`，须纳入成员与主 Bot 可见清单（项目会话仍不可见）。
+  - 新期望证据：补充 `omnimux_bot_workspace_skills` 后 `tools.test.js` 全量通过，`verify:tools` 校验 239/239 对齐。
+- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `all 29 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots`
+  - 原断言：断言 `defs.length === 29`（仅 7 项常驻只读工具）。
+  - 必须改的理由：#1496 新增第 30 项工具 `omnimux_bot_workspace_skills`（只读并发安全），用例名与数量期望同步更新为 30。
+  - 新期望证据：`defs.length === 30`、与 `dsh.manifest.json` 严格一致且通过 2000 字符、`< 0.8` Dice 与零中点检查。
+- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `all 28 omnimux_bot_* tools enforce exact when-gating across Project, Member, Group Member, Group Admin, Main Bot, and Local CLI`
+  - 原断言：用例标题写作 `28`，未显式断言 `omnimux_bot_workspace_skills` 对普通成员可见。
+  - 必须改的理由：#1496 扩展工具总数至 30 并补充成员会话可见性断言。
+  - 新期望证据：`alphaToolsBefore.includes('omnimux_bot_workspace_skills')` 为 `true` 且 `projectAgent` 仍为空集，全量通过。

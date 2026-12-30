@@ -73,6 +73,7 @@ export function createGroupTools({
       notice: { type: 'string', description: 'Optional pinned group notice (max 2000 chars).' },
       work_dir: { type: 'string', description: 'Optional shared working directory.' },
       extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Up to 8 extra readable/writable directories.' },
+      skill_dirs: { type: 'array', items: { type: 'string' }, description: 'Up to 8 shared workspace or skill folders.' },
       section: { type: 'string', description: 'Optional sidebar section name or ID.' },
     },
     output: {
@@ -104,6 +105,7 @@ export function createGroupTools({
       notice: { type: 'string', description: 'Pinned notice (max 2000 chars).' },
       work_dir: { type: 'string', description: 'Working dir (Main Bot only).' },
       extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Extra dirs (Main Bot only).' },
+      skill_dirs: { type: 'array', items: { type: 'string' }, description: 'Skill folders (Main Bot only).' },
       section: { type: 'string', description: 'Sidebar section (Main Bot only).' },
     },
     output: {
@@ -118,9 +120,9 @@ export function createGroupTools({
       if (args?.permission !== undefined) {
         throw new BotError('forbidden', 'Only the user can change Bot permission settings.')
       }
-      const touchesHostConfig = args?.work_dir !== undefined || args?.extra_dirs !== undefined || args?.section !== undefined
+      const touchesHostConfig = args?.work_dir !== undefined || args?.extra_dirs !== undefined || args?.skill_dirs !== undefined || args?.section !== undefined
       if (touchesHostConfig && !isMain?.(owner?.bot?.id)) {
-        throw new BotError('forbidden', 'Only a Main Bot can change group work_dir, extra_dirs, or section.')
+        throw new BotError('forbidden', 'Only a Main Bot can change group work_dir, extra_dirs, skill_dirs, or section.')
       }
       const updated = await updateGroup(room.id, args, { exec: { ...context, name: 'omnimux_bot_group_update' }, actor: 'bot' })
       return JSON.stringify(buildGroupReceipt(updated, getState()))

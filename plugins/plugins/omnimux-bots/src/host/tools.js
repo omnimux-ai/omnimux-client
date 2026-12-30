@@ -5,6 +5,12 @@ import { cleanExtraDirs, cleanWorkDir } from './folders.js'
 import { formatPendingQuestionsSection, sliceSafe } from './delivery.js'
 import { formatBotDetailBlock, formatBotMutationReceipt } from './bot-readback.js'
 import { BotError } from './state.js'
+import {
+  cleanSkillDirs,
+  resolveEffectiveBotSkillDirs,
+  scanMultipleSkillDirs,
+  scanWorkspaceSkills,
+} from './workspace-skills.js'
 
 function hasForbiddenBotMutation(args) {
   return args?.permission !== undefined
@@ -157,6 +163,7 @@ export function mountBotTeamTools(ctx, {
       effort: { type: 'string', description: 'Optional reasoning effort level.' },
       work_dir: { type: 'string', description: 'Optional full path for the Bot working folder.' },
       extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Optional list of up to 8 extra folders.' },
+      skill_dirs: { type: 'array', items: { type: 'string' }, description: 'Optional list of up to 8 workspace or skill folders to bind.' },
       section_id: { type: 'string', description: 'Optional sidebar section id or name.' },
       avatar: { type: 'string', description: `Optional silhouette code g1:<variant>.<accessory>.<outfit>.<eye>. variant: ${AVATAR_VARIANTS.join('|')}; accessory: ${AVATAR_ACCESSORIES.join('|')}; outfit: ${AVATAR_OUTFITS.join('|')}; eye: ${AVATAR_EYES.join('|')}. Omit for an automatic one.` },
     },
@@ -193,6 +200,24 @@ export function mountBotTeamTools(ctx, {
           who: { en: `the new Bot ${String(args.name ?? '').trim()}`, zh: `新 Bot ${String(args.name ?? '').trim()} ` },
         })
       }
+      const stateBeforeCreate = getState()
+      const skillDirs = args?.skill_dirs !== undefined
+        ? await cleanSkillDirs(args.skill_dirs, {
+            teamDir,
+            dataRoots,
+            bots: stateBeforeCreate.bots,
+            rooms: stateBeforeCreate.rooms,
+            privateArchives: stateBeforeCreate.privateArchives,
+            isPrivate: false,
+            requireExists: false,
+          })
+        : undefined
+      if (skillDirs?.length) {
+        await extraFolders.approveExtraDirs(exec, {
+          paths: skillDirs,
+          who: { en: `the new Bot ${String(args.name ?? '').trim()}`, zh: `新 Bot ${String(args.name ?? '').trim()} ` },
+        })
+      }
       const bot = await roster.createBot({
         name: args.name,
         role: args.role,
@@ -206,6 +231,7 @@ export function mountBotTeamTools(ctx, {
             ? { workspaceId: owner.bot.workspaceId }
             : (owner.bot.workDir ? { workDir: owner.bot.workDir } : {}))),
         ...(extraDirs !== undefined ? { extraDirs } : {}),
+        ...(skillDirs !== undefined ? { skillDirs } : {}),
         ...(args.section_id !== undefined ? { section: args.section_id } : {}),
         ...(typeof args.avatar === 'string' && args.avatar.trim() !== '' ? { avatar: args.avatar } : {}),
         createdBy: owner.bot.id,
@@ -230,6 +256,7 @@ export function mountBotTeamTools(ctx, {
       effort: { type: 'string', description: 'Thinking level id, or empty string for default.' },
       work_dir: { type: 'string', description: 'Working folder path, or empty string to reset.' },
       extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Replacement list of up to 8 extra folders.' },
+      skill_dirs: { type: 'array', items: { type: 'string' }, description: 'Replacement list of up to 8 bound skill folders.' },
       section_id: { type: 'string', description: 'Sidebar section id or name, or empty string to clear (Main Bot only).' },
       avatar: { type: 'string', description: 'Silhouette code in the same g1:variant.accessory.outfit.eye format as omnimux_bot_create.' },
     },
@@ -275,6 +302,26 @@ export function mountBotTeamTools(ctx, {
           who: { en: target.name, zh: ` ${target.name} ` },
         })
       }
+      const stateBeforeUpdate = getState()
+      const skillDirs = args?.skill_dirs !== undefined
+        ? await cleanSkillDirs(args.skill_dirs, {
+            teamDir,
+            dataRoots,
+            bots: stateBeforeUpdate.bots,
+            rooms: stateBeforeUpdate.rooms,
+            privateArchives: stateBeforeUpdate.privateArchives,
+            isPrivate: target.private === true,
+            excludeBotId: target.id,
+            requireExists: false,
+          })
+        : undefined
+      if (skillDirs?.length) {
+        await extraFolders.approveExtraDirs(exec, {
+          paths: skillDirs,
+          before: target.skillDirs ?? [],
+          who: { en: target.name, zh: ` ${target.name} ` },
+        })
+      }
 
       const roleBefore = target.role ?? ''
       const instructionsBefore = target.instructions ?? ''
@@ -290,6 +337,7 @@ export function mountBotTeamTools(ctx, {
         ...(args.effort !== undefined ? { effort: args.effort } : {}),
         ...(moving ? { workDir: workDir ?? null } : {}),
         ...(extraDirs !== undefined ? { extraDirs } : {}),
+        ...(skillDirs !== undefined ? { skillDirs } : {}),
         ...(args.section_id !== undefined ? { section: args.section_id } : {}),
         ...(typeof args.avatar === 'string' && args.avatar.trim() !== '' ? { avatar: args.avatar } : {}),
       }, { actor: owner.bot.id })
@@ -401,6 +449,89 @@ export function mountBotTeamTools(ctx, {
     },
   })
 
+  const workspaceSkillsTool = defineTool({
+    name: 'omnimux_bot_workspace_skills',
+    description: 'Enumerate skills from a workspace folder or inspect effective bound skills and scan diagnostics (broken symlinks, loops, invalid metadata) for a Bot.',
+    parameters: {
+      path: { type: 'string', description: 'Optional absolute workspace or skill folder path to scan without binding.' },
+      bot: { type: 'string', description: 'Optional Bot id or exact name to inspect its effective bound skills.' },
+    },
+    isConcurrencySafe: () => true,
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: String(value) }],
+    },
+    async execute(args, exec) {
+      const owner = resolveOwner(exec?.agent)
+      if (!owner) throw new BotError('stale', 'Only active team Bot sessions can call omnimux_bot_workspace_skills.')
+      const state = getState()
+      const scanOpts = {
+        signal: exec?.signal,
+        teamDir: getTeamDir?.(),
+        dataRoots: getDataRoots?.(),
+        bots: state.bots,
+        rooms: state.rooms,
+        privateArchives: state.privateArchives,
+      }
+      const formatResult = (header, boundDirs, skills, warnings) => {
+        const lines = [header]
+        if (boundDirs) {
+          lines.push(`Bound skillDirs: ${boundDirs.length > 0 ? boundDirs.join(', ') : 'none'}`)
+        }
+        if (skills.length === 0) {
+          lines.push('Skills: none.')
+        } else {
+          lines.push(`Skills (${skills.length}):`)
+          for (const skill of skills) {
+            const flags = [skill.source, skill.symlinked ? 'symlink' : ''].filter(Boolean).join(', ')
+            lines.push(`- ${skill.name} [${flags}]: ${skill.description}`)
+          }
+        }
+        if (warnings.length > 0) {
+          lines.push(`Warnings (${warnings.length}):`)
+          for (const warning of warnings) {
+            lines.push(`- [${warning.kind}] ${warning.message}`)
+          }
+        }
+        return lines.join('\n')
+      }
+
+      if (typeof args?.path === 'string' && args.path.trim() !== '') {
+        const scanned = await scanWorkspaceSkills(args.path.trim(), {
+          ...scanOpts,
+          isPrivate: owner.bot.private === true,
+          excludeBotId: owner.bot.id,
+        })
+        return formatResult(
+          `Workspace skill scan: ${scanned.root}`,
+          undefined,
+          scanned.skills,
+          scanned.warnings,
+        )
+      }
+
+      const target = typeof args?.bot === 'string' && args.bot.trim() !== ''
+        ? roster.resolveBotRef(args.bot.trim())
+        : owner.bot
+      if (target.private === true && target.id !== owner.bot.id) {
+        throw new BotError('forbidden', 'Private Bot skills cannot be inspected by other Bots.')
+      }
+      const room = target.id === owner.bot.id && owner.room?.id ? state.rooms?.[owner.room.id] : undefined
+      const dirs = resolveEffectiveBotSkillDirs(target, room)
+      const scanned = await scanMultipleSkillDirs(dirs, {
+        ...scanOpts,
+        isPrivate: target.private === true,
+        excludeBotId: target.id,
+      })
+      return formatResult(
+        `Effective skills for ${target.name} (${target.id}):`,
+        dirs,
+        scanned.skills,
+        scanned.warnings,
+      )
+    },
+  })
+
   const entries = [
     { def: listTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
     { def: createTool, when: ({ agent }) => isMainCaller(agent) },
@@ -408,6 +539,7 @@ export function mountBotTeamTools(ctx, {
     { def: stopTool, when: ({ agent }) => isMainCaller(agent) },
     { def: listModelsTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
     { def: deleteSectionTool, when: ({ agent }) => isMainCaller(agent) },
+    { def: workspaceSkillsTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
   ]
   const definitions = entries.map(entry => entry.def)
   const disposers = entries.map(entry => registerBotTool(ctx.tools, entry.def, entry.when))

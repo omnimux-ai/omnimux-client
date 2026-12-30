@@ -154,4 +154,8 @@ corepack pnpm --filter omnimux-bots test
 node ui-demo/bots-projects/build.mjs --verify-vendor
 ```
 
+## 工作区技能发现与绑定
+
+`omnimux-bots` 支持为 Bot 与群聊绑定最多 8 个 `skillDirs`（跨工作区或技能根目录），并新增第 30 项只读工具 `omnimux_bot_workspace_skills` 与 HTTP 入口 `GET /omnimux/bots/skills`、`POST /omnimux/bots/skills/scan`。运行时经 `agent.ctx.get('skills')?.registerProvider` 在单个 Agent 作用域内热注册与失效刷新（不修改 DSH 宿主源码，不写入磁盘副本），自动扫描 `.dsh/skills`、`.agents/skills` 与 `.claude/skills`，并显式报告断链、循环符号链接、无效元数据与受保护目录告警。详见 [工作区技能绑定规格](../../../specs/bots-workspace-skills.spec.md)。
+
 [实施规格与验收项](../../../specs/bots-projects-demo.spec.md) | [M6 本地 CLI 规格](../../../specs/bots-m6-local-cli.spec.md) | [DS Bot v0.4.15 同步规格](../../../specs/bots-ds-bot-v0.4.15-sync.spec.md)

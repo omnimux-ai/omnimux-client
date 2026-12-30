@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import test from 'node:test'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
 import { Context } from '@deepseek-ai/cordis'
 import { createScope } from '@deepseek-ai/dsh-scope'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
+import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { ToolsService } from '@deepseek-ai/dsh-tools'
 import { mountBotAgentScopes } from './agent-scopes.js'
+import { createBotRuntime } from './index.js'
 import {
   BOT_LINKED_SKILLS_PROVIDER,
   cleanSkillDirs,
@@ -244,4 +251,211 @@ test('real SkillRegistry + createScope isolates bound skills per Bot and refresh
   assert.ok(changeCount > beforeChanges, 'expected skills/change event after invalidateSkills')
   const listA2 = await root.skills.list({ scope: agentA })
   assert.deepEqual(listA2, [])
+})
+
+test('runtime tools and HTTP routes bind skill_dirs, enforce privacy and approval, and return live scan diagnostics', async (t) => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'omx-skill-rt-'))
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }))
+  const dshHome = join(rootDir, 'dsh')
+  const wsDir = join(rootDir, 'ws-main')
+  const extSkillsWs = join(rootDir, 'ws-shared-skills')
+  const groupSkillsWs = join(rootDir, 'ws-group-skills')
+  const privDir = join(rootDir, 'priv-bot')
+  for (const d of [dshHome, wsDir, extSkillsWs, groupSkillsWs, privDir]) mkdirSync(d, { recursive: true })
+  writeSkill(join(extSkillsWs, '.agents', 'skills', 'scene-recipe'), {
+    name: 'scene-recipe',
+    description: 'Validate 3D scene recipe.',
+    body: 'Recipe body.',
+  })
+  writeSkill(join(groupSkillsWs, '.dsh', 'skills', 'group-qa'), {
+    name: 'group-qa',
+    description: 'Shared group QA checklist.',
+  })
+  writeSkill(join(privDir, '.agents', 'skills', 'priv-skill'), {
+    name: 'priv-skill',
+    description: 'Private skill.',
+  })
+  symlinkSync(join(rootDir, 'missing-target'), join(extSkillsWs, '.agents', 'skills', 'broken-one'))
+
+  const root = new Context()
+  const dataFiber = root.plugin(PersistedSessionDataService)
+  const projFiber = root.plugin(SessionProjectionRegistry)
+  const promptFiber = root.plugin(SystemPrompt)
+  const toolsFiber = root.plugin(ToolsService)
+  const skillFiber = root.plugin(SkillRegistry)
+  await dataFiber
+  await projFiber
+  await promptFiber
+  await toolsFiber
+  await skillFiber
+  const nativeToolsFiber = root.plugin(NativeToolRegistry)
+  await nativeToolsFiber
+  const loopFiber = root.plugin({ name: 'test-loop-skills', inject: ['systemPrompt', 'tools', 'skills'], apply() {} })
+  await loopFiber
+  t.after(async () => {
+    await loopFiber.dispose()
+    await nativeToolsFiber.dispose()
+    await skillFiber.dispose()
+    await toolsFiber.dispose()
+    await promptFiber.dispose()
+    await projFiber.dispose()
+    await dataFiber.dispose()
+  })
+
+  const agentsMap = new Map()
+  const sessionsMap = new Map()
+  const approvalRequests = []
+  const makeAgent = (sid, cwd = wsDir) => {
+    if (!agentsMap.has(sid)) {
+      const scope = createScope(loopFiber.ctx, { id: sid })
+      const session = { id: sid, header: { id: sid, cwd }, events: [] }
+      sessionsMap.set(sid, session)
+      agentsMap.set(sid, {
+        id: sid,
+        sessionId: sid,
+        status: 'idle',
+        inbox: { nextTurn: [], nextStep: [] },
+        session,
+        ctx: scope.ctx,
+        cancel() {},
+        whenIdle: async () => {},
+      })
+    }
+    return agentsMap.get(sid)
+  }
+
+  let savedState
+  const fakeCtx = {
+    get: name => {
+      if (name === 'dshHome') return dshHome
+      if (name === 'approval') {
+        return {
+          request: async (req) => {
+            approvalRequests.push(req)
+            return 'allowed-once'
+          },
+        }
+      }
+      if (name === 'sandboxPolicy') return { resolve: () => ({ mode: 'workspace-write', workspaceRoot: wsDir }) }
+      return undefined
+    },
+    logger: { warn() {}, debug() {} },
+    tools: root.tools,
+    on: () => () => {},
+    agents: { get: id => agentsMap.get(id), list: () => [...agentsMap.values()] },
+    sessions: { get: id => sessionsMap.get(id), async flush() { return true } },
+    storageDomain: {
+      async open(spec) {
+        return {
+          global: {
+            get: () => spec.global.schema.parse(savedState ?? spec.global.initial),
+            async set(next) { savedState = spec.global.schema.parse(structuredClone(next)) },
+          },
+          async close() {},
+        }
+      },
+    },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': wsDir }),
+    sessionQuery: {
+      observeSession: async () => {
+        throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+      },
+    },
+    sessionController: {
+      create: async ({ sessionId, cwd }) => { makeAgent(sessionId, cwd); return { sessionId } },
+      resolveAgent: async id => ({ agent: makeAgent(id) }),
+      rename: async () => {},
+      cancel: async () => {},
+      prompt: async () => ({ accepted: true, deferred: true }),
+    },
+  }
+
+  const runtime = await createBotRuntime(fakeCtx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({
+    requestId: 'sk-main', action: 'createBot', name: 'Chief', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead team',
+  })
+  const privBot = await runtime.run({
+    requestId: 'sk-priv', action: 'createBot', name: 'Vault', workDir: privDir, private: true, role: 'Guard', instructions: 'Guard',
+    skillDirs: [privDir],
+  })
+  const mainAgent = agentsMap.get(mainBot.sessionId)
+  const createTool = root.tools.get('omnimux_bot_create', mainAgent)
+  const updateTool = root.tools.get('omnimux_bot_update', mainAgent)
+  const listTool = root.tools.get('omnimux_bot_list', mainAgent)
+  const wsSkillsTool = root.tools.get('omnimux_bot_workspace_skills', mainAgent)
+  const groupCreateTool = root.tools.get('omnimux_bot_group_create', mainAgent)
+
+  // Create specialist Bot with external skill_dirs -> approval required + readback includes SkillDirs
+  const createReceipt = await createTool.execute({
+    name: 'Maker',
+    role: 'Builder',
+    instructions: 'Build scenes',
+    skill_dirs: [extSkillsWs],
+  }, { agent: mainAgent, callId: 'sk-c1', name: 'omnimux_bot_create' })
+  assert.ok(approvalRequests.length >= 1, 'expected folder approval for external skill_dirs')
+  assert.match(createReceipt, /SkillDirs:.*ws-shared-skills/)
+  const makerDetail = await listTool.execute({ bot: 'Maker' }, { agent: mainAgent, callId: 'sk-l1' })
+  assert.match(makerDetail, /SkillDirs:.*ws-shared-skills/)
+
+  // Inspect Maker's bound skills and explicit path scan diagnostics
+  const makerSkills = await wsSkillsTool.execute({ bot: 'Maker' }, { agent: mainAgent, callId: 'sk-ws1' })
+  assert.match(makerSkills, /scene-recipe/)
+  assert.match(makerSkills, /\[broken-symlink\]/)
+
+  const pathScan = await wsSkillsTool.execute({ path: extSkillsWs }, { agent: mainAgent, callId: 'sk-ws2' })
+  assert.match(pathScan, /scene-recipe/)
+  assert.match(pathScan, /broken-one/)
+
+  // Private Bot skill inspection by another Bot must be refused
+  await assert.rejects(
+    () => wsSkillsTool.execute({ bot: 'Vault' }, { agent: mainAgent, callId: 'sk-ws-priv' }),
+    { code: 'forbidden' },
+  )
+  // Scanning a private Bot directory directly must skip with private-overlap warning and leak nothing
+  const privPathScan = await wsSkillsTool.execute({ path: privDir }, { agent: mainAgent, callId: 'sk-ws-priv-path' })
+  assert.match(privPathScan, /\[private-overlap\]/)
+  assert.equal(privPathScan.includes('priv-skill'), false)
+
+  // Group create/update with skill_dirs returns enriched group receipt
+  const makerBot = runtime.snapshot().bots.find(b => b.name === 'Maker')
+  const groupReceipt = JSON.parse(await groupCreateTool.execute({
+    name: 'StudioRoom',
+    members: [mainBot.botId, makerBot.id],
+    admin: makerBot.id,
+    skill_dirs: [groupSkillsWs],
+  }, { agent: mainAgent, callId: 'sk-g1', name: 'omnimux_bot_group_create' }))
+  assert.deepEqual(groupReceipt.skillDirs, [realpathSync(groupSkillsWs)])
+
+  // Non-Main group admin cannot mutate group skill_dirs
+  const groupUpdateTool = root.tools.get('omnimux_bot_group_update', mainAgent)
+  const roomObj = runtime.snapshot().rooms.find(r => r.id === groupReceipt.id)
+  const makerRoomSid = await runtime.groups.ensureMemberSession(roomObj, makerBot)
+  await assert.rejects(
+    () => groupUpdateTool.execute({ group: roomObj.id, skill_dirs: [] }, { agent: agentsMap.get(makerRoomSid), callId: 'sk-gu-deny' }),
+    { code: 'forbidden' },
+  )
+
+  // Update Maker skill_dirs to empty clears it in readback
+  const updateReceipt = await updateTool.execute({ bot_id: makerBot.id, skill_dirs: [] }, { agent: mainAgent, callId: 'sk-u1' })
+  assert.match(updateReceipt, /SkillDirs: none/)
+
+  // HTTP dual-delivery endpoints
+  const httpMaker = await runtime.handleHttpRequest({ method: 'GET', subpath: 'skills', query: { botId: mainBot.botId } })
+  assert.deepEqual(httpMaker.skillDirs, [])
+  const httpRoom = await runtime.handleHttpRequest({ method: 'GET', subpath: 'skills', query: { roomId: roomObj.id } })
+  assert.ok(httpRoom.skills.some(s => s.name === 'group-qa'))
+  const httpScan = await runtime.handleHttpRequest({ method: 'POST', subpath: 'skills/scan', body: { path: extSkillsWs } })
+  assert.ok(httpScan.skills.some(s => s.name === 'scene-recipe'))
+  assert.ok(httpScan.warnings.some(w => w.kind === 'broken-symlink'))
+  await assert.rejects(
+    () => runtime.handleHttpRequest({ method: 'GET', subpath: 'skills', query: { botId: 'missing-bot' } }),
+    { code: 'not-found' },
+  )
+  await assert.rejects(
+    () => runtime.handleHttpRequest({ method: 'POST', subpath: 'skills/scan', body: { path: '   ' } }),
+    { code: 'invalid' },
+  )
+  assert.ok(privBot.botId)
 })
