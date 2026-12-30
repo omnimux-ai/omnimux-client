@@ -274,12 +274,16 @@ describe('video reference duration badge, alignment, and live cost e2e', () => {
       resolve(here, '../../../omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/SlotWells/SlotWells.tsx'),
       'utf8',
     );
+    const resolverStart = composerSrc.indexOf('const handleVideoDurationResolved =');
+    const resolverEnd = composerSrc.indexOf('const unmountCleanupRef =', resolverStart);
+    assert.ok(resolverStart >= 0 && resolverEnd > resolverStart);
+    const resolverBody = composerSrc.slice(resolverStart, resolverEnd);
+    assert.match(resolverBody, /const durationKey = `\$\{itemId\}\\0\$\{itemUrl \|\| ''\}`;/);
+    assert.match(resolverBody, /!itemUrl \|\| entry\.url === itemUrl/);
+    assert.equal(resolverBody.includes('bucketsRef.current'), false);
     assert.match(slotGroupSrc, /function videoDurationKey\(item\)/);
     assert.match(slotGroupSrc, /measuredDurations\[videoDurationKey\(item\)\]/);
     assert.match(slotGroupSrc, /onVideoDurationResolved\?\.\(item\.id,\s*rawDur,\s*item\.url\)/);
-    assert.match(composerSrc, /const durationKey = `\$\{itemId\}\\0\$\{itemUrl \|\| ''\}`;/);
-    assert.match(composerSrc, /!itemUrl \|\| entry\.url === itemUrl/);
-    assert.equal(/setBuckets\(\(prev\) => \{[\s\S]*?bucketsRef\.current\s*=/.test(composerSrc), false);
     assert.equal(slotWellsSrc.includes('function formatSlotVideoDuration'), false);
     assert.match(slotWellsSrc, /formatCompactVideoDuration\(effectiveDuration\)/);
   });

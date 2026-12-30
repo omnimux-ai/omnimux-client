@@ -35,9 +35,9 @@
     },
     "unitAndContractGates": {
       "clientShared": "typecheck PASS; rounding tolerance unit tests added in @omnimux/client-shared",
-      "viewer": "build PASS; full omnimux-viewer test suite PASS (zero weakened existing tests)",
+      "viewer": "build PASS; full omnimux-viewer unit suite PASS; video-ref-duration-cost.e2e.test.js run directly PASS (3/3, zero weakened existing tests)",
       "workflow": "build PASS; SlotWells now reuses shared formatCompactVideoDuration; 61/61 targeted workflow tests PASS",
-      "staticGates": "verify-model-contract-bundles PASS (model-contracts=2, generation-core=3, 5/5 tests PASS); verify-cross-plugin-model-alignment PASS; verify:dsw-tokens PASS; guard:popover PASS",
+      "staticGates": "verify-model-contract-bundles PASS (model-contracts=2, generation-core=3, 5/5 tests PASS); verify-cross-plugin-model-alignment PASS; verify:dsw-tokens PASS (0 undefined); guard:popover has 2 pre-existing origin/main violations outside this diff (prompt-library-styles.js:367, styles.js:1332)",
       "postSpecRevisionCheck": "Re-ran after follow-up polish (rounding tolerance alignment, shared SlotWells duration formatter, URL-keyed viewer fallback duration, pure setBuckets updater, non-stretching align button, spec wording cleanup)"
     },
     "notes": "Synthetic catalog pricing used for offline verification; no real paid video generation calls executed. No raw PNG screenshots committed to Git."
