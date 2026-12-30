@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { ClipDomainError } from './errors.js'
 import { generateMediaContactSheet } from './media/contactSheet.js'
-import { indexMediaFile, indexProjectMedia, searchProjectMedia, validateMediaIndexOptions } from './media/mediaIndex.js'
+import { compactMediaIndexSummary, indexMediaFile, indexProjectMedia, searchProjectMedia, validateMediaIndexOptions } from './media/mediaIndex.js'
 import { compactNoteProjection } from './media/mediaNotes.js'
 import { resolveAuthorizedMediaDigest, resolveAuthorizedMediaFile } from './media/resolveToolMedia.js'
 import { assertProjectId, assertSha256 } from './paths.js'
@@ -19,9 +19,26 @@ export const LOOK_MEDIA_OUTPUT = {
     const framesLine = Array.isArray(value.frames) && value.frames.length
       ? value.frames.map((frame) => `#${frame.index} ${frame.timeSec}s`).join(', ')
       : ''
-    const noteLine = value.visualNote?.summary ? `Visual note: ${value.visualNote.summary}` : ''
+    const noteLine = value.visualNote?.summary
+      ? [
+          `Visual note: ${value.visualNote.summary}`,
+          Array.isArray(value.visualNote.tags) && value.visualNote.tags.length ? `[${value.visualNote.tags.join(', ')}]` : '',
+          Number.isInteger(value.visualNote.shotCount) && value.visualNote.shotCount > 0 ? `(${value.visualNote.shotCount} shots)` : '',
+        ].filter(Boolean).join(' ')
+      : ''
+    const indexLine = value.mediaIndex
+      ? [
+          `Index: ${value.mediaIndex.sceneCutCount ?? 0} cuts`,
+          Array.isArray(value.mediaIndex.sceneCuts) && value.mediaIndex.sceneCuts.length
+            ? `(${value.mediaIndex.sceneCuts.slice(0, 8).join(', ')}s${value.mediaIndex.sceneCutsTruncated ? ', ...' : ''})`
+            : '',
+          Array.isArray(value.mediaIndex.visualTags) && value.mediaIndex.visualTags.length
+            ? `tags=${value.mediaIndex.visualTags.slice(0, 8).join(',')}`
+            : '',
+        ].filter(Boolean).join(' ')
+      : ''
     const linkLine = sheet.path ? `[Contact sheet JPEG](<${sheet.path}>)` : ''
-    const summary = [head, framesLine, noteLine, linkLine].filter(Boolean).join('\n')
+    const summary = [head, framesLine, noteLine, indexLine, linkLine].filter(Boolean).join('\n')
     return [{ type: 'text', text: summary }, ...(value.attachment ? [{ type: 'image', attachment: value.attachment }] : [])]
   },
 }
@@ -115,6 +132,7 @@ export function createMediaAnalyzeHandlers({
         sha256: resolved.sha256,
         mimeType: resolved.mimeType,
         displayName: resolved.displayName,
+        times: args.times,
         fromSec: args.fromSec,
         toSec: args.toSec,
         count: args.count,
@@ -126,12 +144,15 @@ export function createMediaAnalyzeHandlers({
         runChild: mediaFfmpeg?.runChild,
       })
       const note = await notesStore.get(resolved.sha256)
-      const visualNote = compactNoteProjection(note)
+      const visualNote = compactNoteProjection(note, { includeShots: true })
+      const cachedIndex = indexStore?.get ? await indexStore.get(resolved.sha256) : null
+      const mediaIndex = compactMediaIndexSummary(cachedIndex)
       return withContactSheetAttachment({
         ...sheet,
         ...(resolved.projectId ? { projectId: resolved.projectId } : {}),
         ...(resolved.mediaId ? { mediaId: resolved.mediaId } : {}),
         ...(visualNote ? { visualNote } : {}),
+        ...(mediaIndex ? { mediaIndex } : {}),
       })
     } finally {
       await resolved.cleanup()

@@ -12,8 +12,8 @@ import { SUBTITLE_STYLE_PRESETS } from '../openreel/core/text/subtitle-engine'
 import type { TextAnimation, TextAnimationPreset, TextStyle } from '../openreel/core/text/types'
 import { filterPresetEffectsForPreview } from '../openreel/web/services/filter-preset-application'
 import { ClipDomainError } from '../../errors.js'
-import { cssColor, fields, invalid, number, onlyKeys, seconds, text, type Fields } from './native-input'
-import { addTrack, findFreeTrackId, requireItem, requireNewItemId, requirePlacement, requireTrack, type NativeDraft } from './native-timeline'
+import { boolean, cssColor, fields, invalid, number, onlyKeys, seconds, text, type Fields } from './native-input'
+import { addTrack, clearOverwriteRange, findFreeTrackId, requireItem, requireNewItemId, requirePlacement, requireTrack, type NativeDraft } from './native-timeline'
 
 const styleKeys = [
   'fontSize', 'fontFamily', 'fontWeight', 'color', 'strokeColor', 'strokeWidth', 'backgroundColor', 'textAlign',
@@ -82,7 +82,13 @@ export function parseCaptionStylePatch(operation: Fields, allowedKeys: readonly 
   } else if (placement !== undefined) {
     const point = fields(placement, 'position')
     onlyKeys(point, ['x', 'y'], 'position')
-    positionPoint = { x: number(point.x, 'position.x', 0.05, 0.95), y: number(point.y, 'position.y', 0.05, 0.95) }
+    const parseNorm = (value: unknown, field: string) => {
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0.05 || value > 0.95) {
+        invalid(`${field} must be a normalized 0.05..0.95 canvas fraction (0.5=center, not pixels)`)
+      }
+      return value
+    }
+    positionPoint = { x: parseNorm(point.x, 'position.x'), y: parseNorm(point.y, 'position.y') }
   }
 
   let animationStyle: CaptionAnimationStyle | undefined
@@ -164,7 +170,7 @@ async function editCue(draft: NativeDraft, cue: Subtitle, operation: Fields,
     ...(Object.keys(captionPatch).length ? { style: { ...SUBTITLE_STYLE_PRESETS.default, ...cue.style, ...captionPatch } } : {}),
   }
   await draft.action('subtitle/replace', { subtitleId: cue.id, subtitle })
-  return { clipId: cue.id, trackId: cue.captionTrackId, startSec: startTime, durationSec: length }
+  return { clipId: cue.id, trackId: cue.captionTrackId, startSec: startTime, durationSec: length, coordinateSpace: 'normalized-0-1' }
 }
 
 export async function editText(draft: NativeDraft, operation: Fields) {
@@ -189,6 +195,8 @@ export async function editText(draft: NativeDraft, operation: Fields) {
     const startTime = start ?? 0
     const length = end !== undefined ? end - startTime : duration ?? 3
     if (end !== undefined && duration !== undefined && Math.abs(length - duration) > 1e-7) invalid('Duration must match the text interval')
+    const overwrite = boolean(operation.overwrite, 'overwrite') === true
+    const overwritten = overwrite ? clearOverwriteRange(draft, track.id, startTime, length) : undefined
     requirePlacement(draft.project, track.id, startTime, length)
     const clip = new TitleEngine().createTextClip({
       id, trackId: track.id, text: textValue, startTime, duration: length, style,
@@ -196,7 +204,7 @@ export async function editText(draft: NativeDraft, operation: Fields) {
       metadata: title ? undefined : { wrapWidthRatio: 0.9 },
     })
     await draft.action('text/create', { clip })
-    return { clipId: id, trackId: track.id, created: true, startSec: startTime, durationSec: length }
+    return { clipId: id, trackId: track.id, created: true, startSec: startTime, durationSec: length, coordinateSpace: 'normalized-0-1', ...(overwritten ? { overwritten } : {}) }
   }
   const cue = project.timeline.subtitles.find(item => item.id === operation.clipId)
   if (cue) return editCue(draft, cue, operation, options, { start, duration, end })
@@ -219,7 +227,7 @@ export async function editText(draft: NativeDraft, operation: Fields) {
     ...(position ? { transform: { ...clip.transform, position } } : {}),
   }
   await draft.action('text/update', { clipId: clip.id, updates: next })
-  return { clipId: clip.id, trackId: clip.trackId, startSec: startTime, durationSec: length }
+  return { clipId: clip.id, trackId: clip.trackId, startSec: startTime, durationSec: length, coordinateSpace: 'normalized-0-1' }
 }
 
 function pair(value: unknown, property: string, min: number, max: number): { x: number; y: number } {
@@ -591,6 +599,7 @@ export async function setTransform(draft: NativeDraft, operation: Fields) {
 
   return {
     clipId: item.id,
+    coordinateSpace: item.kind === 'media' ? 'center-px-offset' : 'normalized-0-1',
     ...(item.kind === 'media' ? { fitMode: nextTransform.fitMode ?? 'contain', hasCrop: Boolean(nextTransform.crop) } : {}),
     animated: expandedKeyframes.length > 0,
     ...(expandedKeyframes.length > 0 ? { keyframeCount } : {}),
@@ -753,6 +762,8 @@ export async function addSolid(draft: NativeDraft, operation: Fields) {
     ?? (await addTrack(draft, { trackType: 'graphics' })).trackId
   const track = requireTrack(draft.project, trackId)
   if (track.type !== 'graphics') invalid('add_solid requires a graphics track')
+  const overwrite = boolean(operation.overwrite, 'overwrite') === true
+  const overwritten = overwrite ? clearOverwriteRange(draft, track.id, startTime, duration) : undefined
   requirePlacement(draft.project, track.id, startTime, duration)
 
   const width = draft.project.settings.width || 1920
@@ -790,5 +801,7 @@ export async function addSolid(draft: NativeDraft, operation: Fields) {
     startSec: startTime,
     durationSec: duration,
     opacity,
+    coordinateSpace: 'normalized-0-1',
+    ...(overwritten ? { overwritten } : {}),
   }
 }

@@ -3,7 +3,22 @@ import { aspectRatioOf, finite, isRecord, isReferenceId, items, mediaIsMissing, 
 
 export { diagnoseNativeProject, enrichDiagnosticsWithReconcile } from './nativeProjectDiagnostics.js'
 
-const VIEWS = ['summary', 'tracks', 'clips', 'full']
+const VIEWS = ['summary', 'tracks', 'clips', 'layers', 'full']
+const LAYER_KIND_ORDER = { text: 0, motion: 1, sticker: 2, svg: 3, shape: 4, media: 5, adjustment: 6 }
+
+function isActiveAt(startSec, endSec, atSec) {
+  return atSec >= startSec && atSec < endSec
+}
+
+function coordinateSpaceOf(kind, trackType, mediaType) {
+  if (kind === 'media') {
+    return trackType !== 'audio' && mediaType !== 'audio' ? 'center-px-offset' : undefined
+  }
+  if (kind === 'text' || kind === 'shape' || kind === 'svg' || kind === 'sticker' || kind === 'subtitle') {
+    return 'normalized-0-1'
+  }
+  return undefined
+}
 
 function optionalNumber(value, field, integer = false) {
   if (value === undefined) return undefined
@@ -137,6 +152,7 @@ function clipView({ clip, kind }, track, trackIndex, media) {
     ? safeText(clip.style.fill.color, 64)
     : undefined
   const transform = transformView(clip.transform)
+  const coordinateSpace = coordinateSpaceOf(kind, track.type, source?.type)
   return {
     id: clip.id,
     name: safeText(clip.name ?? clip.metadata?.solidName ?? source?.name ?? clip.text, 160) || clip.id,
@@ -144,6 +160,7 @@ function clipView({ clip, kind }, track, trackIndex, media) {
     trackIndex,
     trackType: track.type,
     kind,
+    ...(coordinateSpace ? { coordinateSpace } : {}),
     startSec: clip.startTime,
     endSec: clip.startTime + clip.duration,
     durationSec: clip.duration,
@@ -236,7 +253,7 @@ function graphicInstanceView(instance) {
   }
 }
 
-function trackView(track, index, clipCount) {
+function trackView(track, index, clipCount, zIndex) {
   const gainLinear = finite(track.audioRack?.volume)
   const gainDb = gainLinear !== undefined && Math.abs(gainLinear - 1) > 1e-4
     ? (gainLinear > 0 ? Number((20 * Math.log10(gainLinear)).toFixed(2)) : -60)
@@ -244,6 +261,7 @@ function trackView(track, index, clipCount) {
   return {
     id: track.id,
     index,
+    ...(zIndex !== undefined ? { zIndex } : {}),
     name: safeText(track.name) || track.id,
     type: track.type,
     locked: track.locked === true,
@@ -272,6 +290,10 @@ function transitionView(transition) {
 export function nativeProjectView(envelope, opts = {}) {
   const view = opts.view ?? 'summary'
   if (!VIEWS.includes(view)) throw ClipDomainError.invalidJson(`view must be one of ${VIEWS.join('|')}`)
+  const atSec = optionalNumber(opts.atSec, 'atSec')
+  if (atSec !== undefined && (opts.fromSec !== undefined || opts.toSec !== undefined)) {
+    throw ClipDomainError.invalidJson('Specify either atSec or a fromSec/toSec range, not both.')
+  }
   const fromSec = optionalNumber(opts.fromSec, 'fromSec') ?? 0
   const toSec = optionalNumber(opts.toSec, 'toSec') ?? Infinity
   if (toSec < fromSec) throw ClipDomainError.invalidJson('toSec must be at least fromSec')
@@ -279,6 +301,11 @@ export function nativeProjectView(envelope, opts = {}) {
   const limit = optionalNumber(opts.limit, 'limit', true)
   const { project, projectId, binding, revision, updatedAt } = envelope
   const { timeline, settings } = project
+  const visualTracks = timeline.tracks.filter((track) => track.type !== 'audio')
+  const trackZIndex = new Map()
+  for (let vPos = 0; vPos < visualTracks.length; vPos += 1) {
+    trackZIndex.set(visualTracks[vPos].id, visualTracks.length - 1 - vPos)
+  }
   const clipsByTrack = nativeClipsByTrack(project)
   const media = new Map(project.mediaLibrary.items.map((item) => [item.id, item]))
   const selected = new Set(items(opts.selectedClipIds ?? project.selectedClipIds))
@@ -288,7 +315,7 @@ export function nativeProjectView(envelope, opts = {}) {
     for (const { id, name, trackId, startSec, endSec } of clips) {
       if (selectedClips.length < 3 && selected.delete(id)) selectedClips.push({ id, name, trackId, startSec, endSec })
     }
-    return { track, index, clips }
+    return { track, index, zIndex: trackZIndex.get(track.id), clips }
   })
   const subtitles = items(timeline.subtitles)
   for (const cue of subtitles) {
@@ -308,6 +335,7 @@ export function nativeProjectView(envelope, opts = {}) {
     revisionEpoch: envelope.revisionEpoch ?? 0,
     updatedAt,
     view,
+    trackOrder: 'index-0-top',
     durationSec: timeline.duration,
     fps: settings.frameRate,
     width: settings.width,
@@ -331,30 +359,107 @@ export function nativeProjectView(envelope, opts = {}) {
   }
   if (view === 'summary') return base
 
+  if (view === 'layers') {
+    const layerAtSec = atSec ?? base.playheadSec
+    const filterTrackId = opts.trackId ?? (opts.trackIndex !== undefined ? timeline.tracks[opts.trackIndex]?.id : undefined)
+    const layers = []
+    for (const cue of subtitles) {
+      if (!cue || cue.hidden === true) continue
+      if (opts.clipId && cue.id !== opts.clipId) continue
+      if (opts.trackId && cue.captionTrackId !== opts.trackId) continue
+      if (opts.trackIndex !== undefined && cue.captionTrackId !== filterTrackId) continue
+      const startSec = finite(cue.startTime, 0)
+      const endSec = finite(cue.endTime, startSec)
+      if (!isActiveAt(startSec, endSec, layerAtSec)) continue
+      layers.push({
+        stackIndex: layers.length,
+        id: isReferenceId(cue.id) ? cue.id : undefined,
+        name: safeText(cue.text, 120) || (isReferenceId(cue.id) ? cue.id : 'subtitle'),
+        kind: 'subtitle',
+        ...(isReferenceId(cue.captionTrackId) ? { trackId: cue.captionTrackId } : {}),
+        startSec,
+        endSec,
+        durationSec: endSec - startSec,
+        opacity: 1,
+        coordinateSpace: 'normalized-0-1',
+        text: safeText(cue.text, opts.clipId ? 4000 : 240),
+        ...(cue.style ? { style: textStyleView(cue.style) } : {}),
+      })
+    }
+    let hiddenLayerCount = 0
+    for (const { track, index, zIndex, clips } of tracks) {
+      if (track.type === 'audio') continue
+      if (opts.trackId && track.id !== opts.trackId) continue
+      if (opts.trackIndex !== undefined && index !== opts.trackIndex) continue
+      const active = clips
+        .filter((clip) => {
+          if (opts.clipId && clip.id !== opts.clipId) return false
+          if (clip.kind === 'media' && clip.mediaType === 'audio') return false
+          return isActiveAt(clip.startSec, clip.endSec, layerAtSec)
+        })
+        .sort((a, b) => (LAYER_KIND_ORDER[a.kind] ?? 9) - (LAYER_KIND_ORDER[b.kind] ?? 9) || a.id.localeCompare(b.id))
+      if (track.hidden === true) {
+        hiddenLayerCount += active.length
+        continue
+      }
+      for (const clip of active) {
+        layers.push({
+          stackIndex: layers.length,
+          id: clip.id,
+          name: clip.name,
+          kind: clip.kind,
+          trackId: clip.trackId,
+          trackIndex: index,
+          ...(zIndex !== undefined ? { zIndex } : {}),
+          startSec: clip.startSec,
+          endSec: clip.endSec,
+          durationSec: clip.durationSec,
+          opacity: finite(clip.transform?.opacity, 1),
+          ...(clip.coordinateSpace ? { coordinateSpace: clip.coordinateSpace } : {}),
+          ...(clip.transform ? { transform: clip.transform } : {}),
+          ...(clip.solidColor ? { solidColor: clip.solidColor } : {}),
+          ...(clip.kind === 'text' ? { text: safeText(clip.text, opts.clipId ? 4000 : 240) } : {}),
+          ...(clip.kind === 'media' && clip.mediaType ? { mediaType: clip.mediaType } : {}),
+        })
+      }
+    }
+    return {
+      ...base,
+      atSec: layerAtSec,
+      layerOrder: 'front-to-back',
+      hiddenLayerCount,
+      layers,
+    }
+  }
+
   const matchedTracks = tracks
     .filter(({ track, index }) => (!opts.trackId || opts.trackId === track.id) && (opts.trackIndex === undefined || opts.trackIndex === index))
     .map((row) => ({ ...row, clips: row.clips.filter((clip) => (
-      (!opts.clipId || clip.id === opts.clipId) && clip.endSec >= fromSec && clip.startSec <= toSec
+      (!opts.clipId || clip.id === opts.clipId)
+      && (atSec !== undefined ? isActiveAt(clip.startSec, clip.endSec, atSec) : (clip.endSec >= fromSec && clip.startSec <= toSec))
     )) }))
     .filter((row) => !opts.clipId || row.clips.length > 0)
   if (view === 'tracks') {
-    return { ...base, tracks: matchedTracks.map(({ track, index, clips }) => trackView(track, index, clips.length)) }
+    return { ...base, tracks: matchedTracks.map(({ track, index, zIndex, clips }) => trackView(track, index, clips.length, zIndex)) }
   }
 
   const allClips = matchedTracks.flatMap(({ clips }) => clips)
   const clips = allClips.slice(offset, limit === undefined ? undefined : offset + limit)
-  if (view === 'clips') return { ...base, clips }
+  if (view === 'clips') return { ...base, ...(atSec !== undefined ? { atSec } : {}), clips }
 
   const includedIds = new Set(clips.map(({ id }) => id))
   return {
     ...base,
+    ...(atSec !== undefined ? { atSec } : {}),
     media: [...media.values()].map(mediaView),
     graphicInstances: items(project.graphicInstances)
       .filter((inst) => inst && (!opts.trackId || inst.trackId === opts.trackId)
-        && (inst.startTime + inst.duration) >= fromSec && inst.startTime <= toSec)
+        && (atSec !== undefined
+          ? isActiveAt(inst.startTime, inst.startTime + inst.duration, atSec)
+          : ((inst.startTime + inst.duration) >= fromSec && inst.startTime <= toSec)))
       .map(graphicInstanceView),
-    tracks: matchedTracks.map(({ track, index, clips: matchingClips }) => ({
-      ...trackView(track, index, matchingClips.length),
+    tracks: matchedTracks.map(({ track, index, zIndex, clips: matchingClips }) => ({
+      ...trackView(track, index, matchingClips.length, zIndex),
       clips: matchingClips.filter(({ id }) => includedIds.has(id)),
       transitions: items(track.transitions).filter((transition) => (
         transition && (includedIds.has(transition.clipAId) || includedIds.has(transition.clipBId))
@@ -365,11 +470,14 @@ export function nativeProjectView(envelope, opts = {}) {
       .filter((marker) => {
         if (!marker || !Number.isFinite(marker.time)) return false
         const end = marker.time + (finite(marker.duration, 0) || 0)
-        return end >= fromSec && marker.time <= toSec
+        return atSec !== undefined
+          ? (end > marker.time ? isActiveAt(marker.time, end, atSec) : marker.time === atSec)
+          : (end >= fromSec && marker.time <= toSec)
       })
       .map(markerView),
     subtitles: subtitles.filter((cue) => cue && (!opts.clipId || cue.id === opts.clipId)
-      && (!opts.trackId || cue.captionTrackId === opts.trackId) && cue.endTime >= fromSec && cue.startTime <= toSec)
+      && (!opts.trackId || cue.captionTrackId === opts.trackId)
+      && (atSec !== undefined ? isActiveAt(cue.startTime, cue.endTime, atSec) : (cue.endTime >= fromSec && cue.startTime <= toSec)))
       .map((cue) => {
         const animationStyle = safeText(cue.animationStyle, 32)
         const speaker = safeText(cue.speaker, 80)
