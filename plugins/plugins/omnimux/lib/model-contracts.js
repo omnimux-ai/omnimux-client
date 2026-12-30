@@ -1,4 +1,4 @@
-// Generated from @omnimux/client-shared; source-sha256: 28ab1f2a8e761d212e3b1ac10194ff60b4646531a57cfe447a0abf79442c2136
+// Generated from @omnimux/client-shared; source-sha256: 309ac16acaa211a8a75db9dda04721a686f870eaa110e5236ce9224aa5942b79
 
 // src/model-contracts/parameter-policy.js
 var CORE_CURATED_MEDIA_PARAMS = Object.freeze({
@@ -598,13 +598,13 @@ function resolveReferenceDurationAlignment(input = {}) {
         maxRefDurationSec,
         clamped: true,
         clampedBy: "combined_limit",
-        label: `\u81EA\u52A8 (${Math.ceil(maxRefDurationSec)}s)`,
+        label: `\u81EA\u52A8 (${Math.max(1, Math.ceil(Math.max(0, maxRefDurationSec - DURATION_ROUND_TOLERANCE)))}s)`,
         alreadyAligned: false,
         reason: "combined_limit_exceeded",
         message: "\u53C2\u8003\u89C6\u9891\u603B\u65F6\u957F\u5DF2\u8D85\u51FA\u6A21\u578B\u8054\u5408\u4E0A\u9650"
       };
     }
-    const desired = Math.ceil(maxRefDurationSec);
+    const desired = Math.ceil(Math.max(0, maxRefDurationSec - DURATION_ROUND_TOLERANCE));
     const snappedUp = desired <= rangeMin ? rangeMin : rangeMin + Math.ceil((desired - rangeMin - DURATION_ALIGN_EPS) / rangeStep) * rangeStep;
     const alignedDuration2 = Number(Math.min(maxLattice, Math.max(rangeMin, snappedUp)).toFixed(6));
     const clamped2 = alignedDuration2 < maxRefDurationSec - DURATION_ROUND_TOLERANCE;
@@ -639,7 +639,7 @@ function resolveReferenceDurationAlignment(input = {}) {
       maxRefDurationSec,
       clamped: true,
       clampedBy: "combined_limit",
-      label: `\u81EA\u52A8 (${Math.ceil(maxRefDurationSec)}s)`,
+      label: `\u81EA\u52A8 (${Math.max(1, Math.ceil(Math.max(0, maxRefDurationSec - DURATION_ROUND_TOLERANCE)))}s)`,
       alreadyAligned: false,
       reason: "combined_limit_exceeded",
       message: "\u53C2\u8003\u89C6\u9891\u603B\u65F6\u957F\u5DF2\u8D85\u51FA\u6A21\u578B\u8054\u5408\u4E0A\u9650"

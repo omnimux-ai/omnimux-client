@@ -359,4 +359,42 @@ describe('@omnimux/client-shared/model-contracts', () => {
       { available: false, reason: 'no_numeric_duration' },
     )
   })
+
+  it('applies consistent rounding tolerance between duration badges and continuous alignment targets', () => {
+    assert.equal(formatCompactVideoDuration(14.02), '14s')
+    assert.equal(formatCompactVideoDuration(0.04), '1s')
+    assert.equal(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_multi_ref',
+        referenceDurations: [14.02],
+        durationSchema: { range: { min: 4, max: 30, step: 1 } },
+        currentDuration: 14,
+      }).targetDuration,
+      14,
+    )
+    assert.equal(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_multi_ref',
+        referenceDurations: [14.02],
+        durationSchema: { range: { min: 4, max: 30, step: 1 } },
+      }).label,
+      '自动 (14s)',
+    )
+    assert.equal(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_multi_ref',
+        referenceDurations: [14.06],
+        durationSchema: { range: { min: 4, max: 30, step: 1 } },
+      }).targetDuration,
+      15,
+    )
+    const tinyExceeded = resolveReferenceDurationAlignment({
+      operationId: 'video_multi_ref',
+      referenceDurations: [0.04],
+      durationSchema: { range: { min: 2, max: 10, step: 1 } },
+      combinedOutputMaxDurationSec: 0.02,
+    })
+    assert.equal(tinyExceeded.disabled, true)
+    assert.equal(tinyExceeded.label, '自动 (1s)')
+  })
 })

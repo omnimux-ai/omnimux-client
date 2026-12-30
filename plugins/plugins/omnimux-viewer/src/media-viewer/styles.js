@@ -2166,6 +2166,10 @@ button.omx-slot-add:hover,
 }
 
 .omx-duration-align-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
   height: 22px;
   padding: 0 8px;
   border-radius: 6px;
