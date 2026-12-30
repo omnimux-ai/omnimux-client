@@ -387,13 +387,13 @@ test('P0 Orca alignment: collapse-all, options menu keyboard navigation & focus 
   assert.ok(optionsMenu)
   const radios = [...optionsMenu.querySelectorAll('[role="menuitemradio"]')]
   assert.equal(radios.length, 4)
-  assert.equal(doc.activeElement, radios[0])
+  assert.equal(doc.activeElement === radios[0], true, `initial focus must land on first menuitemradio (got "${doc.activeElement?.textContent}")`)
   await React.act(async () => {
     optionsMenu.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
   })
-  assert.equal(doc.activeElement, radios[1], 'ArrowDown must advance focus across menuitemradio items')
+  assert.equal(doc.activeElement === radios[1], true, `ArrowDown must advance focus across menuitemradio items (got "${doc.activeElement?.textContent}", expected "${radios[1].textContent}")`)
   await renderTree({ ...snap })
-  assert.equal(doc.activeElement, radios[1], 'parent re-render must not reset menu focus back to first item')
+  assert.equal(doc.activeElement === radios[1], true, `parent re-render must not reset menu focus back to first item (got "${doc.activeElement?.textContent}")`)
 
   // Toggling hideIdleTasks keeps options menu open, hides done task, keeps both sections visible
   const hideTasksBtn = [...optionsMenu.querySelectorAll('[role="menuitemcheckbox"]')].find(el => el.textContent.includes('隐藏已结束任务'))

@@ -57,3 +57,29 @@
 2. 经用户拍板取消收起“项目”后固定贴底的 `margin-top: auto`，改为自然贴合展开中 Bots 区域底部（长列表仍撑满并触发滚动），同时新增 `data-omnimux-bots-hidden="true"` 隐藏与恢复条样式，因此同步更新 `sidebar-split.test.js` 用例标题及 CSS 断言（原 4 折叠态与禁用令牌检查保留），新覆盖见 `sidebar-split.test.js` 与 `sidebar-split-layout.e2e.test.js`。
 3. `sidebar-split-layout.e2e.test.js` 中收起“项目”几何断言改为紧贴 Bots 底部（差值 ≤ 2px），空 Bots 不再拉伸占满侧栏，溢出 Bots 仍将收起“项目”推至底部；同时将隐藏 Bots 探测属性对齐到真实分栏容器 `splitEl` 并新增收起态无顶边框与恢复条位置断言。
 4. `templates-first-run.e2e.test.js`（由并发 PR #1501 合入）原断言为旧双按钮 `.omx-bot-onboard-actions` 文案，现随精简引导卡同步更新为三按钮（`创建主 Bot`、`自定义`、`跳过`），同级 `从模板新建` 模板入口与后续流程断言全部保留不变。
+
+## 回归验证
+
+### 跨分组拖拽切手动排序后的撤销门控与时序
+
+- 输入范围：Bot 跨分组拖拽触发切为手动排序后，分别覆盖正向请求尚在途时点击撤销，以及正向请求被拒绝后点击撤销的两种场景。
+- 性质：撤销始终只回滚排序方式与原分组并保留拖拽后新切换的筛选开关；正向请求在途时须等待其完成再发一次回滚，正向请求失败或被跳过时不得误发回滚。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/sidebar-p0-orca-align.e2e.test.js`
+- 撤回后失败：暂时移除 `tree.jsx` 撤销回调中的 `!forwardMoveSucceeded || ` 门控并运行 `node --test --test-name-pattern="idle-only filter-empty card" plugins/plugins/omnimux-bots/src/client/sidebar-p0-orca-align.e2e.test.js`，退出码 1，`AssertionError [ERR_ASSERTION]: Undo must not dispatch rollback when forward move failed`，`actual: [ 'sec-b', 'sec-a' ]`，`expected: [ 'sec-b' ]`。
+- 恢复后通过：恢复 `tree.jsx` 原样后运行同一命令，退出码 0，1/1 通过。
+
+### 显示选项菜单单选排序项键盘导航与焦点保持
+
+- 输入范围：显示选项菜单展开态下包含 4 个 `role="menuitemradio"` 排序项与 2 个 `role="menuitemcheckbox"` 筛选开关，通过 `ArrowDown` 移动焦点并触发父组件重渲染。
+- 性质：方向键须按菜单视觉顺序在 `menuitemradio` 排序项间逐项推进，且父组件重渲染不得把焦点重置回首项。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/sidebar-p0-orca-align.e2e.test.js`
+- 撤回后失败：暂时从 `BotSidebarOptionsMenu.jsx` 的 `OPTIONS_MENU_ITEM_SELECTOR` 移除 `, [role="menuitemradio"]:not(:disabled)` 并运行 `node --test --test-name-pattern="collapse-all" plugins/plugins/omnimux-bots/src/client/sidebar-p0-orca-align.e2e.test.js`，退出码 1，`AssertionError [ERR_ASSERTION]: ArrowDown must advance focus across menuitemradio items (got "隐藏空闲 Bot", expected "手动排序拖拽调整顺序，新建项排在末尾")`。
+- 恢复后通过：恢复 `BotSidebarOptionsMenu.jsx` 原样后运行同一命令，退出码 0，1/1 通过。
+
+### 隐藏并恢复 Bots 栏后原生滚轮监听重建
+
+- 输入范围：空态或有条目态下点击跳过隐藏 Bots 栏，再点击底部恢复入口重新挂载列表容器，并在 `scrollHeight > clientHeight` 时派发冒泡 `wheel` 事件。
+- 性质：恢复显示后的溢出 Bots 列表须重新绑定原生滚轮监听，阻止滚轮事件继续冒泡至外层容器。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/sidebar-p0-orca-align.e2e.test.js`
+- 撤回后失败：暂时将 `tree.jsx` 滚轮监听 `useEffect` 依赖从 `[wide, botsHidden]` 改回 `[wide]` 并运行 `node --test --test-name-pattern="wheel/scroll listeners survive hide-restore" plugins/plugins/omnimux-bots/src/client/sidebar-p0-orca-align.e2e.test.js`，退出码 1，`AssertionError [ERR_ASSERTION]: overflowing Bots scroller must stop wheel propagation after restore`，`actual: 1`，`expected: 0`。
+- 恢复后通过：恢复 `tree.jsx` 原样后运行同一命令，退出码 0，1/1 通过。
