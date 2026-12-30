@@ -165,7 +165,10 @@ export function createClipMediaReturn({ workspaceContext, getSidebarRight, getSi
             if (reconcileTab() && isBound(transfer)) {
               const targetTabId = existingCanvasId
                 || readCanvasTabs(transfer.sessionId, current.sidebarRight.openTabs)?.[0]?.id
-              if (targetTabId && !current.canvas?.adapter && current.tab?.meta?.pageId !== transfer.pageId) {
+              const needsMetaSync = !current.canvas?.adapter
+                || current.tab?.meta?.pageId !== transfer.pageId
+                || current.tab?.meta?.canvasWorkspaceId !== workspaceId
+              if (targetTabId && needsMetaSync) {
                 const wb = typeof globalThis !== 'undefined' && globalThis.window ? globalThis.window.__omnimuxWorkbench : undefined
                 wb?.updateTab?.(targetTabId, { meta })
               }

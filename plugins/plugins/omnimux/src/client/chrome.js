@@ -27,6 +27,7 @@ import {
   flushPendingNativeOpens,
   getWorkbenchPluginNavigation,
   getWorkbenchSessionNavigation,
+  getWorkbenchSidebarRight,
   getWorkbenchSidebarRightTabs,
   getWorkbenchUiWorkspace,
   getWorkbenchWorkspaces,
@@ -154,6 +155,15 @@ export function installHubChrome(ctx) {
       inner.effect(() => {
         const tabs = inner.sidebarRightTabs ?? inner.get?.('sidebarRightTabs')
         workbench.bind({ sidebarRightTabs: tabs })
+        const existingSidebarRight = getWorkbenchSidebarRight()
+        const currentMounted = existingSidebarRight ? mountedSessionId(existingSidebarRight) : undefined
+        if (currentMounted) {
+          reconcileSessionSingletonTabs({
+            sessionId: currentMounted,
+            sidebarRight: existingSidebarRight,
+            sidebarRightTabs: tabs,
+          })
+        }
         return () => {
           if (getWorkbenchSidebarRightTabs() === tabs) workbench.bind({ sidebarRightTabs: null })
         }
