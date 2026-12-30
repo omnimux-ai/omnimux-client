@@ -1,0 +1,27 @@
+{
+  "task": "sidebar-single-tab-session-unique",
+  "issue": 1575,
+  "date": "2026-12-30",
+  "target": "omnimux / omnimux-workflow single-page workbench tab session-wide reuse and duplicate reconciliation",
+  "verification": {
+    "worktreeWebQa": {
+      "command": "corepack pnpm --dir plugins run test:worktree-web -- workflow",
+      "status": "PASS",
+      "durationSeconds": 3.0,
+      "viewport": "1280x713",
+      "screenshotVerified": true
+    },
+    "unitTests": {
+      "omnimux": "561 test files discovered; 122/122 existing e2e passed; routing-boundary.test.js rerun 6/6 passed (initial ENOTEMPTY temp cleanup race); cross-plugin-media-matrix.test.mjs 3/3 passed; session-singleton.test.js and native-dedupe-and-focus.test.js passed",
+      "omnimuxWorkflow": "all unit suites passed including projectCanvas.test.mjs (48/48) and clipMediaReturn.test.mjs (12/12); narrow-split-layout.e2e.test.js initial run hit macOS headless Chrome teardown watchdog (environment flake), rerun recorded separately"
+    },
+    "scopeChecked": [
+      "Single-page workbench tabs (multiple !== true) reuse and focus existing tab across splits and floats",
+      "flushPendingNativeOpens reuses existing single-page tab instead of calling openTab again",
+      "reconcileSessionSingletonTabs keeps active duplicate (or first) and excludes DSH built-in and multiple:true kinds",
+      "activateProjectCanvas and clipMediaReturn reuse existing canvas tab in session"
+    ],
+    "notes": "Logic-only session tab orchestration change without new visual styling; no raw PNG committed."
+  },
+  "pendingChecks": []
+}

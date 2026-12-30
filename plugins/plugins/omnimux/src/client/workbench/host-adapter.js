@@ -1,6 +1,7 @@
 /**
  * Workbench 宿主适配器：与 DSH 原生 `ui-sidebar-right` / 官方外壳交互的唯一入口。
  */
+import { getNativeTabDedupeKey } from '@omnimux/client-shared/native-workbench-tab'
 
 /** @type {{
  *   sidebarRight?: object | null,
@@ -200,6 +201,25 @@ export function flushPendingNativeOpens(sessionId, options = {}) {
       continue
     }
     try {
+      const def = typeof sidebarRightTabs?.get === 'function' ? sidebarRightTabs.get(entry.kind) : undefined
+      const isMultiple = def?.multiple === true || typeof getNativeTabDedupeKey(entry.kind) === 'function'
+      const openTabs = !isMultiple ? listNativeOpenTabs(sid, sidebarRight) : null
+      const existing = Array.isArray(openTabs)
+        ? openTabs.find((row) => row?.kind === entry.kind && row.tabId)
+        : undefined
+      if (existing && typeof sidebarRight.focus === 'function') {
+        sidebarRight.focus(existing.tabId, { reveal: true })
+        const title = entry.params && typeof entry.params.title === 'string' && entry.params.title ? entry.params.title : undefined
+        const meta = entry.params && entry.params.meta && typeof entry.params.meta === 'object' ? entry.params.meta : undefined
+        if (title || meta) {
+          hostWindow()?.__omnimuxWorkbench?.updateTab?.(existing.tabId, {
+            ...(title ? { title } : {}),
+            ...(meta ? { meta } : {}),
+          })
+        }
+        opened += 1
+        continue
+      }
       sidebarRight.openTab(entry.kind, entry.params ? { params: entry.params } : undefined)
       opened += 1
     } catch (error) {

@@ -34,6 +34,7 @@ import {
   recordMountedSessionId,
 } from './workbench/host-adapter.js'
 import { installWorkspaceLinkIntercept } from './workspace-link-intercept.js'
+import { reconcileSessionSingletonTabs } from './workbench/session-singleton.js'
 // x.ai 全壳 overrideTokens 已临时关闭：发送钮在暗色下变成白底白箭头。
 // 恢复时：重新 import applyXaiShellTheme，并把 'theme' 加回 inject + package.json dsh.client.inject。
 // import { applyXaiShellTheme } from './xai-theme.js'
@@ -168,6 +169,11 @@ export function installHubChrome(ctx) {
         recordMountedSessionId(initialMounted)
         if (initialMounted) {
           sweepRetiredWorkbenchTabs()
+          reconcileSessionSingletonTabs({
+            sessionId: initialMounted,
+            sidebarRight: inner.sidebarRight,
+            sidebarRightTabs: getWorkbenchSidebarRightTabs(),
+          })
           flushPendingNativeOpens(initialMounted, { sidebarRight: inner.sidebarRight })
         }
         const unsubscribeMounted = typeof mounted?.subscribe === 'function'
@@ -176,6 +182,11 @@ export function installHubChrome(ctx) {
               recordMountedSessionId(nextMounted)
               if (nextMounted) {
                 sweepRetiredWorkbenchTabs()
+                reconcileSessionSingletonTabs({
+                  sessionId: nextMounted,
+                  sidebarRight: inner.sidebarRight,
+                  sidebarRightTabs: getWorkbenchSidebarRightTabs(),
+                })
                 flushPendingNativeOpens(nextMounted, { sidebarRight: inner.sidebarRight })
               }
               requestRailActivationSync()
@@ -186,6 +197,14 @@ export function installHubChrome(ctx) {
         const openTabs = inner.sidebarRight?.openTabs
         const unsubscribeOpenTabs = typeof openTabs?.subscribe === 'function'
           ? openTabs.subscribe(() => {
+              const currentMounted = mountedSessionId(inner.sidebarRight)
+              if (currentMounted) {
+                reconcileSessionSingletonTabs({
+                  sessionId: currentMounted,
+                  sidebarRight: inner.sidebarRight,
+                  sidebarRightTabs: getWorkbenchSidebarRightTabs(),
+                })
+              }
               requestRailActivationSync()
               notifyWorkbenchChange()
             })

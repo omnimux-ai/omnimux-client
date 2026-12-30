@@ -552,21 +552,38 @@ export async function activateProjectCanvas(ctx, opts = {}) {
     ...(scope ? { scope } : {}),
   }
 
-  const findCanvasTabId = () => {
-    const active = safeCall(sidebarRight, 'active')
-    if (active?.id && active?.kind === CANVAS_TAB_ID) return active.id
+  const findExistingCanvasTabId = () => {
     const openTabs = readOpenTabsList(sidebarRight, sessionId || mountedSessionOf({ sidebarRight }).sessionId)
     return openTabs?.find((row) => row.kind === CANVAS_TAB_ID)?.tabId
   }
 
-  const commit = () => {
+  const findCanvasTabId = () => {
+    const active = safeCall(sidebarRight, 'active')
+    if (active?.id && active?.kind === CANVAS_TAB_ID) return active.id
+    return findExistingCanvasTabId()
+  }
+
+  const openOrFocusCanvasTab = () => {
+    const existingTabId = findExistingCanvasTabId()
+    if (existingTabId && typeof sidebarRight.focus === 'function') {
+      try {
+        sidebarRight.focus(existingTabId, { reveal: true })
+        return { ok: true, tabId: existingTabId }
+      } catch (error) {
+        return { ok: false, error }
+      }
+    }
+    return openCanvasTab(sidebarRight, CANVAS_TAB_ID, params)
+  }
+
+  const commit = (preferredTabId) => {
     const nextMeta = {}
     if (focusGroupId) nextMeta.focusGroupId = focusGroupId
     if (scopedCanvasWorkspaceId) nextMeta.canvasWorkspaceId = scopedCanvasWorkspaceId
     if (scopedCanvasWorkspaceId && canvasSessionId) nextMeta.canvasSessionId = canvasSessionId
     if (pageId) nextMeta.pageId = pageId
     const win = resolveHostWindow()
-    const tabId = findCanvasTabId()
+    const tabId = preferredTabId || findCanvasTabId()
     if (tabId && Object.keys(nextMeta).length > 0) {
       win?.__omnimuxWorkbench?.updateTab?.(tabId, { meta: nextMeta })
     }
@@ -579,7 +596,7 @@ export async function activateProjectCanvas(ctx, opts = {}) {
   }
 
   const openAndCommit = async () => {
-    let attempt = openCanvasTab(sidebarRight, CANVAS_TAB_ID, params)
+    let attempt = openOrFocusCanvasTab()
     if (!attempt.ok && sessionId) {
       const msg = attempt.error instanceof Error ? attempt.error.message : String(attempt.error ?? '')
       if (/no session surface is mounted/i.test(msg)) {
@@ -593,14 +610,14 @@ export async function activateProjectCanvas(ctx, opts = {}) {
         } else {
           seated = await waitForMountedSession({ sidebarRight }, sessionId, seatTimeoutMs)
         }
-        if (seated) attempt = openCanvasTab(sidebarRight, CANVAS_TAB_ID, params)
+        if (seated) attempt = openOrFocusCanvasTab()
       }
     }
     if (!attempt.ok) {
       console.warn('[omnimux-workflow] canvas tab open refused', attempt.error)
       return false
     }
-    commit()
+    commit(attempt.tabId)
     return true
   }
 
@@ -616,12 +633,12 @@ export async function activateProjectCanvas(ctx, opts = {}) {
     return openAndCommit()
   }
   return watchCanvasForegroundAlignment(sidebarRight, sessionId, () => {
-    const retried = openCanvasTab(sidebarRight, CANVAS_TAB_ID, params)
+    const retried = openOrFocusCanvasTab()
     if (!retried.ok) {
       console.warn('[omnimux-workflow] canvas tab re-open refused', retried.error)
       return
     }
-    commit()
+    commit(retried.tabId)
   })
 }
 

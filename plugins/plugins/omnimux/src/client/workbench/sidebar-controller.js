@@ -318,9 +318,21 @@ function findExistingNativeTabForDedupe({ sidebarRight, sidebarRightTabs, sessio
     || (typeof wb?.getTabDedupeKey === 'function' ? wb.getTabDedupeKey(tabId) : undefined)
   const definition = typeof sidebarRightTabs?.get === 'function' ? sidebarRightTabs.get(tabId) : undefined
   const isMultiple = definition?.multiple === true || typeof dedupeKeyFn === 'function'
-  if (!isMultiple) return undefined
   const openTabs = listNativeOpenTabs(sessionId, sidebarRight)
   if (!Array.isArray(openTabs) || openTabs.length === 0) return undefined
+  if (!isMultiple) {
+    let activeTab = null
+    try {
+      activeTab = typeof sidebarRight.active === 'function' ? sidebarRight.active() : null
+    } catch (error) {
+      console.debug('[omnimux-workbench] sidebarRight.active read failed during singleton lookup', error)
+    }
+    if (activeTab?.id && activeTab?.kind === tabId && openTabs.some((entry) => entry?.kind === tabId && entry.tabId === activeTab.id)) {
+      return activeTab.id
+    }
+    const existing = openTabs.find((entry) => entry?.kind === tabId && entry.tabId)
+    return existing?.tabId
+  }
   const computeKey = (tab) => {
     if (typeof dedupeKeyFn === 'function') {
       try {
@@ -443,7 +455,7 @@ async function openNativeWorkbenchTab({ opts, tabId, forcedFocus, reqSeq, sessio
     })
     let focusedTabId = matchedTabId
     if (matchedTabId) {
-      sidebarRight.focus(matchedTabId)
+      sidebarRight.focus(matchedTabId, { reveal: opts.reveal !== false })
     } else {
       const opened = await openNativeTabWithSeatRetry(sidebarRight, tabId, Object.keys(params).length > 0 ? params : undefined, {
         timeoutMs,

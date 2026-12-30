@@ -150,14 +150,20 @@ export function createClipMediaReturn({ workspaceContext, getSidebarRight, getSi
           const params = { title: current.tab?.title || t('details.canvasTab'), path: CANVAS_SENTINEL_PATH, meta, scope: targetScope }
           try {
             const reconcileTab = beginTransfer(transfer, current)
-            await current.sidebarRight.openTab(CANVAS_TAB_ID, { params })
+            const existingCanvasId = current.tab?.id
+              || readCanvasTabs(transfer.sessionId, current.sidebarRight.openTabs)?.[0]?.id
+            if (existingCanvasId && typeof current.sidebarRight.focus === 'function') {
+              current.sidebarRight.focus(existingCanvasId, { reveal: true })
+            } else {
+              await current.sidebarRight.openTab(CANVAS_TAB_ID, { params })
+            }
             if (typeof current.sidebarRight.isExpanded === 'function'
               && !current.sidebarRight.isExpanded()
               && typeof current.sidebarRight.toggleExpanded === 'function') {
               current.sidebarRight.toggleExpanded()
             }
             if (reconcileTab() && isBound(transfer)) {
-              const targetTabId = current.tab?.id
+              const targetTabId = existingCanvasId
                 || readCanvasTabs(transfer.sessionId, current.sidebarRight.openTabs)?.[0]?.id
               if (targetTabId && !current.canvas?.adapter && current.tab?.meta?.pageId !== transfer.pageId) {
                 const wb = typeof globalThis !== 'undefined' && globalThis.window ? globalThis.window.__omnimuxWorkbench : undefined

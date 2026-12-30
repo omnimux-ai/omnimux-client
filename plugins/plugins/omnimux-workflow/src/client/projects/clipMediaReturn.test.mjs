@@ -57,7 +57,7 @@ function setup({ opened = false, nativeTabs, workspaceExists, afterOpen } = {}) 
     notify()
   }
   const openCanvasId = () => inventory.find(row => row.sessionId === sessionId && row.kind === CANVAS_TAB_ID)?.tabId
-  return { manager, opens, context, closeTab, openCanvasId, listeners }
+  return { manager, opens, context, closeTab, openCanvasId, listeners, sidebarRight }
 }
 
 async function assertStudioTarget(t, opened, page) {
@@ -314,4 +314,16 @@ test('Studio offers only completed same-workspace media and refuses a changed se
   assert.deepEqual(selected, [{ id: `${binding.workspaceId}:selected:0`, type: 'audio', name: 'Generated audio', url, version: digestA }])
   const next = collectStudioReturnOutputs([generation('selected', { mediaUrl: pinned(binding.workspaceId, digestB) })], binding.workspaceId)
   assert.equal(selectedStudioReturnRows(next, rows), undefined)
+})
+
+test('clipMediaReturn focuses an existing canvas tab instead of calling openTab again', async () => {
+  const h = setup({ opened: true })
+  const focused = []
+  h.sidebarRight.focus = (tabId, options) => { focused.push({ tabId, options }) }
+  const handle = await h.manager.prepare(request())
+  assert.ok(handle)
+  assert.equal(await handle.activate(), true)
+  assert.equal(h.opens.length, 0)
+  assert.deepEqual(focused, [{ tabId: CANVAS_TAB_ID, options: { reveal: true } }])
+  h.manager.dispose()
 })

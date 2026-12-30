@@ -209,4 +209,66 @@ describe('native dedupeKey, rebound retry, and focus session fallback', () => {
     assert.equal(setWorkbenchFocus('gui'), true)
     assert.equal(globalThis.window.document.documentElement.hasAttribute('data-omnimux-conversation-collapsed'), true)
   })
+
+  it('reuses and focuses an existing single-page tab across panes/floats and updates its overlay', async () => {
+    const { sidebarRight, sessions, calls, openTabsList } = makeNativeEnv({
+      initialMounted: 's-1',
+      tabs: [],
+      openTabs: [
+        { sessionId: 's-1', tabId: 'assets-float-1', kind: 'omnimux-assets:library', contentId: 'sidebar://omnimux-assets:library' },
+      ],
+    })
+    const focusCalls = []
+    sidebarRight.focus = (tabId, options) => { focusCalls.push({ tabId, options }) }
+    const sidebarRightTabs = {
+      get: (kind) => (kind === 'omnimux-assets:library'
+        ? { id: `omnimux-tab:${kind}`, kind, multiple: false }
+        : undefined),
+    }
+    bindWorkbenchDeps({ sidebarRight, sidebarRightTabs, sessions })
+
+    const ok = await openWorkbench({
+      tabId: 'omnimux-assets:library',
+      title: 'Assets Refreshed',
+      meta: { section: 'generated' },
+      preserveLayout: true,
+    })
+    assert.equal(ok, true)
+    assert.equal(calls.openTab.length, 0)
+    assert.deepEqual(focusCalls, [{ tabId: 'assets-float-1', options: { reveal: true } }])
+    assert.equal(openTabsList.length, 1)
+    assert.equal(globalThis.window.__omnimuxWorkbench.getTabOverlay('assets-float-1')?.title, 'Assets Refreshed')
+    assert.deepEqual(globalThis.window.__omnimuxWorkbench.getTabOverlay('assets-float-1')?.meta, { section: 'generated' })
+  })
+
+  it('flushPendingNativeOpens focuses an existing single-page tab instead of calling openTab again', () => {
+    const { sidebarRight, sessions, calls } = makeNativeEnv({
+      initialMounted: 's-1',
+      tabs: [],
+      openTabs: [
+        { sessionId: 's-1', tabId: 'canvas-split-1', kind: 'omnimux-workflow:canvas', contentId: 'sidebar://omnimux-workflow:canvas' },
+      ],
+    })
+    const focusCalls = []
+    sidebarRight.focus = (tabId, options) => { focusCalls.push({ tabId, options }) }
+    const sidebarRightTabs = {
+      get: (kind) => (kind === 'omnimux-workflow:canvas'
+        ? { id: `omnimux-tab:${kind}`, kind, multiple: false }
+        : undefined),
+    }
+    bindWorkbenchDeps({ sidebarRight, sidebarRightTabs, sessions })
+
+    queueNativeBackgroundOpen({
+      sessionId: 's-1',
+      kind: 'omnimux-workflow:canvas',
+      params: { title: 'Canvas Updated', meta: { pageId: 'page-2' } },
+      dedupeKey: 's-1:omnimux-workflow:canvas',
+    })
+    const opened = flushPendingNativeOpens('s-1')
+    assert.equal(opened, 1)
+    assert.equal(calls.openTab.length, 0)
+    assert.deepEqual(focusCalls, [{ tabId: 'canvas-split-1', options: { reveal: true } }])
+    assert.equal(globalThis.window.__omnimuxWorkbench.getTabOverlay('canvas-split-1')?.title, 'Canvas Updated')
+    assert.deepEqual(globalThis.window.__omnimuxWorkbench.getTabOverlay('canvas-split-1')?.meta, { pageId: 'page-2' })
+  })
 })

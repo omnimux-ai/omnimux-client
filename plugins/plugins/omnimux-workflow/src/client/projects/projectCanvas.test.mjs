@@ -964,4 +964,52 @@ describe('P0 画布打开：右栏 seat 挂载后才允许 openTab（Issue #3928
       else globalThis.window = previous
     }
   })
+
+  it('activateProjectCanvas focuses an existing canvas tab across panes/floats instead of opening a duplicate', async () => {
+    const previous = globalThis.window
+    const updates = []
+    const opened = []
+    const focused = []
+    globalThis.window = {
+      __omnimuxWorkbench: {
+        updateTab(tabId, patch) { updates.push({ tabId, patch }) },
+        setConversationCollapsed() {},
+        setFocus() {},
+      },
+    }
+    const sidebarRight = {
+      mounted: { getSnapshot: () => 'sess-reuse', subscribe: () => () => {} },
+      openTabs: {
+        getSnapshot: () => [{ sessionId: 'sess-reuse', tabId: 'canvas-existing', kind: CANVAS_TAB_ID }],
+      },
+      active: () => ({ id: 'other-tab', kind: 'guide' }),
+      focus(tabId, options) { focused.push({ tabId, options }) },
+      openTab(kind, opts) { opened.push({ kind, opts }) },
+      isExpanded: () => true,
+    }
+    const sidebarRightTabs = { get: (id) => (id === CANVAS_TAB_ID ? { id } : undefined) }
+    try {
+      const ok = await activateProjectCanvas({
+        sidebarRight,
+        sidebarRightTabs,
+        sessionNavigation: { openSession() {} },
+        t: (key) => key,
+      }, {
+        sessionId: 'sess-reuse',
+        cwd: '/tmp/ws',
+        canvasWorkspaceId: 'ws_target',
+        pageId: 'page_target',
+      })
+      assert.equal(ok, true)
+      assert.equal(opened.length, 0)
+      assert.deepEqual(focused, [{ tabId: 'canvas-existing', options: { reveal: true } }])
+      assert.equal(updates.length, 1)
+      assert.equal(updates[0].tabId, 'canvas-existing')
+      assert.equal(updates[0].patch.meta.canvasWorkspaceId, 'ws_target')
+      assert.equal(updates[0].patch.meta.pageId, 'page_target')
+    } finally {
+      if (previous === undefined) delete globalThis.window
+      else globalThis.window = previous
+    }
+  })
 })
