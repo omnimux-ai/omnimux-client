@@ -122,6 +122,13 @@ export function buildGatePlan({ base = 'origin/main', head = 'HEAD', strictResea
       args: ['scripts/verify-plugin-agent-tools.mjs', '--base', base, '--head', head],
       hint: 'Keep tool registrations aligned with plugins/docs/contracts/plugin-agent-tools-inventory.md.',
     },
+    {
+      id: 'agent-tools-schema-lint',
+      cwd: 'plugins',
+      command: process.execPath,
+      args: ['--test', 'scripts/agent-tools-suite/schema-lint.test.mjs'],
+      hint: 'Fix JSON Schema / enum contract lint failures in plugins/scripts/agent-tools-suite/schema-lint.test.mjs.',
+    },
     ...STATIC_REPO_GATES.map(scriptPath => ({
       id: `static:${scriptPath.replace(/^scripts\/|\.mjs$/g, '')}`,
       cwd: 'plugins',

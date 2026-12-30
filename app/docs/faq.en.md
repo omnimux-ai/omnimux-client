@@ -42,9 +42,9 @@ Yes. OmniMux Desktop uses the official Harness plugin system. Open DSH Terminal 
 
 No plugins are copied automatically. Each profile has its own bundle and dependency composition. After switching profiles, default plugin commands target the active profile; `--profile <name>` can always select one explicitly.
 
-## Why doesn't the active desktop shell (`dsh-desktop-next`) bundle Office skills or LibreOffice preview?
+## Does the desktop shell (`dsh-desktop-next`) bundle built-in Office skills and document preview?
 
-This is an intentional installer-size tradeoff. Upstream DSH's `@deepseek-ai/dsh-skill-office` (7 skills: `office`, `office-docx`, `office-pptx`, `office-xlsx`, `office-export-pdf`, `office-render`, `office-recalculate`) and Office preview pull `@deepseek-ai/libreoffice-kit`, adding ~305 MB of dual-architecture native binaries. The active `dsh-desktop-next` shell disables and excludes them in [`cordis.patch.yml`](../dsh-desktop-next/cordis.patch.yml) and [`runtime-file-policy.ts`](../dsh-desktop-next/scripts/runtime-file-policy.ts) (the legacy `dsh-plugin-desktop` shell that retained `0.2.1-rc.3` defaults has been retired and removed). See the [architecture guide](architecture.en.md#built-in-office-skill-boundary) for details. If you need spreadsheet or document workflows on `dsh-desktop-next`, use local scripts or install personal/community skills on demand.
+Yes. The active desktop shell enables DSH's built-in `office-kit` (with `@deepseek-ai/libreoffice-kit-*` filtered to the target platform/architecture engine) and `@deepseek-ai/dsh-skill-office` (7 skills: `office`, `office-docx`, `office-pptx`, `office-xlsx`, `office-export-pdf`, `office-render`, `office-recalculate`), providing high-fidelity `.docx` / `.doc` / `.pptx` / `.ppt` PDF preview and pointing `pythonEnvironment` at the bundled primary runtime. See the [architecture guide](architecture.en.md#built-in-office-skill-and-preview-boundary) for details. Experimental `office-frame-forwarding-bundle` remains disabled.
 
 ## How are updates installed?
 

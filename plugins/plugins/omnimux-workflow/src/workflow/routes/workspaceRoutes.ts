@@ -1,14 +1,26 @@
 /**
- * Workspace CRUD (optimistic-lock PUT, name-validated POST).
+ * Workspace CRUD (optimistic-lock PUT, name-validated POST) and per-session
+ * creation page bindings.
  */
 import { WORKFLOW_ROUTE_PREFIX } from '../../shared/api.ts';
 import type { SaveCanvasWorkspacePayload } from '../../shared/canvasTypes.ts';
-import { jsonBodyProblem } from '../../http/helpers.ts';
+import { jsonBodyProblem, messageOf } from '../../http/helpers.ts';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
-import type { ProjectStore } from '../../projects/ProjectStore.ts';
+import type { ProjectRecord, ProjectStore } from '../../projects/ProjectStore.ts';
+import { isValidSessionBindingId, type SessionPageStore } from '../../projects/SessionPageStore.ts';
 import { notFound, type RouteTry, type WorkflowDispatchRequest } from './dispatch.ts';
 
-export function createWorkspaceRoutes(store: WorkspaceStore, projectStore?: ProjectStore): { tryHandle: RouteTry } {
+export interface WorkspaceRoutesOptions {
+  sessionPageStore?: SessionPageStore;
+  emitHubEvent?: (event: { type: string; payload: Record<string, unknown> }) => void;
+}
+
+export function createWorkspaceRoutes(
+  store: WorkspaceStore,
+  projectStore?: ProjectStore,
+  options: WorkspaceRoutesOptions = {},
+): { tryHandle: RouteTry } {
+  const { sessionPageStore, emitHubEvent } = options;
   const workspacesPath = `${WORKFLOW_ROUTE_PREFIX}/api/workspaces`;
   const workspaceRouteRe = new RegExp(`^${WORKFLOW_ROUTE_PREFIX}/api/workspaces/([^/]+)$`);
   // PR3: lightweight version probe for external-edit detection (agent tools
@@ -17,17 +29,201 @@ export function createWorkspaceRoutes(store: WorkspaceStore, projectStore?: Proj
   const workspaceVersionRouteRe = new RegExp(`^${WORKFLOW_ROUTE_PREFIX}/api/workspaces/([^/]+)/version$`);
   const projectPagesRe = new RegExp(`^${WORKFLOW_ROUTE_PREFIX}/api/workspaces/([^/]+)/project-pages$`);
   const projectPageItemRe = new RegExp(`^${WORKFLOW_ROUTE_PREFIX}/api/workspaces/([^/]+)/project-pages/([^/]+)$`);
+  const sessionCanvasPageRe = new RegExp(`^${WORKFLOW_ROUTE_PREFIX}/api/sessions/([^/]+)/canvas-page$`);
+
+  function emitSessionPageChanged(payload: {
+    sessionId: string;
+    projectId: string | null;
+    projectPath: string | null;
+    pageId: string;
+    pageTitle: string;
+    canvasWorkspaceId: string;
+    openCanvas: boolean;
+    source: string;
+    updatedAt: string;
+  }): void {
+    emitHubEvent?.({ type: 'omnimux:workflow:session-page-changed', payload });
+  }
+
+  function resolveProjectForSessionBinding(body: {
+    projectId?: unknown;
+    projectPath?: unknown;
+    canvasWorkspaceId?: unknown;
+  }): { project: ProjectRecord | null; error?: { status: number; body: Record<string, unknown> } } {
+    if (!projectStore) return { project: null };
+    const projectId = typeof body.projectId === 'string' && body.projectId.trim() ? body.projectId.trim() : '';
+    const projectPath = typeof body.projectPath === 'string' && body.projectPath.trim() ? body.projectPath.trim() : '';
+    const canvasWorkspaceId = typeof body.canvasWorkspaceId === 'string' && body.canvasWorkspaceId.trim()
+      ? body.canvasWorkspaceId.trim()
+      : '';
+    if (projectId) {
+      try {
+        return { project: projectStore.get(projectId) };
+      } catch (error) {
+        return {
+          project: null,
+          error: { status: 404, body: { error: 'project-not-found', message: messageOf(error) } },
+        };
+      }
+    }
+    if (projectPath) {
+      return { project: projectStore.findByRoot(projectPath) };
+    }
+    if (canvasWorkspaceId) {
+      return { project: projectStore.findByCanvasWorkspaceId(canvasWorkspaceId) };
+    }
+    return { project: null };
+  }
 
   const tryHandle: RouteTry = (method, path, req: WorkflowDispatchRequest) => {
+    // Per-session active canvas page binding GET/PUT /omnimux-workflow/api/sessions/:sessionId/canvas-page
+    const sessionPageMatch = sessionCanvasPageRe.exec(path);
+    if (sessionPageMatch) {
+      const rawSessionId = sessionPageMatch[1] ?? '';
+      if (!isValidSessionBindingId(rawSessionId)) {
+        return { status: 400, body: { error: 'invalid-args', message: 'valid sessionId is required' } };
+      }
+      const sessionId = rawSessionId.trim();
+      if (method === 'GET') {
+        return { status: 200, body: { binding: sessionPageStore?.get(sessionId) ?? null } };
+      }
+      if (method === 'PUT') {
+        const problem = jsonBodyProblem(req.body);
+        if (problem) return problem;
+        const body = req.body as {
+          projectId?: unknown;
+          projectPath?: unknown;
+          pageId?: unknown;
+          canvasWorkspaceId?: unknown;
+          openCanvas?: unknown;
+        };
+        const reqPageId = typeof body.pageId === 'string' && body.pageId.trim() ? body.pageId.trim() : '';
+        const reqCanvasId = typeof body.canvasWorkspaceId === 'string' && body.canvasWorkspaceId.trim()
+          ? body.canvasWorkspaceId.trim()
+          : '';
+        if (!reqPageId && !reqCanvasId) {
+          return { status: 400, body: { error: 'invalid-args', message: 'pageId or canvasWorkspaceId is required' } };
+        }
+        const resolved = resolveProjectForSessionBinding(body);
+        if (resolved.error) return resolved.error;
+        const project = resolved.project;
+        if (project) {
+          const pages = project.pages ?? [];
+          let targetPage = reqPageId ? pages.find((p) => p.id === reqPageId) : undefined;
+          if (!targetPage && reqCanvasId) {
+            targetPage = pages.find((p) => p.canvasWorkspaceId === reqCanvasId);
+          }
+          if (!targetPage) {
+            if (reqCanvasId && !reqPageId) {
+              return {
+                status: 400,
+                body: {
+                  error: 'outside-project-boundary',
+                  message: `workspace "${reqCanvasId}" does not belong to project "${project.title}"`,
+                },
+              };
+            }
+            return {
+              status: 404,
+              body: {
+                error: 'page-not-found',
+                message: `page "${reqPageId || reqCanvasId}" not found in project "${project.title}"`,
+              },
+            };
+          }
+          if (reqCanvasId && targetPage.canvasWorkspaceId !== reqCanvasId) {
+            return {
+              status: 400,
+              body: {
+                error: 'outside-project-boundary',
+                message: `workspace "${reqCanvasId}" does not match page "${targetPage.id}"`,
+              },
+            };
+          }
+          const binding = sessionPageStore
+            ? sessionPageStore.set({
+                sessionId,
+                projectId: project.id,
+                projectPath: project.path,
+                pageId: targetPage.id,
+                canvasWorkspaceId: targetPage.canvasWorkspaceId,
+              })
+            : {
+                sessionId,
+                projectId: project.id,
+                projectPath: project.path,
+                pageId: targetPage.id,
+                canvasWorkspaceId: targetPage.canvasWorkspaceId,
+                updatedAt: new Date().toISOString(),
+              };
+          emitSessionPageChanged({
+            sessionId,
+            projectId: project.id,
+            projectPath: project.path,
+            pageId: targetPage.id,
+            pageTitle: targetPage.title,
+            canvasWorkspaceId: targetPage.canvasWorkspaceId,
+            openCanvas: body.openCanvas === true,
+            source: 'http',
+            updatedAt: binding.updatedAt,
+          });
+          return { status: 200, body: { ok: true, binding, page: targetPage } };
+        }
+        if (!reqCanvasId) {
+          return { status: 400, body: { error: 'invalid-args', message: 'canvasWorkspaceId is required without a project' } };
+        }
+        const pageId = reqPageId || reqCanvasId;
+        const binding = sessionPageStore
+          ? sessionPageStore.set({
+              sessionId,
+              projectId: null,
+              projectPath: typeof body.projectPath === 'string' && body.projectPath.trim() ? body.projectPath.trim() : null,
+              pageId,
+              canvasWorkspaceId: reqCanvasId,
+            })
+          : {
+              sessionId,
+              projectId: null,
+              projectPath: typeof body.projectPath === 'string' && body.projectPath.trim() ? body.projectPath.trim() : null,
+              pageId,
+              canvasWorkspaceId: reqCanvasId,
+              updatedAt: new Date().toISOString(),
+            };
+        emitSessionPageChanged({
+          sessionId,
+          projectId: binding.projectId,
+          projectPath: binding.projectPath,
+          pageId: binding.pageId,
+          pageTitle: '',
+          canvasWorkspaceId: binding.canvasWorkspaceId,
+          openCanvas: body.openCanvas === true,
+          source: 'http',
+          updatedAt: binding.updatedAt,
+        });
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            binding,
+            page: { id: binding.pageId, canvasWorkspaceId: binding.canvasWorkspaceId },
+          },
+        };
+      }
+      return notFound();
+    }
+
     // 创作页集合路由 GET/POST /omnimux-workflow/api/workspaces/:id/project-pages
     const pagesMatch = projectPagesRe.exec(path);
     if (pagesMatch) {
       const workspaceId = pagesMatch[1] ?? '';
       if (method !== 'GET' && method !== 'POST') return notFound();
       const project = projectStore?.findByCanvasWorkspaceId(workspaceId);
+      const parsedUrl = new URL(req.url, 'http://127.0.0.1');
       if (method === 'GET') {
+        const rawSessionId = parsedUrl.searchParams.get('sessionId');
+        const sessionId = isValidSessionBindingId(rawSessionId) ? rawSessionId.trim() : null;
         if (project) {
-          const pages = project.pages && project.pages.length > 0
+          const basePages = project.pages && project.pages.length > 0
             ? project.pages
             : [{
                 id: 'page-default',
@@ -36,12 +232,26 @@ export function createWorkspaceRoutes(store: WorkspaceStore, projectStore?: Proj
                 createdAt: project.createdAt,
                 updatedAt: project.updatedAt,
               }];
+          const resolvedPage = sessionId && sessionPageStore
+            ? sessionPageStore.resolveForProject(sessionId, project).page
+            : (basePages.find((p) => p.canvasWorkspaceId === workspaceId)
+              ?? basePages.find((p) => p.id === project.activePageId)
+              ?? basePages[0]);
+          const pages = basePages.map((page) => {
+            const otherSessions = sessionPageStore
+              ? sessionPageStore.listSessionsForCanvas(page.canvasWorkspaceId, { excludeSessionId: sessionId })
+              : [];
+            return {
+              ...page,
+              otherSessionCount: otherSessions.length,
+            };
+          });
           return {
             status: 200,
             body: {
               projectId: project.id,
               projectTitle: project.title,
-              activePageId: project.activePageId || pages[0]?.id,
+              activePageId: resolvedPage?.id || project.activePageId || basePages[0]?.id,
               pages,
             },
           };
@@ -53,6 +263,7 @@ export function createWorkspaceRoutes(store: WorkspaceStore, projectStore?: Proj
           canvasWorkspaceId: workspaceId,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
+          otherSessionCount: 0,
         };
         return {
           status: 200,
@@ -67,21 +278,49 @@ export function createWorkspaceRoutes(store: WorkspaceStore, projectStore?: Proj
       if (method === 'POST') {
         const problem = jsonBodyProblem(req.body);
         if (problem) return problem;
-        const body = req.body as { title?: unknown };
+        const body = req.body as { title?: unknown; sessionId?: unknown };
+        const sessionId = isValidSessionBindingId(body.sessionId) ? body.sessionId.trim() : null;
         const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim() : '新建创作页';
         const newWs = store.create(title);
         if (project && projectStore) {
           if (!project.pages || project.pages.length === 0) {
             projectStore.addPage(project.id, project.title || '创作页 1', { canvasWorkspaceId: workspaceId });
           }
-          const updatedProject = projectStore.addPage(project.id, title, { canvasWorkspaceId: newWs.id });
+          const updatedProject = projectStore.addPage(project.id, title, {
+            canvasWorkspaceId: newWs.id,
+            activate: false,
+          });
           const newPage = updatedProject.pages?.find((p) => p.canvasWorkspaceId === newWs.id);
+          let binding = null;
+          if (sessionId && newPage && sessionPageStore) {
+            binding = sessionPageStore.set({
+              sessionId,
+              projectId: updatedProject.id,
+              projectPath: updatedProject.path,
+              pageId: newPage.id,
+              canvasWorkspaceId: newPage.canvasWorkspaceId,
+            });
+            emitSessionPageChanged({
+              sessionId,
+              projectId: updatedProject.id,
+              projectPath: updatedProject.path,
+              pageId: newPage.id,
+              pageTitle: newPage.title,
+              canvasWorkspaceId: newPage.canvasWorkspaceId,
+              openCanvas: false,
+              source: 'http',
+              updatedAt: binding.updatedAt,
+            });
+          }
           return {
             status: 200,
             body: {
               page: newPage || { id: newWs.id, title, canvasWorkspaceId: newWs.id },
               workspace: newWs,
               project: updatedProject,
+              pages: updatedProject.pages,
+              activePageId: newPage?.id ?? updatedProject.activePageId,
+              ...(binding ? { binding } : {}),
             },
           };
         }
@@ -92,6 +331,26 @@ export function createWorkspaceRoutes(store: WorkspaceStore, projectStore?: Proj
           createdAt: newWs.metadata.createdAt,
           updatedAt: newWs.metadata.updatedAt,
         };
+        if (sessionId && sessionPageStore) {
+          const binding = sessionPageStore.set({
+            sessionId,
+            projectId: null,
+            projectPath: null,
+            pageId: newPage.id,
+            canvasWorkspaceId: newPage.canvasWorkspaceId,
+          });
+          emitSessionPageChanged({
+            sessionId,
+            projectId: null,
+            projectPath: null,
+            pageId: newPage.id,
+            pageTitle: newPage.title,
+            canvasWorkspaceId: newPage.canvasWorkspaceId,
+            openCanvas: false,
+            source: 'http',
+            updatedAt: binding.updatedAt,
+          });
+        }
         return {
           status: 200,
           body: {
@@ -113,13 +372,50 @@ export function createWorkspaceRoutes(store: WorkspaceStore, projectStore?: Proj
       if (method === 'PATCH') {
         const problem = jsonBodyProblem(req.body);
         if (problem) return problem;
-        const body = req.body as { active?: unknown; title?: unknown };
+        const body = req.body as { active?: unknown; title?: unknown; sessionId?: unknown };
+        const sessionId = isValidSessionBindingId(body.sessionId) ? body.sessionId.trim() : null;
         if (project && projectStore) {
           let updatedProject = project;
           if (typeof body.title === 'string' && body.title.trim()) {
             updatedProject = projectStore.renamePage(project.id, pageId, body.title.trim());
           }
           if (body.active === true) {
+            if (sessionId && sessionPageStore) {
+              const targetPage = updatedProject.pages?.find((p) => p.id === pageId);
+              if (!targetPage) {
+                return {
+                  status: 404,
+                  body: { error: 'page-not-found', message: `page ${pageId} not found in project ${project.id}` },
+                };
+              }
+              const binding = sessionPageStore.set({
+                sessionId,
+                projectId: updatedProject.id,
+                projectPath: updatedProject.path,
+                pageId: targetPage.id,
+                canvasWorkspaceId: targetPage.canvasWorkspaceId,
+              });
+              emitSessionPageChanged({
+                sessionId,
+                projectId: updatedProject.id,
+                projectPath: updatedProject.path,
+                pageId: targetPage.id,
+                pageTitle: targetPage.title,
+                canvasWorkspaceId: targetPage.canvasWorkspaceId,
+                openCanvas: false,
+                source: 'http',
+                updatedAt: binding.updatedAt,
+              });
+              return {
+                status: 200,
+                body: {
+                  ok: true,
+                  activePage: targetPage,
+                  canvasWorkspaceId: targetPage.canvasWorkspaceId,
+                  binding,
+                },
+              };
+            }
             updatedProject = projectStore.setActivePage(project.id, pageId);
           }
           const activePage = updatedProject.pages?.find((p) => p.id === pageId);
@@ -143,7 +439,11 @@ export function createWorkspaceRoutes(store: WorkspaceStore, projectStore?: Proj
       }
       if (method === 'DELETE') {
         if (project && projectStore) {
+          const removedCanvasId = project.pages?.find((p) => p.id === pageId)?.canvasWorkspaceId;
           const updatedProject = projectStore.removePage(project.id, pageId);
+          if (removedCanvasId) {
+            sessionPageStore?.removeByCanvasWorkspaceId(removedCanvasId);
+          }
           return { status: 200, body: { ok: true, project: updatedProject } };
         }
         return { status: 200, body: { ok: true } };
@@ -190,6 +490,7 @@ export function createWorkspaceRoutes(store: WorkspaceStore, projectStore?: Proj
       }
       if (method === 'DELETE') {
         store.remove(id);
+        sessionPageStore?.removeByCanvasWorkspaceId(id);
         return { status: 200, body: { ok: true } };
       }
       return notFound();

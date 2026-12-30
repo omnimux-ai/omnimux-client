@@ -466,7 +466,7 @@ test('BotFormModal does not re-apply cleared template when bots list updates', a
     }))
   })
   assert.equal(dom.window.document.querySelector('textarea').value, '自定义定位')
-  assert.equal(dom.window.document.querySelector('.omx-bot-template-banner').getAttribute('data-has-template'), 'false')
+  assert.equal(dom.window.document.querySelector('.omx-bot-template-banner'), null)
 })
 
 test('BotTemplatesDialog toggles narrow drilldown state and BotFormModal blocks duplicate Bot names', async t => {

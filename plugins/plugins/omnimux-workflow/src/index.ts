@@ -112,6 +112,18 @@ export {
 } from './projects/workspaceProjectBinding';
 export type { WorkspaceProjectBindingInput, BindWorkspaceProjectFn } from './projects/workspaceProjectBinding';
 export {
+  createSessionPageStore,
+  isValidSessionBindingId,
+  SESSION_PAGE_STORE_VERSION,
+  MAX_SESSION_BINDINGS,
+} from './projects/SessionPageStore';
+export type {
+  SessionPageStore,
+  SessionPageBinding,
+  SetSessionPageInput,
+  ResolveProjectPageResult,
+} from './projects/SessionPageStore';
+export {
   PROJECT_ROUTE_PREFIX,
   PROJECT_LIBRARY_PATH,
   createProjectDispatcher,

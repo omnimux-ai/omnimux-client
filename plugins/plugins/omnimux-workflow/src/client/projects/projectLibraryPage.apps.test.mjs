@@ -25,6 +25,8 @@ const CSS_STUB = 'export default new Proxy({}, { get: (_t, k) => (typeof k === "
 
 const API_STUB = `
 exports.listProjects = async () => ({ ok: true, body: { projects: (globalThis.__testProjects || []).map((p) => ({ ...p, path: p.path || ('/tmp/' + p.id) })) } })
+exports.findProjectByRoot = async () => ({ ok: false })
+exports.setSessionCanvasPage = async () => ({ ok: true, body: { ok: true } })
 exports.getProject = async () => ({ ok: false })
 exports.renameProject = async () => ({ ok: true })
 exports.deleteProject = async () => ({ ok: true })

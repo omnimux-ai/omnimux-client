@@ -13,6 +13,7 @@ import {
   flushToolErrorLog,
   formatToolErrorSummary,
   mountToolErrorLog,
+  parseToolErrorSince,
   redactToolErrorText,
   resetToolErrorLogState,
   resolveToolPlugin,
@@ -378,10 +379,60 @@ test('apply(ctx) mounts tool-error log end-to-end and CLI summarizes JSON and te
   assert.equal(zeroHourSummary.total, 0)
 
   // CLI rejects invalid/missing flag values cleanly.
-  for (const badArgs of [['--hours', '0'], ['--hours', ''], ['--plugin'], ['--dir']]) {
+  for (const badArgs of [['--hours', '0'], ['--hours', ''], ['--since', 'not-a-time'], ['--since', '0m'], ['--since', '1h', '--all'], ['--since', '1h', '--hours', '2'], ['--plugin'], ['--dir']]) {
     await assert.rejects(
       () => execFileAsync(process.execPath, [CLI_PATH, ...badArgs]),
       (err) => err && err.code === 1,
     )
   }
+})
+
+test('parseToolErrorSince and summarizeToolErrorLogs support ISO-8601, relative durations, Date, epoch ms, and reject conflicts', async (t) => {
+  const dir = await makeTempDir(t)
+  const nowMs = Date.parse('2026-12-30T10:00:00.000Z')
+  assert.equal(parseToolErrorSince('2026-12-30T09:00:00Z', nowMs), Date.parse('2026-12-30T09:00:00.000Z'))
+  assert.equal(parseToolErrorSince('2026-12-30', nowMs), Date.parse('2026-12-30T00:00:00.000Z'))
+  assert.equal(parseToolErrorSince('30m', nowMs), nowMs - 30 * 60 * 1000)
+  assert.equal(parseToolErrorSince('2h', nowMs), nowMs - 2 * 3600 * 1000)
+  assert.equal(parseToolErrorSince('7d', nowMs), nowMs - 7 * 24 * 3600 * 1000)
+  assert.equal(parseToolErrorSince(new Date(nowMs - 5000), nowMs), nowMs - 5000)
+  assert.equal(parseToolErrorSince(nowMs - 1000, nowMs), nowMs - 1000)
+  assert.throws(() => parseToolErrorSince('invalid', nowMs))
+  assert.throws(() => parseToolErrorSince('0h', nowMs))
+  assert.throws(() => parseToolErrorSince(-1, nowMs))
+  assert.throws(() => parseToolErrorSince(1e16, nowMs))
+  assert.throws(() => parseToolErrorSince('99999999999d', nowMs))
+  assert.throws(() => parseToolErrorSince('100000000d', nowMs))
+  assert.throws(() => parseToolErrorSince('2026-02-31', nowMs))
+  assert.throws(() => parseToolErrorSince('2026-02-31T10:00:00Z', nowMs))
+  assert.throws(() => parseToolErrorSince('2026-12-30T09:00:00', nowMs))
+  assert.throws(() => parseToolErrorSince(new Date('invalid'), nowMs))
+
+  const rows = [
+    { ts: '2026-12-30T08:59:59.999Z', plugin: 'omnimux', tool: 'old_tool', kind: 'thrown', message: 'too old' },
+    { ts: '2026-12-30T09:00:00.000Z', plugin: 'omnimux', tool: 'boundary_tool', kind: 'thrown', message: 'exact boundary' },
+    { ts: '2026-12-30T09:45:00.000Z', plugin: 'omnimux', tool: 'recent_tool', kind: 'thrown', message: 'after boundary' },
+  ]
+  const filePath = join(dir, toolErrorLogFileName('2026-12-30', 0))
+  await writeFile(filePath, `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`, 'utf8')
+
+  const exactIso = await summarizeToolErrorLogs({ dir, since: '2026-12-30T09:00:00.000Z', now: nowMs })
+  assert.equal(exactIso.total, 2)
+  assert.equal(exactIso.windowHours, null)
+  assert.equal(exactIso.since, '2026-12-30T09:00:00.000Z')
+  assert.deepEqual(exactIso.recent.map((r) => r.tool), ['recent_tool', 'boundary_tool'])
+  assert.ok(formatToolErrorSummary(exactIso).includes('since 2026-12-30T09:00:00.000Z'))
+
+  const rel30m = await summarizeToolErrorLogs({ dir, since: '30m', now: nowMs })
+  assert.equal(rel30m.total, 1)
+  assert.equal(rel30m.recent[0].tool, 'recent_tool')
+
+  await assert.rejects(() => summarizeToolErrorLogs({ dir, since: '1h', all: true }), /cannot be combined/)
+  await assert.rejects(() => summarizeToolErrorLogs({ dir, since: '1h', hours: 2 }), /cannot be combined/)
+
+  const { stdout } = await execFileAsync(process.execPath, [CLI_PATH, '--dir', dir, '--since', '2026-12-30T09:00:00.000Z', '--json'])
+  const parsed = JSON.parse(stdout)
+  assert.equal(parsed.total, 2)
+  assert.equal(parsed.since, '2026-12-30T09:00:00.000Z')
+  assert.equal(parsed.windowHours, null)
 })

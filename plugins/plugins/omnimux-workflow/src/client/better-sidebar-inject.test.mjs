@@ -335,7 +335,7 @@ describe('apply(ctx) 未 inject native sidebarRight', () => {
         .map(({ id }) => id)
       assert.deepEqual(tabIds.sort(), registered.map(({ kind }) => kind).sort())
       assert.ok(manifest.capabilities.slots.every(({ target }) => target !== 'shell.overlay'))
-      assert.equal(injectionEffects.length, 5, 'binding, three registrations and canvas presence belong to inner lifetime')
+      assert.equal(injectionEffects.length, 5, 'binding, session-page event bridge, and three tab registrations belong to inner lifetime')
       assert.equal(Object.hasOwn(window, '__omnimuxBetterSidebar'), false)
       const openApp = window.__omnimuxOpenAppTab
       assert.equal(typeof openApp, 'function')

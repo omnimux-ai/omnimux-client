@@ -40,6 +40,7 @@ export function createWorkflowConnectTool(deps: WorkflowAgentDeps): AgentToolSpe
       const resolved = resolveTargetWorkspaceId(store, args, {
         getActiveView,
         projectStore: deps.projectStore,
+        sessionPageStore: deps.sessionPageStore,
         resolveSessionWorkspaceDir: deps.resolveSessionWorkspaceDir,
         sessionContext,
       });
@@ -90,6 +91,7 @@ export function createWorkflowDisconnectTool(deps: WorkflowAgentDeps): AgentTool
       const resolved = resolveTargetWorkspaceId(store, args, {
         getActiveView,
         projectStore: deps.projectStore,
+        sessionPageStore: deps.sessionPageStore,
         resolveSessionWorkspaceDir: deps.resolveSessionWorkspaceDir,
         sessionContext,
       });

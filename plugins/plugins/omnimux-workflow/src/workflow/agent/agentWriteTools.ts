@@ -22,6 +22,7 @@ import { mutationContext } from './agentMutationContext.ts';
 import { resolveMediaSource } from './mediaSourceResolver.ts';
 import { normalizeNodeIds } from '../execution/subgraph.ts';
 import { TableStorageService } from '../storage/TableStorageService.ts';
+import { isValidSessionBindingId } from '../../projects/SessionPageStore.ts';
 import {
   type AgentToolSpec,
   type WorkflowAgentDeps,
@@ -385,6 +386,14 @@ export function createWorkflowCreateTool(deps: WorkflowAgentDeps): AgentToolSpec
         type: 'integer',
         description: 'Optional max parallel node executions (integer 1-16, default 4)',
       },
+      bind: {
+        type: 'boolean',
+        description: 'Bind this new page to the current session only (default true).',
+      },
+      open_canvas: {
+        type: 'boolean',
+        description: 'Open or queue the canvas tab for this session (default true).',
+      },
     }),
     output: jsonOut,
     async execute(args, exec?: unknown) {
@@ -401,7 +410,58 @@ export function createWorkflowCreateTool(deps: WorkflowAgentDeps): AgentToolSpec
         // Issue #2104：画布诞生即登记工作区项目，否则项目页看不到它。
         const sessionContext = extractSessionContext(exec);
         await bindCanvasWorkspaceProject(deps, workspace.id, workspace.name, sessionContext);
-        return { workspace };
+
+        const shouldBind = args.bind !== false
+          && Boolean(sessionContext.sessionId)
+          && isValidSessionBindingId(sessionContext.sessionId);
+        let boundToSession = false;
+        let pageInfo: { pageId: string; title: string; workspaceId: string } | undefined;
+        if (shouldBind && sessionContext.sessionId) {
+          let workspaceDir = sessionContext.workspaceDir;
+          if (!workspaceDir && deps.resolveSessionWorkspaceDir) {
+            try {
+              workspaceDir = deps.resolveSessionWorkspaceDir(sessionContext.sessionId);
+            } catch (err) {
+              console.debug('[omnimux-workflow] resolveSessionWorkspaceDir failed:', err instanceof Error ? err.message : String(err));
+            }
+          }
+          const project = deps.projectStore && workspaceDir
+            ? deps.projectStore.findByRoot(workspaceDir)
+            : deps.projectStore?.findByCanvasWorkspaceId(workspace.id) ?? null;
+          const page = project?.pages?.find((p) => p.canvasWorkspaceId === workspace.id);
+          if (page) {
+            pageInfo = { pageId: page.id, title: page.title, workspaceId: page.canvasWorkspaceId };
+          }
+          if (deps.sessionPageStore) {
+            const binding = deps.sessionPageStore.set({
+              sessionId: sessionContext.sessionId,
+              projectId: project?.id ?? null,
+              projectPath: project?.path ?? workspaceDir ?? null,
+              pageId: page?.id ?? workspace.id,
+              canvasWorkspaceId: workspace.id,
+            });
+            boundToSession = true;
+            deps.emitHubEvent?.({
+              type: 'omnimux:workflow:session-page-changed',
+              payload: {
+                sessionId: sessionContext.sessionId,
+                projectId: project?.id ?? null,
+                projectPath: project?.path ?? workspaceDir ?? null,
+                pageId: binding.pageId,
+                pageTitle: page?.title ?? workspace.name,
+                canvasWorkspaceId: workspace.id,
+                openCanvas: args.open_canvas !== false,
+                source: 'agent',
+                updatedAt: binding.updatedAt,
+              },
+            });
+          }
+        }
+        return {
+          workspace,
+          ...(pageInfo ? { page: pageInfo } : {}),
+          boundToSession,
+        };
       } catch (error) {
         return errorBody(
           'invalid-args',
@@ -474,6 +534,7 @@ export function createWorkflowNodeAddTool(deps: WorkflowAgentDeps): AgentToolSpe
       const target = resolveTargetWorkspaceId(store, args, {
         getActiveView,
         projectStore: deps.projectStore,
+        sessionPageStore: deps.sessionPageStore,
         resolveSessionWorkspaceDir: deps.resolveSessionWorkspaceDir,
         sessionContext,
       });
@@ -533,7 +594,7 @@ export function createWorkflowNodeAddTool(deps: WorkflowAgentDeps): AgentToolSpe
         const result = mutateWorkspaceGraph(store, workspaceId, { addNodes: [node] }, mutationContext(deps));
         if (!result.ok) return errorBody(result.error, result.message);
         // 会话默认画布上首次落内容时也要登记（Issue #2104）；副作用不阻塞写入回执。
-        void bindCanvasWorkspaceProject(deps, workspaceId, label ?? null);
+        void bindCanvasWorkspaceProject(deps, workspaceId, label ?? null, sessionContext);
         return { workspace: workspaceSummary(result.snapshot), node: result.snapshot.nodes.find((row) => row.id === node.id), workspaceSource: target.source };
       });
     },
@@ -605,6 +666,7 @@ export function createWorkflowNodeUpdateTool(deps: WorkflowAgentDeps): AgentTool
       const target = resolveTargetWorkspaceId(store, args, {
         getActiveView,
         projectStore: deps.projectStore,
+        sessionPageStore: deps.sessionPageStore,
         resolveSessionWorkspaceDir: deps.resolveSessionWorkspaceDir,
         sessionContext,
       });
@@ -762,6 +824,7 @@ export function createWorkflowNodeRemoveTool(deps: WorkflowAgentDeps): AgentTool
       const target = resolveTargetWorkspaceId(store, args, {
         getActiveView,
         projectStore: deps.projectStore,
+        sessionPageStore: deps.sessionPageStore,
         resolveSessionWorkspaceDir: deps.resolveSessionWorkspaceDir,
         sessionContext,
       });

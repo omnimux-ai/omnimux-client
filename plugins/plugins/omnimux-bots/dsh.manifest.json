@@ -122,6 +122,13 @@
         "requiresAuth": true
       },
       {
+        "name": "omnimux_bot_workspace_skills",
+        "summary": "枚举工作区技能或查看指定 Bot 已绑定的生效技能与断链、循环、无效元数据诊断",
+        "category": "bot",
+        "isWriteOperation": false,
+        "requiresAuth": true
+      },
+      {
         "name": "omnimux_bot_group_create",
         "summary": "仅主 Bot 可用：新建 2 至 12 名非隐私成员的群聊并设置管理员、回复策略与目录",
         "category": "bot",

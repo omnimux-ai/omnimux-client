@@ -95,7 +95,11 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 
 ## 本地 CLI 智能体与 MCP 审批桥
 
-`omnimux-bots` 支持以模型 API（Model API）或本地 CLI（Claude Code、Codex CLI、22 个内置 ACP CLI 及自定义 `local-acp-<id>`）和隔离 Profile 运行 Bot。插件启动零子进程探测，运行期以 `cleanEnv()` 剥离宿主密钥与 `OMNIMUX_*`/`DSH_*` 环境变量，经回环 Streamable HTTP/stdio MCP（服务名 `omnimux_bots`）复用 `omnimux_bot_*` 工具并通过 `omnimux_bot_approve_cli_action` 桥接权限审批（附带 `admissionEpoch`、`bindingEpoch` 与请求体超时防护，未确认停止时抑制暖保活）；用户可经团队设置面板或插件详情页管理本地 CLI 与隔离 Profile。
+`omnimux-bots` 支持以模型 API（Model API）或本地 CLI（Claude Code、Codex CLI、27 个内置 ACP CLI 及自定义 `local-acp-<id>`，内置共 29 个本地 CLI 引擎）和隔离 Profile 运行 Bot。插件启动零子进程探测，运行期以 `cleanEnv()` 剥离宿主密钥与 `OMNIMUX_*`/`DSH_*` 环境变量，经回环 Streamable HTTP/stdio MCP（服务名 `omnimux_bots`）复用 `omnimux_bot_*` 工具并通过 `omnimux_bot_approve_cli_action` 桥接权限审批（附带 `admissionEpoch`、`bindingEpoch` 与请求体超时防护，未确认停止时抑制暖保活）；用户可经团队设置面板或插件详情页管理本地 CLI 与隔离 Profile。阶段一新增 `local-opencode2`、`local-omp`、`local-hermes`、`local-mimo-code` 与 `local-dsh-cli` 五个通用 ACP 引擎，补齐 Hermes 的 `['acp', '--version']` 探测、同名非 DSH 二进制拦截（`refusedVersionIsAnotherProgram`）、Qoder/OpenCode 模型清单解析与各智能体权限能力矩阵。
+
+## 新建 Bot 弹窗收敛与三栏智能体选择器
+
+新建 Bot 弹窗收敛为极简主面板（顶部淡色渐变带、64px 圆角方形头像与颜色编辑浮层、大号名称输入与重名建议、5 行职责输入框、全宽智能体触发器、虚线 `+ 关联到项目` 胶囊与默认折叠的 `更多选项`），底部 `模板` 入口直接复用场景模板库（`BotTemplatesDialog.jsx` + `src/templates.js`，保留首轮引导 `firstRun` 与默认只读起步开关）并提供支持 `⌘↵`/`Ctrl↵`（含 IME 组合守卫）的 `创建` 主按钮。三栏智能体选择器集中承载 `聊天默认`、全局跨智能体搜索与刷新、左轨品牌图标栏、懒探测模型列表（含加载/待登录/未安装/失败重试状态）、推理强度列及按智能体能力过滤的嵌套权限栏；独立运行的新建 Bot 默认落入团队目录（`workDir: null`），隐私 Bot 仍强制要求独立目录并禁用共享工作区、主 Bot 身份与 `danger-full-access`。详见 [新建 Bot 弹窗收敛规格](../../../specs/bots-create-modal-1to1-align.spec.md)。
 
 ## DS Bot v0.4.15 同步增强
 
@@ -153,5 +157,9 @@ corepack pnpm --filter omnimux-bots build
 corepack pnpm --filter omnimux-bots test
 node ui-demo/bots-projects/build.mjs --verify-vendor
 ```
+
+## 工作区技能发现与绑定
+
+`omnimux-bots` 支持为 Bot 与群聊绑定最多 8 个 `skillDirs`（跨工作区或技能根目录），并新增第 30 项只读工具 `omnimux_bot_workspace_skills` 与 HTTP 入口 `GET /omnimux/bots/skills`、`POST /omnimux/bots/skills/scan`。运行时经 `agent.ctx.get('skills')?.registerProvider` 在单个 Agent 作用域内热注册与失效刷新（不修改 DSH 宿主源码，不写入磁盘副本），自动扫描 `.dsh/skills`、`.agents/skills` 与 `.claude/skills`，并显式报告断链、循环符号链接、无效元数据与受保护目录告警。详见 [工作区技能绑定规格](../../../specs/bots-workspace-skills.spec.md)。
 
 [实施规格与验收项](../../../specs/bots-projects-demo.spec.md) | [M6 本地 CLI 规格](../../../specs/bots-m6-local-cli.spec.md) | [DS Bot v0.4.15 同步规格](../../../specs/bots-ds-bot-v0.4.15-sync.spec.md)

@@ -71,6 +71,7 @@ export function buildBotProfileProjection(bot, state, {
     workDir: bot.workDir ?? null,
     workspaceId: bot.workspaceId ?? null,
     extraDirs: Array.isArray(bot.extraDirs) ? [...bot.extraDirs] : [],
+    skillDirs: Array.isArray(bot.skillDirs) ? [...bot.skillDirs] : [],
     avatar: bot.avatar?.shape ?? null,
     color: bot.color ?? null,
     isMain: Boolean(isMain),
@@ -141,6 +142,7 @@ export function formatBotDetailBlock(bot, state, {
     `Effort: ${proj.effort ?? 'default'}${proj.appliedEffort && proj.appliedEffort !== proj.effort ? ` (applied: ${proj.appliedEffort})` : ''}`,
     `WorkDir: ${proj.workDir ?? 'none'}`,
     `ExtraDirs: ${proj.extraDirs.length > 0 ? proj.extraDirs.join(', ') : 'none'}`,
+    `SkillDirs: ${proj.skillDirs.length > 0 ? proj.skillDirs.join(', ') : 'none'}`,
     `Avatar: ${proj.avatar ?? 'none'}`,
     `Flags: main=${proj.isMain}, private=${proj.private}, hidden=${proj.hidden}, pinned=${proj.pinned}`,
     `Groups: ${groupLabel}`,
@@ -174,6 +176,7 @@ export function formatBotMutationReceipt(verb, bot, state, {
     `Effort: ${proj.effort ?? 'default'}`,
     `WorkDir: ${proj.workDir ?? 'none'}`,
     `ExtraDirs: ${proj.extraDirs.length > 0 ? proj.extraDirs.join(', ') : 'none'}`,
+    `SkillDirs: ${proj.skillDirs.length > 0 ? proj.skillDirs.join(', ') : 'none'}`,
     `Avatar: ${proj.avatar ?? 'none'}`,
     `Instructions: ${proj.instructionsLength} chars`,
   ]
@@ -209,6 +212,7 @@ export function buildGroupReceipt(room, state) {
     sectionName: section?.name ?? null,
     workDir: room.workDir ?? null,
     extraDirs: Array.isArray(room.extraDirs) ? [...room.extraDirs] : [],
+    skillDirs: Array.isArray(room.skillDirs) ? [...room.skillDirs] : [],
     notice: room.notice ?? null,
   }
 }

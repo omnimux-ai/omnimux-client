@@ -8,74 +8,72 @@ const here = dirname(fileURLToPath(import.meta.url))
 const canvasTabPath = join(here, '../../src/client/projects/CanvasTab.jsx')
 const libraryPath = join(here, '../../src/client/projects/ProjectLibraryPage.jsx')
 const projectCanvasPath = join(here, '../../src/client/projects/projectCanvas.js')
+const clientIndexPath = join(here, '../../src/client/index.js')
 
 const canvasTabSrc = readFileSync(canvasTabPath, 'utf8')
 const librarySrc = readFileSync(libraryPath, 'utf8')
 const projectCanvasSrc = readFileSync(projectCanvasPath, 'utf8')
+const clientIndexSrc = readFileSync(clientIndexPath, 'utf8')
 
-test('E2E 契约: CanvasTab 事件监听器严格按 sessionId 隔离防御', () => {
-  // 1. 主监听器防御：必须提取 eventSessionId 并拦截不匹配（包括无 sessionId）的事件
+test('E2E 契约: CanvasTab 按会话绑定创作页且仅在可见时挂载单活 CanvasBridge', () => {
   assert.match(
     canvasTabSrc,
-    /const eventSessionId = e\?\.detail\?\.sessionId/,
-    'CanvasTab 必须在主监听器中提取 eventSessionId',
+    /const contextForThisSession = context\.sessionId === sessionId \? context : null/,
+    'CanvasTab 必须严格按 sessionId 过滤 WorkspaceContextStore 快照',
   )
   assert.match(
     canvasTabSrc,
-    /if \(sessionId && eventSessionId !== sessionId\) \{\s*return\s*\}/,
-    'CanvasTab 必须在存在 sessionId 时对不匹配的 eventSessionId（含 undefined/null）严格拦截',
+    /function readMetaCanvasHint\(meta, sessionId\)/,
+    'CanvasTab 必须通过 readMetaCanvasHint 拦截非本会话的 tab.meta',
   )
-
-  // 2. 次级监听器防御：必须对齐相同的 sessionId 匹配守卫
-  const countSessionChecks = (canvasTabSrc.match(/if \(sessionId && eventSessionId !== sessionId\) \{\s*return\s*\}/g) || []).length
-  assert.ok(countSessionChecks >= 2, '主监听器与次级监听器均必须拥有严格的 sessionId 隔离拦截守卫')
-
-  // 3. Tab meta 工作区传递必须与 sessionId 联动
   assert.match(
     canvasTabSrc,
-    /sessionId && typeof tab\?\.meta\?\.canvasWorkspaceId === 'string' \? tab\.meta\.canvasWorkspaceId : undefined/,
-    'CanvasTab 必须在有有效 sessionId 时才信任 tab.meta.canvasWorkspaceId',
+    /if \(owner && sessionId && owner !== sessionId\)/,
+    'tab.meta.canvasSessionId 与当前会话不一致时必须忽略',
+  )
+  assert.match(
+    canvasTabSrc,
+    /visible && targetWorkspaceId && !isLoading \?/,
+    'CanvasTab 仅在 visible 为 true 时挂载单活 CanvasBridge，防止后台 Tab 抢占根节点',
+  )
+  assert.match(
+    canvasTabSrc,
+    /if \(contextForThisSession\?\.sessionPageSource === 'session' && !navAdvancedWhileMounted\) return/,
+    'CanvasTab 禁止用重挂载/延迟打开时的旧 tab.meta 覆写既有宿主会话绑定',
   )
 })
 
-test('E2E 契约: ProjectLibraryPage 应用编辑/打开流程中拔除未就绪的提前广播', () => {
-  // 1. 扫描会话就绪前的代码块，确保不存在无 sessionId 的提前 window.dispatchEvent
-  const beforeSessionMatch = librarySrc.match(/const handleEditApp = async \(app\) => \{([\s\S]*?)let sessionId = project\?\.sessionId/)
-  assert.ok(beforeSessionMatch, '必须包含 handleEditApp 前半部分逻辑')
-  const beforeSessionBody = beforeSessionMatch[1]
-  assert.doesNotMatch(
-    beforeSessionBody,
-    /window\.dispatchEvent\s*\(\s*new CustomEvent\('omnimux:active-canvas-changed'/,
-    'handleEditApp 严禁在会话就绪前提前广播 active-canvas-changed 事件',
-  )
-
-  // 2. 必须在拥有合法 sessionId 之后才安全派发事件且携带 sessionId
-  assert.match(
-    librarySrc,
-    /if \(sessionId && canvasWorkspaceId && typeof window !== 'undefined'\) \{\s*window\.dispatchEvent\(new CustomEvent\('omnimux:active-canvas-changed',\s*\{\s*detail:\s*\{\s*workspaceId:\s*canvasWorkspaceId,\s*sessionId\s*\},?\s*\}\)\)/,
-    'handleEditApp 必须在拥有合法 sessionId 后才派发带 sessionId 的事件',
-  )
+test('E2E 契约: ProjectLibraryPage 不再依赖全局 canvasPresence 或 active-canvas-changed 广播', () => {
+  assert.doesNotMatch(librarySrc, /canvasPresence|presence\?\.markVisible/)
+  assert.doesNotMatch(librarySrc, /omnimux:active-canvas-changed/)
+  assert.match(librarySrc, /navigation\.openPage\(selectedProject, page\)/)
 })
 
-test('E2E 契约: projectCanvas 严格联动 scopedCanvasWorkspaceId 与 sessionId', () => {
-  // 1. 严格联动推导：无 sessionId 时强制为空串
+test('E2E 契约: projectCanvas 与客户端事件桥隔离前后台会话', () => {
   assert.match(
     projectCanvasSrc,
     /const scopedCanvasWorkspaceId = sessionId \? canvasWorkspaceId : ''/,
     '必须使用 sessionId ? canvasWorkspaceId : \'\' 严格联动作用域工作区 id',
   )
-
-  // 2. 单例 Tab meta 透传防护：无有效 sessionId 时严禁写入 canvasWorkspaceId
   assert.match(
     projectCanvasSrc,
     /if \(scopedCanvasWorkspaceId\) nextMeta\.canvasWorkspaceId = scopedCanvasWorkspaceId/,
-    '仅当 scopedCanvasWorkspaceId 存在（即存在有效 sessionId）时才向单例 Tab 透传 meta.canvasWorkspaceId',
+    '仅当 scopedCanvasWorkspaceId 存在时才向单例 Tab 透传 meta.canvasWorkspaceId',
   )
-
-  // 3. 拥有有效会话时安全派发事件且携带 sessionId
   assert.match(
-    projectCanvasSrc,
-    /if \(scopedCanvasWorkspaceId && typeof window !== 'undefined'\) \{\s*window\.dispatchEvent\(new CustomEvent\('omnimux:active-canvas-changed',\s*\{\s*detail:\s*\{\s*workspaceId:\s*scopedCanvasWorkspaceId,\s*sessionId\s*\},?\s*\}\)\)/,
-    '安全派发必须同时携带 workspaceId 与 sessionId',
+    clientIndexSrc,
+    /omnimux:workflow:session-page-changed/,
+    '客户端入口必须订阅宿主按会话发布的创作页变更事件',
   )
+  assert.match(
+    clientIndexSrc,
+    /queueBackgroundOpen/,
+    '后台会话开画布请求必须排队，严禁抢占前台焦点',
+  )
+  assert.match(
+    clientIndexSrc,
+    /queuedBackgroundSessions\.has\(targetSessionId\)/,
+    '后台会话已排队开画布后收到 openCanvas=false 的新切页事件必须刷新队列载荷',
+  )
+  assert.doesNotMatch(clientIndexSrc, /createCanvasPresence|canvas-presence/)
 })

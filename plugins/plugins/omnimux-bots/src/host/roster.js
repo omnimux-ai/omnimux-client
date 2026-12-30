@@ -13,6 +13,7 @@ import { SOURCE_KIND } from '../vendor/context-messages.js'
 import { nameProblem } from '../vendor/mentions.js'
 import { foregroundAddress, isActiveTask, ownChatSessions, retiredTaskSessionIds } from '../vendor/threads.js'
 import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir, realBeyond, unquote } from './folders.js'
+import { cleanSkillDirs } from './workspace-skills.js'
 import { BotError, findBot } from './state.js'
 import { workspaceDirectoryOf } from './sessions.js'
 
@@ -171,7 +172,7 @@ export function createRosterService(ctx, {
     return created.id
   }
 
-  async function validateCandidateDirs({ workDir, extraDirs, isPrivate, excludeBotId }) {
+  async function validateCandidateDirs({ workDir, extraDirs, skillDirs, isPrivate, excludeBotId }) {
     const state = getState()
     const teamDir = getTeamDir?.()
     const dataRoots = getDataRoots?.()
@@ -210,7 +211,21 @@ export function createRosterService(ctx, {
         })
       }
     }
-    return { cleanedWorkDir, cleanedExtras }
+    let cleanedSkillDirs
+    if (skillDirs !== undefined) {
+      cleanedSkillDirs = await cleanSkillDirs(skillDirs, {
+        teamDir,
+        dataRoots,
+        bots: state.bots,
+        rooms: state.rooms,
+        privateArchives: state.privateArchives,
+        isPrivate,
+        excludeBotId,
+        resolveWorkspacePath,
+        requireExists: false,
+      })
+    }
+    return { cleanedWorkDir, cleanedExtras, cleanedSkillDirs }
   }
 
   function assertNotPrivateClone(botOrRef) {
@@ -288,9 +303,10 @@ export function createRosterService(ctx, {
         ? await runtimeConfig.resolveEffort(modelRef, input.effort)
         : undefined
 
-      const { cleanedWorkDir, cleanedExtras } = await validateCandidateDirs({
+      const { cleanedWorkDir, cleanedExtras, cleanedSkillDirs } = await validateCandidateDirs({
         workDir: input.workDir,
         extraDirs: createOnLocal ? undefined : input.extraDirs,
+        skillDirs: input.skillDirs,
         isPrivate,
       })
       const workspaceDir = input.workspaceId
@@ -325,6 +341,9 @@ export function createRosterService(ctx, {
       const botId = mintId('bot')
       const sessionId = mintId('session-bot')
       const sessionCwd = finalWorkDir ?? (!isPrivate && input.workspaceId === undefined ? getTeamDir?.() : undefined)
+      if (!sessionCwd && input.workspaceId === undefined) {
+        throw new BotError('workspace-not-found', 'No default team directory or workspace is configured for this Bot.')
+      }
       // Validate before provisioning so a malformed code can never leave an orphan session behind.
       const avatar = effectiveAvatarInput ? cleanAvatarInput(effectiveAvatarInput) : { shape: encodeAvatarShape(avatarFromSeed(botId)) }
       const checkWorkspaceBinding = await provisionSession(ctx, {
@@ -347,6 +366,7 @@ export function createRosterService(ctx, {
         || permission !== undefined
         || finalWorkDir !== undefined
         || cleanedExtras !== undefined
+        || cleanedSkillDirs !== undefined
         || input.section !== undefined
         || input.sectionId !== undefined
         || isPrivate
@@ -377,6 +397,7 @@ export function createRosterService(ctx, {
         ...(effectivePresetId ? { agentPreset: effectivePresetId } : {}),
         ...(permission ? { permission } : {}),
         ...(cleanedExtras && cleanedExtras.length > 0 ? { extraDirs: cleanedExtras } : {}),
+        ...(cleanedSkillDirs && cleanedSkillDirs.length > 0 ? { skillDirs: cleanedSkillDirs } : {}),
         ...(isPrivate ? { private: true } : {}),
         ...(input.createdBy !== undefined ? { createdBy: input.createdBy } : {}),
         ...(hasV2Metadata ? { createdAt: Date.now() } : {}),
@@ -632,9 +653,10 @@ export function createRosterService(ctx, {
       const effectiveExtraDirs = nextIsLocal
         ? undefined
         : (input.extraDirs !== undefined ? input.extraDirs : target.extraDirs)
-      const { cleanedWorkDir, cleanedExtras } = await validateCandidateDirs({
+      const { cleanedWorkDir, cleanedExtras, cleanedSkillDirs } = await validateCandidateDirs({
         workDir: effectiveWorkDir,
         extraDirs: effectiveExtraDirs,
+        skillDirs: input.skillDirs,
         isPrivate: nextPrivate,
         excludeBotId: target.id,
       })
@@ -845,6 +867,10 @@ export function createRosterService(ctx, {
       if (!nextIsLocal && input.extraDirs !== undefined) {
         if (!cleanedExtras || cleanedExtras.length === 0) delete updatedBot.extraDirs
         else updatedBot.extraDirs = cleanedExtras
+      }
+      if (input.skillDirs !== undefined) {
+        if (!cleanedSkillDirs || cleanedSkillDirs.length === 0) delete updatedBot.skillDirs
+        else updatedBot.skillDirs = cleanedSkillDirs
       }
 
       const nextSections = structuredClone(latestState.sections ?? [])

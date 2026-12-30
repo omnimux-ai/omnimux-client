@@ -416,12 +416,14 @@ test('T01: ProjectStore 数据一致性与读时自愈机制 (repairProjectRecor
     assert.equal(activated.activePageId, 'page-3');
     assert.throws(() => store.setActivePage(projectB.id, 'not-exist'), (e) => e.code === 'page-not-found');
 
-    // 5. 重构 addPage 契约测试
+    // 5. 重构 addPage 契约测试：默认不覆盖共享 activePageId，显式 activate: true 才切换默认页
     const afterAdd = store.addPage(projectB.id, '新创作页');
     const newAddedPage = afterAdd.pages[afterAdd.pages.length - 1];
     assert.match(newAddedPage.canvasWorkspaceId, /^ws_[a-zA-Z0-9_-]{1,128}$/);
-    assert.equal(afterAdd.activePageId, newAddedPage.id, 'activePageId 设置为新页面');
+    assert.equal(afterAdd.activePageId, 'page-3', '默认 addPage 不覆盖项目共享默认页');
     assert.equal(afterAdd.pages.at(-1).canvasWorkspaceId, newAddedPage.canvasWorkspaceId);
+    const afterAddActivated = store.addPage(projectB.id, '激活创作页', { activate: true });
+    assert.equal(afterAddActivated.activePageId, afterAddActivated.pages.at(-1).id, '显式 activate: true 才更新默认页');
   } finally {
     rmSync(libraryRoot, { recursive: true, force: true });
   }
@@ -470,8 +472,29 @@ test('T02: POST /pages 物理工作区自动创建与 session-binding 修正', a
   assert.equal(addPageRes.body.page.title, '第二镜头组');
   assert.equal(createdWorkspaces.length, 1, '调用了 workspaceStore.create');
   assert.equal(addPageRes.body.page.canvasWorkspaceId, createdWorkspaces[0].id, '创作页使用了物理创建的 workspace ID');
-  assert.equal(addPageRes.body.project.activePageId, addPageRes.body.page.id);
+  assert.equal(addPageRes.body.project.activePageId, createProjectRes.body.project.activePageId, '未显式 activate 时保留原默认页');
   assert.ok(addPageRes.body.project.pages.some((page) => page.canvasWorkspaceId === createdWorkspaces[0].id));
+
+  // 2b. 传入 sessionId 创建新创作页：仅绑定该会话，不改项目级 activePageId
+  const sessionPageStore = host.createSessionPageStore({
+    filePath: join(libraryRoot, 'session-pages.json'),
+  });
+  const sessionDispatcher = host.createProjectDispatcher({
+    libraryRoot,
+    workspaceStore: fakeWorkspaceStore,
+    sessionPageStore,
+    resolveSessionWorkspaceDir: (sess) => join(libraryRoot, sess),
+  });
+  const sessAddRes = await sessionDispatcher.dispatch({
+    method: 'POST',
+    url: `/omnimux-workflow/api/projects/${projectId}/pages`,
+    headers: localHeaders,
+    body: { title: '第三镜头组', sessionId: 'sess-b' },
+  });
+  assert.equal(sessAddRes.status, 200);
+  assert.equal(sessAddRes.body.project.activePageId, createProjectRes.body.project.activePageId, '带 sessionId 创建不改项目默认页');
+  assert.equal(sessionPageStore.get('sess-b')?.canvasWorkspaceId, sessAddRes.body.page.canvasWorkspaceId, '仅绑定目标会话');
+  await sessionPageStore.flush();
 
   // 3. GET /projects/session-binding 优先使用 activePage.canvasWorkspaceId
   const sessDir = join(libraryRoot, 'test-sess');

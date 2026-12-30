@@ -80,14 +80,40 @@ export function createEventsClient(options = {}) {
 
   async function handleRpc(payload) {
     const requestGeneration = generation
-    const { requestId, tabId, path, view, meta, highlightIds } = payload
+    const { requestId, tabId, path, view, meta, highlightIds, sessionId: rawSessionId, auto } = payload
     const wb = getWorkbench()
     let applied = false
     let code = 'no-workbench'
+    const targetSessionId = typeof rawSessionId === 'string' && rawSessionId.trim() && rawSessionId.trim() !== 'default'
+      ? rawSessionId.trim()
+      : undefined
+    const activeSessionId = wb?.getCurrentSessionId?.() || wb?.getUiContext?.()?.sessionId
+    const isBackgroundSession = Boolean(
+      targetSessionId
+      && activeSessionId
+      && activeSessionId !== 'default'
+      && targetSessionId !== activeSessionId,
+    )
     if (wb && typeof wb.open === 'function') {
       try {
-        // The Portal can open between the last viewport heartbeat and this RPC.
-        if (payload.auto === true && tabId === 'omnimux-clip:studio' && isCanvasClipActive(wb.getUiContext?.())) {
+        if (isBackgroundSession) {
+          if (auto === true) {
+            code = 'background-session'
+          } else {
+            applied = Boolean(await wb.open({
+              tabId,
+              path: path || tabId,
+              view,
+              meta,
+              highlightIds,
+              sessionId: targetSessionId,
+              reveal: false,
+              preserveLayout: true,
+            }))
+            code = applied ? 'queued' : 'open-failed'
+          }
+        } else if (auto === true && tabId === 'omnimux-clip:studio' && isCanvasClipActive(wb.getUiContext?.())) {
+          // The Portal can open between the last viewport heartbeat and this RPC.
           code = 'canvas-clip-active'
         } else {
           applied = Boolean(await wb.open({
@@ -96,6 +122,7 @@ export function createEventsClient(options = {}) {
             view,
             meta,
             highlightIds,
+            ...(targetSessionId ? { sessionId: targetSessionId } : {}),
             preserveLayout: true,
           }))
           code = applied ? 'opened' : 'open-failed'

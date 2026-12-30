@@ -37,6 +37,7 @@ test('buildGatePlan covers every fast pre-push gate and references existing scri
     'tracked-media-diff',
     'doc-lint',
     'plugin-agent-tools',
+    'agent-tools-schema-lint',
     'agents-and-governance',
   ]) {
     assert.ok(ids.includes(required), `missing required gate: ${required}`)

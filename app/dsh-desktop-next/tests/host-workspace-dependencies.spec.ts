@@ -55,13 +55,15 @@ it('mounts only the workspace dependency tool, and removes it on disposal', asyn
   }
 })
 
-it('never loads the Office skill, whose package this line leaves out of the payload', async () => {
-  // A static import of an excluded package would fail the packaged Host before it reports ready.
+it('keeps Office skill loading in Cordis composition and configures workspace-dependencies Python when prepared', async () => {
+  // Static imports of optional or unpacked-resource packages belong in Cordis rows and hooks, not the entry module.
   for (const file of ['../src/host/index.ts', '../src/host/workspace-dependencies.ts']) {
     const source = await readFile(new URL(file, import.meta.url), 'utf8')
     expect(source, file).not.toMatch(/from '@deepseek-ai\/dsh-skill-office'/u)
     expect(source, file).not.toMatch(/libreoffice-kit\/package\.json/u)
   }
+  const hostSource = await readFile(new URL('../src/host/index.ts', import.meta.url), 'utf8')
+  expect(hostSource).toMatch(/\{\s*id:\s*'skill-office',\s*config:\s*\{\s*pythonEnvironment:\s*'workspace-dependencies'\s*\}\s*\}/u)
 })
 
 it('mounts workspace dependencies only for a prepared development payload and always for a packaged Host', async () => {

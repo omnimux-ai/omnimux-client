@@ -377,6 +377,7 @@ const App: React.FC<CanvasAppProps> = ({
             <CanvasEditor
               catalog={catalog}
               workspaceId={workspace?.id ?? null}
+              sessionId={sessionId}
               focusGroupId={focusGroupId}
               clipMediaFocus={clipMediaFocus?.workspaceId === readyWorkspaceId && readyWorkspaceId === currentWorkspaceId
                 ? clipMediaFocus : undefined}

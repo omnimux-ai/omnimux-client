@@ -144,6 +144,25 @@ describe('Surface follow · 宿主挂载', () => {
     assert.equal('view' in h.rpcCalls[0], false, '无子视图请求时不带 view 字段')
   })
 
+  it('后台会话执行工具时跳过自动跟随，不打断前台会话', async () => {
+    const handlers = new Map()
+    const ctx = { on: (ev, fn) => { handlers.set(ev, fn); return () => handlers.delete(ev) } }
+    const rpcCalls = []
+    const mailbox = {
+      getActiveView: (sid) => {
+        if (!sid) return { ok: true, stale: false, sessionId: 'sess-front', uiContext: { sessionId: 'sess-front', surface: { panelOpen: true, tabId: 'omnimux-assets:library' } } }
+        return { ok: true, stale: false, sessionId: sid, uiContext: { sessionId: sid, surface: { panelOpen: true, tabId: 'omnimux:media-viewer' } } }
+      },
+      sendRpc: async (payload) => { rpcCalls.push(payload); return { ok: true, applied: true } },
+    }
+    mountSurfaceFollow(ctx, { mailbox })
+    await handlers.get('tools/execute')({ name: 'workflow_create', turn: 1, agent: { session: { id: 'sess-bg' } } }, async () => ({ isError: false }))
+    assert.equal(rpcCalls.length, 0)
+    await handlers.get('tools/execute')({ name: 'workflow_create', turn: 1, agent: { session: { id: 'sess-front' } } }, async () => ({ isError: false }))
+    assert.equal(rpcCalls.length, 1)
+    assert.equal(rpcCalls[0].sessionId, 'sess-front')
+  })
+
   it('剪辑工具在其他工作面和独立剪辑页都不触发通用自动跟随', async () => {
     const h = harness()
     for (const tabId of ['omnimux:media-viewer', 'omnimux-clip:studio']) {

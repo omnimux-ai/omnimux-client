@@ -102,6 +102,8 @@ export const ENGINES = Object.freeze({
     kind: 'claude',
     cmd: 'claude',
     args: [],
+    railOrder: 1,
+    permissionModes: ['read-only', 'ask', 'workspace-write', 'review', 'danger-full-access'],
     profileEnv: 'CLAUDE_CONFIG_DIR',
     defaultConfigDir: ['.claude'],
     supportsProfiles: true,
@@ -119,6 +121,8 @@ export const ENGINES = Object.freeze({
     kind: 'codex',
     cmd: 'codex',
     args: ['app-server', '--listen', 'stdio://'],
+    railOrder: 2,
+    permissionModes: ['read-only', 'ask', 'workspace-write', 'review', 'danger-full-access'],
     profileEnv: 'CODEX_HOME',
     defaultConfigDir: ['.codex'],
     supportsProfiles: true,
@@ -137,6 +141,8 @@ export const ENGINES = Object.freeze({
     kind: 'acp',
     cmd: 'devin',
     args: ['acp'],
+    railOrder: 23,
+    permissionModes: ['read-only', 'ask', 'workspace-write', 'review', 'danger-full-access'],
     signIn: 'devin auth login',
     signedIn: {
       args: ['auth', 'status'],
@@ -149,6 +155,8 @@ export const ENGINES = Object.freeze({
     kind: 'acp',
     cmd: 'cursor-agent',
     args: ['acp'],
+    railOrder: 8,
+    permissionModes: ['read-only', 'ask', 'danger-full-access'],
     signIn: 'cursor-agent login',
     signedIn: {
       args: ['status'],
@@ -162,6 +170,8 @@ export const ENGINES = Object.freeze({
     kind: 'acp',
     cmd: 'copilot',
     args: ['--acp'],
+    railOrder: 10,
+    permissionModes: ['read-only', 'ask', 'workspace-write', 'review', 'danger-full-access'],
     signIn: 'copilot login',
     signedIn: { args: ['auth', 'status'] },
   },
@@ -171,6 +181,8 @@ export const ENGINES = Object.freeze({
     kind: 'acp',
     cmd: 'gemini',
     args: ['--acp'],
+    railOrder: 19,
+    permissionModes: ['read-only', 'ask', 'danger-full-access'],
     signIn: 'gemini',
     signedIn: { fallback: { type: 'file', parts: ['.gemini', 'oauth_creds.json'], jsonKeys: ['access_token', 'refresh_token'] } },
   },
@@ -181,6 +193,8 @@ export const ENGINES = Object.freeze({
     cmd: 'agy',
     args: ['acp'],
     modelsArgs: ['models'],
+    railOrder: 3,
+    permissionModes: ['read-only', 'ask', 'workspace-write', 'review', 'danger-full-access'],
     cwdPerProcess: true,
     sessionPerProcess: true,
     fingerprintedMcpAlias: true,
@@ -214,7 +228,49 @@ export const ENGINES = Object.freeze({
     kind: 'acp',
     cmd: 'opencode',
     args: ['acp'],
+    env: { OPENCODE_CLIENT: 'acp', OPENCODE_ENABLE_QUESTION_TOOL: 'false' },
+    modelsArgs: ['models', '--verbose'],
+    railOrder: 5,
+    permissionModes: ['read-only', 'ask', 'danger-full-access'],
     signIn: 'opencode auth login',
+  },
+  'local-opencode2': {
+    id: 'local-opencode2',
+    name: 'OpenCode 2',
+    kind: 'acp',
+    cmd: 'opencode2',
+    args: ['acp'],
+    env: { OPENCODE_CLIENT: 'acp', OPENCODE_ENABLE_QUESTION_TOOL: 'false' },
+    railOrder: 11,
+    permissionModes: ['read-only', 'ask', 'danger-full-access'],
+    signIn: 'opencode2 auth login',
+  },
+  'local-omp': {
+    id: 'local-omp',
+    name: 'OMP',
+    kind: 'acp',
+    cmd: 'omp',
+    args: ['acp'],
+    env: { PI_NO_PTY: '1' },
+    railOrder: 6,
+    permissionModes: ['read-only', 'ask', 'danger-full-access'],
+    signIn: 'omp login',
+  },
+  'local-hermes': {
+    id: 'local-hermes',
+    name: 'Hermes',
+    kind: 'acp',
+    cmd: 'hermes',
+    args: ['acp'],
+    versionArgs: ['acp', '--version'],
+    modes: {
+      'read-only': ['ask'],
+      'workspace-write': ['workspace_session'],
+      'danger-full-access': ['session'],
+    },
+    railOrder: 9,
+    permissionModes: ['read-only', 'ask', 'workspace-write', 'danger-full-access'],
+    signIn: 'hermes login',
   },
   'local-cline': {
     id: 'local-cline',
@@ -223,6 +279,8 @@ export const ENGINES = Object.freeze({
     cmd: 'cline',
     args: ['--acp'],
     env: { CLINE_SESSION_BACKEND_MODE: 'local' },
+    railOrder: 22,
+    permissionModes: ['read-only', 'ask', 'danger-full-access'],
     signIn: 'cline auth',
   },
   'local-kilo': {
@@ -232,7 +290,21 @@ export const ENGINES = Object.freeze({
     cmd: 'kilo',
     cmds: ['kilo', 'kilocode'],
     args: ['acp'],
+    railOrder: 16,
+    permissionModes: ['read-only', 'ask', 'danger-full-access'],
     signIn: 'kilo auth',
+  },
+  'local-mimo-code': {
+    id: 'local-mimo-code',
+    name: 'MiMo Code',
+    kind: 'acp',
+    cmd: 'mimo',
+    args: ['acp'],
+    env: { MIMOCODE_ENABLE_QUESTION_TOOL: 'false' },
+    modelsArgs: ['models', '--verbose'],
+    railOrder: 17,
+    permissionModes: ['read-only', 'ask', 'danger-full-access'],
+    signIn: 'mimo auth login',
   },
   'local-goose': {
     id: 'local-goose',
@@ -240,6 +312,8 @@ export const ENGINES = Object.freeze({
     kind: 'acp',
     cmd: 'goose',
     args: ['acp'],
+    railOrder: 15,
+    permissionModes: ['read-only', 'ask', 'workspace-write', 'review', 'danger-full-access'],
     signIn: 'goose configure',
   },
   'local-grok-cli': {
@@ -248,6 +322,8 @@ export const ENGINES = Object.freeze({
     kind: 'acp',
     cmd: 'grok',
     args: ['agent', 'stdio'],
+    railOrder: 4,
+    permissionModes: ['read-only', 'ask', 'danger-full-access'],
     signIn: 'grok login',
   },
   'local-kimi-cli': {
@@ -256,6 +332,8 @@ export const ENGINES = Object.freeze({
     kind: 'acp',
     cmd: 'kimi',
     args: ['acp'],
+    railOrder: 12,
+    permissionModes: ['read-only', 'ask', 'workspace-write', 'review', 'danger-full-access'],
     signIn: 'kimi login',
   },
   'local-qwen-code': {
@@ -264,6 +342,8 @@ export const ENGINES = Object.freeze({
     kind: 'acp',
     cmd: 'qwen',
     args: ['--acp'],
+    railOrder: 21,
+    permissionModes: ['read-only', 'ask', 'workspace-write', 'review', 'danger-full-access'],
     signIn: 'qwen',
     signedIn: { fallback: { type: 'file', parts: ['.qwen', 'oauth_creds.json'], jsonKeys: ['access_token'] } },
   },
@@ -272,8 +352,10 @@ export const ENGINES = Object.freeze({
     name: 'CodeBuddy',
     kind: 'acp',
     cmd: 'codebuddy',
-    cmds: ['codebuddy', 'codebuddy-code'],
+    cmds: ['codebuddy', 'codebuddy-code', 'cbc'],
     args: ['--acp'],
+    railOrder: 24,
+    permissionModes: ['read-only', 'ask', 'workspace-write', 'review', 'danger-full-access'],
     // CodeBuddy ACP binds a single project directory per process and drops responses
     // on prior sessions once the same process handles a second session/new.
     cwdPerProcess: true,
@@ -287,6 +369,17 @@ export const ENGINES = Object.freeze({
       },
     },
   },
+  'local-dsh-cli': {
+    id: 'local-dsh-cli',
+    name: 'DeepSeek Harness',
+    kind: 'acp',
+    cmd: 'dsh',
+    args: ['acp'],
+    refusedVersionIsAnotherProgram: true,
+    railOrder: 26,
+    permissionModes: ['read-only', 'ask', 'danger-full-access'],
+    signIn: 'dsh login',
+  },
   'local-qoder': {
     id: 'local-qoder',
     name: 'Qoder',
@@ -294,6 +387,9 @@ export const ENGINES = Object.freeze({
     cmd: 'qodercli',
     cmds: ['qodercli', 'qoder', ...QODER_CN_COMMANDS],
     args: ['--acp'],
+    modelsArgs: ['--list-models'],
+    railOrder: 27,
+    permissionModes: ['read-only', 'ask', 'danger-full-access'],
     signIn: 'qodercli',
     signInBy: Object.fromEntries(QODER_CN_COMMANDS.map(command => [command, 'qoderclicn'])),
     signedInBy: Object.fromEntries(QODER_CN_COMMANDS.map(command => [command, QODER_CN_SIGN_IN])),
@@ -305,6 +401,8 @@ export const ENGINES = Object.freeze({
     kind: 'acp',
     cmd: 'mcode',
     args: ['acp'],
+    railOrder: 18,
+    permissionModes: ['read-only', 'ask', 'workspace-write', 'review', 'danger-full-access'],
     signIn: 'mcode auth',
   },
   'local-glm-cli': {
@@ -313,6 +411,8 @@ export const ENGINES = Object.freeze({
     kind: 'acp',
     cmd: 'glm-acp-agent',
     args: [],
+    railOrder: 30,
+    permissionModes: ['read-only', 'ask', 'danger-full-access'],
     signIn: 'glm-acp-agent',
   },
   'local-kiro-cli': {
@@ -321,6 +421,8 @@ export const ENGINES = Object.freeze({
     kind: 'acp',
     cmd: 'kiro-cli',
     args: ['acp'],
+    railOrder: 13,
+    permissionModes: ['read-only', 'ask', 'danger-full-access'],
     signIn: 'kiro-cli login',
   },
   'local-factory-droid': {
@@ -329,6 +431,8 @@ export const ENGINES = Object.freeze({
     kind: 'acp',
     cmd: 'droid',
     args: ['exec', '--output-format', 'acp-daemon'],
+    railOrder: 20,
+    permissionModes: ['read-only', 'ask', 'workspace-write', 'review', 'danger-full-access'],
     signIn: 'droid login',
   },
   'local-auggie': {
@@ -337,6 +441,8 @@ export const ENGINES = Object.freeze({
     kind: 'acp',
     cmd: 'auggie',
     args: ['--acp'],
+    railOrder: 14,
+    permissionModes: [],
     signIn: 'auggie login',
   },
   'local-mistral-vibe': {
@@ -345,6 +451,8 @@ export const ENGINES = Object.freeze({
     kind: 'acp',
     cmd: 'vibe-acp',
     args: [],
+    railOrder: 31,
+    permissionModes: ['read-only', 'ask', 'danger-full-access'],
     signIn: 'vibe login',
   },
   'local-junie': {
@@ -353,6 +461,8 @@ export const ENGINES = Object.freeze({
     kind: 'acp',
     cmd: 'junie',
     args: ['--acp=true'],
+    railOrder: 32,
+    permissionModes: ['read-only', 'ask', 'danger-full-access'],
     signIn: 'junie login',
   },
   'local-iflow': {
@@ -361,6 +471,8 @@ export const ENGINES = Object.freeze({
     kind: 'acp',
     cmd: 'iflow',
     args: ['--experimental-acp'],
+    railOrder: 33,
+    permissionModes: ['read-only', 'ask', 'danger-full-access'],
     signIn: 'iflow login',
   },
 })
@@ -385,6 +497,28 @@ export function splitProfileRoute(route) {
 
 export function baseRouteOf(route) {
   return splitProfileRoute(route)?.baseRoute ?? route
+}
+
+export const DEFAULT_CUSTOM_ACP_PERMISSION_MODES = Object.freeze(['read-only', 'ask', 'danger-full-access'])
+
+export function supportedPermissionModesForRoute(route) {
+  if (typeof route !== 'string' || route === '') return null
+  const base = baseRouteOf(route)
+  const spec = Object.hasOwn(ENGINES, base) ? ENGINES[base] : undefined
+  if (spec) {
+    return Array.isArray(spec.permissionModes) ? spec.permissionModes : null
+  }
+  if (route.startsWith(CUSTOM_PREFIX) && route.length > CUSTOM_PREFIX.length) {
+    return DEFAULT_CUSTOM_ACP_PERMISSION_MODES
+  }
+  return null
+}
+
+export function engineRailOrder(route) {
+  if (typeof route !== 'string' || route === '') return 999
+  const base = baseRouteOf(route)
+  const spec = Object.hasOwn(ENGINES, base) ? ENGINES[base] : undefined
+  return typeof spec?.railOrder === 'number' ? spec.railOrder : 900
 }
 
 export function isLocalAgentRoute(route) {
