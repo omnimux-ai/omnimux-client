@@ -331,8 +331,7 @@ test('ClipExportRecipeButton and ClipAiEditButton use dsh-ui-kit Button leadingI
   const stylesJs = stripComments(readFileSync(join(CLIENT_DIR, 'styles.js'), 'utf8'))
   const appleCss = stripComments(readFileSync(APPLE_CSS_PATH, 'utf8'))
 
-  assert.match(recipeTsx, /leadingIcon=\{<BookmarkPlus\b/, 'ClipExportRecipeButton must pass BookmarkPlus via leadingIcon')
-  assert.match(recipeTsx, /compact\s*\?\s*null\s*:/, 'ClipExportRecipeButton must pass null (not false) in compact mode so Button omits label wrapper')
+  assert.match(recipeTsx, /<Button[\s\S]*?leadingIcon=\{<BookmarkPlus\b[\s\S]*?>\s*\{compact\s*\?\s*null\s*:/, 'ClipExportRecipeButton must pass BookmarkPlus via leadingIcon and null (not false) in compact mode')
   assert.equal(recipeTsx.includes('omnimux-clip-export-recipe-content'), false)
 
   assert.match(aiBtnJsx, /leadingIcon=\{<IconSparkleMedium\b/, 'ClipAiEditButton must pass IconSparkleMedium via leadingIcon')
@@ -341,15 +340,20 @@ test('ClipExportRecipeButton and ClipAiEditButton use dsh-ui-kit Button leadingI
   assert.equal(stylesJs.includes('omnimux-clip-export-recipe-content'), false)
   assert.equal(stylesJs.includes('omnimux-clip-ai-edit-content'), false)
   assert.match(stylesJs, /\.omnimux-clip-stage\s+\.omnimux-clip-ai-edit\s+svg/)
+  assert.match(stylesJs, /\.omnimux-clip-stage\s+\.omnimux-clip-ai-edit\s*>\s*span:has\(\.omnimux-clip-ai-edit-label\)/, 'styles.js narrow rule must hide Button label wrapper for phone header')
+  assert.match(stylesJs, /\.omnimux-clip-stage\s+\.omnimux-clip-export-recipe\s*>\s*span:has\(\.omnimux-clip-export-recipe-label\)/, 'styles.js narrow rule must hide recipe Button label wrapper for phone header')
+  assert.match(stylesJs, /\.omnimux-clip-stage\s+\.editor-shell\s+\.omnimux-clip-ai-edit[\s\S]*?gap:\s*0;\s*justify-content:\s*center;/, 'styles.js narrow rule must reset gap and center icons')
 
-  assert.match(
-    appleCss,
-    /\.omnimux-clip-ai-edit,\s*\.openreel-studio-root\s+\.editor-shell\s+\.workspace-topbar\s+\.omnimux-clip-export-recipe\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*justify-content:\s*center;[^}]*gap:\s*5px;/s,
-    'apple-hig.css must define horizontal inline-flex layout directly on topbar recipe and AI edit buttons',
-  )
+  const topbarBtnBlock = appleCss.match(/\.openreel-studio-root\s+\.editor-shell\s+\.workspace-topbar\s+\.omnimux-clip-ai-edit,\s*\.openreel-studio-root\s+\.editor-shell\s+\.workspace-topbar\s+\.omnimux-clip-export-recipe\s*\{([^}]*)\}/s)
+  assert.ok(topbarBtnBlock, 'apple-hig.css must style topbar recipe and AI edit buttons')
+  for (const decl of [/display:\s*inline-flex;/, /align-items:\s*center;/, /justify-content:\s*center;/, /gap:\s*5px;/]) {
+    assert.match(topbarBtnBlock[1], decl, `apple-hig.css topbar button rule missing ${decl}`)
+  }
   assert.match(
     appleCss,
     /\.openreel-studio-root\s+\.editor-shell\s+\.workspace-topbar\s+\.omnimux-clip-ai-edit\s+svg\s*\{[^}]*color:\s*var\(--dsw-alias-brand-primary\);/s,
     'apple-hig.css must color AI Edit icon even outside .omnimux-clip-stage',
   )
+  assert.match(appleCss, /\.editor-shell\.editor-compact\s+\.workspace-topbar\s+\.omnimux-clip-ai-edit\s*>\s*span:has\(\.omnimux-clip-ai-edit-label\)/)
+  assert.match(appleCss, /\.editor-shell\.editor-compact\s+\.workspace-topbar\s+\.omnimux-clip-export-recipe\s*>\s*span:has\(\.omnimux-clip-export-recipe-label\)/)
 })

@@ -93,7 +93,11 @@ export const CLIP_CSS = `
     min-width: 30px;
     min-height: 30px;
     padding: 0;
+    gap: 0;
+    justify-content: center;
   }
+  .omnimux-clip-stage .omnimux-clip-ai-edit > span:has(.omnimux-clip-ai-edit-label),
+  .omnimux-clip-stage .omnimux-clip-export-recipe > span:has(.omnimux-clip-export-recipe-label),
   .omnimux-clip-stage .omnimux-clip-ai-edit-label,
   .omnimux-clip-stage .omnimux-clip-export-recipe-label {
     display: none;

@@ -23,8 +23,8 @@
 
 ### 脱离外层壳时单行水平排布与紧凑折叠几何
 
-- 输入范围：8 组原有全屏/非全屏/窄屏/画布夹具以及新增 `detached-1440`（无 `.omnimux-clip-stage`、不加载 `styles.js`、启用 Tailwind `svg { display: block; }`）。
-- 性质：`detached-1440` 下“存为配方”和“AI 剪辑”高度均为 28px，图标与文字垂直中心偏差 ≤ 2px 且图标位于文字左侧不重叠；非全屏与紧凑模式下仍折叠为 28×28 居中图标。
+- 输入范围：8 组原有全屏/非全屏/窄屏/画布夹具以及新增 `detached-1440`（不挂载 `.omnimux-clip-stage` 容器，因此 `styles.js` 中依赖该容器的选择器不生效，并启用 Tailwind `svg { display: block; }` 及独立的 `--dsw-alias-brand-primary` 主题色）。
+- 性质：`detached-1440` 下“存为配方”和“AI 剪辑”高度均为 28px，图标与文字垂直中心偏差 ≤ 2px 且间距 ≥ 4px，“AI 剪辑”图标读取 `--dsw-alias-brand-primary`；非全屏与紧凑模式下 `.dsh-label` 包裹层 `display: none` 且图标居中（水平偏差 ≤ 1px）。
 - 属性用例：`plugins/plugins/omnimux-clip/src/client/apple-hig-clip.e2e.test.js`
-- 撤回后失败：若撤回本次修改，在 `detached-1440`（`svg { display: block; }` 且无 `.omnimux-clip-stage`）下按钮内图标独占一行，触发 `iconMidY` 与 `labelMidY` 垂直堆叠断言失败。
-- 恢复后通过：运行 `node --test plugins/plugins/omnimux-clip/src/client/apple-hig-clip.test.js plugins/plugins/omnimux-clip/src/client/apple-hig-clip.e2e.test.js plugins/plugins/omnimux-clip/src/recipes/extract.test.js` 合计 18/18 通过（退出码 0）；真实构建产物浏览器 E2E `nonfullscreen-icon-tooltips.e2e.test.mjs` 3/3 通过。
+- 撤回后失败：若撤回本次修改，在 `detached-1440`（`svg { display: block; }` 且无 `.omnimux-clip-stage`）下按钮内图标独占一行，触发 `iconMidY` 与 `labelMidY` 垂直堆叠断言及图标色断言失败。
+- 恢复后通过：运行 `node --test plugins/plugins/omnimux-clip/src/client/apple-hig-clip.test.js plugins/plugins/omnimux-clip/src/client/apple-hig-clip.e2e.test.js plugins/plugins/omnimux-clip/src/recipes/extract.test.js plugins/scripts/scan-ui-gates.test.mjs` 全部 20/20 通过（退出码 0），`verify:dsw-tokens` 与 `guard:popover` 0 阻断项。

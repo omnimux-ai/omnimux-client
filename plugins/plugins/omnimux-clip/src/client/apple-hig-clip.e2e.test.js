@@ -262,6 +262,7 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
   `
   const probeReset = `
     :where(.openreel-studio-root, .openreel-studio-root *) { box-sizing: content-box; }
+    #detached-1440 { --dsw-alias-brand-primary: rgb(16, 128, 224); }
     #detached-1440 svg { display: block; }
   `
   const styles = [probeReset, hostVars, ...extracted, CLIP_CSS].join('\n')
@@ -341,14 +342,18 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
         const measureInlineRow = (btn, labelSel) => {
           const svg = btn?.querySelector('svg')
           const lbl = btn?.querySelector(labelSel)
+          const wrap = btn?.querySelector('.dsh-label')
           if (!btn || !svg || !lbl) return null
+          const br = btn.getBoundingClientRect()
           const sr = svg.getBoundingClientRect()
           const lr = lbl.getBoundingClientRect()
           return {
             iconMidY: (sr.top + sr.bottom) / 2,
             labelMidY: (lr.top + lr.bottom) / 2,
+            iconCenterOffsetX: Math.abs(((sr.left + sr.right) / 2) - ((br.left + br.right) / 2)),
             iconRight: sr.right,
             labelLeft: lr.left,
+            labelWrapDisplay: wrap ? getComputedStyle(wrap).display : null,
             iconColor: getComputedStyle(svg).color,
           }
         }
@@ -456,13 +461,15 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
     assert.ok(m.guideWidth <= 1.2, `${key} marker guide line too thick: ${m.guideWidth}px`)
   }
 
-  // Detached openreel-studio-root (without .omnimux-clip-stage / styles.js) with Tailwind svg{display:block}
-  // must still keep AI Edit and Save as recipe on a single horizontal row.
+  // Detached openreel-studio-root (without .omnimux-clip-stage, so styles.js selectors do not match)
+  // with Tailwind svg{display:block} must still keep AI Edit and Save as recipe on a single horizontal row
+  // with >= 4px gap and distinct brand-primary icon color on AI Edit.
   for (const [label, row] of [['AI Edit', measured.detached1440.aiEditRow], ['Save as recipe', measured.detached1440.exportRecipeRow]]) {
     assert.ok(row, `detached1440 ${label} row metrics missing`)
     assert.ok(Math.abs(row.iconMidY - row.labelMidY) <= 2, `detached1440 ${label} icon and label stacked vertically: iconMidY=${row.iconMidY} labelMidY=${row.labelMidY}`)
-    assert.ok(row.iconRight <= row.labelLeft + 1, `detached1440 ${label} icon overlaps or sits after label: iconRight=${row.iconRight} labelLeft=${row.labelLeft}`)
+    assert.ok(row.labelLeft - row.iconRight >= 4, `detached1440 ${label} gap between icon and label too tight: ${row.labelLeft - row.iconRight}px`)
   }
+  assert.equal(measured.detached1440.aiEditRow.iconColor, 'rgb(16, 128, 224)', 'detached1440 AI Edit sparkle icon must use --dsw-alias-brand-primary even outside .omnimux-clip-stage')
 
   // Fullscreen 1440 keeps full icon + text labels and visible drawer toggle
   for (const [key, m] of [['dark1440', measured.dark1440], ['pro1440', measured.pro1440]]) {
@@ -487,7 +494,11 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
   for (const [key, m] of [['dark760', measured.dark760], ['light760', measured.light760]]) {
     assert.equal(m.drawerDisplay, 'none', `${key} must hide dead drawer toggle in compact mode`)
     assert.ok(m.aiEditW <= 29, `${key} AI edit must collapse to 28px icon, got ${m.aiEditW}px`)
+    assert.equal(m.aiEditRow.labelWrapDisplay, 'none', `${key} AI edit .dsh-label wrapper must be display:none when collapsed`)
+    assert.ok(m.aiEditRow.iconCenterOffsetX <= 1, `${key} AI edit icon must be centered in 28px circle, offset=${m.aiEditRow.iconCenterOffsetX}px`)
     assert.ok(m.exportRecipeW <= 29, `${key} export recipe must collapse to 28px icon, got ${m.exportRecipeW}px`)
+    assert.equal(m.exportRecipeRow.labelWrapDisplay, 'none', `${key} export recipe .dsh-label wrapper must be display:none when collapsed`)
+    assert.ok(m.exportRecipeRow.iconCenterOffsetX <= 1, `${key} export recipe icon must be centered in 28px circle, offset=${m.exportRecipeRow.iconCenterOffsetX}px`)
     assert.ok(m.exportW <= 29, `${key} idle export must collapse to 28px icon, got ${m.exportW}px`)
     assert.ok(m.savedW <= 28, `${key} calm saved status must collapse to icon, got ${m.savedW}px`)
     assert.ok(m.trackTriggerW <= 27, `${key} track trigger must collapse to 26px icon, got ${m.trackTriggerW}px`)
