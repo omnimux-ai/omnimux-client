@@ -9,7 +9,7 @@ import { getLocale } from '../../i18n';
 import { useCanvasStore } from '../../store/canvasStore';
 import { tableDocumentCache } from '../../store/tableDocumentCache';
 import { toast } from '../../ui';
-import { normalizeBreakdownDimensions, type VideoBreakdownDimension } from '../../../shared/videoTools/breakdownContract.ts';
+import { VIDEO_BREAKDOWN_DIMENSIONS, normalizeBreakdownDimensions, type VideoBreakdownDimension } from '../../../shared/videoTools/breakdownContract.ts';
 import {
   isDerivedTargetStillActive,
   isDerivedTaskActive,
@@ -17,6 +17,7 @@ import {
 import {
   VIDEO_FRAME_BREAKDOWN_ORIGIN,
   buildBreakdownNodeLabel,
+  planVideoBreakdownDraft,
   planVideoBreakdownProvisioning,
 } from '../utils/planVideoBreakdownDownstream.ts';
 import {
@@ -240,5 +241,62 @@ export function useVideoBreakdownAction(input: UseVideoBreakdownActionInput) {
     ],
   );
 
-  return useMemo(() => ({ runBreakdown }), [runBreakdown]);
+  const spawnBreakdownDraft = useCallback((): boolean => {
+    const workspaceId = firstTrimmed(getCanvasWorkspaceId?.(), getWorkspaceId());
+    if (!workspaceId) {
+      toast.error(t('breakdownVideo.noWorkspace'));
+      return false;
+    }
+    const videoPath = firstTrimmed(realPath, relativePath, mediaUrl, previewUrl);
+    if (!videoPath) {
+      toast.error(t('breakdownVideo.noVideo'));
+      return false;
+    }
+    const nodeLabel = buildBreakdownNodeLabel(label, t('breakdownVideo.nodeLabel'));
+    const store = useCanvasStore.getState();
+    const videoNode = store.nodes.find((n) => n.id === nodeId);
+    const plan = planVideoBreakdownDraft({
+      videoNodeId: nodeId,
+      videoPosition: videoNode?.position ?? { x: 0, y: 0 },
+      videoNodeWidth: nodeWidth,
+      parentGroupId: videoNode?.parentId,
+      label: nodeLabel,
+      sourceVideoPath: videoPath,
+      dimensions: [...VIDEO_BREAKDOWN_DIMENSIONS],
+      currentNodes: store.nodes as any,
+    });
+    const nodesWithWs = plan.addNodes.map((n) => ({
+      ...n,
+      data: { ...n.data, __workspaceId: workspaceId },
+    }));
+    const applied = applyCanvasInputMutation(
+      {
+        addNodes: nodesWithWs as any,
+        addEdges: plan.addEdges as any,
+        nodePatches: plan.nodePatches as any,
+      },
+      { undoStep: true },
+    );
+    if (applied.status !== 'allowed') {
+      toast.error(t('breakdownVideo.toast.failed'));
+      return false;
+    }
+    onSelectTarget(plan.targetNodeId);
+    return true;
+  }, [
+    applyCanvasInputMutation,
+    getCanvasWorkspaceId,
+    getWorkspaceId,
+    label,
+    mediaUrl,
+    nodeId,
+    nodeWidth,
+    onSelectTarget,
+    previewUrl,
+    realPath,
+    relativePath,
+    t,
+  ]);
+
+  return useMemo(() => ({ runBreakdown, spawnBreakdownDraft }), [runBreakdown, spawnBreakdownDraft]);
 }
