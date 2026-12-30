@@ -38,7 +38,7 @@ export interface PlanLipSyncDownstreamInput {
   imageSource?: LipSyncSourceRef;
   audioSource?: LipSyncSourceRef;
   label: string;
-  model: ResolvedCloudVideoModel;
+  model?: ResolvedCloudVideoModel | null;
   catalog?: CapabilityCatalog | null;
   validatedParams: Readonly<Record<string, string | number>>;
   currentNodes: readonly DownstreamGraphNode[];
@@ -183,11 +183,11 @@ export function planLipSyncDownstreamNode(
     ];
   }
 
-  const routing = buildCanonicalLipSyncRouting(input.model, input.catalog);
+  const routing = input.model ? buildCanonicalLipSyncRouting(input.model, input.catalog) : undefined;
   const params: Record<string, unknown> = {
     ...input.validatedParams,
-    model: input.model.modelId,
     operation: 'digital_human',
+    ...(input.model ? { model: input.model.modelId } : {}),
     ...(routing ? { routing } : {}),
   };
 

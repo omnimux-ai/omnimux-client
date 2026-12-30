@@ -31,7 +31,7 @@ export interface PlanImageUpscaleInput {
   sourceNodeWidth: number;
   parentGroupId?: string;
   label: string;
-  model: ResolvedImageUpscaleModel;
+  model?: ResolvedImageUpscaleModel | null;
   validatedParams: Readonly<Record<string, string>>;
   aspectWidth?: number;
   aspectHeight?: number;
@@ -63,9 +63,9 @@ export function planImageUpscaleNode(input: PlanImageUpscaleInput): ImageUpscale
 
   const params: Record<string, unknown> = {
     ...input.validatedParams,
-    model: input.model.modelId,
     operation: 'image_upscale',
-    ...(input.model.routing ? { routing: input.model.routing } : {}),
+    ...(input.model ? { model: input.model.modelId } : {}),
+    ...(input.model?.routing ? { routing: input.model.routing } : {}),
   };
 
   const newNode: ImageToolGraphNode = {

@@ -3301,6 +3301,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           materialType === 'image' && imageTools.mode === 'outpaint'
             ? 'wf-material-node--inline-overflow'
             : ''
+        } ${
+          materialType === 'image' && data.origin === 'image_remove_background'
+            ? 'wf-material-node__card--cutout'
+            : ''
         }`}
         style={{
           width: nodeWidth,

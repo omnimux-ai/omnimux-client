@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import type { CropRect } from '../../../../shared/imageTools/cropMath.ts';
 import type { AnnotationItem } from '../../../../shared/imageTools/annotateModel.ts';
 import type { ImageToolId, ImageToolMode, ResolvedImageEditModel } from '../../../../shared/imageTools/types.ts';
@@ -8,18 +8,11 @@ import { ImageLightboxModal } from './ImageLightboxModal';
 import type { MaskEditorSubmitPayload } from './ImageMaskEditorOverlay';
 import type { ElementEditSubmitPayload } from './ElementEditOverlay';
 import type { OutpaintSubmitPayload } from './OutpaintOverlay';
-import { ImageUpscaleModal, type ImageUpscaleSubmitPayload } from './ImageUpscaleModal';
-import { ImageCutoutModal, type ImageCutoutSubmitPayload } from './ImageCutoutModal';
 import type { ImageWatermarkSubmitPayload } from './ImageWatermarkRemoveOverlay';
-import { VideoLipSyncModal, type VideoLipSyncSubmitPayload } from '../VideoTools/VideoLipSyncModal';
-import { listCanvasLipSyncCandidates, type LipSyncCanvasCandidate } from '../../../../shared/videoTools/lipSyncContract.ts';
-import { useCanvasStore } from '../../../store/canvasStore';
 
 export interface ImageToolsOverlayHostProps {
   mode: ImageToolMode;
   pinnedIds: readonly ImageToolId[];
-  workspaceId?: string | null;
-  lockedImage?: LipSyncCanvasCandidate | null;
   previewUrl?: string;
   label?: string;
   onSavePins: (nextIds: ImageToolId[]) => void;
@@ -36,31 +29,18 @@ export interface ImageToolsOverlayHostProps {
   onElementEditError?: (message: string) => void;
   onSubmitOutpaint?: (payload: OutpaintSubmitPayload) => void;
   onOutpaintError?: (message: string) => void;
-  onSubmitHdUpscale?: (payload: ImageUpscaleSubmitPayload) => void;
-  onSubmitRemoveBackground?: (payload: ImageCutoutSubmitPayload) => void;
   onSubmitRemoveWatermark?: (payload: ImageWatermarkSubmitPayload) => void;
-  onSubmitLipSync?: (payload: VideoLipSyncSubmitPayload) => void;
   onClose: () => void;
 }
 
 export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
   mode,
   pinnedIds,
-  workspaceId = null,
-  lockedImage = null,
   previewUrl,
   label,
   onSavePins,
-  onSubmitHdUpscale,
-  onSubmitRemoveBackground,
-  onSubmitLipSync,
   onClose,
 }) => {
-  const nodesForLipSync = useCanvasStore((s) => (mode === 'lip_sync' ? s.nodes : null));
-  const audioCandidates = useMemo(
-    () => (nodesForLipSync ? listCanvasLipSyncCandidates(nodesForLipSync as never[], 'audio') : []),
-    [nodesForLipSync],
-  );
   if (mode === 'customize') {
     return (
       <CustomizeToolbarModal
@@ -77,40 +57,6 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
         open
         imageUrl={previewUrl}
         label={label}
-        onClose={onClose}
-      />
-    );
-  }
-  if (mode === 'hd_upscale' && onSubmitHdUpscale) {
-    return (
-      <ImageUpscaleModal
-        open
-        label={label}
-        imageUrl={previewUrl}
-        onSubmit={onSubmitHdUpscale}
-        onClose={onClose}
-      />
-    );
-  }
-  if (mode === 'remove_background' && onSubmitRemoveBackground) {
-    return (
-      <ImageCutoutModal
-        open
-        label={label}
-        imageUrl={previewUrl}
-        onSubmit={onSubmitRemoveBackground}
-        onClose={onClose}
-      />
-    );
-  }
-  if (mode === 'lip_sync' && onSubmitLipSync) {
-    return (
-      <VideoLipSyncModal
-        open
-        workspaceId={workspaceId}
-        lockedImage={lockedImage}
-        audioCandidates={audioCandidates}
-        onSubmit={onSubmitLipSync}
         onClose={onClose}
       />
     );
