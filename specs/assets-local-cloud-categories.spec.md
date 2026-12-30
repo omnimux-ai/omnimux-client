@@ -93,3 +93,7 @@
   - 原断言：`ASSET_CATEGORIES` 仅含 6 类 `['character', 'scene', 'style', 'prop', 'knowledge', 'custom']`。
   - 变更理由：对话引用选择器分类标签与本地 12 类 + `knowledge`（提示词）对齐，自定义分类由列表接口动态补充。
   - 新期望证据：校验 13 项有序分类数组，`picker-model.test.js` 与隔离浏览器 QA 通过。
+- `plugins/plugins/omnimux-assets/src/client/cloud-favorite-jump.e2e.test.js` :: `E2E: cloud favorite -> top toast pause/dismiss -> jump to local category & highlight -> delete resets`
+  - 原断言：收藏云端 `material`（`Gold Foil`）后 Toast 含 `/自定义/` 并跳转至 `自定义` 胶囊。
+  - 变更理由：需求要求保留云端真实分类 ID，收藏 `material` 现落地到 `material`（特效素材）并跳转到 `特效素材` 胶囊，同时新增了 12 类 + `提示词` 排序断言与自定义分类增改删保资产断言。
+  - 新期望证据：校验 Toast 含 `/特效素材/`、跳转后 `特效素材` 胶囊 `aria-pressed="true"` 并高亮目标行，且已完成隔离浏览器 QA 与 E2E 复跑通过。
