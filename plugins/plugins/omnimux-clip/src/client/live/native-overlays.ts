@@ -12,6 +12,7 @@ import { SUBTITLE_STYLE_PRESETS } from '../openreel/core/text/subtitle-engine'
 import type { TextAnimation, TextAnimationPreset, TextStyle } from '../openreel/core/text/types'
 import { filterPresetEffectsForPreview } from '../openreel/web/services/filter-preset-application'
 import { ClipDomainError } from '../../errors.js'
+import { EPS } from '../openreel/core/editing/timeline-tool-edit'
 import { boolean, cssColor, fields, invalid, number, onlyKeys, seconds, text, type Fields } from './native-input'
 import { addTrack, clearOverwriteRange, findFreeTrackId, requireItem, requireNewItemId, requirePlacement, requireTrack, type NativeDraft } from './native-timeline'
 
@@ -195,6 +196,7 @@ export async function editText(draft: NativeDraft, operation: Fields) {
     const startTime = start ?? 0
     const length = end !== undefined ? end - startTime : duration ?? 3
     if (end !== undefined && duration !== undefined && Math.abs(length - duration) > 1e-7) invalid('Duration must match the text interval')
+    if (!Number.isFinite(startTime + length) || length <= EPS) invalid('The clip must have a positive, finite duration')
     const overwrite = boolean(operation.overwrite, 'overwrite') === true
     const overwritten = overwrite ? clearOverwriteRange(draft, track.id, startTime, length) : undefined
     requirePlacement(draft.project, track.id, startTime, length)

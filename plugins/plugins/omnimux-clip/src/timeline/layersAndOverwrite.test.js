@@ -350,15 +350,18 @@ describe('P1-1: track Z-order, dual coordinate spaces, atSec layers view, and op
     assert.equal(midOverwrite.results[0].overwritten.splitClipIds.length, 1)
     assert.deepEqual(midOverwrite.results[0].overwritten.removedClipIds, [])
 
-    // 3) move_clip with overwrite across tracks removes c2 and trims c3
+    // 3) move_clip with overwrite onto v2 [0, 3] left-trims c2 [0, 4] -> [3, 4]
+    // (OpenReel prepareClipSplit keeps the original ID on the left piece, so left-edge removal reports c2 in removedClipIds and the surviving [3, 4] piece in splitClipIds) while leaving c3 [5, 9] untouched.
     const moveOverwrite = await h.exec('clip_edit', {
       projectId: 'proj-overwrite',
       baseRevision: midOverwrite.revision,
-      description: 'Move c-mid onto v2 overwriting c2..c3',
+      description: 'Move c-mid onto v2 left-trimming c2',
       operations: [{ type: 'move_clip', clipId: 'c-mid', trackId: 'v2', startSec: 0, overwrite: true }],
     })
     assert.equal(moveOverwrite.results[0].overwritten.removedClipIds.includes('c2'), true)
     assert.ok(moveOverwrite.results[0].overwritten.splitClipIds.length >= 1)
+    assert.equal(moveOverwrite.results[0].overwritten.removedClipIds.includes('c3'), false)
+    assert.equal(moveOverwrite.results[0].overwritten.trimmedClipIds.includes('c3'), false)
 
     // 4) add_text with overwrite + add_solid with overwrite + no-collision overwrite omits receipt
     const textOverwrite = await h.exec('clip_edit', {
@@ -418,6 +421,153 @@ describe('P1-1: track Z-order, dual coordinate spaces, atSec layers view, and op
       }),
       (e) => e.code === 'invalid-json' && /normalized 0\.05\.\.0\.95/i.test(e.message) && /not pixels/i.test(e.message),
     )
+
+    // 8) add_text with inverted range and overwrite:true rejects with positive-duration message (not generic plan error)
+    await assert.rejects(
+      () => h.exec('clip_edit', {
+        projectId: 'proj-overwrite',
+        baseRevision: trimOverwrite.revision,
+        description: 'Inverted text range overwrite',
+        operations: [{ type: 'add_text', trackId: 'g1', kind: 'title', content: 'BadSpan', startSec: 5, endSec: 2, overwrite: true }],
+      }),
+      (e) => e.code === 'invalid-json' && /positive, finite duration/i.test(e.message),
+    )
+
+    // 9) Pre-existing overlap on overlay track + move_clip overwrite preserves moved text clip itself (High #1 regression)
+    const dirtyProject = makeLayeredProject('proj-dirty-overwrite')
+    dirtyProject.timeline.tracks = [
+      { id: 'g-dirty', name: 'Dirty Graphics', type: 'graphics', clips: [], transitions: [] },
+      {
+        id: 'v-dirty',
+        name: 'Dirty Video',
+        type: 'video',
+        clips: [
+          { id: 'vm1', trackId: 'v-dirty', mediaId: 'm-v1', startTime: 0, duration: 4, inPoint: 0, outPoint: 4, speed: 1, volume: 1 },
+          { id: 'vm2', trackId: 'v-dirty', mediaId: 'm-v2', startTime: 2, duration: 4, inPoint: 0, outPoint: 4, speed: 1, volume: 1 },
+        ],
+        transitions: [
+          { id: 'tr-1', clipAId: 'vm1', clipBId: 'vm2', type: 'crossfade', duration: 0.5 },
+        ],
+      },
+      { id: 'v-adj', name: 'Adj Track', type: 'video', clips: [], transitions: [] },
+      {
+        id: 'g-member',
+        name: 'Graphic Member Track',
+        type: 'graphics',
+        clips: [],
+        transitions: [],
+      },
+    ]
+    dirtyProject.textClips = [
+      { id: 'td1', trackId: 'g-dirty', text: 'One', startTime: 0, duration: 4, style: { fontSize: 40, color: '#fff' }, transform: { position: { x: 0.5, y: 0.5 }, scale: { x: 1, y: 1 }, rotation: 0, opacity: 1 } },
+      { id: 'td2', trackId: 'g-dirty', text: 'Two', startTime: 2, duration: 4, style: { fontSize: 40, color: '#fff' }, transform: { position: { x: 0.5, y: 0.3 }, scale: { x: 1, y: 1 }, rotation: 0, opacity: 1 } },
+    ]
+    dirtyProject.adjustmentLayers = [
+      { id: 'adj-1', trackId: 'v-adj', name: 'Grade', startTime: 0, duration: 6, enabled: true, opacity: 1, blendMode: 'normal', effects: [] },
+    ]
+    h.store.create('proj-dirty-overwrite', dirtyProject)
+
+    const dirtyOverlayMove = await h.exec('clip_edit', {
+      projectId: 'proj-dirty-overwrite',
+      baseRevision: 1,
+      description: 'Move td1 over td2 without deleting td1',
+      operations: [{ type: 'move_clip', clipId: 'td1', startSec: 1, overwrite: true }],
+    })
+    assert.equal(dirtyOverlayMove.results[0].overwritten.removedClipIds.includes('td1'), false)
+    assert.equal(dirtyOverlayMove.results[0].overwritten.trimmedClipIds.includes('td1'), false)
+    assert.equal(dirtyOverlayMove.results[0].overwritten.removedClipIds.includes('td2'), true)
+    const afterOverlay = await h.exec('clip_get', { projectId: 'proj-dirty-overwrite', view: 'clips', trackId: 'g-dirty' })
+    const movedTd1 = afterOverlay.clips.find((c) => c.id === 'td1')
+    assert.equal(movedTd1.startSec, 1)
+    assert.equal(movedTd1.durationSec, 4)
+
+    const dirtyMediaMove = await h.exec('clip_edit', {
+      projectId: 'proj-dirty-overwrite',
+      baseRevision: dirtyOverlayMove.revision,
+      description: 'Move vm1 over vm2 keeping vm1 intact',
+      operations: [{ type: 'move_clip', clipId: 'vm1', startSec: 0, overwrite: true }],
+    })
+    assert.equal(dirtyMediaMove.results[0].overwritten.removedClipIds.includes('vm1'), false)
+    assert.equal(dirtyMediaMove.results[0].overwritten.trimmedClipIds.includes('vm1'), false)
+    assert.equal(dirtyMediaMove.results[0].overwritten.removedClipIds.includes('vm2'), true)
+
+    // 10) Adjustment layer overwrite is tracked in receipt (Medium #2 regression)
+    const adjOverwrite = await h.exec('clip_edit', {
+      projectId: 'proj-dirty-overwrite',
+      baseRevision: dirtyMediaMove.revision,
+      description: 'Overwrite adjustment layer on v-adj',
+      operations: [{ type: 'add_clip', trackId: 'v-adj', mediaId: 'm-v1', startSec: 0, durationSec: 6, overwrite: true }],
+    })
+    assert.deepEqual(adjOverwrite.results[0].overwritten.removedClipIds, ['adj-1'])
+
+    // 11) Graphic template member clip cannot be overwritten
+    const withGraphic = await h.exec('clip_edit', {
+      projectId: 'proj-dirty-overwrite',
+      baseRevision: adjOverwrite.revision,
+      description: 'Add real built-in graphic template on g-member',
+      operations: [{
+        type: 'add_graphic_instance',
+        templateId: 'builtin-lt-classic-bar',
+        instanceId: 'lt-guard',
+        trackId: 'g-member',
+        startSec: 0,
+        durationSec: 3,
+      }],
+    })
+    await assert.rejects(
+      () => h.exec('clip_edit', {
+        projectId: 'proj-dirty-overwrite',
+        baseRevision: withGraphic.revision,
+        description: 'Cannot overwrite graphic member',
+        operations: [{ type: 'add_text', trackId: 'g-member', kind: 'title', content: 'OverlapMember', startSec: 1, durationSec: 2, overwrite: true }],
+      }),
+      (e) => e.code === 'graphic-member-readonly',
+    )
+
+    // 12) Out-of-bounds trackIndex in view=layers does not leak unattached subtitles (Low #3)
+    const unattachedSubProj = makeLayeredProject('proj-sub-oob')
+    unattachedSubProj.timeline.subtitles = [
+      { id: 'sub-no-track', text: 'Floating', startTime: 0, endTime: 3, hidden: false, style: { fontSize: 40, color: '#fff' } },
+    ]
+    const oobLayers = nativeProjectView(
+      { projectId: unattachedSubProj.id, project: unattachedSubProj, revision: 1, revisionEpoch: 0, updatedAt: 100 },
+      { view: 'layers', atSec: 1, trackIndex: 99 },
+    )
+    assert.equal(oobLayers.layers.length, 0)
+
+    // 13) tracks view echoes atSec when supplied (Low #4)
+    const tracksAt1 = nativeProjectView(
+      { projectId: unattachedSubProj.id, project: unattachedSubProj, revision: 1, revisionEpoch: 0, updatedAt: 100 },
+      { view: 'tracks', atSec: 1 },
+    )
+    assert.equal(tracksAt1.atSec, 1)
+
+    // 14) validateRead rejects malformed layers receipt strictly (Low #6)
+    assert.throws(
+      () => validateRead(
+        { projectId: 'proj-layers', mode: 'standalone', revision: 1, revisionEpoch: 0, view: 'layers', durationSec: 10, playheadSec: 0, selectedClips: [], layers: [] },
+        { projectId: 'proj-layers', mode: 'standalone', revisionEpoch: 0, args: { view: 'layers' } },
+      ),
+      (e) => e.code === 'INVALID_RECEIPT',
+    )
+
+    // 15) import_media with overwrite: true clears colliding clip on target track
+    const importFile = join(h.work, 'imp-over.mp4')
+    writeFileSync(importFile, Buffer.concat([
+      Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00, 0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32]),
+      Buffer.alloc(64),
+    ]))
+    const execWithCwd = {
+      agent: { session: { id: 'sess-layers', header: { cwd: h.work } } },
+      session: { id: 'sess-layers', header: { cwd: h.work } },
+    }
+    const impOverwrite = await h.tools.get('clip_edit').execute({
+      projectId: 'proj-overwrite',
+      baseRevision: trimOverwrite.revision,
+      description: 'Import media overwriting v2 head',
+      operations: [{ type: 'import_media', path: 'imp-over.mp4', trackId: 'v2', startSec: 0, durationSec: 2, overwrite: true }],
+    }, execWithCwd)
+    assert.ok(impOverwrite.results[0].overwritten.removedClipIds.length >= 1)
   })
 })
 
@@ -482,6 +632,12 @@ describe('P1-2: clip_look_media times[], visualNote.shots, and mediaIndex summar
     const rendered = LOOK_MEDIA_OUTPUT.render({}, second)
     assert.match(rendered[0].text, /Visual note: Gesture transition test clip \[dance, hook\] \(1 shots\)/)
     assert.match(rendered[0].text, /Index: 3 cuts \(0\.8, 1\.7, 2\.4s\)/)
+
+    const renderedEllipsis = LOOK_MEDIA_OUTPUT.render({}, {
+      ...second,
+      mediaIndex: { sceneCutCount: 10, sceneCuts: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0], sceneCutsTruncated: false, visualTags: [] },
+    })
+    assert.match(renderedEllipsis[0].text, /0\.8s, \.\.\.\)/)
 
     // Out-of-bounds times[] reports exact duration
     await assert.rejects(

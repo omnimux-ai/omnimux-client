@@ -62,7 +62,7 @@ description: "OmniMux Clip 专业剪辑判断层。用于剪视频、修时间�
 - 把 FFmpeg / `omnimux-video` 当多轨合成引擎。成片由本插件 WebCodecs 导出（仅 Host 后处理做无损裁切与响度标准）。
 - 发明工具名或秒/毫秒混用却不换算。
 
-## 高频 clip_edit 字段速查
+## 高频工具与字段速查
 
 - `clip_look_media`: 传 `times[]`（1-12 精确秒）或 `fromSec`/`toSec`，回显笔记镜头与索引摘要。
 - `clip_get`: `atSec` 默认返回 `layers`（前到后），`trackOrder: "index-0-top"`。

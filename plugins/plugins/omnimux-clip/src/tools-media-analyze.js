@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { ClipDomainError } from './errors.js'
-import { generateMediaContactSheet } from './media/contactSheet.js'
+import { generateMediaContactSheet, validateContactSheetOptions } from './media/contactSheet.js'
 import { compactMediaIndexSummary, indexMediaFile, indexProjectMedia, searchProjectMedia, validateMediaIndexOptions } from './media/mediaIndex.js'
 import { compactNoteProjection } from './media/mediaNotes.js'
 import { resolveAuthorizedMediaDigest, resolveAuthorizedMediaFile } from './media/resolveToolMedia.js'
@@ -30,7 +30,7 @@ export const LOOK_MEDIA_OUTPUT = {
       ? [
           `Index: ${value.mediaIndex.sceneCutCount ?? 0} cuts`,
           Array.isArray(value.mediaIndex.sceneCuts) && value.mediaIndex.sceneCuts.length
-            ? `(${value.mediaIndex.sceneCuts.slice(0, 8).join(', ')}s${value.mediaIndex.sceneCutsTruncated ? ', ...' : ''})`
+            ? `(${value.mediaIndex.sceneCuts.slice(0, 8).join(', ')}s${value.mediaIndex.sceneCuts.length > 8 || value.mediaIndex.sceneCutsTruncated ? ', ...' : ''})`
             : '',
           Array.isArray(value.mediaIndex.visualTags) && value.mediaIndex.visualTags.length
             ? `tags=${value.mediaIndex.visualTags.slice(0, 8).join(',')}`
@@ -105,9 +105,15 @@ export function createMediaAnalyzeHandlers({
   }
 
   async function executeLookMedia(args, exec) {
-    if (args.fromSec !== undefined && args.toSec !== undefined && args.toSec <= args.fromSec) {
-      throw ClipDomainError.invalidJson('toSec must be greater than fromSec.')
-    }
+    validateContactSheetOptions({
+      times: args.times,
+      fromSec: args.fromSec,
+      toSec: args.toSec,
+      count: args.count,
+      columns: args.columns,
+      tileWidth: args.tileWidth,
+      timestamps: args.timestamps,
+    })
     const session = sessionOf(exec)
     const sessionId = session?.id
     const cwd = session?.header?.cwd

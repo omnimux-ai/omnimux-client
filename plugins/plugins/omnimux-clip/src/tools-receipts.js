@@ -141,11 +141,16 @@ export function validateRead(result, command) {
   if (view === 'summary') return snapshot
   if (view === 'tracks') return { ...snapshot, tracks: readItems(result.tracks, TRACK_FIELDS) }
   if (view === 'layers') {
+    if (result.layerOrder !== 'front-to-back'
+      || !Number.isInteger(result.hiddenLayerCount) || result.hiddenLayerCount < 0
+      || !Array.isArray(result.layers)) {
+      throw new ClipDomainError('INVALID_RECEIPT', 'The editor did not return a valid layers projection.')
+    }
     return {
       ...snapshot,
       atSec: Number.isFinite(result.atSec) ? result.atSec : snapshot.playheadSec,
-      layerOrder: 'front-to-back',
-      hiddenLayerCount: Number.isInteger(result.hiddenLayerCount) && result.hiddenLayerCount >= 0 ? result.hiddenLayerCount : 0,
+      layerOrder: result.layerOrder,
+      hiddenLayerCount: result.hiddenLayerCount,
       layers: readItems(result.layers, LAYER_FIELDS, true),
     }
   }

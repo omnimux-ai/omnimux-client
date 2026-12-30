@@ -367,7 +367,7 @@ export function nativeProjectView(envelope, opts = {}) {
       if (!cue || cue.hidden === true) continue
       if (opts.clipId && cue.id !== opts.clipId) continue
       if (opts.trackId && cue.captionTrackId !== opts.trackId) continue
-      if (opts.trackIndex !== undefined && cue.captionTrackId !== filterTrackId) continue
+      if (opts.trackIndex !== undefined && (!filterTrackId || cue.captionTrackId !== filterTrackId)) continue
       const startSec = finite(cue.startTime, 0)
       const endSec = finite(cue.endTime, startSec)
       if (!isActiveAt(startSec, endSec, layerAtSec)) continue
@@ -440,7 +440,7 @@ export function nativeProjectView(envelope, opts = {}) {
     )) }))
     .filter((row) => !opts.clipId || row.clips.length > 0)
   if (view === 'tracks') {
-    return { ...base, tracks: matchedTracks.map(({ track, index, zIndex, clips }) => trackView(track, index, clips.length, zIndex)) }
+    return { ...base, ...(atSec !== undefined ? { atSec } : {}), tracks: matchedTracks.map(({ track, index, zIndex, clips }) => trackView(track, index, clips.length, zIndex)) }
   }
 
   const allClips = matchedTracks.flatMap(({ clips }) => clips)

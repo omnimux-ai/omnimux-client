@@ -113,7 +113,7 @@ export interface OverwriteReceipt {
   splitClipIds: string[]
 }
 
-const OVERWRITE_RECEIPT_KINDS = new Set(['media', 'text', 'shape', 'svg', 'sticker'])
+const OVERWRITE_RECEIPT_KINDS = new Set(['media', 'text', 'shape', 'svg', 'sticker', 'adjustment'])
 
 function subtractIntervals(
   range: { start: number; end: number },
@@ -142,6 +142,9 @@ export function clearOverwriteRange(
   duration: number,
   excludeItemIds: readonly string[] = [],
 ): OverwriteReceipt | undefined {
+  if (!Number.isFinite(startTime + duration) || duration <= EPS) {
+    invalid('The clip must have a positive, finite duration')
+  }
   requireTrack(draft.project, trackId)
   const endTime = startTime + duration
   const excludeSet = new Set(excludeItemIds)
@@ -189,6 +192,9 @@ export function clearOverwriteRange(
   }
 
   if (hasPreExistingOverlap) {
+    const filterExcluded = <T extends { id: string }>(items: readonly T[] | undefined): T[] | undefined => (
+      items ? items.filter(item => !excludeSet.has(item.id)) : undefined
+    )
     const scratch: Project = {
       ...draft.project,
       timeline: {
@@ -198,6 +204,12 @@ export function clearOverwriteRange(
             ? { ...track, clips: track.clips.filter(clip => !excludeSet.has(clip.id)) }
             : track),
       },
+      ...(draft.project.textClips ? { textClips: filterExcluded(draft.project.textClips) } : {}),
+      ...(draft.project.shapeClips ? { shapeClips: filterExcluded(draft.project.shapeClips) } : {}),
+      ...(draft.project.svgClips ? { svgClips: filterExcluded(draft.project.svgClips) } : {}),
+      ...(draft.project.stickerClips ? { stickerClips: filterExcluded(draft.project.stickerClips) } : {}),
+      ...(draft.project.adjustmentLayers ? { adjustmentLayers: filterExcluded(draft.project.adjustmentLayers) } : {}),
+      ...(draft.project.motionInstances ? { motionInstances: filterExcluded(draft.project.motionInstances) } : {}),
     }
     const plan = planLift(scratch, { start: startTime, end: endTime }, newId(), [trackId])
     const affectedIds = new Set(plan.edits.filter(e => OVERWRITE_RECEIPT_KINDS.has(e.kind) && !e.after).map(e => e.id))

@@ -65,6 +65,8 @@
 
 - 推翻条件：若 `layers` 视图与 `VideoEngine.composeFrameOnce` 实际绘制顺序不一致、半开区间 `[start, end)` 在硬切边界命中两个相邻片段、`overwrite: true` 破坏无关转场或绕过锁定轨/Motion 保护、或工具定义字符数突破 `budget-baseline.json`（`1.1x`），即推翻重修。
 - 最小实验：编写覆盖所有排序、边界、保护与回执的确定性单测，运行 `omnimux-clip` 全量单测、`verify:tools`、`test-agent-tools.mjs --all --budget`、`verify:skills` 与 `prepush:check`。
+- 覆写左边缘 ID 说明：由于 OpenReel `prepareClipSplit` 将原 ID 保留在左半段并为右半段分配新 ID，从左边缘覆写某片段（例如 `[0, 4]` 被 `[0, 3]` 覆盖后仅剩 `[3, 4]`）时，`overwritten` 会将原 ID 记入 `removedClipIds`，并将幸存的右半段新 ID 记入 `splitClipIds`。
+- 已知限制：`VideoEngine.composeFrameOnce` 中无 `trackId` 的全局 `motionInstances` 绘于所有轨后方，现有 `nativeClipsByTrack` 仅投影带 `trackId` 的项目，本 PR 保持既有投影范围不变。
 - 原创与许可证声明：本变更全部为原创实现，复用本仓已有的 OpenReel `planLift`、`getVisibleTrackRenderOrder` 语义与 `contactSheet` FFmpeg 管线，未复制第三方代码、模板或视觉资产。
 
 ## 旧标准变更
