@@ -229,7 +229,7 @@ export function BotHoverCard({
     >
       <div className="omx-hover-card-head">
         <span className="omx-hover-card-avatar" data-color={bot.color || 'green'}>
-          <BotAvatar bot={bot} size={32} />
+          <BotAvatar bot={bot} size={32} state={liveStatus} />
         </span>
         <div className="omx-hover-card-meta">
           <div className="omx-hover-card-title-row">

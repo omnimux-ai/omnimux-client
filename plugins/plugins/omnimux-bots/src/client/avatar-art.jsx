@@ -1,220 +1,362 @@
-import { useId, useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'dsh-ui-kit/button'
 import {
-  AVATAR_ACCESSORIES,
-  AVATAR_EYES,
-  AVATAR_OUTFITS,
-  AVATAR_VARIANTS,
-  COMPACT_ACCESSORIES,
+  AVATAR_CORE_VARIANTS,
+  fnv1a32,
+  normalizeCoreAvatarDna,
   randomAvatarDna,
   resolveAvatarDna,
+  resolveWoolVariant,
 } from '../avatar.js'
 import { AVATAR_SHAPES, computeAvatarViewBox } from './avatar-shapes.js'
+import { WOOL_ASSET_URIS } from './wool-assets.generated.js'
+import { ensureWoolFilterDefs } from './wool-filters.js'
 
-// Sizes at or below this render the compact level of detail: silhouette, round
-// eyes, and only the accessories that change the outline.
+// Sizes at or below this threshold stay as crisp bare silhouettes for legibility.
 export const AVATAR_COMPACT_MAX = 20
 
+const GLOW_STATES = new Set(['running', 'waitingApproval', 'done', 'failed'])
+const VALID_STATES = new Set(['idle', 'running', 'waitingApproval', 'done', 'failed', 'stopped'])
 const fix = n => Number(n.toFixed(1))
 
-function Line({ d, width = 3.2, cap = 'round', transform }) {
-  const path = <path className="av-tint-line" d={d} strokeWidth={width} strokeLinecap={cap} />
-  return transform ? <g transform={transform}>{path}</g> : path
+function normalizeBotState(state) {
+  if (!state || state === 'waiting') return 'idle'
+  return VALID_STATES.has(state) ? state : 'idle'
 }
 
-function Eyes({ eye, anchors, compact, visor }) {
+function prefersReducedMotion() {
+  return typeof globalThis.matchMedia === 'function'
+    && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+function pillNode(key, x, y, w, h, rot, className) {
+  const rx = fix(w / 2)
+  const transform = rot ? `rotate(${rot} ${fix(x)} ${fix(y)})` : undefined
+  return (
+    <rect
+      key={key}
+      className={className}
+      x={fix(x - w / 2)}
+      y={fix(y - h / 2)}
+      width={fix(w)}
+      height={fix(h)}
+      rx={rx}
+      transform={transform}
+    />
+  )
+}
+
+function arcNode(key, x, y, rot, className) {
+  const transform = rot ? `rotate(${rot} ${fix(x)} ${fix(y)})` : undefined
+  return (
+    <path
+      key={key}
+      className={className}
+      d={`M ${fix(x - 5.6)} ${fix(y + 1.8)} Q ${fix(x)} ${fix(y - 5.8)} ${fix(x + 5.6)} ${fix(y + 1.8)}`}
+      strokeWidth="4.2"
+      strokeLinecap="round"
+      transform={transform}
+    />
+  )
+}
+
+function sleepyLineNode(key, x, y, rot, className) {
+  const transform = rot ? `rotate(${rot} ${fix(x)} ${fix(y)})` : undefined
+  return (
+    <path
+      key={key}
+      className={className}
+      d={`M ${fix(x - 5.0)} ${fix(y + 0.6)} L ${fix(x + 5.0)} ${fix(y + 0.6)}`}
+      strokeWidth="4.0"
+      strokeLinecap="round"
+      transform={transform}
+    />
+  )
+}
+
+function renderEyesContent({ anchors, botState, compact, shadow }) {
   const spread = compact ? anchors.eyeSpread * 1.04 : anchors.eyeSpread
-  const w = compact ? 8.8 : 7.4
-  const h = compact ? 18.2 : 16.2
-  const gaze = !compact && eye === 'curious' ? { x: 2.6, y: -1.2 } : { x: 0, y: 0 }
-  const lx = 60 - spread + gaze.x
-  const rx = 60 + spread + gaze.x
-  const ey = anchors.eyeY + gaze.y
-  const pill = (x, y, pw = w, ph = h) => (
-    <rect x={fix(x - pw / 2)} y={fix(y - ph / 2)} width={fix(pw)} height={fix(ph)} rx={fix(pw / 2)} />
+  const lx = 60 - spread + (shadow ? 0.9 : 0)
+  const rx = 60 + spread + (shadow ? 0.9 : 0)
+  const ey = anchors.eyeY + (shadow ? 2.1 : 0)
+  const basePillCls = shadow ? undefined : 'av-eye-btn'
+  const lineCls = 'av-eye-line'
+
+  if (compact) {
+    return (
+      <>
+        {pillNode('l', lx, ey, 8.8, 18.2, 0, undefined)}
+        {pillNode('r', rx, ey, 8.8, 18.2, 0, undefined)}
+      </>
+    )
+  }
+
+  if (botState === 'done') {
+    return (
+      <>
+        {arcNode('l', lx, ey, 7, lineCls)}
+        {arcNode('r', rx, ey, -7, lineCls)}
+      </>
+    )
+  }
+  if (botState === 'failed') {
+    return (
+      <>
+        {pillNode('l', lx, ey + 1.6, 10.0, 8.2, 16, basePillCls)}
+        {pillNode('r', rx, ey + 1.6, 10.0, 8.2, -16, basePillCls)}
+      </>
+    )
+  }
+  if (botState === 'stopped') {
+    return (
+      <>
+        {sleepyLineNode('l', lx, ey + 1.2, 4, lineCls)}
+        {sleepyLineNode('r', rx, ey + 1.2, -4, lineCls)}
+      </>
+    )
+  }
+  if (botState === 'running') {
+    return (
+      <>
+        {pillNode('l', lx, ey + 0.8, 9.8, 11.2, 7, basePillCls)}
+        {pillNode('r', rx, ey + 0.8, 9.8, 11.2, 7, basePillCls)}
+        {!shadow && (
+          <>
+            <circle className="av-eye-glint" cx={fix(lx - 1.7)} cy={fix(ey - 1.6)} r="1.4" />
+            <circle className="av-eye-glint" cx={fix(rx - 1.7)} cy={fix(ey - 1.6)} r="1.4" />
+          </>
+        )}
+      </>
+    )
+  }
+  return (
+    <>
+      {pillNode('l', lx, ey, 8.4, 18.0, 7, basePillCls)}
+      {pillNode('r', rx, ey, 8.4, 18.0, 7, basePillCls)}
+      {!shadow && (
+        <>
+          <circle className="av-eye-glint" cx={fix(lx - 1.4)} cy={fix(ey - 4.4)} r="1.5" />
+          <circle className="av-eye-glint" cx={fix(rx - 1.4)} cy={fix(ey - 4.4)} r="1.5" />
+        </>
+      )}
+    </>
   )
-  const arc = (x, y) => (
-    <path d={`M ${fix(x - 5.2)} ${fix(y + 1.6)} Q ${fix(x)} ${fix(y - 5)} ${fix(x + 5.2)} ${fix(y + 1.6)}`}
-      className="av-eye-line" strokeWidth="3.2" strokeLinecap="round" />
-  )
-  const star = (x, y) => (
-    <path className="av-star" d={`M ${x} ${y - 3.6} L ${x + 1.1} ${y - 1.1} L ${x + 3.6} ${y} L ${x + 1.1} ${y + 1.1} L ${x} ${y + 3.6} L ${x - 1.1} ${y + 1.1} L ${x - 3.6} ${y} L ${x - 1.1} ${y - 1.1} Z`} />
-  )
-  let body
-  if (compact || eye === 'pill' || eye === 'curious') {
-    body = <>{pill(lx, ey)}{pill(rx, ey, w, eye === 'curious' && !compact ? h * 0.88 : h)}</>
-  } else if (eye === 'happy') {
-    body = <>{arc(lx, ey)}{arc(rx, ey)}</>
-  } else if (eye === 'focus') {
-    body = <>{pill(lx, ey + 1, w + 1.2, 9.6)}{pill(rx, ey + 1, w + 1.2, 9.6)}</>
-  } else if (eye === 'wink') {
-    body = <>{pill(lx, ey)}{arc(rx, ey + 1)}</>
-  } else {
-    body = <>{pill(lx, ey, w + 1.2, h)}{pill(rx, ey, w + 1.2, h)}{star(lx, ey - 1)}{star(rx, ey - 1)}</>
-  }
-  return <g className={visor ? 'av-eye av-eye-on-ink' : 'av-eye'}>{body}</g>
 }
 
-function Accessory({ id, anchors }) {
-  const { eyeY, eyeSpread, crownX, crownY, earLeftX, earRightX, earY } = anchors
-  if (id === 'headphones') {
-    const peak = Math.min(crownY - 12, 10)
-    return <g>
-      <Line d={`M ${earLeftX} ${earY - 4} C ${earLeftX} ${peak}, ${earRightX} ${peak}, ${earRightX} ${earY - 4}`} width={3.6} />
-      <rect className="av-tint av-outlined" x={fix(earLeftX - 4.2)} y={earY - 7.5} width="4.5" height="15" rx="2.2" />
-      <rect className="av-tint av-outlined" x={fix(earRightX - 0.3)} y={earY - 7.5} width="4.5" height="15" rx="2.2" />
-    </g>
-  }
-  if (id === 'halo') {
-    const hy = Math.max(8.5, crownY - 9)
-    return <g transform={`rotate(-5 ${crownX} ${hy})`}>
-      <ellipse className="av-tint-line" cx={crownX} cy={hy} rx="15" ry="4.2" strokeWidth="3.2" />
-    </g>
-  }
-  if (id === 'antenna') {
-    const baseY = crownY + 2
-    const tipY = Math.max(9, crownY - 12)
-    return <g>
-      <Line d={`M ${crownX} ${baseY} Q ${crownX + 5} ${fix((baseY + tipY) / 2)} ${crownX + 3} ${tipY}`} width={3} />
-      <circle className="av-tint av-outlined" cx={crownX + 3} cy={tipY} r="4.4" />
-    </g>
-  }
-  if (id === 'glasses') {
-    const fw = 17.5
-    const fh = 21.5
-    const l = 60 - eyeSpread
-    const r = 60 + eyeSpread
-    return <g className="av-ink-line" strokeWidth="2.6" strokeLinecap="round">
-      <rect x={fix(l - fw / 2)} y={fix(eyeY - fh / 2)} width={fw} height={fh} rx="6.5" />
-      <rect x={fix(r - fw / 2)} y={fix(eyeY - fh / 2)} width={fw} height={fh} rx="6.5" />
-      <path d={`M ${fix(l + fw / 2)} ${eyeY - 1} Q 60 ${eyeY - 3.5} ${fix(r - fw / 2)} ${eyeY - 1}`} />
-    </g>
-  }
-  if (id === 'crown') {
-    return <g transform={`translate(${crownX} ${crownY - 2}) rotate(-4)`}>
-      <path className="av-tint av-outlined" d="M -11 2 L -13 -9 L -5.5 -3 L 0 -12 L 5.5 -3 L 13 -9 L 11 2 Z" strokeLinejoin="round" />
-      <rect className="av-tint av-outlined" x="-11" y="1" width="22" height="3.8" rx="1.6" />
-    </g>
-  }
-  if (id === 'sprout') {
-    const sy = crownY + 2
-    return <g>
-      <Line d={`M ${crownX} ${sy} Q ${crownX - 1} ${sy - 9} ${crownX + 1.5} ${sy - 13.5}`} width={2.8} />
-      <path className="av-tint av-outlined" d={`M ${crownX + 1} ${sy - 12} C ${crownX - 10} ${sy - 18}, ${crownX - 14} ${sy - 10}, ${crownX + 0.5} ${sy - 9.5} Z`} />
-      <path className="av-tint av-outlined" d={`M ${crownX + 1.5} ${sy - 13} C ${crownX + 12} ${sy - 20}, ${crownX + 16} ${sy - 11}, ${crownX + 1.5} ${sy - 10.5} Z`} />
-    </g>
-  }
-  if (id === 'visor') {
-    const vx = 60 - eyeSpread - 13
-    return <rect className="av-ink" x={fix(vx)} y={eyeY - 10.5} width={fix((eyeSpread + 13) * 2)} height="21" rx="10.5" />
-  }
-  return null
-}
-
-function Outfit({ id, anchors, clipId }) {
-  const y = anchors.neckY
-  if (id === 'scarf') {
-    return <g clipPath={`url(#${clipId})`}>
-      <rect className="av-ink" x="20" y={y - 4} width="80" height="9" rx="4" />
-      <rect className="av-ink" x="66" y={y + 2} width="8" height="17" rx="3" />
-    </g>
-  }
-  if (id === 'bowtie') {
-    const by = y + 4
-    return <g clipPath={`url(#${clipId})`}>
-      <path className="av-ink" d={`M 60 ${by} L 47 ${by - 6.5} L 47 ${by + 6.5} Z M 60 ${by} L 73 ${by - 6.5} L 73 ${by + 6.5} Z`} />
-      <circle className="av-ink" cx="60" cy={by} r="2.8" />
-    </g>
-  }
-  if (id === 'stripe') {
-    return <g clipPath={`url(#${clipId})`} className="av-soft">
-      {[2, 10, 18].map(dy => <rect key={dy} className="av-ink" x="20" y={y + dy} width="80" height="4.5" />)}
-    </g>
-  }
-  return null
-}
-
-function Cape({ anchors }) {
-  const y = anchors.neckY
-  return <path className="av-tint av-soft" d={`M 30 ${y - 2} L 15 97 Q 60 106 105 97 L 90 ${y - 2} Z`} />
-}
-
-export function BotAvatar({ bot, dna: dnaProp, size = 18, className = '', label }) {
-  const clipId = `omx-av-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
+export function BotAvatar({
+  bot,
+  dna: dnaProp,
+  size = 18,
+  className = '',
+  label,
+  state,
+  watch = false,
+  interactive = false,
+}) {
   const dna = dnaProp ?? resolveAvatarDna(bot)
-  const shape = AVATAR_SHAPES[dna.variant] ?? AVATAR_SHAPES.classic
+  const woolVariant = resolveWoolVariant(dna.variant)
+  const shape = AVATAR_SHAPES[woolVariant] ?? AVATAR_SHAPES.classic
   const compact = size <= AVATAR_COMPACT_MAX
-  const accessory = compact && !COMPACT_ACCESSORIES.includes(dna.accessory) ? 'none' : dna.accessory
-  const outfit = compact ? 'none' : dna.outfit
-  const viewBox = computeAvatarViewBox(shape, accessory, outfit)
-  return <span
-    className={`omx-avatar ${className}`.trim()}
-    style={{ '--omnimux-bots-avatar-size': `${size}px` }}
-    data-color={bot?.color || 'green'}
-    data-shape={dna.variant}
-    data-compact={compact || undefined}
-    {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': 'true' })}
-  >
-    <svg viewBox={viewBox} preserveAspectRatio="xMidYMid meet" width={size} height={size} focusable="false">
-      <defs><clipPath id={clipId}><path d={shape.path} /></clipPath></defs>
-      {outfit === 'cape' && <Cape anchors={shape.anchors} />}
-      <path className="av-body" d={shape.path} />
-      <Outfit id={outfit} anchors={shape.anchors} clipId={clipId} />
-      {accessory === 'visor' && <Accessory id={accessory} anchors={shape.anchors} />}
-      <Eyes eye={dna.eye} anchors={shape.anchors} compact={compact} visor={accessory === 'visor'} />
-      {accessory !== 'visor' && <Accessory id={accessory} anchors={shape.anchors} />}
-    </svg>
-  </span>
+  const botState = normalizeBotState(state)
+  const viewBox = computeAvatarViewBox(shape, 'none', 'none')
+  const wrapRef = useRef(null)
+  const prevStateRef = useRef(botState)
+  const playTimerRef = useRef(null)
+  const squishTimerRef = useRef(null)
+  const [playOnce, setPlayOnce] = useState(false)
+  const [squish, setSquish] = useState(false)
+  const [gaze, setGaze] = useState({ x: 0, y: 0 })
+
+  useEffect(() => {
+    ensureWoolFilterDefs()
+  }, [])
+
+  useEffect(() => () => {
+    if (playTimerRef.current) clearTimeout(playTimerRef.current)
+    if (squishTimerRef.current) clearTimeout(squishTimerRef.current)
+  }, [])
+
+  useEffect(() => {
+    const prev = prevStateRef.current
+    prevStateRef.current = botState
+    if (compact || prev === botState) return
+    if ((botState === 'done' || botState === 'failed') && !prefersReducedMotion()) {
+      setPlayOnce(true)
+      if (playTimerRef.current) clearTimeout(playTimerRef.current)
+      playTimerRef.current = setTimeout(() => {
+        playTimerRef.current = null
+        setPlayOnce(false)
+      }, 760)
+    } else if (playOnce) {
+      setPlayOnce(false)
+    }
+  }, [botState, compact, playOnce])
+
+  const blinkVars = useMemo(() => {
+    const hash = fnv1a32(String(bot?.id ?? woolVariant))
+    return {
+      '--omx-blink-dur': `${(6.0 + (hash % 40) / 10).toFixed(1)}s`,
+      '--omx-blink-delay': `${(-((hash >>> 8) % 60) / 10).toFixed(1)}s`,
+    }
+  }, [bot?.id, woolVariant])
+
+  function handlePointerMove(event) {
+    if (!interactive || compact || prefersReducedMotion()) return
+    const rect = wrapRef.current?.getBoundingClientRect?.()
+    if (!rect || rect.width <= 0 || rect.height <= 0) return
+    const dx = (event.clientX - (rect.left + rect.width / 2)) / (rect.width / 2)
+    const dy = (event.clientY - (rect.top + rect.height / 2)) / (rect.height / 2)
+    const clampedX = Math.max(-1, Math.min(1, dx)) * 3.2
+    const clampedY = Math.max(-1, Math.min(1, dy)) * 2.4
+    setGaze({ x: fix(clampedX), y: fix(clampedY) })
+  }
+
+  function handlePointerLeave() {
+    if (!interactive) return
+    if (gaze.x !== 0 || gaze.y !== 0) setGaze({ x: 0, y: 0 })
+  }
+
+  function handleClick() {
+    if (!interactive || compact || prefersReducedMotion()) return
+    setSquish(false)
+    if (squishTimerRef.current) clearTimeout(squishTimerRef.current)
+    squishTimerRef.current = setTimeout(() => {
+      setSquish(true)
+      squishTimerRef.current = setTimeout(() => {
+        squishTimerRef.current = null
+        setSquish(false)
+      }, 440)
+    }, 0)
+  }
+
+  const wrapperClass = [
+    'omx-avatar',
+    className,
+    playOnce ? 'is-play-once' : '',
+    squish ? 'is-squish' : '',
+  ].filter(Boolean).join(' ')
+
+  const showGlow = !compact && GLOW_STATES.has(botState)
+  const glowCx = shape.anchors.crownX - 2
+  const glowCy = shape.anchors.crownY - 6
+  const glowR = botState === 'waitingApproval' ? 24 : 20
+  const gazeStyle = interactive && (gaze.x !== 0 || gaze.y !== 0)
+    ? { transform: `translate(${gaze.x}px, ${gaze.y}px)` }
+    : undefined
+
+  return (
+    <span
+      ref={wrapRef}
+      className={wrapperClass}
+      style={{ '--omnimux-bots-avatar-size': `${size}px`, ...blinkVars }}
+      data-color={bot?.color || 'green'}
+      data-shape={dna.variant}
+      data-wool-variant={woolVariant}
+      data-compact={compact || undefined}
+      data-state={botState}
+      data-watch={watch && !compact ? 'true' : undefined}
+      onPointerMove={interactive ? handlePointerMove : undefined}
+      onPointerLeave={interactive ? handlePointerLeave : undefined}
+      onClick={interactive ? handleClick : undefined}
+      {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': 'true' })}
+    >
+      <svg viewBox={viewBox} preserveAspectRatio="xMidYMid meet" width={size} height={size} focusable="false">
+        {compact ? (
+          <>
+            <path className="av-body" d={shape.path} />
+            <g className="av-eye">
+              {renderEyesContent({ anchors: shape.anchors, botState, compact: true, shadow: false })}
+            </g>
+          </>
+        ) : (
+          <>
+            {showGlow && (
+              <circle
+                className="av-tuft-glow"
+                cx={glowCx}
+                cy={glowCy}
+                r={glowR}
+                fill={`url(#omx-wool-glow-${botState})`}
+                style={{ transformOrigin: `${glowCx}px ${glowCy}px` }}
+              />
+            )}
+            <g className="av-rig">
+              <path className="av-body av-wool-hit" d={shape.path} />
+              <g className="av-wool-layer">
+                <image
+                  className="av-wool-img"
+                  href={WOOL_ASSET_URIS[woolVariant]}
+                  x="10"
+                  y="2"
+                  width="100"
+                  height="100"
+                  preserveAspectRatio="none"
+                />
+              </g>
+              <g className="av-eye-gaze" style={gazeStyle}>
+                <g className="av-eye-scan">
+                  <g className="av-eye-blink">
+                    <g className="av-eye-shadow" aria-hidden="true">
+                      {renderEyesContent({ anchors: shape.anchors, botState, compact: false, shadow: true })}
+                    </g>
+                    <g className="av-eye">
+                      {renderEyesContent({ anchors: shape.anchors, botState, compact: false, shadow: false })}
+                    </g>
+                  </g>
+                </g>
+              </g>
+            </g>
+          </>
+        )}
+      </svg>
+    </span>
+  )
 }
 
-const GROUPS = [
-  { key: 'variant', list: AVATAR_VARIANTS, tab: 'avatarTabVariant' },
-  { key: 'accessory', list: AVATAR_ACCESSORIES, tab: 'avatarTabAccessory' },
-  { key: 'outfit', list: AVATAR_OUTFITS, tab: 'avatarTabOutfit' },
-  { key: 'eye', list: AVATAR_EYES, tab: 'avatarTabEye' },
-]
-
-// Create/edit picker: live preview, one-click shuffle, and one grid per trait.
-// `value` is always a complete DNA, so the parent can encode it without checks.
-export function AvatarPicker({ value, color, onChange, disabled = false, t, tab = 'variant', onTabChange }) {
-  const group = GROUPS.find(item => item.key === tab) ?? GROUPS[0]
-  const previewBot = useMemo(() => ({ color }), [color])
-  return <div className="omx-avatar-picker">
-    <div className="omx-avatar-picker-head">
-      <BotAvatar bot={previewBot} dna={value} size={52} className="omx-avatar-preview" label={t('avatar')} />
-      <Button size="sm" variant="outline" disabled={disabled} onClick={() => onChange(randomAvatarDna())}>
-        {t('avatarRandom')}
-      </Button>
-    </div>
-    <div className="omx-avatar-tabs" role="group" aria-label={t('avatar')}>
-      {GROUPS.map(item => <Button
-        key={item.key}
-        size="xs"
-        variant="ghost"
-        className="omx-avatar-tab"
-        aria-pressed={item.key === group.key}
-        disabled={disabled}
-        onClick={() => onTabChange?.(item.key)}
-      >{t(item.tab)}</Button>)}
-    </div>
-    <div className="omx-avatar-grid" role="group" aria-label={t(group.tab)}>
-      {group.list.map(id => {
-        const next = { ...value, [group.key]: id }
-        const name = t(`avatarOpt_${group.key}_${id}`)
-        return <Button
-          key={id}
-          size="xs"
-          variant="ghost"
-          className="omx-avatar-tile"
-          aria-label={name}
-          title={name}
-          aria-pressed={value[group.key] === id}
-          disabled={disabled}
-          onClick={() => onChange(next)}
-        >
-          <BotAvatar bot={previewBot} dna={next} size={28} />
+// Create/edit picker: interactive preview, one-click shuffle, and the 4 core silhouettes.
+export function AvatarPicker({ value, color, onChange, disabled = false, t }) {
+  const coreValue = useMemo(() => normalizeCoreAvatarDna(value), [value])
+  const previewBot = useMemo(() => ({ id: 'picker-preview', color }), [color])
+  return (
+    <div className="omx-avatar-picker">
+      <div className="omx-avatar-picker-head">
+        <BotAvatar
+          bot={previewBot}
+          dna={coreValue}
+          size={56}
+          className="omx-avatar-preview"
+          label={t('avatar')}
+          interactive
+        />
+        <Button size="sm" variant="outline" disabled={disabled} onClick={() => onChange(randomAvatarDna())}>
+          {t('avatarRandom')}
         </Button>
-      })}
+      </div>
+      <div className="omx-avatar-grid" role="group" aria-label={t('avatarTabVariant')}>
+        {AVATAR_CORE_VARIANTS.map(id => {
+          const next = { variant: id, accessory: 'none', outfit: 'none', eye: 'pill' }
+          const name = t(`avatarOpt_variant_${id}`)
+          return (
+            <Button
+              key={id}
+              size="xs"
+              variant="ghost"
+              shape="squircle"
+              className="omx-avatar-tile"
+              aria-label={name}
+              title={name}
+              aria-pressed={coreValue.variant === id}
+              disabled={disabled}
+              onClick={() => onChange(next)}
+            >
+              <span className="omx-avatar-tile-inner">
+                <BotAvatar bot={{ id: `picker-${id}`, color }} dna={next} size={32} />
+                <span className="omx-avatar-tile-label">{name}</span>
+              </span>
+            </Button>
+          )
+        })}
+      </div>
     </div>
-  </div>
+  )
 }
