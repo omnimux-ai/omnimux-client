@@ -1237,6 +1237,7 @@
 }
 
 .wf-imgtool-emotion-preview {
+  box-sizing: border-box;
   width: 156px;
   padding: 10px;
   border-radius: 14px;
@@ -1321,6 +1322,7 @@
 
 .wf-imgtool-emotion-matrix {
   position: relative;
+  box-sizing: border-box;
   display: grid;
   grid-template-columns: repeat(5, 34px);
   grid-template-rows: repeat(5, 34px);
@@ -2369,4 +2371,97 @@
 
 .wf-imgtool-gridsplit-menu-item:hover {
   background: var(--dsw-alias-interactive-bg-hover, var(--wb-pill-hover));
+}
+
+/* ==================== 扩图与 3D/情绪原节点内联样式 ==================== */
+
+.wf-material-node__card.wf-material-node--inline-overflow {
+  overflow: visible;
+}
+
+.wf-imgtool-outpaint-inline-stage {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.wf-imgtool-outpaint-inline-frame {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px dashed var(--dsw-alias-state-done-primary, var(--wb-brand-indigo));
+  border-radius: 8px;
+  pointer-events: none;
+}
+
+.wf-imgtool-outpaint-band {
+  position: absolute;
+  pointer-events: none;
+  background-color: color-mix(in srgb, var(--dsw-alias-bg-module-platform, var(--wb-surface-raised)) 72%, transparent);
+  background-image:
+    linear-gradient(45deg, color-mix(in srgb, var(--dsw-alias-label-primary, var(--wb-text-primary)) 12%, transparent) 25%, transparent 25%),
+    linear-gradient(-45deg, color-mix(in srgb, var(--dsw-alias-label-primary, var(--wb-text-primary)) 12%, transparent) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, color-mix(in srgb, var(--dsw-alias-label-primary, var(--wb-text-primary)) 12%, transparent) 75%),
+    linear-gradient(-45deg, transparent 75%, color-mix(in srgb, var(--dsw-alias-label-primary, var(--wb-text-primary)) 12%, transparent) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+.wf-imgtool-outpaint-band--top {
+  left: 0;
+  right: 0;
+  top: 0;
+}
+
+.wf-imgtool-outpaint-band--bottom {
+  left: 0;
+  right: 0;
+  bottom: 0;
+}
+
+.wf-imgtool-outpaint-band--left {
+  left: 0;
+}
+
+.wf-imgtool-outpaint-band--right {
+  right: 0;
+}
+
+.wf-imgtool-outpaint-handle {
+  pointer-events: auto;
+}
+
+.wf-imgtool-inline-panel.wf-imgtool-inline-editor-card {
+  width: 100%;
+  max-width: calc(100vw - 24px);
+}
+
+.wf-imgtool-inline-editor-grid {
+  grid-template-columns: 224px minmax(0, 1fr);
+  gap: 14px;
+}
+
+.wf-imgtool-inline-relight-grid {
+  grid-template-columns: 192px minmax(0, 1fr);
+  gap: 14px;
+}
+
+.wf-imgtool-inline-emotion-grid {
+  grid-template-columns: 164px minmax(0, 1fr);
+  gap: 16px;
+}
+
+.wf-imgtool-emotion-inline-hint {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary, var(--wb-text-secondary));
+  white-space: normal;
+  text-align: center;
+}
+
+@media (max-width: 540px) {
+  .wf-imgtool-inline-editor-grid,
+  .wf-imgtool-inline-relight-grid,
+  .wf-imgtool-inline-emotion-grid {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
 }

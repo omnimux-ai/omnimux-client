@@ -6,11 +6,15 @@
 
 import React from 'react';
 import { ElementEditOverlay } from './ElementEditOverlay';
+import { EmotionAdjustOverlay } from './EmotionAdjustOverlay';
 import { ImageAnnotateOverlay } from './ImageAnnotateOverlay';
 import { ImageCropOverlay } from './ImageCropOverlay';
 import { ImageGridSplitOverlay } from './ImageGridSplitOverlay';
 import { ImageMaskEditorOverlay } from './ImageMaskEditorOverlay';
 import { ImageWatermarkRemoveOverlay } from './ImageWatermarkRemoveOverlay';
+import { MultiAnglePanel } from './MultiAnglePanel';
+import { OutpaintOverlay } from './OutpaintOverlay';
+import { RelightPanel } from './RelightPanel';
 import type { ImageToolsOverlayHostProps } from './ImageToolsOverlayHost';
 
 export interface ImageInlineToolSessionProps {
@@ -32,10 +36,15 @@ export const ImageInlineToolSession: React.FC<ImageInlineToolSessionProps> = ({
     onApplyCrop,
     onSaveAnnotate,
     onConfirmGridSplit,
+    onSubmitMultiAngle,
+    onSubmitRelight,
+    onSubmitEmotion,
     onSubmitMask,
     onMaskError,
     onSubmitElementEdit,
     onElementEditError,
+    onSubmitOutpaint,
+    onOutpaintError,
     onSubmitRemoveWatermark,
     onClose,
   } = overlayProps;
@@ -111,6 +120,48 @@ export const ImageInlineToolSession: React.FC<ImageInlineToolSessionProps> = ({
         label={label}
         imageUrl={previewUrl}
         onConfirm={onSubmitRemoveWatermark}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'outpaint' && onSubmitOutpaint && onOutpaintError) {
+    return (
+      <OutpaintOverlay
+        open
+        imageUrl={previewUrl}
+        initialSize={initialSize}
+        onSubmit={onSubmitOutpaint}
+        onError={onOutpaintError}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'multi_angle' && onSubmitMultiAngle) {
+    return (
+      <MultiAnglePanel
+        open
+        imageUrl={previewUrl}
+        onSubmit={onSubmitMultiAngle}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'relight' && onSubmitRelight) {
+    return (
+      <RelightPanel
+        open
+        imageUrl={previewUrl}
+        onSubmit={onSubmitRelight}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'emotion' && onSubmitEmotion) {
+    return (
+      <EmotionAdjustOverlay
+        open
+        imageUrl={previewUrl}
+        onSubmit={onSubmitEmotion}
         onClose={onClose}
       />
     );

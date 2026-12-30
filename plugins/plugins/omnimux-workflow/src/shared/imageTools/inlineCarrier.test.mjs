@@ -48,19 +48,34 @@ test('resolveInlinePanelWidth clamps cleanly for narrow viewports and guards inv
   assert.equal(resolveInlinePanelWidth(420, undefined), 420);
 });
 
-test('isMigratedInlineImageToolMode activates crop, annotate, grid_split, element_edit, erase, inpaint, and remove_watermark in PR 4', () => {
-  assert.deepEqual(
-    [...INLINE_MIGRATED_IMAGE_TOOL_MODES].sort(),
-    ['annotate', 'crop', 'element_edit', 'erase', 'grid_split', 'inpaint', 'remove_watermark'],
-  );
-  for (const mode of ['crop', 'annotate', 'grid_split', 'element_edit', 'erase', 'inpaint', 'remove_watermark']) {
+test('isMigratedInlineImageToolMode activates all 11 B-class inline tools by PR 5', () => {
+  const expected = [
+    'annotate',
+    'crop',
+    'element_edit',
+    'emotion',
+    'erase',
+    'grid_split',
+    'inpaint',
+    'multi_angle',
+    'outpaint',
+    'relight',
+    'remove_watermark',
+  ];
+  assert.deepEqual([...INLINE_MIGRATED_IMAGE_TOOL_MODES].sort(), expected);
+  for (const mode of expected) {
     assert.equal(isMigratedInlineImageToolMode(mode), true, `${mode} should be migrated inline`);
   }
-  assert.equal(isMigratedInlineImageToolMode('multi_angle'), false);
-  assert.equal(isMigratedInlineImageToolMode('outpaint'), false);
+  assert.equal(isMigratedInlineImageToolMode('hd_upscale'), false);
+  assert.equal(isMigratedInlineImageToolMode('remove_background'), false);
+  assert.equal(isMigratedInlineImageToolMode('lip_sync'), false);
   assert.equal(resolveInlineBottomPanelWidth('crop'), undefined);
   assert.equal(resolveInlineBottomPanelWidth('erase'), undefined);
   assert.equal(resolveInlineBottomPanelWidth('remove_watermark'), undefined);
   assert.equal(resolveInlineBottomPanelWidth('element_edit'), 480);
   assert.equal(resolveInlineBottomPanelWidth('inpaint'), 480);
+  assert.equal(resolveInlineBottomPanelWidth('outpaint'), 480);
+  assert.equal(resolveInlineBottomPanelWidth('multi_angle'), 480);
+  assert.equal(resolveInlineBottomPanelWidth('relight'), 460);
+  assert.equal(resolveInlineBottomPanelWidth('emotion'), 528);
 });

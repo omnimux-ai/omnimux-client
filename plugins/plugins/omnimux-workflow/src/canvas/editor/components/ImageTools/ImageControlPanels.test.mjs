@@ -1,8 +1,8 @@
 /**
- * JSDOM DOM contract tests for upgraded image-tool control panels:
- * - MultiAnglePanel: 3D wireframe sphere paths, 3-stop shot-scale slider + scale card transform, pill switch, no redundant subtitle.
- * - RelightPanel: volumetric cone polygon, segmented view toggle, pill switches, neutral-white swatch class, 3x2 direction cards.
- * - EmotionAdjustOverlay: real cropped portrait preview without stick-figure smiley SVG when imageUrl is present, faceBox zoom transform, clean matrix dots.
+ * JSDOM DOM contract tests for inline image-tool control panels:
+ * - MultiAnglePanel: mounts in bottom-panel slot (zero backdrop), 3D wireframe sphere paths, 3-stop shot-scale slider + scale card transform, pill switch, no redundant subtitle.
+ * - RelightPanel: mounts in bottom-panel slot (zero backdrop), volumetric cone polygon, segmented view toggle, pill switches, neutral-white swatch class, 3x2 direction cards.
+ * - EmotionAdjustOverlay: 2-step inline flow (zero backdrop, zero duplicate <img> on card overlay), real cropped portrait preview without stick-figure SVG, faceBox zoom transform, clean matrix dots.
  */
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -51,6 +51,8 @@ async function bundlePanels() {
         export { RelightPanel } from './src/canvas/editor/components/ImageTools/RelightPanel.tsx';
         export { EmotionAdjustOverlay } from './src/canvas/editor/components/ImageTools/EmotionAdjustOverlay.tsx';
         export { EmotionFacePreview } from './src/canvas/editor/components/ImageTools/EmotionFacePreview.tsx';
+        export { ImageInlineSlotsProvider } from './src/canvas/editor/components/ImageTools/ImageInlineSlotsContext.tsx';
+        export { ImageNodeInlineToolHost } from './src/canvas/editor/components/ImageTools/ImageNodeInlineToolHost.tsx';
         export { useCanvasStore } from './src/canvas/store/canvasStore.ts';
       `,
       resolveDir: pkgRoot,
@@ -60,22 +62,30 @@ async function bundlePanels() {
     write: false,
     platform: 'node',
     format: 'cjs',
-    external: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
+    external: ['react', 'react-dom', 'react-dom/client', 'lucide-react', '@xyflow/react'],
     plugins: [{
-      name: 'stub-lucide',
+      name: 'stubs',
       setup(build) {
-        build.onResolve({ filter: /^lucide-react$/ }, () => ({ path: 'lucide-stub', namespace: 'lucide-stub' }));
-        build.onLoad({ filter: /.*/, namespace: 'lucide-stub' }, () => ({
-          contents: `
-            const React = require('react');
-            const Icon = (p) => React.createElement('svg', p);
-            module.exports = {
-              ArrowDown: Icon, ArrowLeft: Icon, ArrowRight: Icon, ArrowUp: Icon,
-              RotateCcw: Icon, Smile: Icon, Sparkles: Icon, Sun: Icon, UserRound: Icon, X: Icon,
-            };
-          `,
-          loader: 'js',
+        build.onResolve({ filter: /^(lucide-react|@xyflow\/react)$/ }, (args) => ({
+          path: args.path,
+          namespace: 'stub',
         }));
+        build.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => {
+          if (args.path === '@xyflow/react') {
+            return { contents: 'module.exports = { useStore: (fn) => fn({ transform: [0, 0, 1] }) };', loader: 'js' };
+          }
+          return {
+            contents: `
+              const React = require('react');
+              const Icon = (p) => React.createElement('svg', p);
+              module.exports = {
+                ArrowDown: Icon, ArrowLeft: Icon, ArrowRight: Icon, ArrowUp: Icon,
+                RotateCcw: Icon, Smile: Icon, Sparkles: Icon, Sun: Icon, UserRound: Icon, X: Icon,
+              };
+            `,
+            loader: 'js',
+          };
+        });
       },
     }],
   });
@@ -108,6 +118,17 @@ function makeEditCatalog() {
   };
 }
 
+function wrapInline(mod, mode, child) {
+  return React.createElement(
+    mod.ImageInlineSlotsProvider,
+    null,
+    React.createElement(mod.ImageNodeInlineToolHost, { mode, slot: 'top-bar', acceptSlotPortal: true }),
+    React.createElement(mod.ImageNodeInlineToolHost, { mode, slot: 'overlay', acceptSlotPortal: true }),
+    React.createElement(mod.ImageNodeInlineToolHost, { mode, slot: 'bottom-panel', acceptSlotPortal: true }),
+    child,
+  );
+}
+
 let activeDom = null;
 let activeRoot = null;
 
@@ -127,9 +148,10 @@ afterEach(() => {
   SAVED_GLOBALS.clear();
 });
 
-test('MultiAnglePanel renders 3D wireframe paths, unified 3-stop scale slider, and pill switch without subtitle', async () => {
+test('MultiAnglePanel renders inline with 3D wireframe paths, unified 3-stop scale slider, and pill switch without subtitle', async () => {
   activeDom = installDom();
-  const { MultiAnglePanel, useCanvasStore } = await bundlePanels();
+  const mod = await bundlePanels();
+  const { MultiAnglePanel, useCanvasStore } = mod;
   useCanvasStore.setState({ catalogRuntime: makeEditCatalog() });
 
   const host = document.getElementById('root');
@@ -137,29 +159,36 @@ test('MultiAnglePanel renders 3D wireframe paths, unified 3-stop scale slider, a
   let submitted = null;
 
   await act(async () => {
-    activeRoot.render(React.createElement(MultiAnglePanel, {
-      open: true,
-      imageUrl: 'data:image/png;base64,AAAA',
-      onSubmit: (payload) => { submitted = payload; },
-      onClose: () => {},
-    }));
+    activeRoot.render(
+      wrapInline(
+        mod,
+        'multi_angle',
+        React.createElement(MultiAnglePanel, {
+          open: true,
+          imageUrl: 'data:image/png;base64,AAAA',
+          onSubmit: (payload) => { submitted = payload; },
+          onClose: () => {},
+        }),
+      ),
+    );
   });
 
-  const backdrop = document.body.querySelector('.wf-imgtool-backdrop');
-  assert.ok(backdrop);
-  assert.equal(backdrop.querySelector('.wf-imgtool-modal__desc'), null, 'redundant subtitle must be removed');
-  assert.ok(backdrop.querySelector('.wf-imgtool-sphere-wire-front'));
-  assert.ok(backdrop.querySelector('.wf-imgtool-sphere-wire-back'));
+  assert.equal(document.querySelector('.wf-imgtool-backdrop'), null);
+  const panel = host.querySelector('[data-image-inline-bottom-panel="multi_angle"] [data-image-multi-angle-panel="true"]');
+  assert.ok(panel);
+  assert.equal(panel.querySelector('.wf-imgtool-modal__desc'), null, 'redundant subtitle must be removed');
+  assert.ok(panel.querySelector('.wf-imgtool-sphere-wire-front'));
+  assert.ok(panel.querySelector('.wf-imgtool-sphere-wire-back'));
 
-  const scaleTicks = backdrop.querySelectorAll('.wf-imgtool-scale-tick');
+  const scaleTicks = panel.querySelectorAll('.wf-imgtool-scale-tick');
   assert.equal(scaleTicks.length, 3);
   await act(async () => {
     scaleTicks[0].click();
   });
-  const cardImg = backdrop.querySelector('.wf-imgtool-sphere-card');
+  const cardImg = panel.querySelector('.wf-imgtool-sphere-card');
   assert.match(cardImg.style.transform, /scale\(1\.10\)/);
 
-  const promptSwitch = backdrop.querySelector('[data-testid="multi-angle-prompt-switch"]');
+  const promptSwitch = panel.querySelector('[data-testid="multi-angle-prompt-switch"]');
   assert.ok(promptSwitch);
   assert.equal(promptSwitch.getAttribute('role'), 'switch');
   assert.equal(promptSwitch.getAttribute('aria-checked'), 'false');
@@ -167,18 +196,19 @@ test('MultiAnglePanel renders 3D wireframe paths, unified 3-stop scale slider, a
     promptSwitch.click();
   });
   assert.equal(promptSwitch.getAttribute('aria-checked'), 'true');
-  assert.ok(backdrop.querySelector('textarea.wf-imgtool-textarea'));
+  assert.ok(panel.querySelector('textarea.wf-imgtool-textarea'));
 
   await act(async () => {
-    backdrop.querySelector('.wf-imgtool-btn--primary').click();
+    panel.querySelector('.wf-imgtool-btn--primary').click();
   });
   assert.ok(submitted?.prompt);
   assert.match(submitted.prompt, /近景/);
 });
 
-test('RelightPanel renders volumetric cone, segmented view switch, neutral swatch, pill switches, and 3x2 direction cards', async () => {
+test('RelightPanel renders inline with volumetric cone, segmented view switch, neutral swatch, pill switches, and 3x2 direction cards', async () => {
   activeDom = installDom();
-  const { RelightPanel, useCanvasStore } = await bundlePanels();
+  const mod = await bundlePanels();
+  const { RelightPanel, useCanvasStore } = mod;
   useCanvasStore.setState({ catalogRuntime: makeEditCatalog() });
 
   const host = document.getElementById('root');
@@ -186,29 +216,36 @@ test('RelightPanel renders volumetric cone, segmented view switch, neutral swatc
   let submitted = null;
 
   await act(async () => {
-    activeRoot.render(React.createElement(RelightPanel, {
-      open: true,
-      imageUrl: 'data:image/png;base64,AAAA',
-      onSubmit: (payload) => { submitted = payload; },
-      onClose: () => {},
-    }));
+    activeRoot.render(
+      wrapInline(
+        mod,
+        'relight',
+        React.createElement(RelightPanel, {
+          open: true,
+          imageUrl: 'data:image/png;base64,AAAA',
+          onSubmit: (payload) => { submitted = payload; },
+          onClose: () => {},
+        }),
+      ),
+    );
   });
 
-  const backdrop = document.body.querySelector('.wf-imgtool-backdrop');
-  assert.ok(backdrop);
-  assert.equal(backdrop.querySelector('.wf-imgtool-modal__desc'), null, 'redundant subtitle must be removed');
-  assert.ok(backdrop.querySelector('polygon.wf-imgtool-relight-cone'), 'volumetric light cone polygon must exist');
-  assert.equal(backdrop.querySelector('.wf-imgtool-sphere-ring').getAttribute('fill'), 'none', 'relight sphere ring must stay transparent');
-  const bulbEl = backdrop.querySelector('.wf-imgtool-relight-bulb');
+  assert.equal(document.querySelector('.wf-imgtool-backdrop'), null);
+  const panel = host.querySelector('[data-image-inline-bottom-panel="relight"] [data-image-relight-panel="true"]');
+  assert.ok(panel);
+  assert.equal(panel.querySelector('.wf-imgtool-modal__desc'), null, 'redundant subtitle must be removed');
+  assert.ok(panel.querySelector('polygon.wf-imgtool-relight-cone'), 'volumetric light cone polygon must exist');
+  assert.equal(panel.querySelector('.wf-imgtool-sphere-ring').getAttribute('fill'), 'none', 'relight sphere ring must stay transparent');
+  const bulbEl = panel.querySelector('.wf-imgtool-relight-bulb');
   assert.ok(bulbEl);
   assert.match(bulbEl.style.fill, /--dsw-alias-label-on-color/, 'default neutral light must use constant white token');
-  assert.ok(backdrop.querySelector('.wf-imgtool-sphere-svg--front .wf-imgtool-relight-bulb'), 'front-hemisphere bulb must render above subject card');
-  assert.ok(backdrop.querySelector('.wf-imgtool-segmented'));
-  assert.ok(backdrop.querySelector('.wf-imgtool-swatch--neutral'), 'neutral white swatch class must exist');
+  assert.ok(panel.querySelector('.wf-imgtool-sphere-svg--front .wf-imgtool-relight-bulb'), 'front-hemisphere bulb must render above subject card');
+  assert.ok(panel.querySelector('.wf-imgtool-segmented'));
+  assert.ok(panel.querySelector('.wf-imgtool-swatch--neutral'), 'neutral white swatch class must exist');
 
-  const dirCards = backdrop.querySelectorAll('.wf-imgtool-relight-dir-card');
+  const dirCards = panel.querySelectorAll('.wf-imgtool-relight-dir-card');
   assert.equal(dirCards.length, 6);
-  const rimSwitch = backdrop.querySelector('[data-testid="relight-rim-switch"]');
+  const rimSwitch = panel.querySelector('[data-testid="relight-rim-switch"]');
   assert.equal(rimSwitch.getAttribute('aria-checked'), 'false');
   await act(async () => {
     rimSwitch.click();
@@ -218,41 +255,53 @@ test('RelightPanel renders volumetric cone, segmented view switch, neutral swatc
   assert.ok(dirCards[0].classList.contains('wf-imgtool-relight-dir-card--on'));
 
   await act(async () => {
-    backdrop.querySelector('.wf-imgtool-btn--primary').click();
+    panel.querySelector('.wf-imgtool-btn--primary').click();
   });
   assert.ok(submitted?.prompt);
   assert.match(submitted.prompt, /轮廓光/);
 });
 
-test('EmotionAdjustOverlay and EmotionFacePreview render real cropped portrait without stick-figure SVG', async () => {
+test('EmotionAdjustOverlay runs 2-step inline flow without backdrop or duplicate card img and EmotionFacePreview crops portrait', async () => {
   activeDom = installDom();
-  const { EmotionAdjustOverlay, EmotionFacePreview, useCanvasStore } = await bundlePanels();
+  const mod = await bundlePanels();
+  const { EmotionAdjustOverlay, EmotionFacePreview, useCanvasStore } = mod;
   useCanvasStore.setState({ catalogRuntime: makeEditCatalog() });
 
   const host = document.getElementById('root');
   activeRoot = createRoot(host);
 
   await act(async () => {
-    activeRoot.render(React.createElement(EmotionAdjustOverlay, {
-      open: true,
-      imageUrl: 'data:image/png;base64,AAAA',
-      onSubmit: () => {},
-      onClose: () => {},
-    }));
+    activeRoot.render(
+      wrapInline(
+        mod,
+        'emotion',
+        React.createElement(EmotionAdjustOverlay, {
+          open: true,
+          imageUrl: 'data:image/png;base64,AAAA',
+          onSubmit: () => {},
+          onClose: () => {},
+        }),
+      ),
+    );
   });
 
-  const skipBtn = document.body.querySelector('.wf-imgtool-emotion-stage-wrap .wf-imgtool-btn--primary');
+  assert.equal(document.querySelector('.wf-imgtool-backdrop'), null);
+  assert.ok(host.querySelector('[data-image-inline-top-bar="emotion"] [data-image-emotion-toolbar="true"]'));
+  assert.equal(host.querySelector('[data-image-emotion-overlay="select_face"] img'), null, 'step 1 overlay must not duplicate card img');
+
+  const skipBtn = host.querySelector('[data-image-emotion-skip="true"]');
   assert.ok(skipBtn);
   await act(async () => {
     skipBtn.click();
   });
 
-  const backdrop = document.body.querySelector('.wf-imgtool-backdrop');
-  assert.equal(backdrop.querySelector('.wf-imgtool-modal__desc'), null, 'adjust step hides redundant subtitle');
-  const portraitImg = backdrop.querySelector('.wf-imgtool-emotion-portrait__img');
-  assert.ok(portraitImg, 'real portrait img must render');
-  assert.equal(backdrop.querySelector('.wf-imgtool-emotion-svg'), null, 'cartoon stick-figure SVG must be removed');
-  assert.ok(!backdrop.querySelector('.wf-imgtool-emotion-coords').textContent.includes('·'));
+  const panel = host.querySelector('[data-image-inline-bottom-panel="emotion"] [data-image-emotion-panel="true"]');
+  assert.ok(panel);
+  assert.equal(panel.querySelector('.wf-imgtool-modal__desc'), null, 'adjust step hides redundant subtitle');
+  const portraitImg = panel.querySelector('.wf-imgtool-emotion-portrait__img');
+  assert.ok(portraitImg, 'real portrait img must render inside preview widget');
+  assert.equal(panel.querySelector('.wf-imgtool-emotion-svg'), null, 'cartoon stick-figure SVG must be removed');
+  assert.ok(!panel.querySelector('.wf-imgtool-emotion-coords').textContent.includes('·'));
 
   await act(async () => {
     activeRoot.render(React.createElement(EmotionFacePreview, {

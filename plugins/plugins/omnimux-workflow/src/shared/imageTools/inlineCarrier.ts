@@ -40,6 +40,10 @@ export const INLINE_MIGRATED_IMAGE_TOOL_MODES: ReadonlySet<ImageToolMode> = new 
   'erase',
   'inpaint',
   'remove_watermark',
+  'outpaint',
+  'multi_angle',
+  'relight',
+  'emotion',
 ]);
 
 export function isMigratedInlineImageToolMode(mode: ImageToolMode): boolean {
@@ -49,6 +53,10 @@ export function isMigratedInlineImageToolMode(mode: ImageToolMode): boolean {
 export const INLINE_BOTTOM_PANEL_WIDTHS: Readonly<Partial<Record<ImageToolMode, number>>> = {
   element_edit: 480,
   inpaint: 480,
+  outpaint: 480,
+  multi_angle: 480,
+  relight: 460,
+  emotion: 528,
 };
 
 export function resolveInlineBottomPanelWidth(mode: ImageToolMode): number | undefined {
