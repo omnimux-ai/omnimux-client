@@ -288,7 +288,11 @@ export function ClipStage({ t, stage, locale, runtime }) {
         '--clip-header-pad-left': `${headerPadLeft}px`,
       }}
     >
-      <div className="omnimux-clip-stage-body openreel-studio-root" data-clip-ui-mode={uiMode} data-clip-editing={(!runtime || view.phase === 'editing') ? 'true' : 'false'}>
+      <div
+        className="omnimux-clip-stage-body openreel-studio-root"
+        data-clip-ui-mode={uiMode}
+        data-clip-editing={(!runtime || view.phase === 'editing') ? 'true' : 'false'}
+      >
         {runtime && visible && view.phase !== 'blocked' && (view.phase !== 'editing' || view.ingesting) && (
           <EditorOpening view={view} runtime={runtime} t={t} onExit={closeCanvas} />
         )}

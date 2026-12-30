@@ -5,7 +5,7 @@ type: "contract"
 status: "living"
 authority: "L1"
 date: "2026-11-21"
-updated: "2026-12-24"
+updated: "2026-12-30"
 ---
 
 # OpenReel 剪辑工坊引入契约
@@ -79,6 +79,13 @@ Clip 路由保存在编辑器内部。构建脚本将导入的样式限定在 `.
 1. **底栏 3 列胶囊 Dock (`EditorInterface.tsx`、`editor-responsive.css`)**：移除 4 列网格留空，增加 `.editor-workspace-tabs-track` 3 列居中轨道与 `Film` / `FolderOpen` / `SlidersHorizontal` 图标及 `data-active` 状态。
 2. **顶栏与播放光学居中 (`Toolbar.tsx`、`PreviewTransportControls.tsx`)**：移除 `.workspace-project-meta` 中点分隔符；主播放键新增 `data-play-state` 以便仅在暂停态对播放三角形做 `+1.5px` 光学右移。
 3. **时间轴缩放组、入出点双行、标尺刻度、标记带、转场浮标、片段标题条与双主题色板 (`Timeline.tsx`、`timeline/TimelineRange.tsx`、`timeline/TimeRuler.tsx`、`timeline/MarkerIndicator.tsx`、`timeline/TransitionHandle.tsx`、`timeline/ClipComponent.tsx`、`timeline/Playhead.tsx`、`timeline/RenderStatusBar.tsx`、`reference-workspace.css`、`openreel/web/index.css`)**：缩放滑块包入 `.workspace-timeline-zoom-group` 配 `ZoomOut` / `ZoomIn`（仅在简易模式或 `<= 1100px` 摘要隐藏时右对齐，专业宽屏紧随 `.workspace-timeline-summary` 右侧）；入出点拆为两行非折行读数并去除 `· Out`；标尺增加 `data-ruler-tick` 主/次刻度线；章节标记传递 `--marker-color` 与 `data-marker-strip-pill` / `data-marker-guide` 呈 Tonal 风格与 `1px` 柔弱对齐线；转场把手新增 `data-has-transition` / `data-transition-active` 并采用圆形渐进披露（已应用转场为 `6px` 圆角浮起胶囊）；图片片段标题条改用 `var(--c-text)`；播放头增加 `.workspace-playhead-cap` / `.workspace-playhead-line`；渲染状态分段增加圆角；`openreel/web/index.css` 补齐暗色 `--c-video`/`--c-text`/`--c-audio`/`--c-music` 与波形色板并提升亮色对比度。
+
+### 3.7 非全屏纯图标与统一悬停提示接缝 (`theme/ClipTooltip.jsx`、`useHostNonFullscreenSplit.js`)
+
+宿主右栏非全屏分栏态监听 (`useHostNonFullscreenSplit.js`) 与统一防裁切悬停提示封装 (`theme/ClipTooltip.jsx`、`theme/splitShortcutLabel.js`) 置于 `openreel/` 外部，`OpenReelStudioTab.jsx` 在右栏 `.openreel-studio-root` 挂载 `data-clip-non-fullscreen`（画布态 `ClipStage.jsx` 位于主画布容器，仅随 `.editor-compact` 收敛）；`theme/apple-hig.css` 在 `.editor-compact` 或 `data-clip-non-fullscreen="true"` 下收敛顶栏按钮（AI 剪辑、存为配方、备份、导出空闲态、保存状态正常态）、时间轴添加轨道按钮、媒体导入按钮与窄屏底栏页签为纯图标形态，并保留错误态、导出进度态及 `简易 | 专业` 文本。`openreel/ui/` 与 `openreel/web/` 仅维护以下最小声明式接缝：
+
+1. **Tooltip Portal 与延迟配置 (`openreel/ui/components/tooltip.tsx`、`AppProviders.tsx`)**：经 `EditorRadixPortal` 限制在编辑器容器内并设置 `collisionPadding={8}` 与 `delayDuration={180}` / `skipDelayDuration={260}`。
+2. **标签插槽与提示替换 (`WorkspaceSaveStatus.tsx`、`EditorExportControl.tsx`、`Toolbar.tsx`、`PreviewTransportControls.tsx`、`Preview.tsx`、`Timeline.tsx`、`EditorInterface.tsx`、`AssetBridgeControls.tsx`)**：保留可读文本 span（`.workspace-saved-label`、`.workspace-export-label`、`.workspace-share-label`、`.workspace-track-trigger-label`、`.editor-workspace-tab-label`、`.clip-media-import-label`），为 `.workspace-share` 补 `Archive` 图标、为导入按钮补 `Upload` 图标，将 `[data-tip-bottom]` 与重复原生 `title` 统一替换为 `<ClipTooltip>`，并在 `Record` 与 `ClipDrawerToggle` 使用无内置 Tooltip 的 `Button` 避免双层气泡；画布「退出编辑」保持纯文本无图标。
 
 ## 4. 验收
 

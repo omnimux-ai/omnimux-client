@@ -53,6 +53,7 @@ import { startAudioOutputService } from "../../services/audio-output-service";
 import { startLinkedCompHost } from "../../services/linked-comp-host";
 import "./editor-responsive.css";
 import { useClipT } from "../../../../i18n/index.js";
+import { ClipTooltip } from "../../../../theme/ClipTooltip.jsx";
 
 const KeyboardShortcutsOverlay = React.lazy(() =>
   import("./KeyboardShortcutsOverlay").then((module) => ({ default: module.KeyboardShortcutsOverlay })),
@@ -712,21 +713,25 @@ function EditorWorkspace({ canvasMode, rootRef, compact, phone, compactPanel, se
               ["inspector", "Edit", SlidersHorizontal],
             ] as const).map(([panel, label, Icon]) => {
               const active = compactPanel === panel;
+              const tabLabel = t(label);
               return (
-                <ShadcnButton
-                  variant="ghost"
-                  size="sm"
-                  key={panel}
-                  type="button"
-                  aria-controls={`editor-panel-${panel}`}
-                  aria-pressed={active}
-                  data-active={active ? "true" : undefined}
-                  onClick={() => openCompactPanel(panel)}
-                  className={active ? "text-accent bg-accent/10" : "text-fg-muted"}
-                >
-                  <Icon size={14} aria-hidden="true" />
-                  <span>{t(label)}</span>
-                </ShadcnButton>
+                <ClipTooltip key={panel} label={tabLabel} side="top">
+                  <ShadcnButton
+                    variant="ghost"
+                    size="sm"
+                    type="button"
+                    aria-label={tabLabel}
+                    aria-controls={`editor-panel-${panel}`}
+                    aria-pressed={active}
+                    data-active={active ? "true" : undefined}
+                    data-tooltip={tabLabel}
+                    onClick={() => openCompactPanel(panel)}
+                    className={active ? "text-accent bg-accent/10" : "text-fg-muted"}
+                  >
+                    <Icon size={14} aria-hidden="true" />
+                    <span className="editor-workspace-tab-label">{tabLabel}</span>
+                  </ShadcnButton>
+                </ClipTooltip>
               );
             })}
           </div>
