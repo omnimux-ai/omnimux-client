@@ -4789,7 +4789,7 @@ button.omx-panel-row-main:focus-visible {
   background: var(--dsw-alias-bg-base);
 }
 
-.omx-tpl-row {
+[role="option"].omx-tpl-row.omx-tpl-row {
   box-sizing: border-box;
   width: 100%;
   height: auto;
