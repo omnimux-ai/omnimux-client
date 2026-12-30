@@ -1,3 +1,4 @@
+import { sanitizeLosslessJson } from '../../lib/host-kit.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { DEFAULT_JEV_MODEL, postDecisions } from './client.js'
 
@@ -117,7 +118,7 @@ export async function executeJevDecision(deps, args, options = {}) {
     if (confidence === undefined) confidence = answers[keys[0]].confidence
   }
 
-  return {
+  return sanitizeLosslessJson({
     mode: 'live',
     model: raw.model || model,
     ...(primaryDecision !== undefined ? { decision: primaryDecision } : {}),
@@ -125,7 +126,7 @@ export async function executeJevDecision(deps, args, options = {}) {
     ...(confidence !== undefined ? { confidence } : {}),
     answers,
     usage: raw.usage || {},
-    id: raw.id,
+    ...(raw.id !== undefined ? { id: raw.id } : {}),
     provider: raw.provider || 'OmniMux',
-  }
+  })
 }
