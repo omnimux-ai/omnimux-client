@@ -109,6 +109,14 @@
 - 撤回后失败：临时将 `BotAgentPicker.jsx` 的 `onScroll` 改回无条件 `setOpen(false)` 后运行 `node --test --test-name-pattern="popover scroll anchoring" plugins/plugins/omnimux-bots/src/client/create-bot-1to1-align.e2e.test.js`，退出码 `1`（`BotAgentPicker: popover must stay open while trigger is in viewport`）。
 - 恢复后通过：恢复三处弹层视口边界判定与 `preventScroll` 聚焦后运行同一命令，退出码 `0`（`pass 1 / fail 0`）。
 
+### 套用模板后 1366×786 与 1280×720 首屏无裁切且展开高级项不挤出底栏
+
+- 输入范围：新建模式 `BotFormModal` 套用首套内置模板（含顶部模板来源条与「默认只读起步」开关）的折叠态与展开「更多选项」态；覆盖宿主 `Modal.tsx` 真实包裹结构（外层 `.content` 同时包住标题栏与表单主体）以及 `dsh-ui-kit` 默认 `min(56vh, 480px)` 高度限制。
+- 性质：折叠态下外层内容区 `.omx-bot-form-body` 通过弹性列布局自适应 `[role="dialog"]` 剩余高度且不触发垂直滚动裁切（`scrollHeight <= 490px`，覆盖 `1366×786` 与 `1280×720` 预算），`.omx-bot-meta-bar`（`+ 关联到项目` 与 `更多选项`）及底栏完整可见；展开「更多选项」后仅内容区内部滚动，底栏不收缩、不被挤出弹窗；空白新建与编辑模式复用同一弹性结构且高度更小，无兄弟路径退化。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/create-bot-1to1-align.e2e.test.js`
+- 撤回后失败：临时撤回 `commands.jsx`（`contentClassName="omx-bot-form-body"`）与 `styles.css`（弹性高度与垂直间距收紧）后运行 `node --test --test-name-pattern="fits above the fold" plugins/plugins/omnimux-bots/src/client/create-bot-1to1-align.e2e.test.js`，退出码 `1`（`scrollHeight=484, clientHeight=391, class=_7dXmda_content dshUk-Dialog-body`）。
+- 恢复后通过：恢复两文件改动后重跑同一命令，退出码 `0`（`pass 1 / fail 0`）。
+
 ## 旧标准变更
 
 由于新建 Bot 弹窗从平铺表单收敛为 1:1 极简主面板，并替换为头像浮层、三栏智能体选择器与项目关联胶囊，以下既有测试断言按新交互同步更新：

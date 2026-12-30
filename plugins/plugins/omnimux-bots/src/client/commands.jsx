@@ -564,6 +564,7 @@ export function BotFormModal({
       open={open}
       size="md"
       className="omx-bot-form-dialog omx-bot-form-converged"
+      contentClassName="omx-bot-form-body"
       title={t(isEdit ? 'editBot' : 'createBot')}
       onClose={close}
       closeLabel={t('close')}
