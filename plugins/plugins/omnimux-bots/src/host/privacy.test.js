@@ -403,7 +403,7 @@ test('HTTP-only private flag: omitted from AI tool schemas, rejected in tool exe
   assert.equal(createTool.parameters.properties?.private, undefined)
   assert.equal(updateTool.parameters.properties?.private, undefined)
   assert.equal(approveCliTool?.parameters?.properties?.private, undefined)
-  assert.equal(h.tools.size, 30)
+  assert.equal(h.tools.size, 31)
 
   const mainBot = await runtime.run({
     action: 'createBot',

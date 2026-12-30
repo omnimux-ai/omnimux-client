@@ -2102,6 +2102,7 @@ export function GroupChatView({
       room={room}
       bots={bots}
       sections={sections}
+      envProfiles={snapshot?.envProfiles ?? []}
       delegations={roomDelegations}
       readOnly={readOnly}
       prefs={snapshot?.prefs}

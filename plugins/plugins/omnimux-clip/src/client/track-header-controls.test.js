@@ -10,6 +10,8 @@ import {
   classifyTrackDisplayKind,
   getTrackKindLabelKey,
   getTrackKindShortKey,
+  isDefaultTrackName,
+  resolveTrackSourcePatchKind,
 } from './track-display-kind.js'
 
 const CLIENT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -82,13 +84,68 @@ test('classifyTrackDisplayKind resolves video, audio, text, image, graphics, rol
   assert.equal(getTrackKindShortKey('video'), 'Video')
   assert.equal(getTrackKindShortKey('audio'), 'Audio')
   assert.equal(getTrackKindShortKey('text'), 'Text')
+  assert.equal(getTrackKindShortKey('text', 'captions'), 'Captions')
   assert.equal(getTrackKindShortKey('image'), 'Image')
   assert.equal(getTrackKindShortKey('graphics'), 'Graphics')
+
+  // Default track name normalization covers English, role defaults, and localized Chinese defaults
+  for (const name of [
+    '',
+    '  ',
+    'Video 1',
+    'Audio 2',
+    'Text',
+    'Image 3',
+    'Graphics',
+    'Track 4',
+    'Caption',
+    'Captions',
+    'Dialogue',
+    'Music 2',
+    'Effects',
+    'Effect 1',
+    'FX',
+    'Ambience',
+    'Title',
+    'Titles',
+    '视频',
+    '视频 1',
+    '音频 2',
+    '文字',
+    '文本 1',
+    '字幕 2',
+    '图片',
+    '图形 1',
+    '轨道 3',
+    '对白',
+    '音乐 1',
+    '音效',
+    '环境音',
+    '标题',
+  ]) {
+    assert.equal(isDefaultTrackName(name), true, `Expected default track name: ${JSON.stringify(name)}`)
+  }
+  for (const custom of ['Main', 'B-roll', '片头配音', 'Intro Voiceover', 'Track Intro']) {
+    assert.equal(isDefaultTrackName(custom), false, `Expected custom track name to be preserved: ${JSON.stringify(custom)}`)
+  }
+
+  // Source-patch kind stays aligned with both underlying track type and displayed kind
+  assert.equal(resolveTrackSourcePatchKind('video', 'video'), 'video')
+  assert.equal(resolveTrackSourcePatchKind('image', 'image'), 'video')
+  assert.equal(resolveTrackSourcePatchKind('video', 'image'), 'video')
+  assert.equal(resolveTrackSourcePatchKind('audio', 'audio'), 'audio')
+  assert.equal(resolveTrackSourcePatchKind('video', 'audio'), null)
+  assert.equal(resolveTrackSourcePatchKind('video', 'text'), null)
+  assert.equal(resolveTrackSourcePatchKind('video', 'graphics'), null)
+  assert.equal(resolveTrackSourcePatchKind('text', 'text'), null)
+  assert.equal(resolveTrackSourcePatchKind('graphics', 'graphics'), null)
 
   // Vendor bridge track-badge.ts delegates directly to classifyTrackDisplayKind
   const badgeSrc = stripComments(readFileSync(TRACK_BADGE_TS_PATH, 'utf8'))
   assert.match(badgeSrc, /from "\.\.\/\.\.\/\.\.\/\.\.\/\.\.\/track-display-kind\.js"/)
   assert.match(badgeSrc, /classifyTrackDisplayKind\(\{/)
+  assert.match(badgeSrc, /isDefaultTrackName/)
+  assert.match(badgeSrc, /resolveTrackSourcePatchKind/)
   assert.match(badgeSrc, /items:\s*getTrackItems\(project,\s*track\.id\)/)
   assert.match(badgeSrc, /hasVisual:\s*trackHasVisualItems\(project,\s*track\.id\)/)
   assert.match(badgeSrc, /hasAudio:\s*trackHasAudioItems\(project,\s*track\.id\)/)
@@ -216,6 +273,11 @@ test('TrackHeader hides permanent track name while keeping rename input, unified
   assert.doesNotMatch(src, />\s*\{badge\}\s*</)
   assert.match(src, /data-testid="track-type-badge"/)
   assert.match(src, /resolveTrackDisplayKind\(project,\s*track\)/)
+  assert.match(src, /const\s+rawTargetKind\s*=\s*track\.type\s*===\s*"audio"\s*\?\s*"audio"\s*:\s*track\.type\s*===\s*"video"\s*\|\|\s*track\.type\s*===\s*"image"\s*\?\s*"video"\s*:\s*null/)
+  assert.match(src, /const\s+patchKind\s*=\s*resolveTrackSourcePatchKind\(track\.type,\s*displayKind\)/)
+  assert.match(src, /const\s+showSourcePatchButton\s*=\s*rawTargetKind\s*!==\s*null\s*&&\s*\(patchKind\s*!==\s*null\s*\|\|\s*isTarget\)/)
+  assert.match(src, /getTrackKindShortKey\(displayKind,\s*track\.role\)/)
+  assert.match(src, /isDefaultTrackName\(track\.name\)/)
   assert.match(src, /SquarePlay[\s\S]*Music[\s\S]*Type[\s\S]*Image[\s\S]*Shapes/)
 
   // Inline rename input stays intact when renaming from context menu
@@ -279,13 +341,29 @@ test('Track header Chinese translations stay localized without middle dot separa
     ['Unmute {0}', zhV1Editing['Unmute {0}']],
     ['Lock track', zhV1Editing['Lock track']],
     ['Unlock track', zhV1Editing['Unlock track']],
+    ['Target {0}', zhV1Editing['Target {0}']],
+    ['Target or untarget the selected track (V1/A1 style)', zhV1Editing['Target or untarget the selected track (V1/A1 style)']],
+    ['Target this track for Extract, Lift, Add Edit and Paste (Shift+T)', zhV1Editing['Target this track for Extract, Lift, Add Edit and Paste (Shift+T)']],
+    ['Track Target (Shift+T)', zhV1Editing['Track Target (Shift+T)']],
+    ['Track target {0}', zhV1Editing['Track target {0}']],
+    ['Track targeted: Extract, Lift, Add Edit and Paste act on it. Click to untarget (Shift+T)', zhV1Editing['Track targeted: Extract, Lift, Add Edit and Paste act on it. Click to untarget (Shift+T)']],
+    ['Untarget {0}', zhV1Editing['Untarget {0}']],
+    ['Untarget track', zhV1Editing['Untarget track']],
   ]
   for (const [key, val] of required) {
     assert.equal(typeof val, 'string', `Missing translation for ${key}`)
     assert.ok(val.length > 0, `Empty translation for ${key}`)
     assert.equal(val.includes('·'), false, `Translation for ${key} must not contain middle dot`)
+    if (key.includes('{0}')) {
+      assert.equal(val.includes('{0}'), true, `Translation for ${key} must preserve {0} placeholder`)
+    }
+    for (const awkward of ['瞄准', '轨迹目标', '未目标', '非目标轨道']) {
+      assert.equal(val.includes(awkward), false, `Translation for ${key} must not contain awkward term ${awkward}`)
+    }
   }
   assert.equal(zhV1Editing['Unmute {0}'].includes('释放'), false, 'Unmute {0} must use natural Chinese copy')
   assert.equal(zhV1Editing['Lock track'], '锁定轨道')
   assert.equal(zhV1Editing['Unlock track'], '解锁轨道')
+  assert.equal(zhV1Editing['Track Target (Shift+T)'], '设为目标轨道 (Shift+T)')
+  assert.equal(zhV1Editing['Track target {0}'], '切换目标轨道：{0}')
 })

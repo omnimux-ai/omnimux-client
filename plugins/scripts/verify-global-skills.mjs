@@ -33,6 +33,8 @@ export const GLOBAL_MODEL_INVOCABLE_BUDGET = 4
 /** 显式批准保持全局 `modelInvocable: true` 的高频核心技能白名单。 */
 export const ALLOWED_GLOBAL_MODEL_INVOCABLE_SKILLS = new Set([
   'clip-craft',          // 全能剪辑脚本协议核心底座
+  'clip-recreate',       // 参考视频剪辑复刻与配方套拍底座
+  'clip-motion-code',    // 像素级界面与数据代码动效底座
   'omnimux-social-data', // 公开社媒数据层统一路由底座
 ])
 

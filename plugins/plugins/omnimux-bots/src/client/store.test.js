@@ -207,6 +207,42 @@ test('readSkills and scanSkills hit /omnimux/bots/skills endpoints with expected
   ])
 })
 
+test('readEnvProfiles, saveEnvProfile, checkEnvProfile, and deleteEnvProfile hit /omnimux/bots/env-profiles endpoints', async t => {
+  const seen = []
+  const client = createBotClient({
+    events,
+    readStorage: () => undefined,
+    async fetcher(path, options = {}) {
+      seen.push({ path, method: options.method ?? 'GET', body: options.body ? JSON.parse(options.body) : undefined })
+      if (path === '/omnimux/bots' && !options.body) {
+        return Response.json({ ok: true, snapshot: { ...snapshot, envProfiles: [{ id: 'p1', name: 'Env 1' }] } })
+      }
+      if (path === '/omnimux/bots/env-profiles' && (options.method ?? 'GET') === 'GET') {
+        return Response.json({ ok: true, result: { envProfiles: [{ id: 'p1', name: 'Env 1' }] } })
+      }
+      if (path === '/omnimux/bots/env-profiles' && options.method === 'POST') {
+        return Response.json({ ok: true, result: { envProfile: { id: 'p1', name: 'Env 1' } } })
+      }
+      return Response.json({ ok: true, result: { ok: true, status: 'ready' } })
+    },
+  })
+  t.after(() => client.dispose())
+
+  await client.refresh()
+  assert.deepEqual(client.getSnapshot().envProfiles, [{ id: 'p1', name: 'Env 1' }])
+  assert.deepEqual(await client.readEnvProfiles(), [{ id: 'p1', name: 'Env 1' }])
+  assert.deepEqual(await client.saveEnvProfile({ id: 'p1', name: 'Env 1' }), { id: 'p1', name: 'Env 1' })
+  assert.deepEqual(await client.checkEnvProfile('p1'), { ok: true, status: 'ready' })
+  assert.deepEqual(await client.deleteEnvProfile('p1', { confirm: true }), { ok: true, status: 'ready' })
+  const envCalls = seen.filter(entry => entry.path.startsWith('/omnimux/bots/env-profiles'))
+  assert.deepEqual(envCalls, [
+    { path: '/omnimux/bots/env-profiles', method: 'GET', body: undefined },
+    { path: '/omnimux/bots/env-profiles', method: 'POST', body: { id: 'p1', name: 'Env 1' } },
+    { path: '/omnimux/bots/env-profiles/p1/check', method: 'POST', body: {} },
+    { path: '/omnimux/bots/env-profiles/p1', method: 'DELETE', body: { confirm: true } },
+  ])
+})
+
 test('store normalizes M2 fields, subscribes to BOTS_APPROVAL, and calls all 7 M2 subroutes with JSON headers', async t => {
   const listeners = new Map()
   const mockEvents = {

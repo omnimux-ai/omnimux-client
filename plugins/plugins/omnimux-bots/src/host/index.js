@@ -24,6 +24,7 @@ import { createRoomRelayService } from './room-relay.js'
 import { createRoomReportsService } from './room-reports.js'
 import { createRosterService } from './roster.js'
 import { createRuntimeConfig } from './runtime-config.js'
+import { MAX_ENV_PROFILES, checkEnvProfile, validateEnvProfile } from './runtime-env.js'
 import { createScheduler } from './scheduler.js'
 import { createSideChatFailureAlerter, pruneTimestampMap } from './side-chat-failure-alert.js'
 import { installToolResultNormalizer } from './tool-result-normalize.js'
@@ -894,6 +895,168 @@ async function mountRuntime(ctx, domain, options = {}) {
   }
   services.workspaceSkills = workspaceSkills
 
+  const envProfileEpochs = new Map()
+  const envProfileCheckSeqs = new Map()
+  let envCheckCounter = 0
+  const bumpEnvEpoch = (profileId) => {
+    envProfileEpochs.set(profileId, (envProfileEpochs.get(profileId) ?? 0) + 1)
+  }
+
+  const runtimeEnv = {
+    list() {
+      return Object.values(state.envProfiles ?? {}).map(item => structuredClone(item))
+    },
+    get(profileId) {
+      const key = String(profileId ?? '').trim()
+      if (!key || !Object.hasOwn(state.envProfiles ?? {}, key)) return undefined
+      return structuredClone(state.envProfiles[key])
+    },
+    async save(rawProfile) {
+      if (services.scheduler?.isReadOnly?.()) {
+        throw new BotError('readonly', 'The Bot runtime is read-only.')
+      }
+      return serialize(async () => {
+        if (closing || quarantined) throw new BotError('unavailable', 'The Bot runtime is unavailable.')
+        if (services.scheduler?.isReadOnly?.()) {
+          throw new BotError('readonly', 'The Bot runtime is read-only.')
+        }
+        const validated = await validateEnvProfile(rawProfile, {
+          teamDir: getTeamDir(),
+          dataRoots: getDataRoots(),
+          bots: state.bots,
+          privateArchives: state.privateArchives,
+          resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
+        })
+        const prevMap = state.envProfiles ?? {}
+        const existing = Object.hasOwn(prevMap, validated.id) ? prevMap[validated.id] : undefined
+        if (!existing && Object.keys(prevMap).length >= MAX_ENV_PROFILES) {
+          throw new BotError('limit', `At most ${MAX_ENV_PROFILES} runtime env profiles are allowed.`)
+        }
+        const nextUpdatedAt = existing
+          ? Math.max(validated.updatedAt, (existing.updatedAt ?? 0) + 1)
+          : validated.updatedAt
+        const definitionUnchanged = existing
+          && JSON.stringify(existing.pathPrepend) === JSON.stringify(validated.pathPrepend)
+          && JSON.stringify(existing.envVars) === JSON.stringify(validated.envVars)
+          && JSON.stringify(existing.probes) === JSON.stringify(validated.probes)
+        const nextProfile = definitionUnchanged && existing.lastCheck
+          ? { ...validated, updatedAt: nextUpdatedAt, lastCheck: structuredClone(existing.lastCheck) }
+          : { ...validated, updatedAt: nextUpdatedAt }
+        await commitDirect({
+          ...state,
+          envProfiles: { ...prevMap, [nextProfile.id]: nextProfile },
+        })
+        bumpEnvEpoch(nextProfile.id)
+        return structuredClone(nextProfile)
+      })
+    },
+    async delete(profileId, { confirm } = {}) {
+      if (services.scheduler?.isReadOnly?.()) {
+        throw new BotError('readonly', 'The Bot runtime is read-only.')
+      }
+      if (confirm !== true) {
+        throw new BotError('invalid', 'Deleting an env profile requires confirm: true.')
+      }
+      const key = String(profileId ?? '').trim()
+      return serialize(async () => {
+        if (closing || quarantined) throw new BotError('unavailable', 'The Bot runtime is unavailable.')
+        if (services.scheduler?.isReadOnly?.()) {
+          throw new BotError('readonly', 'The Bot runtime is read-only.')
+        }
+        const prevMap = state.envProfiles ?? {}
+        if (!key || !Object.hasOwn(prevMap, key)) {
+          throw new BotError('not-found', `Runtime env profile "${key}" not found.`)
+        }
+        const nextProfiles = { ...prevMap }
+        delete nextProfiles[key]
+        const nextBots = { ...state.bots }
+        let clearedBots = 0
+        for (const [botId, entry] of Object.entries(nextBots)) {
+          if (entry?.envProfileId === key) {
+            const copy = { ...entry }
+            delete copy.envProfileId
+            nextBots[botId] = copy
+            if (entry.private !== true) clearedBots += 1
+          }
+        }
+        const nextRooms = { ...(state.rooms ?? {}) }
+        let clearedRooms = 0
+        for (const [roomId, entry] of Object.entries(nextRooms)) {
+          if (entry?.envProfileId === key) {
+            const copy = { ...entry }
+            delete copy.envProfileId
+            nextRooms[roomId] = copy
+            clearedRooms += 1
+          }
+        }
+        await commitDirect({
+          ...state,
+          envProfiles: nextProfiles,
+          bots: nextBots,
+          rooms: nextRooms,
+        })
+        bumpEnvEpoch(key)
+        return { ok: true, deleted: true, id: key, clearedBots, clearedRooms }
+      })
+    },
+    async check(profileId, { timeoutMs, signal } = {}) {
+      if (services.scheduler?.isReadOnly?.()) {
+        throw new BotError('readonly', 'The Bot runtime is read-only.')
+      }
+      const key = String(profileId ?? '').trim()
+      const target = this.get(key)
+      if (!target) throw new BotError('not-found', `Runtime env profile "${key}" not found.`)
+      const startEpoch = envProfileEpochs.get(key) ?? 0
+      const checkSeq = ++envCheckCounter
+      envProfileCheckSeqs.set(key, checkSeq)
+      // Execute declarative subprocess probes outside the serialized state lock.
+      const result = await checkEnvProfile(target, {
+        dataRoots: getDataRoots(),
+        teamDir: getTeamDir(),
+        bots: structuredClone(state.bots),
+        privateArchives: structuredClone(state.privateArchives ?? []),
+        resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        ...(signal ? { signal } : {}),
+      })
+      return serialize(async () => {
+        if (closing || quarantined || services.scheduler?.isReadOnly?.()) return { ...result, stale: true }
+        const prevMap = state.envProfiles ?? {}
+        const current = Object.hasOwn(prevMap, key) ? prevMap[key] : undefined
+        const currentEpoch = envProfileEpochs.get(key) ?? 0
+        if (
+          !current
+          || currentEpoch !== startEpoch
+          || current.updatedAt !== target.updatedAt
+          || envProfileCheckSeqs.get(key) !== checkSeq
+          || signal?.aborted
+        ) {
+          return { ...result, stale: true }
+        }
+        const updatedProfile = { ...current, lastCheck: result }
+        await commitDirect({
+          ...state,
+          envProfiles: { ...prevMap, [key]: updatedProfile },
+        })
+        return result
+      })
+    },
+    effectiveProfileOf(sessionId) {
+      const owner = owned.get(sessionId)
+      if (!owner || owner.blocked || !owner.bot) return undefined
+      const map = state.envProfiles ?? {}
+      if (owner.bot.envProfileId && Object.hasOwn(map, owner.bot.envProfileId)) {
+        return map[owner.bot.envProfileId]
+      }
+      if (owner.bot.private === true) return undefined
+      if (owner.groupMember && owner.room?.envProfileId && Object.hasOwn(map, owner.room.envProfileId)) {
+        return map[owner.room.envProfileId]
+      }
+      return undefined
+    },
+  }
+  services.runtimeEnv = runtimeEnv
+
   const { handleHttpRequest } = createRuntimeHttpHandler({
     snapshot,
     run: actions.run,
@@ -906,6 +1069,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     isMain: botId => roster.isMain(botId),
     extraDirsOfSession: extraFolders.extraDirsOfSession,
     botOf: botId => state.bots?.[botId],
+    effectiveEnvProfileOf: sid => runtimeEnv.effectiveProfileOf(sid),
   })
   const serializedRoster = Object.freeze({
     ...roster,
@@ -937,6 +1101,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     ownerOf: sessionId => owned.get(sessionId),
     roster: serializedRoster,
     runtimeConfig,
+    runtimeEnv,
     extraFolders,
     getTeamDir,
     getDataRoots,

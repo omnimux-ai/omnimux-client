@@ -24,6 +24,7 @@ export function mountBotTeamTools(ctx, {
   ownerOf,
   roster,
   runtimeConfig,
+  runtimeEnv,
   extraFolders,
   getTeamDir,
   getDataRoots,
@@ -164,6 +165,7 @@ export function mountBotTeamTools(ctx, {
       work_dir: { type: 'string', description: 'Optional full path for the Bot working folder.' },
       extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Optional list of up to 8 extra folders.' },
       skill_dirs: { type: 'array', items: { type: 'string' }, description: 'Optional list of up to 8 workspace or skill folders to bind.' },
+      env_profile: { type: 'string', description: 'Optional shared runtime env profile id.' },
       section_id: { type: 'string', description: 'Optional sidebar section id or name.' },
       avatar: { type: 'string', description: `Optional silhouette code g1:<variant>.<accessory>.<outfit>.<eye>. variant: ${AVATAR_VARIANTS.join('|')}; accessory: ${AVATAR_ACCESSORIES.join('|')}; outfit: ${AVATAR_OUTFITS.join('|')}; eye: ${AVATAR_EYES.join('|')}. Omit for an automatic one.` },
     },
@@ -232,6 +234,7 @@ export function mountBotTeamTools(ctx, {
             : (owner.bot.workDir ? { workDir: owner.bot.workDir } : {}))),
         ...(extraDirs !== undefined ? { extraDirs } : {}),
         ...(skillDirs !== undefined ? { skillDirs } : {}),
+        ...(args.env_profile !== undefined ? { envProfileId: args.env_profile } : {}),
         ...(args.section_id !== undefined ? { section: args.section_id } : {}),
         ...(typeof args.avatar === 'string' && args.avatar.trim() !== '' ? { avatar: args.avatar } : {}),
         createdBy: owner.bot.id,
@@ -257,6 +260,7 @@ export function mountBotTeamTools(ctx, {
       work_dir: { type: 'string', description: 'Working folder path, or empty string to reset.' },
       extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Replacement list of up to 8 extra folders.' },
       skill_dirs: { type: 'array', items: { type: 'string' }, description: 'Replacement list of up to 8 bound skill folders.' },
+      env_profile: { type: 'string', description: 'Shared runtime env profile id, or empty string to clear.' },
       section_id: { type: 'string', description: 'Sidebar section id or name, or empty string to clear (Main Bot only).' },
       avatar: { type: 'string', description: 'Silhouette code in the same g1:variant.accessory.outfit.eye format as omnimux_bot_create.' },
     },
@@ -338,6 +342,7 @@ export function mountBotTeamTools(ctx, {
         ...(moving ? { workDir: workDir ?? null } : {}),
         ...(extraDirs !== undefined ? { extraDirs } : {}),
         ...(skillDirs !== undefined ? { skillDirs } : {}),
+        ...(args.env_profile !== undefined ? { envProfileId: args.env_profile } : {}),
         ...(args.section_id !== undefined ? { section: args.section_id } : {}),
         ...(typeof args.avatar === 'string' && args.avatar.trim() !== '' ? { avatar: args.avatar } : {}),
       }, { actor: owner.bot.id })
@@ -532,6 +537,85 @@ export function mountBotTeamTools(ctx, {
     },
   })
 
+  const envTool = defineTool({
+    name: 'omnimux_bot_env',
+    description: 'List, inspect, verify, or (Main Bot only) save/delete shared non-secret runtime environment profiles and declarative probes.',
+    parameters: {
+      action: { type: 'string', required: true, enum: ['list', 'get', 'save', 'delete', 'check'], description: 'Operation to perform.' },
+      id: { type: 'string', description: 'Profile id for get, save, delete, or check.' },
+      name: { type: 'string', description: 'Display name when saving.' },
+      description: { type: 'string', description: 'Optional description when saving.' },
+      path_prepend: { type: 'array', items: { type: 'string' }, description: 'Absolute dirs prepended to PATH (max 8).' },
+      env_vars: { type: 'object', additionalProperties: true, description: 'Non-secret string env vars (max 32).' },
+      probes: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'Declarative binary, python_module, or path_exists probes (max 12).' },
+      confirm: { type: 'boolean', description: 'Must be true to delete a profile.' },
+    },
+    isConcurrencySafe: args => ['list', 'get'].includes(args?.action),
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: String(value) }],
+    },
+    async execute(args, exec) {
+      const owner = resolveOwner(exec?.agent)
+      if (!owner) throw new BotError('stale', 'Only active team Bot sessions can call omnimux_bot_env.')
+      if (!runtimeEnv) throw new BotError('unavailable', 'Runtime environment service is unavailable.')
+      const action = args?.action
+      if (action === 'list') {
+        const profiles = runtimeEnv.list()
+        if (profiles.length === 0) return 'No runtime environment profiles configured.'
+        return profiles.map((p) => {
+          const status = p.lastCheck?.status ?? 'unchecked'
+          const count = Array.isArray(p.probes) ? p.probes.length : 0
+          return `- ${p.name} (id: ${p.id}, status: ${status}, probes: ${count})`
+        }).join('\n')
+      }
+      if (action === 'get') {
+        const id = String(args?.id ?? '').trim()
+        if (!id) throw new BotError('invalid', 'id is required for action="get".')
+        const profile = runtimeEnv.get(id)
+        if (!profile) throw new BotError('not-found', `Runtime env profile "${id}" not found.`)
+        return JSON.stringify(profile, null, 2)
+      }
+      if (action === 'check') {
+        const id = String(args?.id ?? '').trim()
+        if (!id) throw new BotError('invalid', 'id is required for action="check".')
+        const checked = await runtimeEnv.check(id, { signal: exec?.signal })
+        return JSON.stringify(checked, null, 2)
+      }
+      if (action === 'save') {
+        if (!roster.isMain(owner.bot.id)) {
+          throw new BotError('forbidden', 'Only a Main Bot can save runtime env profiles.')
+        }
+        const saved = await runtimeEnv.save({
+          id: args?.id,
+          name: args?.name,
+          description: args?.description,
+          pathPrepend: args?.path_prepend ?? args?.pathPrepend ?? [],
+          envVars: args?.env_vars ?? args?.envVars ?? {},
+          probes: args?.probes ?? [],
+        })
+        return JSON.stringify(saved, null, 2)
+      }
+      if (action === 'delete') {
+        if (!roster.isMain(owner.bot.id)) {
+          throw new BotError('forbidden', 'Only a Main Bot can delete runtime env profiles.')
+        }
+        const id = String(args?.id ?? '').trim()
+        if (!id) throw new BotError('invalid', 'id is required for action="delete".')
+        if (args?.confirm !== true) {
+          return JSON.stringify({
+            ok: false,
+            error: 'confirmation-required',
+            message: 'Deleting an env profile clears its bindings on Bots and groups. Pass confirm: true to proceed.',
+          })
+        }
+        const removed = await runtimeEnv.delete(id, { confirm: true })
+        return JSON.stringify(removed, null, 2)
+      }
+      throw new BotError('invalid', `Unsupported action "${String(action ?? '')}".`)
+    },
+  })
+
   const entries = [
     { def: listTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
     { def: createTool, when: ({ agent }) => isMainCaller(agent) },
@@ -540,6 +624,7 @@ export function mountBotTeamTools(ctx, {
     { def: listModelsTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
     { def: deleteSectionTool, when: ({ agent }) => isMainCaller(agent) },
     { def: workspaceSkillsTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
+    { def: envTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
   ]
   const definitions = entries.map(entry => entry.def)
   const disposers = entries.map(entry => registerBotTool(ctx.tools, entry.def, entry.when))

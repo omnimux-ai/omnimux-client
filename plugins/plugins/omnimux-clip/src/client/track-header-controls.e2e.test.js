@@ -394,3 +394,163 @@ test('E2E: real Chromium layout keeps icon-only badges, always-visible Lock/Visi
     }
   }
 })
+
+test('E2E: coarse-pointer touch media preserves 22px compact controls and ::after hit expansion', () => {
+  const bundle = readFileSync(bundlePath, 'utf8')
+  const sheetOrder = [
+    'openreel/web/components/editor/reference-workspace.css',
+    'openreel/web/components/editor/mobile/mobile-timeline.css',
+    'openreel/web/components/editor/editor-responsive.css',
+    'openreel/web/index.css',
+    'theme/dsw-map.css',
+    'theme/track-header.css',
+    'simple-mode/simple-mode.css',
+    'theme/apple-hig.css',
+    'presence/agent-presence.css',
+  ]
+  const responsiveCss = extractInjectedCss(bundle, 'openreel/web/components/editor/editor-responsive.css')
+  const trackHeaderCss = extractInjectedCss(bundle, 'theme/track-header.css')
+  const coarseMediaRe = /@media\s*\(\s*hover\s*:\s*none\s*\)\s*and\s*\(\s*pointer\s*:\s*coarse\s*\)/gi
+  assert.match(responsiveCss, coarseMediaRe, 'editor-responsive.css must contain coarse-pointer media rule')
+  assert.match(trackHeaderCss, coarseMediaRe, 'track-header.css must contain coarse-pointer media rule')
+
+  const extracted = sheetOrder.map((rel) =>
+    extractInjectedCss(bundle, rel).replace(coarseMediaRe, '@media all'),
+  )
+  const hostVars = `
+    .openreel-studio-root[data-theme="dark"] {
+      --dsw-alias-bg-base: #151517;
+      --dsw-alias-bg-layer-1: #232324;
+      --dsw-alias-bg-layer-2: #2c2c2e;
+      --dsw-alias-label-primary: #f9fafb;
+      --dsw-alias-label-secondary: #cfd3d6;
+      --dsw-alias-label-tertiary: #adb2b8;
+      --dsw-alias-border-l2: rgba(255,255,255,0.12);
+      --dsw-alias-border-l3: rgba(255,255,255,0.16);
+    }
+    .openreel-studio-root[data-theme="light"] {
+      --dsw-alias-bg-base: #ffffff;
+      --dsw-alias-bg-layer-1: #ffffff;
+      --dsw-alias-bg-layer-2: #ffffff;
+      --dsw-alias-label-primary: #0f1115;
+      --dsw-alias-label-secondary: #61666b;
+      --dsw-alias-label-tertiary: #81858c;
+      --dsw-alias-border-l2: rgba(0,0,0,0.10);
+      --dsw-alias-border-l3: rgba(0,0,0,0.12);
+    }
+  `
+  const probeReset = `:where(.openreel-studio-root, .openreel-studio-root *) { box-sizing: content-box; }`
+  const styles = [probeReset, hostVars, ...extracted, CLIP_CSS].join('\n')
+  const scenarios = [
+    { id: 'compact-dark-390', width: 390, theme: 'dark', compact: true, uiMode: 'simple' },
+    { id: 'compact-light-760', width: 760, theme: 'light', compact: true, uiMode: 'simple' },
+  ]
+  const html = scenarios.map(buildScenario).join('\n')
+
+  const measured = runStyleDomProbe({
+    name: 'clip-track-header-coarse',
+    viewportHeight: 1000,
+    styles,
+    html,
+    measure: () => {
+      const out = []
+      for (const id of ['compact-dark-390', 'compact-light-760']) {
+        const root = document.getElementById(id)
+        const rows = [...root.querySelectorAll('[data-timeline-track-header]')].filter((row) => row.dataset.renaming !== 'true').map((row) => {
+          const badge = row.querySelector('[data-testid="track-type-badge"]')
+          const badgeRect = badge.getBoundingClientRect()
+          const badgeStyle = getComputedStyle(badge)
+          const badgeAfter = getComputedStyle(badge, '::after')
+          const controls = row.querySelector('.workspace-track-controls')
+          const buttons = [...controls.querySelectorAll('button.clip-track-action-btn')].filter((b) => getComputedStyle(b).display !== 'none')
+          let overlap = false
+          for (let i = 0; i < buttons.length; i++) {
+            for (let j = i + 1; j < buttons.length; j++) {
+              const a = buttons.at(i).getBoundingClientRect()
+              const b = buttons.at(j).getBoundingClientRect()
+              if (!(a.right <= b.left + 0.5 || b.right <= a.left + 0.5)) overlap = true
+            }
+          }
+          const rowRect = row.getBoundingClientRect()
+          const metrics = buttons.map((btn) => {
+            const st = getComputedStyle(btn)
+            const after = getComputedStyle(btn, '::after')
+            const r = btn.getBoundingClientRect()
+            return {
+              w: r.width,
+              h: r.height,
+              minW: st.minWidth,
+              minH: st.minHeight,
+              pos: st.position,
+              afterContent: after.content,
+              afterPos: after.position,
+              afterTop: after.top,
+              afterBottom: after.bottom,
+              afterLeft: after.left,
+              afterRight: after.right,
+              overflowRight: r.right > rowRect.right + 0.5,
+            }
+          })
+          return {
+            kind: row.dataset.trackKind,
+            badgeIsButton: badge.tagName === 'BUTTON',
+            badgeW: badgeRect.width,
+            badgeH: badgeRect.height,
+            badgeMinW: badgeStyle.minWidth,
+            badgeMinH: badgeStyle.minHeight,
+            badgePos: badgeStyle.position,
+            badgeAfterContent: badgeAfter.content,
+            badgeAfterPos: badgeAfter.position,
+            badgeAfterTop: badgeAfter.top,
+            badgeAfterBottom: badgeAfter.bottom,
+            badgeAfterLeft: badgeAfter.left,
+            badgeAfterRight: badgeAfter.right,
+            overlap,
+            buttons: metrics,
+          }
+        })
+        out.push({
+          id,
+          rootOverflow: root.scrollWidth > root.clientWidth + 1,
+          rows,
+        })
+      }
+      return out
+    },
+  })
+
+  for (const s of scenarios) {
+    const res = measured.find((item) => item.id === s.id)
+    assert.ok(res, `Missing coarse-pointer result for ${s.id}`)
+    assert.equal(res.rootOverflow, false, `${s.id} overflows under coarse pointer`)
+    for (const row of res.rows) {
+      assert.ok(Math.abs(row.badgeW - 20) <= 1 && Math.abs(row.badgeH - 20) <= 1, `${s.id} ${row.kind} badge inflated under coarse pointer: ${row.badgeW}x${row.badgeH}`)
+      assert.equal(row.badgeMinW, '0px', `${s.id} ${row.kind} badge min-width must remain 0px`)
+      assert.equal(row.badgeMinH, '0px', `${s.id} ${row.kind} badge min-height must remain 0px`)
+      assert.equal(row.badgePos, 'relative', `${s.id} ${row.kind} badge must anchor ::after`)
+      if (row.badgeIsButton) {
+        assert.notEqual(row.badgeAfterContent, 'none', `${s.id} ${row.kind} badge ::after hit zone missing`)
+        assert.equal(row.badgeAfterPos, 'absolute', `${s.id} ${row.kind} badge ::after must be absolute`)
+        assert.equal(row.badgeAfterTop, '-6px')
+        assert.equal(row.badgeAfterBottom, '-6px')
+        assert.equal(row.badgeAfterLeft, '-1px')
+        assert.equal(row.badgeAfterRight, '-1px')
+      }
+      assert.equal(row.overlap, false, `${s.id} ${row.kind} buttons overlap under coarse pointer`)
+      assert.ok(row.buttons.length >= 2, `${s.id} ${row.kind} expected visible track action buttons`)
+      for (const btn of row.buttons) {
+        assert.ok(Math.abs(btn.w - 22) <= 1 && Math.abs(btn.h - 22) <= 1, `${s.id} ${row.kind} button size inflated: ${btn.w}x${btn.h}`)
+        assert.equal(btn.minW, '0px', `${s.id} ${row.kind} min-width must remain 0px`)
+        assert.equal(btn.minH, '0px', `${s.id} ${row.kind} min-height must remain 0px`)
+        assert.equal(btn.pos, 'relative', `${s.id} ${row.kind} button must anchor ::after`)
+        assert.notEqual(btn.afterContent, 'none', `${s.id} ${row.kind} ::after hit zone missing`)
+        assert.equal(btn.afterPos, 'absolute', `${s.id} ${row.kind} ::after must be absolute`)
+        assert.equal(btn.afterTop, '-6px')
+        assert.equal(btn.afterBottom, '-6px')
+        assert.equal(btn.afterLeft, '-1px')
+        assert.equal(btn.afterRight, '-1px')
+        assert.equal(btn.overflowRight, false, `${s.id} ${row.kind} button overflows header right edge`)
+      }
+    }
+  }
+})

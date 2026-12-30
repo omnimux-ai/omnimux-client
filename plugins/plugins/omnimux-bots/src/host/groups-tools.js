@@ -74,6 +74,7 @@ export function createGroupTools({
       work_dir: { type: 'string', description: 'Optional shared working directory.' },
       extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Up to 8 extra readable/writable directories.' },
       skill_dirs: { type: 'array', items: { type: 'string' }, description: 'Up to 8 shared workspace or skill folders.' },
+      env_profile: { type: 'string', description: 'Optional shared runtime env profile id.' },
       section: { type: 'string', description: 'Optional sidebar section name or ID.' },
     },
     output: {
@@ -95,6 +96,7 @@ export function createGroupTools({
         ...(args?.work_dir !== undefined ? { work_dir: args.work_dir } : {}),
         ...(args?.extra_dirs !== undefined ? { extra_dirs: args.extra_dirs } : {}),
         ...(args?.skill_dirs !== undefined ? { skill_dirs: args.skill_dirs } : {}),
+        ...(args?.env_profile !== undefined ? { env_profile: args.env_profile } : {}),
         ...(args?.section !== undefined ? { section: args.section } : {}),
       }
       const room = await createGroup(createPatch, { exec: { ...context, name: 'omnimux_bot_group_create' }, actor: 'bot' })
@@ -117,6 +119,7 @@ export function createGroupTools({
       work_dir: { type: 'string', description: 'Working dir (Main Bot only).' },
       extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Extra dirs (Main Bot only).' },
       skill_dirs: { type: 'array', items: { type: 'string' }, description: 'Skill folders (Main Bot only).' },
+      env_profile: { type: 'string', description: 'Shared env profile id (Main Bot only; empty clears).' },
       section: { type: 'string', description: 'Sidebar section (Main Bot only).' },
     },
     output: {
@@ -137,10 +140,13 @@ export function createGroupTools({
         || args?.extraDirs !== undefined
         || args?.skill_dirs !== undefined
         || args?.skillDirs !== undefined
+        || args?.env_profile !== undefined
+        || args?.envProfile !== undefined
+        || args?.envProfileId !== undefined
         || args?.section !== undefined
         || args?.sectionId !== undefined
       if (touchesHostConfig && !isMain?.(owner?.bot?.id)) {
-        throw new BotError('forbidden', 'Only a Main Bot can change group work_dir, extra_dirs, skill_dirs, or section.')
+        throw new BotError('forbidden', 'Only a Main Bot can change group work_dir, extra_dirs, skill_dirs, env_profile, or section.')
       }
       const updatePatch = {
         ...(args?.name !== undefined ? { name: args.name } : {}),
@@ -153,6 +159,7 @@ export function createGroupTools({
         ...(args?.work_dir !== undefined ? { work_dir: args.work_dir } : {}),
         ...(args?.extra_dirs !== undefined ? { extra_dirs: args.extra_dirs } : {}),
         ...(args?.skill_dirs !== undefined ? { skill_dirs: args.skill_dirs } : {}),
+        ...(args?.env_profile !== undefined ? { env_profile: args.env_profile } : {}),
         ...(args?.section !== undefined ? { section: args.section } : {}),
       }
       const updated = await updateGroup(room.id, updatePatch, { exec: { ...context, name: 'omnimux_bot_group_update' }, actor: 'bot' })

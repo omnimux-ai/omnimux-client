@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   SURFACE_MAP,
+  decideStandaloneClipFollow,
   decideSurfaceFollow,
   isAutoFollowEnabled,
   isUserTakeover,
@@ -303,5 +304,182 @@ describe('Surface follow · 宿主挂载', () => {
         assert.deepEqual(decision, { action: 'skip', code: 'not-a-surface-tool' }, `${previewTool} 不属于自动跟随工作面`)
       }
     }
+  })
+})
+
+describe('Surface follow - 独立剪辑受控前台切换', () => {
+  const baseFollow = () => ({ enabled: true, followedClipProjects: new Set() })
+  const standaloneEditResult = (overrides = {}) => ({
+    isError: false,
+    value: {
+      mode: 'standalone',
+      executionMode: 'headless',
+      persisted: true,
+      validateOnly: false,
+      projectId: 'clip_standalone_1',
+      ...overrides,
+    },
+  })
+
+  it('独立工程无头 clip_edit 实际落盘后切至独立视频剪辑页签并携带精确 projectId', async () => {
+    const handlers = new Map()
+    const ctx = { on: (ev, fn) => { handlers.set(ev, fn); return () => handlers.delete(ev) } }
+    const rpcCalls = []
+    let current = { panelOpen: true, tabId: 'omnimux-workflow:canvas' }
+    const mailbox = {
+      getActiveView: (sid) => ({
+        ok: true,
+        stale: false,
+        sessionId: sid || 's1',
+        uiContext: { sessionId: sid || 's1', surface: current, view: { kind: 'canvas', extra: { workspaceId: 'ws_empty', canvasState: 'empty', canvasNodeCount: 0 } } },
+      }),
+      sendRpc: async (payload) => { rpcCalls.push(payload); current = { ...current, tabId: payload.tabId }; return { ok: true, applied: true } },
+    }
+    mountSurfaceFollow(ctx, { mailbox })
+
+    await handlers.get('tools/execute')(
+      { name: 'default_api:clip_edit', turn: 1, agent: { session: { id: 's1' } } },
+      async () => standaloneEditResult(),
+    )
+    assert.equal(rpcCalls.length, 1)
+    assert.equal(rpcCalls[0].method, 'open')
+    assert.equal(rpcCalls[0].tabId, 'omnimux-clip:studio')
+    assert.equal(rpcCalls[0].auto, true)
+    assert.equal(rpcCalls[0].view?.clip?.mode, 'standalone')
+    assert.equal(rpcCalls[0].view?.clip?.projectId, 'clip_standalone_1')
+    assert.equal(rpcCalls[0].meta?.clip?.projectId, 'clip_standalone_1')
+    assert.equal(rpcCalls[0].view?.clip?.requestId, rpcCalls[0].requestId)
+
+    // 同轮同工程防抖：再次落盘不重复切换
+    await handlers.get('tools/execute')(
+      { name: 'clip_edit', turn: 1, agent: { session: { id: 's1' } } },
+      async () => standaloneEditResult(),
+    )
+    assert.equal(rpcCalls.length, 1)
+
+    // 同轮不同独立工程允许切换一次
+    await handlers.get('tools/execute')(
+      { name: 'clip_edit', turn: 1, agent: { session: { id: 's1' } } },
+      async () => standaloneEditResult({ projectId: 'clip_standalone_2' }),
+    )
+    assert.equal(rpcCalls.length, 2)
+    assert.equal(rpcCalls[1].view?.clip?.projectId, 'clip_standalone_2')
+  })
+
+  it('clip_edit 开始前视口尚未登记、执行期间连上时，返回后仍完成独立剪辑自动切换', async () => {
+    const handlers = new Map()
+    const ctx = { on: (ev, fn) => { handlers.set(ev, fn); return () => handlers.delete(ev) } }
+    const rpcCalls = []
+    let connected = false
+    const mailbox = {
+      getActiveView: (sid) => (connected
+        ? {
+            ok: true,
+            stale: false,
+            sessionId: sid || 's1',
+            uiContext: { sessionId: sid || 's1', surface: { panelOpen: true, tabId: 'omnimux-workflow:canvas' } },
+          }
+        : { ok: true, stale: true, sessionId: sid || 's1', uiContext: null }),
+      sendRpc: async (payload) => { rpcCalls.push(payload); return { ok: true, applied: true } },
+    }
+    mountSurfaceFollow(ctx, { mailbox })
+
+    await handlers.get('tools/execute')(
+      { name: 'clip_edit', turn: 1, agent: { session: { id: 's1' } } },
+      async () => {
+        connected = true
+        return standaloneEditResult({ projectId: 'clip_late_viewport' })
+      },
+    )
+    assert.equal(rpcCalls.length, 1)
+    assert.equal(rpcCalls[0].tabId, 'omnimux-clip:studio')
+    assert.equal(rpcCalls[0].view?.clip?.projectId, 'clip_late_viewport')
+  })
+
+  it('严格拦截画布绑定、只读/预演/草稿/无变更提交、错误回执、活跃画布 Portal、后台会话、折叠态与用户接管', () => {
+    const base = {
+      follow: baseFollow(),
+      toolName: 'clip_edit',
+      result: standaloneEditResult(),
+      turn: 1,
+      sessionId: 's1',
+      foregroundSessionId: 's1',
+      activeTabId: 'omnimux-workflow:canvas',
+      activeClipProjectId: null,
+      panelOpen: true,
+      canvasClipActive: false,
+    }
+
+    assert.deepEqual(decideStandaloneClipFollow({ ...base, toolName: 'clip_list' }), { action: 'skip', code: 'not-standalone-clip-write' })
+    assert.deepEqual(decideStandaloneClipFollow({ ...base, toolName: 'clip_create' }), { action: 'skip', code: 'not-standalone-clip-write' })
+    assert.deepEqual(decideStandaloneClipFollow({ ...base, result: { isError: true, value: base.result.value } }), { action: 'skip', code: 'tool-error' })
+    assert.deepEqual(decideStandaloneClipFollow({ ...base, result: standaloneEditResult({ mode: 'canvas' }) }), { action: 'skip', code: 'canvas-bound-clip' })
+    assert.deepEqual(decideStandaloneClipFollow({ ...base, result: standaloneEditResult({ validateOnly: true, persisted: false }) }), { action: 'skip', code: 'not-persisted-standalone-edit' })
+    assert.deepEqual(decideStandaloneClipFollow({ ...base, result: standaloneEditResult({ persisted: false }) }), { action: 'skip', code: 'not-persisted-standalone-edit' })
+    assert.deepEqual(decideStandaloneClipFollow({ ...base, result: standaloneEditResult({ compactedNoop: true, persisted: false }) }), { action: 'skip', code: 'not-persisted-standalone-edit' })
+    assert.deepEqual(decideStandaloneClipFollow({ ...base, result: standaloneEditResult({ executionMode: 'live' }) }), { action: 'skip', code: 'not-persisted-standalone-edit' })
+    assert.deepEqual(decideStandaloneClipFollow({ ...base, canvasClipActive: true }), { action: 'skip', code: 'canvas-clip-active' })
+    assert.deepEqual(decideStandaloneClipFollow({ ...base, panelOpen: false }), { action: 'skip', code: 'panel-collapsed' })
+    assert.deepEqual(decideStandaloneClipFollow({ ...base, foregroundSessionId: 's2' }), { action: 'skip', code: 'background-session' })
+    assert.deepEqual(
+      decideStandaloneClipFollow({ ...base, activeTabId: 'omnimux-clip:studio', activeClipProjectId: 'clip_standalone_1' }),
+      { action: 'skip', code: 'already-active' },
+    )
+    assert.deepEqual(
+      decideStandaloneClipFollow({ ...base, follow: { enabled: false, followedClipProjects: new Set() } }),
+      { action: 'skip', code: 'disabled' },
+    )
+    assert.deepEqual(
+      decideStandaloneClipFollow({ ...base, follow: { enabled: true, mutedSessionId: 's1', mutedTurn: 1, followedClipProjects: new Set() } }),
+      { action: 'skip', code: 'user-took-over' },
+    )
+    assert.equal(
+      decideStandaloneClipFollow({ ...base, activeTabId: 'omnimux-clip:studio', activeClipProjectId: 'clip_other' }).action,
+      'switch',
+    )
+  })
+
+  it('sendRpc 返回未生效时不写入去重或接管状态，stale 视口跳过独立剪辑自动切换', async () => {
+    const handlers = new Map()
+    const ctx = { on: (ev, fn) => { handlers.set(ev, fn); return () => handlers.delete(ev) } }
+    const rpcCalls = []
+    let stale = false
+    let nextAck = { ok: true, applied: false, code: 'panel-collapsed' }
+    const mailbox = {
+      getActiveView: (sid) => ({
+        ok: true,
+        stale,
+        sessionId: sid || 's1',
+        uiContext: { sessionId: sid || 's1', surface: { panelOpen: true, tabId: 'omnimux-workflow:canvas' } },
+      }),
+      sendRpc: async (payload) => {
+        rpcCalls.push(payload)
+        return nextAck
+      },
+    }
+    mountSurfaceFollow(ctx, { mailbox })
+
+    // 首次未生效：不得记录 followedClipProjects / lastAutoTabId
+    await handlers.get('tools/execute')(
+      { name: 'clip_edit', turn: 1, agent: { session: { id: 's1' } } },
+      async () => standaloneEditResult({ projectId: 'clip_retry_ok' }),
+    )
+    assert.equal(rpcCalls.length, 1)
+
+    // 同轮第二次若生效，仍允许正常切换，也不会因上次未生效误判用户接管
+    nextAck = { ok: true, applied: true, code: 'opened' }
+    await handlers.get('tools/execute')(
+      { name: 'clip_edit', turn: 1, agent: { session: { id: 's1' } } },
+      async () => standaloneEditResult({ projectId: 'clip_retry_ok' }),
+    )
+    assert.equal(rpcCalls.length, 2)
+
+    // 视口已过期时必须跳过自动切换
+    stale = true
+    await handlers.get('tools/execute')(
+      { name: 'clip_edit', turn: 1, agent: { session: { id: 's1' } } },
+      async () => standaloneEditResult({ projectId: 'clip_stale_skip' }),
+    )
+    assert.equal(rpcCalls.length, 2)
   })
 })

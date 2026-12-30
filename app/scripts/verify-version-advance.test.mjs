@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  assertChannelVersionCompatible,
+  assertMonotonicRollout,
   assertRemoteVersionAdvances,
+  assertStopBleedRollback,
   assertVersionAdvances,
   channelForVersion,
   compareVersions,
+  fetchLiveManifest,
   fetchLiveVersion,
   parseVersion,
 } from './verify-version-advance.mjs'
@@ -131,5 +135,163 @@ test('enforces the live CDN version through the injected fetch', async () => {
       log: () => {},
     }),
     /must advance/,
+  )
+})
+
+test('decouples channel admission so plain SemVer can promote to beta then stable', () => {
+  assert.equal(assertChannelVersionCompatible('2.0.45', 'beta'), 'beta')
+  assert.equal(assertChannelVersionCompatible('2.0.45', 'stable'), 'stable')
+  assert.equal(assertChannelVersionCompatible('2.0.45', 'next'), 'next')
+  assert.equal(assertChannelVersionCompatible('2.0.45-beta.1', 'beta'), 'beta')
+  assert.equal(assertChannelVersionCompatible('2.0.45-beta', 'beta'), 'beta')
+  assert.throws(() => assertChannelVersionCompatible('2.0.45-beta.1', 'stable'), /prerelease suffix/)
+  assert.throws(() => assertChannelVersionCompatible('2.0.45-next.1', 'beta'), /incompatible/)
+  assert.throws(() => assertChannelVersionCompatible('2.0.45-beta.01', 'beta'), /incompatible/)
+  assert.throws(() => assertChannelVersionCompatible('2.0.45', 'nightly'), /unknown channel/)
+})
+
+test('fetchLiveManifest prefers v2, falls back to v1 on 404, returns null on double 404, and fails closed', async () => {
+  const v2Payload = { schemaVersion: 2, product: 'omnimux', version: '2.0.45', channel: 'stable', rollout: { percentage: 10, salt: '2.0.45-stable' } }
+  const liveV2 = await fetchLiveManifest({
+    channel: 'stable',
+    fetchImpl: async url => url.includes('/v2/')
+      ? { status: 200, ok: true, statusText: 'OK', json: async () => v2Payload }
+      : { status: 404, ok: false, statusText: 'Not Found' },
+    timeoutMs: 100,
+  })
+  assert.equal(liveV2.source, 'v2')
+  assert.equal(liveV2.version, '2.0.45')
+  assert.equal(liveV2.manifest.rollout.percentage, 10)
+
+  const liveV1 = await fetchLiveManifest({
+    channel: 'beta',
+    fetchImpl: async url => url.includes('/v2/')
+      ? { status: 404, ok: false, statusText: 'Not Found' }
+      : manifestResponse('2.0.44-beta.1', 'beta'),
+    timeoutMs: 100,
+  })
+  assert.equal(liveV1.source, 'v1')
+  assert.equal(liveV1.version, '2.0.44-beta.1')
+
+  const none = await fetchLiveManifest({
+    channel: 'stable',
+    fetchImpl: async () => ({ status: 404, ok: false, statusText: 'Not Found' }),
+    timeoutMs: 100,
+  })
+  assert.equal(none, null)
+
+  await assert.rejects(
+    fetchLiveManifest({
+      channel: 'stable',
+      fetchImpl: async () => ({ status: 500, ok: false, statusText: 'Server Error' }),
+      timeoutMs: 100,
+    }),
+    /HTTP 500/,
+  )
+  await assert.rejects(
+    fetchLiveManifest({
+      channel: 'stable',
+      fetchImpl: async () => ({ status: 200, ok: true, statusText: 'OK', json: async () => { throw new SyntaxError('bad json') } }),
+      timeoutMs: 100,
+    }),
+    /invalid JSON/,
+  )
+})
+
+test('assertMonotonicRollout enforces non-decreasing percentage and artifact integrity', () => {
+  const artifacts = {
+    'darwin-arm64': { url: 'https://dl.omnimux.ai/releases/v2.0.45/OmniMux-2.0.45-arm64.dmg', sha256: 'a'.repeat(64), size: 100 },
+  }
+  const live = {
+    source: 'v2',
+    version: '2.0.45',
+    channel: 'stable',
+    manifest: { schemaVersion: 2, version: '2.0.45', channel: 'stable', rollout: { percentage: 10, salt: '2.0.45-stable' }, artifacts },
+  }
+  assert.deepEqual(
+    assertMonotonicRollout({ candidateVersion: '2.0.45', candidateRollout: 30, candidateArtifacts: artifacts, liveManifest: live }),
+    { version: '2.0.45', beforePercentage: 10, afterPercentage: 30, changed: true },
+  )
+  assert.deepEqual(
+    assertMonotonicRollout({ candidateVersion: '2.0.45', candidateRollout: 10, candidateArtifacts: artifacts, liveManifest: live }),
+    { version: '2.0.45', beforePercentage: 10, afterPercentage: 10, changed: false },
+  )
+  assert.throws(
+    () => assertMonotonicRollout({ candidateVersion: '2.0.45', candidateRollout: 5, liveManifest: live }),
+    /cannot decrease/,
+  )
+  assert.throws(
+    () => assertMonotonicRollout({ candidateVersion: '2.0.46', candidateRollout: 30, liveManifest: live }),
+    /version mismatch/,
+  )
+  assert.throws(
+    () => assertMonotonicRollout({ candidateVersion: '2.0.45', candidateRollout: 30, liveManifest: { ...live, source: 'v1' } }),
+    /requires a live Manifest v2/,
+  )
+  assert.throws(
+    () => assertMonotonicRollout({
+      candidateVersion: '2.0.45',
+      candidateRollout: 30,
+      candidateArtifacts: { 'darwin-arm64': { ...artifacts['darwin-arm64'], sha256: 'b'.repeat(64) } },
+      liveManifest: live,
+    }),
+    /artifact drift/,
+  )
+  assert.throws(
+    () => assertMonotonicRollout({
+      candidateVersion: '2.0.45',
+      candidateRollout: 30,
+      candidateArtifacts: {},
+      liveManifest: live,
+    }),
+    /unexpected extra target/,
+  )
+})
+
+test('fetchLiveManifest detects v1-ahead-of-v2 skew and rejects wrong product header', async () => {
+  const skewed = await fetchLiveManifest({
+    channel: 'stable',
+    fetchImpl: async url => url.includes('/v2/')
+      ? { status: 200, ok: true, statusText: 'OK', json: async () => ({ schemaVersion: 2, product: 'omnimux', version: '2.0.44', channel: 'stable' }) }
+      : manifestResponse('2.0.45', 'stable'),
+    timeoutMs: 100,
+  })
+  assert.equal(skewed.source, 'v1')
+  assert.equal(skewed.version, '2.0.45')
+  assert.equal(skewed.skewedFromV2, '2.0.44')
+
+  await assert.rejects(
+    fetchLiveManifest({
+      channel: 'stable',
+      fetchImpl: async url => url.includes('/v2/')
+        ? { status: 200, ok: true, statusText: 'OK', json: async () => ({ schemaVersion: 2, product: 'other', version: '2.0.44', channel: 'stable' }) }
+        : { status: 404, ok: false, statusText: 'Not Found' },
+      timeoutMs: 100,
+    }),
+    /expected omnimux/,
+  )
+})
+
+test('assertStopBleedRollback requires explicit reason, matching live version, and strictly older target', () => {
+  const live = { source: 'v2', version: '2.0.45', channel: 'stable', manifest: { version: '2.0.45' } }
+  assert.deepEqual(
+    assertStopBleedRollback({ targetVersion: '2.0.44', expectedLiveVersion: '2.0.45', liveManifest: live, reason: 'critical startup crash regression' }),
+    { expectedLiveVersion: '2.0.45', targetVersion: '2.0.44', reason: 'critical startup crash regression' },
+  )
+  assert.throws(
+    () => assertStopBleedRollback({ targetVersion: '2.0.44', expectedLiveVersion: '2.0.45', liveManifest: live, reason: 'too short' }),
+    /explicit --reason/,
+  )
+  assert.throws(
+    () => assertStopBleedRollback({ targetVersion: '2.0.44', expectedLiveVersion: '2.0.46', liveManifest: live, reason: 'critical startup crash regression' }),
+    /live version mismatch/,
+  )
+  assert.throws(
+    () => assertStopBleedRollback({ targetVersion: '2.0.45', expectedLiveVersion: '2.0.45', liveManifest: live, reason: 'critical startup crash regression' }),
+    /strictly older/,
+  )
+  assert.throws(
+    () => assertStopBleedRollback({ targetVersion: '2.0.44', expectedLiveVersion: '2.0.45', liveManifest: null, reason: 'critical startup crash regression' }),
+    /existing live channel manifest/,
   )
 })

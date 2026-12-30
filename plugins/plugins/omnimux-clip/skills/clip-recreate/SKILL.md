@@ -1,7 +1,6 @@
 ---
 name: clip-recreate
-description: "OmniMux 参考视频拆解与品牌复刻编排层。把参考视频或灵感条目拆解为结构化分镜规范，结合商品卖点、风格包与 OpenReel 原生图形和包装模板，在 omnimux-clip 中重建为可继续手调的成片工程并做同时间点视觉对照。"
-disable-model-invocation: true
+description: "OmniMux 剪辑侧参考视频拆解与配方复刻编排层。当用户已有实拍/录屏素材或现成复刻配方，需要拆解参考视频节奏并在 omnimux-clip 时间轴直接用原生图形/包装模板重建或批量套拍（无需绕道画布生成）时使用；从零全量换人换货的多镜 AI 生片协同 replicate-viral-video 与 ugc-ad-replicate。"
 ---
 
 # Clip Recreate — 参考视频复刻编排层
