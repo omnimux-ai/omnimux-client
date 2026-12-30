@@ -313,7 +313,19 @@ test('BotTree 1:1 header, collapsible search, expanded 主聊天 exclusive highl
   assert.match(hoverCard.textContent, /26 天前/)
   assert.equal(hoverCard.textContent.includes('·'), false)
 
-  // Moving from SessionRow to sibling end-controls inside .omx-bot-line keeps card open.
+  // Moving from SessionRow to sibling end-controls inside .omx-bot-line keeps card open;
+  // only the expand/collapse chevron remains (no inline add-task button).
+  const endControls = [...doc.querySelectorAll('.omx-bot-line .omx-bot-row-end-controls')]
+  assert.ok(endControls.length >= 1)
+  for (const controls of endControls) {
+    const buttons = [...controls.querySelectorAll('button')]
+    assert.equal(buttons.length, 1, 'Bot row end controls should only keep the fold chevron')
+    assert.equal(buttons[0].classList.contains('omx-bot-fold-btn'), true)
+  }
+  assert.equal(doc.querySelectorAll('.omx-bot-line .omx-bot-add-task-btn, .omx-bot-line button[aria-label="新建任务"], .omx-bot-line button[aria-label="New task"]').length, 0)
+  const sidebarCss = readFileSync(new URL('./styles.css', import.meta.url), 'utf8')
+  assert.match(sidebarCss, /\.omx-bot-line:hover > \.omx-bot-session\[data-row-kind='bot'\] \.omx-bot-row-body[\s\S]*?transparent 30px, currentColor 50px/)
+  assert.equal(sidebarCss.includes('transparent 58px'), false)
   const endBtn = leadLine.querySelector('.omx-bot-row-end-controls button')
   await React.act(async () => {
     triggerPointer(leadLine, 'pointerout', { relatedTarget: endBtn })
