@@ -422,4 +422,9 @@ export const zhEditorChrome = {
   "Could not reserve canvas export.": "无法预留画布导出任务。",
   "Canvas export reservation is unavailable. Retry to reserve a new upload.": "画布导出预留已失效，请重试以重新预留上传。",
   "Canvas commit failed.": "画布提交失败。",
+  "More options": "更多选项",
+  "Manage presets": "管理预设",
+  "Encoding & color": "编码与色彩",
+  "Device & estimate": "设备与预估",
+  "{0} kbps audio": "{0} kbps 音频",
 }

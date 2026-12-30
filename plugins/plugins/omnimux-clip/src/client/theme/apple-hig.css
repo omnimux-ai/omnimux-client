@@ -878,6 +878,517 @@
   }
 }
 
+/* ── Export Dialog (Apple HIG sheet convergence) ──────────────────────────── */
+
+.openreel-studio-root .clip-export-dialog {
+  container: export-dialog / inline-size;
+  --clip-hig-seg-track: var(--dsw-alias-bg-base, var(--bg));
+  border-radius: var(--dsw-radius-lg, 16px);
+  corner-shape: superellipse(1.5);
+  background: var(--bg);
+  border: 1px solid var(--dsw-alias-border-l2, var(--border-strong));
+  box-shadow: var(--dsw-elevation-prominent, var(--dsw-shadow-lv3));
+}
+
+.openreel-studio-root[data-theme="light"] .clip-export-dialog {
+  --clip-hig-seg-track: var(--dsw-alias-bg-module-platform, var(--bg-2));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-header {
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--clip-hig-hairline);
+  padding: 12px 18px;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-header-title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-close {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  border-radius: 9999px;
+  corner-shape: round;
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+  transition:
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-close:hover {
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+  color: var(--dsw-alias-label-primary, var(--fg));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-close:active {
+  transform: scale(var(--omnimux-motion-press-scale, 0.96));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-mode-tabs-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-mode-tabs {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 2px;
+  gap: 2px;
+  border: 0;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--clip-hig-seg-track);
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-mode-tabs [role="tab"] {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: none;
+  transition:
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    box-shadow var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-mode-tabs [role="tab"]:hover {
+  color: var(--dsw-alias-label-primary, var(--fg));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-mode-tabs [role="tab"][data-state="active"] {
+  background: var(--clip-hig-raised-bg);
+  color: var(--dsw-alias-label-primary, var(--fg));
+  font-weight: 600;
+  box-shadow: var(--clip-hig-raised-shadow), inset 0 0.5px 0 var(--dsw-alias-border-l2, var(--border));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-quick-bar {
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--clip-hig-hairline);
+  padding: 9px 18px;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-quick-btn,
+.openreel-studio-root .clip-export-dialog .clip-export-disclosure-pill {
+  border-radius: 9999px;
+  corner-shape: round;
+  transition:
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-quick-btn {
+  height: 28px;
+  padding: 0 12px 0 10px;
+  border: 0;
+  background: var(--clip-hig-track-bg);
+  color: var(--dsw-alias-label-primary, var(--fg));
+  font-weight: 500;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-quick-btn:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-quick-btn:active:not(:disabled),
+.openreel-studio-root .clip-export-dialog .clip-export-disclosure-pill:active:not(:disabled) {
+  transform: scale(var(--omnimux-motion-press-scale, 0.96));
+}
+
+.openreel-studio-root .clip-export-dialog .export-platforms {
+  width: 164px;
+  background: var(--track-bg);
+  border-right: 1px solid var(--clip-hig-hairline);
+  padding: 10px;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-platform-item {
+  border: 0;
+  border-radius: 10px;
+  corner-shape: superellipse(1.5);
+  box-shadow: none;
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+  transition:
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-platform-item:hover {
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+  color: var(--dsw-alias-label-primary, var(--fg));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-platform-item[data-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--dsw-alias-label-primary, var(--fg));
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-preset-card {
+  border-radius: var(--dsw-radius-md, 12px);
+  corner-shape: superellipse(1.5);
+  background: var(--bg-1);
+  border: 1px solid var(--clip-hig-hairline);
+  padding: 12px;
+  box-shadow: none;
+  transition:
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-preset-card:hover {
+  background: var(--dsw-alias-card-fill-hover, var(--bg-2));
+  border-color: var(--clip-hig-hairline-strong);
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-preset-card[data-selected="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-thumb-frame {
+  border: 0;
+  border-radius: 5px;
+  outline: 1px solid var(--dsw-alias-border-l2, var(--border));
+  outline-offset: -1px;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-preset-manager {
+  border-radius: var(--dsw-radius-md, 12px);
+  corner-shape: superellipse(1.5);
+  background: var(--bg-1);
+  border: 1px solid var(--clip-hig-hairline);
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-accordion {
+  border-radius: var(--dsw-radius-md, 12px);
+  corner-shape: superellipse(1.5);
+  background: var(--bg-1);
+  border: 1px solid var(--clip-hig-hairline);
+  overflow: hidden;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-accordion-trigger {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-primary, var(--fg));
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-accordion-trigger:hover {
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-accordion-body {
+  border-top: 1px solid var(--clip-hig-hairline);
+  padding: 12px 14px;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-chevron {
+  flex-shrink: 0;
+  transition: transform var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-more-section {
+  background: var(--bg-1);
+  border-top: 1px solid var(--clip-hig-hairline);
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-more-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 18px;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-more-toggle {
+  display: inline-flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px 0 4px;
+  border-radius: 9999px;
+  corner-shape: round;
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+  font-size: 12px;
+  font-weight: 500;
+  transition:
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-more-toggle:hover {
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+  color: var(--dsw-alias-label-primary, var(--fg));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-active-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--clip-hig-track-bg);
+  color: var(--dsw-alias-label-primary, var(--fg));
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-inline-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--clip-hig-seg-track);
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-inline-range button {
+  height: 22px;
+  min-height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-inline-range button[aria-pressed="true"] {
+  background: var(--clip-hig-raised-bg);
+  color: var(--dsw-alias-label-primary, var(--fg));
+  font-weight: 600;
+  box-shadow: var(--clip-hig-raised-shadow);
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-more-panel {
+  border-top: 1px solid var(--clip-hig-hairline);
+  padding: 10px 18px;
+  max-height: 210px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-more-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.openreel-studio-root .clip-export-dialog .export-dialog-footer {
+  background: var(--bg);
+  border-top: 1px solid var(--clip-hig-hairline);
+  padding: 11px 18px;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-estimate-link {
+  padding: 2px 6px;
+  border-radius: 9999px;
+  corner-shape: round;
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+  font-size: 12px;
+  font-weight: 400;
+  transition:
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-estimate-link:hover {
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+  color: var(--dsw-alias-label-primary, var(--fg));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-footer-cancel,
+.openreel-studio-root .clip-export-dialog .clip-export-footer-queue,
+.openreel-studio-root .clip-export-dialog .clip-export-footer-primary {
+  height: 32px;
+  border-radius: 9999px;
+  corner-shape: round;
+  font-size: 12.5px;
+  white-space: nowrap;
+  transition:
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-footer-cancel {
+  padding: 0 12px;
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-footer-queue {
+  padding: 0 14px 0 12px;
+  border: 0;
+  background: var(--clip-hig-track-bg);
+  color: var(--dsw-alias-label-primary, var(--fg));
+  font-weight: 500;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-footer-queue:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-footer-primary {
+  padding: 0 16px 0 14px;
+  border: 0;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-footer-primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+  color: var(--accent-fg);
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-footer-primary svg {
+  transform: translateX(1.5px);
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-footer-cancel:active:not(:disabled),
+.openreel-studio-root .clip-export-dialog .clip-export-footer-queue:active:not(:disabled),
+.openreel-studio-root .clip-export-dialog .clip-export-footer-primary:active:not(:disabled) {
+  transform: scale(var(--omnimux-motion-press-scale, 0.96));
+}
+
+@container export-dialog (max-width: 680px) {
+  .openreel-studio-root .clip-export-dialog .clip-export-mode-tabs-wrap {
+    order: 3;
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .openreel-studio-root .clip-export-dialog .clip-export-mode-tabs {
+    width: 100%;
+  }
+  .openreel-studio-root .clip-export-dialog .clip-export-mode-tabs [role="tab"] {
+    flex: 1 1 0;
+    padding: 0 8px;
+  }
+}
+
+@container export-dialog (max-width: 560px) {
+  .openreel-studio-root .clip-export-dialog .export-preset-browser {
+    flex-direction: column;
+  }
+  .openreel-studio-root .clip-export-dialog .export-platforms {
+    width: 100%;
+    max-width: 100%;
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--clip-hig-hairline);
+    padding: 8px 12px;
+    scrollbar-width: none;
+  }
+  .openreel-studio-root .clip-export-dialog .clip-export-platform-item {
+    width: auto;
+    flex: 0 0 auto;
+    margin: 0;
+    padding: 6px 10px;
+    white-space: nowrap;
+  }
+  .openreel-studio-root .clip-export-dialog .clip-export-platform-sub,
+  .openreel-studio-root .clip-export-dialog .clip-export-platform-sep {
+    display: none;
+  }
+  .openreel-studio-root .clip-export-dialog .export-preset-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .openreel-studio-root .clip-export-dialog .clip-export-quick-bar-row {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .openreel-studio-root .clip-export-dialog .clip-export-quick-filename {
+    display: none;
+  }
+}
+
+@container export-dialog (max-width: 420px) {
+  .openreel-studio-root .clip-export-dialog .clip-export-header,
+  .openreel-studio-root .clip-export-dialog .clip-export-quick-bar,
+  .openreel-studio-root .clip-export-dialog .clip-export-more-bar,
+  .openreel-studio-root .clip-export-dialog .clip-export-more-panel,
+  .openreel-studio-root .clip-export-dialog .export-dialog-footer {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .openreel-studio-root .clip-export-dialog .clip-export-footer-actions {
+    gap: 6px;
+  }
+  .openreel-studio-root .clip-export-dialog .clip-export-footer-cancel {
+    padding: 0 9px;
+    max-width: 100%;
+  }
+  .openreel-studio-root .clip-export-dialog .clip-export-footer-queue {
+    padding: 0 10px 0 9px;
+    max-width: 100%;
+  }
+  .openreel-studio-root .clip-export-dialog .clip-export-footer-primary {
+    padding: 0 12px 0 10px;
+    max-width: 100%;
+  }
+}
+
 /* ── Reduced Motion Fallbacks ─────────────────────────────────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
@@ -893,7 +1404,20 @@
   .openreel-studio-root .workspace-timeline-toolbar > button,
   .openreel-studio-root .workspace-timeline-marker-pill[data-marker-strip-pill],
   .openreel-studio-root [data-timeline-transition],
-  .openreel-studio-root .editor-workspace-tabs-track > button {
+  .openreel-studio-root .editor-workspace-tabs-track > button,
+  .openreel-studio-root .clip-export-dialog .clip-export-close,
+  .openreel-studio-root .clip-export-dialog .clip-export-mode-tabs [role="tab"],
+  .openreel-studio-root .clip-export-dialog .clip-export-quick-btn,
+  .openreel-studio-root .clip-export-dialog .clip-export-disclosure-pill,
+  .openreel-studio-root .clip-export-dialog .clip-export-platform-item,
+  .openreel-studio-root .clip-export-dialog .clip-export-preset-card,
+  .openreel-studio-root .clip-export-dialog .clip-export-accordion-trigger,
+  .openreel-studio-root .clip-export-dialog .clip-export-chevron,
+  .openreel-studio-root .clip-export-dialog .clip-export-more-toggle,
+  .openreel-studio-root .clip-export-dialog .clip-export-estimate-link,
+  .openreel-studio-root .clip-export-dialog .clip-export-footer-cancel,
+  .openreel-studio-root .clip-export-dialog .clip-export-footer-queue,
+  .openreel-studio-root .clip-export-dialog .clip-export-footer-primary {
     transition: none;
   }
 
@@ -904,7 +1428,13 @@
   .openreel-studio-root .workspace-preview-controls [data-preview-playback] button:active:not(:disabled),
   .openreel-studio-root .workspace-preview-controls [data-preview-tools] button:active:not(:disabled),
   .openreel-studio-root .workspace-timeline-toolbar > button:active:not(:disabled),
-  .openreel-studio-root .editor-workspace-tabs-track > button:active {
+  .openreel-studio-root .editor-workspace-tabs-track > button:active,
+  .openreel-studio-root .clip-export-dialog .clip-export-close:active,
+  .openreel-studio-root .clip-export-dialog .clip-export-quick-btn:active:not(:disabled),
+  .openreel-studio-root .clip-export-dialog .clip-export-disclosure-pill:active:not(:disabled),
+  .openreel-studio-root .clip-export-dialog .clip-export-footer-cancel:active:not(:disabled),
+  .openreel-studio-root .clip-export-dialog .clip-export-footer-queue:active:not(:disabled),
+  .openreel-studio-root .clip-export-dialog .clip-export-footer-primary:active:not(:disabled) {
     transform: none;
   }
 }
