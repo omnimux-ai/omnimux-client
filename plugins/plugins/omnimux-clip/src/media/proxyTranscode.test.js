@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -428,4 +428,339 @@ test('HTTP proxy routes enforce auth, fail-closed security boundaries, MIME chec
   assert.equal(up2.status, 200)
   assert.equal(up2.headers.get('x-clip-proxy-cached'), '1')
   assert.ok(sample.sha256)
+
+  // Real 400 media_missing when project item has no Host source
+  store.save('proj_proxy_missing_media', {
+    id: 'proj_proxy_missing_media',
+    name: 'Missing Media Test',
+    settings: { width: 1080, height: 1920, frameRate: 24 },
+    timeline: { tracks: [], subtitles: [], markers: [], duration: 0.4 },
+    mediaLibrary: {
+      items: [{
+        id: 'med_local_only',
+        name: 'local-only.mp4',
+        type: 'video',
+        metadata: { width: 1080, height: 1920, duration: 0.4, frameRate: 24 },
+      }],
+    },
+  }, { expectedRevision: 0, revision: 1 })
+  const missingMediaRes = await fetch(`${server.baseUrl}/omnimux-clip/api/projects/proj_proxy_missing_media/media/med_local_only/proxy?preset=low`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+  assert.equal(missingMediaRes.status, 400)
+  const missingMediaBody = await missingMediaRes.json()
+  assert.equal(missingMediaBody.error, 'media_missing')
+})
+
+test('proxy service serializes force replacement, handles both-callers-abort recovery, and disposes active jobs cleanly', async (t) => {
+  const env = await createTempEnv()
+  t.after(() => env.cleanup())
+  const srcPath = join(env.paths.tmpDir, 'mock-force.mp4')
+  await writeFile(srcPath, Buffer.from('placeholder'))
+  const sourceSha = createHash('sha256').update('force-and-abort-source').digest('hex')
+  const mp4Bytes = Buffer.from([
+    0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70,
+    0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00,
+    0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32,
+  ])
+
+  let activeEncodes = 0
+  let maxConcurrentEncodes = 0
+  let encodeSeq = 0
+  let job1Started
+  const job1StartedPromise = new Promise((r) => { job1Started = r })
+  let job1Aborted = false
+  let releaseJob1
+  let blockJob1 = true
+
+  const runChild = (cmd, args, options) => {
+    if (cmd === 'mock-ffprobe') {
+      const stdout = JSON.stringify({
+        streams: [{ codec_type: 'video', codec_name: 'h264', width: 1080, height: 1920, avg_frame_rate: '30/1' }],
+        format: { duration: '1.0' },
+      })
+      return { child: { kill() {} }, done: Promise.resolve({ code: 0, stdout, stderr: '' }) }
+    }
+    const seq = ++encodeSeq
+    activeEncodes += 1
+    maxConcurrentEncodes = Math.max(maxConcurrentEncodes, activeEncodes)
+    const outPath = args[args.length - 1]
+    const child = {
+      kill() {
+        if (seq === 1) job1Aborted = true
+        releaseJob1?.()
+      },
+    }
+    let done
+    if (seq === 1 && blockJob1) {
+      job1Started()
+      done = new Promise((resolve) => {
+        let finished = false
+        const finish = () => {
+          if (finished) return
+          finished = true
+          activeEncodes -= 1
+          resolve({ code: job1Aborted || options?.signal?.aborted ? 1 : 0, stdout: '', stderr: 'aborted' })
+        }
+        releaseJob1 = finish
+        options?.signal?.addEventListener?.('abort', finish, { once: true })
+      })
+    } else {
+      done = Promise.resolve().then(async () => {
+        await writeFile(outPath, mp4Bytes)
+        activeEncodes -= 1
+        return { code: 0, stdout: '', stderr: '' }
+      })
+    }
+    return { child, done }
+  }
+
+  const service = createProxyTranscodeService({
+    paths: env.paths,
+    bin: { ffmpeg: 'mock-ffmpeg', ffprobe: 'mock-ffprobe', missing: false },
+    runChild,
+  })
+
+  // Force replacement aborts job #1 and waits for settlement before launching job #2.
+  const firstPromise = service.transcodeProxy({ sourcePath: srcPath, sourceSha256: sourceSha, preset: 'medium' })
+  await job1StartedPromise
+  const secondPromise = service.transcodeProxy({ sourcePath: srcPath, sourceSha256: sourceSha, preset: 'medium', force: true })
+  await assert.rejects(() => firstPromise, (err) => err instanceof ClipDomainError && err.code === 'canceled')
+  const secondRes = await secondPromise
+  assert.equal(job1Aborted, true, 'force:true must abort the prior in-flight job')
+  assert.equal(maxConcurrentEncodes, 1, 'force:true must serialize replacement jobs per key')
+  assert.equal(secondRes.cached, false)
+
+  // Both callers abort cancels the shared encode, and a subsequent call recovers cleanly.
+  const abortSha = createHash('sha256').update('both-abort-source').digest('hex')
+  blockJob1 = true
+  encodeSeq = 0
+  job1Aborted = false
+  const jobAbortStarted = new Promise((r) => { job1Started = r })
+  const ac1 = new AbortController()
+  const ac2 = new AbortController()
+  const p1 = service.transcodeProxy({ sourcePath: srcPath, sourceSha256: abortSha, preset: 'low', signal: ac1.signal })
+  const p2 = service.transcodeProxy({ sourcePath: srcPath, sourceSha256: abortSha, preset: 'low', signal: ac2.signal })
+  await jobAbortStarted
+  ac1.abort()
+  ac2.abort()
+  await assert.rejects(() => p1, (err) => err instanceof ClipDomainError && err.code === 'canceled')
+  await assert.rejects(() => p2, (err) => err instanceof ClipDomainError && err.code === 'canceled')
+  blockJob1 = false
+  const recovered = await service.transcodeProxy({ sourcePath: srcPath, sourceSha256: abortSha, preset: 'low' })
+  assert.equal(recovered.cached, false)
+
+  // dispose() aborts in-flight jobs without leaving unhandled rejections.
+  const disposeSha = createHash('sha256').update('dispose-source').digest('hex')
+  blockJob1 = true
+  encodeSeq = 0
+  const jobDisposeStarted = new Promise((r) => { job1Started = r })
+  const disposedJob = service.transcodeProxy({ sourcePath: srcPath, sourceSha256: disposeSha, preset: 'high' })
+  await jobDisposeStarted
+  service.dispose()
+  await assert.rejects(() => disposedJob, (err) => err instanceof ClipDomainError && err.code === 'canceled')
+})
+
+test('proxy LRU cache refreshes recency on hit and protects active openRange readers from eviction', async (t) => {
+  const bin = await resolveFfmpegBinAsync()
+  assert.equal(bin.missing, false)
+
+  const env = await createTempEnv()
+  t.after(() => env.cleanup())
+
+  const src1 = join(env.paths.tmpDir, 'lru1.mp4')
+  const src2 = join(env.paths.tmpDir, 'lru2.mp4')
+  const src3 = join(env.paths.tmpDir, 'lru3.mp4')
+  const clip1 = await generatePortraitMp4(bin, src1, { color: 'red', duration: 0.3 })
+  const clip2 = await generatePortraitMp4(bin, src2, { color: 'green', duration: 0.3 })
+  const clip3 = await generatePortraitMp4(bin, src3, { color: 'blue', duration: 0.3 })
+
+  const service = createProxyTranscodeService({ paths: env.paths, bin, maxCacheEntries: 2 })
+  t.after(() => service.dispose())
+
+  await service.transcodeProxy({ sourcePath: src1, sourceSha256: clip1.sha256, preset: 'low' })
+  await new Promise((r) => setTimeout(r, 25))
+  await service.transcodeProxy({ sourcePath: src2, sourceSha256: clip2.sha256, preset: 'low' })
+  await new Promise((r) => setTimeout(r, 25))
+  // Touch clip1 via cache hit so clip2 becomes the oldest entry.
+  const hit1 = await service.readCachedProxy({ sourceSha256: clip1.sha256, preset: 'low' })
+  assert.ok(hit1)
+  await new Promise((r) => setTimeout(r, 25))
+  await service.transcodeProxy({ sourcePath: src3, sourceSha256: clip3.sha256, preset: 'low' })
+
+  assert.equal(await service.readCachedProxy({ sourceSha256: clip2.sha256, preset: 'low' }), null, 'clip2 must be evicted after clip1 was refreshed')
+  assert.ok(await service.readCachedProxy({ sourceSha256: clip1.sha256, preset: 'low' }), 'clip1 must remain cached after recency refresh')
+  assert.ok(await service.readCachedProxy({ sourceSha256: clip3.sha256, preset: 'low' }))
+
+  // Hold an openRange stream on clip1 while inserting clip2 again (exceeding maxCacheEntries: 2).
+  const activeHit = await service.readCachedProxy({ sourceSha256: clip1.sha256, preset: 'low' })
+  assert.ok(activeHit)
+  const iterator = activeHit.openRange(0, activeHit.size - 1)
+  const firstChunk = await iterator.next()
+  assert.equal(firstChunk.done, false)
+  await new Promise((r) => setTimeout(r, 25))
+  await service.transcodeProxy({ sourcePath: src2, sourceSha256: clip2.sha256, preset: 'low' })
+  // clip1 must still stream cleanly to completion despite eviction pressure.
+  const rest = [firstChunk.value]
+  for await (const chunk of iterator) rest.push(chunk)
+  assert.equal(Buffer.concat(rest).length, activeHit.size)
+})
+
+test('POST /media/proxy enforces strict video magic bytes, pre-stage gates, and zero path leakage in errors', async (t) => {
+  const env = await createTempEnv()
+  t.after(() => env.cleanup())
+  const store = createProjectStore({ paths: env.paths })
+
+  // Pre-stage missing FFmpeg -> 503 with zero staged temp files left behind
+  const missingDispatcher = createClipDispatcher({
+    paths: env.paths,
+    store,
+    mediaFfmpeg: { bin: { missing: true, installHint: 'Install FFmpeg' } },
+  })
+  const missingServer = await createHttpHarness({
+    dispatcher: missingDispatcher,
+    paths: env.paths,
+    connection: { requestRejection: () => undefined },
+  })
+  t.after(() => missingServer.close())
+  const missingRes = await fetch(`${missingServer.baseUrl}/omnimux-clip/api/media/proxy?preset=low`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream', 'x-clip-media-name': 'clip.mp4', 'x-clip-media-mime': 'video/mp4' },
+    body: Buffer.from('not-even-staged'),
+  })
+  assert.equal(missingRes.status, 503)
+  assert.equal((await missingRes.json()).error, 'ffmpeg-missing')
+  assert.deepEqual(await readdir(env.paths.tmpDir), [], 'missing FFmpeg must fail before staging upload bytes')
+
+  // Track FFmpeg spawns for strict magic-byte rejection & error sanitization
+  let spawnCount = 0
+  const secretBin = { ffmpeg: join(env.homeDir, 'secret-bin', 'ffmpeg'), ffprobe: join(env.homeDir, 'secret-bin', 'ffprobe'), missing: false }
+  let failMode = 'probe'
+  const runChild = () => {
+    spawnCount += 1
+    if (failMode === 'probe') {
+      return {
+        child: { kill() {} },
+        done: Promise.resolve({ code: 1, stdout: '', stderr: `Failed opening ${secretBin.ffprobe} on ${env.homeDir}/private.mp4` }),
+      }
+    }
+    return {
+      child: { kill() {} },
+      done: Promise.resolve({ code: 1, stdout: '', stderr: `Error from ${secretBin.ffmpeg} reading ${env.homeDir}/private.mp4` }),
+    }
+  }
+  const failingProxyService = createProxyTranscodeService({ paths: env.paths, bin: secretBin, runChild })
+  t.after(() => failingProxyService.dispose())
+  const strictDispatcher = createClipDispatcher({
+    paths: env.paths,
+    store,
+    proxyService: failingProxyService,
+    mediaFfmpeg: { bin: secretBin, runChild },
+  })
+  const strictServer = await createHttpHarness({
+    dispatcher: strictDispatcher,
+    paths: env.paths,
+    connection: { requestRejection: () => undefined },
+  })
+  t.after(() => strictServer.close())
+
+  // Invalid preset rejected pre-stage with 400
+  const badPresetRes = await fetch(`${strictServer.baseUrl}/omnimux-clip/api/media/proxy?preset=ultra`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream', 'x-clip-media-name': 'clip.mp4', 'x-clip-media-mime': 'video/mp4' },
+    body: Buffer.from('not-staged'),
+  })
+  assert.equal(badPresetRes.status, 400)
+  assert.equal(spawnCount, 0)
+
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
+  const wavBytes = Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00', 'binary')
+  const spoofPayloads = [
+    { name: 'playlist.mp4', mime: 'video/mp4', body: Buffer.from('ffconcat version 1.0\nfile /etc/passwd\n') },
+    { name: 'page.mp4', mime: 'video/mp4', body: Buffer.from('<!doctype html><html><body>hi</body></html>') },
+    { name: 'vector.mp4', mime: 'video/mp4', body: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>') },
+    { name: 'image.mp4', mime: 'video/mp4', body: pngBytes },
+    { name: 'audio.mp4', mime: 'video/mp4', body: wavBytes },
+    { name: 'fake.mp4', mime: 'video/svg+xml', body: Buffer.from('plain text payload') },
+  ]
+  for (const item of spoofPayloads) {
+    const res = await fetch(`${strictServer.baseUrl}/omnimux-clip/api/media/proxy?preset=low`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'x-clip-media-name': item.name,
+        'x-clip-media-mime': item.mime,
+      },
+      body: item.body,
+    })
+    assert.equal(res.status, 415, `${item.name} (${item.mime}) must be rejected with 415`)
+    assert.equal((await res.json()).error, 'unsupported-media')
+  }
+  assert.equal(spawnCount, 0, 'spoofed non-video payloads must never spawn FFmpeg/FFprobe')
+
+  // Valid MP4 header triggering FFprobe / FFmpeg failures must sanitize error output
+  const minimalMp4 = Buffer.from([
+    0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70,
+    0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00,
+    0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32,
+  ])
+  failMode = 'probe'
+  const probeErrRes = await fetch(`${strictServer.baseUrl}/omnimux-clip/api/media/proxy?preset=low`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream', 'x-clip-media-name': 'clip.mp4', 'x-clip-media-mime': 'video/mp4' },
+    body: minimalMp4,
+  })
+  assert.equal(probeErrRes.status, 500)
+  const probeErrText = await probeErrRes.text()
+  assert.equal(probeErrText.includes(env.homeDir), false)
+  assert.equal(probeErrText.includes(secretBin.ffprobe), false)
+
+  // FFmpeg failure (with mocked valid probe) must also strip all local paths
+  const ffmpegFailService = createProxyTranscodeService({
+    paths: env.paths,
+    bin: secretBin,
+    runChild(cmd) {
+      if (cmd === secretBin.ffprobe) {
+        return {
+          child: { kill() {} },
+          done: Promise.resolve({
+            code: 0,
+            stdout: JSON.stringify({
+              streams: [{ codec_type: 'video', codec_name: 'h264', width: 1080, height: 1920, avg_frame_rate: '30/1' }],
+              format: { duration: '1.0' },
+            }),
+            stderr: '',
+          }),
+        }
+      }
+      return {
+        child: { kill() {} },
+        done: Promise.resolve({ code: 1, stdout: '', stderr: `Error from ${secretBin.ffmpeg} reading ${env.homeDir}/private.mp4` }),
+      }
+    },
+  })
+  t.after(() => ffmpegFailService.dispose())
+  const ffmpegFailDispatcher = createClipDispatcher({
+    paths: env.paths,
+    store,
+    proxyService: ffmpegFailService,
+    mediaFfmpeg: { bin: secretBin },
+  })
+  const ffmpegFailServer = await createHttpHarness({
+    dispatcher: ffmpegFailDispatcher,
+    paths: env.paths,
+    connection: { requestRejection: () => undefined },
+  })
+  t.after(() => ffmpegFailServer.close())
+  const transcodeErrRes = await fetch(`${ffmpegFailServer.baseUrl}/omnimux-clip/api/media/proxy?preset=low`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream', 'x-clip-media-name': 'clip.mp4', 'x-clip-media-mime': 'video/mp4' },
+    body: minimalMp4,
+  })
+  assert.equal(transcodeErrRes.status, 500)
+  const transcodeErrText = await transcodeErrRes.text()
+  assert.equal(transcodeErrText.includes(env.homeDir), false)
+  assert.equal(transcodeErrText.includes(secretBin.ffmpeg), false)
 })

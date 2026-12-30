@@ -82,13 +82,13 @@ export function probeHostProxyCapabilities({ fetcher, force = false } = {}) {
     }))
     .then(async (response) => {
       if (!response.ok) {
-        if (!force && capabilityPromise === job) capabilityPromise = null
+        if (capabilityPromise === job) capabilityPromise = null
         setStatus({ status: 'offline', runtimeHint: null })
         return statusSnapshot
       }
       const data = await response.json().catch(() => null)
       if (!data || typeof data.available !== 'boolean') {
-        if (!force && capabilityPromise === job) capabilityPromise = null
+        if (capabilityPromise === job) capabilityPromise = null
         setStatus({ status: 'offline', runtimeHint: null })
         return statusSnapshot
       }
@@ -98,12 +98,12 @@ export function probeHostProxyCapabilities({ fetcher, force = false } = {}) {
       return setStatus({ status: 'ffmpeg-missing', runtimeHint: data.runtimeHint ?? null })
     })
     .catch((error) => {
-      if (!force && capabilityPromise === job) capabilityPromise = null
+      if (capabilityPromise === job) capabilityPromise = null
       console.debug('[Clip] Host proxy capability probe unavailable:', error?.code ?? error?.message ?? error)
       setStatus({ status: 'offline', runtimeHint: null })
       return statusSnapshot
     })
-  if (!force) capabilityPromise = job
+  capabilityPromise = job
   return job
 }
 
@@ -166,16 +166,23 @@ export async function requestHostProxy({
     if (
       allowFallbackToUpload
       && (
-        (response.status === 404 && ['not-found', 'media-not-found', 'project-not-materialized', 'proxy-not-cached'].includes(code))
+        (response.status === 400 && code === 'media_missing')
+        || (response.status === 404 && ['not-found', 'media-not-found', 'project-not-materialized', 'proxy-not-cached'].includes(code))
         || (response.status === 409 && code === 'media-version-mismatch')
       )
     ) {
       return cacheOnly ? { status: 'not-cached' } : { status: 'try-upload' }
     }
-    if (cacheOnly && response.status === 404) {
+    if (cacheOnly && (response.status === 404 || (response.status === 400 && code === 'media_missing'))) {
       return { status: 'not-cached' }
     }
-    if (response.status === 401 || response.status === 403 || response.status === 502 || response.status === 504) {
+    if (response.status === 401 || response.status === 403) {
+      throw new Error(message || 'Could not authenticate with the Clip Host to create a preview proxy.')
+    }
+    if (response.status === 504) {
+      throw new Error(message || 'Preview proxy transcoding timed out.')
+    }
+    if (response.status === 502 || response.status === 503) {
       return { status: 'offline' }
     }
     throw new Error(message || 'Could not create a preview proxy.')
@@ -198,8 +205,11 @@ export async function requestHostProxy({
       if (outcome.status !== 'try-upload') return outcome
     } catch (error) {
       if (isAbortError(error, signal)) throw error
-      if (error instanceof TypeError || error?.name === 'TimeoutError') {
+      if (error instanceof TypeError) {
         return { status: 'offline' }
+      }
+      if (error?.name === 'TimeoutError') {
+        throw new Error('Preview proxy transcoding timed out.')
       }
       throw error
     }
@@ -229,11 +239,73 @@ export async function requestHostProxy({
     return await handleProxyResponse(response, false)
   } catch (error) {
     if (isAbortError(error, signal)) throw error
-    if (error instanceof TypeError || error?.name === 'TimeoutError') {
+    if (error instanceof TypeError) {
       return { status: 'offline' }
+    }
+    if (error?.name === 'TimeoutError') {
+      throw new Error('Preview proxy transcoding timed out.')
     }
     throw error
   }
+}
+
+const FFMPEG_MISSING_MESSAGE = 'Local FFmpeg is unavailable. Configure FFmpeg in Settings or install FFmpeg to create proxies.'
+
+async function runBrowserNativeOrThrow({ generateBrowserNative, file, preset, onProgress, signal }) {
+  let browserProxy = null
+  if (typeof generateBrowserNative === 'function') {
+    try {
+      browserProxy = await generateBrowserNative(file, preset, onProgress, signal)
+    } catch (error) {
+      if (isAbortError(error, signal)) throw error
+      console.debug('[Clip] Browser-native WebCodecs proxy generation unavailable:', error?.message ?? error)
+      browserProxy = null
+    }
+  }
+  if (browserProxy) return browserProxy
+  throw new Error(FFMPEG_MISSING_MESSAGE)
+}
+
+/**
+ * Coordinates Host proxy transcoding, browser-native WebCodecs proxy generation,
+ * and offline fallback without cold-downloading ffmpeg-core.wasm when Host reports
+ * FFmpeg missing.
+ */
+export async function resolveHostOrBrowserProxy({
+  requestProxy = requestHostProxy,
+  getStatus = getHostProxyStatus,
+  generateBrowserNative,
+  generateFallback,
+  projectId,
+  mediaId,
+  file,
+  preset,
+  onProgress,
+  signal,
+} = {}) {
+  if (getStatus().status === 'ffmpeg-missing') {
+    return runBrowserNativeOrThrow({ generateBrowserNative, file, preset, onProgress, signal })
+  }
+  onProgress?.(0.15)
+  const hostRes = await requestProxy({
+    projectId,
+    mediaId,
+    file,
+    preset,
+    signal,
+  })
+  if (hostRes.status === 'ok' && hostRes.blob) {
+    signal?.throwIfAborted?.()
+    onProgress?.(1)
+    return hostRes.blob
+  }
+  if (hostRes.status === 'ffmpeg-missing') {
+    return runBrowserNativeOrThrow({ generateBrowserNative, file, preset, onProgress, signal })
+  }
+  if (typeof generateFallback !== 'function') {
+    throw new Error('Could not create a preview proxy.')
+  }
+  return generateFallback()
 }
 
 export function resetHostProxyCacheForTest() {

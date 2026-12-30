@@ -22,6 +22,7 @@ await build({
         probeHostProxyCapabilities,
         requestHostProxy,
         resetHostProxyCacheForTest,
+        resolveHostOrBrowserProxy,
         subscribeHostProxyStatus,
       } from './live/host-proxy.js';
       export {
@@ -125,10 +126,164 @@ describe('host-proxy bridge and memory hydration', () => {
     })
     assert.equal(missing.status, 'ffmpeg-missing')
     assert.equal(missing.runtimeHint, 'Install FFmpeg')
+
+    // Force-retrying from ffmpeg-missing back to available must replace the cached promise.
+    const recovered = await mod.probeHostProxyCapabilities({
+      force: true,
+      fetcher: async () => new Response(JSON.stringify({ available: true, presets: ['low', 'medium', 'high'] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    })
+    assert.equal(recovered.status, 'available')
+    let afterRecoverCalls = 0
+    const cachedRecovered = await mod.probeHostProxyCapabilities({
+      fetcher: async () => {
+        afterRecoverCalls += 1
+        return new Response(JSON.stringify({ available: false, reason: 'ffmpeg-missing' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      },
+    })
+    assert.equal(cachedRecovered.status, 'available')
+    assert.equal(afterRecoverCalls, 0)
+
     assert.ok(seen.includes('offline'))
     assert.ok(seen.includes('available'))
     assert.ok(seen.includes('ffmpeg-missing'))
     off()
+  })
+
+  it('requestHostProxy falls back on real 400 media_missing and throws on 401/403/504/TimeoutError', async () => {
+    mod.resetHostProxyCacheForTest()
+    const sampleMp4 = new Blob([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109])], { type: 'video/mp4' })
+    const file = new File([sampleMp4], 'demo.mp4', { type: 'video/mp4' })
+
+    const calls = []
+    const fallback400 = await mod.requestHostProxy({
+      projectId: 'proj_1',
+      mediaId: 'med_local',
+      file,
+      preset: 'medium',
+      fetcher: async (url) => {
+        calls.push(url)
+        if (url.includes('/projects/proj_1/media/med_local/proxy')) {
+          return new Response(JSON.stringify({ error: 'media_missing', message: 'missing source' }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response(sampleMp4, {
+          status: 200,
+          headers: { 'Content-Type': 'video/mp4', 'X-Clip-Proxy-Cached': '0' },
+        })
+      },
+    })
+    assert.equal(calls.length, 2)
+    assert.equal(fallback400.status, 'ok')
+
+    const cacheOnly400 = await mod.requestHostProxy({
+      projectId: 'proj_1',
+      mediaId: 'med_local',
+      cacheOnly: true,
+      fetcher: async () => new Response(JSON.stringify({ error: 'media_missing', message: 'missing source' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    })
+    assert.equal(cacheOnly400.status, 'not-cached')
+
+    for (const status of [401, 403, 504]) {
+      await assert.rejects(
+        () => mod.requestHostProxy({
+          projectId: 'proj_1',
+          mediaId: 'med_1',
+          file,
+          fetcher: async () => new Response(JSON.stringify({ error: status === 504 ? 'proxy-transcode-timeout' : 'unauthorized' }), {
+            status,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        }),
+        Error,
+      )
+    }
+
+    await assert.rejects(
+      () => mod.requestHostProxy({
+        projectId: 'proj_1',
+        mediaId: 'med_1',
+        file,
+        fetcher: async () => {
+          const err = new Error('timed out')
+          err.name = 'TimeoutError'
+          throw err
+        },
+      }),
+      /timed out/i,
+    )
+  })
+
+  it('resolveHostOrBrowserProxy never invokes FFmpeg fallback on ffmpeg-missing and skips upload when already known missing', async () => {
+    const sampleMp4 = new Blob([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], { type: 'video/mp4' })
+    const file = new File([sampleMp4], 'demo.mp4', { type: 'video/mp4' })
+
+    // Case 1: Host returns ffmpeg-missing -> tries WebCodecs only, never calls fallback.
+    let fallbackCalls = 0
+    let browserCalls = 0
+    await assert.rejects(
+      () => mod.resolveHostOrBrowserProxy({
+        getStatus: () => ({ status: 'available', runtimeHint: null }),
+        requestProxy: async () => ({ status: 'ffmpeg-missing', runtimeHint: 'brew install ffmpeg' }),
+        generateBrowserNative: async () => {
+          browserCalls += 1
+          return null
+        },
+        generateFallback: async () => {
+          fallbackCalls += 1
+          return sampleMp4
+        },
+        file,
+        preset: 'medium',
+      }),
+      /Local FFmpeg is unavailable/,
+    )
+    assert.equal(browserCalls, 1)
+    assert.equal(fallbackCalls, 0)
+
+    // Case 2: Status already ffmpeg-missing -> skips requestProxy upload completely.
+    let uploadCalls = 0
+    const browserResult = await mod.resolveHostOrBrowserProxy({
+      getStatus: () => ({ status: 'ffmpeg-missing', runtimeHint: 'brew install ffmpeg' }),
+      requestProxy: async () => {
+        uploadCalls += 1
+        return { status: 'ok', blob: sampleMp4 }
+      },
+      generateBrowserNative: async () => sampleMp4,
+      generateFallback: async () => {
+        fallbackCalls += 1
+        return sampleMp4
+      },
+      file,
+      preset: 'low',
+    })
+    assert.equal(uploadCalls, 0)
+    assert.equal(fallbackCalls, 0)
+    assert.equal(browserResult, sampleMp4)
+
+    // Case 3: Host offline -> uses fallback.
+    const offlineFallback = await mod.resolveHostOrBrowserProxy({
+      getStatus: () => ({ status: 'unknown', runtimeHint: null }),
+      requestProxy: async () => ({ status: 'offline' }),
+      generateFallback: async () => {
+        fallbackCalls += 1
+        return sampleMp4
+      },
+      file,
+      preset: 'medium',
+    })
+    assert.equal(fallbackCalls, 1)
+    assert.equal(offlineFallback, sampleMp4)
   })
 
   it('requestHostProxy prefers project route, falls back to upload on 404, handles ffmpeg-missing and cacheOnly', async () => {
@@ -255,7 +410,7 @@ describe('Chinese decoder-limit notices, proxy copy cleanup, and UI seams', () =
     const menuSrc = stripComments(readFileSync(join(clientDir, 'preview', 'PreviewPlaybackMenu.jsx'), 'utf8'))
     assert.match(menuSrc, /data-clip-simple-only="true"/)
     const storeSrc = stripComments(readFileSync(join(vendorDir, 'web', 'stores', 'preview-proxy-store.ts'), 'utf8'))
+    assert.match(storeSrc, /resolveHostOrBrowserProxy/)
     assert.match(storeSrc, /requestHostProxy/)
-    assert.match(storeSrc, /if \(hostRes\.status === "ffmpeg-missing"\)/)
   })
 })

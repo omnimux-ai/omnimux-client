@@ -5,14 +5,12 @@
  * when every waiting caller has aborted.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream } from 'node:fs'
+import { constants as fsConstants } from 'node:fs'
 import {
-  copyFile,
   lstat,
   mkdir,
   open,
   readdir,
-  readFile,
   realpath,
   rename,
   rm,
@@ -21,6 +19,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { ClipDomainError } from '../errors.js'
 import { FFMPEG_PROTOCOL_WHITELIST, resolveFfmpegBinAsync, runControlled } from '../motion/ffmpegPipe.js'
 import { sniffMime } from './clipVault.js'
@@ -32,6 +31,8 @@ const DEFAULT_MAX_CACHE_BYTES = 2 * 1024 * 1024 * 1024
 const DEFAULT_MAX_CACHE_ENTRIES = 128
 const DEFAULT_TIMEOUT_MS = 180_000
 const STREAM_CHUNK_BYTES = 256 * 1024
+const NOFOLLOW_READ = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)
+const NOFOLLOW_WRITE_EXCL = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0)
 
 export const PROXY_PRESET_SPECS = Object.freeze({
   low: Object.freeze({
@@ -140,23 +141,35 @@ async function verifyRegularCacheFile(realRoot, filePath) {
 
 async function hashFileAsync(filePath, signal) {
   const hash = createHash('sha256')
-  const stream = createReadStream(filePath, { highWaterMark: STREAM_CHUNK_BYTES })
-  const onAbort = () => stream.destroy(ClipDomainError.canceled('Proxy verification was canceled.'))
-  signal?.addEventListener?.('abort', onAbort, { once: true })
+  const fh = await open(filePath, NOFOLLOW_READ)
+  let stream
+  const onAbort = () => stream?.destroy(ClipDomainError.canceled('Proxy verification was canceled.'))
   try {
+    const info = await fh.stat()
+    if (!info.isFile()) {
+      throw ClipDomainError.pathDenied('Proxy cache entry must be a regular file.')
+    }
+    stream = fh.createReadStream({ highWaterMark: STREAM_CHUNK_BYTES, autoClose: false })
+    signal?.addEventListener?.('abort', onAbort, { once: true })
     for await (const chunk of stream) {
       signal?.throwIfAborted?.()
       hash.update(chunk)
     }
   } finally {
     signal?.removeEventListener?.('abort', onAbort)
+    stream?.destroy()
+    await fh.close()
   }
   return hash.digest('hex')
 }
 
 async function readHeadBytes(filePath, maxBytes = 512) {
-  const fh = await open(filePath, 'r')
+  const fh = await open(filePath, NOFOLLOW_READ)
   try {
+    const info = await fh.stat()
+    if (!info.isFile()) {
+      throw ClipDomainError.pathDenied('Proxy cache entry must be a regular file.')
+    }
     const buf = Buffer.allocUnsafe(maxBytes)
     const { bytesRead } = await fh.read(buf, 0, maxBytes, 0)
     return buf.subarray(0, bytesRead)
@@ -165,41 +178,112 @@ async function readHeadBytes(filePath, maxBytes = 512) {
   }
 }
 
-async function moveFileAtomic(src, dest) {
+async function readJsonFileNoFollow(filePath) {
+  const fh = await open(filePath, NOFOLLOW_READ)
+  try {
+    const info = await fh.stat()
+    if (!info.isFile()) {
+      throw ClipDomainError.pathDenied('Proxy cache metadata must be a regular file.')
+    }
+    return JSON.parse(await fh.readFile('utf8'))
+  } finally {
+    await fh.close()
+  }
+}
+
+async function moveFileAtomic(src, dest, realRoot) {
+  assertInsideRoot(realRoot, dest)
   try {
     await rename(src, dest)
   } catch (error) {
     if (error?.code !== 'EXDEV') throw error
-    await copyFile(src, dest)
-    await rm(src, { force: true })
+    const destTmp = join(realRoot, `.proxy-${randomUUID()}.tmp`)
+    let srcFh
+    let destFh
+    try {
+      srcFh = await open(src, NOFOLLOW_READ)
+      const srcInfo = await srcFh.stat()
+      if (!srcInfo.isFile()) {
+        throw ClipDomainError.pathDenied('Proxy temp output must be a regular file.')
+      }
+      destFh = await open(destTmp, NOFOLLOW_WRITE_EXCL, 0o600)
+      await pipeline(
+        srcFh.createReadStream({ highWaterMark: STREAM_CHUNK_BYTES, autoClose: false }),
+        destFh.createWriteStream({ autoClose: false }),
+      )
+      await srcFh.close()
+      srcFh = null
+      await destFh.close()
+      destFh = null
+      await rename(destTmp, dest)
+      await rm(src, { force: true })
+    } catch (copyError) {
+      await srcFh?.close().catch(() => undefined)
+      await destFh?.close().catch(() => undefined)
+      await rm(destTmp, { force: true }).catch(() => undefined)
+      throw copyError
+    }
   }
 }
 
-function makeRangeOpener(realRoot, filePath, expectedSize) {
+function makeRangeOpener(realRoot, filePath, expectedSize, activeReaders) {
+  const readerKey = resolve(filePath)
   return async function* openRange(start, end, signal) {
-    signal?.throwIfAborted?.()
-    const { realFile, info } = await verifyRegularCacheFile(realRoot, filePath)
-    if (info.size !== expectedSize) {
-      throw new ClipDomainError('media-changed', 'Cached proxy file changed before streaming.')
-    }
-    if (expectedSize === 0 || start > end) return
-    const stream = createReadStream(realFile, {
-      start,
-      end,
-      highWaterMark: STREAM_CHUNK_BYTES,
-    })
-    const onAbort = () => stream.destroy(ClipDomainError.canceled('Proxy stream was canceled.'))
-    signal?.addEventListener?.('abort', onAbort, { once: true })
+    activeReaders.set(readerKey, (activeReaders.get(readerKey) ?? 0) + 1)
+    let fh
+    let stream
+    const onAbort = () => stream?.destroy(ClipDomainError.canceled('Proxy stream was canceled.'))
     try {
+      signal?.throwIfAborted?.()
+      const { realFile } = await verifyRegularCacheFile(realRoot, filePath)
+      signal?.throwIfAborted?.()
+      fh = await open(realFile, NOFOLLOW_READ)
+      const opened = await fh.stat()
+      if (!opened.isFile() || opened.size !== expectedSize) {
+        throw new ClipDomainError('media-changed', 'Cached proxy file changed before streaming.')
+      }
+      if (expectedSize === 0 || start > end) return
+      stream = fh.createReadStream({
+        start,
+        end,
+        highWaterMark: STREAM_CHUNK_BYTES,
+        autoClose: false,
+      })
+      signal?.addEventListener?.('abort', onAbort, { once: true })
       for await (const chunk of stream) {
         if (signal?.aborted) break
         yield chunk
       }
     } finally {
       signal?.removeEventListener?.('abort', onAbort)
-      stream.destroy()
+      stream?.destroy()
+      await fh?.close().catch(() => undefined)
+      const nextCount = (activeReaders.get(readerKey) ?? 1) - 1
+      if (nextCount <= 0) activeReaders.delete(readerKey)
+      else activeReaders.set(readerKey, nextCount)
     }
   }
+}
+
+function waitForSignalAbort(promise, signal) {
+  if (!signal) return promise
+  if (signal.aborted) {
+    return Promise.reject(ClipDomainError.canceled('Proxy transcode was canceled.'))
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(ClipDomainError.canceled('Proxy transcode was canceled.'))
+    signal.addEventListener?.('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener?.('abort', onAbort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener?.('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
 }
 
 function waitForJob(job, signal) {
@@ -254,6 +338,8 @@ export function createProxyTranscodeService({
   const proxiesDir = paths.proxiesDir ?? join(paths.dir, 'proxies')
   const tmpDir = paths.tmpDir ?? join(paths.dir, 'tmp')
   const inFlight = new Map()
+  const activeControllers = new Set()
+  const activeReaders = new Map()
 
   const cachePathsInRoot = (root, sourceSha256, preset) => {
     const base = `${sourceSha256}-${preset}`
@@ -287,7 +373,10 @@ export function createProxyTranscodeService({
           metaPath,
           size: info.size,
           mtimeMs: Math.max(info.mtimeMs, metaMtime),
-          protected: Boolean(keepFile && resolve(mp4Path) === resolve(keepFile)),
+          protected: Boolean(
+            (keepFile && resolve(mp4Path) === resolve(keepFile))
+            || (activeReaders.get(resolve(mp4Path)) ?? 0) > 0,
+          ),
         })
       } catch (err) {
         if (err?.code !== 'ENOENT') {
@@ -326,13 +415,20 @@ export function createProxyTranscodeService({
       verifiedMeta = await verifyRegularCacheFile(realRoot, metaPath)
     } catch (error) {
       if (error instanceof ClipDomainError && error.code === 'path-denied') throw error
+      if (error?.code !== 'ENOENT') {
+        console.warn('[omnimux-clip] Proxy cache metadata check failed:', error?.code ?? error?.message)
+      }
       return null
     }
     if (verifiedMp4.info.size <= 0) return null
     let meta
     try {
-      meta = JSON.parse(await readFile(verifiedMeta.realFile, 'utf8'))
-    } catch {
+      meta = await readJsonFileNoFollow(verifiedMeta.realFile)
+    } catch (error) {
+      if (error instanceof ClipDomainError && error.code === 'path-denied') throw error
+      if (error?.code !== 'ENOENT') {
+        console.warn('[omnimux-clip] Proxy cache metadata read failed:', error?.code ?? error?.message)
+      }
       return null
     }
     if (
@@ -360,11 +456,12 @@ export function createProxyTranscodeService({
       ...(Number.isFinite(Number(meta.frameRate)) ? { frameRate: Number(meta.frameRate) } : {}),
       codec: 'h264',
       cached: true,
-      openRange: makeRangeOpener(realRoot, verifiedMp4.realFile, verifiedMp4.info.size),
+      openRange: makeRangeOpener(realRoot, verifiedMp4.realFile, verifiedMp4.info.size, activeReaders),
     }
   }
 
   async function runEncode({ sourcePath, cleanSha, cleanPreset, overrideBin, overrideRunChild, sharedSignal }) {
+    sharedSignal?.throwIfAborted?.()
     const effectiveRunChild = overrideRunChild ?? runChild
     const realRoot = await ensureSafeDir(proxiesDir)
     await ensureSafeDir(tmpDir)
@@ -376,12 +473,28 @@ export function createProxyTranscodeService({
         resolvedBin?.installHint ? { runtimeHint: resolvedBin.installHint } : undefined,
       )
     }
-    const probe = await probeMediaStreams({
-      bin: resolvedBin,
-      filePath: sourcePath,
-      signal: sharedSignal,
-      runChild: effectiveRunChild,
-    })
+    let probe
+    try {
+      probe = await probeMediaStreams({
+        bin: resolvedBin,
+        filePath: sourcePath,
+        signal: sharedSignal,
+        runChild: effectiveRunChild,
+      })
+    } catch (error) {
+      if (sharedSignal?.aborted || error?.code === 'canceled') {
+        throw ClipDomainError.canceled('Proxy transcode was canceled.')
+      }
+      if (error?.code === 'ffmpeg-missing') {
+        throw new ClipDomainError(
+          'ffmpeg-missing',
+          'Local FFmpeg is unavailable to generate preview proxies.',
+          resolvedBin?.installHint ? { runtimeHint: resolvedBin.installHint } : undefined,
+        )
+      }
+      console.warn('[omnimux-clip] Proxy probe failed:', error?.code ?? error?.message ?? error)
+      throw new ClipDomainError('proxy-transcode-failed', 'Could not inspect the source video for preview proxy transcoding.')
+    }
     if (probe.kind !== 'video' || !probe.width || !probe.height) {
       throw new ClipDomainError('unsupported-media', 'Only video files can generate preview proxies.')
     }
@@ -412,19 +525,31 @@ export function createProxyTranscodeService({
     ]
 
     try {
-      await runControlled({
-        cmd: resolvedBin.ffmpeg,
-        args,
-        timeoutMs,
-        signal: sharedSignal,
-        runChild: effectiveRunChild,
-        errorCodes: {
-          canceled: 'canceled',
-          timeout: 'proxy-transcode-timeout',
-          failed: 'proxy-transcode-failed',
-        },
-        lane: 'media',
-      })
+      try {
+        await runControlled({
+          cmd: resolvedBin.ffmpeg,
+          args,
+          timeoutMs,
+          signal: sharedSignal,
+          runChild: effectiveRunChild,
+          errorCodes: {
+            canceled: 'canceled',
+            timeout: 'proxy-transcode-timeout',
+            failed: 'proxy-transcode-failed',
+          },
+          lane: 'media',
+        })
+      } catch (error) {
+        if (sharedSignal?.aborted || error?.code === 'canceled') {
+          throw ClipDomainError.canceled('Proxy transcode was canceled.')
+        }
+        if (error?.code === 'proxy-transcode-timeout') {
+          console.warn('[omnimux-clip] Proxy transcode timed out:', error?.code)
+          throw new ClipDomainError('proxy-transcode-timeout', 'Preview proxy transcoding timed out.')
+        }
+        console.warn('[omnimux-clip] Proxy transcode failed:', error?.code ?? error?.message ?? error)
+        throw new ClipDomainError('proxy-transcode-failed', 'Local FFmpeg could not transcode this video into a preview proxy.')
+      }
       const outStat = await stat(tempOutPath)
       if (!outStat.isFile() || outStat.size <= 0) {
         throw new ClipDomainError('proxy-transcode-failed', 'FFmpeg produced an empty proxy file.')
@@ -436,7 +561,7 @@ export function createProxyTranscodeService({
       const proxySha256 = await hashFileAsync(tempOutPath, sharedSignal)
       assertInsideRoot(realRoot, mp4Path)
       assertInsideRoot(realRoot, metaPath)
-      await moveFileAtomic(tempOutPath, mp4Path)
+      await moveFileAtomic(tempOutPath, mp4Path, realRoot)
       const finalInfo = await stat(mp4Path)
       const meta = {
         sourceSha256: cleanSha,
@@ -451,7 +576,7 @@ export function createProxyTranscodeService({
         codec: 'h264',
         createdAt: Date.now(),
       }
-      await writeFile(metaTmpPath, JSON.stringify(meta), { mode: 0o600 })
+      await writeFile(metaTmpPath, JSON.stringify(meta), { mode: 0o600, flag: 'wx' })
       await rename(metaTmpPath, metaPath)
       await pruneProxyCache({ keepFile: mp4Path })
       const realMp4 = await realpath(mp4Path)
@@ -467,7 +592,7 @@ export function createProxyTranscodeService({
         ...(probe.fps !== undefined ? { frameRate: probe.fps } : {}),
         codec: 'h264',
         cached: false,
-        openRange: makeRangeOpener(realRoot, realMp4, finalInfo.size),
+        openRange: makeRangeOpener(realRoot, realMp4, finalInfo.size, activeReaders),
       }
     } finally {
       await rm(tempOutPath, { force: true }).catch(() => undefined)
@@ -487,6 +612,7 @@ export function createProxyTranscodeService({
   } = {}) {
     const cleanSha = assertSha256(sourceSha256)
     const cleanPreset = normalizeProxyPreset(preset)
+    signal?.throwIfAborted?.()
     if (!force) {
       const cached = await readCachedProxy({ sourceSha256: cleanSha, preset: cleanPreset, signal })
       if (cached) return cached
@@ -499,9 +625,19 @@ export function createProxyTranscodeService({
     }
 
     const key = `${cleanSha}:${cleanPreset}`
+    if (force) {
+      // Serialize replacement encodes per key so two FFmpeg children never race on identical cache paths.
+      while (inFlight.has(key)) {
+        const existing = inFlight.get(key)
+        existing.controller.abort()
+        await waitForSignalAbort(existing.promise.catch(() => undefined), signal)
+      }
+    }
+    signal?.throwIfAborted?.()
     let job = inFlight.get(key)
-    if (!job || force) {
+    if (!job) {
       const controller = new AbortController()
+      activeControllers.add(controller)
       const promise = runEncode({
         sourcePath,
         cleanSha,
@@ -514,6 +650,7 @@ export function createProxyTranscodeService({
       const tracked = job
       inFlight.set(key, tracked)
       const clearTracked = () => {
+        activeControllers.delete(controller)
         if (inFlight.get(key) === tracked) inFlight.delete(key)
       }
       // Handle both outcomes with .then(onFulfilled, onRejected) so aborting all waiters
@@ -528,9 +665,10 @@ export function createProxyTranscodeService({
   }
 
   function dispose() {
-    for (const job of inFlight.values()) {
-      job.controller.abort()
+    for (const controller of activeControllers) {
+      controller.abort()
     }
+    activeControllers.clear()
     inFlight.clear()
   }
 

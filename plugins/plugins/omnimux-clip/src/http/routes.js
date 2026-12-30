@@ -677,7 +677,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
           },
         )
         try {
-          if (!String(resolved.mimeType || '').startsWith('video/')) {
+          if (!String(resolved.mimeType || '').trim().toLowerCase().startsWith('video/')) {
             throw new ClipDomainError('unsupported-media', 'Only video files can generate preview proxies.')
           }
           const artifact = await getProxyService().transcodeProxy({
@@ -714,8 +714,8 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
           ? (/%(?![0-9A-Fa-f]{2})/.test(rawNameHeader) ? rawNameHeader : decodeURIComponent(rawNameHeader))
           : undefined
         const claimedMimeType = typeof req.headers?.[MEDIA_MIME_HEADER] === 'string' ? req.headers[MEDIA_MIME_HEADER] : undefined
-        const staged = await inspectStagedMedia({ paths, tempPath: req.tempPath, fileName, claimedMimeType, signal: req.signal })
-        if (!String(staged.mimeType || '').startsWith('video/')) {
+        const staged = await inspectStagedMedia({ paths, tempPath: req.tempPath, fileName, claimedMimeType, purpose: 'video-proxy', signal: req.signal })
+        if (!String(staged.mimeType || '').trim().toLowerCase().startsWith('video/')) {
           throw new ClipDomainError('unsupported-media', 'Only video files can generate preview proxies.')
         }
         const artifact = await getProxyService().transcodeProxy({
@@ -1211,7 +1211,23 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
     return { uploadToken, projectId }
   }
 
-  return { dispatch, paths, authorizeExportUpload }
+  async function checkProxyUploadPreconditions(searchParams, signal) {
+    normalizeProxyPreset(searchParams.get('preset'))
+    const caps = await probeProxyCapabilities({
+      bin: mediaFfmpeg?.bin,
+      runChild: mediaFfmpeg?.runChild,
+      signal,
+    })
+    if (!caps.available) {
+      throw new ClipDomainError(
+        'ffmpeg-missing',
+        'Local FFmpeg is unavailable to generate preview proxies.',
+        caps.runtimeHint ? { runtimeHint: caps.runtimeHint } : undefined,
+      )
+    }
+  }
+
+  return { dispatch, paths, authorizeExportUpload, checkProxyUploadPreconditions }
 }
 
 export function registerClipRoutes(webServer, dispatcher, deps = {}) {
@@ -1249,7 +1265,11 @@ export function registerClipRoutes(webServer, dispatcher, deps = {}) {
           return sendJson(res, 415, { error: 'unsupported-media', message: 'Upload media bytes as application/octet-stream.' })
         }
         if (proxyUpload) {
-          normalizeProxyPreset(searchParams.get('preset'))
+          if (typeof dispatcher.checkProxyUploadPreconditions === 'function') {
+            await dispatcher.checkProxyUploadPreconditions(searchParams, abort.signal)
+          } else {
+            normalizeProxyPreset(searchParams.get('preset'))
+          }
         }
         const isImageMediaUpload = mediaUpload && (
           String(req.headers?.[MEDIA_PURPOSE_HEADER] || '').trim().toLowerCase() === 'background-image'

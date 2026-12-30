@@ -1087,6 +1087,12 @@
     width: 44px;
     height: 44px;
   }
+  .openreel-studio-root .editor-compact .clip-preview-playback-trigger {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+  }
   .openreel-studio-root .editor-compact .editor-workspace-tabs-track > button {
     min-height: 44px;
     height: 44px;
@@ -1453,6 +1459,7 @@
   .openreel-studio-root .clip-preview-switch::after,
   .openreel-studio-root .clip-preview-pop-action,
   .openreel-studio-root .clip-decoder-limit-btn,
+  .openreel-studio-root .clip-preview-playback-trigger .animate-spin,
   .openreel-studio-root .clip-tooltip-content {
     transition: none;
     animation: none;
@@ -1465,6 +1472,7 @@
   .openreel-studio-root .workspace-export:active:not(:disabled),
   .openreel-studio-root .workspace-preview-controls [data-preview-playback] button:active:not(:disabled),
   .openreel-studio-root .workspace-preview-controls [data-preview-tools] button:active:not(:disabled),
+  .openreel-studio-root .clip-preview-playback-trigger:active,
   .openreel-studio-root .workspace-timeline-toolbar > button:active:not(:disabled),
   .openreel-studio-root .editor-workspace-tabs-track > button:active {
     transform: none;

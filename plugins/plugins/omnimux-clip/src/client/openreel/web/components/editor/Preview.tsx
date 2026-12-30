@@ -170,6 +170,7 @@ import { DecoderRefusals, admitDecoder, decoderLimitActive, noticeAfterFailedPro
 import { proxiesOn, queueProxies, setProxiesOn } from "../../services/proxy-ingest";
 import { PreviewPlaybackMenu } from "../../../../preview/PreviewPlaybackMenu.jsx";
 import { DecoderLimitNotice } from "../../../../preview/DecoderLimitNotice.jsx";
+import { getHostProxyStatus, probeHostProxyCapabilities } from "../../../../live/host-proxy.js";
 import { captureNativeVideoFrame, decodeFrameWithWebCodecs } from "./preview/video-frame";
 import { cacheProjectPreview } from "../../services/project-preview-cache";
 import { seekVideoFrame, waitForVideoMetadata } from "./preview/native-video-ready";
@@ -9216,12 +9217,26 @@ export const Preview: React.FC = () => {
             refusedMediaIds={decoderLimitHit ? decoderRefusalsRef.current.active(getMemoryGovernor().epoch) : []}
             playbackQuality={playbackQuality}
             onLowerQuality={() => setPlaybackQuality("half")}
-            onEnableProxies={(mediaIds: string[]) => {
+            onEnableProxies={async (mediaIds: string[]) => {
+              if (getHostProxyStatus().status === "ffmpeg-missing") {
+                const probed = await probeHostProxyCapabilities({ force: true });
+                if (probed.status === "ffmpeg-missing") {
+                  setDecoderFallback("unavailable");
+                  return;
+                }
+              }
               setProxiesOn(true);
               const queued = mediaIds.length ? queueProxies(mediaIds) : { queued: [] as string[] };
               setDecoderFallback(queued.queued.length ? "queued" : null);
             }}
-            onBuildProxies={(mediaIds: string[]) => {
+            onBuildProxies={async (mediaIds: string[]) => {
+              if (getHostProxyStatus().status === "ffmpeg-missing") {
+                const probed = await probeHostProxyCapabilities({ force: true });
+                if (probed.status === "ffmpeg-missing") {
+                  setDecoderFallback("unavailable");
+                  return;
+                }
+              }
               setProxiesOn(true);
               const queued = mediaIds.length ? queueProxies(mediaIds, undefined, true) : { queued: [] as string[] };
               setDecoderFallback(queued.queued.length ? "queued" : "unavailable");

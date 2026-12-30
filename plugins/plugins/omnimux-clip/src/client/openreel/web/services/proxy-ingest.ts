@@ -371,23 +371,30 @@ function hydratePersisted(): void {
             mediaId: item.id,
             preset: ref.preset ?? "medium",
             cacheOnly: true,
-          }).catch(() => null);
+          }).catch((error) => {
+            console.debug("[Clip] Host cache-only proxy check failed:", error?.message ?? error);
+            return null;
+          });
           if (cached?.status === "ok" && cached.blob) {
             resolvedBlob = cached.blob;
             if (cached.width) width = cached.width;
             if (cached.height) height = cached.height;
-            void persistProxyBytes(current.id, item.id, cached.blob, {
-              width,
-              height,
-              duration: item.proxy?.duration ?? item.metadata.duration,
-              frameRate: item.proxy?.frameRate ?? item.metadata.frameRate,
-              codec: item.proxy?.codec ?? "h264",
-            }).catch(() => undefined);
           }
         }
         const latest = useProjectStore.getState().project;
         const live = latest.id === current.id ? latest.mediaLibrary.items.find((i) => i.id === item.id) : undefined;
         if (!live?.proxy || live.isPlaceholder) return;
+        if (resolvedBlob && !record?.blob && ref.storage === "idb") {
+          void persistProxyBytes(current.id, item.id, resolvedBlob, {
+            width: width || live.proxy.width,
+            height: height || live.proxy.height,
+            duration: live.proxy.duration ?? live.metadata.duration,
+            frameRate: live.proxy.frameRate ?? live.metadata.frameRate,
+            codec: live.proxy.codec ?? "h264",
+          }).catch((error) => {
+            console.debug("[Clip] Failed to cache hydrated Host proxy in IndexedDB:", error?.message ?? error);
+          });
+        }
         if (resolvedBlob) previewProxyCache.hydrate(live, resolvedBlob, { width: width || live.proxy.width, height: height || live.proxy.height, preset: live.proxy.preset });
         else useProxyIngestStore.setState((s) => ({ missing: { ...s.missing, [item.id]: true } }));
       } catch {

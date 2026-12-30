@@ -122,7 +122,7 @@ export function PreviewPlaybackMenu() {
               data-preview-playback-active={isCustomized ? 'true' : undefined}
               data-preview-proxy-busy={busy ? 'true' : undefined}
               data-preview-proxy-error={hasError ? 'true' : undefined}
-              aria-label={t('Preview quality and proxies')}
+              aria-label={tooltipLabel}
             >
               {busy ? (
                 <LoaderCircle size={16} className="animate-spin" aria-hidden />

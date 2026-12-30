@@ -7,7 +7,7 @@ import { useTimelineStore } from "./timeline-store";
 import { useUIStore } from "./ui-store";
 import { getHydratedSystemMemoryBytes } from "../../../live/host-memory.js";
 import { hasAuthenticatedClipHost } from "../../../live/host-media";
-import { getHostProxyStatus, requestHostProxy } from "../../../live/host-proxy.js";
+import { getHostProxyStatus, requestHostProxy, resolveHostOrBrowserProxy } from "../../../live/host-proxy.js";
 
 const isDesktop = () => typeof window !== "undefined" && window.openreel?.platform === "desktop";
 const hasHostProxyRuntime = () => isDesktop() || hasAuthenticatedClipHost() || getHostProxyStatus().status === "available";
@@ -101,38 +101,27 @@ export const previewProxyCache = new PreviewProxyCache({
       return proxy;
     }
 
-    onProgress(0.15);
-    const hostRes = await requestHostProxy({
+    return resolveHostOrBrowserProxy({
+      requestProxy: requestHostProxy,
+      getStatus: getHostProxyStatus,
       projectId: context?.projectId,
       mediaId: context?.item?.id,
       file,
       preset,
+      onProgress,
       signal,
+      generateBrowserNative: generateBrowserNativeProxy,
+      async generateFallback() {
+        const fallback = new FFmpegFallback();
+        const service = new MediaImportService(undefined, fallback);
+        try {
+          await service.initialize();
+          return await service.generateProxyWithPreset(file, preset, (progress) => onProgress(progress.progress), signal);
+        } finally {
+          fallback.terminate();
+        }
+      },
     });
-    if (hostRes.status === "ok" && hostRes.blob) {
-      signal.throwIfAborted();
-      onProgress(1);
-      return hostRes.blob;
-    }
-    if (hostRes.status === "ffmpeg-missing") {
-      // Never cold-download ffmpeg-core.wasm when Host explicitly reports FFmpeg missing;
-      // allow browser-native WebCodecs transcode only, else surface a clear actionable error.
-      const browserProxy = await generateBrowserNativeProxy(file, preset, onProgress, signal).catch((error) => {
-        if (signal.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
-        return null;
-      });
-      if (browserProxy) return browserProxy;
-      throw new Error("Local FFmpeg is unavailable. Configure FFmpeg in Settings or install FFmpeg to create proxies.");
-    }
-
-    const fallback = new FFmpegFallback();
-    const service = new MediaImportService(undefined, fallback);
-    try {
-      await service.initialize();
-      return await service.generateProxyWithPreset(file, preset, (progress) => onProgress(progress.progress), signal);
-    } finally {
-      fallback.terminate();
-    }
   },
 });
 
