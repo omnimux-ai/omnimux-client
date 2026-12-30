@@ -306,3 +306,72 @@ it('provisions a valid production Ed25519 k1 verification key and enforces signa
   })).rejects.toMatchObject({ code: 'HTTP_ERROR' })
   expect(v1Requested).toBe(false)
 })
+
+it('holds newer non-mandatory releases during updateDelayDays and bypasses delay on skip or mandatory updates', async () => {
+  const publishedAt = '2026-12-28T00:00:00.000Z'
+  const nowOneDayLater = Date.parse('2026-12-29T00:00:00.000Z')
+  const nowFourDaysLater = Date.parse('2027-01-01T00:00:00.000Z')
+  const normal = makeSignedManifest({ publishedAt })
+  const request = async (url: string) => url.endsWith('.sig') ? Response.json(normal.sig) : new Response(normal.raw)
+
+  const held = await checkOmniMuxManifest({
+    currentVersion: '2.0.25',
+    channel: 'stable',
+    platform: 'darwin',
+    arch: 'arm64',
+    manual: false,
+    updateDelayDays: 3,
+    now: nowOneDayLater,
+    publicKeys: { k1: normal.pair.publicKeyBase64 },
+    request,
+  })
+  expect(held.status).toBe('up-to-date')
+  expect(held.delayedUpdate).toMatchObject({
+    version: '2.0.26',
+    publishedAt,
+    availableAt: '2026-12-31T00:00:00.000Z',
+  })
+
+  const skipped = await checkOmniMuxManifest({
+    currentVersion: '2.0.25',
+    channel: 'stable',
+    platform: 'darwin',
+    arch: 'arm64',
+    manual: true,
+    updateDelayDays: 3,
+    ignoreUpdateDelay: true,
+    now: nowOneDayLater,
+    publicKeys: { k1: normal.pair.publicKeyBase64 },
+    request,
+  })
+  expect(skipped.status).toBe('update-available')
+  expect(skipped.delayedUpdate).toBeUndefined()
+
+  const matured = await checkOmniMuxManifest({
+    currentVersion: '2.0.25',
+    channel: 'stable',
+    platform: 'darwin',
+    arch: 'arm64',
+    manual: false,
+    updateDelayDays: 3,
+    now: nowFourDaysLater,
+    publicKeys: { k1: normal.pair.publicKeyBase64 },
+    request,
+  })
+  expect(matured.status).toBe('update-available')
+
+  const mandatory = makeSignedManifest({ publishedAt, urgency: 'critical' })
+  const bypass = await checkOmniMuxManifest({
+    currentVersion: '2.0.25',
+    channel: 'stable',
+    platform: 'darwin',
+    arch: 'arm64',
+    manual: false,
+    updateDelayDays: 30,
+    now: nowOneDayLater,
+    publicKeys: { k1: mandatory.pair.publicKeyBase64 },
+    request: async url => url.endsWith('.sig') ? Response.json(mandatory.sig) : new Response(mandatory.raw),
+  })
+  expect(bypass.status).toBe('update-available')
+  expect(bypass.mandatory).toBe(true)
+})

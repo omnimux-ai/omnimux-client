@@ -1,11 +1,14 @@
 /** Preferences remain readable when no Host or user plugin can start. */
 import { join } from 'node:path'
 import { isDesktopAppIcon, normalizeDesktopAppIcon } from './app-icon.ts'
-import { DEFAULT_PREFERENCES, type DesktopPreferences } from './desktop-contract.ts'
+import { DEFAULT_PREFERENCES, MAX_UPDATE_DELAY_DAYS, type DesktopPreferences } from './desktop-contract.ts'
 import { isHostStartupTimeout } from './host-startup-limit.ts'
 import { atomicJson, readPrivateFile } from './private-files.ts'
 
 const isUpdateChannel = (value: unknown): value is DesktopPreferences['updateChannel'] => value === 'stable' || value === 'beta'
+const isUpdateMode = (value: unknown): value is DesktopPreferences['updateMode'] => value === 'off' || value === 'notify' || value === 'auto'
+const isUpdateDelayDays = (value: unknown): value is DesktopPreferences['updateDelayDays'] =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_UPDATE_DELAY_DAYS
 
 /**
  * Preferences added after 2.0.22, with their validators. Released builds reject any key they do not know
@@ -17,6 +20,8 @@ const EXTRA_PREFERENCES = {
   hostStartupTimeout: isHostStartupTimeout,
   appIcon: isDesktopAppIcon,
   updateChannel: isUpdateChannel,
+  updateMode: isUpdateMode,
+  updateDelayDays: isUpdateDelayDays,
 } as const satisfies { readonly [K in keyof DesktopPreferences]?: (value: unknown) => value is DesktopPreferences[K] }
 
 type ExtraPreferenceKey = keyof typeof EXTRA_PREFERENCES

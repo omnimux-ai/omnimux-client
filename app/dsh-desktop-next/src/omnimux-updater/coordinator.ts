@@ -15,6 +15,7 @@ import type {
   OmniMuxUpdateChannel,
   OmniMuxUpdateEnvironment,
   OmniMuxUpdateErrorCode,
+  OmniMuxUpdateMode,
   ResolvedUpdateCheck,
   UpdateArtifactRequest,
   UpdateHttpRequest,
@@ -24,10 +25,23 @@ const INITIAL_POLL_DELAY_MS = 30_000
 const NORMAL_POLL_INTERVAL_MS = 6 * 60 * 60_000
 const FAILURE_BASE_BACKOFF_MS = 10 * 60_000
 const POLL_JITTER_RATIO = 0.2
+const NON_RETRYABLE_ERROR_CODES = new Set<OmniMuxUpdateErrorCode>([
+  'SIGNATURE_INVALID',
+  'UNSUPPORTED_OS',
+  'APP_TRANSLOCATED',
+])
+
+function clampDelayDays(days: number): number {
+  if (!Number.isFinite(days) || days <= 0) return 0
+  return Math.min(90, Math.round(days))
+}
 
 interface PersistedUpdaterState {
   notifiedVersion?: string
   lastLaunchedVersion?: string
+  dismissedVersion?: string
+  reassuranceSeen?: boolean
+  lastCheckedAt?: number
 }
 
 export interface OmniMuxUpdateCoordinatorOptions {
@@ -36,6 +50,8 @@ export interface OmniMuxUpdateCoordinatorOptions {
   readonly executablePath: string
   readonly environment: OmniMuxUpdateEnvironment
   readonly channel?: OmniMuxUpdateChannel
+  readonly updateMode?: OmniMuxUpdateMode
+  readonly updateDelayDays?: number
   readonly userData: string
   readonly downloads?: string
   readonly arch?: UpdateArch
@@ -52,6 +68,7 @@ export interface OmniMuxUpdateCoordinatorOptions {
   readonly maxChunkRetries?: number
   readonly retryBaseDelayMs?: number
   readonly random?: () => number
+  readonly now?: () => number
   readonly preflight?: (requiredArtifactBytes: number, downloadDir: string) => Promise<void>
   readonly changed: () => void
   readonly available?: (version: string) => void
@@ -59,6 +76,8 @@ export interface OmniMuxUpdateCoordinatorOptions {
   readonly prepare: (path: string, version: string, directory: string, signal: AbortSignal, expectedSha256?: string) => Promise<void>
   /** Returns false if the user cancelled installation (e.g. active task warning); throws on install failure. */
   readonly install: () => Promise<boolean | void>
+  /** Returns true when no active work blocks automatic restart after a silent background download. */
+  readonly canAutoInstall?: () => Promise<boolean>
 }
 
 function legacyBucketFor(code: OmniMuxUpdateErrorCode, stage: 'check' | 'download' | 'prepare' | 'install'): NextUpdateState['error'] {
@@ -83,10 +102,13 @@ function classifyError(error: unknown, fallbackCode: OmniMuxUpdateErrorCode): { 
 export class OmniMuxUpdateCoordinator {
   private state: NextUpdateState
   private channel: OmniMuxUpdateChannel
+  private updateMode: OmniMuxUpdateMode
+  private updateDelayDays: number
   private result?: ResolvedUpdateCheck
   private operation?: Promise<void>
   private controller?: AbortController
   private timer?: ReturnType<typeof setTimeout>
+  private started = false
   private directory?: string
   private persisted: PersistedUpdaterState = {}
   private persistedLoaded = false
@@ -101,6 +123,8 @@ export class OmniMuxUpdateCoordinator {
 
   constructor(private readonly options: OmniMuxUpdateCoordinatorOptions) {
     this.channel = options.channel ?? 'stable'
+    this.updateMode = options.updateMode ?? 'notify'
+    this.updateDelayDays = clampDelayDays(options.updateDelayDays ?? 0)
     const portable = options.environment === 'portable'
     const installable = options.environment === 'production' && ['darwin', 'win32'].includes(options.platform)
     this.journal = new OmniMuxUpdateJournal(options.userData, options.version)
@@ -109,8 +133,14 @@ export class OmniMuxUpdateCoordinator {
       installable,
       environment: options.environment,
       channel: this.channel,
+      updateMode: this.updateMode,
+      updateDelayDays: this.updateDelayDays,
       ...(portable ? { portable: true } : {}),
     }
+  }
+
+  private nowMs(): number {
+    return (this.options.now ?? Date.now)()
   }
 
   snapshot(): NextUpdateState {
@@ -127,6 +157,24 @@ export class OmniMuxUpdateCoordinator {
     if (channel === this.channel) return
     this.channel = channel
     this.state = { ...this.state, channel }
+  }
+
+  /** Apply persisted channel, update mode, and delay preferences at startup (no network check). */
+  setInitialPreferences(prefs: {
+    readonly channel?: OmniMuxUpdateChannel
+    readonly updateMode?: OmniMuxUpdateMode
+    readonly updateDelayDays?: number
+  }): void {
+    if (this.disposed || this.operation !== undefined || this.state.phase !== 'idle') return
+    if (prefs.channel !== undefined) this.channel = prefs.channel
+    if (prefs.updateMode !== undefined) this.updateMode = prefs.updateMode
+    if (prefs.updateDelayDays !== undefined) this.updateDelayDays = clampDelayDays(prefs.updateDelayDays)
+    this.state = {
+      ...this.state,
+      channel: this.channel,
+      updateMode: this.updateMode,
+      updateDelayDays: this.updateDelayDays,
+    }
   }
 
   private get stateDir(): string {
@@ -155,9 +203,24 @@ export class OmniMuxUpdateCoordinator {
         if (typeof parsed.lastLaunchedVersion === 'string' && this.persisted.lastLaunchedVersion === undefined) {
           this.persisted.lastLaunchedVersion = parsed.lastLaunchedVersion
         }
+        if (typeof parsed.dismissedVersion === 'string' && this.persisted.dismissedVersion === undefined) {
+          this.persisted.dismissedVersion = parsed.dismissedVersion
+        }
+        if (typeof parsed.reassuranceSeen === 'boolean' && this.persisted.reassuranceSeen === undefined) {
+          this.persisted.reassuranceSeen = parsed.reassuranceSeen
+        }
+        if (typeof parsed.lastCheckedAt === 'number' && Number.isFinite(parsed.lastCheckedAt) && this.persisted.lastCheckedAt === undefined) {
+          this.persisted.lastCheckedAt = parsed.lastCheckedAt
+        }
       } catch (error) {
         this.options.log(error)
       }
+    }
+    this.state = {
+      ...this.state,
+      ...(this.persisted.dismissedVersion === undefined ? {} : { dismissedVersion: this.persisted.dismissedVersion }),
+      ...(this.persisted.reassuranceSeen === undefined ? {} : { reassuranceSeen: this.persisted.reassuranceSeen }),
+      ...(this.persisted.lastCheckedAt === undefined ? {} : { lastCheckedAt: this.persisted.lastCheckedAt }),
     }
   }
 
@@ -231,6 +294,78 @@ export class OmniMuxUpdateCoordinator {
     this.set({ justUpdatedFrom: undefined })
   }
 
+  /** Persist dismissal of the currently offered/failed update version so background reminders stay quiet. */
+  dismissUpdate(version?: string): void {
+    if (this.disposed) return
+    this.loadPersistedSync()
+    const target = version ?? this.state.version
+    if (!target) return
+    this.persisted.dismissedVersion = target
+    this.savePersisted()
+    this.set({ dismissedVersion: target, userInitiated: false })
+  }
+
+  /** Persist that the user has dismissed the first-time reassurance tip card. */
+  markReassuranceSeen(): void {
+    if (this.disposed) return
+    this.loadPersistedSync()
+    if (this.persisted.reassuranceSeen === true) return
+    this.persisted.reassuranceSeen = true
+    this.savePersisted()
+    this.set({ reassuranceSeen: true })
+  }
+
+  /** Change automatic update behavior and re-arm or clear background polling. */
+  async setUpdateMode(
+    nextMode: OmniMuxUpdateMode,
+    persist?: (mode: OmniMuxUpdateMode) => Promise<void> | void,
+  ): Promise<void> {
+    if (this.disposed) return
+    await persist?.(nextMode)
+    if (this.disposed) return
+    this.updateMode = nextMode
+    this.set({ updateMode: nextMode })
+    if (nextMode === 'off') {
+      clearTimeout(this.timer)
+      this.timer = undefined
+      return
+    }
+    if (this.started && this.timer === undefined) {
+      this.schedulePoll(this.nextPollDelayMs())
+    }
+    if (nextMode === 'auto' && this.state.phase === 'available' && this.state.installable && !this.state.mandatory && this.operation === undefined) {
+      void this.download({ automatic: true })
+    }
+  }
+
+  /** Change release delay in days and re-check immediately when in a checkable phase. */
+  async setUpdateDelayDays(
+    days: number,
+    persist?: (days: number) => Promise<void> | void,
+  ): Promise<void> {
+    if (this.disposed) return
+    const clamped = clampDelayDays(days)
+    await persist?.(clamped)
+    if (this.disposed) return
+    this.updateDelayDays = clamped
+    this.set({ updateDelayDays: clamped })
+    if (['idle', 'current', 'available', 'error'].includes(this.state.phase)) {
+      await this.check(false)
+    }
+  }
+
+  /** Run a background check when resuming from sleep or focusing if the last check is stale. */
+  checkIfStale(): void {
+    if (this.disposed || this.updateMode === 'off') return
+    if (!['production', 'portable', 'linux'].includes(this.options.environment)) return
+    if (this.operation !== undefined) return
+    if (!['idle', 'current', 'error'].includes(this.state.phase)) return
+    this.loadPersistedSync()
+    const last = this.persisted.lastCheckedAt
+    if (last !== undefined && this.nowMs() - last < NORMAL_POLL_INTERVAL_MS) return
+    void this.check(true)
+  }
+
   private set(patch: Partial<NextUpdateState>): void {
     if (this.disposed) return
     const next: NextUpdateState = {
@@ -238,13 +373,26 @@ export class OmniMuxUpdateCoordinator {
       error: undefined,
       errorCode: undefined,
       errorDetail: undefined,
+      failurePhase: undefined,
+      retryable: undefined,
       ...patch,
       channel: this.channel,
+      updateMode: this.updateMode,
+      updateDelayDays: this.updateDelayDays,
     }
     if (next.justUpdatedFrom === undefined) delete next.justUpdatedFrom
     if (next.error === undefined) delete next.error
     if (next.errorCode === undefined) delete next.errorCode
     if (next.errorDetail === undefined) delete next.errorDetail
+    if (next.failurePhase === undefined) delete next.failurePhase
+    if (next.retryable === undefined) delete next.retryable
+    if (next.delayedUpdate === undefined) delete next.delayedUpdate
+    if (next.dismissedVersion === undefined) delete next.dismissedVersion
+    if (next.automaticDownload === undefined) delete next.automaticDownload
+    if (next.automaticInstallHeld === undefined) delete next.automaticInstallHeld
+    if (next.userInitiated === undefined) delete next.userInitiated
+    if (next.reassuranceSeen === undefined) delete next.reassuranceSeen
+    if (next.lastCheckedAt === undefined) delete next.lastCheckedAt
     this.state = next
     this.options.changed()
   }
@@ -259,15 +407,16 @@ export class OmniMuxUpdateCoordinator {
   }
 
   private schedulePoll(delayMs: number): void {
-    if (this.disposed) return
+    if (this.disposed || this.updateMode === 'off') return
     clearTimeout(this.timer)
     this.timer = setTimeout(() => {
-      if (this.disposed) return
+      this.timer = undefined
+      if (this.disposed || this.updateMode === 'off') return
       const run = ['idle', 'current', 'error'].includes(this.state.phase)
         ? this.check(true)
         : Promise.resolve()
       void run.finally(() => {
-        if (!this.disposed) this.schedulePoll(this.nextPollDelayMs())
+        if (!this.disposed && this.updateMode !== 'off') this.schedulePoll(this.nextPollDelayMs())
       })
     }, delayMs)
     this.timer.unref()
@@ -277,8 +426,11 @@ export class OmniMuxUpdateCoordinator {
     if (this.options.environment !== 'production' && this.options.environment !== 'portable' && this.options.environment !== 'linux') {
       return
     }
-    if (this.timer !== undefined || this.disposed) return
+    if (this.disposed) return
+    this.started = true
+    this.loadPersistedSync()
     void this.initializeCache().catch(this.options.log)
+    if (this.updateMode === 'off' || this.timer !== undefined) return
     this.schedulePoll(INITIAL_POLL_DELAY_MS)
   }
 
@@ -308,7 +460,7 @@ export class OmniMuxUpdateCoordinator {
     return op
   }
 
-  private async query(signal: AbortSignal, manual: boolean): Promise<ResolvedUpdateCheck> {
+  private async query(signal: AbortSignal, manual: boolean, ignoreUpdateDelay = false): Promise<ResolvedUpdateCheck> {
     let installationId: string | undefined
     if (['production', 'portable'].includes(this.options.environment) && ['darwin', 'win32'].includes(this.options.platform)) {
       try {
@@ -325,6 +477,9 @@ export class OmniMuxUpdateCoordinator {
       osVersion: this.options.osVersion,
       installationId,
       manual,
+      updateDelayDays: this.updateDelayDays,
+      ignoreUpdateDelay,
+      now: this.nowMs(),
       request: this.options.request,
       signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
       manifestBaseUrl: this.options.manifestBaseUrl,
@@ -336,18 +491,39 @@ export class OmniMuxUpdateCoordinator {
     })
   }
 
-  check(background = false): Promise<void> {
+  check(background = false, options?: { readonly ignoreUpdateDelay?: boolean }): Promise<void> {
     if (this.state.phase === 'ready' || this.state.phase === 'installing') return Promise.resolve()
-    return this.run(async (signal, rev) => {
+    let shouldAutoDownload = false
+    const checkPromise = this.run(async (signal, rev) => {
       const started = performance.now()
+      const manual = !background
       this.journal.record({ event: 'check-start', channel: this.channel })
-      this.set({ phase: 'checking' })
+      if (manual && this.persisted.dismissedVersion !== undefined) {
+        this.persisted.dismissedVersion = undefined
+        this.savePersisted()
+      }
+      this.set({
+        phase: 'checking',
+        userInitiated: manual,
+        automaticDownload: undefined,
+        automaticInstallHeld: undefined,
+        delayedUpdate: undefined,
+        ...(manual ? { dismissedVersion: undefined } : {}),
+      })
       try {
-        const result = await this.query(signal, !background)
+        const result = await this.query(signal, manual, Boolean(options?.ignoreUpdateDelay))
         if (rev !== this.revision || this.disposed) return
         this.consecutiveFailures = 0
         this.result = result
+        const checkedAt = this.nowMs()
+        this.persisted.lastCheckedAt = checkedAt
+        this.savePersisted()
         const phase = result.status === 'update-available' ? 'available' : 'current'
+        shouldAutoDownload = background
+          && result.status === 'update-available'
+          && this.updateMode === 'auto'
+          && this.state.installable
+          && !result.mandatory
         this.journal.record({
           event: 'check-result',
           channel: this.channel,
@@ -360,11 +536,16 @@ export class OmniMuxUpdateCoordinator {
           version: result.latestVersion,
           mandatory: result.mandatory,
           minSupportedVersion: result.minSupportedVersion,
+          delayedUpdate: result.delayedUpdate,
           releaseNotes: result.notes,
           releaseNotesUrl: result.releaseNotesUrl,
           artifactSize: result.artifact && result.artifact.size > 0 ? result.artifact.size : undefined,
+          userInitiated: manual,
+          lastCheckedAt: checkedAt,
+          automaticDownload: shouldAutoDownload ? true : undefined,
+          automaticInstallHeld: undefined,
         })
-        if (result.status === 'update-available') {
+        if (result.status === 'update-available' && !shouldAutoDownload) {
           if (background && result.latestVersion !== this.persisted.notifiedVersion) {
             this.persisted.notifiedVersion = result.latestVersion
             this.savePersisted()
@@ -392,28 +573,44 @@ export class OmniMuxUpdateCoordinator {
           error: legacyBucketFor(classified.code, 'check'),
           errorCode: classified.code,
           errorDetail: classified.detail,
+          failurePhase: 'check',
+          retryable: !NON_RETRYABLE_ERROR_CODES.has(classified.code),
+          userInitiated: manual,
+          automaticDownload: undefined,
           // Keep existing mandatory block if already established.
           mandatory: this.state.mandatory,
         })
       }
     })
+    return checkPromise.finally(() => {
+      if (shouldAutoDownload && !this.disposed && this.state.phase === 'available' && this.updateMode === 'auto') {
+        void this.download({ automatic: true })
+      }
+    })
   }
 
-  download(): Promise<void> {
+  download(downloadOptions?: { readonly automatic?: boolean }): Promise<void> {
     if (!this.state.installable) {
       const error = this.options.environment === 'dev' || this.options.environment === 'source'
         ? 'development'
         : 'unsupported'
-      this.set({ phase: 'error', error })
+      this.set({ phase: 'error', error, failurePhase: 'download', retryable: false })
       return Promise.resolve()
     }
     if (this.state.phase === 'ready' || this.state.phase === 'installing') return Promise.resolve()
-    return this.run(async (signal, rev) => {
+    const automatic = downloadOptions?.automatic === true
+    let autoInstallAfterReady = false
+    const downloadPromise = this.run(async (signal, rev) => {
       const started = performance.now()
       let stage: 'check' | 'download' | 'prepare' = 'check'
       try {
-        this.set({ phase: 'checking' })
-        const result = await this.query(signal, true)
+        this.set({
+          phase: 'checking',
+          userInitiated: !automatic,
+          automaticDownload: automatic ? true : undefined,
+          automaticInstallHeld: undefined,
+        })
+        const result = await this.query(signal, true, !automatic)
         if (rev !== this.revision || this.disposed) return
         this.result = result
         if (result.status !== 'update-available') {
@@ -421,8 +618,10 @@ export class OmniMuxUpdateCoordinator {
             phase: 'current',
             version: result.latestVersion,
             mandatory: false,
+            delayedUpdate: result.delayedUpdate,
             releaseNotes: result.notes,
             releaseNotesUrl: result.releaseNotesUrl,
+            automaticDownload: undefined,
           })
           return
         }
@@ -459,9 +658,12 @@ export class OmniMuxUpdateCoordinator {
           total: result.artifact.size > 0 ? result.artifact.size : undefined,
           mandatory: result.mandatory,
           minSupportedVersion: result.minSupportedVersion,
+          delayedUpdate: undefined,
           releaseNotes: result.notes,
           releaseNotesUrl: result.releaseNotesUrl,
           artifactSize: result.artifact.size > 0 ? result.artifact.size : undefined,
+          userInitiated: !automatic,
+          automaticDownload: automatic ? true : undefined,
         })
 
         const platform = this.options.platform as 'darwin' | 'win32'
@@ -481,7 +683,7 @@ export class OmniMuxUpdateCoordinator {
           onProgress: (received, total) => {
             if (Date.now() - lastProgress < 250 && received !== total) return
             lastProgress = Date.now()
-            this.set({ received, total })
+            this.set({ received, total, automaticDownload: automatic ? true : undefined })
           },
         })
         signal.throwIfAborted()
@@ -494,7 +696,7 @@ export class OmniMuxUpdateCoordinator {
           durationMs: performance.now() - started,
         })
         stage = 'prepare'
-        this.set({ phase: 'preparing' })
+        this.set({ phase: 'preparing', automaticDownload: automatic ? true : undefined })
         await this.options.prepare(filePath, result.latestVersion, directory, signal, result.artifact.sha256)
         signal.throwIfAborted()
         if (rev !== this.revision || this.disposed) return
@@ -505,7 +707,18 @@ export class OmniMuxUpdateCoordinator {
           targetVersion: result.latestVersion,
           durationMs: performance.now() - started,
         })
-        this.set({ phase: 'ready' })
+        if (automatic && this.options.canAutoInstall !== undefined) {
+          const idle = await this.options.canAutoInstall().catch(() => false)
+          if (rev !== this.revision || this.disposed) return
+          if (idle) {
+            autoInstallAfterReady = true
+            this.set({ phase: 'ready', automaticDownload: true, automaticInstallHeld: undefined })
+          } else {
+            this.set({ phase: 'ready', automaticDownload: undefined, automaticInstallHeld: true })
+          }
+        } else {
+          this.set({ phase: 'ready', automaticDownload: undefined, automaticInstallHeld: undefined })
+        }
       } catch (error) {
         if (rev !== this.revision || this.disposed) return
         const classified = classifyError(error, stage === 'prepare' ? 'PREPARE_FAILED' : stage === 'check' ? 'OFFLINE' : 'OFFLINE')
@@ -517,9 +730,9 @@ export class OmniMuxUpdateCoordinator {
           }
           // Return cleanly to `available` so the user can restart the download anytime.
           if (this.result?.status === 'update-available') {
-            this.set({ phase: 'available', received: undefined, total: undefined })
+            this.set({ phase: 'available', received: undefined, total: undefined, automaticDownload: undefined })
           } else {
-            this.set({ phase: 'idle', received: undefined, total: undefined })
+            this.set({ phase: 'idle', received: undefined, total: undefined, automaticDownload: undefined })
           }
           return
         }
@@ -542,7 +755,15 @@ export class OmniMuxUpdateCoordinator {
           error: legacyBucketFor(classified.code, stage),
           errorCode: classified.code,
           errorDetail: classified.detail,
+          failurePhase: stage,
+          retryable: !NON_RETRYABLE_ERROR_CODES.has(classified.code),
+          automaticDownload: automatic ? true : undefined,
         })
+      }
+    })
+    return downloadPromise.finally(() => {
+      if (autoInstallAfterReady && !this.disposed && this.state.phase === 'ready') {
+        void this.install()
       }
     })
   }
@@ -581,6 +802,8 @@ export class OmniMuxUpdateCoordinator {
         error: 'install',
         errorCode: classified.code,
         errorDetail: classified.detail,
+        failurePhase: 'install',
+        retryable: !NON_RETRYABLE_ERROR_CODES.has(classified.code),
       })
     }
   }

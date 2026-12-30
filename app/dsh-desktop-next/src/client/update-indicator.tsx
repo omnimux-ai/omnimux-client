@@ -1,12 +1,22 @@
-/** Non-intrusive sidebar update pill, post-update notice, and mandatory update blocking overlay. */
-import { useRef, useState, useSyncExternalStore } from 'react'
+/** Non-intrusive sidebar update pill with popover, corner card stack host, and mandatory update modal. */
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { Button, IconCloseOutlineRegular, useModalLayer } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { DesktopCommand, DesktopState } from '../desktop-contract.ts'
 import { OMNIMUX_DOWNLOAD_URL } from '../product-identity.ts'
-import { manualUpdate, releaseNotesUrl, updateAction, updateLabel, type NextUpdateState } from '../update-state.ts'
+import { manualUpdate, updateAction, updateLabel, type NextUpdateState } from '../update-state.ts'
 import { useDesktopState } from './desktop-state.ts'
 import type { NextSettingsAdapter } from './settings-adapter.ts'
+import { UpdateCornerStackView, UpdateIconAlert, UpdateIconCheck, UpdateIconSpinner } from './update-card.tsx'
+import {
+  deriveSidebarPillModel,
+  formatDiagnosticDetails,
+  getUpdateUiSnapshot,
+  setUpdateCardCollapsed,
+  subscribeUpdateUi,
+  syncFromDesktopUpdate,
+  type SidebarPillModel,
+} from './update-ui-store.ts'
 import { pickUpdateNotes, updatePrimaryButtonLabel } from './updates.tsx'
 
 let cancelPendingOpenSettings: (() => void) | null = null
@@ -86,18 +96,29 @@ export function shouldShowSidebarUpdatePill(update: NextUpdateState | undefined)
     || update.phase === 'ready'
 }
 
-function sidebarPillLabel(update: NextUpdateState, zh: boolean): string {
-  const t = (cn: string, en: string) => zh ? cn : en
-  if (update.phase === 'ready') return t('重启以完成更新', 'Restart to update')
-  if (update.phase === 'downloading') {
-    const progress = update.total
-      ? `${Math.min(100, Math.floor((update.received ?? 0) / update.total * 100))}%`
-      : `${Math.floor((update.received ?? 0) / (1024 * 1024))} MB`
-    return t(`下载更新 ${progress}`, `Downloading ${progress}`)
-  }
-  if (update.phase === 'preparing') return t('正在准备更新', 'Preparing update')
-  if (update.mandatory === true) return t('需要立即更新', 'Update required')
-  return t('有新版本可用', 'Update available')
+function PillDownloadIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 2.5v7.5m0 0-3-3m3 3 3-3M3 13h10" />
+    </svg>
+  )
+}
+
+function PillClockIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M8 5v3.2l2.1 1.3" />
+    </svg>
+  )
+}
+
+function pillIcon(model: SidebarPillModel) {
+  if (model.phase === 'updating') return <UpdateIconSpinner size={14} />
+  if (model.phase === 'failed') return <UpdateIconAlert size={14} />
+  if (model.kind === 'ready' || model.kind === 'ready-man') return <UpdateIconCheck size={14} />
+  if (model.kind === 'wait') return <PillClockIcon />
+  return <PillDownloadIcon />
 }
 
 export function SidebarUpdatePillView({
@@ -105,108 +126,269 @@ export function SidebarUpdatePillView({
   language,
   wide = true,
   onOpen,
+  onAction,
+  onDismiss,
+  onExpandCard,
 }: {
   state: DesktopState | undefined
   language: string
   wide?: boolean
   onOpen(): void
+  onAction?(kind: 'update' | 'restart' | 'retry'): void
+  onDismiss?(version: string): void
+  onExpandCard?(): void
 }) {
+  const ui = useSyncExternalStore(subscribeUpdateUi, getUpdateUiSnapshot, getUpdateUiSnapshot)
+  const [popoverOpen, setPopoverOpen] = useState(false)
+  const [popoverPos, setPopoverPos] = useState<{ left: number; bottom: number } | null>(null)
+  const pillRef = useRef<HTMLDivElement>(null)
+  const popoverRef = useRef<HTMLDivElement>(null)
+
   const update = state?.updates
-  if (!shouldShowSidebarUpdatePill(update) || !update) return null
+  const model = deriveSidebarPillModel(update, ui, language, state?.platform ?? 'darwin')
+
+  useEffect(() => {
+    if (!popoverOpen || !wide) return
+    const updatePosition = () => {
+      const rect = pillRef.current?.getBoundingClientRect()
+      if (!rect || typeof window === 'undefined') return
+      setPopoverPos({
+        left: Math.min(Math.max(8, Math.round(rect.left)), Math.max(8, window.innerWidth - 312)),
+        bottom: Math.max(12, Math.round(window.innerHeight - rect.top + 6)),
+      })
+    }
+    updatePosition()
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (!target) return
+      if (pillRef.current?.contains(target) || popoverRef.current?.contains(target)) return
+      setPopoverOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setPopoverOpen(false)
+      }
+    }
+    window.addEventListener('resize', updatePosition)
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.removeEventListener('resize', updatePosition)
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [popoverOpen, wide])
+
+  if (!model || !update) return null
   const zh = language.toLowerCase().startsWith('zh')
-  const label = sidebarPillLabel(update, zh)
-  const tone = update.mandatory === true ? 'mandatory' : update.phase === 'ready' ? 'ready' : 'available'
-  const versionTag = update.version ? `v${update.version}` : ''
-  const accessible = versionTag ? `${label} ${versionTag}` : label
+  const t = (cn: string, en: string) => zh ? cn : en
+  const versionTag = model.version ? `v${model.version}` : ''
+  const accessible = model.title ?? (versionTag ? `${model.label} ${versionTag}` : model.label)
+  const icon = pillIcon(model)
+
+  if (!wide) {
+    return (
+      <button
+        type="button"
+        className="dshUpdatePill"
+        data-next-update-pill=""
+        data-phase={model.phase}
+        data-compact="true"
+        aria-label={accessible}
+        title={accessible}
+        onClick={() => {
+          if (onExpandCard) onExpandCard()
+          else setUpdateCardCollapsed(false)
+          onOpen()
+        }}
+      >
+        <span className="dshUpdateToneIcon" data-tone={model.phase === 'failed' ? 'error' : model.kind === 'ready' || model.kind === 'ready-man' ? 'success' : 'default'}>
+          {icon}
+        </span>
+      </button>
+    )
+  }
+
+  const popoverMeta = model.percent !== undefined ? `${model.percent}%` : versionTag
+  const popover = popoverOpen && typeof document !== 'undefined' && document.body
+    ? createPortal(
+        <div
+          ref={popoverRef}
+          className="dshUpdatePopover"
+          data-next-update-popover=""
+          role="dialog"
+          aria-label={t('更新状态', 'Updates')}
+          style={popoverPos ? { left: `${popoverPos.left}px`, bottom: `${popoverPos.bottom}px` } : undefined}
+        >
+          <div className="dshUpdatePopoverMain">
+            <span className="dshUpdateToneIcon" data-tone={model.phase === 'failed' ? 'error' : model.kind === 'ready' || model.kind === 'ready-man' ? 'success' : 'default'}>
+              {icon}
+            </span>
+            <button
+              type="button"
+              className="dshUpdatePopoverTitleBtn"
+              onClick={() => {
+                setPopoverOpen(false)
+                if (onExpandCard) onExpandCard()
+                else setUpdateCardCollapsed(false)
+              }}
+            >
+              OmniMux
+            </button>
+            {popoverMeta && <span className="dshUpdatePopoverVer">{popoverMeta}</span>}
+            <button
+              type="button"
+              className="dshUpdatePillAction"
+              onClick={() => {
+                setPopoverOpen(false)
+                if (model.action && onAction) onAction(model.action.kind)
+                else if (onExpandCard) onExpandCard()
+                else setUpdateCardCollapsed(false)
+              }}
+            >
+              {model.action ? model.action.label : t('详情', 'Details')}
+            </button>
+          </div>
+          <div className="dshUpdatePopoverFooter">
+            <button
+              type="button"
+              className="dshUpdatePopoverLink"
+              onClick={() => {
+                setPopoverOpen(false)
+                onOpen()
+              }}
+            >
+              {t('设置', 'Settings')}
+            </button>
+            {model.canDismiss && model.dismissVersion && (
+              <button
+                type="button"
+                className="dshUpdatePopoverLink"
+                onClick={() => {
+                  setPopoverOpen(false)
+                  if (onDismiss) onDismiss(model.dismissVersion!)
+                  setUpdateCardCollapsed(true)
+                }}
+              >
+                {t('稍后', 'Later')}
+              </button>
+            )}
+          </div>
+        </div>,
+        document.body,
+      )
+    : null
+
   return (
-    <button
-      type="button"
-      className="dshUpdatePill"
-      data-next-update-pill=""
-      data-compact={wide ? undefined : 'true'}
-      aria-label={accessible}
-      title={accessible}
-      onClick={onOpen}
-    >
-      <span className="dshUpdatePillLeft">
-        <span className="dshUpdateDot" data-tone={tone} aria-hidden="true" />
-        {wide && <span className="dshUpdatePillText">{label}</span>}
-      </span>
-      {wide && versionTag && <span className="dshUpdatePillVer">{versionTag}</span>}
-    </button>
+    <>
+      <div
+        ref={pillRef}
+        className="dshUpdatePill"
+        data-next-update-pill=""
+        data-phase={model.phase}
+      >
+        <button
+          type="button"
+          className="dshUpdatePillTrigger"
+          aria-label={accessible}
+          title={accessible}
+          aria-expanded={popoverOpen}
+          onClick={() => {
+            if (typeof document !== 'undefined' && document.body) {
+              setPopoverOpen(open => !open)
+            } else {
+              onOpen()
+            }
+          }}
+        >
+          <span className="dshUpdateToneIcon" data-tone={model.phase === 'failed' ? 'error' : model.kind === 'ready' || model.kind === 'ready-man' ? 'success' : 'default'}>
+            {icon}
+          </span>
+          <span className="dshUpdatePillText">{model.label}</span>
+        </button>
+        {model.action && (
+          <button
+            type="button"
+            className="dshUpdatePillAction"
+            disabled={state?.busy}
+            onClick={() => {
+              if (onAction) onAction(model.action!.kind)
+              else onOpen()
+            }}
+          >
+            {model.action.label}
+          </button>
+        )}
+      </div>
+      {popover}
+    </>
   )
 }
 
 export function SidebarUpdatePill({ adapter, language, wide = true }: { adapter: NextSettingsAdapter; language: string; wide?: boolean }) {
-  const state = useSyncExternalStore(adapter.subscribe, adapter.getSnapshot)
-  return <SidebarUpdatePillView state={state} language={language} wide={wide} onOpen={openDesktopUpdateSettings} />
+  const state = useSyncExternalStore(adapter.subscribe, adapter.getSnapshot, adapter.getSnapshot)
+  const run = (command: DesktopCommand): void => {
+    void adapter.command(command).catch(() => {})
+  }
+  return (
+    <SidebarUpdatePillView
+      state={state}
+      language={language}
+      wide={wide}
+      onOpen={openDesktopUpdateSettings}
+      onExpandCard={() => { setUpdateCardCollapsed(false) }}
+      onDismiss={version => { run({ type: 'dismiss-update', version }) }}
+      onAction={kind => {
+        if (kind === 'update') run({ type: 'download-update' })
+        else if (kind === 'restart') run({ type: 'install-update' })
+        else {
+          const action = state?.updates ? updateAction(state.updates) : 'check-updates'
+          run({ type: action ?? 'check-updates' })
+        }
+      }}
+    />
+  )
 }
 
 export function UpdateShellOverlayView({
   state,
   language,
   run,
+  onStartFromCard,
 }: {
   state: DesktopState | undefined
   language: string
   run(command: DesktopCommand): void
+  onStartFromCard?(): void
 }) {
+  const ui = useSyncExternalStore(subscribeUpdateUi, getUpdateUiSnapshot, getUpdateUiSnapshot)
   const cardRef = useRef<HTMLDivElement>(null)
   const update = state?.updates
   const showMandatory = Boolean(state && update && update.mandatory === true && update.phase !== 'current')
-  const showPostNotice = Boolean(state && update && !showMandatory && !state.safeMode && update.justUpdatedFrom)
   const errorKey = update?.phase === 'error' && update.errorCode
     ? `${update.errorCode}:${update.errorDetail ?? ''}`
     : null
   const [expandedErrorKey, setExpandedErrorKey] = useState<string | null>(null)
   const showErrorDetail = errorKey !== null && expandedErrorKey === errorKey
 
-  // Non-dismissible blocking modal: register on the host modal stack so focus moves
-  // inside, Tab/Shift+Tab cycle within the card, and Escape is swallowed without closing.
   useModalLayer(cardRef, showMandatory, () => {})
 
-  if (!state || !update || (!showMandatory && !showPostNotice)) return null
-  const zh = language.toLowerCase().startsWith('zh')
-  const t = (cn: string, en: string) => zh ? cn : en
-
-  if (showPostNotice) {
-    const postNotesHref = releaseNotesUrl(
-      state.version,
-      update.version === state.version ? update.releaseNotesUrl : undefined,
-    )
+  if (!state || !update) return null
+  if (!showMandatory) {
     return (
-      <aside
-        className="dshPostUpdateNotice"
-        data-next-post-update-notice=""
-        role="status"
-        aria-label={t('应用已更新', 'App updated')}
-      >
-        <div className="dshPostUpdateCopy">
-          <span className="dshUpdateDot" data-tone="ready" aria-hidden="true" />
-          <span>{t(`已更新至 OmniMux v${state.version}`, `Updated to OmniMux v${state.version}`)}</span>
-        </div>
-        <div className="dshPostUpdateActions">
-          <a
-            className="dshDesktopSettingsButton"
-            href={postNotesHref}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {t('更新日志', 'Release notes')}
-          </a>
-          <button
-            type="button"
-            className="dshUpdateNoticeDismiss"
-            aria-label={t('关闭更新提示', 'Dismiss update notice')}
-            onClick={() => { run({ type: 'dismiss-post-update-notice' }) }}
-          >
-            <IconCloseOutlineRegular size={14} />
-          </button>
-        </div>
-      </aside>
+      <UpdateCornerStackView
+        state={state}
+        ui={ui}
+        language={language}
+        run={run}
+        onStartFromCard={onStartFromCard}
+      />
     )
   }
 
+  const zh = language.toLowerCase().startsWith('zh')
+  const t = (cn: string, en: string) => zh ? cn : en
   const manual = manualUpdate(update, state.platform)
   const action = updateAction(update)
   const notes = pickUpdateNotes(update, language)
@@ -270,9 +452,7 @@ export function UpdateShellOverlayView({
               {showErrorDetail ? t('隐藏诊断码', 'Hide error code') : t('查看诊断码', 'Show error code')}
             </button>
             {showErrorDetail && (
-              <pre className="dshUpdateErrorDetail">
-                {update.errorDetail ? `${update.errorCode} (${update.errorDetail})` : update.errorCode}
-              </pre>
+              <pre className="dshUpdateErrorDetail">{formatDiagnosticDetails(update)}</pre>
             )}
           </div>
         )}
@@ -315,9 +495,6 @@ export function UpdateShellOverlayView({
     </div>
   )
 
-  // Portal directly under document.body so the mandatory blocker escapes [data-shell-overlay]'s
-  // stacking context (z-index: 20), covers open Settings/modals/drawers, and inherits Electron's
-  // `body > :not(#root) { -webkit-app-region: no-drag }` rule.
   if (typeof document !== 'undefined' && document.body) {
     return createPortal(mandatoryBackdrop, document.body)
   }
@@ -326,8 +503,34 @@ export function UpdateShellOverlayView({
 
 export function UpdateShellOverlay({ adapter, language }: { adapter: NextSettingsAdapter; language: string }) {
   const state = useDesktopState(adapter)
+  const startedFromCardRef = useRef(false)
+  const update = state?.updates
+
+  useEffect(() => {
+    syncFromDesktopUpdate(update)
+  }, [update])
+
+  useEffect(() => {
+    if (!update) return
+    if (update.phase === 'ready' && startedFromCardRef.current) {
+      startedFromCardRef.current = false
+      if (!update.automaticDownload && update.mandatory !== true && !state?.busy) {
+        void adapter.command({ type: 'install-update' }).catch(() => {})
+      }
+    } else if (update.phase === 'error' || update.phase === 'current' || update.phase === 'idle') {
+      startedFromCardRef.current = false
+    }
+  }, [adapter, state?.busy, update])
+
   const run = (command: DesktopCommand): void => {
     void adapter.command(command).catch(() => {})
   }
-  return <UpdateShellOverlayView state={state} language={language} run={run} />
+  return (
+    <UpdateShellOverlayView
+      state={state}
+      language={language}
+      run={run}
+      onStartFromCard={() => { startedFromCardRef.current = true }}
+    />
+  )
 }

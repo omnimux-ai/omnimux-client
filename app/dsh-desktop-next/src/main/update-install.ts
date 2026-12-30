@@ -4,7 +4,7 @@ import type { DesktopUpdateChannel } from '../desktop-contract.ts'
 import type { NextDesktopRuntime } from '../desktop-runtime.ts'
 import type { DesktopQuitInspection } from '../host/quit-inspection.ts'
 import { resolveDesktopLocale } from '../menu-locale.ts'
-import { OmniMuxUpdateError, type OmniMuxUpdateChannel, type OmniMuxUpdateEnvironment } from '../omnimux-updater/index.ts'
+import { OmniMuxUpdateError, type OmniMuxUpdateChannel, type OmniMuxUpdateEnvironment, type OmniMuxUpdateMode } from '../omnimux-updater/index.ts'
 import { OMNIMUX_ALLOWED_UPDATE_HOSTS, type DesktopProductIdentity } from '../product-identity.ts'
 import { resolveDesktopQuitPrompt } from '../quit-confirmation.ts'
 import { macUpdateArch } from '../update-arch.ts'
@@ -37,13 +37,19 @@ export interface UpdateInstallCoordinator {
   inspectQuit(action: 'quit' | 'restart' | 'update'): Promise<DesktopQuitInspection> | undefined
   confirmUpdateWork(): void
   snapshot(): NextUpdateState
-  check(): Promise<void>
+  check(options?: { readonly ignoreUpdateDelay?: boolean }): Promise<void>
   download(): Promise<void>
   cancelDownload(): Promise<void> | undefined
   install(): Promise<boolean | void>
   switchChannel(channel: OmniMuxUpdateChannel, persist: (channel: OmniMuxUpdateChannel) => void): Promise<void> | undefined
+  setUpdateMode(mode: OmniMuxUpdateMode, persist: (mode: OmniMuxUpdateMode) => void): Promise<void> | undefined
+  setUpdateDelayDays(days: number, persist: (days: number) => void): Promise<void> | undefined
+  dismissUpdate(version?: string): void
+  markReassuranceSeen(): void
+  checkIfStale(): void
   dismissPostUpdateNotice(): void
   setInitialChannel(channel: DesktopUpdateChannel): void
+  setInitialPreferences(prefs: { readonly channel?: DesktopUpdateChannel; readonly updateMode?: OmniMuxUpdateMode; readonly updateDelayDays?: number }): void
   observeLaunchArguments(argv: readonly string[]): Promise<boolean> | undefined
   start(): void
   launchInstaller(): Promise<void>
@@ -91,10 +97,22 @@ export function createUpdateInstallCoordinator(deps: UpdateInstallCoordinatorDep
     artifactRequest: createArtifactRequest({ allowedHosts: OMNIMUX_ALLOWED_UPDATE_HOSTS }),
     changed: () => { if (app.isReady() && !deps.isQuitting()) deps.refreshNative() },
     available: nextVersion => {
-      if (app.isReady() && !deps.isQuitting()) {
-        deps.notifyUpdateAvailable(nextVersion, () => {
-          void deps.dialogs.promptAvailableUpdate().catch(error => deps.runtime.diagnostics.append(String(error), 'warn'))
-        })
+      if (!app.isReady() || deps.isQuitting()) return
+      const win = deps.getMainWindow()
+      const focusedAndVisible = Boolean(win && !win.isDestroyed() && win.isVisible() && win.isFocused())
+      if (focusedAndVisible) return
+      deps.notifyUpdateAvailable(nextVersion, () => {
+        void deps.dialogs.promptAvailableUpdate().catch(error => deps.runtime.diagnostics.append(String(error), 'warn'))
+      })
+    },
+    canAutoInstall: async () => {
+      if (deps.runtime.busy || deps.isQuitting()) return false
+      if (!deps.runtime.hasReadyHost) return true
+      try {
+        return !await deps.runtime.inspectUpdateTasks()
+      } catch (error) {
+        deps.runtime.diagnostics.append(`Auto-install task inspection failed: ${String(error)}`, 'warn')
+        return false
       }
     },
     log: error => deps.runtime.diagnostics.append(String(error), 'warn'),
@@ -220,13 +238,19 @@ export function createUpdateInstallCoordinator(deps: UpdateInstallCoordinatorDep
     },
     confirmUpdateWork: () => { updateConfirmedWork = lastUpdateInspection },
     snapshot: () => updates.snapshot(),
-    check: () => updates.check(),
+    check: options => updates.check(false, options),
     download: () => updates.download(),
     cancelDownload: () => updates.cancelDownload?.(),
     install: () => updates.install(),
     switchChannel: (channel, persist) => updates.switchChannel?.(channel, persist),
+    setUpdateMode: (mode, persist) => updates.setUpdateMode?.(mode, persist),
+    setUpdateDelayDays: (days, persist) => updates.setUpdateDelayDays?.(days, persist),
+    dismissUpdate: version => { updates.dismissUpdate?.(version) },
+    markReassuranceSeen: () => { updates.markReassuranceSeen?.() },
+    checkIfStale: () => { updates.checkIfStale?.() },
     dismissPostUpdateNotice: () => { updates.dismissPostUpdateNotice?.() },
     setInitialChannel: channel => { updates.setInitialChannel?.(channel) },
+    setInitialPreferences: prefs => { updates.setInitialPreferences?.(prefs) },
     observeLaunchArguments: argv => updates.observeLaunchArguments?.(argv),
     start: () => { updates.start() },
     launchInstaller: () => updateInstaller.launch(),

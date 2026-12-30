@@ -41,6 +41,8 @@ function signedManifestResponse(url: string, manifest: Record<string, unknown>):
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => ({
   Button: ({ children, ...props }: Record<string, unknown>) => createElement('button', props, children as never),
+  IconChevronDownOutlineRegular: () => createElement('svg', { 'aria-hidden': 'true' }),
+  Menu: ({ anchor }: { anchor: unknown }) => anchor,
 }))
 
 const roots: string[] = []

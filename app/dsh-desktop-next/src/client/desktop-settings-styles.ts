@@ -416,22 +416,63 @@ button.dshDesktopSettingsButtonPrimary:hover:not(:disabled) {
   min-width: 0;
   flex: 1;
 }
-.dshUpdateHeadlineRow {
+.dshUpdateIdentityRow {
   display: flex;
   align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.dshUpdateAppIcon {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-label-primary-foreground);
+  display: grid;
+  place-items: center;
+}
+.dshUpdateIdentityCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.dshUpdateHeadlineRow {
+  display: flex;
+  align-items: flex-start;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.dshUpdateHeadlineRow .dshUpdateSpinner {
+  margin-top: 3px;
+}
+.dshUpdateHeadlineRow .dshDesktopSettingsBadge {
+  flex: none;
 }
 .dshUpdateStatusDot {
   width: 8px;
   height: 8px;
+  margin-top: 7px;
   border-radius: 999px;
+  corner-shape: round;
   flex: none;
   background: var(--dsw-alias-state-business-primary);
 }
 .dshUpdateStatusDot[data-tone="success"] { background: var(--dsw-alias-state-success-primary); }
 .dshUpdateStatusDot[data-tone="error"] { background: var(--dsw-alias-state-error-primary); }
 .dshUpdateStatusDot[data-tone="neutral"] { background: var(--dsw-alias-label-tertiary); }
+.dshUpdateToneIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+}
+.dshUpdateToneIcon[data-tone="success"] { color: var(--dsw-alias-state-success-primary); }
+.dshUpdateToneIcon[data-tone="error"] { color: var(--dsw-alias-state-error-primary); }
 .dshUpdateSpinner {
   width: 14px;
   height: 14px;
@@ -455,17 +496,33 @@ button.dshDesktopSettingsButtonPrimary:hover:not(:disabled) {
 .dshUpdateCardAction {
   display: flex;
   align-items: center;
+  gap: 8px;
   flex: 0 0 auto;
 }
-.dshUpdateStatusRow {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+.dshUpdateIconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
+.dshUpdateIconButton:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+.dshUpdateIconButton:disabled { opacity: .45; cursor: default; }
 .dshUpdateStatusText {
   margin: 0;
+  min-width: 0;
+  flex: 0 1 auto;
   font-size: 14px;
   font-weight: 500;
   line-height: 1.5;
@@ -542,135 +599,441 @@ button.dshDesktopSettingsButtonPrimary:hover:not(:disabled) {
   flex-direction: column;
   gap: 6px;
 }
-.dshUpdateErrorToggle {
+.dshUpdateErrorToggle,
+.dshUpdateInlineLink {
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
+  min-height: 28px;
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font: inherit;
-  font-size: 13px;
+  font-size: 12px;
   cursor: pointer;
   text-decoration: underline;
+  text-decoration-color: var(--dsw-alias-border-l2);
   text-underline-offset: 3px;
 }
+.dshUpdateErrorToggle:hover,
+.dshUpdateInlineLink:hover {
+  color: var(--dsw-alias-label-primary);
+}
+.dshUpdateSelfStart { align-self: flex-start; }
+.dshUpdateFullWidth,
+button.dshDesktopSettingsButton.dshUpdateFullWidth {
+  width: 100%;
+  max-width: none;
+}
+.dshUpdateDetailsBox {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-module-platform);
+}
+.dshUpdateErrorDetail {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dshUpdateCopyBtn {
+  flex: none;
+  height: 26px;
+  padding: 0 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.dshUpdateCopyBtn:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.dshUpdateSettingsRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 12px 0;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+.dshUpdateRowCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.dshUpdateRowLabel {
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.dshUpdateRowDesc {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dshUpdateSegmented {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--dsw-alias-bg-module-platform);
+}
+.dshUpdateSegmented button {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+.dshUpdateSegmented button[aria-checked="true"] {
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: var(--dsw-elevation-stroke);
+}
+.dshUpdateSegmented button:disabled { opacity: .45; cursor: default; }
 .dshUpdateErrorToggle:focus-visible,
+.dshUpdateInlineLink:focus-visible,
+.dshUpdateIconButton:focus-visible,
+.dshUpdateCopyBtn:focus-visible,
+.dshUpdateSegmented button:focus-visible,
+.dshUpdatePillTrigger:focus-visible,
+.dshUpdatePillAction:focus-visible,
+.dshUpdatePopoverTitleBtn:focus-visible,
+.dshUpdatePopoverLink:focus-visible,
+.dshUpdateFloatClose:focus-visible,
 .dshUpdatePill:focus-visible,
 .dshUpdateNoticeDismiss:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
 }
-.dshUpdateErrorDetail {
-  margin: 0;
-  padding: 8px 10px;
-  border-radius: var(--dsw-radius-sm, 8px);
-  background: var(--dsw-alias-bg-module-platform);
-  color: var(--dsw-alias-label-secondary);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-@keyframes dshUpdateSpin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-@media (max-width: 560px) {
-  .dshUpdateNotesLink,
-  .dshUpdateErrorToggle {
-    min-height: 44px;
-  }
-  .dshUpdateCardTop {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .dshUpdateCardAction .dshDesktopSettingsButton {
-    width: 100%;
-    max-width: none;
-    height: auto;
-    min-height: 44px;
-  }
-}
 .dshUpdatePill {
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   box-sizing: border-box;
   width: 100%;
-  height: 32px;
-  padding: 0 10px;
+  min-height: 32px;
+  padding: 4px 6px 4px 8px;
   border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-md, 8px);
-  background: var(--dsw-alias-bg-layer-2);
+  border-radius: var(--dsw-radius-md, 10px);
+  background: var(--dsw-alias-bg-module-platform);
   color: var(--dsw-alias-label-primary);
   font: inherit;
   font-size: 12px;
   font-weight: 500;
-  cursor: pointer;
   transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
-.dshUpdatePill:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.dshUpdatePill:active { transform: scale(var(--omnimux-motion-press-scale, 0.96)); }
-.dshUpdatePillLeft {
+.dshUpdatePill[data-phase="failed"] {
+  background: var(--dsw-alias-interactive-bg-hover-danger);
+  border-color: transparent;
+  color: var(--dsw-alias-state-error-primary);
+}
+.dshUpdatePillTrigger {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
+  flex: 1;
   min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
 }
 .dshUpdatePillText {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.dshUpdateDot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--dsw-alias-brand-primary);
+.dshUpdatePillAction {
   flex: none;
-}
-.dshUpdateDot[data-tone="ready"] { background: var(--dsw-alias-state-success-primary); }
-.dshUpdateDot[data-tone="mandatory"] { background: var(--dsw-alias-state-error-primary); }
-.dshUpdatePillVer {
-  flex: none;
-  color: var(--dsw-alias-label-tertiary);
+  height: 22px;
+  padding: 0 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 9999px;
+  corner-shape: round;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
   font-size: 11px;
-  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
 }
+.dshUpdatePill[data-phase="failed"] .dshUpdatePillAction {
+  color: var(--dsw-alias-state-error-primary);
+}
+.dshUpdatePillAction:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.dshUpdatePillAction:disabled { opacity: .45; cursor: default; }
 .dshUpdatePill[data-compact="true"],
 body [class*="collapsed"] .dshUpdatePill {
   width: 32px;
   min-width: 32px;
+  height: 32px;
   padding: 0;
   justify-content: center;
+  cursor: pointer;
 }
 .dshUpdatePill[data-compact="true"] .dshUpdatePillText,
-.dshUpdatePill[data-compact="true"] .dshUpdatePillVer,
+.dshUpdatePill[data-compact="true"] .dshUpdatePillAction,
 body [class*="collapsed"] .dshUpdatePillText,
-body [class*="collapsed"] .dshUpdatePillVer {
+body [class*="collapsed"] .dshUpdatePillAction {
   display: none;
 }
-.dshPostUpdateNotice {
-  position: absolute;
+.dshUpdatePopover {
+  position: fixed;
+  z-index: 2147483002;
+  width: 304px;
+  max-width: calc(100vw - 16px);
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg, 14px);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: var(--dsw-elevation-panel);
+  overflow: hidden;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+.dshUpdatePopoverMain {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 10px 12px;
+}
+.dshUpdatePopoverTitleBtn {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dshUpdatePopoverTitleBtn:hover { text-decoration: underline; }
+.dshUpdatePopoverVer {
+  margin-left: auto;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dshUpdatePopoverFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-module-platform);
+}
+.dshUpdatePopoverLink {
+  border: 0;
+  padding: 4px 6px;
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.dshUpdatePopoverLink:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+.dshUpdateCornerStack {
+  position: fixed;
   right: 16px;
   bottom: 16px;
-  z-index: 1;
+  z-index: 2147483001;
+  width: min(360px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 12px;
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+}
+.dshUpdateFloatingCard {
+  position: relative;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+  padding: 16px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg, 16px);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: var(--dsw-elevation-panel);
+  -webkit-app-region: no-drag;
+  animation: dshUpdateCardEnter 200ms var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+.dshUpdateCardExiting {
+  animation: dshUpdateCardExit 150ms var(--omnimux-motion-ease-exit, cubic-bezier(0.32, 0, 0.67, 0)) both;
+}
+.dshUpdateFloatCompact {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 40px 12px 14px;
+}
+.dshUpdateFloatCompactText {
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dshUpdateReassuranceCard {
+  position: relative;
+  pointer-events: auto;
+  padding: 12px 38px 12px 14px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md, 14px);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  box-shadow: var(--dsw-shadow-lv2);
+  animation: dshUpdateCardEnter 200ms var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+.dshUpdateFloatHeader {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding-right: 24px;
+}
+.dshUpdateErrorIconBox {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md, 10px);
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-secondary);
+}
+.dshUpdateErrorIconBox[data-tone="error"] {
+  border-color: transparent;
+  background: var(--dsw-alias-interactive-bg-hover-danger);
+  color: var(--dsw-alias-state-error-primary);
+}
+.dshUpdateFloatCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding-right: 24px;
+}
+.dshUpdateFloatHeader .dshUpdateFloatCopy {
+  padding-right: 0;
+}
+.dshUpdateFloatTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+}
+.dshUpdateFloatBody {
+  margin: 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--dsw-alias-label-secondary);
+}
+.dshUpdateErrorExplainer {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-sm, 10px);
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dshUpdateFloatMetaRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dshUpdateFloatActions {
+  display: flex;
+  gap: 8px;
+}
+.dshUpdateFloatActions .dshDesktopSettingsButton {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+}
+.dshUpdateFloatClose {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+.dshUpdateFloatClose:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+.dshPostUpdateNotice {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  max-width: min(420px, calc(100vw - 32px));
+  width: 100%;
+  box-sizing: border-box;
   padding: 10px 14px;
   border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-xl, 12px);
-  background: var(--dsw-alias-bg-layer-1);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
+  box-shadow: var(--dsw-shadow-lv2);
   pointer-events: auto;
   -webkit-app-region: no-drag;
-  animation: dshSettingsNoticeIn var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
+  animation: dshUpdateCardEnter 200ms var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
 .dshPostUpdateCopy {
   display: flex;
@@ -744,16 +1107,67 @@ body [class*="collapsed"] .dshUpdatePillVer {
   gap: 8px;
   margin-top: 4px;
 }
+@keyframes dshUpdateSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes dshUpdateCardEnter {
+  from { opacity: 0; transform: translateX(100%); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes dshUpdateCardExit {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@media (max-width: 720px) {
+  .dshUpdateNotesLink,
+  .dshUpdateErrorToggle,
+  .dshUpdateInlineLink {
+    min-height: 40px;
+  }
+  .dshUpdateCardTop,
+  .dshUpdateSettingsRow {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .dshUpdateCardAction .dshDesktopSettingsButton {
+    flex: 1;
+    width: 100%;
+    max-width: none;
+    height: auto;
+    min-height: 40px;
+  }
+  .dshUpdateSegmented {
+    width: 100%;
+  }
+  .dshUpdateSegmented button {
+    flex: 1;
+    min-width: 0;
+  }
+  .dshUpdateCornerStack {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    width: auto;
+    max-width: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .dshUpdateProgress::-webkit-progress-value,
   .dshUpdateCard,
   .dshUpdateNotesLink,
   .dshUpdatePill,
+  .dshUpdateIconButton,
+  .dshUpdateSegmented button,
   .dshUpdateNoticeDismiss { transition: none; }
   .dshUpdateNotesLink:active,
   .dshUpdatePill:active,
   .dshUpdateNoticeDismiss:active { transform: none; }
   .dshUpdateSpinner,
+  .dshUpdateFloatingCard,
+  .dshUpdateCardExiting,
+  .dshUpdateReassuranceCard,
   .dshPostUpdateNotice,
   .dshMandatoryBackdrop,
   .dshMandatoryCard { animation: none; }

@@ -9,7 +9,7 @@ import { DesktopHostExitError, DesktopHostFatalError, DesktopHostProcess, type D
 import { isDesktopAppIcon } from './app-icon.ts'
 import { DesktopPreferenceStore, parsePreferences } from './desktop-preferences.ts'
 import { DEFAULT_FEATURES, NextProfiles } from './profiles.ts'
-import { DEFAULT_PREFERENCES, DEFAULT_PROFILE, SAFE_MODE_PREFERENCES, type DesktopBrowserLinks, type DesktopFailureReport, type DesktopPreferences, type DesktopState, type DesktopNotification, type DesktopUpdateChannel } from './desktop-contract.ts'
+import { DEFAULT_PREFERENCES, DEFAULT_PROFILE, MAX_UPDATE_DELAY_DAYS, SAFE_MODE_PREFERENCES, type DesktopBrowserLinks, type DesktopFailureReport, type DesktopPreferences, type DesktopState, type DesktopNotification, type DesktopUpdateChannel, type DesktopUpdateMode } from './desktop-contract.ts'
 import { DesktopDiagnostics } from './diagnostics.ts'
 import type { DesktopHostExit } from './exit-code.ts'
 import { appendFailureReport, renderFailureReport, rendererFailureSection, writeFailureReport, type FailureReportInput } from './failure-report.ts'
@@ -144,10 +144,16 @@ export class NextDesktopRuntime {
     // Safe Mode and an unreadable preference file still show recovery the limit saved apart from it.
     this.savedStartupTimeout = read ? this.preferences.hostStartupTimeout
       : new DesktopPreferenceStore(this.options.home, this.preferenceWarning).readExtra().hostStartupTimeout
-    // The icon and update channel are saved apart too: an unreadable preference file must not reset them.
+    // The icon, update channel, update mode and delay are saved apart too: an unreadable preference file must not reset them.
     if (!this.safeMode && !read) {
       const extra = this.settings.readExtra()
-      this.preferences = { ...this.preferences, appIcon: extra.appIcon, updateChannel: extra.updateChannel }
+      this.preferences = {
+        ...this.preferences,
+        appIcon: extra.appIcon,
+        updateChannel: extra.updateChannel,
+        updateMode: extra.updateMode,
+        updateDelayDays: extra.updateDelayDays,
+      }
     }
     this.diagnostics.level = this.preferences.logLevel
     this.diagnostics.developer = this.preferences.developerLogging
@@ -294,6 +300,34 @@ export class NextDesktopRuntime {
     if (this.safeMode) throw new Error('Desktop preferences are fixed in Safe Mode')
     this.settings.writeExtra({ updateChannel: value })
     this.preferences = { ...this.preferences, updateChannel: value }
+    this.options.onChange()
+    return value
+  }
+
+  /**
+   * Save the automatic update behavior (`off` | `notify` | `auto`) in `desktop-preferences-extra.json`
+   * so older releases stay downgrade-safe.
+   */
+  saveUpdateMode(value: unknown): DesktopUpdateMode {
+    if (value !== 'off' && value !== 'notify' && value !== 'auto') throw new Error('Invalid update mode')
+    if (this.safeMode) throw new Error('Desktop preferences are fixed in Safe Mode')
+    this.settings.writeExtra({ updateMode: value })
+    this.preferences = { ...this.preferences, updateMode: value }
+    this.options.onChange()
+    return value
+  }
+
+  /**
+   * Save the non-mandatory update delay (0..90 integer days) in `desktop-preferences-extra.json`
+   * so older releases stay downgrade-safe.
+   */
+  saveUpdateDelayDays(value: unknown): number {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > MAX_UPDATE_DELAY_DAYS) {
+      throw new Error('Invalid update delay days')
+    }
+    if (this.safeMode) throw new Error('Desktop preferences are fixed in Safe Mode')
+    this.settings.writeExtra({ updateDelayDays: value })
+    this.preferences = { ...this.preferences, updateDelayDays: value }
     this.options.onChange()
     return value
   }

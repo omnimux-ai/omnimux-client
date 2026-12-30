@@ -2,15 +2,23 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { formatDownloadMeta, NextUpdateSettings, pickUpdateNotes, splitUpdateNote, updatePrimaryButtonLabel } from '../../src/client/updates.tsx'
+import { UpdateCornerStackView } from '../../src/client/update-card.tsx'
 import { SidebarUpdatePillView, UpdateShellOverlayView, shouldShowSidebarUpdatePill } from '../../src/client/update-indicator.tsx'
+import { deriveSidebarPillModel, resetUpdateUiForTests, syncFromDesktopUpdate, getUpdateUiSnapshot } from '../../src/client/update-ui-store.ts'
 import { DEFAULT_PREFERENCES, type DesktopState } from '../../src/desktop-contract.ts'
 import type { NextUpdateState } from '../../src/update-state.ts'
+
+afterEach(() => {
+  resetUpdateUiForTests()
+})
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => ({
   Button: ({ children, ...props }: Record<string, unknown>) => createElement('button', props, children as never),
   IconCloseOutlineRegular: () => createElement('svg', { 'aria-hidden': 'true' }),
+  IconChevronDownOutlineRegular: () => createElement('svg', { 'aria-hidden': 'true' }),
+  Menu: ({ anchor }: { anchor: unknown }) => anchor,
   useModalLayer: () => {},
 }))
 
@@ -141,12 +149,12 @@ it('renders SidebarUpdatePill only for actionable phases (and adapts to compact 
     onOpen: vi.fn(),
   }))
   expect(readyHtml).toContain('data-next-update-pill')
-  expect(readyHtml).toContain('重启以完成更新')
-  expect(readyHtml).toContain('v2.0.26')
+  expect(readyHtml).toContain('更新就绪')
+  expect(readyHtml).toContain('重启')
   expect(readyHtml).not.toContain('data-compact')
   expect(readyHtml).not.toContain('·')
 
-  // Collapsed sidebar rail hides text/version while preserving accessible name.
+  // Collapsed sidebar rail hides text/action while preserving accessible name.
   const railHtml = renderToStaticMarkup(createElement(SidebarUpdatePillView, {
     state: { ...baseState, updates: { phase: 'ready', version: '2.0.26', installable: true } },
     language: 'zh-CN',
@@ -154,7 +162,7 @@ it('renders SidebarUpdatePill only for actionable phases (and adapts to compact 
     onOpen: vi.fn(),
   }))
   expect(railHtml).toContain('data-compact="true"')
-  expect(railHtml).toContain('aria-label="重启以完成更新 v2.0.26"')
+  expect(railHtml).toContain('aria-label="OmniMux v2.0.26 已就绪"')
   expect(railHtml).not.toContain('dshUpdatePillText')
 })
 
@@ -176,8 +184,9 @@ it('renders post-update notice (suppressed in Safe Mode & pinned to installed ve
   }))
   expect(postNoticeHtml).toContain('data-next-post-update-notice')
   expect(postNoticeHtml).toContain('已更新至 OmniMux v2.0.26')
-  expect(postNoticeHtml).toContain('href="https://github.com/omnimux-ai/omnimux-client/releases/tag/v2.0.26"')
-  expect(postNoticeHtml).not.toContain('tag/v2.0.27')
+  const postNoticeSection = postNoticeHtml.slice(postNoticeHtml.indexOf('<aside'))
+  expect(postNoticeSection).toContain('href="https://github.com/omnimux-ai/omnimux-client/releases/tag/v2.0.26"')
+  expect(postNoticeSection).not.toContain('tag/v2.0.27')
   expect(postNoticeHtml).not.toContain('·')
 
   // Safe Mode suppresses post-update notice so SafeModeNotice stays unobstructed.
@@ -316,4 +325,113 @@ it('enables production download/install primary actions, structures version jump
   }))
   expect(devAvailable).toContain('disabled=""')
   expect(devAvailable).toContain('当前为 OmniMux Dev 开发版，可检查更新但不执行应用内覆盖安装。')
+})
+
+it('renders Orca-style floating corner card stack, reassurance tip, auto-restart hold, and delayed settings controls', () => {
+  const ui = { collapsed: false, userInitiatedCycle: true, autoDismissedCurrent: false }
+
+  const availableCorner = renderToStaticMarkup(createElement(UpdateCornerStackView, {
+    state: {
+      ...baseState,
+      updates: {
+        phase: 'available',
+        version: '2.0.45',
+        installable: true,
+        artifactSize: 128 * 1024 * 1024,
+        releaseNotes: {
+          zh: ['更新体验：改为右下角非打断卡片', '延迟机制：支持暂缓升级与跳过延迟', '错误恢复：增加诊断复制入口', '第四条摘要不显示'],
+          en: ['UX: Non-intrusive corner card', 'Delay: Configurable release hold', 'Recovery: Copyable diagnostics', 'Fourth line omitted'],
+        },
+      },
+    },
+    ui,
+    language: 'zh-CN',
+    run: vi.fn(),
+  }))
+  expect(availableCorner).toContain('data-next-update-stack')
+  expect(availableCorner).toContain('data-next-update-card="available"')
+  expect(availableCorner).toContain('data-next-update-reassurance')
+  expect(availableCorner).toContain('Profile 和已保存会话都会保留')
+  expect(availableCorner).toContain('改为右下角非打断卡片')
+  expect(availableCorner).toContain('增加诊断复制入口')
+  expect(availableCorner).not.toContain('第四条摘要不显示')
+  expect(availableCorner).not.toContain('·')
+
+  const delayedCurrentCorner = renderToStaticMarkup(createElement(UpdateCornerStackView, {
+    state: {
+      ...baseState,
+      updates: {
+        phase: 'current',
+        installable: true,
+        userInitiated: true,
+        updateDelayDays: 7,
+        delayedUpdate: {
+          version: '2.0.45',
+          publishedAt: '2026-12-28T00:00:00.000Z',
+          availableAt: '2027-01-04T00:00:00.000Z',
+        },
+      },
+    },
+    ui,
+    language: 'zh-CN',
+    run: vi.fn(),
+  }))
+  expect(delayedCurrentCorner).toContain('data-next-update-card="current"')
+  expect(delayedCurrentCorner).toContain('v2.0.45 暂缓至')
+  expect(delayedCurrentCorner).not.toContain('·')
+
+  const heldCorner = renderToStaticMarkup(createElement(UpdateCornerStackView, {
+    state: {
+      ...baseState,
+      updates: { phase: 'ready', version: '2.0.45', installable: true, automaticInstallHeld: true },
+    },
+    ui,
+    language: 'zh-CN',
+    run: vi.fn(),
+  }))
+  expect(heldCorner).toContain('已暂缓自动重启')
+
+  const delayedSettings = renderToStaticMarkup(createElement(NextUpdateSettings, {
+    state: {
+      ...baseState,
+      updates: {
+        phase: 'current',
+        installable: true,
+        updateMode: 'notify',
+        updateDelayDays: 7,
+        delayedUpdate: {
+          version: '2.0.45',
+          publishedAt: '2026-12-28T00:00:00.000Z',
+          availableAt: '2027-01-04T00:00:00.000Z',
+        },
+      },
+    },
+    language: 'zh-CN',
+    run: vi.fn(),
+  }))
+  expect(delayedSettings).toContain('data-next-update-mode')
+  expect(delayedSettings).toContain('data-next-update-delay')
+  expect(delayedSettings).toContain('data-next-update-channel')
+  expect(delayedSettings).toContain('跳过延迟')
+  expect(delayedSettings).toContain('v2.0.45 暂缓至')
+  expect(delayedSettings).not.toContain('·')
+
+  // When updateMode === 'off', delay row is hidden.
+  const offSettings = renderToStaticMarkup(createElement(NextUpdateSettings, {
+    state: { ...baseState, updates: { phase: 'idle', installable: true, updateMode: 'off' } },
+    language: 'zh-CN',
+    run: vi.fn(),
+  }))
+  expect(offSettings).toContain('data-next-update-mode')
+  expect(offSettings).not.toContain('data-next-update-delay')
+
+  // Silent auto-download keeps corner card collapsed and hides sidebar pill.
+  syncFromDesktopUpdate({ phase: 'available', version: '2.0.45', installable: true, automaticDownload: true })
+  syncFromDesktopUpdate({ phase: 'downloading', version: '2.0.45', installable: true, received: 50, total: 100, automaticDownload: true })
+  expect(getUpdateUiSnapshot().collapsed).toBe(true)
+  expect(deriveSidebarPillModel(
+    { phase: 'downloading', version: '2.0.45', installable: true, received: 50, total: 100, automaticDownload: true },
+    getUpdateUiSnapshot(),
+    'zh-CN',
+  )).toBeNull()
 })

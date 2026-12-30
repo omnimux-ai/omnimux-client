@@ -5,7 +5,7 @@ export const IPC = {
   boot: 'dsh-next:boot', failed: 'dsh-next:failed', directory: 'dsh-next:directory',
   flushStorage: 'dsh-next:flush-storage',
   rendererStatus: 'dsh-next:renderer-status', rendererDiagnostic: 'dsh-next:renderer-diagnostic',
-  state: 'dsh-next:state', command: 'dsh-next:command',
+  state: 'dsh-next:state', stateChanged: 'dsh-next:state-changed', command: 'dsh-next:command',
   settingsOpen: 'dsh-next:settings-open', settingsTake: 'dsh-next:settings-take',
   browserLinks: 'dsh-next:browser-links',
   browserAcquire: 'dsh-next:browser-acquire', browserRelease: 'dsh-next:browser-release',
