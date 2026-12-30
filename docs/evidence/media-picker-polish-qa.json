@@ -13,7 +13,7 @@
     "surface": "compiled-real-css-and-projection-harness-with-design-md-host-tokens",
     "themesChecked": ["dark", "light"],
     "viewportsCheckedPx": [960, 390],
-    "tokenSource": "DESIGN.md §3.1 and app/dsh-desktop-next/src/native-ui/onboarding.css",
+    "tokenSource": "DESIGN.md §3.1 (--dsw-alias-card-fill, bg-layer-*, border-l3) and app/dsh-desktop-next/src/native-ui/onboarding.css (bg-layer-*, border-l3)",
     "assertions": {
       "dark": {
         "panelBg": "rgb(44, 44, 46)",

@@ -69,7 +69,7 @@ export function sanitizeCascadeCopy(text) {
   if (typeof text !== 'string') return '';
   return text
     .replace(/\s*·\s*/g, ' / ')
-    .replace(/\s*(?:\/\s*)+/g, ' / ')
+    .replace(/\s+\/\s+(?:\/\s*)+/g, ' / ')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^(?:\/\s*)+|(?:\s*\/)+$/g, '')

@@ -349,6 +349,27 @@ test('sound-tiered video pricing survives parseCatalogToCascade -> estimateMedia
               ],
             },
           },
+          {
+            id: 'silent-480',
+            label: '静音经济档',
+            badge: '官方原生专线 · 按秒计费',
+            enabled: true,
+            effectiveVersion: '2026-12',
+            effectiveOperations: [
+              {
+                id: 'video_multi_ref',
+                label: '全能参考',
+                listed: true,
+                output: { type: 'video' },
+                inputs: [],
+                parameters: {
+                  resolution: { options: [{ value: '480p', label: '480p' }], defaultValue: '480p' },
+                  duration: { range: { min: 5, max: 12, step: 1 }, defaultValue: 5 },
+                },
+              },
+            ],
+            pricing: { quoteKind: 'per_second', quoteUnit: 'second', billingMode: 'per_second', pointsPerSecond: 1 },
+          },
         ],
       },
     ],
@@ -426,6 +447,19 @@ test('sound-tiered video pricing survives parseCatalogToCascade -> estimateMedia
     assert.equal(readState().resolution, '1080p', '切换至无 sound/outputFormat 的 1080p 变体后不得回弹至 720p');
     assert.equal('hasSound' in readState(), false, '1080p 变体不得重新注入 hasSound');
     assert.equal('outputFormat' in readState(), false, '1080p 变体不得重新注入 outputFormat');
+
+    // 验证模型级联卡片文案随当前激活线路实时更新且不含中点分隔符
+    await act(async () => document.querySelector('#modelCascadeTriggerBtn').click());
+    const readCardDesc = () => [...document.querySelectorAll('.omx-model-card-tile')]
+      .find((el) => el.textContent.includes('Multi Variant Video'))
+      ?.querySelector('.omx-model-card-desc')?.textContent;
+    assert.equal(readCardDesc(), '720p–1080p / 4–10s / 有声');
+    const silentRow = [...document.querySelectorAll('.omx-version-row')].find((el) => el.textContent.includes('静音经济档'));
+    assert.ok(silentRow, '必须渲染静音经济档线路');
+    assert.equal(silentRow.querySelector('.omx-version-tag')?.textContent, '官方原生专线 / 按秒计费');
+    await act(async () => silentRow.click());
+    await act(async () => document.querySelector('#modelCascadeTriggerBtn').click());
+    assert.equal(readCardDesc(), '480p / 5–12s');
   } finally {
     if (root) {
       const { act } = require('react-dom/test-utils');
@@ -441,12 +475,13 @@ test('sound-tiered video pricing survives parseCatalogToCascade -> estimateMedia
   }
 });
 
-test('模型卡片文案对齐当前线路能力且剔除中点分隔符与无效有声标记', async () => {
+test('模型卡片文案对齐当前线路能力且剔除中点分隔符与无效有声标记', () => {
   assert.equal(sanitizeCascadeCopy('官方原生专线 · 按秒计费'), '官方原生专线 / 按秒计费');
   assert.equal(sanitizeCascadeCopy('标准版 1K · 高分档依渠道'), '标准版 1K / 高分档依渠道');
   assert.equal(sanitizeCascadeCopy('  ·  480p  ·  '), '480p');
   assert.equal(sanitizeCascadeCopy('A · · B'), 'A / B');
   assert.equal(sanitizeCascadeCopy('A / · / B'), 'A / B');
+  assert.equal(sanitizeCascadeCopy('480p/720p · 4–15s'), '480p/720p / 4–15s');
   assert.equal(sanitizeCascadeCopy(''), '');
   assert.equal(sanitizeCascadeCopy(null), '');
 
@@ -607,77 +642,6 @@ test('模型卡片文案对齐当前线路能力且剔除中点分隔符与无�
     formatModelCapabilityDesc({ kind: 'video', model: muse, channel: muse.channels.at(0), operationId: 'first_frame' }),
     '1080p / 5–15s / 有声',
   );
-
-  // 验证 MediaModelCascade 在切换通道后实时刷新卡片能力文案
-  const require = createRequire(import.meta.url);
-  const dir = mkdtempSync(join(tmpdir(), 'media-cascade-desc-'));
-  const output = join(dir, 'entry.mjs');
-  await build({
-    stdin: {
-      contents: `export { MediaModelCascade } from './MediaConfigControls.jsx';`,
-      resolveDir: HERE,
-    },
-    bundle: true,
-    format: 'esm',
-    platform: 'node',
-    outfile: output,
-    plugins: [
-      {
-        name: 'shared-react',
-        setup(b) {
-          b.onResolve({ filter: /^react$/ }, () => ({ path: require.resolve('react'), external: true }));
-        },
-      },
-    ],
-  });
-  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' });
-  const prior = new Map();
-  for (const [name, value] of Object.entries({ window: dom.window, document: dom.window.document, navigator: dom.window.navigator, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })) {
-    prior.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
-  }
-  let root;
-  try {
-    const React = require('react');
-    const { act } = require('react-dom/test-utils');
-    const { createRoot } = require('react-dom/client');
-    const { MediaModelCascade } = await import(pathToFileURL(output).href);
-    const seedanceBrand = vidCascade.find((b) => b.brandId === 'seedance');
-    const makeConfig = (ch) => ({
-      mode: 'video',
-      currentCascadeList: [seedanceBrand],
-      brand: seedanceBrand,
-      setBrand() {},
-      model: seedance,
-      setModel() {},
-      channel: ch,
-      setChannel() {},
-      hoveredBrand: seedanceBrand,
-      setHoveredBrand() {},
-      hoveredModel: seedance,
-      setHoveredModel() {},
-      videoOptions: { operationId: 'text_to_video' },
-    });
-    root = createRoot(document.getElementById('root'));
-    await act(async () => root.render(React.createElement(MediaModelCascade, { config: makeConfig(seedance.channels.at(0)), open: true, onToggle() {} })));
-    const readDesc = () => [...document.querySelectorAll('.omx-model-card-tile')]
-      .find((el) => el.textContent.includes('Seedance 2.5'))
-      ?.querySelector('.omx-model-card-desc')?.textContent;
-    assert.equal(readDesc(), '720p / 5–30s');
-    await act(async () => root.render(React.createElement(MediaModelCascade, { config: makeConfig(seedance.channels.at(1)), open: true, onToggle() {} })));
-    assert.equal(readDesc(), '1080p / 4–15s / 有声');
-  } finally {
-    if (root) {
-      const { act } = require('react-dom/test-utils');
-      await act(async () => root.unmount());
-    }
-    for (const [name, descriptor] of prior) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-      else delete globalThis[name];
-    }
-    dom.window.close();
-    rmSync(dir, { recursive: true, force: true });
-  }
 });
 
 test('参数面板分段胶囊与选择磁贴选中态边框对比度统一，单值只读保留柔和灰框', () => {
