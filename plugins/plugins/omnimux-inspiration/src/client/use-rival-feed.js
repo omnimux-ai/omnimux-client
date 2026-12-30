@@ -419,8 +419,8 @@ export function useRivalFeed(options = {}) {
   loadRef.current = load
 
   useEffect(() => {
+    clearPollTimer()
     if (!enabled) {
-      clearPollTimer()
       updateFetchPhase(null)
       return
     }

@@ -341,7 +341,7 @@ export function createResidentSessionPool({
         })
       })
     }
-    return { cdp, tempTargetId, persistentTaskTargetId, error: lastCdpError }
+    return { cdp, tempTargetId, persistentTaskTargetId, error: cdp ? null : lastCdpError }
   }
 
   /**

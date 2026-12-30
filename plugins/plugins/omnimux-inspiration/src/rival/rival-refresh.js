@@ -356,16 +356,26 @@ export function createRivalRefreshScheduler(deps) {
   async function executeJob(accountId, account) {
     let outcome
     let timeoutHandle = null
+    let timedOut = false
+    const abortController = new AbortController()
     jobActive = true
     try {
-      const cyclePromise = runCycle({ account, cycle: {} })
+      const cyclePromise = runCycle({ account, cycle: {}, signal: abortController.signal })
+      // Observe late rejections if jobTimeoutMs wins the race so Node never emits unhandledRejection.
+      Promise.resolve(cyclePromise).catch((lateErr) => {
+        if (timedOut) {
+          console.warn('[omnimux-inspiration] timed-out rival refresh cycle rejected:', lateErr instanceof Error ? lateErr.message : String(lateErr))
+        }
+      })
       outcome = jobTimeoutMs > 0
         ? await Promise.race([
           cyclePromise,
           new Promise((_, reject) => {
             timeoutHandle = setTimeout(() => {
+              timedOut = true
               const err = new Error('账号采集超时，请稍后重试')
               err.code = RIVAL_ERROR_CODES.CLOUD_ERROR
+              abortController.abort(err)
               reject(err)
             }, jobTimeoutMs)
             timeoutHandle.unref?.()

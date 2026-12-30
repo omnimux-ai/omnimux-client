@@ -201,9 +201,18 @@ export function createRivalAccountsService(deps) {
    * sentinel and the `posts` sentinel are `no-content` failures, while an empty
    * `posts` list is a successful refresh with no new rows — a brand-new account
    * must not be backed off into the terminal `error` state for having no posts.
-   * @param {{ account: Record<string, any> }} input
+   * @param {{ account: Record<string, any>, signal?: AbortSignal }} input
    */
-  async function runCycle({ account }) {
+  async function runCycle({ account, signal } = {}) {
+    const assertNotAborted = () => {
+      if (signal?.aborted) {
+        const reason = signal.reason
+        if (reason instanceof Error) throw reason
+        const err = new Error('账号采集已取消')
+        err.code = RIVAL_ERROR_CODES.CLOUD_ERROR
+        throw err
+      }
+    }
     // 抖音/小红书可导入但云端没有采集能力：仅在当前激活的采集通道也不支持该平台时
     // 才直接终态失败，`callsUsed: 0` 让调用方看到这条路径没有花采集额度。
     if (!canCollectPlatform(account.platform)) {
@@ -283,6 +292,7 @@ export function createRivalAccountsService(deps) {
       let cursor = 0
       const localizeWorker = async () => {
         while (cursor < localizedRows.length) {
+          if (signal?.aborted) return
           const idx = cursor
           cursor += 1
           const row = localizedRows[idx]
@@ -306,6 +316,7 @@ export function createRivalAccountsService(deps) {
       await Promise.all(Array.from({ length: Math.min(4, localizedRows.length) }, () => localizeWorker()))
     }
 
+    assertNotAborted()
     const marked = markPotential(localizedRows, { now: new Date(now()).toISOString() })
     const written = store.writePosts(account.id, marked, {
       platform: account.platform,
@@ -316,9 +327,11 @@ export function createRivalAccountsService(deps) {
     const profile = user.profile || {}
     let nextAvatarUrl = profile.avatar_url || account.avatar_url
     if (shouldLocalizeAvatar && isExternalHttpUrl(nextAvatarUrl)) {
+      assertNotAborted()
       const cachedAvatar = existingLocalMediaUrl(account.id, account.avatar_url)
       nextAvatarUrl = cachedAvatar || await localizeMediaUrl(account.id, nextAvatarUrl, 'avatar_')
     }
+    assertNotAborted()
     const nextIdentityKind = account.external_id_kind === 'handle-unverified'
       ? (IDENTITY_KINDS.includes('handle-verified') ? 'handle-verified' : account.external_id_kind)
       : account.external_id_kind

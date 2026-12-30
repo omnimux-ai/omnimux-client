@@ -5,14 +5,14 @@
 ## 假设
 
 1. 灵感社区账号监控前端 `use-rival-feed.js` 将终身计数器 `issued.current >= 40` 同时用于后台轮询、筛选切换与分页加载，批量刷新 15 个账号时轮询会在数分钟内耗尽上限并锁死页面显示「读取失败」；同时 `watchAccounts` 在多账号串行推进时不重置停滞计数，超时后也未清理残留的「已提交 N 个账号的采集」横幅。
-2. `omnimux-social` 的 `resident-session-pool.js` 在新建空白任务页前先带着站点 `urlHint` 挂载既有重型标签页，并在 `cdp-session.js` 中对 `DOM.enable` 施加 5 秒同步超时；`openTaskTab` 捕获异常后静默返回 `null`，`pibrowse-pages.js` 默认仅重试 6 次（间隔 350ms），导致冷启动场景频繁误报 `social-runtime-unavailable`。此外 `rival-refresh.js` 的 `executeJob` 无单任务超时兜底，`scrollHuman` 滚轮派发沿用 20 秒超时，单个渲染器卡死会阻塞整条串行队列。
+2. `omnimux-social` 的 `resident-session-pool.js` 在新建空白任务页前先带着站点 `urlHint` 挂载既有重型标签页，并在 `cdp-session.js` 中对 `DOM.enable` 施加同步超时（现新建空白任务页直接跳过建链期 `DOM.enable` 并改为操作前懒启用，非空白页限定 5 秒非致命超时；建链失败主动关闭已创建空白页并按实际归属返回 `blankTaskTarget`）；`openTaskTab` 捕获异常后静默返回 `null`，`pibrowse-pages.js` 默认仅重试 6 次（间隔 350ms）且未向建链传递剩余壁钟超时预算。此外 `rival-refresh.js` 的 `executeJob` 无单任务超时与取消信号兜底，`scrollHuman` 滚轮派发沿用 20 秒超时，单个渲染器卡死会阻塞整条串行队列。
 3. `rival-accounts-service.js` 在已包含 `rival-accounts` 的 `rivalPaths.mediaDir` 上重复拼接目录名，将头像与封面写入双层目录导致媒体路由 404；下载后未调用 `alignMediaExtension` / `isKnownUnrenderableCover` 对齐后缀，导致无后缀 WebP 资源落盘为 `.mp4`；缓存查询误用不存在的 `store.getConfig()` / `store.listPosts()` 且只索引 `external_id` / `post_id` / `source_url`；`RivalAccountFilter.jsx` 头像 `<img>` 缺少失败回退。
 4. `target-url.js`、`collectors/x.js` 与 `collectors/instagram.js` 直接将包含前导 `@` 路径段的 `https://x.com/@handle` 或 `https://www.instagram.com/@handle` 作为采集目标 URL 导航，未规范化为平台标准 `/handle` 路径。
 
 ## 证伪方式
 
 1. 若修复前端轮询预算与进度观察后，在模拟超过 40 次轮询且多账号持续推进的场景下仍报 `error.generic`、切换筛选失效、提前超时或超时后残留 `rivalAccounts.refresh.queued` 横幅，或短时间窗内非轮询风暴（40+ 次）不再触发 `error.generic` 保护，则第 1 条假设或实现不成立。
-2. 若在 `cdp-session.js` 中启用 `createBlankTarget` 且模拟旧页 `DOM.enable` 超时时仍阻塞建链、或 `findFileInput`/`clickShadowButton` 未懒启用 `DOM.enable`、或 `resident-session-pool.js` 仍吞掉 `openTaskTab` 错误消息、或 `pibrowse-pages.js` 在延迟落盘端口场景下仍无法在壁钟上限内重连、或 `rival-refresh.js` 在前序账号永不结束时无法在 `jobTimeoutMs` 内进入 `backoff` 并放行后续账号，则第 2 条假设或实现不成立。
+2. 若在 `cdp-session.js` 中启用 `createBlankTarget` 时仍同步调用 `DOM.enable`、attach 失败后未关闭已创建空白页、空 `createTarget` 回落仍宣称 `blankTaskTarget: true`、或 `resident-session-pool.js` 仍吞掉 `openTaskTab` 错误消息、或 `pibrowse-pages.js` 未在壁钟上限内停止重试、或 `rival-refresh.js` 在前序账号超时后未中止信号/产生未捕获拒绝或阻塞后续账号，则第 2 条假设或实现不成立。
 3. 若使用真实 `resolveRivalPaths`、`createRivalAccountsStore` 与媒体流路由跑完 `runCycle` 后，无后缀 WebP/JPEG 文件仍落盘在双层 `rival-accounts/rival-accounts/`、扩展名仍为 `.mp4`、媒体路由未返回 200 及正确 `Content-Type`、合法缓存仍重复下载、历史 `.mp4` 损坏缓存未自愈、不可渲染 HEIC 未清理回退，或 `RivalAccountFilter` 在图片失败后未回退首字母，则第 3 条假设或实现不成立。
 4. 若 X 与 Instagram 单段 `/@handle` 主页链接未规范化为 `/handle` / `/handle/`，或误改写 TikTok、YouTube 的 `/@handle` 与单帖链接，则第 4 条假设或实现不成立。
 
@@ -40,11 +40,11 @@
 
 ### CDP 空白任务页建链与 DOM 懒启用
 
-- 输入范围：`createBlankTarget: true` 且旧目标页 `DOM.enable` 阻塞失败的隔离会话建链流程。
-- 性质：直接创建并挂载空白目标页，建链阶段 `DOM.enable` 失败不阻断会话建立，并在 DOM 操作前懒启用。
+- 输入范围：`createBlankTarget: true` 的隔离会话建链、attach 失败后的孤立空白页清理、以及 `Target.createTarget` 返回空 `targetId` 时的归属判定。
+- 性质：新建空白任务页跳过同步建链期 `DOM.enable` 并在 DOM 操作前懒启用；attach 失败后主动关闭 `createdTargetId`；空 `createTarget` 回落时保持 `blankTaskTarget: false`。
 - 属性用例：`plugins/plugins/omnimux-social/src/engine/cdp-session.test.js`
-- 撤回后失败：`node --test plugins/plugins/omnimux-social/src/engine/cdp-session.test.js` 退出码 1（6 pass / 1 fail）：抛出 `Error [SocialError]: DOM stall during attach (-32000)`（`code: 'runtime-unavailable'`）。
-- 恢复后通过：同一命令退出码 0（7 tests / 7 pass / 0 fail）。
+- 撤回后失败：`node --test plugins/plugins/omnimux-social/src/engine/cdp-session.test.js` 退出码 1（6 pass / 2 fail）：新建空白页用例失败，孤立页清理断言失败（`actual: [], expected: [ 't_orphan' ]`）。
+- 恢复后通过：同一命令退出码 0（8 tests / 8 pass / 0 fail）。
 
 ### 会话池空白任务页直连与建链错误透出
 

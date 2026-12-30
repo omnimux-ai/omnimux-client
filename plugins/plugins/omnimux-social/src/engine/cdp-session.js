@@ -191,18 +191,21 @@ export async function createCdpPageSession({
   WebSocketImpl,
   logger,
 } = {}) {
-  const client = createRawCdpClient(wsEndpoint, { WebSocketImpl, logger })
-  await client.open()
-
   const attachBudgetMs = Number.isFinite(Number(attachTimeoutMs)) && Number(attachTimeoutMs) > 0
     ? Number(attachTimeoutMs)
     : 10_000
+  const attachDeadline = Date.now() + attachBudgetMs
+  const remainingAttachMs = () => Math.max(1, attachDeadline - Date.now())
+  const client = createRawCdpClient(wsEndpoint, { WebSocketImpl, logger })
+  await client.open(remainingAttachMs())
+
   let sessionId = null
   let targetId = null
   let createdTargetId = null
+  let ownsBlankTaskTarget = false
   let domEnabled = false
   try {
-    const { targetInfos } = await client.call('Target.getTargets', {}, undefined, attachBudgetMs)
+    const { targetInfos } = await client.call('Target.getTargets', {}, undefined, remainingAttachMs())
     const pages = (targetInfos || []).filter((t) => t?.type === 'page' && !String(t.url || '').startsWith('devtools://'))
     const nonProbe = pages.filter((t) => !String(t.url || '').startsWith('http://fury.invalid/'))
     if (createBlankTarget) {
@@ -211,22 +214,24 @@ export async function createCdpPageSession({
         : null
       if (blankTab?.targetId) {
         targetId = blankTab.targetId
+        ownsBlankTaskTarget = true
       } else {
         let created = null
         if (createBlankBackground) {
-          created = await client.call('Target.createTarget', { url: 'about:blank', background: true }, undefined, attachBudgetMs)
+          created = await client.call('Target.createTarget', { url: 'about:blank', background: true }, undefined, remainingAttachMs())
             .catch((err) => {
               logger?.warn?.('omnimux-social: background blank target create failed, retrying foreground', {
                 error: err instanceof Error ? err.message : String(err),
               })
-              return client.call('Target.createTarget', { url: 'about:blank' }, undefined, attachBudgetMs)
+              return client.call('Target.createTarget', { url: 'about:blank' }, undefined, remainingAttachMs())
             })
         } else {
-          created = await client.call('Target.createTarget', { url: 'about:blank' }, undefined, attachBudgetMs)
+          created = await client.call('Target.createTarget', { url: 'about:blank' }, undefined, remainingAttachMs())
         }
         if (created?.targetId) {
           targetId = created.targetId
           createdTargetId = created.targetId
+          ownsBlankTaskTarget = true
         }
       }
       if (!targetId) {
@@ -248,26 +253,36 @@ export async function createCdpPageSession({
     if (!targetId) {
       throw new SocialError('runtime-unavailable', 'No open browser tab available for CDP attachment')
     }
-    const attached = await client.call('Target.attachToTarget', { targetId, flatten: true }, undefined, attachBudgetMs)
+    const attached = await client.call('Target.attachToTarget', { targetId, flatten: true }, undefined, remainingAttachMs())
     sessionId = attached.sessionId
-    await client.call('DOM.enable', {}, sessionId, attachBudgetMs)
-      .then(() => { domEnabled = true })
-      .catch((err) => {
-        logger?.warn?.('omnimux-social: DOM.enable deferred during attach', {
-          error: err instanceof Error ? err.message : String(err),
+    if (!ownsBlankTaskTarget) {
+      await client.call('DOM.enable', {}, sessionId, Math.min(remainingAttachMs(), 5_000))
+        .then(() => { domEnabled = true })
+        .catch((err) => {
+          logger?.warn?.('omnimux-social: DOM.enable deferred during attach', {
+            error: err instanceof Error ? err.message : String(err),
+          })
         })
-      })
-    await client.call('Page.enable', {}, sessionId, attachBudgetMs).catch((err) => {
+    }
+    await client.call('Page.enable', {}, sessionId, remainingAttachMs()).catch((err) => {
       logger?.debug?.('omnimux-social: Page.enable skipped during attach', {
         error: err instanceof Error ? err.message : String(err),
       })
     })
     if (background) {
-      await client.call('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId).catch((err) => {
+      await client.call('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId, Math.min(remainingAttachMs(), 5_000)).catch((err) => {
         logger?.warn?.('omnimux-social: focus emulation skipped', { error: err?.message })
       })
     }
   } catch (err) {
+    if (createdTargetId) {
+      await client.call('Target.closeTarget', { targetId: createdTargetId }, undefined, 2_000).catch((closeErr) => {
+        logger?.warn?.('omnimux-social: failed to close orphan blank target', {
+          targetId: createdTargetId,
+          error: closeErr instanceof Error ? closeErr.message : String(closeErr),
+        })
+      })
+    }
     client.close()
     throw err
   }
@@ -1036,7 +1051,7 @@ function createNetworkCapture({
   return {
     targetId,
     sessionId,
-    blankTaskTarget: Boolean(createBlankTarget),
+    blankTaskTarget: ownsBlankTaskTarget,
     createdTargetId,
     getRootFrameId,
     getWindowInfo,

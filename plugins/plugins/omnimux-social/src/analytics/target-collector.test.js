@@ -910,5 +910,8 @@ describe('createTargetDataCollector lifecycle, security, and output normalizatio
 
     assert.equal(resolveValidatedTargetUrl('youtube', { profileUrl: 'https://www.youtube.com/@demo_yt' }), 'https://www.youtube.com/@demo_yt')
     assert.equal(resolveValidatedTargetUrl('x', { profileUrl: 'https://x.com/demo_creator/status/1860000111222' }), 'https://x.com/demo_creator/status/1860000111222')
+    assert.equal(resolveValidatedTargetUrl('x', { profileUrl: 'https://x.com/%40demo_enc' }), 'https://x.com/demo_enc')
+    assert.equal(resolveValidatedTargetUrl('x', { profileUrl: 'https://x.com/@.' }), 'https://x.com/@.')
+    assert.equal(resolveValidatedTargetUrl('x', { profileUrl: 'https://x.com/@..' }), 'https://x.com/@..')
   })
 })

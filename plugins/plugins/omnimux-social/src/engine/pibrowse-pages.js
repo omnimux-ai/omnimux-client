@@ -126,7 +126,10 @@ export function createPiBrowsePages({
       : 20_000
     const deadline = Date.now() + maxDurationMs
     let lastErr = null
+    let attemptsRun = 0
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      attemptsRun = attempt + 1
+      const remainingMs = Math.max(1, deadline - Date.now())
       const wsEndpoint = await resolveWsEndpoint(profileId)
       if (wsEndpoint) {
         try {
@@ -138,6 +141,7 @@ export function createPiBrowsePages({
             createBlankTarget,
             preferBlank,
             createBlankBackground,
+            attachTimeoutMs: remainingMs,
             WebSocketImpl: deps.WebSocketImpl,
             logger,
           })
@@ -161,7 +165,7 @@ export function createPiBrowsePages({
     if (lastErr) {
       logger?.warn?.('omnimux-social: openCdpPage exhausted retries', {
         profileId,
-        attempts: maxAttempts,
+        attempts: attemptsRun,
         error: lastErr instanceof Error ? lastErr.message : String(lastErr),
       })
     }
