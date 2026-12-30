@@ -97,3 +97,29 @@
   - 原断言：收藏云端 `material`（`Gold Foil`）后 Toast 含 `/自定义/` 并跳转至 `自定义` 胶囊。
   - 变更理由：需求要求保留云端真实分类 ID，收藏 `material` 现落地到 `material`（特效素材）并跳转到 `特效素材` 胶囊，同时新增了 12 类 + `提示词` 排序断言与自定义分类增改删保资产断言。
   - 新期望证据：校验 Toast 含 `/特效素材/`、跳转后 `特效素材` 胶囊 `aria-pressed="true"` 并高亮目标行，且已完成隔离浏览器 QA 与 E2E 复跑通过。
+
+## 回归验证
+
+### 离线动态分类与已删除分类筛选
+
+- 输入范围：离线重启后的 `library.json` 含动态网关分类 `vehicle` 资产与常规资产，调用方传入 `type: 'vehicle'` 或已删除自定义分类 `type: 'cat_deleted01'`。
+- 性质：`library.list({ type })` 对非 `'all'` 类型严格按 `row.type === type` 过滤，未知或已删除分类不得退化为返回全库资产；`isValidDynamicCategoryId` 拒绝 `constructor`、`prototype`、`__proto__` 等原型键。
+- 属性用例：`plugins/plugins/omnimux-assets/src/library.test.js`
+- 撤回后失败：仅将 `library.js` 筛选条件撤回为 `if (type && isKnownType(type))`，运行 `node --test --test-name-pattern "preserves dynamic cloud and custom category types during offline hydration" plugins/plugins/omnimux-assets/src/library.test.js` 退出码为 1，断言未按 `vehicle` 过滤且放行全库。
+- 恢复后通过：同一命令与输入全部通过，退出码为 0。
+
+### 工具层离线动态分类检索
+
+- 输入范围：`assets_search` 传入离线落库的动态云端分类 `type: 'vehicle'` 或已删除分类 `type: 'cat_deleted01'` 且 `include_cloud: false`。
+- 性质：工具层不得在 `!library.isKnownType(type)` 时跳过本地检索，存在匹配本地资产时正常返回，不存在时返回空数组。
+- 属性用例：`plugins/plugins/omnimux-assets/src/tools.test.js`
+- 撤回后失败：仅恢复 `index.js` 中的 `isCloudOnlyCategory` 排除逻辑，运行 `node --test --test-name-pattern "assets_manage_categories supports list/create/rename/delete" plugins/plugins/omnimux-assets/src/tools.test.js` 退出码为 1，本地 `vehicle` 命中被误丢弃。
+- 恢复后通过：同一命令与输入全部通过，退出码为 0。
+
+### HTTP 删除自定义分类确认守卫
+
+- 输入范围：`POST /omnimux/assets/categories` 请求 `action: 'delete'`，分别缺省 `confirm` 与携带 `confirm: true`。
+- 性质：未携带 `confirm: true` 时拒绝执行并返回 400（`confirmation-required`），携带 `confirm: true` 时正常删除并重归资产至 `custom`。
+- 属性用例：`plugins/plugins/omnimux-assets/src/http-routes.test.js`
+- 撤回后失败：仅撤回 `http-routes.js` 中的 `body.confirm !== true` 守卫，运行 `node --test --test-name-pattern "custom category HTTP routes" plugins/plugins/omnimux-assets/src/http-routes.test.js` 退出码为 1，缺少确认仍被执行删除。
+- 恢复后通过：同一命令与输入全部通过，退出码为 0。
