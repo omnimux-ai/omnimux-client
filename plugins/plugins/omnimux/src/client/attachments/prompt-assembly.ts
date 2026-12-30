@@ -11,6 +11,7 @@ const KIND_LABELS: Record<string, string> = {
   asset: '资产',
   product: '产品',
   inspiration: '灵感',
+  folder: '文件夹',
 };
 
 /**
@@ -46,10 +47,27 @@ function attachmentPaths(att: ConversationAttachment): string[] {
   return att.relativePath ? [att.relativePath] : [];
 }
 
+/**
+ * Format a folder path with a single trailing slash using DSH `@path/` grammar.
+ */
+export function formatFolderPathReference(rawPath: string): string {
+  if (!rawPath) return '';
+  const slashed = rawPath.replace(/\\/g, '/').trim();
+  if (!slashed) return '';
+  if (/^\/+$/.test(slashed)) return '@/';
+  const normalized = slashed.startsWith('/') ? slashed.replace(/^\/+/, '/') : slashed;
+  const withSlash = `${normalized.replace(/\/+$/, '')}/`;
+  return /\s/.test(withSlash) ? `@"${withSlash}"` : `@${withSlash}`;
+}
+
 export function formatAttachmentLine(
   att: ConversationAttachment,
   shadowMap?: Map<string, StoredShadowContext>
 ): string {
+  if (att.kind === 'folder') {
+    const folderRef = formatFolderPathReference(att.relativePath || att.absolutePath || '');
+    return folderRef ? `- [文件夹] ${att.title}: ${folderRef}` : `- [文件夹] ${att.title}`;
+  }
   const kindLabel = KIND_LABELS[att.kind] || '文件';
   const ext = att.extension || 'FILE';
   const durationPart = att.duration ? `, ${att.duration}` : '';

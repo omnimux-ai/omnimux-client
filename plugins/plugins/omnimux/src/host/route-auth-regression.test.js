@@ -80,6 +80,22 @@ describe('omnimux hub HTTP route Host session auth (issue #355)', () => {
       mount: (ws, getConnection) => registerComposerAttachmentRoutes(ws, { dispatch: async () => ({ status: 200, body: { results: [] } }) }, { getConnection }),
     },
     {
+      name: 'POST /omnimux/composer/attachments/pick',
+      path: '/omnimux/composer/attachments',
+      method: 'POST',
+      url: '/omnimux/composer/attachments/pick',
+      body: { kind: 'file-or-directory' },
+      mount: (ws, getConnection) => registerComposerAttachmentRoutes(ws, { dispatch: async () => ({ status: 200, body: { path: null, paths: [], entries: [] } }) }, { getConnection }),
+    },
+    {
+      name: 'POST /omnimux/composer/attachments/read-selected',
+      path: '/omnimux/composer/attachments',
+      method: 'POST',
+      url: '/omnimux/composer/attachments/read-selected',
+      body: { path: '/tmp/example.png' },
+      mount: (ws, getConnection) => registerComposerAttachmentRoutes(ws, { dispatch: async () => ({ status: 200, rawBody: Buffer.from('x'), headers: {} }) }, { getConnection }),
+    },
+    {
       name: 'GET /omnimux/templates/creative',
       path: '/omnimux/templates',
       method: 'GET',

@@ -55,8 +55,8 @@ test('isZhLocale & getActiveLang', () => {
 })
 
 test('splitBilingualDescription splits slash copy', () => {
-  assert.equal(splitBilingualDescription('上传媒体或文件 / Add files', 'zh'), '上传媒体或文件')
-  assert.equal(splitBilingualDescription('上传媒体或文件 / Add files', 'en'), 'Add files')
+  assert.equal(splitBilingualDescription('文件和文件夹 / Files and folders', 'zh'), '文件和文件夹')
+  assert.equal(splitBilingualDescription('文件和文件夹 / Files and folders', 'en'), 'Files and folders')
   assert.equal(splitBilingualDescription('从资产库选择 / Add from library', 'zh'), '从资产库选择')
   assert.equal(splitBilingualDescription('从资产库选择 / Add from library', 'en'), 'Add from library')
   assert.equal(splitBilingualDescription('纯中文描述', 'zh'), '纯中文描述')
@@ -132,7 +132,7 @@ test('resolveCommandDisplayName localizes command names on the left', () => {
   const enLocale = { getSnapshot: () => ({ active: 'en-US' }) }
 
   // Chinese locale: left names become Chinese
-  assert.equal(resolveCommandDisplayName('add-file', zhLocale), '上传媒体或文件')
+  assert.equal(resolveCommandDisplayName('add-file', zhLocale), '文件和文件夹')
   assert.equal(resolveCommandDisplayName('add-from-library', zhLocale), '从资产库选择')
   assert.equal(resolveCommandDisplayName('add-from-product', zhLocale), '从商品库选择')
   assert.equal(resolveCommandDisplayName('add-from-inspiration', zhLocale), '从灵感库选择')
@@ -162,7 +162,7 @@ test('resolveRawCommandName reverses Chinese name to canonical name', () => {
 
 test('enhanceCommandCandidates binds icons to every candidate', () => {
   const allRows = [
-    { name: 'add-file', description: '上传媒体或文件 / Add files' },
+    { name: 'add-file', description: '文件和文件夹 / Files and folders' },
     { name: 'add-from-library', description: '从资产库选择 / Add from library' },
     { name: 'plan', description: 'Enter or leave plan mode' },
     { name: 'compact', description: 'Compact older conversation history' },
@@ -172,7 +172,7 @@ test('enhanceCommandCandidates binds icons to every candidate', () => {
 
   const zhList = enhanceCommandCandidates(allRows, { query: '' }, zhLocale)
   assert.equal(zhList.length, 2)
-  assert.equal(zhList[0].name, '上传媒体或文件')
+  assert.equal(zhList[0].name, '文件和文件夹')
   assert.equal(zhList[0].icon, 'add-file')
   assert.equal(zhList[1].name, '从资产库选择')
   assert.equal(zhList[1].icon, 'add-from-library')
@@ -203,7 +203,7 @@ test('scoreCommandCandidate handles Chinese name, English rawName, prefix, keywo
 
 test('wrapCommandUi hooks candidates, dispatch, matchSpace, matchEnter and unwraps names', async () => {
   const rawRows = [
-    { name: 'add-file', description: '上传媒体或文件 / Add files' },
+    { name: 'add-file', description: '文件和文件夹 / Files and folders' },
     { name: 'add-from-library', description: '从资产库选择 / Add from library' },
     { name: 'compact', description: 'Compact older conversation history' },
     { name: 'plan', description: 'Enter or leave plan mode' },
@@ -235,7 +235,7 @@ test('wrapCommandUi hooks candidates, dispatch, matchSpace, matchEnter and unwra
 
   const res = await fakeCommandUi.candidates({ sessionId: 's1' }, { query: '' })
   assert.equal(res.length, 2)
-  assert.equal(res[0].name, '上传媒体或文件')
+  assert.equal(res[0].name, '文件和文件夹')
   assert.equal(res[0].rawName, 'add-file')
   assert.equal(res[0].icon, 'add-file')
   assert.equal(res[1].name, '从资产库选择')
@@ -661,9 +661,9 @@ test('wrapCommandUi normalizes contributions registered after the wrapper (compo
   // The host's candidate synthesis must now complete instead of throwing, and
   // non-whitelisted commands (like fast) are filtered out, keeping only allowed commands (add-file, add-from-library).
   const rows = await commandUi.candidates({ sessionId: 's1' }, { query: '' })
-  assert.deepEqual(rows.map((row) => row.name), ['上传媒体或文件', '从资产库选择'])
+  assert.deepEqual(rows.map((row) => row.name), ['文件和文件夹', '从资产库选择'])
   assert.equal(rows[0].rawName, 'add-file')
-  assert.equal(rows[0].description, '从本地选择文件或图片')
+  assert.equal(rows[0].description, '从本地选择文件或文件夹')
   assert.equal(rows[1].rawName, 'add-from-library')
   assert.equal(rows[1].description, '从统一资产库选择素材')
 
@@ -684,7 +684,7 @@ test('wrapCommandUi repairs a contribution registered before the wrapper (load-o
 
   const dispose = wrapCommandUi(commandUi, fakeZhLocale)
   const rows = await commandUi.candidates({ sessionId: 's1' }, { query: '' })
-  assert.deepEqual(rows.map((row) => row.name), ['上传媒体或文件', '从资产库选择'])
+  assert.deepEqual(rows.map((row) => row.name), ['文件和文件夹', '从资产库选择'])
   assert.equal(typeof commandUi.live.contributions.get('fast').description, 'function')
   dispose()
 })
@@ -712,7 +712,7 @@ test('wrapCommandUi leaves compliant contributions and non-contract failures alo
   assert.equal(commandUi.live.contributions.get('model'), compliant)
 
   const rows = await commandUi.candidates({ sessionId: 's1' }, { query: '' })
-  assert.deepEqual(rows.map((row) => row.name), ['上传媒体或文件', '从资产库选择'])
+  assert.deepEqual(rows.map((row) => row.name), ['文件和文件夹', '从资产库选择'])
 
   // An unrelated host failure must still surface through the same channel it
   // always did (the localized pass is attempted once, then the raw pass runs).
@@ -848,7 +848,7 @@ test('wrapCommandUi keeps the host receiver so dispatch resolves its own dotted 
   // The candidate pass itself must run against the host receiver as well,
   // and allowed commands (add-file, add-from-library) remain visible.
   const all = await instance.candidates({ sessionId: 's1' }, { query: '' })
-  assert.deepEqual(all.map((row) => row.name), ['上传媒体或文件', '从资产库选择'])
+  assert.deepEqual(all.map((row) => row.name), ['文件和文件夹', '从资产库选择'])
 
   // Every wrapper forwards the host receiver — each host method still sees the service.
   seenReceivers.length = 0
@@ -1146,4 +1146,35 @@ test('wrapSkillInputTriggerSource merges window.__omnimuxInstalledSkills and sup
   assert.equal(found[0].rawName, 'skill-creator')
 
   delete globalThis.window
+})
+
+test('wrapCommandUi dispatch avoids double-triggering native file input when decorated add-file handles the click', () => {
+  const dom = new JSDOM('<div data-composer-card><input type="file" hidden /></div>')
+  const prevDocument = globalThis.document
+  globalThis.document = dom.window.document
+  let inputClicks = 0
+  dom.window.document.querySelector('input[type="file"]').click = () => { inputClicks += 1 }
+
+  try {
+    let outcome = 'handled'
+    const commandUi = {
+      candidates: async () => [],
+      dispatch: () => outcome,
+    }
+    const dispose = wrapCommandUi(commandUi, fakeZhLocale)
+
+    // Decorated host command handles add-file: must NOT also fire legacy <input type="file">.
+    assert.equal(commandUi.dispatch({ candidate: { name: '文件和文件夹', rawName: 'add-file' } }), 'handled')
+    assert.equal(inputClicks, 0)
+
+    // Legacy host missing add-file returns undefined: falls back once to native file input.
+    outcome = undefined
+    assert.equal(commandUi.dispatch({ candidate: { name: '文件和文件夹', rawName: 'add-file' } }), 'handled')
+    assert.equal(inputClicks, 1)
+
+    dispose()
+  } finally {
+    if (prevDocument === undefined) delete globalThis.document
+    else globalThis.document = prevDocument
+  }
 })

@@ -160,6 +160,34 @@ ${NATIVE_ATTACHMENTS_SELECTOR}[${HIDDEN_NATIVE_ATTR}="true"] {
   text-overflow: ellipsis;
 }
 
+/* 文件夹专属附件微卡片 */
+.omx-user-att-card--folder {
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  gap: 8px;
+  padding: 4px 10px 4px 5px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+  cursor: default;
+  user-select: none;
+  max-width: 220px;
+}
+
+.omx-user-att-card__folder-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--dsw-alias-bg-module-platform);
+  border: 1px solid var(--dsw-alias-border-l1);
+  color: var(--dsw-alias-label-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 /* 商品专属附件微卡片 (缩略图 + 商品名称 + 关联商品角标) */
 .omx-user-att-card--product {
   display: inline-flex;
@@ -328,6 +356,35 @@ export function createAttachmentCardElement(
   const isImage = att.kind === 'image' || extImage || (assetLike && previewIsImage && !previewIsVideo);
   const isVideo = isVideoAttachment(att) || extVideo || (assetLike && previewIsVideo);
   const isProduct = att.kind === 'product';
+  const isFolder = att.kind === 'folder';
+
+  if (isFolder) {
+    const card = doc.createElement('div');
+    card.className = 'omx-user-att-card omx-user-att-card--folder';
+    card.setAttribute('data-omnimux-attachment-kind', 'folder');
+    card.title = att.absolutePath || att.relativePath || att.title || '文件夹';
+
+    const iconWrap = doc.createElement('div');
+    iconWrap.className = 'omx-user-att-card__folder-icon';
+    iconWrap.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h2.6l1.3 1.5h5.7A1.2 1.2 0 0 1 14 5.7v6.1A1.2 1.2 0 0 1 12.8 13H3.2A1.2 1.2 0 0 1 2 11.8V4.2Z"/><path d="M2 6.6h12"/></svg>';
+
+    const info = doc.createElement('div');
+    info.className = 'omx-user-att-card__info';
+
+    const name = doc.createElement('span');
+    name.className = 'omx-user-att-card__name';
+    name.textContent = att.title || '文件夹';
+
+    const badge = doc.createElement('span');
+    badge.className = 'omx-user-att-card__badge';
+    badge.textContent = '文件夹';
+
+    info.appendChild(name);
+    info.appendChild(badge);
+    card.appendChild(iconWrap);
+    card.appendChild(info);
+    return card;
+  }
 
   // 1. 优先为商品附件渲染专属商品微卡片（缩略图 + 商品名称 + 关联商品角标）
   if (isProduct) {

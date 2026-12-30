@@ -11,7 +11,8 @@ export type AttachmentKind =
   | 'canvas'        // 画布 DAG (.json)
   | 'asset'         // 资产库实体
   | 'product'       // 产品库货品
-  | 'inspiration';  // 灵感社区条目
+  | 'inspiration'   // 灵感社区条目
+  | 'folder';       // 本地文件夹引用
 
 export type AttachmentSourcePlugin =
   | 'omnimux'

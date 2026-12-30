@@ -184,6 +184,7 @@ const AttachmentTrayRail: React.FC<AttachmentTrayRailProps> = (props) => {
             attachment={att}
             onRemove={onRemoveOmnimux}
             onOpen={previewTarget ? onOpenOmnimux : undefined}
+            t={t}
           />
         );
       })}
@@ -317,9 +318,48 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
     ? mergedSlots.findIndex((slot) => slot.id === activeSlot.id)
     : null;
   const resolvedActiveSlotIndex = mergedActiveSlotIndex === -1 ? null : mergedActiveSlotIndex;
+  const handleDroppedFiles = useCallback((files: readonly File[], directories?: ReadonlySet<File>) => {
+    if (!files || files.length === 0) return;
+    const hasDirs = Boolean(directories && directories.size > 0);
+    const hostPaths = typeof window !== 'undefined'
+      ? (window as unknown as { __DSH_HOST_PATHS__?: { pathFor?: (file: File) => string } }).__DSH_HOST_PATHS__
+      : undefined;
+    if (hasDirs && typeof hostPaths?.pathFor === 'function') {
+      const regularFiles: File[] = [];
+      for (const file of files) {
+        if (!directories!.has(file)) {
+          regularFiles.push(file);
+          continue;
+        }
+        const rawPath = hostPaths.pathFor(file) || '';
+        const normalized = rawPath.trim().replace(/[\\/]+$/u, '');
+        if (!normalized) {
+          // Delegate unresolved directory entries back to DSH for its standard warning.
+          (nativeOnAddFiles as ((f: readonly File[], d?: ReadonlySet<File>) => void) | undefined)?.([file], new Set([file]));
+          continue;
+        }
+        const name = normalized.split(/[\\/]/u).filter(Boolean).at(-1) || file.name || normalized;
+        store.addAttachment(currentSessionId, {
+          sourcePlugin: 'omnimux',
+          kind: 'folder',
+          entityId: normalized,
+          title: name,
+          extension: 'FOLDER',
+          relativePath: normalized,
+          absolutePath: normalized,
+          metadata: { isDirectory: true, localPath: normalized },
+        });
+      }
+      if (regularFiles.length > 0) {
+        nativeOnAddFiles?.(regularFiles);
+      }
+      return;
+    }
+    (nativeOnAddFiles as ((f: readonly File[], d?: ReadonlySet<File>) => void) | undefined)?.(files, directories);
+  }, [nativeOnAddFiles, store, currentSessionId]);
   const dragActive = useDragDrop({
     canAcceptDrop,
-    onAddFiles: nativeOnAddFiles,
+    onAddFiles: handleDroppedFiles,
   });
 
   useEffect(() => {
@@ -567,8 +607,8 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
 
   const railLabel = translate(props.t, 'attachments.rail', '会话关联附件导轨');
   const dropTitle = canAcceptDrop
-    ? translate(props.t, 'attachments.dropTitle', '将图片拖放到此处')
-    : translate(props.t, 'attachments.dropBlocked', '当前无法添加图片');
+    ? translate(props.t, 'attachments.dropTitle', '将文件或文件夹拖放到此处')
+    : translate(props.t, 'attachments.dropBlocked', '当前无法添加文件');
   const dropDesc = canAcceptDrop && nativeDropLimits
     ? translate(props.t, 'attachments.dropDesc', '最多 {count} 张，单张不超过 {size}', nativeDropLimits)
     : '';

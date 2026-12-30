@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   formatPathReference,
+  formatFolderPathReference,
   formatAttachmentLine,
   buildAttachedContextBlock,
   assemblePromptWithAttachments,
@@ -189,4 +190,26 @@ test('formatAttachmentLine: 无实体路径时使用 previewUrl 作为 fallbackR
     '- [图像] 清洗空路径.png (`PNG`): https://cdn.example.com/attachments/dirty-path-fallback.png',
     '路径清洗为空串时，应正确降级为 previewUrl'
   );
+});
+
+test('formatFolderPathReference & formatAttachmentLine: 文件夹引用统一带尾部斜杠', () => {
+  assert.equal(formatFolderPathReference('/Users/demo/磁力片小课堂-第1期'), '@/Users/demo/磁力片小课堂-第1期/');
+  assert.equal(formatFolderPathReference('/Users/demo/磁力片小课堂-第1期/'), '@/Users/demo/磁力片小课堂-第1期/');
+  assert.equal(formatFolderPathReference('/Users/demo/磁力片 小课堂'), '@"/Users/demo/磁力片 小课堂/"');
+
+  const folderLine = formatAttachmentLine({
+    id: 'att-folder-1',
+    fingerprint: 'fp-folder-1',
+    sessionId: 'sess-1',
+    sourcePlugin: 'omnimux',
+    kind: 'folder',
+    entityId: '/Users/demo/磁力片 小课堂',
+    title: '磁力片 小课堂',
+    extension: 'FOLDER',
+    relativePath: '/Users/demo/磁力片 小课堂',
+    status: 'ready',
+    createdAt: 1,
+    metadata: { isDirectory: true },
+  });
+  assert.equal(folderLine, '- [文件夹] 磁力片 小课堂: @"/Users/demo/磁力片 小课堂/"');
 });

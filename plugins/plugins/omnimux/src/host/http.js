@@ -123,8 +123,12 @@ export function mountHubHttp(httpCtx, deps) {
       webServer,
       createComposerAttachmentsDispatcher({
         getSessionQuery: () => deps.sessionQuery ?? null,
+        getNativeFilePicker: deps.getNativeFilePicker,
       }),
-      { getConnection: deps.getConnection },
+      {
+        getConnection: deps.getConnection,
+        takeSelectedFiles: (req, paths) => webServer.takeSelectedFiles?.(req, paths),
+      },
     )
     const stopTextComplete = registerTextCompleteRoutes(webServer, {
       getConnection: deps.getConnection,

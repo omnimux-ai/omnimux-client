@@ -106,4 +106,59 @@ describe('AttachmentCard file click & video fallback', () => {
     assert.ok(brokenDoc.querySelector('.omx-att-card__media-placeholder'));
     assert.equal(brokenDoc.querySelector('.omx-att-card__play-icon'), null);
   });
+
+  it('renders a dedicated folder card with icon container, title, localized subtitle, and remove button', () => {
+    const markup = renderToStaticMarkup(React.createElement(AttachmentCard, {
+      attachment: {
+        id: 'att_folder_1',
+        fingerprint: 'fp_folder_1',
+        sessionId: 'sess_1',
+        sourcePlugin: 'omnimux',
+        kind: 'folder',
+        entityId: '/Users/demo/磁力片小课堂-第1期',
+        title: '磁力片小课堂-第1期',
+        extension: 'FOLDER',
+        relativePath: '/Users/demo/磁力片小课堂-第1期',
+        absolutePath: '/Users/demo/磁力片小课堂-第1期',
+        status: 'ready',
+        createdAt: 1,
+        metadata: { isDirectory: true },
+      },
+      onRemove: noop,
+      onOpen: noop,
+      t: (key) => (key === 'attachments.folder' ? 'Folder' : key),
+    }));
+    const doc = new JSDOM(`<div id="root">${markup}</div>`).window.document;
+    const card = doc.querySelector('.omx-att-card--folder');
+    assert.ok(card);
+    assert.equal(card.getAttribute('data-omnimux-attachment-kind'), 'folder');
+    assert.equal(card.classList.contains('omx-att-card--clickable'), false);
+    assert.ok(card.querySelector('.omx-att-card__file-icon--folder svg'));
+    assert.equal(card.querySelector('.omx-att-card__file-title').textContent, '磁力片小课堂-第1期');
+    assert.equal(card.querySelector('.omx-att-card__file-ext--folder').textContent, 'Folder');
+    assert.ok(card.querySelector('.omx-att-card__remove-btn'));
+
+    // Local video without preview keeps a compact file card showing its filename.
+    const localVideoMarkup = renderToStaticMarkup(React.createElement(AttachmentCard, {
+      attachment: {
+        id: 'att_local_vid',
+        fingerprint: 'fp_local_vid',
+        sessionId: 'sess_1',
+        sourcePlugin: 'omnimux',
+        kind: 'video',
+        entityId: '/Users/demo/clip.mp4',
+        title: 'clip.mp4',
+        extension: 'MP4',
+        relativePath: '/Users/demo/clip.mp4',
+        status: 'ready',
+        createdAt: 2,
+        metadata: { localFile: true },
+      },
+      onRemove: noop,
+    }));
+    const localVideoDoc = new JSDOM(`<div id="root">${localVideoMarkup}</div>`).window.document;
+    assert.ok(localVideoDoc.querySelector('.omx-att-card--file'));
+    assert.equal(localVideoDoc.querySelector('.omx-att-card__file-title').textContent, 'clip.mp4');
+    assert.equal(localVideoDoc.querySelector('.omx-att-card__file-ext').textContent, 'MP4');
+  });
 });

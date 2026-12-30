@@ -120,6 +120,36 @@ describe('pickNativePath macOS JXA script', () => {
     assert.deepEqual(result, { path: '/home/dev/a.png', paths: ['/home/dev/a.png', '/home/dev/b.jpg'] })
   })
 
+  it('allows choosing both files and folders together on macOS', async () => {
+    let seen = null
+    const result = await pickNativePath('file-or-directory', {
+      platform: 'darwin',
+      run: async (command, argv) => {
+        seen = { command, argv }
+        return { stdout: `${JSON.stringify(['/home/dev/folder', '/home/dev/note.md'])}\n`, stderr: '' }
+      },
+    })
+    assert.equal(seen.command, 'osascript')
+    const script = seen.argv[3]
+    assert.match(script, /setCanChooseFiles\(true\)/)
+    assert.match(script, /setCanChooseDirectories\(true\)/)
+    assert.match(script, /setAllowsMultipleSelection\(true\)/)
+    assert.match(script, new RegExp(PICKER_DEFAULT_PROMPTS['file-or-directory']))
+    assert.deepEqual(result, { path: '/home/dev/folder', paths: ['/home/dev/folder', '/home/dev/note.md'] })
+  })
+
+  it('rejects file-or-directory on non-darwin platforms with picker-unsupported', async () => {
+    let called = false
+    await assert.rejects(
+      () => pickNativePath('file-or-directory', {
+        platform: 'win32',
+        run: async () => { called = true; return { stdout: '', stderr: '' } },
+      }),
+      (error) => error instanceof PickerError && error.code === 'picker-unsupported',
+    )
+    assert.equal(called, false)
+  })
+
   it('selects directories only and honours the caller prompt', async () => {
     let script = ''
     const result = await pickNativePath('directory', {

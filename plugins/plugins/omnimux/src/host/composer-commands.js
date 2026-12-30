@@ -7,7 +7,7 @@ export function mountComposerCommands(ctx) {
     // Register plus-menu commands. commands.register owns its disposer in this injected Cordis scope.
     commandCtx.commands.register({
       name: 'add-file',
-      description: '上传媒体或文件 / Upload media or files',
+      description: '文件和文件夹 / Files and folders',
       handler: () => ({ kind: 'success' }),
     })
     commandCtx.commands.register({

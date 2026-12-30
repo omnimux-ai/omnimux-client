@@ -170,8 +170,13 @@ export function withVideoFirstFrameHash(url: string): string {
  */
 export function isMediaAttachment(attachment: ConversationAttachment): boolean {
   if (!attachment) return false;
+  if (attachment.kind === 'folder') return false;
   const ext = (attachment.extension || '').toUpperCase();
   const hasPreview = Boolean(attachment.previewUrl);
+  // Local files without thumbnails should stay on compact file cards so filenames remain visible.
+  if (attachment.metadata?.localFile === true && !hasPreview) {
+    return false;
+  }
   const isAudioOrText =
     attachment.kind === 'audio' ||
     attachment.kind === 'document' ||
@@ -227,6 +232,7 @@ export function resolveMediaThumbMode(input: {
     kind === 'document' ||
     kind === 'table' ||
     kind === 'canvas' ||
+    kind === 'folder' ||
     AUDIO_EXTENSIONS.has(ext) ||
     TEXT_EXTENSIONS.has(ext)
   ) {
@@ -465,6 +471,8 @@ export function resolveAttachmentPreviewTarget(
     ...(meta.fileList.length > 0 ? { fileList: meta.fileList } : {}),
   };
   const hasRichInfo = Boolean(meta.details.length > 0 || meta.textContent || meta.fileList.length > 0);
+
+  if (kind === 'folder') return null;
 
   if (kind === 'table' || kind === 'canvas') {
     if (!meta.textContent) return null;

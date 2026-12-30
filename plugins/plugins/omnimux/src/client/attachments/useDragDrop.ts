@@ -2,15 +2,36 @@ import { useEffect, useRef, useState } from 'react';
 
 export interface UseDragDropOptions {
   canAcceptDrop: boolean;
-  onAddFiles?: (files: readonly File[]) => void;
+  onAddFiles?: (files: readonly File[], directories?: ReadonlySet<File>) => void;
 }
 
 interface DragHandlerContext {
   canAcceptDrop: boolean;
-  onAddFiles?: (files: readonly File[]) => void;
+  onAddFiles?: (files: readonly File[], directories?: ReadonlySet<File>) => void;
   setDragActive: (active: boolean) => void;
   getDepth: () => number;
   setDepth: (val: number) => void;
+}
+
+/**
+ * Identify directory entries in a drop payload; a directory's File object is
+ * otherwise indistinguishable from a 0-byte regular file.
+ */
+export function extractDroppedDirectories(
+  dataTransfer: DataTransfer,
+  files: readonly File[],
+): Set<File> {
+  const directories = new Set<File>();
+  if (!dataTransfer.items) return directories;
+  let fileIndex = 0;
+  for (const item of Array.from(dataTransfer.items)) {
+    if (item.kind !== 'file') continue;
+    const file = files[fileIndex++];
+    if (typeof item.webkitGetAsEntry !== 'function') continue;
+    if (item.webkitGetAsEntry()?.isDirectory !== true) continue;
+    if (file !== undefined) directories.add(file);
+  }
+  return directories;
 }
 
 function extractFilesTransfer(event: DragEvent): DataTransfer | null {
@@ -35,9 +56,20 @@ function isRootDocumentTarget(target: EventTarget | null): boolean {
   return target === document.documentElement || target === document.body;
 }
 
+function isBlockedByModal(): boolean {
+  if (typeof document === 'undefined') return false;
+  return document.querySelector('[role="dialog"][aria-modal="true"]') !== null;
+}
+
 function handleDragEnter(event: DragEvent, ctx: DragHandlerContext): void {
   const transfer = extractFilesTransfer(event);
   if (!transfer) return;
+  if (isBlockedByModal()) {
+    ctx.setDepth(0);
+    ctx.setDragActive(false);
+    event.preventDefault();
+    return;
+  }
   event.preventDefault();
   ctx.setDepth(ctx.getDepth() + 1);
   ctx.setDragActive(true);
@@ -47,7 +79,7 @@ function handleDragOver(event: DragEvent, canAcceptDrop: boolean): void {
   const transfer = extractFilesTransfer(event);
   if (!transfer) return;
   event.preventDefault();
-  transfer.dropEffect = canAcceptDrop ? 'copy' : 'none';
+  transfer.dropEffect = !isBlockedByModal() && canAcceptDrop ? 'copy' : 'none';
 }
 
 function handleDragLeave(event: DragEvent, ctx: DragHandlerContext): void {
@@ -71,8 +103,11 @@ function handleDrop(event: DragEvent, ctx: DragHandlerContext): void {
   event.preventDefault();
   ctx.setDepth(0);
   ctx.setDragActive(false);
+  if (isBlockedByModal()) return;
   if (ctx.canAcceptDrop && typeof ctx.onAddFiles === 'function') {
-    ctx.onAddFiles([...transfer.files]);
+    const files = [...transfer.files];
+    const directories = extractDroppedDirectories(transfer, files);
+    ctx.onAddFiles(files, directories.size > 0 ? directories : undefined);
   }
 }
 

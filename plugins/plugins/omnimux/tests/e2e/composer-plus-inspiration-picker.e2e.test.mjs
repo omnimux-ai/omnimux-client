@@ -19,7 +19,7 @@ test('AC-1 加号菜单仅四项且中文文案对齐图 2', () => {
   assert.match(hostCommands, /name: 'add-from-library'/);
   assert.match(hostCommands, /name: 'add-from-product'/);
   assert.match(hostCommands, /name: 'add-from-inspiration'/);
-  assert.match(i18nSource, /name: '上传媒体或文件'/);
+  assert.match(i18nSource, /name: '文件和文件夹'/);
   assert.match(i18nSource, /name: '从资产库选择'/);
   assert.match(i18nSource, /name: '从商品库选择'/);
   assert.match(i18nSource, /name: '从灵感库选择'/);

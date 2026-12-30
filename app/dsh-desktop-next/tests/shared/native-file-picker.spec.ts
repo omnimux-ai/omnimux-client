@@ -4,7 +4,7 @@ import type { BrowserWindow, OpenDialogOptions, OpenDialogReturnValue, WebConten
 import { describe, expect, it, vi } from 'vitest'
 import { createNativeFilePicker } from '../../src/native-file-picker.ts'
 
-function fixture() {
+function fixture(deps: Parameters<typeof createNativeFilePicker>[1] = {}) {
   const owner = { isDestroyed: vi.fn(() => false), isFocused: vi.fn(() => true) }
   const renderer = Object.assign(new EventEmitter(), {
     isDestroyed: vi.fn(() => false),
@@ -14,7 +14,7 @@ function fixture() {
   const show = vi.fn(async (_owner: BrowserWindow, _options: OpenDialogOptions): Promise<OpenDialogReturnValue> => (
     { canceled: true, filePaths: [] }
   ))
-  const open = createNativeFilePicker(show)
+  const open = createNativeFilePicker(show, deps)
   const pick = (request: unknown) => open(owner as unknown as BrowserWindow, renderer as unknown as WebContents, request)
   return { owner, renderer, show, pick }
 }
@@ -98,5 +98,50 @@ describe('native product file picker', () => {
     show.mockResolvedValueOnce({ canceled: false, filePaths: ['relative.png'] })
     await expect(pick({ kind: 'file' })).resolves.toEqual({ ok: false, error: 'picker-failed' })
     await expect(pick({ kind: 'file' })).resolves.toEqual({ ok: true, path: null, paths: [] })
+  })
+
+  it('supports combined file-or-directory picking on macOS and classifies entries', async () => {
+    const dirPath = resolve('素材文件夹')
+    const filePath = resolve('封面图.png')
+    const { owner, show, pick } = fixture({
+      platform: 'darwin',
+      classifyPath: async (target) => (target === dirPath ? 'directory' : 'file'),
+    })
+    show.mockResolvedValueOnce({ canceled: false, filePaths: [dirPath, filePath] })
+    await expect(pick({ kind: 'file-or-directory', prompt: '选择文件和文件夹' })).resolves.toEqual({
+      ok: true,
+      path: dirPath,
+      paths: [dirPath, filePath],
+      entries: [
+        { path: dirPath, kind: 'directory' },
+        { path: filePath, kind: 'file' },
+      ],
+    })
+    expect(show).toHaveBeenCalledExactlyOnceWith(owner, {
+      message: '选择文件和文件夹',
+      properties: ['openFile', 'openDirectory', 'multiSelections'],
+    })
+
+    show.mockResolvedValueOnce({ canceled: true, filePaths: [] })
+    await expect(pick({ kind: 'file-or-directory' })).resolves.toEqual({
+      ok: true,
+      path: null,
+      paths: [],
+      entries: [],
+    })
+  })
+
+  it('rejects extensions on file-or-directory and reports picker-unsupported outside macOS', async () => {
+    const mac = fixture({ platform: 'darwin' })
+    await expect(mac.pick({ kind: 'file-or-directory', extensions: ['png'] }))
+      .resolves.toEqual({ ok: false, error: 'picker-invalid-request' })
+    expect(mac.show).not.toHaveBeenCalled()
+
+    for (const platform of ['win32', 'linux'] as const) {
+      const nonMac = fixture({ platform })
+      await expect(nonMac.pick({ kind: 'file-or-directory' }))
+        .resolves.toEqual({ ok: false, error: 'picker-unsupported' })
+      expect(nonMac.show).not.toHaveBeenCalled()
+    }
   })
 })
