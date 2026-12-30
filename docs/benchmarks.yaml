@@ -165,6 +165,26 @@ domains:
           - 吸收其社媒工程实践时，是否守住本仓 AGPL-3.0 进程外隔离、agent_usable 仅限 UI 修改与破坏性操作 confirm 确认闸门？
         boundary_notes: MIT 许可，仅吸收架构与工程实践思路，严禁复制第三方代码、文案、图标或视觉资产；不照搬上游全量 Python 进程内执行及维护定制 Chromium 源码补丁的开销，坚持本仓 Node 与 React 原创实现、dsh-ui-kit 视觉规范与 src/engine/driver.js 驱动抽象（跨平台内核接入留待后续评估）。
 
+  - id: bots-sidebar-and-desktop-ux
+    scope: Bots 侧边栏、置顶与分组交互、拖拽排序边界、显示选项菜单与桌面端高频工作区交互
+    decision_types:
+      - ux-paradigm
+    benchmarks:
+      - name: stablyai/orca
+        kind: oss-repo
+        status: active
+        pinned_ref: "67a3bee8d8ed01ce724480f8801286e66831a921"
+        urls:
+          - https://github.com/stablyai/orca/tree/67a3bee8d8ed01ce724480f8801286e66831a921/src/renderer/src/components/bots/sidebar
+          - https://github.com/stablyai/orca/tree/67a3bee8d8ed01ce724480f8801286e66831a921/src/renderer/src/components/bots/folders
+          - https://github.com/stablyai/orca/blob/67a3bee8d8ed01ce724480f8801286e66831a921/src/renderer/src/components/bots/sidebar/ordering/bot-pins.ts
+        focus: 顶部可折叠置顶区、置顶行零常驻底色、两行分组卡片与组内缩进、右键菜单与快捷键、同容器拖拽才切手动排序、跨区投放与筛选免疫。
+        acceptance_questions:
+          - 与本仓旧布局或旧交互发生冲突时，是否完整采用 Orca 规则而不做折中缝合？
+          - 交互检查是否同时覆盖视觉、菜单顺序、快捷键、拖拽边界、空态与 220px 极窄侧栏？
+          - 涉及上游截图与最新主线差异时，是否单独列出并交由用户拍板，且未引入无后端支撑的假开关？
+        boundary_notes: 仅借鉴交互模型与信息层级，严禁复制第三方代码、文案或视觉资产；样式须严格遵循本仓 DESIGN.md 与 dsh-ui-kit 语义 Token，无对应后端字段的状态不得伪造开关。
+
   - id: product-problem-baseline
     scope: 本仓任务基线、必要性判定与共享组件约束
     decision_types:
