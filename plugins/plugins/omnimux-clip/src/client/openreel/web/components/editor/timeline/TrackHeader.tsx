@@ -109,11 +109,17 @@ export const TrackHeader: React.FC<TrackHeaderProps> = React.memo(function Track
   });
 
   const displayKind = resolveTrackDisplayKind(project, track);
-  // Premiere-style source patching: which track Insert/Overwrite place onto.
-  const targetKind = resolveTrackSourcePatchKind(track.type, displayKind);
-  const isTarget = useEditorWorkspaceStore((state) => targetKind !== null && state.targetTracks[targetKind] === track.id);
+  // Keep track targeting keyed on raw track.type so Shift+T and targetedTrackIds
+  // stay visible and toggleable even on role-overridden or content-inferred rows.
+  const rawTargetKind = track.type === "audio" ? "audio" : track.type === "video" || track.type === "image" ? "video" : null;
+  // Premiere-style source patching: hide contradictory V/A button on unpatched
+  // role-overridden or non-visual rows, while keeping it visible to clear an active patch.
+  const patchKind = resolveTrackSourcePatchKind(track.type, displayKind);
+  const isTarget = useEditorWorkspaceStore((state) => rawTargetKind !== null && state.targetTracks[rawTargetKind] === track.id);
+  const showSourcePatchButton = rawTargetKind !== null && (patchKind !== null || isTarget);
+  const activePatchKind = patchKind ?? rawTargetKind;
   const setTargetTrack = useEditorWorkspaceStore((state) => state.setTargetTrack);
-  const toggleTarget = () => { if (targetKind) setTargetTrack(targetKind, isTarget ? null : track.id); };
+  const toggleTarget = () => { if (activePatchKind) setTargetTrack(activePatchKind, isTarget ? null : track.id); };
   // Premiere track targeting (Extract, Lift, Add Edit, Paste and Match Frame act on targeted tracks).
   const isTargeted = useEditorWorkspaceStore((state) => state.targetedTrackIds.includes(track.id));
   const toggleTrackTargeted = useEditorWorkspaceStore((state) => state.toggleTrackTargeted);
@@ -280,7 +286,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = React.memo(function Track
         </>
       )}
       <ContextMenuSeparator />
-      {targetKind && (
+      {rawTargetKind && (
         <ContextMenuCheckboxItem checked={isTargeted} onCheckedChange={() => toggleTrackTargeted(track.id)}>
           {t("Track Target (Shift+T)")}
         </ContextMenuCheckboxItem>
@@ -335,7 +341,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = React.memo(function Track
           track.locked ? "bg-bg-2/50" : "bg-bg-1"
         }`}
       >
-          {targetKind ? (
+          {rawTargetKind ? (
             <button
               type="button"
               className="workspace-track-badge"
@@ -404,14 +410,14 @@ export const TrackHeader: React.FC<TrackHeaderProps> = React.memo(function Track
                 aria-label={t("Track is grouped")}
               />
             )}
-            {targetKind && (
+            {showSourcePatchButton && activePatchKind && (
               <Button variant="ghost" size="sm"
                 type="button"
                 data-clip-pro-only="true"
                 data-track-target={isTarget ? "true" : undefined}
                 aria-label={isTarget ? t("Untarget {0}", [trackLabel]) : t("Target {0}", [trackLabel])}
                 aria-pressed={isTarget}
-                title={isTarget ? "Source patch: the Source monitor's " + targetKind + " goes to this track. Click to clear" : "Patch the Source monitor's " + targetKind + " to this track"}
+                title={isTarget ? "Source patch: the Source monitor's " + activePatchKind + " goes to this track. Click to clear" : "Patch the Source monitor's " + activePatchKind + " to this track"}
                 className={`flex h-[18px] min-w-[18px] items-center justify-center rounded px-1 py-0 text-[9px] leading-[1.4] font-black transition-colors ${
                   isTarget ? "bg-accent text-accent-fg" : "text-fg-muted hover:bg-hover hover:text-fg-2"
                 }`}
@@ -420,7 +426,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = React.memo(function Track
                   toggleTarget();
                 }}
               >
-                {targetKind === "audio" ? "A" : "V"}
+                {activePatchKind === "audio" ? "A" : "V"}
               </Button>
             )}
             <Button variant="ghost" size="sm"

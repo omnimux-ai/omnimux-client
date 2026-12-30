@@ -459,6 +459,8 @@ test('E2E: coarse-pointer touch media preserves 22px compact controls and ::afte
         const rows = [...root.querySelectorAll('[data-timeline-track-header]')].filter((row) => row.dataset.renaming !== 'true').map((row) => {
           const badge = row.querySelector('[data-testid="track-type-badge"]')
           const badgeRect = badge.getBoundingClientRect()
+          const badgeStyle = getComputedStyle(badge)
+          const badgeAfter = getComputedStyle(badge, '::after')
           const controls = row.querySelector('.workspace-track-controls')
           const buttons = [...controls.querySelectorAll('button.clip-track-action-btn')].filter((b) => getComputedStyle(b).display !== 'none')
           let overlap = false
@@ -491,8 +493,18 @@ test('E2E: coarse-pointer touch media preserves 22px compact controls and ::afte
           })
           return {
             kind: row.dataset.trackKind,
+            badgeIsButton: badge.tagName === 'BUTTON',
             badgeW: badgeRect.width,
             badgeH: badgeRect.height,
+            badgeMinW: badgeStyle.minWidth,
+            badgeMinH: badgeStyle.minHeight,
+            badgePos: badgeStyle.position,
+            badgeAfterContent: badgeAfter.content,
+            badgeAfterPos: badgeAfter.position,
+            badgeAfterTop: badgeAfter.top,
+            badgeAfterBottom: badgeAfter.bottom,
+            badgeAfterLeft: badgeAfter.left,
+            badgeAfterRight: badgeAfter.right,
             overlap,
             buttons: metrics,
           }
@@ -513,6 +525,17 @@ test('E2E: coarse-pointer touch media preserves 22px compact controls and ::afte
     assert.equal(res.rootOverflow, false, `${s.id} overflows under coarse pointer`)
     for (const row of res.rows) {
       assert.ok(Math.abs(row.badgeW - 20) <= 1 && Math.abs(row.badgeH - 20) <= 1, `${s.id} ${row.kind} badge inflated under coarse pointer: ${row.badgeW}x${row.badgeH}`)
+      assert.equal(row.badgeMinW, '0px', `${s.id} ${row.kind} badge min-width must remain 0px`)
+      assert.equal(row.badgeMinH, '0px', `${s.id} ${row.kind} badge min-height must remain 0px`)
+      assert.equal(row.badgePos, 'relative', `${s.id} ${row.kind} badge must anchor ::after`)
+      if (row.badgeIsButton) {
+        assert.notEqual(row.badgeAfterContent, 'none', `${s.id} ${row.kind} badge ::after hit zone missing`)
+        assert.equal(row.badgeAfterPos, 'absolute', `${s.id} ${row.kind} badge ::after must be absolute`)
+        assert.equal(row.badgeAfterTop, '-6px')
+        assert.equal(row.badgeAfterBottom, '-6px')
+        assert.equal(row.badgeAfterLeft, '-1px')
+        assert.equal(row.badgeAfterRight, '-1px')
+      }
       assert.equal(row.overlap, false, `${s.id} ${row.kind} buttons overlap under coarse pointer`)
       assert.ok(row.buttons.length >= 2, `${s.id} ${row.kind} expected visible track action buttons`)
       for (const btn of row.buttons) {
