@@ -354,6 +354,8 @@ test('stop-bleed --dry-run checks live version, reason, signature, and HEAD reac
     assert.equal(plan.ok, true)
     assert.equal(plan.signatureVerified, true)
     assert.equal(plan.reachableArtifacts.length, 1)
+    assert.match(plan.warning, /releases\/latest\/*/)
+    assert.ok(plan.uploadKeys.indexOf('api/desktop/v2/stable.json.sig') < plan.uploadKeys.indexOf('api/desktop/v2/stable.json'))
 
     const badSig = await runR2(baseUrl, [
       'stop-bleed', '--channel', 'stable', '--expected-live-version', '2.0.46',

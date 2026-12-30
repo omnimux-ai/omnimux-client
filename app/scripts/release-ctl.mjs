@@ -25,7 +25,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   appendFileSync,
   existsSync,
@@ -33,12 +33,13 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { buildManifestV2 } from './build-release-metadata.mjs'
+import { buildManifestV2, parseReleaseNotesInput } from './build-release-metadata.mjs'
 import { verifyPluginTierAlignment } from './plugin-tiers.mjs'
 import { planRolloutUpdate, planStopBleedRollback } from './r2-dist-sync.mjs'
 import { runReleaseLoopbackDrill } from './release-loopback-drill.mjs'
@@ -80,11 +81,15 @@ export function computeApprovalHash(planPayload) {
   return createHash('sha256').update(JSON.stringify(canonicalize(material))).digest('hex').slice(0, 16)
 }
 
-function atomicWriteJson(filePath, data) {
+function atomicWriteBytes(filePath, bytes) {
   mkdirSync(dirname(filePath), { recursive: true })
-  const tmpPath = `${filePath}.tmp.${String(process.pid)}.${String(Date.now())}`
-  writeFileSync(tmpPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
+  const tmpPath = `${filePath}.tmp.${String(process.pid)}.${randomUUID()}`
+  writeFileSync(tmpPath, bytes)
   renameSync(tmpPath, filePath)
+}
+
+function atomicWriteJson(filePath, data) {
+  atomicWriteBytes(filePath, Buffer.from(`${JSON.stringify(data, null, 2)}\n`, 'utf8'))
 }
 
 function readJsonIfExists(filePath) {
@@ -438,7 +443,14 @@ export async function qualifyCandidate({
   const parsed = parseVersion(normalizedVersion)
   const betaPreflight = runPreflight({ version: normalizedVersion, channel: 'beta', repoRoot })
   const stablePreflight = parsed.prerelease.length === 0
-    ? runPreflight({ version: normalizedVersion, channel: 'stable', repoRoot })
+    ? (() => {
+      try {
+        const resolved = assertChannelVersionCompatible(normalizedVersion, 'stable')
+        return { ok: true, skipped: false, detail: `${normalizedVersion} is admissible on channel ${resolved}` }
+      } catch (error) {
+        return { ok: false, skipped: false, error: error instanceof Error ? error.message : String(error) }
+      }
+    })()
     : { ok: true, skipped: true, reason: 'prerelease version targets beta only' }
 
   const drill = await runReleaseLoopbackDrill(
@@ -475,15 +487,48 @@ export async function qualifyCandidate({
   return { ok: passed, recordPath, qualification }
 }
 
-function saveLiveSnapshotIfPresent(ledgerDir, channel, liveManifest) {
-  if (!liveManifest || !liveManifest.version || !liveManifest.manifest) return null
+async function captureLiveChannelSnapshot({ ledgerDir, channel, baseUrl, liveManifest, fetchImpl }) {
+  if (!liveManifest || !liveManifest.version) return null
+  const origin = baseUrl.replace(/\/$/u, '')
+  const bust = String(Date.now())
   const snapDir = channelSnapshotDir(ledgerDir, channel, liveManifest.version)
-  if (liveManifest.source === 'v2') {
-    atomicWriteJson(join(snapDir, 'api', 'desktop', 'v2', `${channel}.json`), liveManifest.manifest)
-  } else {
-    atomicWriteJson(join(snapDir, 'api', 'desktop', `version-${channel}.json`), liveManifest.manifest)
+  const fetchRaw = async (urlPath) => {
+    const res = await fetchImpl(`${origin}/${urlPath}?verify=${bust}`, {
+      headers: { 'cache-control': 'no-cache', pragma: 'no-cache' },
+    })
+    if (res.status === 404) return null
+    if (!res.ok) throw new Error(`snapshot GET ${origin}/${urlPath} failed: HTTP ${String(res.status)}`)
+    return Buffer.from(await res.arrayBuffer())
   }
+  const [rawV2, rawSig, rawV1] = await Promise.all([
+    fetchRaw(`api/desktop/v2/${channel}.json`),
+    fetchRaw(`api/desktop/v2/${channel}.json.sig`),
+    fetchRaw(`api/desktop/version-${channel}.json`),
+  ])
+  if (rawV2) {
+    atomicWriteBytes(join(snapDir, 'api', 'desktop', 'v2', `${channel}.json`), rawV2)
+  }
+  if (rawSig) {
+    atomicWriteBytes(join(snapDir, 'api', 'desktop', 'v2', `${channel}.json.sig`), rawSig)
+  }
+  if (rawV1) {
+    atomicWriteBytes(join(snapDir, 'api', 'desktop', `version-${channel}.json`), rawV1)
+  }
+  if (!rawV2 && !rawV1) return null
   return snapDir
+}
+
+function assertRegisteredArtifactsIntact(record) {
+  for (const [target, info] of Object.entries(record.artifacts ?? {})) {
+    if (!info?.path || !existsSync(info.path)) {
+      throw new Error(`registered artifact missing for ${target}: ${String(info?.path)}`)
+    }
+    const actualSize = statSync(info.path).size
+    const actualSha = sha256File(info.path)
+    if (actualSize !== info.size || actualSha !== info.sha256) {
+      throw new Error(`registered artifact modified on disk for ${target}: expected ${String(info.sha256)}, got ${actualSha}`)
+    }
+  }
 }
 
 export async function planPromote({
@@ -515,6 +560,10 @@ export async function planPromote({
   if (!offline && record.qualification?.synthetic === true) {
     throw new Error(`candidate ${normalizedVersion} was qualified synthetically; re-run qualify with real artifacts before promoting`)
   }
+  if (record.partial && !offline) {
+    throw new Error(`partial candidate ${normalizedVersion} cannot be promoted to live channel ${resolvedChannel}`)
+  }
+  assertRegisteredArtifactsIntact(record)
 
   const hasBetaPromotion = (record.promotions ?? []).some(p => p.channel === 'beta')
   const directStableReason = typeof allowDirectStableReason === 'string' ? allowDirectStableReason.trim() : ''
@@ -534,7 +583,13 @@ export async function planPromote({
     const live = await fetchLiveManifest({ channel: resolvedChannel, baseUrl, fetchImpl })
     if (live) {
       liveVersion = live.version
-      savedSnapshotDir = saveLiveSnapshotIfPresent(resolvedLedger, resolvedChannel, live)
+      savedSnapshotDir = await captureLiveChannelSnapshot({
+        ledgerDir: resolvedLedger,
+        channel: resolvedChannel,
+        baseUrl,
+        liveManifest: live,
+        fetchImpl,
+      })
     }
     await assertRemoteVersionAdvances({
       version: normalizedVersion,
@@ -553,9 +608,14 @@ export async function planPromote({
     })[target]).filter(Boolean)
     : ['mac-arm64', 'mac-x64', 'windows']
 
-  const notes = notesFile && existsSync(resolve(notesFile))
-    ? JSON.parse(readFileSync(resolve(notesFile), 'utf8'))
-    : { zh: [], en: [] }
+  let notes = { zh: [], en: [] }
+  if (notesFile !== undefined) {
+    const resolvedNotes = resolve(notesFile)
+    if (!existsSync(resolvedNotes)) {
+      throw new Error(`--notes-file does not exist: ${resolvedNotes}`)
+    }
+    notes = parseReleaseNotesInput({ notesFile: resolvedNotes })
+  }
 
   const built = buildManifestV2(record.artifactsDir, {
     version: normalizedVersion,
@@ -583,10 +643,17 @@ export async function planPromote({
   const signatureEnvelope = hasKey
     ? signManifestBytes(Buffer.from(serializedV2, 'utf8'), { privateKey: signingPrivateKey, keyId })
     : null
-  writeFileSync(v1Path, serializedV1, 'utf8')
-  writeFileSync(v2Path, serializedV2, 'utf8')
+  atomicWriteBytes(v1Path, Buffer.from(serializedV1, 'utf8'))
+  atomicWriteBytes(v2Path, Buffer.from(serializedV2, 'utf8'))
   if (signatureEnvelope) {
-    writeFileSync(sigPath, `${JSON.stringify(signatureEnvelope, null, 2)}\n`, 'utf8')
+    atomicWriteBytes(sigPath, Buffer.from(`${JSON.stringify(signatureEnvelope, null, 2)}\n`, 'utf8'))
+  } else {
+    rmSync(sigPath, { force: true })
+  }
+  const stagedFileDigests = {
+    v1: sha256File(v1Path),
+    v2: sha256File(v2Path),
+    sig: signatureEnvelope ? sha256File(sigPath) : null,
   }
 
   const planBase = {
@@ -613,6 +680,7 @@ export async function planPromote({
       v2: v2Path,
       sig: signatureEnvelope ? sigPath : null,
     },
+    stagedFileDigests,
     pluginTiersSnapshot: record.pluginTiersSnapshot,
     qualificationSummary: {
       passed: record.qualification.passed,
@@ -866,6 +934,57 @@ export async function executePlan({
   const purgeScript = join(APP_ROOT, 'scripts', 'cf-purge-cache.mjs')
   const env = { ...process.env, OMNIMUX_DIST_BASE_URL: plan.baseUrl ?? DEFAULT_BASE_URL }
 
+  const buildPromoteArgs = (rec) => {
+    const metadataDir = join(plan.stagedDir, 'api', 'desktop')
+    return [
+      r2Script, 'upload',
+      '--version', plan.version,
+      '--channel', plan.channel,
+      '--dir', rec.artifactsDir,
+      '--metadata-dir', metadataDir,
+      ...(plan.partial ? ['--partial'] : []),
+      '--skip-verify',
+    ]
+  }
+  const buildRolloutArgs = () => [
+    r2Script, 'rollout',
+    '--version', plan.version,
+    '--channel', plan.channel,
+    '--rollout-percentage', String(plan.afterPercentage),
+    ...(plan.minSupportedVersion ? ['--min-supported-version', plan.minSupportedVersion] : []),
+    ...(plan.urgency ? ['--urgency', plan.urgency] : []),
+    ...(plan.keyId ? ['--key-id', plan.keyId] : []),
+    ...(plan.signed ? ['--require-signature'] : []),
+    '--json',
+  ]
+  const buildStopBleedArgs = () => [
+    r2Script, 'stop-bleed',
+    '--channel', plan.channel,
+    '--expected-live-version', plan.expectedLiveVersion,
+    '--target-version', plan.targetVersion,
+    '--snapshot-dir', plan.snapshotDir,
+    '--reason', plan.reason,
+    ...(plan.signatureVerified ? ['--require-signature'] : []),
+    '--json',
+  ]
+
+  let promoteRec
+  if (plan.planType === 'promote') {
+    promoteRec = readJsonIfExists(candidateRecordPath(resolvedLedger, plan.version))
+    if (!promoteRec) throw new Error(`candidate ${plan.version} missing from ledger`)
+    assertRegisteredArtifactsIntact(promoteRec)
+    for (const key of ['v1', 'v2', ...(plan.signed ? ['sig'] : [])]) {
+      const stagedFile = plan.stagedFiles?.[key]
+      if (!stagedFile || !existsSync(stagedFile)) {
+        throw new Error(`staged manifest file missing for ${key}: ${String(stagedFile)}`)
+      }
+      const expectedDigest = plan.stagedFileDigests?.[key]
+      if (expectedDigest && sha256File(stagedFile) !== expectedDigest) {
+        throw new Error(`staged manifest file tampered for ${key}: ${stagedFile}`)
+      }
+    }
+  }
+
   if (dryRun) {
     appendAudit(resolvedLedger, {
       event: 'plan-executed',
@@ -876,6 +995,11 @@ export async function executePlan({
       approvalHash: expectedHash,
       planPath: resolvedPlanPath,
     })
+    const wouldRunArgs = plan.planType === 'promote'
+      ? buildPromoteArgs(promoteRec).slice(1)
+      : plan.planType === 'rollout'
+        ? buildRolloutArgs().slice(1)
+        : buildStopBleedArgs().slice(1)
     return {
       ok: true,
       dryRun: true,
@@ -883,49 +1007,29 @@ export async function executePlan({
       approvalHash: expectedHash,
       channel: plan.channel,
       version: plan.version ?? plan.targetVersion,
-      wouldRun: plan.planType === 'promote'
-        ? `r2-dist-sync upload --version ${plan.version} --channel ${plan.channel} --dir ${plan.stagedDir}`
-        : plan.planType === 'rollout'
-          ? `r2-dist-sync rollout --version ${plan.version} --channel ${plan.channel} --rollout-percentage ${String(plan.afterPercentage)}`
-          : `r2-dist-sync stop-bleed --channel ${plan.channel} --expected-live-version ${plan.expectedLiveVersion} --target-version ${plan.targetVersion} --snapshot-dir ${plan.snapshotDir}`,
+      wouldRun: `r2-dist-sync ${wouldRunArgs.join(' ')}`,
     }
   }
 
   if (plan.planType === 'promote') {
-    const rec = readJsonIfExists(candidateRecordPath(resolvedLedger, plan.version))
-    if (!rec) throw new Error(`candidate ${plan.version} missing from ledger`)
-    const uploadArgs = [
-      r2Script, 'upload',
-      '--version', plan.version,
-      '--channel', plan.channel,
-      '--dir', rec.artifactsDir,
-      ...(plan.partial ? ['--partial'] : []),
-      '--skip-verify',
-    ]
-    runCommandOrThrow(process.execPath, uploadArgs, { cwd: APP_ROOT, env })
+    runCommandOrThrow(process.execPath, buildPromoteArgs(promoteRec), { cwd: APP_ROOT, env })
     if (!skipPurge && !plan.partial) {
       runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.version], { cwd: APP_ROOT, env })
     }
-    const updatedPromotions = [
-      ...(rec.promotions ?? []),
-      {
-        channel: plan.channel,
-        rolloutPercentage: plan.rolloutPercentage,
-        approvalHash: expectedHash,
-        executedAt: new Date().toISOString(),
-      },
-    ]
-    atomicWriteJson(candidateRecordPath(resolvedLedger, plan.version), { ...rec, promotions: updatedPromotions })
+    if (!plan.partial) {
+      const updatedPromotions = [
+        ...(promoteRec.promotions ?? []),
+        {
+          channel: plan.channel,
+          rolloutPercentage: plan.rolloutPercentage,
+          approvalHash: expectedHash,
+          executedAt: new Date().toISOString(),
+        },
+      ]
+      atomicWriteJson(candidateRecordPath(resolvedLedger, plan.version), { ...promoteRec, promotions: updatedPromotions })
+    }
   } else if (plan.planType === 'rollout') {
-    const args = [
-      r2Script, 'rollout',
-      '--version', plan.version,
-      '--channel', plan.channel,
-      '--rollout-percentage', String(plan.afterPercentage),
-      ...(plan.signed ? ['--require-signature'] : []),
-      '--json',
-    ]
-    runCommandOrThrow(process.execPath, args, { cwd: APP_ROOT, env })
+    runCommandOrThrow(process.execPath, buildRolloutArgs(), { cwd: APP_ROOT, env })
     if (!skipPurge) {
       runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.version], { cwd: APP_ROOT, env })
     }
@@ -944,16 +1048,7 @@ export async function executePlan({
       atomicWriteJson(recPath, { ...rec, promotions: updatedPromotions })
     }
   } else if (plan.planType === 'stop-bleed') {
-    const args = [
-      r2Script, 'stop-bleed',
-      '--channel', plan.channel,
-      '--expected-live-version', plan.expectedLiveVersion,
-      '--target-version', plan.targetVersion,
-      '--snapshot-dir', plan.snapshotDir,
-      '--reason', plan.reason,
-      '--json',
-    ]
-    runCommandOrThrow(process.execPath, args, { cwd: APP_ROOT, env })
+    runCommandOrThrow(process.execPath, buildStopBleedArgs(), { cwd: APP_ROOT, env })
     if (!skipPurge) {
       runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.targetVersion], { cwd: APP_ROOT, env })
     }
@@ -961,13 +1056,15 @@ export async function executePlan({
     throw new Error(`unknown planType: ${String(plan.planType)}`)
   }
 
-  atomicWriteJson(join(resolvedLedger, 'channels', plan.channel, 'state.json'), {
-    channel: plan.channel,
-    activeVersion: plan.version ?? plan.targetVersion,
-    lastPlanType: plan.planType,
-    lastApprovalHash: expectedHash,
-    updatedAt: new Date().toISOString(),
-  })
+  if (!plan.partial) {
+    atomicWriteJson(join(resolvedLedger, 'channels', plan.channel, 'state.json'), {
+      channel: plan.channel,
+      activeVersion: plan.version ?? plan.targetVersion,
+      lastPlanType: plan.planType,
+      lastApprovalHash: expectedHash,
+      updatedAt: new Date().toISOString(),
+    })
+  }
   appendAudit(resolvedLedger, {
     event: 'plan-executed',
     dryRun: false,

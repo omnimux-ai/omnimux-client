@@ -120,7 +120,7 @@ test('rejects invalid minSupportedVersion, urgency, or rolloutPercentage includi
     () => buildManifestV2(dir, { version: '2.0.26', channel: 'stable', minSupportedVersion: '2.0.27' }),
     /cannot be newer/,
   )
-  for (const bad of ['', '   ', 'abc', -1, 101, 12.5]) {
+  for (const bad of ['', '   ', '01', 'abc', -1, 101, 12.5]) {
     assert.throws(
       () => buildManifestV2(dir, { version: '2.0.26', channel: 'stable', rolloutPercentage: bad }),
       /rolloutPercentage must be an integer/,

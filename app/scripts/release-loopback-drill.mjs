@@ -162,96 +162,99 @@ export async function runReleaseLoopbackDrill(options = {}) {
   const routes = new Map()
   let tamperArtifactPath = null
 
-  const server = createServer((req, res) => {
-    const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1')
-    const entry = routes.get(parsedUrl.pathname)
-    if (!entry) {
-      res.writeHead(404, { 'content-type': 'text/plain' })
-      res.end('not found')
-      return
-    }
-    let body = entry.body
-    if (tamperArtifactPath === parsedUrl.pathname && body.length > 0) {
-      body = Buffer.from(body)
-      body[Math.floor(body.length / 2)] ^= 0xff
-    }
-    const headers = {
-      'content-type': entry.contentType,
-      'accept-ranges': 'bytes',
-      'cache-control': 'no-store',
-    }
-    const rangeHeader = req.headers.range
-    if (typeof rangeHeader === 'string' && /^bytes=(\d+)-(\d*)$/u.test(rangeHeader)) {
-      const [, rawStart, rawEnd] = /^bytes=(\d+)-(\d*)$/u.exec(rangeHeader)
-      const start = Number(rawStart)
-      const end = rawEnd === '' ? body.length - 1 : Math.min(Number(rawEnd), body.length - 1)
-      if (start >= body.length || start > end) {
-        res.writeHead(416, { ...headers, 'content-range': `bytes */${String(body.length)}` })
-        res.end()
+  const scenarios = []
+  let server
+  let rangeRequestsServed = 0
+  try {
+    server = createServer((req, res) => {
+      const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1')
+      const entry = routes.get(parsedUrl.pathname)
+      if (!entry) {
+        res.writeHead(404, { 'content-type': 'text/plain' })
+        res.end('not found')
         return
       }
-      const slice = body.subarray(start, end + 1)
-      res.writeHead(206, {
-        ...headers,
-        'content-length': String(slice.length),
-        'content-range': `bytes ${String(start)}-${String(end)}/${String(body.length)}`,
-      })
-      res.end(req.method === 'HEAD' ? undefined : slice)
-      return
-    }
-    res.writeHead(200, { ...headers, 'content-length': String(body.length) })
-    res.end(req.method === 'HEAD' ? undefined : body)
-  })
-
-  await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
-  const port = server.address().port
-  const loopbackBase = `http://127.0.0.1:${String(port)}`
-
-  // Production HTTPS + allowlist stay enabled inside manifest.ts / downloader.ts;
-  // only the transport maps `https://dl.omnimux.ai/*` onto the loopback socket.
-  const loopbackFetch = async (url, init = {}) => {
-    const parsed = new URL(url)
-    if (parsed.origin !== DRILL_ORIGIN) {
-      throw new Error(`drill transport blocked unexpected origin ${parsed.origin}`)
-    }
-    return fetch(`${loopbackBase}${parsed.pathname}${parsed.search}`, {
-      ...init,
-      redirect: 'manual',
+      let body = entry.body
+      if (tamperArtifactPath === parsedUrl.pathname && body.length > 0) {
+        body = Buffer.from(body)
+        body[Math.floor(body.length / 2)] ^= 0xff
+      }
+      const headers = {
+        'content-type': entry.contentType,
+        'accept-ranges': 'bytes',
+        'cache-control': 'no-store',
+      }
+      const rangeHeader = req.headers.range
+      if (typeof rangeHeader === 'string' && /^bytes=(\d+)-(\d*)$/u.test(rangeHeader)) {
+        rangeRequestsServed += 1
+        const [, rawStart, rawEnd] = /^bytes=(\d+)-(\d*)$/u.exec(rangeHeader)
+        const start = Number(rawStart)
+        const end = rawEnd === '' ? body.length - 1 : Math.min(Number(rawEnd), body.length - 1)
+        if (start >= body.length || start > end) {
+          res.writeHead(416, { ...headers, 'content-range': `bytes */${String(body.length)}` })
+          res.end()
+          return
+        }
+        const slice = body.subarray(start, end + 1)
+        res.writeHead(206, {
+          ...headers,
+          'content-length': String(slice.length),
+          'content-range': `bytes ${String(start)}-${String(end)}/${String(body.length)}`,
+        })
+        res.end(req.method === 'HEAD' ? undefined : slice)
+        return
+      }
+      res.writeHead(200, { ...headers, 'content-length': String(body.length) })
+      res.end(req.method === 'HEAD' ? undefined : body)
     })
-  }
-  const loopbackArtifactFetch = async (url, init = {}) => {
-    const response = await loopbackFetch(url, init)
-    return { response, finalUrl: url }
-  }
 
-  const serveManifest = (channel, raw, sigRaw) => {
-    routes.set(`/api/desktop/v2/${channel}.json`, { body: raw, contentType: 'application/json; charset=utf-8' })
-    routes.set(`/api/desktop/v2/${channel}.json.sig`, { body: sigRaw, contentType: 'application/json; charset=utf-8' })
-  }
+    await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
+    const port = server.address().port
+    const loopbackBase = `http://127.0.0.1:${String(port)}`
 
-  const serveVersionArtifacts = (version, staged) => {
-    routes.set(`/releases/v${version}/${staged.names.arm64}`, { body: staged.buffers.arm64, contentType: 'application/octet-stream' })
-    routes.set(`/releases/v${version}/${staged.names.x64}`, { body: staged.buffers.x64, contentType: 'application/octet-stream' })
-    routes.set(`/releases/v${version}/${staged.names.win}`, { body: staged.buffers.win, contentType: 'application/octet-stream' })
-  }
-
-  const scenarios = []
-  const runScenario = async (id, fn) => {
-    const t0 = Date.now()
-    try {
-      const detail = await fn()
-      scenarios.push({ id, ok: true, durationMs: Date.now() - t0, detail })
-    } catch (error) {
-      scenarios.push({
-        id,
-        ok: false,
-        durationMs: Date.now() - t0,
-        error: error instanceof Error ? error.message : String(error),
+    // Production HTTPS + allowlist stay enabled inside manifest.ts / downloader.ts;
+    // only the transport maps `https://dl.omnimux.ai/*` onto the loopback socket.
+    const loopbackFetch = async (url, init = {}) => {
+      const parsed = new URL(url)
+      if (parsed.origin !== DRILL_ORIGIN) {
+        throw new Error(`drill transport blocked unexpected origin ${parsed.origin}`)
+      }
+      return fetch(`${loopbackBase}${parsed.pathname}${parsed.search}`, {
+        ...init,
+        redirect: 'manual',
       })
     }
-  }
+    const loopbackArtifactFetch = async (url, init = {}) => {
+      const response = await loopbackFetch(url, init)
+      return { response, finalUrl: url }
+    }
 
-  try {
+    const serveManifest = (channel, raw, sigRaw) => {
+      routes.set(`/api/desktop/v2/${channel}.json`, { body: raw, contentType: 'application/json; charset=utf-8' })
+      routes.set(`/api/desktop/v2/${channel}.json.sig`, { body: sigRaw, contentType: 'application/json; charset=utf-8' })
+    }
+
+    const serveVersionArtifacts = (version, staged) => {
+      routes.set(`/releases/v${version}/${staged.names.arm64}`, { body: staged.buffers.arm64, contentType: 'application/octet-stream' })
+      routes.set(`/releases/v${version}/${staged.names.x64}`, { body: staged.buffers.x64, contentType: 'application/octet-stream' })
+      routes.set(`/releases/v${version}/${staged.names.win}`, { body: staged.buffers.win, contentType: 'application/octet-stream' })
+    }
+
+    const runScenario = async (id, fn) => {
+      const t0 = Date.now()
+      try {
+        const detail = await fn()
+        scenarios.push({ id, ok: true, durationMs: Date.now() - t0, detail })
+      } catch (error) {
+        scenarios.push({
+          id,
+          ok: false,
+          durationMs: Date.now() - t0,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+
     const stagedV0 = stageFixtureVersion({ root: workRoot, version: v0, useRealDir: false })
     const stagedV1 = stageFixtureVersion({ root: workRoot, version: v1, useRealDir, realDir })
     const stagedV2 = stageFixtureVersion({ root: workRoot, version: v2, useRealDir: false })
@@ -337,6 +340,7 @@ export async function runReleaseLoopbackDrill(options = {}) {
       assert.equal(stableCheck.status, 'up-to-date')
 
       const destPath = join(downloadsDir, stagedV1.names.arm64)
+      const rangeBefore = rangeRequestsServed
       await downloadOmniMuxArtifact({
         url: betaCheck.artifact.url,
         platform: 'darwin',
@@ -344,9 +348,11 @@ export async function runReleaseLoopbackDrill(options = {}) {
         expectedSha256: betaCheck.artifact.sha256,
         expectedSize: betaCheck.artifact.size,
         request: loopbackArtifactFetch,
+        parallel: { minBytes: 128, chunkBytes: 256, concurrency: 2 },
       })
+      assert.ok(rangeRequestsServed > rangeBefore, 'expected HTTP 206 Range download requests to be exercised')
       assert.equal(sha256Hex(readFileSync(destPath)), betaCheck.artifact.sha256)
-      return `beta=${v1} verified & downloaded; stable remained ${v0}`
+      return `beta=${v1} verified & range-downloaded (${String(rangeRequestsServed - rangeBefore)} 206 chunks); stable remained ${v0}`
     })
 
     // 2. Deterministic canary rollout (10 -> 30 -> 100) and monotonic rejection (30 -> 10).
@@ -609,8 +615,10 @@ export async function runReleaseLoopbackDrill(options = {}) {
       return `both ${v0} and ${v1} advance cleanly to ${v2}`
     })
   } finally {
-    server.closeAllConnections?.()
-    await new Promise(resolveClose => server.close(resolveClose))
+    if (server) {
+      server.closeAllConnections?.()
+      await new Promise(resolveClose => server.close(resolveClose))
+    }
     rmSync(workRoot, { recursive: true, force: true })
   }
 

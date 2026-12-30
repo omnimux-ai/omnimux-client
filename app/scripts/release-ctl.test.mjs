@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, test } from 'node:test'
@@ -222,4 +223,192 @@ test('CLI status --json works and unknown command exits 2', () => {
   assert.equal(parsed.ok, true)
   const bad = spawnSync(process.execPath, [script, 'nope'], { encoding: 'utf8' })
   assert.equal(bad.status, 2)
+})
+
+test('planPromote captures raw signed snapshot for stop-bleed, parses Markdown notes, cleans stale .sig, and executePlan guards TOCTOU + forwards flags', async () => {
+  const ledgerDir = makeTmp('omnimux-ctl-reg-')
+  const artifactsDir = makeArtifacts('2.0.45', 'reg-build')
+  const keys = generateEd25519KeyPair()
+
+  registerCandidate({ version: '2.0.45', dir: artifactsDir, ledgerDir })
+  const qual = await qualifyCandidate({ version: '2.0.45', ledgerDir })
+  assert.equal(qual.ok, true, JSON.stringify(qual.qualification))
+
+  // Missing --notes-file must fail loudly rather than dropping notes silently.
+  await assert.rejects(
+    () => planPromote({
+      version: '2.0.45',
+      channel: 'beta',
+      offline: true,
+      notesFile: join(ledgerDir, 'does-not-exist.md'),
+      ledgerDir,
+    }),
+    /--notes-file does not exist/,
+  )
+
+  // Markdown --notes-file works identically to build-release-metadata.mjs.
+  const notesPath = join(makeTmp('omnimux-notes-'), 'notes.md')
+  writeFileSync(notesPath, '## 更新亮点\n- 修复测试发布控制面\n## Highlights\n- Fix release control plane\n')
+
+  // First plan signed, then re-plan unsigned -> stale .sig must be deleted.
+  const signedBeta = await planPromote({
+    version: '2.0.45',
+    channel: 'beta',
+    offline: true,
+    notesFile: notesPath,
+    signingPrivateKey: keys.privateKeyBase64,
+    keyId: 'k2',
+    requireSignature: true,
+    ledgerDir,
+  })
+  assert.equal(existsSync(signedBeta.plan.stagedFiles.sig), true)
+  const stagedBetaV2 = JSON.parse(readFileSync(signedBeta.plan.stagedFiles.v2, 'utf8'))
+  assert.deepEqual(stagedBetaV2.notes, {
+    zh: ['修复测试发布控制面'],
+    en: ['Fix release control plane'],
+  })
+
+  const dryPromote = await executePlan({
+    planPath: signedBeta.planPath,
+    confirmHumanApproval: signedBeta.plan.approvalHash,
+    dryRun: true,
+    ledgerDir,
+  })
+  assert.equal(dryPromote.ok, true)
+  assert.match(dryPromote.wouldRun, /--metadata-dir/)
+
+  const unsignedBeta = await planPromote({
+    version: '2.0.45',
+    channel: 'beta',
+    offline: true,
+    ledgerDir,
+  })
+  assert.equal(unsignedBeta.plan.signed, false)
+  assert.equal(existsSync(`${unsignedBeta.plan.stagedFiles.v2}.sig`), false)
+
+  // Loopback server serving a live signed 2.0.44 stable feed for raw snapshot capture.
+  let baseUrl = ''
+  const makeLiveV2Raw = (origin, ver = '2.0.44', pct = 100) => `${JSON.stringify({
+    schemaVersion: 2,
+    product: 'omnimux',
+    channel: 'stable',
+    version: ver,
+    publishedAt: '2026-12-28T00:00:00.000Z',
+    urgency: 'normal',
+    rollout: { percentage: pct, salt: `${ver}-stable` },
+    releaseNotesUrl: `https://github.com/omnimux-ai/omnimux-client/releases/tag/v${ver}`,
+    notes: { zh: [], en: [] },
+    artifacts: {
+      'darwin-arm64': { url: `${origin}/releases/v${ver}/OmniMux-${ver}-arm64.dmg`, sha256: 'a'.repeat(64), size: 10 },
+      'darwin-x64': { url: `${origin}/releases/v${ver}/OmniMux-${ver}-x64.dmg`, sha256: 'a'.repeat(64), size: 10 },
+      'win32-x64': { url: `${origin}/releases/v${ver}/OmniMux-${ver}-x64-Setup.exe`, sha256: 'a'.repeat(64), size: 10 },
+    },
+  }, null, 2)}\n`
+
+  let liveVersion = '2.0.44'
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1')
+    const rawV2 = makeLiveV2Raw(baseUrl, liveVersion, liveVersion === '2.0.45' ? 10 : 100)
+    const sigRaw = `${JSON.stringify(signManifestBytes(Buffer.from(rawV2, 'utf8'), { privateKey: keys.privateKeyBase64, keyId: 'k1' }), null, 2)}\n`
+    if (url.pathname === '/api/desktop/v2/stable.json') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(rawV2)
+      return
+    }
+    if (url.pathname === '/api/desktop/v2/stable.json.sig') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(sigRaw)
+      return
+    }
+    if (url.pathname === '/api/desktop/version-stable.json') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ version: liveVersion, channel: 'stable', sha256: { macArm64: 'a'.repeat(64) } }))
+      return
+    }
+    if (url.pathname.startsWith('/releases/v2.0.44/')) {
+      res.writeHead(200, { 'content-length': '10' })
+      res.end()
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  baseUrl = `http://127.0.0.1:${server.address().port}`
+  try {
+    const stablePlan = await planPromote({
+      version: '2.0.45',
+      channel: 'stable',
+      baseUrl,
+      allowDirectStableReason: 'regression test for byte-exact raw snapshot capture',
+      signingPrivateKey: keys.privateKeyBase64,
+      keyId: 'k2',
+      requireSignature: true,
+      ledgerDir,
+    })
+    assert.equal(stablePlan.plan.previousLiveVersion, '2.0.44')
+    assert.ok(stablePlan.plan.savedSnapshotDir)
+
+    // Auto-captured snapshot must pass stop-bleed signature verification with zero --snapshot-dir override.
+    liveVersion = '2.0.45'
+    const rollbackPlan = await planStopBleed({
+      channel: 'stable',
+      expectedLiveVersion: '2.0.45',
+      targetVersion: '2.0.44',
+      reason: 'critical regression caught during post-promote test',
+      baseUrl,
+      publicKey: keys.publicKeyBase64,
+      requireSignature: true,
+      ledgerDir,
+    })
+    assert.equal(rollbackPlan.plan.signatureVerified, true)
+    const dryStop = await executePlan({
+      planPath: rollbackPlan.planPath,
+      confirmHumanApproval: rollbackPlan.plan.approvalHash,
+      dryRun: true,
+      ledgerDir,
+    })
+    assert.match(dryStop.wouldRun, /--require-signature/)
+
+    // Rollout dry-run must forward --min-supported-version, --urgency, and --key-id.
+    const liveV2Path = join(makeTmp('omnimux-live-fwd-'), 'stable.json')
+    writeFileSync(liveV2Path, makeLiveV2Raw(baseUrl, '2.0.45', 10))
+    const rolloutPlan = await planRollout({
+      version: '2.0.45',
+      channel: 'stable',
+      rolloutPercentage: 30,
+      minSupportedVersion: '2.0.40',
+      urgency: 'critical',
+      keyId: 'k2',
+      baseUrl,
+      liveManifestFile: liveV2Path,
+      signingPrivateKey: keys.privateKeyBase64,
+      ledgerDir,
+    })
+    const dryRollout = await executePlan({
+      planPath: rolloutPlan.planPath,
+      confirmHumanApproval: rolloutPlan.plan.approvalHash,
+      dryRun: true,
+      ledgerDir,
+    })
+    assert.match(dryRollout.wouldRun, /--min-supported-version 2\.0\.40/)
+    assert.match(dryRollout.wouldRun, /--urgency critical/)
+    assert.match(dryRollout.wouldRun, /--key-id k2/)
+    assert.match(dryRollout.wouldRun, /--require-signature/)
+
+    // TOCTOU tamper detection: modifying an artifact after register must fail executePlan.
+    writeFileSync(join(artifactsDir, 'OmniMux-2.0.45-arm64.dmg'), Buffer.from('tampered-after-register'))
+    await assert.rejects(
+      () => executePlan({
+        planPath: stablePlan.planPath,
+        confirmHumanApproval: stablePlan.plan.approvalHash,
+        dryRun: true,
+        ledgerDir,
+      }),
+      /modified on disk/,
+    )
+  } finally {
+    server.closeAllConnections?.()
+    await new Promise(resolve => server.close(resolve))
+  }
 })

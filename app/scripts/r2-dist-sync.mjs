@@ -29,6 +29,7 @@ import {
   assertRemoteVersionAdvances,
   assertStopBleedRollback,
   channelForVersion,
+  compareVersions,
   fetchLiveManifest,
   parseVersion,
 } from './verify-version-advance.mjs'
@@ -319,6 +320,9 @@ export async function planRolloutUpdate({
   }
   if (minSupportedVersion !== undefined && minSupportedVersion !== '') {
     parseVersion(minSupportedVersion)
+    if (compareVersions(minSupportedVersion, version) > 0) {
+      throw new Error(`minSupportedVersion (${minSupportedVersion}) cannot be newer than release version (${version})`)
+    }
     updatedManifest.minSupportedVersion = minSupportedVersion
   }
   const serializedV2 = `${JSON.stringify(updatedManifest, null, 2)}\n`
@@ -438,6 +442,12 @@ export async function planStopBleedRollback({
   if (artifactEntries.length === 0) {
     throw new Error('stop-bleed snapshot contains no artifacts')
   }
+  const versionPrefix = `${baseUrl.replace(/\/$/u, '')}/releases/v${targetVersion}/`
+  for (const [target, entry] of artifactEntries) {
+    if (!entry || typeof entry.url !== 'string' || !entry.url.startsWith(versionPrefix)) {
+      throw new Error(`stop-bleed snapshot artifact ${target} url (${String(entry?.url)}) must point under ${versionPrefix}`)
+    }
+  }
   const reachableArtifacts = []
   if (!skipReachability) {
     for (const [target, entry] of artifactEntries) {
@@ -453,6 +463,9 @@ export async function planStopBleedRollback({
       reachableArtifacts.push({ target, url: entry.url, size: entry.size, sha256: entry.sha256, status: response.status })
     }
   }
+  const warning = channel === 'stable'
+    ? 'Stop-bleed only blocks un-updated clients; already-updated clients will not auto-downgrade and require a higher forward-fix version. Note: website releases/latest/* aliases remain pointing at the prior latest installer until replaced by a forward-fix.'
+    : 'Stop-bleed only blocks un-updated clients; already-updated clients will not auto-downgrade and require a higher forward-fix version.'
   return {
     ok: true,
     mode: 'stop-bleed',
@@ -461,16 +474,17 @@ export async function planStopBleedRollback({
     targetVersion: verdict.targetVersion,
     reason: verdict.reason,
     signatureVerified,
-    warning: 'Stop-bleed only blocks un-updated clients; already-updated clients will not auto-downgrade and require a higher forward-fix version.',
+    warning,
     files: {
       v1: files.v1Path,
       v2: files.v2Path,
       sig: files.sigPath,
     },
+    // Upload .sig before .json so polling clients never observe a new manifest paired with a stale signature.
     uploadKeys: [
       ...(files.v1Path ? [`api/desktop/version-${channel}.json`] : []),
-      `api/desktop/v2/${channel}.json`,
       ...(files.sigPath ? [`api/desktop/v2/${channel}.json.sig`] : []),
+      `api/desktop/v2/${channel}.json`,
     ],
     reachableArtifacts,
   }
@@ -494,6 +508,7 @@ OmniMux R2 产物同步与分发工具
   --version <vX.Y.Z>                指定发布版本（默认读取 package.json#version）
   --channel <stable|beta|next>      显式指定目标更新渠道（支持同一 x.y.z 包先晋升 beta 再升 stable）
   --dir <path>                      指定产物源目录（默认查找 dist/ 与 release-download/）
+  --metadata-dir <path>             upload 可选：显式指定 api/desktop 元数据目录（不存在即失败）
   --win-exe <path>                  直接指定 Windows .exe 安装包路径
   --mac-dmg <path>                  直接指定 macOS Universal .dmg 镜像包路径
   --rollout-percentage <0..100>     rollout 目标灰度比例（只增不减）
@@ -599,14 +614,15 @@ async function main() {
     if (!isDryRun && plan.changed) {
       const stageDir = mkdtempSync(join(tmpdir(), 'omnimux-r2-rollout-'))
       try {
-        const v2Path = join(stageDir, `${channel}.json`)
-        writeFileSync(v2Path, plan.serializedV2)
-        await uploadObjectToR2(token, plan.v2Key, v2Path)
+        // Upload .sig before .json so polling clients never observe a new manifest paired with a stale signature.
         if (plan.serializedSig && plan.sigKey) {
           const sigPath = join(stageDir, `${channel}.json.sig`)
           writeFileSync(sigPath, plan.serializedSig)
           await uploadObjectToR2(token, plan.sigKey, sigPath)
         }
+        const v2Path = join(stageDir, `${channel}.json`)
+        writeFileSync(v2Path, plan.serializedV2)
+        await uploadObjectToR2(token, plan.v2Key, v2Path)
       } finally {
         rmSync(stageDir, { recursive: true, force: true })
       }
@@ -622,7 +638,7 @@ async function main() {
       changed: plan.changed,
       signed: plan.signed,
       keyId: plan.keyId,
-      uploadKeys: plan.changed ? [plan.v2Key, ...(plan.sigKey ? [plan.sigKey] : [])] : [],
+      uploadKeys: plan.changed ? [...(plan.sigKey ? [plan.sigKey] : []), plan.v2Key] : [],
     }
     if (isJson) {
       process.stdout.write(`${JSON.stringify(output, null, 2)}\n`)
@@ -650,9 +666,10 @@ async function main() {
       requireSignature: args.includes('--require-signature'),
     })
     if (!isDryRun) {
-      if (plan.files.v1) await uploadObjectToR2(token, `api/desktop/version-${channel}.json`, plan.files.v1)
-      await uploadObjectToR2(token, `api/desktop/v2/${channel}.json`, plan.files.v2)
+      // Upload .sig before .json so polling clients never observe a rolled-back manifest paired with a stale signature.
       if (plan.files.sig) await uploadObjectToR2(token, `api/desktop/v2/${channel}.json.sig`, plan.files.sig)
+      await uploadObjectToR2(token, `api/desktop/v2/${channel}.json`, plan.files.v2)
+      if (plan.files.v1) await uploadObjectToR2(token, `api/desktop/version-${channel}.json`, plan.files.v1)
     }
     const output = { ...plan, dryRun: isDryRun }
     if (isJson) {
@@ -853,6 +870,7 @@ async function main() {
     const isForce = args.includes('--force')
     const isPartial = args.includes('--partial')
     const channelArg = readFlag(args, '--channel')
+    const explicitMetadataDir = readFlag(args, '--metadata-dir')
     console.log(`🚀 开始执行 OmniMux v${version} 产物全链路同步到 R2 (dl.omnimux.ai)...${isPartial ? ' [partial: latest/metadata untouched]' : ''}${channelArg ? ` [channel=${channelArg}]` : ''}`)
 
     // 获取当前桶内已有对象字典，实现智能跳过
@@ -1025,7 +1043,12 @@ async function main() {
       // stable metadata or website `releases/latest/*` aliases.
       const expectedChannel = targetChannel
       const versionPrefix = `${CDN_BASE_URL}/releases/v${version}/`
-      const metadataDir = join(searchDir ?? join(ROOT_DIR, 'dist/release-download'), 'api', 'desktop')
+      const metadataDir = explicitMetadataDir
+        ? resolve(ROOT_DIR, explicitMetadataDir)
+        : join(searchDir ?? join(ROOT_DIR, 'dist/release-download'), 'api', 'desktop')
+      if (explicitMetadataDir && !existsSync(metadataDir)) {
+        throw new Error(`--metadata-dir does not exist: ${metadataDir}`)
+      }
       if (existsSync(metadataDir)) {
         const v1Name = `version-${expectedChannel}.json`
         const v1File = join(metadataDir, v1Name)
@@ -1068,13 +1091,14 @@ async function main() {
               throw new Error(`refusing to publish ${v2Name}: artifact ${key} url (${entry.url}) must point under ${versionPrefix}`)
             }
           }
-          const stat = statSync(v2File)
-          uploadPlan.push({ key: `api/desktop/v2/${v2Name}`, file: v2File, size: stat.size })
           if (existsSync(sigFile)) {
             parseSignatureEnvelope(JSON.parse(readFileSync(sigFile, 'utf8')))
             const sigStat = statSync(sigFile)
+            // Upload .sig before .json so polling clients never see a new manifest with an old signature.
             uploadPlan.push({ key: `api/desktop/v2/${sigName}`, file: sigFile, size: sigStat.size })
           }
+          const stat = statSync(v2File)
+          uploadPlan.push({ key: `api/desktop/v2/${v2Name}`, file: v2File, size: stat.size })
           console.log(`  • 版本元数据 (v2 + sig): ${v2File}`)
         } else if (existsSync(sigFile)) {
           throw new Error(`refusing to publish orphan signature ${sigName} without ${v2Name}`)

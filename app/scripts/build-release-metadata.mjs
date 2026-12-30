@@ -245,7 +245,7 @@ export function buildManifestV2(dir, {
   let percentage
   if (typeof rolloutPercentage === 'number') {
     percentage = rolloutPercentage
-  } else if (typeof rolloutPercentage === 'string' && /^\d+$/u.test(rolloutPercentage.trim())) {
+  } else if (typeof rolloutPercentage === 'string' && /^(?:0|[1-9]\d*)$/u.test(rolloutPercentage.trim())) {
     percentage = Number(rolloutPercentage.trim())
   } else {
     percentage = Number.NaN

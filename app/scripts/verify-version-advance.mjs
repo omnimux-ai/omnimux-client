@@ -184,6 +184,11 @@ export function assertMonotonicRollout({ candidateVersion, candidateRollout, can
         throw new Error(`rollout artifact drift detected for ${target}: live artifact does not match candidate`)
       }
     }
+    for (const target of Object.keys(liveArtifacts)) {
+      if (!Object.hasOwn(candidateArtifacts, target)) {
+        throw new Error(`rollout artifact drift: live manifest contains unexpected extra target ${target}`)
+      }
+    }
   }
   return {
     version: candidateVersion,
@@ -251,6 +256,9 @@ async function fetchManifestPayload({ url, channel, expectV2, fetchImpl, timeout
   if (expectV2 && manifest.schemaVersion !== 2) {
     throw new Error(`GET ${url} does not declare schemaVersion 2`)
   }
+  if (expectV2 && manifest.product !== 'omnimux') {
+    throw new Error(`GET ${url} reports product ${String(manifest.product)}, expected omnimux`)
+  }
   if (manifest.channel !== undefined && manifest.channel !== channel) {
     throw new Error(`GET ${url} reports channel ${String(manifest.channel)}, expected ${channel}`)
   }
@@ -262,28 +270,37 @@ async function fetchManifestPayload({ url, channel, expectV2, fetchImpl, timeout
 }
 
 /**
- * Fetch the active live channel manifest, preferring Manifest v2 and falling back
- * to legacy v1 on 404. Non-404 errors and malformed JSON fail closed.
+ * Fetch the active live channel manifest, querying both v2 and legacy v1 in
+ * parallel to detect v1/v2 skew (returning whichever reports the higher SemVer,
+ * preferring v2 on ties). Non-404 errors and malformed JSON fail closed.
  */
 export async function fetchLiveManifest({ channel, baseUrl = DEFAULT_BASE_URL, fetchImpl = fetch, timeoutMs = 20_000 }) {
   if (!CHANNELS.includes(channel)) throw new Error(`unknown channel ${JSON.stringify(channel)}; use stable, beta, or next`)
   const origin = baseUrl.replace(/\/$/u, '')
   const bust = String(Date.now())
-  const v2 = await fetchManifestPayload({
-    url: `${origin}/api/desktop/v2/${channel}.json?verify=${bust}`,
-    channel,
-    expectV2: true,
-    fetchImpl,
-    timeoutMs,
-  })
+  const [v2, v1] = await Promise.all([
+    fetchManifestPayload({
+      url: `${origin}/api/desktop/v2/${channel}.json?verify=${bust}`,
+      channel,
+      expectV2: true,
+      fetchImpl,
+      timeoutMs,
+    }),
+    fetchManifestPayload({
+      url: `${origin}/api/desktop/version-${channel}.json?verify=${bust}`,
+      channel,
+      expectV2: false,
+      fetchImpl,
+      timeoutMs,
+    }),
+  ])
+  if (v2 !== null && v1 !== null) {
+    if (compareVersions(v1.version, v2.version) > 0) {
+      return { source: 'v1', version: v1.version, channel, manifest: v1, skewedFromV2: v2.version }
+    }
+    return { source: 'v2', version: v2.version, channel, manifest: v2, ...(v1.version !== v2.version ? { skewedFromV1: v1.version } : {}) }
+  }
   if (v2 !== null) return { source: 'v2', version: v2.version, channel, manifest: v2 }
-  const v1 = await fetchManifestPayload({
-    url: `${origin}/api/desktop/version-${channel}.json?verify=${bust}`,
-    channel,
-    expectV2: false,
-    fetchImpl,
-    timeoutMs,
-  })
   if (v1 !== null) return { source: 'v1', version: v1.version, channel, manifest: v1 }
   return null
 }
@@ -370,7 +387,12 @@ export async function assertRemoteVersionAdvances({ version, channel, baseUrl = 
 function parseArgs(argv) {
   const value = flag => {
     const index = argv.indexOf(flag)
-    return index === -1 ? undefined : argv[index + 1]
+    if (index === -1) return undefined
+    const next = argv[index + 1]
+    if (next === undefined || next.startsWith('--')) {
+      throw new Error(`${flag} requires a value`)
+    }
+    return next
   }
   return {
     mode: value('--mode') ?? 'publish',
@@ -418,6 +440,7 @@ async function main() {
     }
   } else if (args.mode === 'stop-bleed') {
     if (!args.expectedLiveVersion) throw new Error('--expected-live-version is required for --mode stop-bleed')
+    assertChannelVersionCompatible(args.version, channel)
     const liveManifest = await fetchLiveManifest({ channel, baseUrl: args.baseUrl })
     result = {
       ok: true,

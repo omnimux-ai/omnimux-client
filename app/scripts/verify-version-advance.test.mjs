@@ -237,6 +237,39 @@ test('assertMonotonicRollout enforces non-decreasing percentage and artifact int
     }),
     /artifact drift/,
   )
+  assert.throws(
+    () => assertMonotonicRollout({
+      candidateVersion: '2.0.45',
+      candidateRollout: 30,
+      candidateArtifacts: {},
+      liveManifest: live,
+    }),
+    /unexpected extra target/,
+  )
+})
+
+test('fetchLiveManifest detects v1-ahead-of-v2 skew and rejects wrong product header', async () => {
+  const skewed = await fetchLiveManifest({
+    channel: 'stable',
+    fetchImpl: async url => url.includes('/v2/')
+      ? { status: 200, ok: true, statusText: 'OK', json: async () => ({ schemaVersion: 2, product: 'omnimux', version: '2.0.44', channel: 'stable' }) }
+      : manifestResponse('2.0.45', 'stable'),
+    timeoutMs: 100,
+  })
+  assert.equal(skewed.source, 'v1')
+  assert.equal(skewed.version, '2.0.45')
+  assert.equal(skewed.skewedFromV2, '2.0.44')
+
+  await assert.rejects(
+    fetchLiveManifest({
+      channel: 'stable',
+      fetchImpl: async url => url.includes('/v2/')
+        ? { status: 200, ok: true, statusText: 'OK', json: async () => ({ schemaVersion: 2, product: 'other', version: '2.0.44', channel: 'stable' }) }
+        : { status: 404, ok: false, statusText: 'Not Found' },
+      timeoutMs: 100,
+    }),
+    /expected omnimux/,
+  )
 })
 
 test('assertStopBleedRollback requires explicit reason, matching live version, and strictly older target', () => {
