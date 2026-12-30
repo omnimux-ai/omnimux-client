@@ -437,6 +437,92 @@ test('validate_talking_head_plan catches all 10 fault-injection gates with exact
         p.exportPlan.requireUserConfirm = false
       },
     },
+    {
+      name: 'Gate 1 (review): missing footageHandling',
+      expectedCode: 'INVALID_SCHEMA',
+      mutate: (p) => {
+        delete p.footageHandling
+      },
+    },
+    {
+      name: 'Gate 1 (review): missing required roughCutPlan booleans under reverseEditing',
+      expectedCode: 'INVALID_SCHEMA',
+      mutate: (p) => {
+        p.roughCutPlan = { reverseEditing: true, lockedVoiceoverDurationSec: 60 }
+      },
+    },
+    {
+      name: 'Gate 2 (review): whitespace referenceAssets fails REAL_EVIDENCE_MUST_NOT_USE_AI_BROLL',
+      expectedCode: 'REAL_EVIDENCE_MUST_NOT_USE_AI_BROLL',
+      mutate: (p) => {
+        p.beats[1].visualClass = 'code-motion'
+        p.beats[1].motionSpec = {
+          fps: 30,
+          styleArchetype: 'ui-walkthrough-1to1',
+          paramsKeys: ['title'],
+          uiReconstruction: true,
+          referenceAssets: ['   '],
+          verifiedAgainstRealUi: true,
+          antiSlopChecks: baseAntiSlop(),
+        }
+      },
+    },
+    {
+      name: 'Gate 4 (review): non-string item in paramsKeys rejected',
+      expectedCode: 'MOTION_SEGMENT_BUDGET_EXCEEDED',
+      mutate: (p) => {
+        p.beats[3].motionSpec.paramsKeys = ['title', '', 123]
+      },
+    },
+    {
+      name: 'Gate 4 (review): referenceAssets exceeding 8 items rejected',
+      expectedCode: 'MOTION_SEGMENT_BUDGET_EXCEEDED',
+      mutate: (p) => {
+        p.beats[3].motionSpec.referenceAssets = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8', 'r9']
+      },
+    },
+    {
+      name: 'Gate 6 (review): non-silent bypass rejected',
+      expectedCode: 'AI_BROLL_MISSING_SILENT_GUARD',
+      mutate: (p) => {
+        p.beats[2].aiBrollPrompt = 'non-silent speaker talking to camera'
+      },
+    },
+    {
+      name: 'Gate 6 (review): 不要静音 bypass rejected',
+      expectedCode: 'AI_BROLL_MISSING_SILENT_GUARD',
+      mutate: (p) => {
+        p.beats[2].aiBrollPrompt = '人物对镜讲解，不要静音'
+      },
+    },
+    {
+      name: 'Gate 7b (review): WorkBuddy leak rejected',
+      expectedCode: 'ANTI_SLOP_OR_VENDOR_LEAK',
+      mutate: (p) => {
+        p.title = 'Built with WorkBuddy'
+      },
+    },
+    {
+      name: 'Gate 9 (review): snapshotCheckpointsCount > 20 rejected',
+      expectedCode: 'REVIEW_WORKBENCH_OR_RETRY_CAP_INVALID',
+      mutate: (p) => {
+        p.reviewPlan.snapshotCheckpointsCount = 999
+      },
+    },
+    {
+      name: 'Gate 10 (review): invalid emotionalArcCues element rejected',
+      expectedCode: 'BGM_OR_EXPORT_GATE_INVALID',
+      mutate: (p) => {
+        p.bgmPlan.emotionalArcCues = ['up', '', 42]
+      },
+    },
+    {
+      name: 'Gate 10 (review): out-of-range truePeakLimitDbtp rejected',
+      expectedCode: 'BGM_OR_EXPORT_GATE_INVALID',
+      mutate: (p) => {
+        p.exportPlan.truePeakLimitDbtp = 5
+      },
+    },
   ]
 
   for (const tc of cases) {

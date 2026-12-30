@@ -40,8 +40,8 @@ const MOTION_MAX_DURATION_SEC = 15
 const MOTION_MAX_FRAMES = 600
 const MAX_HYBRID_ASSETS = 8
 
-const SILENT_GUARD_RE = /(?:\b(?:no\s+(?:talking|speaking|speech|lip|mouth)|silent|mouth\s+closed|without\s+speaking)\b|禁止张嘴|不张嘴|闭口|无口播|静音)/i
-const VENDOR_OR_PATH_LEAK_RE = /(?:Seedance|HappyWan|Kling|\bVeo\b|\bSora\b|Remotion|LibTV|即梦|剪映|Opus\s*5|GPT-6|\/Users\/|~\/\.claude|~\/\.codex|C:\\Users\\)/i
+const SILENT_GUARD_RE = /(?<!\bnon[- ])(?<!\bnot\s)\b(?:no\s+(?:talking|speaking|speech|lip|mouth)|silent|mouth\s+closed|without\s+speaking)\b|(?<!不要)(?<!不是)(?<!不)(?<!非)(?:禁止张嘴|不张嘴|闭口|无口播|静音)/i
+const VENDOR_OR_PATH_LEAK_RE = /(?:Seedance|HappyWan|Kling|\bVeo\b|\bSora\b|Remotion|LibTV|即梦|剪映|WorkBuddy|Opus\s*5|GPT-6|\/Users\/|~\/\.claude|~\/\.codex|C:\\Users\\)/i
 
 function isNonEmptyString(value) {
   return typeof value === 'string' && value.trim().length > 0
@@ -104,8 +104,13 @@ export function validateTalkingHeadPlan(plan) {
   if (!isNonEmptyString(plan.language)) {
     push('INVALID_SCHEMA', '$.language', 'language must be a non-empty string.')
   }
+  if (!isPlainObject(plan.footageHandling)) {
+    push('INVALID_SCHEMA', '$.footageHandling', 'footageHandling must be an object.')
+  }
   if (!Array.isArray(plan.beats) || plan.beats.length === 0) {
     push('INVALID_SCHEMA', '$.beats', 'beats must be a non-empty array.')
+  } else if (plan.beats.length > 80) {
+    push('INVALID_SCHEMA', '$.beats', `beats may contain at most 80 items (received ${plan.beats.length}).`)
   }
 
   const beats = Array.isArray(plan.beats) ? plan.beats : []
@@ -149,12 +154,15 @@ export function validateTalkingHeadPlan(plan) {
     // Gate 2: REAL_EVIDENCE_MUST_NOT_USE_AI_BROLL
     if (beat.claimsRealProductEvidence === true) {
       const allowedRealFootage = vc === 'real-footage'
+      const validRefs = Boolean(ms)
+        && Array.isArray(ms.referenceAssets)
+        && ms.referenceAssets.length >= 1
+        && ms.referenceAssets.every(isNonEmptyString)
       const allowedVerifiedUi = vc === 'code-motion'
         && Boolean(ms)
         && ms.uiReconstruction === true
         && ms.verifiedAgainstRealUi === true
-        && Array.isArray(ms.referenceAssets)
-        && ms.referenceAssets.length >= 1
+        && validRefs
       if (vc === 'ai-broll' || (!allowedRealFootage && !allowedVerifiedUi)) {
         push(
           'REAL_EVIDENCE_MUST_NOT_USE_AI_BROLL',
@@ -169,7 +177,7 @@ export function validateTalkingHeadPlan(plan) {
       push(
         'EXACT_UI_OR_DATA_MUST_NOT_USE_AI_BROLL',
         `${bp}.visualClass`,
-        'Beats requiring exact text, metrics, or UI layout must route to code-motion, hybrid-code-ai, or real-footage, never ai-broll.',
+        'Beats requiring exact text, metrics, or UI layout must route to code-motion, hybrid-code-ai, or real-footage, never ai-broll or talking-head.',
       )
     }
 
@@ -203,19 +211,33 @@ export function validateTalkingHeadPlan(plan) {
             `styleArchetype must be one of: ${[...VALID_STYLE_ARCHETYPES].join(', ')}.`,
           )
         }
-        const paramsKeys = Array.isArray(ms.paramsKeys) ? ms.paramsKeys.filter(isNonEmptyString) : []
-        if (paramsKeys.length === 0) {
+        if (!Array.isArray(ms.paramsKeys) || ms.paramsKeys.length === 0) {
           push('MOTION_SEGMENT_BUDGET_EXCEEDED', `${bp}.motionSpec.paramsKeys`, 'motionSpec.paramsKeys must list at least one externalized parameter key.')
-        } else if (new Set(paramsKeys.map((k) => k.trim())).size !== paramsKeys.length) {
+        } else if (!ms.paramsKeys.every(isNonEmptyString)) {
+          push('MOTION_SEGMENT_BUDGET_EXCEEDED', `${bp}.motionSpec.paramsKeys`, 'motionSpec.paramsKeys entries must all be non-empty strings.')
+        } else if (ms.paramsKeys.length > 32) {
+          push('MOTION_SEGMENT_BUDGET_EXCEEDED', `${bp}.motionSpec.paramsKeys`, 'motionSpec.paramsKeys may contain at most 32 entries.')
+        } else if (new Set(ms.paramsKeys.map((k) => k.trim())).size !== ms.paramsKeys.length) {
           push('MOTION_SEGMENT_BUDGET_EXCEEDED', `${bp}.motionSpec.paramsKeys`, 'motionSpec.paramsKeys must contain unique entries.')
         }
+        if (ms.referenceAssets !== undefined) {
+          if (!Array.isArray(ms.referenceAssets)) {
+            push('MOTION_SEGMENT_BUDGET_EXCEEDED', `${bp}.motionSpec.referenceAssets`, 'motionSpec.referenceAssets must be an array.')
+          } else if (!ms.referenceAssets.every(isNonEmptyString)) {
+            push('MOTION_SEGMENT_BUDGET_EXCEEDED', `${bp}.motionSpec.referenceAssets`, 'motionSpec.referenceAssets entries must all be non-empty strings.')
+          } else if (ms.referenceAssets.length > MAX_HYBRID_ASSETS) {
+            push('MOTION_SEGMENT_BUDGET_EXCEEDED', `${bp}.motionSpec.referenceAssets`, `motionSpec.referenceAssets may contain at most ${MAX_HYBRID_ASSETS} entries.`)
+          } else if (new Set(ms.referenceAssets.map((k) => k.trim())).size !== ms.referenceAssets.length) {
+            push('MOTION_SEGMENT_BUDGET_EXCEEDED', `${bp}.motionSpec.referenceAssets`, 'motionSpec.referenceAssets must contain unique entries.')
+          }
+        }
         if (ms.uiReconstruction === true) {
-          const refs = Array.isArray(ms.referenceAssets) ? ms.referenceAssets.filter(isNonEmptyString) : []
-          if (refs.length < 1 || ms.verifiedAgainstRealUi !== true) {
+          const validRefCount = Array.isArray(ms.referenceAssets) && ms.referenceAssets.length >= 1 && ms.referenceAssets.every(isNonEmptyString)
+          if (!validRefCount || ms.verifiedAgainstRealUi !== true) {
             push(
               'MOTION_SEGMENT_BUDGET_EXCEEDED',
               `${bp}.motionSpec`,
-              'UI reconstruction beats require at least 1 referenceAssets entry and verifiedAgainstRealUi=true.',
+              'UI reconstruction beats require at least 1 valid referenceAssets entry and verifiedAgainstRealUi=true.',
             )
           }
         }
@@ -291,6 +313,12 @@ export function validateTalkingHeadPlan(plan) {
   if (!rc) {
     push('ROUGH_CUT_OR_PAUSE_POLICY_INVALID', '$.roughCutPlan', 'roughCutPlan is required.')
   } else {
+    if (typeof rc.lockAudioRhythmFirst !== 'boolean') {
+      push('INVALID_SCHEMA', '$.roughCutPlan.lockAudioRhythmFirst', 'lockAudioRhythmFirst must be a boolean.')
+    }
+    if (typeof rc.preserveEmotionalPauses !== 'boolean') {
+      push('INVALID_SCHEMA', '$.roughCutPlan.preserveEmotionalPauses', 'preserveEmotionalPauses must be a boolean.')
+    }
     const lockedByAudio = rc.lockAudioRhythmFirst === true
     const lockedByReverse = rc.reverseEditing === true
       && typeof rc.lockedVoiceoverDurationSec === 'number'
@@ -321,6 +349,7 @@ export function validateTalkingHeadPlan(plan) {
     || rp.useTimelineMarkers !== true
     || !Number.isInteger(rp.snapshotCheckpointsCount)
     || rp.snapshotCheckpointsCount < 3
+    || rp.snapshotCheckpointsCount > 20
     || !Number.isInteger(rp.maxRevisionRounds)
     || rp.maxRevisionRounds < 1
     || rp.maxRevisionRounds > 2
@@ -328,7 +357,7 @@ export function validateTalkingHeadPlan(plan) {
     push(
       'REVIEW_WORKBENCH_OR_RETRY_CAP_INVALID',
       '$.reviewPlan',
-      'reviewPlan must set useTimelineMarkers=true, snapshotCheckpointsCount>=3, and maxRevisionRounds between 1 and 2.',
+      'reviewPlan must set useTimelineMarkers=true, snapshotCheckpointsCount between 3 and 20, and maxRevisionRounds between 1 and 2.',
     )
   }
 
@@ -337,17 +366,20 @@ export function validateTalkingHeadPlan(plan) {
   if (!bgm || typeof bgm.enabled !== 'boolean') {
     push('BGM_OR_EXPORT_GATE_INVALID', '$.bgmPlan', 'bgmPlan with boolean enabled is required.')
   } else if (bgm.enabled === true) {
-    const cues = Array.isArray(bgm.emotionalArcCues) ? bgm.emotionalArcCues.filter(isNonEmptyString) : []
+    const cuesValid = Array.isArray(bgm.emotionalArcCues)
+      && bgm.emotionalArcCues.length > 0
+      && bgm.emotionalArcCues.length <= 20
+      && bgm.emotionalArcCues.every(isNonEmptyString)
     if (
       bgm.instrumental !== true
       || bgm.duckingEnabled !== true
       || bgm.humanSelectionRequired !== true
-      || cues.length === 0
+      || !cuesValid
     ) {
       push(
         'BGM_OR_EXPORT_GATE_INVALID',
         '$.bgmPlan',
-        'Enabled bgmPlan requires instrumental=true, duckingEnabled=true, humanSelectionRequired=true, and non-empty emotionalArcCues[].',
+        'Enabled bgmPlan requires instrumental=true, duckingEnabled=true, humanSelectionRequired=true, and 1-20 non-empty string emotionalArcCues[].',
       )
     }
   }
@@ -361,11 +393,16 @@ export function validateTalkingHeadPlan(plan) {
     || !Number.isFinite(ep.loudnessTargetLufs)
     || ep.loudnessTargetLufs < -20
     || ep.loudnessTargetLufs > -10
+    || (ep.truePeakLimitDbtp !== undefined
+      && (typeof ep.truePeakLimitDbtp !== 'number'
+        || !Number.isFinite(ep.truePeakLimitDbtp)
+        || ep.truePeakLimitDbtp < -6
+        || ep.truePeakLimitDbtp > 0))
   ) {
     push(
       'BGM_OR_EXPORT_GATE_INVALID',
       '$.exportPlan',
-      'exportPlan requires requireUserConfirm=true, diagnosticsZeroErrorRequired=true, and loudnessTargetLufs between -20 and -10.',
+      'exportPlan requires requireUserConfirm=true, diagnosticsZeroErrorRequired=true, loudnessTargetLufs between -20 and -10, and optional truePeakLimitDbtp between -6 and 0.',
     )
   }
 
@@ -383,12 +420,13 @@ export function validateTalkingHeadPlan(plan) {
 
 function parseCliArgs(argv) {
   let planPath = ''
-  let asJson = false
+  let asJson = argv.includes('--json')
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === '--json') {
       asJson = true
-    } else if (arg === '--plan' && argv[i + 1]) {
+    } else if (arg === '--plan') {
+      if (!argv[i + 1]) throw new Error('Option --plan requires a file path.')
       planPath = argv[i + 1]
       i += 1
     } else if (arg.startsWith('--plan=')) {
@@ -404,11 +442,17 @@ function parseCliArgs(argv) {
 }
 
 function main() {
+  const argv = process.argv.slice(2)
   let options
   try {
-    options = parseCliArgs(process.argv.slice(2))
+    options = parseCliArgs(argv)
   } catch (err) {
-    console.error(err instanceof Error ? err.message : String(err))
+    const msg = err instanceof Error ? err.message : String(err)
+    if (argv.includes('--json')) {
+      console.log(JSON.stringify({ ok: false, errors: [{ code: 'INVALID_SCHEMA', path: '$', message: msg }] }))
+    } else {
+      console.error(msg)
+    }
     process.exit(1)
   }
   let parsed
