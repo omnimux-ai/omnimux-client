@@ -5,7 +5,7 @@
 import React, { memo } from 'react';
 import { FileJson } from 'lucide-react';
 import { useCanvasRuntime } from '../../../CanvasRuntimeContext';
-import type { MaterialNodeData, MaterialType } from '../../../../types/materialNode';
+import type { MaterialNodeData, MaterialType, NodeKind } from '../../../../types/materialNode';
 import type { ApiUpstream, GenerationErrorDetail } from '../../../../../shared/api.ts';
 import type { GenerationStatus } from '../../../utils/nodeVisualMath';
 import GenerationStateContainer from '../../GenerationStateContainer';
@@ -123,7 +123,11 @@ export const MediaCardBody: React.FC<MediaCardBodyProps> = memo(({
   const emptyState = (
     <NodeEmptyState
       materialType={materialType}
-      nodeKind={nodeData.nodeKind ?? (nodeData.selectedTool === 'import' ? 'import' : 'generate')}
+      nodeKind={
+        kind === 'import' || kind === 'generate'
+          ? (kind as NodeKind)
+          : (nodeData.nodeKind ?? (nodeData.selectedTool === 'import' ? 'import' : 'generate'))
+      }
       onApplyPreset={onApplyPreset}
       onImport={onImport}
     />

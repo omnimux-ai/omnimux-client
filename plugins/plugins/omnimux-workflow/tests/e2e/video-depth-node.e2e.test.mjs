@@ -41,8 +41,8 @@ test('E2E 接线：视频节点胶囊 → 深度视频请求 → 路由 → vide
   assert.equal(depthToolDef.labelKey, 'pill.depthVideo', '胶囊文案必须走 i18n pill.depthVideo');
   assert.match(materialNodeSrc, /useVideoNodeTools\(/, 'MaterialNode 必须通过 useVideoNodeTools 挂载视频胶囊');
   assert.match(videoToolsHookSrc, /case 'depth-video':[\s\S]{0,80}onDepthVideo/, 'useVideoNodeTools 必须把 depth-video 派发到 onDepthVideo');
-  assert.match(materialNodeSrc, /handleDepthVideo/, '必须存在点击处理函数');
-  assert.match(materialNodeSrc, /planVideoDepthProvisioning/, '点击必须先预建下游节点');
+  assert.match(materialNodeSrc, /handleSpawnDepthVideoDraft/, '必须存在草稿创建处理函数');
+  assert.match(materialNodeSrc, /planVideoDepthDraft/, '点击必须先创建待生成下游草稿节点');
   assert.match(materialNodeSrc, /convertVideoToDepth/, '必须调用深度视频 API');
 
   assert.match(apiClientSrc, /WORKFLOW_API_ROUTES\.videoDepth/, 'apiClient 必须走 videoDepth 路由');

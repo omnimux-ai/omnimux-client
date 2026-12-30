@@ -1,0 +1,49 @@
+{
+  "tool": "depth-video",
+  "component": "VideoDepthConfigPanel",
+  "issue": 1624,
+  "paradigm": "A_new_node_bottom_config_panel",
+  "retiredModal": "VideoDepthModal.tsx",
+  "browserEngine": "ego-browser (Chromium)",
+  "environment": "isolated real-component bundle with live DSW theme tokens and real zh videoTools i18n dictionary",
+  "checks": {
+    "darkDefault": {
+      "panelBackground": "rgba(0, 0, 0, 0)",
+      "panelBorderWidth": "0px",
+      "shellCardBorderWidth": "1px",
+      "singleLayerShell": true,
+      "hasMiddot": false,
+      "overflow": false,
+      "switchesVisibleOffState": true,
+      "viewport": "1280x900"
+    },
+    "activeAndSubmit": {
+      "depthMode": "quality",
+      "depthInvert": true,
+      "depthSideBySide": true,
+      "onRunInvokedCount": 1,
+      "readoutText": "精细 反转深浅 并排对比"
+    },
+    "lightDefault": {
+      "viewport": "1280x900",
+      "switchesVisibleOffState": true,
+      "visuallyVerified": true,
+      "overflow": false
+    },
+    "narrowViewport": {
+      "viewport": "390x844",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "overflow": false,
+      "visuallyVerified": true
+    }
+  },
+  "evidenceTier": {
+    "unitAndContractTests": "pass (386/386 across depth, MediaCardBody draft empty-state, MaterialNode, ConfigPanel, and group-operation-compat suites)",
+    "buildAndTypecheck": "pass (omnimux-workflow build, tsconfig.canvas.json, tsconfig.host.json)",
+    "staticGates": "pass (verify:dsw-tokens, lint:i18n, guard:popover)",
+    "browserVisualQa": "pass (4 states of isolated VideoDepthConfigPanel bundle captured and visually inspected at high resolution; MediaCardBody empty-state verified via JSDOM regression test)",
+    "liveCloudOrFfmpegExecution": "not executed (requires live desktop runtime and source video)",
+    "humanVisualReview": "pending"
+  }
+}

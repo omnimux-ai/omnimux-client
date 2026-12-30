@@ -144,6 +144,78 @@ function hasDrawableEdge(
   );
 }
 
+export interface PlanVideoDepthDraftInput {
+  videoNodeId: string;
+  videoPosition: { x: number; y: number };
+  videoNodeWidth: number;
+  parentGroupId?: string;
+  label?: string;
+  mode?: VideoDepthMode;
+  invert?: boolean;
+  sideBySide?: boolean;
+  currentNodes: VideoDepthGraphNode[];
+  createNodeId?: () => string;
+}
+
+/**
+ * 新建下游「深度视频」待生成草稿节点（Paradigm A）。
+ * 节点创建时为 empty + idle，由挂载在 ConfigPanelShell 的 VideoDepthConfigPanel 调整参数并触发执行。
+ */
+export function planVideoDepthDraft(
+  input: PlanVideoDepthDraftInput,
+): VideoDepthProvisionPlan {
+  const newNodeId =
+    input.createNodeId?.() ??
+    `node_depth_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const nodeLabel = input.label || '深度视频';
+  const position = findDerivedDownstreamPosition({
+    sourceNodeId: input.videoNodeId,
+    sourcePosition: input.videoPosition,
+    sourceNodeWidth: input.videoNodeWidth,
+    parentGroupId: input.parentGroupId,
+    currentNodes: input.currentNodes,
+    horizontalGap: VIDEO_DEPTH_DOWNSTREAM_GAP,
+  });
+
+  const newNode: VideoDepthCreatedNode = {
+    id: newNodeId,
+    type: 'material',
+    position,
+    selected: true,
+    ...(input.parentGroupId ? { parentId: input.parentGroupId, extent: 'parent' as const } : {}),
+    data: {
+      label: nodeLabel,
+      materialType: 'video',
+      nodeKind: 'import',
+      tool: 'import',
+      selectedTool: 'import',
+      status: 'empty',
+      executionStatus: 'idle',
+      origin: VIDEO_DEPTH_ORIGIN,
+      sourceVideoNodeId: input.videoNodeId,
+      depthMode: input.mode ?? 'fast',
+      depthInvert: input.invert ?? false,
+      depthSideBySide: input.sideBySide ?? false,
+      params: {},
+    },
+  };
+
+  const parentGroupPatch = buildParentGroupExpansionPatch(
+    input.currentNodes,
+    input.parentGroupId,
+    [newNode as any],
+    [],
+  );
+
+  return {
+    mode: 'create',
+    targetNodeId: newNodeId,
+    addNodes: [newNode],
+    addEdges: [edgeBetween(input.videoNodeId, newNodeId)],
+    nodePatches: parentGroupPatch ? [parentGroupPatch as VideoDepthNodePatch] : [],
+  };
+}
+
 export function planVideoDepthProvisioning(
   input: PlanVideoDepthProvisioningInput,
 ): VideoDepthProvisionPlan {

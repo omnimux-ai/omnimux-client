@@ -146,6 +146,8 @@ export interface ConfigPanelProps {
   onOpenResourcePicker?: (requestOrMode?: SlotPickRequest | 'add' | 'replace', targetSlotIndex?: number) => void;
   /** 唤起节点风格库选择弹窗。 */
   onOpenStyleLibrary?: () => void;
+  /** 触发注册表派生任务面板对应的节点级动作/重试逻辑。 */
+  onTriggerDerivedAction?: () => void;
 }
 
 import {
@@ -156,6 +158,7 @@ import { getModelVisuals } from './modelVisuals';
 import { ImportConfigPanelImpl, type ImportConfigPanelProps } from './ImportConfigPanel';
 import { resolveOriginConfigPanel, resolveConfigPanelShellWidth } from './originPanelRegistry';
 import '../../VideoTools/VideoUpscaleConfigPanel';
+import '../../VideoTools/VideoDepthConfigPanel';
 
 export { resolveConfigPanelShellWidth };
 
@@ -2125,6 +2128,7 @@ const ConfigPanel: React.FC<ConfigPanelProps> = (props) => {
           isSubmitting={props.isSubmitting}
           runtimeSettings={props.runtimeSettings}
           onOpenResourcePicker={props.onOpenResourcePicker}
+          onTriggerDerivedAction={props.onTriggerDerivedAction}
         />
       ) : kind === 'import' ? (
         <ImportConfigPanel

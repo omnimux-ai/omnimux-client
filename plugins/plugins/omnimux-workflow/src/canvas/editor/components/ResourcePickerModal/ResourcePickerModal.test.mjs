@@ -60,7 +60,7 @@ test('提交走 applyCanvasInputMutation / planResourcePickerCommit', () => {
 
 test('导入空态点击卡片唤起 fillImportNode，无私有 file input', () => {
   assert.match(emptySrc, /onImport\?:/);
-  assert.match(nodeSrc, /onImport=\{kind === 'import'/);
+  assert.match(nodeSrc, /onImport=\{!isDepthConfigNode && kind === 'import'/);
   assert.match(nodeSrc, /fillImportNode/);
   assert.equal(/type="file"/.test(emptySrc), false);
   assert.equal(/type="file"/.test(nodeSrc), false);
