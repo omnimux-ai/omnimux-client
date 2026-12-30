@@ -187,6 +187,7 @@ function printHelp() {
   profile recover-dev|accept-dev --recovery-dir <nas-batch-dir>
                                   恢复同批次 Dev，或在运行验收后确认切换
   path                            打印产品树 / 插件路径
+  release <subcmd> [options]      Agent 本地发布控制面（status/preflight/register/qualify/plan-promote/plan-rollout/plan-stop-bleed/execute-plan）
   prod-reset（yarn omnimux:prod-reset）
                                   清空本机正式版安装（用户场景复测）；默认 dry-run，加 --yes 执行
   dev-reset（yarn omnimux:dev-reset）
@@ -225,6 +226,12 @@ switch (cmd) {
     requireProduct()
     process.stdout.write(`product: ${productRoot}\nplugins: ${pluginsRoot}\nfork:    ${forkRoot}\n`)
     break
+  case 'release': {
+    const script = join(forkRoot, 'scripts/release-ctl.mjs')
+    const result = spawnSync(process.execPath, [script, ...rest], { cwd: repoRoot, env: process.env, stdio: 'inherit' })
+    process.exit(result.status === null ? 1 : result.status)
+    break
+  }
   case 'dev-reset': {
     const script = join(forkRoot, 'scripts/omnimux-dev-reset.sh')
     const result = spawnSync('bash', [script, ...rest], { cwd: forkRoot, env: process.env, stdio: 'inherit' })

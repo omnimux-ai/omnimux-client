@@ -1,18 +1,14 @@
 #!/usr/bin/env node
 /**
- * Reject any CDN publish whose version is not strictly newer than the live one.
- *
- * The distribution bucket is the production update source: `version-stable.json`
- * (and its beta/next siblings) tells every installed client which build is
- * current. Writing a version that is equal to or lower than the live one turns a
- * release into a production downgrade, so the guard is enforced by scripts —
- * both inside `r2-dist-sync.mjs upload` and as an explicit workflow preflight —
- * rather than by an operator reading the manifest.
+ * Reject any CDN publish whose version is not strictly newer than the live one,
+ * validate decoupled channel/version admission, guard monotonic same-version
+ * rollouts, and enforce audited emergency stop-bleed feed rollbacks.
  *
  * Usage:
  *   node scripts/verify-version-advance.mjs --version 2.0.24
- *   node scripts/verify-version-advance.mjs --version 2.0.24 --channel stable
- *   node scripts/verify-version-advance.mjs --version 2.0.24 --base-url https://dl.omnimux.ai
+ *   node scripts/verify-version-advance.mjs --version 2.0.24 --channel beta
+ *   node scripts/verify-version-advance.mjs --mode rollout --version 2.0.24 --channel stable --rollout-percentage 30
+ *   node scripts/verify-version-advance.mjs --mode stop-bleed --channel stable --expected-live-version 2.0.25 --version 2.0.24 --reason "critical startup crash"
  */
 
 import { fileURLToPath } from 'node:url'
@@ -93,6 +89,32 @@ export function channelForVersion(version) {
 }
 
 /**
+ * Validate whether a version may be promoted to the given target update channel.
+ *
+ * Decouples target channel from SemVer suffix for build-once / promote-many:
+ *   - `stable`: plain `x.y.z` only (no prerelease suffix).
+ *   - `beta`:   plain `x.y.z` (same-artifact promotion) OR `x.y.z-beta[.n]`.
+ *   - `next`:   plain `x.y.z` (same-artifact promotion) OR `x.y.z-next[.n]`.
+ * @param {string} version
+ * @param {string} channel
+ * @returns {'stable' | 'beta' | 'next'}
+ */
+export function assertChannelVersionCompatible(version, channel) {
+  if (!CHANNELS.includes(channel)) {
+    throw new Error(`unknown channel ${JSON.stringify(channel)}; use stable, beta, or next`)
+  }
+  const { prerelease } = parseVersion(version)
+  if (prerelease.length === 0) return channel
+  if (channel === 'stable') {
+    throw new Error(`${version} carries a prerelease suffix and cannot be promoted to stable`)
+  }
+  const [head, second] = prerelease
+  const validNumericSuffix = prerelease.length === 1 || (prerelease.length === 2 && /^(?:0|[1-9]\d*)$/u.test(second))
+  if (head === channel && validNumericSuffix) return channel
+  throw new Error(`${version} is incompatible with target channel ${channel}`)
+}
+
+/**
  * Throw unless `candidate` is strictly newer than `live`.
  * @param {string} candidate Version about to be published.
  * @param {string} live Version currently served by the CDN.
@@ -105,6 +127,182 @@ export function assertVersionAdvances(candidate, live) {
     )
   }
   return { candidate, live, comparison }
+}
+
+/**
+ * Parse a rollout percentage integer strictly within 0..100.
+ * @param {number | string} value
+ * @returns {number}
+ */
+export function parseRolloutPercentage(value) {
+  let percentage
+  if (typeof value === 'number') {
+    percentage = value
+  } else if (typeof value === 'string' && /^(?:0|[1-9]\d*)$/u.test(value.trim())) {
+    percentage = Number(value.trim())
+  } else {
+    percentage = Number.NaN
+  }
+  if (!Number.isInteger(percentage) || percentage < 0 || percentage > 100) {
+    throw new Error(`rolloutPercentage must be an integer between 0 and 100 (received ${String(value)})`)
+  }
+  return percentage
+}
+
+/**
+ * Guard monotonic same-version rollout updates (`10 -> 30 -> 100`).
+ * Rejects missing v2 manifests, live version mismatches, decreases, and artifact drift.
+ */
+export function assertMonotonicRollout({ candidateVersion, candidateRollout, candidateArtifacts, liveManifest }) {
+  parseVersion(candidateVersion)
+  const afterPercentage = parseRolloutPercentage(candidateRollout)
+  if (!liveManifest || liveManifest.source !== 'v2' || !liveManifest.manifest) {
+    throw new Error('monotonic rollout requires a live Manifest v2 entry for this channel')
+  }
+  if (liveManifest.version !== candidateVersion) {
+    throw new Error(
+      `rollout version mismatch: live version is ${liveManifest.version}, expected ${candidateVersion} (rollout only adjusts an already-published version)`,
+    )
+  }
+  const rawBefore = liveManifest.manifest.rollout?.percentage
+  const beforePercentage = rawBefore === undefined ? 100 : parseRolloutPercentage(rawBefore)
+  if (afterPercentage < beforePercentage) {
+    throw new Error(
+      `rollout percentage cannot decrease from ${String(beforePercentage)}% to ${String(afterPercentage)}%; use stop-bleed rollback instead of lowering rollout`,
+    )
+  }
+  if (candidateArtifacts !== undefined && candidateArtifacts !== null) {
+    const liveArtifacts = liveManifest.manifest.artifacts ?? {}
+    for (const [target, expected] of Object.entries(candidateArtifacts)) {
+      const actual = liveArtifacts[target]
+      if (!actual) {
+        throw new Error(`rollout artifact drift: live manifest is missing target ${target}`)
+      }
+      const expectedSha = String(expected.sha256 ?? '').trim().toLowerCase()
+      const actualSha = String(actual.sha256 ?? '').trim().toLowerCase()
+      if (actual.url !== expected.url || actualSha !== expectedSha || actual.size !== expected.size) {
+        throw new Error(`rollout artifact drift detected for ${target}: live artifact does not match candidate`)
+      }
+    }
+    for (const target of Object.keys(liveArtifacts)) {
+      if (!Object.hasOwn(candidateArtifacts, target)) {
+        throw new Error(`rollout artifact drift: live manifest contains unexpected extra target ${target}`)
+      }
+    }
+  }
+  return {
+    version: candidateVersion,
+    beforePercentage,
+    afterPercentage,
+    changed: afterPercentage > beforePercentage,
+  }
+}
+
+/**
+ * Guard audited emergency feed stop-bleed rollbacks.
+ * Already-updated clients never auto-downgrade; this only stops un-updated clients
+ * from receiving the faulty version until a higher forward-fix ships.
+ */
+export function assertStopBleedRollback({ targetVersion, expectedLiveVersion, liveManifest, reason }) {
+  parseVersion(targetVersion)
+  parseVersion(expectedLiveVersion)
+  const trimmedReason = typeof reason === 'string' ? reason.trim() : ''
+  if (trimmedReason.replace(/\s+/gu, '').length < 10) {
+    throw new Error('stop-bleed rollback requires an explicit --reason (at least 10 non-whitespace characters)')
+  }
+  if (!liveManifest) {
+    throw new Error('stop-bleed rollback requires an existing live channel manifest')
+  }
+  if (liveManifest.version !== expectedLiveVersion) {
+    throw new Error(
+      `stop-bleed live version mismatch: live is ${liveManifest.version}, expected ${expectedLiveVersion} (possible concurrent publish drift)`,
+    )
+  }
+  if (compareVersions(targetVersion, expectedLiveVersion) >= 0) {
+    throw new Error(
+      `stop-bleed rollback must target a strictly older version than ${expectedLiveVersion} (got ${targetVersion})`,
+    )
+  }
+  return {
+    expectedLiveVersion,
+    targetVersion,
+    reason: trimmedReason,
+  }
+}
+
+async function fetchManifestPayload({ url, channel, expectV2, fetchImpl, timeoutMs }) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  let response
+  try {
+    response = await fetchImpl(url, {
+      headers: { 'cache-control': 'no-cache', pragma: 'no-cache' },
+      signal: controller.signal,
+    })
+  } finally {
+    clearTimeout(timer)
+  }
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error(`GET ${url} failed: HTTP ${String(response.status)} ${response.statusText}`)
+  let manifest
+  try {
+    manifest = await response.json()
+  } catch (cause) {
+    throw new Error(`GET ${url} returned invalid JSON`, { cause })
+  }
+  if (typeof manifest?.version !== 'string' || manifest.version.length === 0) {
+    throw new Error(`GET ${url} is missing a version field`)
+  }
+  if (expectV2 && manifest.schemaVersion !== 2) {
+    throw new Error(`GET ${url} does not declare schemaVersion 2`)
+  }
+  if (expectV2 && manifest.product !== 'omnimux') {
+    throw new Error(`GET ${url} reports product ${String(manifest.product)}, expected omnimux`)
+  }
+  if (manifest.channel !== undefined && manifest.channel !== channel) {
+    throw new Error(`GET ${url} reports channel ${String(manifest.channel)}, expected ${channel}`)
+  }
+  if (expectV2 && manifest.channel !== channel) {
+    throw new Error(`GET ${url} is missing expected channel ${channel}`)
+  }
+  parseVersion(manifest.version)
+  return manifest
+}
+
+/**
+ * Fetch the active live channel manifest, querying both v2 and legacy v1 in
+ * parallel to detect v1/v2 skew (returning whichever reports the higher SemVer,
+ * preferring v2 on ties). Non-404 errors and malformed JSON fail closed.
+ */
+export async function fetchLiveManifest({ channel, baseUrl = DEFAULT_BASE_URL, fetchImpl = fetch, timeoutMs = 20_000 }) {
+  if (!CHANNELS.includes(channel)) throw new Error(`unknown channel ${JSON.stringify(channel)}; use stable, beta, or next`)
+  const origin = baseUrl.replace(/\/$/u, '')
+  const bust = String(Date.now())
+  const [v2, v1] = await Promise.all([
+    fetchManifestPayload({
+      url: `${origin}/api/desktop/v2/${channel}.json?verify=${bust}`,
+      channel,
+      expectV2: true,
+      fetchImpl,
+      timeoutMs,
+    }),
+    fetchManifestPayload({
+      url: `${origin}/api/desktop/version-${channel}.json?verify=${bust}`,
+      channel,
+      expectV2: false,
+      fetchImpl,
+      timeoutMs,
+    }),
+  ])
+  if (v2 !== null && v1 !== null) {
+    if (compareVersions(v1.version, v2.version) > 0) {
+      return { source: 'v1', version: v1.version, channel, manifest: v1, skewedFromV2: v2.version }
+    }
+    return { source: 'v2', version: v2.version, channel, manifest: v2, ...(v1.version !== v2.version ? { skewedFromV1: v1.version } : {}) }
+  }
+  if (v2 !== null) return { source: 'v2', version: v2.version, channel, manifest: v2 }
+  if (v1 !== null) return { source: 'v1', version: v1.version, channel, manifest: v1 }
+  return null
 }
 
 async function fetchChannelManifestVersion({ url, channel, fetchImpl, timeoutMs }) {
@@ -189,12 +387,22 @@ export async function assertRemoteVersionAdvances({ version, channel, baseUrl = 
 function parseArgs(argv) {
   const value = flag => {
     const index = argv.indexOf(flag)
-    return index === -1 ? undefined : argv[index + 1]
+    if (index === -1) return undefined
+    const next = argv[index + 1]
+    if (next === undefined || next.startsWith('--')) {
+      throw new Error(`${flag} requires a value`)
+    }
+    return next
   }
   return {
+    mode: value('--mode') ?? 'publish',
     version: value('--version'),
     channel: value('--channel'),
+    rolloutPercentage: value('--rollout-percentage'),
+    expectedLiveVersion: value('--expected-live-version'),
+    reason: value('--reason'),
     baseUrl: value('--base-url') ?? process.env.OMNIMUX_DIST_BASE_URL ?? DEFAULT_BASE_URL,
+    json: argv.includes('--json'),
   }
 }
 
@@ -202,7 +410,57 @@ async function main() {
   const args = parseArgs(process.argv.slice(2))
   if (!args.version) throw new Error('--version is required')
   const channel = args.channel ?? channelForVersion(args.version)
-  await assertRemoteVersionAdvances({ version: args.version, channel, baseUrl: args.baseUrl })
+  let result
+  if (args.mode === 'publish') {
+    assertChannelVersionCompatible(args.version, channel)
+    result = {
+      ok: true,
+      mode: 'publish',
+      channel,
+      ...(await assertRemoteVersionAdvances({
+        version: args.version,
+        channel,
+        baseUrl: args.baseUrl,
+        log: args.json ? () => undefined : console.log,
+      })),
+    }
+  } else if (args.mode === 'rollout') {
+    if (args.rolloutPercentage === undefined) throw new Error('--rollout-percentage is required for --mode rollout')
+    assertChannelVersionCompatible(args.version, channel)
+    const liveManifest = await fetchLiveManifest({ channel, baseUrl: args.baseUrl })
+    result = {
+      ok: true,
+      mode: 'rollout',
+      channel,
+      ...assertMonotonicRollout({
+        candidateVersion: args.version,
+        candidateRollout: args.rolloutPercentage,
+        liveManifest,
+      }),
+    }
+  } else if (args.mode === 'stop-bleed') {
+    if (!args.expectedLiveVersion) throw new Error('--expected-live-version is required for --mode stop-bleed')
+    assertChannelVersionCompatible(args.version, channel)
+    const liveManifest = await fetchLiveManifest({ channel, baseUrl: args.baseUrl })
+    result = {
+      ok: true,
+      mode: 'stop-bleed',
+      channel,
+      ...assertStopBleedRollback({
+        targetVersion: args.version,
+        expectedLiveVersion: args.expectedLiveVersion,
+        liveManifest,
+        reason: args.reason,
+      }),
+    }
+  } else {
+    throw new Error(`unknown --mode ${JSON.stringify(args.mode)}; use publish, rollout, or stop-bleed`)
+  }
+  if (args.json) {
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+  } else if (args.mode !== 'publish') {
+    console.log(`CDN ${args.mode} guard passed (${channel}): ${JSON.stringify(result)}`)
+  }
 }
 
 const invokedPath = process.argv[1]
