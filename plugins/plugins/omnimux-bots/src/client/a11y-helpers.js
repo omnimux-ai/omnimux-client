@@ -128,6 +128,5 @@ export const BOT_COLOR_KEYS = Object.freeze({
 
 export function resolveBotColorLabel(swatch, t) {
   if (!swatch) return t('colorNone')
-  const key = BOT_COLOR_KEYS[swatch]
-  return key ? t(key) : swatch
+  return Object.hasOwn(BOT_COLOR_KEYS, swatch) ? t(BOT_COLOR_KEYS[swatch]) : swatch
 }

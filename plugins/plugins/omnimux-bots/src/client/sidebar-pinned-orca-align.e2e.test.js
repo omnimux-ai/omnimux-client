@@ -868,8 +868,12 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
   const darkHoverMatch = css.match(
     /body\[data-ds-dark-theme\]\s+button\.omx-bot-ctx-item\.omx-bot-ctx-danger:hover:not\(:disabled\):not\(\[aria-disabled='true'\]\),\s*body\[data-ds-dark-theme\]\s+button\.omx-bot-ctx-item\.omx-bot-ctx-danger:focus-visible\s*\{([^}]+)\}/,
   )
+  const permHoverMatch = css.match(
+    /button\.omx-perm-item\[data-danger='true'\]:not\(\[data-selected='true'\]\):hover:not\(:disabled\):not\(\[aria-disabled='true'\]\),\s*button\.omx-perm-item\[data-danger='true'\]:not\(\[data-selected='true'\]\):focus-visible\s*\{([^}]+)\}/,
+  )
   assert.ok(lightHoverMatch, 'styles.css must define light hover/focus-visible rule for danger context menu item')
   assert.ok(darkHoverMatch, 'styles.css must define dark hover/focus-visible rule for danger context menu item')
+  assert.ok(permHoverMatch, 'styles.css must define hover/focus-visible danger background for permission menu item')
   const probe = runStyleDomProbe({
     name: 'bots-l2-opaque-non-darwin',
     styles: `
@@ -888,6 +892,8 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
         --dsw-alias-interactive-bg-hover-danger: rgba(236, 19, 19, 0.05);
         --dsw-alias-state-business-primary: rgb(65, 118, 230);
         --omnimux-accent-ring: rgb(79, 70, 229);
+        --omnimux-accent-container: rgba(79, 70, 229, 0.11);
+        --omnimux-accent-on-container: rgb(67, 56, 202);
       }
       body[data-ds-dark-theme="true"] {
         --dsw-specific-menu: rgba(48, 49, 54, 0.64);
@@ -900,11 +906,14 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
         --dsw-alias-interactive-bg-hover-danger: rgba(242, 90, 90, 0.15);
         --dsw-alias-state-business-primary: rgb(122, 170, 255);
         --omnimux-accent-ring: rgb(155, 150, 246);
+        --omnimux-accent-container: rgba(176, 178, 255, 0.17);
+        --omnimux-accent-on-container: rgb(206, 206, 255);
       }
       ${buttonCss}
       ${css}
       #probe-ctx-danger-hover { ${lightHoverMatch[1]} }
       body[data-ds-dark-theme="true"] #probe-ctx-danger-hover { ${darkHoverMatch[1]} }
+      #probe-perm-item-hover { ${permHoverMatch[1]} }
     `,
     viewportHeight: 800,
     html: `
@@ -920,6 +929,14 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
         <button type="button" class="button omx-perm-item" data-danger="true" id="probe-perm-item">
           <span class="omx-perm-icon" id="probe-perm-icon">!</span>
           <span class="omx-perm-item-copy"><span class="omx-perm-item-name" id="probe-perm-name">完全访问</span></span>
+        </button>
+        <button type="button" class="button omx-perm-item" data-danger="true" id="probe-perm-item-hover">
+          <span class="omx-perm-icon" id="probe-perm-hover-icon">!</span>
+          <span class="omx-perm-item-copy"><span class="omx-perm-item-name" id="probe-perm-hover-name">完全访问</span></span>
+        </button>
+        <button type="button" class="button omx-perm-item" data-danger="true" data-selected="true" id="probe-perm-item-selected">
+          <span class="omx-perm-icon" id="probe-perm-selected-icon">!</span>
+          <span class="omx-perm-item-copy"><span class="omx-perm-item-name" id="probe-perm-selected-name">完全访问</span></span>
         </button>
       </div>
       <div class="omx-avatar-popover" id="probe-av-popover">
@@ -970,6 +987,13 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
         const permSectionColor = parseColor(getComputedStyle(document.getElementById('probe-perm-section')).color)
         const permItemNameColor = parseColor(getComputedStyle(document.getElementById('probe-perm-name')).color)
         const permItemIconColor = parseColor(getComputedStyle(document.getElementById('probe-perm-icon')).color)
+        const permHoverBtn = document.getElementById('probe-perm-item-hover')
+        const permHoverBgRaw = parseColor(getComputedStyle(permHoverBtn).backgroundColor)
+        const permHoverBg = permHoverBgRaw && permHoverBgRaw.a < 1 ? compositeOver(permHoverBgRaw, permMenuBg) : (permHoverBgRaw || permMenuBg)
+        const permHoverNameColor = parseColor(getComputedStyle(document.getElementById('probe-perm-hover-name')).color)
+        const permHoverIconColor = parseColor(getComputedStyle(document.getElementById('probe-perm-hover-icon')).color)
+        const permSelectedNameRaw = getComputedStyle(document.getElementById('probe-perm-selected-name')).color
+        const permSelectedIconRaw = getComputedStyle(document.getElementById('probe-perm-selected-icon')).color
         const swatchShadow = getComputedStyle(document.getElementById('probe-ctx-swatch')).boxShadow
         const avatarSwatchShadow = getComputedStyle(document.getElementById('probe-av-swatch')).boxShadow
         const profileDotShadow = getComputedStyle(document.getElementById('probe-profile-dot')).boxShadow
@@ -984,6 +1008,10 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
           permSectionContrast: contrast(permSectionColor, permMenuBg),
           permItemNameContrast: contrast(permItemNameColor, permMenuBg),
           permItemIconContrast: contrast(permItemIconColor, permMenuBg),
+          permHoverNameContrast: contrast(permHoverNameColor, permHoverBg),
+          permHoverIconContrast: contrast(permHoverIconColor, permHoverBg),
+          permSelectedNameRaw,
+          permSelectedIconRaw,
         }
       }
       return {
@@ -1015,6 +1043,9 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
     assert.ok(res.permSectionContrast >= 4.5, `${mode}: perm menu danger section label contrast ${res.permSectionContrast.toFixed(2)} must be >= 4.5:1`)
     assert.ok(res.permItemNameContrast >= 4.5, `${mode}: perm menu danger item name contrast ${res.permItemNameContrast.toFixed(2)} must be >= 4.5:1`)
     assert.ok(res.permItemIconContrast >= 4.5, `${mode}: perm menu danger item icon contrast ${res.permItemIconContrast.toFixed(2)} must be >= 4.5:1`)
+    assert.ok(res.permHoverNameContrast >= 4.5, `${mode}: perm menu danger hover item name contrast ${res.permHoverNameContrast.toFixed(2)} must be >= 4.5:1`)
+    assert.ok(res.permHoverIconContrast >= 4.5, `${mode}: perm menu danger hover item icon contrast ${res.permHoverIconContrast.toFixed(2)} must be >= 4.5:1`)
+    assert.equal(res.permSelectedNameRaw, res.permSelectedIconRaw, `${mode}: selected danger perm item name must match icon accent color`)
   }
 })
 
@@ -1149,9 +1180,13 @@ test('Bot avatar popover and inspector color pickers localize all 19 swatch labe
   const h = mountSidebar(t)
   const { React, root, dom, mod } = h
   const doc = dom.window.document
-  const { DEFAULT_BOT_COLORS, BOT_COLOR_KEYS, BotAvatarPopover, BotInspector, zh, en } = mod
+  const { DEFAULT_BOT_COLORS, BOT_COLOR_KEYS, resolveBotColorLabel, BotAvatarPopover, BotInspector, zh, en } = mod
   const tZh = makeTranslator(zh)
   const tEn = makeTranslator(en)
+
+  assert.equal(resolveBotColorLabel('toString', tZh), 'toString')
+  assert.equal(resolveBotColorLabel('constructor', tZh), 'constructor')
+  assert.equal(resolveBotColorLabel('', tZh), '默认无色')
 
   assert.equal(DEFAULT_BOT_COLORS.length, 19)
   assert.deepEqual(Object.keys(BOT_COLOR_KEYS).sort(), [...DEFAULT_BOT_COLORS].sort())

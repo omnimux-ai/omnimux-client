@@ -8,9 +8,9 @@
 ## 改动范围
 
 - `plugins/plugins/omnimux-bots/src/client/locales/core.js`：保留既有 6 个颜色键，补齐其余 14 个 `DEFAULT_BOT_COLORS` 对应的中英文名称。
-- `plugins/plugins/omnimux-bots/src/client/a11y-helpers.js`：导出 `BOT_COLOR_KEYS` 与 `resolveBotColorLabel(swatch, t)`，统一解析色块展示与无障碍标签。
+- `plugins/plugins/omnimux-bots/src/client/a11y-helpers.js`：导出 `BOT_COLOR_KEYS` 与 `resolveBotColorLabel(swatch, t)`（使用 `Object.hasOwn` 防止原型键误匹配），统一解析色块展示与无障碍标签。
 - `plugins/plugins/omnimux-bots/src/client/BotAvatarPopover.jsx` 与 `plugins/plugins/omnimux-bots/src/client/inspector.jsx`：复用 `.omx-bot-section-color-head` 与 `.omx-bot-section-color-value` 展示当前选中色名称，并为全部 19 枚色块补充本地化 `aria-label` 与 `title`。
-- `plugins/plugins/omnimux-bots/src/client/styles.css`：仅使用允许列表中的 `--dsw-*` 变量通过 `color-mix()` 提升 L2 菜单危险项（`.omx-bot-ctx-danger` 及悬停/聚焦态）与权限菜单危险态前景对比度：暗色使用 `72% --dsw-alias-state-error-primary + 28% --dsw-static-red-100`（`4.24:1` → `5.51:1` 静止、`3.53:1` → `4.58:1` 悬停），浅色使用 `85% --dsw-alias-state-error-primary + 15% --dsw-static-red-900`（`4.4976:1` → `5.33:1` 静止、`4.15:1` → `4.91:1` 悬停）。
+- `plugins/plugins/omnimux-bots/src/client/styles.css`：仅使用允许列表中的 `--dsw-*` 变量通过 `color-mix()` 提升 L2 菜单危险项（`.omx-bot-ctx-danger` 及悬停/聚焦态）与权限菜单危险态前景对比度（并为未选中的权限危险项悬停/聚焦补齐 `--dsw-alias-interactive-bg-hover-danger` 背景，以及限定 `.omx-perm-item[data-danger='true']:not([data-selected='true']) .omx-perm-item-name` 避免覆盖选中态 `--omnimux-accent-on-container`）：暗色使用 `72% --dsw-alias-state-error-primary + 28% --dsw-static-red-100`（`4.24:1` → `5.51:1` 静止、`3.53:1` → `4.58:1` 悬停），浅色使用 `85% --dsw-alias-state-error-primary + 15% --dsw-static-red-900`（`4.4976:1` → `5.33:1` 静止、`4.15:1` → `4.91:1` 悬停）。
 - `plugins/plugins/omnimux-bots/src/client/sidebar-pinned-orca-align.e2e.test.js`：将 `#1603` 探针危险项对比度门槛收紧至 `>= 4.5:1`（覆盖静止、悬停/聚焦与权限菜单危险前景，兼容 Chromium `color(srgb ...)` 返回值），并新增 19 色中英文标签、tooltip、读屏文案与选中回显回归测试。
 
 ## 回归验证

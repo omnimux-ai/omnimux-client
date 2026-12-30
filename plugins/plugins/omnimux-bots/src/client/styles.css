@@ -4427,11 +4427,16 @@ body[data-ds-dark-theme] .omx-perm-section-label {
   color: var(--omnimux-accent-on-container);
 }
 
-.omx-perm-item[data-danger='true'] .omx-perm-item-name {
+button.omx-perm-item[data-danger='true']:not([data-selected='true']):hover:not(:disabled):not([aria-disabled='true']),
+button.omx-perm-item[data-danger='true']:not([data-selected='true']):focus-visible {
+  background: var(--dsw-alias-interactive-bg-hover-danger);
+}
+
+.omx-perm-item[data-danger='true']:not([data-selected='true']) .omx-perm-item-name {
   color: var(--omx-danger-text, color-mix(in srgb, var(--dsw-alias-state-error-primary) 85%, var(--dsw-static-red-900)));
 }
 
-body[data-ds-dark-theme] .omx-perm-item[data-danger='true'] .omx-perm-item-name {
+body[data-ds-dark-theme] .omx-perm-item[data-danger='true']:not([data-selected='true']) .omx-perm-item-name {
   --omx-danger-text: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, var(--dsw-static-red-100));
 }
 
