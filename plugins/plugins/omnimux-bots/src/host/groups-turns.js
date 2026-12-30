@@ -23,13 +23,16 @@ import {
   invitationId,
 } from './room-posts.js'
 import {
+  PARTIAL_PREVIEW_MAX,
   TERMINAL_STATUSES,
+  classifyGroupStop,
   errorTextOf,
   groupBook,
   isUnsupportedMediaError,
   normalizeRoomFiles,
   parseBotText,
   parseMentions,
+  sanitizeSingleLine,
 } from './groups-helpers.js'
 
 export function createGroupTurns({
@@ -94,12 +97,16 @@ export function createGroupTurns({
           waiter.jobs.observe(event)
           const result = waiter.jobs.result()
           if (result) {
-            if (result.status === 'running') return waiter.waitForJob(result.deadline)
+            if (result.status === 'running') {
+              if (!result.following && Array.isArray(waiter.chunks)) waiter.chunks.length = 0
+              return waiter.waitForJob(result.deadline)
+            }
             return await waiter.settle(result)
           }
         }
         if (kind === 'turn/start') {
           waiter.bound = false
+          if (Array.isArray(waiter.chunks)) waiter.chunks.length = 0
           delete waiter.claimedTurn
           delete waiter.claimedId
           return
@@ -131,11 +138,13 @@ export function createGroupTurns({
           const status = stoppedByTurnGuard || kind === 'turn/cancelled' || reasonKind === 'aborted'
             ? 'stopped'
             : (kind === 'turn/error' || reasonKind === 'error' || reasonKind === 'blocked' ? 'failed' : 'done')
+          const partialText = waiter.chunks.join('') || (typeof event.text === 'string' ? event.text : '')
+          const defaultStopError = (kind === 'turn/cancelled' || reasonKind === 'aborted') ? 'Cancelled upstream' : undefined
           await waiter.settle({
             status,
-            text: stoppedByTurnGuard ? '' : (waiter.chunks.join('') || (typeof event.text === 'string' ? event.text : '')),
-            error: stoppedByTurnGuard ? 'Stopped' : (event.error ?? event.data?.reason?.error ?? undefined),
-            ...(stoppedByTurnGuard ? { stoppedByRequest: true } : {}),
+            text: stoppedByTurnGuard ? '' : partialText,
+            error: stoppedByTurnGuard ? 'Stopped' : (event.error ?? event.data?.reason?.error ?? defaultStopError),
+            ...(stoppedByTurnGuard ? { stoppedByRequest: true, ...(partialText ? { partialText } : {}) } : {}),
           })
         }
       } catch (error) {
@@ -236,7 +245,15 @@ export function createGroupTurns({
           }).catch(error => warn('Discarded active group turn settlement failed', error))
           return
         }
-        const stopped = db.stopWork(work.workId, { reason: 'Discarded from inbox', by: 'system' })
+        const byUser = stoppedByGuard || isMemberStopping(src.roomId, src.botId)
+        const stopped = db.stopWork(work.workId, {
+          reason: byUser ? 'Stopped by request' : 'Discarded from inbox',
+          by: byUser ? 'user' : 'system',
+          resultMeta: {
+            stopCause: byUser ? 'user' : 'inbox_discarded',
+            stopReason: byUser ? 'Stopped by request' : 'Discarded from inbox',
+          },
+        })
         for (const pId of stopped?.wokenParents ?? []) {
           const pw = db.getWork(pId)
           if (pw?.kind === 'room_work' && pw.originKind === 'group') void scheduleGroupParentWake(pId)
@@ -497,12 +514,18 @@ export function createGroupTurns({
       const retryTextOnlyFallback = async () => {
         turnState.mediaFallbackTried = true
         const poisonedSid = activeMemberSessionId
+        const fallbackPartial = sessionWaiters.get(poisonedSid)?.chunks?.join('') ?? ''
         sessionWaiters.delete(poisonedSid)
         const freshRoom = findRoom(getState(), roomId) ?? latestRoomSnap
         const nextSid = await ensureMemberSession(freshRoom, bot, { forceRotateFrom: poisonedSid })
         if (!isCurrent() || turnState.settled || abortController.signal.aborted) {
           if (!turnState.settled) {
-            await finalizeTurn({ status: 'stopped', error: 'Stopped during media fallback', stoppedByRequest: true })
+            await finalizeTurn({
+              status: 'stopped',
+              error: 'Stopped during media fallback',
+              stoppedByRequest: true,
+              ...(fallbackPartial ? { partialText: fallbackPartial } : {}),
+            })
           }
           return
         }
@@ -523,8 +546,15 @@ export function createGroupTurns({
         clearJobTimer()
         jobDeadline = deadline
         const expire = () => {
-          if (!runtime.disposed && !turnState.settled && sessionWaiters.get(activeMemberSessionId)?.key === deliveryKey) {
-            return finalizeTurn({ status: 'stopped', stoppedByJob: true, error: 'Background job reply timed out' })
+          const waiter = sessionWaiters.get(activeMemberSessionId)
+          if (!runtime.disposed && !turnState.settled && waiter?.key === deliveryKey) {
+            const partialText = waiter.jobs?.partialText?.() || waiter.chunks?.join('') || ''
+            return finalizeTurn({
+              status: 'stopped',
+              stoppedByJob: true,
+              error: 'Background job reply timed out',
+              ...(partialText ? { partialText } : {}),
+            })
           }
         }
         const remaining = deadline - Date.now()
@@ -544,7 +574,7 @@ export function createGroupTurns({
         })
       })
 
-      const commitTurn = async ({ status = 'done', text = '', error, stoppedByRequest = false, stoppedByJob = false } = {}) => {
+      const commitTurn = async ({ status = 'done', text = '', error, stoppedByRequest = false, stoppedByJob = false, partialText } = {}) => {
         if (turnState.settled || runtime.disposed) return
         if (!isCurrent() && status !== 'stopped') {
           status = 'stopped'
@@ -561,6 +591,15 @@ export function createGroupTurns({
         if (sessionWaiters.get(activeMemberSessionId)?.key === deliveryKey) sessionWaiters.delete(activeMemberSessionId)
 
       const parsed = parseBotText(text)
+      const stopDiag = status === 'stopped'
+        ? (() => {
+            const { stopCause, stopReason } = classifyGroupStop({ stoppedByRequest, stoppedByJob, error })
+            const partialParsed = partialText !== undefined ? parseBotText(partialText) : parsed
+            const rawPartial = partialParsed.passed ? '' : (partialParsed.text || (partialText ?? text))
+            const partialPreview = sanitizeSingleLine(rawPartial, PARTIAL_PREVIEW_MAX)
+            return { stopCause, stopReason, partialPreview }
+          })()
+        : null
       const currentRoom = findRoom(getState(), roomId)
       let loggedRow = null
 
@@ -627,6 +666,9 @@ export function createGroupTurns({
           fromName: bot.name,
           text: '[Stopped]',
           kind: 'stopped',
+          stopCause: stopDiag.stopCause,
+          stopReason: stopDiag.stopReason,
+          ...(stopDiag.partialPreview ? { partialPreview: stopDiag.partialPreview } : {}),
           route: roomVisible(),
           ...(callId ? { callId } : {}),
         }, stoppedByRequest)
@@ -645,7 +687,15 @@ export function createGroupTurns({
         const db = coordDb()
         try {
           if (status === 'stopped') {
-            const res = db.stopWork(workId, { reason: errorTextOf(error, 'Stopped'), by: stoppedByJob ? 'system' : 'user' })
+            const res = db.stopWork(workId, {
+              reason: stopDiag.stopReason,
+              by: stopDiag.stopCause === 'user' ? 'user' : 'system',
+              resultMeta: {
+                stopCause: stopDiag.stopCause,
+                stopReason: stopDiag.stopReason,
+                ...(stopDiag.partialPreview ? { partialPreview: stopDiag.partialPreview } : {}),
+              },
+            })
             for (const pId of res?.wokenParents ?? []) {
               const pw = db.getWork(pId)
               if (pw?.kind === 'room_work' && pw.originKind === 'group') wokenGroupParents.push(pId)

@@ -20,8 +20,19 @@ export type ViewerKey =
   | 'mediaViewer.history.partialFailed'
   | 'mediaViewer.kind.image' | 'mediaViewer.kind.video'
   | 'mediaViewer.cost.estimated' | 'mediaViewer.cost.unit' | 'mediaViewer.cost.hint'
-  | 'mediaViewer.view.canvas' | 'mediaViewer.view.highlights'
+  | 'mediaViewer.view.canvas' | 'mediaViewer.view.highlights' | 'mediaViewer.view.inspiration'
   | 'mediaViewer.filter.all' | 'mediaViewer.filter.image' | 'mediaViewer.filter.video'
+  | 'mediaViewer.promptLibrary.search' | 'mediaViewer.promptLibrary.style'
+  | 'mediaViewer.promptLibrary.subject' | 'mediaViewer.promptLibrary.reset'
+  | 'mediaViewer.promptLibrary.quickFill' | 'mediaViewer.promptLibrary.usePrompt'
+  | 'mediaViewer.promptLibrary.copyPrompt' | 'mediaViewer.promptLibrary.copied'
+  | 'mediaViewer.promptLibrary.openSource' | 'mediaViewer.promptLibrary.promptLabel'
+  | 'mediaViewer.promptLibrary.loadMore' | 'mediaViewer.promptLibrary.loading'
+  | 'mediaViewer.promptLibrary.loadFailed' | 'mediaViewer.promptLibrary.loadFailedDesc'
+  | 'mediaViewer.promptLibrary.retry' | 'mediaViewer.promptLibrary.empty'
+  | 'mediaViewer.promptLibrary.emptyDesc' | 'mediaViewer.promptLibrary.browse'
+  | 'mediaViewer.promptLibrary.prev' | 'mediaViewer.promptLibrary.next'
+  | 'mediaViewer.promptLibrary.previewLabel'
   | 'mediaViewer.lineage.toggle' | 'mediaViewer.lineage.title'
   | 'mediaViewer.lineage.prompt' | 'mediaViewer.lineage.noPrompt'
   | 'mediaViewer.lineage.params' | 'mediaViewer.lineage.references' | 'mediaViewer.lineage.noReferences'
@@ -116,9 +127,31 @@ export const zh: Record<ViewerKey, string> = {
   'mediaViewer.cost.hint': '仅供参考，实际消耗以结算为准',
   'mediaViewer.view.canvas': '画布',
   'mediaViewer.view.highlights': '画廊',
+  'mediaViewer.view.inspiration': '灵感',
   'mediaViewer.filter.all': '全部',
   'mediaViewer.filter.image': '图片',
   'mediaViewer.filter.video': '视频',
+  'mediaViewer.promptLibrary.search': '搜索提示词',
+  'mediaViewer.promptLibrary.style': '风格',
+  'mediaViewer.promptLibrary.subject': '题材',
+  'mediaViewer.promptLibrary.reset': '重置',
+  'mediaViewer.promptLibrary.quickFill': '填入输入框',
+  'mediaViewer.promptLibrary.usePrompt': '使用此提示词',
+  'mediaViewer.promptLibrary.copyPrompt': '复制提示词',
+  'mediaViewer.promptLibrary.copied': '已复制',
+  'mediaViewer.promptLibrary.openSource': '查看原帖',
+  'mediaViewer.promptLibrary.promptLabel': '提示词',
+  'mediaViewer.promptLibrary.loadMore': '加载更多',
+  'mediaViewer.promptLibrary.loading': '正在加载提示词库',
+  'mediaViewer.promptLibrary.loadFailed': '云端提示词库加载失败',
+  'mediaViewer.promptLibrary.loadFailedDesc': '暂时无法连接云端目录，你仍可在下方输入框直接输入描述提交任务',
+  'mediaViewer.promptLibrary.retry': '重试',
+  'mediaViewer.promptLibrary.empty': '暂无匹配的提示词',
+  'mediaViewer.promptLibrary.emptyDesc': '当前筛选条件下没有结果，可以调整条件或重置查看全部内容',
+  'mediaViewer.promptLibrary.browse': '浏览提示词库',
+  'mediaViewer.promptLibrary.prev': '上一条',
+  'mediaViewer.promptLibrary.next': '下一条',
+  'mediaViewer.promptLibrary.previewLabel': '提示词预览',
   'mediaViewer.lineage.toggle': '素材详情',
   'mediaViewer.lineage.title': '素材详情',
   'mediaViewer.lineage.prompt': '提示词',
@@ -286,9 +319,31 @@ export const en: Record<ViewerKey, string> = {
   'mediaViewer.cost.hint': 'Estimate only; final charge is settled at billing',
   'mediaViewer.view.canvas': 'Canvas',
   'mediaViewer.view.highlights': 'Highlights',
+  'mediaViewer.view.inspiration': 'Prompts',
   'mediaViewer.filter.all': 'All',
   'mediaViewer.filter.image': 'Images',
   'mediaViewer.filter.video': 'Videos',
+  'mediaViewer.promptLibrary.search': 'Search prompts',
+  'mediaViewer.promptLibrary.style': 'Style',
+  'mediaViewer.promptLibrary.subject': 'Subject',
+  'mediaViewer.promptLibrary.reset': 'Reset',
+  'mediaViewer.promptLibrary.quickFill': 'Use prompt',
+  'mediaViewer.promptLibrary.usePrompt': 'Use this prompt',
+  'mediaViewer.promptLibrary.copyPrompt': 'Copy prompt',
+  'mediaViewer.promptLibrary.copied': 'Copied',
+  'mediaViewer.promptLibrary.openSource': 'Original post',
+  'mediaViewer.promptLibrary.promptLabel': 'Prompt',
+  'mediaViewer.promptLibrary.loadMore': 'Load more',
+  'mediaViewer.promptLibrary.loading': 'Loading prompt library',
+  'mediaViewer.promptLibrary.loadFailed': 'Unable to load cloud prompt library',
+  'mediaViewer.promptLibrary.loadFailedDesc': 'The cloud catalog is unreachable right now. You can still type a prompt below to submit a task.',
+  'mediaViewer.promptLibrary.retry': 'Retry',
+  'mediaViewer.promptLibrary.empty': 'No matching prompts',
+  'mediaViewer.promptLibrary.emptyDesc': 'Try widening your filters or reset to browse everything.',
+  'mediaViewer.promptLibrary.browse': 'Browse prompts',
+  'mediaViewer.promptLibrary.prev': 'Previous',
+  'mediaViewer.promptLibrary.next': 'Next',
+  'mediaViewer.promptLibrary.previewLabel': 'Prompt preview',
   'mediaViewer.lineage.toggle': 'Details',
   'mediaViewer.lineage.title': 'Asset Details',
   'mediaViewer.lineage.prompt': 'Prompt',

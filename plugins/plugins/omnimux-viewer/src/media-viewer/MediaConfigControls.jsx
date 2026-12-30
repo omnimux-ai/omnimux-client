@@ -12,6 +12,7 @@ import {
   reconcileVideoParamsForChange,
   videoParameterOptions,
 } from './MediaViewerComposerData.js';
+import { findCatalogModelMatch } from './prompt-catalog-model.js';
 
 const VIDEO_OP_LABEL_TO_ID = Object.freeze({
   文生视频: 'text_to_video',
@@ -128,6 +129,29 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
   const [hoveredBrand, setHoveredBrand] = useState(undefined);
   const [hoveredModel, setHoveredModel] = useState(undefined);
   const selectionRef = useRef({ modelId: '', channelId: '' });
+  const pendingModelKeyRef = useRef(null);
+
+  const selectPreferredModel = useCallback((targetMode, rawModelKey) => {
+    const cleanKey = typeof rawModelKey === 'string' ? rawModelKey.trim() : '';
+    if (!cleanKey) {
+      pendingModelKeyRef.current = null;
+      return;
+    }
+    const normalizedMode = MEDIA_MODES.includes(targetMode) ? targetMode : mode;
+    pendingModelKeyRef.current = { mode: normalizedMode, modelKey: cleanKey };
+    const list = catalogMap[normalizedMode] || [];
+    if (normalizedMode === mode && list.length > 0) {
+      const matched = findCatalogModelMatch(list, cleanKey);
+      pendingModelKeyRef.current = null;
+      if (matched) {
+        setBrand(matched.brand);
+        setModel(matched.model);
+        setChannel(matched.channel || defaultMediaChannel(matched.model));
+        setHoveredBrand(matched.brand);
+        setHoveredModel(matched.model);
+      }
+    }
+  }, [catalogMap, mode]);
 
   useEffect(() => {
     selectionRef.current = { modelId: model?.id || '', channelId: channel?.id || '' };
@@ -141,6 +165,19 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
       setHoveredBrand(undefined);
       setHoveredModel(undefined);
       return;
+    }
+    const pending = pendingModelKeyRef.current;
+    if (pending && pending.mode === mode) {
+      pendingModelKeyRef.current = null;
+      const matched = findCatalogModelMatch(currentCascadeList, pending.modelKey);
+      if (matched) {
+        setBrand(matched.brand);
+        setModel(matched.model);
+        setChannel(matched.channel || defaultMediaChannel(matched.model));
+        setHoveredBrand(matched.brand);
+        setHoveredModel(matched.model);
+        return;
+      }
     }
     const previous = selectionRef.current;
     const preferredId = catalogDefaults[mode];
@@ -367,8 +404,20 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
         genMode: videoGenMode,
       };
 
+  const setModeSafe = useCallback((nextMode) => {
+    if (pendingModelKeyRef.current && pendingModelKeyRef.current.mode !== nextMode) {
+      pendingModelKeyRef.current = null;
+    }
+    setMode(nextMode);
+  }, [setMode]);
+
+  const setModelSafe = useCallback((nextModel) => {
+    pendingModelKeyRef.current = null;
+    setModel(nextModel);
+  }, []);
+
   return {
-    mode, setMode,
+    mode, setMode: setModeSafe,
     popoverEpoch, closePopovers,
     catalogMap,
     catalogLive,
@@ -378,7 +427,7 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
     retryCatalog,
     currentCascadeList,
     brand, setBrand,
-    model, setModel,
+    model, setModel: setModelSafe,
     channel, setChannel,
     hoveredBrand, setHoveredBrand,
     hoveredModel, setHoveredModel,
@@ -399,6 +448,7 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
     duration: effectiveDuration, setDuration: setDurationParam,
     videoOutputFormat, setVideoOutputFormat: setVideoOutputFormatParam,
     updateVideoParam,
+    selectPreferredModel,
     params,
   };
 }
