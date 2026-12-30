@@ -225,6 +225,9 @@ test('config readback returns enriched create/update/group receipts, full single
     { name: 'ReleaseSquad', isAdmin: true },
   ])
 
+  const httpBuilderByName = await runtime.handleHttpRequest({ method: 'GET', subpath: 'bots/%20builder%20' })
+  assert.equal(httpBuilderByName.bot.id, builderBot.id)
+
   const httpPriv = await runtime.handleHttpRequest({ method: 'GET', subpath: `bots/${privBot.botId}` })
   assert.equal(httpPriv.bot.redacted, false)
   assert.equal(httpPriv.bot.instructions, secretInstructions)

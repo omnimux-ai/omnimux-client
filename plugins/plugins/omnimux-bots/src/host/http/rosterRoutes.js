@@ -10,8 +10,11 @@ export async function handleRosterGet({ cleanSubpath, query, snapshot, services 
     const rawRef = decodePathParam(botGetMatch[1])
     const state = snapshot()
     const bots = Array.isArray(state.bots) ? state.bots : Object.values(state.bots ?? {})
+    const normalizedRef = rawRef.trim().toLowerCase()
     const bot = bots.find(entry => entry && entry.id === rawRef)
-      ?? bots.find(entry => entry && entry.name === rawRef)
+      ?? (normalizedRef
+        ? bots.find(entry => entry && String(entry.name ?? '').trim().toLowerCase() === normalizedRef)
+        : undefined)
     if (!bot) throw new BotError('not-found', `Bot "${rawRef}" not found.`)
     const mainIds = Array.isArray(state.mainBotIds) ? state.mainBotIds : []
     const isMain = typeof roster?.isMain === 'function' ? roster.isMain(bot.id) : mainIds.includes(bot.id)

@@ -121,7 +121,7 @@ export function mountBotTeamTools(ctx, {
       lines.push('', rooms.length > 0
         ? `Group chats:\n${rooms.map(r => `- "${r.name}" (id: ${r.id})`).join('\n')}`
         : 'Group chats: none.')
-      if (roster.isMain(owner.bot.id) && !(typeof args?.bot === 'string' && args.bot.trim() !== '')) {
+      if (roster.isMain(owner.bot.id)) {
         if (sections.length > 0) {
           const counts = roster.sectionEntryCounts?.(state) ?? new Map()
           lines.push('', 'Sidebar sections:')
@@ -133,7 +133,7 @@ export function mountBotTeamTools(ctx, {
       } else if (sections.length > 0) {
         lines.push('', `Sections: ${sections.map(s => `"${s.name}" (${s.id})`).join(', ')}`)
       }
-      if (!(typeof args?.bot === 'string' && args.bot.trim() !== '') && typeof needInputWorksFor === 'function') {
+      if (typeof needInputWorksFor === 'function') {
         const pendingSection = formatPendingQuestionsSection(needInputWorksFor(owner.bot.id), {
           roomId: owner.room?.id,
           isTaskCaller: Boolean(owner.task),

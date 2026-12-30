@@ -61,8 +61,16 @@
 
 ### 单 Bot 完整配置回读与写入回执
 
-- 输入范围：创建/更新带多行长岗位指令（含尾部哨兵标记）、分组、模型与思考强度的普通 Bot 与隐私 Bot，创建并更新带公告与分组的群聊，分别经 `omnimux_bot_list`（无参/单 Bot）、`omnimux_bot_create`、`omnimux_bot_update`、`omnimux_bot_group_create`/`update` 及 HTTP `GET /omnimux/bots/bots/:id` 读取。
-- 性质：无参列表保持紧凑截断；单 Bot 查询与 HTTP 同源返回完整未截断指令与群成员角色；隐私 Bot 对其他 Bot 继续严格脱敏；创建回执首行兼容 `BotToolViews.jsx` 解析。
-- 属性用例：`plugins/plugins/omnimux-bots/src/host/bot-readback.test.js` 与 `plugins/plugins/omnimux-bots/src/client/BotToolViews.test.js`
+- 输入范围：创建/更新带多行长岗位指令（含尾部哨兵标记）、分组、模型与思考强度的普通 Bot 与隐私 Bot，创建并更新带公告与分组的群聊，分别经 `omnimux_bot_list`（无参/单 Bot）、`omnimux_bot_create`、`omnimux_bot_update`、`omnimux_bot_group_create`/`update` 及 HTTP `GET /omnimux/bots/bots/:id`（含大小写与首尾空格名称匹配）读取。
+- 性质：无参列表保持紧凑截断；单 Bot 查询与 HTTP 同源返回完整未截断指令与群成员角色；隐私 Bot 对其他 Bot 继续严格脱敏。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/bot-readback.test.js`
 - 撤回后失败：临时将 `src/host/tools.js` 中 `isSingleLookup` 分支退回 `formatBotLine(target, owner.bot.id, state)`，执行 `node --test plugins/plugins/omnimux-bots/src/host/bot-readback.test.js` 退出码 `1`，`AssertionError`: `Section: "Ops Team" [sec-...]` 未命中且返回单行截断摘要。
 - 恢复后通过：恢复 `formatBotDetailBlock` 后重跑同一命令退出码 `0`（`pass 1 / fail 0`）。
+
+### 多行创建回执卡片首行解析
+
+- 输入范围：在 `BotToolView` 传入不匹配的 `argsRaw.name`（`"旧名称"`）与带前导换行的多行 `omnimux_bot_create` 创建回执文本。
+- 性质：卡片仅凭回执首行解析出目标 `bot-b` ID 并正确渲染对应颜色与「打开」操作按钮，不被 `name` 回退掩盖。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/BotToolViews.test.js`
+- 撤回后失败：临时将 `src/client/BotToolViews.jsx` 的 `firstLine` 退回 `.trim()`，执行 `node --test plugins/plugins/omnimux-bots/src/client/BotToolViews.test.js` 退出码 `1`，未能解析 `bot-b`（`data-color="green"` 未匹配 `/data-color="tangerine"/`）。
+- 恢复后通过：恢复 `.trimStart().split(/\r?\n/, 1)[0].trim()` 后重跑同一命令退出码 `0`（`pass 4 / fail 0`）。
