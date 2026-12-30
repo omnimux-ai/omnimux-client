@@ -67,9 +67,28 @@ export function resolveResearchMediaUrl(rawPath, siteBaseUrl = DEFAULT_SITE) {
 }
 
 function asFiniteNumber(value) {
-  if (value === null || value === undefined || value === '') return undefined
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return undefined
   const num = Number(value)
-  return Number.isFinite(num) ? num : undefined
+  if (!Number.isFinite(num)) return undefined
+  return Object.is(num, -0) ? 0 : num
+}
+
+function buildNumericVideoMetadata(entry) {
+  const width = asFiniteNumber(entry?.width)
+  const height = asFiniteNumber(entry?.height)
+  const bitrateKbps = asFiniteNumber(entry?.bitrate_kbps)
+  const rawBitrate = bitrateKbps !== undefined ? Math.round(bitrateKbps * 1000) : undefined
+  const bitrate = rawBitrate !== undefined && Number.isFinite(rawBitrate)
+    ? (Object.is(rawBitrate, -0) ? 0 : rawBitrate)
+    : undefined
+  const fileSizeBytes = asFiniteNumber(entry?.file_size_bytes)
+  return {
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
+    ...(bitrateKbps !== undefined ? { bitrate_kbps: bitrateKbps } : {}),
+    ...(bitrate !== undefined ? { bitrate } : {}),
+    ...(fileSizeBytes !== undefined ? { file_size_bytes: fileSizeBytes } : {}),
+  }
 }
 
 function pickCleanStats(dto) {
@@ -112,7 +131,6 @@ export function normalizeResearchVideoPayload(rawDto, options = {}) {
     const streamUrl = resolveResearchMediaUrl(entry.stream_url, siteBaseUrl)
     const chosenUrl = downloadUrl || streamUrl
     if (!chosenUrl) continue
-    const bitrateKbps = asFiniteNumber(entry.bitrate_kbps)
     variants.push({
       quality: typeof entry.quality === 'string' ? entry.quality : '',
       label: typeof entry.label === 'string' ? entry.label : '',
@@ -120,12 +138,8 @@ export function normalizeResearchVideoPayload(rawDto, options = {}) {
       download_url: downloadUrl || chosenUrl,
       stream_url: streamUrl || chosenUrl,
       content_type: 'video/mp4',
-      width: asFiniteNumber(entry.width),
-      height: asFiniteNumber(entry.height),
       codec: typeof entry.codec === 'string' ? entry.codec : '',
-      bitrate_kbps: bitrateKbps,
-      bitrate: bitrateKbps !== undefined ? Math.round(bitrateKbps * 1000) : undefined,
-      file_size_bytes: asFiniteNumber(entry.file_size_bytes),
+      ...buildNumericVideoMetadata(entry),
     })
   }
 
@@ -146,14 +160,8 @@ export function normalizeResearchVideoPayload(rawDto, options = {}) {
             download_url: primaryDownload || primaryVideoUrl,
             stream_url: primaryStream || primaryVideoUrl,
             content_type: 'video/mp4',
-            width: asFiniteNumber(row.width),
-            height: asFiniteNumber(row.height),
             codec: typeof row.codec === 'string' ? row.codec : '',
-            bitrate_kbps: asFiniteNumber(row.bitrate_kbps),
-            bitrate: asFiniteNumber(row.bitrate_kbps) !== undefined
-              ? Math.round(Number(row.bitrate_kbps) * 1000)
-              : undefined,
-            file_size_bytes: asFiniteNumber(row.file_size_bytes),
+            ...buildNumericVideoMetadata(row),
           }]
         : [])
 
