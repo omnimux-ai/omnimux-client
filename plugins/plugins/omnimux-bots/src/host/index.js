@@ -1193,6 +1193,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     runtimeEnv,
     teamBlueprint,
     workspaceSearch,
+    scheduler,
     extraFolders,
     getTeamDir,
     getDataRoots,
