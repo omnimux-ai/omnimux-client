@@ -13,3 +13,14 @@ export function useCanvasZoom(): number {
   }
   return xyflow.useViewport().zoom;
 }
+
+/**
+ * Returns the React Flow store API when available for imperative pan/drag subscriptions.
+ * Returns null in minimal test harnesses that omit `useStoreApi`.
+ */
+export function useOptionalCanvasStoreApi(): ReturnType<typeof xyflow.useStoreApi> | null {
+  if (typeof xyflow.useStoreApi === 'function') {
+    return xyflow.useStoreApi();
+  }
+  return null;
+}
