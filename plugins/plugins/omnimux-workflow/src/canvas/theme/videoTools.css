@@ -5706,6 +5706,53 @@
   }
 }
 
+/* 逐帧拉片表格节点卡内维度选择（挂载在新建 video_frame_breakdown 草稿 TableNode 内） */
+.wf-video-breakdown-draft {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  height: 100%;
+  padding: 20px;
+  box-sizing: border-box;
+  color: var(--dsw-alias-label-primary);
+}
+
+.wf-video-breakdown-draft__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wf-video-breakdown-draft__title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.wf-video-breakdown-draft__label {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.wf-video-breakdown-draft__confirm {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+@media (max-width: 480px) {
+  .wf-video-breakdown-draft {
+    padding: 14px;
+  }
+
+  .wf-video-breakdown-draft__confirm {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
 /* 动效偏好兜底 */
 @media (prefers-reduced-motion: reduce) {
   .wf-video-tools-slot-pill,

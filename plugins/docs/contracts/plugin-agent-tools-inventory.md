@@ -55,9 +55,9 @@ superseded_by: null
 | 统计指标 | 数值 | 说明 |
 |---|---|---|
 | **活跃插件总数** | 15 个 | 当前工作区包含 `ctx.tools` 工具注册的活跃产品插件与中枢 |
-| **已注册 Agent 工具总数** | 245 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
+| **已注册 Agent 工具总数** | 246 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
 | **中枢与核心域插件** | 5 个 | `omnimux` (59 tools), `omnimux-bots` (33 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (15 tools), `omnimux-clip` (18 tools) |
-| **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-social` (15), `omnimux-inspiration` (12), `omnimux-influencer` (10), `omnimux-assets` (8), `omnimux-products` (7), `omnimux-video` (5), `omnimux-analytics` (2), `omnimux-viewer` (1) |
+| **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-social` (15), `omnimux-inspiration` (12), `omnimux-influencer` (10), `omnimux-assets` (8), `omnimux-products` (8), `omnimux-video` (5), `omnimux-analytics` (2), `omnimux-viewer` (1) |
 
 ---
 
@@ -158,19 +158,22 @@ superseded_by: null
 ---
 
 ### 3.3 `omnimux-products`（产品库）
-- **功能域**：要卖的货（商品名称、卖点、目标受众、品牌策略、主图引用与多格式素材）。`media[]` 支持受管本地文件/文件夹（文本、图片、视频、音频与文档）及资产库关联索引（`source: "asset-ref"`，`asset_ref: { asset_id, file_id?, sub_path? }`，零复制，读取时实时追踪源资产状态；源资产被移除或服务不可用时显式标注 `missing` / `unavailable`）。
+- **功能域**：要卖的货（商品名称、卖点、目标受众、品牌策略、主图引用、多格式素材与链接自动解析）。`media[]` 支持受管本地文件/文件夹（文本、图片、视频、音频与文档）及资产库关联索引（`source: "asset-ref"`，`asset_ref: { asset_id, file_id?, sub_path? }`，零复制，读取时实时追踪源资产状态；源资产被移除或服务不可用时显式标注 `missing` / `unavailable` 并写入脱敏 `missing_media` 诊断）。
 - **存储**：`$DSH_HOME/omnimux/products/library.json`。
-- **状态**：已实装 7 个工具（查询、读取媒体与增改删齐备）。
+- **状态**：已实装 8 个工具（列表/搜索紧凑摘要与 `kind`/`status` 筛选、详情与断链 `missing_media` 诊断、读取媒体、链接解析/建档/更新/重试与增改删齐备）。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 列表查询全部产品 | 一级 Stage 商品列表 | `products_list` | L1 | `Implemented` | 否 |
-| 条件搜索商品 | 顶部搜索过滤栏 | `products_search` | L1 | `Implemented` | 否 |
-| 获取单项商品详情与策略参数 | 商品详情面板 | `products_get` | L1 | `Implemented` | 否 |
-| 读取商品绑定的主图/媒体流 | 媒体预览抽屉 | `products_read_media` | L2 | `Implemented` | 否 |
-| 创建新商品与带货策略 | 新增商品弹窗 | `products_create` | L1 | `Implemented` | 否 |
-| 更新商品信息与营销卖点 | 编辑商品弹窗 | `products_update` | L1 | `Implemented` | 否 |
-| 删除指定商品条目 | 商品卡片删除按钮 | `products_delete` | L1 | `Implemented` | 是 (`confirm: true`) |
+| 列表查询产品（可选 `query`/`kind`/`status`，返回紧凑战略摘要） | 一级 Stage 商品列表 / `GET /omnimux/products/state` | `products_list` | L1 | `Implemented` | 否 |
+| 条件搜索商品（可选 `kind`/`status`，返回紧凑战略摘要） | 顶部搜索过滤栏 | `products_search` | L1 | `Implemented` | 否 |
+| 获取单项商品详情、完整品牌战略与脱敏断链媒体诊断（支持 `@产品/{name}`） | 商品详情面板 | `products_get` | L1 | `Implemented` | 否 |
+| 读取商品绑定的主图/媒体流（支持 `@产品/{name}`） | 媒体预览抽屉 | `products_read_media` | L2 | `Implemented` | 否 |
+| 解析落地页链接提取卖点、品牌战略与双端首屏/商品图（默认 `draft`，支持 `create`/`update` 与 `id` 重试失败导入） | 表单「自动填充」 / `POST /omnimux/products/import-from-link` / `POST /omnimux/products/import-jobs` / `POST /omnimux/products/:id/retry-import` | `products_import_from_link` | L1 | `Implemented` | 否 |
+| 创建新商品与带货策略（拒绝未知 `brand_strategy` 模块键） | 新增商品表单 / `POST /omnimux/products` | `products_create` | L1 | `Implemented` | 否 |
+| 更新商品信息、局部合并品牌战略、增量增删素材与独立换封面（支持 `@产品/{name}`） | 编辑商品表单 / `PUT /omnimux/products/:id` | `products_update` | L1 | `Implemented` | 否 |
+| 删除指定商品条目（移入回收站并清理托管副本，不删外部原文件） | 商品卡片删除按钮 / `DELETE /omnimux/products/:id` | `products_delete` | L1 | `Implemented` | 是 (`confirm: true`) |
+| 原生系统文件/文件夹选择弹窗 | 选择文件按钮 / `POST /omnimux/products/pick` | — | UI-Only | `UI-Only` | 豁免 (原生桌面选择器交互) |
+| 拖拽/选择本地文件后的草稿暂存与预览流 | 表单素材暂存 / `POST /omnimux/products/media/stage` / `GET /omnimux/products/draft-media/:id` | — | UI-Only | `UI-Only` | 豁免 (保存前浏览器预览暂存) |
 | 商品多选状态维护 | 表格 Checkbox | — | UI-Only | `UI-Only` | 豁免 (前端纯交互状态) |
 
 ---

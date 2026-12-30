@@ -1,0 +1,44 @@
+{
+  "tool": "frame-breakdown",
+  "component": "VideoBreakdownDraftCard",
+  "issue": 1629,
+  "paradigm": "A_new_table_node_in_card_selector",
+  "retiredModal": "VideoBreakdownModal.tsx",
+  "browserEngine": "ego-browser (Chromium)",
+  "environment": "isolated real-component bundle with live DSW theme tokens and real zh videoTools i18n dictionary",
+  "checks": {
+    "darkDefault": {
+      "hasMiddot": false,
+      "overflow": false,
+      "viewport": "1280x900"
+    },
+    "emptySelectionGuard": {
+      "emptyHintVisible": true,
+      "startButtonDisabled": true
+    },
+    "reselectAndSubmit": {
+      "selectedDimensions": ["shots"],
+      "onStartInvokedCount": 1
+    },
+    "lightDefault": {
+      "viewport": "1280x900",
+      "visuallyVerified": true,
+      "overflow": false
+    },
+    "narrowViewport": {
+      "viewport": "390x844",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "overflow": false,
+      "visuallyVerified": true
+    }
+  },
+  "evidenceTier": {
+    "unitAndContractTests": "pass (18/18)",
+    "buildAndTypecheck": "pass (omnimux-workflow build, tsconfig.canvas.json, tsconfig.host.json)",
+    "staticGates": "pass (verify:dsw-tokens, lint:i18n, guard:popover)",
+    "browserVisualQa": "pass (4 states captured and visually inspected at high resolution)",
+    "liveCloudExecution": "not executed (requires live gateway credentials and source video)",
+    "humanVisualReview": "pending"
+  }
+}
