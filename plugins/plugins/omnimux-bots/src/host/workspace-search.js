@@ -1,6 +1,7 @@
 import { lstat, open, readdir, readlink, realpath, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { expandHome, isGuardedDataDir, isRootOrHome, realBeyond, within } from './folders.js'
+import { expandHome, isGuardedDataDir, realBeyond, within } from './folders.js'
 import { BotError } from './state.js'
 
 export const NOISY_DIR_BLOCKLIST = Object.freeze(new Set([
@@ -119,9 +120,9 @@ async function collectProtectedPrivateRoots({ bots = {}, privateArchives = [], e
   return roots
 }
 
-async function isInsideProtectedScope(candidatePath, { dataRoots, teamDir, protectedPrivateRoots, containWithinRoot }) {
+async function isInsideProtectedScope(candidatePath, { dataRoots, teamDir, protectedPrivateRoots, containWithinRoot, canonicalHome }) {
   if (containWithinRoot && !within(candidatePath, containWithinRoot)) return true
-  if (await isRootOrHome(candidatePath)) return true
+  if (dirname(candidatePath) === candidatePath || (canonicalHome && within(canonicalHome, candidatePath))) return true
   if (await isGuardedDataDir(candidatePath, { dataRoots, teamDir })) return true
   for (const protectedRoot of protectedPrivateRoots) {
     if (within(candidatePath, protectedRoot)) return true
@@ -142,8 +143,8 @@ async function isBrokenLinkProtected(entryPath, baseDir, guard) {
     const nextPath = resolve(currentBase, rawTarget)
     const canonicalNext = await realBeyond(nextPath)
     if (await isInsideProtectedScope(canonicalNext, guard)) return true
-    current = nextPath
-    currentBase = dirname(nextPath)
+    current = canonicalNext
+    currentBase = dirname(canonicalNext)
   }
   return false
 }
@@ -246,10 +247,11 @@ export async function searchWorkspace(params = {}, {
     resolveWorkspacePath,
   })
   const canonicalContainRoot = containWithinRoot ? await realBeyond(containWithinRoot) : undefined
-  const guard = { dataRoots, teamDir, protectedPrivateRoots, containWithinRoot: canonicalContainRoot }
+  const canonicalHome = await realBeyond(homedir())
+  const guard = { dataRoots, teamDir, protectedPrivateRoots, containWithinRoot: canonicalContainRoot, canonicalHome }
 
   const canonicalRootCandidate = await realBeyond(expandedRoot)
-  if (await isRootOrHome(canonicalRootCandidate)) {
+  if (dirname(canonicalRootCandidate) === canonicalRootCandidate || within(canonicalHome, canonicalRootCandidate)) {
     throw new BotError('forbidden', 'Access to root or home directory refused.')
   }
   if (await isInsideProtectedScope(canonicalRootCandidate, guard)) {
@@ -259,14 +261,14 @@ export async function searchWorkspace(params = {}, {
   if (!rootLinkInfo) {
     throw new BotError('not-found', 'Search root directory was not found.')
   }
-  if (rootLinkInfo.isSymbolicLink() && await isBrokenLinkProtected(expandedRoot, dirname(expandedRoot), guard)) {
+  if (rootLinkInfo.isSymbolicLink() && await isBrokenLinkProtected(expandedRoot, await realBeyond(dirname(expandedRoot)), guard)) {
     throw new BotError('forbidden', 'Access to protected directory refused.')
   }
   const canonicalRoot = await realpath(expandedRoot).catch(() => undefined)
   if (!canonicalRoot) {
     throw new BotError('not-found', 'Search root directory could not be resolved.')
   }
-  if (await isRootOrHome(canonicalRoot)) {
+  if (dirname(canonicalRoot) === canonicalRoot || within(canonicalHome, canonicalRoot)) {
     throw new BotError('forbidden', 'Access to root or home directory refused.')
   }
   if (await isInsideProtectedScope(canonicalRoot, guard)) {
@@ -287,6 +289,7 @@ export async function searchWorkspace(params = {}, {
     brokenSymlinks: 0,
   }
   let truncated = false
+  let depthTruncated = false
   let truncationReason = null
   const visitedDirs = new Map()
   const seenMatchKeys = new Set()
@@ -394,9 +397,9 @@ export async function searchWorkspace(params = {}, {
           }
           if (depth < maxDepth) {
             await walk(childPath, realChild, depth + 1, childViaSymlink, ancestorRealPaths)
-          } else if (!truncationReason) {
-            truncated = true
-            truncationReason = 'max-depth'
+          } else {
+            // Do not set global `truncated` here, or shouldStop() would abort shallower siblings.
+            depthTruncated = true
           }
           continue
         }
@@ -454,6 +457,10 @@ export async function searchWorkspace(params = {}, {
   }
 
   await walk(canonicalRoot, canonicalRoot, 0, false, new Set())
+  if (!truncated && depthTruncated) {
+    truncated = true
+    truncationReason = 'max-depth'
+  }
 
   return {
     root: canonicalRoot,

@@ -209,19 +209,30 @@ test('searchWorkspace detects symlink cycles and parent escapes, skips binaries,
   assert.equal(maxDepth.truncated, true)
   assert.equal(maxDepth.truncationReason, 'max-depth')
 
+  // Reaching maxDepth in an early branch must NOT abort scanning later top-level siblings
+  const siblingDir = realpathSync(mkdtempSync(join(tmpdir(), 'omx-ws-sib-')))
+  t.after(() => rmSync(siblingDir, { recursive: true, force: true }))
+  mkdirSync(join(siblingDir, 'a_deep', 'sub'), { recursive: true })
+  writeFileSync(join(siblingDir, 'a_deep', 'sub', 'x.txt'), 'deep\n', 'utf8')
+  writeFileSync(join(siblingDir, 'z_top.txt'), 'top\n', 'utf8')
+  const sibRes = await searchWorkspace({ rootPath: siblingDir, mode: 'files', query: '*', maxDepth: 1 })
+  assert.ok(sibRes.matches.some(m => m.relativePath === 'z_top.txt'), 'depth cap in a_deep must not skip z_top.txt')
+  assert.equal(sibRes.truncated, true)
+  assert.equal(sibRes.truncationReason, 'max-depth')
+
   const aborter = new AbortController()
   aborter.abort()
   const aborted = await searchWorkspace({ rootPath: dir, mode: 'files', query: '*' }, { signal: aborter.signal })
   assert.equal(aborted.truncated, true)
   assert.equal(aborted.truncationReason, 'aborted')
 
-  // Deeper symlink alias sorting before real sibling must not shadow deeper files within maxDepth
+  // Deeper symlink wrapper (`a_wrap`) sorting BEFORE real sibling (`target`) must not shadow deeper files
   const shadowDir = realpathSync(mkdtempSync(join(tmpdir(), 'omx-ws-shadow-')))
   t.after(() => rmSync(shadowDir, { recursive: true, force: true }))
   mkdirSync(join(shadowDir, 'target', 'sub'), { recursive: true })
   writeFileSync(join(shadowDir, 'target', 'sub', 'leaf.txt'), 'leaf\n', 'utf8')
-  mkdirSync(join(shadowDir, 'wrap'), { recursive: true })
-  symlinkSync(join(shadowDir, 'target'), join(shadowDir, 'wrap', 'a-alias'), 'dir')
+  mkdirSync(join(shadowDir, 'a_wrap'), { recursive: true })
+  symlinkSync(join(shadowDir, 'target'), join(shadowDir, 'a_wrap', 'a-alias'), 'dir')
   const shadowRes = await searchWorkspace({ rootPath: shadowDir, mode: 'files', query: 'leaf.txt', maxDepth: 2 })
   assert.ok(shadowRes.matches.some(m => m.relativePath === 'target/sub/leaf.txt'))
 })
