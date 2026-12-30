@@ -12,7 +12,13 @@ import { submitDirectMediaGeneration } from './direct-submit.js';
 import { indexSessionEventEntries, resolveMediaLineage } from './session-lineage.js';
 import { estimateMediaPoints } from './media-cost.js';
 import { operationsOf } from './media-slot.js';
-import { parseCatalogToCascade, videoParameterOptions } from './MediaViewerComposerData.js';
+import {
+  formatModelCapabilityDesc,
+  parseCatalogToCascade,
+  sanitizeCascadeCopy,
+  videoParameterOptions,
+} from './MediaViewerComposerData.js';
+import { MEDIA_VIEWER_CSS } from './styles.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -343,6 +349,27 @@ test('sound-tiered video pricing survives parseCatalogToCascade -> estimateMedia
               ],
             },
           },
+          {
+            id: 'silent-480',
+            label: '静音经济档',
+            badge: '官方原生专线 · 按秒计费',
+            enabled: true,
+            effectiveVersion: '2026-12',
+            effectiveOperations: [
+              {
+                id: 'video_multi_ref',
+                label: '全能参考',
+                listed: true,
+                output: { type: 'video' },
+                inputs: [],
+                parameters: {
+                  resolution: { options: [{ value: '480p', label: '480p' }], defaultValue: '480p' },
+                  duration: { range: { min: 5, max: 12, step: 1 }, defaultValue: 5 },
+                },
+              },
+            ],
+            pricing: { quoteKind: 'per_second', quoteUnit: 'second', billingMode: 'per_second', pointsPerSecond: 1 },
+          },
         ],
       },
     ],
@@ -420,6 +447,19 @@ test('sound-tiered video pricing survives parseCatalogToCascade -> estimateMedia
     assert.equal(readState().resolution, '1080p', '切换至无 sound/outputFormat 的 1080p 变体后不得回弹至 720p');
     assert.equal('hasSound' in readState(), false, '1080p 变体不得重新注入 hasSound');
     assert.equal('outputFormat' in readState(), false, '1080p 变体不得重新注入 outputFormat');
+
+    // 验证模型级联卡片文案随当前激活线路实时更新且不含中点分隔符
+    await act(async () => document.querySelector('#modelCascadeTriggerBtn').click());
+    const readCardDesc = () => [...document.querySelectorAll('.omx-model-card-tile')]
+      .find((el) => el.textContent.includes('Multi Variant Video'))
+      ?.querySelector('.omx-model-card-desc')?.textContent;
+    assert.equal(readCardDesc(), '720p–1080p / 4–10s / 有声');
+    const silentRow = [...document.querySelectorAll('.omx-version-row')].find((el) => el.textContent.includes('静音经济档'));
+    assert.ok(silentRow, '必须渲染静音经济档线路');
+    assert.equal(silentRow.querySelector('.omx-version-tag')?.textContent, '官方原生专线 / 按秒计费');
+    await act(async () => silentRow.click());
+    await act(async () => document.querySelector('#modelCascadeTriggerBtn').click());
+    assert.equal(readCardDesc(), '480p / 5–12s');
   } finally {
     if (root) {
       const { act } = require('react-dom/test-utils');
@@ -433,4 +473,207 @@ test('sound-tiered video pricing survives parseCatalogToCascade -> estimateMedia
     dom.window.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('模型卡片文案对齐当前线路能力且剔除中点分隔符与无效有声标记', () => {
+  assert.equal(sanitizeCascadeCopy('官方原生专线 · 按秒计费'), '官方原生专线 / 按秒计费');
+  assert.equal(sanitizeCascadeCopy('标准版 1K · 高分档依渠道'), '标准版 1K / 高分档依渠道');
+  assert.equal(sanitizeCascadeCopy('  ·  480p  ·  '), '480p');
+  assert.equal(sanitizeCascadeCopy('A · · B'), 'A / B');
+  assert.equal(sanitizeCascadeCopy('A / · / B'), 'A / B');
+  assert.equal(sanitizeCascadeCopy('480p/720p · 4–15s'), '480p/720p / 4–15s');
+  assert.equal(sanitizeCascadeCopy(''), '');
+  assert.equal(sanitizeCascadeCopy(null), '');
+
+  const catalog = {
+    image: [
+      {
+        id: 'legacy-img',
+        label: 'Legacy Image',
+        family: 'openai',
+        subtitle: '标准版 1K · 高分档依渠道',
+        operations: [{ id: 'text_to_image', label: '文生图', listed: true, output: { type: 'image' }, inputs: [] }],
+        channelGroups: [{ id: 'default', label: '标准版', badge: '基础清晰度 · 异步出图', default: true, enabled: true }],
+      },
+    ],
+    video: [
+      {
+        id: 'seedance-2-5',
+        label: 'Seedance 2.5',
+        family: 'bytedance',
+        subtitle: '480p–1080p · 4–30s/自动 · 有声',
+        parameters: {
+          resolution: { options: [{ value: '480p', label: '480p' }, { value: '720p', label: '720p' }, { value: '1080p', label: '1080p' }], defaultValue: '720p' },
+          duration: { range: { min: 5, max: 30, step: 1 }, defaultValue: 5 },
+        },
+        operations: [{ id: 'text_to_video', label: '文生视频', listed: true, output: { type: 'video' }, inputs: [] }],
+        channelGroups: [
+          {
+            id: 'std-720',
+            label: '标准版',
+            badge: '官方原生专线 · 按秒计费',
+            default: true,
+            enabled: true,
+            constraints: { parameters: { resolution: { fixed: '720p' } } },
+          },
+          {
+            id: 'sound-1080',
+            label: '有声档',
+            badge: '按秒计费',
+            enabled: true,
+            effectiveOperations: [
+              {
+                id: 'text_to_video',
+                parameters: {
+                  resolution: { options: [{ value: '1080p', label: '1080p' }], defaultValue: '1080p' },
+                  duration: { range: { min: 4, max: 15, step: 1 }, defaultValue: 5 },
+                  sound: { supported: true, defaultValue: true },
+                },
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'seedance-auto',
+        label: 'Seedance Auto',
+        family: 'bytedance',
+        operations: [{ id: 'text_to_video', label: '文生视频', listed: true, output: { type: 'video' }, inputs: [] }],
+        channelGroups: [
+          {
+            id: 'range-auto',
+            label: '区间自动档',
+            default: true,
+            enabled: true,
+            effectiveOperations: [
+              {
+                id: 'text_to_video',
+                parameters: {
+                  resolution: { options: [{ value: '480p', label: '480p' }, { value: '1080p', label: '1080p' }], defaultValue: '720p' },
+                  duration: { range: { min: 4, max: 30, step: 1 }, allowAuto: true, options: [{ value: -1 }], defaultValue: 5 },
+                  sound: { supported: true, defaultValue: true },
+                },
+              },
+            ],
+          },
+          {
+            id: 'auto-only',
+            label: '纯自动档',
+            enabled: true,
+            effectiveOperations: [
+              {
+                id: 'text_to_video',
+                parameters: {
+                  resolution: { options: [{ value: '720p', label: '720p' }], defaultValue: '720p' },
+                  duration: { allowAuto: true, options: [{ value: -1 }], defaultValue: -1 },
+                },
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'muse-vid-2',
+        label: 'Muse Video 2.0',
+        family: 'muse',
+        operations: [{ id: 'text_to_video', label: '文生视频', listed: true, output: { type: 'video' }, inputs: [] }],
+        channelGroups: [
+          {
+            id: 'default',
+            label: '标准版',
+            default: true,
+            enabled: true,
+            effectiveOperations: [
+              {
+                id: 'text_to_video',
+                parameters: {
+                  resolution: { options: [{ value: '720p', label: '720p' }], defaultValue: '720p' },
+                  duration: { range: { min: 4, max: 30, step: 1 }, defaultValue: 5 },
+                },
+              },
+              {
+                id: 'first_frame',
+                parameters: {
+                  resolution: { options: [{ value: '1080p', label: '1080p' }], defaultValue: '1080p' },
+                  duration: { range: { min: 5, max: 15, step: 1 }, defaultValue: 5 },
+                  sound: { supported: true, defaultValue: false },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const imgCascade = parseCatalogToCascade(catalog.image, 'image');
+  assert.equal(imgCascade.at(0).models.at(0).desc, '标准版 1K / 高分档依渠道');
+  assert.equal(imgCascade.at(0).models.at(0).channels.at(0).tag, '基础清晰度 / 异步出图');
+
+  const vidCascade = parseCatalogToCascade(catalog.video, 'video');
+  const seedance = vidCascade.flatMap((b) => b.models).find((m) => m.id === 'seedance-2-5');
+  assert.ok(seedance);
+  assert.equal(seedance.desc, '720p / 5–30s');
+  assert.equal(seedance.desc.includes('·'), false);
+  assert.equal(seedance.desc.includes('有声'), false);
+  assert.equal(seedance.channels.at(0).tag, '官方原生专线 / 按秒计费');
+  // 省略 kind 时仍能根据非分组视频模型 operations 正确投影
+  assert.equal(
+    formatModelCapabilityDesc({ model: seedance, channel: seedance.channels.at(0) }),
+    '720p / 5–30s',
+  );
+  assert.equal(
+    formatModelCapabilityDesc({ kind: 'video', model: seedance, channel: seedance.channels.at(1) }),
+    '1080p / 4–15s / 有声',
+  );
+
+  const seedanceAuto = vidCascade.flatMap((b) => b.models).find((m) => m.id === 'seedance-auto');
+  assert.ok(seedanceAuto);
+  assert.equal(seedanceAuto.desc, '480p–1080p / 4–30s 自动 / 有声');
+  assert.equal(
+    formatModelCapabilityDesc({ kind: 'video', model: seedanceAuto, channel: seedanceAuto.channels.at(1) }),
+    '720p / 自动',
+  );
+
+  const muse = vidCascade.flatMap((b) => b.models).find((m) => m.id === 'muse-vid-2');
+  assert.ok(muse);
+  assert.equal(muse.desc, '720p / 4–30s');
+  assert.equal(
+    formatModelCapabilityDesc({ kind: 'video', model: muse, channel: muse.channels.at(0), operationId: 'first_frame' }),
+    '1080p / 5–15s / 有声',
+  );
+});
+
+test('参数面板分段胶囊与选择磁贴选中态边框对比度统一，单值只读保留柔和灰框', () => {
+  const ruleBody = (selector) => {
+    const start = MEDIA_VIEWER_CSS.indexOf(selector);
+    assert.notEqual(start, -1, `缺少选择器 ${selector}`);
+    const open = MEDIA_VIEWER_CSS.indexOf('{', start);
+    const close = MEDIA_VIEWER_CSS.indexOf('}', open);
+    return MEDIA_VIEWER_CSS.slice(open + 1, close);
+  };
+
+  assert.match(ruleBody('.omx-mode-track {'), /background:\s*var\(--dsw-alias-card-fill\);/);
+  const pillActiveIdx = MEDIA_VIEWER_CSS.indexOf('.omx-mode-pill.is-active {');
+  const tileActiveIdx = MEDIA_VIEWER_CSS.indexOf('.omx-choice-tile.is-active {');
+  const readonlyActiveIdx = MEDIA_VIEWER_CSS.indexOf('.omx-mode-pill.is-active.is-readonly,');
+  assert.ok(pillActiveIdx !== -1 && tileActiveIdx !== -1 && readonlyActiveIdx !== -1);
+  assert.ok(readonlyActiveIdx > pillActiveIdx && readonlyActiveIdx > tileActiveIdx, '只读边框规则必须置于激活态规则之后');
+
+  const pillActive = ruleBody('.omx-mode-pill.is-active {');
+  assert.match(pillActive, /background:\s*var\(--dsw-alias-bg-layer-2\);/);
+  assert.match(pillActive, /border-color:\s*var\(--dsw-alias-label-primary\);/);
+
+  const tileActive = ruleBody('.omx-choice-tile.is-active {');
+  assert.match(tileActive, /border-color:\s*var\(--dsw-alias-label-primary\);/);
+
+  const readonlyActive = ruleBody('.omx-mode-pill.is-active.is-readonly,');
+  assert.match(readonlyActive, /border-color:\s*var\(--dsw-alias-border-l3\);/);
+
+  assert.match(MEDIA_VIEWER_CSS, /\.omx-mode-pill:not\(\.is-active\):not\(:disabled\):hover\s*\{/);
+  assert.match(MEDIA_VIEWER_CSS, /\.omx-choice-tile:not\(\.is-active\):not\(:disabled\):hover\s*\{/);
+  const reducedMotionBlocks = [...MEDIA_VIEWER_CSS.matchAll(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\n\}/g)].map((m) => m[0]);
+  const transitionBlock = reducedMotionBlocks.find((block) => block.includes('.omx-mode-pill,'));
+  assert.ok(transitionBlock, '缺少包含 .omx-mode-pill 的 prefers-reduced-motion 规则');
+  assert.match(transitionBlock, /\.omx-choice-tile,/);
 });
