@@ -28,7 +28,11 @@ async function compileSidebarBundle() {
     stdin: {
       contents: `
         export { BotTree } from './tree.jsx'
+        export { BotAvatarPopover } from './BotAvatarPopover.jsx'
+        export { BotInspector } from './inspector.jsx'
         export { SectionFormModal } from './commands.jsx'
+        export { BOT_COLOR_KEYS, resolveBotColorLabel } from './a11y-helpers.js'
+        export { DEFAULT_BOT_COLORS } from '../protocol.js'
         export { zh, en } from './locales.js'
       `,
       resolveDir: here,
@@ -858,6 +862,14 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
   ]
 
   const buttonCss = readFileSync(join(repoRoot, 'packages/dsh-ui-kit/src/button/Button.module.css'), 'utf8')
+  const lightHoverMatch = css.match(
+    /button\.omx-bot-ctx-item\.omx-bot-ctx-danger:hover:not\(:disabled\):not\(\[aria-disabled='true'\]\),\s*button\.omx-bot-ctx-item\.omx-bot-ctx-danger:focus-visible\s*\{([^}]+)\}/,
+  )
+  const darkHoverMatch = css.match(
+    /body\[data-ds-dark-theme\]\s+button\.omx-bot-ctx-item\.omx-bot-ctx-danger:hover:not\(:disabled\):not\(\[aria-disabled='true'\]\),\s*body\[data-ds-dark-theme\]\s+button\.omx-bot-ctx-item\.omx-bot-ctx-danger:focus-visible\s*\{([^}]+)\}/,
+  )
+  assert.ok(lightHoverMatch, 'styles.css must define light hover/focus-visible rule for danger context menu item')
+  assert.ok(darkHoverMatch, 'styles.css must define dark hover/focus-visible rule for danger context menu item')
   const probe = runStyleDomProbe({
     name: 'bots-l2-opaque-non-darwin',
     styles: `
@@ -871,6 +883,9 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
         --dsw-alias-label-primary: rgb(15, 17, 21);
         --dsw-alias-label-secondary: rgb(97, 102, 107);
         --dsw-alias-state-error-primary: rgb(236, 19, 19);
+        --dsw-static-red-100: rgb(254, 226, 226);
+        --dsw-static-red-900: rgb(87, 12, 12);
+        --dsw-alias-interactive-bg-hover-danger: rgba(236, 19, 19, 0.05);
         --dsw-alias-state-business-primary: rgb(65, 118, 230);
         --omnimux-accent-ring: rgb(79, 70, 229);
       }
@@ -882,19 +897,30 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
         --dsw-alias-label-primary: rgb(249, 250, 251);
         --dsw-alias-label-secondary: rgb(207, 211, 214);
         --dsw-alias-state-error-primary: rgb(242, 90, 90);
+        --dsw-alias-interactive-bg-hover-danger: rgba(242, 90, 90, 0.15);
         --dsw-alias-state-business-primary: rgb(122, 170, 255);
         --omnimux-accent-ring: rgb(155, 150, 246);
       }
       ${buttonCss}
       ${css}
+      #probe-ctx-danger-hover { ${lightHoverMatch[1]} }
+      body[data-ds-dark-theme="true"] #probe-ctx-danger-hover { ${darkHoverMatch[1]} }
     `,
     viewportHeight: 800,
     html: `
       ${surfaceClasses.map(cls => `<div class="${cls}" data-probe-surface="${cls}"></div>`).join('\n')}
       <div class="omx-bot-context-menu" id="probe-ctx-text">
         <button type="button" class="button omx-bot-ctx-item">重命名</button>
-        <button type="button" class="button omx-bot-ctx-item omx-bot-ctx-danger">删除 Bot</button>
+        <button type="button" class="button omx-bot-ctx-item omx-bot-ctx-danger" id="probe-ctx-danger">删除 Bot</button>
+        <button type="button" class="button omx-bot-ctx-item omx-bot-ctx-danger" id="probe-ctx-danger-hover">删除 Bot</button>
         <button type="button" class="omx-bot-ctx-swatch" id="probe-ctx-swatch" data-color="blue" aria-pressed="true"></button>
+      </div>
+      <div class="omx-perm-menu" id="probe-perm-menu">
+        <div class="omx-perm-section-label" id="probe-perm-section">高风险</div>
+        <button type="button" class="button omx-perm-item" data-danger="true" id="probe-perm-item">
+          <span class="omx-perm-icon" id="probe-perm-icon">!</span>
+          <span class="omx-perm-item-copy"><span class="omx-perm-item-name" id="probe-perm-name">完全访问</span></span>
+        </button>
       </div>
       <div class="omx-avatar-popover" id="probe-av-popover">
         <button type="button" class="omx-bot-swatch" id="probe-av-swatch" data-color="blue" aria-pressed="true"></button>
@@ -904,10 +930,18 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
     measure: () => {
       const parseColor = str => {
         const s = String(str || '').trim()
-        const m = s.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/i)
-        if (!m) return null
-        return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]), raw: s }
+        let m = s.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/i)
+        if (m) return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]), raw: s }
+        m = s.match(/^color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\s*\)$/i)
+        if (m) return { r: Number(m[1]) * 255, g: Number(m[2]) * 255, b: Number(m[3]) * 255, a: m[4] === undefined ? 1 : Number(m[4]), raw: s }
+        return null
       }
+      const compositeOver = (fg, bg) => ({
+        r: fg.r * fg.a + bg.r * (1 - fg.a),
+        g: fg.g * fg.a + bg.g * (1 - fg.a),
+        b: fg.b * fg.a + bg.b * (1 - fg.a),
+        a: 1,
+      })
       const lum = ({ r, g, b }) => {
         const ch = v => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4) }
         return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
@@ -926,7 +960,16 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
         })
         const menuBg = parseColor(getComputedStyle(document.getElementById('probe-ctx-text')).backgroundColor)
         const itemColor = parseColor(getComputedStyle(document.querySelector('#probe-ctx-text .omx-bot-ctx-item')).color)
-        const dangerColor = parseColor(getComputedStyle(document.querySelector('#probe-ctx-text .omx-bot-ctx-danger')).color)
+        const dangerBtn = document.getElementById('probe-ctx-danger')
+        const dangerColor = parseColor(getComputedStyle(dangerBtn).color)
+        const dangerHoverBtn = document.getElementById('probe-ctx-danger-hover')
+        const dangerHoverColor = parseColor(getComputedStyle(dangerHoverBtn).color)
+        const dangerHoverBgRaw = parseColor(getComputedStyle(dangerHoverBtn).backgroundColor)
+        const dangerHoverBg = dangerHoverBgRaw && dangerHoverBgRaw.a < 1 ? compositeOver(dangerHoverBgRaw, menuBg) : (dangerHoverBgRaw || menuBg)
+        const permMenuBg = parseColor(getComputedStyle(document.getElementById('probe-perm-menu')).backgroundColor)
+        const permSectionColor = parseColor(getComputedStyle(document.getElementById('probe-perm-section')).color)
+        const permItemNameColor = parseColor(getComputedStyle(document.getElementById('probe-perm-name')).color)
+        const permItemIconColor = parseColor(getComputedStyle(document.getElementById('probe-perm-icon')).color)
         const swatchShadow = getComputedStyle(document.getElementById('probe-ctx-swatch')).boxShadow
         const avatarSwatchShadow = getComputedStyle(document.getElementById('probe-av-swatch')).boxShadow
         const profileDotShadow = getComputedStyle(document.getElementById('probe-profile-dot')).boxShadow
@@ -937,6 +980,10 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
           profileDotShadow,
           itemContrast: contrast(itemColor, menuBg),
           dangerContrast: contrast(dangerColor, menuBg),
+          dangerHoverContrast: contrast(dangerHoverColor, dangerHoverBg),
+          permSectionContrast: contrast(permSectionColor, permMenuBg),
+          permItemNameContrast: contrast(permItemNameColor, permMenuBg),
+          permItemIconContrast: contrast(permItemIconColor, permMenuBg),
         }
       }
       return {
@@ -963,7 +1010,11 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
     assert.ok(res.profileDotShadow.includes(expectedRgb), `${mode}: profile dot cutout ring must use opaque ${expectedRgb}, got ${res.profileDotShadow}`)
     assert.equal(/0\.64|0\.7\b/.test(res.profileDotShadow), false, `${mode}: profile dot cutout ring must not inherit translucent token`)
     assert.ok(res.itemContrast >= 10, `${mode}: context menu item contrast ${res.itemContrast.toFixed(2)} must be >= 10:1`)
-    assert.ok(res.dangerContrast >= 4.0, `${mode}: context menu danger item contrast ${res.dangerContrast.toFixed(2)} must be >= 4.0:1`)
+    assert.ok(res.dangerContrast >= 4.5, `${mode}: context menu danger item contrast ${res.dangerContrast.toFixed(2)} must be >= 4.5:1`)
+    assert.ok(res.dangerHoverContrast >= 4.5, `${mode}: context menu danger hover/focus contrast ${res.dangerHoverContrast.toFixed(2)} must be >= 4.5:1`)
+    assert.ok(res.permSectionContrast >= 4.5, `${mode}: perm menu danger section label contrast ${res.permSectionContrast.toFixed(2)} must be >= 4.5:1`)
+    assert.ok(res.permItemNameContrast >= 4.5, `${mode}: perm menu danger item name contrast ${res.permItemNameContrast.toFixed(2)} must be >= 4.5:1`)
+    assert.ok(res.permItemIconContrast >= 4.5, `${mode}: perm menu danger item icon contrast ${res.permItemIconContrast.toFixed(2)} must be >= 4.5:1`)
   }
 })
 
@@ -1092,4 +1143,135 @@ test('Folder card hover, focus-within, and menu-open fade mask clears overlaid a
     )
   }
   assert.equal(probe.renameFocused.maskImage, 'none', 'inline rename row must stay unmasked even when focused')
+})
+
+test('Bot avatar popover and inspector color pickers localize all 19 swatch labels, tooltips, and active readouts (#1667)', async t => {
+  const h = mountSidebar(t)
+  const { React, root, dom, mod } = h
+  const doc = dom.window.document
+  const { DEFAULT_BOT_COLORS, BOT_COLOR_KEYS, BotAvatarPopover, BotInspector, zh, en } = mod
+  const tZh = makeTranslator(zh)
+  const tEn = makeTranslator(en)
+
+  assert.equal(DEFAULT_BOT_COLORS.length, 19)
+  assert.deepEqual(Object.keys(BOT_COLOR_KEYS).sort(), [...DEFAULT_BOT_COLORS].sort())
+  const colorKeysMap = new Map(Object.entries(BOT_COLOR_KEYS))
+  const zhMap = new Map(Object.entries(zh))
+  const enMap = new Map(Object.entries(en))
+  const zhLabels = []
+  const enLabels = []
+  for (const color of DEFAULT_BOT_COLORS) {
+    const key = colorKeysMap.get(color)
+    const zhLabel = zhMap.get(key)
+    const enLabel = enMap.get(key)
+    assert.ok(typeof zhLabel === 'string' && zhLabel.trim().length > 0, `missing zh label for ${color} (${key})`)
+    assert.ok(typeof enLabel === 'string' && enLabel.trim().length > 0, `missing en label for ${color} (${key})`)
+    assert.equal(/[a-z]/i.test(zhLabel), false, `zh label for ${color} must not contain ASCII letters: ${zhLabel}`)
+    assert.equal(zhLabel.includes('·'), false, `zh label for ${color} must not contain middle dot: ${zhLabel}`)
+    zhLabels.push(zhLabel)
+    enLabels.push(enLabel)
+  }
+  assert.equal(new Set(zhLabels).size, 19, 'all 19 zh bot color labels must be unique')
+  assert.equal(new Set(enLabels).size, 19, 'all 19 en bot color labels must be unique')
+
+  const renderAvatar = async (tFn, initialColor = 'green') => {
+    let latest = initialColor
+    const Wrapper = () => {
+      const [c, setC] = React.useState(initialColor)
+      return React.createElement(BotAvatarPopover, {
+        value: undefined,
+        color: c,
+        onChange: () => {},
+        onColorChange: next => { latest = next; setC(next) },
+        t: tFn,
+      })
+    }
+    await React.act(async () => { root.render(React.createElement(Wrapper)) })
+    await React.act(async () => { doc.querySelector('.omx-bot-hero-avatar-btn').click() })
+    const pop = doc.body.querySelector('.omx-avatar-popover')
+    assert.ok(pop, 'avatar popover must open')
+    return { pop, getLatest: () => latest }
+  }
+
+  const zhAv = await renderAvatar(tZh, 'green')
+  const zhAvSwatches = [...zhAv.pop.querySelectorAll('.omx-bot-swatch')]
+  assert.equal(zhAvSwatches.length, 19)
+  assert.equal(zhAv.pop.querySelector('.omx-bot-section-color-value')?.textContent?.trim(), '绿色')
+  assert.deepEqual(zhAvSwatches.map(el => el.getAttribute('title')), zhLabels)
+  assert.deepEqual(zhAvSwatches.map(el => el.getAttribute('aria-label')), zhLabels.map(label => `选择颜色 ${label}`))
+  await React.act(async () => { zhAv.pop.querySelector('.omx-bot-swatch[data-color="cobalt"]').click() })
+  assert.equal(zhAv.getLatest(), 'cobalt')
+  assert.equal(zhAv.pop.querySelector('.omx-bot-section-color-value')?.textContent?.trim(), '钴蓝')
+
+  await React.act(async () => { root.render(null) })
+  const enAv = await renderAvatar(tEn, 'green')
+  const enAvSwatches = [...enAv.pop.querySelectorAll('.omx-bot-swatch')]
+  assert.equal(enAvSwatches.length, 19)
+  assert.equal(enAv.pop.querySelector('.omx-bot-section-color-value')?.textContent?.trim(), 'Green')
+  assert.deepEqual(enAvSwatches.map(el => el.getAttribute('title')), enLabels)
+  assert.deepEqual(enAvSwatches.map(el => el.getAttribute('aria-label')), enLabels.map(label => `Select color ${label}`))
+
+  const snapshot = {
+    readOnly: false,
+    bots: [{
+      id: 'b-lead',
+      name: '主策划',
+      role: '统筹',
+      sessionId: 's-lead',
+      color: 'blue',
+      workDir: '/projects/demo',
+      extraDirs: [],
+      instructions: '',
+      model: 'deepseek/deepseek-chat',
+      effort: 'high',
+      permission: 'ask',
+      segments: [],
+      tasks: [],
+    }],
+    mainBotIds: ['b-lead'],
+    sections: [],
+    rooms: [],
+    privateArchives: [],
+    tasks: [],
+    works: [],
+    recentStoppedWorks: [],
+    pausedWorks: [],
+    approvals: [],
+    waiting: {},
+    prefs: {},
+  }
+  const client = {
+    resolveApproval: async () => ({ ok: true }),
+    resumeWork: async () => ({ ok: true }),
+    cancelWork: async () => ({ ok: true }),
+    stopTask: async () => ({ ok: true }),
+    readCatalogs: async () => ({ models: [], agentPresets: [], permissions: { options: [], defaultPreset: 'ask' } }),
+  }
+  for (const [label, tFn, expectedActive, expectedTitles, expectedAria] of [
+    ['zh', tZh, '蓝色', zhLabels, zhLabels.map(item => `选择颜色 ${item}`)],
+    ['en', tEn, 'Blue', enLabels, enLabels.map(item => `Select color ${item}`)],
+  ]) {
+    await React.act(async () => { root.render(null) })
+    await React.act(async () => {
+      root.render(React.createElement(BotInspector, {
+        t: tFn,
+        useTabInfo: () => ({ tab: { navigation: { params: { sessionId: 's-lead' } } } }),
+        useBots: sel => sel(snapshot),
+        useSessionStatus: sel => sel(new Map([['s-lead', { running: false }]])),
+        botsClient: client,
+        openSession: () => {},
+        run: async () => ({ ok: true, bot: snapshot.bots[0] }),
+        readCatalogs: client.readCatalogs,
+      }))
+    })
+    const settingsTab = [...doc.querySelectorAll('[role="tab"]')].find(el => el.textContent?.trim() === tFn('tabSettings'))
+    assert.ok(settingsTab, `${label}: settings tab must exist`)
+    await React.act(async () => { settingsTab.click() })
+    await React.act(async () => { await new Promise(r => setTimeout(r, 0)) })
+    const swatches = [...doc.querySelectorAll('.omx-bot-swatches .omx-bot-swatch')]
+    assert.equal(swatches.length, 19, `${label}: inspector must render all 19 swatches`)
+    assert.equal(doc.querySelector('.omx-bot-section-color-value')?.textContent?.trim(), expectedActive)
+    assert.deepEqual(swatches.map(el => el.getAttribute('title')), expectedTitles)
+    assert.deepEqual(swatches.map(el => el.getAttribute('aria-label')), expectedAria)
+  }
 })

@@ -4197,7 +4197,22 @@ body[data-ds-dark-theme] .omx-hover-card-age {
 }
 
 .omx-bot-ctx-danger {
-  color: var(--dsw-alias-state-error-primary);
+  color: var(--omx-danger-text, color-mix(in srgb, var(--dsw-alias-state-error-primary) 85%, var(--dsw-static-red-900)));
+}
+
+body[data-ds-dark-theme] .omx-bot-ctx-danger {
+  --omx-danger-text: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, var(--dsw-static-red-100));
+}
+
+button.omx-bot-ctx-item.omx-bot-ctx-danger:hover:not(:disabled):not([aria-disabled='true']),
+button.omx-bot-ctx-item.omx-bot-ctx-danger:focus-visible {
+  background: var(--dsw-alias-interactive-bg-hover-danger);
+  color: var(--omx-danger-hover-text, color-mix(in srgb, var(--dsw-alias-state-error-primary) 85%, var(--dsw-static-red-900)));
+}
+
+body[data-ds-dark-theme] button.omx-bot-ctx-item.omx-bot-ctx-danger:hover:not(:disabled):not([aria-disabled='true']),
+body[data-ds-dark-theme] button.omx-bot-ctx-item.omx-bot-ctx-danger:focus-visible {
+  --omx-danger-hover-text: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, var(--dsw-static-red-100));
 }
 
 .omx-bot-ctx-kbd {
@@ -4303,8 +4318,12 @@ body[data-ds-dark-theme] .omx-hover-card-age {
 }
 
 .omx-perm-trigger[data-danger='true'] {
-  color: var(--dsw-alias-state-error-primary);
+  color: var(--omx-danger-text, color-mix(in srgb, var(--dsw-alias-state-error-primary) 85%, var(--dsw-static-red-900)));
   border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 40%, var(--dsw-alias-border-l2));
+}
+
+body[data-ds-dark-theme] .omx-perm-trigger[data-danger='true'] {
+  --omx-danger-text: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, var(--dsw-static-red-100));
 }
 
 .omx-perm-trigger-content {
@@ -4341,7 +4360,12 @@ body[data-ds-dark-theme] .omx-hover-card-age {
 
 .omx-perm-trigger[data-danger='true'] .omx-perm-icon,
 .omx-perm-item[data-danger='true'] .omx-perm-icon {
-  color: var(--dsw-alias-state-error-primary);
+  color: var(--omx-danger-text, color-mix(in srgb, var(--dsw-alias-state-error-primary) 85%, var(--dsw-static-red-900)));
+}
+
+body[data-ds-dark-theme] .omx-perm-trigger[data-danger='true'] .omx-perm-icon,
+body[data-ds-dark-theme] .omx-perm-item[data-danger='true'] .omx-perm-icon {
+  --omx-danger-text: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, var(--dsw-static-red-100));
 }
 
 .omx-perm-svg {
@@ -4372,7 +4396,11 @@ body[data-ds-dark-theme] .omx-hover-card-age {
   padding: 2px 8px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--dsw-alias-state-error-primary);
+  color: var(--omx-danger-text, color-mix(in srgb, var(--dsw-alias-state-error-primary) 85%, var(--dsw-static-red-900)));
+}
+
+body[data-ds-dark-theme] .omx-perm-section-label {
+  --omx-danger-text: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, var(--dsw-static-red-100));
 }
 
 .omx-perm-item {
@@ -4400,7 +4428,11 @@ body[data-ds-dark-theme] .omx-hover-card-age {
 }
 
 .omx-perm-item[data-danger='true'] .omx-perm-item-name {
-  color: var(--dsw-alias-state-error-primary);
+  color: var(--omx-danger-text, color-mix(in srgb, var(--dsw-alias-state-error-primary) 85%, var(--dsw-static-red-900)));
+}
+
+body[data-ds-dark-theme] .omx-perm-item[data-danger='true'] .omx-perm-item-name {
+  --omx-danger-text: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, var(--dsw-static-red-100));
 }
 
 .omx-perm-item-copy {
