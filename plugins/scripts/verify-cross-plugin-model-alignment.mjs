@@ -48,6 +48,8 @@ import {
   setCurrentSnapshotResolver,
 } from '../plugins/omnimux/src/catalog/cloud/current.js';
 import { resolveExecutionPlan } from '../plugins/omnimux/src/media/execution-plan.js';
+import { DEFAULT_TEXT } from '../plugins/omnimux/src/text/catalog.js';
+import { resolveTextToolModelIds } from '../plugins/omnimux/src/text/mount.js';
 
 /** The canvas channel module: it may format and classify, never re-declare a line or a price. */
 export const CANVAS_CHANNEL_MODULE = 'plugins/omnimux-workflow/src/shared/validation/channelGroups.ts';
@@ -548,7 +550,7 @@ export function verifyCrossPluginModelAlignment(options = {}) {
 
         verifySnapshotAgreement(baseSnapshot, 'bundled');
 
-        // Synthetic rotated gateway snapshot: retire gpt-image-2.5 & seedance-2-5 and introduce unseen canonical models.
+        // Synthetic rotated gateway snapshot: retire legacy image/video/text models and introduce unseen Contract v2 models.
         const rotated = structuredClone(baseSnapshot);
         const cloneRotatedModel = (oldId, newId) => {
           const tpl = rotated.models.find((m) => m.id === oldId);
@@ -566,23 +568,104 @@ export function verifyCrossPluginModelAlignment(options = {}) {
         };
         const imgRotated = cloneRotatedModel('gpt-image-2.5', 'synthetic-image-9.0');
         const vidRotated = cloneRotatedModel('seedance-2-5', 'synthetic-video-9.0');
+        const retiredTextId = rotated.models.some((m) => m.id === 'gemini-3.8-flash')
+          ? 'gemini-3.8-flash'
+          : (rotated.models.find((m) => Array.isArray(m.contract?.operations) && m.contract.operations.some((op) => op.id === 'chat'))?.id ?? '');
+        const textRotated = retiredTextId ? cloneRotatedModel(retiredTextId, 'synthetic-text-v2-9.0') : null;
+        const textOnlyRotated = retiredTextId ? cloneRotatedModel(retiredTextId, 'synthetic-text-only-9.0') : null;
+        if (textRotated?.contract?.operations) {
+          const chatOp = textRotated.contract.operations.find((op) => op.id === 'chat');
+          if (chatOp) {
+            textRotated.contract.operation_ids = ['chat'];
+            textRotated.contract.operations = [{ ...chatOp, id: 'chat', executable: true, listed: true }];
+          }
+        }
+        if (textOnlyRotated?.contract?.operations) {
+          const chatOp = textOnlyRotated.contract.operations.find((op) => op.id === 'chat');
+          if (chatOp) {
+            textOnlyRotated.contract.operation_ids = ['chat'];
+            textOnlyRotated.contract.input_modalities = ['text'];
+            textOnlyRotated.contract.operations = [{
+              ...chatOp,
+              id: 'chat',
+              executable: true,
+              listed: true,
+              inputs: [{ slot: 'prompt', type: 'text', required: true }],
+            }];
+          }
+        }
         if (imgRotated && vidRotated) {
+          const retiredIds = new Set(['gpt-image-2.5', 'seedance-2-5', ...(retiredTextId ? [retiredTextId] : [])]);
           rotated.models = [
-            ...rotated.models.filter((m) => m.id !== 'gpt-image-2.5' && m.id !== 'seedance-2-5'),
+            ...rotated.models.filter((m) => !retiredIds.has(m.id)),
             imgRotated,
             vidRotated,
+            ...(textRotated ? [textRotated] : []),
+            ...(textOnlyRotated ? [textOnlyRotated] : []),
           ];
           rotated.defaults = {
             ...rotated.defaults,
             text_to_image: 'synthetic-image-9.0',
             text_to_video: 'synthetic-video-9.0',
+            ...(textRotated ? { chat: 'synthetic-text-v2-9.0' } : {}),
           };
+          if (textRotated) {
+            delete rotated.defaults.vision_chat;
+            delete rotated.defaults.document_analyze;
+          }
           const { hubCatalog, canvasCatalog } = verifySnapshotAgreement(rotated, 'rotated');
           if (hubCatalog.defaults.image !== 'synthetic-image-9.0' || canvasCatalog.defaults.image !== 'synthetic-image-9.0') {
             issue('rotated_default_failed', `Rotated snapshot failed to pick synthetic-image-9.0 (hub=${hubCatalog.defaults.image}, canvas=${canvasCatalog.defaults.image}).`);
           }
           if (hubCatalog.defaults.video !== 'synthetic-video-9.0' || canvasCatalog.defaults.video !== 'synthetic-video-9.0') {
             issue('rotated_default_failed', `Rotated snapshot failed to pick synthetic-video-9.0 (hub=${hubCatalog.defaults.video}, canvas=${canvasCatalog.defaults.video}).`);
+          }
+          if (textRotated) {
+            if (hubCatalog.defaults.text !== 'synthetic-text-v2-9.0' || canvasCatalog.defaults.text !== 'synthetic-text-v2-9.0') {
+              issue('rotated_default_failed', `Rotated snapshot failed to pick synthetic-text-v2-9.0 (hub=${hubCatalog.defaults.text}, canvas=${canvasCatalog.defaults.text}).`);
+            }
+            if (hubCatalog.defaultsByOperation?.vision_chat !== 'synthetic-text-v2-9.0') {
+              issue(
+                'rotated_v2_alias_missing',
+                `Rotated Contract v2 snapshot failed to derive defaultsByOperation.vision_chat === "synthetic-text-v2-9.0" (got "${hubCatalog.defaultsByOperation?.vision_chat ?? ''}").`,
+                'synthetic-text-v2-9.0',
+              );
+            }
+            const resolveTextIdsFn = options.resolveTextToolModelIds ?? resolveTextToolModelIds;
+            const textEnum = resolveTextIdsFn(options.textConfig ?? DEFAULT_TEXT, undefined, rotated);
+            if (!Array.isArray(textEnum) || textEnum[0] !== 'synthetic-text-v2-9.0') {
+              issue(
+                'rotated_text_enum_default',
+                `Rotated snapshot text tool enum must promote "synthetic-text-v2-9.0" first (got ${JSON.stringify(textEnum)}).`,
+                'synthetic-text-v2-9.0',
+              );
+            }
+            if (Array.isArray(textEnum) && textEnum.includes(retiredTextId)) {
+              issue(
+                'rotated_text_enum_stale',
+                `Rotated snapshot text tool enum leaked retired model "${retiredTextId}".`,
+                retiredTextId,
+              );
+            }
+            const visionRows = (hubCatalog.text ?? []).filter((row) => (
+              row && row.selectable !== false && row.executionStatus === 'ready'
+              && (row.operations ?? []).some((op) => (
+                op && op.listed === true
+                && (op.id === 'vision_chat' || (Array.isArray(op.aliases) && op.aliases.includes('vision_chat')))
+              ))
+            ));
+            const visionIds = visionRows.map((row) => row.id);
+            if (
+              !visionIds.includes('synthetic-text-v2-9.0')
+              || visionIds.includes(retiredTextId)
+              || visionIds.includes('synthetic-text-only-9.0')
+            ) {
+              issue(
+                'rotated_v2_capability_filter',
+                `Rotated vision_chat projection must include synthetic-text-v2-9.0 and exclude ${retiredTextId} / synthetic-text-only-9.0 (got ${JSON.stringify(visionIds)}).`,
+                'synthetic-text-v2-9.0',
+              );
+            }
           }
         }
       }

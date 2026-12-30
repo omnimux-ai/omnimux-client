@@ -15,6 +15,7 @@ import {
 import { DEFAULT_MEDIA } from '../plugins/omnimux/src/media/route.js';
 import { CANVAS_GENERATION_POLICY } from '../plugins/omnimux-workflow/src/shared/generationPolicy.ts';
 import { ASPECT_RATIO_GEOMETRIES } from '../plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/cfg/aspectRatioGeometry.ts';
+import { resolveReadOnlySnapshot } from '../plugins/omnimux/src/catalog/cloud/current.js';
 
 test('baseline repository contracts pass cross-plugin model alignment verification', () => {
   const report = verifyCrossPluginModelAlignment();
@@ -302,5 +303,46 @@ test('all channel groups pass pricing points integrity verification (Three Defen
   assert.doesNotThrow(() => {
     execSync('node scripts/verify-pricing-points-integrity.test.mjs', { stdio: 'pipe' });
   });
+});
+
+test('rotated Contract v2 snapshot catches stale retired text enum ids', () => {
+  const report = verifyCrossPluginModelAlignment({
+    resolveTextToolModelIds: () => ['synthetic-text-v2-9.0', 'gemini-3.8-flash'],
+    changedFiles: [],
+  });
+  assert.equal(report.ok, false);
+  assert.ok(
+    report.issues.some((i) => i.code === 'cross_plugin_rotated_text_enum_stale' && i.modelId === 'gemini-3.8-flash'),
+    JSON.stringify(report.issues),
+  );
+});
+
+test('rotated Contract v2 snapshot catches incompatible text-only default promotion', () => {
+  const report = verifyCrossPluginModelAlignment({
+    resolveTextToolModelIds: () => ['synthetic-text-only-9.0', 'synthetic-text-v2-9.0'],
+    changedFiles: [],
+  });
+  assert.equal(report.ok, false);
+  assert.ok(
+    report.issues.some((i) => i.code === 'cross_plugin_rotated_text_enum_default'),
+    JSON.stringify(report.issues),
+  );
+});
+
+test('rotated Contract v2 snapshot catches missing vision_chat alias derivation', () => {
+  const snapshot = structuredClone(resolveReadOnlySnapshot().snapshot);
+  for (const model of snapshot.models) {
+    if (model.id !== 'gemini-3.8-flash') continue;
+    const chatOp = model.contract?.operations?.find((op) => op.id === 'chat');
+    if (chatOp) {
+      chatOp.inputs = [{ slot: 'prompt', type: 'text', required: true }];
+    }
+  }
+  const report = verifyCrossPluginModelAlignment({ snapshot, changedFiles: [] });
+  assert.equal(report.ok, false);
+  assert.ok(
+    report.issues.some((i) => i.code === 'cross_plugin_rotated_v2_alias_missing'),
+    JSON.stringify(report.issues),
+  );
 });
 

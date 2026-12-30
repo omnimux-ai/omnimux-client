@@ -5,9 +5,12 @@
 
 import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadAllPluginSurfaces } from './agent-tools-suite/loader.mjs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadAllPluginSurfaces, mountPluginSurface } from './agent-tools-suite/loader.mjs';
 import { validateToolContract } from './agent-tools-suite/schema-lint.mjs';
-import { testToolExecution } from './agent-tools-suite/execution-guard.mjs';
+import { isBareOpaqueValidationError, testEnumBranches, testToolExecution } from './agent-tools-suite/execution-guard.mjs';
 import { testToolSecurity } from './agent-tools-suite/security-guard.mjs';
 import { runAgentToolEval } from './agent-tools-suite/eval-runner.mjs';
 import {
@@ -20,6 +23,11 @@ import {
   validateBaseline,
 } from './agent-tools-suite/budget.mjs';
 import { createMockToolContext } from './agent-tools-suite/mock-context.mjs';
+import {
+  resetCurrentSnapshotResolver,
+  resolveReadOnlySnapshot,
+  setCurrentSnapshotResolver,
+} from '../plugins/omnimux/src/catalog/cloud/current.js';
 
 describe('DSH Agent Tools Unified Test Suite', async () => {
   const surfaces = await loadAllPluginSurfaces();
@@ -147,6 +155,202 @@ describe('DSH Agent Tools Unified Test Suite', async () => {
       assert.deepEqual(spyUrls, [], 'loader 应为 omnimux-market 注入离线渠道配置，禁止默认访问 api.skillhub.cn');
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('P0-1: Mutated live catalog snapshot dynamically updates tool enums and vision_chat aliases', async () => {
+    const isolatedHome = mkdtempSync(join(tmpdir(), 'dsh-p0-catalog-mutation-'));
+    const savedEnv = { HOME: process.env.HOME, DSH_HOME: process.env.DSH_HOME };
+    let ctxA;
+    let ctxB;
+    try {
+      process.env.HOME = isolatedHome;
+      process.env.DSH_HOME = join(isolatedHome, '.dsh');
+
+      const baseSnapshot = resolveReadOnlySnapshot().snapshot;
+      const retiredId = 'gemini-3.8-flash';
+      const makeRotatedSnapshot = (newId) => {
+        const snap = structuredClone(baseSnapshot);
+        const tpl = snap.models.find((m) => m.id === retiredId);
+        assert.ok(tpl, `bundled snapshot should include ${retiredId}`);
+        const next = structuredClone(tpl);
+        next.id = newId;
+        next.displayName = newId;
+        if (next.contract) {
+          next.contract.model_id = newId;
+          const chatOp = next.contract.operations?.find((op) => op.id === 'chat');
+          assert.ok(chatOp, `${retiredId} must declare chat op`);
+          next.contract.operation_ids = ['chat'];
+          next.contract.operations = [{ ...chatOp, id: 'chat', executable: true, listed: true }];
+        }
+        snap.models = [...snap.models.filter((m) => m.id !== retiredId), next];
+        snap.defaults = { ...snap.defaults, chat: newId };
+        delete snap.defaults.vision_chat;
+        delete snap.defaults.document_analyze;
+        return snap;
+      };
+
+      const snapA = makeRotatedSnapshot('synthetic-v2-alpha');
+      const snapB = makeRotatedSnapshot('synthetic-v2-beta');
+      const dirA = join(isolatedHome, 'bundled-a');
+      const dirB = join(isolatedHome, 'bundled-b');
+      mkdirSync(dirA, { recursive: true });
+      mkdirSync(dirB, { recursive: true });
+      writeFileSync(join(dirA, 'pricing.json'), JSON.stringify(snapA));
+      writeFileSync(join(dirB, 'pricing.json'), JSON.stringify(snapB));
+
+      ctxA = createMockToolContext();
+      ctxB = createMockToolContext();
+      await mountPluginSurface('omnimux', {
+        ctx: ctxA,
+        config: { catalog: { remote: false, bundledDir: dirA }, apps: { remote: false }, tool: true },
+      });
+      const textEnumA = ctxA.tools.get('omnimux_text_complete').parameters.properties.model.enum;
+      assert.equal(textEnumA[0], 'synthetic-v2-alpha');
+      assert.equal(textEnumA.includes(retiredId), false);
+      const listA = await ctxA.tools.get('omnimux_models_list').execute({ operation: 'vision_chat' }, ctxA);
+      assert.equal(listA.models.some((m) => m.id === 'synthetic-v2-alpha'), true);
+      assert.equal(listA.models.some((m) => m.id === retiredId), false);
+
+      // Live catalog rotation via omnimux/model-catalog-updated re-registers omnimux_text_complete in place.
+      let activeSnap = snapA;
+      let activeDigest = 'mut-a';
+      setCurrentSnapshotResolver(() => ({
+        snapshot: activeSnap,
+        source: 'live',
+        digest: activeDigest,
+        presentationDigest: activeDigest,
+      }));
+      activeSnap = snapB;
+      activeDigest = 'mut-b';
+      ctxA.emit('omnimux/model-catalog-updated');
+      await new Promise((resolve) => setImmediate(resolve));
+
+      const textEnumB = ctxA.tools.get('omnimux_text_complete').parameters.properties.model.enum;
+      assert.equal(textEnumB[0], 'synthetic-v2-beta');
+      assert.equal(textEnumB.includes('synthetic-v2-alpha'), false);
+      assert.equal(textEnumB.includes(retiredId), false);
+
+      await mountPluginSurface('omnimux', {
+        ctx: ctxB,
+        config: { catalog: { remote: false, bundledDir: dirB }, apps: { remote: false }, tool: true },
+      });
+      const listB = await ctxB.tools.get('omnimux_models_list').execute({ operation: 'vision_chat' }, ctxB);
+      assert.equal(listB.models.some((m) => m.id === 'synthetic-v2-beta'), true);
+      assert.equal(listB.models.some((m) => m.id === 'synthetic-v2-alpha'), false);
+      assert.equal(listB.models.some((m) => m.id === retiredId), false);
+    } finally {
+      resetCurrentSnapshotResolver();
+      ctxB?.cleanup();
+      ctxA?.cleanup();
+      if (savedEnv.HOME === undefined) delete process.env.HOME;
+      else process.env.HOME = savedEnv.HOME;
+      if (savedEnv.DSH_HOME === undefined) delete process.env.DSH_HOME;
+      else process.env.DSH_HOME = savedEnv.DSH_HOME;
+      rmSync(isolatedHome, { recursive: true, force: true });
+    }
+  });
+
+  test('P0-2: Boundary probe rejects opaque invalid-value errors and crashes while allowing actionable guidance', async () => {
+    assert.equal(isBareOpaqueValidationError('[invalid-json] demo_tool.count has an invalid value.'), true);
+    assert.equal(isBareOpaqueValidationError('[invalid-json] video2_tool.count has an invalid value.'), true);
+    assert.equal(isBareOpaqueValidationError('[invalid-json] clip.v2_mode has an invalid value.'), true);
+    assert.equal(isBareOpaqueValidationError('password has an invalid value.'), true);
+    assert.equal(isBareOpaqueValidationError('Invalid parameter: count'), true);
+    assert.equal(isBareOpaqueValidationError('[invalid-json] a.count: invalid value'), true);
+    assert.equal(isBareOpaqueValidationError('items[0].count has an invalid value.'), true);
+    assert.equal(isBareOpaqueValidationError('参数无效'), true);
+    assert.equal(isBareOpaqueValidationError('[invalid-json] demo_tool.count must be an integer between 1 and 12.'), false);
+    assert.equal(isBareOpaqueValidationError('password must be at least 8 characters.'), false);
+    assert.equal(isBareOpaqueValidationError('[invalid-json] demo_tool.count has an invalid value.', { remediation: 'Pass 1..12.' }), false);
+
+    const opaqueTool = {
+      name: 'mock_opaque_tool',
+      parameters: { type: 'object', properties: { count: { type: 'integer' } } },
+      execute: async (args) => {
+        if (args?.count === 999999) throw new Error('[invalid-json] mock_opaque_tool.count has an invalid value.');
+        return { ok: true };
+      },
+    };
+    const opaqueRes = await testToolExecution(opaqueTool);
+    assert.equal(opaqueRes.ok, false);
+    assert.equal(opaqueRes.phase, 'non_actionable_validation_error');
+
+    const actionableTool = {
+      name: 'mock_actionable_tool',
+      parameters: { type: 'object', properties: { count: { type: 'integer' } } },
+      execute: async (args) => {
+        if (args?.count === 999999 || args?.count === -1) {
+          throw new Error('[invalid-json] mock_actionable_tool.count must be an integer between 1 and 12.');
+        }
+        return { ok: true };
+      },
+    };
+    assert.equal((await testToolExecution(actionableTool)).ok, true);
+
+    const crashTool = {
+      name: 'mock_boundary_crash_tool',
+      parameters: { type: 'object', properties: { count: { type: 'integer' } } },
+      execute: async (args) => {
+        if (args?.count === -1) throw new RangeError('Invalid array length');
+        return { ok: true };
+      },
+    };
+    const crashRes = await testToolExecution(crashTool);
+    assert.equal(crashRes.ok, false);
+    assert.equal(crashRes.phase, 'boundary_crash');
+
+    const undefBranchTool = {
+      name: 'mock_undef_branch_tool',
+      parameters: { type: 'object', properties: { mode: { type: 'string', enum: ['ok', 'undef'] } } },
+      execute: async (args) => (args?.mode === 'undef' ? undefined : { ok: true }),
+    };
+    const undefBranchRes = await testEnumBranches(undefBranchTool, { prop: 'mode', timeoutMs: 200 });
+    assert.equal(undefBranchRes.ok, false);
+    assert.equal(undefBranchRes.failures[0].phase, 'undefined_result');
+
+    let sawNumericEnumProbe = false;
+    const intEnumTool = {
+      name: 'mock_int_enum_tool',
+      parameters: { type: 'object', properties: { fps: { type: 'integer', enum: [24, 30, 60] } } },
+      execute: async (args) => {
+        if (!args || typeof args !== 'object' || args.fps === undefined) return { ok: true };
+        assert.equal(typeof args.fps, 'number');
+        if (![24, 30, 60].includes(args.fps)) {
+          sawNumericEnumProbe = true;
+          throw new Error('fps must be one of 24, 30, 60');
+        }
+        return { ok: true };
+      },
+    };
+    assert.equal((await testToolExecution(intEnumTool)).ok, true);
+    assert.equal(sawNumericEnumProbe, true);
+
+    const modelsList = allToolsMap.get('omnimux_models_list');
+    assert.ok(modelsList, 'omnimux_models_list must be loaded');
+    const modelsBranchRes = await testEnumBranches(modelsList, {
+      prop: 'kind',
+      timeoutMs: 1000,
+      assertBranch: ({ outcome, result }) => {
+        assert.equal(outcome, 'returned');
+        assert.equal(Array.isArray(result?.models), true);
+      },
+    });
+    assert.equal(modelsBranchRes.ok, true, JSON.stringify(modelsBranchRes.failures));
+    assert.equal(modelsBranchRes.tested, 4);
+
+    // Double-disposing an old listener must not evict a newer subscription for the same event.
+    const listenerCtx = createMockToolContext();
+    try {
+      const disposeFirst = listenerCtx.on('evt', () => {});
+      disposeFirst();
+      let secondCalls = 0;
+      listenerCtx.on('evt', () => { secondCalls++; });
+      disposeFirst();
+      listenerCtx.emit('evt');
+      assert.equal(secondCalls, 1);
+    } finally {
+      listenerCtx.cleanup();
     }
   });
 });
