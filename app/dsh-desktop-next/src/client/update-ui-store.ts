@@ -8,6 +8,7 @@ export interface UpdateUiState {
   settingsRun: 'requested' | 'running' | null
   retainedVersion: string | null
   autoDismissedCurrent: boolean
+  settingsViewOpen: boolean
 }
 
 export type SidebarPillKind = 'dl' | 'prep' | 'avail' | 'avail-man' | 'ready' | 'ready-man' | 'wait' | 'fail'
@@ -33,9 +34,11 @@ const initialState = (): UpdateUiState => ({
   settingsRun: null,
   retainedVersion: null,
   autoDismissedCurrent: false,
+  settingsViewOpen: false,
 })
 
 let current: UpdateUiState = initialState()
+let settingsViewMountCount = 0
 let lastSynced: NextUpdateState | undefined
 const listeners = new Set<() => void>()
 
@@ -59,11 +62,24 @@ function patchUi(next: UpdateUiState): void {
     && next.settingsRun === current.settingsRun
     && next.retainedVersion === current.retainedVersion
     && next.autoDismissedCurrent === current.autoDismissedCurrent
+    && next.settingsViewOpen === current.settingsViewOpen
   ) {
     return
   }
   current = next
   emit()
+}
+
+export function enterSettingsUpdatesView(): () => void {
+  settingsViewMountCount += 1
+  patchUi({ ...current, settingsViewOpen: true })
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    settingsViewMountCount = Math.max(0, settingsViewMountCount - 1)
+    patchUi({ ...current, settingsViewOpen: settingsViewMountCount > 0 })
+  }
 }
 
 export function setUpdateCardCollapsed(collapsed: boolean): void {
@@ -145,11 +161,13 @@ export function syncFromDesktopUpdate(next: NextUpdateState | undefined): void {
     settingsRun,
     retainedVersion,
     autoDismissedCurrent,
+    settingsViewOpen: current.settingsViewOpen,
   })
 }
 
 export function resetUpdateUiForTests(): void {
   current = initialState()
+  settingsViewMountCount = 0
   lastSynced = undefined
   emit()
 }
@@ -162,9 +180,18 @@ export function targetVersionOf(update: NextUpdateState | undefined): string | u
 
 export function shouldShowUpdateCard(
   update: NextUpdateState | undefined,
-  ui: Pick<UpdateUiState, 'collapsed' | 'userInitiatedCycle' | 'autoDismissedCurrent'>,
+  ui: Pick<UpdateUiState, 'collapsed' | 'userInitiatedCycle' | 'autoDismissedCurrent'>
+    & Partial<Pick<UpdateUiState, 'settingsViewOpen' | 'settingsRun'>>,
 ): boolean {
   if (!update) return false
+  if (ui.settingsViewOpen === true) return false
+  if (
+    ui.settingsRun !== null
+    && ui.settingsRun !== undefined
+    && (update.phase === 'checking' || update.phase === 'current' || (update.phase === 'error' && update.failurePhase === 'check'))
+  ) {
+    return false
+  }
   if (update.mandatory === true && update.phase !== 'current') return false
   const userInitiated = update.userInitiated === true || ui.userInitiatedCycle
   const targetVersion = targetVersionOf(update)
