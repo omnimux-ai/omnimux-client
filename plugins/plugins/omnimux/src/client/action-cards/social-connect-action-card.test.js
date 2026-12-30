@@ -26,4 +26,21 @@ describe('omnimux social connect action card client', () => {
     assert.equal(parsed.platforms.length, 2)
     assert.equal(parsed.accounts.length, 1)
   })
+
+  it('preserves safe https and matching local avatar URLs while stripping unsafe values', () => {
+    const parsed = parseSocialConnectDetails({
+      provider: 'zernio',
+      platforms: ['tiktok', 'instagram'],
+      accounts: [
+        { id: 'a1', platform: 'tiktok', status: 'active', username: 'aura.us', avatar_url: 'https://cdn.example.com/a1.jpg' },
+        { id: 'a2', platform: 'instagram', status: 'active', avatar_url: '/omnimux/accounts/a2/avatar' },
+        { id: 'a3', platform: 'instagram', status: 'active', avatar_url: '/omnimux/accounts/other/avatar' },
+        { id: 'a4', platform: 'tiktok', status: 'active', avatar_url: 'javascript:alert(1)' },
+      ],
+    })
+    assert.equal(parsed.accounts[0].avatar_url, 'https://cdn.example.com/a1.jpg')
+    assert.equal(parsed.accounts[1].avatar_url, '/omnimux/accounts/a2/avatar')
+    assert.equal(parsed.accounts[2].avatar_url, '')
+    assert.equal(parsed.accounts[3].avatar_url, '')
+  })
 })

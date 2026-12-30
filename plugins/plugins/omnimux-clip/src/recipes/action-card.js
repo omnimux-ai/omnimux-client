@@ -17,6 +17,7 @@ Required shape:
   "details": {
     "recipeAssetId": "ast_xxx",
     "recipeName": "美妆快节奏口播模板",
+    "recipeThumbnailUrl": "/omnimux/api/media/file?name=recipe-cover.jpg",
     "aspect": "9:16",
     "durationSec": 18,
     "projectNamePrefix": "夏季防晒",
@@ -25,6 +26,7 @@ Required shape:
         "productId": "prd_xxx",
         "name": "冰感防晒霜",
         "mediaCount": 3,
+        "thumbnailUrl": "/omnimux/products/prd_xxx?preview=med_xxx",
         "defaultSelected": true
       }
     ]
@@ -33,8 +35,40 @@ Required shape:
 \`\`\`
 
 Rules:
+- Populate \`thumbnailUrl\` / \`coverMediaId\` (and optional \`recipeThumbnailUrl\`) with verified safe \`https://\` or same-origin \`/omnimux/...\` URLs when available; never pass raw local filesystem paths.
 - Omit \`estimatedCredits\` unless a verified server quote is available; never invent credit numbers.
 - Respect the action card status notice returned on the next turn; do not re-offer a dismissed card.`
+
+const SAFE_MEDIA_ID_RE = /^[A-Za-z0-9._-]{1,80}$/
+const SAFE_RELATIVE_PREVIEW_RE = /^\/(?:omnimux|omnimux-workflow)\/[^\s\\]+$/
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
+
+function normalizeSafeThumbnailUrl(value) {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) return null
+  if (/^https:\/\//i.test(trimmed)) {
+    if (trimmed.length > 2048 || /\s/.test(trimmed)) return null
+    try {
+      const parsed = new URL(trimmed)
+      return parsed.protocol === 'https:' ? trimmed : null
+    } catch {
+      return null
+    }
+  }
+  if (trimmed.length > 1024) return null
+  if (!SAFE_RELATIVE_PREVIEW_RE.test(trimmed)) return null
+  if (trimmed.includes('//')) return null
+  const pathOnly = trimmed.split('?', 1)[0].split('#', 1)[0]
+  if (/(?:^|\/)\.\.(?:\/|$)/.test(pathOnly)) return null
+  return trimmed
+}
+
+function normalizeSafeMediaId(value) {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return SAFE_MEDIA_ID_RE.test(trimmed) ? trimmed : null
+}
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -107,6 +141,15 @@ export function validateRecipeBatchDetails(raw) {
     estimatedCredits = raw.estimatedCredits
   }
 
+  let recipeThumbnailUrl
+  if (raw.recipeThumbnailUrl !== undefined) {
+    const safeRecipeThumb = normalizeSafeThumbnailUrl(raw.recipeThumbnailUrl)
+    if (!safeRecipeThumb) {
+      return fail('details.recipeThumbnailUrl must be a safe https:// or /omnimux/ preview URL')
+    }
+    recipeThumbnailUrl = safeRecipeThumb
+  }
+
   const seen = new Set()
   const products = []
   for (let i = 0; i < raw.products.length; i += 1) {
@@ -137,6 +180,20 @@ export function validateRecipeBatchDetails(raw) {
       const trimmedWarn = entry.warning.trim().slice(0, 200)
       if (trimmedWarn) normalized.warning = trimmedWarn
     }
+    if (entry.thumbnailUrl !== undefined) {
+      const safeThumb = normalizeSafeThumbnailUrl(entry.thumbnailUrl)
+      if (!safeThumb) {
+        return fail(`details.products[${i}].thumbnailUrl must be a safe https:// or /omnimux/ preview URL`)
+      }
+      normalized.thumbnailUrl = safeThumb
+    }
+    if (entry.coverMediaId !== undefined) {
+      const safeMediaId = normalizeSafeMediaId(entry.coverMediaId)
+      if (!safeMediaId) {
+        return fail(`details.products[${i}].coverMediaId must be a valid media identifier`)
+      }
+      normalized.coverMediaId = safeMediaId
+    }
     products.push(normalized)
   }
 
@@ -145,6 +202,7 @@ export function validateRecipeBatchDetails(raw) {
     data: {
       recipeAssetId,
       recipeName,
+      ...(recipeThumbnailUrl ? { recipeThumbnailUrl } : {}),
       ...(aspect ? { aspect } : {}),
       ...(durationSec !== undefined ? { durationSec } : {}),
       ...(segmentCount !== undefined ? { segmentCount } : {}),

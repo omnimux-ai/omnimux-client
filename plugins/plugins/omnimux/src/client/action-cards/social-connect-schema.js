@@ -5,6 +5,29 @@ function isPlainObject(value) {
 }
 
 /**
+ * Validate a browser-safe social account avatar URL (`https://` or exact same-origin account avatar path).
+ * @param {unknown} value
+ * @param {string} id
+ * @returns {string}
+ */
+export function safeAvatarUrl(value, id) {
+  if (typeof value !== 'string' || !id) return ''
+  const trimmed = value.trim()
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return ''
+  if (/^https:\/\//i.test(trimmed)) {
+    if (trimmed.length > 2048 || /\s/.test(trimmed)) return ''
+    try {
+      const parsed = new URL(trimmed)
+      return parsed.protocol === 'https:' ? trimmed : ''
+    } catch {
+      return ''
+    }
+  }
+  const expected = `/omnimux/accounts/${encodeURIComponent(id)}/avatar`
+  return trimmed === expected ? trimmed : ''
+}
+
+/**
  * Browser-safe validator mirroring the Host `omnimux_social_connect_plan` schema.
  * @param {unknown} raw
  */
@@ -27,14 +50,18 @@ export function parseSocialConnectDetails(raw) {
   const accounts = Array.isArray(raw.accounts)
     ? raw.accounts
         .filter((row) => isPlainObject(row) && typeof row.id === 'string' && row.id.trim() && typeof row.platform === 'string')
-        .map((row) => ({
-          id: row.id.trim(),
-          platform: row.platform.trim().toLowerCase(),
-          status: typeof row.status === 'string' ? row.status.trim().toLowerCase() : 'active',
-          display_name: typeof row.display_name === 'string' ? row.display_name : '',
-          username: typeof row.username === 'string' ? row.username : '',
-          name: typeof row.name === 'string' ? row.name : '',
-        }))
+        .map((row) => {
+          const id = row.id.trim()
+          return {
+            id,
+            platform: row.platform.trim().toLowerCase(),
+            status: typeof row.status === 'string' ? row.status.trim().toLowerCase() : 'active',
+            display_name: typeof row.display_name === 'string' ? row.display_name : '',
+            username: typeof row.username === 'string' ? row.username : '',
+            name: typeof row.name === 'string' ? row.name : '',
+            avatar_url: safeAvatarUrl(row.avatar_url, id),
+          }
+        })
     : []
   return {
     provider,

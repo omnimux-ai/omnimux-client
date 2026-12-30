@@ -84,4 +84,34 @@ describe('ChecklistActionCardBody', () => {
     assert.equal(html.includes('role="checkbox"'), false)
     assert.equal(html.includes('\u00b7'), false)
   })
+
+  it('renders square and circular thumbnail slots without middots', () => {
+    const html = renderToStaticMarkup(
+      createElement(ChecklistActionCardBody, {
+        summary: createElement('strong', null, '带缩略图列表'),
+        items: [
+          {
+            id: 'prod-1',
+            title: '冰感防晒霜',
+            checked: true,
+            thumbnailShape: 'square',
+            thumbnail: createElement('img', { src: 'https://cdn.example.com/sunscreen.jpg', alt: '' }),
+          },
+          {
+            id: 'acc-1',
+            title: 'TikTok 主号',
+            checked: false,
+            thumbnailShape: 'circle',
+            thumbnail: createElement('span', null, 'TT'),
+          },
+        ],
+        onToggle: () => {},
+      }),
+    )
+
+    assert.match(html, /data-checklist-thumb="square"/)
+    assert.match(html, /data-checklist-thumb="circle"/)
+    assert.match(html, /https:\/\/cdn\.example\.com\/sunscreen\.jpg/)
+    assert.equal(html.includes('\u00b7'), false)
+  })
 })

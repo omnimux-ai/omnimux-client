@@ -1,10 +1,13 @@
 import { ReactNode } from "react";
 type ChecklistActionCardStatusTone = "neutral" | "success" | "warning" | "danger";
+type ChecklistActionCardThumbnailShape = "square" | "circle";
 interface ChecklistActionCardItem {
   readonly id: string;
   readonly title: ReactNode;
   readonly subtitle?: ReactNode;
   readonly badge?: ReactNode;
+  readonly thumbnail?: ReactNode;
+  readonly thumbnailShape?: ChecklistActionCardThumbnailShape;
   readonly detail?: ReactNode;
   readonly extra?: ReactNode;
   readonly error?: ReactNode;
