@@ -5,7 +5,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button, createPortalSafe } from 'dsh-ui-kit/controls'
 import { DEFAULT_BOT_COLORS } from '../protocol.js'
-import { isImeComposing } from './a11y-helpers.js'
+import { isImeComposing, resolveBotColorLabel } from './a11y-helpers.js'
 import { AvatarPicker, BotAvatar } from './avatar-art.jsx'
 
 function clampPopoverPos(anchorEl, popW = 320, popH = 300) {
@@ -139,22 +139,29 @@ export function BotAvatarPopover({
             t={t}
           />
           <div className="omx-avatar-popover-colors">
-            <span className="omx-bot-field-label">{t('color')}</span>
+            <div className="omx-bot-section-color-head">
+              <span className="omx-bot-field-label">{t('color')}</span>
+              <span className="omx-bot-section-color-value">{resolveBotColorLabel(color || 'green', t)}</span>
+            </div>
             <div className="omx-bot-swatches" role="group" aria-label={t('color')}>
-              {DEFAULT_BOT_COLORS.map(swatch => (
-                <Button
-                  key={swatch}
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  className="omx-bot-swatch"
-                  data-color={swatch}
-                  aria-label={t('colorLabel', { color: swatch })}
-                  aria-pressed={color === swatch}
-                  disabled={disabled}
-                  onClick={() => onColorChange?.(swatch)}
-                />
-              ))}
+              {DEFAULT_BOT_COLORS.map(swatch => {
+                const swatchName = resolveBotColorLabel(swatch, t)
+                return (
+                  <Button
+                    key={swatch}
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    className="omx-bot-swatch"
+                    data-color={swatch}
+                    aria-label={t('colorLabel', { color: swatchName })}
+                    title={swatchName}
+                    aria-pressed={color === swatch}
+                    disabled={disabled}
+                    onClick={() => onColorChange?.(swatch)}
+                  />
+                )
+              })}
             </div>
           </div>
         </div>,
