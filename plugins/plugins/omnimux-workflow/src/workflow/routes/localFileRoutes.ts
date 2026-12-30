@@ -23,6 +23,7 @@ import {
   isSensitiveLocalPath,
   isSvgPath,
 } from '../media/localFileSecurity.ts';
+import { probeMediaDuration, type ProbeMediaDurationResult } from '../media/probeMediaDuration.ts';
 import { assertLocalWrite, jsonBodyProblem } from '../../http/helpers.ts';
 import type { RouteTry, WorkflowDispatchRequest } from './dispatch.ts';
 
@@ -49,6 +50,8 @@ export interface LocalFileRouteDeps {
   picker?: NativePicker;
   /** Lazy neutral seam lookup from the host context. */
   getService?: (name: string) => unknown;
+  /** Optional injected duration probe for deterministic tests. */
+  probeDuration?: (filePath: string, signal?: AbortSignal) => Promise<ProbeMediaDurationResult>;
 }
 
 function nativePickerFromSeam(getService?: (name: string) => unknown): NativePicker {
@@ -159,6 +162,7 @@ async function probeOne(
   contentMime: boolean,
   includeDigest: boolean,
   signal?: AbortSignal,
+  probeDuration?: (filePath: string, signal?: AbortSignal) => Promise<ProbeMediaDurationResult>,
 ): Promise<LocalMediaProbeItem> {
   const resolved = await resolveReadableFile(rawPath, signal);
   if (!resolved.ok) {
@@ -181,11 +185,28 @@ async function probeOne(
         console.warn('[localFileRoutes] could not compute probe sha256:', err instanceof Error ? err.message : String(err));
       }
     }
+    let durationSec: number | null | undefined;
+    const isTimedMedia = typeof metadata.mime === 'string'
+      && (metadata.mime.startsWith('video/') || metadata.mime.startsWith('audio/'));
+    if (isTimedMedia) {
+      try {
+        const probed = probeDuration
+          ? await probeDuration(resolved.path, signal)
+          : await probeMediaDuration(resolved.path, { signal });
+        if (typeof probed?.durationSec === 'number' && Number.isFinite(probed.durationSec) && probed.durationSec > 0) {
+          durationSec = Math.round(probed.durationSec * 1000) / 1000;
+        }
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        console.warn('[localFileRoutes] could not probe media duration:', err instanceof Error ? err.message : String(err));
+      }
+    }
     return {
       path: rawPath,
       exists: true,
       ...metadata,
       ...(sha256 ? { sha256 } : {}),
+      ...(durationSec !== undefined ? { durationSec } : {}),
       name: basename(resolved.path),
     };
   } catch (err) {
@@ -267,7 +288,7 @@ export function createLocalFileRoutes(deps: LocalFileRouteDeps = {}): { tryHandl
       const items = await mapConcurrent(
         raw,
         2,
-        itemPath => probeOne(itemPath, body.contentMime === true, body.includeDigest === true, req.signal),
+        itemPath => probeOne(itemPath, body.contentMime === true, body.includeDigest === true, req.signal, deps.probeDuration),
         req.signal,
       );
       return { status: 200, body: { items } };
