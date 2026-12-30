@@ -61,3 +61,9 @@
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/handoffs-visibility.test.js`
 - 撤回后失败：临时将 `scheduler-dispatch.js` 中 `const wsBlocker = findCanonicalWorkspaceBlocker(work)` 置空后运行 `node --test plugins/plugins/omnimux-bots/src/host/handoffs-visibility.test.js`，退出码 `1`（`AssertionError`，回执退化为 `waiting: ready_pending_dispatch`，未匹配 `/workspace_write_lock/`）。
 - 恢复后通过：恢复 `findCanonicalWorkspaceBlocker(work)` 后运行同一测试退出码 `0`；联动 `handoffs.test.js`、`bot-tasks.test.js`、`scheduler.test.js`、`index-modules.test.js`、`tools.test.js`、`privacy.test.js` 及 `verify:tools`、`verify:dsw-tokens`、`lint:i18n`、`guard:popover` 均通过。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-bots/src/host/scheduler-modules.test.js` :: `scheduler.js preserves exact 5-export surface, helper identity, and 26-key service API`
+  - 理由：为调度器内部服务新增只读诊断方法 `explainQueuedWork` 与只读阈值 `staleWaitMs`（供 `handoffs-dispatch.js`、`bot-tasks-tools.js` 与 `tools.js` 共用同一实时真源），不改变 `createBotRuntime()` 对外 21 键返回面和 33 项工具数量。
+  - 新期望与证据：用例标题与 `EXPECTED_SERVICE_KEYS` 由 26 键扩展为 28 键（新增 `explainQueuedWork` 与 `staleWaitMs`），实跑 `scheduler-modules.test.js`、`index-modules.test.js` 与 `test-standard-declarations` 门禁通过。
