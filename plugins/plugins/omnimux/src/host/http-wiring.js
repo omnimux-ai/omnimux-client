@@ -6,6 +6,7 @@ import { executeOmnimuxImage } from '../media/image.js'
 import { executeOmnimuxVideo } from '../media/video.js'
 import { registerSessionFailureRoutes } from '../session/failure-http.js'
 import { registerSessionModelRoutes } from '../session/http.js'
+import { registerSessionRewindRoutes } from '../session/rewind-http.js'
 import { readScenarioSettings } from '../settings/runtime-mode.js'
 import { registerCreativeBriefRoutes } from '../tools/creative-brief-http.js'
 import { registerWorkbenchHttpRoutes } from '../workbench/http-routes.js'
@@ -66,6 +67,7 @@ export function mountHostInjectedRoutes(ctx, deps) {
     ffmpegResolver,
     sessionModelPreference,
     sessionFailureTracker,
+    sessionRewind,
     readReferenceStorageConfig,
   } = deps
 
@@ -123,6 +125,12 @@ export function mountHostInjectedRoutes(ctx, deps) {
         tracker: sessionFailureTracker,
         getConnection: () => ctx.get?.('connection'),
       }), 'omnimux: session failure HTTP')
+    }
+    if (sessionRewind) {
+      httpCtx.effect(() => registerSessionRewindRoutes(server, {
+        service: sessionRewind,
+        getConnection: () => ctx.get?.('connection'),
+      }), 'omnimux: session rewind HTTP')
     }
 
     const readRuntimeSettings = () => Object.assign(
