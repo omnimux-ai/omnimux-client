@@ -239,6 +239,24 @@ test('cf-purge-cache includes all releases/latest/* aliases uploaded and verifie
     assert.ok(urls.includes(alias), `missing releases/latest alias from purge list: ${alias}`)
   }
   assert.equal(new Set(urls).size, urls.length, 'purge URL list must not contain duplicates')
+
+  const betaUrls = releaseUrls('2.0.45', 'https://dl.omnimux.ai', { channel: 'beta' })
+  assert.ok(betaUrls.includes('https://dl.omnimux.ai/api/desktop/v2/beta.json'))
+  assert.ok(betaUrls.includes('https://dl.omnimux.ai/api/desktop/v2/beta.json.sig'))
+  assert.ok(betaUrls.includes('https://dl.omnimux.ai/api/desktop/version-beta.json'))
+  assert.ok(betaUrls.includes('https://dl.omnimux.ai/api/desktop/snapshots/beta/v2.0.45/beta.json'))
+  assert.ok(betaUrls.includes('https://dl.omnimux.ai/api/desktop/snapshots/beta/v2.0.45/beta.json.sig'))
+  assert.ok(betaUrls.includes('https://dl.omnimux.ai/releases/v2.0.45/OmniMux-2.0.45-arm64.dmg'))
+  assert.equal(betaUrls.some(url => url.includes('/releases/latest/')), false)
+  assert.equal(betaUrls.includes('https://dl.omnimux.ai/plugins/dsh-index.json'), false)
+  assert.equal(betaUrls.some(url => url.includes('/stable.json') || url.includes('/version-stable.json')), false)
+
+  const stableUrls = releaseUrls('2.0.45', 'https://dl.omnimux.ai', { channel: 'stable' })
+  assert.ok(stableUrls.includes('https://dl.omnimux.ai/releases/latest/OmniMux-arm64.dmg'))
+  assert.ok(stableUrls.includes('https://dl.omnimux.ai/plugins/dsh-index.json'))
+  assert.ok(stableUrls.includes('https://dl.omnimux.ai/api/desktop/snapshots/stable/v2.0.45/stable.json'))
+  assert.equal(stableUrls.some(url => url.includes('/beta.json')), false)
+  assert.throws(() => releaseUrls('2.0.45', 'https://dl.omnimux.ai', { channel: 'nightly' }), /invalid channel/)
 })
 
 test('CLI promotes plain x.y.z artifacts to --channel beta with JSON output and rejects prerelease on stable', () => {
