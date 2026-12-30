@@ -449,6 +449,8 @@ test('non-fullscreen 760px and 1040px icon-first controls, menus, tooltips, and 
     const addTrackBtn = studio.locator('.workspace-timeline-track-trigger');
     await addTrackBtn.hover();
     assert.match((await readTooltipInBounds(page, studio, 'Add track')).text, /Add track/);
+    const trackRadius760 = await addTrackBtn.evaluate((btn) => getComputedStyle(btn).borderRadius);
+    assert.equal(trackRadius760, '9999px', `Add track must retain circular 9999px radius in compact mode, got ${trackRadius760}`);
 
     const mediaTab = studio.locator('.editor-workspace-tabs-track button').nth(1);
     await mediaTab.hover();
@@ -641,6 +643,23 @@ test('zh-CN dark/light tooltips, sprite icons, 390px narrow dock menu, and 1440p
     assert.ok(Math.abs(mediaParity.importH - mediaParity.searchH) <= 1, `Import height must match search box: ${JSON.stringify(mediaParity)}`);
     assert.equal(Math.round(mediaParity.importH), 30, `Import height must be 30px: ${JSON.stringify(mediaParity)}`);
     assert.equal(mediaParity.importRadius, '7px', `Import border-radius must be 7px: ${JSON.stringify(mediaParity)}`);
+    const importBtnFull = studio.locator('.workspace-media-toolbar [data-media-action="import"]').first();
+    const importIdleBg = await importBtnFull.evaluate((btn) => getComputedStyle(btn).backgroundColor);
+    await importBtnFull.hover();
+    const importHoverBg = await importBtnFull.evaluate(async (btn, idle) => {
+      const deadline = performance.now() + 500;
+      let bg = getComputedStyle(btn).backgroundColor;
+      while (bg === idle && performance.now() < deadline) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        bg = getComputedStyle(btn).backgroundColor;
+      }
+      return bg;
+    }, importIdleBg);
+    assert.notEqual(importHoverBg, importIdleBg, `Import button must preserve hover background feedback (${importIdleBg} -> ${importHoverBg})`);
+    const trackRadiusFull = await studio.locator('.workspace-timeline-track-trigger').evaluate((btn) => getComputedStyle(btn).borderRadius);
+    assert.equal(trackRadiusFull, '9999px', `Add track must retain pill 9999px radius in fullscreen, got ${trackRadiusFull}`);
+    await page.mouse.move(1, 1);
+    await page.waitForTimeout(150);
     if (shotsDir) await page.screenshot({ path: join(shotsDir, 'verify-dark-1440-fullscreen.png'), clip: { x: 0, y: 0, width: 1440, height: 900 } });
 
     t.diagnostic(JSON.stringify({ spriteCheck, narrow, full, mediaParity }));
@@ -700,6 +719,12 @@ test('Pro mode wraps >320px loop tooltip without truncation and opens Manage tra
 
     await page.keyboard.press('Escape');
     await layersPopover.waitFor({ state: 'hidden', timeout: 3000 });
+    // Closing the inner popover restores focus to layersBtn and opens its tooltip;
+    // Escape dismisses stacked layers top-down (inner popover -> tooltip -> outer popover).
+    const layersFocusTip = studio.locator('[role="tooltip"]').first();
+    await layersFocusTip.waitFor({ state: 'visible', timeout: 3000 });
+    await page.keyboard.press('Escape');
+    await layersFocusTip.waitFor({ state: 'hidden', timeout: 3000 });
     await page.keyboard.press('Escape');
     await layersBtn.waitFor({ state: 'hidden', timeout: 3000 });
 

@@ -281,8 +281,8 @@ test('apple-hig.css restores direct-child parity for ClipTooltip wrapper spans',
 
   assert.match(
     css,
-    /\.openreel-studio-root\s+\.workspace-media-toolbar\s+\.clip-tooltip-anchor\s*>\s*\[data-media-action="import"\]\s*\{[^}]*height:\s*30px[^}]*border-radius:\s*7px/s,
-    'Import button inside .clip-tooltip-anchor must match 30px height and 7px radius of .workspace-search',
+    /\.openreel-studio-root\s+:where\(\.workspace-media-toolbar\s+\.clip-tooltip-anchor\)\s*>\s*\[data-media-action="import"\]\s*\{[^}]*height:\s*30px[^}]*border-radius:\s*7px/s,
+    'Import button inside .clip-tooltip-anchor must keep low-specificity 30px height and 7px radius so hover states still win',
   )
   assert.match(
     css,
@@ -296,8 +296,18 @@ test('apple-hig.css restores direct-child parity for ClipTooltip wrapper spans',
   )
   assert.match(
     css,
-    /\.openreel-studio-root\s+\.mobile-timeline-options\s+\.workspace-timeline-toolbar\s*>\s*\.clip-tooltip-disabled-wrap\s*>\s*button[\s\S]*?width:\s*44px[^}]*height:\s*44px/,
-    'Mobile timeline options popover must keep 44x44 touch targets for wrapped toolbar buttons',
+    /\.openreel-studio-root\s+\.workspace-timeline-toolbar\s*>\s*button,\s*\.openreel-studio-root\s+\.workspace-timeline-toolbar\s*>\s*\.clip-tooltip-disabled-wrap\s*>\s*button,\s*\.openreel-studio-root\s+\.workspace-timeline-toolbar\s*>\s*\.clip-tooltip-anchor\s*>\s*button:not\(\.workspace-timeline-track-trigger\)\s*\{[^}]*border-radius:\s*7px/s,
+    'Wrapped timeline tools must restore 7px radius without overriding .workspace-timeline-track-trigger pill radius',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\.mobile-timeline-options\s+\.workspace-timeline-toolbar\s*>\s*\.clip-tooltip-disabled-wrap\s*>\s*button,\s*\.openreel-studio-root\s+\.mobile-timeline-options\s+\.workspace-timeline-toolbar\s*>\s*\.clip-tooltip-anchor\s*>\s*button:not\(\.workspace-timeline-track-trigger\)\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/s,
+    'Mobile timeline options popover must keep 44x44 touch targets while letting Add track expand for its label',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\.mobile-timeline-options\s+\.workspace-timeline-toolbar\s*>\s*\.clip-tooltip-anchor\s*>\s*button\.workspace-timeline-track-trigger\s*\{[^}]*min-width:\s*44px[^}]*width:\s*auto[^}]*height:\s*44px/s,
+    'Mobile Add track trigger must keep min-width 44px and width auto',
   )
 
   const reducedMotionIdx = css.indexOf('@media (prefers-reduced-motion: reduce)')
@@ -310,7 +320,7 @@ test('apple-hig.css restores direct-child parity for ClipTooltip wrapper spans',
   )
   assert.match(
     reducedCss,
-    /\.workspace-timeline-toolbar\s*>\s*\.clip-tooltip-anchor\s*>\s*button/,
-    'Reduced motion rules must cover anchor-wrapped timeline toolbar buttons',
+    /\.workspace-timeline-toolbar\s*>\s*\.clip-tooltip-anchor\s*>\s*button:not\(\.workspace-timeline-track-trigger\)/,
+    'Reduced motion rules must cover anchor-wrapped timeline toolbar buttons without hitting track trigger',
   )
 })
