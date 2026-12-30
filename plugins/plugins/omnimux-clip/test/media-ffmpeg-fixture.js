@@ -80,7 +80,23 @@ export function createFakeMediaFfmpeg({
   verifySeekFailAt = null,
 } = {}) {
   const calls = []
+  const generatedProbes = new Map()
   let lastCellDims = { w: 320, h: 180 }
+
+  function recordScaledProbe(inputPath, outPath, vf) {
+    const scaleMatch = /scale=(\d+):(-?\d+)/.exec(vf)
+    if (!scaleMatch) return
+    const w = Number(scaleMatch[1])
+    const h = Number(scaleMatch[2]) > 0 ? Number(scaleMatch[2]) : Math.max(2, Math.floor((w * 9) / 16 / 2) * 2)
+    lastCellDims = { w, h }
+    const srcProbe = probeForPath(inputPath, { probes })
+    generatedProbes.set(outPath, {
+      ...srcProbe,
+      streams: (srcProbe.streams ?? []).map((stream) => (
+        stream.codec_type === 'video' ? { ...stream, width: w, height: h } : stream
+      )),
+    })
+  }
 
   function runChild(cmd, args) {
     calls.push({ cmd, args: [...args] })
@@ -90,9 +106,10 @@ export function createFakeMediaFfmpeg({
           return { code: 1, stdout: '', stderr: 'Missing -protocol_whitelist file,pipe on ffprobe' }
         }
         const filePath = args.at(-1)
+        const dynamicProbe = generatedProbes.get(String(filePath || ''))
         return {
           code: 0,
-          stdout: JSON.stringify(probeForPath(filePath, { probes })),
+          stdout: JSON.stringify(dynamicProbe ?? probeForPath(filePath, { probes })),
           stderr: '',
         }
       }
@@ -143,6 +160,7 @@ export function createFakeMediaFfmpeg({
         if (inputPath && outPath) {
           const inputBytes = readFileSync(inputPath)
           writeFileSync(outPath, Buffer.concat([inputBytes, FREE_LOUDNORM_BOX]))
+          recordScaledProbe(inputPath, outPath, String(flagValue(args, '-vf') || ''))
         }
         return { code: 0, stdout: '', stderr: 'Output #0, mp4' }
       }
@@ -248,6 +266,7 @@ export function createFakeMediaFfmpeg({
         const inputPath = flagValue(args, '-i')
         if (inputPath) {
           writeFileSync(outPath, readFileSync(inputPath))
+          recordScaledProbe(inputPath, outPath, vf)
         }
       }
       return { code: 0, stdout: '', stderr: '' }

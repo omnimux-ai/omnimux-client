@@ -479,11 +479,16 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg, getFfmpe
           finalSource = processedTemp
         }
         assertNotCancelled(job)
+        const expectedDimensions = postResult?.width > 0 && postResult?.height > 0
+          ? { width: postResult.width, height: postResult.height }
+          : {}
         const verification = await verifyExportMp4({
           filePath: finalSource,
-          expected: { audio: job.loudness ? 'required' : 'optional' },
+          expected: { audio: job.loudness ? 'required' : 'optional', ...expectedDimensions },
           expectedSha256: sha256,
           fileStat: stat,
+          containerVerified: true,
+          totalTimeoutMs: 90_000,
           bin: mediaFfmpeg?.bin,
           runChild: mediaFfmpeg?.runChild,
           ffmpegResolver: mediaFfmpeg?.ffmpegResolver ?? getFfmpegResolver?.(),
@@ -517,7 +522,13 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg, getFfmpe
         || error.code.startsWith('export-reframe-')
         || error.code.startsWith('export-range-')
       )) {
-        writeJson(failedPath(job.exportJobId), { code: error.code, message: error.message })
+        writeJson(failedPath(job.exportJobId), {
+          code: error.code,
+          message: error.message,
+          ...(error.code === 'export-verification-failed' && Array.isArray(error.details?.errors)
+            ? { errors: error.details.errors }
+            : {}),
+        })
       }
       throw error
     } finally {
@@ -529,7 +540,7 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg, getFfmpe
     return receipt(requireJob(exportJobId))
   }
 
-  async function verify(exportJobId, { expected } = {}) {
+  async function verify(exportJobId, { expected, signal, totalTimeoutMs } = {}) {
     const job = requireJob(exportJobId)
     const current = receipt(job)
     if (!current.fileSaved || !current.output?.videoPath) {
@@ -542,6 +553,8 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg, getFfmpe
         ...expected,
       },
       expectedSha256: current.output.sha256,
+      signal,
+      ...(totalTimeoutMs !== undefined ? { totalTimeoutMs } : {}),
       bin: mediaFfmpeg?.bin,
       runChild: mediaFfmpeg?.runChild,
       ffmpegResolver: mediaFfmpeg?.ffmpegResolver ?? getFfmpegResolver?.(),

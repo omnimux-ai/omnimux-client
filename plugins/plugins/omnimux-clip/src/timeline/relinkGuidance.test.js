@@ -221,6 +221,147 @@ describe('P2-2 actionable broken-media relink guidance', () => {
     assert.equal(unlinked.relinkGuidance.suggestedOperation, undefined)
   })
 
+  it('handles project-asset, inspiration-media, product-media, compound clips, summary deduplication, and caps', () => {
+    const project = createNativeProject('clip_node_relink_scopes', 'Relink Scopes')
+    project.mediaLibrary.items = [
+      {
+        id: 'm_proj_asset',
+        name: 'asset.mp4',
+        type: 'video',
+        metadata: { duration: 2 },
+        missing: true,
+        isPlaceholder: true,
+        omnimuxSource: {
+          id: 'project:ws_s:asset_1',
+          handle: { v: 1, scope: 'project-asset', workspaceId: 'ws_s', assetId: 'asset_1', rel: 'artifacts/asset.mp4' },
+        },
+      },
+      {
+        id: 'm_insp',
+        name: 'insp.mp4',
+        type: 'video',
+        metadata: { duration: 3 },
+        missing: true,
+        isPlaceholder: true,
+        omnimuxSource: {
+          id: 'inspiration:insp_1:video',
+          handle: { v: 1, scope: 'inspiration-media', inspirationId: 'insp_1', mediaKey: 'video' },
+        },
+      },
+      {
+        id: 'm_prod',
+        name: 'prod.png',
+        type: 'image',
+        metadata: { duration: 1 },
+        missing: true,
+        isPlaceholder: true,
+        omnimuxSource: {
+          id: 'product:prod_1:pm_1',
+          handle: { v: 1, scope: 'product-media', productId: 'prod_1', mediaId: 'pm_1' },
+        },
+      },
+      {
+        id: 'm_many_amb',
+        name: 'many.mp4',
+        type: 'video',
+        metadata: { duration: 4 },
+        missing: true,
+        isPlaceholder: true,
+      },
+    ]
+    project.timeline.tracks = [
+      {
+        id: 'trk_v',
+        name: 'Video 1',
+        type: 'video',
+        clips: [
+          { id: 'c_dup_1', trackId: 'trk_v', mediaId: 'm_proj_asset', startTime: 0, duration: 2, inPoint: 0, outPoint: 2, speed: 1, volume: 1 },
+          { id: 'c_dup_2', trackId: 'trk_v', mediaId: 'm_proj_asset', startTime: 2, duration: 2, inPoint: 0, outPoint: 2, speed: 1, volume: 1 },
+          { id: 'c_compound', trackId: 'trk_v', mediaId: 'compound:seq_missing', startTime: 4, duration: 2, inPoint: 0, outPoint: 2, speed: 1, volume: 1 },
+        ],
+        transitions: [],
+      },
+    ]
+    project.timeline.duration = 6
+    const envelope = { projectId: project.id, revision: 1, project }
+    const staticReport = diagnoseNativeProject(envelope)
+
+    const projAssetIssue = staticReport.issues.find((i) => i.mediaId === 'm_proj_asset')
+    assert.deepEqual(projAssetIssue.affectedClipIds, ['c_dup_1', 'c_dup_2'])
+    assert.deepEqual(projAssetIssue.relinkGuidance.suggestedOperation, {
+      type: 'relink_media',
+      mediaId: 'm_proj_asset',
+      source: { projectAssetId: 'asset_1', workspaceId: 'ws_s' },
+    })
+
+    const inspIssue = staticReport.issues.find((i) => i.mediaId === 'm_insp')
+    assert.deepEqual(inspIssue.relinkGuidance.suggestedOperation, {
+      type: 'relink_media',
+      mediaId: 'm_insp',
+      source: { inspirationId: 'insp_1', mediaKey: 'video' },
+    })
+
+    const prodIssue = staticReport.issues.find((i) => i.mediaId === 'm_prod')
+    assert.deepEqual(prodIssue.relinkGuidance.suggestedOperation, {
+      type: 'relink_media',
+      mediaId: 'm_prod',
+      source: { productId: 'prod_1', productMediaId: 'pm_1' },
+    })
+
+    const compoundIssue = staticReport.issues.find((i) => i.mediaId === 'compound:seq_missing')
+    assert.ok(compoundIssue)
+    assert.equal(compoundIssue.relinkGuidance, undefined)
+
+    const manyCandidates = Array.from({ length: 15 }, (_, idx) => ({
+      sourceNodeId: `node_cand_${idx}`,
+      outputIndex: idx,
+      name: `Candidate ${idx}`,
+      materialType: 'video',
+      durationMs: 4000,
+    }))
+    const manyUpstreams = Array.from({ length: 25 }, (_, idx) => ({
+      sourceNodeId: `node_up_${idx}`,
+      outputIndex: 0,
+      name: `Upstream ${idx}`,
+      materialType: 'video',
+      durationMs: 2500,
+    }))
+    const enriched = enrichDiagnosticsWithReconcile(
+      staticReport,
+      {
+        items: [
+          { mediaId: 'm_proj_asset', reconcileState: 'online_exact', canonicalHandle: project.mediaLibrary.items[0].omnimuxSource.handle },
+          { mediaId: 'm_insp', reconcileState: 'online_exact', canonicalHandle: project.mediaLibrary.items[1].omnimuxSource.handle },
+          { mediaId: 'm_prod', reconcileState: 'online_exact', canonicalHandle: project.mediaLibrary.items[2].omnimuxSource.handle },
+          { mediaId: 'm_many_amb', reconcileState: 'legacy_ambiguous', candidates: manyCandidates },
+        ],
+        unimportedUpstreams: manyUpstreams,
+      },
+      envelope,
+    )
+
+    // Two clips referencing m_proj_asset are deduplicated in relinkSummary, and compound:seq_missing is accounted for in otherMissingCount
+    assert.deepEqual(enriched.relinkSummary, {
+      missingMediaCount: 5,
+      recoverableCount: 3,
+      driftedCount: 0,
+      ambiguousCount: 1,
+      unlinkedCount: 0,
+      otherMissingCount: 1,
+      unimportedUpstreamCount: 20,
+    })
+    assert.equal(
+      enriched.relinkSummary.recoverableCount
+        + enriched.relinkSummary.driftedCount
+        + enriched.relinkSummary.ambiguousCount
+        + enriched.relinkSummary.unlinkedCount
+        + enriched.relinkSummary.otherMissingCount,
+      enriched.relinkSummary.missingMediaCount,
+    )
+    assert.equal(enriched.issues.find((i) => i.mediaId === 'm_many_amb').relinkGuidance.candidates.length, 10)
+    assert.equal(enriched.unimportedUpstreams.length, 20)
+  })
+
   it('executes clip_diagnostics suggestedOperation directly through headless clip_edit and improves headlessSnapshot missing-media errors', async (t) => {
     const home = mkdtempSync(join(tmpdir(), 'clip-relink-e2e-'))
     const paths = ensureClipDirs(resolveClipPaths({ homeDir: home, env: {} }))

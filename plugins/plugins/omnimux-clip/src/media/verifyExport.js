@@ -40,8 +40,26 @@ function classifyFailureReason(error, checkName) {
   return 'process_error'
 }
 
-function sanitizeDetail(message, fallback) {
-  return safeClipLabel(String(message ?? '').slice(-400), fallback)
+function sanitizeDetail(message, fallback, filePath) {
+  let cleaned = String(message ?? '')
+  if (typeof filePath === 'string' && filePath.length > 0) {
+    cleaned = cleaned.replaceAll(filePath, '[redacted]')
+    const slashNormalized = filePath.replace(/\\/g, '/')
+    if (slashNormalized !== filePath) cleaned = cleaned.replaceAll(slashNormalized, '[redacted]')
+    const tailParts = slashNormalized.split('/').filter(Boolean)
+    const fileName = tailParts.at(-1)
+    if (fileName && fileName.length > 3) {
+      cleaned = cleaned.replaceAll(fileName, '[file]')
+    }
+  }
+  // Scrub full message before slicing so leading path prefixes are never severed.
+  const scrubbed = cleaned
+    .replace(/\b(?:https?|file|blob|data|javascript):[^\s"'<>]+/giu, '[redacted]')
+    .replace(/(^|[\s"'(<:=])(?:[a-z]:[/\\]|~?\/(?!\s)|\\\\)[^\r\n"'<>)]+/giu, '$1[redacted]')
+    .replace(/[\x00-\x1f\x7f-\x9f<>]/gu, ' ')
+    .trim()
+  const tail = scrubbed.length > 300 ? scrubbed.slice(-300) : scrubbed
+  return safeClipLabel(tail, fallback)
 }
 
 async function hashOpenFile(fh, size) {
@@ -88,18 +106,21 @@ async function openRegularExportFile(filePath) {
  * SHA-256 computation, and file invariance checking.
  *
  * Returns `status: 'blocked'` (with `reason: 'ffmpeg-missing'`) when FFmpeg
- * or FFprobe is unavailable so pure WebCodecs exports remain usable.
+ * or FFprobe is unavailable so pure WebCodecs exports remain usable; still
+ * checks file digest/identity when `expectedSha256` or `fileStat` is provided.
  *
  * @param {{
  *   filePath: string,
  *   expected?: { width?: number, height?: number, fps?: number, durationSec?: number, audio?: 'optional'|'required'|'silent' },
  *   expectedSha256?: string,
  *   fileStat?: import('node:fs').Stats,
+ *   containerVerified?: boolean,
  *   bin?: { ffmpeg?: string, ffprobe?: string, missing?: boolean },
  *   runChild?: Function,
  *   ffmpegResolver?: any,
  *   signal?: AbortSignal,
  *   timeoutMs?: number,
+ *   totalTimeoutMs?: number,
  * }} options
  */
 export async function verifyExportMp4({
@@ -107,45 +128,27 @@ export async function verifyExportMp4({
   expected = {},
   expectedSha256,
   fileStat,
+  containerVerified = false,
   bin,
   runChild,
   ffmpegResolver,
   signal,
   timeoutMs = 60_000,
+  totalTimeoutMs = 90_000,
 }) {
-  const initial = await openRegularExportFile(filePath)
-  const before = fileStat ?? initial.stat
-  let preSha256 = expectedSha256
-  try {
-    if (!preSha256) {
-      preSha256 = await hashOpenFile(initial.fh, initial.stat.size)
-    }
-  } finally {
-    await initial.fh.close().catch(() => {})
+  const deadlineAt = Date.now() + Math.max(1000, totalTimeoutMs)
+  const remainingTimeoutMs = () => {
+    const left = deadlineAt - Date.now()
+    return left <= 0 ? 0 : Math.min(timeoutMs, left)
   }
 
-  const usable = bin ?? await resolveFfmpegBinAsync({ signal, runChild, ffmpegResolver })
-  if (!usable || usable.missing || !usable.ffmpeg || !usable.ffprobe) {
-    return {
-      scope: 'technical',
-      status: 'blocked',
-      reason: 'ffmpeg-missing',
-      sha256: preSha256,
-      checks: [
-        {
-          name: 'mp4-container',
-          status: 'passed',
-          details: 'Verified by Host MP4 box walk and encoded packet probe.',
-        },
-        {
-          name: 'full-decode',
-          status: 'not_run',
-          reason: 'tool_unavailable',
-          details: 'FFmpeg/FFprobe unavailable; full-stream decode and seek checks were not run.',
-        },
-      ],
-      remainingChecks: [...EXPORT_REMAINING_HUMAN_CHECKS],
-    }
+  const initial = await openRegularExportFile(filePath)
+  const before = fileStat ?? initial.stat
+  let preSha256
+  try {
+    preSha256 = await hashOpenFile(initial.fh, initial.stat.size)
+  } finally {
+    await initial.fh.close().catch(() => {})
   }
 
   const checks = []
@@ -161,6 +164,7 @@ export async function verifyExportMp4({
     return {
       scope: 'technical',
       status,
+      ...(extra.reason ? { reason: extra.reason } : {}),
       ...(extra.sha256 ? { sha256: extra.sha256 } : {}),
       ...(extra.videoCodec ? { videoCodec: extra.videoCodec } : {}),
       ...(extra.pixelFormat ? { pixelFormat: extra.pixelFormat } : {}),
@@ -173,8 +177,55 @@ export async function verifyExportMp4({
     }
   }
 
+  const identityMatches = before.dev === initial.stat.dev
+    && before.ino === initial.stat.ino
+    && before.size === initial.stat.size
+    && before.mtimeMs === initial.stat.mtimeMs
+  const expectedDigestMatches = !expectedSha256 || preSha256 === expectedSha256
+
+  const usable = bin ?? await resolveFfmpegBinAsync({ signal, runChild, ffmpegResolver })
+  if (!usable || usable.missing || !usable.ffmpeg || !usable.ffprobe) {
+    if (containerVerified) {
+      checks.push({
+        name: 'mp4-container',
+        status: 'passed',
+        details: 'Verified by Host MP4 box walk and encoded packet probe.',
+      })
+    } else {
+      checks.push({
+        name: 'mp4-container',
+        status: 'not_run',
+        reason: 'tool_unavailable',
+        details: 'FFprobe unavailable; container metadata verification was not run.',
+      })
+    }
+    if (expectedSha256 || fileStat) {
+      pushCheck(
+        'unchanged-file',
+        identityMatches && expectedDigestMatches,
+        identityMatches && expectedDigestMatches
+          ? 'File identity and SHA-256 matched expected values.'
+          : 'File identity or SHA-256 did not match expected values.',
+      )
+    }
+    checks.push({
+      name: 'full-decode',
+      status: 'not_run',
+      reason: 'tool_unavailable',
+      details: 'FFmpeg/FFprobe unavailable; full-stream decode and seek checks were not run.',
+    })
+    return finish({
+      ...(identityMatches && expectedDigestMatches ? { reason: 'ffmpeg-missing' } : {}),
+      sha256: preSha256,
+    })
+  }
+
   let probe
   try {
+    const stepTimeout = remainingTimeoutMs()
+    if (stepTimeout <= 0) {
+      throw new ClipDomainError('export-verification-timeout', 'Export verification budget exhausted before FFprobe.')
+    }
     const probed = await runControlled({
       cmd: usable.ffprobe,
       args: [
@@ -185,19 +236,28 @@ export async function verifyExportMp4({
         '-show_streams',
         filePath,
       ],
-      timeoutMs,
+      timeoutMs: stepTimeout,
       signal,
       runChild,
       errorCodes: VERIFY_ERROR_CODES,
     })
-    probe = JSON.parse(probed.stdout || '{}')
+    if (!String(probed.stdout ?? '').trim()) {
+      checks.push({
+        name: 'ffprobe',
+        status: 'failed',
+        reason: 'process_error',
+        details: 'FFprobe returned empty metadata output.',
+      })
+      return finish({ sha256: preSha256 })
+    }
+    probe = JSON.parse(probed.stdout)
   } catch (error) {
     if (error?.code === 'canceled') throw error
     checks.push({
       name: 'ffprobe',
       status: 'failed',
       reason: classifyFailureReason(error, 'ffprobe'),
-      details: sanitizeDetail(error?.message, 'FFprobe failed to inspect the exported MP4.'),
+      details: sanitizeDetail(error?.message, 'FFprobe failed to inspect the exported MP4.', filePath),
     })
     return finish({ sha256: preSha256 })
   }
@@ -245,12 +305,15 @@ export async function verifyExportMp4({
 
   const parsedAvg = parseFrameRate(videoStream?.avg_frame_rate)
   const parsedNominal = parseFrameRate(videoStream?.r_frame_rate)
-  const fps = Number.isFinite(parsedAvg) ? parsedAvg : (Number.isFinite(parsedNominal) ? parsedNominal : 30)
+  const parsedFps = Number.isFinite(parsedAvg) ? parsedAvg : parsedNominal
+  const fps = Number.isFinite(parsedFps) ? parsedFps : 30
   if (expected?.fps > 0) {
     pushCheck(
       'frame-rate',
-      Math.abs(fps - expected.fps) <= 0.05,
-      `Actual ${fps} fps; expected ${expected.fps} fps.`,
+      Number.isFinite(parsedFps) && Math.abs(parsedFps - expected.fps) <= 0.05,
+      Number.isFinite(parsedFps)
+        ? `Actual ${parsedFps} fps; expected ${expected.fps} fps.`
+        : `Frame rate missing or unparseable; expected ${expected.fps} fps.`,
     )
   }
 
@@ -274,7 +337,10 @@ export async function verifyExportMp4({
   )
 
   const containerDuration = Number(probe?.format?.duration ?? NaN)
-  const videoDuration = Number(videoStream?.duration ?? containerDuration)
+  const rawVideoDuration = Number(videoStream?.duration)
+  const videoDuration = Number.isFinite(rawVideoDuration) && rawVideoDuration > 0
+    ? rawVideoDuration
+    : containerDuration
   const tolerance = Math.max(0.25, 2 / fps)
   const durationValid = Number.isFinite(videoDuration) && videoDuration > 0
     && (!Number.isFinite(containerDuration) || containerDuration <= 0 || Math.abs(containerDuration - videoDuration) <= tolerance)
@@ -286,7 +352,12 @@ export async function verifyExportMp4({
   )
 
   let decodedFrames = 0
+  let fullDecodePassed = false
   try {
+    const stepTimeout = remainingTimeoutMs()
+    if (stepTimeout <= 0) {
+      throw new ClipDomainError('export-verification-timeout', 'Export verification budget exhausted before full-stream decode.')
+    }
     const decoded = await runControlled({
       cmd: usable.ffmpeg,
       args: [
@@ -304,7 +375,7 @@ export async function verifyExportMp4({
         '-f', 'null',
         '-',
       ],
-      timeoutMs,
+      timeoutMs: stepTimeout,
       signal,
       runChild,
       errorCodes: VERIFY_ERROR_CODES,
@@ -314,20 +385,21 @@ export async function verifyExportMp4({
         name: 'full-decode',
         status: 'failed',
         reason: DECODER_ERROR_RE.test(decoded.stderr) ? 'decoder_error' : 'process_error',
-        details: sanitizeDetail(decoded.stderr, 'Decoder reported errors during full-stream decode.'),
+        details: sanitizeDetail(decoded.stderr, 'Decoder reported errors during full-stream decode.', filePath),
       })
     } else {
       const counts = [...decoded.stdout.matchAll(/^frame=(\d+)\s*$/gm)]
       decodedFrames = Number(counts.at(-1)?.[1] ?? 0)
+      fullDecodePassed = decodedFrames > 0
       pushCheck(
         'full-decode',
-        decodedFrames > 0,
-        decodedFrames > 0
+        fullDecodePassed,
+        fullDecodePassed
           ? `${decodedFrames} video frames and available audio streams decoded cleanly.`
           : 'No video frames decoded.',
         'no_frames',
       )
-      if (decodedFrames > 0 && expected?.durationSec > 0 && fps > 0) {
+      if (fullDecodePassed && expected?.durationSec > 0 && fps > 0) {
         pushCheck(
           'decoded-duration',
           Math.abs(decodedFrames / fps - expected.durationSec) <= tolerance,
@@ -341,7 +413,7 @@ export async function verifyExportMp4({
       name: 'full-decode',
       status: 'failed',
       reason: classifyFailureReason(error, 'full-decode'),
-      details: sanitizeDetail(error?.message, 'Full-stream decode failed.'),
+      details: sanitizeDetail(error?.message, 'Full-stream decode failed.', filePath),
     })
   }
 
@@ -354,8 +426,13 @@ export async function verifyExportMp4({
     ['seek-last', decodedFrames > 1 ? Math.min((decodedFrames - 1) / fps, maxSeekSec) : 0],
   ]
   for (const [name, time] of seekTargets) {
+    if (!fullDecodePassed && name !== 'seek-first') continue
     const safeTime = Number(Math.max(0, time).toFixed(6))
     try {
+      const stepTimeout = remainingTimeoutMs()
+      if (stepTimeout <= 0) {
+        throw new ClipDomainError('export-verification-timeout', `Export verification budget exhausted before ${name}.`)
+      }
       const sought = await runControlled({
         cmd: usable.ffmpeg,
         args: [
@@ -373,7 +450,7 @@ export async function verifyExportMp4({
           '-f', 'framemd5',
           'pipe:1',
         ],
-        timeoutMs,
+        timeoutMs: stepTimeout,
         signal,
         runChild,
         errorCodes: VERIFY_ERROR_CODES,
@@ -383,7 +460,7 @@ export async function verifyExportMp4({
           name,
           status: 'failed',
           reason: DECODER_ERROR_RE.test(sought.stderr) ? 'decoder_error' : 'process_error',
-          details: sanitizeDetail(sought.stderr, `Seek decode at ${safeTime}s reported errors.`),
+          details: sanitizeDetail(sought.stderr, `Seek decode at ${safeTime}s reported errors.`, filePath),
         })
       } else {
         pushCheck(
@@ -399,7 +476,7 @@ export async function verifyExportMp4({
         name,
         status: 'failed',
         reason: classifyFailureReason(error, name),
-        details: sanitizeDetail(error?.message, `Seek decode failed at ${safeTime}s.`),
+        details: sanitizeDetail(error?.message, `Seek decode failed at ${safeTime}s.`, filePath),
       })
     }
   }
@@ -414,6 +491,7 @@ export async function verifyExportMp4({
         && before.ino === after.ino
         && before.size === after.size
         && before.mtimeMs === after.mtimeMs
+        && actualSha256 === preSha256
         && (!expectedSha256 || actualSha256 === expectedSha256)
       pushCheck(
         'unchanged-file',
@@ -430,7 +508,7 @@ export async function verifyExportMp4({
     pushCheck(
       'unchanged-file',
       false,
-      sanitizeDetail(error?.message, 'Could not re-verify exported MP4 integrity after decode.'),
+      sanitizeDetail(error?.message, 'Could not re-verify exported MP4 integrity after decode.', filePath),
     )
   }
 
@@ -441,6 +519,6 @@ export async function verifyExportMp4({
     audioStreamCount: audio.length,
     audioCodecs,
     decodedFrames,
-    fps,
+    ...(Number.isFinite(parsedFps) ? { fps: parsedFps } : {}),
   })
 }

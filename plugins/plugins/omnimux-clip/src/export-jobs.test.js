@@ -196,15 +196,23 @@ test('canvas failure preserves the MP4 and retries the original binding without 
   assert.equal(failed.canvasCommitted, false)
   assert.equal(failed.bytes, MP4.length)
   const expectedSha = createHash('sha256').update(MP4).digest('hex')
-  assert.equal(failed.output.videoPath, failed.output.videoPath)
-  assert.equal(failed.output.sha256, expectedSha)
-  assert.equal(failed.output.durationMs, 1000)
-  assert.equal(failed.output.width, 16)
-  assert.equal(failed.output.height, 16)
-  assert.equal(failed.output.verification.scope, 'technical')
-  assert.ok(['passed', 'blocked'].includes(failed.output.verification.status))
-  assert.equal(failed.output.verification.sha256, expectedSha)
-  assert.ok(Array.isArray(failed.output.verification.remainingChecks) && failed.output.verification.remainingChecks.length > 0)
+  const { verification, ...outputWithoutVerification } = failed.output
+  assert.equal(typeof outputWithoutVerification.videoPath, 'string')
+  assert.ok(outputWithoutVerification.videoPath.length > 0)
+  assert.equal(typeof outputWithoutVerification.revision, 'string')
+  assert.ok(outputWithoutVerification.revision.length > 0)
+  assert.deepEqual(outputWithoutVerification, {
+    videoPath: outputWithoutVerification.videoPath,
+    revision: outputWithoutVerification.revision,
+    sha256: expectedSha,
+    durationMs: 1000,
+    width: 16,
+    height: 16,
+  })
+  assert.equal(verification.scope, 'technical')
+  assert.ok(['passed', 'blocked'].includes(verification.status))
+  assert.equal(verification.sha256, expectedSha)
+  assert.ok(Array.isArray(verification.remainingChecks) && verification.remainingChecks.length > 0)
   assert.deepEqual(readFileSync(failed.output.videoPath), MP4)
   const rebooted = h.open()
   assert.deepEqual(rebooted.get(job.exportJobId), failed)

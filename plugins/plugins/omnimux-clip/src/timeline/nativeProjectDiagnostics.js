@@ -1,4 +1,4 @@
-import { finite, isReferenceId, items, mediaIsMissing, nativeClipsByTrack, safeText } from './nativeProjectFields.js'
+import { finite, isReferenceId, items, mediaIsMissing, nativeClipsByTrack, safeText, sha256Digest } from './nativeProjectFields.js'
 
 const TIME_EPSILON = 1e-9
 const GAP_THRESHOLD_SEC = 0.08
@@ -40,6 +40,7 @@ function buildSafeSourceSelector(entry, item) {
     return {
       canvasNodeId: handle.nodeId,
       outputIndex: Number.isInteger(handle.outputIndex) && handle.outputIndex >= 0 ? handle.outputIndex : 0,
+      ...(isReferenceId(handle.workspaceId) ? { workspaceId: handle.workspaceId } : {}),
     }
   }
   if (handle.scope === 'project-asset' && isReferenceId(handle.assetId)) {
@@ -132,8 +133,8 @@ function buildRelinkGuidance({ mediaId, reason, entry, item }) {
   }
   if (reason === 'source_drifted') {
     const suggestedOperation = makeSuggestedOp(true)
-    const expectedSha256 = typeof entry?.expectedSha256 === 'string' ? entry.expectedSha256 : undefined
-    const currentSha256 = typeof entry?.currentSha256 === 'string' ? entry.currentSha256 : undefined
+    const expectedSha256 = sha256Digest(entry?.expectedSha256)
+    const currentSha256 = sha256Digest(entry?.currentSha256)
     return {
       action: 'relink_media',
       requiresAllowVersionUpdate: true,
@@ -402,11 +403,13 @@ export function enrichDiagnosticsWithReconcile(report, reconcileReport, envelope
   let driftedCount = 0
   let ambiguousCount = 0
   let unlinkedCount = 0
+  let otherMissingCount = 0
   for (const issue of missingByMedia.values()) {
     if (issue.reason === 'cache_miss_recoverable' || issue.reason === 'legacy_unsigned_exact') recoverableCount += 1
     else if (issue.reason === 'source_drifted') driftedCount += 1
     else if (issue.reason === 'legacy_ambiguous') ambiguousCount += 1
     else if (issue.reason === 'missing_unlinked') unlinkedCount += 1
+    else otherMissingCount += 1
   }
   const unimportedUpstreams = summarizeUnimportedUpstreams(reconcileReport.unimportedUpstreams)
   return {
@@ -420,6 +423,7 @@ export function enrichDiagnosticsWithReconcile(report, reconcileReport, envelope
       driftedCount,
       ambiguousCount,
       unlinkedCount,
+      ...(otherMissingCount > 0 ? { otherMissingCount } : {}),
       unimportedUpstreamCount: unimportedUpstreams.length,
     },
     ...(unimportedUpstreams.length > 0 ? { unimportedUpstreams } : {}),

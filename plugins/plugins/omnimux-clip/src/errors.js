@@ -245,10 +245,19 @@ export function clipErrorStatus(error) {
 export const isClipRevision = (value) => Number.isSafeInteger(value) && value >= 0
 export const isClipToken = (value) => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(value)
 
+function scrubClipText(value, maxLength) {
+  if (typeof value !== 'string') return ''
+  return value
+    .replace(/\b(?:https?|file|blob|data|javascript):[^\s"'<>]+/giu, '[redacted]')
+    .replace(/(^|[\s"'(<:=])(?:[a-z]:[/\\]|~?\/(?!\s)|\\\\)[^\r\n"'<>)]+/giu, '$1[redacted]')
+    .replace(/[\x00-\x1f\x7f-\x9f<>]/gu, ' ')
+    .trim()
+    .slice(0, maxLength)
+}
+
 export function safeClipLabel(value, fallback = '') {
   if (typeof value !== 'string') return fallback
-  return value.replace(/(?:[A-Za-z]:\\|(?:file|https?):\/\/|(?:^|\s)\/)[^\s)]+/gi, ' [redacted]')
-    .replace(/[\x00-\x1f\x7f-\x9f<>]/g, ' ').trim().slice(0, 160) || fallback
+  return scrubClipText(value, 160) || fallback
 }
 
 export function clipErrorValue(error) {
@@ -277,7 +286,7 @@ function safeDetails(value) {
   // Recipe validation reports: bounded plain strings only.
   for (const key of ['errors', 'warnings']) {
     if (Array.isArray(value[key])) {
-      safe[key] = value[key].slice(0, 20).filter((item) => typeof item === 'string').map((item) => item.slice(0, 300))
+      safe[key] = value[key].slice(0, 20).filter((item) => typeof item === 'string').map((item) => scrubClipText(item, 300)).filter(Boolean)
     }
   }
   if (Array.isArray(value.candidates)) {

@@ -97,6 +97,13 @@ describe('P2-1 headless export technical decode verification', () => {
     assert.equal(seek.checks.find((c) => c.name === 'seek-middle')?.status, 'failed')
     assert.equal(seek.checks.find((c) => c.name === 'seek-first')?.status, 'passed')
 
+    const seekLastFake = createFakeMediaFfmpeg({ verifySeekFailAt: (sec) => sec > 2.5 })
+    const seekLast = await verifyExportMp4({ filePath: file, bin: seekLastFake.bin, runChild: seekLastFake.runChild })
+    assert.equal(seekLast.status, 'failed')
+    assert.equal(seekLast.checks.find((c) => c.name === 'seek-first')?.status, 'passed')
+    assert.equal(seekLast.checks.find((c) => c.name === 'seek-middle')?.status, 'passed')
+    assert.equal(seekLast.checks.find((c) => c.name === 'seek-last')?.status, 'failed')
+
     const noAudioFake = createFakeMediaFfmpeg({
       probes: {
         [file]: {
@@ -117,6 +124,49 @@ describe('P2-1 headless export technical decode verification', () => {
     assert.equal(missingAudio.checks.find((c) => c.name === 'frame-rate')?.status, 'failed')
     assert.equal(missingAudio.checks.find((c) => c.name === 'duration')?.status, 'failed')
     assert.equal(missingAudio.checks.find((c) => c.name === 'decoded-duration')?.status, 'failed')
+
+    // audio: 'silent' rejects unexpected audio stream with explicit reason
+    const unexpectedAudio = await verifyExportMp4({
+      filePath: file,
+      expected: { audio: 'silent' },
+      bin: createFakeMediaFfmpeg().bin,
+      runChild: createFakeMediaFfmpeg().runChild,
+    })
+    assert.equal(unexpectedAudio.status, 'failed')
+    assert.equal(unexpectedAudio.checks.find((c) => c.name === 'audio-stream')?.reason, 'unexpected_audio')
+
+    // FFprobe "duration": "N/A" falls back to format.duration; unparseable fps fails expected.fps
+    const naProbeFake = createFakeMediaFfmpeg({
+      probes: {
+        [file]: {
+          streams: [{ codec_type: 'video', codec_name: 'h264', pix_fmt: 'yuv420p', width: 640, height: 360, avg_frame_rate: '0/0', r_frame_rate: 'bad', duration: 'N/A' }],
+          format: { format_name: 'mov,mp4,m4a,3gp,3g2,mj2', duration: '3.000' },
+        },
+      },
+      verifyDecodeFrames: 90,
+    })
+    const naProbeReport = await verifyExportMp4({
+      filePath: file,
+      expected: { width: 640, height: 360, fps: 30, durationSec: 3 },
+      bin: naProbeFake.bin,
+      runChild: naProbeFake.runChild,
+    })
+    assert.equal(naProbeReport.status, 'failed')
+    assert.equal(naProbeReport.checks.find((c) => c.name === 'duration')?.status, 'passed')
+    assert.equal(naProbeReport.checks.find((c) => c.name === 'frame-rate')?.status, 'failed')
+    assert.equal(naProbeReport.fps, undefined)
+
+    // Scrubs quoted, space-containing, URI, Windows, and long-truncated paths from FFmpeg stderr
+    const spacedFile = h.temp('my spaced export')
+    const leakedStderr = `Error while decoding "${spacedFile}" and file:///secret/dir/clip.mp4 and C:\\private\\win\\out.mp4 ${'x'.repeat(350)}`
+    const scrubFake = createFakeMediaFfmpeg({ verifyDecodeFail: true, verifyDecodeStderr: leakedStderr })
+    const scrubbed = await verifyExportMp4({ filePath: spacedFile, bin: scrubFake.bin, runChild: scrubFake.runChild })
+    const scrubbedJson = JSON.stringify(scrubbed)
+    assert.equal(scrubbed.status, 'failed')
+    assert.equal(scrubbedJson.includes(h.home), false)
+    assert.equal(scrubbedJson.includes('my spaced export'), false)
+    assert.equal(scrubbedJson.includes('file:///secret'), false)
+    assert.equal(scrubbedJson.includes('C:\\private'), false)
   })
 
   it('returns honest blocked when FFmpeg is missing, detects file mutation, and rejects symlinks', async (t) => {
@@ -130,8 +180,31 @@ describe('P2-1 headless export technical decode verification', () => {
     assert.equal(blocked.status, 'blocked')
     assert.equal(blocked.reason, 'ffmpeg-missing')
     assert.equal(blocked.sha256, sha256(MP4))
+    assert.equal(blocked.checks.find((c) => c.name === 'mp4-container')?.status, 'not_run')
     assert.equal(blocked.checks.find((c) => c.name === 'full-decode')?.status, 'not_run')
     assert.equal(blocked.checks.find((c) => c.name === 'full-decode')?.reason, 'tool_unavailable')
+
+    // Same-size and same-mtime in-place mutation WITHOUT expectedSha256 is caught via preSha256
+    const inPlaceFile = h.temp('in-place-mutation')
+    const inPlaceStat = (await import('node:fs')).statSync(inPlaceFile)
+    const inPlaceFake = createFakeMediaFfmpeg()
+    const inPlaceOrigRun = inPlaceFake.runChild
+    const flipped = Buffer.from(MP4)
+    flipped[flipped.length - 1] ^= 0x01
+    const inPlaceReport = await verifyExportMp4({
+      filePath: inPlaceFile,
+      bin: inPlaceFake.bin,
+      runChild(cmd, args) {
+        const out = inPlaceOrigRun(cmd, args)
+        if (args.includes('framemd5') && args.includes('0')) {
+          writeFileSync(inPlaceFile, flipped)
+          utimesSync(inPlaceFile, inPlaceStat.atime, inPlaceStat.mtime)
+        }
+        return out
+      },
+    })
+    assert.equal(inPlaceReport.status, 'failed')
+    assert.equal(inPlaceReport.checks.find((c) => c.name === 'unchanged-file')?.status, 'failed')
 
     const mutatingFake = createFakeMediaFfmpeg()
     const origRunChild = mutatingFake.runChild
@@ -172,7 +245,10 @@ describe('P2-1 headless export technical decode verification', () => {
         return { status: 'committed', canvasCommitted: true, workspaceVersion: 1 }
       },
     }
-    const corruptFake = createFakeMediaFfmpeg({ verifyDecodeFail: true })
+    const corruptFake = createFakeMediaFfmpeg({
+      verifyDecodeFail: true,
+      verifyDecodeStderr: `Error while decoding "/private/secret path/video.mp4": Invalid data found`,
+    })
     const jobsBad = createExportJobs({
       paths: h.paths,
       getWorkflowClip: () => workflow,
@@ -189,8 +265,13 @@ describe('P2-1 headless export technical decode verification', () => {
     assert.equal(badStatus.status, 'upload-failed')
     assert.equal(badStatus.fileSaved, false)
     assert.equal(badStatus.error.code, 'export-verification-failed')
+    assert.equal(Array.isArray(badStatus.error.errors), true)
+    assert.ok(badStatus.error.errors.length > 0)
+    assert.equal(JSON.stringify(badStatus.error.errors).includes('/private/secret path'), false)
+    assert.equal(JSON.stringify(badStatus.error.errors).includes(h.home), false)
 
-    // Missing FFmpeg allows pure WebCodecs upload to persist with honest blocked verification
+    // Missing FFmpeg allows pure WebCodecs upload to persist with honest blocked verification,
+    // and exportJobs.verify() still flags post-save tampering as failed without reason 'ffmpeg-missing'
     const jobsNoFfmpeg = createExportJobs({
       paths: h.paths,
       mediaFfmpeg: { bin: { ffmpeg: '', ffprobe: '', missing: true } },
@@ -205,6 +286,12 @@ describe('P2-1 headless export technical decode verification', () => {
     assert.equal(blockedReceipt.status, 'file-saved')
     assert.equal(blockedReceipt.output.verification.status, 'blocked')
     assert.equal(blockedReceipt.output.verification.reason, 'ffmpeg-missing')
+    assert.equal(blockedReceipt.output.verification.checks.find((c) => c.name === 'mp4-container')?.status, 'passed')
+    writeFileSync(blockedReceipt.output.videoPath, Buffer.concat([MP4, Buffer.from([0xbb])]))
+    const blockedTampered = await jobsNoFfmpeg.verify(blockedJob.exportJobId)
+    assert.equal(blockedTampered.status, 'failed')
+    assert.equal(blockedTampered.reason, undefined)
+    assert.equal(blockedTampered.checks.find((c) => c.name === 'unchanged-file')?.status, 'failed')
 
     // End-to-end clip_export receipt surfaces output.verification + exportJobs.verify() detects post-save tampering
     const goodFake = createFakeMediaFfmpeg()
@@ -261,6 +348,7 @@ describe('P2-1 headless export technical decode verification', () => {
     assert.equal(exported.output.verification.status, 'passed')
     assert.equal(exported.output.verification.scope, 'technical')
     assert.equal(exported.output.verification.decodedFrames, 72)
+    assert.equal(JSON.stringify(exported.output.verification).includes(h.home), false)
     assert.equal(existsSync(exported.output.videoPath), true)
 
     const rechecked = await jobsGood.verify(claim.exportJobId)
