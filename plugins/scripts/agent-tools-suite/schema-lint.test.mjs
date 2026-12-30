@@ -135,7 +135,7 @@ describe('strict DSH JSON Schema lint', () => {
     assert.equal(validateJsonSchema({ type: 'number', enum: [0.5, 1.5] }).valid, true)
     assert.equal(validateJsonSchema({ type: 'null', enum: [null] }).valid, true)
     assert.equal(validateJsonSchema({ type: 'object', enum: [{ a: 1 }] }).valid, true)
-    assert.equal(validateJsonSchema({ type: 'array', enum: [['x']] }).valid, true)
+    assert.equal(validateJsonSchema({ type: 'array', items: { type: 'string' }, enum: [['x']] }).valid, true)
 
     const emptyEnum = validateJsonSchema({ type: 'string', enum: [] })
     assert.equal(emptyEnum.valid, false)
@@ -182,7 +182,7 @@ describe('strict DSH JSON Schema lint', () => {
     assert.equal(mismatchObj.valid, false)
     assert.ok(mismatchObj.errors.some((e) => e.includes('object')))
 
-    const mismatchArr = validateJsonSchema({ type: 'array', enum: [{}] })
+    const mismatchArr = validateJsonSchema({ type: 'array', items: { type: 'string' }, enum: [{}] })
     assert.equal(mismatchArr.valid, false)
     assert.ok(mismatchArr.errors.some((e) => e.includes('array')))
   })

@@ -324,15 +324,15 @@ export function isBareOpaqueValidationError(message, errorOrResult) {
   if (!text) return false;
   const withoutTag = text.replace(/^(?:\[[^\]]+\]|Error:|TypeError:|ValidationError:)\s*/i, '').trim();
   const remainder = withoutTag
-    .replace(/^(?:[\w.-]+(?:\[\d+\])?\s*)+(?::\s*|\s+has\s+an?\s+)/i, '')
+    .replace(/^[\w.\[\]-]+(?:\s+[\w.\[\]-]+){0,3}(?::\s*|\s+has\s+an?\s+)/i, '')
     .trim();
   if (/\d/.test(remainder)) return false;
   if (/\b(?:must be|expected|allowed|one of|supported|range|between|at least|at most|positive|non-negative|required|missing|choose|pass|use|instead)\b|>=|<=|范围|之间|正整数|整数|可选|支持|必填|至少|不超过|有效值/i.test(text)) {
     return false;
   }
-  return /^(?:[\w.-]+(?:\[\d+\])?\s+)?(?:has an?\s+)?(?:invalid|bad)(?:\s+(?:value|parameter|argument))?\.?$/i.test(withoutTag)
-    || /^(?:invalid|bad)\s+(?:value|parameter|argument)(?:\s*(?::|for)\s*[\w.-]+(?:\[\d+\])?)?\.?$/i.test(withoutTag)
-    || /^[\w.-]+(?:\[\d+\])?\s*:\s*(?:invalid|bad)\s+(?:value|parameter|argument)\.?$/i.test(withoutTag)
+  return /^(?:[\w.\[\]-]+\s+)?(?:has\s+an?\s+)?(?:invalid|bad)(?:\s+(?:value|parameter|argument))?\.?$/i.test(withoutTag)
+    || /^(?:invalid|bad)\s+(?:value|parameter|argument)(?:\s*(?::|for)\s*[\w.\[\]-]+)?\.?$/i.test(withoutTag)
+    || /^[\w.\[\]-]+\s*:\s*(?:invalid|bad)\s+(?:value|parameter|argument)\.?$/i.test(withoutTag)
     || /^(?:参数|取值|数值|输入)(?:无效|不合法|错误)[。.]?$/.test(withoutTag);
 }
 
