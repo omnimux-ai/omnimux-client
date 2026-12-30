@@ -587,6 +587,13 @@ export function restoreTrashItem(id) {
 }
 
 /** @param {string} id */
+export function ackRestoreTrashItem(id) {
+  return assetsRequest(`/omnimux/trash/${encodeURIComponent(id)}/ack-restore`, {
+    method: 'POST',
+  })
+}
+
+/** @param {string} id */
 export function purgeTrashItem(id) {
   return assetsRequest(`/omnimux/trash/${encodeURIComponent(id)}`, {
     method: 'DELETE',

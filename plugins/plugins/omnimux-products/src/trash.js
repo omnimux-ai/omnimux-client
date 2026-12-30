@@ -126,6 +126,19 @@ export function registerProductsTrashRestorer({ assetTrash, library, paths }) {
           const dstPath = resolve(mediaRootReal, safeRel)
           if (!dstPath.startsWith(mediaRootReal + sep)) continue
           await fsp.mkdir(dirname(dstPath), { recursive: true, mode: 0o700 })
+          const realDstDir = await fsp.realpath(dirname(dstPath))
+          if (realDstDir !== mediaRootReal && !realDstDir.startsWith(mediaRootReal + sep)) {
+            throw new ProductsError('path-denied', 'restore destination escapes managed media directory')
+          }
+          try {
+            const dstStat = await fsp.lstat(dstPath)
+            if (dstStat.isSymbolicLink()) {
+              throw new ProductsError('path-denied', 'refusing to overwrite symlink in managed media directory')
+            }
+          } catch (err) {
+            if (err instanceof ProductsError) throw err
+            if (err?.code !== 'ENOENT') throw err
+          }
           await fsp.copyFile(srcPath, dstPath)
         }
       }

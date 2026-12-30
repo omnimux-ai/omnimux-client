@@ -12,7 +12,7 @@
  * 项目库作用域 = 默认库，不再接收 cwd。写操作先过 assertLocalWrite。
  */
 import { randomUUID } from 'node:crypto';
-import { constants, existsSync, mkdirSync, type BigIntStats } from 'node:fs';
+import { constants, existsSync, lstatSync, mkdirSync, type BigIntStats } from 'node:fs';
 import { lstat, mkdir, open, readdir, realpath, rename, stat, unlink, type FileHandle } from 'node:fs/promises';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { mapConcurrent, openRegularFile } from './asyncFiles.ts';
@@ -27,7 +27,7 @@ import {
 } from '../http/helpers';
 import { extensionOf, sniffMimeType } from '../shared/localMedia.ts';
 import { defaultProjectLibrary, displayHomePath, ensureLibraryRoot, resolveVideosDir } from './library';
-import { ProjectPathError, resolveProjectRelPath, resolveSafeProjectPath, toProjectRelativePath } from './paths';
+import { assertProjectWriteSafe, ProjectPathError, resolveProjectRelPath, resolveSafeProjectPath, toProjectRelativePath } from './paths';
 import { createProjectStore, ProjectStoreError, validateTitle, type ProjectStore } from './ProjectStore';
 import { isValidSessionBindingId, type SessionPageStore } from './SessionPageStore';
 import { isEnsureProjectError, type EnsureProjectMode } from './ensureProject';
@@ -897,9 +897,14 @@ export function createProjectDispatcher(opts: {
           const updated = store.removePage(projectId, pageId);
           if (opts.workspaceStore) {
             try {
+              opts.workspaceStore.removeFromProject(existing.path, targetPage.canvasWorkspaceId);
+            } catch (removeError) {
+              console.debug?.('[omnimux-workflow] deleted page project canvas cleanup warning:', messageOf(removeError));
+            }
+            try {
               opts.workspaceStore.remove(targetPage.canvasWorkspaceId);
-            } catch {
-              // Canvas may already be absent on disk.
+            } catch (removeError) {
+              console.debug?.('[omnimux-workflow] deleted page home canvas cleanup warning:', messageOf(removeError));
             }
           }
           opts.sessionPageStore?.removeByCanvasWorkspaceId(targetPage.canvasWorkspaceId);
@@ -1238,7 +1243,7 @@ export function createProjectDispatcher(opts: {
               const wsId = typeof page.canvasWorkspaceId === 'string' ? page.canvasWorkspaceId.trim() : '';
               if (wsId === '') continue;
               canvasIds.push(wsId);
-              if (opts.workspaceStore) {
+              if (purge && opts.workspaceStore) {
                 try {
                   canvases.push(opts.workspaceStore.get(wsId));
                 } catch {
@@ -1254,7 +1259,17 @@ export function createProjectDispatcher(opts: {
           if (recordSnapshot && trash && typeof trash.moveToTrash === 'function') {
             const dotOmnimuxDir = join(recordSnapshot.path, '.omnimux');
             const assetsJsonPath = join(dotOmnimuxDir, 'assets.json');
-            const hasAssetsJson = purge && existsSync(assetsJsonPath);
+            let canStageAssetsJson = false;
+            if (purge && existsSync(assetsJsonPath)) {
+              try {
+                assertProjectWriteSafe(assetsJsonPath, recordSnapshot.path);
+                const dirSt = lstatSync(dotOmnimuxDir);
+                const fileSt = lstatSync(assetsJsonPath);
+                canStageAssetsJson = dirSt.isDirectory() && !dirSt.isSymbolicLink() && fileSt.isFile() && !fileSt.isSymbolicLink();
+              } catch (stageCheckError) {
+                console.debug?.('[omnimux-workflow] assets.json staging check skipped:', messageOf(stageCheckError));
+              }
+            }
             const moved = await trash.moveToTrash({
               kind: 'project',
               sourcePlugin: 'omnimux-workflow',
@@ -1262,7 +1277,7 @@ export function createProjectDispatcher(opts: {
               title: recordSnapshot.title,
               subtitle: `${recordSnapshot.pages?.length ?? 0} 个创作页`,
               category: 'project',
-              ...(hasAssetsJson ? {
+              ...(canStageAssetsJson ? {
                 trustedRoot: dotOmnimuxDir,
                 stagedFiles: [{ sourcePath: assetsJsonPath, relPath: 'assets.json' }],
               } : {}),

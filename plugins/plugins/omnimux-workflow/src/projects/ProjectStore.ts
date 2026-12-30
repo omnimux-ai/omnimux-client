@@ -1014,7 +1014,15 @@ export function createProjectStore(opts: {
         throw new ProjectStoreError('invalid-id', 'invalid project record for restore');
       }
       const resolvedRoot = resolve(projectRoot);
-      const insideLib = isInsideDir(resolvedRoot, resolve(libraryRoot));
+      const resolvedLibrary = resolve(libraryRoot);
+      if (resolvedRoot === resolvedLibrary) {
+        throw new ProjectStoreError('path-denied', 'project root cannot equal library root');
+      }
+      const insideLib = isInsideDir(resolvedRoot, resolvedLibrary);
+      if (insideLib && !input.wasExternal) {
+        assertProjectInsideLibrary(resolvedRoot, resolvedLibrary);
+        assertProjectWriteSafe(resolvedRoot, resolvedLibrary);
+      }
       if (!existsSync(resolvedRoot)) {
         if (insideLib && !input.wasExternal) {
           mkdirSync(resolvedRoot, { recursive: true });

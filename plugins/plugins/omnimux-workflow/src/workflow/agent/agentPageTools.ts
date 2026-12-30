@@ -492,6 +492,11 @@ export function createWorkflowPageTool(deps: WorkflowAgentDeps): AgentToolSpec {
         }
         const updated = deps.projectStore.removePage(project.id, targetPage.id);
         try {
+          deps.store.removeFromProject(project.path, targetPage.canvasWorkspaceId);
+        } catch (removeError) {
+          console.debug('[omnimux-workflow] deleted page project canvas cleanup warning:', removeError instanceof Error ? removeError.message : String(removeError));
+        }
+        try {
           deps.store.remove(targetPage.canvasWorkspaceId);
         } catch (removeError) {
           console.debug('[omnimux-workflow] deleted page canvas cleanup warning:', removeError instanceof Error ? removeError.message : String(removeError));

@@ -4,7 +4,7 @@
  * Registers domain restorers for `creation_page` and `project` via the Hub
  * `assetTrash` seam (never importing Hub internals across plugin boundaries).
  */
-import { copyFile, mkdir, stat } from 'node:fs/promises';
+import { copyFile, lstat, mkdir } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import type { CanvasWorkspaceSnapshot } from '../shared/canvasTypes.ts';
 import type { ProjectRecord, ProjectStore } from '../projects/ProjectStore.ts';
@@ -151,7 +151,9 @@ export function registerWorkflowTrashRestorers(deps: {
         });
         if (Array.isArray(payload.canvases)) {
           for (const snapshot of payload.canvases) {
-            if (snapshot && typeof snapshot.id === 'string') {
+            if (!snapshot || typeof snapshot.id !== 'string') continue;
+            // Disbanded (wasPurge: false) projects keep canvases on disk; never overwrite newer edits.
+            if (payload.wasPurge || !store.existsInProject(restored.path, snapshot.id)) {
               store.restoreSnapshot(snapshot, { projectRoot: restored.path });
             }
           }
@@ -162,8 +164,8 @@ export function registerWorkflowTrashRestorers(deps: {
           if (stagedAssetsFile.startsWith(stagedBase + '/') || stagedAssetsFile.startsWith(stagedBase + '\\')) {
             let exists = false;
             try {
-              const st = await stat(stagedAssetsFile);
-              exists = st.isFile();
+              const st = await lstat(stagedAssetsFile);
+              exists = st.isFile() && !st.isSymbolicLink();
             } catch {
               exists = false;
             }

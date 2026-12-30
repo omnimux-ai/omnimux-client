@@ -124,6 +124,8 @@ test('creation_page delete moves to Trash, restores snapshot, and fails closed w
     assert.equal(delRes.status, 200);
     assert.ok(delRes.body.trashedId);
     assert.equal(delRes.body.project.pages.length, 1);
+    const ws2CanvasFile = join(project.path, '.omnimux', 'canvases', `${page2.canvasWorkspaceId}.json`);
+    assert.equal(existsSync(ws2CanvasFile), false, 'deleted creation_page must remove its project canvas file');
 
     const restored = await env.assetTrash.restore(delRes.body.trashedId);
     assert.equal(restored.ok, true);
@@ -204,6 +206,54 @@ test('purged project restores project.json, canvases, and assets.json without to
     assert.equal(existsSync(assetsFile), true);
     assert.deepEqual(JSON.parse(readFileSync(assetsFile, 'utf8')), { version: 1, items: [{ id: 'a1' }] });
     assert.equal(readFileSync(userNote, 'utf8'), 'user-owned file');
+  } finally {
+    env.dispose();
+    rmSync(env.root, { recursive: true, force: true });
+  }
+});
+
+test('disbanded project restore preserves newer canvas edits on disk', async () => {
+  const env = makeEnv();
+  try {
+    const created = await env.call({
+      method: 'POST',
+      url: '/omnimux-workflow/api/projects',
+      body: { title: '解散项目' },
+    });
+    const project = created.body.project;
+    const ws1Id = project.pages[0].canvasWorkspaceId;
+    const ws1CanvasFile = join(project.path, '.omnimux', 'canvases', `${ws1Id}.json`);
+    const initWs = await env.call({
+      method: 'POST',
+      url: '/omnimux-workflow/api/workspaces',
+      body: { id: ws1Id, name: '解散前画布' },
+    });
+    assert.equal(initWs.status, 200);
+    const ws1Get = await env.call({ url: `/omnimux-workflow/api/workspaces/${ws1Id}` });
+    assert.equal(ws1Get.status, 200);
+    await env.call({
+      method: 'PUT',
+      url: `/omnimux-workflow/api/workspaces/${ws1Id}`,
+      body: { expectedVersion: ws1Get.body.workspace.version, name: '解散前画布' },
+    });
+
+    const delRes = await env.call({
+      method: 'DELETE',
+      url: `/omnimux-workflow/api/projects/${project.id}`,
+    });
+    assert.equal(delRes.status, 200);
+    assert.ok(delRes.body.trashedId);
+    assert.equal(existsSync(ws1CanvasFile), true);
+
+    // Simulate newer edits written directly to the surviving canvas file after disbanding.
+    const saved = JSON.parse(readFileSync(ws1CanvasFile, 'utf8'));
+    saved.name = '解散后新编辑';
+    writeFileSync(ws1CanvasFile, JSON.stringify(saved, null, 2));
+
+    const restoreRes = await env.assetTrash.restore(delRes.body.trashedId);
+    assert.equal(restoreRes.ok, true);
+    const ws1After = JSON.parse(readFileSync(ws1CanvasFile, 'utf8'));
+    assert.equal(ws1After.name, '解散后新编辑');
   } finally {
     env.dispose();
     rmSync(env.root, { recursive: true, force: true });

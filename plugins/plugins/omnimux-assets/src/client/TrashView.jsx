@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, ConfirmModal, DropdownSelect, EmptyState } from 'dsh-ui-kit'
 import {
+  ackRestoreTrashItem,
   emptyTrash,
   listTrash,
   purgeTrashItem,
@@ -67,7 +68,8 @@ function applyPublishedAppRestore(clientAction) {
     let map = {}
     if (typeof raw === 'string' && raw.trim()) {
       const parsed = JSON.parse(raw)
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) map = parsed
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false
+      map = parsed
     }
     map[appId] = manifest
     storage.setItem(APP_MANIFESTS_STORAGE_KEY, JSON.stringify(map))
@@ -208,13 +210,21 @@ export function TrashView(props) {
         setError(res.body?.message || res.body?.error || t('trash.restoreFailed') || '还原失败，请重试')
         return
       }
-      setError('')
       if (res.body?.clientAction?.type === 'restore-published-app') {
         const applied = applyPublishedAppRestore(res.body.clientAction)
         if (!applied) {
           setError(t('trash.restoreAppStorageFailed') || '无法写入本地应用清单，请刷新后重试')
+          return
+        }
+        if (res.body?.pendingAck) {
+          const ackRes = await ackRestoreTrashItem(item.id)
+          if (!ackRes.ok) {
+            setError(ackRes.body?.message || ackRes.body?.error || t('trash.restoreFailed') || '还原失败，请重试')
+            return
+          }
         }
       }
+      setError('')
       if (item.kind === 'local_asset') {
         onLocalAssetRestored?.()
       }

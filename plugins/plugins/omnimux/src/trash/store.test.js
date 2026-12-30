@@ -147,7 +147,7 @@ describe('AssetTrashService', () => {
     }
   })
 
-  it('returns clientAction for published_app restore', async () => {
+  it('keeps published_app in Trash until ackRestore and rejects array manifest', async () => {
     const env = makeEnv()
     try {
       const manifest = { appId: 'app_demo', metadata: { name: '脚本助手' } }
@@ -160,12 +160,52 @@ describe('AssetTrashService', () => {
       })
       const restored = await env.trash.restore(item.id)
       assert.equal(restored.ok, true)
+      assert.equal(restored.pendingAck, true)
       assert.deepEqual(restored.clientAction, {
         type: 'restore-published-app',
         appId: 'app_demo',
         manifest,
+        trashId: item.id,
       })
+      assert.equal((await env.trash.list()).total, 1)
+
+      const acked = await env.trash.ackRestore(item.id)
+      assert.equal(acked.ok, true)
       assert.equal((await env.trash.list()).total, 0)
+
+      const { item: badItem } = await env.trash.moveToTrash({
+        kind: 'published_app',
+        originalId: 'app_bad',
+        title: '损坏应用',
+        payload: { appId: 'app_bad', manifest: ['not-an-object'] },
+      })
+      await assert.rejects(() => env.trash.restore(badItem.id), /manifest is missing/)
+      assert.equal((await env.trash.list()).total, 1)
+    } finally {
+      env.cleanup()
+    }
+  })
+
+  it('fails closed on corrupt index.json and rejects non-string empty kind', async () => {
+    const env = makeEnv()
+    try {
+      const { item } = await env.trash.moveToTrash({
+        kind: 'product',
+        originalId: 'prd_1',
+        title: '保留商品',
+      })
+      await assert.rejects(() => env.trash.empty({ kind: 123 }), /kind must be a string/)
+      assert.equal((await env.trash.list()).total, 1)
+      assert.equal((await env.trash.list()).items[0].id, item.id)
+
+      // Fresh service reading a corrupt index.json must fail closed without overwriting it.
+      const corruptDir = join(env.root, 'omnimux', 'trash')
+      const indexFile = join(corruptDir, 'index.json')
+      writeFileSync(indexFile, '{corrupt')
+      const reopened = createAssetTrashService({ home: env.root })
+      await assert.rejects(() => reopened.list(), /corrupt/)
+      await assert.rejects(() => reopened.moveToTrash({ kind: 'product', title: 'X' }), /corrupt/)
+      assert.equal(readFileSync(indexFile, 'utf8'), '{corrupt')
     } finally {
       env.cleanup()
     }

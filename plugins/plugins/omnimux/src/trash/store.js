@@ -174,16 +174,24 @@ async function atomicWriteJsonAsync(filePath, data) {
   }
 }
 
-async function readJsonSafe(filePath) {
+async function readJsonStrict(filePath) {
+  let raw
   try {
-    const raw = await fsp.readFile(filePath, 'utf8')
-    const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+    raw = await fsp.readFile(filePath, 'utf8')
   } catch (err) {
-    if (err?.code === 'ENOENT') return null
-    console.warn('[omnimux-trash] failed reading json:', path.basename(filePath), err?.message || err)
-    return null
+    if (err?.code === 'ENOENT') return { exists: false, data: null }
+    throw new TrashError('trash-read-failed', `failed reading ${path.basename(filePath)}: ${err?.message || err}`, 500)
   }
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch (err) {
+    throw new TrashError('trash-corrupt', `${path.basename(filePath)} is corrupt: ${err?.message || err}`, 500)
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new TrashError('trash-corrupt', `${path.basename(filePath)} must contain a JSON object`, 500)
+  }
+  return { exists: true, data: parsed }
 }
 
 function summarizeCounts(items) {
@@ -283,17 +291,27 @@ export function createAssetTrashService(options) {
   async function ensureLoaded() {
     if (loaded) return
     await fsp.mkdir(itemsRoot, { recursive: true, mode: 0o700 })
-    const rawSettings = await readJsonSafe(settingsPath)
-    if (rawSettings && isValidRetentionDays(rawSettings.retentionDays)) {
-      settings = {
-        version: TRASH_SETTINGS_VERSION,
-        retentionDays: rawSettings.retentionDays,
-        updatedAt: typeof rawSettings.updatedAt === 'string' ? rawSettings.updatedAt : new Date(nowFn()).toISOString(),
-        lastSweepAt: typeof rawSettings.lastSweepAt === 'string' ? rawSettings.lastSweepAt : null,
+    try {
+      const settingsRes = await readJsonStrict(settingsPath)
+      const rawSettings = settingsRes.data
+      if (rawSettings && isValidRetentionDays(rawSettings.retentionDays)) {
+        settings = {
+          version: TRASH_SETTINGS_VERSION,
+          retentionDays: rawSettings.retentionDays,
+          updatedAt: typeof rawSettings.updatedAt === 'string' ? rawSettings.updatedAt : new Date(nowFn()).toISOString(),
+          lastSweepAt: typeof rawSettings.lastSweepAt === 'string' ? rawSettings.lastSweepAt : null,
+        }
       }
+    } catch (err) {
+      console.warn('[omnimux-trash] settings.json unreadable, keeping defaults in memory:', err?.message || err)
     }
-    const rawIndex = await readJsonSafe(indexPath)
-    if (rawIndex && rawIndex.version === TRASH_INDEX_VERSION && Array.isArray(rawIndex.items)) {
+    // Fail closed on corrupt index.json so subsequent mutations never overwrite surviving entries.
+    const indexRes = await readJsonStrict(indexPath)
+    if (indexRes.exists) {
+      const rawIndex = indexRes.data
+      if (rawIndex.version !== TRASH_INDEX_VERSION || !Array.isArray(rawIndex.items)) {
+        throw new TrashError('trash-index-corrupt', '垃圾箱索引格式无效，已停止写入以避免数据丢失', 500)
+      }
       revision = Number.isInteger(rawIndex.revision) && rawIndex.revision >= 0 ? rawIndex.revision : 0
       items = rawIndex.items.filter((row) => row && isValidTrashId(row.id) && isValidTrashKind(row.kind))
     }
@@ -332,7 +350,8 @@ export function createAssetTrashService(options) {
     }
   }
 
-  async function sweepExpiredLocked(nowMs = nowFn()) {
+  async function sweepExpiredLocked(nowMs = nowFn(), opts = {}) {
+    const persistWhenEmpty = opts.persistWhenEmpty !== false
     await ensureLoaded()
     const kept = []
     const expired = []
@@ -345,7 +364,7 @@ export function createAssetTrashService(options) {
     }
     settings.lastSweepAt = new Date(nowMs).toISOString()
     if (expired.length === 0) {
-      await persistSettings()
+      if (persistWhenEmpty) await persistSettings()
       return { purgedCount: 0 }
     }
     items = kept
@@ -415,8 +434,12 @@ export function createAssetTrashService(options) {
       let previewFile = null
       let previewDataUrl = null
 
-      if (typeof input.previewDataUrl === 'string' && SAFE_PREVIEW_DATA_URL_RE.test(input.previewDataUrl) && input.previewDataUrl.length <= 256 * 1024) {
-        previewDataUrl = input.previewDataUrl
+      if (typeof input.previewDataUrl === 'string' && input.previewDataUrl.length > 0) {
+        if (SAFE_PREVIEW_DATA_URL_RE.test(input.previewDataUrl) && input.previewDataUrl.length <= 256 * 1024) {
+          previewDataUrl = input.previewDataUrl
+        } else {
+          console.debug('[omnimux-trash] previewDataUrl skipped (unsupported format or exceeds 256 KiB)')
+        }
       }
 
       try {
@@ -506,7 +529,7 @@ export function createAssetTrashService(options) {
 
   function list(filter = {}) {
     return serialize(async () => {
-      await sweepExpiredLocked(nowFn())
+      await sweepExpiredLocked(nowFn(), { persistWhenEmpty: false })
       const kind = typeof filter.kind === 'string' && filter.kind.trim() && filter.kind !== 'all'
         ? filter.kind.trim()
         : ''
@@ -577,20 +600,19 @@ export function createAssetTrashService(options) {
       if (record.kind === 'published_app') {
         const appId = typeof record.payload?.appId === 'string' ? record.payload.appId : record.originalId
         const manifest = record.payload?.manifest
-        if (!appId || !manifest || typeof manifest !== 'object') {
+        if (!appId || !manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
           throw new TrashError('corrupt-item', 'published app manifest is missing', 422)
         }
-        items.splice(index, 1)
-        await persistIndex()
-        await removeStagedDir(record.id)
-        emitChanged('restore', { id: record.id, kind: record.kind })
+        // Two-step ack: keep item in Trash until the browser confirms localStorage write.
         return {
           ok: true,
+          pendingAck: true,
           item: clonePublicItem(record),
           clientAction: {
             type: 'restore-published-app',
             appId,
             manifest,
+            trashId: record.id,
           },
         }
       }
@@ -614,6 +636,24 @@ export function createAssetTrashService(options) {
         item: clonePublicItem(record),
         ...(restoreResult && typeof restoreResult === 'object' ? { result: restoreResult } : {}),
       }
+    })
+  }
+
+  function ackRestore(id) {
+    return serialize(async () => {
+      await ensureLoaded()
+      if (!isValidTrashId(id)) throw new TrashError('invalid-id', 'invalid trash item id', 400)
+      const index = items.findIndex((row) => row.id === id)
+      if (index < 0) throw new TrashError('not-found', `trash item ${id} not found`, 404)
+      const record = items[index]
+      if (record.kind !== 'published_app') {
+        throw new TrashError('invalid-kind', 'ackRestore is only valid for published_app items', 400)
+      }
+      items.splice(index, 1)
+      await persistIndex()
+      await removeStagedDir(record.id)
+      emitChanged('restore', { id: record.id, kind: record.kind })
+      return { ok: true, item: clonePublicItem(record) }
     })
   }
 
@@ -641,6 +681,12 @@ export function createAssetTrashService(options) {
   function empty(filter = {}) {
     return serialize(async () => {
       await ensureLoaded()
+      if (!filter || typeof filter !== 'object' || Array.isArray(filter)) {
+        throw new TrashError('invalid-input', 'empty filter must be an object', 400)
+      }
+      if (filter.kind !== undefined && filter.kind !== null && typeof filter.kind !== 'string') {
+        throw new TrashError('invalid-kind', 'kind must be a string', 400)
+      }
       const kind = typeof filter.kind === 'string' && filter.kind.trim() && filter.kind !== 'all'
         ? filter.kind.trim()
         : ''
@@ -704,6 +750,7 @@ export function createAssetTrashService(options) {
     getSettings,
     updateSettings,
     restore,
+    ackRestore,
     purge,
     empty,
     sweepExpired,

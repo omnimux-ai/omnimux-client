@@ -160,6 +160,19 @@ export function registerInspirationTrashRestorer({ assetTrash, store, paths }) {
           const dstPath = resolve(mediaRootReal, safeRel)
           if (!dstPath.startsWith(mediaRootReal + sep)) continue
           await fsp.mkdir(dirname(dstPath), { recursive: true, mode: 0o700 })
+          const realDstDir = await fsp.realpath(dirname(dstPath))
+          if (realDstDir !== mediaRootReal && !realDstDir.startsWith(mediaRootReal + sep)) {
+            throw new Error('restore destination escapes managed media directory')
+          }
+          try {
+            const dstStat = await fsp.lstat(dstPath)
+            if (dstStat.isSymbolicLink()) {
+              throw new Error('refusing to overwrite symlink in managed media directory')
+            }
+          } catch (err) {
+            if (err?.message === 'refusing to overwrite symlink in managed media directory') throw err
+            if (err?.code !== 'ENOENT') throw err
+          }
           await fsp.copyFile(srcPath, dstPath)
         }
       }

@@ -6,7 +6,7 @@
  * safely without touching user originals outside the managed vault.
  */
 import * as fsp from 'node:fs/promises'
-import { extname, join, resolve, sep } from 'node:path'
+import { dirname, extname, join, resolve, sep } from 'node:path'
 import { AssetsError } from './mappings.js'
 
 const PREVIEW_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif'])
@@ -39,7 +39,20 @@ async function copyTreeSafe(srcDir, dstDir, srcRootReal, dstRootReal) {
     } else if (st.isFile()) {
       const dstParent = resolve(dstEntry)
       if (!dstParent.startsWith(dstRootReal + sep)) continue
-      await fsp.copyFile(srcEntry, dstEntry)
+      const realParent = await fsp.realpath(dirname(dstParent))
+      if (realParent !== dstRootReal && !realParent.startsWith(dstRootReal + sep)) {
+        throw new AssetsError('path-denied', 'restore destination parent escapes managed vault')
+      }
+      try {
+        const dstStat = await fsp.lstat(dstParent)
+        if (dstStat.isSymbolicLink()) {
+          throw new AssetsError('path-denied', 'refusing to overwrite symlink in managed vault')
+        }
+      } catch (err) {
+        if (err instanceof AssetsError) throw err
+        if (err?.code !== 'ENOENT') throw err
+      }
+      await fsp.copyFile(srcEntry, dstParent)
     }
   }
 }
@@ -51,18 +64,19 @@ async function findPreviewSourcePath(raw, filesDir) {
     ? [...files.filter((f) => f?.id === coverId), ...files.filter((f) => f?.id !== coverId)]
     : files
   const rootAbs = resolve(filesDir)
+  const rootReal = await fsp.realpath(rootAbs).catch(() => rootAbs)
   for (const file of ordered) {
     const rel = typeof file?.relative_path === 'string' ? file.relative_path.trim() : ''
     let candidate = ''
     if (rel && !rel.startsWith('/') && !rel.includes('..')) {
       candidate = resolve(rootAbs, '..', '..', rel)
-      if (!candidate.startsWith(rootAbs + sep)) {
+      if (!candidate.startsWith(rootAbs + sep) && !candidate.startsWith(rootReal + sep)) {
         candidate = resolve(rootAbs, raw.id, rel)
       }
     } else if (typeof file?.real_path === 'string') {
       candidate = resolve(file.real_path)
     }
-    if (!candidate || !candidate.startsWith(rootAbs + sep)) continue
+    if (!candidate || (!candidate.startsWith(rootAbs + sep) && !candidate.startsWith(rootReal + sep))) continue
     if (!PREVIEW_EXTS.has(extname(candidate).toLowerCase())) continue
     try {
       const st = await fsp.lstat(candidate)

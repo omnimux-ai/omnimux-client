@@ -92,12 +92,12 @@ test('TrashView lists items, handles published_app restore clientAction, and con
       }
     }
     if (href.endsWith('/restore') && method === 'POST') {
-      items = items.filter((i) => !href.includes(i.id))
       return {
         ok: true,
         status: 200,
         json: async () => ({
           ok: true,
+          pendingAck: true,
           clientAction: {
             type: 'restore-published-app',
             appId: 'app_demo',
@@ -105,6 +105,10 @@ test('TrashView lists items, handles published_app restore clientAction, and con
           },
         }),
       }
+    }
+    if (href.endsWith('/ack-restore') && method === 'POST') {
+      items = items.filter((i) => !href.includes(i.id))
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
     }
     if (href.startsWith('/omnimux/trash/tr_') && method === 'DELETE') {
       items = items.filter((i) => !href.includes(i.id))
@@ -134,7 +138,7 @@ test('TrashView lists items, handles published_app restore clientAction, and con
     assert.equal(container.querySelectorAll('[data-trash-id]').length, 2)
     assert.ok(!container.textContent.includes('·'), 'TrashView must not contain middle dot')
 
-    // Restore published app -> writes back to localStorage and emits event.
+    // Restore published app -> writes back to localStorage, calls ack-restore, and emits event.
     const appRow = container.querySelector('[data-trash-id="tr_app_0001"]')
     const restoreBtn = [...appRow.querySelectorAll('button')].find((b) => b.textContent.includes('还原'))
     await act(async () => {
@@ -144,6 +148,45 @@ test('TrashView lists items, handles published_app restore clientAction, and con
     const stored = JSON.parse(dom.window.localStorage.getItem('omnimux_apps_manifests') || '{}')
     assert.equal(stored.app_demo?.metadata?.name, '演示应用')
     assert.equal(restoredSignal, 1)
+    assert.equal(calls.some((c) => c.href === '/omnimux/trash/tr_app_0001/ack-restore' && c.method === 'POST'), true)
+
+    // Failing localStorage write must NOT call ack-restore or display fake success notice.
+    items = [
+      {
+        id: 'tr_app_0002',
+        kind: 'published_app',
+        originalId: 'app_fail',
+        title: '失败应用',
+        subtitle: '视频应用',
+        deletedAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+        hasPreview: false,
+      },
+      ...items,
+    ]
+    await act(async () => {
+      dom.window.dispatchEvent(new dom.window.Event('focus'))
+      root.render(React.createElement(TrashView, { t: (k) => zh[k] || k, query: '' }))
+      await new Promise((r) => setTimeout(r, 10))
+    })
+    defineGlobal('localStorage', {
+      getItem: () => '{}',
+      setItem: () => { throw new Error('quota exceeded') },
+    })
+    try {
+      const failRow = container.querySelector('[data-trash-id="tr_app_0002"]')
+      assert.ok(failRow, 'second app row should render')
+      const failRestoreBtn = [...failRow.querySelectorAll('button')].find((b) => b.textContent.includes('还原'))
+      await act(async () => {
+        failRestoreBtn.click()
+        await new Promise((r) => setTimeout(r, 10))
+      })
+      assert.equal(calls.some((c) => c.href === '/omnimux/trash/tr_app_0002/ack-restore'), false)
+      assert.match(container.textContent, /无法写入本地应用清单/)
+      assert.doesNotMatch(container.textContent, /已还原「失败应用」/)
+    } finally {
+      defineGlobal('localStorage', dom.window.localStorage)
+    }
 
     // Permanent delete requires confirm modal.
     const assetRow = container.querySelector('[data-trash-id="tr_asset_0001"]')
@@ -160,6 +203,22 @@ test('TrashView lists items, handles published_app restore clientAction, and con
       await new Promise((r) => setTimeout(r, 10))
     })
     assert.equal(calls.some((c) => c.href === '/omnimux/trash/tr_asset_0001' && c.method === 'DELETE'), true)
+    assert.ok(container.querySelector('[data-trash-id="tr_app_0002"]'), 'failed app must remain in Trash')
+
+    // Empty Trash clears the remaining failed app after confirmation.
+    const emptyBtn = [...container.querySelectorAll('button')].find((b) => b.textContent.includes('清空垃圾箱'))
+    await act(async () => {
+      emptyBtn.click()
+      await new Promise((r) => setTimeout(r, 10))
+    })
+    const emptyDialog = document.querySelector('[role="dialog"]')
+    assert.ok(emptyDialog, 'empty must open confirmation modal')
+    const confirmEmptyBtn = [...emptyDialog.querySelectorAll('button')].find((b) => b.textContent.trim() === '彻底删除')
+    await act(async () => {
+      confirmEmptyBtn.click()
+      await new Promise((r) => setTimeout(r, 10))
+    })
+    assert.equal(calls.some((c) => c.href === '/omnimux/trash/empty' && c.method === 'POST'), true)
     assert.match(container.textContent, /垃圾箱是空的/)
   } finally {
     await act(async () => root.unmount())

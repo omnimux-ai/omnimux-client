@@ -488,6 +488,11 @@ export function createWorkspaceRoutes(
             }
             const updatedProject = projectStore.removePage(project.id, pageId);
             try {
+              store.removeFromProject(project.path, targetPage.canvasWorkspaceId);
+            } catch (removeError) {
+              console.debug('[omnimux-workflow] deleted page project canvas cleanup warning:', messageOf(removeError));
+            }
+            try {
               store.remove(targetPage.canvasWorkspaceId);
             } catch (removeError) {
               console.debug('[omnimux-workflow] deleted page canvas cleanup warning:', messageOf(removeError));
