@@ -1,5 +1,72 @@
+import { readFile, stat, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { VideoError } from '../errors.js'
 import { runControlled, truncateTail } from './ffmpeg.js'
+
+const ASAR_SEGMENT_RE = /(?:^|[\\/])([^\\/]+\.asar)([\\/])/i
+
+/**
+ * Resolve a bundled script URL/path into a physical filesystem path readable by
+ * external `python3` or `uv` subprocesses (which cannot read inside `app.asar`).
+ * Prefers the `.asar.unpacked` sibling; when absent, stages bytes into `tmpDir`.
+ *
+ * @param {URL | string} scriptUrl
+ * @param {{
+ *   tmpDir?: string,
+ *   statPath?: (path: string) => Promise<{ isFile: () => boolean }>,
+ *   readScript?: (path: string) => Promise<Buffer | Uint8Array>,
+ *   writeScript?: (path: string, data: Buffer | Uint8Array, opts: { mode: number }) => Promise<void>,
+ * }} [opts]
+ * @returns {Promise<string>}
+ */
+export async function resolveExecutableScriptPath(scriptUrl, opts = {}) {
+  const rawPath = scriptUrl instanceof URL || (typeof scriptUrl === 'string' && scriptUrl.startsWith('file:'))
+    ? fileURLToPath(scriptUrl)
+    : String(scriptUrl || '')
+  if (!rawPath) {
+    throw new VideoError('video-script-unavailable', 'engine script path is empty')
+  }
+  const match = ASAR_SEGMENT_RE.exec(rawPath)
+  if (!match) return rawPath
+
+  const unpackedPath = rawPath.replace(ASAR_SEGMENT_RE, (full, asarName, sep) => {
+    const prefix = full.startsWith(asarName) ? '' : full[0]
+    return `${prefix}${asarName}.unpacked${sep}`
+  })
+  const statPath = opts.statPath ?? stat
+  try {
+    const st = await statPath(unpackedPath)
+    if (st?.isFile()) return unpackedPath
+  } catch (error) {
+    if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') throw error
+  }
+
+  const tmpDir = String(opts.tmpDir || '').trim()
+  if (tmpDir) {
+    const readScript = opts.readScript ?? readFile
+    const writeScript = opts.writeScript ?? writeFile
+    const name = rawPath.split(/[\\/]/).pop() || 'engine.py'
+    const stagedPath = join(tmpDir, name)
+    let data
+    try {
+      data = await readScript(rawPath)
+    } catch (error) {
+      throw new VideoError(
+        'video-script-unavailable',
+        `failed to read engine script from archive: ${name}`,
+        { stderrTail: truncateTail(error?.message || String(error), 300) },
+      )
+    }
+    await writeScript(stagedPath, data, { mode: 0o600 })
+    return stagedPath
+  }
+
+  throw new VideoError(
+    'video-script-unavailable',
+    `engine script is inside an archive and no unpacked copy or staging directory is available: ${rawPath}`,
+  )
+}
 
 /**
  * Shared auto-discovery order when no interpreter is configured explicitly.

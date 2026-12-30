@@ -96,7 +96,7 @@ export async function probeTextAudio(source, opts = {}) {
 
   const probedMediaType = mediaFromAudioMagic(loaded.data, loaded.mediaType)
   if (!probedMediaType) {
-    throw new OmnimuxError('omnimux-invalid-request', 'audio must be MP3, WAV, or MPEG')
+    throw new OmnimuxError('omnimux-invalid-request', 'audio must be MP3, WAV, M4A, WebM, or MPEG')
   }
   const mediaType = probedMediaType
   if (loaded.data.byteLength > cap) {
@@ -138,6 +138,27 @@ export function mediaFromAudioMagic(bytes, declaredMime) {
   // MP3 frame sync: 0xFF followed by 0xFB, 0xF3, 0xF2
   if (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) {
     return 'audio/mp3'
+  }
+  // WebM (EBML header)
+  if (bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+    return 'audio/webm'
+  }
+  // ISO BMFF ftyp box: accept only explicit M4A / M4B audio brands (not generic video-only isom/mp42)
+  if (bytes.length >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    const declaredBoxSize = view.getUint32(0, false)
+    const brandEnd = Math.min(declaredBoxSize >= 12 ? declaredBoxSize : bytes.length, bytes.length, 64)
+    const isM4aBrand = (offset) => (
+      offset + 4 <= bytes.length
+      && bytes[offset] === 0x4d
+      && bytes[offset + 1] === 0x34
+      && (bytes[offset + 2] === 0x41 || bytes[offset + 2] === 0x42)
+      && bytes[offset + 3] === 0x20
+    )
+    if (isM4aBrand(8)) return 'audio/m4a'
+    for (let offset = 16; offset + 4 <= brandEnd; offset += 4) {
+      if (isM4aBrand(offset)) return 'audio/m4a'
+    }
   }
   return undefined
 }
