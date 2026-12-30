@@ -238,16 +238,26 @@ test('split: execute writes all segments and returns files', async () => {
 
 test('audio_extract: validate', () => {
   assert.throws(() => audio.validateExtract({}), (e) => e.code === 'video-invalid-input')
-  assert.throws(() => audio.validateExtract({ videoUrl: '/a.mp4', outputFormat: 'wav' }), VideoError)
+  assert.throws(() => audio.validateExtract({ videoUrl: '/a.mp4', outputFormat: 'ogg' }), (e) => e instanceof VideoError && /mp3, m4a, or wav/.test(e.message))
   audio.validateExtract({ videoUrl: '/a.mp4' })
+  audio.validateExtract({ videoUrl: '/a.mp4', outputFormat: 'wav' })
 })
 
 test('audio_extract: mp3 vs m4a codec choice', () => {
   const mp3 = audio.buildExtractArgs({ videoUrl: '/a.mp4', outputFormat: 'mp3', audioBitrate: '128k' }, '/o.mp3')
   assert.ok(mp3.includes('libmp3lame'))
+  assert.ok(mp3.includes('-ab'))
   const m4a = audio.buildExtractArgs({ videoUrl: '/a.mp4', outputFormat: 'm4a' }, '/o.m4a')
   assert.ok(m4a.includes('-acodec', 'aac') || m4a.includes('aac'))
+  assert.ok(m4a.includes('-ab'))
   assert.ok(m4a.includes('-vn'))
+})
+
+test('audio_extract: wav uses pcm_s16le without bitrate flag', () => {
+  const wav = audio.buildExtractArgs({ videoUrl: '/a.mp4', outputFormat: 'wav', audioBitrate: '192k' }, '/o.wav')
+  assert.ok(wav.includes('pcm_s16le'))
+  assert.ok(wav.includes('-vn'))
+  assert.ok(!wav.includes('-ab'))
 })
 
 test('audio_extract: no audio stream succeeds with no_audio_stream under result', async () => {
@@ -268,10 +278,17 @@ test('audio_extract: with audio stream spawns', async () => {
 
 test('audio_prepare: validate + args (sampleRate/channels)', () => {
   assert.throws(() => audio.validatePrepare({}), (e) => e.code === 'video-invalid-input')
+  assert.throws(() => audio.validatePrepare({ audioUrl: '/a.m4a', outputFormat: 'ogg' }), (e) => e instanceof VideoError && /mp3, m4a, or wav/.test(e.message))
   const args = audio.buildPrepareArgs({ audioUrl: '/a.mp3', outputFormat: 'm4a', sampleRate: 44100, channels: 2, durationSeconds: 5 }, '/o.m4a')
   assert.ok(args.includes('-ar') && args[args.indexOf('-ar') + 1] === '44100')
   assert.ok(args.includes('-ac') && args[args.indexOf('-ac') + 1] === '2')
   assert.ok(args.includes('-t') && args[args.indexOf('-t') + 1] === '5')
+  assert.ok(args.includes('-ab'))
+  const wavArgs = audio.buildPrepareArgs({ audioUrl: '/a.m4a', outputFormat: 'wav', sampleRate: 24000, channels: 1 }, '/o.wav')
+  assert.ok(wavArgs.includes('pcm_s16le'))
+  assert.equal(wavArgs.at(wavArgs.indexOf('-ar') + 1), '24000')
+  assert.equal(wavArgs.at(wavArgs.indexOf('-ac') + 1), '1')
+  assert.ok(!wavArgs.includes('-ab'))
 })
 
 // ---------------------------------------------------------------------------

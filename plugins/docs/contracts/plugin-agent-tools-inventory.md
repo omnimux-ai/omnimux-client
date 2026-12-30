@@ -308,7 +308,7 @@ superseded_by: null
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 执行 FFmpeg 基础转码、切片、画面裁切、多镜像素切分、重定时（含本地静图推拉与运动曲线 DTW）、并排对比/像素差评分/慢放揭秘、自适应切点与 11 类转场检测、确定性画面取证、分层 `VIDEO.md` 视觉调研、叠加层清除、动作驱动分段/严格拼接、纯 JS 音频取证、可选 ONNX 音轨分离及本地人像/绿幕抠像（共 24 项子能力；只读子能力可省略 `dest`） | 内部处理引擎 | `video_process` | L1 | `Implemented` | 否 |
+| 执行 FFmpeg 基础转码、切片、画面裁切、多镜像素切分、重定时（含本地静图推拉与运动曲线 DTW）、并排对比/像素差评分/慢放揭秘、自适应切点与 11 类转场检测（`extractFrames: false` 且未开启 `extractShotFrames` 时可省略 `dest`）、确定性画面取证、分层 `VIDEO.md` 视觉调研、叠加层清除、动作驱动分段/严格拼接、纯 JS 音频取证与 `mp3`/`m4a`/`wav` 提取重编码、可选 ONNX 音轨分离及本地人像/绿幕抠像（共 24 项子能力；只读子能力可省略 `dest`） | 内部处理引擎 | `video_process` | L1 | `Implemented` | 否 |
 | 提取视频关键帧并生成深度图序列 | 深度预估管线 | `video_depth` | L2 | `Implemented` | 否 |
 | 本地人像（MODNet ONNX）与绿幕色度（FFmpeg）智能抠像，支持透明/绿幕/纯色/虚化/遮罩输出 | 视频节点「智能抠像」 / `/api/workspaces/:id/video-matting` | `video_matting` | L2 | `Implemented` | 否 |
 | 分析视频场景、镜头运镜与色彩，支持可选融合 `video_forensics` 与 `audio_analyze` 确定性取证及反幻觉封顶；透传 `sessionId` 供中枢按优先级解析模型 | AI 视频分析服务 | `video_analyze` | L2 | `Implemented` | 否 |
