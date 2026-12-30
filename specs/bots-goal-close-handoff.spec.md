@@ -16,10 +16,7 @@
 ## 回归验证
 
 - 输入范围：无目标、草拟中、执行中未全通、全部阶段已通过、已完成、已停止的群目标，以及有无等待群回报的完成通知。
-- 性质：
-  1. 全部阶段已通过时返回 `awaiting_final_confirmation`；已完成时返回 `delivered_pending_user_confirmation`；其余状态返回 `{ required: false, status: 'none' }`。
-  2. `notifyMainGoalOutcome` 与 `deliverRoomReport` 均明确告知主 Bot 当前为非人工回报回合，需向用户呈现交付物并等待直接确认后再关闭会话级目标。
-  3. `action='show'` 与 `evaluateTeamReadiness` 确定性返回一致的 `pendingUserConfirmation` 字段，不改变 DSH `completionAuthority`。
+- 性质：全部阶段已通过时返回 `awaiting_final_confirmation`，已完成时返回 `delivered_pending_user_confirmation`，其余状态返回 `{ required: false, status: 'none' }`；`notifyMainGoalOutcome` 与 `deliverRoomReport` 明确提示非人工回报回合需先经用户直接确认后再关闭会话级目标；`action='show'` 与 `evaluateTeamReadiness` 确定性返回一致的 `pendingUserConfirmation` 且不改动 DSH `completionAuthority`。
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/goal-close-handoff.test.js`
 - 撤回后失败：在 `plugins/plugins/omnimux-bots/src/vendor/goals-reducer.js` 中临时将 `describeGoalPendingConfirmation` 的 `if (goal?.status === 'complete') {` 改为 `if (false) {`，运行 `node --test plugins/plugins/omnimux-bots/src/host/goal-close-handoff.test.js` 失败（exit 1）。
 - 恢复后通过：恢复该条件后重跑同一测试通过（3/3，exit 0）。
