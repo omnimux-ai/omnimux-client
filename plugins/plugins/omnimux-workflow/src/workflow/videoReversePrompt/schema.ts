@@ -1,6 +1,6 @@
 import {
-  MAX_REVERSE_PROMPT_PRODUCT_SWAP_LEN,
   normalizeVideoReversePromptIdentityMode,
+  sanitizeReversePromptProductSwap,
   type VideoReversePromptIdentityMode,
 } from '../../shared/videoTools/reversePromptContract.ts';
 import { VideoReversePromptError } from './errors.ts';
@@ -112,10 +112,7 @@ export function parseReversePromptVideoRequest(raw: unknown): ParsedReversePromp
     if (typeof body.productOrPropSwap !== 'string') {
       invalid('productOrPropSwap 必须是字符串');
     }
-    const cleaned = clampUtf16Safe(
-      toWellFormedString(body.productOrPropSwap).replace(CONTROL_CHAR_RE, ' ').replace(/\s+/g, ' ').trim(),
-      MAX_REVERSE_PROMPT_PRODUCT_SWAP_LEN,
-    );
+    const cleaned = sanitizeReversePromptProductSwap(body.productOrPropSwap);
     if (cleaned) productOrPropSwap = cleaned;
   }
 

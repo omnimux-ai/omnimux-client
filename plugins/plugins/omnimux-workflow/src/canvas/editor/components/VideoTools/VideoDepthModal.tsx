@@ -73,7 +73,7 @@ export const VideoDepthModal: React.FC<VideoDepthModalProps> = ({
     open,
     anchorRef,
     cardRef,
-    estimatedWidth: 360,
+    estimatedWidth: 380,
     estimatedHeight: 470,
   });
   const isAnchored = placement.mode === 'anchored';

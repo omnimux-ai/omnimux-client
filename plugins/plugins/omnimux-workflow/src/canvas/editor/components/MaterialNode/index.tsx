@@ -210,7 +210,7 @@ import { VIDEO_REVERSE_PROMPT_ORIGIN } from '../../utils/planVideoReversePromptD
 import { VIDEO_TRANSCRIBE_ORIGIN } from '../../utils/planVideoTranscribeDownstream.ts';
 import type { CleanRegionBox, SubtitleCleanMethod, SubtitleRemoveMode } from '../../../../workflow/videoCleanRegion/schema.ts';
 import type { VideoDepthMode } from '../../../../workflow/videoDepth/schema.ts';
-import type { VideoReversePromptIdentityMode } from '../../../../shared/videoTools/reversePromptContract.ts';
+import { normalizeVideoReversePromptIdentityMode } from '../../../../shared/videoTools/reversePromptContract.ts';
 import type { SeparateAvAudioFormat, SeparateAvMode } from '../../../../workflow/videoSeparateAv/schema.ts';
 
 const DEFAULT_GEN_TOOLS: Record<MaterialType, MaterialTool> = {
@@ -1745,7 +1745,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     relativePath: nodeData.relativePath,
     sourceVideoNodeId: (nodeData as Record<string, unknown>).sourceVideoNodeId as string | undefined,
     sourceVideoPath: (nodeData as Record<string, unknown>).sourceVideoPath as string | undefined,
-    savedIdentityMode: (nodeData as Record<string, unknown>).reversePromptIdentityMode as VideoReversePromptIdentityMode | undefined,
+    savedIdentityMode: normalizeVideoReversePromptIdentityMode((nodeData as Record<string, unknown>).reversePromptIdentityMode) ?? undefined,
     savedProductOrPropSwap: (nodeData as Record<string, unknown>).reversePromptProductSwap as string | undefined,
     getWorkspaceId: () => resolvedWorkspaceIdRef.current,
     getCanvasWorkspaceId: getLiveWorkspaceId,

@@ -20,9 +20,13 @@ import { createVideoDepthService } from '../src/workflow/videoDepth/service.ts';
 import {
   buildVideoReversePromptInput,
   normalizeVideoReversePromptIdentityMode,
+  sanitizeReversePromptProductSwap,
 } from '../src/shared/videoTools/reversePromptContract.ts';
 import { parseReversePromptVideoRequest } from '../src/workflow/videoReversePrompt/schema.ts';
-import { computeAsyncVideoFingerprint } from '../src/workflow/videoReversePrompt/service.ts';
+import {
+  computeAsyncVideoFingerprint,
+  createVideoReversePromptService,
+} from '../src/workflow/videoReversePrompt/service.ts';
 import { createVideoCleanRegionService } from '../src/workflow/videoCleanRegion/service.ts';
 import { planVideoDepthProvisioning } from '../src/canvas/editor/utils/planVideoDepthDownstream.ts';
 import { planVideoReversePromptProvisioning } from '../src/canvas/editor/utils/planVideoReversePromptDownstream.ts';
@@ -140,6 +144,65 @@ test('videoReversePrompt validates identityMode, sanitizes/fences productOrPropS
   const fpSwap = await computeAsyncVideoFingerprint({ workspaceId: 'ws', nodeId: 'n1', mediaPathOrUrl: src, model: 'm1', identityMode: 'structure_only', productOrPropSwap: '防晒喷雾' });
   assert.notEqual(fpBase, fpMode);
   assert.notEqual(fpMode, fpSwap);
+
+  // Leading control chars and surrogate pair straddling index 160 clamp safely without lone surrogates.
+  const paddedWithEmoji = `\u0007\n   ${'x'.repeat(159)}😀tail`;
+  const cleaned = sanitizeReversePromptProductSwap(paddedWithEmoji);
+  assert.equal(cleaned.length, 159);
+  assert.equal(/[\ud800-\udbff](?![\udc00-\udfff])/.test(cleaned), false);
+  const directBuilt = buildVideoReversePromptInput({ title: '测试', locale: 'zh', productOrPropSwap: paddedWithEmoji });
+  assert.ok(directBuilt.includes(JSON.stringify(cleaned)));
+
+  // Service forwards identityMode and productOrPropSwap to headlessSkill.run.
+  const seenSkillInputs = [];
+  const revService = createVideoReversePromptService({
+    store: {
+      workspacesDir: root,
+      get: () => ({ id: 'ws_1', nodes: [] }),
+      resolveProjectRoot: () => null,
+    },
+    resolveVideoPath: () => src,
+    getSeam: (name) => {
+      if (name === 'modelCatalog') {
+        return {
+          list: () => ({
+            defaults: { analysis: 'video-m' },
+            text: [{ id: 'video-m', selectable: true, executionStatus: 'ready', inputCapability: { modalities: ['text', 'video'] } }],
+          }),
+        };
+      }
+      if (name === 'headlessSkill') {
+        return {
+          run: async (req) => {
+            seenSkillInputs.push(req.input);
+            return {
+              mode: 'live',
+              model: 'video-m',
+              data: {
+                prompt: 'ok',
+                subject: '',
+                camera_motion: '',
+                lighting: '',
+                style_tags: [],
+                negative_hints: '',
+              },
+            };
+          },
+        };
+      }
+      return undefined;
+    },
+  });
+  await revService('ws_1', {
+    nodeId: 'n1',
+    videoPath: src,
+    title: '演示',
+    locale: 'zh',
+    identityMode: 'describe_anonymous',
+    productOrPropSwap: '防晒喷雾',
+  });
+  assert.match(seenSkillInputs[0], /身份处理模式：describe_anonymous/);
+  assert.ok(seenSkillInputs[0].includes(JSON.stringify('防晒喷雾')));
 });
 
 test('videoCleanRegion echoes chosen method and planners persist all advanced options across create/retry', async (t) => {
@@ -402,6 +465,32 @@ test('VideoDepthModal, VideoReversePromptModal, and VideoSubtitleRemoveBar inter
       window.document.querySelector('[data-sub-method="blur"]').click();
     });
     assert.deepEqual(methodsPicked, ['blur']);
+
+    // 4. Subtitle remove box mode with method selector + undo/redo/reset
+    await React.act(async () => {
+      root.render(React.createElement(mod.VideoSubtitleRemoveBar, {
+        mode: 'box',
+        method: 'blur',
+        boxCount: 2,
+        canUndo: true,
+        canRedo: true,
+        keepAudio: true,
+        onSelectMethod: (m) => methodsPicked.push(m),
+        onUndo: () => {},
+        onRedo: () => {},
+        onClear: () => {},
+        onToggleKeepAudio: () => {},
+        onConfirm: () => {},
+        onCancel: () => {},
+      }));
+    });
+    assert.equal(window.document.querySelector('[data-sub-method="blur"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(window.document.querySelector('[data-sub-box-count="true"]').textContent, '2');
+    assert.ok(window.document.querySelector('[data-sub-undo="true"]'));
+    await React.act(async () => {
+      window.document.querySelector('[data-sub-method="delogo"]').click();
+    });
+    assert.deepEqual(methodsPicked, ['blur', 'delogo']);
   } finally {
     if (root) {
       await React.act(async () => { root.unmount(); });
