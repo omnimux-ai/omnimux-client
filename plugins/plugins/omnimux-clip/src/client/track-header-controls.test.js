@@ -6,14 +6,23 @@ import { fileURLToPath } from 'node:url'
 import postcss from 'postcss'
 import { zhTimeline } from './i18n/zh/timeline.js'
 import { zhV1Editing } from './i18n/zh/v1Editing.js'
+import {
+  classifyTrackDisplayKind,
+  getTrackKindLabelKey,
+  getTrackKindShortKey,
+} from './track-display-kind.js'
 
 const CLIENT_DIR = dirname(fileURLToPath(import.meta.url))
 const EDITOR_DIR = join(CLIENT_DIR, 'openreel', 'web', 'components', 'editor')
 const TRACK_HEADER_CSS_PATH = join(CLIENT_DIR, 'theme', 'track-header.css')
+const APPLE_HIG_CSS_PATH = join(CLIENT_DIR, 'theme', 'apple-hig.css')
 const TRACK_HEADER_TSX_PATH = join(EDITOR_DIR, 'timeline', 'TrackHeader.tsx')
+const TRACK_BADGE_TS_PATH = join(EDITOR_DIR, 'timeline', 'track-badge.ts')
+const TIMELINE_TSX_PATH = join(EDITOR_DIR, 'Timeline.tsx')
 const PREVIEW_TSX_PATH = join(EDITOR_DIR, 'Preview.tsx')
 const STUDIO_TAB_PATH = join(CLIENT_DIR, 'OpenReelStudioTab.jsx')
 const CLIP_STAGE_PATH = join(CLIENT_DIR, 'ClipStage.jsx')
+const ALLOWLIST_PATH = join(CLIENT_DIR, '..', '..', '..', '..', 'scripts', 'dsw-token-allowlist.json')
 
 function stripComments(source) {
   return source
@@ -21,11 +30,87 @@ function stripComments(source) {
     .replace(/\/\/[^\n]*/g, '')
 }
 
+function loadAllowlistSet() {
+  const data = JSON.parse(readFileSync(ALLOWLIST_PATH, 'utf8'))
+  const tokens = Array.isArray(data.source?.tokens) ? data.source.tokens : []
+  return new Set(tokens.filter((item) => typeof item === 'string' && item.startsWith('--dsw-')))
+}
+
+test('classifyTrackDisplayKind resolves video, audio, text, image, graphics, roles, and standard tracks', () => {
+  // Explicit roles override generic track.type
+  assert.equal(classifyTrackDisplayKind({ type: 'video', role: 'captions' }), 'text')
+  assert.equal(getTrackKindLabelKey('text', 'captions'), 'Caption Track')
+  assert.equal(classifyTrackDisplayKind({ type: 'video', role: 'dialogue' }), 'audio')
+  assert.equal(classifyTrackDisplayKind({ type: 'video', role: 'music' }), 'audio')
+  assert.equal(classifyTrackDisplayKind({ type: 'video', role: 'effects' }), 'audio')
+  assert.equal(classifyTrackDisplayKind({ type: 'video', role: 'ambience' }), 'audio')
+
+  // Explicit legacy track types
+  assert.equal(classifyTrackDisplayKind({ type: 'audio' }), 'audio')
+  assert.equal(classifyTrackDisplayKind({ type: 'text' }), 'text')
+  assert.equal(classifyTrackDisplayKind({ type: 'image' }), 'image')
+  assert.equal(classifyTrackDisplayKind({ type: 'graphics' }), 'graphics')
+
+  // Standard video track inferred from items
+  assert.equal(classifyTrackDisplayKind({ type: 'video', items: [{ kind: 'text' }], hasVisual: true, hasAudio: false }), 'text')
+  assert.equal(classifyTrackDisplayKind({ type: 'video', items: [{ kind: 'media', mediaItem: { type: 'audio' } }], hasVisual: false, hasAudio: true }), 'audio')
+  assert.equal(classifyTrackDisplayKind({ type: 'video', items: [{ kind: 'media', mediaItem: { type: 'image' } }], hasVisual: true, hasAudio: false }), 'image')
+  assert.equal(classifyTrackDisplayKind({ type: 'video', items: [{ kind: 'shape' }], hasVisual: true, hasAudio: false }), 'graphics')
+  assert.equal(classifyTrackDisplayKind({ type: 'video', items: [{ kind: 'svg' }], hasVisual: true, hasAudio: false }), 'graphics')
+  assert.equal(classifyTrackDisplayKind({ type: 'video', items: [{ kind: 'sticker' }], hasVisual: true, hasAudio: false }), 'graphics')
+  assert.equal(classifyTrackDisplayKind({ type: 'video', items: [{ kind: 'motion' }], hasVisual: true, hasAudio: false }), 'graphics')
+  assert.equal(classifyTrackDisplayKind({ type: 'video', items: [{ kind: 'adjustment' }], hasVisual: true, hasAudio: false }), 'graphics')
+
+  // Mixed visual track falls back to video
+  assert.equal(
+    classifyTrackDisplayKind({
+      type: 'video',
+      items: [{ kind: 'media', mediaItem: { type: 'image' } }, { kind: 'text' }],
+      hasVisual: true,
+      hasAudio: false,
+    }),
+    'video',
+  )
+  assert.equal(classifyTrackDisplayKind({ type: 'video', items: [], hasVisual: false, hasAudio: false }), 'video')
+
+  // Label keys and short keys align with dictionary entries
+  assert.equal(getTrackKindLabelKey('video'), 'Video Track')
+  assert.equal(getTrackKindLabelKey('audio'), 'Audio Track')
+  assert.equal(getTrackKindLabelKey('text'), 'Text Track')
+  assert.equal(getTrackKindLabelKey('image'), 'Image Track')
+  assert.equal(getTrackKindLabelKey('graphics'), 'Graphics Track')
+  assert.equal(getTrackKindShortKey('video'), 'Video')
+  assert.equal(getTrackKindShortKey('audio'), 'Audio')
+  assert.equal(getTrackKindShortKey('text'), 'Text')
+  assert.equal(getTrackKindShortKey('image'), 'Image')
+  assert.equal(getTrackKindShortKey('graphics'), 'Graphics')
+
+  // Vendor bridge track-badge.ts delegates directly to classifyTrackDisplayKind
+  const badgeSrc = stripComments(readFileSync(TRACK_BADGE_TS_PATH, 'utf8'))
+  assert.match(badgeSrc, /from "\.\.\/\.\.\/\.\.\/\.\.\/\.\.\/track-display-kind\.js"/)
+  assert.match(badgeSrc, /classifyTrackDisplayKind\(\{/)
+  assert.match(badgeSrc, /items:\s*getTrackItems\(project,\s*track\.id\)/)
+  assert.match(badgeSrc, /hasVisual:\s*trackHasVisualItems\(project,\s*track\.id\)/)
+  assert.match(badgeSrc, /hasAudio:\s*trackHasAudioItems\(project,\s*track\.id\)/)
+})
+
 test('track-header.css scopes every selector under .openreel-studio-root with semantic tokens only', () => {
   const rawCss = readFileSync(TRACK_HEADER_CSS_PATH, 'utf8')
   const ast = postcss.parse(rawCss, { from: TRACK_HEADER_CSS_PATH })
+  const allowlist = loadAllowlistSet()
 
   const declsBySelector = new Map()
+  let hasCoarsePointerRule = false
+  let hasReducedMotionRule = false
+  ast.walkAtRules('media', (rule) => {
+    if (/hover:\s*none/i.test(rule.params) && /pointer:\s*coarse/i.test(rule.params)) {
+      hasCoarsePointerRule = true
+    }
+    if (/prefers-reduced-motion\s*:\s*reduce/i.test(rule.params)) {
+      hasReducedMotionRule = true
+    }
+  })
+
   ast.walkRules((rule) => {
     for (const sel of rule.selectors) {
       assert.match(sel, /^\.openreel-studio-root\b/, `Expected .openreel-studio-root scope: ${sel}`)
@@ -37,6 +122,10 @@ test('track-header.css scopes every selector under .openreel-studio-root with se
         `Unexpected bare color literal in ${decl.prop}: ${decl.value}`,
       )
       assert.notEqual(decl.prop, 'backdrop-filter', 'Track delete popover must not use backdrop-filter')
+      assert.equal(decl.prop === 'transition' && /\ball\b/i.test(decl.value), false, 'Must not use transition: all')
+      for (const match of decl.value.matchAll(/--dsw-[a-z0-9-]+/gi)) {
+        assert.equal(allowlist.has(match.at(0)), true, `Unknown DSW token in track-header.css: ${match.at(0)}`)
+      }
       for (const sel of rule.selectors) {
         const bucket = declsBySelector.get(sel) ?? new Map()
         bucket.set(decl.prop, decl.value)
@@ -45,6 +134,9 @@ test('track-header.css scopes every selector under .openreel-studio-root with se
     })
   })
 
+  assert.equal(hasCoarsePointerRule, true, 'Must keep compact button layout on coarse touch pointers with ::after hit zone')
+  assert.equal(hasReducedMotionRule, true, 'Must define prefers-reduced-motion fallback')
+
   const popDecls = declsBySelector.get('.openreel-studio-root .clip-track-delete-popover')
   assert.ok(popDecls?.get('background'), 'Delete confirm popover must declare opaque background token')
   assert.notEqual(popDecls.get('background'), 'transparent')
@@ -52,8 +144,14 @@ test('track-header.css scopes every selector under .openreel-studio-root with se
   const simpleBtnDecls = declsBySelector.get(
     '.openreel-studio-root[data-clip-ui-mode="simple"] .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn',
   )
-  assert.equal(simpleBtnDecls?.get('width'), '26px')
-  assert.equal(simpleBtnDecls?.get('height'), '26px')
+  assert.equal(simpleBtnDecls?.get('width'), '22px')
+  assert.equal(simpleBtnDecls?.get('height'), '22px')
+
+  const compactBtnDecls = declsBySelector.get(
+    '.openreel-studio-root .editor-shell.editor-compact .workspace-track-controls > button.clip-track-action-btn',
+  )
+  assert.equal(compactBtnDecls?.get('width'), '22px')
+  assert.equal(compactBtnDecls?.get('height'), '22px')
 
   const proBtnDecls = declsBySelector.get(
     '.openreel-studio-root[data-clip-ui-mode="pro"] .editor-shell:not(.editor-compact) .workspace-track-controls > button',
@@ -62,9 +160,31 @@ test('track-header.css scopes every selector under .openreel-studio-root with se
   assert.equal(proBtnDecls?.get('height'), '18px')
 
   const renamingControlsDecls = declsBySelector.get(
-    '.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-header[data-renaming="true"] .workspace-track-controls:not([hidden])',
+    '.openreel-studio-root .workspace-track-header[data-renaming="true"] .workspace-track-controls:not([hidden])',
   )
   assert.equal(renamingControlsDecls?.get('display'), 'none')
+
+  // apple-hig.css (loaded after track-header.css) must keep badge transparent, icon-only, and anchor ::before
+  const appleAst = postcss.parse(readFileSync(APPLE_HIG_CSS_PATH, 'utf8'), { from: APPLE_HIG_CSS_PATH })
+  let appleBadgeBg = null
+  let appleBadgePadding = null
+  let appleHeaderPosition = null
+  appleAst.walkRules((rule) => {
+    if (rule.selectors.includes('.openreel-studio-root .workspace-track-header')) {
+      rule.walkDecls((decl) => {
+        if (decl.prop === 'position') appleHeaderPosition = decl.value
+      })
+    }
+    if (rule.selectors.includes('.openreel-studio-root .workspace-track-badge')) {
+      rule.walkDecls((decl) => {
+        if (decl.prop === 'background') appleBadgeBg = decl.value
+        if (decl.prop === 'padding') appleBadgePadding = decl.value
+      })
+    }
+  })
+  assert.equal(appleHeaderPosition, 'relative', 'apple-hig.css must declare position: relative on .workspace-track-header')
+  assert.equal(appleBadgeBg, 'transparent', 'apple-hig.css must keep .workspace-track-badge transparent')
+  assert.equal(appleBadgePadding, '0', 'apple-hig.css must remove pill padding from .workspace-track-badge')
 })
 
 test('Standalone and Canvas entries load theme/track-header.css between media-gallery-card and simple-mode', () => {
@@ -81,10 +201,29 @@ test('Standalone and Canvas entries load theme/track-header.css between media-ga
 test('TrackHeader hides permanent track name while keeping rename input, unified video/audio mute, Eye visibility, and safe delete button', () => {
   const src = stripComments(readFileSync(TRACK_HEADER_TSX_PATH, 'utf8'))
 
-  // No permanent .workspace-track-name text span rendered
+  // No permanent .workspace-track-name text span or V1/A1 badge text rendered
   assert.doesNotMatch(src, /workspace-track-name/)
+  assert.doesNotMatch(src, />\s*\{badge\}\s*</)
+  assert.match(src, /data-testid="track-type-badge"/)
+  assert.match(src, /resolveTrackDisplayKind\(project,\s*track\)/)
+  assert.match(src, /SquarePlay[\s\S]*Music[\s\S]*Type[\s\S]*Image[\s\S]*Shapes/)
+
   // Inline rename input stays intact when renaming from context menu
   assert.match(src, /isRenaming\s*\?\s*\(\s*<Input/)
+
+  // No compact overflow dropdown or hidden={compact} hiding core switches
+  assert.doesNotMatch(src, /MoreHorizontal/)
+  assert.doesNotMatch(src, /hidden=\{compact\}/)
+
+  // Always-visible icon Lock control replaces text "L" and removes pro-only gating
+  assert.match(src, /\bLock\b[\s\S]*\bLockOpen\b/)
+  assert.match(src, /data-testid="track-lock-btn"/)
+  assert.match(src, /data-track-action="lock"/)
+  assert.doesNotMatch(src, />\s*L\s*<\/span>/)
+  const lockBlockMatch = src.match(/data-testid="track-lock-btn"[\s\S]{0,400}/)
+  assert.ok(lockBlockMatch, 'Missing track-lock-btn block')
+  assert.equal(lockBlockMatch[0].includes('data-clip-pro-only'), false, 'Lock button must never be hidden as pro-only')
+
   // Unified icon imports
   assert.match(src, /\bEye\b[\s\S]*\bEyeOff\b[\s\S]*\bVolume2\b[\s\S]*\bVolumeX\b/)
   assert.match(src, /\bPopover\b[\s\S]*\bPopoverTrigger\b[\s\S]*\bPopoverContent\b/)
@@ -92,15 +231,22 @@ test('TrackHeader hides permanent track name while keeping rename input, unified
   assert.doesNotMatch(src, />[○◉]</)
   assert.match(src, /data-testid="track-hide-btn"/)
   // Video & audio tracks both expose mute control
-  assert.match(src, /const\s+canMute\s*=\s*track\.type\s*===\s*"audio"\s*\|\|\s*track\.type\s*===\s*"video"\s*\|\|\s*isAudio/)
+  assert.match(src, /const\s+canMute\s*=\s*displayKind\s*===\s*"audio"\s*\|\|\s*displayKind\s*===\s*"video"\s*\|\|\s*track\.type\s*===\s*"audio"\s*\|\|\s*isAudio/)
   assert.match(src, /data-testid="track-mute-btn"/)
   assert.match(src, /data-track-action="mute"/)
+  assert.match(src, /clip-track-action-spacer/)
   // Delete button with locked guard, empty-track direct delete, and non-empty popover confirm
   assert.match(src, /if\s*\(track\.locked\)\s*return/)
   assert.match(src, /data-testid="track-delete-btn"/)
   assert.match(src, /data-testid="track-delete-confirm-popover"/)
   assert.match(src, /data-testid="track-delete-confirm-cancel"/)
   assert.match(src, /data-testid="track-delete-confirm-submit"/)
+})
+
+test('Timeline.tsx uses compact 132px, desktop Simple 144px, and desktop Pro 169px header widths', () => {
+  const src = readFileSync(TIMELINE_TSX_PATH, 'utf8')
+  assert.match(src, /useClipUiMode/)
+  assert.match(src, /const\s+headerWidth\s*=\s*phone\s*\?\s*0\s*:\s*compact\s*\?\s*132\s*:\s*uiMode\s*===\s*"pro"\s*\?\s*169\s*:\s*144/)
 })
 
 test('Preview.tsx syncs track mute/hidden/solo changes immediately into active RealtimeAudioGraph', () => {
@@ -121,6 +267,8 @@ test('Track header Chinese translations stay localized without middle dot separa
     ['Mute track', zhTimeline['Mute track']],
     ['Unmute track', zhTimeline['Unmute track']],
     ['Unmute {0}', zhV1Editing['Unmute {0}']],
+    ['Lock track', zhV1Editing['Lock track']],
+    ['Unlock track', zhV1Editing['Unlock track']],
   ]
   for (const [key, val] of required) {
     assert.equal(typeof val, 'string', `Missing translation for ${key}`)
@@ -128,4 +276,6 @@ test('Track header Chinese translations stay localized without middle dot separa
     assert.equal(val.includes('·'), false, `Translation for ${key} must not contain middle dot`)
   }
   assert.equal(zhV1Editing['Unmute {0}'].includes('释放'), false, 'Unmute {0} must use natural Chinese copy')
+  assert.equal(zhV1Editing['Lock track'], '锁定轨道')
+  assert.equal(zhV1Editing['Unlock track'], '解锁轨道')
 })

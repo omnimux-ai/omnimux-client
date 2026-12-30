@@ -41,7 +41,7 @@ function extractInjectedCss(bundleText, stylesheetRelPath) {
 }
 
 function buildMarkup({ id, width, theme, compact = true, nesting = 'standalone', uiMode = 'simple' }) {
-  const headerW = compact ? 108 : 169
+  const headerW = compact ? 132 : uiMode === 'pro' ? 169 : 144
   const wrapperOpen = nesting === 'canvas'
     ? `<div id="${id}" class="omnimux-clip-stage" data-clip-mode="canvas" data-clip-ui-mode="${uiMode}" data-visible="true" style="position:relative;width:${width}px;height:660px;overflow:hidden;margin-bottom:16px;top:0;left:0;">
     <div class="omnimux-clip-stage-body openreel-studio-root" data-clip-ui-mode="${uiMode}" data-clip-editing="true" data-theme="${theme}" style="height:100%;width:100%;">`
@@ -138,11 +138,11 @@ function buildMarkup({ id, width, theme, compact = true, nesting = 'standalone',
         </div>
         <div class="flex-1 flex overflow-hidden">
           <div style="width:${headerW}px;flex-shrink:0;">
-            <div data-timeline-track-header class="workspace-track-header flex items-center" data-header-audio="true" style="height:48px;">
-              <button type="button" class="workspace-track-badge">A1</button>
+            <div data-timeline-track-header class="workspace-track-header flex items-center" data-track-kind="audio" data-header-audio="true" style="height:48px;">
+              <button type="button" class="workspace-track-badge" aria-label="Audio Track"><svg width="13" height="13" viewBox="0 0 24 24"></svg></button>
             </div>
-            <div data-timeline-track-header class="workspace-track-header flex items-center" style="height:48px;">
-              <span class="workspace-track-badge">V2</span>
+            <div data-timeline-track-header class="workspace-track-header flex items-center" data-track-kind="video" style="height:48px;">
+              <span class="workspace-track-badge" role="img" aria-label="Video Track"><svg width="13" height="13" viewBox="0 0 24 24"></svg></span>
             </div>
           </div>
           <div class="flex-1 relative overflow-hidden">
