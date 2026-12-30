@@ -103,3 +103,130 @@ test('clip_motion_clip and clip_analyze expose discrete numeric enums and enforc
     /clip_analyze\.subdivision must be one of: 1, 2, 4\./,
   )
 })
+
+test('validateValue gives self-healing diagnostics for clip_edit ops, alias hints, multi-op batches, and keeps security precedence', async () => {
+  const tools = createClipTools({ store: { paths: { dir: '/tmp', tmpDir: '/tmp', vaultDir: '/tmp', projectsDir: '/tmp', mediaDir: '/tmp', motionDir: '/tmp' } } })
+  const byName = new Map(tools.map((t) => [t.name, t]))
+  const clipEdit = byName.get('clip_edit')
+
+  await assert.rejects(
+    () => clipEdit.execute({
+      projectId: 'clip_test',
+      description: 'Add track with wrong order key',
+      operations: [{ type: 'add_track', trackType: 'video', index: 0 }],
+    }),
+    (err) => {
+      assert.equal(err.code, 'invalid-json')
+      assert.match(err.message, /\(add_track\)/)
+      assert.match(err.message, /"index" \(use "position" instead\)/)
+      assert.match(err.message, /Required: type, trackType\./)
+      assert.match(err.message, /Allowed fields: .*position/)
+      return true
+    },
+  )
+
+  await assert.rejects(
+    () => clipEdit.execute({
+      projectId: 'clip_test',
+      description: 'Add text with multiple wrong fields',
+      operations: [{ type: 'add_text', text: 'Hi', x: 0.5, y: 0.8 }],
+    }),
+    (err) => {
+      assert.equal(err.code, 'invalid-json')
+      assert.match(err.message, /\(add_text\)/)
+      assert.match(err.message, /content is required/)
+      assert.match(err.message, /"text" \(use "content" instead\)/)
+      assert.match(err.message, /"x" \(use "position": \{ "x": \.\.\., "y": \.\.\. \} instead\)/)
+      assert.match(err.message, /"y" \(use "position": \{ "x": \.\.\., "y": \.\.\. \} instead\)/)
+      return true
+    },
+  )
+
+  await assert.rejects(
+    () => clipEdit.execute({
+      projectId: 'clip_test',
+      description: 'Nested transform mistake',
+      operations: [{ type: 'set_transform', clipId: 'c1', transform: { scale: 1.2 } }],
+    }),
+    (err) => {
+      assert.equal(err.code, 'invalid-json')
+      assert.match(err.message, /\(set_transform\)/)
+      assert.match(err.message, /pass transform fields flat on the operation/)
+      return true
+    },
+  )
+
+  await assert.rejects(
+    () => clipEdit.execute({
+      projectId: 'clip_test',
+      description: 'Flat relink mistake',
+      operations: [{ type: 'relink_media', mediaId: 'm1', path: 'sample.mp4' }],
+    }),
+    (err) => {
+      assert.equal(err.code, 'invalid-json')
+      assert.match(err.message, /\(relink_media\)/)
+      assert.match(err.message, /nest media source fields inside "source"/)
+      return true
+    },
+  )
+
+  await assert.rejects(
+    () => clipEdit.execute({
+      projectId: 'clip_test',
+      description: 'Batch with three invalid ops',
+      operations: [
+        { type: 'add_track', trackType: 'video', index: 0 },
+        { type: 'trim_clip', clipId: 'c1', inPointSec: 0.5 },
+        { type: 'move_clip', clipId: 'c1', toSec: 2, toTrackId: 't2' },
+      ],
+    }),
+    (err) => {
+      assert.equal(err.code, 'invalid-json')
+      assert.match(err.message, /Found 3 invalid operations/)
+      assert.match(err.message, /use "sourceInSec" instead/)
+      assert.match(err.message, /use "startSec" instead/)
+      assert.match(err.message, /use "trackId" instead/)
+      assert.equal(err.details.errors.length, 3)
+      return true
+    },
+  )
+
+  await assert.rejects(
+    () => clipEdit.execute({
+      projectId: 'clip_test',
+      description: 'Motion expression must still win over invalid-json aggregation',
+      operations: [
+        { type: 'add_track', trackType: 'video', index: 0 },
+        { type: 'add_track', trackType: 'video', index: 1, expression: '1+1' },
+      ],
+    }),
+    (err) => err.code === 'motion-expression-denied',
+  )
+})
+
+test('clip_analyze cross-mode errors include supported parameter lists and mode routing hints', async () => {
+  const tools = createClipTools({ store: { paths: { dir: '/tmp', tmpDir: '/tmp', vaultDir: '/tmp', projectsDir: '/tmp', mediaDir: '/tmp', motionDir: '/tmp' } } })
+  const analyze = tools.find((t) => t.name === 'clip_analyze')
+
+  await assert.rejects(
+    () => analyze.execute({ mode: 'plan', projectId: 'clip_test', canvasNodeId: 'node_1' }),
+    (err) => {
+      assert.equal(err.code, 'invalid-json')
+      assert.match(err.message, /canvasNodeId is only supported in media_index analysis mode\./)
+      assert.match(err.message, /Use mode="media_index" to index individual assets\./)
+      assert.match(err.message, /Supported parameters for mode="plan": projectId \(required\), style, targetDurationSec, aspectRatio, beats, maxClips, targetLufs\./)
+      return true
+    },
+  )
+
+  await assert.rejects(
+    () => analyze.execute({ mode: 'plan', projectId: 'clip_test', mediaId: 'med_1' }),
+    (err) => {
+      assert.equal(err.code, 'invalid-json')
+      assert.match(err.message, /mediaId is not supported in plan analysis mode\./)
+      assert.match(err.message, /Use mode="media_index"/)
+      assert.match(err.message, /Supported parameters for mode="plan":/)
+      return true
+    },
+  )
+})

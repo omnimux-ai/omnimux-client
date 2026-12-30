@@ -61,3 +61,15 @@ description: "OmniMux Clip 专业剪辑判断层。用于剪视频、修时间�
 - 在 diagnostics 仍有 `media_missing` 时宣称「可以导出」。
 - 把 FFmpeg / `omnimux-video` 当多轨合成引擎。成片由本插件 WebCodecs 导出（仅 Host 后处理做无损裁切与响度标准）。
 - 发明工具名或秒/毫秒混用却不换算。
+
+## 高频 clip_edit 字段速查
+
+- `add_track`: `trackType` 必填，顺序用 `position`（非 `index`）。
+- `import_media`: 传 `path`（含 `@inspiration/`、`@asset/`、`@product/`）或来源 ID，可选 `trackId`、`startSec`、`durationSec`、`sourceInSec`、`sourceOutSec`。
+- `relink_media`: `mediaId` + 嵌套 `source: { ... }`（勿摊平），源更新加 `allowVersionUpdate: true`。
+- `add_clip` / `trim_clip`: 入出点用 `sourceInSec` / `sourceOutSec`（非 `inPointSec` / `outPointSec`）。
+- `move_clip`: `clipId` + `startSec`，跨轨传 `trackId`。
+- `set_transform`: 字段扁平放顶层（勿包 `transform`）；媒体用中心像素偏移，文字/叠层用 0-1 归一化坐标。
+- `add_text` / `set_text`: 文字用 `content`（非 `text`），坐标用 `position: { x, y }`。
+- `set_marker`: `timeSec`、`durationSec`、`label`、`color`、`comment`、`kind`。
+- `clip_analyze`: 单素材索引传 `media_index`；`plan`/`improve` 不混传 `mediaId`/`canvasNodeId`。
