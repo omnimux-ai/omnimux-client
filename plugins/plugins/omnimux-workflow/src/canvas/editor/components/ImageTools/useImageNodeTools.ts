@@ -334,6 +334,10 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       prompt: cfg.prompt,
       label: label ? `${label} ${presetLabel}` : presetLabel,
       aspectRatio: cfg.aspectRatio,
+      preferredAspectRatio: cfg.preferredAspectRatio,
+      nodeWidth: cfg.nodeWidth,
+      nodeHeight: cfg.nodeHeight,
+      presetMeta: cfg.presetMeta,
       origin: cfg.origin,
       autoRun: false,
     });

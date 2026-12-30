@@ -30,6 +30,7 @@ import { planImageUpscaleNode } from '../../../../shared/imageTools/planImageUps
 import { normalizedCropToPixels, type CropRect } from '../../../../shared/imageTools/cropMath.ts';
 import type { AnnotationItem } from '../../../../shared/imageTools/annotateModel.ts';
 import type { ImageWatermarkBox, ImageWatermarkMethod } from '../../../../shared/imageTools/imageWatermarkContract.ts';
+import type { PresetNodeMeta } from '../../../../shared/imageTools/presetWorkflows.ts';
 import {
   compositeAnnotationsToBlob,
   cropImageToBlob,
@@ -218,7 +219,11 @@ export function spawnCloudImageEditNode(input: {
   prompt: string;
   label: string;
   aspectRatio?: string;
+  preferredAspectRatio?: string;
   resolution?: string;
+  nodeWidth?: number;
+  nodeHeight?: number;
+  presetMeta?: PresetNodeMeta;
   origin: string;
   autoRun: boolean;
   onError?: (message: string) => void;
@@ -228,14 +233,20 @@ export function spawnCloudImageEditNode(input: {
   if (!source) return null;
 
   const sourceWidth = Number((source.data as Record<string, unknown> | undefined)?.nodeWidth) || IMAGE_TOOL_DEFAULT_WIDTH;
+  const targetWidth = typeof input.nodeWidth === 'number' && Number.isFinite(input.nodeWidth) && input.nodeWidth > 0
+    ? Math.round(input.nodeWidth)
+    : IMAGE_TOOL_DEFAULT_WIDTH;
+  const targetHeight = typeof input.nodeHeight === 'number' && Number.isFinite(input.nodeHeight) && input.nodeHeight > 0
+    ? Math.round(input.nodeHeight)
+    : IMAGE_TOOL_DEFAULT_WIDTH;
   const targetNodeId = `node_imgedit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const position = findNextDownstreamSlot({
     sourceNodeId: input.sourceNodeId,
     sourcePosition: source.position ?? { x: 0, y: 0 },
     sourceNodeWidth: sourceWidth,
     parentGroupId: source.parentId,
-    estimatedHeight: IMAGE_TOOL_DEFAULT_WIDTH,
-    nodeWidth: IMAGE_TOOL_DEFAULT_WIDTH,
+    estimatedHeight: targetHeight,
+    nodeWidth: targetWidth,
     currentNodes: store.nodes as unknown as ImageToolGraphNode[],
   });
 
@@ -262,8 +273,10 @@ export function spawnCloudImageEditNode(input: {
       status: 'empty',
       origin: input.origin,
       sourceImageNodeId: input.sourceNodeId,
-      nodeWidth: IMAGE_TOOL_DEFAULT_WIDTH,
-      nodeHeight: IMAGE_TOOL_DEFAULT_WIDTH,
+      nodeWidth: targetWidth,
+      nodeHeight: targetHeight,
+      ...(input.preferredAspectRatio ? { preferredAspectRatio: input.preferredAspectRatio } : {}),
+      ...(input.presetMeta ? { presetMeta: input.presetMeta } : {}),
       params,
     },
   };

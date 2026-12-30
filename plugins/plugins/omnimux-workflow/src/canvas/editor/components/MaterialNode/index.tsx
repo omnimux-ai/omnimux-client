@@ -127,6 +127,8 @@ import type { NodeSlotEngineState } from '../../../../shared/graph/slotContractT
 import type { SlotPickRequest } from './ConfigPanel/SlotWells/types.ts';
 import { submitNodeImmediate } from './submitNode.ts';
 import { MediaCardBody } from './CardBody/MediaCardBody';
+import { ReversePromptActionsBar } from './CardBody/ReversePromptActionsBar';
+import { IMAGE_REVERSE_PROMPT_ORIGIN } from '../ImageTools/reversePromptNodeRunner.ts';
 import {
   ImageInlineSlotsProvider,
   ImageInlineToolSession,
@@ -2318,25 +2320,47 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     [textEditing, updateNodeData],
   );
 
+  const showImageReversePromptActions =
+    materialType === 'text'
+    && nodeData.origin === IMAGE_REVERSE_PROMPT_ORIGIN
+    && (executionStatus === 'completed' || (!executionStatus && status === 'ready'))
+    && Boolean(effectiveTextContent.trim());
+
+  const textEditorEl = (
+    <textarea
+      className={`wf-material-node__text-editor nowheel${textEditing ? ' nodrag' : ''}`}
+      readOnly={!textEditing}
+      value={effectiveTextContent}
+      placeholder={t('node.textPlaceholder')}
+      autoFocus={textEditing}
+      onMouseDown={(e) => {
+        if (!textEditing) e.preventDefault();
+      }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        handleOpenTextStage();
+      }}
+      onFocus={() => setTextEditing(true)}
+      onBlur={() => setTextEditing(false)}
+      onChange={handleTextChange}
+    />
+  );
+
   const textBody =
     effectiveTextContent || textEditing ? (
-      <textarea
-        className={`wf-material-node__text-editor nowheel${textEditing ? ' nodrag' : ''}`}
-        readOnly={!textEditing}
-        value={effectiveTextContent}
-        placeholder={t('node.textPlaceholder')}
-        autoFocus={textEditing}
-        onMouseDown={(e) => {
-          if (!textEditing) e.preventDefault();
-        }}
-        onDoubleClick={(e) => {
-          e.stopPropagation();
-          handleOpenTextStage();
-        }}
-        onFocus={() => setTextEditing(true)}
-        onBlur={() => setTextEditing(false)}
-        onChange={handleTextChange}
-      />
+      showImageReversePromptActions ? (
+        <div className="wf-rev-prompt-card-body">
+          <ReversePromptActionsBar
+            sourceNodeId={id}
+            promptText={effectiveTextContent}
+            sourceLabel={label}
+            workspaceId={resolvedWorkspaceId}
+          />
+          {textEditorEl}
+        </div>
+      ) : (
+        textEditorEl
+      )
     ) : upstreamTableOrText ? (
       <div className="wf-node-empty wf-node-empty--text nodrag" style={{ padding: '20px 16px', boxSizing: 'border-box' }}>
         <div className="wf-node-empty__icon-box">
