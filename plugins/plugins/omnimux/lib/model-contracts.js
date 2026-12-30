@@ -1,4 +1,4 @@
-// Generated from @omnimux/client-shared; source-sha256: 06faa4be5ca41c9a02b079db1f3a01d015e3e415688202759d57277a15b25497
+// Generated from @omnimux/client-shared; source-sha256: 4853f5f8193a92310e6b70a621b70aba9a04a9e4ba6701d114eec389dbb09b5b
 
 // src/model-contracts/parameter-policy.js
 var CORE_CURATED_MEDIA_PARAMS = Object.freeze({
@@ -442,7 +442,8 @@ function estimateChannelMediaCost(input = {}) {
           }
           return NaN;
         }
-        return typeof tier.points === "number" && Number.isFinite(tier.points) && tier.points >= 0 ? tier.points : NaN;
+        if (typeof tier.points === "number" && Number.isFinite(tier.points) && tier.points >= 0) return tier.points;
+        return typeof tier.unitUsd === "number" && Number.isFinite(tier.unitUsd) && tier.unitUsd >= 0 ? tier.unitUsd * POINTS_REFERENCE_SECONDS * USD_TO_POINTS_RATE : NaN;
       }
       return typeof tier.points === "number" && Number.isFinite(tier.points) && tier.points >= 0 ? tier.points * batch : NaN;
     }).filter((v) => Number.isFinite(v));
@@ -729,6 +730,7 @@ function sanitizePricingTiers(raw) {
     if (whenRow) {
       for (const [k, v] of Object.entries(whenRow)) {
         if (typeof v === "string" && v.trim()) when[k] = v.trim();
+        else if (typeof v === "boolean" || typeof v === "number" && Number.isFinite(v)) when[k] = v;
       }
     }
     const tier = readTrimmedText(rec.tier);

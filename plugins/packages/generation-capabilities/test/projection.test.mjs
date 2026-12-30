@@ -154,4 +154,39 @@ describe('projection: projectMediaParameterDomains & duration normalization', ()
     assert.deepEqual(impossible.options, [])
     assert.equal(impossible.defaultValue, null)
   })
+
+  it('handles fixed-silent sound variants, disabled duration fallback, and caseInsensitive union order-independently', () => {
+    const vA = {
+      id: 'video_multi_ref',
+      listed: true,
+      output: { type: 'video' },
+      parameters: {
+        resolution: { options: ['720p'], defaultValue: '720p' },
+        sound: { supported: false, fixed: false },
+        outputFormat: { options: ['MP4'] },
+        duration: { supported: false },
+      },
+    }
+    const vB = {
+      id: 'video_multi_ref',
+      listed: true,
+      output: { type: 'video' },
+      parameters: {
+        resolution: { options: ['1080p'], defaultValue: '1080p' },
+        sound: { supported: true, defaultValue: true },
+        outputFormat: { options: ['mp4'], caseInsensitive: true },
+        duration: { options: [5, 10], defaultValue: 5 },
+      },
+    }
+    const mAB = matchEffectiveVideoVariant([vA, vB], 'video_multi_ref', { resolution: '720p', sound: false })
+    const mBA = matchEffectiveVideoVariant([vB, vA], 'video_multi_ref', { resolution: '720p', sound: false })
+    assert.equal(mAB.variant.parameters.resolution.defaultValue, '720p')
+    assert.equal(mBA.variant.parameters.resolution.defaultValue, '720p')
+
+    const merged = mergeEffectiveVideoVariants([vA, vB], 'video_multi_ref')
+    assert.equal(merged.outputFormat.options.length, 1)
+    assert.equal(merged.duration.supported, undefined)
+    assert.deepEqual(merged.duration.options.map((o) => o.value), [5, 10])
+    assert.equal(computeDurationDomain({ supported: false, options: [5] }).declared, false)
+  })
 })

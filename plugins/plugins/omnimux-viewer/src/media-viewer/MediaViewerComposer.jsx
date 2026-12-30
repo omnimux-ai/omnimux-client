@@ -614,7 +614,7 @@ export function MediaViewerComposer({
         }
 
         if (firstImg && sourceImgSlotKey) {
-          const firstFrameSlotPlan = slotPlan(model, 'video', 'first_frame');
+          const firstFrameSlotPlan = slotPlan(model, 'video', 'first_frame', channelRef.current);
           const firstFrameSlot = firstFrameSlotPlan.find((s) => s.role === 'first_frame') || firstFrameSlotPlan[0];
           if (firstFrameSlot) {
             const vKey = makeBucketKey('video', model?.id, firstFrameSlot.key);
@@ -649,7 +649,7 @@ export function MediaViewerComposer({
         setMode('video');
       } else {
         // 视频 -> 图像：即时推导视频槽，寻找首帧素材迁移为图像素材
-        const currentVideoSlots = slotPlan(model, 'video', videoModeId);
+        const currentVideoSlots = slotPlan(model, 'video', videoModeId, channelRef.current);
         const firstFrameSlot = currentVideoSlots.find((s) => s.role === 'first_frame');
         const srcVideoKey = firstFrameSlot ? makeBucketKey('video', model?.id, firstFrameSlot.key) : null;
         const firstFrameItems = srcVideoKey

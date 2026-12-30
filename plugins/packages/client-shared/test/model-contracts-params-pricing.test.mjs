@@ -9,6 +9,7 @@ import {
   formatOutputFormatLabel,
   getAspectRatioCssBox,
   getAspectRatioGeometry,
+  sanitizeGenerationPricing,
 } from '../src/model-contracts.js'
 
 describe('model-contracts: parameter policy & labels', () => {
@@ -100,5 +101,28 @@ describe('model-contracts: dimension- & duration-aware cost estimation', () => {
       { mode: 'note', text: '动态计价' },
     )
     assert.equal(estimateChannelMediaCost({ pricing: null, points: null }), null)
+  })
+
+  it('preserves boolean and numeric tier dimensions in sanitizeGenerationPricing for sound-tiered video quotes', () => {
+    const rawPricing = {
+      quoteKind: 'tiered',
+      quoteUnit: 'second',
+      billingMode: 'per_second',
+      tiers: [
+        { when: { resolution: '720p', sound: false }, unitUsd: 0.08, points: 4 },
+        { when: { resolution: '720p', sound: true }, unitUsd: 0.12, points: 6 },
+      ],
+    }
+    const sanitized = sanitizeGenerationPricing(rawPricing)
+    assert.equal(sanitized.tiers[0].when.sound, false)
+    assert.equal(sanitized.tiers[1].when.sound, true)
+    assert.deepEqual(
+      estimateChannelMediaCost({ pricing: sanitized, kind: 'video', duration: 10, dimensions: { resolution: '720p', sound: 'true' } }),
+      { mode: 'exact', points: 12, text: '12' },
+    )
+    assert.deepEqual(
+      estimateChannelMediaCost({ pricing: sanitized, kind: 'video', duration: 10, dimensions: { resolution: '720p', sound: 'false' } }),
+      { mode: 'exact', points: 8, text: '8' },
+    )
   })
 })

@@ -222,6 +222,12 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
 
   useEffect(() => {
     if (mode !== 'video') return;
+    const variantParams = videoOptions.isGrouped
+      && videoOptions.effectiveVariant?.parameters
+      && typeof videoOptions.effectiveVariant.parameters === 'object'
+      ? videoOptions.effectiveVariant.parameters
+      : null;
+
     for (const [field, setter] of [
       ['aspectRatio', setVideoAspect],
       ['resolution', setVideoRes],
@@ -232,19 +238,62 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
         setter(undefined);
         continue;
       }
+      if (variantParams) {
+        if (!Object.prototype.hasOwnProperty.call(variantParams, field)) {
+          setter(undefined);
+          continue;
+        }
+        const vDef = variantParams[field];
+        const vOpts = Array.isArray(vDef?.options)
+          ? vDef.options.map((opt) => String(opt && typeof opt === 'object' ? opt.value : opt))
+          : [];
+        if (vOpts.length === 0) {
+          setter(undefined);
+          continue;
+        }
+        const vDefault = vDef?.defaultValue !== undefined && vDef?.defaultValue !== null
+          ? String(vDef.defaultValue)
+          : vOpts[0];
+        setter((prev) => (prev !== undefined && vOpts.includes(prev) ? prev : vDefault));
+        continue;
+      }
       setter((prev) => domain.options.some((o) => o.value === prev) ? prev : domain.defaultValue);
     }
 
-    const soundDomain = videoOptions.sound || { supported: false };
-    if (soundDomain.supported === true) {
-      setHasSound((prev) => (typeof prev === 'boolean' ? prev : (soundDomain.defaultValue ?? false)));
-    } else if (typeof soundDomain.fixed === 'boolean') {
-      setHasSound(soundDomain.fixed);
+    if (variantParams) {
+      if (!Object.prototype.hasOwnProperty.call(variantParams, 'sound')) {
+        setHasSound(undefined);
+      } else {
+        const sDef = variantParams.sound;
+        const sOpts = Array.isArray(sDef?.options)
+          ? sDef.options.map((opt) => (opt && typeof opt === 'object' ? opt.value : opt))
+          : [];
+        if (sDef?.supported === true || (sOpts.includes(true) && sOpts.includes(false))) {
+          setHasSound((prev) => (typeof prev === 'boolean' ? prev : (typeof sDef?.defaultValue === 'boolean' ? sDef.defaultValue : false)));
+        } else if (sDef?.supported === false && typeof sDef?.fixed === 'boolean') {
+          setHasSound(sDef.fixed);
+        } else if (sOpts.length === 1 && typeof sOpts[0] === 'boolean') {
+          setHasSound(sOpts[0]);
+        } else if (typeof sDef?.defaultValue === 'boolean') {
+          setHasSound(sDef.defaultValue);
+        } else {
+          setHasSound(undefined);
+        }
+      }
     } else {
-      setHasSound(undefined);
+      const soundDomain = videoOptions.sound || { supported: false };
+      if (soundDomain.supported === true) {
+        setHasSound((prev) => (typeof prev === 'boolean' ? prev : (soundDomain.defaultValue ?? false)));
+      } else if (typeof soundDomain.fixed === 'boolean') {
+        setHasSound(soundDomain.fixed);
+      } else {
+        setHasSound(undefined);
+      }
     }
 
-    if (!videoOptions.duration || videoOptions.duration.declared === false) {
+    if (variantParams && !Object.prototype.hasOwnProperty.call(variantParams, 'duration')) {
+      setDuration(undefined);
+    } else if (!videoOptions.duration || videoOptions.duration.declared === false) {
       setDuration(undefined);
     } else {
       setDuration((prev) => normalizeVideoDuration(prev, videoOptions.duration));
@@ -262,7 +311,7 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
     };
     const { variant, reconciledParams } = reconcileVideoParamsForChange(
       channel,
-      videoOperationId,
+      videoOptions.operationId ?? videoOperationId,
       candidate,
       key,
     );
@@ -279,7 +328,7 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
     else if (key === 'sound') setHasSound(value);
     else if (key === 'duration') setDuration(value);
     else if (key === 'outputFormat') setVideoOutputFormat(value);
-  }, [channel, videoOperationId, videoAspect, videoRes, hasSound, duration, videoOutputFormat]);
+  }, [channel, videoOptions.operationId, videoOperationId, videoAspect, videoRes, hasSound, duration, videoOutputFormat]);
 
   const setVideoAspectParam = useCallback((val) => updateVideoParam('aspectRatio', val), [updateVideoParam]);
   const setVideoResParam = useCallback((val) => updateVideoParam('resolution', val), [updateVideoParam]);
@@ -290,6 +339,14 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
   const effectiveDuration = mode === 'video' && videoOptions.duration?.declared !== false
     ? normalizeVideoDuration(duration, videoOptions.duration)
     : undefined;
+
+  const activeVideoVariantParams = mode === 'video'
+    && videoOptions.isGrouped
+    && videoOptions.effectiveVariant?.parameters
+    && typeof videoOptions.effectiveVariant.parameters === 'object'
+    ? videoOptions.effectiveVariant.parameters
+    : null;
+  const allowVideoField = (field) => !activeVideoVariantParams || Object.prototype.hasOwnProperty.call(activeVideoVariantParams, field);
 
   const params = mode === 'image'
     ? {
@@ -302,11 +359,11 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
         operation: imageOpMode,
       }
     : {
-        ...(videoOptions.aspectRatio?.options.length && videoAspect ? { aspectRatio: videoAspect } : {}),
-        ...(videoOptions.resolution?.options.length && videoRes ? { resolution: videoRes } : {}),
-        ...(typeof hasSound === 'boolean' ? { hasSound } : {}),
-        ...(effectiveDuration != null ? { duration: effectiveDuration } : {}),
-        ...(videoOptions.outputFormat?.options.length && videoOutputFormat ? { outputFormat: videoOutputFormat } : {}),
+        ...(allowVideoField('aspectRatio') && videoOptions.aspectRatio?.options.length && videoAspect ? { aspectRatio: videoAspect } : {}),
+        ...(allowVideoField('resolution') && videoOptions.resolution?.options.length && videoRes ? { resolution: videoRes } : {}),
+        ...(allowVideoField('sound') && typeof hasSound === 'boolean' ? { hasSound } : {}),
+        ...(allowVideoField('duration') && effectiveDuration != null ? { duration: effectiveDuration } : {}),
+        ...(allowVideoField('outputFormat') && videoOptions.outputFormat?.options.length && videoOutputFormat ? { outputFormat: videoOutputFormat } : {}),
         genMode: videoGenMode,
       };
 
@@ -652,7 +709,7 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
   const renderEnumTrack = (options, selectedValue, onSelect, readOnlyTitle, ariaLabel) => {
     const readOnly = options.length === 1;
     return (
-      <div className="omx-mode-track" role={readOnly ? undefined : 'radiogroup'} aria-label={ariaLabel}>
+      <div className="omx-mode-track" role={readOnly ? undefined : 'radiogroup'} aria-label={readOnly ? undefined : ariaLabel}>
         {options.map(({ value, label }) => {
           const isActive = selectedValue === value;
           return (
@@ -782,19 +839,25 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
               {hasImageQuality && useQualityTiles ? (
                 <div className="omx-param-group omx-subcol-quality">
                   <div className="omx-param-title">质量</div>
-                  <div className="omx-choice-tile-grid" role="radiogroup" aria-label="质量">
-                    {imageQualityOptions.map(({ value, label }) => (
-                      <button // exempt-ui01: 图像质量磁贴按钮
-                        key={value}
-                        type="button"
-                        role="radio"
-                        aria-checked={imageQuality === value}
-                        className={`omx-choice-tile ${imageQuality === value ? 'is-active' : ''}`}
-                        onClick={() => setImageQuality(value)}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                  <div className="omx-choice-tile-grid" role={imageQualityOptions.length === 1 ? undefined : 'radiogroup'} aria-label={imageQualityOptions.length === 1 ? undefined : '质量'}>
+                    {imageQualityOptions.map(({ value, label }) => {
+                      const readOnly = imageQualityOptions.length === 1;
+                      return (
+                        <button // exempt-ui01: 图像质量磁贴按钮
+                          key={value}
+                          type="button"
+                          role={readOnly ? undefined : 'radio'}
+                          aria-checked={readOnly ? undefined : imageQuality === value}
+                          aria-disabled={readOnly ? 'true' : undefined}
+                          disabled={readOnly}
+                          title={readOnly ? '当前线路仅支持此质量' : undefined}
+                          className={`omx-choice-tile ${imageQuality === value ? 'is-active' : ''}${readOnly ? ' is-readonly' : ''}`}
+                          onClick={() => { if (!readOnly) setImageQuality(value); }}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               ) : null}

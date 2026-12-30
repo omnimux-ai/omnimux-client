@@ -1,4 +1,4 @@
-// Generated from @omnimux/generation-capabilities; source-sha256: db1b3ab87e246a837bdb60c9b6c0ebd6e1203b87f56485f9930609b3ca92d1c4
+// Generated from @omnimux/generation-capabilities; source-sha256: 37e0868ddea18b84d564187223b7c425a5be2e415a97dc46d25606e75c06735b
 
 // src/units.js
 var BYTES_PER_MB = 1024 * 1024;
@@ -1413,6 +1413,7 @@ function tryMergeContinuousRange(positiveRanges, positiveOptionValues) {
 }
 function mergeDurationDefinitions(durations, fallback = {}) {
   const base = { ...fallback };
+  delete base.supported;
   delete base.range;
   delete base.options;
   delete base.allowAuto;
@@ -1569,9 +1570,8 @@ function mergeEffectiveVideoVariants(variants, operationId) {
     if (defs.length === 0) continue;
     const seen = /* @__PURE__ */ new Map();
     let defaultValue;
-    let caseInsensitive = false;
+    const caseInsensitive = defs.some((def) => def.caseInsensitive === true);
     for (const def of defs) {
-      if (def.caseInsensitive === true) caseInsensitive = true;
       if (defaultValue === void 0 && hasValue(def.defaultValue)) defaultValue = def.defaultValue;
       for (const opt of normalizeOptions(field, def.options)) {
         const key = caseInsensitive && typeof opt.value === "string" ? opt.value.toLowerCase() : String(opt.value);
@@ -1620,6 +1620,7 @@ function valueFitsDefinition(def, value) {
     if (Array.isArray(def.options) && def.options.length > 0) {
       return def.options.some((o) => valuesEqual(optionValueOf(o), value, def.caseInsensitive === true));
     }
+    if (typeof def.fixed === "boolean") return value === def.fixed;
     return false;
   }
   if (def.supported === true && typeof value === "boolean") return true;
@@ -1708,7 +1709,7 @@ function computeDurationDomain(durDef, durConstraint) {
   if (!hasDurDef && !hasDurConstraint) {
     return { declared: false, min: null, max: null, step: 1, defaultValue: void 0, allowAuto: false, options: [] };
   }
-  if (durConstraint?.supported === false) {
+  if (durDef?.supported === false || durConstraint?.supported === false) {
     return { declared: false, min: null, max: null, step: 1, defaultValue: void 0, allowAuto: false, options: [] };
   }
   const def = isRecord(durDef) ? durDef : {};

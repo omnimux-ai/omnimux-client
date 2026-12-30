@@ -328,6 +328,7 @@ function tryMergeContinuousRange(positiveRanges, positiveOptionValues) {
  */
 export function mergeDurationDefinitions(durations, fallback = {}) {
   const base = { ...fallback }
+  delete base.supported
   delete base.range
   delete base.options
   delete base.allowAuto
@@ -524,9 +525,8 @@ export function mergeEffectiveVideoVariants(variants, operationId) {
     if (defs.length === 0) continue
     const seen = new Map()
     let defaultValue
-    let caseInsensitive = false
+    const caseInsensitive = defs.some((def) => def.caseInsensitive === true)
     for (const def of defs) {
-      if (def.caseInsensitive === true) caseInsensitive = true
       if (defaultValue === undefined && hasValue(def.defaultValue)) defaultValue = def.defaultValue
       for (const opt of normalizeOptions(field, def.options)) {
         const key = caseInsensitive && typeof opt.value === 'string' ? opt.value.toLowerCase() : String(opt.value)
@@ -584,6 +584,7 @@ function valueFitsDefinition(def, value) {
     if (Array.isArray(def.options) && def.options.length > 0) {
       return def.options.some((o) => valuesEqual(optionValueOf(o), value, def.caseInsensitive === true))
     }
+    if (typeof def.fixed === 'boolean') return value === def.fixed
     return false
   }
   if (def.supported === true && typeof value === 'boolean') return true
@@ -717,7 +718,7 @@ export function computeDurationDomain(durDef, durConstraint) {
   if (!hasDurDef && !hasDurConstraint) {
     return { declared: false, min: null, max: null, step: 1, defaultValue: undefined, allowAuto: false, options: [] }
   }
-  if (durConstraint?.supported === false) {
+  if (durDef?.supported === false || durConstraint?.supported === false) {
     return { declared: false, min: null, max: null, step: 1, defaultValue: undefined, allowAuto: false, options: [] }
   }
 

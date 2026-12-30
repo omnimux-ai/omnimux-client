@@ -116,7 +116,10 @@ export function estimateChannelMediaCost(input = {}) {
             }
             return NaN
           }
-          return typeof tier.points === 'number' && Number.isFinite(tier.points) && tier.points >= 0 ? tier.points : NaN
+          if (typeof tier.points === 'number' && Number.isFinite(tier.points) && tier.points >= 0) return tier.points
+          return typeof tier.unitUsd === 'number' && Number.isFinite(tier.unitUsd) && tier.unitUsd >= 0
+            ? tier.unitUsd * POINTS_REFERENCE_SECONDS * USD_TO_POINTS_RATE
+            : NaN
         }
         return typeof tier.points === 'number' && Number.isFinite(tier.points) && tier.points >= 0
           ? tier.points * batch

@@ -286,3 +286,151 @@ test('media-slot operationsOf prefers grouped effectiveOperations over empty mod
   assert.equal(vOpts.resolution.readOnly, true);
   assert.equal(vOpts.sound.supported, false);
 });
+
+test('sound-tiered video pricing survives parseCatalogToCascade -> estimateMediaPoints and multi-variant switching never snaps back', async () => {
+  const SOUND_TIERED_CATALOG = {
+    defaults: { image: '', video: 'multi-var-vid' },
+    image: [],
+    video: [
+      {
+        id: 'multi-var-vid',
+        label: 'Multi Variant Video',
+        family: 'muse',
+        familyLabel: 'Muse',
+        effectiveVideoVersion: '2026-12',
+        parameters: {},
+        operations: [],
+        channelGroups: [
+          {
+            id: 'pool-multi',
+            label: '多变体线路',
+            default: true,
+            enabled: true,
+            effectiveVersion: '2026-12',
+            effectiveOperations: [
+              {
+                id: 'video_multi_ref',
+                label: '全能参考',
+                listed: true,
+                output: { type: 'video' },
+                inputs: [],
+                parameters: {
+                  resolution: { options: [{ value: '720p', label: '720p' }], defaultValue: '720p' },
+                  sound: { supported: true, defaultValue: true },
+                  outputFormat: { options: [{ value: 'mp4', label: 'mp4' }], defaultValue: 'mp4' },
+                  duration: { range: { min: 4, max: 10, step: 1 }, defaultValue: 5 },
+                },
+              },
+              {
+                id: 'video_multi_ref',
+                label: '全能参考',
+                listed: true,
+                output: { type: 'video' },
+                inputs: [],
+                parameters: {
+                  resolution: { options: [{ value: '1080p', label: '1080p' }], defaultValue: '1080p' },
+                  duration: { range: { min: 4, max: 10, step: 1 }, defaultValue: 4 },
+                },
+              },
+            ],
+            pricing: {
+              quoteKind: 'tiered',
+              quoteUnit: 'second',
+              billingMode: 'per_second',
+              tiers: [
+                { when: { resolution: '720p', sound: false }, unitUsd: 0.08, points: 4 },
+                { when: { resolution: '720p', sound: true }, unitUsd: 0.12, points: 6 },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+
+  const cascade = parseCatalogToCascade(SOUND_TIERED_CATALOG.video);
+  const channel = cascade[0].models[0].channels[0];
+  assert.deepEqual(
+    estimateMediaPoints({ pricing: channel.pricing, kind: 'video', duration: 10, dimensions: { resolution: '720p', sound: 'true' } }),
+    { mode: 'exact', points: 12, text: '12' },
+  );
+  assert.deepEqual(
+    estimateMediaPoints({ pricing: channel.pricing, kind: 'video', duration: 10, dimensions: { resolution: '720p', sound: 'false' } }),
+    { mode: 'exact', points: 8, text: '8' },
+  );
+
+  const require = createRequire(import.meta.url);
+  const dir = mkdtempSync(join(tmpdir(), 'media-params-multivar-'));
+  const output = join(dir, 'entry.mjs');
+  await build({
+    stdin: {
+      contents: `export { useMediaGenerationConfig, MediaConfigControls } from './MediaConfigControls.jsx';`,
+      resolveDir: HERE,
+    },
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: output,
+    plugins: [
+      {
+        name: 'shared-react',
+        setup(b) {
+          b.onResolve({ filter: /^react$/ }, () => ({ path: require.resolve('react'), external: true }));
+        },
+      },
+    ],
+  });
+
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' });
+  const prior = new Map();
+  for (const [name, value] of Object.entries({ window: dom.window, document: dom.window.document, navigator: dom.window.navigator, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })) {
+    prior.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify(SOUND_TIERED_CATALOG), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+  let root;
+  try {
+    const React = require('react');
+    const { act } = require('react-dom/test-utils');
+    const { createRoot } = require('react-dom/client');
+    const { useMediaGenerationConfig, MediaConfigControls } = await import(pathToFileURL(output).href);
+    function Probe() {
+      const config = useMediaGenerationConfig({ initialMode: 'video' });
+      return React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(MediaConfigControls, { config, showModeSwitch: false, showOpMode: false }),
+        React.createElement('output', { id: 'mv-state' }, JSON.stringify({ params: config.params })),
+      );
+    }
+    root = createRoot(document.getElementById('root'));
+    await act(async () => root.render(React.createElement(Probe)));
+    await act(async () => document.querySelector('#paramSummaryTriggerBtn').click());
+    const readState = () => JSON.parse(document.getElementById('mv-state').textContent).params;
+    assert.equal(readState().resolution, '720p');
+    assert.equal(readState().hasSound, true);
+    assert.equal(readState().outputFormat, 'mp4');
+
+    const btn1080 = [...document.querySelectorAll('.omx-subcol-clarity button')].find((b) => b.textContent.trim() === '1080p');
+    assert.ok(btn1080);
+    await act(async () => btn1080.click());
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    assert.equal(readState().resolution, '1080p', '切换至无 sound/outputFormat 的 1080p 变体后不得回弹至 720p');
+    assert.equal('hasSound' in readState(), false, '1080p 变体不得重新注入 hasSound');
+    assert.equal('outputFormat' in readState(), false, '1080p 变体不得重新注入 outputFormat');
+  } finally {
+    if (root) {
+      const { act } = require('react-dom/test-utils');
+      await act(async () => root.unmount());
+    }
+    globalThis.fetch = previousFetch;
+    for (const [name, descriptor] of prior) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+    dom.window.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

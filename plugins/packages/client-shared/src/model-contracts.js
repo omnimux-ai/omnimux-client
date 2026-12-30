@@ -296,6 +296,7 @@ function sanitizePricingTiers(raw) {
     if (whenRow) {
       for (const [k, v] of Object.entries(whenRow)) {
         if (typeof v === 'string' && v.trim()) when[k] = v.trim()
+        else if (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) when[k] = v
       }
     }
     const tier = readTrimmedText(rec.tier)
