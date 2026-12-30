@@ -393,6 +393,13 @@ export function isFloatingContainerSelector(selector) {
  * 这份清单是本门禁的真源；新增成员必须有实证（在应用资源里搜不到定义）。
  */
 export const KNOWN_UNDEFINED_TOKENS = new Set(['--dsw-alias-bg-elevated'])
+export const TRANSLUCENT_MENU_TOKENS = new Set(['--dsw-specific-menu', '--dsw-menu-surface-fill'])
+
+const BARE_TRANSLUCENT_MENU_RE = /^var\(\s*(--(?:dsw-specific-menu|dsw-menu-surface-fill))(?![a-z0-9-])/i
+
+function isBareTranslucentMenuToken(value) {
+  return BARE_TRANSLUCENT_MENU_RE.test(String(value).trim())
+}
 
 const SURFACE_DECLARATION = /^\s*(background(?:-color)?|(?:-webkit-)?backdrop-filter|opacity)\s*:\s*([\s\S]*)$/i
 const BARE_BG_ELEVATED = /var\(\s*--dsw-alias-bg-elevated\s*\)/
@@ -483,6 +490,10 @@ function extractColorAlpha(value, customProps, depth = 0) {
     if (KNOWN_UNDEFINED_TOKENS.has(token)) {
       return varMatch[2] ? extractColorAlpha(varMatch[2], customProps, depth + 1) : 0
     }
+    if (TRANSLUCENT_MENU_TOKENS.has(token)) {
+      const localAlpha = resolveWorstLocalAlpha(token, customProps, depth)
+      return localAlpha !== null ? localAlpha : 0.64
+    }
     const localAlpha = resolveWorstLocalAlpha(token, customProps, depth)
     if (varMatch[2]) {
       const fallbackAlpha = extractColorAlpha(varMatch[2], customProps, depth + 1)
@@ -543,6 +554,7 @@ function isOpaqueColorValue(value) {
   const varMatch = v.match(/^var\(\s*(--[a-z0-9-]+)\s*(?:,\s*([\s\S]+))?\)$/)
   if (varMatch) {
     const token = varMatch[1]
+    if (TRANSLUCENT_MENU_TOKENS.has(token)) return false
     // 裸 var()：只有「已知宿主未定义」的令牌才算透明（令牌不存在时整条声明失效）。
     // 其余裸 var() 沿用既有规范，不误伤已定义的层级令牌。
     if (!varMatch[2]) return !KNOWN_UNDEFINED_TOKENS.has(token)
@@ -729,9 +741,24 @@ export function checkContentForTransparencyViolations(content, filePath = 'snipp
         })
       }
 
+      // 2.3c 严禁 L2 浮层最终有效底色直接裸用 --dsw-specific-menu / --dsw-menu-surface-fill
+      const effectiveBg = backgrounds.at(-1)
+      if (effectiveBg && isBareTranslucentMenuToken(effectiveBg)) {
+        violations.push({
+          rule: 'POPOVER_NO_TRANSLUCENT_MENU_TOKEN',
+          file: filePath,
+          line: lineNum,
+          fatal: true,
+          message: `浮层容器 [${selectorLabel}] 严禁直接裸用 --dsw-specific-menu / --dsw-menu-surface-fill（无 html[data-platform="darwin"] 时退化为 0.64/0.7 半透明透底），请改用 var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base)) 或 rgb(from ... r g b / 1)。`,
+        })
+      }
+
       if (!checkSurfaceOverride) continue
       const hasNonOpaqueBackground = backgrounds.some((value) =>
-        !EXPLICIT_TRANSPARENT_BG.test(value) && !BARE_BG_ELEVATED.test(value) && !isOpaqueColorValue(value)
+        !EXPLICIT_TRANSPARENT_BG.test(value) &&
+        !BARE_BG_ELEVATED.test(value) &&
+        !isBareTranslucentMenuToken(value) &&
+        !isOpaqueColorValue(value)
       )
       if (hasNonOpaqueBackground) {
         violations.push({
@@ -785,6 +812,7 @@ export function scanPopoverOpacity(options = {}) {
     return (
       path.includes('/src/client/') ||
       path.includes('/packages/client-shared/src/') ||
+      path.includes('/omnimux-viewer/src/media-viewer/') ||
       CANVAS_SOURCE.test(path)
     )
   })

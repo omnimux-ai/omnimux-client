@@ -44,7 +44,7 @@ body {
   --dsw-alias-bg-layer-1: rgb(255, 255, 255);
   --dsw-alias-bg-layer-2: rgb(245, 247, 250);
   --dsw-alias-bg-layer-3: rgb(235, 238, 242);
-  --dsw-specific-menu: rgb(255, 255, 255);
+  --dsw-specific-menu: rgba(252, 253, 254, 0.7);
   --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.45);
   --dsw-alias-bg-mask-3: rgba(0, 0, 0, 0.48);
   --dsw-alias-bg-mask-photo: rgba(0, 0, 0, 0.88);
@@ -72,7 +72,7 @@ body[data-ds-dark-theme] {
   --dsw-alias-bg-layer-1: rgb(35, 35, 36);
   --dsw-alias-bg-layer-2: rgb(44, 44, 46);
   --dsw-alias-bg-layer-3: rgb(53, 54, 56);
-  --dsw-specific-menu: rgb(46, 47, 51);
+  --dsw-specific-menu: rgba(48, 49, 54, 0.64);
   --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.72);
   --dsw-alias-bg-mask-3: rgba(0, 0, 0, 0.48);
   --dsw-alias-bg-mask-photo: rgba(0, 0, 0, 0.88);
@@ -478,8 +478,24 @@ test('E2E: 全屏顶层预览命中、标注合成、打点评论与就地编辑
     // 2. 打开缩放下拉菜单验证非透底且处于顶层
     await evalJson('document.querySelector(".omx-fp-zoom-wrap button").click()');
     await waitFor('document.querySelector(".omx-fp-zoom-menu")', 'zoom dropdown menu');
-    const menuBg = await evalJson(`getComputedStyle(document.querySelector('.omx-fp-zoom-menu')).backdropFilter`);
-    assert.equal(menuBg, 'none', 'Zoom dropdown menu must not use backdrop-filter');
+    const menuSurface = await evalJson(`(() => {
+      const read = sel => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const cs = getComputedStyle(el);
+        return { bg: cs.backgroundColor, backdrop: cs.backdropFilter || 'none' };
+      };
+      return {
+        zoom: read('.omx-fp-zoom-menu'),
+        docPill: read('.omx-fp-doc-pill'),
+        toolPill: read('.omx-fp-tool-pill'),
+      };
+    })()`);
+    for (const [label, info] of Object.entries(menuSurface)) {
+      assert.ok(info, `${label} surface must exist`);
+      assert.equal(info.backdrop, 'none', `${label} must not use backdrop-filter`);
+      assert.doesNotMatch(info.bg, /^rgba\(\s*\d+,\s*\d+,\s*\d+,\s*0?\.\d+\s*\)$/, `${label} must stay opaque, got ${info.bg}`);
+    }
     if (SHOTS_DIR) {
       mkdirSync(SHOTS_DIR, { recursive: true });
       const shot = await send('Page.captureScreenshot', { format: 'png' });

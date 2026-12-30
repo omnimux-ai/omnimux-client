@@ -635,3 +635,42 @@ test('L1 白名单不可被 L2 浮层伪装或混合选择器绕过', () => {
   ].join('\n')
   assert.deepEqual(checkContentForTransparencyViolations(validAttrL1, clientStylesheet), [])
 })
+
+test('L2 浮层严禁裸用半透明菜单令牌（允许 rgb(from ... / 1) 与自定义属性覆写）', () => {
+  const bareSpecific = checkContentForTransparencyViolations(
+    '.omx-sample-menu { background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2)); }',
+    clientStylesheet,
+  )
+  assert.ok(
+    bareSpecific.some((v) => v.rule === 'POPOVER_NO_TRANSLUCENT_MENU_TOKEN' && v.fatal),
+    `Expected POPOVER_NO_TRANSLUCENT_MENU_TOKEN for bare --dsw-specific-menu, got: ${JSON.stringify(bareSpecific)}`,
+  )
+
+  const bareSurfaceFill = checkContentForTransparencyViolations(
+    '.omx-sample-popover { background: var(--dsw-menu-surface-fill); }',
+    clientStylesheet,
+  )
+  assert.ok(
+    bareSurfaceFill.some((v) => v.rule === 'POPOVER_NO_TRANSLUCENT_MENU_TOKEN' && v.fatal),
+    `Expected POPOVER_NO_TRANSLUCENT_MENU_TOKEN for bare --dsw-menu-surface-fill, got: ${JSON.stringify(bareSurfaceFill)}`,
+  )
+
+  const opaqueLayer2 = '.omx-sample-menu { background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base)); }'
+  assert.deepEqual(checkContentForTransparencyViolations(opaqueLayer2, clientStylesheet), [])
+
+  const relativeOpaque = [
+    '.omx-sample-popover {',
+    '  background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base)));',
+    '  background-color: rgb(from var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base))) r g b / 1);',
+    '}',
+  ].join('\n')
+  assert.deepEqual(checkContentForTransparencyViolations(relativeOpaque, clientStylesheet), [])
+
+  const customPropOverride = [
+    '.omx-sample-menu {',
+    '  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));',
+    '  --dsw-menu-surface-fill: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));',
+    '}',
+  ].join('\n')
+  assert.deepEqual(checkContentForTransparencyViolations(customPropOverride, clientStylesheet), [])
+})

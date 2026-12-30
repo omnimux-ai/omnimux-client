@@ -74,7 +74,7 @@ html[data-fullscreen] .omx-fp-topbar {
   border-radius: 999px;
   corner-shape: round;
   border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2));
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
   font-weight: 500;
@@ -112,7 +112,7 @@ html[data-fullscreen] .omx-fp-topbar {
   border-radius: 999px;
   corner-shape: round;
   border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2));
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   color: var(--dsw-alias-label-primary);
   font: inherit;
   font-size: 13px;
@@ -174,7 +174,7 @@ html[data-fullscreen] .omx-fp-topbar {
   gap: 2px;
   border-radius: var(--dsw-radius-md, 12px);
   border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2));
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   box-shadow: var(--dsw-shadow-lv3);
 }
 
@@ -356,7 +356,7 @@ html[data-fullscreen] .omx-fp-topbar {
   padding: 10px 12px;
   border-radius: var(--dsw-radius-md, 14px);
   border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2));
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   color: var(--dsw-alias-label-primary);
 }
 
@@ -582,7 +582,7 @@ html[data-fullscreen] .omx-fp-topbar {
   padding: 8px 10px;
   border-radius: var(--dsw-radius-md, 12px);
   border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2));
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   color: var(--dsw-alias-label-primary);
   box-shadow: var(--dsw-shadow-lv3);
   display: flex;
@@ -625,7 +625,7 @@ html[data-fullscreen] .omx-fp-topbar {
   border-radius: 999px;
   corner-shape: round;
   border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2));
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   box-shadow: var(--dsw-shadow-lv3);
 }
 
@@ -695,7 +695,7 @@ html[data-fullscreen] .omx-fp-topbar {
   border-radius: 999px;
   corner-shape: round;
   border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2));
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   box-shadow: var(--dsw-shadow-lv2);
 }
 

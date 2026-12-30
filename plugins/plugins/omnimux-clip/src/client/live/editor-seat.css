@@ -31,7 +31,7 @@
   padding: 12px;
   border-radius: 10px;
   border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base)));
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   color: var(--dsw-alias-label-primary);
   box-shadow: 0 4px 16px var(--dsw-alias-bg-mask-1);
   font-size: 13px;

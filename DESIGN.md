@@ -107,8 +107,8 @@ materials:
     reducedTransparencyFallback: "--dsw-alias-bg-base"
     status: "implemented"
   l2-high-opacity-popover:
-    light-bg: "rgba(248, 249, 250, 0.94)"
-    dark-bg: "rgba(48, 49, 54, 0.94)"
+    light-bg: "{colors.host-light.bg-layer-2}"
+    dark-bg: "{colors.host-dark.bg-layer-2}"
     elevation: "--dsw-elevation-panel"
     blur: "none"
 
@@ -316,7 +316,7 @@ components:
 
 | 禁用幽灵 Token | 真实替代方案 |
 | --- | --- |
-| `--dsw-alias-bg-elevated` | 浮层底色使用 `--dsw-specific-menu` 或 `--dsw-alias-bg-layer-2`（配不透明回退） |
+| `--dsw-alias-bg-elevated` | 浮层底色使用不透明 `--dsw-alias-bg-layer-2`（配 `--dsw-alias-bg-base` 回退）；若确需读取 `--dsw-specific-menu`，须用 `rgb(from ... r g b / 1)` 强制不透明 |
 | `--dsw-alias-bg-primary` | `--dsw-alias-bg-base` |
 | `--dsw-alias-bg-secondary` | `--dsw-alias-card-fill` 或 `--dsw-alias-bg-module-platform` |
 | `--dsw-alias-border` | `--dsw-alias-border-l2` |
@@ -339,7 +339,7 @@ components:
 | 卡片悬停 | `--dsw-alias-card-fill-hover` | `{colors.host-light.card-fill-hover}` | `{colors.host-dark.card-fill-hover}` | 无阴影平面的 Hover 提亮反馈 |
 | 平台槽位/次级底 | `--dsw-alias-bg-module-platform` | `{colors.host-light.module-platform}` | `{colors.host-dark.module-platform}` | 媒体托盘、分段轨道、Tonal 按钮与输入框底 |
 | 侧栏底色 | `--dsw-specific-sidebar-fill` | `{colors.host-light.sidebar-fill}` | `{colors.host-dark.sidebar-fill}` | 桌面左侧导航栏（macOS 配合原生 vibrancy） |
-| 浮层背板 | `--dsw-specific-menu` | `rgba(248, 249, 250, 0.94)`（macOS） | `rgba(48, 49, 54, 0.94)`（macOS） | 菜单与高可读弹出面板底板 |
+| 浮层背板（L2 实底） | `--dsw-alias-bg-layer-2`（配 `--dsw-alias-bg-base` 回退） | `{colors.host-light.bg-layer-2}` | `{colors.host-dark.bg-layer-2}` | 菜单、Popover、Modal 与高可读弹出面板实底（注：上游 `--dsw-specific-menu` / `--dsw-menu-surface-fill` 在非 `darwin` 下退化为 `0.7` / `0.64` 半透明、`darwin` 下为 `0.94`，禁裸用） |
 | 一级文字 | `--dsw-alias-label-primary` | `{colors.host-light.label-primary}`（`18.90:1`） | `{colors.host-dark.label-primary}`（`17.45:1`） | 标题、正文主体、核心数值 |
 | 二级文字 | `--dsw-alias-label-secondary` | `{colors.host-light.label-secondary}`（`5.80:1`） | `{colors.host-dark.label-secondary}`（`12.11:1`） | 说明文案、副标题、未选中 Tab |
 | 三级弱文字 | `--dsw-alias-label-tertiary` | `{colors.host-light.label-tertiary}`（`3.71:1`） | `{colors.host-dark.label-tertiary}`（`8.54:1`） | Light 下低于 `4.5:1`，仅限占位符或禁用提示；关键元数据需用 `label-secondary` 或 `#606772`（`5.71:1`） |
@@ -404,7 +404,7 @@ components:
 | --- | --- | --- | --- | --- |
 | **L0** | 实体画布与托盘 | 100% 不透明中性表面，无阴影，按需叠加 `--dsw-elevation-stroke` | Stage 画布、内容卡片、表单分区、数据表 | 现行可用 |
 | **L1** | 光学磨砂玻璃 | `backdrop-filter: blur(20px) saturate(180%)`；Light `rgba(255,255,255,0.78)`、Dark `rgba(27,27,29,0.76)`；叠加 `0.5px` 亮边与 `--dsw-elevation-soft`；`@media (prefers-reduced-transparency: reduce)` 自动退回实底 `--dsw-alias-bg-base` | 吸顶 `PageHeader`、底部浮动 `ComposerCard` Dock、画布悬浮工具条、全屏媒体悬浮控条 | 已实现（[theme/materials.ts](plugins/packages/dsh-ui-kit/src/theme/materials.ts) 与 [guard-no-transparent-popover.mjs](plugins/scripts/guard-no-transparent-popover.mjs) 显式白名单，L2 容器不可绕过） |
-| **L2** | 高可读交互浮层 | 高不透明背板（对齐宿主 macOS `--dsw-specific-menu` 实值 `rgba(..., 0.94)`，且满足门禁对画布与嵌套覆写规则的 `alpha >= 1` 要求），叠加 `--dsw-elevation-panel` / `--dsw-elevation-prominent`，不使用低透明假毛玻璃 | 下拉菜单、右键菜单、Popover、Modal Dialog、Toast | 现行强制执行（严禁透明穿透与 `POPOVER_NO_BACKDROP_BLUR` 违规） |
+| **L2** | 高可读交互浮层 | 100% 不透明背板（`var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base))` 或 `rgb(from ... r g b / 1)`，严禁裸用 `--dsw-specific-menu` / `--dsw-menu-surface-fill`），叠加 `--dsw-elevation-panel` / `--dsw-elevation-prominent`，不使用模糊毛玻璃 | 下拉菜单、右键菜单、Popover、Modal Dialog、Toast | 现行强制执行（`POPOVER_NO_BACKDROP_BLUR` 与 `POPOVER_NO_TRANSLUCENT_MENU_TOKEN` 拦截） |
 
 ## 5. Typography & CJK Legibility Floor
 
@@ -532,7 +532,7 @@ components:
 2. **先留白与面色差，后描边**：浅色卡片用 `card-fill` / `module-platform` 建立层次。
 3. **形状显式配对**：Squircle 容器严格算同心圆角；所有 `9999px` / `50%` 胶囊与正圆同步声明 `corner-shape: round`。
 4. **单图标家族**：优先复用 `@deepseek-ai/dsh-client-ui-primitives` 原生矢量图标，缺省时用单色 `currentColor` SVG，线宽与邻近字重匹配。
-5. **保持浮层可点击与不透底**：L2 菜单/弹窗采用 ≥ 94% 不透明背板并绑定外部点击与 `Escape` 关闭。
+5. **保持浮层可点击与不透底**：L2 菜单/弹窗使用 100% 不透明 `--dsw-alias-bg-layer-2`（配 `--dsw-alias-bg-base` 回退）并绑定外部点击与 `Escape` 关闭，严禁裸用 `--dsw-specific-menu` / `--dsw-menu-surface-fill`。
 
 ### 严禁事项（Don't）
 
@@ -566,7 +566,7 @@ components:
 1. 中性画布、文字与边框 100% 消费 dsw-token-allowlist.json 中存在的 --dsw-alias-* / --dsw-specific-* Token（严禁幽灵 Token 与裸 Hex/rgba）。
 2. 浅色下用 --dsw-alias-card-fill 与 --dsw-alias-bg-module-platform 建立面层差，避免白叠白加硬框；动态强调色默认使用电光紫靛 indigo（单屏面积 <= 10%）。
 3. 容器骨架使用 Squircle（superellipse(1.5)）与同心圆角（outer = inner + padding）；胶囊与正圆显式配 corner-shape: round。
-4. 材质按 L0（实体）/ L1（磨砂白名单，配 reduced-transparency 回退）/ L2（>= 94% 高可读浮层）分层；遵守 UI01-UI12、Show Don't Tell、无中点文案与双主题 AA 对比度校验。
+4. 材质按 L0（实体）/ L1（磨砂白名单，配 reduced-transparency 回退）/ L2（100% 不透明 `--dsw-alias-bg-layer-2`，禁裸用 `--dsw-specific-menu` / `--dsw-menu-surface-fill`）分层；遵守 UI01-UI12、Show Don't Tell、无中点文案与双主题 AA 对比度校验。
 5. 动效禁止 transition: all，按压保持 90ms ease-out scale(0.96)，状态切换遵循 prefers-reduced-motion 降级。
 ```
 

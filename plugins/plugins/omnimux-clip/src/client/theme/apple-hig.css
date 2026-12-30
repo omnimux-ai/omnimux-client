@@ -1083,7 +1083,7 @@
 .openreel-studio-root [data-timeline-transition][data-has-transition="true"] {
   border-radius: 6px;
   corner-shape: superellipse(1.5);
-  background: var(--dsw-specific-menu, var(--bg-2));
+  background: var(--dsw-alias-bg-layer-2, var(--bg-2));
   border-color: var(--accent);
   color: var(--dsw-alias-label-primary, var(--fg));
   box-shadow: var(--dsw-elevation-soft, var(--dsw-shadow-lv1));

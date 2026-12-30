@@ -697,7 +697,7 @@ export const WORKFLOW_CSS = `
   flex: none;
   padding: 8px 12px;
   color: var(--dsw-alias-label-primary);
-  background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base, Canvas)));
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   border-bottom: 1px solid var(--dsw-alias-border-l1);
   -webkit-app-region: no-drag;
 }
