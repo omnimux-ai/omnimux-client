@@ -121,6 +121,7 @@
 - `plugins/plugins/omnimux-viewer/src/media-viewer/gpt-image-gateway-3071.e2e.test.js` :: `image channel switch retains ratio and narrows standard resolution/batch without widening`
 - `plugins/plugins/omnimux-viewer/src/media-viewer/ux-overhaul-viewer.test.js` :: `MediaViewerComposer eliminates Show-Dont-Tell notices & fake @ mention text, rejects local A/V early, and keeps per-second video cost hidden`
 - `plugins/plugins/omnimux-viewer/src/media-viewer/media-config-controls.e2e.test.js` :: `Step 5: MediaConfigControls.jsx 文案白名单与 DOM 结构契约`
+- `plugins/plugins/omnimux/src/catalog/generation-core-package.test.js` :: `pure shared source and neutral/browser bundle have no runtime dependency or I/O escape`
 
 ## 回归验证
 

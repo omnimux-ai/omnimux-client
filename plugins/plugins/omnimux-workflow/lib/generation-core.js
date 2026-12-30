@@ -1,4 +1,4 @@
-// Generated from @omnimux/generation-capabilities; source-sha256: 37e0868ddea18b84d564187223b7c425a5be2e415a97dc46d25606e75c06735b
+// Generated from @omnimux/generation-capabilities; source-sha256: 56c31b81a7863bd945bafc802cd490a6c8a76e7a3ffe1600499399a95f396ab1
 
 // src/units.js
 var BYTES_PER_MB = 1024 * 1024;
@@ -1190,6 +1190,34 @@ function evaluateCandidateRequest(candidate, snapshot, policy) {
 // src/projection.js
 var RANGE_STEP_EPS = 1e-9;
 var MAX_RANGE_EXPANSION_STEPS = 120;
+var numAbs = (x) => x < 0 ? -x : x;
+var numFloor = (x) => {
+  if (!Number.isFinite(x)) return x;
+  const t = x - x % 1;
+  return x < t ? t - 1 : t;
+};
+var numCeil = (x) => {
+  if (!Number.isFinite(x)) return x;
+  const f = numFloor(x);
+  return f < x ? f + 1 : f;
+};
+var numRound = (x) => Number.isFinite(x) ? numFloor(x + 0.5) : x;
+var numMin = (...values) => {
+  let out = Infinity;
+  for (const v of values) {
+    if (Number.isNaN(v)) return NaN;
+    if (v < out) out = v;
+  }
+  return out;
+};
+var numMax = (...values) => {
+  let out = -Infinity;
+  for (const v of values) {
+    if (Number.isNaN(v)) return NaN;
+    if (v > out) out = v;
+  }
+  return out;
+};
 var NO_SYNTHETIC_MIN_DEFAULT_PARAMS = /* @__PURE__ */ new Set(["seed", "resolutionLimit", "fps", "bitrate"]);
 var VIDEO_ENUM_FIELDS = Object.freeze(["aspectRatio", "resolution", "outputFormat"]);
 var IMAGE_CORE_FIELDS = Object.freeze(["aspectRatio", "resolution", "quality", "background", "outputFormat"]);
@@ -1230,11 +1258,11 @@ function roundDurationValue(value) {
 }
 function isStepAligned(delta, step) {
   const ratio = delta / step;
-  return Math.abs(ratio - Math.round(ratio)) <= RANGE_STEP_EPS;
+  return numAbs(ratio - numRound(ratio)) <= RANGE_STEP_EPS;
 }
 function effectiveRangeMax(min, max, step) {
-  const steps = Math.floor((max - min + RANGE_STEP_EPS) / step);
-  return roundDurationValue(min + Math.max(0, steps) * step);
+  const steps = numFloor((max - min + RANGE_STEP_EPS) / step);
+  return roundDurationValue(min + numMax(0, steps) * step);
 }
 function valuesEqual(left, right, caseInsensitive = false) {
   if (Object.is(left, right)) return true;
@@ -1345,7 +1373,7 @@ function narrowParametersByConstraints(parameters, constraints) {
 function tryMergeContinuousRange(positiveRanges, positiveOptionValues) {
   if (positiveRanges.length === 0) return null;
   const firstStep = positiveRanges[0].step;
-  if (positiveRanges.every((range) => Math.abs(range.step - firstStep) <= RANGE_STEP_EPS)) {
+  if (positiveRanges.every((range) => numAbs(range.step - firstStep) <= RANGE_STEP_EPS)) {
     const sorted = [...positiveRanges].sort((left, right) => left.min - right.min || left.max - right.max);
     let mergedMin = sorted[0].min;
     let mergedMax = sorted[0].max;
@@ -1356,7 +1384,7 @@ function tryMergeContinuousRange(positiveRanges, positiveOptionValues) {
         sameStepContiguous = false;
         break;
       }
-      mergedMax = Math.max(mergedMax, current.max);
+      mergedMax = numMax(mergedMax, current.max);
     }
     if (sameStepContiguous) {
       let remaining = [...positiveOptionValues];
@@ -1367,10 +1395,10 @@ function tryMergeContinuousRange(positiveRanges, positiveOptionValues) {
         for (const value of remaining) {
           if (value >= mergedMin - RANGE_STEP_EPS && value <= mergedMax + RANGE_STEP_EPS && isStepAligned(value - mergedMin, firstStep)) {
             absorbed = true;
-          } else if (Math.abs(mergedMin - firstStep - value) <= RANGE_STEP_EPS) {
+          } else if (numAbs(mergedMin - firstStep - value) <= RANGE_STEP_EPS) {
             mergedMin = value;
             absorbed = true;
-          } else if (Math.abs(mergedMax + firstStep - value) <= RANGE_STEP_EPS) {
+          } else if (numAbs(mergedMax + firstStep - value) <= RANGE_STEP_EPS) {
             mergedMax = value;
             absorbed = true;
           } else {
@@ -1387,8 +1415,8 @@ function tryMergeContinuousRange(positiveRanges, positiveOptionValues) {
   let minDeclaredStep = Infinity;
   const values = /* @__PURE__ */ new Set();
   for (const range of positiveRanges) {
-    minDeclaredStep = Math.min(minDeclaredStep, range.step);
-    const steps = Math.floor((range.max - range.min + RANGE_STEP_EPS) / range.step);
+    minDeclaredStep = numMin(minDeclaredStep, range.step);
+    const steps = numFloor((range.max - range.min + RANGE_STEP_EPS) / range.step);
     if (!Number.isFinite(steps) || steps > MAX_RANGE_EXPANSION_STEPS) return null;
     for (let index = 0; index <= steps; index += 1) {
       values.add(roundDurationValue(range.min + index * range.step));
@@ -1402,12 +1430,14 @@ function tryMergeContinuousRange(positiveRanges, positiveOptionValues) {
   const step = roundDurationValue(sortedValues[1] - sortedValues[0]);
   if (step <= RANGE_STEP_EPS || step > minDeclaredStep + RANGE_STEP_EPS) return null;
   for (let index = 2; index < sortedValues.length; index += 1) {
-    const diff = sortedValues[index] - sortedValues[index - 1];
-    if (Math.abs(diff - step) > RANGE_STEP_EPS) return null;
+    const prevIdx = index - 1;
+    const diff = sortedValues[index] - sortedValues[prevIdx];
+    if (numAbs(diff - step) > RANGE_STEP_EPS) return null;
   }
+  const lastIdx = sortedValues.length - 1;
   return {
     min: sortedValues[0],
-    max: sortedValues[sortedValues.length - 1],
+    max: sortedValues[lastIdx],
     step
   };
 }
@@ -1477,7 +1507,7 @@ function mergeDurationDefinitions(durations, fallback = {}) {
     };
   }
   for (const range of positiveRanges) {
-    const steps = Math.floor((range.max - range.min + RANGE_STEP_EPS) / range.step);
+    const steps = numFloor((range.max - range.min + RANGE_STEP_EPS) / range.step);
     if (!Number.isFinite(steps) || steps > MAX_RANGE_EXPANSION_STEPS) continue;
     for (let index = 0; index <= steps; index += 1) {
       const value = roundDurationValue(range.min + index * range.step);
@@ -1608,7 +1638,7 @@ function resolveDefaultForDefinition(key, def) {
       const vals = opts.map(optionValueOf);
       if (vals.every((v) => typeof v === "number" && Number.isFinite(v))) {
         const positives = vals.filter((v) => v > 0);
-        return positives.length > 0 ? Math.min(...positives) : Math.min(...vals);
+        return positives.length > 0 ? numMin(...positives) : numMin(...vals);
       }
     }
   }
@@ -1697,11 +1727,11 @@ function normalizeProjectedDuration(value, domain) {
   const numeric = Number(value);
   if (domain.allowAuto && numeric === -1) return -1;
   if (!Number.isFinite(numeric)) return domain.defaultValue ?? min;
-  const clamped = Math.min(max, Math.max(min, numeric));
+  const clamped = numMin(max, numMax(min, numeric));
   if (checkParameterMember({ range: { min, max, step } }, clamped).status === "member") return clamped;
   const steps = (clamped - min) / step;
-  const snapped = min + Math.round(steps) * step;
-  return Math.min(max, Math.max(min, snapped));
+  const snapped = min + numRound(steps) * step;
+  return numMin(max, numMax(min, snapped));
 }
 function computeDurationDomain(durDef, durConstraint) {
   const hasDurDef = isRecord(durDef) && (hasValue(durDef.defaultValue) || hasValue(durDef.default) || isRecord(durDef.range) || Number.isFinite(Number(durDef.min)) || Number.isFinite(Number(durDef.max)) || Array.isArray(durDef.options) && durDef.options.length > 0 || durDef.allowAuto === true);
@@ -1722,8 +1752,8 @@ function computeDurationDomain(durDef, durConstraint) {
   const hasModelMax = Number.isFinite(modelMax);
   const hasConstraintMin = Number.isFinite(constraintMin);
   const hasConstraintMax = Number.isFinite(constraintMax);
-  const minBound = hasModelMin && hasConstraintMin ? Math.max(modelMin, constraintMin) : hasConstraintMin ? constraintMin : hasModelMin ? modelMin : NaN;
-  const maxBound = hasModelMax && hasConstraintMax ? Math.min(modelMax, constraintMax) : hasConstraintMax ? constraintMax : hasModelMax ? modelMax : NaN;
+  const minBound = hasModelMin && hasConstraintMin ? numMax(modelMin, constraintMin) : hasConstraintMin ? constraintMin : hasModelMin ? modelMin : NaN;
+  const maxBound = hasModelMax && hasConstraintMax ? numMin(modelMax, constraintMax) : hasConstraintMax ? constraintMax : hasModelMax ? modelMax : NaN;
   const hasMinBound = Number.isFinite(minBound);
   const hasMaxBound = Number.isFinite(maxBound);
   const modelStep = Number(def.range?.step ?? def.step);
@@ -1769,12 +1799,12 @@ function computeDurationDomain(durDef, durConstraint) {
     } else if (hasOnly) {
       rawCandidates = constraint.only.map((opt) => Number(opt));
     } else if (hasOffLatticePositiveOption) {
-      const enumMin = hasMinBound ? minBound : hasMaxBound ? Math.min(4, Math.max(1, maxBound)) : 4;
-      const enumMax = hasMaxBound ? maxBound : Math.max(15, enumMin, admittedPreferredDur, ...positiveDeclaredOptions);
-      const latticeStart = hasModelMin ? modelMin + Math.ceil((enumMin - modelMin - 1e-9) / stepDur) * stepDur : enumMin;
+      const enumMin = hasMinBound ? minBound : hasMaxBound ? numMin(4, numMax(1, maxBound)) : 4;
+      const enumMax = hasMaxBound ? maxBound : numMax(15, enumMin, admittedPreferredDur, ...positiveDeclaredOptions);
+      const latticeStart = hasModelMin ? modelMin + numCeil((enumMin - modelMin - 1e-9) / stepDur) * stepDur : enumMin;
       const rangeVals = [];
       if (latticeStart <= enumMax + 1e-9) {
-        const count2 = Math.min(1e3, Math.floor((enumMax - latticeStart + 1e-9) / stepDur));
+        const count2 = numMin(1e3, numFloor((enumMax - latticeStart + 1e-9) / stepDur));
         for (let i = 0; i <= count2; i += 1) {
           rangeVals.push(latticeStart + i * stepDur);
         }
@@ -1789,15 +1819,16 @@ function computeDurationDomain(durDef, durConstraint) {
   const durationOptions = isDiscreteDuration ? [...new Set(
     rawCandidates.filter((n) => isModelAdmitted(n)).filter((n) => (!hasFixed || n === fixedNum) && (!hasOnly || constraint.only.some((a) => Number(a) === n)) && (n === -1 || (!hasConstraintMin || n >= constraintMin) && (!hasConstraintMax || n <= constraintMax)))
   )].sort((a, b) => a - b) : [];
-  const rawEffectiveMin = hasMinBound ? minBound : hasMaxBound ? Math.min(4, Math.max(1, maxBound)) : 4;
-  const rawEffectiveMax = hasMaxBound ? maxBound : Math.max(15, rawEffectiveMin, admittedPreferredDur);
-  const effectiveMin = !isDiscreteDuration && hasModelMin && stepDur > 0 ? modelMin + Math.ceil((rawEffectiveMin - modelMin - 1e-9) / stepDur) * stepDur : rawEffectiveMin;
-  const effectiveMax = !isDiscreteDuration && hasModelMin && stepDur > 0 ? modelMin + Math.floor((rawEffectiveMax - modelMin + 1e-9) / stepDur) * stepDur : rawEffectiveMax;
+  const rawEffectiveMin = hasMinBound ? minBound : hasMaxBound ? numMin(4, numMax(1, maxBound)) : 4;
+  const rawEffectiveMax = hasMaxBound ? maxBound : numMax(15, rawEffectiveMin, admittedPreferredDur);
+  const effectiveMin = !isDiscreteDuration && hasModelMin && stepDur > 0 ? modelMin + numCeil((rawEffectiveMin - modelMin - 1e-9) / stepDur) * stepDur : rawEffectiveMin;
+  const effectiveMax = !isDiscreteDuration && hasModelMin && stepDur > 0 ? modelMin + numFloor((rawEffectiveMax - modelMin + 1e-9) / stepDur) * stepDur : rawEffectiveMax;
   const impossibleContinuousRange = !isDiscreteDuration && effectiveMin > effectiveMax;
   const useDiscreteOutput = isDiscreteDuration || impossibleContinuousRange;
   const effectiveDiscreteOptions = isDiscreteDuration ? durationOptions : impossibleContinuousRange && allowAuto ? [-1] : [];
+  const lastDiscreteIdx = effectiveDiscreteOptions.length - 1;
   const minDur = useDiscreteOutput ? effectiveDiscreteOptions.length > 0 ? effectiveDiscreteOptions[0] : null : effectiveMin;
-  const maxDur = useDiscreteOutput ? effectiveDiscreteOptions.length > 0 ? effectiveDiscreteOptions[effectiveDiscreteOptions.length - 1] : null : effectiveMax;
+  const maxDur = useDiscreteOutput ? effectiveDiscreteOptions.length > 0 ? effectiveDiscreteOptions[lastDiscreteIdx] : null : effectiveMax;
   let defaultDuration;
   if (useDiscreteOutput) {
     defaultDuration = effectiveDiscreteOptions.length > 0 ? effectiveDiscreteOptions.includes(preferredDur) ? preferredDur : effectiveDiscreteOptions[0] : null;
