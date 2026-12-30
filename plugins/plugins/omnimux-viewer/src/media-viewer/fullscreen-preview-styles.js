@@ -810,6 +810,11 @@ html[data-fullscreen] .omx-fp-topbar {
 }
 
 /* Popover notices rendered from MediaViewerComposer inside fullscreen layer */
+.omx-fp-composer-dock .omx-params-panel {
+  max-height: min(380px, calc(100vh - 180px));
+  overflow-y: auto;
+}
+
 .omx-fp-composer-dock .omx-slot-notice {
   z-index: 2147482550;
 }

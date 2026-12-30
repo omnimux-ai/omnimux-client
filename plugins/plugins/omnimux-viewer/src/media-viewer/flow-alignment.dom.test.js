@@ -234,7 +234,30 @@ test('图像模式显示成本预估，视频模式隐藏', async () => {
     assert.match(cost.textContent, /预估消耗/);
     assert.match(cost.textContent, /0\.26/);
     await click('.omx-external-mode-btn[title="视频模式"]');
-    assert.equal(document.querySelector('.omx-mv-cost'), null);
+    const videoCost = document.querySelector('.omx-mv-cost');
+    assert.equal(Boolean(videoCost), true);
+    assert.match(videoCost.textContent, /预估消耗/);
+    assert.match(videoCost.textContent, /8/);
+    assert.match(videoCost.textContent, /\/5秒/);
+  });
+});
+
+test('视频线路无定价信息时不显示成本预估', async () => {
+  await withMountedTab(async ({ click }) => {
+    await click('.omx-external-mode-btn[title="视频模式"]');
+    assert.equal(Boolean(document.querySelector('.omx-mv-cost')), false);
+  }, {
+    fetchCatalog: () => Promise.resolve(new Response(JSON.stringify({
+      image: [],
+      video: [{
+        id: 'synthetic-video-noprice',
+        label: 'Synthetic Video No Price',
+        family: 'qa',
+        parameters: { aspectRatio: { defaultValue: '16:9', options: ['16:9'] }, resolution: { defaultValue: '720P', options: ['720P'] } },
+        channelGroups: [{ id: 'standard', label: '标准版', default: true }],
+        operations: [{ id: 'text_to_video', output: { type: 'video' }, inputs: [{ slot: 'prompt', type: 'text', role: 'prompt', min: 1, max: 1 }] }],
+      }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } })),
   });
 });
 
@@ -311,8 +334,8 @@ test('useMediaGenerationConfig 在视频目录异步到达后采用模型默认�
 
   await withMountedTab(async () => {
     const readProbe = () => JSON.parse(document.getElementById('duration-probe').textContent);
-    assert.equal(readProbe().duration, 5);
-    assert.equal(readProbe().params.duration, 5);
+    assert.equal(readProbe().duration, undefined);
+    assert.equal(readProbe().params.duration, undefined);
 
     await act(async () => {
       resolveCatalogFetch(new Response(JSON.stringify({

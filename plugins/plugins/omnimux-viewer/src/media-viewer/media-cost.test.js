@@ -37,4 +37,59 @@ describe('media cost estimate', () => {
     assert.equal(formatEstimatedPoints(-1), '');
     assert.equal(formatEstimatedPoints(Number.NaN), '');
   });
+
+  it('computes tiered image pricing across dimensions and batch count', () => {
+    const pricing = {
+      quoteKind: 'tiered',
+      billingMode: 'per_task',
+      tiers: [
+        { when: { resolution: '1K', quality: 'medium' }, points: 0.2 },
+        { when: { resolution: '4K', quality: 'high' }, points: 1.6 },
+      ],
+    };
+    assert.deepEqual(
+      estimateMediaPoints({ pricing, kind: 'image', count: 2, dimensions: { resolution: '4K', quality: 'high' } }),
+      { mode: 'exact', points: 3.2, text: '3.2' },
+    );
+    assert.equal(
+      estimateMediaPoints({ pricing, kind: 'image', count: 1, dimensions: { resolution: '8K', quality: 'high' } }),
+      null,
+    );
+  });
+
+  it('computes per-second video pricing with explicit duration and /5s reference rate', () => {
+    const pricing = {
+      quoteKind: 'linear',
+      quoteUnit: 'second',
+      billingMode: 'per_second',
+      effectiveUnitPriceUsd: 0.08,
+      pointsEstimate: 4,
+    };
+    assert.deepEqual(
+      estimateMediaPoints({ pricing, kind: 'video', duration: 10 }),
+      { mode: 'exact', points: 8, text: '8' },
+    );
+    assert.deepEqual(
+      estimateMediaPoints({ pricing, kind: 'video' }),
+      { mode: 'rate', points: 4, text: '4', suffix: '/5秒' },
+    );
+  });
+
+  it('returns range and note modes for structured quotes', () => {
+    assert.deepEqual(
+      estimateMediaPoints({
+        pricing: { quoteKind: 'range', pointsRange: { min: 1.2, max: 3.4 } },
+        kind: 'image',
+        count: 1,
+      }),
+      { mode: 'range', min: 1.2, max: 3.4, text: '1.2–3.4' },
+    );
+    assert.deepEqual(
+      estimateMediaPoints({
+        pricing: { quoteKind: 'token', billingMode: 'per_token' },
+        kind: 'video',
+      }),
+      { mode: 'note', text: '按词元计费' },
+    );
+  });
 });

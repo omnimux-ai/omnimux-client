@@ -13,7 +13,7 @@
  * producing a parameter with no selectable value.
  */
 
-import { formatOptionLabel } from '../../../lib/model-contracts.js';
+import { narrowParametersByConstraints } from '../../../lib/generation-core.js';
 import type { CapabilityCatalog, CatalogChannelGroupDto, CatalogModelDto, OperationContractDto } from '../api.ts';
 import { canonicalJson } from './compatKernel.ts';
 import { findDeclaredParameterFailure } from './declaredParameterValidation.ts';
@@ -268,69 +268,8 @@ function valueOf(option: unknown): unknown {
   return record ? record.value : option;
 }
 
-function withinBounds(range: AnyRecord, value: unknown): boolean {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return false;
-  const min = typeof range.min === 'number' ? range.min : undefined;
-  const max = typeof range.max === 'number' ? range.max : undefined;
-  if (min !== undefined && value < min) return false;
-  if (max !== undefined && value > max) return false;
-  return true;
-}
-
-/** Keep only the declared options whose value is allowed, preserving labels and order. */
-function restrictOptions(options: unknown[], allowed: unknown[]): unknown[] {
-  return options.filter((option) => allowed.some((candidate) => Object.is(candidate, valueOf(option))));
-}
-
-/**
- * Apply one field's line constraint to a contract parameter declaration.
- * Returns `null` when the constraint cannot be honoured, so the caller keeps the contract.
- */
-function applyParameterConstraint(field: string, definition: AnyRecord, constraint: LineParameterConstraint): AnyRecord | null {
-  if (constraint.supported === false) return { supported: false, options: [] };
-  const options = Array.isArray(definition.options) ? definition.options : [];
-  const range = asRecord(definition.range);
-
-  if (typeof constraint.fixed !== 'undefined') {
-    const allowed = [constraint.fixed];
-    if (options.length > 0) {
-      const kept = restrictOptions(options, allowed);
-      if (kept.length === 0) return null;
-      return { ...definition, options: kept, defaultValue: constraint.fixed, range: undefined, allowAuto: undefined };
-    }
-    if (range && !withinBounds(range, constraint.fixed)) return null;
-    return {
-      ...definition,
-      options: [{ value: constraint.fixed, label: formatOptionLabel(field, constraint.fixed) }],
-      defaultValue: constraint.fixed,
-      range: undefined,
-      allowAuto: undefined,
-    };
-  }
-
-  if (Array.isArray(constraint.only)) {
-    if (options.length === 0) return null;
-    const kept = restrictOptions(options, constraint.only);
-    if (kept.length === 0) return null;
-    const keepsDefault = kept.some((option) => Object.is(valueOf(option), definition.defaultValue));
-    return { ...definition, options: kept, ...(keepsDefault ? {} : { defaultValue: valueOf(kept[0]) }) };
-  }
-
-  return null;
-}
-
 function narrowParameterMap(parameters: AnyRecord, constraints: Record<string, LineParameterConstraint>): AnyRecord {
-  let changed = false;
-  const next: AnyRecord = { ...parameters };
-  for (const [field, constraint] of Object.entries(constraints)) {
-    const definition = asRecord(parameters[field]);
-    if (!definition || !constraint) continue;
-    const applied = applyParameterConstraint(field, definition, constraint);
-    if (!applied) continue;
-    next[field] = applied;
-    changed = true;
-  }
-  return changed ? next : parameters;
+  return narrowParametersByConstraints(parameters, constraints);
 }
 
 /** Drop inputs the line refuses, and lower the ceiling of the ones it accepts. */
