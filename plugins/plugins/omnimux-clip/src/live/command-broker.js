@@ -293,7 +293,17 @@ export function createClipCommandBroker({
     if (matching.length === 1) return matching[0]
     if (matching.length > 1) throw ambiguous(context)
     if (savedFallback && selector.projectId && !selector.windowInstanceId) return null
-    if (!scoped.length) throw new ClipDomainError('EDITOR_OFFLINE', 'No authenticated Clip window is connected to this conversation.')
+    if (!scoped.length) {
+      const hasOtherWindow = (getHubEvents?.()?.getAllWindows?.() ?? []).some((window) => window?.isAlive?.())
+      if (hasOtherWindow) {
+        throw new ClipDomainError(
+          'EDITOR_OFFLINE',
+          'No authenticated Clip window is connected to this conversation (the active window is showing another conversation). Switch to this conversation or open the Clip editor here before retrying.',
+          { reason: 'conversation-inactive' },
+        )
+      }
+      throw new ClipDomainError('EDITOR_OFFLINE', 'No authenticated Clip window is connected to this conversation.')
+    }
     if (visible.length) throw ambiguous(context)
     throw new ClipDomainError('EDITOR_NOT_VISIBLE', 'Open the target Clip editor to run this command.')
   }

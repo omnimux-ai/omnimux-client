@@ -200,6 +200,16 @@ export function createClipTools({
       ...(args.windowInstanceId !== undefined ? { windowInstanceId: args.windowInstanceId } : {}),
       ...(openRequestId !== undefined ? { requestId: openRequestId } : {}),
     }, exec)
+    if (opened?.status === 'queued' || opened?.visible === false) {
+      throw new ClipDomainError(
+        'EDITOR_NOT_VISIBLE',
+        'Clip project open was queued because this conversation is not in the active foreground window. Switch to this conversation so the Clip editor opens, then retry.',
+        {
+          reason: 'open-queued',
+          ...(opened?.requestId ? { requestId: opened.requestId } : {}),
+        },
+      )
+    }
     return {
       ...rest,
       projectId: opened.projectId,

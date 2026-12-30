@@ -418,3 +418,96 @@ test('command-broker: unpinned mid-flight session switch degrades clip_open to q
     (err) => err instanceof ClipDomainError && err.code === 'EDITOR_OFFLINE',
   )
 })
+
+test('tools & broker: background autoOpen fails fast on queued open and distinguishes conversation-inactive EDITOR_OFFLINE', async (t) => {
+  const { store } = await tempStore(t)
+  const sent = []
+  const winA = makeWindow('win-fg-a', 'sess-a', sent)
+  const broker = createClipCommandBroker({
+    getHubEvents: () => ({
+      getWindows: (sid) => (winA.isAlive() && winA.getViewport()?.sessionId === sid ? [winA] : []),
+      getAllWindows: () => (winA.isAlive() ? [winA] : []),
+    }),
+  })
+  t.after(() => broker.dispose())
+  let exportBegins = 0
+  const exportJobs = {
+    begin() {
+      exportBegins += 1
+      return { exportJobId: exportBegins, uploadToken: 'tok_bg_unused' }
+    },
+    get: () => null,
+  }
+  const tools = createClipTools({ store, broker, exportJobs })
+  const byName = new Map(tools.map(tool => [tool.name, tool]))
+
+  const createdB = await byName.get('clip_create').execute({ name: 'Background B' }, { session: { id: 'sess-b' } })
+
+  // autoOpen=true from background sess-b queues open without stealing focus and fails fast with EDITOR_NOT_VISIBLE
+  await assert.rejects(
+    () => byName.get('clip_snapshot').execute({
+      projectId: createdB.projectId,
+      times: [0],
+      autoOpen: true,
+      requestId: 'req-bg-snap',
+    }, { session: { id: 'sess-b' } }),
+    (err) => {
+      assert.equal(err instanceof ClipDomainError, true)
+      assert.equal(err.code, 'EDITOR_NOT_VISIBLE')
+      assert.equal(err.details?.reason, 'open-queued')
+      assert.equal(err.details?.requestId, 'req-bg-snap:open')
+      assert.match(err.message, /Switch to this conversation/i)
+      return true
+    },
+  )
+  assert.equal(sent.some((e) => e.type === 'omnimux:clip:open-queued' && e.payload.sessionId === 'sess-b'), true)
+  assert.equal(sent.every((e) => e.type === 'omnimux:clip:open-queued'), true)
+
+  // clip_export with autoOpen=true also fails fast with open-queued before live export dispatch
+  await assert.rejects(
+    () => byName.get('clip_export').execute({
+      projectId: createdB.projectId,
+      confirm: true,
+      autoOpen: true,
+      requestId: 'req-bg-exp',
+    }, { session: { id: 'sess-b' } }),
+    (err) => {
+      assert.equal(err instanceof ClipDomainError, true)
+      assert.equal(err.code, 'EDITOR_NOT_VISIBLE')
+      assert.equal(err.details?.reason, 'open-queued')
+      assert.equal(err.details?.requestId, 'req-bg-exp:open')
+      return true
+    },
+  )
+  assert.equal(exportBegins, 0)
+
+  // autoOpen=false while another window is alive on sess-a reports conversation-inactive reason
+  await assert.rejects(
+    () => byName.get('clip_snapshot').execute({
+      projectId: createdB.projectId,
+      times: [0],
+    }, { session: { id: 'sess-b' } }),
+    (err) => {
+      assert.equal(err instanceof ClipDomainError, true)
+      assert.equal(err.code, 'EDITOR_OFFLINE')
+      assert.equal(err.details?.reason, 'conversation-inactive')
+      assert.match(err.message, /another conversation/i)
+      return true
+    },
+  )
+
+  // Once all windows disconnect, EDITOR_OFFLINE keeps plain message without conversation-inactive reason
+  winA.kill()
+  await assert.rejects(
+    () => byName.get('clip_snapshot').execute({
+      projectId: createdB.projectId,
+      times: [0],
+    }, { session: { id: 'sess-b' } }),
+    (err) => {
+      assert.equal(err instanceof ClipDomainError, true)
+      assert.equal(err.code, 'EDITOR_OFFLINE')
+      assert.equal(err.details?.reason, undefined)
+      return true
+    },
+  )
+})
