@@ -4,7 +4,7 @@
 - 新增技能目录：`plugins/plugins/omnimux-market/catalog/skills/talking-head-video/`
 - 货架 ID：`sk-omx-talking-head-video`（场景：`scene-video`，来源：`first-party`，许可：`MIT`）
 - 预设货架：`plugins/presets/omni-agent/preset-shelf.json`（分类：`创作视频`）
-- 治理归属：`desktop-only`（串联资产库、无限画布、视频处理与 `omnimux-clip` 原生编辑器）
+- 治理归属：`desktop-only`（串联资产库、无限画布、视频处理与 `omnimux-clip` 原生编辑器；`desktopOnly: 24 -> 25`，`convergedTarget: 66 -> 67`）
 - 升级剪辑底座：`plugins/plugins/omnimux-clip/skills/clip-craft/SKILL.md`、`plugins/plugins/omnimux-clip/skills/clip-motion-code/SKILL.md`
 
 ## 假设
@@ -109,3 +109,21 @@
   原断言：`report.checked === 46`。理由：真实目录总技能数增加 1 项。新期望：`report.checked === 47`。
 - `plugins/scripts/verify-skill-bilingual.test.mjs` :: `GATE-06：CLI 端到端——正常目录 exit 0，故障目录 exit 1 且不空转`
   原断言：`46/46`、`report.checked === 46`、`report.passed === 46`。理由：CLI 扫描真实目录总技能数增加 1 项。新期望：`47/47`、`report.checked === 47`、`report.passed === 47`。
+
+## 回归验证
+
+### talking-head-video 预检脚本十门禁收紧与边界漏洞修复
+
+- 输入范围：含合法 4 场景及 22 类故障注入载荷的 `talking-head-video` 计划 JSON（涵盖缺失 `footageHandling` 与必填布尔字段、数组混入空串或数字、`referenceAssets` 超过 8 项与空白字符串、`non-silent` 与 `不要静音` 绕过、`WorkBuddy` 厂商词、`snapshotCheckpointsCount: 999` 与越界 `truePeakLimitDbtp: 5`）。
+- 性质：合法计划返回 `ok: true` 且退出码 0；上述任一非法输入必须返回 `ok: false`、退出码 1 并命中精确门禁错误码。
+- 属性用例：`plugins/plugins/omnimux-market/tests/e2e/talking-head-video-skill.spec.js`
+- 撤回后失败：在内存将 `validate_talking_head_plan.mjs` 暂回退至 `cf7a05758` 后运行 `node --test plugins/plugins/omnimux-market/tests/e2e/talking-head-video-skill.spec.js`，退出码为 1，`AssertionError [ERR_ASSERTION]: Gate 1 (review): missing footageHandling should fail validation`（`fail 1`）。
+- 恢复后通过：恢复当前 `bc6ab7baa` 实现后执行同一命令与输入，全部 `4/4` 顶层用例通过（`pass 4`, `fail 0`，退出码 0）。
+
+### talking-head-video 工具域自动激活映射
+
+- 输入范围：`resolveDomainsForSkill('talking-head-video')` 传入技能 slug 字符串。
+- 性质：精确返回 `['assets', 'workflow', 'clip', 'media_gen']`，确保加载该技能时仅激活对应 4 个懒加载工具域。
+- 属性用例：`plugins/plugins/omnimux/src/tools/activation.test.js`
+- 撤回后失败：在内存将 `plugins/plugins/omnimux/src/tools/domains.js` 暂回退至 `4bbf2344e` 后运行 `node --test plugins/plugins/omnimux/src/tools/activation.test.js`，退出码为 1，断言 `actual: []` 与 `expected: [ 'assets', 'workflow', 'clip', 'media_gen' ]` 不匹配（`fail 1`）。
+- 恢复后通过：恢复当前 `domains.js` 后执行同一命令与输入，全部 `9/9` 用例通过（`pass 9`, `fail 0`，退出码 0）。
