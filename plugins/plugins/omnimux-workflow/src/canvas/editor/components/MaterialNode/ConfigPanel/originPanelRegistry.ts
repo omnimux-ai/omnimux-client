@@ -25,6 +25,7 @@ export interface OriginConfigPanelProps {
   isSubmitting?: boolean;
   runtimeSettings?: RuntimeByokChannelSettings | null;
   onOpenResourcePicker?: (requestOrMode?: SlotPickRequest | 'add' | 'replace', targetSlotIndex?: number) => void;
+  onTriggerDerivedAction?: () => void;
 }
 
 export interface OriginConfigPanelEntry {

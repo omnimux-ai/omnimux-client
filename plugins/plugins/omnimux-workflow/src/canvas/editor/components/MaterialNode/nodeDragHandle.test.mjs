@@ -103,7 +103,7 @@ test('MaterialNode 空状态图片生成节点胶囊契约：主区导入图片 
 
 test('MaterialNode 拖拽与就地蜕变契约：空态图片节点支持拖入，传入 edges 并断开上游边', () => {
   // 拖入条件包含 isEmptyImageNode
-  assert.match(nodeSrc, /canAcceptDrop\s*=\s*kind === 'import' \|\| isEmptyImageNode/);
+  assert.match(nodeSrc, /canAcceptDrop\s*=\s*!isDepthConfigNode && \(kind === 'import' \|\| isEmptyImageNode/);
   assert.match(nodeSrc, /if \(!canAcceptDrop\) return/);
 
   // 导入计划传入当前 edges，断开上游边应用至画布

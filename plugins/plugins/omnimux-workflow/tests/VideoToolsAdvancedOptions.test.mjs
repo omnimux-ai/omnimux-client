@@ -3,7 +3,7 @@
  * - videoDepth: mode (fast/quality), invert, sideBySide validation, passthrough, echo, retry persistence
  * - videoReversePrompt: identityMode, sanitized/data-fenced productOrPropSwap, fingerprint variance, retry persistence
  * - videoCleanRegion: method (auto/delogo/blur) echo, planner persistence, inline pill switching
- * - JSDOM interactive tests for VideoDepthModal, VideoReversePromptModal, VideoSubtitleRemoveBar
+ * - JSDOM interactive tests for VideoDepthConfigPanel, VideoReversePromptModal, VideoSubtitleRemoveBar
  * - Cross-stylesheet collision check against host PRODUCT_STAGE_CHROME [class*="frame"] grid rules
  */
 
@@ -324,7 +324,7 @@ async function bundleAdvModals() {
   await esbuild.build({
     stdin: {
       contents: [
-        `export { VideoDepthModal } from './src/canvas/editor/components/VideoTools/VideoDepthModal.tsx';`,
+        `export { VideoDepthConfigPanel } from './src/canvas/editor/components/VideoTools/VideoDepthConfigPanel.tsx';`,
         `export { VideoReversePromptModal } from './src/canvas/editor/components/VideoTools/VideoReversePromptModal.tsx';`,
         `export { VideoSubtitleRemoveBar } from './src/canvas/editor/components/VideoTools/VideoSubtitleRemoveBar.tsx';`,
         `export { setLocale } from './src/canvas/i18n/index.ts';`,
@@ -347,6 +347,7 @@ async function bundleAdvModals() {
           contents: [
             `const React = require('react');`,
             `const icon = (name) => function StubIcon(props) { return React.createElement('span', { 'data-icon': name, className: props.className, 'aria-hidden': props['aria-hidden'] }); };`,
+            `export const ArrowUp = icon('ArrowUp');`,
             `export const Check = icon('Check');`,
             `export const Eraser = icon('Eraser');`,
             `export const Redo2 = icon('Redo2');`,
@@ -389,18 +390,23 @@ test('VideoDepthModal, VideoReversePromptModal, and VideoSubtitleRemoveBar inter
     mod.setLocale('zh');
     root = ReactDomClient.createRoot(window.document.getElementById('root'));
 
-    // 1. Depth modal
-    let depthPayload = null;
-    let depthClosed = 0;
+    // 1. Depth config panel (controlled nodeData harness)
+    let depthNodeData = { materialType: 'video', origin: 'video_depth', depthMode: 'fast', depthInvert: false, depthSideBySide: false };
+    let depthRuns = 0;
+    function DepthHarness() {
+      const [nd, setNd] = React.useState(depthNodeData);
+      return React.createElement(mod.VideoDepthConfigPanel, {
+        nodeData: nd,
+        busy: false,
+        onUpdateNodeData: (patch) => {
+          depthNodeData = { ...depthNodeData, ...patch };
+          setNd((prev) => ({ ...prev, ...patch }));
+        },
+        onRun: () => { depthRuns += 1; },
+      });
+    }
     await React.act(async () => {
-      root.render(React.createElement(mod.VideoDepthModal, {
-        open: true,
-        durationSeconds: 12.3,
-        width: 1080,
-        height: 1920,
-        onConfirm: (opts) => { depthPayload = opts; },
-        onClose: () => { depthClosed += 1; },
-      }));
+      root.render(React.createElement(DepthHarness));
     });
     await React.act(async () => {
       window.document.querySelector('[data-depth-mode="quality"]').click();
@@ -413,8 +419,10 @@ test('VideoDepthModal, VideoReversePromptModal, and VideoSubtitleRemoveBar inter
     await React.act(async () => {
       window.document.querySelector('[data-depth-confirm="true"]').click();
     });
-    assert.deepEqual(depthPayload, { mode: 'quality', invert: true, sideBySide: true });
-    assert.equal(depthClosed, 1);
+    assert.equal(depthNodeData.depthMode, 'quality');
+    assert.equal(depthNodeData.depthInvert, true);
+    assert.equal(depthNodeData.depthSideBySide, true);
+    assert.equal(depthRuns, 1);
 
     // 2. Reverse prompt modal
     let revPayload = null;

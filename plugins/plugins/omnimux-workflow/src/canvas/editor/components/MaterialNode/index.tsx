@@ -78,7 +78,7 @@ import {
   planAudioExtractSettlement,
 } from '../../utils/planAudioExtractDownstream.ts';
 import {
-  planVideoDepthProvisioning,
+  planVideoDepthDraft,
   planVideoDepthSettlement,
   VIDEO_DEPTH_ORIGIN,
 } from '../../utils/planVideoDepthDownstream.ts';
@@ -145,7 +145,6 @@ import {
 } from './nodeMediaOperations';
 import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeModal';
 import { VideoBreakdownModal } from '../VideoTools/VideoBreakdownModal';
-import { VideoDepthModal, type VideoDepthOptions } from '../VideoTools/VideoDepthModal';
 import { VideoElementReplaceModal } from '../VideoTools/VideoElementReplaceModal';
 import { VideoReversePromptModal } from '../VideoTools/VideoReversePromptModal';
 import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
@@ -303,7 +302,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [styleModalOpen, setStyleModalOpen] = useState(false);
   const [videoCustomizeOpen, setVideoCustomizeOpen] = useState(false);
   const [videoBreakdownOpen, setVideoBreakdownOpen] = useState(false);
-  const [videoDepthOpen, setVideoDepthOpen] = useState(false);
   const [videoReversePromptOpen, setVideoReversePromptOpen] = useState(false);
   const [videoElementReplaceOpen, setVideoElementReplaceOpen] = useState(false);
   const [videoCreativeIntroOpen, setVideoCreativeIntroOpen] = useState(false);
@@ -708,8 +706,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     [applyCanvasInputMutation, id, resolvedWorkspaceId, t],
   );
 
-  // 拖拽文件进入：导入素材节点与空状态生图节点均接受本地文件（兼容多模态媒体空态）
-  const canAcceptDrop = kind === 'import' || isEmptyImageNode || isEmptyMediaNode;
+  // 拖拽文件进入：导入素材节点与空状态生图节点均接受本地文件（排除深度视频待生成草稿节点）
+  const isDepthConfigNode = materialType === 'video' && nodeData.origin === VIDEO_DEPTH_ORIGIN;
+  const canAcceptDrop = !isDepthConfigNode && (kind === 'import' || isEmptyImageNode || isEmptyMediaNode);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     if (!canAcceptDrop || !isExternalFileDrag(e.dataTransfer)) return;
@@ -783,7 +782,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     !nodeData.generatedContent &&
     (!nodeData.prompt || !String(nodeData.prompt).trim());
 
-  const effectiveKind = isTextManualEdit ? 'import' : kind;
+  const effectiveKind = isDepthConfigNode ? 'generate' : (isTextManualEdit ? 'import' : kind);
 
   const panelVisible = isConfigPanelVisible(
     selected,
@@ -1219,8 +1218,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     }
   }, [applyCanvasInputMutation, id, isTargetActive, label, mediaUrl, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, setNodes, t]);
 
-  // 视频深度视频：每次点击新建独立下游深度图视频节点（running），按钮纯触发、源视频节点零侵入
-  const handleDepthVideo = useCallback(async (options?: VideoDepthOptions) => {
+  // 视频深度视频：点击仅创建下游待生成草稿节点并选中，参数与运行均在底部 VideoDepthConfigPanel 内完成
+  const handleSpawnDepthVideoDraft = useCallback(() => {
     const workspaceId = resolvedWorkspaceIdRef.current ?? '';
     if (!workspaceId) {
       toast.error(t('depthVideo.noWorkspace'));
@@ -1244,85 +1243,29 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     const store = useCanvasStore.getState();
     const videoNode = store.nodes.find((n) => n.id === id);
     const depthLabel = label ? `${label} ${t('depthVideo.nodeLabel')}` : t('depthVideo.nodeLabel');
-    const provision = planVideoDepthProvisioning({
+    const draftPlan = planVideoDepthDraft({
       videoNodeId: id,
       videoPosition: videoNode?.position ?? { x: 0, y: 0 },
       videoNodeWidth: nodeWidth,
       parentGroupId: videoNode?.parentId,
       label: depthLabel,
-      runningMessage: t('depthVideo.running'),
-      ...(options?.mode ? { mode: options.mode } : {}),
-      ...(options?.invert !== undefined ? { invert: options.invert } : {}),
-      ...(options?.sideBySide !== undefined ? { sideBySide: options.sideBySide } : {}),
       currentNodes: store.nodes as any,
-      currentEdges: store.edges as any,
-      isNodeActive: (nodeId) => isDerivedTaskActive(VIDEO_DEPTH_ORIGIN, nodeId),
     });
-
-    if (provision.mode === 'noop') {
+    const nodesToAdd = attachVideoSourceToNodes(draftPlan.addNodes, videoPath, workspaceId);
+    const applied = applyCanvasInputMutation(
+      {
+        addNodes: nodesToAdd as any,
+        addEdges: draftPlan.addEdges as any,
+        nodePatches: draftPlan.nodePatches as any,
+      },
+      { undoStep: true },
+    );
+    if (applied.status !== 'allowed') {
+      toast.error(t('depthVideo.toast.failed'));
       return;
     }
-
-    const targetNodeId = provision.targetNodeId;
-    registerDerivedTask(VIDEO_DEPTH_ORIGIN, targetNodeId);
-    try {
-      const nodesToAdd = attachVideoSourceToNodes(provision.addNodes, videoPath, workspaceId);
-      applyCanvasInputMutation(
-        {
-          addNodes: nodesToAdd as any,
-          addEdges: provision.addEdges as any,
-          nodePatches: provision.nodePatches as any,
-        },
-        { undoStep: true },
-      );
-
-      selectTargetNode(targetNodeId, setNodes);
-
-      const result = await convertVideoToDepth(workspaceId, {
-        nodeId: id,
-        videoPath,
-        title: depthLabel,
-        ...(options?.mode ? { mode: options.mode } : {}),
-        ...(options?.invert !== undefined ? { invert: options.invert } : {}),
-        ...(options?.sideBySide !== undefined ? { sideBySide: options.sideBySide } : {}),
-      });
-      if (!isTargetActive(workspaceId, targetNodeId)) return;
-
-      if (!result.ok || !result.body?.data) {
-        const message = result.body?.message || result.body?.error || t('depthVideo.toast.failed');
-        const settlement = planVideoDepthSettlement({ targetNodeId, error: message });
-        applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
-        toast.error(message);
-        return;
-      }
-
-      const settlement = planVideoDepthSettlement({
-        targetNodeId,
-        label: depthLabel,
-        depthResult: {
-          depthPath: result.body.data.depthPath,
-          mediaUrl: result.body.data.mediaUrl,
-          previewUrl: result.body.data.previewUrl,
-          relativePath: result.body.data.relativePath,
-          relPath: result.body.data.relPath,
-          sha256: result.body.data.sha256,
-          assetId: result.body.data.assetId,
-          sizeBytes: result.body.data.sizeBytes,
-          mimeType: result.body.data.mimeType,
-          title: result.body.data.title || depthLabel,
-        },
-      });
-      applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
-    } catch (error) {
-      if (!isTargetActive(workspaceId, targetNodeId)) return;
-      const message = error instanceof Error && error.message ? error.message : t('depthVideo.toast.failed');
-      const settlement = planVideoDepthSettlement({ targetNodeId, error: message });
-      applyCanvasInputMutation({ nodePatches: settlement.nodePatches as any });
-      toast.error(message);
-    } finally {
-      releaseDerivedTask(VIDEO_DEPTH_ORIGIN, targetNodeId);
-    }
-  }, [applyCanvasInputMutation, id, isTargetActive, label, mediaUrl, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, setNodes, t]);
+    selectTargetNode(draftPlan.targetNodeId, setNodes);
+  }, [applyCanvasInputMutation, id, label, mediaUrl, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, setNodes, t]);
 
   // 视频片段截图：每次点击在右侧新建独立导入图片节点（建立非执行溯源连线），源视频节点零侵入
   const handleCaptureFrame = useCallback(async (mode: VideoFrameCaptureMode) => {
@@ -2097,7 +2040,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onDeconstructVideo: () => { void handleDeconstructVideo(); },
     onStoryboardVideo: () => { void handleStoryboardVideo(); },
     onExtractAudio: () => { void handleExtractAudio(); },
-    onDepthVideo: () => setVideoDepthOpen(true),
+    onDepthVideo: () => { handleSpawnDepthVideoDraft(); },
     onCaptureFrame: (mode) => { void handleCaptureFrame(mode); },
     onClipTrim: handleOpenClipTrim,
     onVideoCrop: handleOpenVideoCrop,
@@ -3467,14 +3410,14 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             selected={Boolean(selected)}
             isMultiSelected={isMultiSelected}
             isGenerating={isGenerating}
-            kind={kind}
+            kind={isDepthConfigNode ? 'generate' : kind}
             onMediaSizeChange={handleMediaSizeChange}
             onDurationChange={handleDurationChange}
             onSaveAudio={audioWorkspaceId ? handleSaveAudio : undefined}
             onRetry={handleMediaRetry}
             onApplyPreset={handleApplyPreset}
             onReplaceAudio={!isMultiSelected && !isGenerating ? () => { void resourcePicker.fillImportNode(); } : undefined}
-            onImport={kind === 'import' ? () => { void resourcePicker.fillImportNode(); } : undefined}
+            onImport={!isDepthConfigNode && kind === 'import' ? () => { void resourcePicker.fillImportNode(); } : undefined}
             onRelink={(mType) => void resourcePicker.relinkLocalFile(mType)}
             onMediaError={() => { if (previewUrl) setFailedPreviewUrl(previewUrl); }}
             offlineHint={offlineRecovery?.hint}
@@ -3661,6 +3604,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             isSubmitting={submitPending}
             onOpenResourcePicker={handleOpenResourcePicker}
             onOpenStyleLibrary={handleOpenStyleLibrary}
+            onTriggerDerivedAction={handleMediaRetry}
           />
         </ConfigPanelShell>
       )}
@@ -3725,20 +3669,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             videoUrl={previewUrl || mediaUrl}
             onConfirm={(dims) => { void videoBreakdownAction.runBreakdown(dims); }}
             onClose={() => setVideoBreakdownOpen(false)}
-          />
-          <VideoDepthModal
-            open={videoDepthOpen}
-            durationSeconds={
-              typeof (nodeData as Record<string, unknown>).duration === 'number'
-                ? ((nodeData as Record<string, unknown>).duration as number)
-                : undefined
-            }
-            width={nodeData.dimensions?.width}
-            height={nodeData.dimensions?.height}
-            anchorRef={nodeCardRef}
-            videoUrl={previewUrl || mediaUrl}
-            onConfirm={(opts) => { void handleDepthVideo(opts); }}
-            onClose={() => setVideoDepthOpen(false)}
           />
           <VideoReversePromptModal
             open={videoReversePromptOpen}
