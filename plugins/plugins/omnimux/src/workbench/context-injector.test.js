@@ -9,7 +9,7 @@ import { bindWorkbenchDeps } from '../client/workbench/host-adapter.js'
 import { registerContextContributor, getUiContext } from '../client/workbench/context.js'
 import { createClipComposer } from '../client/attachments/clipComposer.js'
 import { createClipMentionSource } from '../client/attachments/clipMentionSource.ts'
-import { clipContextFromEnvelope, formatCompactContextBlock } from './contract.js'
+import { clipContextFromEnvelope, formatCompactContextBlock, isEmptyOrLoadingCanvasShell } from './contract.js'
 
 describe('Workbench Context Injector', () => {
   it('refreshes the authenticated Clip viewport before the first step, preserving canvas context on exit', async () => {
@@ -541,5 +541,47 @@ describe('Workbench Context Injector', () => {
       async () => ({ kind: 'enter', __roomRelayed: true, messages: [] }),
     )
     assert.deepEqual(decision.messages, [])
+  })
+
+  it('classifies empty/loading canvas shells and emits compact neutral cue without middle dots', () => {
+    const emptyEnv = {
+      surface: { tabId: 'omnimux-workflow:canvas', title: '创作画布', panelOpen: true, focus: 'split' },
+      view: { kind: 'canvas', extra: { workspaceId: 'ws_empty', canvasState: 'empty', canvasNodeCount: 0 } },
+      selection: [],
+    }
+    const loadingEnv = {
+      surface: { tabId: 'omnimux-workflow:canvas', title: '创作画布', panelOpen: true, focus: 'split' },
+      view: { kind: 'canvas', extra: { workspaceId: 'ws_loading', canvasState: 'loading' } },
+      selection: [],
+    }
+    const populatedEnv = {
+      surface: { tabId: 'omnimux-workflow:canvas', title: '创作画布', panelOpen: true, focus: 'split' },
+      view: { kind: 'canvas', extra: { workspaceId: 'ws_pop', canvasState: 'populated', canvasNodeCount: 3 } },
+      selection: [],
+    }
+    const legacyEnv = {
+      surface: { tabId: 'omnimux-workflow:canvas', title: '创作画布', panelOpen: true, focus: 'split' },
+      view: { kind: 'canvas', extra: { workspaceId: 'ws_legacy' } },
+      selection: [],
+    }
+
+    assert.equal(isEmptyOrLoadingCanvasShell(emptyEnv), true)
+    assert.equal(isEmptyOrLoadingCanvasShell(loadingEnv), true)
+    assert.equal(isEmptyOrLoadingCanvasShell(populatedEnv), false)
+    assert.equal(isEmptyOrLoadingCanvasShell(legacyEnv), false)
+    assert.equal(isEmptyOrLoadingCanvasShell({ ...emptyEnv, selection: [{ id: 'n1' }] }), false)
+
+    const emptyBlock = formatCompactContextBlock(emptyEnv)
+    assert.match(emptyBlock, /\| canvas: empty/)
+    assert.match(emptyBlock, /当前画布为空白默认页（0 个节点）/)
+    assert.equal(emptyBlock.includes('\u00b7'), false)
+
+    const loadingBlock = formatCompactContextBlock(loadingEnv)
+    assert.match(loadingBlock, /\| canvas: loading/)
+    assert.doesNotMatch(loadingBlock, /当前画布为空白默认页/)
+
+    const popBlock = formatCompactContextBlock(populatedEnv)
+    assert.match(popBlock, /\| nodes: 3/)
+    assert.doesNotMatch(popBlock, /当前画布为空白默认页/)
   })
 })

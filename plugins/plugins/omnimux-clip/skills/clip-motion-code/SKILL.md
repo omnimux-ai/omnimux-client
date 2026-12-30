@@ -1,7 +1,6 @@
 ---
 name: clip-motion-code
-description: "OmniMux L2 代码动效片段创作与剪辑热替换编排层。用于需要动态数据可视化图表、高保真 UI/SaaS 交互演示、Three.js/WebGL 轻 3D 镜头时，编写受限单镜头 HTML/GSAP/Three.js 场景，通过 clip_motion_clip 在断网沙箱渲染为标准 MP4，并用 clip_edit 原地导入与版本化热替换。"
-disable-model-invocation: true
+description: "OmniMux L2 代码动效片段创作与剪辑热替换编排层。用于需要像素级保真 UI/SaaS 界面演示、动态数据可视化图表、精准文字排版、Logo 演绎或 Three.js/WebGL 轻 3D 镜头时，直接通过 clip_motion_clip 在断网沙箱渲染为标准 MP4 并用 clip_edit 导入或热替换（跳过画布 AI 视频生成）。"
 ---
 
 # Clip Motion Code — L2 代码动效片段创作规范

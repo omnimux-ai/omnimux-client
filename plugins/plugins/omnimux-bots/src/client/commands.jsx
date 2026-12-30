@@ -960,7 +960,6 @@ export function BotFormModal({
     {templatesOpen && (
       <BotTemplatesDialog
         open={templatesOpen}
-        existingBots={bots}
         lang={activeLang}
         t={t}
         onSelectTemplate={applyChosenTemplate}
@@ -993,11 +992,11 @@ export function DeleteBotConfirmModal({ open, bot, run, t, onClose, onDeleted })
   )
 }
 
-export function SectionFormModal({ open = true, mode = 'create', section, run, t, onClose, onSaved }) {
+export function SectionFormModal({ open = true, mode = 'create', section, initialItems = [], run, t, onClose, onSaved }) {
   const isRename = mode === 'rename' && Boolean(section)
   const formId = useId()
   const [name, setName] = useState(isRename ? (section.name ?? '') : '')
-  const [color, setColor] = useState(isRename ? (section.color ?? 'blue') : 'blue')
+  const [color, setColor] = useState(isRename ? (section.color ?? '') : '')
   const { busy, error, errorDetails, dismissError, submit } = useBotCommand(run)
   const canSave = name.trim() !== ''
   const close = () => { if (!busy) onClose() }
@@ -1018,12 +1017,16 @@ export function SectionFormModal({ open = true, mode = 'create', section, run, t
     <form id={formId} className="omx-bot-form" onSubmit={event => {
       event.preventDefault()
       if (!canSave) return
-      void submit({
+      const payload = {
         action: 'saveSection',
         ...(isRename ? { id: section.id } : {}),
         name: name.trim(),
-        color,
-      }, result => onSaved?.(result))
+        color: color || null,
+      }
+      if (!isRename && Array.isArray(initialItems) && initialItems.length > 0) {
+        payload.items = initialItems
+      }
+      void submit(payload, result => onSaved?.(result))
     }}>
       <InputField
         label={t('sectionName')}
@@ -1037,14 +1040,14 @@ export function SectionFormModal({ open = true, mode = 'create', section, run, t
       <div className="omx-bot-field">
         <span className="omx-bot-field-label">{t('color')}</span>
         <div className="omx-bot-swatches" role="group" aria-label={t('color')}>
-          {SECTION_COLORS.map(swatch => (
+          {['', ...SECTION_COLORS].map(swatch => (
             <Button
-              key={swatch}
+              key={swatch || 'none'}
               size="xs"
               variant="ghost"
               className="omx-bot-swatch"
-              data-color={swatch}
-              aria-label={t('colorLabel', { color: swatch })}
+              data-color={swatch || 'none'}
+              aria-label={t(swatch ? 'colorLabel' : 'colorNone', { color: swatch })}
               aria-pressed={color === swatch}
               disabled={busy}
               onClick={() => setColor(swatch)}
@@ -1052,6 +1055,94 @@ export function SectionFormModal({ open = true, mode = 'create', section, run, t
           ))}
         </div>
       </div>
+      <ModalInlineError t={t} code={error} details={errorDetails} dismiss={dismissError} />
+    </form>
+  </ModalDialog>
+}
+
+export function SectionMembersModal({ open = true, section, bots = [], rooms = [], run, t, onClose, onSaved }) {
+  const formId = useId()
+  const candidates = useMemo(() => {
+    const visibleBots = (Array.isArray(bots) ? bots : [])
+      .filter(bot => bot?.id && bot.sessionId && !bot.hidden)
+      .map(bot => ({ kind: 'bot', id: bot.id, name: bot.name, sectionId: bot.sectionId ?? null }))
+    const visibleRooms = (Array.isArray(rooms) ? rooms : [])
+      .filter(room => room?.id)
+      .map(room => ({ kind: 'group', id: room.id, name: room.name, sectionId: room.sectionId ?? null }))
+    return [...visibleBots, ...visibleRooms]
+  }, [bots, rooms])
+
+  const [baselineIds, setBaselineIds] = useState(() => (
+    new Set(candidates.filter(item => item.sectionId === section?.id).map(item => item.id))
+  ))
+  const [selectedIds, setSelectedIds] = useState(() => new Set(baselineIds))
+  const { busy, error, errorDetails, dismissError, submit } = useBotCommand(run)
+  const close = () => { if (!busy) onClose?.() }
+
+  useEffect(() => {
+    if (!open || !section?.id) return
+    const nextBaseline = new Set(candidates.filter(item => item.sectionId === section.id).map(item => item.id))
+    setBaselineIds(nextBaseline)
+    setSelectedIds(new Set(nextBaseline))
+  }, [open, section?.id])
+
+  if (!section) return null
+
+  const toggleItem = itemId => {
+    setSelectedIds(prev => {
+      const next = new Set(prev)
+      if (next.has(itemId)) next.delete(itemId)
+      else next.add(itemId)
+      return next
+    })
+  }
+
+  return <ModalDialog
+    open={open}
+    size="sm"
+    title={t('sectionMembersTitle', { name: section.name })}
+    onClose={close}
+    closeLabel={t('close')}
+    footer={<div className="omx-bot-form-actions">
+      <Button variant="outline" disabled={busy} onClick={close}>{t('cancel')}</Button>
+      <Button type="submit" form={formId} variant="primary" loading={busy}>{t('save')}</Button>
+    </div>}
+  >
+    <form id={formId} className="omx-bot-form" onSubmit={event => {
+      event.preventDefault()
+      const add = [...selectedIds].filter(id => !baselineIds.has(id))
+      const remove = [...baselineIds].filter(id => !selectedIds.has(id))
+      if (add.length === 0 && remove.length === 0) {
+        onSaved?.()
+        return
+      }
+      void submit({
+        action: 'saveSection',
+        id: section.id,
+        ...(add.length > 0 ? { add } : {}),
+        ...(remove.length > 0 ? { remove } : {}),
+      }, result => onSaved?.(result))
+    }}>
+      {candidates.length === 0 ? (
+        <p className="omx-bot-caption">{t('sectionMembersEmpty')}</p>
+      ) : (
+        <div className="omx-bot-members-list">
+          {candidates.map(item => (
+            <label key={`${item.kind}:${item.id}`} className="omx-bot-member-check-row">
+              <input
+                type="checkbox"
+                checked={selectedIds.has(item.id)}
+                disabled={busy}
+                onChange={() => toggleItem(item.id)}
+              />
+              <span className="omx-bot-row-name">{item.name}</span>
+              {item.kind === 'group' && (
+                <Badge size="sm" variant="neutral">{t('toolScopeGroup')}</Badge>
+              )}
+            </label>
+          ))}
+        </div>
+      )}
       <ModalInlineError t={t} code={error} details={errorDetails} dismiss={dismissError} />
     </form>
   </ModalDialog>

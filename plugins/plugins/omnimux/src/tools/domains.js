@@ -6,7 +6,7 @@
  * deterministic helpers for domain resolution, trigger mapping, and prompt catalog formatting.
  */
 
-import { isCanvasClipActive } from '../workbench/contract.js'
+import { isCanvasClipActive, isEmptyOrLoadingCanvasShell } from '../workbench/contract.js'
 import { extractVirtualReferences } from '../workbench/reference-navigation.js'
 import { classifyVirtualReference, extractLocalMediaAtReferences } from '../workbench/virtual-ref-parser.js'
 
@@ -293,7 +293,7 @@ const EXACT_SKILL_DOMAIN_MAP = Object.freeze({
   'clip-craft': Object.freeze(['clip', 'media_gen']),
   'clip-export': Object.freeze(['clip', 'media_gen']),
   'clip-motion-code': Object.freeze(['clip']),
-  'clip-recreate': Object.freeze(['clip', 'media_gen', 'workflow', 'assets']),
+  'clip-recreate': Object.freeze(['clip', 'media_gen', 'assets', 'products', 'inspiration']),
   'content-strategy': Object.freeze(['products', 'inspiration', 'social_data', 'analytics', 'tiktok_selection']),
   'create-selling-video': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen']),
   'dynamic-poster': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'media_gen']),
@@ -410,6 +410,7 @@ export function resolveDomainsForTabId(tabId, envelope) {
   if (typeof tabId !== 'string' || !tabId) return []
   const normalized = tabId.trim()
   if (normalized === 'omnimux-workflow:canvas') {
+    if (envelope && isEmptyOrLoadingCanvasShell(envelope)) return []
     const out = ['workflow', 'media_gen', 'assets', 'products']
     if (envelope && isCanvasClipActive(envelope)) out.push('clip')
     return out

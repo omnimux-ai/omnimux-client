@@ -1,0 +1,53 @@
+{
+  "task": "bots-pinned-orca-align",
+  "issue": "#1554",
+  "benchmark": "stablyai/orca@67a3bee8d8ed01ce724480f8801286e66831a921",
+  "phase1PrototypeVerified": {
+    "status": "approved-by-user",
+    "matrix": [
+      "dark-260px",
+      "light-260px",
+      "dark-220px",
+      "light-390px"
+    ],
+    "notes": "Interactive HTML prototype inspected in isolated browser across dark/light themes and narrow widths; fixed hover ellipsis button overlapping amber badge and 390px toolbar wrapping prior to approval."
+  },
+  "verifiedChecks": [
+    {
+      "name": "independent PR review round 1 fixes",
+      "result": "pass",
+      "detail": "Resolved all 3 P1 and 5 P2 findings: none swatch transparent rule, SectionMembersModal open-time baseline delta, Undo spec/dead-code cleanup, focus restoration and aria-live remount announcement for pin/unpin and unpinned folder move, folder inline rename CSS rule, 12px pinned gap, dangling sectionId normalization, readOnly readSidebarPins guard, and pinsRef rapid-batch hygiene."
+    },
+    {
+      "name": "plugins build:all (round 1) & omnimux-bots build (round 2)",
+      "result": "pass",
+      "detail": "15/15 plugins built cleanly in round 1; omnimux-bots rebuilt cleanly after review fixes."
+    },
+    {
+      "name": "omnimux-bots full test suite (after review fixes)",
+      "result": "pass",
+      "detail": "1008/1008 passed, 0 failed, 0 skipped (including real Chromium probes across dark260, light260, dark220, light390)."
+    },
+    {
+      "name": "verify:dsw-tokens",
+      "result": "pass",
+      "detail": "19 plugins/packages scanned, 0 undefined token references"
+    },
+    {
+      "name": "guard:popover",
+      "result": "pass",
+      "detail": "2610 source files scanned, 0 blocking issues"
+    },
+    {
+      "name": "verify-anti-slop.test.mjs",
+      "result": "pass",
+      "detail": "3/3 tests passed"
+    },
+    {
+      "name": "verify:decision-research",
+      "result": "pass",
+      "detail": "specs/bots-pinned-orca-align.spec.md [L2-Light] verified"
+    }
+  ],
+  "pendingChecks": []
+}

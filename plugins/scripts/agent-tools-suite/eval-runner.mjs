@@ -85,7 +85,7 @@ export function validateArgsAgainstSchema(schema, args, path = 'args') {
 /**
  * Create an isolated host harness backed by the real `mountToolActivationCoordinator`.
  * @param {readonly string[]} globalToolNames
- * @param {{ initialTab?: string }} [options]
+ * @param {{ initialTab?: string, initialCanvasState?: string, initialCanvasNodeCount?: number }} [options]
  */
 function createReplayCoordinatorHarness(globalToolNames, options = {}) {
   const listeners = new Map();
@@ -98,10 +98,24 @@ function createReplayCoordinatorHarness(globalToolNames, options = {}) {
   const mailbox = {
     getActiveView(sessionId) {
       if (!options.initialTab) return null;
+      const hasCanvasMeta = options.initialCanvasState !== undefined || options.initialCanvasNodeCount !== undefined;
       return {
         uiContext: {
           sessionId,
           surface: { tabId: options.initialTab, panelOpen: true },
+          ...(hasCanvasMeta
+            ? {
+                view: {
+                  kind: 'canvas',
+                  extra: {
+                    workspaceId: 'ws_eval_canvas',
+                    ...(options.initialCanvasState !== undefined ? { canvasState: options.initialCanvasState } : {}),
+                    ...(options.initialCanvasNodeCount !== undefined ? { canvasNodeCount: options.initialCanvasNodeCount } : {}),
+                  },
+                },
+                selection: [],
+              }
+            : {}),
         },
       };
     },
@@ -217,7 +231,11 @@ function isRefusalError(err) {
 }
 
 async function replayCase(testCase, allToolsMap, globalToolNames) {
-  const harness = createReplayCoordinatorHarness(globalToolNames, { initialTab: testCase.initialTab });
+  const harness = createReplayCoordinatorHarness(globalToolNames, {
+    initialTab: testCase.initialTab,
+    initialCanvasState: testCase.initialCanvasState,
+    initialCanvasNodeCount: testCase.initialCanvasNodeCount,
+  });
   const errors = [];
   const activatedDomainsChecked = testCase.expectedDomains || [];
   let domainActivationOk = true;
@@ -371,6 +389,15 @@ async function replayCase(testCase, allToolsMap, globalToolNames) {
       } else if (!harness.isVisible(agent, probeTool)) {
         domainActivationOk = false;
         errors.push(`expected domain "${domain}" (probe ${probeTool}) remained hidden`);
+      }
+    }
+
+    // Verify forbidden domains stay hidden when explicitly specified.
+    for (const domain of testCase.forbiddenDomains || []) {
+      const probeTool = globalToolNames.find((name) => resolveManagedToolDomain(name) === domain);
+      if (probeTool && harness.isVisible(agent, probeTool)) {
+        domainActivationOk = false;
+        errors.push(`forbidden domain "${domain}" (probe ${probeTool}) leaked visible`);
       }
     }
 

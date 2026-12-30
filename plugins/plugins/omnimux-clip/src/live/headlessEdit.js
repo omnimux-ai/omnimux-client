@@ -843,6 +843,7 @@ export function createHeadlessEditRunner({
           return {
             requestId,
             projectId: envelope.projectId,
+            mode: command.mode,
             description: executed.description,
             durationSec: executed.durationSec,
             revision: envelope.revision,
@@ -886,6 +887,7 @@ export function createHeadlessEditRunner({
         return {
           requestId,
           projectId: envelope.projectId,
+          mode: command.mode,
           description: executed.description,
           durationSec: executed.durationSec,
           revision: saved.revision,
@@ -905,6 +907,7 @@ export function createHeadlessEditRunner({
         return {
           requestId,
           projectId: envelope.projectId,
+          mode: command.mode,
           description: args.description,
           durationSec: calculateProjectDuration(envelope.project),
           revision: envelope.revision,
@@ -944,6 +947,7 @@ export function createHeadlessEditRunner({
         return {
           requestId,
           projectId: envelope.projectId,
+          mode: command.mode,
           description: args.description,
           durationSec: calculateProjectDuration(entry.workingProject),
           revision: envelope.revision,
@@ -985,6 +989,7 @@ export function createHeadlessEditRunner({
           return {
             requestId,
             projectId: envelope.projectId,
+            mode: command.mode,
             description: executed.description,
             durationSec: executed.durationSec,
             revision: envelope.revision,
@@ -1023,6 +1028,7 @@ export function createHeadlessEditRunner({
         return {
           requestId,
           projectId: envelope.projectId,
+          mode: command.mode,
           description: executed.description,
           durationSec: executed.durationSec,
           revision: envelope.revision,
@@ -1072,6 +1078,7 @@ export function createHeadlessEditRunner({
         return {
           requestId,
           projectId: envelope.projectId,
+          mode: command.mode,
           description,
           durationSec,
           revision: envelope.revision,
@@ -1101,6 +1108,7 @@ export function createHeadlessEditRunner({
         return {
           requestId,
           projectId: envelope.projectId,
+          mode: command.mode,
           description,
           durationSec,
           revision: envelope.revision,
@@ -1157,6 +1165,7 @@ export function createHeadlessEditRunner({
       return {
         requestId,
         projectId: envelope.projectId,
+        mode: command.mode,
         description,
         durationSec,
         revision: saved.revision,
