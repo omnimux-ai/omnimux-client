@@ -71,6 +71,16 @@ test('containsNode prevents TypeError on non-Node targets while matching DOM con
   assert.equal(containsNode(outer, outer), true)
   assert.equal(containsNode(outer, inner), true)
   assert.equal(containsNode(outer, textNode), true)
+
+  // Cross-realm Document container and adopted child Node
+  const foreignDom = new JSDOM('<!doctype html><html><body><span id="foreign">x</span></body></html>')
+  const foreignNode = foreignDom.window.document.getElementById('foreign')
+  assert.equal(containsNode(foreignDom.window.document, foreignDom.window.document.body), true)
+  assert.equal(containsNode(foreignDom.window.document, foreignDom.window), false)
+  const adopted = document.adoptNode(foreignNode)
+  outer.appendChild(adopted)
+  assert.equal(containsNode(outer, adopted), true)
+  foreignDom.window.close()
 })
 
 test('containsNode property: never throws across arbitrary non-Node inputs and nested DOM depths', () => {
@@ -213,18 +223,22 @@ test('BotTree pointerleave and dragleave handlers ignore non-Node relatedTarget 
     }))
   })
 
-  const row = container.querySelector('.omx-bot-line')
-  assert.equal(Boolean(row), true, 'expected rendered BotRow line')
-  const rowItem = row.parentElement
+  const rowItem = container.querySelector('div[data-row-kind="bot"]')
   assert.equal(Boolean(rowItem), true, 'expected rendered BotRow wrapper')
+  const row = container.querySelector('div[data-row-kind="bot"] > .omx-bot-line')
+  assert.equal(Boolean(row), true, 'expected rendered BotRow line')
   const header = container.querySelector('.omx-bots-header-line')
   assert.equal(Boolean(header), true, 'expected rendered header line')
 
+  const PointerCtor = dom.window.PointerEvent ?? dom.window.MouseEvent
   await act(async () => {
-    const enterEvent = new dom.window.MouseEvent('pointerenter', { bubbles: false })
-    row.dispatchEvent(enterEvent)
+    row.dispatchEvent(new PointerCtor('pointerover', { bubbles: true }))
     await new Promise(resolve => setTimeout(resolve, 420))
-    const leaveEvent = new dom.window.MouseEvent('pointerleave', { bubbles: false })
+  })
+  assert.equal(Boolean(dom.window.document.body.querySelector('.omx-bot-hover-popover')), true, 'hover card should open before pointerout')
+
+  await act(async () => {
+    const leaveEvent = new PointerCtor('pointerout', { bubbles: true })
     Object.defineProperty(leaveEvent, 'relatedTarget', { value: dom.window })
     row.dispatchEvent(leaveEvent)
 

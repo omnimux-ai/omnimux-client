@@ -690,6 +690,23 @@ test('all 8 omnimux-assets tools sanitize tool outputs to lossless JSON', async 
     'assets_delete',
   )
 
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const isPng = String(url).includes('.png')
+    return {
+      ok: true,
+      headers: { get: () => (isPng ? 'image/png' : 'audio/wav') },
+      arrayBuffer: async () => new TextEncoder().encode(isPng ? 'mock-png' : 'mock-wav').buffer,
+    }
+  }
+  try {
+    const saveRes = await registered.get('assets_cloud_save').execute({ id: 'character-fantasy-genrex-2908f54b4d8c' })
+    assertLosslessJson(saveRes, 'assets_cloud_save')
+    assert.equal(saveRes.ok, true)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+
   const matrix = [
     { aliases: undefined, default_variant: undefined },
     { aliases: ['legacy-a'], default_variant: undefined },
@@ -733,5 +750,8 @@ test('all 8 omnimux-assets tools sanitize tool outputs to lossless JSON', async 
     }, { catalogGatewayUrl: 'https://gateway.example' })
     const searchRes = await caseTools.get('assets_search').execute({ include_cloud: true, type: 'scene', query: '' })
     assertLosslessJson(searchRes, `assets_search matrix-${idx}`)
+    const first = searchRes.cloud_assets.at(0)
+    assert.equal(Object.hasOwn(first, 'aliases'), variant.aliases !== undefined, `matrix-${idx} aliases own-property`)
+    assert.equal(Object.hasOwn(first, 'default_variant'), variant.default_variant !== undefined, `matrix-${idx} default_variant own-property`)
   }
 })

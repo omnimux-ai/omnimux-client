@@ -100,6 +100,53 @@ test('waitForWritableDrain rejects cleanly on error, close, and abort with zero 
     assert.equal(stream.listenerCount('close'), 0)
     stream.destroy()
   }
+
+  // Pre-aborted signal, pre-destroyed, pre-ended, and errored streams
+  {
+    const preAborted = AbortSignal.abort(new Error('already stopped'))
+    const { stream } = createSlowWritable(8)
+    await assert.rejects(
+      () => waitForWritableDrain(stream, preAborted),
+      (err) => err instanceof ClipDomainError && err.code === 'canceled',
+    )
+    stream.end()
+  }
+  {
+    const { stream } = createSlowWritable(8)
+    stream.end()
+    await assert.rejects(() => waitForWritableDrain(stream), /closed before draining/)
+  }
+  {
+    const { stream } = createSlowWritable(8)
+    stream.destroy()
+    await assert.rejects(() => waitForWritableDrain(stream), /closed before draining/)
+  }
+  {
+    const stream = new Writable({
+      autoDestroy: false,
+      highWaterMark: 8,
+      write(_chunk, _encoding, callback) { callback(new Error('write boom')) },
+    })
+    stream.on('error', () => {})
+    stream.write(Buffer.alloc(16))
+    await new Promise((resolve) => setImmediate(resolve))
+    await assert.rejects(() => waitForWritableDrain(stream), /write boom/)
+    stream.destroy()
+  }
+})
+
+test('waitForWritableDrain removes AbortSignal listeners across repeated normal drains', async () => {
+  const controller = new AbortController()
+  const { stream } = createSlowWritable(8)
+  for (let i = 0; i < 20; i += 1) {
+    if (!stream.write(Buffer.alloc(16, i & 0xff))) {
+      await waitForWritableDrain(stream, controller.signal)
+    }
+    assert.equal(stream.listenerCount('drain'), 0)
+    assert.equal(stream.listenerCount('error'), 0)
+    assert.equal(stream.listenerCount('close'), 0)
+  }
+  stream.end()
 })
 
 test('resolveAuthorizedMediaFile materializes multi-chunk streams with zero listener leak warnings', async (t) => {

@@ -123,6 +123,9 @@ export function waitForWritableDrain(stream, signal) {
   if (signal?.aborted) {
     return Promise.reject(new ClipDomainError('canceled', 'Media staging was canceled.'))
   }
+  if (stream.errored) {
+    return Promise.reject(stream.errored)
+  }
   if (stream.destroyed || stream.writableEnded) {
     return Promise.reject(new Error('Temp media staging stream closed before draining.'))
   }

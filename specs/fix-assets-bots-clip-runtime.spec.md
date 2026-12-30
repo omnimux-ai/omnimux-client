@@ -18,7 +18,7 @@
 
 ### 素材库工具输出非无损 JSON 校验失败
 
-- 输入范围：包含省略 `aliases`、`default_variant` 的网关缓存快照矩阵（4 种有无组合）以及全部 8 个 `omnimux-assets` 工具的本地与云端返回路径。
+- 输入范围：包含省略 `aliases`、`default_variant` 的网关缓存快照矩阵（4 种有无组合，逐项断言自有属性存在性）以及全部 8 个 `omnimux-assets` 工具（含 `assets_cloud_save`）的本地与云端返回路径。
 - 性质：所有工具返回对象均满足无损 JSON 约束，不存在值为 `undefined` 的自有属性，且缺省可选字段不出现在返回条目中。
 - 属性用例：`plugins/plugins/omnimux-assets/src/tools.test.js`
 - 撤回后失败：仅恢复 `origin/main` 的 `gateway-catalog.js` 与 `index.js` 后运行 `node --test plugins/plugins/omnimux-assets/src/tools.test.js`，退出码 1，`assets_search` 网关用例与矩阵用例均报 `$.cloud_assets[0].default_variant: undefined-property, $.cloud_assets[0].aliases: undefined-property`。
@@ -26,22 +26,23 @@
 
 ### 机器人侧边栏非 Node 目标触发 contains 异常
 
-- 输入范围：JSDOM 中的 `window`、`EventTarget`、伪造 `{ nodeType: 1 }` 对象、`null`、`undefined`、基础类型、分离节点、兄弟节点及深度 1 至 5 的嵌套 DOM 树（seed `20261230`），以及渲染后的 `BotTree` 悬停移出与拖拽离开事件。
-- 性质：`containsNode` 与 `trapDialogFocus` 在任意非 Node 目标上均返回安全布尔结果且不抛错，在真实 Node 目标上与原生 DOM 包含关系一致。
+- 输入范围：JSDOM 中的 `window`、`EventTarget`、伪造 `{ nodeType: 1 }` 对象、`null`、`undefined`、基础类型、分离节点、兄弟节点、跨 realm `Document` 容器与 `adoptNode` 节点、深度 1 至 5 的嵌套 DOM 树（seed `20261230`），以及渲染后的 `BotTree` `BotRow`（`div[data-row-kind="bot"] > .omx-bot-line`）悬停卡片打开后的冒泡 `pointerout` 与行/表头 `dragleave` 事件。
+- 性质：`containsNode` 与 `trapDialogFocus` 在任意非 Node 目标上均返回安全布尔结果且不抛错，在真实同 realm 与跨 realm Node 目标上与原生 DOM 包含关系一致。
 - 属性用例：`plugins/plugins/omnimux-bots/src/client/a11y-helpers.test.js`
-- 撤回后失败：保留导出签名并将 `containsNode` 函数体撤回为裸 `container.contains(target)` 后运行 `node --test plugins/plugins/omnimux-bots/src/client/a11y-helpers.test.js`，退出码 1，4 项用例（含属性用例与 `BotTree` `pointerleave`/`dragleave`）均抛 `TypeError: Failed to execute 'contains' on 'Node': parameter 1 is not of type 'Node'.`。
+- 撤回后失败：保留导出签名并将 `containsNode` 函数体撤回为裸 `container.contains(target)` 后运行 `node --test plugins/plugins/omnimux-bots/src/client/a11y-helpers.test.js`，退出码 1，4 项用例均抛 `TypeError: Failed to execute 'contains' on 'Node': parameter 1 is not of type 'Node'.`（二轮加固后 `BotTree` 用例精确命中 `div[data-row-kind="bot"]` 的 `pointerout`/`dragleave`）。
 - 恢复后通过：同一命令退出码 0，4/4 项全部通过。
 
 ### 剪辑媒体流背压等待泄漏 error 监听
 
-- 输入范围：40 块连续背压写入、1 至 50 块随机长度属性用例（seed `20261230`）、背压期间的 `error`/`close`/`AbortSignal` 中止路径，以及经真实 `createWriteStream` 的 30 × 64 KiB `resolveAuthorizedMediaFile` 端到端物化。
+- 输入范围：40 块连续背压写入、1 至 50 块随机长度属性用例（seed `20261230`）、背压期间与预先触发的 `error`/`close`/`AbortSignal`/已结束/已销毁流路径、携带活跃 `AbortSignal` 的 20 块连续背压写入，以及经真实 `createWriteStream` 的 30 × 64 KiB `resolveAuthorizedMediaFile` 端到端物化。
 - 性质：每次背压等待结算（正常 drain 或异常/关闭/中止）后，`drain`、`error`、`close` 与 `abort` 监听全部解绑，不产生 `MaxListenersExceededWarning`，输出字节与 SHA-256 摘要完全一致。
 - 属性用例：`plugins/plugins/omnimux-clip/src/media/resolveToolMedia.test.js`
 - 撤回后失败：保留导出签名并将 `waitForWritableDrain` 函数体撤回为原内联 `once('drain', resolve); once('error', reject)` 后运行 `node --test plugins/plugins/omnimux-clip/src/media/resolveToolMedia.test.js`，退出码 1，断言捕获 `error listener leaked after chunk 0` 及 `MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 11 error listeners added to [WriteStream]. MaxListeners is 10.`。
-- 恢复后通过：同一命令退出码 0，4/4 项全部通过。
+- 恢复后通过：同一命令退出码 0，5/5 项全部通过。
 
 ## 兄弟路径排查
 
 - **`omnimux-assets` 全部注册工具**：已逐一检查并包裹 `assets_list`（4 个 scope）、`assets_search`、`assets_cloud_save`、`assets_get`、`assets_create`（新建与 artifact 提升两分支）、`assets_update`、`assets_delete`、`assets_upload` 共 8 个工具的返回值。
 - **`omnimux-bots/src/client/` 全部 DOM `.contains` 调用**：共清查 15 个文件（`a11y-helpers.js`、`tree.jsx`、`BotAgentPicker.jsx`、`BotSidebarOptionsMenu.jsx`、`MemoryPanel.jsx`、`BotProjectPopover.jsx`、`SidebarContextMenu.jsx`、`MentionInput.jsx`、`BotAvatarPopover.jsx`、`TaskHeaderBar.jsx`、`PermissionPicker.jsx`、`AttentionInbox.jsx`、`GroupChatView.jsx`、`GroupReplyPicker.jsx`、`RoomMentionTrigger.jsx`），全部替换为 `containsNode(...)`（不改动 `classList.contains`），无遗留裸 DOM `.contains` / `?.contains?.` 调用。
-- **全仓其他 `once('drain', ...)` 兄弟实现**：逐一核对全部 7 处（`omnimux-inspiration/src/index.js`、`omnimux-video/src/engine/ffmpeg.js`、`omnimux-video/src/engine/remote-media.js`、`omnimux-social/src/engine/installer.js`、`omnimux-social/src/engine/progress-hub.js`、`omnimux-social/src/devices/iphone-control-ipc.js`、`omnimux-clip/src/live/headlessEdit.js`），均已有成对 `off`/`cleanup` 解绑逻辑，无同类泄漏。
+- **全仓其他 `.once('drain', ...)` EventEmitter 兄弟实现**：逐一核对全部 7 处（`omnimux-inspiration/src/index.js`、`omnimux-video/src/engine/ffmpeg.js`、`omnimux-video/src/engine/remote-media.js`、`omnimux-social/src/engine/installer.js`、`omnimux-social/src/engine/progress-hub.js`、`omnimux-social/src/devices/iphone-control-ipc.js`、`omnimux-clip/src/live/headlessEdit.js`），均已有成对 `off`/`cleanup` 解绑逻辑，无同类泄漏。
+- **既有 `node:events` `once(..., 'drain')` 后续关注项（本 PR 未改动）**：`omnimux-clip/src/motion/ffmpegPipe.js:694` 使用 `Promise.race([once(child.stdin, 'drain'), done])`（`done` 先结算时败方监听可能滞留），`omnimux-clip/src/http/routes.js:170,1313` 使用 `await once(..., 'drain')`（缺少 `close`/`signal` 中止守卫），留待后续独立工单收口。

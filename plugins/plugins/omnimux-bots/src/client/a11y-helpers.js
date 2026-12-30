@@ -49,11 +49,28 @@ export function focusFirstFocusable(containerEl) {
 export function containsNode(container, target) {
   if (!container || typeof container.contains !== 'function') return false
   if (!target || typeof target !== 'object') return false
-  const ownerNodeCtor = container.ownerDocument?.defaultView?.Node ?? globalThis.Node
-  if (typeof ownerNodeCtor === 'function') {
-    if (!(target instanceof ownerNodeCtor)) return false
-  } else if (typeof target.nodeType !== 'number') {
-    return false
+  const ownerDoc = container.ownerDocument ?? (container.nodeType === 9 ? container : null)
+  const ownerNodeCtor = ownerDoc?.defaultView?.Node ?? globalThis.Node
+  const targetDoc = target.ownerDocument ?? (target.nodeType === 9 ? target : null)
+  const targetNodeCtor = targetDoc?.defaultView?.Node
+  const isOwnerNode = typeof ownerNodeCtor === 'function' && target instanceof ownerNodeCtor
+  const isForeignNode = typeof targetNodeCtor === 'function' && target instanceof targetNodeCtor
+  if (!isOwnerNode && !isForeignNode) {
+    // Reject plain objects, window, and generic EventTargets upfront. For nodes
+    // adopted across realms where `ownerDocument` changed but the original
+    // realm's prototype remained (e.g. JSDOM `adoptNode`), check prototype
+    // `nodeType` and translate only WebIDL TypeError to false.
+    if (typeof target.nodeType !== 'number' || typeof target.compareDocumentPosition !== 'function') {
+      return false
+    }
+    const proto = Object.getPrototypeOf(target)
+    if (!proto || proto === Object.prototype) return false
+    try {
+      return Boolean(container.contains(target))
+    } catch (error) {
+      if (error instanceof TypeError) return false
+      throw error
+    }
   }
   return Boolean(container.contains(target))
 }
