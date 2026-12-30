@@ -13,6 +13,7 @@ import {
   roomPostKey,
 } from './room-posts.js'
 import { BotError } from './state.js'
+import { cleanSkillDirs } from './workspace-skills.js'
 import {
   MIN_GROUP_MEMBERS,
   MAX_GROUP_MEMBERS,
@@ -46,7 +47,10 @@ export function createGroupCrudActions({
   ledger,
   emitRoomEvent,
   onStateChanged,
+  onGroupSkillsChanged,
   onGroupDeleted,
+  getTeamDir,
+  getDataRoots,
   graceMs,
   warn,
   memberStops,
@@ -86,6 +90,8 @@ export function createGroupCrudActions({
     workDir,
     extra_dirs,
     extraDirs,
+    skill_dirs,
+    skillDirs,
     permission,
     section,
     sectionId,
@@ -113,6 +119,18 @@ export function createGroupCrudActions({
     const cleanNotice = validateNotice(notice)
     const resolvedPermission = validatePermission(permission, { actor })
     const { workDir: cleanDir, extraDirs: cleanExtras } = await resolveRoomWorkDirs(work_dir ?? workDir, extra_dirs ?? extraDirs, stateObj)
+    const rawSkillDirs = skill_dirs !== undefined ? skill_dirs : skillDirs
+    const cleanSkills = rawSkillDirs !== undefined
+      ? await cleanSkillDirs(rawSkillDirs, {
+          teamDir: getTeamDir?.(),
+          dataRoots: getDataRoots?.(),
+          bots: stateObj.bots,
+          rooms: stateObj.rooms,
+          privateArchives: stateObj.privateArchives,
+          isPrivate: false,
+          requireExists: false,
+        })
+      : []
     const workingSections = structuredClone(stateObj.sections ?? [])
     const workingState = { ...stateObj, sections: workingSections }
     const resolvedSectionId = roster?.resolveSectionInput?.(workingState, { section, sectionId })
@@ -125,6 +143,9 @@ export function createGroupCrudActions({
       }
       if (cleanExtras.length > 0) {
         await extraFolders?.approveExtraDirs?.(exec, { paths: cleanExtras, before: [], who })
+      }
+      if (cleanSkills.length > 0) {
+        await extraFolders?.approveExtraDirs?.(exec, { paths: cleanSkills, before: [], who })
       }
     }
 
@@ -139,6 +160,7 @@ export function createGroupCrudActions({
       ...(cleanNotice ? { notice: cleanNotice } : {}),
       ...(cleanDir ? { workDir: cleanDir } : {}),
       ...(cleanExtras.length > 0 ? { extraDirs: cleanExtras } : {}),
+      ...(cleanSkills.length > 0 ? { skillDirs: cleanSkills } : {}),
       permission: resolvedPermission,
       ...(resolvedSectionId ? { sectionId: resolvedSectionId } : {}),
       ...(avatar && typeof avatar === 'object' ? { avatar } : {}),
@@ -158,6 +180,7 @@ export function createGroupCrudActions({
       draft.rooms[roomId] = room
     })
     onStateChanged()
+    if (cleanSkills.length > 0) onGroupSkillsChanged?.(roomId)
     emitRoomEvent({ type: 'room-created', roomId, room: structuredClone(room) })
     try {
       const ensured = await ensureRoomSession(roomId)
@@ -230,6 +253,18 @@ export function createGroupCrudActions({
     const nextDirInput = patch.work_dir !== undefined ? patch.work_dir : (patch.workDir !== undefined ? patch.workDir : existing.workDir)
     const nextExtraInput = patch.extra_dirs !== undefined ? patch.extra_dirs : (patch.extraDirs !== undefined ? patch.extraDirs : existing.extraDirs)
     const { workDir: cleanDir, extraDirs: cleanExtras } = await resolveRoomWorkDirs(nextDirInput, nextExtraInput, stateObj)
+    const hasSkillDirsPatch = patch.skill_dirs !== undefined || patch.skillDirs !== undefined
+    const cleanSkills = hasSkillDirsPatch
+      ? await cleanSkillDirs(patch.skill_dirs !== undefined ? patch.skill_dirs : patch.skillDirs, {
+          teamDir: getTeamDir?.(),
+          dataRoots: getDataRoots?.(),
+          bots: stateObj.bots,
+          rooms: stateObj.rooms,
+          privateArchives: stateObj.privateArchives,
+          isPrivate: false,
+          requireExists: false,
+        })
+      : existing.skillDirs
 
     if (exec) {
       const who = { en: `group "${nextName}"`, zh: `群聊「${nextName}」` }
@@ -238,6 +273,9 @@ export function createGroupCrudActions({
       }
       if (cleanExtras.length > 0) {
         await extraFolders?.approveExtraDirs?.(exec, { paths: cleanExtras, before: existing.extraDirs ?? [], who })
+      }
+      if (hasSkillDirsPatch && cleanSkills.length > 0) {
+        await extraFolders?.approveExtraDirs?.(exec, { paths: cleanSkills, before: existing.skillDirs ?? [], who })
       }
     }
 
@@ -264,6 +302,10 @@ export function createGroupCrudActions({
       if (cleanDir) target.workDir = cleanDir
       else delete target.workDir
       target.extraDirs = cleanExtras
+      if (hasSkillDirsPatch) {
+        if (cleanSkills.length > 0) target.skillDirs = cleanSkills
+        else delete target.skillDirs
+      }
       if (hasSectionPatch) {
         if (nextSectionId) target.sectionId = nextSectionId
         else delete target.sectionId
@@ -343,6 +385,10 @@ export function createGroupCrudActions({
     }
 
     onStateChanged()
+    const skillsChanged = hasSkillDirsPatch
+      && JSON.stringify(cleanSkills ?? []) !== JSON.stringify(existing.skillDirs ?? [])
+    const membersChanged = JSON.stringify(nextMembers) !== JSON.stringify(existing.members ?? [])
+    if (skillsChanged || membersChanged) onGroupSkillsChanged?.(existing.id)
     emitRoomEvent({ type: 'room-updated', roomId: existing.id, room: structuredClone(finalRoom) })
     return structuredClone(finalRoom)
   }

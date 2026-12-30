@@ -670,6 +670,55 @@ body[data-ds-dark-theme] .omx-bot-swatch[data-color='graphite'] {
 }
 .omx-bot-dir-input { flex: 1; min-width: 160px; }
 
+.omx-bot-skill-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.omx-bot-skill-results {
+  display: grid;
+  gap: 6px;
+}
+.omx-bot-skill-item {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-xs, 6px);
+  background: var(--dsw-alias-bg-base);
+  border: 1px solid var(--dsw-alias-border-l1);
+}
+.omx-bot-skill-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.omx-bot-skill-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+.omx-bot-skill-warnings {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-xs, 6px);
+  background: var(--dsw-alias-state-warn-tertiary);
+  border: 1px solid var(--dsw-alias-state-warn-primary);
+  color: var(--dsw-alias-state-warn-label);
+  font-size: 12px;
+}
+.omx-bot-skill-error {
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-xs, 6px);
+  background: var(--dsw-alias-interactive-bg-hover-danger);
+  border: 1px solid var(--dsw-alias-state-error-primary);
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+}
+
 .omx-bot-swatches {
   display: flex;
   flex-wrap: wrap;

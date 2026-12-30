@@ -30,6 +30,7 @@ import { installToolResultNormalizer } from './tool-result-normalize.js'
 import { deliver, provisionSession, workspaceDirectoryOf } from './sessions.js'
 import { BotError, botDomain, indexSessions, migrateStateV1ToV2 } from './state.js'
 import { mountBotTeamTools } from './tools.js'
+import { resolveEffectiveBotSkillDirs, scanMultipleSkillDirs, scanWorkspaceSkills } from './workspace-skills.js'
 
 /** Create and mount the Bot host runtime for the current DSH plugin context. */
 export async function createBotRuntime(ctx, options = {}) {
@@ -789,6 +790,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     getRoomReports: () => roomReports,
     emitRoomEvent: payload => emitBotEvent({ type: 'room-event', payload }),
     onStateChanged: () => notifySubscribers(),
+    onGroupSkillsChanged: roomId => scopes?.invalidateSkills?.({ roomId }),
     onGroupDeleted: async (room) => {
       roomRelay.forget(room.id)
       await services.memory?.archiveGroupMemory?.(room)
@@ -850,6 +852,46 @@ async function mountRuntime(ctx, domain, options = {}) {
     }
   })
 
+  const workspaceSkills = {
+    resolveEffectiveBotSkillDirs,
+    async scanPath(targetPath, { botId, roomId, signal } = {}) {
+      const bot = botId ? state.bots?.[botId] : undefined
+      const room = roomId ? state.rooms?.[roomId] : undefined
+      return scanWorkspaceSkills(targetPath, {
+        signal,
+        teamDir: getTeamDir(),
+        dataRoots: getDataRoots(),
+        bots: state.bots,
+        rooms: state.rooms,
+        privateArchives: state.privateArchives,
+        isPrivate: bot?.private === true,
+        excludeBotId: bot?.id,
+        resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
+        ...(room ? { roomId: room.id } : {}),
+      })
+    },
+    async scanForTarget({ botId, roomId, signal } = {}) {
+      const bot = botId ? state.bots?.[botId] : undefined
+      const room = roomId ? state.rooms?.[roomId] : undefined
+      const dirs = bot
+        ? resolveEffectiveBotSkillDirs(bot, room)
+        : (Array.isArray(room?.skillDirs) ? room.skillDirs : [])
+      const scanned = await scanMultipleSkillDirs(dirs, {
+        signal,
+        teamDir: getTeamDir(),
+        dataRoots: getDataRoots(),
+        bots: state.bots,
+        rooms: state.rooms,
+        privateArchives: state.privateArchives,
+        isPrivate: bot?.private === true,
+        excludeBotId: bot?.id,
+        resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
+      })
+      return { skillDirs: dirs, ...scanned }
+    },
+  }
+  services.workspaceSkills = workspaceSkills
+
   const { handleHttpRequest } = createRuntimeHttpHandler({
     snapshot,
     run: actions.run,
@@ -905,6 +947,17 @@ async function mountRuntime(ctx, domain, options = {}) {
     useGlobalPrompts: prompts.globalRegistered,
     extraFolders,
     botOf: botId => state.bots?.[botId],
+    getState: () => state,
+    getTeamDir,
+    getDataRoots,
+    resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
+  })
+  const offBotSkillUpdate = roster.onBotUpdate((nextBot, prevBot) => {
+    const prevSkills = JSON.stringify(prevBot?.skillDirs ?? [])
+    const nextSkills = JSON.stringify(nextBot?.skillDirs ?? [])
+    if (prevSkills !== nextSkills || prevBot?.private !== nextBot?.private || prevBot?.workDir !== nextBot?.workDir) {
+      scopes.invalidateSkills?.({ botId: nextBot.id })
+    }
   })
 
   // D2 Cold Crash Recovery on startup (writer window only).
@@ -962,6 +1015,7 @@ async function mountRuntime(ctx, domain, options = {}) {
         snapshotRuntime.dispose()
         offWorkSettled()
         offToolResultNorm?.()
+        offBotSkillUpdate?.()
         scopes.close()
         teamTools.close()
         memory.close()
