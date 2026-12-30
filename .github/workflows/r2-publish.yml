@@ -127,6 +127,11 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6
         with:
           node-version: 24.22.3
+      - name: Enable Corepack and install root workspace deps for boundary checks
+        timeout-minutes: 8
+        run: |
+          corepack enable
+          corepack pnpm install --frozen-lockfile --ignore-scripts
       - name: Test release guards, planner, signing, rollback, and control plane
         run: |
           node --test \
