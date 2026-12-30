@@ -31,6 +31,7 @@ import {
   type SlotDropDescriptor,
 } from './slotDragPolicy.ts';
 import type { SlotPickRequest, SlotWellsProps } from './types.ts';
+import { formatCompactVideoDuration } from '../../../../../../../lib/model-contracts.js';
 
 const isPromptReferenceSlot = (spec: SlotSpec): boolean => isPromptInput(spec) || Boolean(spec.composition);
 
@@ -40,15 +41,6 @@ function isNamedAssetTile(model: WellModel): boolean {
   const { occupant, upstream } = model;
   if (!occupant || !upstream || upstream.availability !== 'ready' || !upstream.hasMedia) return false;
   return isTextLikeMaterial(upstream.materialType) || upstream.materialType === 'audio';
-}
-
-function formatSlotVideoDuration(durationSec: number | undefined): string | null {
-  if (typeof durationSec !== 'number' || !Number.isFinite(durationSec) || durationSec <= 0) return null;
-  if (durationSec < 60) return `${Number(durationSec.toFixed(1))}s`;
-  const rounded = Math.round(durationSec);
-  const minutes = Math.floor(rounded / 60);
-  const seconds = rounded % 60;
-  return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
 /** labelKey 未入典时回退到 slot 原名，绝不渲染裸 key。 */
@@ -118,7 +110,7 @@ function WellThumb({
   if (upstream.url && upstream.materialType === 'video') {
     const videoUrl = upstream.url;
     const effectiveDuration = upstream.durationSec ?? (measuredDuration?.url === videoUrl ? measuredDuration.duration : undefined);
-    const durationText = formatSlotVideoDuration(effectiveDuration);
+    const durationText = formatCompactVideoDuration(effectiveDuration);
     return (
       <span className="wf-slot-well__video-box">
         <video

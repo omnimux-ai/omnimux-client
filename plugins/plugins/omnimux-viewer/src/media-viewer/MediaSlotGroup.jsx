@@ -52,6 +52,10 @@ function pileShift(index, count) {
   return '6px';
 }
 
+function videoDurationKey(item) {
+  return `${item?.id ?? ''}\0${item?.url ?? ''}`;
+}
+
 export function readDuration(file) {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
@@ -222,13 +226,14 @@ export function MediaSlotGroup({
                         const rawDur = event.currentTarget?.duration;
                         if (!Number.isFinite(rawDur) || rawDur <= 0) return;
                         if (item.durationSec === undefined || item.durationSec === null) {
-                          setMeasuredDurations((prev) => (prev[item.id] === rawDur ? prev : { ...prev, [item.id]: rawDur }));
-                          onVideoDurationResolved?.(item.id, rawDur);
+                          const key = videoDurationKey(item);
+                          setMeasuredDurations((prev) => (prev[key] === rawDur ? prev : { ...prev, [key]: rawDur }));
+                          onVideoDurationResolved?.(item.id, rawDur, item.url);
                         }
                       }}
                     />
                     {(() => {
-                      const resolved = item.durationSec ?? item.duration ?? item.metadata?.durationSec ?? item.metadata?.duration ?? measuredDurations[item.id];
+                      const resolved = item.durationSec ?? item.duration ?? item.metadata?.durationSec ?? item.metadata?.duration ?? measuredDurations[videoDurationKey(item)];
                       const durationLabel = formatCompactVideoDuration(resolved);
                       return durationLabel ? <span className="omx-slot-duration">{durationLabel}</span> : null;
                     })()}

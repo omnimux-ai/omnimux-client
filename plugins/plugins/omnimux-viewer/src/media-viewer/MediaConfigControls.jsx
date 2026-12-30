@@ -1098,7 +1098,7 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true, re
                                 ? '已按模型联合时长上限夹紧'
                                 : '已按模型最大时长夹紧')
                               : '对齐当前最长参考视频时长')}
-                          className={`omx-mode-pill omx-duration-align-btn${referenceDurationAlignment.alreadyAligned ? ' is-active' : ''}`}
+                          className={`omx-duration-align-btn${referenceDurationAlignment.alreadyAligned ? ' is-active' : ''}`}
                           onClick={() => {
                             if (!referenceDurationAlignment.disabled && referenceDurationAlignment.targetDuration != null) {
                               setDuration(referenceDurationAlignment.targetDuration);

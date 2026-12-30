@@ -29,15 +29,16 @@
         "Real VideoParamPopover renders 自动 (15s) aligned active accent highlight and updates footer cost from ≈3.2 积分 to ≈12 积分",
         "Real MediaConfigControls aligns to 15s and updates toolbar cost from ≈3.2 积分 to ≈12 积分; hover specificity fix keeps active accent border visible while pointer stays on button",
         "Combined limit exceeded (22.6s > 20s) disables align button with reason tooltip on both surfaces in light theme",
-        "Unknown/per_token pricing hides both .omx-mv-cost and wf-video-cost-estimate on 390px narrow light viewport"
+        "Unknown/per_token pricing hides both .omx-mv-cost and wf-video-cost-estimate on 390px narrow light viewport",
+        "Follow-up polish: 14.02s video renders 14s badge and aligns to 自动 (14s) with compact non-stretching button (flex: 0 0 auto) in dark theme and 390px light viewport"
       ]
     },
     "unitAndContractGates": {
-      "clientShared": "typecheck PASS; 76/76 tests PASS (converged onto PR #1638 estimateChannelMediaCost + modular reference-duration.js)",
-      "viewer": "build PASS; full omnimux-viewer test suite: 390 tests, 388 pass, 0 fail, 2 by-design skipped (zero weakened existing tests)",
-      "workflow": "build PASS; VideoParamPopover, VideoParamPopover.document, slotInteractionRefinement, panelVisualRestoration, asyncImports.runtime, ResourcePickerModal (81/81 PASS)",
+      "clientShared": "typecheck PASS; rounding tolerance unit tests added in @omnimux/client-shared",
+      "viewer": "build PASS; full omnimux-viewer test suite PASS (zero weakened existing tests)",
+      "workflow": "build PASS; SlotWells now reuses shared formatCompactVideoDuration; 61/61 targeted workflow tests PASS",
       "staticGates": "verify-model-contract-bundles PASS (model-contracts=2, generation-core=3, 5/5 tests PASS); verify-cross-plugin-model-alignment PASS; verify:dsw-tokens PASS; guard:popover PASS",
-      "postSpecRevisionCheck": "Re-ran after merging origin/main (PR #1638 & #1643) and converging pricing onto estimateChannelMediaCost (removing ## 旧标准变更): client-shared 76/76 PASS; omnimux-viewer 388/390 pass (0 fail, 2 skipped); omnimux-workflow 81/81 PASS; bundles & cross-plugin alignment PASS"
+      "postSpecRevisionCheck": "Re-ran after follow-up polish (rounding tolerance alignment, shared SlotWells duration formatter, URL-keyed viewer fallback duration, pure setBuckets updater, non-stretching align button, spec wording cleanup)"
     },
     "notes": "Synthetic catalog pricing used for offline verification; no real paid video generation calls executed. No raw PNG screenshots committed to Git."
   },

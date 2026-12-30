@@ -143,9 +143,10 @@ export function MediaViewerComposer({
   const [measuredVideoDurations, setMeasuredVideoDurations] = useState({});
   const bucketsRef = useRef(buckets);
   bucketsRef.current = buckets;
-  const handleVideoDurationResolved = useCallback((itemId, durationSec) => {
+  const handleVideoDurationResolved = useCallback((itemId, durationSec, itemUrl = '') => {
     if (!itemId || !Number.isFinite(durationSec) || durationSec <= 0) return;
-    setMeasuredVideoDurations((prev) => (prev[itemId] === durationSec ? prev : { ...prev, [itemId]: durationSec }));
+    const durationKey = `${itemId}\0${itemUrl || ''}`;
+    setMeasuredVideoDurations((prev) => (prev[durationKey] === durationSec ? prev : { ...prev, [durationKey]: durationSec }));
     setBuckets((prev) => {
       let changed = false;
       const next = {};
@@ -156,7 +157,7 @@ export function MediaViewerComposer({
         }
         let listChanged = false;
         const updated = list.map((entry) => {
-          if (entry && entry.id === itemId && (entry.durationSec === undefined || entry.durationSec === null)) {
+          if (entry && entry.id === itemId && (!itemUrl || entry.url === itemUrl) && (entry.durationSec === undefined || entry.durationSec === null)) {
             listChanged = true;
             changed = true;
             return { ...entry, durationSec };
@@ -166,7 +167,6 @@ export function MediaViewerComposer({
         next[key] = listChanged ? updated : list;
       }
       if (!changed) return prev;
-      bucketsRef.current = next;
       return next;
     });
   }, []);
@@ -1426,7 +1426,7 @@ export function MediaViewerComposer({
       const items = buckets[bucketKey(slot)] ?? [];
       for (const item of items) {
         if (!item) continue;
-        const rawDur = item.durationSec ?? item.duration ?? item.metadata?.durationSec ?? item.metadata?.duration ?? measuredVideoDurations[item.id];
+        const rawDur = item.durationSec ?? item.duration ?? item.metadata?.durationSec ?? item.metadata?.duration ?? measuredVideoDurations[`${item.id}\0${item.url || ''}`];
         if (typeof rawDur === 'number' && Number.isFinite(rawDur) && rawDur > 0) {
           list.push(rawDur);
         }
