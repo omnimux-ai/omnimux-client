@@ -591,6 +591,7 @@ describe('LibraryStore cloud-aligned and custom categories', () => {
     assert.throws(() => store.addCustomCategory('全部'), (err) => err?.code === 'category-name-conflict')
     assert.throws(() => store.addCustomCategory('产品'), (err) => err?.code === 'category-name-conflict')
     assert.throws(() => store.addCustomCategory('inspiration'), (err) => err?.code === 'category-name-conflict')
+    assert.throws(() => store.addCustomCategory('风格包'), (err) => err?.code === 'category-name-conflict')
     assert.throws(() => store.addCustomCategory('bad/name'), (err) => err?.code === 'category-name-invalid')
 
     const asset = await store.add({ name: '主形象', type: created.id })

@@ -60,7 +60,7 @@ export function mergeLocalCategories(stateCategories, cloudManifestCategories, c
   const seenCloud = new Set()
   const pushCloud = (raw) => {
     const id = typeof raw?.id === 'string' ? raw.id.trim() : ''
-    if (!id || RESERVED_IDS.has(id) || id === 'knowledge' || id === 'custom' || seenCloud.has(id)) return
+    if (!id || RESERVED_IDS.has(id.toLowerCase()) || id === 'knowledge' || id === 'custom' || seenCloud.has(id)) return
     seenCloud.add(id)
     const override = Object.hasOwn(CLOUD_LABEL_OVERRIDES, id) ? CLOUD_LABEL_OVERRIDES[id] : undefined
     const fallback = DEFAULT_CLOUD_MAP.get(id)

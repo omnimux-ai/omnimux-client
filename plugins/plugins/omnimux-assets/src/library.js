@@ -60,6 +60,7 @@ export const RESERVED_CATEGORY_IDS = Object.freeze(new Set([
 export const RESERVED_CATEGORY_NAMES = Object.freeze(new Set([
   '全部', 'all', '垃圾箱', 'trash', '自定义', 'custom', '未分类', 'uncategorized',
   'inspiration', 'product', 'products', '产品', 'asset', 'assets', 'materials',
+  '素材', '风格包', '知识包',
 ]))
 
 export const CUSTOM_CATEGORY_ID_RE = /^cat_[a-z0-9]{4,32}$/

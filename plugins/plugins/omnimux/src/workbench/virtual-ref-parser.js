@@ -223,10 +223,11 @@ export function classifyVirtualReference(rawRef, options = {}) {
  * images, and audio.
  *
  * @param {unknown} rawRef
+ * @param {{ homeDir?: string, categories?: Array<{ id?: string, name?: string, zh?: string }> }} [options]
  * @returns {boolean}
  */
-export function isLikelyVideoReference(rawRef) {
-  const classified = classifyVirtualReference(rawRef)
+export function isLikelyVideoReference(rawRef, options = {}) {
+  const classified = classifyVirtualReference(rawRef, options)
   if (classified.kind === 'product' || classified.kind === 'template' || classified.kind === null) return false
   const target = (classified.localPath ?? classified.raw).toLowerCase()
   if (NON_VIDEO_EXT_RE.test(target)) return false

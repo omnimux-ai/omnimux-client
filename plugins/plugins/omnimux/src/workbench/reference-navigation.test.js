@@ -133,5 +133,7 @@ describe('Reference navigation', () => {
       classifyVirtualReference('@载具/赛博摩托', { categories }),
       { kind: 'asset', raw: '@载具/赛博摩托', assetType: 'vehicle', normalized: '@载具/赛博摩托' },
     )
+    const dynamicVideoHint = buildReferenceNavigationHint('- [资产]: @载具/demo.mp4', { categories })
+    assert.match(dynamicVideoHint, /video_analyze/)
   })
 })

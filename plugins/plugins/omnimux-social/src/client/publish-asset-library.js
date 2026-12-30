@@ -4,6 +4,7 @@ export const ASSET_LIBRARY_ROUTE = '/omnimux/assets/library'
 export const CLOUD_ASSET_SEARCH_ROUTE = '/omnimux/assets/cloud/search'
 export const CLOUD_ASSET_MEDIA_ROUTE = '/omnimux/assets/cloud/media'
 export const CLOUD_ASSET_PAGE_SIZE = 48
+const RESERVED_SOURCE_IDS = new Set(['constructor', 'prototype', '__proto__', 'tostring', 'valueof', 'hasownproperty'])
 export const ASSET_LIBRARY_CATEGORIES = Object.freeze([
   'character',
   'scene',
@@ -231,7 +232,6 @@ export function projectLibraryMediaItems(assets = [], {
     const compatibleFiles = files.filter((file) => file?.id && isCompatibleFileForMediaKind(file, mediaKind))
     if (compatibleFiles.length === 0) continue
 
-    const RESERVED_SOURCE_IDS = new Set(['constructor', 'prototype', '__proto__', 'tostring', 'valueof', 'hasownproperty'])
     const rawType = typeof asset.type === 'string' ? asset.type.trim() : ''
     const source = rawType && !RESERVED_SOURCE_IDS.has(rawType) && (ASSET_LIBRARY_CATEGORIES.includes(rawType) || /^cat_[a-z0-9]{4,32}$/.test(rawType) || /^[a-z][a-z0-9_-]{0,63}$/.test(rawType))
       ? rawType
