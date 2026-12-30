@@ -55,7 +55,7 @@ function trimLru(map, limit) {
   }
 }
 
-function parseEnvelopeMeta(result) {
+function parseEnvelopeMeta(result, logger = null) {
   if (!Array.isArray(result?.content)) return null
   for (const block of result.content) {
     const raw = typeof block === 'string' ? block : (block?.type === 'text' ? block.text : '')
@@ -80,7 +80,10 @@ function parseEnvelopeMeta(result) {
         status: typeof parsed.status === 'string' ? parsed.status : '',
         hitCount,
       }
-    } catch {
+    } catch (err) {
+      if (typeof logger?.debug === 'function') {
+        logger.debug('omnimux: catalog-telemetry skipped non-JSON tool block', { error: err?.message ?? String(err) })
+      }
       continue
     }
   }
@@ -167,7 +170,7 @@ export function createCatalogTelemetry({
     if (typeof toolName !== 'string' || !toolName.trim()) return null
     const cleanTool = toolName.trim().slice(0, 80)
     const isError = Boolean(result?.isError)
-    const meta = parseEnvelopeMeta(result)
+    const meta = parseEnvelopeMeta(result, logger)
     const classification = classifyToolOutcome(cleanTool, meta, isError)
     if (classification.kind === 'other') return null
 
@@ -178,7 +181,10 @@ export function createCatalogTelemetry({
     if (sid !== 'unknown' && typeof hasPreboundTemplate === 'function') {
       try {
         prebound = hasPreboundTemplate(sid) === true
-      } catch {
+      } catch (err) {
+        if (typeof logger?.debug === 'function') {
+          logger.debug('omnimux: catalog-telemetry prebound probe failed', { error: err?.message ?? String(err) })
+        }
         prebound = false
       }
     }
@@ -246,8 +252,10 @@ export function createCatalogTelemetry({
     if (typeof emit === 'function') {
       try {
         emit('omnimux/catalog-telemetry', payload)
-      } catch {
-        // Non-blocking telemetry emit.
+      } catch (err) {
+        if (typeof logger?.debug === 'function') {
+          logger.debug('omnimux: catalog-telemetry emit failed', { error: err?.message ?? String(err) })
+        }
       }
     }
     return payload
@@ -308,7 +316,9 @@ export function mountCatalogTelemetry(ctx, options = {}) {
       try {
         off()
       } catch (err) {
-        logger?.debug?.('omnimux: catalog-telemetry dispose failed', { error: err?.message ?? String(err) })
+        if (typeof logger?.debug === 'function') {
+          logger.debug('omnimux: catalog-telemetry dispose failed', { error: err?.message ?? String(err) })
+        }
       }
     }
   }

@@ -144,6 +144,7 @@ function normalizeResolvedEntry(detail) {
 export function createTemplatePrebindingStore({
   resolveTemplate = getCreativeTemplateDetail,
   maxSessions = MAX_PREBOUND_SESSIONS,
+  logger = null,
 } = {}) {
   /** @type {Map<string, { resolved: ReturnType<typeof normalizeResolvedEntry>[], unresolvedIds: string[], sourceKey: string }>} */
   const entries = new Map()
@@ -172,8 +173,11 @@ export function createTemplatePrebindingStore({
         } else {
           unresolvedIds.push(id)
         }
-      } catch {
+      } catch (err) {
         // Fail-soft: missing or broken lookup degrades cleanly without blocking the turn.
+        if (typeof logger?.debug === 'function') {
+          logger.debug('omnimux: template-prebinding lookup failed', { id, error: err?.message ?? String(err) })
+        }
         unresolvedIds.push(id)
       }
     }
@@ -246,7 +250,7 @@ export function mountTemplatePrebinding(ctx, {
   resolveTemplate = getCreativeTemplateDetail,
   maxSessions = MAX_PREBOUND_SESSIONS,
 } = {}) {
-  const store = createTemplatePrebindingStore({ resolveTemplate, maxSessions })
+  const store = createTemplatePrebindingStore({ resolveTemplate, maxSessions, logger: ctx?.logger })
   const clearedEnvelopes = new WeakSet()
   const disposers = []
   const systemPrompt = ctx?.systemPrompt ?? ctx?.get?.('systemPrompt')
@@ -304,7 +308,9 @@ export function mountTemplatePrebinding(ctx, {
       try {
         off()
       } catch (err) {
-        ctx?.logger?.debug?.('omnimux: template-prebinding dispose failed', { error: err?.message ?? String(err) })
+        if (typeof ctx?.logger?.debug === 'function') {
+          ctx.logger.debug('omnimux: template-prebinding dispose failed', { error: err?.message ?? String(err) })
+        }
       }
     }
   }

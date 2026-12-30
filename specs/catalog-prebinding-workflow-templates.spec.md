@@ -62,11 +62,11 @@ PR #1651 落地 `omnimux_catalog_search` 与双语检索引擎后，自由对话
 
 ## 旧标准变更
 
-- `plugins/plugins/omnimux-workflow/src/workflow/agent-tools.test.mjs` :: `LEGACY_AGENT_TOOL_NAMES` 与 `assert.equal(h.tools.length, 14)`
-  - 原断言：Host 默认注册 `omnimux-workflow` 工具总数为 `14`，排除 `workflow_director` 后的排序列表不含 `workflow_templates`。
+- `plugins/plugins/omnimux-workflow/src/workflow/agent-tools.test.mjs` :: `agent seats register the fourteen tools + workflow:ops prompt section`
+  - 原断言：Host 默认注册 `omnimux-workflow` 工具总数为 `14`，排除 `workflow_director` 后的排序列表（`LEGACY_AGENT_TOOL_NAMES`）不含 `workflow_templates`。
   - 必须改的理由：本次按规格在 `omnimux-workflow` 的 `workflow` 懒加载域新增 1 个动作聚合工具 `workflow_templates`（复用 10 套 `PRESET_WORKFLOW_MAP` 内置拓扑与 `TemplateStore`）。
-  - 新期望证据：总数更新为 `15`，列表包含 `workflow_templates`，且与 `omnimux-workflow/dsh.manifest.json`（15 个）、`domains.js`、`expert-tool-domains.ts` 及 `plugin-agent-tools-inventory.md`（245 个，其中 `omnimux-workflow` 15 个）通过 `verify:tools` 一致性核验。
-- `plugins/plugins/omnimux-workflow/src/workflow/agent-tools.test.mjs` :: `LEGACY_WORKFLOW_TOOL_NAMES` 与 `assert.equal(names.length, 12)`
-  - 原断言：`workflow_` 前缀工具总数为 `12`，列表不含 `workflow_templates`。
+  - 新期望证据：总数更新为 `15`，列表包含 `workflow_templates`，且与 `omnimux-workflow/dsh.manifest.json`（15 个）、`domains.js`、`expert-tool-domains.ts` 及 `plugin-agent-tools-inventory.md`（`omnimux-workflow` 15 个）通过 `verify:tools` 一致性核验。
+- `plugins/plugins/omnimux-workflow/src/workflow/agent-tools.test.mjs` :: `pinned schemas: workflow_* tool names and parameter contracts remain equal`
+  - 原断言：`workflow_` 前缀工具总数为 `12`，列表（`LEGACY_WORKFLOW_TOOL_NAMES`）不含 `workflow_templates`。
   - 必须改的理由：新增 `workflow_templates` 后 `workflow_` 前缀工具由 `12` 个增至 `13` 个。
   - 新期望证据：总数更新为 `13`，列表包含 `workflow_templates`，且 `templateTools.test.mjs`、`agent-tools.test.mjs` 与 `test-agent-tools.mjs --all --budget` 全部通过。
