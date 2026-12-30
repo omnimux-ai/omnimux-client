@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -52,6 +52,7 @@ async function makeTeamHarness(t, { failCreateOnTitle } = {}) {
   const agentsMap = new Map()
   const sessionsMap = new Map()
   const approvalRequests = []
+  const promptCalls = []
   let failTitle = failCreateOnTitle
   const makeAgent = (sid, cwd = wsDir) => {
     if (!agentsMap.has(sid)) {
@@ -72,6 +73,8 @@ async function makeTeamHarness(t, { failCreateOnTitle } = {}) {
     return agentsMap.get(sid)
   }
 
+  const hiddenWorkspaces = new Set()
+  const baseRegistry = workspaceRegistryFixture({ 'ws-1': wsDir })
   let savedState
   const fakeCtx = {
     get: name => {
@@ -105,7 +108,10 @@ async function makeTeamHarness(t, { failCreateOnTitle } = {}) {
         }
       },
     },
-    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': wsDir }),
+    workspaceRegistry: {
+      ...baseRegistry,
+      get: id => (hiddenWorkspaces.has(id) ? undefined : baseRegistry.get(id)),
+    },
     sessionQuery: {
       observeSession: async () => {
         throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
@@ -123,7 +129,10 @@ async function makeTeamHarness(t, { failCreateOnTitle } = {}) {
         }
       },
       cancel: async () => {},
-      prompt: async () => ({ accepted: true, deferred: true }),
+      prompt: async (req) => {
+        promptCalls.push(req)
+        return { accepted: true, deferred: true }
+      },
     },
   }
 
@@ -134,12 +143,14 @@ async function makeTeamHarness(t, { failCreateOnTitle } = {}) {
     runtime,
     agentsMap,
     approvalRequests,
+    promptCalls,
     rootDir,
     wsDir,
     extDir,
     privDir,
     binDir,
     setFailTitle(next) { failTitle = next },
+    hideWorkspace(id) { hiddenWorkspaces.add(id) },
   }
 }
 
@@ -246,6 +257,19 @@ test('team blueprint preflight rejects invalid specs before creating any entity'
     { code: 'forbidden' },
   )
 
+  // Invalid avatar rejected in preflight before creating any entity
+  await assert.rejects(
+    () => teamTool.execute({
+      action: 'create',
+      name: 'BadAvatarTeam',
+      members: [
+        { name: 'AvA', role: 'Dev', instructions: 'Do A', avatar: 'not-a-valid-avatar' },
+        { name: 'AvB', role: 'QA', instructions: 'Do B' },
+      ],
+    }, { agent: mainAgent, callId: 't7' }),
+    { code: 'invalid' },
+  )
+
   const after = h.runtime.snapshot()
   assert.equal(after.bots.length, before.bots.length)
   assert.equal(after.rooms.length, before.rooms.length)
@@ -260,13 +284,14 @@ test('team blueprint rolls back only newly created entities on partial failure a
   const teamTool = h.root.tools.get('omnimux_bot_team', mainAgent)
 
   h.setFailTitle('DoomedMember')
+  const beforePrompts = h.promptCalls.length
   await assert.rejects(
     () => teamTool.execute({
       action: 'create',
       name: 'AtomicFailTeam',
       section: 'TempRollbackSec',
       members: [
-        { name: 'CreatedThenRolledBack', role: 'Dev', instructions: 'Should roll back' },
+        { name: 'CreatedThenRolledBack', role: 'Dev', instructions: 'Should roll back', brief: 'Must NOT send before room commit' },
         { name: 'DoomedMember', role: 'QA', instructions: 'Triggers fail' },
       ],
     }, { agent: mainAgent, callId: 'rb-1' }),
@@ -277,6 +302,7 @@ test('team blueprint rolls back only newly created entities on partial failure a
   assert.deepEqual(snap.bots.map(b => b.name), ['Chief'])
   assert.deepEqual(snap.sections.map(s => s.name), ['ExistingSec'])
   assert.equal(snap.rooms.length, 0)
+  assert.equal(h.promptCalls.length, beforePrompts, 'deferred brief must not be dispatched when blueprint rolls back')
 })
 
 test('team blueprint uses single approval batch and reports honest three-state readiness across tool and HTTP', async (t) => {
@@ -353,6 +379,32 @@ test('team blueprint uses single approval batch and reports honest three-state r
     { code: 'forbidden' },
   )
 
+  // Non-member, non-Main Bot also gets forbidden for both existing and non-existent rooms
+  const outsider = await h.runtime.run({ requestId: 'ok-out', action: 'createBot', name: 'Outsider', workspaceId: 'ws-1', role: 'Other', instructions: 'Outside' })
+  const outsiderAgent = h.agentsMap.get(outsider.sessionId)
+  await assert.rejects(
+    () => teamTool.execute({ action: 'readiness', team: 'StudioTeam' }, { agent: outsiderAgent, callId: 'ok-o1' }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => teamTool.execute({ action: 'readiness', team: 'DefinitelyNoSuchRoom' }, { agent: outsiderAgent, callId: 'ok-o2' }),
+    { code: 'forbidden' },
+  )
+
+  // Trivial [PASS] room work must NOT flip workflow_verified to 'verified'
+  const origListWorks = h.runtime.scheduler.coordDb.listWorks
+  h.runtime.scheduler.coordDb.listWorks = () => [{ id: 'w-pass', status: 'done', summary: '[PASS]' }]
+  try {
+    const passCheck = await h.runtime.handleHttpRequest({
+      method: 'GET',
+      subpath: `teams/${created.team.id}/readiness`,
+    })
+    assert.equal(passCheck.workflow_verified.status, 'not_verified')
+    assert.equal(passCheck.workflow_verified.completedWorkCount, 0)
+  } finally {
+    h.runtime.scheduler.coordDb.listWorks = origListWorks
+  }
+
   await assert.rejects(
     () => teamTool.execute({
       action: 'record_verification',
@@ -402,4 +454,71 @@ test('team blueprint uses single approval batch and reports honest three-state r
   } finally {
     h.runtime.scheduler.isReadOnly = origRO
   }
+})
+
+test('team blueprint handles missing workspace TDZ, symlink-loop skill warnings, section sentinels, and distinct dir approvals', async (t) => {
+  const h = await makeTeamHarness(t)
+  const main = await h.runtime.run({ requestId: 'ed-main', action: 'createBot', name: 'Chief', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead' })
+  const mainAgent = h.agentsMap.get(main.sessionId)
+  const teamTool = h.root.tools.get('omnimux_bot_team', mainAgent)
+
+  const skillOnlyDir = join(h.rootDir, 'skill-only')
+  const loopDir = join(skillOnlyDir, '.agents', 'skills')
+  mkdirSync(loopDir, { recursive: true })
+  writeFileSync(join(loopDir, 'SKILL.md'), '---\nname: root-skill\ndescription: Valid skill\n---\nBody\n', 'utf8')
+  symlinkSync(loopDir, join(loopDir, 'loop-back'), 'dir')
+
+  await h.runtime.handleHttpRequest({
+    method: 'POST',
+    subpath: 'env-profiles',
+    body: {
+      id: 'ok-env',
+      name: 'Healthy Env',
+      pathPrepend: [h.binDir],
+      probes: [{ id: 'cli', kind: 'binary', target: 'render-check-bin', expectedSubstr: '1.2.3' }],
+    },
+  })
+
+  // Create team with section sentinel 'none' and two distinct external dirs
+  const created = JSON.parse(await teamTool.execute({
+    action: 'create',
+    name: 'EdgeTeam',
+    section: 'none',
+    work_dir: h.extDir,
+    skill_dirs: [skillOnlyDir],
+    env_profile: 'ok-env',
+    members: [
+      { name: 'EdgeA', role: 'Dev', instructions: 'Do A' },
+      { name: 'EdgeB', role: 'QA', instructions: 'Do B' },
+    ],
+  }, { agent: mainAgent, callId: 'ed-1' }))
+
+  assert.equal(h.runtime.snapshot().sections.length, 0, 'section sentinel "none" must not create a literal section')
+  assert.equal(h.approvalRequests.length, 2, 'each distinct external dir is approved upfront before entity creation')
+
+  // Run probe -> env_ready must STILL be 'failed' due to symlink-loop warning
+  const checked = await h.runtime.handleHttpRequest({
+    method: 'POST',
+    subpath: `teams/${created.team.id}/readiness/check`,
+  })
+  assert.equal(checked.env_ready.status, 'failed')
+  assert.ok(checked.env_ready.skillWarningCount > 0)
+  assert.ok(checked.env_ready.skillWarnings.some(w => w.kind === 'symlink-loop'))
+
+  // Member with unset workDir and removed workspaceId must NOT throw TDZ ReferenceError
+  const missingWsBot = await h.runtime.run({ requestId: 'ed-miss', action: 'createBot', name: 'LostWs', workspaceId: 'ws-1', role: 'Lost', instructions: 'Lost' })
+  await h.runtime.handleHttpRequest({
+    method: 'POST',
+    subpath: 'groups',
+    body: { name: 'LostWsRoom', members: [missingWsBot.botId, created.createdBotIds[0]] },
+  })
+  const room = h.runtime.snapshot().rooms.find(r => r.name === 'LostWsRoom')
+  h.hideWorkspace('ws-1')
+  const resMissingWs = await h.runtime.handleHttpRequest({
+    method: 'GET',
+    subpath: `teams/${room.id}/readiness`,
+  })
+  assert.equal(resMissingWs.created.status, 'ready')
+  assert.equal(resMissingWs.env_ready.status, 'failed')
+  assert.ok(resMissingWs.env_ready.directoryIssues.some(i => i.path === 'workspace:ws-1' && i.status === 'missing'))
 })

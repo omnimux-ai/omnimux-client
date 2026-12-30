@@ -168,6 +168,6 @@ node ui-demo/bots-projects/build.mjs --verify-vendor
 
 ## 声明式团队蓝图与三态就绪检测
 
-`omnimux-bots` 新增第 32 项工具 `omnimux_bot_team`（`create`/`readiness`/`record_verification`）与 HTTP 路由 `/omnimux/bots/teams*`，支持在单次预检与目录审批后原子创建分组、新成员 Bot 与群聊（部分失败仅回滚本次新建实体），并区分「团队已创建」「环境已就绪」与「流程已验证」三个独立状态（不虚构未校验的环境或未实测的业务流程）。群聊抽屉顶部提供三态就绪条、重新检测与验证记录录入。详见 [团队蓝图与三态就绪规格](../../../specs/bots-team-blueprint-readiness.spec.md)。
+`omnimux-bots` 新增第 32 项工具 `omnimux_bot_team`（`create`/`readiness`/`record_verification`）与 HTTP 路由 `/omnimux/bots/teams*`，支持在全量预检与前置目录审批后创建分组、新成员 Bot 与群聊（部分失败仅回滚本次新建实体，成员 `brief` 在团队提交后发送），并区分「团队已创建」「环境已就绪」与「流程已验证」三个独立状态（不虚构未校验的环境，仅显式记录验证证据可将流程态置为已验证）。群聊抽屉顶部提供三态就绪条、重新检测与验证记录录入。详见 [团队蓝图与三态就绪规格](../../../specs/bots-team-blueprint-readiness.spec.md)。
 
 [实施规格与验收项](../../../specs/bots-projects-demo.spec.md) | [M6 本地 CLI 规格](../../../specs/bots-m6-local-cli.spec.md) | [DS Bot v0.4.15 同步规格](../../../specs/bots-ds-bot-v0.4.15-sync.spec.md)

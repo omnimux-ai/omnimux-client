@@ -625,7 +625,7 @@ export function mountBotTeamTools(ctx, {
       team: { type: 'string', description: 'Team group ID or name for readiness or record_verification.' },
       name: { type: 'string', description: 'Unique team group name when creating.' },
       section: { type: 'string', description: 'Optional sidebar section name or ID.' },
-      members: { type: 'array', items: { type: 'object', additionalProperties: true }, description: '2-12 existing refs or new Bot specs.' },
+      members: { type: 'array', items: { type: 'object', additionalProperties: true }, description: '2-12 specs ({ name, role, instructions, ... }) or { ref } for existing Bots.' },
       admin: { type: 'string', description: 'Admin Bot name or ID within members.' },
       reply_mode: { type: 'string', enum: ['admin', 'everyone'], description: 'Group reply mode.' },
       notice: { type: 'string', description: 'Optional pinned group notice.' },
@@ -650,7 +650,7 @@ export function mountBotTeamTools(ctx, {
       if (owner.bot.private === true) {
         throw new BotError('forbidden', 'Private Bots cannot access team blueprints or team readiness.')
       }
-      if (hasForbiddenBotMutation(args)) {
+      if (hasForbiddenBotMutation(args) || args?.main !== undefined) {
         throw new BotError('forbidden', 'Only the user can configure permissions, agent presets, or privacy mode.')
       }
       const action = args?.action
@@ -665,14 +665,14 @@ export function mountBotTeamTools(ctx, {
       if (!teamRef) throw new BotError('invalid', 'team is required.')
       const stateObj = getState()
       const targetRoom = Object.values(stateObj.rooms ?? {}).find(r => r && (r.id === teamRef || String(r.name ?? '').trim().toLowerCase() === teamRef.toLowerCase()))
-      if (!targetRoom) throw new BotError('not-found', `Team group "${teamRef}" not found.`)
       const isMain = roster.isMain(owner.bot.id)
-      const isMember = (targetRoom.members ?? []).includes(owner.bot.id)
-      const isAdmin = targetRoom.admin === owner.bot.id
+      const isMember = Boolean(targetRoom && (targetRoom.members ?? []).includes(owner.bot.id))
+      const isAdmin = Boolean(targetRoom && targetRoom.admin === owner.bot.id)
       if (action === 'readiness') {
         if (!isMain && !isMember) {
           throw new BotError('forbidden', 'Only a Main Bot or team member can inspect team readiness.')
         }
+        if (!targetRoom) throw new BotError('not-found', `Team group "${teamRef}" not found.`)
         const res = await teamBlueprint.evaluateTeamReadiness(targetRoom.id, {
           runProbes: args?.run_probes === true,
           signal: exec?.signal,
@@ -683,6 +683,7 @@ export function mountBotTeamTools(ctx, {
         if (!isMain && !isAdmin) {
           throw new BotError('forbidden', 'Only a Main Bot or team admin can record verification evidence.')
         }
+        if (!targetRoom) throw new BotError('not-found', `Team group "${teamRef}" not found.`)
         const res = await teamBlueprint.recordTeamVerification(targetRoom.id, {
           kind: args?.kind ?? 'custom',
           summary: args?.summary,

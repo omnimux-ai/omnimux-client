@@ -1096,6 +1096,9 @@ async function mountRuntime(ctx, domain, options = {}) {
     runtimeEnv,
     workspaceSkills,
     scheduler,
+    deliverMessage: ({ sessionId, requestId, text, source }) => source
+      ? deliverPrompt(ctx, { sessionId, requestId, text, mode: 'queue', source, flush: true })
+      : deliver(ctx, { sessionId, requestId, text, recover: false, timeoutMs: null }),
     getTeamDir,
     getDataRoots,
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),

@@ -4,6 +4,7 @@ import { BOT_NAME_MAX, BOT_ROLE_MAX } from '../protocol.js'
 import { nameProblem } from '../vendor/mentions.js'
 import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir, isGuardedDataDir, realBeyond } from './folders.js'
 import { MAX_GROUP_MEMBERS, MAX_NOTICE_CHARS, MAX_ROOM_NAME_CHARS, MIN_GROUP_MEMBERS, trimString, validateReplyMode } from './groups-helpers.js'
+import { cleanAvatarInput } from './roster.js'
 import { isPrivateProtectedPath } from './runtime-env.js'
 import { workspaceDirectoryOf } from './sessions.js'
 import { BotError } from './state.js'
@@ -11,7 +12,17 @@ import { cleanSkillDirs } from './workspace-skills.js'
 
 const MAX_VERIFICATION_RECORDS = 20
 const VERIFICATION_KINDS = new Set(['handoff', 'end_to_end', 'publish', 'custom'])
-const SKILL_BLOCKING_WARNING_KINDS = new Set(['broken-symlink', 'cycle', 'loop', 'invalid-frontmatter', 'guarded', 'missing-root', 'privacy-overlap'])
+const SKILL_BLOCKING_WARNING_KINDS = new Set([
+  'broken-symlink',
+  'symlink-loop',
+  'invalid-frontmatter',
+  'guarded-data-dir',
+  'missing-root',
+  'invalid-root',
+  'private-overlap',
+  'unreadable',
+])
+const UNGROUPED_SECTION_SENTINEL_RE = /^(none|null|无|未分组)$/i
 
 function hasForbiddenTeamMutation(obj) {
   return obj?.permission !== undefined
@@ -59,6 +70,7 @@ export function createTeamBlueprintService({
   runtimeEnv,
   workspaceSkills,
   scheduler,
+  deliverMessage,
   getTeamDir,
   getDataRoots,
   warn = (msg, err) => ctx.logger?.warn?.(msg, err),
@@ -168,7 +180,8 @@ export function createTeamBlueprintService({
       dataRoots,
     })
 
-    const rawSection = rawBlueprint.section !== undefined ? trimString(rawBlueprint.section) : ''
+    const rawSectionInput = rawBlueprint.section !== undefined ? trimString(rawBlueprint.section) : ''
+    const rawSection = UNGROUPED_SECTION_SENTINEL_RE.test(rawSectionInput) ? '' : rawSectionInput
     const existingSection = rawSection
       ? (stateObj.sections ?? []).find(sec => sec && (sec.id === rawSection || normalizeNameKey(sec.name) === normalizeNameKey(rawSection)))
       : undefined
@@ -240,6 +253,10 @@ export function createTeamBlueprintService({
         effortId = await runtimeConfig.resolveEffort(modelRef, String(entry.effort).trim())
       }
 
+      if (entry.avatar !== undefined && entry.avatar !== null && entry.avatar !== '') {
+        cleanAvatarInput(entry.avatar)
+      }
+
       const memberEnvId = pickEnvProfileId(entry) !== undefined
         ? await validateOptionalEnvProfile(pickEnvProfileId(entry), stateObj, memberName)
         : sharedEnvProfileId
@@ -260,11 +277,11 @@ export function createTeamBlueprintService({
 
       memberPlans.push({
         kind: 'new',
+        brief: typeof entry.brief === 'string' && entry.brief.trim() ? entry.brief.trim() : undefined,
         spec: {
           name: memberName,
           role,
           instructions,
-          ...(typeof entry.brief === 'string' && entry.brief.trim() ? { brief: entry.brief.trim() } : {}),
           ...(modelRef ? { model: modelRef } : {}),
           ...(effortId ? { effort: effortId } : {}),
           ...(effectiveWorkDir ? { workDir: effectiveWorkDir } : {}),
@@ -292,7 +309,7 @@ export function createTeamBlueprintService({
       adminPlanIndex = matched
     }
 
-    // Request a single consolidated directory approval before creating any entity.
+    // Request upfront directory approvals before creating any entity.
     if (exec && approvalPaths.size > 0 && typeof extraFolders?.approveExtraDirs === 'function') {
       await extraFolders.approveExtraDirs(exec, {
         paths: [...approvalPaths],
@@ -302,6 +319,7 @@ export function createTeamBlueprintService({
     }
 
     const createdBotIds = []
+    const deferredBriefs = []
     let createdSectionId = null
     let createdRoomId = null
     let resolvedSectionId = existingSection?.id
@@ -328,6 +346,9 @@ export function createTeamBlueprintService({
         }, { actor })
         createdBotIds.push(bot.id)
         memberIds.push(bot.id)
+        if (plan.brief) {
+          deferredBriefs.push({ botId: bot.id, sessionId: bot.sessionId, brief: plan.brief })
+        }
       }
 
       const room = await groups.createGroup({
@@ -343,6 +364,16 @@ export function createTeamBlueprintService({
         ...(resolvedSectionId ? { sectionId: resolvedSectionId } : {}),
       }, { actor })
       createdRoomId = room.id
+
+      // Deliver optional member briefs only after the full team commits past rollback.
+      for (const item of deferredBriefs) {
+        const briefText = `Initial brief:\n\n${item.brief}\n\nIntroduce yourself briefly and begin helping with this brief.`
+        await deliverMessage?.({
+          sessionId: item.sessionId,
+          requestId: `brief:${item.botId}`,
+          text: briefText,
+        })?.catch?.(err => warn('omnimux-bots: team blueprint brief delivery failed', err))
+      }
 
       const readiness = await evaluateTeamReadiness(room.id, { runProbes: false })
       return {
@@ -383,13 +414,26 @@ export function createTeamBlueprintService({
       if (bot?.envProfileId) boundEnvIds.add(bot.envProfileId)
     }
 
+    const probeOverrides = new Map()
     if (runProbes && runtimeEnv) {
       for (const envId of boundEnvIds) {
-        if (signal?.aborted) break
+        if (signal?.aborted) {
+          probeOverrides.set(envId, { status: 'unchecked', error: 'aborted' })
+          continue
+        }
         if (!initialState.envProfiles || !Object.hasOwn(initialState.envProfiles, envId)) continue
-        await runtimeEnv.check(envId, { signal }).catch(err => {
+        try {
+          const checkRes = await runtimeEnv.check(envId, { signal })
+          if (checkRes?.stale) {
+            probeOverrides.set(envId, { status: 'unchecked', error: 'stale' })
+          }
+        } catch (err) {
           warn(`omnimux-bots: readiness probe failed for "${envId}"`, err)
-        })
+          probeOverrides.set(envId, {
+            status: 'failed',
+            error: String(err?.message ?? err?.code ?? 'probe failed').slice(0, 240),
+          })
+        }
       }
     }
 
@@ -419,6 +463,7 @@ export function createTeamBlueprintService({
     const teamDir = getTeamDir?.()
     const dataRoots = getDataRoots?.()
     const privacyOpts = { bots: stateObj.bots, privateArchives: stateObj.privateArchives, resolveWorkspacePath }
+    const directoryIssues = []
     const dirsToCheck = new Set()
     for (const dir of [room.workDir, ...(room.extraDirs ?? [])]) {
       if (typeof dir === 'string' && dir.trim()) dirsToCheck.add(dir.trim())
@@ -436,7 +481,6 @@ export function createTeamBlueprintService({
         }
       }
     }
-    const directoryIssues = []
     for (const dir of dirsToCheck) {
       const canonical = await realBeyond(dir)
       if (await isGuardedDataDir(canonical, { dataRoots, teamDir }) || await isPrivateProtectedPath(canonical, privacyOpts)) {
@@ -489,6 +533,19 @@ export function createTeamBlueprintService({
         envProfiles.push({ id: envId, name: null, status: 'missing', passed: 0, failed: 1, total: 1 })
         continue
       }
+      const override = probeOverrides.get(envId)
+      if (override) {
+        envProfiles.push({
+          id: profile.id,
+          name: profile.name,
+          status: override.status,
+          passed: 0,
+          failed: override.status === 'failed' ? 1 : 0,
+          total: profile.probes?.length ?? 0,
+          error: override.error,
+        })
+        continue
+      }
       const lc = profile.lastCheck
       if (!lc || lc.status === 'unchecked') {
         envProfiles.push({ id: profile.id, name: profile.name, status: 'unchecked', passed: 0, failed: 0, total: profile.probes?.length ?? 0 })
@@ -522,16 +579,17 @@ export function createTeamBlueprintService({
       ...(envStatus === 'unchecked' && envProfiles.length === 0 ? { reason: 'no-env-profile-bound' } : {}),
     }
 
-    // Tier 3: workflow_verified (only real verification records or completed room works)
+    // Tier 3: workflow_verified (only explicit persisted verification records flip to 'verified';
+    // trivial [PASS] replies or room report settlements never count as workflow verification).
     const records = Array.isArray(room.readinessVerification) ? structuredClone(room.readinessVerification) : []
     const db = scheduler?.coordDb
     let completedWorkCount = 0
     if (db && !db.isClosed?.() && typeof db.listWorks === 'function') {
       const works = db.listWorks({ roomId: room.id, limit: 100 }) ?? []
-      completedWorkCount = works.filter(w => w?.status === 'done').length
+      completedWorkCount = works.filter(w => w?.status === 'done' && String(w?.summary ?? '').trim() !== '[PASS]').length
     }
     const workflow_verified = {
-      status: (records.length > 0 || completedWorkCount > 0) ? 'verified' : 'not_verified',
+      status: records.length > 0 ? 'verified' : 'not_verified',
       completedWorkCount,
       records,
     }

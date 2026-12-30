@@ -2,8 +2,8 @@
 
 ## 假设
 
-1. 将“新建分组 + 批量新建/引用成员 Bot + 绑定共享工作目录、技能目录与运行环境 + 创建群聊”封装为单个声明式操作 `applyTeamBlueprint`，并在预检阶段完成全量校验与单次目录审批、在部分失败时仅回滚本次新建实体，可消除零散多次调用并避免留下半成品团队。
-2. 将团队就绪度拆分为三个独立状态（`created`、`env_ready`、`workflow_verified`）并以真实磁盘目录检查、技能扫描诊断、环境探针记录和显式业务验证记录（或真实完成工单）为依据，可防止“建好了团队却误报已具备生产能力”。
+1. 将“新建分组 + 批量新建/引用成员 Bot + 绑定共享工作目录、技能目录与运行环境 + 创建群聊”封装为单个声明式操作 `applyTeamBlueprint`，并在预检阶段完成全量校验与前置目录审批（经 `extraFolders.approveExtraDirs`）、在部分失败时仅回滚本次新建实体并延后发送 `brief`，可消除零散多次调用并避免留下半成品团队或提前派发消息。
+2. 将团队就绪度拆分为三个独立状态（`created`、`env_ready`、`workflow_verified`）并以真实磁盘目录检查、技能扫描诊断、环境探针记录和显式业务验证记录（排除 `[PASS]` 等空答复工单）为依据，可防止“建好了团队却误报已具备生产能力”。
 3. 复用既有 `roster`、`groups`、`workspaceSkills` 与 `runtimeEnv` 领域服务，通过 `omnimux_bot_team` 工具（31 -> 32）与 `/omnimux/bots/teams/*` HTTP 路由提供双面交付，不改变 `createBotRuntime()` 既有 21 键返回面。
 
 ## 证伪方式
@@ -36,7 +36,7 @@
 - 证据引用：https://github.com/omnimux-ai/omnimux-client/blob/aa2309456/plugins/plugins/omnimux-bots/src/host/roster.js ; https://github.com/omnimux-ai/omnimux-client/blob/aa2309456/plugins/plugins/omnimux-bots/src/host/groups-crud.js ; https://github.com/omnimux-ai/omnimux-client/blob/aa2309456/plugins/plugins/omnimux-bots/src/host/runtime-env.js
 - 证据等级：source-read
 - 许可证核验：AGPL-3.0（本仓既有实现，原位增量演进）。
-- 借鉴点：直接编排既有 `roster`、`groups`、`workspaceSkills` 与 `runtimeEnv` 服务，保持工具与 HTTP 单一事实来源，复用 `extraFolders.approveExtraDirs` 做单次目录审批。
+- 借鉴点：直接编排既有 `roster`、`groups`、`workspaceSkills` 与 `runtimeEnv` 服务，保持工具与 HTTP 单一事实来源，复用 `extraFolders.approveExtraDirs` 在实体创建前逐目录完成前置审批。
 - 不采用及原因：继续让 Agent 分步调用 `omnimux_bot_create` x N、`omnimux_bot_group_create` 和多次 `omnimux_bot_list` 会在中途失败时遗留半成品实体且缺乏统一就绪视图。
 - 反面样本或已知限制：回滚步骤必须严格追踪本次新建 ID 列表，严禁误删已存在 Bot、分组或群聊。
 
@@ -46,7 +46,7 @@
 | --- | --- | --- | --- | --- |
 | 方案 A（仅靠提示词引导 Agent 顺序调用现有工具） | 零代码变更 | 中途失败遗留孤儿 Bot/分组，反复弹多次目录审批，无三态就绪度 | 创建第 4 个成员失败后留下 3 个无群成员与空分组 | 放弃 |
 | 方案 B（仅返回单一“已创建”布尔状态） | 接口简单 | 混淆“实体建好”“环境跑通”“流程验收”，掩盖断链或缺失环境 | 团队创建成功但缺运行时依赖，直接派工必失败 | 放弃 |
-| 方案 C（预检 + 单次审批 + 增量回滚蓝图 + 诚实三态就绪检测） | 一次创建、失败不污染存量、明确区分创建/环境/流程验证 | 新增 1 项工具（31 -> 32）与 `room.readinessVerification` 字段 | 回滚本身遇到磁盘故障时保留原始错误并记录告警日志 | 采用 |
+| 方案 C（预检 + 前置审批 + 增量回滚蓝图 + 诚实三态就绪检测） | 一次创建、失败不污染存量且不提前发 brief、明确区分创建/环境/流程验证 | 新增 1 项工具（31 -> 32）与 `room.readinessVerification` 字段 | 回滚本身遇到磁盘故障时保留原始错误并记录告警日志 | 采用 |
 
 ### 证伪条件与最小验证
 

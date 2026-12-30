@@ -137,7 +137,9 @@ export function GroupDrawer({
   const roomIdRef = useRef(room?.id)
   const roomRef = useRef(room)
   const envCheckSeqRef = useRef(0)
-  const readinessSeqRef = useRef(0)
+  const readinessFetchSeqRef = useRef(0)
+  const readinessMutSeqRef = useRef(0)
+  const readinessMutInFlightRef = useRef(0)
   const armedCancelTimerRef = useRef(null)
   const skipBlurCommitRef = useRef(null)
   const extraDirsRef = useRef(extraDirs)
@@ -182,7 +184,9 @@ export function GroupDrawer({
     setShowAllDelegations(false)
     clearArmedCancel()
     envCheckSeqRef.current += 1
-    readinessSeqRef.current += 1
+    readinessFetchSeqRef.current += 1
+    readinessMutSeqRef.current += 1
+    readinessMutInFlightRef.current = 0
     setEnvCheckBusy(false)
     setEnvCheckError('')
     setReadiness(null)
@@ -193,22 +197,34 @@ export function GroupDrawer({
     setVerifyEvidence('')
   }, [room?.id])
 
+  const lastVerificationId = room?.readinessVerification?.at?.(-1)?.id
   useEffect(() => {
     if (!open || activeTab !== 'settings' || !room?.id || typeof botsClient?.readTeamReadiness !== 'function') return undefined
     const targetRoomId = room.id
-    const seq = ++readinessSeqRef.current
+    const seq = ++readinessFetchSeqRef.current
     botsClient.readTeamReadiness(targetRoomId).then(data => {
-      if (mountedRef.current && roomIdRef.current === targetRoomId && readinessSeqRef.current === seq && data) {
+      if (
+        mountedRef.current
+        && roomIdRef.current === targetRoomId
+        && readinessFetchSeqRef.current === seq
+        && readinessMutInFlightRef.current === 0
+        && data
+      ) {
         setReadiness(data)
         setReadinessError('')
       }
     }).catch(err => {
-      if (mountedRef.current && roomIdRef.current === targetRoomId && readinessSeqRef.current === seq) {
+      if (
+        mountedRef.current
+        && roomIdRef.current === targetRoomId
+        && readinessFetchSeqRef.current === seq
+        && readinessMutInFlightRef.current === 0
+      ) {
         setReadinessError(t(errorKey(err?.code ?? 'internal')))
       }
     })
     return undefined
-  }, [open, activeTab, room?.id, room?.envProfileId, room?.workDir, room?.members?.length, room?.readinessVerification?.length, botsClient, t])
+  }, [open, activeTab, room?.id, room?.envProfileId, room?.workDir, room?.members?.length, lastVerificationId, botsClient, t])
 
   useEffect(() => {
     if (!open || activeTab !== 'tasks') {
@@ -560,22 +576,27 @@ export function GroupDrawer({
               disabled={readOnly || readinessBusy || !botsClient?.checkTeamReadiness}
               onClick={() => {
                 const targetRoomId = room.id
-                const seq = ++readinessSeqRef.current
+                const seq = ++readinessMutSeqRef.current
+                readinessFetchSeqRef.current += 1
+                readinessMutInFlightRef.current += 1
                 setReadinessBusy(true)
                 setReadinessError('')
                 void Promise.resolve(botsClient.checkTeamReadiness(targetRoomId))
                   .then(next => {
-                    if (mountedRef.current && roomIdRef.current === targetRoomId && readinessSeqRef.current === seq && next) {
+                    if (mountedRef.current && roomIdRef.current === targetRoomId && readinessMutSeqRef.current === seq && next) {
                       setReadiness(next)
                     }
                   })
                   .catch(err => {
-                    if (mountedRef.current && roomIdRef.current === targetRoomId && readinessSeqRef.current === seq) {
+                    if (mountedRef.current && roomIdRef.current === targetRoomId && readinessMutSeqRef.current === seq) {
                       setReadinessError(t(errorKey(err?.code ?? 'internal')))
                     }
                   })
                   .finally(() => {
-                    if (mountedRef.current && roomIdRef.current === targetRoomId && readinessSeqRef.current === seq) {
+                    if (roomIdRef.current === targetRoomId) {
+                      readinessMutInFlightRef.current = Math.max(0, readinessMutInFlightRef.current - 1)
+                    }
+                    if (mountedRef.current && roomIdRef.current === targetRoomId && readinessMutSeqRef.current === seq) {
                       setReadinessBusy(false)
                     }
                   })
@@ -626,7 +647,9 @@ export function GroupDrawer({
                           event.preventDefault()
                           if (!verifySummary.trim() || !verifyEvidence.trim()) return
                           const targetRoomId = room.id
-                          const seq = ++readinessSeqRef.current
+                          const seq = ++readinessMutSeqRef.current
+                          readinessFetchSeqRef.current += 1
+                          readinessMutInFlightRef.current += 1
                           setReadinessBusy(true)
                           setReadinessError('')
                           void Promise.resolve(botsClient.recordTeamVerification(targetRoomId, {
@@ -634,18 +657,21 @@ export function GroupDrawer({
                             summary: verifySummary.trim(),
                             evidence: verifyEvidence.trim(),
                           })).then(next => {
-                            if (mountedRef.current && roomIdRef.current === targetRoomId && readinessSeqRef.current === seq && next) {
+                            if (mountedRef.current && roomIdRef.current === targetRoomId && readinessMutSeqRef.current === seq && next) {
                               setReadiness(next)
                               setVerifyOpen(false)
                               setVerifySummary('')
                               setVerifyEvidence('')
                             }
                           }).catch(err => {
-                            if (mountedRef.current && roomIdRef.current === targetRoomId && readinessSeqRef.current === seq) {
+                            if (mountedRef.current && roomIdRef.current === targetRoomId && readinessMutSeqRef.current === seq) {
                               setReadinessError(t(errorKey(err?.code ?? 'internal')))
                             }
                           }).finally(() => {
-                            if (mountedRef.current && roomIdRef.current === targetRoomId && readinessSeqRef.current === seq) {
+                            if (roomIdRef.current === targetRoomId) {
+                              readinessMutInFlightRef.current = Math.max(0, readinessMutInFlightRef.current - 1)
+                            }
+                            if (mountedRef.current && roomIdRef.current === targetRoomId && readinessMutSeqRef.current === seq) {
                               setReadinessBusy(false)
                             }
                           })
