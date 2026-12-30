@@ -24,7 +24,7 @@
  *   status | preflight | register | qualify | plan-promote | plan-rollout | plan-stop-bleed | execute-plan
  */
 
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   appendFileSync,
@@ -43,7 +43,7 @@ import { buildManifestV2, parseReleaseNotesInput } from './build-release-metadat
 import { verifyPluginTierAlignment } from './plugin-tiers.mjs'
 import { planRolloutUpdate, planStopBleedRollback } from './r2-dist-sync.mjs'
 import { runReleaseLoopbackDrill } from './release-loopback-drill.mjs'
-import { signManifestBytes } from './sign-release-manifest.mjs'
+import { parseSignatureEnvelope, signManifestBytes } from './sign-release-manifest.mjs'
 import {
   assertChannelVersionCompatible,
   assertRemoteVersionAdvances,
@@ -487,11 +487,40 @@ export async function qualifyCandidate({
   return { ok: passed, recordPath, qualification }
 }
 
-async function captureLiveChannelSnapshot({ ledgerDir, channel, baseUrl, liveManifest, fetchImpl }) {
+function executedApprovalMarkerPath(ledgerDir, approvalHash) {
+  return join(ledgerDir, 'audit', 'executed', `${approvalHash}.json`)
+}
+
+function findExecutedApproval(ledgerDir, approvalHash) {
+  const markerPath = executedApprovalMarkerPath(ledgerDir, approvalHash)
+  const marker = readJsonIfExists(markerPath)
+  if (marker) return marker
+  const auditPath = join(ledgerDir, 'audit', 'events.jsonl')
+  if (!existsSync(auditPath)) return null
+  const lines = readFileSync(auditPath, 'utf8').split(/\r?\n/u)
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    const entry = JSON.parse(trimmed)
+    if (entry.event === 'plan-executed' && entry.dryRun === false && entry.approvalHash === approvalHash) {
+      return { status: 'executed', executedAt: entry.at }
+    }
+  }
+  return null
+}
+
+function writeApprovalMarker(markerPath, payload) {
+  atomicWriteJson(markerPath, payload)
+}
+
+export async function captureLiveChannelSnapshot({ ledgerDir, channel, baseUrl, liveManifest, fetchImpl = fetch }) {
   if (!liveManifest || !liveManifest.version) return null
   const origin = baseUrl.replace(/\/$/u, '')
   const bust = String(Date.now())
   const snapDir = channelSnapshotDir(ledgerDir, channel, liveManifest.version)
+  const snapV2Path = join(snapDir, 'api', 'desktop', 'v2', `${channel}.json`)
+  const snapSigPath = `${snapV2Path}.sig`
+  const snapV1Path = join(snapDir, 'api', 'desktop', `version-${channel}.json`)
   const fetchRaw = async (urlPath) => {
     const res = await fetchImpl(`${origin}/${urlPath}?verify=${bust}`, {
       headers: { 'cache-control': 'no-cache', pragma: 'no-cache' },
@@ -506,13 +535,56 @@ async function captureLiveChannelSnapshot({ ledgerDir, channel, baseUrl, liveMan
     fetchRaw(`api/desktop/version-${channel}.json`),
   ])
   if (rawV2) {
-    atomicWriteBytes(join(snapDir, 'api', 'desktop', 'v2', `${channel}.json`), rawV2)
-  }
-  if (rawSig) {
-    atomicWriteBytes(join(snapDir, 'api', 'desktop', 'v2', `${channel}.json.sig`), rawSig)
+    let parsedV2
+    try {
+      parsedV2 = JSON.parse(rawV2.toString('utf8'))
+    } catch (cause) {
+      throw new Error(`snapshot v2 for ${channel} is invalid JSON`, { cause })
+    }
+    if (parsedV2?.schemaVersion !== 2 || parsedV2?.product !== 'omnimux'
+      || parsedV2?.version !== liveManifest.version || parsedV2?.channel !== channel) {
+      throw new Error(
+        `snapshot version drift for ${channel}: expected ${liveManifest.version}, got ${String(parsedV2?.version)}/${String(parsedV2?.channel)}`,
+      )
+    }
+    if (rawSig) {
+      let parsedSig
+      try {
+        parsedSig = JSON.parse(rawSig.toString('utf8'))
+      } catch (cause) {
+        throw new Error(`snapshot signature for ${channel} is invalid JSON`, { cause })
+      }
+      parseSignatureEnvelope(parsedSig)
+    }
   }
   if (rawV1) {
-    atomicWriteBytes(join(snapDir, 'api', 'desktop', `version-${channel}.json`), rawV1)
+    let parsedV1
+    try {
+      parsedV1 = JSON.parse(rawV1.toString('utf8'))
+    } catch (cause) {
+      throw new Error(`snapshot v1 for ${channel} is invalid JSON`, { cause })
+    }
+    if (parsedV1?.version !== liveManifest.version) {
+      throw new Error(
+        `snapshot v1 version drift for ${channel}: expected ${liveManifest.version}, got ${String(parsedV1?.version)}`,
+      )
+    }
+  }
+  if (rawV2) {
+    atomicWriteBytes(snapV2Path, rawV2)
+    if (rawSig) {
+      atomicWriteBytes(snapSigPath, rawSig)
+    } else {
+      rmSync(snapSigPath, { force: true })
+    }
+  } else {
+    rmSync(snapV2Path, { force: true })
+    rmSync(snapSigPath, { force: true })
+  }
+  if (rawV1) {
+    atomicWriteBytes(snapV1Path, rawV1)
+  } else {
+    rmSync(snapV1Path, { force: true })
   }
   if (!rawV2 && !rawV1) return null
   return snapDir
@@ -902,12 +974,36 @@ export async function planStopBleed({
 }
 
 function runCommandOrThrow(command, args, { cwd, env }) {
-  const res = spawnSync(command, args, { cwd, env, encoding: 'utf8', timeout: 30 * 60 * 1000 })
-  if (res.error) throw res.error
-  if (res.status !== 0) {
-    throw new Error(`${command} ${args.join(' ')} exited ${String(res.status)}\n${(res.stderr || res.stdout || '').trim()}`)
-  }
-  return res.stdout
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      child.kill('SIGKILL')
+      rejectPromise(new Error(`${command} ${args.join(' ')} timed out after 1800000ms`))
+    }, 30 * 60 * 1000)
+    child.stdout.on('data', chunk => { stdout += String(chunk) })
+    child.stderr.on('data', chunk => { stderr += String(chunk) })
+    child.on('error', error => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      rejectPromise(error)
+    })
+    child.on('close', status => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (status !== 0) {
+        rejectPromise(new Error(`${command} ${args.join(' ')} exited ${String(status)}\n${(stderr || stdout).trim()}`))
+        return
+      }
+      resolvePromise(stdout)
+    })
+  })
 }
 
 export async function executePlan({
@@ -916,6 +1012,7 @@ export async function executePlan({
   dryRun = false,
   skipPurge = false,
   ledgerDir,
+  env: extraEnv,
 } = {}) {
   if (!planPath) throw new Error('--plan is required for execute-plan')
   if (!confirmHumanApproval) {
@@ -930,9 +1027,17 @@ export async function executePlan({
   }
 
   const resolvedLedger = resolveLedgerDir(ledgerDir)
+  const priorExecution = findExecutedApproval(resolvedLedger, expectedHash)
+  if (priorExecution) {
+    const when = priorExecution.executedAt ? ` at ${priorExecution.executedAt}` : ''
+    throw new Error(
+      `replay blocked: approvalHash ${expectedHash} was already ${String(priorExecution.status || 'executed')}${when}; generate a fresh plan`,
+    )
+  }
+
   const r2Script = join(APP_ROOT, 'scripts', 'r2-dist-sync.mjs')
   const purgeScript = join(APP_ROOT, 'scripts', 'cf-purge-cache.mjs')
-  const env = { ...process.env, OMNIMUX_DIST_BASE_URL: plan.baseUrl ?? DEFAULT_BASE_URL }
+  const env = { ...process.env, ...(extraEnv ?? {}), OMNIMUX_DIST_BASE_URL: plan.baseUrl ?? DEFAULT_BASE_URL }
 
   const buildPromoteArgs = (rec) => {
     const metadataDir = join(plan.stagedDir, 'api', 'desktop')
@@ -983,6 +1088,12 @@ export async function executePlan({
         throw new Error(`staged manifest file tampered for ${key}: ${stagedFile}`)
       }
     }
+    if (!plan.signed) {
+      const unexpectedSigPath = `${plan.stagedFiles.v2}.sig`
+      if (existsSync(unexpectedSigPath)) {
+        throw new Error(`unexpected staged signature file present for unsigned plan: ${unexpectedSigPath}`)
+      }
+    }
   }
 
   if (dryRun) {
@@ -1011,60 +1122,127 @@ export async function executePlan({
     }
   }
 
-  if (plan.planType === 'promote') {
-    runCommandOrThrow(process.execPath, buildPromoteArgs(promoteRec), { cwd: APP_ROOT, env })
-    if (!skipPurge && !plan.partial) {
-      runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.version], { cwd: APP_ROOT, env })
+  const markerPath = executedApprovalMarkerPath(resolvedLedger, expectedHash)
+  mkdirSync(dirname(markerPath), { recursive: true })
+  try {
+    writeFileSync(
+      markerPath,
+      `${JSON.stringify({
+        status: 'in-progress',
+        approvalHash: expectedHash,
+        planType: plan.planType,
+        channel: plan.channel,
+        version: plan.version ?? plan.targetVersion,
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+      }, null, 2)}\n`,
+      { flag: 'wx' },
+    )
+  } catch (error) {
+    if (error?.code === 'EEXIST') {
+      throw new Error(`replay blocked: approvalHash ${expectedHash} is already in progress or executed; generate a fresh plan`, { cause: error })
     }
-    if (!plan.partial) {
-      const updatedPromotions = [
-        ...(promoteRec.promotions ?? []),
-        {
-          channel: plan.channel,
-          rolloutPercentage: plan.rolloutPercentage,
-          approvalHash: expectedHash,
-          executedAt: new Date().toISOString(),
-        },
-      ]
-      atomicWriteJson(candidateRecordPath(resolvedLedger, plan.version), { ...promoteRec, promotions: updatedPromotions })
-    }
-  } else if (plan.planType === 'rollout') {
-    runCommandOrThrow(process.execPath, buildRolloutArgs(), { cwd: APP_ROOT, env })
-    if (!skipPurge) {
-      runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.version], { cwd: APP_ROOT, env })
-    }
-    const recPath = candidateRecordPath(resolvedLedger, plan.version)
-    const rec = readJsonIfExists(recPath)
-    if (rec) {
-      const updatedPromotions = [
-        ...(rec.promotions ?? []),
-        {
-          channel: plan.channel,
-          rolloutPercentage: plan.afterPercentage,
-          approvalHash: expectedHash,
-          executedAt: new Date().toISOString(),
-        },
-      ]
-      atomicWriteJson(recPath, { ...rec, promotions: updatedPromotions })
-    }
-  } else if (plan.planType === 'stop-bleed') {
-    runCommandOrThrow(process.execPath, buildStopBleedArgs(), { cwd: APP_ROOT, env })
-    if (!skipPurge) {
-      runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.targetVersion], { cwd: APP_ROOT, env })
-    }
-  } else {
-    throw new Error(`unknown planType: ${String(plan.planType)}`)
+    throw error
   }
 
+  let r2Completed = false
+  try {
+    if (plan.planType === 'promote') {
+      await runCommandOrThrow(process.execPath, buildPromoteArgs(promoteRec), { cwd: APP_ROOT, env })
+      r2Completed = true
+      if (!skipPurge && !plan.partial) {
+        await runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.version], { cwd: APP_ROOT, env })
+      }
+      if (!plan.partial) {
+        const updatedPromotions = [
+          ...(promoteRec.promotions ?? []),
+          {
+            channel: plan.channel,
+            rolloutPercentage: plan.rolloutPercentage,
+            approvalHash: expectedHash,
+            executedAt: new Date().toISOString(),
+          },
+        ]
+        atomicWriteJson(candidateRecordPath(resolvedLedger, plan.version), { ...promoteRec, promotions: updatedPromotions })
+      }
+    } else if (plan.planType === 'rollout') {
+      await runCommandOrThrow(process.execPath, buildRolloutArgs(), { cwd: APP_ROOT, env })
+      r2Completed = true
+      if (!skipPurge) {
+        await runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.version], { cwd: APP_ROOT, env })
+      }
+      const recPath = candidateRecordPath(resolvedLedger, plan.version)
+      const rec = readJsonIfExists(recPath)
+      if (rec) {
+        const updatedPromotions = [
+          ...(rec.promotions ?? []),
+          {
+            channel: plan.channel,
+            rolloutPercentage: plan.afterPercentage,
+            approvalHash: expectedHash,
+            executedAt: new Date().toISOString(),
+          },
+        ]
+        atomicWriteJson(recPath, { ...rec, promotions: updatedPromotions })
+      }
+    } else if (plan.planType === 'stop-bleed') {
+      await runCommandOrThrow(process.execPath, buildStopBleedArgs(), { cwd: APP_ROOT, env })
+      r2Completed = true
+      if (!skipPurge) {
+        await runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.targetVersion], { cwd: APP_ROOT, env })
+      }
+    } else {
+      throw new Error(`unknown planType: ${String(plan.planType)}`)
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    appendAudit(resolvedLedger, {
+      event: 'plan-execution-failed',
+      planType: plan.planType,
+      channel: plan.channel,
+      version: plan.version ?? plan.targetVersion,
+      approvalHash: expectedHash,
+      planPath: resolvedPlanPath,
+      r2Uploaded: r2Completed,
+      error: message,
+    })
+    if (r2Completed) {
+      writeApprovalMarker(markerPath, {
+        status: 'partial-executed',
+        approvalHash: expectedHash,
+        planType: plan.planType,
+        channel: plan.channel,
+        version: plan.version ?? plan.targetVersion,
+        r2Uploaded: true,
+        purgeFailed: true,
+        failedAt: new Date().toISOString(),
+        error: message,
+      })
+    } else {
+      rmSync(markerPath, { force: true })
+    }
+    throw error
+  }
+
+  const executedAt = new Date().toISOString()
   if (!plan.partial) {
     atomicWriteJson(join(resolvedLedger, 'channels', plan.channel, 'state.json'), {
       channel: plan.channel,
       activeVersion: plan.version ?? plan.targetVersion,
       lastPlanType: plan.planType,
       lastApprovalHash: expectedHash,
-      updatedAt: new Date().toISOString(),
+      updatedAt: executedAt,
     })
   }
+  writeApprovalMarker(markerPath, {
+    status: 'executed',
+    approvalHash: expectedHash,
+    planType: plan.planType,
+    channel: plan.channel,
+    version: plan.version ?? plan.targetVersion,
+    planPath: resolvedPlanPath,
+    executedAt,
+  })
   appendAudit(resolvedLedger, {
     event: 'plan-executed',
     dryRun: false,

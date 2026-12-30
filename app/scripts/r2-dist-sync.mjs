@@ -40,6 +40,30 @@ const ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID
 const BUCKET_NAME = process.env.CLOUDFLARE_R2_BUCKET || 'omnimux-dist'
 const CDN_BASE_URL = process.env.OMNIMUX_DIST_BASE_URL || 'https://dl.omnimux.ai'
 
+const DEFAULT_CLOUDFLARE_API_BASE_URL = 'https://api.cloudflare.com/client/v4'
+
+/**
+ * Allow overriding the Cloudflare API origin strictly with loopback HTTP servers
+ * for offline subprocess verification; reject all other origins so bearer tokens
+ * cannot be redirected to untrusted hosts.
+ */
+export function resolveCloudflareApiBaseUrl(rawOverride = process.env.CLOUDFLARE_API_BASE_URL) {
+  const trimmed = typeof rawOverride === 'string' ? rawOverride.trim() : ''
+  if (!trimmed) return DEFAULT_CLOUDFLARE_API_BASE_URL
+  let parsed
+  try {
+    parsed = new URL(trimmed)
+  } catch (cause) {
+    throw new Error(`CLOUDFLARE_API_BASE_URL is not a valid URL: ${trimmed}`, { cause })
+  }
+  const isOfficial = parsed.protocol === 'https:' && parsed.hostname === 'api.cloudflare.com'
+  const isLoopback = parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')
+  if (!isOfficial && !isLoopback) {
+    throw new Error('CLOUDFLARE_API_BASE_URL must target https://api.cloudflare.com or loopback http://127.0.0.1 / http://localhost')
+  }
+  return trimmed.replace(/\/+$/u, '')
+}
+
 /**
  * Resolve the Cloudflare account ID from the environment.
  *
@@ -80,7 +104,7 @@ function resolveCloudflareToken() {
  * 列出 R2 存储桶中的所有对象
  */
 async function listBucketObjects(token) {
-  const url = `https://api.cloudflare.com/client/v4/accounts/${resolveAccountId()}/r2/buckets/${BUCKET_NAME}/objects`
+  const url = `${resolveCloudflareApiBaseUrl()}/accounts/${resolveAccountId()}/r2/buckets/${BUCKET_NAME}/objects`
   const res = await fetch(url, {
     headers: { Authorization: `Bearer ${token}` },
   })
@@ -102,9 +126,10 @@ async function resolveR2S3Credentials(token) {
     cachedS3Creds = { accessKeyId: process.env.R2_ACCESS_KEY_ID, secretAccessKey }
     return cachedS3Creds
   }
+  const apiBase = resolveCloudflareApiBaseUrl()
   const verifyUrls = [
-    `https://api.cloudflare.com/client/v4/accounts/${resolveAccountId()}/tokens/verify`,
-    'https://api.cloudflare.com/client/v4/user/tokens/verify',
+    `${apiBase}/accounts/${resolveAccountId()}/tokens/verify`,
+    `${apiBase}/user/tokens/verify`,
   ]
   for (const url of verifyUrls) {
     try {
@@ -170,7 +195,7 @@ async function uploadObjectToR2(token, key, filePath, maxRetries = 3) {
 
       const buffer = readFileSync(filePath)
       const encodedKey = encodeURIComponent(key).replace(/%2F/g, '/')
-      const url = `https://api.cloudflare.com/client/v4/accounts/${resolveAccountId()}/r2/buckets/${BUCKET_NAME}/objects/${encodedKey}`
+      const url = `${resolveCloudflareApiBaseUrl()}/accounts/${resolveAccountId()}/r2/buckets/${BUCKET_NAME}/objects/${encodedKey}`
 
       const res = await fetch(url, {
         method: 'PUT',
