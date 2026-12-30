@@ -25,19 +25,11 @@ import { isImeComposing } from './a11y-helpers.js'
 import { BotAvatar } from './avatar-art.jsx'
 import { BotAgentPicker } from './BotAgentPicker.jsx'
 import { BotAvatarPopover } from './BotAvatarPopover.jsx'
-import { FolderLayersGlyph, FolderPlusGlyph } from './BotFolderCard.jsx'
+import { FolderLayersGlyph, FolderPlusGlyph, SECTION_COLOR_KEYS } from './BotFolderCard.jsx'
 import { BotProjectPopover } from './BotProjectPopover.jsx'
 import { BotTemplatesDialog } from './BotTemplatesDialog.jsx'
 import { PermissionPicker } from './PermissionPicker.jsx'
 import { isNeverPermissionPreset } from './store.js'
-
-const SECTION_COLOR_KEYS = Object.freeze({
-  blue: 'colorBlue',
-  orange: 'colorOrange',
-  green: 'colorGreen',
-  violet: 'colorViolet',
-  rose: 'colorRose',
-})
 
 export function useBotCommand(run) {
   const inFlight = useRef(false)

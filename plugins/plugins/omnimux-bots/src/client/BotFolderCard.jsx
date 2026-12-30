@@ -11,6 +11,14 @@ import {
 import { SECTION_NAME_MAX } from '../protocol.js'
 import { isImeComposing } from './a11y-helpers.js'
 
+export const SECTION_COLOR_KEYS = Object.freeze({
+  blue: 'colorBlue',
+  orange: 'colorOrange',
+  green: 'colorGreen',
+  violet: 'colorViolet',
+  rose: 'colorRose',
+})
+
 export function FolderLayersGlyph({ size = 18 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
