@@ -164,34 +164,34 @@ export function buildWoolDefsMarkup() {
   }
   const gradients = [
     '<linearGradient id="omx-wool-button" x2="5%" y2="100%">'
-      + '<stop offset="0%" stop-color="rgb(255, 253, 241)"/>'
-      + '<stop offset="52%" stop-color="rgb(247, 238, 219)"/>'
-      + '<stop offset="100%" stop-color="rgb(213, 200, 178)"/>'
+      + '<stop offset="0%" stop-color="rgb(255, 253, 241)"/>' // exempt-ui03: SVG 纽扣眼立体渐变高光停靠点
+      + '<stop offset="52%" stop-color="rgb(247, 238, 219)"/>' // exempt-ui03: SVG 纽扣眼立体渐变主色停靠点
+      + '<stop offset="100%" stop-color="rgb(213, 200, 178)"/>' // exempt-ui03: SVG 纽扣眼立体渐变阴影停靠点
       + '</linearGradient>',
     '<linearGradient id="omx-wool-button-dark" x2="5%" y2="100%">'
-      + '<stop offset="0%" stop-color="rgb(88, 81, 90)"/>'
-      + '<stop offset="52%" stop-color="rgb(53, 47, 55)"/>'
-      + '<stop offset="100%" stop-color="rgb(33, 28, 37)"/>'
+      + '<stop offset="0%" stop-color="rgb(88, 81, 90)"/>' // exempt-ui03: SVG 深色纽扣眼立体渐变高光停靠点
+      + '<stop offset="52%" stop-color="rgb(53, 47, 55)"/>' // exempt-ui03: SVG 深色纽扣眼立体渐变主色停靠点
+      + '<stop offset="100%" stop-color="rgb(33, 28, 37)"/>' // exempt-ui03: SVG 深色纽扣眼立体渐变阴影停靠点
       + '</linearGradient>',
     '<radialGradient id="omx-wool-glow-running" cx="50%" cy="50%" r="50%">'
-      + '<stop offset="0%" stop-color="rgb(140, 240, 210)" stop-opacity="0.95"/>'
-      + '<stop offset="45%" stop-color="rgb(55, 200, 156)" stop-opacity="0.45"/>'
-      + '<stop offset="100%" stop-color="rgb(55, 200, 156)" stop-opacity="0"/>'
+      + '<stop offset="0%" stop-color="rgb(140, 240, 210)" stop-opacity="0.95"/>' // exempt-ui03: SVG 运行态头顶光晕核心
+      + '<stop offset="45%" stop-color="rgb(55, 200, 156)" stop-opacity="0.45"/>' // exempt-ui03: SVG 运行态头顶光晕过渡
+      + '<stop offset="100%" stop-color="rgb(55, 200, 156)" stop-opacity="0"/>' // exempt-ui03: SVG 运行态头顶光晕边缘
       + '</radialGradient>',
     '<radialGradient id="omx-wool-glow-waitingApproval" cx="50%" cy="50%" r="50%">'
-      + '<stop offset="0%" stop-color="rgb(254, 240, 138)" stop-opacity="1"/>'
-      + '<stop offset="45%" stop-color="rgb(245, 158, 11)" stop-opacity="0.54"/>'
-      + '<stop offset="100%" stop-color="rgb(245, 158, 11)" stop-opacity="0"/>'
+      + '<stop offset="0%" stop-color="rgb(254, 240, 138)" stop-opacity="1"/>' // exempt-ui03: SVG 待确认头顶光晕核心
+      + '<stop offset="45%" stop-color="rgb(245, 158, 11)" stop-opacity="0.54"/>' // exempt-ui03: SVG 待确认头顶光晕过渡
+      + '<stop offset="100%" stop-color="rgb(245, 158, 11)" stop-opacity="0"/>' // exempt-ui03: SVG 待确认头顶光晕边缘
       + '</radialGradient>',
     '<radialGradient id="omx-wool-glow-done" cx="50%" cy="50%" r="50%">'
-      + '<stop offset="0%" stop-color="rgb(187, 247, 208)" stop-opacity="0.98"/>'
-      + '<stop offset="45%" stop-color="rgb(34, 197, 94)" stop-opacity="0.45"/>'
-      + '<stop offset="100%" stop-color="rgb(34, 197, 94)" stop-opacity="0"/>'
+      + '<stop offset="0%" stop-color="rgb(187, 247, 208)" stop-opacity="0.98"/>' // exempt-ui03: SVG 完成态头顶光晕核心
+      + '<stop offset="45%" stop-color="rgb(34, 197, 94)" stop-opacity="0.45"/>' // exempt-ui03: SVG 完成态头顶光晕过渡
+      + '<stop offset="100%" stop-color="rgb(34, 197, 94)" stop-opacity="0"/>' // exempt-ui03: SVG 完成态头顶光晕边缘
       + '</radialGradient>',
     '<radialGradient id="omx-wool-glow-failed" cx="50%" cy="50%" r="50%">'
-      + '<stop offset="0%" stop-color="rgb(254, 202, 202)" stop-opacity="0.98"/>'
-      + '<stop offset="45%" stop-color="rgb(239, 68, 68)" stop-opacity="0.54"/>'
-      + '<stop offset="100%" stop-color="rgb(239, 68, 68)" stop-opacity="0"/>'
+      + '<stop offset="0%" stop-color="rgb(254, 202, 202)" stop-opacity="0.98"/>' // exempt-ui03: SVG 失败态头顶光晕核心
+      + '<stop offset="45%" stop-color="rgb(239, 68, 68)" stop-opacity="0.54"/>' // exempt-ui03: SVG 失败态头顶光晕过渡
+      + '<stop offset="100%" stop-color="rgb(239, 68, 68)" stop-opacity="0"/>' // exempt-ui03: SVG 失败态头顶光晕边缘
       + '</radialGradient>',
   ]
   return `<defs>${filters.join('')}${gradients.join('')}</defs>`
