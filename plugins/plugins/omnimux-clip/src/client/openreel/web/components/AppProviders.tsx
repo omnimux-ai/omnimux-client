@@ -12,7 +12,7 @@ export function AppProviders({ children, active = true }: { children: ReactNode;
     if (active) applyOpenReelTheme(isDark);
   }, [active, isDark]);
   return (
-    <TooltipProvider delayDuration={350}>
+    <TooltipProvider delayDuration={180} skipDelayDuration={260} disableHoverableContent>
       {children}
       {active && <PluginManagerHost />}
     </TooltipProvider>

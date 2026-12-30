@@ -317,4 +317,15 @@ describe('batch2 HTTP media security and retry-canvas route', () => {
       )
     }
   })
+
+  it('exposes positive integer systemMemoryBytes from GET /health', async () => {
+    const { handler } = setupHost()
+    const req = makeReq('GET', '/omnimux-clip/api/health')
+    const res = fakeRes()
+    await handler(req, res)
+    assert.equal(res.state.status, 200)
+    const body = res.json()
+    assert.equal(body.clip, true)
+    assert.ok(Number.isSafeInteger(body.systemMemoryBytes) && body.systemMemoryBytes > 0, `unexpected systemMemoryBytes: ${body.systemMemoryBytes}`)
+  })
 })

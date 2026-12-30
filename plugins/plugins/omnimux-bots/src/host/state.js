@@ -61,6 +61,7 @@ const input = z.discriminatedUnion('action', [
     permission: z.string().max(64).optional(),
     extraDirs: z.array(dirPath).max(8).optional(),
     skillDirs: z.array(dirPath).max(8).optional(),
+    envProfileId: z.union([id, z.literal(''), z.null()]).optional(),
     sectionId: z.union([id, z.null()]).optional(),
     section: optionalLabel.optional(),
     main: z.boolean().optional(),
@@ -90,6 +91,7 @@ const input = z.discriminatedUnion('action', [
     workDir: nullableDirPath.optional(),
     extraDirs: z.array(dirPath).max(8).optional(),
     skillDirs: z.array(dirPath).max(8).optional(),
+    envProfileId: z.union([id, z.literal(''), z.null()]).optional(),
     sectionId: z.union([id, z.literal(''), z.null()]).optional(),
     section: optionalLabel.optional(),
     private: z.boolean().optional(),
@@ -227,6 +229,7 @@ const bot = z.strictObject({
   permission: z.string().max(64).optional(),
   extraDirs: z.array(z.string().min(1)).max(8).optional(),
   skillDirs: z.array(z.string().min(1)).max(8).optional(),
+  envProfileId: z.union([id, z.null()]).optional(),
   sectionId: z.union([id, z.null()]).optional(),
   private: z.boolean().optional(),
   createdBy: z.union([z.string().max(160), z.null()]).optional(),
@@ -261,6 +264,7 @@ const room = z.strictObject({
   workDir: z.string().min(1).optional(),
   extraDirs: z.array(z.string().min(1)).max(8).optional(),
   skillDirs: z.array(z.string().min(1)).max(8).optional(),
+  envProfileId: z.union([id, z.null()]).optional(),
   permission: z.string().max(64).optional(),
   sectionId: z.union([id, z.null()]).optional(),
   sessions: z.record(id, id).optional(),
@@ -299,6 +303,60 @@ const operation = z.strictObject({
   outcome: z.enum(['done', 'failed', 'stopped']).optional(),
   force: z.boolean().optional(),
 })
+const envProfileProbeSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    id,
+    label,
+    kind: z.literal('binary'),
+    target: z.string().min(1).max(4096),
+    versionArgs: z.array(z.string().max(120)).max(6),
+    expectedSubstr: z.string().max(120).optional(),
+  }),
+  z.strictObject({
+    id,
+    label,
+    kind: z.literal('python_module'),
+    pythonPath: z.string().min(1).max(4096),
+    module: z.string().min(1).max(200),
+  }),
+  z.strictObject({
+    id,
+    label,
+    kind: z.literal('path_exists'),
+    path: z.string().min(1).max(4096),
+    entryType: z.enum(['any', 'file', 'dir']),
+  }),
+])
+const envProfileProbeResultSchema = z.strictObject({
+  id,
+  label,
+  kind: z.enum(['binary', 'python_module', 'path_exists']),
+  ok: z.boolean(),
+  status: z.string().max(64),
+  message: z.string().max(1000),
+  resolvedPath: z.string().max(4096).optional(),
+  durationMs: z.number().nonnegative(),
+})
+const envProfileLastCheckSchema = z.strictObject({
+  profileId: id,
+  profileName: label,
+  checkedAt: z.number().int().nonnegative(),
+  status: z.enum(['unchecked', 'ready', 'failed']),
+  passed: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(),
+  probes: z.array(envProfileProbeResultSchema).max(12),
+})
+const envProfileSchema = z.strictObject({
+  id,
+  name: label,
+  description: z.string().max(500).optional(),
+  pathPrepend: z.array(dirPath).max(8),
+  envVars: z.record(z.string().max(160), z.string().max(2048)),
+  probes: z.array(envProfileProbeSchema).max(12),
+  updatedAt: z.number().int().nonnegative(),
+  lastCheck: envProfileLastCheckSchema.optional(),
+})
 const state = z.strictObject({
   revision: z.number().int().nonnegative(),
   bots: z.record(id, bot),
@@ -306,6 +364,7 @@ const state = z.strictObject({
   mainBotIds: z.array(id).optional(),
   sections: z.array(section).optional(),
   rooms: z.record(id, room).optional(),
+  envProfiles: z.record(id, envProfileSchema).optional(),
   relayPending: z.record(z.string().regex(/^native-[0-9a-f]{48}$/u), z.strictObject({
     id: z.string().regex(/^native-[0-9a-f]{48}$/u),
     roomId: id,
@@ -339,6 +398,7 @@ export const INITIAL_STATE = {
   mainBotIds: [],
   sections: [],
   rooms: {},
+  envProfiles: {},
   privateArchives: [],
   localAgents: {},
   prefs: {},
@@ -378,6 +438,7 @@ export function migrateStateV1ToV2(rawState, { resolveWorkspacePath } = {}) {
 
   next.sections ??= []
   next.rooms ??= {}
+  next.envProfiles ??= {}
   next.privateArchives ??= []
   next.localAgents ??= {}
   next.prefs ??= {}

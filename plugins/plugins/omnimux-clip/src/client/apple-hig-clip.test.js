@@ -4,8 +4,11 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import postcss from 'postcss'
+import { readHostNonFullscreenSplit } from './useHostNonFullscreenSplit.js'
+import { splitShortcutLabel } from './theme/splitShortcutLabel.js'
 
 const CLIENT_DIR = dirname(fileURLToPath(import.meta.url))
+const OPENREEL_UI_DIR = join(CLIENT_DIR, 'openreel', 'ui')
 const EDITOR_DIR = join(CLIENT_DIR, 'openreel', 'web', 'components', 'editor')
 const APPLE_CSS_PATH = join(CLIENT_DIR, 'theme', 'apple-hig.css')
 const STUDIO_TAB_PATH = join(CLIENT_DIR, 'OpenReelStudioTab.jsx')
@@ -158,4 +161,117 @@ test('apple-hig.css hides idle transition handles by default without gating on h
   assert.equal(hoverHoverWrapped, false, 'idle transition handle hiding must not be gated inside @media (hover: hover)')
   assert.equal(defaultHidden, true, 'idle transition handles must default to opacity: 0 for desktop and headless Chromium')
   assert.equal(coarseTouchVisible, true, 'coarse touch devices must keep idle transition handles visible at opacity: 0.7')
+})
+
+test('readHostNonFullscreenSplit distinguishes split non-fullscreen, fullscreen, and closed rightbar', () => {
+  const makeDoc = (attrs) => {
+    const map = new Map(Object.entries(attrs))
+    return {
+      documentElement: {
+        getAttribute: (name) => map.get(name) ?? null,
+      },
+    }
+  }
+  assert.equal(
+    readHostNonFullscreenSplit(makeDoc({ 'data-omnimux-rightbar-open': 'true' })),
+    true,
+  )
+  assert.equal(
+    readHostNonFullscreenSplit(makeDoc({ 'data-omnimux-rightbar-open': 'true', 'data-omnimux-rightbar-fullscreen': 'false' })),
+    true,
+  )
+  assert.equal(
+    readHostNonFullscreenSplit(makeDoc({ 'data-omnimux-rightbar-open': 'true', 'data-omnimux-rightbar-fullscreen': 'true' })),
+    false,
+  )
+  assert.equal(
+    readHostNonFullscreenSplit(makeDoc({ 'data-omnimux-rightbar-fullscreen': 'false' })),
+    false,
+  )
+  assert.equal(readHostNonFullscreenSplit(null), false)
+})
+
+test('splitShortcutLabel extracts ASCII keyboard shortcuts while preserving Chinese explanatory parentheses', () => {
+  assert.deepEqual(splitShortcutLabel('选择工具 (V)'), { title: '选择工具', shortcut: 'V' })
+  assert.deepEqual(splitShortcutLabel('撤销 (⌘Z)'), { title: '撤销', shortcut: '⌘Z' })
+  assert.deepEqual(splitShortcutLabel('重做 (⇧⌘Z)'), { title: '重做', shortcut: '⇧⌘Z' })
+  assert.deepEqual(splitShortcutLabel('跳至开头 (Home)'), { title: '跳至开头', shortcut: 'Home' })
+  assert.deepEqual(splitShortcutLabel('播放 (Space)'), { title: '播放', shortcut: 'Space' })
+  assert.deepEqual(splitShortcutLabel('删除 (Del)'), { title: '删除', shortcut: 'Del' })
+  assert.deepEqual(splitShortcutLabel('波纹删除 (Shift+Del)'), { title: '波纹删除', shortcut: 'Shift+Del' })
+  assert.deepEqual(
+    splitShortcutLabel('已保存（工程保存在此设备上）'),
+    { title: '已保存（工程保存在此设备上）', shortcut: null },
+  )
+  assert.deepEqual(splitShortcutLabel('AI 剪辑'), { title: 'AI 剪辑', shortcut: null })
+})
+
+test('non-fullscreen icon-first & unified ClipTooltip seams avoid clipped data-tip and duplicate native titles', () => {
+  const tooltipTsx = stripComments(readFileSync(join(OPENREEL_UI_DIR, 'components', 'tooltip.tsx'), 'utf8'))
+  const providersTsx = stripComments(readFileSync(join(CLIENT_DIR, 'openreel', 'web', 'components', 'AppProviders.tsx'), 'utf8'))
+  const saveTsx = stripComments(readFileSync(join(EDITOR_DIR, 'WorkspaceSaveStatus.tsx'), 'utf8'))
+  const exportTsx = stripComments(readFileSync(join(EDITOR_DIR, 'EditorExportControl.tsx'), 'utf8'))
+  const toolbarTsx = stripComments(readFileSync(join(EDITOR_DIR, 'Toolbar.tsx'), 'utf8'))
+  const transportTsx = stripComments(readFileSync(join(EDITOR_DIR, 'PreviewTransportControls.tsx'), 'utf8'))
+  const previewTsx = stripComments(readFileSync(join(EDITOR_DIR, 'Preview.tsx'), 'utf8'))
+  const timelineTsx = stripComments(readFileSync(join(EDITOR_DIR, 'Timeline.tsx'), 'utf8'))
+  const editorIfc = stripComments(readFileSync(join(EDITOR_DIR, 'EditorInterface.tsx'), 'utf8'))
+  const bridgeTsx = stripComments(readFileSync(join(EDITOR_DIR, 'AssetBridgeControls.tsx'), 'utf8'))
+  const drawerJsx = stripComments(readFileSync(join(CLIENT_DIR, 'simple-mode', 'ClipDrawerToggle.jsx'), 'utf8'))
+  const aiBtnJsx = stripComments(readFileSync(join(CLIENT_DIR, 'live', 'ClipAiEditButton.jsx'), 'utf8'))
+  const recipeTsx = stripComments(readFileSync(join(CLIENT_DIR, 'recipes', 'ClipExportRecipeButton.tsx'), 'utf8'))
+
+  assert.match(tooltipTsx, /EditorRadixPortal/)
+  assert.match(tooltipTsx, /collisionPadding\s*=\s*8/)
+  assert.match(tooltipTsx, /clip-tooltip-content/)
+  assert.match(providersTsx, /delayDuration=\{180\}/)
+  assert.match(providersTsx, /skipDelayDuration=\{260\}/)
+
+  assert.match(saveTsx, /workspace-saved-label/)
+  assert.match(saveTsx, /data-save-status=\{status\}/)
+  assert.equal(/\btitle=/.test(saveTsx), false, 'WorkspaceSaveStatus must not keep duplicate native title')
+
+  assert.match(exportTsx, /workspace-export-label/)
+  assert.equal(/\btitle=/.test(exportTsx), false, 'EditorExportControl must not keep duplicate native title')
+  assert.match(exportTsx, /aria-label=\{ariaLabel\}/)
+
+  assert.match(toolbarTsx, /workspace-share-label/)
+  assert.match(toolbarTsx, /<Archive\b/)
+  assert.equal(/workspace-share"[^>]*\btitle=/.test(toolbarTsx), false)
+
+  assert.equal(/\btitle=/.test(transportTsx), false, 'PreviewTransportControls must not keep duplicate native title')
+  assert.match(transportTsx, /Play \(Space\)/)
+  assert.match(transportTsx, /Pause \(Space\)/)
+  const previewToolsMatch = /<div\s+data-preview-tools\b[\s\S]*?<\/div>/.exec(previewTsx)
+  assert.ok(previewToolsMatch, 'Preview.tsx must render data-preview-tools container')
+  assert.equal(/\btitle=/.test(previewToolsMatch[0]), false, 'data-preview-tools must not keep duplicate native title')
+
+  assert.equal(timelineTsx.includes('data-tip-bottom='), false, 'Timeline must replace clipped data-tip-bottom with ClipTooltip')
+  assert.match(timelineTsx, /workspace-track-trigger-label/)
+
+  assert.match(editorIfc, /editor-workspace-tab-label/)
+  assert.match(bridgeTsx, /clip-media-import-label/)
+  assert.equal(bridgeTsx.includes('<IconButton'), false, 'AssetBridgeControls Record button must avoid double Tooltip from dsh-ui-kit IconButton')
+  assert.match(bridgeTsx, /<ClipTooltip[^>]*wrapTrigger/)
+  assert.match(timelineTsx, /<ClipTooltip[^>]*wrapTrigger/)
+
+  assert.equal(drawerJsx.includes('<IconButton'), false, 'ClipDrawerToggle must avoid double Tooltip from dsh-ui-kit IconButton')
+  assert.equal(/\btitle=/.test(drawerJsx), false)
+  assert.equal(/\btitle=/.test(aiBtnJsx), false)
+  assert.equal(/\btitle=/.test(recipeTsx), false)
+
+  const clipTooltipSrc = stripComments(readFileSync(join(CLIENT_DIR, 'theme', 'ClipTooltip.jsx'), 'utf8'))
+  assert.match(clipTooltipSrc, /data-clip-pro-only=/)
+  assert.match(clipTooltipSrc, /clip-tooltip-anchor/)
+
+  const appleCss = readFileSync(APPLE_CSS_PATH, 'utf8')
+  const reducedMotionIdx = appleCss.indexOf('@media (prefers-reduced-motion: reduce)')
+  assert.ok(reducedMotionIdx >= 0)
+  assert.match(appleCss.slice(reducedMotionIdx), /\.clip-tooltip-content\s*\{[^}]*animation:\s*none/)
+
+  const studioSrc = readFileSync(STUDIO_TAB_PATH, 'utf8')
+  assert.match(studioSrc, /useHostNonFullscreenSplit/, 'OpenReelStudioTab must track host non-fullscreen split')
+  assert.match(studioSrc, /data-clip-non-fullscreen=/, 'OpenReelStudioTab must expose data-clip-non-fullscreen')
+  const stageSrc = readFileSync(CLIP_STAGE_PATH, 'utf8')
+  assert.equal(/useHostNonFullscreenSplit|data-clip-non-fullscreen=/.test(stageSrc), false, 'ClipStage must rely on container width instead of rightbar state')
 })

@@ -55,16 +55,25 @@ export const PRESSURE_THRESHOLDS = {
 
 const MIN_LIMIT_BYTES = 1 * GB;
 const MAX_LIMIT_BYTES = 3 * GB;
+const HIGH_RAM_THRESHOLD_BYTES = 16 * GB;
+const MAX_HIGH_RAM_LIMIT_BYTES = 6 * GB;
 const LIMIT_RAM_FRACTION = 0.3;
+const HIGH_RAM_INCREMENT_FRACTION = 0.15;
 const DEFAULT_SYSTEM_MEMORY_BYTES = 8 * GB;
 
 /**
- * Bytes the renderer may spend on decoded media before the preview degrades. 30 % of RAM, between 1 and
- * 3 GB: a 16 GB machine gets 3 GB (the 4 GB total-browser target minus the GPU and utility processes).
+ * Bytes the renderer may spend on decoded media before the preview degrades.
+ * Matches the 4K soak curve up to 16 GB (30% of RAM, clamped to 1–3 GB), and
+ * scales monotonically above 16 GB at 15% of extra RAM up to 6 GB on high-RAM desktops.
  */
 export function computeGovernorLimit(systemMemoryBytes: number | null | undefined): number {
   const ram = systemMemoryBytes && systemMemoryBytes > 0 ? systemMemoryBytes : DEFAULT_SYSTEM_MEMORY_BYTES;
-  return Math.floor(Math.min(MAX_LIMIT_BYTES, Math.max(MIN_LIMIT_BYTES, ram * LIMIT_RAM_FRACTION)));
+  if (ram <= HIGH_RAM_THRESHOLD_BYTES) {
+    return Math.floor(Math.min(MAX_LIMIT_BYTES, Math.max(MIN_LIMIT_BYTES, ram * LIMIT_RAM_FRACTION)));
+  }
+  return Math.floor(
+    Math.min(MAX_HIGH_RAM_LIMIT_BYTES, MAX_LIMIT_BYTES + (ram - HIGH_RAM_THRESHOLD_BYTES) * HIGH_RAM_INCREMENT_FRACTION),
+  );
 }
 
 /** Pure level transition with hysteresis. */
@@ -91,6 +100,10 @@ export function nextPressure(current: MemoryPressure, usageBytes: number, limitB
  * decoder at ~249 MB.
  */
 export const DECODER_BYTES_PER_PIXEL = 120;
+/** Source-resolution DPB/reorder pool share (30% of calibrated 120 B/px). */
+export const DECODER_DPB_BYTES_PER_PIXEL = 36;
+/** Output sink canvas / GPU upload surface share (70% of calibrated 120 B/px). */
+export const DECODER_SURFACE_BYTES_PER_PIXEL = 84;
 
 /** Share of the limit that open decoders alone may claim: the level at which pressure turns critical. */
 export const DECODER_BUDGET_SHARE = PRESSURE_THRESHOLDS.critical.enter;
@@ -98,6 +111,29 @@ export const DECODER_BUDGET_SHARE = PRESSURE_THRESHOLDS.critical.enter;
 export function estimateDecoderBytes(width: number, height: number): number {
   if (!(width > 0) || !(height > 0)) return 0;
   return Math.round(width * height * DECODER_BYTES_PER_PIXEL);
+}
+
+/**
+ * Estimates decoder memory when preview downscales output sink canvases below source resolution.
+ * Source DPB stays proportional to source pixels while sink/surface buffers scale with sink pixels.
+ * Equals `estimateDecoderBytes(sourceWidth, sourceHeight)` when full-resolution or sink size is omitted.
+ */
+export function estimatePlaybackDecoderBytes(
+  sourceWidth: number,
+  sourceHeight: number,
+  sinkWidth?: number,
+  sinkHeight?: number,
+): number {
+  if (!(sourceWidth > 0) || !(sourceHeight > 0)) return 0;
+  const sourcePixels = sourceWidth * sourceHeight;
+  const sinkPixels =
+    sinkWidth && sinkWidth > 0 && sinkHeight && sinkHeight > 0
+      ? Math.min(sourcePixels, sinkWidth * sinkHeight)
+      : sourcePixels;
+  return Math.round(
+    sourcePixels * DECODER_DPB_BYTES_PER_PIXEL +
+      sinkPixels * DECODER_SURFACE_BYTES_PER_PIXEL,
+  );
 }
 
 /**

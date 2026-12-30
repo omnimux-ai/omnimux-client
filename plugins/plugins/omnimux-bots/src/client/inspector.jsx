@@ -19,6 +19,7 @@ import {
 } from './commands.jsx'
 import { MemoryPanel } from './MemoryPanel.jsx'
 import { PermissionPicker } from './PermissionPicker.jsx'
+import { EnvProbeReadout } from './RuntimeEnvsPanel.jsx'
 import { TeamSettingsDialog } from './TeamSettingsDialog.jsx'
 import {
   approvalsForChat, askStateLabelKey, cancelCauseLabelKey,
@@ -46,7 +47,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const { tab } = useTabInfo()
   const sessionId = tab.navigation.params?.sessionId
   const snapshot = useBots(state => state)
-  const { bots = [], mainBotIds = [], sections = [], rooms = [], privateArchives = [], localAgents, waiting = {} } = snapshot
+  const { bots = [], mainBotIds = [], sections = [], rooms = [], privateArchives = [], envProfiles = [], localAgents, waiting = {} } = snapshot
   const match = ownSession(bots, sessionId)
   const statuses = useSessionStatus(state => state)
   const status = statuses?.get?.(sessionId)
@@ -76,6 +77,8 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const [extraDirInput, setExtraDirInput] = useState('')
   const [skillDirInput, setSkillDirInput] = useState('')
   const [skillScanState, setSkillScanState] = useState({ status: 'idle', skills: [], warnings: [], error: '' })
+  const [envCheckBusy, setEnvCheckBusy] = useState(false)
+  const [envCheckError, setEnvCheckError] = useState('')
   const [showAllNeedsYou, setShowAllNeedsYou] = useState(false)
   const [showAllRunning, setShowAllRunning] = useState(false)
   const [lastBotSyncStamp, setLastBotSyncStamp] = useState('')
@@ -87,6 +90,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const mountedRef = useRef(true)
   const scopeKeyRef = useRef(scopeKey)
   const scopeVersionRef = useRef(0)
+  const envCheckSeqRef = useRef(0)
   const taskInFlightRef = useRef(null)
   const skipBlurCommitRef = useRef(null)
   const extraDirsRef = useRef([])
@@ -103,6 +107,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   if (scopeKeyRef.current !== scopeKey) {
     scopeKeyRef.current = scopeKey
     scopeVersionRef.current += 1
+    envCheckSeqRef.current += 1
     taskInFlightRef.current = null
   }
 
@@ -131,6 +136,8 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     setExtraDirInput('')
     setSkillDirInput('')
     setSkillScanState({ status: 'idle', skills: [], warnings: [], error: '' })
+    setEnvCheckBusy(false)
+    setEnvCheckError('')
     setShowAllNeedsYou(false)
     setShowAllRunning(false)
   }
@@ -1140,6 +1147,43 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
           void submit({ action: 'updateBot', botId: bot.id, skillDirs: nextDirs })
         }
 
+        const envProfileOptions = [
+          { value: '', label: t('envProfileNone') },
+          ...(Array.isArray(envProfiles) ? envProfiles : []).map(item => ({ value: item.id, label: `${item.name} (${item.id})` })),
+        ]
+        if (bot.envProfileId && !envProfileOptions.some(item => item.value === bot.envProfileId)) {
+          envProfileOptions.push({ value: bot.envProfileId, label: bot.envProfileId })
+        }
+        const boundEnvProfile = (Array.isArray(envProfiles) ? envProfiles : []).find(item => item.id === bot.envProfileId)
+        const canCheckEnv = Boolean(bot.envProfileId && typeof botsClient?.checkEnvProfile === 'function')
+        const runEnvCheck = () => {
+          if (!canCheckEnv || envCheckBusy) return
+          const targetScopeKey = scopeKeyRef.current
+          const targetScopeVersion = scopeVersionRef.current
+          const checkSeq = ++envCheckSeqRef.current
+          setEnvCheckBusy(true)
+          setEnvCheckError('')
+          void Promise.resolve(botsClient.checkEnvProfile(bot.envProfileId))
+            .catch(err => {
+              if (
+                !mountedRef.current
+                || scopeKeyRef.current !== targetScopeKey
+                || scopeVersionRef.current !== targetScopeVersion
+                || envCheckSeqRef.current !== checkSeq
+              ) return
+              setEnvCheckError(t(errorKey(err?.code ?? 'internal')))
+            })
+            .finally(() => {
+              if (
+                !mountedRef.current
+                || scopeKeyRef.current !== targetScopeKey
+                || scopeVersionRef.current !== targetScopeVersion
+                || envCheckSeqRef.current !== checkSeq
+              ) return
+              setEnvCheckBusy(false)
+            })
+        }
+
         const runSkillScan = () => {
           if (!canScanSkills || skillScanState.status === 'loading') return
           const targetScopeKey = scopeKeyRef.current
@@ -1674,6 +1718,54 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
                   )}
                 </div>
               </div>
+              <div className="omx-inset-row omx-inset-row-stack" data-inset-row="true">
+                <div className="omx-bot-field">
+                  <div className="omx-bot-skill-head">
+                    <span className="omx-bot-field-label">{t('envProfileField')}</span>
+                    <div className="omx-task-actions">
+                      {canCheckEnv && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          loading={envCheckBusy}
+                          disabled={readOnly || envCheckBusy}
+                          onClick={runEnvCheck}
+                        >
+                          {envCheckBusy ? t('envProfileChecking') : t('envProfileCheck')}
+                        </Button>
+                      )}
+                      {botsClient && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => {
+                            setTeamSettingsTab('runtime-envs')
+                            setTeamSettingsOpen(true)
+                          }}
+                        >
+                          {t('envProfilesTab')}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  <DropdownSelect
+                    aria-label={t('envProfileField')}
+                    value={bot.envProfileId ?? ''}
+                    options={envProfileOptions}
+                    disabled={busy || readOnly}
+                    onChange={next => {
+                      envCheckSeqRef.current += 1
+                      setEnvCheckBusy(false)
+                      setEnvCheckError('')
+                      void submit({ action: 'updateBot', botId: bot.id, envProfileId: next || null })
+                    }}
+                  />
+                  {envCheckError && <div className="omx-bot-skill-error" role="alert">{envCheckError}</div>}
+                  {boundEnvProfile && <EnvProbeReadout lastCheck={boundEnvProfile.lastCheck} t={t} />}
+                </div>
+              </div>
             </InsetGroup>
           </>
         )
@@ -1809,6 +1901,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
       initialTab={teamSettingsTab}
       onClose={() => setTeamSettingsOpen(false)}
       privateArchives={privateArchives}
+      envProfiles={envProfiles}
       bots={bots}
       prefs={snapshot.prefs}
       botsClient={botsClient}

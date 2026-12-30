@@ -1,10 +1,12 @@
 import { MAX_EXTRA_DIRS } from '../protocol.js'
+import { renderRuntimeEnvContext } from './runtime-env.js'
 
 const TEAM_RULES = [
   '## How your Bot team works',
   '- Every Bot keeps its own long-lived conversation, role, instructions, model, and working folders.',
   '- Call omnimux_bot_list for live team status, models, sections, and visible groups.',
   '- Call omnimux_bot_workspace_skills to inspect bound skills and diagnostics before searching for skills manually; bind cross-workspace folders via skill_dirs on create or update.',
+  '- Call omnimux_bot_env to inspect or verify shared runtime environment profiles instead of writing interpreter paths into role instructions.',
   '- Call omnimux_bot_update for profile, instructions, model, effort, or folder edits (Main Bot only for other non-private Bots).',
   '- For 1v1 work: use omnimux_bot_delegate (in Bot chats, deliver_to is required: "me" returns tracked work here, "user" answers directly in target chat; in group chats, omit deliver_to), omnimux_bot_ask_back when blocked, omnimux_bot_answer_work to unblock, omnimux_bot_cancel_work to stop, and omnimux_bot_note for zero-wake FYI notes.',
   '- In groups: Main Bot manages groups (omnimux_bot_group_create/update/delete); use omnimux_bot_group_post and omnimux_bot_group_read across chats; @Name in Bot replies only highlights and never wakes another Bot. Use omnimux_bot_group_task/todo/goal for board tracking and omnimux_bot_read_own_chat to search earlier turns.',
@@ -107,7 +109,7 @@ export function resolveGroupPeerNames(owner, botOf) {
   return peers
 }
 
-export function mountBotPrompts(ctx, { ownerOf, isMain, extraDirsOfSession, botOf } = {}) {
+export function mountBotPrompts(ctx, { ownerOf, isMain, extraDirsOfSession, botOf, effectiveEnvProfileOf } = {}) {
   const promptSvc = ctx.systemPrompt ?? ctx.get?.('systemPrompt')
   if (typeof promptSvc?.section !== 'function') {
     return { globalRegistered: false, close() {} }
@@ -175,9 +177,24 @@ export function mountBotPrompts(ctx, { ownerOf, isMain, extraDirsOfSession, botO
       })
     : undefined
 
+  // Dynamic per-turn runtime env profile summary keeps static prompt prefixes cacheable.
+  const offRuntimeEnv = typeof promptSvc.context === 'function' && typeof effectiveEnvProfileOf === 'function'
+    ? promptSvc.context({
+        name: 'omnimux-bot-runtime-env',
+        order: 10320,
+        interpolate: false,
+        text: (context) => {
+          const hit = resolveActiveOwner(context)
+          if (!hit?.owner?.bot) return ''
+          return renderRuntimeEnvContext(effectiveEnvProfileOf(hit.id))
+        },
+      })
+    : undefined
+
   return {
     globalRegistered: true,
     close() {
+      offRuntimeEnv?.()
       offFirstRun?.()
       offIdentity?.()
       offExtraFolders?.()

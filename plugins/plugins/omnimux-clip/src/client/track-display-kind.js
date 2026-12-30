@@ -5,6 +5,8 @@
 const AUDIO_ROLES = new Set(['dialogue', 'music', 'effects', 'ambience'])
 const EXPLICIT_NON_VIDEO_TYPES = new Set(['audio', 'text', 'image', 'graphics'])
 const GRAPHIC_ITEM_KINDS = new Set(['shape', 'svg', 'sticker', 'motion', 'adjustment'])
+const DEFAULT_TRACK_NAME_PATTERN =
+  /^(?:Video|Audio|Text|Image|Graphics|Track|Captions?|Dialogue|Music|Effects?|FX|Ambience|Titles?|视频|音频|文字|文本|字幕|图片|图形|轨道|对白|音乐|音效|环境音|标题)(?:\s*\d+)?$/i
 
 export function classifyTrackDisplayKind({ type, role, items = [], hasVisual = false, hasAudio = false }) {
   if (role === 'captions') return 'text'
@@ -41,7 +43,8 @@ export function getTrackKindLabelKey(kind, role) {
   }
 }
 
-export function getTrackKindShortKey(kind) {
+export function getTrackKindShortKey(kind, role) {
+  if (kind === 'text' && role === 'captions') return 'Captions'
   switch (kind) {
     case 'audio':
       return 'Audio'
@@ -54,4 +57,17 @@ export function getTrackKindShortKey(kind) {
     default:
       return 'Video'
   }
+}
+
+export function isDefaultTrackName(name) {
+  const trimmed = typeof name === 'string' ? name.trim() : ''
+  return !trimmed || DEFAULT_TRACK_NAME_PATTERN.test(trimmed)
+}
+
+export function resolveTrackSourcePatchKind(trackType, displayKind) {
+  if (trackType === 'audio') return 'audio'
+  if ((trackType === 'video' || trackType === 'image') && (displayKind === 'video' || displayKind === 'image')) {
+    return 'video'
+  }
+  return null
 }

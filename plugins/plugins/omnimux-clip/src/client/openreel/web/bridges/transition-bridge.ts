@@ -324,6 +324,13 @@ class TransitionBridge {
     return undefined;
   }
 
+  getTransitionWindow(
+    transition: Transition,
+    clipA: Clip,
+  ): { start: number; end: number } | null {
+    return this.transitionEngine?.getTransitionWindow(transition, clipA) ?? null;
+  }
+
   /**
    * Get all transitions for a track
    *

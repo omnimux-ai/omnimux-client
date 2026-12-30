@@ -735,7 +735,7 @@ export function BotTree({
   const snapshot = useBots(state => state)
   const {
     phase, bots = [], mainBotIds = [], sections = [], rooms = [], roomRows = [], activeRoomId,
-    privateArchives = [], localAgents, readOnly = false, approvals = [], pausedWorks = [], waiting = {},
+    privateArchives = [], envProfiles = [], localAgents, readOnly = false, approvals = [], pausedWorks = [], waiting = {},
     botActivity = {}, prefs,
   } = snapshot
   const activePanelId = useResolvedPanelId(usePanelInfo, panelBridge ?? hooks?.panelInfo)
@@ -2586,6 +2586,7 @@ export function BotTree({
       open={form?.kind === 'teamSettings'}
       onClose={() => setForm(undefined)}
       privateArchives={privateArchives}
+      envProfiles={envProfiles}
       bots={bots}
       prefs={prefs}
       botsClient={botsClient}
