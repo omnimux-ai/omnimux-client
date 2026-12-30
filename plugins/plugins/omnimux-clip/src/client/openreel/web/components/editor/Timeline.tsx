@@ -162,7 +162,7 @@ export const Timeline: React.FC<{ onOpenMedia?: () => void }> = ({ onOpenMedia }
   const compact = useCompactEditor();
   const phone = usePhoneEditor();
   const { mode: uiMode } = useClipUiMode();
-  const headerWidth = phone ? 0 : compact ? 132 : uiMode === "pro" ? 169 : 144;
+  const headerWidth = phone ? 0 : compact ? 132 : uiMode === "pro" ? 180 : 144;
   const containerRef = useRef<HTMLDivElement>(null);
   const tracksRef = useRef<HTMLDivElement>(null);
   const trackHeadersRef = useRef<HTMLDivElement>(null);

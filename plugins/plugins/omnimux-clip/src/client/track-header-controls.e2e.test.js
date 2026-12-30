@@ -44,17 +44,20 @@ function extractInjectedCss(bundleText, stylesheetRelPath) {
 
 const ICON_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/></svg>'
 
-function buildTrackRow({ kind, isVisual, canMute, targetKind = null, locked = false, hidden = false, muted = false, renaming = false }) {
+function buildTrackRow({ kind, isVisual, canMute, targetKind = null, locked = false, hidden = false, muted = false, renaming = false, grouped = false, outputLabel = '', audioDivider = false }) {
   const badgeTag = targetKind
     ? `<button type="button" class="workspace-track-badge" data-testid="track-type-badge" data-track-kind="${kind}" aria-label="${kind} track">${ICON_SVG}</button>`
     : `<span class="workspace-track-badge" data-testid="track-type-badge" data-track-kind="${kind}" role="img" aria-label="${kind} track">${ICON_SVG}</span>`
+  const hasLabel = renaming || Boolean(outputLabel)
   return `
-  <div data-timeline-track-header class="workspace-track-header flex items-center" data-track-kind="${kind}" ${kind === 'audio' ? 'data-header-audio="true"' : ''} ${locked ? 'data-locked="true"' : ''} ${renaming ? 'data-renaming="true"' : ''} style="height:48px;">
+  <div data-timeline-track-header class="workspace-track-header flex items-center" data-track-kind="${kind}" ${kind === 'audio' ? 'data-header-audio="true"' : ''} ${audioDivider ? 'data-audio-divider="true"' : ''} ${locked ? 'data-locked="true"' : ''} ${renaming ? 'data-renaming="true"' : ''} style="height:48px;">
     ${badgeTag}
-    <div class="workspace-track-label min-w-0 flex-1">
+    ${hasLabel ? `<div class="workspace-track-label min-w-0 flex-1">
       ${renaming ? '<input aria-label="Track name" value="Main" style="width:100%;height:24px;" />' : ''}
-    </div>
+      ${outputLabel ? `<span class="block truncate text-[10px] leading-tight text-fg-muted" data-clip-pro-only="true">${outputLabel}</span>` : ''}
+    </div>` : ''}
     <div class="workspace-track-controls flex items-center shrink-0">
+      ${grouped ? `<svg width="12" height="12" viewBox="0 0 24 24" data-clip-pro-only="true" aria-label="Track is grouped"><path d="M10 13a5 5 0 0 0 7.54.54"/></svg>` : ''}
       ${targetKind ? `<button type="button" data-clip-pro-only="true" aria-label="patch">${targetKind === 'audio' ? 'A' : 'V'}</button>` : ''}
       <button type="button" class="clip-track-action-btn" data-testid="track-lock-btn" data-track-action="lock" ${locked ? 'data-active="true"' : ''} aria-label="Lock track">${ICON_SVG}</button>
       ${isVisual
@@ -71,9 +74,9 @@ function buildTrackRow({ kind, isVisual, canMute, targetKind = null, locked = fa
 }
 
 function buildScenario({ id, width, theme, compact, uiMode }) {
-  const headerW = compact ? 132 : uiMode === 'pro' ? 169 : 144
+  const headerW = compact ? 132 : uiMode === 'pro' ? 180 : 144
   return `
-  <div id="${id}" class="openreel-studio-root omnimux-clip-stage" data-clip-mode="standalone" data-clip-ui-mode="${uiMode}" data-clip-editing="true" data-theme="${theme}" style="position:relative;width:${width}px;height:360px;overflow:hidden;margin-bottom:12px;top:0;left:0;">
+  <div id="${id}" class="openreel-studio-root omnimux-clip-stage" data-clip-mode="standalone" data-clip-ui-mode="${uiMode}" data-clip-editing="true" data-theme="${theme}" style="position:relative;width:${width}px;height:420px;overflow:hidden;margin-bottom:12px;top:0;left:0;">
     <div class="editor-shell ${compact ? 'editor-compact' : ''} flex flex-col" style="width:100%;height:100%;">
       <div class="workspace-timeline-ruler-row flex shrink-0">
         <div style="width:${headerW}px;height:44px;flex-shrink:0;" class="border-r border-border">
@@ -90,11 +93,12 @@ function buildScenario({ id, width, theme, compact, uiMode }) {
       </div>
       <div class="flex-1 flex overflow-hidden">
         <div class="track-headers-col" style="width:${headerW}px;flex-shrink:0;">
-          ${buildTrackRow({ kind: 'video', isVisual: true, canMute: true, targetKind: 'video', hidden: true })}
+          ${buildTrackRow({ kind: 'video', isVisual: true, canMute: true, targetKind: 'video', hidden: true, grouped: true, outputLabel: '→ Master +2' })}
           ${buildTrackRow({ kind: 'text', isVisual: true, canMute: false })}
           ${buildTrackRow({ kind: 'image', isVisual: true, canMute: false, targetKind: 'video', locked: true })}
-          ${buildTrackRow({ kind: 'graphics', isVisual: true, canMute: false })}
+          ${buildTrackRow({ kind: 'graphics', isVisual: true, canMute: false, audioDivider: true })}
           ${buildTrackRow({ kind: 'audio', isVisual: false, canMute: true, targetKind: 'audio', muted: true })}
+          ${buildTrackRow({ kind: 'audio', isVisual: true, canMute: true, targetKind: 'audio', grouped: true, outputLabel: '→ Bus A +1' })}
           ${buildTrackRow({ kind: 'video', isVisual: true, canMute: true, targetKind: 'video', renaming: true })}
         </div>
         <div class="flex-1" style="min-width:0;"></div>
@@ -241,7 +245,7 @@ test('E2E: real Chromium layout keeps icon-only badges, always-visible Lock/Visi
 
   const measured = runStyleDomProbe({
     name: 'clip-track-header-compact',
-    viewportHeight: 2800,
+    viewportHeight: 3400,
     styles,
     html,
     measure: () => {
@@ -267,10 +271,13 @@ test('E2E: real Chromium layout keeps icon-only badges, always-visible Lock/Visi
         const rangeBtn = root.querySelector('.workspace-timeline-range-summary')
         const rows = [...root.querySelectorAll('[data-timeline-track-header]')].map((row) => {
           const rr = row.getBoundingClientRect()
+          const rowStyle = getComputedStyle(row)
           const badge = row.querySelector('[data-testid="track-type-badge"]')
           const badgeSvg = badge?.querySelector('svg')
           const badgeStyle = badge ? getComputedStyle(badge) : null
           const beforeStyle = getComputedStyle(row, '::before')
+          const label = row.querySelector('.workspace-track-label')
+          const labelStyle = label ? getComputedStyle(label) : null
           const controls = row.querySelector('.workspace-track-controls')
           const controlsDisplay = getComputedStyle(controls).display
           const visibleBtns = [...controls.querySelectorAll('button')].filter((b) => getComputedStyle(b).display !== 'none')
@@ -292,9 +299,13 @@ test('E2E: real Chromium layout keeps icon-only badges, always-visible Lock/Visi
           }
           return {
             kind: row.dataset.trackKind,
+            audioDivider: row.dataset.audioDivider === 'true',
             renaming: row.dataset.renaming === 'true',
-            rowPosition: getComputedStyle(row).position,
+            rowPosition: rowStyle.position,
+            rowBoxShadow: rowStyle.boxShadow,
             rowRight: rr.right,
+            rowScrollOverflow: row.scrollWidth > row.clientWidth + 1,
+            labelMinWidth: labelStyle ? labelStyle.minWidth : null,
             beforeHeight: parseFloat(beforeStyle.height),
             badgeText: (badge?.textContent ?? '').trim(),
             badgeW: badge?.getBoundingClientRect().width ?? 0,
@@ -339,6 +350,13 @@ test('E2E: real Chromium layout keeps icon-only badges, always-visible Lock/Visi
     for (const r of activeRows) {
       assert.equal(r.rowPosition, 'relative', `${s.id} ${r.kind} track header must establish relative positioning for ::before`)
       assert.ok(r.beforeHeight > 0 && r.beforeHeight <= 32, `${s.id} ${r.kind} ::before rail bar escaped row bounds: ${r.beforeHeight}px`)
+      assert.equal(r.rowScrollOverflow, false, `${s.id} ${r.kind} track header overflows horizontally`)
+      if (r.labelMinWidth !== null) {
+        assert.equal(r.labelMinWidth, '0px', `${s.id} ${r.kind} label must shrink (min-width: 0px), got ${r.labelMinWidth}`)
+      }
+      if (r.audioDivider && s.theme === 'light') {
+        assert.equal(r.rowBoxShadow.includes('rgb(31, 32, 36)'), false, `${s.id} light theme audio divider leaked dark #1f2024 inset shadow: ${r.rowBoxShadow}`)
+      }
       assert.equal(r.badgeText, '', `${s.id} ${r.kind} badge must be icon-only with no text`)
       assert.equal(r.badgeSvgVisible, true, `${s.id} ${r.kind} badge SVG must be visible`)
       assert.ok(r.badgeW <= 22.5, `${s.id} ${r.kind} badge too wide: ${r.badgeW}`)
@@ -347,11 +365,12 @@ test('E2E: real Chromium layout keeps icon-only badges, always-visible Lock/Visi
       assert.equal(r.overflowRight, false, `${s.id} ${r.kind} button overflows header right edge`)
       assert.equal(r.overlap, false, `${s.id} ${r.kind} adjacent buttons overlap`)
 
-      // Lock and Delete always present on every track
+      // Lock and Delete always present on every track with right padding preserved
       for (const [label, btn] of [['lock', r.lock], ['delete', r.del]]) {
         assert.ok(btn, `${s.id} ${r.kind} missing visible ${label} button`)
         assert.ok(Math.abs(btn.w - s.expectBtn) <= 1 && Math.abs(btn.h - s.expectBtn) <= 1, `${s.id} ${r.kind} ${label} size mismatch: ${JSON.stringify(btn)}`)
       }
+      assert.ok(r.del.right <= r.rowRight - 5, `${s.id} ${r.kind} right padding crushed: delRight=${r.del.right} rowRight=${r.rowRight}`)
       if (r.kind !== 'audio') {
         assert.ok(r.hide, `${s.id} ${r.kind} missing visible hide button`)
         assert.ok(Math.abs(r.hide.w - s.expectBtn) <= 1, `${s.id} ${r.kind} hide size mismatch`)

@@ -164,6 +164,16 @@ test('track-header.css scopes every selector under .openreel-studio-root with se
   )
   assert.equal(renamingControlsDecls?.get('display'), 'none')
 
+  const labelDecls = declsBySelector.get(
+    '.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-label',
+  )
+  assert.equal(labelDecls?.get('min-width'), '0', 'Desktop track label must override reference-workspace min-width: auto')
+
+  const dividerDecls = declsBySelector.get(
+    '.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-header[data-audio-divider="true"]',
+  )
+  assert.match(dividerDecls?.get('box-shadow') ?? '', /--dsw-alias-border-l2/, 'Audio divider must override hardcoded #1f2024 inset shadow')
+
   // apple-hig.css (loaded after track-header.css) must keep badge transparent, icon-only, and anchor ::before
   const appleAst = postcss.parse(readFileSync(APPLE_HIG_CSS_PATH, 'utf8'), { from: APPLE_HIG_CSS_PATH })
   let appleBadgeBg = null
@@ -243,10 +253,10 @@ test('TrackHeader hides permanent track name while keeping rename input, unified
   assert.match(src, /data-testid="track-delete-confirm-submit"/)
 })
 
-test('Timeline.tsx uses compact 132px, desktop Simple 144px, and desktop Pro 169px header widths', () => {
+test('Timeline.tsx uses compact 132px, desktop Simple 144px, and desktop Pro 180px header widths', () => {
   const src = readFileSync(TIMELINE_TSX_PATH, 'utf8')
   assert.match(src, /useClipUiMode/)
-  assert.match(src, /const\s+headerWidth\s*=\s*phone\s*\?\s*0\s*:\s*compact\s*\?\s*132\s*:\s*uiMode\s*===\s*"pro"\s*\?\s*169\s*:\s*144/)
+  assert.match(src, /const\s+headerWidth\s*=\s*phone\s*\?\s*0\s*:\s*compact\s*\?\s*132\s*:\s*uiMode\s*===\s*"pro"\s*\?\s*180\s*:\s*144/)
 })
 
 test('Preview.tsx syncs track mute/hidden/solo changes immediately into active RealtimeAudioGraph', () => {

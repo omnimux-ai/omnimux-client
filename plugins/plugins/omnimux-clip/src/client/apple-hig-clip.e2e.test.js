@@ -41,7 +41,7 @@ function extractInjectedCss(bundleText, stylesheetRelPath) {
 }
 
 function buildMarkup({ id, width, theme, compact = true, nesting = 'standalone', uiMode = 'simple' }) {
-  const headerW = compact ? 132 : uiMode === 'pro' ? 169 : 144
+  const headerW = compact ? 132 : uiMode === 'pro' ? 180 : 144
   const wrapperOpen = nesting === 'canvas'
     ? `<div id="${id}" class="omnimux-clip-stage" data-clip-mode="canvas" data-clip-ui-mode="${uiMode}" data-visible="true" style="position:relative;width:${width}px;height:660px;overflow:hidden;margin-bottom:16px;top:0;left:0;">
     <div class="omnimux-clip-stage-body openreel-studio-root" data-clip-ui-mode="${uiMode}" data-clip-editing="true" data-theme="${theme}" style="height:100%;width:100%;">`

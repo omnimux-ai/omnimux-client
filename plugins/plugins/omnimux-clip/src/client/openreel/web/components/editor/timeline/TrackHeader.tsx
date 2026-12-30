@@ -155,7 +155,8 @@ export const TrackHeader: React.FC<TrackHeaderProps> = React.memo(function Track
   );
   const effectivelyMuted =
     isAudio && (track.muted || (hasSoloedAudioTrack && !track.solo));
-  const rowDimmed = track.hidden || (displayKind === "audio" && effectivelyMuted);
+  const rowDimmed = track.hidden || ((track.type === "audio" || displayKind === "audio") && effectivelyMuted);
+  const showTrackLabel = isRenaming || Boolean(outputBus || sendCount > 0);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   useEffect(() => {
@@ -365,34 +366,36 @@ export const TrackHeader: React.FC<TrackHeaderProps> = React.memo(function Track
               <TrackKindIcon aria-hidden />
             </span>
           )}
-          <div className="workspace-track-label min-w-0 flex-1">
-            {isRenaming ? (
-              <Input
-                ref={inputRef}
-                aria-label={t("Track name")}
-                className="h-7 w-full text-xs"
-                value={renameValue}
-                onChange={event => setRenameValue(event.target.value)}
-                onBlur={commitRename}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") commitRename();
-                  if (e.key === "Escape") cancelRename();
-                  e.stopPropagation();
-                }}
-                onClick={(e) => e.stopPropagation()}
-              />
-            ) : null}
-            {(outputBus || sendCount > 0) && (
-              <span
-                className="block truncate text-[10px] leading-tight text-fg-muted"
-                data-clip-pro-only="true"
-                data-testid={`track-output-badge-${track.id}`}
-                title={t("Output: {0}{1}", [outputBus?.name ?? "Master", sendCount ? `, ${sendCount} send${sendCount === 1 ? "" : "s"}` : ""])}
-              >
-                {"\u2192 "}{outputBus?.name ?? t("Master")}{sendCount ? ` +${sendCount}` : ""}
-              </span>
-            )}
-          </div>
+          {showTrackLabel && (
+            <div className="workspace-track-label min-w-0 flex-1">
+              {isRenaming ? (
+                <Input
+                  ref={inputRef}
+                  aria-label={t("Track name")}
+                  className="h-7 w-full text-xs"
+                  value={renameValue}
+                  onChange={event => setRenameValue(event.target.value)}
+                  onBlur={commitRename}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") commitRename();
+                    if (e.key === "Escape") cancelRename();
+                    e.stopPropagation();
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                />
+              ) : null}
+              {(outputBus || sendCount > 0) && (
+                <span
+                  className="block truncate text-[10px] leading-tight text-fg-muted"
+                  data-clip-pro-only="true"
+                  data-testid={`track-output-badge-${track.id}`}
+                  title={t("Output: {0}{1}", [outputBus?.name ?? "Master", sendCount ? `, ${sendCount} send${sendCount === 1 ? "" : "s"}` : ""])}
+                >
+                  {"\u2192 "}{outputBus?.name ?? t("Master")}{sendCount ? ` +${sendCount}` : ""}
+                </span>
+              )}
+            </div>
+          )}
 
           <div className="workspace-track-controls flex items-center shrink-0">
             {track.groupId && (

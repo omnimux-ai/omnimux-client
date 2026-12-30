@@ -54,11 +54,11 @@ Clip 路由保存在编辑器内部。构建脚本将导入的样式限定在 `.
 
 ### 3.3 轨道左侧栏与实时静音同步 (`theme/track-header.css`)
 
-时间轴左侧轨道头的三档列宽与紧凑圆形图标尺寸（紧凑 `132px`：`22×22` 按钮 / `13px` 图标；桌面简易 `144px`：`22×22` 按钮 / `14px` 图标；桌面专业 `169px`：`18×18` 按钮 / `12px` 图标）、双主题语义配色覆盖、粗指针 `::after` 扩展热区与防透视删除确认气泡样式均置入外部作用域样式表 `src/client/theme/track-header.css`（并在 `OpenReelStudioTab.jsx` 与 `ClipStage.jsx` 中置于 `media-gallery-card.css` 与 `simple-mode.css` 之间；`theme/apple-hig.css` 同步移除旧版编号胶囊样式）。`openreel/web/components/editor/` 内仅维护以下最小同步点（由 `track-header-controls.test.js` 与 `track-header-controls.e2e.test.js` 守护）：
+时间轴左侧轨道头的三档列宽与紧凑圆形图标尺寸（紧凑 `132px`：`22×22` 按钮 / `13px` 图标；桌面简易 `144px`：`22×22` 按钮 / `14px` 图标；桌面专业 `180px`：`18×18` 按钮 / `12px` 图标）、双主题语义配色覆盖、粗指针 `::after` 扩展热区与防透视删除确认气泡样式均置入外部作用域样式表 `src/client/theme/track-header.css`（并在 `OpenReelStudioTab.jsx` 与 `ClipStage.jsx` 中置于 `media-gallery-card.css` 与 `simple-mode.css` 之间；`theme/apple-hig.css` 同步移除旧版编号胶囊样式）。`openreel/web/components/editor/` 内仅维护以下最小同步点（由 `track-header-controls.test.js` 与 `track-header-controls.e2e.test.js` 守护）：
 
 1. **类型解析 (`src/client/track-display-kind.js`、`timeline/track-badge.ts`)**：纯函数 `classifyTrackDisplayKind`、`getTrackKindLabelKey` 与 `getTrackKindShortKey` 置于供应商目录外的 `src/client/track-display-kind.js`，`timeline/track-badge.ts` 的 `resolveTrackDisplayKind(project, track)` 仅负责读取轨道项与视音频能力并委托归类，按角色、类型与轨道内片段内容区分 `video`、`audio`、`text`、`image`、`graphics` 五类语义图标。
 2. **轨道头控制 (`timeline/TrackHeader.tsx`)**：移除常驻 `.workspace-track-name`、`V1`/`A1` 编号文字及窄屏 `MoreHorizontal` 折叠下拉菜单（移除 `hidden={compact}`），保留 `aria-label`、可点击轨道目标与右键重命名 `<Input>`；锁定开关升级为全模式常驻 `Lock` / `LockOpen`（`data-testid="track-lock-btn"`），显隐为 `Eye` / `EyeOff`（`data-testid="track-hide-btn"`），含音频能力轨道为 `Volume2` / `VolumeX`（`data-testid="track-mute-btn"`），右侧为 `Trash2` 删除按钮（`data-testid="track-delete-btn"`，锁定禁用、空轨直删可撤销、含片段轨打开非阻塞锚定确认气泡 `data-testid="track-delete-confirm-popover"`）；简易与紧凑态使用 `.clip-track-action-spacer` 对齐列。
-3. **三档列宽 (`Timeline.tsx`)**：`headerWidth = phone ? 0 : compact ? 132 : uiMode === "pro" ? 169 : 144`，统一驱动视口尺寸、标尺角标、标记带表头、轨道头列表与播放头偏移。
+3. **三档列宽 (`Timeline.tsx`)**：`headerWidth = phone ? 0 : compact ? 132 : uiMode === "pro" ? 180 : 144`，统一驱动视口尺寸、标尺角标、标记带表头、轨道头列表与播放头偏移。
 4. **播放期间实时静音同步 (`Preview.tsx`)**：监听 `timelineTracks` 变更并在 `audioGraphRef.current` 已激活时调用 `syncTrackStates(...)`，确保视频与音频轨在播放中一键静音或取消静音即时生效。
 
 ### 3.4 时间轴存为配方最小接缝 (`Toolbar.tsx`)
