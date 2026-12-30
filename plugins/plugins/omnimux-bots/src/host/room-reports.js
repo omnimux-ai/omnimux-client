@@ -530,13 +530,13 @@ export function createRoomReportsService({
           const parts = [
             row.stopCause ? `cause=${row.stopCause}` : '',
             row.stopReason ? `reason=${row.stopReason}` : '',
-            row.partialPreview ? `partial="${row.partialPreview}"` : '',
+            row.partialPreview ? `partial=${JSON.stringify(row.partialPreview)}` : '',
           ].filter(Boolean)
           return `- ${rowWho(row)}: ${parts.join(', ')}`
         })
       const stoppedGuidance = 'Do not treat stopped work as [PASS] or blindly redispatch without inspecting cause and partial output.'
       const stoppedLine = report.stopped === true && !goalStopped
-        ? `Work in "${room.name}" was stopped before finishing. ${stoppedGuidance}`
+        ? [`Work in "${room.name}" was stopped before finishing.`, ...stoppedDetails, stoppedGuidance].join('\n')
         : report.stopped !== true && stoppedNames.length > 0
           ? [`Stopped before finishing: ${stoppedNames.join(', ')}.`, ...stoppedDetails, stoppedGuidance].join('\n')
           : ''

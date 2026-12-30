@@ -23,47 +23,17 @@ import {
   invitationId,
 } from './room-posts.js'
 import {
+  PARTIAL_PREVIEW_MAX,
   TERMINAL_STATUSES,
+  classifyGroupStop,
   errorTextOf,
   groupBook,
   isUnsupportedMediaError,
   normalizeRoomFiles,
   parseBotText,
   parseMentions,
+  sanitizeSingleLine,
 } from './groups-helpers.js'
-
-const STOP_REASON_MAX = 200
-const PARTIAL_PREVIEW_MAX = 300
-
-function sanitizeSingleLine(raw, maxLen) {
-  if (typeof raw !== 'string') return ''
-  const cleaned = raw.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim()
-  if (!cleaned) return ''
-  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 3)}...` : cleaned
-}
-
-function classifyGroupStop({ stoppedByRequest = false, stoppedByJob = false, error } = {}) {
-  const reason = sanitizeSingleLine(errorTextOf(error, ''), STOP_REASON_MAX)
-  const lower = reason.toLowerCase()
-  let stopCause = 'unknown'
-  if (stoppedByJob || lower.includes('timed out') || lower.includes('timeout')) {
-    stopCause = 'timeout'
-  } else if (stoppedByRequest || lower.includes('user stopped') || lower.includes('group member stopped')) {
-    stopCause = 'user'
-  } else if (lower.includes('discarded from inbox')) {
-    stopCause = 'inbox_discarded'
-  } else if (lower.includes('cancel') || lower.includes('abort') || lower.includes('upstream')) {
-    stopCause = 'upstream_cancelled'
-  }
-  const stopReason = reason || (
-    stopCause === 'timeout' ? 'Timed out waiting for completion'
-      : stopCause === 'inbox_discarded' ? 'Discarded from inbox'
-        : stopCause === 'user' ? 'Stopped by request'
-          : stopCause === 'upstream_cancelled' ? 'Cancelled upstream'
-            : 'Stopped before finishing'
-  )
-  return { stopCause, stopReason }
-}
 
 export function createGroupTurns({
   ctx,
@@ -127,12 +97,16 @@ export function createGroupTurns({
           waiter.jobs.observe(event)
           const result = waiter.jobs.result()
           if (result) {
-            if (result.status === 'running') return waiter.waitForJob(result.deadline)
+            if (result.status === 'running') {
+              if (!result.following && Array.isArray(waiter.chunks)) waiter.chunks.length = 0
+              return waiter.waitForJob(result.deadline)
+            }
             return await waiter.settle(result)
           }
         }
         if (kind === 'turn/start') {
           waiter.bound = false
+          if (Array.isArray(waiter.chunks)) waiter.chunks.length = 0
           delete waiter.claimedTurn
           delete waiter.claimedId
           return
@@ -165,10 +139,11 @@ export function createGroupTurns({
             ? 'stopped'
             : (kind === 'turn/error' || reasonKind === 'error' || reasonKind === 'blocked' ? 'failed' : 'done')
           const partialText = waiter.chunks.join('') || (typeof event.text === 'string' ? event.text : '')
+          const defaultStopError = (kind === 'turn/cancelled' || reasonKind === 'aborted') ? 'Cancelled upstream' : undefined
           await waiter.settle({
             status,
             text: stoppedByTurnGuard ? '' : partialText,
-            error: stoppedByTurnGuard ? 'Stopped' : (event.error ?? event.data?.reason?.error ?? undefined),
+            error: stoppedByTurnGuard ? 'Stopped' : (event.error ?? event.data?.reason?.error ?? defaultStopError),
             ...(stoppedByTurnGuard ? { stoppedByRequest: true, ...(partialText ? { partialText } : {}) } : {}),
           })
         }
@@ -270,10 +245,14 @@ export function createGroupTurns({
           }).catch(error => warn('Discarded active group turn settlement failed', error))
           return
         }
+        const byUser = stoppedByGuard || isMemberStopping(src.roomId, src.botId)
         const stopped = db.stopWork(work.workId, {
-          reason: 'Discarded from inbox',
-          by: 'system',
-          resultMeta: { stopCause: 'inbox_discarded', stopReason: 'Discarded from inbox' },
+          reason: byUser ? 'Stopped by request' : 'Discarded from inbox',
+          by: byUser ? 'user' : 'system',
+          resultMeta: {
+            stopCause: byUser ? 'user' : 'inbox_discarded',
+            stopReason: byUser ? 'Stopped by request' : 'Discarded from inbox',
+          },
         })
         for (const pId of stopped?.wokenParents ?? []) {
           const pw = db.getWork(pId)
@@ -535,12 +514,18 @@ export function createGroupTurns({
       const retryTextOnlyFallback = async () => {
         turnState.mediaFallbackTried = true
         const poisonedSid = activeMemberSessionId
+        const fallbackPartial = sessionWaiters.get(poisonedSid)?.chunks?.join('') ?? ''
         sessionWaiters.delete(poisonedSid)
         const freshRoom = findRoom(getState(), roomId) ?? latestRoomSnap
         const nextSid = await ensureMemberSession(freshRoom, bot, { forceRotateFrom: poisonedSid })
         if (!isCurrent() || turnState.settled || abortController.signal.aborted) {
           if (!turnState.settled) {
-            await finalizeTurn({ status: 'stopped', error: 'Stopped during media fallback', stoppedByRequest: true })
+            await finalizeTurn({
+              status: 'stopped',
+              error: 'Stopped during media fallback',
+              stoppedByRequest: true,
+              ...(fallbackPartial ? { partialText: fallbackPartial } : {}),
+            })
           }
           return
         }
@@ -561,8 +546,15 @@ export function createGroupTurns({
         clearJobTimer()
         jobDeadline = deadline
         const expire = () => {
-          if (!runtime.disposed && !turnState.settled && sessionWaiters.get(activeMemberSessionId)?.key === deliveryKey) {
-            return finalizeTurn({ status: 'stopped', stoppedByJob: true, error: 'Background job reply timed out' })
+          const waiter = sessionWaiters.get(activeMemberSessionId)
+          if (!runtime.disposed && !turnState.settled && waiter?.key === deliveryKey) {
+            const partialText = waiter.jobs?.partialText?.() || waiter.chunks?.join('') || ''
+            return finalizeTurn({
+              status: 'stopped',
+              stoppedByJob: true,
+              error: 'Background job reply timed out',
+              ...(partialText ? { partialText } : {}),
+            })
           }
         }
         const remaining = deadline - Date.now()

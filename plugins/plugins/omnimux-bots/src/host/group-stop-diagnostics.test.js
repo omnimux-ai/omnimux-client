@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { openCoordinationDb } from '../vendor/coordination-db.js'
+import { classifyGroupStop, sanitizeSingleLine } from './groups-helpers.js'
+import { createGroupRecovery } from './groups-recovery.js'
 import { createGroupTurns } from './groups-turns.js'
 import { createRoomReportsService } from './room-reports.js'
 
@@ -47,7 +49,7 @@ function makeStopHarness(t, opts = {}) {
     roomOf: id => (id === room.id ? room : undefined),
     ledger: {
       range: (_bookId, from, to) => rows.filter(r => r.seq >= from && r.seq <= to),
-      findByPostKey: key => rows.find(r => r.postKey === key),
+      findByPostKey: (_bookId, key) => rows.find(r => r.postKey === key),
     },
     scheduler: { coordDb: db, kickScheduler: async () => {} },
     hasActiveRoomTurns: () => false,
@@ -85,7 +87,7 @@ function makeStopHarness(t, opts = {}) {
     runtimeConfig: undefined,
     ledger: {
       range: (_bookId, from, to) => rows.filter(r => r.seq >= from && r.seq <= to),
-      findByPostKey: key => rows.find(r => r.postKey === key),
+      findByPostKey: (_bookId, key) => rows.find(r => r.postKey === key),
     },
     emitRoomEvent: () => {},
     graceMs: 0,
@@ -171,6 +173,7 @@ test('group stop records typed stopCause, truncated single-line stopReason/parti
   const cases = [
     { id: 'timeout', error: longReason, stoppedByJob: true, expectedCause: 'timeout', expectedBy: 'system', partial: longPartial, expectPartial: true },
     { id: 'user', error: 'User stopped Alpha', stoppedByRequest: true, expectedCause: 'user', expectedBy: 'user', partial: 'draft plan', expectPartial: true },
+    { id: 'user-timeout-msg', error: 'User stopped after checking timeout logs', stoppedByRequest: true, expectedCause: 'user', expectedBy: 'user', partial: 'checked logs', expectPartial: true },
     { id: 'user-discard', error: 'Discarded from inbox', stoppedByRequest: true, expectedCause: 'user', expectedBy: 'user', partial: '[PASS]', expectPartial: false },
     { id: 'discard', error: 'Discarded from inbox', expectedCause: 'inbox_discarded', expectedBy: 'system', partial: 'partial note', expectPartial: true },
     { id: 'upstream', error: 'Upstream aborted request', expectedCause: 'upstream_cancelled', expectedBy: 'system', partial: '[PASS]', expectPartial: false },
@@ -179,7 +182,7 @@ test('group stop records typed stopCause, truncated single-line stopReason/parti
 
   for (const c of cases) {
     const h = makeStopHarness(t, {
-      onPrompt: async ({ req, emit, sessionWaiters }) => {
+      onPrompt: async ({ req, sessionWaiters }) => {
         const sid = req.sessionId
         queueMicrotask(() => {
           const waiter = sessionWaiters.get(sid)
@@ -194,7 +197,6 @@ test('group stop records typed stopCause, truncated single-line stopReason/parti
             stoppedByJob: Boolean(c.stoppedByJob),
           })
         })
-        void emit
         return { deferred: true }
       },
     })
@@ -242,7 +244,7 @@ test('group stop records typed stopCause, truncated single-line stopReason/parti
     }
   }
 
-  // Waiterless inbox_discarded stamps resultMeta.stopCause
+  // Waiterless inbox_discarded stamps resultMeta.stopCause (and stoppedRoomTurns overrides to user)
   const hDisc = makeStopHarness(t)
   hDisc.db.createWork({
     workId: 'w-disc-waiterless',
@@ -258,9 +260,211 @@ test('group stop records typed stopCause, truncated single-line stopReason/parti
     message: { id: 'm-1', source: { kind: 'omnimux-bots', roomId: hDisc.room.id, botId: 'b', coordWorkId: 'w-disc-waiterless' } },
   })
   assert.equal(hDisc.db.getWork('w-disc-waiterless').error?.stopCause, 'inbox_discarded')
+  assert.equal(hDisc.db.getWork('w-disc-waiterless').error?.by, 'system')
+
+  hDisc.db.createWork({
+    workId: 'w-disc-guarded',
+    botId: 'b',
+    kind: 'room_work',
+    originKind: 'group',
+    roomId: hDisc.room.id,
+    status: 'running',
+    sessionId: 'sess-b',
+    activeDeliveryKey: 'k-disc-guard',
+  })
+  hDisc.stoppedRoomTurns.add('k-disc-guard')
+  await hDisc.emit('agent/inbox/discarded', {
+    agent: { id: 'sess-b', session: { id: 'sess-b' } },
+    message: { id: 'm-2', source: { kind: 'omnimux-bots', roomId: hDisc.room.id, botId: 'b', coordWorkId: 'w-disc-guarded', idempotencyKey: 'k-disc-guard' } },
+  })
+  assert.equal(hDisc.db.getWork('w-disc-guarded').error?.stopCause, 'user')
+  assert.equal(hDisc.db.getWork('w-disc-guarded').error?.by, 'user')
+
+  // Keyword beyond 200 chars still classifies correctly; tab collapses; ellipsis applied
+  const longTimeout = classifyGroupStop({ error: `${'prefix '.repeat(35)}request timeout` })
+  assert.equal(longTimeout.stopCause, 'timeout')
+  assert.ok(longTimeout.stopReason.length <= 200 && longTimeout.stopReason.endsWith('...'))
+  assert.equal(sanitizeSingleLine('a\tb\nc', 50), 'a b c')
+
+  // turn/cancelled without explicit error defaults to upstream_cancelled
+  const hCancel = makeStopHarness(t)
+  const cancelSettled = []
+  hCancel.sessionWaiters.set('sess-a', {
+    roomId: hCancel.room.id,
+    botId: 'a',
+    workId: 'w-cancel',
+    key: 'k-cancel',
+    bound: true,
+    chunks: ['halfway'],
+    settle: async (res) => { cancelSettled.push(res) },
+  })
+  await hCancel.emit('session/event', { sessionId: 'sess-a', type: 'turn/cancelled', data: {} })
+  assert.equal(cancelSettled.length, 1)
+  assert.equal(classifyGroupStop({ error: cancelSettled[0].error }).stopCause, 'upstream_cancelled')
+
+  // cascadeChildren propagates stopCause/stopReason without parent partialPreview
+  hDisc.db.createWork({ workId: 'w-parent', botId: 'a', kind: 'room_work', originKind: 'group', roomId: hDisc.room.id, status: 'running' })
+  hDisc.db.createWork({ workId: 'w-child', botId: 'b', kind: 'room_work', originKind: 'group', roomId: hDisc.room.id, status: 'running', parentWorkId: 'w-parent' })
+  hDisc.db.createCall({ callId: 'c-casc', parentWorkId: 'w-parent', childWorkId: 'w-child', callerBotId: 'a', calleeBotId: 'b', returnAddress: 'room:r-stop:a', visibleScope: 'room' })
+  hDisc.db.stopWork('w-parent', {
+    reason: 'Parent stopped',
+    by: 'user',
+    cascadeChildren: true,
+    resultMeta: { stopCause: 'user', stopReason: 'Parent stopped', partialPreview: 'parent only' },
+  })
+  assert.equal(hDisc.db.getWork('w-child').error?.stopCause, 'user')
+  assert.equal(hDisc.db.getWork('w-child').error?.stopReason, 'Parent stopped')
+  assert.equal(hDisc.db.getWork('w-child').error?.partialPreview, undefined)
 })
 
-test('room-reports preserves Stopped before finishing prefix and emits cause, reason, partial output, and non-pass guidance', async (t) => {
+test('stopRoomMember persists partialPreview and stopCause synchronously into coordDb before commitTurn completes', async (t) => {
+  const h = makeStopHarness(t)
+  h.db.createWork({
+    workId: 'w-live-stop',
+    botId: 'a',
+    kind: 'room_work',
+    originKind: 'group',
+    roomId: h.room.id,
+    status: 'running',
+    sessionId: 'sess-a',
+  })
+  const settleArgs = []
+  const activeSpeakers = new Map([[`${h.room.id}:a`, {
+    sessionId: 'sess-a',
+    deliveryKey: 'k-live',
+    abortController: new AbortController(),
+    settle: async (args) => {
+      settleArgs.push(args)
+      await new Promise(r => setTimeout(r, 30))
+    },
+  }]])
+  h.sessionWaiters.set('sess-a', {
+    roomId: h.room.id,
+    botId: 'a',
+    workId: 'w-live-stop',
+    key: 'k-live',
+    chunks: ['Partial frame 1\t', '"quoted"'],
+  })
+  const recovery = createGroupRecovery({
+    ctx: { agents: { get: () => ({ cancel: async () => {} }) } },
+    getState: () => ({ bots: h.bots, rooms: { [h.room.id]: h.room } }),
+    botOf: id => h.bots[id],
+    scheduler: { kickScheduler: async () => {} },
+    warn: () => {},
+    runtime: { disposed: false },
+    activeSpeakers,
+    sessionWaiters: h.sessionWaiters,
+    stoppedRoomTurns: h.stoppedRoomTurns,
+    cleanRoomViewCache: new Map(),
+    groupGoals: () => undefined,
+    groupTasks: () => undefined,
+    emitRoomEvent: () => {},
+    onStateChanged: () => {},
+    roomReports: () => undefined,
+    findRoom: (s, id) => s.rooms[id],
+    coordDb: () => h.db,
+    writableCoordDb: () => true,
+    mutateRoom: async (_id, fn) => fn(h.room),
+    withStoppingMembers: async (_r, _b, fn) => fn(),
+    reconcileLedger: async () => {},
+    appendRoomRow: async (_t, e) => e,
+  })
+  await recovery.stopRoomMember(h.room.id, 'a', { reason: 'User stopped Alpha' })
+  assert.equal(settleArgs.length, 1)
+  assert.equal(settleArgs[0].partialText, 'Partial frame 1\t"quoted"')
+  const work = h.db.getWork('w-live-stop')
+  assert.equal(work.status, 'stopped')
+  assert.equal(work.error?.stopCause, 'user')
+  assert.equal(work.error?.by, 'user')
+  assert.equal(work.error?.stopReason, 'User stopped Alpha')
+  assert.equal(work.error?.partialPreview, 'Partial frame 1 "quoted"')
+})
+
+test('waitForJob timeout clears stale pre-job Turn 1 chunks while preserving follow-up chunks', async (t) => {
+  const runJobTimeoutCase = async ({ followUpText }) => {
+    const h = makeStopHarness(t, { jobNoticeMs: 200, jobTimeoutMs: 60 })
+    h.db.createWork({
+      workId: 'fg-main',
+      botId: 'main',
+      kind: 'foreground',
+      status: 'idle',
+      sessionId: 'sess-main',
+    })
+    const report = h.reports.openRoomReportCall(h.room, {
+      id: 'rep-job-1',
+      botId: 'main',
+      status: 'tracking',
+      fromSeq: 2,
+      ids: ['a'],
+    })
+    h.room.seq = 1
+    h.rows.push({
+      seq: 1,
+      postKey: 'pk-open-job',
+      reportId: report.id,
+      route: { to: ['a'] },
+    })
+    h.db.createWork({
+      workId: 'w-job-timeout',
+      botId: 'a',
+      kind: 'room_work',
+      originKind: 'group',
+      roomId: h.room.id,
+      status: 'running',
+      meta: { postKey: 'pk-open-job' },
+    })
+    let deliveryKey
+    const turnPromise = h.turns.runMemberTurn({
+      roomId: h.room.id,
+      botId: 'a',
+      triggerText: 'run long job',
+      senderLabel: 'Lead',
+      routeKind: 'request',
+      workId: 'w-job-timeout',
+      waitGraceMs: 0,
+    })
+    // Wait for waiter registration
+    for (let i = 0; i < 40 && !h.sessionWaiters.has('sess-a'); i += 1) {
+      await new Promise(r => setTimeout(r, 5))
+    }
+    const waiter = h.sessionWaiters.get('sess-a')
+    assert.ok(waiter)
+    deliveryKey = waiter.key
+    const emitJob = (type, data) => h.emit('session/event', { sessionId: 'sess-a', type, data })
+    await emitJob('turn/start', { turn: 7 })
+    await emitJob('user/message', { source: { kind: 'omnimux-bots', idempotencyKey: deliveryKey }, content: [{ type: 'text', text: 'go' }] })
+    await emitJob('assistant/message', { message: { content: [{ type: 'text', text: 'initial update' }] } })
+    await emitJob('tool/call', { turn: 7, callId: 'j1', name: 'bash' })
+    await emitJob('job/registered', { jobId: 'j1', owner: 'sess-a', kind: 'bash', toolCall: { callId: 'j1', rootCallId: 'j1' } })
+    await emitJob('tool/result', { message: { source: { callId: 'j1' }, content: [] } })
+    await emitJob('turn/end', { turn: 7, reason: { kind: 'completed' } })
+    if (followUpText) {
+      await emitJob('job/settled', { jobId: 'j1', owner: 'sess-a', kind: 'bash', status: 'completed', cause: 'producer', toolCall: { callId: 'j1', rootCallId: 'j1' } })
+      await emitJob('turn/start', { turn: 8 })
+      await emitJob('user/message', { source: { kind: 'tool-jobs', form: 'notice' }, content: [{ type: 'text', text: 'background job j1 (bash: check)' }] })
+      await emitJob('assistant/message', { message: { content: [{ type: 'text', text: followUpText }] } })
+    }
+    const res = await turnPromise
+    assert.equal(res.status, 'stopped')
+    return {
+      row: h.rows.find(r => r.kind === 'stopped'),
+      work: h.db.getWork('w-job-timeout'),
+    }
+  }
+
+  const staleCase = await runJobTimeoutCase({ followUpText: undefined })
+  assert.equal(staleCase.work.error?.stopCause, 'timeout')
+  assert.equal(staleCase.row?.stopCause, 'timeout')
+  assert.equal(staleCase.row?.partialPreview, undefined)
+  assert.equal(staleCase.work.error?.partialPreview, undefined)
+
+  const followUpCase = await runJobTimeoutCase({ followUpText: 'follow-up half done' })
+  assert.equal(followUpCase.work.error?.stopCause, 'timeout')
+  assert.equal(followUpCase.row?.partialPreview, 'follow-up half done')
+  assert.equal(followUpCase.work.error?.partialPreview, 'follow-up half done')
+})
+
+test('room-reports preserves Stopped before finishing prefix, escapes quotes, filters report.ids, and keeps details on room stop', async (t) => {
   const h = makeStopHarness(t)
   h.db.createWork({
     workId: 'fg-main',
@@ -274,24 +478,63 @@ test('room-reports preserves Stopped before finishing prefix and emits cause, re
     botId: 'main',
     status: 'tracking',
     fromSeq: 1,
+    ids: ['a'],
   })
-  h.room.seq = 1
-  h.rows.push({
-    seq: 1,
-    botId: 'a',
-    from: 'a',
-    fromName: 'Alpha',
-    kind: 'stopped',
-    text: '[Stopped]',
-    stopCause: 'timeout',
-    stopReason: 'Background job reply timed out',
-    partialPreview: 'Completed frame 1-12',
-    replyForReportId: report.id,
-  })
+  h.room.seq = 3
+  h.rows.push(
+    {
+      seq: 1,
+      botId: 'a',
+      from: 'a',
+      fromName: 'Alpha',
+      kind: 'stopped',
+      text: '[Stopped]',
+      stopCause: 'timeout',
+      stopReason: 'Background job reply timed out',
+      partialPreview: 'Completed "frame 1-12"',
+      replyForReportId: report.id,
+    },
+    {
+      seq: 2,
+      botId: 'b',
+      from: 'b',
+      fromName: 'Beta',
+      kind: 'stopped',
+      text: '[Stopped]',
+      stopCause: 'user',
+      stopReason: 'Excluded by report.ids',
+      replyForReportId: report.id,
+    },
+    {
+      seq: 3,
+      botId: 'a',
+      from: 'a',
+      fromName: 'Alpha',
+      kind: 'stopped',
+      text: '[Stopped]',
+      replyForReportId: report.id,
+    },
+  )
   await h.reports.settleRoomReports(h.room.id)
   const reportWork = h.db.getWork(report.workId)
   assert.equal(reportWork.status, 'done')
   assert.match(reportWork.resultSummary, /Stopped before finishing: Alpha\./)
-  assert.match(reportWork.resultSummary, /- Alpha: cause=timeout, reason=Background job reply timed out, partial="Completed frame 1-12"/)
+  assert.match(reportWork.resultSummary, /- Alpha: cause=timeout, reason=Background job reply timed out, partial="Completed \\"frame 1-12\\""/)
+  assert.equal(reportWork.resultSummary.includes('Beta'), false)
   assert.match(reportWork.resultSummary, /Do not treat stopped work as \[PASS\] or blindly redispatch/)
+
+  // report.stopped === true (via stopRoomReports) still surfaces member stoppedDetails
+  const roomStopReport = h.reports.openRoomReportCall(h.room, {
+    id: 'rep-stop-all',
+    botId: 'main',
+    status: 'tracking',
+    fromSeq: 1,
+  })
+  h.rows[0].replyForReportId = roomStopReport.id
+  h.reports.stopRoomReports(h.room.id)
+  await h.reports.settleRoomReports(h.room.id)
+  const roomStopWork = h.db.getWork(roomStopReport.workId)
+  assert.match(roomStopWork.resultSummary, /Work in "StopRoom" was stopped before finishing\./)
+  assert.match(roomStopWork.resultSummary, /- Alpha: cause=timeout/)
+  assert.match(roomStopWork.resultSummary, /Do not treat stopped work as \[PASS\]/)
 })

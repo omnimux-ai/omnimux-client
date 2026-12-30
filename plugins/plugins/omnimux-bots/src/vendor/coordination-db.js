@@ -3176,7 +3176,19 @@ export function openCoordinationDb({
         for (const call of outgoing) {
           const child = stmt.getWork.get(call.child_work_id)
           if (child && !TERMINAL_WORK_STATUSES.has(child.status)) {
-            const childRes = stopWork(child.work_id, { reason, by, cascadeChildren: true, notifyParents: false })
+            const childMeta = (resultMeta?.stopCause || resultMeta?.stopReason)
+              ? {
+                  ...(resultMeta.stopCause ? { stopCause: resultMeta.stopCause } : {}),
+                  ...(resultMeta.stopReason ? { stopReason: resultMeta.stopReason } : {}),
+                }
+              : undefined
+            const childRes = stopWork(child.work_id, {
+              reason,
+              by,
+              cascadeChildren: true,
+              notifyParents: false,
+              ...(childMeta ? { resultMeta: childMeta } : {}),
+            })
             if (childRes.settled) stoppedChildren.push(child.work_id, ...childRes.stoppedChildren)
           }
         }
