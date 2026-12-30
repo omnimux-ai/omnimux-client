@@ -69,8 +69,6 @@ test('remaining unmigrated image-tool modal overlays portal to document.body wit
   const portalHelperFiles = [
     'CustomizeToolbarModal.tsx',
     'ImageLightboxModal.tsx',
-    'ImageUpscaleModal.tsx',
-    'ImageCutoutModal.tsx',
   ];
   for (const file of portalHelperFiles) {
     const src = readFileSync(join(here, file), 'utf8');

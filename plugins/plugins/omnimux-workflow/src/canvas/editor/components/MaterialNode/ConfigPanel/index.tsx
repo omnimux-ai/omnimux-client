@@ -159,6 +159,7 @@ import { ImportConfigPanelImpl, type ImportConfigPanelProps } from './ImportConf
 import { resolveOriginConfigPanel, resolveConfigPanelShellWidth } from './originPanelRegistry';
 import '../../VideoTools/VideoUpscaleConfigPanel';
 import '../../VideoTools/VideoDepthConfigPanel';
+import './specialPanels/registerImageSpecialPanels';
 import '../../VideoTools/VideoReversePromptConfigPanel';
 
 export { resolveConfigPanelShellWidth };

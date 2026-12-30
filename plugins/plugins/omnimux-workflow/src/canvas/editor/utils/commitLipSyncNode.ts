@@ -14,7 +14,7 @@ export interface CommitLipSyncNodeInput {
   imageNodeId?: string;
   audioNodeId?: string;
   label: string;
-  model: ResolvedCloudVideoModel;
+  model?: ResolvedCloudVideoModel | null;
   validatedParams: Readonly<Record<string, string | number>>;
   noWorkspaceMessage: string;
   createFailedMessage: string;
