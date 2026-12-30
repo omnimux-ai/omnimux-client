@@ -146,7 +146,7 @@ function BotAvatarSlot({ bot, state, t }) {
   return (
     <span className="omx-bot-avatar-slot">
       <span className="omx-bot-avatar-tile" data-color={bot?.color || 'green'} data-has-status={hasCornerStatus ? 'true' : undefined}>
-        <BotAvatar bot={bot} size={SIDEBAR_AVATAR_SIZE} />
+        <BotAvatar bot={bot} size={SIDEBAR_AVATAR_SIZE} state={state} />
       </span>
       {hasCornerStatus && (
         <span className="omx-bot-status-dot omx-bot-avatar-corner-dot" data-state={state} role="img" aria-label={t(state)} title={t(state)} />

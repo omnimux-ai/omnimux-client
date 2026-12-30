@@ -3792,21 +3792,17 @@ test('create dialog previews a random avatar, lets every trait be picked, and su
   assert.ok(parseAvatarShape(`g1:${preview.dataset.shape}.none.none.pill`), 'preview starts with a valid silhouette')
 
   const press = async label => {
-    const el = [...avPop.querySelectorAll('.omx-avatar-tab, .omx-avatar-tile')].find(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label)
+    const el = [...avPop.querySelectorAll('.omx-avatar-tile')].find(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label)
     assert.ok(el, `missing control ${label}`)
     await h.act(async () => { el.click() })
     await h.flush()
     return el
   }
+  assert.equal(avPop.querySelectorAll('.omx-avatar-tab, .omx-avatar-tabs').length, 0, 'prop tabs are removed')
+  assert.equal(avPop.querySelectorAll('.omx-avatar-tile').length, 4, 'picker exposes 4 core silhouettes')
   const catTile = await press('猫耳')
   assert.equal(catTile.getAttribute('aria-pressed'), 'true')
   assert.equal(avPop.querySelector('.omx-avatar-preview').dataset.shape, 'cat')
-  await press('配饰')
-  await press('光环')
-  await press('换装')
-  await press('围巾')
-  await press('眼神')
-  await press('开心')
   await h.act(async () => {
     doc.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   })
@@ -3818,7 +3814,7 @@ test('create dialog previews a random avatar, lets every trait be picked, and su
   await h.flush()
 
   const req = h.requests.find(r => r.method === 'POST' && r.body?.action === 'createBot')
-  assert.deepEqual(req.body.avatar, { shape: 'g1:cat.halo.scarf.happy' })
+  assert.deepEqual(req.body.avatar, { shape: 'g1:cat.none.none.pill' })
   const row = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('头像测试员'))
   assert.equal(row.querySelector('.omx-avatar')?.dataset.shape, 'cat', 'the sidebar row shows the chosen silhouette')
 })
@@ -3883,8 +3879,10 @@ test('edit dialog shows the derived avatar for legacy Bots, sends nothing when u
   await h.act(async () => { dialog.querySelector('.omx-bot-hero-avatar-btn').click() })
   await h.flush()
   avPop = h.dom.window.document.body.querySelector('.omx-avatar-popover')
-  const hornTile = [...avPop.querySelectorAll('.omx-avatar-tile')].find(b => b.getAttribute('aria-label') === '双角')
-  await h.act(async () => { hornTile.click() })
+  const nextVariant = avatarFromSeed('bot-legacy').variant === 'cat' ? 'mecha' : 'cat'
+  const nextLabel = nextVariant === 'cat' ? '猫耳' : '方糖'
+  const nextTile = [...avPop.querySelectorAll('.omx-avatar-tile')].find(b => b.getAttribute('aria-label') === nextLabel)
+  await h.act(async () => { nextTile.click() })
   await h.flush()
   await h.act(async () => {
     h.dom.window.document.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
@@ -3893,7 +3891,7 @@ test('edit dialog shows the derived avatar for legacy Bots, sends nothing when u
   await h.act(async () => { dialog.querySelector('button[type="submit"]').click() })
   await h.flush()
   const changed = h.requests.filter(r => r.method === 'POST' && r.body?.action === 'updateBot').at(-1)
-  assert.equal(parseAvatarShape(changed.body.avatar.shape).variant, 'horn')
+  assert.equal(parseAvatarShape(changed.body.avatar.shape).variant, nextVariant)
   assert.equal(h.db.bots[0].avatar.shape, changed.body.avatar.shape)
 })
 
