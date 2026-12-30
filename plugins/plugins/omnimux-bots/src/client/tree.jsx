@@ -9,6 +9,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { BotAvatar } from './avatar-art.jsx'
 import { BotHoverCard, HomeGlyph } from './BotHoverCard.jsx'
+import { BotSidebarOptionsMenu, CollapseAllGlyph, ExpandAllGlyph, SlidersGlyph } from './BotSidebarOptionsMenu.jsx'
 import {
   HOVER_CLOSE_DELAY_MS, HOVER_OPEN_DELAY_MS,
   formatShortRelativeTime, inHoverCardGraceArea, resolveBotSidebarSubtitle,
@@ -18,9 +19,26 @@ import { BotTemplatesDialog } from './BotTemplatesDialog.jsx'
 import { BotFormModal, CommandError, CreateDialog, DeleteBotConfirmModal, DeleteGroupConfirmModal, GroupFormModal, SectionFormModal, useBotCommand } from './commands.jsx'
 import { SidebarContextMenu } from './SidebarContextMenu.jsx'
 import { focusFirstFocusable, isImeComposing, stepMenuFocus, trapDialogFocus } from './a11y-helpers.js'
-import { SECTION_NAME_MAX } from '../protocol.js'
+import { BOT_NAME_MAX, SECTION_NAME_MAX } from '../protocol.js'
 import { TeamSettingsDialog } from './TeamSettingsDialog.jsx'
-import { createBotsScrollWheelHandler, formatGroupSubtitle, orderUnifiedSidebarEntries } from './sidebar-order.js'
+import {
+  BOTS_HIDDEN_STORAGE_KEY,
+  BOTS_VISIBILITY_EVENT,
+  arrangeSidebarEntries,
+  countActiveSidebarFilters,
+  createBotsScrollWheelHandler,
+  filterVisibleTasks,
+  formatGroupSubtitle,
+  orderUnifiedSidebarEntries,
+  readBotsHidden,
+  readManualEntryOrder,
+  readSidebarView,
+  reorderEntryKeys,
+  sidebarEntryKey,
+  writeBotsHidden,
+  writeManualEntryOrder,
+  writeSidebarView,
+} from './sidebar-order.js'
 import { matchesBotSearch } from './sidebar-search.js'
 import {
   activeSpeakersForRoom, approvalsForRoom, attentionItems, formatWaitingDuration,
@@ -66,7 +84,7 @@ export function formatCompactRelativeTime(ts, t) {
 }
 
 export function SessionRow({
-  sessionId, selected, openSession, label, icon: Icon, leading, badge, state, subtitle, urgent = false, urgentCount = 0, timeLabel, rowKind, subKind, isMain = false, botId, roomId, pinned = false, onHoverEnter, onHoverLeave, onPointerDownRow, t,
+  sessionId, selected, openSession, label, icon: Icon, leading, badge, state, subtitle, urgent = false, urgentCount = 0, timeLabel, rowKind, subKind, isMain = false, botId, roomId, pinned = false, onHoverEnter, onHoverLeave, onPointerDownRow, onKeyDown, t,
 }) {
   const useRowBody = Boolean(subtitle || rowKind === 'bot' || rowKind === 'group')
   const isSelected = selected !== undefined && sessionId === selected
@@ -80,6 +98,7 @@ export function SessionRow({
     data-pinned={pinned ? 'true' : undefined}
     aria-current={isSelected ? 'page' : undefined}
     onPointerDown={onPointerDownRow}
+    onKeyDown={onKeyDown}
     onClick={() => openSession(sessionId)}>
     {leading ?? (Icon ? <Icon size={14} aria-hidden="true" /> : null)}
     {useRowBody ? (
@@ -151,7 +170,13 @@ function GroupAvatarCluster({ memberBots, state, t }) {
   )
 }
 
-function GroupRow({ room, roomRow, botsById, snapshot, isCurrentRoom, readOnly = false, openRoom, onContextMenu, onDragStartEntry, onDragEndEntry, onHoverEnter, onHoverLeave, onDismissHover, t }) {
+function GroupRow({
+  room, roomRow, botsById, snapshot, isCurrentRoom, readOnly = false, canRename = true,
+  isRenaming = false, renamingValue = '', renameInputRef,
+  onRenameChange, onRenameCommit, onRenameCancel, onRequestRename,
+  dropPosition, onEntryDragOver, onEntryDragLeave, onEntryDrop,
+  openRoom, onContextMenu, onDragStartEntry, onDragEndEntry, onHoverEnter, onHoverLeave, onDismissHover, t,
+}) {
   const speakers = activeSpeakersForRoom(snapshot, room.id)
   const roomApprovals = approvalsForRoom(snapshot, room.id)
   const roomPaused = pausedWorksForRoom(snapshot, room.id)
@@ -172,32 +197,79 @@ function GroupRow({ room, roomRow, botsById, snapshot, isCurrentRoom, readOnly =
   const memberBots = (room.members ?? []).map(id => botsById.get(id)).filter(Boolean)
 
   return <div
-    className="omx-bot-line omx-group-line"
+    className="omx-bot-row-wrap"
     data-row-kind="group"
     data-room-id={room.id}
-    draggable={!readOnly}
-    onDragStart={readOnly ? undefined : event => { onDismissHover?.(); onDragStartEntry?.(event, { kind: 'group', id: room.id, sectionId: room.sectionId ?? '' }) }}
-    onDragEnd={onDragEndEntry}
-    onContextMenu={event => { onDismissHover?.(); onContextMenu?.(event, room) }}
-    onPointerEnter={event => onHoverEnter?.(event, { kind: 'group', id: room.id })}
-    onPointerLeave={event => onHoverLeave?.(event)}
+    data-drop-position={dropPosition}
+    onDragOver={onEntryDragOver}
+    onDragLeave={onEntryDragLeave}
+    onDrop={onEntryDrop}
   >
-    <SessionRow
-      sessionId={room.id}
-      selected={isCurrentRoom ? room.id : undefined}
-      openSession={() => { onDismissHover?.(); openRoom?.(room.id) }}
-      leading={<GroupAvatarCluster memberBots={memberBots} state={roomState} t={t} />}
-      label={room.name}
-      state={roomState === 'idle' ? undefined : roomState}
-      subtitle={subtitle}
-      urgent={urgent}
-      urgentCount={urgentCount}
-      timeLabel={timeLabel}
-      rowKind="group"
-      roomId={room.id}
-      onPointerDownRow={onDismissHover}
-      t={t}
-    />
+    <div
+      className="omx-bot-line omx-group-line"
+      data-row-kind="group"
+      data-room-id={room.id}
+      draggable={!readOnly && !isRenaming}
+      onDragStart={readOnly || isRenaming ? undefined : event => { onDismissHover?.(); onDragStartEntry?.(event, { kind: 'group', id: room.id, sectionId: room.sectionId ?? '' }) }}
+      onDragEnd={onDragEndEntry}
+      onContextMenu={event => { onDismissHover?.(); onContextMenu?.(event, room) }}
+      onPointerEnter={isRenaming ? undefined : event => onHoverEnter?.(event, { kind: 'group', id: room.id })}
+      onPointerLeave={isRenaming ? undefined : event => onHoverLeave?.(event)}
+    >
+      {isRenaming ? (
+        <div className="omx-bot-inline-rename-wrap" data-row-kind="group">
+          <GroupAvatarCluster memberBots={memberBots} state={roomState} t={t} />
+          <div className="omx-bot-row-body">
+            <InputField
+              ref={renameInputRef}
+              className="omx-bot-inline-rename-input"
+              aria-label={t('inlineRenameGroupLabel')}
+              maxLength={60}
+              value={renamingValue}
+              onClick={event => event.stopPropagation()}
+              onChange={event => onRenameChange?.(event.target.value)}
+              onKeyDown={event => {
+                if (isImeComposing(event)) return
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  onRenameCommit?.(true)
+                } else if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  onRenameCancel?.()
+                }
+              }}
+              onBlur={() => onRenameCommit?.(false)}
+            />
+          </div>
+        </div>
+      ) : (
+        <SessionRow
+          sessionId={room.id}
+          selected={isCurrentRoom ? room.id : undefined}
+          openSession={() => { onDismissHover?.(); openRoom?.(room.id) }}
+          leading={<GroupAvatarCluster memberBots={memberBots} state={roomState} t={t} />}
+          label={room.name}
+          state={roomState === 'idle' ? undefined : roomState}
+          subtitle={subtitle}
+          urgent={urgent}
+          urgentCount={urgentCount}
+          timeLabel={timeLabel}
+          rowKind="group"
+          roomId={room.id}
+          onPointerDownRow={onDismissHover}
+          onKeyDown={event => {
+            if (!readOnly && canRename && event.key === 'F2') {
+              event.preventDefault()
+              event.stopPropagation()
+              onRequestRename?.(room)
+            }
+          }}
+          t={t}
+        />
+      )}
+    </div>
   </div>
 }
 
@@ -234,14 +306,28 @@ function computeWaitingPopoverPosition(triggerEl, popoverEl) {
   return { top, left, width }
 }
 
-function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSession, onContextMenu, onDragStartEntry, onDragEndEntry, onHoverEnter, onHoverLeave, onDismissHover, statuses, approvals = [], pausedWorks = [], activity, waitingEntry, searchQuery = '' }) {
+function BotRow({
+  bot, isMain, readOnly = false, selected, t, createTask, openSession, onContextMenu,
+  onDragStartEntry, onDragEndEntry, onHoverEnter, onHoverLeave, onDismissHover,
+  statuses, approvals = [], pausedWorks = [], activity, waitingEntry, searchQuery = '',
+  foldOverride, onSetFoldOverride, hideIdleTasks = false,
+  isRenaming = false, renamingValue = '', renameInputRef,
+  onRenameChange, onRenameCommit, onRenameCancel, onRequestRename,
+  dropPosition, onEntryDragOver, onEntryDragLeave, onEntryDrop,
+}) {
   const validTasks = (bot.tasks ?? []).filter(task => task.sessionId)
+  const visiblePool = filterVisibleTasks(validTasks, {
+    hideIdleTasks,
+    selectedSessionId: selected,
+    statuses,
+    approvals,
+    taskStatus,
+  })
   const filteredTasks = searchQuery
-    ? validTasks.filter(task => matchesBotSearch(task.title, searchQuery))
-    : validTasks
+    ? visiblePool.filter(task => matchesBotSearch(task.title, searchQuery))
+    : visiblePool
   const ownsSelection = bot.sessionId === selected || validTasks.some(task => task.sessionId === selected
     || (task.segments ?? []).some(part => part.sessionId === selected))
-  const [expanded, setExpanded] = useState()
   const prevOwnsSelectionRef = useRef(ownsSelection)
   const [historyExpanded, setHistoryExpanded] = useState(false)
   const [waitOpen, setWaitOpen] = useState(false)
@@ -256,11 +342,11 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
     const prev = prevOwnsSelectionRef.current
     prevOwnsSelectionRef.current = ownsSelection
     if (!prev && ownsSelection) {
-      setExpanded(undefined)
+      onSetFoldOverride?.(bot.id, undefined)
     }
-  }, [ownsSelection])
+  }, [ownsSelection, bot.id, onSetFoldOverride])
 
-  const open = searchQuery && filteredTasks.length > 0 ? true : (expanded ?? ownsSelection)
+  const open = searchQuery && filteredTasks.length > 0 ? true : (foldOverride ?? ownsSelection)
   const showHomeSubRow = !searchQuery || matchesBotSearch(`${bot.name ?? ''} ${bot.role ?? ''}`, searchQuery)
   const childrenId = useId()
   const Chevron = open ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular
@@ -352,7 +438,7 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
   }
 
   const { visible: renderedTasks, hiddenCount, totalOlderCount } = partitionSidebarTasks(
-    searchQuery && !matchesBotSearch(`${bot.name ?? ''} ${bot.role ?? ''}`, searchQuery) ? filteredTasks : validTasks,
+    searchQuery && !matchesBotSearch(`${bot.name ?? ''} ${bot.role ?? ''}`, searchQuery) ? filteredTasks : visiblePool,
     selected,
     { limit: 3, expanded: historyExpanded || Boolean(searchQuery) },
   )
@@ -389,56 +475,105 @@ function BotRow({ bot, isMain, readOnly = false, selected, t, createTask, openSe
     : null
   const rowBadges = privateBadge
 
-  return <div data-row-kind="bot" data-bot-id={bot.id} data-main={isMain ? 'true' : undefined} data-pinned={bot.pinned ? 'true' : undefined}>
+  return <div
+    className="omx-bot-row-wrap"
+    data-row-kind="bot"
+    data-bot-id={bot.id}
+    data-main={isMain ? 'true' : undefined}
+    data-pinned={bot.pinned ? 'true' : undefined}
+    data-drop-position={dropPosition}
+    onDragOver={onEntryDragOver}
+    onDragLeave={onEntryDragLeave}
+    onDrop={onEntryDrop}
+  >
     <div
       className="omx-bot-line"
       data-pinned={bot.pinned ? 'true' : undefined}
       data-expanded={open ? 'true' : 'false'}
       data-has-waits={waits.length > 0 ? 'true' : undefined}
-      draggable={!readOnly}
-      onDragStart={readOnly ? undefined : event => { onDismissHover?.(); onDragStartEntry?.(event, { kind: 'bot', id: bot.id, sectionId: bot.sectionId ?? '' }) }}
+      draggable={!readOnly && !isRenaming}
+      onDragStart={readOnly || isRenaming ? undefined : event => { onDismissHover?.(); onDragStartEntry?.(event, { kind: 'bot', id: bot.id, sectionId: bot.sectionId ?? '' }) }}
       onDragEnd={onDragEndEntry}
       onContextMenu={event => { onDismissHover?.(); onContextMenu?.(event, bot, { isMain, isRunning: liveStatus === 'running' }) }}
-      onPointerEnter={event => onHoverEnter?.(event, { kind: 'bot', id: bot.id })}
-      onPointerLeave={event => onHoverLeave?.(event)}
+      onPointerEnter={isRenaming ? undefined : event => onHoverEnter?.(event, { kind: 'bot', id: bot.id })}
+      onPointerLeave={isRenaming ? undefined : event => onHoverLeave?.(event)}
     >
-      <SessionRow
-        sessionId={bot.sessionId}
-        selected={open ? undefined : selected}
-        openSession={id => { onDismissHover?.(); openSession(id) }}
-        leading={avatar}
-        label={bot.name}
-        badge={rowBadges}
-        state={liveStatus}
-        subtitle={subtitle}
-        urgent={subtitleUrgent}
-        urgentCount={displayUrgent}
-        timeLabel={timeLabel}
-        rowKind="bot"
-        isMain={isMain}
-        botId={bot.id}
-        pinned={bot.pinned === true}
-        onPointerDownRow={onDismissHover}
-        t={t}
-      />
-      <span className="omx-bot-row-end-controls">
-        <IconButton size="xs" variant="ghost" className="omx-bot-hover-action omx-bot-add-task-btn" title={t('createTask')} aria-label={t('createTask')}
-          disabled={readOnly}
-          onClick={event => {
-            event.stopPropagation()
-            onDismissHover?.()
-            createTask(() => setExpanded(true))
-          }}><IconPlusOutlineRegular size={13} /></IconButton>
-        <IconButton size="xs" variant="ghost" className="omx-bot-fold-btn" title={t(open ? 'collapse' : 'expand', { name: bot.name })}
-          aria-label={t(open ? 'collapse' : 'expand', { name: bot.name })}
-          aria-expanded={open} aria-controls={childrenId}
-          onClick={event => {
-            event.stopPropagation()
-            onDismissHover?.()
-            setExpanded(!open)
-          }}><Chevron size={13} /></IconButton>
-      </span>
-      {waits.length > 0 && <Button
+      {isRenaming ? (
+        <div className="omx-bot-inline-rename-wrap" data-row-kind="bot">
+          {avatar}
+          <div className="omx-bot-row-body">
+            <InputField
+              ref={renameInputRef}
+              className="omx-bot-inline-rename-input"
+              aria-label={t('inlineRenameBotLabel')}
+              maxLength={BOT_NAME_MAX}
+              value={renamingValue}
+              onClick={event => event.stopPropagation()}
+              onChange={event => onRenameChange?.(event.target.value)}
+              onKeyDown={event => {
+                if (isImeComposing(event)) return
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  onRenameCommit?.(true)
+                } else if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  onRenameCancel?.()
+                }
+              }}
+              onBlur={() => onRenameCommit?.(false)}
+            />
+          </div>
+        </div>
+      ) : (
+        <>
+          <SessionRow
+            sessionId={bot.sessionId}
+            selected={open ? undefined : selected}
+            openSession={id => { onDismissHover?.(); openSession(id) }}
+            leading={avatar}
+            label={bot.name}
+            badge={rowBadges}
+            state={liveStatus}
+            subtitle={subtitle}
+            urgent={subtitleUrgent}
+            urgentCount={displayUrgent}
+            timeLabel={timeLabel}
+            rowKind="bot"
+            isMain={isMain}
+            botId={bot.id}
+            pinned={bot.pinned === true}
+            onPointerDownRow={onDismissHover}
+            onKeyDown={event => {
+              if (!readOnly && event.key === 'F2') {
+                event.preventDefault()
+                event.stopPropagation()
+                onRequestRename?.(bot)
+              }
+            }}
+            t={t}
+          />
+          <span className="omx-bot-row-end-controls">
+            <IconButton size="xs" variant="ghost" className="omx-bot-hover-action omx-bot-add-task-btn" title={t('createTask')} aria-label={t('createTask')}
+              disabled={readOnly}
+              onClick={event => {
+                event.stopPropagation()
+                onDismissHover?.()
+                createTask(() => onSetFoldOverride?.(bot.id, true))
+              }}><IconPlusOutlineRegular size={13} /></IconButton>
+            <IconButton size="xs" variant="ghost" className="omx-bot-fold-btn" title={t(open ? 'collapse' : 'expand', { name: bot.name })}
+              aria-label={t(open ? 'collapse' : 'expand', { name: bot.name })}
+              aria-expanded={open} aria-controls={childrenId}
+              onClick={event => {
+                event.stopPropagation()
+                onDismissHover?.()
+                onSetFoldOverride?.(bot.id, !open)
+              }}><Chevron size={13} /></IconButton>
+          </span>
+        </>
+      )}
+      {!isRenaming && waits.length > 0 && <Button
         ref={waitBtnRef}
         size="xs"
         variant="secondary"
@@ -591,10 +726,12 @@ export function BotTree({
   openSession,
   openRoom,
   createGroup,
+  updateGroup,
   readCatalogs,
 }) {
   const botsClient = botsClientProp ?? hooks?.bots
   const resolvedCreateGroup = createGroup ?? botsClient?.createGroup
+  const resolvedUpdateGroup = updateGroup ?? botsClient?.updateGroup
   const snapshot = useBots(state => state)
   const {
     phase, bots = [], mainBotIds = [], sections = [], rooms = [], roomRows = [], activeRoomId,
@@ -613,12 +750,17 @@ export function BotTree({
   const [deleteBotTarget, setDeleteBotTarget] = useState()
   const [deleteGroupTarget, setDeleteGroupTarget] = useState()
   const [contextMenu, setContextMenu] = useState(null)
-  const [renamingSectionId, setRenamingSectionId] = useState(null)
+  const [renamingTarget, setRenamingTarget] = useState(null)
   const [renamingValue, setRenamingValue] = useState('')
   const [dragPayload, setDragPayload] = useState(null)
   const [dropTarget, setDropTarget] = useState(null)
-  const [copyStatus, setCopyStatus] = useState('')
+  const [toastState, setToastState] = useState(null)
   const [collapsedMap, setCollapsedMap] = useState({})
+  const [botFoldMap, setBotFoldMap] = useState({})
+  const [botsHidden, setBotsHidden] = useState(() => readBotsHidden())
+  const [sidebarView, setSidebarView] = useState(() => readSidebarView())
+  const [manualOrder, setManualOrder] = useState(() => readManualEntryOrder())
+  const [optionsMenuOpen, setOptionsMenuOpen] = useState(false)
   const [createMenuOpen, setCreateMenuOpen] = useState(false)
   const [createMenuPos, setCreateMenuPos] = useState({ top: 64, left: 16 })
   const [attentionOpen, setAttentionOpen] = useState(false)
@@ -628,6 +770,7 @@ export function BotTree({
   const normalizedQuery = searchQuery.trim().toLowerCase()
   const createBtnRef = useRef(null)
   const createMenuRef = useRef(null)
+  const optionsBtnRef = useRef(null)
   const attentionBtnRef = useRef(null)
   const searchBtnRef = useRef(null)
   const searchInputRef = useRef(null)
@@ -638,13 +781,28 @@ export function BotTree({
   const hoverCardActiveRef = useRef(null)
   const botsScrollRef = useRef(null)
   const renameInputRef = useRef(null)
-  const pendingFocusSectionIdRef = useRef(null)
+  const pendingFocusTargetRef = useRef(null)
   const renameEscapeRef = useRef(false)
   const renameSubmittingRef = useRef(false)
   const copyTimerRef = useRef(null)
   const mountedRef = useRef(true)
+  const readOnlyRef = useRef(readOnly)
+  readOnlyRef.current = readOnly
   const contentId = useId()
   const { busy: cmdBusy, error: cmdError, errorDetails: cmdErrorDetails, dismissError, submit } = useBotCommand(run)
+  const [inlineError, setInlineError] = useState('')
+
+  const setBotFoldOverride = useMemo(() => (botId, nextVal) => {
+    setBotFoldMap(prev => {
+      if (prev[botId] === nextVal) return prev
+      if (nextVal === undefined) {
+        const copy = { ...prev }
+        delete copy[botId]
+        return copy
+      }
+      return { ...prev, [botId]: nextVal }
+    })
+  }, [])
 
   const visibleBots = useMemo(
     () => bots.filter(bot => bot.sessionId && !bot.hidden),
@@ -727,7 +885,7 @@ export function BotTree({
 
   function handleRowHoverEnter(event, target) {
     if (event?.pointerType === 'touch') return
-    if (createMenuOpen || attentionOpen || contextMenu) return
+    if (createMenuOpen || optionsMenuOpen || attentionOpen || contextMenu || renamingTarget) return
     clearHoverTimers()
     const anchorEl = event?.currentTarget?.closest?.('.omx-bot-line') ?? event?.currentTarget
     if (!anchorEl) return
@@ -822,15 +980,39 @@ export function BotTree({
   }
 
   useEffect(() => {
+    if (typeof window === 'undefined' || !window.addEventListener) return undefined
+    const onVisibility = event => {
+      const detail = event?.detail
+      const nextHidden = typeof detail?.hidden === 'boolean' ? detail.hidden : readBotsHidden(window)
+      setBotsHidden(nextHidden)
+      if (!nextHidden) setToastState(prev => (prev?.kind === 'botsHidden' ? null : prev))
+    }
+    const onStorage = event => {
+      if (event?.key === null || event?.key === BOTS_HIDDEN_STORAGE_KEY) {
+        const nextHidden = readBotsHidden(window)
+        setBotsHidden(nextHidden)
+        if (!nextHidden) setToastState(prev => (prev?.kind === 'botsHidden' ? null : prev))
+      }
+    }
+    window.addEventListener(BOTS_VISIBILITY_EVENT, onVisibility)
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener(BOTS_VISIBILITY_EVENT, onVisibility)
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [])
+
+  useEffect(() => {
     if (!wide || readOnly || phase !== 'ready') {
       setContextMenu(null)
-      setRenamingSectionId(null)
+      setRenamingTarget(null)
       setRenamingValue('')
       setDragPayload(null)
       setDropTarget(null)
     }
     if (!wide || phase !== 'ready') {
       setCreateMenuOpen(false)
+      setOptionsMenuOpen(false)
       setAttentionOpen(false)
       setSearchOpen(false)
       setSearchQuery('')
@@ -839,10 +1021,10 @@ export function BotTree({
   }, [wide, readOnly, phase])
 
   useEffect(() => {
-    if (createMenuOpen || attentionOpen || contextMenu) {
+    if (createMenuOpen || optionsMenuOpen || attentionOpen || contextMenu || renamingTarget) {
       dismissHoverCard()
     }
-  }, [createMenuOpen, attentionOpen, contextMenu])
+  }, [createMenuOpen, optionsMenuOpen, attentionOpen, contextMenu, renamingTarget])
 
   useEffect(() => {
     if (!searchOpen) return undefined
@@ -920,7 +1102,7 @@ export function BotTree({
   }, [])
 
   useEffect(() => {
-    if (renamingSectionId) {
+    if (renamingTarget) {
       renameEscapeRef.current = false
       renameSubmittingRef.current = false
       const input = renameInputRef.current
@@ -928,13 +1110,21 @@ export function BotTree({
       input?.select?.()
       return
     }
-    const targetId = pendingFocusSectionIdRef.current
-    if (!targetId) return
-    pendingFocusSectionIdRef.current = null
-    const toggles = Array.from(botsScrollRef.current?.querySelectorAll?.('.omx-bot-section-block') ?? [])
-    const block = toggles.find(el => el.getAttribute?.('data-section-id') === targetId)
-    block?.querySelector?.('.omx-bot-section-toggle')?.focus?.()
-  }, [renamingSectionId])
+    const target = pendingFocusTargetRef.current
+    if (!target) return
+    pendingFocusTargetRef.current = null
+    if (target.kind === 'section') {
+      const blocks = Array.from(botsScrollRef.current?.querySelectorAll?.('.omx-bot-section-block') ?? [])
+      const block = blocks.find(el => el.getAttribute?.('data-section-id') === target.id)
+      block?.querySelector?.('.omx-bot-section-toggle')?.focus?.()
+    } else if (target.kind === 'bot') {
+      const rows = Array.from(botsScrollRef.current?.querySelectorAll?.('button.omx-bot-session[data-row-kind="bot"]') ?? [])
+      rows.find(el => el.getAttribute?.('data-bot-id') === target.id)?.focus?.()
+    } else if (target.kind === 'group') {
+      const rows = Array.from(botsScrollRef.current?.querySelectorAll?.('button.omx-bot-session[data-row-kind="group"]') ?? [])
+      rows.find(el => el.getAttribute?.('data-room-id') === target.id)?.focus?.()
+    }
+  }, [renamingTarget])
 
   useEffect(() => {
     if (!createMenuOpen) return undefined
@@ -978,12 +1168,19 @@ export function BotTree({
       scroller.removeEventListener('scroll', handleScroll)
       window.removeEventListener('scroll', handleScroll, true)
     }
-  }, [wide])
+  }, [wide, botsHidden])
 
   if (!wide) {
     const railUrgent = approvals.length + pausedWorks.length
     return <div className="omx-bot-rail">
-      <IconButton size="sm" variant="ghost" aria-label={t('bots')} title={t('bots')} onClick={() => { setExpanded(true); expandSidebar() }}>
+      <IconButton size="sm" variant="ghost" aria-label={t('bots')} title={t('bots')} onClick={() => {
+        if (botsHidden) {
+          setBotsHidden(false)
+          writeBotsHidden(typeof window !== 'undefined' ? window : undefined, false)
+        }
+        setExpanded(true)
+        expandSidebar()
+      }}>
         <IconAgentPresetOutlineRegular size={16} />
       </IconButton>
       {railUrgent > 0 && (
@@ -997,17 +1194,140 @@ export function BotTree({
     </div>
   }
 
-  const Chevron = expanded ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular
   const ready = phase === 'ready'
   const firstWorkspaceId = workspaces[0]?.workspaceId
   const canCreateGroup = ready && !readOnly && eligibleGroupBots.length >= 2 && typeof resolvedCreateGroup === 'function'
+  const canRenameGroup = ready && !readOnly && typeof resolvedUpdateGroup === 'function'
   const totalEntries = visibleBots.length + rooms.length
+  const activeFilterCount = countActiveSidebarFilters(sidebarView)
   const createMenuStyle = {
     '--omnimux-bots-popover-top': `${createMenuPos.top}px`,
     '--omnimux-bots-popover-left': `${createMenuPos.left}px`,
   }
 
+  function getEntryMeta(entry) {
+    if (entry.kind === 'group') {
+      const rr = roomRowById.get(entry.room.id)
+      const urgentCount = approvalsForRoom(snapshot, entry.room.id).length
+        + pausedWorksForRoom(snapshot, entry.room.id).length
+      const speakers = activeSpeakersForRoom(snapshot, entry.room.id)
+      const liveStatus = urgentCount > 0
+        ? 'waitingApproval'
+        : (speakers.length > 0 ? 'running' : 'idle')
+      const lastActivityAt = Number(rr?.lastRow?.ts ?? rr?.lastRow?.at ?? entry.room.createdAt) || 0
+      return { liveStatus, isSelected: false, lastActivityAt }
+    }
+    const bot = entry.bot
+    const act = botActivity?.[bot.id]
+    const approvalHits = approvals.filter(a => a.botId === bot.id).length
+      + pausedWorks.filter(p => p.from === bot.id || p.to === bot.id).length
+    const nativeSt = botStatus(statuses?.get?.(bot.sessionId))
+    const urgentCount = Math.max(act?.pendingApprovalCount ?? 0, approvalHits)
+    const hasUrgent = nativeSt === 'waitingApproval' || urgentCount > 0
+    const runningCount = Math.max(
+      act?.runningTaskCount ?? 0,
+      (bot.tasks ?? []).filter(tk => tk.status === 'running').length + (nativeSt === 'running' ? 1 : 0),
+    )
+    const liveStatus = hasUrgent
+      ? 'waitingApproval'
+      : ((nativeSt === 'running' || runningCount > 0) ? 'running' : nativeSt)
+    const isSelected = bot.sessionId === selected || (bot.tasks ?? []).some(task => task.sessionId === selected
+      || (task.segments ?? []).some(part => part.sessionId === selected))
+    const lastActivityAt = Number(act?.lastActivityAt ?? 0) || 0
+    return { liveStatus, isSelected, lastActivityAt }
+  }
+
+  const arrangedSections = sortedSections.map(sec => {
+    const secBots = matchingBots.filter(bot => bot.sectionId === sec.id)
+    const secRooms = matchingRooms.filter(room => room.sectionId === sec.id)
+    const baseEntries = orderUnifiedSidebarEntries({ bots: secBots, rooms: secRooms, mainBotIds })
+    const { visible, hiddenByFilterCount } = arrangeSidebarEntries({
+      entries: baseEntries,
+      view: sidebarView,
+      manualOrder,
+      getEntryMeta,
+    })
+    return { sec, secBots, secRooms, entries: visible, hiddenByFilterCount }
+  })
+
+  const arrangedUngrouped = arrangeSidebarEntries({
+    entries: ungroupedEntries,
+    view: sidebarView,
+    manualOrder,
+    getEntryMeta,
+  })
+
+  const allVisibleEntries = [
+    ...arrangedSections.flatMap(item => item.entries),
+    ...arrangedUngrouped.visible,
+  ]
+  const totalHiddenByFilter = arrangedSections.reduce((sum, item) => sum + item.hiddenByFilterCount, 0)
+    + arrangedUngrouped.hiddenByFilterCount
+  const visibleTotal = allVisibleEntries.length
+  const visibleFoldableBots = allVisibleEntries.filter(e => e.kind === 'bot').map(e => e.bot)
+  const isBotCurrentlyOpen = bot => {
+    const validTasks = (bot.tasks ?? []).filter(task => task.sessionId)
+    const ownsSel = bot.sessionId === selected || validTasks.some(task => task.sessionId === selected
+      || (task.segments ?? []).some(part => part.sessionId === selected))
+    return (botFoldMap[bot.id] ?? ownsSel) === true
+  }
+  const allBotsCollapsed = visibleFoldableBots.length > 0 && visibleFoldableBots.every(bot => !isBotCurrentlyOpen(bot))
+
+  function handleUpdateView(patch) {
+    setSidebarView(prev => {
+      const next = { ...prev, ...patch }
+      writeSidebarView(typeof window !== 'undefined' ? window : undefined, next)
+      return next
+    })
+  }
+
+  function handleClearFilters() {
+    handleUpdateView({ hideIdleBots: false, hideIdleTasks: false })
+  }
+
+  function handleToggleCollapseAll() {
+    const nextOpen = allBotsCollapsed
+    setBotFoldMap(prev => {
+      const next = { ...prev }
+      for (const bot of visibleFoldableBots) {
+        next[bot.id] = nextOpen
+      }
+      return next
+    })
+  }
+
+  function showToast(message, actionLabel, onAction, kind) {
+    setToastState({ message, actionLabel, onAction, kind })
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = null
+      setToastState(null)
+    }, actionLabel ? 4500 : 1800)
+  }
+
+  function handleHideBots() {
+    dismissHoverCard()
+    setCreateMenuOpen(false)
+    setOptionsMenuOpen(false)
+    setAttentionOpen(false)
+    setContextMenu(null)
+    setBotsHidden(true)
+    writeBotsHidden(typeof window !== 'undefined' ? window : undefined, true)
+    showToast(t('botsHiddenToast'), t('reopenAction'), () => {
+      setBotsHidden(false)
+      writeBotsHidden(typeof window !== 'undefined' ? window : undefined, false)
+    }, 'botsHidden')
+  }
+
+  function handleRestoreBots() {
+    setToastState(prev => (prev?.kind === 'botsHidden' ? null : prev))
+    setBotsHidden(false)
+    writeBotsHidden(typeof window !== 'undefined' ? window : undefined, false)
+  }
+
   function handleToggleCreateMenu() {
+    setOptionsMenuOpen(false)
+    setAttentionOpen(false)
     if (!createMenuOpen) {
       setCreateMenuPos(computeCreateMenuPosition(createBtnRef.current))
     }
@@ -1019,12 +1339,7 @@ export function BotTree({
   }
 
   function showCopyToast(label) {
-    setCopyStatus(label)
-    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
-    copyTimerRef.current = setTimeout(() => {
-      copyTimerRef.current = null
-      setCopyStatus('')
-    }, 1800)
+    showToast(label)
   }
 
   function handleCopyId(idValue) {
@@ -1054,11 +1369,29 @@ export function BotTree({
     return { x: 24, y: 64 }
   }
 
+  function openBotsSectionContextMenu(event) {
+    if (!ready) return
+    event.preventDefault()
+    event.stopPropagation()
+    setCreateMenuOpen(false)
+    setOptionsMenuOpen(false)
+    setAttentionOpen(false)
+    const { x, y } = contextMenuPoint(event, event.currentTarget)
+    setContextMenu({
+      kind: 'botsSection',
+      id: 'bots',
+      x,
+      y,
+      triggerEl: event.currentTarget,
+    })
+  }
+
   function openBotContextMenu(event, bot, meta = {}) {
     if (!ready) return
     event.preventDefault()
     event.stopPropagation()
     setCreateMenuOpen(false)
+    setOptionsMenuOpen(false)
     setAttentionOpen(false)
     const triggerEl = event.currentTarget?.querySelector?.('button.omx-bot-session') ?? event.currentTarget
     const { x, y } = contextMenuPoint(event, triggerEl)
@@ -1079,6 +1412,7 @@ export function BotTree({
     event.preventDefault()
     event.stopPropagation()
     setCreateMenuOpen(false)
+    setOptionsMenuOpen(false)
     setAttentionOpen(false)
     const triggerEl = event.currentTarget?.querySelector?.('button.omx-bot-session') ?? event.currentTarget
     const { x, y } = contextMenuPoint(event, triggerEl)
@@ -1097,6 +1431,7 @@ export function BotTree({
     event.preventDefault()
     event.stopPropagation()
     setCreateMenuOpen(false)
+    setOptionsMenuOpen(false)
     setAttentionOpen(false)
     const triggerEl = event.currentTarget?.querySelector?.('button.omx-bot-section-toggle') ?? event.currentTarget
     const { x, y } = contextMenuPoint(event, triggerEl)
@@ -1111,50 +1446,65 @@ export function BotTree({
     })
   }
 
-  function moveBotToSection(bot, targetSectionId) {
-    if (!bot || readOnly) return
+  function moveBotToSection(bot, targetSectionId, onDone) {
+    if (!bot || readOnly) return null
     const nextSectionId = targetSectionId || null
-    if ((bot.sectionId ?? null) === nextSectionId) return
-    void submit({ action: 'setFlags', botId: bot.id, sectionId: nextSectionId })
+    if ((bot.sectionId ?? null) === nextSectionId) return null
+    return submit({ action: 'setFlags', botId: bot.id, sectionId: nextSectionId }, onDone)
   }
 
-  function moveGroupToSection(room, targetSectionId) {
-    if (!room || readOnly) return
+  function moveGroupToSection(room, targetSectionId, onDone) {
+    if (!room || readOnly) return null
     const nextSectionId = targetSectionId || null
-    if ((room.sectionId ?? null) === nextSectionId) return
+    if ((room.sectionId ?? null) === nextSectionId) return null
     if (nextSectionId) {
-      void submit({ action: 'saveSection', id: nextSectionId, add: [room.id] })
-    } else if (room.sectionId) {
-      void submit({ action: 'saveSection', id: room.sectionId, remove: [room.id] })
+      return submit({ action: 'saveSection', id: nextSectionId, add: [room.id] }, onDone)
     }
+    if (room.sectionId) {
+      return submit({ action: 'saveSection', id: room.sectionId, remove: [room.id] }, onDone)
+    }
+    return null
   }
 
-  function startInlineRename(sec) {
-    if (!sec || readOnly) return
-    pendingFocusSectionIdRef.current = null
+  function startInlineRename(kind, item) {
+    if (!item || readOnly) return
+    if (kind === 'group' && !canRenameGroup) return
+    dismissHoverCard()
+    pendingFocusTargetRef.current = null
     renameEscapeRef.current = false
     renameSubmittingRef.current = false
-    setRenamingValue(sec.name ?? '')
-    setRenamingSectionId(sec.id)
+    setRenamingValue(item.name ?? '')
+    setRenamingTarget({ kind, id: item.id, originalName: item.name ?? '', item })
   }
 
-  function finishInlineRename(sec, commit, restoreFocus = true) {
+  function finishInlineRename(target, commit, restoreFocus = true) {
+    if (!target) return
     if (!commit) {
-      pendingFocusSectionIdRef.current = restoreFocus ? sec.id : null
-      setRenamingSectionId(null)
+      if (restoreFocus) pendingFocusTargetRef.current = { kind: target.kind, id: target.id }
+      setRenamingTarget(null)
       setRenamingValue('')
       return
     }
     if (renameSubmittingRef.current) return
     renameSubmittingRef.current = true
     const trimmed = renamingValue.trim()
-    pendingFocusSectionIdRef.current = restoreFocus ? sec.id : null
-    setRenamingSectionId(null)
+    if (restoreFocus) pendingFocusTargetRef.current = { kind: target.kind, id: target.id }
+    setRenamingTarget(null)
     setRenamingValue('')
-    if (!trimmed || trimmed === sec.name) {
+    if (!trimmed || trimmed === target.originalName) {
       return
     }
-    void submit({ action: 'saveSection', id: sec.id, name: trimmed })
+    if (target.kind === 'section') {
+      void submit({ action: 'saveSection', id: target.id, name: trimmed })
+    } else if (target.kind === 'bot') {
+      void submit({ action: 'updateBot', botId: target.id, name: trimmed })
+    } else if (target.kind === 'group' && typeof resolvedUpdateGroup === 'function') {
+      setInlineError('')
+      void Promise.resolve(resolvedUpdateGroup(target.id, { name: trimmed })).catch(err => {
+        if (!mountedRef.current) return
+        setInlineError(err?.code || 'failedAction')
+      })
+    }
   }
 
   function moveSectionByOffset(sectionId, delta) {
@@ -1208,6 +1558,112 @@ export function BotTree({
   function handleDragEndEntry() {
     setDragPayload(null)
     setDropTarget(null)
+  }
+
+  function handleEntryDragOver(event, targetEntry) {
+    const payload = readDragData(event)
+    if (!payload || payload.kind === 'section' || readOnly) return
+    const sourceKey = `${payload.kind}:${payload.id}`
+    const targetKey = sidebarEntryKey(targetEntry)
+    if (!targetKey || sourceKey === targetKey) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+    const rect = event.currentTarget?.getBoundingClientRect?.()
+    const clientY = Number(event.clientY)
+    const isAfter = rect && rect.height > 0 && Number.isFinite(clientY)
+      ? (clientY - rect.top) >= rect.height / 2
+      : false
+    const position = isAfter ? 'after' : 'before'
+    if (dropTarget?.kind !== 'entry' || dropTarget.key !== targetKey || dropTarget.position !== position) {
+      setDropTarget({ kind: 'entry', key: targetKey, position })
+    }
+  }
+
+  function handleEntryDrop(event, targetEntry) {
+    const payload = readDragData(event)
+    const prevPos = dropTarget?.kind === 'entry' && dropTarget.key === sidebarEntryKey(targetEntry) ? dropTarget.position : undefined
+    setDropTarget(null)
+    setDragPayload(null)
+    if (!payload || payload.kind === 'section' || readOnly) return
+    const sourceKey = `${payload.kind}:${payload.id}`
+    const targetKey = sidebarEntryKey(targetEntry)
+    if (!targetKey || sourceKey === targetKey) return
+    event.preventDefault()
+    event.stopPropagation()
+
+    const rect = event.currentTarget?.getBoundingClientRect?.()
+    const clientY = Number(event.clientY)
+    const isAfter = rect && rect.height > 0 && Number.isFinite(clientY)
+      ? (clientY - rect.top) >= rect.height / 2
+      : prevPos === 'after'
+
+    const visibleKeys = allVisibleEntries.map(sidebarEntryKey)
+    const prevView = sidebarView
+    const prevOrder = manualOrder
+    const nextOrder = reorderEntryKeys(visibleKeys, manualOrder, sourceKey, targetKey, isAfter ? 'after' : 'before')
+    setManualOrder(nextOrder)
+    writeManualEntryOrder(typeof window !== 'undefined' ? window : undefined, nextOrder)
+
+    const targetSectionId = targetEntry.kind === 'bot' ? (targetEntry.bot.sectionId ?? null) : (targetEntry.room.sectionId ?? null)
+    let didMoveSection = false
+    let forwardMoveSucceeded = false
+    let movedFromSectionId = null
+    let sectionMovePromise = null
+    const markForwardDone = () => { forwardMoveSucceeded = true }
+    if (payload.kind === 'bot') {
+      const bot = botsById.get(payload.id)
+      const currentSectionId = bot ? (bot.sectionId ?? null) : null
+      if (bot && currentSectionId !== targetSectionId) {
+        didMoveSection = true
+        movedFromSectionId = currentSectionId
+        sectionMovePromise = moveBotToSection(bot, targetSectionId, markForwardDone)
+      }
+    } else if (payload.kind === 'group') {
+      const room = rooms.find(r => r.id === payload.id)
+      const currentSectionId = room ? (room.sectionId ?? null) : null
+      if (room && currentSectionId !== targetSectionId) {
+        didMoveSection = true
+        movedFromSectionId = currentSectionId
+        sectionMovePromise = moveGroupToSection(room, targetSectionId, markForwardDone)
+      }
+    }
+
+    if (prevView.sortBy !== 'manual') {
+      const nextView = { ...prevView, sortBy: 'manual' }
+      setSidebarView(nextView)
+      writeSidebarView(typeof window !== 'undefined' ? window : undefined, nextView)
+      showToast(t('switchedToManualSort'), t('undoAction'), () => {
+        setSidebarView(curr => {
+          const restored = { ...curr, sortBy: prevView.sortBy }
+          writeSidebarView(typeof window !== 'undefined' ? window : undefined, restored)
+          return restored
+        })
+        setManualOrder(prevOrder)
+        writeManualEntryOrder(typeof window !== 'undefined' ? window : undefined, prevOrder)
+        if (didMoveSection && !readOnlyRef.current) {
+          let undoCmd = null
+          if (payload.kind === 'bot') {
+            undoCmd = { action: 'setFlags', botId: payload.id, sectionId: movedFromSectionId }
+          } else if (payload.kind === 'group') {
+            if (movedFromSectionId) {
+              undoCmd = { action: 'saveSection', id: movedFromSectionId, add: [payload.id] }
+            } else if (targetSectionId) {
+              undoCmd = { action: 'saveSection', id: targetSectionId, remove: [payload.id] }
+            }
+          }
+          if (undoCmd) {
+            void Promise.resolve(sectionMovePromise).then(() => {
+              if (!forwardMoveSucceeded || readOnlyRef.current) return
+              void Promise.resolve().then(() => run(undoCmd)).catch(err => {
+                if (!mountedRef.current) return
+                setInlineError(err?.code ?? 'internal')
+              })
+            })
+          }
+        }
+      })
+    }
   }
 
   function handleSectionDragOver(event, secId) {
@@ -1310,9 +1766,12 @@ export function BotTree({
   }
 
   function renderUnifiedEntry(entry) {
+    const entryKey = sidebarEntryKey(entry)
+    const entryDropPos = dropTarget?.kind === 'entry' && dropTarget.key === entryKey ? dropTarget.position : undefined
     if (entry.kind === 'group') {
       const room = entry.room
       const isCurrentRoom = isRoomActive && (activeRoomId ? activeRoomId === room.id : rooms[0]?.id === room.id)
+      const isRenaming = renamingTarget?.kind === 'group' && renamingTarget.id === room.id
       return <GroupRow
         key={`room:${room.id}`}
         room={room}
@@ -1321,6 +1780,31 @@ export function BotTree({
         snapshot={snapshot}
         isCurrentRoom={isCurrentRoom}
         readOnly={readOnly}
+        canRename={canRenameGroup}
+        isRenaming={isRenaming}
+        renamingValue={isRenaming ? renamingValue : ''}
+        renameInputRef={isRenaming ? renameInputRef : undefined}
+        onRenameChange={setRenamingValue}
+        onRenameCommit={restore => {
+          if (renameEscapeRef.current || renameSubmittingRef.current) {
+            renameEscapeRef.current = false
+            return
+          }
+          finishInlineRename(renamingTarget, true, restore)
+        }}
+        onRenameCancel={() => {
+          renameEscapeRef.current = true
+          finishInlineRename(renamingTarget, false, true)
+        }}
+        onRequestRename={target => startInlineRename('group', target)}
+        dropPosition={entryDropPos}
+        onEntryDragOver={event => handleEntryDragOver(event, entry)}
+        onEntryDragLeave={event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) {
+            setDropTarget(prev => (prev?.kind === 'entry' && prev.key === entryKey ? null : prev))
+          }
+        }}
+        onEntryDrop={event => handleEntryDrop(event, entry)}
         openRoom={openRoom}
         onContextMenu={openGroupContextMenu}
         onDragStartEntry={handleDragStartEntry}
@@ -1332,6 +1816,7 @@ export function BotTree({
       />
     }
     const bot = entry.bot
+    const isRenaming = renamingTarget?.kind === 'bot' && renamingTarget.id === bot.id
     return <BotRow
       key={`bot:${bot.id}`}
       bot={bot}
@@ -1345,6 +1830,33 @@ export function BotTree({
       activity={botActivity?.[bot.id]}
       waitingEntry={waiting?.[bot.id]}
       searchQuery={normalizedQuery}
+      foldOverride={botFoldMap[bot.id]}
+      onSetFoldOverride={setBotFoldOverride}
+      hideIdleTasks={sidebarView.hideIdleTasks}
+      isRenaming={isRenaming}
+      renamingValue={isRenaming ? renamingValue : ''}
+      renameInputRef={isRenaming ? renameInputRef : undefined}
+      onRenameChange={setRenamingValue}
+      onRenameCommit={restore => {
+        if (renameEscapeRef.current || renameSubmittingRef.current) {
+          renameEscapeRef.current = false
+          return
+        }
+        finishInlineRename(renamingTarget, true, restore)
+      }}
+      onRenameCancel={() => {
+        renameEscapeRef.current = true
+        finishInlineRename(renamingTarget, false, true)
+      }}
+      onRequestRename={target => startInlineRename('bot', target)}
+      dropPosition={entryDropPos}
+      onEntryDragOver={event => handleEntryDragOver(event, entry)}
+      onEntryDragLeave={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          setDropTarget(prev => (prev?.kind === 'entry' && prev.key === entryKey ? null : prev))
+        }
+      }}
+      onEntryDrop={event => handleEntryDrop(event, entry)}
       openSession={openSession}
       onContextMenu={openBotContextMenu}
       onDragStartEntry={handleDragStartEntry}
@@ -1357,14 +1869,60 @@ export function BotTree({
   }
 
   const showSearchBar = ready && totalEntries > 0 && (searchOpen || normalizedQuery.length > 0)
+  const Chevron = expanded ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular
 
-  return <div className="omx-bots-tree-stack" data-omnimux-bots-collapsed={expanded ? 'false' : 'true'}>
+  if (botsHidden) {
+    return <div className="omx-bots-tree-stack" data-omnimux-bots-hidden="true" data-omnimux-bots-collapsed="true">
+      <div className="omx-bots-hidden-fallback">
+        <Button size="xs" variant="ghost" onClick={handleRestoreBots}>{t('showBotsSection')}</Button>
+      </div>
+      {toastState && createPortalSafe(
+        <div className="omx-bot-toast" role="status" aria-live="polite" data-interactive={toastState.actionLabel ? 'true' : undefined}>
+          <span>{toastState.message}</span>
+          {toastState.actionLabel && (
+            <Button size="xs" variant="ghost" className="omx-bot-toast-action" onClick={() => {
+              if (copyTimerRef.current) {
+                clearTimeout(copyTimerRef.current)
+                copyTimerRef.current = null
+              }
+              const fn = toastState.onAction
+              setToastState(null)
+              fn?.()
+            }}>{toastState.actionLabel}</Button>
+          )}
+        </div>,
+        document.body,
+      )}
+    </div>
+  }
+
+  const onboardMascots = [
+    { id: 'm-1', color: 'orange', avatar: { variant: 'classic', accessory: 'antenna', eye: 'pill' } },
+    { id: 'm-2', color: 'green', avatar: { variant: 'chubby', eye: 'happy' } },
+    { id: 'm-3', color: 'blue', avatar: { variant: 'cat', eye: 'curious' } },
+  ]
+
+  return <div className="omx-bots-tree-stack" data-omnimux-bots-hidden="false" data-omnimux-bots-collapsed={expanded ? 'false' : 'true'}>
     <section className="omx-bots-tree" aria-label={t('sidebarTitle')}>
-    <div className="omx-bot-line omx-bots-header-line">
+    <div className="omx-bot-line omx-bots-header-line" onContextMenu={openBotsSectionContextMenu}>
       <button /* exempt-ui01: sidebar section header matches native workspace row geometry with dsw tokens */ type="button" className="omx-bot-group" title={t(expanded ? 'collapse' : 'expand', { name: t('sidebarTitle') })} aria-expanded={expanded} aria-controls={contentId} onClick={() => setExpanded(!expanded)}>
         {!expanded && <Chevron size={12} aria-hidden="true" />}
         <span className="omx-bot-row-name">{t('sidebarTitle')}</span>
       </button>
+      {ready && expanded && !showSearchBar && visibleFoldableBots.length > 0 && (
+        <IconButton
+          variant="ghost"
+          size="xs"
+          className="omx-bots-collapse-all"
+          data-omx-collapse-all="true"
+          title={t(allBotsCollapsed ? 'expandAllBots' : 'collapseAllBots')}
+          aria-label={t(allBotsCollapsed ? 'expandAllBots' : 'collapseAllBots')}
+          onClick={handleToggleCollapseAll}
+        >
+          {allBotsCollapsed ? <ExpandAllGlyph size={14} /> : <CollapseAllGlyph size={14} />}
+        </IconButton>
+      )}
+      <span className="omx-bots-header-spacer" aria-hidden="true" />
       {ready && attention.length > 0 && <Button
         ref={attentionBtnRef}
         size="xs"
@@ -1375,12 +1933,38 @@ export function BotTree({
         aria-expanded={attentionOpen}
         onClick={() => {
           setCreateMenuOpen(false)
+          setOptionsMenuOpen(false)
           setAttentionOpen(prev => !prev)
         }}
       >
         <span>{t('attentionTitle')}</span>
         <Badge size="sm" variant="warning" count={attention.length} />
       </Button>}
+      {ready && totalEntries > 0 && (
+        <span className="omx-bots-options-wrap" data-revealed={optionsMenuOpen || activeFilterCount > 0 ? 'true' : undefined}>
+          <IconButton
+            ref={optionsBtnRef}
+            variant="ghost"
+            size="xs"
+            className="omx-bots-options-toggle"
+            data-omx-options-toggle="true"
+            data-active={optionsMenuOpen || activeFilterCount > 0 ? 'true' : undefined}
+            title={activeFilterCount > 0 ? t('sidebarOptionsActive', { count: activeFilterCount }) : t('sidebarOptions')}
+            aria-label={activeFilterCount > 0 ? t('sidebarOptionsActive', { count: activeFilterCount }) : t('sidebarOptions')}
+            aria-haspopup="menu"
+            aria-expanded={optionsMenuOpen}
+            onClick={() => {
+              setCreateMenuOpen(false)
+              setAttentionOpen(false)
+              setExpanded(true)
+              setOptionsMenuOpen(prev => !prev)
+            }}
+          >
+            <SlidersGlyph size={14} />
+            {activeFilterCount > 0 && <span className="omx-bots-options-dot" aria-hidden="true" />}
+          </IconButton>
+        </span>
+      )}
       {ready && totalEntries > 0 && (
         <IconButton
           ref={searchBtnRef}
@@ -1394,6 +1978,7 @@ export function BotTree({
           aria-expanded={searchOpen}
           onClick={() => {
             setCreateMenuOpen(false)
+            setOptionsMenuOpen(false)
             setAttentionOpen(false)
             setExpanded(true)
             setSearchOpen(prev => {
@@ -1484,8 +2069,18 @@ export function BotTree({
       {phase === 'error' && <div className="omx-bot-line"><p className="omx-bot-caption" role="status">{t('unavailable')}</p>
         <Button size="xs" variant="ghost" onClick={refresh}>{t('retry')}</Button></div>}
 
-      {ready && totalEntries === 0 && <div className="omx-bot-onboard-card">
-        <p className="omx-bot-onboard-desc">{t('emptyHint')}</p>
+      {ready && totalEntries === 0 && <div className="omx-bot-onboard-card" onContextMenu={openBotsSectionContextMenu}>
+        <div className="omx-bot-onboard-head">
+          <span className="omx-bot-onboard-title">{t('emptyCardTitle')}</span>
+          <span className="omx-bot-onboard-mascots" aria-hidden="true">
+            {onboardMascots.map(m => (
+              <span key={m.id} className="omx-bot-onboard-mascot" data-color={m.color}>
+                <BotAvatar bot={m} size={15} />
+              </span>
+            ))}
+          </span>
+        </div>
+        <p className="omx-bot-onboard-desc">{t('emptyCardDesc')}</p>
         <div className="omx-bot-onboard-actions">
           <Button
             size="sm"
@@ -1494,7 +2089,7 @@ export function BotTree({
             loading={cmdBusy}
             onClick={handleCreateDefaultMain}
           >
-            {t('createDefaultMain')}
+            {t('createMainShort')}
           </Button>
           <Button
             size="sm"
@@ -1502,7 +2097,15 @@ export function BotTree({
             disabled={cmdBusy || readOnly}
             onClick={() => setForm({ kind: 'createBot' })}
           >
-            {t('customCreate')}
+            {t('customCreateShort')}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            title={t('skipBotsHint')}
+            onClick={handleHideBots}
+          >
+            {t('skipBots')}
           </Button>
         </div>
         <div className="omx-bot-onboard-template-row">
@@ -1519,13 +2122,17 @@ export function BotTree({
         {!firstWorkspaceId && <p className="omx-bot-caption">{t('needWorkspace')}</p>}
       </div>}
 
-      {sortedSections.map((sec, secIndex) => {
-        const secBots = matchingBots.filter(bot => bot.sectionId === sec.id)
-        const secRooms = matchingRooms.filter(room => room.sectionId === sec.id)
-        if (normalizedQuery && secBots.length === 0 && secRooms.length === 0) return null
-        const secEntries = orderUnifiedSidebarEntries({ bots: secBots, rooms: secRooms, mainBotIds })
+      {ready && totalEntries > 0 && visibleTotal === 0 && totalHiddenByFilter > 0 && !normalizedQuery && (
+        <div className="omx-bot-filter-empty" role="status">
+          <span>{t('filterEmptyTitle')}</span>
+          <Button size="xs" variant="secondary" onClick={handleClearFilters}>{t('clearFilters')}</Button>
+        </div>
+      )}
+
+      {ready && totalEntries > 0 && arrangedSections.map(({ sec, secBots, secRooms, entries: secEntries }, secIndex) => {
+        if ((normalizedQuery || sidebarView.hideIdleBots) && secEntries.length === 0) return null
         const isCollapsed = normalizedQuery ? false : (collapsedMap[sec.id] ?? Boolean(sec.collapsed))
-        const isRenaming = renamingSectionId === sec.id
+        const isRenaming = renamingTarget?.kind === 'section' && renamingTarget.id === sec.id
         const SecChevron = isCollapsed ? IconChevronRightOutlineRegular : IconChevronDownOutlineRegular
         const sectionDropPos = dropTarget?.kind === 'section' && dropTarget.id === sec.id ? dropTarget.position : undefined
 
@@ -1624,12 +2231,12 @@ export function BotTree({
                     if (event.key === 'Enter') {
                       event.preventDefault()
                       event.stopPropagation()
-                      finishInlineRename(sec, true, true)
+                      finishInlineRename(renamingTarget, true, true)
                     } else if (event.key === 'Escape') {
                       event.preventDefault()
                       event.stopPropagation()
                       renameEscapeRef.current = true
-                      finishInlineRename(sec, false, true)
+                      finishInlineRename(renamingTarget, false, true)
                     }
                   }}
                   onBlur={() => {
@@ -1637,7 +2244,7 @@ export function BotTree({
                       renameEscapeRef.current = false
                       return
                     }
-                    finishInlineRename(sec, true, false)
+                    finishInlineRename(renamingTarget, true, false)
                   }}
                 />
               </div>
@@ -1651,7 +2258,7 @@ export function BotTree({
                   if (event.key === 'F2') {
                     event.preventDefault()
                     event.stopPropagation()
-                    startInlineRename(sec)
+                    startInlineRename('section', sec)
                   } else if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
                     event.preventDefault()
                     event.stopPropagation()
@@ -1715,13 +2322,19 @@ export function BotTree({
         </div>
       })}
 
-      {sortedSections.length > 0 && ungroupedEntries.length > 0 && (
+      {ready && totalEntries > 0 && sortedSections.length > 0 && arrangedUngrouped.visible.length > 0 && (
         <div className="omx-bot-ungrouped-label">{t('ungrouped')}</div>
       )}
 
-      {ungroupedEntries.map(renderUnifiedEntry)}
-      {ready && normalizedQuery.length > 0 && matchingBots.length === 0 && matchingRooms.length === 0 && (
+      {ready && totalEntries > 0 && arrangedUngrouped.visible.map(renderUnifiedEntry)}
+      {ready && totalEntries > 0 && normalizedQuery.length > 0 && matchingBots.length === 0 && matchingRooms.length === 0 && (
         <p className="omx-bot-caption" role="status">{t('sidebarSearchEmpty')}</p>
+      )}
+      {ready && totalEntries > 0 && visibleTotal > 0 && totalHiddenByFilter > 0 && (
+        <div className="omx-bot-filter-hint" role="status">
+          <span>{t('hiddenBotsHint', { count: totalHiddenByFilter })}</span>
+          <Button size="xs" variant="ghost" className="omx-bot-filter-hint-btn" onClick={handleClearFilters}>{t('showAllBots')}</Button>
+        </div>
       )}
     </div>
 
@@ -1843,13 +2456,27 @@ export function BotTree({
       t={t}
     />
 
+    <BotSidebarOptionsMenu
+      open={optionsMenuOpen}
+      anchorRef={optionsBtnRef}
+      view={sidebarView}
+      onChangeView={handleUpdateView}
+      onClearFilters={handleClearFilters}
+      onClose={() => setOptionsMenuOpen(false)}
+      t={t}
+    />
+
     <SidebarContextMenu
       menu={contextMenu}
       sections={sortedSections}
       readOnly={readOnly}
       canDeleteGroup={typeof botsClient?.deleteGroup === 'function'}
+      canRenameGroup={canRenameGroup}
       canRemoveMain={mainBotIds.length > 1}
       onClose={() => setContextMenu(null)}
+      onRenameBot={bot => startInlineRename('bot', bot)}
+      onRenameGroup={room => startInlineRename('group', room)}
+      onHideBots={handleHideBots}
       onTogglePin={bot => {
         void submit({ action: 'setFlags', botId: bot.id, pinned: !bot.pinned })
       }}
@@ -1865,7 +2492,7 @@ export function BotTree({
       onCopyId={handleCopyId}
       onDeleteBot={bot => setDeleteBotTarget(bot)}
       onDeleteGroup={room => setDeleteGroupTarget(room)}
-      onRenameSection={sec => startInlineRename(sec)}
+      onRenameSection={sec => startInlineRename('section', sec)}
       onNewBotInSection={sec => {
         setExpanded(true)
         setForm({ kind: 'createBot', defaultSectionId: sec.id })
@@ -1878,12 +2505,25 @@ export function BotTree({
       t={t}
     />
 
-    {copyStatus && createPortalSafe(
-      <div className="omx-bot-toast" role="status" aria-live="polite">{copyStatus}</div>,
+    {toastState && createPortalSafe(
+      <div className="omx-bot-toast" role="status" aria-live="polite" data-interactive={toastState.actionLabel ? 'true' : undefined}>
+        <span>{toastState.message}</span>
+        {toastState.actionLabel && (
+          <Button size="xs" variant="ghost" className="omx-bot-toast-action" onClick={() => {
+            if (copyTimerRef.current) {
+              clearTimeout(copyTimerRef.current)
+              copyTimerRef.current = null
+            }
+            const fn = toastState.onAction
+            setToastState(null)
+            fn?.()
+          }}>{toastState.actionLabel}</Button>
+        )}
+      </div>,
       document.body,
     )}
 
-    <CommandError t={t} code={cmdError} details={cmdErrorDetails} dismiss={dismissError} />
+    <CommandError t={t} code={cmdError || inlineError} details={cmdError ? cmdErrorDetails : undefined} dismiss={() => { dismissError(); setInlineError('') }} />
 
     {form?.kind === 'templates' && <BotTemplatesDialog
       open

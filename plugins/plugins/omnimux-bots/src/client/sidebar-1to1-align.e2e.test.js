@@ -455,6 +455,8 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
       <div class="probe-sidebar" id="probe-sidebar">${markup}</div>
       <div class="omx-bot-create-menu" id="probe-menu"></div>
       <div class="omx-bot-hover-popover" id="probe-hover"></div>
+      <div class="omx-bot-options-menu" id="probe-options"></div>
+      <div class="probe-sidebar" aria-hidden="true"><div class="omx-bots-tree"><div class="omx-bot-line omx-bots-header-line"><span class="omx-bots-options-wrap" data-revealed="true" id="probe-options-revealed"></span></div></div></div>
     `,
     measure: () => {
       const parseColor = str => {
@@ -522,6 +524,11 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
         const minFont = Math.min(...[...tree.querySelectorAll('*')].map(el => parseFloat(getComputedStyle(el).fontSize)).filter(n => n > 0))
         const menuStyle = getComputedStyle(document.getElementById('probe-menu'))
         const hoverStyle = getComputedStyle(document.getElementById('probe-hover'))
+        const optionsMenuStyle = getComputedStyle(document.getElementById('probe-options'))
+        const optionsWrap = sidebar.querySelector('.omx-bots-options-wrap')
+        const optionsRestOpacity = optionsWrap ? Number(getComputedStyle(optionsWrap).opacity) : -1
+        const optionsRevealedEl = document.getElementById('probe-options-revealed')
+        const optionsRevealedOpacity = optionsRevealedEl ? Number(getComputedStyle(optionsRevealedEl).opacity) : -1
         const secTest = sidebar.querySelector('.omx-bot-section-block[data-section-id="sec-test"]')
         const secPlain = sidebar.querySelector('.omx-bot-section-block[data-section-id="sec-plain"]')
         const secCollapsed = sidebar.querySelector('.omx-bot-section-block[data-section-id="sec-collapsed"]')
@@ -541,8 +548,12 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
           headerContrast: contrast(parseRgb(getComputedStyle(headerLabel).color), parseRgb(getComputedStyle(sidebar).backgroundColor)),
           menuBackdrop: menuStyle.backdropFilter || 'none',
           hoverBackdrop: hoverStyle.backdropFilter || 'none',
+          optionsBackdrop: optionsMenuStyle.backdropFilter || 'none',
           menuAlpha: parseColor(menuStyle.backgroundColor)?.a ?? -1,
           hoverAlpha: parseColor(hoverStyle.backgroundColor)?.a ?? -1,
+          optionsAlpha: parseColor(optionsMenuStyle.backgroundColor)?.a ?? -1,
+          optionsRestOpacity,
+          optionsRevealedOpacity,
           secTestBgRaw: secTestCs.backgroundColor,
           secTestBg: parseColor(secTestCs.backgroundColor),
           secPlainBgRaw: secPlainCs.backgroundColor,
@@ -576,8 +587,12 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
     assert.ok(m.headerContrast >= 4.5, `${label}: header contrast ${m.headerContrast.toFixed(2)} < 4.5`)
     assert.equal(m.menuBackdrop, 'none', `${label}: menu popover must not use backdrop-filter`)
     assert.equal(m.hoverBackdrop, 'none', `${label}: hover popover must not use backdrop-filter`)
+    assert.equal(m.optionsBackdrop, 'none', `${label}: options popover must not use backdrop-filter`)
     assert.ok(m.menuAlpha >= 0.94, `${label}: menu alpha ${m.menuAlpha} < 0.94`)
     assert.ok(m.hoverAlpha >= 0.94, `${label}: hover alpha ${m.hoverAlpha} < 0.94`)
+    assert.ok(m.optionsAlpha >= 0.94, `${label}: options alpha ${m.optionsAlpha} < 0.94`)
+    assert.equal(m.optionsRestOpacity, 0, `${label}: options toggle must be hidden at rest`)
+    assert.equal(m.optionsRevealedOpacity, 1, `${label}: options toggle must appear when revealed`)
     assert.ok(m.secTestBg !== null, `${label}: unrecognized colored section background "${m.secTestBgRaw}"`)
     assert.equal(m.secTestBg.a, 0, `${label}: colored section must have transparent resting background (got "${m.secTestBgRaw}")`)
     assert.ok(m.secPlainBg !== null, `${label}: unrecognized plain section background "${m.secPlainBgRaw}"`)

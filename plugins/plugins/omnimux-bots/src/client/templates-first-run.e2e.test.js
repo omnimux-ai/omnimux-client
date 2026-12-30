@@ -178,9 +178,9 @@ test('empty onboard card opens template gallery, filters, prefills readOnlyStart
     }))
   })
 
-  // Keep existing 2-button .omx-bot-onboard-actions untouched; template button lives in sibling row
+  // Keep the 3-button .omx-bot-onboard-actions row aligned with the P0 sidebar; template button lives in sibling row
   const onboardBtns = [...dom.window.document.querySelectorAll('.omx-bot-onboard-actions button')]
-  assert.deepEqual(onboardBtns.map(b => b.textContent.trim()), ['创建默认主 Bot', '自定义创建'])
+  assert.deepEqual(onboardBtns.map(b => b.textContent.trim()), ['创建主 Bot', '自定义', '跳过'])
   const tplEntryBtn = dom.window.document.querySelector('.omx-bot-onboard-template-btn')
   assert.equal(tplEntryBtn?.textContent?.trim(), '从模板新建')
 
