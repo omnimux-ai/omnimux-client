@@ -21,10 +21,7 @@
 ## 回归验证
 
 - 输入范围：授权群成员与观察成员、群管理员、主 Bot、非成员 Bot、隐私 Bot、`group` 与 `task_id` 中的合法 ID / 不存在 ID / `tree_...` 会话本地 ID。
-- 性质：
-  1. 授权成员 `action="show"` 可见 `assigned_to_me`、归属、交付物与阻塞项，且 `action="report"` 写入的交付物与阻塞项即时同步到主 Bot 视图和结构化 `plan`。
-  2. 成员无法越权修改他人任务、无分配任务或将任务设为 `done`；返工会清除旧的 `deliverable` 和 `blocker`。
-  3. 非成员与隐私 Bot 对存在与不存在群聊均得到完全一致的 `forbidden`（无存在性泄漏）；主 Bot 对不存在群聊得到 `not-found`；传入 `tree_...` 返回可操作的 `session-scope-mismatch`。
+- 性质：授权成员 `action="show"` 可见 `assigned_to_me`、归属、交付物与阻塞项且 `action="report"` 即时同步主 Bot 视图和结构化 `plan`；成员无法越权修改他人任务、非当前活跃阶段或设为 `done` 且返工会清除过期字段；非成员与隐私 Bot 对存在与不存在群聊均返回一致 `forbidden`，主 Bot 对不存在群聊返回 `not-found`，传入 `tree_...` 返回 HTTP 400 的 `session-scope-mismatch`。
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/shared-plan-bridge.test.js`
 - 撤回后失败：逐项撤回 `goals-reducer.js` 归属校验 `if (task.botId !== actorBotId)`、当前活跃阶段校验 `if (number - 1 !== goal.current || stage.status !== 'active')`、`group-goals.js` 直调前置鉴权 `if (!canAccessBefore)`、以及 `bot-http.js` 的 `session-scope-mismatch` 状态码映射后，分别运行 `node --test plugins/plugins/omnimux-bots/src/host/shared-plan-bridge.test.js` 均失败（4 次均为 exit 1）。
 - 恢复后通过：恢复全部 4 处实现后重跑同一测试通过（3/3，exit 0）。
