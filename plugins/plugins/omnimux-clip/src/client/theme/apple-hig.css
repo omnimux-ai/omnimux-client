@@ -298,6 +298,10 @@
 /* Keep editor popovers (including More timeline tools) inside the clip-stage pane
    rather than sizing against 100vw of the host window in narrow split panes. */
 .openreel-studio-root [data-radix-popper-content-wrapper] > [role="dialog"] {
+  max-width: calc(100cqi - 24px);
+}
+
+.openreel-studio-root [data-radix-popper-content-wrapper] > [role="dialog"]:is([data-side="top"], [data-side="bottom"]) {
   max-width: min(calc(100cqi - 24px), var(--radix-popover-content-available-width, calc(100cqi - 24px)));
 }
 

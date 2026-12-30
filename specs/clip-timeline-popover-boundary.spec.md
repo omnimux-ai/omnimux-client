@@ -7,7 +7,7 @@
 ## 假设
 
 1. 在宿主窗口宽于右侧编辑区（例如 `1200×800` 宿主窗口中的 `760×700` 或 `560×700` 非全屏分栏）时，`PopoverContent` 缺失 `collisionBoundary` 会让 Radix Popper 退回到宿主视口边界计算位移，导致「更多时间工具」等较宽弹层向右越出编辑区。
-2. 沿用 `tooltip.tsx` 的容器边界约定（`useEditorPortalRoot()` 作为 `collisionBoundary`、`collisionPadding = 8`），并在 `theme/apple-hig.css` 中将弹层 `max-width` 约束在 `min(calc(100cqi - 24px), var(--radix-popover-content-available-width, calc(100cqi - 24px)))`（同时尊重调用方更严格的 `collisionPadding`）、提升 `.workspace-timeline-advanced > div` 选择器权重以覆盖打包后 Tailwind `.h-12` 工具类（保留移动端 `gap: 8px` 与 `padding: 8px`），同时补齐不透明 `.bg-popover` 背板，可使窄分屏下所有工具完整可见、不透底且不越出编辑区。
+2. 沿用 `tooltip.tsx` 的容器边界约定（`useEditorPortalRoot()` 作为 `collisionBoundary`、`collisionPadding = 8`），并在 `theme/apple-hig.css` 中将弹层基础 `max-width` 约束在 `calc(100cqi - 24px)`、仅对 `top`/`bottom` 方向弹层叠加 `var(--radix-popover-content-available-width)` 取最小值（既尊重调用方更严格的 `collisionPadding`，又避免 `left`/`right` 侧向弹层被侧边余量压窄）、提升 `.workspace-timeline-advanced > div` 选择器权重以覆盖打包后 Tailwind `.h-12` 工具类（保留移动端 `gap: 8px` 与 `padding: 8px`），同时补齐不透明 `.bg-popover` 背板，可使窄分屏下所有工具完整可见、不透底且不越出编辑区。
 
 ## 证伪方式
 
@@ -35,7 +35,7 @@
 
 - 来源：radix-ui/primitives
 - 固定版本：@radix-ui/react-popover@1.3.1（底层依赖 @radix-ui/react-popper@1.4.0）
-- 证据引用：plugins/plugins/omnimux-clip/node_modules/@radix-ui/react-popover/package.json（`1.3.1`）; plugins/plugins/omnimux-clip/node_modules/@radix-ui/react-popover/dist/index.js（`--radix-popover-content-available-width`、`--radix-popover-content-available-height`）; plugins/plugins/omnimux-clip/node_modules/@radix-ui/react-popper/dist/index.js（`detectOverflowOptions`、`altBoundary: hasExplicitBoundaries`、`shift` 与 `size` 中间件）
+- 证据引用：plugins/plugins/omnimux-clip/node_modules/@radix-ui/react-popover/package.json（`1.3.1`，声明依赖 `@radix-ui/react-popper: 1.4.0`）; plugins/plugins/omnimux-clip/node_modules/@radix-ui/react-popover/dist/index.js（`--radix-popover-content-available-width`、`--radix-popover-content-available-height`）; `pnpm-lock.yaml` 固定的 `@radix-ui/react-popper@1.4.0`（从 `@radix-ui/react-popover` 依赖上下文解析 `dist/index.js` 中的 `detectOverflowOptions`、`altBoundary: hasExplicitBoundaries`、`shift` 与 `size` 中间件）
 - 证据等级：source-read
 - 许可证核验：MIT（已随本仓依赖安装，仅直接消费其导出 API，未复制源码）。
 - 借鉴点：显式传入编辑器根容器作为 `collisionBoundary` 时，`@radix-ui/react-popper` 会启用 `altBoundary: true`，使 `strategy: "fixed"` 定位的 `shift` 与 `size` 中间件改为相对编辑器容器而非浏览器窗口计算碰撞与可用空间（`--radix-popover-content-available-height`）。
@@ -60,10 +60,10 @@
 ### 窄分屏「更多时间工具」弹层越界、高度裁切与半透明透底
 
 - 输入范围：`1200×800` 宿主视口内的 `760×700`（深色与浅色主题，含嵌套「轨道图层」弹层）和 `560×700`（深色主题）编辑区，以及编辑区弹层基础组件与主题样式。
-- 性质：`PopoverContent` 默认将 `collisionBoundary` 绑至编辑器容器并转发 `collisionPadding`（默认 `8`）；弹层 `max-width` 受限于 `min(calc(100cqi - 24px), var(--radix-popover-content-available-width, calc(100cqi - 24px)))`（不放宽效果选择器等调用方的 `collisionPadding={16}` 限制）；`.workspace-timeline-advanced > div` 覆盖打包后的 `.h-12` 以允许完整换行（保留移动端 `gap: 8px` 与 `padding: 8px`，无垂直裁切且尾段缩放滑块完整可见）；`.bg-popover` 在深浅双主题下呈现不透明背板（深色 `rgb(44, 44, 46)`，浅色 `rgb(255, 255, 255)`，不覆写显式 `bg-bg-1` / `bg-bg-2` / `clip-track-delete-popover` 弹层）。
+- 性质：`PopoverContent` 默认将 `collisionBoundary` 绑至编辑器容器并转发 `collisionPadding`（默认 `8`）；基础弹层 `max-width` 受限于 `calc(100cqi - 24px)`，`top`/`bottom` 弹层额外叠加 `var(--radix-popover-content-available-width)` 取最小值（不放宽效果选择器等调用方的 `collisionPadding={16}` 限制，也不压窄 `left`/`right` 侧向弹层）；`.workspace-timeline-advanced > div` 覆盖打包后的 `.h-12` 以允许完整换行（保留移动端 `gap: 8px` 与 `padding: 8px`，无垂直裁切且尾段缩放滑块完整可见）；`.bg-popover` 在深浅双主题下呈现不透明背板（深色 `rgb(44, 44, 46)`，浅色 `rgb(255, 255, 255)`，不覆写显式 `bg-bg-1` / `bg-bg-2` / `clip-track-delete-popover` 弹层）。
 - 属性用例：`plugins/plugins/omnimux-clip/src/client/apple-hig-clip.test.js`
 - 撤回后失败：在未修改 `popover.tsx` 与 `theme/apple-hig.css` 的基准构建上，`apple-hig-clip.test.js` 9/10 通过、1 失败（缺少 `useEditorPortalRoot` 导入）；`nonfullscreen-icon-tooltips.e2e.test.mjs` 2/3 通过、1 失败（`morePopover 760px dark right overflows pane: {"rr":{"l":0,"r":760,"t":0,"b":700},"el":{"l":480,"r":1200,"t":305,"b":371,"w":720,"h":66,"scrollW":718,"clientW":718}}`）。首轮截图核查还捕获两处实测缺陷：打包后的 `.openreel-studio-root .h-12`（`3rem` / `48px`）将工具行锁死在 `48px`，使外层「更多时间工具」弹层实测高 `66px`（`48px` 行高 + `16px` 内边距 + `2px` 边框，隐藏缩放及尾段工具并在 `560px` 裁切「添加轨道」），且 `--dsw-specific-menu` 在未启用 `backdrop-filter` 下呈半透明（深色 `alpha 0.639`、浅色 `alpha 0.702`）导致播放键和时间码透底。
-- 恢复后通过：补齐 `popover.tsx` 边界绑定与 `apple-hig.css` 宽度（含 `available-width` 取最小值）、换行高度（桌面作用域限定 `gap`/`padding`）、不透明背板规则，并强化静态值锚定断言与端到端稳定态等待及 `760px` 浅色/`560px` 深色断言后，重编并验证 `omnimux-clip` 全量单测、端到端用例与静态门禁全部通过（详细测量与说明见 PR #1588 记录）。覆盖边界：其他使用 `PopoverContent` 的低频子面板（如混音器/效果面板）与触屏移动端 `gap: 8px` 仅通过共享 `popover.tsx`、样式作用域排除与相邻 E2E 保障，未逐一打开实拍。
+- 恢复后通过：补齐 `popover.tsx` 边界绑定与 `apple-hig.css` 分方向宽度限制（基础 `calc(100cqi - 24px)`、`top`/`bottom` 叠加 `available-width` 取最小值）、换行高度（桌面作用域限定 `gap`/`padding`）、不透明背板规则，并强化静态值锚定断言与端到端稳定态等待及 `760px` 浅色/`560px` 深色断言后，`omnimux-clip` 全量单测 `628/628` 通过，`nonfullscreen-icon-tooltips.e2e.test.mjs` `3/3` 通过（`more760`：`l:32 r:752 t:277 b:371 w:720 h:94 advScrollH:92 advClientH:92 rgb(44,44,46)`；`layers760`：`l:412 r:752 t:123 b:283.75 w:340 h:160.75 rgb(44,44,46)`；`more760Light`：`l:32 r:752 w:720 h:94 advScrollH:92 advClientH:92 rgb(255,255,255)`；`more560`：`l:16 r:552 w:536 h:94 advScrollH:92 advClientH:92 rgb(44,44,46)`），相邻回归 `apple-hig-clip.e2e.test.js` 与 `track-header-controls.e2e.test.js` `4/4` 通过。覆盖边界：其他使用 `PopoverContent` 的低频子面板（如混音器/效果面板/代理设置）与触屏移动端 `gap: 8px` 仅通过共享 `popover.tsx`、样式作用域排除与相邻 E2E 保障，未逐一打开实拍。
 
 ## 旧标准变更
 

@@ -339,8 +339,13 @@ test('popover.tsx and apple-hig.css clamp popovers inside editor container bound
   const css = stripComments(readFileSync(APPLE_CSS_PATH, 'utf8'))
   assert.match(
     css,
-    /\.openreel-studio-root\s+\[data-radix-popper-content-wrapper\]\s*>\s*\[role="dialog"\]\s*\{[^}]*max-width:\s*min\(calc\(100cqi\s*-\s*24px\),\s*var\(--radix-popover-content-available-width,\s*calc\(100cqi\s*-\s*24px\)\)\)\s*(?:;|\})/s,
-    'Popovers inside .openreel-studio-root must bound max-width against both clip-stage width and caller available width',
+    /\.openreel-studio-root\s+\[data-radix-popper-content-wrapper\]\s*>\s*\[role="dialog"\]\s*\{[^}]*max-width:\s*calc\(100cqi\s*-\s*24px\)\s*(?:;|\})/s,
+    'Base popovers (including left/right side popovers) must clamp max-width to clip-stage width without side-gap crushing',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\[data-radix-popper-content-wrapper\]\s*>\s*\[role="dialog"\]:is\(\[data-side="top"\],\s*\[data-side="bottom"\]\)\s*\{[^}]*max-width:\s*min\(calc\(100cqi\s*-\s*24px\),\s*var\(--radix-popover-content-available-width,\s*calc\(100cqi\s*-\s*24px\)\)\)\s*(?:;|\})/s,
+    'Top/bottom popovers must respect both clip-stage width and caller available width',
   )
   assert.match(
     css,
