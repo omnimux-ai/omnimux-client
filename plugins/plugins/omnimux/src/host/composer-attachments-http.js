@@ -150,7 +150,8 @@ async function classifyPickedEntries(paths) {
     try {
       const info = await stat(raw)
       if (info.isDirectory()) kind = 'directory'
-    } catch {
+    } catch (error) {
+      console.warn('[composer-attachments] failed to stat picked path:', error?.code || error?.message || error)
       continue
     }
     out.push({ path: raw, kind, name: basename(raw) || raw })
@@ -181,8 +182,8 @@ function requestOrigin(req) {
   if (origin) {
     try {
       return new URL(origin).origin
-    } catch {
-      // fall through to the Host-derived local origin
+    } catch (error) {
+      console.warn('[composer-attachments] malformed origin header, falling back to host:', error?.message || error)
     }
   }
   const host = header(req, 'host')
@@ -267,6 +268,7 @@ export function createComposerAttachmentsDispatcher(deps = {}) {
           picked = await picker.pick(kind, { multiple, ...(prompt ? { prompt } : {}) })
         } catch (error) {
           const code = typeof error?.code === 'string' ? error.code : 'picker-failed'
+          console.warn('[composer-attachments] native pick failed:', code, error instanceof Error ? error.message : String(error))
           return { status: pickerErrorStatus(code), body: { error: code, message: error instanceof Error ? error.message : String(error) } }
         }
         const rawPaths = Array.isArray(picked?.paths) ? picked.paths : (picked?.path ? [picked.path] : [])

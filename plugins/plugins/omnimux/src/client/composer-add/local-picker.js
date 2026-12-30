@@ -320,8 +320,8 @@ export function createLocalPickerController(doc, options) {
               continue
             }
           }
-        } catch {
-          // Fall back to a local file metadata card instead of dropping the user's pick.
+        } catch (error) {
+          console.warn('[local-picker] failed to load authorized image, falling back to local file card:', error?.message || error)
         }
       }
       recordStorePayload(buildLocalFilePayload(normalized))
@@ -388,7 +388,8 @@ export function createLocalPickerController(doc, options) {
       let json = {}
       try {
         json = await response.json()
-      } catch {
+      } catch (error) {
+        console.warn('[local-picker] failed to parse pick response JSON:', error?.message || error)
         json = {}
       }
       if (response.status === 501 || json?.error === 'picker-unsupported') {
@@ -402,7 +403,8 @@ export function createLocalPickerController(doc, options) {
       const entries = entriesFromResult(json, 'file-or-directory')
       if (entries.length === 0) return
       await ingestPickedEntries(sessionId, entries)
-    } catch {
+    } catch (error) {
+      console.warn('[local-picker] web pick failed, falling back to native file input:', error?.message || error)
       if (!disposed) triggerNativeFileInput(doc)
     } finally {
       picking = false

@@ -55,3 +55,62 @@
 - 推翻条件：若真实隔离运行中 DSH `ui-commands` 点击回调丢失 `navigator.userActivation.isActive` 导致 `dshDesktop.filePicker.open` 恒返回 `picker-gesture-required`，或 `add-file` 仍出现双弹窗，或 `read-selected` 存在任何未授权/软链/SVG 绕过路径，则推翻当前触发或读取实现并回退重设计。
 - 最小实验：先在桌面协议与 Host 路由层完成 `native-file-picker.spec.ts`、`native-picker.test.js`、`composer-attachments.test.js`（含未授权 403、软链、敏感路径、SVG 伪装 PNG、超 20MB、二次消费拒绝），再在隔离浏览器中核验亮/暗双主题与窄屏交互。
 - 原创与许可证声明：全部新增代码与样式均为本仓原创实现，严格遵循 `DESIGN.md`（v3.0）Token 规范，未复制任何第三方实现代码或视觉资产。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux/src/client/composer-commands-i18n.test.js` :: `enhanceCommandCandidates binds icons to every candidate`
+  - 原断言：输入描述 `上传媒体或文件 / Add files`，断言中文名 `上传媒体或文件`。
+  - 变更理由：按 `#1490` 将输入框「+」菜单首项统一调整为「文件和文件夹」（英文 `Files and folders`），同步支持文件与文件夹选择。
+  - 新期望证据：改为 `文件和文件夹 / Files and folders` 并断言 `zhList[0].name === '文件和文件夹'`，图标绑定与数量断言保持不变。
+- `plugins/plugins/omnimux/src/client/composer-commands-i18n.test.js` :: `resolveCommandDisplayName localizes command names on the left`
+  - 原断言：断言 `resolveCommandDisplayName('add-file', zhLocale)` 返回 `上传媒体或文件`。
+  - 变更理由：按 `#1490` 更新 `add-file` 中文显示名称。
+  - 新期望证据：断言返回 `文件和文件夹`，其余三项与英文分支断言不变。
+- `plugins/plugins/omnimux/src/client/composer-commands-i18n.test.js` :: `splitBilingualDescription splits slash copy`
+  - 原断言：断言切分 `上传媒体或文件 / Add files` 得到 `上传媒体或文件` 和 `Add files`。
+  - 变更理由：按 `#1490` 同步 `add-file` 双语样本。
+  - 新期望证据：改为切分 `文件和文件夹 / Files and folders` 得到 `文件和文件夹` 和 `Files and folders`。
+- `plugins/plugins/omnimux/src/client/composer-commands-i18n.test.js` :: `wrapCommandUi hooks candidates, dispatch, matchSpace, matchEnter and unwraps names`
+  - 原断言：输入 `上传媒体或文件 / Add files`，断言 `res[0].name === '上传媒体或文件'`。
+  - 变更理由：按 `#1490` 更新 `add-file` 本地化名称。
+  - 新期望证据：输入 `文件和文件夹 / Files and folders` 并断言 `res[0].name === '文件和文件夹'`，`rawName` 与图标不变。
+- `plugins/plugins/omnimux/src/client/composer-commands-i18n.test.js` :: `wrapCommandUi keeps the host receiver so dispatch resolves its own dotted services (#1432)`
+  - 原断言：断言 `all.map((row) => row.name)` 为 `['上传媒体或文件', '从资产库选择']`。
+  - 变更理由：按 `#1490` 更新 `add-file` 本地化名称。
+  - 新期望证据：断言为 `['文件和文件夹', '从资产库选择']`，receiver 透传断言不变。
+- `plugins/plugins/omnimux/src/client/composer-commands-i18n.test.js` :: `wrapCommandUi leaves compliant contributions and non-contract failures alone`
+  - 原断言：断言 `rows.map((row) => row.name)` 为 `['上传媒体或文件', '从资产库选择']`。
+  - 变更理由：按 `#1490` 更新 `add-file` 本地化名称。
+  - 新期望证据：断言为 `['文件和文件夹', '从资产库选择']`，非契约错误透传断言不变。
+- `plugins/plugins/omnimux/src/client/composer-commands-i18n.test.js` :: `wrapCommandUi normalizes contributions registered after the wrapper (composer + menu path)`
+  - 原断言：断言 `rows.map((row) => row.name)` 为 `['上传媒体或文件', '从资产库选择']` 且 `rows[0].description === '从本地选择文件或图片'`。
+  - 变更理由：按 `#1490` 更新 `add-file` 名称和描述文案。
+  - 新期望证据：断言名称为 `['文件和文件夹', '从资产库选择']` 且描述为 `从本地选择文件或文件夹`。
+- `plugins/plugins/omnimux/src/client/composer-commands-i18n.test.js` :: `wrapCommandUi repairs a contribution registered before the wrapper (load-order safety net)`
+  - 原断言：断言 `rows.map((row) => row.name)` 为 `['上传媒体或文件', '从资产库选择']`。
+  - 变更理由：按 `#1490` 更新 `add-file` 本地化名称。
+  - 新期望证据：断言为 `['文件和文件夹', '从资产库选择']`，前置注册修复断言不变。
+- `plugins/plugins/omnimux/src/client/composer-commands-simplification.e2e.test.js` :: `当宿主尚未重启缺少 add-file 时，前端自愈补齐上传媒体或文件`
+  - 原断言：用例名含旧文案，断言自愈补齐后 `result[0].name === '上传媒体或文件'`。
+  - 变更理由：按 `#1490` 更新前端自愈补齐项文案为 `文件和文件夹`。
+  - 新期望证据：用例重命名为 `当宿主尚未重启缺少 add-file 时，前端自愈补齐文件和文件夹`，断言 `result[0].name === '文件和文件夹'` 且 `rawName === 'add-file'`。
+- `plugins/plugins/omnimux/src/client/composer-commands-simplification.e2e.test.js` :: `指令菜单仅严格保留加号四项，全量过滤原生底层指令`
+  - 原断言：输入 `上传媒体或文件 / Add files`，断言四项名称首项为 `上传媒体或文件`。
+  - 变更理由：按 `#1490` 更新 `add-file` 显示名。
+  - 新期望证据：输入 `文件和文件夹 / Files and folders`，断言四项名称为 `['文件和文件夹', '从资产库选择', '从商品库选择', '从灵感库选择']`。
+- `plugins/plugins/omnimux/src/client/composer-commands-simplification.e2e.test.js` :: `点击「上传媒体或文件」菜单项能直接唤起输入框关联的原生文件选择器`
+  - 原断言：用例名引用旧菜单项文案 `上传媒体或文件`。
+  - 变更理由：按 `#1490` 更新菜单项名称为 `文件和文件夹`。
+  - 新期望证据：用例重命名为 `点击「文件和文件夹」菜单项能直接唤起输入框关联的原生文件选择器`，点击唤起断言不变。
+- `plugins/plugins/omnimux/src/client/composer-commands-simplification.e2e.test.js` :: `集成验证：installComposerAddCommands 同时注册上传媒体或文件与资产库两个动作并可调用`
+  - 原断言：用例名引用旧动作文案 `上传媒体或文件`。
+  - 变更理由：按 `#1490` 更新动作名称为 `文件和文件夹`。
+  - 新期望证据：用例重命名为 `集成验证：installComposerAddCommands 同时注册文件和文件夹与资产库两个动作并可调用`，注册与调用断言不变。
+- `plugins/plugins/omnimux/src/host/apply.test.js` :: `registers attachment entry commands only when the optional commands service is injected`
+  - 原断言：断言 `add-file` 描述为 `上传媒体或文件 / Upload media or files`。
+  - 变更理由：按 `#1490` 同步 Host 侧 `add-file` 注册描述为 `文件和文件夹 / Files and folders`。
+  - 新期望证据：断言 `{ name: 'add-file', description: '文件和文件夹 / Files and folders' }`，其余三项断言不变（隔离 `DSH_HOME` 运行通过）。
+- `plugins/plugins/omnimux/tests/e2e/composer-plus-inspiration-picker.e2e.test.mjs` :: `AC-1 加号菜单仅四项且中文文案对齐图 2`
+  - 原断言：断言源码匹配 `name: '上传媒体或文件'`。
+  - 变更理由：按 `#1490` 更新 `composer-commands-i18n.js` 中 `add-file` 中文名称。
+  - 新期望证据：断言匹配 `name: '文件和文件夹'`，其余三项及 `rawName` 断言不变。
