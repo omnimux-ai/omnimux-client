@@ -55,6 +55,7 @@
     "prepare": "npm run build:server",
     "test": "vitest run && node --experimental-transform-types --test tests/*.test.ts && corepack pnpm --dir extension test",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
+    "test:e2e:pairing": "vitest run --config vitest.e2e.config.ts tests/e2e/pairing-real-host.e2e.spec.ts",
     "test:extension": "corepack pnpm --dir extension test"
   },
   "dependencies": {

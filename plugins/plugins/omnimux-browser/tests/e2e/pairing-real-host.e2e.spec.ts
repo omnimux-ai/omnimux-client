@@ -6,12 +6,11 @@
  * built MV3 extension (`extension/dist`).
  */
 
-import { existsSync, readdirSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -25,6 +24,11 @@ import {
   BRIDGE_PAIR_REQUEST_PATH,
   BRIDGE_PAIR_STATUS_PATH,
 } from '../../src/protocol.ts'
+import {
+  chromiumLaunchArgs,
+  evaluatePairingE2EEnvironment,
+  resolveChromiumExecutable,
+} from './chromium-runtime.ts'
 
 const TOKEN = 'e2e-real-host-token-0123456789abcdef'
 const DIST = resolve(import.meta.dirname, '../../extension/dist')
@@ -53,21 +57,11 @@ interface E2EContext {
   close: () => Promise<void>
 }
 
-function chromiumExecutable(): string | undefined {
-  const cacheRoot = join(homedir(), 'Library', 'Caches', 'ms-playwright')
-  if (!existsSync(cacheRoot)) return undefined
-  for (const dir of readdirSync(cacheRoot).filter((entry) => entry.startsWith('chromium-')).sort().reverse()) {
-    const candidate = join(cacheRoot, dir, 'chrome-mac-arm64', 'Google Chrome for Testing.app', 'Contents', 'MacOS', 'Google Chrome for Testing')
-    if (existsSync(candidate)) return candidate
-  }
-  return undefined
-}
-
 const hasPlaywright = (() => {
   try { createRequire(import.meta.url).resolve('playwright-core'); return true } catch { return false }
 })()
-const executable = chromiumExecutable()
-const runnable = hasPlaywright && executable !== undefined && existsSync(join(DIST, 'manifest.json'))
+const executable = resolveChromiumExecutable()
+const e2eEnv = evaluatePairingE2EEnvironment({ hasPlaywright, executable, distDir: DIST })
 
 let root: string | undefined
 let profileDir: string | undefined
@@ -83,7 +77,7 @@ afterEach(async () => {
   profileDir = undefined
   if (root !== undefined) await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
   root = undefined
-})
+}, 30_000)
 
 const MockGateway = {
   name: 'mock-gateway',
@@ -181,7 +175,7 @@ async function waitForPanelConnected(panel: E2EPage): Promise<{ state: string; t
   })) as { state: string; token: string }
 }
 
-describe.skipIf(!runnable)('one-click pairing against real WebServer and ClientConnection (Issue #1446) [environment-unavailable]', () => {
+describe.skipIf(!e2eEnv.runnable)('one-click pairing against real WebServer and ClientConnection (Issue #1446) [environment-unavailable]', () => {
   it('completes pairing for unauthenticated desktop users via guidance page + /ext/pair/pending approval', { timeout: 180_000 }, async () => {
     const { port, base } = await bootRealHost()
     const playwright = await import('playwright-core') as unknown as {
@@ -190,9 +184,9 @@ describe.skipIf(!runnable)('one-click pairing against real WebServer and ClientC
     const profile = join(process.env.TMPDIR ?? '/tmp', `omnimux-real-desktop-e2e-${String(Date.now())}`)
     profileDir = profile
     browserCtx = await playwright.chromium.launchPersistentContext(profile, {
-      executablePath: executable,
+      executablePath: e2eEnv.executable,
       headless: true,
-      args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`, '--no-first-run'],
+      args: chromiumLaunchArgs({ extensionDir: DIST }),
     })
     const worker = browserCtx.serviceWorkers()[0] ?? await browserCtx.waitForEvent('serviceworker', { timeout: 20_000 })
     const panelUrl = `chrome-extension://${new URL(worker.url()).host}/panel/index.html`
@@ -258,9 +252,9 @@ describe.skipIf(!runnable)('one-click pairing against real WebServer and ClientC
     const profile = join(process.env.TMPDIR ?? '/tmp', `omnimux-real-crosssite-e2e-${String(Date.now())}`)
     profileDir = profile
     browserCtx = await playwright.chromium.launchPersistentContext(profile, {
-      executablePath: executable,
+      executablePath: e2eEnv.executable,
       headless: true,
-      args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`, '--no-first-run'],
+      args: chromiumLaunchArgs({ extensionDir: DIST }),
     })
     await browserCtx.addCookies([{ name: 'dsh-e2e-auth', value: 'owner-valid', url: base }])
 
@@ -320,9 +314,9 @@ describe.skipIf(!runnable)('one-click pairing against real WebServer and ClientC
       const profile = join(process.env.TMPDIR ?? '/tmp', `omnimux-real-samesite-e2e-${String(Date.now())}`)
       profileDir = profile
       browserCtx = await playwright.chromium.launchPersistentContext(profile, {
-        executablePath: executable,
+        executablePath: e2eEnv.executable,
         headless: true,
-        args: ['--no-first-run'],
+        args: chromiumLaunchArgs({}),
       })
       await browserCtx.addCookies([{ name: 'dsh-e2e-auth', value: 'owner-valid', url: base, sameSite: 'Strict' }])
 

@@ -31,4 +31,4 @@ Browser capability plugin: background bridge, page-level overlay/capsule, and si
 | Extension bundle build | `cd plugins/plugins/omnimux-browser/extension && node scripts/build.mjs` |
 | Extension typecheck | `cd plugins/plugins/omnimux-browser/extension && pnpm typecheck` |
 | Server plugin build | `pnpm --filter omnimux-browser build:server` |
-| Real Chromium + extension E2E | `pnpm --filter omnimux-browser test:e2e` (confirm executed, not skipped) |
+| Real Chromium + extension E2E | `OMNIMUX_REQUIRE_BROWSER_E2E=1 pnpm --filter omnimux-browser run test:e2e:pairing` |
