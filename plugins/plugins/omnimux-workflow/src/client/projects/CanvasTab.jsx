@@ -140,6 +140,27 @@ export function CanvasTab({
     manager: clipMediaReturn, hostRef, sessionId, tab, visible, initialWorkspaceId: targetWorkspaceId, workspaceContext,
   })
   const liveWorkspaceId = mediaReturn.workspaceId || targetWorkspaceId
+  const liveWorkspaceIdRef = useRef(liveWorkspaceId)
+  liveWorkspaceIdRef.current = liveWorkspaceId
+  const graphSummaryRef = useRef({ workspaceId: liveWorkspaceId, nodeCount: 0, ready: false })
+  if (graphSummaryRef.current.workspaceId !== liveWorkspaceId) {
+    graphSummaryRef.current = { workspaceId: liveWorkspaceId, nodeCount: 0, ready: false }
+  }
+
+  const handleGraphSummaryChange = useCallback((summary) => {
+    if (!summary || typeof summary.workspaceId !== 'string' || summary.workspaceId !== liveWorkspaceIdRef.current) return
+    const prev = graphSummaryRef.current
+    const prevState = prev.workspaceId !== summary.workspaceId || !prev.ready
+      ? 'loading'
+      : (prev.nodeCount > 0 ? 'populated' : 'empty')
+    const nodeCount = Number.isSafeInteger(summary.nodeCount) && summary.nodeCount >= 0 ? summary.nodeCount : 0
+    const ready = summary.ready === true
+    const nextState = !ready ? 'loading' : (nodeCount > 0 ? 'populated' : 'empty')
+    graphSummaryRef.current = { workspaceId: summary.workspaceId, nodeCount, ready }
+    if (nextState !== prevState && typeof window !== 'undefined') {
+      void window.__omnimuxHubEvents?.pushViewport?.()
+    }
+  }, [])
 
   // Sync explicit live navigation metadata (e.g. workbench_open_tab) to Host SessionPageStore.
   // Never let a stale tab.meta on mount/flush/remount revert an existing Host session binding.
@@ -235,11 +256,18 @@ export function CanvasTab({
     const unsub = api.registerContextContributor(CANVAS_TAB_ID, () => {
       const binding = visibleClipBinding(hostRef.current)
       const clip = binding?.workspaceId === liveWorkspaceId ? { mode: 'canvas', ...binding } : undefined
+      const summary = graphSummaryRef.current?.workspaceId === liveWorkspaceId ? graphSummaryRef.current : null
+      const canvasMeta = summary?.ready
+        ? {
+            canvasNodeCount: summary.nodeCount,
+            canvasState: summary.nodeCount === 0 ? 'empty' : 'populated',
+          }
+        : { canvasState: 'loading' }
       return {
         view: {
           kind: 'canvas',
           pageId: CANVAS_PAGE_ID,
-          extra: { workspaceId: liveWorkspaceId, ...(clip ? { clip } : {}) },
+          extra: { workspaceId: liveWorkspaceId, ...canvasMeta, ...(clip ? { clip } : {}) },
         },
         selection: [],
       }
@@ -295,6 +323,7 @@ export function CanvasTab({
               ? clipNavigation : undefined}
             onClipNavigationHandled={handleClipNavigation}
             onActivePageChange={handleActivePageChange}
+            onGraphSummaryChange={handleGraphSummaryChange}
             existingWorkspaceOnly={mediaReturn.existingWorkspaceOnly}
             registerMediaReturnCanvas={mediaReturn.registerMediaReturnCanvas}
             clipMediaFocus={mediaReturn.clipMediaFocus}

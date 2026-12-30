@@ -234,6 +234,7 @@ describe('omnimux-clip headless assembly & autoOpen (#559)', () => {
     }, h.execWithCwd)
 
     assert.equal(editRes.executionMode, 'headless')
+    assert.equal(editRes.mode, 'standalone')
     assert.equal(editRes.persisted, true)
     assert.equal(editRes.synchronized, true)
     assert.equal(editRes.undoStep, false)
@@ -497,6 +498,7 @@ describe('omnimux-clip headless assembly & autoOpen (#559)', () => {
       operations: [{ type: 'add_track', trackType: 'video', name: 'Headless Canvas Track' }],
     })
     assert.equal(canvasHeadless.executionMode, 'headless')
+    assert.equal(canvasHeadless.mode, 'canvas')
     assert.equal(canvasHeadless.revision, 2)
     assert.deepEqual(h.savedDrafts.at(-1), { ...binding, revision: 2 })
 

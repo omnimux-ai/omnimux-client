@@ -360,6 +360,7 @@ describe('P3-D shadow draft engine and single-undo compaction', () => {
       operations: [{ type: 'set_volume', clipId: 'clip-1', volume: 0.8 }],
     })
     assert.equal(committed.revision, 2)
+    assert.equal(committed.mode, 'standalone')
     assert.equal(committed.persisted, true)
     assert.equal(committed.compactedNoop, false)
     assert.equal(committed.compactedIntoSingleUndo, true)
@@ -403,6 +404,7 @@ describe('P3-D shadow draft engine and single-undo compaction', () => {
       draft: { action: 'commit', draftId: noopStage1.draft.draftId },
     })
     assert.equal(noopCommit.revision, 2)
+    assert.equal(noopCommit.mode, 'standalone')
     assert.equal(noopCommit.persisted, false)
     assert.equal(noopCommit.compactedNoop, true)
     assert.equal(noopCommit.compactedIntoSingleUndo, false)

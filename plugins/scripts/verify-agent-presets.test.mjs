@@ -166,9 +166,15 @@ test('omni-agent Agent.md and persona define distilled English content e-commerc
     ok(agentMd.includes(heading), `Agent.md missing section: ${heading}`)
   }
   ok(cordisText.includes('You are OmniMux'), 'persona must establish OmniMux content e-commerce identity')
+  ok(cordisText.includes('Four-way task routing & production-channel gate'), 'persona must define four-way routing gate')
+  ok(cordisText.includes('Global Pre-Production Channel Gate'), 'persona must define global production-channel gate')
+  ok(cordisText.includes('clip_motion_clip'), 'persona must name code motion tool')
+  ok(cordisText.includes('clip_templates'), 'persona must name native template overlay tool')
+  ok(cordisText.includes('validateOnly: true'), 'persona must enforce code motion readiness check')
   ok(cordisText.includes('Minimal delegation'), 'persona must enforce minimal subagent delegation')
   ok(cordisText.includes('Creator Mode (`cordis`)'), 'persona must declare Creator Mode boundary')
   ok(!/\/Users\/|\/home\//.test(agentMd), 'Agent.md must not leak host-local absolute paths')
+  ok(!agentMd.includes('\u00b7'), 'Agent.md must not contain middle-dot characters')
 })
 
 test('omni-agent enables the built-in web_fetch fallback and documents the page_fetch split', () => {

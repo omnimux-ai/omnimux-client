@@ -32,7 +32,7 @@ export function buildReferenceNavigationHint(text) {
   if (references.length === 0) return ''
   const hasLikelyVideo = references.some((ref) => isLikelyVideoReference(ref))
   const usageLine = hasLikelyVideo
-    ? `请直接把这些引用原样作为工具入参使用（视频引用推荐先调 ${RECOMMENDED_BREAKDOWN_TOOL} 的 video 参数完成视听拆解），中枢会自动解析并读取对应素材。`
+    ? `请直接把这些引用原样作为工具入参使用（拆解或复刻视频结构推荐先调 ${RECOMMENDED_BREAKDOWN_TOOL} 的 video 参数；若用户要求直接剪辑、裁切、加字幕或抽帧看片，直接传给 clip_look_media 或 clip_edit 处理，无需绕道画布），中枢会自动解析并读取对应素材。`
     : '请直接把这些引用原样传给对应的商品、资产、画布、剪辑或媒体工具，中枢会自动解析并读取对应素材。'
   return [
     '<reference_navigation>',
