@@ -165,6 +165,8 @@ export const CLIP_STATUS_BY_CODE = {
   'export-loudness-failed': 500,
   'invalid-export-media': 415,
   'snapshot-save-failed': 500,
+  'snapshot-chrome-missing': 503,
+  'snapshot-render-failed': 500,
   'motion-expression-denied': 403,
   'ui-unavailable': 409,
   timeline_gap: 400,

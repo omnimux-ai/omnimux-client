@@ -4,6 +4,7 @@ import { basename } from 'node:path'
 import { ClipDomainError, clipErrorValue, safeClipLabel } from './errors.js'
 import { resolveWorkflowBinding, sameBinding } from './live/command-broker.js'
 import { createHeadlessEditRunner } from './live/headlessEdit.js'
+import { createHeadlessSnapshotRunner } from './live/headlessSnapshot.js'
 import { MAX_SNAPSHOT_FRAMES, persistSnapshot } from './live/snapshot.js'
 import { authorizeClipEditOperations } from './media/authorizeToolMedia.js'
 import { ASPECT_SHAPES, validateExportRangeRequest, validateExportReframeOptions } from './media/exportPostProcess.js'
@@ -80,6 +81,7 @@ export function createClipTools({
   mediaFfmpeg,
   getAttachments,
   getFfmpegResolver,
+  headlessSnapshotRenderer,
 }) {
   const recipeStore = createDefaultRecipeStore({ getAssetLibrary })
   const notesStore = mediaNotes ?? createMediaNotesStore({ paths: store.paths })
@@ -143,6 +145,17 @@ export function createClipTools({
     getFfmpegResolver,
     mediaTransfers,
     ...(autoIndexer ? { onMediaImported: (job) => autoIndexer.enqueue(job) } : {}),
+  })
+
+  const headlessSnapshot = createHeadlessSnapshotRunner({
+    store,
+    getMediaResolver,
+    getWorkflowClip,
+    getAssetLibrary,
+    getInspirationLibrary,
+    getProductsLibrary,
+    getMotionService,
+    ...(headlessSnapshotRenderer ? { rendererOverride: headlessSnapshotRenderer } : {}),
   })
 
   function loadAuthorizedProject(projectId, exec) {
@@ -512,24 +525,58 @@ export function createClipTools({
         if (args.action === 'select_clips' && !Array.isArray(args.clipIds)) throw ClipDomainError.invalidJson('select_clips requires clipIds.')
         return live('clip_view', 10_000, args, exec, { validateResult: validateView })
       }),
-    tool('clip_snapshot', 'Capture 1-6 PNG frames (times XOR fromSec/toSec). autoOpen=true opens projectId first.', 60_000,
+    tool('clip_snapshot', 'Capture 1-6 PNG frames (times XOR fromSec/toSec). Uses live editor when visible, or headless Chromium for saved projectId/draftId.', 60_000,
       { ...targetArgs, times: { ...arrayOf(seconds, MAX_SNAPSHOT_FRAMES, 1), description: '1-6; >=0.' }, fromSec: { ...seconds, description: '>=0.' }, toSec: { ...seconds, description: '>fromSec.' },
         count: { ...integer, minimum: 1, maximum: MAX_SNAPSHOT_FRAMES, description: '1-6.' },
+        draftId: { ...string(128), description: 'Shadow draft ID.' },
         autoOpen: { ...boolean, description: 'Open projectId first (default false).' } }, async (args, exec) => {
         const wantsRange = args.fromSec !== undefined || args.toSec !== undefined || args.count !== undefined
         if (wantsRange && (args.times || args.fromSec === undefined || args.toSec === undefined || args.toSec <= args.fromSec)) {
           throw ClipDomainError.invalidJson('Specify times or a valid fromSec/toSec range.')
         }
+        if (args.draftId !== undefined && !isValidDraftId(args.draftId)) {
+          throw ClipDomainError.invalidJson('draftId must be a valid draft identifier.')
+        }
         const { autoOpen, ...rest } = args
-        if (autoOpen !== true) {
-          return withAttachments(await live('clip_snapshot', 55_000, rest, exec, {
+        if (autoOpen === true) {
+          const resolvedArgs = await maybeAutoOpen(args, exec)
+          return withAttachments(await live('clip_snapshot', 55_000, resolvedArgs, exec, {
             validateResult: (result, command) => persistSnapshot(store.paths, result, command),
           }))
         }
-        const resolvedArgs = await maybeAutoOpen(args, exec)
-        return withAttachments(await live('clip_snapshot', 55_000, resolvedArgs, exec, {
+        const liveResult = await live('clip_snapshot', 55_000, rest, exec, {
+          savedFallback: true,
           validateResult: (result, command) => persistSnapshot(store.paths, result, command),
-        }))
+        })
+        if (liveResult !== null) return withAttachments(liveResult)
+        const envelope = loadAuthorizedProject(rest.projectId, exec)
+        const session = sessionOf(exec)
+        const draftView = rest.draftId !== undefined
+          ? headlessEdit.getShadowDraft(envelope.projectId, rest.draftId, {
+              sessionId: session?.id,
+              expectedRevision: envelope.revision,
+              envelope,
+            })
+          : null
+        const raw = await headlessSnapshot.captureHeadlessSnapshot({
+          project: draftView ? draftView.project : envelope.project,
+          projectId: envelope.projectId,
+          revision: envelope.revision,
+          binding: envelope.binding,
+          draft: draftView?.draft,
+          args: rest,
+          sessionId: session?.id,
+          session,
+          cwd: session?.header?.cwd,
+          signal: exec?.signal,
+        })
+        const persisted = persistSnapshot(store.paths, raw, { args: rest })
+        return withAttachments({
+          ...persisted,
+          projectId: envelope.projectId,
+          executionMode: 'headless',
+          ...(draftView ? { draft: draftView.draft } : {}),
+        })
       }, {
         schema: jsonOut.schema,
         render: (_args, value) => [{ type: 'text', text: value.frames.map((frame) =>

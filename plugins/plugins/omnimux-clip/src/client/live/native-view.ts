@@ -198,7 +198,18 @@ export async function captureNativeFrames(args: unknown, { assertCurrent }: { as
   const request = fields(args, 'clip_snapshot arguments')
   assertCurrent()
   const owner = openProject()
-  const project = owner.getFullProject()
+  const liveProject = owner.getFullProject()
+  let project = liveProject
+  if (request.draftId !== undefined) {
+    if (!isValidDraftId(request.draftId)) {
+      throw ClipDomainError.invalidJson('draftId must be a valid draft identifier.')
+    }
+    const entry = liveShadowDrafts.get(request.draftId, { projectId: liveProject.id, sessionKey: 'live' })
+    if (entry.baseProjectRef !== owner.project || entry.baseActionExecutorRef !== owner.actionExecutor) {
+      throw new ClipDomainError('REVISION_CONFLICT', 'The live timeline changed after this shadow draft was opened. Re-read with clip_get and stage a new draft.')
+    }
+    project = entry.workingProject
+  }
   const duration = calculateProjectDuration(project)
   const times = sampleTimes(request, duration)
   const { width, height, frameRate } = project.settings

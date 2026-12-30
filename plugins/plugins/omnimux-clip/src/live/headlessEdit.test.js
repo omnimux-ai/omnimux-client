@@ -594,8 +594,9 @@ describe('omnimux-clip headless assembly & autoOpen (#559)', () => {
     assert.equal(begins.length, 0)
 
     // Default autoOpen=false still fails closed when editor is hidden on another tab
+    // and no projectId is supplied for clip_snapshot (or on clip_export).
     await assert.rejects(
-      () => h.execute('clip_snapshot', { projectId: 'snap-proj', times: [0] }),
+      () => h.execute('clip_snapshot', { times: [0] }),
       (err) => err instanceof ClipDomainError && err.code === 'EDITOR_NOT_VISIBLE',
     )
     await assert.rejects(

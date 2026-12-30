@@ -73,7 +73,7 @@ const clipCases = {
     },
   },
   clip_view: { args: { projectId, action: 'seek', toSec: 0.5 }, error: 'EDITOR_OFFLINE' },
-  clip_snapshot: { args: { projectId, times: [0.5] }, emptyError: 'EDITOR_OFFLINE', error: 'EDITOR_OFFLINE' },
+  clip_snapshot: { args: { projectId, times: [0.5] }, emptyError: 'EDITOR_OFFLINE', error: 'media_missing' },
   clip_export: { args: { projectId, baseRevision: 1, confirm: true }, error: 'EDITOR_OFFLINE' },
 };
 
