@@ -2328,3 +2328,42 @@
   box-shadow: var(--wb-shadow-pop);
   color: var(--dsw-alias-label-primary, var(--wb-text-primary));
 }
+
+.wf-imgtool-inline-host-top:empty,
+.wf-imgtool-inline-host-overlay:empty,
+.wf-imgtool-inline-host-bottom:empty {
+  display: none;
+}
+
+.wf-imgtool-inline-capsule--scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.wf-imgtool-inline-capsule--scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.wf-imgtool-crop-inline-stage,
+.wf-imgtool-annotate-inline-board {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+}
+
+.wf-imgtool-annotate-inline-board {
+  cursor: crosshair;
+}
+
+.wf-imgtool-crop-inline-dim {
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 6px;
+  color: var(--dsw-alias-label-secondary, var(--wb-text-secondary));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

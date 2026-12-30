@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Check, X } from 'lucide-react';
 import { useT } from '../../../i18n';
 import {
@@ -12,13 +11,13 @@ import {
   resizeCropRect,
   resolveCropAspect,
 } from '../../../../shared/imageTools/cropMath.ts';
-import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
-import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
+import { ImageInlineSlot } from './ImageInlineSlotsContext';
 
 export interface ImageCropOverlayProps {
   open: boolean;
   imageUrl?: string;
   label?: string;
+  initialSize?: { width: number; height: number };
   onConfirm: (rect: CropRect) => void;
   onClose: () => void;
 }
@@ -30,15 +29,17 @@ export const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
   open,
   imageUrl,
   label,
+  initialSize,
   onConfirm,
   onClose,
 }) => {
   const t = useT();
   const [rect, setRect] = useState<CropRect>(DEFAULT_RECT);
   const [preset, setPreset] = useState<CropAspectPresetId>('free');
-  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
+  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(
+    () => (initialSize && initialSize.width > 0 && initialSize.height > 0 ? initialSize : null),
+  );
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const imgRef = useRef<HTMLImageElement | null>(null);
   const presetRef = useRef<CropAspectPresetId>('free');
   const dragRef = useRef<{ handle: CropHandle; startX: number; startY: number; startRect: CropRect } | null>(null);
 
@@ -47,18 +48,36 @@ export const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
   }, [preset]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !imageUrl) return;
     setRect(DEFAULT_RECT);
     setPreset('free');
     presetRef.current = 'free';
     dragRef.current = null;
-    const img = imgRef.current;
-    if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
-      setNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
-    } else {
-      setNaturalSize(null);
+    if (initialSize && initialSize.width > 0 && initialSize.height > 0) {
+      setNaturalSize(initialSize);
+      return;
     }
-  }, [open, imageUrl]);
+    setNaturalSize(null);
+    if (typeof Image === 'undefined') return;
+    let cancelled = false;
+    const probe = new Image();
+    probe.onload = () => {
+      if (cancelled) return;
+      if (probe.naturalWidth > 0 && probe.naturalHeight > 0) {
+        const nextSize = { width: probe.naturalWidth, height: probe.naturalHeight };
+        setNaturalSize(nextSize);
+        if (presetRef.current !== 'free') {
+          const aspect = resolveCropAspect(presetRef.current, nextSize.width, nextSize.height);
+          setRect((prev) => fitCropRectToAspect(prev, aspect, nextSize.width, nextSize.height));
+        }
+      }
+    };
+    probe.src = imageUrl;
+    return () => {
+      cancelled = true;
+      probe.onload = null;
+    };
+  }, [initialSize?.height, initialSize?.width, imageUrl, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -66,11 +85,7 @@ export const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
       if (event.isComposing || event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
         return;
       }
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      } else if (event.key === 'Enter') {
+      if (event.key === 'Enter') {
         const target = event.target;
         if (target instanceof HTMLElement && target.closest('button, a, input, select, textarea, [role="button"]')) {
           return;
@@ -82,7 +97,7 @@ export const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [onClose, onConfirm, open, rect]);
+  }, [onConfirm, open, rect]);
 
   useEffect(() => {
     if (!open) return;
@@ -125,21 +140,24 @@ export const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
     dragRef.current = { handle, startX: event.clientX, startY: event.clientY, startRect: rect };
   };
 
-  const portalRoot = getImageToolOverlayPortalRoot();
-  if (!portalRoot) return null;
+  const applyPreset = (nextPreset: CropAspectPresetId) => {
+    setPreset(nextPreset);
+    presetRef.current = nextPreset;
+    if (naturalSize) {
+      const aspect = resolveCropAspect(nextPreset, naturalSize.width, naturalSize.height);
+      setRect((prev) => fitCropRectToAspect(prev, aspect, naturalSize.width, naturalSize.height));
+    }
+  };
 
-  return createPortal(
-    <div
-      className="wf-imgtool-backdrop wf-canvas-root nodrag nowheel nopan"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('imgTool.crop.title')}
-      onPointerDown={stopToolbarNativeEvent}
-      onMouseDown={stopToolbarNativeEvent}
-      onClick={onClose}
-    >
-      <div className="wf-imgtool-crop-dialog" onClick={(event) => event.stopPropagation()}>
-        <div className="wf-imgtool-crop-bar">
+  return (
+    <>
+      <ImageInlineSlot slot="top-bar">
+        <div
+          className="wf-imgtool-inline-capsule wf-imgtool-inline-capsule--scroll"
+          role="toolbar"
+          aria-label={label ? `${label} ${t('imgTool.crop.title')}` : t('imgTool.crop.title')}
+          data-image-crop-toolbar="true"
+        >
           <button
             type="button"
             className="wf-imgtool-icon-btn"
@@ -148,6 +166,7 @@ export const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
           >
             <X size={16} />
           </button>
+          <span className="wf-imgtool-bar-sep" aria-hidden="true" />
           <div className="wf-imgtool-crop-ratios" role="group" aria-label={t('imgTool.crop.ratioLabel')}>
             {CROP_ASPECT_PRESETS.map((item) => (
               <button
@@ -155,80 +174,59 @@ export const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
                 type="button"
                 aria-pressed={preset === item.id}
                 className={`wf-imgtool-chip${preset === item.id ? ' wf-imgtool-chip--on' : ''}`}
-                onClick={() => {
-                  setPreset(item.id);
-                  presetRef.current = item.id;
-                  if (naturalSize) {
-                    const aspect = resolveCropAspect(item.id, naturalSize.width, naturalSize.height);
-                    setRect((prev) => fitCropRectToAspect(prev, aspect, naturalSize.width, naturalSize.height));
-                  }
-                }}
+                onClick={() => applyPreset(item.id)}
               >
                 {t(item.labelKey as 'imgTool.crop.ratioFree')}
               </button>
             ))}
           </div>
+          {px ? (
+            <span className="wf-imgtool-crop-inline-dim" data-crop-pixels={`${px.width}x${px.height}`}>
+              {px.width}×{px.height}
+            </span>
+          ) : null}
           <button
             type="button"
             className="wf-imgtool-btn wf-imgtool-btn--primary"
+            data-image-crop-confirm="true"
             onClick={() => onConfirm(rect)}
           >
             <Check size={14} />
             <span>{t('imgTool.crop.apply')}</span>
           </button>
         </div>
+      </ImageInlineSlot>
 
-        <div className="wf-imgtool-crop-stage-wrap">
-          <div ref={stageRef} className="wf-imgtool-crop-stage">
-            <img
-              ref={imgRef}
-              src={imageUrl}
-              alt={label || t('imgTool.crop.title')}
-              draggable={false}
-              className="wf-imgtool-crop-img"
-              onLoad={(event) => {
-                const img = event.currentTarget;
-                if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                  const nextSize = { width: img.naturalWidth, height: img.naturalHeight };
-                  setNaturalSize(nextSize);
-                  if (presetRef.current !== 'free') {
-                    const aspect = resolveCropAspect(presetRef.current, nextSize.width, nextSize.height);
-                    setRect((prev) => fitCropRectToAspect(prev, aspect, nextSize.width, nextSize.height));
-                  }
-                }
-              }}
-            />
-            <div className="wf-imgtool-crop-mask-layer" aria-hidden="true">
-              <div className="wf-imgtool-crop-shade" style={boxStyle} />
-            </div>
-            <div
-              className="wf-imgtool-crop-box"
-              style={boxStyle}
-              onPointerDown={startDrag('move')}
-            >
-              <span className="wf-imgtool-crop-grid-v" style={{ left: '33.333%' }} />
-              <span className="wf-imgtool-crop-grid-v" style={{ left: '66.667%' }} />
-              <span className="wf-imgtool-crop-grid-h" style={{ top: '33.333%' }} />
-              <span className="wf-imgtool-crop-grid-h" style={{ top: '66.667%' }} />
-              {HANDLES.map((h) => (
-                <span
-                  key={h}
-                  aria-label={h}
-                  data-handle={h}
-                  className={`wf-imgtool-crop-handle wf-imgtool-crop-handle--${h}`}
-                  onPointerDown={startDrag(h)}
-                />
-              ))}
-            </div>
-            {px ? (
-              <span className="wf-imgtool-crop-dim">
-                {px.width} × {px.height}
-              </span>
-            ) : null}
+      <ImageInlineSlot slot="overlay">
+        <div
+          ref={stageRef}
+          className="wf-imgtool-crop-inline-stage"
+          data-image-crop-overlay="true"
+        >
+          <div className="wf-imgtool-crop-mask-layer" aria-hidden="true">
+            <div className="wf-imgtool-crop-shade" style={boxStyle} />
+          </div>
+          <div
+            className="wf-imgtool-crop-box"
+            style={boxStyle}
+            onPointerDown={startDrag('move')}
+          >
+            <span className="wf-imgtool-crop-grid-v" style={{ left: '33.333%' }} />
+            <span className="wf-imgtool-crop-grid-v" style={{ left: '66.667%' }} />
+            <span className="wf-imgtool-crop-grid-h" style={{ top: '33.333%' }} />
+            <span className="wf-imgtool-crop-grid-h" style={{ top: '66.667%' }} />
+            {HANDLES.map((h) => (
+              <span
+                key={h}
+                aria-label={h}
+                data-handle={h}
+                className={`wf-imgtool-crop-handle wf-imgtool-crop-handle--${h}`}
+                onPointerDown={startDrag(h)}
+              />
+            ))}
           </div>
         </div>
-      </div>
-    </div>,
-    portalRoot,
+      </ImageInlineSlot>
+    </>
   );
 };
