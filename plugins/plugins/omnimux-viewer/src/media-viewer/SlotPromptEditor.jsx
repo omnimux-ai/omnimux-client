@@ -483,7 +483,10 @@ export const SlotPromptEditor = forwardRef(function SlotPromptEditor(
       const media = span.querySelector('.omx-prompt-token__thumb, .omx-prompt-token__icon');
       const nextUrl = token.posterUrl || token.mediaUrl || '';
       const mediaTag = media?.tagName?.toUpperCase() || '';
-      const sameFailedUrl = mediaTag === 'SVG' && nextUrl && media.getAttribute('data-failed-url') === nextUrl;
+      const sameFailedUrl = mediaTag === 'SVG'
+        && prevMaterialType === token.materialType
+        && nextUrl
+        && media.getAttribute('data-failed-url') === nextUrl;
       if (
         ((mediaTag === 'IMG' && (token.materialType === 'image' || (token.materialType === 'video' && token.posterUrl)))
           || (mediaTag === 'VIDEO' && token.materialType === 'video' && !token.posterUrl))
@@ -589,6 +592,7 @@ export const SlotPromptEditor = forwardRef(function SlotPromptEditor(
     const nextMd = domToMarkdown(editor);
     if (nextMd === '' && editor.childNodes.length > 0) {
       editor.innerHTML = '';
+      caretRangeRef.current = null;
     }
     emitMarkdownChange(nextMd);
   }, [disabled, emitMarkdownChange]);

@@ -414,7 +414,7 @@ export function MediaViewerComposer({
     [slots, slotOperation, buckets, bucketKey],
   );
 
-  const slotContextKey = `${mode}:${model?.id ?? ''}`;
+  const slotContextKey = `${mode}:${model?.id ?? ''}:${mode === 'video' ? (videoModeId || '') : ''}`;
   const prevSlotContextRef = useRef(slotContextKey);
   const slotReferences = useMemo(
     () => buildSlotReferenceCandidates({ shownSlots, buckets, bucketKey }),

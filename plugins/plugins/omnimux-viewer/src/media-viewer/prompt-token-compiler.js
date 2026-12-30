@@ -280,7 +280,7 @@ export function syncPromptRefsOnSlotChange(prompt, prevSlotRefs = [], nextSlotRe
     }
 
     const prior = prevById.get(nodeId);
-    if (prior?.itemId != null && String(prior.itemId).trim() !== '' && isNumberedMediaType(prior?.materialType)) {
+    if (contextChanged && prior?.itemId != null && String(prior.itemId).trim() !== '' && isNumberedMediaType(prior?.materialType)) {
       const migratedMatches = nextByItemIdentity.get(`${prior.materialType}:${String(prior.itemId)}`);
       if (migratedMatches?.length === 1) {
         const migrated = migratedMatches.at(0);

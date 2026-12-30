@@ -232,6 +232,24 @@ describe('viewer prompt @ reference auto-adaptation (#1672)', () => {
       syncPromptRefsOnSlotChange(raw, prevRefs, nextRefs, { contextChanged: true }),
       `主体 @ref[${nextRefs.at(0).nodeId}:0:hero.png]，风格 @图片2。`,
     );
+
+    // Same-context removal of one duplicate itemId copy must NOT rebind onto a surviving copy in another slot
+    const sameContextRefs = buildSlotReferenceCandidates({
+      shownSlots: [firstFrameSlot, imgSlot],
+      buckets: {
+        'image:m1:image:first_frame:first_frame': [
+          { id: 'shared-1', name: 'hero.png', type: 'image/png', url: 'https://example.test/hero.png' },
+        ],
+        'image:m1:image:ref:ref': [
+          { id: 'only-m1', name: 'style.png', type: 'image/png', url: 'https://example.test/style.png' },
+        ],
+      },
+      bucketKey: (slot) => `image:m1:${slot.key}`,
+    });
+    assert.equal(
+      syncPromptRefsOnSlotChange(raw, prevRefs, sameContextRefs, { contextChanged: false }),
+      `主体 ，风格 @ref[${sameContextRefs.at(1).nodeId}:1:style.png]。`,
+    );
   });
 
   it('compiles unmatched @ref[...] to label without fabricating numbered attachment tags on submit', () => {
@@ -281,8 +299,6 @@ describe('viewer prompt @ reference auto-adaptation (#1672)', () => {
       Object.defineProperty(globalThis, 'Event', { configurable: true, writable: true, value: dom.window.Event });
       Object.defineProperty(globalThis, 'File', { configurable: true, writable: true, value: dom.window.File });
       Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, writable: true, value: true });
-      const origCreateObjectURL = dom.window.URL.createObjectURL;
-      const origRevokeObjectURL = dom.window.URL.revokeObjectURL;
       dom.window.URL.createObjectURL = () => 'blob:synthetic-pasted-img';
       dom.window.URL.revokeObjectURL = () => {};
       Object.defineProperty(globalThis, 'URL', { configurable: true, writable: true, value: dom.window.URL });
@@ -352,6 +368,7 @@ describe('viewer prompt @ reference auto-adaptation (#1672)', () => {
       const editor = container.querySelector('.omx-mv-prompt-textarea');
       assert.ok(editor);
       assert.equal(editor.textContent, '参考 @Image1 调整光影');
+      assert.equal(dom.window.document.activeElement === editor, true);
 
       // Media file paste must bubble through SlotPromptEditor into MediaViewerComposer slot
       const imgFile = new dom.window.File(['png'], 'paste-hero.png', { type: 'image/png' });
