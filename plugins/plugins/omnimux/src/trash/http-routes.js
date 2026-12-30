@@ -19,7 +19,7 @@ const TRASH_EXACT = '/omnimux/trash'
 const TRASH_SETTINGS = '/omnimux/trash/settings'
 const TRASH_ITEMS = '/omnimux/trash/items'
 const TRASH_EMPTY = '/omnimux/trash/empty'
-const TRASH_PREFIX = '/omnimux/trash/'
+const TRASH_PREFIX = '/omnimux/trash'
 const RESTORE_RE = /^\/omnimux\/trash\/([^/]+)\/restore$/
 const PREVIEW_RE = /^\/omnimux\/trash\/([^/]+)\/preview$/
 const ITEM_RE = /^\/omnimux\/trash\/([^/]+)$/
@@ -159,15 +159,6 @@ export function registerAssetTrashRoutes(webServer, { assetTrash, getConnection 
     }
   }
 
-  for (const exactPath of [TRASH_EXACT, TRASH_SETTINGS, TRASH_ITEMS, TRASH_EMPTY]) {
-    disposers.push(webServer.register({
-      kind: 'exact',
-      path: exactPath,
-      auth: 'required',
-      handler: exactHandler(exactPath),
-    }))
-  }
-
   disposers.push(webServer.register({
     kind: 'prefix',
     path: TRASH_PREFIX,
@@ -181,6 +172,15 @@ export function registerAssetTrashRoutes(webServer, { assetTrash, getConnection 
       const parsed = parseUrl(req)
       if (!parsed) {
         json(res, 400, { ok: false, error: 'invalid-url' })
+        return
+      }
+      if (
+        parsed.pathname === TRASH_EXACT
+        || parsed.pathname === TRASH_SETTINGS
+        || parsed.pathname === TRASH_ITEMS
+        || parsed.pathname === TRASH_EMPTY
+      ) {
+        await exactHandler(parsed.pathname)(req, res, peer)
         return
       }
       try {

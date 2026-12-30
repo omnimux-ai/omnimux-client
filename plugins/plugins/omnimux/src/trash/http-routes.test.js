@@ -12,6 +12,9 @@ function createFakeServer() {
   return {
     routes,
     register(route) {
+      if (route.kind === 'prefix' && route.path.endsWith('/')) {
+        throw new Error(`prefix route must not end with trailing slash: ${route.path}`)
+      }
       routes.push(route)
       return () => {
         const idx = routes.indexOf(route)
@@ -20,7 +23,11 @@ function createFakeServer() {
     },
     async dispatch({ method = 'GET', url, headers = {}, body }) {
       const pathname = new URL(url, 'http://127.0.0.1').pathname
-      const route = routes.find((r) => (r.kind === 'exact' ? r.path === pathname : pathname.startsWith(r.path)))
+      const route = routes.find((r) => (
+        r.kind === 'exact'
+          ? r.path === pathname
+          : (pathname === r.path || pathname.startsWith(`${r.path}/`))
+      ))
       assert.ok(route, `route not registered for ${pathname}`)
       const payload = body === undefined ? '' : JSON.stringify(body)
       const req = Readable.from(payload ? [Buffer.from(payload)] : [])
