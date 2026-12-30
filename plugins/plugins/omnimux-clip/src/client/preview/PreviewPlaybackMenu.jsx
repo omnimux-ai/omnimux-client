@@ -1,4 +1,5 @@
 import React, { useMemo, useSyncExternalStore } from 'react'
+import { Button, Switch } from 'dsh-ui-kit'
 import { Gauge, LoaderCircle } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger, Progress } from '@openreel/ui'
 import { useClipT } from '../i18n/index.js'
@@ -115,8 +116,12 @@ export function PreviewPlaybackMenu() {
       <Popover>
         <ClipTooltip label={tooltipLabel} side="top" wrapTrigger>
           <PopoverTrigger asChild>
-            <button
+            <Button
               type="button"
+              size="sm"
+              variant="ghost"
+              shape="pill"
+              staticScale
               className="clip-preview-playback-trigger"
               data-testid="preview-playback-menu-trigger"
               data-preview-playback-active={isCustomized ? 'true' : undefined}
@@ -130,7 +135,7 @@ export function PreviewPlaybackMenu() {
                 <Gauge size={16} aria-hidden />
               )}
               {(hasReady || hasError) && <span className="clip-preview-playback-dot" aria-hidden />}
-            </button>
+            </Button>
           </PopoverTrigger>
         </ClipTooltip>
 
@@ -148,16 +153,20 @@ export function PreviewPlaybackMenu() {
               {QUALITY_OPTIONS.map((opt) => {
                 const selected = playbackQuality === opt.value
                 return (
-                  <button
+                  <Button
                     key={opt.value}
                     type="button"
+                    size="xs"
+                    variant="ghost"
+                    shape="pill"
+                    staticScale
                     role="radio"
                     aria-checked={selected}
                     data-testid={`preview-quality-${opt.value}`}
                     onClick={() => setPlaybackQuality(opt.value)}
                   >
                     {t(opt.label)}
-                  </button>
+                  </Button>
                 )
               })}
             </div>
@@ -168,14 +177,12 @@ export function PreviewPlaybackMenu() {
           <div className="clip-preview-pop-section">
             <div className="clip-preview-pop-row">
               <span className="clip-preview-pop-label">{t('Proxy preview')}</span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={proxiesOn}
+              <Switch
+                size="sm"
+                checked={proxiesOn}
+                onChange={(next) => setProxiesOn(next)}
                 aria-label={t('Proxy preview')}
-                className="clip-preview-switch"
                 data-testid="preview-popover-proxy-switch"
-                onClick={() => setProxiesOn(!proxiesOn)}
               />
             </div>
 
@@ -191,14 +198,18 @@ export function PreviewPlaybackMenu() {
                   value={Math.max(4, Math.round(summary.avgProgress * 100))}
                   className="clip-preview-progress"
                 />
-                <button
+                <Button
                   type="button"
+                  size="sm"
+                  variant="secondary"
+                  shape="default"
+                  staticScale
                   className="clip-preview-pop-action"
                   data-testid="preview-popover-cancel-proxies"
                   onClick={handleCancel}
                 >
                   {t('Cancel build')}
-                </button>
+                </Button>
               </>
             ) : (
               <>
@@ -214,26 +225,34 @@ export function PreviewPlaybackMenu() {
                 )}
                 <div className="clip-preview-segmented is-three" role="radiogroup" aria-label={t('Proxy resolution')}>
                   {PROXY_SIZE_OPTIONS.map((opt) => (
-                    <button
+                    <Button
                       key={opt.value}
                       type="button"
+                      size="xs"
+                      variant="ghost"
+                      shape="pill"
+                      staticScale
                       role="radio"
                       aria-checked={proxyQuality === opt.value}
                       data-testid={`preview-proxy-size-${opt.value}`}
                       onClick={() => setProxyQuality(opt.value)}
                     >
                       {t(opt.label)}
-                    </button>
+                    </Button>
                   ))}
                 </div>
-                <button
+                <Button
                   type="button"
+                  size="sm"
+                  variant={!allReady && !hasError ? 'primary' : 'secondary'}
+                  shape="default"
+                  staticScale
                   className={`clip-preview-pop-action ${!allReady && !hasError ? 'is-primary' : ''}`}
                   data-testid="preview-popover-build-proxies"
                   onClick={() => void handleBuildOrRetry()}
                 >
                   {ctaLabel}
-                </button>
+                </Button>
               </>
             )}
           </div>

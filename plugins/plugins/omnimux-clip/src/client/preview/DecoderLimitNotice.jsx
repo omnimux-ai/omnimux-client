@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react'
+import { Button } from 'dsh-ui-kit'
 import { useClipT } from '../i18n/index.js'
 import { useProjectStore } from '../openreel/web/stores/project-store'
 import { usePreviewProxyStore } from '../openreel/web/stores/preview-proxy-store'
@@ -53,34 +54,46 @@ export function DecoderLimitNotice({
       {(showEnable || showBuild || canLower) && (
         <div className="clip-decoder-limit-actions">
           {showEnable && (
-            <button
+            <Button
               type="button"
+              size="xs"
+              variant="primary"
+              shape="pill"
+              staticScale
               className="clip-decoder-limit-btn is-primary"
               data-testid="decoder-limit-enable-proxies"
               onClick={() => onEnableProxies?.(refusedMediaIds)}
             >
               {t('Enable proxies')}
-            </button>
+            </Button>
           )}
           {showBuild && (
-            <button
+            <Button
               type="button"
+              size="xs"
+              variant="primary"
+              shape="pill"
+              staticScale
               className="clip-decoder-limit-btn is-primary"
               data-testid="decoder-limit-build-proxies"
               onClick={() => onBuildProxies?.(buildableIds)}
             >
               {t('Build proxies')}
-            </button>
+            </Button>
           )}
           {canLower && (
-            <button
+            <Button
               type="button"
+              size="xs"
+              variant="secondary"
+              shape="pill"
+              staticScale
               className="clip-decoder-limit-btn"
               data-testid="decoder-limit-lower-quality"
               onClick={() => onLowerQuality?.()}
             >
               {t('Drop to ½ quality')}
-            </button>
+            </Button>
           )}
         </div>
       )}

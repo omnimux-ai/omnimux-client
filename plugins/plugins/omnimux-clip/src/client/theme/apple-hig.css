@@ -1785,7 +1785,8 @@
   background: var(--dsw-alias-interactive-bg-hover, var(--hover));
 }
 
-.openreel-studio-root .clip-preview-segmented > button[aria-checked="true"] {
+.openreel-studio-root .clip-preview-segmented > button[aria-checked="true"],
+.openreel-studio-root .clip-preview-segmented > button[aria-checked="true"]:hover:not(:disabled) {
   background: var(--clip-hig-raised-bg);
   border-color: var(--dsw-alias-border-l2, var(--border));
   color: var(--dsw-alias-label-primary, var(--fg));
@@ -1793,7 +1794,8 @@
   box-shadow: var(--clip-hig-raised-shadow);
 }
 
-.openreel-studio-root[data-theme="dark"] .clip-preview-segmented > button[aria-checked="true"] {
+.openreel-studio-root[data-theme="dark"] .clip-preview-segmented > button[aria-checked="true"],
+.openreel-studio-root[data-theme="dark"] .clip-preview-segmented > button[aria-checked="true"]:hover:not(:disabled) {
   background: var(--dsw-alias-bg-layer-3, var(--bg-3));
   border-color: var(--dsw-alias-border-l2, var(--border));
 }
@@ -1801,52 +1803,6 @@
 .openreel-studio-root .clip-preview-segmented > button:focus-visible {
   outline: 2px solid var(--clip-hig-accent-ring);
   outline-offset: 1px;
-}
-
-.openreel-studio-root .clip-preview-switch {
-  position: relative;
-  width: 34px;
-  height: 20px;
-  padding: 0;
-  flex-shrink: 0;
-  border: 1px solid var(--dsw-alias-border-l2, var(--border));
-  border-radius: 9999px;
-  corner-shape: round;
-  background: var(--clip-hig-track-bg);
-  cursor: pointer;
-  transition:
-    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
-    border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
-}
-
-.openreel-studio-root .clip-preview-switch::after {
-  content: "";
-  position: absolute;
-  left: 2px;
-  top: 50%;
-  width: 14px;
-  height: 14px;
-  border-radius: 9999px;
-  corner-shape: round;
-  background: var(--dsw-alias-bg-base, var(--bg-1));
-  box-shadow: var(--dsw-elevation-soft, var(--dsw-shadow-lv1));
-  transform: translate(0, -50%);
-  transition: transform var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
-}
-
-.openreel-studio-root .clip-preview-switch[aria-checked="true"] {
-  background: var(--accent);
-  border-color: transparent;
-}
-
-.openreel-studio-root .clip-preview-switch[aria-checked="true"]::after {
-  background: var(--accent-fg);
-  transform: translate(14px, -50%);
-}
-
-.openreel-studio-root .clip-preview-switch:focus-visible {
-  outline: 2px solid var(--clip-hig-accent-ring);
-  outline-offset: 2px;
 }
 
 .openreel-studio-root .clip-preview-progress {
@@ -1993,8 +1949,6 @@
   .openreel-studio-root .clip-export-dialog .clip-export-footer-primary,
   .openreel-studio-root .clip-preview-playback-trigger,
   .openreel-studio-root .clip-preview-segmented > button,
-  .openreel-studio-root .clip-preview-switch,
-  .openreel-studio-root .clip-preview-switch::after,
   .openreel-studio-root .clip-preview-pop-action,
   .openreel-studio-root .clip-decoder-limit-btn,
   .openreel-studio-root .clip-preview-playback-trigger .animate-spin,
