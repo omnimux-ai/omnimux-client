@@ -72,6 +72,7 @@ import {
 } from '../../utils/derivedTaskActivity.ts';
 import { runImageReversePromptTool } from './reversePromptNodeRunner.ts';
 import { GridSplitPicker } from './GridSplitMenu.tsx';
+import type { GridSplitConfirmPayload } from './ImageGridSplitOverlay';
 import type { ImageToolsOverlayHostProps } from './ImageToolsOverlayHost';
 
 export interface UseImageNodeToolsInput {
@@ -122,6 +123,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
 
   const t = useT();
   const [mode, setMode] = useState<ImageToolMode>('idle');
+  const [gridSplitSpec, setGridSplitSpec] = useState<{ rows: number; cols: number } | null>(null);
   const [pinnedIds, setPinnedIds] = useState<ImageToolId[]>(() => loadPinnedToolIds());
   const workspaceIdRef = useRef<string | null>(workspaceId);
   workspaceIdRef.current = workspaceId;
@@ -150,6 +152,9 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       setMode('idle');
     } else if (mode === 'crop' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
+    } else if (mode === 'grid_split' && (!previewUrl || isOffline || isGenerating)) {
+      setMode('idle');
+      setGridSplitSpec(null);
     } else if (mode === 'annotate' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     } else if (mode === 'multi_angle' && (!previewUrl || isOffline || isGenerating)) {
@@ -190,7 +195,10 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     setPinnedIds(saved);
   }, []);
 
-  const closeMode = useCallback(() => setMode('idle'), []);
+  const closeMode = useCallback(() => {
+    setMode('idle');
+    setGridSplitSpec(null);
+  }, []);
 
   const canOperateImage = materialType === 'image' && Boolean(previewUrl) && !isOffline && !isGenerating;
 
@@ -220,13 +228,39 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       toast.error(t('imgTool.error.noWorkspace'));
       return;
     }
+    setGridSplitSpec({ rows, cols });
+    setMode('grid_split');
+  }, [canOperateImage, previewUrl, t, workspaceId]);
+
+  const handleConfirmGridSplit = useCallback((payload: GridSplitConfirmPayload) => {
+    if (!canOperateImage || !previewUrl) return;
+    if (!workspaceId) {
+      toast.error(t('imgTool.error.noWorkspace'));
+      return;
+    }
+    if (payload.selectedIndices.length === 0) return;
+    setMode('idle');
+    setGridSplitSpec(null);
+    const baseLabel = label || t('imgTool.gridSplit.tileBase');
     void runLocalGridSplitTool({
       sourceNodeId: nodeId,
       workspaceId,
       imageUrl: previewUrl,
-      baseLabel: label || t('imgTool.gridSplit.tileBase'),
-      rows,
-      cols,
+      baseLabel,
+      rows: payload.rows,
+      cols: payload.cols,
+      selectedIndices: payload.selectedIndices,
+      createGroup: payload.createGroup,
+      groupTitle: label ? `${label} ${t('imgTool.gridSplit.groupTitle')}` : t('imgTool.gridSplit.groupTitle'),
+      ...(payload.upscale
+        ? {
+          upscale: {
+            model: payload.upscale.model,
+            validatedParams: payload.upscale.validatedParams,
+            labelSuffix: t('imgTool.hdUpscale.suffix'),
+          },
+        }
+        : {}),
       getCurrentWorkspaceId,
       onError: (msg) => toast.error(msg || t('imgTool.gridSplit.failed')),
     });
@@ -1206,6 +1240,8 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       onSavePins: savePins,
       onApplyCrop: handleApplyCrop,
       onSaveAnnotate: handleSaveAnnotate,
+      gridSplitSpec,
+      onConfirmGridSplit: handleConfirmGridSplit,
       onSubmitMultiAngle: handleSubmitMultiAngle,
       onSubmitRelight: handleSubmitRelight,
       onSubmitEmotion: handleSubmitEmotion,
@@ -1221,7 +1257,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       onSubmitLipSync: handleSubmitLipSync,
       onClose: closeMode,
     };
-  }, [closeMode, handleApplyCrop, handleElementEditError, handleMaskError, handleOutpaintError, handleSaveAnnotate, handleSubmitElementEdit, handleSubmitEmotion, handleSubmitHdUpscale, handleSubmitLipSync, handleSubmitMask, handleSubmitMultiAngle, handleSubmitOutpaint, handleSubmitRelight, handleSubmitRemoveBackground, handleSubmitRemoveWatermark, label, mode, nodeId, pinnedIds, previewUrl, savePins, workspaceId]);
+  }, [closeMode, gridSplitSpec, handleApplyCrop, handleConfirmGridSplit, handleElementEditError, handleMaskError, handleOutpaintError, handleSaveAnnotate, handleSubmitElementEdit, handleSubmitEmotion, handleSubmitHdUpscale, handleSubmitLipSync, handleSubmitMask, handleSubmitMultiAngle, handleSubmitOutpaint, handleSubmitRelight, handleSubmitRemoveBackground, handleSubmitRemoveWatermark, label, mode, nodeId, pinnedIds, previewUrl, savePins, workspaceId]);
 
   const inlineHostSlots = useMemo<ImageInlineHostSlots>(() => ({}), []);
 

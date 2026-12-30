@@ -7,6 +7,7 @@
 import React from 'react';
 import { ImageAnnotateOverlay } from './ImageAnnotateOverlay';
 import { ImageCropOverlay } from './ImageCropOverlay';
+import { ImageGridSplitOverlay } from './ImageGridSplitOverlay';
 import type { ImageToolsOverlayHostProps } from './ImageToolsOverlayHost';
 
 export interface ImageInlineToolSessionProps {
@@ -20,7 +21,16 @@ export const ImageInlineToolSession: React.FC<ImageInlineToolSessionProps> = ({
   sourceWidth,
   sourceHeight,
 }) => {
-  const { mode, previewUrl, label, onApplyCrop, onSaveAnnotate, onClose } = overlayProps;
+  const {
+    mode,
+    previewUrl,
+    label,
+    gridSplitSpec,
+    onApplyCrop,
+    onSaveAnnotate,
+    onConfirmGridSplit,
+    onClose,
+  } = overlayProps;
   const initialSize =
     typeof sourceWidth === 'number' && Number.isFinite(sourceWidth) && sourceWidth > 0
     && typeof sourceHeight === 'number' && Number.isFinite(sourceHeight) && sourceHeight > 0
@@ -47,6 +57,17 @@ export const ImageInlineToolSession: React.FC<ImageInlineToolSessionProps> = ({
         label={label}
         initialSize={initialSize}
         onSave={onSaveAnnotate}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'grid_split' && gridSplitSpec && onConfirmGridSplit) {
+    return (
+      <ImageGridSplitOverlay
+        open
+        rows={gridSplitSpec.rows}
+        cols={gridSplitSpec.cols}
+        onConfirm={onConfirmGridSplit}
         onClose={onClose}
       />
     );
