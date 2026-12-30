@@ -132,4 +132,42 @@ test('mountTemplatesTools: 注册工具契约与 execute 回调', async () => {
   const missingOut = await getTool.execute({}, HOST_EXEC);
   assert.equal(missingOut.ok, false);
   assert.equal(missingOut.error, 'Missing required parameter: id');
+
+  const notFoundOut = await getTool.execute({ id: 'tpl-missing-999' }, HOST_EXEC);
+  assert.equal(notFoundOut.ok, false);
+  assert.equal(notFoundOut.retryable, true);
+  assert.ok(notFoundOut.remediation);
+
+  const badLimitOut = await searchTool.execute({ limit: 99 }, HOST_EXEC);
+  assert.equal(badLimitOut.ok, false);
+  assert.equal(badLimitOut.error, 'invalid-limit');
+  assert.equal(badLimitOut.retryable, true);
+});
+
+test('queryCreativeTemplates: 双语索引 promptZh/descZh、详情字段与零命中 facets', () => {
+  // Matches Chinese promptZh on pippit template whose English prompt says "Hydra Mist Face Spray"
+  const sprayRes = queryCreativeTemplates({ query: '护肤喷雾开场', limit: 10 });
+  assert.ok(sprayRes.total > 0, '应通过中文双语检索命中开场喷雾模板');
+  assert.ok(sprayRes.items[0].promptZhSummary, '摘要应包含 promptZhSummary');
+
+  // Matches featured app via descZh/titleEn/bilingual synonyms
+  const saasRes = queryCreativeTemplates({ query: 'SaaS软件录屏演示', limit: 10 });
+  assert.ok(saasRes.total > 0);
+  assert.ok(saasRes.items.some((it) => it.isApp && it.id === 'app-creatify-app-demo'));
+
+  // Detail returns promptZh, videoVariants, and manifest
+  const regularDetail = getCreativeTemplateDetail('tpl-pippit-pippit-marketing-agent-01-mksg_4098107267844');
+  assert.ok(regularDetail?.promptZh);
+  assert.ok(Array.isArray(regularDetail?.videoVariants) && regularDetail.videoVariants.length > 0);
+
+  const appDetail = getCreativeTemplateDetail('app-creatify-app-demo');
+  assert.ok(appDetail?.manifest && typeof appDetail.manifest === 'object');
+  assert.ok(appDetail?.description);
+
+  // Zero-hit query attaches facets
+  const zeroRes = queryCreativeTemplates({ query: 'zzzz-unmatchable-template-token-987654' });
+  assert.equal(zeroRes.total, 0);
+  assert.ok(zeroRes.facets?.categories?.length >= 5);
+  assert.ok(zeroRes.facets?.platforms?.length >= 2);
+  assertLossless(zeroRes);
 });

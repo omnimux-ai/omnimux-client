@@ -503,7 +503,7 @@ export function apply(ctx) {
       text: createDomainGatedPromptText(
         ctx,
         'inspiration',
-        'Local inspiration_* tools read/write your local library; cloud omnimux_inspiration_* tools query or manage the cloud catalog. inspiration_get is local-only: pass cloud_items[].id to inspiration_create(cloud_id) to localize or call omnimux_inspiration_get. Use @inspiration/<id> or rival:<accountId>:<postId> refs for media tools. Setting all=true on inspiration_rival_refresh refreshes every tracked rival account.',
+        'Use omnimux_catalog_search for fast cross-bucket discovery across creative templates, marketing presets, assets, and inspirations. Creative templates (omnimux_creative_templates_search, omnimux_creative_template_get) and marketing presets (omnimux_marketing_presets_search) live in this domain alongside local inspiration_* and cloud omnimux_inspiration_* tools. inspiration_get is local-only: pass cloud_items[].id to inspiration_create(cloud_id) to localize or call omnimux_inspiration_get. Use @inspiration/<id> or rival:<accountId>:<postId> refs for media tools. Setting all=true on inspiration_rival_refresh refreshes every tracked rival account.',
       ),
     })
     if (typeof off === 'function' && typeof promptCtx?.effect === 'function') {
@@ -523,11 +523,203 @@ export function apply(ctx) {
   const rivalPaths = resolveRivalPaths({ paths })
   const rivalStore = createRivalAccountsStore({ paths: rivalPaths })
 
+  const searchInspirations = async (args = {}, exec = {}) => {
+    const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+    const page = Math.max(1, Number(safeArgs.page) || 1)
+    const pageSize = Math.max(1, Math.min(100, Number(safeArgs.limit) || 20))
+    const listRes = store.list({
+      q: safeArgs.query,
+      platform: safeArgs.platform,
+      type: safeArgs.type,
+      tag: safeArgs.tag,
+      category: safeArgs.category,
+      country: safeArgs.country,
+      sort: safeArgs.sort,
+      traffic_type: safeArgs.traffic_type,
+      views_min: safeArgs.views_min,
+      duration_max: safeArgs.duration_max,
+      is_favorite: safeArgs.is_favorite ? true : undefined,
+      page,
+      page_size: pageSize,
+    })
+    const items = Array.isArray(listRes?.items) ? listRes.items : []
+    const mapped = items.map((item) => ({
+      id: item.id,
+      ...(item.cloud_id ? { cloud_id: item.cloud_id } : {}),
+      title: item.title,
+      platform: item.source_platform,
+      type: item.type,
+      url: item.source_url,
+      tags: item.tags,
+      is_favorite: item.is_favorite,
+      hook_summary: typeof item.deconstruction === 'object' ? (item.deconstruction?.hook || null) : null,
+      content: item.content || '',
+      excerpt: item.excerpt || '',
+      content_shape: item.content_shape || null,
+      cover_url: item.cover_url || '',
+      media_urls: Array.isArray(item.media_urls) ? item.media_urls : [],
+      author: item.author || null,
+      stats: item.stats || null,
+      duration: typeof item.duration === 'number' ? item.duration : null,
+      published_at: item.published_at || item.posted_at || item.created_at || null,
+      favicon_url: item.favicon_url || '',
+      media_count: Array.isArray(item.media_items) && item.media_items.length > 0
+        ? item.media_items.length
+        : (Array.isArray(item.media_urls) ? item.media_urls.length : 0),
+    }))
+    const catalog = typeof ctx.get === 'function' ? ctx.get('inspirationCatalog') : undefined
+    const hasCloudFilters = Boolean(safeArgs.category || safeArgs.country || safeArgs.traffic_type || safeArgs.views_min != null || safeArgs.duration_max != null)
+    const canQueryCloud = typeof catalog?.listItems === 'function'
+    const wantCloud = safeArgs.include_cloud !== false
+      && canQueryCloud
+      && (safeArgs.include_cloud === true || hasCloudFilters || mapped.length < 3)
+    /** @type {Record<string, unknown>} */
+    const extraCloud = {}
+    if (wantCloud) {
+      const timeoutMs = Number.isFinite(exec?.timeoutMs) && exec.timeoutMs > 0 ? Math.floor(exec.timeoutMs) : 0
+      const controller = new AbortController()
+      let timedOut = false
+      let timer = null
+      const onOuterAbort = () => controller.abort(exec.signal?.reason)
+      if (exec?.signal) {
+        if (exec.signal.aborted) controller.abort(exec.signal.reason)
+        else exec.signal.addEventListener?.('abort', onOuterAbort, { once: true })
+      }
+      if (timeoutMs > 0) {
+        timer = setTimeout(() => {
+          timedOut = true
+          controller.abort(new Error(`cloud inspiration search timed out after ${timeoutMs}ms`))
+        }, timeoutMs)
+        timer.unref?.()
+      }
+      let onRaceAbort = null
+      try {
+        if (controller.signal.aborted) {
+          extraCloud.cloud_status = timedOut ? 'timeout' : 'aborted'
+          extraCloud.cloud_error = timedOut
+            ? `cloud inspiration search timed out after ${timeoutMs}ms`
+            : 'cloud inspiration search aborted'
+          if (safeArgs.include_cloud === true) {
+            extraCloud.cloud_items = []
+            extraCloud.cloud_count = 0
+            extraCloud.cloud_total = 0
+          }
+          return sanitizeLosslessJson({
+            count: mapped.length,
+            items: mapped,
+            inspirations: mapped,
+            ...extraCloud,
+          }, { undefinedProperty: 'null', nullishFallback: {} })
+        }
+        const listPromise = catalog.listItems({
+          q: safeArgs.query,
+          type: safeArgs.type,
+          tag: safeArgs.tag,
+          is_favorite: safeArgs.is_favorite ? true : undefined,
+          category: safeArgs.category,
+          country: safeArgs.country,
+          sort: safeArgs.sort,
+          traffic_type: safeArgs.traffic_type,
+          views_min: safeArgs.views_min,
+          duration_max: safeArgs.duration_max,
+          page,
+          page_size: pageSize,
+        }, { signal: controller.signal })
+        const cloudRes = timeoutMs > 0 || exec?.signal
+          ? await Promise.race([
+              listPromise,
+              new Promise((_, reject) => {
+                onRaceAbort = () => {
+                  reject(controller.signal.reason || createAbortError('cloud inspiration search aborted'))
+                }
+                if (controller.signal.aborted) {
+                  onRaceAbort()
+                  return
+                }
+                controller.signal.addEventListener('abort', onRaceAbort, { once: true })
+              }),
+            ])
+          : await listPromise
+        const localByCloudId = new Map()
+        for (const localRow of store.readAll()) {
+          if (typeof localRow?.cloud_id === 'string' && localRow.cloud_id.trim()) {
+            localByCloudId.set(localRow.cloud_id.trim(), localRow.id)
+          }
+        }
+        const cloudRows = Array.isArray(cloudRes?.items) ? cloudRes.items : []
+        const cloudItems = cloudRows.map((row) => {
+          const rawId = row?.id != null ? String(row.id).trim() : ''
+          const mediaUrls = Array.isArray(row?.media_urls) ? row.media_urls : []
+          const mediaKeys = Array.isArray(row?.media_keys) ? row.media_keys : []
+          const mediaItems = Array.isArray(row?.media_items) ? row.media_items : []
+          const hasCloudMedia = mediaUrls.length > 0
+            || mediaKeys.length > 0
+            || mediaItems.length > 0
+            || Boolean(row?.video_url || row?.video_key)
+          return {
+            id: rawId,
+            cloud_id: rawId,
+            is_local: false,
+            title: row?.title || '',
+            platform: row?.source_platform || row?.platform || '',
+            type: row?.type || '',
+            url: row?.source_url || '',
+            category: row?.category || '',
+            country_code: row?.country_code || '',
+            traffic_type: row?.traffic_type || '',
+            tags: Array.isArray(row?.tags) ? row.tags : [],
+            views: typeof row?.views === 'number' ? row.views : (Number(row?.stats?.views) || 0),
+            duration: typeof row?.duration === 'number' ? row.duration : null,
+            has_cloud_media: hasCloudMedia,
+            cover_url: row?.cover_url || '',
+            media_urls: mediaUrls,
+            content: row?.content || '',
+            author: row?.author || null,
+            posted_at: row?.posted_at || row?.published_at || null,
+            local_id: rawId ? (localByCloudId.get(rawId) || null) : null,
+          }
+        })
+        extraCloud.cloud_status = 'ok'
+        extraCloud.cloud_items = cloudItems
+        extraCloud.cloud_count = cloudItems.length
+        extraCloud.cloud_total = Number(cloudRes?.total) || cloudItems.length
+      } catch (err) {
+        console.debug?.('[omnimux-inspiration] cloud search failed:', err?.message || err)
+        const isAuth = err?.code === 'needs-omnimux' || err?.status === 401
+        const isAborted = !timedOut && Boolean(exec?.signal?.aborted)
+        extraCloud.cloud_status = timedOut ? 'timeout' : (isAborted ? 'aborted' : (isAuth ? 'auth-required' : 'error'))
+        extraCloud.cloud_error = timedOut
+          ? `cloud inspiration search timed out after ${timeoutMs}ms`
+          : (isAborted ? 'cloud inspiration search aborted' : formatErrorMessage(err))
+        if (safeArgs.include_cloud === true) {
+          extraCloud.cloud_items = []
+          extraCloud.cloud_count = 0
+          extraCloud.cloud_total = 0
+        }
+      } finally {
+        if (onRaceAbort) controller.signal.removeEventListener('abort', onRaceAbort)
+        if (timer) clearTimeout(timer)
+        if (exec?.signal) exec.signal.removeEventListener?.('abort', onOuterAbort)
+      }
+    } else if (safeArgs.include_cloud !== false && !canQueryCloud) {
+      extraCloud.cloud_status = 'unavailable'
+    } else {
+      extraCloud.cloud_status = 'skipped'
+    }
+    return sanitizeLosslessJson({
+      count: mapped.length,
+      items: mapped,
+      inspirations: mapped,
+      ...extraCloud,
+    }, { undefinedProperty: 'null', nullishFallback: {} })
+  }
+
   if (typeof ctx.provide === 'function') {
     ctx.provide('inspirationLibrary', {
       resolveLocalVideo: (ref) => resolveInspirationLocalVideo({ store, paths, rivalStore, rivalPaths }, ref),
       getInspiration: (id) => store.get(id),
       resolveManagedMedia: (refOrPath) => resolveInspirationManagedMedia({ store, paths, rivalStore, rivalPaths }, refOrPath),
+      searchInspirations,
     })
   }
 
@@ -873,136 +1065,13 @@ export function apply(ctx) {
       views_min: { type: 'number', description: 'Optional minimum view count filter' },
       duration_max: { type: 'number', description: 'Optional maximum duration in seconds' },
       is_favorite: { type: 'boolean', description: 'Only return favorite items' },
-      include_cloud: { type: 'boolean', description: 'Whether to also search the cloud catalog (defaults to true when local results are empty or cloud filters are provided)' },
+      include_cloud: { type: 'boolean', description: 'Search cloud catalog too (default true while local matches < 3)' },
       page: { type: 'number', description: 'Page number (default 1)' },
       limit: { type: 'number', description: 'Max items per page (1-100, default 20)' },
     }),
     output: jsonOut,
     async execute(args, exec) {
-      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
-      const page = Math.max(1, Number(safeArgs.page) || 1)
-      const pageSize = Math.max(1, Math.min(100, Number(safeArgs.limit) || 20))
-      const listRes = store.list({
-        q: safeArgs.query,
-        platform: safeArgs.platform,
-        type: safeArgs.type,
-        tag: safeArgs.tag,
-        category: safeArgs.category,
-        country: safeArgs.country,
-        sort: safeArgs.sort,
-        traffic_type: safeArgs.traffic_type,
-        views_min: safeArgs.views_min,
-        duration_max: safeArgs.duration_max,
-        is_favorite: safeArgs.is_favorite ? true : undefined,
-        page,
-        page_size: pageSize,
-      })
-      const items = Array.isArray(listRes?.items) ? listRes.items : []
-      const mapped = items.map((item) => ({
-        id: item.id,
-        ...(item.cloud_id ? { cloud_id: item.cloud_id } : {}),
-        title: item.title,
-        platform: item.source_platform,
-        type: item.type,
-        url: item.source_url,
-        tags: item.tags,
-        is_favorite: item.is_favorite,
-        hook_summary: typeof item.deconstruction === 'object' ? (item.deconstruction?.hook || null) : null,
-        content: item.content || '',
-        excerpt: item.excerpt || '',
-        content_shape: item.content_shape || null,
-        cover_url: item.cover_url || '',
-        media_urls: Array.isArray(item.media_urls) ? item.media_urls : [],
-        author: item.author || null,
-        stats: item.stats || null,
-        duration: typeof item.duration === 'number' ? item.duration : null,
-        published_at: item.published_at || item.posted_at || item.created_at || null,
-        favicon_url: item.favicon_url || '',
-        media_count: Array.isArray(item.media_items) && item.media_items.length > 0
-          ? item.media_items.length
-          : (Array.isArray(item.media_urls) ? item.media_urls.length : 0),
-      }))
-      const catalog = typeof ctx.get === 'function' ? ctx.get('inspirationCatalog') : undefined
-      const hasCloudFilters = Boolean(safeArgs.category || safeArgs.country || safeArgs.traffic_type || safeArgs.views_min != null || safeArgs.duration_max != null)
-      const wantCloud = safeArgs.include_cloud !== false
-        && typeof catalog?.listItems === 'function'
-        && (safeArgs.include_cloud === true || hasCloudFilters || mapped.length === 0)
-      /** @type {Record<string, unknown>} */
-      const extraCloud = {}
-      if (wantCloud) {
-        try {
-          const cloudRes = await catalog.listItems({
-            q: safeArgs.query,
-            type: safeArgs.type,
-            tag: safeArgs.tag,
-            is_favorite: safeArgs.is_favorite ? true : undefined,
-            category: safeArgs.category,
-            country: safeArgs.country,
-            sort: safeArgs.sort,
-            traffic_type: safeArgs.traffic_type,
-            views_min: safeArgs.views_min,
-            duration_max: safeArgs.duration_max,
-            page,
-            page_size: pageSize,
-          }, { signal: exec?.signal })
-          const localByCloudId = new Map()
-          for (const localRow of store.readAll()) {
-            if (typeof localRow?.cloud_id === 'string' && localRow.cloud_id.trim()) {
-              localByCloudId.set(localRow.cloud_id.trim(), localRow.id)
-            }
-          }
-          const cloudRows = Array.isArray(cloudRes?.items) ? cloudRes.items : []
-          const cloudItems = cloudRows.map((row) => {
-            const rawId = row?.id != null ? String(row.id).trim() : ''
-            const mediaUrls = Array.isArray(row?.media_urls) ? row.media_urls : []
-            const mediaKeys = Array.isArray(row?.media_keys) ? row.media_keys : []
-            const mediaItems = Array.isArray(row?.media_items) ? row.media_items : []
-            const hasCloudMedia = mediaUrls.length > 0
-              || mediaKeys.length > 0
-              || mediaItems.length > 0
-              || Boolean(row?.video_url || row?.video_key)
-            return {
-              id: rawId,
-              cloud_id: rawId,
-              is_local: false,
-              title: row?.title || '',
-              platform: row?.source_platform || row?.platform || '',
-              type: row?.type || '',
-              url: row?.source_url || '',
-              category: row?.category || '',
-              country_code: row?.country_code || '',
-              traffic_type: row?.traffic_type || '',
-              tags: Array.isArray(row?.tags) ? row.tags : [],
-              views: typeof row?.views === 'number' ? row.views : (Number(row?.stats?.views) || 0),
-              duration: typeof row?.duration === 'number' ? row.duration : null,
-              has_cloud_media: hasCloudMedia,
-              cover_url: row?.cover_url || '',
-              media_urls: mediaUrls,
-              content: row?.content || '',
-              author: row?.author || null,
-              posted_at: row?.posted_at || row?.published_at || null,
-              local_id: rawId ? (localByCloudId.get(rawId) || null) : null,
-            }
-          })
-          extraCloud.cloud_items = cloudItems
-          extraCloud.cloud_count = cloudItems.length
-          extraCloud.cloud_total = Number(cloudRes?.total) || cloudItems.length
-        } catch (err) {
-          console.debug?.('[omnimux-inspiration] cloud search failed:', err?.message || err)
-          extraCloud.cloud_error = formatErrorMessage(err)
-          if (safeArgs.include_cloud === true) {
-            extraCloud.cloud_items = []
-            extraCloud.cloud_count = 0
-            extraCloud.cloud_total = 0
-          }
-        }
-      }
-      return sanitizeLosslessJson({
-        count: mapped.length,
-        items: mapped,
-        inspirations: mapped,
-        ...extraCloud,
-      }, { undefinedProperty: 'null', nullishFallback: {} })
+      return searchInspirations(args, exec)
     },
   })
 

@@ -441,6 +441,8 @@ export function resolveDomainsForVirtualReferences(text) {
     } else if (classified.kind === 'product') {
       out.add('products')
       out.add('media_gen')
+    } else if (classified.kind === 'template') {
+      out.add('inspiration')
     }
   }
   if (localMediaRefs.length > 0) {
@@ -486,7 +488,7 @@ export function extractDomainsFromDeclaredTools(declaredTools) {
 }
 
 const RENDERED_DOMAIN_CATALOG = [
-  'Domain tools start unloaded. Call `omnimux_activate_tools` for domains below; `workbench_open_tab` and `skill` also auto-activate with an activation notice. Ready next step, kept for session:',
+  'Call `omnimux_catalog_search` on Turn 1 for built-in catalogs. Domain tools start unloaded; use `omnimux_activate_tools` below (`workbench_open_tab`/`skill` auto-activate with an activation notice):',
   ...LAZY_OMNI_AGENT_DOMAINS.map((domain) => `- \`${domain}\`: ${DOMAIN_CATALOG_SUMMARIES[domain]}`),
 ].join('\n')
 

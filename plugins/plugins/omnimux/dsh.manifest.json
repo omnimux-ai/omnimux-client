@@ -396,6 +396,13 @@
         "requiresAuth": false
       },
       {
+        "name": "omnimux_catalog_search",
+        "summary": "跨创意模板、营销预设、资产库与灵感库的一站式双语检索与详情直读",
+        "category": "catalog",
+        "isWriteOperation": false,
+        "requiresAuth": false
+      },
+      {
         "name": "workbench_get_active_view",
         "summary": "读取当前右侧工作台激活标签、视图与选中实体",
         "category": "workbench",
