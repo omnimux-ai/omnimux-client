@@ -328,6 +328,12 @@ export function mountToolActivationCoordinator(ctx, deps = {}) {
     }
   }
 
+  function getAssetRefOptions() {
+    const lib = readService(ctx, 'assetLibrary')
+    const categories = typeof lib?.listCategories === 'function' ? lib.listCategories() : []
+    return Array.isArray(categories) && categories.length > 0 ? { categories } : undefined
+  }
+
   function seedFromViewport(state, uiContext) {
     if (!uiContext || typeof uiContext !== 'object') return
     if (uiContext.surface?.panelOpen !== false && uiContext.surface?.tabId) {
@@ -336,7 +342,7 @@ export function mountToolActivationCoordinator(ctx, deps = {}) {
       }
     }
     if (uiContext.attachedContextText) {
-      for (const domain of resolveDomainsForVirtualReferences(uiContext.attachedContextText)) {
+      for (const domain of resolveDomainsForVirtualReferences(uiContext.attachedContextText, getAssetRefOptions())) {
         if (LAZY_DOMAIN_SET.has(domain)) state.activated.add(domain)
       }
     }
@@ -588,7 +594,7 @@ export function mountToolActivationCoordinator(ctx, deps = {}) {
       }
       const messageText = extractUserMessageText(event.data?.content)
       if (messageText) {
-        for (const domain of resolveDomainsForVirtualReferences(messageText)) domains.add(domain)
+        for (const domain of resolveDomainsForVirtualReferences(messageText, getAssetRefOptions())) domains.add(domain)
       }
       if (domains.size > 0) activateDomainsForAgent(agent, [...domains])
     })
@@ -609,7 +615,7 @@ export function mountToolActivationCoordinator(ctx, deps = {}) {
         }
       }
       if (envelope.attachedContextText) {
-        for (const domain of resolveDomainsForVirtualReferences(envelope.attachedContextText)) {
+        for (const domain of resolveDomainsForVirtualReferences(envelope.attachedContextText, getAssetRefOptions())) {
           candidates.add(domain)
         }
       }

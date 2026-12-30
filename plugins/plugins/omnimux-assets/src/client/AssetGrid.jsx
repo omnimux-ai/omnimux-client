@@ -35,6 +35,7 @@ import { pickCoverFile, isVideoFile, isAudioFile, addAssetToConversation, buildA
 import { isFolderAsset, resolveAssetMediaPreview } from './asset-routing.js'
 import { isRecipeAsset } from './recipe-batch-helpers.js'
 import { formatDateTime, formatTimeAgo } from './format.js'
+import { resolveCategoryLabel } from './local-categories.js'
 import {
   citeOf,
   defaultSortDirection,
@@ -536,6 +537,7 @@ function AssetListRow({
   rowIndex,
   isActiveRow,
   t,
+  categories,
   selected,
   highlighted = false,
   canSelect,
@@ -706,7 +708,7 @@ function AssetListRow({
       </TableCell>
       <TableCell className="omnimux-assets-td-type">
         <span className="omnimux-assets-list-type">
-          {t(`type.${asset.type}`)}
+          {resolveCategoryLabel(asset.type, categories, t)}
         </span>
       </TableCell>
       <TableCell
@@ -966,7 +968,7 @@ function AssetListMoreMenu({ menuState, t, copiedId, onClose, onOpen, onBatchRep
  *   t: (key: string) => string,
  * }} props
  */
-function AssetListHoverPreview({ previewState, t }) {
+function AssetListHoverPreview({ previewState, t, categories }) {
   const { asset, src, coords } = previewState
   const node = (
     <div
@@ -977,7 +979,7 @@ function AssetListHoverPreview({ previewState, t }) {
       <img src={src} alt="" className="omnimux-assets-list-preview-img" />
       <div className="omnimux-assets-list-preview-caption">
         <span className="omnimux-assets-list-preview-title">{asset.name}</span>
-        <span className="omnimux-assets-list-preview-type">{t(`type.${asset.type}`)}</span>
+        <span className="omnimux-assets-list-preview-type">{resolveCategoryLabel(asset.type, categories, t)}</span>
       </div>
     </div>
   )
@@ -1013,6 +1015,7 @@ function AssetListHoverPreview({ previewState, t }) {
 export function AssetGrid({
   t,
   assets,
+  categories,
   emptyLabel,
   emptyActionLabel,
   showEmptyAction = true,
@@ -1307,6 +1310,7 @@ export function AssetGrid({
                   rowIndex={rowIndex}
                   isActiveRow={asset.id === resolvedActiveId}
                   t={t}
+                  categories={categories}
                   selected={selected}
                   highlighted={highlightedAssetId !== '' && highlightedAssetId === asset.id}
                   canSelect={canSelect}
@@ -1341,7 +1345,7 @@ export function AssetGrid({
           />
         ) : null}
         {hoverPreview ? (
-          <AssetListHoverPreview previewState={hoverPreview} t={t} />
+          <AssetListHoverPreview previewState={hoverPreview} t={t} categories={categories} />
         ) : null}
       </div>
     )

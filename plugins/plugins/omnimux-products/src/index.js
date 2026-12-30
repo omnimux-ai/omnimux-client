@@ -294,9 +294,21 @@ export function apply(ctx) {
   const ASSET_VIRTUAL_TYPE_BY_PREFIX = Object.freeze({
     '@角色/': 'character',
     '@场景/': 'scene',
-    '@风格包/': 'style',
     '@道具/': 'prop',
+    '@特效素材/': 'material',
+    '@素材/': 'material',
+    '@风格/': 'style',
+    '@风格包/': 'style',
+    '@声音/': 'audio',
+    '@服饰/': 'costume',
+    '@姿势/': 'pose',
+    '@配饰/': 'accessory',
+    '@家具/': 'furniture',
+    '@动物/': 'animal',
+    '@灯光/': 'lighting',
+    '@提示词/': 'knowledge',
     '@知识包/': 'knowledge',
+    '@未分类/': 'custom',
     '@自定义/': 'custom',
   })
   const ASSET_VIRTUAL_PREFIXES = [
@@ -305,10 +317,29 @@ export function apply(ctx) {
   ]
 
   function resolveAssetVirtualRef(candidate) {
-    const prefix = ASSET_VIRTUAL_PREFIXES.find((p) => candidate.startsWith(p))
-    if (!prefix) return null
-    const expectedType = ASSET_VIRTUAL_TYPE_BY_PREFIX[prefix] || ''
+    let prefix = ASSET_VIRTUAL_PREFIXES.find((p) => candidate.startsWith(p)) || ''
+    let expectedType = prefix && Object.hasOwn(ASSET_VIRTUAL_TYPE_BY_PREFIX, prefix)
+      ? ASSET_VIRTUAL_TYPE_BY_PREFIX[prefix]
+      : ''
     const assetLib = getAssetLibrary()
+    if (!prefix && candidate.startsWith('@') && candidate.includes('/') && typeof assetLib?.listCategories === 'function') {
+      const categories = assetLib.listCategories()
+      if (Array.isArray(categories)) {
+        for (const cat of categories) {
+          const label = (typeof cat?.name === 'string' && cat.name.trim())
+            ? cat.name.trim()
+            : (typeof cat?.zh === 'string' ? cat.zh.trim() : '')
+          if (!label || !cat?.id) continue
+          const dynamicPrefix = `@${label}/`
+          if (candidate.startsWith(dynamicPrefix)) {
+            prefix = dynamicPrefix
+            expectedType = cat.id
+            break
+          }
+        }
+      }
+    }
+    if (!prefix) return null
     if (!assetLib || typeof assetLib.getAsset !== 'function') {
       throw new ProductsError('asset-library-unavailable', 'assetLibrary service is unavailable to link asset reference')
     }

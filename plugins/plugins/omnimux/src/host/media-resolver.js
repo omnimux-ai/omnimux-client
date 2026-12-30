@@ -283,7 +283,12 @@ export function createMediaResolver() {
       return { ok: false, reason: 'invalid-ref', message: 'media reference must be a non-empty string' }
     }
     const raw = rawRefOrPath.trim()
-    const classified = classifyVirtualReference(raw, { homeDir: homedir() })
+    const assetProvider = providers.get('library-file')
+    const categories = typeof assetProvider?.listCategories === 'function' ? assetProvider.listCategories() : []
+    const classified = classifyVirtualReference(raw, {
+      homeDir: homedir(),
+      ...(Array.isArray(categories) && categories.length > 0 ? { categories } : {}),
+    })
 
     function normalizeProviderResult(scope, res) {
       if (!res?.ok) return res

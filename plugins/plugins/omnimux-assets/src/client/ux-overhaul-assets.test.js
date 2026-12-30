@@ -104,12 +104,14 @@ async function loadBundledClientModule(entrySpec, extraStubs = {}) {
       name: 'ux-assets-test-stubs',
       setup(b) {
         b.onResolve({ filter: /^dsh-ui-kit$/ }, () => ({ path: 'dsh-ui-kit', namespace: 'stub' }))
+        b.onResolve({ filter: /^@deepseek-ai\/dsh-client-ui-primitives$/ }, () => ({ path: 'dsh-ui-primitives', namespace: 'stub' }))
         for (const [id] of Object.entries(extraStubs)) {
           const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
           b.onResolve({ filter: new RegExp(`(?:^|/)${escaped}$`) }, () => ({ path: id, namespace: 'stub' }))
         }
         b.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => {
           if (args.path === 'dsh-ui-kit') return { contents: kitStubCode(), loader: 'jsx' }
+          if (args.path === 'dsh-ui-primitives') return { contents: 'export const Menu = () => null', loader: 'jsx' }
           if (extraStubs[args.path]) return { contents: extraStubs[args.path], loader: 'jsx' }
           return undefined
         })
@@ -124,7 +126,7 @@ async function loadBundledClientModule(entrySpec, extraStubs = {}) {
 
 function loadRemovalStage() {
   return loadBundledClientModule('AssetsStage.jsx', {
-    './icons.jsx': 'export const ChatIcon = () => null; export const GridIcon = () => null; export const ListIcon = () => null; export const PlusIcon = () => null',
+    './icons.jsx': 'export const ChatIcon = () => null; export const DotsIcon = () => null; export const GridIcon = () => null; export const ListIcon = () => null; export const PlusIcon = () => null',
     './AddAssetDialog.jsx': 'export const AddAssetDialog = () => null; export const ASSET_TYPE_KEYS = ["character"]',
     './AssetBrowse.jsx': 'export const AssetBrowse = () => null',
     './AssetGrid.jsx': 'export const AssetGrid = () => null',
@@ -142,7 +144,7 @@ function loadRemovalStage() {
     './api.js': 'export const revealAssetEntry = () => {}; export const listTrash = async () => ({ ok: true, body: { items: [], countsByKind: {}, total: 0, settings: { retentionDays: 30 } } }); export const getTrashSettings = async () => ({ ok: true, body: { settings: { retentionDays: 30 } } }); export const updateTrashSettings = async () => ({ ok: true, body: { settings: { retentionDays: 30 } } }); export const restoreTrashItem = async () => ({ ok: true, body: {} }); export const ackRestoreTrashItem = async () => ({ ok: true, body: {} }); export const purgeTrashItem = async () => ({ ok: true, body: {} }); export const emptyTrash = async () => ({ ok: true, body: {} }); export const trashPreviewUrl = (id) => "/omnimux/trash/" + id + "/preview"',
     './styles.js': 'export const injectAssetsStyles = () => {}',
     './use-assets-feed.js': 'export const useAssetsFeed = () => globalThis.__testStageFeed',
-    './use-cloud-manifest.js': 'export const prefetchCloudManifest = () => {}',
+    './use-cloud-manifest.js': 'export const prefetchCloudManifest = () => {}; export const useCloudManifest = () => ({ manifest: null })',
     './ProductCategoryNav.jsx': 'export const ProductCategoryNav = () => null',
     './ProductTab.jsx': 'export const ProductTab = () => null',
     'omnimux-products/ui': 'export const ProductFormPage = () => null',
@@ -1203,6 +1205,9 @@ describe('UX overhaul regression: omnimux-assets', () => {
         export async function createAsset(payload) { return globalThis.__uxStageApi.createAsset(payload) }
         export async function updateAsset() { return { ok: true, body: { asset: {} } } }
         export async function deleteAsset() { return { ok: true } }
+        export async function createAssetCategory() { return { ok: true, body: {} } }
+        export async function renameAssetCategory() { return { ok: true, body: {} } }
+        export async function deleteAssetCategory() { return { ok: true, body: {} } }
         export async function pickPath() { return { canceled: true, paths: [] } }
         export async function revealAssetEntry() { return { ok: true } }
         export async function listArtifacts(...args) { return globalThis.__uxStageApi.listArtifacts(...args) }
@@ -1237,7 +1242,7 @@ describe('UX overhaul regression: omnimux-assets', () => {
       './AddAssetDialog.jsx': "export const ASSET_TYPE_KEYS = ['character', 'scene', 'style', 'prop', 'knowledge', 'custom']; export function AddAssetDialog() { return null }",
       'omnimux-products/ui': noopComp('ProductFormPage'),
       './use-cloud-save.js': 'export function useCloudSave() { return {} }',
-      './use-cloud-manifest.js': 'export function prefetchCloudManifest() {}',
+      './use-cloud-manifest.js': 'export function prefetchCloudManifest() {} export function useCloudManifest() { return { manifest: null } }',
     }
 
     const { AssetsStage } = await loadBundledClientModule('AssetsStage.jsx', stageStubs)

@@ -2,6 +2,8 @@
  * Pure helper utilities for assets stage feed, selection, sorting, and errors.
  */
 
+import { resolveCategoryLabel } from './local-categories.js'
+
 /**
  * Extract error message from API result or locale fallback.
  * @param {{ ok: boolean, status?: number, body?: { error?: string, message?: string } }} result
@@ -254,9 +256,9 @@ export function countAssetsByType(assets) {
  * @param {string} query
  * @param {(key: string) => string} t
  */
-export function computeEmptyState(filterType, query, t) {
+export function computeEmptyState(filterType, query, t, categories = null) {
   const searching = Boolean(String(query || '').trim())
-  const emptyTypeLabel = filterType ? t(`type.${filterType}`) : ''
+  const emptyTypeLabel = filterType ? resolveCategoryLabel(filterType, categories, t) : ''
   let emptyLabel = t('empty.all')
   if (searching) {
     emptyLabel = t('empty.noMatch')

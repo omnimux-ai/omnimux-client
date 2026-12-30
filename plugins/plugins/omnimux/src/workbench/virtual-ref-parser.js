@@ -8,9 +8,21 @@
 export const ASSET_CITE_TYPE_MAP = Object.freeze({
   角色: 'character',
   场景: 'scene',
-  风格包: 'style',
   道具: 'prop',
+  特效素材: 'material',
+  素材: 'material',
+  风格: 'style',
+  风格包: 'style',
+  声音: 'audio',
+  服饰: 'costume',
+  姿势: 'pose',
+  配饰: 'accessory',
+  家具: 'furniture',
+  动物: 'animal',
+  灯光: 'lighting',
+  提示词: 'knowledge',
   知识包: 'knowledge',
+  未分类: 'custom',
   自定义: 'custom',
 })
 
@@ -37,7 +49,7 @@ function cleanTrailingPunctuation(raw) {
  * Returns `null` for non-local-path inputs.
  *
  * @param {unknown} raw
- * @param {{ homeDir?: string }} [options]
+ * @param {{ homeDir?: string, categories?: Array<{ id?: string, name?: string, zh?: string }> }} [options]
  * @returns {string | null}
  */
 export function unwrapLocalFileAtRef(raw, options = {}) {
@@ -59,17 +71,38 @@ export function unwrapLocalFileAtRef(raw, options = {}) {
   return inner
 }
 
+function escapeRegexLiteral(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function dynamicCategoryLabels(categories) {
+  if (!Array.isArray(categories) || categories.length === 0) return []
+  const labels = []
+  for (const cat of categories) {
+    const label = (typeof cat?.name === 'string' && cat.name.trim())
+      ? cat.name.trim()
+      : (typeof cat?.zh === 'string' ? cat.zh.trim() : '')
+    if (label && cat?.id) labels.push({ label, id: cat.id })
+  }
+  return labels
+}
+
 /**
  * Collect unified OmniMux virtual references from text, de-duplicated and in
  * first-appearance order. Ignores emails and strips trailing sentence punctuation.
  *
  * @param {unknown} text
+ * @param {{ categories?: Array<{ id?: string, name?: string, zh?: string }> }} [options]
  * @returns {string[]}
  */
-export function extractVirtualReferences(text) {
+export function extractVirtualReferences(text, options = {}) {
   if (typeof text !== 'string' || text.length === 0) return []
+  const extraLabels = dynamicCategoryLabels(options?.categories).map((entry) => escapeRegexLiteral(entry.label))
+  const pattern = extraLabels.length > 0
+    ? new RegExp(`@(?:inspiration|assets?|products?|产品|${[...ASSET_CITE_LABELS, ...extraLabels].join('|')}|materials\\/(?:products|trending|assets|templates))\\/${REFERENCE_BODY_SOURCE}`, 'gu')
+    : REFERENCE_PATTERN
   const seen = new Set()
-  for (const match of text.matchAll(REFERENCE_PATTERN)) {
+  for (const match of text.matchAll(pattern)) {
     const idx = match.index ?? 0
     if (idx > 0 && PRECEDING_EMAIL_CHAR_RE.test(text[idx - 1])) {
       continue
@@ -111,7 +144,7 @@ export function extractLocalMediaAtReferences(text) {
  * Classify a single OmniMux virtual reference or `@`-prefixed local path.
  *
  * @param {unknown} rawRef
- * @param {{ homeDir?: string }} [options]
+ * @param {{ homeDir?: string, categories?: Array<{ id?: string, name?: string, zh?: string }> }} [options]
  * @returns {{
  *   kind: 'inspiration' | 'asset' | 'product' | 'template' | 'local-path' | null,
  *   raw: string,
@@ -175,6 +208,12 @@ export function classifyVirtualReference(rawRef, options = {}) {
       return { kind: 'asset', raw, assetType: ASSET_CITE_TYPE_MAP[label], normalized: raw }
     }
   }
+  for (const entry of dynamicCategoryLabels(options?.categories)) {
+    const prefix = `@${entry.label}/`
+    if (raw.startsWith(prefix)) {
+      return { kind: 'asset', raw, assetType: entry.id, normalized: raw }
+    }
+  }
   return { kind: null, raw }
 }
 
@@ -184,10 +223,11 @@ export function classifyVirtualReference(rawRef, options = {}) {
  * images, and audio.
  *
  * @param {unknown} rawRef
+ * @param {{ homeDir?: string, categories?: Array<{ id?: string, name?: string, zh?: string }> }} [options]
  * @returns {boolean}
  */
-export function isLikelyVideoReference(rawRef) {
-  const classified = classifyVirtualReference(rawRef)
+export function isLikelyVideoReference(rawRef, options = {}) {
+  const classified = classifyVirtualReference(rawRef, options)
   if (classified.kind === 'product' || classified.kind === 'template' || classified.kind === null) return false
   const target = (classified.localPath ?? classified.raw).toLowerCase()
   if (NON_VIDEO_EXT_RE.test(target)) return false

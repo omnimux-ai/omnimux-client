@@ -81,6 +81,7 @@ export const MANAGED_DOMAIN_RULES = Object.freeze({
       'assets_update',
       'assets_delete',
       'assets_upload',
+      'assets_manage_categories',
     ]),
   }),
   inspiration: Object.freeze({
@@ -427,15 +428,16 @@ export function resolveDomainsForTabId(tabId, envelope) {
  * Map attached virtual references (all OmniMux dialects plus explicit `@/abs/path`
  * local media references) to the lazy tool domains needed to inspect and act on them.
  * @param {unknown} text
+ * @param {{ categories?: Array<{ id?: string, name?: string, zh?: string }> }} [options]
  * @returns {OmniMuxToolDomain[]}
  */
-export function resolveDomainsForVirtualReferences(text) {
-  const refs = extractVirtualReferences(text)
+export function resolveDomainsForVirtualReferences(text, options = {}) {
+  const refs = extractVirtualReferences(text, options)
   const localMediaRefs = extractLocalMediaAtReferences(text)
   if (refs.length === 0 && localMediaRefs.length === 0) return []
   const out = new Set()
   for (const ref of refs) {
-    const classified = classifyVirtualReference(ref)
+    const classified = classifyVirtualReference(ref, options)
     if (classified.kind === 'inspiration') {
       out.add('inspiration')
       out.add('media_gen')

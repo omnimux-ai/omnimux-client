@@ -74,8 +74,8 @@ export interface SubjectPack {
   tags: string[];
   updatedAt: number;
   previewUrls: string[];
-  /** Library ASSET_TYPES id (character/scene/style/prop/knowledge/custom). */
-  type?: 'character' | 'scene' | 'style' | 'prop' | 'knowledge' | 'custom';
+  /** Library ASSET_TYPES id (synced cloud categories, knowledge, custom, or cat_*). */
+  type?: string;
   files?: SubjectFileRef[];
 }
 

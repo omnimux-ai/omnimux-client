@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createAsset, deleteAsset, getState, pickPath, updateAsset } from './api.js'
+import {
+  createAsset,
+  createAssetCategory,
+  deleteAsset,
+  deleteAssetCategory,
+  getState,
+  pickPath,
+  renameAssetCategory,
+  updateAsset,
+} from './api.js'
 import { subscribeAssetsChanged } from './assets-events.js'
 import { useFormFilePicker } from './use-form-file-picker.js'
 import {
@@ -219,22 +228,31 @@ function useFeedPolling(open, refreshState) {
 }
 
 function useFreshStateApplier(options) {
-  const { setAssets, setDetail, setSelectedIds } = options
+  const { setAssets, setCategories, setCustomCategories, setFilterType, setDetail, setSelectedIds } = options
   return useCallback((body) => {
     if (body.unchanged) return
     const nextAssets = Array.isArray(body.assets) ? body.assets : []
     setAssets(nextAssets)
+    if (Array.isArray(body.categories) && setCategories) {
+      setCategories(body.categories)
+    }
+    if (Array.isArray(body.custom_categories) && setCustomCategories) {
+      setCustomCategories(body.custom_categories)
+      if (setFilterType) {
+        setFilterType((curr) => (curr && curr.startsWith('cat_') && !body.custom_categories.some((c) => c?.id === curr) ? '' : curr))
+      }
+    }
     setDetail((curr) => {
       if (!curr) return curr
       const fresh = nextAssets.find((row) => row.id === curr.id)
       return fresh ?? curr
     })
     setSelectedIds((prev) => cleanRemovedSelection(prev, nextAssets))
-  }, [setAssets, setDetail, setSelectedIds])
+  }, [setAssets, setCategories, setCustomCategories, setFilterType, setDetail, setSelectedIds])
 }
 
 function useFeedData(options) {
-  const { t, open, assets, setAssets, setDetail, setSelectedIds } = options
+  const { t, open, assets, setAssets, setCategories, setCustomCategories, setFilterType, setDetail, setSelectedIds } = options
   const [error, setError] = useState('')
   const [formError, setFormError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -242,7 +260,7 @@ function useFeedData(options) {
   const revisionsRef = useRef(revisions)
   const fetchSeqRef = useRef(0)
 
-  const applyFreshState = useFreshStateApplier({ setAssets, setDetail, setSelectedIds })
+  const applyFreshState = useFreshStateApplier({ setAssets, setCategories, setCustomCategories, setFilterType, setDetail, setSelectedIds })
 
   const refreshState = useCallback((force = false) => {
     return executeStateFetch({ revisionsRef, fetchSeqRef, force, t, setRevisions, applyFreshState, setError })
@@ -371,6 +389,8 @@ export function useAssetsFeed(options) {
   const [detail, setDetail] = useState(null)
   const [creating, setCreating] = useState(null)
   const [assets, setAssets] = useState([])
+  const [categories, setCategories] = useState([])
+  const [customCategories, setCustomCategories] = useState([])
 
   const filters = useFeedFilterState()
   const selection = useFeedSelection(assets)
@@ -380,9 +400,58 @@ export function useAssetsFeed(options) {
     open,
     assets,
     setAssets,
+    setCategories,
+    setCustomCategories,
+    setFilterType: filters.setFilterType,
     setDetail,
     setSelectedIds: selection.setSelectedIds,
   })
+
+  const applyCategoryResponse = useCallback((body) => {
+    if (Array.isArray(body?.categories)) setCategories(body.categories)
+    if (Array.isArray(body?.custom_categories)) setCustomCategories(body.custom_categories)
+  }, [])
+
+  const categoryErrorMessage = useCallback((result) => {
+    const code = result?.body?.error
+    if (code === 'category-name-conflict') return t('customCategory.errorConflict')
+    if (code === 'category-name-invalid') return t('customCategory.errorInvalid')
+    if (code === 'category-limit-reached') return t('customCategory.errorLimit')
+    return messageOf(result, t)
+  }, [t])
+
+  const handleCreateCategory = useCallback(async (name) => {
+    const result = await createAssetCategory(name)
+    if (!result.ok) {
+      return { ok: false, error: categoryErrorMessage(result) }
+    }
+    applyCategoryResponse(result.body)
+    void data.refreshState(true)
+    return { ok: true, category: result.body?.category ?? null }
+  }, [applyCategoryResponse, categoryErrorMessage, data.refreshState])
+
+  const handleRenameCategory = useCallback(async (id, name) => {
+    const result = await renameAssetCategory(id, name)
+    if (!result.ok) {
+      return { ok: false, error: categoryErrorMessage(result) }
+    }
+    applyCategoryResponse(result.body)
+    void data.refreshState(true)
+    return { ok: true, category: result.body?.category ?? null }
+  }, [applyCategoryResponse, categoryErrorMessage, data.refreshState])
+
+  const handleDeleteCategory = useCallback(async (id) => {
+    const result = await deleteAssetCategory(id)
+    if (!result.ok) {
+      return { ok: false, error: categoryErrorMessage(result) }
+    }
+    applyCategoryResponse(result.body)
+    if (filters.filterType === id) {
+      filters.setFilterType('')
+    }
+    await data.refreshState(true)
+    return { ok: true }
+  }, [applyCategoryResponse, categoryErrorMessage, data.refreshState, filters.filterType, filters.setFilterType])
 
   const mutations = useFeedMutations({
     t,
@@ -414,6 +483,11 @@ export function useAssetsFeed(options) {
     setDetail,
     creating,
     setCreating,
+    categories,
+    customCategories,
+    handleCreateCategory,
+    handleRenameCategory,
+    handleDeleteCategory,
     visible,
   }
 }

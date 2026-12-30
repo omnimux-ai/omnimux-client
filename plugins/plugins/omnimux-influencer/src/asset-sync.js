@@ -9,12 +9,15 @@ export const ASSET_NAME_MAX = 40
 export const ASSET_DESCRIPTION_MAX = 4000
 
 const AUTO_INGEST_KINDS = new Set(['character', 'sheet', 'multiview', 'styling'])
-const VALID_ASSET_TYPES = new Set(['character', 'scene', 'style', 'prop', 'knowledge', 'custom'])
+const VALID_ASSET_TYPES = new Set([
+  'character', 'scene', 'prop', 'material', 'style', 'audio',
+  'costume', 'pose', 'accessory', 'furniture', 'animal', 'lighting',
+  'knowledge', 'custom',
+])
 
 function resolveLocalAssetType(explicitType, isVideoKind) {
   const raw = typeof explicitType === 'string' ? explicitType.trim().toLowerCase() : ''
-  if (raw === 'material') return 'custom'
-  if (raw && VALID_ASSET_TYPES.has(raw)) return raw
+  if (raw && (VALID_ASSET_TYPES.has(raw) || /^cat_[a-z0-9]{4,32}$/.test(raw))) return raw
   return isVideoKind ? 'custom' : 'character'
 }
 

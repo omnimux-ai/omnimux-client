@@ -263,7 +263,7 @@ function hasUriScheme(value) {
 
 const VIRTUAL_MEDIA_SEATS = [
   { prefixes: ['@inspiration/', '@materials/trending/', 'rival:'], seatKey: 'inspirationLibrary', label: '@inspiration/...' },
-  { prefixes: ['@asset/', '@assets/', '@materials/assets/', 'asset:', '@角色/', '@场景/', '@风格包/', '@道具/', '@知识包/', '@自定义/'], seatKey: 'assetLibrary', label: '@asset/...' },
+  { prefixes: ['@asset/', '@assets/', '@materials/assets/', 'asset:', '@角色/', '@场景/', '@道具/', '@特效素材/', '@素材/', '@风格/', '@风格包/', '@声音/', '@服饰/', '@姿势/', '@配饰/', '@家具/', '@动物/', '@灯光/', '@提示词/', '@知识包/', '@未分类/', '@自定义/'], seatKey: 'assetLibrary', label: '@asset/...' },
   { prefixes: ['@product/', '@products/', '@产品/', '@materials/products/'], seatKey: 'productsLibrary', label: '@product/...' },
 ]
 const LOCAL_AT_PATH_RE = /^@(?:"(\/(?:[^"\r\n\0]+)|~[\\/](?:[^"\r\n\0]+)|[A-Za-z]:[\\/](?:[^"\r\n\0]+))"|(\/(?:[^\s'"`<>\r\n\0]+)|~[\\/](?:[^\s'"`<>\r\n\0]+)|[A-Za-z]:[\\/](?:[^\s'"`<>\r\n\0]+)))$/
@@ -323,7 +323,18 @@ export async function materializeInput(input, tmpDir, label, opts = {}) {
     if (unwrappedAtPath !== null) {
       return unwrappedAtPath
     }
-    const entry = VIRTUAL_MEDIA_SEATS.find((item) => item.prefixes.some((prefix) => s.startsWith(prefix)))
+    let entry = VIRTUAL_MEDIA_SEATS.find((item) => item.prefixes.some((prefix) => s.startsWith(prefix)))
+    if (!entry && s.startsWith('@') && s.includes('/') && typeof opts?.assetLibrary?.listCategories === 'function') {
+      const categories = opts.assetLibrary.listCategories()
+      if (Array.isArray(categories) && categories.some((cat) => {
+        const label = (typeof cat?.name === 'string' && cat.name.trim())
+          ? cat.name.trim()
+          : (typeof cat?.zh === 'string' ? cat.zh.trim() : '')
+        return Boolean(label) && s.startsWith(`@${label}/`)
+      })) {
+        entry = VIRTUAL_MEDIA_SEATS.find((item) => item.seatKey === 'assetLibrary')
+      }
+    }
     if (!entry) {
       throw new VideoError(
         'video-invalid-input',

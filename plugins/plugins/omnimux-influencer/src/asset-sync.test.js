@@ -187,15 +187,15 @@ describe('createCloudAssetSync', () => {
     assert.equal(manualVid.ok, true)
     assert.equal(manualVid.asset.type, 'custom')
 
-    const legacyMaterialVid = await sync.syncCloudArtifact({
+    const materialVid = await sync.syncCloudArtifact({
       taskId: 'task_vid2',
       kind: 'motion',
       videoUrl: 'https://cdn.example/vid2.mp4',
       assetType: 'material',
-      name: 'Legacy Material Clip',
+      name: 'Material Clip',
     })
-    assert.equal(legacyMaterialVid.ok, true)
-    assert.equal(legacyMaterialVid.asset.type, 'custom')
+    assert.equal(materialVid.ok, true)
+    assert.equal(materialVid.asset.type, 'material')
 
     const upscaledVid = await sync.syncCloudArtifact({
       taskId: 'task_up_vid1',

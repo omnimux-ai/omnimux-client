@@ -506,7 +506,19 @@ async function resolveSelectorHandle(selector, {
             fallbackName: res.displayName,
           }
         }
-        if (trimmed.startsWith('@asset/') || trimmed.startsWith('@assets/') || trimmed.startsWith('@materials/assets/') || /^@(?:角色|场景|风格包|道具|知识包|自定义)\//.test(trimmed)) {
+        const matchesDynamicAssetCategory = () => {
+          if (!trimmed.startsWith('@') || !trimmed.includes('/')) return false
+          const lib = getAssetLibrary?.()
+          const categories = typeof lib?.listCategories === 'function' ? lib.listCategories() : []
+          if (!Array.isArray(categories)) return false
+          return categories.some((cat) => {
+            const label = (typeof cat?.name === 'string' && cat.name.trim())
+              ? cat.name.trim()
+              : (typeof cat?.zh === 'string' ? cat.zh.trim() : '')
+            return Boolean(label) && trimmed.startsWith(`@${label}/`)
+          })
+        }
+        if (trimmed.startsWith('@asset/') || trimmed.startsWith('@assets/') || trimmed.startsWith('@materials/assets/') || /^@(?:角色|场景|道具|特效素材|素材|风格|风格包|声音|服饰|姿势|配饰|家具|动物|灯光|提示词|知识包|未分类|自定义)\//.test(trimmed) || matchesDynamicAssetCategory()) {
           const lib = getAssetLibrary?.()
           if (!lib || typeof lib.resolveManagedMedia !== 'function') {
             throw new ClipDomainError('media-resolver-unavailable', 'Asset library service is unavailable.')

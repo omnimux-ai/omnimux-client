@@ -137,9 +137,9 @@ superseded_by: null
 ---
 
 ### 3.2 `omnimux-assets`（创作资产库）
-- **功能域**：角色、场景、风格包、道具、知识包、自定义 6 大类资产与产物管理；`assetLibrary` Seam 向产品库等只读消费方提供 `listFileEntries` / `resolveEntryPath` / `resolvePreview` 查询接口。
+- **功能域**：与云端目录动态对齐的 12 类内置分类（角色、场景、道具、特效素材、风格、声音、服饰、姿势、配饰、家具、动物、灯光）、提示词（内部 ID `knowledge`）及用户自定义分类（`cat_*`）与产物管理；`assetLibrary` Seam 向产品库等只读消费方提供 `listCategories` / `listCustomCategories` / `listFileEntries` / `resolveEntryPath` / `resolvePreview` 查询接口。
 - **存储**：`$DSH_HOME/omnimux/assets/data/files/<id>/`。
-- **状态**：已实装 8 个工具（查询、检索、云端导入、上传与增改删齐备）。
+- **状态**：已实装 9 个工具（查询、检索、云端导入、上传、增改删与分类管理齐备）。
 - **公共素材同源**：Host HTTP、`assets_search`、`assets_cloud_save` 与社媒使用的 `assetLibrary.resolveCloudMedia` 读取同一 Gateway 快照。托管素材的保存或分享由网关校验固定修订和变体。画布新增风格前按目录详情核验当前修订和用途。离线目录读取最近成功缓存，本地副本沿用本地资产库。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
@@ -152,6 +152,7 @@ superseded_by: null
 | 结构化创建新资产实体（含按 `artifact_id` 幂等设资产与冲突后缀） | 新增资产模态框 / 生成物「设为资产」 | `assets_create` | L1 | `Implemented` | 否 |
 | 更新资产元数据、标签与描述 | 资产编辑模态框 | `assets_update` | L1 | `Implemented` | 否 |
 | 删除指定资产及其关联物料 | 资产卡片删除确认弹窗 | `assets_delete` | L1 | `Implemented` | 是 (`confirm: true`) |
+| 列出本地全部分类或增删改用户自定义分类（删除仅重归未分类） | 本地分类栏「+ 自定义」 / `GET/POST /omnimux/assets/categories` | `assets_manage_categories` | L1 | `Implemented` | 是 (`delete` 时 `confirm: true`) |
 | 受管文本文档在线编辑与历史版本快照 | 文本编辑器大弹窗（`/library/text*`） | — | UI-Only | `UI-Only` | 豁免 (受管副本交互编辑；Agent 经 `assets_get` 获取受管路径读写) |
 | 资产网格视图切换 (Grid/List) | 顶部视图切换按钮 | — | UI-Only | `UI-Only` | 豁免 (前端纯排版状态) |
 

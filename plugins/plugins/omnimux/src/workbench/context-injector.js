@@ -61,7 +61,10 @@ export function mountWorkbenchContextInjector(ctx, deps) {
     // 1. 原生 DSH 方式注入会话附件与场景上下文 (绝不污染用户输入框)
     // 素材自带统一虚拟引用时，把推荐动作一并带上，避免 Agent 在首轮自行摸索工具。
     if (activeView?.uiContext?.attachedContextText) {
-      messages.push(createWorkbenchContextMessage(withReferenceNavigation(activeView.uiContext.attachedContextText)))
+      const assetLib = typeof ctx.get === 'function' ? ctx.get('assetLibrary') : undefined
+      const categories = typeof assetLib?.listCategories === 'function' ? assetLib.listCategories() : []
+      const refOpts = Array.isArray(categories) && categories.length > 0 ? { categories } : undefined
+      messages.push(createWorkbenchContextMessage(withReferenceNavigation(activeView.uiContext.attachedContextText, refOpts)))
     }
 
     // 2. 注入工作台面板视图快照 (面板展开时)

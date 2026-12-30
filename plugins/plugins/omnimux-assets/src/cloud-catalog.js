@@ -23,7 +23,7 @@ import { atomicWriteFileSync, rankCatalogItems } from '../lib/host-kit.js'
 import { checkCatalogFilePath, createGatewayCatalog, fetchPublishedMedia, readPublishedBody } from './gateway-catalog.js'
 import { createSeededRandom, shuffleArray } from './catalog-shuffle.js'
 import { AssetsError } from './mappings.js'
-import { NAME_MAX, clampUtf16Safe, sanitizePromotedAssetName } from './library.js'
+import { NAME_MAX, clampUtf16Safe, isValidDynamicCategoryId, sanitizePromotedAssetName } from './library.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_CATALOG_DIR = resolve(HERE, '..', 'cloud-catalog')
@@ -698,14 +698,15 @@ export function createCloudCatalog(deps = {}) {
         throw new AssetsError('internal', `declared file is gone before the copy: ${missing.join(', ')}`)
       }
 
+      const explicitType = String(options.type ?? '').trim()
       const asset = await library.add({
         name: targetName,
-        type: String(options.type ?? '') || typeForCategory(row.category),
+        type: explicitType || typeForCategory(row.category),
         description: descriptionFor(row),
         tags: row.tags ?? [],
         files,
         source: row.revision ? `cloud:${row.id}:${row.revision}:${variant || ''}` : `cloud:${row.id}`,
-      })
+      }, { allowDynamicType: !explicitType })
 
       // library.add 对已消失的路径静默 continue；落地数少于声明数就是「已声明却未落地」。
       // 半截资产不得冒充成功：撤掉它，把失败交给调用方。
@@ -1326,12 +1327,10 @@ function dimensionToken(value) {
 
 /** @param {string} category */
 function typeForCategory(category) {
-  // The library's own vocabulary already covers every cloud category except
-  // material and audio, which are not creative-object types and therefore land
-  // in custom.
-  return category === 'character' || category === 'scene' || category === 'style' || category === 'prop' || category === 'knowledge'
-    ? category
-    : 'custom'
+  // Preserve every valid cloud category id (built-in 12 or future gateway categories)
+  // so saved cloud assets land in the matching local category instead of collapsing to custom.
+  const id = String(category ?? '').trim()
+  return isValidDynamicCategoryId(id) ? id : 'custom'
 }
 
 /** @param {CatalogIndexRow} row */

@@ -249,6 +249,10 @@ export function createLibraryMediaProvider({ library, artifacts, paths }) {
       return { status: target.status, exists: false }
     },
 
+    listCategories() {
+      return typeof library?.listCategories === 'function' ? library.listCategories() : []
+    },
+
     async resolveRef(rawRef) {
       const res = resolveAssetManagedMedia({ library, artifacts, paths }, rawRef)
       if (!res?.ok) return res

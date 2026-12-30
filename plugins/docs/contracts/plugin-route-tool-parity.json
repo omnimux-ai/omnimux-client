@@ -55,6 +55,12 @@
       }
     },
     "omnimux-assets": {
+      "POST /omnimux/assets/categories": {
+        "kind": "tool",
+        "tools": [
+          "assets_manage_categories"
+        ]
+      },
       "POST /omnimux/assets/cloud/save": {
         "kind": "tool",
         "tools": [

@@ -7,6 +7,7 @@ import {
   interpretPickResponse,
   mapLibraryAssetToSubject,
   type LibraryAssetView,
+  type LibraryCategoryView,
   type PickInterpretation,
   type PickKind,
 } from './assetsLibraryMapper.ts';
@@ -30,6 +31,7 @@ export interface AssetsLibraryListResult {
   ok: boolean;
   status: number;
   subjects: SubjectPack[];
+  categories?: LibraryCategoryView[];
   error?: string;
 }
 
@@ -85,11 +87,12 @@ export function createAssetsLibraryClient(opts: { fetch?: AssetsFetch } = {}) {
         };
       }
       const rows = Array.isArray(body.assets) ? body.assets : [];
+      const categories = Array.isArray(body.categories) ? (body.categories as LibraryCategoryView[]) : [];
       const subjects = rows
         .filter((row): row is LibraryAssetView => Boolean(row) && typeof row === 'object')
-        .map((row) => mapLibraryAssetToSubject(row))
+        .map((row) => mapLibraryAssetToSubject(row, categories))
         .filter((row) => row.id !== '');
-      return { ok: true, status: response.status, subjects };
+      return { ok: true, status: response.status, subjects, categories };
     } catch (err) {
       if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
         return { ok: false, status: 0, subjects: [], error: 'aborted' };

@@ -9,7 +9,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { SortFilterPopover } from '../popovers/SortFilterPopover';
-import { SUBJECT_CATEGORY_TABS, libraryPreviewUrl } from '../../../../bridge/assetsLibraryMapper';
+import { SUBJECT_CATEGORY_TABS, libraryPreviewUrl, type LibraryCategoryView } from '../../../../bridge/assetsLibraryMapper';
 import type { SubjectPack, SubjectFileRef } from '../types';
 import { MediaThumb } from '../MediaThumb';
 import { materialTypeFromFilename } from '../../../../../shared/localMedia';
@@ -17,6 +17,7 @@ import { useT } from '../../../../i18n';
 
 interface SubjectLibraryViewProps {
   subjects: SubjectPack[];
+  categories?: LibraryCategoryView[];
   error?: string | null;
   onBack: () => void;
   onSelectFile: (subject: SubjectPack, file: SubjectFileRef) => void;
@@ -25,12 +26,25 @@ interface SubjectLibraryViewProps {
 
 export const SubjectLibraryView: React.FC<SubjectLibraryViewProps> = ({
   subjects,
+  categories,
   error,
   onBack,
   onSelectFile,
   onCreateSubject,
 }) => {
   const t = useT();
+  const isEn = t('assets.popover.all') === 'All';
+  const categoryTabs = Array.isArray(categories) && categories.length > 0
+    ? [
+        { id: 'all', label: '全部' },
+        ...categories.map((cat) => ({
+          id: cat.id,
+          label: (cat.kind === 'custom'
+            ? (cat.name || cat.zh)
+            : (isEn ? (cat.en || cat.zh) : (cat.zh || cat.en))) || cat.id,
+        })),
+      ]
+    : SUBJECT_CATEGORY_TABS;
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null);
   const selectedSubject = subjects.find((subject) => subject.id === selectedSubjectId);
   const [searchQuery, setSearchQuery] = useState('');
@@ -45,6 +59,16 @@ export const SubjectLibraryView: React.FC<SubjectLibraryViewProps> = ({
       case 'character': return t('assets.tag.character') || defaultLabel;
       case 'scene': return t('assets.tag.scene') || defaultLabel;
       case 'prop': return t('assets.tag.prop') || defaultLabel;
+      case 'material': return isEn ? 'Elements' : defaultLabel;
+      case 'style': return isEn ? 'Styles' : defaultLabel;
+      case 'audio': return isEn ? 'Audio' : defaultLabel;
+      case 'costume': return isEn ? 'Outfits' : defaultLabel;
+      case 'pose': return isEn ? 'Poses' : defaultLabel;
+      case 'accessory': return isEn ? 'Accessories' : defaultLabel;
+      case 'furniture': return isEn ? 'Furniture' : defaultLabel;
+      case 'animal': return isEn ? 'Animals' : defaultLabel;
+      case 'lighting': return isEn ? 'Lighting' : defaultLabel;
+      case 'knowledge': return isEn ? 'Prompts' : defaultLabel;
       default: return defaultLabel;
     }
   };
@@ -60,7 +84,7 @@ export const SubjectLibraryView: React.FC<SubjectLibraryViewProps> = ({
         if (s.type) {
           if (s.type !== selectedCategory) return false;
         } else {
-          const cat = SUBJECT_CATEGORY_TABS.find((c) => c.id === selectedCategory);
+          const cat = categoryTabs.find((c) => c.id === selectedCategory);
           if (cat && cat.id !== 'all') {
             const matchTag = s.tags.some((t) => t === cat.label);
             if (!matchTag) return false;
@@ -160,7 +184,7 @@ export const SubjectLibraryView: React.FC<SubjectLibraryViewProps> = ({
 
         {/* 快捷分类 Pills */}
         <div className="wf-subject-pills-row-compact">
-          {SUBJECT_CATEGORY_TABS.map((cat) => (
+          {categoryTabs.map((cat) => (
             <button
               key={cat.id}
               type="button"

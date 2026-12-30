@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CLOUD_SOURCE_PREFIX, cloudSaveKey, isCloudAssetSaved, createCloudSaveFlight, extractSavedCloudIds } from './cloud-save-flight.js'
 import { saveCloudAssetToLocal } from './cloud-save.js'
+import { resolveCategoryLabel } from './local-categories.js'
 
 /** How long the "saved" notice stays on screen. */
 export const CLOUD_NOTICE_MS = 4500
@@ -113,12 +114,11 @@ export function resetCloudSaveStoreForTests() {
  * @param {string} assetName
  * @param {any} savedAsset
  */
-function formatSavedNoticeText(t, assetName, savedAsset) {
+function formatSavedNoticeText(t, assetName, savedAsset, categories = null) {
   const displayName = String(savedAsset?.name || assetName || '')
   const categoryType = typeof savedAsset?.type === 'string' ? savedAsset.type.trim() : ''
-  const categoryKey = categoryType !== '' ? `type.${categoryType}` : ''
-  const rawCategory = categoryKey !== '' ? t(categoryKey) : ''
-  const categoryLabel = rawCategory && rawCategory !== categoryKey ? rawCategory : ''
+  const resolved = categoryType !== '' ? resolveCategoryLabel(categoryType, categories, t) : ''
+  const categoryLabel = resolved && resolved !== categoryType ? resolved : ''
   if (categoryLabel !== '') {
     return t('cloud.save.notice')
       .replace('{name}', () => displayName)
@@ -134,16 +134,19 @@ function formatSavedNoticeText(t, assetName, savedAsset) {
 /**
  * @param {{
  *   t: (key: string) => string,
+ *   categories?: any[],
  *   localAssets?: any[],
  *   localAssetsReady?: boolean,
  *   onAssetSaved?: (asset: any) => void,
  * }} options
  */
 export function useCloudSave(options) {
-  const { t, localAssets, localAssetsReady = false, onAssetSaved } = options
+  const { t, categories, localAssets, localAssetsReady = false, onAssetSaved } = options
   const [snapshot, setSnapshot] = useState(readStoreSnapshot)
   const onAssetSavedRef = useRef(onAssetSaved)
+  const categoriesRef = useRef(categories)
   onAssetSavedRef.current = onAssetSaved
+  categoriesRef.current = categories
 
   useEffect(() => {
     const sync = () => {
@@ -237,7 +240,7 @@ export function useCloudSave(options) {
       setToast({
         id: nextToastId(),
         kind: 'success',
-        text: formatSavedNoticeText(t, String(asset?.name ?? ''), savedAsset),
+        text: formatSavedNoticeText(t, String(asset?.name ?? ''), savedAsset, categoriesRef.current),
         asset: savedAsset,
       })
       return true
