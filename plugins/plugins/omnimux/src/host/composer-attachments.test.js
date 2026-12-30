@@ -452,4 +452,22 @@ describe('composer-attachments /pick and /read-selected security contracts', () 
     assert.equal(cross.status, 403)
     assert.equal(cross.body.error, 'not-local')
   })
+
+  it('rejects credentials inside suffixed .omnimux-* profile directories', async () => {
+    const root = tempDir('omx-att-profile-dir-')
+    const customCredDir = join(root, '.omnimux-custom', 'credentials')
+    const customCredFile = join(customCredDir, 'token.png')
+    mkdirSync(customCredDir, { recursive: true })
+    writeFileSync(customCredFile, VALID_PNG)
+
+    const dispatcher = createComposerAttachmentsDispatcher({})
+    const res = await dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/composer/attachments/read-selected',
+      body: { path: customCredFile },
+      takeSelectedFiles: async (paths) => paths.map((p) => ({ path: p })),
+    })
+    assert.equal(res.status, 403)
+    assert.equal(res.body.error, 'path-denied')
+  })
 })

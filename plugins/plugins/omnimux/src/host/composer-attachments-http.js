@@ -28,6 +28,7 @@ const SENSITIVE_BASENAMES = new Set(['id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519
 const SAFE_ENV_BASENAMES = new Set(['.env.example', '.env.sample', '.env.template'])
 const DSH_SENSITIVE_DIRS = new Set(['credentials', 'tokens', 'cookies', 'auth', 'secrets'])
 const DSH_SENSITIVE_FILE_RE = /^(?:credentials?|tokens?|cookies?|auth|secrets?)(?:\.[a-z0-9_-]+)?$/i
+const DSH_PROFILE_DIR_RE = /^\.(?:dsh|omnimux)(?:-[a-z0-9._-]+)?$/
 
 function isValidAbsSelectionPath(raw) {
   return typeof raw === 'string' && raw.length > 0 && raw.length <= 4096 && !raw.includes('\0') && isAbsolute(raw)
@@ -58,9 +59,10 @@ function isSensitiveSelectionPath(absPath) {
   if (envDshHome && (normalized === envDshHome || normalized.startsWith(`${envDshHome}/`))) {
     if (isSensitiveDshSubpath(normalized.slice(envDshHome.length))) return true
   }
-  for (const marker of ['/.dsh/', '/.omnimux/', '/.omnimux-dev/']) {
-    const idx = normalized.indexOf(marker)
-    if (idx !== -1 && isSensitiveDshSubpath(normalized.slice(idx + marker.length))) return true
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    if (DSH_PROFILE_DIR_RE.test(segments[i]) && isSensitiveDshSubpath(segments.slice(i + 1).join('/'))) {
+      return true
+    }
   }
   return false
 }
