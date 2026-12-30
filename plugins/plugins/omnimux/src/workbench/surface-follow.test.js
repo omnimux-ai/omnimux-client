@@ -307,7 +307,7 @@ describe('Surface follow · 宿主挂载', () => {
   })
 })
 
-describe('Surface follow · 独立剪辑受控前台切换', () => {
+describe('Surface follow - 独立剪辑受控前台切换', () => {
   const baseFollow = () => ({ enabled: true, followedClipProjects: new Set() })
   const standaloneEditResult = (overrides = {}) => ({
     isError: false,
@@ -437,5 +437,49 @@ describe('Surface follow · 独立剪辑受控前台切换', () => {
       decideStandaloneClipFollow({ ...base, activeTabId: 'omnimux-clip:studio', activeClipProjectId: 'clip_other' }).action,
       'switch',
     )
+  })
+
+  it('sendRpc 返回未生效时不写入去重或接管状态，stale 视口跳过独立剪辑自动切换', async () => {
+    const handlers = new Map()
+    const ctx = { on: (ev, fn) => { handlers.set(ev, fn); return () => handlers.delete(ev) } }
+    const rpcCalls = []
+    let stale = false
+    let nextAck = { ok: true, applied: false, code: 'panel-collapsed' }
+    const mailbox = {
+      getActiveView: (sid) => ({
+        ok: true,
+        stale,
+        sessionId: sid || 's1',
+        uiContext: { sessionId: sid || 's1', surface: { panelOpen: true, tabId: 'omnimux-workflow:canvas' } },
+      }),
+      sendRpc: async (payload) => {
+        rpcCalls.push(payload)
+        return nextAck
+      },
+    }
+    mountSurfaceFollow(ctx, { mailbox })
+
+    // 首次未生效：不得记录 followedClipProjects / lastAutoTabId
+    await handlers.get('tools/execute')(
+      { name: 'clip_edit', turn: 1, agent: { session: { id: 's1' } } },
+      async () => standaloneEditResult({ projectId: 'clip_retry_ok' }),
+    )
+    assert.equal(rpcCalls.length, 1)
+
+    // 同轮第二次若生效，仍允许正常切换，也不会因上次未生效误判用户接管
+    nextAck = { ok: true, applied: true, code: 'opened' }
+    await handlers.get('tools/execute')(
+      { name: 'clip_edit', turn: 1, agent: { session: { id: 's1' } } },
+      async () => standaloneEditResult({ projectId: 'clip_retry_ok' }),
+    )
+    assert.equal(rpcCalls.length, 2)
+
+    // 视口已过期时必须跳过自动切换
+    stale = true
+    await handlers.get('tools/execute')(
+      { name: 'clip_edit', turn: 1, agent: { session: { id: 's1' } } },
+      async () => standaloneEditResult({ projectId: 'clip_stale_skip' }),
+    )
+    assert.equal(rpcCalls.length, 2)
   })
 })

@@ -291,7 +291,7 @@ export function mountSurfaceFollow(ctx, deps) {
       if (typeof exec?.name === 'string' && exec.name.replace(/^.*:/, '') === 'clip_edit') {
         const activeState = state ?? touchSessionState(stateKey, turn)
         const freshView = mailbox.getActiveView(sessionId || undefined)
-        if (freshView?.uiContext) {
+        if (freshView?.uiContext && freshView.stale !== true) {
           const freshest = sessionId ? mailbox.getActiveView() : null
           const foregroundSessionId = freshest && freshest.stale !== true
             ? (freshest.sessionId || freshest.uiContext?.sessionId || null)
@@ -319,7 +319,7 @@ export function mountSurfaceFollow(ctx, deps) {
             activeTabId,
             activeClipProjectId,
             panelOpen,
-            canvasClipActive: freshView?.stale !== true && isCanvasClipActive(freshView?.uiContext),
+            canvasClipActive: isCanvasClipActive(freshView.uiContext),
           })
           if (clipDecision.action === 'switch') {
             const requestId = `follow_clip_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
@@ -329,10 +329,7 @@ export function mountSurfaceFollow(ctx, deps) {
               sessionId,
               requestId,
             }
-            activeState.followedClipProjects.add(clipDecision.projectId)
-            activeState.followedTabIds.add(clipDecision.tabId)
-            activeState.lastAutoTabId = clipDecision.tabId
-            await mailbox.sendRpc({
+            const ack = await mailbox.sendRpc({
               requestId,
               method: 'open',
               tabId: clipDecision.tabId,
@@ -344,6 +341,11 @@ export function mountSurfaceFollow(ctx, deps) {
               sessionId,
               auto: true,
             })
+            if (ack?.applied === true) {
+              activeState.followedClipProjects.add(clipDecision.projectId)
+              activeState.followedTabIds.add(clipDecision.tabId)
+              activeState.lastAutoTabId = clipDecision.tabId
+            }
           }
         }
       }

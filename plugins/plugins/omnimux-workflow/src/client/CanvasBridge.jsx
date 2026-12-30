@@ -308,7 +308,7 @@ export function CanvasBridge({
       }).catch(error => lifetime.reportError(error))
     }
   }, [locale, onClose, sessionId, workspaceId, focusGroupId, onActivePageChange, clipNavigation, onClipNavigationHandled,
-    clipMediaFocus, existingWorkspaceOnly, registerMediaReturnCanvas])
+    clipMediaFocus, existingWorkspaceOnly, registerMediaReturnCanvas, onGraphSummaryChange])
 
   return (
     <div className="omnimux-workflow-canvas-host">

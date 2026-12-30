@@ -115,8 +115,8 @@ export function createEventsClient(options = {}) {
         } else if (auto === true && tabId === 'omnimux-clip:studio' && isCanvasClipActive(wb.getUiContext?.())) {
           // The Portal can open between the last viewport heartbeat and this RPC.
           code = 'canvas-clip-active'
-        } else if (auto === true && wb.getUiContext?.()?.surface?.panelOpen === false) {
-          // The user can collapse the right sidebar between heartbeats; never pop it back open.
+        } else if (auto === true && (wb.getUiContext?.()?.surface?.panelOpen === false || globalThis.document?.visibilityState === 'hidden')) {
+          // The user can collapse the right sidebar or hide the window between heartbeats; never pop it back open.
           code = 'panel-collapsed'
         } else {
           applied = Boolean(await wb.open({

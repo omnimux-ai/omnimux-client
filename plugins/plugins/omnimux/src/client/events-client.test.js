@@ -101,6 +101,33 @@ describe('EventsClient', () => {
     assert.deepEqual([acks[1].applied, acks[1].code], [true, 'opened'])
   })
 
+  it('skips automatic switch when document visibilityState is hidden', async (t) => {
+    const prevDocument = globalThis.document
+    globalThis.document = { visibilityState: 'hidden' }
+    t.after(() => {
+      if (prevDocument === undefined) delete globalThis.document
+      else globalThis.document = prevDocument
+    })
+    const calls = []
+    const acks = []
+    const client = createEventsClient({
+      fetch: async (_url, { body }) => { acks.push(JSON.parse(body)); return { ok: true } },
+      getWorkbench: () => ({
+        open: async (opts) => { calls.push(opts); return true },
+        getUiContext: () => ({
+          sessionId: 's1',
+          surface: { tabId: 'omnimux-workflow:canvas', panelOpen: true },
+        }),
+      }),
+    })
+    await client.notifyMessageForTests({
+      type: 'omnimux:workbench:rpc',
+      payload: { requestId: 'auto_hidden', auto: true, sessionId: 's1', tabId: 'omnimux-clip:studio' },
+    })
+    assert.equal(calls.length, 0)
+    assert.deepEqual([acks[0].applied, acks[0].code], [false, 'panel-collapsed'])
+  })
+
   it('queues explicit background session RPC with reveal=false and skips auto-follow for background sessions', async () => {
     const calls = []
     const acks = []

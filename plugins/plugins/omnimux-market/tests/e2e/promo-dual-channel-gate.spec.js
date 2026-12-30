@@ -5,7 +5,7 @@
  * dual-channel decision gate across four built-in OmniMux skills:
  * - create-selling-video (primary SSOT reference + locked kernel untouched)
  * - app-social-video (desktop-runtime-binding gate + all 6 locked kernel files untouched)
- * - clip-motion-code (3-way boundary + disable-model-invocation preserved + clip_* only)
+ * - clip-motion-code (3-way boundary + approved global modelInvocable within 4/4 budget + clip_* only)
  * - skill-finder (front-door routing + skillhub_* only)
  */
 import assert from 'node:assert/strict'
@@ -14,6 +14,10 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import {
+  ALLOWED_GLOBAL_MODEL_INVOCABLE_SKILLS,
+  GLOBAL_MODEL_INVOCABLE_BUDGET,
+} from '../../../../scripts/verify-global-skills.mjs'
 import {
   CONCRETE_TOOL_REF_RE,
   NON_TOOL_IDENTIFIERS,
@@ -87,9 +91,11 @@ test('dual-channel gate: budgets, zero middle dots, zero leaks, links, and tool-
     }
   }
 
-  // Preserve global context budget policy on clip-motion-code
+  // Keep clip-motion-code inside the approved global modelInvocable budget
   const cmcFrontmatter = parseSkillFrontmatter(readFileSync(clipMotionSkillPath, 'utf8'))
-  assert.equal(cmcFrontmatter.metadata['disable-model-invocation'], 'true')
+  assert.notEqual(cmcFrontmatter.metadata['disable-model-invocation'], 'true')
+  assert.equal(ALLOWED_GLOBAL_MODEL_INVOCABLE_SKILLS.has('clip-motion-code'), true)
+  assert.ok(ALLOWED_GLOBAL_MODEL_INVOCABLE_SKILLS.size <= GLOBAL_MODEL_INVOCABLE_BUDGET)
 })
 
 test('dual-channel gate: checksum-locked files and app-social-video references layout stay intact', () => {

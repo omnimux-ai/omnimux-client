@@ -287,10 +287,11 @@ export function formatCompactContextBlock(envelope, { includeClip = true } = {})
     firstLine += ` | workspace: ${workspaceId}`
   }
   const canvasClipActive = isCanvasClipActive(envelope)
+  const hasSelection = Array.isArray(envelope.selection) && envelope.selection.length > 0
   if (s.tabId === 'omnimux-workflow:canvas' && !canvasClipActive) {
-    if (extra?.canvasState === 'empty' || extra?.canvasNodeCount === 0) {
+    if (!hasSelection && (extra?.canvasState === 'empty' || extra?.canvasNodeCount === 0)) {
       firstLine += ' | canvas: empty'
-    } else if (extra?.canvasState === 'loading') {
+    } else if (!hasSelection && extra?.canvasState === 'loading') {
       firstLine += ' | canvas: loading'
     } else if (Number.isSafeInteger(extra?.canvasNodeCount) && extra.canvasNodeCount > 0) {
       firstLine += ` | nodes: ${extra.canvasNodeCount}`
@@ -336,7 +337,7 @@ export function formatCompactContextBlock(envelope, { includeClip = true } = {})
     if (clip.selectedClips.length) lines.push(`selectedClips: ${JSON.stringify(clip.selectedClips)}`)
     if (clip.mentions?.length) lines.push(`mentionedClipEntities: ${JSON.stringify(clip.mentions)}`)
   }
-  if (s.panelOpen && s.tabId === 'omnimux-workflow:canvas' && !clip && (extra?.canvasState === 'empty' || extra?.canvasNodeCount === 0)) {
+  if (s.panelOpen && s.tabId === 'omnimux-workflow:canvas' && !clip && !hasSelection && (extra?.canvasState === 'empty' || extra?.canvasNodeCount === 0)) {
     lines.push('当前画布为空白默认页（0 个节点）：仅当本轮任务确实需要画布生成或分镜编排时才使用该画布；纯素材剪辑、代码动效、配方套拍或单镜轻预览请跳过画布。')
   }
   if (s.panelOpen && s.tabId === 'omnimux:media-viewer' && view?.kind === 'canvas') {

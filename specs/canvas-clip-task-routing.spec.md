@@ -68,3 +68,25 @@
   - 原断言：用例标题仅描述携带 `workspaceId`，断言未包含 `onGraphSummaryChange` / `canvasState` / `canvasNodeCount`。
   - 理由：保留全部原断言并增量加强画布状态摘要契约校验，同步更新用例标题以准确反映断言范围。
   - 新期望证据：`omnimux-workflow test`（4519/4519 通过）。
+- `plugins/plugins/omnimux-market/tests/e2e/promo-dual-channel-gate.spec.js` :: `dual-channel gate: budgets, zero middle dots, zero leaks, links, and tool-domain isolation`
+  - 原断言：`cmcFrontmatter.metadata['disable-model-invocation'] === 'true'`。
+  - 理由：本规格已批准将 `clip-motion-code` 纳入 `ALLOWED_GLOBAL_MODEL_INVOCABLE_SKILLS`（全局预算保持 `4/4` 不变），改为校验其未设置 `disable-model-invocation: true`、在批准白名单内且白名单规模不超过 `GLOBAL_MODEL_INVOCABLE_BUDGET`。
+  - 新期望证据：`corepack pnpm --filter omnimux-market test` 与 `verify:skills`（`4/4`）均须通过。
+
+## 回归验证
+
+### 独立剪辑自动切屏 ack 与 stale 守卫
+
+- 输入范围：独立工程无头 `clip_edit` 落盘后，`sendRpc` 返回 `{ ok: true, applied: false, code: 'panel-collapsed' }`、随后同轮返回 `{ ok: true, applied: true, code: 'opened' }`，以及 `freshView.stale === true` 的过期视口。
+- 性质：`sendRpc` 未实际生效时不得提前写入 `followedClipProjects` / `followedTabIds` / `lastAutoTabId`，过期视口不得触发自动切屏。
+- 属性用例：`plugins/plugins/omnimux/src/workbench/surface-follow.test.js`
+- 撤回后失败：运行 `node --test plugins/plugins/omnimux/src/workbench/surface-follow.test.js`，撤回 `freshView.stale !== true` 与 `ack?.applied === true` 门控后，`sendRpc 返回未生效时不写入去重或接管状态，stale 视口跳过独立剪辑自动切换` 报 `AssertionError`（`actual: 1, expected: 2`，26 通过 / 1 失败，退出码 1）。
+- 恢复后通过：同一命令和输入全部通过（27/27，退出码 0）。
+
+### 隐藏窗口拦截自动切屏 RPC
+
+- 输入范围：`auto: true` 的 `omnimux:workbench:rpc` 消息到达客户端时，`panelOpen` 为 `true` 但 `document.visibilityState === 'hidden'`。
+- 性质：文档隐藏期间不得调用 `workbench.open`，并回执 `{ applied: false, code: 'panel-collapsed' }`。
+- 属性用例：`plugins/plugins/omnimux/src/client/events-client.test.js`
+- 撤回后失败：运行 `node --test plugins/plugins/omnimux/src/client/events-client.test.js`，撤回 `globalThis.document?.visibilityState === 'hidden'` 判断后，`skips automatic switch when document visibilityState is hidden` 报 `AssertionError`（`actual: 1, expected: 0`，14 通过 / 1 失败，退出码 1）。
+- 恢复后通过：同一命令和输入全部通过（15/15，退出码 0）。
