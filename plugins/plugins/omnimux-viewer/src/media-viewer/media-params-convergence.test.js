@@ -441,10 +441,12 @@ test('sound-tiered video pricing survives parseCatalogToCascade -> estimateMedia
   }
 });
 
-test('模型卡片文案对齐当前线路能力且剔除中点分隔符与无效有声标记', () => {
+test('模型卡片文案对齐当前线路能力且剔除中点分隔符与无效有声标记', async () => {
   assert.equal(sanitizeCascadeCopy('官方原生专线 · 按秒计费'), '官方原生专线 / 按秒计费');
   assert.equal(sanitizeCascadeCopy('标准版 1K · 高分档依渠道'), '标准版 1K / 高分档依渠道');
   assert.equal(sanitizeCascadeCopy('  ·  480p  ·  '), '480p');
+  assert.equal(sanitizeCascadeCopy('A · · B'), 'A / B');
+  assert.equal(sanitizeCascadeCopy('A / · / B'), 'A / B');
   assert.equal(sanitizeCascadeCopy(''), '');
   assert.equal(sanitizeCascadeCopy(null), '');
 
@@ -467,7 +469,7 @@ test('模型卡片文案对齐当前线路能力且剔除中点分隔符与无�
         subtitle: '480p–1080p · 4–30s/自动 · 有声',
         parameters: {
           resolution: { options: [{ value: '480p', label: '480p' }, { value: '720p', label: '720p' }, { value: '1080p', label: '1080p' }], defaultValue: '720p' },
-          duration: { min: 5, max: 30, step: 1, defaultValue: 5 },
+          duration: { range: { min: 5, max: 30, step: 1 }, defaultValue: 5 },
         },
         operations: [{ id: 'text_to_video', label: '文生视频', listed: true, output: { type: 'video' }, inputs: [] }],
         channelGroups: [
@@ -486,11 +488,49 @@ test('模型卡片文案对齐当前线路能力且剔除中点分隔符与无�
             enabled: true,
             effectiveOperations: [
               {
-                operationId: 'text_to_video',
+                id: 'text_to_video',
                 parameters: {
                   resolution: { options: [{ value: '1080p', label: '1080p' }], defaultValue: '1080p' },
-                  duration: { min: 4, max: 15, step: 1, defaultValue: 5 },
+                  duration: { range: { min: 4, max: 15, step: 1 }, defaultValue: 5 },
                   sound: { supported: true, defaultValue: true },
+                },
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'seedance-auto',
+        label: 'Seedance Auto',
+        family: 'bytedance',
+        operations: [{ id: 'text_to_video', label: '文生视频', listed: true, output: { type: 'video' }, inputs: [] }],
+        channelGroups: [
+          {
+            id: 'range-auto',
+            label: '区间自动档',
+            default: true,
+            enabled: true,
+            effectiveOperations: [
+              {
+                id: 'text_to_video',
+                parameters: {
+                  resolution: { options: [{ value: '480p', label: '480p' }, { value: '1080p', label: '1080p' }], defaultValue: '720p' },
+                  duration: { range: { min: 4, max: 30, step: 1 }, allowAuto: true, options: [{ value: -1 }], defaultValue: 5 },
+                  sound: { supported: true, defaultValue: true },
+                },
+              },
+            ],
+          },
+          {
+            id: 'auto-only',
+            label: '纯自动档',
+            enabled: true,
+            effectiveOperations: [
+              {
+                id: 'text_to_video',
+                parameters: {
+                  resolution: { options: [{ value: '720p', label: '720p' }], defaultValue: '720p' },
+                  duration: { allowAuto: true, options: [{ value: -1 }], defaultValue: -1 },
                 },
               },
             ],
@@ -510,10 +550,18 @@ test('模型卡片文案对齐当前线路能力且剔除中点分隔符与无�
             enabled: true,
             effectiveOperations: [
               {
-                operationId: 'text_to_video',
+                id: 'text_to_video',
                 parameters: {
                   resolution: { options: [{ value: '720p', label: '720p' }], defaultValue: '720p' },
-                  duration: { min: 4, max: 30, step: 1, defaultValue: 5 },
+                  duration: { range: { min: 4, max: 30, step: 1 }, defaultValue: 5 },
+                },
+              },
+              {
+                id: 'first_frame',
+                parameters: {
+                  resolution: { options: [{ value: '1080p', label: '1080p' }], defaultValue: '1080p' },
+                  duration: { range: { min: 5, max: 15, step: 1 }, defaultValue: 5 },
+                  sound: { supported: true, defaultValue: false },
                 },
               },
             ],
@@ -524,8 +572,8 @@ test('模型卡片文案对齐当前线路能力且剔除中点分隔符与无�
   };
 
   const imgCascade = parseCatalogToCascade(catalog.image, 'image');
-  assert.equal(imgCascade[0].models[0].desc, '标准版 1K / 高分档依渠道');
-  assert.equal(imgCascade[0].models[0].channels[0].tag, '基础清晰度 / 异步出图');
+  assert.equal(imgCascade.at(0).models.at(0).desc, '标准版 1K / 高分档依渠道');
+  assert.equal(imgCascade.at(0).models.at(0).channels.at(0).tag, '基础清晰度 / 异步出图');
 
   const vidCascade = parseCatalogToCascade(catalog.video, 'video');
   const seedance = vidCascade.flatMap((b) => b.models).find((m) => m.id === 'seedance-2-5');
@@ -533,15 +581,103 @@ test('模型卡片文案对齐当前线路能力且剔除中点分隔符与无�
   assert.equal(seedance.desc, '720p / 5–30s');
   assert.equal(seedance.desc.includes('·'), false);
   assert.equal(seedance.desc.includes('有声'), false);
-  assert.equal(seedance.channels[0].tag, '官方原生专线 / 按秒计费');
+  assert.equal(seedance.channels.at(0).tag, '官方原生专线 / 按秒计费');
+  // 省略 kind 时仍能根据非分组视频模型 operations 正确投影
   assert.equal(
-    formatModelCapabilityDesc({ kind: 'video', model: seedance, channel: seedance.channels[1] }),
+    formatModelCapabilityDesc({ model: seedance, channel: seedance.channels.at(0) }),
+    '720p / 5–30s',
+  );
+  assert.equal(
+    formatModelCapabilityDesc({ kind: 'video', model: seedance, channel: seedance.channels.at(1) }),
     '1080p / 4–15s / 有声',
+  );
+
+  const seedanceAuto = vidCascade.flatMap((b) => b.models).find((m) => m.id === 'seedance-auto');
+  assert.ok(seedanceAuto);
+  assert.equal(seedanceAuto.desc, '480p–1080p / 4–30s 自动 / 有声');
+  assert.equal(
+    formatModelCapabilityDesc({ kind: 'video', model: seedanceAuto, channel: seedanceAuto.channels.at(1) }),
+    '720p / 自动',
   );
 
   const muse = vidCascade.flatMap((b) => b.models).find((m) => m.id === 'muse-vid-2');
   assert.ok(muse);
   assert.equal(muse.desc, '720p / 4–30s');
+  assert.equal(
+    formatModelCapabilityDesc({ kind: 'video', model: muse, channel: muse.channels.at(0), operationId: 'first_frame' }),
+    '1080p / 5–15s / 有声',
+  );
+
+  // 验证 MediaModelCascade 在切换通道后实时刷新卡片能力文案
+  const require = createRequire(import.meta.url);
+  const dir = mkdtempSync(join(tmpdir(), 'media-cascade-desc-'));
+  const output = join(dir, 'entry.mjs');
+  await build({
+    stdin: {
+      contents: `export { MediaModelCascade } from './MediaConfigControls.jsx';`,
+      resolveDir: HERE,
+    },
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: output,
+    plugins: [
+      {
+        name: 'shared-react',
+        setup(b) {
+          b.onResolve({ filter: /^react$/ }, () => ({ path: require.resolve('react'), external: true }));
+        },
+      },
+    ],
+  });
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' });
+  const prior = new Map();
+  for (const [name, value] of Object.entries({ window: dom.window, document: dom.window.document, navigator: dom.window.navigator, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })) {
+    prior.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+  let root;
+  try {
+    const React = require('react');
+    const { act } = require('react-dom/test-utils');
+    const { createRoot } = require('react-dom/client');
+    const { MediaModelCascade } = await import(pathToFileURL(output).href);
+    const seedanceBrand = vidCascade.find((b) => b.brandId === 'seedance');
+    const makeConfig = (ch) => ({
+      mode: 'video',
+      currentCascadeList: [seedanceBrand],
+      brand: seedanceBrand,
+      setBrand() {},
+      model: seedance,
+      setModel() {},
+      channel: ch,
+      setChannel() {},
+      hoveredBrand: seedanceBrand,
+      setHoveredBrand() {},
+      hoveredModel: seedance,
+      setHoveredModel() {},
+      videoOptions: { operationId: 'text_to_video' },
+    });
+    root = createRoot(document.getElementById('root'));
+    await act(async () => root.render(React.createElement(MediaModelCascade, { config: makeConfig(seedance.channels.at(0)), open: true, onToggle() {} })));
+    const readDesc = () => [...document.querySelectorAll('.omx-model-card-tile')]
+      .find((el) => el.textContent.includes('Seedance 2.5'))
+      ?.querySelector('.omx-model-card-desc')?.textContent;
+    assert.equal(readDesc(), '720p / 5–30s');
+    await act(async () => root.render(React.createElement(MediaModelCascade, { config: makeConfig(seedance.channels.at(1)), open: true, onToggle() {} })));
+    assert.equal(readDesc(), '1080p / 4–15s / 有声');
+  } finally {
+    if (root) {
+      const { act } = require('react-dom/test-utils');
+      await act(async () => root.unmount());
+    }
+    for (const [name, descriptor] of prior) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+    dom.window.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('参数面板分段胶囊与选择磁贴选中态边框对比度统一，单值只读保留柔和灰框', () => {
@@ -553,7 +689,13 @@ test('参数面板分段胶囊与选择磁贴选中态边框对比度统一，�
     return MEDIA_VIEWER_CSS.slice(open + 1, close);
   };
 
-  assert.match(ruleBody('.omx-mode-track {'), /background:\s*var\(--dsw-alias-bg-layer-1\);/);
+  assert.match(ruleBody('.omx-mode-track {'), /background:\s*var\(--dsw-alias-card-fill\);/);
+  const pillActiveIdx = MEDIA_VIEWER_CSS.indexOf('.omx-mode-pill.is-active {');
+  const tileActiveIdx = MEDIA_VIEWER_CSS.indexOf('.omx-choice-tile.is-active {');
+  const readonlyActiveIdx = MEDIA_VIEWER_CSS.indexOf('.omx-mode-pill.is-active.is-readonly,');
+  assert.ok(pillActiveIdx !== -1 && tileActiveIdx !== -1 && readonlyActiveIdx !== -1);
+  assert.ok(readonlyActiveIdx > pillActiveIdx && readonlyActiveIdx > tileActiveIdx, '只读边框规则必须置于激活态规则之后');
+
   const pillActive = ruleBody('.omx-mode-pill.is-active {');
   assert.match(pillActive, /background:\s*var\(--dsw-alias-bg-layer-2\);/);
   assert.match(pillActive, /border-color:\s*var\(--dsw-alias-label-primary\);/);
@@ -563,4 +705,11 @@ test('参数面板分段胶囊与选择磁贴选中态边框对比度统一，�
 
   const readonlyActive = ruleBody('.omx-mode-pill.is-active.is-readonly,');
   assert.match(readonlyActive, /border-color:\s*var\(--dsw-alias-border-l3\);/);
+
+  assert.match(MEDIA_VIEWER_CSS, /\.omx-mode-pill:not\(\.is-active\):not\(:disabled\):hover\s*\{/);
+  assert.match(MEDIA_VIEWER_CSS, /\.omx-choice-tile:not\(\.is-active\):not\(:disabled\):hover\s*\{/);
+  const reducedMotionBlocks = [...MEDIA_VIEWER_CSS.matchAll(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\n\}/g)].map((m) => m[0]);
+  const transitionBlock = reducedMotionBlocks.find((block) => block.includes('.omx-mode-pill,'));
+  assert.ok(transitionBlock, '缺少包含 .omx-mode-pill 的 prefers-reduced-motion 规则');
+  assert.match(transitionBlock, /\.omx-choice-tile,/);
 });

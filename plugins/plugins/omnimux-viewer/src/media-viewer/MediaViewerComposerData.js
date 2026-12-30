@@ -69,6 +69,7 @@ export function sanitizeCascadeCopy(text) {
   if (typeof text !== 'string') return '';
   return text
     .replace(/\s*·\s*/g, ' / ')
+    .replace(/\s*(?:\/\s*)+/g, ' / ')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^(?:\/\s*)+|(?:\s*\/)+$/g, '')
@@ -95,12 +96,15 @@ function inferCatalogItemKind(item, channels, explicitKind) {
  * @param {{ kind?: string, model?: object, channel?: object }} [input]
  * @returns {string}
  */
-export function formatModelCapabilityDesc({ kind, model, channel } = {}) {
+export function formatModelCapabilityDesc({ kind, model, channel, operationId } = {}) {
   const fallback = sanitizeCascadeCopy(
     model?.raw?.subtitle || model?.subtitle || model?.raw?.badge || model?.badge || '',
   );
-  const resolvedKind = kind
-    || ((Array.isArray(channel?.effectiveOperations) || model?.effectiveVideoVersion !== undefined) ? 'video' : undefined);
+  const resolvedKind = inferCatalogItemKind(
+    model?.raw ?? model,
+    channel ? [channel] : (model?.channels || []),
+    kind,
+  );
 
   if (resolvedKind !== 'video') {
     return fallback;
@@ -110,6 +114,7 @@ export function formatModelCapabilityDesc({ kind, model, channel } = {}) {
     kind: 'video',
     model,
     channel,
+    operationId,
   });
 
   const parts = [];
@@ -146,7 +151,7 @@ export function formatModelCapabilityDesc({ kind, model, channel } = {}) {
     } else if (Number.isFinite(dur.min) && Number.isFinite(dur.max)) {
       durText = dur.min === dur.max ? `${dur.min}s` : `${dur.min}–${dur.max}s`;
     }
-    if (dur.autoSupported) {
+    if (dur.allowAuto) {
       durText = durText ? `${durText} 自动` : '自动';
     }
     if (durText) parts.push(durText);

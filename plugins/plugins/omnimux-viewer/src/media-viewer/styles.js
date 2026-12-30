@@ -1893,7 +1893,7 @@ button.omx-slot-add:hover,
   height: 32px;
   padding: 2px;
   gap: 2px;
-  background: var(--dsw-alias-bg-layer-1);
+  background: var(--dsw-alias-card-fill);
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 999px;
   display: flex;

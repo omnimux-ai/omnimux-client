@@ -89,8 +89,8 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
         const imageRows = Array.isArray(data.image) ? data.image : [];
         const videoRows = Array.isArray(data.video) ? data.video : [];
         setCatalogMap({
-          image: imageRows.length ? parseCatalogToCascade(imageRows) : [],
-          video: videoRows.length ? parseCatalogToCascade(videoRows) : [],
+          image: imageRows.length ? parseCatalogToCascade(imageRows, 'image') : [],
+          video: videoRows.length ? parseCatalogToCascade(videoRows, 'video') : [],
         });
         setCatalogStatus({
           image: imageRows.length ? 'ready' : 'unavailable',
@@ -593,11 +593,15 @@ export function MediaModelCascade({ config, open, onToggle, onPicked }) {
             onMouseEnter={() => aimRef.current?.cancel('brand')}
           >
             {(hoveredBrand?.models || []).map((m) => {
-              const effectiveChannel = (m.id === model?.id && channel) ? channel : defaultMediaChannel(m);
+              const isSelectedModel = m.id === model?.id;
+              const effectiveChannel = (isSelectedModel && channel) ? channel : defaultMediaChannel(m);
               const cardDesc = formatModelCapabilityDesc({
                 kind: config.mode,
                 model: m,
                 channel: effectiveChannel,
+                operationId: isSelectedModel
+                  ? (config.mode === 'video' ? config.videoOptions?.operationId : config.imageOperationId)
+                  : undefined,
               }) || m.desc;
               return (
                 <button // exempt-ui01: 型号卡片按钮
