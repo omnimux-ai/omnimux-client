@@ -45,16 +45,6 @@
   position: absolute !important;
 }
 
-@container clip-stage (max-width: 720px) {
-  .openreel-studio-root .clip-export-dialog:not(.mobile-export-advanced) .export-platforms {
-    width: clamp(7rem, 28%, 10.25rem);
-  }
-
-  .openreel-studio-root .clip-export-dialog .export-preset-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 .openreel-studio-root,
 .openreel-studio-root[data-theme="dark"],
 .openreel-studio-root.dark {

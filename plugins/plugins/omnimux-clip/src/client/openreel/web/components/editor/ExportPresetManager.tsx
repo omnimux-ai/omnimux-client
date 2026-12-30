@@ -132,7 +132,7 @@ export function ExportPresetManager({
     <section
       aria-label={full ? t("Manage export presets") : t("Save as preset")}
       data-testid="export-preset-manager"
-      className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-md border border-border bg-bg-2 p-2 text-[12px]"
+      className="clip-export-preset-manager mb-3 flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg border border-border bg-bg-1 p-2.5 text-[12px]"
     >
       <div className="flex min-w-[260px] flex-[4] flex-wrap items-center gap-2">
         <input
@@ -180,7 +180,7 @@ export function ExportPresetManager({
               variant="ghost"
               onClick={() => setConfirmingDelete(true)}
             >
-              Delete
+              {t("Delete")}
             </Button>
           </>
         )}
