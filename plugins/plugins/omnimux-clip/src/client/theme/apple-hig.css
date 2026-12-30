@@ -305,6 +305,51 @@
   }
 }
 
+/* ── Editor Popover Container Bounds ──────────────────────────────────────── */
+
+/* Keep editor popovers (including More timeline tools) inside the clip-stage pane
+   rather than sizing against 100vw of the host window in narrow split panes. */
+.openreel-studio-root [data-radix-popper-content-wrapper] > [role="dialog"] {
+  max-width: calc(100cqi - 24px);
+}
+
+.openreel-studio-root [data-radix-popper-content-wrapper] > [role="dialog"]:is([data-side="top"], [data-side="bottom"]) {
+  max-width: min(calc(100cqi - 24px), var(--radix-popover-content-available-width, calc(100cqi - 24px)));
+}
+
+.openreel-studio-root [data-radix-popper-content-wrapper] > [role="dialog"].bg-popover:not(.bg-bg-1):not(.bg-bg-2):not(.clip-track-delete-popover) {
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, var(--bg-1)));
+  border-color: var(--dsw-alias-border-l2, var(--border-strong));
+  box-shadow: var(--dsw-elevation-panel, var(--dsw-shadow-lv2));
+}
+
+.openreel-studio-root[data-theme="light"] [data-radix-popper-content-wrapper] > [role="dialog"].bg-popover:not(.bg-bg-1):not(.bg-bg-2):not(.clip-track-delete-popover) {
+  background: var(--dsw-alias-bg-base, var(--bg-1));
+}
+
+.openreel-studio-root .workspace-timeline-advanced {
+  max-width: 100%;
+  max-height: min(400px, var(--radix-popover-content-available-height, 400px));
+}
+
+.openreel-studio-root .workspace-timeline-advanced > div {
+  height: auto;
+  flex-wrap: wrap;
+  border: 0;
+  background: transparent;
+}
+
+.openreel-studio-root :not(.mobile-timeline-advanced-popover) > .workspace-timeline-advanced > div {
+  gap: 8px 10px;
+  padding: 0;
+}
+
+.openreel-studio-root .workspace-timeline-advanced .ml-auto {
+  margin-left: 0;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
 /* ── Unified Collision-Safe Tooltips ──────────────────────────────────────── */
 
 .openreel-studio-root .clip-tooltip-content {

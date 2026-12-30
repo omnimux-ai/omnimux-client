@@ -44,3 +44,53 @@ test('diagnoseWorkflowWorkspace detects duplicates, dangling edges, cycles, orph
   assert.ok(codes.has('missing-generation-model'))
   assert.ok(report.issues.every((item) => typeof item.remediation === 'string' && item.remediation.length > 0))
 })
+
+test('diagnoseWorkflowWorkspace exempts non-material canvas nodes from generate diagnostics while keeping structural errors', () => {
+  const cleanReport = diagnoseWorkflowWorkspace({
+    nodes: [
+      { id: 't1', type: 'table', position: { x: 0, y: 0 }, data: { title: 'Shots', materialType: 'text' } },
+      { id: 'd1', type: 'director', position: { x: 200, y: 0 }, data: {} },
+      { id: 'g1', type: 'group', position: { x: 400, y: 0 }, data: { title: 'Stage 1', color: 'default' } },
+      { id: 'note1', type: 'note', position: { x: 600, y: 0 }, data: { content: 'Reminder' } },
+      { id: 'c1', type: 'comment', position: { x: 800, y: 0 }, data: { text: 'Review me' } },
+      { id: 'm1', type: 'material', position: { x: 0, y: 200 }, data: { materialType: 'text', content: 'Brief' } },
+      { id: 'm2', type: 'material', position: { x: 200, y: 200 }, data: { materialType: 'image', nodeKind: 'generate', model: 'img-v1' } },
+    ],
+    edges: [
+      { id: 'e1', source: 'm1', target: 'm2' },
+    ],
+  })
+  assert.equal(cleanReport.ok, true)
+  assert.equal(cleanReport.errorCount, 0)
+  assert.equal(cleanReport.warningCount, 0)
+  assert.deepEqual(cleanReport.issues, [])
+
+  const structuralReport = diagnoseWorkflowWorkspace({
+    nodes: [
+      { id: 't_dup', type: 'table', position: { x: 0, y: 0 }, data: {} },
+      { id: 't_dup', type: 'table', position: { x: 50, y: 0 }, data: {} },
+      { id: 'd_cyc', type: 'director', position: { x: 200, y: 0 }, data: {} },
+      { id: 'legacy_gen', type: '', position: { x: 400, y: 0 }, data: { materialType: 'image', nodeKind: 'generate' } },
+      { id: 'out_legacy', type: '', position: { x: 600, y: 0 }, data: { materialType: 'output' } },
+      { id: 'out_typed', type: 'output', position: { x: 800, y: 0 }, data: {} },
+    ],
+    edges: [
+      { id: 'e_bad', source: 't_dup', target: 'missing' },
+      { id: 'e_c1', source: 't_dup', target: 'd_cyc' },
+      { id: 'e_c2', source: 'd_cyc', target: 't_dup' },
+    ],
+  })
+  assert.equal(structuralReport.ok, false)
+  const codes = new Set(structuralReport.issues.map((i) => i.code))
+  assert.ok(codes.has('duplicate-node-id'))
+  assert.ok(codes.has('dangling-edge-target'))
+  assert.ok(codes.has('graph-cycle'))
+  const legacyGenIssues = structuralReport.issues.filter((i) => i.nodeId === 'legacy_gen').map((i) => i.code)
+  assert.ok(legacyGenIssues.includes('orphan-node'))
+  assert.ok(legacyGenIssues.includes('missing-generation-input'))
+  assert.ok(legacyGenIssues.includes('missing-generation-model'))
+  assert.ok(structuralReport.issues.some((i) => i.nodeId === 'out_legacy' && i.code === 'orphan-node'))
+  assert.ok(structuralReport.issues.some((i) => i.nodeId === 'out_typed' && i.code === 'orphan-node'))
+  assert.equal(structuralReport.issues.some((i) => i.nodeId === 't_dup' && i.code === 'missing-generation-model'), false)
+  assert.equal(structuralReport.issues.some((i) => i.nodeId === 'd_cyc' && i.code === 'missing-generation-input'), false)
+})

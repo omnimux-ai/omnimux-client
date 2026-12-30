@@ -11,6 +11,7 @@ import { readScenarioSettings } from '../settings/runtime-mode.js'
 import { registerCreativeBriefRoutes } from '../tools/creative-brief-http.js'
 import { registerWorkbenchHttpRoutes } from '../workbench/http-routes.js'
 import { registerInteractiveConfirmRoutes } from '../tools/interactive-confirm-http.js'
+import { registerAssetTrashRoutes } from '../trash/http-routes.js'
 import { registerBotRoutes } from './bot-http.js'
 import { mountHubHttp } from './http.js'
 import { hubHomeDir } from './paths.js'
@@ -63,6 +64,7 @@ export function mountHostInjectedRoutes(ctx, deps) {
     mailbox,
     creativeBrief,
     interactiveConfirm,
+    assetTrash,
     httpDeps,
     ffmpegResolver,
     sessionModelPreference,
@@ -118,6 +120,12 @@ export function mountHostInjectedRoutes(ctx, deps) {
         interactiveConfirm,
         getConnection: () => ctx.get?.('connection'),
       }), 'omnimux: interactive confirm HTTP')
+    }
+    if (assetTrash) {
+      httpCtx.effect(() => registerAssetTrashRoutes(server, {
+        assetTrash,
+        getConnection: () => ctx.get?.('connection'),
+      }), 'omnimux: asset trash HTTP')
     }
 
     if (sessionFailureTracker) {

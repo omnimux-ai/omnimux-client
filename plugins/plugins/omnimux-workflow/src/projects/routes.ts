@@ -12,7 +12,7 @@
  * 项目库作用域 = 默认库，不再接收 cwd。写操作先过 assertLocalWrite。
  */
 import { randomUUID } from 'node:crypto';
-import { constants, existsSync, mkdirSync, type BigIntStats } from 'node:fs';
+import { constants, existsSync, lstatSync, mkdirSync, type BigIntStats } from 'node:fs';
 import { lstat, mkdir, open, readdir, realpath, rename, stat, unlink, type FileHandle } from 'node:fs/promises';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { mapConcurrent, openRegularFile } from './asyncFiles.ts';
@@ -27,7 +27,7 @@ import {
 } from '../http/helpers';
 import { extensionOf, sniffMimeType } from '../shared/localMedia.ts';
 import { defaultProjectLibrary, displayHomePath, ensureLibraryRoot, resolveVideosDir } from './library';
-import { ProjectPathError, resolveProjectRelPath, resolveSafeProjectPath, toProjectRelativePath } from './paths';
+import { assertProjectWriteSafe, ProjectPathError, resolveProjectRelPath, resolveSafeProjectPath, toProjectRelativePath } from './paths';
 import { createProjectStore, ProjectStoreError, validateTitle, type ProjectStore } from './ProjectStore';
 import { isValidSessionBindingId, type SessionPageStore } from './SessionPageStore';
 import { isEnsureProjectError, type EnsureProjectMode } from './ensureProject';
@@ -35,6 +35,7 @@ import { ensureWorkspaceProjectBound } from './workspaceProjectBinding';
 import { sessionToWorkspaceId } from '../shared/sessionWorkspaceId';
 import type { SourceIdentity, WorkflowImportSelection } from '../workflow/library/importSelection.ts';
 import type { WorkspaceStore } from '../workflow/workspace/WorkspaceStore.ts';
+import type { AssetTrashLike } from '../workflow/trash.ts';
 import { createProjectCoverService, createProjectListCoverService } from './ProjectCoverService.ts';
 import type { MediaRevision } from './mediaRevision.ts';
 
@@ -306,6 +307,8 @@ const STATUS_BY_CODE: Record<string, number> = {
   'unsupported-media': 415,
   'project-not-found': 404,
   'page-not-found': 404,
+  'cannot-delete-last-page': 400,
+  'project-root-missing': 404,
   'project-exists': 409,
   'project-record-invalid': 422,
   'invalid-workspace-dir': 400,
@@ -356,6 +359,7 @@ export function createProjectDispatcher(opts: {
   projectStore?: ProjectStore;
   sessionPageStore?: SessionPageStore;
   emitHubEvent?: (event: { type: string; payload: Record<string, unknown> }) => void;
+  getAssetTrash?: () => AssetTrashLike | undefined;
   workspaceStore?: WorkspaceStore;
   mediaRevision?: (url: string) => string;
   listMediaRevision?: MediaRevision;
@@ -851,18 +855,95 @@ export function createProjectDispatcher(opts: {
           return { status: 400, body: { error: 'invalid-json', message: 'title or active is required' } };
         }
         if (method === 'DELETE') {
-          let removedCanvasId: string | undefined;
-          try {
-            const existing = store.get(projectId);
-            removedCanvasId = existing.pages?.find((p) => p.id === pageId)?.canvasWorkspaceId;
-          } catch (lookupError) {
-            console.debug?.('[omnimux-workflow] delete page pre-lookup warning:', messageOf(lookupError));
+          const existing = store.get(projectId);
+          const existingPages = existing.pages ?? [];
+          const targetPage = existingPages.find((p) => p.id === pageId);
+          if (!targetPage) {
+            throw new ProjectStoreError('page-not-found', `page ${pageId} not found in project ${projectId}`);
+          }
+          if (existingPages.length <= 1) {
+            throw new ProjectStoreError('cannot-delete-last-page', '项目至少需要保留一个创作页');
+          }
+          const bodyObj = req.body && typeof req.body === 'object' ? req.body as { sessionId?: unknown } : null;
+          const rawSessionId = bodyObj?.sessionId ?? url.searchParams.get('sessionId');
+          const sessionId = isValidSessionBindingId(rawSessionId) ? rawSessionId.trim() : null;
+          let canvasSnapshot = null;
+          if (opts.workspaceStore) {
+            try {
+              canvasSnapshot = opts.workspaceStore.get(targetPage.canvasWorkspaceId);
+            } catch {
+              canvasSnapshot = null;
+            }
+          }
+          const trash = opts.getAssetTrash?.();
+          let trashedId: string | null = null;
+          if (trash && typeof trash.moveToTrash === 'function') {
+            const moved = await trash.moveToTrash({
+              kind: 'creation_page',
+              sourcePlugin: 'omnimux-workflow',
+              originalId: targetPage.id,
+              title: targetPage.title,
+              subtitle: existing.title,
+              category: 'creation_page',
+              payload: {
+                projectId: existing.id,
+                projectPath: existing.path,
+                page: targetPage,
+                canvasSnapshot,
+              },
+            });
+            trashedId = moved?.item?.id ?? null;
           }
           const updated = store.removePage(projectId, pageId);
-          if (removedCanvasId) {
-            opts.sessionPageStore?.removeByCanvasWorkspaceId(removedCanvasId);
+          if (opts.workspaceStore) {
+            try {
+              opts.workspaceStore.removeFromProject(existing.path, targetPage.canvasWorkspaceId);
+            } catch (removeError) {
+              console.debug?.('[omnimux-workflow] deleted page project canvas cleanup warning:', messageOf(removeError));
+            }
+            try {
+              opts.workspaceStore.remove(targetPage.canvasWorkspaceId);
+            } catch (removeError) {
+              console.debug?.('[omnimux-workflow] deleted page home canvas cleanup warning:', messageOf(removeError));
+            }
           }
-          return { status: 200, body: { project: updated } };
+          opts.sessionPageStore?.removeByCanvasWorkspaceId(targetPage.canvasWorkspaceId);
+          const nextPage = updated.pages?.find((p) => p.id === updated.activePageId)
+            ?? updated.pages?.[0]
+            ?? null;
+          if (sessionId && nextPage && opts.sessionPageStore && !opts.sessionPageStore.get(sessionId)) {
+            const binding = opts.sessionPageStore.set({
+              sessionId,
+              projectId: updated.id,
+              projectPath: updated.path,
+              pageId: nextPage.id,
+              canvasWorkspaceId: nextPage.canvasWorkspaceId,
+            });
+            opts.emitHubEvent?.({
+              type: 'omnimux:workflow:session-page-changed',
+              payload: {
+                sessionId,
+                projectId: updated.id,
+                projectPath: updated.path,
+                pageId: nextPage.id,
+                pageTitle: nextPage.title,
+                canvasWorkspaceId: nextPage.canvasWorkspaceId,
+                openCanvas: false,
+                source: 'http',
+                updatedAt: binding.updatedAt,
+              },
+            });
+          }
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              trashedId,
+              project: updated,
+              nextPage,
+              nextWorkspaceId: nextPage?.canvasWorkspaceId ?? null,
+            },
+          };
         }
         return { status: 404, body: { error: 'not-found', message: 'unknown route' } };
       }
@@ -1152,19 +1233,62 @@ export function createProjectDispatcher(opts: {
             return { status: 400, body: { error: 'invalid-mode', message: 'DELETE mode must be purge when provided' } };
           }
           const purge = mode === 'purge';
-          // B4 顺序：先只读收集画布 id，再摘项目档案；档案摘除失败时 home canvas
-          // 必须原样保留（不会出现「项目还在、画布已删」的中间态）。
+          // 先只读收集项目档案与画布快照，放入统一垃圾箱成功后再摘除项目档案。
           const canvasIds: string[] = [];
-          if (purge && opts.workspaceStore) {
-            try {
-              const record = store.get(id);
-              for (const page of record.pages ?? []) {
-                const wsId = typeof page.canvasWorkspaceId === 'string' ? page.canvasWorkspaceId.trim() : '';
-                if (wsId !== '') canvasIds.push(wsId);
+          const canvases: unknown[] = [];
+          let recordSnapshot: ReturnType<ProjectStore['get']> | null = null;
+          try {
+            recordSnapshot = store.get(id);
+            for (const page of recordSnapshot.pages ?? []) {
+              const wsId = typeof page.canvasWorkspaceId === 'string' ? page.canvasWorkspaceId.trim() : '';
+              if (wsId === '') continue;
+              canvasIds.push(wsId);
+              if (purge && opts.workspaceStore) {
+                try {
+                  canvases.push(opts.workspaceStore.get(wsId));
+                } catch {
+                  // Canvas may not be persisted on disk yet.
+                }
               }
-            } catch {
-              // 档案不可读：交给 store.remove 抛语义化错误。
             }
+          } catch (lookupError) {
+            console.debug?.('[omnimux-workflow] delete project pre-lookup warning:', messageOf(lookupError));
+          }
+          const trash = opts.getAssetTrash?.();
+          let trashedId: string | null = null;
+          if (recordSnapshot && trash && typeof trash.moveToTrash === 'function') {
+            const dotOmnimuxDir = join(recordSnapshot.path, '.omnimux');
+            const assetsJsonPath = join(dotOmnimuxDir, 'assets.json');
+            let canStageAssetsJson = false;
+            if (purge && existsSync(assetsJsonPath)) {
+              try {
+                assertProjectWriteSafe(assetsJsonPath, recordSnapshot.path);
+                const dirSt = lstatSync(dotOmnimuxDir);
+                const fileSt = lstatSync(assetsJsonPath);
+                canStageAssetsJson = dirSt.isDirectory() && !dirSt.isSymbolicLink() && fileSt.isFile() && !fileSt.isSymbolicLink();
+              } catch (stageCheckError) {
+                console.debug?.('[omnimux-workflow] assets.json staging check skipped:', messageOf(stageCheckError));
+              }
+            }
+            const moved = await trash.moveToTrash({
+              kind: 'project',
+              sourcePlugin: 'omnimux-workflow',
+              originalId: recordSnapshot.id,
+              title: recordSnapshot.title,
+              subtitle: `${recordSnapshot.pages?.length ?? 0} 个创作页`,
+              category: 'project',
+              ...(canStageAssetsJson ? {
+                trustedRoot: dotOmnimuxDir,
+                stagedFiles: [{ sourcePath: assetsJsonPath, relPath: 'assets.json' }],
+              } : {}),
+              payload: {
+                record: recordSnapshot,
+                wasExternal: !store.isInsideLibrary(recordSnapshot.path),
+                wasPurge: purge,
+                canvases,
+              },
+            });
+            trashedId = moved?.item?.id ?? null;
           }
           store.remove(id, { purge });
           if (purge && opts.workspaceStore) {
@@ -1172,12 +1296,17 @@ export function createProjectDispatcher(opts: {
             for (const wsId of canvasIds) {
               try {
                 opts.workspaceStore.remove(wsId);
-              } catch {
-                // 画布可能已不在或由外部管理：保留孤儿但不回滚已删除的项目档案。
+              } catch (removeError) {
+                console.debug?.('[omnimux-workflow] home canvas cleanup warning:', messageOf(removeError));
               }
             }
           }
-          return { status: 200, body: { ok: true } };
+          if (opts.sessionPageStore) {
+            for (const wsId of canvasIds) {
+              opts.sessionPageStore.removeByCanvasWorkspaceId(wsId);
+            }
+          }
+          return { status: 200, body: { ok: true, trashedId } };
         }
         return { status: 404, body: { error: 'not-found', message: 'unknown route' } };
       }

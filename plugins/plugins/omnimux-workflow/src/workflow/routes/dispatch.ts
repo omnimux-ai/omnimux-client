@@ -11,6 +11,7 @@ import type { ProjectAssetsStore } from '../workspace/ProjectAssetsStore';
 import type { TemplateStore } from '../templates/TemplateStore.ts';
 import type { ProjectStore } from '../../projects/ProjectStore';
 import type { SessionPageStore } from '../../projects/SessionPageStore';
+import type { AssetTrashLike } from '../trash.ts';
 
 import type { WorkflowImportSelection } from '../library/importSelection.ts';
 import type { GenerationPreferencesStore } from '../workspace/GenerationPreferencesStore.ts';
@@ -44,6 +45,8 @@ export interface WorkflowDispatcherDeps {
   sessionPageStore?: SessionPageStore;
   /** Optional Hub event emitter for broadcasting session page updates. */
   emitHubEvent?: (event: { type: string; payload: Record<string, unknown> }) => void;
+  /** Optional Hub unified Asset Trash seam. */
+  getAssetTrash?: () => AssetTrashLike | undefined;
   /** Project root for asset writes and a dispatcher-created store's media reads. */
   resolveAssetsRoot?: (workspaceId: string) => { path: string } | null;
   /**

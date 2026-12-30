@@ -74,6 +74,7 @@ export interface WorkflowAgentDeps {
   projectStore?: import('../../projects/ProjectStore.ts').ProjectStore;
   sessionPageStore?: import('../../projects/SessionPageStore.ts').SessionPageStore;
   emitHubEvent?: (event: { type: string; payload: Record<string, unknown> }) => void;
+  getAssetTrash?: () => import('../trash.ts').AssetTrashLike | undefined;
   assetsStore?: import('../workspace/ProjectAssetsStore.ts').ProjectAssetsStore;
   fetchLibraryDetail?: import('../workspace/ProjectAssetsStore.ts').FetchLibraryDetail;
   resolveSessionWorkspaceDir?: (sessionId: string) => string | undefined;

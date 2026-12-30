@@ -1230,8 +1230,37 @@ export function createLibraryStore(opts = {}) {
     })
   }
 
+  function getRaw(idOrHandle) {
+    const key = str(idOrHandle)
+    const found = state.assets.find((asset) => asset.id === key || asset.handle === key)
+    return found ? structuredClone(found) : null
+  }
+
+  function restoreRecord(record) {
+    if (!record || typeof record !== 'object' || typeof record.id !== 'string' || !record.id.trim()) {
+      throw new AssetsError('invalid-record', 'invalid asset record for restore')
+    }
+    const existingById = state.assets.find((asset) => asset.id === record.id)
+    if (existingById) return viewOf(existingById, fs, vaultRoot)
+    const cloned = structuredClone(record)
+    const baseHandle = str(cloned.handle || cloned.name).trim() || cloned.id
+    let candidateHandle = baseHandle
+    let suffix = 2
+    while (state.assets.some((asset) => asset.type === cloned.type && asset.handle === candidateHandle)) {
+      candidateHandle = `${baseHandle} (${suffix})`
+      suffix += 1
+    }
+    cloned.handle = candidateHandle
+    cloned.updated_at = new Date().toISOString()
+    if (!Array.isArray(cloned.files)) cloned.files = []
+    state.assets.push(cloned)
+    state.revision += 1
+    persist()
+    return viewOf(cloned, fs, vaultRoot)
+  }
+
   return {
-    list, get, getView, findBySource, add, appendFiles, update, remove, migrateMappings, revision,
+    list, get, getRaw, getView, findBySource, add, appendFiles, update, remove, restoreRecord, migrateMappings, revision,
     listFileEntries, resolvePreview, resolveEntryPath, resolveTextTarget, readTextFile, writeTextFile,
     paths: { dir: vaultRoot, filesDir, textVersionsDir, trustedRoot },
   }

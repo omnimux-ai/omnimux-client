@@ -697,38 +697,181 @@ test('Pro mode wraps >320px loop tooltip without truncation and opens Manage tra
     assert.ok(zhLoopTip.height >= 28, `ZH loop tooltip should wrap across multiple lines: ${zhLoopTip.height}`);
     if (shotsDir) await page.screenshot({ path: join(shotsDir, 'verify-pro-760-loop-multiline.png'), clip: { x: 0, y: 0, width: 760, height: 700 } });
 
-    // Match viewport width to 1040px non-fullscreen pane so the 720px advanced timeline popover
-    // clamps against the editor right edge (popover.tsx omits collisionBoundary for narrow split panes).
-    await page.setViewportSize({ width: 1040, height: 800 });
-    await page.evaluate(() => {
-      document.getElementById('studio').style.width = '1040px';
-    });
-    await page.waitForTimeout(200);
+    // Keep host viewport at 1200x800 while the editor pane stays 760x700 so Radix Popover
+    // must clamp against the editor container instead of the wider host window.
+    const measureInPane = async (locator, label) => locator.evaluate((el, tag) => {
+      const root = document.querySelector('#studio .openreel-studio-root');
+      const r = root.getBoundingClientRect();
+      const b = el.getBoundingClientRect();
+      return {
+        tag,
+        rr: { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height },
+        el: {
+          l: b.left, r: b.right, t: b.top, b: b.bottom, w: b.width, h: b.height,
+          scrollW: el.scrollWidth, clientW: el.clientWidth,
+        },
+      };
+    }, label);
 
+    const assertInPane = (m, pad = 4) => {
+      assert.ok(m.el.l >= m.rr.l + pad - 0.5, `${m.tag} left overflows pane: ${JSON.stringify(m)}`);
+      assert.ok(m.el.r <= m.rr.r - pad + 0.5, `${m.tag} right overflows pane: ${JSON.stringify(m)}`);
+      assert.ok(m.el.t >= m.rr.t - 0.5, `${m.tag} top overflows pane: ${JSON.stringify(m)}`);
+      assert.ok(m.el.b <= m.rr.b + 0.5, `${m.tag} bottom overflows pane: ${JSON.stringify(m)}`);
+      assert.ok(m.el.scrollW <= m.el.clientW + 1, `${m.tag} overflows horizontally: ${JSON.stringify(m)}`);
+    };
+
+    const assertNoVerticalClip = async (label) => {
+      const check = await studio.evaluate((el, tag) => {
+        const pop = el.querySelector('[role="dialog"][aria-label="更多时间工具"]');
+        const adv = pop?.querySelector('.workspace-timeline-advanced');
+        const zoom = pop?.querySelector('.workspace-timeline-advanced-zoom');
+        if (!pop || !adv || !zoom) return null;
+        const r = el.getBoundingClientRect();
+        const pb = pop.getBoundingClientRect();
+        const zb = zoom.getBoundingClientRect();
+        return {
+          tag,
+          advScrollH: adv.scrollHeight,
+          advClientH: adv.clientHeight,
+          pop: { l: pb.left, r: pb.right, t: pb.top, b: pb.bottom },
+          zoom: { l: zb.left, r: zb.right, t: zb.top, b: zb.bottom },
+          pane: { l: r.left, r: r.right, t: r.top, b: r.bottom },
+        };
+      }, label);
+      assert.ok(check, `${label}: expected popover, advanced wrapper, and zoom slider`);
+      assert.ok(check.advScrollH <= check.advClientH + 1, `${label}: vertical clip inside .workspace-timeline-advanced: ${JSON.stringify(check)}`);
+      assert.ok(check.zoom.t >= check.pop.t - 0.5 && check.zoom.b <= check.pop.b + 0.5, `${label}: zoom slider clipped vertically: ${JSON.stringify(check)}`);
+      assert.ok(check.zoom.l >= check.pop.l - 0.5 && check.zoom.r <= check.pop.r + 0.5, `${label}: zoom slider clipped horizontally: ${JSON.stringify(check)}`);
+      assert.ok(check.zoom.l >= check.pane.l - 0.5 && check.zoom.r <= check.pane.r + 0.5, `${label}: zoom slider outside pane: ${JSON.stringify(check)}`);
+      return check;
+    };
+
+    const assertOpaqueBg = (bg, label) => {
+      assert.ok(bg && !bg.includes('/') && !bg.startsWith('rgba(') && bg !== 'transparent', `${label} background must be opaque, got ${bg}`);
+    };
+
+    const waitForStudioState = async ({ theme, width }) => {
+      await page.waitForFunction(
+        ({ expectedTheme, expectedWidth }) => {
+          const root = document.querySelector('#studio .openreel-studio-root');
+          if (!root) return false;
+          if (expectedTheme && root.getAttribute('data-theme') !== expectedTheme) return false;
+          if (expectedWidth && Math.round(root.getBoundingClientRect().width) !== expectedWidth) return false;
+          return true;
+        },
+        { expectedTheme: theme, expectedWidth: width },
+        { timeout: 3000 },
+      );
+    };
+
+    const waitForSettledRect = async (locator) => {
+      const handle = await locator.elementHandle();
+      assert.ok(handle, 'Expected visible element handle for geometry settle check');
+      try {
+        await page.waitForFunction(
+          (el) => {
+            if (!el.isConnected) return false;
+            const style = getComputedStyle(el);
+            if (parseFloat(style.opacity) < 0.99) return false;
+            const r = el.getBoundingClientRect();
+            const sig = [r.left, r.right, r.top, r.bottom, r.width, r.height].map((n) => n.toFixed(2)).join(',');
+            const prev = el.__clipSettledSig;
+            el.__clipSettledSig = sig;
+            return sig === prev && r.width > 0 && r.height > 0;
+          },
+          handle,
+          { timeout: 3000 },
+        );
+      } finally {
+        await handle.evaluate((el) => { delete el.__clipSettledSig; });
+        await handle.dispose();
+      }
+    };
+
+    await waitForStudioState({ theme: 'dark', width: 760 });
     const moreBtn = studio.locator('button[aria-label="更多时间工具"]').first();
     await moreBtn.click();
+    const morePopover = studio.locator('[role="dialog"][aria-label="更多时间工具"]').first();
+    await morePopover.waitFor({ state: 'visible', timeout: 3000 });
+    await waitForSettledRect(morePopover);
+    const more760 = await measureInPane(morePopover, 'morePopover 760px dark');
+    assertInPane(more760, 4);
+    const clip760 = await assertNoVerticalClip('morePopover 760px dark');
+    const darkMoreBg = await morePopover.evaluate((el) => getComputedStyle(el).backgroundColor);
+    assertOpaqueBg(darkMoreBg, 'morePopover 760px dark');
+
     const layersBtn = studio.locator('button[aria-label="管理轨道图层"]').first();
     await layersBtn.waitFor({ state: 'visible', timeout: 3000 });
+    const layersBtn760 = await measureInPane(layersBtn, 'layersBtn 760px dark');
+    assertInPane(layersBtn760, 0);
     await layersBtn.hover();
-    assert.match((await readTooltipInBounds(page, studio, 'Manage track layers')).text, /管理轨道图层/);
+    assert.match((await readTooltipInBounds(page, studio, 'Manage track layers 760px')).text, /管理轨道图层/);
+    if (shotsDir) await page.screenshot({ path: join(shotsDir, 'verify-pro-760-more-tools-popover.png'), clip: { x: 0, y: 0, width: 760, height: 700 } });
 
     await layersBtn.click();
-    const layersPopover = studio.locator('[aria-label="轨道图层"]').first();
+    const layersPopover = studio.locator('[role="dialog"][aria-label="轨道图层"]').first();
     await layersPopover.waitFor({ state: 'visible', timeout: 3000 });
+    await waitForSettledRect(layersPopover);
     assert.equal(await layersBtn.getAttribute('data-state'), 'open', 'PopoverTrigger must retain data-state="open" inside ClipTooltip');
+    const layers760 = await measureInPane(layersPopover, 'layersPopover 760px dark');
+    assertInPane(layers760, 4);
+    const layers760Bg = await layersPopover.evaluate((el) => getComputedStyle(el).backgroundColor);
+    assertOpaqueBg(layers760Bg, 'layersPopover 760px dark');
+    if (shotsDir) await page.screenshot({ path: join(shotsDir, 'verify-pro-760-track-layers-popover.png'), clip: { x: 0, y: 0, width: 760, height: 700 } });
 
     await page.keyboard.press('Escape');
     await layersPopover.waitFor({ state: 'hidden', timeout: 3000 });
     // Closing the inner popover restores focus to layersBtn and opens its tooltip;
     // Escape dismisses stacked layers top-down (inner popover -> tooltip -> outer popover).
-    const layersFocusTip = studio.locator('[role="tooltip"]').first();
+    const layersFocusTip = studio.locator('.clip-tooltip-content').filter({ hasText: /管理轨道图层/ }).first();
     await layersFocusTip.waitFor({ state: 'visible', timeout: 3000 });
     await page.keyboard.press('Escape');
     await layersFocusTip.waitFor({ state: 'hidden', timeout: 3000 });
     await page.keyboard.press('Escape');
     await layersBtn.waitFor({ state: 'hidden', timeout: 3000 });
+    await morePopover.waitFor({ state: 'hidden', timeout: 3000 });
 
-    t.diagnostic(JSON.stringify({ enLoopTip, zhLoopTip }));
+    // Light theme at 760x700 inside 1200x800 viewport (toggle host theme attribute as Test 2 does)
+    await page.evaluate(() => document.body.removeAttribute('data-ds-dark-theme'));
+    await waitForStudioState({ theme: 'light', width: 760 });
+    await moreBtn.click();
+    await morePopover.waitFor({ state: 'visible', timeout: 3000 });
+    await waitForSettledRect(morePopover);
+    const more760Light = await measureInPane(morePopover, 'morePopover 760px light');
+    assertInPane(more760Light, 4);
+    const clip760Light = await assertNoVerticalClip('morePopover 760px light');
+    const lightMoreBg = await morePopover.evaluate((el) => getComputedStyle(el).backgroundColor);
+    assertOpaqueBg(lightMoreBg, 'morePopover 760px light');
+    assert.notEqual(lightMoreBg, darkMoreBg, `Light-mode popover background must change from dark (${darkMoreBg} -> ${lightMoreBg})`);
+    if (shotsDir) await page.screenshot({ path: join(shotsDir, 'verify-pro-light-760-more-tools-popover.png'), clip: { x: 0, y: 0, width: 760, height: 700 } });
+    await page.keyboard.press('Escape');
+    await morePopover.waitFor({ state: 'hidden', timeout: 3000 });
+
+    // Narrow 560x700 split pane inside 1200x800 viewport (dark theme restored)
+    await page.evaluate(() => {
+      document.body.setAttribute('data-ds-dark-theme', '');
+      document.getElementById('studio').style.width = '560px';
+    });
+    await waitForStudioState({ theme: 'dark', width: 560 });
+    await moreBtn.scrollIntoViewIfNeeded();
+    await moreBtn.click();
+    await morePopover.waitFor({ state: 'visible', timeout: 3000 });
+    await waitForSettledRect(morePopover);
+    const more560 = await measureInPane(morePopover, 'morePopover 560px dark');
+    assert.ok(more560.el.w <= 537, `560px popover exceeded calc(100cqi - 24px): ${JSON.stringify(more560)}`);
+    assertInPane(more560, 4);
+    const clip560 = await assertNoVerticalClip('morePopover 560px dark');
+    const dark560Bg = await morePopover.evaluate((el) => getComputedStyle(el).backgroundColor);
+    assertOpaqueBg(dark560Bg, 'morePopover 560px dark');
+    assert.equal(dark560Bg, darkMoreBg, `560px dark popover background must match 760px dark (${darkMoreBg} vs ${dark560Bg})`);
+    const layersBtn560 = await measureInPane(layersBtn, 'layersBtn 560px dark');
+    assertInPane(layersBtn560, 0);
+    if (shotsDir) await page.screenshot({ path: join(shotsDir, 'verify-pro-560-more-tools-popover.png'), clip: { x: 0, y: 0, width: 560, height: 700 } });
+    await page.keyboard.press('Escape');
+    await morePopover.waitFor({ state: 'hidden', timeout: 3000 });
+
+    t.diagnostic(JSON.stringify({ enLoopTip, zhLoopTip, more760, clip760, layers760, layers760Bg, more760Light, clip760Light, darkMoreBg, lightMoreBg, more560, clip560, dark560Bg }));
   } finally {
     await page.close();
   }

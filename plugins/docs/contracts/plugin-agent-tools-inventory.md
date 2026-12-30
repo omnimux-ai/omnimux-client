@@ -205,7 +205,7 @@ superseded_by: null
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
 | 项目会话列出当前项目的创作页画布并标注当前会话绑定与其他会话软占用（`otherSessionIds` / `otherSessionCount`），有项目库和工作目录但未匹配项目时按会话查找，否则列出全部工作区。工具可用 `include_executions` 附带 Host 全局最近 5 条执行概览，不按当前项目过滤 | `GET /omnimux-workflow/api/workspaces` 列出全部工作区，不含执行记录 | `workflow_list` | L1 | `Implemented` | 否 |
-| 按会话独立管理项目创作页（`list` / `current` / `switch` / `create` / `rename`），暴露软占用信息（`otherSessionIds` / `otherSessionCount`），仅写入宿主会话绑定并在后台静默排队开画布，不覆写项目共享默认页 | `GET/PUT /omnimux-workflow/api/sessions/:sessionId/canvas-page`、`GET/POST /omnimux-workflow/api/workspaces/:id/project-pages`、`PATCH /omnimux-workflow/api/workspaces/:id/project-pages/:pageId` | `workflow_page` | L1 | `Implemented` | 否 |
+| 按会话独立管理项目创作页（`list` / `current` / `switch` / `create` / `rename` / `delete`），暴露软占用信息（`otherSessionIds` / `otherSessionCount`），仅写入宿主会话绑定并在后台静默排队开画布，不覆写项目共享默认页；`delete` 需 `confirm=true`、移入统一垃圾箱并禁止删除最后一页 | `GET/PUT /omnimux-workflow/api/sessions/:sessionId/canvas-page`、`GET/POST /omnimux-workflow/api/workspaces/:id/project-pages`、`PATCH/DELETE /omnimux-workflow/api/workspaces/:id/project-pages/:pageId` | `workflow_page` | L1 | `Implemented` | 否 |
 | 执行工作区或指定节点，使用与界面相同的[线路检查](canvas-generation.md#执行和恢复)。已受理任务按原标识恢复。用 `execution_id` 查询或等待已有执行；支持传入 `max_parallel`（1 到 16 整数，默认随工作区默认 4）覆盖单次运行并行度，以及 `dry_run`、`max_points`、`allow_unknown_cost` 做生前子图预算估算与拦截；就绪拒绝、终态失败与 `nodes[]` 摘要携带可选结构化 `errorDetail`（含 `model`/`group`/`operation`/`supportedOperations`/`suggestedGroups`/`pricing`） | 顶部「运行」及节点生成按钮 / `POST /workspaces/:id/executions` | `workflow_run` | L1 | `Implemented` | 否 |
 | 获取画布快照。用 `node_id` 查询指定节点及其分组生成选项；用 `include_diagnostics: true` 执行零 LLM 确定性图诊断 | 画布加载与节点配置 | `workflow_snapshot` | L1 | `Implemented` | 否 |
 | 创建新工作区与画布；支持可选 `max_parallel`（1 到 16 整数，默认 4）、`bind`（默认仅绑定当前会话）与 `open_canvas` | 新建工作区按钮 | `workflow_create` | L1 | `Implemented` | 否 |
@@ -386,14 +386,14 @@ superseded_by: null
 | 主对话或群成员会话可发起或分叉当前 Bot 的后台任务（≤60% 上下文且同目录自动分叉，支持额外 `workdir` 审批），完成后向核验过的目标回报。群成员退出或原目标失效时保留任务结果，不改投私聊 | Bots → 新建后台任务 / `POST /omnimux/bots` (`createTask`) | `omnimux_bot_start_task` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 主对话或群成员会话向本 Bot 在当前对话中的后台任务继续投递（支持 `mode`：`queue` 排队 / `steer` 插话 / `interrupt` 仅打断当前回合再转向并保留运行中作业与收件箱），保留活跃子进程。普通委派先保存修订，调度器在原轮结束且允许继续时投递。相同请求重试核对原修订，其他后台任务核对原生会话回执 | 后台任务面板 → 继续发送 / `POST /omnimux/bots/tasks/:taskId/send`（可选 `requestId`、`mode`） | `omnimux_bot_task_send` | L1 | `Implemented` | 否 |
 | 主对话或群成员会话可停止本 Bot 在当前对话中的后台任务，清理待决审批与子进程并唤醒等待父任务 | 后台任务面板 → 停止任务 / `POST /omnimux/bots/tasks/:taskId/stop` | `omnimux_bot_task_stop` | L1 | `Implemented` | 否 |
-| 主对话或群成员会话可列出本 Bot 在当前对话中的任务 ID、标题、状态与开始时间 | 后台任务列表 / `GET /omnimux/bots/tasks` | `omnimux_bot_task_list` | L2 | `Implemented` | 否 |
+| 主对话或群成员会话可列出本 Bot 在当前对话中的任务 ID、标题、状态、开始时间，以及协调库中的活跃委派阶段、阻塞原因与超时等待告警（无委派时保持原输出，按会话与隐私作用域过滤） | 后台任务列表 / `GET /omnimux/bots/tasks` | `omnimux_bot_task_list` | L2 | `Implemented` | 否 |
 | 主对话或群成员会话可分页读取本 Bot 在当前对话中的后台任务最新回复或持久化报告 | 后台任务详情 → 读取报告 / `GET /omnimux/bots/tasks/:taskId/report` | `omnimux_bot_task_read` | L2 | `Implemented` | 否 |
 | 向非隐私 Bot 委派任务并拒绝环路。Bot 私聊与后台任务调用须显式传入 `deliver_to`（`me` 或 `user`），群聊省略该参数并固定按群内返回处理。返回调用方时登记等待，忙时独立后台会话绑定完成再投递。普通委派区分排队、已接收、持久化未确认、待核验和终态，同一 `request_id` 重试返回原回执。空闲时按原投递补记漏收的终态和嵌套报告。工具效果不明时保留待核验及新修订，向普通调用方发送去重提醒。群内委派的 15 秒等待上限包含成员排队时间，超时返回 `working` | 调度视图 → 1v1 委派 / `coordination.sqlite` | `omnimux_bot_delegate` | L1 | `Implemented` | 否 |
 | 受托方向发起方反问时先登记等待，保留原投递直至回合结束。工具结果不明时即使已有答复也要先核验。独立后台委派只允许绑定后的任务会话反问 | 调度视图 → 等待追问 / `coordination.sqlite` | `omnimux_bot_ask_back` | L1 | `Implemented` | 否 |
 | 保存协作任务的反问答复，按目标工单实际状态返回执行中、排队、待核验、失败或仍在等待等反馈 | 调度视图 → 回复追问 / `coordination.sqlite` | `omnimux_bot_answer_work` | L1 | `Implemented` | 否 |
 | 取消正在执行或等待中的协作委派链并在必要时通知等待方 | 调度视图 → 取消协作 / `POST /omnimux/bots/works/:workId/cancel` | `omnimux_bot_cancel_work` | L1 | `Implemented` | 否 |
 | 向团队成员投递零唤醒静默便签（仅在目标下次真实唤醒首步附带） | 调度视图 → 静默便签 / `coordination.sqlite` | `omnimux_bot_note` | L1 | `Implemented` | 否 |
-| 列出团队全部 Bot（隐私 Bot 对他人脱敏占位）、实时状态、分组与可见群聊；指定 `bot` 时返回完整配置、所属群聊与未截断岗位指令 | Bots 列表 / `GET /omnimux/bots/state`、`GET /omnimux/bots/bots/:id` | `omnimux_bot_list` | L2 | `Implemented` | 否 |
+| 列出团队全部 Bot（隐私 Bot 对他人脱敏占位）、实时状态、分组、可见群聊与活跃委派摘要；指定 `bot` 时返回完整配置、所属群聊与未截断岗位指令；指定 `work` 时按编号或单号查询委派阶段与排队阻塞（对隐私或不存在工单统一拒绝） | Bots 列表 / `GET /omnimux/bots/state`、`GET /omnimux/bots/bots/:id` | `omnimux_bot_list` | L2 | `Implemented` | 否 |
 | 仅主 Bot 可用：创建新 Bot（名称、角色、指令、可选模型/思考强度、剪影头像编码、目录、技能目录与开场简报；省略头像时自动生成）并返回已生效配置摘要 | 新建 Bot / `POST /omnimux/bots/bots` | `omnimux_bot_create` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 修改自身或（主 Bot）非隐私 Bot 的名称、角色、颜色、剪影头像、指令、模型、思考强度、目录与技能来源目录并返回已生效配置摘要 | Bot 设置与编辑 / `PATCH /omnimux/bots/bots/:id` | `omnimux_bot_update` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 仅主 Bot 可用：立即中止目标非隐私 Bot 的运行回合或后台任务并静默记录原因 | 停止 Bot / `POST /omnimux/bots/bots/:id/stop` | `omnimux_bot_stop` | L1 | `Implemented` | 否 |

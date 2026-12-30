@@ -54,6 +54,7 @@ import { createDirectorSessionFactory } from './director/directorSession.ts';
 import { createDirectorHost } from './director/directorHost.ts';
 import { createDirectorOperations } from './director/directorOperations.ts';
 import { createWorkflowRewindProvider } from './rewindProvider.ts';
+import { registerWorkflowTrashRestorers, type AssetTrashLike } from './trash.ts';
 import { registerWorkflowSkills, type WorkflowSkillContextLike } from './workflowSkills.ts';
 import type { AgentSeatContext } from './agent/agentTools';
 // Installs the same pure catalog line resolver as the canvas bundle.
@@ -202,6 +203,7 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
     projectStore,
     sessionPageStore,
     emitHubEvent,
+    getAssetTrash: () => (typeof ctx.get === 'function' ? ctx.get('assetTrash') : undefined) as AssetTrashLike | undefined,
     resolveAssetsRoot,
     // Issue #2104：客户端打开创作画布前按会话问「这个工作区属于哪个项目」，
     // 缺失即登记，保证工作区始终有项目。
@@ -324,6 +326,33 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
     mountRewindProvider(ctx as Parameters<typeof mountRewindProvider>[0]);
   }
 
+  const mountTrashRestorers = (trashCtx: { assetTrash?: unknown; get?: (name: string) => unknown; effect?: (fn: () => () => void, label?: string) => void }) => {
+    const assetTrash = (trashCtx.assetTrash ?? trashCtx.get?.('assetTrash')) as AssetTrashLike | undefined;
+    if (!assetTrash || typeof assetTrash.registerRestorer !== 'function') return;
+    const mount = () => {
+      const disposeRestorers = registerWorkflowTrashRestorers({
+        assetTrash,
+        projectStore,
+        store,
+        emitHubEvent,
+      });
+      disposers.push(disposeRestorers);
+      return disposeRestorers;
+    };
+    if (typeof trashCtx.effect === 'function') {
+      trashCtx.effect(mount, 'omnimux-workflow: asset trash restorers');
+    } else if (typeof ctx.effect === 'function') {
+      ctx.effect(mount, 'omnimux-workflow: asset trash restorers');
+    } else {
+      mount();
+    }
+  };
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['assetTrash'], (inner) => mountTrashRestorers(inner as Parameters<typeof mountTrashRestorers>[0]));
+  } else {
+    mountTrashRestorers(ctx as Parameters<typeof mountTrashRestorers>[0]);
+  }
+
   const mountHttp = (httpCtx: { webServer?: WebServer }) => {
     const webServer = httpCtx.webServer;
     if (!webServer || typeof webServer.register !== 'function') return;
@@ -382,6 +411,7 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
           projectStore,
           sessionPageStore,
           emitHubEvent,
+          getAssetTrash: () => (typeof ctx.get === 'function' ? ctx.get('assetTrash') : undefined) as AssetTrashLike | undefined,
           assetsStore,
           fetchLibraryDetail: libraryHttp.fetchLibraryDetail,
           resolveSessionWorkspaceDir: readSessionWorkspaceDir,

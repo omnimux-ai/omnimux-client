@@ -2,6 +2,7 @@ import { createProductsDispatcher, registerProductsRoutes } from './http-routes.
 import { importProductFromUrl } from './link-importer.js'
 import { createLibraryStore, listViewOf, ProductsError } from './library.js'
 import { cleanupRemovedManagedMedia, copyProductMediaList } from './local-media-ingest.js'
+import { moveProductToTrash, registerProductsTrashRestorer } from './trash.js'
 import { createProductMediaProvider, resolveProductManagedMedia } from './media-provider.js'
 import { resolveProductsPaths } from './paths.js'
 import { persistProductImages } from './product-images.js'
@@ -97,6 +98,17 @@ export function apply(ctx) {
   }
   if (typeof ctx.inject === 'function') ctx.inject(['mediaResolver'], mountMediaProvider)
   else mountMediaProvider(ctx)
+
+  const mountTrashRestorer = (trashCtx) => {
+    const assetTrash = trashCtx.assetTrash ?? trashCtx.get?.('assetTrash')
+    if (!assetTrash || typeof assetTrash.registerRestorer !== 'function') return
+    const mount = () => registerProductsTrashRestorer({ assetTrash, library, paths })
+    if (typeof trashCtx.effect === 'function') trashCtx.effect(mount, 'omnimux-products: asset trash restorer')
+    else if (typeof ctx.effect === 'function') ctx.effect(mount, 'omnimux-products: asset trash restorer')
+    else mount()
+  }
+  if (typeof ctx.inject === 'function') ctx.inject(['assetTrash'], mountTrashRestorer)
+  else mountTrashRestorer(ctx)
   // The host context rides along so the link importer can reach the hub seams
   // (`headlessSkill`, `omnimux_page_fetch`, `omnimux_social_data`) lazily, at request time.
   //
@@ -295,13 +307,17 @@ export function apply(ctx) {
         throw new ProductsError('confirmation-required', 'products_delete is destructive; confirm must be explicitly true')
       }
       const id = typeof safe.id === 'string' ? safe.id : ''
-      const existing = library.get(id)
-      if (!existing) throw new ProductsError('product-not-found', `no product ${id}`)
-      library.remove(existing.id)
-      if (existing.media?.length) {
-        await cleanupRemovedManagedMedia(existing.media, { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot })
+      const { raw, trashedId } = await moveProductToTrash({
+        assetTrash: ctx.get?.('assetTrash'),
+        library,
+        paths,
+        id,
+      })
+      library.remove(raw.id)
+      if (raw.media?.length) {
+        await cleanupRemovedManagedMedia(raw.media, { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot })
       }
-      return { ok: true, id: existing.id, deleted: true }
+      return { ok: true, id: raw.id, deleted: true, trashedId }
     },
   })
 
