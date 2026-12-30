@@ -1119,7 +1119,7 @@ async function mountRuntime(ctx, domain, options = {}) {
       let rootPath = typeof params.path === 'string' && params.path.trim()
         ? params.path.trim()
         : (typeof params.rootPath === 'string' && params.rootPath.trim() ? params.rootPath.trim() : '')
-      if (!rootPath && !actorBot && (params.botId || params.roomId)) {
+      if (!actorBot && (params.botId || params.roomId)) {
         if (params.botId) {
           if (!Object.hasOwn(state.bots ?? {}, params.botId)) {
             throw new BotError('not-found', `Bot "${params.botId}" not found.`)
@@ -1128,15 +1128,19 @@ async function mountRuntime(ctx, domain, options = {}) {
           if (targetBot?.private === true) {
             throw new BotError('forbidden', 'Access to private Bot directory refused.')
           }
-          rootPath = targetBot?.workDir
-            ?? (targetBot?.workspaceId ? workspaceDirectoryOf(ctx, targetBot.workspaceId) : undefined)
-            ?? getTeamDir()
+          if (!rootPath) {
+            rootPath = targetBot?.workDir
+              ?? (targetBot?.workspaceId ? workspaceDirectoryOf(ctx, targetBot.workspaceId) : undefined)
+              ?? getTeamDir()
+          }
         } else if (params.roomId) {
           if (!Object.hasOwn(state.rooms ?? {}, params.roomId)) {
             throw new BotError('not-found', `Group "${params.roomId}" not found.`)
           }
           const targetRoom = state.rooms[params.roomId]
-          rootPath = targetRoom?.workDir ?? getTeamDir()
+          if (!rootPath) {
+            rootPath = targetRoom?.workDir ?? getTeamDir()
+          }
         }
       }
       if (!rootPath && actorBot) {

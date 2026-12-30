@@ -121,6 +121,7 @@ async function collectProtectedPrivateRoots({ bots = {}, privateArchives = [], e
 
 async function isInsideProtectedScope(candidatePath, { dataRoots, teamDir, protectedPrivateRoots, containWithinRoot }) {
   if (containWithinRoot && !within(candidatePath, containWithinRoot)) return true
+  if (await isRootOrHome(candidatePath)) return true
   if (await isGuardedDataDir(candidatePath, { dataRoots, teamDir })) return true
   for (const protectedRoot of protectedPrivateRoots) {
     if (within(candidatePath, protectedRoot)) return true
@@ -128,11 +129,23 @@ async function isInsideProtectedScope(candidatePath, { dataRoots, teamDir, prote
   return false
 }
 
-async function isBrokenLinkProtected(entryPath, guard) {
-  const rawTarget = await readlink(entryPath).catch(() => undefined)
-  if (!rawTarget) return false
-  const resolvedTarget = await realBeyond(resolve(dirname(entryPath), rawTarget))
-  return isInsideProtectedScope(resolvedTarget, guard)
+async function isBrokenLinkProtected(entryPath, baseDir, guard) {
+  let current = entryPath
+  let currentBase = baseDir ?? dirname(entryPath)
+  const seen = new Set()
+  for (let hop = 0; hop < 8; hop += 1) {
+    const key = foldKey(current)
+    if (seen.has(key)) return false
+    seen.add(key)
+    const rawTarget = await readlink(current).catch(() => undefined)
+    if (!rawTarget) break
+    const nextPath = resolve(currentBase, rawTarget)
+    const canonicalNext = await realBeyond(nextPath)
+    if (await isInsideProtectedScope(canonicalNext, guard)) return true
+    current = nextPath
+    currentBase = dirname(nextPath)
+  }
+  return false
 }
 
 async function searchFileContent(realFile, query, { caseSensitive, maxFileBytes, remaining }) {
@@ -246,7 +259,7 @@ export async function searchWorkspace(params = {}, {
   if (!rootLinkInfo) {
     throw new BotError('not-found', 'Search root directory was not found.')
   }
-  if (rootLinkInfo.isSymbolicLink() && await isBrokenLinkProtected(expandedRoot, guard)) {
+  if (rootLinkInfo.isSymbolicLink() && await isBrokenLinkProtected(expandedRoot, dirname(expandedRoot), guard)) {
     throw new BotError('forbidden', 'Access to protected directory refused.')
   }
   const canonicalRoot = await realpath(expandedRoot).catch(() => undefined)
@@ -275,7 +288,7 @@ export async function searchWorkspace(params = {}, {
   }
   let truncated = false
   let truncationReason = null
-  const visitedDirs = new Set()
+  const visitedDirs = new Map()
   const seenMatchKeys = new Set()
 
   const shouldStop = () => {
@@ -301,14 +314,17 @@ export async function searchWorkspace(params = {}, {
   async function walk(dirPath, realDir, depth, viaSymlink, ancestorRealPaths) {
     if (shouldStop()) return
     const dirKey = foldKey(realDir)
-    if (visitedDirs.has(dirKey)) return
-    if (stats.dirsVisited >= maxDirsVisited) {
-      truncated = true
-      truncationReason = 'max-dirs'
-      return
+    const prevMinDepth = visitedDirs.get(dirKey)
+    if (prevMinDepth !== undefined && depth >= prevMinDepth) return
+    if (prevMinDepth === undefined) {
+      if (stats.dirsVisited >= maxDirsVisited) {
+        truncated = true
+        truncationReason = 'max-dirs'
+        return
+      }
+      stats.dirsVisited += 1
     }
-    visitedDirs.add(dirKey)
-    stats.dirsVisited += 1
+    visitedDirs.set(dirKey, depth)
     ancestorRealPaths.add(dirKey)
 
     try {
@@ -322,7 +338,18 @@ export async function searchWorkspace(params = {}, {
         if (!includeHidden && name.startsWith('.')) continue
 
         const childPath = join(dirPath, name)
-        const isSymlink = entry.isSymbolicLink()
+        let isSymlink = entry.isSymbolicLink()
+        let entryIsDir = entry.isDirectory()
+        let entryIsFile = entry.isFile()
+        // Filesystems returning DT_UNKNOWN set all Dirent type helpers false; inspect via lstat
+        // so symlinks can never slip through a stat()-following fallback.
+        if (!isSymlink && !entryIsDir && !entryIsFile) {
+          const linkInfo = await lstat(childPath).catch(() => undefined)
+          if (!linkInfo) continue
+          isSymlink = linkInfo.isSymbolicLink()
+          entryIsDir = linkInfo.isDirectory()
+          entryIsFile = linkInfo.isFile()
+        }
         if (isSymlink && !followSymlinks) continue
 
         let realChild
@@ -331,12 +358,8 @@ export async function searchWorkspace(params = {}, {
         if (isSymlink) {
           const resolved = await realpath(childPath).catch(() => undefined)
           if (!resolved) {
-            // Silently ignore broken links targeting protected directories with zero path leakage.
-            if (await isBrokenLinkProtected(childPath, guard)) {
-              stats.skippedProtected += 1
-            } else {
-              stats.brokenSymlinks += 1
-            }
+            // Always report broken symlinks uniformly so counters never act as a protected-target oracle.
+            stats.brokenSymlinks += 1
             continue
           }
           if (await isInsideProtectedScope(resolved, guard)) {
@@ -356,9 +379,9 @@ export async function searchWorkspace(params = {}, {
             continue
           }
           realChild = directReal
-          childStat = entry.isDirectory()
+          childStat = entryIsDir
             ? { isDirectory: () => true, isFile: () => false }
-            : (entry.isFile() ? { isDirectory: () => false, isFile: () => true } : await stat(childPath).catch(() => undefined))
+            : (entryIsFile ? { isDirectory: () => false, isFile: () => true } : undefined)
           if (!childStat) continue
         }
 
@@ -371,6 +394,9 @@ export async function searchWorkspace(params = {}, {
           }
           if (depth < maxDepth) {
             await walk(childPath, realChild, depth + 1, childViaSymlink, ancestorRealPaths)
+          } else if (!truncationReason) {
+            truncated = true
+            truncationReason = 'max-depth'
           }
           continue
         }

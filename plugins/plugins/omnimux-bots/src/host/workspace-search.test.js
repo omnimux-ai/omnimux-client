@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
@@ -206,6 +206,24 @@ test('searchWorkspace detects symlink cycles and parent escapes, skips binaries,
 
   const maxDepth = await searchWorkspace({ rootPath: dir, mode: 'files', query: 'far.txt', maxDepth: 1 })
   assert.equal(maxDepth.matches.length, 0)
+  assert.equal(maxDepth.truncated, true)
+  assert.equal(maxDepth.truncationReason, 'max-depth')
+
+  const aborter = new AbortController()
+  aborter.abort()
+  const aborted = await searchWorkspace({ rootPath: dir, mode: 'files', query: '*' }, { signal: aborter.signal })
+  assert.equal(aborted.truncated, true)
+  assert.equal(aborted.truncationReason, 'aborted')
+
+  // Deeper symlink alias sorting before real sibling must not shadow deeper files within maxDepth
+  const shadowDir = realpathSync(mkdtempSync(join(tmpdir(), 'omx-ws-shadow-')))
+  t.after(() => rmSync(shadowDir, { recursive: true, force: true }))
+  mkdirSync(join(shadowDir, 'target', 'sub'), { recursive: true })
+  writeFileSync(join(shadowDir, 'target', 'sub', 'leaf.txt'), 'leaf\n', 'utf8')
+  mkdirSync(join(shadowDir, 'wrap'), { recursive: true })
+  symlinkSync(join(shadowDir, 'target'), join(shadowDir, 'wrap', 'a-alias'), 'dir')
+  const shadowRes = await searchWorkspace({ rootPath: shadowDir, mode: 'files', query: 'leaf.txt', maxDepth: 2 })
+  assert.ok(shadowRes.matches.some(m => m.relativePath === 'target/sub/leaf.txt'))
 })
 
 test('searchWorkspace enforces strict root and per-entry privacy isolation, Private Bot containment, and tool/HTTP parity', async (t) => {
@@ -227,6 +245,8 @@ test('searchWorkspace enforces strict root and per-entry privacy isolation, Priv
   symlinkSync(h.dshHome, join(h.wsDir, 'link-dsh'), 'dir')
   symlinkSync(h.archiveDir, join(h.wsDir, 'link-archive'), 'dir')
   symlinkSync(join(h.privDir, 'missing_secret.txt'), join(h.wsDir, 'link-broken-priv.txt'), 'file')
+  symlinkSync(join(h.wsDir, 'link-broken-priv.txt'), join(h.wsDir, 'link-broken-hop2.txt'), 'file')
+  symlinkSync(homedir(), join(h.wsDir, 'link-home'), 'dir')
 
   // Nested private child directory check (direct unit call simulating legacy/nested folder)
   const nestedPrivDir = join(h.wsDir, 'nested-vault')
@@ -245,7 +265,9 @@ test('searchWorkspace enforces strict root and per-entry privacy isolation, Priv
   )
   const nestedSerialized = JSON.stringify(nestedRes)
   assert.ok(nestedRes.matches.some(m => m.relativePath === 'public.txt'))
-  assert.ok(nestedRes.stats.skippedProtected >= 5)
+  // 4 live protected targets (link-priv, link-priv-file, link-dsh, link-archive) + nested-vault + link-home
+  assert.ok(nestedRes.stats.skippedProtected >= 6)
+  assert.ok(nestedRes.stats.brokenSymlinks >= 2, 'broken symlinks counted uniformly with no protected-target oracle')
   for (const forbidden of ['vault_a_secret', 'dsh_top_secret', 'archive_secret', 'nested_secret', 'nested_secret_file.txt', 'missing_secret.txt']) {
     assert.equal(nestedSerialized.includes(forbidden), false, `output leaked ${forbidden}`)
   }
@@ -300,6 +322,10 @@ test('searchWorkspace enforces strict root and per-entry privacy isolation, Priv
 
   await assert.rejects(
     () => h.runtime.handleHttpRequest({ method: 'POST', subpath: 'workspace/search', body: { botId: priv1.botId, query: 'x' } }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => h.runtime.handleHttpRequest({ method: 'POST', subpath: 'workspace/search', body: { botId: priv1.botId, path: h.wsDir, query: 'x' } }),
     { code: 'forbidden' },
   )
   await assert.rejects(
