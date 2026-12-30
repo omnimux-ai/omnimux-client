@@ -12,6 +12,7 @@ import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { ToolsService } from '@deepseek-ai/dsh-tools'
 import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
+import { createBotTaskTools } from './bot-tasks-tools.js'
 import { createBotRuntime } from './index.js'
 
 async function makeVisibilityHarness(t) {
@@ -199,9 +200,7 @@ test('delegation visibility distinguishes queued vs running, surfaces blockers o
   assert.equal(calleeFiltered.includes('W77'), false)
   assert.equal(calleeFiltered.includes('W78'), false)
 
-  // Self-started task already in scope.bot.tasks must NOT duplicate in Incoming & active delegations
-  const aniStateBot = h.runtime.snapshot().bots.find(b => b.id === animator.botId)
-  assert.ok(aniStateBot)
+  // Self-started task work must NOT appear under Incoming & active delegations
   db.createWork({
     workId: 'task:self-1',
     workRef: 'W79',
@@ -388,4 +387,75 @@ test('delegation visibility distinguishes queued vs running, surfaces blockers o
   } finally {
     db.isClosed = origClosed
   }
+})
+
+test('omnimux_bot_task_list merges peer handoff task delegations inline using task object lookup', async () => {
+  const peerTask = {
+    id: 't-peer',
+    title: 'Peer delegated render',
+    status: 'queued',
+    workId: 'w_peer_1',
+    startedAt: Date.now() - 5_000,
+  }
+  const selfTask = {
+    id: 't-self',
+    title: 'Self background scan',
+    status: 'running',
+    startedAt: Date.now() - 2_000,
+  }
+  const bot = { id: 'b-ani', name: 'Animator', tasks: [peerTask, selfTask] }
+  const works = [
+    {
+      workId: 'w_peer_1',
+      workRef: 'W50',
+      botId: bot.id,
+      kind: 'task',
+      originKind: 'bot',
+      status: 'queued',
+      title: 'Peer delegated render',
+    },
+    {
+      workId: 'task:t-self',
+      workRef: 'W79',
+      botId: bot.id,
+      kind: 'task',
+      originKind: 'task',
+      status: 'running',
+      title: 'Self background scan',
+    },
+  ]
+  const taskWorkIdOf = task => {
+    if (!task) return undefined
+    return task.workId ?? task.exchangeId ?? `task:${task.id}`
+  }
+  const { definitions } = createBotTaskTools({
+    ctx: {},
+    botOf: id => (id === bot.id ? bot : undefined),
+    scheduler: {
+      explainQueuedWork: w => ({
+        stage: w.status,
+        waitingReason: w.status === 'queued' ? 'workspace_write_lock' : null,
+        blockerBotName: w.status === 'queued' ? 'Builder' : null,
+        blockerWorkRef: w.status === 'queued' ? 'W10' : null,
+        queuedMs: 5_000,
+        staleWait: false,
+      }),
+    },
+    hasCoordDb: () => true,
+    coordDb: () => ({
+      listWorks: () => works,
+      listCalls: () => [],
+      getWork: () => undefined,
+    }),
+    isTaskCaller: () => false,
+    callerScopeOf: () => ({ bot, roomId: undefined }),
+    taskWorkIdOf,
+    needInputWorksFor: () => [],
+  })
+  const taskListDef = definitions.find(d => d.name === 'omnimux_bot_task_list')
+  const output = await taskListDef.execute({}, { agent: { id: 's-ani' }, callId: 'tl-inline' })
+  assert.match(output, /^t-peer \| Peer delegated render \| queued \| started .+ \| #W50 \| stage: queued \| waiting: workspace_write_lock \(Builder #W10\)/m)
+  assert.equal((output.match(/#W50/g) ?? []).length, 1)
+  assert.equal(output.includes('Incoming & active delegations:'), false)
+  assert.equal(output.includes('#W79'), false)
 })

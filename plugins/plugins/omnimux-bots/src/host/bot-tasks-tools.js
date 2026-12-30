@@ -169,7 +169,7 @@ export function createBotTaskTools({
       const scopedByTaskId = new Map()
       for (const t of scoped) {
         scopedByTaskId.set(t.id, t)
-        const twId = typeof taskWorkIdOf === 'function' ? taskWorkIdOf(t.id) : `task:${t.id}`
+        const twId = typeof taskWorkIdOf === 'function' ? taskWorkIdOf(t) : (t.workId ?? t.exchangeId ?? `task:${t.id}`)
         if (twId) scopedByWorkId.set(twId, t)
       }
       const inlineDelegationByTaskId = new Map()
