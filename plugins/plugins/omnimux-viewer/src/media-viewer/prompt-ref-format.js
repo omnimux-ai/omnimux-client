@@ -233,6 +233,7 @@ export function formatPromptWithDisplayTokens(markdown, options = {}) {
   const spans = [];
   const legacyRanges = findLegacyPromptRefRanges(markdown);
 
+  const unmatchedNodeRefMode = options.unmatchedNodeRefMode ?? 'display';
   PROMPT_REF_TOKEN_RE.lastIndex = 0;
   let match = null;
   while ((match = PROMPT_REF_TOKEN_RE.exec(markdown)) !== null) {
@@ -242,6 +243,14 @@ export function formatPromptWithDisplayTokens(markdown, options = {}) {
     const parsedSlotIndex = Number.parseInt(slotIndexStr, 10);
     const fallbackIndex = Number.isNaN(parsedSlotIndex) ? -2 : parsedSlotIndex;
     const matched = references.find((entry) => entry.nodeId === nodeId);
+    if (!matched && unmatchedNodeRefMode === 'label') {
+      spans.push({
+        start: match.index,
+        end: PROMPT_REF_TOKEN_RE.lastIndex,
+        replacement: label.trim(),
+      });
+      continue;
+    }
     const materialType = matched?.materialType ?? inferPromptRefMaterialType(label, fallbackIndex);
     const slotIndex = materialType === 'text'
       ? -1

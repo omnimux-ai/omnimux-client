@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import * as esbuild from 'esbuild';
+import { JSDOM } from 'jsdom';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import {
   formatPromptTokenDisplayLabel,
   formatPromptTokenTitle,
@@ -20,6 +26,7 @@ import {
 } from './prompt-token-compiler.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
 
 describe('viewer prompt @ reference auto-adaptation (#1672)', () => {
   it('parses Chinese/English/full-width @ references while ignoring emails and @ref[...] interiors', () => {
@@ -191,5 +198,224 @@ describe('viewer prompt @ reference auto-adaptation (#1672)', () => {
     assert.doesNotMatch(popRule, /backdrop-filter/);
     assert.match(popRule, /z-index:\s*2147482650/);
     assert.match(popRule, /--dsw-specific-menu/);
+  });
+
+  it('rebinds migrated itemId across mode/model switch and degrades non-migrated refs instead of deleting', () => {
+    const imgSlot = { key: 'image:ref:ref', type: 'image', label: '参考图', max: 4 };
+    const firstFrameSlot = { key: 'image:first_frame:first_frame', type: 'image', label: '首帧', max: 1 };
+    const prevRefs = buildSlotReferenceCandidates({
+      shownSlots: [imgSlot],
+      buckets: {
+        'image:m1:image:ref:ref': [
+          { id: 'shared-1', name: 'hero.png', type: 'image/png', url: 'https://example.test/hero.png' },
+          { id: 'only-m1', name: 'style.png', type: 'image/png', url: 'https://example.test/style.png' },
+        ],
+      },
+      bucketKey: (slot) => `image:m1:${slot.key}`,
+    });
+    const raw = `主体 ${prevRefs.at(0).raw}，风格 ${prevRefs.at(1).raw}。`;
+
+    // Model switch where shared-1 migrates to first_frame and m2 already has 2 images
+    const nextRefs = buildSlotReferenceCandidates({
+      shownSlots: [firstFrameSlot, imgSlot],
+      buckets: {
+        'video:m2:image:first_frame:first_frame': [
+          { id: 'shared-1', name: 'hero.png', type: 'image/png', url: 'https://example.test/hero.png' },
+        ],
+        'video:m2:image:ref:ref': [
+          { id: 'other-2', name: 'bg.png', type: 'image/png', url: 'https://example.test/bg.png' },
+        ],
+      },
+      bucketKey: (slot) => `video:m2:${slot.key}`,
+    });
+    assert.equal(
+      syncPromptRefsOnSlotChange(raw, prevRefs, nextRefs, { contextChanged: true }),
+      `主体 @ref[${nextRefs.at(0).nodeId}:0:hero.png]，风格 @图片2。`,
+    );
+  });
+
+  it('compiles unmatched @ref[...] to label without fabricating numbered attachment tags on submit', () => {
+    const raw = '参考 @ref[video_m1_last_frame_end-1:0:end.png] 进行运镜';
+    assert.equal(compileSlotPromptForSubmit(raw, []), '参考 end.png 进行运镜');
+    assert.equal(compileSlotPromptForSubmit('参考 @ref[a:0:end.png] 保留 @Image9', []), '参考 end.png 保留 @Image9');
+  });
+
+  it('integrates SlotPromptEditor with real MediaViewerComposer for paste bubbling, prefill focus, annotations, and isVideoTextOnly submit', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'viewer-prompt-composer-dom-'));
+    const outfile = join(tempDir, 'composer.cjs');
+    const dom = new JSDOM('<!DOCTYPE html><html><head></head><body><div id="root"></div></body></html>', { url: 'https://synthetic.example.test' });
+    const prevGlobals = new Map();
+    const globalKeys = ['window', 'document', 'navigator', 'HTMLElement', 'Event', 'ClipboardEvent', 'File', 'IS_REACT_ACT_ENVIRONMENT', 'fetch', 'URL'];
+    for (const key of globalKeys) {
+      prevGlobals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    }
+    const storeKey = Symbol.for('omnimux.mediaViewer.store');
+    const prevStore = Object.getOwnPropertyDescriptor(globalThis, storeKey);
+    let root = null;
+    try {
+      await esbuild.build({
+        entryPoints: [join(here, 'MediaViewerComposer.jsx')],
+        bundle: true,
+        format: 'cjs',
+        platform: 'node',
+        outfile,
+        plugins: [{
+          name: 'composer-dom-externals',
+          setup(builder) {
+            builder.onResolve({ filter: /^react(?:-dom)?(?:\/.*)?$/ }, (args) => ({ path: require.resolve(args.path), external: true }));
+            builder.onResolve({ filter: /^@deepseek-ai\/dsh-client-ui-primitives$/ }, () => ({ path: 'desktop-primitives', namespace: 'desktop-fixture' }));
+            builder.onLoad({ filter: /.*/, namespace: 'desktop-fixture' }, () => ({
+              contents: 'export const Modal = () => null; export const Tooltip = ({ children }) => children; export const Menu = () => null;',
+              loader: 'js',
+            }));
+          },
+        }],
+      });
+      const { MediaViewerComposer } = require(outfile);
+      const { createMediaViewerStore } = require('@omnimux/client-shared/media-viewer-store');
+
+      Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: dom.window });
+      Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: dom.window.document });
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: dom.window.navigator });
+      Object.defineProperty(globalThis, 'HTMLElement', { configurable: true, writable: true, value: dom.window.HTMLElement });
+      Object.defineProperty(globalThis, 'Event', { configurable: true, writable: true, value: dom.window.Event });
+      Object.defineProperty(globalThis, 'File', { configurable: true, writable: true, value: dom.window.File });
+      Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, writable: true, value: true });
+      const origCreateObjectURL = dom.window.URL.createObjectURL;
+      const origRevokeObjectURL = dom.window.URL.revokeObjectURL;
+      dom.window.URL.createObjectURL = () => 'blob:synthetic-pasted-img';
+      dom.window.URL.revokeObjectURL = () => {};
+      Object.defineProperty(globalThis, 'URL', { configurable: true, writable: true, value: dom.window.URL });
+      const store = createMediaViewerStore();
+      Object.defineProperty(globalThis, storeKey, { configurable: true, writable: true, value: store });
+      const mockCatalog = {
+        defaults: { image: 'img-m', video: 'vid-m' },
+        image: [{
+          id: 'img-m',
+          label: 'ImgM',
+          family: 'qa',
+          parameters: {},
+          channelGroups: [{ id: 'g', label: '默认', default: true }],
+          operations: [{
+            id: 'multi_reference',
+            output: { type: 'image' },
+            inputs: [
+              { slot: 'prompt', type: 'text', role: 'prompt', min: 1, max: 1 },
+              { slot: 'reference', type: 'image', role: 'reference', min: 0, max: 4, allowedMimes: ['image/png'] },
+            ],
+          }],
+        }],
+        video: [{
+          id: 'vid-m',
+          label: 'VidM',
+          family: 'qa',
+          parameters: {},
+          channelGroups: [{ id: 'g', label: '默认', default: true }],
+          operations: [
+            {
+              id: 'text_to_video',
+              output: { type: 'video' },
+              inputs: [{ slot: 'prompt', type: 'text', role: 'prompt', min: 1, max: 1 }],
+            },
+            {
+              id: 'first_last_frame',
+              output: { type: 'video' },
+              inputs: [
+                { slot: 'prompt', type: 'text', role: 'prompt', min: 1, max: 1 },
+                { slot: 'first_frame', type: 'image', role: 'first_frame', min: 0, max: 1, allowedMimes: ['image/png'] },
+                { slot: 'last_frame', type: 'image', role: 'last_frame', min: 0, max: 1, allowedMimes: ['image/png'] },
+              ],
+            },
+          ],
+        }],
+      };
+      globalThis.fetch = async (url) => {
+        if (String(url).includes('/omnimux/model-catalog')) {
+          return new Response(JSON.stringify(mockCatalog), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        return new Response('{}', { status: 404 });
+      };
+
+      const submissions = [];
+      const container = dom.window.document.getElementById('root');
+      root = createRoot(container);
+
+      await act(async () => {
+        root.render(React.createElement(MediaViewerComposer, {
+          initialMode: 'image',
+          externalPrefill: { token: 'pf-1', kind: 'image', prompt: '参考 @Image1 调整光影' },
+          onDirectSubmit: (payload) => submissions.push(payload),
+        }));
+      });
+      await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+
+      const editor = container.querySelector('.omx-mv-prompt-textarea');
+      assert.ok(editor);
+      assert.equal(editor.textContent, '参考 @Image1 调整光影');
+
+      // Media file paste must bubble through SlotPromptEditor into MediaViewerComposer slot
+      const imgFile = new dom.window.File(['png'], 'paste-hero.png', { type: 'image/png' });
+      const pasteEvent = new dom.window.Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(pasteEvent, 'clipboardData', {
+        value: { files: [imgFile], getData: () => '' },
+      });
+      await act(async () => {
+        editor.dispatchEvent(pasteEvent);
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      assert.equal(container.querySelectorAll('.omx-slot-card').length, 1);
+      assert.equal(editor.querySelectorAll('.omx-prompt-token').length, 1);
+
+      // Saved annotations prefix coexists with @ref pill and structured [区域重绘 ...] payload
+      await act(async () => {
+        store.addMedia({ id: 'base-img-1', title: 'base.png', type: 'image', url: 'https://example.test/base.png' });
+        const draftAnn = store.addDraftAnnotation('base-img-1', { xPercent: 25, yPercent: 50 });
+        store.commitAnnotation('base-img-1', draftAnn.id, '提亮');
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      assert.match(editor.textContent, /标记 1：提亮/);
+
+      // Submit keeps compiled @ref alongside [区域重绘 ...] annotations
+      await act(async () => {
+        container.querySelector('.omx-send-cta-btn')?.click();
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      assert.equal(submissions.length, 1);
+      assert.match(submissions.at(0).prompt, /标记 1：提亮/);
+      assert.match(submissions.at(0).prompt, /图片 1/);
+      assert.match(submissions.at(0).prompt, /\[区域重绘 标记1:/);
+
+      // Switch to video text-only fallback: unmatched @ref[...] compiles to label, never bogus 图片 1
+      const videoTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) => el.textContent?.trim() === '视频');
+      assert.ok(videoTab);
+      await act(async () => {
+        videoTab.click();
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      const vEditor = container.querySelector('.omx-mv-prompt-textarea');
+      await act(async () => {
+        vEditor.textContent = '镜头拉远到 @ref[video_vid-m_last_frame_end1:0:end.png] 结束';
+        vEditor.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      await act(async () => {
+        container.querySelector('.omx-send-cta-btn')?.click();
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      assert.equal(submissions.length, 2);
+      assert.equal(submissions.at(1).prompt.includes('@ref['), false);
+      assert.equal(submissions.at(1).prompt.includes('图片 1'), false);
+      assert.match(submissions.at(1).prompt, /end\.png/);
+    } finally {
+      if (root) await act(async () => { root.unmount(); });
+      for (const [key, desc] of prevGlobals) {
+        if (desc) Object.defineProperty(globalThis, key, desc);
+        else delete globalThis[key];
+      }
+      if (prevStore) Object.defineProperty(globalThis, storeKey, prevStore);
+      else delete globalThis[storeKey];
+      dom.window.close();
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });

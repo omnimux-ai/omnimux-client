@@ -233,20 +233,23 @@ export function serializeSegmentsToMarkdown(segments) {
 /**
  * 卡槽增删重排时同步提示词中的 @ref[...] 令牌：
  * - 仍存在的引用刷新 slotIndex；
- * - 尾部被删的媒体引用降级为 @图片N/@视频N/@音频N（重加同槽位后自动重新点亮）；
- * - 前部被删的孤立引用剥离并收敛多余水平空格。
+ * - 模式或模型切换导致 bucketKey 变化时，若同模态 itemId 唯一匹配则重绑新 nodeId，否则保留为 @图片N/@视频N/@音频N 避免误删草稿；
+ * - 同模式/同模型下尾部被删的媒体引用降级为 @图片N/@视频N/@音频N（重加同槽位后自动重新点亮）；
+ * - 同模式/同模型下前部被删的孤立引用剥离并收敛多余水平空格。
  */
-export function syncPromptRefsOnSlotChange(prompt, prevSlotRefs = [], nextSlotRefs = []) {
+export function syncPromptRefsOnSlotChange(prompt, prevSlotRefs = [], nextSlotRefs = [], options = {}) {
   if (!prompt || typeof prompt !== 'string') return prompt;
   PROMPT_REF_TOKEN_RE.lastIndex = 0;
   if (!PROMPT_REF_TOKEN_RE.test(prompt)) return prompt;
   PROMPT_REF_TOKEN_RE.lastIndex = 0;
 
+  const contextChanged = Boolean(options?.contextChanged);
   const prevById = new Map();
   for (const ref of Array.isArray(prevSlotRefs) ? prevSlotRefs : []) {
     if (ref?.nodeId) prevById.set(ref.nodeId, ref);
   }
   const nextById = new Map();
+  const nextByItemIdentity = new Map();
   const remainingCounts = new Map([
     ['image', 0],
     ['video', 0],
@@ -254,6 +257,12 @@ export function syncPromptRefsOnSlotChange(prompt, prevSlotRefs = [], nextSlotRe
   ]);
   for (const ref of Array.isArray(nextSlotRefs) ? nextSlotRefs : []) {
     if (ref?.nodeId) nextById.set(ref.nodeId, ref);
+    if (ref?.itemId != null && String(ref.itemId).trim() !== '' && isNumberedMediaType(ref?.materialType)) {
+      const identityKey = `${ref.materialType}:${String(ref.itemId)}`;
+      const bucket = nextByItemIdentity.get(identityKey);
+      if (bucket) bucket.push(ref);
+      else nextByItemIdentity.set(identityKey, [ref]);
+    }
     if (isNumberedMediaType(ref?.materialType)) {
       remainingCounts.set(ref.materialType, (remainingCounts.get(ref.materialType) ?? 0) + 1);
     }
@@ -270,15 +279,24 @@ export function syncPromptRefsOnSlotChange(prompt, prevSlotRefs = [], nextSlotRe
       return raw;
     }
 
-    changed = true;
     const prior = prevById.get(nodeId);
+    if (prior?.itemId != null && String(prior.itemId).trim() !== '' && isNumberedMediaType(prior?.materialType)) {
+      const migratedMatches = nextByItemIdentity.get(`${prior.materialType}:${String(prior.itemId)}`);
+      if (migratedMatches?.length === 1) {
+        const migrated = migratedMatches.at(0);
+        changed = true;
+        return `@ref[${migrated.nodeId}:${migrated.slotIndex}:${migrated.label}]`;
+      }
+    }
+
+    changed = true;
     const parsedSlot = Number.parseInt(slotIndexStr, 10);
     const inferredType = prior?.materialType ?? inferPromptRefMaterialType(label, Number.isNaN(parsedSlot) ? -2 : parsedSlot);
     if (isNumberedMediaType(inferredType)) {
       const k = Number.isInteger(prior?.modalityIndex)
         ? prior.modalityIndex + 1
         : (!Number.isNaN(parsedSlot) && parsedSlot >= 0 ? parsedSlot + 1 : 0);
-      if (k >= 1 && k > (remainingCounts.get(inferredType) ?? 0)) {
+      if (k >= 1 && (contextChanged || k > (remainingCounts.get(inferredType) ?? 0))) {
         return `@${mediaTypeDisplayNoun(inferredType, 'zh')}${k}`;
       }
     }
@@ -297,5 +315,6 @@ export function compileSlotPromptForSubmit(rawPrompt, slotReferences = []) {
     references: slotReferences,
     slottedReferences: slotReferences,
     locale: 'zh',
+    unmatchedNodeRefMode: 'label',
   });
 }

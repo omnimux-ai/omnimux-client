@@ -15,9 +15,9 @@ export async function verifyJourney(api, { diagnoseRefresh = false, refreshScena
   }
   async function fill(value) {
     await api.snapshot('before-prompt');
-    const fields = await page.evaluate(() => [...document.querySelectorAll('textarea')].map(node => ({ placeholder: node.placeholder, width: node.getBoundingClientRect().width })));
+    const fields = await page.evaluate(() => [...document.querySelectorAll('.omx-mv-prompt-textarea')].map(node => ({ placeholder: node.getAttribute('data-placeholder') || node.placeholder || '', width: node.getBoundingClientRect().width })));
     assert.equal(fields.filter(row => row.width > 0).length, 1);
-    await page.fill(`textarea[placeholder=${JSON.stringify(fields.find(row => row.width > 0).placeholder)}]`, value);
+    await page.fill(`.omx-mv-prompt-textarea[data-placeholder=${JSON.stringify(fields.find(row => row.width > 0).placeholder)}]`, value);
   }
   async function item(prompt, status) {
     await wait(({ prompt, status }) => window.qa?.getState()?.mediaList.some(row => row.prompt === prompt && row.status === status), { prompt, status });
@@ -47,7 +47,7 @@ export async function verifyJourney(api, { diagnoseRefresh = false, refreshScena
   await wait(() => document.body.innerText.includes('离线图片验证'));
   assert.deepEqual(await page.evaluate(() => window.qa.getState().mediaList), [], 'fixture origin must start without persisted tasks');
   const geometry = await page.evaluate(() => {
-    const nodes = [...document.querySelectorAll('textarea,button')].filter(node => node.getAttribute('aria-label') === '立即直连生成' || node.tagName === 'TEXTAREA');
+    const nodes = [...document.querySelectorAll('.omx-mv-prompt-textarea,button')].filter(node => node.getAttribute('aria-label') === '立即直连生成' || node.classList.contains('omx-mv-prompt-textarea'));
     return nodes.map(node => { const rect = node.getBoundingClientRect(); return { tag: node.tagName, width: rect.width, height: rect.height }; });
   });
   assert.equal(geometry.length, 2); assert.ok(geometry.every(row => row.width > 0 && row.height > 0));
@@ -119,7 +119,7 @@ export async function verifyJourney(api, { diagnoseRefresh = false, refreshScena
   const countBeforeReader = (await api.state()).requests.length;
   await page.evaluate(() => { window.originalReader3054 = window.FileReader; window.FileReader = class { readAsDataURL() { queueMicrotask(() => this.onerror?.(new Error('synthetic FileReader failure'))); } }; });
   await click('立即直连生成'); await item('文件读取失败草稿保留', 'failed');
-  const readerDraft = await page.evaluate(() => ({ prompt: document.querySelector('textarea').value, text: document.body.innerText, slots: [...document.querySelectorAll('img')].filter(img => img.src.startsWith('blob:')).length }));
+  const readerDraft = await page.evaluate(() => ({ prompt: document.querySelector('.omx-mv-prompt-textarea').textContent, text: document.body.innerText, slots: [...document.querySelectorAll('img')].filter(img => img.src.startsWith('blob:')).length }));
   assert.equal((await api.state()).requests.length, countBeforeReader); assert.equal(readerDraft.prompt, '文件读取失败草稿保留'); assert.ok(readerDraft.text.includes('本地图片读取失败')); assert.ok(readerDraft.slots > 0);
   await page.evaluate(() => { window.FileReader = window.originalReader3054; });
   report.checks.push({ name: 'file-reader-failure-zero-post-draft-retained', draft: readerDraft }); await api.screenshot('file-reader-failure-draft');
@@ -140,7 +140,7 @@ export async function verifyJourney(api, { diagnoseRefresh = false, refreshScena
   await fill('本地素材失败草稿保留');
   const countBeforeLocal = (await api.state()).requests.length;
   await click('立即直连生成'); await item('本地素材失败草稿保留', 'failed');
-  const localDraft = await page.evaluate(() => ({ prompt: document.querySelector('textarea').value, text: document.body.innerText, slots: [...document.querySelectorAll('img')].filter(img => img.src.includes('/omnimux/assets/library/preview') && img.getBoundingClientRect().width > 0).length }));
+  const localDraft = await page.evaluate(() => ({ prompt: document.querySelector('.omx-mv-prompt-textarea').textContent, text: document.body.innerText, slots: [...document.querySelectorAll('img')].filter(img => img.src.includes('/omnimux/assets/library/preview') && img.getBoundingClientRect().width > 0).length }));
   assert.equal((await api.state()).requests.length, countBeforeLocal); assert.equal(localDraft.prompt, '本地素材失败草稿保留'); assert.ok(localDraft.text.includes('读取失败')); assert.ok(localDraft.slots > 0);
   report.checks.push({ name: 'local-asset-failure-zero-post-draft-retained', draft: localDraft }); await api.screenshot('local-asset-failure-draft');
   const state = await api.state(); assert.ok(state.byteRequests.some(row => row.path.endsWith('.png') && row.status === 200)); assert.ok(state.byteRequests.some(row => row.path.endsWith('.mp4') && row.status === 200));

@@ -29,6 +29,13 @@ function isSentinelBrBlock(el) {
 }
 
 function domToMarkdown(container) {
+  if (
+    container.childNodes.length === 1
+    && container.firstChild?.nodeType === 1
+    && container.firstChild.tagName === 'BR'
+  ) {
+    return '';
+  }
   let result = '';
   const nodes = container.childNodes;
   for (let i = 0; i < nodes.length; i += 1) {
@@ -240,35 +247,44 @@ function createMaterialIconSvg(materialType) {
 
 function createTokenMediaNode(token, displayLabel) {
   if (token.materialType === 'image' && token.mediaUrl) {
+    const failedUrl = token.mediaUrl;
     const img = document.createElement('img');
-    img.src = token.mediaUrl;
+    img.src = failedUrl;
     img.alt = displayLabel;
     img.className = 'omx-prompt-token__thumb';
     img.addEventListener('error', () => {
-      img.replaceWith(createMaterialIconSvg('image'));
+      const fallback = createMaterialIconSvg('image');
+      fallback.setAttribute('data-failed-url', failedUrl);
+      img.replaceWith(fallback);
     }, { once: true });
     return img;
   }
   if (token.materialType === 'video' && (token.posterUrl || token.mediaUrl)) {
     if (token.posterUrl) {
+      const failedUrl = token.posterUrl;
       const img = document.createElement('img');
-      img.src = token.posterUrl;
+      img.src = failedUrl;
       img.alt = displayLabel;
       img.className = 'omx-prompt-token__thumb';
       img.addEventListener('error', () => {
-        img.replaceWith(createMaterialIconSvg('video'));
+        const fallback = createMaterialIconSvg('video');
+        fallback.setAttribute('data-failed-url', failedUrl);
+        img.replaceWith(fallback);
       }, { once: true });
       return img;
     }
+    const failedUrl = token.mediaUrl;
     const video = document.createElement('video');
-    video.src = token.mediaUrl;
+    video.src = failedUrl;
     video.muted = true;
     video.playsInline = true;
     video.preload = 'metadata';
     video.setAttribute('aria-hidden', 'true');
     video.className = 'omx-prompt-token__thumb';
     video.addEventListener('error', () => {
-      video.replaceWith(createMaterialIconSvg('video'));
+      const fallback = createMaterialIconSvg('video');
+      fallback.setAttribute('data-failed-url', failedUrl);
+      video.replaceWith(fallback);
     }, { once: true });
     return video;
   }
@@ -466,18 +482,21 @@ export const SlotPromptEditor = forwardRef(function SlotPromptEditor(
       const prevMaterialType = span.getAttribute('data-material-type');
       const media = span.querySelector('.omx-prompt-token__thumb, .omx-prompt-token__icon');
       const nextUrl = token.posterUrl || token.mediaUrl || '';
+      const mediaTag = media?.tagName?.toUpperCase() || '';
+      const sameFailedUrl = mediaTag === 'SVG' && nextUrl && media.getAttribute('data-failed-url') === nextUrl;
       if (
-        ((media?.tagName === 'IMG' && (token.materialType === 'image' || (token.materialType === 'video' && token.posterUrl)))
-          || (media?.tagName === 'VIDEO' && token.materialType === 'video' && !token.posterUrl))
+        ((mediaTag === 'IMG' && (token.materialType === 'image' || (token.materialType === 'video' && token.posterUrl)))
+          || (mediaTag === 'VIDEO' && token.materialType === 'video' && !token.posterUrl))
         && nextUrl
       ) {
         if (media.getAttribute('src') !== nextUrl) media.setAttribute('src', nextUrl);
-        if (media.tagName === 'IMG' && media.getAttribute('alt') !== displayLabel) media.setAttribute('alt', displayLabel);
+        if (mediaTag === 'IMG' && media.getAttribute('alt') !== displayLabel) media.setAttribute('alt', displayLabel);
       } else if (
         media
+        && !sameFailedUrl
         && ((nextUrl && (token.materialType === 'image' || token.materialType === 'video'))
-          || media.tagName === 'IMG'
-          || media.tagName === 'VIDEO'
+          || mediaTag === 'IMG'
+          || mediaTag === 'VIDEO'
           || prevMaterialType !== token.materialType)
       ) {
         media.replaceWith(createTokenMediaNode(token, displayLabel));
@@ -567,13 +586,20 @@ export const SlotPromptEditor = forwardRef(function SlotPromptEditor(
       caretRangeRef.current = caretRange.cloneRange();
     }
 
-    emitMarkdownChange(domToMarkdown(editor));
+    const nextMd = domToMarkdown(editor);
+    if (nextMd === '' && editor.childNodes.length > 0) {
+      editor.innerHTML = '';
+    }
+    emitMarkdownChange(nextMd);
   }, [disabled, emitMarkdownChange]);
 
   const handleInput = useCallback(() => {
     const editor = editorRef.current;
     if (!editor) return;
     const md = domToMarkdown(editor);
+    if (md === '' && editor.childNodes.length > 0) {
+      editor.innerHTML = '';
+    }
     emitMarkdownChange(md);
 
     if (disabled || composingRef.current) {
@@ -838,7 +864,11 @@ export const SlotPromptEditor = forwardRef(function SlotPromptEditor(
           }
           queueMicrotask(() => {
             if (!editorRef.current || composingRef.current) return;
-            if (typeof document !== 'undefined' && document.activeElement === editorRef.current) return;
+            const active = typeof document !== 'undefined' ? document.activeElement : null;
+            if (active === editorRef.current) return;
+            if (!active?.closest?.('.omx-mention-popover')) {
+              closeMention();
+            }
             syncTokenMedia();
           });
         }}

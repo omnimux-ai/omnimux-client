@@ -1,7 +1,7 @@
 {
   "task": "viewer-prompt-at-ref",
   "issue": "#1672",
-  "verifiedAt": "2026-12-30T17:32:13.502Z",
+  "verifiedAt": "2026-12-30T17:43:25.289Z",
   "environment": "headless-chromium",
   "themeSource": "fallback-exact-tokens",
   "themeFiles": [

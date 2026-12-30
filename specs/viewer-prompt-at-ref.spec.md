@@ -85,3 +85,12 @@
 - `plugins/plugins/omnimux-viewer/src/media-viewer/prompt-library.e2e.test.js` :: `E2E: prompt library loads through Hub dispatcher, filters, previews, syncs composer, switches on media, and recovers from failure`
   - 原断言与理由：#1645 新增的提示词库端到端用例原读取 `.omx-mv-prompt-textarea?.value` 且 esbuild 仅排除 `react-dom/` 子路径；升级为 `contentEditable` 后改读 `?.textContent` 并补全 `react-dom` 外部解析。
   - 新期望与证据：保留弹窗复用提示词与快捷填充同步文本、模式与模型的完整断言；`prompt-library.e2e.test.js` 通过。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/session-highlights-lineage.e2e.test.js` :: `E2E (Real Chromium): Highlights gallery, lineage drawer, View in chat, reuse prompt & sanitized share export`
+  - 原断言与理由：原代码查询 `textarea.omx-mv-prompt-textarea` 并读取 `.value`；升级为 `contentEditable` 后改为 `.omx-mv-prompt-textarea` 与 `.textContent`（同步覆盖 `test-support/slot-card-preview/slot-card-preview-qa.mjs`、`test-support/media-generation-3054/journey.mjs` 与 `app/dsh-desktop-next/e2e/golden/core-preview-stages.spec.ts` 同类选择器迁移）。
+  - 新期望与证据：保留复用提示词回填与脱敏导出分享页的全部断言；真实 Chromium `session-highlights-lineage.e2e.test.js` 通过。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/preview-frame-chrome.e2e.test.js` :: `E2E: 图像生成右侧预览图零黑边、无外围浅灰光晕、12px真圆角与动态输入框避让`
+  - 原断言与理由：原代码通过 `HTMLTextAreaElement.prototype.value` setter 注入 6 行文本与清空；升级为 `contentEditable` 后改为写入 `textContent` 并派发 `input` 事件。
+  - 新期望与证据：保留多行撑高动态避让与亮暗/窄屏几何断言；真实 Chromium `preview-frame-chrome.e2e.test.js` 通过。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/fullscreen-image-preview.e2e.test.js` :: `E2E: 全屏顶层预览命中、标注合成、打点评论与就地编辑闭环 (Issue #1131)`
+  - 原断言与理由：原代码通过 `.omx-mv-prompt-textarea.value` 与 `HTMLTextAreaElement.prototype.value` setter 读写；升级为 `contentEditable` 后改为 `.textContent` 并派发 `input` 事件（该文件另存既有未修改的导出导入问题，未在本任务越界改动）。
+  - 新期望与证据：保留打点前缀同步与编辑提交断言语义。

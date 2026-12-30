@@ -245,6 +245,15 @@ export function MediaViewerComposer({
       promptRef.current.focus();
       if (typeof promptRef.current.setSelectionRange === 'function') {
         promptRef.current.setSelectionRange(len, len);
+      } else if (typeof document !== 'undefined' && typeof window !== 'undefined' && window.getSelection && document.createRange) {
+        const range = document.createRange();
+        range.selectNodeContents(promptRef.current);
+        range.collapse(false);
+        const sel = window.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
       }
     }
   }, [prompt, prefillFocusNonce]);
@@ -405,6 +414,8 @@ export function MediaViewerComposer({
     [slots, slotOperation, buckets, bucketKey],
   );
 
+  const slotContextKey = `${mode}:${model?.id ?? ''}`;
+  const prevSlotContextRef = useRef(slotContextKey);
   const slotReferences = useMemo(
     () => buildSlotReferenceCandidates({ shownSlots, buckets, bucketKey }),
     [shownSlots, buckets, bucketKey],
@@ -413,8 +424,10 @@ export function MediaViewerComposer({
   useEffect(() => {
     const prevRefs = prevSlotReferencesRef.current;
     prevSlotReferencesRef.current = slotReferences;
+    const contextChanged = prevSlotContextRef.current !== slotContextKey;
+    prevSlotContextRef.current = slotContextKey;
     if (prevRefs === slotReferences) return;
-    const synced = syncPromptRefsOnSlotChange(currentDraftRef.current, prevRefs, slotReferences);
+    const synced = syncPromptRefsOnSlotChange(currentDraftRef.current, prevRefs, slotReferences, { contextChanged });
     if (synced !== currentDraftRef.current) {
       currentDraftRef.current = synced;
       setPrompt(synced);
@@ -422,7 +435,7 @@ export function MediaViewerComposer({
       setUserPromptSuffix(nextSuffix);
       userPromptSuffixRef.current = nextSuffix;
     }
-  }, [slotReferences, savedAnnotations]);
+  }, [slotReferences, slotContextKey, savedAnnotations]);
 
   const handlePreviewSlotItem = useCallback((item, slot, index) => {
     const payload = buildSlotPreviewPayload({
@@ -806,9 +819,13 @@ export function MediaViewerComposer({
       if (slotLockReason(slot, bucketsRef.current)) return false;
       const room = slot.max == null ? Infinity : slot.max;
       return (bucketsRef.current[bucketKey(slot)] || []).length < room;
-    }) || shownSlots[0];
-    if (unlocked) handleOpenPicker(unlocked);
-  }, [shownSlots, slotLockReason, bucketKey, handleOpenPicker]);
+    });
+    if (unlocked) {
+      handleOpenPicker(unlocked);
+    } else {
+      setNotice('当前参考素材区已满或已锁定');
+    }
+  }, [shownSlots, slotLockReason, bucketKey, handleOpenPicker, setNotice]);
 
   const validateAssetForSlot = useCallback((asset, activeSlot, currentList, lock) => {
     const exactMime = inferMimeType(asset);

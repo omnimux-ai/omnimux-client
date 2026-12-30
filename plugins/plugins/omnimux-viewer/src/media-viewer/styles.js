@@ -1289,7 +1289,7 @@ button.omx-slot-add:hover,
 .omx-prompt-token__thumb {
   width: 18px;
   height: 18px;
-  border-radius: var(--dsw-radius-sm, 6px);
+  border-radius: var(--dsw-radius-sm, 8px);
   object-fit: cover;
   flex-shrink: 0;
   display: block;

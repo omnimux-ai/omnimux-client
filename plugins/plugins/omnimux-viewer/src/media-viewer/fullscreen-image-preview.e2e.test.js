@@ -516,7 +516,7 @@ test('E2E: 全屏顶层预览命中、标注合成、打点评论与就地编辑
     })()`);
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter' });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter' });
-    await waitFor('document.querySelector(".omx-fp-pin") && document.querySelector(".omx-mv-prompt-textarea").value.includes("标记 1：衣领改白色")', 'saved pin and synced prompt');
+    await waitFor('document.querySelector(".omx-fp-pin") && document.querySelector(".omx-mv-prompt-textarea").textContent.includes("标记 1：衣领改白色")', 'saved pin and synced prompt');
     if (SHOTS_DIR) {
       mkdirSync(SHOTS_DIR, { recursive: true });
       const { writeFileSync } = await import('node:fs');
@@ -539,8 +539,7 @@ test('E2E: 全屏顶层预览命中、标注合成、打点评论与就地编辑
     // 5. 提交编辑并验证 mock 请求携带参考图且生成后切到新版本并同步 mediaList
     await evalJson(`(() => {
       const ta = document.querySelector('.omx-mv-prompt-textarea');
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-      setter.call(ta, '把背景换成暖灰色影棚');
+      ta.textContent = '把背景换成暖灰色影棚';
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
     await waitFor('!document.querySelector(".omx-send-cta-btn").disabled', 'send button enabled');
