@@ -17,8 +17,9 @@ export function sessionOf(exec) {
   return exec?.agent?.session?.id != null ? exec.agent.session : exec?.session
 }
 
-const TRACK_FIELDS = 'id index name type locked syncLock hidden muted solo soloSafe gainDb clipCount'
-const CLIP_FIELDS = 'id name trackId trackIndex trackType kind startSec endSec durationSec mediaId mediaType sourceInSec sourceOutSec speed reversed freezeFrameCount speedKeyframeCount pitchCorrection volume voiceIsolation lookPresetId solidColor audioType text graphicInstanceId keyframeCount textAnimationPreset hasEffects hasColorGrading'
+const TRACK_FIELDS = 'id index zIndex name type locked syncLock hidden muted solo soloSafe gainDb clipCount'
+const CLIP_FIELDS = 'id name trackId trackIndex trackType kind coordinateSpace startSec endSec durationSec mediaId mediaType sourceInSec sourceOutSec speed reversed freezeFrameCount speedKeyframeCount pitchCorrection volume voiceIsolation lookPresetId solidColor audioType text graphicInstanceId keyframeCount textAnimationPreset hasEffects hasColorGrading'
+const LAYER_FIELDS = 'stackIndex id name kind trackId trackIndex zIndex startSec endSec durationSec opacity coordinateSpace mediaType solidColor text'
 const STYLE_FIELDS = 'fontFamily fontSize fontWeight color backgroundColor strokeColor strokeWidth textAlign position highlightColor upcomingColor shadowColor shadowBlur boxPaddingX boxPaddingY boxRadius safeMargin'
 
 export function readTransformProjection(raw) {
@@ -120,8 +121,9 @@ export function validateRead(result, command) {
       throw new ClipDomainError('INVALID_RECEIPT', 'The editor did not return the requested shadow draft projection.')
     }
   }
-  const snapshot = { ...readFields(result, 'title durationSec fps width height aspectRatio backgroundFillMode backgroundColor playheadSec isPlaying trackCount clipCount mediaCount missingMediaCount subtitleCount markerCount graphicInstanceCount'),
+  const snapshot = { ...readFields(result, 'title trackOrder durationSec fps width height aspectRatio backgroundFillMode backgroundColor playheadSec isPlaying trackCount clipCount mediaCount missingMediaCount subtitleCount markerCount graphicInstanceCount'),
     view, revision, revisionEpoch, mode: command.mode, selectedClips: readItems(result.selectedClips, 'id name trackId startSec endSec').slice(0, 3) }
+  if (Number.isFinite(result.atSec)) snapshot.atSec = result.atSec
   if (isRecord(result.inOut) && Number.isFinite(result.inOut.inSec) && Number.isFinite(result.inOut.outSec) && result.inOut.outSec > result.inOut.inSec) {
     snapshot.inOut = { inSec: result.inOut.inSec, outSec: result.inOut.outSec }
   }
@@ -138,6 +140,20 @@ export function validateRead(result, command) {
   }
   if (view === 'summary') return snapshot
   if (view === 'tracks') return { ...snapshot, tracks: readItems(result.tracks, TRACK_FIELDS) }
+  if (view === 'layers') {
+    if (result.layerOrder !== 'front-to-back'
+      || !Number.isInteger(result.hiddenLayerCount) || result.hiddenLayerCount < 0
+      || !Array.isArray(result.layers)) {
+      throw new ClipDomainError('INVALID_RECEIPT', 'The editor did not return a valid layers projection.')
+    }
+    return {
+      ...snapshot,
+      atSec: Number.isFinite(result.atSec) ? result.atSec : snapshot.playheadSec,
+      layerOrder: result.layerOrder,
+      hiddenLayerCount: result.hiddenLayerCount,
+      layers: readItems(result.layers, LAYER_FIELDS, true),
+    }
+  }
   const clips = readItems(result.clips, CLIP_FIELDS, true)
   if (view === 'clips') return { ...snapshot, clips }
   const tracks = readItems(result.tracks, TRACK_FIELDS).map((track, index) => ({

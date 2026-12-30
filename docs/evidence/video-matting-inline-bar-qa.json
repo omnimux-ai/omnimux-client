@@ -1,0 +1,28 @@
+{
+  "task": "video-matting-inline-bar",
+  "issue": 1589,
+  "component": "VideoMattingBar",
+  "retired": "VideoMattingModal",
+  "date": "2026-12-30",
+  "browserVerification": {
+    "tool": "ego-browser",
+    "themesChecked": ["dark", "light"],
+    "narrowViewportPx": 390,
+    "statesChecked": [
+      "default-compact-two-row-portrait-transparent",
+      "expanded-tuning-drawer-chroma-blur",
+      "narrow-390-no-horizontal-overflow"
+    ],
+    "assertions": {
+      "modalBackdropAbsent": true,
+      "middotAbsent": true,
+      "desktopOverflow": false,
+      "narrow390Overflow": false,
+      "submitPayloadVerified": true
+    },
+    "polishIteration": "Adjusted container to clean 18px rounded two-row layout so desktop (560px stage) right-side action buttons stay on row 1, capped wrapped background group radius at 14px, added role=region / aria-controls / swatch group labels, kept audio toggle aria-label and title invariant with aria-pressed, and removed duplicate edgeBlur label inside the drawer footer."
+  },
+  "untested": [
+    "Live host Dev canvas end-to-end execution against local MODNet ONNX model (covered by existing unit/route contracts; not re-run in this UI-placement PR)."
+  ]
+}

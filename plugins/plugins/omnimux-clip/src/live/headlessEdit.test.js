@@ -1064,6 +1064,7 @@ describe('P1 precision primitives: set_speed_ramp, SpeedEngine hydration, and se
     assert.deepEqual(b2.results[0], {
       type: 'set_transform',
       clipId: heroId,
+      coordinateSpace: 'center-px-offset',
       fitMode: 'cover',
       hasCrop: true,
       animated: true,
