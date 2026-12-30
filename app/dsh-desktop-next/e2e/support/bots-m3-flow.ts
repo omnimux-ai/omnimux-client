@@ -15,7 +15,14 @@ import {
   type BotsSnapshot,
   type StepEvidenceRecorder,
 } from './bots-m1-flow.ts'
-import type { RecordedChatMessage, RecordedChatRequest, ScriptedGateway } from './scripted-gateway.ts'
+import {
+  countToolsAfterLastUser,
+  extractMessageText,
+  getToolResultsAfterLastUser,
+  getTurnPromptText,
+  type RecordedChatRequest,
+  type ScriptedGateway,
+} from './scripted-gateway.ts'
 
 export interface BotsM3FlowOptions {
   readonly recorder?: StepEvidenceRecorder
@@ -55,19 +62,6 @@ export interface BotsM3FlowResult {
   readonly outsideRoomAllowFile: string
 }
 
-function extractMessageText(content: unknown): string {
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content
-    .map(part => {
-      if (typeof part === 'string') return part
-      if (part && typeof part === 'object' && 'text' in part && typeof part.text === 'string') return part.text
-      return ''
-    })
-    .filter(Boolean)
-    .join('\n')
-}
-
 function getSystemText(req: RecordedChatRequest): string {
   return req.messages
     .filter(m => m.role === 'system')
@@ -78,7 +72,7 @@ function getSystemText(req: RecordedChatRequest): string {
 function isGroupMemberReq(req: RecordedChatRequest, botName?: string): boolean {
   const sys = getSystemText(req)
   if (!sys.includes('participating in the group chat')) return false
-  if (!req.lastUserText.includes('<group_context')) return false
+  if (!getTurnPromptText(req).includes('<group_context')) return false
   return botName ? sys.includes(`You are ${botName},`) : true
 }
 
@@ -87,34 +81,12 @@ function isMainBotReq(req: RecordedChatRequest): boolean {
 }
 
 function groupTriggerText(req: RecordedChatRequest): string {
-  const text = req.lastUserText
+  const text = getTurnPromptText(req)
   const endUpdates = text.lastIndexOf('</group_updates>')
   if (endUpdates !== -1) return text.slice(endUpdates + '</group_updates>'.length)
   const ctxIdx = text.lastIndexOf('<group_context')
   if (ctxIdx !== -1) return text.slice(ctxIdx)
   return text
-}
-
-function getMessagesAfterLastUser(req: RecordedChatRequest): RecordedChatMessage[] {
-  let lastUserIdx = -1
-  for (let i = req.messages.length - 1; i >= 0; i -= 1) {
-    if (req.messages[i]?.role === 'user') {
-      lastUserIdx = i
-      break
-    }
-  }
-  return lastUserIdx >= 0 ? req.messages.slice(lastUserIdx + 1) : req.messages
-}
-
-function countToolsAfterLastUser(req: RecordedChatRequest): number {
-  return getMessagesAfterLastUser(req).filter(m => m.role === 'tool').length
-}
-
-function getToolResultsAfterLastUser(req: RecordedChatRequest): string {
-  return getMessagesAfterLastUser(req)
-    .filter(m => m.role === 'tool')
-    .map(m => extractMessageText(m.content))
-    .join('\n')
 }
 
 async function fetchBotsM3Snapshot(page: Page): Promise<BotsM3Snapshot> {
@@ -330,7 +302,7 @@ export async function runBotsM3ParityFlow(
   // Specific rules first; group [PASS] fallback LAST.
   gateway.addChatRule({
     id: 'm3-main-create-group-t1',
-    match: req => isMainBotReq(req) && req.lastUserText.includes('M3_MAIN_CREATE_GROUP') && countToolsAfterLastUser(req) === 0,
+    match: req => isMainBotReq(req) && getTurnPromptText(req).includes('M3_MAIN_CREATE_GROUP') && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       {
@@ -350,7 +322,7 @@ export async function runBotsM3ParityFlow(
   })
   gateway.addChatRule({
     id: 'm3-main-create-group-t2',
-    match: req => isMainBotReq(req) && req.lastUserText.includes('M3_MAIN_CREATE_GROUP') && countToolsAfterLastUser(req) > 0,
+    match: req => isMainBotReq(req) && getTurnPromptText(req).includes('M3_MAIN_CREATE_GROUP') && countToolsAfterLastUser(req) > 0,
     chunks: ['M3_MAIN_CREATED_GROUP_OK'],
     finishReason: 'stop',
   })
@@ -379,7 +351,7 @@ export async function runBotsM3ParityFlow(
   // Main Bot group_post(request, report_back: true) + in-room >15s delegate + hidden approval
   gateway.addChatRule({
     id: 'm3-main-post-and-report-t1',
-    match: req => isMainBotReq(req) && req.lastUserText.includes('M3_POST_AND_DELEGATE') && countToolsAfterLastUser(req) === 0,
+    match: req => isMainBotReq(req) && getTurnPromptText(req).includes('M3_POST_AND_DELEGATE') && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       {
@@ -397,7 +369,7 @@ export async function runBotsM3ParityFlow(
   })
   gateway.addChatRule({
     id: 'm3-main-post-and-report-t2',
-    match: req => isMainBotReq(req) && req.lastUserText.includes('M3_POST_AND_DELEGATE') && countToolsAfterLastUser(req) > 0,
+    match: req => isMainBotReq(req) && getTurnPromptText(req).includes('M3_POST_AND_DELEGATE') && countToolsAfterLastUser(req) > 0,
     chunks: ['M3_POST_SENT_ACK'],
     finishReason: 'stop',
   })
@@ -503,7 +475,7 @@ export async function runBotsM3ParityFlow(
   })
   gateway.addChatRule({
     id: 'm3-main-room-report-delivered',
-    match: req => isMainBotReq(req) && req.lastUserText.includes('M3_ROOM_SYNTHESIS_COMPLETE'),
+    match: req => isMainBotReq(req) && getTurnPromptText(req).includes('M3_ROOM_SYNTHESIS_COMPLETE'),
     chunks: ['M3_ROOM_REPORT_DELIVERED_OK'],
     finishReason: 'stop',
   })
@@ -631,7 +603,7 @@ export async function runBotsM3ParityFlow(
   })
   gateway.addChatRule({
     id: 'm3-main-goal-outcome',
-    match: req => isMainBotReq(req) && req.lastUserText.includes('M3_GOAL_TITLE') && req.lastUserText.includes('M3_GOAL_DONE'),
+    match: req => isMainBotReq(req) && getTurnPromptText(req).includes('M3_GOAL_TITLE') && getTurnPromptText(req).includes('M3_GOAL_DONE'),
     chunks: ['M3_MAIN_GOAL_OUTCOME_ACK'],
     finishReason: 'stop',
   })
@@ -639,7 +611,7 @@ export async function runBotsM3ParityFlow(
   // Delete guard + read_own_chat fallback
   gateway.addChatRule({
     id: 'm3-delete-read-t1',
-    match: req => isMainBotReq(req) && req.lastUserText.includes('M3_DELETE_AND_READ_TEST') && countToolsAfterLastUser(req) === 0,
+    match: req => isMainBotReq(req) && getTurnPromptText(req).includes('M3_DELETE_AND_READ_TEST') && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       {
@@ -662,7 +634,7 @@ export async function runBotsM3ParityFlow(
   })
   gateway.addChatRule({
     id: 'm3-delete-read-t2',
-    match: req => isMainBotReq(req) && req.lastUserText.includes('M3_DELETE_AND_READ_TEST') && countToolsAfterLastUser(req) === 3,
+    match: req => isMainBotReq(req) && getTurnPromptText(req).includes('M3_DELETE_AND_READ_TEST') && countToolsAfterLastUser(req) === 3,
     chunks: [],
     toolCalls: [
       {
@@ -675,7 +647,7 @@ export async function runBotsM3ParityFlow(
   })
   gateway.addChatRule({
     id: 'm3-delete-read-t3',
-    match: req => isMainBotReq(req) && req.lastUserText.includes('M3_DELETE_AND_READ_TEST') && countToolsAfterLastUser(req) >= 4,
+    match: req => isMainBotReq(req) && getTurnPromptText(req).includes('M3_DELETE_AND_READ_TEST') && countToolsAfterLastUser(req) >= 4,
     chunks: ['M3_DELETE_AND_READ_OK'],
     finishReason: 'stop',
   })
@@ -1045,7 +1017,7 @@ export async function runBotsM3ParityFlow(
 
     // Verify room-report has NOT settled prematurely while room delegation is still pending
     const prematureReports = gateway.getChatRequests().filter(
-      req => isMainBotReq(req) && req.lastUserText.includes('M3_DELEGATE_YIELDED_WAIT'),
+      req => isMainBotReq(req) && getTurnPromptText(req).includes('M3_DELEGATE_YIELDED_WAIT'),
     )
     assert.equal(prematureReports.length, 0, 'room-report must wait until room delegation and approvals settle')
   }
@@ -1065,7 +1037,7 @@ export async function runBotsM3ParityFlow(
 
   // Verify room-report STILL waits while hidden room approval is open
   const duringApprovalReports = gateway.getChatRequests().filter(
-    req => isMainBotReq(req) && req.lastUserText.includes('M3_GROUP_SUBTASK_DONE'),
+    req => isMainBotReq(req) && getTurnPromptText(req).includes('M3_GROUP_SUBTASK_DONE'),
   )
   assert.equal(duringApprovalReports.length, 0, 'room-report must stay parked while room member approval is open')
 
@@ -1088,7 +1060,7 @@ export async function runBotsM3ParityFlow(
   await clickBotRow(session.page, /(?:主助理|Coordinator)/u)
   await waitForResponseText(session.page, 'M3_ROOM_REPORT_DELIVERED_OK', 30_000)
   const finalReportReqs = gateway.getChatRequests().filter(
-    req => isMainBotReq(req) && req.lastUserText.includes('M3_ROOM_SYNTHESIS_COMPLETE'),
+    req => isMainBotReq(req) && getTurnPromptText(req).includes('M3_ROOM_SYNTHESIS_COMPLETE'),
   )
   assert.equal(finalReportReqs.length, 1, 'Expected single atomic room-report delivery to Main Bot after room settled')
 
@@ -1176,7 +1148,7 @@ export async function runBotsM3ParityFlow(
     await sendComposerPrompt(session.page, 'M3_DELETE_AND_READ_TEST')
 
     const delTurn2 = await gateway.waitForChatRequest(
-      req => isMainBotReq(req) && req.lastUserText.includes('M3_DELETE_AND_READ_TEST') && countToolsAfterLastUser(req) === 3,
+      req => isMainBotReq(req) && getTurnPromptText(req).includes('M3_DELETE_AND_READ_TEST') && countToolsAfterLastUser(req) === 3,
       25_000,
     )
     const delGuardOut = getToolResultsAfterLastUser(delTurn2)
@@ -1203,7 +1175,7 @@ export async function runBotsM3ParityFlow(
     )
   } else {
     await gateway.waitForChatRequest(
-      req => isMainBotReq(req) && req.lastUserText.includes('M3_GOAL_TITLE') && req.lastUserText.includes('M3_GOAL_DONE'),
+      req => isMainBotReq(req) && getTurnPromptText(req).includes('M3_GOAL_TITLE') && getTurnPromptText(req).includes('M3_GOAL_DONE'),
       25_000,
     )
   }

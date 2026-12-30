@@ -5,7 +5,7 @@
  * ephemeral `purpose` / `ask` execution, and `LOCAL_AGENT_*` error classification.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { isContextOnlySource } from '../../vendor/context-messages.js'
+import { isContextOnlyMessage, isContextOnlySource, isSnapshotContextSource } from '../../vendor/context-messages.js'
 import { LoopbackMcp } from '../../vendor/local-agents/mcp.js'
 import { CLAUDE_MODELS, ClaudeEngine } from './claude.js'
 import { CodexEngine } from './codex.js'
@@ -172,6 +172,13 @@ function formatMessageLine(msg) {
   }
   const text = parts.join('\n').trim()
   return text ? `${role}: ${text}` : ''
+}
+
+function isPostToolNonWakingMessage(msg) {
+  if (!msg) return false
+  return msg.role === 'system'
+    || msg.role === 'developer'
+    || isContextOnlyMessage(msg)
 }
 
 function normalizeFailure(err, signInHint, fallbackMessage = 'Local CLI execution failed') {
@@ -935,9 +942,18 @@ export function createLocalAgentAdapter(deps = {}) {
       const msgs = Array.isArray(options.messages) ? options.messages : []
       const nonSystem = msgs.filter(m => m?.role !== 'system')
       const trailingTools = []
+      const trailingContextAfterTools = []
       for (let i = msgs.length - 1; i >= 0; i -= 1) {
-        if (msgs[i]?.role === 'tool') trailingTools.unshift(msgs[i])
-        else break
+        const msg = msgs[i]
+        if (msg?.role === 'tool') {
+          trailingTools.unshift(msg)
+        } else if (isPostToolNonWakingMessage(msg)) {
+          if (trailingTools.length === 0 && isContextOnlyMessage(msg) && !isSnapshotContextSource(msg.source)) {
+            trailingContextAfterTools.unshift(msg)
+          }
+        } else {
+          break
+        }
       }
 
       let settledAnyTool = false
@@ -964,6 +980,10 @@ export function createLocalAgentAdapter(deps = {}) {
         }
         if (settledAnyTool) {
           live.sentCount = nonSystem.length
+          for (const ctxMsg of trailingContextAfterTools) {
+            const line = formatMessageLine(ctxMsg)
+            if (line) live.pendingContext.push(line)
+          }
         }
         if (live.pendingWaiters.size > 0) {
           settlePendingWaitersFailClosed(live, 'Tool call not answered by tool result.')
