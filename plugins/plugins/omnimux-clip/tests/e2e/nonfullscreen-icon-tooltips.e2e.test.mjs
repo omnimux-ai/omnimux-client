@@ -357,7 +357,11 @@ async function readTooltipInBounds(page, studio, label) {
     return {
       count: visibleTips.length,
       text: tipEl.textContent.trim(),
+      width: tr.width,
+      height: tr.height,
       inBounds: tr.left >= rr.left - 1 && tr.right <= rr.right + 1 && tr.top >= rr.top - 1 && tr.bottom <= rr.bottom + 1,
+      rr: { l: rr.left, r: rr.right, t: rr.top, b: rr.bottom },
+      tr: { l: tr.left, r: tr.right, t: tr.top, b: tr.bottom },
       bg: getComputedStyle(tipEl).backgroundColor,
       animationName: getComputedStyle(tipEl).animationName,
       truncated: tipEl.scrollWidth > tipEl.clientWidth + 1,
@@ -432,6 +436,15 @@ test('non-fullscreen 760px and 1040px icon-first controls, menus, tooltips, and 
     const selectTip = (await readTooltipInBounds(page, studio, 'Selection tool')).text;
     assert.match(selectTip, /Selection tool/);
     assert.match(selectTip, /V/);
+
+    // Disabled wrapped TLTool must keep identical 28x28 and 7px radius parity with enabled siblings
+    const disabledToolParity = await studio.evaluate((el) => {
+      const btn = el.querySelector('.workspace-timeline-toolbar > .clip-tooltip-disabled-wrap > button');
+      if (!btn) return null;
+      const r = btn.getBoundingClientRect();
+      return { w: Math.round(r.width), h: Math.round(r.height), radius: getComputedStyle(btn).borderRadius };
+    });
+    assert.deepEqual(disabledToolParity, { w: 28, h: 28, radius: '7px' }, 'Disabled wrapped TLTool must match 28x28 and 7px radius');
 
     const addTrackBtn = studio.locator('.workspace-timeline-track-trigger');
     await addTrackBtn.hover();
@@ -614,9 +627,83 @@ test('zh-CN dark/light tooltips, sprite icons, 390px narrow dock menu, and 1440p
     assert.ok(full.recipeW > 56, `fullscreen recipeW=${full.recipeW}`);
     assert.ok(full.exportW > 50, `fullscreen exportW=${full.exportW}`);
     assert.ok(full.trackW > 40, `fullscreen trackW=${full.trackW}`);
+    const mediaParity = await studio.evaluate((el) => {
+      const search = el.querySelector('.workspace-media-toolbar .workspace-search');
+      const imp = el.querySelector('.workspace-media-toolbar [data-media-action="import"]');
+      if (!search || !imp) return null;
+      return {
+        searchH: search.getBoundingClientRect().height,
+        importH: imp.getBoundingClientRect().height,
+        importRadius: getComputedStyle(imp).borderRadius,
+      };
+    });
+    assert.ok(mediaParity, 'Expected search box and Import button in fullscreen Media panel');
+    assert.ok(Math.abs(mediaParity.importH - mediaParity.searchH) <= 1, `Import height must match search box: ${JSON.stringify(mediaParity)}`);
+    assert.equal(Math.round(mediaParity.importH), 30, `Import height must be 30px: ${JSON.stringify(mediaParity)}`);
+    assert.equal(mediaParity.importRadius, '7px', `Import border-radius must be 7px: ${JSON.stringify(mediaParity)}`);
     if (shotsDir) await page.screenshot({ path: join(shotsDir, 'verify-dark-1440-fullscreen.png'), clip: { x: 0, y: 0, width: 1440, height: 900 } });
 
-    t.diagnostic(JSON.stringify({ spriteCheck, narrow, full }));
+    t.diagnostic(JSON.stringify({ spriteCheck, narrow, full, mediaParity }));
+  } finally {
+    await page.close();
+  }
+});
+
+test('Pro mode wraps >320px loop tooltip without truncation and opens Manage track layers popover', async (t) => {
+  const shotsDir = process.env.CLIP_UI_SHOTS_DIR || '';
+  const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, colorScheme: 'dark' });
+  try {
+    const studio = await openStudio(page, { theme: 'dark', width: 760, height: 700, fullscreen: false });
+    await studio.locator('.editor-shell.editor-compact').waitFor();
+    await studio.locator('button[data-clip-mode-option="pro"]').click();
+    await page.locator('#studio .openreel-studio-root[data-clip-ui-mode="pro"]').waitFor();
+
+    const loopWrap = studio.locator('[data-preview-tools] .clip-tooltip-disabled-wrap[data-clip-pro-only="true"]').first();
+    await loopWrap.waitFor({ state: 'visible', timeout: 3000 });
+    await loopWrap.hover();
+    const enLoopTip = await readTooltipInBounds(page, studio, 'EN Pro Loop multiline');
+    assert.match(enLoopTip.text, /Loop 00:00:00:00 to \d{2}:\d{2}:\d{2}:\d{2}/);
+    assert.match(enLoopTip.text, /Shift\+L: toggle/);
+    assert.ok(enLoopTip.width <= 321, `EN loop tooltip exceeded max-width 320px: ${enLoopTip.width}`);
+    assert.ok(enLoopTip.height >= 28, `EN loop tooltip should wrap across multiple lines: ${enLoopTip.height}`);
+
+    await page.evaluate(() => window.setTestLocale('zh-CN'));
+    await page.mouse.move(1, 1);
+    await page.waitForTimeout(120);
+    await loopWrap.hover();
+    const zhLoopTip = await readTooltipInBounds(page, studio, 'ZH Pro Loop multiline');
+    assert.match(zhLoopTip.text, /循环 00:00:00:00 至 \d{2}:\d{2}:\d{2}:\d{2}/);
+    assert.match(zhLoopTip.text, /Shift\+L 切换循环/);
+    assert.ok(zhLoopTip.width <= 321, `ZH loop tooltip exceeded max-width 320px: ${zhLoopTip.width}`);
+    assert.ok(zhLoopTip.height >= 28, `ZH loop tooltip should wrap across multiple lines: ${zhLoopTip.height}`);
+    if (shotsDir) await page.screenshot({ path: join(shotsDir, 'verify-pro-760-loop-multiline.png'), clip: { x: 0, y: 0, width: 760, height: 700 } });
+
+    // Match viewport width to 1040px non-fullscreen pane so the 720px advanced timeline popover
+    // clamps against the editor right edge (popover.tsx omits collisionBoundary for narrow split panes).
+    await page.setViewportSize({ width: 1040, height: 800 });
+    await page.evaluate(() => {
+      document.getElementById('studio').style.width = '1040px';
+    });
+    await page.waitForTimeout(200);
+
+    const moreBtn = studio.locator('button[aria-label="更多时间工具"]').first();
+    await moreBtn.click();
+    const layersBtn = studio.locator('button[aria-label="管理轨道图层"]').first();
+    await layersBtn.waitFor({ state: 'visible', timeout: 3000 });
+    await layersBtn.hover();
+    assert.match((await readTooltipInBounds(page, studio, 'Manage track layers')).text, /管理轨道图层/);
+
+    await layersBtn.click();
+    const layersPopover = studio.locator('[aria-label="轨道图层"]').first();
+    await layersPopover.waitFor({ state: 'visible', timeout: 3000 });
+    assert.equal(await layersBtn.getAttribute('data-state'), 'open', 'PopoverTrigger must retain data-state="open" inside ClipTooltip');
+
+    await page.keyboard.press('Escape');
+    await layersPopover.waitFor({ state: 'hidden', timeout: 3000 });
+    await page.keyboard.press('Escape');
+    await layersBtn.waitFor({ state: 'hidden', timeout: 3000 });
+
+    t.diagnostic(JSON.stringify({ enLoopTip, zhLoopTip }));
   } finally {
     await page.close();
   }

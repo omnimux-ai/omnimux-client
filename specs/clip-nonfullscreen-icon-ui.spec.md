@@ -65,3 +65,11 @@
 - 性质：简易模式隐藏 `proOnly` 禁用包裹不产生多余间距；导入按钮无横向溢出；菜单展开期间触发器保留 `data-state="open"`；长提示完整换行不截断；减弱动效模式下提示框 `animationName` 为 `none`。
 - 原回归：`plugins/plugins/omnimux-clip/src/client/apple-hig-clip.test.js`
 - 覆盖边界：本 PR 为新功能分支，上述问题均在合并前独立评审中拦截并就地修复。`apple-hig-clip.test.js` 在静态层验证 `splitShortcutLabel`、`data-clip-pro-only`、`clip-tooltip-anchor`、`animation: none` 与 `OpenReelStudioTab` / `ClipStage` 解耦；运行时几何溢出、`data-state="open"`、简单模式隐藏包裹与真实动画计算值由新增端到端用例 `plugins/plugins/omnimux-clip/tests/e2e/nonfullscreen-icon-tooltips.e2e.test.mjs` 实跑通过（撤回单点断言复验未在合入前单独执行，已通过提交前实跑与二次独立评审把关）。
+
+### 包裹层直接子元素样式微差与多行长提示补测
+
+- 输入范围：全屏 `1440px` 媒体栏（搜索框与 `.clip-tooltip-anchor` 包裹的导入/录制按钮）、非全屏 `760px` 时间轴工具栏（`.clip-tooltip-disabled-wrap` 包裹的禁用工具与启用兄弟按钮）、移动端时间轴更多工具弹窗（`44×44` 触控区）、专业模式超 `320px` 循环提示（中英文）与 `1040px` 非全屏下「管理轨道图层」弹窗触发器。
+- 性质：包裹层内的导入与录制按钮保持 `30px` 高与 `7px` 圆角（与相邻搜索框齐平）；包裹层内的禁用时间轴工具保持 `28×28` 与 `7px` 圆角（移动端 `44×44`）并纳入减弱动效规则；中英文长循环提示在 `320px` 上限内多行完整换行不截断；「管理轨道图层」弹窗展开时保留 `data-state="open"`。
+- 属性用例：`plugins/plugins/omnimux-clip/src/client/apple-hig-clip.test.js`
+- 撤回后失败：在未修改 `theme/apple-hig.css` 的基准构建上运行同一组测试，`apple-hig-clip.test.js` 报错缺少 `.clip-tooltip-anchor > [data-media-action="import"]` 的 `30px`/`7px` 规则（8/9 通过，1 失败）；`nonfullscreen-icon-tooltips.e2e.test.mjs` 报错禁用包裹工具测得 `{ w: 32, h: 32, radius: '6px' }`（预期 `{ w: 28, h: 28, radius: '7px' }`），且全屏导入按钮测得 `{"searchH":30,"importH":28,"importRadius":"6px"}`。
+- 恢复后通过：补齐 `theme/apple-hig.css` 外部包裹层规则并重编 `omnimux-clip` 后，`apple-hig-clip.test.js` 9/9 通过（含 `omnimux-clip` 全量 618/618 通过），`nonfullscreen-icon-tooltips.e2e.test.mjs` 3/3 通过（`disabledToolParity` 为 `{ w: 28, h: 28, radius: '7px' }`，`mediaParity` 为 `{"searchH":30,"importH":30,"importRadius":"7px"}`）。
