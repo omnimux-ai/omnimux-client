@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Brush, Crosshair, Move, Pencil, Sparkles, Square, Trash2, Undo2, X } from 'lucide-react';
 import { useT } from '../../../i18n';
 import { useCanvasStore } from '../../../store/canvasStore';
@@ -22,7 +21,7 @@ import {
   type ElementPoint,
 } from '../../../../shared/imageTools/elementEditModel.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
-import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
+import { ImageInlineSlot, useImageInlineSlots } from './ImageInlineSlotsContext';
 import { compositeElementGuideBlob } from './elementGuideCompositor.ts';
 
 export interface ElementEditSubmitPayload {
@@ -50,7 +49,8 @@ export const ElementEditOverlay: React.FC<ElementEditOverlayProps> = ({
   onClose,
 }) => {
   const t = useT();
-  const catalog = useCanvasStore((state) => state.catalogRuntime);
+  const slotsCtx = useImageInlineSlots();
+  const catalog = useCanvasStore((state) => (open ? state.catalogRuntime : null));
   const models = useMemo(() => listImageEditModels(catalog), [catalog]);
 
   const [tool, setTool] = useState<ElementMarkShape>('point');
@@ -70,7 +70,6 @@ export const ElementEditOverlay: React.FC<ElementEditOverlayProps> = ({
   const busyRef = useRef(false);
   const confirmGenRef = useRef(0);
   const confirmAbortRef = useRef<AbortController | null>(null);
-  const backdropDownRef = useRef(false);
 
   const invalidatePendingConfirm = () => {
     confirmGenRef.current += 1;
@@ -81,7 +80,7 @@ export const ElementEditOverlay: React.FC<ElementEditOverlayProps> = ({
 
   useEffect(() => {
     invalidatePendingConfirm();
-    if (!open) return;
+    if (!open) return undefined;
     setTool('point');
     setMarks([]);
     setActiveId(null);
@@ -103,20 +102,30 @@ export const ElementEditOverlay: React.FC<ElementEditOverlayProps> = ({
     }
   }, [catalog, models, open, selectedModelId]);
 
+  // Keep Escape guard pure (read-only); capture listener cancels pending move target first.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !draggingMoveId || !slotsCtx) return undefined;
+    return slotsCtx.registerEscapeGuard(() => false);
+  }, [draggingMoveId, open, slotsCtx]);
+
+  useEffect(() => {
+    if (!open || !draggingMoveId) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.repeat) return;
-      if (event.key === 'Escape') {
+      if (
+        event.key === 'Escape'
+        && !event.isComposing
+        && event.keyCode !== 229
+        && !event.repeat
+      ) {
         event.preventDefault();
         event.stopPropagation();
-        invalidatePendingConfirm();
-        onClose();
+        event.stopImmediatePropagation?.();
+        setDraggingMoveId(null);
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [onClose, open]);
+  }, [draggingMoveId, open]);
 
   useEffect(() => {
     const clear = () => {
@@ -139,8 +148,6 @@ export const ElementEditOverlay: React.FC<ElementEditOverlayProps> = ({
   const activeModel = resolveImageEditModel(catalog, selectedModelId || undefined);
   const incompleteIds = listIncompleteMarkIds(marks);
   const activeMark = marks.find((m) => m.id === activeId) ?? null;
-  const portalRoot = getImageToolOverlayPortalRoot();
-  if (!portalRoot) return null;
 
   const toPoint = (clientX: number, clientY: number): ElementPoint | null => {
     const rect = stageRef.current?.getBoundingClientRect();
@@ -168,6 +175,12 @@ export const ElementEditOverlay: React.FC<ElementEditOverlayProps> = ({
     if (draggingMoveId === removed.id) {
       setDraggingMoveId(null);
     }
+  };
+
+  const handleRemoveMark = (id: string) => {
+    setMarks((prev) => removeElementMark(prev, id));
+    if (activeId === id) setActiveId(null);
+    if (draggingMoveId === id) setDraggingMoveId(null);
   };
 
   const handleSubmit = async () => {
@@ -209,263 +222,309 @@ export const ElementEditOverlay: React.FC<ElementEditOverlayProps> = ({
     }
   };
 
-  return createPortal(
-    <div
-      className="wf-imgtool-backdrop wf-canvas-root nodrag nowheel nopan"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('imgTool.elEdit.title')}
-      onPointerDown={(event) => {
-        backdropDownRef.current = event.target === event.currentTarget;
-        stopToolbarNativeEvent(event);
-      }}
-      onMouseDown={stopToolbarNativeEvent}
-      onClick={(event) => {
-        if (event.target === event.currentTarget && backdropDownRef.current) handleClose();
-        backdropDownRef.current = false;
-      }}
-    >
-      <div className="wf-imgtool-crop-dialog" onClick={(event) => event.stopPropagation()}>
-        <div className="wf-imgtool-crop-bar">
-          <button type="button" className="wf-imgtool-icon-btn" aria-label={t('imgTool.common.close')} onClick={handleClose}>
+  return (
+    <>
+      <ImageInlineSlot slot="top-bar">
+        <div
+          className="wf-imgtool-inline-capsule wf-imgtool-inline-wrap-bar"
+          role="toolbar"
+          aria-label={t('imgTool.elEdit.title')}
+          data-image-element-edit-toolbar="true"
+          onPointerDown={stopToolbarNativeEvent}
+          onMouseDown={stopToolbarNativeEvent}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            className="wf-imgtool-icon-btn"
+            aria-label={t('imgTool.common.close')}
+            onClick={handleClose}
+          >
             <X size={15} />
           </button>
           <span className="wf-imgtool-mask-title">{t('imgTool.elEdit.title')}</span>
           <span className="wf-imgtool-bar-sep" aria-hidden="true" />
-          <button type="button" aria-pressed={tool === 'point'} className={`wf-imgtool-chip${tool === 'point' ? ' wf-imgtool-chip--on' : ''}`} onClick={() => { setDraggingMoveId(null); setTool('point'); }}>
+          <button
+            type="button"
+            aria-pressed={tool === 'point'}
+            className={`wf-imgtool-chip${tool === 'point' ? ' wf-imgtool-chip--on' : ''}`}
+            onClick={() => { setDraggingMoveId(null); setTool('point'); }}
+          >
             <Crosshair size={13} />
             <span>{t('imgTool.elEdit.point')}</span>
           </button>
-          <button type="button" aria-pressed={tool === 'box'} className={`wf-imgtool-chip${tool === 'box' ? ' wf-imgtool-chip--on' : ''}`} onClick={() => { setDraggingMoveId(null); setTool('box'); }}>
+          <button
+            type="button"
+            aria-pressed={tool === 'box'}
+            className={`wf-imgtool-chip${tool === 'box' ? ' wf-imgtool-chip--on' : ''}`}
+            onClick={() => { setDraggingMoveId(null); setTool('box'); }}
+          >
             <Square size={13} />
             <span>{t('imgTool.elEdit.box')}</span>
           </button>
-          <button type="button" aria-pressed={tool === 'brush'} className={`wf-imgtool-chip${tool === 'brush' ? ' wf-imgtool-chip--on' : ''}`} onClick={() => { setDraggingMoveId(null); setTool('brush'); }}>
+          <button
+            type="button"
+            aria-pressed={tool === 'brush'}
+            className={`wf-imgtool-chip${tool === 'brush' ? ' wf-imgtool-chip--on' : ''}`}
+            onClick={() => { setDraggingMoveId(null); setTool('brush'); }}
+          >
             <Brush size={13} />
             <span>{t('imgTool.elEdit.brush')}</span>
           </button>
           <span className="wf-imgtool-bar-sep" aria-hidden="true" />
-          <button type="button" className="wf-imgtool-icon-btn" aria-label={t('imgTool.elEdit.undo')} disabled={marks.length === 0} onClick={handleUndo}>
+          <button
+            type="button"
+            className="wf-imgtool-icon-btn"
+            aria-label={t('imgTool.elEdit.undo')}
+            disabled={marks.length === 0}
+            onClick={handleUndo}
+          >
             <Undo2 size={14} />
           </button>
         </div>
+      </ImageInlineSlot>
 
-        <div className="wf-imgtool-crop-stage-wrap">
-          <div
-            ref={stageRef}
-            className="wf-imgtool-annotate-board"
-            onPointerDown={(event) => {
-              backdropDownRef.current = false;
-              if (event.button !== 0) return;
-              event.stopPropagation();
-              const pt = toPoint(event.clientX, event.clientY);
-              if (!pt) return;
-              if (draggingMoveId) {
-                setMarks((prev) => updateElementMark(prev, draggingMoveId, { action: 'move', targetPos: pt }));
-                setDraggingMoveId(null);
-                return;
-              }
-              event.preventDefault();
-              if (tool === 'point') {
-                seqRef.current += 1;
-                const next = createPointElementMark(`el_${seqRef.current}`, pt, marks.length);
-                setMarks((prev) => renumberElementMarks([...prev, next]));
-                setActiveId(next.id);
-                setShowIncomplete(false);
-                return;
-              }
-              startRef.current = pt;
-              if (tool === 'box') {
-                setDraftBox({ x: pt.x, y: pt.y, w: 0, h: 0 });
-              } else {
-                brushRef.current = [pt];
-                setDraftBrush([pt]);
-              }
+      <ImageInlineSlot slot="overlay">
+        <div
+          ref={stageRef}
+          className="wf-imgtool-annotate-inline-board"
+          data-image-element-edit-overlay="true"
+          onPointerDown={(event) => {
+            stopToolbarNativeEvent(event);
+            if (event.button !== 0) return;
+            const pt = toPoint(event.clientX, event.clientY);
+            if (!pt) return;
+            if (draggingMoveId) {
+              setMarks((prev) => updateElementMark(prev, draggingMoveId, { action: 'move', targetPos: pt }));
+              setDraggingMoveId(null);
+              return;
+            }
+            event.preventDefault();
+            if (tool === 'point') {
+              seqRef.current += 1;
+              const next = createPointElementMark(`el_${seqRef.current}`, pt, marks.length);
+              setMarks((prev) => renumberElementMarks([...prev, next]));
+              setActiveId(next.id);
+              setShowIncomplete(false);
+              return;
+            }
+            startRef.current = pt;
+            if (tool === 'box') {
+              setDraftBox({ x: pt.x, y: pt.y, w: 0, h: 0 });
+            } else {
+              brushRef.current = [pt];
+              setDraftBrush([pt]);
+            }
+            if (typeof event.currentTarget.setPointerCapture === 'function') {
               try {
                 event.currentTarget.setPointerCapture(event.pointerId);
               } catch (err) {
                 console.warn('[omnimux-workflow/elEdit] setPointerCapture failed', err);
               }
-            }}
-            onPointerMove={(event) => {
-              const start = startRef.current;
-              if (!start) return;
-              if (event.buttons === 0) {
-                startRef.current = null;
-                brushRef.current = [];
-                setDraftBox(null);
-                setDraftBrush(null);
-                return;
-              }
-              const pt = toPoint(event.clientX, event.clientY);
-              if (!pt) return;
-              if (tool === 'box') {
-                setDraftBox({
-                  x: Math.min(start.x, pt.x),
-                  y: Math.min(start.y, pt.y),
-                  w: Math.abs(pt.x - start.x),
-                  h: Math.abs(pt.y - start.y),
-                });
-              } else if (tool === 'brush') {
-                const next = [...brushRef.current, pt];
-                brushRef.current = next;
-                setDraftBrush(next);
-              }
-            }}
-            onPointerUp={(event) => {
-              if (event.button !== 0) return;
-              const start = startRef.current;
-              startRef.current = null;
-              if (!start) return;
-              const pt = toPoint(event.clientX, event.clientY);
-              if (tool === 'box' && pt) {
-                seqRef.current += 1;
-                const created = createBoxElementMark(`el_${seqRef.current}`, start, pt, marks.length);
-                if (created) {
-                  setMarks((prev) => renumberElementMarks([...prev, created]));
-                  setActiveId(created.id);
-                  setShowIncomplete(false);
-                }
-              } else if (tool === 'brush' && brushRef.current.length > 0) {
-                seqRef.current += 1;
-                const created = createBrushElementMark(`el_${seqRef.current}`, brushRef.current, marks.length);
-                if (created) {
-                  setMarks((prev) => renumberElementMarks([...prev, created]));
-                  setActiveId(created.id);
-                  setShowIncomplete(false);
-                }
-              }
-              brushRef.current = [];
-              setDraftBox(null);
-              setDraftBrush(null);
-            }}
-            onLostPointerCapture={() => {
+            }
+          }}
+          onMouseDown={stopToolbarNativeEvent}
+          onClick={(e) => e.stopPropagation()}
+          onPointerMove={(event) => {
+            const start = startRef.current;
+            if (!start) return;
+            if (event.buttons === 0) {
               startRef.current = null;
               brushRef.current = [];
               setDraftBox(null);
               setDraftBrush(null);
-            }}
-          >
-            <img src={imageUrl} alt="" draggable={false} className="wf-imgtool-crop-img" />
-            {marks.length === 0 && !draftBox && !draftBrush ? (
-              <div className="wf-imgtool-el-empty">{t('imgTool.elEdit.emptyHint')}</div>
-            ) : null}
+              return;
+            }
+            const pt = toPoint(event.clientX, event.clientY);
+            if (!pt) return;
+            if (tool === 'box') {
+              setDraftBox({
+                x: Math.min(start.x, pt.x),
+                y: Math.min(start.y, pt.y),
+                w: Math.abs(pt.x - start.x),
+                h: Math.abs(pt.y - start.y),
+              });
+            } else if (tool === 'brush') {
+              const next = [...brushRef.current, pt];
+              brushRef.current = next;
+              setDraftBrush(next);
+            }
+          }}
+          onPointerUp={(event) => {
+            if (event.button !== 0) return;
+            const start = startRef.current;
+            startRef.current = null;
+            if (!start) return;
+            const pt = toPoint(event.clientX, event.clientY);
+            if (tool === 'box' && pt) {
+              seqRef.current += 1;
+              const created = createBoxElementMark(`el_${seqRef.current}`, start, pt, marks.length);
+              if (created) {
+                setMarks((prev) => renumberElementMarks([...prev, created]));
+                setActiveId(created.id);
+                setShowIncomplete(false);
+              }
+            } else if (tool === 'brush' && brushRef.current.length > 0) {
+              seqRef.current += 1;
+              const created = createBrushElementMark(`el_${seqRef.current}`, brushRef.current, marks.length);
+              if (created) {
+                setMarks((prev) => renumberElementMarks([...prev, created]));
+                setActiveId(created.id);
+                setShowIncomplete(false);
+              }
+            }
+            brushRef.current = [];
+            setDraftBox(null);
+            setDraftBrush(null);
+          }}
+          onLostPointerCapture={() => {
+            startRef.current = null;
+            brushRef.current = [];
+            setDraftBox(null);
+            setDraftBrush(null);
+          }}
+        >
+          {marks.length === 0 && !draftBox && !draftBrush ? (
+            <div className="wf-imgtool-el-empty">{t('imgTool.elEdit.emptyHint')}</div>
+          ) : null}
 
-            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="wf-imgtool-annotate-svg" aria-hidden="true">
-              {marks.map((mark) => {
-                if (mark.shape === 'box' && mark.box) {
-                  return (
-                    <rect
-                      key={`box_${mark.id}`}
-                      x={mark.box.x * 100}
-                      y={mark.box.y * 100}
-                      width={mark.box.w * 100}
-                      height={mark.box.h * 100}
-                      className={`wf-imgtool-el-outline${mark.action === 'move' ? ' wf-imgtool-el-outline--move' : ''}`}
-                    />
-                  );
-                }
-                if (mark.shape === 'brush' && mark.points && mark.points.length >= 2) {
-                  const d = mark.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${(p.x * 100).toFixed(2)} ${(p.y * 100).toFixed(2)}`).join(' ');
-                  return (
-                    <path
-                      key={`path_${mark.id}`}
-                      d={d}
-                      className={`wf-imgtool-el-stroke${mark.action === 'move' ? ' wf-imgtool-el-stroke--move' : ''}`}
-                    />
-                  );
-                }
-                return null;
-              })}
-              {marks.map((mark) => (
-                mark.action === 'move' && mark.targetPos ? (
-                  <line
-                    key={`arrow_${mark.id}`}
-                    x1={mark.anchor.x * 100}
-                    y1={mark.anchor.y * 100}
-                    x2={mark.targetPos.x * 100}
-                    y2={mark.targetPos.y * 100}
-                    className="wf-imgtool-el-arrow"
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="wf-imgtool-annotate-svg" aria-hidden="true">
+            {marks.map((mark) => {
+              if (mark.shape === 'box' && mark.box) {
+                return (
+                  <rect
+                    key={`box_${mark.id}`}
+                    x={mark.box.x * 100}
+                    y={mark.box.y * 100}
+                    width={mark.box.w * 100}
+                    height={mark.box.h * 100}
+                    className={`wf-imgtool-el-outline${mark.action === 'move' ? ' wf-imgtool-el-outline--move' : ''}`}
                   />
-                ) : null
-              ))}
-              {draftBox ? (
-                <rect
-                  x={draftBox.x * 100}
-                  y={draftBox.y * 100}
-                  width={draftBox.w * 100}
-                  height={draftBox.h * 100}
-                  className="wf-imgtool-el-outline"
-                />
-              ) : null}
-              {draftBrush && draftBrush.length >= 2 ? (
-                <path
-                  d={draftBrush.map((p, i) => `${i === 0 ? 'M' : 'L'}${(p.x * 100).toFixed(2)} ${(p.y * 100).toFixed(2)}`).join(' ')}
-                  className="wf-imgtool-el-stroke"
-                />
-              ) : null}
-            </svg>
-
+                );
+              }
+              if (mark.shape === 'brush' && mark.points && mark.points.length >= 2) {
+                const d = mark.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${(p.x * 100).toFixed(2)} ${(p.y * 100).toFixed(2)}`).join(' ');
+                return (
+                  <path
+                    key={`path_${mark.id}`}
+                    d={d}
+                    className={`wf-imgtool-el-stroke${mark.action === 'move' ? ' wf-imgtool-el-stroke--move' : ''}`}
+                  />
+                );
+              }
+              return null;
+            })}
             {marks.map((mark) => (
-              <button
-                key={mark.id}
-                type="button"
-                aria-label={`#${mark.index}`}
-                aria-pressed={activeId === mark.id}
-                className={`wf-imgtool-el-pin${mark.action === 'move' ? ' wf-imgtool-el-pin--move' : ''}${activeId === mark.id ? ' wf-imgtool-el-pin--on' : ''}`}
-                style={{ left: `${mark.anchor.x * 100}%`, top: `${mark.anchor.y * 100}%` }}
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (draggingMoveId && draggingMoveId !== mark.id) setDraggingMoveId(null);
-                  setActiveId(mark.id);
-                }}
-              >
-                {mark.index}
-              </button>
+              mark.action === 'move' && mark.targetPos ? (
+                <line
+                  key={`arrow_${mark.id}`}
+                  x1={mark.anchor.x * 100}
+                  y1={mark.anchor.y * 100}
+                  x2={mark.targetPos.x * 100}
+                  y2={mark.targetPos.y * 100}
+                  className="wf-imgtool-el-arrow"
+                />
+              ) : null
             ))}
-
-            {activeMark ? (
-              <div
-                className="wf-imgtool-el-action-pill"
-                style={{
-                  left: `${Math.min(84, Math.max(16, activeMark.anchor.x * 100))}%`,
-                  top: `${Math.min(88, Math.max(12, activeMark.anchor.y * 100 + 8))}%`,
-                }}
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <button
-                  type="button"
-                  aria-pressed={activeMark.action === 'modify'}
-                  className={`wf-imgtool-chip${activeMark.action === 'modify' ? ' wf-imgtool-chip--on' : ''}`}
-                  onClick={() => {
-                    setDraggingMoveId(null);
-                    setMarks((prev) => updateElementMark(prev, activeMark.id, { action: 'modify' }));
-                  }}
-                >
-                  <Pencil size={12} />
-                  <span>{t('imgTool.elEdit.modify')}</span>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={activeMark.action === 'move'}
-                  className={`wf-imgtool-chip${activeMark.action === 'move' ? ' wf-imgtool-chip--on' : ''}`}
-                  onClick={() => {
-                    setMarks((prev) => updateElementMark(prev, activeMark.id, { action: 'move' }));
-                    setDraggingMoveId(activeMark.id);
-                  }}
-                >
-                  <Move size={12} />
-                  <span>{t('imgTool.elEdit.move')}</span>
-                </button>
-              </div>
+            {draftBox ? (
+              <rect
+                x={draftBox.x * 100}
+                y={draftBox.y * 100}
+                width={draftBox.w * 100}
+                height={draftBox.h * 100}
+                className="wf-imgtool-el-outline"
+              />
             ) : null}
-          </div>
-        </div>
+            {draftBrush && draftBrush.length >= 2 ? (
+              <path
+                d={draftBrush.map((p, i) => `${i === 0 ? 'M' : 'L'}${(p.x * 100).toFixed(2)} ${(p.y * 100).toFixed(2)}`).join(' ')}
+                className="wf-imgtool-el-stroke"
+              />
+            ) : null}
+          </svg>
 
-        <div className="wf-imgtool-action-card">
-          {marks.length > 0 ? (
+          {marks.map((mark) => (
+            <button
+              key={mark.id}
+              type="button"
+              aria-label={`#${mark.index}`}
+              aria-pressed={activeId === mark.id}
+              className={`wf-imgtool-el-pin${mark.action === 'move' ? ' wf-imgtool-el-pin--move' : ''}${activeId === mark.id ? ' wf-imgtool-el-pin--on' : ''}`}
+              style={{ left: `${mark.anchor.x * 100}%`, top: `${mark.anchor.y * 100}%` }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (draggingMoveId && draggingMoveId !== mark.id) setDraggingMoveId(null);
+                setActiveId(mark.id);
+              }}
+            >
+              {mark.index}
+            </button>
+          ))}
+
+          {activeMark ? (
+            <div
+              className="wf-imgtool-el-action-pill"
+              style={{
+                left: `clamp(84px, ${(activeMark.anchor.x * 100).toFixed(2)}%, calc(100% - 84px))`,
+                top: activeMark.anchor.y > 0.72
+                  ? `clamp(8px, calc(${(activeMark.anchor.y * 100).toFixed(2)}% - 44px), calc(100% - 42px))`
+                  : `clamp(8px, calc(${(activeMark.anchor.y * 100).toFixed(2)}% + 14px), calc(100% - 42px))`,
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                aria-pressed={activeMark.action === 'modify'}
+                className={`wf-imgtool-chip${activeMark.action === 'modify' ? ' wf-imgtool-chip--on' : ''}`}
+                onClick={() => {
+                  setDraggingMoveId(null);
+                  setMarks((prev) => updateElementMark(prev, activeMark.id, { action: 'modify' }));
+                }}
+              >
+                <Pencil size={12} />
+                <span>{t('imgTool.elEdit.modify')}</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={activeMark.action === 'move'}
+                className={`wf-imgtool-chip${activeMark.action === 'move' ? ' wf-imgtool-chip--on' : ''}`}
+                onClick={() => {
+                  setMarks((prev) => updateElementMark(prev, activeMark.id, { action: 'move' }));
+                  setDraggingMoveId(activeMark.id);
+                }}
+              >
+                <Move size={12} />
+                <span>{t('imgTool.elEdit.move')}</span>
+              </button>
+              <button
+                type="button"
+                className="wf-imgtool-icon-btn"
+                aria-label={`${t('imgTool.elEdit.remove')} ${activeMark.index}`}
+                onClick={() => handleRemoveMark(activeMark.id)}
+              >
+                <Trash2 size={12} />
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </ImageInlineSlot>
+
+      <ImageInlineSlot slot="bottom-panel">
+        <div
+          className="wf-imgtool-action-card wf-imgtool-inline-action-card"
+          data-image-element-edit-panel="true"
+          onPointerDown={stopToolbarNativeEvent}
+          onMouseDown={stopToolbarNativeEvent}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {marks.length === 0 ? (
+            <div className="wf-imgtool-el-empty-head">
+              <span className="wf-imgtool-el-empty-head__title">{t('imgTool.elEdit.panelTitle')}</span>
+              <span className="wf-imgtool-el-empty-head__status">{t('imgTool.elEdit.emptyStatus')}</span>
+            </div>
+          ) : (
             <div className="wf-imgtool-el-list" role="list">
               {marks.map((mark) => {
                 const incomplete = showIncomplete && incompleteIds.includes(mark.id);
@@ -498,11 +557,7 @@ export const ElementEditOverlay: React.FC<ElementEditOverlayProps> = ({
                       type="button"
                       className="wf-imgtool-icon-btn"
                       aria-label={`${t('imgTool.elEdit.remove')} ${mark.index}`}
-                      onClick={() => {
-                        setMarks((prev) => removeElementMark(prev, mark.id));
-                        if (activeId === mark.id) setActiveId(null);
-                        if (draggingMoveId === mark.id) setDraggingMoveId(null);
-                      }}
+                      onClick={() => handleRemoveMark(mark.id)}
                     >
                       <Trash2 size={13} />
                     </button>
@@ -510,7 +565,7 @@ export const ElementEditOverlay: React.FC<ElementEditOverlayProps> = ({
                 );
               })}
             </div>
-          ) : null}
+          )}
           <div className="wf-imgtool-action-card__row">
             <div className="wf-imgtool-action-card__params">
               {models.length > 0 ? (
@@ -539,8 +594,7 @@ export const ElementEditOverlay: React.FC<ElementEditOverlayProps> = ({
             </button>
           </div>
         </div>
-      </div>
-    </div>,
-    portalRoot,
+      </ImageInlineSlot>
+    </>
   );
 };

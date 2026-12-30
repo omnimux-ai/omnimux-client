@@ -8,12 +8,12 @@ import { ImageLightboxModal } from './ImageLightboxModal';
 import { MultiAnglePanel } from './MultiAnglePanel';
 import { RelightPanel } from './RelightPanel';
 import { EmotionAdjustOverlay } from './EmotionAdjustOverlay';
-import { ImageMaskEditorOverlay, type MaskEditorSubmitPayload } from './ImageMaskEditorOverlay';
-import { ElementEditOverlay, type ElementEditSubmitPayload } from './ElementEditOverlay';
+import type { MaskEditorSubmitPayload } from './ImageMaskEditorOverlay';
+import type { ElementEditSubmitPayload } from './ElementEditOverlay';
 import { OutpaintOverlay, type OutpaintSubmitPayload } from './OutpaintOverlay';
 import { ImageUpscaleModal, type ImageUpscaleSubmitPayload } from './ImageUpscaleModal';
 import { ImageCutoutModal, type ImageCutoutSubmitPayload } from './ImageCutoutModal';
-import { ImageWatermarkRemoveOverlay, type ImageWatermarkSubmitPayload } from './ImageWatermarkRemoveOverlay';
+import type { ImageWatermarkSubmitPayload } from './ImageWatermarkRemoveOverlay';
 import { VideoLipSyncModal, type VideoLipSyncSubmitPayload } from '../VideoTools/VideoLipSyncModal';
 import { listCanvasLipSyncCandidates, type LipSyncCanvasCandidate } from '../../../../shared/videoTools/lipSyncContract.ts';
 import { useCanvasStore } from '../../../store/canvasStore';
@@ -59,15 +59,10 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
   onSubmitMultiAngle,
   onSubmitRelight,
   onSubmitEmotion,
-  onSubmitMask,
-  onMaskError,
-  onSubmitElementEdit,
-  onElementEditError,
   onSubmitOutpaint,
   onOutpaintError,
   onSubmitHdUpscale,
   onSubmitRemoveBackground,
-  onSubmitRemoveWatermark,
   onSubmitLipSync,
   onClose,
 }) => {
@@ -126,29 +121,6 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
       />
     );
   }
-  if ((mode === 'erase' || mode === 'inpaint') && onSubmitMask && onMaskError) {
-    return (
-      <ImageMaskEditorOverlay
-        open
-        variant={mode}
-        imageUrl={previewUrl}
-        onSubmit={onSubmitMask}
-        onError={onMaskError}
-        onClose={onClose}
-      />
-    );
-  }
-  if (mode === 'element_edit' && onSubmitElementEdit && onElementEditError) {
-    return (
-      <ElementEditOverlay
-        open
-        imageUrl={previewUrl}
-        onSubmit={onSubmitElementEdit}
-        onError={onElementEditError}
-        onClose={onClose}
-      />
-    );
-  }
   if (mode === 'outpaint' && onSubmitOutpaint && onOutpaintError) {
     return (
       <OutpaintOverlay
@@ -178,17 +150,6 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
         label={label}
         imageUrl={previewUrl}
         onSubmit={onSubmitRemoveBackground}
-        onClose={onClose}
-      />
-    );
-  }
-  if (mode === 'remove_watermark' && onSubmitRemoveWatermark) {
-    return (
-      <ImageWatermarkRemoveOverlay
-        open
-        label={label}
-        imageUrl={previewUrl}
-        onConfirm={onSubmitRemoveWatermark}
         onClose={onClose}
       />
     );

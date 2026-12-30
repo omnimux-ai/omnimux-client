@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Brush, Eraser, Redo2, Sparkles, Square, Undo2, X } from 'lucide-react';
+import { ArrowUp, Brush, Eraser, Redo2, Sparkles, Square, Undo2, X } from 'lucide-react';
 import { useT } from '../../../i18n';
 import { useCanvasStore } from '../../../store/canvasStore';
 import {
@@ -25,7 +24,7 @@ import {
   type MaskToolKind,
 } from '../../../../shared/imageTools/maskEditPrompt.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
-import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
+import { ImageInlineSlot } from './ImageInlineSlotsContext';
 import { compositeMaskGuideBlob } from './maskCanvasCompositor.ts';
 
 function resolvePreviewMaskColor(canvas: HTMLCanvasElement): string {
@@ -56,6 +55,7 @@ export interface ImageMaskEditorOverlayProps {
   open: boolean;
   variant: MaskEditVariant;
   imageUrl?: string;
+  initialSize?: { width: number; height: number };
   onSubmit: (payload: MaskEditorSubmitPayload) => void;
   onError: (message: string) => void;
   onClose: () => void;
@@ -69,12 +69,13 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
   open,
   variant,
   imageUrl,
+  initialSize,
   onSubmit,
   onError,
   onClose,
 }) => {
   const t = useT();
-  const catalog = useCanvasStore((state) => state.catalogRuntime);
+  const catalog = useCanvasStore((state) => (open ? state.catalogRuntime : null));
   const models = useMemo(() => listImageEditModels(catalog), [catalog]);
 
   const [tool, setTool] = useState<MaskToolKind>('brush');
@@ -85,19 +86,21 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
   const [selectedModelId, setSelectedModelId] = useState('');
   const [aspectRatio, setAspectRatio] = useState('');
   const [resolution, setResolution] = useState('');
-  const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
+  const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(
+    () => (initialSize && initialSize.width > 0 && initialSize.height > 0
+      ? { w: initialSize.width, h: initialSize.height }
+      : null),
+  );
   const [submitting, setSubmitting] = useState(false);
   const [themeRevision, setThemeRevision] = useState(0);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const imgRef = useRef<HTMLImageElement | null>(null);
   const draftRef = useRef<MaskStroke | null>(null);
   const startPointRef = useRef<MaskPoint | null>(null);
   const seqRef = useRef(0);
   const busyRef = useRef(false);
   const confirmGenRef = useRef(0);
   const confirmAbortRef = useRef<AbortController | null>(null);
-  const backdropDownRef = useRef(false);
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const invalidatePendingConfirm = () => {
@@ -109,7 +112,7 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
 
   useEffect(() => {
     invalidatePendingConfirm();
-    if (!open) return;
+    if (!open) return undefined;
     setTool('brush');
     setBrushRadius(DEFAULT_BRUSH_RADIUS);
     setHistory(createEmptyMaskHistory());
@@ -117,15 +120,36 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
     draftRef.current = null;
     startPointRef.current = null;
     setInpaintPrompt('');
-    const imgEl = imgRef.current;
-    if (imgEl && imgEl.complete && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
-      setNaturalSize({ w: imgEl.naturalWidth, h: imgEl.naturalHeight });
-    } else {
-      setNaturalSize(null);
-    }
     setSubmitting(false);
     return () => invalidatePendingConfirm();
   }, [imageUrl, open, variant]);
+
+  useEffect(() => {
+    if (!open || !imageUrl) return undefined;
+    if (initialSize && initialSize.width > 0 && initialSize.height > 0) {
+      setNaturalSize({ w: initialSize.width, h: initialSize.height });
+      return undefined;
+    }
+    setNaturalSize(null);
+    if (typeof Image === 'undefined') return undefined;
+    let cancelled = false;
+    const probe = new Image();
+    probe.onload = () => {
+      if (cancelled) return;
+      if (probe.naturalWidth > 0 && probe.naturalHeight > 0) {
+        setNaturalSize({ w: probe.naturalWidth, h: probe.naturalHeight });
+      }
+    };
+    probe.onerror = () => {
+      if (!cancelled) setNaturalSize(null);
+    };
+    probe.src = imageUrl;
+    return () => {
+      cancelled = true;
+      probe.onload = null;
+      probe.onerror = null;
+    };
+  }, [initialSize?.height, initialSize?.width, imageUrl, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -152,21 +176,6 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
   }, [activeModel, open]);
 
   useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.repeat) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        invalidatePendingConfirm();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [onClose, open]);
-
-  useEffect(() => {
     const clearDraft = () => {
       draftRef.current = null;
       startPointRef.current = null;
@@ -181,7 +190,7 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!open || typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    if (!open || typeof document === 'undefined' || typeof MutationObserver === 'undefined') return undefined;
     const observer = new MutationObserver(() => {
       setThemeRevision((prev) => prev + 1);
     });
@@ -239,9 +248,6 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
 
   if (!open || !imageUrl) return null;
 
-  const portalRoot = getImageToolOverlayPortalRoot();
-  if (!portalRoot) return null;
-
   const toPoint = (clientX: number, clientY: number): MaskPoint | null => {
     const rect = stageRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0 || rect.height <= 0) return null;
@@ -269,6 +275,7 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
     && (!needsPrompt || inpaintPrompt.trim().length > 0)
     && !submitting,
   );
+  const title = t(variant === 'erase' ? 'imgTool.mask.eraseTitle' : 'imgTool.mask.inpaintTitle');
 
   const handleClose = () => {
     invalidatePendingConfirm();
@@ -314,40 +321,52 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
     }
   };
 
-  return createPortal(
-    <div
-      className="wf-imgtool-backdrop wf-canvas-root nodrag nowheel nopan"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t(variant === 'erase' ? 'imgTool.mask.eraseTitle' : 'imgTool.mask.inpaintTitle')}
-      onPointerDown={(event) => {
-        backdropDownRef.current = event.target === event.currentTarget;
-        stopToolbarNativeEvent(event);
-      }}
-      onMouseDown={stopToolbarNativeEvent}
-      onClick={(event) => {
-        if (event.target === event.currentTarget && backdropDownRef.current) handleClose();
-        backdropDownRef.current = false;
-      }}
-    >
-      <div className="wf-imgtool-crop-dialog" onClick={(event) => event.stopPropagation()}>
-        <div className="wf-imgtool-crop-bar">
-          <button type="button" className="wf-imgtool-icon-btn" aria-label={t('imgTool.common.close')} onClick={handleClose}>
+  return (
+    <>
+      <ImageInlineSlot slot="top-bar">
+        <div
+          className="wf-imgtool-inline-capsule wf-imgtool-inline-wrap-bar"
+          role="toolbar"
+          aria-label={title}
+          data-image-mask-toolbar={variant}
+          onPointerDown={stopToolbarNativeEvent}
+          onMouseDown={stopToolbarNativeEvent}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            className="wf-imgtool-icon-btn"
+            aria-label={t('imgTool.common.close')}
+            onClick={handleClose}
+          >
             <X size={15} />
           </button>
-          <span className="wf-imgtool-mask-title">
-            {t(variant === 'erase' ? 'imgTool.mask.eraseTitle' : 'imgTool.mask.inpaintTitle')}
-          </span>
+          <span className="wf-imgtool-mask-title">{title}</span>
           <span className="wf-imgtool-bar-sep" aria-hidden="true" />
-          <button type="button" aria-pressed={tool === 'brush'} className={`wf-imgtool-chip${tool === 'brush' ? ' wf-imgtool-chip--on' : ''}`} onClick={() => setTool('brush')}>
+          <button
+            type="button"
+            aria-pressed={tool === 'brush'}
+            className={`wf-imgtool-chip${tool === 'brush' ? ' wf-imgtool-chip--on' : ''}`}
+            onClick={() => setTool('brush')}
+          >
             <Brush size={13} />
             <span>{t('imgTool.mask.brush')}</span>
           </button>
-          <button type="button" aria-pressed={tool === 'box'} className={`wf-imgtool-chip${tool === 'box' ? ' wf-imgtool-chip--on' : ''}`} onClick={() => setTool('box')}>
+          <button
+            type="button"
+            aria-pressed={tool === 'box'}
+            className={`wf-imgtool-chip${tool === 'box' ? ' wf-imgtool-chip--on' : ''}`}
+            onClick={() => setTool('box')}
+          >
             <Square size={13} />
             <span>{t('imgTool.mask.box')}</span>
           </button>
-          <button type="button" aria-pressed={tool === 'eraser'} className={`wf-imgtool-chip${tool === 'eraser' ? ' wf-imgtool-chip--on' : ''}`} onClick={() => setTool('eraser')}>
+          <button
+            type="button"
+            aria-pressed={tool === 'eraser'}
+            className={`wf-imgtool-chip${tool === 'eraser' ? ' wf-imgtool-chip--on' : ''}`}
+            onClick={() => setTool('eraser')}
+          >
             <Eraser size={13} />
             <span>{t('imgTool.mask.eraser')}</span>
           </button>
@@ -362,89 +381,106 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
             onChange={(e) => setBrushRadius(Number(e.target.value))}
           />
           <span className="wf-imgtool-bar-sep" aria-hidden="true" />
-          <button type="button" className="wf-imgtool-icon-btn" aria-label={t('imgTool.mask.undo')} disabled={history.strokes.length === 0} onClick={() => setHistory((prev) => undoMaskStroke(prev))}>
+          <button
+            type="button"
+            className="wf-imgtool-icon-btn"
+            aria-label={t('imgTool.mask.undo')}
+            disabled={history.strokes.length === 0}
+            onClick={() => setHistory((prev) => undoMaskStroke(prev))}
+          >
             <Undo2 size={14} />
           </button>
-          <button type="button" className="wf-imgtool-icon-btn" aria-label={t('imgTool.mask.redo')} disabled={history.redoStack.length === 0} onClick={() => setHistory((prev) => redoMaskStroke(prev))}>
+          <button
+            type="button"
+            className="wf-imgtool-icon-btn"
+            aria-label={t('imgTool.mask.redo')}
+            disabled={history.redoStack.length === 0}
+            onClick={() => setHistory((prev) => redoMaskStroke(prev))}
+          >
             <Redo2 size={14} />
           </button>
         </div>
+      </ImageInlineSlot>
 
-        <div className="wf-imgtool-crop-stage-wrap">
-          <div
-            ref={stageRef}
-            className="wf-imgtool-annotate-board"
-            onPointerDown={(event) => {
-              backdropDownRef.current = false;
-              if (event.button !== 0 || !naturalSize) return;
-              event.stopPropagation();
-              event.preventDefault();
-              const pt = toPoint(event.clientX, event.clientY);
-              if (!pt) return;
-              seqRef.current += 1;
-              const id = `mask_${seqRef.current}`;
-              startPointRef.current = pt;
-              const initial: MaskStroke = tool === 'box'
-                ? { id, kind: 'box', x: pt.x, y: pt.y, w: 0, h: 0 }
-                : { id, kind: tool, radius: brushRadius, points: [pt] };
-              draftRef.current = initial;
-              setDraftStroke(initial);
+      <ImageInlineSlot slot="overlay">
+        <div
+          ref={stageRef}
+          className="wf-imgtool-annotate-inline-board"
+          data-image-mask-overlay={variant}
+          onPointerDown={(event) => {
+            stopToolbarNativeEvent(event);
+            if (event.button !== 0) return;
+            if (!naturalSize) {
+              const box = stageRef.current?.getBoundingClientRect();
+              if (box && box.width > 0 && box.height > 0) {
+                setNaturalSize({ w: Math.round(box.width), h: Math.round(box.height) });
+              }
+            }
+            event.preventDefault();
+            const pt = toPoint(event.clientX, event.clientY);
+            if (!pt) return;
+            seqRef.current += 1;
+            const id = `mask_${seqRef.current}`;
+            startPointRef.current = pt;
+            const initial: MaskStroke = tool === 'box'
+              ? { id, kind: 'box', x: pt.x, y: pt.y, w: 0, h: 0 }
+              : { id, kind: tool, radius: brushRadius, points: [pt] };
+            draftRef.current = initial;
+            setDraftStroke(initial);
+            if (typeof event.currentTarget.setPointerCapture === 'function') {
               try {
                 event.currentTarget.setPointerCapture(event.pointerId);
               } catch (err) {
                 console.warn('[omnimux-workflow/mask] setPointerCapture failed', err);
               }
-            }}
-            onPointerMove={(event) => {
-              const current = draftRef.current;
-              const start = startPointRef.current;
-              if (!current || !start) return;
-              if (event.buttons === 0) {
-                commitDraft();
-                return;
-              }
-              const pt = toPoint(event.clientX, event.clientY);
-              if (!pt) return;
-              if (current.kind === 'box') {
-                const next: MaskStroke = {
-                  ...current,
-                  x: Math.min(start.x, pt.x),
-                  y: Math.min(start.y, pt.y),
-                  w: Math.abs(pt.x - start.x),
-                  h: Math.abs(pt.y - start.y),
-                };
-                draftRef.current = next;
-                setDraftStroke(next);
-              } else {
-                const next: MaskStroke = {
-                  ...current,
-                  points: [...current.points, pt],
-                };
-                draftRef.current = next;
-                setDraftStroke(next);
-              }
-            }}
-            onPointerUp={commitDraft}
-            onLostPointerCapture={commitDraft}
-          >
-            <img
-              ref={imgRef}
-              src={imageUrl}
-              alt=""
-              draggable={false}
-              className="wf-imgtool-crop-img"
-              onLoad={(event) => {
-                const el = event.currentTarget;
-                if (el.naturalWidth > 0 && el.naturalHeight > 0) {
-                  setNaturalSize({ w: el.naturalWidth, h: el.naturalHeight });
-                }
-              }}
-            />
-            <canvas ref={maskCanvasRef} className="wf-imgtool-annotate-svg wf-imgtool-mask-canvas" aria-hidden="true" />
-          </div>
+            }
+          }}
+          onMouseDown={stopToolbarNativeEvent}
+          onClick={(e) => e.stopPropagation()}
+          onPointerMove={(event) => {
+            const current = draftRef.current;
+            const start = startPointRef.current;
+            if (!current || !start) return;
+            if (event.buttons === 0) {
+              commitDraft();
+              return;
+            }
+            const pt = toPoint(event.clientX, event.clientY);
+            if (!pt) return;
+            if (current.kind === 'box') {
+              const next: MaskStroke = {
+                ...current,
+                x: Math.min(start.x, pt.x),
+                y: Math.min(start.y, pt.y),
+                w: Math.abs(pt.x - start.x),
+                h: Math.abs(pt.y - start.y),
+              };
+              draftRef.current = next;
+              setDraftStroke(next);
+            } else {
+              const next: MaskStroke = {
+                ...current,
+                points: [...current.points, pt],
+              };
+              draftRef.current = next;
+              setDraftStroke(next);
+            }
+          }}
+          onPointerUp={commitDraft}
+          onLostPointerCapture={commitDraft}
+        >
+          <canvas ref={maskCanvasRef} className="wf-imgtool-annotate-svg wf-imgtool-mask-canvas" aria-hidden="true" />
         </div>
+      </ImageInlineSlot>
 
-        <div className="wf-imgtool-action-card">
+      <ImageInlineSlot slot="bottom-panel">
+        <div
+          className={`wf-imgtool-action-card wf-imgtool-inline-action-card${variant === 'erase' ? ' wf-imgtool-action-card--compact' : ''}`}
+          data-image-mask-panel={variant}
+          onPointerDown={stopToolbarNativeEvent}
+          onMouseDown={stopToolbarNativeEvent}
+          onClick={(e) => e.stopPropagation()}
+        >
           {needsPrompt ? (
             <input
               type="text"
@@ -496,19 +532,31 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
                 </select>
               ) : null}
             </div>
-            <button
-              type="button"
-              className="wf-imgtool-btn wf-imgtool-btn--primary"
-              disabled={!canSubmit}
-              onClick={() => void handleConfirm()}
-            >
-              <Sparkles size={14} />
-              <span>{t(variant === 'erase' ? 'imgTool.mask.eraseSubmit' : 'imgTool.mask.inpaintSubmit')}</span>
-            </button>
+            {variant === 'erase' ? (
+              <button
+                type="button"
+                className="wf-imgtool-btn wf-imgtool-btn--primary wf-imgtool-btn--square"
+                aria-label={t('imgTool.mask.eraseSubmit')}
+                title={t('imgTool.mask.eraseSubmit')}
+                disabled={!canSubmit}
+                onClick={() => void handleConfirm()}
+              >
+                <ArrowUp size={15} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="wf-imgtool-btn wf-imgtool-btn--primary"
+                disabled={!canSubmit}
+                onClick={() => void handleConfirm()}
+              >
+                <Sparkles size={14} />
+                <span>{t('imgTool.mask.inpaintSubmit')}</span>
+              </button>
+            )}
           </div>
         </div>
-      </div>
-    </div>,
-    portalRoot,
+      </ImageInlineSlot>
+    </>
   );
 };

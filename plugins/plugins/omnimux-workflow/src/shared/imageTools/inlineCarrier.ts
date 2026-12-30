@@ -36,13 +36,20 @@ export const INLINE_MIGRATED_IMAGE_TOOL_MODES: ReadonlySet<ImageToolMode> = new 
   'crop',
   'annotate',
   'grid_split',
+  'element_edit',
+  'erase',
+  'inpaint',
+  'remove_watermark',
 ]);
 
 export function isMigratedInlineImageToolMode(mode: ImageToolMode): boolean {
   return INLINE_MIGRATED_IMAGE_TOOL_MODES.has(mode);
 }
 
-export const INLINE_BOTTOM_PANEL_WIDTHS: Readonly<Partial<Record<ImageToolMode, number>>> = {};
+export const INLINE_BOTTOM_PANEL_WIDTHS: Readonly<Partial<Record<ImageToolMode, number>>> = {
+  element_edit: 480,
+  inpaint: 480,
+};
 
 export function resolveInlineBottomPanelWidth(mode: ImageToolMode): number | undefined {
   const width = INLINE_BOTTOM_PANEL_WIDTHS[mode];
