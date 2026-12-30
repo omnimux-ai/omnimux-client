@@ -1013,4 +1013,49 @@ describe('T03: a platform without a cloud collector is terminal, never backed of
     assert.equal(updated.error_code, 'identity-unverified')
     assert.equal(updated.next_auto_refresh_at, null)
   })
+
+  it('times out a hung runCycle into backoff and unblocks queued accounts behind it', async () => {
+    const world = makeWorld({ nowMs: () => FIXED_NOW })
+    const executed = []
+    let sawAborted = false
+    let rejectStuck = null
+    const unhandled = []
+    const onUnhandled = (err) => unhandled.push(err)
+    process.on('unhandledRejection', onUnhandled)
+    const scheduler = createRivalRefreshScheduler({
+      store: world.store,
+      remote: world.remote,
+      now: () => FIXED_NOW,
+      jobTimeoutMs: 40,
+      runCycle: async ({ account, signal }) => {
+        executed.push(account.id)
+        if (account.handle === '@demo_hung') {
+          signal?.addEventListener('abort', () => { sawAborted = true }, { once: true })
+          return new Promise((_, reject) => { rejectStuck = reject })
+        }
+        return { ok: true, calls_used: 0, accountPatch: {} }
+      },
+    })
+    try {
+      const stuck = world.store.addAccount({ platform: 'x', external_id: '@demo_hung', handle: '@demo_hung' })
+      const next = world.store.addAccount({ platform: 'x', external_id: '@demo_next', handle: '@demo_next' })
+      scheduler.enqueue({ account_id: stuck.id, mode: 'manual' })
+      scheduler.enqueue({ account_id: next.id, mode: 'manual' })
+      await scheduler.settled()
+      if (rejectStuck) rejectStuck(new Error('late network reset'))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      assert.deepEqual(executed, [stuck.id, next.id])
+      assert.equal(sawAborted, true, 'timeout must abort the cycle signal')
+      assert.equal(unhandled.length, 0, 'late rejection after timeout must never emit unhandledRejection')
+      const stuckAfter = world.store.getAccount(stuck.id)
+      const nextAfter = world.store.getAccount(next.id)
+      assert.equal(stuckAfter.refresh_state, 'backoff')
+      assert.equal(stuckAfter.error_code, 'cloud-error')
+      assert.match(stuckAfter.error_message, /超时/)
+      assert.equal(nextAfter.refresh_state, 'idle')
+      assert.equal(nextAfter.refresh_count, 1)
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
 })

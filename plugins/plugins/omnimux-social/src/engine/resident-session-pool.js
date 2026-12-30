@@ -185,17 +185,30 @@ export function createResidentSessionPool({
     return { ok: true, releasedCount }
   }
 
-  async function openTaskTab({ profileId, background, urlHint, reuseExistingWindow, preferredTaskTargetId }) {
+  async function openTaskTab({ profileId, background, reuseExistingWindow, preferredTaskTargetId }) {
     let tempTargetId = null
     let persistentTaskTargetId = preferredTaskTargetId || null
     let cdp = null
+    let lastCdpError = null
+    const captureErr = (stage, err) => {
+      if (!err) return
+      lastCdpError = err
+      logger?.warn?.('omnimux-social: resident pool openCdpPage warning', {
+        profileId,
+        stage,
+        error: redactLogLine(err instanceof Error ? err.message : String(err)),
+      })
+    }
 
     if (persistentTaskTargetId) {
       cdp = await driver.openCdpPage({
         profileId,
         background,
         targetId: persistentTaskTargetId,
-      }).catch(() => null)
+      }).catch((err) => {
+        captureErr('reattach-task-tab', err)
+        return null
+      })
       if (!cdp) {
         persistentTaskTargetId = null
       }
@@ -206,15 +219,30 @@ export function createResidentSessionPool({
         const controlCdp = await driver.openCdpPage({
           profileId,
           background,
-          urlHint,
-        }).catch(() => null)
+          urlHint: '',
+          preferBlank: !reuseExistingWindow,
+          createBlankTarget: true,
+          createBlankBackground: reuseExistingWindow,
+        }).catch((err) => {
+          captureErr('open-control-tab', err)
+          return null
+        })
 
-        if (!controlCdp) return { cdp: null, tempTargetId: null, persistentTaskTargetId: null }
+        if (!controlCdp) {
+          return { cdp: null, tempTargetId: null, persistentTaskTargetId: null, error: lastCdpError }
+        }
 
-        if (typeof controlCdp.callBrowser === 'function') {
+        if (controlCdp.blankTaskTarget === true) {
+          cdp = controlCdp
+          persistentTaskTargetId = controlCdp.targetId || null
+          tempTargetId = reuseExistingWindow ? (controlCdp.createdTargetId || null) : null
+        } else if (typeof controlCdp.callBrowser === 'function') {
           let existingTabId = null
-          if (!reuseExistingWindow && typeof controlCdp.callBrowser === 'function') {
-            const targetsRes = await controlCdp.callBrowser('Target.getTargets', {}).catch(() => null)
+          if (!reuseExistingWindow) {
+            const targetsRes = await controlCdp.callBrowser('Target.getTargets', {}).catch((err) => {
+              captureErr('list-targets', err)
+              return null
+            })
             const pages = (targetsRes?.targetInfos || []).filter((t) => (
               t?.type === 'page' &&
               !String(t.url || '').startsWith('devtools://') &&
@@ -229,10 +257,18 @@ export function createResidentSessionPool({
               cdp = controlCdp
               persistentTaskTargetId = existingTabId
             } else {
-              cdp = await driver.openCdpPage({ profileId, background, targetId: existingTabId }).catch(() => null)
+              cdp = await driver.openCdpPage({ profileId, background, targetId: existingTabId }).catch((err) => {
+                captureErr('attach-blank-tab', err)
+                return null
+              })
               if (cdp) {
                 persistentTaskTargetId = existingTabId
-                await controlCdp.dispose?.().catch(() => {})
+                await controlCdp.dispose?.().catch((err) => {
+                  logger?.debug?.('omnimux-social: resident pool controlCdp dispose warning', {
+                    profileId,
+                    error: redactLogLine(err instanceof Error ? err.message : String(err)),
+                  })
+                })
               } else {
                 cdp = controlCdp
                 persistentTaskTargetId = controlCdp.targetId || null
@@ -241,8 +277,20 @@ export function createResidentSessionPool({
           } else {
             const created = reuseExistingWindow
               ? await controlCdp.callBrowser('Target.createTarget', { url: 'about:blank', background: true })
-                .catch(() => controlCdp.callBrowser('Target.createTarget', { url: 'about:blank' }).catch(() => null))
-              : await controlCdp.callBrowser('Target.createTarget', { url: 'about:blank' }).catch(() => null)
+                .catch((err) => {
+                  logger?.debug?.('omnimux-social: background Target.createTarget fallback', {
+                    profileId,
+                    error: redactLogLine(err instanceof Error ? err.message : String(err)),
+                  })
+                  return controlCdp.callBrowser('Target.createTarget', { url: 'about:blank' }).catch((fallbackErr) => {
+                    captureErr('create-target', fallbackErr)
+                    return null
+                  })
+                })
+              : await controlCdp.callBrowser('Target.createTarget', { url: 'about:blank' }).catch((err) => {
+                captureErr('create-target', err)
+                return null
+              })
             if (created?.targetId) {
               tempTargetId = reuseExistingWindow ? created.targetId : null
               persistentTaskTargetId = created.targetId
@@ -250,12 +298,25 @@ export function createResidentSessionPool({
                 profileId,
                 background,
                 targetId: created.targetId,
-              }).catch(() => null)
+              }).catch((err) => {
+                captureErr('attach-created-tab', err)
+                return null
+              })
               if (attached) {
-                await controlCdp.dispose?.().catch(() => {})
+                await controlCdp.dispose?.().catch((err) => {
+                  logger?.debug?.('omnimux-social: resident pool controlCdp dispose warning', {
+                    profileId,
+                    error: redactLogLine(err instanceof Error ? err.message : String(err)),
+                  })
+                })
                 cdp = attached
               } else {
-                await controlCdp.callBrowser('Target.closeTarget', { targetId: created.targetId }).catch(() => {})
+                await controlCdp.callBrowser('Target.closeTarget', { targetId: created.targetId }).catch((err) => {
+                  logger?.debug?.('omnimux-social: resident pool closeTarget cleanup warning', {
+                    profileId,
+                    error: redactLogLine(err instanceof Error ? err.message : String(err)),
+                  })
+                })
                 tempTargetId = null
                 persistentTaskTargetId = null
                 cdp = controlCdp
@@ -273,9 +334,14 @@ export function createResidentSessionPool({
     }
 
     if (cdp && typeof cdp.evalMain === 'function') {
-      await cdp.evalMain(`(() => { try { window.name = ${JSON.stringify(`${TASK_TAB_MARKER_PREFIX}${profileId}`)}; return true; } catch { return false; } })()`).catch(() => {})
+      await cdp.evalMain(`(() => { try { window.name = ${JSON.stringify(`${TASK_TAB_MARKER_PREFIX}${profileId}`)}; return true; } catch { return false; } })()`).catch((err) => {
+        logger?.debug?.('omnimux-social: resident pool task tab marker skipped', {
+          profileId,
+          error: redactLogLine(err instanceof Error ? err.message : String(err)),
+        })
+      })
     }
-    return { cdp, tempTargetId, persistentTaskTargetId }
+    return { cdp, tempTargetId, persistentTaskTargetId, error: cdp ? null : lastCdpError }
   }
 
   /**
@@ -349,6 +415,7 @@ export function createResidentSessionPool({
       let ownedByPool = activeEntry?.ownedByPool || false
       let tempTargetId = null
       let launchError = null
+      let attachError = null
       let windowGuard = null
       let currentTaskTargetId = activeEntry?.taskTargetId || null
       let previousHref = ''
@@ -393,13 +460,13 @@ export function createResidentSessionPool({
               const tabRes = await openTaskTab({
                 profileId,
                 background: headless !== false,
-                urlHint,
                 reuseExistingWindow: reusedExternal,
                 preferredTaskTargetId: ownedByPool ? currentTaskTargetId : null,
               })
               cdp = tabRes.cdp
               tempTargetId = tabRes.tempTargetId
               currentTaskTargetId = tabRes.persistentTaskTargetId
+              attachError = tabRes.error || null
               ownsCdp = Boolean(cdp)
             }
           } else if (typeof driver?.openCdpPage === 'function') {
@@ -407,7 +474,14 @@ export function createResidentSessionPool({
               profileId,
               background: headless !== false,
               urlHint,
-            }).catch(() => null)
+            }).catch((err) => {
+              attachError = err
+              logger?.warn?.('omnimux-social: resident pool fallback openCdpPage warning', {
+                profileId,
+                error: redactLogLine(err instanceof Error ? err.message : String(err)),
+              })
+              return null
+            })
             ownsCdp = Boolean(cdp)
           }
         }
@@ -415,13 +489,19 @@ export function createResidentSessionPool({
         if (!cdp) {
           if (!launchError && !reusedExternal && !cdpSession && typeof driver?.stopProfile === 'function') {
             orphanStopped = true
-            await driver.stopProfile({ id: profileId }).catch(() => {})
+            await driver.stopProfile({ id: profileId }).catch((err) => {
+              logger?.warn?.('omnimux-social: resident pool orphan stopProfile warning', {
+                profileId,
+                error: redactLogLine(err instanceof Error ? err.message : String(err)),
+              })
+            })
           }
           const reasonCode = launchError instanceof SocialError && launchError.code
             ? launchError.code
             : 'cdp_unavailable'
-          const message = launchError instanceof Error && launchError.message
-            ? launchError.message
+          const detailError = launchError || attachError
+          const message = detailError instanceof Error && detailError.message
+            ? redactLogLine(detailError.message)
             : 'Isolated CDP session unavailable; ensure runtime core is installed and running.'
           return await fn({
             cdp: null,

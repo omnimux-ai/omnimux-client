@@ -48,8 +48,10 @@ import {
   toggleAccountSelection,
 } from './rival-filter.js'
 
-/** Requests one feed page may make before the hook is considered looping. */
+/** Max non-polled requests allowed inside one storm-detection window. */
 const REQUEST_BUDGET = 40
+/** Sliding window for the non-polled request storm guard. */
+const REQUEST_STORM_WINDOW_MS = 10_000
 
 /**
  * @param {unknown} res
@@ -185,8 +187,8 @@ export function useRivalFeed(options = {}) {
   // A ref closes the same-event double-click gap before React commits disabled state.
   const refreshBusyRef = useRef(false)
 
-  /** Number of requests this hook has issued; also the request gate. */
-  const issued = useRef(0)
+  /** Timestamps of recent non-polled requests for sliding-window storm protection. */
+  const recentRequestTimes = useRef([])
   /** Identifier of the newest request: a stale reply must not overwrite it. */
   const latest = useRef(0)
   // Append generation: a stale page-2 response must not clear the flag of a
@@ -207,8 +209,30 @@ export function useRivalFeed(options = {}) {
   /** The single poll timer and how many polls the current watch has made. */
   const pollTimerRef = useRef(null)
   const pollCountRef = useRef(0)
+  const totalWatchPollsRef = useRef(0)
+  const lastProgressSigRef = useRef('')
   const pollIntervalRef = useRef(pollIntervalOption ?? FALLBACK_POLL_INTERVAL_MS)
   const fetchPhaseRef = useRef(null)
+
+  /**
+   * Guard against runaway bursts of non-polled requests without penalizing
+   * bounded background polling during multi-account refreshes.
+   * @param {boolean} isPolled
+   * @returns {boolean}
+   */
+  const consumeRequestBudget = useCallback((isPolled) => {
+    if (isPolled) return true
+    const now = Date.now()
+    const cutoff = now - REQUEST_STORM_WINDOW_MS
+    const kept = recentRequestTimes.current.filter((ts) => ts > cutoff)
+    if (kept.length >= REQUEST_BUDGET) {
+      recentRequestTimes.current = kept
+      return false
+    }
+    kept.push(now)
+    recentRequestTimes.current = kept
+    return true
+  }, [])
 
   useEffect(() => () => {
     mounted.current = false
@@ -235,6 +259,8 @@ export function useRivalFeed(options = {}) {
       pollTimerRef.current = null
     }
     pollCountRef.current = 0
+    totalWatchPollsRef.current = 0
+    lastProgressSigRef.current = ''
   }, [])
 
   /**
@@ -260,17 +286,31 @@ export function useRivalFeed(options = {}) {
       }
       return
     }
+    const progressSig = scoped
+      .map((a) => `${a.id}:${a.refresh_state}:${a.last_refresh_at || ''}:${a.post_count ?? 0}`)
+      .join('|')
+    if (polled && lastProgressSigRef.current && progressSig !== lastProgressSigRef.current) {
+      pollCountRef.current = 0
+    }
+    lastProgressSigRef.current = progressSig
     const budget = fetchPollBudget(
       pollIntervalRef.current,
       watchBudgetOption ?? undefined,
     )
-    if (pollCountRef.current >= budget) {
+    const maxTotalPolls = budget * Math.max(1, Math.min(scoped.length, 30))
+    if (pollCountRef.current >= budget || totalWatchPollsRef.current >= maxTotalPolls) {
       clearPollTimer()
       updateFetchPhase({ kind: 'timeout', account: active[0] })
+      if (polled === true) {
+        setRefreshNotice((previous) => (previous?.key === 'rivalAccounts.refresh.queued' ? null : previous))
+      }
       return
     }
     updateFetchPhase(null)
-    if (polled) pollCountRef.current += 1
+    if (polled) {
+      pollCountRef.current += 1
+      totalWatchPollsRef.current += 1
+    }
     if (pollTimerRef.current != null) clearTimeout(pollTimerRef.current)
     pollTimerRef.current = setTimeout(() => {
       pollTimerRef.current = null
@@ -288,11 +328,10 @@ export function useRivalFeed(options = {}) {
    */
   const load = useCallback(async (opts = {}) => {
     if (!enabled) return
-    if (issued.current >= REQUEST_BUDGET) {
+    if (!consumeRequestBudget(opts.polled === true)) {
       setError('error.generic')
       return
     }
-    issued.current += 1
     latest.current += 1
     const ticket = latest.current
     setLoading(true)
@@ -375,13 +414,13 @@ export function useRivalFeed(options = {}) {
     } finally {
       if (isCurrent(ticket)) setLoading(false)
     }
-  }, [api, enabled, isCurrent, platform, pollIntervalOption, query, sort, watchAccounts])
+  }, [api, consumeRequestBudget, enabled, isCurrent, platform, pollIntervalOption, query, sort, watchAccounts])
 
   loadRef.current = load
 
   useEffect(() => {
+    clearPollTimer()
     if (!enabled) {
-      clearPollTimer()
       updateFetchPhase(null)
       return
     }
@@ -393,8 +432,7 @@ export function useRivalFeed(options = {}) {
   /** Append the next page; used by the grid's bottom sentinel. */
   const loadMore = useCallback(async () => {
     if (!enabled || loading || loadingMore || !hasMore) return
-    if (issued.current >= REQUEST_BUDGET) return
-    issued.current += 1
+    if (!consumeRequestBudget(false)) return
     latest.current += 1
     const ticket = latest.current
     const append = ++appendTicket.current
@@ -427,7 +465,7 @@ export function useRivalFeed(options = {}) {
       // for the same page (#3434).
       if (appendTicket.current === append) setLoadingMore(false)
     }
-  }, [api, enabled, hasMore, isCurrent, loading, loadingMore, page, platform, query, sort])
+  }, [api, consumeRequestBudget, enabled, hasMore, isCurrent, loading, loadingMore, page, platform, query, sort])
 
   /**
    * Re-read page 1 after the selection changed.

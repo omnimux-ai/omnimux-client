@@ -1,3 +1,4 @@
+import { normalizeSocialProfileUrl } from '../target-url.js'
 import {
   cleanHandleSegment,
   createPlatformAnalyticsCollector,
@@ -155,7 +156,7 @@ export function createXCollector() {
     resolveTargetUrl(account, _profile, target) {
       if (target) {
         const explicit = sanitizeSafeHttpUrl(target?.profileUrl)
-        if (explicit) return explicit
+        if (explicit) return normalizeSocialProfileUrl('x', explicit)
         const uid = cleanHandleSegment(target?.handle || target?.externalId)
         return uid ? `https://x.com/${encodeURIComponent(uid)}` : ''
       }

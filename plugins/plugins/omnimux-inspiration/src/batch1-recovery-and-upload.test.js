@@ -16,8 +16,12 @@ import {
 } from './share-handlers.js';
 import { buildCardMenuEntries } from './client/card-actions.js';
 import { createRivalAccountsService } from './rival/rival-accounts-service.js';
+import { createRivalAccountsStore } from './rival/rival-accounts-store.js';
+import { resolveRivalPaths } from './rival/rival-paths.js';
+import { resolveInspirationPaths } from './paths.js';
 import { handleGetItem, handleList } from './http-handlers.js';
-import { Readable } from 'node:stream';
+import { createLocalInspirationDispatcher } from './http-routes.js';
+import { Readable, Writable } from 'node:stream';
 import { apply } from './index.js';
 import { EXTENSION_BRIDGE_POST_PATHS, LOCAL_PREFIX } from './http-routes.js';
 
@@ -188,6 +192,136 @@ test('rival-accounts-service localizes avatar and covers according to media_down
     assert.equal(downloadedCalls.length, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('rival-accounts-service uses single-layer rival-accounts media dir, aligns WebP/JPEG ext, rejects HEIC, reuses readPosts cache, and heals stale .mp4 entries', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-rival-realpaths-'));
+  const WEBP_BYTES = Buffer.concat([
+    Buffer.from('RIFF', 'latin1'),
+    Buffer.from([0x10, 0x00, 0x00, 0x00]),
+    Buffer.from('WEBP', 'latin1'),
+    Buffer.from('VP8 ', 'latin1'),
+    Buffer.from([0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+  ]);
+  const JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+  const HEIC_BYTES = Buffer.concat([
+    Buffer.from([0x00, 0x00, 0x00, 0x18]),
+    Buffer.from('ftypheic', 'latin1'),
+    Buffer.from([0x00, 0x00, 0x00, 0x00]),
+    Buffer.from('mif1heic', 'latin1'),
+  ]);
+  try {
+    const inspPaths = resolveInspirationPaths({ homeDir: root });
+    const rivalPaths = resolveRivalPaths({ paths: inspPaths });
+    const store = createRivalAccountsStore({ paths: rivalPaths });
+    const acc = store.addAccount({
+      platform: 'xiaohongshu',
+      external_id: 'demo_uid_12345',
+      handle: 'demo_uid_12345',
+      profile_url: 'https://www.xiaohongshu.com/user/profile/demo_uid_12345',
+    });
+
+    const accMediaDir = join(inspPaths.mediaDir, 'rival-accounts', acc.id);
+    mkdirSync(accMediaDir, { recursive: true });
+    writeFileSync(join(accMediaDir, 'cover_valid.webp'), WEBP_BYTES);
+    writeFileSync(join(accMediaDir, 'cover_stale.mp4'), WEBP_BYTES);
+
+    store.writePosts(acc.id, [
+      {
+        id: 'post_cached',
+        url: 'https://www.xiaohongshu.com/explore/post_cached',
+        cover_url: `/omnimux/inspiration/local/media/rival-accounts/${acc.id}/cover_valid.webp`,
+      },
+      {
+        id: 'post_stale',
+        url: 'https://www.xiaohongshu.com/explore/post_stale',
+        cover_url: `/omnimux/inspiration/local/media/rival-accounts/${acc.id}/cover_stale.mp4`,
+      },
+    ], { platform: 'xiaohongshu', externalId: 'demo_uid_12345' });
+
+    const downloaded = [];
+    const remote = {
+      supportsPlatform: () => true,
+      createCycle: () => ({
+        calls: () => 0,
+        fetchUser: async () => ({
+          status: 'ok',
+          profile: { nickname: 'Demo XHS', avatar_url: 'https://cdn.example.com/avatar-noext' },
+        }),
+        fetchPosts: async () => ({
+          status: 'ok',
+          rows: [
+            { id: 'post_cached', url: 'https://www.xiaohongshu.com/explore/post_cached', cover_url: 'https://cdn.example.com/cached' },
+            { id: 'post_stale', url: 'https://www.xiaohongshu.com/explore/post_stale', cover_url: 'https://cdn.example.com/stale' },
+            { id: 'post_heic', url: 'https://www.xiaohongshu.com/explore/post_heic', cover_url: 'https://cdn.example.com/heic' },
+          ],
+        }),
+      }),
+    };
+
+    const service = createRivalAccountsService({
+      store,
+      remote,
+      paths: rivalPaths,
+      downloadMediaImpl: async (url, targetDir, opts) => {
+        downloaded.push({ url, targetDir, ext: opts?.ext });
+        mkdirSync(targetDir, { recursive: true });
+        const name = url.endsWith('/avatar-noext')
+          ? `${opts?.prefix || ''}av${opts?.ext || '.mp4'}`
+          : url.endsWith('/stale')
+            ? `${opts?.prefix || ''}st${opts?.ext || '.mp4'}`
+            : `${opts?.prefix || ''}hc${opts?.ext || '.mp4'}`;
+        const out = join(targetDir, name);
+        writeFileSync(out, url.endsWith('/avatar-noext') ? JPEG_BYTES : url.endsWith('/stale') ? WEBP_BYTES : HEIC_BYTES);
+        return out;
+      },
+    });
+
+    const outcome = await service.runCycle({ account: acc });
+    assert.equal(outcome.ok, true);
+    assert.equal(existsSync(join(rivalPaths.mediaDir, 'rival-accounts')), false, 'must never double-nest rival-accounts directory');
+    assert.equal(downloaded.some((d) => d.url.endsWith('/cached')), false, 'valid local cache via readPosts must be reused');
+    assert.equal(downloaded.some((d) => d.url.endsWith('/stale')), true, 'stale .mp4 cache must re-download and self-heal');
+    assert.ok(outcome.accountPatch.avatar_url.endsWith('.jpg'), `expected aligned .jpg avatar, got ${outcome.accountPatch.avatar_url}`);
+
+    const savedPosts = store.readPosts(acc.id);
+    const staleRow = savedPosts.find((p) => p.id === 'post_stale');
+    const heicRow = savedPosts.find((p) => p.id === 'post_heic');
+    assert.ok(staleRow.cover_url.endsWith('.webp'), `expected aligned .webp cover, got ${staleRow.cover_url}`);
+    assert.equal(heicRow.cover_url, 'https://cdn.example.com/heic', 'unrenderable HEIC cover must fall back to remote URL');
+    assert.equal(existsSync(join(accMediaDir, 'cover_hc.heic')), false, 'unrenderable HEIC file must be cleaned up');
+
+    const localDispatcher = createLocalInspirationDispatcher({
+      localStore: { paths: inspPaths },
+      socialFetcher: {},
+    });
+    const stream = async (reqUrl) => {
+      let status = 0;
+      let headers = {};
+      const chunks = [];
+      let done;
+      const finished = new Promise((resolve, reject) => {
+        done = { resolve, reject };
+      });
+      const res = new Writable({
+        write(chunk, _enc, cb) { chunks.push(Buffer.from(chunk)); cb(); },
+      });
+      res.once('finish', done.resolve);
+      res.once('error', done.reject);
+      res.writeHead = (s, h = {}) => { status = s; headers = h; };
+      await localDispatcher.streamLocalMedia({ method: 'GET', url: reqUrl, headers: {} }, res);
+      await finished;
+      return { status, headers, body: Buffer.concat(chunks) };
+    };
+    const avRes = await stream(outcome.accountPatch.avatar_url);
+    assert.equal(avRes.status, 200);
+    assert.equal(avRes.headers['Content-Type'], 'image/jpeg');
+    const covRes = await stream(staleRow.cover_url);
+    assert.equal(covRes.status, 200);
+    assert.equal(covRes.headers['Content-Type'], 'image/webp');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

@@ -513,4 +513,91 @@ describe('Stage 1 regression tests for PiBrowse fixes #1, #2, and #3 (v0.5.5 con
       await driver.dispose()
     }
   }
+
+  it('retries openCdpPage until DevToolsActivePort appears and honors cdpConnectTimeoutMs ceiling', async () => {
+    const dir = await makeDir()
+    const profileDir = join(dir, 'data', 'profiles', 'prof_delayed')
+    await mkdir(profileDir, { recursive: true, mode: 0o700 })
+    const portFile = join(profileDir, 'DevToolsActivePort')
+
+    class OkWs {
+      constructor(url) {
+        this.url = url
+        this.listeners = new Map()
+        this.readyState = 0
+        setTimeout(() => {
+          this.readyState = 1
+          this.emit('open', {})
+        }, 0)
+      }
+      addEventListener(type, fn, opts) {
+        if (!this.listeners.has(type)) this.listeners.set(type, [])
+        this.listeners.get(type).push({ fn, once: Boolean(opts?.once) })
+      }
+      emit(type, ev) {
+        for (const item of [...(this.listeners.get(type) || [])]) {
+          item.fn(ev)
+          if (item.once) this.listeners.set(type, (this.listeners.get(type) || []).filter((x) => x !== item))
+        }
+      }
+      send(raw) {
+        const req = JSON.parse(raw)
+        let result = {}
+        if (req.method === 'Target.getTargets') result = { targetInfos: [{ targetId: 't_ok', type: 'page', url: 'about:blank' }] }
+        else if (req.method === 'Target.attachToTarget') result = { sessionId: 's_ok' }
+        setTimeout(() => this.emit('message', { data: JSON.stringify({ id: req.id, result }) }), 0)
+      }
+      close() {
+        this.readyState = 3
+        this.emit('close', {})
+      }
+    }
+
+    const driver = createPiBrowseDriver({
+      paths: { dataDir: join(dir, 'data'), cacheDir: join(dir, 'cache'), downloadsDir: join(dir, 'downloads') },
+      configStore: { load: async () => ({ agentPath: null, corePath: null }) },
+      ipcClient: { call: async () => ({ ok: true }) },
+      installer: { getStatus: () => ({ state: 'idle' }) },
+      sidecar: { getStatus: () => ({ running: true }), start: async () => ({ running: true }), dispose: async () => {} },
+      mcpBridge: { getStatus: () => ({ registered: true }), probe: async () => ({}), reconnect: async () => ({}), dispose: () => {} },
+      WebSocketImpl: OkWs,
+      cdpConnectDelayMs: 25,
+      cdpConnectTimeoutMs: 500,
+    })
+
+    const writer = setTimeout(() => {
+      void writeFile(portFile, '9561\n/devtools/browser/delayed-id\n')
+    }, 90)
+    try {
+      const page = await driver.openCdpPage({ profileId: 'prof_delayed', createBlankTarget: true, preferBlank: true })
+      assert.equal(page.targetId, 't_ok')
+      await page.dispose()
+    } finally {
+      clearTimeout(writer)
+    }
+
+    const start = Date.now()
+    const bounded = createPiBrowseDriver({
+      paths: { dataDir: join(dir, 'data'), cacheDir: join(dir, 'cache'), downloadsDir: join(dir, 'downloads') },
+      configStore: { load: async () => ({ agentPath: null, corePath: null }) },
+      ipcClient: { call: async () => ({ ok: true }) },
+      installer: { getStatus: () => ({ state: 'idle' }) },
+      sidecar: { getStatus: () => ({ running: true }), start: async () => ({ running: true }), dispose: async () => {} },
+      mcpBridge: { getStatus: () => ({ registered: true }), probe: async () => ({}), reconnect: async () => ({}), dispose: () => {} },
+      WebSocketImpl: OkWs,
+      cdpConnectRetries: 50,
+      cdpConnectDelayMs: 20,
+      cdpConnectTimeoutMs: 90,
+    })
+    try {
+      await assert.rejects(
+        () => bounded.openCdpPage({ profileId: 'prof_missing' }),
+        /No CDP WebSocket endpoint available/,
+      )
+      assert.ok(Date.now() - start < 400, 'wall-clock ceiling must stop retries promptly')
+    } finally {
+      await bounded.dispose()
+      await driver.dispose()
+    }
+  })
 })

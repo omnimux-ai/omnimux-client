@@ -416,4 +416,71 @@ describe('useRivalFeed scoped refresh and safe feedback (#3374)', () => {
       } finally { await m.unmount() }
     }
   })
+
+  it('allows >40 polled reads plus user actions without tripping error.generic', async () => {
+    let accountCalls = 0
+    const accountA = { id: 'a', handle: '@demo_a', platform: 'x', refresh_state: 'running', last_refresh_at: '2026-12-30T00:00:00.000Z', post_count: 1 }
+    const accountB = { id: 'b', handle: '@demo_b', platform: 'x', refresh_state: 'queued', last_refresh_at: '2026-12-30T00:00:00.000Z', post_count: 1 }
+    const m = await mount({
+      fetchRivalAccounts: async () => {
+        accountCalls += 1
+        const progress = Math.floor(accountCalls / 2)
+        if (accountCalls >= 44) {
+          return okAccounts([
+            { ...accountA, refresh_state: 'idle', last_refresh_at: `2026-12-30T00:00:${String(progress).padStart(2, '0')}.000Z` },
+            { ...accountB, refresh_state: 'idle', last_refresh_at: `2026-12-30T00:00:${String(progress).padStart(2, '0')}.000Z` },
+          ], 10)
+        }
+        return okAccounts([
+          { ...accountA, last_refresh_at: `2026-12-30T00:00:${String(progress % 60).padStart(2, '0')}.000Z` },
+          accountB,
+        ], 10)
+      },
+      fetchRivalFeed: async () => okFeed([{ id: 'p1', title: 'demo' }]),
+    }, { pollIntervalMs: 5, watchBudgetMs: 150 })
+    try {
+      await act(async () => {
+        for (let i = 0; i < 160 && accountCalls < 44; i += 1) await sleep(10)
+      })
+      assert.ok(accountCalls >= 44, `expected >=44 account polls, got ${accountCalls}`)
+      assert.equal(m.feed.error, null, 'polled reads must not exhaust the non-polled request storm guard')
+      await act(async () => { m.feed.selectAccount('a') })
+      assert.equal(m.feed.error, null, 'manual account switch after 40+ polls must continue working')
+    } finally { await m.unmount() }
+  })
+
+  it('clears queued banner when polling times out with no progress, while preserving storm guard for non-polled bursts', async () => {
+    const stuckAccount = { id: 'a', handle: '@demo_stuck', platform: 'x', refresh_state: 'error', post_count: 0 }
+    const m = await mount({
+      fetchRivalAccounts: async () => okAccounts([stuckAccount], 5),
+      fetchRivalFeed: async () => okFeed([]),
+      refreshRivalAccount: async () => {
+        stuckAccount.refresh_state = 'running'
+        return { ok: true, body: { data: { queued: true } } }
+      },
+    }, { pollIntervalMs: 5, watchBudgetMs: 18 })
+    try {
+      await act(async () => { await m.feed.refreshPool() })
+      assert.equal(m.feed.refreshNotice?.key, 'rivalAccounts.refresh.queued')
+      await act(async () => {
+        for (let i = 0; i < 40 && m.feed.fetchPhase?.kind !== 'timeout'; i += 1) await sleep(8)
+      })
+      assert.equal(m.feed.fetchPhase?.kind, 'timeout')
+      assert.equal(m.feed.refreshNotice, null, 'timeout must clear stale queued notice banner')
+    } finally { await m.unmount() }
+
+    const storm = await mount({
+      fetchRivalAccounts: async () => okAccounts([{ id: 's1', refresh_state: 'idle', post_count: 1 }]),
+      fetchRivalFeed: async () => okFeed([{ id: 'p1' }]),
+    })
+    try {
+      await act(async () => {
+        for (let i = 0; i < 42; i += 1) {
+          // eslint-disable-next-line no-await-in-loop
+          await storm.feed.reload()
+        }
+      })
+      assert.equal(storm.feed.error, 'error.generic', 'rapid burst of >40 non-polled requests must trip storm guard')
+    } finally { await storm.unmount() }
+  })
 })

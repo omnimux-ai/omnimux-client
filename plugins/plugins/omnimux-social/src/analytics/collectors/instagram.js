@@ -1,3 +1,4 @@
+import { normalizeSocialProfileUrl } from '../target-url.js'
 import {
   cleanHandleSegment,
   createPlatformAnalyticsCollector,
@@ -111,7 +112,7 @@ export function createInstagramCollector() {
     resolveTargetUrl(account, _profile, target) {
       if (target) {
         const explicit = sanitizeSafeHttpUrl(target?.profileUrl)
-        if (explicit) return explicit
+        if (explicit) return normalizeSocialProfileUrl('instagram', explicit)
         const uid = cleanHandleSegment(target?.handle || target?.externalId)
         return uid ? `https://www.instagram.com/${encodeURIComponent(uid)}/` : ''
       }
