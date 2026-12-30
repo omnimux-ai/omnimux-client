@@ -39,3 +39,11 @@
 - 推翻条件：真实浏览器下 `390px` 窄屏横向溢出、锚定配置卡阻断画布操作、或任一存量契约测试（含 `videoDepth.test.mjs`、`videoReversePrompt.test.mjs`、`VideoCropAndSubtitleBar.test.mjs`）失败。
 - 最小实验：先在独立 HTML 演示页验证三处控件在深浅双主题与窄屏下的密度与对比度，再落地组件并通过新增端到端契约测试 + 隔离 Chromium 实拍验收。
 - 原创与许可证声明：全部实现为本仓原创，复用本仓既有 `VideoBreakdownModal` / `VideoCropBar` / `dsh-ui-kit` 令牌与组件规范，未复制任何第三方代码或视觉资产。
+
+## 回归验证
+
+- 输入范围：`video_depth`（`mode: 'fast' | 'quality'`、布尔 `invert` 与 `sideBySide`）、`video_reverse_prompt`（`identityMode` 含 `A`/`B`/`C` 别名、`productOrPropSwap` 含前置控制字符/空白与跨索引 160 的 Emoji 代理对）、`video_clean_region`（`mode: 'auto' | 'box'` 与 `method: 'auto' | 'delogo' | 'blur'`），以及去字幕控条在 `1280px`、`520px`、`481px`、`390px` 视口与 `350px` 宽视频卡片内的布局几何。
+- 关键性质：缺省可选参数时既有底层载荷不变；`productOrPropSwap` 先清洗控制字符和孤立代理再按 UTF-16 安全截断至 160 字符并由 `JSON.stringify` 隔离；`VideoSubtitleRemoveBar` 在全部测试视口宽度下右边界与主确认按钮均留在卡片内且零横向溢出；`.wf-video-sub-bar__method--active` 含 `CanvasText` 兜底。
+- 撤回与恢复实跑：此前未改时独立评审检出 `box` 模式在 `481px–565px` 存在溢出风险且 `buildVideoReversePromptInput` 先截断后清洗导致边界代理对缺陷；修复并补充 `VideoToolsAdvancedOptions.test.mjs` 后实跑 `node --test` 通过 8/8（含 `videoReversePrompt.test.mjs` 与 `VideoToolsAdvancedOptions.test.mjs`），隔离 Chromium 在 `1280`/`520`/`481`/`390` 四档宽度均通过边界校验。
+- 兄弟路径排查：同源 `VideoCropBar` 已使用 `flex-wrap: wrap` 防止窄容器溢出；`VideoDepthModal` 与 `VideoReversePromptModal` 的初始 `estimatedWidth` 均同步对齐 `.wf-video-anchor-card` 的 `380px`；全量 `videoTools.css` 均未在含 `frame` 的类名上使用 `display: grid`。
+
