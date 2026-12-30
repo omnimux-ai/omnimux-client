@@ -939,7 +939,7 @@ test('Wave 2: styles.css and locales.js invariants (no bare colors, no transitio
   assert.equal(/rgba?\(/i.test(tail), false)
   assert.equal(/transition\s*:\s*all\b/i.test(tail), false)
   assert.match(tail, /\.omx-perm-menu/)
-  assert.match(tail, /var\(--dsw-specific-menu/)
+  assert.match(tail, /\.omx-perm-menu\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2,\s*var\(--dsw-alias-bg-base\)\)/s)
   assert.match(tail, /\.omx-engine-confirm-card/)
   assert.match(tail, /\.omx-room-delegations-card/)
 
