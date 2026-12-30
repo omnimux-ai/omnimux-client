@@ -5,10 +5,10 @@
 import { BOT_NAME_MAX } from './protocol.js'
 
 export const BOT_TEMPLATE_CATEGORIES = Object.freeze([
-  Object.freeze({ id: 'creative', labelZh: '创作与选题', labelEn: 'Creative & Scripts' }),
-  Object.freeze({ id: 'social', labelZh: '社媒与增长', labelEn: 'Social & Growth' }),
-  Object.freeze({ id: 'commerce', labelZh: '电商与选品', labelEn: 'Commerce & Reviews' }),
-  Object.freeze({ id: 'engineering', labelZh: '研发与效率', labelEn: 'Engineering & Daily' }),
+  Object.freeze({ id: 'creative', labelZh: '创作选题', labelEn: 'Creative' }),
+  Object.freeze({ id: 'social', labelZh: '社媒增长', labelEn: 'Social' }),
+  Object.freeze({ id: 'commerce', labelZh: '电商选品', labelEn: 'Commerce' }),
+  Object.freeze({ id: 'engineering', labelZh: '研发效率', labelEn: 'Engineering' }),
 ])
 
 export const READ_ONLY_BOUNDARY_HEADING = '## 边界约定'

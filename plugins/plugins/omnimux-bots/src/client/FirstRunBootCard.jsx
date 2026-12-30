@@ -1,25 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
-import { Badge, Button, IconButton, IconCloseOutline16 } from 'dsh-ui-kit/controls'
-import { botTemplate, localizeTemplate } from '../templates.js'
-import { BotAvatar } from './avatar-art.jsx'
+import { Button } from 'dsh-ui-kit/controls'
 import { errorKey } from './commands.jsx'
+
+/** Determine whether the first-run setup tray should remain visible above the composer. */
+export function shouldShowFirstRunBoot(bot, activity, sessionStatus) {
+  if (!bot || bot.firstRun !== true) return false
+  const status = bot.firstRunKickoff?.status ?? 'sent'
+  if (status === 'pending' || status === 'failed') return true
+  const isGenerating = sessionStatus?.running === true
+  const hasPreview = Boolean(String(activity?.lastMessagePreview ?? '').trim())
+  return status === 'sent' && isGenerating && !hasPreview
+}
 
 function StepIcon({ state }) {
   if (state === 'done') {
     return (
       <span className="omx-first-run-step-mark" data-state="done" aria-hidden="true">
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M5 13l4 4L19 7" />
-        </svg>
-      </span>
-    )
-  }
-  if (state === 'failed') {
-    return (
-      <span className="omx-first-run-step-mark" data-state="failed" aria-hidden="true">
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
-          <path d="M12 7v6" />
-          <path d="M12 17h.01" />
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M8.5 12.2l2.3 2.3 4.7-4.8" />
         </svg>
       </span>
     )
@@ -34,11 +33,9 @@ export function FirstRunBootCard({
   readOnly = false,
   botsClient,
   t,
-  lang,
 }) {
   const [retryingBotId, setRetryingBotId] = useState(null)
   const [retryErrorState, setRetryErrorState] = useState(null)
-  const [hintDismissedFor, setHintDismissedFor] = useState(null)
   const mountedRef = useRef(true)
   const botIdRef = useRef(bot?.id ?? null)
   botIdRef.current = bot?.id ?? null
@@ -50,19 +47,12 @@ export function FirstRunBootCard({
     }
   }, [])
 
-  if (!bot || bot.firstRun !== true) return null
+  if (!shouldShowFirstRunBoot(bot, activity, sessionStatus)) return null
 
-  const activeLang = lang ?? (typeof document !== 'undefined' ? document.documentElement?.lang : 'zh')
   const kickoff = bot.firstRunKickoff
-  const status = kickoff?.status ?? 'sent'
-  const isGenerating = sessionStatus?.running === true
-  const hasPreview = Boolean(String(activity?.lastMessagePreview ?? '').trim())
-  const showFullBoot = status === 'pending' || status === 'failed' || (status === 'sent' && isGenerating && !hasPreview)
-
+  const isFailed = kickoff?.status === 'failed'
   const retrying = retryingBotId === bot.id
   const retryError = retryErrorState?.botId === bot.id ? retryErrorState.code : undefined
-
-  const tpl = bot.templateId ? localizeTemplate(botTemplate(bot.templateId), activeLang) : undefined
 
   async function handleRetry() {
     if (retrying || readOnly) return
@@ -86,64 +76,25 @@ export function FirstRunBootCard({
     }
   }
 
-  if (!showFullBoot) {
-    if (hintDismissedFor === bot.id) return null
+  if (isFailed) {
     return (
-      <div className="omx-first-run-hint" data-omx-first-run-state="active" role="status">
-        <span className="omx-first-run-dot" aria-hidden="true" />
-        <span className="omx-first-run-hint-text">{t('firstRunActiveHint')}</span>
-        <IconButton
-          size="xs"
-          variant="ghost"
-          aria-label={t('firstRunDismissHint')}
-          onClick={() => setHintDismissedFor(bot.id)}
-        >
-          <IconCloseOutline16 size={12} />
-        </IconButton>
-      </div>
-    )
-  }
-
-  const isFailed = status === 'failed'
-  const steps = [
-    { id: 'create', label: t('firstRunStepCreate'), state: 'done' },
-    { id: 'session', label: t('firstRunStepSession'), state: 'done' },
-    { id: 'kickoff', label: t('firstRunStepKickoff'), state: isFailed ? 'failed' : 'running' },
-  ]
-
-  return (
-    <div
-      className="omx-first-run-card"
-      data-omx-first-run-state={isFailed ? 'failed' : 'pending'}
-      role="status"
-      aria-live="polite"
-    >
-      <div className="omx-first-run-head">
-        <div className="omx-first-run-meta">
-          <span className="omx-bot-avatar-tile omx-first-run-avatar" data-color={bot.color || 'green'}>
-            <BotAvatar bot={bot} size={18} />
-          </span>
-          <span className="omx-first-run-title">{t('firstRunBootTitle')}</span>
-          {tpl && <Badge size="sm" variant="neutral">{tpl.name}</Badge>}
-        </div>
-        <Badge size="sm" variant={isFailed ? 'error' : 'brand'}>
-          {t(isFailed ? 'firstRunStatusFailed' : 'firstRunStatusPreparing')}
-        </Badge>
-      </div>
-
-      <ol className="omx-first-run-steps">
-        {steps.map(step => (
-          <li key={step.id} className="omx-first-run-step" data-state={step.state}>
-            <StepIcon state={step.state} />
-            <span className="omx-first-run-step-label">{step.label}</span>
-          </li>
-        ))}
-      </ol>
-
-      {isFailed && (
+      <div
+        className="omx-first-run-card"
+        data-omx-first-run-state="failed"
+        role="alert"
+      >
         <div className="omx-first-run-retry-row">
-          <span className="omx-first-run-error-text">
-            {retryError ? t(errorKey(retryError)) : (kickoff?.error || t('firstRunKickoffFailedDefault'))}
+          <span className="omx-first-run-error-wrap">
+            <span className="omx-first-run-step-mark" data-state="failed" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 8v4.5" />
+                <path d="M12 16h.01" />
+              </svg>
+            </span>
+            <span className="omx-first-run-error-text">
+              {retryError ? t(errorKey(retryError)) : (kickoff?.error || t('firstRunKickoffFailedDefault'))}
+            </span>
           </span>
           <Button
             size="xs"
@@ -155,7 +106,31 @@ export function FirstRunBootCard({
             {t('firstRunRetryKickoff')}
           </Button>
         </div>
-      )}
+      </div>
+    )
+  }
+
+  const steps = [
+    { id: 'create', label: t('firstRunStepCreate'), state: 'done' },
+    { id: 'session', label: t('firstRunStepSession'), state: 'done' },
+    { id: 'kickoff', label: t('firstRunStepKickoff'), state: 'running' },
+  ]
+
+  return (
+    <div
+      className="omx-first-run-card"
+      data-omx-first-run-state="pending"
+      role="status"
+      aria-live="polite"
+    >
+      <ol className="omx-first-run-steps">
+        {steps.map(step => (
+          <li key={step.id} className="omx-first-run-step" data-state={step.state}>
+            <StepIcon state={step.state} />
+            <span className="omx-first-run-step-label">{step.label}</span>
+          </li>
+        ))}
+      </ol>
     </div>
   )
 }

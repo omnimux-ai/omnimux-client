@@ -2891,7 +2891,6 @@ export function BotTree({
 
     {form?.kind === 'templates' && <BotTemplatesDialog
       open
-      existingBots={bots}
       t={t}
       onSelectTemplate={tpl => setForm({
         kind: 'createBot',

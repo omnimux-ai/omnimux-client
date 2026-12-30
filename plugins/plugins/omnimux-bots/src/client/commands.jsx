@@ -960,7 +960,6 @@ export function BotFormModal({
     {templatesOpen && (
       <BotTemplatesDialog
         open={templatesOpen}
-        existingBots={bots}
         lang={activeLang}
         t={t}
         onSelectTemplate={applyChosenTemplate}
