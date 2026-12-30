@@ -14,6 +14,8 @@ const pickerLibJsPath = join(root, 'lib/picker-dialog.js')
 const pickerLibDtsPath = join(root, 'lib/picker-dialog.d.ts')
 const pickerPrimitivesJsPath = join(root, 'lib/picker-primitives.js')
 const pickerPrimitivesDtsPath = join(root, 'lib/picker-primitives.d.ts')
+const actionCardLibJsPath = join(root, 'lib/action-card.js')
+const actionCardLibDtsPath = join(root, 'lib/action-card.d.ts')
 const srcIndexPath = join(root, 'src/index.ts')
 
 const EXPECTED_PICKER_EXPORTS = [
@@ -123,6 +125,7 @@ const EXPECTED_EXPORTS = [
   "L1_SURFACE_VALUE",
   "MATERIAL_TOKENS_CSS",
   "MATERIAL_VARS",
+  "ChecklistActionCardBody",
 ]
 
 function extractEsmExports(code) {
@@ -204,6 +207,16 @@ describe('dsh-ui-kit export contract', () => {
       `picker-primitives must only import react/react-jsx-runtime, got: ${importSpecs.join(', ')}`,
     )
     assert.doesNotMatch(primCode, /\.css["']/, 'picker-primitives must stay free of CSS imports')
+  })
+
+  it('verifies that lib/action-card.js and lib/action-card.d.ts export ChecklistActionCardBody', () => {
+    assert.ok(existsSync(actionCardLibJsPath), 'lib/action-card.js must exist (run pnpm build first)')
+    assert.ok(existsSync(actionCardLibDtsPath), 'lib/action-card.d.ts must exist (run pnpm build first)')
+    const code = readFileSync(actionCardLibJsPath, 'utf8')
+    const dts = readFileSync(actionCardLibDtsPath, 'utf8')
+    const exportedSymbols = new Set(extractEsmExports(code))
+    assert.ok(exportedSymbols.has('ChecklistActionCardBody'), 'Missing ChecklistActionCardBody in lib/action-card.js')
+    assert.ok(dts.includes('ChecklistActionCardBody'), 'lib/action-card.d.ts must declare ChecklistActionCardBody')
   })
 
   it('verifies that no raw hex/rgb/rgba colors exist in src/**/*.module.css or src/**/*.tsx', () => {

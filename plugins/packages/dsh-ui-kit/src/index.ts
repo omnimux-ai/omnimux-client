@@ -190,3 +190,11 @@ export {
   MATERIAL_TOKENS_CSS,
   MATERIAL_VARS,
 } from "./theme/materials.ts";
+
+export { ChecklistActionCardBody } from "./action-card/ChecklistActionCardBody.tsx";
+export type {
+  ChecklistActionCardBodyProps,
+  ChecklistActionCardItem,
+  ChecklistActionCardSecondaryAction,
+  ChecklistActionCardStatusTone,
+} from "./action-card/ChecklistActionCardBody.tsx";

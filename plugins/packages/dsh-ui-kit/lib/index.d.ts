@@ -856,5 +856,61 @@ declare const MATERIAL_VARS: {
 };
 declare const MATERIAL_TOKENS_CSS: string;
 declare function ensureMaterialTokens(): void;
-export { ACCENT_CHANGE_EVENT, ACCENT_DATA_ATTR, ACCENT_PRESETS, ACCENT_PRESET_IDS, ACCENT_STORAGE_KEY, ACCENT_TOKENS_CSS, type AccentPalette, type AccentPresetId, type AccentPresetSpec, type AccentStorageLike, type AccentTargetLike, AnimatedNumber, type AnimatedNumberProps, type ApplyAccentOptions, Badge, type BadgeProps, type BadgeShape, type BadgeSize, type BadgeVariant, Button, type ButtonProps, type ButtonShape, type ButtonSize, type ButtonVariant, CardGrid, type CardGridProps, type CellContext, type ColumnDef, type CompatIconProps, ComposerCard, type ComposerCardProps, type ComposerCardSurface, type ComposerPrimaryAction, type ComposerPrimaryActionMode, ConfirmModal, type ConfirmModalProps, CopyButton, type CopyButtonProps, type CopyState, DEFAULT_ACCENT_PRESET, DataTable, type DataTableProps, type DialogSize, Divider, type DividerProps, Drawer, type DrawerPlacement, DrawerPortal, type DrawerPortalProps, type DrawerProps, type DropdownOption, DropdownSelect, type DropdownSelectProps, EmptyState, type EmptyStateProps, FilterBar, type FilterBarProps, GenWaveCard, type GenWaveCardProps, type HeaderContext, IconButton, type IconButtonProps, IconCheckOutline16, IconChevronDownOutline14, IconChevronLeftOutline14, IconChevronUpOutline14, IconCloseFill14, IconCloseOutline16, IconCopyOutline16, IconDownloadOutline16, IconEditOutline16, IconEllipsisOutline16, IconLoadingOutline16, IconPaperclipOutline16, IconPlayOutline16, IconPlusOutline16, IconRefreshOutline14, IconRefreshOutline16, IconRightUpOutline14, IconSearchOutline16, IconSendOutline16, IconStopFill16, IconSwap, type IconSwapProps, IconTrashOutline16, InputField, type InputFieldProps, L1_SURFACE_ATTR, L1_SURFACE_VALUE, MATERIAL_TOKENS_CSS, MATERIAL_VARS, MOTION_TOKENS_CSS, MOTION_VARS, type MediaAspectRatio, MediaCard, type MediaCardProps, type MediaCardVariant, ModalDialog, type ModalDialogProps, PageHeader, type PageHeaderProps, type PageHeaderSurface, type PageHeaderTabItem, type PluginAccess, type PortalContainer, type PresencePhase, type PresenceState, SearchField, type SearchFieldHandle, type SearchFieldProps, SelectableTile, type SelectableTileProps, type SidebarCoordinatorApi, type SidebarEntryOptions, type SortDirection, type StageBox, StageContainer, type StageContainerProps, type StageHostSingleton, type StageStore, StatBar, type StatBarProps, type StatItem, Switch, type SwitchProps, type SwitchSize, Table, TableBody, type TableBodyProps, TableCell, type TableCellProps, TableHead, type TableHeadProps, TableHeader, type TableHeaderProps, type TableProps, TableRow, type TableRowProps, Tabs, type TabsProps, type TabsVariant, type TileSelectionMode, Toolbar, type ToolbarProps, type WorkbenchSidebarEntryOptions, type WorkbenchStageStoreOptions, applyAccentPreset, copyToClipboard, createPortalSafe, createSidebarEntry, createStageStore, createWorkbenchSidebarEntry, createWorkbenchStageStore, ensureAccentTokens, ensureMaterialTokens, ensureMotionTokens, focusFirstDescendant, getPrefersReducedMotion, initAccentPreference, isAccentPresetId, normalizeAccentPreset, readAccentPreset, resolvePortalContainer, subscribeAccentPreset, trapFocus, usePrefersReducedMotion, usePresence };
+type ChecklistActionCardStatusTone = "neutral" | "success" | "warning" | "danger";
+interface ChecklistActionCardItem {
+  readonly id: string;
+  readonly title: ReactNode;
+  readonly subtitle?: ReactNode;
+  readonly badge?: ReactNode;
+  readonly detail?: ReactNode;
+  readonly extra?: ReactNode;
+  readonly error?: ReactNode;
+  readonly checked?: boolean;
+  readonly disabled?: boolean;
+  readonly locked?: boolean;
+}
+interface ChecklistActionCardSecondaryAction {
+  readonly label: ReactNode;
+  readonly onClick: () => void;
+  readonly disabled?: boolean;
+  readonly loading?: boolean;
+}
+interface ChecklistActionCardBodyProps {
+  /** Summary slot from the host ActionCard frame (title + folded brief). */
+  readonly summary: ReactNode;
+  /** Optional metadata chips rendered under summary. */
+  readonly headerMeta?: ReactNode;
+  /** Optional control block (e.g. prefix input) rendered above the checklist. */
+  readonly toolbarExtra?: ReactNode;
+  /** Selection counter label displayed alongside the select-all button. */
+  readonly selectionCountLabel?: ReactNode;
+  /** Whether to show the select-all / clear-all toggle when >= 2 selectable items exist. */
+  readonly showSelectAll?: boolean;
+  readonly selectAllLabel?: ReactNode;
+  readonly clearAllLabel?: ReactNode;
+  readonly items: readonly ChecklistActionCardItem[];
+  readonly onToggle?: (id: string, nextChecked: boolean) => void;
+  readonly onToggleAll?: (nextAllChecked: boolean) => void;
+  /** Optional receipt content rendered after completion or partial execution. */
+  readonly receiptContent?: ReactNode;
+  readonly statusMessage?: ReactNode;
+  readonly statusTone?: ChecklistActionCardStatusTone;
+  readonly errorMessage?: ReactNode;
+  readonly settled?: boolean;
+  readonly busy?: boolean;
+  readonly dismissLabel?: ReactNode;
+  readonly onDismiss?: () => void;
+  readonly secondaryAction?: ChecklistActionCardSecondaryAction;
+  readonly primaryLabel?: ReactNode;
+  readonly primaryDisabled?: boolean;
+  readonly primaryLoading?: boolean;
+  readonly onPrimary?: () => void;
+  readonly className?: string;
+}
+/**
+ * Shared checklist body for DSH `action-card` proposals.
+ * Conforms to official `--dsw-alias-*` tokens and avoids native `<button>` elements.
+ */
+declare function ChecklistActionCardBody({ summary, headerMeta, toolbarExtra, selectionCountLabel, showSelectAll, selectAllLabel, clearAllLabel, items, onToggle, onToggleAll, receiptContent, statusMessage, statusTone, errorMessage, settled, busy, dismissLabel, onDismiss, secondaryAction, primaryLabel, primaryDisabled, primaryLoading, onPrimary, className }: ChecklistActionCardBodyProps): import("react").JSX.Element;
+export { ACCENT_CHANGE_EVENT, ACCENT_DATA_ATTR, ACCENT_PRESETS, ACCENT_PRESET_IDS, ACCENT_STORAGE_KEY, ACCENT_TOKENS_CSS, type AccentPalette, type AccentPresetId, type AccentPresetSpec, type AccentStorageLike, type AccentTargetLike, AnimatedNumber, type AnimatedNumberProps, type ApplyAccentOptions, Badge, type BadgeProps, type BadgeShape, type BadgeSize, type BadgeVariant, Button, type ButtonProps, type ButtonShape, type ButtonSize, type ButtonVariant, CardGrid, type CardGridProps, type CellContext, ChecklistActionCardBody, type ChecklistActionCardBodyProps, type ChecklistActionCardItem, type ChecklistActionCardSecondaryAction, type ChecklistActionCardStatusTone, type ColumnDef, type CompatIconProps, ComposerCard, type ComposerCardProps, type ComposerCardSurface, type ComposerPrimaryAction, type ComposerPrimaryActionMode, ConfirmModal, type ConfirmModalProps, CopyButton, type CopyButtonProps, type CopyState, DEFAULT_ACCENT_PRESET, DataTable, type DataTableProps, type DialogSize, Divider, type DividerProps, Drawer, type DrawerPlacement, DrawerPortal, type DrawerPortalProps, type DrawerProps, type DropdownOption, DropdownSelect, type DropdownSelectProps, EmptyState, type EmptyStateProps, FilterBar, type FilterBarProps, GenWaveCard, type GenWaveCardProps, type HeaderContext, IconButton, type IconButtonProps, IconCheckOutline16, IconChevronDownOutline14, IconChevronLeftOutline14, IconChevronUpOutline14, IconCloseFill14, IconCloseOutline16, IconCopyOutline16, IconDownloadOutline16, IconEditOutline16, IconEllipsisOutline16, IconLoadingOutline16, IconPaperclipOutline16, IconPlayOutline16, IconPlusOutline16, IconRefreshOutline14, IconRefreshOutline16, IconRightUpOutline14, IconSearchOutline16, IconSendOutline16, IconStopFill16, IconSwap, type IconSwapProps, IconTrashOutline16, InputField, type InputFieldProps, L1_SURFACE_ATTR, L1_SURFACE_VALUE, MATERIAL_TOKENS_CSS, MATERIAL_VARS, MOTION_TOKENS_CSS, MOTION_VARS, type MediaAspectRatio, MediaCard, type MediaCardProps, type MediaCardVariant, ModalDialog, type ModalDialogProps, PageHeader, type PageHeaderProps, type PageHeaderSurface, type PageHeaderTabItem, type PluginAccess, type PortalContainer, type PresencePhase, type PresenceState, SearchField, type SearchFieldHandle, type SearchFieldProps, SelectableTile, type SelectableTileProps, type SidebarCoordinatorApi, type SidebarEntryOptions, type SortDirection, type StageBox, StageContainer, type StageContainerProps, type StageHostSingleton, type StageStore, StatBar, type StatBarProps, type StatItem, Switch, type SwitchProps, type SwitchSize, Table, TableBody, type TableBodyProps, TableCell, type TableCellProps, TableHead, type TableHeadProps, TableHeader, type TableHeaderProps, type TableProps, TableRow, type TableRowProps, Tabs, type TabsProps, type TabsVariant, type TileSelectionMode, Toolbar, type ToolbarProps, type WorkbenchSidebarEntryOptions, type WorkbenchStageStoreOptions, applyAccentPreset, copyToClipboard, createPortalSafe, createSidebarEntry, createStageStore, createWorkbenchSidebarEntry, createWorkbenchStageStore, ensureAccentTokens, ensureMaterialTokens, ensureMotionTokens, focusFirstDescendant, getPrefersReducedMotion, initAccentPreference, isAccentPresetId, normalizeAccentPreset, readAccentPreset, resolvePortalContainer, subscribeAccentPreset, trapFocus, usePrefersReducedMotion, usePresence };
 //# sourceMappingURL=index.d.ts.map

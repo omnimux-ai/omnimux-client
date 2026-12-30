@@ -8,6 +8,7 @@ import { fetchSocialData } from './social-data.js'
 import { provideOfficialSeams } from './social-seams.js'
 import { registerSocialReadTools } from './social-tools.js'
 import { registerInspirationAndAnalyticsTools } from './inspiration-analytics-tools.js'
+import { registerSocialConnectActionCard } from './social-connect-action-card.js'
 import { sanitizeLosslessJson } from '../../lib/host-kit.js'
 
 /**
@@ -169,4 +170,5 @@ export function mountOfficial(ctx, deps) {
   )
 
   registerInspirationAndAnalyticsTools(tool, { client, identity: deps.identity })
+  registerSocialConnectActionCard(ctx, { client, gate, accountMetaStore: deps.accountMetaStore })
 }

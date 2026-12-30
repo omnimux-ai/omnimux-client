@@ -57,6 +57,25 @@ function makeLazyComponent(exportName) {
 const LazyAssetsStage = makeLazyComponent('AssetsStage')
 const LazyAssetHubPanel = makeLazyComponent('AssetHubPanel')
 
+function LazyProductImportActionCard(props) {
+  const [state, setState] = useState(() => ({ mod: cachedStageModule, error: null }))
+  useEffect(() => {
+    if (state.mod) return undefined
+    let cancelled = false
+    loadStageChunk()
+      .then((mod) => { if (!cancelled) setState({ mod, error: null }) })
+      .catch((error) => {
+        console.debug?.('[omnimux-assets:action-card] stage chunk load failed:', error instanceof Error ? error.message : String(error))
+        if (!cancelled) setState({ mod: null, error })
+      })
+    return () => { cancelled = true }
+  }, [state.mod])
+  const Comp = state.mod?.ProductImportActionCard
+  if (Comp) return createElement(Comp, props)
+  if (state.error) return props.fallback
+  return createElement('div', { role: 'status' }, props.summary)
+}
+
 function renderAssetsIcon(size = 16) {
   return createElement('svg', {
     width: size,
@@ -158,6 +177,18 @@ export function apply(ctx) {
     })
     ctx.inject(['layout', 'sessions'], (inner) => {
       bindWorkbench({ layout: inner.layout, sessions: inner.sessions })
+    })
+    ctx.inject(['actionCards'], (inner) => {
+      const actionCards = inner.actionCards ?? inner.get?.('actionCards')
+      if (!actionCards || typeof actionCards.register !== 'function') return
+      const registerCard = () => actionCards.register({
+        action: 'omnimux_product_import_plan',
+        locale: PRODUCTS_NS,
+        Body: LazyProductImportActionCard,
+      })
+      const registerEffect = typeof inner.effect === 'function' ? inner.effect.bind(inner) : ctx.effect?.bind(ctx)
+      if (registerEffect) registerEffect(registerCard, 'omnimux-assets: product import action card')
+      else registerCard()
     })
   }
 }

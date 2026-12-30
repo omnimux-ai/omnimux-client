@@ -11,3 +11,4 @@ export { OmnimuxApprovalComposer } from './interactive-confirm/OmnimuxApprovalCo
 export { TurnFailureRecoveryCard } from './failure-recovery/TurnFailureRecoveryCard.jsx'
 export { FailedSendRecoveryBar } from './failure-recovery/FailedSendRecoveryBar.jsx'
 export { RewindConfirmDialog } from './rewind/RewindConfirmDialog.jsx'
+export { SocialConnectActionCard } from './action-cards/SocialConnectActionCard.jsx'
