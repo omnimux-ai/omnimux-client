@@ -795,10 +795,13 @@ export function BotTree({
       ...bots.filter(bot => bot?.sessionId && !bot.hidden && bot.pinned === true).map(bot => `bot:${bot.id}`),
       ...rooms.filter(room => room?.id && room.pinned === true).map(room => `group:${room.id}`),
     ]
-    return readSidebarPins(typeof window !== 'undefined' ? window : undefined, phase === 'ready' ? legacySeeds : [])
+    return readSidebarPins(typeof window !== 'undefined' ? window : undefined, phase === 'ready' ? legacySeeds : [], { readOnly })
   })
   const [pins, setPins] = useState({ keys: pinsInit.keys, folded: pinsInit.folded })
-  const [announceMsg, setAnnounceMsg] = useState('')
+  const pinsRef = useRef(pins)
+  pinsRef.current = pins
+  const [announceState, setAnnounceState] = useState({ id: 0, text: '' })
+  const announce = text => setAnnounceState(prev => ({ id: prev.id + 1, text }))
   const legacySeedCommittedRef = useRef(false)
   const legacySeedCheckedRef = useRef(phase === 'ready' && !pinsInit.seededFromLegacy)
   const [optionsMenuOpen, setOptionsMenuOpen] = useState(false)
@@ -1061,7 +1064,7 @@ export function BotTree({
       ...visibleBots.filter(bot => bot.pinned === true).map(bot => `bot:${bot.id}`),
       ...rooms.filter(room => room.pinned === true).map(room => `group:${room.id}`),
     ]
-    const seeded = readSidebarPins(window, legacySeeds)
+    const seeded = readSidebarPins(window, legacySeeds, { readOnly })
     if (!legacySeedCheckedRef.current) {
       legacySeedCheckedRef.current = true
       setPins({ keys: seeded.keys, folded: seeded.folded })
@@ -1087,11 +1090,11 @@ export function BotTree({
         syncPins({ keys: detail.keys, folded: detail.folded === true })
         return
       }
-      syncPins(readSidebarPins(window))
+      syncPins(readSidebarPins(window, [], { readOnly: readOnlyRef.current }))
     }
     const onStorage = event => {
       if (event?.key === null || event?.key === BOT_SIDEBAR_PINS_STORAGE_KEY) {
-        syncPins(readSidebarPins(window))
+        syncPins(readSidebarPins(window, [], { readOnly: readOnlyRef.current }))
       }
     }
     window.addEventListener(BOT_SIDEBAR_PINS_EVENT, onPinsEvent)
@@ -1233,7 +1236,7 @@ export function BotTree({
       const rows = Array.from(botsScrollRef.current?.querySelectorAll?.('button.omx-bot-session[data-row-kind="group"]') ?? [])
       rows.find(el => el.getAttribute?.('data-room-id') === target.id)?.focus?.()
     }
-  }, [renamingTarget, pins.keys, pins.folded])
+  }, [renamingTarget, pins.keys, pins.folded, sortedSections])
 
   useEffect(() => {
     if (!createMenuOpen) return undefined
@@ -1464,24 +1467,29 @@ export function BotTree({
     return ''
   }
 
+  function commitPins(nextPins) {
+    pinsRef.current = nextPins
+    setPins(nextPins)
+    writeSidebarPins(typeof window !== 'undefined' ? window : undefined, nextPins)
+  }
+
   function handleTogglePinEntry(key) {
     if (!key || readOnly) return
     legacySeedCheckedRef.current = true
     legacySeedCommittedRef.current = true
-    const isCurrentlyPinned = pins.keys.includes(key)
+    const current = pinsRef.current
+    const isCurrentlyPinned = current.keys.includes(key)
     const opens = !isCurrentlyPinned && pinModel.listed.length === 0
-    const nextPins = toggleSidebarPin(pins, key, opens)
-    setPins(nextPins)
-    writeSidebarPins(typeof window !== 'undefined' ? window : undefined, nextPins)
+    const nextPins = toggleSidebarPin(current, key, opens)
+    commitPins(nextPins)
+    pendingFocusTargetRef.current = { focusKey: key }
     if (key.startsWith('bot:')) {
       const botId = key.slice(4)
       void Promise.resolve(run({ action: 'setFlags', botId, pinned: !isCurrentlyPinned })).catch(err => {
         console.debug?.('omnimux-bots: mirror bot pin failed', err?.code ?? err?.message)
       })
     }
-    if (isCurrentlyPinned) {
-      setAnnounceMsg(t('unpinnedAnnounce', { name: entryDisplayName(key) }))
-    }
+    announce(t(isCurrentlyPinned ? 'unpinnedAnnounce' : 'pinnedAnnounce', { name: entryDisplayName(key) }))
   }
 
   function handleShiftPin(key, delta) {
@@ -1490,17 +1498,15 @@ export function BotTree({
     const idx = listed.indexOf(key)
     const nextIdx = idx + delta
     if (idx === -1 || nextIdx < 0 || nextIdx >= listed.length) return
-    const nextPins = moveSidebarPin(pins, listed, key, nextIdx)
-    setPins(nextPins)
-    writeSidebarPins(typeof window !== 'undefined' ? window : undefined, nextPins)
+    const nextPins = moveSidebarPin(pinsRef.current, listed, key, nextIdx)
+    commitPins(nextPins)
     pendingFocusTargetRef.current = { focusKey: key }
-    setAnnounceMsg(t('pinnedPositionAnnounce', { name: entryDisplayName(key), at: nextIdx + 1, count: listed.length }))
+    announce(t('pinnedPositionAnnounce', { name: entryDisplayName(key), at: nextIdx + 1, count: listed.length }))
   }
 
   function handleTogglePinsFold() {
-    const nextPins = { ...pins, folded: !pins.folded }
-    setPins(nextPins)
-    writeSidebarPins(typeof window !== 'undefined' ? window : undefined, nextPins)
+    const current = pinsRef.current
+    commitPins({ ...current, folded: !current.folded })
   }
 
   function handleNewSectionWithEntry(targetId) {
@@ -1780,6 +1786,7 @@ export function BotTree({
     const unpinnedSet = new Set(unpinnedIds)
     let cursor = 0
     const ids = sortedSections.map(s => (unpinnedSet.has(s.id) ? nextUnpinned[cursor++] : s.id))
+    pendingFocusTargetRef.current = { focusKey: key }
     void submit({ action: 'reorderSections', ids })
     if (sidebarView.sortBy === 'manual') {
       const targetKey = sectionEntryKey(unpinnedIds[nextIdx])
@@ -1805,16 +1812,20 @@ export function BotTree({
     return payload.kind === 'section' ? sectionEntryKey(payload.id) : `${payload.kind}:${payload.id}`
   }
 
+  function normalizeSectionId(rawId) {
+    return rawId && sectionIds.has(rawId) ? rawId : null
+  }
+
   function currentSectionIdForPayload(payload) {
     if (!payload || payload.kind === 'section') return null
-    if (payload.kind === 'bot') return botsById.get(payload.id)?.sectionId ?? (payload.sectionId || null)
-    return rooms.find(r => r.id === payload.id)?.sectionId ?? (payload.sectionId || null)
+    if (payload.kind === 'bot') return normalizeSectionId(botsById.get(payload.id)?.sectionId ?? (payload.sectionId || null))
+    return normalizeSectionId(rooms.find(r => r.id === payload.id)?.sectionId ?? (payload.sectionId || null))
   }
 
   function sectionIdOfEntryKey(key) {
     if (!key) return null
-    if (key.startsWith('bot:')) return botsById.get(key.slice(4))?.sectionId ?? null
-    if (key.startsWith('group:')) return rooms.find(r => r.id === key.slice(6))?.sectionId ?? null
+    if (key.startsWith('bot:')) return normalizeSectionId(botsById.get(key.slice(4))?.sectionId ?? null)
+    if (key.startsWith('group:')) return normalizeSectionId(rooms.find(r => r.id === key.slice(6))?.sectionId ?? null)
     return null
   }
 
@@ -1854,34 +1865,23 @@ export function BotTree({
     const rest = pinModel.listed.filter(k => k !== dragKey)
     const dstIdx = rest.indexOf(targetKey)
     if (dstIdx === -1) return
-    const nextPins = moveSidebarPin(pins, pinModel.listed, dragKey, after ? dstIdx + 1 : dstIdx)
-    setPins(nextPins)
-    writeSidebarPins(typeof window !== 'undefined' ? window : undefined, nextPins)
+    commitPins(moveSidebarPin(pinsRef.current, pinModel.listed, dragKey, after ? dstIdx + 1 : dstIdx))
   }
 
-  function executeContainerMove(payload, targetSectionId, markForwardDone) {
+  function executeContainerMove(payload, targetSectionId) {
     if (payload.kind === 'bot') {
       const bot = botsById.get(payload.id)
-      const currentSectionId = bot ? (bot.sectionId ?? null) : null
+      const currentSectionId = bot ? normalizeSectionId(bot.sectionId ?? null) : null
       if (bot && currentSectionId !== targetSectionId) {
-        return {
-          didMove: true,
-          movedFrom: currentSectionId,
-          promise: moveBotToSection(bot, targetSectionId, markForwardDone),
-        }
+        moveBotToSection(bot, targetSectionId)
       }
     } else if (payload.kind === 'group') {
       const room = rooms.find(r => r.id === payload.id)
-      const currentSectionId = room ? (room.sectionId ?? null) : null
+      const currentSectionId = room ? normalizeSectionId(room.sectionId ?? null) : null
       if (room && currentSectionId !== targetSectionId) {
-        return {
-          didMove: true,
-          movedFrom: currentSectionId,
-          promise: moveGroupToSection(room, targetSectionId, markForwardDone),
-        }
+        moveGroupToSection(room, targetSectionId)
       }
     }
-    return { didMove: false, movedFrom: null, promise: null }
   }
 
   function showManualSwitchToast({ prevView, prevOrder }) {
@@ -2699,7 +2699,7 @@ export function BotTree({
         </div>
       )}
     </div>
-    <div className="omx-bot-sr-only" role="status" aria-live="polite">{announceMsg}</div>
+    <div className="omx-bot-sr-only" role="status" aria-live="polite">{announceState.text ? <span key={announceState.id}>{announceState.text}</span> : null}</div>
 
     {createMenuOpen && createPortalSafe(
       <div

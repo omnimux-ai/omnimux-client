@@ -208,6 +208,8 @@ test('Orca pinned sidebar: legacy seed once, bot/group/folder pinning, dedup, au
     ;[...doc.body.querySelectorAll('.omx-bot-context-menu [role="menuitem"]')].find(el => el.textContent.includes('置顶')).click()
   })
   assert.equal(JSON.parse(dom.window.localStorage.getItem(BOT_SIDEBAR_PINS_STORAGE_KEY)).folded, false)
+  assert.match(doc.querySelector('.omx-bot-sr-only')?.textContent ?? '', /已置顶 主控/)
+  assert.equal(doc.activeElement?.getAttribute('data-focus-key'), 'bot:b-legacy', 'pinning must restore focus to moved row')
 
   // Pin group chat and folder card via context menu / folder ellipsis button.
   const roomLine = doc.querySelector('[data-room-id="r-team"] .omx-group-line')
@@ -294,13 +296,17 @@ test('Orca folder card counts, SectionMembersModal delta, atomic create+move, an
   assert.equal(botsFolderSub, '2 个 Bot')
   assert.equal(mixFolderSub, '2 项')
 
-  // SectionMembersModal sends delta add/remove instead of wiping hidden members.
+  // SectionMembersModal uses open-time baseline so concurrent external additions are not silently removed.
   await React.act(async () => { doc.querySelector('[data-folder-more="sec-bots"]').click() })
   await React.act(async () => {
     ;[...doc.body.querySelectorAll('.omx-bot-context-menu [role="menuitem"]')].find(el => el.textContent.includes('添加 Bot 或群聊')).click()
   })
   const membersDialog = doc.body.querySelector('[role="dialog"]')
   assert.ok(membersDialog)
+  await renderTree({
+    ...snap,
+    bots: snap.bots.map(b => (b.id === 'b-mix' ? { ...b, sectionId: 'sec-bots' } : b)),
+  })
   const checkboxes = [...membersDialog.querySelectorAll('input[type="checkbox"]')]
   const runRow = [...membersDialog.querySelectorAll('.omx-bot-member-check-row')].find(el => el.textContent.includes('运行中'))
   const b2Row = [...membersDialog.querySelectorAll('.omx-bot-member-check-row')].find(el => el.textContent.includes('成员二'))

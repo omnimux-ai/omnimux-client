@@ -6,13 +6,13 @@
 
 1. 将置顶升级为客户端统一键列表（`bot:`、`group:`、`section:`）并在侧边栏顶部渲染可折叠「置顶」区（零常驻着色底色、12px 视觉间距、全列表单次出现不重复，且 `bot.pinned` 仅做一次性无损迁移并后台镜像），可以让用户自由置顶 Bot、群聊和分组并在全部排序模式下稳定生效。
 2. 将分组从单行标题栏升级为与 Bot 行等高对齐的 54px 两行分组卡片（38px 柔和色底文件夹图标块 + 行尾悬停折展与 `...` 按钮 + `{count} 个 Bot` / `{count} 项` 总数 + 展开成员统一左缩进 12px），移除常驻「未分组」标签和整块滚动区拖拽虚线框，仅在拖拽分组内成员时于底部浮现临时「移出分组」托盘（并支持拖到 `Bots` 标题栏移出），能消除视觉噪音并明确层级关系。
-3. 对齐 Orca 的拖拽排序边界、右键菜单与快捷键及筛选免疫（跨分组移动保持当前排序，仅同容器内位置拖拽或将分组插进游离项间才切为手动排序并弹出撤销轻提示；置顶区与未置顶区隔离；单独置顶的空闲 Bot 在「隐藏空闲 Bot」下保持可见，空筛选分组保留提示卡片；聚焦置顶行支持 `Alt/Option + ↑/↓` 调序并恢复焦点；新增分组「添加 Bot 或群聊」成员管理弹窗与「移至分组 -> 新建分组」原子创建移入），能完整对齐标杆行为且不新增后端持久化 Schema 或工具契约变更。
+3. 对齐 Orca 的拖拽排序边界、右键菜单与快捷键及筛选免疫（跨分组移动保持当前排序，仅同容器内位置拖拽或将分组插进游离项间才切为手动排序并弹出撤销轻提示，撤销恢复原排序模式与手动顺序；置顶区与未置顶区隔离；单独置顶的空闲 Bot 在「隐藏空闲 Bot」下保持可见，空筛选分组保留提示卡片；聚焦置顶行支持 `Alt/Option + ↑/↓` 调序并恢复焦点；新增分组「添加 Bot 或群聊」成员管理弹窗与「移至分组 -> 新建分组」原子创建移入），能完整对齐标杆行为且不新增后端持久化 Schema 或工具契约变更。
 
 ## 证伪方式
 
 1. 在 `sidebar-pins.test.js` 与 `sidebar-pinned-orca-align.e2e.test.js` 中验证：Bot、群聊、分组三类置顶、单次去重、置顶折叠与计数及警告角标、首次可见置顶自动展开、存量 `bot.pinned === true` 一次性迁移且取消置顶后不回弹、`Alt/Option + ↑/↓` 调序与焦点恢复、以及无障碍播报。
 2. 在 `sidebar-pinned-orca-align.e2e.test.js` 与 `sidebar-1to1-align.e2e.test.js` 的真实 Chromium 探针中验证（覆盖 `dark260`、`light260`、`dark220`、`light390`）：零横向溢出、置顶行与分组卡片静默态背景 `alpha === 0`、分组图标块与 Bot 头像左边缘对齐（差值 ≤ 1.5px）、组成员缩进 `12px`、对比度达标（≥ 4.5）、L2 浮层无 `backdrop-filter` 且 `alpha >= 0.94`、无常驻「未分组」标签、无「其他置顶：」跳转行、悬停操作按钮不半遮挡待确认角标。
-3. 在 `sidebar-pins.test.js`、`sidebar-order.test.js`、`sidebar-p0-orca-align.e2e.test.js` 与 `apple-hig-wave1.e2e.test.js` 中验证：跨分组拖入或移出保持当前排序不切手动、同容器位置拖拽切手动并支持在途及失败门控撤销、拖拽分组内成员才浮现底部临时「移出分组」托盘、置顶区与未置顶区隔离（允许未置顶项拖入置顶分组但禁止并排）、`hideIdleBots` 保留单独置顶空闲 Bot、筛选空分组保留卡片提示而全表空筛选显示清除按钮。
+3. 在 `sidebar-pins.test.js`、`sidebar-order.test.js`、`sidebar-p0-orca-align.e2e.test.js` 与 `apple-hig-wave1.e2e.test.js` 中验证：跨分组拖入或移出保持当前排序不切手动、同容器位置拖拽或将未置顶分组拖入游离项之间切手动并支持撤销恢复原排序与筛选态、拖拽分组内成员才浮现底部临时「移出分组」托盘、置顶区与未置顶区隔离（允许未置顶项拖入置顶分组但禁止并排）、`hideIdleBots` 保留单独置顶空闲 Bot、筛选空分组保留卡片提示而全表空筛选显示清除按钮。
 
 ## 开源对标与方案决策
 
@@ -35,7 +35,7 @@
 | 方案 | 核心收益 | 代价与风险 | 反例与失效边界 | 结论 |
 | --- | --- | --- | --- | --- |
 | 方案 A（基于现状最小改动） | 保留分组单行标题、置顶底色、「未分组」标签与旧拖拽逻辑，仅加置顶头 | 与用户明确要求的 Orca 交互冲突严重，折中缝合导致心智模型分裂 | 跨分组移动仍误切手动排序，群聊和分组仍不可置顶，空闲置顶 Bot 仍被隐藏 | 放弃 |
-| 方案 B（推荐方案） | 按 Orca `67a3bee8d8ed` 整套替换 8 项冲突 UI 与交互，复用本仓 `--dsw-*` Token、`dsh-ui-kit` 和现有后端接口 | 需同步更新 4 个既有测试文件的旧断言并补齐端到端回归与 Chromium 探针 | 极端 220px 宽度下 12px 缩进会压缩名称宽度，通过 `min-width: 0`、省略号与悬停隐藏时间/角标保障无溢出无遮挡 | 采用 |
+| 方案 B（推荐方案） | 按 Orca `67a3bee8d8ed` 整套替换 8 项冲突 UI 与交互，复用本仓 `--dsw-*` Token、`dsh-ui-kit` 和现有后端接口 | 需同步更新 6 个既有测试文件的旧断言并补齐端到端回归与 Chromium 探针 | 极端 220px 宽度下 12px 缩进会压缩名称宽度，通过 `min-width: 0`、省略号与悬停隐藏时间/角标保障无溢出无遮挡 | 采用 |
 
 ### 证伪条件与最小验证
 
@@ -45,18 +45,18 @@
 
 ## 旧标准变更
 
-- `plugins/plugins/omnimux-bots/src/client/sidebar-order.test.js` :: `orderUnifiedSidebarEntries places Main Bot(s), then Group chats, then Other Bots while preserving order`
+- `plugins/plugins/omnimux-bots/src/client/sidebar-order.test.js` :: `arrangeSidebarEntries handles smart, manual, recent, name sort and idle-bot filter without hiding groups or selected bot`
 - `plugins/plugins/omnimux-bots/src/client/apple-hig-wave1.e2e.test.js` :: `Wave 1: sidebar right-click context menu on Bot/Group/Section, cascading submenu, inline colors, and ConfirmModal safety`
 - `plugins/plugins/omnimux-bots/src/client/apple-hig-wave1.e2e.test.js` :: `Wave 1: drag-and-drop moves bots/groups/sections, Alt+Arrow reorders sections, and collapsed section shows avatar pile + status priority`
 - `plugins/plugins/omnimux-bots/src/client/sidebar-1to1-align.e2e.test.js` :: `real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light AA contrast, and opaque L2 popovers`
 - `plugins/plugins/omnimux-bots/src/client/sidebar-p0-orca-align.e2e.test.js` :: `P0 Orca alignment: collapse-all, options menu keyboard navigation & focus stability, task-only filter keeps sections, filter-empty, and cross-section drag undo`
-- `plugins/plugins/omnimux-bots/src/client/sidebar-p0-orca-align.e2e.test.js` :: `P0 Orca alignment: idle-only filter-empty card restores rows and in-flight cross-section drop Undo waits for move settlement`
+- `plugins/plugins/omnimux-bots/src/client/sidebar-p0-orca-align.e2e.test.js` :: `P0 Orca alignment: idle-only filter-empty card restores rows and Orca cross-folder vs folder-among-loose sort boundaries`
 - `plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js` :: `Wave 2: sidebar prioritizes waitingApproval over running/failed, surfaces 2-line preview & collapsed rail badge, groups rooms by sectionId, preserves Soul draft across refreshes, and exposes Team memory tab`
 - `plugins/plugins/omnimux-bots/src/client/group-chat-ui.e2e.test.js` :: `BotTree renders Bots and Groups side-by-side, creates Group via modal, and switches aria-current`
 
 说明与新证据：
 
-1. `orderUnifiedSidebarEntries` 移除旧的桶内置顶提前逻辑，统一交由顶部 `arrangePinnedSidebarRows` 在所有排序模式下处理，对应单测验证无桶内置顶混排且新增 `arrangeSidebarEntries` 置顶免疫覆盖，新覆盖见 `sidebar-pins.test.js` 与 `sidebar-order.test.js`。
+1. `orderUnifiedSidebarEntries` 移除旧的桶内置顶提前逻辑，统一交由顶部 `arrangePinnedSidebarRows` 在所有排序模式下处理，对应 `sidebar-order.test.js` 的 `arrangeSidebarEntries` 用例同步补充 `pinnedKeys` 在 `hideIdleBots` 下的豁免与 `section:`/`folder:` 键断言，更多置顶编排覆盖见 `sidebar-pins.test.js`。
 2. `apple-hig-wave1.e2e.test.js` 中分组菜单词条对齐 Orca（`上移`/`下移` 替代 `上移分组`/`下移分组`），折叠分组移除旧 `.omx-bot-section-pile` 头像堆并改为 54px 两行分组卡片 + 待确认角标，拖出分组从整块滚动区改为底部临时 `[data-bot-no-folder="true"]` 托盘，新覆盖见 `sidebar-pinned-orca-align.e2e.test.js`。
 3. `sidebar-1to1-align.e2e.test.js` 的 Chromium 探针新增置顶行静默背景 `alpha === 0` 与分组图标块左对齐校验，旧 `.omx-bot-section-dot` 探测更新为新分组卡片 `.omx-bot-folder-icon-tile[data-color="blue"]`（色点仍在右键子菜单保留并由 `bot-team-ui.e2e.test.js` 覆盖）。
 4. `sidebar-p0-orca-align.e2e.test.js` 中「非手动排序下拖拽切手动并撤销」用例改为同容器位置拖拽（对齐 Orca 规则：跨分组拖入保持当前排序，同容器拖拽才切手动），并补充验证跨分组拖入保持当前排序不弹手动切换提示。

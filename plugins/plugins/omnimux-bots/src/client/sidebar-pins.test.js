@@ -59,6 +59,8 @@ test('readSidebarPins seeds once from legacy pins when key is absent, backs up c
   assert.deepEqual(readSidebarPins(win, ['bot:b1']), { keys: [], folded: false, seededFromLegacy: false })
 
   win.store.set(BOT_SIDEBAR_PINS_STORAGE_KEY, JSON.stringify({ keys: [123], folded: false }))
+  assert.deepEqual(readSidebarPins(win, ['bot:b1'], { readOnly: true }), { keys: [], folded: false, seededFromLegacy: false })
+  assert.equal(win.store.get(`${BOT_SIDEBAR_PINS_STORAGE_KEY}.invalid`), undefined, 'readOnly read must not write .invalid backup')
   assert.deepEqual(readSidebarPins(win, ['bot:b1']), { keys: [], folded: false, seededFromLegacy: false })
   assert.equal(win.store.get(`${BOT_SIDEBAR_PINS_STORAGE_KEY}.invalid`), '{"keys":[123],"folded":false}')
 

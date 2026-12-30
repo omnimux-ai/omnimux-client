@@ -417,9 +417,7 @@ test('P0 Orca alignment: collapse-all, options menu keyboard navigation & focus 
 
   // Ensure options menu is open before dragging so toggle-before-undo avoids extra act delay
   if (!doc.querySelector('.omx-bot-options-menu')) {
-    if (!doc.querySelector('.omx-bot-options-menu')) {
     await React.act(async () => { doc.querySelector('[data-omx-options-toggle="true"]').click() })
-  }
   }
   // Cross-section drop keeps active sort (Orca rule: no Manual switch toast for filing).
   const srcLine = doc.querySelector('button[data-bot-id="b-idle"]').closest('.omx-bot-line')
@@ -466,7 +464,7 @@ test('P0 Orca alignment: collapse-all, options menu keyboard navigation & focus 
   assert.equal(hideTasksAfterUndo?.getAttribute('aria-checked'), 'true', 'Undo must preserve filter toggles changed after drop')
 })
 
-test('P0 Orca alignment: idle-only filter-empty card restores rows and in-flight cross-section drop Undo waits for move settlement', async t => {
+test('P0 Orca alignment: idle-only filter-empty card restores rows and Orca cross-folder vs folder-among-loose sort boundaries', async t => {
   const { dom, React, root, mod } = mountSidebar(t)
   const doc = dom.window.document
   const tr = makeTranslator(mod.zh)

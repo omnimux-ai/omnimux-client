@@ -568,7 +568,7 @@ input[type='checkbox']:focus-visible,
   }
 }
 .omx-bot-pinned-gap {
-  height: 10px;
+  height: 8px;
   flex: none;
 }
 .omx-bot-urgent-badge-btn {
@@ -880,7 +880,8 @@ body[data-ds-dark-theme] .omx-bot-swatch[data-color='graphite'] {
   border-radius: var(--dsw-radius-md, 12px);
   background: var(--dsw-alias-interactive-bg-hover);
 }
-.omx-bot-inline-rename-input {
+.omx-bot-inline-rename-input,
+.omx-bot-section-rename-input {
   width: 100%;
   min-width: 0;
 }
@@ -1112,6 +1113,11 @@ button.omx-bot-swatch.omx-bot-swatch:hover {
 button.omx-bot-swatch.omx-bot-swatch[aria-pressed='true'] {
   background: var(--omnimux-bots-tint, var(--dsw-static-green-500));
   box-shadow: 0 0 0 2px var(--dsw-alias-bg-base), 0 0 0 4px var(--omnimux-accent-ring, var(--dsw-alias-state-business-primary));
+}
+button.omx-bot-swatch.omx-bot-swatch[data-color='none'],
+button.omx-bot-swatch.omx-bot-swatch[data-color='none']:hover,
+button.omx-bot-swatch.omx-bot-swatch[data-color='none'][aria-pressed='true'] {
+  background: transparent;
 }
 
 .omx-bot-switch-row {

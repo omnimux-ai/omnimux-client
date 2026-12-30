@@ -1073,17 +1073,18 @@ export function SectionMembersModal({ open = true, section, bots = [], rooms = [
     return [...visibleBots, ...visibleRooms]
   }, [bots, rooms])
 
-  const initialIds = useMemo(
-    () => new Set(candidates.filter(item => item.sectionId === section?.id).map(item => item.id)),
-    [candidates, section?.id],
-  )
-  const [selectedIds, setSelectedIds] = useState(() => new Set(initialIds))
+  const [baselineIds, setBaselineIds] = useState(() => (
+    new Set(candidates.filter(item => item.sectionId === section?.id).map(item => item.id))
+  ))
+  const [selectedIds, setSelectedIds] = useState(() => new Set(baselineIds))
   const { busy, error, errorDetails, dismissError, submit } = useBotCommand(run)
   const close = () => { if (!busy) onClose?.() }
 
   useEffect(() => {
     if (!open || !section?.id) return
-    setSelectedIds(new Set(initialIds))
+    const nextBaseline = new Set(candidates.filter(item => item.sectionId === section.id).map(item => item.id))
+    setBaselineIds(nextBaseline)
+    setSelectedIds(new Set(nextBaseline))
   }, [open, section?.id])
 
   if (!section) return null
@@ -1110,8 +1111,8 @@ export function SectionMembersModal({ open = true, section, bots = [], rooms = [
   >
     <form id={formId} className="omx-bot-form" onSubmit={event => {
       event.preventDefault()
-      const add = [...selectedIds].filter(id => !initialIds.has(id))
-      const remove = [...initialIds].filter(id => !selectedIds.has(id))
+      const add = [...selectedIds].filter(id => !baselineIds.has(id))
+      const remove = [...baselineIds].filter(id => !selectedIds.has(id))
       if (add.length === 0 && remove.length === 0) {
         onSaved?.()
         return

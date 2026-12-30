@@ -199,7 +199,7 @@ export function BotFolderCard({
             <div className="omx-bot-row-body">
               <InputField
                 ref={renameInputRef}
-                className="omx-bot-section-rename-input"
+                className="omx-bot-inline-rename-input omx-bot-section-rename-input"
                 aria-label={t('inlineRenameLabel')}
                 maxLength={SECTION_NAME_MAX}
                 value={renamingValue}

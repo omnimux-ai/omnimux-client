@@ -14,19 +14,19 @@
   },
   "verifiedChecks": [
     {
-      "name": "plugins build:all",
+      "name": "independent PR review round 1 fixes",
       "result": "pass",
-      "detail": "15/15 plugins built cleanly (omnimux-bots rebuilt after edge-case fixes)"
+      "detail": "Resolved all 3 P1 and 5 P2 findings: none swatch transparent rule, SectionMembersModal open-time baseline delta, Undo spec/dead-code cleanup, focus restoration and aria-live remount announcement for pin/unpin and unpinned folder move, folder inline rename CSS rule, 12px pinned gap, dangling sectionId normalization, readOnly readSidebarPins guard, and pinsRef rapid-batch hygiene."
     },
     {
-      "name": "targeted sidebar/wave/template tests",
+      "name": "plugins build:all (round 1) & omnimux-bots build (round 2)",
       "result": "pass",
-      "detail": "80/80 passed including sidebar-pins.test.js, sidebar-order.test.js, sidebar-pinned-orca-align.e2e.test.js, sidebar-1to1-align.e2e.test.js, sidebar-p0-orca-align.e2e.test.js, apple-hig-wave1.e2e.test.js, bot-team-ui.e2e.test.js, and bot-templates.e2e.test.js"
+      "detail": "15/15 plugins built cleanly in round 1; omnimux-bots rebuilt cleanly after review fixes."
     },
     {
-      "name": "omnimux-bots full test suite",
+      "name": "omnimux-bots full test suite (after review fixes)",
       "result": "pass",
-      "detail": "1008/1008 passed, 0 failed, 0 skipped (including group-chat-ui.e2e.test.js and real Chromium probes across dark260, light260, dark220, light390)"
+      "detail": "1008/1008 passed, 0 failed, 0 skipped (including real Chromium probes across dark260, light260, dark220, light390)."
     },
     {
       "name": "verify:dsw-tokens",
@@ -46,7 +46,7 @@
     {
       "name": "verify:decision-research",
       "result": "pass",
-      "detail": "Passed (uncommitted working tree)"
+      "detail": "specs/bots-pinned-orca-align.spec.md [L2-Light] verified"
     }
   ],
   "pendingChecks": []

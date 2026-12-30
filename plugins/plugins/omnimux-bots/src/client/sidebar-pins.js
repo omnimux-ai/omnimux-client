@@ -52,7 +52,7 @@ export function normalizeSidebarPins(raw) {
  * When the storage key has never been written (`null`), seeds once from legacy
  * `bot.pinned` / `room.pinned` keys so existing users keep their pins after upgrade.
  */
-export function readSidebarPins(win, legacySeedKeys = []) {
+export function readSidebarPins(win, legacySeedKeys = [], options = {}) {
   try {
     const storage = safeWin(win)?.localStorage
     if (!storage) {
@@ -65,10 +65,12 @@ export function readSidebarPins(win, legacySeedKeys = []) {
     }
     const parsed = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.keys) || !parsed.keys.every(k => typeof k === 'string')) {
-      try {
-        storage.setItem(`${BOT_SIDEBAR_PINS_STORAGE_KEY}.invalid`, raw)
-      } catch (backupErr) {
-        console.debug?.('omnimux-bots: failed to back up invalid sidebar pins', backupErr?.message)
+      if (!options.readOnly) {
+        try {
+          storage.setItem(`${BOT_SIDEBAR_PINS_STORAGE_KEY}.invalid`, raw)
+        } catch (backupErr) {
+          console.debug?.('omnimux-bots: failed to back up invalid sidebar pins', backupErr?.message)
+        }
       }
       console.debug?.('omnimux-bots: reset malformed sidebar pins payload')
       return { keys: [], folded: false, seededFromLegacy: false }
