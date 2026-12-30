@@ -53,10 +53,13 @@ function buildMarkup({
 }) {
   const headerW = compact ? 132 : uiMode === 'pro' ? 180 : 144
   const nonFsAttr = nonFullscreen ? ' data-clip-non-fullscreen="true"' : ''
-  const wrapperOpen = nesting === 'canvas'
-    ? `<div id="${id}" class="omnimux-clip-stage" data-clip-mode="canvas" data-clip-ui-mode="${uiMode}" data-visible="true" style="position:relative;width:${width}px;height:660px;overflow:hidden;margin-bottom:16px;top:0;left:0;">
+  const wrapperOpen = nesting === 'detached'
+    ? `<div id="${id}" class="openreel-studio-root" data-clip-ui-mode="${uiMode}"${nonFsAttr} data-clip-editing="true" data-theme="${theme}" style="position:relative;width:${width}px;height:660px;overflow:hidden;margin-bottom:16px;top:0;left:0;">
+    <div style="height:100%;width:100%;">`
+    : nesting === 'canvas'
+      ? `<div id="${id}" class="omnimux-clip-stage" data-clip-mode="canvas" data-clip-ui-mode="${uiMode}" data-visible="true" style="position:relative;width:${width}px;height:660px;overflow:hidden;margin-bottom:16px;top:0;left:0;">
     <div class="omnimux-clip-stage-body openreel-studio-root" data-clip-ui-mode="${uiMode}"${nonFsAttr} data-clip-editing="true" data-theme="${theme}" style="height:100%;width:100%;">`
-    : `<div id="${id}" class="openreel-studio-root omnimux-clip-studio-entry" data-clip-mode="standalone" data-clip-ui-mode="${uiMode}"${nonFsAttr} data-clip-editing="true" data-theme="${theme}" style="position:relative;width:${width}px;height:660px;overflow:hidden;margin-bottom:16px;top:0;left:0;">
+      : `<div id="${id}" class="openreel-studio-root omnimux-clip-studio-entry" data-clip-mode="standalone" data-clip-ui-mode="${uiMode}"${nonFsAttr} data-clip-editing="true" data-theme="${theme}" style="position:relative;width:${width}px;height:660px;overflow:hidden;margin-bottom:16px;top:0;left:0;">
     <div class="openreel-studio-body omnimux-clip-stage" style="height:100%;width:100%;">`
   const exportLabel = exportState === 'exporting' ? '42%' : exportState === 'error' ? '重试' : '导出'
   const exportInner = exportState === 'idle'
@@ -83,8 +86,8 @@ function buildMarkup({
             <button type="button" aria-pressed="true">简易</button>
             <button type="button" aria-pressed="false">专业</button>
           </div>
-          <button type="button" class="omnimux-clip-ai-edit"><span class="omnimux-clip-ai-edit-content"><svg width="14" height="14" viewBox="0 0 24 24"></svg><span class="omnimux-clip-ai-edit-label">AI 剪辑</span></span></button>
-          <button type="button" class="omnimux-clip-export-recipe"><span class="omnimux-clip-export-recipe-content"><svg width="14" height="14" viewBox="0 0 24 24"></svg><span class="omnimux-clip-export-recipe-label">存为配方</span></span></button>
+          <button type="button" class="omnimux-clip-ai-edit"><span class="dsh-slot" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24"></svg></span><span class="dsh-label"><span class="omnimux-clip-ai-edit-label">AI 剪辑</span></span></button>
+          <button type="button" class="omnimux-clip-export-recipe"><span class="dsh-slot" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24"></svg></span><span class="dsh-label"><span class="omnimux-clip-export-recipe-label">存为配方</span></span></button>
           <button type="button" class="workspace-export" data-export-state="${exportState}">${exportInner}</button>
         </div>
       </header>
@@ -257,11 +260,15 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
       --dsw-specific-menu: rgba(248,249,250,0.94);
     }
   `
-  const probeReset = `:where(.openreel-studio-root, .openreel-studio-root *) { box-sizing: content-box; }`
+  const probeReset = `
+    :where(.openreel-studio-root, .openreel-studio-root *) { box-sizing: content-box; }
+    #detached-1440 svg { display: block; }
+  `
   const styles = [probeReset, hostVars, ...extracted, CLIP_CSS].join('\n')
 
   const html = [
     buildMarkup({ id: 'dark-1440', width: 1440, theme: 'dark', compact: false, nesting: 'standalone', uiMode: 'simple' }),
+    buildMarkup({ id: 'detached-1440', width: 1440, theme: 'light', compact: false, nesting: 'detached', uiMode: 'simple' }),
     buildMarkup({ id: 'pro-1440', width: 1440, theme: 'dark', compact: false, nesting: 'standalone', uiMode: 'pro' }),
     buildMarkup({ id: 'split-1040', width: 1040, theme: 'dark', compact: false, nonFullscreen: true, nesting: 'standalone', uiMode: 'pro' }),
     buildMarkup({ id: 'dark-760', width: 760, theme: 'dark', compact: true, nesting: 'standalone', uiMode: 'simple' }),
@@ -273,7 +280,7 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
 
   const measured = runStyleDomProbe({
     name: 'clip-apple-hig',
-    viewportHeight: 5600,
+    viewportHeight: 6400,
     styles,
     html,
     measure: () => {
@@ -331,6 +338,20 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
           : null
         const zoomRightInset = rootRect.right - zoomGroup.getBoundingClientRect().right
         const tabLabelW = tabs[0]?.querySelector('.editor-workspace-tab-label')?.getBoundingClientRect().width ?? 0
+        const measureInlineRow = (btn, labelSel) => {
+          const svg = btn?.querySelector('svg')
+          const lbl = btn?.querySelector(labelSel)
+          if (!btn || !svg || !lbl) return null
+          const sr = svg.getBoundingClientRect()
+          const lr = lbl.getBoundingClientRect()
+          return {
+            iconMidY: (sr.top + sr.bottom) / 2,
+            labelMidY: (lr.top + lr.bottom) / 2,
+            iconRight: sr.right,
+            labelLeft: lr.left,
+            iconColor: getComputedStyle(svg).color,
+          }
+        }
         return {
           rootBg: getComputedStyle(themeRoot).backgroundColor,
           panelBg: getComputedStyle(topbar).backgroundColor,
@@ -341,9 +362,11 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
           aiEditW: aiEditRect.width,
           aiEditLabelW,
           aiEditH: aiEditRect.height,
+          aiEditRow: measureInlineRow(aiEditBtn, '.omnimux-clip-ai-edit-label'),
           exportRecipeW: recipeRect.width,
           exportRecipeLabelW,
           exportRecipeH: recipeRect.height,
+          exportRecipeRow: measureInlineRow(recipeBtn, '.omnimux-clip-export-recipe-label'),
           shareW: shareRect.width,
           drawerDisplay,
           trackTriggerW: trackTriggerRect.width,
@@ -383,6 +406,7 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
       }
       return {
         dark1440: inspect('dark-1440'),
+        detached1440: inspect('detached-1440'),
         pro1440: inspect('pro-1440'),
         split1040: inspect('split-1040'),
         dark760: inspect('dark-760'),
@@ -396,6 +420,7 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
 
   const allMeasured = [
     ['dark1440', measured.dark1440],
+    ['detached1440', measured.detached1440],
     ['pro1440', measured.pro1440],
     ['split1040', measured.split1040],
     ['dark760', measured.dark760],
@@ -429,6 +454,14 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
     assert.notEqual(m.markerBg, 'rgb(59, 130, 246)', `${key} marker pill must use tonal tint instead of solid #3b82f6`)
     assert.ok(m.markerBottom <= m.firstClipTop + 0.5, `${key} marker pill overlaps first track clip`)
     assert.ok(m.guideWidth <= 1.2, `${key} marker guide line too thick: ${m.guideWidth}px`)
+  }
+
+  // Detached openreel-studio-root (without .omnimux-clip-stage / styles.js) with Tailwind svg{display:block}
+  // must still keep AI Edit and Save as recipe on a single horizontal row.
+  for (const [label, row] of [['AI Edit', measured.detached1440.aiEditRow], ['Save as recipe', measured.detached1440.exportRecipeRow]]) {
+    assert.ok(row, `detached1440 ${label} row metrics missing`)
+    assert.ok(Math.abs(row.iconMidY - row.labelMidY) <= 2, `detached1440 ${label} icon and label stacked vertically: iconMidY=${row.iconMidY} labelMidY=${row.labelMidY}`)
+    assert.ok(row.iconRight <= row.labelLeft + 1, `detached1440 ${label} icon overlaps or sits after label: iconRight=${row.iconRight} labelLeft=${row.labelLeft}`)
   }
 
   // Fullscreen 1440 keeps full icon + text labels and visible drawer toggle

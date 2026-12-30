@@ -324,3 +324,32 @@ test('apple-hig.css restores direct-child parity for ClipTooltip wrapper spans',
     'Reduced motion rules must cover anchor-wrapped timeline toolbar buttons without hitting track trigger',
   )
 })
+
+test('ClipExportRecipeButton and ClipAiEditButton use dsh-ui-kit Button leadingIcon without shell-only content wrappers', () => {
+  const recipeTsx = stripComments(readFileSync(join(CLIENT_DIR, 'recipes', 'ClipExportRecipeButton.tsx'), 'utf8'))
+  const aiBtnJsx = stripComments(readFileSync(join(CLIENT_DIR, 'live', 'ClipAiEditButton.jsx'), 'utf8'))
+  const stylesJs = stripComments(readFileSync(join(CLIENT_DIR, 'styles.js'), 'utf8'))
+  const appleCss = stripComments(readFileSync(APPLE_CSS_PATH, 'utf8'))
+
+  assert.match(recipeTsx, /leadingIcon=\{<BookmarkPlus\b/, 'ClipExportRecipeButton must pass BookmarkPlus via leadingIcon')
+  assert.match(recipeTsx, /compact\s*\?\s*null\s*:/, 'ClipExportRecipeButton must pass null (not false) in compact mode so Button omits label wrapper')
+  assert.equal(recipeTsx.includes('omnimux-clip-export-recipe-content'), false)
+
+  assert.match(aiBtnJsx, /leadingIcon=\{<IconSparkleMedium\b/, 'ClipAiEditButton must pass IconSparkleMedium via leadingIcon')
+  assert.equal(aiBtnJsx.includes('omnimux-clip-ai-edit-content'), false)
+
+  assert.equal(stylesJs.includes('omnimux-clip-export-recipe-content'), false)
+  assert.equal(stylesJs.includes('omnimux-clip-ai-edit-content'), false)
+  assert.match(stylesJs, /\.omnimux-clip-stage\s+\.omnimux-clip-ai-edit\s+svg/)
+
+  assert.match(
+    appleCss,
+    /\.omnimux-clip-ai-edit,\s*\.openreel-studio-root\s+\.editor-shell\s+\.workspace-topbar\s+\.omnimux-clip-export-recipe\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*justify-content:\s*center;[^}]*gap:\s*5px;/s,
+    'apple-hig.css must define horizontal inline-flex layout directly on topbar recipe and AI edit buttons',
+  )
+  assert.match(
+    appleCss,
+    /\.openreel-studio-root\s+\.editor-shell\s+\.workspace-topbar\s+\.omnimux-clip-ai-edit\s+svg\s*\{[^}]*color:\s*var\(--dsw-alias-brand-primary\);/s,
+    'apple-hig.css must color AI Edit icon even outside .omnimux-clip-stage',
+  )
+})

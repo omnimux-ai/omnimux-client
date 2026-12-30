@@ -184,6 +184,10 @@
 
 .openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-ai-edit,
 .openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-export-recipe {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   height: 28px;
   min-height: 28px;
   padding: 0 11px 0 9px;
@@ -199,6 +203,10 @@
     background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
     color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
     transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-ai-edit svg {
+  color: var(--dsw-alias-brand-primary);
 }
 
 .openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-ai-edit:hover:not(:disabled),
@@ -275,6 +283,10 @@
     min-height: 28px;
     padding: 0 10px 0 8px;
     font-size: 12px;
+  }
+  .openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-ai-edit > span:has(.omnimux-clip-ai-edit-label),
+  .openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-export-recipe > span:has(.omnimux-clip-export-recipe-label) {
+    display: none;
   }
   .openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-ai-edit,
   .openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-export-recipe,
@@ -390,6 +402,10 @@
   border: 0;
 }
 
+.openreel-studio-root .editor-shell.editor-compact .workspace-topbar .omnimux-clip-ai-edit > span:has(.omnimux-clip-ai-edit-label),
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-topbar .omnimux-clip-ai-edit > span:has(.omnimux-clip-ai-edit-label),
+.openreel-studio-root .editor-shell.editor-compact .workspace-topbar .omnimux-clip-export-recipe > span:has(.omnimux-clip-export-recipe-label),
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-topbar .omnimux-clip-export-recipe > span:has(.omnimux-clip-export-recipe-label),
 .openreel-studio-root .editor-shell.editor-compact .workspace-media-toolbar [data-media-action="import"] > span:has(.clip-media-import-label),
 .openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-media-toolbar [data-media-action="import"] > span:has(.clip-media-import-label) {
   display: none;
