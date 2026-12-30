@@ -50,7 +50,7 @@
 - `plugins/plugins/omnimux-bots/src/client/apple-hig-wave1.e2e.test.js` :: `Wave 1: drag-and-drop moves bots/groups/sections, Alt+Arrow reorders sections, and collapsed section shows avatar pile + status priority`
 - `plugins/plugins/omnimux-bots/src/client/sidebar-1to1-align.e2e.test.js` :: `real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light AA contrast, and opaque L2 popovers`
 - `plugins/plugins/omnimux-bots/src/client/sidebar-p0-orca-align.e2e.test.js` :: `P0 Orca alignment: collapse-all, options menu keyboard navigation & focus stability, task-only filter keeps sections, filter-empty, and cross-section drag undo`
-- `plugins/plugins/omnimux-bots/src/client/sidebar-p0-orca-align.e2e.test.js` :: `P0 Orca alignment: idle-only filter-empty card restores rows and Orca cross-folder vs folder-among-loose sort boundaries`
+- `plugins/plugins/omnimux-bots/src/client/sidebar-p0-orca-align.e2e.test.js` :: `P0 Orca alignment: idle-only filter-empty card restores rows and in-flight cross-section drop Undo waits for move settlement`
 - `plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js` :: `Wave 2: sidebar prioritizes waitingApproval over running/failed, surfaces 2-line preview & collapsed rail badge, groups rooms by sectionId, preserves Soul draft across refreshes, and exposes Team memory tab`
 - `plugins/plugins/omnimux-bots/src/client/group-chat-ui.e2e.test.js` :: `BotTree renders Bots and Groups side-by-side, creates Group via modal, and switches aria-current`
 
@@ -59,6 +59,24 @@
 1. `orderUnifiedSidebarEntries` 移除旧的桶内置顶提前逻辑，统一交由顶部 `arrangePinnedSidebarRows` 在所有排序模式下处理，对应 `sidebar-order.test.js` 的 `arrangeSidebarEntries` 用例同步补充 `pinnedKeys` 在 `hideIdleBots` 下的豁免与 `section:`/`folder:` 键断言，更多置顶编排覆盖见 `sidebar-pins.test.js`。
 2. `apple-hig-wave1.e2e.test.js` 中分组菜单词条对齐 Orca（`上移`/`下移` 替代 `上移分组`/`下移分组`），折叠分组移除旧 `.omx-bot-section-pile` 头像堆并改为 54px 两行分组卡片 + 待确认角标，拖出分组从整块滚动区改为底部临时 `[data-bot-no-folder="true"]` 托盘，新覆盖见 `sidebar-pinned-orca-align.e2e.test.js`。
 3. `sidebar-1to1-align.e2e.test.js` 的 Chromium 探针新增置顶行静默背景 `alpha === 0` 与分组图标块左对齐校验，旧 `.omx-bot-section-dot` 探测更新为新分组卡片 `.omx-bot-folder-icon-tile[data-color="blue"]`（色点仍在右键子菜单保留并由 `bot-team-ui.e2e.test.js` 覆盖）。
-4. `sidebar-p0-orca-align.e2e.test.js` 中「非手动排序下拖拽切手动并撤销」用例改为同容器位置拖拽（对齐 Orca 规则：跨分组拖入保持当前排序，同容器拖拽才切手动），并补充验证跨分组拖入保持当前排序不弹手动切换提示。
+4. `sidebar-p0-orca-align.e2e.test.js` 中「非手动排序下拖拽切手动并撤销」用例改为同容器位置拖拽（对齐 Orca 规则：跨分组拖入保持当前排序，同容器拖拽才切手动），并将第二个用例重命名为 `P0 Orca alignment: idle-only filter-empty card restores rows and Orca cross-folder vs folder-among-loose sort boundaries`，验证跨分组拖入保持当前排序不弹手动切换提示、以及将未置顶分组拖到游离项旁切手动并支持撤销恢复。
 5. `bot-team-ui.e2e.test.js` 中 `Wave 2` 用例原先断言群聊嵌套在 `.omx-bot-section-block` DOM 节点内部；对齐 Orca 扁平兄弟行结构后，`.omx-bot-section-block` 仅承载 54px 分组卡片本身，展开后的成员行位于紧随其后的 `.omx-bot-folder-member[data-bot-parent-folder="<secId>"]` 容器中，测试查询同步更新为按 `data-bot-parent-folder` 校验同组归属。
 6. `group-chat-ui.e2e.test.js` 中同款嵌套断言同步改为按 `[data-bot-parent-folder="<secId>"] [data-row-kind="group"]` 查询分组内群聊，并将首个未分组项选择器从 `.omx-bots-scroll > [data-row-kind]` 收窄为 `.omx-bots-scroll > [data-row-kind="bot"], .omx-bots-scroll > [data-row-kind="group"]`（因 `.omx-bot-section-block` 现带 `data-row-kind="section"`）。
+
+## 回归验证
+
+### 只读窗口读取损坏置顶记录不写备份
+
+- 输入范围：`localStorage` 中 `omnimux:bots:sidebar-pins` 为损坏 JSON 或非字符串数组元素，分别以 `readOnly: true` 与默认读写模式调用 `readSidebarPins`。
+- 性质：只读模式下读取损坏记录必须返回空默认值且不得写入 `.invalid` 备份键。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/sidebar-pins.test.js`
+- 撤回后失败：撤回 `if (!options.readOnly)` 守卫后运行 `node --test plugins/plugins/omnimux-bots/src/client/sidebar-pins.test.js`，退出码 1，`AssertionError: readOnly read must not write .invalid backup`。
+- 恢复后通过：恢复守卫后运行同一命令，退出码 0，全部通过。
+
+### 成员管理弹窗按打开时基线计算增量
+
+- 输入范围：打开 `SectionMembersModal` 后外部快照将另一成员 `b-mix` 移入当前分组 `sec-bots`，用户仅勾选 `b-run` 并取消 `b-b2` 后保存。
+- 性质：提交的 `saveSection` 载荷仅包含用户操作的增量 `add`/`remove`，不得静默移除外部并发加入的 `b-mix`。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/sidebar-pinned-orca-align.e2e.test.js`
+- 撤回后失败：将 `baselineIds` 改为随实时快照重算后运行 `node --test plugins/plugins/omnimux-bots/src/client/sidebar-pinned-orca-align.e2e.test.js`，退出码 1，实发 `remove: ['b-b2', 'b-mix']`。
+- 恢复后通过：恢复打开时快照基线后运行同一命令，退出码 0，实发 `{ action: 'saveSection', id: 'sec-bots', add: ['b-run'], remove: ['b-b2'] }`。
