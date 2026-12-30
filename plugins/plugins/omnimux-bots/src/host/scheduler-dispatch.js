@@ -224,11 +224,17 @@ export function createSchedulerDispatch({
     if (!work || work.kind === 'foreground' || work.workspaceMode !== 'write' || !work.workspaceDir) return undefined
     const targetDir = canonicalDir(work.workspaceDir)
     if (!targetDir) return undefined
-    for (const active of activeClaims.values()) {
-      const runningWork = coordDb.getWork(active.workId)
-      if (!runningWork || runningWork.workId === work.workId) continue
-      if (runningWork.kind === 'foreground' || runningWork.workspaceMode !== 'write') continue
-      if (canonicalDir(runningWork.workspaceDir) === targetDir) return runningWork
+    const dbOpen = Boolean(coordDb && !coordDb.isClosed?.())
+    if (dbOpen) {
+      for (const sid of [...activeClaims.keys()]) {
+        const active = pruneStaleActiveClaim(sid)
+        if (!active) continue
+        const runningWork = coordDb.getWork(active.workId)
+        if (!runningWork || runningWork.status !== 'running' || runningWork.workId === work.workId) continue
+        if (runningWork.kind === 'foreground' || runningWork.workspaceMode !== 'write') continue
+        if (canonicalDir(runningWork.workspaceDir) === targetDir) return runningWork
+      }
+      return coordDb.findWorkspaceWriteConflict?.(work.workspaceDir, work.workId)
     }
     return undefined
   }
@@ -237,54 +243,74 @@ export function createSchedulerDispatch({
     return Boolean(findCanonicalWorkspaceBlocker(work))
   }
 
-  function redactBotLabel(botId) {
-    if (!botId) return null
-    const bot = botOf?.(botId)
-    if (!bot) return botId
-    return bot.private === true ? 'private Bot' : (bot.name || botId)
+  function describeBlocker(blockerWork, viewerBotId) {
+    if (!blockerWork) return { blockerBotName: null, blockerWorkRef: null }
+    const blockerBot = blockerWork.botId ? botOf?.(blockerWork.botId) : undefined
+    const isPrivateWork = blockerWork.privacyScoped === true || blockerWork.visibility === 'private'
+    const isSelf = Boolean(viewerBotId && blockerWork.botId === viewerBotId)
+    if (!blockerBot) {
+      return {
+        blockerBotName: (isPrivateWork && !isSelf) ? 'private Bot' : 'former Bot',
+        blockerWorkRef: null,
+      }
+    }
+    if (!isSelf && (blockerBot.private === true || isPrivateWork)) {
+      return { blockerBotName: 'private Bot', blockerWorkRef: null }
+    }
+    return {
+      blockerBotName: blockerBot.name || 'former Bot',
+      blockerWorkRef: blockerWork.workRef ?? blockerWork.workId,
+    }
   }
 
   /** Explain live delegation execution stage and queue blocker without mutating scheduler state. */
   function explainQueuedWork(work, { now = Date.now(), viewerBotId } = {}) {
     if (!work) return null
+    const dbOpen = Boolean(coordDb && !coordDb.isClosed?.())
     const liveTurn = work.sessionId ? liveTurns.get(work.sessionId) : undefined
-    const hasClaim = activeWorkClaims.has(work.workId)
     let stage = work.status
     if (work.status === 'idle') {
       stage = 'submitted'
     } else if (work.status === 'running') {
-      stage = (liveTurn?.info?.coordWorkId === work.workId || !hasClaim) ? 'running' : 'claimed'
+      stage = liveTurn?.info?.coordWorkId === work.workId ? 'running' : 'claimed'
     }
     let waitingReason = null
     let blockerWorkRef = null
     let blockerBotName = null
     if (stage === 'queued') {
-      if (work.meta?.pendingSessionBind === true) {
+      if (!dbOpen) {
+        waitingReason = 'coordination_db_unavailable'
+      } else if (work.meta?.pendingSessionBind === true) {
         waitingReason = 'pending_session_bind'
       } else {
-        const wsBlocker = coordDb && !coordDb.isClosed?.() ? findCanonicalWorkspaceBlocker(work) : undefined
-        if (wsBlocker) {
-          waitingReason = 'workspace_write_lock'
-          const blockerBot = wsBlocker.botId ? botOf?.(wsBlocker.botId) : undefined
-          const hideBlocker = blockerBot?.private === true && blockerBot.id !== viewerBotId
-          blockerWorkRef = hideBlocker ? null : (wsBlocker.workRef ?? wsBlocker.workId)
-          blockerBotName = hideBlocker ? 'private Bot' : redactBotLabel(wsBlocker.botId)
-        } else if (work.sessionId && collectBusySessions().has(work.sessionId)) {
-          waitingReason = 'target_session_busy'
-          const claim = activeClaims.get(work.sessionId)
-          const busyWork = claim && coordDb && !coordDb.isClosed?.() ? coordDb.getWork(claim.workId) : undefined
-          if (busyWork && busyWork.workId !== work.workId) {
-            const busyBot = busyWork.botId ? botOf?.(busyWork.botId) : undefined
-            const hideBusy = busyBot?.private === true && busyBot.id !== viewerBotId
-            blockerWorkRef = hideBusy ? null : (busyWork.workRef ?? busyWork.workId)
-            blockerBotName = hideBusy ? 'private Bot' : redactBotLabel(busyWork.botId)
-          }
+        const sessionHold = work.sessionId ? coordDb.getSessionHold?.(work.sessionId, work.workId) : undefined
+        if (sessionHold) {
+          waitingReason = 'session_verification_hold'
+          ;({ blockerBotName, blockerWorkRef } = describeBlocker(sessionHold, viewerBotId))
+        } else if (work.sessionId && recoveringSessions?.has(work.sessionId)) {
+          waitingReason = 'session_recovering'
         } else {
-          waitingReason = 'ready_pending_dispatch'
+          const wsBlocker = findCanonicalWorkspaceBlocker(work)
+          if (wsBlocker) {
+            waitingReason = 'workspace_write_lock'
+            ;({ blockerBotName, blockerWorkRef } = describeBlocker(wsBlocker, viewerBotId))
+          } else if (work.sessionId && collectBusySessions().has(work.sessionId)) {
+            waitingReason = 'target_session_busy'
+            const claim = activeClaims.get(work.sessionId)
+            const busyWork = claim ? coordDb.getWork(claim.workId) : undefined
+            if (busyWork && busyWork.workId !== work.workId) {
+              ;({ blockerBotName, blockerWorkRef } = describeBlocker(busyWork, viewerBotId))
+            }
+          } else {
+            waitingReason = 'ready_pending_dispatch'
+          }
         }
       }
     }
-    const anchorAt = Number.isFinite(work.createdAt) ? work.createdAt : (Number.isFinite(work.updatedAt) ? work.updatedAt : now)
+    const readyEntry = (stage === 'queued' && dbOpen) ? coordDb.getReadyEntry?.(work.workId) : undefined
+    const anchorAt = Number.isFinite(readyEntry?.enqueuedAt)
+      ? readyEntry.enqueuedAt
+      : (Number.isFinite(work.createdAt) ? work.createdAt : (Number.isFinite(work.updatedAt) ? work.updatedAt : now))
     const queuedMs = stage === 'queued' ? Math.max(0, now - anchorAt) : 0
     const staleWait = stage === 'queued' && Number.isFinite(staleWaitMs) && staleWaitMs > 0 && queuedMs >= staleWaitMs
     return {

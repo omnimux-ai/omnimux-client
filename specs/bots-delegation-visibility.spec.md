@@ -56,8 +56,8 @@
 
 ## 回归验证
 
-- 输入范围：同目录写锁排队中的跨 Bot 委派（`workspaceMode: 'write'`）、`created_at` 超过 `staleWaitMs` 的等待工单、含隐私 Bot（`private: true`）的持锁与工单查询、以及排队态取消后再触发 `kickScheduler` 的重调度路径。
-- 性质：排队回执与双向查询必须区分 `queued` 与执行中并透出真实阻塞原因及持锁对象；超过等待阈值必须标记 `staleWait` / `[STALE]`；非参与方查询隐私工单必须统一拒绝且持锁方隐私 Bot 名称与单号须脱敏；取消排队工单后即使释放写锁并重新调度也保持 `stopped` 且不得启动。
+- 输入范围：同目录写锁排队中的跨 Bot 委派（`workspaceMode: 'write'`）、`ready.enqueued_at` 超过 `staleWaitMs` 的等待工单、含隐私 Bot（`private: true`）与 `privacyScoped: true` 非隐私 Bot 的持锁和查询、SQLite `holdsWorkspace`（`needs_verification` + `delivery_probe_timeout`）与 `session_verification_hold` 阻塞、群作用域 `kind: 'task'` 与 `originKind: 'request_dedup'` 过滤、自建任务去重、闭库状态、以及释放全部 SQLite 锁后的排队态取消重调度路径。
+- 性质：排队回执与双向查询必须区分 `submitted`、`queued`、`claimed` 与 `running` 并透出真实阻塞原因及持锁对象；超过等待阈值（优先以 `ready.enqueued_at` 计）必须标记 `staleWait` / `[STALE]`；对主 Bot 与普通 Bot 的隐私或不存在工单查询均须统一拒绝且 `privacyScoped` 与已删除 Bot 不得泄露原 ID 或单号；1v1 任务列表不得混入群内任务或重复展示自建任务；取消排队工单后即使释放全部写锁并触发定向/全局调度也保持 `stopped` 且不得启动。
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/handoffs-visibility.test.js`
-- 撤回后失败：临时将 `scheduler-dispatch.js` 中 `wsBlocker` 置空后运行 `node --test plugins/plugins/omnimux-bots/src/host/handoffs-visibility.test.js`，退出码 `1`（`AssertionError`，回执退化为 `waiting: ready_pending_dispatch`，未匹配 `/workspace_write_lock/`）。
+- 撤回后失败：临时将 `scheduler-dispatch.js` 中 `const wsBlocker = findCanonicalWorkspaceBlocker(work)` 置空后运行 `node --test plugins/plugins/omnimux-bots/src/host/handoffs-visibility.test.js`，退出码 `1`（`AssertionError`，回执退化为 `waiting: ready_pending_dispatch`，未匹配 `/workspace_write_lock/`）。
 - 恢复后通过：恢复 `findCanonicalWorkspaceBlocker(work)` 后运行同一测试退出码 `0`；联动 `handoffs.test.js`、`bot-tasks.test.js`、`scheduler.test.js`、`index-modules.test.js`、`tools.test.js`、`privacy.test.js` 及 `verify:tools`、`verify:dsw-tokens`、`lint:i18n`、`guard:popover` 均通过。

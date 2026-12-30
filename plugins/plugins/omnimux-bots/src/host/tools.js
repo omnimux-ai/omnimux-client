@@ -104,6 +104,20 @@ export function mountBotTeamTools(ctx, {
       const state = getState()
       const db = scheduler?.coordDb && !scheduler.coordDb.isClosed?.() ? scheduler.coordDb : undefined
 
+      const isArchivedPrivateBot = (botId) => Boolean(
+        botId && Array.isArray(state.privateArchives) && state.privateArchives.some(a => a?.id === botId),
+      )
+      const isPrivateBotId = (botId) => Boolean(
+        botId && (state.bots?.[botId]?.private === true || isArchivedPrivateBot(botId)),
+      )
+      const labelBot = (botId, emptyFallback, forcePrivate = false) => {
+        if (!botId) return forcePrivate ? 'private Bot' : emptyFallback
+        const bot = state.bots?.[botId]
+        if (botId === owner.bot.id) return bot?.name || emptyFallback
+        if (!bot) return (forcePrivate || isArchivedPrivateBot(botId)) ? 'private Bot' : 'former Bot'
+        return bot.private === true ? 'private Bot' : (bot.name || 'former Bot')
+      }
+
       const resolveCallerIdOfWork = (w) => {
         const call = typeof db?.listCalls === 'function'
           ? (db.listCalls({ childWorkId: w.workId, limit: 1 }) ?? [])[0]
@@ -118,14 +132,9 @@ export function mountBotTeamTools(ctx, {
           ? scheduler.explainQueuedWork(w, { viewerBotId: owner.bot.id })
           : { stage: w.status, waitingReason: null, blockerBotName: null, blockerWorkRef: null, queuedMs: 0, staleWait: false }
         const callerId = resolveCallerIdOfWork(w)
-        const callerBot = callerId ? state.bots?.[callerId] : undefined
-        const targetBot = w.botId ? state.bots?.[w.botId] : undefined
-        const callerLabel = callerBot
-          ? (callerBot.private === true && callerBot.id !== owner.bot.id ? 'private Bot' : callerBot.name)
-          : (callerId || 'system')
-        const targetLabel = targetBot
-          ? (targetBot.private === true && targetBot.id !== owner.bot.id ? 'private Bot' : targetBot.name)
-          : (w.botId || 'unknown')
+        const forcePrivate = w.privacyScoped === true || w.visibility === 'private'
+        const callerLabel = labelBot(callerId, 'system', forcePrivate)
+        const targetLabel = labelBot(w.botId, 'former Bot', forcePrivate)
         const ref = w.workRef ? `#${w.workRef}` : w.workId
         const blocker = diag?.blockerBotName
           ? ` (${diag.blockerBotName}${diag.blockerWorkRef ? ` #${String(diag.blockerWorkRef).replace(/^#/, '')}` : ''})`
@@ -140,19 +149,26 @@ export function mountBotTeamTools(ctx, {
         if (!db) throw new BotError('unavailable', 'Coordination database is unavailable.')
         const rawRef = args.work.trim()
         const normalizedRef = rawRef.replace(/^#/, '').toUpperCase()
-        const found = db.getWork?.(rawRef)
-          ?? (db.listWorks?.({ limit: 500 }) ?? []).find(w => w && String(w.workRef ?? '').toUpperCase() === normalizedRef)
-        const isMain = roster.isMain(owner.bot.id)
-        const callerId = found ? resolveCallerIdOfWork(found) : undefined
-        const isParticipant = Boolean(found && (found.botId === owner.bot.id || callerId === owner.bot.id))
-        const targetBot = found?.botId ? state.bots?.[found.botId] : undefined
-        const callerBot = callerId ? state.bots?.[callerId] : undefined
-        const involvesPrivate = Boolean(found?.privacyScoped === true || targetBot?.private === true || callerBot?.private === true)
-        const isRoomMember = Boolean(found?.roomId && (state.rooms?.[found.roomId]?.members ?? []).includes(owner.bot.id))
+        const rawFound = db.getWork?.(rawRef)
+          ?? (typeof db.getWorkByRef === 'function'
+            ? db.getWorkByRef(normalizedRef)
+            : (db.listWorks?.({ limit: 500 }) ?? []).find(w => w && String(w.workRef ?? '').toUpperCase() === normalizedRef))
+        const found = (rawFound && rawFound.kind !== 'foreground' && rawFound.originKind !== 'request_dedup')
+          ? rawFound
+          : undefined
         if (!found) {
-          if (!isMain || owner.bot.private === true) throw new BotError('forbidden', 'Work not accessible.')
-          throw new BotError('not-found', `Work "${rawRef}" not found.`)
+          throw new BotError('forbidden', 'Work not accessible.')
         }
+        const isMain = roster.isMain(owner.bot.id)
+        const callerId = resolveCallerIdOfWork(found)
+        const isParticipant = Boolean(found.botId === owner.bot.id || callerId === owner.bot.id)
+        const involvesPrivate = Boolean(
+          found.privacyScoped === true
+          || found.visibility === 'private'
+          || isPrivateBotId(found.botId)
+          || isPrivateBotId(callerId),
+        )
+        const isRoomMember = Boolean(found.roomId && (state.rooms?.[found.roomId]?.members ?? []).includes(owner.bot.id))
         if (!isParticipant && (!isMain || involvesPrivate) && (!isRoomMember || involvesPrivate)) {
           throw new BotError('forbidden', 'Work not accessible.')
         }
@@ -203,15 +219,16 @@ export function mountBotTeamTools(ctx, {
       }
       if (db) {
         const isMain = roster.isMain(owner.bot.id)
-        const activeDelegations = (db.listWorks?.({ activeOnly: true, limit: 100 }) ?? []).filter(w => {
-          if (!w || w.kind === 'foreground') return false
+        const activeDelegations = (db.listWorks?.({ activeOnly: true, order: 'asc', limit: 100 }) ?? []).filter(w => {
+          if (!w || w.kind === 'foreground' || w.originKind === 'request_dedup') return false
           const callerId = resolveCallerIdOfWork(w)
           const isParticipant = w.botId === owner.bot.id || callerId === owner.bot.id
           if (isParticipant) return true
           if (!isMain) return false
-          const targetBot = w.botId ? state.bots?.[w.botId] : undefined
-          const callerBot = callerId ? state.bots?.[callerId] : undefined
-          return w.privacyScoped !== true && targetBot?.private !== true && callerBot?.private !== true
+          return w.privacyScoped !== true
+            && w.visibility !== 'private'
+            && !isPrivateBotId(w.botId)
+            && !isPrivateBotId(callerId)
         })
         if (activeDelegations.length > 0) {
           lines.push('', 'Active delegations:', ...activeDelegations.slice(0, 20).map(formatWorkSummaryLine))

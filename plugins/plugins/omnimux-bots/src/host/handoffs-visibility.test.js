@@ -122,12 +122,18 @@ test('delegation visibility distinguishes queued vs running, surfaces blockers o
   const chief = await h.runtime.run({ requestId: 'v-main', action: 'createBot', name: 'Chief', main: true, workDir: h.wsDir, role: 'Lead', instructions: 'Lead' })
   const builder = await h.runtime.run({ requestId: 'v-bld', action: 'createBot', name: 'Builder', workDir: h.wsDir, role: 'Build', instructions: 'Build' })
   const animator = await h.runtime.run({ requestId: 'v-ani', action: 'createBot', name: 'Animator', workDir: h.wsDir, role: 'Anim', instructions: 'Anim' })
+  const observer = await h.runtime.run({ requestId: 'v-obs', action: 'createBot', name: 'Observer', workDir: h.wsDir, role: 'Obs', instructions: 'Obs' })
   const priv = await h.runtime.run({ requestId: 'v-priv', action: 'createBot', name: 'Vault', workDir: h.privDir, private: true, role: 'Guard', instructions: 'Private' })
 
   const chiefAgent = h.agentsMap.get(chief.sessionId)
   const animatorAgent = h.agentsMap.get(animator.sessionId)
   const builderAgent = h.agentsMap.get(builder.sessionId)
+  const observerAgent = h.agentsMap.get(observer.sessionId)
   const db = h.runtime.scheduler.coordDb
+
+  // Empty-output invariance for omnimux_bot_task_list when no tasks or delegations exist
+  const observerTaskList = h.root.tools.get('omnimux_bot_task_list', observerAgent)
+  assert.equal(await observerTaskList.execute({}, { agent: observerAgent, callId: 'tl-empty' }), 'No background tasks.')
 
   // Seed an active write-locked work on Builder holding wsDir
   const { work: blockerWork } = db.createWork({
@@ -170,69 +176,216 @@ test('delegation visibility distinguishes queued vs running, surfaces blockers o
   assert.match(calleeView, /workspace_write_lock/)
   assert.match(calleeView, /Builder #W0/)
 
-  // Caller and callee query the exact same #W... via omnimux_bot_list
-  const listTool = h.root.tools.get('omnimux_bot_list', chiefAgent)
-  const callerDetail = await listTool.execute({ work: `#${queuedWork.workRef}` }, { agent: chiefAgent, callId: 'bl-1' })
+  // Room-scoped kind='task' work and originKind='request_dedup' must NOT leak into 1v1 omnimux_bot_task_list
+  db.createWork({
+    workId: 'w_room_task',
+    workRef: 'W77',
+    botId: animator.botId,
+    kind: 'task',
+    status: 'queued',
+    roomId: 'room-xyz',
+    title: 'Secret room task',
+  })
+  db.createWork({
+    workId: 'w_dedup',
+    workRef: 'W78',
+    botId: animator.botId,
+    kind: 'task',
+    status: 'queued',
+    originKind: 'request_dedup',
+    title: 'Dedup marker',
+  })
+  const calleeFiltered = await taskListTool.execute({}, { agent: animatorAgent, callId: 'tl-filter' })
+  assert.equal(calleeFiltered.includes('W77'), false)
+  assert.equal(calleeFiltered.includes('W78'), false)
+
+  // Self-started task already in scope.bot.tasks must NOT duplicate in Incoming & active delegations
+  const aniStateBot = h.runtime.snapshot().bots.find(b => b.id === animator.botId)
+  assert.ok(aniStateBot)
+  db.createWork({
+    workId: 'task:self-1',
+    workRef: 'W79',
+    botId: animator.botId,
+    kind: 'task',
+    status: 'running',
+    originKind: 'task',
+    title: 'Self task',
+  })
+  const calleeDeduped = await taskListTool.execute({}, { agent: animatorAgent, callId: 'tl-dedup' })
+  assert.equal(calleeDeduped.includes('W79'), false)
+
+  // Caller and callee query the exact same #W... via per-agent omnimux_bot_list handles
+  const chiefListTool = h.root.tools.get('omnimux_bot_list', chiefAgent)
+  const animatorListTool = h.root.tools.get('omnimux_bot_list', animatorAgent)
+  const builderListTool = h.root.tools.get('omnimux_bot_list', builderAgent)
+  const observerListTool = h.root.tools.get('omnimux_bot_list', observerAgent)
+
+  const callerDetail = await chiefListTool.execute({ work: `#${queuedWork.workRef}` }, { agent: chiefAgent, callId: 'bl-1' })
   assert.match(callerDetail, /stage: queued/)
   assert.match(callerDetail, /workspace_write_lock/)
   assert.match(callerDetail, /Builder #W0/)
 
-  // Age queued work beyond 120s default staleWaitMs -> both queries emit [STALE]
+  const calleeDetail = await animatorListTool.execute({ work: queuedWork.workRef }, { agent: animatorAgent, callId: 'bl-callee' })
+  assert.match(calleeDetail, /stage: queued/)
+  assert.match(calleeDetail, /workspace_write_lock/)
+  assert.match(calleeDetail, /Builder #W0/)
+
+  // Unrelated non-Main Bot cannot inspect Chief->Animator work
+  await assert.rejects(
+    () => observerListTool.execute({ work: queuedWork.workRef }, { agent: observerAgent, callId: 'bl-obs' }),
+    { code: 'forbidden' },
+  )
+
+  // Age queued work beyond 120s default staleWaitMs (via ready.enqueued_at) -> both queries emit [STALE]
   const rawSql = new DatabaseSync(h.runtime.scheduler.dbPath)
   try {
-    rawSql.prepare('UPDATE works SET created_at = ? WHERE work_id = ?').run(Date.now() - 180_000, queuedWork.workId)
+    const aged = Date.now() - 180_000
+    rawSql.prepare('UPDATE works SET created_at = ? WHERE work_id = ?').run(aged, queuedWork.workId)
+    rawSql.prepare('UPDATE ready SET enqueued_at = ? WHERE work_id = ?').run(aged, queuedWork.workId)
   } finally {
     rawSql.close()
   }
-  const staleCallerView = await listTool.execute({ work: queuedWork.workRef }, { agent: chiefAgent, callId: 'bl-2' })
+  const staleCallerView = await chiefListTool.execute({ work: queuedWork.workRef }, { agent: chiefAgent, callId: 'bl-2' })
   assert.match(staleCallerView, /\[STALE\]/)
   const staleCalleeView = await taskListTool.execute({}, { agent: animatorAgent, callId: 'tl-2' })
   assert.match(staleCalleeView, /\[STALE\]/)
 
-  // Private Bot work redaction: non-participant Builder cannot inspect Vault's work
+  // Private Bot work redaction & zero existence oracle (for both non-Main AND Main Bot)
   const { work: privWork } = db.createWork({
     workId: 'w_priv',
     workRef: 'W99',
     botId: priv.botId,
     kind: 'task',
-    status: 'queued',
+    status: 'running',
     workspaceDir: h.privDir,
     workspaceMode: 'write',
     sessionId: priv.sessionId,
+    visibility: 'private',
     privacyScoped: true,
     title: 'Private task',
   })
   await assert.rejects(
-    () => listTool.execute({ work: privWork.workRef }, { agent: builderAgent, callId: 'bl-p1' }),
+    () => builderListTool.execute({ work: privWork.workRef }, { agent: builderAgent, callId: 'bl-p1' }),
     { code: 'forbidden' },
   )
   await assert.rejects(
-    () => listTool.execute({ work: 'W_MISSING' }, { agent: builderAgent, callId: 'bl-p2' }),
+    () => builderListTool.execute({ work: 'W_MISSING' }, { agent: builderAgent, callId: 'bl-p2' }),
     { code: 'forbidden' },
   )
-  // Blocker name redaction when a Private Bot holds a lock
+  await assert.rejects(
+    () => chiefListTool.execute({ work: privWork.workRef }, { agent: chiefAgent, callId: 'bl-p3' }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => chiefListTool.execute({ work: 'W_MISSING' }, { agent: chiefAgent, callId: 'bl-p4' }),
+    { code: 'forbidden' },
+  )
+
+  // omnimux_bot_list({}) includes Active delegations and excludes private/dedup works
+  const mainRosterView = await chiefListTool.execute({}, { agent: chiefAgent, callId: 'bl-all' })
+  assert.match(mainRosterView, /Active delegations:/)
+  assert.match(mainRosterView, new RegExp(`#${queuedWork.workRef}`))
+  assert.equal(mainRosterView.includes('W99'), false)
+  assert.equal(mainRosterView.includes('W78'), false)
+
+  // Blocker name redaction when a Private Bot holds a running lock
   h.runtime.scheduler.activeClaims.delete(builder.sessionId)
   const privBlockerDiag = h.runtime.scheduler.explainQueuedWork(
     { ...queuedWork, workspaceDir: h.privDir },
     { viewerBotId: animator.botId },
   )
-  assert.equal(privBlockerDiag.waitingReason, 'ready_pending_dispatch')
-  h.runtime.scheduler.activeClaims.set(priv.sessionId, { workId: privWork.workId, claimToken: 'tok-p' })
-  const privLockedDiag = h.runtime.scheduler.explainQueuedWork(
-    { ...queuedWork, workspaceDir: h.privDir },
+  assert.equal(privBlockerDiag.waitingReason, 'workspace_write_lock')
+  assert.equal(privBlockerDiag.blockerBotName, 'private Bot')
+  assert.equal(privBlockerDiag.blockerWorkRef, null)
+
+  // privacyScoped work on a non-private Bot must also be redacted from unrelated viewers
+  const { work: scopedBlocker } = db.createWork({
+    workId: 'w_scoped_blk',
+    workRef: 'W98',
+    botId: builder.botId,
+    kind: 'task',
+    status: 'running',
+    workspaceDir: h.wsDir,
+    workspaceMode: 'write',
+    sessionId: builder.sessionId,
+    visibility: 'private',
+    privacyScoped: true,
+    title: 'Scoped delegated task',
+  })
+  h.runtime.scheduler.activeClaims.set(builder.sessionId, { workId: scopedBlocker.workId, claimToken: 'tok-s' })
+  const scopedDiag = h.runtime.scheduler.explainQueuedWork(queuedWork, { viewerBotId: animator.botId })
+  assert.equal(scopedDiag.waitingReason, 'workspace_write_lock')
+  assert.equal(scopedDiag.blockerBotName, 'private Bot')
+  assert.equal(scopedDiag.blockerWorkRef, null)
+  h.runtime.scheduler.activeClaims.delete(builder.sessionId)
+  db.settleWork({ workId: scopedBlocker.workId, outcome: 'done', force: true })
+
+  // Settle w_blocker, then verify SQLite holdsWorkspace blocker is detected even with empty activeClaims
+  db.settleWork({ workId: blockerWork.workId, outcome: 'done', force: true })
+  const { work: holdWork } = db.createWork({
+    workId: 'w_hold',
+    workRef: 'W95',
+    botId: builder.botId,
+    kind: 'task',
+    status: 'needs_verification',
+    workspaceDir: h.wsDir,
+    workspaceMode: 'write',
+    sessionId: builder.sessionId,
+    title: 'Unverified write work',
+  })
+  const rawHold = new DatabaseSync(h.runtime.scheduler.dbPath)
+  try {
+    rawHold.prepare("UPDATE works SET pause_reason = 'delivery_probe_timeout' WHERE work_id = ?").run(holdWork.workId)
+  } finally {
+    rawHold.close()
+  }
+  const holdDiag = h.runtime.scheduler.explainQueuedWork(queuedWork, { viewerBotId: animator.botId })
+  assert.equal(holdDiag.waitingReason, 'workspace_write_lock')
+  assert.equal(holdDiag.blockerBotName, 'Builder')
+  assert.equal(holdDiag.blockerWorkRef, 'W95')
+
+  // Session verification hold on the same session takes precedence
+  const sameSessionHoldDiag = h.runtime.scheduler.explainQueuedWork(
+    { ...queuedWork, sessionId: builder.sessionId, workspaceDir: h.privDir },
     { viewerBotId: animator.botId },
   )
-  assert.equal(privLockedDiag.waitingReason, 'workspace_write_lock')
-  assert.equal(privLockedDiag.blockerBotName, 'private Bot')
-  assert.equal(privLockedDiag.blockerWorkRef, null)
-  h.runtime.scheduler.activeClaims.delete(priv.sessionId)
+  assert.equal(sameSessionHoldDiag.waitingReason, 'session_verification_hold')
+  assert.equal(sameSessionHoldDiag.blockerBotName, 'Builder')
+  db.settleWork({ workId: holdWork.workId, outcome: 'done', force: true })
 
-  // Cancel queued work before releasing blocker -> scheduler kick MUST NOT start it
+  // Stage distinctions: submitted (idle), claimed (running without liveTurn), pending_session_bind, target_session_busy
+  assert.equal(h.runtime.scheduler.explainQueuedWork({ ...queuedWork, status: 'idle' }).stage, 'submitted')
+  assert.equal(h.runtime.scheduler.explainQueuedWork({ ...queuedWork, status: 'running' }).stage, 'claimed')
+  assert.equal(
+    h.runtime.scheduler.explainQueuedWork({ ...queuedWork, meta: { pendingSessionBind: true } }).waitingReason,
+    'pending_session_bind',
+  )
+  const busyAgent = h.agentsMap.get(animator.sessionId)
+  busyAgent.status = 'running'
+  assert.equal(
+    h.runtime.scheduler.explainQueuedWork({ ...queuedWork, sessionId: animator.sessionId, workspaceMode: 'read' }).waitingReason,
+    'target_session_busy',
+  )
+  busyAgent.status = 'idle'
+
+  // Cancel queued work while all SQLite blockers are settled -> both targeted and broad kicks MUST NOT start it
   const cancelTool = h.root.tools.get('omnimux_bot_cancel_work', chiefAgent)
   await cancelTool.execute({ target: queuedWork.workRef, reason: 'Avoid duplicate render' }, { agent: chiefAgent, callId: 'cw-1' })
   assert.equal(db.getWork(queuedWork.workId).status, 'stopped')
   const promptsBefore = h.prompts.length
   await h.runtime.scheduler.kickScheduler({ workId: queuedWork.workId })
+  await h.runtime.scheduler.kickScheduler()
   assert.equal(db.getWork(queuedWork.workId).status, 'stopped')
   assert.equal(h.prompts.length, promptsBefore)
+
+  // Closed coordDb reports coordination_db_unavailable instead of ready_pending_dispatch
+  db.settleWork({ workId: privWork.workId, outcome: 'done', force: true })
+  const closedSched = h.runtime.scheduler
+  const origClosed = db.isClosed
+  db.isClosed = () => true
+  try {
+    assert.equal(closedSched.explainQueuedWork(queuedWork).waitingReason, 'coordination_db_unavailable')
+  } finally {
+    db.isClosed = origClosed
+  }
 })
