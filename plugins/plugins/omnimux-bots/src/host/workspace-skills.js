@@ -126,6 +126,9 @@ export function normalizeSkillMetadata(parsed, fallbackDirName) {
 }
 
 async function readFileCapped(filePath, maxBytes = MAX_SKILL_FILE_BYTES) {
+  // Stat before opening so a symlink pointing at a FIFO or device cannot block the host.
+  const preInfo = await stat(filePath).catch(() => undefined)
+  if (!preInfo?.isFile()) return undefined
   const handle = await open(filePath, 'r')
   try {
     const info = await handle.stat()
@@ -154,6 +157,9 @@ export async function cleanSkillDirs(input, {
   resolveWorkspacePath,
   requireExists = false,
 } = {}) {
+  if (input !== undefined && input !== null && !Array.isArray(input) && typeof input !== 'string') {
+    throw new BotError('invalid', 'skillDirs must be an array of absolute folder paths.')
+  }
   const rawItems = Array.isArray(input) ? input : (typeof input === 'string' ? input.split(/\r?\n/) : [])
   const out = []
   for (const rawItem of rawItems) {
@@ -386,12 +392,16 @@ export async function scanWorkspaceSkills(rootPath, {
           if (seenRealFiles.has(fileKey)) continue
           seenRealFiles.add(fileKey)
 
+          let readFailed = false
           const fileContent = await readFileCapped(realFile).catch((err) => {
+            readFailed = true
             warnings.push({ kind: 'unreadable', path: childPath, message: `Failed to read SKILL.md: ${err?.code ?? err?.message ?? 'error'}` })
             return undefined
           })
           if (!fileContent) {
-            warnings.push({ kind: 'invalid-frontmatter', path: childPath, message: `SKILL.md is not a readable regular file: ${childPath}` })
+            if (!readFailed) {
+              warnings.push({ kind: 'invalid-frontmatter', path: childPath, message: `SKILL.md is not a readable regular file: ${childPath}` })
+            }
             continue
           }
           if (fileContent.truncated) {
@@ -516,7 +526,7 @@ export async function scanMultipleSkillDirs(dirs, options = {}) {
         continue
       }
       seenNames.set(skill.name, skill.path)
-      skills.push(skill)
+      skills.push({ ...skill, rootPath: result.root })
     }
   }
   skills.sort((a, b) => a.name.localeCompare(b.name))
@@ -571,6 +581,8 @@ export function createBotSkillProvider(sessionId, {
         path: skill.path,
         resourceBase: { kind: 'directory', path: skill.directory },
         locator: {
+          rootPath: skill.rootPath,
+          locatorPath: skill.locatorPath,
           path: skill.path,
           directory: skill.directory,
           name: skill.name,
@@ -587,11 +599,30 @@ export function createBotSkillProvider(sessionId, {
       const owner = ownerOf?.(sessionId)
       if (!owner || owner.blocked || !owner.bot) return undefined
       const locator = candidate?.locator
-      if (!locator || typeof locator.path !== 'string') return undefined
+      if (
+        !locator
+        || typeof locator.path !== 'string'
+        || typeof locator.rootPath !== 'string'
+        || typeof locator.locatorPath !== 'string'
+      ) {
+        return undefined
+      }
       const state = getState?.() ?? {}
       const bot = state.bots?.[owner.bot.id] ?? owner.bot
-      const realFile = await realpath(locator.path).catch(() => undefined)
-      if (!realFile) return undefined
+      const room = owner.room?.id ? (state.rooms?.[owner.room.id] ?? owner.room) : undefined
+      const effectiveDirs = resolveEffectiveBotSkillDirs(bot, room)
+      const rootKey = foldPath(resolve(locator.rootPath))
+      if (!effectiveDirs.some(dir => foldPath(resolve(dir)) === rootKey)) {
+        return undefined
+      }
+      const realRoot = await realpath(locator.rootPath).catch(() => undefined)
+      if (!realRoot || !within(locator.locatorPath, realRoot)) {
+        return undefined
+      }
+      const realFile = await realpath(locator.locatorPath).catch(() => undefined)
+      if (!realFile || foldPath(realFile) !== foldPath(locator.path)) {
+        return undefined
+      }
       const allowed = await isPathAllowed(realFile, {
         teamDir: getTeamDir?.(),
         dataRoots: getDataRoots?.(),
@@ -607,7 +638,7 @@ export function createBotSkillProvider(sessionId, {
       if (!fileContent) return undefined
       const parsed = parseSkillFrontmatter(fileContent.text)
       const normalized = normalizeSkillMetadata(parsed, basename(dirname(realFile)))
-      if (normalized.error) return undefined
+      if (normalized.error || (candidate?.name && normalized.name !== candidate.name)) return undefined
       return {
         name: normalized.name,
         description: normalized.description,

@@ -17,6 +17,7 @@ import { createBotRuntime } from './index.js'
 import {
   BOT_LINKED_SKILLS_PROVIDER,
   cleanSkillDirs,
+  createBotSkillProvider,
   normalizeSkillMetadata,
   parseSkillFrontmatter,
   resolveEffectiveBotSkillDirs,
@@ -244,6 +245,23 @@ test('real SkillRegistry + createScope isolates bound skills per Bot and refresh
   assert.equal(loaded?.content.trim(), 'Loaded full body for scene-assembly.')
   assert.equal(await root.skills.get('scene-assembly', { scope: agentB }), undefined)
 
+  // Direct provider get() refuses forged/unbound root paths and mismatched skill names
+  const outsiderDir = join(rootDir, 'outsider-skill')
+  writeSkill(outsiderDir, { name: 'outsider', description: 'Unbound skill.' })
+  const forgedProvider = createBotSkillProvider('sess-a', {
+    ownerOf: id => (id === 'sess-a' ? { bot: { id: 'bot-a', skillDirs: [wsA] } } : undefined),
+    getState: () => state,
+    getDataRoots: () => [dshHome],
+  })({ signal: new AbortController().signal, invalidate() {} })
+  assert.equal(await forgedProvider.get({
+    name: 'outsider',
+    locator: { rootPath: outsiderDir, locatorPath: join(outsiderDir, 'SKILL.md'), path: join(outsiderDir, 'SKILL.md') },
+  }), undefined)
+  assert.equal(await forgedProvider.get({
+    name: 'wrong-name',
+    locator: { rootPath: wsA, locatorPath: join(wsA, '.agents', 'skills', 'scene-assembly', 'SKILL.md'), path: join(wsA, '.agents', 'skills', 'scene-assembly', 'SKILL.md') },
+  }), undefined)
+
   // Unbind Bot A skillDirs and invalidate: change event fires and scopeA clears immediately
   const beforeChanges = changeCount
   state.bots['bot-a'].skillDirs = []
@@ -428,12 +446,16 @@ test('runtime tools and HTTP routes bind skill_dirs, enforce privacy and approva
   }, { agent: mainAgent, callId: 'sk-g1', name: 'omnimux_bot_group_create' }))
   assert.deepEqual(groupReceipt.skillDirs, [realpathSync(groupSkillsWs)])
 
-  // Non-Main group admin cannot mutate group skill_dirs
+  // Non-Main group admin cannot mutate group skill_dirs (snake_case or camelCase)
   const groupUpdateTool = root.tools.get('omnimux_bot_group_update', mainAgent)
   const roomObj = runtime.snapshot().rooms.find(r => r.id === groupReceipt.id)
   const makerRoomSid = await runtime.groups.ensureMemberSession(roomObj, makerBot)
   await assert.rejects(
     () => groupUpdateTool.execute({ group: roomObj.id, skill_dirs: [] }, { agent: agentsMap.get(makerRoomSid), callId: 'sk-gu-deny' }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => groupUpdateTool.execute({ group: roomObj.id, skillDirs: [] }, { agent: agentsMap.get(makerRoomSid), callId: 'sk-gu-deny-camel' }),
     { code: 'forbidden' },
   )
 
@@ -442,8 +464,8 @@ test('runtime tools and HTTP routes bind skill_dirs, enforce privacy and approva
   assert.match(updateReceipt, /SkillDirs: none/)
 
   // HTTP dual-delivery endpoints
-  const httpMaker = await runtime.handleHttpRequest({ method: 'GET', subpath: 'skills', query: { botId: mainBot.botId } })
-  assert.deepEqual(httpMaker.skillDirs, [])
+  const httpChief = await runtime.handleHttpRequest({ method: 'GET', subpath: 'skills', query: { botId: mainBot.botId } })
+  assert.deepEqual(httpChief.skillDirs, [])
   const httpRoom = await runtime.handleHttpRequest({ method: 'GET', subpath: 'skills', query: { roomId: roomObj.id } })
   assert.ok(httpRoom.skills.some(s => s.name === 'group-qa'))
   const httpScan = await runtime.handleHttpRequest({ method: 'POST', subpath: 'skills/scan', body: { path: extSkillsWs } })
@@ -456,6 +478,10 @@ test('runtime tools and HTTP routes bind skill_dirs, enforce privacy and approva
   await assert.rejects(
     () => runtime.handleHttpRequest({ method: 'POST', subpath: 'skills/scan', body: { path: '   ' } }),
     { code: 'invalid' },
+  )
+  await assert.rejects(
+    () => runtime.handleHttpRequest({ method: 'POST', subpath: 'skills/scan', body: { path: extSkillsWs, botId: 'missing-bot' } }),
+    { code: 'not-found' },
   )
   assert.ok(privBot.botId)
 })

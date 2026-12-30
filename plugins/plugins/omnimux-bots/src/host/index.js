@@ -856,7 +856,8 @@ async function mountRuntime(ctx, domain, options = {}) {
     resolveEffectiveBotSkillDirs,
     async scanPath(targetPath, { botId, roomId, signal } = {}) {
       const bot = botId ? state.bots?.[botId] : undefined
-      const room = roomId ? state.rooms?.[roomId] : undefined
+      if (botId && !bot) throw new BotError('not-found', `Bot "${botId}" not found.`)
+      if (roomId && !state.rooms?.[roomId]) throw new BotError('not-found', `Group "${roomId}" not found.`)
       return scanWorkspaceSkills(targetPath, {
         signal,
         teamDir: getTeamDir(),
@@ -867,7 +868,6 @@ async function mountRuntime(ctx, domain, options = {}) {
         isPrivate: bot?.private === true,
         excludeBotId: bot?.id,
         resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
-        ...(room ? { roomId: room.id } : {}),
       })
     },
     async scanForTarget({ botId, roomId, signal } = {}) {
@@ -957,7 +957,14 @@ async function mountRuntime(ctx, domain, options = {}) {
   const offBotSkillUpdate = roster.onBotUpdate((nextBot, prevBot) => {
     const prevSkills = JSON.stringify(prevBot?.skillDirs ?? [])
     const nextSkills = JSON.stringify(nextBot?.skillDirs ?? [])
-    if (prevSkills !== nextSkills || prevBot?.private !== nextBot?.private || prevBot?.workDir !== nextBot?.workDir) {
+    const prevExtras = JSON.stringify(prevBot?.extraDirs ?? [])
+    const nextExtras = JSON.stringify(nextBot?.extraDirs ?? [])
+    const privacyChanged = prevBot?.private !== nextBot?.private
+    const dirChanged = prevBot?.workDir !== nextBot?.workDir || prevExtras !== nextExtras
+    if (privacyChanged || (dirChanged && (nextBot?.private === true || prevBot?.private === true))) {
+      // Privacy or private-folder boundary changes can invalidate overlapping caches across other Bots.
+      scopes.invalidateSkills?.()
+    } else if (prevSkills !== nextSkills || prevBot?.workDir !== nextBot?.workDir) {
       scopes.invalidateSkills?.({ botId: nextBot.id })
     }
   })

@@ -431,7 +431,7 @@ test('all 30 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
   assert.equal(byName.get('omnimux_bot_delete_section')?.isConcurrencySafe, undefined)
   assert.equal(byName.get('omnimux_bot_update')?.isConcurrencySafe, undefined)
 
-  // Every mutating tool outside the 7 read-only tools and 3 action-gated read verbs must never return true
+  // Every mutating tool outside the 8 read-only tools and 3 action-gated read verbs must never return true
   const readOnlySet = new Set(alwaysReadOnly.map(([name]) => name))
   const actionGatedReadVerbs = new Map([
     ['omnimux_bot_group_task', { action: 'open' }],

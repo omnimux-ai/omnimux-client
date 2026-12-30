@@ -135,6 +135,15 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     setShowAllRunning(false)
   }
 
+  const [lastSkillDirsSig, setLastSkillDirsSig] = useState('')
+  const botSkillDirsSig = match ? `${match.bot.id}:${JSON.stringify(match.bot.skillDirs ?? [])}` : ''
+  if (match && lastSkillDirsSig !== botSkillDirsSig) {
+    setLastSkillDirsSig(botSkillDirsSig)
+    if (skillScanState.status !== 'idle') {
+      setSkillScanState({ status: 'idle', skills: [], warnings: [], error: '' })
+    }
+  }
+
   const botSyncStamp = match ? `${match.bot.id}:${match.bot.name ?? ''}:${match.bot.role ?? ''}:${match.bot.workDir ?? ''}` : ''
   if (match && lastBotSyncStamp !== botSyncStamp) {
     setLastBotSyncStamp(botSyncStamp)
@@ -1134,10 +1143,11 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
         const runSkillScan = () => {
           if (!canScanSkills || skillScanState.status === 'loading') return
           const targetScopeKey = scopeKeyRef.current
+          const targetScopeVersion = scopeVersionRef.current
           setSkillScanState(prev => ({ ...prev, status: 'loading', error: '' }))
           void Promise.resolve(botsClient.readSkills({ botId: bot.id }))
             .then(result => {
-              if (!mountedRef.current || scopeKeyRef.current !== targetScopeKey) return
+              if (!mountedRef.current || scopeKeyRef.current !== targetScopeKey || scopeVersionRef.current !== targetScopeVersion) return
               setSkillScanState({
                 status: 'ready',
                 skills: Array.isArray(result?.skills) ? result.skills : [],
@@ -1146,7 +1156,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
               })
             })
             .catch(err => {
-              if (!mountedRef.current || scopeKeyRef.current !== targetScopeKey) return
+              if (!mountedRef.current || scopeKeyRef.current !== targetScopeKey || scopeVersionRef.current !== targetScopeVersion) return
               setSkillScanState({
                 status: 'error',
                 skills: [],
@@ -1564,7 +1574,8 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
                             aria-label={t('skillDirsRemove', { path: dir })}
                             disabled={skillDirsDisabled}
                             onClick={() => {
-                              const nextDirs = currentSkillDirs.filter(item => item !== dir)
+                              const nextDirs = skillDirsRef.current.filter(item => item !== dir)
+                              skillDirsRef.current = nextDirs
                               void submit({ action: 'updateBot', botId: bot.id, skillDirs: nextDirs })
                             }}
                           >
@@ -1614,6 +1625,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
                       </Button>
                     )}
                     <Button
+                      type="button"
                       size="sm"
                       variant="outline"
                       disabled={skillDirsDisabled || !skillDirInput.trim() || currentSkillDirs.length >= MAX_EXTRA_DIRS}
