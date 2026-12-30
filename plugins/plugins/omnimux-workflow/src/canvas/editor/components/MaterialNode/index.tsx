@@ -11,7 +11,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSaveRemoteAudio } from '../../hooks/useSaveRemoteAudio.ts';
 import { DIRECTOR_RETRY_EVENT, isDirectorTaskActive, isDirectorTaskOrigin } from '../../../components/director-panel/directorTaskActivity';
-import { Check, Clapperboard, Copy, Download, FileEdit, FileJson, FileSpreadsheet, Focus, Layers, MessageSquarePlus, Mic, Music, RefreshCw, Scan, Upload } from 'lucide-react';
+import { Check, Clapperboard, Copy, Download, FileEdit, FileJson, FileSpreadsheet, Focus, Layers, MessageSquarePlus, Mic, Music, RefreshCw, Scan, Sparkles, Upload } from 'lucide-react';
 import { type NodeProps, useReactFlow } from '@xyflow/react';
 import type { MaterialNodeData, MaterialType, MaterialTool } from '../../../types/materialNode';
 import { resolveNodeKind } from '../../../types/materialNode';
@@ -146,7 +146,6 @@ import {
 import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeModal';
 import { VideoBreakdownModal } from '../VideoTools/VideoBreakdownModal';
 import { VideoElementReplaceModal } from '../VideoTools/VideoElementReplaceModal';
-import { VideoReversePromptModal } from '../VideoTools/VideoReversePromptModal';
 import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
 import { VideoMattingBar } from '../VideoTools/VideoMattingBar';
 import { VideoRetimeModal } from '../VideoTools/VideoRetimeModal';
@@ -302,7 +301,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [styleModalOpen, setStyleModalOpen] = useState(false);
   const [videoCustomizeOpen, setVideoCustomizeOpen] = useState(false);
   const [videoBreakdownOpen, setVideoBreakdownOpen] = useState(false);
-  const [videoReversePromptOpen, setVideoReversePromptOpen] = useState(false);
   const [videoElementReplaceOpen, setVideoElementReplaceOpen] = useState(false);
   const [videoCreativeIntroOpen, setVideoCreativeIntroOpen] = useState(false);
   const [videoRetimeOpen, setVideoRetimeOpen] = useState(false);
@@ -782,7 +780,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     !nodeData.generatedContent &&
     (!nodeData.prompt || !String(nodeData.prompt).trim());
 
-  const effectiveKind = isDepthConfigNode ? 'generate' : (isTextManualEdit ? 'import' : kind);
+  const isReversePromptConfigNode = materialType === 'text' && nodeData.origin === VIDEO_REVERSE_PROMPT_ORIGIN;
+  const effectiveKind = isDepthConfigNode || isReversePromptConfigNode
+    ? 'generate'
+    : (isTextManualEdit ? 'import' : kind);
 
   const panelVisible = isConfigPanelVisible(
     selected,
@@ -2046,7 +2047,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onVideoCrop: handleOpenVideoCrop,
     onRemoveSubtitle: handleOpenRemoveSubtitle,
     onSeparateAv: (mode) => { void videoSeparateAction.runSeparate(mode); },
-    onReversePrompt: () => setVideoReversePromptOpen(true),
+    onReversePrompt: () => { videoReversePromptAction.spawnReversePromptDraft(); },
     onFrameBreakdown: () => setVideoBreakdownOpen(true),
     onClipReshoot: handleOpenClipReshoot,
     onSmartExtend: handleOpenSmartExtend,
@@ -2364,6 +2365,12 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             <span>手动改写内容</span>
           </button>
         </div>
+      </div>
+    ) : isReversePromptConfigNode ? (
+      <div className="wf-video-reverse-draft" data-video-reverse-draft="true">
+        <Sparkles size={24} aria-hidden="true" />
+        <div className="wf-video-reverse-draft__title">{t('reversePromptVideo.modal.title')}</div>
+        <div className="wf-video-reverse-draft__hint">{t('reversePromptVideo.modal.confirm')}</div>
       </div>
     ) : (
       <NodeEmptyState
@@ -3079,6 +3086,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       void handleRetryDepthVideo();
       return;
     }
+    if (materialType === 'text' && nodeData.origin === VIDEO_REVERSE_PROMPT_ORIGIN) {
+      void videoReversePromptAction.retryReversePrompt();
+      return;
+    }
     if (materialType === 'video' && nodeData.origin === VIDEO_TRIM_ORIGIN) {
       void videoTrimAction.retryTrim();
       return;
@@ -3136,7 +3147,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       return;
     }
     handleGenerate();
-  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryDerivedImage, handleRetryFrameCapture, handleRetryVideoExtraction, imageSlideshowAction, materialType, nodeData, videoCleanAction, videoCompareAction, videoCropAction, videoDubbingAction, videoMattingAction, videoMergeAction, videoRetimeAction, videoSceneSplitAction, videoSeparateAction, videoTrimAction]);
+  }, [handleGenerate, handleRetryAudioExtract, handleRetryDepthVideo, handleRetryDerivedImage, handleRetryFrameCapture, handleRetryVideoExtraction, imageSlideshowAction, materialType, nodeData, videoCleanAction, videoCompareAction, videoCropAction, videoDubbingAction, videoMattingAction, videoMergeAction, videoRetimeAction, videoReversePromptAction, videoSceneSplitAction, videoSeparateAction, videoTrimAction]);
 
   const attachedStyleRefs = useMemo(() => normalizeNodeStyleRefs(nodeData.styleRefs), [nodeData.styleRefs]);
 
@@ -3669,20 +3680,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             videoUrl={previewUrl || mediaUrl}
             onConfirm={(dims) => { void videoBreakdownAction.runBreakdown(dims); }}
             onClose={() => setVideoBreakdownOpen(false)}
-          />
-          <VideoReversePromptModal
-            open={videoReversePromptOpen}
-            durationSeconds={
-              typeof (nodeData as Record<string, unknown>).duration === 'number'
-                ? ((nodeData as Record<string, unknown>).duration as number)
-                : undefined
-            }
-            width={nodeData.dimensions?.width}
-            height={nodeData.dimensions?.height}
-            anchorRef={nodeCardRef}
-            videoUrl={previewUrl || mediaUrl}
-            onConfirm={(opts) => { void videoReversePromptAction.runReversePrompt(opts); }}
-            onClose={() => setVideoReversePromptOpen(false)}
           />
           <VideoElementReplaceModal
             open={videoElementReplaceOpen}

@@ -5614,6 +5614,98 @@
   }
 }
 
+/* 提示词反推底部配置面板（挂载在新建 video_reverse_prompt 文本节点正下方 ConfigPanelShell，外壳由 .wf-panel-shell__card 提供） */
+.wf-video-reverse-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  width: 100%;
+  box-sizing: border-box;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+}
+
+.wf-video-reverse-panel__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wf-video-reverse-panel__title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.wf-video-reverse-panel__section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wf-video-reverse-panel__label {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.wf-video-reverse-panel__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+
+.wf-video-reverse-panel__readout {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.wf-video-reverse-panel__submit {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.wf-video-reverse-draft {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 100%;
+  padding: 24px 16px;
+  box-sizing: border-box;
+  text-align: center;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.wf-video-reverse-draft__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.wf-video-reverse-draft__hint {
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+@media (max-width: 480px) {
+  .wf-video-reverse-panel {
+    padding: 12px;
+  }
+}
+
 /* 动效偏好兜底 */
 @media (prefers-reduced-motion: reduce) {
   .wf-video-tools-slot-pill,

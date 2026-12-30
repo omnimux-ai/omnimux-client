@@ -3,7 +3,7 @@
  * - videoDepth: mode (fast/quality), invert, sideBySide validation, passthrough, echo, retry persistence
  * - videoReversePrompt: identityMode, sanitized/data-fenced productOrPropSwap, fingerprint variance, retry persistence
  * - videoCleanRegion: method (auto/delogo/blur) echo, planner persistence, inline pill switching
- * - JSDOM interactive tests for VideoDepthConfigPanel, VideoReversePromptModal, VideoSubtitleRemoveBar
+ * - JSDOM interactive tests for VideoDepthConfigPanel, VideoReversePromptConfigPanel, VideoSubtitleRemoveBar
  * - Cross-stylesheet collision check against host PRODUCT_STAGE_CHROME [class*="frame"] grid rules
  */
 
@@ -325,7 +325,7 @@ async function bundleAdvModals() {
     stdin: {
       contents: [
         `export { VideoDepthConfigPanel } from './src/canvas/editor/components/VideoTools/VideoDepthConfigPanel.tsx';`,
-        `export { VideoReversePromptModal } from './src/canvas/editor/components/VideoTools/VideoReversePromptModal.tsx';`,
+        `export { VideoReversePromptConfigPanel } from './src/canvas/editor/components/VideoTools/VideoReversePromptConfigPanel.tsx';`,
         `export { VideoSubtitleRemoveBar } from './src/canvas/editor/components/VideoTools/VideoSubtitleRemoveBar.tsx';`,
         `export { setLocale } from './src/canvas/i18n/index.ts';`,
       ].join('\n'),
@@ -424,15 +424,23 @@ test('VideoDepthModal, VideoReversePromptModal, and VideoSubtitleRemoveBar inter
     assert.equal(depthNodeData.depthSideBySide, true);
     assert.equal(depthRuns, 1);
 
-    // 2. Reverse prompt modal
-    let revPayload = null;
+    // 2. Reverse prompt config panel (controlled nodeData harness)
+    let revNodeData = { materialType: 'text', origin: 'video_reverse_prompt', reversePromptIdentityMode: 'character_lock', reversePromptProductSwap: '' };
+    let revRuns = 0;
+    function ReverseHarness() {
+      const [nd, setNd] = React.useState(revNodeData);
+      return React.createElement(mod.VideoReversePromptConfigPanel, {
+        nodeData: nd,
+        busy: false,
+        onUpdateNodeData: (patch) => {
+          revNodeData = { ...revNodeData, ...patch };
+          setNd((prev) => ({ ...prev, ...patch }));
+        },
+        onRun: () => { revRuns += 1; },
+      });
+    }
     await React.act(async () => {
-      root.render(React.createElement(mod.VideoReversePromptModal, {
-        open: true,
-        durationSeconds: 8,
-        onConfirm: (opts) => { revPayload = opts; },
-        onClose: () => {},
-      }));
+      root.render(React.createElement(ReverseHarness));
     });
     await React.act(async () => {
       window.document.querySelector('[data-reverse-identity-mode="describe_anonymous"]').click();
@@ -441,13 +449,15 @@ test('VideoDepthModal, VideoReversePromptModal, and VideoSubtitleRemoveBar inter
     const swapInput = window.document.querySelector('[data-reverse-product-swap="true"]');
     const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
     await React.act(async () => {
-      nativeSetter.call(swapInput, '  银色防晒喷雾  ');
+      nativeSetter.call(swapInput, '银色防晒喷雾');
       swapInput.dispatchEvent(new window.Event('input', { bubbles: true }));
     });
     await React.act(async () => {
       window.document.querySelector('[data-reverse-confirm="true"]').click();
     });
-    assert.deepEqual(revPayload, { identityMode: 'describe_anonymous', productOrPropSwap: '银色防晒喷雾' });
+    assert.equal(revNodeData.reversePromptIdentityMode, 'describe_anonymous');
+    assert.equal(revNodeData.reversePromptProductSwap, '银色防晒喷雾');
+    assert.equal(revRuns, 1);
 
     // 3. Subtitle remove method pills
     const methodsPicked = [];
