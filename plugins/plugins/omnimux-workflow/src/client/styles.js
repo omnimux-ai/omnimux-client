@@ -1974,21 +1974,27 @@ export const WORKFLOW_CSS = `
 
 .omnimux-pages-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(224px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(256px, 100%), 1fr));
   gap: 16px;
   padding: 20px;
 }
 
 .omnimux-page-card {
   position: relative;
-  background: var(--dsw-alias-bg-layer-1);
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 16px;
-  padding: 10px 10px 14px 10px;
+  background: var(--dsw-alias-card-fill);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-xl, 20px);
+  padding: 0;
+  overflow: visible;
   cursor: pointer;
-  transition: border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), transform var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)), box-shadow var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+  transition:
+    border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
   display: flex;
   flex-direction: column;
+  gap: 0;
+  min-width: 0;
   box-sizing: border-box;
 }
 .omnimux-page-card[data-menu-open="true"] {
@@ -2014,32 +2020,37 @@ export const WORKFLOW_CSS = `
 }
 
 .omnimux-page-card:hover {
+  background: var(--dsw-alias-card-fill-hover);
   border-color: var(--dsw-alias-border-l3);
-  transform: translateY(-2px);
-  box-shadow: 0 6px 20px var(--dsw-alias-bg-mask-1);
+}
+
+.omnimux-page-card:active:not(.omnimux-page-card--skeleton):not(.omnimux-page-card--opening) {
+  transform: scale(var(--omnimux-motion-press-scale-subtle, 0.985));
 }
 
 .omnimux-page-card--active {
-  border-color: var(--dsw-alias-brand-primary);
+  border-color: var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
+  box-shadow: 0 0 0 1px var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
 }
 
 .omnimux-page-card-cover {
   width: 100%;
-  aspect-ratio: 16 / 10;
-  border-radius: 10px;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--dsw-radius-xl, 20px) var(--dsw-radius-xl, 20px) 0 0;
   overflow: hidden;
-  background: var(--dsw-alias-bg-layer-2);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  background: transparent;
+  display: block;
   position: relative;
+  box-sizing: border-box;
 }
 
 .omnimux-page-card-info {
-  padding: 12px 4px 2px 4px;
+  padding: 12px 14px 14px 14px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
   display: flex;
   flex-direction: column;
   gap: 4px;
+  border-radius: 0 0 var(--dsw-radius-xl, 20px) var(--dsw-radius-xl, 20px);
 }
 
 .omnimux-page-card-title {
@@ -2054,18 +2065,19 @@ export const WORKFLOW_CSS = `
 
 .omnimux-page-card-meta {
   font-size: 12px;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
   display: flex;
   align-items: center;
   justify-content: space-between;
   line-height: 18px;
   min-height: 20px;
+  padding-right: 36px;
   font-variant-numeric: tabular-nums;
 }
 
 .omnimux-page-card-date {
   font-size: 12px;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
 }
 
 /* 项目资产浏览器 (必须收敛至 .omnimux-assets-tab 容器下，严禁污染主资产库) */

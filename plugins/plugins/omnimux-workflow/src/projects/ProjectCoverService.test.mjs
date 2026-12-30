@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createProjectCoverService } from './ProjectCoverService.ts';
@@ -56,5 +56,50 @@ test('corrupt cached fields never escape into a response', () => {
     writeFileSync(join(dir, 'ws_a', 'cover-summary.json'), JSON.stringify({ schemaVersion: 1, stamp: 'x', order: [null], cover: { kind: 'image', thumbnailUrl: 'javascript:bad' } }));
     const enrich = createProjectCoverService({ workspacesDir: dir, canvasFileOf: () => { throw new Error('unreadable'); } });
     assert.deepEqual(enrich({ pages: [{ id: 'page', canvasWorkspaceId: 'ws_a' }] }).cover, { kind: 'empty', unavailable: true });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('v1 cache migrates to v2 preserving order, deduplicates mediaRevision calls, and tracks item availability', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cover-v2-'));
+  try {
+    const wsDir = join(dir, 'ws_m');
+    mkdirSync(wsDir);
+    const file = join(wsDir, 'canvas.json');
+    writeFileSync(file, 'v1');
+    writeFileSync(join(wsDir, 'cover-summary.json'), JSON.stringify({
+      schemaVersion: 1,
+      stamp: 'old-stamp',
+      order: ['second', 'first'],
+      cover: { kind: 'image', nodeId: 'second', mediaUrl: 'https://e.test/2.png', thumbnailUrl: 'https://e.test/2.png' },
+    }));
+    const calls = new Map();
+    let missingSecond = false;
+    const nodes = [
+      { id: 'first', data: { materialType: 'image', mediaUrl: 'https://e.test/1.png' } },
+      { id: 'second', data: { materialType: 'image', mediaUrl: 'https://e.test/2.png' } },
+      { id: 'third', data: { materialType: 'image', mediaUrl: 'https://e.test/3.png' } },
+      { id: 'fourth', data: { materialType: 'image', mediaUrl: 'https://e.test/4.png' } },
+    ];
+    const store = { workspacesDir: dir, canvasFileOf: () => file, get: () => ({ nodes }) };
+    const enrich = createProjectCoverService(store, (url) => {
+      calls.set(url, (calls.get(url) || 0) + 1);
+      if (missingSecond && url.endsWith('/2.png')) throw new Error('gone');
+      return `rev:${url}`;
+    });
+    const project = { pages: [{ id: 'p1', canvasWorkspaceId: 'ws_m' }] };
+    const first = enrich(project).cover;
+    assert.equal(first.nodeId, 'second');
+    assert.deepEqual(first.items.map((item) => item.nodeId), ['second', 'first', 'third']);
+    assert.equal(calls.get('https://e.test/2.png'), 1, 'same URL shared by primary cover and items[0] must only call mediaRevision once');
+
+    const saved = JSON.parse(readFileSync(join(wsDir, 'cover-summary.json'), 'utf8'));
+    assert.equal(saved.schemaVersion, 2);
+    assert.equal(saved.cover.items.length, 3);
+
+    missingSecond = true;
+    const afterMissing = enrich(project).cover;
+    assert.equal(afterMissing.unavailable, true);
+    assert.equal(afterMissing.items[0].unavailable, true);
+    assert.equal(afterMissing.items[1].unavailable, undefined);
+    assert.equal(afterMissing.items[2].unavailable, undefined);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
