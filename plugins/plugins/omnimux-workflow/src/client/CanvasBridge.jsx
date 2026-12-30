@@ -223,6 +223,7 @@ export function CanvasLoadingState({ t }) {
  *   workspaceId?: string,
  *   focusGroupId?: string,
  *   onActivePageChange?: (workspaceId: string) => void,
+ *   onGraphSummaryChange?: (summary: { workspaceId: string, nodeCount: number, ready: boolean }) => void,
  *   clipNavigation?: object,
  *   onClipNavigationHandled?: (request: object) => void,
  *   clipMediaFocus?: object,
@@ -231,7 +232,7 @@ export function CanvasLoadingState({ t }) {
  * }} props
  */
 export function CanvasBridge({
-  onClose, t, locale, sessionId, workspaceId, focusGroupId, onActivePageChange, clipNavigation, onClipNavigationHandled,
+  onClose, t, locale, sessionId, workspaceId, focusGroupId, onActivePageChange, onGraphSummaryChange, clipNavigation, onClipNavigationHandled,
   clipMediaFocus, existingWorkspaceOnly, registerMediaReturnCanvas,
 }) {
   useEffect(() => { injectWorkflowStyles() }, [])
@@ -242,7 +243,7 @@ export function CanvasBridge({
   // 切换共用（island 边界纯数据 + 回调，一律走 mountCanvas/updateCanvas，
   // 禁止因回调换引用卸岛）。
   const nextProps = {
-    onClose, locale, sessionId, workspaceId, focusGroupId, onActivePageChange, clipNavigation, onClipNavigationHandled,
+    onClose, locale, sessionId, workspaceId, focusGroupId, onActivePageChange, onGraphSummaryChange, clipNavigation, onClipNavigationHandled,
     clipMediaFocus, existingWorkspaceOnly, registerMediaReturnCanvas,
   }
   const propsRef = useRef(nextProps)

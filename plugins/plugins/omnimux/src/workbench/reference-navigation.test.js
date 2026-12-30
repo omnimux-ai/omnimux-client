@@ -55,6 +55,8 @@ describe('Reference navigation', () => {
 
     assert.match(hint, /@inspiration\/insp_ad704927\.mp4/)
     assert.match(hint, /video_analyze 的 video 参数/)
+    assert.match(hint, /clip_look_media 或 clip_edit/)
+    assert.match(hint, /无需绕道画布/)
     assert.match(hint, /在本地磁盘查找它们的对应文件/)
     assert.match(hint, /glob \/ find \/ bash/)
     assert.match(hint, /<reference_navigation>/)

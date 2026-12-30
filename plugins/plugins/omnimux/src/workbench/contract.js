@@ -154,6 +154,24 @@ export function isCanvasClipActive(envelope) {
     && typeof clip.projectId === 'string' && clip.projectId.length > 0
 }
 
+/**
+ * True when the mounted canvas tab is only an empty or still-loading default shell
+ * (no nodes, no selection, no active canvas Clip Portal). Envelopes that omit both
+ * `canvasState` and `canvasNodeCount` return false to stay backward compatible.
+ * @param {WorkbenchEnvelope | null | undefined} envelope
+ * @returns {boolean}
+ */
+export function isEmptyOrLoadingCanvasShell(envelope) {
+  if (envelope?.surface?.tabId !== 'omnimux-workflow:canvas') return false
+  if (isCanvasClipActive(envelope)) return false
+  if (Array.isArray(envelope.selection) && envelope.selection.length > 0) return false
+  const extra = envelope.view?.extra
+  if (!extra || typeof extra !== 'object') return false
+  if (extra.canvasState === 'empty' || extra.canvasState === 'loading') return true
+  if (extra.canvasNodeCount === 0) return true
+  return false
+}
+
 const clipId = value => typeof value === 'string' && /^[\p{L}\p{N}_.:-]{1,256}$/u.test(value)
   && !/^(?:blob|data|file|javascript|https?):/i.test(value) ? value : null
 const clipTime = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
@@ -268,6 +286,16 @@ export function formatCompactContextBlock(envelope, { includeClip = true } = {})
   if (isSafeWorkspaceId(workspaceId)) {
     firstLine += ` | workspace: ${workspaceId}`
   }
+  const canvasClipActive = isCanvasClipActive(envelope)
+  if (s.tabId === 'omnimux-workflow:canvas' && !canvasClipActive) {
+    if (extra?.canvasState === 'empty' || extra?.canvasNodeCount === 0) {
+      firstLine += ' | canvas: empty'
+    } else if (extra?.canvasState === 'loading') {
+      firstLine += ' | canvas: loading'
+    } else if (Number.isSafeInteger(extra?.canvasNodeCount) && extra.canvasNodeCount > 0) {
+      firstLine += ` | nodes: ${extra.canvasNodeCount}`
+    }
+  }
   if (view?.filterType) {
     firstLine += ` | filter: ${view.filterType}`
   }
@@ -307,6 +335,9 @@ export function formatCompactContextBlock(envelope, { includeClip = true } = {})
     lines.push(`clip | ${fields.join(' | ')}`)
     if (clip.selectedClips.length) lines.push(`selectedClips: ${JSON.stringify(clip.selectedClips)}`)
     if (clip.mentions?.length) lines.push(`mentionedClipEntities: ${JSON.stringify(clip.mentions)}`)
+  }
+  if (s.panelOpen && s.tabId === 'omnimux-workflow:canvas' && !clip && (extra?.canvasState === 'empty' || extra?.canvasNodeCount === 0)) {
+    lines.push('当前画布为空白默认页（0 个节点）：仅当本轮任务确实需要画布生成或分镜编排时才使用该画布；纯素材剪辑、代码动效、配方套拍或单镜轻预览请跳过画布。')
   }
   if (s.panelOpen && s.tabId === 'omnimux:media-viewer' && view?.kind === 'canvas') {
     lines.push('图像生成页已打开：仅当本轮用户明确要求生成或编辑图片、视频时才调用生图/生视频工具（编辑须用用户指定的原图），普通提问与分析不启动生成；等待调度不等于工具已启动。')

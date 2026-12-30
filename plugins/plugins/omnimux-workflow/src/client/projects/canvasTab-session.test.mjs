@@ -26,8 +26,12 @@ test('源码契约：画布目标只从 WorkspaceContextStore 解析', () => {
   assert.doesNotMatch(src, /omnimux:active-canvas-changed/)
 })
 
-test('源码契约：注册 Context Contributor 携带目标 canvas workspaceId', () => {
+test('源码契约：注册 Context Contributor 携带目标 canvas workspaceId 与画布状态摘要', () => {
   assert.match(src, /const liveWorkspaceId = mediaReturn\.workspaceId \|\| targetWorkspaceId/)
+  assert.match(src, /onGraphSummaryChange=\{handleGraphSummaryChange\}/)
+  assert.match(src, /canvasNodeCount:\s*summary\.nodeCount/)
+  assert.match(src, /canvasState:\s*summary\.nodeCount === 0 \? 'empty' : 'populated'/)
+  assert.match(src, /canvasState:\s*'loading'/)
   assert.match(src, /registerContextContributor\(CANVAS_TAB_ID/)
   assert.match(src, /kind:\s*'canvas'/)
   assert.match(src, /extra:\s*\{\s*workspaceId:\s*liveWorkspaceId[,\s}]/)

@@ -55,7 +55,7 @@ function resolveExecSessionId(exec) {
  */
 export const WORKBENCH_VIEWPORT_PROMPT = `The user may have an OmniMux workbench tab open beside this conversation.
 The active workbench viewport is provided via native runtime context injection (<ui_context schema="1">). Trust it over guessing.
-When the block includes view: canvas and workspace: <id>, that workspace is the current canvas target — pass it as workspace_id to workflow_* tools; do not call workflow_list merely to rediscover it; do not ask the user which canvas to use.
+When the block includes view: canvas and workspace: <id>, use that workspace as the workspace_id for workflow_* tools whenever the task genuinely uses Canvas (do not call workflow_list merely to rediscover it or ask which canvas to use). When the block marks canvas: empty, treat the open canvas as a default empty shell — do not force standalone Clip editing, code-motion, recipe batching, or light single-shot/chat tasks onto Canvas.
 Call workbench_get_active_view only if the block is missing, stale, or contradictory.
 Call workbench_open_tab only when the user needs to see a result; always pass reason.
 If a tool returns applied=false, tell the user in one sentence — reuse the returned \`message\` verbatim when present; do not retry in a loop.

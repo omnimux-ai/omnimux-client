@@ -1,0 +1,44 @@
+{
+  "task": "canvas-clip-task-routing",
+  "generatedAt": "2026-12-30T07:33:20.000Z",
+  "baseCommit": "3534a36d8",
+  "branch": "feat/canvas-clip-task-routing",
+  "scope": "Four-way Canvas vs Clip routing, empty/loading canvas decoupling, clip-recreate/clip-motion-code auto-invocation (4/4 budget), and controlled standalone Clip foreground switch",
+  "checks": {
+    "canvasClipTaskRoutingE2E": {
+      "command": "node --test plugins/plugins/omnimux-workflow/tests/e2e/canvas-clip-task-routing.e2e.test.mjs",
+      "status": "pass",
+      "result": "2/2 pass (61ms)"
+    },
+    "worktreeWebQaWorkflow": {
+      "command": "node plugins/scripts/worktree-web-qa.mjs --stage workflow",
+      "status": "pass",
+      "viewport": "1280x713"
+    },
+    "canvasTopBarNarrowRealBrowser": {
+      "command": "node --test plugins/plugins/omnimux-workflow/tests/e2e/canvas-top-bar-narrow.e2e.test.mjs",
+      "status": "pass",
+      "viewports": ["1280x860 light/dark", "560x800 split-pane", "390x844 light/dark", "320x700 ultra-narrow"],
+      "result": "1/1 pass (6745ms), ego-browser TaskSpace closed cleanly"
+    },
+    "uiStaticGuards": {
+      "verifyDswTokens": "pass (19 plugins/packages, 0 undefined)",
+      "guardPopover": "pass (2608 source files, 0 blocking)",
+      "verifyAntiSlop": "pass (3/3)"
+    },
+    "pluginBuildsAndTests": {
+      "buildAll": "pass (15/15 plugins built in 76.33s)",
+      "omnimuxTargetedTests": "pass (109/109 across nav-rail, surface-follow, activation, context-injector, events-client, reference-navigation)",
+      "crossPluginMediaMatrix": "pass (3/3)",
+      "omnimuxWorkflowTest": "pass (4519/4519)",
+      "omnimuxClipTest": "pass (600/600)",
+      "verifySkills": "pass (modelInvocable=4/4 [clip-craft, clip-motion-code, clip-recreate, omnimux-social-data], 0 errors)",
+      "verifyTools": "pass (15/15 plugins aligned)",
+      "testAgentTools": "pass (212/212 schema+isolation, 53/53 replay evals, 26/26 destructive guards)"
+    }
+  },
+  "unverified": [
+    "Live LLM end-to-end model-choice trajectories (eval:agent-tools:live not run without eval credentials)",
+    "Shared Dev Electron app CDP acceptance (scheduled post-merge via isolated Dev sync)"
+  ]
+}
