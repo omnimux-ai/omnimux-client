@@ -155,6 +155,16 @@ export function createRosterService(ctx, {
     return clean
   }
 
+  function resolveEnvProfileInput(state, raw) {
+    if (raw === undefined) return undefined
+    if (raw === null || String(raw).trim() === '') return null
+    const clean = String(raw).trim()
+    if (!state?.envProfiles || !Object.hasOwn(state.envProfiles, clean)) {
+      throw new BotError('not-found', `Unknown runtime env profile "${clean}".`)
+    }
+    return clean
+  }
+
   function resolveSectionInput(state, { section, sectionId }, { allowCreate = true } = {}) {
     if (section === undefined && sectionId === undefined) return undefined
     const raw = section !== undefined ? section : sectionId
@@ -338,6 +348,7 @@ export function createRosterService(ctx, {
         })
       }
 
+      const resolvedEnvProfileId = resolveEnvProfileInput(getState(), input.envProfileId)
       const botId = mintId('bot')
       const sessionId = mintId('session-bot')
       const sessionCwd = finalWorkDir ?? (!isPrivate && input.workspaceId === undefined ? getTeamDir?.() : undefined)
@@ -367,6 +378,7 @@ export function createRosterService(ctx, {
         || finalWorkDir !== undefined
         || cleanedExtras !== undefined
         || cleanedSkillDirs !== undefined
+        || input.envProfileId !== undefined
         || input.section !== undefined
         || input.sectionId !== undefined
         || isPrivate
@@ -398,6 +410,7 @@ export function createRosterService(ctx, {
         ...(permission ? { permission } : {}),
         ...(cleanedExtras && cleanedExtras.length > 0 ? { extraDirs: cleanedExtras } : {}),
         ...(cleanedSkillDirs && cleanedSkillDirs.length > 0 ? { skillDirs: cleanedSkillDirs } : {}),
+        ...(resolvedEnvProfileId ? { envProfileId: resolvedEnvProfileId } : {}),
         ...(isPrivate ? { private: true } : {}),
         ...(input.createdBy !== undefined ? { createdBy: input.createdBy } : {}),
         ...(hasV2Metadata ? { createdAt: Date.now() } : {}),
@@ -882,6 +895,11 @@ export function createRosterService(ctx, {
         Object.assign(nextSelections, modelResult.selections)
       }
       const workingState = { ...latestState, sections: nextSections, sessionModelSelections: nextSelections }
+      if (input.envProfileId !== undefined) {
+        const nextEnvId = resolveEnvProfileInput(latestState, input.envProfileId)
+        if (nextEnvId === null || nextEnvId === undefined) delete updatedBot.envProfileId
+        else updatedBot.envProfileId = nextEnvId
+      }
       if (input.section !== undefined || input.sectionId !== undefined) {
         const secId = resolveSectionInput(workingState, { section: input.section, sectionId: input.sectionId })
         if (secId === null || secId === undefined) delete updatedBot.sectionId

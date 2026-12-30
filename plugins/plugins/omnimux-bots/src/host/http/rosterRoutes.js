@@ -3,8 +3,19 @@ import { buildBotProfileProjection } from '../bot-readback.js'
 import { BotError } from '../state.js'
 
 export async function handleRosterGet({ cleanSubpath, query, snapshot, signal, services }) {
-  const { runtimeConfig, roster, workspaceSkills } = services
+  const { runtimeConfig, roster, workspaceSkills, runtimeEnv } = services
   if (cleanSubpath === 'state') return snapshot()
+  if (cleanSubpath === 'env-profiles') {
+    if (!runtimeEnv) throw new BotError('unavailable', 'Runtime environment service is unavailable.')
+    return { envProfiles: runtimeEnv.list() }
+  }
+  const envGetMatch = /^env-profiles\/([^/]+)$/.exec(cleanSubpath)
+  if (envGetMatch) {
+    if (!runtimeEnv) throw new BotError('unavailable', 'Runtime environment service is unavailable.')
+    const profile = runtimeEnv.get(decodePathParam(envGetMatch[1]))
+    if (!profile) throw new BotError('not-found', 'Runtime environment profile not found.')
+    return { envProfile: profile }
+  }
   if (cleanSubpath === 'skills') {
     if (!workspaceSkills) throw new BotError('unavailable', 'Workspace skill discovery service is unavailable.')
     const botId = typeof query?.botId === 'string' && query.botId.trim() ? query.botId.trim() : undefined
@@ -64,6 +75,27 @@ export async function handleRosterGet({ cleanSubpath, query, snapshot, signal, s
 }
 
 export async function handleRosterWrite({ method, cleanSubpath, body, requestId, signal, run, services }) {
+  if (method === 'POST' && cleanSubpath === 'env-profiles') {
+    if (!services?.runtimeEnv) throw new BotError('unavailable', 'Runtime environment service is unavailable.')
+    return { envProfile: await services.runtimeEnv.save(body) }
+  }
+  const envCheckMatch = /^env-profiles\/([^/]+)\/check$/.exec(cleanSubpath)
+  if (envCheckMatch && method === 'POST') {
+    if (!services?.runtimeEnv) throw new BotError('unavailable', 'Runtime environment service is unavailable.')
+    return services.runtimeEnv.check(decodePathParam(envCheckMatch[1]))
+  }
+  const envDelMatch = /^env-profiles\/([^/]+)$/.exec(cleanSubpath)
+  if (envDelMatch && method === 'DELETE') {
+    if (!services?.runtimeEnv) throw new BotError('unavailable', 'Runtime environment service is unavailable.')
+    if (body?.confirm !== true) {
+      return {
+        ok: false,
+        error: 'confirmation-required',
+        message: 'Deleting an env profile clears its bindings on Bots and groups. Pass confirm: true to proceed.',
+      }
+    }
+    return services.runtimeEnv.delete(decodePathParam(envDelMatch[1]), { confirm: true })
+  }
   if (method === 'POST' && cleanSubpath === 'skills/scan') {
     const workspaceSkills = services?.workspaceSkills
     if (!workspaceSkills) throw new BotError('unavailable', 'Workspace skill discovery service is unavailable.')

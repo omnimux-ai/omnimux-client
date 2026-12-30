@@ -3,6 +3,15 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import { createScope } from '@deepseek-ai/dsh-scope'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
+import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { ToolsService } from '@deepseek-ai/dsh-tools'
+import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
+import { createBotRuntime } from './index.js'
 import {
   assertSafeEnvVar,
   checkEnvProfile,
@@ -176,4 +185,203 @@ test('checkEnvProfile distinguishes healthy binary, broken symlink, non-executab
     if (prevDshSecret === undefined) delete process.env.DSH_SECRET
     else process.env.DSH_SECRET = prevDshSecret
   }
+})
+
+test('omnimux_bot_env integrates with runtime CRUD, Main-Bot guards, prompt context, camelCase bypass rejection, HTTP parity, and binding cleanup', async (t) => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'omx-env-rt-'))
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }))
+  const dshHome = join(rootDir, 'dsh')
+  const wsDir = join(rootDir, 'ws')
+  const privDir = join(rootDir, 'priv')
+  const binDir = join(rootDir, 'bin')
+  for (const dir of [dshHome, wsDir, privDir, binDir]) mkdirSync(dir, { recursive: true })
+
+  const goodBin = join(binDir, 'demo-cli')
+  writeFileSync(goodBin, '#!/bin/sh\necho "DemoCLI 2.4.0"\n', 'utf8')
+  chmodSync(goodBin, 0o755)
+
+  const root = new Context()
+  const dataFiber = root.plugin(PersistedSessionDataService)
+  const projFiber = root.plugin(SessionProjectionRegistry)
+  const promptFiber = root.plugin(SystemPrompt)
+  const toolsFiber = root.plugin(ToolsService)
+  await dataFiber
+  await projFiber
+  await promptFiber
+  await toolsFiber
+  const nativeToolsFiber = root.plugin(NativeToolRegistry)
+  await nativeToolsFiber
+  const loopFiber = root.plugin({ name: 'test-loop-env', inject: ['systemPrompt', 'tools'], apply() {} })
+  await loopFiber
+  t.after(async () => {
+    await loopFiber.dispose()
+    await nativeToolsFiber.dispose()
+    await toolsFiber.dispose()
+    await promptFiber.dispose()
+    await projFiber.dispose()
+    await dataFiber.dispose()
+  })
+
+  const agentsMap = new Map()
+  const sessionsMap = new Map()
+  const makeAgent = (sid, cwd = wsDir) => {
+    if (!agentsMap.has(sid)) {
+      const scope = createScope(loopFiber.ctx, { id: sid })
+      const session = { id: sid, header: { id: sid, cwd }, events: [], snapshotEvents: () => [] }
+      sessionsMap.set(sid, session)
+      agentsMap.set(sid, {
+        id: sid,
+        sessionId: sid,
+        status: 'idle',
+        inbox: { nextTurn: [], nextStep: [] },
+        session,
+        ctx: scope.ctx,
+        cancel() {},
+        whenIdle: async () => {},
+      })
+    }
+    return agentsMap.get(sid)
+  }
+
+  let savedState
+  const fakeCtx = {
+    get: name => (name === 'dshHome' ? dshHome : (name === 'systemPrompt' ? root.systemPrompt : undefined)),
+    systemPrompt: root.systemPrompt,
+    logger: { warn() {} },
+    tools: root.tools,
+    on: () => () => {},
+    agents: { get: id => agentsMap.get(id), list: () => [...agentsMap.values()] },
+    sessions: { get: id => sessionsMap.get(id), async flush() { return true } },
+    storageDomain: {
+      async open(spec) {
+        return {
+          global: {
+            get: () => spec.global.schema.parse(savedState ?? spec.global.initial),
+            async set(next) { savedState = spec.global.schema.parse(structuredClone(next)) },
+          },
+          async close() {},
+        }
+      },
+    },
+    workspaceRegistry: workspaceRegistryFixture({ 'ws-1': wsDir }),
+    sessionQuery: {
+      observeSession: async () => {
+        throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+      },
+    },
+    sessionController: {
+      create: async ({ sessionId, cwd }) => { makeAgent(sessionId, cwd); return { sessionId } },
+      resolveAgent: async id => ({ agent: makeAgent(id) }),
+      rename: async () => {},
+      cancel: async () => {},
+      prompt: async () => ({ accepted: true, deferred: true }),
+    },
+  }
+
+  const runtime = await createBotRuntime(fakeCtx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ requestId: 'env-main', action: 'createBot', name: 'Chief', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead' })
+  const workerBot = await runtime.run({ requestId: 'env-worker', action: 'createBot', name: 'Worker', workspaceId: 'ws-1', role: 'Dev', instructions: 'Build' })
+  const privBot = await runtime.run({ requestId: 'env-priv', action: 'createBot', name: 'Vault', workDir: privDir, private: true, role: 'Guard', instructions: 'Private' })
+
+  const mainAgent = agentsMap.get(mainBot.sessionId)
+  const workerAgent = agentsMap.get(workerBot.sessionId)
+  const privAgent = agentsMap.get(privBot.sessionId)
+  const envTool = root.tools.get('omnimux_bot_env', mainAgent)
+  const createTool = root.tools.get('omnimux_bot_create', mainAgent)
+  const listTool = root.tools.get('omnimux_bot_list', mainAgent)
+  const groupCreateTool = root.tools.get('omnimux_bot_group_create', mainAgent)
+
+  // Non-Main Bot cannot save or delete env profiles
+  await assert.rejects(
+    () => envTool.execute({ action: 'save', id: 'nope', name: 'Nope' }, { agent: workerAgent, callId: 'e1' }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => envTool.execute({ action: 'delete', id: 'nope', confirm: true }, { agent: workerAgent, callId: 'e2' }),
+    { code: 'forbidden' },
+  )
+
+  // Main Bot saves profile and checks it
+  const saved = JSON.parse(await envTool.execute({
+    action: 'save',
+    id: 'demo-env',
+    name: 'Demo Env',
+    path_prepend: [binDir],
+    env_vars: { DEMO_MODE: 'prod' },
+    probes: [{ id: 'cli', label: 'DemoCLI', kind: 'binary', target: 'demo-cli', expectedSubstr: '2.4.0' }],
+  }, { agent: mainAgent, callId: 'e3' }))
+  assert.equal(saved.id, 'demo-env')
+
+  const checked = JSON.parse(await envTool.execute({ action: 'check', id: 'demo-env' }, { agent: mainAgent, callId: 'e4' }))
+  assert.equal(checked.status, 'ready')
+  assert.equal(checked.passed, 1)
+
+  // Bind via omnimux_bot_create & verify readback + group binding
+  const createdMsg = await createTool.execute({
+    name: 'RenderBot',
+    role: 'Render',
+    instructions: 'Render assets',
+    env_profile: 'demo-env',
+  }, { agent: mainAgent, callId: 'e5' })
+  assert.match(createdMsg, /EnvProfile: "Demo Env" \[demo-env\]/)
+  const renderBot = runtime.snapshot().bots.find(b => b.name === 'RenderBot')
+  const detailMsg = await listTool.execute({ bot: 'RenderBot' }, { agent: mainAgent, callId: 'e6' })
+  assert.match(detailMsg, /EnvProfile: "Demo Env" \[demo-env\]/)
+
+  const groupCreated = JSON.parse(await groupCreateTool.execute({
+    name: 'RenderRoom',
+    members: ['Chief', 'Worker'],
+    admin: 'Worker',
+    env_profile: 'demo-env',
+  }, { agent: mainAgent, callId: 'e7' }))
+  assert.equal(groupCreated.envProfileId, 'demo-env')
+  assert.equal(groupCreated.envProfileName, 'Demo Env')
+
+  // Non-Main group admin cannot bypass guard with camelCase envProfileId
+  const workerRoomSid = await runtime.groups.ensureMemberSession(
+    runtime.snapshot().rooms.find(r => r.id === groupCreated.id),
+    runtime.snapshot().bots.find(b => b.id === workerBot.botId),
+  )
+  const workerRoomAgent = agentsMap.get(workerRoomSid)
+  const groupUpdateTool = root.tools.get('omnimux_bot_group_update', workerRoomAgent)
+  await assert.rejects(
+    () => groupUpdateTool.execute({ group: groupCreated.id, envProfileId: '' }, { agent: workerRoomAgent, callId: 'e8' }),
+    { code: 'forbidden' },
+  )
+
+  // Dynamic systemPrompt.context injects profile for bound Bot and room member, never for private Bot
+  const promptFor = async (agent) => {
+    const assembled = await root.systemPrompt.assemble({ agent, session: agent.session })
+    const blocks = [
+      ...(assembled?.sections ?? []).map(s => s?.text ?? ''),
+      ...(assembled?.contexts ?? []).map(s => s?.text ?? ''),
+      ...(assembled?.messages ?? []).map(m => typeof m === 'string' ? m : (m?.text ?? '')),
+    ]
+    return blocks.join('\n')
+  }
+  const renderCtx = runtime.runtimeEnv.effectiveProfileOf(renderBot.sessionId)
+  assert.equal(renderCtx?.id, 'demo-env')
+  assert.equal(runtime.runtimeEnv.effectiveProfileOf(workerRoomSid)?.id, 'demo-env')
+  assert.equal(runtime.runtimeEnv.effectiveProfileOf(privAgent.id), undefined)
+  const assembledRender = await promptFor(agentsMap.get(renderBot.sessionId))
+  assert.match(assembledRender, /Demo Env \(demo-env\)/)
+  assert.match(assembledRender, /ready \(1\/1 passed\)/)
+
+  // HTTP routes: GET list, DELETE without confirm returns confirmation-required, DELETE with confirm clears bindings
+  const httpList = await runtime.handleHttpRequest({ method: 'GET', subpath: 'env-profiles' })
+  assert.equal(httpList.envProfiles.length, 1)
+  const needConfirm = await runtime.handleHttpRequest({ method: 'DELETE', subpath: 'env-profiles/demo-env', body: {} })
+  assert.equal(needConfirm.ok, false)
+  assert.equal(needConfirm.error, 'confirmation-required')
+  const toolNeedConfirm = JSON.parse(await envTool.execute({ action: 'delete', id: 'demo-env' }, { agent: mainAgent, callId: 'e9' }))
+  assert.equal(toolNeedConfirm.error, 'confirmation-required')
+
+  const deleted = await runtime.handleHttpRequest({ method: 'DELETE', subpath: 'env-profiles/demo-env', body: { confirm: true } })
+  assert.equal(deleted.deleted, true)
+  assert.equal(deleted.clearedBots, 1)
+  assert.equal(deleted.clearedRooms, 1)
+  assert.equal(runtime.snapshot().bots.find(b => b.id === renderBot.id)?.envProfileId, undefined)
+  assert.equal(runtime.snapshot().rooms.find(r => r.id === groupCreated.id)?.envProfileId, undefined)
 })

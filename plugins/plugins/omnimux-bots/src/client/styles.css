@@ -6550,3 +6550,107 @@ button.omx-project-pill-dashed.omx-project-pill-dashed:hover {
     align-items: flex-start;
   }
 }
+
+.omx-env-panel,
+.omx-env-list,
+.omx-env-form,
+.omx-env-probe-editor-list,
+.omx-env-probe-results,
+.omx-env-check-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+
+.omx-env-panel-head,
+.omx-env-card-head,
+.omx-env-card-title-group,
+.omx-env-check-head,
+.omx-env-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.omx-env-card-title-group,
+.omx-env-check-head,
+.omx-env-meta {
+  justify-content: flex-start;
+}
+
+.omx-env-card,
+.omx-env-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-card-fill);
+  border: 1px solid var(--dsw-alias-border-l1);
+  min-width: 0;
+}
+
+.omx-env-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.omx-env-probe-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--dsw-radius-xs, 6px);
+  background: var(--dsw-alias-bg-base);
+  border: 1px solid var(--dsw-alias-border-l1);
+}
+
+.omx-env-probe-editor-top {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.omx-env-probe-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border-radius: var(--dsw-radius-xs, 6px);
+  background: var(--dsw-alias-bg-base);
+  border: 1px solid var(--dsw-alias-border-l1);
+  font-size: 12px;
+  min-width: 0;
+}
+
+.omx-env-probe-row[data-ok='false'] {
+  background: var(--dsw-alias-interactive-bg-hover-danger);
+  border-color: var(--dsw-alias-state-error-primary);
+}
+
+.omx-env-probe-label {
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+  flex: none;
+}
+
+.omx-env-probe-msg {
+  color: var(--dsw-alias-label-secondary);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+  .omx-env-form-grid,
+  .omx-env-probe-editor-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

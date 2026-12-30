@@ -129,6 +129,13 @@
         "requiresAuth": true
       },
       {
+        "name": "omnimux_bot_env",
+        "summary": "列出、查看、校验或（仅主 Bot）保存与删除共享非敏感运行环境配置和声明式探针",
+        "category": "bot",
+        "isWriteOperation": true,
+        "requiresAuth": true
+      },
+      {
         "name": "omnimux_bot_group_create",
         "summary": "仅主 Bot 可用：新建 2 至 12 名非隐私成员的群聊并设置管理员、回复策略与目录",
         "category": "bot",

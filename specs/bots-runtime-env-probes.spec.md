@@ -56,4 +56,17 @@
 
 ## 回归验证
 
-待实现与回归测试完成后补充实测回退失败与恢复通过记录。
+### 断链可执行文件探针分类
+
+- 缺陷与输入范围：`binary` 探针指向已删除目标的断链符号链接时，若仅凭 `stat` 失败返回 `missing`，会掩盖坏链接问题并增加排查成本；同时覆盖健康二进制、无执行权限文件、非零退出坏包装脚本（含凭据脱敏）、版本不匹配、`python_module` 导入与 `path_exists`。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/runtime-env.test.js`
+- 回退失败证据：临时移除 `inspectExecutablePath` 中 `linkInfo.isSymbolicLink()` 分支后运行 `node --test src/host/runtime-env.test.js`，断言 `'missing' === 'broken-symlink'` 失败，退出码 1。
+- 恢复通过证据：恢复该分支后运行同一测试，3/3 全部通过，退出码 0。
+- 兄弟路径排查：同步核查 `path_exists` 与 `python_module` 探针均调用 `lstat`/`stat` 区分 `broken-symlink` 与 `missing`，并在执行前检查 `isGuardedDataDir` 与 `buildProbeEnv` 密钥剥离。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `5 M1 tools enforce when gating, execute double-checks, approval requests, and output.render`（新增 `omnimux_bot_env` 工具，`memberAgent` 与 `mainAgent` 期望集合各增加 1 项）
+- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `all 31 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots`（原 `all 30 ...` 标题与断言数量由 30 同步增至 31，并将 `omnimux_bot_env` 纳入按动作区分只读并发的工具集合）
+- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `all 31 omnimux_bot_* tools enforce exact when-gating across Project, Member, Group Member, Group Admin, Main Bot, and Local CLI`（原 `all 30 ...` 标题同步增至 31）
+- `plugins/plugins/omnimux-bots/src/host/privacy.test.js` :: `HTTP-only private flag: omitted from AI tool schemas, rejected in tool execute, accepted via HTTP`（工具总数断言 `h.tools.size` 由 30 同步增至 31）

@@ -4,6 +4,7 @@ import { IconSettingsOutlineRegular, IconShieldOutlineRegular } from '@deepseek-
 import { errorKey } from './commands.jsx'
 import { LocalAgentsPanel } from './LocalAgentsPanel.jsx'
 import { MemoryPanel } from './MemoryPanel.jsx'
+import { RuntimeEnvsPanel } from './RuntimeEnvsPanel.jsx'
 
 function formatArchivedTime(value) {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
@@ -17,6 +18,7 @@ export function TeamSettingsDialog({
   open = false,
   onClose,
   privateArchives = [],
+  envProfiles = [],
   bots = [],
   prefs,
   botsClient,
@@ -154,6 +156,7 @@ export function TeamSettingsDialog({
     { id: 'privacy', label: t('privateArchivesTitle'), badge: archives.length || undefined },
     { id: 'local-agents', label: t('m6CliTitle') },
     ...(botsClient ? [{ id: 'team-memory', label: t('teamMemoryTab') }] : []),
+    ...(botsClient ? [{ id: 'runtime-envs', label: t('envProfilesTab'), badge: envProfiles.length || undefined }] : []),
   ]
   const memoryOwnerBot = Array.isArray(bots) ? bots.find(b => b?.id && b.private !== true) : undefined
 
@@ -276,6 +279,15 @@ export function TeamSettingsDialog({
             description={t('teamMemoryNoBot')}
           />
         )
+      )}
+
+      {activeTab === 'runtime-envs' && (
+        <RuntimeEnvsPanel
+          envProfiles={envProfiles}
+          botsClient={botsClient}
+          readOnly={readOnly}
+          t={t}
+        />
       )}
     </div>
   </ModalDialog>

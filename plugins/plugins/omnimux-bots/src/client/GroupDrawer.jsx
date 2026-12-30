@@ -13,6 +13,7 @@ import { BotAvatar } from './avatar-art.jsx'
 import { DeleteGroupConfirmModal, errorKey } from './commands.jsx'
 import { MemoryPanel } from './MemoryPanel.jsx'
 import { PermissionPicker } from './PermissionPicker.jsx'
+import { EnvProbeReadout } from './RuntimeEnvsPanel.jsx'
 import { cancelCauseLabelKey } from './store.js'
 import { workStatusLabelKey } from './TaskHeaderBar.jsx'
 import { InsetGroup, PanelSection, PanelStickyHeader } from './PanelPrimitives.jsx'
@@ -77,6 +78,7 @@ export function GroupDrawer({
   room,
   bots = [],
   sections = [],
+  envProfiles = [],
   delegations = [],
   readOnly = false,
   prefs,
@@ -104,6 +106,9 @@ export function GroupDrawer({
   const [workDir, setWorkDir] = useState('')
   const [extraDirs, setExtraDirs] = useState([])
   const [extraDirInput, setExtraDirInput] = useState('')
+  const [envProfileId, setEnvProfileId] = useState('')
+  const [envCheckBusy, setEnvCheckBusy] = useState(false)
+  const [envCheckError, setEnvCheckError] = useState('')
   const [sectionId, setSectionId] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -140,6 +145,7 @@ export function GroupDrawer({
     setPermission(targetRoom.permission && targetRoom.permission !== 'default' ? targetRoom.permission : '')
     setWorkDir(targetRoom.workDir ?? '')
     setExtraDirs([...(targetRoom.extraDirs ?? [])])
+    setEnvProfileId(targetRoom.envProfileId ?? '')
     setSectionId(targetRoom.sectionId ?? '')
     setNotice(targetRoom.notice ?? '')
   }
@@ -174,7 +180,7 @@ export function GroupDrawer({
     }
   }, [open, activeTab])
 
-  const syncStamp = room ? `${room.id}:${room.name ?? ''}:${room.mode ?? ''}:${room.admin ?? ''}:${room.permission ?? ''}:${room.workDir ?? ''}:${room.sectionId ?? ''}:${room.notice ?? ''}:${(room.members ?? []).join(',')}:${(room.extraDirs ?? []).join(',')}` : ''
+  const syncStamp = room ? `${room.id}:${room.name ?? ''}:${room.mode ?? ''}:${room.admin ?? ''}:${room.permission ?? ''}:${room.workDir ?? ''}:${room.sectionId ?? ''}:${room.envProfileId ?? ''}:${room.notice ?? ''}:${(room.members ?? []).join(',')}:${(room.extraDirs ?? []).join(',')}` : ''
   if (room && lastSyncedRoom !== syncStamp) {
     setLastSyncedRoom(syncStamp)
     resetSettingsFromRoom(room)
@@ -185,6 +191,8 @@ export function GroupDrawer({
       setNoteDrafts({})
       setConfirmDelete(false)
       setActionError(undefined)
+      setEnvCheckBusy(false)
+      setEnvCheckError('')
     }
   }
 
@@ -232,6 +240,18 @@ export function GroupDrawer({
       label: sec.name,
     })),
   ], [sections, t])
+
+  const envProfileOptions = useMemo(() => {
+    const opts = [{ value: '', label: t('envProfileNone') }]
+    for (const item of Array.isArray(envProfiles) ? envProfiles : []) {
+      if (item?.id) opts.push({ value: item.id, label: `${item.name} (${item.id})` })
+    }
+    if (envProfileId && !opts.some(item => item.value === envProfileId)) {
+      opts.push({ value: envProfileId, label: envProfileId })
+    }
+    return opts
+  }, [envProfiles, envProfileId, t])
+  const boundEnvProfile = (Array.isArray(envProfiles) ? envProfiles : []).find(item => item?.id === envProfileId)
 
   if (!open || !room) return null
 
@@ -852,6 +872,52 @@ export function GroupDrawer({
                 {t('addDir')}
               </Button>
             </div>
+          </div>
+        </div>
+
+        <div className="omx-inset-row omx-inset-row-stack" data-inset-row="true">
+          <div className="omx-bot-field">
+            <div className="omx-bot-skill-head">
+              <span className="omx-bot-field-label">{t('envProfileField')}</span>
+              {envProfileId && typeof botsClient?.checkEnvProfile === 'function' && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  loading={envCheckBusy}
+                  disabled={readOnly || envCheckBusy}
+                  onClick={() => {
+                    const targetRoomId = room.id
+                    setEnvCheckBusy(true)
+                    setEnvCheckError('')
+                    void Promise.resolve(botsClient.checkEnvProfile(envProfileId))
+                      .catch(err => {
+                        if (!mountedRef.current || roomIdRef.current !== targetRoomId) return
+                        setEnvCheckError(String(err?.message ?? err?.code ?? 'error'))
+                      })
+                      .finally(() => {
+                        if (!mountedRef.current || roomIdRef.current !== targetRoomId) return
+                        setEnvCheckBusy(false)
+                      })
+                  }}
+                >
+                  {envCheckBusy ? t('envProfileChecking') : t('envProfileCheck')}
+                </Button>
+              )}
+            </div>
+            <DropdownSelect
+              aria-label={t('envProfileField')}
+              value={envProfileId}
+              options={envProfileOptions}
+              disabled={readOnly}
+              onChange={next => {
+                setEnvProfileId(next)
+                setEnvCheckError('')
+                void savePatch({ env_profile: next || null })
+              }}
+            />
+            {envCheckError && <div className="omx-bot-skill-error" role="alert">{envCheckError}</div>}
+            {boundEnvProfile && <EnvProbeReadout lastCheck={boundEnvProfile.lastCheck} t={t} />}
           </div>
         </div>
 

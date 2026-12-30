@@ -9,6 +9,19 @@ function resolveSection(state, sectionId) {
   return found ? { id: found.id, name: found.name } : { id: sectionId, name: null }
 }
 
+function resolveEnvProfile(state, envProfileId) {
+  if (!envProfileId) return null
+  const raw = state?.envProfiles
+  const list = Array.isArray(raw) ? raw : Object.values(raw ?? {})
+  const found = list.find(item => item && item.id === envProfileId)
+  return found ? { id: found.id, name: found.name } : { id: envProfileId, name: null }
+}
+
+function formatEnvProfileLabel(envProfileId, envProfileName) {
+  if (!envProfileId) return 'none'
+  return envProfileName ? `"${envProfileName}" [${envProfileId}]` : `[${envProfileId}]`
+}
+
 function visibleRoomsForBot(state, botId, { includeAllRooms = false, viewerBotId } = {}) {
   const rooms = Object.values(state?.rooms ?? {}).filter(Boolean)
   const viewerIsMemberOrMain = includeAllRooms || (viewerBotId !== undefined && viewerBotId === botId)
@@ -50,6 +63,7 @@ export function buildBotProfileProjection(bot, state, {
   }
 
   const section = resolveSection(state, bot.sectionId)
+  const envProfile = resolveEnvProfile(state, bot.envProfileId)
   const groups = visibleRoomsForBot(state, bot.id, {
     includeAllRooms: viewerBotId === undefined || viewerIsMain,
     viewerBotId,
@@ -72,6 +86,8 @@ export function buildBotProfileProjection(bot, state, {
     workspaceId: bot.workspaceId ?? null,
     extraDirs: Array.isArray(bot.extraDirs) ? [...bot.extraDirs] : [],
     skillDirs: Array.isArray(bot.skillDirs) ? [...bot.skillDirs] : [],
+    envProfileId: envProfile?.id ?? null,
+    envProfileName: envProfile?.name ?? null,
     avatar: bot.avatar?.shape ?? null,
     color: bot.color ?? null,
     isMain: Boolean(isMain),
@@ -143,6 +159,7 @@ export function formatBotDetailBlock(bot, state, {
     `WorkDir: ${proj.workDir ?? 'none'}`,
     `ExtraDirs: ${proj.extraDirs.length > 0 ? proj.extraDirs.join(', ') : 'none'}`,
     `SkillDirs: ${proj.skillDirs.length > 0 ? proj.skillDirs.join(', ') : 'none'}`,
+    `EnvProfile: ${formatEnvProfileLabel(proj.envProfileId, proj.envProfileName)}`,
     `Avatar: ${proj.avatar ?? 'none'}`,
     `Flags: main=${proj.isMain}, private=${proj.private}, hidden=${proj.hidden}, pinned=${proj.pinned}`,
     `Groups: ${groupLabel}`,
@@ -177,6 +194,7 @@ export function formatBotMutationReceipt(verb, bot, state, {
     `WorkDir: ${proj.workDir ?? 'none'}`,
     `ExtraDirs: ${proj.extraDirs.length > 0 ? proj.extraDirs.join(', ') : 'none'}`,
     `SkillDirs: ${proj.skillDirs.length > 0 ? proj.skillDirs.join(', ') : 'none'}`,
+    `EnvProfile: ${formatEnvProfileLabel(proj.envProfileId, proj.envProfileName)}`,
     `Avatar: ${proj.avatar ?? 'none'}`,
     `Instructions: ${proj.instructionsLength} chars`,
   ]
@@ -200,6 +218,7 @@ export function buildGroupReceipt(room, state) {
     if (bot?.name) memberNames[memberId] = bot.name
   }
   const section = resolveSection(state, room?.sectionId)
+  const envProfile = resolveEnvProfile(state, room?.envProfileId)
   return {
     ok: true,
     id: room.id,
@@ -213,6 +232,8 @@ export function buildGroupReceipt(room, state) {
     workDir: room.workDir ?? null,
     extraDirs: Array.isArray(room.extraDirs) ? [...room.extraDirs] : [],
     skillDirs: Array.isArray(room.skillDirs) ? [...room.skillDirs] : [],
+    envProfileId: envProfile?.id ?? null,
+    envProfileName: envProfile?.name ?? null,
     notice: room.notice ?? null,
   }
 }
