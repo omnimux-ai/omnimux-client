@@ -509,3 +509,229 @@ test('assets_search browses cloud-only material/hook videos without query or loc
   assert.equal(brokenRes.cloud_total, 0)
   assert.ok(brokenRes.cloud_error && brokenRes.cloud_error.length > 0)
 })
+
+function collectNonLosslessJsonPaths(value, path = '$', seen = new Set(), issues = []) {
+  if (value === undefined) {
+    issues.push(`${path}: undefined`)
+    return issues
+  }
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return issues
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) issues.push(`${path}: ${String(value)}`)
+    else if (Object.is(value, -0)) issues.push(`${path}: -0`)
+    return issues
+  }
+  if (typeof value === 'bigint' || typeof value === 'function' || typeof value === 'symbol') {
+    issues.push(`${path}: ${typeof value}`)
+    return issues
+  }
+  if (typeof value !== 'object') {
+    issues.push(`${path}: unsupported`)
+    return issues
+  }
+  if (seen.has(value)) {
+    issues.push(`${path}: circular`)
+    return issues
+  }
+  seen.add(value)
+  if (Array.isArray(value)) {
+    let idx = 0
+    for (const item of value) {
+      collectNonLosslessJsonPaths(item, `${path}[${idx}]`, seen, issues)
+      idx += 1
+    }
+  } else {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) {
+      issues.push(`${path}: non-plain-object`)
+    }
+    for (const [key, val] of Object.entries(value)) {
+      if (val === undefined) {
+        issues.push(`${path}.${key}: undefined-property`)
+      } else {
+        collectNonLosslessJsonPaths(val, `${path}.${key}`, seen, issues)
+      }
+    }
+  }
+  seen.delete(value)
+  return issues
+}
+
+function assertLosslessJson(value, label) {
+  const issues = collectNonLosslessJsonPaths(value)
+  assert.deepEqual(issues, [], `${label} must be lossless JSON, found: ${issues.join(', ')}`)
+}
+
+test('assets_search returns lossless JSON when gateway snapshot items omit aliases and default_variant', async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'assets-lossless-gateway-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  t.after(() => {
+    if (prevHome !== undefined) process.env.DSH_HOME = prevHome
+    else delete process.env.DSH_HOME
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const origin = 'https://gateway.example'
+  const assetsDir = join(tmp, 'omnimux', 'assets')
+  mkdirSync(assetsDir, { recursive: true })
+  writeFileSync(
+    join(assetsDir, 'public-catalog.json'),
+    JSON.stringify({
+      origin,
+      etag: '"scene-v1"',
+      data: {
+        version: 'a'.repeat(64),
+        collections: [],
+        categories: [
+          {
+            id: 'scene',
+            zh: '场景',
+            en: 'Scene',
+            sub_categories: [{ id: 'city', zh: '城市街景', en: 'City' }],
+          },
+        ],
+        items: [
+          {
+            id: 'scene-no-optional',
+            revision: 'r1',
+            category: 'scene',
+            sub_category: 'city',
+            sub_categories: ['city'],
+            title_zh: '雨夜街景',
+            media_type: 'image',
+            media_url: 'https://cdn.example/scene/rainy-street.webp',
+            variants: [],
+            usages: ['preview', 'scene'],
+            surfaces: ['desktop'],
+          },
+        ],
+      },
+    }),
+  )
+
+  const registered = new Map()
+  apply({
+    tools: { register: (tool) => registered.set(tool.name, tool) },
+    systemPrompt: { section() {} },
+  }, { catalogGatewayUrl: origin })
+
+  const searchTool = registered.get('assets_search')
+  const res = await searchTool.execute({
+    include_cloud: true,
+    include_facets: true,
+    limit: 1,
+    query: '',
+    type: 'scene',
+  })
+
+  assertLosslessJson(res, 'assets_search gateway response')
+  assert.equal(res.cloud_assets.length, 1)
+  const firstItem = res.cloud_assets.at(0)
+  assert.equal(firstItem.id, 'scene-no-optional')
+  assert.equal(Object.hasOwn(firstItem, 'aliases'), false)
+  assert.equal(Object.hasOwn(firstItem, 'default_variant'), false)
+  assert.equal(res.cloud_total, 1)
+})
+
+test('all 8 omnimux-assets tools sanitize tool outputs to lossless JSON', async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'assets-lossless-all-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  const catalogDir = makeTempCatalog(tmp)
+  t.after(() => {
+    if (prevHome !== undefined) process.env.DSH_HOME = prevHome
+    else delete process.env.DSH_HOME
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const registered = new Map()
+  apply({
+    tools: { register: (tool) => registered.set(tool.name, tool) },
+    systemPrompt: { section() {} },
+  }, { catalogDir })
+
+  const sourceFile = join(tmp, 'sample.txt')
+  writeFileSync(sourceFile, 'synthetic lossless asset sample')
+
+  const createRes = await registered.get('assets_create').execute({
+    name: '无损校验',
+    type: 'scene',
+    description: '用于验证全量工具返回可无损序列化',
+    tags: ['test'],
+  })
+  assertLosslessJson(createRes, 'assets_create')
+  const assetId = createRes.asset.id
+
+  assertLosslessJson(await registered.get('assets_get').execute({ id: assetId }), 'assets_get')
+  assertLosslessJson(await registered.get('assets_list').execute({ scope: 'assets' }), 'assets_list assets')
+  assertLosslessJson(await registered.get('assets_list').execute({ scope: 'mappings' }), 'assets_list mappings')
+  assertLosslessJson(await registered.get('assets_list').execute({ scope: 'artifacts' }), 'assets_list artifacts')
+  assertLosslessJson(
+    await registered.get('assets_search').execute({ include_cloud: true, include_facets: true, limit: 2, query: '', type: 'scene' }),
+    'assets_search',
+  )
+  assertLosslessJson(
+    await registered.get('assets_update').execute({ id: assetId, description: '已更新描述' }),
+    'assets_update',
+  )
+  const uploadRes = await registered.get('assets_upload').execute({
+    path: sourceFile,
+    title: '上传样本',
+    agent: 'test-agent',
+  })
+  assertLosslessJson(uploadRes, 'assets_upload')
+  assertLosslessJson(
+    await registered.get('assets_create').execute({ artifact_id: uploadRes.artifact.id, type: 'knowledge' }),
+    'assets_create artifact promotion',
+  )
+  assertLosslessJson(
+    await registered.get('assets_delete').execute({ id: assetId, confirm: true }),
+    'assets_delete',
+  )
+
+  const matrix = [
+    { aliases: undefined, default_variant: undefined },
+    { aliases: ['legacy-a'], default_variant: undefined },
+    { aliases: undefined, default_variant: 'main' },
+    { aliases: ['legacy-b'], default_variant: 'main' },
+  ]
+  for (const [idx, variant] of matrix.entries()) {
+    const caseDir = join(tmp, `matrix-${idx}`)
+    const caseAssetsDir = join(caseDir, 'omnimux', 'assets')
+    mkdirSync(caseAssetsDir, { recursive: true })
+    const item = {
+      id: `item-${idx}`,
+      revision: 'r1',
+      category: 'scene',
+      sub_category: 'city',
+      sub_categories: ['city'],
+      title_zh: `矩阵场景 ${idx}`,
+      media_type: 'image',
+      media_url: `https://cdn.example/scene/matrix-${idx}.webp`,
+      variants: variant.default_variant ? [{ key: variant.default_variant, url: `https://cdn.example/scene/matrix-${idx}.webp`, format: 'webp' }] : [],
+      usages: ['preview', 'scene'],
+      surfaces: ['desktop'],
+      ...(variant.aliases !== undefined ? { aliases: variant.aliases } : {}),
+      ...(variant.default_variant !== undefined ? { default_variant: variant.default_variant } : {}),
+    }
+    writeFileSync(join(caseAssetsDir, 'public-catalog.json'), JSON.stringify({
+      origin: 'https://gateway.example',
+      etag: `"m-${idx}"`,
+      data: {
+        version: 'b'.repeat(64),
+        collections: [],
+        categories: [{ id: 'scene', zh: '场景', en: 'Scene', sub_categories: [{ id: 'city', zh: '城市', en: 'City' }] }],
+        items: [item],
+      },
+    }))
+    process.env.DSH_HOME = caseDir
+    const caseTools = new Map()
+    apply({
+      tools: { register: (tool) => caseTools.set(tool.name, tool) },
+      systemPrompt: { section() {} },
+    }, { catalogGatewayUrl: 'https://gateway.example' })
+    const searchRes = await caseTools.get('assets_search').execute({ include_cloud: true, type: 'scene', query: '' })
+    assertLosslessJson(searchRes, `assets_search matrix-${idx}`)
+  }
+})

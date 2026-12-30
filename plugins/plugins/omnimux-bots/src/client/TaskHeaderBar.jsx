@@ -16,7 +16,7 @@ import {
 } from './worker-dock-helpers.js'
 import { ApprovalRejectEditor } from './AttentionInbox.jsx'
 import { FirstRunBootCard, shouldShowFirstRunBoot } from './FirstRunBootCard.jsx'
-import { focusFirstFocusable, isImeComposing, trapDialogFocus } from './a11y-helpers.js'
+import { containsNode, focusFirstFocusable, isImeComposing, trapDialogFocus } from './a11y-helpers.js'
 import { TaskReportModal, errorKey } from './commands.jsx'
 import {
   approvalsForChat,
@@ -287,7 +287,7 @@ function useGestureHold(items, getId, active = true, scopeKey = '') {
     onPointerCancel: () => { flagsRef.current.pointer = false; updateHolding() },
     onFocusCapture: () => { flagsRef.current.focus = true; updateHolding() },
     onBlurCapture: event => {
-      if (!event.currentTarget?.contains?.(event.relatedTarget)) {
+      if (!containsNode(event.currentTarget, event.relatedTarget)) {
         flagsRef.current.focus = false
         updateHolding()
       }
@@ -385,7 +385,7 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
     const onPointerDown = event => {
       if (reportTask) return
       const target = event.target
-      if (popoverRef.current?.contains(target) || triggerRef.current?.contains(target)) return
+      if (containsNode(popoverRef.current, target) || containsNode(triggerRef.current, target)) return
       setPopoverOpen(false)
     }
     window.addEventListener('resize', updatePos)
@@ -989,7 +989,7 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
       const doc = dockPopoverRef.current?.ownerDocument ?? document
       const active = doc?.activeElement
       if (event.key === 'Tab') {
-        if (openerModeRef.current === 'press' || openerModeRef.current === 'key' || dockPopoverRef.current?.contains(active)) {
+        if (openerModeRef.current === 'press' || openerModeRef.current === 'key' || containsNode(dockPopoverRef.current, active)) {
           trapDialogFocus(dockPopoverRef.current, event)
         }
         return
@@ -1008,7 +1008,7 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
       event.stopPropagation()
       const activeOutsideFocused = Boolean(
         active
-        && !dockPopoverRef.current?.contains(active)
+        && !containsNode(dockPopoverRef.current, active)
         && active !== pillRef.current
         && active !== doc?.body
         && active !== doc?.documentElement,
@@ -1022,7 +1022,7 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
     }
     const onPointerDown = event => {
       const target = event.target
-      if (dockPopoverRef.current?.contains(target) || pillRef.current?.contains(target)) return
+      if (containsNode(dockPopoverRef.current, target) || containsNode(pillRef.current, target)) return
       clearHoverTimers()
       setOpener(null)
       setOpenSteerTaskId(null)

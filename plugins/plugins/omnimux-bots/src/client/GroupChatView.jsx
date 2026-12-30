@@ -7,7 +7,7 @@ import {
   MarkdownText, UserMessageBubble,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { mentionSpans, speakerOf } from '../vendor/mentions.js'
-import { focusFirstFocusable, isImeComposing, trapDialogFocus } from './a11y-helpers.js'
+import { containsNode, focusFirstFocusable, isImeComposing, trapDialogFocus } from './a11y-helpers.js'
 import { ApprovalRejectEditor } from './AttentionInbox.jsx'
 import { BotAvatar } from './avatar-art.jsx'
 import { errorKey } from './commands.jsx'
@@ -1126,7 +1126,7 @@ export function GroupChatView({
       membersTriggerRef.current?.focus?.()
     }
     const onPointerDown = event => {
-      if (membersPopoverRef.current?.contains(event.target) || membersTriggerRef.current?.contains(event.target)) return
+      if (containsNode(membersPopoverRef.current, event.target) || containsNode(membersTriggerRef.current, event.target)) return
       setMembersOpen(false)
     }
     window.addEventListener('resize', update)

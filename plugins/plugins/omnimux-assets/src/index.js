@@ -13,7 +13,7 @@ import { mountGenerationIngest } from './generation-ingest.js'
 import { createImageIngest } from './image-ingest.js'
 import { createLibraryMediaProvider } from './media-provider.js'
 import { resolveAssetLocalVideo, resolveAssetManagedMedia } from './resolve-local-video.js'
-import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, objectParams } from '../lib/host-kit.js'
+import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, objectParams, sanitizeLosslessJson } from '../lib/host-kit.js'
 
 export { formatAssetUri, isAssetUri, parseAssetUri, resolveAssetUri, toAssetUri, createFallbackDefineTool }
 
@@ -354,10 +354,10 @@ export function apply(ctx, config) {
       const scope = safeArgs.scope
       if (scope === 'assets') {
         const type = typeof safeArgs.type === 'string' && safeArgs.type.trim() !== '' ? safeArgs.type.trim() : ''
-        return { assets: library.list(type ? { type } : {}) }
+        return sanitizeLosslessJson({ assets: library.list(type ? { type } : {}) })
       }
       if (scope === 'mappings') {
-        return { mappings: mappings.list() }
+        return sanitizeLosslessJson({ mappings: mappings.list() })
       }
       if (scope === 'mapping_files') {
         const id = typeof safeArgs.mapping_id === 'string' ? safeArgs.mapping_id : ''
@@ -365,11 +365,11 @@ export function apply(ctx, config) {
         const mapping = mappings.get(id)
         if (!mapping) throw new AssetsError('mapping-not-found', `no mapping ${id}`)
         const files = mappings.readScan(id) ?? []
-        return { mapping: mappings.getView(id), files }
+        return sanitizeLosslessJson({ mapping: mappings.getView(id), files })
       }
       if (scope === 'artifacts') {
         const type = typeof safeArgs.type === 'string' && safeArgs.type.trim() !== '' ? safeArgs.type.trim() : ''
-        return { artifacts: artifacts.list(type ? { type } : {}) }
+        return sanitizeLosslessJson({ artifacts: artifacts.list(type ? { type } : {}) })
       }
       throw new AssetsError('invalid-scope', `unknown scope ${String(scope)}; expected one of: assets, mappings, mapping_files, artifacts`)
     },
@@ -435,13 +435,13 @@ export function apply(ctx, config) {
           }
         }
       }
-      return {
+      return sanitizeLosslessJson({
         assets: localAssets,
         ...(cloudAssets.length > 0 ? { cloud_assets: cloudAssets } : {}),
         ...(cloudSearched ? { cloud_total: cloudTotal } : {}),
         ...(cloudFacets ? { cloud_facets: cloudFacets } : {}),
         ...(cloudError ? { cloud_error: cloudError } : {}),
-      }
+      })
     },
   })
 
@@ -482,7 +482,7 @@ export function apply(ctx, config) {
             at: Date.now(),
           },
         })
-        return { ok: true, asset }
+        return sanitizeLosslessJson({ ok: true, asset })
       } catch (error) {
         // 用途拒绝发生在任何暂存动作之前：此时再跑一遍清扫毫无意义，而且会把
         // 别的在途或过期暂存切片当成「崩溃残留」扫掉——调用方已批准 0 磁盘变更。
@@ -511,7 +511,7 @@ export function apply(ctx, config) {
         const id = typeof args.id === 'string' ? args.id : ''
         const asset = library.getView(id)
         if (!asset) throw new AssetsError('asset-not-found', `no asset ${id}`)
-        return { asset }
+        return sanitizeLosslessJson({ asset })
       },
     })
   )
@@ -554,11 +554,11 @@ export function apply(ctx, config) {
           description: safeArgs.description,
           tags: safeArgs.tags,
         })
-        return {
+        return sanitizeLosslessJson({
           ok: true,
           asset: promoted.asset,
           ...(promoted.alreadyPromoted ? { already_promoted: true } : {}),
-        }
+        })
       }
       const name = typeof safeArgs.name === 'string' ? safeArgs.name : ''
       const type = typeof safeArgs.type === 'string' ? safeArgs.type : 'custom'
@@ -567,7 +567,7 @@ export function apply(ctx, config) {
       const files = Array.isArray(safeArgs.files) ? await resolveAssetInputFiles(safeArgs.files, ctx) : []
       const asset = await library.add({ name, type, description, tags, files })
       emitChanged('create', asset)
-      return { ok: true, asset }
+      return sanitizeLosslessJson({ ok: true, asset })
     },
   })
 
@@ -620,7 +620,7 @@ export function apply(ctx, config) {
           at: Date.now(),
         },
       })
-      return { ok: true, asset }
+      return sanitizeLosslessJson({ ok: true, asset })
     },
   })
 
@@ -659,7 +659,7 @@ export function apply(ctx, config) {
           at: Date.now(),
         },
       })
-      return { ok: true, id: existing.id, deleted: true }
+      return sanitizeLosslessJson({ ok: true, id: existing.id, deleted: true })
     },
   })
 
@@ -698,7 +698,7 @@ export function apply(ctx, config) {
           at: Date.now(),
         },
       })
-      return { artifact }
+      return sanitizeLosslessJson({ artifact })
     },
   })
 }

@@ -42,6 +42,23 @@ export function focusFirstFocusable(containerEl) {
 }
 
 /**
+ * Safe cross-realm `Node.prototype.contains` check. Returns `false` instead
+ * of throwing `TypeError` when `target` is `null`, `window`, or any non-Node
+ * `EventTarget`.
+ */
+export function containsNode(container, target) {
+  if (!container || typeof container.contains !== 'function') return false
+  if (!target || typeof target !== 'object') return false
+  const ownerNodeCtor = container.ownerDocument?.defaultView?.Node ?? globalThis.Node
+  if (typeof ownerNodeCtor === 'function') {
+    if (!(target instanceof ownerNodeCtor)) return false
+  } else if (typeof target.nodeType !== 'number') {
+    return false
+  }
+  return Boolean(container.contains(target))
+}
+
+/**
  * Keeps Tab / Shift+Tab focus cycling inside a portaled dialog container.
  */
 export function trapDialogFocus(containerEl, event) {
@@ -55,14 +72,14 @@ export function trapDialogFocus(containerEl, event) {
   const last = items[items.length - 1]
   const active = containerEl.ownerDocument?.activeElement ?? globalThis.document?.activeElement
   if (event.shiftKey) {
-    if (!containerEl.contains(active) || active === first) {
+    if (!containsNode(containerEl, active) || active === first) {
       event.preventDefault()
       last.focus?.()
       return true
     }
     return false
   }
-  if (!containerEl.contains(active) || active === last) {
+  if (!containsNode(containerEl, active) || active === last) {
     event.preventDefault()
     first.focus?.()
     return true

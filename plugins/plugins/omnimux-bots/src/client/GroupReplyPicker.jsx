@@ -2,7 +2,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Button, createPortalSafe } from 'dsh-ui-kit/controls'
 import { IconChevronDownOutlineRegular, IconUsersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
-import { isImeComposing } from './a11y-helpers.js'
+import { containsNode, isImeComposing } from './a11y-helpers.js'
 import { BotAvatar } from './avatar-art.jsx'
 import { registerRoomReplyHandler } from './RoomMentionTrigger.jsx'
 import { roomForComposerSession } from './store.js'
@@ -176,7 +176,7 @@ export function GroupReplyPicker({
       }
     }
     const onPointerDown = event => {
-      if (popoverRef.current?.contains(event.target) || triggerRef.current?.contains(event.target)) return
+      if (containsNode(popoverRef.current, event.target) || containsNode(triggerRef.current, event.target)) return
       setOpen(false)
     }
     document.addEventListener('keydown', onKeyDown, true)

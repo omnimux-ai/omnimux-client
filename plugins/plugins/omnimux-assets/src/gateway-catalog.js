@@ -188,7 +188,9 @@ function projectSnapshot(data, origin, bundledManifest) {
       tags: Array.isArray(item.tags) ? item.tags : [],
       media_type: item.media_type, media_url: loc(item.media_url) || defaults?.url || '',
       cover_url: loc(item.cover_url), thumb_url: loc(item.thumb_url),
-      usages: item.usages, variants, default_variant: item.default_variant, aliases: item.aliases,
+      usages: item.usages, variants,
+      ...(item.default_variant !== undefined ? { default_variant: item.default_variant } : {}),
+      ...(item.aliases !== undefined ? { aliases: item.aliases } : {}),
       meta,
     }
     index.set(row.id, row)

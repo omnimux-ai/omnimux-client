@@ -4,7 +4,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button, IconCheckOutline16, createPortalSafe } from 'dsh-ui-kit/controls'
-import { focusFirstFocusable, isImeComposing, stepMenuFocus } from './a11y-helpers.js'
+import { containsNode, focusFirstFocusable, isImeComposing, stepMenuFocus } from './a11y-helpers.js'
 import { countActiveSidebarFilters } from './sidebar-order.js'
 
 const SORT_CHOICES = Object.freeze([
@@ -138,7 +138,7 @@ export function BotSidebarOptionsMenu({
     }
     const onPointerDown = event => {
       const target = event?.target
-      if (menuRef.current?.contains(target) || anchorRef?.current?.contains(target)) return
+      if (containsNode(menuRef.current, target) || containsNode(anchorRef?.current, target)) return
       onCloseRef.current?.()
     }
     const onResize = () => setPos(computeOptionsMenuPosition(anchorRef?.current, menuRef.current))

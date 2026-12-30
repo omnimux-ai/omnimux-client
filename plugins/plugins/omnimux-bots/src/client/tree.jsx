@@ -19,7 +19,7 @@ import { AttentionInbox } from './AttentionInbox.jsx'
 import { BotTemplatesDialog } from './BotTemplatesDialog.jsx'
 import { BotFormModal, CommandError, CreateDialog, DeleteBotConfirmModal, DeleteGroupConfirmModal, GroupFormModal, SectionFormModal, SectionMembersModal, useBotCommand } from './commands.jsx'
 import { SidebarContextMenu } from './SidebarContextMenu.jsx'
-import { focusFirstFocusable, isImeComposing, stepMenuFocus, trapDialogFocus } from './a11y-helpers.js'
+import { containsNode, focusFirstFocusable, isImeComposing, stepMenuFocus, trapDialogFocus } from './a11y-helpers.js'
 import { BOT_NAME_MAX } from '../protocol.js'
 import { TeamSettingsDialog } from './TeamSettingsDialog.jsx'
 import {
@@ -405,7 +405,7 @@ function BotRow({
       const doc = waitPopRef.current?.ownerDocument ?? document
       const active = doc?.activeElement
       if (event.key === 'Tab') {
-        if (waitOpenedByClickRef.current || waitPopRef.current?.contains(active)) {
+        if (waitOpenedByClickRef.current || containsNode(waitPopRef.current, active)) {
           trapDialogFocus(waitPopRef.current, event)
         }
         return
@@ -414,7 +414,7 @@ function BotRow({
       event.preventDefault()
       event.stopPropagation?.()
       const shouldRestore = waitOpenedByClickRef.current
-        || Boolean(waitPopRef.current?.contains(active))
+        || containsNode(waitPopRef.current, active)
         || active === waitBtnRef.current
       waitOpenedByClickRef.current = false
       setWaitOpen(false)
@@ -422,7 +422,7 @@ function BotRow({
     }
     const onPointerDown = event => {
       const target = event?.target
-      if (waitPopRef.current?.contains(target) || waitBtnRef.current?.contains(target)) return
+      if (containsNode(waitPopRef.current, target) || containsNode(waitBtnRef.current, target)) return
       setWaitOpen(false)
     }
     window.addEventListener('resize', updatePos)
@@ -957,7 +957,7 @@ export function BotTree({
     }
     const active = hoverCardActiveRef.current
     if (!active) return
-    if (event?.relatedTarget && active.anchorEl?.contains?.(event.relatedTarget)) {
+    if (containsNode(active.anchorEl, event?.relatedTarget)) {
       return
     }
     if (event?.pointerType === 'touch') {
@@ -988,7 +988,7 @@ export function BotTree({
     }
     const onMove = moveEvent => {
       const target = moveEvent?.target
-      if (hoverCardRef.current?.contains?.(target)) {
+      if (containsNode(hoverCardRef.current, target)) {
         clearHoverTimers()
         return
       }
@@ -1243,7 +1243,7 @@ export function BotTree({
     }
     const handleMouseDown = event => {
       const target = event?.target
-      if (createMenuRef.current?.contains(target) || createBtnRef.current?.contains(target)) return
+      if (containsNode(createMenuRef.current, target) || containsNode(createBtnRef.current, target)) return
       setCreateMenuOpen(false)
     }
     const handleResize = () => {
@@ -2200,7 +2200,7 @@ export function BotTree({
         dropRejected={entryDropRejected}
         onEntryDragOver={event => handleEntryDragOver(event, entry)}
         onEntryDragLeave={event => {
-          if (!event.currentTarget.contains(event.relatedTarget)) {
+          if (!containsNode(event.currentTarget, event.relatedTarget)) {
             setDropTarget(prev => ((prev?.kind === 'entry' || prev?.kind === 'rejected') && prev.key === entryKey ? null : prev))
           }
         }}
@@ -2255,7 +2255,7 @@ export function BotTree({
         dropRejected={entryDropRejected}
         onEntryDragOver={event => handleEntryDragOver(event, entry)}
         onEntryDragLeave={event => {
-          if (!event.currentTarget.contains(event.relatedTarget)) {
+          if (!containsNode(event.currentTarget, event.relatedTarget)) {
             setDropTarget(prev => ((prev?.kind === 'entry' || prev?.kind === 'rejected') && prev.key === entryKey ? null : prev))
           }
         }}
@@ -2344,7 +2344,7 @@ export function BotTree({
             onDragEnd={handleDragEndEntry}
             onDragOver={event => handleFolderDragOver(event, sec.id)}
             onDragLeave={event => {
-              if (!event.currentTarget.contains(event.relatedTarget)) {
+              if (!containsNode(event.currentTarget, event.relatedTarget)) {
                 setDropTarget(prev => (
                   (prev?.kind === 'section' && prev.id === sec.id)
                   || (prev?.kind === 'folderInside' && prev.sectionId === sec.id)
@@ -2428,7 +2428,7 @@ export function BotTree({
       onContextMenu={openBotsSectionContextMenu}
       onDragOver={event => handleNoFolderTargetDragOver(event, 'header')}
       onDragLeave={event => {
-        if (!event.currentTarget.contains(event.relatedTarget)) {
+        if (!containsNode(event.currentTarget, event.relatedTarget)) {
           setDropTarget(prev => (prev?.kind === 'header' ? null : prev))
         }
       }}
@@ -2680,7 +2680,7 @@ export function BotTree({
           data-drag-over={dropTarget?.kind === 'noFolder' ? 'true' : undefined}
           onDragOver={event => handleNoFolderTargetDragOver(event, 'noFolder')}
           onDragLeave={event => {
-            if (!event.currentTarget.contains(event.relatedTarget)) {
+            if (!containsNode(event.currentTarget, event.relatedTarget)) {
               setDropTarget(prev => (prev?.kind === 'noFolder' ? null : prev))
             }
           }}

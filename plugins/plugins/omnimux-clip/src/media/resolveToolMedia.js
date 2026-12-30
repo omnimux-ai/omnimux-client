@@ -115,6 +115,47 @@ async function hashLocalFileAsync(filePath, signal) {
   }
 }
 
+/**
+ * Wait for a writable stream backpressure drain without leaking `error`,
+ * `drain`, `close`, or `abort` listeners across repeated chunks.
+ */
+export function waitForWritableDrain(stream, signal) {
+  if (signal?.aborted) {
+    return Promise.reject(new ClipDomainError('canceled', 'Media staging was canceled.'))
+  }
+  if (stream.destroyed || stream.writableEnded) {
+    return Promise.reject(new Error('Temp media staging stream closed before draining.'))
+  }
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      stream.off('drain', onDrain)
+      stream.off('error', onError)
+      stream.off('close', onClose)
+      signal?.removeEventListener?.('abort', onAbort)
+    }
+    const onDrain = () => {
+      cleanup()
+      resolve()
+    }
+    const onError = (err) => {
+      cleanup()
+      reject(err)
+    }
+    const onClose = () => {
+      cleanup()
+      reject(new Error('Temp media staging stream closed before draining.'))
+    }
+    const onAbort = () => {
+      cleanup()
+      reject(new ClipDomainError('canceled', 'Media staging was canceled.'))
+    }
+    stream.once('drain', onDrain)
+    stream.once('error', onError)
+    stream.once('close', onClose)
+    signal?.addEventListener?.('abort', onAbort, { once: true })
+  })
+}
+
 async function materializeOpenStream(stream, { paths, expectedDigest, signal }) {
   const size = Number(stream.size ?? 0)
   if (size > MAX_MATERIALIZED_MEDIA_BYTES) {
@@ -138,10 +179,7 @@ async function materializeOpenStream(stream, { paths, expectedDigest, signal }) 
       }
       hash.update(chunk)
       if (!out.write(chunk)) {
-        await new Promise((resolve, reject) => {
-          out.once('drain', resolve)
-          out.once('error', reject)
-        })
+        await waitForWritableDrain(out, signal)
       }
     }
     out.end()

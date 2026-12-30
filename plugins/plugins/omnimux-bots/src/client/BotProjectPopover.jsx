@@ -13,7 +13,7 @@ import {
   createPortalSafe,
 } from 'dsh-ui-kit/controls'
 import { hasDesktopFilePicker, requestFilePicker } from 'dsh-ui-kit/native-file-picker'
-import { isImeComposing } from './a11y-helpers.js'
+import { containsNode, isImeComposing } from './a11y-helpers.js'
 
 function tailOfPath(dirPath) {
   const clean = String(dirPath ?? '').trim().replace(/[\\/]+$/u, '')
@@ -100,7 +100,7 @@ export function BotProjectPopover({
     }
     const onPointerDown = event => {
       const target = event?.target
-      if (popRef.current?.contains(target) || triggerRef.current?.contains(target)) return
+      if (containsNode(popRef.current, target) || containsNode(triggerRef.current, target)) return
       setOpen(false)
       setCustomMode(false)
     }
@@ -109,7 +109,7 @@ export function BotProjectPopover({
       setPos(clampPopoverPos(triggerRef.current, rect?.width || 296, rect?.height || 280))
     }
     const onScroll = event => {
-      if (popRef.current?.contains(event?.target)) return
+      if (containsNode(popRef.current, event?.target)) return
       const tr = triggerRef.current?.getBoundingClientRect?.()
       if (tr && tr.width > 0 && tr.height > 0 && (tr.bottom <= 0 || tr.top >= window.innerHeight || tr.right <= 0 || tr.left >= window.innerWidth)) {
         setOpen(false)
