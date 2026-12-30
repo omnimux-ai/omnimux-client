@@ -56,3 +56,12 @@
 - 推翻条件：任一构建、单测、Chromium 几何 E2E、真实悬停交互测试、Token/浮层/文案/决策门禁失败，或实拍截图存在裁切、双气泡、对比度不足或状态信息丢失。
 - 最小实验：先产出仓外自包含 HTML 前后对比演示并完成拷贝校验与截图目视核验，再在隔离工作树实现代码、提取真实打包样式与渲染页面跑双主题及多视口几何与悬停交互 E2E。
 - 原创与许可证声明：全部新增代码、样式、测试与规格均为本仓原创编写（AGPL-3.0），复用本仓既有 Radix `@openreel/ui` 与 Lucide 图标组件，未复制第三方闭源代码或资产。
+
+## 回归验证
+
+### 简易模式空包裹占位与下拉状态属性
+
+- 输入范围：独立评审阶段针对 PR 候选分支（非全屏 `760px` / `1040px` / `390px` 视口）发现的 5 项问题（空时间轴下 `proOnly` 禁用包裹、窄栏导入按钮宽度、下拉/气泡触发器 `data-state`、长提示截断与 `prefers-reduced-motion: reduce` 动画抑制）。
+- 性质：简易模式隐藏 `proOnly` 禁用包裹不产生多余间距；导入按钮无横向溢出；菜单展开期间触发器保留 `data-state="open"`；长提示完整换行不截断；减弱动效模式下提示框 `animationName` 为 `none`。
+- 原回归：`plugins/plugins/omnimux-clip/src/client/apple-hig-clip.test.js`
+- 覆盖边界：本 PR 为新功能分支，上述问题均在合并前独立评审中拦截并就地修复。`apple-hig-clip.test.js` 在静态层验证 `splitShortcutLabel`、`data-clip-pro-only`、`clip-tooltip-anchor`、`animation: none` 与 `OpenReelStudioTab` / `ClipStage` 解耦；运行时几何溢出、`data-state="open"`、简单模式隐藏包裹与真实动画计算值由新增端到端用例 `plugins/plugins/omnimux-clip/tests/e2e/nonfullscreen-icon-tooltips.e2e.test.mjs` 实跑通过（撤回单点断言复验未在合入前单独执行，已通过提交前实跑与二次独立评审把关）。
