@@ -65,12 +65,12 @@ const LEGACY_AGENT_TOOL_NAMES = [
   'canvas_get_table_node', 'canvas_write_table_node',
   'workflow_connect', 'workflow_create', 'workflow_disconnect', 'workflow_execution_control',
   'workflow_list', 'workflow_node_add', 'workflow_node_remove', 'workflow_node_update',
-  'workflow_page', 'workflow_run', 'workflow_snapshot',
+  'workflow_page', 'workflow_run', 'workflow_snapshot', 'workflow_templates',
 ];
 const LEGACY_WORKFLOW_TOOL_NAMES = [
   'workflow_connect', 'workflow_create', 'workflow_disconnect', 'workflow_execution_control',
   'workflow_list', 'workflow_node_add', 'workflow_node_remove', 'workflow_node_update',
-  'workflow_page', 'workflow_run', 'workflow_snapshot',
+  'workflow_page', 'workflow_run', 'workflow_snapshot', 'workflow_templates',
 ];
 
 function makeHarness({ gatewayLatency = { minLatencyMs: 10, maxLatencyMs: 30 }, catalog = null, gateway } = {}) {
@@ -199,6 +199,7 @@ test('agent seats register the fourteen tools + workflow:ops prompt section', ()
         'workflow_page',
         'workflow_run',
         'workflow_snapshot',
+        'workflow_templates',
       ],
     );
     const manifest = JSON.parse(readFileSync(new URL('../../dsh.manifest.json', import.meta.url), 'utf8'));
@@ -207,7 +208,7 @@ test('agent seats register the fourteen tools + workflow:ops prompt section', ()
       h.tools.map(({ name }) => name).sort(),
       'manifest tool names must match the actual Host registrations',
     );
-    assert.equal(h.tools.length, 14);
+    assert.equal(h.tools.length, 15);
     assert.deepEqual(
       h.tools.map((t) => t.name).filter((name) => name !== 'workflow_director').sort(),
       LEGACY_AGENT_TOOL_NAMES,
@@ -749,9 +750,10 @@ test('pinned schemas: workflow_* tool names and parameter contracts remain equal
       'workflow_page',
       'workflow_run',
       'workflow_snapshot',
+      'workflow_templates',
     ]);
 
-    assert.equal(names.length, 12);
+    assert.equal(names.length, 13);
     assert.deepEqual(names.filter((name) => name !== 'workflow_director'), LEGACY_WORKFLOW_TOOL_NAMES);
 
     const toolMap = new Map(workflowTools.map((t) => [t.name, t]));
