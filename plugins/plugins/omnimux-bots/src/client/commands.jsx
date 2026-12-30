@@ -799,21 +799,6 @@ export function BotFormModal({
         )}
 
         <div className="omx-bot-advanced-panel" hidden={!advancedOpen}>
-          {!isEdit && !selectedTemplate && (
-            <div className="omx-bot-switch-row omx-bot-readonly-start-row">
-              <div className="omx-bot-switch-meta">
-                <span className="omx-bot-switch-title">{t('readOnlyStartTitle')}</span>
-                <span className="omx-bot-switch-hint">{t('readOnlyStartHint')}</span>
-              </div>
-              <Switch
-                checked={readOnlyStart}
-                onChange={handleReadOnlyStartToggle}
-                label={t('readOnlyStartTitle')}
-                disabled={busy}
-              />
-            </div>
-          )}
-
           <InputField
             label={t('role')}
             placeholder={t('rolePlaceholder')}
@@ -839,6 +824,21 @@ export function BotFormModal({
               disabled={mainSwitchDisabled}
             />
           </div>
+
+          {!isEdit && !selectedTemplate && (
+            <div className="omx-bot-switch-row omx-bot-readonly-start-row">
+              <div className="omx-bot-switch-meta">
+                <span className="omx-bot-switch-title">{t('readOnlyStartTitle')}</span>
+                <span className="omx-bot-switch-hint">{t('readOnlyStartHint')}</span>
+              </div>
+              <Switch
+                checked={readOnlyStart}
+                onChange={handleReadOnlyStartToggle}
+                label={t('readOnlyStartTitle')}
+                disabled={busy}
+              />
+            </div>
+          )}
 
           <div className="omx-bot-switch-row">
             <div className="omx-bot-switch-meta">

@@ -315,6 +315,10 @@ async function verifyFirstBotPrivacyBlocked(page: Page): Promise<void> {
 
   const modal = page.locator('[role="dialog"]').last()
   await modal.waitFor({ state: 'visible', timeout: 10_000 })
+  const advToggle = modal.locator('.omx-bot-advanced-toggle').first()
+  if ((await advToggle.count()) > 0 && (await advToggle.getAttribute('aria-expanded')) !== 'true') {
+    await advToggle.click()
+  }
   const privacySwitch = modal.locator('[role="switch"][aria-label="隐私模式"], [role="switch"][aria-label="Private mode"]').first()
   await privacySwitch.waitFor({ state: 'visible', timeout: 10_000 })
   assert.equal(await privacySwitch.isDisabled(), true, 'First-Bot private switch must be disabled')

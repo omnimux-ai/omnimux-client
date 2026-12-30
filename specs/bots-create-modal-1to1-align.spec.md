@@ -93,6 +93,14 @@
 - 撤回后失败：此前独立模板表含 `'teal'`/`'indigo'`/`'amber'` 时运行 `node --test --test-name-pattern="BotFormModal converged layout" src/client/create-bot-1to1-align.e2e.test.js`，退出码 `1`（模板颜色不在 `DEFAULT_BOT_COLORS`）。
 - 恢复后通过：收口复用 `src/templates.js` 并保持全部模板颜色在白名单内，运行同一命令退出码 `0`（`pass 1 / fail 0`）。
 
+### 高级选项开关顺序恢复（主 Bot 开关先于默认只读起步）
+
+- 输入范围：存在仅含 `hidden: true` 成员的快照，通过空态 `自定义创建` 打开新建模式 `BotFormModal`，校验首个 `[role="switch"]` 的 `aria-checked` 状态。
+- 性质：非编辑且未套用模板的新建模式下，`.omx-bot-advanced-panel` 内必须先渲染主 Bot 开关（`mainBot`）再渲染默认只读起步开关（`readOnlyStart`），与 `origin/main` 开关顺序一致，确保仅有隐藏 Bot 时主 Bot 开关默认处于开启态且可被首个开关断言命中。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js`
+- 撤回后失败：当 `commands.jsx` 将 `!isEdit && !selectedTemplate` 的 `readOnlyStart` 开关置于 `mainBot` 之前时，运行 `node --test --test-name-pattern="only-hidden bots" plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js` 退出码 `1`（`AssertionError: 'false' !== 'true'`）。
+- 恢复后通过：将 `readOnlyStart` 开关移回 `mainBot` 与 `privacyMode` 之间并重新构建后，运行 `bot-team-ui.e2e.test.js`、`templates-first-run.e2e.test.js` 与 `create-bot-1to1-align.e2e.test.js` 全部 `58/58` 通过（退出码 `0`）。
+
 ## 旧标准变更
 
 由于新建 Bot 弹窗从平铺表单收敛为 1:1 极简主面板，并替换为头像浮层、三栏智能体选择器与项目关联胶囊，以下既有测试断言按新交互同步更新：
@@ -129,7 +137,7 @@
   - 变更理由与新证据：同步改为点击 `button[aria-label="智能体"]` 并校验 `.omx-agent-picker-popover[role="dialog"]`。
 - `app/dsh-desktop-next/e2e/support/bots-m5-flow.ts` :: `*`
   - 原断言：直接点击隐私开关并校验 `[aria-label="工作目录"]` 禁用与弹窗根节点权限菜单。
-  - 变更理由与新证据：同步改为先展开 `.omx-bot-advanced-toggle`，核对 `.omx-project-pill-dashed` 并通过 `.omx-agent-picker-popover` 校验隐私 Bot 禁用 `danger-full-access`。
+  - 变更理由与新证据：同步在 `verifyFirstBotPrivacyBlocked` 与 Step 1 中均先展开 `.omx-bot-advanced-toggle` 再查找隐私开关，核对 `.omx-project-pill-dashed` 并通过 `.omx-agent-picker-popover` 校验隐私 Bot 禁用 `danger-full-access`。
 - `plugins/plugins/omnimux-bots/src/client/templates-first-run.e2e.test.js` :: `BotFormModal does not re-apply cleared template when bots list updates`
   - 原断言：清空已套用模板后断言 `.omx-bot-template-banner` 仍存在且 `data-has-template="false"`。
   - 变更理由与新证据：收敛后空白新建态不渲染顶部模板横幅（模板入口移至底部幽灵按钮 `.omx-bot-templates-btn`），清空模板后断言 `.omx-bot-template-banner` 已卸载为 `null`；模板防重套用核心契约不变，已复验通过。
