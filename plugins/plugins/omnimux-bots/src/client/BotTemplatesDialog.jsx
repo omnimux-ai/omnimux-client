@@ -64,11 +64,6 @@ export function BotTemplatesDialog({
     return groups
   }, [filtered])
 
-  const existingNames = useMemo(
-    () => new Set((existingBots ?? []).map(b => String(b?.name ?? '').trim().toLowerCase()).filter(Boolean)),
-    [existingBots],
-  )
-
   function clearFilters() {
     setCategory('all')
     setQuery('')
@@ -260,12 +255,6 @@ export function BotTemplatesDialog({
               <p className="omx-tpl-readonly-note" role="note">
                 {t('templatesReadOnlyNotice')}
               </p>
-
-              {existingNames.has(String(selected.name).trim().toLowerCase()) && (
-                <p className="omx-bot-caption">
-                  {t('duplicateBotNameHint', { name: selected.name })}
-                </p>
-              )}
             </div>
           ) : (
             <div className="omx-tpl-empty">

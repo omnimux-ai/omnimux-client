@@ -140,7 +140,10 @@ async function mountRuntime(ctx, domain, options = {}) {
   const { snapshot } = snapshotRuntime
   const firstRunTracker = createFirstRunTracker({
     ownerOf: sid => owned.get(sid),
-    onCompleteFirstRun: botId => serialize(() => services.roster?.completeFirstRun?.(botId)),
+    onCompleteFirstRun: botId => {
+      if (closing || quarantined) return undefined
+      return serialize(() => services.roster?.completeFirstRun?.(botId))
+    },
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
   const offPreviewEvent = typeof ctx.on === 'function'

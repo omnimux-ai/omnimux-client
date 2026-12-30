@@ -21,9 +21,9 @@ const NON_CLEAN_TURN_REASONS = new Set([
  */
 export function isKickoffOrInternalUserMessage(eventData, bot) {
   if (!eventData || typeof eventData !== 'object') return false
-  const source = eventData.source
+  const source = eventData.source ?? eventData.message?.source
   if (source && typeof source === 'object') {
-    if (source.kind === BOTS_SOURCE_KIND && source.role === 'kickoff') return true
+    if (source.kind === BOTS_SOURCE_KIND) return true
     if (isContextOnlySource(source) || isSilentBotSource(source) || isClockSource(source)) return true
     const kickoffReqId = bot?.firstRunKickoff?.requestId
     if (kickoffReqId && (source.idempotencyKey === kickoffReqId || source.rpcId === kickoffReqId)) {
@@ -104,20 +104,25 @@ export function createFirstRunTracker({ ownerOf, onCompleteFirstRun, warn } = {}
     }
 
     if (event.type === 'turn/cancelled' || event.type === 'turn/error') {
-      activeTurns.delete(sid)
+      const prev = activeTurns.get(sid)
+      activeTurns.set(sid, { ...(prev ?? {}), aborted: true })
       return
     }
 
     if (event.type === 'turn/end') {
       const entry = activeTurns.get(sid)
       activeTurns.delete(sid)
+      if (entry?.aborted === true) return
       const hasOwnerMessage = entry ? entry.hasOwnerMessage : scanTurnForOwnerMessage(session, owner.bot)
       if (!hasOwnerMessage || !isCleanFirstRunTurnEnd(event)) return
       const botId = owner.bot.id
       if (completingBots.has(botId) || typeof onCompleteFirstRun !== 'function') return
       completingBots.add(botId)
       void Promise.resolve()
-        .then(() => onCompleteFirstRun(botId))
+        .then(() => {
+          if (disposed) return undefined
+          return onCompleteFirstRun(botId)
+        })
         .catch(err => warn?.('omnimux-bots: failed to exit first-run state', err))
         .finally(() => {
           completingBots.delete(botId)

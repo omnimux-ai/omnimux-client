@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Badge, Button, IconButton, IconCloseOutline16 } from 'dsh-ui-kit/controls'
 import { botTemplate, localizeTemplate } from '../templates.js'
 import { BotAvatar } from './avatar-art.jsx'
@@ -36,35 +36,53 @@ export function FirstRunBootCard({
   t,
   lang,
 }) {
-  const [retrying, setRetrying] = useState(false)
-  const [retryError, setRetryError] = useState()
+  const [retryingBotId, setRetryingBotId] = useState(null)
+  const [retryErrorState, setRetryErrorState] = useState(null)
   const [hintDismissedFor, setHintDismissedFor] = useState(null)
+  const mountedRef = useRef(true)
+  const botIdRef = useRef(bot?.id ?? null)
+  botIdRef.current = bot?.id ?? null
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   if (!bot || bot.firstRun !== true) return null
 
   const activeLang = lang ?? (typeof document !== 'undefined' ? document.documentElement?.lang : 'zh')
   const kickoff = bot.firstRunKickoff
   const status = kickoff?.status ?? 'sent'
-  const isGenerating = sessionStatus?.state === 'running' || sessionStatus?.status === 'running'
+  const isGenerating = sessionStatus?.running === true
   const hasPreview = Boolean(String(activity?.lastMessagePreview ?? '').trim())
   const showFullBoot = status === 'pending' || status === 'failed' || (status === 'sent' && isGenerating && !hasPreview)
+
+  const retrying = retryingBotId === bot.id
+  const retryError = retryErrorState?.botId === bot.id ? retryErrorState.code : undefined
 
   const tpl = bot.templateId ? localizeTemplate(botTemplate(bot.templateId), activeLang) : undefined
 
   async function handleRetry() {
     if (retrying || readOnly) return
-    setRetrying(true)
-    setRetryError(undefined)
+    const targetBotId = bot.id
+    setRetryingBotId(targetBotId)
+    setRetryErrorState(prev => (prev?.botId === targetBotId ? null : prev))
     try {
       if (typeof botsClient?.retryKickoff === 'function') {
-        await botsClient.retryKickoff(bot.id)
+        await botsClient.retryKickoff(targetBotId)
       } else if (typeof botsClient?.run === 'function') {
-        await botsClient.run({ action: 'retryKickoff', botId: bot.id })
+        await botsClient.run({ action: 'retryKickoff', botId: targetBotId })
       }
     } catch (cause) {
-      setRetryError(cause?.code ?? 'failedAction')
+      if (mountedRef.current && botIdRef.current === targetBotId) {
+        setRetryErrorState({ botId: targetBotId, code: cause?.code ?? 'failedAction' })
+      }
     } finally {
-      setRetrying(false)
+      if (mountedRef.current) {
+        setRetryingBotId(prev => (prev === targetBotId ? null : prev))
+      }
     }
   }
 

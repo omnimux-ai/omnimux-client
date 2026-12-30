@@ -319,6 +319,152 @@ test('FirstRunBootCard renders pending, failed with retryKickoff, compact sent h
   assert.equal(dom.window.document.body.textContent.includes('·'), false)
 })
 
+test('FirstRunBootCard honors boolean sessionStatus.running and isolates retry errors across Bot switches', async t => {
+  const { dom, React, root, mod } = setupDom(t)
+  const tZh = makeT(mod.zh)
+  const statusStore = makeStore(new Map([['s-gen', { running: true }]]))
+  const botsStore = makeStore({
+    phase: 'ready',
+    bots: [
+      {
+        id: 'b-gen',
+        name: '脚本编导',
+        sessionId: 's-gen',
+        color: 'orange',
+        firstRun: true,
+        firstRunKickoff: { status: 'sent', requestId: 'kickoff:b-gen:1', updatedAt: 1 },
+        segments: [],
+        tasks: [],
+      },
+      {
+        id: 'b-fail-a',
+        name: 'Bot A',
+        sessionId: 's-a',
+        color: 'cyan',
+        firstRun: true,
+        firstRunKickoff: { status: 'failed', error: 'A failure', requestId: 'kickoff:b-a:1', updatedAt: 1 },
+        segments: [],
+        tasks: [],
+      },
+      {
+        id: 'b-fail-b',
+        name: 'Bot B',
+        sessionId: 's-b',
+        color: 'blue',
+        firstRun: true,
+        firstRunKickoff: { status: 'failed', error: 'B failure', requestId: 'kickoff:b-b:1', updatedAt: 1 },
+        segments: [],
+        tasks: [],
+      },
+    ],
+    mainBotIds: ['b-gen'],
+    sections: [],
+    rooms: [],
+    approvals: [],
+    pausedWorks: [],
+    tasks: [],
+    works: [],
+    botActivity: {},
+    readOnly: false,
+  })
+  const botsClient = {
+    subscribe: () => () => {},
+    getSnapshot: () => botsStore.get(),
+    retryKickoff: async () => {
+      throw Object.assign(new Error('network error'), { code: 'unavailable' })
+    },
+  }
+
+  // sent + running: true + empty preview keeps full 3-step boot card visible
+  await React.act(async () => {
+    root.render(React.createElement(mod.TaskActionDock, {
+      t: tZh,
+      sessionId: 's-gen',
+      useBots: botsStore.useStore,
+      useSessionStatus: statusStore.useStore,
+      botsClient,
+    }))
+  })
+  assert.equal(dom.window.document.querySelector('.omx-first-run-card')?.getAttribute('data-omx-first-run-state'), 'pending')
+
+  // Once running flips false, compact hint replaces boot card
+  await React.act(async () => { statusStore.set(new Map([['s-gen', { running: false }]])) })
+  assert.equal(dom.window.document.querySelector('.omx-first-run-card'), null)
+  assert.ok(dom.window.document.querySelector('.omx-first-run-hint'))
+
+  // Trigger retry error on Bot A, then switch to Bot B -> error must not leak
+  await React.act(async () => {
+    root.render(React.createElement(mod.TaskActionDock, {
+      t: tZh,
+      sessionId: 's-a',
+      useBots: botsStore.useStore,
+      useSessionStatus: statusStore.useStore,
+      botsClient,
+    }))
+  })
+  const retryBtn = [...dom.window.document.querySelectorAll('.omx-first-run-card button')].find(b => b.textContent.trim() === '重新尝试')
+  await React.act(async () => { retryBtn.click() })
+  await React.act(async () => { await new Promise(r => setImmediate(r)) })
+  assert.match(dom.window.document.querySelector('.omx-first-run-error-text').textContent, /暂不可用/)
+
+  await React.act(async () => {
+    root.render(React.createElement(mod.TaskActionDock, {
+      t: tZh,
+      sessionId: 's-b',
+      useBots: botsStore.useStore,
+      useSessionStatus: statusStore.useStore,
+      botsClient,
+    }))
+  })
+  assert.equal(dom.window.document.querySelector('.omx-first-run-error-text').textContent, 'B failure')
+})
+
+test('BotFormModal does not re-apply cleared template when bots list updates', async t => {
+  const { dom, React, root, mod } = setupDom(t)
+  const tZh = makeT(mod.zh)
+  const tpl = {
+    id: 'viral-script-editor',
+    category: 'creative',
+    name: '爆款脚本编导',
+    role: '脚本编导',
+    avatar: 'g1:flame.headphones.none.focus',
+    color: 'orange',
+    watches: '参考视频',
+    does: '输出脚本草稿',
+    reports: '在本对话汇报',
+    readOnlyDefault: true,
+  }
+  const baseProps = {
+    open: true,
+    mode: 'create',
+    initialTemplate: tpl,
+    onOpenTemplates: () => {},
+    workspaces: [{ value: 'ws-team', label: 'Team' }],
+    readCatalogs: async () => ({ models: [], agentPresets: [], permissions: { options: [] } }),
+    run: async () => ({ botId: 'b-new', sessionId: 's-new' }),
+    t: tZh,
+    onClose: () => {},
+    onSaved: () => {},
+  }
+  await React.act(async () => {
+    root.render(React.createElement(mod.BotFormModal, { ...baseProps, bots: [] }))
+  })
+  const clearBtn = [...dom.window.document.querySelectorAll('button')].find(b => b.textContent.trim() === '清空')
+  await React.act(async () => { clearBtn.click() })
+  const textarea = dom.window.document.querySelector('textarea')
+  await React.act(async () => { setNativeValue(dom.window, textarea, '自定义定位') })
+
+  // Re-render with updated bots array while parent still passes initialTemplate
+  await React.act(async () => {
+    root.render(React.createElement(mod.BotFormModal, {
+      ...baseProps,
+      bots: [{ id: 'b-other', name: '其他助理' }],
+    }))
+  })
+  assert.equal(dom.window.document.querySelector('textarea').value, '自定义定位')
+  assert.equal(dom.window.document.querySelector('.omx-bot-template-banner').getAttribute('data-has-template'), 'false')
+})
+
 test('BotTemplatesDialog toggles narrow drilldown state and BotFormModal blocks duplicate Bot names', async t => {
   const { dom, React, root, mod } = setupDom(t)
   const tZh = makeT(mod.zh)

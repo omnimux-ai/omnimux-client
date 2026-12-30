@@ -249,7 +249,7 @@ export function createRosterService(ctx, {
           throw new BotError('invalid', `Unknown Bot template "${String(input.templateId).slice(0, 64)}".`)
         }
       }
-      const enableFirstRun = input.firstRun === true || Boolean(template)
+      const enableFirstRun = input.firstRun !== undefined ? input.firstRun === true : Boolean(template)
       const effectiveRole = input.role !== undefined ? input.role : template?.role
       const effectiveColorInput = input.color !== undefined ? input.color : template?.color
       const effectiveAvatarInput = input.avatar !== undefined
@@ -516,7 +516,7 @@ export function createRosterService(ctx, {
   async function retryKickoff(botId, { requestId } = {}) {
     const state = getState()
     const bot = findBot(state, botId)
-    if (bot.firstRun !== true) return bot
+    if (bot.firstRun !== true || bot.firstRunKickoff?.status !== 'failed') return bot
     const template = bot.templateId ? botTemplate(bot.templateId) : undefined
     const kickoffRequestId = mintKickoffRequestId(bot.id, requestId ?? mintId('retry'))
     const pendingBot = {

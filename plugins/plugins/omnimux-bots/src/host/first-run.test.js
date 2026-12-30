@@ -237,3 +237,71 @@ test('HTTP kickoff-retry route parses into retryKickoff action and validates sch
   assert.equal(seen.length, 1)
   assert.deepEqual(seen[0], { action: 'retryKickoff', botId: 'bot-42', requestId: 'req-http-1' })
 })
+
+test('first-run tracker ignores all internal BOTS_SOURCE_KIND messages and turn/error followed by turn/end', async () => {
+  const completed = []
+  const bot = { id: 'bot-2', firstRun: true, firstRunKickoff: { status: 'sent', requestId: 'kickoff:bot-2:1', updatedAt: 1 } }
+  const owner = { bot, foreground: true, blocked: false }
+  const tracker = createFirstRunTracker({
+    ownerOf: sid => (sid === 's-2' ? owner : undefined),
+    onCompleteFirstRun: async (botId) => {
+      completed.push(botId)
+      bot.firstRun = false
+    },
+  })
+
+  // Other internal BOTS_SOURCE_KIND messages (approval-reject / report / nested message.source)
+  assert.equal(isKickoffOrInternalUserMessage({ source: { kind: BOTS_SOURCE_KIND, role: 'approval-reject' } }, bot), true)
+  assert.equal(isKickoffOrInternalUserMessage({ message: { source: { kind: BOTS_SOURCE_KIND, role: 'report' } } }, bot), true)
+  tracker.recordSessionEvent({ id: 's-2' }, { type: 'turn/start', data: { turn: 1 } })
+  tracker.recordSessionEvent({ id: 's-2' }, { type: 'user/message', data: { source: { kind: BOTS_SOURCE_KIND, role: 'report' } } })
+  tracker.recordSessionEvent({ id: 's-2' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  await new Promise(r => setImmediate(r))
+  assert.deepEqual(completed, [])
+
+  // turn/error followed by a clean-looking turn/end must keep firstRun: true even with fallback snapshot events
+  const session = {
+    id: 's-2',
+    snapshotEvents: () => [
+      { type: 'turn/start', data: { turn: 2 } },
+      { type: 'user/message', data: { source: { kind: 'user' } } },
+    ],
+  }
+  tracker.recordSessionEvent(session, { type: 'turn/start', data: { turn: 2 } })
+  tracker.recordSessionEvent(session, { type: 'user/message', data: { source: { kind: 'user' } } })
+  tracker.recordSessionEvent(session, { type: 'turn/error', data: { turn: 2 } })
+  tracker.recordSessionEvent(session, { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } })
+  await new Promise(r => setImmediate(r))
+  assert.deepEqual(completed, [])
+  assert.equal(bot.firstRun, true)
+
+  tracker.dispose()
+})
+
+test('retryKickoff is a no-op when sent, and templateId with explicit firstRun:false keeps brief on legacy path', async t => {
+  const f = makeHostFixture(t)
+  const sentBot = await f.roster.createBot({
+    name: '已就绪助手',
+    workspaceId: 'ws-team',
+    templateId: 'daily-brief-assistant',
+    firstRun: true,
+  })
+  assert.equal(sentBot.firstRunKickoff.status, 'sent')
+  assert.equal(f.delivered.length, 1)
+
+  const noop = await f.roster.retryKickoff(sentBot.id, { requestId: 'req-dup' })
+  assert.equal(noop.firstRunKickoff.requestId, sentBot.firstRunKickoff.requestId)
+  assert.equal(f.delivered.length, 1)
+
+  const briefBot = await f.roster.createBot({
+    name: '简报启动助手',
+    workspaceId: 'ws-team',
+    templateId: 'repo-code-reviewer',
+    firstRun: false,
+    brief: 'Check PR auth diff',
+  })
+  assert.equal(briefBot.firstRun, undefined)
+  assert.equal(f.delivered.length, 2)
+  assert.equal(f.delivered[1].source, undefined)
+  assert.match(f.delivered[1].text, /Check PR auth diff/)
+})

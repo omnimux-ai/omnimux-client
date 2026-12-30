@@ -323,12 +323,12 @@ export function BotFormModal({
     ? t('privacyFirstBotBlocked')
     : (editPrivateBlocker ?? t('privacyBoundaryHint'))
 
-  const appliedTemplateIdRef = useRef(!isEdit && initialTemplate ? initialTemplate.id : null)
+  const lastPropTemplateIdRef = useRef(!isEdit && initialTemplate ? initialTemplate.id : null)
   useEffect(() => {
     if (isEdit) return
     const nextId = initialTemplate?.id ?? null
-    if (appliedTemplateIdRef.current === nextId) return
-    appliedTemplateIdRef.current = nextId
+    if (lastPropTemplateIdRef.current === nextId) return
+    lastPropTemplateIdRef.current = nextId
     setSelectedTemplate(initialTemplate ?? null)
     if (initialTemplate) {
       const loc = localizeTemplate(initialTemplate, activeLang)
@@ -348,7 +348,6 @@ export function BotFormModal({
   }
 
   function handleClearSelectedTemplate() {
-    appliedTemplateIdRef.current = null
     setSelectedTemplate(null)
     setReadOnlyStart(false)
     setInstructions(prev => applyReadOnlyBoundary(prev, false, { lang: activeLang }))
@@ -448,7 +447,7 @@ export function BotFormModal({
         ...(!isPrivate && main ? { main: true } : {}),
         ...(isPrivate ? { private: true } : {}),
         ...(brief.trim() ? { brief: brief.trim() } : {}),
-        firstRun: true,
+        firstRun: brief.trim() === '',
         ...(selectedTemplate ? { templateId: selectedTemplate.id } : {}),
         ...(readOnlyStart ? { readOnlyStart: true } : {}),
       }
