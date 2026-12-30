@@ -943,12 +943,14 @@ export function createLocalAgentAdapter(deps = {}) {
       const nonSystem = msgs.filter(m => m?.role !== 'system')
       const trailingTools = []
       const trailingContextAfterTools = []
+      let nonSystemIdx = nonSystem.length
       for (let i = msgs.length - 1; i >= 0; i -= 1) {
         const msg = msgs[i]
+        if (msg?.role !== 'system') nonSystemIdx -= 1
         if (msg?.role === 'tool') {
           trailingTools.unshift(msg)
         } else if (isPostToolNonWakingMessage(msg)) {
-          if (trailingTools.length === 0 && isContextOnlyMessage(msg) && !isSnapshotContextSource(msg.source)) {
+          if (isContextOnlyMessage(msg) && !isSnapshotContextSource(msg.source) && nonSystemIdx >= live.sentCount) {
             trailingContextAfterTools.unshift(msg)
           }
         } else {

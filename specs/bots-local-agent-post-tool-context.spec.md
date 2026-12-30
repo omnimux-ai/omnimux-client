@@ -9,15 +9,15 @@
 
 ## 修复方案
 
-1. `plugins/plugins/omnimux-bots/src/host/local-agents/adapter.js` 复用 `isContextOnlyMessage` 与 `isSnapshotContextSource`，在反向收集 `trailingTools` 时仅跳过 `system`、`developer` 与非唤醒上下文消息；仍严禁跳过唤醒型 `user` 消息，且不得跨过 `assistant` 边界。结算工具后保留 `trailingTools` 之后到达的增量非快照上下文（如静默备注）到 `live.pendingContext`。
+1. `plugins/plugins/omnimux-bots/src/host/local-agents/adapter.js` 复用 `isContextOnlyMessage` 与 `isSnapshotContextSource`，在反向收集 `trailingTools` 时仅跳过 `system`、`developer` 与非唤醒上下文消息；仍严禁跳过唤醒型 `user` 消息，且不得跨过 `assistant` 边界。结算工具后按 `nonSystemIdx >= live.sentCount` 保留工具结果后或穿插在多条工具结果之间的增量非快照上下文（如静默备注）到 `live.pendingContext`，不重复注入快照。
 2. `app/dsh-desktop-next/e2e/support/scripted-gateway.ts` 导出共享的 `extractMessageText`、`stripSystemReminders`、`isInjectedMemoryMessage`、`getTurnPromptText`、`getMessagesAfterLastUser`、`countToolsAfterLastUser` 与 `getToolResultsAfterLastUser`，在 `bots-m2-flow.ts`、`bots-m3-flow.ts`、`bots-m4-flow.ts` 与 `bots-m5-flow.ts` 中统一复用。
 
 ## 回归验证
 
 ### 本地智能体工具结果后置上下文截断
 
-- 输入范围：`local-claude-code` 会话在 MCP 工具调用或权限审批 `role: 'tool'` 结果之后紧随 `runtime-context` 快照、`developer` `tool-registry` 更新或 `omnimux-bots` 静默备注；负样本包含 `role: 'tool'` 之后的唤醒型 `role: 'user'` 消息，以及缺少 `role: 'tool'` 仅有 `runtime-context` 的响应。
-- 性质：后置非唤醒上下文不得阻断待决 MCP 或权限 waiter 结算，增量非快照上下文在下一用户轮保留且快照不重复注入；唤醒型用户消息与缺失工具结果必须维持 fail-closed，不得返回 `PERM_RESULT:allow`。
+- 输入范围：`local-claude-code` 会话在 MCP 工具调用或权限审批 `role: 'tool'` 结果之后紧随 `runtime-context` 快照、`developer` `tool-registry` 更新或 `omnimux-bots` 静默备注，以及两条 `role: 'tool'` 结果之间穿插增量静默备注；负样本包含 `role: 'tool'` 之后的唤醒型 `role: 'user'` 消息，以及 `assistant` 边界前存在历史 `role: 'tool'` 但当前仅返回 `runtime-context` 的响应。
+- 性质：后置非唤醒上下文不得阻断待决 MCP 或权限 waiter 结算，工具结果后与多条工具结果之间的增量非快照上下文在下一用户轮各保留一次且快照不重复注入；唤醒型用户消息与跨 `assistant` 边界的缺失工具结果必须维持 fail-closed，不得返回 `PERM_RESULT:allow`。
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/local-agents/local-agents.test.js`
 - 撤回后失败：运行 `node --test --test-name-pattern="trailing runtime-context" plugins/plugins/omnimux-bots/src/host/local-agents/local-agents.test.js`，`mcpTurn2.text` 返回 `'Fake Claude (sonnet): User: <system-reminder> [OmniMux task anchor] Last tool: omnimux_bot_list_directory </system-reminder>'`，断言未匹配 `/MCP_OK\(omnimux_bot_list_directory,tools=1,hasApprove=false,isError=false\):README\.md/`（exit 1）。
 - 恢复后通过：运行 `node --test plugins/plugins/omnimux-bots/src/host/local-agents/local-agents.test.js`，14/14 全部通过（fail 0，cancelled 0，skipped 0，exit 0）。

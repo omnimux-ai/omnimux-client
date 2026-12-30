@@ -1594,6 +1594,7 @@ test('trailing runtime-context, developer, and silent context messages after too
   }))
   assert.equal(permTurn1.finish?.reason?.kind, 'tool-calls')
   const permCallId = permTurn1.toolCalls[0].id
+  adapter.recordApprovalDecision('sess-post-tool-perm', permCallId, 'allow')
   const permTurn2 = await collectStream(adapter.stream({
     provider: 'local-claude-code',
     model: 'sonnet',
@@ -1631,6 +1632,50 @@ test('trailing runtime-context, developer, and silent context messages after too
   assert.equal(history.prompt.includes('SILENT_NOTE_CARRIED'), true)
   assert.equal(history.prompt.includes('<system-reminder>ctx</system-reminder>'), false)
 
+  // 2b) Incremental silent note interleaved between two tool results must be preserved exactly once
+  const interleaveTurn1 = await collectStream(adapter.stream({
+    provider: 'local-claude-code',
+    model: 'sonnet',
+    sessionId: 'sess-post-tool-interleave',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: '[CALL_MCP omnimux_bot_list_directory {"path":"."}]' }],
+  }))
+  assert.equal(interleaveTurn1.finish?.reason?.kind, 'tool-calls')
+  const interleaveCallId = interleaveTurn1.toolCalls[0].id
+  const interleaveTurn2 = await collectStream(adapter.stream({
+    provider: 'local-claude-code',
+    model: 'sonnet',
+    sessionId: 'sess-post-tool-interleave',
+    tools: makeSessionTools(),
+    messages: [
+      { role: 'user', content: '[CALL_MCP omnimux_bot_list_directory {"path":"."}]' },
+      { role: 'assistant', content: [{ type: 'tool-call', id: interleaveCallId, name: 'omnimux_bot_list_directory', arguments: '{}' }] },
+      { role: 'tool', toolCallId: interleaveCallId, content: 'README.md' },
+      { role: 'user', source: { kind: 'omnimux-bots', silent: true, role: 'note' }, content: 'SILENT_NOTE_INTERLEAVED' },
+      { role: 'tool', toolCallId: 'unrelated-extra-tool', content: 'EXTRA_TOOL_OK' },
+    ],
+  }))
+  assert.equal(interleaveTurn2.finish?.reason?.kind, 'stop')
+  assert.match(interleaveTurn2.text, /MCP_OK\(omnimux_bot_list_directory,tools=1,hasApprove=false,isError=false\):README\.md/)
+  const interleaveNext = await collectStream(adapter.stream({
+    provider: 'local-claude-code',
+    model: 'sonnet',
+    sessionId: 'sess-post-tool-interleave',
+    tools: makeSessionTools(),
+    messages: [
+      { role: 'user', content: '[CALL_MCP omnimux_bot_list_directory {"path":"."}]' },
+      { role: 'assistant', content: [{ type: 'tool-call', id: interleaveCallId, name: 'omnimux_bot_list_directory', arguments: '{}' }] },
+      { role: 'tool', toolCallId: interleaveCallId, content: 'README.md' },
+      { role: 'user', source: { kind: 'omnimux-bots', silent: true, role: 'note' }, content: 'SILENT_NOTE_INTERLEAVED' },
+      { role: 'tool', toolCallId: 'unrelated-extra-tool', content: 'EXTRA_TOOL_OK' },
+      { role: 'assistant', content: interleaveTurn2.text },
+      { role: 'user', content: '[CHECK_HISTORY] after-interleave' },
+    ],
+  }))
+  assert.equal(interleaveNext.finish?.reason?.kind, 'stop')
+  const interleaveHistory = JSON.parse(interleaveNext.text.replace(/^HISTORY_CHECK:/u, ''))
+  assert.equal(interleaveHistory.prompt.split('SILENT_NOTE_INTERLEAVED').length - 1, 1)
+
   // 3a) Fail-closed: waking user message after tool result must NOT settle pending permission waiter
   const wakeTurn1 = await collectStream(adapter.stream({
     provider: 'local-claude-code',
@@ -1655,7 +1700,7 @@ test('trailing runtime-context, developer, and silent context messages after too
   assert.notEqual(wakeTurn2.text, 'PERM_RESULT:allow')
   assert.match(wakeTurn2.text, /WAKING_INTERRUPT/)
 
-  // 3b) Fail-closed: runtime-context alone without a tool result must NOT cross assistant boundary or settle waiter
+  // 3b) Fail-closed: runtime-context alone after assistant must NOT cross assistant boundary to an earlier tool result
   const noToolTurn1 = await collectStream(adapter.stream({
     provider: 'local-claude-code',
     model: 'sonnet',
@@ -1671,6 +1716,7 @@ test('trailing runtime-context, developer, and silent context messages after too
     tools: makeSessionTools(),
     messages: [
       { role: 'user', content: '[NEED_PERMISSION echo missing]' },
+      { role: 'tool', toolCallId: noToolCallId, content: JSON.stringify({ decision: 'allow' }) },
       { role: 'assistant', content: [{ type: 'tool-call', id: noToolCallId, name: 'omnimux_bot_approve_cli_action', arguments: noToolTurn1.toolCalls[0].arguments }] },
       { role: 'user', source: { kind: 'runtime-context', form: 'snapshot', sections: [] }, content: '<system-reminder>ctx</system-reminder>' },
     ],
