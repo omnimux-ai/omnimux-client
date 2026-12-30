@@ -624,9 +624,10 @@ function chooseCombinedFailureReason(fetchReason, hubErrorCode) {
 function mergeThinPageWithHub(page, hubPage) {
   if (!hubPage) return page
   const mdPage = pageFromMarkdown(hubPage)
+  const localOk = hasSufficientLocalHtml(page)
   return {
     ...page,
-    title: page.title || mdPage.title,
+    title: localOk ? (page.title || mdPage.title) : (mdPage.title || page.title),
     images: page.images.length > 0 ? page.images : mdPage.images,
     text: page.text.length >= LOCAL_HTML_MIN_TEXT_CHARS ? page.text : (mdPage.text || page.text),
   }

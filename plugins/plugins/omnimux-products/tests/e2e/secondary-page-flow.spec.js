@@ -524,13 +524,22 @@ describe('e2e · link import NDJSON progressive streaming and edit protection', 
       media: [{ id: 'med_desk', real_path: '/tmp/desk.png', original_name: 'desk.png' }],
       cover_media_id: 'med_desk',
     }, { progressive: true, importSeq: 7, phase: 'media' })
+    assert.equal(coverId, 'med_desk')
+    assert.equal(media.length, 1)
 
-    // 4. Final frame arrives with full strategy: user edits remain protected.
+    // Simulate user deleting the streamed media and clearing the cover mid-stream.
+    media = []
+    coverId = null
+    liveMediaRef.current = { media: [], coverId: null }
+
+    // 4. Final frame arrives with full strategy and repeated media: user edits and deletions remain protected.
     form.actions.applyImportedData({
       name: '终态平台名',
       selling_points: '一站式多模态模型服务，超长上下文',
       target_audience: 'AI 应用开发者与企业研发团队',
       brand_strategy: validBrandStrategyFixture(),
+      media: [{ id: 'med_desk', real_path: '/tmp/desk.png', original_name: 'desk.png' }],
+      cover_media_id: 'med_desk',
       kind: 'digital',
     }, { progressive: true, importSeq: 7, phase: 'final' })
 
@@ -538,8 +547,8 @@ describe('e2e · link import NDJSON progressive streaming and edit protection', 
     assert.equal(fields.selling, '一站式多模态模型服务，超长上下文')
     assert.equal(fields.audience, 'AI 应用开发者与企业研发团队')
     assert.deepEqual(categories, ['AI 平台'])
-    assert.equal(coverId, 'med_desk')
-    assert.equal(media.length, 1)
+    assert.equal(coverId, null)
+    assert.equal(media.length, 0)
     assert.equal(strategy.brand_basic_info.company.name, '手改公司')
   })
 })

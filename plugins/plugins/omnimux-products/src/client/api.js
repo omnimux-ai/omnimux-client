@@ -224,7 +224,8 @@ export async function importFromLink(url, kind, opts = {}) {
       reader.releaseLock()
     }
     if (finalResult) return finalResult
-    return { ok: false, status: response.status || 502, body: { error: 'link-import-failed', message: 'import stream ended unexpectedly' } }
+    const eofStatus = response.status >= 200 && response.status < 300 ? 502 : (response.status || 502)
+    return { ok: false, status: eofStatus, body: { error: 'link-import-failed', message: 'import stream ended unexpectedly' } }
   }
   let json = {}
   try {

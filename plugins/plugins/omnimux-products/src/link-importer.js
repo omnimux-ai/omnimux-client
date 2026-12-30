@@ -77,6 +77,8 @@ import {
   isDigitalLandingPage,
   normalizeHub,
 } from './ai-analysis.js'
+import { ensureSafeMediaDir, captureOwnedMediaTarget, removeOwnedMediaFile } from './media-fs.js'
+import { mediaDirOf } from './paths.js'
 import {
   downloadProductImages,
   persistDownloadedProductImages,
@@ -181,6 +183,41 @@ export function mergeAnalysisDraft(fields, analysis, input) {
       model: analysis?.model ?? null,
       reason: analysis?.reason ?? null,
     },
+  }
+}
+
+/**
+ * Roll back media entries written during an aborted or rejected import,
+ * verifying ownership so unowned or external files are never unlinked.
+ *
+ * @param {ReadonlyArray<{ real_path?: string }>} entries
+ * @param {{ mediaDir?: string, libraryFile?: string, trustedRoot?: string } | null | undefined} paths
+ */
+async function rollbackPersistedMediaEntries(entries, paths) {
+  if (!Array.isArray(entries) || entries.length === 0) return
+  const dir = mediaDirOf(paths)
+  if (!dir) return
+  const trustedRoot = paths?.trustedRoot
+  let verifiedDir = null
+  try {
+    verifiedDir = await ensureSafeMediaDir(dir, { trustedRoot })
+  } catch (error) {
+    console.warn('[link-importer] rollback directory check failed:', error instanceof Error ? error.message : String(error))
+    return
+  }
+  for (const entry of entries) {
+    const realPath = typeof entry?.real_path === 'string' ? entry.real_path : ''
+    if (!realPath) continue
+    try {
+      const target = await captureOwnedMediaTarget(realPath, {
+        dirPath: dir,
+        expectedDirIdentity: { dev: verifiedDir.dev, ino: verifiedDir.ino },
+        trustedRoot,
+      })
+      if (target) await removeOwnedMediaFile(target)
+    } catch (error) {
+      console.warn('[link-importer] rollback media entry failed:', error instanceof Error ? error.message : String(error))
+    }
   }
 }
 
@@ -575,6 +612,7 @@ export async function importProductFromUrl(args) {
 
       let persistedScreenshots = null
       let strategyDone = false
+      const streamedShotMedia = []
       const shotsTask = shots.then(async (capture) => {
         if (!heuristicUsable || signal?.aborted) return capture
         const assembled = await assembleScreenshotDraft(capture, {
@@ -583,6 +621,11 @@ export async function importProductFromUrl(args) {
           persist: args?.persistScreenshots,
           signal,
         })
+        if (signal?.aborted) {
+          await rollbackPersistedMediaEntries(assembled.media, paths)
+          throwIfAborted(signal)
+        }
+        streamedShotMedia.push(...assembled.media)
         persistedScreenshots = assembled
         emitPatch(assembled, 'media')
         return capture
@@ -624,8 +667,17 @@ export async function importProductFromUrl(args) {
         signal,
       }).finally(() => { strategyDone = true })
 
-      const [analysis, basics, capture] = await Promise.all([strategyTask, basicsTask, shotsTask])
-      throwIfAborted(signal)
+      let analysis
+      let basics
+      let capture
+      try {
+        ;[analysis, basics, capture] = await Promise.all([strategyTask, basicsTask, shotsTask])
+        throwIfAborted(signal)
+      } catch (err) {
+        await Promise.allSettled([strategyTask, basicsTask, shotsTask])
+        await rollbackPersistedMediaEntries(streamedShotMedia, paths)
+        throw err
+      }
 
       // Overlay fast basics beneath the full strategy so a degraded strategy still keeps AI basics.
       const baseWithBasics = basics?.mode === ANALYSIS_MODES.MODEL && basics.fields
@@ -633,6 +685,7 @@ export async function importProductFromUrl(args) {
         : fields
       const draft = mergeAnalysisDraft(baseWithBasics, analysis, { url, kind: 'digital' })
       if (!isUsableImport(draft)) {
+        await rollbackPersistedMediaEntries(streamedShotMedia, paths)
         throw new LinkImportError('link-import-empty', 'no product information was found on the page')
       }
       const screenshots = persistedScreenshots ?? await assembleScreenshotDraft(capture, {
@@ -641,6 +694,11 @@ export async function importProductFromUrl(args) {
         persist: args?.persistScreenshots,
         signal,
       })
+      if (signal?.aborted) {
+        await rollbackPersistedMediaEntries(streamedShotMedia, paths)
+        if (!persistedScreenshots) await rollbackPersistedMediaEntries(screenshots.media, paths)
+        throwIfAborted(signal)
+      }
       return { ...draft, ...screenshots }
     }
 
@@ -655,8 +713,11 @@ export async function importProductFromUrl(args) {
     }
     emitStage('extracting')
 
-    const useConcurrentPreload = !args?.persistProductImages && Boolean(paths) && fields.images.length > 0
+    const useConcurrentPreload = (!args?.persistProductImages || args.persistProductImages === persistProductImages)
+      && Boolean(paths)
+      && fields.images.length > 0
     let persistedGallery = null
+    const streamedGalleryMedia = []
     const analysisTask = analyzeLandingPage({
       hub,
       kind: 'physical',
@@ -680,17 +741,31 @@ export async function importProductFromUrl(args) {
             paths,
             signal,
           })
+          if (signal?.aborted) {
+            await rollbackPersistedMediaEntries(media, paths)
+            throwIfAborted(signal)
+          }
+          streamedGalleryMedia.push(...media)
           persistedGallery = { media, cover_media_id: media.length > 0 ? media[0].id : null }
           emitPatch(persistedGallery, 'media')
           return downloaded
         })
       : Promise.resolve(null)
 
-    const [analysis, downloaded] = await Promise.all([analysisTask, preloadTask])
-    throwIfAborted(signal)
+    let analysis
+    let downloaded
+    try {
+      ;[analysis, downloaded] = await Promise.all([analysisTask, preloadTask])
+      throwIfAborted(signal)
+    } catch (err) {
+      await Promise.allSettled([analysisTask, preloadTask])
+      await rollbackPersistedMediaEntries(streamedGalleryMedia, paths)
+      throw err
+    }
 
     const draft = mergeAnalysisDraft(fields, analysis, { url, kind: 'physical' })
     if (!isUsableImport(draft)) {
+      await rollbackPersistedMediaEntries(streamedGalleryMedia, paths)
       throw new LinkImportError('link-import-empty', 'no product information was found on the page')
     }
 
@@ -704,7 +779,10 @@ export async function importProductFromUrl(args) {
         paths,
         signal,
       })
-      throwIfAborted(signal)
+      if (signal?.aborted) {
+        await rollbackPersistedMediaEntries(media, paths)
+        throwIfAborted(signal)
+      }
       return { ...draft, media, cover_media_id: media.length > 0 ? media[0].id : null }
     }
     const gallery = await assembleProductImageDraft(draft.images, {

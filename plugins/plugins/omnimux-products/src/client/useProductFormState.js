@@ -393,15 +393,30 @@ export function shouldApplyProgressiveField(currentValue, previousAutoFilledValu
  * @param {Record<string, unknown> | null | undefined} data
  * @param {{ current?: { media?: Array<object>, coverId?: string | null } } | null} [liveMediaRef]
  */
-function applyImportedMedia(mediaState, data, liveMediaRef = null) {
-  const incoming = importedMediaOf(data)
+function applyImportedMedia(mediaState, data, liveMediaRef = null, tracker = null) {
+  const rawIncoming = importedMediaOf(data)
+  if (rawIncoming.length === 0) return
+  const seenKeys = tracker?.seenMediaKeys instanceof Set ? tracker.seenMediaKeys : null
+  const incoming = seenKeys
+    ? rawIncoming.filter((file) => {
+        const key = file.id || file.real_path
+        return Boolean(key) && !seenKeys.has(key)
+      })
+    : rawIncoming
   if (incoming.length === 0) return
+  if (seenKeys) {
+    for (const file of incoming) {
+      const key = file.id || file.real_path
+      if (key) seenKeys.add(key)
+    }
+  }
   const baseMedia = Array.isArray(liveMediaRef?.current?.media) ? liveMediaRef.current.media : mediaState.media
   const merged = mergeImportedMedia(baseMedia, incoming)
   if (liveMediaRef?.current) liveMediaRef.current = { ...liveMediaRef.current, media: merged }
   if (typeof mediaState.setMedia === 'function') {
     mediaState.setMedia((current) => mergeImportedMedia(current, incoming))
   }
+  if (tracker?.appliedCoverInSeq) return
   // 实物导入的商品图没有单独的封面字段：第一张入库图就是封面。数字导入带
   // `cover_media_id`（桌面首屏），优先用它。
   const wanted = importedCoverIdOf(data) ?? (incoming.find((file) => file.id)?.id ?? null)
@@ -412,6 +427,7 @@ function applyImportedMedia(mediaState, data, liveMediaRef = null) {
   // Reachability guard — same rule the library applies when it writes a cover.
   if (!merged.some((file) => file.id === wanted)) return
   if (liveMediaRef?.current) liveMediaRef.current = { ...liveMediaRef.current, coverId: wanted }
+  if (tracker) tracker.appliedCoverInSeq = true
   if (typeof mediaState.setCoverId === 'function') mediaState.setCoverId(wanted)
 }
 
@@ -612,6 +628,8 @@ export function bundleFormReturn(base, mediaState, strategyState, busy, refs = {
       importSeq: null,
       autoFilled: {},
       userEditedStrategyInSeq: false,
+      seenMediaKeys: new Set(),
+      appliedCoverInSeq: false,
     },
   }
   const canSubmit = base.fields.name.trim() !== '' && !busy
@@ -688,6 +706,8 @@ export function bundleFormReturn(base, mediaState, strategyState, busy, refs = {
           tracker.importSeq = options?.importSeq ?? null
           tracker.autoFilled = {}
           tracker.userEditedStrategyInSeq = false
+          tracker.seenMediaKeys = new Set()
+          tracker.appliedCoverInSeq = false
         }
 
         const currentFields = liveFieldsRef?.current ?? base.fields
@@ -714,7 +734,7 @@ export function bundleFormReturn(base, mediaState, strategyState, busy, refs = {
             current,
           ))
         }
-        applyImportedMedia(mediaState, data, liveMediaRef)
+        applyImportedMedia(mediaState, data, liveMediaRef, progressive ? tracker : null)
         const strategy = importedStrategyOf(data)
         if (importedKindOf(data) === 'digital' || strategy) {
           base.setters.setKind('digital')
@@ -768,6 +788,8 @@ export function useProductFormState(initial, busy, kind, options = {}) {
     importSeq: null,
     autoFilled: {},
     userEditedStrategyInSeq: false,
+    seenMediaKeys: new Set(),
+    appliedCoverInSeq: false,
   })
 
   const baselineKey = `${String(initial?.id ?? 'new')}:${String(initial?.updated_at ?? '')}`
@@ -782,7 +804,13 @@ export function useProductFormState(initial, busy, kind, options = {}) {
    */
   const applySnapshot = useCallback((data) => {
     const snapshot = formSnapshotOf(data, pinnedKind)
-    progressiveTrackerRef.current = { importSeq: null, autoFilled: {}, userEditedStrategyInSeq: false }
+    progressiveTrackerRef.current = {
+      importSeq: null,
+      autoFilled: {},
+      userEditedStrategyInSeq: false,
+      seenMediaKeys: new Set(),
+      appliedCoverInSeq: false,
+    }
     liveFieldsRef.current = {
       name: snapshot.name,
       kind: pinnedKind ?? snapshot.kind,

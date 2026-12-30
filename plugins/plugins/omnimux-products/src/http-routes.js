@@ -1002,12 +1002,18 @@ export function registerProductsRoutes(webServer, dispatcher, deps = {}) {
           && pathname === `${PREFIX}/import-from-link`
           && String(header(req, 'accept') || '').includes('application/x-ndjson')
         let ndjsonStarted = false
-        const writeNdjsonLine = (payload) => {
+        const writeNdjsonLine = (payload, { terminal = false } = {}) => {
           if (res.writableEnded || res.destroyed) return
-          const line = JSON.stringify(payload)
+          let line = JSON.stringify(payload)
           if (SECRET_PATTERN.test(line)) {
             console.warn('[omnimux-products] dropped NDJSON line matching secret pattern')
-            return
+            if (!terminal) return
+            line = JSON.stringify({
+              type: 'error',
+              status: 500,
+              error: 'internal',
+              message: 'response withheld',
+            })
           }
           if (!ndjsonStarted) {
             ndjsonStarted = true
@@ -1040,9 +1046,9 @@ export function registerProductsRoutes(webServer, dispatcher, deps = {}) {
         if (res.writableEnded || res.destroyed) return
         if (ndjsonStarted) {
           if (result.status >= 200 && result.status < 300) {
-            writeNdjsonLine({ type: 'done', ...(result.body && typeof result.body === 'object' ? result.body : {}) })
+            writeNdjsonLine({ type: 'done', ...(result.body && typeof result.body === 'object' ? result.body : {}) }, { terminal: true })
           } else {
-            writeNdjsonLine({ type: 'error', status: result.status, ...(result.body && typeof result.body === 'object' ? result.body : {}) })
+            writeNdjsonLine({ type: 'error', status: result.status, ...(result.body && typeof result.body === 'object' ? result.body : {}) }, { terminal: true })
           }
           if (!res.writableEnded && !res.destroyed) res.end()
           return

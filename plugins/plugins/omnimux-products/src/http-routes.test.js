@@ -1787,4 +1787,57 @@ describe('ProductsDispatcher & registerProductsRoutes URL import cancellation', 
       await new Promise((resolve) => server.close(() => resolve()))
     }
   })
+
+  it('emits a safe terminal error frame when a done NDJSON line is withheld by SECRET_PATTERN', async () => {
+    const paths = { libraryFile: join(root, 'lib-redact.json'), mediaDir: join(root, 'media-redact') }
+    const library = createLibraryStore({ paths })
+    const dispatcher = createProductsDispatcher({
+      library,
+      paths,
+      importFromUrl: async ({ onStage }) => {
+        onStage?.('fetching')
+        return {
+          name: 'OAuth Docs',
+          kind: 'digital',
+          selling_points: 'Explains how access_token works in OAuth 2.0 flows',
+          link: 'https://oauth.example.com',
+          media: [],
+          cover_media_id: null,
+          analysis: { mode: 'heuristic', model: null, reason: null },
+        }
+      },
+    })
+    let mountedRoute = null
+    const dispose = registerProductsRoutes(
+      { register: (route) => { mountedRoute = route; return () => {} } },
+      dispatcher,
+      { getConnection: () => ({ requestRejection: () => undefined }) },
+    )
+    const server = createServer((req, res) => { void mountedRoute.handler(req, res, undefined) })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = server.address().port
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/omnimux/products/import-from-link`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/x-ndjson, application/json',
+        },
+        body: JSON.stringify({ url: 'https://oauth.example.com', kind: 'digital' }),
+      })
+      assert.equal(res.status, 200)
+      const lines = (await res.text()).trim().split('\n').map((line) => JSON.parse(line))
+      assert.equal(lines.length, 2)
+      assert.equal(lines[0].type, 'stage')
+      assert.deepEqual(lines[1], {
+        type: 'error',
+        status: 500,
+        error: 'internal',
+        message: 'response withheld',
+      })
+    } finally {
+      dispose()
+      await new Promise((resolve) => server.close(() => resolve()))
+    }
+  })
 })

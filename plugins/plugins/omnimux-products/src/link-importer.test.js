@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { afterEach, describe, it } from 'node:test'
 import { createLibraryStore } from './library.js'
-import { LINK_IMPORT_FAILURE_REASONS } from './page-source-fetcher.js'
+import { LINK_IMPORT_FAILURE_REASONS, readPageSource } from './page-source-fetcher.js'
 import { resolveProductsPaths } from './paths.js'
+import { persistProductImages } from './product-images.js'
 import { SCREENSHOT_REASON, SCREENSHOT_STATUS, outcomeOf, reportOf } from './screenshot-contract.js'
 import {
   IMPORT_DRAFT_EXTRA_KEYS,
@@ -1450,7 +1451,7 @@ describe('link importer · local-first fetch, T=0 digital shots, concurrent imag
     assert.equal(patches.some((p) => p.phase === 'basics' && p.name === 'MiniMax 开放平台'), true)
   })
 
-  it('overlaps concurrent physical image downloads with analyzeLandingPage without writing orphan files on abort', async () => {
+  it('overlaps concurrent physical image downloads with analyzeLandingPage using default index.js wiring and rolls back streamed files on abort', async () => {
     const html = `<!doctype html><html><head><title>Aurora Mug 350ml | Store</title><meta property="og:description" content="Double-wall ceramic mug that keeps drinks hot."></head><body><h1>Aurora Mug 350ml</h1><p>Price $24.90</p><img src="https://cdn.example.com/a.png" /><img src="https://cdn.example.com/b.png" /></body></html>`
     const paths = resolveProductsPaths({ homeDir: shotsHome() })
     const pngBuf = Buffer.from('89504e470d0a1a0a0000000d494844520000012c0000012c', 'hex')
@@ -1480,12 +1481,14 @@ describe('link importer · local-first fetch, T=0 digital shots, concurrent imag
       },
     }
 
+    // Production index.js always passes default persistProductImages; preload must still overlap.
     const pending = importProductFromUrl({
       url: 'https://shop.example.com/p/aurora-mug',
       kind: 'physical',
       fetcher,
       hub,
       paths,
+      persistProductImages,
     })
 
     for (let i = 0; i < 40 && downloadedCount < 2; i += 1) {
@@ -1496,5 +1499,100 @@ describe('link importer · local-first fetch, T=0 digital shots, concurrent imag
     const draft = await pending
     assert.equal(draft.media.length, 2)
     assert.equal(draft.cover_media_id, draft.media[0].id)
+
+    // Streaming abort after patch:media persisted files must roll back all written images.
+    const abortPaths = resolveProductsPaths({ homeDir: shotsHome() })
+    const controller = new AbortController()
+    let sawMediaPatch = false
+    const abortHub = {
+      headlessSkill: {
+        run: ({ signal }) => new Promise((_resolve, reject) => {
+          signal?.addEventListener?.('abort', () => {
+            const err = new Error('aborted')
+            err.name = 'AbortError'
+            reject(err)
+          }, { once: true })
+        }),
+      },
+    }
+    await assert.rejects(
+      () => importProductFromUrl({
+        url: 'https://shop.example.com/p/aurora-mug',
+        kind: 'physical',
+        fetcher,
+        hub: abortHub,
+        paths: abortPaths,
+        persistProductImages,
+        signal: controller.signal,
+        onPatch: (patchData, phase) => {
+          if (phase === 'media' && Array.isArray(patchData?.media) && patchData.media.length > 0) {
+            sawMediaPatch = true
+            controller.abort()
+          }
+        },
+      }),
+      (err) => err?.code === 'link-import-aborted',
+    )
+    assert.equal(sawMediaPatch, true)
+    const remainingFiles = existsSync(abortPaths.mediaDir) ? readdirSync(abortPaths.mediaDir) : []
+    assert.deepEqual(remainingFiles, [])
+  })
+
+  it('rolls back streamed digital screenshots when aborted after patch:media persists', async () => {
+    const abortPaths = resolveProductsPaths({ homeDir: shotsHome() })
+    const controller = new AbortController()
+    const { capture } = stubCapture()
+    let sawMediaPatch = false
+    const hub = {
+      headlessSkill: {
+        run: ({ signal }) => new Promise((_resolve, reject) => {
+          signal?.addEventListener?.('abort', () => {
+            const err = new Error('aborted')
+            err.name = 'AbortError'
+            reject(err)
+          }, { once: true })
+        }),
+      },
+    }
+    await assert.rejects(
+      () => importProductFromUrl({
+        url: DIGITAL_PAGE_URL,
+        kind: 'digital',
+        fetcher: async () => response(200, DIGITAL_HTML),
+        hub,
+        paths: abortPaths,
+        captureScreenshots: capture,
+        signal: controller.signal,
+        onPatch: (patchData, phase) => {
+          if (phase === 'media' && Array.isArray(patchData?.media) && patchData.media.length > 0) {
+            sawMediaPatch = true
+            controller.abort()
+          }
+        },
+      }),
+      (err) => err?.code === 'link-import-aborted',
+    )
+    assert.equal(sawMediaPatch, true)
+    const remainingFiles = existsSync(abortPaths.mediaDir) ? readdirSync(abortPaths.mediaDir) : []
+    assert.deepEqual(remainingFiles, [])
+  })
+
+  it('prefers hub markdown title over a bot-challenge local HTML title', async () => {
+    const challengeHtml = '<!doctype html><html><head><title>Just a moment...</title></head><body><p>Checking your browser before accessing the site.</p></body></html>'
+    const source = await readPageSource({
+      url: 'https://brand.example.com/challenge',
+      fetcher: async () => response(200, challengeHtml),
+      timeoutMs: 2000,
+      readerTimeoutMs: 2000,
+      hub: {
+        pageFetch: async () => ({
+          mode: 'live',
+          title: 'Real Cloud Product',
+          pageContent: '# Real Cloud Product\n\nSaaS platform helping teams automate product content workflows.',
+        }),
+      },
+    })
+    assert.equal(source.page.title, 'Real Cloud Product')
+    assert.equal(source.title, 'Real Cloud Product')
   })
 })

@@ -647,6 +647,14 @@ describe('products client · progressive NDJSON import and edit protection', () 
     const plain = await importFromLink('https://demo.example.com', 'digital', { onStage: () => {} })
     assert.equal(plain.ok, true)
     assert.equal(plain.body.data.name, 'Plain JSON')
+
+    globalThis.fetch = async () => new Response(`${JSON.stringify({ type: 'stage', stage: 'fetching' })}\n`, {
+      status: 200,
+      headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+    })
+    const truncated = await importFromLink('https://demo.example.com', 'digital', { onStage: () => {} })
+    assert.equal(truncated.ok, false)
+    assert.equal(truncated.status, 502)
   })
 
   it('updates untouched auto-filled fields on later patches while preserving manual edits', () => {
