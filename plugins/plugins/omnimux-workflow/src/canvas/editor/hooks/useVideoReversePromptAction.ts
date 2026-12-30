@@ -16,6 +16,7 @@ import {
 import {
   VIDEO_REVERSE_PROMPT_ORIGIN,
   buildReversePromptNodeLabel,
+  planVideoReversePromptDraft,
   planVideoReversePromptProvisioning,
 } from '../utils/planVideoReversePromptDownstream.ts';
 import {
@@ -223,5 +224,64 @@ export function useVideoReversePromptAction(input: UseVideoReversePromptActionIn
     t,
   ]);
 
-  return useMemo(() => ({ runReversePrompt, retryReversePrompt }), [retryReversePrompt, runReversePrompt]);
+  const spawnReversePromptDraft = useCallback((): boolean => {
+    const workspaceId = firstTrimmedString(getCanvasWorkspaceId?.(), getWorkspaceId());
+    if (!workspaceId) {
+      toast.error(t('reversePromptVideo.noWorkspace'));
+      return false;
+    }
+    const videoPath = firstTrimmedString(realPath, relativePath, mediaUrl, previewUrl);
+    if (!videoPath) {
+      toast.error(t('reversePromptVideo.noVideo'));
+      return false;
+    }
+    const nodeLabel = buildReversePromptNodeLabel(label, t('reversePromptVideo.nodeLabel'));
+    const store = useCanvasStore.getState();
+    const videoNode = store.nodes.find((n) => n.id === nodeId);
+    const plan = planVideoReversePromptDraft({
+      videoNodeId: nodeId,
+      videoPosition: videoNode?.position ?? { x: 0, y: 0 },
+      videoNodeWidth: nodeWidth,
+      parentGroupId: videoNode?.parentId,
+      label: nodeLabel,
+      sourceVideoPath: videoPath,
+      currentNodes: store.nodes as any,
+    });
+    const nodesWithWs = plan.addNodes.map((n) => ({
+      ...n,
+      data: { ...n.data, __workspaceId: workspaceId },
+    }));
+    const applied = applyCanvasInputMutation(
+      {
+        addNodes: nodesWithWs as any,
+        addEdges: plan.addEdges as any,
+        nodePatches: plan.nodePatches as any,
+      },
+      { undoStep: true },
+    );
+    if (applied.status !== 'allowed') {
+      toast.error(t('reversePromptVideo.toast.failed'));
+      return false;
+    }
+    onSelectTarget(plan.targetNodeId);
+    return true;
+  }, [
+    applyCanvasInputMutation,
+    getCanvasWorkspaceId,
+    getWorkspaceId,
+    label,
+    mediaUrl,
+    nodeId,
+    nodeWidth,
+    onSelectTarget,
+    previewUrl,
+    realPath,
+    relativePath,
+    t,
+  ]);
+
+  return useMemo(
+    () => ({ runReversePrompt, retryReversePrompt, spawnReversePromptDraft }),
+    [retryReversePrompt, runReversePrompt, spawnReversePromptDraft],
+  );
 }
