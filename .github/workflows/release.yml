@@ -268,4 +268,4 @@ jobs:
         run: |
           echo "::notice::Windows asset uploaded. Build signed/notarized macOS DMGs locally from the same commit, then:"
           echo "::notice::gh release upload ${{ steps.version.outputs.tag }} OmniMux-<version>-arm64.dmg OmniMux-<version>-x64.dmg -R ${{ github.repository }} --clobber"
-          echo "::notice::Finally run the 'Publish release assets to R2' workflow with version=${{ steps.version.outputs.next_version }} and the required platforms."
+          echo "::notice::Finally dispatch 'Publish release assets to R2' with mode=publish, channel=beta, version=${{ steps.version.outputs.next_version }} first, then promote the same bytes to channel=stable (default 10% canary) and expand via mode=rollout."

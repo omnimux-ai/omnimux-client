@@ -191,7 +191,7 @@ export const VIDEO_ANCHOR_SPEC = {
   /** Default gap between the media's right edge and the pill's right edge. */
   offsetX: 14,
   /** Gap kept past the left edge of a measured top-right control. */
-  minClearance: 4,
+  minClearance: 10,
   /** Band the right inset may move within, whatever a probe reports. */
   offsetXRange: [14, 96] as const,
   /** Gap between the media's top edge and the pill's top edge. */

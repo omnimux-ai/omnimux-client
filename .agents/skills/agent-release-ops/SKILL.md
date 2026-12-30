@@ -80,5 +80,24 @@ When a severe regression is confirmed on a live channel:
   releasing the claim on pre-upload failures so transient setup errors can be
   retried cleanly. Always generate a fresh plan before re-running after a
   successful or partial execution; for `partial-executed` locks, run the
-  reported `node app/scripts/cf-purge-cache.mjs --version <ver>` command to
-  finish pending CDN cache invalidation instead of re-uploading artifacts.
+  reported `node app/scripts/cf-purge-cache.mjs --version <ver> --channel <channel>`
+  command to finish pending CDN cache invalidation instead of re-uploading artifacts.
+
+## Cloud Workflow (`r2-publish.yml`)
+
+After explicit approval to publish or mutate live CDN state from `main` or
+`release/v<semver>`:
+
+1. **Promote plain `x.y.z` to `beta` first** (never updates `releases/latest/*`,
+   `plugins/dsh-index.json`, or `stable` manifests; archives snapshots under
+   `api/desktop/snapshots/beta/v<ver>/`):
+   `mode=publish`, `channel=beta`, `version=<x.y.z>`, `rollout_percentage=100` (or `10` for canary test)
+2. **Promote same verified bytes to `stable`** (defaults to `10%` canary, syncs
+   market index and `releases/latest/*`):
+   `mode=publish`, `channel=stable`, `version=<x.y.z>`, `rollout_percentage=10`
+3. **Expand rollout monotonically** (`10 -> 30 -> 100`; supports `dry_run=true`):
+   `mode=rollout`, `channel=<beta|stable>`, `version=<x.y.z>`, `rollout_percentage=<next>`
+4. **Cloud emergency `stop-bleed`** (fetches archived snapshot directly from R2
+   `api/desktop/snapshots/<channel>/v<target>/`, verifies signature and artifact HEAD;
+   supports `dry_run=true`):
+   `mode=stop-bleed`, `channel=<beta|stable>`, `version=<good-ver>`, `expected_live_version=<bad-ver>`, `reason="<>=10 chars>"`

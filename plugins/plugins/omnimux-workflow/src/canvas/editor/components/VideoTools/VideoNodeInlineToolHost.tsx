@@ -13,7 +13,8 @@ export type ActiveVideoInlineTool =
   | { kind: 'subtitle-auto' }
   | { kind: 'subtitle-box' }
   | { kind: 'reshoot' }
-  | { kind: 'smart-extend' };
+  | { kind: 'smart-extend' }
+  | { kind: 'matting' };
 
 export interface VideoNodeInlineToolHostProps {
   activeTool: ActiveVideoInlineTool;

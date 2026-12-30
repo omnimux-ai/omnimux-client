@@ -150,6 +150,9 @@ export interface ConfigPanelProps {
 
 import { getModelVisuals } from './modelVisuals';
 import { ImportConfigPanelImpl, type ImportConfigPanelProps } from './ImportConfigPanel';
+import { resolveOriginConfigPanel, resolveConfigPanelShellWidth } from './originPanelRegistry';
+
+export { resolveConfigPanelShellWidth };
 
 const ImportConfigPanel: React.FC<ImportConfigPanelProps> = (props) => <ImportConfigPanelImpl {...props} />;
 
@@ -2049,10 +2052,23 @@ export class ConfigPanelErrorBoundary extends React.Component<
 }
 
 const ConfigPanel: React.FC<ConfigPanelProps> = (props) => {
+  const originPanel = resolveOriginConfigPanel(props.nodeData.origin);
   const kind = resolveNodeKind(props.nodeData);
   return (
     <ConfigPanelErrorBoundary nodeId={props.nodeId}>
-      {kind === 'import' ? (
+      {originPanel ? (
+        <originPanel.component
+          nodeId={props.nodeId}
+          nodeData={props.nodeData}
+          catalog={props.catalog}
+          onUpdateNodeData={props.onUpdateNodeData}
+          onGenerate={props.onGenerate}
+          execBusy={props.execBusy}
+          isSubmitting={props.isSubmitting}
+          runtimeSettings={props.runtimeSettings}
+          onOpenResourcePicker={props.onOpenResourcePicker}
+        />
+      ) : kind === 'import' ? (
         <ImportConfigPanel
           nodeData={props.nodeData}
           execBusy={props.execBusy}

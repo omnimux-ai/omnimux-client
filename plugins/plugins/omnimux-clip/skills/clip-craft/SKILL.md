@@ -11,9 +11,9 @@ description: "OmniMux Clip 专业剪辑判断层。用于剪视频、修时间�
 
 ## 工作循环
 
-1. 用 `<ui_context>` 确认当前是画布 Portal 还是独立剪辑 Tab；当 `<ui_context>` 带有 `mentionedClipEntities` 或 `frozen: true`（发送瞬间冻结的 `playheadSec`、`inOut` 与 `selectedClips`）时，直接以其 ID 与精确秒数作为本次剪辑目标，不再猜测。看未上轨素材画面或核对候选镜头时，先用 `clip_look_media` 生成带时间戳网格拼图，并用 `clip_note_media` 记录 SHA-256 视觉笔记与可用时间段，后续跨工程无需重复看片（`clip_get` 会自动回显）。用户指向当前唯一可见工程时，可直接调用 `clip_get`。查某个已保存版本时传实际 `projectId`，需要找工程先用 `clip_list`（默认只列当前会话工程；需要复用其他会话或历史无归属工程时传 `scope: "all"`）。用户要求新建时用 `clip_create` 创建绑定当前会话的独立空工程。
-2. `clip_get` 默认给 `summary`，需要精确位置、选段或素材时用 `tracks`、`clips`、`full`。出现 `AMBIGUOUS_TARGET` 时按候选核对用户指向，需要时请用户选工程和窗口。`project-not-materialized` 表示画布节点尚未初始化工程。画布内合成节点（`mode: "canvas"`）仅在用户要求打开或需实时预览/截帧/导出时调用 `clip_open`；独立剪辑工程（`mode: "standalone"`）在纯新建空工程或完成装配交审时可主动调用 `clip_open`（后台会话调用或传 `presentation: "background"` 时返回 `status: "queued", visible: false`，不抢前台焦点，待用户切入该会话时恢复）。独立工程的无头 `clip_edit` 落盘后，若右侧栏已展开也会自动跟随切换到该工程。
-3. 把一次剪辑意图收成一批 `clip_edit`，写清 `description`，将实时 `clip_get` 的 `revision` 和 `revisionEpoch` 分别传给同一目标的 `baseRevision` 和 `baseRevisionEpoch`。复杂变更先用 `validateOnly: true` 预演，或通过 `draft: { action: 'stage' | 'inspect' | 'commit' | 'discard', draftId? }` 在影子草稿上多轮试验并配合 `clip_get({ draftId })` 读回，最终 `commit` 仅产生 1 步撤销历史（若净变更为 `isNoop: true` 则自动跳过写入与历史）。真实写入使用稳定的 `requestId`。删除非空整轨或清空时间轴前确认用户明确要求，再传 `confirmDestructive: true`。一批成功的剪辑在编辑器里可一步撤销。
+1. 用 `<ui_context>` 判画布 Portal 或独立 Tab；带 `mentionedClipEntities` 或 `frozen: true` 时直接用其 ID 与秒数。未上轨或候选镜头先用 `clip_look_media` 生成网格拼图，并用 `clip_note_media` 记 SHA-256 笔记与镜头段。指唯一可见工程直接 `clip_get`，查已保存版传 `projectId`，找工程用 `clip_list`（默认当前会话，跨会话/历史传 `scope: "all"`），新建用 `clip_create`。
+2. `clip_get` 默认给 `summary`，需要位置或素材用 `tracks`、`clips`、`full`，查某时刻前到后叠加层用 `atSec` / `view: "layers"`（`index 0` 在最前、更高 `index` 在后，字幕总在所有轨上）。出现 `AMBIGUOUS_TARGET` 时按候选核对指向。`project-not-materialized` 表示画布节点未初始化。画布节点（`mode: "canvas"`）仅在用户要求或需预览/截帧/导出时 `clip_open`；独立工程（`mode: "standalone"`）新建或装配交审可 `clip_open`（后台会话或 `presentation: "background"` 返回 `status: "queued"` 不抢焦点）。独立工程无头 `clip_edit` 落盘后右侧栏展开时会自动跟随。
+3. 一次剪辑意图收成一批 `clip_edit`，写清 `description`，将 `clip_get` 的 `revision`/`revisionEpoch` 传给 `baseRevision`/`baseRevisionEpoch`。复杂变更先 `validateOnly: true` 预演，或用 `draft: { action: 'stage'|'inspect'|'commit'|'discard', draftId? }` 在影子草稿多轮试验并配 `clip_get({ draftId })` 读回，最终 `commit` 仅产生 1 步撤销（`isNoop: true` 自动跳过）。真实写入用稳定 `requestId`。删非空整轨或清空时间轴须先确认用户要求并传 `confirmDestructive: true`。
 4. `REVISION_CONFLICT` 时重读原生快照，按新时间轴重算。`outcome-unknown` 时用原 `requestId` 和相同参数复查。在 `EDITOR_OFFLINE`、`EDITOR_NOT_VISIBLE` 或 `PREVIEW_NOT_READY` 时说明当前阻断。界面恢复后先核对目标和版本。
 5. 编辑后用 `clip_get` 检查最新时间轴。已同步到 Host 后用 `clip_diagnostics` 查黑场、重叠、越界和缺失素材（按 `reason` 与 `recoverable` 区分缓存可自愈、存量升级、源漂移或真离线；需重连时用 `clip_edit(relink_media)`，源已更新时显式传 `allowVersionUpdate: true`）。`clip_snapshot` 优先在可见编辑器抽帧；无前台窗口时可传 `projectId`（及可选 `draftId` 影子草稿）经隔离无头 Chromium 直接渲染合成帧检查字幕遮挡和切点，不抢焦点。
 6. 用户明确要求成片才调用 `clip_export`，传 `confirm: true`。只有 `fileSaved` 为真才能交付 MP4，画布是否已回写读 `canvasCommitted`。`superseded` 表示该任务已有更新版本，按已确认的最新结果汇报。
@@ -21,7 +21,7 @@ description: "OmniMux Clip 专业剪辑判断层。用于剪视频、修时间�
 ## 时间轴感知
 
 - 视频轨允许 **0 间距硬切**；≥80ms 的空洞视为黑场（`timeline_gap`），默认补上或 ripple 掉。
-- 同轨重叠是错误（`clip_overlap`）。移动前先看落点，不要靠预览碰运气。
+- 同轨重叠默认报错（`clip_overlap`）；需原位覆盖时显式传 `overwrite: true`（返回 `overwritten` 回执）。
 - 音频可与画面错开 2–6 帧做 J/L-cut；不要为「对齐」把人声掐在词中。
 - 片头钩子 ≤3s；信息段单镜 1.5–4s；口播句间呼吸可留 120–240ms，再长就 `cut_silences`。
 
@@ -62,14 +62,16 @@ description: "OmniMux Clip 专业剪辑判断层。用于剪视频、修时间�
 - 把 FFmpeg / `omnimux-video` 当多轨合成引擎。成片由本插件 WebCodecs 导出（仅 Host 后处理做无损裁切与响度标准）。
 - 发明工具名或秒/毫秒混用却不换算。
 
-## 高频 clip_edit 字段速查
+## 高频工具与字段速查
 
-- `add_track`: `trackType` 必填，顺序用 `position`（非 `index`）。
-- `import_media`: 传 `path`（含 `@inspiration/`、`@asset/`、`@product/`）或来源 ID，可选 `trackId`、`startSec`、`durationSec`、`sourceInSec`、`sourceOutSec`。
-- `relink_media`: `mediaId` + 嵌套 `source: { ... }`（勿摊平），源更新加 `allowVersionUpdate: true`。
-- `add_clip` / `trim_clip`: 入出点用 `sourceInSec` / `sourceOutSec`（非 `inPointSec` / `outPointSec`）。
-- `move_clip`: `clipId` + `startSec`，跨轨传 `trackId`。
-- `set_transform`: 字段扁平放顶层（勿包 `transform`）；媒体用中心像素偏移，文字/叠层用 0-1 归一化坐标。
-- `add_text` / `set_text`: 文字用 `content`（非 `text`），坐标用 `position: { x, y }`。
-- `set_marker`: `timeSec`、`durationSec`、`label`、`color`、`comment`、`kind`。
-- `clip_analyze`: 单素材索引传 `media_index`；`plan`/`improve` 不混传 `mediaId`/`canvasNodeId`。
+- `clip_look_media`: 传 `times[]`（1-12 精确秒）或 `fromSec`/`toSec`，回显笔记镜头与索引摘要。
+- `clip_get`: `atSec` 默认返回 `layers`（前到后），`trackOrder: "index-0-top"`。
+- `add_track`: `trackType` 必填，顺序用 `position`（非 `index`），返 `index`/`zIndex`。
+- `import_media`: `path`（`@inspiration/`/`@asset/`/`@product/`）或来源 ID，可选 `trackId`/`startSec`/`durationSec`/`sourceInSec`/`sourceOutSec`/`overwrite`。
+- `relink_media`: `mediaId` + 嵌套 `source: { ... }`，源更新加 `allowVersionUpdate: true`。
+- `add_clip`/`trim_clip`: 入出点 `sourceInSec`/`sourceOutSec`，支持 `overwrite`。
+- `move_clip`: `clipId`+`startSec`，跨轨 `trackId`，支持 `overwrite`。
+- `set_transform`: 扁平字段（勿包 `transform`）；媒体中心像素偏移，文字/叠层 0-1。
+- `add_text`/`set_text`: 文字 `content`（非 `text`），坐标 `position: { x, y }`（0-1）；`add_text`/`add_solid` 支持 `overwrite`。
+- `set_marker`: `timeSec`/`durationSec`/`label`/`color`/`comment`/`kind`。
+- `clip_analyze`: 单素材 `media_index`；`plan`/`improve` 勿混 `mediaId`/`canvasNodeId`。

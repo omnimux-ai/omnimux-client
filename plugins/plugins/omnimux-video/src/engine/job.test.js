@@ -28,7 +28,7 @@ if [ "\${FAKE_FFMPEG_FAIL_FIRST:-0}" = "1" ] && [ ! -f "\${FAKE_FFMPEG_MARKER:-/
   exit 1
 fi
 for last; do :; done
-touch "$last"
+if [ "$last" != "-" ]; then touch "$last"; fi
 exit 0
 `)
   await writeFile(fakeFfprobe, `#!/bin/sh
@@ -180,6 +180,74 @@ test('executeVideoProcess: media_metadata needs no dest and returns result', asy
   assert.equal(result.mode, 'live')
   assert.equal(result.result.width, 320)
   assert.equal(result.result.duration, 1)
+})
+
+test('executeVideoProcess: video_scene_detect allows omitting dest only when no frames are written', async () => {
+  const noFrames = await executeVideoProcess({
+    capability: 'video_scene_detect',
+    input: { videoUrl: '/a.mp4', detector: 'ffmpeg', extractFrames: false },
+    dest: undefined,
+    bin: bin(),
+    acquire,
+    procs: new Set(),
+    videoConfig,
+  })
+  assert.equal(noFrames.mode, 'live')
+  assert.deepEqual(noFrames.files, [])
+
+  await assert.rejects(
+    () => executeVideoProcess({
+      capability: 'video_scene_detect',
+      input: { videoUrl: '/a.mp4', detector: 'ffmpeg' },
+      dest: undefined,
+      bin: bin(),
+      acquire,
+      procs: new Set(),
+      videoConfig,
+    }),
+    (e) => e instanceof VideoError && e.code === 'video-invalid-input' && /video_scene_detect/.test(e.message) && /output directory path/.test(e.message),
+  )
+
+  await assert.rejects(
+    () => executeVideoProcess({
+      capability: 'video_scene_detect',
+      input: { videoUrl: '/a.mp4', detector: 'ffmpeg', extractFrames: false, extractShotFrames: true },
+      dest: undefined,
+      bin: bin(),
+      acquire,
+      procs: new Set(),
+      videoConfig,
+    }),
+    (e) => e instanceof VideoError && e.code === 'video-invalid-input' && /video_scene_detect/.test(e.message) && /output directory path/.test(e.message),
+  )
+})
+
+test('executeVideoProcess: missing dest errors distinguish output directory vs output file', async () => {
+  await assert.rejects(
+    () => executeVideoProcess({
+      capability: 'video_survey',
+      input: { videoUrl: '/a.mp4', mode: 'overview' },
+      dest: undefined,
+      bin: bin(),
+      acquire,
+      procs: new Set(),
+      videoConfig,
+    }),
+    (e) => e instanceof VideoError && e.code === 'video-invalid-input' && /video_survey/.test(e.message) && /output directory path/.test(e.message),
+  )
+
+  await assert.rejects(
+    () => executeVideoProcess({
+      capability: 'video_trim',
+      input: { videoUrl: '/a.mp4', durationSeconds: 1 },
+      dest: undefined,
+      bin: bin(),
+      acquire,
+      procs: new Set(),
+      videoConfig,
+    }),
+    (e) => e instanceof VideoError && e.code === 'video-invalid-input' && /video_trim/.test(e.message) && /output file path/.test(e.message),
+  )
 })
 
 test('executeVideoProcess: invalid input throws video-invalid-input before spawn', async () => {

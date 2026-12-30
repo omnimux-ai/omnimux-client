@@ -3,13 +3,13 @@ import {
   chmodSync,
   existsSync,
   readFileSync,
-  realpathSync,
   statSync,
   unlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { hostname } from 'node:os'
+import { canonicalizeWorkspaceDir } from '../vendor/coordination-db.js'
 
 export const TERMINAL_WORK_STATUSES = new Set(['done', 'failed', 'stopped'])
 export const TEXT_KEPT = 2000
@@ -165,10 +165,5 @@ export function enforceSecureDbPermissions(dbPath) {
 }
 
 export function canonicalDir(dirPath) {
-  if (typeof dirPath !== 'string' || dirPath.trim() === '') return undefined
-  try {
-    return realpathSync(dirPath)
-  } catch {
-    return dirPath
-  }
+  return canonicalizeWorkspaceDir(dirPath) ?? undefined
 }
