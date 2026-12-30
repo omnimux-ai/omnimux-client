@@ -63,7 +63,17 @@ export function createHandoffsDispatch({
       const background = backgroundTitle ? ` in background task "${backgroundTitle}"` : ''
       return `Delegated work ${ref} to ${target.name}${background}. Its reply will return automatically when finished.`
     }
-    if (work?.status === 'queued') return `Queued work ${ref} for ${target.name}.`
+    if (work?.status === 'queued') {
+      const diag = typeof scheduler?.explainQueuedWork === 'function'
+        ? scheduler.explainQueuedWork(work, { viewerBotId: target.id })
+        : null
+      const blockerText = diag?.blockerBotName
+        ? ` held by ${diag.blockerBotName}${diag.blockerWorkRef ? ` #${String(diag.blockerWorkRef).replace(/^#/, '')}` : ''}`
+        : ''
+      const reasonPart = diag?.waitingReason ? `; waiting: ${diag.waitingReason}${blockerText}` : ''
+      const stalePart = diag?.staleWait ? `; stale wait (${Math.round(diag.queuedMs / 1000)}s)` : ''
+      return `Queued work ${ref} for ${target.name} (stage: queued, not yet claimed or running${reasonPart}${stalePart}).`
+    }
     if (work?.meta?.pendingSessionBind === true) {
       return `Work ${ref} is waiting for its background session.`
     }

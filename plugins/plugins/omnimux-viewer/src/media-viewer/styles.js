@@ -838,13 +838,23 @@ export const MEDIA_VIEWER_CSS = `
 .omx-slot-group.is-piled:not(.is-open) .omx-slot-card.is-depth-2 { transform: translate(5px, 5px) rotate(5deg); }
 .omx-slot-card {
   z-index: var(--slot-z, 1);
-  overflow: hidden;
+  overflow: visible;
   background: var(--dsw-alias-bg-layer-2);
   border: 1px solid var(--dsw-alias-border-l2) !important;
   box-shadow: 0 4px 14px var(--dsw-alias-bg-layer-1); /* exempt-ui03: 叠卡层次 */
 }
-.omx-slot-card:hover {
+.omx-slot-card:hover,
+.omx-slot-card:focus-within {
+  z-index: 20;
   box-shadow: 0 6px 18px var(--dsw-alias-bg-layer-1); /* exempt-ui03: 叠卡层次 */
+}
+.omx-slot-card-media {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 7px;
+  overflow: hidden;
 }
 .omx-slot-card.is-depth-1 { transform: translate(var(--slot-shift), 5px) rotate(-6deg); }
 .omx-slot-card.is-depth-2 { transform: translate(var(--slot-shift), 6px) rotate(5deg); }
@@ -856,7 +866,7 @@ export const MEDIA_VIEWER_CSS = `
   height: 100%;
   object-fit: cover;
   display: block;
-  border-radius: 7px;
+  border-radius: 0;
 }
 .omx-slot-audio {
   width: 100%;
@@ -868,21 +878,22 @@ export const MEDIA_VIEWER_CSS = `
 }
 .omx-slot-remove {
   position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 20px;
-  height: 20px;
-  border: 0;
-  border-radius: 999px;
+  top: -6px;
+  right: -6px;
+  z-index: 8;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  corner-shape: round;
   padding: 0;
-  display: flex;
+  box-sizing: border-box;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--dsw-alias-bg-mask-1); /* exempt-ui03: 缩略图上的移除按钮 */
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-button-contrast-fill);
+  border: 1px solid var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary-inverted);
+  box-shadow: var(--dsw-shadow-lv1);
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
@@ -892,16 +903,34 @@ export const MEDIA_VIEWER_CSS = `
               background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
               color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
+.omx-slot-remove::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  corner-shape: round;
+}
 .omx-slot-card:hover .omx-slot-remove,
 .omx-slot-card:focus-within .omx-slot-remove {
   opacity: 1;
   pointer-events: auto;
   transform: scale(1);
 }
-.omx-slot-remove:hover {
-  background: var(--dsw-alias-state-error-primary, #ef4444); /* exempt-ui03: 移除按钮危险态悬浮 */
-  color: var(--dsw-alias-label-primary);
-  transform: scale(1.1);
+.omx-slot-group .omx-slot-card .omx-slot-remove:hover {
+  background: var(--dsw-alias-state-error-primary);
+  color: var(--dsw-alias-label-on-color);
+  transform: scale(1.06);
+}
+.omx-slot-remove:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+@media (hover: none), (pointer: coarse) {
+  .omx-slot-group.is-open .omx-slot-remove {
+    opacity: 1;
+    pointer-events: auto;
+    transform: scale(1);
+  }
 }
 button.omx-slot-btn,
 button.omx-slot-add,
@@ -1105,8 +1134,8 @@ button.omx-slot-add:hover,
   overflow-x: auto;
   overflow-y: visible;
   scrollbar-width: none;
-  padding: 6px 6px 8px;
-  margin: -6px 0 -8px -6px;
+  padding: 8px 8px 8px 6px;
+  margin: -8px -2px -8px -6px;
 }
 .omx-mv-prompt-row .omx-slot-row::-webkit-scrollbar {
   display: none;
@@ -1263,6 +1292,8 @@ button.omx-slot-add:hover,
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   flex-shrink: 0;
   transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
@@ -1586,7 +1617,9 @@ button.omx-slot-add:hover,
 
 /* 截图三：模型参数配置面板 */
 .omx-params-panel {
-  width: 480px;
+  width: min(480px, calc(100vw - 24px));
+  max-height: min(460px, calc(100vh - 140px));
+  overflow-y: auto;
   padding: 18px 20px;
   flex-direction: column;
   gap: 16px;
@@ -1647,6 +1680,50 @@ button.omx-slot-add:hover,
   color: var(--dsw-alias-label-primary);
   font-weight: 500;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); /* exempt-ui03: 激活态分段胶囊微阴影 */
+}
+
+.omx-mode-pill.is-readonly {
+  cursor: default;
+  opacity: 0.85;
+}
+
+.omx-choice-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.omx-choice-tile {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+              border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+              color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.omx-choice-tile.is-active {
+  background: var(--dsw-alias-interactive-bg-active);
+  border-color: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+.omx-duration-auto-btn {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 .omx-inline-flex-center {
@@ -1731,6 +1808,7 @@ button.omx-slot-add:hover,
 .ratio-3-4 { width: 14px; height: 18px; }
 .ratio-21-9 { width: 20px; height: 9px; }
 .ratio-auto { width: 16px; height: 12px; border-style: dashed; }
+.ratio-adaptive { width: 16px; height: 12px; border-style: dashed; }
 
 .omx-ratio-label {
   font-size: 12px;
@@ -1747,6 +1825,70 @@ button.omx-slot-add:hover,
   display: flex;
   align-items: flex-start;
   gap: 20px;
+}
+
+.omx-clarity-sound-row--wrap {
+  flex-wrap: wrap;
+  gap: 14px 16px;
+}
+
+.omx-clarity-sound-row--wrap > .omx-param-subcol {
+  min-width: 112px;
+}
+
+@media (max-width: 520px) {
+  .omx-mv-toolbar-bar {
+    position: relative;
+    flex-wrap: wrap;
+  }
+
+  .omx-media-config-controls {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .omx-capsule-divider {
+    display: none;
+  }
+
+  .omx-popover-anchor {
+    position: static;
+  }
+
+  .omx-capsule-trigger {
+    max-width: 100%;
+  }
+
+  .omx-cascade-panel {
+    left: 0;
+    right: 0;
+    bottom: calc(100% + 8px);
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .omx-params-panel {
+    left: 0;
+    right: 0;
+    bottom: calc(100% + 8px);
+    width: 100%;
+    max-width: 100%;
+    max-height: min(440px, calc(100vh - 140px));
+    padding: 14px;
+  }
+
+  .omx-ratio-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  .omx-clarity-sound-row {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .omx-param-subcol {
+    width: 100%;
+  }
 }
 
 .omx-param-subcol {
@@ -2519,6 +2661,9 @@ button.omx-slot-add:hover,
   .omx-thumb-task-slot,
   .omx-mv-failure-card__retry {
     transition: none !important;
+  }
+  .omx-slot-group .omx-slot-card .omx-slot-remove:hover {
+    transform: scale(1);
   }
 }
 

@@ -16,7 +16,9 @@ import { findDefaultChannelGroup, isChannelGroupAvailable } from '../../shared/v
 import {
   appIdFromTabId,
   forgetOpenAppTab,
+  readOpenAppManifest,
   registerOpenAppTab,
+  rememberOpenAppManifest,
   isAppOwnedByUser,
   createProjectForkFromManifest,
   friendlyForkError,
@@ -357,6 +359,114 @@ export function readCachedManifest(appId) {
   return null
 }
 
+const MAX_APP_DRAFT_ENTRIES = 30
+const appFormDraftCache = new Map()
+
+function containsEphemeralUploadRef(node) {
+  if (typeof node === 'string') return /^blob:/i.test(node.trimStart())
+  if (!node || typeof node !== 'object') return false
+  if (Array.isArray(node)) return node.some((item) => containsEphemeralUploadRef(item))
+  if (node.source === 'upload') return true
+  if (typeof node.url === 'string' && /^blob:/i.test(node.url.trimStart())) return true
+  if (typeof node.preview === 'string' && /^blob:/i.test(node.preview.trimStart())) return true
+  return Object.values(node).some((val) => containsEphemeralUploadRef(val))
+}
+
+function isSafeScalarDraftValue(value) {
+  if (typeof value === 'string') {
+    const trimmed = value.trimStart()
+    if (/^blob:/i.test(trimmed)) return false
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        if (containsEphemeralUploadRef(JSON.parse(trimmed))) return false
+      } catch {
+        // Plain non-JSON text starting with `{` or `[` is safe to keep as a scalar string.
+      }
+    }
+    return true
+  }
+  if (typeof value === 'number') return Number.isFinite(value)
+  if (typeof value === 'boolean') return true
+  return false
+}
+
+/**
+ * Keep only plain scalar/non-blob values when caching in-memory drafts across
+ * single-tab AI App switches so File/Blob/ObjectURL objects are never retained.
+ * @param {Record<string, unknown> | null | undefined} values
+ * @returns {Record<string, unknown>}
+ */
+export function sanitizeScalarDraftValues(values) {
+  if (!values || typeof values !== 'object' || Array.isArray(values)) return {}
+  const clean = {}
+  for (const [key, val] of Object.entries(values)) {
+    if (isSafeScalarDraftValue(val)) {
+      clean[key] = val
+    } else if (Array.isArray(val) && val.every((item) => isSafeScalarDraftValue(item))) {
+      clean[key] = [...val]
+    }
+  }
+  return clean
+}
+
+function draftCacheKey(tabId, appId) {
+  return tabId && appId ? `${tabId}::${appId}` : ''
+}
+
+function saveAppFormDraft(tabId, appId, draft) {
+  const key = draftCacheKey(tabId, appId)
+  if (!key || !draft) return
+  const formValues = sanitizeScalarDraftValues(draft.formValues)
+  const linkDrafts = sanitizeScalarDraftValues(draft.linkDrafts)
+  const selectedModel = typeof draft.selectedModel === 'string' ? draft.selectedModel : ''
+  appFormDraftCache.delete(key)
+  appFormDraftCache.set(key, { formValues, linkDrafts, selectedModel })
+  while (appFormDraftCache.size > MAX_APP_DRAFT_ENTRIES) {
+    const oldest = appFormDraftCache.keys().next().value
+    if (oldest === undefined) break
+    appFormDraftCache.delete(oldest)
+  }
+}
+
+function readAppFormDraft(tabId, appId) {
+  const key = draftCacheKey(tabId, appId)
+  return key ? appFormDraftCache.get(key) ?? null : null
+}
+
+export function clearAppFormDraftCacheForTests() {
+  appFormDraftCache.clear()
+}
+
+/**
+ * Apply an async task mutation to the target app's persisted cache without
+ * corrupting the currently displayed app's React state after a single-tab switch.
+ */
+export function patchTaskRecordForApp({
+  targetAppId,
+  currentAppId,
+  isMounted = true,
+  taskId,
+  patch,
+  readTasks = readCachedTasks,
+  writeTasks = writeCachedTasks,
+  setVisibleTasks,
+}) {
+  if (!targetAppId || !taskId || !patch) return false
+  const persisted = readTasks(targetAppId)
+  let found = false
+  const next = persisted.map((item) => {
+    if (item?.taskId !== taskId) return item
+    found = true
+    return { ...item, ...patch }
+  })
+  if (!found) return false
+  writeTasks(targetAppId, next)
+  if (isMounted && currentAppId === targetAppId && typeof setVisibleTasks === 'function') {
+    setVisibleTasks(next)
+  }
+  return true
+}
+
 /**
  * Reads tasks from localStorage for given appId.
  * @param {string} appId
@@ -419,8 +529,16 @@ export function AppTab(props) {
     || tabBoundAppId
 
   const [appId, setAppId] = useState(seedAppId)
+  const switchedViaEventRef = useRef(false)
   const [manifest, setManifest] = useState(() => {
-    return explicitManifest || readCachedManifest(seedAppId)
+    const isStaleExplicit = Boolean(
+      explicitManifest?.appId
+      && seedAppId
+      && explicitManifest.appId !== seedAppId
+      && (Boolean(seed?.meta?.appId) || Boolean(readOpenAppManifest(seedAppId))),
+    )
+    const matchingExplicit = explicitManifest && !isStaleExplicit ? explicitManifest : null
+    return matchingExplicit || readCachedManifest(seedAppId) || readOpenAppManifest(seedAppId)
   })
 
   // 标签页重挂载（宿主按新导航参数重建记录）时同步应用身份。
@@ -441,8 +559,10 @@ export function AppTab(props) {
       if (!nextId) return
       if (detail?.tabId && tabId && detail.tabId !== tabId) return
       if (tabBoundAppId && tabBoundAppId !== nextId) return
+      switchedViaEventRef.current = Boolean(explicitManifest?.appId && explicitManifest.appId !== nextId)
+      if (detail?.manifest) rememberOpenAppManifest(nextId, detail.manifest)
       setAppId(nextId)
-      const next = detail?.manifest || readCachedManifest(nextId)
+      const next = detail?.manifest || readCachedManifest(nextId) || readOpenAppManifest(nextId)
       if (next) {
         setManifest(next)
         return
@@ -454,11 +574,19 @@ export function AppTab(props) {
     return () => {
       window.removeEventListener('omnimux-app-open', onAppOpen)
     }
-  }, [tabBoundAppId, tabId])
+  }, [tabBoundAppId, tabId, explicitManifest?.appId])
 
   // 应用身份变化（或显式 manifest 后到）时同步面板内容。
+  // 注意：单页复用后宿主 params.extra.manifest 仍可能是首次建页时的旧应用，
+  // 已发生切换或 meta.appId / 内存清单指向另一应用时禁止用旧 explicitManifest 回弹。
   useEffect(() => {
-    if (explicitManifest) {
+    const isStaleExplicit = Boolean(
+      explicitManifest?.appId
+      && appId
+      && explicitManifest.appId !== appId
+      && (switchedViaEventRef.current || Boolean(seed?.meta?.appId) || Boolean(readOpenAppManifest(appId))),
+    )
+    if (explicitManifest && !isStaleExplicit) {
       setManifest((prev) => {
         if (!prev) return explicitManifest
         if (prev === explicitManifest) return prev
@@ -470,18 +598,18 @@ export function AppTab(props) {
       return
     }
     if (!appId) return
-    const cached = readCachedManifest(appId)
-    if (cached) {
+    const resolved = readCachedManifest(appId) || readOpenAppManifest(appId)
+    if (resolved) {
       setManifest((prev) => (
-        prev && prev.appId === cached.appId && prev.version === cached.version && prev.updatedAt === cached.updatedAt
+        prev && prev.appId === resolved.appId && prev.version === resolved.version && prev.updatedAt === resolved.updatedAt
           ? prev
-          : cached
+          : resolved
       ))
       return
     }
-    // 缓存未命中时清空旧 manifest，走既有空态分支。
+    // 缓存未命中时保留已属于当前 appId 的实时清单，否则清空旧 manifest 走空态。
     setManifest((prev) => (prev && prev.appId === appId ? prev : null))
-  }, [explicitManifest, appId])
+  }, [explicitManifest, appId, seed?.meta?.appId])
 
   // 把 chip 标题改成应用名：宿主记录表首次铸造时不通知订阅者，不主动改名的话
   // 标签页会一直停在描述符兜底名「AI 应用」（宿主文档化的自改名路径就是 updateTab）。
@@ -654,6 +782,11 @@ export function AppTab(props) {
   const fileInputRef = useRef(null)
   const uploadTargetKeyRef = useRef(null)
   const loadedAppIdRef = useRef(null)
+  const isMountedRef = useRef(true)
+  const currentAppIdRef = useRef(manifest?.appId || appId || '')
+  currentAppIdRef.current = manifest?.appId || appId || ''
+  const latestDraftStateRef = useRef({ formValues, linkDrafts, selectedModel })
+  latestDraftStateRef.current = { formValues, linkDrafts, selectedModel }
   const createdObjectUrlsRef = useRef(new Map())
 
   // 安全释放指定字段曾创建的 Object URL（杜绝内存累积泄露，H-01）
@@ -670,9 +803,14 @@ export function AppTab(props) {
     }
   }, [])
 
-  // 组件卸载时释放所有未释放的 Object URL（H-01）
+  // 组件卸载时释放所有未释放的 Object URL（H-01）并保存标量草稿
   useEffect(() => {
+    isMountedRef.current = true
     return () => {
+      isMountedRef.current = false
+      if (loadedAppIdRef.current) {
+        saveAppFormDraft(tabId, loadedAppIdRef.current, latestDraftStateRef.current)
+      }
       if (typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function') return
       for (const url of createdObjectUrlsRef.current.values()) {
         try {
@@ -683,7 +821,7 @@ export function AppTab(props) {
       }
       createdObjectUrlsRef.current.clear()
     }
-  }, [])
+  }, [tabId])
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined
@@ -699,26 +837,38 @@ export function AppTab(props) {
   // Update tasks and formValues when manifest changes
   useEffect(() => {
     if (manifest?.appId && loadedAppIdRef.current !== manifest.appId) {
+      const prevAppId = loadedAppIdRef.current
+      if (prevAppId) {
+        saveAppFormDraft(tabId, prevAppId, latestDraftStateRef.current)
+      }
       loadedAppIdRef.current = manifest.appId
       if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
         for (const url of createdObjectUrlsRef.current.values()) {
           try {
             URL.revokeObjectURL(url)
-          } catch {
-            // ignore
+          } catch (err) {
+            console.debug('[omnimux-workflow] revokeObjectURL failed on app switch', err)
           }
         }
         createdObjectUrlsRef.current.clear()
       }
       setTasks(readCachedTasks(manifest.appId))
-      setFormValues(initialFormValues)
+      const savedDraft = readAppFormDraft(tabId, manifest.appId)
+      const mergedValues = { ...initialFormValues }
+      if (savedDraft?.formValues) {
+        for (const [key, val] of Object.entries(savedDraft.formValues)) {
+          if (Object.hasOwn(properties, key)) mergedValues[key] = val
+        }
+      }
+      setFormValues(mergedValues)
       setErrors({})
-      setLinkDrafts({})
+      setLinkDrafts(savedDraft?.linkDrafts ? { ...savedDraft.linkDrafts } : {})
       setOpenDropdownKey(null)
       setPromptModal(null)
-      setSelectedModel('')
+      setSelectedModel(savedDraft?.selectedModel || '')
+      setIsSubmitting(false)
     }
-  }, [manifest?.appId, initialFormValues])
+  }, [tabId, manifest?.appId, initialFormValues, properties])
 
   // 监听模型切换，若已选参数不被新模型支持，自动自愈收敛为新模型合法值 (Issue #2631, #2642)
   // 注意：依赖项不包含 formValues，避免用户在时长/数值输入框连续输入多位数时被强制 clamp 打断
@@ -990,36 +1140,38 @@ export function AppTab(props) {
       effectiveFormValues.__model__ = effectiveSelectedModelId
     }
 
+    const targetAppId = manifest.appId
     setIsSubmitting(true)
     const taskId = `task_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
     const now = new Date().toISOString()
     const newTask = {
       taskId,
-      appId: manifest.appId,
+      appId: targetAppId,
       status: 'running',
       createdAt: now,
       updatedAt: now,
       inputs: effectiveFormValues,
     }
 
-    const updatedTasks = [newTask, ...tasks]
-    setTasks(updatedTasks)
-    writeCachedTasks(manifest.appId, updatedTasks)
-    setActiveRightTab('tasks')
+    const updatedTasks = [newTask, ...readCachedTasks(targetAppId)]
+    writeCachedTasks(targetAppId, updatedTasks)
+    if (isMountedRef.current && currentAppIdRef.current === targetAppId) {
+      setTasks(updatedTasks)
+      setActiveRightTab('tasks')
+    }
 
     const markTaskTerminal = (tId, status, extra = {}) => {
-      setTasks((prev) => {
-        const next = prev.map((t) => {
-          if (t.taskId !== tId) return t
-          return {
-            ...t,
-            status,
-            updatedAt: new Date().toISOString(),
-            ...extra,
-          }
-        })
-        writeCachedTasks(manifest.appId, next)
-        return next
+      patchTaskRecordForApp({
+        targetAppId,
+        currentAppId: currentAppIdRef.current,
+        isMounted: isMountedRef.current,
+        taskId: tId,
+        patch: {
+          status,
+          updatedAt: new Date().toISOString(),
+          ...extra,
+        },
+        setVisibleTasks: setTasks,
       })
     }
 
@@ -1060,10 +1212,13 @@ export function AppTab(props) {
       }
 
       if (executionId) {
-        setTasks((prev) => {
-          const next = prev.map((t) => (t.taskId === taskId ? { ...t, executionId } : t))
-          writeCachedTasks(manifest.appId, next)
-          return next
+        patchTaskRecordForApp({
+          targetAppId,
+          currentAppId: currentAppIdRef.current,
+          isMounted: isMountedRef.current,
+          taskId,
+          patch: { executionId },
+          setVisibleTasks: setTasks,
         })
       }
 
@@ -1156,9 +1311,11 @@ export function AppTab(props) {
         error: err?.message || '生成失败，请重试',
       })
     } finally {
-      setIsSubmitting(false)
+      if (isMountedRef.current && currentAppIdRef.current === targetAppId) {
+        setIsSubmitting(false)
+      }
     }
-  }, [isSubmitting, manifest, requiredList, formValues, tasks, selectedModel, selectedModelObj, isPresetModelUnavailable, showModelSelector, properties, activeModelObj])
+  }, [isSubmitting, manifest, requiredList, formValues, selectedModel, selectedModelObj, isPresetModelUnavailable, showModelSelector, properties, activeModelObj])
 
   // Apply demo snapshot
   const handleApplyDemo = useCallback((snapshot) => {

@@ -502,6 +502,7 @@ describe('auth http dispatcher', () => {
       'prefix:/omnimux/creative-briefs/',
       'exact:/omnimux/approvals/pending',
       'prefix:/omnimux/approvals/',
+      'prefix:/omnimux/trash',
       'exact:/omnimux/session-failure',
       'exact:/omnimux/session-rewind/preview',
       'exact:/omnimux/session-rewind/execute',

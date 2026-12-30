@@ -8,7 +8,7 @@ import { DEFAULT_BOT_COLORS } from '../protocol.js'
 import { isImeComposing } from './a11y-helpers.js'
 import { AvatarPicker, BotAvatar } from './avatar-art.jsx'
 
-function clampPopoverPos(anchorEl, popW = 320, popH = 380) {
+function clampPopoverPos(anchorEl, popW = 320, popH = 300) {
   const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280
   const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800
   const rect = anchorEl?.getBoundingClientRect?.()
@@ -33,7 +33,6 @@ export function BotAvatarPopover({
   t,
 }) {
   const [open, setOpen] = useState(false)
-  const [tab, setTab] = useState('variant')
   const [pos, setPos] = useState({ left: 16, top: 80, width: 320 })
   const triggerRef = useRef(null)
   const popRef = useRef(null)
@@ -45,9 +44,9 @@ export function BotAvatarPopover({
     setPos(clampPopoverPos(
       triggerRef.current,
       rect?.width > 0 ? rect.width : 320,
-      Math.max(rect?.height || 0, 380),
+      Math.max(rect?.height || 0, 300),
     ))
-  }, [open, tab])
+  }, [open])
 
   useEffect(() => {
     if (!open) return undefined
@@ -66,7 +65,7 @@ export function BotAvatarPopover({
     }
     const onResize = () => {
       const rect = popRef.current?.getBoundingClientRect?.()
-      setPos(clampPopoverPos(triggerRef.current, rect?.width || 320, Math.max(rect?.height || 0, 380)))
+      setPos(clampPopoverPos(triggerRef.current, rect?.width || 320, Math.max(rect?.height || 0, 300)))
     }
     const onScroll = event => {
       if (popRef.current?.contains(event?.target)) return
@@ -138,8 +137,6 @@ export function BotAvatarPopover({
             onChange={onChange}
             disabled={disabled}
             t={t}
-            tab={tab}
-            onTabChange={setTab}
           />
           <div className="omx-avatar-popover-colors">
             <span className="omx-bot-field-label">{t('color')}</span>

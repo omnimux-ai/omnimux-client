@@ -27,6 +27,7 @@ import {
 import { projectRelativePathFromMediaUrl } from '../execution/executionMediaSource.ts';
 import { identifyPastedMedia } from '../ingest/MediaBytesIngest.ts';
 import { isSafeHttpUrlLexical } from '../videoExtraction/urlGuard.ts';
+import { probeMediaDuration, type ProbeMediaDurationResult } from '../media/probeMediaDuration.ts';
 import type { FetchLibraryDetail, ProjectAssetsStore } from '../workspace/ProjectAssetsStore.ts';
 import { WorkflowStoreError } from '../workspace/WorkflowStoreError.ts';
 
@@ -46,6 +47,8 @@ export interface ResolveMediaSourceDeps {
   assetsStore?: ProjectAssetsStore;
   fetchLibraryDetail?: FetchLibraryDetail;
   resolveProjectRoot?: (workspaceId: string) => { path: string } | null;
+  signal?: AbortSignal;
+  probeDuration?: (filePath: string, signal?: AbortSignal) => Promise<ProbeMediaDurationResult>;
   resolveMediaReference?: (
     rawRef: string,
     auth?: { sessionId?: string },
@@ -311,7 +314,12 @@ async function resolveLocalPathSource(
   rawPath: string,
   materialType: Exclude<MaterialType, 'text'>,
   extra?: { assetId?: string; fileId?: string },
-  workspaceContext?: { workspaceId: string; resolveProjectRoot?: (workspaceId: string) => { path: string } | null },
+  workspaceContext?: {
+    workspaceId: string;
+    resolveProjectRoot?: (workspaceId: string) => { path: string } | null;
+    signal?: AbortSignal;
+    probeDuration?: (filePath: string, signal?: AbortSignal) => Promise<ProbeMediaDurationResult>;
+  },
 ): Promise<ResolveMediaSourceResult> {
   if (rawPath.includes('\0')) {
     return fail('invalid-args', 'source.path contains NUL byte');
@@ -372,6 +380,23 @@ async function resolveLocalPathSource(
     }
   }
 
+  let durationSec: number | null = null;
+  if (materialType === 'video' || materialType === 'audio') {
+    try {
+      const probed = workspaceContext?.probeDuration
+        ? await workspaceContext.probeDuration(real, workspaceContext.signal)
+        : await probeMediaDuration(real, { signal: workspaceContext?.signal });
+      if (typeof probed?.durationSec === 'number' && Number.isFinite(probed.durationSec) && probed.durationSec > 0) {
+        durationSec = Math.round(probed.durationSec * 1000) / 1000;
+      } else if (probed?.error) {
+        console.warn('[mediaSourceResolver] could not probe media duration for local file:', probed.error);
+      }
+    } catch (err) {
+      if (workspaceContext?.signal?.aborted) throw err;
+      console.warn('[mediaSourceResolver] media duration probe failed for local file:', err instanceof Error ? err.message : String(err));
+    }
+  }
+
   const name = displayNameOf(real);
   const imported = buildImportedMediaData({
     realPath: real,
@@ -380,6 +405,7 @@ async function resolveLocalPathSource(
     mime: sniffed,
     size: sizeBytes,
     sha256,
+    ...(durationSec !== null ? { durationSec } : {}),
     ...(projectRelPath && workspaceContext?.workspaceId
       ? {
           relativePath: projectRelPath,
@@ -417,7 +443,15 @@ async function resolveWorkspaceProjectFile(
   relativePath: string,
   materialType: Exclude<MaterialType, 'text'>,
   assetsStore: ProjectAssetsStore,
-  extra?: { assetId?: string; sha256?: string | null; durationSec?: number | null; name?: string; previousUrl?: string },
+  extra?: {
+    assetId?: string;
+    sha256?: string | null;
+    durationSec?: number | null;
+    name?: string;
+    previousUrl?: string;
+    signal?: AbortSignal;
+    probeDuration?: (filePath: string, signal?: AbortSignal) => Promise<ProbeMediaDurationResult>;
+  },
 ): Promise<ResolveMediaSourceResult> {
   let absPath: string;
   try {
@@ -451,11 +485,26 @@ async function resolveWorkspaceProjectFile(
       console.warn('[mediaSourceResolver] could not compute sha256 for workspace file:', err instanceof Error ? err.message : String(err));
       return undefined;
     });
-  const durationSec = typeof extra?.durationSec === 'number' && Number.isFinite(extra.durationSec)
+  let durationSec = typeof extra?.durationSec === 'number' && Number.isFinite(extra.durationSec) && extra.durationSec > 0
     ? extra.durationSec
-    : typeof ledgerItem?.durationSec === 'number' && Number.isFinite(ledgerItem.durationSec)
+    : typeof ledgerItem?.durationSec === 'number' && Number.isFinite(ledgerItem.durationSec) && ledgerItem.durationSec > 0
       ? ledgerItem.durationSec
       : null;
+  if (durationSec === null && (materialType === 'video' || materialType === 'audio')) {
+    try {
+      const probed = extra?.probeDuration
+        ? await extra.probeDuration(absPath, extra.signal)
+        : await probeMediaDuration(absPath, { signal: extra?.signal });
+      if (typeof probed?.durationSec === 'number' && Number.isFinite(probed.durationSec) && probed.durationSec > 0) {
+        durationSec = Math.round(probed.durationSec * 1000) / 1000;
+      } else if (probed?.error) {
+        console.warn('[mediaSourceResolver] could not probe media duration for workspace file:', probed.error);
+      }
+    } catch (err) {
+      if (extra?.signal?.aborted) throw err;
+      console.warn('[mediaSourceResolver] media duration probe failed for workspace file:', err instanceof Error ? err.message : String(err));
+    }
+  }
   const name = extra?.name ?? ledgerItem?.name ?? basename(relativePath);
   const url = sha256
     ? projectFileMediaUrl(workspaceId, relativePath, sha256)
@@ -536,7 +585,11 @@ async function resolveUrlSource(
       if (!deps.assetsStore) {
         return fail('project-required', 'project assets store is unavailable to verify workspace file URL');
       }
-      return resolveWorkspaceProjectFile(deps.workspaceId, rel, deps.materialType, deps.assetsStore, { previousUrl: rawUrl });
+      return resolveWorkspaceProjectFile(deps.workspaceId, rel, deps.materialType, deps.assetsStore, {
+        previousUrl: rawUrl,
+        signal: deps.signal,
+        probeDuration: deps.probeDuration,
+      });
     }
 
     if (localFilePathFromUrl(rawUrl)) {
@@ -637,6 +690,8 @@ async function resolveAssetSource(
           sha256: hit.sha256,
           durationSec: hit.durationSec,
           name: hit.name,
+          signal: deps.signal,
+          probeDuration: deps.probeDuration,
         });
       }
     }
@@ -707,7 +762,7 @@ async function resolveAssetSource(
       assetId: detail.id,
       ...(selectedFile.id ? { fileId: selectedFile.id } : {}),
     },
-    { workspaceId: deps.workspaceId, resolveProjectRoot: deps.resolveProjectRoot },
+    { workspaceId: deps.workspaceId, resolveProjectRoot: deps.resolveProjectRoot, signal: deps.signal, probeDuration: deps.probeDuration },
   );
 }
 
@@ -738,12 +793,16 @@ export async function resolveMediaSource(
     return resolveLocalPathSource(targetPath, deps.materialType, undefined, {
       workspaceId: deps.workspaceId,
       resolveProjectRoot: deps.resolveProjectRoot,
+      signal: deps.signal,
+      probeDuration: deps.probeDuration,
     });
   }
   if (normalized.kind === 'path') {
     return resolveLocalPathSource(normalized.path, deps.materialType, undefined, {
       workspaceId: deps.workspaceId,
       resolveProjectRoot: deps.resolveProjectRoot,
+      signal: deps.signal,
+      probeDuration: deps.probeDuration,
     });
   }
   if (normalized.kind === 'url') {

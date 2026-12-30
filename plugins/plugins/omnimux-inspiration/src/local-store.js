@@ -863,22 +863,25 @@ export function createLocalStore(opts = {}) {
      * `await moveToTrash()` sequence did.
      * @param {string} id
      */
-    async delete(id) {
+    async delete(id, opts = {}) {
       const items = readAll()
       const index = items.findIndex((item) => item.id === id)
       if (index === -1) throw new InspirationError('not-found', `inspiration ${id} not found`, 404)
       const [removed] = items.splice(index, 1)
       writeAll(items)
-      queueTrash(localMediaPaths(removed.local_paths))
-      await this.settled()
+      if (!opts?.skipSystemTrash) {
+        queueTrash(localMediaPaths(removed.local_paths))
+        await this.settled()
+      }
       return removed
     },
 
     /**
      * Batch delete multiple items and move all their local media files to trash.
      * @param {string[]} ids
+     * @param {{ skipSystemTrash?: boolean }} [opts]
      */
-    async deleteBatch(ids) {
+    async deleteBatch(ids, opts = {}) {
       if (!Array.isArray(ids) || ids.length === 0) return { deleted: [], count: 0 }
       const idSet = new Set(ids)
       const items = readAll()
@@ -894,9 +897,28 @@ export function createLocalStore(opts = {}) {
       }
 
       writeAll(remaining)
-      queueTrash(removed.flatMap((item) => localMediaPaths(item.local_paths)))
-      await this.settled()
+      if (!opts?.skipSystemTrash) {
+        queueTrash(removed.flatMap((item) => localMediaPaths(item.local_paths)))
+        await this.settled()
+      }
       return { deleted: removed.map((it) => it.id), count: removed.length }
+    },
+
+    /**
+     * Restore a previously trashed inspiration record (idempotent by id).
+     * @param {LocalInspirationRecord} record
+     */
+    restoreItem(record) {
+      if (!record || typeof record !== 'object' || typeof record.id !== 'string' || !record.id.trim()) {
+        throw new InspirationError('invalid-record', 'invalid inspiration record for restore', 400)
+      }
+      const library = readLibrary()
+      const existing = library.items.find((item) => item.id === record.id)
+      if (existing) return localInspirationViews([existing], library.collections)[0]
+      const restored = { ...structuredClone(record), updated_at: new Date().toISOString() }
+      library.items.push(restored)
+      writeLibrary(library)
+      return localInspirationViews([restored], library.collections)[0]
     },
 
     tags() {

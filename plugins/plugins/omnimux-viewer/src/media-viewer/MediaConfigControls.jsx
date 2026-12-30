@@ -1,13 +1,38 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createCascadeAimController } from './cascadeMenuAim.js';
 import {
+  formatImageQualityLabel,
+  getAspectRatioCssBox,
+} from '@omnimux/client-shared/model-contracts';
+import {
   defaultMediaChannel,
   imageParameterOptions,
   normalizeVideoDuration,
   parseCatalogToCascade,
+  reconcileVideoParamsForChange,
   videoParameterOptions,
 } from './MediaViewerComposerData.js';
 import { findCatalogModelMatch } from './prompt-catalog-model.js';
+
+const VIDEO_OP_LABEL_TO_ID = Object.freeze({
+  文生视频: 'text_to_video',
+  首帧: 'first_frame',
+  首尾帧: 'first_last_frame',
+  全能参考: 'video_multi_ref',
+  视频编辑: 'video_edit',
+  编辑: 'video_edit',
+});
+
+function formatAspectLabel(value, fallbackLabel) {
+  if (fallbackLabel) return fallbackLabel;
+  return value === 'auto' || value === 'adaptive' ? '自适应' : String(value ?? '');
+}
+
+function shouldUseChoiceTileGrid(options) {
+  if (!Array.isArray(options)) return false;
+  if (options.length >= 5) return true;
+  return options.some((opt) => Array.from(String(opt?.label ?? '')).length > 4);
+}
 
 /**
  * 媒体生成配置控件（模型级联 + 参数面板）**唯一真源**。
@@ -177,17 +202,29 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
     setHoveredModel(targetModel);
   }, [currentCascadeList, mode, catalogDefaults]);
 
-  // 图像参数：只消费模型契约实际存在的字段；n 是本地任务张数。
+  // 图像参数：按契约投影核心精选字段；batch 是本地任务张数。
+  const [imageOperationId, setImageOperationId] = useState(undefined);
   const [imageOpMode, setImageOpMode] = useState('文生图');
   const [imageAspect, setImageAspect] = useState(undefined);
   const [imageRes, setImageRes] = useState(undefined);
+  const [imageQuality, setImageQuality] = useState(undefined);
+  const [imageBackground, setImageBackground] = useState(undefined);
+  const [imageOutputFormat, setImageOutputFormat] = useState(undefined);
   const [imageBatch, setImageBatch] = useState('1');
-  const imageOptions = useMemo(() => imageParameterOptions(model, channel), [model, channel]);
+  const imageOptions = useMemo(
+    () => imageParameterOptions(model, channel, imageOperationId),
+    [model, channel, imageOperationId],
+  );
 
   useEffect(() => {
     if (mode !== 'image') return;
     for (const [field, setter] of [
-      ['aspectRatio', setImageAspect], ['resolution', setImageRes], ['n', setImageBatch],
+      ['aspectRatio', setImageAspect],
+      ['resolution', setImageRes],
+      ['quality', setImageQuality],
+      ['background', setImageBackground],
+      ['outputFormat', setImageOutputFormat],
+      ['n', setImageBatch],
     ]) {
       const domain = imageOptions[field];
       if (!domain || !domain.options.length) {
@@ -198,47 +235,172 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
     }
   }, [mode, imageOptions]);
 
-  // 视频参数：从活跃模型/渠道契约投影比例、分辨率、时长范围与生成方式
-  const videoOptions = useMemo(() => videoParameterOptions(model, channel), [model, channel]);
+  // 视频参数：严格从模型/操作/线路契约（含分组 effectiveOperations）投影，零假兜底。
   const [videoGenMode, setVideoGenMode] = useState('文生视频');
-  const [videoAspect, setVideoAspect] = useState('16:9');
-  const [videoRes, setVideoRes] = useState('720p');
-  const [hasSound, setHasSound] = useState(true);
+  const [videoAspect, setVideoAspect] = useState(undefined);
+  const [videoRes, setVideoRes] = useState(undefined);
+  const [hasSound, setHasSound] = useState(undefined);
   const [duration, setDuration] = useState(undefined);
+  const [videoOutputFormat, setVideoOutputFormat] = useState(undefined);
+  const videoOperationId = VIDEO_OP_LABEL_TO_ID[videoGenMode] ?? undefined;
+
+  const videoDraftParams = useMemo(() => ({
+    ...(videoAspect ? { aspectRatio: videoAspect } : {}),
+    ...(videoRes ? { resolution: videoRes } : {}),
+    ...(typeof hasSound === 'boolean' ? { sound: hasSound } : {}),
+    ...(duration != null ? { duration } : {}),
+    ...(videoOutputFormat ? { outputFormat: videoOutputFormat } : {}),
+  }), [videoAspect, videoRes, hasSound, duration, videoOutputFormat]);
+
+  const videoOptions = useMemo(
+    () => videoParameterOptions(model, channel, videoOperationId, videoDraftParams),
+    [model, channel, videoOperationId, videoDraftParams],
+  );
 
   useEffect(() => {
     if (mode !== 'video') return;
-    setVideoAspect((prev) => (
-      !videoOptions.aspectRatio.options.length || videoOptions.aspectRatio.options.some((o) => o.value === prev)
-        ? prev
-        : (videoOptions.aspectRatio.defaultValue || '16:9')
-    ));
-    setVideoRes((prev) => (
-      !videoOptions.resolution.options.length || videoOptions.resolution.options.some((o) => o.value === prev)
-        ? prev
-        : (videoOptions.resolution.defaultValue || '720p')
-    ));
-    setDuration((prev) => (
-      prev === undefined ? prev : normalizeVideoDuration(prev, videoOptions.duration)
-    ));
+    const variantParams = videoOptions.isGrouped
+      && videoOptions.effectiveVariant?.parameters
+      && typeof videoOptions.effectiveVariant.parameters === 'object'
+      ? videoOptions.effectiveVariant.parameters
+      : null;
+
+    for (const [field, setter] of [
+      ['aspectRatio', setVideoAspect],
+      ['resolution', setVideoRes],
+      ['outputFormat', setVideoOutputFormat],
+    ]) {
+      const domain = videoOptions[field];
+      if (!domain || !domain.options.length) {
+        setter(undefined);
+        continue;
+      }
+      if (variantParams) {
+        if (!Object.prototype.hasOwnProperty.call(variantParams, field)) {
+          setter(undefined);
+          continue;
+        }
+        const vDef = variantParams[field];
+        const vOpts = Array.isArray(vDef?.options)
+          ? vDef.options.map((opt) => String(opt && typeof opt === 'object' ? opt.value : opt))
+          : [];
+        if (vOpts.length === 0) {
+          setter(undefined);
+          continue;
+        }
+        const vDefault = vDef?.defaultValue !== undefined && vDef?.defaultValue !== null
+          ? String(vDef.defaultValue)
+          : vOpts[0];
+        setter((prev) => (prev !== undefined && vOpts.includes(prev) ? prev : vDefault));
+        continue;
+      }
+      setter((prev) => domain.options.some((o) => o.value === prev) ? prev : domain.defaultValue);
+    }
+
+    if (variantParams) {
+      if (!Object.prototype.hasOwnProperty.call(variantParams, 'sound')) {
+        setHasSound(undefined);
+      } else {
+        const sDef = variantParams.sound;
+        const sOpts = Array.isArray(sDef?.options)
+          ? sDef.options.map((opt) => (opt && typeof opt === 'object' ? opt.value : opt))
+          : [];
+        if (sDef?.supported === true || (sOpts.includes(true) && sOpts.includes(false))) {
+          setHasSound((prev) => (typeof prev === 'boolean' ? prev : (typeof sDef?.defaultValue === 'boolean' ? sDef.defaultValue : false)));
+        } else if (sDef?.supported === false && typeof sDef?.fixed === 'boolean') {
+          setHasSound(sDef.fixed);
+        } else if (sOpts.length === 1 && typeof sOpts[0] === 'boolean') {
+          setHasSound(sOpts[0]);
+        } else if (typeof sDef?.defaultValue === 'boolean') {
+          setHasSound(sDef.defaultValue);
+        } else {
+          setHasSound(undefined);
+        }
+      }
+    } else {
+      const soundDomain = videoOptions.sound || { supported: false };
+      if (soundDomain.supported === true) {
+        setHasSound((prev) => (typeof prev === 'boolean' ? prev : (soundDomain.defaultValue ?? false)));
+      } else if (typeof soundDomain.fixed === 'boolean') {
+        setHasSound(soundDomain.fixed);
+      } else {
+        setHasSound(undefined);
+      }
+    }
+
+    if (variantParams && !Object.prototype.hasOwnProperty.call(variantParams, 'duration')) {
+      setDuration(undefined);
+    } else if (!videoOptions.duration || videoOptions.duration.declared === false) {
+      setDuration(undefined);
+    } else {
+      setDuration((prev) => normalizeVideoDuration(prev, videoOptions.duration));
+    }
   }, [mode, videoOptions]);
 
-  const effectiveDuration = mode === 'video'
+  const updateVideoParam = useCallback((key, value) => {
+    const candidate = {
+      ...(videoAspect ? { aspectRatio: videoAspect } : {}),
+      ...(videoRes ? { resolution: videoRes } : {}),
+      ...(typeof hasSound === 'boolean' ? { sound: hasSound } : {}),
+      ...(duration != null ? { duration } : {}),
+      ...(videoOutputFormat ? { outputFormat: videoOutputFormat } : {}),
+      [key]: value,
+    };
+    const { variant, reconciledParams } = reconcileVideoParamsForChange(
+      channel,
+      videoOptions.operationId ?? videoOperationId,
+      candidate,
+      key,
+    );
+    if (variant) {
+      setVideoAspect(reconciledParams.aspectRatio);
+      setVideoRes(reconciledParams.resolution);
+      setVideoOutputFormat(reconciledParams.outputFormat);
+      setHasSound(typeof reconciledParams.sound === 'boolean' ? reconciledParams.sound : undefined);
+      setDuration(reconciledParams.duration !== undefined ? reconciledParams.duration : undefined);
+      return;
+    }
+    if (key === 'aspectRatio') setVideoAspect(value);
+    else if (key === 'resolution') setVideoRes(value);
+    else if (key === 'sound') setHasSound(value);
+    else if (key === 'duration') setDuration(value);
+    else if (key === 'outputFormat') setVideoOutputFormat(value);
+  }, [channel, videoOptions.operationId, videoOperationId, videoAspect, videoRes, hasSound, duration, videoOutputFormat]);
+
+  const setVideoAspectParam = useCallback((val) => updateVideoParam('aspectRatio', val), [updateVideoParam]);
+  const setVideoResParam = useCallback((val) => updateVideoParam('resolution', val), [updateVideoParam]);
+  const setHasSoundParam = useCallback((val) => updateVideoParam('sound', val), [updateVideoParam]);
+  const setDurationParam = useCallback((val) => updateVideoParam('duration', val), [updateVideoParam]);
+  const setVideoOutputFormatParam = useCallback((val) => updateVideoParam('outputFormat', val), [updateVideoParam]);
+
+  const effectiveDuration = mode === 'video' && videoOptions.duration?.declared !== false
     ? normalizeVideoDuration(duration, videoOptions.duration)
-    : duration;
+    : undefined;
+
+  const activeVideoVariantParams = mode === 'video'
+    && videoOptions.isGrouped
+    && videoOptions.effectiveVariant?.parameters
+    && typeof videoOptions.effectiveVariant.parameters === 'object'
+    ? videoOptions.effectiveVariant.parameters
+    : null;
+  const allowVideoField = (field) => !activeVideoVariantParams || Object.prototype.hasOwnProperty.call(activeVideoVariantParams, field);
 
   const params = mode === 'image'
     ? {
-        ...(imageOptions.aspectRatio?.options.length ? { aspectRatio: imageAspect } : {}),
-        ...(imageOptions.resolution?.options.length ? { resolution: imageRes } : {}),
+        ...(imageOptions.aspectRatio?.options.length && imageAspect ? { aspectRatio: imageAspect } : {}),
+        ...(imageOptions.resolution?.options.length && imageRes ? { resolution: imageRes } : {}),
+        ...(imageOptions.quality?.options.length && imageQuality ? { quality: imageQuality } : {}),
+        ...(imageOptions.background?.options.length && imageBackground ? { background: imageBackground } : {}),
+        ...(imageOptions.outputFormat?.options.length && imageOutputFormat ? { outputFormat: imageOutputFormat } : {}),
         batch: imageBatch,
         operation: imageOpMode,
       }
     : {
-        aspectRatio: videoAspect,
-        resolution: videoRes,
-        hasSound,
-        ...(effectiveDuration != null ? { duration: effectiveDuration } : {}),
+        ...(allowVideoField('aspectRatio') && videoOptions.aspectRatio?.options.length && videoAspect ? { aspectRatio: videoAspect } : {}),
+        ...(allowVideoField('resolution') && videoOptions.resolution?.options.length && videoRes ? { resolution: videoRes } : {}),
+        ...(allowVideoField('sound') && typeof hasSound === 'boolean' ? { hasSound } : {}),
+        ...(allowVideoField('duration') && effectiveDuration != null ? { duration: effectiveDuration } : {}),
+        ...(allowVideoField('outputFormat') && videoOptions.outputFormat?.options.length && videoOutputFormat ? { outputFormat: videoOutputFormat } : {}),
         genMode: videoGenMode,
       };
 
@@ -269,17 +431,23 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
     channel, setChannel,
     hoveredBrand, setHoveredBrand,
     hoveredModel, setHoveredModel,
+    imageOperationId, setImageOperationId,
     imageOpMode, setImageOpMode,
     imageAspect, setImageAspect,
     imageRes, setImageRes,
+    imageQuality, setImageQuality,
+    imageBackground, setImageBackground,
+    imageOutputFormat, setImageOutputFormat,
     imageBatch, setImageBatch,
     imageOptions,
     videoOptions,
     videoGenMode, setVideoGenMode,
-    videoAspect, setVideoAspect,
-    videoRes, setVideoRes,
-    hasSound, setHasSound,
-    duration: effectiveDuration, setDuration,
+    videoAspect, setVideoAspect: setVideoAspectParam,
+    videoRes, setVideoRes: setVideoResParam,
+    hasSound, setHasSound: setHasSoundParam,
+    duration: effectiveDuration, setDuration: setDurationParam,
+    videoOutputFormat, setVideoOutputFormat: setVideoOutputFormatParam,
+    updateVideoParam,
     selectPreferredModel,
     params,
   };
@@ -483,37 +651,136 @@ export function MediaModelCascade({ config, open, onToggle, onPicked }) {
 export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) {
   const { mode } = config;
   const {
-    imageOpMode, setImageOpMode, imageAspect, setImageAspect, imageRes, setImageRes, imageBatch, setImageBatch,
+    imageOpMode,
+    imageAspect, setImageAspect,
+    imageRes, setImageRes,
+    imageQuality, setImageQuality,
+    imageBackground, setImageBackground,
+    imageOutputFormat, setImageOutputFormat,
+    imageBatch, setImageBatch,
   } = config;
   const {
-    videoGenMode, setVideoGenMode, videoAspect, setVideoAspect, videoRes, setVideoRes,
-    hasSound, setHasSound, duration, setDuration,
+    videoGenMode, setVideoGenMode,
+    videoAspect, setVideoAspect,
+    videoRes, setVideoRes,
+    hasSound, setHasSound,
+    duration, setDuration,
+    videoOutputFormat, setVideoOutputFormat,
   } = config;
 
+  const imageOptions = config.imageOptions || imageParameterOptions(config.model, config.channel, config.imageOperationId);
+  const videoOptions = config.videoOptions || videoParameterOptions(config.model, config.channel);
+
+  const imageAspectLabel = imageAspect
+    ? formatAspectLabel(imageAspect, imageOptions.aspectRatio?.options?.find((o) => o.value === imageAspect)?.label)
+    : undefined;
+  const imageQualitySummary = imageQuality
+    ? formatImageQualityLabel(imageQuality, imageOptions.quality?.options?.find((o) => o.value === imageQuality)?.label, 'summary')
+    : undefined;
+  const imageBgSummary = imageBackground === 'transparent' ? '透明背景' : undefined;
+  const imageFormatSummary = imageOptions.outputFormat?.options?.length >= 2 && imageOutputFormat
+    ? imageOutputFormat.toUpperCase()
+    : undefined;
+
   const imageSummaryParts = mode === 'image'
-    ? [showOpMode ? imageOpMode : '', imageAspect, imageRes, imageBatch].filter((part) => part !== undefined && part !== null && part !== '')
+    ? [
+        showOpMode ? imageOpMode : '',
+        imageAspectLabel,
+        imageRes,
+        imageQualitySummary,
+        imageBgSummary,
+        imageFormatSummary,
+        imageBatch,
+      ].filter((part) => part !== undefined && part !== null && part !== '')
+    : [];
+
+  const videoAspectLabel = videoAspect
+    ? formatAspectLabel(videoAspect, videoOptions.aspectRatio?.options?.find((o) => o.value === videoAspect)?.label)
+    : undefined;
+  const soundSupported = videoOptions.sound?.supported === true;
+  const soundSummaryPart = soundSupported && typeof hasSound === 'boolean' ? [hasSound ? '有声' : '无声'] : [];
+  const videoFormatSummaryPart = videoOptions.outputFormat?.options?.length >= 2 && videoOutputFormat
+    ? [videoOutputFormat.toUpperCase()]
     : [];
   const durationSummaryPart = duration != null ? [formatDurationLabel(duration)] : [];
-  const parameterSummary = mode === 'image'
-    ? imageSummaryParts.join(' / ')
-    : (showOpMode
-        ? [videoGenMode, videoAspect, videoRes, hasSound ? '有声' : '无声', ...durationSummaryPart].join(' / ')
-        : [videoRes.toUpperCase(), videoAspect, ...durationSummaryPart, hasSound ? '有声' : '无声'].join(' / '));
-  const parameterLabel = `配置模型参数：${parameterSummary}`;
+  const videoSummaryParts = mode === 'video'
+    ? (showOpMode
+        ? [videoGenMode, videoAspectLabel, videoRes?.toUpperCase(), ...soundSummaryPart, ...videoFormatSummaryPart, ...durationSummaryPart]
+        : [videoRes?.toUpperCase(), videoAspectLabel, ...durationSummaryPart, ...soundSummaryPart, ...videoFormatSummaryPart]
+      ).filter((part) => part !== undefined && part !== null && part !== '')
+    : [];
 
-  const imageOptions = config.imageOptions || imageParameterOptions(config.model, config.channel);
-  const videoOptions = config.videoOptions || videoParameterOptions(config.model, config.channel);
-  const IMAGE_RATIOS = imageOptions.aspectRatio.options.map(({ value, label }) => {
-    const [width, height] = value.split(':').map(Number);
-    const style = value === '3:2' || value === '2:3'
-      ? { width: 20 * width / Math.max(width, height), height: 20 * height / Math.max(width, height) }
-      : undefined;
-    return { r: value, label, cls: `ratio-${value.replace(':', '-')}`, style };
+  const parameterSummary = (mode === 'image' ? imageSummaryParts : videoSummaryParts).join(' / ');
+  const parameterLabel = `配置模型参数：${parameterSummary || '默认'}`;
+
+  const toRatioCards = (options) => (options || []).map(({ value, rawVal, label }) => {
+    const token = rawVal ?? value;
+    const isAuto = token === 'auto' || token === 'adaptive';
+    const key = isAuto ? 'auto' : String(token).replace(':', '-');
+    const box = getAspectRatioCssBox(token, 20);
+    return {
+      r: value,
+      rawVal: token,
+      label: formatAspectLabel(token, label),
+      cls: `ratio-${key}`,
+      style: {
+        width: `${box.width}px`,
+        height: `${box.height}px`,
+        borderStyle: box.isDashed ? 'dashed' : 'solid',
+      },
+    };
   });
-  const VIDEO_RATIOS = videoOptions.aspectRatio.options.map(({ value, rawVal, label }) => {
-    const key = rawVal === 'auto' || value === '自适应' ? 'auto' : value.replace(':', '-');
-    return { r: value, label, cls: `ratio-${key}` };
-  });
+
+  const IMAGE_RATIOS = toRatioCards(imageOptions.aspectRatio?.options);
+  const VIDEO_RATIOS = toRatioCards(videoOptions.aspectRatio?.options);
+  const imageQualityOptions = imageOptions.quality?.options || [];
+  const useQualityTiles = shouldUseChoiceTileGrid(imageQualityOptions);
+  const hasImageRes = (imageOptions.resolution?.options?.length ?? 0) >= 1;
+  const hasImageQuality = imageQualityOptions.length >= 1;
+  const hasImageBg = (imageOptions.background?.options?.length ?? 0) >= 2;
+  const hasImageFormat = (imageOptions.outputFormat?.options?.length ?? 0) >= 2;
+  const hasImageBatch = (imageOptions.n?.options?.length ?? 0) >= 2;
+  const hasVideoRes = (videoOptions.resolution?.options?.length ?? 0) >= 1;
+  const hasVideoFormat = (videoOptions.outputFormat?.options?.length ?? 0) >= 2;
+  const hasVideoDuration = Boolean(
+    videoOptions.duration
+    && videoOptions.duration.declared !== false
+    && !(Array.isArray(videoOptions.duration.options) && videoOptions.duration.options.length === 0),
+  );
+  const isSingleDuration = Array.isArray(videoOptions.duration?.options) && videoOptions.duration.options.length === 1;
+  const useDiscreteDuration = Array.isArray(videoOptions.duration?.options) && videoOptions.duration.options.length > 0;
+  const hasAnyVideoControl = (showOpMode && videoOptions.operations.length >= 2)
+    || VIDEO_RATIOS.length > 0
+    || hasVideoRes
+    || soundSupported
+    || hasVideoDuration
+    || hasVideoFormat;
+
+  const renderEnumTrack = (options, selectedValue, onSelect, readOnlyTitle, ariaLabel) => {
+    const readOnly = options.length === 1;
+    return (
+      <div className="omx-mode-track" role={readOnly ? undefined : 'radiogroup'} aria-label={readOnly ? undefined : ariaLabel}>
+        {options.map(({ value, label }) => {
+          const isActive = selectedValue === value;
+          return (
+            <button // exempt-ui01: 参数分段选择按钮
+              key={value}
+              type="button"
+              role={readOnly ? undefined : 'radio'}
+              aria-checked={readOnly ? undefined : isActive}
+              aria-disabled={readOnly ? 'true' : undefined}
+              disabled={readOnly}
+              title={readOnly ? readOnlyTitle : undefined}
+              className={`omx-mode-pill ${isActive ? 'is-active' : ''}${readOnly ? ' is-readonly' : ''}`}
+              onClick={() => { if (!readOnly) onSelect(value); }}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
 
   return (
     <div className="omx-popover-anchor">
@@ -540,10 +807,14 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
         ) : (
           <>
             {showOpMode && <span>{videoGenMode}</span>}
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <rect x="3" y="6" width="18" height="12" rx="2" />
-            </svg>
-            <span>{videoRes.toUpperCase()}</span>
+            {videoRes ? (
+              <>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <rect x="3" y="6" width="18" height="12" rx="2" />
+                </svg>
+                <span>{videoRes.toUpperCase()}</span>
+              </>
+            ) : (videoAspectLabel ? <span>{videoAspectLabel}</span> : null)}
             {duration != null && (
               <span className="omx-param-duration-label">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -553,6 +824,7 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                 <span>{formatDurationLabel(duration)}</span>
               </span>
             )}
+            {!videoRes && !videoAspectLabel && duration == null ? <span>参数</span> : null}
           </>
         )}
         <ChevronIcon />
@@ -562,7 +834,7 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
         <div className="omx-popover-shell omx-params-panel" role="dialog" aria-label="模型参数配置">
           {mode === 'image' ? (
             <>
-              {IMAGE_RATIOS.length >= 2 ? (
+              {IMAGE_RATIOS.length > 0 ? (
                 <div className="omx-param-group">
                   <div className="omx-param-title">比例</div>
                   <div className="omx-ratio-grid">
@@ -584,27 +856,91 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                 </div>
               ) : null}
 
-              {(imageOptions.resolution.options.length >= 2 || imageOptions.n.options.length >= 2) ? (
+              {(hasImageRes || (hasImageQuality && !useQualityTiles)) ? (
                 <div className="omx-clarity-sound-row">
-                  {imageOptions.resolution.options.length >= 2 ? (
+                  {hasImageRes ? (
                     <div className="omx-param-subcol omx-subcol-clarity">
                       <div className="omx-param-title">清晰度</div>
-                      <div className="omx-mode-track">
-                        {imageOptions.resolution.options.map(({ value: res, label }) => (
-                          <button // exempt-ui01: 图像清晰度按钮
-                            key={res}
-                            type="button"
-                            className={`omx-mode-pill ${imageRes === res ? 'is-active' : ''}`}
-                            onClick={() => setImageRes(res)}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
+                      {renderEnumTrack(
+                        imageOptions.resolution.options,
+                        imageRes,
+                        setImageRes,
+                        '当前线路仅支持此清晰度',
+                        '清晰度',
+                      )}
                     </div>
                   ) : null}
 
-                  {imageOptions.n.options.length >= 2 ? (
+                  {hasImageQuality && !useQualityTiles ? (
+                    <div className="omx-param-subcol omx-subcol-quality">
+                      <div className="omx-param-title">质量</div>
+                      {renderEnumTrack(
+                        imageQualityOptions,
+                        imageQuality,
+                        setImageQuality,
+                        '当前线路仅支持此质量',
+                        '质量',
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {hasImageQuality && useQualityTiles ? (
+                <div className="omx-param-group omx-subcol-quality">
+                  <div className="omx-param-title">质量</div>
+                  <div className="omx-choice-tile-grid" role={imageQualityOptions.length === 1 ? undefined : 'radiogroup'} aria-label={imageQualityOptions.length === 1 ? undefined : '质量'}>
+                    {imageQualityOptions.map(({ value, label }) => {
+                      const readOnly = imageQualityOptions.length === 1;
+                      return (
+                        <button // exempt-ui01: 图像质量磁贴按钮
+                          key={value}
+                          type="button"
+                          role={readOnly ? undefined : 'radio'}
+                          aria-checked={readOnly ? undefined : imageQuality === value}
+                          aria-disabled={readOnly ? 'true' : undefined}
+                          disabled={readOnly}
+                          title={readOnly ? '当前线路仅支持此质量' : undefined}
+                          className={`omx-choice-tile ${imageQuality === value ? 'is-active' : ''}${readOnly ? ' is-readonly' : ''}`}
+                          onClick={() => { if (!readOnly) setImageQuality(value); }}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              {(hasImageBg || hasImageFormat || hasImageBatch) ? (
+                <div className="omx-clarity-sound-row omx-clarity-sound-row--wrap">
+                  {hasImageBg ? (
+                    <div className="omx-param-subcol omx-subcol-background">
+                      <div className="omx-param-title">背景</div>
+                      {renderEnumTrack(
+                        imageOptions.background.options,
+                        imageBackground,
+                        setImageBackground,
+                        '当前线路仅支持此背景',
+                        '背景',
+                      )}
+                    </div>
+                  ) : null}
+
+                  {hasImageFormat ? (
+                    <div className="omx-param-subcol omx-subcol-format">
+                      <div className="omx-param-title">输出格式</div>
+                      {renderEnumTrack(
+                        imageOptions.outputFormat.options,
+                        imageOutputFormat,
+                        setImageOutputFormat,
+                        '当前线路仅支持此输出格式',
+                        '输出格式',
+                      )}
+                    </div>
+                  ) : null}
+
+                  {hasImageBatch ? (
                     <div className="omx-param-subcol omx-subcol-sound">
                       <div className="omx-param-title">张数</div>
                       <div className="omx-mode-track">
@@ -644,7 +980,7 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                 </div>
               )}
 
-              {VIDEO_RATIOS.length >= 2 && (
+              {VIDEO_RATIOS.length > 0 && (
                 <div className="omx-param-group">
                   <div className="omx-param-title">比例</div>
                   <div className="omx-ratio-grid">
@@ -657,7 +993,7 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                         onClick={() => setVideoAspect(item.r)}
                       >
                         <span className="omx-ratio-wire-box">
-                          <span className={`omx-ratio-wire ${item.cls}`} />
+                          <span className={`omx-ratio-wire ${item.cls}`} style={item.style} />
                         </span>
                         <span className="omx-ratio-label">{item.label || item.r}</span>
                       </button>
@@ -666,60 +1002,72 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                 </div>
               )}
 
-              <div className="omx-clarity-sound-row">
-                {videoOptions.resolution.options.length >= 2 && (
-                  <div className="omx-param-subcol omx-subcol-clarity">
-                    <div className="omx-param-title">清晰度</div>
-                    <div className="omx-mode-track">
-                      {videoOptions.resolution.options.map(({ value: res, label }) => (
-                        <button // exempt-ui01: 视频清晰度按钮
-                          key={res}
-                          type="button"
-                          className={`omx-mode-pill ${videoRes === res ? 'is-active' : ''}`}
-                          onClick={() => setVideoRes(res)}
-                        >
-                          {label}
-                        </button>
-                      ))}
+              {(hasVideoRes || soundSupported) ? (
+                <div className="omx-clarity-sound-row">
+                  {hasVideoRes ? (
+                    <div className="omx-param-subcol omx-subcol-clarity">
+                      <div className="omx-param-title">清晰度</div>
+                      {renderEnumTrack(
+                        videoOptions.resolution.options,
+                        videoRes,
+                        setVideoRes,
+                        '当前线路仅支持此清晰度',
+                        '清晰度',
+                      )}
                     </div>
-                  </div>
-                )}
+                  ) : null}
 
-                <div className="omx-param-subcol omx-subcol-sound">
-                  <div className="omx-param-title">声音</div>
-                  <div className="omx-mode-track">
-                    <button // exempt-ui01: 有声开启按钮
-                      type="button"
-                      className={`omx-mode-pill ${hasSound ? 'is-active' : ''}`}
-                      onClick={() => setHasSound(true)}
-                    >
-                      <span className="omx-inline-flex-center">
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                          <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                        </svg>
-                        <span>有声</span>
-                      </span>
-                    </button>
-                    <button // exempt-ui01: 无声开启按钮
-                      type="button"
-                      className={`omx-mode-pill ${!hasSound ? 'is-active' : ''}`}
-                      onClick={() => setHasSound(false)}
-                    >
-                      <span className="omx-inline-flex-center">
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                          <line x1="23" y1="9" x2="17" y2="15" />
-                          <line x1="17" y1="9" x2="23" y2="15" />
-                        </svg>
-                        <span>无声</span>
-                      </span>
-                    </button>
-                  </div>
+                  {soundSupported ? (
+                    <div className="omx-param-subcol omx-subcol-sound">
+                      <div className="omx-param-title">声音</div>
+                      <div className="omx-mode-track">
+                        <button // exempt-ui01: 有声开启按钮
+                          type="button"
+                          className={`omx-mode-pill ${hasSound ? 'is-active' : ''}`}
+                          onClick={() => setHasSound(true)}
+                        >
+                          <span className="omx-inline-flex-center">
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                            </svg>
+                            <span>有声</span>
+                          </span>
+                        </button>
+                        <button // exempt-ui01: 无声开启按钮
+                          type="button"
+                          className={`omx-mode-pill ${!hasSound ? 'is-active' : ''}`}
+                          onClick={() => setHasSound(false)}
+                        >
+                          <span className="omx-inline-flex-center">
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                              <line x1="23" y1="9" x2="17" y2="15" />
+                              <line x1="17" y1="9" x2="23" y2="15" />
+                            </svg>
+                            <span>无声</span>
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
-              </div>
+              ) : null}
 
-              {!(Array.isArray(videoOptions.duration.options) && videoOptions.duration.options.length === 0) && (
+              {hasVideoFormat ? (
+                <div className="omx-param-group omx-subcol-format">
+                  <div className="omx-param-title">输出格式</div>
+                  {renderEnumTrack(
+                    videoOptions.outputFormat.options,
+                    videoOutputFormat,
+                    setVideoOutputFormat,
+                    '当前线路仅支持此输出格式',
+                    '输出格式',
+                  )}
+                </div>
+              ) : null}
+
+              {hasVideoDuration && (
                 <div className="omx-param-group">
                   <div className="omx-duration-header">
                     <span className="omx-param-title">时长</span>
@@ -727,7 +1075,7 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                       <button // exempt-ui01: 视频自适应时长开关
                         type="button"
                         aria-pressed={duration === -1}
-                        className={`omx-mode-pill ${duration === -1 ? 'is-active' : ''}`}
+                        className={`omx-mode-pill omx-duration-auto-btn ${duration === -1 ? 'is-active' : ''}`}
                         onClick={() => setDuration(
                           duration === -1
                             ? (videoOptions.duration.defaultValue > 0 ? videoOptions.duration.defaultValue : videoOptions.duration.min)
@@ -739,15 +1087,18 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                     ) : null}
                     <span className="omx-duration-val-text">{formatDurationLabel(duration)}</span>
                   </div>
-                  {Array.isArray(videoOptions.duration.options) && videoOptions.duration.options.length > 1 ? (
+                  {useDiscreteDuration ? (
                     <div className="omx-mode-track">
                       {videoOptions.duration.options.map((opt) => (
                         <button // exempt-ui01: 视频离散时长按钮
                           key={opt}
                           type="button"
                           aria-pressed={duration === opt}
-                          className={`omx-mode-pill ${duration === opt ? 'is-active' : ''}`}
-                          onClick={() => setDuration(opt)}
+                          aria-disabled={isSingleDuration ? 'true' : undefined}
+                          disabled={isSingleDuration}
+                          title={isSingleDuration ? '当前线路仅支持此时长' : undefined}
+                          className={`omx-mode-pill ${duration === opt ? 'is-active' : ''}${isSingleDuration ? ' is-readonly' : ''}`}
+                          onClick={() => { if (!isSingleDuration) setDuration(opt); }}
                         >
                           {formatDurationLabel(opt)}
                         </button>
@@ -774,6 +1125,10 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                   )}
                 </div>
               )}
+
+              {!hasAnyVideoControl ? (
+                <div className="omx-param-title" role="status">当前模型使用默认参数</div>
+              ) : null}
             </>
           )}
         </div>

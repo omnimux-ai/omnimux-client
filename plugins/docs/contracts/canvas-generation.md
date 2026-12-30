@@ -14,7 +14,7 @@ updated: "2026-12-24"
 
 ## 状态与适用范围
 
-已有模型目录、已保存任务恢复、操作 ID 和 `modeKind` 本地化继续按现有契约工作。客户端在账号目录发布组能力时应用下文规则。网关覆盖范围和可用状态以目标环境的验证为准，见[当前任务规格](../../../specs/canvas-group-capabilities.spec.md)和[网关 #74](https://github.com/omnimux-ai/omnimux-gateway/issues/74)。独立图像生成面板有自己的交付范围。
+已有模型目录、已保存任务恢复、操作 ID 和 `modeKind` 本地化继续按现有契约工作。客户端在账号目录发布组能力时应用下文规则。网关覆盖范围和可用状态以目标环境的验证为准，见[当前任务规格](../../../specs/canvas-group-capabilities.spec.md)和[网关 #74](https://github.com/omnimux-ai/omnimux-gateway/issues/74)。独立媒体生成面板与全屏预览改图（`omnimux-viewer`）复用 `@omnimux/generation-capabilities` 纯参数投影内核与 `@omnimux/client-shared/model-contracts`（精选核心参数台账、档位中文化文案、动态比例矢量几何、结构化维度计价），与画布保持核心参数域、只读单档、三态声音与报价联动口径一致；跨插件模型对齐门禁同时校验双入口并阻断未归类新参数。
 
 ## 目录和协议
 

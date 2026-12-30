@@ -6,6 +6,7 @@ import {
   MANIFEST_URL,
   speechToTextDefaultSources,
   verifyCrossPluginModelAlignment,
+  verifyMediaParameterClassificationAndParity,
 } from './verify-cross-plugin-model-alignment.mjs';
 import {
   loadCatalogDefaults,
@@ -32,6 +33,33 @@ test('baseline repository contracts pass cross-plugin model alignment verificati
   // presetWorkflows.js omits hardcoded text/video model ids so nodes follow live catalog defaults.
   assert.equal(report.alignment.templateModelsChecked, 0);
   assert.ok(report.alignment.dynamicDefaultsChecked >= 8);
+  assert.ok(report.alignment.classifiedKeysChecked >= 10);
+  assert.equal(report.alignment.dualSurfaceParityChecked, 2);
+});
+
+test('fails when an image or video model declares an unclassified new parameter', () => {
+  const issues = [];
+  verifyMediaParameterClassificationAndParity({
+    hubCatalog: {
+      image: [],
+      video: [
+        {
+          id: 'synthetic-video-unclassified',
+          parameters: {
+            resolution: { options: [{ value: '720p', label: '720p' }], defaultValue: '720p' },
+            camera_motion: { options: [{ value: 'pan', label: 'pan' }], defaultValue: 'pan' },
+          },
+          operations: [],
+          channelGroups: [],
+        },
+      ],
+    },
+    issues,
+  });
+  assert.ok(
+    issues.some((iss) => iss.code === 'cross_plugin_unclassified_media_parameter' && iss.message.includes('camera_motion')),
+    JSON.stringify(issues),
+  );
 });
 
 test('fails when a capability-seam model is not canonical in hub dispositions', () => {

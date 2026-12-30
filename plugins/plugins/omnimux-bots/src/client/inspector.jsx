@@ -459,7 +459,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
               void submit({ action: 'updateBot', botId: bot.id, avatar: { shape: encodeAvatarShape(randomAvatarDna()) } })
             }}
           >
-            <BotAvatar bot={bot} size={36} />
+            <BotAvatar bot={bot} size={36} state={liveDotState} />
             <span className="omx-bot-header-status-dot" data-state={liveDotState} aria-hidden="true" />
           </Button>
           <div className="omx-bot-inspector-title-wrap">
@@ -1265,7 +1265,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
                 <div className="omx-bot-field">
                   <span className="omx-bot-field-label">{t('avatar')}</span>
                   <div className="omx-avatar-picker-head">
-                    <BotAvatar bot={bot} size={40} className="omx-avatar-preview" label={t('avatar')} />
+                    <BotAvatar bot={bot} size={40} className="omx-avatar-preview" label={t('avatar')} state={liveDotState} interactive />
                     <Button
                       size="sm"
                       variant="outline"

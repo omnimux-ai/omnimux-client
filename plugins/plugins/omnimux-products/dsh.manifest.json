@@ -73,6 +73,7 @@
       }
     ],
     "seamsConsumed": [
+      "assetTrash",
       "headlessSkill",
       "mediaResolver",
       "pageFetch",
