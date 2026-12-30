@@ -6,6 +6,7 @@ const TEAM_RULES = [
   '- Every Bot keeps its own long-lived conversation, role, instructions, model, and working folders.',
   '- Call omnimux_bot_list for live team status, models, sections, and visible groups.',
   '- Call omnimux_bot_workspace_skills to inspect bound skills and diagnostics before searching for skills manually; bind cross-workspace folders via skill_dirs on create or update.',
+  '- When a skill reports a missing required tool or model, do not silently substitute a paid alternative; disclose exact model IDs, potential cost, and ask user approval first.',
   '- Call omnimux_bot_env to inspect or verify shared runtime environment profiles instead of writing interpreter paths into role instructions.',
   '- Call omnimux_bot_team to provision a full team atomically or inspect three-state readiness (created, env_ready, workflow_verified).',
   '- Call omnimux_bot_workspace_search to locate files or text inside hidden tool folders (.agents, .venv, .dsh) or symlinked paths with privacy and cycle guards.',
