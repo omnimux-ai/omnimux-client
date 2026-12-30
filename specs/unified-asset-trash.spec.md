@@ -35,10 +35,30 @@
 
 ## 旧标准变更
 
-- `plugins/plugins/omnimux/src/host/apply.test.js`：预期宿主 `ctx.provide` 服务列表新增 `assetTrash` seam，用于支撑跨插件统一本地垃圾箱。
-- `plugins/plugins/omnimux-workflow/src/client/projects/projectLibraryPage.apps.test.mjs`：在 jsdom 测试夹具中新增 `/omnimux/trash/items` 请求桩，以验证删除已发布 AI 应用前先写入统一垃圾箱、且垃圾箱接口失败时保留应用卡片与本地清单。
-- `plugins/plugins/omnimux-workflow/src/client/locales.js`：将创作页、项目与已发布 AI 应用删除确认文案由「不可恢复」更新为移入统一垃圾箱并可还原的语义（保留既有 `画布与资产` / `canvases and assets` / `保留在磁盘` 校验短语）。
-- `plugins/plugins/omnimux-assets/src/client/ux-overhaul-assets.test.js`：补充 `api.js` 测试桩中新增的 6 个垃圾箱接口导出，并更新 `AssetsViewToggle` 与 `AssetsSelectionBar` 的条件正则以适配垃圾箱视图隐藏这两项控件。
+- `plugins/plugins/omnimux/src/host/apply.test.js` :: `disables all gated capabilities when gate.enabled is false`
+  - 原断言：精确匹配 `ctx.provide` 列表（不含 `assetTrash`）。
+  - 变更原因：中枢插件新增统一本地垃圾箱服务 `assetTrash` seam 供各垂直插件注册还原器。
+  - 新期望证据：新增 `assetTrash` 后 `store.test.js`、`http-routes.test.js` 与 `apply.test.js` 全部 seam 断言通过。
+- `plugins/plugins/omnimux/src/host/apply.test.js` :: `fine-grained disables media, text models, and official tools via gate`
+  - 原断言：精确匹配 `ctx.provide` 列表（不含 `assetTrash`）。
+  - 变更原因：同上，统一垃圾箱不属于模型/媒体能力门控，默认提供。
+  - 新期望证据：`apply.test.js` 该用例 seam 列表与实现一致。
+- `plugins/plugins/omnimux/src/host/apply.test.js` :: `registers all 56 tools and every provided seam by default`
+  - 原断言：精确匹配默认 `ctx.provide` 列表（不含 `assetTrash`）。
+  - 变更原因：同上，默认注册 `assetTrash` seam。
+  - 新期望证据：`plugins.registry.json` 与 `registry:verify` 全部 15 个插件一致。
+- `plugins/plugins/omnimux/src/host/apply.test.js` :: `registers media, text, identity, attachments, and catalog seams in a stable order`
+  - 原断言：精确匹配稳定注册顺序的 `ctx.provide` 列表（不含 `assetTrash`）。
+  - 变更原因：同上，在稳定顺序中追加 `assetTrash`。
+  - 新期望证据：`apply.test.js` 该用例与 `host/apply.js` 注册顺序一致。
+- `plugins/plugins/omnimux-assets/src/client/ux-overhaul-assets.test.js` :: `removes fake import button, clears selection off local tab, and fixes batch ConfirmModal copy`
+  - 原断言：源码正则要求 `sourceTab === 'local' ? (<AssetsViewToggle` 与 `sourceTab === 'local' ? <AssetsSelectionBar`。
+  - 变更原因：在「资产库 -> 本地 -> 垃圾箱」视图下需隐藏视图切换与多选操作栏，因此条件扩展为 `sourceTab === 'local' && feed.filterType !== TRASH_FILTER_KEY`。
+  - 新期望证据：`ux-overhaul-assets.test.js`（24/24）与 `TrashView.test.js` 通过。
+- `plugins/plugins/omnimux-workflow/src/client/projects/projectLibraryPage.apps.test.mjs` :: `确认删除：移除记录、关掉对应应用标签页、列表刷新`
+  - 原断言：未对 `/omnimux/trash/items` 设桩，直接移除 `localStorage`。
+  - 变更原因：已发布 AI 应用删除现改为先写入统一垃圾箱、成功后再移除本地清单。
+  - 新期望证据：补充桩与「垃圾箱接口失败时：保留应用卡片与清单，不伪造删除成功」回归用例，`projectLibraryPage.apps.test.mjs` 全部通过。
 
 ## 开源对标与方案决策
 
