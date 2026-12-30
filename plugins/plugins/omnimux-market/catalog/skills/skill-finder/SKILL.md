@@ -25,10 +25,10 @@ description_en: "Discover installed and marketplace OmniMux skills matched to yo
 若用户要做**宣传片、产品片、发布视频、功能演示、数据汇报片、TVC 或大屏循环片**，先按五条顺序判据做前置双通道分流（先给一句话倾向与代价，素材核验后再锁门，用户改口立即重判）：
 - **AI 生成通道**（主角为真人/实景/实物材质/情绪氛围，或纯概念期尚无真实界面，或超 3 分钟长片）→ 推荐 `create-selling-video`、`short-drama-selling` 或 `narrative-film-director`；
 - **代码动效通道**（主角为软件界面/数据图表/精确排版/Logo 演绎，要求像素与文字逐字精准，手头已有真实截图/录屏或核验数据，且需逐帧卡点或高频改参数，常见 15 至 90 秒）→ 推荐 `clip-motion-code`（纯动效分镜）或 `app-social-video`（含竞品取证与 1 核多钩矩阵）；无真实界面或缺失渲染环境时诚实退回生成路线；
-- **混合接力与轻叠层**：人/物与屏/数据并重时按「真人实物走生成、屏幕数据走 `clip-motion-code`、透明字幕花字走 `clip-craft`」串联，先锁生成段基调再配代码动效同源色板并汇入同一剪辑时间线。
+- **混合接力与轻叠层**：人/物与屏/数据并重时按「真人实物走生成、屏幕数据走 `clip-motion-code`、透明字幕花字走 `clip-craft`」串联，先锁生成段基调再配代码动效同源色板并汇入同一剪辑时间线。若主题为 AI 口播科普、软件实操教程或实拍 Vlog，优先推荐 `talking-head-video`。
 
 将用户诉求归纳到 6 大核心垂直场景之一或组合链路：
-1. **视频创作**：`create-selling-video`、`app-social-video`、`short-drama-selling`、`narrative-film-director`、`stickman-video-director`、`character-scene-storyboard`、`cinematic-motion-language`、`omnimux-ecom-video-script`
+1. **视频创作**：`talking-head-video`、`create-selling-video`、`app-social-video`、`short-drama-selling`、`narrative-film-director`、`stickman-video-director`、`character-scene-storyboard`、`cinematic-motion-language`、`omnimux-ecom-video-script`
 2. **爆款复刻**：`replicate-viral-video`、`ugc-ad-replicate`、`video-hook-analysis`、`reverse-video-prompt`、`replicate-carousel`、`viral-slideshow-replicate`、`omnimux-content-repurposing`、`omnimux-transcript-intelligence`
 3. **商品视觉**：`shoppable-carousel`、`ecommerce-image`、`dynamic-poster`、`omnimux-ecom-visual-qa`、`omnimux-ecom-brand-curator`、`social-card`、`multi-angle-product-image`、`a-plus-content`、`image-recreation`、`infographic`
 4. **市场洞察**：`omnimux-ecom-market-research`、`omnimux-product-demand`、`omnimux-ecom-review-voc`、`omnimux-trend-discovery`、`omnimux-outlier-post-finder`、`omnimux-creator-teardown`、`omnimux-competitor-research`、`omnimux-social-listening`
