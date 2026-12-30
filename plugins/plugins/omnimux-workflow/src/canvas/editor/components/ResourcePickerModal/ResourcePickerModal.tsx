@@ -103,7 +103,10 @@ const ResourcePickerModal: React.FC<ResourcePickerModalProps> = ({
   const spec = available?.accepted ? available.spec : undefined;
   const filter: SlotFileFilter | undefined = spec && isMediaInputType(spec.type)
     ? { slot: spec.slot, materialType: spec.type, allowedMimes: spec.allowedMimes } : undefined;
-  const readDuration = spec ? slotIntentNeedsDuration(spec) : localSlots.some(item => slotIntentNeedsDuration(item.spec));
+  const readDuration = (spec
+    ? (slotIntentNeedsDuration(spec) || spec.type === 'video')
+    : localSlots.some(item => slotIntentNeedsDuration(item.spec) || item.spec.type === 'video'))
+    || localFiles.some(file => file.materialType === 'video');
   const extensions = filter ? extensionsForSlotFiles(filter) : [...new Set(localSlots.flatMap(({ spec }) => spec.allowedMimes?.length
     ? extensionsForMimes(spec.allowedMimes)
     : group && isMediaInputType(spec.type) ? extensionsForMaterialType(spec.type) : []))];

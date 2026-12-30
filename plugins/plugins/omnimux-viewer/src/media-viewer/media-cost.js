@@ -1,10 +1,11 @@
+import { estimateDynamicGenerationPoints } from '@omnimux/client-shared/model-contracts';
+
 /**
  * Display-only cost estimate for the media composer.
  *
- * The model catalog exposes `pricing.pointsEstimate` per channel. This helper
- * multiplies that authoritative per-result estimate by the requested batch
- * count; it never invents a price, calls a pricing endpoint, or reads the
- * model-id price tables. Callers hide the line when the estimate is null.
+ * The model catalog exposes `pricing` per channel. Helpers derive image,
+ * per-second video, tiered, or per-task estimates strictly from Hub-published
+ * catalog fields; never invent prices or show numbers for BYOK/token/unknown lines.
  */
 
 /** Round a raw point value for display: integers at >=10, 1dp at >=1, 2dp below. */
@@ -34,4 +35,42 @@ export function estimateMediaPoints({ points, count } = {}) {
       : Math.round(raw * 100) / 100;
   const text = rounded === 0 && raw > 0 ? '<0.01' : formatEstimatedPoints(rounded);
   return { points: rounded, text };
+}
+
+/**
+ * Resolve real-time composer cost estimate across image and video modes.
+ * @param {{
+ *   mode?: 'image' | 'video' | string,
+ *   channel?: { pricing?: Record<string, any> | null, points?: number | null } | null,
+ *   params?: Record<string, any> | null,
+ *   catalogLive?: { image?: boolean, video?: boolean } | null,
+ * }} [input]
+ */
+export function estimateComposerCost({ mode, channel, params, catalogLive } = {}) {
+  if (mode !== 'image' && mode !== 'video') return null;
+  if (!catalogLive?.[mode]) return null;
+  if (channel?.pricing && typeof channel.pricing === 'object') {
+    return estimateDynamicGenerationPoints({
+      pricing: channel.pricing,
+      capability: mode,
+      duration: params?.duration,
+      resolution: params?.resolution,
+      quality: params?.quality,
+      size: params?.size,
+      sound: params?.hasSound ?? params?.sound,
+      count: params?.batch,
+    });
+  }
+  if (mode === 'image') {
+    const legacy = estimateMediaPoints({ points: channel?.points, count: params?.batch });
+    if (!legacy) return null;
+    return {
+      kind: 'exact',
+      points: legacy.points,
+      text: legacy.text,
+      unitSuffix: '',
+      billingMode: 'per_task',
+    };
+  }
+  return null;
 }

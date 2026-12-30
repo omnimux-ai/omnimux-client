@@ -142,7 +142,6 @@ export function useResourcePicker(nodeId: string, workspaceId?: string | null): 
     const selections = payload.selections ?? [];
     if (selections.length !== payload.selectedCanvasNodeIds.length || payload.chosenRouteId !== undefined
       || payload.chosenOperationId !== undefined && payload.chosenOperationId !== intent.operationId) return false;
-    const readDuration = slotIntentNeedsDuration(slot.spec);
     const nativeSources = selections.flatMap(selection => {
       const node = before.nodes.find(item => item.id === selection.sourceNodeId);
       const source = node && readNodeInputSource(node);
@@ -150,6 +149,10 @@ export function useResourcePicker(nodeId: string, workspaceId?: string | null): 
       const draft = path && draftFromRealPath(path);
       return source && draft ? [{ source, draft }] : [];
     });
+    const readDuration = slotIntentNeedsDuration(slot.spec)
+      || slot.spec.type === 'video'
+      || payload.localFiles.some(file => file.materialType === 'video')
+      || nativeSources.some(({ source }) => source.materialType === 'video');
     const verification = await Promise.all([
       probePickerDrafts(payload.localFiles, readDuration),
       probePickerDrafts(nativeSources.map(({ draft }) => draft), readDuration),

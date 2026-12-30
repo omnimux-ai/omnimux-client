@@ -26,6 +26,8 @@ before(async () => {
     stdin: {
       contents: `export { MediaViewerTab } from './MediaViewerTab.jsx';
 export { useMediaGenerationConfig, MediaConfigControls } from './MediaConfigControls.jsx';
+export { MediaSlotGroup } from './MediaSlotGroup.jsx';
+export { MediaViewerComposer } from './MediaViewerComposer.jsx';
 export { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 export { peekComposerPrefill, resetComposerPrefill } from '@omnimux/client-shared/composer-prefill';`,
       resolveDir: here,
@@ -234,7 +236,9 @@ test('图像模式显示成本预估，视频模式隐藏', async () => {
     assert.match(cost.textContent, /预估消耗/);
     assert.match(cost.textContent, /0\.26/);
     await click('.omx-external-mode-btn[title="视频模式"]');
-    assert.equal(document.querySelector('.omx-mv-cost'), null);
+    const videoCost = document.querySelector('.omx-mv-cost');
+    assert.ok(videoCost, '带按秒报价的视频模式应显示预估消耗');
+    assert.match(videoCost.textContent, /预估消耗/);
   });
 });
 
@@ -402,5 +406,170 @@ test('useMediaGenerationConfig 支持模型 allowAuto (-1) 与 fixed:-1 渠道�
       }],
     }), { status: 200, headers: { 'content-type': 'application/json' } })),
     renderElement: () => React.createElement(Probe),
+  });
+});
+
+test('视频模式渲染参考时长角标与一键对齐按钮并同步更新按秒预估消耗', async () => {
+  const catalogResponse = () => Promise.resolve(new Response(JSON.stringify({
+    image: [],
+    video: [{
+      id: 'synthetic-video-ref-cost',
+      label: 'Synthetic Video Ref Cost',
+      family: 'qa',
+      parameters: {
+        aspectRatio: { defaultValue: '16:9', options: ['16:9'] },
+        resolution: { defaultValue: '720p', options: ['720p'] },
+        duration: { range: { min: 4, max: 30, step: 1 }, defaultValue: 4 },
+      },
+      channelGroups: [{
+        id: 'standard',
+        label: '标准版',
+        default: true,
+        pricing: { billingMode: 'per_second', effectiveUnitPriceUsd: 0.08, pointsEstimate: 4 },
+      }],
+      operations: [{
+        id: 'video_multi_ref',
+        output: { type: 'video' },
+        inputs: [
+          { slot: 'prompt', type: 'text', role: 'prompt', min: 0, max: 1 },
+          { slot: 'reference_videos', type: 'video', role: 'reference', min: 0, max: 3 },
+        ],
+      }],
+    }],
+  }), { status: 200, headers: { 'content-type': 'application/json' } }));
+
+  function RefAlignProbe() {
+    const config = production.useMediaGenerationConfig({ initialMode: 'video' });
+    const [slotItems, setSlotItems] = React.useState([
+      { id: 'vid-1', name: 'ref1.mp4', type: 'video/mp4', url: 'https://example.test/ref1.mp4', durationSec: 12.2 },
+      { id: 'vid-2', name: 'ref2.mp4', type: 'video/mp4', url: 'https://example.test/ref2.mp4' },
+    ]);
+    const align = {
+      available: true,
+      disabled: false,
+      targetDuration: 13,
+      maxRefDurationSec: 12.2,
+      clamped: false,
+      clampedBy: null,
+      label: '自动 (13s)',
+      alreadyAligned: config.duration === 13,
+    };
+    return React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(production.MediaSlotGroup, {
+        slot: { slot: 'reference_videos', type: 'video', role: 'reference', max: 3, allowedMimes: ['video/mp4'] },
+        items: slotItems,
+        onChange: setSlotItems,
+      }),
+      React.createElement(production.MediaConfigControls, {
+        config,
+        showModeSwitch: false,
+        referenceDurationAlignment: align,
+      }),
+      React.createElement('output', { id: 'ref-align-probe' }, JSON.stringify({ duration: config.duration, pricing: config.channel?.pricing ?? null })),
+    );
+  }
+
+  await withMountedTab(async () => {
+    const badges = [...document.querySelectorAll('.omx-slot-duration')];
+    assert.equal(badges.length, 1, '未知时长视频不应渲染占位角标');
+    assert.equal(badges[0].textContent, '12.2s');
+
+    const triggerBtn = document.getElementById('paramSummaryTriggerBtn');
+    await act(async () => { triggerBtn.click(); });
+    const alignBtn = document.querySelector('.omx-duration-align-btn');
+    assert.ok(alignBtn);
+    assert.equal(alignBtn.textContent, '自动 (13s)');
+    assert.equal(alignBtn.getAttribute('aria-pressed'), 'false');
+
+    await act(async () => { alignBtn.click(); });
+    const probe = JSON.parse(document.getElementById('ref-align-probe').textContent);
+    assert.equal(probe.duration, 13);
+    assert.equal(probe.pricing?.billingMode, 'per_second');
+    assert.equal(alignBtn.getAttribute('aria-pressed'), 'true');
+  }, {
+    fetchCatalog: catalogResponse,
+    renderElement: () => React.createElement(RefAlignProbe),
+  });
+});
+
+test('视频模式无报价或词元计费时仍隐藏 .omx-mv-cost', async () => {
+  await withMountedTab(async () => {
+    assert.equal(document.querySelector('.omx-mv-cost'), null);
+  }, {
+    fetchCatalog: () => Promise.resolve(new Response(JSON.stringify({
+      image: [],
+      video: [{
+        id: 'synthetic-video-token',
+        label: 'Synthetic Video Token',
+        family: 'qa',
+        parameters: {
+          aspectRatio: { defaultValue: '16:9', options: ['16:9'] },
+          resolution: { defaultValue: '720p', options: ['720p'] },
+          duration: { range: { min: 4, max: 15, step: 1 }, defaultValue: 5 },
+        },
+        channelGroups: [{
+          id: 'token-line',
+          label: '按量版',
+          default: true,
+          pricing: { billingMode: 'per_token', pointsEstimate: null },
+        }],
+        operations: [{ id: 'text_to_video', output: { type: 'video' }, inputs: [{ slot: 'prompt', type: 'text', role: 'prompt', min: 1, max: 1 }] }],
+      }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } })),
+    renderElement: () => React.createElement(production.MediaViewerComposer, { initialMode: 'video' }),
+  });
+});
+
+test('视频模式从全能参考切到首帧/首尾帧时不泄漏未激活槽位的参考时长对齐按钮', async () => {
+  await withMountedTab(async () => {
+    const pickerTab = [...document.querySelectorAll('.omx-slot-mode')].find((el) => el.textContent?.includes('首帧'));
+    assert.ok(pickerTab, '应渲染首帧/首尾帧页签');
+    await act(async () => { pickerTab.click(); });
+    const triggerBtn = document.getElementById('paramSummaryTriggerBtn');
+    assert.ok(triggerBtn);
+    await act(async () => { triggerBtn.click(); });
+    assert.equal(document.querySelector('.omx-duration-align-btn'), null, '首帧/首尾帧空视频槽不应显示参考视频对齐按钮');
+  }, {
+    fetchCatalog: () => Promise.resolve(new Response(JSON.stringify({
+      image: [],
+      video: [{
+        id: 'synthetic-video-switch',
+        label: 'Synthetic Video Switch',
+        family: 'qa',
+        parameters: {
+          aspectRatio: { defaultValue: '16:9', options: ['16:9'] },
+          resolution: { defaultValue: '720p', options: ['720p'] },
+          duration: { range: { min: 4, max: 30, step: 1 }, defaultValue: 5 },
+        },
+        channelGroups: [{
+          id: 'standard',
+          label: '标准版',
+          default: true,
+          pricing: { billingMode: 'per_second', effectiveUnitPriceUsd: 0.08, pointsEstimate: 4 },
+        }],
+        operations: [
+          {
+            id: 'video_multi_ref',
+            output: { type: 'video' },
+            inputs: [
+              { slot: 'prompt', type: 'text', role: 'prompt', min: 0, max: 1 },
+              { slot: 'reference_videos', type: 'video', role: 'reference', min: 0, max: 3 },
+            ],
+          },
+          {
+            id: 'first_last_frame',
+            output: { type: 'video' },
+            inputs: [
+              { slot: 'prompt', type: 'text', role: 'prompt', min: 0, max: 1 },
+              { slot: 'first_frame', type: 'image', role: 'first_frame', min: 1, max: 1 },
+              { slot: 'last_frame', type: 'image', role: 'last_frame', min: 1, max: 1 },
+            ],
+          },
+        ],
+      }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } })),
+    renderElement: () => React.createElement(production.MediaViewerComposer, { initialMode: 'video' }),
   });
 });

@@ -13,6 +13,7 @@ import {
   findDefaultChannelGroup,
   findSelectedChannelGroup,
   formatBillingLabel,
+  formatCompactVideoDuration,
   formatOptionLabel,
   formatPointsLabel,
   formatPriceChip,
@@ -25,6 +26,8 @@ import {
   parseJsonEnvelope,
   parseModelAndGroup,
   readChannelRouting,
+  resolveReferenceDurationAlignment,
+  estimateDynamicGenerationPoints,
   sanitizeGenerationPricing,
 } from '../src/model-contracts.js'
 
@@ -213,5 +216,213 @@ describe('@omnimux/client-shared/model-contracts', () => {
 
     assert.equal(formatPointsLabel(4.86), '≈4.86 积分')
     assert.equal(formatPointsLabel(null), '当前参数不支持报价')
+  })
+
+  it('formats compact video durations without placeholders', () => {
+    assert.equal(formatCompactVideoDuration(null), null)
+    assert.equal(formatCompactVideoDuration(undefined), null)
+    assert.equal(formatCompactVideoDuration(0), null)
+    assert.equal(formatCompactVideoDuration(-3), null)
+    assert.equal(formatCompactVideoDuration(Number.NaN), null)
+    assert.equal(formatCompactVideoDuration(12.02), '12s')
+    assert.equal(formatCompactVideoDuration(8.4), '8.4s')
+    assert.equal(formatCompactVideoDuration(65), '1:05')
+    assert.equal(formatCompactVideoDuration(120), '2:00')
+  })
+
+  it('resolves explicit reference duration alignment across range, discrete, combined limit, and excluded ops', () => {
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_extend',
+        referenceDurations: [10],
+        durationSchema: { range: { min: 4, max: 30, step: 1 } },
+      }),
+      { available: false, reason: 'operation_excluded' },
+    )
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'digital_human',
+        referenceDurations: [10],
+        durationSchema: { range: { min: 4, max: 15, step: 1 } },
+      }),
+      { available: false, reason: 'operation_excluded' },
+    )
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_upscale',
+        referenceDurations: [10],
+        durationSchema: { range: { min: 4, max: 15, step: 1 } },
+      }),
+      { available: false, reason: 'operation_excluded' },
+    )
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_multi_ref',
+        referenceDurations: [null, 0, -1],
+        durationSchema: { range: { min: 4, max: 30, step: 1 } },
+      }),
+      { available: false, reason: 'no_reference_video' },
+    )
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_multi_ref',
+        referenceDurations: [8.4, 14.2],
+        durationSchema: { range: { min: 4, max: 30, step: 1 } },
+        currentDuration: 4,
+      }),
+      {
+        available: true,
+        disabled: false,
+        targetDuration: 15,
+        maxRefDurationSec: 14.2,
+        clamped: false,
+        clampedBy: null,
+        label: '自动 (15s)',
+        alreadyAligned: false,
+      },
+    )
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_multi_ref',
+        referenceDurations: [6.2],
+        durationSchema: { options: [5, 10, 15] },
+        currentDuration: 10,
+      }),
+      {
+        available: true,
+        disabled: false,
+        targetDuration: 10,
+        maxRefDurationSec: 6.2,
+        clamped: false,
+        clampedBy: null,
+        label: '自动 (10s)',
+        alreadyAligned: true,
+      },
+    )
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_multi_ref',
+        referenceDurations: [22],
+        durationSchema: { range: { min: 4, max: 15, step: 1 } },
+      }),
+      {
+        available: true,
+        disabled: false,
+        targetDuration: 15,
+        maxRefDurationSec: 22,
+        clamped: true,
+        clampedBy: 'model_max',
+        label: '自动 (15s)',
+        alreadyAligned: false,
+      },
+    )
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_multi_ref',
+        referenceDurations: [14, 12],
+        durationSchema: { range: { min: 2, max: 30, step: 1 } },
+        combinedOutputMaxDurationSec: 30,
+      }),
+      {
+        available: true,
+        disabled: false,
+        targetDuration: 4,
+        maxRefDurationSec: 14,
+        clamped: true,
+        clampedBy: 'combined_limit',
+        label: '自动 (4s)',
+        alreadyAligned: false,
+      },
+    )
+    const exceeded = resolveReferenceDurationAlignment({
+      operationId: 'video_multi_ref',
+      referenceDurations: [14, 18],
+      durationSchema: { range: { min: 2, max: 30, step: 1 } },
+      combinedOutputMaxDurationSec: 30,
+    })
+    assert.equal(exceeded.available, true)
+    assert.equal(exceeded.disabled, true)
+    assert.equal(exceeded.reason, 'combined_limit_exceeded')
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_multi_ref',
+        referenceDurations: [10],
+        durationSchema: { options: [5] },
+      }),
+      { available: false, reason: 'fixed_duration' },
+    )
+    assert.deepEqual(
+      resolveReferenceDurationAlignment({
+        operationId: 'video_edit',
+        referenceDurations: [10],
+        durationSchema: { options: [-1], allowAuto: true },
+      }),
+      { available: false, reason: 'no_numeric_duration' },
+    )
+  })
+
+  it('estimates dynamic generation points from Hub pricing without fabricating missing prices', () => {
+    assert.equal(estimateDynamicGenerationPoints({ pricing: null, capability: 'video', duration: 10 }), null)
+    assert.equal(
+      estimateDynamicGenerationPoints({ pricing: { billingMode: 'per_token', pointsEstimate: 5 }, capability: 'video', duration: 10 }),
+      null,
+    )
+    assert.equal(
+      estimateDynamicGenerationPoints({ pricing: { billingMode: 'payg', pointsEstimate: null }, capability: 'video', duration: 10 }),
+      null,
+    )
+    assert.deepEqual(
+      estimateDynamicGenerationPoints({
+        pricing: { billingMode: 'per_second', effectiveUnitPriceUsd: 0.08, pointsEstimate: 4 },
+        capability: 'video',
+        duration: 12,
+      }),
+      { kind: 'exact', points: 9.6, text: '9.6', unitSuffix: '', billingMode: 'per_second', durationSec: 12 },
+    )
+    assert.deepEqual(
+      estimateDynamicGenerationPoints({
+        pricing: { billingMode: 'per_second', effectiveUnitPriceUsd: 0.08, pointsEstimate: 4 },
+        capability: 'video',
+        duration: -1,
+      }),
+      { kind: 'rate', points: 0.8, text: '0.8', unitSuffix: '/秒', billingMode: 'per_second' },
+    )
+    const tiered = {
+      billingMode: 'per_second',
+      quoteKind: 'tiered',
+      quoteUnit: 'second',
+      tiers: [
+        { tier: '480p', when: { resolution: '480p' }, unitUsd: 0.05, points: 2.5 },
+        { tier: '720p', when: { resolution: '720p' }, unitUsd: 0.1, points: 5 },
+      ],
+    }
+    assert.deepEqual(
+      estimateDynamicGenerationPoints({ pricing: tiered, capability: 'video', resolution: '720P', duration: 10 }),
+      { kind: 'exact', points: 10, text: '10', unitSuffix: '', billingMode: 'per_second', durationSec: 10 },
+    )
+    assert.deepEqual(
+      estimateDynamicGenerationPoints({ pricing: tiered, capability: 'video', resolution: '4k', duration: 10 }),
+      null,
+    )
+    assert.deepEqual(
+      estimateDynamicGenerationPoints({ pricing: tiered, capability: 'video', duration: 10 }),
+      {
+        kind: 'range',
+        points: null,
+        range: { min: 5, max: 10 },
+        text: '5–10',
+        unitSuffix: '',
+        billingMode: 'per_second',
+        durationSec: 10,
+      },
+    )
+    assert.deepEqual(
+      estimateDynamicGenerationPoints({
+        pricing: { billingMode: 'per_task', pointsEstimate: 0.13 },
+        capability: 'image',
+        count: 2,
+      }),
+      { kind: 'exact', points: 0.26, text: '0.26', unitSuffix: '', billingMode: 'per_task' },
+    )
   })
 })

@@ -73,6 +73,7 @@ export function parseCatalogToCascade(rawList = []) {
       billing: formatBillingLabel(ch.pricing?.billingMode) || '按条计费',
       ratio: ch.pricing?.discountRate && ch.pricing.discountRate > 1 ? `×${ch.pricing.discountRate.toFixed(2)}` : '',
       discount: ch.pricing?.discountRate && ch.pricing.discountRate < 1 ? `${Math.round(ch.pricing.discountRate * 10)} 折` : '',
+      pricing: ch.pricing || null,
     }));
 
     // 保证至少有一个默认渠道

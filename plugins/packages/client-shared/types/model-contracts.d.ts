@@ -162,3 +162,70 @@ export declare function formatPriceLabel(
 ): string;
 export declare function formatBillingLabel(billingMode?: string | null): string;
 export declare function formatPointsLabel(pointsEstimate?: number | null): string;
+
+export declare function formatCompactVideoDuration(durationSec?: number | null): string | null;
+
+export interface ReferenceDurationAlignmentSchema {
+  readonly range?: { readonly min?: number; readonly max?: number; readonly step?: number } | null;
+  readonly options?: ReadonlyArray<number | { readonly value?: number | string }> | null;
+  readonly allowAuto?: boolean;
+}
+
+export interface ResolveReferenceDurationAlignmentInput {
+  readonly referenceDurations?: ReadonlyArray<number | null | undefined>;
+  readonly durationSchema?: ReferenceDurationAlignmentSchema | null;
+  readonly combinedOutputMaxDurationSec?: number | null;
+  readonly operationId?: string | null;
+  readonly currentDuration?: number | string | null;
+}
+
+export type ReferenceDurationAlignmentResult =
+  | {
+      readonly available: false;
+      readonly reason:
+        | 'operation_excluded'
+        | 'no_reference_video'
+        | 'fixed_duration'
+        | 'no_numeric_duration';
+    }
+  | {
+      readonly available: true;
+      readonly disabled: boolean;
+      readonly targetDuration: number | null;
+      readonly maxRefDurationSec: number;
+      readonly clamped: boolean;
+      readonly clampedBy: 'combined_limit' | 'model_max' | null;
+      readonly label: string;
+      readonly alreadyAligned: boolean;
+      readonly reason?: 'combined_limit_exceeded';
+      readonly message?: string;
+    };
+
+export declare function resolveReferenceDurationAlignment(
+  input?: ResolveReferenceDurationAlignmentInput,
+): ReferenceDurationAlignmentResult;
+
+export interface EstimateDynamicGenerationPointsInput {
+  readonly pricing?: GenerationErrorPricing | null;
+  readonly capability?: 'image' | 'video' | 'audio' | string;
+  readonly duration?: number | string | null;
+  readonly resolution?: string | null;
+  readonly quality?: string | null;
+  readonly size?: string | null;
+  readonly sound?: boolean | string | null;
+  readonly count?: number | string | null;
+}
+
+export interface DynamicGenerationPointsEstimate {
+  readonly kind: 'exact' | 'range' | 'rate';
+  readonly points: number | null;
+  readonly range?: { readonly min: number; readonly max: number };
+  readonly text: string;
+  readonly unitSuffix: '' | '/秒';
+  readonly billingMode: string;
+  readonly durationSec?: number;
+}
+
+export declare function estimateDynamicGenerationPoints(
+  input?: EstimateDynamicGenerationPointsInput,
+): DynamicGenerationPointsEstimate | null;

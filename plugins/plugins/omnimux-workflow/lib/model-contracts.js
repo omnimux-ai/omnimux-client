@@ -1,4 +1,4 @@
-// Generated from @omnimux/client-shared; source-sha256: 2f7589a5b1c9798f6b16cd2b367f0c785705b3431ebbdacabd7af6abf51ea0c5
+// Generated from @omnimux/client-shared; source-sha256: b3f6d463f186ac8aa5ff198762d86fd202f9a7ae89d387e885f336428267a106
 
 // src/model-contracts.js
 var LEGACY_OPERATION_MAP = Object.freeze({
@@ -412,6 +412,339 @@ function formatBillingLabel(billingMode) {
 function formatPointsLabel(pointsEstimate) {
   return typeof pointsEstimate === "number" && Number.isFinite(pointsEstimate) ? `\u2248${pointsEstimate} \u79EF\u5206` : "\u5F53\u524D\u53C2\u6570\u4E0D\u652F\u6301\u62A5\u4EF7";
 }
+var REFERENCE_DURATION_EXCLUDED_OPERATIONS = /* @__PURE__ */ new Set([
+  "video_extend",
+  "digital_human",
+  "video_upscale"
+]);
+var DURATION_ALIGN_EPS = 1e-9;
+var DURATION_ROUND_TOLERANCE = 0.05;
+var USD_TO_POINTS_RATE = 10;
+var POINTS_REFERENCE_SECONDS = 5;
+function formatCompactVideoDuration(durationSec) {
+  if (typeof durationSec !== "number" || !Number.isFinite(durationSec) || durationSec <= 0) {
+    return null;
+  }
+  if (durationSec < 60) {
+    const rounded = Math.round(durationSec);
+    if (Math.abs(durationSec - rounded) < DURATION_ROUND_TOLERANCE) {
+      return `${Math.max(1, rounded)}s`;
+    }
+    return `${Number(durationSec.toFixed(1))}s`;
+  }
+  const totalSec = Math.round(durationSec);
+  const minutes = Math.floor(totalSec / 60);
+  const seconds = totalSec % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+function resolveReferenceDurationAlignment(input = {}) {
+  const opId = typeof input?.operationId === "string" ? mapLegacyOperation(input.operationId) || input.operationId.trim() : "";
+  if (opId && REFERENCE_DURATION_EXCLUDED_OPERATIONS.has(opId)) {
+    return { available: false, reason: "operation_excluded" };
+  }
+  const rawDurations = Array.isArray(input?.referenceDurations) ? input.referenceDurations : [];
+  const valid = rawDurations.filter((d) => typeof d === "number" && Number.isFinite(d) && d > 0);
+  if (valid.length === 0) {
+    return { available: false, reason: "no_reference_video" };
+  }
+  const maxRefDurationSec = Math.max(...valid);
+  const totalRefDurationSec = valid.reduce((sum, d) => sum + d, 0);
+  const combinedMax = typeof input?.combinedOutputMaxDurationSec === "number" && Number.isFinite(input.combinedOutputMaxDurationSec) ? input.combinedOutputMaxDurationSec : Number.POSITIVE_INFINITY;
+  const combinedRemaining = Number.isFinite(combinedMax) ? combinedMax - totalRefDurationSec : Number.POSITIVE_INFINITY;
+  const schema = input?.durationSchema && typeof input.durationSchema === "object" ? input.durationSchema : null;
+  if (!schema) {
+    return { available: false, reason: "no_numeric_duration" };
+  }
+  const rawRange = schema.range && typeof schema.range === "object" ? schema.range : null;
+  const rangeMin = Number(rawRange?.min);
+  const rangeMax = Number(rawRange?.max);
+  const rangeStep = Number(rawRange?.step) > 0 ? Number(rawRange.step) : 1;
+  const hasRange = Boolean(rawRange && Number.isFinite(rangeMin) && Number.isFinite(rangeMax) && rangeMin > 0 && rangeMax >= rangeMin);
+  const currentNumeric = input?.currentDuration === void 0 || input?.currentDuration === null || input?.currentDuration === "" ? Number.NaN : Number(input.currentDuration);
+  if (hasRange) {
+    if (rangeMin === rangeMax) {
+      return { available: false, reason: "fixed_duration" };
+    }
+    const effectiveMax = Math.min(rangeMax, combinedRemaining);
+    const maxLattice = rangeMin + Math.floor((effectiveMax - rangeMin + DURATION_ALIGN_EPS) / rangeStep) * rangeStep;
+    if (effectiveMax < rangeMin - DURATION_ALIGN_EPS || maxLattice < rangeMin - DURATION_ALIGN_EPS) {
+      return {
+        available: true,
+        disabled: true,
+        targetDuration: null,
+        maxRefDurationSec,
+        clamped: true,
+        clampedBy: "combined_limit",
+        label: `\u81EA\u52A8 (${Math.ceil(maxRefDurationSec)}s)`,
+        alreadyAligned: false,
+        reason: "combined_limit_exceeded",
+        message: "\u53C2\u8003\u89C6\u9891\u603B\u65F6\u957F\u5DF2\u8D85\u51FA\u6A21\u578B\u8054\u5408\u4E0A\u9650"
+      };
+    }
+    const desired = Math.ceil(maxRefDurationSec);
+    const snappedUp = desired <= rangeMin ? rangeMin : rangeMin + Math.ceil((desired - rangeMin - DURATION_ALIGN_EPS) / rangeStep) * rangeStep;
+    const alignedDuration2 = Number(Math.min(maxLattice, Math.max(rangeMin, snappedUp)).toFixed(6));
+    const clamped2 = alignedDuration2 < maxRefDurationSec - DURATION_ROUND_TOLERANCE;
+    const clampedBy2 = !clamped2 ? null : combinedRemaining < rangeMax - DURATION_ALIGN_EPS ? "combined_limit" : "model_max";
+    return {
+      available: true,
+      disabled: false,
+      targetDuration: alignedDuration2,
+      maxRefDurationSec,
+      clamped: clamped2,
+      clampedBy: clampedBy2,
+      label: `\u81EA\u52A8 (${alignedDuration2}s)`,
+      alreadyAligned: Number.isFinite(currentNumeric) && currentNumeric === alignedDuration2
+    };
+  }
+  const rawOptions = Array.isArray(schema.options) ? schema.options : [];
+  const positiveOptions = [...new Set(
+    rawOptions.map((item) => Number(item && typeof item === "object" ? item.value : item)).filter((val) => Number.isFinite(val) && val > 0)
+  )].sort((a, b) => a - b);
+  if (positiveOptions.length === 0) {
+    return { available: false, reason: "no_numeric_duration" };
+  }
+  if (positiveOptions.length <= 1) {
+    return { available: false, reason: "fixed_duration" };
+  }
+  const admissible = positiveOptions.filter((val) => val <= combinedRemaining + DURATION_ALIGN_EPS);
+  if (admissible.length === 0) {
+    return {
+      available: true,
+      disabled: true,
+      targetDuration: null,
+      maxRefDurationSec,
+      clamped: true,
+      clampedBy: "combined_limit",
+      label: `\u81EA\u52A8 (${Math.ceil(maxRefDurationSec)}s)`,
+      alreadyAligned: false,
+      reason: "combined_limit_exceeded",
+      message: "\u53C2\u8003\u89C6\u9891\u603B\u65F6\u957F\u5DF2\u8D85\u51FA\u6A21\u578B\u8054\u5408\u4E0A\u9650"
+    };
+  }
+  const modelMax = positiveOptions[positiveOptions.length - 1];
+  const alignedDuration = admissible.find((val) => val >= maxRefDurationSec - DURATION_ROUND_TOLERANCE) ?? admissible[admissible.length - 1];
+  const clamped = alignedDuration < maxRefDurationSec - DURATION_ROUND_TOLERANCE;
+  const clampedBy = !clamped ? null : combinedRemaining < modelMax - DURATION_ALIGN_EPS ? "combined_limit" : "model_max";
+  return {
+    available: true,
+    disabled: false,
+    targetDuration: alignedDuration,
+    maxRefDurationSec,
+    clamped,
+    clampedBy,
+    label: `\u81EA\u52A8 (${alignedDuration}s)`,
+    alreadyAligned: Number.isFinite(currentNumeric) && currentNumeric === alignedDuration
+  };
+}
+function roundDynamicPoints(raw) {
+  if (raw >= 10) return Math.round(raw);
+  if (raw >= 1) return Math.round(raw * 10) / 10;
+  return Math.round(raw * 100) / 100;
+}
+function formatDynamicPointsText(raw) {
+  if (!Number.isFinite(raw) || raw < 0) return "";
+  if (raw === 0) return "0";
+  const rounded = roundDynamicPoints(raw);
+  if (rounded === 0 && raw > 0) return "<0.01";
+  if (rounded >= 10) return String(Math.round(rounded));
+  if (rounded >= 1) return Number(rounded.toFixed(1)).toString();
+  return Number(rounded.toFixed(2)).toString();
+}
+function clampImageQuantity(count) {
+  const parsed = Number.parseInt(String(count ?? 1), 10);
+  if (!Number.isFinite(parsed) || parsed < 1) return 1;
+  return Math.min(4, parsed);
+}
+function normalizeFiniteNonNegative(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+function matchTierDimensions(when, dimensions) {
+  if (!when || typeof when !== "object") return true;
+  for (const [rawKey, expectedRaw] of Object.entries(when)) {
+    const key = rawKey.toLowerCase();
+    const expected = String(expectedRaw ?? "").trim().toLowerCase();
+    if (!expected) continue;
+    let actual;
+    if (key === "resolution") actual = dimensions.resolution;
+    else if (key === "quality") actual = dimensions.quality;
+    else if (key === "size") actual = dimensions.size;
+    else if (key === "generate_audio" || key === "sound") actual = dimensions.sound;
+    else continue;
+    if (actual === void 0 || actual === null || actual === "") continue;
+    if (String(actual).trim().toLowerCase() !== expected) return false;
+  }
+  return true;
+}
+function estimateDynamicGenerationPoints(input = {}) {
+  const pricing = input?.pricing;
+  if (!pricing || typeof pricing !== "object") return null;
+  if (pricing.billingMode === "per_token" || pricing.quoteKind === "token" || pricing.billingMode === "payg") {
+    return null;
+  }
+  const capability = typeof input?.capability === "string" ? input.capability : "image";
+  const isPerSecond = capability === "video" && (pricing.billingMode === "per_second" || pricing.quoteUnit === "second");
+  const rawDuration = input?.duration === void 0 || input?.duration === null || input?.duration === "" ? Number.NaN : Number(input.duration);
+  const isAutoDuration = rawDuration === -1 || input?.duration === "auto" || input?.duration === "-1";
+  const hasPositiveDuration = Number.isFinite(rawDuration) && rawDuration > 0;
+  const soundDim = typeof input?.sound === "boolean" ? String(input.sound) : typeof input?.sound === "string" && input.sound.trim() ? input.sound.trim().toLowerCase() : void 0;
+  const dimensions = {
+    resolution: typeof input?.resolution === "string" && input.resolution.trim() ? input.resolution.trim() : void 0,
+    quality: typeof input?.quality === "string" && input.quality.trim() ? input.quality.trim() : void 0,
+    size: typeof input?.size === "string" && input.size.trim() ? input.size.trim() : void 0,
+    sound: soundDim
+  };
+  const hasSuppliedDimension = Object.values(dimensions).some((v) => v !== void 0);
+  if (pricing.quoteKind === "tiered" && Array.isArray(pricing.tiers) && pricing.tiers.length > 0) {
+    let matched = pricing.tiers.filter((tier) => tier && typeof tier === "object" && matchTierDimensions(tier.when, dimensions));
+    if (matched.length === 0) {
+      if (hasSuppliedDimension) return null;
+      matched = pricing.tiers.filter((tier) => tier && typeof tier === "object");
+    }
+    const perUnitValues = matched.map((tier) => {
+      const unitUsd = normalizeFiniteNonNegative(tier.unitUsd);
+      if (unitUsd !== null) return unitUsd * USD_TO_POINTS_RATE;
+      const tierPts = normalizeFiniteNonNegative(tier.points);
+      if (tierPts !== null) return isPerSecond ? tierPts / POINTS_REFERENCE_SECONDS : tierPts;
+      return null;
+    }).filter((v) => v !== null);
+    if (perUnitValues.length === 0) return null;
+    if (isPerSecond) {
+      if (isAutoDuration) {
+        const minRaw = Math.min(...perUnitValues);
+        const maxRaw = Math.max(...perUnitValues);
+        if (minRaw === maxRaw) {
+          return {
+            kind: "rate",
+            points: roundDynamicPoints(minRaw),
+            text: formatDynamicPointsText(minRaw),
+            unitSuffix: "/\u79D2",
+            billingMode: "per_second"
+          };
+        }
+        return {
+          kind: "rate",
+          points: null,
+          range: { min: roundDynamicPoints(minRaw), max: roundDynamicPoints(maxRaw) },
+          text: `${formatDynamicPointsText(minRaw)}\u2013${formatDynamicPointsText(maxRaw)}`,
+          unitSuffix: "/\u79D2",
+          billingMode: "per_second"
+        };
+      }
+      if (!hasPositiveDuration) return null;
+      const minTotal2 = Math.min(...perUnitValues) * rawDuration;
+      const maxTotal2 = Math.max(...perUnitValues) * rawDuration;
+      if (minTotal2 === maxTotal2) {
+        return {
+          kind: "exact",
+          points: roundDynamicPoints(minTotal2),
+          text: formatDynamicPointsText(minTotal2),
+          unitSuffix: "",
+          billingMode: "per_second",
+          durationSec: rawDuration
+        };
+      }
+      return {
+        kind: "range",
+        points: null,
+        range: { min: roundDynamicPoints(minTotal2), max: roundDynamicPoints(maxTotal2) },
+        text: `${formatDynamicPointsText(minTotal2)}\u2013${formatDynamicPointsText(maxTotal2)}`,
+        unitSuffix: "",
+        billingMode: "per_second",
+        durationSec: rawDuration
+      };
+    }
+    const quantity = capability === "image" ? clampImageQuantity(input?.count) : 1;
+    const minTotal = Math.min(...perUnitValues) * quantity;
+    const maxTotal = Math.max(...perUnitValues) * quantity;
+    if (minTotal === maxTotal) {
+      return {
+        kind: "exact",
+        points: roundDynamicPoints(minTotal),
+        text: formatDynamicPointsText(minTotal),
+        unitSuffix: "",
+        billingMode: pricing.billingMode || "per_task"
+      };
+    }
+    return {
+      kind: "range",
+      points: null,
+      range: { min: roundDynamicPoints(minTotal), max: roundDynamicPoints(maxTotal) },
+      text: `${formatDynamicPointsText(minTotal)}\u2013${formatDynamicPointsText(maxTotal)}`,
+      unitSuffix: "",
+      billingMode: pricing.billingMode || "per_task"
+    };
+  }
+  if (isPerSecond) {
+    const effUsd = normalizeFiniteNonNegative(pricing.effectiveUnitPriceUsd);
+    const unitUsd = normalizeFiniteNonNegative(pricing.unitPriceUsd);
+    const ratio = normalizeFiniteNonNegative(pricing.groupRatio);
+    const ptsEst = normalizeFiniteNonNegative(pricing.pointsEstimate);
+    const ptsPerSec = effUsd !== null ? effUsd * USD_TO_POINTS_RATE : unitUsd !== null && ratio !== null ? unitUsd * ratio * USD_TO_POINTS_RATE : ptsEst !== null ? ptsEst / POINTS_REFERENCE_SECONDS : null;
+    if (ptsPerSec !== null) {
+      if (isAutoDuration) {
+        return {
+          kind: "rate",
+          points: roundDynamicPoints(ptsPerSec),
+          text: formatDynamicPointsText(ptsPerSec),
+          unitSuffix: "/\u79D2",
+          billingMode: "per_second"
+        };
+      }
+      if (!hasPositiveDuration) return null;
+      const total = ptsPerSec * rawDuration;
+      return {
+        kind: "exact",
+        points: roundDynamicPoints(total),
+        text: formatDynamicPointsText(total),
+        unitSuffix: "",
+        billingMode: "per_second",
+        durationSec: rawDuration
+      };
+    }
+    const range = pricing.pointsRange;
+    if (range && normalizeFiniteNonNegative(range.min) !== null && normalizeFiniteNonNegative(range.max) !== null) {
+      if (isAutoDuration) {
+        const minRate = range.min / POINTS_REFERENCE_SECONDS;
+        const maxRate = range.max / POINTS_REFERENCE_SECONDS;
+        return {
+          kind: "rate",
+          points: minRate === maxRate ? roundDynamicPoints(minRate) : null,
+          ...minRate < maxRate ? { range: { min: roundDynamicPoints(minRate), max: roundDynamicPoints(maxRate) } } : {},
+          text: minRate === maxRate ? formatDynamicPointsText(minRate) : `${formatDynamicPointsText(minRate)}\u2013${formatDynamicPointsText(maxRate)}`,
+          unitSuffix: "/\u79D2",
+          billingMode: "per_second"
+        };
+      }
+      if (!hasPositiveDuration) return null;
+      const minTotal = range.min / POINTS_REFERENCE_SECONDS * rawDuration;
+      const maxTotal = range.max / POINTS_REFERENCE_SECONDS * rawDuration;
+      return {
+        kind: minTotal === maxTotal ? "exact" : "range",
+        points: minTotal === maxTotal ? roundDynamicPoints(minTotal) : null,
+        ...minTotal < maxTotal ? { range: { min: roundDynamicPoints(minTotal), max: roundDynamicPoints(maxTotal) } } : {},
+        text: minTotal === maxTotal ? formatDynamicPointsText(minTotal) : `${formatDynamicPointsText(minTotal)}\u2013${formatDynamicPointsText(maxTotal)}`,
+        unitSuffix: "",
+        billingMode: "per_second",
+        durationSec: rawDuration
+      };
+    }
+    return null;
+  }
+  const fixedPoints = normalizeFiniteNonNegative(pricing.pointsEstimate);
+  if (fixedPoints !== null) {
+    const quantity = capability === "image" ? clampImageQuantity(input?.count) : 1;
+    const total = fixedPoints * quantity;
+    return {
+      kind: "exact",
+      points: roundDynamicPoints(total),
+      text: formatDynamicPointsText(total),
+      unitSuffix: "",
+      billingMode: pricing.billingMode || "per_task"
+    };
+  }
+  return null;
+}
 export {
   ALLOWED_QUOTE_KINDS,
   BYOK_DEFAULT_BADGE,
@@ -421,10 +754,12 @@ export {
   MAX_GENERATION_ERROR_DEPTH,
   MAX_GENERATION_ERROR_OPERATIONS,
   MAX_GENERATION_ERROR_SUGGESTED_GROUPS,
+  estimateDynamicGenerationPoints,
   extractGenerationErrorRecord,
   findDefaultChannelGroup,
   findSelectedChannelGroup,
   formatBillingLabel,
+  formatCompactVideoDuration,
   formatOptionLabel,
   formatPointsLabel,
   formatPriceChip,
@@ -437,5 +772,6 @@ export {
   parseJsonEnvelope,
   parseModelAndGroup,
   readChannelRouting,
+  resolveReferenceDurationAlignment,
   sanitizeGenerationPricing
 };

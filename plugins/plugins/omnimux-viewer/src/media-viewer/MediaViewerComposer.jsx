@@ -5,7 +5,8 @@ import { ReferencePickerPopover } from './ReferencePickerPopover.jsx';
 import { peekComposerPrefill, subscribeComposerPrefill } from '@omnimux/client-shared/composer-prefill';
 import { claimPrefillWhenVisible, isElementShown } from './prefill-claim.js';
 import { clampPromptTextareaHeight } from './prompt-textarea-height.js';
-import { estimateMediaPoints } from './media-cost.js';
+import { resolveReferenceDurationAlignment } from '@omnimux/client-shared/model-contracts';
+import { estimateComposerCost } from './media-cost.js';
 import { flowAlignmentText } from './flow-alignment-copy.js';
 import {
   MAX_INLINE_IMAGE_BYTES,
@@ -131,8 +132,13 @@ export function MediaViewerComposer({
   const userPromptSuffixRef = useRef(userPromptSuffix);
   userPromptSuffixRef.current = userPromptSuffix;
   const [buckets, setBuckets] = useState({});
+  const [measuredVideoDurations, setMeasuredVideoDurations] = useState({});
   const bucketsRef = useRef(buckets);
   bucketsRef.current = buckets;
+  const handleVideoDurationResolved = useCallback((itemId, durationSec) => {
+    if (!itemId || !Number.isFinite(durationSec) || durationSec <= 0) return;
+    setMeasuredVideoDurations((prev) => (prev[itemId] === durationSec ? prev : { ...prev, [itemId]: durationSec }));
+  }, []);
 
   // 只释放本组件创建的本地上传 blob。画布当前图和其他槽位共用的 URL 不在这里销毁。
   useEffect(() => {
@@ -895,9 +901,9 @@ export function MediaViewerComposer({
       if (lock) return lock;
       const room = slot.max == null ? Infinity : slot.max;
       if (list.length >= room) return 'full';
-      const needsDuration = slot.durationMax != null && (slot.type === 'video' || slot.type === 'audio');
+      const needsDuration = slot.type === 'video' || (slot.durationMax != null && slot.type === 'audio');
       const duration = needsDuration ? await readDuration(file) : null;
-      if (needsDuration && !Number.isFinite(duration)) return '这个文件读不出来';
+      if (slot.durationMax != null && !Number.isFinite(duration)) return '这个文件读不出来';
       const reason = rejectionOf(file, slot, duration, { existing: list });
       if (reason) return reason;
       const fileMime = inferMimeType({ file, name: file.name }) || file.type || '';
@@ -1244,10 +1250,55 @@ export function MediaViewerComposer({
     }
   }, [handleSend]);
 
-  // 生成前成本提示：只消费中枢目录已有的 pointsEstimate（按次/按张），视频按秒/分辨率计费时不按 batch=1 误报。
-  const estimatedPoints = estimateMediaPoints({
-    points: mode === 'image' && config.catalogLive?.image ? config.channel?.points : null,
-    count: config.params?.batch,
+  const referenceVideoDurations = useMemo(() => {
+    if (mode !== 'video') return [];
+    const list = [];
+    for (const slot of slots) {
+      if (slot?.type !== 'video') continue;
+      const items = buckets[bucketKey(slot)] ?? [];
+      for (const item of items) {
+        if (!item) continue;
+        const rawDur = item.durationSec ?? item.duration ?? item.metadata?.durationSec ?? item.metadata?.duration ?? measuredVideoDurations[item.id];
+        if (typeof rawDur === 'number' && Number.isFinite(rawDur) && rawDur > 0) {
+          list.push(rawDur);
+        }
+      }
+    }
+    return list;
+  }, [mode, slots, buckets, bucketKey, measuredVideoDurations]);
+
+  const combinedOutputMaxDurationSec = useMemo(() => {
+    const inputs = Array.isArray(slotOperation?.inputs) ? slotOperation.inputs : [];
+    const limits = inputs
+      .filter((input) => input && input.type === 'video' && Number.isFinite(input.combinedOutputMaxDurationSec))
+      .map((input) => input.combinedOutputMaxDurationSec);
+    return limits.length > 0 ? Math.min(...limits) : undefined;
+  }, [slotOperation]);
+
+  const referenceDurationAlignment = useMemo(() => {
+    if (mode !== 'video') return null;
+    const dur = config.videoOptions?.duration;
+    if (!dur) return null;
+    const hasDiscrete = Array.isArray(dur.options);
+    return resolveReferenceDurationAlignment({
+      referenceDurations: referenceVideoDurations,
+      durationSchema: {
+        range: hasDiscrete ? undefined : { min: dur.min, max: dur.max, step: dur.step },
+        options: hasDiscrete ? dur.options : undefined,
+        allowAuto: dur.allowAuto,
+      },
+      combinedOutputMaxDurationSec,
+      operationId: currentOperationId,
+      currentDuration: config.duration,
+    });
+  }, [mode, config.videoOptions?.duration, config.duration, referenceVideoDurations, combinedOutputMaxDurationSec, currentOperationId]);
+
+  // 生成前成本提示：仅消费中枢目录已有的 pricing 字段（按张/按秒/阶梯/固定），未知/BYOK/词元计费返回 null。
+  const estimatedPoints = estimateComposerCost({
+    mode,
+    channel: config.channel,
+    params: config.params,
+    catalogLive: config.catalogLive,
   });
 
   return (
@@ -1385,6 +1436,7 @@ export function MediaViewerComposer({
                   }}
                   onReject={setNotice}
                   onOpenReferencePicker={handleOpenPicker}
+                  onVideoDurationResolved={handleVideoDurationResolved}
                   lockReason={slotLockReason(slot, buckets)}
                     />
                     {showFrameSwap ? (
@@ -1423,7 +1475,12 @@ export function MediaViewerComposer({
         {/* 3. 底部操作工具栏 (单行流不折行：移除内部模式切换与生成方式，仅保留模型与纯参数展示 ──► 发送) */}
         <div className="omx-mv-toolbar-bar">
           <div className="omx-mv-toolbar-left">
-            <MediaConfigControls config={config} showModeSwitch={false} showOpMode={false} />
+            <MediaConfigControls
+              config={config}
+              showModeSwitch={false}
+              showOpMode={false}
+              referenceDurationAlignment={referenceDurationAlignment}
+            />
           </div>
 
           <div className="omx-mv-toolbar-right">
@@ -1431,9 +1488,9 @@ export function MediaViewerComposer({
               <span
                 className="omx-mv-cost"
                 title={flowAlignmentText(t, 'mediaViewer.cost.hint')}
-                aria-label={`${flowAlignmentText(t, 'mediaViewer.cost.estimated')} ≈${estimatedPoints.text} ${flowAlignmentText(t, 'mediaViewer.cost.unit')}`}
+                aria-label={`${flowAlignmentText(t, 'mediaViewer.cost.estimated')} ≈${estimatedPoints.text} ${flowAlignmentText(t, 'mediaViewer.cost.unit')}${estimatedPoints.unitSuffix || ''}`}
               >
-                {flowAlignmentText(t, 'mediaViewer.cost.estimated')} ≈{estimatedPoints.text} {flowAlignmentText(t, 'mediaViewer.cost.unit')}
+                {flowAlignmentText(t, 'mediaViewer.cost.estimated')} ≈{estimatedPoints.text} {flowAlignmentText(t, 'mediaViewer.cost.unit')}{estimatedPoints.unitSuffix || ''}
               </span>
             ) : null}
             <button // exempt-ui01: 纯黑白主发送按钮

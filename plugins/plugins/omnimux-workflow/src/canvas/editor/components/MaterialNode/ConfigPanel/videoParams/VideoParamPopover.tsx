@@ -27,6 +27,10 @@ import {
   ResolutionSegment,
   SoundSwitchSegment,
 } from './SegmentControls.tsx';
+import type {
+  DynamicGenerationPointsEstimate,
+  ReferenceDurationAlignmentResult,
+} from '@omnimux/client-shared/model-contracts';
 import type { EffectiveVideoParams, VideoNodeParams } from './types.ts';
 
 /** VideoParamPopover 属性 */
@@ -45,6 +49,10 @@ export interface VideoParamPopoverProps {
   onClose: () => void;
   /** 参数变更回调：key 与 value 强类型关联 */
   onParamChange: <K extends keyof VideoNodeParams>(key: K, value: VideoNodeParams[K]) => void;
+  /** 基于当前消费参考视频时长计算的显式对齐建议（纯展示与点击写入，不静默覆写） */
+  referenceDurationAlignment?: ReferenceDurationAlignmentResult | null;
+  /** 基于目录报价推导的实时预估消耗（无明确价格/BYOK/词元计费时传 null） */
+  estimatedCost?: DynamicGenerationPointsEstimate | null;
 }
 
 /**
@@ -58,6 +66,8 @@ export function VideoParamPopover({
   isOpen,
   onClose,
   onParamChange,
+  referenceDurationAlignment = null,
+  estimatedCost = null,
 }: VideoParamPopoverProps): ReactElement | null {
   const resolutionOptions = schema.resolution?.options ?? [];
   const durationOptions = schema.duration?.options ?? [];
@@ -193,7 +203,34 @@ export function VideoParamPopover({
         {popoverKeys.has('duration') && (
           <section className="wf-video-param-popover__section" data-testid="wf-video-duration-section">
             <div className="wf-video-param-popover__section-heading">
-              <h4 className="wf-video-param-popover__section-title">时长</h4>
+              <div className="wf-video-param-popover__duration-heading-left">
+                <h4 className="wf-video-param-popover__section-title">时长</h4>
+                {referenceDurationAlignment?.available ? (
+                  <button
+                    type="button"
+                    data-testid="wf-video-duration-align-btn"
+                    disabled={Boolean(referenceDurationAlignment.disabled)}
+                    aria-pressed={Boolean(referenceDurationAlignment.alreadyAligned)}
+                    title={referenceDurationAlignment.message
+                      || (referenceDurationAlignment.clamped
+                        ? (referenceDurationAlignment.clampedBy === 'combined_limit'
+                          ? '已按模型联合时长上限夹紧'
+                          : '已按模型最大时长夹紧')
+                        : '对齐当前最长参考视频时长')}
+                    className={[
+                      'wf-video-param-popover__duration-align-btn',
+                      referenceDurationAlignment.alreadyAligned ? 'wf-video-param-popover__duration-align-btn--active' : '',
+                    ].filter(Boolean).join(' ')}
+                    onClick={() => {
+                      if (!referenceDurationAlignment.disabled && referenceDurationAlignment.targetDuration != null) {
+                        onParamChange('duration', referenceDurationAlignment.targetDuration);
+                      }
+                    }}
+                  >
+                    {referenceDurationAlignment.label}
+                  </button>
+                ) : null}
+              </div>
               <span className="wf-video-param-popover__value">{durationDisplayValue}</span>
             </div>
 
@@ -307,6 +344,19 @@ export function VideoParamPopover({
               onChange={(event) => onParamChange('linkUrl', event.target.value)}
             />
           </section>
+        ) : null}
+
+        {estimatedCost ? (
+          <div
+            className="wf-video-param-popover__cost-row"
+            data-testid="wf-video-cost-estimate"
+            title="仅供参考，实际消耗以结算为准"
+          >
+            <span className="wf-video-param-popover__cost-label">预估消耗</span>
+            <span className="wf-video-param-popover__cost-value">
+              ≈{estimatedCost.text} 积分{estimatedCost.unitSuffix || ''}
+            </span>
+          </div>
         ) : null}
       </div>
     </CfgPopoverShell>

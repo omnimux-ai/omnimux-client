@@ -9246,6 +9246,83 @@ body[data-ds-dark-theme] .wf-video-aspect-card:hover:not(.wf-cfg-aspect-card--ac
 }
 
 /* ---- 时长模式与滑块容器 ---- */
+.wf-video-param-popover__duration-heading-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.wf-video-param-popover__duration-align-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out),
+    background-color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out),
+    color var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out);
+}
+
+.wf-video-param-popover__duration-align-btn:hover:not(.wf-video-param-popover__duration-align-btn--active):not(:disabled) {
+  border-color: var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.wf-video-param-popover__duration-align-btn--active {
+  border-color: var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
+  background: var(--omnimux-accent-container, var(--dsw-alias-interactive-bg-active));
+  color: var(--omnimux-accent-on-container, var(--dsw-alias-label-primary));
+  font-weight: 600;
+}
+
+.wf-video-param-popover__duration-align-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--omnimux-accent-ring, var(--dsw-alias-state-business-tertiary));
+}
+
+.wf-video-param-popover__duration-align-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.wf-video-param-popover__cost-row {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.wf-video-param-popover__cost-label {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.wf-video-param-popover__cost-value {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
 .wf-cfg-popover__duration-mode-row,
 .wf-video-param-popover__duration-mode-row {
   margin-top: 8px;
