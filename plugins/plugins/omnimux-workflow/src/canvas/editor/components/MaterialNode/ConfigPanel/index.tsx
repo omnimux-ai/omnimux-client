@@ -151,6 +151,7 @@ export interface ConfigPanelProps {
 import { getModelVisuals } from './modelVisuals';
 import { ImportConfigPanelImpl, type ImportConfigPanelProps } from './ImportConfigPanel';
 import { resolveOriginConfigPanel, resolveConfigPanelShellWidth } from './originPanelRegistry';
+import '../../VideoTools/VideoUpscaleConfigPanel';
 
 export { resolveConfigPanelShellWidth };
 
@@ -2060,7 +2061,7 @@ const ConfigPanel: React.FC<ConfigPanelProps> = (props) => {
         <originPanel.component
           nodeId={props.nodeId}
           nodeData={props.nodeData}
-          catalog={props.catalog}
+          catalog={props.catalog ?? getCachedCatalog()}
           onUpdateNodeData={props.onUpdateNodeData}
           onGenerate={props.onGenerate}
           execBusy={props.execBusy}
