@@ -56,7 +56,7 @@ export const INLINE_BOTTOM_PANEL_WIDTHS: Readonly<Partial<Record<ImageToolMode, 
   outpaint: 480,
   multi_angle: 480,
   relight: 460,
-  emotion: 480,
+  emotion: 528,
 };
 
 export function resolveInlineBottomPanelWidth(mode: ImageToolMode): number | undefined {

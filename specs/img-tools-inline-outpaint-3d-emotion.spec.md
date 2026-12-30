@@ -2,11 +2,11 @@
 
 ## 假设
 
-`OutpaintOverlay`、`MultiAnglePanel`、`RelightPanel` 与 `EmotionAdjustOverlay` 仍经 `ImageToolsOverlayHost` 挂载至 `document.body` 全屏模态遮罩弹窗，阻塞用户观察原画布与其他连线。本 PR 按 #1602 第 5 步完成全部 B 类创意工具向 `ImageNodeInlineToolHost` 的迁移：`OutpaintOverlay` 在原卡面外围展开 8 向虚线外扩框并仅在 `outpaint` 激活期间为节点卡开启 `wf-material-node--inline-overflow`；`MultiAnglePanel`（`480px`）与 `RelightPanel`（`460px`）仅挂载 `bottom-panel` 3D 球体面板并保留 `corner-shape: round`；`EmotionAdjustOverlay`（`480px`）采用两段式内联流转，第 1 步在原卡面无重复图片地框选人脸，第 2 步在下方展开 5×5 情绪矩阵与头像裁切预览。
+`OutpaintOverlay`、`MultiAnglePanel`、`RelightPanel` 与 `EmotionAdjustOverlay` 仍经 `ImageToolsOverlayHost` 挂载至 `document.body` 全屏模态遮罩弹窗，阻塞用户观察原画布与其他连线。本 PR 按 #1602 第 5 步完成全部 B 类创意工具向 `ImageNodeInlineToolHost` 的迁移：`OutpaintOverlay` 在原卡面外围展开 8 向虚线外扩框并仅在 `outpaint` 激活期间为节点卡开启 `wf-material-node--inline-overflow`；`MultiAnglePanel`（`480px`）与 `RelightPanel`（`460px`）仅挂载 `bottom-panel` 3D 球体面板并保留 `corner-shape: round`；`EmotionAdjustOverlay`（`528px`）采用两段式内联流转，第 1 步在原卡面无重复图片地框选人脸，第 2 步在下方展开 5×5 情绪矩阵与头像裁切预览。
 
 ## 证伪方式
 
-1. `inlineCarrier.test.mjs` 验证 `INLINE_MIGRATED_IMAGE_TOOL_MODES` 已包含全部 11 个 B 类工具，`outpaint` / `multi_angle` / `emotion` 底部面板宽度为 `480`，`relight` 为 `460`，`hd_upscale` / `remove_background` / `lip_sync` 仍未迁入。
+1. `inlineCarrier.test.mjs` 验证 `INLINE_MIGRATED_IMAGE_TOOL_MODES` 已包含全部 11 个 B 类工具，`outpaint` / `multi_angle` 底部面板宽度为 `480`，`relight` 为 `460`，`emotion` 为 `528`，`hd_upscale` / `remove_background` / `lip_sync` 仍未迁入。
 2. `MaskAndInputOverlays.test.mjs` 验证 `OutpaintOverlay` 挂载于节点插槽、无 `.wf-imgtool-backdrop` 与重复 `<img>`、渲染顶部比例条、8 个外扩手柄以及双行底部卡片与可见提交按钮文案。
 3. `ImageControlPanels.test.mjs` 验证 `MultiAnglePanel`、`RelightPanel`、`EmotionAdjustOverlay` 均无 `.wf-imgtool-backdrop`，`EmotionAdjustOverlay` 第 1 步卡面覆层零 `<img>`，保留 3D 线框、光锥、中性白光色盘、药丸开关与肖像裁切断言。
 4. `imageToolbarFoundation.test.mjs` 验证门户清单收缩为剩余 4 个文件；`typecheck`、`omnimux-workflow` build、`group-operation-compat.e2e.test.mjs`、`verify:dsw-tokens`、`guard:popover`、`verify-anti-slop.test.mjs` 与 `prepush:check` 全绿。
@@ -41,3 +41,13 @@
   - 原断言：从 `document.body.querySelector('.wf-imgtool-backdrop')` 驱动两步情绪面板。
   - 变更理由：情绪调节已改为两段式原节点内联流程，第 1 步在卡面直接框选人脸，第 2 步在下方展开矩阵面板。
   - 新期望证据：断言无 `.wf-imgtool-backdrop`、第 1 步卡面覆层零 `<img>`、跳过框选后第 2 步面板内保留真实肖像裁切与无中点坐标显示。
+
+## 回归验证
+
+### 情绪调节内联面板宽度与双栏盒模型
+
+- 输入范围：桌面视口（`> 540px`）下的中英文双语 `EmotionAdjustOverlay` 第 2 步面板，`inlineCarrier.ts` 的 `INLINE_BOTTOM_PANEL_WIDTHS.emotion` 宽度配置。
+- 性质：面板宽度为 `528px`（内宽 `494px`），左栏 `164px` 容纳 `border-box` 的 `156px` 预览卡，右栏 `314px` 容纳 `border-box` 的 `204px` 5×5 矩阵、双侧 `10px` 间距与中英文轴标签，在 `<= 540px` 下堆叠为单列。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/shared/imageTools/inlineCarrier.test.mjs`
+- 撤回后失败：内存中临时将 `inlineCarrier.ts` 的 `emotion: 528` 退回 `emotion: 480` 后运行 `node --test plugins/plugins/omnimux-workflow/src/shared/imageTools/inlineCarrier.test.mjs`，退出码为 1，`AssertionError` 报告 `480 !== 528`。
+- 恢复后通过：恢复源码后运行同一测试命令，退出码为 0，全部用例通过。

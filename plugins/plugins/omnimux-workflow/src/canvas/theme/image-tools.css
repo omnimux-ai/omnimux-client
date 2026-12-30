@@ -1237,6 +1237,7 @@
 }
 
 .wf-imgtool-emotion-preview {
+  box-sizing: border-box;
   width: 156px;
   padding: 10px;
   border-radius: 14px;
@@ -1321,6 +1322,7 @@
 
 .wf-imgtool-emotion-matrix {
   position: relative;
+  box-sizing: border-box;
   display: grid;
   grid-template-columns: repeat(5, 34px);
   grid-template-rows: repeat(5, 34px);
@@ -2444,8 +2446,8 @@
 }
 
 .wf-imgtool-inline-emotion-grid {
-  grid-template-columns: 172px minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: 164px minmax(0, 1fr);
+  gap: 16px;
 }
 
 .wf-imgtool-emotion-inline-hint {
@@ -2455,7 +2457,7 @@
   text-align: center;
 }
 
-@media (max-width: 520px) {
+@media (max-width: 540px) {
   .wf-imgtool-inline-editor-grid,
   .wf-imgtool-inline-relight-grid,
   .wf-imgtool-inline-emotion-grid {

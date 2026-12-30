@@ -469,3 +469,92 @@ test('OutpaintOverlay renders inline with top ratio bar, 8 handles, and 2-row bo
   assert.ok(submitBtn?.textContent?.trim().length > 0, 'outpaint CTA must show visible label');
   assert.equal(submitBtn.disabled, true, 'zero expansion keeps submit disabled');
 });
+
+test('OutpaintOverlay preserves selected ratio margins across initialSize updates and aborts compositing on unmount', async () => {
+  activeDom = installDom();
+  const imageLoads = [];
+  const prevGlobalImage = globalThis.Image;
+  const prevWindowImage = window.Image;
+  class FakeImage {
+    set src(_v) {
+      imageLoads.push(() => {
+        this.naturalWidth = 800;
+        this.naturalHeight = 600;
+        this.onload?.();
+      });
+    }
+  }
+  globalThis.Image = FakeImage;
+  window.Image = FakeImage;
+  const prevGlobalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    blob: async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }),
+  });
+
+  try {
+    const mod = await bundleOverlays();
+    const { OutpaintOverlay, useCanvasStore } = mod;
+    useCanvasStore.setState({ catalogRuntime: makeEditCatalog() });
+
+    let submitted = 0;
+    const errors = [];
+    const host = document.getElementById('root');
+    activeRoot = createRoot(host);
+    const renderOutpaint = (initialSize) => wrapInline(
+      mod,
+      'outpaint',
+      React.createElement(OutpaintOverlay, {
+        open: true,
+        imageUrl: 'data:image/png;base64,AAAA',
+        initialSize,
+        onSubmit: () => { submitted += 1; },
+        onError: (msg) => { errors.push(String(msg)); },
+        onClose: () => {},
+      }),
+    );
+
+    await act(async () => {
+      activeRoot.render(renderOutpaint({ width: 800, height: 600 }));
+    });
+
+    const ratio16x9 = [...host.querySelectorAll('.wf-imgtool-crop-ratios button')].find(
+      (btn) => btn.textContent?.trim() === '16:9',
+    );
+    assert.ok(ratio16x9, '16:9 ratio preset must exist');
+    await act(async () => { ratio16x9.click(); });
+    assert.equal(ratio16x9.getAttribute('aria-pressed'), 'true');
+    const submitBtn = host.querySelector('[data-image-outpaint-panel="true"] .wf-imgtool-btn--primary');
+    assert.equal(submitBtn.disabled, false, 'non-zero expansion enables submit');
+
+    // Updating initialSize mid-session must not wipe selected ratio or margins
+    await act(async () => {
+      activeRoot.render(renderOutpaint({ width: 1000, height: 750 }));
+    });
+    assert.equal(ratio16x9.getAttribute('aria-pressed'), 'true');
+    assert.equal(submitBtn.disabled, false);
+
+    // Abort in-flight compositing on unmount without invoking onSubmit or onError
+    const loadsBeforeSubmit = imageLoads.length;
+    await act(async () => { submitBtn.click(); });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const compositeLoad = imageLoads.length > loadsBeforeSubmit ? imageLoads.at(-1) : null;
+    assert.ok(compositeLoad, 'outpaint compositing must start an image load before unmount');
+    await act(async () => {
+      activeRoot.unmount();
+      activeRoot = null;
+    });
+    await act(async () => { compositeLoad(); });
+    assert.equal(submitted, 0, 'unmounted outpaint compositing must not invoke onSubmit');
+    assert.equal(errors.length, 0, 'unmounted outpaint compositing must not invoke onError');
+  } finally {
+    if (prevGlobalImage === undefined) delete globalThis.Image;
+    else globalThis.Image = prevGlobalImage;
+    window.Image = prevWindowImage;
+    if (prevGlobalFetch === undefined) delete globalThis.fetch;
+    else globalThis.fetch = prevGlobalFetch;
+  }
+});

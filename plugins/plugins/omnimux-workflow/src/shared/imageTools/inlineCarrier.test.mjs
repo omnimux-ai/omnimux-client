@@ -77,5 +77,5 @@ test('isMigratedInlineImageToolMode activates all 11 B-class inline tools by PR 
   assert.equal(resolveInlineBottomPanelWidth('outpaint'), 480);
   assert.equal(resolveInlineBottomPanelWidth('multi_angle'), 480);
   assert.equal(resolveInlineBottomPanelWidth('relight'), 460);
-  assert.equal(resolveInlineBottomPanelWidth('emotion'), 480);
+  assert.equal(resolveInlineBottomPanelWidth('emotion'), 528);
 });
