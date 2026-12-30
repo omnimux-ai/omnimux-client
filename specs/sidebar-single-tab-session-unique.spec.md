@@ -86,3 +86,10 @@ DSH 原生 `ui-sidebar-right` 对按 `kind` 打开的页面默认执行**窗格�
 - 属性用例：`plugins/plugins/omnimux-workflow/src/client/projects/clipMediaReturn.test.mjs`
 - 撤回后失败：在内存暂存并移除 `current.tab?.meta?.canvasSessionId !== transfer.sessionId` 判定后运行 `node --import ./plugins/plugins/omnimux-workflow/test-setup.mjs --test plugins/plugins/omnimux-workflow/src/client/projects/clipMediaReturn.test.mjs`，断言退出码为 1，`clipMediaReturn refreshes stale canvasSessionId and leaves collapsed dock closed for floating canvas` 报 `AssertionError [ERR_ASSERTION]`（`strictEqual` 失败）。
 - 恢复后通过：恢复源码后同一命令全部通过，退出码为 0。
+
+### 画布持续拒绝挂载时快速失败提示
+
+- 输入范围：当前已挂载会话（`mountedSessionOf === sessionId`）下点击创作页卡片，宿主 `openTab` / `focus` 连续抛出 `no session surface is mounted`。
+- 性质：仅在单次 `Math.min(50, seatTimeoutMs)` 重试后快速返回失败，确保项目库页在 100ms 内展示可见错误横幅，避免长轮询拖慢失败反馈。
+- 原回归：`plugins/plugins/omnimux-workflow/src/client/projects/projectLibraryPage.apps.test.mjs`
+- 覆盖边界：原用例覆盖持续拒绝时错误横幅出现；本次已实跑确认恢复单次重试后 74/74 通过。
