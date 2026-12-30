@@ -42,6 +42,40 @@ export function focusFirstFocusable(containerEl) {
 }
 
 /**
+ * Safe cross-realm `Node.prototype.contains` check. Returns `false` instead
+ * of throwing `TypeError` when `target` is `null`, `window`, or any non-Node
+ * `EventTarget`.
+ */
+export function containsNode(container, target) {
+  if (!container || typeof container.contains !== 'function') return false
+  if (!target || typeof target !== 'object') return false
+  const ownerDoc = container.ownerDocument ?? (container.nodeType === 9 ? container : null)
+  const ownerNodeCtor = ownerDoc?.defaultView?.Node ?? globalThis.Node
+  const targetDoc = target.ownerDocument ?? (target.nodeType === 9 ? target : null)
+  const targetNodeCtor = targetDoc?.defaultView?.Node
+  const isOwnerNode = typeof ownerNodeCtor === 'function' && target instanceof ownerNodeCtor
+  const isForeignNode = typeof targetNodeCtor === 'function' && target instanceof targetNodeCtor
+  if (!isOwnerNode && !isForeignNode) {
+    // Reject plain objects, window, and generic EventTargets upfront. For nodes
+    // adopted across realms where `ownerDocument` changed but the original
+    // realm's prototype remained (e.g. JSDOM `adoptNode`), check prototype
+    // `nodeType` and translate only WebIDL TypeError to false.
+    if (typeof target.nodeType !== 'number' || typeof target.compareDocumentPosition !== 'function') {
+      return false
+    }
+    const proto = Object.getPrototypeOf(target)
+    if (!proto || proto === Object.prototype) return false
+    try {
+      return Boolean(container.contains(target))
+    } catch (error) {
+      if (error instanceof TypeError) return false
+      throw error
+    }
+  }
+  return Boolean(container.contains(target))
+}
+
+/**
  * Keeps Tab / Shift+Tab focus cycling inside a portaled dialog container.
  */
 export function trapDialogFocus(containerEl, event) {
@@ -55,14 +89,14 @@ export function trapDialogFocus(containerEl, event) {
   const last = items[items.length - 1]
   const active = containerEl.ownerDocument?.activeElement ?? globalThis.document?.activeElement
   if (event.shiftKey) {
-    if (!containerEl.contains(active) || active === first) {
+    if (!containsNode(containerEl, active) || active === first) {
       event.preventDefault()
       last.focus?.()
       return true
     }
     return false
   }
-  if (!containerEl.contains(active) || active === last) {
+  if (!containsNode(containerEl, active) || active === last) {
     event.preventDefault()
     first.focus?.()
     return true

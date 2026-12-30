@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button, ComposerCard, createPortalSafe } from 'dsh-ui-kit'
 import { BotAvatar } from './avatar-art.jsx'
-import { isImeComposing } from './a11y-helpers.js'
+import { containsNode, isImeComposing } from './a11y-helpers.js'
 
 const ADDRESS_BEFORE_RE = /[a-z0-9_./]/i
 const COMPOSER_TEXT_MIN_HEIGHT_PX = 36
@@ -172,9 +172,9 @@ export function MentionInput({
     const onPointerDown = event => {
       const target = event.target
       if (
-        popoverRef.current?.contains(target)
-        || cardRef.current?.contains(target)
-        || textareaRef.current?.contains(target)
+        containsNode(popoverRef.current, target)
+        || containsNode(cardRef.current, target)
+        || containsNode(textareaRef.current, target)
       ) {
         return
       }

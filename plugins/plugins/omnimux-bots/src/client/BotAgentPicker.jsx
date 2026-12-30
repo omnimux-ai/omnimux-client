@@ -14,7 +14,7 @@ import {
 } from 'dsh-ui-kit/controls'
 import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { EFFORT_LEVELS } from '../protocol.js'
-import { isImeComposing } from './a11y-helpers.js'
+import { containsNode, isImeComposing } from './a11y-helpers.js'
 import { AgentBrandIcon } from './AgentBrandIcon.jsx'
 import { PermissionPicker } from './PermissionPicker.jsx'
 
@@ -447,7 +447,7 @@ export function BotAgentPicker({
     }
     const onPointerDown = event => {
       const target = event?.target
-      if (popRef.current?.contains(target) || triggerRef.current?.contains(target)) return
+      if (containsNode(popRef.current, target) || containsNode(triggerRef.current, target)) return
       if (target?.closest?.('.omx-perm-menu')) return
       setOpen(false)
       setSearch('')
@@ -456,7 +456,7 @@ export function BotAgentPicker({
       setPos(clampPickerPos(triggerRef.current, 560, 430))
     }
     const onScroll = event => {
-      if (popRef.current?.contains(event?.target)) return
+      if (containsNode(popRef.current, event?.target)) return
       if (event?.target?.closest?.('.omx-perm-menu')) return
       const tr = triggerRef.current?.getBoundingClientRect?.()
       if (tr && tr.width > 0 && tr.height > 0 && (tr.bottom <= 0 || tr.top >= window.innerHeight || tr.right <= 0 || tr.left >= window.innerWidth)) {

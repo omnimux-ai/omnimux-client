@@ -9,7 +9,7 @@ import {
   IconShieldOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { PERMISSION_PRESETS } from '../protocol.js'
-import { focusFirstFocusable, isImeComposing, stepMenuFocus } from './a11y-helpers.js'
+import { containsNode, focusFirstFocusable, isImeComposing, stepMenuFocus } from './a11y-helpers.js'
 import { formatDefaultPermissionLabel, isNeverPermissionPreset } from './store.js'
 
 const SAFE_ORDER = Object.freeze(['read-only', 'ask', 'workspace-write', 'review'])
@@ -244,11 +244,11 @@ export function PermissionPicker({
     }
     const onPointerDown = event => {
       const target = event?.target
-      if (menuRef.current?.contains(target) || triggerRef.current?.contains(target)) return
+      if (containsNode(menuRef.current, target) || containsNode(triggerRef.current, target)) return
       setOpen(false)
     }
     const onScroll = event => {
-      if (menuRef.current?.contains(event?.target)) return
+      if (containsNode(menuRef.current, event?.target)) return
       setOpen(false)
     }
     const onResize = () => {

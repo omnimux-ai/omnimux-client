@@ -12,7 +12,7 @@ import {
   IconPinOutlineRegular, IconSparkleRegular, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { errorKey } from './commands.jsx'
-import { focusFirstFocusable, isImeComposing, stepMenuFocus } from './a11y-helpers.js'
+import { containsNode, focusFirstFocusable, isImeComposing, stepMenuFocus } from './a11y-helpers.js'
 import { buildAuxiliaryModelOptions } from './model-options.js'
 
 const SUMMARY_POLL_MS = 1500
@@ -496,11 +496,11 @@ export function MemoryPanel({ owner, teamOnly = false, botsClient, readOnly = fa
     }
     const onPointerDown = event => {
       const target = event.target
-      if (moveMenuRef.current?.contains(target) || moveTriggerRef.current?.contains(target)) return
+      if (containsNode(moveMenuRef.current, target) || containsNode(moveTriggerRef.current, target)) return
       setMoveMenu(null)
     }
     const onScroll = event => {
-      if (moveMenuRef.current?.contains(event.target)) return
+      if (containsNode(moveMenuRef.current, event.target)) return
       setMoveMenu(null)
     }
     window.addEventListener('resize', updatePos)

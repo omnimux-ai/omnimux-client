@@ -5,7 +5,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button, createPortalSafe } from 'dsh-ui-kit/controls'
 import { DEFAULT_BOT_COLORS } from '../protocol.js'
-import { isImeComposing, resolveBotColorLabel } from './a11y-helpers.js'
+import { containsNode, isImeComposing, resolveBotColorLabel } from './a11y-helpers.js'
 import { AvatarPicker, BotAvatar } from './avatar-art.jsx'
 
 function clampPopoverPos(anchorEl, popW = 320, popH = 300) {
@@ -60,7 +60,7 @@ export function BotAvatarPopover({
     }
     const onPointerDown = event => {
       const target = event?.target
-      if (popRef.current?.contains(target) || triggerRef.current?.contains(target)) return
+      if (containsNode(popRef.current, target) || containsNode(triggerRef.current, target)) return
       setOpen(false)
     }
     const onResize = () => {
@@ -68,7 +68,7 @@ export function BotAvatarPopover({
       setPos(clampPopoverPos(triggerRef.current, rect?.width || 320, Math.max(rect?.height || 0, 300)))
     }
     const onScroll = event => {
-      if (popRef.current?.contains(event?.target)) return
+      if (containsNode(popRef.current, event?.target)) return
       const tr = triggerRef.current?.getBoundingClientRect?.()
       if (tr && tr.width > 0 && tr.height > 0 && (tr.bottom <= 0 || tr.top >= window.innerHeight || tr.right <= 0 || tr.left >= window.innerWidth)) {
         setOpen(false)

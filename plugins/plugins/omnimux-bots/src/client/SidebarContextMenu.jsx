@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button, IconCheckOutline16, createPortalSafe } from 'dsh-ui-kit/controls'
 import { IconChevronRightOutlineRegular, IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
-import { focusFirstFocusable, stepMenuFocus } from './a11y-helpers.js'
+import { containsNode, focusFirstFocusable, stepMenuFocus } from './a11y-helpers.js'
 import { SECTION_COLORS } from '../protocol.js'
 import {
   ArrowDownGlyph,
@@ -152,7 +152,7 @@ export function SidebarContextMenu({
     }
     const onPointerDown = event => {
       const target = event?.target
-      if (menuRef.current?.contains(target) || submenuRef.current?.contains(target)) return
+      if (containsNode(menuRef.current, target) || containsNode(submenuRef.current, target)) return
       onClose?.()
     }
     const onResize = () => onClose?.()
