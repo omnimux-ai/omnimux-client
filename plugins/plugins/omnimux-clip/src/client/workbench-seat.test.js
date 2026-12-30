@@ -22,6 +22,8 @@ describe('clip workbench seat (sidebar must not claim overlay)', () => {
     const source = readFileSync(join(here, 'index.js'), 'utf8')
     assert.doesNotMatch(source, /mountSidebarEntry\(/)
     assert.match(source, /id: 'omnimux-clip:studio'/)
+    assert.match(source, /single: true/)
+    assert.match(source, /keepMounted: true/)
     assert.match(source, /__omnimuxWorkbench/)
   })
 

@@ -20,6 +20,7 @@ export const IMAGE_TOOL_CARRIER_MAP: Readonly<Record<ImageToolMode, ImageToolCar
   inpaint: 'inline',
   element_edit: 'inline',
   outpaint: 'inline',
+  grid_split: 'inline',
   hd_upscale: 'inline',
   remove_background: 'inline',
   remove_watermark: 'inline',
@@ -34,6 +35,7 @@ export const IMAGE_TOOL_CARRIER_MAP: Readonly<Record<ImageToolMode, ImageToolCar
 export const INLINE_MIGRATED_IMAGE_TOOL_MODES: ReadonlySet<ImageToolMode> = new Set<ImageToolMode>([
   'crop',
   'annotate',
+  'grid_split',
 ]);
 
 export function isMigratedInlineImageToolMode(mode: ImageToolMode): boolean {

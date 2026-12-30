@@ -103,3 +103,30 @@ export function stepMenuFocus(containerEl, event, selector = '[role="menuitem"]:
   }
   return false
 }
+
+export const BOT_COLOR_KEYS = Object.freeze({
+  deepseek: 'colorDeepseek',
+  blue: 'colorBlue',
+  violet: 'colorViolet',
+  orange: 'colorOrange',
+  green: 'colorGreen',
+  magenta: 'colorMagenta',
+  cyan: 'colorCyan',
+  red: 'colorRed',
+  yellow: 'colorYellow',
+  brown: 'colorBrown',
+  gray: 'colorGray',
+  black: 'colorBlack',
+  aurora: 'colorAurora',
+  charcoal: 'colorCharcoal',
+  graphite: 'colorGraphite',
+  rose: 'colorRose',
+  sky: 'colorSky',
+  tangerine: 'colorTangerine',
+  cobalt: 'colorCobalt',
+})
+
+export function resolveBotColorLabel(swatch, t) {
+  if (!swatch) return t('colorNone')
+  return Object.hasOwn(BOT_COLOR_KEYS, swatch) ? t(BOT_COLOR_KEYS[swatch]) : swatch
+}

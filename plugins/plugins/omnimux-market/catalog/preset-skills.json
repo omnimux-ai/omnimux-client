@@ -289,6 +289,29 @@
       },
       {
         "aliases": [
+          "口播短视频",
+          "AI口播",
+          "知识科普视频",
+          "口播剪辑"
+        ],
+        "category": "创作视频",
+        "cover": "catalog/covers/skills/skill-card-14.webp",
+        "coverIndex": 14,
+        "description": "口播四类画面分流、代码动效与审片成片",
+        "downloads": 120,
+        "id": "sk-omx-talking-head-video",
+        "isHot": false,
+        "isNew": false,
+        "name": "AI 口播短视频",
+        "skill": "talking-head-video",
+        "slug": "talking-head-video",
+        "summary": "口播四类画面分流、代码动效与审片成片",
+        "title": "AI 口播短视频",
+        "titleEn": "AI Talking-Head Video",
+        "titleZh": "AI 口播短视频"
+      },
+      {
+        "aliases": [
           "智能剪辑",
           "时间轴剪辑",
           "视频剪辑"
@@ -1789,6 +1812,29 @@
         "title": "剧情影视导演",
         "titleEn": "Narrative Film Director",
         "titleZh": "剧情影视导演"
+      },
+      {
+        "aliases": [
+          "口播短视频",
+          "AI口播",
+          "知识科普视频",
+          "口播剪辑"
+        ],
+        "category": "创作视频",
+        "cover": "catalog/covers/skills/skill-card-14.webp",
+        "coverIndex": 14,
+        "description": "口播四类画面分流、代码动效与审片成片",
+        "downloads": 120,
+        "id": "sk-omx-talking-head-video",
+        "isHot": false,
+        "isNew": false,
+        "name": "AI 口播短视频",
+        "skill": "talking-head-video",
+        "slug": "talking-head-video",
+        "summary": "口播四类画面分流、代码动效与审片成片",
+        "title": "AI 口播短视频",
+        "titleEn": "AI Talking-Head Video",
+        "titleZh": "AI 口播短视频"
       },
       {
         "aliases": [

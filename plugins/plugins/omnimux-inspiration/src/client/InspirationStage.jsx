@@ -12,7 +12,7 @@ import { injectInspirationStyles } from './styles.js'
  */
 export function InspirationStage({ t, visible = true }) {
   useEffect(() => { injectInspirationStyles() }, [])
-  // Mounted on first open by the native workbench host and kept alive via display:none (see docs/contracts/stage-guards.md).
+  // Native tabs default to keepMounted: false; the stage reloads cleanly on remount.
   const everOpened = true
 
   return (

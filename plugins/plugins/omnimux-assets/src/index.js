@@ -24,11 +24,11 @@ export const inject = ['tools', 'systemPrompt']
 const LOCAL_ASSET_TYPES = new Set(ASSET_TYPES)
 
 const ASSETS_PROMPT = `This workspace may use the OmniMux creative asset library (omnimux-assets).
-Prefer assets_list with scope "assets" (optional type: character/scene/style/prop/knowledge/custom) and assets_search by name/description/tags.
-For cloud/public assets added to conversation or referenced by cloud id, use assets_cloud_save to download them into the local creative asset library.
-Each asset is a reusable creative object (name + type + description + materialized files under the assets store). Cite it as @类型/名称 (example: @角色/林晓). Missing managed copies are omitted from files — do not invent them.
-assets_upload still reports produced files; it does not create a typed asset.
-Never modify, move, or delete the user's original desktop file; deleting an asset drops the library record and may remove the managed copy under omnimux/assets/data/files/.`
+Use assets_list (scope "assets") and assets_search to query both local assets and 6,375+ bundled/cloud public assets (characters, scenes, props, hooks, styles, audio) unless include_cloud is false.
+For cloud/public assets referenced by cloud id, use assets_cloud_save to download them into the local library.
+Each asset is a reusable creative object (name + type + description + materialized files). Cite it as @类型/名称 (example: @角色/林晓). Missing managed copies are omitted from files.
+assets_upload reports produced files; it does not create a typed asset.
+Never modify, move, or delete the user's original desktop file.`
 
 /**
  * Lightweight fallback for defineTool when @deepseek-ai/dsh-tools is not available
@@ -239,6 +239,59 @@ export function apply(ctx, config) {
     vaultRoot: paths.dir,
     emitChanged: (asset) => emitChanged('create', asset),
   })
+  const searchAssets = async (args = {}) => {
+    const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+    const query = typeof safeArgs.query === 'string' ? safeArgs.query : ''
+    const type = typeof safeArgs.type === 'string' && safeArgs.type.trim() !== '' ? safeArgs.type.trim() : ''
+    const subCategory = typeof safeArgs.sub_category === 'string' && safeArgs.sub_category.trim() !== '' ? safeArgs.sub_category.trim() : ''
+    const mediaType = typeof safeArgs.media_type === 'string' && safeArgs.media_type.trim() !== '' ? safeArgs.media_type.trim() : ''
+    const limit = Math.min(50, Math.max(1, Number(safeArgs.limit) || 10))
+    const offset = Math.max(0, Number(safeArgs.offset) || 0)
+    const includeFacets = safeArgs.include_facets === true
+    const isCloudOnlyCategory = Boolean(type && type !== 'all' && !LOCAL_ASSET_TYPES.has(type))
+    const hasCloudOnlyFilter = isCloudOnlyCategory || Boolean(subCategory) || Boolean(mediaType)
+    const localAssets = hasCloudOnlyFilter
+      ? []
+      : library.list({ query, ...(type && type !== 'all' ? { type } : {}) })
+    let cloudAssets = []
+    let cloudTotal = 0
+    let cloudFacets
+    let cloudSearched = false
+    let cloudError = ''
+    const wantCloud = safeArgs.include_cloud !== false
+      && typeof cloud?.search === 'function'
+      && (safeArgs.include_cloud === true || hasCloudOnlyFilter || includeFacets || localAssets.length < limit)
+    if (wantCloud) {
+      cloudSearched = true
+      try {
+        await cloud.readyGatewayCache()
+        const cloudRes = cloud.search({
+          q: query,
+          category: type || undefined,
+          subCategory: subCategory || undefined,
+          mediaType: mediaType || undefined,
+          includeFacets,
+          autoFacetsOnEmpty: localAssets.length === 0 && query.trim() !== '',
+          limit,
+          offset,
+        })
+        cloudAssets = Array.isArray(cloudRes?.items) ? cloudRes.items : []
+        cloudTotal = Number(cloudRes?.total) || 0
+        cloudFacets = cloudRes?.facets
+      } catch (error) {
+        console.debug?.('[omnimux-assets] cloud search failed:', error?.message || error)
+        cloudError = error instanceof Error ? error.message : String(error)
+      }
+    }
+    return {
+      assets: localAssets,
+      ...(cloudAssets.length > 0 ? { cloud_assets: cloudAssets } : {}),
+      ...(cloudSearched ? { cloud_total: cloudTotal } : {}),
+      ...(cloudFacets ? { cloud_facets: cloudFacets } : {}),
+      ...(cloudError ? { cloud_error: cloudError } : {}),
+    }
+  }
+
   if (typeof ctx.provide === 'function') {
     // 资产库窄写入面：浏览器图片入库（#3052）+ 带类型保存 / 追加文件 / 按来源
     // 查重（#3176）。调用方只经 ctx.get('assetLibrary') 使用，不触碰私有实现，
@@ -247,6 +300,7 @@ export function apply(ctx, config) {
     ctx.provide('assetLibrary', {
       getAsset: (id) => library.getView(id),
       listAssets: (filter) => library.list(filter),
+      searchAssets,
       listFileEntries: (assetId, fileId, subPath = '') => library.listFileEntries(assetId, fileId, subPath),
       resolveEntryPath: (assetId, fileId, subPath = '') => library.resolveEntryPath(assetId, fileId, subPath),
       resolvePreview: (assetId, fileId, subPath = '') => library.resolvePreview(assetId, fileId, subPath),
@@ -404,64 +458,14 @@ export function apply(ctx, config) {
       type: { type: 'string', description: 'Optional category filter (local: character/scene/style/prop/knowledge/custom; cloud also supports material/audio/all)' },
       sub_category: { type: 'string', description: 'Optional cloud sub-category shelf (e.g. hook, green-screen, female, male, bgm, voiceover)' },
       media_type: { type: 'string', enum: ['image', 'video', 'audio', 'other'], description: 'Optional cloud media type filter' },
-      include_cloud: { type: 'boolean', description: 'Whether to also search cloud assets (defaults to true when local matches are empty or cloud-only filters are set)' },
+      include_cloud: { type: 'boolean', description: 'Search cloud assets too (default true while local matches < limit)' },
       limit: { type: 'number', description: 'Max cloud items to return (1-50, default 10)' },
       offset: { type: 'number', description: 'Cloud result offset for pagination (default 0)' },
       include_facets: { type: 'boolean', description: 'Include cloud category and subCategory counts in cloud_facets' },
     }),
     output: jsonOut,
     async execute(args) {
-      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
-      const query = typeof safeArgs.query === 'string' ? safeArgs.query : ''
-      const type = typeof safeArgs.type === 'string' && safeArgs.type.trim() !== '' ? safeArgs.type.trim() : ''
-      const subCategory = typeof safeArgs.sub_category === 'string' && safeArgs.sub_category.trim() !== '' ? safeArgs.sub_category.trim() : ''
-      const mediaType = typeof safeArgs.media_type === 'string' && safeArgs.media_type.trim() !== '' ? safeArgs.media_type.trim() : ''
-      const limit = Math.min(50, Math.max(1, Number(safeArgs.limit) || 10))
-      const offset = Math.max(0, Number(safeArgs.offset) || 0)
-      const includeFacets = safeArgs.include_facets === true
-      const isCloudOnlyCategory = Boolean(type && type !== 'all' && !LOCAL_ASSET_TYPES.has(type))
-      const hasCloudOnlyFilter = isCloudOnlyCategory || Boolean(subCategory) || Boolean(mediaType)
-      const localAssets = hasCloudOnlyFilter
-        ? []
-        : library.list({ query, ...(type && type !== 'all' ? { type } : {}) })
-      let cloudAssets = []
-      let cloudTotal = 0
-      let cloudFacets
-      let cloudSearched = false
-      let cloudError = ''
-      const wantCloud = safeArgs.include_cloud !== false
-        && typeof cloud?.search === 'function'
-        && (safeArgs.include_cloud === true || hasCloudOnlyFilter || includeFacets || localAssets.length === 0)
-      if (wantCloud) {
-        cloudSearched = true
-        try {
-          await cloud.readyGatewayCache()
-          const cloudRes = cloud.search({
-            q: query,
-            category: type || undefined,
-            subCategory: subCategory || undefined,
-            mediaType: mediaType || undefined,
-            includeFacets,
-            limit,
-            offset,
-          })
-          cloudAssets = Array.isArray(cloudRes?.items) ? cloudRes.items : []
-          cloudTotal = Number(cloudRes?.total) || 0
-          cloudFacets = cloudRes?.facets
-        } catch (error) {
-          console.debug?.('[omnimux-assets] cloud search failed:', error?.message || error)
-          if (safeArgs.include_cloud === true || hasCloudOnlyFilter || includeFacets) {
-            cloudError = error instanceof Error ? error.message : String(error)
-          }
-        }
-      }
-      return {
-        assets: localAssets,
-        ...(cloudAssets.length > 0 ? { cloud_assets: cloudAssets } : {}),
-        ...(cloudSearched ? { cloud_total: cloudTotal } : {}),
-        ...(cloudFacets ? { cloud_facets: cloudFacets } : {}),
-        ...(cloudError ? { cloud_error: cloudError } : {}),
-      }
+      return searchAssets(args)
     },
   })
 

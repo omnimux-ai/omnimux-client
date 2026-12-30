@@ -1,0 +1,80 @@
+{
+  "issue": 1640,
+  "feature": "media-viewer-prompt-library",
+  "environment": {
+    "mode": "standalone-real-code-qa-harness",
+    "catalogSource": "live https://omnimux.ai/inspiration-catalog/ proxied via real Hub createPromptCatalogDispatcher",
+    "uiBundle": "MediaViewerTab + PromptLibraryView + PromptPreviewModal + MediaViewerComposer + dsh-ui-kit",
+    "realModelRequest": false,
+    "note": "Tested with live public prompt catalog data and mocked local /omnimux/model-catalog plus /omnimux/api/media/generate responses."
+  },
+  "checks": [
+    {
+      "name": "empty-session-defaults-to-inspiration",
+      "viewport": "1280x800",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "activeViewMode=inspiration, cardCount=24, brokenCount=0, loadedImgs=20/24, styleTriggerText=风格, subjectTriggerText=题材, hasLoadMore=true, hasMiddleDot=false, overflowX=false, docOverflowX=false"
+    },
+    {
+      "name": "wan-3.0-zone-honest-placeholder",
+      "viewport": "1280x800",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "Switching zone pill to wan-3.0 displays cards=24 with broken=24 honest placeholders when upstream CDN returns 503; switching back to all hides broken cards cleanly"
+    },
+    {
+      "name": "hover-quick-fill-visible",
+      "viewport": "1280x800",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "Hovering card exposes quick-fill button with text=填入输入框 and wrapOpacity=1"
+    },
+    {
+      "name": "light-theme-style-dropdown",
+      "viewport": "1280x800",
+      "theme": "light",
+      "pass": true,
+      "evidence": "Style DropdownSelect opens with first option 全部, closes cleanly on Escape; trigger displays placeholder 风格 when unfiltered"
+    },
+    {
+      "name": "split-preview-modal-and-keyboard-nav",
+      "viewport": "1280x800",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "Modal renders solid L2 surface (dialogBg=rgb(42, 43, 47), dialogBackdrop=none), title=黄昏时南亚男子的写实肖像, model=Nano Banana Pro, promptLen=928, ArrowRight/ArrowLeft navigates 5 / 24 -> 6 / 24 -> 5 / 24"
+    },
+    {
+      "name": "use-prompt-prefill-and-model-sync",
+      "viewport": "1280x800",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "Clicking 使用此提示词 closes modal, fills composer promptLen=928, sets activeMode=图像, matches modelTitle=Nano Banana Pro, stays on inspiration tab without auto-submitting"
+    },
+    {
+      "name": "narrow-390px-top-placed-mode-rail-and-single-row-toolbar",
+      "viewport": "390x844",
+      "theme": "dark-and-light",
+      "pass": true,
+      "evidence": "compactAttr=true, colCount=2, railFlexDir=row, railBottom=571 <= composerTop=577 (railAboveComposer=true), textareaHeight=108, composerHeight=258, modelMidY=803 == sendMidY=803 (singleRowToolbar=true), docOverflowX=false, scrollOverflowX=false, loadMoreBottom=502 <= railTop=535 (loadMoreClearedTopOfRail=true)"
+    },
+    {
+      "name": "submit-switches-to-canvas-and-tab-returns",
+      "viewport": "1280x800",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "switchedToCanvasOnSubmit=true, clicking tab 灵感 returnedToInspiration=true"
+    },
+    {
+      "name": "upstream-outage-error-and-retry-recovery",
+      "viewport": "1280x800",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "With upstream failure enabled on empty session, errorStateShown=true ([data-omx-prompt-error=true]); restoring upstream and clicking retry recovered 24 cards"
+    }
+  ],
+  "notVerified": [
+    "DSH host SVG icon sprite sheet and @deepseek-ai/dsh-client-ui-primitives host Menu stylesheet are not mounted in the standalone QA harness (verified structurally via DOM svg data-icon attributes); full Electron visual verification is scheduled during isolated Dev sync after merge.",
+    "Real end-to-end image/video generation gateway requests were mocked during UI QA."
+  ]
+}

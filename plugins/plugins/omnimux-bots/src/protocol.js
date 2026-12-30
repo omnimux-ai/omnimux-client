@@ -31,6 +31,7 @@ export const BOT_ROLE_MAX = 24
 export const ERROR_CODES = Object.freeze([
   'invalid',
   'bad-request',
+  'session-scope-mismatch',
   'forbidden',
   'not-found',
   'workspace-not-found',

@@ -27,6 +27,7 @@ import {
   visibleSlots,
 } from './media-slot.js';
 import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
+import { buildSlotPreviewPayload } from './slot-preview.js';
 
 export { makeBucketKey, cleanAnnotationPrefix, isAllowedReferenceUrl };
 
@@ -101,6 +102,7 @@ export function MediaViewerComposer({
   pinnedPreviewAsset = null,
   activeMediaIdOverride = null,
   extraPromptHint = '',
+  onPreviewSlotItems = null,
   t,
 }) {
   const isFullscreenPreview = variant === 'fullscreen-preview';
@@ -134,9 +136,33 @@ export function MediaViewerComposer({
   const bucketsRef = useRef(buckets);
   bucketsRef.current = buckets;
 
-  // 只释放本组件创建的本地上传 blob。画布当前图和其他槽位共用的 URL 不在这里销毁。
+  const unmountCleanupRef = useRef({ isFullscreenPreview, hasCustomPreviewHandler: false, store });
+  unmountCleanupRef.current = {
+    isFullscreenPreview,
+    hasCustomPreviewHandler: typeof onPreviewSlotItems === 'function',
+    store,
+  };
+
+  // 只释放本组件创建的本地上传 blob；卸载时仅关闭本实例打开的槽位预览。
   useEffect(() => {
     return () => {
+      const cleanupMeta = unmountCleanupRef.current;
+      if (!cleanupMeta.isFullscreenPreview && !cleanupMeta.hasCustomPreviewHandler) {
+        const fp = cleanupMeta.store.getSnapshot?.()?.fullscreenPreview;
+        if (fp?.open && fp?.source === 'composer-slot') {
+          const ownedUrls = new Set();
+          Object.values(bucketsRef.current || {}).forEach((items) => {
+            if (!Array.isArray(items)) return;
+            items.forEach((item) => {
+              if (item?.url) ownedUrls.add(item.url);
+            });
+          });
+          const ownsPreview = Array.isArray(fp.items) && fp.items.some((item) => ownedUrls.has(item?.url));
+          if (ownsPreview) {
+            cleanupMeta.store.closeFullscreenPreview();
+          }
+        }
+      }
       const seen = new Set();
       Object.values(bucketsRef.current).forEach((items) => {
         if (!Array.isArray(items)) return;
@@ -185,17 +211,37 @@ export function MediaViewerComposer({
   }, [handedOff, setMode, closePopovers]);
 
   const consumedPrefillTokenRef = useRef(null);
+  const pendingFocusLengthRef = useRef(null);
+  const [prefillFocusNonce, setPrefillFocusNonce] = useState(0);
   useEffect(() => {
     if (!externalPrefill?.prompt || !externalPrefill?.token) return;
     if (consumedPrefillTokenRef.current === externalPrefill.token) return;
     consumedPrefillTokenRef.current = externalPrefill.token;
+    const targetKind = externalPrefill.kind === 'video' ? 'video' : 'image';
     setPrompt(externalPrefill.prompt);
     setUserPromptSuffix(externalPrefill.prompt);
     userPromptSuffixRef.current = externalPrefill.prompt;
-    setMode(externalPrefill.kind === 'video' ? 'video' : 'image');
+    if (externalPrefill.modelKey) {
+      config.selectPreferredModel?.(targetKind, externalPrefill.modelKey);
+    }
+    setMode(targetKind);
     closePopovers();
+    pendingFocusLengthRef.current = externalPrefill.prompt.length;
+    setPrefillFocusNonce((n) => n + 1);
     onExternalPrefillConsumed?.(externalPrefill.token);
-  }, [externalPrefill, setMode, closePopovers, onExternalPrefillConsumed]);
+  }, [externalPrefill, setMode, config.selectPreferredModel, closePopovers, onExternalPrefillConsumed]);
+
+  useEffect(() => {
+    const len = pendingFocusLengthRef.current;
+    if (len === null || prompt.length < len) return;
+    pendingFocusLengthRef.current = null;
+    if (typeof promptRef.current?.focus === 'function') {
+      promptRef.current.focus();
+      if (typeof promptRef.current.setSelectionRange === 'function') {
+        promptRef.current.setSelectionRange(len, len);
+      }
+    }
+  }, [prompt, prefillFocusNonce]);
 
   useEffect(() => {
     if (!notice) return undefined;
@@ -347,6 +393,30 @@ export function MediaViewerComposer({
   const handleClosePicker = useCallback(() => {
     setPickerOpen(false);
   }, []);
+
+  const shownSlots = useMemo(
+    () => visibleSlots(slots, slotOperation, (member) => (buckets || {})[bucketKey(member)] || []),
+    [slots, slotOperation, buckets, bucketKey],
+  );
+
+  const handlePreviewSlotItem = useCallback((item, slot, index) => {
+    const payload = buildSlotPreviewPayload({
+      shownSlots,
+      buckets: bucketsRef.current,
+      bucketKey,
+      targetSlot: slot,
+      targetItem: item,
+      targetIndex: index,
+    });
+    if (!payload) return;
+    closePopovers();
+    setPickerOpen(false);
+    if (typeof onPreviewSlotItems === 'function') {
+      onPreviewSlotItems(payload);
+    } else {
+      store.openFullscreenPreview(payload);
+    }
+  }, [shownSlots, bucketKey, closePopovers, onPreviewSlotItems, store]);
 
   // 方案 C 双轨打点自适应与全屏预览原图绑定机制
   useEffect(() => {
@@ -1363,7 +1433,7 @@ export function MediaViewerComposer({
             slots.some((s) => (buckets[bucketKey(s)] ?? []).length > 0)
           ) ? (
             <div className="omx-slot-row">
-              {visibleSlots(slots, slotOperation, (member) => (buckets || {})[bucketKey(member)] || []).map((slot, index, shown) => {
+              {shownSlots.map((slot, index, shown) => {
                 const slotItems = buckets[bucketKey(slot)] ?? [];
                 const prevSlot = shown[index - 1];
                 const nextSlot = shown[index + 1];
@@ -1407,6 +1477,7 @@ export function MediaViewerComposer({
                   }}
                   onReject={setNotice}
                   onOpenReferencePicker={handleOpenPicker}
+                  onPreviewItem={handlePreviewSlotItem}
                   lockReason={slotLockReason(slot, buckets)}
                     />
                     {showFrameSwap ? (

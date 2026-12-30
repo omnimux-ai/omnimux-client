@@ -1,0 +1,68 @@
+{
+  "tool": "hd-upscale",
+  "component": "VideoUpscaleConfigPanel",
+  "issue": 1605,
+  "paradigm": "A_new_node_bottom_config_panel",
+  "retiredModal": "VideoUpscaleModal.tsx",
+  "browserEngine": "ego-browser (Chromium)",
+  "environment": "isolated real-component bundle with live DSW theme tokens and real zh videoTools i18n dictionary",
+  "checks": {
+    "darkDefault": {
+      "panelBackground": "rgba(0, 0, 0, 0)",
+      "panelBorderWidth": "0px",
+      "shellCardBorderWidth": "1px",
+      "singleLayerShell": true,
+      "hasMiddot": false,
+      "overflow": false,
+      "viewport": "1280x900"
+    },
+    "resolutionAndValidation": {
+      "selectedResolution": "4k",
+      "invalidFpsInput": "999",
+      "errorBannerText": "参数超出模型允许范围 (24 - 60)",
+      "submitDisabled": true,
+      "hasVideoLineQuote": true
+    },
+    "modelSwitchAndSubmit": {
+      "fromModel": "upscale-pro",
+      "toModel": "upscale-lite",
+      "prunedEnhanceStyle": null,
+      "prunedFps": null,
+      "errorCleared": true,
+      "submitDisabled": false,
+      "onGenerateInvokedCount": 1
+    },
+    "staleModelGuard": {
+      "storedModelId": "deprecated-model-id",
+      "selectValue": "",
+      "submitDisabled": true,
+      "alertText": "原超分模型当前不可用，请重新选择可用模型",
+      "silentFallbackBlocked": true
+    },
+    "lightDefault": {
+      "viewport": "1280x900",
+      "visuallyVerified": true,
+      "overflow": false
+    },
+    "narrowViewport": {
+      "viewport": "390x844",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "overflow": false
+    },
+    "layoutPolish": {
+      "labelColumnWidth": "116px",
+      "labelTopPadding": "7px",
+      "selectRightPadding": "28px",
+      "reverifiedDarkDefault": true
+    }
+  },
+  "evidenceTier": {
+    "unitAndContractTests": "pass (11/11)",
+    "buildAndTypecheck": "pass (omnimux-workflow build, tsconfig.canvas.json, tsconfig.host.json)",
+    "staticGates": "pass (verify:dsw-tokens, lint:i18n, guard:popover)",
+    "browserVisualQa": "pass (5 states captured and inspected at high resolution)",
+    "liveCloudBilling": "not executed (requires real gateway credentials and credits)",
+    "humanVisualReview": "pending"
+  }
+}

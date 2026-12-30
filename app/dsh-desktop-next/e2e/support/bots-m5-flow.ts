@@ -346,6 +346,12 @@ export async function setupBotsM5TeamForGolden(
 ): Promise<{ session: BotsFlowSession; mainBotId: string }> {
   let session = initialSession
   gateway.addChatRule({
+    id: 'm5-first-run-kickoff',
+    match: req => getTurnPromptText(req).includes('[First-run kickoff]'),
+    chunks: ['你好，请问今天要先处理什么？'],
+    finishReason: 'stop',
+  })
+  gateway.addChatRule({
     id: 'm5-setup-planner-seed',
     match: req => getTurnPromptText(req).includes('M5_SEED_PLANNER_TURN'),
     chunks: ['M5_SEED_PLANNER_OK'],
@@ -374,7 +380,7 @@ export async function setupBotsM5TeamForGolden(
   // then verify Main Bot privacy switch stays blocked post-creation in Edit Bot modal.
   const onboardCard = session.page.locator('.omx-bot-onboard-card')
   await onboardCard.waitFor({ state: 'visible', timeout: 15_000 })
-  await onboardCard.locator('button', { hasText: /^(?:自定义创建|Custom create)$/u }).click()
+  await onboardCard.locator('button', { hasText: /^(?:自定义|Custom)$/u }).click()
   const initialCreateModal = session.page.locator('[role="dialog"]').last()
   await initialCreateModal.waitFor({ state: 'visible', timeout: 10_000 })
   assert.equal(await initialCreateModal.locator('.omx-bot-advanced-toggle').count(), 0, 'Create Bot must omit More options toggle')
@@ -382,7 +388,7 @@ export async function setupBotsM5TeamForGolden(
   await session.page.keyboard.press('Escape')
   await initialCreateModal.waitFor({ state: 'hidden', timeout: 10_000 })
 
-  const createDefaultMainBtn = onboardCard.locator('button', { hasText: /^(?:创建默认主 Bot|Create default Main Bot)$/u })
+  const createDefaultMainBtn = onboardCard.locator('button', { hasText: /^(?:创建主 Bot|New main bot)$/u })
   await createDefaultMainBtn.click()
   const mainBotRow = session.page.locator('.omx-bots-tree .omx-bot-session', { hasText: /(?:主助理|Coordinator)/u }).first()
   await mainBotRow.waitFor({ state: 'visible', timeout: 20_000 })

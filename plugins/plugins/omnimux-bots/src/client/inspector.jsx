@@ -10,7 +10,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { BOT_NAME_MAX, BOT_ROLE_MAX, DEFAULT_BOT_COLORS, EFFORT_LEVELS, MAX_EXTRA_DIRS } from '../protocol.js'
 import { encodeAvatarShape, randomAvatarDna } from '../avatar.js'
-import { isImeComposing } from './a11y-helpers.js'
+import { isImeComposing, resolveBotColorLabel } from './a11y-helpers.js'
 import { BotAvatar } from './avatar-art.jsx'
 import { buildModelOptions } from './model-options.js'
 import { ApprovalRejectEditor } from './AttentionInbox.jsx'
@@ -1279,23 +1279,30 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
               </div>
               <div className="omx-inset-row omx-inset-row-stack" data-inset-row="true">
                 <div className="omx-bot-field">
-                  <span className="omx-bot-field-label">{t('color')}</span>
+                  <div className="omx-bot-section-color-head">
+                    <span className="omx-bot-field-label">{t('color')}</span>
+                    <span className="omx-bot-section-color-value">{resolveBotColorLabel(bot.color || 'green', t)}</span>
+                  </div>
                   <div className="omx-bot-swatches" role="group" aria-label={t('color')}>
-                    {DEFAULT_BOT_COLORS.map(swatch => (
-                      <Button
-                        key={swatch}
-                        size="xs"
-                        variant="ghost"
-                        className="omx-bot-swatch"
-                        data-color={swatch}
-                        aria-label={t('colorLabel', { color: swatch })}
-                        aria-pressed={(bot.color || 'green') === swatch}
-                        disabled={busy || readOnly}
-                        onClick={() => {
-                          void submit({ action: 'updateBot', botId: bot.id, color: swatch })
-                        }}
-                      />
-                    ))}
+                    {DEFAULT_BOT_COLORS.map(swatch => {
+                      const swatchName = resolveBotColorLabel(swatch, t)
+                      return (
+                        <Button
+                          key={swatch}
+                          size="xs"
+                          variant="ghost"
+                          className="omx-bot-swatch"
+                          data-color={swatch}
+                          aria-label={t('colorLabel', { color: swatchName })}
+                          title={swatchName}
+                          aria-pressed={(bot.color || 'green') === swatch}
+                          disabled={busy || readOnly}
+                          onClick={() => {
+                            void submit({ action: 'updateBot', botId: bot.id, color: swatch })
+                          }}
+                        />
+                      )
+                    })}
                   </div>
                 </div>
               </div>

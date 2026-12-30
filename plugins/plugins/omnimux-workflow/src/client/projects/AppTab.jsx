@@ -493,8 +493,12 @@ export function writeCachedTasks(appId, tasks) {
   if (typeof window === 'undefined' || !appId) return
   try {
     window.localStorage?.setItem(`omnimux_apps_tasks_${appId}`, JSON.stringify(tasks))
-  } catch {
-    // ignore
+  } catch (err) {
+    console.debug('[omnimux-workflow] writeCachedTasks failed', appId, err)
+    return
+  }
+  if (typeof window.dispatchEvent === 'function' && typeof window.CustomEvent === 'function') {
+    window.dispatchEvent(new window.CustomEvent('omnimux-app-tasks-updated', { detail: { appId } }))
   }
 }
 
@@ -869,6 +873,18 @@ export function AppTab(props) {
       setIsSubmitting(false)
     }
   }, [tabId, manifest?.appId, initialFormValues, properties])
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !manifest?.appId) return undefined
+    const targetId = manifest.appId
+    const onTasksUpdated = (event) => {
+      if (event?.detail?.appId === targetId) {
+        setTasks(readCachedTasks(targetId))
+      }
+    }
+    window.addEventListener('omnimux-app-tasks-updated', onTasksUpdated)
+    return () => { window.removeEventListener('omnimux-app-tasks-updated', onTasksUpdated) }
+  }, [manifest?.appId])
 
   // 监听模型切换，若已选参数不被新模型支持，自动自愈收敛为新模型合法值 (Issue #2631, #2642)
   // 注意：依赖项不包含 formValues，避免用户在时长/数值输入框连续输入多位数时被强制 clamp 打断

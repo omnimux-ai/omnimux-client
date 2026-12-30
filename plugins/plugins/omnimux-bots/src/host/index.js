@@ -1270,6 +1270,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     close() {
       if (disposal) return disposal
       closing = true
+      localAgents?.dispose?.()
       if (toolNotifyTimer !== undefined) {
         clearTimeout(toolNotifyTimer)
         toolNotifyTimer = undefined

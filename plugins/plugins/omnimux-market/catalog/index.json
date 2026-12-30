@@ -2235,6 +2235,53 @@
       "scenario": "scene-video"
     },
     {
+      "id": "sk-omx-talking-head-video",
+      "tab": "skills",
+      "kind": "skill",
+      "title": "AI 口播短视频",
+      "subtitle": "视频创作",
+      "summary": "口播四类画面分流、代码动效、审片台与精剪成片",
+      "category": "video-ads",
+      "tags": [
+        "视频创作",
+        "口播视频",
+        "代码动效",
+        "AIGC 创作"
+      ],
+      "skill": "talking-head-video",
+      "source": {
+        "type": "bundled",
+        "path": "catalog/skills/talking-head-video"
+      },
+      "recommended": true,
+      "downloads": 120,
+      "cover": {
+        "asset": "catalog/covers/skills/skill-card-14.webp",
+        "alt": "AI 口播短视频"
+      },
+      "titleZh": "AI 口播短视频",
+      "titleEn": "AI Talking-Head Video",
+      "summaryZh": "口播四类画面分流、代码动效、审片台与精剪成片",
+      "summaryEn": "End-to-end AI talking-head video workflow with 4-class visual routing, rough cut, code motion, visual review, and Clip export.",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 14,
+      "coverFile": "skill-card-14.webp",
+      "badge": "",
+      "installFlow": "session-guide",
+      "sessionPrefill": "/talking-head-video\n请运行 AI 口播短视频 (AI Talking-Head Video) 技能，结合我的口播文案或实拍素材完成四类画面分流、粗剪建库、代码动效与审片成片。",
+      "homeCover": {
+        "asset": "catalog/covers/skills/skill-card-14.webp",
+        "alt": "AI 口播短视频"
+      },
+      "author": "OmniMux",
+      "origin": "first-party",
+      "license": "MIT",
+      "owner": "omnimux-market",
+      "installType": "marketplace",
+      "scenario": "scene-video"
+    },
+    {
       "id": "exp-ad-creative-strategist",
       "tab": "experts",
       "kind": "expert",

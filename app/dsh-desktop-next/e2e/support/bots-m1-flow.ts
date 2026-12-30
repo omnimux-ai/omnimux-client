@@ -525,6 +525,12 @@ export async function runBotsM1ParityFlow(
 
   // Register scripted rules upfront for deterministic project + Bot turns.
   gateway.addChatRule({
+    id: 'first-run-kickoff',
+    match: req => req.lastUserText.includes('[First-run kickoff]'),
+    chunks: ['你好，请问今天要先处理什么？'],
+    finishReason: 'stop',
+  })
+  gateway.addChatRule({
     id: 'project-seed-chat',
     match: 'PROJECT_SEED_01',
     chunks: ['PROJECT_SEED_OK'],
@@ -614,23 +620,26 @@ export async function runBotsM1ParityFlow(
   await assertStoredProjectDraft(session.page, projectSessionId, projectDraft, 'after input')
   const onboardCard = session.page.locator('.omx-bot-onboard-card')
   await onboardCard.waitFor({ state: 'visible', timeout: 15_000 })
-  const createDefaultMainBtn = onboardCard.locator('button', { hasText: /^(?:创建默认主 Bot|Create default Main Bot)$/u })
-  const customCreateBtn = onboardCard.locator('button', { hasText: /^(?:自定义创建|Custom create)$/u })
+  const createDefaultMainBtn = onboardCard.locator('button', { hasText: /^(?:创建主 Bot|New main bot)$/u })
+  const customCreateBtn = onboardCard.locator('button', { hasText: /^(?:自定义|Custom)$/u })
   await createDefaultMainBtn.waitFor({ state: 'visible', timeout: 10_000 })
   await customCreateBtn.waitFor({ state: 'visible', timeout: 10_000 })
   await recordStep(
     'AC-5',
     'empty-state-dual-cta',
     'Inspect Bots empty state while retaining unsent draft in normal project session',
-    'Both 创建默认主 Bot and 自定义创建 buttons are visible',
+    'Both 创建主 Bot and 自定义 buttons are visible',
   )
 
   await createDefaultMainBtn.click()
   const mainBotRow = session.page.locator('.omx-bots-tree .omx-bot-session[data-main="true"]', { hasText: /(?:主助理|Coordinator)/u }).first()
   await mainBotRow.waitFor({ state: 'visible', timeout: 20_000 })
 
-  // Verify Main Bot composer did NOT receive the project draft, then test bidirectional draft isolation.
-  assert.equal(await readComposerText(session.page), '', 'New Main Bot composer must start empty')
+  // Wait for the newly created Main Bot session to become active before checking draft isolation.
+  const initialMainSnap = await fetchBotsSnapshot(session.page)
+  const initialMainBotSessionId = initialMainSnap.bots.find(b => initialMainSnap.mainBotIds.includes(b.id))?.sessionId ?? ''
+  assert.ok(initialMainBotSessionId, 'New Main Bot must expose sessionId in snapshot')
+  assert.equal(await readComposerText(session.page, initialMainBotSessionId), '', 'New Main Bot composer must start empty')
   const mainBotDraft = 'DRAFT_MAIN_BOT_AC1'
   await setComposerText(session.page, mainBotDraft)
   await session.page.waitForTimeout(300)
@@ -648,7 +657,7 @@ export async function runBotsM1ParityFlow(
 
   await mainBotRow.click()
   await session.page.waitForTimeout(200)
-  assert.equal(await readComposerText(session.page), mainBotDraft, 'Main Bot draft must remain intact across switch')
+  assert.equal(await readComposerText(session.page, initialMainBotSessionId), mainBotDraft, 'Main Bot draft must remain intact across switch')
 
   const mainInspector = await ensureBotInspectorOpen(session.page, /(?:主助理|Coordinator)/u)
   await assertBotInspectorTabs(mainInspector, false)
@@ -705,8 +714,11 @@ export async function runBotsM1ParityFlow(
   await ensureLeftSidebarVisible(session.page)
   const sectionBlock = session.page.locator('.omx-bots-tree .omx-bot-section-block', { hasText: '内容团队' }).first()
   await sectionBlock.waitFor({ state: 'visible', timeout: 15_000 })
+  const sectionId = await sectionBlock.getAttribute('data-section-id')
+  assert.ok(sectionId, '内容团队 section must expose data-section-id')
+  const sectionMembers = session.page.locator(`.omx-bots-tree .omx-bot-folder-member[data-bot-parent-folder="${sectionId}"]`)
   for (const spec of specialistSpecs) {
-    await sectionBlock.locator('.omx-bot-session', { hasText: spec.name }).first().waitFor({ state: 'visible', timeout: 15_000 })
+    await sectionMembers.locator('.omx-bot-session', { hasText: spec.name }).first().waitFor({ state: 'visible', timeout: 15_000 })
   }
 
   const sectionToggle = sectionBlock.locator('.omx-bot-section-toggle').first()
@@ -723,7 +735,7 @@ export async function runBotsM1ParityFlow(
   )
 
   // Non-Main Bot tool gate check
-  const plannerRow = sectionBlock.locator('.omx-bot-session', { hasText: '策划编辑' }).first()
+  const plannerRow = sectionMembers.locator('.omx-bot-session', { hasText: '策划编辑' }).first()
   await plannerRow.click()
   await sendComposerPrompt(session.page, 'NON_MAIN_TOOL_CHECK')
   const nonMainReq = await gateway.waitForChatRequest(req => req.lastUserText.includes('NON_MAIN_TOOL_CHECK'), 20_000)
@@ -892,7 +904,7 @@ export async function runBotsM1ParityFlow(
 
   const deletedSpecialistName = '质检员'
   await ensureLeftSidebarVisible(session.page)
-  await sectionBlock.locator('.omx-bot-session', { hasText: deletedSpecialistName }).first().click()
+  await sectionMembers.locator('.omx-bot-session', { hasText: deletedSpecialistName }).first().click()
   const deleteInspector = await ensureBotInspectorOpen(session.page, deletedSpecialistName)
   await deleteInspector.locator('button[aria-label="删除 Bot"], button[aria-label="Delete bot"]').click()
 
@@ -918,10 +930,11 @@ export async function runBotsM1ParityFlow(
 
   // Phase 5 (AC-2): Create a Bot task and verify ownership + project search isolation
   await ensureLeftSidebarVisible(session.page)
-  const directorRow = sectionBlock.locator('.omx-bot-session', { hasText: '视觉导演' }).first()
-  const directorLine = directorRow.locator('..')
-  await directorLine.hover()
-  await directorLine.locator('button[aria-label="新建任务"], button[aria-label="New task"]').click()
+  const directorRow = sectionMembers.locator('.omx-bot-session', { hasText: '视觉导演' }).first()
+  await directorRow.click({ button: 'right' })
+  const taskCtxMenu = session.page.locator('.omx-bot-context-menu[role="menu"]').last()
+  await taskCtxMenu.waitFor({ state: 'visible', timeout: 10_000 })
+  await taskCtxMenu.locator('[role="menuitem"], button', { hasText: /^(?:新建任务|New task)$/u }).first().click()
   const taskDialog = session.page.locator('[role="dialog"]').last()
   await taskDialog.waitFor({ state: 'visible', timeout: 10_000 })
   await taskDialog.locator('input').first().fill('TASK_HIDDEN_AC2')
@@ -1043,7 +1056,12 @@ export async function runBotsM1ParityFlow(
   assert.ok(snapshotRecovered.bots.some(b => b.name === '策划编辑'))
 
   // Verify specialist chat history recovered after SIGKILL
-  await recoveredSection.locator('.omx-bot-session', { hasText: '策划编辑' }).first().click()
+  const recoveredSectionId = await recoveredSection.getAttribute('data-section-id')
+  assert.ok(recoveredSectionId, 'recovered 内容团队 section must expose data-section-id')
+  await session.page
+    .locator(`.omx-bots-tree .omx-bot-folder-member[data-bot-parent-folder="${recoveredSectionId}"] .omx-bot-session`, { hasText: '策划编辑' })
+    .first()
+    .click()
   await waitForResponseText(session.page, 'EXTRA_DIR_WRITE_DONE', 20_000)
 
   // Verify AC-1 project draft recovered after SIGKILL

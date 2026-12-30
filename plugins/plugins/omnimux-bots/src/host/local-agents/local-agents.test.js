@@ -1846,3 +1846,155 @@ test('trailing runtime-context, developer, and silent context messages after too
   }))
   assert.notEqual(noToolTurn2.text, 'PERM_RESULT:allow')
 })
+
+test('local-agents dispose terminates ACP and Codex probe process groups including grandchildren', async t => {
+  if (process.platform === 'win32') return
+  const { root, homeDir, dshHome, workDir } = makeFakeWorkspace(t)
+  const binDir = join(root, 'probe-bin')
+  mkdirSync(binDir, { recursive: true })
+
+  const spawnedPids = new Set()
+  const isAlive = (pid) => {
+    if (!Number.isInteger(pid) || pid <= 0) return false
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const readPidFile = (filePath) => {
+    try {
+      const pid = Number(readFileSync(filePath, 'utf8').trim())
+      return Number.isInteger(pid) && pid > 0 ? pid : 0
+    } catch {
+      return 0
+    }
+  }
+  const waitForPidFile = async (filePath, timeoutMs = 4_000) => {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      const pid = readPidFile(filePath)
+      if (pid > 0 && isAlive(pid)) {
+        spawnedPids.add(pid)
+        return pid
+      }
+      await new Promise(resolveDelay => setTimeout(resolveDelay, 25))
+    }
+    throw new Error(`Timed out waiting for grandchild pid file: ${filePath}`)
+  }
+  const waitForDead = async (pids, timeoutMs = 2_500) => {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      if (pids.every(pid => !isAlive(pid))) return true
+      await new Promise(resolveDelay => setTimeout(resolveDelay, 30))
+    }
+    return false
+  }
+  t.after(() => {
+    for (const pid of spawnedPids) {
+      if (isAlive(pid)) {
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch (err) {
+          if (err?.code !== 'ESRCH') throw err
+        }
+      }
+    }
+  })
+
+  const writeHangingProbe = (binName, pidFile) => {
+    const scriptPath = join(binDir, `${binName}-probe.mjs`)
+    const binPath = join(binDir, binName)
+    writeFileSync(scriptPath, `
+import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+if (process.argv.includes('--version')) {
+  process.stdout.write('1.0.0\\n')
+  process.exit(0)
+}
+const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' })
+writeFileSync(${JSON.stringify(pidFile)}, String(child.pid), 'utf8')
+setTimeout(() => {}, 60000)
+`, 'utf8')
+    writeFileSync(binPath, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(scriptPath)} "$@"\n`, { mode: 0o755 })
+    chmodSync(binPath, 0o755)
+    return binPath
+  }
+
+  const acpGrandchildPidFile = join(root, 'acp-grandchild.pid')
+  const codexGrandchildPidFile = join(root, 'codex-grandchild.pid')
+  const acpBin = writeHangingProbe('fake-hang-acp', acpGrandchildPidFile)
+  const codexBin = writeHangingProbe('codex', codexGrandchildPidFile)
+
+  const state = structuredClone(INITIAL_STATE)
+  state.localAgents.custom = [{
+    id: 'hang-acp',
+    route: 'local-acp-hang',
+    name: 'HangACP',
+    command: acpBin,
+    args: [],
+  }]
+  const rt = {
+    home: dshHome,
+    state,
+    readOnly: () => undefined,
+    warn() {},
+    emit() {},
+    llmBridge: () => makeBridgeStub(),
+    workDirOf: () => workDir,
+    async updateState(updater) {
+      updater(state)
+    },
+  }
+  const trackedChildren = []
+  const facade = installLocalAgents(rt, {
+    homeDir,
+    searchDirs: [binDir],
+    env: { PATH: `${binDir}:/usr/bin:/bin`, HOME: homeDir },
+    probeModelsOnRefresh: true,
+    spawnChild(cmd, args, opts) {
+      const child = spawn(cmd, args, opts)
+      if (child.pid) trackedChildren.push(child.pid)
+      if (child.pid) spawnedPids.add(child.pid)
+      return child
+    },
+    runCommand: async () => ({ code: 0, stdout: '1.0.0', stderr: '' }),
+  })
+  t.after(() => facade.dispose())
+
+  // Trigger ACP background model probe through freshList, then dispose facade while stalled.
+  const acpPromise = facade.freshList('local-acp-hang', { cwd: workDir }).catch(() => null)
+  const acpGrandchildPid = await waitForPidFile(acpGrandchildPidFile)
+  assert.equal(isAlive(acpGrandchildPid), true, 'ACP grandchild must be alive before dispose')
+  const acpChildPid = trackedChildren.at(-1)
+  assert.ok(acpChildPid && isAlive(acpChildPid), 'ACP probe child must be alive before dispose')
+
+  facade.dispose()
+  await Promise.race([acpPromise, new Promise(resolveDelay => setTimeout(resolveDelay, 2_500))])
+  const acpDead = await waitForDead([acpChildPid, acpGrandchildPid], 2_500)
+  assert.equal(acpDead, true, `ACP probe child (${acpChildPid}) and grandchild (${acpGrandchildPid}) must exit after dispose`)
+
+  // Verify sibling CodexEngine isProbe path kills both child and grandchild on dispose.
+  const codexTracked = []
+  const codexEngine = new CodexEngine({ id: 'local-codex-cli', name: 'Codex Probe', args: [] }, codexBin, {
+    isProbe: true,
+    spawnChild(cmd, args, opts) {
+      const child = spawn(cmd, args, opts)
+      if (child.pid) codexTracked.push(child.pid)
+      if (child.pid) spawnedPids.add(child.pid)
+      return child
+    },
+  })
+  t.after(() => codexEngine.dispose())
+  const codexPromise = codexEngine.listModels({}).catch(() => null)
+  const codexGrandchildPid = await waitForPidFile(codexGrandchildPidFile)
+  const codexChildPid = codexTracked.at(-1)
+  assert.ok(codexChildPid && isAlive(codexChildPid), 'Codex probe child must be alive before dispose')
+  assert.equal(isAlive(codexGrandchildPid), true, 'Codex grandchild must be alive before dispose')
+
+  codexEngine.dispose()
+  await Promise.race([codexPromise, new Promise(resolveDelay => setTimeout(resolveDelay, 2_500))])
+  const codexDead = await waitForDead([codexChildPid, codexGrandchildPid], 2_500)
+  assert.equal(codexDead, true, `Codex probe child (${codexChildPid}) and grandchild (${codexGrandchildPid}) must exit after dispose`)
+})

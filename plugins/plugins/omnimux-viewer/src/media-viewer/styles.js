@@ -848,6 +848,16 @@ export const MEDIA_VIEWER_CSS = `
   z-index: 20;
   box-shadow: 0 6px 18px var(--dsw-alias-bg-layer-1); /* exempt-ui03: 叠卡层次 */
 }
+.omx-slot-card-media.is-previewable {
+  cursor: pointer;
+}
+.omx-slot-card:has(.omx-slot-card-media.is-previewable):hover {
+  border-color: var(--dsw-alias-border-l3) !important;
+}
+.omx-slot-card-media.is-previewable:focus-visible {
+  outline: 2px solid var(--omnimux-accent-ring, var(--dsw-alias-brand-primary));
+  outline-offset: 2px;
+}
 .omx-slot-card-media {
   position: relative;
   display: block;
@@ -867,6 +877,8 @@ export const MEDIA_VIEWER_CSS = `
   object-fit: cover;
   display: block;
   border-radius: 0;
+  pointer-events: none;
+  -webkit-user-drag: none;
 }
 .omx-slot-audio {
   width: 100%;
@@ -2035,6 +2047,129 @@ button.omx-slot-add:hover,
   font-weight: 500;
 }
 
+.omx-media-viewer[data-layout-compact="true"] .omx-mv-composer-outer {
+  width: calc(100% - 20px);
+  bottom: 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.omx-media-viewer[data-layout-compact="true"] .omx-mv-composer-outer .omx-mv-composer-root {
+  width: 100%;
+}
+
+.omx-media-viewer[data-layout-compact="true"] .omx-external-mode-rail {
+  align-self: flex-start;
+  flex-direction: row;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 9999px;
+  corner-shape: round;
+  margin-bottom: 0;
+}
+
+.omx-media-viewer[data-layout-compact="true"] .omx-external-mode-btn {
+  flex-direction: row;
+  width: auto;
+  height: 28px;
+  padding: 0 11px;
+  gap: 5px;
+  border-radius: 9999px;
+  corner-shape: round;
+}
+
+.omx-media-viewer[data-layout-compact="true"] .omx-external-mode-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.omx-media-viewer[data-layout-compact="true"] .omx-external-mode-text {
+  font-size: 12px;
+}
+
+.omx-media-viewer[data-layout-compact="true"] .omx-mv-prompt-textarea {
+  max-height: 108px;
+}
+
+.omx-media-viewer[data-layout-compact="true"] .omx-mv-composer-outer .omx-mv-composer-root {
+  min-inline-size: 0;
+}
+
+.omx-media-viewer[data-layout-compact="true"] .omx-mv-composer-root .omx-mv-toolbar-bar,
+.omx-media-viewer[data-layout-compact="true"] .omx-mv-composer-root .omx-media-config-controls {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.omx-media-viewer[data-layout-compact="true"] .omx-mv-composer-root .omx-mv-toolbar-left {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.omx-media-viewer[data-layout-compact="true"] .omx-mv-composer-root .omx-media-config-controls > .omx-popover-anchor {
+  min-width: 0;
+}
+
+.omx-media-viewer[data-layout-compact="true"] .omx-mv-composer-root .omx-capsule-trigger {
+  max-width: 100%;
+  overflow: hidden;
+  flex-shrink: 1;
+  padding: 0 8px;
+}
+
+.omx-media-viewer[data-layout-compact="true"] .omx-mv-composer-root .omx-mv-toolbar-right {
+  flex-shrink: 0;
+  margin-inline-start: 0;
+}
+
+@media (max-width: 520px) {
+  .omx-mv-composer-outer {
+    width: calc(100% - 20px);
+    bottom: 10px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .omx-mv-composer-outer .omx-mv-composer-root {
+    width: 100%;
+  }
+
+  .omx-external-mode-rail {
+    align-self: flex-start;
+    flex-direction: row;
+    padding: 3px;
+    gap: 3px;
+    border-radius: 9999px;
+    corner-shape: round;
+    margin-bottom: 0;
+  }
+
+  .omx-external-mode-btn {
+    flex-direction: row;
+    width: auto;
+    height: 28px;
+    padding: 0 11px;
+    gap: 5px;
+    border-radius: 9999px;
+    corner-shape: round;
+  }
+
+  .omx-external-mode-btn svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .omx-external-mode-text {
+    font-size: 12px;
+  }
+
+  .omx-mv-prompt-textarea {
+    max-height: 108px;
+  }
+}
+
 .omx-ref-picker-popover {
   position: absolute;
   bottom: calc(100% + 8px);
@@ -2178,13 +2313,25 @@ button.omx-slot-add:hover,
   }
   .omx-mv-composer-root .omx-mv-toolbar-bar,
   .omx-mv-composer-root .omx-media-config-controls {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    gap: 6px;
   }
   .omx-mv-composer-root .omx-mv-toolbar-left {
-    flex-basis: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .omx-mv-composer-root .omx-media-config-controls > .omx-popover-anchor {
+    min-width: 0;
+  }
+  .omx-mv-composer-root .omx-capsule-trigger {
+    max-width: 100%;
+    overflow: hidden;
+    flex-shrink: 1;
+    padding: 0 8px;
   }
   .omx-mv-composer-root .omx-mv-toolbar-right {
-    margin-inline-start: auto;
+    flex-shrink: 0;
+    margin-inline-start: 0;
   }
   .omx-ref-picker-cloud-search button,
   .omx-ref-picker-cloud-search [class*="SearchField-root"] {

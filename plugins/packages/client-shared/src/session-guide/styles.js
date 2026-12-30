@@ -110,6 +110,14 @@ html:is([data-omnimux-composer-density='short'], [data-omnimux-composer-density=
   height:0!important;
   min-height:0!important;
 }
+html[data-omnimux-split-compact] .omnimux-starter-guide:not(:has(.omnimux-starter-notice, .omnimux-toast-pill, .omnimux-trending-undock, [role="dialog"])),
+html:is([data-omnimux-composer-density='short'], [data-omnimux-composer-density='icon']) .omnimux-starter-guide:not(:has(.omnimux-starter-notice, .omnimux-toast-pill, .omnimux-trending-undock, [role="dialog"])),
+html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="true"]) .dshDesktopFrame:not([data-rightbar-collapsed="true"]) .omnimux-starter-guide:not(:has(.omnimux-starter-notice, .omnimux-toast-pill, .omnimux-trending-undock, [role="dialog"])),
+html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="true"]) [class*="frame"]:not([data-rightbar-collapsed="true"]) .omnimux-starter-guide:not(:has(.omnimux-starter-notice, .omnimux-toast-pill, .omnimux-trending-undock, [role="dialog"])),
+.omnimux-starter-guide[data-compact="true"]:not(:has(.omnimux-starter-notice, .omnimux-toast-pill, .omnimux-trending-undock, [role="dialog"])),
+.omnimux-starter-guide.is-compact:not(:has(.omnimux-starter-notice, .omnimux-toast-pill, .omnimux-trending-undock, [role="dialog"])) {
+  display:none!important;
+}
 html[data-omnimux-split-compact] [data-omnimux-starter-host] [data-composer-seat],
 html:is([data-omnimux-composer-density='short'], [data-omnimux-composer-density='icon']) [data-omnimux-starter-host] [data-composer-seat],
 html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="true"]) .dshDesktopFrame:not([data-rightbar-collapsed="true"]) [data-omnimux-starter-host] [data-composer-seat],
@@ -119,6 +127,10 @@ html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="t
   padding-top:0!important;
   padding-inline:0!important;
   --dsh-composer-side-clearance:16px!important;
+}
+html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="true"]) .dshDesktopFrame:not([data-rightbar-collapsed="true"]) [data-omnimux-starter-host] [data-composer-seat],
+html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="true"]) [class*="frame"]:not([data-rightbar-collapsed="true"]) [data-omnimux-starter-host] [data-composer-seat] {
+  --dsh-composer-side-clearance:12px!important;
 }
 html[data-omnimux-split-compact] [data-omnimux-starter-host] [class*="composerStack"],
 html:is([data-omnimux-composer-density='short'], [data-omnimux-composer-density='icon']) [data-omnimux-starter-host] [class*="composerStack"],
@@ -155,7 +167,7 @@ html[data-omnimux-split-compact] [data-phase][data-omnimux-starter-host] [class*
 html:is([data-omnimux-composer-density='short'], [data-omnimux-composer-density='icon']) [data-phase][data-omnimux-starter-host] [class*="heroWorkspaceRow"],
 html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="true"]) .dshDesktopFrame:not([data-rightbar-collapsed="true"]) [data-phase][data-omnimux-starter-host] [class*="heroWorkspaceRow"],
 html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="true"]) [class*="frame"]:not([data-rightbar-collapsed="true"]) [data-phase][data-omnimux-starter-host] [class*="heroWorkspaceRow"] {
-  width:calc(100% - 32px)!important;
+  width:calc(100% - 2 * var(--dsh-composer-side-clearance, 16px))!important;
   max-width:680px!important;
   margin-inline:auto!important;
 }

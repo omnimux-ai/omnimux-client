@@ -1194,6 +1194,36 @@
       }
     },
     {
+      "id": "sk-omx-talking-head-video",
+      "title": "AI 口播短视频",
+      "titleZh": "AI 口播短视频",
+      "titleEn": "AI Talking-Head Video",
+      "summary": "口播四类画面分流、代码动效、审片台与精剪成片",
+      "summaryZh": "口播四类画面分流、代码动效、审片台与精剪成片",
+      "summaryEn": "End-to-end AI talking-head video workflow with 4-class visual routing, rough cut, code motion, visual review, and Clip export.",
+      "category": "video-ads",
+      "scenario": "scene-video",
+      "tags": [
+        "视频创作",
+        "口播视频",
+        "代码动效",
+        "AIGC 创作"
+      ],
+      "cover": "catalog/covers/skills/skill-card-14.webp",
+      "avatar": "",
+      "badge": "",
+      "skill": "talking-head-video",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 14,
+      "coverFile": "skill-card-14.webp",
+      "downloads": 120,
+      "sourceRef": {
+        "repo": "",
+        "path": "catalog/skills/talking-head-video"
+      }
+    },
+    {
       "id": "sk-omx-tiktok-growth",
       "title": "海外短视频增长指南",
       "titleZh": "海外短视频增长指南",
@@ -1343,7 +1373,7 @@
     {
       "id": "scene-video",
       "title": "视频创作",
-      "count": 8
+      "count": 9
     },
     {
       "id": "scene-replicate",

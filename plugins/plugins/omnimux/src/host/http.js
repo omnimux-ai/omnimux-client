@@ -6,6 +6,7 @@ import { registerPluginRoutes, createPluginDispatcher } from '../plugins/http-ro
 import { createAppsDispatcher, registerAppsRoutes } from '../apps/http-routes.js'
 import { createOfficialDispatcher, registerOfficialRoutes } from '../official/http-routes.js'
 import { createInspirationDispatcher, registerInspirationRoutes } from '../official/inspiration-http.js'
+import { createPromptCatalogDispatcher, registerPromptCatalogRoutes } from '../official/prompt-catalog-http.js'
 import { createAvatarDispatcher, registerAvatarRoutes } from '../avatar/routes.js'
 import { injectBrandBoot } from '../brand/inject-index.js'
 import { registerCatalogRoutes, registerGenerationProductRoutes } from '../catalog/http.js'
@@ -115,6 +116,11 @@ export function mountHubHttp(httpCtx, deps) {
       avatarStore: deps.accountAvatarStore,
     }), { getConnection: deps.getConnection })
     const stopInspiration = registerInspirationRoutes(webServer, createInspirationDispatcher(officialDeps), { getConnection: deps.getConnection })
+    const stopPromptCatalog = registerPromptCatalogRoutes(webServer, createPromptCatalogDispatcher({
+      official: deps.hub.official,
+      siteBaseUrl: deps.siteBaseUrl,
+      env: process.env,
+    }), { getConnection: deps.getConnection })
     const stopAvatar = registerAvatarRoutes(webServer, createAvatarDispatcher({
       store: deps.avatarStore,
       identity: deps.identity,
@@ -206,6 +212,7 @@ export function mountHubHttp(httpCtx, deps) {
       stopApps()
       stopOfficial()
       stopInspiration()
+      stopPromptCatalog()
       stopAvatar()
       stopComposerAttachments()
       stopTextComplete()
