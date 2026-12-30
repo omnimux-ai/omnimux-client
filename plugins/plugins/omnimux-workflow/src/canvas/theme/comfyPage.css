@@ -570,11 +570,13 @@
   background: var(--dsw-alias-interactive-bg-hover, var(--wb-dock-item-hover));
 }
 
-/* iframe 未挂载（不可见 / 缩太小 / 名额已满）时的占位：不留白屏，说明页面已暂停。 */
+/* iframe 未挂载（不可见 / 缩太小 / 名额已满）时的占位：使用 flex 居中，避免命中宿主 [class*="frame"] 的 grid-template-columns !important 规则。 */
 .wf-comfy-page-panel__frame-paused {
-  display: grid;
+  display: flex;
   flex: 1 1 auto;
-  place-items: center;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
   margin: 0;
   padding: 16px;
   color: var(--dsw-alias-label-tertiary, var(--wb-text-muted));
