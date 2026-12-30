@@ -144,7 +144,6 @@ import {
   retrySpeechToTextNode,
 } from './nodeMediaOperations';
 import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeModal';
-import { VideoElementReplaceModal } from '../VideoTools/VideoElementReplaceModal';
 import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
 import { VideoMattingBar } from '../VideoTools/VideoMattingBar';
 import { VideoRetimeModal } from '../VideoTools/VideoRetimeModal';
@@ -299,7 +298,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [submitPending, setSubmitPending] = useState(false);
   const [styleModalOpen, setStyleModalOpen] = useState(false);
   const [videoCustomizeOpen, setVideoCustomizeOpen] = useState(false);
-  const [videoElementReplaceOpen, setVideoElementReplaceOpen] = useState(false);
   const [videoCreativeIntroOpen, setVideoCreativeIntroOpen] = useState(false);
   const [videoRetimeOpen, setVideoRetimeOpen] = useState(false);
   const [slowmoCompareOpen, setSlowmoCompareOpen] = useState(false);
@@ -1800,7 +1798,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   }, []);
 
   const videoElementReplaceAction = useVideoElementReplaceAction({
-    open: videoElementReplaceOpen,
+    open: false,
     nodeId: id,
     label,
     nodeWidth,
@@ -2049,7 +2047,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onFrameBreakdown: () => { videoBreakdownAction.spawnBreakdownDraft(); },
     onClipReshoot: handleOpenClipReshoot,
     onSmartExtend: handleOpenSmartExtend,
-    onElementReplace: () => setVideoElementReplaceOpen(true),
+    onElementReplace: () => { videoElementReplaceAction.spawnElementReplaceDraft(); },
     onCreativeIntro: () => setVideoCreativeIntroOpen(true),
     onHdUpscale: () => { videoUpscaleAction.spawnUpscaleDraft(); },
     onSmartMatting: () => setActiveVideoInlineTool((prev) => (prev?.kind === 'matting' ? null : { kind: 'matting' })),
@@ -3668,26 +3666,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             width={nodeData.dimensions?.width}
             height={nodeData.dimensions?.height}
             onClose={() => setVideoPreviewOpen(false)}
-          />
-          <VideoElementReplaceModal
-            open={videoElementReplaceOpen}
-            durationSeconds={
-              typeof (nodeData as Record<string, unknown>).duration === 'number'
-                ? ((nodeData as Record<string, unknown>).duration as number)
-                : undefined
-            }
-            width={nodeData.dimensions?.width}
-            height={nodeData.dimensions?.height}
-            anchorRef={nodeCardRef}
-            videoUrl={previewUrl || mediaUrl}
-            candidates={videoElementReplaceAction.candidates}
-            models={videoElementReplaceAction.models}
-            onConfirm={(payload) => {
-              if (videoElementReplaceAction.runElementReplace(payload)) {
-                setVideoElementReplaceOpen(false);
-              }
-            }}
-            onClose={() => setVideoElementReplaceOpen(false)}
           />
           <VideoCreativeIntroModal
             open={videoCreativeIntroOpen}

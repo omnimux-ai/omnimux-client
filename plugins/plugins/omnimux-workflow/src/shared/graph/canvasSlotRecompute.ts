@@ -404,6 +404,12 @@ function readManagedVideoDraft(node: CanvasNode, directory: CapabilityCatalog | 
   return { variant, key, drafts, assetDrafts, draft, priorBindings: priorDraft };
 }
 
+/** Tool-origin draft cards own their model selection; never auto-populate an unrelated default model when empty. */
+const EXPLICIT_TOOL_NO_AUTO_ADAPT_ORIGINS: ReadonlySet<string> = new Set([
+  'video_element_replace',
+  'video_motion_transfer',
+]);
+
 /** Initialize unspecified choices only; supply changes cannot replace a saved creative choice. */
 export function recomputeCanvasSlots(node: CanvasNode, graph: CanvasInputMutationState, context: CanvasMutationRuntimeContext,
   previous?: CanvasNode, newEdgeIds: ReadonlySet<string> = new Set(), disconnected: ReadonlySet<string> = new Set(),
@@ -421,7 +427,11 @@ export function recomputeCanvasSlots(node: CanvasNode, graph: CanvasInputMutatio
   }
   const hadModel = Boolean(params.model);
   const hadOperation = Boolean(params.operation);
-  if (!hadModel && directory) {
+  const allowAutoAdapt = !(
+    typeof node.data.origin === 'string'
+    && EXPLICIT_TOOL_NO_AUTO_ADAPT_ORIGINS.has(node.data.origin)
+  );
+  if (!hadModel && directory && allowAutoAdapt) {
     const raw = buildCanvasUpstreamFingerprint(node.id, graph.nodes, graph.edges);
     const recommended = directory.defaultOperations?.[outputType];
     const pick = planAutoAdaptation({ catalog: directory, outputType, preferredModelId: context.preferredModels?.[outputType],
@@ -436,7 +446,7 @@ export function recomputeCanvasSlots(node: CanvasNode, graph: CanvasInputMutatio
       params.operation ??= recommendedId ?? pick.operationId;
     }
   }
-  if ((!previous || !hadModel) && directory) {
+  if ((!previous || !hadModel) && directory && (hadModel || allowAutoAdapt)) {
     const { operation: pickedOp, ...withoutPickedOp } = params;
     const planned = planDefaultVisualLineParams(directory, outputType, params, false)
       ?? (!hadModel && !hadOperation && pickedOp !== undefined
