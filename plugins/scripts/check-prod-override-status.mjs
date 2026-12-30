@@ -9,10 +9,10 @@
  * so callers immediately know whether a sync takes effect on normal restart or
  * remains shadowed by production stale-override protection.
  */
-import { existsSync, lstatSync, readFileSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
-import { basename, dirname, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const nodeRequire = createRequire(import.meta.url)
@@ -20,6 +20,9 @@ const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_TIERS_PATH = resolve(SCRIPT_DIR, '..', '..', 'app', 'config', 'plugin-tiers.json')
 const TARGET_APP_ENV = 'OMNIMUX_PREFLIGHT_TARGET_APP'
 const PROD_APP_PATH = '/Applications/OmniMux.app'
+const MAX_ASAR_HEADER_BYTES = 64 * 1024 * 1024
+const MAX_MANIFEST_BYTES = 1024 * 1024
+const UINT_STRING_RE = /^\d+$/u
 const SEMVER_PATTERN =
   /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/u
 
@@ -82,54 +85,142 @@ export function compareSemVer(left, right) {
   return 0
 }
 
+function packagePathSegments(name) {
+  if (typeof name !== 'string' || name === '' || name.includes('\\') || name.includes('\0') || isAbsolute(name)) {
+    return null
+  }
+  if (/[\u0000-\u001f\u007f]/u.test(name)) return null
+  const segments = name.split('/')
+  if (segments.length === 1) {
+    const seg = segments[0]
+    if (!seg || seg === '.' || seg === '..' || seg.startsWith('@')) return null
+    return segments
+  }
+  if (segments.length === 2) {
+    const [scope, pkg] = segments
+    if (!scope || !pkg || !scope.startsWith('@') || scope === '@' || scope === '.' || scope === '..' || pkg === '.' || pkg === '..') {
+      return null
+    }
+    return segments
+  }
+  return null
+}
+
+function isSkippedCoreBundle(name) {
+  return name.startsWith('@deepseek-ai/') || name === 'dsh-desktop-next'
+}
+
 function physicalFs() {
   if (process.versions.electron) {
     try {
       const originalFs = nodeRequire('original-fs')
-      return { existsSync: originalFs.existsSync, readFileSync: originalFs.readFileSync }
+      return {
+        closeSync: originalFs.closeSync,
+        fstatSync: originalFs.fstatSync,
+        openSync: originalFs.openSync,
+        readSync: originalFs.readSync,
+      }
     } catch {
       // Fall back to node:fs when original-fs is unavailable.
     }
   }
-  return { existsSync, readFileSync }
+  return { closeSync, fstatSync, openSync, readSync }
 }
 
-function readJsonSafe(filePath) {
+function readExact(pfs, fd, length, position) {
+  const buffer = Buffer.allocUnsafe(length)
+  let total = 0
+  while (total < length) {
+    const bytesRead = pfs.readSync(fd, buffer, total, length - total, position + total)
+    if (bytesRead <= 0) return null
+    total += bytesRead
+  }
+  return buffer
+}
+
+function readJsonSafe(filePath, maxBytes = MAX_MANIFEST_BYTES) {
   try {
     const stat = lstatSync(filePath)
-    if (stat.isSymbolicLink() || !stat.isFile()) return null
-    return JSON.parse(readFileSync(filePath, 'utf8'))
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size > maxBytes) return null
+    return JSON.parse(readFileSync(filePath, 'utf8').replace(/^\uFEFF/u, ''))
   } catch {
     return null
   }
 }
 
-function createAsarReader(asarPath) {
+function shellQuote(value) {
+  return `'${String(value).replaceAll("'", "'\\''")}'`
+}
+
+export function createAsarReader(asarPath) {
   const pfs = physicalFs()
-  if (!pfs.existsSync(asarPath)) return null
-  let raw
-  let header
-  let base
+  let fd
   try {
-    raw = pfs.readFileSync(asarPath)
-    const headerSize = raw.readUInt32LE(4)
-    const jsonSize = raw.readUInt32LE(12)
-    header = JSON.parse(raw.subarray(16, 16 + jsonSize).toString('utf8'))
-    base = 8 + headerSize
+    fd = pfs.openSync(asarPath, 'r')
+    const stat = pfs.fstatSync(fd)
+    const archiveSize = stat.size
+    if (!stat.isFile() || !Number.isSafeInteger(archiveSize) || archiveSize < 16) {
+      pfs.closeSync(fd)
+      return null
+    }
+    const prefix = readExact(pfs, fd, 16, 0)
+    if (!prefix) {
+      pfs.closeSync(fd)
+      return null
+    }
+    const pickleSize = prefix.readUInt32LE(0)
+    const headerSize = prefix.readUInt32LE(4)
+    const jsonSize = prefix.readUInt32LE(12)
+    if (pickleSize !== 4 || headerSize < 8 || jsonSize === 0 || jsonSize > MAX_ASAR_HEADER_BYTES || headerSize < jsonSize + 4) {
+      pfs.closeSync(fd)
+      return null
+    }
+    const base = 8 + headerSize
+    if (base > archiveSize || 16 + jsonSize > archiveSize) {
+      pfs.closeSync(fd)
+      return null
+    }
+    const headerBytes = readExact(pfs, fd, jsonSize, 16)
+    if (!headerBytes) {
+      pfs.closeSync(fd)
+      return null
+    }
+    const header = JSON.parse(headerBytes.toString('utf8'))
+    if (!header || typeof header !== 'object' || Array.isArray(header)) {
+      pfs.closeSync(fd)
+      return null
+    }
+    let closed = false
+    return {
+      readText(relativePath, maxBytes = MAX_MANIFEST_BYTES) {
+        if (closed || typeof relativePath !== 'string' || relativePath === '') return null
+        let node = header
+        for (const part of relativePath.split('/').filter(Boolean)) {
+          if (!node || typeof node !== 'object' || !node.files || typeof node.files !== 'object') return null
+          if (!Object.hasOwn(node.files, part)) return null
+          node = node.files[part]
+        }
+        if (!node || typeof node !== 'object' || node.files || node.unpacked === true) return null
+        if (typeof node.offset !== 'string' || !UINT_STRING_RE.test(node.offset)) return null
+        const offset = Number(node.offset)
+        const size = node.size
+        if (!Number.isSafeInteger(offset) || offset < 0) return null
+        if (!Number.isSafeInteger(size) || size < 0 || size > maxBytes) return null
+        if (offset > archiveSize - base || size > archiveSize - base - offset) return null
+        const bytes = readExact(pfs, fd, size, base + offset)
+        return bytes ? bytes.toString('utf8') : null
+      },
+      close() {
+        if (closed) return
+        closed = true
+        try { pfs.closeSync(fd) } catch {}
+      },
+    }
   } catch {
+    if (fd !== undefined) {
+      try { pfs.closeSync(fd) } catch {}
+    }
     return null
-  }
-  return {
-    readText(relativePath) {
-      let node = header
-      for (const part of relativePath.split('/').filter(Boolean)) {
-        node = node?.files?.[part]
-        if (!node) return null
-      }
-      if (!node || node.files) return null
-      const start = base + Number(node.offset)
-      return raw.subarray(start, start + Number(node.size)).toString('utf8')
-    },
   }
 }
 
@@ -137,11 +228,20 @@ export function resolveProdApp(profileDir, explicitApp = null) {
   if (explicitApp) return resolve(explicitApp)
   const fromEnv = process.env[TARGET_APP_ENV]
   if (fromEnv) return resolve(fromEnv)
-  const homeDir = dirname(dirname(resolve(profileDir)))
-  if (basename(homeDir) === '.omnimux') return PROD_APP_PATH
-  const prodHome = join(homedir(), '.omnimux')
   const resolvedProfile = resolve(profileDir)
-  if (resolvedProfile === prodHome || resolvedProfile.startsWith(prodHome + sep)) return PROD_APP_PATH
+  const candidates = [resolvedProfile]
+  try {
+    const real = realpathSync(resolvedProfile)
+    if (real !== resolvedProfile) candidates.push(real)
+  } catch {
+    // Path may not exist yet; keep lexical candidate only.
+  }
+  const prodHome = join(homedir(), '.omnimux')
+  for (const candidate of candidates) {
+    const homeDir = dirname(dirname(candidate))
+    if (basename(homeDir) === '.omnimux') return PROD_APP_PATH
+    if (candidate === prodHome || candidate.startsWith(prodHome + sep)) return PROD_APP_PATH
+  }
   return null
 }
 
@@ -165,22 +265,27 @@ export function readBundledProductBundles(appPath, tiersPath = DEFAULT_TIERS_PAT
     ].filter(item => typeof item === 'string' && item.trim() !== '')
     if (names.length > 0) return new Set(names)
   }
-  const reader = asarReader ?? createAsarReader(join(appPath, 'Contents', 'Resources', 'app.asar'))
-  const rawPkg = reader?.readText('package.json')
-  if (!rawPkg) return new Set()
+  const ownedReader = asarReader === null ? createAsarReader(join(appPath, 'Contents', 'Resources', 'app.asar')) : null
+  const reader = asarReader ?? ownedReader
   try {
-    const pkg = JSON.parse(rawPkg)
+    const rawPkg = reader?.readText('package.json')
+    if (!rawPkg) return new Set()
+    const pkg = JSON.parse(rawPkg.replace(/^\uFEFF/u, ''))
     return new Set(Object.keys(pkg.dependencies ?? {}).filter(name => name.startsWith('omnimux')))
   } catch {
     return new Set()
+  } finally {
+    ownedReader?.close()
   }
 }
 
 export function readAppBundledVersion(appPath, packageName, asarReader = null) {
+  const segments = packagePathSegments(packageName)
+  if (!segments) return null
   const resources = join(appPath, 'Contents', 'Resources')
   const candidates = [
-    join(resources, 'app.asar.unpacked', 'node_modules', ...packageName.split('/'), 'package.json'),
-    join(resources, 'app', 'node_modules', ...packageName.split('/'), 'package.json'),
+    join(resources, 'app.asar.unpacked', 'node_modules', ...segments, 'package.json'),
+    join(resources, 'app', 'node_modules', ...segments, 'package.json'),
   ]
   for (const candidate of candidates) {
     const parsed = readJsonSafe(candidate)
@@ -188,29 +293,34 @@ export function readAppBundledVersion(appPath, packageName, asarReader = null) {
       return parsed.version.trim()
     }
   }
-  const reader = asarReader ?? createAsarReader(join(resources, 'app.asar'))
-  const raw = reader?.readText(`node_modules/${packageName}/package.json`)
-  if (!raw) return null
+  const ownedReader = asarReader === null ? createAsarReader(join(resources, 'app.asar')) : null
+  const reader = asarReader ?? ownedReader
   try {
-    const parsed = JSON.parse(raw)
+    const raw = reader?.readText(`node_modules/${segments.join('/')}/package.json`)
+    if (!raw) return null
+    const parsed = JSON.parse(raw.replace(/^\uFEFF/u, ''))
     return typeof parsed?.version === 'string' && parsed.version.trim() !== '' ? parsed.version.trim() : null
   } catch {
     return null
+  } finally {
+    ownedReader?.close()
   }
 }
 
 function readLocalPluginVersion(profileDir, packageName) {
-  const candidates = [
-    join(profileDir, 'node_modules', ...packageName.split('/'), 'package.json'),
-    join(profileDir, '.materialize-snapshots', 'plugins', ...packageName.split('/'), 'package.json'),
-  ]
-  for (const candidate of candidates) {
-    const parsed = readJsonSafe(candidate)
-    if (typeof parsed?.version === 'string' && parsed.version.trim() !== '') {
-      return parsed.version.trim()
-    }
+  const segments = packagePathSegments(packageName)
+  if (!segments) return null
+  const parsed = readJsonSafe(join(profileDir, 'node_modules', ...segments, 'package.json'))
+  return typeof parsed?.version === 'string' && parsed.version.trim() !== '' ? parsed.version.trim() : null
+}
+
+function isRealDirectory(dirPath) {
+  try {
+    const stat = lstatSync(dirPath)
+    return !stat.isSymbolicLink() && stat.isDirectory()
+  } catch {
+    return false
   }
-  return null
 }
 
 export function evaluateProdOverrideStatus({
@@ -222,38 +332,49 @@ export function evaluateProdOverrideStatus({
   const appMeta = readProductionAppMetadata(appPath)
   if (!appMeta) return null
   const asarReader = createAsarReader(join(appPath, 'Contents', 'Resources', 'app.asar'))
-  const protectedBundles = readBundledProductBundles(appPath, tiersPath, asarReader)
-  const effective = []
-  const protectedItems = []
-  for (const name of plugins) {
-    if (!name) continue
-    const localVersion = readLocalPluginVersion(profileDir, name)
-    const bundledVersion = readAppBundledVersion(appPath, name, asarReader)
-    const isProtected = protectedBundles.has(name)
-    if (!isProtected || bundledVersion === null) {
-      effective.push({ name, localVersion, bundledVersion, reason: bundledVersion === null ? 'not-bundled' : 'unprotected' })
-      continue
+  try {
+    const protectedBundles = readBundledProductBundles(appPath, tiersPath, asarReader)
+    const effective = []
+    const protectedItems = []
+    for (const name of plugins) {
+      if (!name || !packagePathSegments(name) || isSkippedCoreBundle(name)) continue
+      const localVersion = readLocalPluginVersion(profileDir, name)
+      const bundledVersion = readAppBundledVersion(appPath, name, asarReader)
+      const isProtected = protectedBundles.has(name)
+      if (!isProtected || bundledVersion === null) {
+        effective.push({ name, localVersion, bundledVersion, reason: bundledVersion === null ? 'not-bundled' : 'unprotected' })
+        continue
+      }
+      const cmp = localVersion === null ? null : compareSemVer(localVersion, bundledVersion)
+      if (cmp !== null && cmp > 0) {
+        effective.push({ name, localVersion, bundledVersion, reason: 'newer-version' })
+      } else {
+        protectedItems.push({
+          name,
+          localVersion,
+          bundledVersion,
+          reason: cmp === null ? 'invalid-version' : cmp === 0 ? 'equal-version' : 'older-version',
+        })
+      }
     }
-    const cmp = localVersion === null ? null : compareSemVer(localVersion, bundledVersion)
-    if (cmp !== null && cmp > 0) {
-      effective.push({ name, localVersion, bundledVersion, reason: 'newer-version' })
-    } else {
-      protectedItems.push({
-        name,
-        localVersion,
-        bundledVersion,
-        reason: cmp === null ? 'invalid-version' : cmp === 0 ? 'equal-version' : 'older-version',
-      })
+    const browserExtDist = join(profileDir, '.materialize-snapshots', 'plugins', 'omnimux-browser', 'extension', 'dist')
+    const extensionDist = plugins.includes('omnimux-browser')
+      && isRealDirectory(join(profileDir, '.materialize-snapshots'))
+      && isRealDirectory(join(profileDir, '.materialize-snapshots', 'plugins'))
+      && isRealDirectory(join(profileDir, '.materialize-snapshots', 'plugins', 'omnimux-browser'))
+      && isRealDirectory(join(profileDir, '.materialize-snapshots', 'plugins', 'omnimux-browser', 'extension'))
+      && isRealDirectory(browserExtDist)
+      ? browserExtDist
+      : null
+    return {
+      appPath,
+      appVersion: appMeta.version,
+      effective,
+      protectedItems,
+      extensionDist,
     }
-  }
-  const browserExtDist = join(profileDir, '.materialize-snapshots', 'plugins', 'omnimux-browser', 'extension', 'dist')
-  const extensionDist = plugins.includes('omnimux-browser') && existsSync(browserExtDist) ? browserExtDist : null
-  return {
-    appPath,
-    appVersion: appMeta.version,
-    effective,
-    protectedItems,
-    extensionDist,
+  } finally {
+    asarReader?.close()
   }
 }
 
@@ -282,7 +403,7 @@ export function formatProdOverrideReport(report) {
     }
     lines.push('  说明: 正式版默认开启防旧覆盖保护，同版本或更低版本的本地同步不会盖住应用包内置副本。')
     lines.push('  如需立刻在正式版中实测本次本地同步，先完全退出 OmniMux，再运行:')
-    lines.push(`    OMNIMUX_ALLOW_LOCAL_PLUGIN_OVERRIDE=1 open -a "${report.appPath}"`)
+    lines.push(`    OMNIMUX_ALLOW_LOCAL_PLUGIN_OVERRIDE=1 open -a ${shellQuote(report.appPath)}`)
     lines.push('  如需双击图标默认生效，请递增对应插件版本号后再同步，或通过正式发版更新应用包。')
   }
   if (report.extensionDist) {
@@ -300,11 +421,13 @@ function parseCliArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === '--app') {
-      if (i + 1 >= argv.length) throw new Error('--app 缺少应用路径参数')
+      if (i + 1 >= argv.length || argv[i + 1] === '') throw new Error('--app 缺少有效应用路径参数')
       explicitApp = argv[i + 1]
       i += 1
     } else if (arg.startsWith('--app=')) {
-      explicitApp = arg.slice('--app='.length)
+      const value = arg.slice('--app='.length)
+      if (value === '') throw new Error('--app 应用路径不能为空')
+      explicitApp = value
     } else if (arg.startsWith('--')) {
       throw new Error(`未知参数: ${arg}`)
     } else if (positional === 0) {

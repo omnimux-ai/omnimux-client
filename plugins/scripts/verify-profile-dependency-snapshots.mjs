@@ -25,7 +25,7 @@
  *   `--support-only` 为已退役支持包预检的兼容空操作（退出码 0）。
  * 退出码：0 通过 / 1 硬失败 / 2 用法错误。
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { homedir } from 'node:os'
@@ -81,12 +81,21 @@ export function resolveTargetApp(profileDir, explicitApp) {
   const fromEnv = process.env[TARGET_APP_ENV]
   if (fromEnv) return resolve(fromEnv)
   const resolved = resolve(profileDir)
-  const homeDir = dirname(dirname(resolved))
-  const inferred = TARGET_APP_BY_HOME_NAME.get(basename(homeDir))
-  if (inferred) return inferred
+  const candidates = [resolved]
+  try {
+    const real = realpathSync(resolved)
+    if (real !== resolved) candidates.push(real)
+  } catch {
+    // Keep lexical candidate when path does not exist yet.
+  }
+  for (const candidate of candidates) {
+    const homeDir = dirname(dirname(candidate))
+    const inferred = TARGET_APP_BY_HOME_NAME.get(basename(homeDir))
+    if (inferred) return inferred
+  }
   for (const [name, app] of TARGET_APP_BY_HOME_NAME) {
     const root = join(homedir(), name)
-    if (resolved === root || resolved.startsWith(root + sep)) return app
+    if (candidates.some(candidate => candidate === root || candidate.startsWith(root + sep))) return app
   }
   return null
 }

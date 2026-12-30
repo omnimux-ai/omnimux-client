@@ -1420,13 +1420,56 @@ describe('OmniMux Profile Target Selection Matrix', () => {
       assert.equal(customManifest.dependencies['omnimux-analytics'], undefined)
       assert.equal(existsSync(join(customProfile, '.materialize-snapshots', 'plugins', 'omnimux-analytics')), false)
 
-      // 5. Missing package.json fails with actionable Chinese message rather than raw ENOENT.
+      // 5. Missing package.json fails with actionable Chinese message rather than raw ENOENT (both non-kit and kit-dependent).
       const emptyProfile = join(nextHome, '.omnimux', 'profiles', 'empty_01')
       mkdirSync(emptyProfile, { recursive: true })
       writeFileSync(join(nextHome, '.omnimux', 'desktop-next.json'), JSON.stringify({ version: 1, active: 'empty_01' }))
       const missingManifest = runNext(['--prod', '--skip-build', 'omnimux-browser'])
       assert.notEqual(missingManifest.status, 0)
       assert.match(missingManifest.stderr, /目标 Profile 缺少 package\.json/)
+      const missingManifestKit = runNext(['--prod', '--skip-build', 'omnimux-workflow'])
+      assert.notEqual(missingManifestKit.status, 0)
+      assert.match(missingManifestKit.stderr, /目标 Profile 缺少 package\.json/)
+
+      // 6. Direct sync-stable.sh on a clean Desktop Next profile stays fail-closed (no bootstrap in sync-stable).
+      const directProfile = join(nextHome, '.omnimux', 'profiles', 'direct_01')
+      mkdirSync(directProfile, { recursive: true })
+      writeFileSync(join(nextHome, '.omnimux', 'desktop-next.json'), JSON.stringify({ version: 1, active: 'direct_01' }))
+      writeFileSync(join(directProfile, 'pnpm-workspace.yaml'), 'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n')
+      writeFileSync(join(directProfile, 'package.json'), JSON.stringify({
+        name: 'dsh-profile-direct',
+        private: true,
+        dependencies: {},
+        dsh: { desktopNextPlugins: 1, profile: { bundles: ['@deepseek-ai/dsh-base'] } },
+      }, null, 2) + '\n')
+      const directRes = spawnSync('bash', [join(nextRunner, 'scripts', 'sync-stable.sh'), '--prod', 'omnimux-workflow'], {
+        cwd: nextRunner,
+        encoding: 'utf8',
+        env: {
+          ...syncEnv({ HOME: nextHome, OMNIMUX_PLUGINS_DIR: nextPlugins, OMNIMUX_SYNC_VIA: 'internal' }),
+          PATH: nextGitPath,
+        },
+      })
+      assert.notEqual(directRes.status, 0)
+      assert.match(directRes.stderr, /缺少受管 dsh-ui-kit/)
+
+      // 7. Symlinked .materialize-snapshots/plugins under a clean Desktop Next profile is rejected before writing outside.
+      const symProfile = join(nextHome, '.omnimux', 'profiles', 'sym_01')
+      const outsideTarget = join(nextHome, 'outside-snapshots')
+      mkdirSync(outsideTarget, { recursive: true })
+      mkdirSync(join(symProfile, '.materialize-snapshots'), { recursive: true })
+      symlinkSync(outsideTarget, join(symProfile, '.materialize-snapshots', 'plugins'), 'dir')
+      writeFileSync(join(nextHome, '.omnimux', 'desktop-next.json'), JSON.stringify({ version: 1, active: 'sym_01' }))
+      writeFileSync(join(symProfile, 'package.json'), JSON.stringify({
+        name: 'dsh-profile-sym',
+        private: true,
+        dependencies: {},
+        dsh: { desktopNextPlugins: 1, profile: { bundles: ['@deepseek-ai/dsh-base'] } },
+      }, null, 2) + '\n')
+      const symRes = runNext(['--prod', '--skip-build', 'omnimux-workflow'])
+      assert.notEqual(symRes.status, 0)
+      assert.match(symRes.stderr, /缺少受管 dsh-ui-kit|不得为软链/)
+      assert.equal(existsSync(join(outsideTarget, 'dsh-ui-kit')), false)
     } finally {
       rmSync(nextHome, { recursive: true, force: true })
     }

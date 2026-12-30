@@ -10,7 +10,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PLUGINS_ROOT="${OMNIMUX_PLUGINS_DIR:-$REPO_ROOT/plugins}"
 PROD_HOME="${OMNIMUX_DOCTOR_HOME:-$HOME/.omnimux-dev}"
 source "$SCRIPT_DIR/resolve-omnimux-profile.sh"
-PROD_PROFILE="$(resolve_omnimux_profile_dir "$PROD_HOME")"
+PROD_PROFILE="$(resolve_omnimux_profile_dir "$PROD_HOME")" || exit 1
 PLUGINS=(omnimux omnimux-assets omnimux-products omnimux-market omnimux-workflow omnimux-inspiration omnimux-clip omnimux-video omnimux-analytics omnimux-social)
 fails=0
 warns=0

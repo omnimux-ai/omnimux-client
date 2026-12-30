@@ -124,23 +124,83 @@ describe('resolve_omnimux_profile_dir', () => {
     const target = join(home, '.omnimux')
     mkdirSync(join(target, 'profiles', 'omnimux'), { recursive: true })
     mkdirSync(join(target, 'profiles', 'desktop'), { recursive: true })
-    writeFileSync(join(target, 'profiles', 'omnimux', 'package.json'), '{"name":"legacy"}\n')
+    writeFileSync(join(target, 'profiles', 'omnimux', 'package.json'), JSON.stringify({
+      name: 'legacy',
+      dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } },
+    }) + '\n')
     writeFileSync(join(target, 'profiles', 'desktop', 'package.json'), '{"name":"desktop"}\n')
     const result = resolve(home, target)
     assert.equal(result.status, 0, result.stderr)
     assert.equal(result.stdout.trim(), join(target, 'profiles', 'omnimux'))
   })
 
-  it('honors desktop-next.json active profile selection over both omnimux and desktop', () => {
+  it('skips non-selectable legacy profiles/omnimux and chooses profiles/desktop when desktop-next.json is absent', () => {
+    for (const [label, content] of [
+      ['missing web bundles', JSON.stringify({ name: 'legacy', dsh: { profile: { bundles: ['@deepseek-ai/dsh-base'] } } })],
+      ['invalid json', '{ broken'],
+    ]) {
+      const home = fixture()
+      const target = join(home, '.omnimux')
+      mkdirSync(join(target, 'profiles', 'omnimux'), { recursive: true })
+      mkdirSync(join(target, 'profiles', 'desktop'), { recursive: true })
+      writeFileSync(join(target, 'profiles', 'omnimux', 'package.json'), content)
+      writeFileSync(join(target, 'profiles', 'desktop', 'package.json'), '{"name":"desktop"}\n')
+      const result = resolve(home, target)
+      assert.equal(result.status, 0, `${label}: ${result.stderr}`)
+      assert.equal(result.stdout.trim(), join(target, 'profiles', 'desktop'), label)
+    }
+  })
+
+  it('honors desktop-next.json active profile selection with optional UTF-8 BOM', () => {
     const home = fixture()
     const target = join(home, '.omnimux')
     mkdirSync(join(target, 'profiles', 'omnimux'), { recursive: true })
     mkdirSync(join(target, 'profiles', 'work_01'), { recursive: true })
-    writeFileSync(join(target, 'profiles', 'omnimux', 'package.json'), '{"name":"legacy"}\n')
-    writeFileSync(join(target, 'desktop-next.json'), JSON.stringify({ version: 1, active: 'work_01' }))
+    writeFileSync(join(target, 'profiles', 'omnimux', 'package.json'), JSON.stringify({
+      name: 'legacy',
+      dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } },
+    }) + '\n')
+    writeFileSync(join(target, 'desktop-next.json'), `\uFEFF${JSON.stringify({ version: 1, active: 'work_01' })}`)
     const result = resolve(home, target)
     assert.equal(result.status, 0, result.stderr)
     assert.equal(result.stdout.trim(), join(target, 'profiles', 'work_01'))
+  })
+
+  it('rejects symlinked profiles/ directory and symlinked profiles/<active> directory fail-closed', () => {
+    const home = fixture()
+    const devProfiles = join(home, '.omnimux-dev', 'profiles')
+    mkdirSync(join(devProfiles, 'omnimux'), { recursive: true })
+    const prodHome1 = join(home, '.omnimux')
+    mkdirSync(prodHome1, { recursive: true })
+    symlinkSync(devProfiles, join(prodHome1, 'profiles'), 'dir')
+    const res1 = resolve(home, prodHome1)
+    assert.notEqual(res1.status, 0)
+    assert.match(res1.stderr, /profiles 目录 必须是真实目录且不得为软链/)
+
+    const home2 = fixture()
+    const outsideProfile = join(home2, '.omnimux-dev', 'profiles', 'omnimux')
+    mkdirSync(outsideProfile, { recursive: true })
+    const prodHome2 = join(home2, '.omnimux')
+    mkdirSync(join(prodHome2, 'profiles'), { recursive: true })
+    symlinkSync(outsideProfile, join(prodHome2, 'profiles', 'desktop'), 'dir')
+    writeFileSync(join(prodHome2, 'desktop-next.json'), JSON.stringify({ version: 1, active: 'desktop' }))
+    const res2 = resolve(home2, prodHome2)
+    assert.notEqual(res2.status, 0)
+    assert.match(res2.stderr, /目标 Profile 目录 必须是真实目录且不得为软链/)
+  })
+
+  it('causes dev-doctor.sh to exit nonzero immediately on invalid desktop-next.json', () => {
+    const home = fixture()
+    const devHome = join(home, '.omnimux-dev')
+    mkdirSync(devHome, { recursive: true })
+    writeFileSync(join(devHome, 'desktop-next.json'), '{ invalid')
+    const res = spawnSync('bash', [join(root, 'scripts', 'dev-doctor.sh')], {
+      encoding: 'utf8',
+      env: { ...process.env, HOME: home, OMNIMUX_DOCTOR_HOME: devHome },
+    })
+    assert.notEqual(res.status, 0)
+    assert.match(res.stderr, /desktop-next\.json/)
+    assert.doesNotMatch(res.stdout, /== 1\./)
   })
 
   it('fails closed on invalid, reserved, traversal, malformed, or symlinked desktop-next.json', () => {
@@ -235,6 +295,30 @@ describe('Desktop Next clean profile and hub detection helpers', () => {
       dsh: { desktopNextPlugins: 1, profile: { bundles: [] } },
     }))
     assert.notEqual(runHelper(home, 'is_desktop_next_clean_profile', withKitDep).status, 0)
+
+    const withSymlinkSnap = join(home, 'with-symlink-snap')
+    const outsideSnap = join(home, 'outside-snap')
+    mkdirSync(outsideSnap, { recursive: true })
+    mkdirSync(withSymlinkSnap, { recursive: true })
+    symlinkSync(outsideSnap, join(withSymlinkSnap, '.materialize-snapshots'), 'dir')
+    writeFileSync(join(withSymlinkSnap, 'package.json'), JSON.stringify({
+      name: 'dsh-profile-desktop',
+      dependencies: {},
+      dsh: { desktopNextPlugins: 1, profile: { bundles: [] } },
+    }))
+    assert.notEqual(runHelper(home, 'is_desktop_next_clean_profile', withSymlinkSnap).status, 0)
+
+    const withSymlinkPlugins = join(home, 'with-symlink-plugins')
+    const outsidePlugins = join(home, 'outside-plugins')
+    mkdirSync(outsidePlugins, { recursive: true })
+    mkdirSync(join(withSymlinkPlugins, '.materialize-snapshots'), { recursive: true })
+    symlinkSync(outsidePlugins, join(withSymlinkPlugins, '.materialize-snapshots', 'plugins'), 'dir')
+    writeFileSync(join(withSymlinkPlugins, 'package.json'), JSON.stringify({
+      name: 'dsh-profile-desktop',
+      dependencies: {},
+      dsh: { desktopNextPlugins: 1, profile: { bundles: [] } },
+    }))
+    assert.notEqual(runHelper(home, 'is_desktop_next_clean_profile', withSymlinkPlugins).status, 0)
   })
 
   it('distinguishes bundled Desktop Next Hub from materialized or legacy Hub', () => {

@@ -59,3 +59,13 @@
 - 推翻条件：若在真实 `/Applications/OmniMux.app` 与临时隔离的 `profiles/desktop` 副本上实跑 `sync-to-app.sh --prod` 后，无法通过 `verify-profile-dependency-snapshots.mjs`、`verify-profile-preflight.mjs` 或版本提示与 `profiles.ts` 实际加载判定不一致，则回退并重审覆盖策略。
 - 最小实验：先通过新增 `resolve-omnimux-profile.test.mjs`、`check-prod-override-status.test.mjs` 与 Desktop Next 同步回归用例验证全部契约，再使用 `$TMPDIR` 下的真实 `profiles/desktop` 副本配合本机正式版应用完成端到端只读校验演练（不触碰真实 `~/.omnimux`）。
 - 原创与许可证声明：全部新增脚本与测试均为本仓原创实现，SemVer 比较算法对齐本仓 `app/dsh-desktop-next/src/omnimux-updater/semver.ts`，未引入第三方代码或外部资产。
+
+## 回归验证
+
+### 软链目录防护与评审修复回归
+
+- 输入范围：`~/.omnimux/profiles` 或 `~/.omnimux/profiles/desktop` 指向外部开发目录的软链、缺少 web 核心 bundle 或 JSON 损坏的旧版 `profiles/omnimux/package.json`、带 UTF-8 BOM 的 `desktop-next.json`、指向外部的 `.materialize-snapshots` / `.materialize-snapshots/plugins`、`dev-doctor.sh` 遇到非法 `desktop-next.json`、`check-prod-override-status.mjs` 遇到截断/越界/`unpacked`/原型链键 ASAR 与路径穿越包名，以及软链别名 Home。
+- 性质：软链 `profiles/` 或 `profiles/<active>` 在解析阶段即 fail-closed 报错阻断，不回落到 `development` 渠道；非可选旧版 `profiles/omnimux` 自动改选 `profiles/desktop`；ASAR 有界读取与 `node_modules` 版本比较准确安全；别名 Home 正确推导正式版应用路径。
+- 属性用例：`plugins/scripts/resolve-omnimux-profile.test.mjs`
+- 撤回后失败：仅撤回 `resolve-omnimux-profile.sh` 中对 `profiles 目录` 与 `目标 Profile 目录` 的 `assertRealDirectoryIfPresent` 检查后运行 `node --test --test-name-pattern="rejects symlinked profiles/" scripts/resolve-omnimux-profile.test.mjs`，用例失败（退出码 1，`AssertionError [ERR_ASSERTION]: Expected "actual" to be strictly unequal to: 0`）。
+- 恢复后通过：恢复 `assertRealDirectoryIfPresent` 后运行同一命令，1/1 用例通过，退出码为 0。

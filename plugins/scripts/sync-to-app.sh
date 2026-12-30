@@ -666,8 +666,14 @@ assert_managed_dsh_ui_kit_is_ready() {
   for PROFILE in "${TARGET_PROFILES[@]}"; do
     MANAGED_KIT_SOURCE="${PROFILE}/${MANAGED_DSH_UI_KIT_RELATIVE_PATH}"
     if [ ! -f "$MANAGED_KIT_SOURCE/package.json" ] || [ ! -f "$MANAGED_KIT_SOURCE/lib/index.js" ]; then
-      if [ ! -e "$MANAGED_KIT_SOURCE" ] && [ ! -L "$MANAGED_KIT_SOURCE" ] && is_desktop_next_clean_profile "$PROFILE"; then
-        continue
+      if [ ! -e "$MANAGED_KIT_SOURCE" ] && [ ! -L "$MANAGED_KIT_SOURCE" ]; then
+        if [ -L "$PROFILE/package.json" ] || [ ! -f "$PROFILE/package.json" ]; then
+          echo "✗ 目标 Profile 缺少 package.json: ${PROFILE}（请先启动一次对应版本的 OmniMux 初始化该 Profile）" >&2
+          return 1
+        fi
+        if is_desktop_next_clean_profile "$PROFILE"; then
+          continue
+        fi
       fi
       echo "✗ 缺少受管 dsh-ui-kit: ${MANAGED_KIT_SOURCE}；请先通过官方完整 profile rebuild 建立稳定源。" >&2
       return 1
@@ -699,11 +705,32 @@ restore_built_kit_artifacts() {
 }
 
 materialize_authoritative_dsh_ui_kit() {
-  local profile="$1" managed_kit parent temporary backup=''
+  local profile="$1" managed_kit parent snapshots_root temporary backup=''
   managed_kit="$(managed_dsh_ui_kit_dir "$profile")"
   parent="$(dirname "$managed_kit")"
+  snapshots_root="$(dirname "$parent")"
+  if [ -L "$snapshots_root" ] || { [ -e "$snapshots_root" ] && [ ! -d "$snapshots_root" ]; }; then
+    echo "❌ 受管快照目录不得为软链或非目录：${snapshots_root}。" >&2
+    return 1
+  fi
+  if [ -L "$parent" ] || { [ -e "$parent" ] && [ ! -d "$parent" ]; }; then
+    echo "❌ 受管快照目录不得为软链或非目录：${parent}。" >&2
+    return 1
+  fi
   if ! mkdir -p "$parent"; then
     echo "❌ 无法创建受管 dsh-ui-kit 父目录：${parent}。" >&2
+    return 1
+  fi
+  if ! node -e '
+const fs = require("node:fs")
+const path = require("node:path")
+const [profile, parent] = process.argv.slice(1)
+const profileReal = fs.realpathSync(profile)
+const parentReal = fs.realpathSync(parent)
+const rel = path.relative(profileReal, parentReal)
+if (!rel || rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)) process.exit(1)
+' "$profile" "$parent"; then
+    echo "❌ 受管 dsh-ui-kit 父目录越界或含软链：${parent}。" >&2
     return 1
   fi
   if ! temporary="$(mktemp -d "$parent/.dsh-ui-kit.next.XXXXXX")"; then
@@ -1143,7 +1170,7 @@ if [ "$HAS_PRODUCTION_TARGET" -eq 0 ]; then
     - 广播全同步: ./scripts/sync-to-app.sh --all
 EOF
 else
-  echo "  【正式版说明】请参考上方「正式版生效检查」确认哪些插件重启即生效、哪些受防旧覆盖保护。"
+  echo "  【正式版说明】如上方输出「正式版生效检查」，请据此确认哪些插件重启即生效、哪些受防旧覆盖保护。"
 fi
 cat <<'EOF'
   【多 Agent 并发与生效规则】

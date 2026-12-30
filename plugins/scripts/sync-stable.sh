@@ -247,7 +247,7 @@ fi
 
 for PROFILE in "${PROFILES[@]}"; do
   echo "== 同步目标 Profile: $PROFILE =="
-  if [ ! -f "$PROFILE/package.json" ]; then
+  if [ -L "$PROFILE/package.json" ] || [ ! -f "$PROFILE/package.json" ]; then
     echo "✗ 目标 Profile 缺少 package.json: ${PROFILE}（请先启动一次对应版本的 OmniMux 初始化该 Profile）" >&2
     exit 1
   fi
@@ -1139,7 +1139,9 @@ EOF
 
   if [ "$RELEASE_CHANNEL" = "production" ] && [ "${#PROFILE_TARGET_PLUGINS[@]}" -gt 0 ] && [ -f "$SCRIPT_ROOT/check-prod-override-status.mjs" ]; then
     profile_target_csv="$(IFS=,; printf '%s' "${PROFILE_TARGET_PLUGINS[*]}")"
-    node "$SCRIPT_ROOT/check-prod-override-status.mjs" "$PROFILE" "$profile_target_csv" || true
+    if ! node "$SCRIPT_ROOT/check-prod-override-status.mjs" "$PROFILE" "$profile_target_csv"; then
+      echo "⚠️ 正式版生效检查执行异常，跳过版本覆盖提示（物化本身已完成）。" >&2
+    fi
   fi
 done
 
