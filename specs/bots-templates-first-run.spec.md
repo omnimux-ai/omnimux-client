@@ -25,14 +25,14 @@
 
 | 分类 | 模板 ID | 名称 | 角色短标 | 头像 DNA | 主题色 | 默认只读起步 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 创作与选题 (`creative`) | `viral-script-editor` | 爆款脚本编导 | 脚本编导 | `g1:flame.headphones.none.focus` | `orange` | 是 |
-| 创作与选题 (`creative`) | `visual-art-director` | 视觉美术指导 | 美术指导 | `g1:cloud.sprout.scarf.sparkle` | `violet` | 是 |
-| 社媒与增长 (`social`) | `social-content-ops` | 社媒内容运营 | 社媒运营 | `g1:cat.antenna.none.curious` | `sky` | 是 |
-| 社媒与增长 (`social`) | `competitor-radar` | 竞品与爆款雷达 | 情报分析 | `g1:mecha.visor.none.focus` | `cyan` | 是 |
-| 电商与选品 (`commerce`) | `product-listing-copy` | 商品卖点与详情策划 | 电商策划 | `g1:chubby.glasses.bowtie.happy` | `green` | 是 |
-| 电商与选品 (`commerce`) | `store-review-analyst` | 评论口碑复盘官 | 口碑分析 | `g1:octo.none.stripe.curious` | `rose` | 是 |
-| 研发与效率 (`engineering`) | `repo-code-reviewer` | 代码评审与排障助手 | 代码评审 | `g1:horn.visor.cape.focus` | `cobalt` | 是 |
-| 研发与效率 (`engineering`) | `daily-brief-assistant` | 每日进度与待办整理 | 进度助理 | `g1:classic.halo.none.pill` | `blue` | 是 |
+| 创作选题 (`creative`) | `viral-script-editor` | 爆款脚本编导 | 脚本编导 | `g1:flame.headphones.none.focus` | `orange` | 是 |
+| 创作选题 (`creative`) | `visual-art-director` | 视觉美术指导 | 美术指导 | `g1:cloud.sprout.scarf.sparkle` | `violet` | 是 |
+| 社媒增长 (`social`) | `social-content-ops` | 社媒内容运营 | 社媒运营 | `g1:cat.antenna.none.curious` | `sky` | 是 |
+| 社媒增长 (`social`) | `competitor-radar` | 竞品与爆款雷达 | 情报分析 | `g1:mecha.visor.none.focus` | `cyan` | 是 |
+| 电商选品 (`commerce`) | `product-listing-copy` | 商品卖点与详情策划 | 电商策划 | `g1:chubby.glasses.bowtie.happy` | `green` | 是 |
+| 电商选品 (`commerce`) | `store-review-analyst` | 评论口碑复盘官 | 口碑分析 | `g1:octo.none.stripe.curious` | `rose` | 是 |
+| 研发效率 (`engineering`) | `repo-code-reviewer` | 代码评审与排障助手 | 代码评审 | `g1:horn.visor.cape.focus` | `cobalt` | 是 |
+| 研发效率 (`engineering`) | `daily-brief-assistant` | 每日进度与待办整理 | 进度助理 | `g1:classic.halo.none.pill` | `blue` | 是 |
 
 每套模板包含字段：`id`、`category`、`name`、`role`、`line`、`firstChat`、`avatar`、`color`、`watches`、`does`、`reports`、`example`（两行真实输出预览）、`readOnlyDefault`（默认 `true`），并提供以下纯函数：
 
@@ -46,13 +46,12 @@
 - 侧边栏 `+` 菜单保持既有 4 项精确不变：`['新建 Bot', '新建群聊', '新建分组', '团队设置']`，确保兼容既有侧边栏对齐测试。
 - 空态引导卡（`totalEntries === 0`）新增「从模板新建」入口，与「创建默认主 Bot」「自定义创建」并列。
 - `BotFormDialog` 在新建模式顶部增加精简「从场景模板选择」入口条，点击后打开 `BotTemplatesDialog`。
-- `BotTemplatesDialog` 采用左右双栏布局：
-  - 左侧：搜索输入框、分类筛选芯片（「全部」加 4 大类）、粘性分类标题与模板行列表；
-  - 右侧：模板头像、一句话简介、「盯什么 / 做什么 / 何时汇报」三要素、两行真实输出预览、「首次对话会做什么」、默认只读起步提示以及主按钮「使用此模板」；
-  - 顶栏提供「空白新建」按钮，切回无预填新建窗；
+- `BotTemplatesDialog` 采用无底栏左右双栏布局（顶栏左侧标题，右侧「空白新建」加分割线和关闭按钮）：
+  - 左侧：打开自动聚焦搜索框（`/` 快捷聚焦，有搜索词时 `Esc` 先清空再关闭），4 字分类筛选芯片（「全部」加 4 大类），粘性分类标题，列表行不重复展示角色胶囊，选中/悬停/聚焦行尾部露出快捷「使用」按钮，支持双击以及上下方向键切换、回车确认；
+  - 右侧：固定头部（滚动出现底分割线）含头像、名称与唯一角色徽章、分类、简介以及紧贴简介下方的「使用此模板」主按钮；下方滚动区依次为迷你对话输出预览卡（「在对话中」加两行真实样例）、「首次对话会做什么」、「职责摘要」（盯什么/做什么/何时汇报）与克制的只读起步提示；
   - 容器窄于 `840px`（含 `390px` 窄屏）时改为列表原地钻取详情，顶部提供「返回全部模板」按钮。
 - 选择模板后回到 `BotFormDialog` 并预填去重名称、角色短标、头像 DNA、主题色、可编辑定位描述与「默认只读起步」开关（默认开启，切换后即时同步边界约定预览）。
-- `BotFormDialog` 默认展示主字段（模板来源条、名称与角色、头像、定位与指令、工作目录、模型、默认只读起步开关），将思考强度、智能体预设、权限预设、附加目录、分组、初始简报、主 Bot 开关、隐私开关与主题色收进可折叠「高级配置」区域，不移除任何既有配置能力。
+- `BotFormDialog` 新建模式顶部模板来源条改为中性轻底，默认工作区模式下「工作目录」与「模型」并排显示并收紧间距，确保在 1366×786 高度下「设为团队主 Bot」和「默认只读起步」开关均位于首屏折线上方；低频参数保持收在可折叠「高级配置」中。
 
 ### 3. 首次启动引导（First Run）与状态契约
 
@@ -75,9 +74,11 @@
 - **自动退出 `firstRun`**：
   - 监听 `session/event` 中前景会话的 `turn/end`：通过 `source: { kind: BOTS_SOURCE_KIND, role: 'kickoff' }` 区分合成启动回合与用户首次真实消息回合。
   - 当用户首次消息对应的回合以非错误、非取消状态结束时，将 `bot.firstRun` 置为 `false` 并持久化；后续对话不再注入 `omnimux-bot-first-run`。
-- **首屏三步启动卡（`FirstRunBootCard`）**：
-  - 在 `bot.firstRun === true` 且启动状态处于 `pending`/`failed`（或尚未收到首条助手回复）时展示于前景会话顶部：依次呈现「创建 Bot」「准备会话与模型」「发出首句问候」。
-  - 失败时保留脱敏原因并提供一键「重新尝试」调用 `retryKickoff`。
+- **首屏附着式启动条（`FirstRunBootCard`）**：
+  - `.omx-task-dock` 对齐宿主 `--dsh-composer-card-max-width` 与 `--dsh-composer-side-clearance`，在仅渲染首次启动态时以 `calc(100% - 40px)` 内收贴合于输入框上方（`border-radius: 16px 16px 0 0` 并下嵌接缝），去掉重复头像、模板名徽章与紫色「准备中」胶囊。
+  - 准备态采用单行三步中性细线圆勾与正圆加载环（`corner-shape: round`）：「创建完成」「会话就绪」「正在发出首句问候」；窄屏（`<= 600px`）自动改为竖排。
+  - 失败态展示简洁告警图标、脱敏原因与右侧主按钮「重新尝试」调用 `retryKickoff`。
+  - 开场问候发出并结束生成后，彻底隐藏启动条，不再在输入框上方挂载常驻提示横幅（`firstRun: true` 仍由宿主维持至用户发送并完成首条真实消息）。
 
 ### 4. 视觉与文案规范
 
@@ -163,3 +164,14 @@
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/first-run.test.js`
 - 撤回后失败：在修复前的黑名单实现下运行 `node --test plugins/plugins/omnimux-bots/src/host/first-run.test.js`，`first-run tracker allows only user/retry sources and ignores DSH 0.4.0-rc.1 system-reminder user/message events` 在开场回合结束处断言 `completed` 为 `[]` 失败（实际返回 `['bot-dsh-v4']`）。
 - 恢复后通过：改用 `user`/`retry` 白名单实现后同一命令 9/9 通过（含 35/35 关联回归全部通过），退出码为 0。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-bots/src/client/templates-first-run.e2e.test.js` :: `FirstRunBootCard renders pending, failed with retryKickoff, compact sent hint, and hides after firstRun exits`
+  - 原断言：开场问候重试成功并处于 `sent` 空闲态时，页面渲染 `.omx-first-run-hint` 常驻提示条。
+  - 必须改的理由：用户确认对齐参考项目（Orca `NativeChatBotHomeScope`）和 Apple 桌面克制原则，开场问候完成后完全取消输入框上方的常驻提示条。
+  - 新期望证据：重命名后的用例 `FirstRunBootCard renders attached pending dock, failed retry, and disappears cleanly once kickoff finishes` 断言 `sent` 空闲态下 `.omx-first-run-hint`、`.omx-first-run-card` 与 `.omx-task-dock` 均为 `null`，宿主 `firstRun: true` 仍保留至用户发送并完成首条真实消息。
+- `plugins/plugins/omnimux-bots/src/client/templates-first-run.e2e.test.js` :: `FirstRunBootCard honors boolean sessionStatus.running and isolates retry errors across Bot switches`
+  - 原断言：`sessionStatus.running` 由 `true` 变为 `false` 后，页面渲染 `.omx-first-run-hint`。
+  - 必须改的理由：同上，开场问候完成后不再保留常驻提示条。
+  - 新期望证据：同一用例现断言 `running: false` 后 `.omx-first-run-card`、`.omx-first-run-hint` 与 `.omx-task-dock` 均为 `null`，其余布尔状态与跨 Bot 重试报错隔离断言全部保留并通过。

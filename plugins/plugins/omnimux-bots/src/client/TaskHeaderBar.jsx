@@ -15,7 +15,7 @@ import {
   workerDockPillGlyph,
 } from './worker-dock-helpers.js'
 import { ApprovalRejectEditor } from './AttentionInbox.jsx'
-import { FirstRunBootCard } from './FirstRunBootCard.jsx'
+import { FirstRunBootCard, shouldShowFirstRunBoot } from './FirstRunBootCard.jsx'
 import { focusFirstFocusable, isImeComposing, trapDialogFocus } from './a11y-helpers.js'
 import { TaskReportModal, errorKey } from './commands.jsx'
 import {
@@ -1061,11 +1061,21 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
     return undefined
   }, [dockOpen, hasWorkerDock, openSteerTaskId, displayedTasks.length, displayedWorks.length, rejectingId, approvalIdx, pausedIdx])
 
-  const showFirstRunCard = Boolean(match?.bot && !match.task && match.bot.firstRun === true)
+  const showFirstRunCard = Boolean(
+    match?.bot
+    && !match.task
+    && shouldShowFirstRunBoot(match.bot, snapshot.botActivity?.[match.bot.id], sessionStatus),
+  )
   if (!match || !snapshot) return null
   if (!showFirstRunCard && !hasWorkerDock && paused.length === 0 && approvals.length === 0) return null
 
   const readOnly = snapshot.readOnly === true
+  const attachedFirstRunOnly = showFirstRunCard
+    && !hasWorkerDock
+    && approvals.length === 0
+    && paused.length === 0
+    && !readOnly
+    && !actionError
   const botNameById = new Map(bots.map(b => [b.id, b.name]))
   const activeLang = typeof document !== 'undefined' ? document.documentElement?.lang : ''
   const runningCount = activeTasks.length + activeWorks.length
@@ -1131,7 +1141,11 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
     }
   }
 
-  return <section className="omx-task-dock" aria-label={t('taskDockLabel')}>
+  return <section
+    className="omx-task-dock"
+    aria-label={t('taskDockLabel')}
+    data-attached-only={attachedFirstRunOnly ? 'true' : undefined}
+  >
     {showFirstRunCard && (
       <FirstRunBootCard
         bot={match.bot}

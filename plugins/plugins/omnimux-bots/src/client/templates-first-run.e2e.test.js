@@ -232,7 +232,7 @@ test('empty onboard card opens template gallery, filters, prefills readOnlyStart
   assert.equal(dom.window.document.body.textContent.includes('·'), false)
 })
 
-test('FirstRunBootCard renders pending, failed with retryKickoff, compact sent hint, and hides after firstRun exits', async t => {
+test('FirstRunBootCard renders attached pending dock, failed retry, and disappears cleanly once kickoff finishes', async t => {
   const { dom, React, root, mod } = setupDom(t)
   const tZh = makeT(mod.zh)
   const retried = []
@@ -282,7 +282,9 @@ test('FirstRunBootCard renders pending, failed with retryKickoff, compact sent h
     }))
   })
 
-  // Pending state shows 3-step boot card
+  // Pending state shows compact attached 3-step boot dock (no duplicate header/badge echo)
+  const dock = dom.window.document.querySelector('.omx-task-dock')
+  assert.equal(dock?.getAttribute('data-attached-only'), 'true')
   assert.equal(dom.window.document.querySelector('.omx-first-run-card')?.getAttribute('data-omx-first-run-state'), 'pending')
   assert.equal(dom.window.document.querySelectorAll('.omx-first-run-step').length, 3)
 
@@ -303,11 +305,12 @@ test('FirstRunBootCard renders pending, failed with retryKickoff, compact sent h
   await React.act(async () => { await new Promise(r => setImmediate(r)) })
   assert.deepEqual(retried, ['b-1'])
 
-  // After retry succeeds (sent & idle), compact hint strip renders
-  assert.ok(dom.window.document.querySelector('.omx-first-run-hint'))
+  // After retry succeeds (sent & idle), dock vanishes completely with zero persistent hint banner
+  assert.equal(dom.window.document.querySelector('.omx-first-run-hint'), null)
   assert.equal(dom.window.document.querySelector('.omx-first-run-card'), null)
+  assert.equal(dom.window.document.querySelector('.omx-task-dock'), null)
 
-  // When firstRun exits, dock disappears completely
+  // When firstRun exits, dock remains absent
   await React.act(async () => {
     const prev = botsStore.get()
     botsStore.set({
@@ -387,10 +390,11 @@ test('FirstRunBootCard honors boolean sessionStatus.running and isolates retry e
   })
   assert.equal(dom.window.document.querySelector('.omx-first-run-card')?.getAttribute('data-omx-first-run-state'), 'pending')
 
-  // Once running flips false, compact hint replaces boot card
+  // Once running flips false, dock disappears completely without any persistent hint strip
   await React.act(async () => { statusStore.set(new Map([['s-gen', { running: false }]])) })
   assert.equal(dom.window.document.querySelector('.omx-first-run-card'), null)
-  assert.ok(dom.window.document.querySelector('.omx-first-run-hint'))
+  assert.equal(dom.window.document.querySelector('.omx-first-run-hint'), null)
+  assert.equal(dom.window.document.querySelector('.omx-task-dock'), null)
 
   // Trigger retry error on Bot A, then switch to Bot B -> error must not leak
   await React.act(async () => {
@@ -510,5 +514,63 @@ test('BotTemplatesDialog toggles narrow drilldown state and BotFormModal blocks 
   assert.ok(warn)
   assert.match(warn.textContent, /已有同名 Bot/)
   assert.equal(dialog.querySelector('button[type="submit"]').disabled, true)
+  assert.equal(dom.window.document.body.textContent.includes('·'), false)
+})
+
+test('BotTemplatesDialog supports keyboard navigation, Esc search reset, Enter/double-click/quick-use selection', async t => {
+  const { dom, React, root, mod } = setupDom(t)
+  const tZh = makeT(mod.zh)
+  const picked = []
+  let closed = 0
+
+  await React.act(async () => {
+    root.render(React.createElement(mod.BotTemplatesDialog, {
+      open: true,
+      t: tZh,
+      onSelectTemplate: tpl => picked.push(tpl.id),
+      onCreateBlank: () => {},
+      onClose: () => { closed += 1 },
+    }))
+  })
+
+  const frame = dom.window.document.querySelector('.omx-tpl-modal-frame')
+  assert.ok(frame)
+  // ArrowDown moves selection from viral-script-editor to visual-art-director
+  await React.act(async () => {
+    frame.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+  })
+  assert.equal(
+    dom.window.document.querySelector('[role="option"][aria-selected="true"]')?.getAttribute('data-tpl-id'),
+    'visual-art-director',
+  )
+
+  // Enter confirms currently selected template
+  await React.act(async () => {
+    frame.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  })
+  assert.deepEqual(picked, ['visual-art-director'])
+
+  // Escape clears non-empty search query instead of closing the dialog
+  const searchInput = dom.window.document.querySelector('.omx-tpl-search-input input')
+  await React.act(async () => { setNativeValue(dom.window, searchInput, '代码评审') })
+  assert.equal(searchInput.value, '代码评审')
+  await React.act(async () => {
+    searchInput.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  })
+  assert.equal(searchInput.value, '')
+  assert.equal(closed, 0)
+
+  // Quick-use button selects that specific row without closing via row toggle
+  const thirdRow = dom.window.document.querySelector('[role="option"][data-tpl-id="social-content-ops"]')
+  await React.act(async () => {
+    thirdRow.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true }))
+  })
+  const quickBtn = thirdRow.querySelector('.omx-tpl-row-use')
+  assert.ok(quickBtn)
+  await React.act(async () => { quickBtn.click() })
+  assert.deepEqual(picked, ['visual-art-director', 'social-content-ops', 'social-content-ops'])
+
+  // Role badge lives only in the right detail pane, never echoed inside list rows
+  assert.equal(dom.window.document.querySelectorAll('.omx-tpl-row [class*="Badge"]').length, 0)
   assert.equal(dom.window.document.body.textContent.includes('·'), false)
 })
