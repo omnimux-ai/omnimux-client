@@ -1,0 +1,368 @@
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { runInThisContext } from 'node:vm'
+import * as esbuild from 'esbuild'
+import { JSDOM } from 'jsdom'
+import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
+import { READ_ONLY_BOUNDARY_HEADING } from '../templates.js'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const repoRoot = join(here, '../../../..')
+const require = createRequire(import.meta.url)
+
+async function compileBundle() {
+  const katexCssStub = {
+    name: 'katex-css-stub',
+    setup(build) {
+      build.onResolve({ filter: /katex.*\.css$/ }, args => ({ path: args.path, namespace: 'katex-stub' }))
+      build.onLoad({ filter: /.*/, namespace: 'katex-stub' }, () => ({ contents: '', loader: 'js' }))
+    },
+  }
+  const result = await esbuild.build({
+    absWorkingDir: here,
+    stdin: {
+      contents: `
+        export { BotTree } from './tree.jsx'
+        export { BotTemplatesDialog } from './BotTemplatesDialog.jsx'
+        export { BotFormModal } from './commands.jsx'
+        export { TaskActionDock } from './TaskHeaderBar.jsx'
+        export { zh, en } from './locales.js'
+      `,
+      resolveDir: here,
+      loader: 'js',
+    },
+    bundle: true,
+    write: false,
+    format: 'cjs',
+    platform: 'browser',
+    jsx: 'automatic',
+    loader: { '.css': 'text', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' },
+    plugins: [dshPrimitivesForTest(), katexCssStub],
+    external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
+    nodePaths: [join(repoRoot, 'node_modules'), join(here, '../../node_modules')],
+    logLevel: 'silent',
+  })
+  return result.outputFiles[0].text
+}
+
+const BUNDLE_CODE = await compileBundle()
+
+const makeT = dict => (key, params) => {
+  const tpl = dict[key] ?? key
+  if (!params) return tpl
+  return String(tpl).replace(/\{(\w+)\}/g, (_m, k) => String(params[k] ?? ''))
+}
+
+function makeStore(initial) {
+  let state = initial
+  const listeners = new Set()
+  const useStore = selector => {
+    const React = require('react')
+    return React.useSyncExternalStore(
+      cb => { listeners.add(cb); return () => listeners.delete(cb) },
+      () => selector(state),
+    )
+  }
+  return {
+    useStore,
+    set(next) {
+      state = next
+      for (const cb of listeners) cb()
+    },
+    get: () => state,
+  }
+}
+
+function setupDom(t) {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+    url: 'http://127.0.0.1/',
+    pretendToBeVisual: true,
+  })
+  const prevGlobals = new Map()
+  const setGlobal = (key, val) => {
+    prevGlobals.set(key, Object.getOwnPropertyDescriptor(globalThis, key))
+    Object.defineProperty(globalThis, key, { value: val, configurable: true, writable: true })
+  }
+  dom.window.matchMedia = () => ({ matches: false, media: '', addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
+  dom.window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
+  dom.window.requestAnimationFrame = cb => setTimeout(cb, 0)
+  dom.window.cancelAnimationFrame = id => clearTimeout(id)
+  setGlobal('window', dom.window)
+  setGlobal('document', dom.window.document)
+  setGlobal('Element', dom.window.Element)
+  setGlobal('HTMLElement', dom.window.HTMLElement)
+  setGlobal('Node', dom.window.Node)
+  setGlobal('Event', dom.window.Event)
+  setGlobal('MouseEvent', dom.window.MouseEvent)
+  setGlobal('PointerEvent', dom.window.PointerEvent ?? dom.window.MouseEvent)
+  setGlobal('KeyboardEvent', dom.window.KeyboardEvent)
+  setGlobal('ResizeObserver', dom.window.ResizeObserver)
+  setGlobal('requestAnimationFrame', dom.window.requestAnimationFrame)
+  setGlobal('cancelAnimationFrame', dom.window.cancelAnimationFrame)
+  setGlobal('getComputedStyle', dom.window.getComputedStyle.bind(dom.window))
+  setGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+
+  const React = require('react')
+  const { createRoot } = require('react-dom/client')
+  const module = { exports: {} }
+  const fn = runInThisContext(`(function (require, module, exports) { ${BUNDLE_CODE}\n})`)
+  fn(require, module, module.exports)
+  const root = createRoot(dom.window.document.getElementById('root'))
+
+  t.after(async () => {
+    await React.act(async () => { root.unmount() })
+    dom.window.close()
+    for (const [key, desc] of prevGlobals.entries()) {
+      if (desc) Object.defineProperty(globalThis, key, desc)
+      else delete globalThis[key]
+    }
+  })
+
+  return { dom, React, root, mod: module.exports }
+}
+
+function setNativeValue(win, el, value) {
+  const proto = el.tagName === 'TEXTAREA' ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
+  setter.call(el, value)
+  el.dispatchEvent(new win.Event('input', { bubbles: true }))
+}
+
+test('empty onboard card opens template gallery, filters, prefills readOnlyStart form, validates duplicate names, and submits templateId + firstRun', async t => {
+  const { dom, React, root, mod } = setupDom(t)
+  const tZh = makeT(mod.zh)
+  const submitted = []
+
+  const botsStore = makeStore({
+    phase: 'ready',
+    bots: [],
+    mainBotIds: [],
+    sections: [],
+    rooms: [],
+    roomRows: [],
+    privateArchives: [],
+    prefs: {},
+    ownedSessionIds: [],
+    blockedSessionIds: [],
+    readOnly: false,
+    tasks: [],
+    works: [],
+    recentStoppedWorks: [],
+    pausedWorks: [],
+    waiting: {},
+    approvals: [],
+    botActivity: {},
+  })
+  const sessionsStore = makeStore({ ids: [], byId: {} })
+  const wsStore = makeStore({ items: [{ workspaceId: 'ws-team', title: 'Team' }] })
+  const statusStore = makeStore(new Map())
+
+  await React.act(async () => {
+    root.render(React.createElement(mod.BotTree, {
+      t: tZh,
+      wide: true,
+      useBots: botsStore.useStore,
+      useSessions: sessionsStore.useStore,
+      useWorkspaces: wsStore.useStore,
+      useSessionStatus: statusStore.useStore,
+      readCatalogs: async () => ({ models: [], agentPresets: [], permissions: { options: [] } }),
+      run: async payload => {
+        submitted.push(payload)
+        return { botId: 'bot-new', sessionId: 's-new' }
+      },
+      refresh: async () => {},
+      openSession: () => {},
+    }))
+  })
+
+  // Keep existing 2-button .omx-bot-onboard-actions untouched; template button lives in sibling row
+  const onboardBtns = [...dom.window.document.querySelectorAll('.omx-bot-onboard-actions button')]
+  assert.deepEqual(onboardBtns.map(b => b.textContent.trim()), ['创建默认主 Bot', '自定义创建'])
+  const tplEntryBtn = dom.window.document.querySelector('.omx-bot-onboard-template-btn')
+  assert.equal(tplEntryBtn?.textContent?.trim(), '从模板新建')
+
+  await React.act(async () => { tplEntryBtn.click() })
+  const socialChip = dom.window.document.querySelector('[data-tpl-category="social"]')
+  assert.ok(socialChip)
+  await React.act(async () => { socialChip.click() })
+  assert.equal(dom.window.document.querySelectorAll('[role="option"][data-tpl-id]').length, 2)
+
+  // Search narrows down to repo-code-reviewer across categories
+  const allChip = dom.window.document.querySelector('[data-tpl-category="all"]')
+  await React.act(async () => { allChip.click() })
+  const searchInput = dom.window.document.querySelector('.omx-tpl-search-input input')
+  await React.act(async () => { setNativeValue(dom.window, searchInput, '代码评审') })
+  const rows = [...dom.window.document.querySelectorAll('[role="option"][data-tpl-id]')]
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].getAttribute('data-tpl-id'), 'repo-code-reviewer')
+
+  // Select template -> opens prefilled BotFormModal
+  const useBtn = [...dom.window.document.querySelectorAll('button')].find(b => b.textContent.trim() === '使用此模板')
+  await React.act(async () => { useBtn.click() })
+
+  const formDialog = dom.window.document.querySelector('.omx-bot-form-dialog')
+  assert.ok(formDialog)
+  const nameInput = formDialog.querySelector('input[placeholder="输入 Bot 名称"]')
+  assert.equal(nameInput.value, '代码评审与排障助手')
+  const textarea = formDialog.querySelector('textarea')
+  assert.ok(textarea.value.includes(READ_ONLY_BOUNDARY_HEADING))
+
+  // Toggle readOnlyStart switch off then back on -> updates boundary section live
+  const roSwitch = formDialog.querySelector('[role="switch"][aria-label="默认只读起步"]')
+  assert.equal(roSwitch.getAttribute('aria-checked'), 'true')
+  await React.act(async () => { roSwitch.click() })
+  assert.equal(textarea.value.includes(READ_ONLY_BOUNDARY_HEADING), false)
+  await React.act(async () => { roSwitch.click() })
+  assert.equal(textarea.value.includes(READ_ONLY_BOUNDARY_HEADING), true)
+
+  // Submit sends templateId, firstRun, readOnlyStart
+  const submitBtn = formDialog.querySelector('button[type="submit"]')
+  assert.equal(submitBtn.disabled, false)
+  await React.act(async () => { submitBtn.click() })
+  await React.act(async () => { await new Promise(r => setImmediate(r)) })
+
+  assert.equal(submitted.length, 1)
+  assert.equal(submitted[0].action, 'createBot')
+  assert.equal(submitted[0].templateId, 'repo-code-reviewer')
+  assert.equal(submitted[0].firstRun, true)
+  assert.equal(submitted[0].readOnlyStart, true)
+  assert.equal(dom.window.document.body.textContent.includes('·'), false)
+})
+
+test('FirstRunBootCard renders pending, failed with retryKickoff, compact sent hint, and hides after firstRun exits', async t => {
+  const { dom, React, root, mod } = setupDom(t)
+  const tZh = makeT(mod.zh)
+  const retried = []
+
+  const botsStore = makeStore({
+    phase: 'ready',
+    bots: [{
+      id: 'b-1',
+      name: '爆款脚本编导',
+      sessionId: 's-1',
+      templateId: 'viral-script-editor',
+      color: 'orange',
+      firstRun: true,
+      firstRunKickoff: { status: 'pending', requestId: 'kickoff:b-1:1', updatedAt: 1 },
+      segments: [],
+      tasks: [],
+    }],
+    mainBotIds: ['b-1'],
+    sections: [],
+    rooms: [],
+    approvals: [],
+    pausedWorks: [],
+    tasks: [],
+    works: [],
+    botActivity: {},
+    readOnly: false,
+  })
+  const botsClient = {
+    subscribe: () => () => {},
+    getSnapshot: () => botsStore.get(),
+    retryKickoff: async (botId) => {
+      retried.push(botId)
+      const prev = botsStore.get()
+      botsStore.set({
+        ...prev,
+        bots: prev.bots.map(b => b.id === botId ? { ...b, firstRunKickoff: { status: 'sent', requestId: 'kickoff:b-1:2', updatedAt: 2 } } : b),
+      })
+    },
+  }
+
+  await React.act(async () => {
+    root.render(React.createElement(mod.TaskActionDock, {
+      t: tZh,
+      sessionId: 's-1',
+      useBots: botsStore.useStore,
+      botsClient,
+    }))
+  })
+
+  // Pending state shows 3-step boot card
+  assert.equal(dom.window.document.querySelector('.omx-first-run-card')?.getAttribute('data-omx-first-run-state'), 'pending')
+  assert.equal(dom.window.document.querySelectorAll('.omx-first-run-step').length, 3)
+
+  // Failed state shows sanitized error and Retry button
+  await React.act(async () => {
+    const prev = botsStore.get()
+    botsStore.set({
+      ...prev,
+      bots: [{ ...prev.bots[0], firstRunKickoff: { status: 'failed', error: '模型凭据校验超时', requestId: 'kickoff:b-1:1', updatedAt: 2 } }],
+    })
+  })
+  const failedCard = dom.window.document.querySelector('.omx-first-run-card')
+  assert.equal(failedCard?.getAttribute('data-omx-first-run-state'), 'failed')
+  assert.match(failedCard.textContent, /模型凭据校验超时/)
+
+  const retryBtn = [...failedCard.querySelectorAll('button')].find(b => b.textContent.trim() === '重新尝试')
+  await React.act(async () => { retryBtn.click() })
+  await React.act(async () => { await new Promise(r => setImmediate(r)) })
+  assert.deepEqual(retried, ['b-1'])
+
+  // After retry succeeds (sent & idle), compact hint strip renders
+  assert.ok(dom.window.document.querySelector('.omx-first-run-hint'))
+  assert.equal(dom.window.document.querySelector('.omx-first-run-card'), null)
+
+  // When firstRun exits, dock disappears completely
+  await React.act(async () => {
+    const prev = botsStore.get()
+    botsStore.set({
+      ...prev,
+      bots: [{ ...prev.bots[0], firstRun: false }],
+    })
+  })
+  assert.equal(dom.window.document.querySelector('.omx-task-dock'), null)
+  assert.equal(dom.window.document.body.textContent.includes('·'), false)
+})
+
+test('BotTemplatesDialog toggles narrow drilldown state and BotFormModal blocks duplicate Bot names', async t => {
+  const { dom, React, root, mod } = setupDom(t)
+  const tZh = makeT(mod.zh)
+
+  // Narrow-screen drilldown toggles data-drill between list and detail
+  await React.act(async () => {
+    root.render(React.createElement(mod.BotTemplatesDialog, {
+      open: true,
+      existingBots: [{ id: 'b-existing', name: '爆款脚本编导' }],
+      t: tZh,
+      onSelectTemplate: () => {},
+      onCreateBlank: () => {},
+      onClose: () => {},
+    }))
+  })
+  const shell = dom.window.document.querySelector('.omx-tpl-shell')
+  assert.equal(shell?.getAttribute('data-drill'), 'list')
+  const firstOption = dom.window.document.querySelector('[role="option"][data-tpl-id="viral-script-editor"]')
+  await React.act(async () => { firstOption.click() })
+  assert.equal(shell?.getAttribute('data-drill'), 'detail')
+  const backBtn = dom.window.document.querySelector('.omx-tpl-back-btn')
+  await React.act(async () => { backBtn.click() })
+  assert.equal(shell?.getAttribute('data-drill'), 'list')
+
+  // Duplicate Bot name validation blocks submit with inline warning
+  await React.act(async () => {
+    root.render(React.createElement(mod.BotFormModal, {
+      open: true,
+      mode: 'create',
+      bots: [{ id: 'b-existing', name: '主助理', sessionId: 's-1', segments: [], tasks: [] }],
+      workspaces: [{ value: 'ws-team', label: 'Team' }],
+      readCatalogs: async () => ({ models: [], agentPresets: [], permissions: { options: [] } }),
+      run: async () => ({ botId: 'b-new', sessionId: 's-new' }),
+      t: tZh,
+      onClose: () => {},
+      onSaved: () => {},
+    }))
+  })
+  const dialog = dom.window.document.querySelector('.omx-bot-form-dialog')
+  const nameInput = dialog.querySelector('input[placeholder="输入 Bot 名称"]')
+  await React.act(async () => { setNativeValue(dom.window, nameInput, '主助理') })
+  const warn = dialog.querySelector('.omx-bot-inline-warn')
+  assert.ok(warn)
+  assert.match(warn.textContent, /已有同名 Bot/)
+  assert.equal(dialog.querySelector('button[type="submit"]').disabled, true)
+  assert.equal(dom.window.document.body.textContent.includes('·'), false)
+})

@@ -14,8 +14,14 @@ import {
   SECTION_COLORS,
   SECTION_NAME_MAX,
 } from '../protocol.js'
-import { encodeAvatarShape, randomAvatarDna, resolveAvatarDna } from '../avatar.js'
-import { AvatarPicker } from './avatar-art.jsx'
+import { encodeAvatarShape, parseAvatarShape, randomAvatarDna, resolveAvatarDna } from '../avatar.js'
+import {
+  applyReadOnlyBoundary,
+  buildTemplateInstructions,
+  dedupeBotName,
+  localizeTemplate,
+} from '../templates.js'
+import { AvatarPicker, BotAvatar } from './avatar-art.jsx'
 import { buildModelOptions } from './model-options.js'
 import { PermissionPicker } from './PermissionPicker.jsx'
 import { isNeverPermissionPreset } from './store.js'
@@ -126,6 +132,10 @@ export function BotFormModal({
   mode = 'create',
   bot,
   defaultSectionId = '',
+  initialTemplate = null,
+  onOpenTemplates,
+  onClearTemplate,
+  lang,
   isMain = false,
   hasOtherMain = false,
   hasAnyBot = false,
@@ -140,6 +150,10 @@ export function BotFormModal({
   onSaved,
 }) {
   const isEdit = mode === 'edit' && Boolean(bot)
+  const activeLang = lang ?? (typeof document !== 'undefined' ? document.documentElement?.lang : 'zh')
+  const [selectedTemplate, setSelectedTemplate] = useState(() => (!isEdit && initialTemplate ? initialTemplate : null))
+  const [readOnlyStart, setReadOnlyStart] = useState(() => (!isEdit && Boolean(initialTemplate?.readOnlyDefault)))
+  const initialTplLocalized = !isEdit && initialTemplate ? localizeTemplate(initialTemplate, activeLang) : null
   const formId = useId()
   const workspaceField = useId()
   const modelField = useId()
@@ -164,19 +178,31 @@ export function BotFormModal({
     ? (normalizeWorkspaces(workspaces)[0]?.value ?? '__custom__')
     : (bot?.workspaceId ?? '__custom__')
 
-  const [name, setName] = useState(isEdit ? (bot.name ?? '') : '')
-  const [role, setRole] = useState(isEdit ? (bot.role ?? '') : '')
+  const [name, setName] = useState(
+    isEdit ? (bot.name ?? '') : (initialTplLocalized ? dedupeBotName(initialTplLocalized.name, bots) : ''),
+  )
+  const [role, setRole] = useState(
+    isEdit ? (bot.role ?? '') : (initialTplLocalized?.role ?? ''),
+  )
   const [workspaceChoice, setWorkspaceChoice] = useState(initialWorkspace)
   const [workDir, setWorkDir] = useState(isEdit ? (bot.workDir ?? '') : '')
   const [extraDirs, setExtraDirs] = useState(isEdit ? [...(bot.extraDirs ?? [])] : [])
   const [extraDirInput, setExtraDirInput] = useState('')
-  const [instructions, setInstructions] = useState(isEdit ? (bot.instructions ?? '') : '')
+  const [instructions, setInstructions] = useState(
+    isEdit
+      ? (bot.instructions ?? '')
+      : (initialTemplate ? buildTemplateInstructions(initialTemplate, { readOnlyStart: initialTemplate.readOnlyDefault !== false, lang: activeLang }) : ''),
+  )
   const [model, setModel] = useState(isEdit ? (bot.model ?? '') : '')
   const [effort, setEffort] = useState(isEdit ? (bot.effort ?? '') : '')
   const [agentPreset, setAgentPreset] = useState(isEdit ? (bot.agentPreset ?? '') : '')
   const [permission, setPermission] = useState(isEdit ? (bot.permission ?? '') : '')
-  const [color, setColor] = useState(isEdit ? (bot.color ?? 'green') : 'green')
-  const [avatarDna, setAvatarDna] = useState(() => (isEdit ? resolveAvatarDna(bot) : randomAvatarDna()))
+  const [color, setColor] = useState(isEdit ? (bot.color ?? 'green') : (initialTemplate?.color ?? 'green'))
+  const [avatarDna, setAvatarDna] = useState(() => (
+    isEdit
+      ? resolveAvatarDna(bot)
+      : (initialTemplate ? (parseAvatarShape(initialTemplate.avatar) ?? randomAvatarDna()) : randomAvatarDna())
+  ))
   const [avatarTab, setAvatarTab] = useState('variant')
   // Compared at submit time so an avatar changed elsewhere while this dialog is open is never overwritten by a stale value.
   const initialAvatarShape = useRef(isEdit ? encodeAvatarShape(resolveAvatarDna(bot)) : undefined)
@@ -297,11 +323,49 @@ export function BotFormModal({
     ? t('privacyFirstBotBlocked')
     : (editPrivateBlocker ?? t('privacyBoundaryHint'))
 
+  const appliedTemplateIdRef = useRef(!isEdit && initialTemplate ? initialTemplate.id : null)
+  useEffect(() => {
+    if (isEdit) return
+    const nextId = initialTemplate?.id ?? null
+    if (appliedTemplateIdRef.current === nextId) return
+    appliedTemplateIdRef.current = nextId
+    setSelectedTemplate(initialTemplate ?? null)
+    if (initialTemplate) {
+      const loc = localizeTemplate(initialTemplate, activeLang)
+      const nextReadOnly = initialTemplate.readOnlyDefault !== false
+      setName(dedupeBotName(loc.name, bots))
+      setRole(loc.role)
+      setColor(initialTemplate.color)
+      setAvatarDna(parseAvatarShape(initialTemplate.avatar) ?? randomAvatarDna())
+      setReadOnlyStart(nextReadOnly)
+      setInstructions(buildTemplateInstructions(initialTemplate, { readOnlyStart: nextReadOnly, lang: activeLang }))
+    }
+  }, [isEdit, initialTemplate, activeLang, bots])
+
+  function handleReadOnlyStartToggle(next) {
+    setReadOnlyStart(next)
+    setInstructions(prev => applyReadOnlyBoundary(prev, next, { lang: activeLang }))
+  }
+
+  function handleClearSelectedTemplate() {
+    appliedTemplateIdRef.current = null
+    setSelectedTemplate(null)
+    setReadOnlyStart(false)
+    setInstructions(prev => applyReadOnlyBoundary(prev, false, { lang: activeLang }))
+    onClearTemplate?.()
+  }
+
   const customDirMode = !isEdit && (isPrivate || workspaceChoice === '__custom__')
   const hasDirForCreate = customDirMode ? workDir.trim() !== '' : Boolean(workspaceChoice)
   const hasDirForEdit = isPrivate ? workDir.trim() !== '' : (workDir.trim() !== '' || Boolean(bot?.workspaceId))
   const validSection = sectionChoice !== '__new__' || newSectionName.trim() !== ''
-  const canSave = name.trim() !== '' && (isEdit ? hasDirForEdit : hasDirForCreate) && validSection
+  const trimmedName = name.trim()
+  const duplicateName = Boolean(
+    trimmedName && (bots ?? []).some(entry => (
+      entry?.id !== bot?.id && String(entry?.name ?? '').trim().toLowerCase() === trimmedName.toLowerCase()
+    )),
+  )
+  const canSave = trimmedName !== '' && !duplicateName && (isEdit ? hasDirForEdit : hasDirForCreate) && validSection
   const soleMainLocked = isEdit && isMain && !hasOtherMain
   const mainSwitchDisabled = busy || isPrivate || soleMainLocked
 
@@ -384,6 +448,9 @@ export function BotFormModal({
         ...(!isPrivate && main ? { main: true } : {}),
         ...(isPrivate ? { private: true } : {}),
         ...(brief.trim() ? { brief: brief.trim() } : {}),
+        firstRun: true,
+        ...(selectedTemplate ? { templateId: selectedTemplate.id } : {}),
+        ...(readOnlyStart ? { readOnlyStart: true } : {}),
       }
       void submit({ primary }, result => onSaved?.(result))
       return
@@ -438,6 +505,38 @@ export function BotFormModal({
     </div>}
   >
     <form id={formId} className="omx-bot-form" onSubmit={handleSubmit}>
+      {!isEdit && typeof onOpenTemplates === 'function' && (
+        <div className="omx-bot-template-banner" data-has-template={selectedTemplate ? 'true' : 'false'}>
+          {selectedTemplate ? (() => {
+            const loc = localizeTemplate(selectedTemplate, activeLang)
+            return <>
+              <div className="omx-bot-template-banner-info">
+                <span className="omx-bot-avatar-tile omx-bot-template-banner-avatar" data-color={selectedTemplate.color}>
+                  <BotAvatar bot={{ id: `tpl:${selectedTemplate.id}`, color: selectedTemplate.color }} dna={parseAvatarShape(selectedTemplate.avatar) ?? undefined} size={20} />
+                </span>
+                <span className="omx-bot-template-banner-text">
+                  <span className="omx-bot-template-banner-label">{t('appliedTemplateLabel')}</span>
+                  <span className="omx-bot-template-banner-name">{loc.name}</span>
+                </span>
+              </div>
+              <div className="omx-bot-template-banner-actions">
+                <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={onOpenTemplates}>
+                  {t('switchTemplate')}
+                </Button>
+                <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={handleClearSelectedTemplate}>
+                  {t('clearTemplate')}
+                </Button>
+              </div>
+            </>
+          })() : <>
+            <span className="omx-bot-template-banner-hint">{t('createFromTemplateBanner')}</span>
+            <Button type="button" size="xs" variant="outline" disabled={busy} onClick={onOpenTemplates}>
+              {t('browseTemplates')}
+            </Button>
+          </>}
+        </div>
+      )}
+
       <div className="omx-bot-form-grid">
         <InputField
           label={t('name')}
@@ -457,6 +556,11 @@ export function BotFormModal({
           onChange={event => setRole(event.target.value)}
         />
       </div>
+      {duplicateName && (
+        <p className="omx-bot-inline-warn" role="alert">
+          {t('duplicateBotNameHint', { name: trimmedName })}
+        </p>
+      )}
 
       <div className="omx-bot-field">
         <span className="omx-bot-field-label">{t('avatar')}</span>
@@ -544,54 +648,88 @@ export function BotFormModal({
         <p className="omx-local-cli-disclosure" role="note">{t('privateLocalCliDisclosure')}</p>
       )}
 
-      <div className="omx-bot-field">
-        <span className="omx-bot-field-label">{t('color')}</span>
-        <div className="omx-bot-swatches" role="group" aria-label={t('color')}>
-          {DEFAULT_BOT_COLORS.map(swatch => (
-            <Button
-              key={swatch}
-              size="xs"
-              variant="ghost"
-              className="omx-bot-swatch"
-              data-color={swatch}
-              aria-label={t('colorLabel', { color: swatch })}
-              aria-pressed={color === swatch}
-              disabled={busy}
-              onClick={() => setColor(swatch)}
-            />
-          ))}
+      {!isEdit && <>
+        <div className="omx-bot-switch-row">
+          <div className="omx-bot-switch-meta">
+            <span className="omx-bot-switch-title">{t('mainBot')}</span>
+            <span className="omx-bot-switch-hint">
+              {isPrivate
+                ? t('privacyMainDisabledHint')
+                : (soleMainLocked ? t('mainBotSoleHint') : t('mainBotHint'))}
+            </span>
+          </div>
+          <Switch
+            checked={main}
+            onChange={setMain}
+            label={t('mainBot')}
+            disabled={mainSwitchDisabled}
+          />
         </div>
-      </div>
 
-      <div className="omx-bot-switch-row">
-        <div className="omx-bot-switch-meta">
-          <span className="omx-bot-switch-title">{t('mainBot')}</span>
-          <span className="omx-bot-switch-hint">
-            {isPrivate
-              ? t('privacyMainDisabledHint')
-              : (soleMainLocked ? t('mainBotSoleHint') : t('mainBotHint'))}
-          </span>
+        <div className="omx-bot-switch-row omx-bot-readonly-start-row">
+          <div className="omx-bot-switch-meta">
+            <span className="omx-bot-switch-title">{t('readOnlyStartTitle')}</span>
+            <span className="omx-bot-switch-hint">{t('readOnlyStartHint')}</span>
+          </div>
+          <Switch
+            checked={readOnlyStart}
+            onChange={handleReadOnlyStartToggle}
+            label={t('readOnlyStartTitle')}
+            disabled={busy}
+          />
         </div>
-        <Switch
-          checked={main}
-          onChange={setMain}
-          label={t('mainBot')}
-          disabled={mainSwitchDisabled}
-        />
-      </div>
+      </>}
 
-      <div className="omx-bot-switch-row">
-        <div className="omx-bot-switch-meta">
-          <span className="omx-bot-switch-title">{t('privacyMode')}</span>
-          <span className="omx-bot-switch-hint">{privateSwitchHint}</span>
+      {isEdit && <>
+        <div className="omx-bot-field">
+          <span className="omx-bot-field-label">{t('color')}</span>
+          <div className="omx-bot-swatches" role="group" aria-label={t('color')}>
+            {DEFAULT_BOT_COLORS.map(swatch => (
+              <Button
+                key={swatch}
+                size="xs"
+                variant="ghost"
+                className="omx-bot-swatch"
+                data-color={swatch}
+                aria-label={t('colorLabel', { color: swatch })}
+                aria-pressed={color === swatch}
+                disabled={busy}
+                onClick={() => setColor(swatch)}
+              />
+            ))}
+          </div>
         </div>
-        <Switch
-          checked={isPrivate}
-          onChange={handlePrivateToggle}
-          label={t('privacyMode')}
-          disabled={privateSwitchDisabled}
-        />
-      </div>
+
+        <div className="omx-bot-switch-row">
+          <div className="omx-bot-switch-meta">
+            <span className="omx-bot-switch-title">{t('mainBot')}</span>
+            <span className="omx-bot-switch-hint">
+              {isPrivate
+                ? t('privacyMainDisabledHint')
+                : (soleMainLocked ? t('mainBotSoleHint') : t('mainBotHint'))}
+            </span>
+          </div>
+          <Switch
+            checked={main}
+            onChange={setMain}
+            label={t('mainBot')}
+            disabled={mainSwitchDisabled}
+          />
+        </div>
+
+        <div className="omx-bot-switch-row">
+          <div className="omx-bot-switch-meta">
+            <span className="omx-bot-switch-title">{t('privacyMode')}</span>
+            <span className="omx-bot-switch-hint">{privateSwitchHint}</span>
+          </div>
+          <Switch
+            checked={isPrivate}
+            onChange={handlePrivateToggle}
+            label={t('privacyMode')}
+            disabled={privateSwitchDisabled}
+          />
+        </div>
+      </>}
 
       <Button
         type="button"
@@ -606,6 +744,40 @@ export function BotFormModal({
       </Button>
 
       <div className="omx-bot-advanced-panel" hidden={!advancedOpen}>
+        {!isEdit && <>
+          <div className="omx-bot-field">
+            <span className="omx-bot-field-label">{t('color')}</span>
+            <div className="omx-bot-swatches" role="group" aria-label={t('color')}>
+              {DEFAULT_BOT_COLORS.map(swatch => (
+                <Button
+                  key={swatch}
+                  size="xs"
+                  variant="ghost"
+                  className="omx-bot-swatch"
+                  data-color={swatch}
+                  aria-label={t('colorLabel', { color: swatch })}
+                  aria-pressed={color === swatch}
+                  disabled={busy}
+                  onClick={() => setColor(swatch)}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="omx-bot-switch-row">
+            <div className="omx-bot-switch-meta">
+              <span className="omx-bot-switch-title">{t('privacyMode')}</span>
+              <span className="omx-bot-switch-hint">{privateSwitchHint}</span>
+            </div>
+            <Switch
+              checked={isPrivate}
+              onChange={handlePrivateToggle}
+              label={t('privacyMode')}
+              disabled={privateSwitchDisabled}
+            />
+          </div>
+        </>}
+
         <div className="omx-bot-form-grid">
           {!hideEffort && <div className="omx-bot-field">
             <label className="omx-bot-field-label" htmlFor={effortField}>{t('effort')}</label>

@@ -8,6 +8,8 @@ import {
   SECTION_NAME_MAX,
 } from '../protocol.js'
 import { avatarFromSeed, encodeAvatarShape, parseAvatarShape } from '../avatar.js'
+import { applyReadOnlyBoundary, botTemplate, buildTemplateInstructions, templateKickoffText } from '../templates.js'
+import { SOURCE_KIND } from '../vendor/context-messages.js'
 import { nameProblem } from '../vendor/mentions.js'
 import { foregroundAddress, isActiveTask, ownChatSessions, retiredTaskSessionIds } from '../vendor/threads.js'
 import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir, realBeyond, unquote } from './folders.js'
@@ -23,6 +25,18 @@ function currentColor(color) {
 
 function isValidColor(color) {
   return typeof color === 'string' && (DEFAULT_BOT_COLORS.includes(color) || /^#[0-9a-f]{6}$/i.test(color))
+}
+
+function sanitizeKickoffError(err) {
+  return String(err?.message || err?.code || 'Kickoff delivery failed')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 300)
+}
+
+function mintKickoffRequestId(botId, seed) {
+  const cleanSeed = String(seed ?? 'kickoff').replace(/[^a-zA-Z0-9_.:-]/g, '-').slice(0, 80)
+  return `kickoff:${botId}:${cleanSeed}`.slice(0, 160)
 }
 
 // Normalizes an avatar input (a `g1:` code string or `{ shape }`) to the stored
@@ -228,6 +242,28 @@ export function createRosterService(ctx, {
       if (isPrivate && input.main === true) {
         throw new BotError('forbidden', 'A private Bot cannot be a Main Bot.')
       }
+      let template
+      if (input.templateId !== undefined) {
+        template = botTemplate(input.templateId)
+        if (!template) {
+          throw new BotError('invalid', `Unknown Bot template "${String(input.templateId).slice(0, 64)}".`)
+        }
+      }
+      const enableFirstRun = input.firstRun === true || Boolean(template)
+      const effectiveRole = input.role !== undefined ? input.role : template?.role
+      const effectiveColorInput = input.color !== undefined ? input.color : template?.color
+      const effectiveAvatarInput = input.avatar !== undefined
+        ? input.avatar
+        : (template ? { shape: template.avatar } : undefined)
+      const effectiveReadOnlyStart = input.readOnlyStart !== undefined
+        ? input.readOnlyStart === true
+        : Boolean(template?.readOnlyDefault)
+      const baseInstructions = input.instructions !== undefined
+        ? String(input.instructions).trim()
+        : (template ? buildTemplateInstructions(template, { readOnlyStart: effectiveReadOnlyStart }) : undefined)
+      const effectiveInstructions = baseInstructions !== undefined
+        ? (input.readOnlyStart === true ? applyReadOnlyBoundary(baseInstructions, true) : baseInstructions)
+        : (input.readOnlyStart === true ? applyReadOnlyBoundary('', true) : undefined)
       const presetId = isBotActor
         ? undefined
         : (input.agentPreset === undefined || input.agentPreset === null || input.agentPreset === ''
@@ -290,7 +326,7 @@ export function createRosterService(ctx, {
       const sessionId = mintId('session-bot')
       const sessionCwd = finalWorkDir ?? (!isPrivate && input.workspaceId === undefined ? getTeamDir?.() : undefined)
       // Validate before provisioning so a malformed code can never leave an orphan session behind.
-      const avatar = input.avatar ? cleanAvatarInput(input.avatar) : { shape: encodeAvatarShape(avatarFromSeed(botId)) }
+      const avatar = effectiveAvatarInput ? cleanAvatarInput(effectiveAvatarInput) : { shape: encodeAvatarShape(avatarFromSeed(botId)) }
       const checkWorkspaceBinding = await provisionSession(ctx, {
         getState,
         sessionId,
@@ -301,10 +337,10 @@ export function createRosterService(ctx, {
         agentPreset: effectivePresetId,
       })
 
-      const hasV2Metadata = input.role !== undefined
-        || input.instructions !== undefined
-        || input.color !== undefined
-        || input.avatar !== undefined
+      const hasV2Metadata = effectiveRole !== undefined
+        || effectiveInstructions !== undefined
+        || effectiveColorInput !== undefined
+        || effectiveAvatarInput !== undefined
         || modelRef !== undefined
         || effortId !== undefined
         || effectivePresetId !== undefined
@@ -317,8 +353,12 @@ export function createRosterService(ctx, {
         || input.createdBy !== undefined
         || input.brief !== undefined
         || input.main !== undefined
+        || input.templateId !== undefined
+        || input.firstRun !== undefined
+        || input.readOnlyStart !== undefined
 
-      const color = isValidColor(currentColor(input.color)) ? currentColor(input.color) : undefined
+      const color = isValidColor(currentColor(effectiveColorInput)) ? currentColor(effectiveColorInput) : undefined
+      const kickoffRequestId = enableFirstRun ? mintKickoffRequestId(botId, input.requestId ?? mintId('kickoff')) : undefined
 
       const nextBot = {
         id: botId,
@@ -328,8 +368,8 @@ export function createRosterService(ctx, {
         sessionId,
         segments: [],
         tasks: [],
-        ...(input.role !== undefined ? { role: String(input.role).trim().slice(0, BOT_ROLE_MAX) } : {}),
-        ...(input.instructions !== undefined ? { instructions: String(input.instructions).trim() } : {}),
+        ...(effectiveRole !== undefined ? { role: String(effectiveRole).trim().slice(0, BOT_ROLE_MAX) } : {}),
+        ...(effectiveInstructions !== undefined ? { instructions: String(effectiveInstructions).trim() } : {}),
         ...(color ? { color } : {}),
         avatar,
         ...(modelRef ? { model: modelRef } : {}),
@@ -340,6 +380,15 @@ export function createRosterService(ctx, {
         ...(isPrivate ? { private: true } : {}),
         ...(input.createdBy !== undefined ? { createdBy: input.createdBy } : {}),
         ...(hasV2Metadata ? { createdAt: Date.now() } : {}),
+        ...(template ? { templateId: template.id } : {}),
+        ...(enableFirstRun ? {
+          firstRun: true,
+          firstRunKickoff: {
+            status: 'pending',
+            requestId: kickoffRequestId,
+            updatedAt: Date.now(),
+          },
+        } : {}),
       }
 
       const pendingSelections = {}
@@ -405,6 +454,11 @@ export function createRosterService(ctx, {
         extraFolders?.syncWritableRoots?.(session, cleanedExtras)
       }
 
+      if (enableFirstRun) {
+        const kickoffText = templateKickoffText({ template, botName: cleanName, brief: input.brief })
+        return (await deliverFirstRunKickoff(botId, sessionId, kickoffRequestId, kickoffText)) ?? nextBot
+      }
+
       if (typeof input.brief === 'string' && input.brief.trim() !== '') {
         const briefText = `Initial brief:\n\n${input.brief.trim()}\n\nIntroduce yourself briefly and begin helping with this brief.`
         await deliverMessage?.({
@@ -416,6 +470,77 @@ export function createRosterService(ctx, {
 
       return nextBot
     })
+  }
+
+  async function persistKickoffStatus(botId, kickoffRequestId, nextKickoff) {
+    const state = getState()
+    const current = state.bots?.[botId]
+    if (!current || current.firstRunKickoff?.requestId !== kickoffRequestId) return current
+    const updated = { ...current, firstRunKickoff: nextKickoff }
+    await commitState({ ...state, bots: { ...state.bots, [botId]: updated } })
+    notifyBotUpdate(updated, current)
+    return updated
+  }
+
+  async function deliverFirstRunKickoff(botId, sessionId, kickoffRequestId, kickoffText) {
+    try {
+      await deliverMessage?.({
+        sessionId,
+        requestId: kickoffRequestId,
+        text: kickoffText,
+        source: { kind: SOURCE_KIND, role: 'kickoff', botId },
+      })
+      return (await persistKickoffStatus(botId, kickoffRequestId, {
+        status: 'sent',
+        requestId: kickoffRequestId,
+        updatedAt: Date.now(),
+      })) ?? getState().bots?.[botId]
+    } catch (err) {
+      if (err?.delivered === true) {
+        return (await persistKickoffStatus(botId, kickoffRequestId, {
+          status: 'sent',
+          requestId: kickoffRequestId,
+          updatedAt: Date.now(),
+        })) ?? getState().bots?.[botId]
+      }
+      warn('omnimux-bots: first-run kickoff delivery failed', err)
+      return (await persistKickoffStatus(botId, kickoffRequestId, {
+        status: 'failed',
+        error: sanitizeKickoffError(err),
+        requestId: kickoffRequestId,
+        updatedAt: Date.now(),
+      })) ?? getState().bots?.[botId]
+    }
+  }
+
+  async function retryKickoff(botId, { requestId } = {}) {
+    const state = getState()
+    const bot = findBot(state, botId)
+    if (bot.firstRun !== true) return bot
+    const template = bot.templateId ? botTemplate(bot.templateId) : undefined
+    const kickoffRequestId = mintKickoffRequestId(bot.id, requestId ?? mintId('retry'))
+    const pendingBot = {
+      ...bot,
+      firstRunKickoff: {
+        status: 'pending',
+        requestId: kickoffRequestId,
+        updatedAt: Date.now(),
+      },
+    }
+    await commitState({ ...state, bots: { ...state.bots, [bot.id]: pendingBot } })
+    notifyBotUpdate(pendingBot, bot)
+    const kickoffText = templateKickoffText({ template, botName: bot.name })
+    return (await deliverFirstRunKickoff(bot.id, bot.sessionId, kickoffRequestId, kickoffText)) ?? pendingBot
+  }
+
+  async function completeFirstRun(botId) {
+    const state = getState()
+    const bot = state.bots?.[botId]
+    if (!bot || bot.firstRun !== true) return { changed: false, bot }
+    const nextBot = { ...bot, firstRun: false }
+    await commitState({ ...state, bots: { ...state.bots, [botId]: nextBot } })
+    notifyBotUpdate(nextBot, bot)
+    return { changed: true, bot: nextBot }
   }
 
   async function updateBot(input, { actor = 'user' } = {}) {
@@ -1236,6 +1361,8 @@ export function createRosterService(ctx, {
     holdName,
     assertNotPrivateClone,
     createBot,
+    retryKickoff,
+    completeFirstRun,
     updateBot,
     deleteBot,
     setMain,
