@@ -5,6 +5,7 @@ import {
   archiveGoal,
   BRIEF_MAX,
   completeGoal,
+  describeGoalPendingConfirmation,
   draftGoal,
   DUTY_DRAFT as RAW_DUTY_DRAFT,
   dutyOf,
@@ -154,18 +155,23 @@ export function createGroupGoalsService(ctx, {
     return block
   }
 
+  function formatPendingSuffix(goal) {
+    const pending = describeGoalPendingConfirmation(goal)
+    return pending.required ? `\nPending user confirmation (${pending.status}): ${pending.guidance}` : ''
+  }
+
   function goalLedger(room, member) {
     const goal = room?.goal
     if (!goal) return noGoal(room)
-    if (goal.status === 'complete') return `Goal "${goal.title}" is complete.`
+    if (goal.status === 'complete') return `Goal "${goal.title}" is complete.${formatPendingSuffix(goal)}`
     if (goal.status === 'stopped') return `Goal "${goal.title}" was stopped${goal.reason ? `: ${goal.reason}` : ''}.`
     if (goal.status === 'drafting') {
       return isAdminOf?.(room, member.id)
         ? `The user wants this group to reach a goal: ${goal.brief ?? ''}`
         : `The admin is aligning a new goal for this group with the user: ${headOf(goal.brief ?? '', 300)}. Help with facts when asked.`
     }
-    if (isAdminOf?.(room, member.id)) return ledgerLines(goal).join('\n')
-    return memberLines(room, goal, member).lines.join('\n')
+    const base = isAdminOf?.(room, member.id) ? ledgerLines(goal).join('\n') : memberLines(room, goal, member).lines.join('\n')
+    return `${base}${formatPendingSuffix(goal)}`
   }
 
   async function mutateRoom(roomId, mutator) {
@@ -225,8 +231,9 @@ export function createGroupGoalsService(ctx, {
     if (!mainBotId || !botOf?.(mainBotId)) return
     if (fromOwnChat && by === mainBotId) return
     if (getRoomReports?.()?.hasRoomReportFor?.(room.id, mainBotId) === true) return
+    const pending = describeGoalPendingConfirmation(goal)
     const text = goal.status === 'complete'
-      ? `Goal "${goal.title}" in "${room.name}" is complete.\nSummary: ${goal.summary}\nEvidence: ${goal.evidence}\nTell the user the outcome if it matters to them.`
+      ? `Goal "${goal.title}" in "${room.name}" is complete.\nSummary: ${goal.summary}\nEvidence: ${goal.evidence}\nSession goal handoff (pending user confirmation): ${pending.guidance}`
       : `Goal "${goal.title}" in "${room.name}" was stopped${goal.reason ? `: ${goal.reason}` : ''}.\nTell the user if it matters to them.`
     const report = cancellationFailed
       ? text + '\nMember session cancellation was not confirmed. Check for active turns before continuing.'
@@ -250,7 +257,7 @@ export function createGroupGoalsService(ctx, {
       const admin = (nextRoom.members ?? []).map(id => state.bots?.[id]).filter(Boolean).find(b => isAdminOf?.(nextRoom, b.id))
       if (action === 'show') {
         const text = isUser
-          ? (nextRoom.goal ? ledgerLines(nextRoom.goal).join('\n') : noGoal(nextRoom))
+          ? (nextRoom.goal ? `${ledgerLines(nextRoom.goal).join('\n')}${formatPendingSuffix(nextRoom.goal)}` : noGoal(nextRoom))
           : goalLedger(nextRoom, state.bots?.[actor] ?? { id: actor })
         resultRef = text
         return { noSave: true, text }
@@ -340,7 +347,12 @@ export function createGroupGoalsService(ctx, {
     })
 
     if (action === 'show') {
-      return { room, text: resultRef ?? (room.goal ? ledgerLines(room.goal).join('\n') : noGoal(room)) }
+      const pendingUserConfirmation = describeGoalPendingConfirmation(room.goal)
+      return {
+        room,
+        pendingUserConfirmation,
+        text: resultRef ?? (room.goal ? `${ledgerLines(room.goal).join('\n')}${formatPendingSuffix(room.goal)}` : noGoal(room)),
+      }
     }
 
     if (action === 'clear') {

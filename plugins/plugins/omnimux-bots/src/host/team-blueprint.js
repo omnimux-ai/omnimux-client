@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { BOT_NAME_MAX, BOT_ROLE_MAX } from '../protocol.js'
 import { nameProblem } from '../vendor/mentions.js'
+import { describeGoalPendingConfirmation } from '../vendor/goals-reducer.js'
 import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir, isGuardedDataDir, realBeyond } from './folders.js'
 import { MAX_GROUP_MEMBERS, MAX_NOTICE_CHARS, MAX_ROOM_NAME_CHARS, MIN_GROUP_MEMBERS, trimString, validateReplyMode } from './groups-helpers.js'
 import { cleanAvatarInput } from './roster.js'
@@ -601,6 +602,7 @@ export function createTeamBlueprintService({
       created,
       env_ready,
       workflow_verified,
+      pendingUserConfirmation: describeGoalPendingConfirmation(room.goal),
     }
   }
 
