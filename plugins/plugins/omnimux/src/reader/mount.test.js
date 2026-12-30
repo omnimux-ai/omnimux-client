@@ -4,6 +4,7 @@ import { parseGateConfig } from '../gate/config.js'
 import { apply } from '../index.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { objectParams, JSON_TOOL_OUTPUT, rethrow } from '../tools/schema.js'
+import { READER_UNAVAILABLE_MESSAGE } from './client.js'
 import { mountReader } from './mount.js'
 
 describe('mountReader', () => {
@@ -89,6 +90,7 @@ describe('mountReader', () => {
         body: { error: { message: '当前分组 data-reader 下模型 jina-reader-v1 无可用渠道 (distributor)' } },
         expectedCode: 'CHANNEL_UNAVAILABLE',
         expectedRetryable: true,
+        expectedMessage: READER_UNAVAILABLE_MESSAGE,
       },
     ]
 
