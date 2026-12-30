@@ -19,7 +19,7 @@ automated tests so agents detect and fix regressions before merge.
 - Changing model catalog projection, Contract v2 aliases, default selection,
   replacement suggestions, or template model IDs.
 - Adding or changing a `mediaResolver` provider or a tool that consumes
-  `@inspiration`, `@asset`, `@product-media`, or local session media paths.
+  `@inspiration`, `@asset`, `@product`, or local session media paths.
 - Fixing a runtime failure surfaced in `pnpm tool:errors` or a live session.
 
 ## Four Required Regression Checks
@@ -56,14 +56,15 @@ Whenever a tool produces or consumes media handles:
 - Resolve through the real Hub `mediaResolver` seam rather than mocking a local
   directory path inside a single plugin.
 - Cover allowed managed handles (`@inspiration/{id}`, `@asset/{id}`,
-  `@product-media/{id}` or domain equivalent), in-workspace session files, and
-  rejected paths (outside workspace, symlink escape, wrong magic bytes).
+  `@product/{id}` via `product-media` scope, or domain equivalent),
+  in-workspace session files, and rejected paths (outside workspace, symlink
+  escape, wrong magic bytes).
 - Confirm error messages do not leak host absolute paths or secrets.
 
 ### 4. `tool:errors` to Failing-Test Loop
 
 When triaging a real session failure:
-1. Run `corepack pnpm --dir plugins run tool:errors -- --home "<target-dsh-home>" --json`
+1. Run `corepack pnpm --dir plugins run tool:errors --home "<target-dsh-home>" --json`
    (never print secrets or copy raw cookies/tokens into repo fixtures).
 2. Capture a sanitized minimal repro as a permanent test under the owning
    plugin or `plugins/scripts/` that fails before the fix and passes after.
@@ -89,4 +90,4 @@ Run from the repository root:
 ## Public-Repo Safety
 
 Keep all test fixtures, error messages, and documentation free of local absolute
-paths, live tokens, cookies, internal endpoints, and private ops references.
+paths, live tokens, cookies, internal endpoints, and private operational references.
