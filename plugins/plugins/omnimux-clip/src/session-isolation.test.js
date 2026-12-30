@@ -496,9 +496,23 @@ test('tools & broker: background autoOpen fails fast on queued open and distingu
   assert.equal(exportBegins, 0)
 
   // autoOpen=false while another window is alive on sess-a reports untruncated conversation-inactive reason
+  // on live-only commands with explicit projectId and on unaddressed clip_snapshot (headless fallback requires projectId).
+  await assert.rejects(
+    () => registered.get('clip_export').execute({
+      projectId: createdB.projectId,
+      confirm: true,
+    }, { session: { id: 'sess-b' } }),
+    (err) => {
+      assert.equal(err instanceof ClipDomainError, true)
+      assert.equal(err.code, 'EDITOR_OFFLINE')
+      assert.equal(err.details?.reason, 'conversation-inactive')
+      assert.match(err.message, /another conversation is active.*then retry\./i)
+      return true
+    },
+  )
+  assert.equal(exportBegins, 0)
   await assert.rejects(
     () => registered.get('clip_snapshot').execute({
-      projectId: createdB.projectId,
       times: [0],
     }, { session: { id: 'sess-b' } }),
     (err) => {
@@ -528,10 +542,10 @@ test('tools & broker: background autoOpen fails fast on queued open and distingu
 
   // Pinned stale windowInstanceId while sess-b window is alive must NOT claim conversation-inactive
   await assert.rejects(
-    () => registered.get('clip_snapshot').execute({
+    () => registered.get('clip_export').execute({
       projectId: createdB.projectId,
       windowInstanceId: 'win-stale',
-      times: [0],
+      confirm: true,
     }, { session: { id: 'sess-b' } }),
     (err) => err instanceof ClipDomainError && err.code === 'EDITOR_OFFLINE' && err.details?.reason === undefined,
   )
@@ -540,9 +554,9 @@ test('tools & broker: background autoOpen fails fast on queued open and distingu
   const prevVp = winA.getViewport()
   winA.setViewport(null)
   await assert.rejects(
-    () => registered.get('clip_snapshot').execute({
+    () => registered.get('clip_export').execute({
       projectId: createdB.projectId,
-      times: [0],
+      confirm: true,
     }, { session: { id: 'sess-b' } }),
     (err) => err instanceof ClipDomainError && err.code === 'EDITOR_OFFLINE' && err.details?.reason === undefined,
   )
@@ -564,9 +578,9 @@ test('tools & broker: background autoOpen fails fast on queued open and distingu
   // Once all windows disconnect, EDITOR_OFFLINE keeps plain message without conversation-inactive reason
   winA.kill()
   await assert.rejects(
-    () => registered.get('clip_snapshot').execute({
+    () => registered.get('clip_export').execute({
       projectId: createdB.projectId,
-      times: [0],
+      confirm: true,
     }, { session: { id: 'sess-b' } }),
     (err) => {
       assert.equal(err instanceof ClipDomainError, true)
@@ -575,4 +589,5 @@ test('tools & broker: background autoOpen fails fast on queued open and distingu
       return true
     },
   )
+  assert.equal(exportBegins, 0)
 })
