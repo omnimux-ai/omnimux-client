@@ -27,7 +27,7 @@ const COPY_FIELDS = {
   kind: {
     type: 'string',
     enum: ['physical', 'digital'],
-    description: 'Product kind. Omit on create to default to physical.',
+    description: 'physical|digital (default physical)',
   },
   description: { type: 'string', description: 'Longer product description (max 4000 chars)' },
   selling_points: { type: 'string', description: 'How to sell this product (max 4000 chars)' },
@@ -59,16 +59,13 @@ const COPY_FIELDS = {
           },
           additionalProperties: false,
         },
-        asset_id: { type: 'string' },
-        file_id: { type: 'string' },
-        sub_path: { type: 'string' },
         real_path: { type: 'string' },
         path: { type: 'string' },
         original_name: { type: 'string' },
       },
       additionalProperties: true,
     },
-    description: 'Local files/folders (text, image, video, audio, documents) copied to managed storage, or Asset Library reference indexes ({ source: "asset-ref", asset_ref: { asset_id, file_id?, sub_path? } }, asset_id, or @asset/... / @角色/... virtual refs) stored without copying and tracked live on read.',
+    description: 'Files/folders or asset-ref indexes (@asset/…, @角色/…).',
   },
   cover_media_id: { type: 'string', description: 'Visible media id to use as cover' },
   brand_strategy: {
@@ -76,7 +73,7 @@ const COPY_FIELDS = {
       { type: 'object', additionalProperties: true },
       { type: 'null' },
     ],
-    description: 'Optional brand strategy object. Null clears. Unknown keys are dropped. Empty object stores null.',
+    description: 'Optional object; null clears.',
   },
 }
 
