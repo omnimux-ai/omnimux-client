@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { Button } from 'dsh-ui-kit'
 import { walletUrl } from '../quota-failure.js'
 import { classifyTurnFailure, isLatestTurnNode, selectAlternateModels, unwrapTurnErrorNode } from './classify.js'
+import { createCooldownController, resolveRateLimitCooldown, runQuotaRecheck } from './auto-recovery.js'
 import { InlineByokKeyForm } from './InlineByokKeyForm.jsx'
 import { MoreModelsPopover } from './MoreModelsPopover.jsx'
 
@@ -167,16 +168,37 @@ export function TurnFailureRecoveryCard({
   const [workingText, setWorkingText] = useState('')
   const [actionError, setActionError] = useState('')
   const [waitingTopUp, setWaitingTopUp] = useState(false)
+  const [quotaRecheckStatus, setQuotaRecheckStatus] = useState('idle')
+  const [cooldownState, setCooldownState] = useState(null)
   const moreBtnRef = useRef(null)
   const mountedRef = useRef(true)
   const actionGenRef = useRef(0)
   const quotaRecheckingRef = useRef(false)
+  const cooldownCtrlRef = useRef(null)
+  const cooldownConsumedKeyRef = useRef('')
+
+  const failureKey = `${sessionId || ''}:${turnNode?.seq ?? turnNode?.turn ?? 'x'}`
+
+  const cancelCooldown = useCallback((consume = true) => {
+    if (cooldownCtrlRef.current) {
+      cooldownCtrlRef.current.cancel()
+      cooldownCtrlRef.current = null
+    }
+    if (consume) {
+      cooldownConsumedKeyRef.current = failureKey
+    }
+    setCooldownState(null)
+  }, [failureKey])
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
       actionGenRef.current += 1
+      if (cooldownCtrlRef.current) {
+        cooldownCtrlRef.current.cancel()
+        cooldownCtrlRef.current = null
+      }
     }
   }, [])
 
@@ -184,11 +206,18 @@ export function TurnFailureRecoveryCard({
   useEffect(() => {
     actionGenRef.current += 1
     quotaRecheckingRef.current = false
+    if (cooldownCtrlRef.current) {
+      cooldownCtrlRef.current.cancel()
+      cooldownCtrlRef.current = null
+    }
+    cooldownConsumedKeyRef.current = ''
+    setCooldownState(null)
     setWorkingText('')
     setActionError('')
     setByokOpen(false)
     setPopoverOpen(false)
     setWaitingTopUp(false)
+    setQuotaRecheckStatus('idle')
     setDiagOpen(false)
   }, [turnNode?.seq, sessionId])
 
@@ -280,29 +309,91 @@ export function TurnFailureRecoveryCard({
     }
   }, [turnNode?.seq, retryTurn, sessionId, t])
 
+  const cooldownSpec = isLatest && !workingText ? resolveRateLimitCooldown(info) : null
+  const cooldownTotalMs = cooldownSpec?.totalMs ?? 0
+  const cooldownSource = cooldownSpec?.source ?? null
+
+  useEffect(() => {
+    if (!cooldownTotalMs || !cooldownSource || cooldownConsumedKeyRef.current === failureKey) {
+      if (cooldownCtrlRef.current) {
+        cooldownCtrlRef.current.cancel()
+        cooldownCtrlRef.current = null
+      }
+      setCooldownState(null)
+      return undefined
+    }
+    const gen = actionGenRef.current
+    const controller = createCooldownController({
+      totalMs: cooldownTotalMs,
+      source: cooldownSource,
+      onTick: (snap) => {
+        if (mountedRef.current && gen === actionGenRef.current) {
+          setCooldownState(snap)
+        }
+      },
+      onExpire: () => {
+        if (!mountedRef.current || gen !== actionGenRef.current) return
+        cooldownConsumedKeyRef.current = failureKey
+        cooldownCtrlRef.current = null
+        setCooldownState(null)
+        void triggerRetry(t('failureRecovery.cooldownResuming'), gen)
+      },
+    })
+    cooldownCtrlRef.current = controller
+    controller.start()
+    return () => {
+      controller.cancel()
+      if (cooldownCtrlRef.current === controller) {
+        cooldownCtrlRef.current = null
+      }
+    }
+  }, [cooldownSource, cooldownTotalMs, failureKey, t, triggerRetry])
+
+  const performQuotaRecheck = useCallback(async ({ manual = false } = {}) => {
+    if (quotaRecheckingRef.current) return
+    const quotaApi = typeof window !== 'undefined' ? window.__omnimuxQuota : undefined
+    if (typeof quotaApi?.ensureQuota !== 'function') {
+      if (manual) {
+        setWaitingTopUp(false)
+        setQuotaRecheckStatus('idle')
+        void triggerRetry(t('failureRecovery.quotaResuming'))
+      }
+      return
+    }
+    const gen = actionGenRef.current
+    quotaRecheckingRef.current = true
+    setQuotaRecheckStatus('checking')
+    try {
+      const { outcome } = await runQuotaRecheck({
+        ensureQuota: quotaApi.ensureQuota,
+        isStillCurrent: () => mountedRef.current && gen === actionGenRef.current,
+      })
+      if (outcome === 'stale') return
+      if (outcome === 'recovered') {
+        setWaitingTopUp(false)
+        setQuotaRecheckStatus('idle')
+        void triggerRetry(t('failureRecovery.quotaResuming'), gen)
+        return
+      }
+      if (outcome === 'still-insufficient') {
+        setQuotaRecheckStatus('still-insufficient')
+        return
+      }
+      if (outcome === 'error') {
+        setQuotaRecheckStatus('error')
+        return
+      }
+      setQuotaRecheckStatus('idle')
+    } finally {
+      quotaRecheckingRef.current = false
+    }
+  }, [t, triggerRetry])
+
   // Auto-recheck quota on window focus after opening the wallet (deduplicated against simultaneous visibilitychange + focus).
   useEffect(() => {
     if (!waitingTopUp || typeof window === 'undefined') return undefined
-    let active = true
     const recheck = () => {
-      if (!active || quotaRecheckingRef.current) return
-      const quotaApi = window.__omnimuxQuota
-      if (typeof quotaApi?.ensureQuota !== 'function') return
-      quotaRecheckingRef.current = true
-      void quotaApi.ensureQuota({ userInitiated: true })
-        .then((res) => {
-          if (active && mountedRef.current && res?.ok) {
-            setWaitingTopUp(false)
-            void triggerRetry(t('failureRecovery.quotaResuming'))
-          }
-        })
-        .catch((err) => {
-          // Keep waitingTopUp true so the user can retry again after topping up.
-          console.debug?.('[omnimux:failure-recovery] quota recheck pending:', err?.message ?? String(err))
-        })
-        .finally(() => {
-          quotaRecheckingRef.current = false
-        })
+      void performQuotaRecheck({ manual: false })
     }
     const onVisibility = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') recheck()
@@ -310,14 +401,14 @@ export function TurnFailureRecoveryCard({
     window.addEventListener('focus', recheck)
     document?.addEventListener?.('visibilitychange', onVisibility)
     return () => {
-      active = false
       quotaRecheckingRef.current = false
       window.removeEventListener('focus', recheck)
       document?.removeEventListener?.('visibilitychange', onVisibility)
     }
-  }, [t, triggerRetry, waitingTopUp])
+  }, [performQuotaRecheck, waitingTopUp])
 
   const handleSelectModel = useCallback(async (entry) => {
+    cancelCooldown(true)
     setPopoverOpen(false)
     setActionError('')
     if (!directory || typeof directory.select !== 'function') {
@@ -341,9 +432,10 @@ export function TurnFailureRecoveryCard({
         setActionError(caught instanceof Error ? caught.message : t('failureRecovery.switchFailed'))
       }
     }
-  }, [directory, t, triggerRetry])
+  }, [cancelCooldown, directory, t, triggerRetry])
 
   const handlePrimaryAction = useCallback(() => {
+    cancelCooldown(true)
     setActionError('')
     if (info.category === 'byok_auth') {
       setByokOpen((prev) => !prev)
@@ -356,6 +448,7 @@ export function TurnFailureRecoveryCard({
       } else if (typeof window !== 'undefined' && typeof window.open === 'function') {
         window.open(walletUrl(), '_blank', 'noopener,noreferrer')
       }
+      setQuotaRecheckStatus('idle')
       setWaitingTopUp(true)
       return
     }
@@ -406,7 +499,7 @@ export function TurnFailureRecoveryCard({
       return
     }
     void triggerRetry(t('failureRecovery.retrying'))
-  }, [info.category, runCompact, sessionId, t, triggerRetry])
+  }, [cancelCooldown, info.category, runCompact, sessionId, t, triggerRetry])
 
   // Historical older turn: compact single-line collapsed error row.
   if (!isLatest) {
@@ -452,6 +545,7 @@ export function TurnFailureRecoveryCard({
             className="omx-fr-link-btn"
             onClick={() => {
               actionGenRef.current += 1
+              cancelCooldown(true)
               setWorkingText('')
             }}
           >
@@ -506,6 +600,56 @@ export function TurnFailureRecoveryCard({
         />
       ) : null}
 
+      {cooldownState && (cooldownState.status === 'running' || cooldownState.status === 'paused') ? (
+        <div
+          className="omx-fr-cooldown"
+          data-omx-fr-cooldown=""
+          data-cooldown-status={cooldownState.status}
+          data-cooldown-source={cooldownState.source}
+        >
+          <div className="omx-fr-cooldown-head">
+            <span className="omx-fr-cooldown-text">
+              {cooldownState.status === 'paused'
+                ? t('failureRecovery.cooldownPaused', { sec: cooldownState.remainingSec })
+                : cooldownState.source === 'upstream'
+                  ? t('failureRecovery.cooldownUpstream', { sec: cooldownState.remainingSec })
+                  : t('failureRecovery.cooldownConservative', { sec: cooldownState.remainingSec })}
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="omx-fr-link-btn"
+              data-omx-fr-cooldown-toggle=""
+              onClick={() => {
+                if (cooldownState.status === 'paused') cooldownCtrlRef.current?.resume()
+                else cooldownCtrlRef.current?.pause()
+              }}
+            >
+              {cooldownState.status === 'paused'
+                ? t('failureRecovery.cooldownResume')
+                : t('failureRecovery.cooldownPause')}
+            </Button>
+          </div>
+          <div
+            className="omx-fr-cooldown-track"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={cooldownState.progressPct}
+          >
+            <div className="omx-fr-cooldown-fill" style={{ width: `${cooldownState.progressPct}%` }} />
+          </div>
+        </div>
+      ) : null}
+
+      {info.category === 'quota' && waitingTopUp && (quotaRecheckStatus === 'still-insufficient' || quotaRecheckStatus === 'error') ? (
+        <p className="omx-fr-quota-hint" role="status" data-omx-fr-quota-hint={quotaRecheckStatus}>
+          {quotaRecheckStatus === 'still-insufficient'
+            ? t('failureRecovery.quotaStillInsufficient')
+            : t('failureRecovery.quotaRecheckFailed')}
+        </p>
+      ) : null}
+
       {actionError ? (
         <p className="omx-fr-error" role="alert">{actionError}</p>
       ) : null}
@@ -519,12 +663,14 @@ export function TurnFailureRecoveryCard({
             <Button
               variant="ghost"
               size="sm"
+              disabled={quotaRecheckStatus === 'checking'}
               onClick={() => {
-                setWaitingTopUp(false)
-                void triggerRetry(t('failureRecovery.quotaResuming'))
+                void performQuotaRecheck({ manual: true })
               }}
             >
-              {t('failureRecovery.recheckRetry')}
+              {quotaRecheckStatus === 'checking'
+                ? t('failureRecovery.rechecking')
+                : t('failureRecovery.recheckRetry')}
             </Button>
           ) : null}
         </div>

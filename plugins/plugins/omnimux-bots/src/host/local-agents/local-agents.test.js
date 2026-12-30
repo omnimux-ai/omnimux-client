@@ -1525,3 +1525,201 @@ test('readAttachmentBytes rejects symlink, guarded data dir, oversized, and non-
     { code: 'invalid' },
   )
 })
+
+test('trailing runtime-context, developer, and silent context messages after tool results settle pending MCP and permission waiters while waking user messages still fail closed', async t => {
+  const { binDir, workDir } = makeFakeWorkspace(t)
+  writeExecutableWrapper(binDir, 'claude', 'fake-claude.mjs')
+
+  const makeSessionTools = () => [
+    { name: 'omnimux_bot_list_directory', description: 'List dir', parameters: { path: { type: 'string' } } },
+    { name: 'omnimux_bot_approve_cli_action', description: 'Approve action', parameters: { action: { type: 'string' } } },
+  ]
+  const adapter = createLocalAgentAdapter({
+    resolveRouteMeta: route => (route === 'local-claude-code'
+      ? {
+          route,
+          baseRoute: route,
+          spec: ENGINES['local-claude-code'],
+          executable: join(binDir, 'claude'),
+        }
+      : undefined),
+    resolveCwdForSession: () => workDir,
+    resolveModeForSession: () => 'workspace-write',
+    toolsForSession: () => makeSessionTools(),
+    engineDeps: { resultGraceMs: 25 },
+  })
+  t.after(() => adapter.closeAll())
+
+  // 1) MCP tool result followed by runtime-context snapshot + developer tool-registry update
+  const mcpTurn1 = await collectStream(adapter.stream({
+    provider: 'local-claude-code',
+    model: 'sonnet',
+    sessionId: 'sess-post-tool-mcp',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: '[CALL_MCP omnimux_bot_list_directory {"path":"."}]' }],
+  }))
+  assert.equal(mcpTurn1.finish?.reason?.kind, 'tool-calls')
+  const mcpCallId = mcpTurn1.toolCalls[0].id
+  const mcpTurn2 = await collectStream(adapter.stream({
+    provider: 'local-claude-code',
+    model: 'sonnet',
+    sessionId: 'sess-post-tool-mcp',
+    tools: makeSessionTools(),
+    messages: [
+      { role: 'user', content: '[CALL_MCP omnimux_bot_list_directory {"path":"."}]' },
+      { role: 'assistant', content: [{ type: 'tool-call', id: mcpCallId, name: 'omnimux_bot_list_directory', arguments: '{}' }] },
+      { role: 'tool', toolCallId: mcpCallId, content: 'README.md' },
+      {
+        role: 'user',
+        source: {
+          kind: 'runtime-context',
+          form: 'snapshot',
+          sections: [{ name: 'omnimux:task-anchor', text: '[OmniMux task anchor]\nLast tool: omnimux_bot_list_directory' }],
+        },
+        content: [{ type: 'text', text: '<system-reminder>\n[OmniMux task anchor]\nLast tool: omnimux_bot_list_directory\n</system-reminder>' }],
+      },
+      { role: 'developer', source: { kind: 'tool-registry' }, content: [] },
+    ],
+  }))
+  assert.equal(mcpTurn2.finish?.reason?.kind, 'stop')
+  assert.match(mcpTurn2.text, /MCP_OK\(omnimux_bot_list_directory,tools=1,hasApprove=false,isError=false\):README\.md/)
+
+  // 2) Permission approval followed by incremental silent note + runtime-context snapshot
+  const permTurn1 = await collectStream(adapter.stream({
+    provider: 'local-claude-code',
+    model: 'sonnet',
+    sessionId: 'sess-post-tool-perm',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: '[NEED_PERMISSION touch m6-proof.txt]' }],
+  }))
+  assert.equal(permTurn1.finish?.reason?.kind, 'tool-calls')
+  const permCallId = permTurn1.toolCalls[0].id
+  adapter.recordApprovalDecision('sess-post-tool-perm', permCallId, 'allow')
+  const permTurn2 = await collectStream(adapter.stream({
+    provider: 'local-claude-code',
+    model: 'sonnet',
+    sessionId: 'sess-post-tool-perm',
+    tools: makeSessionTools(),
+    messages: [
+      { role: 'user', content: '[NEED_PERMISSION touch m6-proof.txt]' },
+      { role: 'assistant', content: [{ type: 'tool-call', id: permCallId, name: 'omnimux_bot_approve_cli_action', arguments: permTurn1.toolCalls[0].arguments }] },
+      { role: 'tool', toolCallId: permCallId, content: JSON.stringify({ decision: 'allow' }) },
+      { role: 'user', source: { kind: 'omnimux-bots', silent: true, role: 'note' }, content: 'SILENT_NOTE_CARRIED' },
+      { role: 'user', source: { kind: 'runtime-context', form: 'snapshot', sections: [] }, content: '<system-reminder>ctx</system-reminder>' },
+    ],
+  }))
+  assert.equal(permTurn2.finish?.reason?.kind, 'stop')
+  assert.equal(permTurn2.text, 'PERM_RESULT:allow')
+
+  // Next user turn carries the incremental silent note without duplicating the mid-turn snapshot
+  const nextTurn = await collectStream(adapter.stream({
+    provider: 'local-claude-code',
+    model: 'sonnet',
+    sessionId: 'sess-post-tool-perm',
+    tools: makeSessionTools(),
+    messages: [
+      { role: 'user', content: '[NEED_PERMISSION touch m6-proof.txt]' },
+      { role: 'assistant', content: [{ type: 'tool-call', id: permCallId, name: 'omnimux_bot_approve_cli_action', arguments: permTurn1.toolCalls[0].arguments }] },
+      { role: 'tool', toolCallId: permCallId, content: JSON.stringify({ decision: 'allow' }) },
+      { role: 'user', source: { kind: 'omnimux-bots', silent: true, role: 'note' }, content: 'SILENT_NOTE_CARRIED' },
+      { role: 'user', source: { kind: 'runtime-context', form: 'snapshot', sections: [] }, content: '<system-reminder>ctx</system-reminder>' },
+      { role: 'assistant', content: 'PERM_RESULT:allow' },
+      { role: 'user', content: '[CHECK_HISTORY] after-perm' },
+    ],
+  }))
+  assert.equal(nextTurn.finish?.reason?.kind, 'stop')
+  const history = JSON.parse(nextTurn.text.replace(/^HISTORY_CHECK:/u, ''))
+  assert.equal(history.prompt.includes('SILENT_NOTE_CARRIED'), true)
+  assert.equal(history.prompt.includes('<system-reminder>ctx</system-reminder>'), false)
+
+  // 2b) Incremental silent note interleaved between two tool results must be preserved exactly once
+  const interleaveTurn1 = await collectStream(adapter.stream({
+    provider: 'local-claude-code',
+    model: 'sonnet',
+    sessionId: 'sess-post-tool-interleave',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: '[CALL_MCP omnimux_bot_list_directory {"path":"."}]' }],
+  }))
+  assert.equal(interleaveTurn1.finish?.reason?.kind, 'tool-calls')
+  const interleaveCallId = interleaveTurn1.toolCalls[0].id
+  const interleaveTurn2 = await collectStream(adapter.stream({
+    provider: 'local-claude-code',
+    model: 'sonnet',
+    sessionId: 'sess-post-tool-interleave',
+    tools: makeSessionTools(),
+    messages: [
+      { role: 'user', content: '[CALL_MCP omnimux_bot_list_directory {"path":"."}]' },
+      { role: 'assistant', content: [{ type: 'tool-call', id: interleaveCallId, name: 'omnimux_bot_list_directory', arguments: '{}' }] },
+      { role: 'tool', toolCallId: interleaveCallId, content: 'README.md' },
+      { role: 'user', source: { kind: 'omnimux-bots', silent: true, role: 'note' }, content: 'SILENT_NOTE_INTERLEAVED' },
+      { role: 'tool', toolCallId: 'unrelated-extra-tool', content: 'EXTRA_TOOL_OK' },
+    ],
+  }))
+  assert.equal(interleaveTurn2.finish?.reason?.kind, 'stop')
+  assert.match(interleaveTurn2.text, /MCP_OK\(omnimux_bot_list_directory,tools=1,hasApprove=false,isError=false\):README\.md/)
+  const interleaveNext = await collectStream(adapter.stream({
+    provider: 'local-claude-code',
+    model: 'sonnet',
+    sessionId: 'sess-post-tool-interleave',
+    tools: makeSessionTools(),
+    messages: [
+      { role: 'user', content: '[CALL_MCP omnimux_bot_list_directory {"path":"."}]' },
+      { role: 'assistant', content: [{ type: 'tool-call', id: interleaveCallId, name: 'omnimux_bot_list_directory', arguments: '{}' }] },
+      { role: 'tool', toolCallId: interleaveCallId, content: 'README.md' },
+      { role: 'user', source: { kind: 'omnimux-bots', silent: true, role: 'note' }, content: 'SILENT_NOTE_INTERLEAVED' },
+      { role: 'tool', toolCallId: 'unrelated-extra-tool', content: 'EXTRA_TOOL_OK' },
+      { role: 'assistant', content: interleaveTurn2.text },
+      { role: 'user', content: '[CHECK_HISTORY] after-interleave' },
+    ],
+  }))
+  assert.equal(interleaveNext.finish?.reason?.kind, 'stop')
+  const interleaveHistory = JSON.parse(interleaveNext.text.replace(/^HISTORY_CHECK:/u, ''))
+  assert.equal(interleaveHistory.prompt.split('SILENT_NOTE_INTERLEAVED').length - 1, 1)
+
+  // 3a) Fail-closed: waking user message after tool result must NOT settle pending permission waiter
+  const wakeTurn1 = await collectStream(adapter.stream({
+    provider: 'local-claude-code',
+    model: 'sonnet',
+    sessionId: 'sess-post-tool-wake',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: '[NEED_PERMISSION echo wake]' }],
+  }))
+  const wakeCallId = wakeTurn1.toolCalls[0].id
+  const wakeTurn2 = await collectStream(adapter.stream({
+    provider: 'local-claude-code',
+    model: 'sonnet',
+    sessionId: 'sess-post-tool-wake',
+    tools: makeSessionTools(),
+    messages: [
+      { role: 'user', content: '[NEED_PERMISSION echo wake]' },
+      { role: 'assistant', content: [{ type: 'tool-call', id: wakeCallId, name: 'omnimux_bot_approve_cli_action', arguments: wakeTurn1.toolCalls[0].arguments }] },
+      { role: 'tool', toolCallId: wakeCallId, content: JSON.stringify({ decision: 'allow' }) },
+      { role: 'user', content: 'WAKING_INTERRUPT' },
+    ],
+  }))
+  assert.notEqual(wakeTurn2.text, 'PERM_RESULT:allow')
+  assert.match(wakeTurn2.text, /WAKING_INTERRUPT/)
+
+  // 3b) Fail-closed: runtime-context alone after assistant must NOT cross assistant boundary to an earlier tool result
+  const noToolTurn1 = await collectStream(adapter.stream({
+    provider: 'local-claude-code',
+    model: 'sonnet',
+    sessionId: 'sess-post-tool-missing',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: '[NEED_PERMISSION echo missing]' }],
+  }))
+  const noToolCallId = noToolTurn1.toolCalls[0].id
+  const noToolTurn2 = await collectStream(adapter.stream({
+    provider: 'local-claude-code',
+    model: 'sonnet',
+    sessionId: 'sess-post-tool-missing',
+    tools: makeSessionTools(),
+    messages: [
+      { role: 'user', content: '[NEED_PERMISSION echo missing]' },
+      { role: 'tool', toolCallId: noToolCallId, content: JSON.stringify({ decision: 'allow' }) },
+      { role: 'assistant', content: [{ type: 'tool-call', id: noToolCallId, name: 'omnimux_bot_approve_cli_action', arguments: noToolTurn1.toolCalls[0].arguments }] },
+      { role: 'user', source: { kind: 'runtime-context', form: 'snapshot', sections: [] }, content: '<system-reminder>ctx</system-reminder>' },
+    ],
+  }))
+  assert.notEqual(noToolTurn2.text, 'PERM_RESULT:allow')
+})

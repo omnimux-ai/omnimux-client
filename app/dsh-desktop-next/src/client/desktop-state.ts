@@ -31,7 +31,17 @@ export function useDesktopState(adapter: NextSettingsAdapter): DesktopState | un
     } else {
       entry.refs += 1
     }
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined
+    const unsubscribePush = adapter.bridge.onStateChanged?.(() => {
+      if (debounceTimer !== undefined) return
+      debounceTimer = setTimeout(() => {
+        debounceTimer = undefined
+        void adapter.refresh().catch(() => {})
+      }, 100)
+    })
     return () => {
+      if (debounceTimer !== undefined) clearTimeout(debounceTimer)
+      unsubscribePush?.()
       const current = sharedPolls.get(adapter)
       if (!current) return
       current.refs -= 1

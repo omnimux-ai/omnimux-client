@@ -41,6 +41,7 @@ import { dshCommandArguments, dshCommandInvocation } from './dsh-command.ts'
 import { createNativePermissions } from './electron-permissions.ts'
 import { syncLinuxDesktopEntry, syncWindowsShortcuts, windowsShortcutDirectories } from './installed-app-icon.ts'
 import { installDesktopShortcuts } from './keyboard.ts'
+import { APP_URL, IPC } from './ipc.ts'
 import { desktopLanAddresses } from './lan-addresses.ts'
 import { createCommandDispatcher } from './main/commands.ts'
 import { createDataDirectoryFlows } from './main/data-directory-flows.ts'
@@ -410,7 +411,7 @@ const runtime = new NextDesktopRuntime({
     })
     if (!app.isReady()) return
     if (phase === 'ready') windows.notifyRendererBooted()
-    native.refresh()
+    notifyStateChanged()
     displaylessLifecycle.announce()
   },
   onRestart: () => commands.run({ type: 'restart' }),
@@ -509,11 +510,22 @@ const updateCoordinator = createUpdateInstallCoordinator({
   getWindowsLanguage: () => windowsLanguage,
   getMainWindow: () => windows.getMainWindow(),
   isQuitting: () => shutdown.isQuitting(),
-  refreshNative: () => native.refresh(),
+  refreshNative: notifyStateChanged,
   notifyUpdateAvailable: (nextVersion, onClick) => native.notifyUpdate(nextVersion, onClick),
   confirmUpdateQuit: showConfirmation => quitConfirmation.confirm('update', showConfirmation),
   setInstallingUpdate: value => shutdown.setInstallingUpdate(value),
 })
+
+function notifyStateChanged(): void {
+  native.refresh()
+  const mainWindow = windows.getMainWindow()
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  const contents = mainWindow.webContents
+  if (!contents || contents.isDestroyed() || contents.isCrashed()) return
+  if (contents.getURL().startsWith(APP_URL)) {
+    contents.send(IPC.stateChanged)
+  }
+}
 
 const windows = createWindowController({
   root,
@@ -604,7 +616,7 @@ const commands = createCommandDispatcher({
   isOnboarding: () => onboarding,
   setOnboarding: value => { onboarding = value },
   getWindowsLanguage: () => windowsLanguage,
-  refreshNative: () => native.refresh(),
+  refreshNative: notifyStateChanged,
   setRelaunch: args => shutdown.setRelaunch(args),
   quitWithoutConfirmation: () => shutdown.quitWithoutConfirmation(),
   handleRecoveryAction: input => recoveryActions.handleRecoveryAction(input),
@@ -919,10 +931,19 @@ async function main(): Promise<void> {
   // Without a display the tray's GTK fallback ends the process, and nothing could show an update either.
   if (!displayless) {
     if (e2eBackgroundMode === 'off') native.createTray()
-    updateCoordinator.setInitialChannel(runtime.preferences.updateChannel)
+    updateCoordinator.setInitialPreferences({
+      channel: runtime.preferences.updateChannel,
+      updateMode: runtime.preferences.updateMode,
+      updateDelayDays: runtime.preferences.updateDelayDays,
+    })
     if (!runtime.safeMode) {
       void updateCoordinator.observeLaunchArguments(process.argv)?.catch(error => runtime.diagnostics.append(String(error), 'warn'))
     }
+    const triggerStaleCheck = () => {
+      if (!shutdown.isQuitting()) updateCoordinator.checkIfStale()
+    }
+    powerMonitor.on('resume', triggerStaleCheck)
+    app.on('browser-window-focus', triggerStaleCheck)
     setImmediate(() => {
       if (!shutdown.isQuitting()) updateCoordinator.start()
     })

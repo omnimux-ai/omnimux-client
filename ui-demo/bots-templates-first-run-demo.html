@@ -1,0 +1,1888 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OmniMux Bots 场景模板与首次启动引导</title>
+  <style>
+    :root {
+      --bg-base: #ffffff;
+      --bg-sidebar: #f9fafb;
+      --bg-card: #fafafa;
+      --bg-card-hover: #f5f5f5;
+      --bg-module: #f5f6f7;
+      --bg-layer-2: #ffffff;
+      --bg-layer-3: #f2f3f5;
+      --label-primary: #0f1115;
+      --label-secondary: #4e545f;
+      --label-tertiary: #606772;
+      --border-l1: rgba(15, 17, 21, 0.06);
+      --border-l2: rgba(15, 17, 21, 0.11);
+      --border-l3: rgba(15, 17, 21, 0.18);
+      --hover: rgba(38, 49, 72, 0.06);
+      --accent: #4f46e5;
+      --accent-hover: #4338ca;
+      --accent-on: #ffffff;
+      --accent-soft: rgba(79, 70, 229, 0.10);
+      --accent-text: #4338ca;
+      --success: #047857;
+      --success-soft: rgba(4, 120, 87, 0.10);
+      --warn: #b45309;
+      --warn-soft: rgba(180, 83, 9, 0.10);
+      --error: #dc2626;
+      --error-soft: rgba(220, 38, 38, 0.09);
+      --shadow-dialog: 0 24px 64px rgba(15, 17, 21, 0.14), 0 0 0 1px rgba(15, 17, 21, 0.08);
+      --shadow-card: 0 2px 10px rgba(15, 17, 21, 0.04);
+      --av-ink: #0f1115;
+      --av-eye: #ffffff;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --radius-xl: 20px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    }
+
+    body[data-theme="dark"] {
+      --bg-base: #151517;
+      --bg-sidebar: #1b1b1c;
+      --bg-card: #212123;
+      --bg-card-hover: #29292b;
+      --bg-module: #2c2c2e;
+      --bg-layer-2: #242426;
+      --bg-layer-3: #313134;
+      --label-primary: #f9fafb;
+      --label-secondary: #cfd3d6;
+      --label-tertiary: #a7adb5;
+      --border-l1: rgba(255, 255, 255, 0.07);
+      --border-l2: rgba(255, 255, 255, 0.12);
+      --border-l3: rgba(255, 255, 255, 0.20);
+      --hover: rgba(255, 255, 255, 0.08);
+      --accent: #b0b2ff;
+      --accent-hover: #c4c5ff;
+      --accent-on: #0b0d12;
+      --accent-soft: rgba(176, 178, 255, 0.16);
+      --accent-text: #ceceff;
+      --success: #6ee7b7;
+      --success-soft: rgba(110, 231, 183, 0.14);
+      --warn: #fcd34d;
+      --warn-soft: rgba(252, 211, 77, 0.14);
+      --error: #fca5a5;
+      --error-soft: rgba(248, 113, 113, 0.16);
+      --shadow-dialog: 0 28px 72px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.10);
+      --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.22);
+      --av-ink: #f4f5f7;
+      --av-eye: #151517;
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background: var(--bg-sidebar);
+      color: var(--label-primary);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, textarea, select {
+      font: inherit;
+      color: inherit;
+    }
+
+    /* Top switcher strip */
+    .control-strip {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 16px;
+      padding: 10px 16px;
+      background: var(--bg-base);
+      border-bottom: 1px solid var(--border-l2);
+    }
+
+    .strip-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .strip-brand {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--label-primary);
+      margin-right: 8px;
+      white-space: nowrap;
+    }
+
+    .seg-btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--label-secondary);
+      padding: 5px 11px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+    .seg-btn:hover { background: var(--hover); color: var(--label-primary); }
+    .seg-btn[aria-pressed="true"] {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      border-color: transparent;
+    }
+
+    /* Stage */
+    .stage-wrap {
+      padding: 20px 16px 36px;
+      display: flex;
+      justify-content: center;
+    }
+
+    .stage-frame {
+      width: 100%;
+      max-width: 1120px;
+      transition: max-width 180ms ease;
+    }
+    body[data-width="narrow"] .stage-frame {
+      max-width: 390px;
+      margin: 0 auto;
+    }
+
+    /* Shared button styles */
+    .btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+    .btn-sm { height: 30px; padding: 0 11px; font-size: 12px; }
+    .btn-primary {
+      background: var(--accent);
+      color: var(--accent-on);
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-outline {
+      background: var(--bg-base);
+      border-color: var(--border-l2);
+      color: var(--label-primary);
+    }
+    .btn-outline:hover:not(:disabled) { background: var(--hover); border-color: var(--border-l3); }
+    .btn-ghost {
+      background: transparent;
+      color: var(--label-secondary);
+    }
+    .btn-ghost:hover:not(:disabled) { background: var(--hover); color: var(--label-primary); }
+    .btn-link {
+      height: auto;
+      padding: 0;
+      background: transparent;
+      color: var(--accent-text);
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .btn-link:hover { text-decoration: underline; }
+
+    /* Avatar tile */
+    .av-tile {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: 0 0 auto;
+      border-radius: 12px;
+      background: var(--bg-module);
+      border: 1px solid var(--border-l1);
+    }
+    .av-tile[data-color="orange"] { --av-tint: #ea580c; background: rgba(234, 88, 12, 0.11); }
+    .av-tile[data-color="violet"] { --av-tint: #7c3aed; background: rgba(124, 58, 237, 0.11); }
+    .av-tile[data-color="sky"] { --av-tint: #0284c7; background: rgba(2, 132, 199, 0.11); }
+    .av-tile[data-color="cyan"] { --av-tint: #0891b2; background: rgba(8, 145, 178, 0.11); }
+    .av-tile[data-color="green"] { --av-tint: #059669; background: rgba(5, 150, 105, 0.11); }
+    .av-tile[data-color="rose"] { --av-tint: #e11d48; background: rgba(225, 29, 72, 0.11); }
+    .av-tile[data-color="cobalt"] { --av-tint: #2563eb; background: rgba(37, 99, 235, 0.11); }
+    .av-tile[data-color="blue"] { --av-tint: #4f46e5; background: rgba(79, 70, 229, 0.11); }
+    body[data-theme="dark"] .av-tile[data-color="orange"] { --av-tint: #fb923c; background: rgba(251, 146, 60, 0.16); }
+    body[data-theme="dark"] .av-tile[data-color="violet"] { --av-tint: #a78bfa; background: rgba(167, 139, 250, 0.16); }
+    body[data-theme="dark"] .av-tile[data-color="sky"] { --av-tint: #38bdf8; background: rgba(56, 189, 248, 0.16); }
+    body[data-theme="dark"] .av-tile[data-color="cyan"] { --av-tint: #22d3ee; background: rgba(34, 211, 238, 0.16); }
+    body[data-theme="dark"] .av-tile[data-color="green"] { --av-tint: #34d399; background: rgba(52, 211, 153, 0.16); }
+    body[data-theme="dark"] .av-tile[data-color="rose"] { --av-tint: #fb7185; background: rgba(251, 113, 133, 0.16); }
+    body[data-theme="dark"] .av-tile[data-color="cobalt"] { --av-tint: #60a5fa; background: rgba(96, 165, 250, 0.16); }
+    body[data-theme="dark"] .av-tile[data-color="blue"] { --av-tint: #a5b4fc; background: rgba(165, 180, 252, 0.16); }
+
+    .av-svg .av-body { fill: var(--av-ink); }
+    .av-svg .av-eye { fill: var(--av-eye); }
+    .av-svg .av-eye-on-ink { fill: #f9fafb; }
+    .av-svg .av-eye-line { fill: none; stroke: var(--av-eye); }
+    .av-svg .av-star { fill: var(--av-tint); }
+    .av-svg .av-tint { fill: var(--av-tint); }
+    .av-svg .av-tint-line { fill: none; stroke: var(--av-tint); }
+    .av-svg .av-ink { fill: var(--av-tint); }
+    .av-svg .av-ink-line { fill: none; stroke: var(--av-tint); }
+    .av-svg .av-outlined { stroke: var(--bg-base); stroke-width: 1.5; }
+    .av-svg .av-soft { opacity: 0.92; }
+
+    /* Surface shell (dialog look) */
+    .dialog-shell {
+      background: var(--bg-layer-2);
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-dialog);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .dialog-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--border-l2);
+      background: var(--bg-layer-2);
+    }
+    .dialog-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    /* Gallery 2-column */
+    .gallery-body {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.95fr);
+      min-height: 600px;
+    }
+    .gallery-list-col {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      border-right: 1px solid var(--border-l2);
+      background: var(--bg-base);
+    }
+    .gallery-toolbar {
+      padding: 14px 18px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      border-bottom: 1px solid var(--border-l1);
+    }
+    .search-box {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    .search-box svg {
+      position: absolute;
+      left: 11px;
+      color: var(--label-tertiary);
+      pointer-events: none;
+    }
+    .search-input {
+      width: 100%;
+      height: 36px;
+      padding: 0 12px 0 34px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-l2);
+      background: var(--bg-card);
+      font-size: 13px;
+      outline: none;
+    }
+    .search-input:focus {
+      border-color: var(--accent);
+      background: var(--bg-base);
+    }
+
+    .chip-row {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+      scrollbar-width: none;
+    }
+    .chip-row::-webkit-scrollbar { display: none; }
+    .chip {
+      appearance: none;
+      flex: 0 0 auto;
+      height: 28px;
+      padding: 0 11px;
+      border-radius: 9999px;
+      border: 1px solid var(--border-l2);
+      background: var(--bg-base);
+      color: var(--label-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .chip:hover { background: var(--hover); color: var(--label-primary); }
+    .chip[aria-pressed="true"] {
+      background: var(--accent-soft);
+      border-color: transparent;
+      color: var(--accent-text);
+    }
+
+    .gallery-list {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      padding: 8px 14px 18px;
+    }
+    .cat-heading {
+      position: sticky;
+      top: -8px;
+      margin: 8px 0 4px;
+      padding: 6px 6px 4px;
+      background: var(--bg-base);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--label-tertiary);
+      z-index: 2;
+    }
+    .tpl-row {
+      appearance: none;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 10px;
+      border-radius: var(--radius-md);
+      border: 1px solid transparent;
+      background: transparent;
+      text-align: left;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+    .tpl-row:hover { background: var(--bg-card-hover); }
+    .tpl-row[aria-selected="true"] {
+      background: var(--accent-soft);
+      border-color: transparent;
+    }
+    .tpl-row-text {
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .tpl-row-name {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--label-primary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .tpl-row-line {
+      font-size: 12px;
+      color: var(--label-secondary);
+      margin-top: 2px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .gallery-detail-col {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      padding: 20px;
+      background: var(--bg-card);
+      gap: 16px;
+    }
+    .detail-back { display: none; padding-left: 0; }
+    .detail-hero {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .detail-hero-text { min-width: 0; }
+    .detail-title {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+    }
+    .detail-line {
+      margin: 3px 0 0;
+      font-size: 13px;
+      color: var(--label-secondary);
+    }
+
+    .spec-list {
+      margin: 0;
+      padding: 12px 14px;
+      border-radius: var(--radius-md);
+      background: var(--bg-base);
+      border: 1px solid var(--border-l1);
+      display: grid;
+      grid-template-columns: 64px minmax(0, 1fr);
+      gap: 8px 12px;
+      font-size: 13px;
+    }
+    .spec-list dt {
+      color: var(--label-tertiary);
+      font-weight: 500;
+    }
+    .spec-list dd {
+      margin: 0;
+      color: var(--label-primary);
+    }
+
+    .preview-block {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .section-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--label-tertiary);
+    }
+    .preview-bubble {
+      padding: 12px 14px;
+      border-radius: var(--radius-md);
+      background: var(--bg-base);
+      border: 1px solid var(--border-l2);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 13px;
+      color: var(--label-primary);
+    }
+    .preview-bubble p { margin: 0; }
+
+    .guard-note {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--success-soft);
+      color: var(--success);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .guard-note svg { flex: 0 0 auto; margin-top: 1px; }
+
+    .detail-foot {
+      margin-top: auto;
+      padding-top: 4px;
+      display: flex;
+      gap: 8px;
+    }
+    .detail-foot .btn-primary { flex: 1 1 auto; }
+
+    .empty-state {
+      padding: 40px 16px;
+      text-align: center;
+      color: var(--label-secondary);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* Create Form View */
+    .create-container {
+      max-width: 580px;
+      margin: 0 auto;
+    }
+    .create-body {
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      background: var(--bg-base);
+    }
+    .tpl-origin-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .form-identity {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+    }
+    .form-id-fields {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 10px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .field-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--label-secondary);
+    }
+    .input, .textarea, .select {
+      width: 100%;
+      padding: 8px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-l2);
+      background: var(--bg-card);
+      font-size: 13px;
+      outline: none;
+    }
+    .input:focus, .textarea:focus, .select:focus {
+      border-color: var(--accent);
+      background: var(--bg-base);
+    }
+    .textarea {
+      min-height: 92px;
+      resize: vertical;
+      line-height: 1.5;
+    }
+    .form-error {
+      margin: 0;
+      font-size: 12px;
+      color: var(--error);
+    }
+    .form-row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .switch-card {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: var(--radius-md);
+      background: var(--bg-card);
+      border: 1px solid var(--border-l1);
+    }
+    .switch-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--label-primary);
+    }
+    .switch-desc {
+      font-size: 12px;
+      color: var(--label-secondary);
+      margin-top: 2px;
+    }
+    .switch {
+      position: relative;
+      flex: 0 0 auto;
+      width: 38px;
+      height: 22px;
+      border-radius: 9999px;
+      border: 0;
+      background: var(--border-l3);
+      cursor: pointer;
+      padding: 2px;
+      transition: background 140ms ease;
+    }
+    .switch::after {
+      content: "";
+      display: block;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #ffffff;
+      transition: transform 140ms ease;
+    }
+    .switch[aria-checked="true"] {
+      background: var(--accent);
+    }
+    .switch[aria-checked="true"]::after {
+      transform: translateX(16px);
+    }
+    body[data-theme="dark"] .switch[aria-checked="true"]::after {
+      background: #0b0d12;
+    }
+
+    .boundary-preview {
+      margin-top: -6px;
+      padding: 9px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-module);
+      font-size: 12px;
+      color: var(--label-secondary);
+      white-space: pre-line;
+    }
+
+    .advanced-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      width: fit-content;
+      border: 0;
+      background: transparent;
+      padding: 2px 0;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--label-secondary);
+      cursor: pointer;
+    }
+    .advanced-toggle:hover { color: var(--label-primary); }
+    .advanced-panel {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      padding: 12px;
+      border-radius: var(--radius-md);
+      background: var(--bg-card);
+      border: 1px solid var(--border-l1);
+    }
+
+    .dialog-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 20px;
+      border-top: 1px solid var(--border-l2);
+      background: var(--bg-layer-2);
+    }
+    .foot-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: auto;
+    }
+
+    /* First Run Chat Simulator */
+    .firstrun-shell {
+      max-width: 780px;
+      margin: 0 auto;
+    }
+    .firstrun-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--border-l2);
+      background: var(--bg-layer-2);
+    }
+    .firstrun-bot-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .firstrun-bot-name {
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .state-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 9999px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--accent-soft);
+      color: var(--accent-text);
+    }
+    .state-pill.is-done {
+      background: var(--success-soft);
+      color: var(--success);
+    }
+
+    .firstrun-body {
+      padding: 20px 20px 18px;
+      background: var(--bg-base);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-height: 460px;
+    }
+
+    /* 3-Step Boot Card */
+    .boot-card {
+      width: 100%;
+      max-width: 420px;
+      margin: 0 auto;
+      padding: 14px 16px;
+      border-radius: var(--radius-md);
+      background: var(--bg-card);
+      border: 1px solid var(--border-l2);
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .boot-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .boot-head-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--label-primary);
+    }
+    .boot-steps {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .boot-step {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 13px;
+    }
+    .step-dot {
+      width: 18px;
+      height: 18px;
+      flex: 0 0 18px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: 1px;
+      background: var(--bg-module);
+      color: var(--label-tertiary);
+    }
+    .boot-step[data-state="done"] .step-dot {
+      background: var(--success-soft);
+      color: var(--success);
+    }
+    .boot-step[data-state="failed"] .step-dot {
+      background: var(--error-soft);
+      color: var(--error);
+    }
+    .boot-step[data-state="running"] .step-dot {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+    }
+    .boot-step[data-state="pending"] { color: var(--label-tertiary); }
+    .boot-step[data-state="failed"] .boot-step-label { color: var(--error); font-weight: 500; }
+    .boot-step-detail {
+      font-size: 12px;
+      color: var(--label-secondary);
+      margin-top: 2px;
+    }
+    .boot-retry-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border-l1);
+    }
+    .boot-retry-note {
+      font-size: 12px;
+      color: var(--label-secondary);
+    }
+
+    /* Chat messages */
+    .chat-stream {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .msg-row {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+    }
+    .msg-row.is-user {
+      justify-content: flex-end;
+    }
+    .msg-bubble {
+      max-width: 82%;
+      padding: 10px 14px;
+      border-radius: 14px;
+      font-size: 13.5px;
+      line-height: 1.55;
+      background: var(--bg-card);
+      border: 1px solid var(--border-l1);
+      color: var(--label-primary);
+    }
+    .msg-row.is-user .msg-bubble {
+      background: var(--accent);
+      color: var(--accent-on);
+      border-color: transparent;
+    }
+    .msg-bubble p { margin: 0 0 6px; }
+    .msg-bubble p:last-child { margin-bottom: 0; }
+    .msg-result-list {
+      margin: 6px 0 0;
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .saved-receipt {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--success-soft);
+      color: var(--success);
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    .sample-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 0 20px 12px;
+      background: var(--bg-base);
+    }
+    .sample-chip {
+      appearance: none;
+      border: 1px solid var(--border-l2);
+      background: var(--bg-card);
+      color: var(--label-secondary);
+      padding: 6px 11px;
+      border-radius: 9999px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .sample-chip:hover { background: var(--hover); color: var(--label-primary); }
+
+    .composer {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 20px 16px;
+      border-top: 1px solid var(--border-l2);
+      background: var(--bg-layer-2);
+    }
+    .composer .input {
+      height: 38px;
+      background: var(--bg-base);
+    }
+
+    .instructions-card {
+      padding: 12px 14px;
+      border-radius: var(--radius-md);
+      background: var(--bg-card);
+      border: 1px solid var(--border-l1);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .instructions-pre {
+      margin: 0;
+      font-size: 12px;
+      line-height: 1.55;
+      color: var(--label-secondary);
+      white-space: pre-wrap;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .is-spin { animation: spin 0.9s linear infinite; }
+    @media (prefers-reduced-motion: reduce) { .is-spin { animation: none; } }
+
+    /* Narrow mode (both real viewport <= 820px and simulated 390px frame) */
+    body[data-width="narrow"] .gallery-body {
+      grid-template-columns: 1fr;
+      min-height: 520px;
+    }
+    body[data-width="narrow"] .gallery-list-col {
+      border-right: 0;
+    }
+    body[data-width="narrow"][data-drill="detail"] .gallery-list-col { display: none; }
+    body[data-width="narrow"][data-drill="list"] .gallery-detail-col { display: none; }
+    body[data-width="narrow"] .detail-back { display: inline-flex; width: fit-content; }
+    body[data-width="narrow"] .form-id-fields,
+    body[data-width="narrow"] .form-row-2,
+    body[data-width="narrow"] .advanced-panel {
+      grid-template-columns: 1fr;
+    }
+    body[data-width="narrow"] .form-identity { flex-direction: column; align-items: stretch; }
+    body[data-width="narrow"] .msg-bubble { max-width: 92%; }
+    body[data-width="narrow"] .firstrun-top { padding: 12px 14px; }
+    body[data-width="narrow"] .firstrun-body { padding: 14px; }
+    body[data-width="narrow"] .sample-row { padding: 0 14px 10px; }
+    body[data-width="narrow"] .composer { padding: 10px 14px 14px; }
+
+    @media (max-width: 820px) {
+      .gallery-body { grid-template-columns: 1fr; }
+      .gallery-list-col { border-right: 0; }
+      body[data-drill="detail"] .gallery-list-col { display: none; }
+      body[data-drill="list"] .gallery-detail-col { display: none; }
+      .detail-back { display: inline-flex; width: fit-content; }
+      .form-id-fields, .form-row-2, .advanced-panel { grid-template-columns: 1fr; }
+      .form-identity { flex-direction: column; align-items: stretch; }
+    }
+  </style>
+</head>
+<body data-theme="light" data-width="desktop" data-drill="list">
+  <div class="control-strip" role="toolbar" aria-label="视图控制">
+    <div class="strip-group">
+      <span class="strip-brand">OmniMux Bots</span>
+      <button type="button" class="seg-btn" data-view="gallery" aria-pressed="true">场景模板库</button>
+      <button type="button" class="seg-btn" data-view="create" aria-pressed="false">预填新建弹窗</button>
+      <button type="button" class="seg-btn" data-view="firstrun" aria-pressed="false">首次启动引导</button>
+    </div>
+    <div class="strip-group">
+      <button type="button" class="seg-btn" data-theme-toggle="light" aria-pressed="true">亮色</button>
+      <button type="button" class="seg-btn" data-theme-toggle="dark" aria-pressed="false">暗色</button>
+      <button type="button" class="seg-btn" data-width-toggle="desktop" aria-pressed="true">桌面</button>
+      <button type="button" class="seg-btn" data-width-toggle="narrow" aria-pressed="false">390px 窄屏</button>
+    </div>
+  </div>
+
+  <main class="stage-wrap">
+    <div class="stage-frame">
+      <!-- View 1: Scenario Templates Gallery -->
+      <section id="view-gallery" class="dialog-shell" aria-label="场景模板库">
+        <div class="dialog-head">
+          <h1 class="dialog-title">场景模板库</h1>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-blank-create">空白新建</button>
+        </div>
+        <div class="gallery-body">
+          <div class="gallery-list-col">
+            <div class="gallery-toolbar">
+              <div class="search-box">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+                <input id="tpl-search" class="search-input" type="search" placeholder="搜索模板名称、场景或职责" aria-label="搜索模板" />
+              </div>
+              <div class="chip-row" id="tpl-chips" role="group" aria-label="模板分类"></div>
+            </div>
+            <div class="gallery-list" id="tpl-list" role="listbox" aria-label="模板列表"></div>
+          </div>
+          <aside class="gallery-detail-col" id="tpl-detail" aria-label="模板详情"></aside>
+        </div>
+      </section>
+
+      <!-- View 2: Prefilled Create Bot Dialog -->
+      <section id="view-create" class="dialog-shell create-container" aria-label="新建 Bot" hidden>
+        <div class="dialog-head">
+          <h1 class="dialog-title">新建 Bot</h1>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-open-templates">从场景模板选择</button>
+        </div>
+        <div class="create-body">
+          <div class="tpl-origin-bar" id="origin-bar">
+            <span id="origin-text">已套用模板</span>
+            <button type="button" class="btn btn-link" id="btn-switch-template">更换模板</button>
+          </div>
+
+          <div class="form-identity">
+            <div class="av-tile" id="create-avatar-tile" data-color="orange" style="width:60px;height:60px"></div>
+            <div class="form-id-fields">
+              <label class="field">
+                <span class="field-label">Bot 名称</span>
+                <input id="create-name" class="input" type="text" maxlength="40" placeholder="输入 Bot 名称" />
+              </label>
+              <label class="field">
+                <span class="field-label">角色短标</span>
+                <input id="create-role" class="input" type="text" maxlength="24" placeholder="例如 脚本编导" />
+              </label>
+            </div>
+          </div>
+          <p class="form-error" id="create-name-error" role="alert" hidden></p>
+
+          <label class="field">
+            <span class="field-label">定位与指令</span>
+            <textarea id="create-instructions" class="textarea" placeholder="说明它盯什么、做什么、何时汇报"></textarea>
+          </label>
+
+          <div class="form-row-2">
+            <label class="field">
+              <span class="field-label">工作目录</span>
+              <select id="create-workspace" class="select">
+                <option value="ws-main">OmniMux 创作工作区</option>
+                <option value="ws-social">社媒运营矩阵目录</option>
+                <option value="ws-commerce">电商品牌资料库</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">运行模型</span>
+              <select id="create-model" class="select">
+                <option value="default">跟随全局默认模型</option>
+                <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
+                <option value="gpt-5.2">GPT-5.2</option>
+                <option value="claude-sonnet-4-5">Claude Sonnet 4.5</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="switch-card">
+            <div>
+              <div class="switch-title">默认只读起步</div>
+              <div class="switch-desc">先读取信息与产出草稿，未经允许不对外发布或触发高成本生成</div>
+            </div>
+            <button type="button" class="switch" id="readonly-switch" role="switch" aria-checked="true" aria-label="默认只读起步"></button>
+          </div>
+          <div class="boundary-preview" id="boundary-preview"></div>
+
+          <button type="button" class="advanced-toggle" id="btn-adv-toggle" aria-expanded="false">
+            <svg id="adv-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+            高级配置
+          </button>
+          <div class="advanced-panel" id="adv-panel" hidden>
+            <label class="field">
+              <span class="field-label">思考强度</span>
+              <select class="select"><option>默认强度</option><option>中等</option><option>高</option></select>
+            </label>
+            <label class="field">
+              <span class="field-label">权限预设</span>
+              <select class="select"><option>跟随默认权限</option><option>每次询问</option><option>仅只读</option></select>
+            </label>
+            <label class="field">
+              <span class="field-label">所属分组</span>
+              <select class="select"><option>未分组</option><option>内容团队</option><option>增长运营</option></select>
+            </label>
+            <label class="field">
+              <span class="field-label">附加可读目录</span>
+              <input class="input" type="text" placeholder="选填，输入绝对路径" />
+            </label>
+          </div>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-ghost" id="btn-create-back">返回模板库</button>
+          <div class="foot-right">
+            <button type="button" class="btn btn-primary" id="btn-submit-create">创建 Bot</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 3: First Run Boot Card + Conversation -->
+      <section id="view-firstrun" class="dialog-shell firstrun-shell" aria-label="首次启动引导" hidden>
+        <div class="firstrun-top">
+          <div class="firstrun-bot-meta">
+            <div class="av-tile" id="fr-avatar-tile" data-color="orange" style="width:36px;height:36px"></div>
+            <div>
+              <div class="firstrun-bot-name" id="fr-bot-name">爆款脚本编导</div>
+            </div>
+            <span class="state-pill" id="fr-state-pill">首轮引导中</span>
+          </div>
+          <div class="strip-group">
+            <button type="button" class="seg-btn" id="btn-sim-ok" aria-pressed="true">正常启动</button>
+            <button type="button" class="seg-btn" id="btn-sim-fail" aria-pressed="false">模拟失败</button>
+          </div>
+        </div>
+
+        <div class="firstrun-body">
+          <div class="boot-card" id="boot-card">
+            <div class="boot-head">
+              <span class="boot-head-title" id="boot-head-title">首次启动准备</span>
+            </div>
+            <ol class="boot-steps" id="boot-steps"></ol>
+            <div class="boot-retry-row" id="boot-retry-row" hidden>
+              <span class="boot-retry-note" id="boot-retry-note">模型凭据校验超时</span>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-boot-retry">重新尝试</button>
+            </div>
+          </div>
+
+          <div class="chat-stream" id="chat-stream"></div>
+
+          <div class="instructions-card" id="saved-instructions-card" hidden>
+            <span class="section-label">已沉淀的角色指令（保留只读边界）</span>
+            <pre class="instructions-pre" id="saved-instructions-text"></pre>
+          </div>
+        </div>
+
+        <div class="sample-row" id="sample-row"></div>
+
+        <form class="composer" id="fr-composer">
+          <input id="fr-input" class="input" type="text" placeholder="发第一条消息开始协作" aria-label="发送首条消息" />
+          <button type="submit" class="btn btn-primary" id="fr-send-btn">发送</button>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    function avatarViewBox(shape, accessory, outfit) {
+      const a = shape.anchors;
+      let minX = shape.minX, maxX = shape.maxX, minY = shape.minY, maxY = shape.maxY;
+      if (accessory === 'halo') {
+        const hy = Math.max(8.5, a.crownY - 9);
+        minX = Math.min(minX, a.crownX - 16.6); maxX = Math.max(maxX, a.crownX + 16.6);
+        minY = Math.min(minY, hy - 5.8);
+      } else if (accessory === 'antenna') {
+        const ty = Math.max(9, a.crownY - 12);
+        minX = Math.min(minX, a.crownX - 2); maxX = Math.max(maxX, a.crownX + 8);
+        minY = Math.min(minY, ty - 5);
+      } else if (accessory === 'sprout') {
+        minX = Math.min(minX, a.crownX - 14.5); maxX = Math.max(maxX, a.crownX + 16.5);
+        minY = Math.min(minY, a.crownY - 18.5);
+      } else if (accessory === 'headphones') {
+        const peak = Math.min(a.crownY - 12, 10);
+        const topY = 0.25 * (a.earY - 4) + 0.75 * peak - 2.5;
+        minX = Math.min(minX, a.earLeftX - 5); maxX = Math.max(maxX, a.earRightX + 5);
+        minY = Math.min(minY, topY);
+      }
+      if (outfit === 'cape') {
+        minX = Math.min(minX, 14.5); maxX = Math.max(maxX, 105.5); maxY = Math.max(maxY, 102.5);
+      }
+      minX -= 2; maxX += 2; minY -= 2; maxY += 2;
+      const side = Math.max(maxX - minX, maxY - minY);
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      return `${(cx - side / 2).toFixed(1)} ${(cy - side / 2).toFixed(1)} ${side.toFixed(1)} ${side.toFixed(1)}`;
+    }
+
+    const SHAPES = {
+      classic: {
+        minX: 22.8, maxX: 97.2, minY: 16.0, maxY: 99.5,
+        anchors: { eyeY: 57, eyeSpread: 12.8, crownX: 60, crownY: 22, earLeftX: 29.5, earRightX: 90.5, earY: 56, neckY: 75 },
+        path: 'M 58.0 16.5 C 67.0 19.5, 69 27, 68 30.5 C 83 34, 92 46, 91.5 60 C 91 73, 94.5 81, 96 87.5 C 97.2 93, 93 98.5, 87 98.5 C 81 98.5, 78.5 93, 73 93 C 67.5 93, 66 99.5, 60 99.5 C 54 99.5, 52.5 93, 47 93 C 41.5 93, 39 98.5, 33 98.5 C 27 98.5, 22.8 93, 24 87.5 C 25.5 81, 29 73, 28.5 60 C 28 46, 36.5 34.5, 51 30.5 C 56 29, 59 23.5, 55.5 18.5 C 54.5 17, 56.2 16, 58.0 16.5 Z',
+      },
+      chubby: {
+        minX: 22.5, maxX: 97.5, minY: 20.5, maxY: 99.0,
+        anchors: { eyeY: 58, eyeSpread: 14, crownX: 60, crownY: 25, earLeftX: 25, earRightX: 95, earY: 59, neckY: 76 },
+        path: 'M 59.0 21 C 65.0 22.5, 67 27, 67 30 C 85 32.5, 96 45, 96 62 C 96 76, 97.5 85, 95 91.5 C 92.5 97.5, 86 98.5, 81 95.5 C 76 92.5, 73 98, 67 98.5 C 62 99, 60 93.5, 60 93.5 C 60 93.5, 58 99, 53 98.5 C 47 98, 44 92.5, 39 95.5 C 34 98.5, 27.5 97.5, 25 91.5 C 22.5 85, 24 76, 24 62 C 24 45, 35 32.5, 52.5 30 C 56 29.5, 58 25, 56.0 22 C 55.0 20.8, 57.0 20.5, 59.0 21 Z',
+      },
+      cat: {
+        minX: 23.0, maxX: 97.0, minY: 18.5, maxY: 99.0,
+        anchors: { eyeY: 59, eyeSpread: 13.2, crownX: 60, crownY: 31, earLeftX: 29, earRightX: 91, earY: 58, neckY: 76 },
+        path: 'M 59.5 25.5 C 63 26.5, 64 29.5, 64 31.5 C 68 32, 71 32.8, 74 34 C 77.5 24, 83.5 18.5, 86.5 20.5 C 89.5 22.5, 90.5 32, 88.5 41.5 C 91.5 47.5, 92.5 54, 92 61 C 91.5 73, 94.5 81, 96 87.5 C 97 93, 93 98.5, 87 98.5 C 81 98.5, 78.5 93, 73 93 C 67.5 93, 66 99.0, 60 99.0 C 54 99.0, 52.5 93, 47 93 C 41.5 93, 39 98.5, 33 98.5 C 27 98.5, 23 93, 24 87.5 C 25.5 81, 28.5 73, 28 61 C 27.5 54, 28.5 47.5, 31.5 41.5 C 29.5 32, 30.5 22.5, 33.5 20.5 C 36.5 18.5, 42.5 24, 46 34 C 49.5 32.8, 52.5 32, 56 31.5 C 57.5 29.5, 57.5 27, 57.5 26 C 58.0 25.2, 58.8 25.2, 59.5 25.5 Z',
+      },
+      cloud: {
+        minX: 21.5, maxX: 98.5, minY: 19.8, maxY: 99.5,
+        anchors: { eyeY: 59, eyeSpread: 13.5, crownX: 60, crownY: 24, earLeftX: 25.5, earRightX: 94.5, earY: 59, neckY: 76 },
+        path: 'M 58.0 20 C 66.0 20.5, 70 26, 71 31 C 81 29.5, 90 36, 89 45.5 C 96.5 49, 98.5 59, 94.5 67.5 C 97 75.5, 95 85.5, 89.5 91 C 85 95.5, 78 96.5, 73 93.5 C 68.5 98, 63 99.5, 60 99.5 C 57 99.5, 51.5 98, 47 93.5 C 42 96.5, 35 95.5, 30.5 91 C 25 85.5, 23 75.5, 25.5 67.5 C 21.5 59, 23.5 49, 31 45.5 C 30 36, 39 29.5, 49 31 C 51 25, 54.5 19.8, 58.0 20 Z',
+      },
+      mecha: {
+        minX: 27.0, maxX: 93.0, minY: 19.0, maxY: 100.5,
+        anchors: { eyeY: 57, eyeSpread: 13.4, crownX: 60, crownY: 22, earLeftX: 27, earRightX: 93, earY: 57, neckY: 75 },
+        path: 'M 56.0 19.5 L 65.0 23 L 67.5 31 L 79 31 Q 93 31, 93 45 L 93 77 Q 93 90, 88 95.5 Q 85 98, 81 95.5 L 75 91.5 L 67 97.5 Q 60 100.5, 53 97.5 L 45 91.5 L 39 95.5 Q 35 98, 32 95.5 Q 27 90, 27 77 L 27 45 Q 27 31, 41 31 L 52.5 31 L 54.0 20.5 Q 54.8 19, 56.0 19.5 Z',
+      },
+      flame: {
+        minX: 25.0, maxX: 95.0, minY: 14.0, maxY: 99.5,
+        anchors: { eyeY: 60, eyeSpread: 12.6, crownX: 60, crownY: 16, earLeftX: 29, earRightX: 91, earY: 59, neckY: 77 },
+        path: 'M 60.0 14 C 68.0 22, 74 30, 79 38 C 88 45, 93 56, 92 68 C 91.5 76, 95 83, 95 89.5 C 95 95, 89 98.5, 83.5 96.5 C 78.5 94.5, 76 91, 72 92.5 C 67.5 94, 65 99.5, 60 99.5 C 55 99.5, 52.5 94, 48 92.5 C 44 91, 41.5 94.5, 36.5 96.5 C 31 98.5, 25 95, 25 89.5 C 25 83, 28.5 76, 28 68 C 27 54, 34 42, 45 34 C 51 28, 54.0 20, 60.0 14 Z',
+      },
+      octo: {
+        minX: 22.0, maxX: 98.0, minY: 16.5, maxY: 100.0,
+        anchors: { eyeY: 56, eyeSpread: 13, crownX: 60, crownY: 22, earLeftX: 29, earRightX: 91, earY: 54, neckY: 74 },
+        path: 'M 58.0 17 C 66.0 19.5, 68 27, 67.5 30.5 C 82 33.5, 92 45, 91.5 60 C 91 69, 93 77, 96 86 C 98 93, 93 99, 87 98 C 81 97, 81 89, 77.5 89 C 74 89, 75 100, 68.5 100 C 62 100, 63 90, 60 90 C 57 90, 58 100, 51.5 100 C 45 100, 46 89, 42.5 89 C 39 89, 39 97, 33 98 C 27 99, 22 93, 24 86 C 27 77, 29 69, 28.5 60 C 28 45, 38 33.5, 52 30.5 C 56 29.5, 58 23.5, 55.5 19 C 54.5 17.5, 56.2 16.5, 58.0 17 Z',
+      },
+      horn: {
+        minX: 23.0, maxX: 97.0, minY: 19.5, maxY: 99.0,
+        anchors: { eyeY: 59, eyeSpread: 13.2, crownX: 60, crownY: 31, earLeftX: 29, earRightX: 91, earY: 58, neckY: 76 },
+        path: 'M 59.5 26 C 62.5 27, 63.5 30, 63.5 31.5 C 68 32, 71.5 33, 75 34.5 C 77 25, 84 19.5, 88 21.5 C 91 23, 88.5 34, 86.5 41.5 C 90.5 47.5, 92.5 54, 92 61 C 91.5 73, 94.5 81, 96 87.5 C 97 93, 93 98.5, 87 98.5 C 81 98.5, 78.5 93, 73 93 C 67.5 93, 66 99.0, 60 99.0 C 54 99.0, 52.5 93, 47 93 C 41.5 93, 39 98.5, 33 98.5 C 27 98.5, 23 93, 24 87.5 C 25.5 81, 28.5 73, 28 61 C 27.5 54, 29.5 47.5, 33.5 41.5 C 31.5 34, 29 23, 32 21.5 C 36 19.5, 43 25, 45 34.5 C 48.5 33, 52 32, 56.5 31.5 C 57.5 29.5, 57.5 27, 57.5 26.2 C 58.0 25.6, 58.8 25.6, 59.5 26 Z',
+      },
+    };
+
+    function renderAvatarSvg(code, size) {
+      const parts = (code || 'g1:classic.none.none.pill').slice(3).split('.');
+      const [variant, accessory, outfit, eye] = parts;
+      const shape = SHAPES[variant] || SHAPES.classic;
+      const a = shape.anchors;
+      const lx = 60 - a.eyeSpread;
+      const rx = 60 + a.eyeSpread;
+      const ey = a.eyeY;
+      const visor = accessory === 'visor';
+
+      let cape = '';
+      if (outfit === 'cape') {
+        cape = `<path class="av-tint av-soft" d="M 30 ${a.neckY - 2} L 15 97 Q 60 106 105 97 L 90 ${a.neckY - 2} Z"/>`;
+      }
+      let out = '';
+      if (outfit === 'scarf') {
+        out = `<rect class="av-ink" x="28" y="${a.neckY - 3}" width="64" height="8.5" rx="4"/><rect class="av-ink" x="66" y="${a.neckY + 2}" width="8" height="16" rx="3"/>`;
+      } else if (outfit === 'bowtie') {
+        const by = a.neckY + 4;
+        out = `<path class="av-ink" d="M 60 ${by} L 47 ${by - 6} L 47 ${by + 6} Z M 60 ${by} L 73 ${by - 6} L 73 ${by + 6} Z"/><circle class="av-ink" cx="60" cy="${by}" r="2.8"/>`;
+      } else if (outfit === 'stripe') {
+        out = `<g opacity="0.9"><rect class="av-ink" x="30" y="${a.neckY + 2}" width="60" height="4.2"/><rect class="av-ink" x="30" y="${a.neckY + 10}" width="60" height="4.2"/></g>`;
+      }
+
+      let acc = '';
+      if (accessory === 'headphones') {
+        const peak = Math.min(a.crownY - 12, 10);
+        acc = `<path class="av-tint-line" d="M ${a.earLeftX} ${a.earY - 4} C ${a.earLeftX} ${peak}, ${a.earRightX} ${peak}, ${a.earRightX} ${a.earY - 4}" stroke-width="3.6" stroke-linecap="round"/><rect class="av-tint av-outlined" x="${a.earLeftX - 4.2}" y="${a.earY - 7.5}" width="4.5" height="15" rx="2.2"/><rect class="av-tint av-outlined" x="${a.earRightX - 0.3}" y="${a.earY - 7.5}" width="4.5" height="15" rx="2.2"/>`;
+      } else if (accessory === 'halo') {
+        const hy = Math.max(8.5, a.crownY - 9);
+        acc = `<ellipse class="av-tint-line" cx="${a.crownX}" cy="${hy}" rx="15" ry="4.2" stroke-width="3.2"/>`;
+      } else if (accessory === 'antenna') {
+        const ty = Math.max(9, a.crownY - 12);
+        acc = `<path class="av-tint-line" d="M ${a.crownX} ${a.crownY + 2} Q ${a.crownX + 5} ${(a.crownY + ty) / 2} ${a.crownX + 3} ${ty}" stroke-width="3" stroke-linecap="round"/><circle class="av-tint av-outlined" cx="${a.crownX + 3}" cy="${ty}" r="4.4"/>`;
+      } else if (accessory === 'glasses') {
+        acc = `<g class="av-ink-line" stroke-width="2.6"><rect x="${lx - 8.7}" y="${ey - 10.5}" width="17.4" height="21" rx="6.5"/><rect x="${rx - 8.7}" y="${ey - 10.5}" width="17.4" height="21" rx="6.5"/><path d="M ${lx + 8.7} ${ey - 1} Q 60 ${ey - 3.5} ${rx - 8.7} ${ey - 1}"/></g>`;
+      } else if (accessory === 'sprout') {
+        const sy = a.crownY + 2;
+        acc = `<path class="av-tint-line" d="M ${a.crownX} ${sy} Q ${a.crownX - 1} ${sy - 9} ${a.crownX + 1.5} ${sy - 13}" stroke-width="2.8" stroke-linecap="round"/><path class="av-tint av-outlined" d="M ${a.crownX + 1} ${sy - 12} C ${a.crownX - 10} ${sy - 18}, ${a.crownX - 14} ${sy - 10}, ${a.crownX + 0.5} ${sy - 9.5} Z"/><path class="av-tint av-outlined" d="M ${a.crownX + 1.5} ${sy - 13} C ${a.crownX + 12} ${sy - 20}, ${a.crownX + 16} ${sy - 11}, ${a.crownX + 1.5} ${sy - 10.5} Z"/>`;
+      } else if (accessory === 'visor') {
+        const vx = 60 - a.eyeSpread - 13;
+        acc = `<rect class="av-ink" x="${vx}" y="${ey - 10.5}" width="${(a.eyeSpread + 13) * 2}" height="21" rx="10.5"/>`;
+      }
+
+      const eyeClass = visor ? 'av-eye-on-ink' : 'av-eye';
+      let eyes = '';
+      if (eye === 'happy') {
+        eyes = `<path class="av-eye-line" d="M ${lx - 5} ${ey + 1.6} Q ${lx} ${ey - 5} ${lx + 5} ${ey + 1.6}" stroke-width="3.2" stroke-linecap="round"/><path class="av-eye-line" d="M ${rx - 5} ${ey + 1.6} Q ${rx} ${ey - 5} ${rx + 5} ${ey + 1.6}" stroke-width="3.2" stroke-linecap="round"/>`;
+      } else if (eye === 'focus') {
+        eyes = `<rect class="${eyeClass}" x="${lx - 4.3}" y="${ey - 3.8}" width="8.6" height="9.6" rx="4.3"/><rect class="${eyeClass}" x="${rx - 4.3}" y="${ey - 3.8}" width="8.6" height="9.6" rx="4.3"/>`;
+      } else if (eye === 'curious') {
+        eyes = `<rect class="${eyeClass}" x="${lx - 1.5}" y="${ey - 9}" width="7.4" height="16.2" rx="3.7"/><rect class="${eyeClass}" x="${rx - 1.5}" y="${ey - 8}" width="7.4" height="14" rx="3.7"/>`;
+      } else if (eye === 'sparkle') {
+        eyes = `<rect class="${eyeClass}" x="${lx - 4.3}" y="${ey - 8.1}" width="8.6" height="16.2" rx="4.3"/><rect class="${eyeClass}" x="${rx - 4.3}" y="${ey - 8.1}" width="8.6" height="16.2" rx="4.3"/><circle class="av-star" cx="${lx}" cy="${ey - 1}" r="2.6"/><circle class="av-star" cx="${rx}" cy="${ey - 1}" r="2.6"/>`;
+      } else {
+        eyes = `<rect class="${eyeClass}" x="${lx - 3.7}" y="${ey - 8.1}" width="7.4" height="16.2" rx="3.7"/><rect class="${eyeClass}" x="${rx - 3.7}" y="${ey - 8.1}" width="7.4" height="16.2" rx="3.7"/>`;
+      }
+
+      return `<svg class="av-svg" width="${size}" height="${size}" viewBox="${avatarViewBox(shape, accessory, outfit)}" aria-hidden="true">${cape}<path class="av-body" d="${shape.path}"/>${out}${acc}${eyes}</svg>`;
+    }
+
+    const CATEGORIES = [
+      { id: 'all', label: '全部' },
+      { id: 'creative', label: '创作与选题' },
+      { id: 'social', label: '社媒与增长' },
+      { id: 'commerce', label: '电商与选品' },
+      { id: 'engineering', label: '研发与效率' },
+    ];
+
+    const TEMPLATES = [
+      {
+        id: 'viral-script-editor',
+        category: 'creative',
+        name: '爆款脚本编导',
+        role: '脚本编导',
+        avatar: 'g1:flame.headphones.none.focus',
+        color: 'orange',
+        line: '拆解对标视频结构，产出可直接开拍的口播与分镜草稿。',
+        watches: '你提供的参考视频、产品卖点和目标人群',
+        does: '提炼前三秒钩子、情绪转折和镜头节奏，输出一版可修改的口播与分镜草稿。',
+        reports: '在本对话交付草稿与备选开头',
+        firstChat: '只问清你这次想拍的产品或参考链接，立刻给出 3 个开头钩子和一份简化分镜表。',
+        example: [
+          '前 3 秒建议用痛点对比切入，直接展示旧款卡顿与新款一秒开盖。',
+          '分镜已拆为 5 镜，第 4 镜预留实拍特写，先出文字稿不触发视频生成。',
+        ],
+        greeting: '你好，先发我一条想拆解的参考链接或这期要拍的产品卖点吧？',
+        sampleAsk: '帮我写一条便携榨汁杯 30 秒口播脚本',
+        sampleReply: [
+          '给你一版可以直接试拍的 30 秒草稿（未触发付费生成）：',
+          '开头钩子：夏天包里放个它，午休 30 秒喝到现打冰沙',
+          '核心画面：1 塞进托特包 2 倒水切果 3 双击启动 4 细密奶昔特写 5 冲洗一秒干净',
+          '收尾引导：想看更多户外实测搭配，评论区告诉我',
+        ],
+        savedNote: '定位：围绕便携榨汁杯等家居好物输出 30 秒口播与 5 镜分镜草稿。',
+      },
+      {
+        id: 'visual-art-director',
+        category: 'creative',
+        name: '视觉美术指导',
+        role: '美术指导',
+        avatar: 'g1:cloud.sprout.scarf.sparkle',
+        color: 'violet',
+        line: '把模糊风格需求翻译成可执行的光影、构图与提示词方案。',
+        watches: '你的参考图、商品主图与品牌色要求',
+        does: '拆解布光、机位、色板和质感关键词，整理成可直接复用的出图方案草稿。',
+        reports: '在本对话输出方案对照表与参数建议',
+        firstChat: '问清要做的画面用途和风格参考，先输出 1 套构图光影建议再决定是否生图。',
+        example: [
+          '主光建议左后侧 45 度硬光打轮廓，暗部补冷灰反光避免发闷。',
+          '已整理 3 组场景关键词，确认方向后再提交图片生成任务。',
+        ],
+        greeting: '你好，这组视觉打算用在哪个场景，有没有参考图可以发我？',
+        sampleAsk: '给防晒喷雾做一套清爽海边主图方向',
+        sampleReply: [
+          '先给你 1 套可直接确认的视觉方案（未发起生图）：',
+          '光影：上午 10 点自然直射日光配水面反射高光，阴影边缘利落',
+          '构图：斜俯拍 30 度，瓶身贴水珠置左下三分点，右上留白放卖点',
+          '色调：清透冰蓝配低饱和米白亚麻布',
+        ],
+        savedNote: '定位：负责防晒护肤类电商主图的布光、构图与提示词方案草拟。',
+      },
+      {
+        id: 'social-content-ops',
+        category: 'social',
+        name: '社媒内容运营',
+        role: '社媒运营',
+        avatar: 'g1:cat.antenna.none.curious',
+        color: 'sky',
+        line: '规划多平台选题排期并起草适配各渠道口吻的发布文案。',
+        watches: '本周产品节奏、素材库存与目标平台账号',
+        does: '产出分平台标题、正文、话题标签和建议发布时间草稿，避免机械重复。',
+        reports: '在本对话输出排期草稿与文案备选',
+        firstChat: '先问清主攻平台和本周想推的内容，马上给出一份 3 天轻量选题表。',
+        example: [
+          '小红书建议切使用场景对比，抖音侧重前 2 秒实测反差。',
+          '3 条图文草稿已备好，确认前不会调用任何对外发布动作。',
+        ],
+        greeting: '你好，这周主要想发哪个平台，推什么主题的内容？',
+        sampleAsk: '排一份 3 天小红书和抖音交替选题',
+        sampleReply: [
+          '先出 3 天轻量排期草稿（未对外发布）：',
+          'Day 1 小红书图文：上班族桌面收纳前后对比',
+          'Day 2 抖音短视频：15 秒一镜到底开箱实测',
+          'Day 3 小红书合集：百元内提升效率的 3 件小物',
+        ],
+        savedNote: '定位：统筹小红书与抖音选题排期及双端差异化文案草稿。',
+      },
+      {
+        id: 'competitor-radar',
+        category: 'social',
+        name: '竞品与爆款雷达',
+        role: '情报分析',
+        avatar: 'g1:mecha.visor.none.focus',
+        color: 'cyan',
+        line: '整理同类爆款切入角度、价格带与评论区高频痛点。',
+        watches: '你关注的品类词、对标账号和新品链接',
+        does: '横向对比卖点差异、互动触发点和用户抱怨，提炼可借鉴的选题空档。',
+        reports: '在本对话给出简明对比表与 3 条机会点',
+        firstChat: '确认你想盯的品类或账号，先做一次小范围只读拆解并给出结论。',
+        example: [
+          '近一周高赞笔记集中在「出差便携」和「清洁省事」两个切口。',
+          '评论区最常被追问的是续航与替换配件价格。',
+        ],
+        greeting: '你好，先告诉我你想盯的品类词或对标账号名称？',
+        sampleAsk: '看看最近便携咖啡机最容易火的切入点',
+        sampleReply: [
+          '基于常规爆款结构整理 3 个优先切口（仅分析建议）：',
+          '场景痛点：酒店热水也能 40 秒出油脂，主打差旅党',
+          '成本对比：每天省一杯外带咖啡钱，一个月回本算账',
+          '高频顾虑：提前在评论区置顶清洗步骤与粉仓容量',
+        ],
+        savedNote: '定位：持续拆解便携咖啡机品类的爆款切口与评论区顾虑。',
+      },
+      {
+        id: 'product-listing-copy',
+        category: 'commerce',
+        name: '商品卖点与详情策划',
+        role: '电商策划',
+        avatar: 'g1:chubby.glasses.bowtie.happy',
+        color: 'green',
+        line: '把商品参数整理成用户听得懂的卖点层级与详情页结构。',
+        watches: '商品资料、材质参数和目标客群',
+        does: '提炼核心利益点、信任背书和使用场景，输出可落地的详情页文字框架。',
+        reports: '在本对话按模块交付详情页文案草稿',
+        firstChat: '拿一份商品基础信息，立刻给你首屏标题和 4 屏核心卖点骨架。',
+        example: [
+          '首屏不堆参数，直接用「180g 轻若无物」加场景句承接点击。',
+          '4 屏骨架已对齐常见犹豫点，修改意见确认后再补全细节。',
+        ],
+        greeting: '你好，先发我一件要梳理卖点的商品名称和核心参数？',
+        sampleAsk: '帮我提炼一款轻量折叠雨伞的详情页首屏',
+        sampleReply: [
+          '首屏卖点骨架草稿（未写入线上店铺）：',
+          '主标题：放进西装袋也几乎无感的 180g 晴雨伞',
+          '副标题：五折收拢约掌心长，防晒涂层加暴雨抗风骨架',
+          '首屏对比：和常规长柄伞同框称重实拍，一眼感知轻巧',
+        ],
+        savedNote: '定位：将商品参数转化为电商详情页首屏钩子与卖点模块草稿。',
+      },
+      {
+        id: 'store-review-analyst',
+        category: 'commerce',
+        name: '评论口碑复盘官',
+        role: '口碑分析',
+        avatar: 'g1:octo.none.stripe.curious',
+        color: 'rose',
+        line: '归类买家好评与槽点，输出可直接用于改款和答疑的清单。',
+        watches: '商品评价文本、客服高频提问和售后原因',
+        does: '按频次聚合同类问题，区分产品缺陷、物流包装与预期偏差三类来源。',
+        reports: '在本对话输出问题排行与回复话术草稿',
+        firstChat: '发我一小批评价截图或文字，马上归类出前 3 个改进建议。',
+        example: [
+          '差评中 6 成指向「说明书字太小」，属于最低成本可修项。',
+          '已整理 3 条温和务实的客服回复草稿供参考。',
+        ],
+        greeting: '你好，粘贴几条最近的用户评价或高频售后问题给我看看？',
+        sampleAsk: '归类一下这周反馈最多的三个小问题',
+        sampleReply: [
+          '已按影响范围归类示例复盘框架（仅出分析草稿）：',
+          '包装预期：补充内盒开箱图示，减少「以为少配件」误会',
+          '尺寸说明：详情页加手掌参照图，降低退换率',
+          '客服回复：先致歉确认批次，再提供一页图文指引',
+        ],
+        savedNote: '定位：聚类买家评价与售后提问，输出改款建议和回复草稿。',
+      },
+      {
+        id: 'repo-code-reviewer',
+        category: 'engineering',
+        name: '代码评审与排障助手',
+        role: '代码评审',
+        avatar: 'g1:horn.visor.cape.focus',
+        color: 'cobalt',
+        line: '只读审查变更风险、边界漏测和异常根因，不擅自改代码。',
+        watches: '指定工作目录里的改动差异、测试结果与报错日志',
+        does: '按严重度标出具体文件和行号的风险点，并给出最小修复思路。',
+        reports: '在本对话直接列出结论与排查证据',
+        firstChat: '告诉我需要查看的目录或报错信息，立刻做一次只读排查汇报。',
+        example: [
+          '第 42 行重试计数未重置，连续两次抖动后会永久停止恢复。',
+          '已定位原因，等你确认方案后再决定是否动手修改。',
+        ],
+        greeting: '你好，发我一个要排查的报错信息或想先看哪块改动？',
+        sampleAsk: '帮我查查最近合入的表单校验有没有漏测',
+        sampleReply: [
+          '已完成首轮只读核查思路（未修改任何文件）：',
+          '空值与超长：确认前后端长度上限一致且前端给出明确提示',
+          '重复提交：检查快速连击时是否带请求防重与禁用状态',
+          '异常恢复：接口返回 400 或超时后是否保留用户输入',
+        ],
+        savedNote: '定位：只读审查代码变更风险、边界条件与故障根因。',
+      },
+      {
+        id: 'daily-brief-assistant',
+        category: 'engineering',
+        name: '每日进度与待办整理',
+        role: '进度助理',
+        avatar: 'g1:classic.halo.none.pill',
+        color: 'blue',
+        line: '汇总今日进展、阻塞项与明天最先做的 3 件小事。',
+        watches: '你在对话里同步的零散进度和未收口事项',
+        does: '去重合并成简洁日报，把需要你拍板和等待外部的事项分开列出。',
+        reports: '在本对话输出结构化简报',
+        firstChat: '丢给我几句今天零散做的事，马上整理成一版可直接发出的简报。',
+        example: [
+          '已完成 2 项主线任务，剩余 1 项等待设计确认截图。',
+          '明日首位建议先收口评审阻塞，再启动新功能演示。',
+        ],
+        greeting: '你好，把今天刚做完或卡住的几件事丢给我就行？',
+        sampleAsk: '把我今天做的三件事理成简短日报',
+        sampleReply: [
+          '今日简报草稿（可直接复制）：',
+          '已完成：梳理 Bots 新建流程并敲定 8 套场景模板',
+          '进行中：首轮引导交互演示稿确认',
+          '明日重点：根据反馈进入插件实现与测试验证',
+        ],
+        savedNote: '定位：整理每日进展、阻塞项与次日优先待办简报。',
+      },
+    ];
+
+    const BOUNDARY_TEXT = '## 边界约定\n先进行只读观察、分析与草稿输出；未经确认，不对外发布内容、不修改线上配置，也不发起高成本付费生成。';
+
+    const state = {
+      view: 'gallery',
+      theme: 'light',
+      width: 'desktop',
+      category: 'all',
+      query: '',
+      selectedId: TEMPLATES[0].id,
+      drill: 'list',
+      formTemplate: TEMPLATES[0],
+      readOnlyStart: true,
+      advOpen: false,
+      existingNames: ['主助理', '设计评审官'],
+      bootMode: 'ok',
+      bootFailedStep: 1,
+      firstRunActive: true,
+      messages: [],
+      savedInstructions: '',
+      createdBot: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function synthInstructions(tpl) {
+      return `盯什么：${tpl.watches}。\n做什么：${tpl.does}\n何时汇报：${tpl.reports}。`;
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function setView(view) {
+      state.view = view;
+      document.querySelectorAll('[data-view]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', String(btn.dataset.view === view));
+      });
+      $('view-gallery').hidden = view !== 'gallery';
+      $('view-create').hidden = view !== 'create';
+      $('view-firstrun').hidden = view !== 'firstrun';
+      if (view === 'create') renderCreateForm();
+      if (view === 'firstrun') renderFirstRun();
+    }
+
+    function setTheme(theme) {
+      state.theme = theme;
+      document.body.dataset.theme = theme;
+      document.querySelectorAll('[data-theme-toggle]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', String(btn.dataset.themeToggle === theme));
+      });
+    }
+
+    function setWidth(width) {
+      state.width = width;
+      document.body.dataset.width = width;
+      document.querySelectorAll('[data-width-toggle]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', String(btn.dataset.widthToggle === width));
+      });
+      if (width === 'desktop') document.body.dataset.drill = 'list';
+      else document.body.dataset.drill = state.drill;
+    }
+
+    function filteredTemplates() {
+      const q = state.query.trim().toLowerCase();
+      return TEMPLATES.filter((t) => {
+        if (state.category !== 'all' && t.category !== state.category) return false;
+        if (!q) return true;
+        return [t.name, t.role, t.line, t.watches, t.does].join(' ').toLowerCase().includes(q);
+      });
+    }
+
+    function renderChips() {
+      $('tpl-chips').innerHTML = CATEGORIES.map((cat) =>
+        `<button type="button" class="chip" data-cat="${cat.id}" aria-pressed="${state.category === cat.id}">${cat.label}</button>`
+      ).join('');
+      $('tpl-chips').querySelectorAll('.chip').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.category = btn.dataset.cat;
+          renderGallery();
+        });
+      });
+    }
+
+    function renderGallery() {
+      renderChips();
+      const items = filteredTemplates();
+      if (!items.some((t) => t.id === state.selectedId) && items[0]) {
+        state.selectedId = items[0].id;
+      }
+      if (items.length === 0) {
+        $('tpl-list').innerHTML = `<div class="empty-state"><div>没有匹配的场景模板</div><button type="button" class="btn btn-outline btn-sm" id="btn-clear-search">清空筛选</button></div>`;
+        $('btn-clear-search').addEventListener('click', () => {
+          state.query = '';
+          state.category = 'all';
+          $('tpl-search').value = '';
+          renderGallery();
+        });
+        $('tpl-detail').innerHTML = `<div class="empty-state"><div>也可以直接从空白表单新建</div><button type="button" class="btn btn-primary btn-sm" id="btn-empty-blank">空白新建</button></div>`;
+        $('btn-empty-blank').addEventListener('click', () => openCreate(null));
+        return;
+      }
+
+      let html = '';
+      for (const cat of CATEGORIES) {
+        if (cat.id === 'all') continue;
+        const group = items.filter((t) => t.category === cat.id);
+        if (!group.length) continue;
+        html += `<div class="cat-heading">${cat.label}</div>`;
+        for (const tpl of group) {
+          html += `<button type="button" class="tpl-row" role="option" data-tpl="${tpl.id}" aria-selected="${tpl.id === state.selectedId}">
+            <span class="av-tile" data-color="${tpl.color}" style="width:42px;height:42px">${renderAvatarSvg(tpl.avatar, 32)}</span>
+            <span class="tpl-row-text">
+              <span class="tpl-row-name">${escapeHtml(tpl.name)}</span>
+              <span class="tpl-row-line">${escapeHtml(tpl.line)}</span>
+            </span>
+          </button>`;
+        }
+      }
+      $('tpl-list').innerHTML = html;
+      $('tpl-list').querySelectorAll('.tpl-row').forEach((row) => {
+        row.addEventListener('click', () => {
+          state.selectedId = row.dataset.tpl;
+          if (state.width === 'narrow' || window.innerWidth <= 820) {
+            state.drill = 'detail';
+            document.body.dataset.drill = 'detail';
+          }
+          renderGallery();
+        });
+      });
+
+      const current = TEMPLATES.find((t) => t.id === state.selectedId) || items[0];
+      $('tpl-detail').innerHTML = `
+        <button type="button" class="btn btn-ghost btn-sm detail-back" id="btn-detail-back">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+          返回全部模板
+        </button>
+        <div class="detail-hero">
+          <div class="av-tile" data-color="${current.color}" style="width:56px;height:56px">${renderAvatarSvg(current.avatar, 42)}</div>
+          <div class="detail-hero-text">
+            <h2 class="detail-title">${escapeHtml(current.name)}</h2>
+            <p class="detail-line">${escapeHtml(current.line)}</p>
+          </div>
+        </div>
+        <dl class="spec-list">
+          <dt>盯什么</dt><dd>${escapeHtml(current.watches)}</dd>
+          <dt>做什么</dt><dd>${escapeHtml(current.does)}</dd>
+          <dt>何时汇报</dt><dd>${escapeHtml(current.reports)}</dd>
+        </dl>
+        <div class="preview-block">
+          <span class="section-label">输出示例</span>
+          <div class="preview-bubble">
+            <p>${escapeHtml(current.example[0])}</p>
+            <p>${escapeHtml(current.example[1])}</p>
+          </div>
+        </div>
+        <div class="preview-block">
+          <span class="section-label">首次对话会做什么</span>
+          <div class="detail-line" style="margin:0">${escapeHtml(current.firstChat)}</div>
+        </div>
+        <div class="guard-note">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+          <span>创建后默认只读起步，未经确认不对外发布或发起付费生成</span>
+        </div>
+        <div class="detail-foot">
+          <button type="button" class="btn btn-primary" id="btn-use-template">使用此模板</button>
+        </div>
+      `;
+      $('btn-detail-back').addEventListener('click', () => {
+        state.drill = 'list';
+        document.body.dataset.drill = 'list';
+      });
+      $('btn-use-template').addEventListener('click', () => openCreate(current));
+    }
+
+    function openCreate(tpl) {
+      state.formTemplate = tpl;
+      if (tpl) {
+        $('create-name').value = tpl.name;
+        $('create-role').value = tpl.role;
+        $('create-instructions').value = synthInstructions(tpl);
+        state.readOnlyStart = true;
+      } else {
+        $('create-name').value = '';
+        $('create-role').value = '';
+        $('create-instructions').value = '';
+        state.readOnlyStart = true;
+      }
+      setView('create');
+    }
+
+    function validateCreateName() {
+      const val = $('create-name').value.trim();
+      const err = $('create-name-error');
+      const btn = $('btn-submit-create');
+      if (!val) {
+        err.hidden = true;
+        btn.disabled = true;
+        return;
+      }
+      if (state.existingNames.some((n) => n.toLowerCase() === val.toLowerCase())) {
+        err.textContent = `已有同名 Bot「${val}」，请换一个名称`;
+        err.hidden = false;
+        btn.disabled = true;
+        return;
+      }
+      err.hidden = true;
+      btn.disabled = false;
+    }
+
+    function renderCreateForm() {
+      const tpl = state.formTemplate;
+      $('origin-bar').hidden = !tpl;
+      if (tpl) {
+        $('origin-text').textContent = `已套用模板：${tpl.name}`;
+        $('create-avatar-tile').setAttribute('data-color', tpl.color);
+        $('create-avatar-tile').innerHTML = renderAvatarSvg(tpl.avatar, 44);
+      } else {
+        $('create-avatar-tile').setAttribute('data-color', 'blue');
+        $('create-avatar-tile').innerHTML = renderAvatarSvg('g1:classic.halo.none.pill', 44);
+      }
+      $('readonly-switch').setAttribute('aria-checked', String(state.readOnlyStart));
+      $('boundary-preview').hidden = !state.readOnlyStart;
+      $('boundary-preview').textContent = BOUNDARY_TEXT;
+      $('adv-panel').hidden = !state.advOpen;
+      $('btn-adv-toggle').setAttribute('aria-expanded', String(state.advOpen));
+      $('adv-chevron').style.transform = state.advOpen ? 'rotate(90deg)' : 'rotate(0deg)';
+      validateCreateName();
+    }
+
+    function ensureCreatedBot() {
+      if (state.createdBot) return state.createdBot;
+      const tpl = state.formTemplate || TEMPLATES[0];
+      state.createdBot = {
+        name: $('create-name').value.trim() || tpl.name,
+        role: $('create-role').value.trim() || tpl.role,
+        avatar: tpl.avatar,
+        color: tpl.color,
+        greeting: tpl.greeting,
+        sampleAsk: tpl.sampleAsk,
+        sampleReply: tpl.sampleReply,
+        savedNote: tpl.savedNote,
+        readOnlyStart: state.readOnlyStart,
+      };
+      return state.createdBot;
+    }
+
+    function resetFirstRun(mode = state.bootMode) {
+      const bot = ensureCreatedBot();
+      state.bootMode = mode;
+      state.firstRunActive = true;
+      state.savedInstructions = '';
+      if (mode === 'fail') {
+        state.messages = [];
+      } else {
+        state.messages = [{ role: 'bot', lines: [bot.greeting] }];
+      }
+      renderFirstRun();
+    }
+
+    function sendFirstMessage(text) {
+      const clean = text.trim();
+      if (!clean || state.bootMode === 'fail') return;
+      const bot = ensureCreatedBot();
+      state.messages.push({ role: 'user', lines: [clean] });
+      state.messages.push({
+        role: 'bot',
+        lines: bot.sampleReply,
+        receipt: '已将对齐后的工作约定保存至角色指令，并保留只读边界',
+      });
+      state.firstRunActive = false;
+      state.savedInstructions = `${bot.savedNote}\n\n${bot.readOnlyStart ? BOUNDARY_TEXT : ''}`.trim();
+      $('fr-input').value = '';
+      renderFirstRun();
+    }
+
+    function renderFirstRun() {
+      const bot = ensureCreatedBot();
+      $('fr-avatar-tile').setAttribute('data-color', bot.color);
+      $('fr-avatar-tile').innerHTML = renderAvatarSvg(bot.avatar, 26);
+      $('fr-bot-name').textContent = bot.name;
+      $('btn-sim-ok').setAttribute('aria-pressed', String(state.bootMode === 'ok'));
+      $('btn-sim-fail').setAttribute('aria-pressed', String(state.bootMode === 'fail'));
+
+      const pill = $('fr-state-pill');
+      if (state.firstRunActive) {
+        pill.textContent = '首轮引导中';
+        pill.classList.remove('is-done');
+      } else {
+        pill.textContent = '已沉淀人设并退出首轮引导';
+        pill.classList.add('is-done');
+      }
+
+      const fail = state.bootMode === 'fail';
+      const steps = [
+        { state: 'done', label: '创建 Bot', detail: '' },
+        fail
+          ? { state: 'failed', label: '准备会话与模型', detail: '未能连接默认模型，请重试或切换可用模型' }
+          : { state: 'done', label: '准备会话与模型', detail: '' },
+        fail
+          ? { state: 'pending', label: '发出首句问候', detail: '' }
+          : { state: 'done', label: '发出首句问候', detail: '' },
+      ];
+      $('boot-head-title').textContent = fail ? '启动遇到问题' : '启动就绪';
+      $('boot-steps').innerHTML = steps.map((s) => {
+        const icon = s.state === 'done'
+          ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 13l4 4L19 7"/></svg>'
+          : s.state === 'failed'
+            ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+            : '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="6"/></svg>';
+        return `<li class="boot-step" data-state="${s.state}">
+          <span class="step-dot" aria-hidden="true">${icon}</span>
+          <div>
+            <div class="boot-step-label">${s.label}</div>
+            ${s.detail ? `<div class="boot-step-detail">${s.detail}</div>` : ''}
+          </div>
+        </li>`;
+      }).join('');
+      $('boot-retry-row').hidden = !fail;
+
+      $('chat-stream').innerHTML = state.messages.map((m) => {
+        if (m.role === 'user') {
+          return `<div class="msg-row is-user"><div class="msg-bubble"><p>${escapeHtml(m.lines[0])}</p></div></div>`;
+        }
+        const first = `<p>${escapeHtml(m.lines[0])}</p>`;
+        const rest = m.lines.length > 1
+          ? `<ul class="msg-result-list">${m.lines.slice(1).map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>`
+          : '';
+        const receipt = m.receipt
+          ? `<div class="saved-receipt" style="margin-top:8px">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>
+              <span>${escapeHtml(m.receipt)}</span>
+            </div>`
+          : '';
+        return `<div class="msg-row">
+          <div class="av-tile" data-color="${bot.color}" style="width:30px;height:30px">${renderAvatarSvg(bot.avatar, 22)}</div>
+          <div class="msg-bubble">${first}${rest}${receipt}</div>
+        </div>`;
+      }).join('');
+
+      const showSaved = Boolean(state.savedInstructions);
+      $('saved-instructions-card').hidden = !showSaved;
+      if (showSaved) $('saved-instructions-text').textContent = state.savedInstructions;
+
+      const canAsk = !fail && state.firstRunActive;
+      $('sample-row').hidden = !canAsk;
+      if (canAsk) {
+        $('sample-row').innerHTML = `<button type="button" class="sample-chip" id="btn-sample-ask">试试：${escapeHtml(bot.sampleAsk)}</button>`;
+        $('btn-sample-ask').addEventListener('click', () => sendFirstMessage(bot.sampleAsk));
+      }
+      $('fr-input').disabled = fail;
+      $('fr-send-btn').disabled = fail;
+    }
+
+    // Wire events
+    document.querySelectorAll('[data-view]').forEach((btn) => {
+      btn.addEventListener('click', () => setView(btn.dataset.view));
+    });
+    document.querySelectorAll('[data-theme-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => setTheme(btn.dataset.themeToggle));
+    });
+    document.querySelectorAll('[data-width-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => setWidth(btn.dataset.widthToggle));
+    });
+
+    $('tpl-search').addEventListener('input', (e) => {
+      state.query = e.target.value;
+      renderGallery();
+    });
+    $('btn-blank-create').addEventListener('click', () => openCreate(null));
+    $('btn-open-templates').addEventListener('click', () => setView('gallery'));
+    $('btn-switch-template').addEventListener('click', () => setView('gallery'));
+    $('btn-create-back').addEventListener('click', () => setView('gallery'));
+    $('create-name').addEventListener('input', validateCreateName);
+
+    $('readonly-switch').addEventListener('click', () => {
+      state.readOnlyStart = !state.readOnlyStart;
+      renderCreateForm();
+    });
+    $('btn-adv-toggle').addEventListener('click', () => {
+      state.advOpen = !state.advOpen;
+      renderCreateForm();
+    });
+    $('btn-submit-create').addEventListener('click', () => {
+      if ($('btn-submit-create').disabled) return;
+      state.createdBot = null;
+      ensureCreatedBot();
+      resetFirstRun('ok');
+      setView('firstrun');
+    });
+
+    $('btn-sim-ok').addEventListener('click', () => resetFirstRun('ok'));
+    $('btn-sim-fail').addEventListener('click', () => resetFirstRun('fail'));
+    $('btn-boot-retry').addEventListener('click', () => resetFirstRun('ok'));
+    $('fr-composer').addEventListener('submit', (e) => {
+      e.preventDefault();
+      sendFirstMessage($('fr-input').value);
+    });
+
+    // Initial render
+    $('create-name').value = TEMPLATES[0].name;
+    $('create-role').value = TEMPLATES[0].role;
+    $('create-instructions').value = synthInstructions(TEMPLATES[0]);
+    renderGallery();
+    ensureCreatedBot();
+    resetFirstRun('ok');
+  </script>
+</body>
+</html>

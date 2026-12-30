@@ -538,6 +538,7 @@ export function apply(ctx) {
   }, LazyFailedSendRecoveryBar))
   ctx.slots.inject('shell.quota-notice', () => ctx.slots.register({
     name: 'shell.quota-notice',
+    id: 'omnimux-quota-notice-suppressor',
     select: (owner) => (owner?.code === 'QUOTA' || owner?.code === 'ACCOUNT_QUOTA' ? true : null),
     priority: -10,
     locale: NS,

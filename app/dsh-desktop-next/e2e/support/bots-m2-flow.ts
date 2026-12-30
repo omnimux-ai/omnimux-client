@@ -19,7 +19,14 @@ import {
   type BotsSnapshot,
   type StepEvidenceRecorder,
 } from './bots-m1-flow.ts'
-import type { RecordedChatMessage, RecordedChatRequest, ScriptedGateway } from './scripted-gateway.ts'
+import {
+  countToolsAfterLastUser,
+  extractMessageText,
+  getToolResultsAfterLastUser,
+  getTurnPromptText,
+  type RecordedChatRequest,
+  type ScriptedGateway,
+} from './scripted-gateway.ts'
 
 export interface BotsM2FlowOptions {
   readonly recorder?: StepEvidenceRecorder
@@ -39,41 +46,6 @@ export interface BotsM2FlowResult {
   readonly outsideAllowFile: string
   readonly outsideDenyFile: string
   readonly outsideCrashFile: string
-}
-
-function extractMessageText(content: unknown): string {
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content
-    .map(part => {
-      if (typeof part === 'string') return part
-      if (part && typeof part === 'object' && 'text' in part && typeof part.text === 'string') return part.text
-      return ''
-    })
-    .filter(Boolean)
-    .join('\n')
-}
-
-function getMessagesAfterLastUser(req: RecordedChatRequest): RecordedChatMessage[] {
-  let lastUserIdx = -1
-  for (let i = req.messages.length - 1; i >= 0; i -= 1) {
-    if (req.messages[i]?.role === 'user') {
-      lastUserIdx = i
-      break
-    }
-  }
-  return lastUserIdx >= 0 ? req.messages.slice(lastUserIdx + 1) : req.messages
-}
-
-function countToolsAfterLastUser(req: RecordedChatRequest): number {
-  return getMessagesAfterLastUser(req).filter(m => m.role === 'tool').length
-}
-
-function getToolResultsAfterLastUser(req: RecordedChatRequest): string {
-  return getMessagesAfterLastUser(req)
-    .filter(m => m.role === 'tool')
-    .map(m => extractMessageText(m.content))
-    .join('\n')
 }
 
 async function clickBotRow(page: Page, namePattern: RegExp): Promise<void> {
@@ -125,7 +97,7 @@ export async function setupBotsM2TeamForGolden(
   if (seedPlannerTurn) {
     gateway.addChatRule({
       id: 'm2-setup-planner-seed',
-      match: req => req.lastUserText.includes('M2_SEED_PLANNER_TURN'),
+      match: req => getTurnPromptText(req).includes('M2_SEED_PLANNER_TURN'),
       chunks: ['M2_SEED_PLANNER_OK'],
       finishReason: 'stop',
     })
@@ -260,7 +232,7 @@ export async function runBotsM2ParityFlow(
   // Register deterministic M2 ScriptedGateway rules using disjoint markers & post-last-user tool counts.
   gateway.addChatRule({
     id: 'm2-delegate-team-turn1',
-    match: req => req.lastUserText.includes('M2_DELEGATE_TEAM') && countToolsAfterLastUser(req) === 0,
+    match: req => getTurnPromptText(req).includes('M2_DELEGATE_TEAM') && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       {
@@ -283,13 +255,13 @@ export async function runBotsM2ParityFlow(
   })
   gateway.addChatRule({
     id: 'm2-delegate-team-turn2',
-    match: req => req.lastUserText.includes('M2_DELEGATE_TEAM') && countToolsAfterLastUser(req) > 0,
+    match: req => getTurnPromptText(req).includes('M2_DELEGATE_TEAM') && countToolsAfterLastUser(req) > 0,
     chunks: ['M2_DELEGATE_DISPATCHED_OK'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-w1-ask-back',
-    match: req => req.lastUserText.includes('M2_W1_GOAL') && countToolsAfterLastUser(req) === 0,
+    match: req => getTurnPromptText(req).includes('M2_W1_GOAL') && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       {
@@ -302,7 +274,7 @@ export async function runBotsM2ParityFlow(
   })
   gateway.addChatRule({
     id: 'm2-w2-concurrent-hold',
-    match: req => req.lastUserText.includes('M2_W2_GOAL'),
+    match: req => getTurnPromptText(req).includes('M2_W2_GOAL'),
     chunks: ['M2_W2_PART1 ', 'M2_W2_FINAL_RESULT: Visual palette ready.'],
     holdKey: 'm2-w2-hold',
     finishReason: 'stop',
@@ -310,8 +282,8 @@ export async function runBotsM2ParityFlow(
   gateway.addChatRule({
     id: 'm2-answer-ask-back-turn1',
     match: req =>
-      req.lastUserText.includes('M2_ASK_BACK_TONE')
-      && !req.lastUserText.includes('M2_ANSWER_FORMAL_TONE')
+      getTurnPromptText(req).includes('M2_ASK_BACK_TONE')
+      && !getTurnPromptText(req).includes('M2_ANSWER_FORMAL_TONE')
       && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
@@ -326,8 +298,8 @@ export async function runBotsM2ParityFlow(
   gateway.addChatRule({
     id: 'm2-answer-ask-back-turn2',
     match: req =>
-      req.lastUserText.includes('M2_ASK_BACK_TONE')
-      && !req.lastUserText.includes('M2_ANSWER_FORMAL_TONE')
+      getTurnPromptText(req).includes('M2_ASK_BACK_TONE')
+      && !getTurnPromptText(req).includes('M2_ANSWER_FORMAL_TONE')
       && countToolsAfterLastUser(req) > 0,
     chunks: ['M2_ANSWERED_W1_OK'],
     finishReason: 'stop',
@@ -335,35 +307,35 @@ export async function runBotsM2ParityFlow(
   gateway.addChatRule({
     id: 'm2-w1-resumed-finish',
     match: req =>
-      req.lastUserText.includes('M2_ANSWER_FORMAL_TONE')
-      && req.lastUserText.includes('M2_ASK_BACK_TONE'),
+      getTurnPromptText(req).includes('M2_ANSWER_FORMAL_TONE')
+      && getTurnPromptText(req).includes('M2_ASK_BACK_TONE'),
     chunks: ['M2_W1_FINAL_RESULT: Editorial outline in formal tone.'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-barrier-summary',
-    match: req => req.lastUserText.includes('M2_W1_FINAL_RESULT') && req.lastUserText.includes('M2_W2_FINAL_RESULT'),
+    match: req => getTurnPromptText(req).includes('M2_W1_FINAL_RESULT') && getTurnPromptText(req).includes('M2_W2_FINAL_RESULT'),
     chunks: ['M2_DELEGATE_BARRIER_SUMMARY: W1 and W2 completed.'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-wake-storyboard-note',
     match: req =>
-      req.lastUserText.includes('M2_WAKE_STORYBOARD_NOTE')
+      getTurnPromptText(req).includes('M2_WAKE_STORYBOARD_NOTE')
       && req.messages.some(m => m.role === 'user' && extractMessageText(m.content).includes('M2_D1_SILENT_NOTE_TOKEN')),
     chunks: ['M2_STORYBOARD_NOTE_ACKED'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-director-busy-fg',
-    match: req => req.lastUserText.includes('M2_DIRECTOR_BUSY_FG'),
+    match: req => getTurnPromptText(req).includes('M2_DIRECTOR_BUSY_FG'),
     chunks: ['M2_DIRECTOR_FG_WORKING ', 'M2_DIRECTOR_FG_DONE'],
     holdKey: 'm2-director-busy-hold',
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-trigger-bot-handoff-turn1',
-    match: req => req.lastUserText.includes('M2_TRIGGER_BOT_HANDOFF') && countToolsAfterLastUser(req) === 0,
+    match: req => getTurnPromptText(req).includes('M2_TRIGGER_BOT_HANDOFF') && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       {
@@ -376,39 +348,39 @@ export async function runBotsM2ParityFlow(
   })
   gateway.addChatRule({
     id: 'm2-trigger-bot-handoff-turn2',
-    match: req => req.lastUserText.includes('M2_TRIGGER_BOT_HANDOFF') && countToolsAfterLastUser(req) > 0,
+    match: req => getTurnPromptText(req).includes('M2_TRIGGER_BOT_HANDOFF') && countToolsAfterLastUser(req) > 0,
     chunks: ['M2_BOT_HANDOFF_DISPATCHED'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-bot-handoff-work',
-    match: req => req.lastUserText.includes('M2_BOT_HANDOFF_WORK'),
+    match: req => getTurnPromptText(req).includes('M2_BOT_HANDOFF_WORK'),
     chunks: ['M2_BOT_HANDOFF_PART1 ', 'M2_BOT_HANDOFF_RESULT: Urgent visual check passed.'],
     holdKey: 'm2-bot-handoff-work-hold',
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-bot-handoff-reply',
-    match: req => req.lastUserText.includes('M2_BOT_HANDOFF_RESULT'),
+    match: req => getTurnPromptText(req).includes('M2_BOT_HANDOFF_RESULT'),
     chunks: ['M2_BOT_HANDOFF_COMPLETED'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-fg-handoff-stream',
-    match: req => req.lastUserText.includes('M2_STORYBOARD_FG_HANDOFF'),
+    match: req => getTurnPromptText(req).includes('M2_STORYBOARD_FG_HANDOFF'),
     chunks: ['M2_FG_HANDOFF_STREAMING ', 'M2_FG_HANDOFF_FINISHED'],
     holdKey: 'm2-fg-handoff-hold',
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-fg-handoff-reply',
-    match: req => req.lastUserText.includes('M2_FG_HANDOFF_FINISHED'),
+    match: req => getTurnPromptText(req).includes('M2_FG_HANDOFF_FINISHED'),
     chunks: ['M2_FG_HANDOFF_RESULT_DELIVERED'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-start-fork-task-turn1',
-    match: req => req.lastUserText.includes('M2_START_FORK_TASK') && countToolsAfterLastUser(req) === 0,
+    match: req => getTurnPromptText(req).includes('M2_START_FORK_TASK') && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       {
@@ -421,25 +393,25 @@ export async function runBotsM2ParityFlow(
   })
   gateway.addChatRule({
     id: 'm2-start-fork-task-turn2',
-    match: req => req.lastUserText.includes('M2_START_FORK_TASK') && countToolsAfterLastUser(req) > 0,
+    match: req => getTurnPromptText(req).includes('M2_START_FORK_TASK') && countToolsAfterLastUser(req) > 0,
     chunks: ['M2_FORK_TASK_STARTED'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-fork-task-exec',
-    match: req => req.lastUserText.includes('M2_FORK_TASK_BRIEF'),
+    match: req => getTurnPromptText(req).includes('M2_FORK_TASK_BRIEF'),
     chunks: ['M2_FORK_TASK_REPORT_BODY: Forked summary completed.'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-fork-task-reply',
-    match: req => req.lastUserText.includes('M2_FORK_TASK_REPORT_BODY'),
+    match: req => getTurnPromptText(req).includes('M2_FORK_TASK_REPORT_BODY'),
     chunks: ['M2_FORK_TASK_DELIVERED'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-start-workdir-task-turn1',
-    match: req => req.lastUserText.includes('M2_START_WORKDIR_TASK') && countToolsAfterLastUser(req) === 0,
+    match: req => getTurnPromptText(req).includes('M2_START_WORKDIR_TASK') && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       {
@@ -456,32 +428,32 @@ export async function runBotsM2ParityFlow(
   })
   gateway.addChatRule({
     id: 'm2-start-workdir-task-turn2',
-    match: req => req.lastUserText.includes('M2_START_WORKDIR_TASK') && countToolsAfterLastUser(req) > 0,
+    match: req => getTurnPromptText(req).includes('M2_START_WORKDIR_TASK') && countToolsAfterLastUser(req) > 0,
     chunks: ['M2_WORKDIR_TASK_STARTED'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-workdir-task-exec',
-    match: req => req.lastUserText.includes('M2_WORKDIR_TASK_BRIEF'),
+    match: req => getTurnPromptText(req).includes('M2_WORKDIR_TASK_BRIEF'),
     chunks: ['M2_WORKDIR_PART1 ', 'M2_WORKDIR_INITIAL_END'],
     holdKey: 'm2-workdir-task-hold',
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-workdir-task-steer',
-    match: req => req.lastUserText.includes('M2_UI_FOLLOWUP_STEER'),
+    match: req => getTurnPromptText(req).includes('M2_UI_FOLLOWUP_STEER'),
     chunks: ['M2_WORKDIR_AFTER_STEER_REPORT: Workdir report with UI follow-up steer.'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-workdir-task-reply',
-    match: req => req.lastUserText.includes('M2_WORKDIR_AFTER_STEER_REPORT'),
+    match: req => getTurnPromptText(req).includes('M2_WORKDIR_AFTER_STEER_REPORT'),
     chunks: ['M2_WORKDIR_TASK_DELIVERED'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-start-stop-task-turn1',
-    match: req => req.lastUserText.includes('M2_START_STOP_TASK') && countToolsAfterLastUser(req) === 0,
+    match: req => getTurnPromptText(req).includes('M2_START_STOP_TASK') && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       {
@@ -494,27 +466,27 @@ export async function runBotsM2ParityFlow(
   })
   gateway.addChatRule({
     id: 'm2-start-stop-task-turn2',
-    match: req => req.lastUserText.includes('M2_START_STOP_TASK') && countToolsAfterLastUser(req) > 0,
+    match: req => getTurnPromptText(req).includes('M2_START_STOP_TASK') && countToolsAfterLastUser(req) > 0,
     chunks: ['M2_STOP_TASK_STARTED'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-stop-task-exec',
-    match: req => req.lastUserText.includes('M2_STOP_TASK_BRIEF'),
+    match: req => getTurnPromptText(req).includes('M2_STOP_TASK_BRIEF'),
     chunks: ['M2_STOP_TASK_PART1 ', 'M2_STOP_TASK_UNREACHED'],
     holdKey: 'm2-stop-task-hold',
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-stop-task-steer',
-    match: req => req.lastUserText.includes('M2_TOOL_STEER_PING'),
+    match: req => getTurnPromptText(req).includes('M2_TOOL_STEER_PING'),
     chunks: ['M2_TOOL_STEER_ACK ', 'M2_TOOL_STEER_END'],
     holdKey: 'm2-stop-task-hold-2',
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-task-tools-control-turn1',
-    match: req => req.lastUserText.includes('M2_TASK_TOOLS_CONTROL') && countToolsAfterLastUser(req) === 0,
+    match: req => getTurnPromptText(req).includes('M2_TASK_TOOLS_CONTROL') && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       { id: 'call_m2_task_list_1', name: 'omnimux_bot_task_list', arguments: {} },
@@ -529,13 +501,13 @@ export async function runBotsM2ParityFlow(
   })
   gateway.addChatRule({
     id: 'm2-task-tools-control-turn2',
-    match: req => req.lastUserText.includes('M2_TASK_TOOLS_CONTROL') && countToolsAfterLastUser(req) > 0,
+    match: req => getTurnPromptText(req).includes('M2_TASK_TOOLS_CONTROL') && countToolsAfterLastUser(req) > 0,
     chunks: ['M2_TASK_TOOLS_SENT_AND_READ'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-task-tools-stop-turn1',
-    match: req => req.lastUserText.includes('M2_TASK_TOOL_STOP') && countToolsAfterLastUser(req) === 0,
+    match: req => getTurnPromptText(req).includes('M2_TASK_TOOL_STOP') && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       { id: 'call_m2_task_stop_1', name: 'omnimux_bot_task_stop', arguments: { task: 'M2 Stoppable Task' } },
@@ -544,13 +516,13 @@ export async function runBotsM2ParityFlow(
   })
   gateway.addChatRule({
     id: 'm2-task-tools-stop-turn2',
-    match: req => req.lastUserText.includes('M2_TASK_TOOL_STOP') && countToolsAfterLastUser(req) > 0,
+    match: req => getTurnPromptText(req).includes('M2_TASK_TOOL_STOP') && countToolsAfterLastUser(req) > 0,
     chunks: ['M2_TASK_STOPPED_OK'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-hidden-deny-start-turn1',
-    match: req => req.lastUserText.includes('M2_START_HIDDEN_DENY') && countToolsAfterLastUser(req) === 0,
+    match: req => getTurnPromptText(req).includes('M2_START_HIDDEN_DENY') && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       {
@@ -563,13 +535,13 @@ export async function runBotsM2ParityFlow(
   })
   gateway.addChatRule({
     id: 'm2-hidden-deny-start-turn2',
-    match: req => req.lastUserText.includes('M2_START_HIDDEN_DENY') && countToolsAfterLastUser(req) > 0,
+    match: req => getTurnPromptText(req).includes('M2_START_HIDDEN_DENY') && countToolsAfterLastUser(req) > 0,
     chunks: ['M2_HIDDEN_DENY_STARTED'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-hidden-deny-exec-turn1',
-    match: req => req.lastUserText.includes('M2_HIDDEN_DENY_BRIEF') && countToolsAfterLastUser(req) === 0,
+    match: req => getTurnPromptText(req).includes('M2_HIDDEN_DENY_BRIEF') && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       {
@@ -587,19 +559,19 @@ export async function runBotsM2ParityFlow(
   })
   gateway.addChatRule({
     id: 'm2-hidden-deny-exec-turn2',
-    match: req => req.lastUserText.includes('M2_HIDDEN_DENY_BRIEF') && countToolsAfterLastUser(req) > 0,
+    match: req => getTurnPromptText(req).includes('M2_HIDDEN_DENY_BRIEF') && countToolsAfterLastUser(req) > 0,
     chunks: ['M2_HIDDEN_DENY_COMPLETE'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-hidden-deny-reply',
-    match: req => req.lastUserText.includes('M2_HIDDEN_DENY_COMPLETE'),
+    match: req => getTurnPromptText(req).includes('M2_HIDDEN_DENY_COMPLETE'),
     chunks: ['M2_HIDDEN_DENY_REPORTED'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-hidden-allow-start-turn1',
-    match: req => req.lastUserText.includes('M2_START_HIDDEN_ALLOW') && countToolsAfterLastUser(req) === 0,
+    match: req => getTurnPromptText(req).includes('M2_START_HIDDEN_ALLOW') && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       {
@@ -612,13 +584,13 @@ export async function runBotsM2ParityFlow(
   })
   gateway.addChatRule({
     id: 'm2-hidden-allow-start-turn2',
-    match: req => req.lastUserText.includes('M2_START_HIDDEN_ALLOW') && countToolsAfterLastUser(req) > 0,
+    match: req => getTurnPromptText(req).includes('M2_START_HIDDEN_ALLOW') && countToolsAfterLastUser(req) > 0,
     chunks: ['M2_HIDDEN_ALLOW_STARTED'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-hidden-allow-exec-turn1',
-    match: req => req.lastUserText.includes('M2_HIDDEN_ALLOW_BRIEF') && countToolsAfterLastUser(req) === 0,
+    match: req => getTurnPromptText(req).includes('M2_HIDDEN_ALLOW_BRIEF') && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       {
@@ -636,26 +608,26 @@ export async function runBotsM2ParityFlow(
   })
   gateway.addChatRule({
     id: 'm2-hidden-allow-exec-turn2',
-    match: req => req.lastUserText.includes('M2_HIDDEN_ALLOW_BRIEF') && countToolsAfterLastUser(req) > 0,
+    match: req => getTurnPromptText(req).includes('M2_HIDDEN_ALLOW_BRIEF') && countToolsAfterLastUser(req) > 0,
     chunks: ['M2_HIDDEN_ALLOW_COMPLETE'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-hidden-allow-reply',
-    match: req => req.lastUserText.includes('M2_HIDDEN_ALLOW_COMPLETE'),
+    match: req => getTurnPromptText(req).includes('M2_HIDDEN_ALLOW_COMPLETE'),
     chunks: ['M2_HIDDEN_ALLOW_REPORTED'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-planner-busy-crash',
-    match: req => req.lastUserText.includes('M2_PLANNER_BUSY_FOR_CRASH'),
+    match: req => getTurnPromptText(req).includes('M2_PLANNER_BUSY_FOR_CRASH'),
     chunks: ['M2_PLANNER_BUSY_PART1 ', 'M2_PLANNER_BUSY_DONE'],
     holdKey: 'm2-planner-busy-crash-hold',
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-crash-delegate-turn1',
-    match: req => req.lastUserText.includes('M2_DELEGATE_CRASH_WORK') && countToolsAfterLastUser(req) === 0,
+    match: req => getTurnPromptText(req).includes('M2_DELEGATE_CRASH_WORK') && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       {
@@ -668,13 +640,13 @@ export async function runBotsM2ParityFlow(
   })
   gateway.addChatRule({
     id: 'm2-crash-delegate-turn2',
-    match: req => req.lastUserText.includes('M2_DELEGATE_CRASH_WORK') && countToolsAfterLastUser(req) > 0,
+    match: req => getTurnPromptText(req).includes('M2_DELEGATE_CRASH_WORK') && countToolsAfterLastUser(req) > 0,
     chunks: ['M2_CRASH_WORK_DISPATCHED'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-crash-work-exec-turn1',
-    match: req => req.lastUserText.includes('M2_CRASH_WORK_GOAL') && countToolsAfterLastUser(req) === 0,
+    match: req => getTurnPromptText(req).includes('M2_CRASH_WORK_GOAL') && countToolsAfterLastUser(req) === 0,
     chunks: [],
     toolCalls: [
       {
@@ -693,7 +665,7 @@ export async function runBotsM2ParityFlow(
   // Memory reviews quote the transcript, including this notice and its reply.
   const noticeHeader = /^\[Work #W\d+ needs verification\]/u
   const verificationNotice = (req: RecordedChatRequest) =>
-    noticeHeader.test(req.lastUserText) && req.lastUserText.includes('omnimux_bot_cancel_work')
+    noticeHeader.test(getTurnPromptText(req)) && getTurnPromptText(req).includes('omnimux_bot_cancel_work')
   gateway.addChatRule({
     id: 'm2-crash-verification-notice',
     match: verificationNotice,
@@ -702,13 +674,13 @@ export async function runBotsM2ParityFlow(
   })
   gateway.addChatRule({
     id: 'm2-crash-resume-turn',
-    match: req => req.lastUserText.includes('(continue work)'),
+    match: req => getTurnPromptText(req).includes('(continue work)'),
     chunks: ['M2_CRASH_WORK_FINAL_RESULT: Crash work completed after resume.'],
     finishReason: 'stop',
   })
   gateway.addChatRule({
     id: 'm2-crash-final-reply',
-    match: req => req.lastUserText.includes('M2_CRASH_WORK_FINAL_RESULT'),
+    match: req => getTurnPromptText(req).includes('M2_CRASH_WORK_FINAL_RESULT'),
     chunks: ['M2_CRASH_RECOVERY_SUMMARY: W_CRASH delivered once.'],
     finishReason: 'stop',
   })
@@ -720,19 +692,19 @@ export async function runBotsM2ParityFlow(
 
   // Verify #W2 is held concurrently while #W1 hits ask_back and wakes Main Bot immediately (bypassing openReqWaits).
   await gateway.waitForChatHold('m2-w2-hold', 25_000)
-  await gateway.waitForChatRequest(req => req.lastUserText.includes('M2_ASK_BACK_TONE'), 25_000)
+  await gateway.waitForChatRequest(req => getTurnPromptText(req).includes('M2_ASK_BACK_TONE'), 25_000)
 
   // D4 assertion: ask_back yielded without issuing a 2nd LLM turn on #W1.
   const w1ExtraCalls = gateway.getChatRequests().filter(
-    req => req.lastUserText.includes('M2_W1_GOAL') && countToolsAfterLastUser(req) > 0,
+    req => getTurnPromptText(req).includes('M2_W1_GOAL') && countToolsAfterLastUser(req) > 0,
   )
   assert.equal(w1ExtraCalls.length, 0, 'D4 ask_back must yield turn without a 2nd LLM request')
 
   // Main Bot answered #W1 and #W1 completed; verify Main Bot does NOT summarize early before #W2 releases.
-  await gateway.waitForChatRequest(req => req.lastUserText.includes('M2_ANSWER_FORMAL_TONE'), 25_000)
+  await gateway.waitForChatRequest(req => getTurnPromptText(req).includes('M2_ANSWER_FORMAL_TONE'), 25_000)
   await waitForResponseText(session.page, 'M2_ANSWERED_W1_OK', 25_000)
   const earlyBarrier = gateway.getChatRequests().filter(
-    req => req.lastUserText.includes('M2_W1_FINAL_RESULT') && req.lastUserText.includes('M2_W2_FINAL_RESULT'),
+    req => getTurnPromptText(req).includes('M2_W1_FINAL_RESULT') && getTurnPromptText(req).includes('M2_W2_FINAL_RESULT'),
   )
   assert.equal(earlyBarrier.length, 0, 'Barrier must hold #W1 result until #W2 completes')
 
@@ -740,7 +712,7 @@ export async function runBotsM2ParityFlow(
   assert.equal(gateway.releaseChatHold('m2-w2-hold'), true, 'Expected m2-w2-hold to be active')
   await waitForResponseText(session.page, 'M2_DELEGATE_BARRIER_SUMMARY: W1 and W2 completed.', 30_000)
   const barrierDeliveries = gateway.getChatRequests().filter(
-    req => req.lastUserText.includes('M2_W1_FINAL_RESULT') && req.lastUserText.includes('M2_W2_FINAL_RESULT'),
+    req => getTurnPromptText(req).includes('M2_W1_FINAL_RESULT') && getTurnPromptText(req).includes('M2_W2_FINAL_RESULT'),
   )
   assert.equal(barrierDeliveries.length, 1, 'Expected single barrier summary delivery for #W1 + #W2')
 
@@ -760,7 +732,7 @@ export async function runBotsM2ParityFlow(
   // Wake 分镜师 with normal user turn and verify D1 note prepended in req.messages on step 1.
   await clickBotRow(session.page, /^分镜师/u)
   await sendComposerPrompt(session.page, 'M2_WAKE_STORYBOARD_NOTE')
-  const wakeReq = await gateway.waitForChatRequest(req => req.lastUserText.includes('M2_WAKE_STORYBOARD_NOTE'), 25_000)
+  const wakeReq = await gateway.waitForChatRequest(req => getTurnPromptText(req).includes('M2_WAKE_STORYBOARD_NOTE'), 25_000)
   const prependedNoteMsg = wakeReq.messages.find(
     m => m.role === 'user' && extractMessageText(m.content).includes('M2_D1_SILENT_NOTE_TOKEN'),
   )
@@ -779,7 +751,7 @@ export async function runBotsM2ParityFlow(
   await clickBotRow(session.page, /(?:主助理|Coordinator)/u)
   await sendComposerPrompt(session.page, 'M2_TRIGGER_BOT_HANDOFF')
   const botHandoffControlReq = await gateway.waitForChatRequest(
-    req => req.lastUserText.includes('M2_TRIGGER_BOT_HANDOFF') && countToolsAfterLastUser(req) > 0,
+    req => getTurnPromptText(req).includes('M2_TRIGGER_BOT_HANDOFF') && countToolsAfterLastUser(req) > 0,
     25_000,
   )
   assert.ok(
@@ -835,7 +807,7 @@ export async function runBotsM2ParityFlow(
   await clickBotRow(session.page, /^策划编辑/u)
   await sendComposerPrompt(session.page, 'M2_START_FORK_TASK')
   const forkToolTurn2 = await gateway.waitForChatRequest(
-    req => req.lastUserText.includes('M2_START_FORK_TASK') && countToolsAfterLastUser(req) > 0,
+    req => getTurnPromptText(req).includes('M2_START_FORK_TASK') && countToolsAfterLastUser(req) > 0,
     25_000,
   )
   assert.ok(
@@ -854,7 +826,7 @@ export async function runBotsM2ParityFlow(
     // No foreground folder approval needed when Bot uses danger-full-access or workdir is inside teamDir.
   }
   const workdirToolTurn2 = await gateway.waitForChatRequest(
-    req => req.lastUserText.includes('M2_START_WORKDIR_TASK') && countToolsAfterLastUser(req) > 0,
+    req => getTurnPromptText(req).includes('M2_START_WORKDIR_TASK') && countToolsAfterLastUser(req) > 0,
     25_000,
   )
   assert.ok(
@@ -903,7 +875,7 @@ export async function runBotsM2ParityFlow(
 
     await sendComposerPrompt(session.page, 'M2_TASK_TOOLS_CONTROL')
     const toolsControlTurn2 = await gateway.waitForChatRequest(
-      req => req.lastUserText.includes('M2_TASK_TOOLS_CONTROL') && countToolsAfterLastUser(req) > 0,
+      req => getTurnPromptText(req).includes('M2_TASK_TOOLS_CONTROL') && countToolsAfterLastUser(req) > 0,
       25_000,
     )
     const toolsOutputText = getToolResultsAfterLastUser(toolsControlTurn2)
@@ -991,7 +963,7 @@ export async function runBotsM2ParityFlow(
   assert.ok(snapPostSigkill.pausedWorks?.some(w => w.reason === 'interrupted_tools'))
 
   await waitForResponseText(session.page, 'M2_CRASH_VERIFICATION_ACK', 25_000)
-  assert.equal(gateway.getChatRequests().some(r => r.lastUserText.includes('(continue work)')), false)
+  assert.equal(gateway.getChatRequests().some(r => getTurnPromptText(r).includes('(continue work)')), false)
 
   const pauseCard = session.page.locator('section.omx-task-dock .omx-pause-card').first()
   await pauseCard.waitFor({ state: 'visible', timeout: 15_000 })
@@ -1003,31 +975,31 @@ export async function runBotsM2ParityFlow(
   )
 
   await pauseCard.locator('button', { hasText: /^(?:继续执行|Continue)$/u }).click()
-  const continueReq = await gateway.waitForChatRequest(req => req.lastUserText.includes('(continue work)'), 25_000)
-  assert.ok(continueReq.lastUserText.includes('(continue work)'))
+  const continueReq = await gateway.waitForChatRequest(req => getTurnPromptText(req).includes('(continue work)'), 25_000)
+  assert.ok(getTurnPromptText(continueReq).includes('(continue work)'))
   await waitForResponseText(session.page, 'M2_CRASH_RECOVERY_SUMMARY: W_CRASH delivered once.', 30_000)
 
   const postCrashReqs = gateway.getChatRequests()
   assert.equal(postCrashReqs.filter(verificationNotice).length, 1, 'Notify the caller once per interrupted delivery')
-  const finalTurn = postCrashReqs.find(r => r.lastUserText.includes('M2_CRASH_WORK_FINAL_RESULT'))
+  const finalTurn = postCrashReqs.find(r => getTurnPromptText(r).includes('M2_CRASH_WORK_FINAL_RESULT'))
   assert.equal(
     finalTurn?.messages.filter(m => m.role === 'user' && extractMessageText(m.content).includes('needs verification]')).length,
     1,
     'The caller history must contain one verification notice',
   )
-  assert.equal(postCrashReqs.filter(r => r.lastUserText.includes('M2_CRASH_WORK_GOAL')).length, 0, 'Do not replay the interrupted request')
+  assert.equal(postCrashReqs.filter(r => getTurnPromptText(r).includes('M2_CRASH_WORK_GOAL')).length, 0, 'Do not replay the interrupted request')
   assert.equal(
-    postCrashReqs.filter(r => r.lastUserText.includes('(continue work)')).length,
+    postCrashReqs.filter(r => getTurnPromptText(r).includes('(continue work)')).length,
     1,
     'Resumed work must send (continue work) exactly once',
   )
   assert.equal(
-    postCrashReqs.filter(r => r.lastUserText.includes('M2_CRASH_WORK_FINAL_RESULT')).length,
+    postCrashReqs.filter(r => getTurnPromptText(r).includes('M2_CRASH_WORK_FINAL_RESULT')).length,
     1,
     'Resumed work must deliver final result to Main Bot exactly once',
   )
   assert.equal(
-    postCrashReqs.filter(r => r.lastUserText.includes('M2_W1_FINAL_RESULT') || r.lastUserText.includes('M2_W2_FINAL_RESULT')).length,
+    postCrashReqs.filter(r => getTurnPromptText(r).includes('M2_W1_FINAL_RESULT') || getTurnPromptText(r).includes('M2_W2_FINAL_RESULT')).length,
     0,
     'Prior completed #W1/#W2 must NEVER double-deliver after SIGKILL restart',
   )

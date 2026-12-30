@@ -217,6 +217,9 @@ export interface CheckOmniMuxManifestOptions {
   readonly osVersion?: string
   readonly installationId?: string
   readonly manual: boolean
+  readonly updateDelayDays?: number
+  readonly ignoreUpdateDelay?: boolean
+  readonly now?: number
   readonly request: UpdateHttpRequest
   readonly signal?: AbortSignal
   readonly manifestBaseUrl?: string
@@ -411,6 +414,39 @@ export async function checkOmniMuxManifest(options: CheckOmniMuxManifestOptions)
     && (compareSemVer(current.version, manifest.minSupportedVersion) ?? 0) < 0
   const mandatory = isNewer && (belowFloor || manifest.urgency === 'critical')
 
+  // Release delay holds back newer non-mandatory versions until publishedAt + delayDays.
+  const delayDays = typeof options.updateDelayDays === 'number' && Number.isFinite(options.updateDelayDays) && options.updateDelayDays > 0
+    ? Math.min(90, Math.round(options.updateDelayDays))
+    : 0
+  if (isNewer && !mandatory && !options.ignoreUpdateDelay && delayDays > 0) {
+    const publishedMs = Date.parse(manifest.publishedAt)
+    const nowMs = options.now ?? Date.now()
+    const availableAtMs = publishedMs + delayDays * 86_400_000
+    if (Number.isFinite(availableAtMs) && availableAtMs > nowMs) {
+      return {
+        status: 'up-to-date',
+        source: 'v2',
+        currentVersion: current.version,
+        latestVersion: manifest.version,
+        channel: manifest.channel,
+        publishedAt: manifest.publishedAt,
+        mandatory: false,
+        ...(manifest.minSupportedVersion === undefined ? {} : { minSupportedVersion: manifest.minSupportedVersion }),
+        releaseNotesUrl: manifest.releaseNotesUrl,
+        notes: manifest.notes,
+        ...(artifact === undefined ? {} : { artifact }),
+        ...(target === undefined ? {} : { target }),
+        delayedUpdate: {
+          version: manifest.version,
+          publishedAt: manifest.publishedAt,
+          availableAt: new Date(availableAtMs).toISOString(),
+          releaseNotesUrl: manifest.releaseNotesUrl,
+          notes: manifest.notes,
+        },
+      }
+    }
+  }
+
   // Background non-mandatory checks obey deterministic percentage rollout.
   if (isNewer && !options.manual && !mandatory && manifest.rollout.percentage < 100) {
     const enrolled = options.installationId !== undefined
@@ -422,6 +458,7 @@ export async function checkOmniMuxManifest(options: CheckOmniMuxManifestOptions)
         currentVersion: current.version,
         latestVersion: manifest.version,
         channel: manifest.channel,
+        publishedAt: manifest.publishedAt,
         mandatory: false,
         ...(manifest.minSupportedVersion === undefined ? {} : { minSupportedVersion: manifest.minSupportedVersion }),
         releaseNotesUrl: manifest.releaseNotesUrl,
@@ -439,6 +476,7 @@ export async function checkOmniMuxManifest(options: CheckOmniMuxManifestOptions)
     currentVersion: current.version,
     latestVersion: manifest.version,
     channel: manifest.channel,
+    publishedAt: manifest.publishedAt,
     mandatory,
     ...(manifest.minSupportedVersion === undefined ? {} : { minSupportedVersion: manifest.minSupportedVersion }),
     releaseNotesUrl: manifest.releaseNotesUrl,

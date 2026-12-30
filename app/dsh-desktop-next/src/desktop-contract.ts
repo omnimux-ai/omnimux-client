@@ -17,6 +17,9 @@ export type DesktopNotification =
 export type NotificationOutcome = DesktopNotification['outcome']
 export type DesktopSettingsPage = 'general' | 'permissions'
 export type DesktopUpdateChannel = 'stable' | 'beta'
+export type DesktopUpdateMode = 'off' | 'notify' | 'auto'
+export const UPDATE_DELAY_PRESET_DAYS = [0, 1, 3, 7, 14, 30] as const
+export const MAX_UPDATE_DELAY_DAYS = 90
 
 export interface DesktopPreferences {
   closeToTray: boolean
@@ -47,6 +50,10 @@ export interface DesktopPreferences {
   appIcon: DesktopAppIcon
   /** Desktop update release channel (`stable` by default); stored apart, see desktop-preferences.ts. */
   updateChannel: DesktopUpdateChannel
+  /** Desktop automatic update behavior (`notify` by default); stored apart, see desktop-preferences.ts. */
+  updateMode: DesktopUpdateMode
+  /** Days to wait before offering a non-mandatory release (`0` by default); stored apart, see desktop-preferences.ts. */
+  updateDelayDays: number
 }
 
 export const DEFAULT_PREFERENCES: Readonly<DesktopPreferences> = Object.freeze({
@@ -54,6 +61,7 @@ export const DEFAULT_PREFERENCES: Readonly<DesktopPreferences> = Object.freeze({
   browserAccess: false, networkExposure: 'loopback', port: defaultDesktopWebPort(), lanPort: 0, logLevel: 'info', developerLogging: false,
   sidebarFooterCompat: true, sidebarFooterBalanced: true, notifications: true, turnCompleted: true, turnFailed: true, jobCompleted: false, jobFailed: false,
   scheduleCompleted: true, scheduleFailed: true, hostStartupTimeout: DEFAULT_HOST_STARTUP_TIMEOUT, appIcon: 'default', updateChannel: 'stable',
+  updateMode: 'notify', updateDelayDays: 0,
 })
 
 /** Fixed startup defaults matching Beta's disposable Safe Mode settings. */
@@ -61,7 +69,7 @@ export const SAFE_MODE_PREFERENCES: Readonly<DesktopPreferences> = Object.freeze
   ...DEFAULT_PREFERENCES, macosMaterial: 'off', windowsMaterial: 'off', linuxMaterial: 'off',
   browserAccess: false, networkExposure: 'loopback', port: 0, lanPort: 0, logLevel: 'info', developerLogging: false,
   sidebarFooterCompat: true, sidebarFooterBalanced: true, notifications: false, turnCompleted: false, turnFailed: false, jobCompleted: false, jobFailed: false,
-  scheduleCompleted: false, scheduleFailed: false, hostStartupTimeout: DEFAULT_HOST_STARTUP_TIMEOUT,
+  scheduleCompleted: false, scheduleFailed: false, hostStartupTimeout: DEFAULT_HOST_STARTUP_TIMEOUT, updateMode: 'off', updateDelayDays: 0,
 })
 
 /** A failure report being written, saved to `file`, or not written. */
@@ -129,8 +137,12 @@ export interface DesktopBrowserLinks {
 }
 
 export type DesktopCommand =
-  | { type: 'check-updates' | 'download-update' | 'cancel-update-download' | 'install-update' | 'dismiss-post-update-notice' }
+  | { type: 'check-updates'; ignoreDelay?: boolean }
+  | { type: 'download-update' | 'cancel-update-download' | 'install-update' | 'dismiss-post-update-notice' | 'mark-update-reassurance-seen' }
+  | { type: 'dismiss-update'; version?: string }
   | { type: 'set-update-channel'; channel: DesktopUpdateChannel }
+  | { type: 'set-update-mode'; mode: DesktopUpdateMode }
+  | { type: 'set-update-delay'; days: number }
   | { type: 'recovery-action'; action: string; id?: string }
   | ({ type: 'onboarding-complete'; profile: string; browserAccess?: boolean; networkExposure?: 'loopback' | 'lan' } & OnboardingChoices)
   | { type: 'onboarding-skip'; profile: string }
@@ -153,6 +165,8 @@ export interface DesktopBridge {
   readonly permissions?: DesktopPermissions
   /** Native menu/Host requests, delivered only to the main app. */
   onOpenSettings?(listener: (page: DesktopSettingsPage) => void): () => void
+  /** Hint from the main process that Desktop state changed (e.g. updater progress/phase). */
+  onStateChanged?(listener: () => void): () => void
   state(): Promise<DesktopState>
   browserLinks(): Promise<DesktopBrowserLinks>
   command(command: DesktopCommand): Promise<boolean | void>

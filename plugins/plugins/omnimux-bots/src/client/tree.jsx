@@ -15,6 +15,7 @@ import {
   formatShortRelativeTime, inHoverCardGraceArea, resolveBotSidebarSubtitle,
 } from './bot-hover-card.js'
 import { AttentionInbox } from './AttentionInbox.jsx'
+import { BotTemplatesDialog } from './BotTemplatesDialog.jsx'
 import { BotFormModal, CommandError, CreateDialog, DeleteBotConfirmModal, DeleteGroupConfirmModal, GroupFormModal, SectionFormModal, useBotCommand } from './commands.jsx'
 import { SidebarContextMenu } from './SidebarContextMenu.jsx'
 import { focusFirstFocusable, isImeComposing, stepMenuFocus, trapDialogFocus } from './a11y-helpers.js'
@@ -1750,6 +1751,7 @@ export function BotTree({
       instructions: t('defaultMainInstructions'),
       workspaceId: firstWorkspaceId,
       main: true,
+      firstRun: true,
     }, result => {
       if (result?.sessionId) openSession(result.sessionId)
     })
@@ -2104,6 +2106,17 @@ export function BotTree({
             onClick={handleHideBots}
           >
             {t('skipBots')}
+          </Button>
+        </div>
+        <div className="omx-bot-onboard-template-row">
+          <Button
+            size="sm"
+            variant="secondary"
+            className="omx-bot-onboard-template-btn"
+            disabled={cmdBusy || readOnly}
+            onClick={() => setForm({ kind: 'templates' })}
+          >
+            {t('createFromTemplate')}
           </Button>
         </div>
         {!firstWorkspaceId && <p className="omx-bot-caption">{t('needWorkspace')}</p>}
@@ -2512,10 +2525,29 @@ export function BotTree({
 
     <CommandError t={t} code={cmdError || inlineError} details={cmdError ? cmdErrorDetails : undefined} dismiss={() => { dismissError(); setInlineError('') }} />
 
+    {form?.kind === 'templates' && <BotTemplatesDialog
+      open
+      existingBots={bots}
+      t={t}
+      onSelectTemplate={tpl => setForm({
+        kind: 'createBot',
+        defaultSectionId: form.defaultSectionId || '',
+        template: tpl,
+      })}
+      onCreateBlank={() => setForm({
+        kind: 'createBot',
+        defaultSectionId: form.defaultSectionId || '',
+      })}
+      onClose={() => setForm(undefined)}
+    />}
+
     {form?.kind === 'createBot' && <BotFormModal
       open
       mode="create"
       defaultSectionId={form.defaultSectionId || ''}
+      initialTemplate={form.template ?? null}
+      onOpenTemplates={() => setForm({ kind: 'templates', defaultSectionId: form.defaultSectionId || '' })}
+      onClearTemplate={() => setForm(prev => (prev ? { ...prev, template: null } : prev))}
       hasAnyBot={visibleBots.length > 0}
       bots={bots}
       rooms={rooms}

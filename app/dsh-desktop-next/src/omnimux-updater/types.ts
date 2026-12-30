@@ -2,7 +2,17 @@
 
 export type OmniMuxUpdateChannel = 'stable' | 'beta'
 
+export type OmniMuxUpdateMode = 'off' | 'notify' | 'auto'
+
 export type OmniMuxUpdateEnvironment = 'production' | 'dev' | 'source' | 'portable' | 'linux'
+
+export interface OmniMuxDelayedUpdate {
+  readonly version: string
+  readonly publishedAt: string
+  readonly availableAt: string
+  readonly releaseNotesUrl?: string
+  readonly notes?: OmniMuxReleaseNotes
+}
 
 export type OmniMuxArtifactTarget = 'darwin-arm64' | 'darwin-x64' | 'win32-x64'
 
@@ -71,6 +81,7 @@ export interface ResolvedUpdateCheck {
   readonly currentVersion: string
   readonly latestVersion: string
   readonly channel: OmniMuxUpdateChannel
+  readonly publishedAt?: string
   readonly mandatory: boolean
   readonly minSupportedVersion?: string
   readonly releaseNotesUrl: string
@@ -78,6 +89,7 @@ export interface ResolvedUpdateCheck {
   readonly artifact?: OmniMuxArtifactEntry
   readonly target?: OmniMuxArtifactTarget
   readonly deferredByRollout?: boolean
+  readonly delayedUpdate?: OmniMuxDelayedUpdate
 }
 
 /** Serializable update progress shared by settings, sidebar, overlay, recovery, and tray. */
@@ -92,6 +104,10 @@ export interface NextUpdateState {
   errorCode?: OmniMuxUpdateErrorCode
   /** Safe, non-secret technical detail (e.g. HTTP status, required MiB, min OS version). */
   errorDetail?: string
+  /** Lifecycle stage where the current error occurred. */
+  failurePhase?: 'check' | 'download' | 'prepare' | 'install'
+  /** Whether retrying the failed operation can succeed without manual intervention. */
+  retryable?: boolean
   installable: boolean
   /** A Windows copy run from the portable ZIP, which Setup cannot replace. */
   portable?: boolean
@@ -99,9 +115,27 @@ export interface NextUpdateState {
   environment?: OmniMuxUpdateEnvironment
   /** Active update channel. */
   channel?: OmniMuxUpdateChannel
+  /** Configured automatic update behavior. */
+  updateMode?: OmniMuxUpdateMode
+  /** Configured release delay in days for non-mandatory updates. */
+  updateDelayDays?: number
+  /** Whether the latest check/cycle was initiated manually by the user. */
+  userInitiated?: boolean
+  /** Whether the current download/prepare run was triggered silently by auto-update mode. */
+  automaticDownload?: boolean
+  /** True when an automatic update finished downloading while active work held automatic restart. */
+  automaticInstallHeld?: boolean
   /** Whether the discovered update is mandatory (current < minSupportedVersion or critical urgency). */
   mandatory?: boolean
   minSupportedVersion?: string
+  /** Newer non-mandatory release held back by the configured update delay policy. */
+  delayedUpdate?: OmniMuxDelayedUpdate
+  /** Persisted version dismissed by the user from floating cards/sidebar pill. */
+  dismissedVersion?: string
+  /** Whether the user dismissed the first-time reassurance tip above update cards. */
+  reassuranceSeen?: boolean
+  /** Epoch milliseconds of the last completed update check. */
+  lastCheckedAt?: number
   /** In-app release notes highlights for the discovered or latest release. */
   releaseNotes?: OmniMuxReleaseNotes
   releaseNotesUrl?: string

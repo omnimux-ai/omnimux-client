@@ -27,10 +27,16 @@ const nullableDirPath = z.union([z.string().max(4096), z.null()])
 const optionalLabel = z.union([z.string().max(120), z.null()])
 
 const action = z.enum([
-  'createBot', 'updateBot', 'deleteBot', 'setMain', 'stopBot',
+  'createBot', 'updateBot', 'deleteBot', 'setMain', 'stopBot', 'retryKickoff',
   'saveSection', 'deleteSection', 'reorderSections', 'setFlags',
   'createTask', 'nextPart', 'finishTask', 'send', 'sendTask', 'releasePrivateArchive',
 ])
+const firstRunKickoffSchema = z.strictObject({
+  status: z.enum(['pending', 'sent', 'failed']),
+  error: z.string().max(1000).optional(),
+  requestId: requestId.optional(),
+  updatedAt: z.number().int().nonnegative(),
+})
 const taskTarget = { requestId, botId: id, taskId: id, expectedSessionId: id }
 
 const avatarSchema = z.strictObject({
@@ -61,6 +67,9 @@ const input = z.discriminatedUnion('action', [
     pickModel: z.boolean().optional(),
     private: z.boolean().optional(),
     createdBy: z.union([z.string().max(160), z.null()]).optional(),
+    templateId: z.string().min(1).max(64).optional(),
+    firstRun: z.boolean().optional(),
+    readOnlyStart: z.boolean().optional(),
   }).refine(data => data.workspaceId !== undefined || data.workDir !== undefined, {
     message: 'createBot requires workspaceId or workDir.',
   }),
@@ -104,6 +113,11 @@ const input = z.discriminatedUnion('action', [
     botId: z.string().trim().min(1).max(160),
     taskId: id.optional(),
     reason: z.string().max(2000).optional(),
+  }),
+  z.strictObject({
+    action: z.literal('retryKickoff'),
+    requestId,
+    botId: id,
   }),
   z.strictObject({
     action: z.literal('saveSection'),
@@ -214,6 +228,9 @@ const bot = z.strictObject({
   private: z.boolean().optional(),
   createdBy: z.union([z.string().max(160), z.null()]).optional(),
   createdAt: z.number().int().nonnegative().optional(),
+  templateId: z.string().min(1).max(64).optional(),
+  firstRun: z.boolean().optional(),
+  firstRunKickoff: firstRunKickoffSchema.optional(),
   kickoff: z.record(z.string(), z.unknown()).optional(),
   retiredTaskSessions: z.array(id).optional(),
   pinned: z.boolean().optional(),

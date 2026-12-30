@@ -4,6 +4,7 @@ import {
   MAX_SAFE_MESSAGE_CHARS,
   classifyProviderChannel,
   createSessionFailureTracker,
+  extractRetryAfterMs,
   mountSessionFailureTracker,
   sanitizeFailureRecord,
 } from './failure-context.js'
@@ -301,5 +302,40 @@ describe('registerSessionFailureRoutes', () => {
 
     stop()
     assert.equal(registeredRoute, null)
+  })
+})
+
+describe('extractRetryAfterMs', () => {
+  it('extracts structured ms, Retry-After seconds/date headers, explicit message waits, clamps bounds, and returns null when absent', () => {
+    const now = Date.parse('2026-12-30T01:00:00.000Z')
+    assert.equal(extractRetryAfterMs({ retryAfterMs: 4500 }, now), 4500)
+    assert.equal(extractRetryAfterMs({ retry_after_ms: '2500' }, now), 2500)
+    assert.equal(extractRetryAfterMs({ headers: { 'Retry-After': '12' } }, now), 12_000)
+    assert.equal(extractRetryAfterMs({ cause: { response: { headers: new Map([['retry-after', 'Wed, 30 Dec 2026 01:00:08 GMT']]) } } }, now), 8000)
+    assert.equal(extractRetryAfterMs({ message: 'Rate limited, retry after 6 seconds' }, now), 6000)
+    assert.equal(extractRetryAfterMs({ message: '请求过于频繁，请 9 秒后重试' }, now), 9000)
+    assert.equal(extractRetryAfterMs({ retryAfterMs: 100 }, now), 1000)
+    assert.equal(extractRetryAfterMs({ retryAfterMs: 9_999_999 }, now), 600_000)
+    assert.equal(extractRetryAfterMs({ message: 'Too many requests' }, now), null)
+    assert.equal(extractRetryAfterMs(null, now), null)
+  })
+
+  it('propagates retryAfterMs from agent/request-finish into turn/end failure metadata', () => {
+    const tracker = createSessionFailureTracker()
+    tracker.recordRequestFailure({
+      sessionId: 's-rl',
+      turn: 1,
+      step: 0,
+      code: 'RATE_LIMIT',
+      status: 429,
+      error: { headers: { 'retry-after': '7' } },
+    })
+    tracker.recordTurnEndError({
+      sessionId: 's-rl',
+      seq: 11,
+      turn: 1,
+      code: 'RATE_LIMIT',
+    })
+    assert.equal(tracker.getFailure('s-rl', { seq: 11 }).retryAfterMs, 7000)
   })
 })

@@ -31,6 +31,8 @@ The hub is the only place OmniMux talks to providers. Root [AGENTS.md](../../AGE
 - Expose cross-plugin managed media only through a `mediaResolver` provider and read-only domain seam (new/updated providers follow `omnimux-products`: frozen read-only seam, `O_NOFOLLOW`, ancestor non-symlink, magic-byte allowlist sniffing); never bypass with raw directory reads.
 - Enforce credential denies and live-publish/high-cost media approvals in `src/tools/runtime-guard.js` (`tools/pre-execute`, [security contract §7](../../docs/contracts/plugin-security-boundaries.md#7-宿主-toolspre-execute-运行时硬护栏与高危操作审批)); emit `OmnimuxError` self-healing envelopes (`remediation` / `nextAction` / `missingPrerequisite`) on high-frequency tool failures.
 - Put session-varying prompt text in `systemPrompt.context({ ..., interpolate: false })` instead of mutating static `systemPrompt.section` prefixes; gate vertical domain sections on tool activation via `host-kit`.
+- Validate tool model enums, defaults, aliases, and fallback suggestions against a mutated live snapshot (delisted legacy model removed, unseen Contract v2 model added, `omnimux/model-catalog-updated` emitted), never only the bundled static floor.
+- Before fixing a runtime tool failure, reproduce it from `pnpm tool:errors` (or a sanitized fixture) as a failing regression test asserting actionable remediation, and verify cross-plugin media handoffs through Hub `mediaResolver`.
 
 ## Verify
 
@@ -43,3 +45,4 @@ Run from `plugins/` (or add `--dir plugins` from repository root):
 | Model rows, operations, aliases | `pnpm verify:model-contracts` — already includes cross-plugin alignment (`verify:cross-plugin-models`), the modality matrix, the bundled-snapshot drop gate and the listed ↔ on-sale reconciliation |
 | On-sale truth (gateway snapshot) | `pnpm catalog:snapshot:check`; the snapshot is the membership floor, not `cordis.patch.yml` |
 | Agent tools & eval | `pnpm test:agent-tools` (50-case coordinator replay); optional live trajectory eval: `pnpm eval:agent-tools:live` (explicit env vars required) |
+| Runtime tool errors | `pnpm tool:errors` (summarize local rolling NDJSON tool-error logs under `$DSH_HOME/omnimux/tool-error-logs/` before and after fixes) |

@@ -57,6 +57,11 @@ if (location.protocol === 'dsh-app:' && location.hostname === 'app') {
     },
     permissions: permissionBridge(),
     onOpenSettings,
+    onStateChanged: (listener: () => void): (() => void) => {
+      const handler = () => { listener() }
+      ipcRenderer.on(IPC.stateChanged, handler)
+      return () => { ipcRenderer.removeListener(IPC.stateChanged, handler) }
+    },
     state: () => ipcRenderer.invoke(IPC.state),
     browserLinks: () => ipcRenderer.invoke(IPC.browserLinks),
     command: (command: unknown) => ipcRenderer.invoke(IPC.command, command),

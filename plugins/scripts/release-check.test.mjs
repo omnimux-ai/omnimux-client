@@ -223,6 +223,8 @@ test('every publishable package in this repository carries publishable metadata 
   assert.equal(packageDirs.includes('plugins/plugins/omnimux-bots'), false, 'alpha plugin must be excluded from npm list')
   assert.equal(packageDirs.includes('plugins/plugins/omnimux-social'), false, 'alpha plugin must be excluded from npm list')
   assert.equal(packageDirs.includes('plugins/plugins/omnimux-tiktok-selection'), false, 'alpha plugin must be excluded from npm list')
+  assert.equal(packageDirs.includes('plugins/plugins/omnimux-browser'), false, 'desktop-bundled private plugin omnimux-browser must be excluded from npm list')
+  assert.equal(packageDirs.includes('plugins/plugins/omnimux-viewer'), false, 'desktop-bundled private plugin omnimux-viewer must be excluded from npm list')
   for (const packageDir of packageDirs) {
     const manifest = JSON.parse(readFileSync(join(REPO_ROOT, packageDir, 'package.json'), 'utf8'))
     assert.deepEqual(

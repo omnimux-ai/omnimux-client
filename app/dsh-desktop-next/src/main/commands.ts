@@ -4,11 +4,11 @@ import { writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { app, clipboard, dialog, shell, type BrowserWindow } from 'electron'
 import { bundledPnpmEntry } from '../bundled-pnpm.ts'
-import { DEFAULT_PROFILE, type DesktopCommand, type DesktopState, type DesktopUpdateChannel } from '../desktop-contract.ts'
+import { DEFAULT_PROFILE, MAX_UPDATE_DELAY_DAYS, type DesktopCommand, type DesktopState, type DesktopUpdateChannel, type DesktopUpdateMode } from '../desktop-contract.ts'
 import { parsePreferences, portsChanged } from '../desktop-preferences.ts'
 import type { NextDesktopRuntime } from '../desktop-runtime.ts'
 import { desktopTerminalStateDirectory, openDesktopTerminal } from '../desktop-terminal.ts'
-import type { OmniMuxUpdateChannel } from '../omnimux-updater/index.ts'
+import type { OmniMuxUpdateChannel, OmniMuxUpdateMode } from '../omnimux-updater/index.ts'
 import { NEXT_PACKAGE, parseFeatures, profileName } from '../profiles.ts'
 import { privateDirectory } from '../private-files.ts'
 import { relaunchArguments } from '../relaunch.ts'
@@ -36,16 +36,24 @@ const UPDATE_COMMANDS = new Set([
   'cancel-update-download',
   'install-update',
   'set-update-channel',
+  'set-update-mode',
+  'set-update-delay',
+  'dismiss-update',
+  'mark-update-reassurance-seen',
   'dismiss-post-update-notice',
 ])
 
 export interface CommandUpdatesHandle {
   snapshot(): NextUpdateState
-  check(): Promise<void>
+  check(options?: { readonly ignoreUpdateDelay?: boolean }): Promise<void>
   download(): Promise<void>
   cancelDownload(): Promise<void> | undefined
   install(): Promise<boolean | void>
   switchChannel(channel: OmniMuxUpdateChannel, persist: (channel: OmniMuxUpdateChannel) => void): Promise<void> | undefined
+  setUpdateMode(mode: OmniMuxUpdateMode, persist: (mode: OmniMuxUpdateMode) => void): Promise<void> | undefined
+  setUpdateDelayDays(days: number, persist: (days: number) => void): Promise<void> | undefined
+  dismissUpdate(version?: string): void
+  markReassuranceSeen(): void
   dismissPostUpdateNotice(): void
   confirmUpdateWork(): void
 }
@@ -100,6 +108,15 @@ export function createCommandDispatcher(deps: CommandDispatcherDeps): CommandDis
       deps.updates.dismissPostUpdateNotice()
       return
     }
+    if (type === 'dismiss-update') {
+      const version = typeof input.version === 'string' && input.version.trim().length > 0 ? input.version.trim() : undefined
+      deps.updates.dismissUpdate(version)
+      return
+    }
+    if (type === 'mark-update-reassurance-seen') {
+      deps.updates.markReassuranceSeen()
+      return
+    }
     if (type === 'cancel-update-download') {
       void deps.updates.cancelDownload()
       return
@@ -112,9 +129,32 @@ export function createCommandDispatcher(deps: CommandDispatcherDeps): CommandDis
       await deps.updates.switchChannel(channel, (nextChannel: DesktopUpdateChannel) => { deps.runtime.saveUpdateChannel(nextChannel) })
       return
     }
+    if (type === 'set-update-mode') {
+      const mode: unknown = input.mode
+      if (mode !== 'off' && mode !== 'notify' && mode !== 'auto') throw new Error('Invalid update mode')
+      if (deps.runtime.safeMode) throw new Error(t('安全模式无法修改更新方式。', 'Update behavior cannot be changed in Safe Mode.'))
+      await deps.updates.setUpdateMode(mode, (nextMode: DesktopUpdateMode) => { deps.runtime.saveUpdateMode(nextMode) })
+      return
+    }
+    if (type === 'set-update-delay') {
+      const days: unknown = input.days
+      if (typeof days !== 'number' || !Number.isInteger(days) || days < 0 || days > MAX_UPDATE_DELAY_DAYS) {
+        throw new Error('Invalid update delay days')
+      }
+      if (deps.runtime.safeMode) throw new Error(t('安全模式无法修改更新延迟。', 'Update delay cannot be changed in Safe Mode.'))
+      await deps.updates.setUpdateDelayDays(days, (nextDays: number) => { deps.runtime.saveUpdateDelayDays(nextDays) })
+      return
+    }
     if (type === 'check-updates') {
-      void deps.updates.check().then(async () => {
+      const ignoreUpdateDelay = input.ignoreDelay === true
+      const mainWindow = deps.getMainWindow()
+      const hasVisibleWindow = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible())
+      if (source === 'native' && hasVisibleWindow) {
+        deps.openMain()
+      }
+      void deps.updates.check({ ignoreUpdateDelay }).then(async () => {
         if (source !== 'native' || deps.isQuitting()) return
+        if (hasVisibleWindow) return
         const snapshot = deps.updates.snapshot()
         if (snapshot.phase === 'available' && (snapshot.installable || manualUpdate(snapshot, process.platform))) {
           await promptAvailableUpdate()
