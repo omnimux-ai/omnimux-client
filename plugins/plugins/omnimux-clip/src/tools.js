@@ -314,12 +314,13 @@ export function createClipTools({
         limit: { ...integer, minimum: 1, maximum: 100, description: '1-100.' },
         wait: boolean,
       }, (args) => runRecipeBatch(getRecipeBatch(), args)),
-    tool('clip_look_media', 'Generate a timestamped JPEG contact sheet (or image preview) for unplaced or project footage, plus cached visual notes. Select media via projectId+mediaId, inspirationId (optional mediaKey), productId (optional productMediaId), libraryAssetId, projectAssetId, canvasNodeId, motionClipId, workspace path, or @inspiration/<id> / @asset/<id> / @product/<id>.', 120_000,
+    tool('clip_look_media', 'Timestamped JPEG contact sheet (times[] or fromSec/toSec) with cached visualNote.shots and mediaIndex summary. Select via projectId+mediaId, inspirationId/mediaKey, productId/productMediaId, libraryAssetId, projectAssetId, canvasNodeId, motionClipId, workspace path, or @inspiration/@asset/@product ref.', 120_000,
       {
         ...clipMediaSelectorFields,
+        times: { ...arrayOf(seconds, 12, 1), description: '1-12 exact sec (excl. fromSec/toSec/count).' },
         fromSec: { ...seconds, description: 'Range start sec (>=0).' },
         toSec: { ...seconds, description: 'Range end sec (>fromSec).' },
-        count: { type: 'integer', minimum: 1, maximum: 12, description: 'Frames (1-12; default 4 if <=3s else 9). Split long videos with fromSec/toSec.' },
+        count: { type: 'integer', minimum: 1, maximum: 12, description: 'Frames (1-12; default 4 if <=3s else 9).' },
         columns: { type: 'integer', minimum: 1, maximum: 4, description: 'Grid columns (1-4).' },
         tileWidth: { type: 'integer', minimum: 160, maximum: 640, description: 'Tile width px (160-640).' },
         timestamps: { ...boolean, description: 'Draw timestamps (default true).' },
@@ -419,35 +420,40 @@ export function createClipTools({
       }),
     tool('clip_open', 'Open a specific Clip project in its native standalone tab or canvas node. When the conversation is not active or presentation="background", queues the open without switching foreground focus and returns status="queued".', 25_000,
       { ...targetArgs, ...bindingArgs, projectId: required(projectIdArg), presentation: choices('foreground', 'background') }, (args, exec) => openProject(args, exec)),
-    tool('clip_get', 'Read a native Clip snapshot with revision and revisionEpoch. Prefers the visible editor, or reads a saved project by ID (or an open shadow draft via draftId). A live read also returns windowInstanceId. Views: summary, tracks, clips, full. Times are seconds.', 15_000,
+    tool('clip_get', 'Read native Clip snapshot (revision, revisionEpoch, trackOrder=index-0-top). Prefers live editor, else saved projectId (optional draftId). Views: summary, tracks, clips, layers (front-to-back at atSec), full. Times are seconds.', 15_000,
       { ...targetArgs, ...viewArgs }, async (args, exec) => {
+        if (args.atSec !== undefined && (args.fromSec !== undefined || args.toSec !== undefined)) {
+          throw ClipDomainError.invalidJson('Specify either atSec or a fromSec/toSec range, not both.')
+        }
         if (args.fromSec !== undefined && args.toSec !== undefined && args.toSec < args.fromSec) {
           throw ClipDomainError.invalidJson('toSec must be at least fromSec.')
         }
         if (args.draftId !== undefined && !isValidDraftId(args.draftId)) {
           throw ClipDomainError.invalidJson('draftId must be a valid draft identifier.')
         }
-        targetFor(args)
-        const liveResult = await live('clip_get', 10_000, { ...args, view: args.view ?? 'summary' }, exec, { savedFallback: true, validateResult: validateRead })
-        const envelope = liveResult ? null : store.load(assertProjectId(args.projectId))
+        const effectiveView = args.view ?? (args.atSec !== undefined ? 'layers' : 'summary')
+        const effectiveArgs = { ...args, view: effectiveView }
+        targetFor(effectiveArgs)
+        const liveResult = await live('clip_get', 10_000, effectiveArgs, exec, { savedFallback: true, validateResult: validateRead })
+        const envelope = liveResult ? null : store.load(assertProjectId(effectiveArgs.projectId))
         let snapshot
         let mediaSourceItems = envelope?.project?.mediaLibrary?.items
         if (liveResult) {
           snapshot = liveResult
-        } else if (args.draftId !== undefined) {
+        } else if (effectiveArgs.draftId !== undefined) {
           const sessionId = sessionOf(exec)?.id
-          const draftView = headlessEdit.getShadowDraft(envelope.projectId, args.draftId, {
+          const draftView = headlessEdit.getShadowDraft(envelope.projectId, effectiveArgs.draftId, {
             sessionId,
             expectedRevision: envelope.revision,
             envelope,
           })
           mediaSourceItems = draftView.project?.mediaLibrary?.items
           snapshot = {
-            ...JSON.parse(JSON.stringify(nativeProjectView({ ...envelope, project: draftView.project }, args))),
+            ...JSON.parse(JSON.stringify(nativeProjectView({ ...envelope, project: draftView.project }, effectiveArgs))),
             draft: draftView.draft,
           }
         } else {
-          snapshot = JSON.parse(JSON.stringify(nativeProjectView(envelope, args)))
+          snapshot = JSON.parse(JSON.stringify(nativeProjectView(envelope, effectiveArgs)))
         }
         if (snapshot?.view === 'full' && Array.isArray(snapshot.media) && snapshot.media.length > 0) {
           return {
@@ -707,6 +713,6 @@ export function registerClipTools(ctx, tools) {
 }
 
 export const CLIP_PROMPT = `Use OmniMux Clip tools to read or operate the right-side OpenReel editor. Before editing, read the target with live or saved clip_get and reuse its revision and revisionEpoch as baseRevision and baseRevisionEpoch for the same project and window. When <ui_context> includes mentionedClipEntities or frozen: true (playheadSec, inOut, selectedClips), treat those resolved IDs and timecodes as the user's primary target instead of guessing. All tool times are seconds.
-Use clip_look_media to inspect unplaced or project video/image assets via timestamped JPEG contact sheets before editing, and clip_note_media to cache concise SHA-256 visual notes (auto-surfaced in clip_get and invalidated if bytes change). Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, text animation presets, and color look presets (kind: "look") before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, clip_recipe_export to reverse-extract a recipe from a saved project timeline, and clip_recipe_batch to replicate one recipe across multiple products sequentially (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects), run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"), build cached SHA-256 scene/signal/loudness indexes for a single asset or an entire project (mode: "media_index", with visualTags + bilingual search via mode: "search"), synthesize a deterministic zero-LLM rough-cut assembly batch (mode: "plan", returning ready clip_edit operations), or self-audit an existing timeline into an ordered non-destructive fix plan (mode: "improve"). Use clip_list (defaults to current conversation; pass scope="all" to view other conversations or legacy unowned projects) and clip_create (binds ownerSessionId to the current conversation) to manage standalone projects without cross-session collisions. When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. For canvas-bound (video_composition) projects, call clip_open only when asked or when live preview/snapshot/export requires it; for standalone projects, you may call clip_open({ projectId }) to present a newly created standalone project or finished cut for review (background conversations still queue safely as status="queued" without stealing focus). Persisted headless clip_edit on a standalone project also auto-switches the right panel when open. You may also pass autoOpen=true with projectId on clip_snapshot/clip_export when the target project is not yet open.
+Use clip_look_media to inspect unplaced or project video/image assets via timestamped JPEG contact sheets (supports exact times[] or fromSec/toSec ranges, surfacing cached visualNote.shots and mediaIndex summary) before editing, and clip_note_media to cache concise SHA-256 visual notes (auto-surfaced in clip_get and invalidated if bytes change). Track stacking uses index 0 on top (highest zIndex) and higher indices behind; subtitles always render above all tracks. Media set_transform uses canvas-center pixel offsets ({0,0}=center), while text/shape/subtitle uses normalized 0-1 coordinates ({0.5,0.5}=center). Use clip_get({ atSec }) or view="layers" to inspect active front-to-back layers at an exact moment. Placement/move/trim operations reject overlaps by default with colliding clip IDs and accept optional overwrite=true to lift colliding spans with an overwritten receipt. Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, text animation presets, and color look presets (kind: "look") before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, clip_recipe_export to reverse-extract a recipe from a saved project timeline, and clip_recipe_batch to replicate one recipe across multiple products sequentially (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects), run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"), build cached SHA-256 scene/signal/loudness indexes for a single asset or an entire project (mode: "media_index", with visualTags + bilingual search via mode: "search"), synthesize a deterministic zero-LLM rough-cut assembly batch (mode: "plan", returning ready clip_edit operations), or self-audit an existing timeline into an ordered non-destructive fix plan (mode: "improve"). Use clip_list (defaults to current conversation; pass scope="all" to view other conversations or legacy unowned projects) and clip_create (binds ownerSessionId to the current conversation) to manage standalone projects without cross-session collisions. When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. For canvas-bound (video_composition) projects, call clip_open only when asked or when live preview/snapshot/export requires it; for standalone projects, you may call clip_open({ projectId }) to present a newly created standalone project or finished cut for review (background conversations still queue safely as status="queued" without stealing focus). Persisted headless clip_edit on a standalone project also auto-switches the right panel when open. You may also pass autoOpen=true with projectId on clip_snapshot/clip_export when the target project is not yet open.
 Use clip_edit for the requested changes (including import_media, relink_media, set_speed_ramp, set_transform, set_grade, freeze_frame, reverse_clip, detach_audio, duplicate_clip, add_solid, set_sequence, set_in_out, set_track_state with solo/gainDb, set_volume with fadeInSec/fadeOutSec/voiceIsolation, add_graphic_instance/update_graphic_params/remove_graphic_instance, apply_editing_template, set_keyframes, set_text_animation, import_subtitles, set_caption_style, cut_transcript_ranges, set_marker, remove_marker, set_audio_ducking, and sync_clips_to_beats), optionally with validateOnly first, or pass draft: { action: "stage" | "inspect" | "commit" | "discard", draftId? } to stage multi-turn edits off-store (readable via clip_get({ draftId })) and compact all net non-noop changes into a single undo entry on commit (no-op commits skip saving and undo history). When a saved projectId has no active live editor lease or retained canvas, clip_edit executes deterministically headlessly against the saved Host project (note sync_clips_to_beats requires explicit beats[] when headless); when a live editor holds the project in this conversation, it routes exclusively to the live editor; when another conversation holds the live lease, it returns EDITOR_LEASE_ACTIVE. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline. Use clip_motion_clip for sandboxed code-driven shots (charts/UI/3D), then import_media or relink_media(allowVersionUpdate=true) via motionClipId (see skills/clip-motion-code/SKILL.md). Use clip_export only on an explicit export request, with confirm=true (optionally passing aspectShape such as 9:16/1:1/4:5 with reframe { x, y }, rangeOnly/fromSec/toSec, and loudnessTargetLufs such as -14 with truePeakLimitDbtp such as -1.5).
 On REVISION_CONFLICT, read the current revision and reconsider the edit. For outcome-unknown, recheck the same request ID. Follow skills/clip-craft/SKILL.md for editing decisions and skills/clip-recreate/SKILL.md for reference recreation workflows.`

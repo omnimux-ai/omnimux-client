@@ -36,10 +36,11 @@ interface NativeSnapshotOptions {
   revisionEpoch?: number
   updatedAt?: number
   binding?: { workspaceId: string; nodeId: string }
-  view?: 'summary' | 'tracks' | 'clips' | 'full'
+  view?: 'summary' | 'tracks' | 'clips' | 'layers' | 'full'
   clipId?: string
   trackId?: string
   trackIndex?: number
+  atSec?: number
   fromSec?: number
   toSec?: number
   draftId?: string

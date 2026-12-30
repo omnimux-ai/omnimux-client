@@ -27,12 +27,10 @@ export function ClipExportRecipeButton({
         aria-label={label}
         data-tooltip={title}
         disabled={disabled}
+        leadingIcon={<BookmarkPlus size={15} aria-hidden="true" />}
         onClick={onOpen}
       >
-        <span className="omnimux-clip-export-recipe-content">
-          <BookmarkPlus size={15} aria-hidden="true" />
-          {!compact && <span className="omnimux-clip-export-recipe-label">{label}</span>}
-        </span>
+        {compact ? null : <span className="omnimux-clip-export-recipe-label">{label}</span>}
       </Button>
     </ClipTooltip>
   )

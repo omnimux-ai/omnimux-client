@@ -748,7 +748,7 @@ test('executePlan live lifecycle enforces single-use approvalHash replay protect
       ledgerDir,
     })
     // Simulate purge failure after R2 upload succeeded: marker must lock as partial-executed and surface recovery guidance.
-    const expectedRecovery = 'node app/scripts/cf-purge-cache.mjs --version 2.0.45'
+    const expectedRecovery = 'node app/scripts/cf-purge-cache.mjs --version 2.0.45 --channel stable'
     mock.setFailPurgeStatus(500)
     await assert.rejects(
       () => executePlan({
@@ -803,6 +803,8 @@ test('executePlan live lifecycle enforces single-use approvalHash replay protect
       env: mockEnv,
     })).ok, true)
     assert.deepEqual(mock.uploadLog.map(item => item.key), [
+      'api/desktop/snapshots/stable/v2.0.45/stable.json.sig',
+      'api/desktop/snapshots/stable/v2.0.45/stable.json',
       'api/desktop/v2/stable.json.sig',
       'api/desktop/v2/stable.json',
     ])

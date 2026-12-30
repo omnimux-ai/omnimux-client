@@ -142,7 +142,7 @@ import { VideoElementReplaceModal } from '../VideoTools/VideoElementReplaceModal
 import { VideoReversePromptModal } from '../VideoTools/VideoReversePromptModal';
 import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
 import { VideoUpscaleModal } from '../VideoTools/VideoUpscaleModal';
-import { VideoMattingModal } from '../VideoTools/VideoMattingModal';
+import { VideoMattingBar } from '../VideoTools/VideoMattingBar';
 import { VideoRetimeModal } from '../VideoTools/VideoRetimeModal';
 import { VideoSlowmoCompareModal } from '../VideoTools/VideoSlowmoCompareModal';
 import { VideoSceneSplitModal } from '../VideoTools/VideoSceneSplitModal';
@@ -301,7 +301,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [videoElementReplaceOpen, setVideoElementReplaceOpen] = useState(false);
   const [videoCreativeIntroOpen, setVideoCreativeIntroOpen] = useState(false);
   const [videoUpscaleOpen, setVideoUpscaleOpen] = useState(false);
-  const [videoMattingOpen, setVideoMattingOpen] = useState(false);
   const [videoRetimeOpen, setVideoRetimeOpen] = useState(false);
   const [slowmoCompareOpen, setSlowmoCompareOpen] = useState(false);
   const [videoSceneSplitOpen, setVideoSceneSplitOpen] = useState(false);
@@ -2093,7 +2092,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onElementReplace: () => setVideoElementReplaceOpen(true),
     onCreativeIntro: () => setVideoCreativeIntroOpen(true),
     onHdUpscale: () => setVideoUpscaleOpen(true),
-    onSmartMatting: () => setVideoMattingOpen(true),
+    onSmartMatting: () => setActiveVideoInlineTool((prev) => (prev?.kind === 'matting' ? null : { kind: 'matting' })),
     onMultilingualDub: () => setVideoDubbingOpen(true),
     onVideoRetime: () => setVideoRetimeOpen(true),
     onVideoSceneSplit: () => setVideoSceneSplitOpen(true),
@@ -3590,6 +3589,14 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                 onCancel={() => setActiveVideoInlineTool(null)}
                 onConfirm={(params) => { void videoSmartExtendAction.runExtend(params); }}
               />
+            ) : activeVideoInlineTool?.kind === 'matting' ? (
+              <VideoMattingBar
+                onCancel={() => setActiveVideoInlineTool(null)}
+                onConfirm={(draft) => {
+                  setActiveVideoInlineTool(null);
+                  void videoMattingAction.runMatting(draft);
+                }}
+              />
             ) : undefined
           }
         />
@@ -3744,22 +3751,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
               }
             }}
             onClose={() => setVideoUpscaleOpen(false)}
-          />
-          <VideoMattingModal
-            open={videoMattingOpen}
-            label={label}
-            durationSeconds={
-              typeof (nodeData as Record<string, unknown>).duration === 'number'
-                ? ((nodeData as Record<string, unknown>).duration as number)
-                : undefined
-            }
-            width={nodeData.dimensions?.width}
-            height={nodeData.dimensions?.height}
-            onConfirm={(draft) => {
-              setVideoMattingOpen(false);
-              void videoMattingAction.runMatting(draft);
-            }}
-            onClose={() => setVideoMattingOpen(false)}
           />
           <VideoRetimeModal
             open={videoRetimeOpen}
