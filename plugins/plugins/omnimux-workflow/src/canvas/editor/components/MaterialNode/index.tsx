@@ -137,7 +137,9 @@ import {
 } from './nodeMediaOperations';
 import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeModal';
 import { VideoBreakdownModal } from '../VideoTools/VideoBreakdownModal';
+import { VideoDepthModal, type VideoDepthOptions } from '../VideoTools/VideoDepthModal';
 import { VideoElementReplaceModal } from '../VideoTools/VideoElementReplaceModal';
+import { VideoReversePromptModal } from '../VideoTools/VideoReversePromptModal';
 import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
 import { VideoUpscaleModal } from '../VideoTools/VideoUpscaleModal';
 import { VideoMattingModal } from '../VideoTools/VideoMattingModal';
@@ -206,7 +208,9 @@ import {
 } from '../../utils/planVideoSeparateAvDownstream.ts';
 import { VIDEO_REVERSE_PROMPT_ORIGIN } from '../../utils/planVideoReversePromptDownstream.ts';
 import { VIDEO_TRANSCRIBE_ORIGIN } from '../../utils/planVideoTranscribeDownstream.ts';
-import type { CleanRegionBox, SubtitleRemoveMode } from '../../../../workflow/videoCleanRegion/schema.ts';
+import type { CleanRegionBox, SubtitleCleanMethod, SubtitleRemoveMode } from '../../../../workflow/videoCleanRegion/schema.ts';
+import type { VideoDepthMode } from '../../../../workflow/videoDepth/schema.ts';
+import type { VideoReversePromptIdentityMode } from '../../../../shared/videoTools/reversePromptContract.ts';
 import type { SeparateAvAudioFormat, SeparateAvMode } from '../../../../workflow/videoSeparateAv/schema.ts';
 
 const DEFAULT_GEN_TOOLS: Record<MaterialType, MaterialTool> = {
@@ -292,6 +296,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [styleModalOpen, setStyleModalOpen] = useState(false);
   const [videoCustomizeOpen, setVideoCustomizeOpen] = useState(false);
   const [videoBreakdownOpen, setVideoBreakdownOpen] = useState(false);
+  const [videoDepthOpen, setVideoDepthOpen] = useState(false);
+  const [videoReversePromptOpen, setVideoReversePromptOpen] = useState(false);
   const [videoElementReplaceOpen, setVideoElementReplaceOpen] = useState(false);
   const [videoCreativeIntroOpen, setVideoCreativeIntroOpen] = useState(false);
   const [videoUpscaleOpen, setVideoUpscaleOpen] = useState(false);
@@ -1209,7 +1215,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   }, [applyCanvasInputMutation, id, isTargetActive, label, mediaUrl, nodeData.realPath, nodeData.relativePath, nodeWidth, previewUrl, setNodes, t]);
 
   // 视频深度视频：每次点击新建独立下游深度图视频节点（running），按钮纯触发、源视频节点零侵入
-  const handleDepthVideo = useCallback(async () => {
+  const handleDepthVideo = useCallback(async (options?: VideoDepthOptions) => {
     const workspaceId = resolvedWorkspaceIdRef.current ?? '';
     if (!workspaceId) {
       toast.error(t('depthVideo.noWorkspace'));
@@ -1240,6 +1246,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       parentGroupId: videoNode?.parentId,
       label: depthLabel,
       runningMessage: t('depthVideo.running'),
+      ...(options?.mode ? { mode: options.mode } : {}),
+      ...(options?.invert !== undefined ? { invert: options.invert } : {}),
+      ...(options?.sideBySide !== undefined ? { sideBySide: options.sideBySide } : {}),
       currentNodes: store.nodes as any,
       currentEdges: store.edges as any,
       isNodeActive: (nodeId) => isDerivedTaskActive(VIDEO_DEPTH_ORIGIN, nodeId),
@@ -1268,6 +1277,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         nodeId: id,
         videoPath,
         title: depthLabel,
+        ...(options?.mode ? { mode: options.mode } : {}),
+        ...(options?.invert !== undefined ? { invert: options.invert } : {}),
+        ...(options?.sideBySide !== undefined ? { sideBySide: options.sideBySide } : {}),
       });
       if (!isTargetActive(workspaceId, targetNodeId)) return;
 
@@ -1682,6 +1694,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         ? ((nodeData as Record<string, unknown>).duration as number)
         : undefined,
     savedMode: (nodeData as Record<string, unknown>).subtitleRemoveMode as SubtitleRemoveMode | undefined,
+    savedMethod: (nodeData as Record<string, unknown>).subtitleRemoveMethod as SubtitleCleanMethod | undefined,
     savedRegions: (nodeData as Record<string, unknown>).subtitleRemoveRegions as CleanRegionBox[] | undefined,
     savedKeepAudio: (nodeData as Record<string, unknown>).subtitleRemoveKeepAudio as boolean | undefined,
     sourceVideoNodeId: (nodeData as Record<string, unknown>).sourceVideoNodeId as string | undefined,
@@ -1732,6 +1745,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     relativePath: nodeData.relativePath,
     sourceVideoNodeId: (nodeData as Record<string, unknown>).sourceVideoNodeId as string | undefined,
     sourceVideoPath: (nodeData as Record<string, unknown>).sourceVideoPath as string | undefined,
+    savedIdentityMode: (nodeData as Record<string, unknown>).reversePromptIdentityMode as VideoReversePromptIdentityMode | undefined,
+    savedProductOrPropSwap: (nodeData as Record<string, unknown>).reversePromptProductSwap as string | undefined,
     getWorkspaceId: () => resolvedWorkspaceIdRef.current,
     getCanvasWorkspaceId: getLiveWorkspaceId,
     isTargetActive,
@@ -2065,13 +2080,13 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onDeconstructVideo: () => { void handleDeconstructVideo(); },
     onStoryboardVideo: () => { void handleStoryboardVideo(); },
     onExtractAudio: () => { void handleExtractAudio(); },
-    onDepthVideo: () => { void handleDepthVideo(); },
+    onDepthVideo: () => setVideoDepthOpen(true),
     onCaptureFrame: (mode) => { void handleCaptureFrame(mode); },
     onClipTrim: handleOpenClipTrim,
     onVideoCrop: handleOpenVideoCrop,
     onRemoveSubtitle: handleOpenRemoveSubtitle,
     onSeparateAv: (mode) => { void videoSeparateAction.runSeparate(mode); },
-    onReversePrompt: () => { void videoReversePromptAction.runReversePrompt(); },
+    onReversePrompt: () => setVideoReversePromptOpen(true),
     onFrameBreakdown: () => setVideoBreakdownOpen(true),
     onClipReshoot: handleOpenClipReshoot,
     onSmartExtend: handleOpenSmartExtend,
@@ -2446,10 +2461,20 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       previewUrl: undefined,
     });
     try {
+      const savedModeRaw = (nodeData as Record<string, unknown>).depthMode;
+      const savedMode: VideoDepthMode | undefined =
+        savedModeRaw === 'fast' || savedModeRaw === 'quality' ? savedModeRaw : undefined;
+      const savedInvertRaw = (nodeData as Record<string, unknown>).depthInvert;
+      const savedInvert = typeof savedInvertRaw === 'boolean' ? savedInvertRaw : undefined;
+      const savedSideBySideRaw = (nodeData as Record<string, unknown>).depthSideBySide;
+      const savedSideBySide = typeof savedSideBySideRaw === 'boolean' ? savedSideBySideRaw : undefined;
       const result = await convertVideoToDepth(workspaceId, {
         nodeId: sourceNodeId || id,
         videoPath,
         title,
+        ...(savedMode ? { mode: savedMode } : {}),
+        ...(savedInvert !== undefined ? { invert: savedInvert } : {}),
+        ...(savedSideBySide !== undefined ? { sideBySide: savedSideBySide } : {}),
       });
       if (!isTargetActive(workspaceId, id)) return;
       if (!result.ok || !result.body?.data) {
@@ -3517,10 +3542,12 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             ) : activeVideoInlineTool?.kind === 'subtitle-auto' || activeVideoInlineTool?.kind === 'subtitle-box' ? (
               <VideoSubtitleRemoveBar
                 mode={activeVideoInlineTool.kind === 'subtitle-auto' ? 'auto' : 'box'}
+                method={videoCleanAction.method}
                 boxCount={videoCleanAction.regions.length}
                 canUndo={videoCleanAction.canUndo}
                 canRedo={videoCleanAction.canRedo}
                 keepAudio={videoCleanAction.keepAudio}
+                onSelectMethod={videoCleanAction.setMethod}
                 onUndo={videoCleanAction.undo}
                 onRedo={videoCleanAction.redo}
                 onClear={videoCleanAction.clearRegions}
@@ -3530,8 +3557,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                   const mode: SubtitleRemoveMode = activeVideoInlineTool.kind === 'subtitle-auto' ? 'auto' : 'box';
                   const snapRegions = [...videoCleanAction.regions];
                   const snapAudio = videoCleanAction.keepAudio;
+                  const snapMethod = videoCleanAction.method;
                   setActiveVideoInlineTool(null);
-                  void videoCleanAction.runClean(mode, snapRegions, snapAudio);
+                  void videoCleanAction.runClean(mode, snapRegions, snapAudio, snapMethod);
                 }}
               />
             ) : activeVideoInlineTool?.kind === 'reshoot' ? (
@@ -3637,6 +3665,34 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             videoUrl={previewUrl || mediaUrl}
             onConfirm={(dims) => { void videoBreakdownAction.runBreakdown(dims); }}
             onClose={() => setVideoBreakdownOpen(false)}
+          />
+          <VideoDepthModal
+            open={videoDepthOpen}
+            durationSeconds={
+              typeof (nodeData as Record<string, unknown>).duration === 'number'
+                ? ((nodeData as Record<string, unknown>).duration as number)
+                : undefined
+            }
+            width={nodeData.dimensions?.width}
+            height={nodeData.dimensions?.height}
+            anchorRef={nodeCardRef}
+            videoUrl={previewUrl || mediaUrl}
+            onConfirm={(opts) => { void handleDepthVideo(opts); }}
+            onClose={() => setVideoDepthOpen(false)}
+          />
+          <VideoReversePromptModal
+            open={videoReversePromptOpen}
+            durationSeconds={
+              typeof (nodeData as Record<string, unknown>).duration === 'number'
+                ? ((nodeData as Record<string, unknown>).duration as number)
+                : undefined
+            }
+            width={nodeData.dimensions?.width}
+            height={nodeData.dimensions?.height}
+            anchorRef={nodeCardRef}
+            videoUrl={previewUrl || mediaUrl}
+            onConfirm={(opts) => { void videoReversePromptAction.runReversePrompt(opts); }}
+            onClose={() => setVideoReversePromptOpen(false)}
           />
           <VideoElementReplaceModal
             open={videoElementReplaceOpen}

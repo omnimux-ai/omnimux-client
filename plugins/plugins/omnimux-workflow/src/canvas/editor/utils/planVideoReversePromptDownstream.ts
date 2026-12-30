@@ -12,6 +12,7 @@ import {
   type DownstreamGraphNode,
   type DownstreamNodePatch,
 } from './videoToolDownstreamPlanner.ts';
+import type { VideoReversePromptIdentityMode } from '../../../shared/videoTools/reversePromptContract.ts';
 
 export const VIDEO_REVERSE_PROMPT_ORIGIN = 'video_reverse_prompt';
 const REVERSE_PROMPT_SLOT_HEIGHT = 220;
@@ -24,6 +25,8 @@ export interface PlanVideoReversePromptProvisioningInput {
   label?: string;
   runningMessage?: string;
   sourceVideoPath?: string;
+  identityMode?: VideoReversePromptIdentityMode;
+  productOrPropSwap?: string;
   existingNodeId?: string;
   currentNodes: readonly DownstreamGraphNode[];
   currentEdges: readonly DownstreamEdge[];
@@ -109,6 +112,8 @@ export function planVideoReversePromptProvisioning(
               origin: VIDEO_REVERSE_PROMPT_ORIGIN,
               sourceVideoNodeId: input.videoNodeId,
               ...(input.sourceVideoPath ? { sourceVideoPath: input.sourceVideoPath } : {}),
+              ...(input.identityMode ? { reversePromptIdentityMode: input.identityMode } : {}),
+              ...(input.productOrPropSwap ? { reversePromptProductSwap: input.productOrPropSwap } : {}),
             },
           },
         ],
@@ -148,6 +153,8 @@ export function planVideoReversePromptProvisioning(
       origin: VIDEO_REVERSE_PROMPT_ORIGIN,
       sourceVideoNodeId: input.videoNodeId,
       ...(input.sourceVideoPath ? { sourceVideoPath: input.sourceVideoPath } : {}),
+      ...(input.identityMode ? { reversePromptIdentityMode: input.identityMode } : {}),
+      ...(input.productOrPropSwap ? { reversePromptProductSwap: input.productOrPropSwap } : {}),
       params: {},
     },
   };

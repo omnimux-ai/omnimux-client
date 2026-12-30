@@ -6,6 +6,7 @@
 import {
   formatVideoReversePromptNodeText,
   normalizeVideoReversePromptResult,
+  type VideoReversePromptIdentityMode,
 } from '../../../shared/videoTools/reversePromptContract.ts';
 import {
   registerDerivedTask,
@@ -51,6 +52,8 @@ export interface ExecuteVideoReversePromptTaskInput {
   title?: string;
   nodeLabel: string;
   locale: 'zh' | 'en';
+  identityMode?: VideoReversePromptIdentityMode;
+  productOrPropSwap?: string;
   provision: VideoReversePromptProvisionPlan;
   fallbackError: string;
   applyCanvasInputMutation: (
@@ -62,7 +65,14 @@ export interface ExecuteVideoReversePromptTaskInput {
   subscribeNodes?: (listener: () => void) => () => void;
   requestReversePrompt: (
     workspaceId: string,
-    payload: { nodeId: string; videoPath: string; title?: string; locale: 'zh' | 'en' },
+    payload: {
+      nodeId: string;
+      videoPath: string;
+      title?: string;
+      locale: 'zh' | 'en';
+      identityMode?: VideoReversePromptIdentityMode;
+      productOrPropSwap?: string;
+    },
     opts: { signal: AbortSignal },
   ) => Promise<ReversePromptTaskApiResponse>;
   onError: (message: string) => void;
@@ -126,6 +136,8 @@ export async function executeVideoReversePromptTask(
         videoPath: input.videoPath,
         ...(input.title ? { title: input.title } : {}),
         locale: input.locale,
+        ...(input.identityMode ? { identityMode: input.identityMode } : {}),
+        ...(input.productOrPropSwap ? { productOrPropSwap: input.productOrPropSwap } : {}),
       },
       { signal: controller.signal },
     );
