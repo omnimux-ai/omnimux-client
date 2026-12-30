@@ -44,6 +44,7 @@ import { mountReader } from '../reader/mount.js'
 import { mountSessionModelInjector } from '../session/context-injector.js'
 import { mountCacheTelemetry } from '../session/cache-telemetry.js'
 import { mountSessionFailureTracker } from '../session/failure-context.js'
+import { createAssetTrashService, TRASH_SWEEP_INTERVAL_MS } from '../trash/store.js'
 import { mountRewindCheckpoints } from '../session/rewind-checkpoints.js'
 import { createSessionRewindService } from '../session/rewind-service.js'
 import { mountTaskAnchor } from '../session/task-anchor.js'
@@ -355,6 +356,26 @@ export function apply(ctx, config = {}) {
     getAgents: () => ctx.get?.('agents'),
     logger: ctx.logger,
   })
+  const assetTrash = createAssetTrashService({ home: homeDir, hubEvents })
+  let trashSweepTimer = null
+  const kickTrashSweep = () => {
+    void assetTrash.sweepExpired().catch((error) => {
+      ctx.logger?.warn?.('omnimux: asset trash sweep failed', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+    })
+  }
+  if (typeof ctx.effect === 'function') {
+    kickTrashSweep()
+    trashSweepTimer = setInterval(kickTrashSweep, TRASH_SWEEP_INTERVAL_MS)
+    trashSweepTimer.unref?.()
+    ctx.effect(() => () => {
+      if (trashSweepTimer) {
+        clearInterval(trashSweepTimer)
+        trashSweepTimer = null
+      }
+    }, 'omnimux: asset trash sweep')
+  }
   mountHostInjectedRoutes(ctx, {
     hub,
     store,
@@ -362,6 +383,7 @@ export function apply(ctx, config = {}) {
     mailbox,
     creativeBrief,
     interactiveConfirm,
+    assetTrash,
     httpDeps,
     ffmpegResolver,
     sessionModelPreference,
@@ -489,6 +511,8 @@ export function apply(ctx, config = {}) {
     ctx.provide('mediaResolver', mediaResolver)
     // Optional checkpoint registry for domain plugins participating in session rewind.
     ctx.provide('rewindCheckpoints', rewindCheckpoints)
+    // Unified local asset trash registry for creative asset deletions and auto-purge.
+    ctx.provide('assetTrash', assetTrash)
   }
   mountCatalogModelsTool(ctx, { listCatalog, gate: hub.gate, jsonOut })
   mountToolActivationCoordinator(ctx, { mailbox, jsonOut })

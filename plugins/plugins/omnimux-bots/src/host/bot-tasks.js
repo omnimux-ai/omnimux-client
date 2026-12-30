@@ -549,6 +549,7 @@ export function createBotTasksService(ctx, {
   const { definitions, disposers } = createBotTaskTools({
     ctx,
     botOf,
+    scheduler,
     startCallMemo,
     followUpToolRequests,
     coordDb,

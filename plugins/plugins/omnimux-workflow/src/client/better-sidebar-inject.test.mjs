@@ -324,7 +324,7 @@ describe('apply(ctx) 未 inject native sidebarRight', () => {
       assert.equal(registered.length, 3)
       assert.ok(registered.some((t) => t.kind === 'omnimux-workflow:canvas'))
       assert.ok(registered.some((t) => t.kind === 'omnimux-workflow:library'))
-      assert.ok(registered.some((t) => t.kind === 'omnimux-workflow:app' && t.multiple === true))
+      assert.ok(registered.some((t) => t.kind === 'omnimux-workflow:app' && t.multiple === false))
       assert.equal(slotRegs.length, 6)
       const manifest = JSON.parse(readFileSync(new URL('../../dsh.manifest.json', import.meta.url), 'utf8'))
       assert.deepEqual(entries, ['omnimux-workflow-entry'])

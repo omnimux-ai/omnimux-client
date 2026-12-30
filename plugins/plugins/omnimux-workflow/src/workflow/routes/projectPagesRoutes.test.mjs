@@ -75,6 +75,40 @@ test('workspaceRoutes: project-pages GET, POST, and PATCH routes', async () => {
     assert.ok(patchRes);
     assert.equal(patchRes.status, 200);
     assert.equal(patchRes.body.canvasWorkspaceId, postRes.body.workspace.id);
+
+    // 6. DELETE /api/workspaces/:id/project-pages/:pageId (移入垃圾箱并自动切换)
+    const trashed = [];
+    const routesWithTrash = createWorkspaceRoutes(workspaceStore, projectStore, {
+      getAssetTrash: () => ({
+        async moveToTrash(input) {
+          const id = `tr_route_${trashed.length + 1}`;
+          trashed.push({ id, ...input });
+          return { item: { id } };
+        },
+      }),
+    });
+    const delRes = await routesWithTrash.tryHandle(
+      'DELETE',
+      `/omnimux-workflow/api/workspaces/${postRes.body.workspace.id}/project-pages/${newPageId}`,
+      { method: 'DELETE', url: `/omnimux-workflow/api/workspaces/${postRes.body.workspace.id}/project-pages/${newPageId}` },
+    );
+    assert.equal(delRes.status, 200);
+    assert.equal(delRes.body.ok, true);
+    assert.equal(delRes.body.trashedId, 'tr_route_1');
+    assert.equal(delRes.body.nextWorkspaceId, ws1.id);
+    assert.equal(trashed.length, 1);
+    assert.equal(trashed[0].kind, 'creation_page');
+
+    // 7. 最后一页禁止删除
+    const remainingPageId = delRes.body.project.pages[0].id;
+    const delLast = await routesWithTrash.tryHandle(
+      'DELETE',
+      `/omnimux-workflow/api/workspaces/${ws1.id}/project-pages/${remainingPageId}`,
+      { method: 'DELETE', url: `/omnimux-workflow/api/workspaces/${ws1.id}/project-pages/${remainingPageId}` },
+    );
+    assert.equal(delLast.status, 400);
+    assert.equal(delLast.body.error, 'cannot-delete-last-page');
+    assert.equal(trashed.length, 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

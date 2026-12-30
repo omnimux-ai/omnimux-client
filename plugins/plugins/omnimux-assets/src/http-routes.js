@@ -14,6 +14,7 @@ import { statStatus, scanDir, scanFile } from './scanner.js'
 import { AssetsError } from './mappings.js'
 import { createArtifactPromoter } from './artifact-promotion.js'
 import { createTextVersionStore } from './text-versions.js'
+import { moveLocalAssetToTrash } from './trash.js'
 import {
   hostRequestRejection,
   HttpBodyError,
@@ -1107,14 +1108,20 @@ export function createAssetsDispatcher(deps) {
         const body = /** @type {{ id?: string }} */ (req.body)
         const removedId = String(body.id ?? '')
         const existing = library.get?.(removedId)
-        library.remove(removedId)
-        promoter.notifyAssetDeleted(removedId)
+        const { raw, trashedId } = await moveLocalAssetToTrash({
+          assetTrash: deps.getService?.('assetTrash'),
+          library,
+          paths: paths ?? library?.paths,
+          id: removedId,
+        })
+        library.remove(raw.id)
+        promoter.notifyAssetDeleted(raw.id)
         if (existing && onAssetChanged) {
-          onAssetChanged('delete', { id: existing.id || removedId, type: existing.type || 'custom' })
+          onAssetChanged('delete', { id: existing.id || raw.id, type: existing.type || 'custom' })
         } else if (onAssetChanged) {
-          onAssetChanged('delete', { id: removedId, type: 'custom' })
+          onAssetChanged('delete', { id: raw.id, type: raw.type || 'custom' })
         }
-        return { status: 200, body: { lrev: library.revision() } }
+        return { status: 200, body: { lrev: library.revision(), trashedId } }
       }
 
       if (method === 'POST' && path === '/omnimux/assets/mappings') {

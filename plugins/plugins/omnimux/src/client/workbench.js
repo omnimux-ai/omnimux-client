@@ -168,6 +168,7 @@ function createApi() {
     closePanel: closeWorkbenchPanel,
     updateTab: (tabId, patch) => nativeTabOverlayStore.updateTab(tabId, patch),
     getTabOverlay: (tabId) => nativeTabOverlayStore.get(tabId),
+    getTabMetaRevision: (tabId) => nativeTabOverlayStore.getMetaRevision?.(tabId) ?? 0,
     subscribeTabOverlay: (listener) => nativeTabOverlayStore.subscribe(listener),
     registerTabDedupeKey: registerNativeTabDedupeKey,
     getTabDedupeKey: getNativeTabDedupeKey,

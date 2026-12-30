@@ -224,3 +224,51 @@ test('workflow_page create, rename, and workflow_create bind only the calling se
     rmSync(h.dir, { recursive: true, force: true });
   }
 });
+
+test('workflow_page delete enforces confirm, moves to trash, rebinds calling session, and blocks last page', async () => {
+  const h = makeHarness();
+  const trashed = [];
+  h.deps.getAssetTrash = () => ({
+    async moveToTrash(input) {
+      const id = `tr_page_${trashed.length + 1}`;
+      trashed.push({ id, ...input });
+      return { item: { id } };
+    },
+  });
+  try {
+    const pageTool = createWorkflowPageTool(h.deps);
+    await pageTool.execute({ action: 'switch', page_id: h.page2.id }, h.execFor('sess-b'));
+    h.events.length = 0;
+
+    const noConfirm = await pageTool.execute({ action: 'delete', page_id: h.page2.id }, h.execFor('sess-b'));
+    assert.equal(noConfirm.error, 'confirmation-required');
+    assert.equal(trashed.length, 0);
+
+    const deleted = await pageTool.execute(
+      { action: 'delete', page_id: h.page2.id, confirm: true },
+      h.execFor('sess-b'),
+    );
+    assert.equal(deleted.ok, true);
+    assert.equal(deleted.action, 'delete');
+    assert.equal(deleted.trashedId, 'tr_page_1');
+    assert.equal(trashed.length, 1);
+    assert.equal(trashed[0].kind, 'creation_page');
+    assert.equal(trashed[0].payload.page.id, h.page2.id);
+    assert.equal(deleted.nextPage.pageId, h.page1.id);
+    assert.equal(h.sessionPageStore.get('sess-b').canvasWorkspaceId, h.ws1.id);
+    assert.equal(h.events.length, 1);
+    assert.equal(h.events[0].type, 'omnimux:workflow:session-page-changed');
+    assert.equal(h.events[0].payload.canvasWorkspaceId, h.ws1.id);
+
+    const lastPageAttempt = await pageTool.execute(
+      { action: 'delete', page_id: h.page1.id, confirm: true },
+      h.execFor('sess-b'),
+    );
+    assert.equal(lastPageAttempt.error, 'cannot-delete-last-page');
+    assert.equal(h.projectStore.get(h.project.id).pages.length, 1);
+    assert.equal(trashed.length, 1);
+    await h.sessionPageStore.flush();
+  } finally {
+    rmSync(h.dir, { recursive: true, force: true });
+  }
+});
