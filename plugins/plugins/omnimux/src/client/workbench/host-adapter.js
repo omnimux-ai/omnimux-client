@@ -1,6 +1,7 @@
 /**
  * Workbench 宿主适配器：与 DSH 原生 `ui-sidebar-right` / 官方外壳交互的唯一入口。
  */
+import { getNativeTabDedupeKey } from '@omnimux/client-shared/native-workbench-tab'
 
 /** @type {{
  *   sidebarRight?: object | null,
@@ -30,6 +31,63 @@ const pendingFlushTimers = new Map()
 const SEAT_UNMOUNTED_ERROR_RE = /no session surface is mounted/i
 const PENDING_FLUSH_RETRY_MS = 50
 const PENDING_FLUSH_MAX_ATTEMPTS = 50
+const IMPL_ID_PREFIX = 'omnimux-tab:'
+
+/**
+ * Determine whether `kind` is a single-page OmniMux workbench tab governed by
+ * session-wide uniqueness. Excludes DSH built-in kinds (`guide`, `text`,
+ * `files`, `browser`, `terminal`, etc.) and any `multiple: true` or dedupeKey kind.
+ * @param {string} kind
+ * @param {{ get?: (kind: string) => { id?: string, multiple?: boolean } | undefined } | null | undefined} sidebarRightTabs
+ * @returns {boolean}
+ */
+export function isSessionSingletonKind(kind, sidebarRightTabs) {
+  if (typeof kind !== 'string' || !kind) return false
+  if (!sidebarRightTabs || typeof sidebarRightTabs.get !== 'function') return false
+  let def
+  try {
+    def = sidebarRightTabs.get(kind)
+  } catch (error) {
+    console.debug('[omnimux-workbench] tab definition lookup failed:', kind, error)
+    return false
+  }
+  if (!def || def.multiple === true) return false
+  if (typeof getNativeTabDedupeKey(kind) === 'function') return false
+  if (typeof def.id === 'string' && def.id.startsWith(IMPL_ID_PREFIX)) return true
+  return kind.startsWith('omnimux-') && (kind.includes(':') || kind.endsWith('-stage'))
+}
+
+const FLOAT_TAB_SELECTOR = '[data-dockkit-host="float"] [data-dockkit-content], [data-dockkit-float][data-dockkit-content], [data-dockkit-float] [data-sidebar-right-tab]'
+
+/**
+ * Check whether `tabId` is currently rendered inside a DSH floating pane for `sessionId`.
+ * Matches both TabLayout (`div[data-dockkit-host="float"] > section[data-dockkit-float][data-dockkit-content]`)
+ * and FloatLayer (`[data-dockkit-float] [data-sidebar-right-tab]`), scoped to `[data-sidebar-right-session]`.
+ * @param {string | undefined} tabId
+ * @param {string | undefined} [sessionId]
+ * @param {Document | null | undefined} [doc]
+ * @returns {boolean}
+ */
+export function isTabInFloat(tabId, sessionId = undefined, doc = hostDocument()) {
+  if (!tabId || !doc || typeof doc.querySelectorAll !== 'function') return false
+  try {
+    const floatNodes = doc.querySelectorAll(FLOAT_TAB_SELECTOR)
+    for (const node of floatNodes) {
+      const contentId = node?.dataset?.dockkitContent || node?.getAttribute?.('data-dockkit-content')
+      const sidebarTabId = node?.dataset?.sidebarRightTab || node?.getAttribute?.('data-sidebar-right-tab')
+      if (contentId !== tabId && sidebarTabId !== tabId) continue
+      if (sessionId) {
+        const ownerEl = typeof node.closest === 'function' ? node.closest('[data-sidebar-right-session]') : null
+        const ownerSession = ownerEl?.dataset?.sidebarRightSession || ownerEl?.getAttribute?.('data-sidebar-right-session')
+        if (ownerSession && ownerSession !== sessionId) continue
+      }
+      return true
+    }
+  } catch (error) {
+    console.debug('[omnimux-workbench] float tab probe failed:', tabId, error)
+  }
+  return false
+}
 
 function clearPendingFlushTimer(sessionId) {
   const timer = pendingFlushTimers.get(sessionId)
@@ -200,6 +258,33 @@ export function flushPendingNativeOpens(sessionId, options = {}) {
       continue
     }
     try {
+      const isSingleton = isSessionSingletonKind(entry.kind, sidebarRightTabs)
+      const openTabs = isSingleton ? listNativeOpenTabs(sid, sidebarRight) : null
+      let existing
+      if (Array.isArray(openTabs)) {
+        let activeTab = null
+        try {
+          activeTab = typeof sidebarRight.active === 'function' ? sidebarRight.active() : null
+        } catch (error) {
+          console.debug('[omnimux-workbench] sidebarRight.active read failed in flushPendingNativeOpens:', error)
+        }
+        existing = (activeTab?.id && activeTab?.kind === entry.kind
+          ? openTabs.find((row) => row?.kind === entry.kind && row.tabId === activeTab.id)
+          : undefined) || openTabs.find((row) => row?.kind === entry.kind && row.tabId)
+      }
+      if (existing && typeof sidebarRight.focus === 'function') {
+        sidebarRight.focus(existing.tabId, { reveal: true })
+        const title = entry.params && typeof entry.params.title === 'string' && entry.params.title ? entry.params.title : undefined
+        const meta = entry.params && entry.params.meta && typeof entry.params.meta === 'object' ? entry.params.meta : undefined
+        if (title || meta) {
+          hostWindow()?.__omnimuxWorkbench?.updateTab?.(existing.tabId, {
+            ...(title ? { title } : {}),
+            ...(meta ? { meta } : {}),
+          })
+        }
+        opened += 1
+        continue
+      }
       sidebarRight.openTab(entry.kind, entry.params ? { params: entry.params } : undefined)
       opened += 1
     } catch (error) {

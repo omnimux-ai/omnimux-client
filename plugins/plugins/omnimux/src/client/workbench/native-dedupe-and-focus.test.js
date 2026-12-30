@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
+import { JSDOM } from 'jsdom'
 import {
   bindWorkbenchDeps,
   clearPendingNativeOpensForTests,
@@ -208,5 +209,160 @@ describe('native dedupeKey, rebound retry, and focus session fallback', () => {
     bindWorkbenchDeps({ sidebarRight, sidebarRightTabs, sessions })
     assert.equal(setWorkbenchFocus('gui'), true)
     assert.equal(globalThis.window.document.documentElement.hasAttribute('data-omnimux-conversation-collapsed'), true)
+  })
+
+  it('reuses and focuses an existing single-page tab across panes/floats and updates its overlay', async () => {
+    const { sidebarRight, sessions, calls, openTabsList } = makeNativeEnv({
+      initialMounted: 's-1',
+      tabs: [],
+      openTabs: [
+        { sessionId: 's-1', tabId: 'assets-float-1', kind: 'omnimux-assets:library', contentId: 'sidebar://omnimux-assets:library' },
+      ],
+    })
+    const focusCalls = []
+    sidebarRight.focus = (tabId, options) => { focusCalls.push({ tabId, options }) }
+    const sidebarRightTabs = {
+      get: (kind) => (kind === 'omnimux-assets:library'
+        ? { id: `omnimux-tab:${kind}`, kind, multiple: false }
+        : undefined),
+    }
+    bindWorkbenchDeps({ sidebarRight, sidebarRightTabs, sessions })
+
+    const ok = await openWorkbench({
+      tabId: 'omnimux-assets:library',
+      title: 'Assets Refreshed',
+      meta: { section: 'generated' },
+      preserveLayout: true,
+    })
+    assert.equal(ok, true)
+    assert.equal(calls.openTab.length, 0)
+    assert.deepEqual(focusCalls, [{ tabId: 'assets-float-1', options: { reveal: true } }])
+    assert.equal(openTabsList.length, 1)
+    assert.equal(globalThis.window.__omnimuxWorkbench.getTabOverlay('assets-float-1')?.title, 'Assets Refreshed')
+    assert.deepEqual(globalThis.window.__omnimuxWorkbench.getTabOverlay('assets-float-1')?.meta, { section: 'generated' })
+  })
+
+  it('flushPendingNativeOpens focuses an existing single-page tab instead of calling openTab again', () => {
+    const { sidebarRight, sessions, calls } = makeNativeEnv({
+      initialMounted: 's-1',
+      tabs: [],
+      openTabs: [
+        { sessionId: 's-1', tabId: 'canvas-split-1', kind: 'omnimux-workflow:canvas', contentId: 'sidebar://omnimux-workflow:canvas' },
+      ],
+    })
+    const focusCalls = []
+    sidebarRight.focus = (tabId, options) => { focusCalls.push({ tabId, options }) }
+    const sidebarRightTabs = {
+      get: (kind) => (kind === 'omnimux-workflow:canvas'
+        ? { id: `omnimux-tab:${kind}`, kind, multiple: false }
+        : undefined),
+    }
+    bindWorkbenchDeps({ sidebarRight, sidebarRightTabs, sessions })
+
+    queueNativeBackgroundOpen({
+      sessionId: 's-1',
+      kind: 'omnimux-workflow:canvas',
+      params: { title: 'Canvas Updated', meta: { pageId: 'page-2' } },
+      dedupeKey: 's-1:omnimux-workflow:canvas',
+    })
+    const opened = flushPendingNativeOpens('s-1')
+    assert.equal(opened, 1)
+    assert.equal(calls.openTab.length, 0)
+    assert.deepEqual(focusCalls, [{ tabId: 'canvas-split-1', options: { reveal: true } }])
+    assert.equal(globalThis.window.__omnimuxWorkbench.getTabOverlay('canvas-split-1')?.title, 'Canvas Updated')
+    assert.deepEqual(globalThis.window.__omnimuxWorkbench.getTabOverlay('canvas-split-1')?.meta, { pageId: 'page-2' })
+  })
+
+  it('retries focus() on SEAT_UNMOUNTED and preserves collapsed docked column when reusing a floating singleton tab', async () => {
+    const { sidebarRight, sessions, calls } = makeNativeEnv({
+      initialMounted: 's-1',
+      openTabs: [
+        { sessionId: 's-1', tabId: 'tab1', kind: 'omnimux-assets:library', contentId: 'sidebar://omnimux-assets:library' },
+      ],
+    })
+    sidebarRight.setExpanded(false)
+    // Start with only another session floating tab1; s-1 mounts its float only after SEAT_UNMOUNTED resolves.
+    const dom = new JSDOM(`
+      <div data-sidebar-right-session="s-2">
+        <div data-dockkit-host="float">
+          <section data-dockkit-float="pane-f2" data-dockkit-content="tab1">
+            <div data-sidebar-right-tab="tab1"></div>
+          </section>
+        </div>
+      </div>
+      <div data-sidebar-right-session="s-1" id="mount-s1"></div>
+    `)
+    assert.equal(dom.window.document.querySelectorAll('[data-dockkit-host="float"][data-dockkit-content]').length, 0)
+    const prevDoc = globalThis.window.document
+    globalThis.window.document = dom.window.document
+
+    let focusAttempts = 0
+    sidebarRight.focus = (tabId, options) => {
+      focusAttempts += 1
+      if (focusAttempts === 1) throw new Error('sidebarRight: no session surface is mounted')
+      if (focusAttempts === 2) {
+        const s1Root = dom.window.document.getElementById('mount-s1')
+        s1Root.innerHTML = '<div data-dockkit-host="float"><section data-dockkit-float="pane-f1" data-dockkit-content="tab1"></section></div>'
+      }
+      calls.focusCalls = calls.focusCalls || []
+      calls.focusCalls.push({ tabId, options })
+    }
+    const sidebarRightTabs = {
+      get: (kind) => (kind === 'omnimux-assets:library'
+        ? { id: `omnimux-tab:${kind}`, kind, multiple: false }
+        : undefined),
+    }
+    bindWorkbenchDeps({ sidebarRight, sidebarRightTabs, sessions })
+
+    try {
+      const ok = await openWorkbench({
+        tabId: 'omnimux-assets:library',
+        title: 'Assets Float',
+        preserveLayout: true,
+      })
+      assert.equal(ok, true)
+      assert.equal(focusAttempts, 2)
+      assert.equal(calls.openTab.length, 0)
+      assert.equal(calls.toggleExpanded, 0)
+
+      // Negative control: when only s-2 floats tab1 and s-1 holds a docked tab1, docked column expands.
+      dom.window.document.getElementById('mount-s1').innerHTML =
+        '<div data-dockkit-host="dock"><section data-dockkit-pane="pane-d1" data-dockkit-content="tab1"></section></div>'
+      const okDock = await openWorkbench({
+        tabId: 'omnimux-assets:library',
+        title: 'Assets Dock',
+        preserveLayout: true,
+      })
+      assert.equal(okDock, true)
+      assert.equal(calls.toggleExpanded, 1)
+    } finally {
+      globalThis.window.document = prevDoc
+    }
+  })
+
+  it('does not hijack DSH built-in kinds (guide, text, files) as OmniMux singletons', async () => {
+    const { sidebarRight, sessions, calls } = makeNativeEnv({
+      initialMounted: 's-1',
+      openTabs: [
+        { sessionId: 's-1', tabId: 'guide-1', kind: 'guide', contentId: 'sidebar://guide' },
+        { sessionId: 's-1', tabId: 'files-1', kind: 'files', contentId: 'sidebar://files' },
+      ],
+    })
+    const focusCalls = []
+    sidebarRight.focus = (tabId, options) => { focusCalls.push({ tabId, options }) }
+    const builtins = new Map([
+      ['guide', { id: '@deepseek-ai/dsh-client-ui-sidebar-right/guide', kind: 'guide' }],
+      ['files', { id: '@deepseek-ai/dsh-client-ui-sidebar-files', kind: 'files' }],
+    ])
+    const sidebarRightTabs = {
+      get: (kind) => builtins.get(kind),
+    }
+    bindWorkbenchDeps({ sidebarRight, sidebarRightTabs, sessions })
+
+    assert.equal(await openWorkbench({ tabId: 'guide', preserveLayout: true }), true)
+    queueNativeBackgroundOpen({ sessionId: 's-1', kind: 'files', dedupeKey: 's-1:files' })
+    assert.equal(flushPendingNativeOpens('s-1'), 1)
+    assert.equal(focusCalls.length, 0)
+    assert.equal(calls.openTab.length, 2)
   })
 })
