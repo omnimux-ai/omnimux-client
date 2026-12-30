@@ -5325,7 +5325,16 @@ button.omx-panel-row-main:focus-visible {
 [role="dialog"].omx-bot-form-dialog.omx-bot-form-converged {
   position: relative;
   width: min(460px, calc(100vw - 24px));
+  gap: 14px;
+  padding-bottom: 18px;
   overflow: hidden;
+}
+
+[role="dialog"].omx-bot-form-dialog.omx-bot-form-converged .omx-bot-form-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
 }
 
 .omx-bot-form-band {
@@ -5342,7 +5351,24 @@ button.omx-panel-row-main:focus-visible {
 
 .omx-bot-form-hero-layout {
   position: relative;
-  gap: 14px;
+  gap: 10px;
+  padding-bottom: 2px;
+}
+
+.omx-bot-form-hero-layout .omx-bot-field {
+  gap: 4px;
+}
+
+.omx-bot-form-hero-layout .omx-bot-template-banner {
+  padding: 6px 10px;
+}
+
+.omx-bot-form-hero-layout .omx-bot-readonly-start-row {
+  padding: 7px 10px;
+}
+
+.omx-bot-form-hero-layout .omx-bot-readonly-start-row .omx-bot-switch-hint {
+  line-height: 1.35;
 }
 
 .omx-bot-hero-row {
