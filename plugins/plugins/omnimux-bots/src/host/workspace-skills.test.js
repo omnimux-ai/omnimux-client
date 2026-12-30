@@ -257,9 +257,10 @@ test('real SkillRegistry + createScope isolates bound skills per Bot and refresh
     name: 'outsider',
     locator: { rootPath: outsiderDir, locatorPath: join(outsiderDir, 'SKILL.md'), path: join(outsiderDir, 'SKILL.md') },
   }), undefined)
+  const realWsA = realpathSync(wsA)
   assert.equal(await forgedProvider.get({
     name: 'wrong-name',
-    locator: { rootPath: wsA, locatorPath: join(wsA, '.agents', 'skills', 'scene-assembly', 'SKILL.md'), path: join(wsA, '.agents', 'skills', 'scene-assembly', 'SKILL.md') },
+    locator: { rootPath: wsA, locatorPath: join(realWsA, '.agents', 'skills', 'scene-assembly', 'SKILL.md'), path: join(realWsA, '.agents', 'skills', 'scene-assembly', 'SKILL.md') },
   }), undefined)
 
   // Unbind Bot A skillDirs and invalidate: change event fires and scopeA clears immediately

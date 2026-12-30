@@ -78,3 +78,7 @@
   - 原断言：用例标题写作 `28`，未显式断言 `omnimux_bot_workspace_skills` 对普通成员可见。
   - 必须改的理由：#1496 扩展工具总数至 30 并补充成员会话可见性断言。
   - 新期望证据：`alphaToolsBefore.includes('omnimux_bot_workspace_skills')` 为 `true` 且 `projectAgent` 仍为空集，全量通过。
+- `plugins/plugins/omnimux-bots/src/host/privacy.test.js` :: `HTTP-only private flag: omitted from AI tool schemas, rejected in tool execute, accepted via HTTP`
+  - 原断言：`assert.equal(h.tools.size, 29)`。
+  - 必须改的理由：#1496 新增第 30 项只读工具 `omnimux_bot_workspace_skills` 后，`omnimux-bots` 注册工具总数变为 30。
+  - 新期望证据：`assert.equal(h.tools.size, 30)` 通过，且 `omnimux_bot_create`/`update`/`approve_cli_action` 仍不含 `private` 参数。
