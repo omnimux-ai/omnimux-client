@@ -327,7 +327,11 @@ export function ProjectLibraryPage(props) {
     if (libraryTab !== 'apps' || typeof window === 'undefined') return undefined
     const onAppTabsChanged = () => { reloadApps() }
     window.addEventListener('omnimux-app-tabs-changed', onAppTabsChanged)
-    return () => window.removeEventListener('omnimux-app-tabs-changed', onAppTabsChanged)
+    window.addEventListener('omnimux:apps-manifests-changed', onAppTabsChanged)
+    return () => {
+      window.removeEventListener('omnimux-app-tabs-changed', onAppTabsChanged)
+      window.removeEventListener('omnimux:apps-manifests-changed', onAppTabsChanged)
+    }
   }, [libraryTab, reloadApps])
 
   const handleLibraryTabChange = useCallback((nextId) => {
@@ -497,11 +501,38 @@ export function ProjectLibraryPage(props) {
     }
   }, [projects, navigation, t])
 
-  // 4d. 卡片「删除」：先二次确认，再移除记录并关掉对应应用标签页。
-  const confirmDeleteApp = () => {
+  // 4d. 卡片「删除」：先二次确认，再移入统一垃圾箱，成功后移除本地清单并关闭标签页。
+  const confirmDeleteApp = async () => {
     if (!pendingAppDelete) return
     const target = pendingAppDelete
     setPendingAppDelete(null)
+    try {
+      const res = await fetch('/omnimux/trash/items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'published_app',
+          originalId: target.appId,
+          title: target.name,
+          subtitle: target.description || '',
+          category: target.category || 'app',
+          previewDataUrl: typeof target.coverUrl === 'string' && target.coverUrl.startsWith('data:image/')
+            ? target.coverUrl
+            : undefined,
+          payload: {
+            appId: target.appId,
+            manifest: target.manifest,
+          },
+        }),
+      })
+      if (!res || !res.ok) {
+        setAppsError(t('projects.appDeleteFailed') || '删除应用失败，请重试。')
+        return
+      }
+    } catch {
+      setAppsError(t('projects.appDeleteFailed') || '删除应用失败，请重试。')
+      return
+    }
     const result = removePublishedApp(target.appId)
     if (!result.ok) {
       setAppsError(t(APP_REMOVE_ERROR_KEYS[result.reason] || 'projects.appDeleteFailed')
@@ -1084,7 +1115,7 @@ export function ProjectLibraryPage(props) {
           confirmLabel={t('projects.appDelete') || '删除'}
           cancelLabel={t('projects.dialog.cancel') || '取消'}
           confirmVariant="danger"
-          onConfirm={confirmDeleteApp}
+          onConfirm={() => { void confirmDeleteApp() }}
         />
       ) : null}
 

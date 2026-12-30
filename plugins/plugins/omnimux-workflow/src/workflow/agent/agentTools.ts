@@ -58,7 +58,7 @@ const WORKFLOW_PROMPT = `This workspace may mount the OmniMux workflow canvas (o
 Workspace targeting (CRITICAL):
 1. Project folders own the list of creation pages; each session independently binds its own creation page.
 2. When workspace_id is omitted, tools target this session's Host-bound creation page (falling back to session-scoped ui_context, then project default).
-3. Use workflow_page (list / current / switch / create / rename) to inspect or change this session's creation page without disturbing other sessions. Check otherSessionIds to avoid editing the same page another active session is working on unless intentional.
+3. Use workflow_page (list / current / switch / create / rename / delete) to inspect or change this session's creation page without disturbing other sessions; delete requires confirm=true and moves the page to Trash (last page cannot be deleted). Check otherSessionIds to avoid editing the same page another active session is working on unless intentional.
 4. An explicit workspace_id in the user request overrides the bound page (validated against the current project).
 5. Do NOT call workflow_list merely to rediscover the current canvas. Never invent node/edge ids — read workflow_snapshot (include_nodes=true) before editing an existing graph.
 

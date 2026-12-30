@@ -32,7 +32,7 @@
       },
       {
         "name": "workflow_page",
-        "summary": "按会话独立查询、切换、新建或重命名项目创作页",
+        "summary": "按会话独立查询、切换、新建、重命名或删除项目创作页（删除移入垃圾箱）",
         "category": "canvas",
         "isWriteOperation": true,
         "requiresAuth": false
@@ -128,6 +128,7 @@
     "seamsConsumed": [
       "agents",
       "assetLibrary",
+      "assetTrash",
       "audioGenerate",
       "connection",
       "headlessSkill",

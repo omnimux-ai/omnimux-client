@@ -85,6 +85,7 @@
       }
     ],
     "seamsConsumed": [
+      "assetTrash",
       "identity"
     ],
     "slots": [

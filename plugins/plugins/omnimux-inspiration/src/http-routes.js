@@ -891,6 +891,7 @@ export function createLocalInspirationDispatcher(deps) {
     // silently skipping the share.
     inspirationShare: deps.inspirationShare,
     inspirationCatalog: deps.inspirationCatalog,
+    getAssetTrash: deps.getAssetTrash,
     detectPlatformFromUrl,
     formatErrorMessage,
   }

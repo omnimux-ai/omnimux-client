@@ -13,7 +13,7 @@ function formatPageDate(value) {
   return `${y}.${m}.${d}`
 }
 
-function ProjectPageCard({ page, active, busy = false, onOpenPage, onRenamePage, onDeletePage, t }) {
+function ProjectPageCard({ page, active, busy = false, canDelete = true, onOpenPage, onRenamePage, onDeletePage, t }) {
   const [menu, setMenu] = useState(false)
   const root = useRef(null)
 
@@ -138,8 +138,11 @@ function ProjectPageCard({ page, active, busy = false, onOpenPage, onRenamePage,
             role="menuitem"
             className="omnimux-folder-menu-item--danger"
             data-danger="true"
+            disabled={!canDelete}
+            title={!canDelete ? (t?.('projects.cannotDeleteLastPage') || '至少保留一个创作页') : undefined}
             leadingIcon={<IconTrashOutline16 size={16} />}
             onClick={() => {
+              if (!canDelete) return
               closeMenu()
               onDeletePage(page)
             }}
@@ -201,6 +204,7 @@ export function ProjectPagesTab({
             page={page}
             active={page.id === activePageId}
             busy={openingPageId !== null && page.id === openingPageId}
+            canDelete={displayPages.length > 1}
             onOpenPage={onOpenPage}
             onRenamePage={onRenamePage}
             onDeletePage={onDeletePage}

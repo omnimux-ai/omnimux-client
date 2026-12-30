@@ -6,6 +6,7 @@ import { createArtifactStore } from './artifacts.js'
 import { createCloudCatalog } from './cloud-catalog.js'
 import { ASSET_TYPES, createLibraryStore } from './library.js'
 import { createTextVersionStore } from './text-versions.js'
+import { moveLocalAssetToTrash, registerAssetsTrashRestorer } from './trash.js'
 import { createMappingStore, AssetsError } from './mappings.js'
 import { resolveAssetsPaths } from './paths.js'
 import { formatAssetUri, isAssetUri, parseAssetUri, resolveAssetUri, toAssetUri } from './protocol.js'
@@ -294,6 +295,22 @@ export function apply(ctx, config) {
   if (typeof ctx.effect === 'function') {
     ctx.effect(() => unmountIngest, 'omnimux-assets: generation ingest')
   }
+
+  const mountTrashRestorer = (trashCtx) => {
+    const assetTrash = trashCtx.assetTrash ?? trashCtx.get?.('assetTrash')
+    if (!assetTrash || typeof assetTrash.registerRestorer !== 'function') return
+    const mount = () => registerAssetsTrashRestorer({
+      assetTrash,
+      library,
+      paths,
+      onRestored: (restored) => emitChanged('create', restored),
+    })
+    if (typeof trashCtx.effect === 'function') trashCtx.effect(mount, 'omnimux-assets: asset trash restorer')
+    else if (typeof ctx.effect === 'function') ctx.effect(mount, 'omnimux-assets: asset trash restorer')
+    else mount()
+  }
+  if (typeof ctx.inject === 'function') ctx.inject(['assetTrash'], mountTrashRestorer)
+  else mountTrashRestorer(ctx)
 
   const mountHttp = (httpCtx, runtime = false) => {
     const webServer = httpCtx.webServer ?? httpCtx.get?.('webServer')
@@ -643,10 +660,14 @@ export function apply(ctx, config) {
         throw new AssetsError('confirmation-required', 'assets_delete is destructive; confirm must be explicitly true')
       }
       const id = typeof safeArgs.id === 'string' ? safeArgs.id : ''
-      const existing = library.get(id)
-      if (!existing) throw new AssetsError('asset-not-found', `no asset ${id}`)
-      library.remove(existing.id)
-      promoter.notifyAssetDeleted(existing.id)
+      const { raw, trashedId } = await moveLocalAssetToTrash({
+        assetTrash: ctx.get?.('assetTrash'),
+        library,
+        paths,
+        id,
+      })
+      library.remove(raw.id)
+      promoter.notifyAssetDeleted(raw.id)
       const hubEvents = ctx.get?.('hubEvents')
       hubEvents?.emit({
         type: 'omnimux:assets:changed',
@@ -654,12 +675,12 @@ export function apply(ctx, config) {
           lrev: library.revision(),
           arev: artifacts.revision(),
           op: 'delete',
-          ids: [existing.id],
-          assetType: existing.type,
+          ids: [raw.id],
+          assetType: raw.type,
           at: Date.now(),
         },
       })
-      return { ok: true, id: existing.id, deleted: true }
+      return { ok: true, id: raw.id, deleted: true, trashedId }
     },
   })
 
