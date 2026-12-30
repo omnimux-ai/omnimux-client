@@ -26,6 +26,10 @@
   - 原断言：已迁移内联模式清单为 11 项（不含 `layer_separation`），未检查 `resolveInlineBottomPanelWidth('layer_separation')`。
   - 变更理由：本 PR 新增第 12 个 B 类原节点内联工具 `layer_separation`（底栏宽度 `480`）。
   - 新期望证据：用例更新为 `isMigratedInlineImageToolMode activates all 12 B-class inline tools including layer_separation`，校验 12 项清单及 `resolveInlineBottomPanelWidth('layer_separation') === 480`。
+- `plugins/plugins/omnimux/src/catalog/contract/schemas/schemas.test.js` :: `schemas modular architecture: exports parity with facade`
+  - 原断言：`assert.equal(FacadeSchema.EXPECTED_OPERATION_COUNT, 26);`
+  - 变更理由：本 PR 在 `operation-registry.json` 新增 `layer_decomposition` 操作，操作注册表权威数量由 26 增至 27，对应 `commonSchema.js` 中的 `EXPECTED_OPERATION_COUNT` 及画布镜像 `operationLabels.ts` 同步更新。
+  - 新期望证据：`assert.equal(FacadeSchema.EXPECTED_OPERATION_COUNT, 27);` 与 `operation-registry.json` 条目数及 `operation-labels-parity.test.mjs` 一致。
 
 ## 回归验证
 
@@ -52,3 +56,10 @@
 - 属性用例：`plugins/plugins/omnimux-workflow/src/shared/imageTools/planLayerSeparationDownstream.test.mjs`
 - 撤回后失败：在临时回退 `ebb0aefe7` 版 `planLayerSeparationDownstream.ts` 后运行 `node --test src/shared/imageTools/planLayerSeparationDownstream.test.mjs`，`group.selected` 为 `undefined`（预期 `true`），断言失败。
 - 恢复后通过：恢复修复后同一命令 2/2 通过，退出码 0。
+
+### 单 URL 轮询返回结构兼容
+
+- 输入范围：轮询完成仅返回单个媒体 URL 的音频与跨安装任务恢复请求。
+- 性质：`finishMediaTask` 在仅返回 1 个 URL 时保持 `{ mode, taskId, url }` 既有字段结构，仅在 `urls.length > 1` 时附带 `urls` 数组。
+- 原回归：`plugins/plugins/omnimux/src/media/speech.test.js`
+- 覆盖边界：原回归与 `task-collect-lifecycle.test.mjs` 均以严格深等校验单 URL 返回对象；修复前两者因新增多余 `urls` 字段失败，修复后均通过，多 URL 返回由 `layer-decomposition.test.js` 覆盖。

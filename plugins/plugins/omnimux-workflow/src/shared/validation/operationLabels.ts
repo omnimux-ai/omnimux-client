@@ -29,6 +29,7 @@ export const OPERATION_LABELS: Readonly<Record<string, { zh: string; en: string 
   multi_reference: { zh: '多图主体参考', en: 'Multi-image reference' },
   inpaint_outpaint: { zh: '局部重绘', en: 'Inpainting' },
   image_upscale: { zh: '高清放大', en: 'Image upscale' },
+  layer_decomposition: { zh: '图层分离', en: 'Layer decomposition' },
   text_to_video: { zh: '文生视频', en: 'Text to video' },
   first_frame: { zh: '首帧', en: 'First frame' },
   first_last_frame: { zh: '首尾帧', en: 'First-last frame' },

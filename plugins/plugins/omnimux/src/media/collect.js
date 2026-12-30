@@ -179,7 +179,7 @@ export async function finishMediaTask(capability, route, input) {
     fetcher: input.fetcher,
     signal: input.signal,
   })
-  return { mode: 'live', taskId: input.taskId, url, urls }
+  return { mode: 'live', taskId: input.taskId, url, ...(urls.length > 1 ? { urls } : {}) }
 }
 
 /**
