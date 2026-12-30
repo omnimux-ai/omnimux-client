@@ -105,6 +105,11 @@ export async function handleRosterWrite({ method, cleanSubpath, body, requestId,
     const roomId = typeof body?.roomId === 'string' && body.roomId.trim() ? body.roomId.trim() : undefined
     return workspaceSkills.scanPath(targetPath, { botId, roomId, signal })
   }
+  if (method === 'POST' && cleanSubpath === 'workspace/search') {
+    const workspaceSearch = services?.workspaceSearch
+    if (!workspaceSearch) throw new BotError('unavailable', 'Workspace search service is unavailable.')
+    return workspaceSearch.search(body ?? {}, { signal })
+  }
   if (method === 'POST' && cleanSubpath === 'actions') {
     return run(body, signal)
   }

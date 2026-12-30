@@ -26,6 +26,7 @@ export function mountBotTeamTools(ctx, {
   runtimeConfig,
   runtimeEnv,
   teamBlueprint,
+  workspaceSearch,
   extraFolders,
   getTeamDir,
   getDataRoots,
@@ -696,6 +697,48 @@ export function mountBotTeamTools(ctx, {
     },
   })
 
+  const workspaceSearchTool = defineTool({
+    name: 'omnimux_bot_workspace_search',
+    description: 'Search workspace file paths or text lines across hidden config folders (.agents, .venv, .dsh) and valid symlinks while pruning noisy metadata dirs and skipping protected paths.',
+    parameters: {
+      query: { type: 'string', required: true, description: 'Literal substring or wildcard (*, ?) pattern (max 256 chars).' },
+      mode: { type: 'string', enum: ['files', 'content'], description: 'Match file paths ("files", default) or text lines ("content").' },
+      path: { type: 'string', description: 'Absolute search root directory (defaults to caller working dir).' },
+      file_glob: { type: 'string', description: 'Optional wildcard file filter for content mode.' },
+      case_sensitive: { type: 'boolean', description: 'Match case sensitively (default false).' },
+      include_hidden: { type: 'boolean', description: 'Include non-noisy hidden folders like .agents and .venv (default true).' },
+      follow_symlinks: { type: 'boolean', description: 'Follow safe symlinks with cycle guards (default true).' },
+      max_depth: { type: 'number', description: 'Max recursion depth (1-16, default 8).' },
+      max_results: { type: 'number', description: 'Max returned hits (1-200, default 50).' },
+    },
+    isConcurrencySafe: () => true,
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: String(value) }],
+    },
+    async execute(args, exec) {
+      const owner = resolveOwner(exec?.agent)
+      if (!owner) throw new BotError('stale', 'Only active team Bot sessions can call omnimux_bot_workspace_search.')
+      if (!workspaceSearch) throw new BotError('unavailable', 'Workspace search service is unavailable.')
+      const result = await workspaceSearch.search({
+        query: args?.query,
+        mode: args?.mode,
+        path: args?.path,
+        fileGlob: args?.file_glob,
+        caseSensitive: args?.case_sensitive,
+        includeHidden: args?.include_hidden,
+        followSymlinks: args?.follow_symlinks,
+        maxDepth: args?.max_depth,
+        maxResults: args?.max_results,
+      }, {
+        actorBot: owner.bot,
+        room: owner.room,
+        signal: exec?.signal,
+      })
+      return JSON.stringify(result, null, 2)
+    },
+  })
+
   const entries = [
     { def: listTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
     { def: createTool, when: ({ agent }) => isMainCaller(agent) },
@@ -706,6 +749,7 @@ export function mountBotTeamTools(ctx, {
     { def: workspaceSkillsTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
     { def: envTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
     { def: teamTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
+    { def: workspaceSearchTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
   ]
   const definitions = entries.map(entry => entry.def)
   const disposers = entries.map(entry => registerBotTool(ctx.tools, entry.def, entry.when))
