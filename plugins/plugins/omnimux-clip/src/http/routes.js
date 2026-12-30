@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createWriteStream, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { totalmem } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { finished } from 'node:stream/promises'
 import { ClipDomainError, clipErrorStatus, clipErrorValue, isClipRevision, isClipToken } from '../errors.js'
@@ -356,7 +357,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
     try {
       const { path, searchParams } = routeUrl(req.url)
       if (method === 'OPTIONS') return { status: 204, body: {} }
-      if (method === 'GET' && path === '/health') return { status: 200, body: { clip: true, version: CLIP_VERSION } }
+      if (method === 'GET' && path === '/health') return { status: 200, body: { clip: true, version: CLIP_VERSION, systemMemoryBytes: totalmem() } }
       if (method === 'GET' && path === '/projects') {
         const rawScope = searchParams.get('scope')
         if (rawScope !== null && rawScope !== 'session' && rawScope !== 'all') {

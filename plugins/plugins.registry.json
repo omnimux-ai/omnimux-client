@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-29T11:34:35.513Z",
+  "updatedAt": "2026-12-30T04:23:49.801Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 238,
+      "totalTools": 239,
       "totalSeams": 20
     }
   },
@@ -2371,6 +2371,13 @@
             "requiresAuth": false
           },
           {
+            "name": "workflow_page",
+            "summary": "按会话独立查询、切换、新建或重命名项目创作页",
+            "category": "canvas",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
             "name": "workflow_snapshot",
             "summary": "获取指定工作流的完整节点与连线快照",
             "category": "canvas",
@@ -2464,6 +2471,7 @@
           "audioGenerate",
           "connection",
           "headlessSkill",
+          "hubEvents",
           "identity",
           "imageGenerate",
           "mediaInspect",

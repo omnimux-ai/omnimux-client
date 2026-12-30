@@ -186,6 +186,27 @@ test('readCatalogs fetches /omnimux/bots/catalogs with query params, deduplicate
   await assert.rejects(() => client.readCatalogs({ fresh: false, fit: false }), { code: 'forbidden' })
 })
 
+test('readSkills and scanSkills hit /omnimux/bots/skills endpoints with expected params and body', async t => {
+  const seen = []
+  const client = createBotClient({
+    events,
+    readStorage: () => undefined,
+    async fetcher(path, options = {}) {
+      seen.push({ path, method: options.method ?? 'GET', body: options.body ? JSON.parse(options.body) : undefined })
+      return Response.json({ ok: true, result: { skillDirs: ['/ws/a'], skills: [], warnings: [] } })
+    },
+  })
+  t.after(() => client.dispose())
+
+  await client.readSkills({ botId: 'bot-1', roomId: 'room-1' })
+  await client.scanSkills({ path: '/ws/a', botId: 'bot-1' })
+  const skillCalls = seen.filter(entry => entry.path.startsWith('/omnimux/bots/skills'))
+  assert.deepEqual(skillCalls, [
+    { path: '/omnimux/bots/skills?botId=bot-1&roomId=room-1', method: 'GET', body: undefined },
+    { path: '/omnimux/bots/skills/scan', method: 'POST', body: { path: '/ws/a', botId: 'bot-1' } },
+  ])
+})
+
 test('store normalizes M2 fields, subscribes to BOTS_APPROVAL, and calls all 7 M2 subroutes with JSON headers', async t => {
   const listeners = new Map()
   const mockEvents = {

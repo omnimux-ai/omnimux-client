@@ -28,11 +28,13 @@ import { toast } from '../../ui';
 
 export interface CanvasPageHeaderProps {
   workspaceId: string | null;
+  sessionId?: string;
   onSwitchWorkspaceId?: (newWorkspaceId: string) => void;
 }
 
 export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
   workspaceId,
+  sessionId,
   onSwitchWorkspaceId,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -47,11 +49,11 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
   const renameInputRef = useRef<HTMLInputElement>(null);
   const renameTrackerRef = useRef(createPageRenameTracker());
 
-  // 1. 根据当前 workspaceId 获取项目与创作页列表
+  // 1. 根据当前 workspaceId 与 sessionId 获取项目与创作页列表
   const loadPages = useCallback(async () => {
     if (!workspaceId) return;
     try {
-      const res = await fetchProjectPages(workspaceId);
+      const res = await fetchProjectPages(workspaceId, sessionId);
       if (res.ok && res.body && Array.isArray(res.body.pages) && res.body.pages.length > 0) {
         renameTrackerRef.current.seed(res.body.pages);
         setPages(res.body.pages);
@@ -67,7 +69,7 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
     } catch {
       toast.error('加载创作页列表失败，请重试');
     }
-  }, [workspaceId]);
+  }, [workspaceId, sessionId]);
 
   useEffect(() => {
     void loadPages();
@@ -110,7 +112,7 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
     const prevActivePageId = activePageId;
     try {
       setActivePageId(page.id);
-      const res = await setActiveProjectPage(workspaceId, page.id);
+      const res = await setActiveProjectPage(workspaceId, page.id, sessionId);
       if (!res.ok) {
         setActivePageId(prevActivePageId);
         toast.error('切换创作页失败，请重试');
@@ -187,7 +189,7 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
     try {
       const nextIndex = pages.length + 1;
       const newTitle = `创作页 ${nextIndex}`;
-      const res = await createProjectPage(workspaceId, newTitle);
+      const res = await createProjectPage(workspaceId, newTitle, sessionId);
 
       if (res.ok && res.body) {
         const newWsId = res.body.workspace?.id || res.body.page?.canvasWorkspaceId;

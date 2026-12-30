@@ -1076,25 +1076,17 @@ export async function runBotsM1ParityFlow(
     await catalogsLoaded
     await modal.locator('[role="status"]').waitFor({ state: 'hidden', timeout: 10_000 })
 
-    const modelTrigger = modal.locator('button[aria-label="模型"], button[aria-label="Model"]').first()
+    const modelTrigger = modal.locator('button[aria-label="智能体"], button[aria-label="Agent"]').first()
     await modelTrigger.click()
-    const openMenu = session.page.locator('[role="menu"]').last()
+    const openMenu = session.page.locator('.omx-agent-picker-popover[role="dialog"]').last()
     await openMenu.waitFor({ state: 'visible', timeout: 10_000 })
 
     const overlayGeometry = await session.page.evaluate(() => {
-      const menus = Array.from(document.querySelectorAll('[role="menu"]'))
-      const menu = menus.at(-1)
-      if (!menu) return null
-      const surface = menu.closest('[data-menu-popup], [data-menu-material]') ?? menu
+      const popovers = Array.from(document.querySelectorAll('.omx-agent-picker-popover[role="dialog"]'))
+      const surface = popovers.at(-1)
+      if (!surface) return null
       const rect = surface.getBoundingClientRect()
-      const surfaceCandidates = [
-        surface,
-        menu,
-        surface.querySelector('[class*="material"]'),
-        surface.nextElementSibling?.matches?.('[data-menu-backing]') ? surface.nextElementSibling : null,
-      ].filter((el): el is Element => Boolean(el))
-      const surfaceBackgrounds = surfaceCandidates.map(el => getComputedStyle(el).backgroundColor)
-      const opaqueBg = surfaceBackgrounds.find(bg => bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') ?? surfaceBackgrounds[0] ?? ''
+      const opaqueBg = getComputedStyle(surface).backgroundColor
       return {
         width: rect.width,
         height: rect.height,

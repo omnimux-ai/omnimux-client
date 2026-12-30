@@ -36,13 +36,12 @@ it('adds the Office closure of every CPU to the unpack patterns exactly once', (
   expect(single.asarUnpack).toEqual(['**/*.node', ...expected])
 })
 
-it('adds nothing when the payload leaves the unshipped Office runtime out', () => {
+it('fails closed when the shipped Office runtime is missing from the payload', () => {
   const payload = mkdtempSync(join(tmpdir(), 'desktop-office-unpack-'))
   roots.push(payload)
   writeManifest(payload, 'fflate')
   const config: { asarUnpack?: unknown } = { asarUnpack: ['**/*.node'] }
-  expect(applyOfficeUnpack(config, payload, universal)).toEqual([])
-  expect(config.asarUnpack).toEqual(['**/*.node'])
+  expect(() => applyOfficeUnpack(config, payload, universal)).toThrow(/@deepseek-ai\/libreoffice-kit\/package\.json/u)
 })
 
 it('unpacks only the Office engine of the CPU a single-CPU package carries', () => {

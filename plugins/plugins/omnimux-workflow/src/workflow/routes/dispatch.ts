@@ -10,6 +10,7 @@ import type { WorkspaceStore } from '../workspace/WorkspaceStore';
 import type { ProjectAssetsStore } from '../workspace/ProjectAssetsStore';
 import type { TemplateStore } from '../templates/TemplateStore.ts';
 import type { ProjectStore } from '../../projects/ProjectStore';
+import type { SessionPageStore } from '../../projects/SessionPageStore';
 
 import type { WorkflowImportSelection } from '../library/importSelection.ts';
 import type { GenerationPreferencesStore } from '../workspace/GenerationPreferencesStore.ts';
@@ -39,6 +40,10 @@ export interface WorkflowDispatcherDeps {
   builtInAssetsStore?: ProjectAssetsStore;
   /** Same ProjectStore as mountWorkflowHost — avoid a second libraryRoot. */
   projectStore?: ProjectStore;
+  /** Host-owned per-session active creation page bindings. */
+  sessionPageStore?: SessionPageStore;
+  /** Optional Hub event emitter for broadcasting session page updates. */
+  emitHubEvent?: (event: { type: string; payload: Record<string, unknown> }) => void;
   /** Project root for asset writes and a dispatcher-created store's media reads. */
   resolveAssetsRoot?: (workspaceId: string) => { path: string } | null;
   /**

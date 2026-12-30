@@ -217,9 +217,10 @@ describe('Canvas Tab Routing and Workspace Activation Contract', () => {
     }
   })
 
-  it('AC-08: CanvasTab 目标由上下文项目 activePage/pageId 解析', () => {
+  it('AC-08: CanvasTab 目标由会话绑定优先解析并回退到项目默认页', () => {
     const src = readFileSync(join(here, 'CanvasTab.jsx'), 'utf8')
-    assert.match(src, /const activePage = project \? resolveWorkspaceContextPage\(project, pageId\) : null/)
+    assert.match(src, /hostSessionBound \? contextForThisSession\.activePage : null/)
+    assert.match(src, /resolveWorkspaceContextPage\(project, pageId\)/)
     assert.match(src, /const targetWorkspaceId = activePage\?\.canvasWorkspaceId \|\| scratchWorkspaceId/)
     assert.doesNotMatch(src, /explicitWorkspaceId/)
     assert.doesNotMatch(src, /validTabWsId/)

@@ -563,10 +563,93 @@ function matchesFilter(value, needle) {
   return String(value ?? '').toLowerCase().includes(String(needle).toLowerCase())
 }
 
+const RELATIVE_SINCE_RE = /^(\d+(?:\.\d+)?)\s*(s|m|h|d)$/i
+const ISO_SINCE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:?\d{2}))?$/i
+const MAX_EPOCH_MS = 8.64e15
+const DURATION_UNIT_MS = Object.freeze({
+  s: 1000,
+  m: 60 * 1000,
+  h: 3600 * 1000,
+  d: 24 * 3600 * 1000,
+})
+
+function assertValidEpochMs(ms, label) {
+  if (!Number.isFinite(ms) || ms < 0 || ms > MAX_EPOCH_MS) {
+    throw new Error(`--since ${label} is out of valid timestamp range (0..${MAX_EPOCH_MS})`)
+  }
+  return ms
+}
+
+function isValidCalendarDate(year, month, day) {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false
+  const probe = new Date(Date.UTC(year, month - 1, day))
+  return (
+    probe.getUTCFullYear() === year
+    && probe.getUTCMonth() === month - 1
+    && probe.getUTCDate() === day
+  )
+}
+
+/**
+ * Parse a `--since` boundary into epoch milliseconds.
+ * Accepts UTC/offset ISO-8601 timestamps (or date-only `YYYY-MM-DD` as UTC midnight),
+ * relative durations (`30m`, `2h`, `7d`, `90s`), `Date` instances, or epoch ms.
+ * @param {string | number | Date} raw
+ * @param {number} [nowMs]
+ * @returns {number}
+ */
+export function parseToolErrorSince(raw, nowMs = Date.now()) {
+  if (raw instanceof Date) {
+    return assertValidEpochMs(raw.getTime(), 'Date')
+  }
+  if (typeof raw === 'number') {
+    return assertValidEpochMs(raw, 'epoch ms')
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    const rel = RELATIVE_SINCE_RE.exec(trimmed)
+    if (rel) {
+      const amount = Number(rel[1])
+      const unitMs = DURATION_UNIT_MS[rel[2].toLowerCase()]
+      if (!Number.isFinite(amount) || amount <= 0 || !unitMs) {
+        throw new Error('--since relative duration must be positive (e.g. 30m, 2h, 7d)')
+      }
+      return assertValidEpochMs(nowMs - amount * unitMs, 'relative duration')
+    }
+    const iso = ISO_SINCE_RE.exec(trimmed)
+    if (iso) {
+      const year = Number(iso[1])
+      const month = Number(iso[2])
+      const day = Number(iso[3])
+      if (!isValidCalendarDate(year, month, day)) {
+        throw new Error(`--since calendar date does not exist: ${trimmed}`)
+      }
+      if (iso[4] !== undefined) {
+        const hour = Number(iso[4])
+        const minute = Number(iso[5])
+        const second = iso[6] !== undefined ? Number(iso[6]) : 0
+        if (hour > 23 || minute > 59 || second > 59) {
+          throw new Error(`--since time-of-day is out of range: ${trimmed}`)
+        }
+      }
+      const normalized = trimmed.includes(' ') ? trimmed.replace(' ', 'T') : trimmed
+      const parsed = Date.parse(normalized)
+      if (Number.isFinite(parsed)) return assertValidEpochMs(parsed, 'ISO-8601 timestamp')
+    }
+  }
+  throw new Error('--since must be an ISO-8601 UTC/offset timestamp (e.g. 2026-12-30T09:00:00Z or 2026-12-30), epoch ms, Date, or relative duration (30m / 2h / 7d)')
+}
+
 export async function summarizeToolErrorLogs(options = {}) {
   const dir = resolve(options.dir || toolErrorLogDir(options.homeDir))
   const hours = typeof options.hours === 'number' && Number.isFinite(options.hours) ? options.hours : 24
   const all = options.all === true
+  if (options.since !== undefined && all) {
+    throw new Error('--since cannot be combined with --all')
+  }
+  if (options.since !== undefined && options.hours !== undefined) {
+    throw new Error('--since cannot be combined with --hours')
+  }
   const limit = typeof options.limit === 'number' && Number.isFinite(options.limit) && options.limit >= 0
     ? Math.floor(options.limit)
     : 20
@@ -574,12 +657,15 @@ export async function summarizeToolErrorLogs(options = {}) {
     ? Math.floor(options.top)
     : 15
   const nowMs = options.now instanceof Date ? options.now.getTime() : (typeof options.now === 'number' ? options.now : Date.now())
-  const cutoffMs = all ? null : (hours > 0 ? nowMs - hours * 3600 * 1000 : nowMs)
+  const sinceMs = options.since !== undefined ? parseToolErrorSince(options.since, nowMs) : null
+  const sinceIso = sinceMs !== null ? new Date(sinceMs).toISOString() : null
+  const cutoffMs = all ? null : (sinceMs !== null ? sinceMs : (hours > 0 ? nowMs - hours * 3600 * 1000 : nowMs))
 
   const empty = {
     exists: false,
     dir,
-    windowHours: all ? null : hours,
+    windowHours: (all || sinceIso) ? null : hours,
+    ...(sinceIso ? { since: sinceIso } : {}),
     filesScanned: 0,
     skippedMalformedLines: 0,
     total: 0,
@@ -726,7 +812,8 @@ export async function summarizeToolErrorLogs(options = {}) {
   return {
     exists: true,
     dir,
-    windowHours: all ? null : hours,
+    windowHours: (all || sinceIso) ? null : hours,
+    ...(sinceIso ? { since: sinceIso } : {}),
     filesScanned,
     skippedMalformedLines,
     total: matched.length,
@@ -746,7 +833,9 @@ function singleLine(raw) {
 
 export function formatToolErrorSummary(summary) {
   const lines = []
-  const windowLabel = summary.windowHours === null ? 'all time' : `last ${summary.windowHours}h`
+  const windowLabel = summary.since
+    ? `since ${summary.since}`
+    : (summary.windowHours === null ? 'all time' : `last ${summary.windowHours}h`)
   lines.push(`Tool Error Summary (${windowLabel})`)
   lines.push(`Log dir: ${summary.dir}`)
   if (!summary.exists) {

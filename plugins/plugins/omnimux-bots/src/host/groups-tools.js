@@ -73,6 +73,7 @@ export function createGroupTools({
       notice: { type: 'string', description: 'Optional pinned group notice (max 2000 chars).' },
       work_dir: { type: 'string', description: 'Optional shared working directory.' },
       extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Up to 8 extra readable/writable directories.' },
+      skill_dirs: { type: 'array', items: { type: 'string' }, description: 'Up to 8 shared workspace or skill folders.' },
       section: { type: 'string', description: 'Optional sidebar section name or ID.' },
     },
     output: {
@@ -85,7 +86,18 @@ export function createGroupTools({
       if (args?.permission !== undefined) {
         throw new BotError('forbidden', 'Only the user can change Bot permission settings.')
       }
-      const room = await createGroup(args, { exec: { ...context, name: 'omnimux_bot_group_create' }, actor: 'bot' })
+      const createPatch = {
+        ...(args?.name !== undefined ? { name: args.name } : {}),
+        members: args?.members,
+        ...(args?.admin !== undefined ? { admin: args.admin } : {}),
+        ...(args?.reply_mode !== undefined ? { reply_mode: args.reply_mode } : {}),
+        ...(args?.notice !== undefined ? { notice: args.notice } : {}),
+        ...(args?.work_dir !== undefined ? { work_dir: args.work_dir } : {}),
+        ...(args?.extra_dirs !== undefined ? { extra_dirs: args.extra_dirs } : {}),
+        ...(args?.skill_dirs !== undefined ? { skill_dirs: args.skill_dirs } : {}),
+        ...(args?.section !== undefined ? { section: args.section } : {}),
+      }
+      const room = await createGroup(createPatch, { exec: { ...context, name: 'omnimux_bot_group_create' }, actor: 'bot' })
       return JSON.stringify(buildGroupReceipt(room, getState()))
     },
   })
@@ -104,6 +116,7 @@ export function createGroupTools({
       notice: { type: 'string', description: 'Pinned notice (max 2000 chars).' },
       work_dir: { type: 'string', description: 'Working dir (Main Bot only).' },
       extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Extra dirs (Main Bot only).' },
+      skill_dirs: { type: 'array', items: { type: 'string' }, description: 'Skill folders (Main Bot only).' },
       section: { type: 'string', description: 'Sidebar section (Main Bot only).' },
     },
     output: {
@@ -118,11 +131,31 @@ export function createGroupTools({
       if (args?.permission !== undefined) {
         throw new BotError('forbidden', 'Only the user can change Bot permission settings.')
       }
-      const touchesHostConfig = args?.work_dir !== undefined || args?.extra_dirs !== undefined || args?.section !== undefined
+      const touchesHostConfig = args?.work_dir !== undefined
+        || args?.workDir !== undefined
+        || args?.extra_dirs !== undefined
+        || args?.extraDirs !== undefined
+        || args?.skill_dirs !== undefined
+        || args?.skillDirs !== undefined
+        || args?.section !== undefined
+        || args?.sectionId !== undefined
       if (touchesHostConfig && !isMain?.(owner?.bot?.id)) {
-        throw new BotError('forbidden', 'Only a Main Bot can change group work_dir, extra_dirs, or section.')
+        throw new BotError('forbidden', 'Only a Main Bot can change group work_dir, extra_dirs, skill_dirs, or section.')
       }
-      const updated = await updateGroup(room.id, args, { exec: { ...context, name: 'omnimux_bot_group_update' }, actor: 'bot' })
+      const updatePatch = {
+        ...(args?.name !== undefined ? { name: args.name } : {}),
+        ...(args?.members !== undefined ? { members: args.members } : {}),
+        ...(args?.add_members !== undefined ? { add_members: args.add_members } : {}),
+        ...(args?.remove_members !== undefined ? { remove_members: args.remove_members } : {}),
+        ...(args?.admin !== undefined ? { admin: args.admin } : {}),
+        ...(args?.reply_mode !== undefined ? { reply_mode: args.reply_mode } : {}),
+        ...(args?.notice !== undefined ? { notice: args.notice } : {}),
+        ...(args?.work_dir !== undefined ? { work_dir: args.work_dir } : {}),
+        ...(args?.extra_dirs !== undefined ? { extra_dirs: args.extra_dirs } : {}),
+        ...(args?.skill_dirs !== undefined ? { skill_dirs: args.skill_dirs } : {}),
+        ...(args?.section !== undefined ? { section: args.section } : {}),
+      }
+      const updated = await updateGroup(room.id, updatePatch, { exec: { ...context, name: 'omnimux_bot_group_update' }, actor: 'bot' })
       return JSON.stringify(buildGroupReceipt(updated, getState()))
     },
   })

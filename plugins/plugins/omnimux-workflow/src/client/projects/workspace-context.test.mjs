@@ -126,3 +126,47 @@ test('a new session clears the previous projection and ignores its late lookup e
   await refreshingFirst
   assert.equal(context.getSnapshot(), ready)
 })
+
+test('setSessionPage updates only the matching session and isolates background events', async t => {
+  const project = {
+    id: 'p1', path: '/work/a', activePageId: 'page1',
+    pages: [
+      { id: 'page1', canvasWorkspaceId: 'ws_1' },
+      { id: 'page2', canvasWorkspaceId: 'ws_2' },
+    ],
+  }
+  const stores = makeStores({
+    session: { id: 'sess-a', cwd: '/work/a' },
+    workspace: { workspaceId: 'w1', path: '/work/a' },
+    project,
+  })
+  const calls = []
+  const context = createWorkspaceContextStore({
+    ...stores,
+    fetchProject: async (path, sid) => {
+      calls.push({ path, sid })
+      return {
+        ok: true,
+        body: {
+          project,
+          ...(sid === 'sess-a' ? { sessionPage: { pageId: 'page1', canvasWorkspaceId: 'ws_1', source: 'session' } } : {}),
+        },
+      }
+    },
+  })
+  t.after(() => context.dispose())
+  await context.refresh()
+  assert.equal(calls.at(-1).sid, 'sess-a')
+  assert.equal(context.getSnapshot().activePage.id, 'page1')
+  assert.equal(context.getSnapshot().sessionPageSource, 'session')
+
+  // Background session B switches to page 2: foreground A must stay on page 1.
+  context.setSessionPage('sess-b', { pageId: 'page2', canvasWorkspaceId: 'ws_2' })
+  assert.equal(context.getSnapshot().activePage.id, 'page1')
+  assert.deepEqual(context.getSessionPage('sess-b'), { pageId: 'page2', canvasWorkspaceId: 'ws_2' })
+
+  // Foreground session A switches to page 2: updates immediately.
+  context.setSessionPage('sess-a', { pageId: 'page2', canvasWorkspaceId: 'ws_2' })
+  assert.equal(context.getSnapshot().activePage.id, 'page2')
+  assert.equal(context.getSnapshot().sessionPageSource, 'session')
+})

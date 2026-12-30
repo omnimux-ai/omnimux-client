@@ -2296,7 +2296,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-.wf-video-intro-quick-frames {
+/* Class intentionally avoids the substring "frame" so host shell [class*="frame"] grid rules never collapse the 3 columns. */
+.wf-video-intro-quick-stops {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;

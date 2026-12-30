@@ -118,6 +118,23 @@
   gap: 4px;
   font-size: 12px;
   color: var(--dsw-alias-label-tertiary, var(--fg-3));
+  border-radius: 9999px;
+  corner-shape: round;
+  transition:
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .workspace-saved[data-save-status="error"] {
+  padding: 2px 8px;
+  background: var(--dsw-alias-interactive-bg-hover-danger, var(--hover));
+  color: var(--dsw-alias-state-error-primary, var(--status-error));
+  font-weight: 500;
+}
+
+.openreel-studio-root .workspace-saved:focus-visible {
+  outline: 2px solid var(--clip-hig-accent-ring);
+  outline-offset: 1px;
 }
 
 .openreel-studio-root .workspace-actions,
@@ -196,12 +213,28 @@
 
 .openreel-studio-root .workspace-share {
   height: 28px;
+  min-height: 28px;
+  padding: 0 11px 0 9px;
+  gap: 5px;
   border: 0;
   border-radius: 9999px;
   corner-shape: round;
   background: var(--clip-hig-track-bg);
   color: var(--dsw-alias-label-primary, var(--fg));
   font-size: 12px;
+  font-weight: 500;
+  transition:
+    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.openreel-studio-root .workspace-share:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+}
+
+.openreel-studio-root .workspace-share:active:not(:disabled) {
+  transform: scale(var(--omnimux-motion-press-scale, 0.96));
 }
 
 .openreel-studio-root .workspace-export {
@@ -234,26 +267,193 @@
     padding: 0 8px;
     gap: 6px;
   }
-  .openreel-studio-root .editor-shell .workspace-topbar .workspace-saved {
+  .openreel-studio-root .editor-shell .workspace-topbar .workspace-saved:not([data-save-status="error"]) {
     display: none;
   }
-  .openreel-studio-root .workspace-topbar .workspace-export {
+  .openreel-studio-root .editor-shell .workspace-topbar .workspace-export:not([data-export-state="idle"]) {
     height: 28px;
     min-height: 28px;
     padding: 0 10px 0 8px;
     font-size: 12px;
   }
   .openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-ai-edit,
-  .openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-export-recipe {
+  .openreel-studio-root .editor-shell .workspace-topbar .omnimux-clip-export-recipe,
+  .openreel-studio-root .editor-shell .workspace-topbar .workspace-share,
+  .openreel-studio-root .editor-shell .workspace-topbar .workspace-export[data-export-state="idle"] {
     width: 28px;
     min-width: 28px;
     min-height: 28px;
     height: 28px;
     padding: 0;
+    gap: 0;
+    justify-content: center;
   }
   .openreel-studio-root .clip-ui-mode-toggle button {
     padding: 0 8px;
   }
+}
+
+/* ── Unified Collision-Safe Tooltips ──────────────────────────────────────── */
+
+.openreel-studio-root .clip-tooltip-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--border-strong));
+  background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-base, var(--bg-elev)));
+  color: var(--dsw-alias-label-primary, var(--fg));
+  box-shadow: var(--dsw-elevation-panel, var(--dsw-shadow-lv2));
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  white-space: normal;
+  max-width: 320px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.openreel-studio-root[data-theme="light"] .clip-tooltip-content {
+  background: var(--dsw-alias-bg-base, var(--bg-1));
+}
+
+.openreel-studio-root .clip-tooltip-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.openreel-studio-root .clip-tooltip-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+  font-family: var(--clip-hig-mono);
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.openreel-studio-root .clip-tooltip-anchor {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.openreel-studio-root .clip-tooltip-disabled-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.openreel-studio-root .clip-tooltip-disabled-wrap[data-disabled="true"] {
+  cursor: not-allowed;
+}
+
+.openreel-studio-root .clip-tooltip-disabled-wrap[data-disabled="true"] > button:disabled {
+  pointer-events: none;
+}
+
+/* ── Non-Fullscreen / Compact Icon-First Chrome ───────────────────────────── */
+
+.openreel-studio-root .editor-shell.editor-compact .workspace-topbar .clip-drawer-toggle {
+  display: none;
+}
+
+.openreel-studio-root .editor-shell.editor-compact .workspace-topbar .workspace-saved:not([data-save-status="error"]) .workspace-saved-label,
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-topbar .workspace-saved:not([data-save-status="error"]) .workspace-saved-label,
+.openreel-studio-root .editor-shell.editor-compact .workspace-topbar .omnimux-clip-ai-edit-label,
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-topbar .omnimux-clip-ai-edit-label,
+.openreel-studio-root .editor-shell.editor-compact .workspace-topbar .omnimux-clip-export-recipe-label,
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-topbar .omnimux-clip-export-recipe-label,
+.openreel-studio-root .editor-shell.editor-compact .workspace-topbar .workspace-share-label,
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-topbar .workspace-share-label,
+.openreel-studio-root .editor-shell.editor-compact .workspace-topbar .workspace-export[data-export-state="idle"] .workspace-export-label,
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-topbar .workspace-export[data-export-state="idle"] .workspace-export-label,
+.openreel-studio-root .editor-shell.editor-compact .workspace-timeline-toolbar .workspace-track-trigger-label,
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-timeline-toolbar .workspace-track-trigger-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.openreel-studio-root .editor-shell.editor-compact .workspace-media-toolbar [data-media-action="import"] > span:has(.clip-media-import-label),
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-media-toolbar [data-media-action="import"] > span:has(.clip-media-import-label) {
+  display: none;
+}
+
+.openreel-studio-root .editor-shell.editor-compact .workspace-topbar .workspace-saved:not([data-save-status="error"]),
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-topbar .workspace-saved:not([data-save-status="error"]) {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+  justify-content: center;
+}
+
+.openreel-studio-root .editor-shell.editor-compact .workspace-topbar .workspace-saved:not([data-save-status="error"]):hover,
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-topbar .workspace-saved:not([data-save-status="error"]):hover {
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+  color: var(--dsw-alias-label-primary, var(--fg));
+}
+
+.openreel-studio-root .editor-shell.editor-compact .workspace-topbar .omnimux-clip-ai-edit,
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-topbar .omnimux-clip-ai-edit,
+.openreel-studio-root .editor-shell.editor-compact .workspace-topbar .omnimux-clip-export-recipe,
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-topbar .omnimux-clip-export-recipe,
+.openreel-studio-root .editor-shell.editor-compact .workspace-topbar .workspace-share,
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-topbar .workspace-share,
+.openreel-studio-root .editor-shell.editor-compact .workspace-topbar .workspace-export[data-export-state="idle"],
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-topbar .workspace-export[data-export-state="idle"] {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+}
+
+.openreel-studio-root .editor-shell.editor-compact .workspace-timeline-toolbar .workspace-timeline-track-trigger,
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-timeline-toolbar .workspace-timeline-track-trigger {
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+}
+
+.openreel-studio-root .editor-shell.editor-compact .workspace-media-toolbar [data-media-action="import"],
+.openreel-studio-root[data-clip-non-fullscreen="true"] .editor-shell .workspace-media-toolbar [data-media-action="import"] {
+  width: 38px;
+  min-width: 38px;
+  padding: 0;
+  gap: 2px;
+  justify-content: center;
+}
+
+.openreel-studio-root .workspace-media-toolbar [data-media-action="record"] {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  justify-content: center;
 }
 
 /* ── Preview Monitor & Transport Controls ─────────────────────────────────── */
@@ -799,7 +999,7 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: center;
   width: 100%;
-  max-width: 360px;
+  max-width: 288px;
   padding: 3px;
   gap: 2px;
   border-radius: 9999px;
@@ -807,9 +1007,24 @@
   background: var(--clip-hig-track-bg);
 }
 
-@container clip-stage (max-width: 420px) {
+@container clip-stage (width < 480px) {
   .openreel-studio-root .editor-workspace-tabs-track {
-    max-width: 100%;
+    max-width: 192px;
+  }
+  .openreel-studio-root .editor-workspace-tabs-track > button {
+    padding: 0;
+    gap: 0;
+  }
+  .openreel-studio-root .editor-workspace-tabs-track > button .editor-workspace-tab-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
   }
 }
 
@@ -1408,6 +1623,8 @@
 @media (prefers-reduced-motion: reduce) {
   .openreel-studio-root .clip-drawer-toggle,
   .openreel-studio-root .workspace-project input,
+  .openreel-studio-root .workspace-saved,
+  .openreel-studio-root .workspace-share,
   .openreel-studio-root .clip-ui-mode-toggle button,
   .openreel-studio-root .omnimux-clip-ai-edit,
   .openreel-studio-root .omnimux-clip-export-recipe,
@@ -1431,11 +1648,14 @@
   .openreel-studio-root .clip-export-dialog .clip-export-estimate-link,
   .openreel-studio-root .clip-export-dialog .clip-export-footer-cancel,
   .openreel-studio-root .clip-export-dialog .clip-export-footer-queue,
-  .openreel-studio-root .clip-export-dialog .clip-export-footer-primary {
+  .openreel-studio-root .clip-export-dialog .clip-export-footer-primary,
+  .openreel-studio-root .clip-tooltip-content {
     transition: none;
+    animation: none;
   }
 
   .openreel-studio-root .clip-drawer-toggle:active,
+  .openreel-studio-root .workspace-share:active:not(:disabled),
   .openreel-studio-root .omnimux-clip-ai-edit:active:not(:disabled),
   .openreel-studio-root .omnimux-clip-export-recipe:active:not(:disabled),
   .openreel-studio-root .workspace-export:active:not(:disabled),

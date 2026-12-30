@@ -315,6 +315,10 @@ async function verifyFirstBotPrivacyBlocked(page: Page): Promise<void> {
 
   const modal = page.locator('[role="dialog"]').last()
   await modal.waitFor({ state: 'visible', timeout: 10_000 })
+  const advToggle = modal.locator('.omx-bot-advanced-toggle').first()
+  if ((await advToggle.count()) > 0 && (await advToggle.getAttribute('aria-expanded')) !== 'true') {
+    await advToggle.click()
+  }
   const privacySwitch = modal.locator('[role="switch"][aria-label="隐私模式"], [role="switch"][aria-label="Private mode"]').first()
   await privacySwitch.waitFor({ state: 'visible', timeout: 10_000 })
   assert.equal(await privacySwitch.isDisabled(), true, 'First-Bot private switch must be disabled')
@@ -552,6 +556,11 @@ export async function runBotsM5ParityFlow(
   const createModal = session.page.locator('[role="dialog"]').last()
   await createModal.waitFor({ state: 'visible', timeout: 10_000 })
 
+  const advToggle = createModal.locator('.omx-bot-advanced-toggle').first()
+  if ((await advToggle.count()) > 0 && (await advToggle.getAttribute('aria-expanded')) !== 'true') {
+    await advToggle.click()
+  }
+
   const modalPrivacySwitch = createModal.locator('[role="switch"][aria-label="隐私模式"], [role="switch"][aria-label="Private mode"]').first()
   await modalPrivacySwitch.click()
   assert.equal(await modalPrivacySwitch.getAttribute('aria-checked'), 'true', 'Private mode switch should toggle ON')
@@ -560,18 +569,19 @@ export async function runBotsM5ParityFlow(
   assert.equal(await modalMainSwitch.isDisabled(), true, 'Main Bot switch must be disabled in private mode')
   assert.equal(await modalMainSwitch.getAttribute('aria-checked'), 'false')
 
-  const workspaceTrigger = createModal.locator('button[aria-label="工作目录"], button[aria-label="Working directory"]').first()
-  assert.equal(await workspaceTrigger.isDisabled(), true, 'Team workspace selector must be disabled in private mode')
-
-  const advToggle = createModal.locator('.omx-bot-advanced-toggle').first()
-  if ((await advToggle.count()) > 0 && (await advToggle.getAttribute('aria-expanded')) !== 'true') {
-    await advToggle.click()
-  }
+  const projectTrigger = createModal.locator('.omx-project-pill-dashed').first()
+  assert.equal(await projectTrigger.isVisible(), true, 'Project link pill should stay visible for dedicated private folder selection')
 
   const extraDirInput = createModal.locator('input[aria-label="附加可读目录"], input[aria-label="Extra directories"]').first()
   assert.equal(await extraDirInput.isDisabled(), true, 'extraDirs input must be disabled in private mode')
 
-  await assertPermissionPresetDangerDisabled(session.page, createModal)
+  const agentTrigger = createModal.locator('button[aria-label="智能体"], button[aria-label="Agent"]').first()
+  await agentTrigger.click()
+  const agentPopover = session.page.locator('.omx-agent-picker-popover[role="dialog"]').last()
+  await agentPopover.waitFor({ state: 'visible', timeout: 10_000 })
+  await assertPermissionPresetDangerDisabled(session.page, agentPopover)
+  await session.page.keyboard.press('Escape')
+  await agentPopover.waitFor({ state: 'hidden', timeout: 5_000 })
 
   const submitBtn = createModal.locator('button[type="submit"]').first()
   await createModal.locator('input[placeholder="输入 Bot 名称"], input[placeholder="Enter bot name"]').first().fill('隐私专员')

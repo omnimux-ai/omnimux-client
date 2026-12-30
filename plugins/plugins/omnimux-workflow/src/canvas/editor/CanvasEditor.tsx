@@ -229,6 +229,7 @@ const EMPTY_TEMPLATE_SCOPE = { nodeCount: 0, nodes: [] as Node[], edges: [] as E
 interface CanvasEditorProps {
   catalog: CapabilityCatalog | null;
   workspaceId?: string | null;
+  sessionId?: string;
   /**
    * M4 组/子集执行入口：右键「执行选中节点 / 执行此节点」回调
    * （subset 模式：nodeIds + 传递上游闭包，由 host 解析）。
@@ -246,6 +247,7 @@ interface CanvasEditorProps {
 const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   catalog,
   workspaceId,
+  sessionId,
   onExecuteNodeIds,
   onSwitchWorkspaceId,
   focusGroupId,
@@ -1906,6 +1908,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         {/* 顶部左侧创作页切换与管理胶囊 */}
         <CanvasPageHeader
           workspaceId={workspaceId ?? null}
+          sessionId={sessionId}
           onSwitchWorkspaceId={onSwitchWorkspaceId}
         />
 

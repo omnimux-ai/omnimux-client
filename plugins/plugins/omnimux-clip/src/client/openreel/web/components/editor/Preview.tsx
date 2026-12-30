@@ -148,8 +148,23 @@ import { TextInPlaceEditor } from "./preview/TextInPlaceEditor";
 import { MaskPenButton } from "./preview/MaskPenButton";
 import { ProxyToggleButton } from "./preview/ProxyToggleButton";
 import { useMaskPenStore } from "../../stores/mask-pen-store";
-import { playbackSinkSize } from "./preview/playback-sink-size";
-import { IntervalGate, NativeFrameGate, VideoFrameTokens } from "./preview/native-frame-gate";
+import { getTransitionBridge } from "../../bridges/transition-bridge";
+import {
+  MIN_LAYER_DECODE_ZOOM,
+  canDecodeBelowMonitorSize,
+  playbackSinkSize,
+  resolveSinkDimensions,
+} from "./preview/playback-sink-size";
+import { PlaybackCanvasStream } from "./preview/playback-canvas-stream";
+import {
+  PLAYBACK_DECODER_LOOKAHEAD_MAX,
+  PLAYBACK_LOOKAHEAD_S,
+  createLookaheadPlanner,
+  isLookaheadStale,
+} from "./preview/playback-lookahead";
+import { canHoldLayerFrame, type LayerFrame } from "./preview/layer-frame";
+import { reconcileActiveLayerDecoders } from "./preview/decoder-lifecycle";
+import { NativeFrameGate, VideoFrameTokens } from "./preview/native-frame-gate";
 import { isColorBypassed } from "./preview/program-frame-control";
 import { DecoderRefusals, admitDecoder, decoderLimitActive, decoderLimitMessage, noticeAfterFailedProxy, precheckDecoder, requestProxyFallback, syncProxyOutcomes, type ProxyFallbackResult, type ProxyRequestLedger } from "./preview/decoder-refusals";
 import { proxiesOn, queueProxies } from "../../services/proxy-ingest";
@@ -194,6 +209,7 @@ import {
   DEFAULT_GRAPHICS_WHITE_NITS,
   getMediaMemoryBudget,
   estimateDecoderBytes,
+  estimatePlaybackDecoderBytes,
   getMemoryGovernor,
   PresentCadenceTracker,
   sharedDroppedFrames,
@@ -215,6 +231,7 @@ import type {
   SegmentationResult,
 } from "@openreel/core";
 import { useClipT } from "../../../../i18n/index.js";
+import { ClipTooltip } from "../../../../theme/ClipTooltip.jsx";
 
 /** Seek-anchor sampling window: this many sources nearest the playhead are decoded in the background. */
 const ANCHOR_SAMPLED_MEDIA = 2;
@@ -429,68 +446,13 @@ const drawBlurredBackdrop = (
 /** True when the project is in ACES colour management: the Program monitor then shows the engine's ACES Output Transform render. */
 const isAcesProject = (): boolean => useProjectStore.getState().project.settings.colorManagement === "aces";
 
-const renderFrameWithGPU = async (
-  renderer: Renderer,
-  frame: ImageBitmap,
-  transform: ClipTransform,
-  canvasWidth: number,
-  canvasHeight: number,
-): Promise<ImageBitmap | null> => {
-  try {
-    const device = renderer.getDevice();
-    if (!device) {
-      return null;
-    }
-
-    renderer.beginFrame();
-
-    const texture = renderer.createTextureFromImage(frame);
-
-    const fitScale = computeFitScale(
-      transform.fitMode,
-      frame.width,
-      frame.height,
-      displayLayoutWidth(canvasWidth, getPreviewSequencePar()),
-      canvasHeight,
-      transform.crop,
-    );
-    const gpuTransform = {
-      position: transform.position,
-      scale: {
-        x: transform.scale.x * fitScale.x,
-        y: transform.scale.y * fitScale.y,
-      },
-      rotation: transform.rotation,
-      anchor: transform.anchor,
-      opacity: transform.opacity,
-      borderRadius: transform.borderRadius,
-      crop: transform.crop,
-    };
-
-    renderer.renderLayer({
-      texture,
-      transform: gpuTransform,
-      effects: [],
-      opacity: transform.opacity,
-      borderRadius: transform.borderRadius || 0,
-      pixelAspect: getPreviewSequencePar(),
-    });
-
-    const result = await renderer.endFrame();
-    renderer.releaseTexture(texture);
-
-    return result;
-  } catch {
-    return null;
-  }
-};
-
 const renderAllLayersWithGPU = async (
   renderer: Renderer,
   layers: GPULayer[],
   canvasWidth: number,
   canvasHeight: number,
 ): Promise<ImageBitmap | null> => {
+  const textures: ReturnType<typeof renderer.createTextureFromImage>[] = [];
   try {
     const device = renderer.getDevice();
 
@@ -500,11 +462,7 @@ const renderAllLayersWithGPU = async (
 
     renderer.beginFrame();
 
-    const textures: ReturnType<typeof renderer.createTextureFromImage>[] = [];
-
-    for (let i = 0; i < layers.length; i++) {
-      const layer = layers[i];
-
+    for (const layer of layers) {
       const texture = renderer.createTextureFromImage(layer.bitmap);
       textures.push(texture);
 
@@ -533,22 +491,21 @@ const renderAllLayersWithGPU = async (
         texture,
         transform: gpuTransform,
         effects: [],
-        opacity: layer.transform.opacity,
+        // The clip's opacity is already carried in gpuTransform; passing it again would square it.
+        opacity: 1,
         borderRadius: layer.transform.borderRadius || 0,
         pixelAspect: getPreviewSequencePar(),
       });
     }
 
-    const result = await renderer.endFrame();
-
-    for (const texture of textures) {
-      renderer.releaseTexture(texture);
-    }
-
-    return result;
+    return await renderer.endFrame();
   } catch (e) {
     console.error("[renderAllLayersWithGPU] Error:", e);
     return null;
+  } finally {
+    for (const texture of textures) {
+      renderer.releaseTexture(texture);
+    }
   }
 };
 
@@ -841,7 +798,6 @@ export const Preview: React.FC = () => {
   const overlayRef = useRef<HTMLDivElement>(null);
   const animationRef = useRef<number | null>(null);
   const renderBridgeInitialized = useRef<boolean>(false);
-  const lastGoodFrameRef = useRef<ImageBitmap | null>(null);
   const decoderRefusalsRef = useRef(new DecoderRefusals());
   const [decoderLimitHit, setDecoderLimitHit] = useState(false);
   const [decoderFallback, setDecoderFallback] = useState<ProxyFallbackResult | null>(null);
@@ -1393,12 +1349,6 @@ export const Preview: React.FC = () => {
     (clip: PreviewClip) => clipCapabilities(clip).audio,
     [clipCapabilities],
   );
-
-  useEffect(() => {
-    const cachedFrame = lastGoodFrameRef.current;
-    lastGoodFrameRef.current = null;
-    cachedFrame?.close();
-  }, [project, proxySourceRevision]);
 
   useEffect(() => {
     pausedFrames.cancel();
@@ -3597,18 +3547,6 @@ export const Preview: React.FC = () => {
         mainCtx.drawImage(frameCanvas, 0, 0);
         if (!isPlaying && !missingVisualFrame) cacheProjectPreview(project, actualEndTime, canvas);
         if (!isPlaying) { presentedExact.markExact(time); setPresentedFrameTime(time); setPresentedFrameIsFallback(missingVisualFrame); }
-        // The last-good fallback copy is a full-resolution GPU copy; mid-drag
-        // frames are superseded within milliseconds, so only keep it once the
-        // playhead settles.
-        if (!useTimelineStore.getState().isScrubbing) {
-          try {
-            const cachedFrame = await createImageBitmap(frameCanvas);
-            if (canCommit()) {
-              lastGoodFrameRef.current?.close();
-              lastGoodFrameRef.current = cachedFrame;
-            } else cachedFrame.close();
-          } catch {}
-        }
         return true;
       }
 
@@ -4229,7 +4167,6 @@ export const Preview: React.FC = () => {
 
       const frameTokens = new VideoFrameTokens();
       const frameGate = new NativeFrameGate();
-      const lastGoodCopyGate = new IntervalGate(500);
 
       const imageBitmapCache = nativeImageBitmapCacheRef.current;
       const imageLeaseManager = new NativeImageLeaseManager({
@@ -5212,15 +5149,6 @@ export const Preview: React.FC = () => {
           }
         }
 
-        // The last-good copy is only a fallback for a failed decode: a full canvas readback every painted
-        // frame is wasted work, a copy at most twice a second is enough.
-        if (lastGoodCopyGate.due(performance.now())) {
-          try {
-            lastGoodFrameRef.current?.close();
-            lastGoodFrameRef.current = await createImageBitmap(canvas);
-          } catch {}
-        }
-
         rafId = requestAnimationFrame(() => {
           drawFrame();
         });
@@ -5712,10 +5640,9 @@ export const Preview: React.FC = () => {
                 );
               }
               if (useGPU && preparedFrame.frame instanceof ImageBitmap) {
-                const gpuResult = await renderFrameWithGPU(
+                const gpuResult = await renderAllLayersWithGPU(
                   rendererRef.current!,
-                  preparedFrame.frame,
-                  stabilizedTransform,
+                  [{ bitmap: preparedFrame.frame, transform: stabilizedTransform }],
                   canvas.width,
                   canvas.height,
                 );
@@ -5805,10 +5732,63 @@ export const Preview: React.FC = () => {
       }
     };
 
+    // Decoders belong to one playback session, including layers still opening or priming,
+    // so pausing, project switches, or resolution changes always release every decoder.
+    const openDecoders = new Set<() => void>();
+    const layers = playbackResourcesRef.current;
+    const clipById = new Map<string, (typeof timelineTracksRef.current)[0]["clips"][0]>();
+    for (const track of timelineTracksRef.current) {
+      for (const clip of track.clips) clipById.set(clip.id, clip);
+    }
+    const lookahead = new Map<
+      string,
+      {
+        clipId: string;
+        needAt: number;
+        endTime: number;
+        promise: Promise<{
+          input: { [Symbol.dispose]?: () => void };
+          sink: unknown;
+          mediaId: string;
+          clipId: string;
+          trackIndex: number;
+        } | null>;
+      }
+    >();
+    const disposeLookaheadEntry = (entry: {
+      promise: Promise<{ input: { [Symbol.dispose]?: () => void } } | null>;
+    }) => {
+      void entry.promise.then((resources) => {
+        try {
+          resources?.input[Symbol.dispose]?.();
+        } catch (error) {
+          console.debug("[Preview] Lookahead dispose skipped:", error);
+        }
+      });
+    };
+    const releaseAllSessionDecoders = () => {
+      for (const [, entry] of lookahead) {
+        disposeLookaheadEntry(entry);
+      }
+      lookahead.clear();
+      for (const dispose of [...openDecoders]) {
+        dispose();
+      }
+      openDecoders.clear();
+      layers.clear();
+    };
+    const cleanupSessionPlayback = () => {
+      releaseAllSessionDecoders();
+      cleanupPlaybackResources();
+    };
+
     const initClipResources = async (
       clip: (typeof timelineTracksRef.current)[0]["clips"][0],
       trackIndex: number,
+      options: { speculative?: boolean } = {},
     ) => {
+      const speculative = options.speculative === true;
+      if (!isActive) return null;
       const mediaItem = getMediaItem(clip.mediaId);
       if (!mediaItem?.blob) {
         return null;
@@ -5822,11 +5802,13 @@ export const Preview: React.FC = () => {
       // Refused for the memory budget and nothing has been released since: hold the last frame, do not re-probe.
       if (!precheckDecoder(decoderRefusalsRef.current, getMemoryGovernor(), clip.mediaId)) return null;
 
+      let input: { [Symbol.dispose]?: () => void } | null = null;
+      let registered = false;
       try {
         const mediabunny = await import("mediabunny");
-        const { Input, ALL_FORMATS, BlobSource, CanvasSink } = mediabunny;
+        const { Input, ALL_FORMATS, BlobSource, CanvasSink, VideoSampleSink } = mediabunny;
 
-        previewProxyCache.noteDecode(clip.mediaId, mediaItem.blob);
+        if (!speculative) previewProxyCache.noteDecode(clip.mediaId, mediaItem.blob);
         const nativeSource = await claimNativeSource(mediaItem.blob);
         if (nativeSource) {
           if (!isActive) return null;
@@ -5838,7 +5820,7 @@ export const Preview: React.FC = () => {
             trackIndex,
           };
         }
-        const input = new Input({
+        input = new Input({
           source: new BlobSource(mediaItem.blob),
           formats: ALL_FORMATS,
         });
@@ -5846,18 +5828,20 @@ export const Preview: React.FC = () => {
         const videoTrack = await input.getPrimaryVideoTrack();
         if (!videoTrack || !isActive) {
           input[Symbol.dispose]?.();
+          input = null;
           return null;
         }
 
         const canDecode = await videoTrack.canDecode();
         if (!canDecode || !isActive) {
           input[Symbol.dispose]?.();
-          if (isActive) failProxyPlayback(clip.mediaId, mediaItem.blob);
+          input = null;
+          if (isActive && !speculative) failProxyPlayback(clip.mediaId, mediaItem.blob);
           return null;
         }
 
-        // Decode into canvases no larger than the monitor can show (4K sources: 4x less memory
-        // per pooled canvas and per captured frame, with the same decode work).
+        // Decode into canvases no larger than the monitor needs. Small static split-screen/PiP
+        // layers without keyframes, crop, effects, or emphasis scaling drop to 0.5x monitor size.
         const monitor = canvasRef.current;
         const clipScale = clip.transform?.scale;
         const sinkSize = playbackSinkSize(
@@ -5865,58 +5849,240 @@ export const Preview: React.FC = () => {
           videoTrack.displayHeight,
           Math.max(monitor?.width ?? 0, monitor?.height ?? 0),
           Math.max(Math.abs(clipScale?.x ?? 1), Math.abs(clipScale?.y ?? 1)),
+          canDecodeBelowMonitorSize(clip) ? MIN_LAYER_DECODE_ZOOM : 1,
         );
-        // Another 4K long-GOP decoder on top of the current ones would take the renderer past the memory
-        // budget (soak: 0.85-1.1 GB each): fall back to the proxy path instead of opening it.
-        const decoderBytes = estimateDecoderBytes(videoTrack.displayWidth, videoTrack.displayHeight);
+        const resolvedSink = resolveSinkDimensions(
+          videoTrack.displayWidth,
+          videoTrack.displayHeight,
+          sinkSize,
+        );
+        // Estimate memory from source DPB + downscaled sink surface rather than assuming full-res surfaces.
+        const decoderBytes = estimatePlaybackDecoderBytes(
+          videoTrack.displayWidth,
+          videoTrack.displayHeight,
+          resolvedSink.width,
+          resolvedSink.height,
+        );
         const governor = getMemoryGovernor();
-        if (admitDecoder(decoderRefusalsRef.current, governor, clip.mediaId, decoderBytes) === "refused") {
-          input[Symbol.dispose]?.();
-          if (isActive) {
-            // Falls back from an enabled proxy to the original (a no-op for an original). An original has no
-            // cheaper source, so the layer is left out of the frame and the monitor says why.
-            failProxyPlayback(clip.mediaId, mediaItem.blob);
-            setDecoderFallback(requestProxyFallback(proxyRequestedRef.current, clip.mediaId, { proxiesOn, queue: (ids) => queueProxies(ids) }));
-            setDecoderLimitHit(true);
+        if (speculative) {
+          // Look-ahead clips are not on screen yet: abort quietly without recording refusals,
+          // degrading proxies, queuing transcodes, or raising the decoder-limit banner.
+          if (!governor.canOpenDecoder(decoderBytes)) {
+            input[Symbol.dispose]?.();
+            input = null;
+            return null;
           }
+        } else {
+          if (admitDecoder(decoderRefusalsRef.current, governor, clip.mediaId, decoderBytes) === "refused") {
+            input[Symbol.dispose]?.();
+            input = null;
+            if (isActive) {
+              failProxyPlayback(clip.mediaId, mediaItem.blob);
+              setDecoderFallback(requestProxyFallback(proxyRequestedRef.current, clip.mediaId, { proxiesOn, queue: (ids) => queueProxies(ids) }));
+              setDecoderLimitHit(true);
+            }
+            return null;
+          }
+          setDecoderLimitHit(decoderLimitActive(decoderRefusalsRef.current, governor));
+        }
+        const canvasSink = new CanvasSink(videoTrack, {
+          poolSize: 3,
+          ...(sinkSize ?? {}),
+        });
+
+        let stream: PlaybackCanvasStream | null = null;
+        if (governor.policy.readAhead && !clip.reversed && typeof VideoSampleSink === "function") {
+          const samples = new VideoSampleSink(videoTrack);
+          stream = new PlaybackCanvasStream(
+            {
+              samples: (time) => samples.samples(time),
+              getCanvas: (time) => canvasSink.getCanvas(time),
+              canReadAhead: () => governor.policy.readAhead,
+            },
+            resolvedSink.width,
+            resolvedSink.height,
+          );
+        }
+
+        // Track decoder bytes for as long as this layer's decoder remains open (released idempotently).
+        const ownedInput = input;
+        const releaseDecoder = governor.registerDecoder(
+          `playback:${clip.id}`,
+          decoderBytes,
+        );
+        registered = true;
+        const dispose = () => {
+          if (!openDecoders.delete(dispose)) return;
+          stream?.dispose();
+          releaseDecoder();
+          ownedInput[Symbol.dispose]?.();
+        };
+        openDecoders.add(dispose);
+        if (!isActive) {
+          dispose();
           return null;
         }
-        setDecoderLimitHit(decoderLimitActive(decoderRefusalsRef.current, governor));
-        const sink = new PlaybackFrameCursor(
-          new CanvasSink(videoTrack, {
-            poolSize: 4,
-            ...(sinkSize ?? {}),
-          }),
-        );
-
-        // The decoder's frame pool lives in the renderer and no JS counter reports it: count it in the memory
-        // governor for as long as this layer's decoder is open (released with the input).
-        const releaseDecoder = getMemoryGovernor().registerDecoder(
-          `playback:${clip.id}`,
-          estimateDecoderBytes(videoTrack.displayWidth, videoTrack.displayHeight),
-        );
         const trackedInput: { [Symbol.dispose]?: () => void } = {
-          [Symbol.dispose]: () => {
-            sink.dispose();
-            releaseDecoder();
-            input[Symbol.dispose]?.();
-          },
+          [Symbol.dispose]: dispose,
         };
 
         return {
           input: trackedInput,
-          sink,
+          sink: stream ?? canvasSink,
           mediaId: clip.mediaId,
           clipId: clip.id,
           trackIndex,
         };
       } catch (error) {
-        if (isActive) failProxyPlayback(clip.mediaId, mediaItem.blob);
+        if (!registered && input) {
+          try {
+            input[Symbol.dispose]?.();
+          } catch (disposeError) {
+            console.debug(`[Preview] Input cleanup skipped for clip ${clip.id}:`, disposeError);
+          }
+        }
+        if (isActive && !speculative) failProxyPlayback(clip.mediaId, mediaItem.blob);
         console.error(
           `[Preview] Failed to init resources for clip ${clip.id}:`,
           error,
         );
         return null;
+      }
+    };
+
+    const takeOrOpenResources = async (
+      clip: (typeof timelineTracksRef.current)[0]["clips"][0],
+      trackIndex: number,
+    ) => {
+      const warmed = lookahead.get(clip.id);
+      if (warmed) {
+        lookahead.delete(clip.id);
+        const resources = await warmed.promise;
+        if (resources) return resources;
+      }
+      return initClipResources(clip, trackIndex);
+    };
+
+    const openClipResources = async (
+      entries: ReadonlyArray<{ clip: (typeof timelineTracksRef.current)[0]["clips"][0]; trackIndex: number }>,
+    ) => {
+      const missing = entries.filter(({ clip }) => !layers.has(clip.id));
+      if (missing.length === 0) return;
+      const opened = await Promise.all(missing.map(({ clip, trackIndex }) => takeOrOpenResources(clip, trackIndex)));
+      missing.forEach(({ clip }, i) => {
+        const resources = opened[i];
+        if (!resources) return;
+        if (!isActive || layers.has(clip.id)) {
+          try {
+            resources.input[Symbol.dispose]?.();
+          } catch (error) {
+            console.debug("[Preview] Redundant decoder dispose skipped:", error);
+          }
+          return;
+        }
+        layers.set(clip.id, resources);
+      });
+    };
+
+    const planLookahead = createLookaheadPlanner();
+    let pendingLookaheadBytes = 0;
+    const warmUpcomingClips = (time: number) => {
+      if (!isActive) return;
+      const governor = getMemoryGovernor();
+      if (!governor.policy.readAhead) return;
+      const tracks = timelineTracksRef.current;
+      const transitionBridge = getTransitionBridge();
+      const plan = planLookahead({
+        tracks,
+        transitionsByTrack: tracks.map((track) => transitionBridge.getTransitionsForTrack(track.id)),
+        time,
+        horizonS: PLAYBACK_LOOKAHEAD_S,
+        transitionWindow: (transition, clipA) => {
+          const full = clipById.get(clipA.id);
+          return (
+            (full &&
+              transitionBridge.getTransitionWindow(
+                transition as Parameters<typeof transitionBridge.getTransitionWindow>[0],
+                full,
+              )) ?? {
+              start: clipA.startTime + clipA.duration,
+              end: clipA.startTime + clipA.duration,
+            }
+          );
+        },
+        isDecodable: (candidate) => {
+          const clip = clipById.get(candidate.id);
+          if (!clip || !mediaClipHasVisual(clip)) return false;
+          const media = getMediaItem(clip.mediaId);
+          return Boolean(media?.blob) && media?.type !== "image";
+        },
+      });
+      const monitor = canvasRef.current;
+      const monitorLongEdge = Math.max(monitor?.width ?? 0, monitor?.height ?? 0);
+      for (const target of plan.clips) {
+        if (lookahead.size >= PLAYBACK_DECODER_LOOKAHEAD_MAX) break;
+        const clip = clipById.get(target.clipId);
+        if (!clip || layers.has(clip.id) || lookahead.has(clip.id)) continue;
+        if (!precheckDecoder(decoderRefusalsRef.current, governor, clip.mediaId)) continue;
+        const media = getMediaItem(clip.mediaId);
+        const srcW = media?.metadata?.width && media.metadata.width > 0 ? media.metadata.width : 1920;
+        const srcH = media?.metadata?.height && media.metadata.height > 0 ? media.metadata.height : 1080;
+        const clipScale = clip.transform?.scale;
+        const candidateSinkSize = playbackSinkSize(
+          srcW,
+          srcH,
+          monitorLongEdge,
+          Math.max(Math.abs(clipScale?.x ?? 1), Math.abs(clipScale?.y ?? 1)),
+          canDecodeBelowMonitorSize(clip) ? MIN_LAYER_DECODE_ZOOM : 1,
+        );
+        const candidateSink = resolveSinkDimensions(srcW, srcH, candidateSinkSize);
+        const candidateBytes = estimatePlaybackDecoderBytes(srcW, srcH, candidateSink.width, candidateSink.height);
+        if (!governor.canOpenDecoder(pendingLookaheadBytes + candidateBytes)) continue;
+        pendingLookaheadBytes += candidateBytes;
+        const reservedBytes = candidateBytes;
+        let releasedReservation = false;
+        const releaseReservation = () => {
+          if (releasedReservation) return;
+          releasedReservation = true;
+          pendingLookaheadBytes = Math.max(0, pendingLookaheadBytes - reservedBytes);
+        };
+        const entry = {
+          clipId: clip.id,
+          needAt: target.needAt,
+          endTime: clip.startTime + clip.duration,
+          promise: initClipResources(clip, target.trackIndex, { speculative: true })
+            .then(async (resources) => {
+              releaseReservation();
+              if (!resources) {
+                if (lookahead.get(clip.id) === entry) lookahead.delete(clip.id);
+                return null;
+              }
+              try {
+                await withDecodeDeadline(
+                  (
+                    resources.sink as {
+                      getCanvas: (t: number) => Promise<unknown>;
+                    }
+                  ).getCanvas(clip.inPoint || 0),
+                );
+              } catch (error) {
+                if (error instanceof FrameDecodeTimeoutError || !isActive) {
+                  resources.input[Symbol.dispose]?.();
+                  if (lookahead.get(clip.id) === entry) lookahead.delete(clip.id);
+                  return null;
+                }
+                console.debug(`[Preview] Lookahead prime skipped for clip ${clip.id}:`, error);
+              }
+              return resources;
+            })
+            .catch((error) => {
+              releaseReservation();
+              if (lookahead.get(clip.id) === entry) lookahead.delete(clip.id);
+              console.debug(`[Preview] Lookahead open skipped for clip ${clip.id}:`, error);
+              return null;
+            }),
+        };
+        lookahead.set(clip.id, entry);
       }
     };
 
@@ -5984,14 +6150,8 @@ export const Preview: React.FC = () => {
         console.warn("[Preview] Image warmup failed:", error);
       });
 
-      for (const { clip, trackIndex } of initialClips) {
-        if (!playbackResourcesRef.current.has(clip.id)) {
-          const resources = await initClipResources(clip, trackIndex);
-          if (resources) {
-            playbackResourcesRef.current.set(clip.id, resources);
-          }
-        }
-      }
+      await openClipResources(initialClips);
+      if (!isActive) return;
 
       const hasTextOrShapeContent =
         activeTextClips.length > 0 ||
@@ -6076,6 +6236,7 @@ export const Preview: React.FC = () => {
       audioGraph.startScheduler(getAudioClipsForScheduler);
 
       const frameDuration = editingFrameDuration;
+      const sequenceRate = 1000 / frameDuration;
       let lastFrameTimestamp = performance.now();
       let frameCount = 0;
       // Feeds the dropped-frame indicator: frames that reach the canvas late count as dropped.
@@ -6092,10 +6253,12 @@ export const Preview: React.FC = () => {
         stallGuard?.markFramePainted(lastPaintedAt);
       };
       let lastCachedFrameIndex = -1;
+      let lastLiveFrame = -1;
+      let heldPicture: LayerFrame | null = null;
 
       const processMultiTrackFrame = async () => {
         if (!isActive) {
-          cleanupPlaybackResources();
+          cleanupSessionPlayback();
           masterClock.pause();
           return;
         }
@@ -6112,7 +6275,7 @@ export const Preview: React.FC = () => {
         try {
           if (currentPlayhead >= actualEndTime || masterClock.ended) {
             isProcessingFrame = false;
-            cleanupPlaybackResources();
+            cleanupSessionPlayback();
             cleanupAudioResources();
             masterClock.stop();
             if (!isScrubbingRef.current) {
@@ -6130,7 +6293,7 @@ export const Preview: React.FC = () => {
           if (!masterClock.isPlaying) {
             recordPlaybackEvent("loop-exit:clock-not-playing", currentPlayhead);
             isProcessingFrame = false;
-            cleanupPlaybackResources();
+            cleanupSessionPlayback();
             cleanupAudioResources();
             if (!isScrubbingRef.current) {
               pause();
@@ -6162,7 +6325,7 @@ export const Preview: React.FC = () => {
                 cachedBitmap.close();
                 isProcessingFrame = false;
                 if (!isActive) return;
-                cleanupPlaybackResources();
+                cleanupSessionPlayback();
                 cleanupAudioResources();
                 if (masterClock.ended && !isScrubbingRef.current) {
                   masterClock.stop();
@@ -6184,6 +6347,7 @@ export const Preview: React.FC = () => {
                 cachedBitmap.close();
               }
               lastCachedFrameIndex = cachedFrameIndex;
+              lastLiveFrame = -1;
               renderCacheService.logFrame(currentPlayhead, "cache");
               frameCount++;
           presentCadence.presented(performance.now(), rateRef.current);
@@ -6195,7 +6359,15 @@ export const Preview: React.FC = () => {
               return;
             }
           }
+          if (lastCachedFrameIndex !== -1) heldPicture = null;
           lastCachedFrameIndex = -1;
+
+          const liveFrame = Math.max(0, Math.floor(currentPlayhead * sequenceRate + 1e-6));
+          if (liveFrame === lastLiveFrame) {
+            isProcessingFrame = false;
+            if (isActive) animationRef.current = requestAnimationFrame(processMultiTrackFrame);
+            return;
+          }
 
           const activeClips = findAllClipsAtTime(currentPlayhead);
           const currentTextClips = getActiveTextClips(
@@ -6228,6 +6400,7 @@ export const Preview: React.FC = () => {
             hasVisualContent || hasCurrentAudioClip;
 
           if (!hasAnyContentAtPlayhead) {
+            heldPicture = null;
             if (resolvePlaybackLoop(useTimelineStore.getState(), actualEndTime)) {
               // Preserve empty portions of the marked range while looping.
               // Skipping to later content could jump beyond the loop's out point.
@@ -6265,7 +6438,7 @@ export const Preview: React.FC = () => {
               return;
             } else {
               isProcessingFrame = false;
-              cleanupPlaybackResources();
+              cleanupSessionPlayback();
               cleanupAudioResources();
               if (!isScrubbingRef.current) {
                 masterClock.stop();
@@ -6294,50 +6467,67 @@ export const Preview: React.FC = () => {
             return media?.type === "video" && frameConformFor(media) !== null;
           });
           if (hasActiveCompound || hasActiveConformClip) {
+            heldPicture = null;
             await renderFrameDirectlyRef.current(currentPlayhead);
             frameCount++;
-          presentCadence.presented(performance.now(), rateRef.current);
+            lastLiveFrame = liveFrame;
+            const nowCompound = performance.now();
+            presentCadence.presented(nowCompound, rateRef.current);
             markFramePainted();
             masterClock.reportVideoTime(currentPlayhead);
-            const now = performance.now();
-            const elapsed = now - lastFrameTimestamp;
             renderCacheService.logFrame(currentPlayhead, "live");
-            renderCacheService.recordLiveFrameInterval(currentPlayhead, elapsed);
-            const delay = Math.max(0, frameDuration / rateRef.current - elapsed);
-            lastFrameTimestamp = now;
+            renderCacheService.recordLiveFrameInterval(currentPlayhead, nowCompound - lastFrameTimestamp);
+            lastFrameTimestamp = nowCompound;
             isProcessingFrame = false;
             if (isActive) {
-              if (delay > 0) {
-                setTimeout(() => {
-                  if (isActive) animationRef.current = requestAnimationFrame(processMultiTrackFrame);
-                }, delay);
-              } else {
-                animationRef.current = requestAnimationFrame(processMultiTrackFrame);
-              }
+              animationRef.current = requestAnimationFrame(processMultiTrackFrame);
             }
             return;
           }
 
-          frameStage = "open-decoders";
-          for (const { clip, trackIndex } of activeClips) {
-            if (!playbackResourcesRef.current.has(clip.id)) {
-              const resources = await initClipResources(clip, trackIndex);
-              if (resources) {
-                playbackResourcesRef.current.set(clip.id, resources);
-              }
-            }
-          }
-          frameStage = "transition-or-decode";
-
-          // Active transition takes over the whole frame: decode both clips
-          // (one will be outside its visible window — its sink will clamp to
-          // the nearest edge frame) and blend them. Overlays still render on
-          // top below.
+          // Compute transition participation before reconciling decoders so departing
+          // clips are released FIRST while active clips and transition endpoints stay resident.
           const transitionInfoMulti = getTransitionAtTime(
             currentPlayhead,
             timelineTracksRef.current,
             mediaClipHasVisual,
           );
+          const tracksForFrame = timelineTracksRef.current;
+          const findClipById = (id: string) => {
+            for (let idx = 0; idx < tracksForFrame.length; idx++) {
+              const found = tracksForFrame[idx].clips.find((c) => c.id === id);
+              if (found) return { clip: found, trackIndex: idx };
+            }
+            return null;
+          };
+          const neededEntries = [...activeClips.map(({ clip, trackIndex }) => ({ clip, trackIndex }))];
+          const activeClipIds = new Set(neededEntries.map(({ clip }) => clip.id));
+          const aLookup = transitionInfoMulti ? findClipById(transitionInfoMulti.clipA.id) : null;
+          const bLookup = transitionInfoMulti?.clipB ? findClipById(transitionInfoMulti.clipB.id) : null;
+          if (transitionInfoMulti && aLookup && (!transitionInfoMulti.clipB || bLookup)) {
+            for (const lookup of bLookup ? [aLookup, bLookup] : [aLookup]) {
+              if (!activeClipIds.has(lookup.clip.id)) {
+                activeClipIds.add(lookup.clip.id);
+                neededEntries.push(lookup);
+              }
+            }
+          }
+
+          frameStage = "open-decoders";
+          await reconcileActiveLayerDecoders({
+            layers,
+            lookahead,
+            activeClipIds,
+            neededEntries,
+            playheadTime: currentPlayhead,
+            isStale: (entry, time) => isLookaheadStale(entry, time, PLAYBACK_LOOKAHEAD_S),
+            onEvictLookahead: disposeLookaheadEntry,
+            openEntries: openClipResources,
+            shouldWarm: () => isActive,
+            warmUpcoming: () => warmUpcomingClips(currentPlayhead),
+          });
+          if (!isActive) return;
+          frameStage = "transition-or-decode";
 
           // Compute these here so they're visible in both the transition path
           // and the normal compositing path below.
@@ -6350,37 +6540,9 @@ export const Preview: React.FC = () => {
             currentPlayhead,
           );
 
-          if (transitionInfoMulti) {
-            const tracks = timelineTracksRef.current;
-            const findClipById = (id: string) => {
-              for (let idx = 0; idx < tracks.length; idx++) {
-                const found = tracks[idx].clips.find((c) => c.id === id);
-                if (found) return { clip: found, trackIndex: idx };
-              }
-              return null;
-            };
-
-            const aLookup = findClipById(transitionInfoMulti.clipA.id);
-            const bLookup = transitionInfoMulti.clipB
-              ? findClipById(transitionInfoMulti.clipB.id)
-              : null;
-
-            if (aLookup && (!transitionInfoMulti.clipB || bLookup)) {
-              const lookups = bLookup ? [aLookup, bLookup] : [aLookup];
-              for (const lookup of lookups) {
-                if (!playbackResourcesRef.current.has(lookup.clip.id)) {
-                  const resources = await initClipResources(
-                    lookup.clip,
-                    lookup.trackIndex,
-                  );
-                  if (resources) {
-                    playbackResourcesRef.current.set(
-                      lookup.clip.id,
-                      resources,
-                    );
-                  }
-                }
-              }
+          if (transitionInfoMulti && aLookup && (!transitionInfoMulti.clipB || bLookup)) {
+            {
+              const tracks = tracksForFrame;
 
               const decodeClipFrameForTransition = async (
                 clip: (typeof tracks)[0]["clips"][0],
@@ -6531,10 +6693,15 @@ export const Preview: React.FC = () => {
                   mainCtx.drawImage(offscreenCanvasRef.current!, 0, 0);
 
                   frameCount++;
-          presentCadence.presented(performance.now(), rateRef.current);
+                  lastLiveFrame = liveFrame;
+                  heldPicture = null;
+                  const nowTr = performance.now();
+                  presentCadence.presented(nowTr, rateRef.current);
                   markFramePainted();
                   masterClock.reportVideoTime(currentPlayhead);
-                  const nowTr = performance.now();
+                  renderCacheService.logFrame(currentPlayhead, "live");
+                  renderCacheService.recordLiveFrameInterval(currentPlayhead, nowTr - lastFrameTimestamp);
+                  lastFrameTimestamp = nowTr;
                   if (
                     nowTr - lastPlayheadUpdateRef.current >=
                     editingFrameDuration
@@ -6542,25 +6709,11 @@ export const Preview: React.FC = () => {
                     lastPlayheadUpdateRef.current = nowTr;
                     setPlayheadPosition(currentPlayhead);
                   }
-                  const elapsedTr = nowTr - lastFrameTimestamp;
-                  const targetTimeTr = frameDuration / rateRef.current;
-                  const delayTr = Math.max(0, targetTimeTr - elapsedTr);
-                  lastFrameTimestamp = nowTr;
                   isProcessingFrame = false;
                   if (isActive) {
-                    if (delayTr > 0) {
-                      setTimeout(() => {
-                        if (isActive) {
-                          animationRef.current = requestAnimationFrame(
-                            processMultiTrackFrame,
-                          );
-                        }
-                      }, delayTr);
-                    } else {
-                      animationRef.current = requestAnimationFrame(
-                        processMultiTrackFrame,
-                      );
-                    }
+                    animationRef.current = requestAnimationFrame(
+                      processMultiTrackFrame,
+                    );
                   }
                   return;
                 } catch (error) {
@@ -6576,14 +6729,6 @@ export const Preview: React.FC = () => {
                 preparedA?.cleanup();
                 preparedB?.cleanup();
               }
-            }
-          }
-
-          const activeClipIds = new Set(activeClips.map((c) => c.clip.id));
-          for (const [clipId, resources] of playbackResourcesRef.current) {
-            if (!activeClipIds.has(clipId)) {
-              resources.input[Symbol.dispose]?.();
-              playbackResourcesRef.current.delete(clipId);
             }
           }
 
@@ -6973,86 +7118,63 @@ export const Preview: React.FC = () => {
               });
             }
 
-            const activeSubtitles = getActiveSubtitles(
-              allSubtitlesRef.current,
-              currentPlayhead,
-            );
-            for (const subtitle of activeSubtitles) {
-              renderSubtitleToCanvas(
-                ctx,
-                subtitle,
-                canvas.width,
-                canvas.height,
-                currentPlayhead,
-              );
-            }
-
+            const hasGraphics =
+              currentTextClips.length > 0 ||
+              currentShapeClips.length > 0 ||
+              hasActiveMotionInstances(currentPlayhead);
+            heldPicture =
+              !hasGraphics &&
+              !transitionInfoMulti &&
+              validFrames.length === activeClips.length
+                ? { time: currentPlayhead, clipIds: activeClipIds }
+                : null;
             mainCtx.drawImage(offscreenCanvasRef.current!, 0, 0);
+          } else if (
+            !transitionInfoMulti &&
+            canHoldLayerFrame(heldPicture, currentPlayhead, activeClipIds)
+          ) {
+            mainCtx.drawImage(offscreenCanvasRef.current!, 0, 0);
+          } else {
+            heldPicture = null;
+            fillPreviewBackground(mainCtx, currentPlayhead, canvas.width, canvas.height);
+          }
 
-            try {
-              lastGoodFrameRef.current?.close();
-              lastGoodFrameRef.current = await createImageBitmap(offscreenCanvasRef.current!);
-            } catch {}
-          } else if (lastGoodFrameRef.current) {
-            ctx.drawImage(
-              lastGoodFrameRef.current,
-              0,
-              0,
+          // Always draw subtitles on mainCtx once so held offscreen pictures never bake stale captions.
+          const activeSubtitles = getActiveSubtitles(
+            allSubtitlesRef.current,
+            currentPlayhead,
+          );
+          for (const subtitle of activeSubtitles) {
+            renderSubtitleToCanvas(
+              mainCtx,
+              subtitle,
               canvas.width,
               canvas.height,
-            );
-
-            const activeSubtitles = getActiveSubtitles(
-              allSubtitlesRef.current,
               currentPlayhead,
             );
-            for (const subtitle of activeSubtitles) {
-              renderSubtitleToCanvas(
-                ctx,
-                subtitle,
-                canvas.width,
-                canvas.height,
-                currentPlayhead,
-              );
-            }
-
-            mainCtx.drawImage(offscreenCanvasRef.current!, 0, 0);
           }
 
           frameCount++;
-          presentCadence.presented(performance.now(), rateRef.current);
+          lastLiveFrame = liveFrame;
+          const nowLive = performance.now();
+          presentCadence.presented(nowLive, rateRef.current);
           markFramePainted();
           masterClock.reportVideoTime(currentPlayhead);
-          const now = performance.now();
-          const elapsed = now - lastFrameTimestamp;
           renderCacheService.logFrame(currentPlayhead, "live");
-          renderCacheService.recordLiveFrameInterval(currentPlayhead, elapsed);
-          const targetTime = frameDuration / rateRef.current;
-
-          const delay = Math.max(0, targetTime - elapsed);
-          lastFrameTimestamp = now;
+          renderCacheService.recordLiveFrameInterval(currentPlayhead, nowLive - lastFrameTimestamp);
+          lastFrameTimestamp = nowLive;
 
           isProcessingFrame = false;
 
           if (isActive) {
-            if (delay > 0) {
-              setTimeout(() => {
-                if (isActive) {
-                  animationRef.current = requestAnimationFrame(
-                    processMultiTrackFrame,
-                  );
-                }
-              }, delay);
-            } else {
-              animationRef.current = requestAnimationFrame(
-                processMultiTrackFrame,
-              );
-            }
+            animationRef.current = requestAnimationFrame(
+              processMultiTrackFrame,
+            );
           }
         } catch (error) {
           isProcessingFrame = false;
           console.error("[Preview] Multi-track frame error:", error);
-          cleanupPlaybackResources();
+          cleanupSessionPlayback();
           pause();
         }
       };
@@ -7080,14 +7202,7 @@ export const Preview: React.FC = () => {
           console.warn(
             `[Preview] Playback frame stalled ${stall.stalledMs} ms (${stall.kind ?? "frame-hang"}) waiting on "${stall.stage}" at ${stall.atPlayhead.toFixed(2)} s; rebuilding the layer decoders and restarting the frame loop`,
           );
-          for (const [, resource] of playbackResourcesRef.current) {
-            try {
-              resource.input[Symbol.dispose]?.();
-            } catch {
-              // Already closed.
-            }
-          }
-          playbackResourcesRef.current = new Map();
+          releaseAllSessionDecoders();
           isProcessingFrame = false;
           animationRef.current = requestAnimationFrame(processMultiTrackFrame);
         },
@@ -7097,7 +7212,7 @@ export const Preview: React.FC = () => {
           );
           isProcessingFrame = false;
           stopWatchdog();
-          cleanupPlaybackResources();
+          cleanupSessionPlayback();
           cleanupAudioResources();
           masterClock.pause();
           pause();
@@ -7255,6 +7370,7 @@ export const Preview: React.FC = () => {
         URL.revokeObjectURL(videoUrlRef.current);
         videoUrlRef.current = null;
       }
+      releaseAllSessionDecoders();
       masterClock.pause();
       cleanupAudioResources();
     };
@@ -8977,24 +9093,29 @@ export const Preview: React.FC = () => {
         <PreviewTransportControls duration={actualEndTime} frameRate={settings.frameRate} playing={isPlaying}
           lockedReason={playbackLockedReason} exporting={exportState.isExporting} onTogglePlayback={togglePlayback} />
         <div data-preview-tools className="flex gap-1.5 items-center">
-          <ShadcnButton variant="ghost" size="icon-sm" data-clip-pro-only="true" title={t("Loop {0} to {1} • I: mark start • O: mark end • Shift+L: toggle", [formatFrameTimecode(previewLoopRange?.start ?? 0, settings.frameRate), formatFrameTimecode(previewLoopRange?.end ?? 0, settings.frameRate)])} aria-pressed={loopEnabled} onClick={handleToggleLoop} type="button" aria-label={loopEnabled ? t("Disable preview loop") : t("Enable preview loop")} disabled={(actualEndTime <= 0 || exportState.isExporting)} className={cn("inline-flex shrink-0 items-center justify-center rounded-[7px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50", "h-7 w-7", "bg-transparent text-fg-muted hover:bg-bg-2 hover:text-fg", `w-[34px] h-[34px] grid place-items-center rounded-[7px] transition-colors ${loopEnabled ? "bg-accent/15 text-accent" : "bg-bg-2 text-fg-2 hover:bg-bg-3 hover:text-fg"}`)}>
-            {<PreviewTransportIcon name="loop" size={16} strokeWidth={1.8} />}
-          </ShadcnButton>
-          <ShadcnButton variant="ghost" size="icon-sm" onClick={() => setIsMuted(!userMuted)} type="button" data-preview-muted={isMuted} aria-label={isMuted ? t("Unmute") : t("Mute")} title={isMuted ? t("Unmute") : t("Mute")} className={cn("inline-flex shrink-0 items-center justify-center rounded-[7px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50", "h-7 w-7", "bg-transparent text-fg-muted hover:bg-bg-2 hover:text-fg", `w-[34px] h-[34px] grid place-items-center rounded-[7px] transition-colors ${
-              isMuted
-                ? "bg-bg-2 text-status-error"
-                : "bg-bg-2 text-fg-2 hover:text-fg hover:bg-bg-3"
-            }`)}>
-            {isMuted ? <VolumeX size={16} /> : <PreviewTransportIcon name="volume" size={16} strokeWidth={1.8} />}
-          </ShadcnButton>
-
-          <ShadcnButton variant="ghost" size="icon-sm" data-preview-fullscreen aria-pressed={isFullscreen} onClick={handleFullscreen} type="button" aria-label={isFullscreen ? t("Exit Full Screen") : t("Full Screen")} title={isFullscreen ? t("Exit Full Screen") : t("Full Screen")} className={cn("inline-flex shrink-0 items-center justify-center rounded-[7px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50", "h-7 w-7", "bg-transparent text-fg-muted hover:bg-bg-2 hover:text-fg", `w-[34px] h-[34px] grid place-items-center rounded-[7px] transition-colors ${
-              isFullscreen
-                ? "bg-accent-soft text-accent"
-                : "bg-bg-2 text-fg-2 hover:text-fg hover:bg-bg-3"
-            }`)}>
-            {<PreviewTransportIcon name="fullscreen" size={16} strokeWidth={1.8} />}
-          </ShadcnButton>
+          <ClipTooltip label={t("Loop {0} to {1} • I: mark start • O: mark end • Shift+L: toggle", [formatFrameTimecode(previewLoopRange?.start ?? 0, settings.frameRate), formatFrameTimecode(previewLoopRange?.end ?? 0, settings.frameRate)])} side="top" disabled={actualEndTime <= 0 || exportState.isExporting} proOnly>
+            <ShadcnButton variant="ghost" size="icon-sm" data-clip-pro-only="true" data-tooltip={t("Loop {0} to {1} • I: mark start • O: mark end • Shift+L: toggle", [formatFrameTimecode(previewLoopRange?.start ?? 0, settings.frameRate), formatFrameTimecode(previewLoopRange?.end ?? 0, settings.frameRate)])} aria-pressed={loopEnabled} onClick={handleToggleLoop} type="button" aria-label={loopEnabled ? t("Disable preview loop") : t("Enable preview loop")} disabled={(actualEndTime <= 0 || exportState.isExporting)} className={cn("inline-flex shrink-0 items-center justify-center rounded-[7px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50", "h-7 w-7", "bg-transparent text-fg-muted hover:bg-bg-2 hover:text-fg", `w-[34px] h-[34px] grid place-items-center rounded-[7px] transition-colors ${loopEnabled ? "bg-accent/15 text-accent" : "bg-bg-2 text-fg-2 hover:bg-bg-3 hover:text-fg"}`)}>
+              {<PreviewTransportIcon name="loop" size={16} strokeWidth={1.8} />}
+            </ShadcnButton>
+          </ClipTooltip>
+          <ClipTooltip label={isMuted ? t("Unmute") : t("Mute")} side="top">
+            <ShadcnButton variant="ghost" size="icon-sm" onClick={() => setIsMuted(!userMuted)} type="button" data-preview-muted={isMuted} data-tooltip={isMuted ? t("Unmute") : t("Mute")} aria-label={isMuted ? t("Unmute") : t("Mute")} className={cn("inline-flex shrink-0 items-center justify-center rounded-[7px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50", "h-7 w-7", "bg-transparent text-fg-muted hover:bg-bg-2 hover:text-fg", `w-[34px] h-[34px] grid place-items-center rounded-[7px] transition-colors ${
+                isMuted
+                  ? "bg-bg-2 text-status-error"
+                  : "bg-bg-2 text-fg-2 hover:text-fg hover:bg-bg-3"
+              }`)}>
+              {isMuted ? <VolumeX size={16} /> : <PreviewTransportIcon name="volume" size={16} strokeWidth={1.8} />}
+            </ShadcnButton>
+          </ClipTooltip>
+          <ClipTooltip label={isFullscreen ? t("Exit Full Screen") : t("Full Screen")} side="top">
+            <ShadcnButton variant="ghost" size="icon-sm" data-preview-fullscreen aria-pressed={isFullscreen} onClick={handleFullscreen} type="button" data-tooltip={isFullscreen ? t("Exit Full Screen") : t("Full Screen")} aria-label={isFullscreen ? t("Exit Full Screen") : t("Full Screen")} className={cn("inline-flex shrink-0 items-center justify-center rounded-[7px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50", "h-7 w-7", "bg-transparent text-fg-muted hover:bg-bg-2 hover:text-fg", `w-[34px] h-[34px] grid place-items-center rounded-[7px] transition-colors ${
+                isFullscreen
+                  ? "bg-accent-soft text-accent"
+                  : "bg-bg-2 text-fg-2 hover:text-fg hover:bg-bg-3"
+              }`)}>
+              {<PreviewTransportIcon name="fullscreen" size={16} strokeWidth={1.8} />}
+            </ShadcnButton>
+          </ClipTooltip>
 
         </div>
         </div>

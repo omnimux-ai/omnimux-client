@@ -341,6 +341,11 @@ jobs:
       - name: Agent tool context budget ratchet
         run: node scripts/test-agent-tools.mjs --budget
 
+      - name: Agent tool contract, mutated-catalog, boundary & cross-plugin media gates
+        run: |
+          node --test scripts/test-agent-tools.test.mjs
+          node --test tests/integration/cross-plugin-media-matrix.test.mjs
+
       # verify-plugin-load 在真实 Cordis 内加载每个插件（声明的 inject 由兄弟桩纤维提供），
       # 替代原静态 verify-dsh-contracts。插件单测见 plugin-tests 矩阵。
       - name: Plugin load check (Cordis runtime)

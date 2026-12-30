@@ -53,7 +53,7 @@ describe('workspace project binding (#2104)', { concurrency: 1 }, () => {
     rmSync(libraryRoot, { recursive: true, force: true });
   });
 
-  test('A2：同目录第二个画布 → 第二个创作页且激活页跟随', () => {
+  test('A2：同目录第二个画布 → 第二个创作页且不覆写共享 activePageId', () => {
     const libraryRoot = tmpDir();
     const workspaceDir = join(libraryRoot, '测试画布');
     mkdirSync(workspaceDir, { recursive: true });
@@ -75,7 +75,7 @@ describe('workspace project binding (#2104)', { concurrency: 1 }, () => {
       second.pages.map((page) => page.canvasWorkspaceId),
       ['ws_first', 'ws_second'],
     );
-    assert.equal(second.activePageId, second.pages[1].id);
+    assert.equal(second.activePageId, second.pages[0].id, '新增页面默认不抢占项目共享默认页');
 
     // 幂等：同一画布重复登记不再加页。
     const again = host.ensureWorkspaceProjectBound(projectStore, {

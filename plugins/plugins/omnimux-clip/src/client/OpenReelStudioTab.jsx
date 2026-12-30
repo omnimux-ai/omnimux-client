@@ -7,6 +7,7 @@ import { resetOpenReelRouter } from './openreel/web/hooks/use-router.ts'
 import { ClipEditorActions, EditorOpening, EditorSyncNotice, useEditorInert, useEditorSeat } from './live/EditorSeat.jsx'
 import { injectClipStyles } from './styles.js'
 import { useClipUiMode } from './simple-mode/uiModeStore.js'
+import { useHostNonFullscreenSplit } from './useHostNonFullscreenSplit.js'
 import { ClipErrorBoundary } from './ClipStage.jsx'
 import './openreel/web/index.css'
 import './theme/dsw-map.css'
@@ -271,6 +272,7 @@ export function OpenReelStudioTab({ t, scope, tab, sessionId: propSessionId, loc
 
   const editorRootRef = useEditorInert(view.resolving)
   const { mode: uiMode } = useClipUiMode()
+  const nonFullscreenSplit = useHostNonFullscreenSplit()
   const editing = view.phase === 'editing'
   const welcome = view.phase === 'welcome'
   const active = visible && (editing || welcome && showWelcome)
@@ -286,6 +288,7 @@ export function OpenReelStudioTab({ t, scope, tab, sessionId: propSessionId, loc
   return (
     <div className="openreel-studio-root omnimux-clip-studio-entry" aria-hidden={!visible || undefined} ref={root}
       data-visible={visible ? 'true' : 'false'} data-clip-mode="standalone" data-clip-ui-mode={uiMode}
+      data-clip-non-fullscreen={nonFullscreenSplit ? 'true' : undefined}
       data-clip-editing={editing ? 'true' : 'false'} data-clip-project-id={view.projectId}
       data-clip-session-id={sessionId}>
       <div className="openreel-studio-hostbar">

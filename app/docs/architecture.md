@@ -91,15 +91,15 @@ DSH 上游的远程 Office 预览、朗读、自动恢复会话、连接器设�
 
 上游推荐卡片仍可安装官方连接器。如果安装失败后卡片提示前往「连接器」标签，可在原卡片重试，或从「插件 → Beta 插件 → 更多」进入对应连接器的安装页。
 
-### 内置 Office 技能分发边界
+### 内置 Office 技能与预览边界
 
-活跃桌面壳 `dsh-desktop-next` 默认不随包分发上游 Office 技能与文档预览原生依赖（原曾保留上游默认挂载的旧壳 `dsh-plugin-desktop` 已随 `0.2.1-rc.3` 退役移除）：
+活跃桌面壳 `dsh-desktop-next` 启用并随包分发 DSH 内置的 Office 转换预览与办公技能（按目标平台/架构仅保留单一原生引擎）：
 
 | 桌面壳 | DSH 基线 | 上游 Office 技能（`@deepseek-ai/dsh-skill-office` 7 项：`office`、`office-docx`、`office-pptx`、`office-xlsx`、`office-export-pdf`、`office-render`、`office-recalculate`） | 原因与配置位置 |
 |---|---|---|---|
-| `app/dsh-desktop-next`（唯一活跃发布壳） | `0.4.0-rc.1` | **不随包分发**（默认禁用） | 出于安装包体积权衡：Office 预览依赖 `@deepseek-ai/libreoffice-kit-*`（双架构原生二进制约 305 MB）。在 [`cordis.patch.yml`](../dsh-desktop-next/cordis.patch.yml) 中显式禁用 `office-kit` 与 `skill-office`，并由 [`runtime-file-policy.ts`](../dsh-desktop-next/scripts/runtime-file-policy.ts) 在打包阶段排除 `@deepseek-ai/dsh-skill-office`、`@deepseek-ai/dsh-office-kit`、`@deepseek-ai/dsh-tool-office` 与 `@deepseek-ai/libreoffice-kit-*`（由 `dsh-desktop-next/tests/payload-exclusions.spec.ts` 锁定配对）。 |
+| `app/dsh-desktop-next`（唯一活跃发布壳） | `0.4.0-rc.1` | **随包启用**（单目标引擎） | 保留高保真 Word / PPT / Office PDF 转换预览与内置办公技能。[`cordis.patch.yml`](../dsh-desktop-next/cordis.patch.yml) 不再禁用 `office-kit` 与 `skill-office`；[`runtime-file-policy.ts`](../dsh-desktop-next/scripts/runtime-file-policy.ts) 按目标平台与 CPU 架构仅保留匹配的 `@deepseek-ai/libreoffice-kit-*` 引擎，并由 `prepare-pack.ts` 解包供原生子进程调用（[`payload-exclusions.spec.ts`](../dsh-desktop-next/tests/payload-exclusions.spec.ts) 锁定边界）。实验性 `office-frame-forwarding-bundle` 仍保持排除。 |
 
-所有产品插件严禁自行复制上述 7 个上游 Office 技能 slug（由 `plugins/scripts/verify-skill-hygiene.mjs` 强制拦截）。在 `dsh-desktop-next` 中如需处理 `.docx` / `.xlsx` / `.pptx`，用户可使用内置 Python/Node 依赖或通过 DSH Terminal 按需安装社区/个人技能。
+所有产品插件严禁自行复制上述 7 个上游 Office 技能 slug（由 `plugins/scripts/verify-skill-hygiene.mjs` 强制拦截）；`src/host/index.ts` 在随包运行时就绪时把 `skill-office.pythonEnvironment` 指向 `workspace-dependencies`。
 
 ## 稳定版更新与隔离恢复
 

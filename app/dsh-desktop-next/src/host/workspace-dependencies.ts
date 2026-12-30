@@ -42,8 +42,9 @@ export function resolveWorkspaceDependenciesConfig(runtimeDir: string, source: s
 
 /**
  * Offer the bundled Python, Node.js and pnpm payload through `load_workspace_dependencies`.
- * Office skills are not mounted: this release line does not ship the Office feature, and
- * `scripts/runtime-file-policy.ts` keeps its packages out of the payload.
+ * Office skills are mounted separately by `dsh-web-app`'s `skill-office` row from the
+ * unpacked `@deepseek-ai/dsh-skill-office` package, and `src/host/index.ts` points its
+ * `pythonEnvironment` at this runtime when prepared.
  * @param ctx - Profile scope; the tool declares its own service requirements.
  * @param config - Bundled payload source and installation root.
  */
