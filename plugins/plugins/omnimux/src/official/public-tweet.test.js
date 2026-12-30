@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { it } from 'node:test'
+import { isLosslessJson } from '../../lib/host-kit.js'
 import { fetchPublicTweet } from './public-tweet.js'
 import { fetchSocialData } from './social-data.js'
 const post = { id_str: '12345', text: 'mixed post', mediaDetails: [
@@ -77,4 +78,116 @@ it('prefers full note_tweet text over truncated tweet text', async () => {
  const data = await fetchPublicTweet('246810', { fetcher: async () => ({ ok: true, json: async () => noteTweet }) })
  assert.equal(data.text, longBody)
  assert.equal(data.full_text, longBody)
+})
+
+it('returns lossless JSON without undefined or non-finite fields across photo, text, article, and video duration variants', async () => {
+  const cases = [
+    {
+      name: 'photo-only without text',
+      payload: {
+        id_str: '100001',
+        mediaDetails: [{ type: 'photo', media_url_https: 'https://pbs.twimg.com/photo.jpg' }],
+      },
+      absentKeys: ['text', 'duration'],
+      expectedDuration: undefined,
+    },
+    {
+      name: 'text-only',
+      payload: { id_str: '100002', text: 'hello' },
+      absentKeys: ['duration'],
+      expectedDuration: undefined,
+    },
+    {
+      name: 'article with title only',
+      payload: { id_str: '100003', text: '', article: { title: 'Only Title' } },
+      absentKeys: ['excerpt', 'duration'],
+      expectedDuration: undefined,
+    },
+    {
+      name: 'article with excerpt only',
+      payload: { id_str: '100004', text: '', article: { preview_text: 'Only Excerpt' } },
+      absentKeys: ['title', 'duration'],
+      expectedDuration: undefined,
+    },
+    {
+      name: 'animated_gif without duration_millis',
+      payload: {
+        id_str: '100005',
+        text: 'gif post',
+        mediaDetails: [{
+          type: 'animated_gif',
+          media_url_https: 'https://pbs.twimg.com/thumb.jpg',
+          video_info: { variants: [{ content_type: 'video/mp4', url: 'https://video.twimg.com/g.mp4' }] },
+        }],
+      },
+      absentKeys: ['duration'],
+      expectedDuration: undefined,
+    },
+    ...['bad', Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, true, null, ''].map((raw, idx) => ({
+      name: `video with invalid duration_millis (${String(raw)})`,
+      payload: {
+        id_str: String(100010 + idx),
+        text: 'vid post',
+        mediaDetails: [{
+          type: 'video',
+          media_url_https: 'https://pbs.twimg.com/thumb.jpg',
+          video_info: {
+            duration_millis: raw,
+            variants: [{ content_type: 'video/mp4', url: 'https://video.twimg.com/v.mp4' }],
+          },
+        }],
+      },
+      absentKeys: ['duration'],
+      expectedDuration: undefined,
+    })),
+    {
+      name: 'video with negative zero duration_millis',
+      payload: {
+        id_str: '100020',
+        text: 'vid zero',
+        mediaDetails: [{
+          type: 'video',
+          media_url_https: 'https://pbs.twimg.com/thumb.jpg',
+          video_info: {
+            duration_millis: -0,
+            variants: [{ content_type: 'video/mp4', url: 'https://video.twimg.com/v.mp4' }],
+          },
+        }],
+      },
+      absentKeys: [],
+      expectedDuration: 0,
+    },
+    {
+      name: 'video with positive duration_millis',
+      payload: {
+        id_str: '100021',
+        text: 'vid ok',
+        mediaDetails: [{
+          type: 'video',
+          media_url_https: 'https://pbs.twimg.com/thumb.jpg',
+          video_info: {
+            duration_millis: 12000,
+            variants: [{ content_type: 'video/mp4', url: 'https://video.twimg.com/v.mp4' }],
+          },
+        }],
+      },
+      absentKeys: [],
+      expectedDuration: 12,
+    },
+  ]
+
+  for (const item of cases) {
+    const result = await fetchPublicTweet(item.payload.id_str, {
+      fetcher: async () => ({ ok: true, json: async () => item.payload }),
+    })
+    assert.equal(isLosslessJson(result), true, `${item.name} must return lossless JSON`)
+    for (const key of item.absentKeys) {
+      assert.equal(Object.hasOwn(result, key), false, `${item.name} must omit ${key}`)
+    }
+    if (item.expectedDuration === undefined) {
+      assert.equal(result.duration, undefined, item.name)
+    } else {
+      assert.equal(Object.is(result.duration, item.expectedDuration), true, `${item.name} duration`)
+    }
+  }
 })

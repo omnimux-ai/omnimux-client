@@ -1,3 +1,4 @@
+import { sanitizeLosslessJson } from '../../lib/host-kit.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 
 const HTTPS_URL_RE = /^https:\/\//
@@ -46,6 +47,16 @@ function extractNoteTweetText(data) {
   ])
 }
 
+function toLosslessDurationSeconds(rawMillis) {
+  const millis = typeof rawMillis === 'number'
+    ? rawMillis
+    : (typeof rawMillis === 'string' && rawMillis.trim() !== '' ? Number(rawMillis) : Number.NaN)
+  if (!Number.isFinite(millis)) return undefined
+  const seconds = millis / 1000
+  if (!Number.isFinite(seconds)) return undefined
+  return Object.is(seconds, -0) ? 0 : seconds
+}
+
 /**
  * Read X's public embed data without credentials. Only the requested post's own
  * attachments are returned; quoted posts and card previews are separate works.
@@ -84,21 +95,22 @@ export async function fetchPublicTweet(id, options = {}) {
       throw new Error('public post has no content')
     }
     const images = details.filter((item) => item?.type === 'photo').map((item) => item.media_url_https).filter(Boolean)
-    return {
+    const duration = toLosslessDurationSeconds(videos[0]?.video_info?.duration_millis)
+    return sanitizeLosslessJson({
       ...data,
-      text: resolvedText || data.text,
+      ...(resolvedText ? { text: resolvedText } : {}),
       ...(noteText ? { full_text: noteText } : {}),
       ...(article ? {
         article,
         content_shape: 'article',
-        title: article.title || undefined,
-        excerpt: article.excerpt || undefined,
+        ...(article.title ? { title: article.title } : {}),
+        ...(article.excerpt ? { excerpt: article.excerpt } : {}),
       } : {}),
       media: { video: videos },
       images,
       cover_url: article?.cover_url || videos[0]?.media_url_https || images[0] || '',
-      duration: videos[0]?.video_info?.duration_millis != null ? videos[0].video_info.duration_millis / 1000 : undefined,
-    }
+      ...(duration !== undefined ? { duration } : {}),
+    }, { nullishFallback: {} })
   } catch (cause) {
     if (options.signal?.aborted) options.signal.throwIfAborted()
     throw new OmnimuxError('omnimux-request-failed', '推特公开素材暂时无法读取', { cause })
