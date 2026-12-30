@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import type { CropRect } from '../../../../shared/imageTools/cropMath.ts';
 import type { AnnotationItem } from '../../../../shared/imageTools/annotateModel.ts';
 import type { ImageToolId, ImageToolMode, ResolvedImageEditModel } from '../../../../shared/imageTools/types.ts';
+import type { GridSplitConfirmPayload } from './ImageGridSplitOverlay';
 import { CustomizeToolbarModal } from './CustomizeToolbarModal';
 import { ImageLightboxModal } from './ImageLightboxModal';
 import { MultiAnglePanel } from './MultiAnglePanel';
@@ -27,6 +28,8 @@ export interface ImageToolsOverlayHostProps {
   onSavePins: (nextIds: ImageToolId[]) => void;
   onApplyCrop?: (rect: CropRect) => void;
   onSaveAnnotate?: (items: AnnotationItem[]) => void;
+  gridSplitSpec?: { rows: number; cols: number } | null;
+  onConfirmGridSplit?: (payload: GridSplitConfirmPayload) => void;
   onSubmitMultiAngle?: (payload: { prompt: string; model: ResolvedImageEditModel }) => void;
   onSubmitRelight?: (payload: { prompt: string; model: ResolvedImageEditModel }) => void;
   onSubmitEmotion?: (payload: { prompt: string; model: ResolvedImageEditModel }) => void;

@@ -2378,3 +2378,117 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+/* ==================== 宫格切分原地选格与操作胶囊 ==================== */
+
+.wf-imgtool-gridsplit-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  display: grid;
+  gap: 4px;
+  padding: 4px;
+  background: color-mix(in srgb, var(--wb-bg-canvas) 62%, transparent);
+}
+
+.wf-imgtool-gridsplit-cell {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 10px;
+  border: 2px solid color-mix(in srgb, var(--dsw-alias-label-primary, var(--wb-text-primary)) 18%, transparent);
+  background: color-mix(in srgb, var(--wb-bg-canvas) 48%, transparent);
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.wf-imgtool-gridsplit-cell:hover {
+  border-color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+}
+
+.wf-imgtool-gridsplit-cell--on {
+  border-color: var(--dsw-alias-state-done-primary, var(--wb-brand-indigo));
+  background: transparent;
+}
+
+.wf-imgtool-gridsplit-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  corner-shape: round;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--dsw-alias-border-l2, var(--wb-border-strong));
+  background: var(--dsw-alias-bg-elevated, var(--wb-surface-elevated));
+  color: var(--dsw-alias-label-primary-foreground, var(--wb-surface));
+}
+
+.wf-imgtool-gridsplit-cell--on .wf-imgtool-gridsplit-badge {
+  border-color: var(--dsw-alias-state-done-primary, var(--wb-brand-indigo));
+  background: var(--dsw-alias-state-done-primary, var(--wb-brand-indigo));
+}
+
+.wf-imgtool-gridsplit-bar {
+  gap: 6px;
+  padding: 6px 10px;
+}
+
+.wf-imgtool-gridsplit-close,
+.wf-imgtool-gridsplit-count {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wf-imgtool-gridsplit-count {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary, var(--wb-text-secondary));
+  font-variant-numeric: tabular-nums;
+  padding: 0 4px;
+}
+
+.wf-imgtool-gridsplit-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.wf-imgtool-gridsplit-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 168px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-elevated, var(--wb-surface-elevated));
+  border: 1px solid var(--dsw-alias-border-l2, var(--wb-border));
+  box-shadow: var(--wb-shadow-pop);
+  z-index: 40;
+}
+
+.wf-imgtool-gridsplit-menu-item {
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wf-imgtool-gridsplit-menu-item:hover {
+  background: var(--dsw-alias-interactive-bg-hover, var(--wb-pill-hover));
+}

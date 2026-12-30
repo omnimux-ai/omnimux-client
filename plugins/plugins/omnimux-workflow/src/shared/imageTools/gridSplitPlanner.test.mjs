@@ -105,3 +105,71 @@ test('planGridSplitDownstream scopes collisions to parentGroupId and reads node.
   assert.equal(plan.addNodes[0].position.y, 0, 'unrelated group node must not shift placement');
   assert.ok(plan.addNodes.every((n) => n.parentId === 'grp_1'));
 });
+
+test('planGridSplitDownstream filters selectedIndices and returns empty plan when none selected', () => {
+  const empty = planGridSplitDownstream({
+    sourceNodeId: 'src',
+    sourcePosition: { x: 0, y: 0 },
+    sourceNodeWidth: 350,
+    baseLabel: 'Grid',
+    imageWidth: 800,
+    imageHeight: 800,
+    rows: 2,
+    cols: 2,
+    selectedIndices: [],
+    currentNodes: [],
+  });
+  assert.equal(empty.tiles.length, 0);
+  assert.equal(empty.addNodes.length, 0);
+  assert.equal(empty.addEdges.length, 0);
+
+  const subset = planGridSplitDownstream({
+    sourceNodeId: 'src',
+    sourcePosition: { x: 0, y: 0 },
+    sourceNodeWidth: 350,
+    baseLabel: 'Grid',
+    imageWidth: 800,
+    imageHeight: 800,
+    rows: 2,
+    cols: 2,
+    selectedIndices: [3, 1, 1, 99],
+    currentNodes: [],
+    createNodeId: (r, c) => `sub_${r}_${c}`,
+  });
+  assert.deepEqual(subset.tiles.map((t) => t.index), [1, 3]);
+  assert.equal(subset.addNodes.length, 2);
+  assert.equal(subset.addEdges.length, 2);
+  assert.equal(subset.addNodes[0].position.x, subset.addNodes[1].position.x);
+  assert.ok(subset.addNodes[1].position.y > subset.addNodes[0].position.y);
+});
+
+test('planGridSplitDownstream wraps selected tiles in a parent group node before children when createGroup is true', () => {
+  const grouped = planGridSplitDownstream({
+    sourceNodeId: 'src',
+    sourcePosition: { x: 0, y: 0 },
+    sourceNodeWidth: 350,
+    baseLabel: 'Board',
+    groupTitle: '分镜组',
+    createGroup: true,
+    selectedIndices: [0, 1, 2],
+    imageWidth: 900,
+    imageHeight: 900,
+    rows: 2,
+    cols: 2,
+    currentNodes: [],
+    createNodeId: (r, c) => `g_${r}_${c}`,
+    createGroupId: () => 'grp_storyboard_1',
+  });
+  assert.equal(grouped.groupId, 'grp_storyboard_1');
+  assert.equal(grouped.addNodes.length, 4);
+  const groupNode = grouped.addNodes[0];
+  assert.equal(groupNode.type, 'group');
+  assert.equal(groupNode.id, 'grp_storyboard_1');
+  assert.equal(groupNode.data.title, '分镜组');
+  assert.deepEqual(groupNode.data.nodeIds, ['g_0_0', 'g_0_1', 'g_1_0']);
+  for (const child of grouped.addNodes.slice(1)) {
+    assert.equal(child.parentId, 'grp_storyboard_1');
+    assert.equal(child.extent, 'parent');
+    assert.ok(child.position.x >= 0 && child.position.y >= 0);
+  }
+});
