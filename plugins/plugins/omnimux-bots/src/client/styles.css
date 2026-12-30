@@ -803,7 +803,7 @@ body[data-ds-dark-theme] .omx-avatar .av-rig {
 }
 .omx-avatar[data-state='idle']:not([data-compact='true']) .av-eye-blink,
 .omx-avatar[data-state='waitingApproval']:not([data-compact='true']) .av-eye-blink {
-  animation: omx-wool-blink var(--omx-blink-dur, 7.6s) ease-in-out var(--omx-blink-delay, 0s) infinite;
+  animation: omx-wool-blink var(--omnimux-bots-blink-dur, 7.6s) ease-in-out var(--omnimux-bots-blink-delay, 0s) infinite;
 }
 .omx-avatar[data-state='running']:not([data-compact='true']) .av-rig {
   animation: omx-wool-breath 2.6s ease-in-out infinite;

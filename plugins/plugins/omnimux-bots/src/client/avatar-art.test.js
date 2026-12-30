@@ -132,7 +132,7 @@ test('two avatars on one page never share a clip-path id', () => {
   assert.equal(ids.length, 0)
   assert.match(html, /data-wool-variant="classic"/)
   assert.match(html, /data-wool-variant="cat"/)
-  const durations = [...html.matchAll(/--omx-blink-dur:([\d.]+s)/g)].map(m => m[1])
+  const durations = [...html.matchAll(/--omnimux-bots-blink-dur:([\d.]+s)/g)].map(m => m[1])
   assert.equal(durations.length, 2)
 })
 

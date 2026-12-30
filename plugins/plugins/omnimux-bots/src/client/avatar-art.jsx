@@ -198,8 +198,8 @@ export function BotAvatar({
   const blinkVars = useMemo(() => {
     const hash = fnv1a32(String(bot?.id ?? woolVariant))
     return {
-      '--omx-blink-dur': `${(6.0 + (hash % 40) / 10).toFixed(1)}s`,
-      '--omx-blink-delay': `${(-((hash >>> 8) % 60) / 10).toFixed(1)}s`,
+      '--omnimux-bots-blink-dur': `${(6.0 + (hash % 40) / 10).toFixed(1)}s`,
+      '--omnimux-bots-blink-delay': `${(-((hash >>> 8) % 60) / 10).toFixed(1)}s`,
     }
   }, [bot?.id, woolVariant])
 
