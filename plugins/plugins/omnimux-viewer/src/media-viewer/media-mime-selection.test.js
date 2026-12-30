@@ -68,9 +68,9 @@ async function withProduction({ kind = 'image', assets = [], limits = {} }, run)
     await act(async () => { mounted.render(React.createElement(production.MediaViewerComposer, { initialMode: kind === 'image' ? 'image' : 'video', onDirectSubmit: value => submissions.push(value) })); });
     const click = async selector => { const target = document.querySelector(selector); assert.ok(target, selector); await act(async () => target.click()); };
     const setPrompt = async value => {
-      const target = document.querySelector('textarea'); assert.ok(target);
-      await act(async () => { Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set.call(target, value); target.dispatchEvent(new dom.window.Event('input', { bubbles: true })); });
-      assert.equal(target.value, value);
+      const target = document.querySelector('.omx-mv-prompt-textarea'); assert.ok(target);
+      await act(async () => { target.textContent = value; target.dispatchEvent(new dom.window.Event('input', { bubbles: true })); });
+      assert.equal(target.textContent, value);
     };
     const open = async () => {
       await click('.omx-slot-btn');
@@ -82,7 +82,7 @@ async function withProduction({ kind = 'image', assets = [], limits = {} }, run)
       const target = [...document.querySelectorAll('.omx-ref-picker-asset-card')].find(value => value.getAttribute('aria-label') === asset.title); assert.ok(target, id);
       await act(async () => target.click());
     };
-    const snapshot = () => ({ prompt: document.querySelector('textarea').value, items: [...document.querySelectorAll('.omx-slot-card')].map(value => ({ url: value.querySelector('img,video')?.getAttribute('src') || null, html: value.outerHTML })) });
+    const snapshot = () => ({ prompt: document.querySelector('.omx-mv-prompt-textarea').textContent, items: [...document.querySelectorAll('.omx-slot-card')].map(value => ({ url: value.querySelector('img,video')?.getAttribute('src') || null, html: value.outerHTML })) });
     const uploadNative = async file => {
       const create = Object.getOwnPropertyDescriptor(URL, 'createObjectURL'), revoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
       const revoked = [];

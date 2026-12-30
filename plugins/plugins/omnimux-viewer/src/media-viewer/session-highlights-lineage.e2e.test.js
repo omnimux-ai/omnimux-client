@@ -769,12 +769,12 @@ test('E2E (Real Chromium): Highlights gallery, lineage drawer, View in chat, reu
     await new Promise((r) => setTimeout(r, 80));
     document.querySelector('[data-omx-action="reuse-prompt"]').click();
     await new Promise((r) => setTimeout(r, 120));
-    const textarea = document.querySelector('textarea.omx-mv-prompt-textarea');
+    const textarea = document.querySelector('.omx-mv-prompt-textarea');
     const stage = document.querySelector('.omx-mv-single-stage');
     return {
       inCanvasMode: Boolean(stage),
       maxH: stage?.style?.getPropertyValue('--omnimux-mv-stage-max-h') || '',
-      promptValue: textarea?.value || '',
+      promptValue: textarea?.textContent || '',
       downloadFilename: window.__e2eDownloadFilename,
       exportedHtml: window.__e2eExportedHtml,
     };

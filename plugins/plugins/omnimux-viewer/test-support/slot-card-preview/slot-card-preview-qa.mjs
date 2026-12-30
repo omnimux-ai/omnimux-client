@@ -756,8 +756,7 @@ export async function runSlotCardPreviewBrowserQa({ screenshotDir = null, eviden
     await waitFor(evaluate, 'document.querySelector(".omx-fp-overlay .omx-fp-composer-dock .omx-slot-card-media.is-previewable")', 'outer editor and pinned slot ready');
     await evaluate(`(() => {
       const ta = document.querySelector('.omx-fp-composer-dock .omx-mv-prompt-textarea');
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-      setter.call(ta, '保留我的修改草稿');
+      ta.textContent = '保留我的修改草稿';
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
     await wait(120);
@@ -782,7 +781,7 @@ export async function runSlotCardPreviewBrowserQa({ screenshotDir = null, eviden
       nestedOpen: Boolean(document.querySelector('.omx-fp-overlay--nested')),
       outerOpen: Boolean(document.querySelector('.omx-fp-overlay:not(.omx-fp-overlay--nested)')),
       outerTitle: document.querySelector('.omx-fp-overlay .omx-fp-doc-name')?.textContent || '',
-      outerDraft: document.querySelector('.omx-fp-composer-dock .omx-mv-prompt-textarea')?.value || '',
+      outerDraft: document.querySelector('.omx-fp-composer-dock .omx-mv-prompt-textarea')?.textContent || '',
     }))()`);
     await pressKey(send, 'Escape', 'Escape', 27);
     await waitFor(evaluate, '!document.querySelector(".omx-fp-overlay")', 'close outer editor');

@@ -487,7 +487,13 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
       if (!isElementShown(viewerRootRef.current)) return;
       const target = e.target;
       const tagName = target?.tagName;
-      if (tagName === 'INPUT' || tagName === 'TEXTAREA' || target?.isContentEditable) return;
+      if (
+        tagName === 'INPUT'
+        || tagName === 'TEXTAREA'
+        || target?.isContentEditable
+        || target?.getAttribute?.('contenteditable') === 'true'
+        || Boolean(target?.closest?.('[contenteditable="true"]'))
+      ) return;
       if (target?.closest?.('button, a, select, [role="button"], [role="dialog"], [role="menu"]')) return;
       if (thumbnailsList.length === 0) return;
       const currentIndex = thumbnailsList.findIndex((item) => item.id === activeItem?.id);

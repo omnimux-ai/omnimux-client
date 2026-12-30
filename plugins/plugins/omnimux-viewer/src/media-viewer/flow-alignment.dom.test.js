@@ -40,7 +40,7 @@ export { peekComposerPrefill, resetComposerPrefill } from '@omnimux/client-share
       name: 'same-react',
       setup(builder) {
         builder.onResolve({ filter: /^react$/ }, () => ({ path: 'react', external: true }));
-        builder.onResolve({ filter: /^react-dom\// }, (args) => ({ path: args.path, external: true }));
+        builder.onResolve({ filter: /^react-dom(?:\/|$)/ }, (args) => ({ path: args.path, external: true }));
         builder.onResolve({ filter: /^dsh-ui-kit$/ }, () => ({ path: 'dsh-ui-kit', namespace: 'kit-stub' }));
         builder.onLoad({ filter: /.*/, namespace: 'kit-stub' }, () => ({
           loader: 'js',
@@ -284,7 +284,7 @@ test('↑/↓ 在单图模式切换素材，输入框聚焦时不拦截', async 
     await keydown('ArrowDown');
     const after = document.querySelector('.omx-mv-display img').getAttribute('src');
     assert.notEqual(after, before);
-    const textarea = document.querySelector('textarea');
+    const textarea = document.querySelector('.omx-mv-prompt-textarea');
     textarea.focus();
     const focusedBefore = document.querySelector('.omx-mv-display img').getAttribute('src');
     await keydown('ArrowDown');

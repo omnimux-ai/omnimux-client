@@ -141,8 +141,7 @@ try {
   await ev(`(async () => {
     const ta = document.querySelector('.omx-mv-prompt-textarea');
     if (ta) {
-      const s = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-      s.call(ta, 'QA测试静音视频');
+      ta.textContent = 'QA测试静音视频';
       ta.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise(r => setTimeout(r, 400));
       const btn = document.querySelector('.omx-send-cta-btn');
@@ -154,7 +153,7 @@ try {
   const caps1 = await ev(`(() => {
     const btn = document.querySelector('.omx-send-cta-btn');
     const ta = document.querySelector('.omx-mv-prompt-textarea');
-    return { caps: window.__caps, disabled: btn?.disabled, prompt: ta?.value, notice: document.querySelector('.omx-slot-notice')?.textContent || null };
+    return { caps: window.__caps, disabled: btn?.disabled, prompt: ta?.textContent, notice: document.querySelector('.omx-slot-notice')?.textContent || null };
   })()`);
   const videoBody = (caps1.caps || []).find((c) => c.body && c.body.kind === 'video');
   assert('AC-3 sound:false reaches request body', videoBody?.body?.sound === false, { sound: videoBody?.body?.sound, reqN: (caps1.caps || []).length, disabled: caps1.disabled, prompt: caps1.prompt, notice: caps1.notice });
@@ -195,7 +194,7 @@ try {
   // === AC-1: 张数=2 提交 ===
   await ev(`(async () => {
     const ta = document.querySelector('.omx-mv-prompt-textarea');
-    if (ta) { const s = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; s.call(ta, 'QA测试批量两只猫'); ta.dispatchEvent(new Event('input', { bubbles: true })); }
+    if (ta) { ta.textContent = 'QA测试批量两只猫'; ta.dispatchEvent(new Event('input', { bubbles: true })); }
     await new Promise(r => setTimeout(r, 300));
     document.querySelector('.omx-send-cta-btn')?.click();
   })()`);

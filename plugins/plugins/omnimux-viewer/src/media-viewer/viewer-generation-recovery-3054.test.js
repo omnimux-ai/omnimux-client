@@ -6,6 +6,7 @@ import { runGenerationTask, resumePendingGenerations, resultUrl, canRetryGenerat
 import { serializeReferenceAssets, isAllowedReferenceUrl, makeBucketKey, activeOperation,
   deriveAdaptiveOperation, operationsOf, slotPlan } from './media-slot.js';
 import { describeGenerationFailure } from './generation-failure.js';
+import { buildSlotReferenceCandidates, compileSlotPromptForSubmit } from './prompt-token-compiler.js';
 
 // Integration regressions grounded in viewer-verify-3054.md; no browser/live-provider claim.
 function fakeFetch(sequence) {
@@ -213,7 +214,8 @@ async function composerSubmissionHarness({ materialize } = {}) {
     setPrompt: value => { draft = value; }, setUserPromptSuffix: value => { suffix = value; },
     onDirectSubmit: args => { const pending = submit(args); calls.pending.push(pending); return pending; },
     extraPromptHint: '',
-    makeBucketKey, activeOperation, deriveAdaptiveOperation, operationsOf, slotPlan, isAllowedReferenceUrl, ...refs };
+    makeBucketKey, activeOperation, deriveAdaptiveOperation, operationsOf, slotPlan, isAllowedReferenceUrl,
+    buildSlotReferenceCandidates, compileSlotPromptForSubmit, ...refs };
   const render = () => {
     const scope = { ...dependencies, prompt: draft };
     return new Function(...Object.keys(scope), `${body}; return handleSend;`)(...Object.values(scope));
