@@ -72,6 +72,7 @@ function errorGuidanceText(update: NextUpdateState, zh: boolean): string {
 export interface UpdateCornerStackViewProps {
   state: DesktopState
   ui: Pick<UpdateUiState, 'collapsed' | 'userInitiatedCycle' | 'autoDismissedCurrent'>
+    & Partial<Pick<UpdateUiState, 'settingsViewOpen' | 'settingsRun'>>
   language: string
   run(command: DesktopCommand): void
   onStartFromCard?(): void
@@ -96,7 +97,7 @@ export function UpdateCornerStackView({
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const showCard = Boolean(update && shouldShowUpdateCard(update, ui))
-  const showPostNotice = Boolean(update && !state.safeMode && update.justUpdatedFrom && update.mandatory !== true)
+  const showPostNotice = Boolean(update && !state.safeMode && !ui.settingsViewOpen && update.justUpdatedFrom && update.mandatory !== true)
   const isUserCurrent = Boolean(update && update.phase === 'current' && (update.userInitiated === true || ui.userInitiatedCycle))
 
   useEffect(() => {

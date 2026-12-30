@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { UPDATE_DELAY_PRESET_DAYS, type DesktopCommand, type DesktopState, type DesktopUpdateChannel, type DesktopUpdateMode } from '../desktop-contract.ts'
 import {
@@ -12,7 +12,7 @@ import {
   type NextUpdateState,
 } from '../update-state.ts'
 import { DesktopSettingsSelect } from './desktop-settings/controls.tsx'
-import { formatDelayedDate, formatDiagnosticDetails, setUpdateStartedInSettings } from './update-ui-store.ts'
+import { enterSettingsUpdatesView, formatDelayedDate, formatDiagnosticDetails, setUpdateStartedInSettings } from './update-ui-store.ts'
 
 const ONE_GIB = 1024 * 1024 * 1024
 const ONE_MIB = 1024 * 1024
@@ -107,6 +107,7 @@ export function NextUpdateSettings({ state, language, run }: { state: DesktopSta
   const [expandedErrorKey, setExpandedErrorKey] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => enterSettingsUpdatesView(), [])
   const showErrorDetail = errorKey !== null && expandedErrorKey === errorKey
   if (!update) return null
   const zh = language.toLowerCase().startsWith('zh')
@@ -378,6 +379,7 @@ export function NextUpdateSettings({ state, language, run }: { state: DesktopSta
           onChange={choice => {
             const parsed = Number(choice)
             if (Number.isInteger(parsed) && parsed !== activeDelay) {
+              setUpdateStartedInSettings(true)
               run({ type: 'set-update-delay', days: parsed })
             }
           }}
@@ -402,7 +404,10 @@ export function NextUpdateSettings({ state, language, run }: { state: DesktopSta
             aria-checked={activeChannel === option.value}
             disabled={state.safeMode || state.busy || update.phase === 'installing'}
             onClick={() => {
-              if (activeChannel !== option.value) run({ type: 'set-update-channel', channel: option.value })
+              if (activeChannel !== option.value) {
+                setUpdateStartedInSettings(true)
+                run({ type: 'set-update-channel', channel: option.value })
+              }
             }}
           >
             {option.label}
