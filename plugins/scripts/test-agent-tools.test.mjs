@@ -23,6 +23,12 @@ import {
   validateBaseline,
 } from './agent-tools-suite/budget.mjs';
 import { createMockToolContext } from './agent-tools-suite/mock-context.mjs';
+import { apply as applyOmnimux } from '../plugins/omnimux/src/index.js';
+import {
+  resetCurrentSnapshotResolver,
+  resolveReadOnlySnapshot,
+  setCurrentSnapshotResolver,
+} from '../plugins/omnimux/src/catalog/cloud/current.js';
 
 describe('DSH Agent Tools Unified Test Suite', async () => {
   const surfaces = await loadAllPluginSurfaces();
@@ -154,13 +160,6 @@ describe('DSH Agent Tools Unified Test Suite', async () => {
   });
 
   test('P0-1: Mutated live catalog snapshot dynamically updates tool enums and vision_chat aliases', async () => {
-    const { apply: applyOmnimux } = await import('../plugins/omnimux/src/index.js');
-    const {
-      resetCurrentSnapshotResolver,
-      resolveReadOnlySnapshot,
-      setCurrentSnapshotResolver,
-    } = await import('../plugins/omnimux/src/catalog/cloud/current.js');
-
     const isolatedHome = mkdtempSync(join(tmpdir(), 'dsh-p0-catalog-mutation-'));
     const savedEnv = { HOME: process.env.HOME, DSH_HOME: process.env.DSH_HOME };
     process.env.HOME = isolatedHome;

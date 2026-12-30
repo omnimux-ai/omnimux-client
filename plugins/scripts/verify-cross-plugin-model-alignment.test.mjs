@@ -15,6 +15,7 @@ import {
 import { DEFAULT_MEDIA } from '../plugins/omnimux/src/media/route.js';
 import { CANVAS_GENERATION_POLICY } from '../plugins/omnimux-workflow/src/shared/generationPolicy.ts';
 import { ASPECT_RATIO_GEOMETRIES } from '../plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/cfg/aspectRatioGeometry.ts';
+import { resolveReadOnlySnapshot } from '../plugins/omnimux/src/catalog/cloud/current.js';
 
 test('baseline repository contracts pass cross-plugin model alignment verification', () => {
   const report = verifyCrossPluginModelAlignment();
@@ -328,8 +329,7 @@ test('rotated Contract v2 snapshot catches incompatible text-only default promot
   );
 });
 
-test('rotated Contract v2 snapshot catches missing vision_chat alias derivation', async () => {
-  const { resolveReadOnlySnapshot } = await import('../plugins/omnimux/src/catalog/cloud/current.js');
+test('rotated Contract v2 snapshot catches missing vision_chat alias derivation', () => {
   const snapshot = structuredClone(resolveReadOnlySnapshot().snapshot);
   for (const model of snapshot.models) {
     if (model.id !== 'gemini-3.8-flash') continue;
