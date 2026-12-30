@@ -59,3 +59,21 @@ Tracking issue: #1577
 ## 旧标准变更
 
 - `plugins/packages/client-shared/test/native-tab-registry.test.mjs` :: `registerNativeWorkbenchTab registers exact kind, omnimux-tab implId, body/title bridges, and idempotent disposer`
+
+## 回归验证
+
+### 资产库切页卸载中断云端保存
+
+- 输入范围：在 `omnimux-assets:library` 发起进行中的云端保存后卸载视图（模拟默认 `keepMounted: false` 切走标签），等待异步保存完成后重新挂载；以及显式调用 `cancel(asset)`。
+- 性质：组件卸载不得中止进行中的云端保存，重新挂载后立即可见已保存态，仅显式 `cancel(asset)` 可静默中止。
+- 属性用例：`plugins/plugins/omnimux-assets/src/client/batch2-p1-regressions.test.js`
+- 撤回后失败：在内存临时恢复卸载即 `controller.abort()` 并运行 `node --test plugins/plugins/omnimux-assets/src/client/batch2-p1-regressions.test.js`，命中 `AssertionError [ERR_ASSERTION]: unmount must not abort in-flight cloud save`。
+- 恢复后通过：恢复模块级 `cloudSaveStore` 后重跑同一命令，6/6 全部通过，退出码为 0。
+
+### 应用标签重挂载后不响应旧轮询写盘更新
+
+- 输入范围：`AppTab` 通过真实上传按钮触发 `refImage` 创建 Object URL，卸载（模拟 `keepMounted: false` 切页）后重新挂载同一 `tabId`，随后旧轮询闭包以 `isMounted: false` 调用 `patchTaskRecordForApp` 将任务更新为 `completed`。
+- 性质：卸载时精确释放已创建的 Object URL，重挂载后保留标量表单草稿，且在 `writeCachedTasks` 落盘后通过 `omnimux-app-tasks-updated` 事件即时刷新页面任务状态为「生成成功」。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/client/projects/app-tab-unmount-remount.e2e.test.mjs`
+- 撤回后失败：在内存临时移除 `omnimux-app-tasks-updated` 事件派发并运行 `node --import ./plugins/plugins/omnimux-workflow/test-setup.mjs --test plugins/plugins/omnimux-workflow/src/client/projects/app-tab-unmount-remount.e2e.test.mjs`，命中 `AssertionError [ERR_ASSERTION]: The input did not match the regular expression /生成成功/`。
+- 恢复后通过：恢复事件派发后重跑同一命令，1/1 通过，退出码为 0。
