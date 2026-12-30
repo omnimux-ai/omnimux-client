@@ -295,3 +295,40 @@ test('registerNativeWorkbenchTab registers and disposes dedupeKey on __omnimuxWo
     globalThis.window = prevWin
   }
 })
+
+test('createNativeTabOverlayStore increments metaRevision only when meta changes', () => {
+  const store = createNativeTabOverlayStore()
+  const ac = new AbortController()
+  assert.equal(store.getMetaRevision('tab-1'), 0)
+  assert.equal(store.syncFromNavigation('tab-1', { revision: 0, params: { title: 'A', meta: { clip: { projectId: 'proj-a' } } } }, ac.signal), true)
+  const m1 = store.getMetaRevision('tab-1')
+  assert.ok(m1 > 0)
+
+  // Unchanged updateTab and title-only updates must not bump metaRevision.
+  assert.equal(store.updateTab('tab-1', { title: 'A' }), false)
+  assert.equal(store.getMetaRevision('tab-1'), m1)
+  assert.equal(store.updateTab('tab-1', { title: 'A Renamed' }), true)
+  assert.equal(store.getMetaRevision('tab-1'), m1)
+
+  // Meta update bumps metaRevision even when navigation.revision stays 0 and projectId repeats.
+  assert.equal(store.updateTab('tab-1', { title: 'A Renamed', meta: { clip: { mode: 'standalone', projectId: 'proj-a' } } }), true)
+  const m2 = store.getMetaRevision('tab-1')
+  assert.ok(m2 > m1)
+
+  assert.equal(store.syncFromNavigation('tab-1', { revision: 1, params: { title: 'B', meta: { clip: { projectId: 'proj-b' } } } }, ac.signal), true)
+  const m3 = store.getMetaRevision('tab-1')
+  assert.ok(m3 > m2)
+
+  // Aborting clears metaRevision cleanly.
+  ac.abort()
+  assert.equal(store.getMetaRevision('tab-1'), 0)
+
+  // Pre-synced updateTab followed by initial syncFromNavigation(rev=0) does not double-bump metaRevision.
+  const ac2 = new AbortController()
+  assert.equal(store.updateTab('tab-2', { title: 'Init', meta: { clip: { projectId: 'proj-c' } } }), true)
+  const preRev = store.getMetaRevision('tab-2')
+  assert.ok(preRev > 0)
+  assert.equal(store.syncFromNavigation('tab-2', { revision: 0, params: { title: 'Init', meta: { clip: { projectId: 'proj-c' } } } }, ac2.signal), true)
+  assert.equal(store.getMetaRevision('tab-2'), preRev)
+  ac2.abort()
+})

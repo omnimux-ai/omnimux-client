@@ -12,6 +12,7 @@ export interface NativeTabNavigation {
 
 export interface NativeTabOverlayStore {
   get(tabId: string | undefined): NativeTabOverlayEntry | undefined;
+  getMetaRevision?(tabId: string | undefined): number;
   subscribe(listener: () => void): () => void;
   syncFromNavigation(tabId: string, navigation?: NativeTabNavigation, signal?: AbortSignal): boolean;
   updateTab(tabId: string, patch: { title?: string; meta?: Record<string, unknown> }): boolean;

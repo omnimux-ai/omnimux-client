@@ -1,0 +1,29 @@
+{
+  "task": "single-page-clip-and-ai-app",
+  "issue": 1576,
+  "date": "2026-12-30",
+  "target": "omnimux-clip studio and omnimux-workflow AI App single-page replace-in-place",
+  "verification": {
+    "worktreeWebQa": {
+      "command": "corepack pnpm --dir plugins run test:worktree-web -- workflow",
+      "status": "PASS",
+      "durationSeconds": 1.76,
+      "viewport": "1280x713",
+      "screenshotVerified": true
+    },
+    "unitTests": {
+      "clientShared": "native-tab-registry.test.mjs passed (6/6), including getMetaRevision monotonicity",
+      "omnimux": "native-dedupe-and-focus.test.js and session-singleton.test.js passed",
+      "omnimuxClip": "session-isolation.test.js passed (6/6), including single:true registration, unified background queue dedupeKey, A -> manual B -> external A auto-save via metaRevision, and conflict blocking",
+      "omnimuxWorkflow": "better-sidebar-inject.test.mjs, appTab.test.mjs, singlePageAppTab.test.mjs (incl. mounted React DOM test), projectCanvas.test.mjs, and clipMediaReturn.test.mjs passed"
+    },
+    "scopeChecked": [
+      "omnimux-clip:studio and omnimux-workflow:app register with single:true and no multi-instance dedupeKey",
+      "createNativeTabOverlayStore tracks per-tab metaRevision separately so title-only updates do not trigger project snap-back",
+      "openAppTab reuses the single open AI App tab across App A -> App B and preserves collapsed docked column for floating tabs",
+      "AppTab async task updates isolate by targetAppId and in-memory scalar drafts exclude Blob/File/blob URLs"
+    ],
+    "notes": "Behavior-only tab lifecycle and single-page replacement change without new visual styling; raw report containing local paths deleted before commit and no raw PNG committed."
+  },
+  "pendingChecks": []
+}
