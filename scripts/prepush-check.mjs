@@ -87,6 +87,7 @@ export function buildGatePlan({ base = 'origin/main', head = 'HEAD', strictResea
       args: [
         '--test',
         'scripts/plugin-tiers.test.mjs',
+        'scripts/r2-publish-plan.test.mjs',
         'scripts/verify-version-advance.test.mjs',
         'scripts/verify-version.test.mjs',
         'scripts/build-release-metadata.test.mjs',

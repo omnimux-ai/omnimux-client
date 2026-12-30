@@ -1,29 +1,21 @@
 name: Publish release assets to R2 (dl.omnimux.ai)
 
 # Promotes an already-built GitHub Release to the Cloudflare R2 distribution
-# bucket behind https://dl.omnimux.ai, then purges the CDN edge cache and
-# verifies the live endpoints.
+# bucket behind https://dl.omnimux.ai, supports decoupled `beta` -> `stable`
+# promotion with plain SemVer artifacts, monotonic same-version rollout updates,
+# automatic immutable R2 snapshot archiving, and audited `stop-bleed` feed
+# rollback (never auto-downgrading already-updated clients).
 #
-# This is the "re-publish / CDN sync only" path: it never rebuilds the desktop.
-# It downloads the installers attached to an existing `v<version>` GitHub Release
-# (arm64/x64 DMGs and the Windows x64 NSIS installer), regenerates
-# `api/desktop/version-stable.json` from those exact bytes, uploads everything
-# under `releases/v<version>/` plus the `releases/latest/*` aliases, purges the
-# CDN cache for those aliases, and finally verifies the live download URLs.
-#
-# The CDN channel only moves forward: `verify-version-advance.mjs` runs before
-# any download/upload and rejects a version that is equal to or older than the
-# live `version-<channel>.json`. A rollback therefore means a forward-fix with a
-# higher version, never re-pointing latest at an older build.
-#
-# `mode=publish` always requires all three platform hashes and is the only mode
-# that writes `version-<channel>.json` and updates `releases/latest/*`.
-# `mode=partial` only uploads the versioned archive under `releases/v<version>/`;
-# it never touches latest aliases or channel manifests.
-#
-# Unlike the historical nested workflow that Actions never read, and which
-# pulled artifacts from a private fork, this workflow runs from the repository
-# root and sources artifacts from this repository's own public GitHub Release.
+# Modes (`workflow_dispatch`):
+#   - publish:    full three-platform release to `beta` (default 100%, never touches
+#                 `releases/latest/*` or `plugins/dsh-index.json`) or `stable`
+#                 (default 10% canary, updates `releases/latest/*` and market index).
+#   - partial:    uploads `releases/v<version>/` archive only (no metadata/latest).
+#   - rollout:    monotonically adjusts `rollout.percentage` (e.g. 10 -> 30 -> 100)
+#                 for the live manifest on the target channel, re-signing in place.
+#   - stop-bleed: restores a verified archived snapshot from
+#                 `api/desktop/snapshots/<channel>/v<version>/` after verifying
+#                 `expected_live_version`, `reason`, signature, and artifact HEAD.
 on:
   pull_request:
     paths:
@@ -40,6 +32,12 @@ on:
       - 'app/scripts/cf-purge-cache.mjs'
       - 'app/scripts/r2-dist-sync.mjs'
       - 'app/scripts/r2-dist-sync.test.mjs'
+      - 'app/scripts/r2-publish-plan.mjs'
+      - 'app/scripts/r2-publish-plan.test.mjs'
+      - 'app/scripts/release-ctl.mjs'
+      - 'app/scripts/release-ctl.test.mjs'
+      - 'app/scripts/release-loopback-drill.mjs'
+      - 'app/scripts/release-loopback-drill.test.mjs'
       - 'app/scripts/upload-market-assets.mjs'
       - 'app/scripts/upload-market-assets.test.mjs'
       - 'app/scripts/verify-version-advance.mjs'
@@ -53,23 +51,29 @@ on:
       - 'plugins/plugins/*/package.json'
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Release version to publish (e.g. 2.0.23, leading "v" optional)'
-        required: true
-        type: string
       mode:
-        description: 'publish: full three-platform latest promotion; partial: upload releases/v<version>/ only (never latest or version-*.json)'
+        description: 'Operation mode: publish, partial, rollout, or stop-bleed'
         required: true
         type: choice
-        options: [publish, partial]
+        options: [publish, partial, rollout, stop-bleed]
         default: publish
-      required_platforms:
-        description: 'Platforms expected for a publish (must be exactly mac-arm64,mac-x64,windows); ignored in partial mode'
+      channel:
+        description: 'Target update channel (plain x.y.z artifacts promote to beta first, then stable)'
+        required: true
+        type: choice
+        options: [beta, stable]
+        default: beta
+      version:
+        description: 'Target version (for stop-bleed, the older archived good version; leading "v" optional)'
+        required: true
+        type: string
+      rollout_percentage:
+        description: 'Rollout % (0-100); empty defaults to 100 on beta / 10 on stable publish; required for rollout'
         required: false
         type: string
-        default: 'mac-arm64,mac-x64,windows'
+        default: ''
       min_supported_version:
-        description: 'Optional minimum supported client version for Manifest v2 mandatory update floor (e.g. 2.0.20)'
+        description: 'Optional minimum supported client version for Manifest v2 mandatory update floor'
         required: false
         type: string
         default: ''
@@ -79,13 +83,23 @@ on:
         type: choice
         options: [normal, critical]
         default: normal
-      rollout_percentage:
-        description: 'Manifest v2 deterministic rollout percentage (0-100)'
+      expected_live_version:
+        description: 'Required for stop-bleed: current live version expected on the target channel'
         required: false
         type: string
-        default: '100'
+        default: ''
+      reason:
+        description: 'Required for stop-bleed: explicit rollback reason (>= 10 non-whitespace chars)'
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: 'Validate and preview plan without writing R2 (rollout and stop-bleed only)'
+        required: false
+        type: boolean
+        default: false
       skip_purge:
-        description: 'Skip the CDN cache purge (NOT recommended: without it users keep downloading the previous build)'
+        description: 'Skip channel-scoped CDN cache purge (NOT recommended)'
         required: false
         type: boolean
         default: false
@@ -94,7 +108,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: r2-publish-${{ github.event_name }}-${{ inputs.version || github.event.pull_request.number }}
+  group: r2-publish-${{ github.event_name }}-${{ inputs.channel || 'pr' }}-${{ github.event.pull_request.number || 'live' }}
   cancel-in-progress: false
 
 env:
@@ -113,41 +127,52 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6
         with:
           node-version: 24.22.3
-      - name: Test release metadata, signing, and index reconciliation
+      - name: Test release guards, planner, signing, rollback, and control plane
         run: |
           node --test \
+            app/scripts/plugin-tiers.test.mjs \
+            app/scripts/r2-publish-plan.test.mjs \
             app/scripts/sign-release-manifest.test.mjs \
             app/scripts/verify-version-advance.test.mjs \
             app/scripts/verify-version.test.mjs \
             app/scripts/build-release-metadata.test.mjs \
             app/scripts/r2-dist-sync.test.mjs \
             app/scripts/upload-market-assets.test.mjs \
-            app/scripts/verify-plugin-index.test.mjs
-      - name: Rehearse Manifest v2 generation and Ed25519 signing
+            app/scripts/verify-plugin-index.test.mjs \
+            app/scripts/release-loopback-drill.test.mjs \
+            app/scripts/release-ctl.test.mjs
+      - name: Rehearse decoupled beta & stable Manifest v2 signing and loopback drill
         working-directory: app
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
           ver="$(node -p "require('./dsh-desktop-next/package.json').version")"
-          channel="$(node --input-type=module -e "import { channelForVersion } from './scripts/verify-version-advance.mjs'; console.log(channelForVersion(process.argv[1]))" "$ver")"
           printf 'arm64' > "$tmp/OmniMux-${ver}-arm64.dmg"
           printf 'x64' > "$tmp/OmniMux-${ver}-x64.dmg"
           printf 'win' > "$tmp/OmniMux-${ver}-x64-Setup.exe"
           keys="$(node scripts/sign-release-manifest.mjs keygen)"
           pub="$(printf '%s' "$keys" | node -e "console.log(JSON.parse(require('fs').readFileSync(0,'utf8')).publicKeyBase64)")"
           priv="$(printf '%s' "$keys" | node -e "console.log(JSON.parse(require('fs').readFileSync(0,'utf8')).privateKeyBase64)")"
-          OMNIMUX_UPDATE_SIGNING_PRIVATE_KEY="$priv" node scripts/build-release-metadata.mjs \
-            --version "$ver" \
-            --dir "$tmp" \
-            --require-platforms mac-arm64,mac-x64,windows \
-            --key-id k1 \
-            --require-signature
-          node scripts/sign-release-manifest.mjs verify \
-            --input "$tmp/api/desktop/v2/${channel}.json" \
-            --sig "$tmp/api/desktop/v2/${channel}.json.sig" \
-            --public-key "$pub" \
-            --key-id k1
+          for ch in beta stable; do
+            pct=100
+            if [ "$ch" = "stable" ]; then pct=10; fi
+            OMNIMUX_UPDATE_SIGNING_PRIVATE_KEY="$priv" node scripts/build-release-metadata.mjs \
+              --version "$ver" \
+              --channel "$ch" \
+              --dir "$tmp" \
+              --require-platforms mac-arm64,mac-x64,windows \
+              --rollout-percentage "$pct" \
+              --key-id k1 \
+              --require-signature
+            node scripts/sign-release-manifest.mjs verify \
+              --input "$tmp/api/desktop/v2/${ch}.json" \
+              --sig "$tmp/api/desktop/v2/${ch}.json.sig" \
+              --public-key "$pub" \
+              --key-id k1
+          done
+          node scripts/release-loopback-drill.mjs --json > "$tmp/drill.json"
+          node -e "const r = JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')); if (!r.ok || r.passedCount !== 7) process.exit(1); console.log('drill ok:', r.passedCount + '/' + r.scenarios.length)" "$tmp/drill.json"
       - uses: ./.github/actions/generate-market-index
         with:
           preflight: 'true'
@@ -168,87 +193,48 @@ jobs:
         with:
           node-version: 24.22.3
 
-      - name: Resolve and validate release inputs
-        id: version
+      - name: Plan and validate release inputs
+        id: plan
         env:
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
           INPUT_VERSION: ${{ inputs.version }}
-          INPUT_MIN_SUPPORTED_VERSION: ${{ inputs.min_supported_version }}
           INPUT_ROLLOUT_PERCENTAGE: ${{ inputs.rollout_percentage }}
+          INPUT_MIN_SUPPORTED_VERSION: ${{ inputs.min_supported_version }}
           INPUT_URGENCY: ${{ inputs.urgency }}
+          INPUT_EXPECTED_LIVE_VERSION: ${{ inputs.expected_live_version }}
+          INPUT_REASON: ${{ inputs.reason }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_SKIP_PURGE: ${{ inputs.skip_purge }}
           TARGET_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
-          raw="${INPUT_VERSION}"
-          version="${raw#v}"
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-            echo "::error::version input '$raw' is not a valid x.y.z (or x.y.z-tag) version"
-            exit 1
-          fi
-          if [ "$TARGET_REF" != "refs/heads/main" ]; then
-            if ! printf '%s' "$TARGET_REF" | grep -Eq '^refs/heads/release/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-              echo "::error::R2 publish must run from main or release/v<semver>; github.ref=${TARGET_REF}"
-              exit 1
-            fi
-            branch_ver="${TARGET_REF#refs/heads/release/v}"
-            if [ "$branch_ver" != "$version" ]; then
-              echo "::error::release branch version '${branch_ver}' does not match requested version '${version}'"
-              exit 1
-            fi
-            pkg_ver="$(node -p "require('./dsh-desktop-next/package.json').version")"
-            if [ "$branch_ver" != "$pkg_ver" ]; then
-              echo "::error::release branch version '${branch_ver}' does not match dsh-desktop-next/package.json version '${pkg_ver}'"
-              exit 1
-            fi
-          fi
-          if [ -n "${INPUT_MIN_SUPPORTED_VERSION}" ]; then
-            min_ver="${INPUT_MIN_SUPPORTED_VERSION#v}"
-            if ! printf '%s' "$min_ver" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-              echo "::error::min_supported_version '$INPUT_MIN_SUPPORTED_VERSION' is not a valid SemVer"
-              exit 1
-            fi
-          fi
-          if [ -n "${INPUT_ROLLOUT_PERCENTAGE}" ]; then
-            if ! printf '%s' "${INPUT_ROLLOUT_PERCENTAGE}" | grep -Eq '^(0|[1-9][0-9]?|100)$'; then
-              echo "::error::rollout_percentage '$INPUT_ROLLOUT_PERCENTAGE' must be an integer between 0 and 100"
-              exit 1
-            fi
-          fi
-          if [ "${INPUT_URGENCY}" != "normal" ] && [ "${INPUT_URGENCY}" != "critical" ]; then
-            echo "::error::urgency '$INPUT_URGENCY' must be normal or critical"
-            exit 1
-          fi
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-          echo "Resolved version: ${version}"
+          pkg_ver="$(node -p "require('./dsh-desktop-next/package.json').version")"
+          PKG_VERSION="$pkg_ver" node scripts/r2-publish-plan.mjs
 
-      # Hard production guard: the CDN channel manifest only moves forward. This
-      # fails before downloading or uploading anything when the requested version
-      # is equal to or older than the live one, so a stale release can never
-      # surface as a production downgrade. A partial archive upload touches no
-      # live metadata, so it skips this gate.
       - name: Reject CDN version downgrade
-        if: ${{ inputs.mode == 'publish' }}
-        run: node scripts/verify-version-advance.mjs --version "${{ steps.version.outputs.version }}"
-
-      - name: Reject incomplete platform set for publish
-        if: ${{ inputs.mode == 'publish' && inputs.required_platforms != 'mac-arm64,mac-x64,windows' }}
-        run: |
-          echo "::error::publish mode requires exactly mac-arm64,mac-x64,windows; use mode=partial for an incomplete upload"
-          exit 1
+        if: ${{ steps.plan.outputs.mode == 'publish' }}
+        env:
+          PLAN_VERSION: ${{ steps.plan.outputs.version }}
+          PLAN_CHANNEL: ${{ steps.plan.outputs.channel }}
+        run: node scripts/verify-version-advance.mjs --version "$PLAN_VERSION" --channel "$PLAN_CHANNEL"
 
       - name: Download installers from the GitHub Release
+        if: ${{ steps.plan.outputs.needs_release_download == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          INPUT_MODE: ${{ inputs.mode }}
+          PLAN_VERSION: ${{ steps.plan.outputs.version }}
+          PLAN_MODE: ${{ steps.plan.outputs.mode }}
         run: |
           set -euo pipefail
-          tag="v${{ steps.version.outputs.version }}"
+          tag="v${PLAN_VERSION}"
           rm -rf release-assets
           mkdir -p release-assets
           gh release download "$tag" --repo "${{ github.repository }}" --dir release-assets --pattern '*.dmg' --clobber
           gh release download "$tag" --repo "${{ github.repository }}" --dir release-assets --pattern '*.exe' --clobber
           echo "Downloaded assets:"
           ls -lh release-assets
-          if [ "${INPUT_MODE}" = "publish" ]; then
+          if [ "${PLAN_MODE}" = "publish" ]; then
             test -n "$(find release-assets -maxdepth 1 -name '*.dmg' -print -quit)" || { echo "::error::no .dmg asset attached to $tag"; exit 1; }
             test -n "$(find release-assets -maxdepth 1 -name '*.exe' -print -quit)" || { echo "::error::no .exe asset attached to $tag"; exit 1; }
           else
@@ -256,24 +242,25 @@ jobs:
           fi
 
       - name: Generate release metadata (v1 + Manifest v2 + Ed25519 signature)
-        if: ${{ inputs.mode == 'publish' }}
+        if: ${{ steps.plan.outputs.mode == 'publish' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OMNIMUX_UPDATE_SIGNING_PRIVATE_KEY: ${{ secrets.OMNIMUX_UPDATE_SIGNING_PRIVATE_KEY }}
           OMNIMUX_UPDATE_SIGNING_KEY_ID: ${{ vars.OMNIMUX_UPDATE_SIGNING_KEY_ID || 'k1' }}
           OMNIMUX_UPDATE_PUBLIC_KEY: ${{ vars.OMNIMUX_UPDATE_PUBLIC_KEY }}
-          INPUT_MIN_SUPPORTED_VERSION: ${{ inputs.min_supported_version }}
-          INPUT_REQUIRED_PLATFORMS: ${{ inputs.required_platforms }}
-          INPUT_URGENCY: ${{ inputs.urgency }}
-          INPUT_ROLLOUT_PERCENTAGE: ${{ inputs.rollout_percentage }}
+          PLAN_VERSION: ${{ steps.plan.outputs.version }}
+          PLAN_CHANNEL: ${{ steps.plan.outputs.channel }}
+          PLAN_ROLLOUT_PERCENTAGE: ${{ steps.plan.outputs.rollout_percentage }}
+          PLAN_MIN_SUPPORTED_VERSION: ${{ steps.plan.outputs.min_supported_version }}
+          PLAN_URGENCY: ${{ steps.plan.outputs.urgency }}
         run: |
           set -euo pipefail
-          tag="v${{ steps.version.outputs.version }}"
+          tag="v${PLAN_VERSION}"
           notes_file="release-assets/release-notes.md"
           gh release view "$tag" --repo "${{ github.repository }}" --json body --jq '.body // ""' > "$notes_file" || : > "$notes_file"
           extra_args=()
-          if [ -n "${INPUT_MIN_SUPPORTED_VERSION}" ]; then
-            extra_args+=(--min-supported-version "${INPUT_MIN_SUPPORTED_VERSION#v}")
+          if [ -n "${PLAN_MIN_SUPPORTED_VERSION}" ]; then
+            extra_args+=(--min-supported-version "${PLAN_MIN_SUPPORTED_VERSION}")
           fi
           if [ -n "${OMNIMUX_UPDATE_SIGNING_PRIVATE_KEY}" ]; then
             extra_args+=(--require-signature --key-id "${OMNIMUX_UPDATE_SIGNING_KEY_ID}")
@@ -283,22 +270,21 @@ jobs:
           else
             echo "::warning::OMNIMUX_UPDATE_SIGNING_PRIVATE_KEY is not configured; Manifest v2 will be published unsigned until signing keys are provisioned."
           fi
-          if [ -n "${INPUT_ROLLOUT_PERCENTAGE}" ]; then
-            extra_args+=(--rollout-percentage "${INPUT_ROLLOUT_PERCENTAGE}")
-          fi
           node scripts/build-release-metadata.mjs \
-            --version "${{ steps.version.outputs.version }}" \
+            --version "${PLAN_VERSION}" \
+            --channel "${PLAN_CHANNEL}" \
             --dir release-assets \
-            --require-platforms "${INPUT_REQUIRED_PLATFORMS}" \
-            --urgency "${INPUT_URGENCY}" \
+            --require-platforms mac-arm64,mac-x64,windows \
+            --rollout-percentage "${PLAN_ROLLOUT_PERCENTAGE}" \
+            --urgency "${PLAN_URGENCY}" \
             --notes-file "$notes_file" \
             "${extra_args[@]}"
 
       - uses: ./.github/actions/generate-market-index
-        if: ${{ inputs.mode == 'publish' }}
+        if: ${{ steps.plan.outputs.sync_market == 'true' }}
 
       - name: Sync market catalog assets to R2
-        if: ${{ inputs.mode == 'publish' }}
+        if: ${{ steps.plan.outputs.sync_market == 'true' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -310,11 +296,27 @@ jobs:
           fi
           node scripts/upload-market-assets.mjs --dir "$catalog_dir"
 
-      - name: Upload to R2 (releases/v<version> + latest aliases + metadata)
+      - name: Archive current live channel snapshot to R2
+        if: ${{ steps.plan.outputs.mode == 'publish' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          INPUT_MODE: ${{ inputs.mode }}
+          PLAN_CHANNEL: ${{ steps.plan.outputs.channel }}
+        run: |
+          if [ -z "${CLOUDFLARE_API_TOKEN}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID}" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID are required to archive snapshots."
+            exit 1
+          fi
+          node scripts/r2-dist-sync.mjs snapshot-archive --channel "${PLAN_CHANNEL}" --json
+
+      - name: Upload release assets and metadata to R2
+        if: ${{ steps.plan.outputs.mode == 'publish' || steps.plan.outputs.mode == 'partial' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PLAN_MODE: ${{ steps.plan.outputs.mode }}
+          PLAN_VERSION: ${{ steps.plan.outputs.version }}
+          PLAN_CHANNEL: ${{ steps.plan.outputs.channel }}
         run: |
           if [ -z "${CLOUDFLARE_API_TOKEN}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID}" ]; then
             echo "::error::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID are required to publish."
@@ -322,41 +324,132 @@ jobs:
           fi
           # --skip-verify: the edge cache still serves the previous build until the
           # purge step below runs, so a post-upload verify here would race the cache.
-          if [ "${INPUT_MODE}" = "partial" ]; then
+          if [ "${PLAN_MODE}" = "partial" ]; then
             node scripts/r2-dist-sync.mjs upload \
               --dir release-assets \
-              --version "${{ steps.version.outputs.version }}" \
+              --version "${PLAN_VERSION}" \
+              --channel "${PLAN_CHANNEL}" \
               --partial \
               --skip-verify
           else
             node scripts/r2-dist-sync.mjs upload \
               --dir release-assets \
-              --version "${{ steps.version.outputs.version }}" \
+              --version "${PLAN_VERSION}" \
+              --channel "${PLAN_CHANNEL}" \
               --skip-verify
           fi
 
-      - name: Purge the CDN cache for release aliases
-        if: ${{ inputs.mode == 'publish' && !inputs.skip_purge }}
+      - name: Update monotonic rollout on R2
+        if: ${{ steps.plan.outputs.mode == 'rollout' }}
         env:
-          CLOUDFLARE_PURGE_TOKEN: ${{ secrets.CLOUDFLARE_PURGE_TOKEN }}
-          CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          OMNIMUX_UPDATE_SIGNING_PRIVATE_KEY: ${{ secrets.OMNIMUX_UPDATE_SIGNING_PRIVATE_KEY }}
+          OMNIMUX_UPDATE_SIGNING_KEY_ID: ${{ vars.OMNIMUX_UPDATE_SIGNING_KEY_ID || 'k1' }}
+          OMNIMUX_UPDATE_PUBLIC_KEY: ${{ vars.OMNIMUX_UPDATE_PUBLIC_KEY }}
+          PLAN_VERSION: ${{ steps.plan.outputs.version }}
+          PLAN_CHANNEL: ${{ steps.plan.outputs.channel }}
+          PLAN_ROLLOUT_PERCENTAGE: ${{ steps.plan.outputs.rollout_percentage }}
+          PLAN_MIN_SUPPORTED_VERSION: ${{ steps.plan.outputs.min_supported_version }}
+          PLAN_URGENCY: ${{ steps.plan.outputs.urgency }}
+          PLAN_DRY_RUN: ${{ steps.plan.outputs.dry_run }}
         run: |
-          if [ -z "${CLOUDFLARE_PURGE_TOKEN}" ] || [ -z "${CLOUDFLARE_ZONE_ID}" ]; then
-            echo "::error::CLOUDFLARE_PURGE_TOKEN / CLOUDFLARE_ZONE_ID are required; without them dl.omnimux.ai/releases/latest/* keeps serving the previous build."
+          set -euo pipefail
+          if [ "${PLAN_DRY_RUN}" != "true" ] && { [ -z "${CLOUDFLARE_API_TOKEN}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID}" ]; }; then
+            echo "::error::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID are required for rollout."
             exit 1
           fi
-          node scripts/cf-purge-cache.mjs --version "${{ steps.version.outputs.version }}"
+          rollout_args=(
+            rollout
+            --version "${PLAN_VERSION}"
+            --channel "${PLAN_CHANNEL}"
+            --rollout-percentage "${PLAN_ROLLOUT_PERCENTAGE}"
+            --urgency "${PLAN_URGENCY}"
+            --json
+          )
+          if [ -n "${PLAN_MIN_SUPPORTED_VERSION}" ]; then
+            rollout_args+=(--min-supported-version "${PLAN_MIN_SUPPORTED_VERSION}")
+          fi
+          if [ -n "${OMNIMUX_UPDATE_SIGNING_PRIVATE_KEY}" ]; then
+            rollout_args+=(--key-id "${OMNIMUX_UPDATE_SIGNING_KEY_ID}" --require-signature)
+          elif [ -n "${OMNIMUX_UPDATE_PUBLIC_KEY}" ]; then
+            echo "::error::OMNIMUX_UPDATE_PUBLIC_KEY is configured, so OMNIMUX_UPDATE_SIGNING_PRIVATE_KEY is required for rollout."
+            exit 1
+          fi
+          if [ "${PLAN_DRY_RUN}" = "true" ]; then
+            rollout_args+=(--dry-run)
+          fi
+          node scripts/r2-dist-sync.mjs "${rollout_args[@]}"
 
-      - name: Verify the published CDN
-        if: ${{ inputs.mode == 'publish' }}
+      - name: Execute audited stop-bleed rollback on R2
+        if: ${{ steps.plan.outputs.mode == 'stop-bleed' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           OMNIMUX_UPDATE_PUBLIC_KEY: ${{ vars.OMNIMUX_UPDATE_PUBLIC_KEY }}
-          INPUT_REQUIRED_PLATFORMS: ${{ inputs.required_platforms }}
+          PLAN_VERSION: ${{ steps.plan.outputs.version }}
+          PLAN_CHANNEL: ${{ steps.plan.outputs.channel }}
+          PLAN_EXPECTED_LIVE_VERSION: ${{ steps.plan.outputs.expected_live_version }}
+          PLAN_REASON: ${{ steps.plan.outputs.reason }}
+          PLAN_DRY_RUN: ${{ steps.plan.outputs.dry_run }}
         run: |
-          node scripts/r2-dist-sync.mjs verify \
-            --version "${{ steps.version.outputs.version }}" \
-            --required-platforms "${INPUT_REQUIRED_PLATFORMS}" \
-            --verify-hashes \
+          set -euo pipefail
+          if [ "${PLAN_DRY_RUN}" != "true" ] && { [ -z "${CLOUDFLARE_API_TOKEN}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID}" ]; }; then
+            echo "::error::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID are required for stop-bleed."
+            exit 1
+          fi
+          stop_args=(
+            stop-bleed
+            --channel "${PLAN_CHANNEL}"
+            --expected-live-version "${PLAN_EXPECTED_LIVE_VERSION}"
+            --target-version "${PLAN_VERSION}"
+            --reason "${PLAN_REASON}"
+            --json
+          )
+          if [ -n "${OMNIMUX_UPDATE_PUBLIC_KEY}" ]; then
+            stop_args+=(--require-signature)
+          fi
+          if [ "${PLAN_DRY_RUN}" = "true" ]; then
+            stop_args+=(--dry-run)
+          fi
+          node scripts/r2-dist-sync.mjs "${stop_args[@]}"
+
+      - name: Purge the CDN cache for target channel
+        if: ${{ steps.plan.outputs.needs_purge == 'true' }}
+        env:
+          CLOUDFLARE_PURGE_TOKEN: ${{ secrets.CLOUDFLARE_PURGE_TOKEN }}
+          CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+          PLAN_VERSION: ${{ steps.plan.outputs.version }}
+          PLAN_CHANNEL: ${{ steps.plan.outputs.channel }}
+        run: |
+          if [ -z "${CLOUDFLARE_PURGE_TOKEN}" ] || [ -z "${CLOUDFLARE_ZONE_ID}" ]; then
+            echo "::error::CLOUDFLARE_PURGE_TOKEN / CLOUDFLARE_ZONE_ID are required; without them edge caches keep serving the previous build."
+            exit 1
+          fi
+          node scripts/cf-purge-cache.mjs --version "${PLAN_VERSION}" --channel "${PLAN_CHANNEL}"
+
+      - name: Verify the published CDN
+        if: ${{ steps.plan.outputs.dry_run == 'false' && steps.plan.outputs.mode != 'partial' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          OMNIMUX_UPDATE_PUBLIC_KEY: ${{ vars.OMNIMUX_UPDATE_PUBLIC_KEY }}
+          PLAN_MODE: ${{ steps.plan.outputs.mode }}
+          PLAN_VERSION: ${{ steps.plan.outputs.version }}
+          PLAN_CHANNEL: ${{ steps.plan.outputs.channel }}
+          PLAN_ROLLOUT_PERCENTAGE: ${{ steps.plan.outputs.rollout_percentage }}
+        run: |
+          set -euo pipefail
+          verify_args=(
+            verify
+            --version "${PLAN_VERSION}"
+            --channel "${PLAN_CHANNEL}"
+            --required-platforms mac-arm64,mac-x64,windows
             --require-v2
+          )
+          if [ "${PLAN_MODE}" = "publish" ]; then
+            verify_args+=(--verify-hashes --expected-rollout-percentage "${PLAN_ROLLOUT_PERCENTAGE}")
+          elif [ "${PLAN_MODE}" = "rollout" ]; then
+            verify_args+=(--expected-rollout-percentage "${PLAN_ROLLOUT_PERCENTAGE}")
+          fi
+          node scripts/r2-dist-sync.mjs "${verify_args[@]}"
