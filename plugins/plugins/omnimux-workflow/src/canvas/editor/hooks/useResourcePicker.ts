@@ -149,7 +149,8 @@ export function useResourcePicker(nodeId: string, workspaceId?: string | null): 
       const draft = path && draftFromRealPath(path);
       return source && draft ? [{ source, draft }] : [];
     });
-    const readDuration = slotIntentNeedsDuration(slot.spec)
+    const requiresDuration = slotIntentNeedsDuration(slot.spec);
+    const readDuration = requiresDuration
       || slot.spec.type === 'video'
       || payload.localFiles.some(file => file.materialType === 'video')
       || nativeSources.some(({ source }) => source.materialType === 'video');
@@ -166,7 +167,7 @@ export function useResourcePicker(nodeId: string, workspaceId?: string | null): 
         const mime = feedAssetMime({ mimeType: metadata?.mimeType, declaredExtension: extensionOf(file.name) });
         return file.materialType === source.materialType && (!mime || feedAssetMime({ mimeType: file.mime }) === mime)
           && (metadata?.sizeBytes === undefined || metadata.sizeBytes === file.size)
-          && (!readDuration || metadata?.durationSec === file.durationSec)
+          && (!requiresDuration || metadata?.durationSec === file.durationSec)
           && (source.materialType !== 'document' || source.output.documentText === file.documentText);
       });
     if (!unchanged) {
