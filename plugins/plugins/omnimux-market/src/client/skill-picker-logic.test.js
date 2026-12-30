@@ -327,7 +327,7 @@ describe('agent preset skill bindings', () => {
     const agentBinding = getPresetSkillBinding(null, 'agent')
     assert.ok(agentBinding)
     assert.equal(agentBinding.presetId, 'tiktok-agent')
-    assert.equal(agentBinding.name, 'TikTok 运营操盘手')
+    assert.equal(agentBinding.name, 'TikTok 带货专题操盘手')
     assert.equal(agentBinding.skills.length, agentBinding.categories.length ? AGENT_PRESET_SKILL_BINDINGS['tiktok-agent'].skills.length : 0)
   })
 
@@ -350,7 +350,7 @@ describe('agent preset skill bindings', () => {
   it('getPresetSkillBinding resolves tiktok-agent, TikTokAgent and 全能社媒操盘手', () => {
     const binding = getPresetSkillBinding('tiktok-agent')
     assert.ok(binding)
-    assert.equal(binding.name, 'TikTok 运营操盘手')
+    assert.equal(binding.name, 'TikTok 带货专题操盘手')
     assert.equal(getPresetSkillBinding('TikTokAgent')?.presetId, 'tiktok-agent')
     assert.equal(getPresetSkillBinding('tiktok')?.presetId, 'tiktok-agent')
     assert.equal(getPresetSkillBinding('全能社媒操盘手')?.presetId, 'tiktok-agent')
@@ -360,7 +360,7 @@ describe('agent preset skill bindings', () => {
     const binding = getPresetSkillBinding('omni-agent')
     assert.ok(binding)
     assert.equal(binding.presetId, 'omni-agent')
-    assert.equal(binding.name, '全域社媒操盘手')
+    assert.equal(binding.name, '全域社媒营销自动化操盘手')
     assert.equal(binding.skills.length, AGENT_PRESET_SKILL_BINDINGS['omni-agent'].skills.length)
     assert.equal(getPresetSkillBinding('omni')?.presetId, 'omni-agent')
     assert.equal(getPresetSkillBinding('omni-social-agent')?.presetId, 'omni-agent')
