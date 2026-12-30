@@ -51,6 +51,10 @@
   - 原断言：精确匹配稳定注册顺序的 `ctx.provide` 列表（不含 `assetTrash`）。
   - 变更原因：同上，在稳定顺序中追加 `assetTrash`。
   - 新期望证据：`apply.test.js` 该用例与 `host/apply.js` 注册顺序一致。
+- `plugins/plugins/omnimux/src/auth/http-routes.test.js` :: `apply mounts auth routes when webServer arrives through inject`
+  - 原断言：精确匹配中枢 `webServer.register` 挂载的路由清单（不含 `prefix:/omnimux/trash`）。
+  - 变更原因：中枢插件新增统一本地垃圾箱 HTTP 前缀路由 `/omnimux/trash`（无尾斜杠）。
+  - 新期望证据：补齐 `prefix:/omnimux/trash` 后 `auth/http-routes.test.js`（12/12）与 `trash/http-routes.test.js` 全部通过。
 - `plugins/plugins/omnimux-assets/src/client/ux-overhaul-assets.test.js` :: `removes fake import button, clears selection off local tab, and fixes batch ConfirmModal copy`
   - 原断言：源码正则要求 `sourceTab === 'local' ? (<AssetsViewToggle` 与 `sourceTab === 'local' ? <AssetsSelectionBar`。
   - 变更原因：在「资产库 -> 本地 -> 垃圾箱」视图下需隐藏视图切换与多选操作栏，因此条件扩展为 `sourceTab === 'local' && feed.filterType !== TRASH_FILTER_KEY`。
