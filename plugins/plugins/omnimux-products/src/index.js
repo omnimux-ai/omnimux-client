@@ -6,6 +6,7 @@ import { createProductMediaProvider, resolveProductManagedMedia } from './media-
 import { resolveProductsPaths } from './paths.js'
 import { persistProductImages } from './product-images.js'
 import { registerProductsSkills } from './products-skills.js'
+import { registerProductImportActionCard } from './action-card.js'
 import { captureSiteScreenshots } from './site-shots.js'
 import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, objectParams } from '../lib/host-kit.js'
 
@@ -302,6 +303,12 @@ export function apply(ctx) {
       }
       return { ok: true, id: existing.id, deleted: true }
     },
+  })
+
+  registerProductImportActionCard(ctx, {
+    library,
+    paths,
+    resolveProductMediaRefs,
   })
 }
 

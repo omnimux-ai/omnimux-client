@@ -2,6 +2,7 @@ import { createElement, useEffect, useState, useSyncExternalStore } from 'react'
 import { registerNativeWorkbenchTab } from '@omnimux/client-shared/native-workbench-tab'
 import { createStageStore } from './stage-store.js'
 import { createAndMountCanvasBridge } from './CanvasBridge.js'
+import { RECIPE_BATCH_ACTION, RecipeBatchActionCard } from './recipes/RecipeBatchActionCard.jsx'
 
 export const name = 'omnimux-clip'
 export const inject = ['slots', 'locale']
@@ -42,6 +43,35 @@ const zh = {
   'tab.loadFailed': '工程列表加载失败',
   'tab.emptyHint': '可切换至「全部」查看历史工程',
   'tab.exitEditor': '退出编辑',
+  'actionCard.batch.aspect': '画幅 {aspect}',
+  'actionCard.batch.duration': '时长 {sec} 秒',
+  'actionCard.batch.segments': '{n} 个分段',
+  'actionCard.batch.credits': '预计 {n} 积分',
+  'actionCard.batch.prefixLabel': '工程名称前缀（选填）',
+  'actionCard.batch.prefixPlaceholder': '例如：夏季防晒套拍',
+  'actionCard.batch.selectCount': '已选 {selected} / {total} 个商品',
+  'actionCard.batch.selectAll': '全选',
+  'actionCard.batch.clearAll': '取消全选',
+  'actionCard.batch.mediaCount': '素材 {n} 份',
+  'actionCard.batch.noMedia': '暂无素材',
+  'actionCard.batch.warningTag': '提示',
+  'actionCard.batch.itemHint': '将自动复制商品主图并生成转场与字幕轨',
+  'actionCard.batch.dismiss': '暂不处理',
+  'actionCard.batch.refresh': '刷新进度',
+  'actionCard.batch.start': '开始套拍（{n}）',
+  'actionCard.batch.dismissed': '已忽略本次套拍提议，未创建剪辑工程。',
+  'actionCard.batch.running': '正在生成剪辑工程（{done} / {total} 完成）。',
+  'actionCard.batch.done': '已完成 {done} 个套拍剪辑工程，可前往视频剪辑页继续精修。',
+  'actionCard.batch.partial': '部分工程生成完成（成功 {done} 个，失败 {failed} 个）。',
+  'actionCard.batch.canceled': '本次套拍已取消，可重新勾选后再试。',
+  'actionCard.batch.failed': '套拍启动失败，请检查配方和商品后重试。',
+  'actionCard.batch.itemDone': '已生成',
+  'actionCard.batch.itemRunning': '生成中',
+  'actionCard.batch.itemQueued': '排队中',
+  'actionCard.batch.itemCanceled': '已取消',
+  'actionCard.batch.itemFailed': '失败',
+  'actionCard.batch.errorTransport': '连接已中断，未能确认套拍状态，请刷新查看。',
+  'actionCard.batch.errorRefused': '当前无法执行套拍（{reason}）。',
 }
 
 const en = {
@@ -78,6 +108,35 @@ const en = {
   'tab.loadFailed': 'Could not load projects',
   'tab.emptyHint': 'Switch to All to open older projects',
   'tab.exitEditor': 'Exit editor',
+  'actionCard.batch.aspect': 'Aspect {aspect}',
+  'actionCard.batch.duration': '{sec}s',
+  'actionCard.batch.segments': '{n} segments',
+  'actionCard.batch.credits': 'Est. {n} credits',
+  'actionCard.batch.prefixLabel': 'Project name prefix (optional)',
+  'actionCard.batch.prefixPlaceholder': 'e.g. Summer launch',
+  'actionCard.batch.selectCount': '{selected} / {total} products selected',
+  'actionCard.batch.selectAll': 'Select all',
+  'actionCard.batch.clearAll': 'Clear all',
+  'actionCard.batch.mediaCount': '{n} media files',
+  'actionCard.batch.noMedia': 'No media',
+  'actionCard.batch.warningTag': 'Note',
+  'actionCard.batch.itemHint': 'Copies product media and generates timeline and subtitles',
+  'actionCard.batch.dismiss': 'Not now',
+  'actionCard.batch.refresh': 'Refresh progress',
+  'actionCard.batch.start': 'Start batch ({n})',
+  'actionCard.batch.dismissed': 'Batch proposal dismissed. No clip projects were created.',
+  'actionCard.batch.running': 'Creating clip projects ({done} / {total} done).',
+  'actionCard.batch.done': 'Created {done} clip projects. Open Video Clip to refine them.',
+  'actionCard.batch.partial': 'Partial batch completed ({done} done, {failed} failed).',
+  'actionCard.batch.canceled': 'Batch canceled. You can adjust selection and retry.',
+  'actionCard.batch.failed': 'Could not start batch. Check the recipe and products.',
+  'actionCard.batch.itemDone': 'Created',
+  'actionCard.batch.itemRunning': 'Running',
+  'actionCard.batch.itemQueued': 'Queued',
+  'actionCard.batch.itemCanceled': 'Canceled',
+  'actionCard.batch.itemFailed': 'Failed',
+  'actionCard.batch.errorTransport': 'Connection lost before confirmation. Refresh to verify.',
+  'actionCard.batch.errorRefused': 'Could not run batch ({reason}).',
 }
 
 function renderClipIcon(size = 16) {
@@ -361,6 +420,18 @@ export function apply(ctx) {
     })
     ctx.inject(['layout', 'sessions'], (inner) => {
       bindWorkbench({ layout: inner.layout, sessions: inner.sessions })
+    })
+    ctx.inject(['actionCards'], (inner) => {
+      const actionCards = inner.actionCards ?? inner.get?.('actionCards')
+      if (!actionCards || typeof actionCards.register !== 'function') return
+      const registerCard = () => actionCards.register({
+        action: RECIPE_BATCH_ACTION,
+        locale: NS,
+        Body: RecipeBatchActionCard,
+      })
+      const registerEffect = typeof inner.effect === 'function' ? inner.effect.bind(inner) : ctx.effect?.bind(ctx)
+      if (registerEffect) registerEffect(registerCard, 'omnimux-clip: recipe batch action card')
+      else registerCard()
     })
   }
 }

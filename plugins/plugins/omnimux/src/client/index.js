@@ -117,6 +117,25 @@ const ModelsSettingsCard = makeLazyHubView('./client.settings.js', 'ModelsSettin
 const LazySocialToolView = makeLazyPickersView('OmnimuxSocialToolView')
 const LazyApprovalComposer = makeLazyPickersView('OmnimuxApprovalComposer')
 const LazyRewindConfirmDialog = makeLazyPickersView('RewindConfirmDialog')
+
+function LazySocialConnectActionCard(props) {
+  const [state, setState] = useState(() => ({ mod: getCachedPickersChunk(), error: null }))
+  useEffect(() => {
+    if (state.mod) return undefined
+    let cancelled = false
+    loadPickersChunk()
+      .then((mod) => { if (!cancelled) setState({ mod, error: null }) })
+      .catch((error) => {
+        console.debug?.('[omnimux:social-connect-card] pickers chunk load failed:', error instanceof Error ? error.message : String(error))
+        if (!cancelled) setState({ mod: null, error })
+      })
+    return () => { cancelled = true }
+  }, [state.mod])
+  const Comp = state.mod?.SocialConnectActionCard
+  if (Comp) return createElement(Comp, props)
+  if (state.error) return props.fallback
+  return createElement('div', { role: 'status' }, props.summary)
+}
 function LazyFailedSendRecoveryBar(props) {
   const promptError = typeof props?.useSession === 'function'
     ? (props.useSession((s) => s.promptError) ?? null)
@@ -642,6 +661,18 @@ export function apply(ctx) {
   if (typeof ctx.inject === 'function') {
     ctx.inject(['uiSession'], (uiSessionCtx) => {
       uiSessionCtx.effect(() => interactiveConfirmStore.attachUiSession(uiSessionCtx.uiSession), 'omnimux: interactive confirm uiSession')
+    })
+    ctx.inject(['actionCards'], (acCtx) => {
+      const actionCards = acCtx.actionCards ?? acCtx.get?.('actionCards')
+      if (!actionCards || typeof actionCards.register !== 'function') return
+      const registerCard = () => actionCards.register({
+        action: 'omnimux_social_connect_plan',
+        locale: NS,
+        Body: LazySocialConnectActionCard,
+      })
+      const registerEffect = typeof acCtx.effect === 'function' ? acCtx.effect.bind(acCtx) : ctx.effect?.bind(ctx)
+      if (registerEffect) registerEffect(registerCard, 'omnimux: social connect action card')
+      else registerCard()
     })
   }
   const attachmentAdmission = createAttachmentAdmission({ getSessions: () => hostSessions || guideSessions, store: attachmentStore })

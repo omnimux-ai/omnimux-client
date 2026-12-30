@@ -156,6 +156,7 @@ export default defineConfig([
       tokens: "src/tokens-entry.ts",
       button: "src/button-entry.ts",
       controls: "src/controls-entry.ts",
+      "action-card": "src/action-card-entry.ts",
     },
     outDir: "lib",
     clean: false,

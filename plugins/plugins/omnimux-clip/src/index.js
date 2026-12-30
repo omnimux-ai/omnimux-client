@@ -12,6 +12,7 @@ import { createProjectStore } from './store/projectStore.js'
 import { createClipRewindProvider } from './rewindProvider.js'
 import { createDefaultRecipeStore } from './recipes/store.js'
 import { createRecipeBatchService } from './recipes/batch.js'
+import { registerRecipeBatchActionCard } from './recipes/action-card.js'
 import { createMotionClipService } from './motion/service.js'
 import { setDefaultFfmpegResolverGetter } from './motion/ffmpegPipe.js'
 import { createClipEditorSeam } from './seam/clipEditor.js'
@@ -198,4 +199,6 @@ export function apply(ctx) {
   }
   if (typeof ctx.inject === 'function') ctx.inject(['rewindCheckpoints'], mountRewindProvider)
   else mountRewindProvider(ctx)
+
+  registerRecipeBatchActionCard(ctx, { recipeBatch })
 }
