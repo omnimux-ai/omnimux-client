@@ -7,7 +7,7 @@ import { createCrossBoundaryGuard } from './cross-boundary-guard.js'
 import { BOTS_SOURCE_KIND, deliverPrompt, readSessionEvidence, sliceSafe } from './delivery.js'
 import { installExtraFolders } from './extra-folders.js'
 import { createFirstRunTracker } from './first-run.js'
-import { dshHomeOf, within } from './folders.js'
+import { dshHomeOf, realBeyond, within } from './folders.js'
 import { createGroupGoalsService } from './group-goals.js'
 import { createGroupTasksService } from './group-tasks.js'
 import { createGroupsService } from './groups.js'
@@ -32,6 +32,7 @@ import { installToolResultNormalizer } from './tool-result-normalize.js'
 import { deliver, provisionSession, workspaceDirectoryOf } from './sessions.js'
 import { BotError, botDomain, indexSessions, migrateStateV1ToV2 } from './state.js'
 import { mountBotTeamTools } from './tools.js'
+import { searchWorkspace } from './workspace-search.js'
 import { resolveEffectiveBotSkillDirs, scanMultipleSkillDirs, scanWorkspaceSkills } from './workspace-skills.js'
 
 /** Create and mount the Bot host runtime for the current DSH plugin context. */
@@ -1105,6 +1106,67 @@ async function mountRuntime(ctx, domain, options = {}) {
   })
   services.teamBlueprint = teamBlueprint
 
+  const workspaceSearch = Object.freeze({
+    async search(params = {}, { actorBot, room, signal } = {}) {
+      const isPrivateActor = actorBot?.private === true
+      const excludeBotId = isPrivateActor ? actorBot.id : undefined
+      const containWithinRoot = isPrivateActor
+        ? (actorBot.workDir ? await realBeyond(actorBot.workDir) : undefined)
+        : undefined
+      if (isPrivateActor && !containWithinRoot) {
+        throw new BotError('forbidden', 'Private Bot has no dedicated working directory to search.')
+      }
+      let rootPath = typeof params.path === 'string' && params.path.trim()
+        ? params.path.trim()
+        : (typeof params.rootPath === 'string' && params.rootPath.trim() ? params.rootPath.trim() : '')
+      if (!rootPath && !actorBot && (params.botId || params.roomId)) {
+        if (params.botId) {
+          if (!Object.hasOwn(state.bots ?? {}, params.botId)) {
+            throw new BotError('not-found', `Bot "${params.botId}" not found.`)
+          }
+          const targetBot = state.bots[params.botId]
+          if (targetBot?.private === true) {
+            throw new BotError('forbidden', 'Access to private Bot directory refused.')
+          }
+          rootPath = targetBot?.workDir
+            ?? (targetBot?.workspaceId ? workspaceDirectoryOf(ctx, targetBot.workspaceId) : undefined)
+            ?? getTeamDir()
+        } else if (params.roomId) {
+          if (!Object.hasOwn(state.rooms ?? {}, params.roomId)) {
+            throw new BotError('not-found', `Group "${params.roomId}" not found.`)
+          }
+          const targetRoom = state.rooms[params.roomId]
+          rootPath = targetRoom?.workDir ?? getTeamDir()
+        }
+      }
+      if (!rootPath && actorBot) {
+        rootPath = isPrivateActor
+          ? containWithinRoot
+          : (actorBot.workDir
+            ?? (actorBot.workspaceId ? workspaceDirectoryOf(ctx, actorBot.workspaceId) : undefined)
+            ?? room?.workDir
+            ?? getTeamDir())
+      }
+      if (!rootPath) {
+        throw new BotError('invalid', 'path is required to search workspace files.')
+      }
+      return searchWorkspace(
+        { ...params, rootPath },
+        {
+          dataRoots: getDataRoots(),
+          teamDir: getTeamDir(),
+          bots: structuredClone(state.bots),
+          privateArchives: structuredClone(state.privateArchives ?? []),
+          excludeBotId,
+          containWithinRoot,
+          resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
+          signal,
+        },
+      )
+    },
+  })
+  services.workspaceSearch = workspaceSearch
+
   const { handleHttpRequest } = createRuntimeHttpHandler({
     snapshot,
     run: actions.run,
@@ -1126,6 +1188,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     runtimeConfig,
     runtimeEnv,
     teamBlueprint,
+    workspaceSearch,
     extraFolders,
     getTeamDir,
     getDataRoots,

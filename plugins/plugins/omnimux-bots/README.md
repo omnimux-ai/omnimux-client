@@ -170,4 +170,8 @@ node ui-demo/bots-projects/build.mjs --verify-vendor
 
 `omnimux-bots` 新增第 32 项工具 `omnimux_bot_team`（`create`/`readiness`/`record_verification`）与 HTTP 路由 `/omnimux/bots/teams*`，支持在全量预检与前置目录审批后创建分组、新成员 Bot 与群聊（部分失败仅回滚本次新建实体，成员 `brief` 在团队提交后发送），并区分「团队已创建」「环境已就绪」与「流程已验证」三个独立状态（不虚构未校验的环境，仅显式记录验证证据可将流程态置为已验证）。群聊抽屉顶部提供三态就绪条、重新检测与验证记录录入。详见 [团队蓝图与三态就绪规格](../../../specs/bots-team-blueprint-readiness.spec.md)。
 
+## 受控工作区文件与内容检索
+
+`omnimux-bots` 新增第 33 项只读工具 `omnimux_bot_workspace_search` 与 HTTP 入口 `POST /omnimux/bots/workspace/search`，采用纯异步 Node 遍历（零同步文件 I/O、零 shell 调用）和噪声目录黑名单（`.git`、`.jj`、`.svn`、`.hg`、`node_modules`、`.cache`、`.next`、`.nuxt`、`.pnpm-store`），默认覆盖 `.agents`、`.dsh`、`.venv`、`.config` 等隐藏目录与有效符号链接（附带 `symlinked` 与 `resolvedPath` 标注），具备祖先环检测、硬上限截断、二进制 NUL 跳过及根目录与逐项 `realpath` 隐私隔离（静默跳过受保护子项与软链，零路径泄露）。详见 [受控工作区检索规格](../../../specs/bots-workspace-file-search.spec.md)。
+
 [实施规格与验收项](../../../specs/bots-projects-demo.spec.md) | [M6 本地 CLI 规格](../../../specs/bots-m6-local-cli.spec.md) | [DS Bot v0.4.15 同步规格](../../../specs/bots-ds-bot-v0.4.15-sync.spec.md)

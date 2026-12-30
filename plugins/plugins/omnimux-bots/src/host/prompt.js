@@ -8,6 +8,7 @@ const TEAM_RULES = [
   '- Call omnimux_bot_workspace_skills to inspect bound skills and diagnostics before searching for skills manually; bind cross-workspace folders via skill_dirs on create or update.',
   '- Call omnimux_bot_env to inspect or verify shared runtime environment profiles instead of writing interpreter paths into role instructions.',
   '- Call omnimux_bot_team to provision a full team atomically or inspect three-state readiness (created, env_ready, workflow_verified).',
+  '- Call omnimux_bot_workspace_search to locate files or text inside hidden tool folders (.agents, .venv, .dsh) or symlinked paths with privacy and cycle guards.',
   '- Call omnimux_bot_update for profile, instructions, model, effort, or folder edits (Main Bot only for other non-private Bots).',
   '- For 1v1 work: use omnimux_bot_delegate (in Bot chats, deliver_to is required: "me" returns tracked work here, "user" answers directly in target chat; in group chats, omit deliver_to), omnimux_bot_ask_back when blocked, omnimux_bot_answer_work to unblock, omnimux_bot_cancel_work to stop, and omnimux_bot_note for zero-wake FYI notes.',
   '- In groups: Main Bot manages groups (omnimux_bot_group_create/update/delete); use omnimux_bot_group_post and omnimux_bot_group_read across chats; @Name in Bot replies only highlights and never wakes another Bot. Use omnimux_bot_group_task/todo/goal for board tracking and omnimux_bot_read_own_chat to search earlier turns.',
