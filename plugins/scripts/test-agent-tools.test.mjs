@@ -241,10 +241,10 @@ describe('DSH Agent Tools Unified Test Suite', async () => {
       resetCurrentSnapshotResolver();
       ctxB.cleanup();
       ctxA.cleanup();
-      for (const [k, v] of Object.entries(savedEnv)) {
-        if (v === undefined) delete process.env[k];
-        else process.env[k] = v;
-      }
+      if (savedEnv.HOME === undefined) delete process.env.HOME;
+      else process.env.HOME = savedEnv.HOME;
+      if (savedEnv.DSH_HOME === undefined) delete process.env.DSH_HOME;
+      else process.env.DSH_HOME = savedEnv.DSH_HOME;
       rmSync(isolatedHome, { recursive: true, force: true });
     }
   });
