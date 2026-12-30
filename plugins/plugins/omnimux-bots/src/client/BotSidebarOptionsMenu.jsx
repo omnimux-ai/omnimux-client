@@ -98,6 +98,8 @@ function computeOptionsMenuPosition(anchorEl, menuEl) {
  * Portaled L2 popover exposing sort choices (radio, closes on pick) and filter toggles
  * (checkbox, stays open for multi-selection) without backdrop-filter translucency.
  */
+const OPTIONS_MENU_ITEM_SELECTOR = '[role="menuitem"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled), [role="menuitemradio"]:not(:disabled)'
+
 export function BotSidebarOptionsMenu({
   open,
   anchorRef,
@@ -108,6 +110,8 @@ export function BotSidebarOptionsMenu({
   t,
 }) {
   const menuRef = useRef(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
   const [pos, setPos] = useState({ top: 64, left: 16 })
   const activeFilters = countActiveSidebarFilters(view)
 
@@ -119,18 +123,23 @@ export function BotSidebarOptionsMenu({
   useEffect(() => {
     if (!open) return undefined
     focusFirstFocusable(menuRef.current)
+    return undefined
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return undefined
     const onKeyDown = event => {
       if (event.key === 'Escape' && !isImeComposing(event)) {
         event.preventDefault()
         event.stopPropagation()
-        onClose?.()
+        onCloseRef.current?.()
         anchorRef?.current?.focus?.()
       }
     }
     const onPointerDown = event => {
       const target = event?.target
       if (menuRef.current?.contains(target) || anchorRef?.current?.contains(target)) return
-      onClose?.()
+      onCloseRef.current?.()
     }
     const onResize = () => setPos(computeOptionsMenuPosition(anchorRef?.current, menuRef.current))
     document.addEventListener('keydown', onKeyDown, true)
@@ -141,7 +150,7 @@ export function BotSidebarOptionsMenu({
       document.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('resize', onResize)
     }
-  }, [open, onClose, anchorRef])
+  }, [open, anchorRef])
 
   if (!open) return null
 
@@ -157,7 +166,7 @@ export function BotSidebarOptionsMenu({
       role="menu"
       aria-label={t('sidebarOptions')}
       style={style}
-      onKeyDown={event => stepMenuFocus(menuRef.current, event)}
+      onKeyDown={event => stepMenuFocus(menuRef.current, event, OPTIONS_MENU_ITEM_SELECTOR)}
     >
       <div className="omx-bot-options-heading">{t('sortBy')}</div>
       {SORT_CHOICES.map(choice => {

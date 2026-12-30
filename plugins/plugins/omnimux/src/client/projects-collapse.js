@@ -269,13 +269,11 @@ html[${NAV_RAIL_ACTIVE_ATTR}="1"] [data-sidebar-scrollport]:has(.omx-sidebar-spl
   border-top: 1px solid var(--dsw-alias-border-l2);
 }
 
+.omx-sidebar-split[${BOTS_HIDDEN_ATTR}="true"] > .omx-sidebar-bots-pane,
+.omx-sidebar-split[${BOTS_HIDDEN_ATTR}="true"] > .omx-sidebar-split-handle,
 .omx-sidebar-split:has([${BOTS_HIDDEN_ATTR}="true"]) > .omx-sidebar-bots-pane,
 .omx-sidebar-split:has([${BOTS_HIDDEN_ATTR}="true"]) > .omx-sidebar-split-handle {
   display: none;
-}
-
-.omx-sidebar-split:has([${BOTS_HIDDEN_ATTR}="true"]) > .omx-sidebar-projects-pane {
-  border-top: 0;
 }
 
 .omx-sidebar-bots-restore-bar {
@@ -331,6 +329,11 @@ html[${NAV_RAIL_ACTIVE_ATTR}="1"] [data-sidebar-scrollport]:has(.omx-sidebar-spl
   flex: 0 1 auto;
   height: auto;
   max-height: none;
+}
+
+.omx-sidebar-split[${BOTS_HIDDEN_ATTR}="true"] > .omx-sidebar-projects-pane,
+.omx-sidebar-split:has([${BOTS_HIDDEN_ATTR}="true"]) > .omx-sidebar-projects-pane {
+  border-top: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

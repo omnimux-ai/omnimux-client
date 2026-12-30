@@ -254,7 +254,7 @@ export function SidebarBotsProjectsSplit({
     ref: splitRef,
     className: 'omx-sidebar-split',
     'data-omnimux-split-custom': effectiveHeight !== null ? '1' : '0',
-    [BOTS_HIDDEN_ATTR]: botsHidden ? 'true' : 'false',
+    ...(botsHidden ? { [BOTS_HIDDEN_ATTR]: 'true' } : {}),
     style: effectiveHeight !== null ? { '--omnimux-sidebar-bots-height': `${effectiveHeight}px` } : undefined,
   },
     createElement('div', { ref: botsPaneRef, className: 'omx-sidebar-bots-pane' }, botsSlot),

@@ -154,14 +154,14 @@ test('arrangeSidebarEntries handles smart, manual, recent, name sort and idle-bo
     { kind: 'bot', bot: { id: 'b-wait', name: 'Beta' }, isMain: false },
     { kind: 'group', room: { id: 'r-team', name: 'Gamma Team' } },
   ]
-  const metaMap = {
-    'bot:b-idle': { liveStatus: 'idle', isSelected: false, lastActivityAt: 100 },
-    'bot:b-selected-idle': { liveStatus: 'idle', isSelected: true, lastActivityAt: 200 },
-    'bot:b-run': { liveStatus: 'running', isSelected: false, lastActivityAt: 50 },
-    'bot:b-wait': { liveStatus: 'waitingApproval', isSelected: false, lastActivityAt: 10 },
-    'group:r-team': { liveStatus: 'idle', isSelected: false, lastActivityAt: 300 },
-  }
-  const getEntryMeta = e => metaMap[sidebarEntryKey(e)]
+  const metaMap = new Map([
+    ['bot:b-idle', { liveStatus: 'idle', isSelected: false, lastActivityAt: 100 }],
+    ['bot:b-selected-idle', { liveStatus: 'idle', isSelected: true, lastActivityAt: 200 }],
+    ['bot:b-run', { liveStatus: 'running', isSelected: false, lastActivityAt: 50 }],
+    ['bot:b-wait', { liveStatus: 'waitingApproval', isSelected: false, lastActivityAt: 10 }],
+    ['group:r-team', { liveStatus: 'idle', isSelected: false, lastActivityAt: 300 }],
+  ])
+  const getEntryMeta = e => metaMap.get(sidebarEntryKey(e))
 
   // Smart sort: waitingApproval > running > group > idle (then recency desc)
   const smart = arrangeSidebarEntries({ entries, view: { sortBy: 'smart' }, getEntryMeta })
@@ -223,6 +223,22 @@ test('arrangeSidebarEntries handles smart, manual, recent, name sort and idle-bo
     }),
   })
   assert.deepEqual(withMain.visible.map(sidebarEntryKey), ['bot:b-run', 'bot:b-main', 'group:r-team'])
+
+  // Active/urgent Group ranks ahead of idle Main Bot in smart sort
+  const withActiveGroup = arrangeSidebarEntries({
+    entries: [
+      { kind: 'bot', bot: { id: 'b-main', name: 'Main' }, isMain: true },
+      { kind: 'group', room: { id: 'r-urgent', name: 'Urgent Team' } },
+      { kind: 'group', room: { id: 'r-speaking', name: 'Speaking Team' } },
+    ],
+    view: { sortBy: 'smart' },
+    getEntryMeta: e => {
+      if (e.kind === 'group' && e.room.id === 'r-urgent') return { liveStatus: 'waitingApproval', lastActivityAt: 50 }
+      if (e.kind === 'group' && e.room.id === 'r-speaking') return { liveStatus: 'running', lastActivityAt: 40 }
+      return { liveStatus: 'idle', lastActivityAt: 100 }
+    },
+  })
+  assert.deepEqual(withActiveGroup.visible.map(sidebarEntryKey), ['group:r-urgent', 'group:r-speaking', 'bot:b-main'])
 })
 
 test('reorderEntryKeys seeds from visible order and places moved item before or after target', () => {
@@ -285,4 +301,19 @@ test('sidebar view, manual order, and hidden storage helpers survive malformed J
   writeBotsHidden(win, false)
   assert.equal(readBotsHidden(win), false)
   assert.equal(events.at(-1)?.detail?.hidden, false)
+
+  // Throwing localStorage degrades gracefully to defaults without crashing
+  const throwingWin = {
+    localStorage: {
+      getItem() { throw new Error('SecurityError') },
+      setItem() { throw new Error('QuotaExceededError') },
+      removeItem() { throw new Error('QuotaExceededError') },
+    },
+  }
+  assert.deepEqual(readSidebarView(throwingWin), { sortBy: 'smart', hideIdleBots: false, hideIdleTasks: false })
+  assert.deepEqual(readManualEntryOrder(throwingWin), [])
+  assert.equal(readBotsHidden(throwingWin), false)
+  assert.doesNotThrow(() => writeSidebarView(throwingWin, { sortBy: 'name', hideIdleBots: true, hideIdleTasks: false }))
+  assert.doesNotThrow(() => writeManualEntryOrder(throwingWin, ['bot:a']))
+  assert.doesNotThrow(() => writeBotsHidden(throwingWin, true))
 })

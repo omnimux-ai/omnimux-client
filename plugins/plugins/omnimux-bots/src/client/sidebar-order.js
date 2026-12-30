@@ -114,11 +114,11 @@ export function countActiveSidebarFilters(view) {
 }
 
 function smartPriorityOf(entry, meta) {
-  if (entry.kind === 'group') return 3
   const status = meta?.liveStatus
   if (status === 'waitingApproval') return 0
   if (status === 'running') return 1
-  if (entry.isMain) return 2
+  if (entry.kind === 'bot' && entry.isMain) return 2
+  if (entry.kind === 'group') return 3
   if (status === 'failed') return 4
   return 5
 }
@@ -239,7 +239,10 @@ export function filterVisibleTasks(tasks = [], {
   return tasks.filter(task => {
     if (!task) return false
     if (selectedSessionId && task.sessionId === selectedSessionId) return true
-    if (Array.isArray(approvals) && approvals.some(a => a.taskId === task.id || a.sessionId === task.sessionId)) return true
+    if (Array.isArray(approvals) && approvals.some(a => (
+      (task.id != null && a?.taskId === task.id)
+      || (task.sessionId != null && a?.sessionId === task.sessionId)
+    ))) return true
     const rawState = taskStatus(task, statuses?.get?.(task.sessionId))
     return rawState !== 'done' && rawState !== 'stopped' && rawState !== 'failed'
   })

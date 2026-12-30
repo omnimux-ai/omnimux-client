@@ -223,7 +223,7 @@ function GroupRow({
               ref={renameInputRef}
               className="omx-bot-inline-rename-input"
               aria-label={t('inlineRenameGroupLabel')}
-              maxLength={BOT_NAME_MAX}
+              maxLength={60}
               value={renamingValue}
               onClick={event => event.stopPropagation()}
               onChange={event => onRenameChange?.(event.target.value)}
@@ -785,6 +785,8 @@ export function BotTree({
   const renameSubmittingRef = useRef(false)
   const copyTimerRef = useRef(null)
   const mountedRef = useRef(true)
+  const readOnlyRef = useRef(readOnly)
+  readOnlyRef.current = readOnly
   const contentId = useId()
   const { busy: cmdBusy, error: cmdError, errorDetails: cmdErrorDetails, dismissError, submit } = useBotCommand(run)
   const [inlineError, setInlineError] = useState('')
@@ -980,12 +982,15 @@ export function BotTree({
     if (typeof window === 'undefined' || !window.addEventListener) return undefined
     const onVisibility = event => {
       const detail = event?.detail
-      if (typeof detail?.hidden === 'boolean') setBotsHidden(detail.hidden)
-      else setBotsHidden(readBotsHidden(window))
+      const nextHidden = typeof detail?.hidden === 'boolean' ? detail.hidden : readBotsHidden(window)
+      setBotsHidden(nextHidden)
+      if (!nextHidden) setToastState(prev => (prev?.kind === 'botsHidden' ? null : prev))
     }
     const onStorage = event => {
       if (event?.key === null || event?.key === BOTS_HIDDEN_STORAGE_KEY) {
-        setBotsHidden(readBotsHidden(window))
+        const nextHidden = readBotsHidden(window)
+        setBotsHidden(nextHidden)
+        if (!nextHidden) setToastState(prev => (prev?.kind === 'botsHidden' ? null : prev))
       }
     }
     window.addEventListener(BOTS_VISIBILITY_EVENT, onVisibility)
@@ -1162,7 +1167,7 @@ export function BotTree({
       scroller.removeEventListener('scroll', handleScroll)
       window.removeEventListener('scroll', handleScroll, true)
     }
-  }, [wide])
+  }, [wide, botsHidden])
 
   if (!wide) {
     const railUrgent = approvals.length + pausedWorks.length
@@ -1202,8 +1207,14 @@ export function BotTree({
   function getEntryMeta(entry) {
     if (entry.kind === 'group') {
       const rr = roomRowById.get(entry.room.id)
+      const urgentCount = approvalsForRoom(snapshot, entry.room.id).length
+        + pausedWorksForRoom(snapshot, entry.room.id).length
+      const speakers = activeSpeakersForRoom(snapshot, entry.room.id)
+      const liveStatus = urgentCount > 0
+        ? 'waitingApproval'
+        : (speakers.length > 0 ? 'running' : 'idle')
       const lastActivityAt = Number(rr?.lastRow?.ts ?? rr?.lastRow?.at ?? entry.room.createdAt) || 0
-      return { liveStatus: 'idle', isSelected: false, lastActivityAt }
+      return { liveStatus, isSelected: false, lastActivityAt }
     }
     const bot = entry.bot
     const act = botActivity?.[bot.id]
@@ -1284,8 +1295,8 @@ export function BotTree({
     })
   }
 
-  function showToast(message, actionLabel, onAction) {
-    setToastState({ message, actionLabel, onAction })
+  function showToast(message, actionLabel, onAction, kind) {
+    setToastState({ message, actionLabel, onAction, kind })
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
     copyTimerRef.current = setTimeout(() => {
       copyTimerRef.current = null
@@ -1304,10 +1315,11 @@ export function BotTree({
     showToast(t('botsHiddenToast'), t('reopenAction'), () => {
       setBotsHidden(false)
       writeBotsHidden(typeof window !== 'undefined' ? window : undefined, false)
-    })
+    }, 'botsHidden')
   }
 
   function handleRestoreBots() {
+    setToastState(prev => (prev?.kind === 'botsHidden' ? null : prev))
     setBotsHidden(false)
     writeBotsHidden(typeof window !== 'undefined' ? window : undefined, false)
   }
@@ -1605,17 +1617,22 @@ export function BotTree({
       setSidebarView(nextView)
       writeSidebarView(typeof window !== 'undefined' ? window : undefined, nextView)
       showToast(t('switchedToManualSort'), t('undoAction'), () => {
-        setSidebarView(prevView)
-        writeSidebarView(typeof window !== 'undefined' ? window : undefined, prevView)
+        setSidebarView(curr => {
+          const restored = { ...curr, sortBy: prevView.sortBy }
+          writeSidebarView(typeof window !== 'undefined' ? window : undefined, restored)
+          return restored
+        })
         setManualOrder(prevOrder)
         writeManualEntryOrder(typeof window !== 'undefined' ? window : undefined, prevOrder)
-        if (prevSectionId !== targetSectionId) {
+        if (prevSectionId !== targetSectionId && !readOnlyRef.current) {
           if (payload.kind === 'bot') {
-            const bot = botsById.get(payload.id)
-            if (bot) moveBotToSection(bot, prevSectionId)
+            void submit({ action: 'setFlags', botId: payload.id, sectionId: prevSectionId })
           } else if (payload.kind === 'group') {
-            const room = rooms.find(r => r.id === payload.id)
-            if (room) moveGroupToSection(room, prevSectionId)
+            if (prevSectionId) {
+              void submit({ action: 'saveSection', id: prevSectionId, add: [payload.id] })
+            } else if (targetSectionId) {
+              void submit({ action: 'saveSection', id: targetSectionId, remove: [payload.id] })
+            }
           }
         }
       })
@@ -2070,7 +2087,7 @@ export function BotTree({
       )}
 
       {ready && totalEntries > 0 && arrangedSections.map(({ sec, secBots, secRooms, entries: secEntries }, secIndex) => {
-        if ((normalizedQuery || activeFilterCount > 0) && secEntries.length === 0) return null
+        if ((normalizedQuery || sidebarView.hideIdleBots) && secEntries.length === 0) return null
         const isCollapsed = normalizedQuery ? false : (collapsedMap[sec.id] ?? Boolean(sec.collapsed))
         const isRenaming = renamingTarget?.kind === 'section' && renamingTarget.id === sec.id
         const SecChevron = isCollapsed ? IconChevronRightOutlineRegular : IconChevronDownOutlineRegular
@@ -2459,7 +2476,7 @@ export function BotTree({
       document.body,
     )}
 
-    <CommandError t={t} code={cmdError || inlineError} details={cmdErrorDetails} dismiss={() => { dismissError(); setInlineError('') }} />
+    <CommandError t={t} code={cmdError || inlineError} details={cmdError ? cmdErrorDetails : undefined} dismiss={() => { dismissError(); setInlineError('') }} />
 
     {form?.kind === 'createBot' && <BotFormModal
       open

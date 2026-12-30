@@ -266,12 +266,23 @@ function measureSplitLayoutMatrix() {
   html.setAttribute('data-omnimux-nav-rail-active', '1')
   frame.style.setProperty('--qa-frame-height', '760px')
   projectsRoot.setAttribute('data-omnimux-projects-collapsed', 'false')
-  botsStack.setAttribute('data-omnimux-bots-hidden', 'true')
+  splitEl.setAttribute('data-omnimux-bots-hidden', 'true')
+  const restoreBar = document.createElement('div')
+  restoreBar.className = 'omx-sidebar-bots-restore-bar'
+  restoreBar.setAttribute('data-omnimux-bots-restore-bar', '1')
+  restoreBar.innerHTML = '<button type="button" class="omx-sidebar-bots-restore-btn">开启 Bots 栏</button>'
+  splitEl.appendChild(restoreBar)
   const hiddenScrollRect = scrollArea.getBoundingClientRect()
   const hiddenBotsRect = botsPane.getBoundingClientRect()
   const hiddenHandleRect = handleEl.getBoundingClientRect()
   const hiddenProjectsRect = projectsPane.getBoundingClientRect()
-  botsStack.removeAttribute('data-omnimux-bots-hidden')
+  const hiddenRestoreRect = restoreBar.getBoundingClientRect()
+  projectsRoot.setAttribute('data-omnimux-projects-collapsed', 'true')
+  const hiddenCollapsedBorderTop = getComputedStyle(projectsPane).borderTopWidth
+  const hiddenCollapsedRestoreRect = restoreBar.getBoundingClientRect()
+  restoreBar.remove()
+  projectsRoot.setAttribute('data-omnimux-projects-collapsed', 'false')
+  splitEl.removeAttribute('data-omnimux-bots-hidden')
 
   // Sibling non-split path: when nav-rail is active without .omx-sidebar-split,
   // panelList stays hidden and regionArea must start flush at scrollport top.
@@ -284,9 +295,14 @@ function measureSplitLayoutMatrix() {
     samples,
     hiddenBots: {
       scrollTop: Math.round(hiddenScrollRect.top),
+      scrollBottom: Math.round(hiddenScrollRect.bottom),
       botsHeight: Math.round(hiddenBotsRect.height),
       handleHeight: Math.round(hiddenHandleRect.height),
       projectsTop: Math.round(hiddenProjectsRect.top),
+      restoreHeight: Math.round(hiddenRestoreRect.height),
+      restoreBottom: Math.round(hiddenRestoreRect.bottom),
+      hiddenCollapsedBorderTop,
+      hiddenCollapsedRestoreHeight: Math.round(hiddenCollapsedRestoreRect.height),
     },
     nonSplit: {
       scrollTop: Math.round(nonSplitScrollRect.top),
@@ -432,6 +448,13 @@ test('real Chromium: active nav-rail eliminates top blank void above Bots across
     Math.abs(probe.hiddenBots.projectsTop - probe.hiddenBots.scrollTop) <= 1,
     `Projects (${probe.hiddenBots.projectsTop}) must sit flush at scrollTop (${probe.hiddenBots.scrollTop}) when Bots is hidden`,
   )
+  assert.ok(probe.hiddenBots.restoreHeight > 0, 'restore bar must be visible when Bots is hidden')
+  assert.ok(
+    Math.abs(probe.hiddenBots.restoreBottom - probe.hiddenBots.scrollBottom) <= 2,
+    `restore bar bottom (${probe.hiddenBots.restoreBottom}) must sit at scrollBottom (${probe.hiddenBots.scrollBottom})`,
+  )
+  assert.equal(probe.hiddenBots.hiddenCollapsedBorderTop, '0px', 'collapsed Projects must drop top border when Bots is hidden')
+  assert.ok(probe.hiddenBots.hiddenCollapsedRestoreHeight > 0, 'restore bar must remain visible when both Bots hidden and Projects collapsed')
 
   assert.ok(
     Math.abs(probe.nonSplit.regionTop - probe.nonSplit.scrollTop) <= 1,

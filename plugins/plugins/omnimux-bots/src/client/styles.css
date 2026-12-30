@@ -67,7 +67,7 @@ body {
   opacity: 1;
   pointer-events: auto;
 }
-@media (hover: none) {
+@media (hover: none) and (pointer: coarse) {
   .omx-bots-options-wrap {
     opacity: 1;
     pointer-events: auto;

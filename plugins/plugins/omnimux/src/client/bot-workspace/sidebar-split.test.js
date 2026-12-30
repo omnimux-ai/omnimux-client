@@ -206,7 +206,7 @@ test('persisted Bots hidden state handles storage read, write, event broadcast, 
     assert.equal(restoreBtn.textContent, '开启 Bots 栏')
 
     await act(async () => { restoreBtn.click() })
-    assert.equal(splitEl.getAttribute('data-omnimux-bots-hidden'), 'false')
+    assert.equal(splitEl.getAttribute('data-omnimux-bots-hidden'), null)
     assert.equal(container.querySelector('[data-omnimux-bots-restore="1"]'), null)
     assert.equal(dom.window.localStorage.getItem(BOTS_HIDDEN_STORAGE_KEY), null)
 
