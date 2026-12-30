@@ -34,7 +34,7 @@ export { zh } from '../client/locales.ts';`,
       name: 'prompt-library-e2e-stubs',
       setup(builder) {
         builder.onResolve({ filter: /^react$/ }, () => ({ path: 'react', external: true }));
-        builder.onResolve({ filter: /^react-dom\// }, (args) => ({ path: args.path, external: true }));
+        builder.onResolve({ filter: /^react-dom(?:\/|$)/ }, (args) => ({ path: args.path, external: true }));
         builder.onResolve({ filter: /^dsh-ui-kit$/ }, () => ({ path: 'dsh-ui-kit', namespace: 'kit-stub' }));
         builder.onLoad({ filter: /.*/, namespace: 'kit-stub' }, () => ({
           loader: 'js',
@@ -512,7 +512,7 @@ test('E2E: prompt library loads through Hub dispatcher, filters, previews, syncs
     await flushUi(4);
     assert.equal(container.querySelector('[data-omx-prompt-preview-modal="true"]'), null);
     assert.equal(
-      container.querySelector('.omx-mv-prompt-textarea')?.value,
+      container.querySelector('.omx-mv-prompt-textarea')?.textContent,
       'Slow botanical dolly shot through neon rainy street at night',
     );
     assert.equal(container.querySelector('#modelCascadeTriggerBtn')?.getAttribute('title'), 'Seedance 2.5');
@@ -523,7 +523,7 @@ test('E2E: prompt library loads through Hub dispatcher, filters, previews, syncs
     await act(async () => { container.querySelector('[data-omx-prompt-quick-fill="img-portrait"]').click(); });
     await flushUi(4);
     assert.equal(
-      container.querySelector('.omx-mv-prompt-textarea')?.value,
+      container.querySelector('.omx-mv-prompt-textarea')?.textContent,
       'Warm dusk film portrait in vintage street, natural bokeh',
     );
     assert.equal(container.querySelector('#modelCascadeTriggerBtn')?.getAttribute('title'), 'Nano Banana Pro');

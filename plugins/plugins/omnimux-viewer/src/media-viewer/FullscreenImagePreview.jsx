@@ -33,7 +33,12 @@ const ZOOM_PRESETS = Object.freeze([
 function isEditableElement(target) {
   if (!target) return false;
   const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable);
+  return tag === 'INPUT'
+    || tag === 'TEXTAREA'
+    || tag === 'SELECT'
+    || Boolean(target.isContentEditable)
+    || target.getAttribute?.('contenteditable') === 'true'
+    || Boolean(target.closest?.('[contenteditable="true"]'));
 }
 
 const MEDIA_KIND_ICONS = {

@@ -28,6 +28,12 @@ import {
 } from './media-slot.js';
 import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 import { buildSlotPreviewPayload } from './slot-preview.js';
+import {
+  buildSlotReferenceCandidates,
+  compileSlotPromptForSubmit,
+  syncPromptRefsOnSlotChange,
+} from './prompt-token-compiler.js';
+import { SlotPromptEditor } from './SlotPromptEditor.jsx';
 
 export { makeBucketKey, cleanAnnotationPrefix, isAllowedReferenceUrl };
 
@@ -398,6 +404,25 @@ export function MediaViewerComposer({
     () => visibleSlots(slots, slotOperation, (member) => (buckets || {})[bucketKey(member)] || []),
     [slots, slotOperation, buckets, bucketKey],
   );
+
+  const slotReferences = useMemo(
+    () => buildSlotReferenceCandidates({ shownSlots, buckets, bucketKey }),
+    [shownSlots, buckets, bucketKey],
+  );
+  const prevSlotReferencesRef = useRef(slotReferences);
+  useEffect(() => {
+    const prevRefs = prevSlotReferencesRef.current;
+    prevSlotReferencesRef.current = slotReferences;
+    if (prevRefs === slotReferences) return;
+    const synced = syncPromptRefsOnSlotChange(currentDraftRef.current, prevRefs, slotReferences);
+    if (synced !== currentDraftRef.current) {
+      currentDraftRef.current = synced;
+      setPrompt(synced);
+      const nextSuffix = cleanAnnotationPrefix(synced, savedAnnotations);
+      setUserPromptSuffix(nextSuffix);
+      userPromptSuffixRef.current = nextSuffix;
+    }
+  }, [slotReferences, savedAnnotations]);
 
   const handlePreviewSlotItem = useCallback((item, slot, index) => {
     const payload = buildSlotPreviewPayload({
@@ -776,6 +801,15 @@ export function MediaViewerComposer({
     setPickerOpen(true);
   }, [closePopovers]);
 
+  const handleOpenAddAssetFromMention = useCallback(() => {
+    const unlocked = shownSlots.find((slot) => {
+      if (slotLockReason(slot, bucketsRef.current)) return false;
+      const room = slot.max == null ? Infinity : slot.max;
+      return (bucketsRef.current[bucketKey(slot)] || []).length < room;
+    }) || shownSlots[0];
+    if (unlocked) handleOpenPicker(unlocked);
+  }, [shownSlots, slotLockReason, bucketKey, handleOpenPicker]);
+
   const validateAssetForSlot = useCallback((asset, activeSlot, currentList, lock) => {
     const exactMime = inferMimeType(asset);
     if (!exactMime) {
@@ -1092,10 +1126,12 @@ export function MediaViewerComposer({
     return () => observer.disconnect();
   }, [prompt]);
 
-  const handlePromptChange = useCallback((e) => {
-    const val = e.target.value;
+  const handlePromptChange = useCallback((nextValue) => {
+    const val = typeof nextValue === 'string' ? nextValue : (nextValue?.target?.value ?? '');
     setPrompt(val);
-    setUserPromptSuffix(cleanAnnotationPrefix(val, savedAnnotations));
+    const suffix = cleanAnnotationPrefix(val, savedAnnotations);
+    setUserPromptSuffix(suffix);
+    userPromptSuffixRef.current = suffix;
   }, [savedAnnotations]);
 
   const handleSend = useCallback(() => {
@@ -1245,9 +1281,22 @@ export function MediaViewerComposer({
       return;
     }
 
-    // 组装方位 Prompt 与 annotations 数组
+    // 组装方位 Prompt 与 annotations 数组（与提交素材序号保持一致编译 @ 引用）
+    const submitSlotReferences = isVideoTextOnly ? [] : buildSlotReferenceCandidates({
+      shownSlots: submitSlots.filter((slot) => {
+        if (!slot.guidedOnly) return true;
+        return opInputs.some((input) => (
+          input && input.type !== 'text' && input.role !== 'prompt'
+          && ((input.slot && input.slot === slot.slot)
+            || (input.role && input.role === slot.role && input.type === slot.type))
+        ));
+      }),
+      buckets,
+      bucketKey,
+    });
+    const compiledBasePrompt = compileSlotPromptForSubmit(trimmed, submitSlotReferences);
     // 保留人类可读说明与结构化区域重绘语法
-    let synthesizedPrompt = trimmed;
+    let synthesizedPrompt = compiledBasePrompt;
     if (savedAnnotations.length > 0) {
       const formattedAnnotations = savedAnnotations.map((a) => {
         const safeText = (a.text || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -1255,7 +1304,7 @@ export function MediaViewerComposer({
         const y = Number.isFinite(a.yPercent) ? a.yPercent.toFixed(1) : '0.0';
         return `[区域重绘 标记${a.index}: 坐标(x: ${x}%, y: ${y}%) 要求: "${safeText}"]`;
       }).join(' ');
-      synthesizedPrompt = `${trimmed} ${formattedAnnotations}`;
+      synthesizedPrompt = `${compiledBasePrompt} ${formattedAnnotations}`;
     }
     if (extraPromptHint) {
       synthesizedPrompt = `${synthesizedPrompt} ${extraPromptHint}`;
@@ -1496,7 +1545,7 @@ export function MediaViewerComposer({
             </div>
           ) : null}
           <div className="omx-mv-prompt-box" ref={promptBoxRef}>
-            <textarea // exempt-ui01: 专用多模态提示词输入框
+            <SlotPromptEditor // exempt-ui01: 专用多模态提示词原子胶囊编辑器
               ref={promptRef}
               className="omx-mv-prompt-textarea"
               value={prompt}
@@ -1507,8 +1556,9 @@ export function MediaViewerComposer({
                 : (mode === 'image'
                   ? '描述要生成或修改的画面内容'
                   : '描述要生成的视频画面与动作节奏')}
-              rows={2}
               disabled={disabled}
+              slotReferences={slotReferences}
+              onOpenAddAsset={shownSlots.length > 0 ? handleOpenAddAssetFromMention : undefined}
             />
           </div>
         </div>
