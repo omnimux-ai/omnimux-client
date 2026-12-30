@@ -411,7 +411,7 @@ superseded_by: null
 | 跨回合分页或按关键词检索当前 Bot 私有 1v1 对话或可见群聊历史 | Bot 历史检索 | `omnimux_bot_read_own_chat` | L2 | `Implemented` | 否 |
 | 仅群成员会话内可用：维护群聊任务看板（`open`、`update`、`complete`、`cancel`、`show`） | 群任务看板 / `POST /omnimux/bots/groups/:id/tasks` | `omnimux_bot_group_task` | L1 | `Implemented` | 否 |
 | 查看或维护群聊共享待办清单（`list`、`add`、`check`、`remove`、`clear`，上限 100 项） | 群待办清单 / `POST /omnimux/bots/groups/:id/todos` | `omnimux_bot_group_todo` | L1 | `Implemented` | 否 |
-| 查看（全可见 Bot）或推进（主 Bot 与群管理员）群聊分阶段目标生命周期（11 个动作） | 群目标面板 / `POST /omnimux/bots/groups/:id/goal` | `omnimux_bot_group_goal` | L1 | `Implemented` | 否 |
+| 查看（含归属、交付物、阻塞项与 `assigned_to_me`）、成员自报本人任务（`report`）或推进（主 Bot 与群管理员）群聊分阶段目标生命周期（12 个动作，区分 `session-scope-mismatch` / `forbidden` / `not-found`） | 群目标面板 / `POST /omnimux/bots/groups/:id/goal` | `omnimux_bot_group_goal` | L1 | `Implemented` | 否 |
 | 在自有、群聊或团队长期记忆中新增或替换一条事实（支持主题、`until` 与置顶） | 记忆面板 / `POST /omnimux/bots/memory/add`、`POST /omnimux/bots/memory/edit` | `omnimux_bot_remember` | L1 | `Implemented` | 否 |
 | 从自有、群聊或团队长期记忆移除一条错误或过期条目并记录变更日志 | 记忆面板 / `POST /omnimux/bots/memory/forget` | `omnimux_bot_forget` | L1 | `Implemented` | 否 |
 | 检索自有、群聊与团队长期记忆或读取指定主题与索引 | 记忆面板 / `GET /omnimux/bots/memory` | `omnimux_bot_recall` | L2 | `Implemented` | 否 |

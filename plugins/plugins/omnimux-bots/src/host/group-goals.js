@@ -14,6 +14,7 @@ import {
   NUDGE_LINE as RAW_NUDGE_LINE,
   passGoal,
   pauseGoal,
+  reportGoalTask,
   RESUME_LINE,
   resumeGoal,
   reviseGoal,
@@ -30,6 +31,26 @@ export const CLEAN_DUTY_DRAFT = RAW_DUTY_DRAFT
   .replace(/,\s*following the goal-grill skill:/i, ', following these alignment steps:')
   .replace(/\bgroup_goal\b/g, 'omnimux_bot_group_goal')
 const CLEAN_NUDGE_LINE = RAW_NUDGE_LINE.replace(/\bDS Bot\b/g, 'OmniMux Bots')
+const SESSION_LOCAL_PLAN_ID_RE = /^tree_[a-zA-Z0-9_-]+$/
+
+function isSessionLocalPlanId(value) {
+  return typeof value === 'string' && SESSION_LOCAL_PLAN_ID_RE.test(value.trim())
+}
+
+function sessionScopeMismatchError(rawId) {
+  return new BotError(
+    'session-scope-mismatch',
+    `"${rawId}" is a session-local task tree ID, not a shared group goal or task ID. Use omnimux_bot_group_goal with action="show" (with a group id/name, or omit group inside that group) to inspect shared goal tasks (for example t1, t2).`,
+  )
+}
+
+function formatGoalTaskDetails(task) {
+  const parts = []
+  if (task.note) parts.push(` — ${task.note}`)
+  if (task.deliverable) parts.push(` | deliverable: ${task.deliverable}`)
+  if (task.blocker) parts.push(` | blocker: ${task.blocker}`)
+  return parts.join('')
+}
 
 export function createGroupGoalsService(ctx, {
   getState,
@@ -96,11 +117,9 @@ export function createGroupGoalsService(ctx, {
       if (stage.status === 'passed') lines.push(`[passed] ${n}. ${stage.title}`)
       else if (index === goal.current) {
         lines.push(`[current] ${n}. ${stage.title} — done when: ${stage.acceptance}`)
-        const botCounts = new Map()
-        for (const task of stage.tasks ?? []) botCounts.set(task.botId, (botCounts.get(task.botId) ?? 0) + 1)
         for (const task of stage.tasks ?? []) {
-          const idTag = (botCounts.get(task.botId) ?? 0) > 1 && task.id ? ` (${task.id})` : ''
-          lines.push(`  - ${nameOf(task.botId)}${idTag}: ${task.task} [${TASK_LABEL[task.status] ?? task.status}]${task.note ? ` — ${task.note}` : ''}`)
+          const idTag = task.id ? ` (${task.id})` : ''
+          lines.push(`  - ${nameOf(task.botId)}${idTag}: ${task.task} [${TASK_LABEL[task.status] ?? task.status}]${formatGoalTaskDetails(task)}`)
         }
         if ((stage.reworks ?? 0) > 0) {
           lines.push(`  Sent back ${stage.reworks} ${stage.reworks === 1 ? 'time' : 'times'}. Latest feedback: ${stage.feedback ?? ''}`)
@@ -125,13 +144,65 @@ export function createGroupGoalsService(ctx, {
     if (!stage) lines.push('Every stage passed; the admin is checking the whole goal.')
     else {
       lines.push(`Current stage ${goal.current + 1} "${stage.title}", done when: ${stage.acceptance}`)
-      const tasks = (stage.tasks ?? []).filter(task => task.botId === member.id)
-      if (tasks.length === 0) lines.push('You have no task in this stage.')
-      else for (const task of tasks) lines.push(`Your task in it: ${task.task} (${TASK_LABEL[task.status] ?? task.status}).`)
+      const allTasks = stage.tasks ?? []
+      const myTasks = allTasks.filter(task => task.botId === member.id)
+      if (myTasks.length === 0) lines.push('assigned_to_me: none in this stage.')
+      else {
+        lines.push('assigned_to_me:')
+        for (const task of myTasks) {
+          const idTag = task.id ? ` (${task.id})` : ''
+          lines.push(`  - ${nameOf(task.botId)}${idTag}: ${task.task} [${TASK_LABEL[task.status] ?? task.status}]${formatGoalTaskDetails(task)}`)
+        }
+      }
+      if (allTasks.length > 0) {
+        lines.push('Current stage tasks:')
+        for (const task of allTasks) {
+          const idTag = task.id ? ` (${task.id})` : ''
+          lines.push(`  - ${nameOf(task.botId)}${idTag}: ${task.task} [${TASK_LABEL[task.status] ?? task.status}]${formatGoalTaskDetails(task)}`)
+        }
+      }
     }
+    lines.push('Update only your own assigned task via omnimux_bot_group_goal action="report" (status, note, deliverable, blocker).')
     lines.push('Work only toward this. When you finish your task, end your reply with the evidence: files changed, commands run, and observed output.')
     if (goal.status === 'paused') lines.push('The goal is paused: finish only what you are doing now and start no new stage work.')
     return { lines, stage: `${stage === undefined ? count : goal.current + 1}/${count}` }
+  }
+
+  function buildGoalPlan(room, actorId) {
+    const goal = room?.goal
+    if (!goal) return undefined
+    const currentIndex = Number.isInteger(goal.current) ? goal.current : -1
+    const stages = (goal.stages ?? []).map((stage, index) => ({
+      index: index + 1,
+      id: stage.id,
+      title: stage.title,
+      acceptance: stage.acceptance,
+      status: stage.status,
+      isCurrent: index === currentIndex,
+      tasks: (stage.tasks ?? []).map(task => ({
+        id: task.id,
+        ownerId: task.botId,
+        ownerName: nameOf(task.botId),
+        task: task.task,
+        status: task.status,
+        assignedToMe: actorId !== 'user' && task.botId === actorId,
+        ...(task.note ? { note: task.note } : {}),
+        ...(task.deliverable ? { deliverable: task.deliverable } : {}),
+        ...(task.blocker ? { blocker: task.blocker } : {}),
+      })),
+    }))
+    const currentStage = stages[currentIndex]
+    const assignedToMe = currentStage
+      ? currentStage.tasks.filter(task => task.assignedToMe).map(task => ({ ...task, stage: currentStage.index }))
+      : []
+    return {
+      id: goal.id,
+      title: goal.title,
+      status: goal.status,
+      currentStage: currentStage ? currentStage.index : 0,
+      stages,
+      assigned_to_me: assignedToMe,
+    }
   }
 
   function goalBlock(room, member, { nudge = false, resume = false } = {}) {
@@ -244,16 +315,42 @@ export function createGroupGoalsService(ctx, {
     const isUser = actor === 'user' || actor === undefined
     let postStopKind = null
     let resultRef
+    let resultPlan
     let nextPrompt = ''
 
+    const stateBefore = getState?.()
+    if (!Object.hasOwn(stateBefore?.rooms ?? {}, roomId) && isSessionLocalPlanId(roomId)) {
+      throw sessionScopeMismatchError(String(roomId).trim())
+    }
+
     const { room } = await mutateRoom(roomId, async (nextRoom, state) => {
+      const actorBot = isUser ? undefined : state.bots?.[actor]
+      const isPrivateActor = !isUser && actorBot?.private === true
+      const canAccess = isUser || (!isPrivateActor && (isMain?.(actor) || (nextRoom.members ?? []).includes(actor)))
+      if (!canAccess) {
+        throw new BotError('forbidden', 'You do not have access to that group goal.')
+      }
+      if (typeof args?.task_id === 'string' && isSessionLocalPlanId(args.task_id)) {
+        throw sessionScopeMismatchError(args.task_id.trim())
+      }
       const admin = (nextRoom.members ?? []).map(id => state.bots?.[id]).filter(Boolean).find(b => isAdminOf?.(nextRoom, b.id))
       if (action === 'show') {
         const text = isUser
           ? (nextRoom.goal ? ledgerLines(nextRoom.goal).join('\n') : noGoal(nextRoom))
-          : goalLedger(nextRoom, state.bots?.[actor] ?? { id: actor })
+          : goalLedger(nextRoom, actorBot ?? { id: actor })
         resultRef = text
-        return { noSave: true, text }
+        resultPlan = buildGoalPlan(nextRoom, isUser ? 'user' : actor)
+        return { noSave: true, text, plan: resultPlan }
+      }
+      const of = memberOfRoom(nextRoom)
+      if (action === 'report') {
+        const reportRes = reportGoalTask(nextRoom, args, actor, of)
+        if (reportRes?.error) {
+          throw new BotError(reportRes.code ?? 'invalid', reportRes.error)
+        }
+        resultRef = reportRes
+        nextPrompt = 'Reported. The Main Bot and group admin see your updated status, deliverable, and blocker.'
+        return { res: reportRes }
       }
       if (!isUser && !isMain?.(actor) && !isAdminOf?.(nextRoom, actor)) {
         throw new BotError(
@@ -278,7 +375,6 @@ export function createGroupGoalsService(ctx, {
         return { cleared: true }
       }
 
-      const of = memberOfRoom(nextRoom)
       const names = memberNamesOfRoom(nextRoom)
       let res
       switch (action) {
@@ -332,7 +428,7 @@ export function createGroupGoalsService(ctx, {
       }
 
       if (res?.error) {
-        throw new BotError('invalid', res.error)
+        throw new BotError(res.code ?? 'invalid', res.error)
       }
       resultRef = res
       if (res?.reply) await announce(nextRoom, res.reply)
@@ -340,7 +436,11 @@ export function createGroupGoalsService(ctx, {
     })
 
     if (action === 'show') {
-      return { room, text: resultRef ?? (room.goal ? ledgerLines(room.goal).join('\n') : noGoal(room)) }
+      return {
+        room,
+        text: resultRef ?? (room.goal ? ledgerLines(room.goal).join('\n') : noGoal(room)),
+        ...(resultPlan ? { plan: resultPlan } : {}),
+      }
     }
 
     if (action === 'clear') {
@@ -385,9 +485,11 @@ export function createGroupGoalsService(ctx, {
     const summaryText = isUser
       ? (room.goal ? ledgerLines(room.goal).join('\n') : noGoal(room))
       : goalLedger(room, viewer)
+    const plan = buildGoalPlan(room, isUser ? 'user' : actor)
     return {
       room,
       goal: room.goal,
+      ...(plan ? { plan } : {}),
       text: nextPrompt ? `${summaryText}\n${nextPrompt}` : summaryText,
     }
   }
@@ -538,18 +640,18 @@ export function createGroupGoalsService(ctx, {
 
   const groupGoalTool = defineTool({
     name: 'omnimux_bot_group_goal',
-    description: 'Read or manage a group goal and its staged tasks. Any visible Bot can show; Main Bot or group admin can draft, start, revise, task, pass, rework, complete, pause, resume, or stop.',
+    description: 'Read, report own assigned task, or manage a group goal. Members: show, report; Main/admin: full lifecycle.',
     parameters: {
-      group: { type: 'string', description: 'Group id or name; omit inside that group.' },
-      action: { type: 'string', required: true, enum: ['show', 'draft', 'start', 'revise', 'task', 'pass', 'rework', 'complete', 'pause', 'resume', 'stop'], description: 'Goal lifecycle verb.' },
-      title: { type: 'string', description: 'Short title (<= 80 chars).' },
-      brief: { type: 'string', description: 'User brief for draft.' },
-      objective: { type: 'string', description: 'Goal outcome for start/revise.' },
-      acceptance: { type: 'string', description: 'Overall check criteria for start/revise.' },
-      constraints: { type: 'array', items: { type: 'string' }, description: 'Shared rules for start/revise.' },
+      group: { type: 'string', description: 'Group id/name; omit inside group.' },
+      action: { type: 'string', required: true, enum: ['show', 'report', 'draft', 'start', 'revise', 'task', 'pass', 'rework', 'complete', 'pause', 'resume', 'stop'], description: 'Goal verb.' },
+      title: { type: 'string', description: 'Title (<=80).' },
+      brief: { type: 'string', description: 'Draft brief.' },
+      objective: { type: 'string', description: 'Outcome.' },
+      acceptance: { type: 'string', description: 'Done criteria.' },
+      constraints: { type: 'array', items: { type: 'string' }, description: 'Rules.' },
       stages: {
         type: 'array',
-        description: 'Ordered stages with title, acceptance, and tasks.',
+        description: 'Stages (title, acceptance, tasks).',
         items: {
           type: 'object',
           additionalProperties: false,
@@ -570,14 +672,16 @@ export function createGroupGoalsService(ctx, {
           },
         },
       },
-      bot: { type: 'string', description: 'Member name/id for task/rework.' },
-      task_id: { type: 'string', description: 'Optional stage task id.' },
-      stage: { type: 'integer', description: '1-based stage index for task.' },
-      status: { type: 'string', enum: ['pending', 'working', 'reported', 'done'], description: 'New task status.' },
-      note: { type: 'string', description: 'Short task status note.' },
-      evidence: { type: 'string', description: 'Verification evidence for pass/complete.' },
-      reason: { type: 'string', description: 'Reason for revise/rework/stop.' },
-      summary: { type: 'string', description: 'Final summary for complete.' },
+      bot: { type: 'string', description: 'Member for task/rework.' },
+      task_id: { type: 'string', description: 'Task id.' },
+      stage: { type: 'integer', description: '1-based stage.' },
+      status: { type: 'string', enum: ['pending', 'working', 'reported', 'done'], description: 'Task status.' },
+      note: { type: 'string', description: 'Task note.' },
+      deliverable: { type: 'string', description: 'Output summary.' },
+      blocker: { type: 'string', description: 'Blocker reason.' },
+      evidence: { type: 'string', description: 'Check evidence.' },
+      reason: { type: 'string', description: 'Reason.' },
+      summary: { type: 'string', description: 'Final summary.' },
     },
     isConcurrencySafe: args => args?.action === 'show',
     output: {
@@ -594,8 +698,20 @@ export function createGroupGoalsService(ctx, {
       const room = targetGroup
         ? pickRoom?.(targetGroup, bot.id)
         : (owner.room ?? undefined)
+      if (targetGroup && !room) {
+        if (isSessionLocalPlanId(targetGroup)) {
+          throw sessionScopeMismatchError(targetGroup)
+        }
+        if (bot.private === true || !isMain?.(bot.id)) {
+          throw new BotError('forbidden', 'You do not have access to that group goal.')
+        }
+        throw new BotError('not-found', `Group "${targetGroup}" was not found.`)
+      }
       if (!room) {
         throw new BotError('invalid', 'Specify which group chat to access.')
+      }
+      if (bot.private === true) {
+        throw new BotError('forbidden', 'You do not have access to that group goal.')
       }
       const fromInsideTargetRoom = Boolean(owner.room?.id === room.id || owner.task?.roomId === room.id)
       const fromOwnChat = !owner.room && !owner.task
@@ -613,7 +729,7 @@ export function createGroupGoalsService(ctx, {
       def: groupGoalTool,
       when: ({ agent }) => {
         const caller = resolveCaller(agent)
-        if (!caller) return false
+        if (!caller || caller.bot.private === true) return false
         return Boolean(caller.owner.room || visibleRoomsFor(caller.bot.id).length > 0)
       },
     },
