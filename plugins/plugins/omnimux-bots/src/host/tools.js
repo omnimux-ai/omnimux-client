@@ -25,6 +25,7 @@ export function mountBotTeamTools(ctx, {
   roster,
   runtimeConfig,
   runtimeEnv,
+  teamBlueprint,
   extraFolders,
   getTeamDir,
   getDataRoots,
@@ -616,6 +617,85 @@ export function mountBotTeamTools(ctx, {
     },
   })
 
+  const teamTool = defineTool({
+    name: 'omnimux_bot_team',
+    description: 'Create a full Bot team atomically (Main Bot only), check three-state readiness, or record real workflow verification evidence.',
+    parameters: {
+      action: { type: 'string', required: true, enum: ['create', 'readiness', 'record_verification'], description: 'Operation to perform.' },
+      team: { type: 'string', description: 'Team group ID or name for readiness or record_verification.' },
+      name: { type: 'string', description: 'Unique team group name when creating.' },
+      section: { type: 'string', description: 'Optional sidebar section name or ID.' },
+      members: { type: 'array', items: { type: 'object', additionalProperties: true }, description: '2-12 specs ({ name, role, instructions, ... }) or { ref } for existing Bots.' },
+      admin: { type: 'string', description: 'Admin Bot name or ID within members.' },
+      reply_mode: { type: 'string', enum: ['admin', 'everyone'], description: 'Group reply mode.' },
+      notice: { type: 'string', description: 'Optional pinned group notice.' },
+      work_dir: { type: 'string', description: 'Shared working dir path.' },
+      extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Shared extra dirs (max 8).' },
+      skill_dirs: { type: 'array', items: { type: 'string' }, description: 'Shared skill dirs (max 8).' },
+      env_profile: { type: 'string', description: 'Shared runtime env profile id.' },
+      run_probes: { type: 'boolean', description: 'Run bound env probes during readiness check.' },
+      kind: { type: 'string', enum: ['handoff', 'end_to_end', 'publish', 'custom'], description: 'Verification kind.' },
+      summary: { type: 'string', description: 'Verification summary (max 300 chars).' },
+      evidence: { type: 'string', description: 'Observed verification evidence (max 1000 chars).' },
+    },
+    isConcurrencySafe: args => args?.action === 'readiness' && args?.run_probes !== true,
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: String(value) }],
+    },
+    async execute(args, exec) {
+      const owner = resolveOwner(exec?.agent)
+      if (!owner) throw new BotError('stale', 'Only active team Bot sessions can call omnimux_bot_team.')
+      if (!teamBlueprint) throw new BotError('unavailable', 'Team blueprint service is unavailable.')
+      if (owner.bot.private === true) {
+        throw new BotError('forbidden', 'Private Bots cannot access team blueprints or team readiness.')
+      }
+      if (hasForbiddenBotMutation(args) || args?.main !== undefined) {
+        throw new BotError('forbidden', 'Only the user can configure permissions, agent presets, or privacy mode.')
+      }
+      const action = args?.action
+      if (action === 'create') {
+        if (!roster.isMain(owner.bot.id)) {
+          throw new BotError('forbidden', 'Only a Main Bot can create a team blueprint.')
+        }
+        const res = await teamBlueprint.applyTeamBlueprint(args, { actor: owner.bot.id, exec })
+        return JSON.stringify(res, null, 2)
+      }
+      const teamRef = String(args?.team ?? args?.name ?? '').trim()
+      if (!teamRef) throw new BotError('invalid', 'team is required.')
+      const stateObj = getState()
+      const targetRoom = Object.values(stateObj.rooms ?? {}).find(r => r && (r.id === teamRef || String(r.name ?? '').trim().toLowerCase() === teamRef.toLowerCase()))
+      const isMain = roster.isMain(owner.bot.id)
+      const isMember = Boolean(targetRoom && (targetRoom.members ?? []).includes(owner.bot.id))
+      const isAdmin = Boolean(targetRoom && targetRoom.admin === owner.bot.id)
+      if (action === 'readiness') {
+        if (!isMain && !isMember) {
+          throw new BotError('forbidden', 'Only a Main Bot or team member can inspect team readiness.')
+        }
+        if (!targetRoom) throw new BotError('not-found', `Team group "${teamRef}" not found.`)
+        const res = await teamBlueprint.evaluateTeamReadiness(targetRoom.id, {
+          runProbes: args?.run_probes === true,
+          signal: exec?.signal,
+        })
+        return JSON.stringify(res, null, 2)
+      }
+      if (action === 'record_verification') {
+        if (!isMain && !isAdmin) {
+          throw new BotError('forbidden', 'Only a Main Bot or team admin can record verification evidence.')
+        }
+        if (!targetRoom) throw new BotError('not-found', `Team group "${teamRef}" not found.`)
+        const res = await teamBlueprint.recordTeamVerification(targetRoom.id, {
+          kind: args?.kind ?? 'custom',
+          summary: args?.summary,
+          evidence: args?.evidence,
+          verifiedBy: owner.bot.name || owner.bot.id,
+        })
+        return JSON.stringify(res, null, 2)
+      }
+      throw new BotError('invalid', `Unsupported action "${String(action ?? '')}".`)
+    },
+  })
+
   const entries = [
     { def: listTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
     { def: createTool, when: ({ agent }) => isMainCaller(agent) },
@@ -625,6 +705,7 @@ export function mountBotTeamTools(ctx, {
     { def: deleteSectionTool, when: ({ agent }) => isMainCaller(agent) },
     { def: workspaceSkillsTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
     { def: envTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
+    { def: teamTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
   ]
   const definitions = entries.map(entry => entry.def)
   const disposers = entries.map(entry => registerBotTool(ctx.tools, entry.def, entry.when))

@@ -26,6 +26,7 @@ import { createRosterService } from './roster.js'
 import { createRuntimeConfig } from './runtime-config.js'
 import { MAX_ENV_PROFILES, checkEnvProfile, validateEnvProfile } from './runtime-env.js'
 import { createScheduler } from './scheduler.js'
+import { createTeamBlueprintService } from './team-blueprint.js'
 import { createSideChatFailureAlerter, pruneTimestampMap } from './side-chat-failure-alert.js'
 import { installToolResultNormalizer } from './tool-result-normalize.js'
 import { deliver, provisionSession, workspaceDirectoryOf } from './sessions.js'
@@ -1057,20 +1058,6 @@ async function mountRuntime(ctx, domain, options = {}) {
   }
   services.runtimeEnv = runtimeEnv
 
-  const { handleHttpRequest } = createRuntimeHttpHandler({
-    snapshot,
-    run: actions.run,
-    getRoomRelay: () => roomRelay,
-    services,
-  })
-
-  const prompts = mountBotPrompts(ctx, {
-    ownerOf: sessionId => owned.get(sessionId),
-    isMain: botId => roster.isMain(botId),
-    extraDirsOfSession: extraFolders.extraDirsOfSession,
-    botOf: botId => state.bots?.[botId],
-    effectiveEnvProfileOf: sid => runtimeEnv.effectiveProfileOf(sid),
-  })
   const serializedRoster = Object.freeze({
     ...roster,
     createBot: (input, opts) => serialize(() => roster.createBot(input, opts)),
@@ -1096,12 +1083,49 @@ async function mountRuntime(ctx, domain, options = {}) {
     reorderSections: ids => serialize(() => roster.reorderSections(ids)),
     setFlags: (botId, input) => serialize(() => roster.setFlags(botId, input)),
   })
+
+  const teamBlueprint = createTeamBlueprintService({
+    ctx,
+    getState: () => state,
+    commitState: commitDirect,
+    withStateLock: serialize,
+    roster: serializedRoster,
+    groups,
+    extraFolders,
+    runtimeConfig,
+    runtimeEnv,
+    workspaceSkills,
+    scheduler,
+    deliverMessage: ({ sessionId, requestId, text, source }) => source
+      ? deliverPrompt(ctx, { sessionId, requestId, text, mode: 'queue', source, flush: true })
+      : deliver(ctx, { sessionId, requestId, text, recover: false, timeoutMs: null }),
+    getTeamDir,
+    getDataRoots,
+    warn: (msg, err) => ctx.logger?.warn?.(msg, err),
+  })
+  services.teamBlueprint = teamBlueprint
+
+  const { handleHttpRequest } = createRuntimeHttpHandler({
+    snapshot,
+    run: actions.run,
+    getRoomRelay: () => roomRelay,
+    services,
+  })
+
+  const prompts = mountBotPrompts(ctx, {
+    ownerOf: sessionId => owned.get(sessionId),
+    isMain: botId => roster.isMain(botId),
+    extraDirsOfSession: extraFolders.extraDirsOfSession,
+    botOf: botId => state.bots?.[botId],
+    effectiveEnvProfileOf: sid => runtimeEnv.effectiveProfileOf(sid),
+  })
   const teamTools = mountBotTeamTools(ctx, {
     getState: () => state,
     ownerOf: sessionId => owned.get(sessionId),
     roster: serializedRoster,
     runtimeConfig,
     runtimeEnv,
+    teamBlueprint,
     extraFolders,
     getTeamDir,
     getDataRoots,

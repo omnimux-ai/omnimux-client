@@ -136,6 +136,13 @@
         "requiresAuth": true
       },
       {
+        "name": "omnimux_bot_team",
+        "summary": "仅主 Bot 可用原子创建完整团队，支持查看三态就绪度（已创建、环境就绪、流程验证）与记录验证证据",
+        "category": "bot",
+        "isWriteOperation": true,
+        "requiresAuth": true
+      },
+      {
         "name": "omnimux_bot_group_create",
         "summary": "仅主 Bot 可用：新建 2 至 12 名非隐私成员的群聊并设置管理员、回复策略与目录",
         "category": "bot",
