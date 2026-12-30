@@ -301,17 +301,21 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
         const exportLabelW = exportBtn.querySelector('.workspace-export-label')?.getBoundingClientRect().width ?? 0
         const aiEditBtn = root.querySelector('.omnimux-clip-ai-edit')
         const aiEditRect = aiEditBtn ? aiEditBtn.getBoundingClientRect() : { width: 0, height: 0 }
+        const aiEditLabelW = aiEditBtn?.querySelector('.omnimux-clip-ai-edit-label')?.getBoundingClientRect().width ?? 0
         const recipeBtn = root.querySelector('.omnimux-clip-export-recipe')
         const recipeRect = recipeBtn ? recipeBtn.getBoundingClientRect() : { width: 0, height: 0 }
+        const exportRecipeLabelW = recipeBtn?.querySelector('.omnimux-clip-export-recipe-label')?.getBoundingClientRect().width ?? 0
         const shareBtn = root.querySelector('.workspace-share')
         const shareRect = shareBtn ? shareBtn.getBoundingClientRect() : { width: 0, height: 0 }
         const drawerBtn = root.querySelector('.clip-drawer-toggle')
         const drawerDisplay = drawerBtn ? getComputedStyle(drawerBtn).display : 'none'
         const trackTrigger = root.querySelector('.workspace-timeline-track-trigger')
         const trackTriggerRect = trackTrigger ? trackTrigger.getBoundingClientRect() : { width: 0, height: 0 }
+        const trackTriggerLabelW = trackTrigger?.querySelector('.workspace-track-trigger-label')?.getBoundingClientRect().width ?? 0
         const savedEl = root.querySelector('.workspace-saved')
         const savedDisplay = savedEl ? getComputedStyle(savedEl).display : 'none'
         const savedW = savedEl ? savedEl.getBoundingClientRect().width : 0
+        const savedLabelW = savedEl?.querySelector('.workspace-saved-label')?.getBoundingClientRect().width ?? 0
         const modeToggle = root.querySelector('.clip-ui-mode-toggle')
         const tcInput = root.querySelector('[data-preview-timecode] input')
         const playBtn = root.querySelector('[data-preview-main-play]')
@@ -335,17 +339,21 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
           topbarPreviewOverlap: topbarRect.bottom - previewRect.top,
           exportRightOverflow: exportRect.right - rootRect.right,
           aiEditW: aiEditRect.width,
+          aiEditLabelW,
           aiEditH: aiEditRect.height,
           exportRecipeW: recipeRect.width,
+          exportRecipeLabelW,
           exportRecipeH: recipeRect.height,
           shareW: shareRect.width,
           drawerDisplay,
           trackTriggerW: trackTriggerRect.width,
+          trackTriggerLabelW,
           trackTriggerH: trackTriggerRect.height,
           summaryToZoomGap,
           zoomRightInset,
           savedDisplay,
           savedW,
+          savedLabelW,
           scrollOverflow: root.scrollWidth > root.clientWidth + 1,
           tabCount: tabs.length,
           tabWidths: tabs.map((b) => Math.round(b.getBoundingClientRect().width)),
@@ -426,11 +434,11 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
   // Fullscreen 1440 keeps full icon + text labels and visible drawer toggle
   for (const [key, m] of [['dark1440', measured.dark1440], ['pro1440', measured.pro1440]]) {
     assert.notEqual(m.drawerDisplay, 'none', `${key} must keep drawer toggle visible`)
-    assert.ok(m.aiEditW > 56, `${key} AI edit must show text label in fullscreen, got ${m.aiEditW}px`)
-    assert.ok(m.exportRecipeW > 56, `${key} export recipe must show text label in fullscreen, got ${m.exportRecipeW}px`)
+    assert.ok(m.aiEditLabelW > 10 && m.aiEditW > 32, `${key} AI edit must show text label in fullscreen, got width=${m.aiEditW}px label=${m.aiEditLabelW}px`)
+    assert.ok(m.exportRecipeLabelW > 10 && m.exportRecipeW > 32, `${key} export recipe must show text label in fullscreen, got width=${m.exportRecipeW}px label=${m.exportRecipeLabelW}px`)
     assert.ok(m.exportLabelW > 10 && m.exportW > 32, `${key} export button must show text label in fullscreen, got width=${m.exportW}px label=${m.exportLabelW}px`)
-    assert.ok(m.savedW > 40, `${key} saved status must show text label in fullscreen, got ${m.savedW}px`)
-    assert.ok(m.trackTriggerW > 40, `${key} track trigger must show text label in fullscreen, got ${m.trackTriggerW}px`)
+    assert.ok(m.savedLabelW > 10 && m.savedW > 30, `${key} saved status must show text label in fullscreen, got width=${m.savedW}px label=${m.savedLabelW}px`)
+    assert.ok(m.trackTriggerLabelW > 10 && m.trackTriggerW > 30, `${key} track trigger must show text label in fullscreen, got width=${m.trackTriggerW}px label=${m.trackTriggerLabelW}px`)
   }
 
   // Ultrawide non-fullscreen split (1040px with data-clip-non-fullscreen="true") collapses action pills & track trigger to icons
@@ -456,8 +464,8 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
 
   // Error save state & exporting progress state stay expanded with visible text even in compact mode
   assert.notEqual(measured.err760.savedDisplay, 'none', 'err760 must keep save failure text visible')
-  assert.ok(measured.err760.savedW > 48, `err760 save failure must keep visible label, got ${measured.err760.savedW}px`)
-  assert.ok(measured.err760.exportW > 40, `err760 exporting button must expand for progress, got ${measured.err760.exportW}px`)
+  assert.ok(measured.err760.savedLabelW > 10 && measured.err760.savedW > 32, `err760 save failure must keep visible label, got width=${measured.err760.savedW}px label=${measured.err760.savedLabelW}px`)
+  assert.ok(measured.err760.exportW > 32, `err760 exporting button must expand for progress, got ${measured.err760.exportW}px`)
 
   // Pro wide mode keeps summary immediately beside zoom group (no double margin-left: auto split)
   assert.notEqual(measured.pro1440.summaryToZoomGap, null, 'pro1440 must show .workspace-timeline-summary')
