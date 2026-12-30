@@ -531,6 +531,18 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     },
     refresh,
     readCatalogs,
+    async readSkills({ botId, roomId } = {}) {
+      const params = new URLSearchParams()
+      if (botId) params.set('botId', botId)
+      if (roomId) params.set('roomId', roomId)
+      const qs = params.toString()
+      const { result } = await request(lifetime.signal, undefined, `${route}/skills${qs ? `?${qs}` : ''}`)
+      return result
+    },
+    async scanSkills({ path, botId, roomId } = {}) {
+      const { result } = await request(lifetime.signal, { path, botId, roomId }, `${route}/skills/scan`, undefined, 'POST')
+      return result
+    },
     async readPrivateArchives() {
       const { result } = await request(lifetime.signal, undefined, `${route}/private-archives`)
       return Array.isArray(result?.archives) ? result.archives : empty

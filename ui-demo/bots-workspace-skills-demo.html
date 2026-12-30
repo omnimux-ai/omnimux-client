@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>工作区技能源绑定与发现 交互演示</title>
+  <style>
+    :root, [data-theme="light"] {
+      --bg-canvas: #f5f6f8;
+      --bg-panel: #ffffff;
+      --bg-row: #f7f8fa;
+      --bg-chip: #eef0f4;
+      --bg-accent-soft: #eaf2ff;
+      --bg-warn-soft: #fff5e8;
+      --bg-danger-soft: #fdeeee;
+      --border-l1: #e4e7ec;
+      --border-l2: #d6dae2;
+      --label-primary: #14171f;
+      --label-secondary: #535b6b;
+      --label-tertiary: #6e7787;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --ok: #15803d;
+      --warn: #b45309;
+      --danger: #b91c1c;
+      --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05);
+    }
+    [data-theme="dark"] {
+      --bg-canvas: #0f1116;
+      --bg-panel: #171a21;
+      --bg-row: #1f232c;
+      --bg-chip: #252a35;
+      --bg-accent-soft: rgba(59, 130, 246, 0.16);
+      --bg-warn-soft: rgba(245, 158, 11, 0.14);
+      --bg-danger-soft: rgba(239, 68, 68, 0.15);
+      --border-l1: #2a2f3a;
+      --border-l2: #363c49;
+      --label-primary: #f2f4f8;
+      --label-secondary: #b1b8c6;
+      --label-tertiary: #8d96a8;
+      --accent: #60a5fa;
+      --accent-hover: #93c5fd;
+      --ok: #4ade80;
+      --warn: #fbbf24;
+      --danger: #f87171;
+      --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.35);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+      background: var(--bg-canvas);
+      color: var(--label-primary);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border-l1);
+      flex-wrap: wrap;
+    }
+    .topbar h1 { margin: 0; font-size: 15px; font-weight: 600; }
+    .toolbar { display: flex; gap: 8px; flex-wrap: wrap; }
+    .btn {
+      border: 1px solid var(--border-l2);
+      background: var(--bg-panel);
+      color: var(--label-primary);
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .btn:hover { background: var(--bg-row); }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    [data-theme="dark"] .btn-primary { color: #0b1220; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .stage {
+      max-width: 960px;
+      margin: 20px auto;
+      padding: 0 16px 32px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 360px;
+      gap: 20px;
+      align-items: start;
+    }
+    .stage.narrow {
+      max-width: 390px;
+      grid-template-columns: 1fr;
+    }
+    .card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-l1);
+      border-radius: 14px;
+      box-shadow: var(--shadow-card);
+      overflow: hidden;
+    }
+    .card-head {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border-l1);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-head h2 { margin: 0; font-size: 13px; font-weight: 600; }
+    .card-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+    .caption { font-size: 12px; color: var(--label-secondary); margin: 0; }
+    .muted { font-size: 12px; color: var(--label-tertiary); }
+    .inset-group {
+      border: 1px solid var(--border-l1);
+      border-radius: 12px;
+      background: var(--bg-row);
+      overflow: hidden;
+    }
+    .inset-row {
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      border-bottom: 1px solid var(--border-l1);
+    }
+    .inset-row:last-child { border-bottom: 0; }
+    .field-label { font-size: 12px; font-weight: 600; color: var(--label-primary); display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+    .chip-list { display: flex; flex-direction: column; gap: 6px; }
+    .chip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border-l2);
+      border-radius: 8px;
+      padding: 6px 8px;
+      min-width: 0;
+    }
+    .chip-path {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .add-row { display: flex; gap: 6px; align-items: center; }
+    .add-row input {
+      flex: 1 1 auto;
+      min-width: 0;
+      border: 1px solid var(--border-l2);
+      background: var(--bg-panel);
+      color: var(--label-primary);
+      border-radius: 8px;
+      padding: 6px 9px;
+      font-size: 12px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--bg-chip);
+      color: var(--label-secondary);
+      white-space: nowrap;
+    }
+    .badge-ok { background: var(--bg-accent-soft); color: var(--accent); }
+    .badge-warn { background: var(--bg-warn-soft); color: var(--warn); }
+    .skill-item {
+      border: 1px solid var(--border-l1);
+      background: var(--bg-panel);
+      border-radius: 10px;
+      padding: 9px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .skill-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .skill-name { font-weight: 600; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .skill-desc { font-size: 12px; color: var(--label-secondary); }
+    .warning-box {
+      border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+      background: var(--bg-warn-soft);
+      color: var(--warn);
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .error-box {
+      border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+      background: var(--bg-danger-soft);
+      color: var(--danger);
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 12px;
+    }
+    .empty-state {
+      text-align: center;
+      padding: 16px 10px;
+      color: var(--label-tertiary);
+      font-size: 12px;
+      border: 1px dashed var(--border-l2);
+      border-radius: 10px;
+    }
+    @media (max-width: 780px) {
+      .stage { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <h1>工作区技能源绑定与自动发现（#1496 演示）</h1>
+    <div class="toolbar">
+      <button class="btn" id="toggleTheme" type="button">切换暗色主题</button>
+      <button class="btn" id="toggleWidth" type="button">预览窄屏 390px</button>
+      <button class="btn" id="togglePrivate" type="button">切换隐私 Bot 态</button>
+      <button class="btn" id="toggleEmpty" type="button">切换空绑定态</button>
+    </div>
+  </header>
+
+  <main class="stage" id="stage">
+    <section class="card">
+      <div class="card-head">
+        <h2>预览说明与状态覆盖</h2>
+        <span class="badge badge-ok">实时目录热同步</span>
+      </div>
+      <div class="card-body">
+        <p class="caption">演示 Bot 检查器「工作区」分组新增的技能源绑定区块：绑定后自动扫描 .dsh/skills、.agents/skills 与 .claude/skills，向当前会话的 SkillRegistry 作用域注册，变更后立即失效刷新。</p>
+        <div class="inset-group">
+          <div class="inset-row">
+            <span class="field-label">已覆盖状态</span>
+            <span class="caption">正常绑定列表（含来源标签与符号链接提示）、手动添加与校验错误、点击扫描返回断链/无效说明告警、空绑定提示态、隐私 Bot 说明态、亮暗双主题、窄屏 390px 堆叠。</span>
+          </div>
+          <div class="inset-row">
+            <span class="field-label">设计约束检查</span>
+            <span class="caption">字号底线 12px，不使用中点分隔符，不新增冗余弹窗，扫描按钮就地展示状态与可恢复错误。</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="card" aria-label="Bot 检查器预览">
+      <div class="card-head">
+        <h2 id="botTitle">制作助手（检查器设置）</h2>
+        <span class="badge" id="skillCountBadge">3 个技能</span>
+      </div>
+      <div class="card-body">
+        <div class="inset-group">
+          <div class="inset-row">
+            <div class="field-label">
+              <span>技能来源目录</span>
+              <button class="btn" id="scanBtn" type="button">扫描技能</button>
+            </div>
+            <p class="muted" id="privateNotice" hidden>隐私 Bot 仍可绑定自身独立技能目录，不继承群聊技能来源，也不读取其他 Bot 目录。</p>
+            <div id="dirList" class="chip-list"></div>
+            <div class="add-row">
+              <input id="dirInput" type="text" placeholder="输入工作区或技能目录绝对路径" />
+              <button class="btn btn-primary" id="addBtn" type="button">添加</button>
+            </div>
+            <div id="inputError" class="error-box" hidden></div>
+          </div>
+
+          <div class="inset-row">
+            <div class="field-label">
+              <span>已发现技能</span>
+              <span class="muted" id="scanMeta">上限 8 个目录</span>
+            </div>
+            <div id="warningList" class="warning-box" hidden></div>
+            <div id="skillList" class="chip-list"></div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    const state = {
+      dark: false,
+      narrow: false,
+      privateBot: false,
+      dirs: ['/workspace/studio-assets', '/workspace/render-toolkit'],
+      skills: [
+        { name: 'scene-assembly', source: 'project-agents', desc: '组装三维场景参数并输出标准配方清单。', symlinked: true },
+        { name: 'storyboard-draft', source: 'project-dsh', desc: '根据选题大纲生成分镜脚本与镜头节奏。', symlinked: false },
+        { name: 'asset-qa', source: 'project-claude', desc: '核验材质引用完整性与渲染前置条件。', symlinked: false },
+      ],
+      warnings: [
+        '断链符号链接已跳过：/workspace/studio-assets/.agents/skills/old-export',
+        '缺少必填 description 字段：/workspace/render-toolkit/.dsh/skills/draft-wip/SKILL.md',
+      ],
+      error: '',
+    };
+
+    const el = id => document.getElementById(id);
+
+    function render() {
+      document.documentElement.dataset.theme = state.dark ? 'dark' : 'light';
+      el('toggleTheme').textContent = state.dark ? '切换亮色主题' : '切换暗色主题';
+      el('stage').classList.toggle('narrow', state.narrow);
+      el('toggleWidth').textContent = state.narrow ? '恢复宽屏布局' : '预览窄屏 390px';
+      el('botTitle').textContent = state.privateBot ? '私人助手（隐私模式）' : '制作助手（检查器设置）';
+      el('privateNotice').hidden = !state.privateBot;
+
+      el('dirList').innerHTML = '';
+      if (state.dirs.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-state';
+        empty.textContent = '尚未绑定技能来源目录，添加后当前会话将自动同步可用技能。';
+        el('dirList').appendChild(empty);
+      } else {
+        for (const dir of state.dirs) {
+          const row = document.createElement('div');
+          row.className = 'chip';
+          const span = document.createElement('span');
+          span.className = 'chip-path';
+          span.title = dir;
+          span.textContent = dir;
+          const btn = document.createElement('button');
+          btn.className = 'btn';
+          btn.type = 'button';
+          btn.textContent = '移除';
+          btn.onclick = () => {
+            state.dirs = state.dirs.filter(item => item !== dir);
+            if (state.dirs.length === 0) {
+              state.skills = [];
+              state.warnings = [];
+            }
+            render();
+          };
+          row.append(span, btn);
+          el('dirList').appendChild(row);
+        }
+      }
+
+      el('inputError').hidden = !state.error;
+      el('inputError').textContent = state.error;
+
+      el('warningList').hidden = state.warnings.length === 0;
+      el('warningList').innerHTML = '';
+      if (state.warnings.length > 0) {
+        const title = document.createElement('strong');
+        title.textContent = `发现 ${state.warnings.length} 条诊断告警`;
+        el('warningList').appendChild(title);
+        for (const msg of state.warnings) {
+          const p = document.createElement('div');
+          p.textContent = msg;
+          el('warningList').appendChild(p);
+        }
+      }
+
+      el('skillList').innerHTML = '';
+      if (state.skills.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-state';
+        empty.textContent = '暂无已发现技能，可点击「扫描技能」复查目录。';
+        el('skillList').appendChild(empty);
+      } else {
+        for (const skill of state.skills) {
+          const card = document.createElement('div');
+          card.className = 'skill-item';
+          const head = document.createElement('div');
+          head.className = 'skill-head';
+          const name = document.createElement('span');
+          name.className = 'skill-name';
+          name.textContent = skill.name;
+          const badge = document.createElement('span');
+          badge.className = skill.symlinked ? 'badge badge-warn' : 'badge badge-ok';
+          badge.textContent = skill.symlinked ? `${skill.source} / 软链` : skill.source;
+          head.append(name, badge);
+          const desc = document.createElement('div');
+          desc.className = 'skill-desc';
+          desc.textContent = skill.desc;
+          card.append(head, desc);
+          el('skillList').appendChild(card);
+        }
+      }
+      el('skillCountBadge').textContent = `${state.skills.length} 个技能`;
+      el('scanMeta').textContent = `已绑定 ${state.dirs.length} / 8 个目录`;
+      el('addBtn').disabled = state.dirs.length >= 8;
+    }
+
+    el('toggleTheme').onclick = () => { state.dark = !state.dark; render(); };
+    el('toggleWidth').onclick = () => { state.narrow = !state.narrow; render(); };
+    el('togglePrivate').onclick = () => { state.privateBot = !state.privateBot; render(); };
+    el('toggleEmpty').onclick = () => {
+      if (state.dirs.length > 0) {
+        state.dirs = [];
+        state.skills = [];
+        state.warnings = [];
+      } else {
+        state.dirs = ['/workspace/studio-assets'];
+        state.skills = [{ name: 'scene-assembly', source: 'project-agents', desc: '组装三维场景参数并输出标准配方清单。', symlinked: true }];
+        state.warnings = ['断链符号链接已跳过：/workspace/studio-assets/.agents/skills/old-export'];
+      }
+      state.error = '';
+      render();
+    };
+    el('addBtn').onclick = () => {
+      const value = el('dirInput').value.trim();
+      if (!value.startsWith('/')) {
+        state.error = '请填写绝对路径（例如 /workspace/shared-skills）。';
+        render();
+        return;
+      }
+      state.error = '';
+      if (!state.dirs.includes(value)) state.dirs.push(value);
+      el('dirInput').value = '';
+      render();
+    };
+    el('scanBtn').onclick = () => {
+      el('scanMeta').textContent = '扫描完成，已热刷新当前会话目录';
+    };
+    render();
+  </script>
+</body>
+</html>

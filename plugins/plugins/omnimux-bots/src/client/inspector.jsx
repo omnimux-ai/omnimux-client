@@ -74,6 +74,8 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const [roleDraft, setRoleDraft] = useState('')
   const [workDirDraft, setWorkDirDraft] = useState('')
   const [extraDirInput, setExtraDirInput] = useState('')
+  const [skillDirInput, setSkillDirInput] = useState('')
+  const [skillScanState, setSkillScanState] = useState({ status: 'idle', skills: [], warnings: [], error: '' })
   const [showAllNeedsYou, setShowAllNeedsYou] = useState(false)
   const [showAllRunning, setShowAllRunning] = useState(false)
   const [lastBotSyncStamp, setLastBotSyncStamp] = useState('')
@@ -88,8 +90,10 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const taskInFlightRef = useRef(null)
   const skipBlurCommitRef = useRef(null)
   const extraDirsRef = useRef([])
+  const skillDirsRef = useRef([])
   const rejectTriggerRefs = useRef(new Map())
   extraDirsRef.current = Array.isArray(match?.bot?.extraDirs) ? match.bot.extraDirs : []
+  skillDirsRef.current = Array.isArray(match?.bot?.skillDirs) ? match.bot.skillDirs : []
   const lastBotModelRef = useRef(match?.bot?.model)
   if (lastBotModelRef.current !== match?.bot?.model) {
     lastBotModelRef.current = match?.bot?.model
@@ -125,8 +129,19 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     setStagedModelSwitch(null)
     setPendingPrivate(undefined)
     setExtraDirInput('')
+    setSkillDirInput('')
+    setSkillScanState({ status: 'idle', skills: [], warnings: [], error: '' })
     setShowAllNeedsYou(false)
     setShowAllRunning(false)
+  }
+
+  const [lastSkillDirsSig, setLastSkillDirsSig] = useState('')
+  const botSkillDirsSig = match ? `${match.bot.id}:${JSON.stringify(match.bot.skillDirs ?? [])}` : ''
+  if (match && lastSkillDirsSig !== botSkillDirsSig) {
+    setLastSkillDirsSig(botSkillDirsSig)
+    if (skillScanState.status !== 'idle') {
+      setSkillScanState({ status: 'idle', skills: [], warnings: [], error: '' })
+    }
   }
 
   const botSyncStamp = match ? `${match.bot.id}:${match.bot.name ?? ''}:${match.bot.role ?? ''}:${match.bot.workDir ?? ''}` : ''
@@ -1110,6 +1125,47 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
           void submit({ action: 'updateBot', botId: bot.id, extraDirs: nextDirs })
         }
 
+        const currentSkillDirs = Array.isArray(bot.skillDirs) ? bot.skillDirs : []
+        const skillDirsDisabled = busy || readOnly
+        const canScanSkills = typeof botsClient?.readSkills === 'function'
+
+        const addSkillDirValue = (rawPath, baseDirs = skillDirsRef.current) => {
+          if (skillDirsDisabled) return
+          const clean = String(rawPath ?? '').trim()
+          const latest = Array.isArray(baseDirs) ? baseDirs : []
+          if (!clean || latest.includes(clean) || latest.length >= MAX_EXTRA_DIRS) return
+          const nextDirs = [...latest, clean]
+          skillDirsRef.current = nextDirs
+          setSkillDirInput('')
+          void submit({ action: 'updateBot', botId: bot.id, skillDirs: nextDirs })
+        }
+
+        const runSkillScan = () => {
+          if (!canScanSkills || skillScanState.status === 'loading') return
+          const targetScopeKey = scopeKeyRef.current
+          const targetScopeVersion = scopeVersionRef.current
+          setSkillScanState(prev => ({ ...prev, status: 'loading', error: '' }))
+          void Promise.resolve(botsClient.readSkills({ botId: bot.id }))
+            .then(result => {
+              if (!mountedRef.current || scopeKeyRef.current !== targetScopeKey || scopeVersionRef.current !== targetScopeVersion) return
+              setSkillScanState({
+                status: 'ready',
+                skills: Array.isArray(result?.skills) ? result.skills : [],
+                warnings: Array.isArray(result?.warnings) ? result.warnings : [],
+                error: '',
+              })
+            })
+            .catch(err => {
+              if (!mountedRef.current || scopeKeyRef.current !== targetScopeKey || scopeVersionRef.current !== targetScopeVersion) return
+              setSkillScanState({
+                status: 'error',
+                skills: [],
+                warnings: [],
+                error: String(err?.message ?? err?.code ?? 'error'),
+              })
+            })
+        }
+
         return (
           <>
             <InsetGroup title={t('settingsGroupIdentity')}>
@@ -1485,6 +1541,136 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
                       </div>
                       {isLocalModel && <span className="omx-bot-caption">{t('localCliExtraDirsDisabledHint')}</span>}
                     </>
+                  )}
+                </div>
+              </div>
+              <div className="omx-inset-row omx-inset-row-stack" data-inset-row="true">
+                <div className="omx-bot-field">
+                  <div className="omx-bot-skill-head">
+                    <span className="omx-bot-field-label">{t('skillDirs')}</span>
+                    {canScanSkills && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={skillScanState.status === 'loading'}
+                        onClick={runSkillScan}
+                      >
+                        {skillScanState.status === 'loading' ? t('skillDirsScanning') : t('skillDirsScan')}
+                      </Button>
+                    )}
+                  </div>
+                  {isPrivate && <span className="omx-bot-caption">{t('skillDirsPrivateHint')}</span>}
+                  {currentSkillDirs.length === 0 ? (
+                    <span className="omx-bot-caption">{t('skillDirsEmpty')}</span>
+                  ) : (
+                    <div className="omx-bot-dir-list">
+                      {currentSkillDirs.map(dir => (
+                        <div key={dir} className="omx-bot-dir-chip">
+                          <span className="omx-bot-dir-path" title={dir}>{dir}</span>
+                          <IconButton
+                            size="xs"
+                            variant="ghost"
+                            aria-label={t('skillDirsRemove', { path: dir })}
+                            disabled={skillDirsDisabled}
+                            onClick={() => {
+                              const nextDirs = skillDirsRef.current.filter(item => item !== dir)
+                              skillDirsRef.current = nextDirs
+                              void submit({ action: 'updateBot', botId: bot.id, skillDirs: nextDirs })
+                            }}
+                          >
+                            <IconCloseOutline16 size={12} />
+                          </IconButton>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="omx-bot-dir-add">
+                    <div className="omx-bot-dir-input">
+                      <InputField
+                        aria-label={t('skillDirs')}
+                        placeholder={t('skillDirsPlaceholder')}
+                        value={skillDirInput}
+                        disabled={skillDirsDisabled || currentSkillDirs.length >= MAX_EXTRA_DIRS}
+                        onChange={event => setSkillDirInput(event.target.value)}
+                        onKeyDown={event => {
+                          if (!isImeComposing(event) && event.key === 'Enter') {
+                            event.preventDefault()
+                            addSkillDirValue(skillDirInput)
+                          }
+                        }}
+                      />
+                    </div>
+                    {hasDesktopFilePicker() && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={skillDirsDisabled || currentSkillDirs.length >= MAX_EXTRA_DIRS}
+                        onClick={() => {
+                          const targetScopeKey = scopeKeyRef.current
+                          const targetBotId = bot.id
+                          void requestFilePicker(
+                            { kind: 'directory', multiple: false, prompt: t('skillDirs') },
+                            async () => ({ ok: false, status: 503, body: { path: null } }),
+                          ).then(res => {
+                            if (!mountedRef.current || scopeKeyRef.current !== targetScopeKey) return
+                            if (res?.ok && res.body?.path && targetBotId === bot.id) addSkillDirValue(res.body.path)
+                          }).catch(err => {
+                            console.debug?.('omnimux-bots: inspector skill folder picker skipped', err?.code ?? err?.message)
+                          })
+                        }}
+                      >
+                        {t('browseFolder')}
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={skillDirsDisabled || !skillDirInput.trim() || currentSkillDirs.length >= MAX_EXTRA_DIRS}
+                      onClick={() => addSkillDirValue(skillDirInput)}
+                    >
+                      {t('skillDirsAdd')}
+                    </Button>
+                  </div>
+                  <span className="omx-bot-caption">{t('skillDirsHint', { max: MAX_EXTRA_DIRS })}</span>
+                  {skillScanState.status === 'error' && (
+                    <div className="omx-bot-skill-error" role="alert">
+                      {t('skillDirsScanError', { error: skillScanState.error })}
+                    </div>
+                  )}
+                  {skillScanState.status === 'ready' && (
+                    <div className="omx-bot-skill-results">
+                      <span className="omx-bot-caption">
+                        {skillScanState.skills.length > 0
+                          ? t('skillDirsScanDone', { count: skillScanState.skills.length })
+                          : t('skillDirsScanEmpty')}
+                      </span>
+                      {skillScanState.warnings.length > 0 && (
+                        <div className="omx-bot-skill-warnings" role="status">
+                          <strong>{t('skillDirsWarnings', { count: skillScanState.warnings.length })}</strong>
+                          {skillScanState.warnings.map((warn, idx) => (
+                            <span key={`${warn.kind}-${idx}`}>{warn.message}</span>
+                          ))}
+                        </div>
+                      )}
+                      {skillScanState.skills.length > 0 && (
+                        <div className="omx-bot-dir-list">
+                          {skillScanState.skills.map(skill => (
+                            <div key={skill.path || skill.name} className="omx-bot-skill-item">
+                              <div className="omx-bot-skill-item-head">
+                                <span className="omx-bot-skill-name">{skill.name}</span>
+                                <Badge size="sm" variant={skill.symlinked ? 'warning' : 'neutral'}>
+                                  {skill.symlinked ? `${skill.source} / ${t('skillDirsSymlinkBadge')}` : skill.source}
+                                </Badge>
+                              </div>
+                              <span className="omx-bot-caption">{skill.description}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>

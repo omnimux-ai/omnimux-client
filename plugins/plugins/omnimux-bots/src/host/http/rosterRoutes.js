@@ -2,9 +2,15 @@ import { NOT_HANDLED, decodePathParam } from './params.js'
 import { buildBotProfileProjection } from '../bot-readback.js'
 import { BotError } from '../state.js'
 
-export async function handleRosterGet({ cleanSubpath, query, snapshot, services }) {
-  const { runtimeConfig, roster } = services
+export async function handleRosterGet({ cleanSubpath, query, snapshot, signal, services }) {
+  const { runtimeConfig, roster, workspaceSkills } = services
   if (cleanSubpath === 'state') return snapshot()
+  if (cleanSubpath === 'skills') {
+    if (!workspaceSkills) throw new BotError('unavailable', 'Workspace skill discovery service is unavailable.')
+    const botId = typeof query?.botId === 'string' && query.botId.trim() ? query.botId.trim() : undefined
+    const roomId = typeof query?.roomId === 'string' && query.roomId.trim() ? query.roomId.trim() : undefined
+    return workspaceSkills.scanForTarget({ botId, roomId, signal })
+  }
   const botGetMatch = /^bots\/([^/]+)$/.exec(cleanSubpath)
   if (botGetMatch) {
     const rawRef = decodePathParam(botGetMatch[1])
@@ -57,7 +63,16 @@ export async function handleRosterGet({ cleanSubpath, query, snapshot, services 
   return NOT_HANDLED
 }
 
-export async function handleRosterWrite({ method, cleanSubpath, body, requestId, signal, run }) {
+export async function handleRosterWrite({ method, cleanSubpath, body, requestId, signal, run, services }) {
+  if (method === 'POST' && cleanSubpath === 'skills/scan') {
+    const workspaceSkills = services?.workspaceSkills
+    if (!workspaceSkills) throw new BotError('unavailable', 'Workspace skill discovery service is unavailable.')
+    const targetPath = typeof body?.path === 'string' ? body.path.trim() : ''
+    if (!targetPath) throw new BotError('invalid', 'path is required to scan workspace skills.')
+    const botId = typeof body?.botId === 'string' && body.botId.trim() ? body.botId.trim() : undefined
+    const roomId = typeof body?.roomId === 'string' && body.roomId.trim() ? body.roomId.trim() : undefined
+    return workspaceSkills.scanPath(targetPath, { botId, roomId, signal })
+  }
   if (method === 'POST' && cleanSubpath === 'actions') {
     return run(body, signal)
   }
