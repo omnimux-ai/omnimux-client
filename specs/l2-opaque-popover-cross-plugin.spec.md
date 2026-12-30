@@ -14,10 +14,10 @@
 
 ## 改动范围
 
-- `plugins/plugins/omnimux-viewer/src/media-viewer/fullscreen-preview-styles.js`：7 处 `var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2))` 替换为 `var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base))`；同步更新 `fullscreen-image-preview.test.js` 与 `fullscreen-image-preview.e2e.test.js`。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/fullscreen-preview-styles.js`：8 处 `var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2))`（含合入 `origin/main` `#1659` 新增的 `.omx-fp-audio-card`）替换为 `var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base))`；同步更新 `fullscreen-image-preview.test.js` 与 `fullscreen-image-preview.e2e.test.js`。
 - `plugins/plugins/omnimux-clip/src/client/`：`live/editor-seat.css`、`theme/dsw-map.css`（2 处）、`theme/apple-hig.css` 替换为 `--dsw-alias-bg-layer-2`；同步更新 `apple-hig-clip.test.js`。保留 4 处已包裹 `rgb(from ... r g b / 1) !important` 的规则。
 - `plugins/plugins/omnimux-social/src/client/styles.js`：5 处裸 `var(--dsw-menu-surface-fill...)` 替换为 `var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base))`；在 `ui-audit-p0.test.js` 新增断言。
-- `plugins/plugins/omnimux-workflow/`：`src/client/styles.js` 第 700 行替换为 `var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base))`；`src/client/projects/folderStyles.js` 移除 `.omnimux-folder-menu` 的过期 `exempt-popover-blur`、`--dsw-alias-bg-elevated` 与 `backdrop-filter: blur(16px)` 并改为不透明 `var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base))`；同步更新 `tests/e2e/pageCard-moreMenu-design-polish.e2e.test.mjs`。保留已使用 `rgb(from ... r g b / 1)` 的 `promptTokenEditor.css` 与 `components.css`。
+- `plugins/plugins/omnimux-workflow/`：`src/client/styles.js` 第 700 行替换为 `var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base))`；`src/client/projects/folderStyles.js` 移除 `.omnimux-folder-menu` 的过期 `exempt-popover-blur`、`--dsw-alias-bg-elevated` 与 `backdrop-filter: blur(16px)` 并改为不透明 `var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base))`；同步更新 `src/client/projects/ProjectFolderCard.menu.test.mjs`、`tests/e2e/folderCard-moreMenu-design-polish.e2e.test.mjs` 与 `tests/e2e/pageCard-moreMenu-design-polish.e2e.test.mjs`。保留已使用 `rgb(from ... r g b / 1)` 的 `promptTokenEditor.css` 与 `components.css`。
 - `plugins/scripts/guard-no-transparent-popover.mjs` 与 `plugins/tests/e2e/guard-no-transparent-popover.test.mjs`：导出 `TRANSLUCENT_MENU_TOKENS`、新增致命规则 `POPOVER_NO_TRANSLUCENT_MENU_TOKEN`（放行 `rgb(from ... r g b / 1)` 与自定义属性覆写），并将 `omnimux-viewer/src/media-viewer/` 纳入全仓扫描。
 - `plugins/scripts/guard-ui-rules.mjs`、`plugins/scripts/guard-ui-design.test.mjs`、`DESIGN.md`：更新 `UI05` 修复指引与 `DESIGN.md` v3.0 中 L2 不透明背板真源说明。
 
@@ -29,7 +29,7 @@
 - 性质：L2 浮层最终有效底色不得直接裸用 `--dsw-specific-menu` 或 `--dsw-menu-surface-fill`（`rgb(from ... r g b / 1)` 与自定义属性覆写合法）；所有受检浮层 `backdrop-filter` 为 `none` 且计算背景 `alpha === 1`。
 - 属性用例：`plugins/tests/e2e/guard-no-transparent-popover.test.mjs`
 - 撤回后失败：撤回 `fullscreen-preview-styles.js`、`dsw-map.css`、`omnimux-social/src/client/styles.js` 与 `folderStyles.js` 后执行 `node --test --test-name-pattern "硬门禁 1" plugins/tests/e2e/guard-no-transparent-popover.test.mjs` 返回退出码 1（拦截 6 处 `POPOVER_NO_TRANSLUCENT_MENU_TOKEN` 违规：`.openreel-studio-switcher-menu`、`.omnimux-social-activity-popover`、`.omnimux-social-expiry-popover`、`.omx-fp-zoom-menu`、`.omx-fp-pin-menu`、`.omx-fp-comment-popover`）；执行 `node --test --test-name-pattern "opaque menu" plugins/plugins/omnimux-viewer/src/media-viewer/fullscreen-image-preview.test.js` 返回退出码 1（`doesNotMatch /--dsw-specific-menu|--dsw-menu-surface-fill/`）。
-- 恢复后通过：恢复改动后 `guard:popover` 扫描 2677 个源文件 0 阻断；`guard-no-transparent-popover.test.mjs` 33/33 pass（含简写/混色/相对色缺省 alpha 绕过拦截、L1 半透明底拦截与 `omnimux-viewer/src/media-viewer/` 目录扫描）；定向 8 文件测试 94/94 pass（0 fail, 0 skip）；`omnimux-viewer` 默认脚本 386/388 pass（0 fail, 2 skipped；注：`fullscreen-image-preview.e2e.test.js` 未纳入 `run-tests.mjs`，单独运行时在基线既有的 `fullscreen-host.js` 导出名漂移 `mountFullscreenPreviewHost` 处编译失败，本 PR 不越界修复）；`omnimux-clip` 全量 664/664 pass（0 fail, 0 skip）；`omnimux-social` 全量 460/460 pass（0 fail, 0 skip）；`verify:dsw-tokens`（19 包 0 未定义）、`test:ui`（734 文件 0 违规，仅存量 2 条 `omnimux-influencer` `UI08` 告警）、`build:all`（15/15 插件成功）。
+- 恢复后通过：合入 `origin/main`（`#1659`）并修复 `.omx-fp-audio-card` 与两处 `omnimux-workflow` 旧菜单断言后，`guard:popover` 扫描 2678 个源文件 0 阻断；`guard-no-transparent-popover.test.mjs` 33/33 pass（含简写/混色/相对色缺省 alpha 绕过拦截、L1 半透明底拦截与 `omnimux-viewer/src/media-viewer/` 目录扫描）；5 文件定向回归（含 `ProjectFolderCard.menu.test.mjs`、`folderCard-moreMenu-design-polish.e2e.test.mjs`、`pageCard-moreMenu-design-polish.e2e.test.mjs`、`fullscreen-image-preview.test.js`、`guard-no-transparent-popover.test.mjs`）48/48 pass（0 fail, 0 skip）；`omnimux-viewer` 默认脚本 392/394 pass（0 fail, 2 skipped；注：`fullscreen-image-preview.e2e.test.js` 未纳入 `run-tests.mjs`，单独运行时在基线既有的 `fullscreen-host.js` 导出名漂移 `mountFullscreenPreviewHost` 处编译失败，本 PR 不越界修复）；`omnimux-clip` 全量 664/664 pass（0 fail, 0 skip）；`omnimux-social` 全量 460/460 pass（0 fail, 0 skip）；`verify:dsw-tokens`（19 包 0 未定义）、`test:ui`（734 文件 0 违规，仅存量 2 条 `omnimux-influencer` `UI08` 告警）、`build:all`（15/15 插件成功，变更前基线已验；增量仅修改 1 处 CSS 与 2 处测试）。
 
 兄弟路径排查：全仓 15 个业务插件已逐一检索 `--dsw-specific-menu` 与 `--dsw-menu-surface-fill`；`omnimux-bots` 已在 PR #1616 修复；`omnimux-inspiration`、`omnimux/nav-rail.js`、`omnimux/sidebar-panel-chrome.js` 均为自定义属性覆写为实底令牌（合法）；`omnimux-clip` 3 个文件共 4 处与 `omnimux-workflow` 2 处已采用 `rgb(from ... r g b / 1)` 强制不透明（合法）；其余插件未引用这两个半透明菜单令牌。
 
@@ -54,7 +54,7 @@
 | 方案 | 核心收益 | 代价与风险 | 反例与失效边界 | 结论 |
 | --- | --- | --- | --- | --- |
 | 方案 A（基于现状最小改动：仅改文案或保留豁免） | 改动行数最少 | 4 个兄弟插件在无 `darwin` 标记下仍透底，未来新代码仍会误抄旧令牌 | Linux/Web 或无 `data-platform="darwin"` 窗口打开菜单时透出底层高对比内容 | 放弃 |
-| 方案 B（替换 4 插件裸用令牌 + 门禁拦截 + 更新 `DESIGN.md`） | 一次根治跨插件透底风险并把规则下沉为确定性 CI 阻断 | 需同步更新 5 处既有测试断言并补充 `## 旧标准变更` | 若未来新增使用自定义 `--foo-bg` 间接引用 `--dsw-specific-menu`，需在 `extractColorAlpha` 追踪（已覆盖本地自定义属性 `resolveWorstLocalAlpha`） | 采用 |
+| 方案 B（替换 4 插件裸用令牌 + 门禁拦截 + 更新 `DESIGN.md`） | 一次根治跨插件透底风险并把规则下沉为确定性 CI 阻断 | 需同步更新 7 处既有测试断言并补充 `## 旧标准变更` | 若未来新增使用自定义 `--foo-bg` 间接引用 `--dsw-specific-menu`，需在 `extractColorAlpha` 追踪（已覆盖本地自定义属性 `resolveWorstLocalAlpha`） | 采用 |
 
 ### 证伪条件与最小验证
 
@@ -76,6 +76,14 @@
   - 原断言：断言 `--bg-elev: var(--dsw-specific-menu,`。
   - 变更原因：#1671 将 `--bg-elev` 改为 `var(--dsw-alias-bg-layer-2, var(--bg-1))` 消除半透明来源。
   - 新期望证据：断言改为匹配 `--bg-elev: var(--dsw-alias-bg-layer-2,` 且新增断言确认 `dsw-map.css`、`apple-hig.css`、`editor-seat.css` 零裸用半透明菜单令牌。
+- `plugins/plugins/omnimux-workflow/src/client/projects/ProjectFolderCard.menu.test.mjs` :: `more-menu panel geometry follows the design tokens and cannot collapse to content width`
+  - 原断言：断言 `.omnimux-folder-menu` 匹配 `var(--dsw-alias-bg-overlay)` 与 `backdrop-filter: blur(16px)`。
+  - 变更原因：#1671 移除 `.omnimux-folder-menu` 的 `backdrop-filter: blur(16px)` 与旧底色，改为不透明 L2 实底 `background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base))`。
+  - 新期望证据：断言验证新实底规则并禁止 `backdrop-filter`、`--dsw-specific-menu` 与 `--dsw-alias-bg-elevated`。
+- `plugins/plugins/omnimux-workflow/tests/e2e/folderCard-moreMenu-design-polish.e2e.test.mjs` :: `E2E: 项目卡片操作菜单全链路遵循 design.md 设计规范契约`
+  - 原断言：断言 `.omnimux-folder-menu` 使用 `background: var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-overlay))` 与 `backdrop-filter: blur(16px)`。
+  - 变更原因：#1671 移除 `.omnimux-folder-menu` 过期的 `exempt-popover-blur`、`backdrop-filter: blur(16px)` 与未定义变量 `--dsw-alias-bg-elevated`，改为不透明 L2 实底 `background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base))`。
+  - 新期望证据：断言验证新实底规则并禁止 `backdrop-filter`、`--dsw-specific-menu` 与 `--dsw-alias-bg-elevated`。
 - `plugins/plugins/omnimux-workflow/tests/e2e/pageCard-moreMenu-design-polish.e2e.test.mjs` :: `E2E: 创作页卡片操作菜单全链路遵循 design.md 设计规范契约`
   - 原断言：断言 `.omnimux-folder-menu` 定义 `--dsw-alias-bg-elevated: var(--dsw-specific-menu, var(--dsw-alias-bg-base))`。
   - 变更原因：#1671 移除 `.omnimux-folder-menu` 过期的 `exempt-popover-blur`、`backdrop-filter: blur(16px)` 与未定义变量 `--dsw-alias-bg-elevated`，改为 L2 实底 `background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base))`。

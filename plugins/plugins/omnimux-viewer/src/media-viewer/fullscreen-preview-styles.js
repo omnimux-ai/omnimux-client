@@ -389,7 +389,7 @@ html[data-fullscreen] .omx-fp-topbar {
   padding: 24px;
   border-radius: var(--dsw-radius-lg, 16px);
   border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2));
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   box-shadow: var(--dsw-shadow-lv3);
   display: flex;
   flex-direction: column;
