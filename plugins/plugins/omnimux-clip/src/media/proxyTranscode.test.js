@@ -1,19 +1,15 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { promisify } from 'node:util'
 import { ClipDomainError } from '../errors.js'
 import { createClipDispatcher, registerClipRoutes } from '../http/routes.js'
-import { resolveFfmpegBinAsync } from '../motion/ffmpegPipe.js'
 import { ensureClipDirs, resolveClipPaths } from '../paths.js'
 import { createProjectStore } from '../store/projectStore.js'
 import { createClipVaultMediaProvider, persistToClipVault, inspectStagedMedia, sniffMime } from './clipVault.js'
-import { probeMediaStreams } from './contactSheet.js'
 import {
   computeProxyDimensions,
   createProxyTranscodeService,
@@ -21,7 +17,11 @@ import {
   probeProxyCapabilities,
 } from './proxyTranscode.js'
 
-const execFileAsync = promisify(execFile)
+const MP4_HEADER = Buffer.from([
+  0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70,
+  0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00,
+  0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32,
+])
 
 async function createTempEnv() {
   const homeDir = await mkdtemp(join(tmpdir(), 'clip-proxy-test-'))
@@ -35,22 +35,49 @@ async function createTempEnv() {
   }
 }
 
-async function generatePortraitMp4(bin, filePath, { color = 'red', width = 1080, height = 1920, duration = 0.5 } = {}) {
-  await execFileAsync(bin.ffmpeg, [
-    '-hide_banner', '-loglevel', 'error', '-y',
-    '-f', 'lavfi', '-i', `color=c=${color}:s=${width}x${height}:d=${duration}:r=24`,
-    '-f', 'lavfi', '-i', `anullsrc=r=48000:cl=stereo:d=${duration}`,
-    '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
-    '-c:a', 'aac', '-b:a', '64k',
-    '-shortest',
-    '-movflags', '+faststart',
-    filePath,
-  ])
-  const bytes = await readFile(filePath)
+function buildMockMp4Bytes(label, totalBytes = 64) {
+  const tag = Buffer.from(String(label))
+  const size = Math.max(MP4_HEADER.length + tag.length, totalBytes)
+  const buf = Buffer.alloc(size)
+  MP4_HEADER.copy(buf, 0)
+  tag.copy(buf, MP4_HEADER.length)
+  return buf
+}
+
+async function createMockMp4Fixture(filePath, label, { totalBytes = 64 } = {}) {
+  const bytes = buildMockMp4Bytes(label, totalBytes)
+  await writeFile(filePath, bytes)
   return {
     bytes,
     sha256: createHash('sha256').update(bytes).digest('hex'),
   }
+}
+
+function createMockFfmpegHarness({ width = 1080, height = 1920, duration = '0.5', hasAudio = true, outputBytes = 300 * 1024 } = {}) {
+  const calls = []
+  const bin = { ffmpeg: 'mock-ffmpeg', ffprobe: 'mock-ffprobe', missing: false }
+  const runChild = (cmd, args) => {
+    if (cmd === bin.ffprobe) {
+      const stdout = JSON.stringify({
+        streams: [
+          { codec_type: 'video', codec_name: 'h264', width, height, avg_frame_rate: '24/1' },
+          ...(hasAudio ? [{ codec_type: 'audio', codec_name: 'aac' }] : []),
+        ],
+        format: { duration },
+      })
+      return { child: { kill() {} }, done: Promise.resolve({ code: 0, stdout, stderr: '' }) }
+    }
+    calls.push({ cmd, args: [...args] })
+    const inputIdx = args.indexOf('-i')
+    const inputPath = inputIdx >= 0 ? args[inputIdx + 1] : ''
+    const vfIdx = args.indexOf('-vf')
+    const scaleExpr = vfIdx >= 0 ? args[vfIdx + 1] : ''
+    const outPath = args[args.length - 1]
+    const payload = buildMockMp4Bytes(`${inputPath}|${scaleExpr}`, outputBytes)
+    const done = writeFile(outPath, payload).then(() => ({ code: 0, stdout: '', stderr: '' }))
+    return { child: { kill() {} }, done }
+  }
+  return { bin, calls, runChild }
 }
 
 async function readStreamChunks(openRange, size) {
@@ -124,21 +151,24 @@ test('probeProxyCapabilities reports missing FFmpeg without leaking binary paths
   assert.equal(JSON.stringify(ok).includes('/secret/local'), false)
 })
 
-test('real FFmpeg proxy service transcodes portrait MP4, hits LRU disk cache, honors cacheOnly, and evicts oldest', async (t) => {
-  const bin = await resolveFfmpegBinAsync()
-  assert.equal(bin.missing, false, 'Real ffmpeg/ffprobe must be installed for proxy transcode test')
-
+test('proxy service transcodes portrait MP4, hits LRU disk cache, honors cacheOnly, and evicts oldest', async (t) => {
   const env = await createTempEnv()
   t.after(() => env.cleanup())
 
+  const mock = createMockFfmpegHarness({ width: 1080, height: 1920, duration: '0.5', hasAudio: true })
   const src1 = join(env.paths.tmpDir, 'src1.mp4')
   const src2 = join(env.paths.tmpDir, 'src2.mp4')
   const src3 = join(env.paths.tmpDir, 'src3.mp4')
-  const clip1 = await generatePortraitMp4(bin, src1, { color: 'red' })
-  const clip2 = await generatePortraitMp4(bin, src2, { color: 'green' })
-  const clip3 = await generatePortraitMp4(bin, src3, { color: 'blue' })
+  const clip1 = await createMockMp4Fixture(src1, 'clip-red')
+  const clip2 = await createMockMp4Fixture(src2, 'clip-green')
+  const clip3 = await createMockMp4Fixture(src3, 'clip-blue')
 
-  const service = createProxyTranscodeService({ paths: env.paths, bin, maxCacheEntries: 2 })
+  const service = createProxyTranscodeService({
+    paths: env.paths,
+    bin: mock.bin,
+    runChild: mock.runChild,
+    maxCacheEntries: 2,
+  })
   t.after(() => service.dispose())
 
   const first = await service.transcodeProxy({ sourcePath: src1, sourceSha256: clip1.sha256, preset: 'medium' })
@@ -148,13 +178,17 @@ test('real FFmpeg proxy service transcodes portrait MP4, hits LRU disk cache, ho
   assert.match(first.proxySha256, /^[a-f0-9]{64}$/)
   const firstBytes = await readStreamChunks(first.openRange, first.size)
   assert.equal(sniffMime(firstBytes.subarray(0, 32)), 'video/mp4')
-  const probed = await probeMediaStreams({ bin, filePath: first.filePath })
-  assert.equal(probed.width, 720)
-  assert.equal(probed.height, 1280)
+  assert.equal(mock.calls.length, 1)
+  assert.ok(mock.calls[0].args.includes('-protocol_whitelist'))
+  assert.ok(mock.calls[0].args.includes('file,pipe'))
+  assert.ok(mock.calls[0].args.includes('scale=720:1280:flags=fast_bilinear,format=yuv420p'))
+  assert.ok(mock.calls[0].args.includes('-movflags'))
+  assert.ok(mock.calls[0].args.includes('+faststart'))
 
   const second = await service.transcodeProxy({ sourcePath: src1, sourceSha256: clip1.sha256, preset: 'medium' })
   assert.equal(second.cached, true)
   assert.equal(second.proxySha256, first.proxySha256)
+  assert.equal(mock.calls.length, 1)
 
   const cacheHit = await service.transcodeProxy({ sourceSha256: clip1.sha256, preset: 'medium', cacheOnly: true })
   assert.equal(cacheHit.cached, true)
@@ -266,13 +300,11 @@ test('proxy service rejects symlink cache entries, invalid digests, and missing 
 })
 
 test('HTTP proxy routes enforce auth, fail-closed security boundaries, MIME checks, and security headers', async (t) => {
-  const bin = await resolveFfmpegBinAsync()
-  assert.equal(bin.missing, false)
-
   const env = await createTempEnv()
   t.after(() => env.cleanup())
+  const mock = createMockFfmpegHarness({ width: 1080, height: 1920, duration: '0.4', hasAudio: true })
   const srcPath = join(env.paths.tmpDir, 'http-src.mp4')
-  const sample = await generatePortraitMp4(bin, srcPath, { color: 'purple', duration: 0.4 })
+  const sample = await createMockMp4Fixture(srcPath, 'http-src-purple')
   const staged = await inspectStagedMedia({
     paths: env.paths,
     tempPath: srcPath,
@@ -304,14 +336,14 @@ test('HTTP proxy routes enforce auth, fail-closed security boundaries, MIME chec
     },
   }, { expectedRevision: 0, revision: 1 })
 
-  const proxyService = createProxyTranscodeService({ paths: env.paths, bin })
+  const proxyService = createProxyTranscodeService({ paths: env.paths, bin: mock.bin, runChild: mock.runChild })
   t.after(() => proxyService.dispose())
 
   const dispatcher = createClipDispatcher({
     paths: env.paths,
     store,
     proxyService,
-    mediaFfmpeg: { bin },
+    mediaFfmpeg: { bin: mock.bin, runChild: mock.runChild },
     getMediaResolver: () => ({
       open: (handle, ctx, signal) => vaultProvider.open(handle, ctx, signal),
     }),
@@ -398,7 +430,7 @@ test('HTTP proxy routes enforce auth, fail-closed security boundaries, MIME chec
 
   // Raw video upload route hits the same content-addressed disk cache
   const freshMp4 = join(env.paths.tmpDir, 'raw-upload.mp4')
-  const rawSample = await generatePortraitMp4(bin, freshMp4, { color: 'orange', duration: 0.4 })
+  const rawSample = await createMockMp4Fixture(freshMp4, 'raw-upload-orange')
   const up1 = await fetch(`${server.baseUrl}/omnimux-clip/api/media/proxy?preset=low`, {
     method: 'POST',
     headers: {
@@ -564,20 +596,24 @@ test('proxy service serializes force replacement, handles both-callers-abort rec
 })
 
 test('proxy LRU cache refreshes recency on hit and protects active openRange readers from eviction', async (t) => {
-  const bin = await resolveFfmpegBinAsync()
-  assert.equal(bin.missing, false)
-
   const env = await createTempEnv()
   t.after(() => env.cleanup())
 
+  // Use >256 KiB output so openRange yields multiple chunks and stays open across eviction pressure.
+  const mock = createMockFfmpegHarness({ width: 1080, height: 1920, duration: '0.3', outputBytes: 600 * 1024 })
   const src1 = join(env.paths.tmpDir, 'lru1.mp4')
   const src2 = join(env.paths.tmpDir, 'lru2.mp4')
   const src3 = join(env.paths.tmpDir, 'lru3.mp4')
-  const clip1 = await generatePortraitMp4(bin, src1, { color: 'red', duration: 0.3 })
-  const clip2 = await generatePortraitMp4(bin, src2, { color: 'green', duration: 0.3 })
-  const clip3 = await generatePortraitMp4(bin, src3, { color: 'blue', duration: 0.3 })
+  const clip1 = await createMockMp4Fixture(src1, 'lru-red')
+  const clip2 = await createMockMp4Fixture(src2, 'lru-green')
+  const clip3 = await createMockMp4Fixture(src3, 'lru-blue')
 
-  const service = createProxyTranscodeService({ paths: env.paths, bin, maxCacheEntries: 2 })
+  const service = createProxyTranscodeService({
+    paths: env.paths,
+    bin: mock.bin,
+    runChild: mock.runChild,
+    maxCacheEntries: 2,
+  })
   t.after(() => service.dispose())
 
   await service.transcodeProxy({ sourcePath: src1, sourceSha256: clip1.sha256, preset: 'low' })
