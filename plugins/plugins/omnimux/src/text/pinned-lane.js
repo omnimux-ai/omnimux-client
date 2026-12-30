@@ -1,7 +1,7 @@
 import { isModelEnabled } from '../gate/guard.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { resolveModelId } from '../catalog/contract/index.js'
-import { parseModelAndGroup } from '../catalog/serving/channel-groups.js'
+import { parseModelAndGroup, resolveSnapshotDefaultGroup } from '../catalog/serving/channel-groups.js'
 import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
 import { usableSnapshotModels } from '../catalog/cloud/view.js'
 import { getGatewayTextRows, getRuntimeContractIndex } from '../catalog/runtime-index.js'
@@ -349,8 +349,12 @@ export async function executePinnedTextLane({
     if (hasComplexMedia || Boolean(pinnedInlineGroup) || typeof input.resolveOfficialApiKey === 'function') {
       const { probed } = await probeMediaReferences(references, input, { requireAttachments: false })
       const mediaParts = packMediaParts(references, probed)
+      const unlistedGroup = pinnedInlineGroup
+        ? undefined
+        : resolveSnapshotDefaultGroup(pinnedBaseModel, resolvedSnapshot)
       const officialResult = await completeTextViaChat({
         model: pinnedTarget.model,
+        ...(unlistedGroup ? { group: unlistedGroup } : {}),
         prompt,
         system: pinnedSystem,
         maxTokens: pinnedMaxTokens,

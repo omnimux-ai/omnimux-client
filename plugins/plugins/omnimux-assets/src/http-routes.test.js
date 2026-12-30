@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import fc from 'fast-check'
 import { createAssetsDispatcher, parseByteRange, registerAssetsRoutes, resolveCatalogPagePath, sendPreview } from './http-routes.js'
+import { storagePath } from './import-sources.js'
 import { copyIntoVault, copyIntoVaultSync, uniqueName } from './ingest.js'
 import { createArtifactStore } from './artifacts.js'
 import { createCloudCatalog } from './cloud-catalog.js'
@@ -262,16 +263,24 @@ describe('AssetsDispatcher state', () => {
   it('combines registered Workflow media and desktop selections without trusting extra submitted paths', async () => {
     const source = join(realDir, 'hero.png')
     const media = join(root, '.dsh', 'workspace', 'artifacts', 'media.jpg')
+    const canonicalMedia = storagePath(media)
+    const workflowCalls = []
+    const selectedCalls = []
     mkdirSync(join(media, '..'), { recursive: true })
     writeFileSync(media, 'managed')
     const identify = path => ({ path, dev: lstatSync(path).dev, ino: lstatSync(path).ino })
     const { dispatcher, library } = makeDispatcher({
       getService: name => name === 'workflowAssetSources' ? {
-        resolve: async paths => paths.includes(media) ? [identify(media)] : [],
+        resolve: async paths => {
+          workflowCalls.push(paths)
+          return paths.includes(canonicalMedia) ? [identify(canonicalMedia)] : []
+        },
       } : undefined,
     })
-    const routes = await openRegisteredRoutes(dispatcher, async (_req, files) =>
-      files.length === 1 && files[0] === source ? [identify(source)] : null)
+    const routes = await openRegisteredRoutes(dispatcher, async (_req, files) => {
+      selectedCalls.push(files)
+      return files.length === 1 && files[0] === source ? [identify(source)] : null
+    })
     const save = files => requestJson(routes.port, {
       method: 'POST', path: '/omnimux/assets/library', body: { name: 'Batch', files },
     })
@@ -282,6 +291,8 @@ describe('AssetsDispatcher state', () => {
       const batch = await save([source, media])
       assert.equal(batch.status, 200)
       assert.deepEqual(batch.body.asset.files.map(file => readFileSync(file.real_path, 'utf8')), ['png', 'managed'])
+      assert.ok(workflowCalls.length === 2 && workflowCalls.every(paths => paths.includes(canonicalMedia)))
+      assert.deepEqual(selectedCalls, [[source, realDir], [source]])
     } finally {
       await routes.close()
     }

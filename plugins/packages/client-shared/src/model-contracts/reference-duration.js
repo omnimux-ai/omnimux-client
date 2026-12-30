@@ -99,13 +99,13 @@ export function resolveReferenceDurationAlignment(input = {}) {
         maxRefDurationSec,
         clamped: true,
         clampedBy: 'combined_limit',
-        label: `自动 (${Math.ceil(maxRefDurationSec)}s)`,
+        label: `自动 (${Math.max(1, Math.ceil(Math.max(0, maxRefDurationSec - DURATION_ROUND_TOLERANCE)))}s)`,
         alreadyAligned: false,
         reason: 'combined_limit_exceeded',
         message: '参考视频总时长已超出模型联合上限',
       }
     }
-    const desired = Math.ceil(maxRefDurationSec)
+    const desired = Math.ceil(Math.max(0, maxRefDurationSec - DURATION_ROUND_TOLERANCE))
     const snappedUp = desired <= rangeMin
       ? rangeMin
       : rangeMin + Math.ceil((desired - rangeMin - DURATION_ALIGN_EPS) / rangeStep) * rangeStep
@@ -149,7 +149,7 @@ export function resolveReferenceDurationAlignment(input = {}) {
       maxRefDurationSec,
       clamped: true,
       clampedBy: 'combined_limit',
-      label: `自动 (${Math.ceil(maxRefDurationSec)}s)`,
+      label: `自动 (${Math.max(1, Math.ceil(Math.max(0, maxRefDurationSec - DURATION_ROUND_TOLERANCE)))}s)`,
       alreadyAligned: false,
       reason: 'combined_limit_exceeded',
       message: '参考视频总时长已超出模型联合上限',

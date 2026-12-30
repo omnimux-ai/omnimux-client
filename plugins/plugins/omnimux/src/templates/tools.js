@@ -115,6 +115,10 @@ export function queryCreativeTemplates({
     if (includeZhSummary && desc) {
       summary.description = summarizeText(desc, 160);
     }
+    const thumb = item.thumbnailUrl || item.coverUrl || item.cover || '';
+    if (includeZhSummary && thumb) {
+      summary.thumbnailUrl = thumb;
+    }
     if (item.workflow) {
       summary.workflowSummary = {
         nodeChain: item.workflow.nodeChain || '',

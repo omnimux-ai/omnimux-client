@@ -49,6 +49,7 @@ export function queueSessionPrefill(request) {
       targetSessionId,
       prompt,
       mode,
+      overwrite: mode === 'replace' && request?.overwrite === true,
       // The exact draft the intent claims once written; append recomputes it
       // from the live draft before writing.
       expected: prompt,
@@ -100,13 +101,33 @@ export function consumeSessionPrefill(intent, slot) {
       finishIntent(intent, { ok: false, error: 'draft-protected' })
       return 'protected'
     }
-  } else if (slot?.protected || (draft !== '' && !resumesOwnPrompt)) {
-    finishIntent(intent, { ok: false, error: 'draft-protected' })
-    return 'protected'
+  } else {
+    // A composer locked by send/adjudication/claim is never safe to overwrite.
+    if (slot?.phase && slot.phase !== 'plain') {
+      finishIntent(intent, { ok: false, error: 'composer-busy' })
+      return 'rejected'
+    }
+    if (!intent.overwrite && (slot?.protected || (draft !== '' && !resumesOwnPrompt))) {
+      finishIntent(intent, { ok: false, error: 'draft-protected' })
+      return 'protected'
+    }
   }
   if (typeof slot?.inputActions?.setDraft !== 'function') {
     finishIntent(intent, { ok: false, error: 'composer-rejected' })
     return 'rejected'
+  }
+  if (intent.overwrite) {
+    try {
+      if (typeof slot?.clearAttachments === 'function') {
+        slot.clearAttachments()
+      } else if (Array.isArray(slot?.attachmentIds) && typeof slot?.inputActions?.removeAttachment === 'function') {
+        for (const id of slot.attachmentIds) slot.inputActions.removeAttachment(id)
+      }
+    } catch (err) {
+      console.warn('[session-prefill] failed to clear existing attachments before overwrite:', err)
+      finishIntent(intent, { ok: false, error: 'composer-rejected' })
+      return 'rejected'
+    }
   }
   let attachment
   try {
@@ -126,20 +147,22 @@ export function consumeSessionPrefill(intent, slot) {
     return error
   }
   try {
-    if (resumesOwnPrompt) {
+    if (resumesOwnPrompt && !intent.overwrite) {
       finishIntent(intent, { ok: true, via: 'input-actions' })
       return 'consumed'
     }
     if (intent.requireReadback) intent.rollback = attachment?.rollback
     const next = appended ? appendDraft(draft, intent.prompt) : intent.prompt
+    const alreadyMatchesPlain = intent.overwrite && draft === next && !slot?.hasOccurrences
     const result = slot.inputActions.setDraft(next)
     if (result && typeof result.then === 'function') throw new Error('async setDraft unsupported')
-    if (intent.requireReadback) {
+    if (intent.requireReadback && !alreadyMatchesPlain) {
       intent.written = true
       intent.expected = next
       intent.onDraftWritten?.()
       return 'waiting'
     }
+    if (alreadyMatchesPlain) intent.onDraftWritten?.()
     finishIntent(intent, {
       ok: true,
       via: 'input-actions',

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { isLosslessJson } from '../../lib/host-kit.js'
 import { createOfficialClient } from './client.js'
 import {
   RESEARCH_PRIMARY_PLATFORMS,
@@ -171,5 +172,55 @@ describe('official research-video adapter', () => {
       () => fetchResearchVideo(client, { url: 'https://weixin.qq.com/sph/AB6yttD4dj' }, { signal: aborted.signal }),
       (err) => err === reason,
     )
+  })
+
+  it('omits undefined and non-finite numeric fields from normalized variants and video_versions', () => {
+    const cases = [
+      {
+        name: 'variant with missing numeric metadata',
+        dto: {
+          platform: 'x',
+          id: '200001',
+          url: 'https://x.com/sample/status/200001',
+          variants: [
+            {
+              quality: 'sd',
+              download_url: '/api/research/v1/media?p=x&t=video&s=sig1',
+              stream_url: '/api/research/v1/media?p=x&t=video&s=sig1',
+              bitrate_kbps: 'bad',
+            },
+          ],
+        },
+        absentKeys: ['width', 'height', 'bitrate_kbps', 'bitrate', 'file_size_bytes'],
+      },
+      {
+        name: 'top-level fallback video_versions with overflowing bitrate and -0 width',
+        dto: {
+          platform: 'x',
+          id: '200002',
+          url: 'https://x.com/sample/status/200002',
+          download_url: '/api/research/v1/media?p=x&t=video&s=sig2',
+          width: -0,
+          height: null,
+          bitrate_kbps: 1e308,
+          file_size_bytes: Number.POSITIVE_INFINITY,
+        },
+        absentKeys: ['height', 'bitrate', 'file_size_bytes'],
+      },
+    ]
+
+    for (const item of cases) {
+      const normalized = normalizeResearchVideoPayload(item.dto, { siteBaseUrl: 'https://omnimux.ai' })
+      assert.equal(isLosslessJson(normalized), true, `${item.name} must be lossless JSON`)
+      assert.equal(normalized.video_versions.length, 1, item.name)
+      const version = normalized.video_versions.at(0)
+      for (const key of item.absentKeys) {
+        assert.equal(Object.hasOwn(version, key), false, `${item.name} must omit ${key}`)
+      }
+      if (item.dto.width !== undefined) {
+        assert.equal(Object.is(version.width, 0), true, `${item.name} must normalize -0 width to 0`)
+        assert.equal(Object.is(normalized.width, 0), true, `${item.name} must normalize -0 top-level width to 0`)
+      }
+    }
   })
 })

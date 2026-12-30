@@ -55,8 +55,8 @@ superseded_by: null
 | 统计指标 | 数值 | 说明 |
 |---|---|---|
 | **活跃插件总数** | 15 个 | 当前工作区包含 `ctx.tools` 工具注册的活跃产品插件与中枢 |
-| **已注册 Agent 工具总数** | 245 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
-| **中枢与核心域插件** | 5 个 | `omnimux` (59 tools), `omnimux-bots` (33 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (14 tools), `omnimux-clip` (18 tools) |
+| **已注册 Agent 工具总数** | 246 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
+| **中枢与核心域插件** | 5 个 | `omnimux` (59 tools), `omnimux-bots` (33 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (15 tools), `omnimux-clip` (18 tools) |
 | **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-social` (15), `omnimux-inspiration` (12), `omnimux-influencer` (10), `omnimux-assets` (8), `omnimux-products` (8), `omnimux-video` (5), `omnimux-analytics` (2), `omnimux-viewer` (1) |
 
 ---
@@ -210,7 +210,7 @@ superseded_by: null
 ### 3.6 `omnimux-workflow`（工作流无限画布）
 - **功能域**：React Flow DAG 画布编排、物料节点 CRUD、连线规则校验、异步执行与 TableNode 数据表。
 - **存储**：`$DSH_HOME/omnimux/workflow/` 保存未绑定画布、执行记录和全局状态。绑定画布的权威快照位于默认项目库或已登记的外部项目目录。项目内的分镜表可以引用 Host 全局媒体目录中的抽帧图片。
-- **工具注册**：Host 注册 13 个工具，参数与行为以[注册源码](../../plugins/omnimux-workflow/src/workflow/agent/agentTools.ts)为准。
+- **工具注册**：Host 注册 15 个工具，参数与行为以[注册源码](../../plugins/omnimux-workflow/src/workflow/agent/agentTools.ts)为准。
 - **视频模式**：画布与 Agent 共用[画布生成契约](canvas-generation.md)。界面按目录中的 `modeKind` 显示名称，`workflow_run` 和节点参数使用原 operation ID。已接入分组能力的节点按有效组合查组、方式、参数和槽位。生产范围以实际验收为准。
 - **生成输入**：节点提交与 `workflow_run` 共用[当前方式和线路的素材分配](canvas-generation.md#选择和素材)，按当次分配的素材、角色和顺序执行。Agent 通过 `workflow_node_update` 修改提示词，通过 `workflow_connect` 和 `workflow_disconnect` 调整供给边。
 - 画布剪辑使用下节的 `clip_*` 工具。Workflow 的 Host 服务按工作区、节点和工程核对绑定，用同一画布版本提交草稿指针、成片引用或下游节点和连线。[画布剪辑契约](clip-live-control.md#mp4-与画布提交)
@@ -234,6 +234,7 @@ superseded_by: null
 | 创建表格节点或全量覆写已有表格 | 表格节点全屏编辑器 | `canvas_write_table_node` | L2 | `Implemented` | 否 |
 | 读取 TableNode 数据表格内容 | 表格节点渲染面板 | `canvas_get_table_node` | L2 | `Implemented` | 否 |
 | 创建、读取、保存导演场景，打开导演台或显式导出构图图和白膜视频。用状态查询读取浏览器执行回执 | 画布导演节点与 3D 导演台 | `workflow_director` | L2 | `Implemented` | 否 |
+| 检索、读取、实例化、保存或删除 10 套内置画布 DAG 预设与用户保存模板（`list` / `get` / `instantiate` / `save` / `delete`）；删除用户模板需 `confirm=true`，禁止删除内置预设 | 模板库面板与 `/omnimux-workflow/api/templates*` | `workflow_templates` | L1 | `Implemented` | 是（仅 `delete`） |
 | 画布鼠标平移 (Pan) 与缩放 (Zoom) | 视口控制器 | — | UI-Only | `UI-Only` | 豁免 (前端物理坐标) |
 | 多选节点框选框 (Selection Box) | 鼠标拉框选择 | — | UI-Only | `UI-Only` | 豁免 (瞬态交互) |
 

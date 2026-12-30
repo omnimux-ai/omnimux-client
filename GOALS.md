@@ -15,8 +15,8 @@
 ### G2 — 跨插件安全边界默认拒止、底座零改动且错误不静默吞没
 
 - **Metric:** 跨插件边界违规数、插件加载通过率、核心门禁变异击杀率，以及增量与存量确证静默吞错（SC1+SC2）数量
-- **Baseline:** 6880/6880 插件源文件 0 跨插件违规（历史直引 0/0），15/15 插件加载通过，12/12 桌面补丁审计通过且 `app/deepseek-harness/` 零改动；增量静默吞错 0 处，存量命中 2129 处（确证 SC1+SC2 520 处，疑似 SC3 1609 处）；核心门禁变异 4/5 击杀、0 存活、1 处 `runtime-guard-ssh-unprotected` 路径解析报错（measured 2026-12-30, commit `27144eafd`）
-- **Target:** 跨插件违规与增量静默吞错持续维持 0、插件加载持续 15/15；在 2027-03-31 前将核心门禁变异推进至 5/5 击杀（0 报错），并将存量确证 SC1+SC2 静默吞错压降至不超过 350 处
+- **Baseline:** 6880/6880 插件源文件 0 跨插件违规（历史直引 0/0），15/15 插件加载通过，12/12 桌面补丁审计通过且 `app/deepseek-harness/` 零改动；增量静默吞错 0 处，存量命中 2129 处（确证 SC1+SC2 520 处，疑似 SC3 1609 处）；核心门禁变异 5/5 击杀、0 存活、0 报错（measured 2026-12-31，非变异存量计数沿用 2026-12-30 `27144eafd` 基线）
+- **Target:** 跨插件违规与增量静默吞错持续维持 0、插件加载持续 15/15、核心门禁变异维持 5/5 击杀（0 报错）；在 2027-03-31 前将存量确证 SC1+SC2 静默吞错压降至不超过 350 处
 - **Guardrail:** `verify-public-boundaries` 与 `verify-plugin-boundaries` 始终维持 0 违规，且 `app/deepseek-harness/` 始终保持只读零改动
 - **Method:** `corepack pnpm --dir plugins run check:boundaries && corepack pnpm --dir plugins run verify:plugin-load && corepack pnpm --dir plugins run verify:silent-catch && corepack pnpm --dir plugins run test:gate-mutations && node scripts/verify-public-boundaries.mjs`
 
@@ -49,8 +49,8 @@
 ### 安全门禁自检与错误暴露（安全与质量基础层） → serves G2
 
 - **Metric:** 核心门禁变异探针击杀数与 diff 级新增静默吞错数
-- **Baseline:** 门禁变异 4/5 击杀、0 存活、1 报错（`runtime-guard-ssh-unprotected` 临时目录相对导入报错）；diff 级新增静默吞错 0 处（measured 2026-12-30, commit `27144eafd`）
-- **Target:** 在 2027-02-28 前修复 `runtime-guard-ssh-unprotected` 探针，使变异测试达到 5/5 击杀且 0 报错
+- **Baseline:** 门禁变异 5/5 击杀、0 存活、0 报错；diff 级新增静默吞错 0 处（measured 2026-12-31）
+- **Target:** 长期标准（Standard）：核心门禁变异维持 5/5 击杀且 0 报错，并在 2027-03-31 前配合 G2 将存量确证 SC1+SC2 静默吞错压降至不超过 350 处
 - **Guardrail:** 任意核心门禁变异不得出现 `survived > 0`，且 `prepush:check` 中的 `silent-catch-diff` 始终阻断新增空 catch
 - **Method:** `corepack pnpm --dir plugins run test:gate-mutations && corepack pnpm --dir plugins run verify:silent-catch:diff`
 
@@ -73,3 +73,4 @@
 ## Met goals
 
 - 2026-12-30 — 跨插件历史直接源码导入清零达标：0/0（覆盖 6880 个插件源文件，目标为 0）。
+- 2026-12-31 — 核心门禁变异探针路径解析修复达标：5/5 击杀、0 存活、0 报错（目标为 5/5 击杀且 0 报错，原基线 4/5 击杀、1 报错）。

@@ -118,6 +118,8 @@ describe('Reference navigation', () => {
     ])
     const templateHint = buildReferenceNavigationHint('- [模板]: @materials/templates/tpl-demo-01.tpl')
     assert.match(templateHint, /@materials\/templates\/tpl-demo-01\.tpl/)
+    assert.match(templateHint, /omnimux_catalog_search\(\{ detail_id: "tpl-demo-01" \}\)/)
+    assert.match(templateHint, /不要把 \.tpl 当作普通媒体文件/)
     assert.doesNotMatch(templateHint, /video_analyze/)
 
     const categories = [{ id: 'cat_ab12cd34', name: '品牌组' }, { id: 'vehicle', zh: '载具' }]
@@ -135,5 +137,15 @@ describe('Reference navigation', () => {
     )
     const dynamicVideoHint = buildReferenceNavigationHint('- [资产]: @载具/demo.mp4', { categories })
     assert.match(dynamicVideoHint, /video_analyze/)
+
+    const mixedHint = buildReferenceNavigationHint('- [视频]: @inspiration/insp_1.mp4\n- [模板]: @materials/templates/tpl-demo-02.tpl\n- [模板]: @materials/templates/tpl-demo-03.tpl')
+    assert.match(mixedHint, /video_analyze 的 video 参数/)
+    assert.match(mixedHint, /omnimux_catalog_search\(\{ detail_id: "tpl-demo-02" \}\)/)
+    assert.match(mixedHint, /omnimux_catalog_search\(\{ detail_id: "tpl-demo-03" \}\)/)
+    assert.match(mixedHint, /不要用 glob \/ find \/ bash/)
+
+    const emptyTplHint = buildReferenceNavigationHint('- [模板]: @materials/templates/.tpl')
+    assert.doesNotMatch(emptyTplHint, /video_analyze/)
+    assert.match(emptyTplHint, /模板引用（\.tpl）不是普通媒体文件/)
   })
 })

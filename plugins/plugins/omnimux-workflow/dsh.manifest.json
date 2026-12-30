@@ -1,7 +1,7 @@
 {
   "id": "omnimux-workflow",
   "name": "omnimux-workflow",
-  "version": "1.0.0-rc.11",
+  "version": "1.0.0-rc.12",
   "tier": "tier-1-app",
   "entrypoint": "dist/index.js",
   "status": "active",
@@ -96,6 +96,13 @@
       {
         "name": "workflow_director",
         "summary": "创建/读取/保存 3D 导演场景，打开导演台并显式导出构图图或白膜视频；场景以项目主机为唯一权威",
+        "category": "canvas",
+        "isWriteOperation": true,
+        "requiresAuth": false
+      },
+      {
+        "name": "workflow_templates",
+        "summary": "检索、读取、实例化、保存或删除 10 套内置画布预设与用户保存模板（删除需 confirm=true）",
         "category": "canvas",
         "isWriteOperation": true,
         "requiresAuth": false

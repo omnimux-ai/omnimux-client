@@ -1,7 +1,7 @@
 /**
  * Interactive JSDOM and contract tests for Phase 2A:
  * videoFilmstripExtractor, darkroom VideoRangeScrubber, single-row VideoTrimBar,
- * and non-darkroom VideoReshootBar scrubber regression.
+ * and non-darkroom VideoReshootConfigPanel scrubber regression.
  */
 
 import assert from 'node:assert/strict';
@@ -50,7 +50,7 @@ async function bundleTrimModule() {
       contents: [
         `export { VideoTrimBar } from './src/canvas/editor/components/VideoTools/VideoTrimBar.tsx';`,
         `export { VideoRangeScrubber } from './src/canvas/editor/components/VideoTools/VideoRangeScrubber.tsx';`,
-        `export { VideoReshootBar } from './src/canvas/editor/components/VideoTools/VideoReshootBar.tsx';`,
+        `export { VideoReshootConfigPanel } from './src/canvas/editor/components/VideoTools/VideoReshootConfigPanel.tsx';`,
         `export {`,
         `  DEFAULT_FILMSTRIP_FRAME_COUNT,`,
         `  MAX_FILMSTRIP_CACHE_ENTRIES,`,
@@ -84,6 +84,8 @@ async function bundleTrimModule() {
             `export const Check = icon('Check');`,
             `export const Hash = icon('Hash');`,
             `export const Loader2 = icon('Loader2');`,
+            `export const ArrowUp = icon('ArrowUp');`,
+            `export const RefreshCw = icon('RefreshCw');`,
             `export const Volume2 = icon('Volume2');`,
             `export const VolumeX = icon('VolumeX');`,
             `export const X = icon('X');`,
@@ -160,7 +162,7 @@ test('filmstrip pure helpers compute timestamps, enforce LRU bound, and fall bac
   }
 });
 
-test('VideoTrimBar renders single-row darkroom capsule, filmstrip or ticks fallback, exact inputs, and preserves VideoReshootBar', async () => {
+test('VideoTrimBar renders single-row darkroom capsule, filmstrip or ticks fallback, exact inputs, and preserves VideoReshootConfigPanel', async () => {
   const window = installDom();
   const React = pluginRequire('react');
   const ReactDom = pluginRequire('react-dom');
@@ -175,7 +177,7 @@ test('VideoTrimBar renders single-row darkroom capsule, filmstrip or ticks fallb
   const { act } = React;
   const { tmpDir, outfile } = await bundleTrimModule();
   const mod = createRequire(import.meta.url)(outfile);
-  const { VideoTrimBar, VideoRangeScrubber, VideoReshootBar, setLocale } = mod;
+  const { VideoTrimBar, VideoRangeScrubber, VideoReshootConfigPanel, setLocale } = mod;
 
   const container = window.document.getElementById('root');
   const root = ReactDomClient.createRoot(container);
@@ -268,20 +270,20 @@ test('VideoTrimBar renders single-row darkroom capsule, filmstrip or ticks fallb
     });
     assert.equal(trimCancels, 1);
 
-    // 3. Regression check: VideoReshootBar keeps non-darkroom scrubber & bottom readout
+    // 3. Regression check: VideoReshootConfigPanel keeps non-darkroom scrubber & bottom readout
     await act(async () => {
-      root.render(React.createElement(VideoReshootBar, {
-        duration: 6,
+      root.render(React.createElement(VideoReshootConfigPanel, {
+        nodeData: { materialType: 'video', origin: 'video_reshoot', sourceDurationSeconds: 6, reshootStartSeconds: 0, reshootEndSeconds: 6, prompt: '' },
         resolvedModel: null,
+        onUpdateNodeData: () => {},
         onConfirm: () => {},
-        onCancel: () => {},
       }));
     });
-    const reshootBar = container.querySelector('[data-video-reshoot-bar="true"]');
-    assert.ok(reshootBar, 'Reshoot bar must render');
-    assert.equal(reshootBar.classList.contains('wf-video-trim-bar--darkroom'), false);
-    assert.ok(reshootBar.querySelector('.wf-video-scrubber__readout'), 'Reshoot keeps classic bottom readout');
-    assert.equal(reshootBar.querySelector('[data-scrubber-duration="true"]'), null);
+    const reshootPanel = container.querySelector('[data-video-reshoot-panel="true"]');
+    assert.ok(reshootPanel, 'Reshoot config panel must render');
+    assert.equal(reshootPanel.classList.contains('wf-video-trim-bar--darkroom'), false);
+    assert.ok(reshootPanel.querySelector('.wf-video-scrubber__readout'), 'Reshoot keeps classic bottom readout');
+    assert.equal(reshootPanel.querySelector('[data-scrubber-duration="true"]'), null);
   } finally {
     await act(async () => { root.unmount(); });
     delete globalThis.__wfTrimDeps;

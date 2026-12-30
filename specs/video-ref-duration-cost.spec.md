@@ -50,5 +50,5 @@
 ### 证伪条件与最小验证
 
 - 推翻条件：若 `/omnimux/model-catalog` 或 `/omnimux-workflow/api/capabilities` 透传层丢失 `pricing.effectiveUnitPriceUsd`、`pricing.tiers` 或 `pricing.billingMode`，导致线上按秒视频模型全部退化为无法按秒重算，则需先修复目录投影契约；若实测出现无故拒收无时长上限模型的视频上传，则回退探测失败处理分支。
-- 最小实验：先在 `@omnimux/client-shared` 实现三个纯函数并通过全部边界单测，同步生成内置 `lib/model-contracts.js` 后跑通 `verify-model-contract-bundles.test.mjs` 与 `verify-pricing-points-integrity.test.mjs`；编码前交付可交互 HTML 演示完成双主题与窄屏核查。
+- 最小实验：先在 `@omnimux/client-shared` 实现参考视频时长格式化与对齐纯函数并复用共享计价器，通过全部边界单测，同步生成内置 `lib/model-contracts.js` 后跑通 `verify-model-contract-bundles.test.mjs` 与 `verify-pricing-points-integrity.test.mjs`；编码前交付可交互 HTML 演示完成双主题与窄屏核查。
 - 原创与许可证声明：全部代码与样式为本仓原创实现，未复制第三方代码或视觉资产。

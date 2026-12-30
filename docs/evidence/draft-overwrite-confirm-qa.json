@@ -1,0 +1,77 @@
+{
+  "feature": "draft-overwrite-confirm",
+  "issue": 1703,
+  "browserEngine": "ego-browser (Chromium)",
+  "environment": "isolated real-component bundle with live DSH design-platform.css, ui-primitives/lib/client.js stylesheets, dsh-ui-kit, InspirationDetailSidebar, InspirationPreviewModal, SessionPrefillConsumer, and real zh locale",
+  "checks": {
+    "darkSidebarConflict": {
+      "theme": "dark",
+      "viewport": "1280x860",
+      "role": "alertdialog",
+      "title": "覆盖新会话中的未发送草稿？",
+      "dialogBg": "rgb(44, 44, 46)",
+      "cancelFocused": true,
+      "hasToast": false,
+      "hasInlineError": false,
+      "overflow": false
+    },
+    "cancelPreservesState": {
+      "overwriteOpen": false,
+      "drawerOpen": true,
+      "hasToast": false,
+      "hasInlineError": false,
+      "draftPreserved": true,
+      "nativeAttachmentsPreserved": ["native-1"],
+      "omnimuxAttachmentsPreserved": ["旧参考视频.mp4"],
+      "removedNativeNames": []
+    },
+    "lightNativeDialogTopLayer": {
+      "theme": "light",
+      "viewport": "1280x860",
+      "insideNativeDialog": true,
+      "parentDialogOpen": true,
+      "dialogBg": "rgb(255, 255, 255)",
+      "activeText": "取消",
+      "hasToast": false
+    },
+    "escapeClosesOnlyOverwriteDialog": {
+      "overwriteOpen": false,
+      "drawerOpen": true,
+      "dialogOpen": true,
+      "draftPreserved": true,
+      "nativeAttachmentsPreserved": ["native-1"],
+      "omnimuxAttachmentsPreserved": ["旧参考视频.mp4"]
+    },
+    "overwriteReplacesDraftAndAttachments": {
+      "modalClosed": true,
+      "removedNativeNames": ["old-native.pdf"],
+      "remainingNativeAttachmentIds": [],
+      "remainingOmnimuxAttachmentTitles": ["所选参考与来源"],
+      "draftReplaced": true,
+      "autoSent": false,
+      "hasToast": false
+    },
+    "narrowViewportCardConfirmModal": {
+      "theme": "dark",
+      "viewport": "390x844",
+      "role": "dialog",
+      "parentPosition": "fixed",
+      "dialogBg": "rgb(44, 44, 46)",
+      "dialogRect": {
+        "left": 24,
+        "right": 366,
+        "width": 342
+      },
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "overflow": false,
+      "hasToast": false
+    }
+  },
+  "evidenceTier": {
+    "unitAndIntegrationTests": "pass (66/66 targeted prefill & handoff tests)",
+    "browserVisualQa": "pass (dark sidebar, light native dialog modal, cancel/escape preservation, overwrite completion, and 390x844 narrow viewport visually verified)",
+    "liveDevRuntime": "pending post-merge sync",
+    "humanVisualReview": "pending"
+  }
+}

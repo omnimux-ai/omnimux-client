@@ -84,7 +84,7 @@ describe('save as recipe', () => {
     report(null)
     assert.deepEqual(seen, ['card.cta.newSessionFailed', null])
     const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'use-inspiration-feed.js'), 'utf8')
-    assert.match(source, /saveRecipeToChat\(row, \{ onStatus \}\)/)
+    assert.match(source, /saveRecipeToChat\(row,\s*\{\s*onStatus\b/)
     assert.match(source, /withoutReplicatingStatus\(/)
   })
 

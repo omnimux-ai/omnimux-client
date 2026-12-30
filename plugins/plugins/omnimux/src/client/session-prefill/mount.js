@@ -8,11 +8,33 @@ export function SessionPrefillConsumer(props) {
   const state = props.useInput?.(s => s)
   useEffect(() => {
     if (!state) return
+    const attStore = typeof window !== 'undefined' ? window.__omnimuxAttachments : undefined
+    const hasOmnimuxAttachments = Boolean(
+      props.sessionId && attStore?.getSnapshot?.(props.sessionId)?.length > 0,
+    )
+    const nativeAttachmentIds = Array.isArray(state.attachmentIds) ? state.attachmentIds : []
+    const hasNativeAttachments = nativeAttachmentIds.length > 0 || (state.imageIds?.length > 0)
+    const clearAttachments = () => {
+      const bridge = typeof window !== 'undefined' ? window.__omnimuxComposerFiles?.[props.sessionId] : null
+      if (typeof bridge?.list === 'function' && typeof bridge?.removeByNames === 'function') {
+        const names = bridge.list()
+        if (Array.isArray(names) && names.length > 0) bridge.removeByNames(names)
+      }
+      if (typeof props.inputActions?.removeAttachment === 'function') {
+        for (const id of nativeAttachmentIds) props.inputActions.removeAttachment(id)
+      }
+      if (hasOmnimuxAttachments) {
+        attStore?.clear?.(props.sessionId)
+      }
+    }
     prefill.consumeSessionPrefill(intent, {
       sessionId: props.sessionId,
       draft: state.draft,
       phase: state.phase,
-      protected: (state.attachmentIds?.length > 0) || (state.imageIds?.length > 0) || state.phase !== 'plain',
+      attachmentIds: nativeAttachmentIds,
+      hasOccurrences: Boolean(state.occurrences?.length > 0),
+      protected: hasNativeAttachments || hasOmnimuxAttachments,
+      clearAttachments,
       inputActions: props.inputActions,
     })
   }, [intent, state, props.sessionId, props.inputActions])

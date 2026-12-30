@@ -6,6 +6,7 @@ import {
 } from '@omnimux/client-shared/model-contracts';
 import {
   defaultMediaChannel,
+  formatModelCapabilityDesc,
   imageParameterOptions,
   normalizeVideoDuration,
   parseCatalogToCascade,
@@ -88,8 +89,8 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
         const imageRows = Array.isArray(data.image) ? data.image : [];
         const videoRows = Array.isArray(data.video) ? data.video : [];
         setCatalogMap({
-          image: imageRows.length ? parseCatalogToCascade(imageRows) : [],
-          video: videoRows.length ? parseCatalogToCascade(videoRows) : [],
+          image: imageRows.length ? parseCatalogToCascade(imageRows, 'image') : [],
+          video: videoRows.length ? parseCatalogToCascade(videoRows, 'video') : [],
         });
         setCatalogStatus({
           image: imageRows.length ? 'ready' : 'unavailable',
@@ -591,25 +592,37 @@ export function MediaModelCascade({ config, open, onToggle, onPicked }) {
             className="omx-cascade-col omx-col-model"
             onMouseEnter={() => aimRef.current?.cancel('brand')}
           >
-            {(hoveredBrand?.models || []).map((m) => (
-              <button // exempt-ui01: 型号卡片按钮
-                key={m.id}
-                type="button"
-                className={`omx-model-card-tile ${hoveredModel?.id === m.id ? 'is-active' : ''}`}
-                onMouseEnter={() => handleModelHover(m)}
-                onFocus={() => { aimRef.current?.reset(); setHoveredModel(m); }}
-                onClick={() => pickChannel(hoveredBrand, m, defaultMediaChannel(m))}
-              >
-                <div className="omx-model-card-head">
-                  <span>{m.name}</span>
-                  <span className="omx-cascade-indicators">
-                    {model?.id === m.id && <CheckIcon />}
-                    {Array.isArray(m.channels) && m.channels.length > 0 && <DisclosureChevron />}
-                  </span>
-                </div>
-                <div className="omx-model-card-desc">{m.desc}</div>
-              </button>
-            ))}
+            {(hoveredBrand?.models || []).map((m) => {
+              const isSelectedModel = m.id === model?.id;
+              const effectiveChannel = (isSelectedModel && channel) ? channel : defaultMediaChannel(m);
+              const cardDesc = formatModelCapabilityDesc({
+                kind: config.mode,
+                model: m,
+                channel: effectiveChannel,
+                operationId: isSelectedModel
+                  ? (config.mode === 'video' ? config.videoOptions?.operationId : config.imageOperationId)
+                  : undefined,
+              }) || m.desc;
+              return (
+                <button // exempt-ui01: 型号卡片按钮
+                  key={m.id}
+                  type="button"
+                  className={`omx-model-card-tile ${hoveredModel?.id === m.id ? 'is-active' : ''}`}
+                  onMouseEnter={() => handleModelHover(m)}
+                  onFocus={() => { aimRef.current?.reset(); setHoveredModel(m); }}
+                  onClick={() => pickChannel(hoveredBrand, m, defaultMediaChannel(m))}
+                >
+                  <div className="omx-model-card-head">
+                    <span>{m.name}</span>
+                    <span className="omx-cascade-indicators">
+                      {model?.id === m.id && <CheckIcon />}
+                      {Array.isArray(m.channels) && m.channels.length > 0 && <DisclosureChevron />}
+                    </span>
+                  </div>
+                  {cardDesc ? <div className="omx-model-card-desc">{cardDesc}</div> : null}
+                </button>
+              );
+            })}
           </div>
 
           <div
@@ -1098,7 +1111,7 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true, re
                                 ? '已按模型联合时长上限夹紧'
                                 : '已按模型最大时长夹紧')
                               : '对齐当前最长参考视频时长')}
-                          className={`omx-mode-pill omx-duration-align-btn${referenceDurationAlignment.alreadyAligned ? ' is-active' : ''}`}
+                          className={`omx-duration-align-btn${referenceDurationAlignment.alreadyAligned ? ' is-active' : ''}`}
                           onClick={() => {
                             if (!referenceDurationAlignment.disabled && referenceDurationAlignment.targetDuration != null) {
                               setDuration(referenceDurationAlignment.targetDuration);

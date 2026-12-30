@@ -144,7 +144,6 @@ import {
   retrySpeechToTextNode,
 } from './nodeMediaOperations';
 import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeModal';
-import { VideoElementReplaceModal } from '../VideoTools/VideoElementReplaceModal';
 import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
 import { VideoMattingBar } from '../VideoTools/VideoMattingBar';
 import { VideoRetimeModal } from '../VideoTools/VideoRetimeModal';
@@ -163,7 +162,7 @@ import { listCanvasLipSyncCandidates, toLipSyncCandidate } from '../../../../sha
 import { commitLipSyncNode } from '../../utils/commitLipSyncNode.ts';
 import { VideoPreviewModal } from '../VideoTools/VideoPreviewModal';
 import { VideoTrimBar } from '../VideoTools/VideoTrimBar';
-import { VideoReshootBar } from '../VideoTools/VideoReshootBar';
+import { VIDEO_RESHOOT_ORIGIN } from '../../utils/planVideoReshootDownstream.ts';
 import { VideoSmartExtendBar, VideoSmartExtendCue } from '../VideoTools/VideoSmartExtendBar';
 import { VideoCropOverlay } from '../VideoTools/VideoCropOverlay';
 import { VideoCropBar } from '../VideoTools/VideoCropBar';
@@ -299,7 +298,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [submitPending, setSubmitPending] = useState(false);
   const [styleModalOpen, setStyleModalOpen] = useState(false);
   const [videoCustomizeOpen, setVideoCustomizeOpen] = useState(false);
-  const [videoElementReplaceOpen, setVideoElementReplaceOpen] = useState(false);
   const [videoCreativeIntroOpen, setVideoCreativeIntroOpen] = useState(false);
   const [videoRetimeOpen, setVideoRetimeOpen] = useState(false);
   const [slowmoCompareOpen, setSlowmoCompareOpen] = useState(false);
@@ -1769,9 +1767,11 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     t,
   });
 
-  const handleOpenClipReshoot = useCallback(() => {
-    setActiveVideoInlineTool((prev) => (prev?.kind === 'reshoot' ? null : { kind: 'reshoot' }));
-  }, []);
+  const isReshootConfigNode = materialType === 'video' && nodeData.origin === VIDEO_RESHOOT_ORIGIN;
+  const reshootPreviewUrl = isReshootConfigNode && typeof (nodeData as Record<string, unknown>).sourceVideoPreviewUrl === 'string'
+    ? ((nodeData as Record<string, unknown>).sourceVideoPreviewUrl as string)
+    : '';
+  const showReshootDraftPreview = isReshootConfigNode && status === 'empty' && !generationStatus && Boolean(reshootPreviewUrl);
 
   const videoSmartExtendAction = useVideoSmartExtendAction({
     nodeId: id,
@@ -1800,7 +1800,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   }, []);
 
   const videoElementReplaceAction = useVideoElementReplaceAction({
-    open: videoElementReplaceOpen,
+    open: false,
     nodeId: id,
     label,
     nodeWidth,
@@ -2047,9 +2047,9 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onSeparateAv: (mode) => { void videoSeparateAction.runSeparate(mode); },
     onReversePrompt: () => { videoReversePromptAction.spawnReversePromptDraft(); },
     onFrameBreakdown: () => { videoBreakdownAction.spawnBreakdownDraft(); },
-    onClipReshoot: handleOpenClipReshoot,
+    onClipReshoot: () => { videoReshootAction.spawnReshootDraft(); },
     onSmartExtend: handleOpenSmartExtend,
-    onElementReplace: () => setVideoElementReplaceOpen(true),
+    onElementReplace: () => { videoElementReplaceAction.spawnElementReplaceDraft(); },
     onCreativeIntro: () => setVideoCreativeIntroOpen(true),
     onHdUpscale: () => { videoUpscaleAction.spawnUpscaleDraft(); },
     onSmartMatting: () => setActiveVideoInlineTool((prev) => (prev?.kind === 'matting' ? null : { kind: 'matting' })),
@@ -3303,6 +3303,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           materialType === 'image' && imageTools.mode === 'outpaint'
             ? 'wf-material-node--inline-overflow'
             : ''
+        } ${
+          materialType === 'image' && data.origin === 'image_remove_background'
+            ? 'wf-material-node__card--cutout'
+            : ''
         }`}
         style={{
           width: nodeWidth,
@@ -3403,7 +3407,19 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
 
         {/* 2. 媒体节点渲染 */}
         {materialType !== 'text' && (
-          <MediaCardBody
+          showReshootDraftPreview ? (
+            <div className="wf-video-reshoot-preview" data-video-reshoot-draft-preview="true">
+              <video
+                ref={videoElRef}
+                src={reshootPreviewUrl}
+                muted
+                playsInline
+                preload="metadata"
+                className="wf-video-reshoot-preview__video"
+              />
+            </div>
+          ) : (
+            <MediaCardBody
             materialType={materialType}
             nodeData={nodeData}
             isOffline={effectiveOffline}
@@ -3437,6 +3453,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             offlineRecoveryAction={offlineRecovery?.action}
             videoRef={materialType === 'video' ? videoElRef : undefined}
           />
+          )
         )}
 
         {/* 文本节点错误提示：GSC failed 分支已自带错误 UI，仅兜底未进 GSC 的残差 */}
@@ -3563,20 +3580,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
                   void videoCleanAction.runClean(mode, snapRegions, snapAudio, snapMethod);
                 }}
               />
-            ) : activeVideoInlineTool?.kind === 'reshoot' ? (
-              <VideoReshootBar
-                duration={
-                  typeof (nodeData as Record<string, unknown>).duration === 'number'
-                    ? ((nodeData as Record<string, unknown>).duration as number)
-                    : 10
-                }
-                videoRef={videoElRef}
-                resolvedModel={videoReshootAction.resolvedModel}
-                submitting={videoReshootAction.submitting}
-                onSeekPreview={handleSeekVideoPreview}
-                onCancel={() => setActiveVideoInlineTool(null)}
-                onConfirm={(params) => { void videoReshootAction.runReshoot(params); }}
-              />
             ) : activeVideoInlineTool?.kind === 'smart-extend' ? (
               <VideoSmartExtendBar
                 duration={
@@ -3618,6 +3621,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             onOpenResourcePicker={handleOpenResourcePicker}
             onOpenStyleLibrary={handleOpenStyleLibrary}
             onTriggerDerivedAction={handleMediaRetry}
+            videoRef={materialType === 'video' ? videoElRef : undefined}
+            onSeekPreview={materialType === 'video' ? handleSeekVideoPreview : undefined}
           />
         </ConfigPanelShell>
       )}
@@ -3668,26 +3673,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             width={nodeData.dimensions?.width}
             height={nodeData.dimensions?.height}
             onClose={() => setVideoPreviewOpen(false)}
-          />
-          <VideoElementReplaceModal
-            open={videoElementReplaceOpen}
-            durationSeconds={
-              typeof (nodeData as Record<string, unknown>).duration === 'number'
-                ? ((nodeData as Record<string, unknown>).duration as number)
-                : undefined
-            }
-            width={nodeData.dimensions?.width}
-            height={nodeData.dimensions?.height}
-            anchorRef={nodeCardRef}
-            videoUrl={previewUrl || mediaUrl}
-            candidates={videoElementReplaceAction.candidates}
-            models={videoElementReplaceAction.models}
-            onConfirm={(payload) => {
-              if (videoElementReplaceAction.runElementReplace(payload)) {
-                setVideoElementReplaceOpen(false);
-              }
-            }}
-            onClose={() => setVideoElementReplaceOpen(false)}
           />
           <VideoCreativeIntroModal
             open={videoCreativeIntroOpen}

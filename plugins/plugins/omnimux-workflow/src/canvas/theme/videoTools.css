@@ -5753,6 +5753,123 @@
   }
 }
 
+/* 元素替换与动作迁移底部配置面板（挂载在新建待生成视频节点正下方 ConfigPanelShell） */
+.wf-video-elrep-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  width: 100%;
+  box-sizing: border-box;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+}
+
+.wf-video-elrep-panel__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wf-video-elrep-panel__title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.wf-video-elrep-panel__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+
+.wf-video-elrep-panel__meta {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.wf-video-elrep-panel__submit {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+@media (max-width: 480px) {
+  .wf-video-elrep-panel {
+    padding: 12px;
+  }
+}
+
+/* 片段重拍底部双层配置面板（挂载在新建待重拍视频节点正下方 ConfigPanelShell；保留 .wf-video-reshoot-bar__* 共享类） */
+.wf-video-reshoot-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  width: 100%;
+  box-sizing: border-box;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+}
+
+.wf-video-reshoot-panel__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wf-video-reshoot-panel__bottom {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.wf-video-reshoot-panel__prompt {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wf-video-reshoot-panel__submit {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.wf-video-reshoot-preview {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--dsw-alias-bg-module-platform);
+}
+
+.wf-video-reshoot-preview__video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+@media (max-width: 480px) {
+  .wf-video-reshoot-panel {
+    padding: 12px;
+  }
+}
+
 /* 动效偏好兜底 */
 @media (prefers-reduced-motion: reduce) {
   .wf-video-tools-slot-pill,

@@ -35,7 +35,7 @@ export interface PlanImageCutoutInput {
   sourceNodeWidth: number;
   parentGroupId?: string;
   label: string;
-  model: ResolvedImageCutoutModel;
+  model?: ResolvedImageCutoutModel | null;
   validatedParams: Readonly<Record<string, string>>;
   subjectHint?: string;
   aspectWidth?: number;
@@ -68,10 +68,14 @@ export function planImageCutoutNode(input: PlanImageCutoutInput): ImageCutoutPla
 
   const params: Record<string, unknown> = {
     ...input.validatedParams,
-    model: input.model.modelId,
-    operation: input.model.operationId,
     background: 'transparent',
-    ...(input.model.routing ? { routing: input.model.routing } : {}),
+    ...(input.model
+      ? {
+        model: input.model.modelId,
+        operation: input.model.operationId,
+      }
+      : {}),
+    ...(input.model?.routing ? { routing: input.model.routing } : {}),
   };
 
   const newNode: ImageToolGraphNode = {
@@ -87,6 +91,7 @@ export function planImageCutoutNode(input: PlanImageCutoutInput): ImageCutoutPla
       tool: 'image-to-image',
       selectedTool: 'image-to-image',
       prompt: buildImageCutoutPrompt(input.subjectHint),
+      cutoutSubjectHint: typeof input.subjectHint === 'string' ? input.subjectHint : '',
       status: 'empty',
       executionStatus: 'idle',
       inputBindingVersion: 1,

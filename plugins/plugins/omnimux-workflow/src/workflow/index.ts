@@ -406,6 +406,7 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
       disposers.push(
         registerWorkflowAgentSeats(ctx, {
           store,
+          templates,
           directorHost,
           directorOperations,
           projectStore,

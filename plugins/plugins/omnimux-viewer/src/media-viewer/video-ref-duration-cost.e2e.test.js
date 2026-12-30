@@ -240,4 +240,51 @@ describe('video reference duration badge, alignment, and live cost e2e', () => {
       /\.wf-video-param-popover__duration-align-btn:hover:not\(\.wf-video-param-popover__duration-align-btn--active\):not\(:disabled\)/,
     );
   });
+
+  it('aligns 14.02s within rounding tolerance, keeps align button non-stretching, and enforces URL-keyed fallback parity', async () => {
+    await withDom(async ({ root, Harness }) => {
+      await act(async () => {
+        root.render(React.createElement(Harness, {
+          videos: [
+            { id: 'v1', name: 'a.mp4', type: 'video/mp4', url: 'https://example.test/a.mp4', durationSec: 14.02 },
+          ],
+        }));
+      });
+      await act(flush);
+
+      const badges = [...document.querySelectorAll('.omx-slot-duration')].map((el) => el.textContent);
+      assert.deepEqual(badges, ['14s']);
+
+      await act(async () => { document.getElementById('paramSummaryTriggerBtn').click(); });
+      const alignBtn = document.querySelector('.omx-duration-align-btn');
+      assert.ok(alignBtn);
+      assert.equal(alignBtn.textContent, '自动 (14s)');
+      assert.equal(alignBtn.classList.contains('omx-mode-pill'), false);
+
+      await act(async () => { alignBtn.click(); });
+      assert.equal(document.getElementById('duration-out').textContent, '14');
+      assert.equal(alignBtn.getAttribute('aria-pressed'), 'true');
+    }, TIERED_CATALOG);
+
+    assert.match(MEDIA_VIEWER_CSS, /\.omx-duration-align-btn\s*\{[^}]*flex:\s*0 0 auto;/);
+
+    const slotGroupSrc = readFileSync(resolve(here, 'MediaSlotGroup.jsx'), 'utf8');
+    const composerSrc = readFileSync(resolve(here, 'MediaViewerComposer.jsx'), 'utf8');
+    const slotWellsSrc = readFileSync(
+      resolve(here, '../../../omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/SlotWells/SlotWells.tsx'),
+      'utf8',
+    );
+    const resolverStart = composerSrc.indexOf('const handleVideoDurationResolved =');
+    const resolverEnd = composerSrc.indexOf('const unmountCleanupRef =', resolverStart);
+    assert.ok(resolverStart >= 0 && resolverEnd > resolverStart);
+    const resolverBody = composerSrc.slice(resolverStart, resolverEnd);
+    assert.match(resolverBody, /const durationKey = `\$\{itemId\}\\0\$\{itemUrl \|\| ''\}`;/);
+    assert.match(resolverBody, /!itemUrl \|\| entry\.url === itemUrl/);
+    assert.equal(resolverBody.includes('bucketsRef.current'), false);
+    assert.match(slotGroupSrc, /function videoDurationKey\(item\)/);
+    assert.match(slotGroupSrc, /measuredDurations\[videoDurationKey\(item\)\]/);
+    assert.match(slotGroupSrc, /onVideoDurationResolved\?\.\(item\.id,\s*rawDur,\s*item\.url\)/);
+    assert.equal(slotWellsSrc.includes('function formatSlotVideoDuration'), false);
+    assert.match(slotWellsSrc, /formatCompactVideoDuration\(effectiveDuration\)/);
+  });
 });

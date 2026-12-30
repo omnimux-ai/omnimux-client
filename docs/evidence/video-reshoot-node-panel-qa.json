@@ -1,0 +1,44 @@
+{
+  "tool": "clip-reshoot",
+  "component": "VideoReshootConfigPanel",
+  "issue": 1634,
+  "paradigm": "A_new_node_bottom_config_panel",
+  "retiredComponent": "VideoReshootBar.tsx",
+  "browserEngine": "ego-browser (Chromium)",
+  "environment": "isolated real-component bundle with live DSW theme tokens and real src/canvas/i18n/index.ts zh dictionary",
+  "checks": {
+    "darkDefault": {
+      "singleLayerShell": true,
+      "hasMiddot": false,
+      "overflow": false,
+      "viewport": "900x700"
+    },
+    "confirmPayload": {
+      "startSeconds": 1.5,
+      "endSeconds": 6.5,
+      "durationSeconds": 10,
+      "prompt": "镜头缓慢推近人物表情"
+    },
+    "unavailableModelGuard": {
+      "submitDisabled": true,
+      "noticeVisible": true
+    },
+    "lightDefault": {
+      "viewport": "900x700",
+      "visuallyVerified": true,
+      "overflow": false
+    },
+    "narrowViewport": {
+      "viewport": "390x844",
+      "overflow": 0
+    }
+  },
+  "evidenceTier": {
+    "unitAndContractTests": "pass (8/8)",
+    "buildAndTypecheck": "pass (omnimux-workflow build, tsconfig.canvas.json, tsconfig.host.json)",
+    "staticGates": "pass (verify:dsw-tokens, lint:i18n, guard:popover)",
+    "browserVisualQa": "pass (4 states captured and inspected at high resolution)",
+    "liveCloudBilling": "not executed (requires real gateway credentials and credits)",
+    "humanVisualReview": "pending"
+  }
+}

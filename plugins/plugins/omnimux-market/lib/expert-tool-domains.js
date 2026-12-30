@@ -87,6 +87,7 @@ export const MANAGED_DOMAIN_RULES = Object.freeze({
             'workflow_node_update',
             'workflow_node_remove',
             'workflow_director',
+            'workflow_templates',
             'canvas_write_table_node',
             'canvas_get_table_node',
         ]),

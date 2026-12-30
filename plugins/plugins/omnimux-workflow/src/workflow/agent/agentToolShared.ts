@@ -69,6 +69,7 @@ export interface WorkbenchMailboxSeat {
 
 export interface WorkflowAgentDeps {
   store: WorkspaceStore;
+  templates?: import('../templates/TemplateStore.ts').TemplateStore;
   directorHost?: import('../director/directorHost.ts').DirectorHost;
   directorOperations?: import('../director/directorOperations.ts').DirectorOperations;
   projectStore?: import('../../projects/ProjectStore.ts').ProjectStore;
