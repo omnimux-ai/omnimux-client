@@ -43,6 +43,8 @@ before(async () => {
             'export const GenWaveCard = () => null;',
             'export const ConfirmModal = () => null;',
             'export const SearchField = () => null;',
+            'export const DropdownSelect = () => null;',
+            'export const IconChevronLeftOutline14 = () => null;',
             'export const Tabs = () => null;',
             'export const EmptyState = () => null;',
             'export const IconButton = (props) => props.children || null;',
