@@ -75,7 +75,10 @@ When a severe regression is confirmed on a live channel:
 - Never commit `app/.build/release-ledger/`, secrets, signing keys, tokens,
   internal endpoints, or local absolute paths.
 - Each `approvalHash` is single-use: `execute-plan` blocks replay of executed
-  or in-progress approvals (and locks `partial-executed` approvals if R2 upload
-  succeeded before CDN purge failed), while releasing the claim on pre-upload
-  failures so transient setup errors can be retried cleanly. Always generate a
-  fresh plan before re-running after a successful or partial execution.
+  or in-progress approvals (and locks `partial-executed` approvals with
+  `purgePending: true` if R2 upload succeeded before CDN purge failed), while
+  releasing the claim on pre-upload failures so transient setup errors can be
+  retried cleanly. Always generate a fresh plan before re-running after a
+  successful or partial execution; for `partial-executed` locks, run the
+  reported `node app/scripts/cf-purge-cache.mjs --version <ver>` command to
+  finish pending CDN cache invalidation instead of re-uploading artifacts.

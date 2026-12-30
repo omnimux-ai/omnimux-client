@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
+import { resolveCloudflareApiBaseUrl } from './cf-purge-cache.mjs'
 import { generateEd25519KeyPair, signManifestBytes, verifyManifestBytes } from './sign-release-manifest.mjs'
 
 const script = fileURLToPath(new URL('./r2-dist-sync.mjs', import.meta.url))
@@ -417,8 +418,6 @@ async function createMockCloudflareServer({
   }
   const uploadLog = []
   const purgeLog = []
-  let failPutOnceKey = null
-  let failPurgeStatus = 0
   const listPrefix = `/client/v4/accounts/${accountId}/r2/buckets/${bucketName}/objects`
   const purgePath = `/client/v4/zones/${zoneId}/purge_cache`
 
@@ -447,12 +446,6 @@ async function createMockCloudflareServer({
       if (req.method === 'PUT' && url.pathname.startsWith(`${listPrefix}/`)) {
         const key = decodeURIComponent(url.pathname.slice(listPrefix.length + 1))
         const body = await readBody(req)
-        if (failPutOnceKey === key) {
-          failPutOnceKey = null
-          res.writeHead(500, { 'content-type': 'application/json' })
-          res.end(JSON.stringify({ success: false, errors: [{ code: 500, message: 'mock put failure' }] }))
-          return
-        }
         const contentType = String(req.headers['content-type'] || 'application/octet-stream')
         objects.set(key, { body, contentType })
         uploadLog.push({ key, size: body.length, contentType, auth })
@@ -465,11 +458,6 @@ async function createMockCloudflareServer({
         const raw = await readBody(req)
         const parsed = JSON.parse(raw.toString('utf8'))
         const files = Array.isArray(parsed.files) ? parsed.files : []
-        if (failPurgeStatus > 0) {
-          res.writeHead(failPurgeStatus, { 'content-type': 'application/json' })
-          res.end(JSON.stringify({ success: false, errors: [{ code: failPurgeStatus, message: 'mock purge failure' }] }))
-          return
-        }
         purgeLog.push({ files, auth })
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ success: true, result: { id: 'purge-ok' } }))
@@ -504,8 +492,6 @@ async function createMockCloudflareServer({
     objects,
     uploadLog,
     purgeLog,
-    setFailPutOnceKey: key => { failPutOnceKey = key },
-    setFailPurgeStatus: status => { failPurgeStatus = status },
     close: async () => {
       server.closeAllConnections?.()
       await new Promise(resolve => server.close(resolve))
@@ -750,4 +736,22 @@ test('rejects non-official non-loopback CLOUDFLARE_API_BASE_URL in r2-dist-sync 
   const purgeBad = await runNodeScript(purgeScript, ['--version', '2.0.45'], evilEnv)
   assert.equal(purgeBad.status, 1)
   assert.match(purgeBad.stderr, /CLOUDFLARE_API_BASE_URL must target/)
+
+  assert.equal(resolveCloudflareApiBaseUrl('http://127.0.0.1:8080/client/v4/'), 'http://127.0.0.1:8080/client/v4')
+  assert.throws(
+    () => resolveCloudflareApiBaseUrl('http://user:pass@127.0.0.1:8080/client/v4'),
+    /credentials, query parameters, or fragments/,
+  )
+  assert.throws(
+    () => resolveCloudflareApiBaseUrl('http://127.0.0.1:8080/client/v4?x=1'),
+    /credentials, query parameters, or fragments/,
+  )
+  assert.throws(
+    () => resolveCloudflareApiBaseUrl('http://127.0.0.1:8080/client/v4#frag'),
+    /credentials, query parameters, or fragments/,
+  )
+  assert.throws(
+    () => resolveCloudflareApiBaseUrl('http://127.0.0.1:8080/v1'),
+    /pathname must be \/client\/v4/,
+  )
 })

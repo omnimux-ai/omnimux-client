@@ -1,6 +1,6 @@
 # Agent 主导的本地桌面端发布控制面与解耦更新基建
 
-关联工单：#1553、#1569
+关联工单：#1553、#1569、#1585
 
 ## 假设
 
@@ -14,7 +14,7 @@
 
 - 决策级别：L2-Heavy
 - 决策类型：workflow, architecture
-- 决策边界：将 DSH 官方整包锁版、模块分层、一次打包多渠道晋升、单调放量与紧急止血回切方法论沉淀为本地 Agent 主导基建，复用现有 `beta` + `stable` 双渠道与自研 Manifest v2 + Ed25519 更新器；补齐快照旧签名清理与并发版本漂移校验、未签名计划残余 `.sig` 拦截、单次 `approvalHash` 防重放及部分执行锁定、非阻塞异步子进程调度以及仅限本机回环的 Cloudflare 模拟接口覆盖白名单；不修改桌面客户端运行时代码、不修改云端发布工作流、不执行真实生产发布。
+- 决策边界：将 DSH 官方整包锁版、模块分层、一次打包多渠道晋升、单调放量与紧急止血回切方法论沉淀为本地 Agent 主导基建，复用现有 `beta` + `stable` 双渠道与自研 Manifest v2 + Ed25519 更新器；收口共享 `resolveCloudflareApiBaseUrl` 单一真源并拦截凭据/查询参数/片段/非 `/client/v4` 路径，补齐 `v1` 快照渠道一致性校验、损坏审计日志行号上下文、`partial-executed` 状态 `purgePending` 账本与人工清缓存恢复指引，以及异步子进程 UTF-8 编码与信号退出诊断；不修改桌面客户端运行时代码、不修改云端发布工作流、不执行真实生产发布。
 
 ### 对标 1：deepseek-ai/deepseek-harness
 
@@ -47,32 +47,37 @@
 
 ### 证伪条件与最小验证
 
-- 推翻条件：若快照校验在并发切换时仍写盘残余旧签名，或同一 `approvalHash` 可被二次执行触发重复上传，或 `CLOUDFLARE_API_BASE_URL` 可将令牌发往非官方非回环地址，或 `executePlan` 的同步子进程导致回环测试死锁，则立即停止并修复设计。
-- 最小实验：在隔离工作树中对本机回环模拟 Cloudflare 服务端实跑 `r2-dist-sync.mjs`（`upload --channel beta`、`rollout`、`stop-bleed`）、`cf-purge-cache.mjs` 与 `executePlan({ dryRun: false })` 全生命周期，验证快照清理、防重放与部分执行锁定，再运行全套发布守卫、`release:drill --json` 与 `prepush:check --strict-research`。
+- 推翻条件：若 `resolveCloudflareApiBaseUrl` 存在重复实现或放行凭据/查询串/非 `/client/v4` 路径，或 `v1` 快照在版本一致但渠道错配时仍落盘，或 `events.jsonl` 损坏缺少文件与行号上下文，或 `partial-executed` 未记录 `purgePending` 与人工清缓存恢复命令，则立即停止并修复设计。
+- 最小实验：在隔离工作树中运行收紧后的 `resolveCloudflareApiBaseUrl` 边界测试、`captureLiveChannelSnapshot` `v1` 渠道漂移测试、损坏 `events.jsonl` 定位测试与 `executePlan` `partial-executed` 恢复指引测试，再运行全套发布守卫、`release:drill --json` 与 `prepush:check --strict-research`。
 - 原创与许可证声明：全部新增脚本、测试、技能与文档均为本仓原创实现；未复制第三方源码或资产，仅借鉴上述 MIT 开源项目的工程模式与不变量设计。
 
 ## 回归验证
 
-### 抓取线上渠道快照残留旧签名与并发版本漂移
+### 旧版 v1 快照渠道错配校验
 
-- 输入范围：本地快照目录已存在旧的 `stable.json` 与 `stable.json.sig`，模拟线上 `v2/stable.json` 返回 `200`（版本 `2.0.44` 或并发漂移为 `2.0.46`）且 `.sig` 返回 `404`。
-- 性质：在线上 `.sig` 返回 `404` 时删除本地残留旧签名；当抓取到的原始 `v2`/`v1` 版本或渠道与 `liveManifest` 不一致时拒绝落盘并保留原快照不被破坏。
+- 输入范围：本地快照目录已存在有效 `stable.json`，模拟线上 `v2/stable.json` 返回版本 `2.0.44`、渠道 `stable`，而 `version-stable.json` 返回版本 `2.0.44`、渠道 `beta`。
+- 性质：`captureLiveChannelSnapshot` 在 `v1` 存在 `channel` 字段时须校验与目标渠道一致，不匹配时拒绝落盘并保留原有有效快照。
 - 属性用例：`app/scripts/release-ctl.test.mjs`
-- 撤回后失败：在内存暂存撤回 `captureLiveChannelSnapshot` 中 `.sig` 返回 `404` 时的 `rmSync(snapSigPath, { force: true })` 后运行 `node --test --test-name-pattern="captureLiveChannelSnapshot clears stale" scripts/release-ctl.test.mjs`，退出码为 1，断言 `existsSync(staleSigPath)` 失败（`actual: true, expected: false`）。
-- 恢复后通过：恢复代码后以同一命令重跑，退出码为 0，旧签名已删除且并发版本漂移抛错并保留既有有效快照。
+- 撤回后失败：在内存暂存撤回 `parsedV1?.channel !== undefined && parsedV1.channel !== channel` 判定后运行 `node --test --test-name-pattern="captureLiveChannelSnapshot clears stale" scripts/release-ctl.test.mjs`，退出码为 1，报 `AssertionError [ERR_ASSERTION]: Missing expected rejection`（预期 `/snapshot v1 version\/channel drift/`）。
+- 恢复后通过：恢复代码后以同一命令重跑，退出码为 0，`v1` 渠道漂移被拦截且原有效快照保持不变。
 
-### 未签名计划残余签名文件与审批哈希重放
+### 审计日志损坏行号定位与部分执行恢复指引
 
-- 输入范围：未签名晋升计划在暂存目录中人为残留 `beta.json.sig`；以及已通过 `executePlan({ dryRun: false })` 执行成功的审批哈希、清缓存失败导致 `partial-executed` 的审批哈希和上传前失败的审批哈希。
-- 性质：未签名计划存在残余 `.sig` 时拒绝执行；已执行或 `partial-executed` 的 `approvalHash` 拒绝再次执行（含 `dryRun: true` 与 `dryRun: false`）；仅上传前失败释放占位允许重试。
+- 输入范围：在 `audit/events.jsonl` 末尾追加非法 JSON 行后执行 `executePlan`；以及模拟 R2 上传成功但 `cf-purge-cache.mjs` 返回 HTTP `500` 后再次重放同一 `approvalHash`。
+- 性质：`findExecutedApproval` 解析异常须带出 `events.jsonl:<行号>`；`partial-executed` 须在标记与渠道状态记录 `purgePending: true` 并在抛出错误与重放报错中给出手动执行 `node app/scripts/cf-purge-cache.mjs --version <ver>` 的恢复命令。
 - 属性用例：`app/scripts/release-ctl.test.mjs`
-- 撤回后失败：分别在内存撤回残余 `.sig` 守卫与 `findExecutedApproval` 拦截后运行对应定向用例，退出码均为 1：前者报 `Missing expected rejection`（预期 `/unexpected staged signature file/`），后者报 `Missing expected rejection`（预期 `/replay blocked/`）。
-- 恢复后通过：恢复代码后运行同一命令均退出 0；完整 `executePlan` 生命周期（`beta` 晋升、`stable` 晋升、`rollout`、`stop-bleed`）与 `r2-dist-sync.test.mjs` 合计 16/16 通过。
+- 撤回后失败：分别在内存撤回 `findExecutedApproval` 的行号包装和 `partial-executed` 重放报错里的 `recoveryCommand` 后运行定向用例，退出码均为 1：前者仅报原始 `SyntaxError`（预期 `/corrupted audit log entry in .*events\.jsonl:4/`），后者重放报错缺少恢复命令（预期同时含 `partial-executed` 与恢复命令）。
+- 恢复后通过：恢复代码后运行同一命令均退出 0，`events.jsonl:4` 与 `partial-executed` 恢复指引均按预期输出。
 
-### Cloudflare 接口地址白名单与真实子进程分发及清缓存链路
+### 共享 Cloudflare 接口地址守卫收紧与规范化
 
-- 输入范围：非法远端覆盖地址 `https://evil.example.com/client/v4` 与本机回环模拟 Cloudflare 服务端地址 `http://127.0.0.1:<port>/client/v4`，覆盖 `upload --channel beta`（含等长合法旧版本元数据防跳过）、`rollout`、`stop-bleed` 与 `cf-purge-cache`。
-- 性质：`CLOUDFLARE_API_BASE_URL` 仅允许 `https://api.cloudflare.com` 或 `http://127.0.0.1`/`http://localhost`，其余地址在发请求前硬拒；子进程在回环服务端上严格先传 `.sig` 再传 `.json`、测试渠道不触碰 `releases/latest/*` 与 `plugins/dsh-index.json`、清缓存优先使用 `CLOUDFLARE_PURGE_TOKEN` 且单批不超过 30 个 URL。
+- 输入范围：含末尾斜杠的合法回环地址 `http://127.0.0.1:8080/client/v4/`，以及携带凭据、查询参数、片段或非 `/client/v4` 路径的覆盖地址，由 `cf-purge-cache.mjs` 统一导出并被 `r2-dist-sync.mjs` 复用。
+- 性质：拒绝凭据、查询串、片段与非 `/client/v4` 路径，并将合法地址末尾斜杠规范化为 `origin/client/v4`。
 - 属性用例：`app/scripts/r2-dist-sync.test.mjs`
-- 撤回后失败：在内存撤回 `resolveCloudflareApiBaseUrl` 中 `if (!isOfficial && !isLoopback)` 白名单判定后运行 `node --test --test-name-pattern="rejects non-official non-loopback" scripts/r2-dist-sync.test.mjs`，退出码为 1，输出落入实际网络请求失败（`actual: '\n❌ 执行失败: fetch failed\n', expected: /CLOUDFLARE_API_BASE_URL must target/`）。
-- 恢复后通过：恢复代码后以同一命令重跑，退出码为 0，非官方非回环地址在发起请求前被拦截；真实子进程模拟 Cloudflare 全链路用例通过（约 302 毫秒）。
+- 撤回后失败：在内存暂存撤回 `cf-purge-cache.mjs` 中 `parsed.username || parsed.password || parsed.search || parsed.hash` 校验后运行 `node --test --test-name-pattern="rejects non-official non-loopback" scripts/r2-dist-sync.test.mjs`，退出码为 1，报 `AssertionError [ERR_ASSERTION]: Missing expected exception`（预期 `/credentials, query parameters, or fragments/`）。
+- 恢复后通过：恢复代码后以同一命令重跑，退出码为 0，所有非法变体均被拦截且合法回环地址正常规范化。
+
+## 旧标准变更
+
+- `app/scripts/release-ctl.test.mjs` :: `executePlan live lifecycle enforces single-use approvalHash replay protection and partial-failure semantics`
+  原断言分别仅校验 `/cf-purge-cache\.mjs/` 与 `/partial-executed/`；本次因 `partial-executed` 报错与重放报错新增人工清缓存恢复指引，将两处 `assert.rejects` 强化为同时校验原错误关键词、`partial-executed` 锁定态与恢复命令 `node app/scripts/cf-purge-cache.mjs --version 2.0.45`，并新增 `partialMarker.purgePending`、`partialMarker.recoveryCommand` 与 `channels/stable/state.json` 的 `purgePending: true` 断言，覆盖面只增不减；同时移除未使用的 `OMNIMUX_TEST_NOOP` 测试环境变量。
