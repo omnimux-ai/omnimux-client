@@ -1135,7 +1135,7 @@ button.omx-slot-add:hover,
   overflow-y: visible;
   scrollbar-width: none;
   padding: 8px 8px 8px 6px;
-  margin: -8px 0 -8px -6px;
+  margin: -8px -2px -8px -6px;
 }
 .omx-mv-prompt-row .omx-slot-row::-webkit-scrollbar {
   display: none;

@@ -1,14 +1,11 @@
 {
   "task": "viewer-slot-remove-anchor",
   "issue": "#1626",
-  "verifiedAt": "2026-12-30T12:48:27.525Z",
+  "verifiedAt": "2026-12-30T13:05:02.303Z",
   "environment": "headless-chromium",
   "themeSource": "fallback-exact-tokens",
   "themeFiles": [
-    "base.css",
-    "design-platform.css",
-    "gradient-shadow-text.css",
-    "corner-shape.css"
+    "FALLBACK_HOST_THEME_CSS"
   ],
   "themesTested": [
     "dark",
@@ -261,6 +258,12 @@
       }
     },
     "stripAfterClickCount": 1,
+    "stripAfterClick": {
+      "count": 1,
+      "remainingMatchesCard1": true,
+      "firstSrcDigestLen": 1143,
+      "expectedRemainingSrcDigestLen": 1143
+    },
     "lightStrip": {
       "cardCount": 2,
       "rowRect": {

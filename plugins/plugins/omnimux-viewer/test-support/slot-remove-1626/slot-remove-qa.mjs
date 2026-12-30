@@ -78,7 +78,7 @@ function loadHostThemeCss() {
   const usedFiles = [];
   for (const name of names) {
     const filePath = join(stylesDir, name);
-    if (!existsSync(filePath)) return { css: FALLBACK_HOST_THEME_CSS, source: 'fallback-exact-tokens', files: names };
+    if (!existsSync(filePath)) return { css: FALLBACK_HOST_THEME_CSS, source: 'fallback-exact-tokens', files: ['FALLBACK_HOST_THEME_CSS'] };
     loaded.push(readFileSync(filePath, 'utf8'));
     usedFiles.push(name);
   }
@@ -480,6 +480,7 @@ export async function runSlotRemoveBrowserQa({ screenshotDir = null, evidencePat
     const darkPiled = await inspectCard(evaluate, '[data-case="piled"]', 1);
 
     // Real click on card 0 remove button in strip removes card 0 and keeps card 1
+    const expectedRemainingSrc = await evaluate(`Array.from(document.querySelectorAll('[data-case="strip"] .omx-slot-card img')).at(1)?.getAttribute('src') ?? null`);
     await hoverPoint(send, stripCard0Pt.x, stripCard0Pt.y, 200);
     const clickPt = await getCenter(evaluate, '[data-case="strip"] .omx-slot-card .omx-slot-remove', 0);
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: clickPt.x, y: clickPt.y, button: 'left', clickCount: 1 });
@@ -489,6 +490,7 @@ export async function runSlotRemoveBrowserQa({ screenshotDir = null, evidencePat
       const imgs = Array.from(document.querySelectorAll('[data-case="strip"] .omx-slot-card img'));
       return { count: imgs.length, firstSrc: imgs.at(0)?.getAttribute('src') ?? null };
     })()`);
+    const remainingMatchesCard1 = Boolean(expectedRemainingSrc) && stripAfterClick.firstSrc === expectedRemainingSrc;
 
     // 2. Light theme
     await send('Page.navigate', { url });
@@ -537,6 +539,12 @@ export async function runSlotRemoveBrowserQa({ screenshotDir = null, evidencePat
         darkMax1Rest: darkMax1Rest.checks,
         darkPiled,
         stripAfterClickCount: stripAfterClick.count,
+        stripAfterClick: {
+          count: stripAfterClick.count,
+          remainingMatchesCard1,
+          firstSrcDigestLen: stripAfterClick.firstSrc ? stripAfterClick.firstSrc.length : 0,
+          expectedRemainingSrcDigestLen: expectedRemainingSrc ? expectedRemainingSrc.length : 0,
+        },
         lightStrip,
         lightRemoveHover: {
           backgroundColor: lightRemoveHover.btnStyle.backgroundColor,

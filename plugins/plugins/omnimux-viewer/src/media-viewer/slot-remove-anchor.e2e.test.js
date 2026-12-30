@@ -84,7 +84,7 @@ test('CSS 契约: 移除按钮使用外角正圆、语义 Token 且无重复边�
 
   const slotRowRule = extractRule(stylesSource, '.omx-mv-prompt-row .omx-slot-row {');
   assert.ok(slotRowRule.includes('padding: 8px 8px 8px 6px'), '卡槽条必须预留上右 8px 外角防裁切内边距');
-  assert.ok(slotRowRule.includes('margin: -8px 0 -8px -6px'), '卡槽条必须配平负外边距保持原位');
+  assert.ok(slotRowRule.includes('margin: -8px -2px -8px -6px'), '卡槽条必须配平负外边距保持原位且不推挤输入框');
 
   assert.ok(stylesSource.includes('.omx-slot-remove:focus-visible'), '必须定义焦点环样式');
   assert.ok(stylesSource.includes('@media (hover: none), (pointer: coarse)'), '必须支持触屏展开态可见');
@@ -105,7 +105,9 @@ test('E2E: 真实 Chromium 下深浅双主题、叠卡、角标卡与窄屏几�
 
   assertCircularCornerAnchor('darkBadgeHover', report.scenarios.darkBadgeHover);
   assertCircularCornerAnchor('darkPiled', report.scenarios.darkPiled);
-  assert.equal(report.scenarios.stripAfterClickCount, 1, '真实点击移除按钮必须删掉首卡并保留相邻卡');
+  assert.equal(report.scenarios.stripAfterClick.count, 1, '真实点击移除按钮必须只剩 1 张卡片');
+  assert.equal(report.scenarios.stripAfterClick.remainingMatchesCard1, true, '真实点击首卡移除按钮必须删掉首卡并保留第二张卡片');
+  assert.ok(report.scenarios.stripAfterClick.firstSrcDigestLen > 0, '保留卡片图片 src 必须非空');
 
   assertCircularCornerAnchor('lightStrip', report.scenarios.lightStrip);
   assert.equal(report.scenarios.lightStrip.btnStyle.backgroundColor, 'rgb(97, 102, 107)');
