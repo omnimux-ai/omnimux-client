@@ -239,6 +239,8 @@
     "audit-specs-lifecycle.mjs",
     "audit-specs-lifecycle.test.mjs",
     "build-agent-presets.mjs",
+    "check-prod-override-status.mjs",
+    "check-prod-override-status.test.mjs",
     "code-refactor-analyzer.mjs",
     "code-refactor-analyzer.test.mjs",
     "composer-side-margin-qa.mjs",

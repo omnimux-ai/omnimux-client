@@ -80,12 +80,13 @@ export function resolveTargetApp(profileDir, explicitApp) {
   if (explicitApp) return resolve(explicitApp)
   const fromEnv = process.env[TARGET_APP_ENV]
   if (fromEnv) return resolve(fromEnv)
-  const profileRoot = dirname(resolve(profileDir))
-  const inferred = TARGET_APP_BY_HOME_NAME.get(basename(profileRoot))
+  const resolved = resolve(profileDir)
+  const homeDir = dirname(dirname(resolved))
+  const inferred = TARGET_APP_BY_HOME_NAME.get(basename(homeDir))
   if (inferred) return inferred
   for (const [name, app] of TARGET_APP_BY_HOME_NAME) {
     const root = join(homedir(), name)
-    if (profileRoot === root || profileRoot.startsWith(root + sep)) return app
+    if (resolved === root || resolved.startsWith(root + sep)) return app
   }
   return null
 }

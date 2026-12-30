@@ -28,7 +28,7 @@ This subtree is the **main ops entry** for OmniMux plugin develop / browser QA /
 
 | Command | Purpose |
 | --- | --- |
-| `yarn omnimux:sync --isolated --wait [plugin…]` | Build then materialize into `~/.omnimux-dev/profiles/omnimux` (`--prod` targets `~/.omnimux`), queueing on active locks and skipping unchanged source SHA unless `--force` (**does not restart App**) |
+| `yarn omnimux:sync --isolated --wait [plugin…]` | Build then materialize into the active Profile (`desktop-next.json` / `profiles/omnimux` / `profiles/desktop`) under `~/.omnimux-dev` (`--prod` targets `~/.omnimux`, keeping production version-override protection and printing override status), queueing on active locks and skipping unchanged source SHA unless `--force` (**does not restart App**) |
 | `yarn omnimux:restart dev --wait` | Reload the Dev app after syncing the merged build, waiting on active operation locks |
 | `yarn omnimux:profile upgrade-dev --app <app> --recovery-dir <batch>` | Rebuild the shared macOS Dev Profile and install a frozen Dev App with NAS recovery |
 | `yarn omnimux:doctor` | Compliance check (prod must not link, etc.) |

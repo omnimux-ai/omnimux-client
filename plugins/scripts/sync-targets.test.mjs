@@ -1306,4 +1306,129 @@ describe('OmniMux Profile Target Selection Matrix', () => {
     assert.doesNotMatch(res.stdout, /- retired /)
     assert.ok(existsSync(join(userRoot, 'preset.yml')))
   })
+
+  it('adapts Desktop Next profiles/desktop and desktop-next.json production sync cleanly', () => {
+    const nextHome = join(tmpdir(), 'test-desktop-next-prod-' + Date.now())
+    const nextRunner = join(nextHome, 'runner')
+    const nextPlugins = join(nextRunner, 'plugins')
+    const nextKit = join(nextRunner, 'packages', 'dsh-ui-kit')
+    const desktopProfile = join(nextHome, '.omnimux', 'profiles', 'desktop')
+
+    copySyncScripts(nextRunner)
+    cpSync(join(root, 'scripts', 'sync-agent-presets.sh'), join(nextRunner, 'scripts', 'sync-agent-presets.sh'))
+    chmodSync(join(nextRunner, 'scripts', 'sync-agent-presets.sh'), 0o755)
+    cpSync(join(root, 'presets'), join(nextRunner, 'presets'), { recursive: true })
+    mkdirSync(join(nextKit, 'lib'), { recursive: true })
+    writeFileSync(join(nextKit, 'package.json'), JSON.stringify({ name: 'dsh-ui-kit', version: '0.1.6' }, null, 2) + '\n')
+    writeFileSync(join(nextKit, 'lib', 'index.js'), 'export const kit = "next"\n')
+    for (const name of syncStablePluginIds()) {
+      const dir = join(nextPlugins, name)
+      mkdirSync(dir, { recursive: true })
+      const extra = name === 'omnimux-workflow'
+        ? { dependencies: { 'dsh-ui-kit': '^0.1.6' } }
+        : {}
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({
+        name,
+        version: '1.0.0',
+        main: 'index.js',
+        dsh: { bundle: { patch: './cordis.patch.yml' } },
+        ...extra,
+      }, null, 2) + '\n')
+      writeFileSync(join(dir, 'index.js'), `module.exports = { name: ${JSON.stringify(name)} }\n`)
+      writeFileSync(join(dir, 'cordis.patch.yml'), '[]\n')
+    }
+    const browserDir = join(nextPlugins, 'omnimux-browser')
+    mkdirSync(browserDir, { recursive: true })
+    writeFileSync(join(browserDir, 'package.json'), JSON.stringify({
+      name: 'omnimux-browser',
+      version: '0.1.0',
+      main: 'index.js',
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+    }, null, 2) + '\n')
+    writeFileSync(join(browserDir, 'index.js'), 'module.exports = { name: "omnimux-browser" }\n')
+    writeFileSync(join(browserDir, 'cordis.patch.yml'), '[]\n')
+
+    mkdirSync(desktopProfile, { recursive: true })
+    writeFileSync(join(desktopProfile, 'pnpm-workspace.yaml'), 'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n')
+    writeFileSync(join(desktopProfile, 'package.json'), JSON.stringify({
+      name: 'dsh-profile-desktop',
+      private: true,
+      dependencies: {},
+      dsh: {
+        desktopNextPlugins: 1,
+        profile: { bundles: ['@deepseek-ai/dsh-base', 'omnimux', 'omnimux-browser', 'omnimux-workflow'] },
+      },
+    }, null, 2) + '\n')
+
+    const nextGitPath = fakeGitPath(nextRunner, nextRunner, process.env.PATH)
+    const runNext = (args, extraEnv = {}) => spawnSync('bash', [join(nextRunner, 'scripts', 'sync-to-app.sh'), ...args], {
+      cwd: nextRunner,
+      encoding: 'utf8',
+      env: {
+        ...syncEnv({ HOME: nextHome, OMNIMUX_PLUGINS_DIR: nextPlugins, OMNIMUX_SKIP_KIT_BUILD: '1', OMNIMUX_DSH_UI_KIT_DIR: nextKit }),
+        PATH: nextGitPath,
+        OMNIMUX_SYNC_VIA: '',
+        ...extraEnv,
+      },
+    })
+
+    try {
+      // 1. Standalone plugin on clean Desktop Next prod profile: no profiles/omnimux, no Hub, no kit bootstrap.
+      const standalone = runNext(['--prod', '--skip-build', 'omnimux-browser'])
+      assert.equal(standalone.status, 0, standalone.stdout + standalone.stderr)
+      assert.equal(existsSync(join(nextHome, '.omnimux', 'profiles', 'omnimux')), false)
+      assert.equal(existsSync(join(desktopProfile, '.materialize-snapshots', 'plugins', 'omnimux-browser')), true)
+      assert.equal(existsSync(join(desktopProfile, '.materialize-snapshots', 'plugins', 'omnimux')), false)
+      assert.equal(existsSync(join(desktopProfile, '.materialize-snapshots', 'plugins', 'dsh-ui-kit')), false)
+
+      // 2. Kit-dependent named plugin bootstraps dsh-ui-kit on first run, and rejects subsequent drift.
+      const withKit = runNext(['--prod', '--skip-build', 'omnimux-workflow'])
+      assert.equal(withKit.status, 0, withKit.stdout + withKit.stderr)
+      assert.match(withKit.stdout, /已初始化受管 dsh-ui-kit/)
+      assert.equal(existsSync(join(desktopProfile, '.materialize-snapshots', 'plugins', 'dsh-ui-kit', 'lib', 'index.js')), true)
+      assert.equal(existsSync(join(desktopProfile, '.materialize-snapshots', 'plugins', 'omnimux-workflow')), true)
+      assert.equal(existsSync(join(desktopProfile, '.materialize-snapshots', 'plugins', 'omnimux')), false)
+
+      writeFileSync(join(desktopProfile, '.materialize-snapshots', 'plugins', 'dsh-ui-kit', 'lib', 'index.js'), 'export const kit = "drifted"\n')
+      const drifted = runNext(['--prod', '--skip-build', 'omnimux-workflow'])
+      assert.notEqual(drifted.status, 0)
+      assert.match(drifted.stderr, /dsh-ui-kit 漂移/)
+
+      // 3. Full --prod sync restores kit, enforces production channel, strips Alpha, keeps Beta off.
+      const full = runNext(['--prod', '--skip-build'])
+      assert.equal(full.status, 0, full.stdout + full.stderr)
+      const fullManifest = JSON.parse(readFileSync(join(desktopProfile, 'package.json'), 'utf8'))
+      assert.equal(fullManifest.dependencies['omnimux-analytics'], undefined)
+      assert.equal(fullManifest.dependencies['omnimux-bots'], undefined)
+      assert.equal(fullManifest.dependencies['omnimux-social'], undefined)
+      assert.equal(JSON.parse(readFileSync(join(desktopProfile, '.materialize-snapshots', 'plugins', 'omnimux', 'src', 'release-channel.json'), 'utf8')).channel, 'production')
+
+      // 4. Custom active profile in desktop-next.json under ~/.omnimux stays in production channel.
+      const customProfile = join(nextHome, '.omnimux', 'profiles', 'work_01')
+      mkdirSync(customProfile, { recursive: true })
+      writeFileSync(join(nextHome, '.omnimux', 'desktop-next.json'), JSON.stringify({ version: 1, active: 'work_01' }))
+      writeFileSync(join(customProfile, 'pnpm-workspace.yaml'), 'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n')
+      writeFileSync(join(customProfile, 'package.json'), JSON.stringify({
+        name: 'dsh-profile-work',
+        private: true,
+        dependencies: {},
+        dsh: { desktopNextPlugins: 1, profile: { bundles: ['@deepseek-ai/dsh-base'] } },
+      }, null, 2) + '\n')
+      const customRun = runNext(['--prod', '--skip-build', 'omnimux-analytics'])
+      assert.equal(customRun.status, 0, customRun.stdout + customRun.stderr)
+      const customManifest = JSON.parse(readFileSync(join(customProfile, 'package.json'), 'utf8'))
+      assert.equal(customManifest.dependencies['omnimux-analytics'], undefined)
+      assert.equal(existsSync(join(customProfile, '.materialize-snapshots', 'plugins', 'omnimux-analytics')), false)
+
+      // 5. Missing package.json fails with actionable Chinese message rather than raw ENOENT.
+      const emptyProfile = join(nextHome, '.omnimux', 'profiles', 'empty_01')
+      mkdirSync(emptyProfile, { recursive: true })
+      writeFileSync(join(nextHome, '.omnimux', 'desktop-next.json'), JSON.stringify({ version: 1, active: 'empty_01' }))
+      const missingManifest = runNext(['--prod', '--skip-build', 'omnimux-browser'])
+      assert.notEqual(missingManifest.status, 0)
+      assert.match(missingManifest.stderr, /目标 Profile 缺少 package\.json/)
+    } finally {
+      rmSync(nextHome, { recursive: true, force: true })
+    }
+  })
 })

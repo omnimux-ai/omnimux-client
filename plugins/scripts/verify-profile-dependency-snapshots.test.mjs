@@ -157,6 +157,9 @@ test('resolveTargetApp 只映射受管的 .omnimux-dev / .omnimux，不再推导
   try {
     assert.equal(resolveTargetApp(join(homedir(), '.omnimux-dev', 'profiles', 'omnimux')), '/Applications/OmniMux Dev.app')
     assert.equal(resolveTargetApp(join(homedir(), '.omnimux', 'profiles', 'omnimux')), '/Applications/OmniMux.app')
+    assert.equal(resolveTargetApp(join(homedir(), '.omnimux', 'profiles', 'desktop')), '/Applications/OmniMux.app')
+    assert.equal(resolveTargetApp(join(tmpdir(), 'fixture', '.omnimux', 'profiles', 'desktop')), '/Applications/OmniMux.app')
+    assert.equal(resolveTargetApp(join(tmpdir(), 'fixture', '.omnimux-dev', 'profiles', 'desktop')), '/Applications/OmniMux Dev.app')
     assert.equal(resolveTargetApp(join(homedir(), '.dsh', 'profiles', 'omnimux')), null)
   } finally {
     if (previousEnv !== undefined) process.env.OMNIMUX_PREFLIGHT_TARGET_APP = previousEnv

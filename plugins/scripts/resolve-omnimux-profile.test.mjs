@@ -1,6 +1,6 @@
 import { afterEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -22,11 +22,19 @@ function fixture() {
   return home
 }
 
-function resolve(home, target) {
-  return spawnSync('bash', ['-c', 'source "$1"; resolve_omnimux_profile_dir "$2"', 'resolver', resolver, target], {
+function runHelper(home, fnName, target) {
+  return spawnSync('bash', ['-c', `source "$1"; ${fnName} "$2"`, 'resolver', resolver, target], {
     encoding: 'utf8',
     env: { ...process.env, HOME: home },
   })
+}
+
+function resolve(home, target) {
+  return runHelper(home, 'resolve_omnimux_profile_dir', target)
+}
+
+function channel(home, target) {
+  return runHelper(home, 'resolve_omnimux_release_channel', target)
 }
 
 describe('resolve_omnimux_profile_dir', () => {
@@ -99,5 +107,164 @@ describe('resolve_omnimux_profile_dir', () => {
     const result = resolve(home, target)
     assert.equal(result.status, 0, result.stderr)
     assert.equal(result.stdout.trim(), join(target, 'profiles', 'omnimux'))
+  })
+
+  it('resolves Desktop Next profiles/desktop when legacy profiles/omnimux is absent', () => {
+    const home = fixture()
+    const target = join(home, '.omnimux')
+    mkdirSync(join(target, 'profiles', 'desktop'), { recursive: true })
+    writeFileSync(join(target, 'profiles', 'desktop', 'package.json'), '{"name":"dsh-profile-desktop"}\n')
+    const result = resolve(home, target)
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout.trim(), join(target, 'profiles', 'desktop'))
+  })
+
+  it('prefers legacy profiles/omnimux over profiles/desktop when desktop-next.json is absent', () => {
+    const home = fixture()
+    const target = join(home, '.omnimux')
+    mkdirSync(join(target, 'profiles', 'omnimux'), { recursive: true })
+    mkdirSync(join(target, 'profiles', 'desktop'), { recursive: true })
+    writeFileSync(join(target, 'profiles', 'omnimux', 'package.json'), '{"name":"legacy"}\n')
+    writeFileSync(join(target, 'profiles', 'desktop', 'package.json'), '{"name":"desktop"}\n')
+    const result = resolve(home, target)
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout.trim(), join(target, 'profiles', 'omnimux'))
+  })
+
+  it('honors desktop-next.json active profile selection over both omnimux and desktop', () => {
+    const home = fixture()
+    const target = join(home, '.omnimux')
+    mkdirSync(join(target, 'profiles', 'omnimux'), { recursive: true })
+    mkdirSync(join(target, 'profiles', 'work_01'), { recursive: true })
+    writeFileSync(join(target, 'profiles', 'omnimux', 'package.json'), '{"name":"legacy"}\n')
+    writeFileSync(join(target, 'desktop-next.json'), JSON.stringify({ version: 1, active: 'work_01' }))
+    const result = resolve(home, target)
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout.trim(), join(target, 'profiles', 'work_01'))
+  })
+
+  it('fails closed on invalid, reserved, traversal, malformed, or symlinked desktop-next.json', () => {
+    for (const [label, setup] of [
+      ['malformed JSON', (dir) => writeFileSync(join(dir, 'desktop-next.json'), '{ bad')],
+      ['path traversal', (dir) => writeFileSync(join(dir, 'desktop-next.json'), JSON.stringify({ version: 1, active: '../evil' }))],
+      ['reserved name', (dir) => writeFileSync(join(dir, 'desktop-next.json'), JSON.stringify({ version: 1, active: 'node_modules' }))],
+      ['missing active', (dir) => writeFileSync(join(dir, 'desktop-next.json'), JSON.stringify({ version: 1 }))],
+      ['symlink', (dir) => {
+        const real = join(dir, 'real.json')
+        writeFileSync(real, JSON.stringify({ version: 1, active: 'desktop' }))
+        symlinkSync(real, join(dir, 'desktop-next.json'))
+      }],
+    ]) {
+      const home = fixture()
+      const target = join(home, '.omnimux')
+      mkdirSync(target, { recursive: true })
+      setup(target)
+      const result = resolve(home, target)
+      assert.notEqual(result.status, 0, `${label} must fail closed`)
+      assert.match(result.stderr, /desktop-next\.json/, `${label} must mention desktop-next.json`)
+    }
+  })
+})
+
+describe('resolve_omnimux_release_channel', () => {
+  it('treats any canonical path equal to or inside ~/.omnimux as production', () => {
+    const home = fixture()
+    const prodHome = join(home, '.omnimux')
+    mkdirSync(join(prodHome, 'profiles', 'desktop'), { recursive: true })
+    mkdirSync(join(prodHome, 'profiles', 'custom'), { recursive: true })
+    const alias = join(home, 'prod-alias')
+    symlinkSync(prodHome, alias, 'dir')
+
+    for (const candidate of [
+      prodHome,
+      join(prodHome, 'profiles', 'omnimux'),
+      join(prodHome, 'profiles', 'desktop'),
+      join(prodHome, 'profiles', 'custom'),
+      `${alias}/profiles/desktop`,
+      `${home}/./.omnimux/profiles/desktop/`,
+    ]) {
+      const result = channel(home, candidate)
+      assert.equal(result.status, 0, result.stderr)
+      assert.equal(result.stdout.trim(), 'production', candidate)
+    }
+
+    for (const devCandidate of [
+      join(home, '.omnimux-dev', 'profiles', 'desktop'),
+      join(home, '.omnimux-dev', 'profiles', 'omnimux'),
+      join(home, '.omnimux-other', 'profiles', 'desktop'),
+      join(home, 'custom', 'profiles', 'desktop'),
+    ]) {
+      const result = channel(home, devCandidate)
+      assert.equal(result.status, 0, result.stderr)
+      assert.equal(result.stdout.trim(), 'development', devCandidate)
+    }
+  })
+})
+
+describe('Desktop Next clean profile and hub detection helpers', () => {
+  it('detects clean Desktop Next profiles strictly', () => {
+    const home = fixture()
+    const clean = join(home, 'clean')
+    mkdirSync(clean, { recursive: true })
+    writeFileSync(join(clean, 'package.json'), JSON.stringify({
+      name: 'dsh-profile-desktop',
+      dependencies: {},
+      dsh: { desktopNextPlugins: 1, profile: { bundles: ['omnimux'] } },
+    }))
+    assert.equal(runHelper(home, 'is_desktop_next_clean_profile', clean).status, 0)
+
+    const legacy = join(home, 'legacy')
+    mkdirSync(legacy, { recursive: true })
+    writeFileSync(join(legacy, 'package.json'), JSON.stringify({ name: 'legacy', dependencies: {}, dsh: { profile: { bundles: [] } } }))
+    assert.notEqual(runHelper(home, 'is_desktop_next_clean_profile', legacy).status, 0)
+
+    const withKitSnap = join(home, 'with-kit-snap')
+    mkdirSync(join(withKitSnap, '.materialize-snapshots', 'plugins', 'dsh-ui-kit'), { recursive: true })
+    writeFileSync(join(withKitSnap, 'package.json'), JSON.stringify({
+      name: 'dsh-profile-desktop',
+      dependencies: {},
+      dsh: { desktopNextPlugins: 1, profile: { bundles: [] } },
+    }))
+    assert.notEqual(runHelper(home, 'is_desktop_next_clean_profile', withKitSnap).status, 0)
+
+    const withKitDep = join(home, 'with-kit-dep')
+    mkdirSync(withKitDep, { recursive: true })
+    writeFileSync(join(withKitDep, 'package.json'), JSON.stringify({
+      name: 'dsh-profile-desktop',
+      dependencies: { 'dsh-ui-kit': 'file:.materialize-snapshots/plugins/dsh-ui-kit' },
+      dsh: { desktopNextPlugins: 1, profile: { bundles: [] } },
+    }))
+    assert.notEqual(runHelper(home, 'is_desktop_next_clean_profile', withKitDep).status, 0)
+  })
+
+  it('distinguishes bundled Desktop Next Hub from materialized or legacy Hub', () => {
+    const home = fixture()
+    const nextBundled = join(home, 'next-bundled')
+    mkdirSync(nextBundled, { recursive: true })
+    writeFileSync(join(nextBundled, 'package.json'), JSON.stringify({
+      name: 'dsh-profile-desktop',
+      dependencies: {},
+      dsh: { desktopNextPlugins: 1, profile: { bundles: ['omnimux'] } },
+    }))
+    assert.notEqual(runHelper(home, 'profile_has_materialized_hub', nextBundled).status, 0)
+
+    const nextMaterialized = join(home, 'next-materialized')
+    mkdirSync(join(nextMaterialized, '.materialize-snapshots', 'plugins', 'omnimux'), { recursive: true })
+    writeFileSync(join(nextMaterialized, '.materialize-snapshots', 'plugins', 'omnimux', 'package.json'), '{"name":"omnimux"}\n')
+    writeFileSync(join(nextMaterialized, 'package.json'), JSON.stringify({
+      name: 'dsh-profile-desktop',
+      dependencies: {},
+      dsh: { desktopNextPlugins: 1, profile: { bundles: ['omnimux'] } },
+    }))
+    assert.equal(runHelper(home, 'profile_has_materialized_hub', nextMaterialized).status, 0)
+
+    const legacyBundled = join(home, 'legacy-bundled')
+    mkdirSync(legacyBundled, { recursive: true })
+    writeFileSync(join(legacyBundled, 'package.json'), JSON.stringify({
+      name: 'legacy',
+      dependencies: {},
+      dsh: { profile: { bundles: ['omnimux'] } },
+    }))
+    assert.equal(runHelper(home, 'profile_has_materialized_hub', legacyBundled).status, 0)
   })
 })

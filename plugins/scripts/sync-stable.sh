@@ -247,6 +247,10 @@ fi
 
 for PROFILE in "${PROFILES[@]}"; do
   echo "== 同步目标 Profile: $PROFILE =="
+  if [ ! -f "$PROFILE/package.json" ]; then
+    echo "✗ 目标 Profile 缺少 package.json: ${PROFILE}（请先启动一次对应版本的 OmniMux 初始化该 Profile）" >&2
+    exit 1
+  fi
   MANAGED_SOURCE_ROOT="$PROFILE/.materialize-snapshots/plugins"
   MANAGED_KIT_SOURCE="$PROFILE/$MANAGED_DSH_UI_KIT_RELATIVE_PATH"
   MANAGED_PLUGINS=()
@@ -263,17 +267,12 @@ for PROFILE in "${PROFILES[@]}"; do
     fi
     PROFILE_TARGET_PLUGINS+=("$name")
   done
-  profile_has_hub() {
-    [ -f "$MANAGED_SOURCE_ROOT/omnimux/package.json" ] && return 0
-    [ -e "$PROFILE/node_modules/omnimux" ] && return 0
-    node -e "const fs=require('fs');try{const p=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));process.exit(p.dependencies?.omnimux||p.dsh?.profile?.bundles?.includes('omnimux')?0:1)}catch{process.exit(1)}" "$PROFILE/package.json"
-  }
   if [ "$RELEASE_CHANNEL" = "production" ]; then
     has_hub=0
     for name in "${PROFILE_TARGET_PLUGINS[@]-}"; do
       [ "$name" = "omnimux" ] && has_hub=1
     done
-    if [ "$has_hub" -eq 0 ] && profile_has_hub; then
+    if [ "$has_hub" -eq 0 ] && profile_has_materialized_hub "$PROFILE"; then
       PROFILE_TARGET_PLUGINS+=(omnimux)
     fi
     echo "  · production channel: Alpha 插件将被剔除 (${ALPHA_PLUGINS_LABEL})"
@@ -297,7 +296,7 @@ for PROFILE in "${PROFILES[@]}"; do
 
   targets_plugin() {
     local candidate="$1"
-    for selected in "${PROFILE_TARGET_PLUGINS[@]}"; do
+    for selected in ${PROFILE_TARGET_PLUGINS[@]+"${PROFILE_TARGET_PLUGINS[@]}"}; do
       [ "$selected" = "$candidate" ] && return 0
     done
     return 1
@@ -555,7 +554,7 @@ EOF
 
   # Validate every selected source and its stable-kit prerequisite before
   # materializing the first one, so a missing kit cannot leave a partial sync.
-  for name in "${PROFILE_TARGET_PLUGINS[@]}"; do
+  for name in ${PROFILE_TARGET_PLUGINS[@]+"${PROFILE_TARGET_PLUGINS[@]}"}; do
     src="$PLUGINS_ROOT/$name"
     if [ ! -f "$src/package.json" ]; then
       echo "✗ 源码缺失: $src" >&2
@@ -626,7 +625,7 @@ EOF
     add_managed_plugin "$name"
   }
 
-  for name in "${PROFILE_TARGET_PLUGINS[@]}"; do
+  for name in ${PROFILE_TARGET_PLUGINS[@]+"${PROFILE_TARGET_PLUGINS[@]}"}; do
     src="$PLUGINS_ROOT/$name"
     materialize_plugin_source "$name" "$src"
     echo "✓ $name 已物化进 $MANAGED_SOURCE_ROOT"
@@ -1136,6 +1135,11 @@ EOF
     REFRESH_BACKUP_DIR=""
     WORKSPACE_BACKUP_FILE=""
     LOCKFILE_BACKUP_FILE=""
+  fi
+
+  if [ "$RELEASE_CHANNEL" = "production" ] && [ "${#PROFILE_TARGET_PLUGINS[@]}" -gt 0 ] && [ -f "$SCRIPT_ROOT/check-prod-override-status.mjs" ]; then
+    profile_target_csv="$(IFS=,; printf '%s' "${PROFILE_TARGET_PLUGINS[*]}")"
+    node "$SCRIPT_ROOT/check-prod-override-status.mjs" "$PROFILE" "$profile_target_csv" || true
   fi
 done
 
