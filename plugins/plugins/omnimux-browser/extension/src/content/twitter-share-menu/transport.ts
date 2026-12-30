@@ -5,7 +5,9 @@
  */
 
 import {
+  X_PROFILE_TO_ACCOUNT_MONITOR_MESSAGE,
   X_SHARE_TO_INSPIRATION_MESSAGE,
+  type XProfileMonitorPayload,
   type XShareSaveOutcome,
   type XShareTweetPayload,
 } from '../../background/x-share-save.ts'
@@ -13,18 +15,38 @@ import { isExtensionContextInvalidated } from '../../shared/extension-context.ts
 
 export type XShareSender = (message: Record<string, unknown>) => Promise<unknown>
 
-function readOutcome(response: unknown): XShareSaveOutcome {
-  if (typeof response !== 'object' || response === null) return { ok: false, code: 'unreachable' }
+function readOutcome(
+  response: unknown,
+  defaultTarget?: 'inspiration' | 'account',
+): XShareSaveOutcome {
+  const fallback: XShareSaveOutcome = defaultTarget === undefined
+    ? { ok: false, code: 'unreachable' }
+    : { ok: false, code: 'unreachable', target: defaultTarget }
+  if (typeof response !== 'object' || response === null) return fallback
   const result = (response as { result?: unknown }).result
-  if (typeof result !== 'object' || result === null) return { ok: false, code: 'unreachable' }
-  const outcome = result as Partial<XShareSaveOutcome>
+  if (typeof result !== 'object' || result === null) return fallback
+  const outcome = result as Partial<XShareSaveOutcome> & { target?: unknown; handle?: unknown }
+  const target = outcome.target === 'account' || outcome.target === 'inspiration'
+    ? outcome.target
+    : defaultTarget
   if (outcome.ok === true && (outcome.code === 'saved' || outcome.code === 'duplicate')) {
-    return { ok: true, code: outcome.code }
+    const handle = typeof outcome.handle === 'string' && outcome.handle.trim() !== ''
+      ? outcome.handle.trim()
+      : undefined
+    return {
+      ok: true,
+      code: outcome.code,
+      ...(target === undefined ? {} : { target }),
+      ...(handle === undefined ? {} : { handle }),
+    }
   }
   if (outcome.ok === false && typeof outcome.code === 'string') {
-    return outcome as XShareSaveOutcome
+    return {
+      ...outcome,
+      ...(target === undefined ? {} : { target }),
+    } as XShareSaveOutcome
   }
-  return { ok: false, code: 'unreachable' }
+  return fallback
 }
 
 function defaultSender(message: Record<string, unknown>): Promise<unknown> {
@@ -48,9 +70,23 @@ export async function sendXShareToInspiration(
 ): Promise<XShareSaveOutcome> {
   try {
     const response = await send({ type: X_SHARE_TO_INSPIRATION_MESSAGE, payload })
-    return readOutcome(response)
+    return readOutcome(response, 'inspiration')
   } catch (error) {
     console.debug('[omnimux-browser] x-share-menu send failed:', error)
-    return { ok: false, code: 'unreachable' }
+    return { ok: false, code: 'unreachable', target: 'inspiration' }
+  }
+}
+
+/** Send one profile monitor request to the background worker. */
+export async function sendXProfileToAccountMonitor(
+  payload: XProfileMonitorPayload,
+  send: XShareSender = defaultSender,
+): Promise<XShareSaveOutcome> {
+  try {
+    const response = await send({ type: X_PROFILE_TO_ACCOUNT_MONITOR_MESSAGE, payload })
+    return readOutcome(response, 'account')
+  } catch (error) {
+    console.debug('[omnimux-browser] x-profile-monitor send failed:', error)
+    return { ok: false, code: 'unreachable', target: 'account' }
   }
 }

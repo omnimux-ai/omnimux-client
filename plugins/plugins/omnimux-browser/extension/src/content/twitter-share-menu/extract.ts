@@ -11,9 +11,17 @@ import { hasPostBody } from '../tweet-body.ts'
 import { titleFromText } from '../capture/helpers.ts'
 import { extractTweetCapture } from '../twitter-capture/extractor.ts'
 import { normalizePosterKey } from '../media-hover/video-source.ts'
-import type { XShareTweetPayload } from '../../background/x-share-save.ts'
+import {
+  canonicalizeXProfileUrl,
+  isValidXProfileHandle,
+  type XProfileMonitorPayload,
+  type XShareTweetPayload,
+} from '../../background/x-share-save.ts'
 
 const STATUS_URL_RE = /^(?:https?:\/\/(?:[a-z0-9-]+\.)?(?:x\.com|twitter\.com))?\/([^/?#]+(?:\/web)?)\/status\/(\d+)/i
+const PROFILE_ACTION_HANDLE_RE = /(?:分享|share|隐藏|隱藏|屏蔽|封鎖|举报|檢舉|mute|block|report|列表|list)[^@]{0,24}@([A-Za-z0-9_]{1,30})(?![A-Za-z0-9_])/i
+const PROFILE_JA_HANDLE_RE = /@([A-Za-z0-9_]{1,30})さん/
+const ANY_HANDLE_RE = /(?<![A-Za-z0-9_.-])@([A-Za-z0-9_]{1,30})(?![A-Za-z0-9_])/
 const QUOTE_SELECTOR = '[data-testid="quoteTweet"], [data-slot="embedded-tweet-frame"]'
 const CARD_SELECTOR = '[data-testid="card.wrapper"]'
 
@@ -169,4 +177,32 @@ export function extractTweetForShareMenu(
     ...(capture.quoted === undefined ? {} : { quoted: capture.quoted }),
     ...(capture.poll === undefined ? {} : { poll: capture.poll }),
   }
+}
+
+/**
+ * Extract the target X profile payload from a profile More menu before it closes.
+ * Prefers explicit profile action lines in the menu, then any valid `@handle`
+ * mention in the menu, and finally canonicalizes the current page URL.
+ */
+export function extractProfileForMoreMenu(
+  menu: HTMLElement,
+  pageUrl: string,
+): XProfileMonitorPayload | null {
+  const texts = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+    .map((item) => (item.textContent || '').replace(/\s+/g, ' ').trim())
+    .filter((text) => text !== '')
+
+  for (const text of texts) {
+    const match = PROFILE_ACTION_HANDLE_RE.exec(text) ?? PROFILE_JA_HANDLE_RE.exec(text)
+    if (match !== null && isValidXProfileHandle(match[1])) {
+      return { url: `https://x.com/${match[1]}`, handle: match[1]! }
+    }
+  }
+  for (const text of texts) {
+    const match = ANY_HANDLE_RE.exec(text)
+    if (match !== null && isValidXProfileHandle(match[1])) {
+      return { url: `https://x.com/${match[1]}`, handle: match[1]! }
+    }
+  }
+  return canonicalizeXProfileUrl(pageUrl)
 }

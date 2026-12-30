@@ -173,53 +173,161 @@ const hasPlaywright = (() => {
 const executable = chromiumExecutable()
 const runnable = hasPlaywright && executable !== undefined && existsSync(join(DIST, 'manifest.json'))
 
+type RecordedRequest = {
+  path: string
+  token: string | undefined
+  cookie: string | undefined
+  body: Record<string, unknown>
+}
+
+async function createMockHostServer(): Promise<{
+  hostServer: ReturnType<typeof createServer>
+  hostPort: number
+  recorded: RecordedRequest[]
+}> {
+  const recorded: RecordedRequest[] = []
+  const seenUrls = new Set<string>()
+  const seenAccounts = new Set<string>()
+  const hostServer = createServer((req, res) => {
+    const url = new URL(req.url || '/', 'http://127.0.0.1')
+    const jsonHeaders = { 'Content-Type': 'application/json', Connection: 'close' }
+    if (req.method === 'GET' && url.pathname === '/ext/bridge-config') {
+      const port = (hostServer.address() as AddressInfo).port
+      res.writeHead(200, jsonHeaders)
+      res.end(JSON.stringify({ wsUrl: `ws://127.0.0.1:${port}/ext/ws` }))
+      return
+    }
+    if (req.method !== 'POST') {
+      res.writeHead(404, jsonHeaders)
+      res.end(JSON.stringify({ error: 'not found' }))
+      return
+    }
+    const chunks: Buffer[] = []
+    req.on('data', (chunk) => chunks.push(chunk))
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8')
+      const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+      recorded.push({
+        path: url.pathname,
+        token: typeof req.headers['x-omnimux-bridge-token'] === 'string' ? req.headers['x-omnimux-bridge-token'] : undefined,
+        cookie: typeof req.headers.cookie === 'string' ? req.headers.cookie : undefined,
+        body,
+      })
+      const sourceUrl = String(body.source_url || body.url || '')
+      if (url.pathname === '/omnimux/inspiration/local/rival-accounts') {
+        const key = sourceUrl.toLowerCase()
+        const existing = seenAccounts.has(key)
+        seenAccounts.add(key)
+        const handle = `@${sourceUrl.replace(/^https?:\/\/[^/]+\/@?/i, '').replace(/\/.*$/, '')}`
+        res.writeHead(existing ? 200 : 201, jsonHeaders)
+        res.end(JSON.stringify({
+          data: { handle, platform: 'x' },
+          ...(existing ? { existing: true, is_duplicate: true } : { job: 'running' }),
+        }))
+        return
+      }
+      if (url.pathname === '/omnimux/inspiration/local/capture') {
+        const existing = seenUrls.has(sourceUrl)
+        seenUrls.add(sourceUrl)
+        res.writeHead(existing ? 200 : 202, jsonHeaders)
+        res.end(JSON.stringify({ existing, accepted: !existing }))
+        return
+      }
+      if (url.pathname === '/omnimux/inspiration/local') {
+        seenUrls.add(sourceUrl)
+        res.writeHead(201, jsonHeaders)
+        res.end(JSON.stringify({ data: { id: 'insp_text_1' } }))
+        return
+      }
+      res.writeHead(404, jsonHeaders)
+      res.end(JSON.stringify({ error: 'not found' }))
+    })
+  })
+  hostServer.keepAliveTimeout = 0
+  await new Promise<void>((resolveListen) => hostServer.listen(0, '127.0.0.1', () => resolveListen()))
+  return { hostServer, hostPort: (hostServer.address() as AddressInfo).port, recorded }
+}
+
+async function installToastObserver(page: { addInitScript: (fn: () => void) => Promise<void> }): Promise<void> {
+  await page.addInitScript(() => {
+    const win = window as unknown as { __seenToasts?: string[] }
+    win.__seenToasts = []
+    const record = (): void => {
+      const text = document.getElementById('omnimux-x-share-toast')?.textContent
+      if (text && !win.__seenToasts!.includes(text)) {
+        win.__seenToasts!.push(text)
+      }
+    }
+    const start = (): void => {
+      const observer = new MutationObserver(record)
+      observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true })
+      record()
+    }
+    if (document.documentElement) start()
+    else document.addEventListener('DOMContentLoaded', start, { once: true })
+  })
+}
+
+async function resetObservedToasts(page: { evaluate: (fn: () => void) => Promise<void> }): Promise<void> {
+  await page.evaluate(() => {
+    const win = window as unknown as { __seenToasts?: string[] }
+    win.__seenToasts = []
+    document.getElementById('omnimux-x-share-toast')?.remove()
+  })
+}
+
+async function waitForToast(
+  page: {
+    waitForFunction: <T>(
+      fn: (arg: T) => boolean,
+      arg: T,
+      options: { timeout: number },
+    ) => Promise<unknown>
+  },
+  expectedText: string,
+  menuIdToClose?: string,
+  timeout = 45_000,
+): Promise<void> {
+  await page.waitForFunction(
+    ({ expected, menuId }) => {
+      if (menuId && document.getElementById(menuId) !== null) return false
+      const live = document.getElementById('omnimux-x-share-toast')?.textContent
+      if (live === expected) return true
+      const seen = (window as unknown as { __seenToasts?: string[] }).__seenToasts ?? []
+      return seen.includes(expected)
+    },
+    { expected: expectedText, menuId: menuIdToClose },
+    { timeout },
+  )
+}
+
+async function seedExtensionSettings(
+  context: { newPage: () => Promise<{ goto: (u: string, o?: { waitUntil?: 'domcontentloaded' }) => Promise<unknown>; evaluate: <T, A>(fn: (arg: A) => Promise<T>, arg: A) => Promise<T>; close: () => Promise<void> }> },
+  worker: { url: () => string },
+  hostPort: number,
+  token: string,
+): Promise<void> {
+  // Use the lightweight static welcome page (no React panel / no 28-port discovery scan)
+  // to send SETTINGS_UPDATED so background in-memory settings and bridge token update cleanly.
+  const extOrigin = `chrome-extension://${new URL(worker.url()).host}`
+  const setupPage = await context.newPage()
+  await setupPage.goto(`${extOrigin}/welcome/index.html`, { waitUntil: 'domcontentloaded' })
+  const updateRes = await setupPage.evaluate(async ({ url, bridgeToken }) => {
+    return await chrome.runtime.sendMessage({
+      type: 'SETTINGS_UPDATED',
+      payload: { bridgeUrl: url, token: bridgeToken },
+    }) as { ok?: boolean } | undefined
+  }, { url: `ws://127.0.0.1:${hostPort}/ext/ws`, bridgeToken: token })
+  expect(updateRes?.ok).toBe(true)
+  await setupPage.close()
+}
+
 describe.skipIf(!runnable)('[environment-unavailable] X share menu 加入灵感库 in real Chrome', () => {
-  it('injects into share menu only and saves photo, duplicate, video, and text tweets via local loopback', { timeout: 120_000 }, async () => {
+  it('injects into share menu only and saves photo, duplicate, video, and text tweets via local loopback', { timeout: 180_000 }, async () => {
     const { chromium } = await import('playwright-core')
     mkdirSync(EVIDENCE_DIR, { recursive: true })
     const profile = mkdtempSync(join(tmpdir(), 'omnimux-x-share-e2e-'))
-    const recorded: Array<{ path: string; token: string | undefined; cookie: string | undefined; body: Record<string, unknown> }> = []
-    const seenUrls = new Set<string>()
-
-    const hostServer = createServer((req, res) => {
-      const url = new URL(req.url || '/', 'http://127.0.0.1')
-      if (req.method === 'GET' && url.pathname === '/ext/bridge-config') {
-        const port = (hostServer.address() as AddressInfo).port
-        res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ wsUrl: `ws://127.0.0.1:${port}/ext/ws` }))
-        return
-      }
-      const chunks: Buffer[] = []
-      req.on('data', (chunk) => chunks.push(chunk))
-      req.on('end', () => {
-        const raw = Buffer.concat(chunks).toString('utf8')
-        const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
-        recorded.push({
-          path: url.pathname,
-          token: typeof req.headers['x-omnimux-bridge-token'] === 'string' ? req.headers['x-omnimux-bridge-token'] : undefined,
-          cookie: typeof req.headers.cookie === 'string' ? req.headers.cookie : undefined,
-          body,
-        })
-        const sourceUrl = String(body.source_url || body.url || '')
-        if (url.pathname === '/omnimux/inspiration/local/capture') {
-          const existing = seenUrls.has(sourceUrl)
-          seenUrls.add(sourceUrl)
-          res.writeHead(existing ? 200 : 202, { 'Content-Type': 'application/json' })
-          res.end(JSON.stringify({ existing, accepted: !existing }))
-          return
-        }
-        if (url.pathname === '/omnimux/inspiration/local') {
-          seenUrls.add(sourceUrl)
-          res.writeHead(201, { 'Content-Type': 'application/json' })
-          res.end(JSON.stringify({ data: { id: 'insp_text_1' } }))
-          return
-        }
-        res.writeHead(404, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ error: 'not found' }))
-      })
-    })
-    await new Promise<void>((resolveListen) => hostServer.listen(0, '127.0.0.1', () => resolveListen()))
-    const hostPort = (hostServer.address() as AddressInfo).port
+    const { hostServer, hostPort, recorded } = await createMockHostServer()
 
     const context = await chromium.launchPersistentContext(profile, {
       executablePath: executable,
@@ -234,19 +342,7 @@ describe.skipIf(!runnable)('[environment-unavailable] X share menu 加入灵感�
 
     try {
       const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker', { timeout: 20_000 })
-      // Wait past initial legacy bridgeUrl migration in worker boot before seeding test settings.
-      await worker.evaluate(async ({ port, token }) => {
-        for (let attempt = 0; attempt < 10; attempt += 1) {
-          await chrome.storage.local.set({
-            dshSettings: { bridgeUrl: `ws://127.0.0.1:${port}/ext/ws`, token },
-            omnimux_target_port: port,
-          })
-          await new Promise((resolveDelay) => setTimeout(resolveDelay, 50))
-          const stored = await chrome.storage.local.get('dshSettings') as { dshSettings?: { token?: string } }
-          if (stored.dshSettings?.token === token) return
-        }
-        throw new Error('failed to persist test bridge token in chrome.storage.local')
-      }, { port: hostPort, token: BRIDGE_TOKEN })
+      await seedExtensionSettings(context, worker, hostPort, BRIDGE_TOKEN)
 
       await context.route('https://x.com/home', async (route) => {
         await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: X_HOME_HTML })
@@ -275,6 +371,7 @@ describe.skipIf(!runnable)('[environment-unavailable] X share menu 加入灵感�
       })
 
       const page = await context.newPage()
+      await installToastObserver(page)
       await page.goto('https://x.com/home', { waitUntil: 'domcontentloaded' })
       await page.waitForTimeout(600)
 
@@ -300,9 +397,9 @@ describe.skipIf(!runnable)('[environment-unavailable] X share menu 加入灵感�
       await page.waitForTimeout(150)
       await page.screenshot({ path: join(EVIDENCE_DIR, 'x-share-menu-dark.png') })
 
+      await resetObservedToasts(page)
       await page.click('[data-omnimux-share-inspiration="1"]')
-      await page.waitForFunction(() => document.getElementById('share-menu-open') === null)
-      await page.waitForFunction(() => document.getElementById('omnimux-x-share-toast')?.textContent === '已加入灵感库')
+      await waitForToast(page, '已加入灵感库', 'share-menu-open')
       await page.waitForTimeout(150)
       await page.screenshot({ path: join(EVIDENCE_DIR, 'x-share-menu-saved-toast.png') })
 
@@ -313,16 +410,18 @@ describe.skipIf(!runnable)('[environment-unavailable] X share menu 加入灵感�
       expect((recorded[0].body.media as Array<{ url: string }>).map((m) => m.url)).toEqual([PHOTO_1, PHOTO_2])
 
       // 3. Re-saving photo tweet reports duplicate toast.
+      await resetObservedToasts(page)
       await page.click('#share-btn-photo')
       await page.waitForSelector('[data-omnimux-share-inspiration="1"]')
       await page.click('[data-omnimux-share-inspiration="1"]')
-      await page.waitForFunction(() => document.getElementById('omnimux-x-share-toast')?.textContent === '已在灵感库中')
+      await waitForToast(page, '已在灵感库中', 'share-menu-open')
 
       // 4. Video tweet resolves progressive MP4 via syndication and posts to /capture.
+      await resetObservedToasts(page)
       await page.click('#share-btn-video')
       await page.waitForSelector('[data-omnimux-share-inspiration="1"]')
       await page.click('[data-omnimux-share-inspiration="1"]')
-      await page.waitForFunction(() => document.getElementById('omnimux-x-share-toast')?.textContent === '已加入灵感库')
+      await waitForToast(page, '已加入灵感库', 'share-menu-open')
       const videoReq = recorded.find((r) => r.body.source_url === `https://x.com/Pluvio9yte/status/${VIDEO_TWEET_ID}`)
       expect(videoReq?.path).toBe('/omnimux/inspiration/local/capture')
       expect(videoReq?.body.media).toEqual([
@@ -331,16 +430,200 @@ describe.skipIf(!runnable)('[environment-unavailable] X share menu 加入灵感�
       expect(videoReq?.body.cover_url).toBe(VIDEO_POSTER_URL)
 
       // 5. Text-only tweet posts directly to /local with auto_analyze: false.
-      await page.evaluate(() => document.getElementById('omnimux-x-share-toast')?.remove())
+      await resetObservedToasts(page)
       await page.click('#share-btn-text')
       await page.waitForSelector('[data-omnimux-share-inspiration="1"]')
       await page.click('[data-omnimux-share-inspiration="1"]')
-      await page.waitForFunction(() => document.getElementById('omnimux-x-share-toast')?.textContent === '已加入灵感库')
+      await waitForToast(page, '已加入灵感库', 'share-menu-open')
       const textReq = recorded.find((r) => r.body.source_url === `https://x.com/writer/status/${TEXT_TWEET_ID}`)
       expect(textReq?.path).toBe('/omnimux/inspiration/local')
       expect(textReq?.body.content_shape).toBe('text')
       expect(textReq?.body.source_platform).toBe('x')
       expect(textReq?.body.auto_analyze).toBe(false)
+    } finally {
+      await context.close()
+      hostServer.close()
+      await removeDirWithRetry(profile)
+    }
+  })
+
+  it('routes X profile More menu 加入灵感库 strictly to rival-accounts without touching tweet or sidebar menus', { timeout: 180_000 }, async () => {
+    const { chromium } = await import('playwright-core')
+    mkdirSync(EVIDENCE_DIR, { recursive: true })
+    const profile = mkdtempSync(join(tmpdir(), 'omnimux-x-profile-e2e-'))
+    const { hostServer, hostPort, recorded } = await createMockHostServer()
+
+    const context = await chromium.launchPersistentContext(profile, {
+      executablePath: executable,
+      headless: true,
+      viewport: { width: 1280, height: 900 },
+      args: [
+        `--disable-extensions-except=${DIST}`,
+        `--load-extension=${DIST}`,
+        '--no-first-run',
+      ],
+    })
+
+    try {
+      const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker', { timeout: 20_000 })
+      await seedExtensionSettings(context, worker, hostPort, BRIDGE_TOKEN)
+
+      const profileHtml = `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Nathan AI Lab (@KOF97AI) / X</title>
+  <style>
+    :root { --x-hover-subtle: #ffffff14; }
+    body { margin: 0; background: #000; color: #e7e9ea; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; padding: 24px 60px; }
+    article { border: 1px solid #2f3336; border-radius: 16px; padding: 16px; margin-top: 20px; max-width: 560px; }
+    button { background: transparent; color: #e7e9ea; border: 1px solid #2f3336; border-radius: 999px; padding: 6px 12px; cursor: pointer; font: inherit; }
+    .menu-portal { position: fixed; right: 80px; top: 180px; width: 260px; background: #16181c; border: 1px solid rgba(255,255,255,0.16); border-radius: 12px; padding: 4px; z-index: 50; }
+    [role="menuitem"] { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 6px; color: #fff; font-size: 15px; font-weight: 500; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <aside>
+    <button id="sidebar-more-btn" type="button" aria-haspopup="menu" aria-label="更多">更多</button>
+  </aside>
+  <header>
+    <h1>Nathan AI Lab</h1>
+    <span>@KOF97AI</span>
+    <button id="profile-more-btn" type="button" data-testid="userActions" aria-haspopup="menu" aria-label="更多">...</button>
+  </header>
+  <main>
+    <article role="none" id="pinned-tweet">
+      <div id="_p_1_-author"><a href="/KOF97AI"><div>Nathan AI Lab</div></a><a href="/KOF97AI"><span>@KOF97AI</span></a></div>
+      <a id="_p_1_-time" href="/KOF97AI/status/${PHOTO_TWEET_ID}">2h</a>
+      <span id="_p_1_-text">置顶帖子正文测试</span>
+      <img src="${PHOTO_1}" alt="图像" style="width:120px;height:80px;background:#222;" />
+      <button id="tweet-more-btn" type="button" aria-haspopup="menu" aria-label="更多">...</button>
+      <button id="tweet-share-btn" data-engagement-action="share" data-slot="xds-menu-trigger" type="button" aria-haspopup="menu" aria-label="分享">分享</button>
+    </article>
+  </main>
+  <script>
+    let openMenu = null;
+    function closeMenu() { if (openMenu) { openMenu.remove(); openMenu = null; } }
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
+    document.getElementById('profile-more-btn').addEventListener('click', () => {
+      closeMenu();
+      const wrap = document.createElement('div');
+      wrap.className = 'menu-portal';
+      wrap.innerHTML = \`
+        <div role="menu" id="profile-more-menu" data-slot="xds-menu-content">
+          <div class="min-h-0 overflow-y-auto p-1">
+            <div><div role="menuitem" data-slot="xds-menu-item"><div class="relative min-w-0 flex-1">关于此账号</div></div></div>
+            <div><div role="menuitem" data-slot="xds-menu-item"><div class="relative min-w-0 flex-1">从列表中添加/移除</div></div></div>
+            <div><div role="menuitem" data-slot="xds-menu-item"><div class="relative min-w-0 flex-1">查看列表</div></div></div>
+            <div><div role="menuitem" data-slot="xds-menu-item"><div class="relative min-w-0 flex-1">通过聊天发送</div></div></div>
+            <div><div role="menuitem" data-slot="xds-menu-item"><span class="relative shrink-0"><svg data-icon="icon-link" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="9" width="16" height="6" rx="3"/></svg></span><div class="relative min-w-0 flex-1">复制链接到个人资料</div></div></div>
+            <div><div role="menuitem" data-slot="xds-menu-item"><div class="relative min-w-0 flex-1">分享 @KOF97AI，通过...</div></div></div>
+            <div><div role="menuitem" data-slot="xds-menu-item"><div class="relative min-w-0 flex-1">关闭转帖</div></div></div>
+            <div><div role="menuitem" data-slot="xds-menu-item"><div class="relative min-w-0 flex-1">隐藏 @KOF97AI</div></div></div>
+            <div><div role="menuitem" data-slot="xds-menu-item"><div class="relative min-w-0 flex-1">屏蔽 @KOF97AI</div></div></div>
+            <div><div role="menuitem" data-slot="xds-menu-item"><div class="relative min-w-0 flex-1">举报 @KOF97AI</div></div></div>
+          </div>
+        </div>\`;
+      document.body.appendChild(wrap);
+      openMenu = wrap;
+    });
+    document.getElementById('tweet-more-btn').addEventListener('click', () => {
+      closeMenu();
+      const wrap = document.createElement('div');
+      wrap.className = 'menu-portal';
+      wrap.innerHTML = '<div role="menu" id="tweet-more-menu" aria-labelledby="tweet-more-btn"><div role="menuitem">不感兴趣</div><div role="menuitem">隐藏 @KOF97AI</div><div role="menuitem">屏蔽 @KOF97AI</div><div role="menuitem">举报 @KOF97AI</div></div>';
+      document.body.appendChild(wrap);
+      openMenu = wrap;
+    });
+    document.getElementById('sidebar-more-btn').addEventListener('click', () => {
+      closeMenu();
+      const wrap = document.createElement('div');
+      wrap.className = 'menu-portal';
+      wrap.innerHTML = '<div role="menu" id="sidebar-more-menu"><div role="menuitem">设置与隐私</div><div role="menuitem">创作者工作室</div></div>';
+      document.body.appendChild(wrap);
+      openMenu = wrap;
+    });
+    document.getElementById('tweet-share-btn').addEventListener('click', () => {
+      closeMenu();
+      const wrap = document.createElement('div');
+      wrap.className = 'menu-portal';
+      wrap.innerHTML = \`
+        <div role="menu" id="pinned-share-menu" aria-labelledby="tweet-share-btn" data-slot="xds-menu-content" data-share-menu="">
+          <div class="min-h-0 overflow-y-auto p-1">
+            <div><div role="menuitem" data-slot="xds-menu-item"><div class="relative min-w-0 flex-1">通过聊天发送</div></div></div>
+            <div><div role="menuitem" data-slot="xds-menu-item"><div class="relative min-w-0 flex-1">复制链接</div></div></div>
+            <div><div role="menuitem" data-slot="xds-menu-item"><div class="relative min-w-0 flex-1">添加到书签文件夹</div></div></div>
+          </div>
+        </div>\`;
+      document.body.appendChild(wrap);
+      openMenu = wrap;
+    });
+  </script>
+</body>
+</html>`
+      await context.route('https://x.com/KOF97AI', async (route) => {
+        await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: profileHtml })
+      })
+      await context.route('https://pbs.twimg.com/**', async (route) => {
+        await route.fulfill({ status: 200, contentType: 'image/png', body: Buffer.alloc(16, 0x00) })
+      })
+
+      const page = await context.newPage()
+      await installToastObserver(page)
+      await page.goto('https://x.com/KOF97AI', { waitUntil: 'domcontentloaded' })
+      await page.waitForTimeout(600)
+
+      // 1. Profile header More menu injects 加入灵感库 at the bottom and routes strictly to /rival-accounts.
+      await page.click('#profile-more-btn')
+      await page.waitForSelector('#profile-more-menu [data-omnimux-share-inspiration="1"]')
+      const profileLabels = await page.locator('#profile-more-menu [role="menuitem"]').allInnerTexts()
+      expect(profileLabels.at(-1)?.trim()).toBe('加入灵感库')
+      await resetObservedToasts(page)
+      await page.click('#profile-more-menu [data-omnimux-share-inspiration="1"]')
+      await waitForToast(page, '已加入账号监控：@KOF97AI', 'profile-more-menu')
+      await page.waitForTimeout(150)
+      await page.screenshot({ path: join(EVIDENCE_DIR, 'x-profile-more-account-monitor-toast.png') })
+
+      expect(recorded).toHaveLength(1)
+      expect(recorded[0].path).toBe('/omnimux/inspiration/local/rival-accounts')
+      expect(recorded[0].token).toBe(BRIDGE_TOKEN)
+      expect(recorded[0].cookie).toBeUndefined()
+      expect(recorded[0].body).toEqual({ url: 'https://x.com/KOF97AI', background: true })
+
+      // 2. Repeating shows duplicate account monitor toast.
+      await resetObservedToasts(page)
+      await page.click('#profile-more-btn')
+      await page.waitForSelector('#profile-more-menu [data-omnimux-share-inspiration="1"]')
+      await page.click('#profile-more-menu [data-omnimux-share-inspiration="1"]')
+      await waitForToast(page, '该账号已在账号监控中', 'profile-more-menu')
+
+      // 3. Pinned tweet More menu and sidebar More menu MUST NOT receive OmniMux item.
+      await page.click('#tweet-more-btn')
+      await page.waitForSelector('#tweet-more-menu')
+      expect(await page.locator('#tweet-more-menu [data-omnimux-share-inspiration="1"]').count()).toBe(0)
+      await page.keyboard.press('Escape')
+
+      await page.click('#sidebar-more-btn')
+      await page.waitForSelector('#sidebar-more-menu')
+      expect(await page.locator('#sidebar-more-menu [data-omnimux-share-inspiration="1"]').count()).toBe(0)
+      await page.keyboard.press('Escape')
+
+      // 4. Pinned tweet Share menu still saves via /capture above 添加到书签文件夹.
+      await resetObservedToasts(page)
+      await page.click('#tweet-share-btn')
+      await page.waitForSelector('#pinned-share-menu [data-omnimux-share-inspiration="1"]')
+      const pinnedShareLabels = await page.locator('#pinned-share-menu [role="menuitem"]').allInnerTexts()
+      expect(pinnedShareLabels.map((s) => s.trim())).toEqual([
+        '通过聊天发送',
+        '复制链接',
+        '加入灵感库',
+        '添加到书签文件夹',
+      ])
+      await page.click('#pinned-share-menu [data-omnimux-share-inspiration="1"]')
+      await waitForToast(page, '已加入灵感库', 'pinned-share-menu')
+      const pinnedCapture = recorded.filter((r) => r.path === '/omnimux/inspiration/local/capture')
+      expect(pinnedCapture).toHaveLength(1)
+      expect(pinnedCapture[0].body.source_url).toBe(`https://x.com/KOF97AI/status/${PHOTO_TWEET_ID}`)
     } finally {
       await context.close()
       hostServer.close()

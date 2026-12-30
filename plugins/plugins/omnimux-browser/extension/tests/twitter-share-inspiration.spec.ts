@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @vitest-environment-options { "url": "https://x.com/home" }
 /**
  * Unit tests for X/Twitter share menu injection, modern XDS extraction, and
  * background inspiration save routing.
@@ -10,17 +11,26 @@ import { extractTweetCapture } from '../src/content/twitter-capture/extractor.ts
 import { extractTweetIdAndUrl } from '../src/content/twitter-velocity/extractor.ts'
 import {
   SHARE_INSPIRATION_ATTR,
+  classifyXMenu,
   findBookmarkFolderMenuItem,
   injectShareMenuItem,
+  isProfileMoreMenu,
   isTweetShareMenu,
   resolveOwningTweetFromMenu,
 } from '../src/content/twitter-share-menu/menu.ts'
-import { extractTweetForShareMenu } from '../src/content/twitter-share-menu/extract.ts'
+import { initTwitterShareMenu } from '../src/content/twitter-share-menu/index.ts'
+import { extractProfileForMoreMenu, extractTweetForShareMenu } from '../src/content/twitter-share-menu/extract.ts'
 import { outcomeToastText, shareMenuCopy } from '../src/content/twitter-share-menu/copy.ts'
 import {
+  RIVAL_ACCOUNTS_PATH,
+  X_PROFILE_TO_ACCOUNT_MONITOR_MESSAGE,
   X_SHARE_TO_INSPIRATION_MESSAGE,
+  canonicalizeXProfileUrl,
+  readXProfileMonitorPayload,
   readXShareTweetPayload,
+  saveXProfileToHost,
   saveXTweetToHost,
+  type XProfileSaveDeps,
   type XShareSaveDeps,
   type XShareTweetPayload,
 } from '../src/background/x-share-save.ts'
@@ -488,5 +498,288 @@ describe('saveXTweetToHost routing and errors', () => {
     }, mixed.deps)
     expect(mixedRes).toEqual({ ok: true, code: 'saved' })
     expect(mixed.calls[0].url).toBe('http://127.0.0.1:43123/omnimux/inspiration/local/import-url')
+  })
+})
+
+function profileMoreMenuHtml(opts: {
+  id?: string
+  labelledBy?: string
+  handle?: string
+} = {}): string {
+  const id = opts.id ?? 'profile-more-menu'
+  const handle = opts.handle ?? 'KOF97AI'
+  const labelledBy = opts.labelledBy ? ` aria-labelledby="${opts.labelledBy}"` : ''
+  return `<div role="menu" id="${id}"${labelledBy} data-slot="xds-menu-content">
+    <div class="min-h-0 overflow-y-auto p-1">
+      <div><div role="menuitem" tabindex="0" data-slot="xds-menu-item"><span class="relative shrink-0"><svg data-icon="icon-info" viewBox="0 0 24 24"></svg></span><div class="relative min-w-0 flex-1">关于此账号</div></div></div>
+      <div><div role="menuitem" tabindex="-1" data-slot="xds-menu-item"><div class="relative min-w-0 flex-1">从列表中添加/移除</div></div></div>
+      <div><div role="menuitem" tabindex="-1" data-slot="xds-menu-item"><div class="relative min-w-0 flex-1">查看列表</div></div></div>
+      <div><div role="menuitem" tabindex="-1" data-slot="xds-menu-item"><span class="relative shrink-0"><svg data-icon="icon-chat" viewBox="0 0 24 24"></svg></span><div class="relative min-w-0 flex-1">通过聊天发送</div></div></div>
+      <div><div role="menuitem" tabindex="-1" data-slot="xds-menu-item"><span class="relative shrink-0"><svg data-icon="icon-link" viewBox="0 0 24 24"></svg></span><div class="relative min-w-0 flex-1">复制链接到个人资料</div></div></div>
+      <div><div role="menuitem" tabindex="-1" data-slot="xds-menu-item"><span class="relative shrink-0"><svg viewBox="0 0 24 24"><use href="#icon-share-ios"></use></svg></span><div class="relative min-w-0 flex-1">分享 @${handle}，通过...</div></div></div>
+      <div><div role="menuitem" tabindex="-1" data-slot="xds-menu-item"><div class="relative min-w-0 flex-1">关闭转帖</div></div></div>
+      <div><div role="menuitem" tabindex="-1" data-slot="xds-menu-item"><div class="relative min-w-0 flex-1">隐藏 @${handle}</div></div></div>
+      <div><div role="menuitem" tabindex="-1" data-slot="xds-menu-item"><div class="relative min-w-0 flex-1">屏蔽 @${handle}</div></div></div>
+      <div><div role="menuitem" tabindex="-1" data-slot="xds-menu-item"><div class="relative min-w-0 flex-1">举报 @${handle}</div></div></div>
+    </div>
+  </div>`
+}
+
+function makeProfileDeps(overrides: Partial<XProfileSaveDeps> = {}): {
+  deps: XProfileSaveDeps
+  calls: Array<{ url: string; method: string; credentials: RequestCredentials | undefined; headers: Headers; body: Record<string, unknown> }>
+} {
+  const calls: Array<{ url: string; method: string; credentials: RequestCredentials | undefined; headers: Headers; body: Record<string, unknown> }> = []
+  const deps: XProfileSaveDeps = {
+    resolveHostBase: vi.fn(async () => 'http://127.0.0.1:43123'),
+    clearCachedHostBase: vi.fn(),
+    getBridgeToken: vi.fn(async () => 'bridge-secret-token'),
+    fetchImpl: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers)
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {}
+      calls.push({ url: String(input), method: init?.method ?? 'GET', credentials: init?.credentials, headers, body })
+      return new Response(JSON.stringify({ data: { handle: '@KOF97AI', platform: 'x' }, job: 'running' }), {
+        status: 201,
+        headers: { 'content-type': 'application/json' },
+      })
+    }) as typeof fetch,
+    ...overrides,
+  }
+  return { deps, calls }
+}
+
+describe('X profile More menu routes to account monitor', () => {
+  it('classifies zh-CN, en, zh-TW, ja, userActions, and icon-link+@handle profile More menus as profile-more and never tweet-share', () => {
+    document.body.innerHTML = `
+      ${profileMoreMenuHtml({ id: 'zh-cn', handle: 'KOF97AI' })}
+      <div role="menu" id="en"><div role="menuitem">About this account</div><div role="menuitem">Copy link to profile</div><div role="menuitem">Share @KOF97AI via...</div></div>
+      <div role="menu" id="zh-tw"><div role="menuitem">關於此帳號</div><div role="menuitem">複製個人檔案連結</div><div role="menuitem">關閉轉貼</div></div>
+      <div role="menu" id="ja"><div role="menuitem">このアカウントについて</div><div role="menuitem">プロフィールへのリンクをコピー</div><div role="menuitem">@KOF97AIさんを共有</div></div>
+      <button id="user-actions" data-testid="userActions" aria-haspopup="menu"></button>
+      <div role="menu" id="by-trigger" aria-labelledby="user-actions"><div role="menuitem">Action A</div></div>
+      <div role="menu" id="by-structure"><div role="menuitem"><svg data-icon="icon-link"></svg>Link</div><div role="menuitem">Block @KOF97AI</div></div>
+    `
+    for (const id of ['zh-cn', 'en', 'zh-tw', 'ja', 'by-trigger', 'by-structure']) {
+      const menu = document.getElementById(id)!
+      expect(isProfileMoreMenu(menu, null, document), id).toBe(true)
+      expect(isTweetShareMenu(menu, null, document), id).toBe(false)
+      expect(classifyXMenu(menu, null, null, document), id).toBe('profile-more')
+    }
+  })
+
+  it('rejects tweet More (including with @handle on profile page), sidebar More, account switcher, and List Share menus', () => {
+    document.body.innerHTML = `
+      <article id="pinned">
+        <button id="tweet-more-trigger" aria-haspopup="menu"></button>
+      </article>
+      <div role="menu" id="tweet-more" aria-labelledby="tweet-more-trigger">
+        <div role="menuitem">不感兴趣</div>
+        <div role="menuitem">从列表中添加/移除 @KOF97AI</div>
+        <div role="menuitem">隐藏 @KOF97AI</div>
+        <div role="menuitem">屏蔽 @KOF97AI</div>
+        <div role="menuitem">举报 @KOF97AI</div>
+      </div>
+      <div role="menu" id="tweet-more-copy-link" aria-labelledby="tweet-more-trigger">
+        <div role="menuitem"><svg data-icon="icon-link"></svg>复制链接到个人资料</div>
+        <div role="menuitem">屏蔽 @KOF97AI</div>
+      </div>
+      <div role="menu" id="sidebar-more">
+        <div role="menuitem">设置与隐私</div>
+        <div role="menuitem">创作者工作室</div>
+      </div>
+      <div role="menu" id="account-switcher">
+        <div role="menuitem">添加现有账号</div>
+        <div role="menuitem">退出登录 @KOF97AI</div>
+      </div>
+      <div role="menu" id="list-share">
+        <div role="menuitem"><svg data-icon="icon-link"></svg>复制链接到列表</div>
+        <div role="menuitem">通过聊天发送</div>
+      </div>
+    `
+    for (const id of ['tweet-more', 'tweet-more-copy-link', 'sidebar-more', 'account-switcher']) {
+      const menu = document.getElementById(id)!
+      expect(isProfileMoreMenu(menu, null, document), id).toBe(false)
+      expect(classifyXMenu(menu, null, null, document), id).toBeNull()
+    }
+    const listShare = document.getElementById('list-share')!
+    expect(isProfileMoreMenu(listShare, null, document)).toBe(false)
+  })
+
+  it('extracts profile handle from menu or sub-tab URL and rejects non-profile inputs', () => {
+    document.body.innerHTML = profileMoreMenuHtml({ handle: 'KOF97AI' })
+    const menu = document.getElementById('profile-more-menu')!
+    for (const tab of ['', '/with_replies', '/highlights', '/articles', '/media', '/likes']) {
+      expect(extractProfileForMoreMenu(menu, `https://x.com/KOF97AI${tab}`)).toEqual({
+        url: 'https://x.com/KOF97AI',
+        handle: 'KOF97AI',
+      })
+    }
+
+    document.body.innerHTML = '<div role="menu" id="no-handle"><div role="menuitem">关于此账号</div><div role="menuitem">复制链接到个人资料</div></div>'
+    const noHandleMenu = document.getElementById('no-handle')!
+    expect(extractProfileForMoreMenu(noHandleMenu, 'https://x.com/KOF97AI/media')).toEqual({
+      url: 'https://x.com/KOF97AI',
+      handle: 'KOF97AI',
+    })
+    expect(extractProfileForMoreMenu(noHandleMenu, 'https://x.com/KOF97AI/status/2137494587354874351')).toBeNull()
+
+    expect(canonicalizeXProfileUrl('https://twitter.com/@KOF97AI/with_replies')).toEqual({
+      url: 'https://x.com/KOF97AI',
+      handle: 'KOF97AI',
+    })
+    for (const bad of [
+      'https://x.com/alice/status/2137494587354874351',
+      'https://x.com/home',
+      'https://x.com/explore',
+      'https://x.com/settings',
+      'https://x.com/i',
+      'https://evil.example/KOF97AI',
+      'javascript:alert(1)',
+    ]) {
+      expect(canonicalizeXProfileUrl(bad), bad).toBeNull()
+      expect(readXProfileMonitorPayload({ type: X_PROFILE_TO_ACCOUNT_MONITOR_MESSAGE, payload: { url: bad, handle: 'KOF97AI' } }), bad).toBeNull()
+    }
+  })
+
+  it('saveXProfileToHost posts strictly to rival-accounts without ever touching inspiration endpoints', async () => {
+    const { deps, calls } = makeProfileDeps()
+    const saved = await saveXProfileToHost({ url: 'https://x.com/KOF97AI', handle: 'KOF97AI' }, deps)
+    expect(saved).toEqual({ ok: true, code: 'saved', target: 'account', handle: '@KOF97AI' })
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toBe(`http://127.0.0.1:43123${RIVAL_ACCOUNTS_PATH}`)
+    expect(calls[0].method).toBe('POST')
+    expect(calls[0].credentials).toBe('omit')
+    expect(calls[0].headers.get('X-OmniMux-Bridge-Token')).toBe('bridge-secret-token')
+    expect(calls[0].body).toEqual({ url: 'https://x.com/KOF97AI', background: true })
+
+    // Duplicate 200 and 409 both map to duplicate without falling back.
+    const dup200 = makeProfileDeps({
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ data: { handle: '@KOF97AI' }, existing: true, is_duplicate: true }), { status: 200 })) as typeof fetch,
+    })
+    expect(await saveXProfileToHost({ url: 'https://x.com/KOF97AI', handle: 'KOF97AI' }, dup200.deps))
+      .toEqual({ ok: true, code: 'duplicate', target: 'account', handle: '@KOF97AI' })
+
+    const dup409 = makeProfileDeps({
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ data: { handle: '@KOF97AI' }, is_duplicate: true }), { status: 409 })) as typeof fetch,
+    })
+    expect(await saveXProfileToHost({ url: 'https://x.com/KOF97AI', handle: 'KOF97AI' }, dup409.deps))
+      .toEqual({ ok: true, code: 'duplicate', target: 'account', handle: '@KOF97AI' })
+
+    // 422 rejection MUST stay failed and NEVER fall back to inspiration library.
+    const rejected422 = makeProfileDeps()
+    rejected422.deps.fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      rejected422.calls.push({ url: String(input), method: init?.method ?? 'GET', credentials: init?.credentials, headers: new Headers(init?.headers), body: {} })
+      return new Response(JSON.stringify({ error: 'identity unresolved' }), { status: 422 })
+    }) as typeof fetch
+    expect(await saveXProfileToHost({ url: 'https://x.com/KOF97AI', handle: 'KOF97AI' }, rejected422.deps))
+      .toEqual({ ok: false, code: 'rejected', detail: 'identity unresolved', target: 'account' })
+    expect(rejected422.calls).toHaveLength(1)
+    expect(rejected422.calls[0].url).toContain(RIVAL_ACCOUNTS_PATH)
+
+    // 431, 401/403, offline, and dead-cache reconnect.
+    const overflow = makeProfileDeps({ fetchImpl: vi.fn(async () => new Response('', { status: 431 })) as typeof fetch })
+    expect(await saveXProfileToHost({ url: 'https://x.com/KOF97AI', handle: 'KOF97AI' }, overflow.deps))
+      .toEqual({ ok: false, code: 'header-overflow', target: 'account' })
+
+    const unauth = makeProfileDeps({ fetchImpl: vi.fn(async () => new Response('', { status: 401 })) as typeof fetch })
+    expect(await saveXProfileToHost({ url: 'https://x.com/KOF97AI', handle: 'KOF97AI' }, unauth.deps))
+      .toEqual({ ok: false, code: 'unauthorized', target: 'account' })
+
+    const offline = makeProfileDeps({ resolveHostBase: vi.fn(async () => null) })
+    expect(await saveXProfileToHost({ url: 'https://x.com/KOF97AI', handle: 'KOF97AI' }, offline.deps))
+      .toEqual({ ok: false, code: 'unreachable', target: 'account' })
+
+    const clearCachedHostBase = vi.fn()
+    const recoveredUrls: string[] = []
+    const recovered = makeProfileDeps({
+      clearCachedHostBase,
+      resolveHostBase: vi.fn(async (opts?: { forceProbe?: boolean }) =>
+        opts?.forceProbe ? 'http://127.0.0.1:43199' : 'http://127.0.0.1:43100',
+      ),
+      fetchImpl: vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        recoveredUrls.push(url)
+        if (url.includes(':43100')) throw new TypeError('Failed to fetch')
+        return new Response(JSON.stringify({ data: { handle: '@KOF97AI' } }), { status: 201 })
+      }) as typeof fetch,
+    })
+    expect(await saveXProfileToHost({ url: 'https://x.com/KOF97AI', handle: 'KOF97AI' }, recovered.deps))
+      .toEqual({ ok: true, code: 'saved', target: 'account', handle: '@KOF97AI' })
+    expect(clearCachedHostBase).toHaveBeenCalledTimes(1)
+    expect(recoveredUrls).toEqual([
+      `http://127.0.0.1:43100${RIVAL_ACCOUNTS_PATH}`,
+      `http://127.0.0.1:43199${RIVAL_ACCOUNTS_PATH}`,
+    ])
+  })
+
+  it('maps account-monitor toast copy in zh and en without middle dots', () => {
+    const zh = shareMenuCopy('zh')
+    const en = shareMenuCopy('en')
+    expect(outcomeToastText({ ok: true, code: 'saved', target: 'account', handle: '@KOF97AI' }, zh)).toBe('已加入账号监控：@KOF97AI')
+    expect(outcomeToastText({ ok: true, code: 'saved', target: 'account', handle: 'KOF97AI' }, en)).toBe('Added to account monitor: @KOF97AI')
+    expect(outcomeToastText({ ok: true, code: 'saved', target: 'account' }, zh)).toBe('已加入账号监控')
+    expect(outcomeToastText({ ok: true, code: 'duplicate', target: 'account' }, zh)).toBe('该账号已在账号监控中')
+    expect(outcomeToastText({ ok: true, code: 'duplicate', target: 'account' }, en)).toBe('Already in account monitor')
+    expect(outcomeToastText({ ok: false, code: 'invalid-request', target: 'account' }, zh)).toBe('无法识别当前账号主页链接')
+    expect(outcomeToastText({ ok: false, code: 'unreachable', target: 'account' }, zh)).toBe('未连接 OmniMux，请先启动桌面端')
+    expect(outcomeToastText({ ok: false, code: 'unauthorized', target: 'account' }, zh)).toBe('未完成配对，请先打开扩展侧边栏连接 OmniMux')
+    expect(outcomeToastText({ ok: false, code: 'header-overflow', target: 'account' }, zh)).toContain('127.0.0.1')
+    expect(outcomeToastText({ ok: false, code: 'timeout', target: 'account' }, zh)).toBe('OmniMux 响应超时，请稍后重试')
+    expect(outcomeToastText({ ok: false, code: 'rejected', target: 'account' }, zh)).toBe('加入账号监控失败，请重试')
+    expect(outcomeToastText({ ok: false, code: 'rejected', target: 'account' }, en)).toBe('Failed to add account. Try again.')
+  })
+
+  it('dispatches DSH_X_PROFILE_TO_ACCOUNT_MONITOR even immediately after clicking a tweet share button', async () => {
+    window.history.pushState({}, '', '/KOF97AI')
+    document.documentElement.lang = 'zh-CN'
+    document.body.innerHTML = `
+      <article id="pinned">
+        <a href="/KOF97AI/status/2137494587354874351">1h</a>
+        <button id="tweet-share" data-engagement-action="share" aria-label="分享">分享</button>
+      </article>
+      <button id="profile-more-btn" data-testid="userActions" aria-haspopup="menu">...</button>
+    `
+    const sent: Array<Record<string, unknown>> = []
+    const globalChrome = globalThis as typeof globalThis & { chrome?: unknown }
+    const prevChrome = globalChrome.chrome
+    const sendMessage = vi.fn(async (msg: Record<string, unknown>) => {
+      sent.push(msg)
+      return { ok: true, result: { ok: true, code: 'saved', target: 'account', handle: '@KOF97AI' } }
+    })
+    globalChrome.chrome = {
+      runtime: {
+        id: 'test-ext-id',
+        sendMessage: sendMessage as unknown as typeof chrome.runtime.sendMessage,
+      },
+    }
+
+    const handle = initTwitterShareMenu(document)
+    try {
+      // Simulate user clicking a tweet share button right before opening the profile More menu.
+      document.getElementById('tweet-share')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+      document.getElementById('tweet-share')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+
+      const wrap = document.createElement('div')
+      wrap.innerHTML = profileMoreMenuHtml({ id: 'profile-menu-open', handle: 'KOF97AI' })
+      const menu = wrap.firstElementChild as HTMLElement
+      document.body.appendChild(wrap)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+
+      const injected = menu.querySelector<HTMLElement>(`[${SHARE_INSPIRATION_ATTR}="1"]`)
+      expect(injected).not.toBeNull()
+      injected!.click()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+
+      expect(sent).toEqual([
+        {
+          type: X_PROFILE_TO_ACCOUNT_MONITOR_MESSAGE,
+          payload: { url: 'https://x.com/KOF97AI', handle: 'KOF97AI' },
+        },
+      ])
+      expect(document.getElementById('omnimux-x-share-toast')?.textContent).toBe('已加入账号监控：@KOF97AI')
+    } finally {
+      handle?.dispose()
+      globalChrome.chrome = prevChrome
+    }
   })
 })

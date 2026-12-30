@@ -17,6 +17,12 @@ export interface ShareMenuCopy {
   saved: string
   duplicate: string
   noTweet: string
+  accountSaving: string
+  accountSaved: string
+  accountHandleSep: string
+  accountDuplicate: string
+  noAccount: string
+  accountFailed: string
   unreachable: string
   unauthorized: string
   headerOverflow: string
@@ -30,6 +36,12 @@ const COPY_ZH: ShareMenuCopy = {
   saved: '已加入灵感库',
   duplicate: '已在灵感库中',
   noTweet: '无法识别当前帖子链接',
+  accountSaving: '正在加入账号监控…',
+  accountSaved: '已加入账号监控',
+  accountHandleSep: '：',
+  accountDuplicate: '该账号已在账号监控中',
+  noAccount: '无法识别当前账号主页链接',
+  accountFailed: '加入账号监控失败，请重试',
   unreachable: '未连接 OmniMux，请先启动桌面端',
   unauthorized: '未完成配对，请先打开扩展侧边栏连接 OmniMux',
   headerOverflow: '保存失败：本机请求头超限，请清理 127.0.0.1 站点数据后重试',
@@ -43,6 +55,12 @@ const COPY_EN: ShareMenuCopy = {
   saved: 'Added to Inspiration',
   duplicate: 'Already in Inspiration',
   noTweet: 'Could not read this post',
+  accountSaving: 'Adding to account monitor…',
+  accountSaved: 'Added to account monitor',
+  accountHandleSep: ': ',
+  accountDuplicate: 'Already in account monitor',
+  noAccount: 'Could not identify this profile',
+  accountFailed: 'Failed to add account. Try again.',
   unreachable: 'OmniMux is not running. Start the desktop app and retry.',
   unauthorized: 'Not paired yet. Open the OmniMux side panel to connect.',
   headerOverflow: 'Failed to save: too many cookies on 127.0.0.1. Clear site data and retry.',
@@ -64,6 +82,31 @@ export function shareMenuCopy(locale?: ShareMenuLocale): ShareMenuCopy {
 
 /** Map a worker outcome to the exact toast copy shown to the user. */
 export function outcomeToastText(outcome: XShareSaveOutcome, copy: ShareMenuCopy): string {
+  if (outcome.target === 'account') {
+    if (outcome.ok) {
+      if (outcome.code === 'duplicate') return copy.accountDuplicate
+      const bareHandle = typeof outcome.handle === 'string'
+        ? outcome.handle.trim().replace(/^@+/, '')
+        : ''
+      return bareHandle === ''
+        ? copy.accountSaved
+        : `${copy.accountSaved}${copy.accountHandleSep}@${bareHandle}`
+    }
+    switch (outcome.code) {
+      case 'invalid-request':
+        return copy.noAccount
+      case 'unreachable':
+        return copy.unreachable
+      case 'unauthorized':
+        return copy.unauthorized
+      case 'header-overflow':
+        return copy.headerOverflow
+      case 'timeout':
+        return copy.timeout
+      default:
+        return copy.accountFailed
+    }
+  }
   if (outcome.ok) {
     return outcome.code === 'duplicate' ? copy.duplicate : copy.saved
   }
