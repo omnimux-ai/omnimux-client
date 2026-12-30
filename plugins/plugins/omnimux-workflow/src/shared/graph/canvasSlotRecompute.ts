@@ -408,6 +408,7 @@ function readManagedVideoDraft(node: CanvasNode, directory: CapabilityCatalog | 
 const EXPLICIT_TOOL_NO_AUTO_ADAPT_ORIGINS: ReadonlySet<string> = new Set([
   'video_element_replace',
   'video_motion_transfer',
+  'video_reshoot',
 ]);
 
 /** Initialize unspecified choices only; supply changes cannot replace a saved creative choice. */
