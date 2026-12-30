@@ -11,9 +11,11 @@ const script = fileURLToPath(new URL('./release-loopback-drill.mjs', import.meta
 
 function makeRealFixtureDir(version) {
   const dir = mkdtempSync(join(tmpdir(), 'omnimux-drill-fixture-'))
+  const payload = Buffer.alloc(2560, 0x41)
+  payload.write(`fixture-dmg-${version}`, 0, 'utf8')
   const trailer = Buffer.alloc(512, 0)
   trailer.write('koly', 0, 'ascii')
-  const dmg = Buffer.concat([Buffer.from(`fixture-dmg-${version}`), trailer])
+  const dmg = Buffer.concat([payload, trailer])
   const exe = Buffer.alloc(128, 0)
   exe.write('MZ', 0, 'ascii')
   exe.writeUInt32LE(0x40, 0x3c)

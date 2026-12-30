@@ -33,9 +33,11 @@ function makeTmp(prefix) {
 
 function makeArtifacts(version, marker = 'v1') {
   const dir = makeTmp(`omnimux-ctl-artifacts-${version}-`)
+  const payload = Buffer.alloc(2560, 0x41)
+  payload.write(`dmg-${version}-${marker}`, 0, 'utf8')
   const trailer = Buffer.alloc(512, 0)
   trailer.write('koly', 0, 'ascii')
-  const dmg = Buffer.concat([Buffer.from(`dmg-${version}-${marker}`), trailer])
+  const dmg = Buffer.concat([payload, trailer])
   const exe = Buffer.alloc(128, 0)
   exe.write('MZ', 0, 'ascii')
   exe.writeUInt32LE(0x40, 0x3c)
@@ -170,6 +172,15 @@ test('candidate ledger enforces immutability, qualification, beta-before-stable,
     ...liveV2,
     version: '2.0.44',
     rollout: { percentage: 100, salt: '2.0.44-stable' },
+    artifacts: Object.fromEntries(
+      Object.entries(liveV2.artifacts).map(([platform, entry]) => [
+        platform,
+        {
+          ...entry,
+          url: entry.url.replaceAll('/releases/v2.0.45/', '/releases/v2.0.44/').replaceAll('2.0.45', '2.0.44'),
+        },
+      ]),
+    ),
   }, null, 2)}\n`
   writeFileSync(join(snapV2Dir, 'stable.json'), oldManifest)
   writeFileSync(
@@ -372,7 +383,8 @@ test('planPromote captures raw signed snapshot for stop-bleed, parses Markdown n
 
     // Rollout dry-run must forward --min-supported-version, --urgency, and --key-id.
     const liveV2Path = join(makeTmp('omnimux-live-fwd-'), 'stable.json')
-    writeFileSync(liveV2Path, makeLiveV2Raw(baseUrl, '2.0.45', 10))
+    const stagedStableV2 = JSON.parse(readFileSync(stablePlan.plan.stagedFiles.v2, 'utf8'))
+    writeFileSync(liveV2Path, `${JSON.stringify({ ...stagedStableV2, rollout: { percentage: 10, salt: '2.0.45-stable' } }, null, 2)}\n`)
     const rolloutPlan = await planRollout({
       version: '2.0.45',
       channel: 'stable',

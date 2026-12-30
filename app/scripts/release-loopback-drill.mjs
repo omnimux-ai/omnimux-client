@@ -40,9 +40,10 @@ import {
 
 const DRILL_ORIGIN = 'https://dl.omnimux.ai'
 
-/** Minimal synthetic DMG buffer carrying a valid 512-byte `koly` trailer. */
+/** Minimal synthetic DMG buffer (>3 KiB) carrying a valid 512-byte `koly` trailer so Range downloads trigger. */
 function syntheticDmgBuffer(tag) {
-  const payload = Buffer.from(`omnimux-drill-dmg:${tag}\n`, 'utf8')
+  const payload = Buffer.alloc(2560, 0x41)
+  payload.write(`omnimux-drill-dmg:${tag}\n`, 0, 'utf8')
   const trailer = Buffer.alloc(512, 0)
   trailer.write('koly', 0, 'ascii')
   return Buffer.concat([payload, trailer])
@@ -183,10 +184,12 @@ export async function runReleaseLoopbackDrill(options = {}) {
         'content-type': entry.contentType,
         'accept-ranges': 'bytes',
         'cache-control': 'no-store',
+        ...(entry.etag ? { etag: entry.etag } : {}),
       }
       const rangeHeader = req.headers.range
-      if (typeof rangeHeader === 'string' && /^bytes=(\d+)-(\d*)$/u.test(rangeHeader)) {
-        rangeRequestsServed += 1
+      const ifRange = req.headers['if-range']
+      const ifRangeMatches = !ifRange || !entry.etag || ifRange === entry.etag
+      if (ifRangeMatches && typeof rangeHeader === 'string' && /^bytes=(\d+)-(\d*)$/u.test(rangeHeader)) {
         const [, rawStart, rawEnd] = /^bytes=(\d+)-(\d*)$/u.exec(rangeHeader)
         const start = Number(rawStart)
         const end = rawEnd === '' ? body.length - 1 : Math.min(Number(rawEnd), body.length - 1)
@@ -195,6 +198,7 @@ export async function runReleaseLoopbackDrill(options = {}) {
           res.end()
           return
         }
+        rangeRequestsServed += 1
         const slice = body.subarray(start, end + 1)
         res.writeHead(206, {
           ...headers,
@@ -235,9 +239,21 @@ export async function runReleaseLoopbackDrill(options = {}) {
     }
 
     const serveVersionArtifacts = (version, staged) => {
-      routes.set(`/releases/v${version}/${staged.names.arm64}`, { body: staged.buffers.arm64, contentType: 'application/octet-stream' })
-      routes.set(`/releases/v${version}/${staged.names.x64}`, { body: staged.buffers.x64, contentType: 'application/octet-stream' })
-      routes.set(`/releases/v${version}/${staged.names.win}`, { body: staged.buffers.win, contentType: 'application/octet-stream' })
+      routes.set(`/releases/v${version}/${staged.names.arm64}`, {
+        body: staged.buffers.arm64,
+        contentType: 'application/octet-stream',
+        etag: `"${sha256Hex(staged.buffers.arm64)}"`,
+      })
+      routes.set(`/releases/v${version}/${staged.names.x64}`, {
+        body: staged.buffers.x64,
+        contentType: 'application/octet-stream',
+        etag: `"${sha256Hex(staged.buffers.x64)}"`,
+      })
+      routes.set(`/releases/v${version}/${staged.names.win}`, {
+        body: staged.buffers.win,
+        contentType: 'application/octet-stream',
+        etag: `"${sha256Hex(staged.buffers.win)}"`,
+      })
     }
 
     const runScenario = async (id, fn) => {
@@ -341,6 +357,7 @@ export async function runReleaseLoopbackDrill(options = {}) {
 
       const destPath = join(downloadsDir, stagedV1.names.arm64)
       const rangeBefore = rangeRequestsServed
+      const chunkBytes = Math.max(1024, Math.ceil(betaCheck.artifact.size / 3))
       await downloadOmniMuxArtifact({
         url: betaCheck.artifact.url,
         platform: 'darwin',
@@ -348,7 +365,7 @@ export async function runReleaseLoopbackDrill(options = {}) {
         expectedSha256: betaCheck.artifact.sha256,
         expectedSize: betaCheck.artifact.size,
         request: loopbackArtifactFetch,
-        parallel: { minBytes: 128, chunkBytes: 256, concurrency: 2 },
+        parallel: { minBytes: 1024, chunkBytes, concurrency: 2 },
       })
       assert.ok(rangeRequestsServed > rangeBefore, 'expected HTTP 206 Range download requests to be exercised')
       assert.equal(sha256Hex(readFileSync(destPath)), betaCheck.artifact.sha256)
