@@ -720,13 +720,22 @@ body[data-ds-dark-theme] .omx-avatar[data-color='cobalt'] { --omx-wool-filter: u
 body[data-ds-dark-theme] .omx-avatar {
   --omx-wool-filter: url(#omx-wool-dark-green);
 }
-.omx-avatar[data-color='yellow'],
-.omx-avatar[data-color='aurora'],
+.omx-avatar[data-color='violet'],
+.omx-avatar[data-color='orange'],
+.omx-avatar[data-color='green'],
 .omx-avatar[data-color='cyan'],
+.omx-avatar[data-color='red'],
+.omx-avatar[data-color='yellow'],
+.omx-avatar[data-color='brown'],
+.omx-avatar[data-color='gray'],
+.omx-avatar[data-color='aurora'],
+.omx-avatar[data-color='graphite'],
+.omx-avatar[data-color='rose'],
 .omx-avatar[data-color='sky'],
+.omx-avatar[data-color='tangerine'],
 body[data-ds-dark-theme] .omx-avatar[data-color='black'],
 body[data-ds-dark-theme] .omx-avatar[data-color='charcoal'],
-body[data-ds-dark-theme] .omx-avatar[data-color='graphite'] {
+body[data-ds-dark-theme] .omx-avatar[data-color='cobalt'] {
   --omx-wool-eye-fill: url(#omx-wool-button-dark);
   --omx-wool-eye-stroke: var(--dsw-static-neutral-850);
   --omx-wool-eye-shadow: color-mix(in srgb, var(--dsw-static-neutral-00) 38%, transparent);
@@ -836,8 +845,6 @@ body[data-ds-dark-theme] .omx-avatar .av-rig {
   animation: omx-wool-shake 0.54s ease-in-out 1;
 }
 .omx-avatar[data-state='stopped']:not([data-compact='true']) {
-  --omx-wool-eye-stroke: var(--dsw-static-neutral-00);
-  --omx-wool-eye-shadow: color-mix(in srgb, var(--dsw-static-neutral-850) 48%, transparent);
   opacity: 0.78;
 }
 .omx-avatar.is-squish:not([data-compact='true']) .av-rig {

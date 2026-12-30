@@ -268,3 +268,54 @@ test('AvatarPicker renders 4 core silhouettes and shuffle without prop tabs', ()
     assert.ok(html.includes(label), `missing ${label}`)
   }
 })
+
+test('every color x theme wool face maintains >= 3.5 button-eye contrast and stopped does not override eye stroke', () => {
+  const css = readFileSync(join(here, 'styles.css'), 'utf8')
+  const stoppedRule = css.match(/\.omx-avatar\[data-state='stopped'\]:not\(\[data-compact='true'\]\)\s*\{[^}]+\}/)?.[0] ?? ''
+  assert.equal(stoppedRule.includes('--omx-wool-eye-stroke'), false, 'stopped must preserve color-matched eye stroke')
+  assert.equal(stoppedRule.includes('--omx-wool-eye-shadow'), false, 'stopped must preserve color-matched eye shadow')
+
+  const dom = new JSDOM('<!doctype html><body></body>')
+  try {
+    const doc = dom.window.document
+    const stop = ensureWoolFilterDefs(doc, { managed: true })
+    const srgbToLin = (v) => {
+      const c = v / 255
+      return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+    }
+    const lum = ([r, g, b]) => 0.2126 * srgbToLin(r) + 0.7152 * srgbToLin(g) + 0.0722 * srgbToLin(b)
+    const contrast = (a, b) => {
+      const la = lum(a)
+      const lb = lum(b)
+      return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+    }
+    const darkBlock = css.match(/([^{}]+)\{[^}]*--omx-wool-eye-fill:\s*url\(#omx-wool-button-dark\)/)?.[1] ?? ''
+    const cream = [247, 238, 219]
+    const darkEye = [53, 47, 55]
+
+    for (const theme of ['light', 'dark']) {
+      for (const color of DEFAULT_BOT_COLORS) {
+        const filter = doc.getElementById(`omx-wool-${theme}-${color}`)
+        assert.ok(filter, `missing filter ${theme}/${color}`)
+        const rs = filter.querySelector('feFuncR').getAttribute('tableValues').split(' ').map(v => Number(v) * 255)
+        const gs = filter.querySelector('feFuncG').getAttribute('tableValues').split(' ').map(v => Number(v) * 255)
+        const bs = filter.querySelector('feFuncB').getAttribute('tableValues').split(' ').map(v => Number(v) * 255)
+        const pos = 0.619 * (rs.length - 1)
+        const idx = Math.min(rs.length - 2, Math.floor(pos))
+        const frac = pos - idx
+        const r = rs.at(idx) * (1 - frac) + rs.at(idx + 1) * frac
+        const g = gs.at(idx) * (1 - frac) + gs.at(idx + 1) * frac
+        const b = bs.at(idx) * (1 - frac) + bs.at(idx + 1) * frac
+        const usesDarkEye = theme === 'dark'
+          ? (darkBlock.includes(`body[data-ds-dark-theme] .omx-avatar[data-color='${color}']`)
+            || darkBlock.split(',').some(sel => sel.trim() === `.omx-avatar[data-color='${color}']`))
+          : darkBlock.split(',').some(sel => sel.trim() === `.omx-avatar[data-color='${color}']`)
+        const ratio = contrast([r, g, b], usesDarkEye ? darkEye : cream)
+        assert.ok(ratio >= 3.5, `${theme}/${color} (${usesDarkEye ? 'dark-eye' : 'cream-eye'}) contrast ${ratio.toFixed(2)} < 3.5`)
+      }
+    }
+    stop()
+  } finally {
+    dom.window.close()
+  }
+})

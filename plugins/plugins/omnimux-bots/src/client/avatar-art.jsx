@@ -180,17 +180,20 @@ export function BotAvatar({
     const prev = prevStateRef.current
     prevStateRef.current = botState
     if (compact || prev === botState) return
+    if (playTimerRef.current) {
+      clearTimeout(playTimerRef.current)
+      playTimerRef.current = null
+    }
     if ((botState === 'done' || botState === 'failed') && !prefersReducedMotion()) {
       setPlayOnce(true)
-      if (playTimerRef.current) clearTimeout(playTimerRef.current)
       playTimerRef.current = setTimeout(() => {
         playTimerRef.current = null
         setPlayOnce(false)
       }, 760)
-    } else if (playOnce) {
+    } else {
       setPlayOnce(false)
     }
-  }, [botState, compact, playOnce])
+  }, [botState, compact])
 
   const blinkVars = useMemo(() => {
     const hash = fnv1a32(String(bot?.id ?? woolVariant))
