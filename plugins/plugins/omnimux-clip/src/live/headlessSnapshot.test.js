@@ -14,8 +14,10 @@ import { createClipTools, registerClipTools } from '../tools.js'
 import { createClipCommandBroker } from './command-broker.js'
 import {
   collectVisibleMediaIdsAtTimes,
+  computeProjectDuration,
   computeSnapshotSampleTimes,
   createSnapshotSandboxServer,
+  sanitizeProjectForBrowser,
 } from './headlessSnapshot.js'
 
 const binding = { workspaceId: 'ws_snap_hl', nodeId: 'comp_snap', projectId: 'clip_node_snap_hl' }
@@ -276,6 +278,67 @@ describe('headless clip_snapshot helpers & sandbox server', () => {
     const travRes = await fetch(`http://127.0.0.1:${server.port}/tok12345/../media/0`)
     assert.equal(travRes.status, 403)
   })
+
+  it('returns 416 on suffix range requests for 0-byte media files', async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'clip-snap-empty-'))
+    const emptyPath = join(dir, 'empty.bin')
+    writeFileSync(emptyPath, Buffer.alloc(0))
+    const server = await createSnapshotSandboxServer({
+      bundleCode: 'window.__OK__ = true;',
+      payloadJson: JSON.stringify({ times: [0] }),
+      mediaFiles: [{ filePath: emptyPath, mimeType: 'application/octet-stream' }],
+      token: 'tokempty',
+    })
+    t.after(async () => {
+      await server.close()
+      rmSync(dir, { recursive: true, force: true })
+    })
+    const res = await fetch(`http://127.0.0.1:${server.port}/tokempty/media/0`, {
+      headers: { Range: 'bytes=-10' },
+    })
+    assert.equal(res.status, 416)
+    assert.equal(res.headers.get('content-range'), 'bytes */0')
+  })
+
+  it('strips locator fields in sanitizeProjectForBrowser and matches calculateProjectDuration scoping', () => {
+    const project = createNativeProject('p3', 'Duration And Sanitize')
+    project.sequences = [{ id: 'seq-1' }, { id: 'seq-2' }]
+    project.timeline.tracks = [{
+      id: 'v1',
+      name: 'V1',
+      type: 'video',
+      clips: [{ id: 'clip-1', mediaId: 'm1', startTime: -1, duration: 3, inPoint: 0, outPoint: 3 }],
+      transitions: [],
+    }]
+    project.adjustmentLayers = [{ id: 'adj-1', trackId: 'v1', startTime: 2, duration: 3 }]
+    project.nestedInstances = [
+      { id: 'clip-1', startTime: 0, duration: 6 },
+      { id: 'other-seq-clip', startTime: 0, duration: 99 },
+    ]
+    project.textClips = [{ id: 'txt-other', trackId: 'other-track', startTime: 0, duration: 50 }]
+    project.mediaLibrary.items = [{
+      id: 'm1',
+      name: 'safe.mp4',
+      type: 'video',
+      omnimuxSource: { url: '/secret' },
+      sourceRef: { kind: 'legacy', url: '/legacy' },
+      sourceFile: 'local.mp4',
+      copiedFrom: 'copy.mp4',
+      proxy: { url: '/proxy' },
+      path: 'raw.mp4',
+      url: 'https://example.invalid/a.mp4',
+      originalUrl: 'https://example.invalid/orig.mp4',
+      nativeSource: { handle: true },
+    }]
+
+    assert.equal(computeProjectDuration(project), 6)
+    const sanitized = sanitizeProjectForBrowser(project)
+    const item = sanitized.mediaLibrary.items[0]
+    for (const forbidden of ['blob', 'fileHandle', 'nativeSource', 'omnimuxSource', 'sourceRef', 'sourceFile', 'copiedFrom', 'proxy', 'path', 'url', 'originalUrl']) {
+      assert.equal(Object.hasOwn(item, forbidden), false, `expected ${forbidden} stripped`)
+    }
+    assert.equal(item.id, 'm1')
+  })
 })
 
 describe('clip_snapshot windowless & shadow draft routing', () => {
@@ -374,6 +437,15 @@ describe('clip_snapshot windowless & shadow draft routing', () => {
     assert.equal(liveSnap.executionMode, undefined)
     assert.equal(calls.length, callsBeforeLive)
     h.broker.release(win.info, { leaseId: lease.leaseId })
+
+    // Oversized resolution fails closed before spawning Chromium.
+    const hugeProj = createNativeProject('huge-snap', 'Huge')
+    hugeProj.settings = { ...hugeProj.settings, width: 5000, height: 5000, frameRate: 30 }
+    h.store.create('huge-snap', hugeProj)
+    await assert.rejects(
+      () => h.execute('clip_snapshot', { projectId: 'huge-snap', times: [0] }, h.execA),
+      (err) => err instanceof ClipDomainError && err.code === 'PREVIEW_NOT_READY',
+    )
 
     // Missing visual media fails closed with media_missing.
     const missingProj = createNativeProject('missing-media-snap', 'Missing')

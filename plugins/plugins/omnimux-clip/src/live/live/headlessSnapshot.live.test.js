@@ -5,14 +5,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { crc32, inflateSync } from 'node:zlib'
-import { createClipVaultMediaProvider } from '../media/clipVault.js'
-import { createMediaTransferRegistry } from '../media/mediaTransfer.js'
-import { locateChromiumBrowserAsync } from '../motion/headlessRenderer.js'
-import { resolveFfmpegBinAsync } from '../motion/ffmpegPipe.js'
-import { ensureClipDirs, resolveClipPaths } from '../paths.js'
-import { createProjectStore } from '../store/projectStore.js'
-import { createClipTools, registerClipTools } from '../tools.js'
-import { createClipCommandBroker } from './command-broker.js'
+import { createClipVaultMediaProvider } from '../../media/clipVault.js'
+import { createMediaTransferRegistry } from '../../media/mediaTransfer.js'
+import { locateChromiumBrowserAsync } from '../../motion/headlessRenderer.js'
+import { resolveFfmpegBinAsync } from '../../motion/ffmpegPipe.js'
+import { ensureClipDirs, resolveClipPaths } from '../../paths.js'
+import { createProjectStore } from '../../store/projectStore.js'
+import { createClipTools, registerClipTools } from '../../tools.js'
+import { createClipCommandBroker } from '../command-broker.js'
 
 function decodePngPixels(filePath) {
   const data = readFileSync(filePath)
@@ -46,10 +46,12 @@ function hasPixelVariation(pixels, channels) {
 
 test('live headless clip_snapshot renders real MP4 + PNG + text + subtitles + shadow draft in air-gapped Chromium', async (t) => {
   const chrome = await locateChromiumBrowserAsync()
+  if (!chrome) {
+    assert.fail('[environment-unavailable] Chromium/Chrome binary is required for test:snapshot:live')
+  }
   const ffmpeg = await resolveFfmpegBinAsync()
-  if (!chrome || ffmpeg.missing) {
-    t.skip('Chrome/Chromium or FFmpeg unavailable in this environment')
-    return
+  if (ffmpeg.missing) {
+    assert.fail('[environment-unavailable] FFmpeg and ffprobe binaries are required for test:snapshot:live')
   }
 
   const home = mkdtempSync(join(tmpdir(), 'clip-snap-live-'))

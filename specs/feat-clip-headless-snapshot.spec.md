@@ -8,7 +8,7 @@
 ## 证伪方式
 
 1. 单元测试 `plugins/plugins/omnimux-clip/src/live/headlessSnapshot.test.js`：验证采样时间边界（含终端 `duration - 1/fps` 钳位）、可见素材筛选（忽略隐藏轨与纯音频）、沙箱 HTTP 字节范围与安全头/403 拒止、live 优先路由、无窗口 `projectId` 无头路由、影子草稿 `draftId` 渲染与过期版本冲突拒止、`media_missing` fail-closed 以及未传 `projectId` 时仍抛 `EDITOR_NOT_VISIBLE`。
-2. 真实 Chromium 端到端测试 `plugins/plugins/omnimux-clip/src/live/headlessSnapshot.live.test.js`（脚本 `test:snapshot:live`）：在零可见窗口下对包含真实 MP4、PNG、纯色层、标题文字与字幕的工程以及追加标题的影子草稿执行真实 `clip_snapshot`，核验输出 PNG 尺寸、非空白像素分布、草稿帧与基线帧差异，并人工目视审看成品帧。
+2. 真实 Chromium 端到端测试 `plugins/plugins/omnimux-clip/src/live/live/headlessSnapshot.live.test.js`（脚本 `test:snapshot:live`）：在零可见窗口下对包含真实 MP4、PNG、纯色层、标题文字与字幕的工程以及追加标题的影子草稿执行真实 `clip_snapshot`，核验输出 PNG 尺寸、非空白像素分布、草稿帧与基线帧差异，并人工目视审看成品帧。
 
 ## 开源对标与方案决策
 
@@ -63,3 +63,10 @@
 - 推翻条件：若 `VideoEngine` 在无头 Chromium 沙箱内无法打包或无法正确解码 MP4/PNG/文字/字幕（产出空白帧），或出站拦截代理允许了非 token URL，或工具定义预算突破 `budget-baseline.json`（`1.1x`），即推翻并回退重设计。
 - 最小实验：先构建 `lib/openreel-headless-snapshot.js`，再用 `test:snapshot:live` 在零可见窗口下验证真实 MP4 + PNG + 标题 + 字幕与影子草稿的 PNG 合成输出，并目视审看渲染帧，随后跑全量单测与门禁。
 - 原创与许可证声明：本变更全部为原创实现，复用本仓已有的 OpenReel `VideoEngine` 与 `motion/sandboxServer` 隔离机制，未复制第三方代码、模板或视觉资产。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-clip/src/live/headlessEdit.test.js` :: `supports opt-in autoOpen on clip_snapshot and clip_export while keeping fail-closed defaults`
+  - 原断言：未传 `autoOpen: true` 时调用 `clip_snapshot({ projectId: 'snap-proj', times: [0] })` 期望抛出 `EDITOR_NOT_VISIBLE`。
+  - 变更理由：本 PR 的核心契约变更就是支持在无可见编辑窗口时对已保存 `projectId` 执行无头 `clip_snapshot` 渲染，不再报 `EDITOR_NOT_VISIBLE`；未传 `projectId` 时以及 `clip_export` 未传 `autoOpen: true` 时仍保持 `EDITOR_NOT_VISIBLE` fail-closed 拒止。
+  - 新期望证据：该用例保留对 `clip_snapshot({ times: [0] })` 与 `clip_export({ projectId: 'snap-proj', confirm: true })` 的 `EDITOR_NOT_VISIBLE` 断言，并在 `plugins/plugins/omnimux-clip/src/live/headlessSnapshot.test.js` 与 `plugins/plugins/omnimux-clip/src/live/live/headlessSnapshot.live.test.js` 验证带 `projectId` 与 `draftId` 的无头渲染及 live 优先路由。

@@ -194,7 +194,10 @@ function assertAvailablePicture(project: Project, time: number): void {
   }
 }
 
-export async function captureNativeFrames(args: unknown, { assertCurrent }: { assertCurrent: () => void }) {
+export async function captureNativeFrames(
+  args: unknown,
+  { assertCurrent, revision, revisionEpoch }: { assertCurrent: () => void; revision?: number; revisionEpoch?: number },
+) {
   const request = fields(args, 'clip_snapshot arguments')
   assertCurrent()
   const owner = openProject()
@@ -205,8 +208,19 @@ export async function captureNativeFrames(args: unknown, { assertCurrent }: { as
       throw ClipDomainError.invalidJson('draftId must be a valid draft identifier.')
     }
     const entry = liveShadowDrafts.get(request.draftId, { projectId: liveProject.id, sessionKey: 'live' })
-    if (entry.baseProjectRef !== owner.project || entry.baseActionExecutorRef !== owner.actionExecutor) {
-      throw new ClipDomainError('REVISION_CONFLICT', 'The live timeline changed after this shadow draft was opened. Re-read with clip_get and stage a new draft.')
+    const expectedRevision = revision ?? entry.baseRevision
+    const expectedEpoch = revisionEpoch ?? entry.baseRevisionEpoch
+    if (
+      entry.baseRevision !== expectedRevision
+      || entry.baseRevisionEpoch !== expectedEpoch
+      || entry.baseProjectRef !== owner.project
+      || entry.baseActionExecutorRef !== owner.actionExecutor
+    ) {
+      throw ClipDomainError.revisionConflict(
+        expectedRevision,
+        'The live timeline changed after this shadow draft was opened. Re-read with clip_get and stage a new draft.',
+        expectedEpoch,
+      )
     }
     project = entry.workingProject
   }

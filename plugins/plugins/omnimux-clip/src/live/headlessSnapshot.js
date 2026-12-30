@@ -11,8 +11,8 @@
  */
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { createReadStream, readFileSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { createServer as createHttpServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -30,31 +30,40 @@ import {
 import { createAirgapGuardProxy } from '../motion/sandboxServer.js'
 import { MAX_SNAPSHOT_FRAMES } from './snapshot.js'
 
-function computeProjectDuration(project) {
+export function computeProjectDuration(project) {
   let maxEnd = 0
-  const touch = (start, duration) => {
-    const end = (Number(start) || 0) + Math.max(0, Number(duration) || 0)
-    if (Number.isFinite(end) && end > maxEnd) maxEnd = end
+  const scoped = (project?.sequences?.length ?? 0) > 1
+  const tracks = Array.isArray(project?.timeline?.tracks) ? project.timeline.tracks : []
+  const trackIds = new Set(tracks.map((track) => track?.id))
+  const clipIds = new Set(tracks.flatMap((track) => (Array.isArray(track?.clips) ? track.clips.map((clip) => clip?.id) : [])))
+  const timedEnd = (item) => {
+    const startTime = Number.isFinite(item?.startTime) ? item.startTime : 0
+    const duration = Number.isFinite(item?.duration) ? item.duration : 0
+    return Math.max(0, startTime) + Math.max(0, duration)
   }
-  for (const track of Array.isArray(project?.timeline?.tracks) ? project.timeline.tracks : []) {
-    for (const clip of Array.isArray(track?.clips) ? track.clips : []) {
-      touch(clip?.startTime, clip?.duration)
+  const include = (items, by = 'track') => {
+    for (const item of Array.isArray(items) ? items : []) {
+      if (scoped) {
+        if (by === 'clip' ? !clipIds.has(item?.id ?? '') : item?.trackId !== undefined && !trackIds.has(item.trackId)) {
+          continue
+        }
+      }
+      const end = timedEnd(item)
+      if (end > maxEnd) maxEnd = end
     }
   }
-  for (const list of [
-    project?.textClips,
-    project?.shapeClips,
-    project?.svgClips,
-    project?.stickerClips,
-    project?.motionInstances,
-  ]) {
-    for (const item of Array.isArray(list) ? list : []) {
-      touch(item?.startTime, item?.duration)
-    }
-  }
-  for (const sub of Array.isArray(project?.timeline?.subtitles) ? project.timeline.subtitles : []) {
-    const end = Number(sub?.endTime)
-    if (Number.isFinite(end) && end > maxEnd) maxEnd = end
+  for (const track of tracks) include(track?.clips)
+  include(project?.textClips)
+  include(project?.shapeClips)
+  include(project?.svgClips)
+  include(project?.stickerClips)
+  include(project?.adjustmentLayers)
+  include(project?.nestedInstances, 'clip')
+  include(project?.motionInstances)
+  for (const subtitle of Array.isArray(project?.timeline?.subtitles) ? project.timeline.subtitles : []) {
+    const endTime = Number.isFinite(subtitle?.endTime) ? subtitle.endTime : 0
+    const clamped = Math.max(0, endTime)
+    if (clamped > maxEnd) maxEnd = clamped
   }
   return maxEnd
 }
@@ -63,7 +72,15 @@ const SNAPSHOT_BUNDLE_PATH = join(dirname(fileURLToPath(import.meta.url)), '../.
 const PORT_DISCOVERY_TIMEOUT_MS = 15_000
 const NAV_TIMEOUT_MS = 20_000
 const CAPTURE_TIMEOUT_MS = 45_000
+const DEFAULT_TOTAL_TIMEOUT_MS = 55_000
+const MAX_SNAPSHOT_PIXELS = 4096 * 4096
 const STOP_GRACE_MS = 1000
+const PRESERVED_DOMAIN_ERROR_CODES = new Set([
+  'motion-expression-denied',
+  'PREVIEW_NOT_READY',
+  'media_missing',
+  'invalid-json',
+])
 
 const SNAPSHOT_CSP = [
   "default-src 'self'",
@@ -82,9 +99,16 @@ const SNAPSHOT_CSP = [
 
 let cachedBundleCode = null
 
-function loadSnapshotBundleCode() {
+async function loadSnapshotBundleCode() {
   if (cachedBundleCode === null) {
-    cachedBundleCode = readFileSync(SNAPSHOT_BUNDLE_PATH, 'utf8')
+    try {
+      cachedBundleCode = await readFile(SNAPSHOT_BUNDLE_PATH, 'utf8')
+    } catch (error) {
+      throw new ClipDomainError(
+        'snapshot-render-failed',
+        `Headless snapshot bundle is unavailable (${error?.code ?? 'read-error'}). Run the omnimux-clip build first.`,
+      )
+    }
   }
   return cachedBundleCode
 }
@@ -197,6 +221,7 @@ export function collectVisibleMediaIdsAtTimes(project, times) {
 
 function parseSingleByteRange(rangeHeader, totalSize) {
   if (typeof rangeHeader !== 'string' || !rangeHeader.startsWith('bytes=')) return null
+  if (!Number.isSafeInteger(totalSize) || totalSize <= 0) return { invalid: true }
   const spec = rangeHeader.slice('bytes='.length).trim()
   if (spec.includes(',')) return { invalid: true }
   const match = /^(\d*)-(\d*)$/.exec(spec)
@@ -338,6 +363,7 @@ export async function createSnapshotSandboxServer({ bundleCode, payloadJson, med
         return
       }
       const stream = createReadStream(mediaEntry.filePath, { start: range.start, end: range.end })
+      res.on('close', () => stream.destroy())
       stream.on('error', () => res.destroy())
       stream.pipe(res)
       return
@@ -351,6 +377,7 @@ export async function createSnapshotSandboxServer({ bundleCode, payloadJson, med
       return
     }
     const stream = createReadStream(mediaEntry.filePath)
+    res.on('close', () => stream.destroy())
     stream.on('error', () => res.destroy())
     stream.pipe(res)
   })
@@ -395,7 +422,7 @@ function killBrowserChild(child) {
     console.warn('[omnimux-clip] Snapshot Chromium SIGTERM warning:', err?.message ?? err)
   }
   setTimeout(() => {
-    if (child.exitCode === null) {
+    if (child.exitCode === null && child.signalCode === null) {
       try {
         child.kill('SIGKILL')
       } catch (err) {
@@ -427,7 +454,7 @@ function createSnapshotCdpClient(wsUrl) {
   }
 }
 
-function sanitizeProjectForBrowser(project) {
+export function sanitizeProjectForBrowser(project) {
   const cloned = structuredClone(project)
   if (Array.isArray(cloned?.mediaLibrary?.items)) {
     for (const item of cloned.mediaLibrary.items) {
@@ -435,6 +462,13 @@ function sanitizeProjectForBrowser(project) {
       delete item.fileHandle
       delete item.nativeSource
       delete item.omnimuxSource
+      delete item.sourceRef
+      delete item.sourceFile
+      delete item.copiedFrom
+      delete item.proxy
+      delete item.path
+      delete item.url
+      delete item.originalUrl
     }
   }
   return cloned
@@ -454,6 +488,7 @@ export function createHeadlessSnapshotRunner({
   env = process.env,
   chromePath,
   spawnImpl = spawn,
+  totalTimeoutMs = DEFAULT_TOTAL_TIMEOUT_MS,
   rendererOverride,
 }) {
   async function captureWithChromium({ project, times, requestedTimes, mediaFiles, signal }) {
@@ -465,7 +500,7 @@ export function createHeadlessSnapshotRunner({
         { runtimeHint: 'Install Google Chrome or Chromium, set OMNIMUX_CHROME_PATH, or pass autoOpen=true with an open Clip window.' },
       )
     }
-    const bundleCode = loadSnapshotBundleCode()
+    const bundleCode = await loadSnapshotBundleCode()
     const capabilityToken = randomBytes(24).toString('hex')
     const mediaUrls = Object.fromEntries(mediaFiles.map((entry, index) => [entry.mediaId, `/${capabilityToken}/media/${index}`]))
     const payloadJson = JSON.stringify({
@@ -487,6 +522,12 @@ export function createHeadlessSnapshotRunner({
     const abortError = () => (abortController.signal.reason instanceof ClipDomainError
       ? abortController.signal.reason
       : new ClipDomainError('canceled', 'Headless snapshot capture was canceled.'))
+    const deadlineTimer = totalTimeoutMs > 0
+      ? setTimeout(() => {
+          abortController.abort(new ClipDomainError('snapshot-render-failed', `Headless snapshot exceeded ${totalTimeoutMs}ms.`))
+        }, totalTimeoutMs)
+      : null
+    deadlineTimer?.unref?.()
     const onParentAbort = () => abortController.abort(new ClipDomainError('canceled', 'Headless snapshot capture was canceled.'))
     signal?.addEventListener?.('abort', onParentAbort, { once: true })
     const onAbort = () => {
@@ -639,6 +680,11 @@ export function createHeadlessSnapshotRunner({
         returnByValue: true,
       }, sessionId, CAPTURE_TIMEOUT_MS)
 
+      const evalValue = evalRes?.result?.value
+      if (evalValue?.error && typeof evalValue.error.code === 'string') {
+        const code = PRESERVED_DOMAIN_ERROR_CODES.has(evalValue.error.code) ? evalValue.error.code : 'snapshot-render-failed'
+        throw new ClipDomainError(code, String(evalValue.error.message || 'Headless snapshot failed.').slice(0, 600))
+      }
       if (evalRes?.exceptionDetails || pageException) {
         const detail = pageException
           || evalRes?.exceptionDetails?.exception?.description
@@ -646,13 +692,14 @@ export function createHeadlessSnapshotRunner({
           || 'Snapshot render threw an exception.'
         throw new ClipDomainError('snapshot-render-failed', `Headless snapshot failed: ${String(detail).slice(0, 600)}`)
       }
-      const frames = evalRes?.result?.value?.frames
+      const frames = evalValue?.frames
       if (!Array.isArray(frames) || frames.length !== times.length) {
         throw new ClipDomainError('snapshot-render-failed', 'Headless snapshot returned an incomplete frame list.')
       }
       return frames
     } finally {
       shuttingDown = true
+      if (deadlineTimer) clearTimeout(deadlineTimer)
       signal?.removeEventListener?.('abort', onParentAbort)
       abortController.signal.removeEventListener('abort', onAbort)
       if (cdp) {
@@ -696,6 +743,9 @@ export function createHeadlessSnapshotRunner({
     const height = project?.settings?.height
     if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 2 || height < 2) {
       throw ClipDomainError.previewNotReady('A valid project resolution is required for frame capture')
+    }
+    if (width * height > MAX_SNAPSHOT_PIXELS) {
+      throw ClipDomainError.previewNotReady('Project resolution exceeds the 4096x4096 snapshot limit')
     }
     const { times, requestedTimes } = computeSnapshotSampleTimes(project, args)
     const mediaIds = collectVisibleMediaIdsAtTimes(project, times)
