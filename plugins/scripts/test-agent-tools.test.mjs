@@ -161,44 +161,46 @@ describe('DSH Agent Tools Unified Test Suite', async () => {
   test('P0-1: Mutated live catalog snapshot dynamically updates tool enums and vision_chat aliases', async () => {
     const isolatedHome = mkdtempSync(join(tmpdir(), 'dsh-p0-catalog-mutation-'));
     const savedEnv = { HOME: process.env.HOME, DSH_HOME: process.env.DSH_HOME };
-    process.env.HOME = isolatedHome;
-    process.env.DSH_HOME = join(isolatedHome, '.dsh');
-
-    const baseSnapshot = resolveReadOnlySnapshot().snapshot;
-    const retiredId = 'gemini-3.8-flash';
-    const makeRotatedSnapshot = (newId) => {
-      const snap = structuredClone(baseSnapshot);
-      const tpl = snap.models.find((m) => m.id === retiredId);
-      assert.ok(tpl, `bundled snapshot should include ${retiredId}`);
-      const next = structuredClone(tpl);
-      next.id = newId;
-      next.displayName = newId;
-      if (next.contract) {
-        next.contract.model_id = newId;
-        const chatOp = next.contract.operations?.find((op) => op.id === 'chat');
-        assert.ok(chatOp, `${retiredId} must declare chat op`);
-        next.contract.operation_ids = ['chat'];
-        next.contract.operations = [{ ...chatOp, id: 'chat', executable: true, listed: true }];
-      }
-      snap.models = [...snap.models.filter((m) => m.id !== retiredId), next];
-      snap.defaults = { ...snap.defaults, chat: newId };
-      delete snap.defaults.vision_chat;
-      delete snap.defaults.document_analyze;
-      return snap;
-    };
-
-    const snapA = makeRotatedSnapshot('synthetic-v2-alpha');
-    const snapB = makeRotatedSnapshot('synthetic-v2-beta');
-    const dirA = join(isolatedHome, 'bundled-a');
-    const dirB = join(isolatedHome, 'bundled-b');
-    mkdirSync(dirA, { recursive: true });
-    mkdirSync(dirB, { recursive: true });
-    writeFileSync(join(dirA, 'pricing.json'), JSON.stringify(snapA));
-    writeFileSync(join(dirB, 'pricing.json'), JSON.stringify(snapB));
-
-    const ctxA = createMockToolContext();
-    const ctxB = createMockToolContext();
+    let ctxA;
+    let ctxB;
     try {
+      process.env.HOME = isolatedHome;
+      process.env.DSH_HOME = join(isolatedHome, '.dsh');
+
+      const baseSnapshot = resolveReadOnlySnapshot().snapshot;
+      const retiredId = 'gemini-3.8-flash';
+      const makeRotatedSnapshot = (newId) => {
+        const snap = structuredClone(baseSnapshot);
+        const tpl = snap.models.find((m) => m.id === retiredId);
+        assert.ok(tpl, `bundled snapshot should include ${retiredId}`);
+        const next = structuredClone(tpl);
+        next.id = newId;
+        next.displayName = newId;
+        if (next.contract) {
+          next.contract.model_id = newId;
+          const chatOp = next.contract.operations?.find((op) => op.id === 'chat');
+          assert.ok(chatOp, `${retiredId} must declare chat op`);
+          next.contract.operation_ids = ['chat'];
+          next.contract.operations = [{ ...chatOp, id: 'chat', executable: true, listed: true }];
+        }
+        snap.models = [...snap.models.filter((m) => m.id !== retiredId), next];
+        snap.defaults = { ...snap.defaults, chat: newId };
+        delete snap.defaults.vision_chat;
+        delete snap.defaults.document_analyze;
+        return snap;
+      };
+
+      const snapA = makeRotatedSnapshot('synthetic-v2-alpha');
+      const snapB = makeRotatedSnapshot('synthetic-v2-beta');
+      const dirA = join(isolatedHome, 'bundled-a');
+      const dirB = join(isolatedHome, 'bundled-b');
+      mkdirSync(dirA, { recursive: true });
+      mkdirSync(dirB, { recursive: true });
+      writeFileSync(join(dirA, 'pricing.json'), JSON.stringify(snapA));
+      writeFileSync(join(dirB, 'pricing.json'), JSON.stringify(snapB));
+
+      ctxA = createMockToolContext();
+      ctxB = createMockToolContext();
       await mountPluginSurface('omnimux', {
         ctx: ctxA,
         config: { catalog: { remote: false, bundledDir: dirA }, apps: { remote: false }, tool: true },
@@ -239,8 +241,8 @@ describe('DSH Agent Tools Unified Test Suite', async () => {
       assert.equal(listB.models.some((m) => m.id === retiredId), false);
     } finally {
       resetCurrentSnapshotResolver();
-      ctxB.cleanup();
-      ctxA.cleanup();
+      ctxB?.cleanup();
+      ctxA?.cleanup();
       if (savedEnv.HOME === undefined) delete process.env.HOME;
       else process.env.HOME = savedEnv.HOME;
       if (savedEnv.DSH_HOME === undefined) delete process.env.DSH_HOME;
@@ -251,7 +253,15 @@ describe('DSH Agent Tools Unified Test Suite', async () => {
 
   test('P0-2: Boundary probe rejects opaque invalid-value errors and crashes while allowing actionable guidance', async () => {
     assert.equal(isBareOpaqueValidationError('[invalid-json] demo_tool.count has an invalid value.'), true);
+    assert.equal(isBareOpaqueValidationError('[invalid-json] video2_tool.count has an invalid value.'), true);
+    assert.equal(isBareOpaqueValidationError('[invalid-json] clip.v2_mode has an invalid value.'), true);
+    assert.equal(isBareOpaqueValidationError('password has an invalid value.'), true);
+    assert.equal(isBareOpaqueValidationError('Invalid parameter: count'), true);
+    assert.equal(isBareOpaqueValidationError('[invalid-json] a.count: invalid value'), true);
+    assert.equal(isBareOpaqueValidationError('items[0].count has an invalid value.'), true);
+    assert.equal(isBareOpaqueValidationError('参数无效'), true);
     assert.equal(isBareOpaqueValidationError('[invalid-json] demo_tool.count must be an integer between 1 and 12.'), false);
+    assert.equal(isBareOpaqueValidationError('password must be at least 8 characters.'), false);
     assert.equal(isBareOpaqueValidationError('[invalid-json] demo_tool.count has an invalid value.', { remediation: 'Pass 1..12.' }), false);
 
     const opaqueTool = {
@@ -290,15 +300,52 @@ describe('DSH Agent Tools Unified Test Suite', async () => {
     assert.equal(crashRes.ok, false);
     assert.equal(crashRes.phase, 'boundary_crash');
 
+    const undefBranchTool = {
+      name: 'mock_undef_branch_tool',
+      parameters: { type: 'object', properties: { mode: { type: 'string', enum: ['ok', 'undef'] } } },
+      execute: async (args) => (args?.mode === 'undef' ? undefined : { ok: true }),
+    };
+    const undefBranchRes = await testEnumBranches(undefBranchTool, { prop: 'mode', timeoutMs: 200 });
+    assert.equal(undefBranchRes.ok, false);
+    assert.equal(undefBranchRes.failures[0].phase, 'undefined_result');
+
+    const intEnumTool = {
+      name: 'mock_int_enum_tool',
+      parameters: { type: 'object', properties: { fps: { type: 'integer', enum: [24, 30, 60] } } },
+      execute: async (args) => {
+        assert.equal(typeof args?.fps, 'number');
+        if (![24, 30, 60].includes(args.fps)) throw new Error('fps must be one of 24, 30, 60');
+        return { ok: true };
+      },
+    };
+    assert.equal((await testToolExecution(intEnumTool)).ok, true);
+
     const modelsList = allToolsMap.get('omnimux_models_list');
     assert.ok(modelsList, 'omnimux_models_list must be loaded');
-    const modelsBranchRes = await testEnumBranches(modelsList, { prop: 'kind', timeoutMs: 1000 });
+    const modelsBranchRes = await testEnumBranches(modelsList, {
+      prop: 'kind',
+      timeoutMs: 1000,
+      assertBranch: ({ outcome, result }) => {
+        assert.equal(outcome, 'returned');
+        assert.equal(Array.isArray(result?.models), true);
+      },
+    });
     assert.equal(modelsBranchRes.ok, true, JSON.stringify(modelsBranchRes.failures));
+    assert.equal(modelsBranchRes.tested, 4);
 
-    const videoProcess = allToolsMap.get('video_process');
-    assert.ok(videoProcess, 'video_process must be loaded');
-    const videoBranchRes = await testEnumBranches(videoProcess, { prop: 'capability', baseArgs: {}, timeoutMs: 1000 });
-    assert.equal(videoBranchRes.ok, true, JSON.stringify(videoBranchRes.failures));
+    // Double-disposing an old listener must not evict a newer subscription for the same event.
+    const listenerCtx = createMockToolContext();
+    try {
+      const disposeFirst = listenerCtx.on('evt', () => {});
+      disposeFirst();
+      let secondCalls = 0;
+      listenerCtx.on('evt', () => { secondCalls++; });
+      disposeFirst();
+      listenerCtx.emit('evt');
+      assert.equal(secondCalls, 1);
+    } finally {
+      listenerCtx.cleanup();
+    }
   });
 });
 

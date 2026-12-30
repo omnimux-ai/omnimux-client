@@ -92,9 +92,14 @@ export function createMockToolContext(options = {}) {
         eventListeners.set(event, listeners);
       }
       listeners.add(fn);
+      let disposed = false;
       return () => {
+        if (disposed) return;
+        disposed = true;
         listeners.delete(fn);
-        if (listeners.size === 0) eventListeners.delete(event);
+        if (listeners.size === 0 && eventListeners.get(event) === listeners) {
+          eventListeners.delete(event);
+        }
       };
     },
     get(name) {

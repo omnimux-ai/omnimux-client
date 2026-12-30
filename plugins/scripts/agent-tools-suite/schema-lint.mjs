@@ -124,28 +124,57 @@ export function validateJsonSchema(schema, path = 'parameters', { isRoot = false
     }
   }
 
-  // 6. enum 结构完整性校验（非空、去重、与 type 一致）
+  // 6. enum 结构完整性校验（非空、JSON 合法值、规范化去重、与 type 一致）
   if (schema.enum !== undefined) {
+    const canonicalEnumKey = (val) => {
+      if (val === undefined) return 'undefined';
+      if (typeof val === 'number') {
+        if (Number.isNaN(val)) return 'number:NaN';
+        if (!Number.isFinite(val)) return `number:${String(val)}`;
+        return `number:${Object.is(val, -0) ? '0' : String(val)}`;
+      }
+      if (val === null || typeof val !== 'object') return `${typeof val}:${JSON.stringify(val)}`;
+      if (Array.isArray(val)) return `array:[${val.map(canonicalEnumKey).join(',')}]`;
+      const keys = Object.keys(val).sort();
+      return `object:{${keys.map((k) => `${JSON.stringify(k)}:${canonicalEnumKey(val[k])}`).join(',')}}`;
+    };
+    const formatEnumValue = (val) => {
+      if (val === undefined) return 'undefined';
+      if (typeof val === 'number' && !Number.isFinite(val)) return String(val);
+      return JSON.stringify(val);
+    };
     if (!Array.isArray(schema.enum) || schema.enum.length === 0) {
       errors.push(`${path}.enum 必须是非空数组`);
     } else {
       const seen = new Set();
       for (const value of schema.enum) {
-        const key = `${typeof value}:${JSON.stringify(value)}`;
+        if (value === undefined) {
+          errors.push(`${path}.enum 不得包含 undefined（非法 JSON 值）`);
+          continue;
+        }
+        if (typeof value === 'number' && !Number.isFinite(value)) {
+          errors.push(`${path}.enum 项 ${formatEnumValue(value)} 不是有限数值（非法 JSON 值）`);
+          continue;
+        }
+        const key = canonicalEnumKey(value);
         if (seen.has(key)) {
-          errors.push(`${path}.enum 包含重复枚举值 ${JSON.stringify(value)}`);
+          errors.push(`${path}.enum 包含重复枚举值 ${formatEnumValue(value)}`);
         }
         seen.add(key);
         if (schema.type === 'string' && typeof value !== 'string') {
-          errors.push(`${path}.enum 项 ${JSON.stringify(value)} 与声明类型 "string" 不一致`);
+          errors.push(`${path}.enum 项 ${formatEnumValue(value)} 与声明类型 "string" 不一致`);
         } else if (schema.type === 'integer' && !Number.isInteger(value)) {
-          errors.push(`${path}.enum 项 ${JSON.stringify(value)} 与声明类型 "integer" 不一致`);
+          errors.push(`${path}.enum 项 ${formatEnumValue(value)} 与声明类型 "integer" 不一致`);
         } else if (schema.type === 'number' && (typeof value !== 'number' || !Number.isFinite(value))) {
-          errors.push(`${path}.enum 项 ${JSON.stringify(value)} 与声明类型 "number" 不一致`);
+          errors.push(`${path}.enum 项 ${formatEnumValue(value)} 与声明类型 "number" 不一致`);
         } else if (schema.type === 'boolean' && typeof value !== 'boolean') {
-          errors.push(`${path}.enum 项 ${JSON.stringify(value)} 与声明类型 "boolean" 不一致`);
+          errors.push(`${path}.enum 项 ${formatEnumValue(value)} 与声明类型 "boolean" 不一致`);
         } else if (schema.type === 'null' && value !== null) {
-          errors.push(`${path}.enum 项 ${JSON.stringify(value)} 与声明类型 "null" 不一致`);
+          errors.push(`${path}.enum 项 ${formatEnumValue(value)} 与声明类型 "null" 不一致`);
+        } else if (schema.type === 'object' && (typeof value !== 'object' || value === null || Array.isArray(value))) {
+          errors.push(`${path}.enum 项 ${formatEnumValue(value)} 与声明类型 "object" 不一致`);
+        } else if (schema.type === 'array' && !Array.isArray(value)) {
+          errors.push(`${path}.enum 项 ${formatEnumValue(value)} 与声明类型 "array" 不一致`);
         }
       }
     }

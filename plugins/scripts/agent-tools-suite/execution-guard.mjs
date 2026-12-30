@@ -269,6 +269,38 @@ const NON_EMPTY_HINT = (value) => (
   || (value !== null && typeof value === 'object' && Object.keys(value).length > 0)
 );
 
+function withIsolatedSandboxEnv(workspaceDir, fn) {
+  const savedFetch = globalThis.fetch;
+  const savedEnv = {
+    HOME: process.env.HOME,
+    DSH_HOME: process.env.DSH_HOME,
+    XDG_CACHE_HOME: process.env.XDG_CACHE_HOME,
+    UV_CACHE_DIR: process.env.UV_CACHE_DIR,
+    OMNIMUX_INSPIRATION_SOCIAL_FALLBACK: process.env.OMNIMUX_INSPIRATION_SOCIAL_FALLBACK,
+    OMNIMUX_VIDEO_PYTHON_PATH: process.env.OMNIMUX_VIDEO_PYTHON_PATH,
+    ...Object.fromEntries(MASKED_CREDENTIAL_ENV_KEYS.map((k) => [k, process.env[k]])),
+  };
+  process.env.HOME = workspaceDir;
+  process.env.DSH_HOME = join(workspaceDir, '.dsh');
+  process.env.XDG_CACHE_HOME = join(workspaceDir, '.cache');
+  process.env.UV_CACHE_DIR = join(workspaceDir, '.uv-cache');
+  process.env.OMNIMUX_INSPIRATION_SOCIAL_FALLBACK = 'off';
+  process.env.OMNIMUX_VIDEO_PYTHON_PATH = join(workspaceDir, 'mock-python');
+  for (const key of MASKED_CREDENTIAL_ENV_KEYS) delete process.env[key];
+  globalThis.fetch = async (input) => {
+    const target = typeof input === 'string' ? input : input?.url || 'unknown';
+    throw new Error(`Network unavailable in isolated tool sandbox: ${target}`);
+  };
+  const restore = () => {
+    globalThis.fetch = savedFetch;
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+  return Promise.resolve().then(fn).finally(restore);
+}
+
 /**
  * 判断参数校验报错是否属于“无允许范围、无补救指引的笼统 invalid value”。
  * @param {unknown} message
@@ -290,12 +322,18 @@ export function isBareOpaqueValidationError(message, errorOrResult) {
   }
   const text = String(message ?? '').trim();
   if (!text) return false;
-  if (/\d/.test(text)) return false;
-  if (/(?:must be|expected|allowed|one of|supported|range|between|at least|at most|>=|<=|positive|non-negative|required|missing|choose|pass|use |instead|范围|之间|正整数|整数|可选|支持|必填|至少|不超过|有效值)/i.test(text)) {
+  const withoutTag = text.replace(/^(?:\[[^\]]+\]|Error:|TypeError:|ValidationError:)\s*/i, '').trim();
+  const remainder = withoutTag
+    .replace(/^(?:[\w.-]+(?:\[\d+\])?\s*)+(?::\s*|\s+has\s+an?\s+)/i, '')
+    .trim();
+  if (/\d/.test(remainder)) return false;
+  if (/\b(?:must be|expected|allowed|one of|supported|range|between|at least|at most|positive|non-negative|required|missing|choose|pass|use|instead)\b|>=|<=|范围|之间|正整数|整数|可选|支持|必填|至少|不超过|有效值/i.test(text)) {
     return false;
   }
-  return /^(?:\[[^\]]+\]\s*)?(?:[\w.-]+\s+)?(?:has an?\s+)?invalid(?:\s+value|\s+parameter|\s+argument)?\.?$/i.test(text)
-    || /^(?:\[[^\]]+\]\s*)?(?:invalid|bad)\s+(?:value|parameter|argument)(?:\s+(?:for\s+)?[\w.-]+)?\.?$/i.test(text);
+  return /^(?:[\w.-]+(?:\[\d+\])?\s+)?(?:has an?\s+)?(?:invalid|bad)(?:\s+(?:value|parameter|argument))?\.?$/i.test(withoutTag)
+    || /^(?:invalid|bad)\s+(?:value|parameter|argument)(?:\s*(?::|for)\s*[\w.-]+(?:\[\d+\])?)?\.?$/i.test(withoutTag)
+    || /^[\w.-]+(?:\[\d+\])?\s*:\s*(?:invalid|bad)\s+(?:value|parameter|argument)\.?$/i.test(withoutTag)
+    || /^(?:参数|取值|数值|输入)(?:无效|不合法|错误)[。.]?$/.test(withoutTag);
 }
 
 async function runSingleProbe(tool, args, mockCtx, timeoutMs) {
@@ -317,6 +355,28 @@ async function runSingleProbe(tool, args, mockCtx, timeoutMs) {
   }
 }
 
+function invalidEnumProbeValue(propSchema) {
+  const values = Array.isArray(propSchema?.enum) ? propSchema.enum : [];
+  if (propSchema?.type === 'integer' || propSchema?.type === 'number') {
+    const nums = values.filter((v) => typeof v === 'number' && Number.isFinite(v));
+    const max = nums.length > 0 ? Math.max(...nums) : 0;
+    return max + 999;
+  }
+  if (values.every((v) => typeof v === 'number')) {
+    return Math.max(...values, 0) + 999;
+  }
+  return '__invalid_enum_probe__';
+}
+
+function cloneArgs(args) {
+  if (!args || typeof args !== 'object') return {};
+  try {
+    return structuredClone(args);
+  } catch {
+    return { ...args };
+  }
+}
+
 function buildBoundaryProbes(parametersSchema, maxProbes = 8) {
   const props = parametersSchema?.properties;
   if (!props || typeof props !== 'object') return [];
@@ -324,7 +384,7 @@ function buildBoundaryProbes(parametersSchema, maxProbes = 8) {
   const numericProbes = [];
   for (const [key, prop] of Object.entries(props)) {
     if (Array.isArray(prop?.enum) && prop.enum.length > 0) {
-      enumProbes.push({ prop: key, kind: 'invalid_enum', value: '__invalid_enum_probe__' });
+      enumProbes.push({ prop: key, kind: 'invalid_enum', value: invalidEnumProbeValue(prop) });
     } else if (prop?.type === 'integer' || prop?.type === 'number') {
       numericProbes.push({ prop: key, kind: 'out_of_range', value: -1 });
       numericProbes.push({ prop: key, kind: 'out_of_range', value: 999999 });
@@ -356,7 +416,7 @@ export async function probeParameterBoundaries(tool, mockArgs, mockCtx, options 
   const maxProbes = Number.isFinite(options.maxProbes) ? Math.max(1, options.maxProbes) : 8;
   const probes = buildBoundaryProbes(tool.parameters, maxProbes);
   for (const probe of probes) {
-    const args = { ...mockArgs, [probe.prop]: probe.value };
+    const args = { ...cloneArgs(mockArgs), [probe.prop]: probe.value };
     try {
       const result = await runSingleProbe(tool, args, mockCtx, timeoutMs);
       if (result === PROBE_TIMEOUT) return null;
@@ -407,54 +467,80 @@ export async function probeParameterBoundaries(tool, mockArgs, mockCtx, options 
 
 /**
  * 针对指定枚举属性遍历全部分支，在隔离沙箱中验证零崩溃、无损 JSON 与可自愈报错。
+ * 返回每条分支的执行结果摘要（returned/threw 与错误码），便于调用方显式断言非假绿。
  * @param {object} tool
- * @param {{ prop: string, baseArgs?: object, timeoutMs?: number }} options
+ * @param {{ prop: string, baseArgs?: object, timeoutMs?: number, assertBranch?: (entry: { value: unknown, outcome: string, result?: unknown, error?: unknown }) => void }} options
  */
 export async function testEnumBranches(tool, options = {}) {
-  const { prop, baseArgs, timeoutMs = 1000 } = options;
+  const { prop, baseArgs, timeoutMs = 1000, assertBranch } = options;
   const schemaProp = tool?.parameters?.properties?.[prop];
   if (!Array.isArray(schemaProp?.enum) || schemaProp.enum.length === 0) {
-    return { ok: false, toolName: tool?.name || 'unknown', tested: 0, failures: [{ value: null, phase: 'invalid_enum_prop', error: `属性 "${prop}" 未声明非空 enum` }] };
+    return {
+      ok: false,
+      toolName: tool?.name || 'unknown',
+      tested: 0,
+      branches: [],
+      failures: [{ value: null, phase: 'invalid_enum_prop', error: `属性 "${prop}" 未声明非空 enum` }],
+    };
   }
   const mockCtx = createMockToolContext();
-  const savedFetch = globalThis.fetch;
-  globalThis.fetch = async (input) => {
-    const target = typeof input === 'string' ? input : input?.url || 'unknown';
-    throw new Error(`Network unavailable in isolated tool sandbox: ${target}`);
-  };
   const failures = [];
+  const branches = [];
   let tested = 0;
   const resolvedBase = baseArgs ?? generateMockArgs(tool.parameters);
   try {
-    for (const value of schemaProp.enum) {
-      tested++;
-      try {
-        const result = await runSingleProbe(tool, { ...resolvedBase, [prop]: value }, mockCtx, timeoutMs);
-        if (result === PROBE_TIMEOUT) {
-          failures.push({ value, phase: 'timeout', error: `枚举分支 ${prop}=${JSON.stringify(value)} 执行超时 (>${timeoutMs}ms)` });
-          continue;
-        }
-        if (result !== undefined) {
+    return await withIsolatedSandboxEnv(mockCtx.workspaceDir, async () => {
+      for (const value of schemaProp.enum) {
+        tested++;
+        try {
+          const result = await runSingleProbe(tool, { ...cloneArgs(resolvedBase), [prop]: value }, mockCtx, timeoutMs);
+          if (result === PROBE_TIMEOUT) {
+            failures.push({ value, phase: 'timeout', error: `枚举分支 ${prop}=${JSON.stringify(value)} 执行超时 (>${timeoutMs}ms)` });
+            branches.push({ value, outcome: 'timeout' });
+            continue;
+          }
+          if (result === undefined) {
+            failures.push({ value, phase: 'undefined_result', error: `枚举分支 ${prop}=${JSON.stringify(value)} 返回了 undefined` });
+            branches.push({ value, outcome: 'returned' });
+            continue;
+          }
           const undefPaths = findUndefinedPaths(result);
           if (undefPaths.length > 0) {
             failures.push({ value, phase: 'lossless_json', error: `枚举分支 ${prop}=${JSON.stringify(value)} 含 undefined -> ${undefPaths.slice(0, 3).join(', ')}` });
           }
-        }
-        if (result && typeof result === 'object' && result.ok === false && isBareOpaqueValidationError(result.error ?? result.message ?? '', result)) {
-          failures.push({ value, phase: 'non_actionable_validation_error', error: String(result.error ?? result.message ?? '') });
-        }
-      } catch (err) {
-        const msg = err?.message || String(err);
-        if (err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError) {
-          failures.push({ value, phase: 'boundary_crash', error: `${err.name}: ${msg}` });
-        } else if (isBareOpaqueValidationError(msg, err)) {
-          failures.push({ value, phase: 'non_actionable_validation_error', error: msg });
+          if (result && typeof result === 'object' && result.ok === false && isBareOpaqueValidationError(result.error ?? result.message ?? '', result)) {
+            failures.push({ value, phase: 'non_actionable_validation_error', error: String(result.error ?? result.message ?? '') });
+          }
+          const branchEntry = { value, outcome: 'returned', result };
+          branches.push({ value, outcome: 'returned' });
+          if (typeof assertBranch === 'function') {
+            try {
+              assertBranch(branchEntry);
+            } catch (assertErr) {
+              failures.push({ value, phase: 'assertion', error: assertErr?.message || String(assertErr) });
+            }
+          }
+        } catch (err) {
+          const msg = err?.message || String(err);
+          const errorCode = typeof err?.code === 'string' ? err.code : undefined;
+          branches.push({ value, outcome: 'threw', ...(errorCode ? { code: errorCode } : {}), message: msg });
+          if (err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError) {
+            failures.push({ value, phase: 'boundary_crash', error: `${err.name}: ${msg}` });
+          } else if (isBareOpaqueValidationError(msg, err)) {
+            failures.push({ value, phase: 'non_actionable_validation_error', error: msg });
+          }
+          if (typeof assertBranch === 'function') {
+            try {
+              assertBranch({ value, outcome: 'threw', error: err });
+            } catch (assertErr) {
+              failures.push({ value, phase: 'assertion', error: assertErr?.message || String(assertErr) });
+            }
+          }
         }
       }
-    }
-    return { ok: failures.length === 0, toolName: tool.name, tested, failures };
+      return { ok: failures.length === 0, toolName: tool.name, tested, branches, failures };
+    });
   } finally {
-    globalThis.fetch = savedFetch;
     mockCtx.cleanup();
   }
 }
@@ -487,7 +573,11 @@ export async function testToolExecution(tool) {
     if (tool._plugin === 'omnimux-clip' && Object.hasOwn(clipCases, tool.name)) {
       const nullFail = await checkNullArgs(tool, mockCtx);
       if (nullFail) return nullFail;
-      return await testClipExecution(tool, mockCtx, clipCases[tool.name]);
+      const clipRes = await testClipExecution(tool, mockCtx, clipCases[tool.name]);
+      if (!clipRes.ok) return clipRes;
+      const clipBoundaryFail = await probeParameterBoundaries(tool, generateMockArgs(tool.parameters), mockCtx);
+      if (clipBoundaryFail) return clipBoundaryFail;
+      return clipRes;
     }
 
     // 1. 空参数冒烟测试 (Empty Args Smoke Test)

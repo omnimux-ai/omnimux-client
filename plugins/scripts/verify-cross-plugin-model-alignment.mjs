@@ -584,6 +584,7 @@ export function verifyCrossPluginModelAlignment(options = {}) {
           const chatOp = textOnlyRotated.contract.operations.find((op) => op.id === 'chat');
           if (chatOp) {
             textOnlyRotated.contract.operation_ids = ['chat'];
+            textOnlyRotated.contract.input_modalities = ['text'];
             textOnlyRotated.contract.operations = [{
               ...chatOp,
               id: 'chat',
