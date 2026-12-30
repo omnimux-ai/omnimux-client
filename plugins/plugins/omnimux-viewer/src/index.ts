@@ -24,6 +24,7 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import { ASSET_ROUTE, VIEWER_SETTINGS_NAMESPACE, type ViewerSettings } from './contract.ts'
 import { ViewerSettingsSchema } from './settings.ts'
 import { assetHandler, type HostConnection } from './asset-route.ts'
+import { createSidebarRoutes } from './sidebar-routes.ts'
 import { loadAssetSecret } from './asset-token.ts'
 import { applyDisplayTool } from './display-file.ts'
 import { applyReadRedirect } from './read-redirect.ts'
@@ -117,8 +118,25 @@ export function apply(ctx: Context, config: Config): void {
         auth: 'required',
         handler: assetHandler(() => secret, { getConnection }),
       })
+      const sidebarRoutes = createSidebarRoutes({
+        secret: () => (serving ? secret : undefined),
+        cacheDir: dshHomePath(CACHE_DIR),
+        dshHomeDir: dshHomePath(),
+        getConnection,
+        getWorkspaceFiles: () => (scoped as unknown as { get?: (name: string) => unknown }).get?.('workspaceFiles') as never
+          ?? (ctx as unknown as { get?: (name: string) => unknown }).get?.('workspaceFiles') as never,
+        getOfficeKit: () => (scoped as unknown as { get?: (name: string) => unknown }).get?.('officeKit') as never
+          ?? (ctx as unknown as { get?: (name: string) => unknown }).get?.('officeKit') as never,
+      })
+      const sidebarDisposers = sidebarRoutes.map(route => scoped.webServer.register({
+        kind: 'exact',
+        path: route.path,
+        auth: 'required',
+        handler: route.handler,
+      }))
       return () => {
         serving = false
+        for (const d of sidebarDisposers) d()
         dispose()
       }
     }, 'omnimux-viewer: asset route')

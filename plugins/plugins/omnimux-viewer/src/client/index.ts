@@ -29,6 +29,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import { createElement, useEffect, useState, type ComponentType } from 'react'
 import { mountLazyMediaViewerTab } from '../media-viewer/mount.js'
 import { mountLazyFullscreenPreviewHost } from '../media-viewer/fullscreen-host.js'
+import { registerSidebarDocumentExtensions, type SidebarStageComponents } from '../sidebar/register.ts'
+import { installSidebarViewerStyles } from '../sidebar/styles.ts'
 import type { ViewerCardInjected } from './ViewerCard.tsx'
 import { en, zh, type ViewerKey } from './locales.ts'
 import { TOOLVIEW_REGISTRATIONS } from './registration.ts'
@@ -39,7 +41,7 @@ export { cardModel, argumentPathOf, contentImageOf } from './card-model.ts'
 export type { ViewerCardInjected } from './ViewerCard.tsx'
 export type { ViewerKey } from './locales.ts'
 
-type StageModule = {
+type StageModule = SidebarStageComponents & {
   ViewerCard?: ComponentType<any>
   MediaViewerTab?: ComponentType<any>
   FullscreenImagePreview?: ComponentType<any>
@@ -182,11 +184,29 @@ export const name = 'omnimux-viewer'
  * Client plugin body: own the URL cache and register the card under both keys.
  * @param ctx - client cordis context.
  */
+function makeLazyStageComponent(key: keyof SidebarStageComponents): ComponentType<any> {
+  return function LazySidebarComponent(props: any) {
+    const [mod, setMod] = useState<StageModule | null>(() => cachedStageModule)
+    useEffect(() => {
+      if (mod) return undefined
+      let cancelled = false
+      loadStageChunk()
+        .then((loaded) => { if (!cancelled) setMod(loaded) })
+        .catch(() => { /* keep empty fallback if lazy chunk fails */ })
+      return () => { cancelled = true }
+    }, [mod])
+    const Comp = mod?.[key]
+    if (!Comp) return null
+    return createElement(Comp, props)
+  }
+}
+
 export function apply(ctx: ClientContext): void {
   mountLazyMediaViewerTab(ctx as unknown as Parameters<typeof mountLazyMediaViewerTab>[0], loadStageChunk, () => cachedStageModule)
   mountLazyFullscreenPreviewHost(ctx as unknown as Parameters<typeof mountLazyFullscreenPreviewHost>[0], loadStageChunk)
 
   installViewerStyles(ctx)
+  installSidebarViewerStyles(ctx)
 
   const urls = new AttachmentUrls(ctx)
   ctx.effect(() => () => { urls.dispose() }, 'omnimux-viewer: attachment URLs')
@@ -214,4 +234,16 @@ export function apply(ctx: ClientContext): void {
       inject: injected,
     }, LazyViewerCard))
   }
+
+  // Register right-sidebar extensions optionally so headless/legacy harnesses without
+  // `documentPreviews` continue activating `omnimux-viewer` cleanly.
+  ctx.inject(['documentPreviews', 'slots'] as never, (docCtx: unknown) => {
+    const typed = docCtx as Parameters<typeof registerSidebarDocumentExtensions>[0]
+    typed.effect?.(() => registerSidebarDocumentExtensions(typed, {
+      namespace: VIEWER_NS,
+      loadStage: loadStageChunk,
+      getCachedStage: () => cachedStageModule,
+      makeLazy: makeLazyStageComponent,
+    }), 'omnimux-viewer: sidebar document previews')
+  })
 }

@@ -89,7 +89,29 @@ export function guardHeaders(kind: ViewerKind): Record<string, string> {
   return {}
 }
 
-function hostRequestRejection(
+export const SIDEBAR_STREAM_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  '.mkv': 'video/x-matroska',
+  '.avi': 'video/x-msvideo',
+  '.flv': 'video/x-flv',
+  '.wmv': 'video/x-ms-wmv',
+  '.wma': 'audio/x-ms-wma',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+}
+
+function resolveAssetContentType(path: string): { kind: ViewerKind; mediaType: string } {
+  const spec = classifyPath(path)
+  if (spec.kind !== 'file') return spec
+  const dot = path.lastIndexOf('.')
+  const ext = dot >= 0 ? path.slice(dot).toLowerCase() : ''
+  const streamMime = SIDEBAR_STREAM_MIME_BY_EXT[ext]
+  if (streamMime !== undefined) return { kind: 'file', mediaType: streamMime }
+  return spec
+}
+
+export function checkHostRequestRejection(
   req: IncomingMessage,
   getConnection?: () => HostConnection | undefined,
   peer?: unknown,
@@ -120,7 +142,7 @@ export function assetHandler(
   options: AssetRouteOptions = {},
 ): (req: IncomingMessage, res: ServerResponse, peer?: unknown) => Promise<void> {
   return async (req, res, peer) => {
-    const rejection = hostRequestRejection(req, options.getConnection, peer)
+    const rejection = checkHostRequestRejection(req, options.getConnection, peer)
     if (rejection !== undefined) {
       res.writeHead(rejection, { 'content-type': 'text/plain; charset=utf-8' }).end(
         rejection === 503 ? 'host auth unavailable' : 'unauthorized',
@@ -168,13 +190,18 @@ export function assetHandler(
         return
       }
 
-      const spec = classifyPath(path)
+      const spec = resolveAssetContentType(path)
       const range = parseRange(req.headers.range, size)
       if (range === 'invalid') {
         res.writeHead(416, { 'content-range': `bytes */${size}` }).end()
         return
       }
 
+      const isMediaOrFont = spec.kind === 'video' || spec.kind === 'audio' || spec.mediaType.startsWith('video/')
+        || spec.mediaType.startsWith('audio/') || spec.mediaType.startsWith('font/')
+      const extraCsp = isMediaOrFont || spec.kind === 'pdf'
+        ? {}
+        : (Object.keys(guardHeaders(spec.kind)).length > 0 ? guardHeaders(spec.kind) : { 'content-security-policy': "sandbox; default-src 'none'" })
       const headers: Record<string, string> = {
         'content-type': spec.mediaType,
         'accept-ranges': 'bytes',
@@ -186,7 +213,7 @@ export function assetHandler(
         'x-content-type-options': 'nosniff',
         'cross-origin-resource-policy': 'same-origin',
         'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(basename(path))}`,
-        ...guardHeaders(spec.kind),
+        ...extraCsp,
       }
 
       if (range === undefined) {
