@@ -1951,7 +1951,7 @@
   background: var(--dsw-alias-interactive-bg-hover-danger, var(--dsw-alias-bg-module-platform));
 }
 
-/* 创意片头左控右看双栏工作室（保留 .wf-video-intro-checkbox 供 VideoMattingModal 复用） */
+/* 创意片头左控右看双栏工作室（保留 .wf-video-intro-checkbox 供视频工具复用） */
 .wf-video-intro-studio {
   width: min(960px, calc(100vw - 32px));
   max-height: min(680px, calc(100vh - 32px));
@@ -2840,72 +2840,132 @@
   }
 }
 
-/* 视频智能抠像弹窗 */
-.wf-video-matting-dialog {
-  width: min(520px, calc(100vw - 24px));
-  max-height: calc(100vh - 32px);
-  overflow: hidden;
-}
-
-.wf-video-matting-body {
+/* 视频智能抠像内联条（原节点下方紧凑条 + 按需展开精调行） */
+.wf-video-matting-bar {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  min-height: 0;
-  overflow-y: auto;
-  padding-right: 2px;
+  width: 100%;
+  max-width: 100%;
+  padding: 8px 10px;
+  gap: 8px;
+  border-radius: 18px;
+  box-sizing: border-box;
 }
 
-.wf-video-matting-segmented {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 9999px;
-  corner-shape: round;
-  background: var(--dsw-alias-bg-module-platform);
-  border: 1px solid var(--dsw-alias-border-l1);
+.wf-video-matting-bar--expanded {
+  padding-bottom: 10px;
 }
 
-.wf-video-matting-seg-btn {
-  height: 32px;
-  border: 1px solid transparent;
-  border-radius: 9999px;
-  corner-shape: round;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
-    color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+.wf-video-matting-bar__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
-.wf-video-matting-seg-btn--active {
-  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
-  border-color: var(--dsw-alias-border-l2);
-  color: var(--dsw-alias-label-primary);
+.wf-video-matting-bar__subrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
-.wf-video-matting-seg-btn:focus-visible {
-  outline: 2px solid var(--omnimux-accent-ring, var(--dsw-alias-brand-primary));
-  outline-offset: 2px;
+.wf-video-matting-bar__bgs {
+  flex-wrap: wrap;
+  border-radius: 14px;
 }
 
-.wf-video-matting-swatches {
+.wf-video-matting-bar__confirm {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  justify-content: center;
+}
+
+.wf-video-matting-bar__drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--dsw-alias-label-on-color, Canvas) 12%, transparent);
+}
+
+.wf-video-matting-bar__group {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
 
+.wf-video-matting-bar__group--wrap {
+  row-gap: 6px;
+}
+
+.wf-video-matting-bar__label {
+  font-size: 11px;
+  line-height: 16px;
+  color: color-mix(in srgb, var(--dsw-alias-label-on-color, Canvas) 72%, transparent);
+  white-space: nowrap;
+}
+
+.wf-video-matting-bar__slider {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 16px;
+  color: color-mix(in srgb, var(--dsw-alias-label-on-color, Canvas) 82%, transparent);
+}
+
+.wf-video-matting-bar__slider input[type='range'] {
+  width: 84px;
+  accent-color: var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
+}
+
+.wf-video-matting-bar__slider input[type='range']:focus-visible {
+  outline: 2px solid var(--omnimux-accent-ring, var(--dsw-alias-brand-primary));
+  outline-offset: 2px;
+}
+
+.wf-video-matting-bar__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  color: color-mix(in srgb, var(--dsw-alias-label-on-color, Canvas) 86%, transparent);
+  cursor: pointer;
+}
+
+.wf-video-matting-bar__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wf-video-matting-bar__meta {
+  font-size: 11px;
+  line-height: 16px;
+  color: color-mix(in srgb, var(--dsw-alias-label-on-color, Canvas) 62%, transparent);
+  white-space: nowrap;
+}
+
+.wf-video-matting-swatches {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .wf-video-matting-swatch {
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border-radius: 9999px;
-  border: 2px solid var(--dsw-alias-border-l2);
+  border: 2px solid color-mix(in srgb, var(--dsw-alias-label-on-color, Canvas) 24%, transparent);
   cursor: pointer;
 }
 
@@ -2920,59 +2980,27 @@
 }
 
 .wf-video-matting-color-input {
-  width: 42px;
-  height: 28px;
-  padding: 2px;
+  width: 34px;
+  height: 22px;
+  padding: 1px;
   box-sizing: border-box;
   border-radius: 6px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-card-fill, var(--dsw-alias-bg-module-platform));
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-label-on-color, Canvas) 22%, transparent);
+  background: transparent;
   cursor: pointer;
 }
 
-.wf-video-matting-hex {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--dsw-alias-label-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-
-.wf-video-matting-slider {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.wf-video-matting-slider__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--dsw-alias-label-secondary);
-}
-
 .wf-video-matting-slider__val {
-  color: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-label-on-color, Canvas);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
-.wf-video-matting-slider input[type='range'] {
-  width: 100%;
-  accent-color: var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
-}
-
-.wf-video-matting-slider input[type='range']:focus-visible {
-  outline: 2px solid var(--omnimux-accent-ring, var(--dsw-alias-brand-primary));
-  outline-offset: 2px;
-}
-
-.wf-video-matting-note {
-  margin: 0;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--dsw-alias-label-tertiary);
+@media (max-width: 480px) {
+  .wf-video-matting-bar {
+    border-radius: 18px;
+    padding: 8px;
+  }
 }
 
 /* 多语种配音翻配两步式弹窗（L2 不透明浮层，全语义 Token，无裸色） */

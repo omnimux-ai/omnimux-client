@@ -324,3 +324,90 @@ test('apple-hig.css restores direct-child parity for ClipTooltip wrapper spans',
     'Reduced motion rules must cover anchor-wrapped timeline toolbar buttons without hitting track trigger',
   )
 })
+
+test('ClipExportRecipeButton and ClipAiEditButton use dsh-ui-kit Button leadingIcon without shell-only content wrappers', () => {
+  const recipeTsx = stripComments(readFileSync(join(CLIENT_DIR, 'recipes', 'ClipExportRecipeButton.tsx'), 'utf8'))
+  const aiBtnJsx = stripComments(readFileSync(join(CLIENT_DIR, 'live', 'ClipAiEditButton.jsx'), 'utf8'))
+  const stylesJs = stripComments(readFileSync(join(CLIENT_DIR, 'styles.js'), 'utf8'))
+  const appleCss = stripComments(readFileSync(APPLE_CSS_PATH, 'utf8'))
+
+  assert.match(recipeTsx, /<Button[\s\S]*?leadingIcon=\{<BookmarkPlus\b[\s\S]*?>\s*\{compact\s*\?\s*null\s*:/, 'ClipExportRecipeButton must pass BookmarkPlus via leadingIcon and null (not false) in compact mode')
+  assert.equal(recipeTsx.includes('omnimux-clip-export-recipe-content'), false)
+
+  assert.match(aiBtnJsx, /leadingIcon=\{<IconSparkleMedium\b/, 'ClipAiEditButton must pass IconSparkleMedium via leadingIcon')
+  assert.equal(aiBtnJsx.includes('omnimux-clip-ai-edit-content'), false)
+
+  assert.equal(stylesJs.includes('omnimux-clip-export-recipe-content'), false)
+  assert.equal(stylesJs.includes('omnimux-clip-ai-edit-content'), false)
+  assert.match(stylesJs, /\.omnimux-clip-stage\s+\.omnimux-clip-ai-edit\s+svg/)
+  assert.match(stylesJs, /\.omnimux-clip-stage\s+\.omnimux-clip-ai-edit\s*>\s*span:has\(\.omnimux-clip-ai-edit-label\)/, 'styles.js narrow rule must hide Button label wrapper for phone header')
+  assert.match(stylesJs, /\.omnimux-clip-stage\s+\.omnimux-clip-export-recipe\s*>\s*span:has\(\.omnimux-clip-export-recipe-label\)/, 'styles.js narrow rule must hide recipe Button label wrapper for phone header')
+  assert.match(stylesJs, /\.omnimux-clip-stage\s+\.editor-shell\s+\.omnimux-clip-ai-edit[\s\S]*?gap:\s*0;\s*justify-content:\s*center;/, 'styles.js narrow rule must reset gap and center icons')
+
+  const topbarBtnBlock = appleCss.match(/\.openreel-studio-root\s+\.editor-shell\s+\.workspace-topbar\s+\.omnimux-clip-ai-edit,\s*\.openreel-studio-root\s+\.editor-shell\s+\.workspace-topbar\s+\.omnimux-clip-export-recipe\s*\{([^}]*)\}/s)
+  assert.ok(topbarBtnBlock, 'apple-hig.css must style topbar recipe and AI edit buttons')
+  for (const decl of [/display:\s*inline-flex;/, /align-items:\s*center;/, /justify-content:\s*center;/, /gap:\s*5px;/]) {
+    assert.match(topbarBtnBlock[1], decl, `apple-hig.css topbar button rule missing ${decl}`)
+  }
+  assert.match(
+    appleCss,
+    /\.openreel-studio-root\s+\.editor-shell\s+\.workspace-topbar\s+\.omnimux-clip-ai-edit\s+svg\s*\{[^}]*color:\s*var\(--dsw-alias-brand-primary\);/s,
+    'apple-hig.css must color AI Edit icon even outside .omnimux-clip-stage',
+  )
+  assert.match(appleCss, /\.editor-shell\.editor-compact\s+\.workspace-topbar\s+\.omnimux-clip-ai-edit\s*>\s*span:has\(\.omnimux-clip-ai-edit-label\)/)
+  assert.match(appleCss, /\.editor-shell\.editor-compact\s+\.workspace-topbar\s+\.omnimux-clip-export-recipe\s*>\s*span:has\(\.omnimux-clip-export-recipe-label\)/)
+})
+
+test('popover.tsx and apple-hig.css clamp popovers inside editor container bounds', () => {
+  const popoverPath = join(CLIENT_DIR, 'openreel', 'ui', 'components', 'popover.tsx')
+  const popoverSrc = stripComments(readFileSync(popoverPath, 'utf8'))
+  assert.match(popoverSrc, /import\s*\{[^}]*\bEditorRadixPortal\b[^}]*\}\s*from\s*["']@openreel\/ui\/lib\/portal-root["']/)
+  assert.match(popoverSrc, /import\s*\{[^}]*\buseEditorPortalRoot\b[^}]*\}\s*from\s*["']@openreel\/ui\/lib\/portal-root["']/)
+  assert.match(popoverSrc, /collisionPadding\s*=\s*8/)
+  const contentMatch = /<PopoverPrimitive\.Content\b[\s\S]*?\/>/.exec(popoverSrc)
+  assert.ok(contentMatch, 'popover.tsx must render PopoverPrimitive.Content')
+  assert.match(contentMatch[0], /\bcollisionPadding=\{\s*collisionPadding\s*\}/)
+  assert.match(contentMatch[0], /\bcollisionBoundary=\{\s*collisionBoundary\s*\?\?\s*\(\s*portal\s*\?\?\s*undefined\s*\)\s*\}/)
+
+  const css = stripComments(readFileSync(APPLE_CSS_PATH, 'utf8'))
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\[data-radix-popper-content-wrapper\]\s*>\s*\[role="dialog"\]\s*\{[^}]*max-width:\s*calc\(100cqi\s*-\s*24px\)\s*(?:;|\})/s,
+    'Base popovers (including left/right side popovers) must clamp max-width to clip-stage width without side-gap crushing',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\[data-radix-popper-content-wrapper\]\s*>\s*\[role="dialog"\]:is\(\[data-side="top"\],\s*\[data-side="bottom"\]\)\s*\{[^}]*max-width:\s*min\(calc\(100cqi\s*-\s*24px\),\s*var\(--radix-popover-content-available-width,\s*calc\(100cqi\s*-\s*24px\)\)\)\s*(?:;|\})/s,
+    'Top/bottom popovers must respect both clip-stage width and caller available width',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\[data-radix-popper-content-wrapper\]\s*>\s*\[role="dialog"\]\.bg-popover:not\(\.bg-bg-1\):not\(\.bg-bg-2\):not\(\.clip-track-delete-popover\)\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2,\s*var\(--dsw-alias-bg-base,\s*var\(--bg-1\)\)\)\s*(?:;|\})/s,
+    'Dark-mode popovers must use opaque --dsw-alias-bg-layer-2 surface instead of translucent menu token',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\[data-theme="light"\]\s+\[data-radix-popper-content-wrapper\]\s*>\s*\[role="dialog"\]\.bg-popover:not\(\.bg-bg-1\):not\(\.bg-bg-2\):not\(\.clip-track-delete-popover\)\s*\{[^}]*background:\s*var\(--dsw-alias-bg-base,\s*var\(--bg-1\)\)\s*(?:;|\})/s,
+    'Light-mode popovers must use opaque --dsw-alias-bg-base surface',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\.workspace-timeline-advanced\s*\{[^}]*max-width:\s*100%\s*(?:;|\})[^}]*max-height:\s*min\(400px,\s*var\(--radix-popover-content-available-height,\s*400px\)\)\s*(?:;|\})/s,
+    'Advanced timeline tools container must stay within popover width and available height',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\.workspace-timeline-advanced\s*>\s*div\s*\{[^}]*height:\s*auto\s*(?:;|\})[^}]*flex-wrap:\s*wrap\s*(?:;|\})[^}]*border:\s*0\s*(?:;|\})[^}]*background:\s*transparent\s*(?:;|\})/s,
+    'Advanced timeline tools inner row must beat Tailwind utility specificity so wrapped rows never clip at 48px',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+:not\(\.mobile-timeline-advanced-popover\)\s*>\s*\.workspace-timeline-advanced\s*>\s*div\s*\{[^}]*gap:\s*8px\s+10px\s*(?:;|\})[^}]*padding:\s*0\s*(?:;|\})/s,
+    'Desktop advanced timeline tools inner row must keep mobile gap and padding untouched',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\.workspace-timeline-advanced\s+\.ml-auto\s*\{[^}]*margin-left:\s*0\s*(?:;|\})[^}]*flex-wrap:\s*wrap\s*(?:;|\})[^}]*max-width:\s*100%\s*(?:;|\})/s,
+    'Advanced timeline tools trailing controls must wrap cleanly in narrow split panes',
+  )
+})

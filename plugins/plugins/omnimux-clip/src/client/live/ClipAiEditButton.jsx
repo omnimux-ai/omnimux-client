@@ -16,12 +16,10 @@ export function ClipAiEditButton() {
         aria-label={label}
         data-tooltip={label}
         disabled={!canCompose}
+        leadingIcon={<IconSparkleMedium size={16} aria-hidden="true" />}
         onClick={compose}
       >
-        <span className="omnimux-clip-ai-edit-content">
-          <IconSparkleMedium size={16} aria-hidden="true" />
-          <span className="omnimux-clip-ai-edit-label">{label}</span>
-        </span>
+        <span className="omnimux-clip-ai-edit-label">{label}</span>
       </Button>
     </ClipTooltip>
   )

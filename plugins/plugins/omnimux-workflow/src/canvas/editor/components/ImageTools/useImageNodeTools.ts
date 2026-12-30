@@ -1,3 +1,4 @@
+import type React from 'react';
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Compass,
@@ -87,6 +88,13 @@ export interface UseImageNodeToolsInput {
   chatAction: FloatingPillAction;
 }
 
+export interface ImageInlineHostSlots {
+  topBarContent?: React.ReactNode;
+  overlayContent?: React.ReactNode;
+  bottomPanelContent?: React.ReactNode;
+  bottomPanelWidth?: number;
+}
+
 export interface UseImageNodeToolsResult {
   mode: ImageToolMode;
   pinnedIds: ImageToolId[];
@@ -94,6 +102,7 @@ export interface UseImageNodeToolsResult {
   savePins: (nextIds: ImageToolId[]) => void;
   closeMode: () => void;
   overlayProps: ImageToolsOverlayHostProps;
+  inlineHostSlots: ImageInlineHostSlots;
 }
 
 export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeToolsResult {
@@ -1214,6 +1223,8 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     };
   }, [closeMode, handleApplyCrop, handleElementEditError, handleMaskError, handleOutpaintError, handleSaveAnnotate, handleSubmitElementEdit, handleSubmitEmotion, handleSubmitHdUpscale, handleSubmitLipSync, handleSubmitMask, handleSubmitMultiAngle, handleSubmitOutpaint, handleSubmitRelight, handleSubmitRemoveBackground, handleSubmitRemoveWatermark, label, mode, nodeId, pinnedIds, previewUrl, savePins, workspaceId]);
 
+  const inlineHostSlots = useMemo<ImageInlineHostSlots>(() => ({}), []);
+
   return {
     mode,
     pinnedIds,
@@ -1221,5 +1232,6 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     savePins,
     closeMode,
     overlayProps,
+    inlineHostSlots,
   };
 }

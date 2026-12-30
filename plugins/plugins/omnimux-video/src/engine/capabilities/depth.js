@@ -1,4 +1,3 @@
-import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { VideoError } from '../../errors.js'
 import { runControlled } from '../ffmpeg.js'
@@ -13,6 +12,7 @@ import {
   createPythonRuntimeResolver,
   extractMissingModules,
   probeUv,
+  resolveExecutableScriptPath,
   resolveUvCandidates,
 } from '../python-runtime.js'
 
@@ -305,7 +305,10 @@ export async function execute(input, ctx) {
     }
   }
 
-  const scriptPath = fileURLToPath(new URL('../../../scripts/depth_engine.py', import.meta.url))
+  const scriptPath = await resolveExecutableScriptPath(
+    new URL('../../../scripts/depth_engine.py', import.meta.url),
+    { tmpDir: ctx.tmpDir },
+  )
   const tmpDepth = join(ctx.tmpDir, 'depth_raw.mp4')
 
   const pyArgs = buildDepthCliArgs(input, {
