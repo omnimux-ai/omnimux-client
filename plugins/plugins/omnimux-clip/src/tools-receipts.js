@@ -136,6 +136,9 @@ export function validateRead(result, command) {
       stagedBatchCount: result.draft.stagedBatchCount,
       stagedOperationCount: result.draft.stagedOperationCount,
       isNoop: result.draft.isNoop,
+      ...(Number.isSafeInteger(result.draft.expiresAt) && result.draft.expiresAt >= 0
+        ? { expiresAt: result.draft.expiresAt }
+        : {}),
     }
   }
   if (view === 'summary') return snapshot
