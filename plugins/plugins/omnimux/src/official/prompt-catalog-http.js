@@ -131,6 +131,7 @@ export function registerPromptCatalogRoutes(webServer, dispatcher, deps = {}) {
       try {
         const method = (req.method || 'GET').toUpperCase()
         if (method === 'OPTIONS') {
+          res.setHeader('Cache-Control', 'no-store')
           sendJson(res, 204, {})
           return
         }

@@ -22,6 +22,12 @@ const VISIBLE_BATCH = 24;
 
 export function PromptLibraryView({
   mediaFilter = 'all',
+  zoneFilter: controlledZoneFilter,
+  onZoneFilterChange,
+  styleFilter: controlledStyleFilter,
+  onStyleFilterChange,
+  subjectFilter: controlledSubjectFilter,
+  onSubjectFilterChange,
   searchQuery = '',
   compactLayout = false,
   onResetSearch,
@@ -30,22 +36,32 @@ export function PromptLibraryView({
   t,
 }) {
   const scrollRef = useRef(null);
+  const loadMoreAbortRef = useRef(null);
+  const generationRef = useRef(0);
   const [containerWidth, setContainerWidth] = useState(1120);
   const [manifest, setManifest] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [loadMoreError, setLoadMoreError] = useState('');
   const [reloadNonce, setReloadNonce] = useState(0);
 
-  const [zoneFilter, setZoneFilter] = useState('all');
-  const [styleFilter, setStyleFilter] = useState('all');
-  const [subjectFilter, setSubjectFilter] = useState('all');
+  const [localZoneFilter, setLocalZoneFilter] = useState('all');
+  const [localStyleFilter, setLocalStyleFilter] = useState('all');
+  const [localSubjectFilter, setLocalSubjectFilter] = useState('all');
+
+  const zoneFilter = controlledZoneFilter ?? localZoneFilter;
+  const setZoneFilter = onZoneFilterChange ?? setLocalZoneFilter;
+  const styleFilter = controlledStyleFilter ?? localStyleFilter;
+  const setStyleFilter = onStyleFilterChange ?? setLocalStyleFilter;
+  const subjectFilter = controlledSubjectFilter ?? localSubjectFilter;
+  const setSubjectFilter = onSubjectFilterChange ?? setLocalSubjectFilter;
 
   const [zoneItemsMap, setZoneItemsMap] = useState({});
   const [zoneMetaMap, setZoneMetaMap] = useState({});
   const [loadingMore, setLoadingMore] = useState(false);
   const [visibleCount, setVisibleCount] = useState(VISIBLE_BATCH);
   const [brokenUrls, setBrokenUrls] = useState(() => new Set());
-  const [previewIndex, setPreviewIndex] = useState(-1);
+  const [previewItemId, setPreviewItemId] = useState('');
 
   const isEnglish = typeof t === 'function' && t('mediaViewer.filter.all') === 'All';
 
@@ -64,20 +80,31 @@ export function PromptLibraryView({
   }, []);
 
   useEffect(() => {
+    generationRef.current += 1;
+    const gen = generationRef.current;
+    if (loadMoreAbortRef.current) {
+      loadMoreAbortRef.current.abort();
+      loadMoreAbortRef.current = null;
+    }
     const controller = new AbortController();
     let alive = true;
     async function load() {
       setLoading(true);
       setError('');
+      setLoadMoreError('');
+      setLoadingMore(false);
+      if (reloadNonce > 0) {
+        setBrokenUrls(new Set());
+      }
       try {
         const nextManifest = await fetchPromptManifest({ signal: controller.signal, force: reloadNonce > 0 });
-        if (!alive) return;
+        if (!alive || generationRef.current !== gen) return;
         setManifest(nextManifest);
         const zones = Array.isArray(nextManifest.zones) ? nextManifest.zones : [];
         const pageResults = await Promise.allSettled(
           zones.map((zone) => fetchPromptZonePage(zone.id, 1, { signal: controller.signal, force: reloadNonce > 0 })),
         );
-        if (!alive) return;
+        if (!alive || generationRef.current !== gen) return;
         const nextItemsMap = {};
         const nextMetaMap = {};
         let succeeded = 0;
@@ -101,7 +128,7 @@ export function PromptLibraryView({
         setZoneMetaMap(nextMetaMap);
         setLoading(false);
       } catch (err) {
-        if (!alive || controller.signal.aborted) return;
+        if (!alive || controller.signal.aborted || generationRef.current !== gen) return;
         setError(err instanceof Error ? err.message : String(err));
         setLoading(false);
       }
@@ -110,6 +137,10 @@ export function PromptLibraryView({
     return () => {
       alive = false;
       controller.abort();
+      if (loadMoreAbortRef.current) {
+        loadMoreAbortRef.current.abort();
+        loadMoreAbortRef.current = null;
+      }
     };
   }, [reloadNonce, isEnglish]);
 
@@ -132,7 +163,8 @@ export function PromptLibraryView({
 
   useEffect(() => {
     setVisibleCount(VISIBLE_BATCH);
-    setPreviewIndex(-1);
+    setPreviewItemId('');
+    setLoadMoreError('');
   }, [mediaFilter, zoneFilter, styleFilter, subjectFilter, searchQuery]);
 
   const filteredItems = useMemo(() => filterPromptItems(allLoadedItems, {
@@ -172,9 +204,20 @@ export function PromptLibraryView({
 
   const showLoadMore = visibleCount < displayItems.length || hasMore;
 
+  const previewIndex = useMemo(() => {
+    if (!previewItemId) return -1;
+    return visibleItems.findIndex((item) => item.id === previewItemId);
+  }, [previewItemId, visibleItems]);
+
+  const handlePreviewIndexChange = useCallback((nextIdx) => {
+    const target = visibleItems[nextIdx];
+    setPreviewItemId(target?.id || '');
+  }, [visibleItems]);
+
   const handleLoadMore = useCallback(async () => {
     const nextVisible = visibleCount + VISIBLE_BATCH;
     setVisibleCount(nextVisible);
+    setLoadMoreError('');
     if (loadingMore || !hasMore || nextVisible < displayItems.length) return;
     const targets = (zoneFilter === 'all' ? visibleZones : visibleZones.filter((zone) => zone.id === zoneFilter))
       .filter((zone) => {
@@ -183,11 +226,25 @@ export function PromptLibraryView({
       })
       .slice(0, 3);
     if (targets.length === 0) return;
+    const gen = generationRef.current;
+    if (loadMoreAbortRef.current) loadMoreAbortRef.current.abort();
+    const controller = new AbortController();
+    loadMoreAbortRef.current = controller;
     setLoadingMore(true);
     try {
       const results = await Promise.allSettled(
-        targets.map((zone) => fetchPromptZonePage(zone.id, (zoneMetaMap[zone.id]?.loadedPage || 1) + 1)),
+        targets.map((zone) => fetchPromptZonePage(
+          zone.id,
+          (zoneMetaMap[zone.id]?.loadedPage || 1) + 1,
+          { signal: controller.signal, force: false },
+        )),
       );
+      if (controller.signal.aborted || generationRef.current !== gen) return;
+      const fulfilledCount = results.filter((result) => result.status === 'fulfilled').length;
+      if (fulfilledCount === 0) {
+        setLoadMoreError(tr(t, 'mediaViewer.promptLibrary.loadFailed', '云端提示词库加载失败'));
+        return;
+      }
       setZoneItemsMap((prev) => {
         const next = { ...prev };
         targets.forEach((zone, idx) => {
@@ -216,9 +273,10 @@ export function PromptLibraryView({
         return next;
       });
     } finally {
-      setLoadingMore(false);
+      if (loadMoreAbortRef.current === controller) loadMoreAbortRef.current = null;
+      if (generationRef.current === gen) setLoadingMore(false);
     }
-  }, [visibleCount, loadingMore, hasMore, displayItems.length, zoneFilter, visibleZones, zoneMetaMap, isEnglish]);
+  }, [visibleCount, loadingMore, hasMore, displayItems.length, zoneFilter, visibleZones, zoneMetaMap, isEnglish, t]);
 
   const colCount = compactLayout ? 2 : (containerWidth >= 1060 ? 4 : (containerWidth >= 720 ? 3 : 2));
   const columns = useMemo(
@@ -259,7 +317,7 @@ export function PromptLibraryView({
   }, []);
 
   const handleUseAndClose = useCallback((item) => {
-    setPreviewIndex(-1);
+    setPreviewItemId('');
     onUsePrompt?.(item);
   }, [onUsePrompt]);
 
@@ -347,7 +405,7 @@ export function PromptLibraryView({
                   <div key={rowIdx} className="omx-pl-skeleton-card">
                     <div
                       className="omx-pl-skeleton"
-                      style={{ aspectRatio: SKELETON_RATIOS[(colIdx + rowIdx * 2) % SKELETON_RATIOS.length] }}
+                      style={{ '--omx-pl-aspect-ratio': SKELETON_RATIOS[(colIdx + rowIdx * 2) % SKELETON_RATIOS.length] }}
                     />
                     <div className="omx-pl-skeleton-line omx-pl-skeleton-line--long" />
                     <div className="omx-pl-skeleton-line omx-pl-skeleton-line--short" />
@@ -402,16 +460,16 @@ export function PromptLibraryView({
                         tabIndex={0}
                         data-omx-prompt-card={item.id}
                         aria-label={item.title}
-                        onClick={() => setPreviewIndex(flatIndex)}
+                        onClick={() => setPreviewItemId(item.id)}
                         onKeyDown={(event) => {
                           if (event.target !== event.currentTarget) return;
                           if (event.key === 'Enter' || event.key === ' ') {
                             event.preventDefault();
-                            setPreviewIndex(flatIndex);
+                            setPreviewItemId(item.id);
                           }
                         }}
                       >
-                        <div className="omx-pl-card__media" style={{ aspectRatio: item.aspectRatio }}>
+                        <div className="omx-pl-card__media" style={{ '--omx-pl-aspect-ratio': item.aspectRatio }}>
                           {isBroken ? (
                             <div className="omx-pl-card__broken">{previewUnavailable}</div>
                           ) : (
@@ -459,6 +517,11 @@ export function PromptLibraryView({
 
             {showLoadMore ? (
               <div className="omx-pl-load-more">
+                {loadMoreError ? (
+                  <p className="omx-pl-load-more-error" role="alert" data-omx-prompt-load-more-error="true">
+                    {loadMoreError}
+                  </p>
+                ) : null}
                 <Button
                   variant="secondary"
                   size="sm"
@@ -478,9 +541,9 @@ export function PromptLibraryView({
 
       <PromptPreviewModal
         items={visibleItems}
-        index={previewIndex >= 0 && visibleItems.length > 0 ? Math.min(previewIndex, visibleItems.length - 1) : -1}
-        onIndexChange={setPreviewIndex}
-        onClose={() => setPreviewIndex(-1)}
+        index={previewIndex}
+        onIndexChange={handlePreviewIndexChange}
+        onClose={() => setPreviewItemId('')}
         onUsePrompt={handleUseAndClose}
         t={t}
       />

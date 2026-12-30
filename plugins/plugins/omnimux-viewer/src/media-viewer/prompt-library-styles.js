@@ -164,6 +164,7 @@ export const PROMPT_LIBRARY_CSS = `
 .omx-pl-card__media {
   position: relative;
   width: 100%;
+  aspect-ratio: var(--omx-pl-aspect-ratio, 4 / 5);
   overflow: hidden;
   border-radius: var(--dsw-radius-md, 12px);
   background: var(--dsw-alias-bg-module-platform);
@@ -282,7 +283,7 @@ export const PROMPT_LIBRARY_CSS = `
 .omx-pl-card__model {
   font-size: 12px;
   line-height: 16px;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -295,6 +296,7 @@ export const PROMPT_LIBRARY_CSS = `
 }
 
 .omx-pl-skeleton {
+  aspect-ratio: var(--omx-pl-aspect-ratio, 4 / 5);
   border-radius: var(--dsw-radius-md, 12px);
   background: var(--dsw-alias-bg-module-platform);
   animation: omx-pl-pulse 1.4s ease-in-out infinite;
@@ -324,8 +326,17 @@ export const PROMPT_LIBRARY_CSS = `
 
 .omx-pl-load-more {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
   padding-top: 22px;
+}
+
+.omx-pl-load-more-error {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-state-error-primary);
 }
 
 .omx-pl-state {
@@ -368,7 +379,7 @@ export const PROMPT_LIBRARY_CSS = `
 
 .omx-pl-modal-media {
   position: relative;
-  background: var(--dsw-alias-bg-layer-1);
+  background: var(--dsw-alias-bg-module-platform);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -446,7 +457,7 @@ export const PROMPT_LIBRARY_CSS = `
   font-size: 12px;
   line-height: 16px;
   font-weight: 500;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
 }
 
 .omx-pl-modal-title {

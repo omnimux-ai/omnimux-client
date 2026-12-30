@@ -242,8 +242,20 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
         genMode: videoGenMode,
       };
 
+  const setModeSafe = useCallback((nextMode) => {
+    if (pendingModelKeyRef.current && pendingModelKeyRef.current.mode !== nextMode) {
+      pendingModelKeyRef.current = null;
+    }
+    setMode(nextMode);
+  }, [setMode]);
+
+  const setModelSafe = useCallback((nextModel) => {
+    pendingModelKeyRef.current = null;
+    setModel(nextModel);
+  }, []);
+
   return {
-    mode, setMode,
+    mode, setMode: setModeSafe,
     popoverEpoch, closePopovers,
     catalogMap,
     catalogLive,
@@ -253,7 +265,7 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
     retryCatalog,
     currentCascadeList,
     brand, setBrand,
-    model, setModel,
+    model, setModel: setModelSafe,
     channel, setChannel,
     hoveredBrand, setHoveredBrand,
     hoveredModel, setHoveredModel,

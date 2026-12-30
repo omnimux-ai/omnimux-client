@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Button,
   CopyButton,
@@ -24,10 +24,35 @@ export function PromptPreviewModal({
   const open = index >= 0 && index < items.length;
   const item = open ? items[index] : null;
   const [brokenUrl, setBrokenUrl] = useState('');
+  const dialogRef = useRef(null);
+  const restoreFocusRef = useRef(null);
+  const skipRestoreFocusRef = useRef(false);
 
   useEffect(() => {
     setBrokenUrl('');
   }, [item?.id, item?.coverUrl]);
+
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return undefined;
+    skipRestoreFocusRef.current = false;
+    restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const focusTimer = setTimeout(() => {
+      const dialog = dialogRef.current;
+      const closeBtn = dialog?.querySelector?.('[data-omx-prompt-preview-close="true"]');
+      if (closeBtn instanceof HTMLElement) closeBtn.focus();
+      else if (dialog instanceof HTMLElement) dialog.focus();
+    }, 0);
+    return () => {
+      clearTimeout(focusTimer);
+      document.body.style.overflow = prevOverflow;
+      const prev = restoreFocusRef.current;
+      restoreFocusRef.current = null;
+      if (!skipRestoreFocusRef.current && prev && typeof prev.focus === 'function') prev.focus();
+      skipRestoreFocusRef.current = false;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open || typeof window === 'undefined') return undefined;
@@ -38,6 +63,23 @@ export function PromptPreviewModal({
         onClose?.();
         return;
       }
+      if (event.key === 'Tab') {
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+        const focusables = [...dialog.querySelectorAll('button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')];
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+        return;
+      }
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (event.key === 'ArrowLeft' && index > 0) {
         event.preventDefault();
         onIndexChange?.(index - 1);
@@ -70,7 +112,7 @@ export function PromptPreviewModal({
         if (event.target === event.currentTarget) onClose?.();
       }}
     >
-      <div className="omx-pl-modal-dialog">
+      <div className="omx-pl-modal-dialog" ref={dialogRef} tabIndex={-1}>
         <div className="omx-pl-modal-media">
           {canPrev ? (
             <div className="omx-pl-modal-nav omx-pl-modal-nav--prev">
@@ -159,7 +201,10 @@ export function PromptPreviewModal({
               variant="primary"
               size="sm"
               data-omx-prompt-use-btn="true"
-              onClick={() => onUsePrompt?.(item)}
+              onClick={() => {
+                skipRestoreFocusRef.current = true;
+                onUsePrompt?.(item);
+              }}
             >
               {tr(t, 'mediaViewer.promptLibrary.usePrompt', '使用此提示词')}
             </Button>

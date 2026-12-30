@@ -195,6 +195,37 @@ describe('createPromptCatalogService', () => {
       }),
     })
     await assert.rejects(() => bigService.getManifest(), /size limit/i)
+
+    // Streaming overflow with no Content-Length header
+    const streamBigService = createPromptCatalogService({
+      siteBaseUrl: SITE,
+      maxBytes: 1024,
+      fetcher: async () => {
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(700).fill(97))
+            controller.enqueue(new Uint8Array(700).fill(98))
+            controller.close()
+          },
+        })
+        return new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } })
+      },
+    })
+    await assert.rejects(() => streamBigService.getManifest(), (err) => err.status === 413)
+
+    // Redirect hop cap (> 3 hops -> 502)
+    let hop = 0
+    const hopService = createPromptCatalogService({
+      siteBaseUrl: SITE,
+      fetcher: async () => {
+        hop += 1
+        return new Response(null, {
+          status: 302,
+          headers: { location: `${SITE}/inspiration-catalog/hop-${hop}.json` },
+        })
+      },
+    })
+    await assert.rejects(() => hopService.getManifest(), (err) => err.status === 502 && /redirect/i.test(err.message))
   })
 })
 
@@ -219,7 +250,18 @@ describe('registerPromptCatalogRoutes & dispatcher', () => {
     await routes[0].handler({ method: 'GET', url: '/omnimux/prompt-catalog/manifest', headers: {} }, missingRes)
     assert.equal(missingRes.statusCode, 503)
 
-    // Cross-site request rejected with 403
+    // Unauthenticated connection -> 401
+    const routesUnauth = []
+    registerPromptCatalogRoutes(
+      { register: (r) => { routesUnauth.push(r); return () => {} } },
+      dispatcher,
+      { getConnection: () => ({ requestRejection: () => 401 }) },
+    )
+    const unauthRes = makeRes()
+    await routesUnauth[0].handler({ method: 'GET', url: '/omnimux/prompt-catalog/manifest', headers: {} }, unauthRes)
+    assert.equal(unauthRes.statusCode, 401)
+
+    // Cross-site and same-site requests rejected with 403
     const crossRes = makeRes()
     await routes[0].handler({
       method: 'GET',
@@ -227,6 +269,14 @@ describe('registerPromptCatalogRoutes & dispatcher', () => {
       headers: { 'sec-fetch-site': 'cross-site' },
     }, crossRes, { authenticated: true })
     assert.equal(crossRes.statusCode, 403)
+
+    const sameSiteRes = makeRes()
+    await routes[0].handler({
+      method: 'GET',
+      url: '/omnimux/prompt-catalog/manifest',
+      headers: { 'sec-fetch-site': 'same-site' },
+    }, sameSiteRes, { authenticated: true })
+    assert.equal(sameSiteRes.statusCode, 403)
 
     // Valid local peer succeeds
     const routesAuthed = []

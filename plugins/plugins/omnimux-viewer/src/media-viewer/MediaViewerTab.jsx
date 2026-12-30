@@ -169,6 +169,9 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
   const [externalPrefill, setExternalPrefill] = useState(null);
   const [locateError, setLocateError] = useState('');
   const [promptMediaFilter, setPromptMediaFilter] = useState('all');
+  const [promptZoneFilter, setPromptZoneFilter] = useState('all');
+  const [promptStyleFilter, setPromptStyleFilter] = useState('all');
+  const [promptSubjectFilter, setPromptSubjectFilter] = useState('all');
   const [promptSearchQuery, setPromptSearchQuery] = useState('');
   const locateErrorTimerRef = useRef(null);
   const hasThumbnails = thumbnailsList.length > 1;
@@ -794,6 +797,12 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
             {viewMode === 'inspiration' ? (
               <PromptLibraryView
                 mediaFilter={promptMediaFilter}
+                zoneFilter={promptZoneFilter}
+                onZoneFilterChange={setPromptZoneFilter}
+                styleFilter={promptStyleFilter}
+                onStyleFilterChange={setPromptStyleFilter}
+                subjectFilter={promptSubjectFilter}
+                onSubjectFilterChange={setPromptSubjectFilter}
                 searchQuery={promptSearchQuery}
                 compactLayout={compactLayout}
                 onResetSearch={() => setPromptSearchQuery('')}

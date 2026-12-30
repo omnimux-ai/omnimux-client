@@ -175,7 +175,7 @@ export function sanitizeDisplayUrl(raw) {
     const parsed = new URL(value);
     if (parsed.username || parsed.password) return '';
     if (parsed.protocol === 'https:') return parsed.toString();
-    if (parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')) {
+    if (parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]')) {
       return parsed.toString();
     }
     return '';

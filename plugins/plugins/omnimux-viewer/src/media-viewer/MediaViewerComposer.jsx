@@ -183,6 +183,8 @@ export function MediaViewerComposer({
   }, [handedOff, setMode, closePopovers]);
 
   const consumedPrefillTokenRef = useRef(null);
+  const pendingFocusLengthRef = useRef(null);
+  const [prefillFocusNonce, setPrefillFocusNonce] = useState(0);
   useEffect(() => {
     if (!externalPrefill?.prompt || !externalPrefill?.token) return;
     if (consumedPrefillTokenRef.current === externalPrefill.token) return;
@@ -196,15 +198,22 @@ export function MediaViewerComposer({
     }
     setMode(targetKind);
     closePopovers();
+    pendingFocusLengthRef.current = externalPrefill.prompt.length;
+    setPrefillFocusNonce((n) => n + 1);
     onExternalPrefillConsumed?.(externalPrefill.token);
+  }, [externalPrefill, setMode, config.selectPreferredModel, closePopovers, onExternalPrefillConsumed]);
+
+  useEffect(() => {
+    const len = pendingFocusLengthRef.current;
+    if (len === null || prompt.length < len) return;
+    pendingFocusLengthRef.current = null;
     if (typeof promptRef.current?.focus === 'function') {
-      const len = externalPrefill.prompt.length;
       promptRef.current.focus();
       if (typeof promptRef.current.setSelectionRange === 'function') {
         promptRef.current.setSelectionRange(len, len);
       }
     }
-  }, [externalPrefill, setMode, config.selectPreferredModel, closePopovers, onExternalPrefillConsumed]);
+  }, [prompt, prefillFocusNonce]);
 
   useEffect(() => {
     if (!notice) return undefined;

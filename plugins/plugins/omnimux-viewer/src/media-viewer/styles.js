@@ -1938,6 +1938,37 @@ button.omx-slot-add:hover,
   max-height: 108px;
 }
 
+.omx-media-viewer[data-layout-compact="true"] .omx-mv-composer-outer .omx-mv-composer-root {
+  min-inline-size: 0;
+}
+
+.omx-media-viewer[data-layout-compact="true"] .omx-mv-composer-root .omx-mv-toolbar-bar,
+.omx-media-viewer[data-layout-compact="true"] .omx-mv-composer-root .omx-media-config-controls {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.omx-media-viewer[data-layout-compact="true"] .omx-mv-composer-root .omx-mv-toolbar-left {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.omx-media-viewer[data-layout-compact="true"] .omx-mv-composer-root .omx-media-config-controls > .omx-popover-anchor {
+  min-width: 0;
+}
+
+.omx-media-viewer[data-layout-compact="true"] .omx-mv-composer-root .omx-capsule-trigger {
+  max-width: 100%;
+  overflow: hidden;
+  flex-shrink: 1;
+  padding: 0 8px;
+}
+
+.omx-media-viewer[data-layout-compact="true"] .omx-mv-composer-root .omx-mv-toolbar-right {
+  flex-shrink: 0;
+  margin-inline-start: 0;
+}
+
 @media (max-width: 520px) {
   .omx-mv-composer-outer {
     width: calc(100% - 20px);

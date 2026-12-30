@@ -146,6 +146,9 @@ async function readStreamLimited(stream, maxBytes) {
 async function readBodyLimited(response, maxBytes) {
   const declared = Number(response.headers?.get?.('content-length'))
   if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel?.().catch((err) => {
+      console.debug?.('[omnimux] prompt-catalog oversized stream cancel ignored:', err?.message || err)
+    })
     throw new OmnimuxError('omnimux-payload-too-large', 'prompt catalog response exceeded size limit', { status: 413 })
   }
   const body = response.body

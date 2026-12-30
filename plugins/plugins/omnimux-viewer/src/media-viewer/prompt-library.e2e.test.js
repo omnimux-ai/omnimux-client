@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
 import React, { act } from 'react';
-import { createPromptCatalogDispatcher } from '../../../omnimux/src/official/prompt-catalog-http.js';
+import { createPromptCatalogDispatcher, registerPromptCatalogRoutes } from '../../../omnimux/src/official/prompt-catalog-http.js';
 import { MEDIA_VIEWER_CSS } from './styles.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -145,7 +145,7 @@ const UPSTREAM_MANIFEST = {
   generatedAt: '2026-01-01T00:00:00.000Z',
   pageSize: 48,
   zones: [
-    { id: 'gpt-image-2.5', label: 'GPT Image 2.5', mediaType: 'image', count: 1, pages: 1, styles: ['cinematic-realistic'], subjects: ['product-marketing'] },
+    { id: 'gpt-image-2.5', label: 'GPT Image 2.5', mediaType: 'image', count: 2, pages: 2, styles: ['cinematic-realistic'], subjects: ['product-marketing'] },
     { id: 'nano-banana-pro', label: 'Nano Banana Pro', mediaType: 'image', count: 2, pages: 1, styles: ['vintage-retro'], subjects: ['portrait-selfie'] },
     { id: 'seedance-2.5', label: 'Seedance 2.5', mediaType: 'video', count: 1, pages: 1, styles: ['cyberpunk-scifi'], subjects: ['cityscape-urban'] },
     { id: 'claude-opus-5.5', label: 'Claude Opus 5.5', mediaType: 'code', count: 3, pages: 1 },
@@ -157,8 +157,8 @@ const UPSTREAM_PAGES = {
     zone: 'gpt-image-2.5',
     page: 1,
     pageSize: 48,
-    total: 1,
-    totalPages: 1,
+    total: 2,
+    totalPages: 2,
     items: [
       {
         id: 'img-bottle',
@@ -173,6 +173,30 @@ const UPSTREAM_PAGES = {
         tags: ['product-marketing'],
         previewImageUrl: 'https://cdn.example.com/bottle.png',
         posterUrl: 'https://cdn.example.com/bottle.png',
+        aspectRatio: '4:5',
+      },
+    ],
+  },
+  '/inspiration-catalog/gpt-image-2.5/page-0002.json': {
+    zone: 'gpt-image-2.5',
+    page: 2,
+    pageSize: 48,
+    total: 2,
+    totalPages: 2,
+    items: [
+      {
+        id: 'img-ceramic',
+        modelKey: 'gpt-image-2.5',
+        modelLabel: 'GPT Image 2.5',
+        mediaType: 'image',
+        title: '侘寂陶瓷花器',
+        titleEn: 'Wabi Ceramic Vase',
+        description: '自然窗光粗陶静物',
+        prompt: 'Handmade ceramic vase beside sunlit linen curtain',
+        styles: ['cinematic-realistic'],
+        tags: ['product-marketing'],
+        previewImageUrl: 'https://cdn.example.com/ceramic.png',
+        posterUrl: 'https://cdn.example.com/ceramic.png',
         aspectRatio: '4:5',
       },
     ],
@@ -330,6 +354,43 @@ test('E2E: prompt library loads through Hub dispatcher, filters, previews, syncs
     },
   });
 
+  function invokeMountedRoute(handler, method, rawUrl) {
+    return new Promise((resolveInvoke) => {
+      const headers = {};
+      const res = {
+        statusCode: 200,
+        setHeader(name, value) { headers[String(name).toLowerCase()] = value; },
+        getHeader(name) { return headers[String(name).toLowerCase()]; },
+        writeHead(status, extraHeaders = {}) {
+          this.statusCode = status;
+          for (const [name, value] of Object.entries(extraHeaders)) {
+            headers[String(name).toLowerCase()] = value;
+          }
+        },
+        end(body = '') {
+          resolveInvoke(new Response(String(body), {
+            status: this.statusCode,
+            headers: { 'content-type': 'application/json', ...headers },
+          }));
+        },
+      };
+      void handler({
+        method,
+        url: rawUrl,
+        headers: { host: '127.0.0.1:4100', origin: 'http://127.0.0.1:4100', 'sec-fetch-site': 'same-origin' },
+        socket: { encrypted: false },
+      }, res);
+    });
+  }
+
+  let registeredRoute;
+  registerPromptCatalogRoutes(
+    { register: (route) => { registeredRoute = route; return () => {}; } },
+    dispatcher,
+    { getConnection: () => ({ requestRejection: () => undefined }) },
+  );
+  assert.equal(registeredRoute.auth, 'required');
+
   globalThis.fetch = async (input, init) => {
     const rawUrl = typeof input === 'string' ? input : input.url;
     const url = new URL(rawUrl, 'http://127.0.0.1:4100');
@@ -344,26 +405,21 @@ test('E2E: prompt library loads through Hub dispatcher, filters, previews, syncs
       return new Response(JSON.stringify({ ok: true, task_id: 't1', status: 'completed', outputs: [] }), { status: 200 });
     }
     if (url.pathname.startsWith('/omnimux/prompt-catalog')) {
-      const result = await dispatcher.dispatch({
-        method: init?.method || 'GET',
-        url: `${url.pathname}${url.search}`,
-        host: '127.0.0.1:4100',
-        origin: 'http://127.0.0.1:4100',
-        secure: false,
-      });
-      return new Response(JSON.stringify(result.body), {
-        status: result.status,
-        headers: { 'content-type': 'application/json', ...(result.headers || {}) },
-      });
+      return invokeMountedRoute(registeredRoute.handler, init?.method || 'GET', `${url.pathname}${url.search}`);
     }
     return new Response('unhandled', { status: 404 });
   };
 
-  const sessionId = `session-prompt-lib-${Date.now()}`;
+  let currentSessionId = `session-prompt-lib-${Date.now()}`;
+  let sessionSnapshot = { current: currentSessionId };
+  const sessionListeners = new Set();
   const sessions = {
     list: {
-      subscribe: () => () => {},
-      getSnapshot: () => ({ current: sessionId }),
+      subscribe: (listener) => {
+        sessionListeners.add(listener);
+        return () => sessionListeners.delete(listener);
+      },
+      getSnapshot: () => sessionSnapshot,
     },
   };
   const t = (key) => production.zh[key] || key;
@@ -473,11 +529,11 @@ test('E2E: prompt library loads through Hub dispatcher, filters, previews, syncs
     assert.equal(container.querySelector('#modelCascadeTriggerBtn')?.getAttribute('title'), 'Nano Banana Pro');
     assert.equal(generateCalls.length, 0);
 
-    // 5. Session media gain automatically switches from 灵感 to 画布.
+    // 5. Session media gain automatically switches from 灵感 to 画布, and switching to an empty session returns to 灵感.
     await act(async () => {
       production.getGlobalMediaViewerStore().addMedia({
         id: 'generated-1',
-        sessionId,
+        sessionId: currentSessionId,
         url: 'https://cdn.example.com/result.png',
         title: 'Result',
       });
@@ -485,37 +541,58 @@ test('E2E: prompt library loads through Hub dispatcher, filters, previews, syncs
     await flushUi(2);
     assert.equal(container.querySelector('.omx-mv-toolbar')?.getAttribute('data-view-mode'), 'canvas');
 
-    // 6. Narrow layout CSS contract keeps mode rail horizontal above composer, textarea capped at 108px, and single-row toolbar.
+    // Switch to a brand new empty session -> defaults back to 灵感 with Load More pagination.
+    await act(async () => {
+      currentSessionId = `session-prompt-empty-${Date.now()}`;
+      sessionSnapshot = { current: currentSessionId };
+      for (const listener of sessionListeners) listener();
+    });
+    await flushUi();
+    assert.equal(container.querySelector('.omx-mv-toolbar')?.getAttribute('data-view-mode'), 'inspiration');
+    assert.equal(Boolean(container.querySelector('[data-omx-prompt-load-more="true"]')), true);
+    await act(async () => { container.querySelector('[data-omx-prompt-load-more="true"]').click(); });
+    await flushUi();
+    assert.equal(container.querySelectorAll('[data-omx-prompt-card]').length, 4);
+    assert.equal(Boolean(container.querySelector('[data-omx-prompt-card="img-ceramic"]')), true);
+
+    // 6. Narrow layout CSS contract mirrors compact and viewport rules for top-placed rail, 108px textarea cap, and single-row toolbar.
     assert.match(MEDIA_VIEWER_CSS, /\.omx-media-viewer\[data-layout-compact="true"\]\s*\.omx-mv-composer-outer\s*\{[^}]*flex-direction:\s*column;/s);
     assert.match(MEDIA_VIEWER_CSS, /\.omx-media-viewer\[data-layout-compact="true"\]\s*\.omx-external-mode-rail\s*\{[^}]*flex-direction:\s*row;/s);
     assert.match(MEDIA_VIEWER_CSS, /\.omx-media-viewer\[data-layout-compact="true"\]\s*\.omx-mv-prompt-textarea\s*\{[^}]*max-height:\s*108px;/s);
+    assert.match(MEDIA_VIEWER_CSS, /\.omx-media-viewer\[data-layout-compact="true"\]\s*\.omx-mv-composer-root\s*\.omx-mv-toolbar-bar[\s\S]*?flex-wrap:\s*nowrap;/);
+    assert.match(MEDIA_VIEWER_CSS, /\.omx-media-viewer\[data-layout-compact="true"\]\s*\.omx-mv-composer-root\s*\.omx-capsule-trigger\s*\{[^}]*flex-shrink:\s*1;/s);
     assert.match(MEDIA_VIEWER_CSS, /@media\s*\(max-width:\s*520px\)\s*\{[\s\S]*?\.omx-mv-composer-outer\s*\{[^}]*flex-direction:\s*column;[\s\S]*?\.omx-external-mode-rail\s*\{[^}]*flex-direction:\s*row;[\s\S]*?\.omx-mv-prompt-textarea\s*\{[^}]*max-height:\s*108px;/);
-    assert.match(MEDIA_VIEWER_CSS, /@media\s*\(max-width:\s*480px\)\s*\{[\s\S]*?\.omx-mv-composer-root\s*\.omx-mv-toolbar-bar[\s\S]*?flex-wrap:\s*nowrap;/);
+    assert.match(MEDIA_VIEWER_CSS, /@media\s*\(max-width:\s*480px\)\s*\{[\s\S]*?\.omx-mv-composer-root\s*\.omx-mv-toolbar-bar[\s\S]*?flex-wrap:\s*nowrap;[\s\S]*?\.omx-capsule-trigger\s*\{[^}]*flex-shrink:\s*1;/);
 
-    // 7. Cold failure renders recoverable error state and retry recovers cards.
+    // 7. Cold failure renders recoverable error state and retry recovers cards through registerPromptCatalogRoutes.
     await act(async () => { activeRoot.unmount(); });
     activeRoot = null;
     const failingDispatcher = createPromptCatalogDispatcher({
       official: { mount: true },
       siteBaseUrl: 'https://omnimux.ai',
-      fetcher: async () => {
+      fetcher: async (targetUrl) => {
         if (failUpstream) return new Response(JSON.stringify({ error: 'outage' }), { status: 503 });
-        return new Response(JSON.stringify(UPSTREAM_MANIFEST), { status: 200 });
+        const parsed = new URL(targetUrl);
+        if (parsed.pathname === '/inspiration-catalog/manifest.json') {
+          return new Response(JSON.stringify(UPSTREAM_MANIFEST), { status: 200 });
+        }
+        const pagePayload = UPSTREAM_PAGES[parsed.pathname];
+        if (pagePayload) return new Response(JSON.stringify(pagePayload), { status: 200 });
+        return new Response('not found', { status: 404 });
       },
     });
+    let retryRoute;
+    registerPromptCatalogRoutes(
+      { register: (route) => { retryRoute = route; return () => {}; } },
+      failingDispatcher,
+      { getConnection: () => ({ requestRejection: () => undefined }) },
+    );
     const prevFetch = globalThis.fetch;
     globalThis.fetch = async (input, init) => {
       const rawUrl = typeof input === 'string' ? input : input.url;
       const url = new URL(rawUrl, 'http://127.0.0.1:4100');
-      if (url.pathname.startsWith('/omnimux/prompt-catalog/manifest')) {
-        const result = await failingDispatcher.dispatch({
-          method: 'GET',
-          url: `${url.pathname}${url.search}`,
-          host: '127.0.0.1:4100',
-          origin: 'http://127.0.0.1:4100',
-          secure: false,
-        });
-        return new Response(JSON.stringify(result.body), { status: result.status });
+      if (url.pathname.startsWith('/omnimux/prompt-catalog')) {
+        return invokeMountedRoute(retryRoute.handler, init?.method || 'GET', `${url.pathname}${url.search}`);
       }
       return prevFetch(input, init);
     };
@@ -523,10 +600,11 @@ test('E2E: prompt library loads through Hub dispatcher, filters, previews, syncs
     production.resetPromptCatalogClientCache();
     const retryRoot = createRoot(container);
     activeRoot = retryRoot;
+    const retrySnapshot = { current: `session-retry-${Date.now()}` };
     const retrySession = {
       list: {
         subscribe: () => () => {},
-        getSnapshot: () => ({ current: `session-retry-${Date.now()}` }),
+        getSnapshot: () => retrySnapshot,
       },
     };
     await act(async () => {
