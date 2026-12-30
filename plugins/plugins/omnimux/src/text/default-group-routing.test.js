@@ -385,11 +385,12 @@ describe('official text and video default-group routing (X-Omnimux-Group)', () =
     assert.deepEqual(httpSeen, [{ model: 'gemini-4-hydrogen', groupHeader: 'gemini-4-multimodal' }])
   })
 
-  it('never leaks X-Omnimux-Group onto BYOK requests and rejects CRLF injection in group', async () => {
+  it('never leaks X-Omnimux-Group onto BYOK requests, overrides stale casing, and rejects control chars or @group conflicts', async () => {
     const seen = []
     const res = await completeTextViaChat({
       model: 'custom-model',
       group: 'gemini-4-multimodal',
+      headers: { 'x-omnimux-group': 'leaked-group' },
       credentialScope: 'byok',
       prompt: 'hi byok',
       maxTokens: 128,
@@ -406,17 +407,201 @@ describe('official text and video default-group routing (X-Omnimux-Group)', () =
     assert.equal(res.text, 'byok ok')
     assert.deepEqual(seen, [null])
 
+    // Official request replaces case-insensitive stale header with resolved routing group.
+    const officialSeen = []
+    const officialRes = await completeTextViaChat({
+      model: 'gemini-4-hydrogen',
+      group: 'gemini-4-multimodal',
+      headers: { 'x-omnimux-group': 'stale-override' },
+      prompt: 'hi official',
+      maxTokens: 128,
+      apiKey: 'sk-test-official',
+      env: {},
+      fetcher: async (_url, init) => {
+        officialSeen.push(new Headers(init?.headers).get('X-Omnimux-Group'))
+        return new Response(JSON.stringify({
+          choices: [{ message: { content: 'override ok' } }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      },
+    })
+    assert.equal(officialRes.text, 'override ok')
+    assert.deepEqual(officialSeen, ['gemini-4-multimodal'])
+
+    for (const badGroup of [
+      'gemini-4-multimodal\r\nX-Injected: yes',
+      'gemini-4-multimodal\r\n',
+      '\ngemini-4-multimodal',
+      'gemini-4\x00bad',
+    ]) {
+      await assert.rejects(
+        () => completeTextViaChat({
+          model: 'gemini-4-hydrogen',
+          group: badGroup,
+          prompt: 'hi',
+          maxTokens: 128,
+          apiKey: 'sk-test-crlf',
+          env: {},
+          fetcher: async () => { throw new Error('must not send request') },
+        }),
+        (err) => err instanceof OmnimuxError && err.code === 'omnimux-invalid-request',
+      )
+    }
+
     await assert.rejects(
       () => completeTextViaChat({
         model: 'gemini-4-hydrogen',
-        group: 'gemini-4-multimodal\r\nX-Injected: yes',
+        group: 'default',
+        candidates: ['gemini-4-hydrogen@vip-alt'],
         prompt: 'hi',
         maxTokens: 128,
-        apiKey: 'sk-test-crlf',
+        apiKey: 'sk-test-conflict',
         env: {},
         fetcher: async () => { throw new Error('must not send request') },
       }),
       (err) => err instanceof OmnimuxError && err.code === 'omnimux-invalid-request',
     )
+  })
+
+  it('omits X-Omnimux-Group on fetch for empty/off-sale/legacy defaults, explicit @group paths, and single-reads snapshot', async (t) => {
+    t.after(() => resetCurrentSnapshotResolver())
+
+    // 1. resolveTextRoute without explicit snapshot reads global resolver exactly once.
+    const singleSnap = buildGatewaySnapshot({
+      models: [
+        makeVideoLlmModel('gemini-4-hydrogen', {
+          enable_groups: ['gemini-4-multimodal'],
+          default_group: 'gemini-4-multimodal',
+          group_order: ['gemini-4-multimodal'],
+        }),
+      ],
+    })
+    let resolverCalls = 0
+    setCurrentSnapshotResolver(() => {
+      resolverCalls += 1
+      return { snapshot: singleSnap, source: 'remote', digest: 'd-single' }
+    })
+    const singleRoute = resolveTextRoute(
+      { model: 'gemini-4-hydrogen' },
+      parseTextConfig(undefined),
+      {},
+      undefined,
+      [{ id: 'gemini-4-hydrogen', inputCapability: { modalities: ['text', 'image', 'video'] } }],
+    )
+    assert.equal(singleRoute.group, 'gemini-4-multimodal')
+    assert.equal(resolverCalls, 1)
+
+    // 2. Empty, off-sale, and legacy default groups emit zero X-Omnimux-Group header on fetch.
+    const unpinnedVariants = [
+      { enable_groups: ['gemini-4-multimodal'], group_order: ['gemini-4-multimodal'], default_group: '' },
+      { enable_groups: ['gemini-4-multimodal'], group_order: ['gemini-4-multimodal'], default_group: 'retired-group' },
+      { enable_groups: ['gemini-4-multimodal'] },
+    ]
+    for (const fields of unpinnedVariants) {
+      const snap = buildGatewaySnapshot({ models: [makeVideoLlmModel('gemini-4-hydrogen', fields)] })
+      const seenHeaders = []
+      await executeOmnimuxText({
+        prompt: 'unpinned fetch',
+        model: 'gemini-4-hydrogen',
+        video: MP4_DATA_URI,
+        snapshot: snap,
+        apiKey: 'sk-test-unpinned',
+        env: {},
+        fetcher: async (_url, init) => {
+          seenHeaders.push(new Headers(init?.headers).has('X-Omnimux-Group'))
+          return new Response(JSON.stringify({
+            choices: [{ message: { content: 'ok' } }],
+          }), { status: 200, headers: { 'content-type': 'application/json' } })
+        },
+      })
+      assert.deepEqual(seenHeaders, [false])
+    }
+
+    // 3. Explicit @group on official, unlisted pinned, and HTTP fallback never attaches X-Omnimux-Group.
+    const multiSnap = buildGatewaySnapshot({
+      models: [
+        makeVideoLlmModel('gemini-4-hydrogen', {
+          enable_groups: ['gemini-4-multimodal', 'vip-alt'],
+          group_order: ['gemini-4-multimodal', 'vip-alt'],
+          default_group: 'gemini-4-multimodal',
+        }),
+        {
+          model_name: 'unlisted-v2-llm',
+          enable_groups: ['gemini-4-pool', 'vip-alt'],
+          default_group: 'gemini-4-pool',
+          group_order: ['gemini-4-pool', 'vip-alt'],
+        },
+      ],
+    })
+    const explicitOfficial = []
+    await executeOmnimuxText({
+      prompt: 'explicit inline',
+      model: 'gemini-4-hydrogen@vip-alt',
+      video: MP4_DATA_URI,
+      snapshot: multiSnap,
+      apiKey: 'sk-test-explicit',
+      env: {},
+      fetcher: async (_url, init) => {
+        explicitOfficial.push({
+          model: JSON.parse(String(init?.body || '{}')).model,
+          hasGroup: new Headers(init?.headers).has('X-Omnimux-Group'),
+        })
+        return new Response(JSON.stringify({
+          choices: [{ message: { content: 'ok' } }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      },
+    })
+    assert.deepEqual(explicitOfficial, [{ model: 'gemini-4-hydrogen@vip-alt', hasGroup: false }])
+
+    const explicitUnlisted = []
+    await executeOmnimuxText({
+      prompt: 'explicit unlisted',
+      video: MP4_DATA_URI,
+      snapshot: multiSnap,
+      settings: makeSettings({ toolModel: 'omnimux:unlisted-v2-llm@vip-alt' }),
+      apiKey: 'sk-test-unlisted-explicit',
+      env: {},
+      fetcher: async (_url, init) => {
+        explicitUnlisted.push({
+          model: JSON.parse(String(init?.body || '{}')).model,
+          hasGroup: new Headers(init?.headers).has('X-Omnimux-Group'),
+        })
+        return new Response(JSON.stringify({
+          choices: [{ message: { content: 'ok' } }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      },
+    })
+    assert.deepEqual(explicitUnlisted, [{ model: 'unlisted-v2-llm@vip-alt', hasGroup: false }])
+
+    setCurrentSnapshotResolver(() => ({ snapshot: multiSnap, source: 'remote', digest: 'd-multi' }))
+    const explicitHttp = []
+    const routes = new Map()
+    registerTextCompleteRoutes(
+      {
+        register({ kind, path, handler }) {
+          routes.set(`${kind}:${path}`, handler)
+          return () => routes.delete(`${kind}:${path}`)
+        },
+      },
+      {
+        getConnection: () => ({ requestRejection: () => undefined }),
+        env: { OMNIMUX_API_KEY: 'sk-test-http-explicit' },
+        settings: makeSettings({ toolModel: 'auto' }),
+        fetcher: async (_url, init) => {
+          explicitHttp.push({
+            model: JSON.parse(String(init?.body || '{}')).model,
+            hasGroup: new Headers(init?.headers).has('X-Omnimux-Group'),
+          })
+          return new Response(JSON.stringify({
+            choices: [{ message: { content: 'ok' } }],
+          }), { status: 200, headers: { 'content-type': 'application/json' } })
+        },
+      },
+    )
+    const handler = routes.get('exact:/omnimux/text/complete')
+    const req = Object.assign(jsonBodyStream({ prompt: 'fallback explicit', model: 'gemini-4-hydrogen@vip-alt' }), { method: 'POST', headers: {} })
+    const res = createMockRes()
+    await handler(req, res)
+    assert.equal(res.statusCode, 200, res.body)
+    assert.deepEqual(explicitHttp, [{ model: 'gemini-4-hydrogen@vip-alt', hasGroup: false }])
   })
 })

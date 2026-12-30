@@ -94,17 +94,19 @@ export async function completeTextViaChat(input) {
       ...mediaParts,
     ],
   })
-  const routingGroup = input.credentialScope === 'byok'
-    ? ''
-    : (typeof input.group === 'string' ? input.group.trim() : '')
-  if (routingGroup && /[\r\n]/.test(routingGroup)) {
+  const rawGroup = input.credentialScope === 'byok' ? '' : input.group
+  if (rawGroup !== undefined && rawGroup !== null && typeof rawGroup === 'string' && /[\r\n\x00-\x1f\x7f]/.test(rawGroup)) {
     throw new OmnimuxError('omnimux-invalid-request', 'invalid routing group header')
   }
+  const routingGroup = typeof rawGroup === 'string' ? rawGroup.trim() : ''
   const fetcher = input.fetcher ?? fetch
   const requestHeaders = buildRequestHeaders(apiKey, input.headers, routingGroup)
   const candidates = Array.isArray(input.candidates) && input.candidates.length > 0
     ? input.candidates.slice(0, 4)
     : [input.model]
+  if (routingGroup && candidates.some((candidate) => typeof candidate === 'string' && candidate.includes('@'))) {
+    throw new OmnimuxError('omnimux-invalid-request', 'cannot combine group header with @group candidates')
+  }
 
   for (const [attempt, candidateModel] of candidates.entries()) {
     const body = {
@@ -206,10 +208,10 @@ function buildRequestHeaders(apiKey, extraHeaders, routingGroup) {
   headers.authorization = `Bearer ${apiKey}`
   headers['content-type'] = 'application/json'
   headers.accept = 'application/json'
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === 'x-omnimux-group') delete headers[key]
+  }
   if (routingGroup) {
-    for (const key of Object.keys(headers)) {
-      if (key.toLowerCase() === 'x-omnimux-group') delete headers[key]
-    }
     headers['X-Omnimux-Group'] = routingGroup
   }
   return headers

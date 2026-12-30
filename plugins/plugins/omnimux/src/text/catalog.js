@@ -1,6 +1,7 @@
 import { isModelEnabled } from '../gate/guard.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { usableSnapshotModels } from '../catalog/cloud/view.js'
+import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
 import { getHealthyContractIndex, projectChatRows } from '../catalog/project.js'
 import {
   parseModelAndGroup,
@@ -142,7 +143,10 @@ export function resolveTextRoute(request, text, env = process.env, gate, extraRo
   }
   const requested = typeof request.model === 'string' ? request.model.trim() : ''
   const { modelId: baseModelId, group: inlineGroup } = parseModelAndGroup(requested)
-  const resolvedSnapshot = snapshot ?? request?.snapshot
+  const explicitSnapshot = snapshot ?? request?.snapshot
+  const resolvedSnapshot = explicitSnapshot !== undefined
+    ? explicitSnapshot
+    : resolveCurrentSnapshot().snapshot
   const gatewayIds = resolvedSnapshot ? new Set(usableSnapshotModels(resolvedSnapshot).keys()) : null
   const defaultPool = gatewayIds && gatewayIds.size > 0
     ? enabled.filter((item) => gatewayIds.has(item.id))
