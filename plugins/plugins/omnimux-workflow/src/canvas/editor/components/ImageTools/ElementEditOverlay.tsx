@@ -466,7 +466,7 @@ export const ElementEditOverlay: React.FC<ElementEditOverlayProps> = ({
             <div
               className="wf-imgtool-el-action-pill"
               style={{
-                left: `clamp(84px, ${(activeMark.anchor.x * 100).toFixed(2)}%, calc(100% - 84px))`,
+                left: `clamp(min(104px, 50%), ${(activeMark.anchor.x * 100).toFixed(2)}%, max(50%, calc(100% - 104px)))`,
                 top: activeMark.anchor.y > 0.72
                   ? `clamp(8px, calc(${(activeMark.anchor.y * 100).toFixed(2)}% - 44px), calc(100% - 42px))`
                   : `clamp(8px, calc(${(activeMark.anchor.y * 100).toFixed(2)}% + 14px), calc(100% - 42px))`,

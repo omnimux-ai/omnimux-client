@@ -41,3 +41,21 @@
   - 原断言：校验旧弹窗区块 `/* ==================== 本地去水印弹窗 (ImageWatermarkRemoveOverlay) ==================== */` 与 `.wf-imgtool-watermark-dialog` 规则。
   - 变更理由：随弹窗结构删除无用 CSS，替换为内联覆盖层区块并移除死规则。
   - 新期望证据：断言内联区块存在且不含 `.wf-imgtool-watermark-dialog`，保留 `box-sizing: border-box`、`--omnimux-accent-container`、`--omnimux-accent-on-container`、`--dsw-alias-label-on-color` 及零裸色/无 `backdrop-filter`/无中点校验。
+
+## 回归验证
+
+### 元素编辑动作胶囊边界夹取与移动态退栈
+
+- 输入范围：元素编辑原地覆层在卡面内创建标记点、切换移动目标态并依次派发输入法合成态（`isComposing`、`keyCode: 229`）、重复 `Escape` 及真实 `Escape`。
+- 性质：动作胶囊水平定位使用 `clamp(min(104px, 50%), ...)` 防止窄卡或贴边标记裁切，合成态与重复 `Escape` 不退出移动态或关闭工具。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/components/ImageTools/MaskAndInputOverlays.test.mjs`
+- 撤回后失败：内存中临时将 `ElementEditOverlay.tsx` 定位退回 `clamp(84px, ..., calc(100% - 84px))` 后运行 `node --test plugins/plugins/omnimux-workflow/src/canvas/editor/components/ImageTools/MaskAndInputOverlays.test.mjs`，退出码为 1，`AssertionError` 报告 `left: clamp(84px, 30.00%, 100% - 84px)` 不匹配 `/min\(104px, 50%\)/`。
+- 恢复后通过：恢复源码后运行同一测试命令，退出码为 0，全部用例通过。
+
+### 去水印拖拽取消与卸载焦点恢复
+
+- 输入范围：本地去水印内联覆层在绘制中途触发 `pointercancel` 或窗口 `blur`，以及在 `open` 为真时直接卸载组件。
+- 性质：未完成拖拽不会提交选框，组件卸载后焦点回到触发按钮。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/components/ImageTools/ImageWatermarkRemoveOverlay.test.mjs`
+- 撤回后失败：已核对既有实现具备 `pointercancel`/`blur` 与卸载焦点恢复路径；本次补充该断言作为防御性回归保护，未在仓库外修改既有逻辑制造人工撤回。
+- 恢复后通过：运行 `node --test plugins/plugins/omnimux-workflow/src/canvas/editor/components/ImageTools/ImageWatermarkRemoveOverlay.test.mjs`，退出码为 0，全部用例通过。

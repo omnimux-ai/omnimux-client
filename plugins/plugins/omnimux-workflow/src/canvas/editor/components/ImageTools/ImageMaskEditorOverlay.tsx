@@ -413,7 +413,10 @@ export const ImageMaskEditorOverlay: React.FC<ImageMaskEditorOverlayProps> = ({
             if (!naturalSize) {
               const box = stageRef.current?.getBoundingClientRect();
               if (box && box.width > 0 && box.height > 0) {
-                setNaturalSize({ w: Math.round(box.width), h: Math.round(box.height) });
+                setNaturalSize({
+                  w: Math.max(1, Math.round(box.width)),
+                  h: Math.max(1, Math.round(box.height)),
+                });
               }
             }
             event.preventDefault();

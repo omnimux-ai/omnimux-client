@@ -138,6 +138,7 @@ export const ImageNodeInlineToolHost: React.FC<ImageNodeInlineToolHostProps> = (
   const effectiveWidth = typeof preferredBottomWidth === 'number'
     ? resolveInlinePanelWidth(preferredBottomWidth, viewportWidth)
     : undefined;
+  const maxBottomWidth = resolveInlinePanelWidth(760, viewportWidth);
 
   return (
     <div
@@ -145,7 +146,7 @@ export const ImageNodeInlineToolHost: React.FC<ImageNodeInlineToolHostProps> = (
       className="wf-imgtool-inline-host-bottom nodrag nowheel nopan"
       data-image-inline-bottom-panel={mode}
       style={{
-        ...(effectiveWidth ? { width: effectiveWidth } : {}),
+        ...(effectiveWidth ? { width: effectiveWidth } : { maxWidth: maxBottomWidth }),
         transform: `translateX(-50%) scale(${counterScale})`,
         transformOrigin: 'top center',
       }}

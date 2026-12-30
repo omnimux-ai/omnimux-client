@@ -204,6 +204,60 @@ describe('ImageWatermarkRemoveOverlay', () => {
     assert.equal(document.activeElement, opener);
   });
 
+  it('clears draft box on pointercancel or blur and restores focus on unmount', async () => {
+    dom = installDom();
+    const { ImageWatermarkRemoveOverlay, ImageInlineSlotsProvider, ImageNodeInlineToolHost } = await loadBundle();
+    const host = document.getElementById('root');
+    root = createRoot(host);
+
+    const opener = document.createElement('button');
+    opener.id = 'wm-opener-unmount';
+    document.body.appendChild(opener);
+    opener.focus();
+
+    await act(async () => {
+      root.render(
+        React.createElement(
+          ImageInlineSlotsProvider,
+          null,
+          React.createElement(ImageNodeInlineToolHost, { mode: 'remove_watermark', slot: 'top-bar', acceptSlotPortal: true }),
+          React.createElement(ImageNodeInlineToolHost, { mode: 'remove_watermark', slot: 'overlay', acceptSlotPortal: true }),
+          React.createElement(ImageNodeInlineToolHost, { mode: 'remove_watermark', slot: 'bottom-panel', acceptSlotPortal: true }),
+          React.createElement(ImageWatermarkRemoveOverlay, {
+            open: true,
+            imageUrl: '/sample.png',
+            label: '测试图',
+            onConfirm: () => {},
+            onClose: () => {},
+          }),
+        ),
+      );
+    });
+
+    const stage = document.querySelector('[data-testid="wf-watermark-stage"]');
+    stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 200, right: 400, bottom: 200 });
+
+    await act(async () => {
+      stage.dispatchEvent(new window.PointerEvent('pointerdown', { pointerId: 2, button: 0, clientX: 40, clientY: 40, bubbles: true }));
+      window.dispatchEvent(new window.PointerEvent('pointermove', { pointerId: 2, clientX: 160, clientY: 120 }));
+      window.dispatchEvent(new window.PointerEvent('pointercancel', { pointerId: 2 }));
+    });
+    assert.equal(document.querySelectorAll('[data-testid="wf-watermark-box"]').length, 0);
+
+    await act(async () => {
+      stage.dispatchEvent(new window.PointerEvent('pointerdown', { pointerId: 3, button: 0, clientX: 40, clientY: 40, bubbles: true }));
+      window.dispatchEvent(new window.PointerEvent('pointermove', { pointerId: 3, clientX: 160, clientY: 120 }));
+      window.dispatchEvent(new window.Event('blur'));
+    });
+    assert.equal(document.querySelectorAll('[data-testid="wf-watermark-box"]').length, 0);
+
+    await act(async () => {
+      root.unmount();
+      root = null;
+    });
+    assert.equal(document.activeElement, opener);
+  });
+
   it('image-tools.css inline watermark section uses border-box styling and real accent tokens without modal dialog rules', () => {
     const cssSrc = readFileSync(cssPath, 'utf8');
     const start = cssSrc.indexOf('/* ==================== 本地去水印原节点内联覆盖层 (ImageWatermarkRemoveOverlay) ==================== */');

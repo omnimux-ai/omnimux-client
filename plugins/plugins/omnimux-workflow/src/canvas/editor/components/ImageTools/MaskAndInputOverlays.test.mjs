@@ -289,11 +289,21 @@ test('ElementEditOverlay renders inline with empty status header, omits empty li
 
   const pill = stage.querySelector('.wf-imgtool-el-action-pill');
   assert.ok(pill);
+  assert.match(pill.getAttribute('style') ?? '', /min\(104px, 50%\)/);
   const moveBtn = [...pill.querySelectorAll('button')].find((b) => b.textContent?.includes('移动') || b.textContent?.toLowerCase().includes('move'));
   assert.ok(moveBtn);
   await act(async () => { moveBtn.click(); });
 
-  // First Escape exits move-target selection only
+  // IME composing, keyCode 229, and repeat Escape must not cancel move mode or close session
+  await act(async () => {
+    window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true }));
+    window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, bubbles: true, cancelable: true }));
+    window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', repeat: true, bubbles: true, cancelable: true }));
+  });
+  assert.equal(dismissCount, 0);
+  assert.ok(panel.querySelector('.wf-imgtool-el-move-hint')?.textContent?.includes('点击'), 'move-target prompt remains active after IME/repeat Escape');
+
+  // First real Escape exits move-target selection only
   await act(async () => {
     window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   });
@@ -310,6 +320,103 @@ test('ElementEditOverlay renders inline with empty status header, omits empty li
     window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   });
   assert.equal(dismissCount, 1);
+});
+
+test('ImageMaskEditorOverlay falls back to stage rect when initialSize is absent and aborts compositing on unmount', async () => {
+  activeDom = installDom();
+  const capturedFillStyles = [];
+  window.HTMLCanvasElement.prototype.getContext = function getContext() {
+    return {
+      globalCompositeOperation: 'source-over',
+      strokeStyle: '',
+      lineWidth: 0,
+      lineCap: 'round',
+      lineJoin: 'round',
+      set fillStyle(v) { capturedFillStyles.push(String(v)); },
+      get fillStyle() { return capturedFillStyles.at(-1) ?? ''; },
+      clearRect() {},
+      fillRect() {},
+      beginPath() {},
+      arc() {},
+      fill() {},
+      moveTo() {},
+      lineTo() {},
+      stroke() {},
+    };
+  };
+  let deferredOnLoad = null;
+  const savedImageDesc = Object.getOwnPropertyDescriptor(globalThis, 'Image');
+  class FakeImage {
+    set src(_v) {
+      deferredOnLoad = () => {
+        this.naturalWidth = 400;
+        this.naturalHeight = 300;
+        this.onload?.();
+      };
+    }
+  }
+  globalThis.Image = FakeImage;
+  window.Image = FakeImage;
+  const savedFetchDesc = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+  globalThis.fetch = async () => ({
+    ok: true,
+    blob: async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }),
+  });
+
+  try {
+    const mod = await bundleOverlays();
+    const { ImageMaskEditorOverlay, useCanvasStore } = mod;
+    useCanvasStore.setState({ catalogRuntime: makeEditCatalog() });
+
+    let submitted = 0;
+    const host = document.getElementById('root');
+    activeRoot = createRoot(host);
+    await act(async () => {
+      activeRoot.render(
+        wrapInline(
+          mod,
+          'erase',
+          React.createElement(ImageMaskEditorOverlay, {
+            open: true,
+            variant: 'erase',
+            imageUrl: 'data:image/png;base64,AAAA',
+            onSubmit: () => { submitted += 1; },
+            onError: () => {},
+            onClose: () => {},
+          }),
+        ),
+      );
+    });
+
+    const stage = host.querySelector('[data-image-mask-overlay="erase"]');
+    stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 320, height: 240 });
+    stage.setPointerCapture = () => {};
+
+    await act(async () => {
+      stage.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: 80, clientY: 60 }));
+    });
+    await act(async () => {
+      stage.dispatchEvent(new window.MouseEvent('pointerup', { bubbles: true, cancelable: true, button: 0, buttons: 0, clientX: 120, clientY: 90 }));
+    });
+    assert.ok(capturedFillStyles.length > 0, 'bounding-rect fallback should allow drawing without initialSize');
+
+    const submitBtn = host.querySelector('[data-image-mask-panel="erase"] .wf-imgtool-btn--square');
+    assert.equal(submitBtn.disabled, false);
+
+    await act(async () => { submitBtn.click(); });
+    // Unmount before compositing completes, then trigger deferred image load
+    await act(async () => {
+      activeRoot.unmount();
+      activeRoot = null;
+    });
+    await act(async () => { deferredOnLoad?.(); });
+    assert.equal(submitted, 0, 'unmounted compositing must not invoke onSubmit');
+  } finally {
+    if (savedImageDesc) Object.defineProperty(globalThis, 'Image', savedImageDesc);
+    else delete globalThis.Image;
+    if (savedFetchDesc) Object.defineProperty(globalThis, 'fetch', savedFetchDesc);
+    else delete globalThis.fetch;
+  }
 });
 
 test('OutpaintOverlay renders top ratio bar and 2-row bottom action card with labeled CTA', async () => {

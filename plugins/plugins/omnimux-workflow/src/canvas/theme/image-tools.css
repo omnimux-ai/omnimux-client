@@ -1559,16 +1559,29 @@
 
 .wf-imgtool-el-action-pill {
   position: absolute;
+  box-sizing: border-box;
+  max-width: calc(100% - 12px);
   transform: translate(-50%, 0);
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   padding: 4px;
-  border-radius: 999px;
+  border-radius: 20px;
   background: var(--dsw-alias-bg-elevated, var(--wb-surface-elevated));
   border: 1px solid var(--dsw-alias-border-l2, var(--wb-border-strong));
   box-shadow: var(--wb-shadow-pop);
   z-index: 2;
+}
+
+.wf-imgtool-el-action-pill .wf-imgtool-chip {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wf-imgtool-el-action-pill .wf-imgtool-icon-btn {
+  flex-shrink: 0;
 }
 
 .wf-imgtool-el-list {
@@ -2085,6 +2098,7 @@
 }
 
 .wf-imgtool-inline-wrap-bar {
+  border-radius: 20px;
   flex-wrap: wrap;
   justify-content: center;
   max-width: calc(100vw - 24px);
@@ -2154,9 +2168,13 @@
   left: 50%;
   width: max-content;
   z-index: 35;
-  pointer-events: auto;
+  pointer-events: none;
   display: flex;
   justify-content: center;
+}
+
+.wf-imgtool-inline-host-bottom > * {
+  pointer-events: auto;
 }
 
 .wf-imgtool-inline-capsule {
