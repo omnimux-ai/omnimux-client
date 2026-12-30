@@ -976,7 +976,18 @@ test('Folder card hover, focus-within, and menu-open fade mask clears overlaid a
     /\.omx-bot-section-head:hover\s*>\s*\.omx-bot-folder-toggle\s+\.omx-bot-row-body,\s*\.omx-bot-section-head:focus-within\s*>\s*\.omx-bot-folder-toggle\s+\.omx-bot-row-body,\s*\.omx-bot-section-head\[data-menu-open='true'\]\s*>\s*\.omx-bot-folder-toggle\s+\.omx-bot-row-body\s*\{\s*mask-image:\s*linear-gradient\(to left,\s*transparent 48px,\s*black 68px\);\s*-webkit-mask-image:\s*linear-gradient\(to left,\s*transparent 48px,\s*black 68px\);/s,
     'folder card hover, focus-within, and menu-open must apply 48px..68px right-edge fade mask',
   )
-  const coarseBlock = css.slice(css.indexOf('@media (hover: none) and (pointer: coarse)'))
+  const coarseStart = css.indexOf('@media (hover: none) and (pointer: coarse)', css.indexOf('.omx-bot-line[data-has-waits'))
+  assert.ok(coarseStart > 0, 'coarse touch media block for sidebar rows must exist')
+  let depth = 0
+  let coarseEnd = coarseStart
+  for (let i = css.indexOf('{', coarseStart); i < css.length; i++) {
+    if (css.charAt(i) === '{') depth++
+    else if (css.charAt(i) === '}') {
+      depth--
+      if (depth === 0) { coarseEnd = i + 1; break }
+    }
+  }
+  const coarseBlock = css.slice(coarseStart, coarseEnd)
   assert.match(
     coarseBlock,
     /\.omx-bot-section-head\[data-menu-open='true'\]\s+\.omx-bot-urgent-badge\s*\{\s*opacity:\s*1;\s*pointer-events:\s*auto;/s,
@@ -1070,9 +1081,15 @@ test('Folder card hover, focus-within, and menu-open fade mask clears overlaid a
     ['focused', probe.focused],
   ]) {
     assert.equal(state.controlsOpacity, '1', `${label}: action buttons must be visible`)
-    assert.match(state.maskImage, /linear-gradient/, `${label}: fade mask gradient must be active`)
-    assert.ok(state.maskImage.includes('48px') && state.maskImage.includes('68px'), `${label}: expected 48px..68px mask stops, got ${state.maskImage}`)
-    assert.ok(state.clearanceNeeded <= 48, `${label}: overlaid controls need ${state.clearanceNeeded}px > 48px transparent stop`)
+    assert.equal(
+      state.maskImage,
+      'linear-gradient(to left, rgba(0, 0, 0, 0) 48px, rgb(0, 0, 0) 68px)',
+      `${label}: unexpected computed fade mask ${state.maskImage}`,
+    )
+    assert.ok(
+      typeof state.clearanceNeeded === 'number' && state.clearanceNeeded > 0 && state.clearanceNeeded <= 48,
+      `${label}: overlaid controls need ${state.clearanceNeeded}px (expected >0 and <=48px)`,
+    )
   }
   assert.equal(probe.renameFocused.maskImage, 'none', 'inline rename row must stay unmasked even when focused')
 })

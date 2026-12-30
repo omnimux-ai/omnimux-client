@@ -16,7 +16,7 @@
 ### 分组卡片悬停文字渐隐遮罩修复
 
 - 输入范围：`plugins/plugins/omnimux-bots/src/client/styles.css` 中分组卡片悬停/聚焦/菜单打开三态遮罩规则与 `@media (hover: none) and (pointer: coarse)` 触控端重置规则；测试渲染长标题（`内容创作与社媒投放全链路协作组`）分组卡片的静止态、菜单打开态（`260px` 与 `220px` 宽）、真实聚焦态（`:focus-within`）以及行内重命名聚焦态（`.omx-bot-inline-rename-wrap`）。
-- 性质：静止态 `maskImage === 'none'` 且操作按钮隐藏（`opacity === '0'`）；悬停/聚焦/菜单打开三态按钮可见（`opacity === '1'`）并应用 `linear-gradient(to left, transparent 48px, black 68px)`，且测得 `.omx-bot-row-body` 右缘到按钮左缘的距离 `<= 48px`（隔离真机实测 `45px`）；行内重命名聚焦时保持 `maskImage === 'none'`；触控端静态布局规则重置遮罩为 `none` 并恢复 `[data-menu-open='true'] .omx-bot-urgent-badge`。
+- 性质：Chromium 探针校验静止态 `maskImage === 'none'` 且操作按钮隐藏（`opacity === '0'`），聚焦与菜单打开态（`260px` / `220px`）按钮可见（`opacity === '1'`）并计算为 `linear-gradient(to left, rgba(0, 0, 0, 0) 48px, rgb(0, 0, 0) 68px)`，`.omx-bot-row-body` 右缘到按钮左缘距离满足 `0 < clearanceNeeded <= 48px`（隔离真机实测 `45px`），行内重命名聚焦时保持 `maskImage === 'none'`；静态 CSS 校验覆盖 `:hover` 三态规则及该侧栏 `@media (hover: none) and (pointer: coarse)` 平衡块内遮罩清零与 `[data-menu-open='true'] .omx-bot-urgent-badge` 恢复。
 - 属性用例：`plugins/plugins/omnimux-bots/src/client/sidebar-pinned-orca-align.e2e.test.js`
 - 撤回后失败：临时撤回 `plugins/plugins/omnimux-bots/src/client/styles.css` 至基准提交 `dfee0db00bb3` 后执行 `node --test --test-name-pattern "Folder card hover" plugins/plugins/omnimux-bots/src/client/sidebar-pinned-orca-align.e2e.test.js`，返回退出码 1（首条断言拦截：`AssertionError [ERR_ASSERTION]: folder card hover, focus-within, and menu-open must apply 48px..68px right-edge fade mask`）。
 - 恢复后通过：恢复改动后执行同一命令返回退出码 0（1/1 pass），完整文件 `sidebar-pinned-orca-align.e2e.test.js` 7/7 pass，`omnimux-bots` 全量测试 1026/1026 pass（0 fail, 0 skip）；`verify:dsw-tokens`、`guard:popover`、`test:ui` 均为 0 阻断项。
