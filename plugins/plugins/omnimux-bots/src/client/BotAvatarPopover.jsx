@@ -56,7 +56,7 @@ export function BotAvatarPopover({
         event.preventDefault()
         event.stopPropagation()
         setOpen(false)
-        triggerRef.current?.focus?.()
+        triggerRef.current?.focus?.({ preventScroll: true })
       }
     }
     const onPointerDown = event => {
@@ -64,13 +64,18 @@ export function BotAvatarPopover({
       if (popRef.current?.contains(target) || triggerRef.current?.contains(target)) return
       setOpen(false)
     }
-    const onScroll = event => {
-      if (popRef.current?.contains(event?.target)) return
-      setOpen(false)
-    }
     const onResize = () => {
       const rect = popRef.current?.getBoundingClientRect?.()
-      setPos(clampPopoverPos(triggerRef.current, rect?.width || 320, rect?.height || 380))
+      setPos(clampPopoverPos(triggerRef.current, rect?.width || 320, Math.max(rect?.height || 0, 380)))
+    }
+    const onScroll = event => {
+      if (popRef.current?.contains(event?.target)) return
+      const tr = triggerRef.current?.getBoundingClientRect?.()
+      if (tr && tr.width > 0 && tr.height > 0 && (tr.bottom <= 0 || tr.top >= window.innerHeight || tr.right <= 0 || tr.left >= window.innerWidth)) {
+        setOpen(false)
+        return
+      }
+      onResize()
     }
     document.addEventListener('keydown', onKeyDown, true)
     document.addEventListener('pointerdown', onPointerDown)

@@ -95,7 +95,7 @@ export function BotProjectPopover({
         event.stopPropagation()
         setOpen(false)
         setCustomMode(false)
-        triggerRef.current?.focus?.()
+        triggerRef.current?.focus?.({ preventScroll: true })
       }
     }
     const onPointerDown = event => {
@@ -104,13 +104,19 @@ export function BotProjectPopover({
       setOpen(false)
       setCustomMode(false)
     }
-    const onScroll = event => {
-      if (popRef.current?.contains(event?.target)) return
-      setOpen(false)
-    }
     const onResize = () => {
       const rect = popRef.current?.getBoundingClientRect?.()
       setPos(clampPopoverPos(triggerRef.current, rect?.width || 296, rect?.height || 280))
+    }
+    const onScroll = event => {
+      if (popRef.current?.contains(event?.target)) return
+      const tr = triggerRef.current?.getBoundingClientRect?.()
+      if (tr && tr.width > 0 && tr.height > 0 && (tr.bottom <= 0 || tr.top >= window.innerHeight || tr.right <= 0 || tr.left >= window.innerWidth)) {
+        setOpen(false)
+        setCustomMode(false)
+        return
+      }
+      onResize()
     }
     document.addEventListener('keydown', onKeyDown, true)
     document.addEventListener('pointerdown', onPointerDown)

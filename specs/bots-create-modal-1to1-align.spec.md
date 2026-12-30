@@ -101,6 +101,14 @@
 - 撤回后失败：当 `commands.jsx` 将 `!isEdit && !selectedTemplate` 的 `readOnlyStart` 开关置于 `mainBot` 之前时，运行 `node --test --test-name-pattern="only-hidden bots" plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js` 退出码 `1`（`AssertionError: 'false' !== 'true'`）。
 - 恢复后通过：将 `readOnlyStart` 开关移回 `mainBot` 与 `privacyMode` 之间并重新构建后，运行 `bot-team-ui.e2e.test.js`、`templates-first-run.e2e.test.js` 与 `create-bot-1to1-align.e2e.test.js` 全部 `58/58` 通过（退出码 `0`）。
 
+### 三个弹层滚动锚定（触发器仍在视口内时重定位而不误关闭）
+
+- 输入范围：`BotAgentPicker`、`BotAvatarPopover`、`BotProjectPopover` 打开态下，`document` 派发 `scroll` 事件且触发器位于视口内（`top: 120, bottom: 156`）或已滚出视口（`top: -80, bottom: -44`）。
+- 性质：触发器仍在视口内时，弹窗或祖先容器滚动必须调用重定位并保持弹层打开（聚焦调用带 `{ preventScroll: true }` 避免额外滚动）；仅当触发器滚出视口时才关闭弹层。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/create-bot-1to1-align.e2e.test.js`
+- 撤回后失败：临时将 `BotAgentPicker.jsx` 的 `onScroll` 改回无条件 `setOpen(false)` 后运行 `node --test --test-name-pattern="popover scroll anchoring" plugins/plugins/omnimux-bots/src/client/create-bot-1to1-align.e2e.test.js`，退出码 `1`（`BotAgentPicker: popover must stay open while trigger is in viewport`）。
+- 恢复后通过：恢复三处弹层视口边界判定与 `preventScroll` 聚焦后运行同一命令，退出码 `0`（`pass 1 / fail 0`）。
+
 ## 旧标准变更
 
 由于新建 Bot 弹窗从平铺表单收敛为 1:1 极简主面板，并替换为头像浮层、三栏智能体选择器与项目关联胶囊，以下既有测试断言按新交互同步更新：

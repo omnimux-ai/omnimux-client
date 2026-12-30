@@ -424,7 +424,7 @@ export function BotAgentPicker({
     onChange?.({ model: nextRef, effort: nextEffort, permission: nextPermission, modelMeta: nextModelMeta ?? null })
     setOpen(false)
     setSearch('')
-    triggerRef.current?.focus?.()
+    triggerRef.current?.focus?.({ preventScroll: true })
   }
 
   useLayoutEffect(() => {
@@ -434,7 +434,7 @@ export function BotAgentPicker({
 
   useEffect(() => {
     if (!open) return undefined
-    const timer = requestAnimationFrame(() => searchInputRef.current?.focus?.())
+    const timer = requestAnimationFrame(() => searchInputRef.current?.focus?.({ preventScroll: true }))
     const onKeyDown = event => {
       if (event.key === 'Escape' && !isImeComposing(event)) {
         if (document.querySelector('.omx-perm-menu')) return
@@ -442,7 +442,7 @@ export function BotAgentPicker({
         event.stopPropagation()
         setOpen(false)
         setSearch('')
-        triggerRef.current?.focus?.()
+        triggerRef.current?.focus?.({ preventScroll: true })
       }
     }
     const onPointerDown = event => {
@@ -452,13 +452,19 @@ export function BotAgentPicker({
       setOpen(false)
       setSearch('')
     }
+    const onResize = () => {
+      setPos(clampPickerPos(triggerRef.current, 560, 430))
+    }
     const onScroll = event => {
       if (popRef.current?.contains(event?.target)) return
       if (event?.target?.closest?.('.omx-perm-menu')) return
-      setOpen(false)
-    }
-    const onResize = () => {
-      setPos(clampPickerPos(triggerRef.current, 560, 430))
+      const tr = triggerRef.current?.getBoundingClientRect?.()
+      if (tr && tr.width > 0 && tr.height > 0 && (tr.bottom <= 0 || tr.top >= window.innerHeight || tr.right <= 0 || tr.left >= window.innerWidth)) {
+        setOpen(false)
+        setSearch('')
+        return
+      }
+      onResize()
     }
     document.addEventListener('keydown', onKeyDown, true)
     document.addEventListener('pointerdown', onPointerDown)

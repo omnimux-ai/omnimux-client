@@ -793,3 +793,59 @@ test('real Chromium: converged Create Bot modal and all L2 popovers satisfy opac
     }
   }
 })
+
+test('popover scroll anchoring keeps in-viewport triggers open and closes scrolled-out triggers', async t => {
+  const { doc, React, root, mod, flush } = mountDom(t)
+  const tr = makeTranslator(mod.zh)
+  const win = doc.defaultView
+  const inViewportRect = () => ({ top: 120, bottom: 156, left: 40, right: 240, width: 200, height: 36, x: 40, y: 120, toJSON: () => ({}) })
+  const offScreenRect = () => ({ top: -80, bottom: -44, left: 40, right: 240, width: 200, height: 36, x: 40, y: -80, toJSON: () => ({}) })
+
+  await React.act(async () => {
+    root.render(React.createElement(mod.BotFormModal, {
+      open: true,
+      mode: 'create',
+      hasAnyBot: true,
+      bots: [],
+      rooms: [],
+      workspaces: [{ value: 'ws-1', label: 'Core App' }],
+      sections: [],
+      localAgents: SAMPLE_LOCAL_AGENTS,
+      readCatalogs: async () => SAMPLE_CATALOGS,
+      readLocalAgents: async () => SAMPLE_LOCAL_AGENTS,
+      t: tr,
+      onClose: () => {},
+      onSaved: () => {},
+      run: async () => ({}),
+    }))
+  })
+  await flush()
+
+  const targets = [
+    { label: 'BotAgentPicker', triggerSel: '.omx-agent-picker-trigger', popoverSel: '.omx-agent-picker-popover' },
+    { label: 'BotAvatarPopover', triggerSel: '.omx-bot-hero-avatar-btn', popoverSel: '.omx-avatar-popover' },
+    { label: 'BotProjectPopover', triggerSel: '.omx-project-pill-dashed', popoverSel: '.omx-project-popover' },
+  ]
+
+  for (const target of targets) {
+    const trigger = doc.querySelector(target.triggerSel)
+    assert.ok(trigger, `${target.label}: trigger missing`)
+    const origGetRect = trigger.getBoundingClientRect.bind(trigger)
+    trigger.getBoundingClientRect = inViewportRect
+
+    await React.act(async () => { trigger.click() })
+    await flush()
+    assert.ok(doc.body.querySelector(target.popoverSel), `${target.label}: popover should open`)
+
+    await React.act(async () => { doc.dispatchEvent(new win.Event('scroll')) })
+    await flush()
+    assert.ok(doc.body.querySelector(target.popoverSel), `${target.label}: popover must stay open while trigger is in viewport`)
+
+    trigger.getBoundingClientRect = offScreenRect
+    await React.act(async () => { doc.dispatchEvent(new win.Event('scroll')) })
+    await flush()
+    assert.equal(doc.body.querySelector(target.popoverSel), null, `${target.label}: popover must close once trigger scrolls out of viewport`)
+
+    trigger.getBoundingClientRect = origGetRect
+  }
+})
