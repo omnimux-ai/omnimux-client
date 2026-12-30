@@ -1144,7 +1144,7 @@ button.omx-bot-swatch.omx-bot-swatch[data-color='none']::before,
   button.omx-bot-swatch.omx-bot-swatch {
     transition: none;
   }
-  button.omx-bot-swatch.omx-bot-swatch:hover:not(:disabled) {
+  button.omx-bot-swatch.omx-bot-swatch:hover:not(:disabled):not(:active) {
     transform: none;
   }
 }

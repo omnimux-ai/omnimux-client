@@ -745,6 +745,7 @@ test('SectionFormModal polish: headless icon chrome, autofocus, create/rename, e
   assert.match(css, /\.omx-inset-group-card\s*\{[^}]*--omx-swatch-ring-gap:\s*var\(--dsw-alias-card-fill\)/s, 'inspector card must scope --omx-swatch-ring-gap to card fill')
   assert.match(css, /\.omx-avatar-popover\s*\{[^}]*--omx-swatch-ring-gap:\s*var\(--dsw-specific-menu,\s*var\(--dsw-alias-bg-layer-2\)\)/s, 'avatar popover must scope --omx-swatch-ring-gap to menu surface')
   assert.match(css, /button\.omx-bot-swatch\.omx-bot-swatch:hover:not\(:disabled\):not\(:active\)/, 'hover scale must yield to active press feedback')
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*button\.omx-bot-swatch\.omx-bot-swatch\s*\{\s*transition:\s*none;\s*\}\s*button\.omx-bot-swatch\.omx-bot-swatch:hover:not\(:disabled\):not\(:active\)\s*\{\s*transform:\s*none;/s, 'reduced-motion hover override must match specificity')
 
   const geo = runStyleDomProbe({
     name: 'bots-section-modal-polish',
@@ -784,9 +785,18 @@ test('SectionFormModal polish: headless icon chrome, autofocus, create/rename, e
       const rects = sws.map(el => el.getBoundingClientRect())
       const afters = sws.map(el => {
         const r = el.getBoundingClientRect()
+        const ecs = getComputedStyle(el)
+        const bl = parseFloat(ecs.borderLeftWidth) || 0
+        const br = parseFloat(ecs.borderRightWidth) || 0
+        const bt = parseFloat(ecs.borderTopWidth) || 0
+        const bb = parseFloat(ecs.borderBottomWidth) || 0
         const cs = getComputedStyle(el, '::after')
         const inset = parseFloat(cs.top)
-        return { l: r.left + inset, r: r.right - inset, t: r.top + inset, b: r.bottom - inset, w: r.width - inset * 2, h: r.height - inset * 2 }
+        const l = r.left + bl + inset
+        const ri = r.right - br - inset
+        const t = r.top + bt + inset
+        const b = r.bottom - bb - inset
+        return { l, r: ri, t, b, w: ri - l, h: b - t }
       })
       const overlaps = []
       let prev = null
@@ -804,7 +814,7 @@ test('SectionFormModal polish: headless icon chrome, autofocus, create/rename, e
         hitSizes: afters.map(a => [Math.round(a.w), Math.round(a.h)]),
         overlaps,
         scrollV: wrap.scrollHeight > wrap.clientHeight + 1 || dlg.scrollHeight > dlg.clientHeight + 1,
-        ringClipped: firstRect.top - 4 < wRect.top - 0.5 || firstRect.bottom + 4 > wRect.bottom + 0.5 || firstRect.left - 4 < wRect.left - 0.5,
+        ringClipped: firstRect.top - 4 < wRect.top - 0.5 || firstRect.bottom + 4 > wRect.bottom + 0.5 || firstRect.left - 4 < wRect.left - 0.5 || firstRect.right + 4 > wRect.right + 0.5,
         noneBefore,
         ctxBefore,
         dlgBorderW: getComputedStyle(dlg).borderTopWidth,
@@ -812,8 +822,8 @@ test('SectionFormModal polish: headless icon chrome, autofocus, create/rename, e
     },
   })
   assert.deepEqual(geo.swatchSizes, [[28, 28], [28, 28], [28, 28]])
-  assert.deepEqual(geo.hitSizes, [[40, 40], [40, 40], [40, 40]])
-  assert.deepEqual(geo.overlaps, [], 'adjacent 40px swatch hit targets must not overlap')
+  assert.deepEqual(geo.hitSizes, [[38, 38], [38, 38], [38, 38]])
+  assert.deepEqual(geo.overlaps, [], 'adjacent 38px swatch hit targets must not overlap')
   assert.equal(geo.scrollV, false, 'swatches container and dialog must have zero vertical overflow')
   assert.equal(geo.ringClipped, false, 'selected swatch 4px ring must not clip inside swatches container')
   assert.notEqual(geo.noneBefore, 'none', 'modal none swatch must paint ::before diagonal slash')
