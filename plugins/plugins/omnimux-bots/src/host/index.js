@@ -1169,7 +1169,6 @@ async function mountRuntime(ctx, domain, options = {}) {
     chatIndex,
     localAgents,
     contextRuntime,
-    runtimeEnv,
     parts,
     memory,
     subscribe(listener) {

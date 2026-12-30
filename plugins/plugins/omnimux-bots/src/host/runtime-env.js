@@ -231,10 +231,13 @@ export async function validateEnvProfile(raw, { teamDir, dataRoots, bots, privat
         }
       }
       const rawVersionArgs = probe.versionArgs ?? probe.version_args
+      if (Array.isArray(rawVersionArgs) && rawVersionArgs.length > 6) {
+        throw new BotError('invalid', `Binary probe "${probeId}" allows at most 6 versionArgs.`)
+      }
       const versionArgs = Array.isArray(rawVersionArgs)
-        ? rawVersionArgs.slice(0, 6).map(arg => String(arg))
+        ? rawVersionArgs.map(arg => String(arg))
         : ['--version']
-      if (versionArgs.length > 6 || versionArgs.some(arg => !ALLOWED_VERSION_ARGS.has(arg))) {
+      if (versionArgs.some(arg => !ALLOWED_VERSION_ARGS.has(arg))) {
         throw new BotError('invalid', `Binary probe "${probeId}" versionArgs only allow standard version flags (${[...ALLOWED_VERSION_ARGS].join(', ')}).`)
       }
       const rawExpected = probe.expectedSubstr ?? probe.expected_substr

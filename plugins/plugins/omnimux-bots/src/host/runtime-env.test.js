@@ -75,6 +75,14 @@ test('assertSafeEnvVar and validateEnvProfile reject secret keys, reserved keys,
     { code: 'invalid' },
   )
   await assert.rejects(
+    () => validateEnvProfile({
+      id: 'arg-overflow',
+      name: 'Bad',
+      probes: [{ id: 'p', kind: 'binary', target: 'demo-tool', versionArgs: ['-v', '-V', '--help', '-h', 'version', '--version', '-c'] }],
+    }),
+    { code: 'invalid' },
+  )
+  await assert.rejects(
     () => validateEnvProfile({ id: 'proto-probe', name: 'Bad', probes: [{ id: '__proto__', kind: 'path_exists', path: rootDir }] }, { dataRoots: [dshHome] }),
     { code: 'invalid' },
   )
@@ -458,9 +466,12 @@ test('omnimux_bot_env integrates with runtime CRUD, Main-Bot guards, prompt cont
   assert.equal(staticText.includes('Demo Env (demo-env)'), false, 'env profile status must stay out of static sections')
   assert.match(dynamicText, /Demo Env \(demo-env\)/)
   assert.match(dynamicText, /ready \(1\/1 passed\)/)
-  assert.equal(runtime.runtimeEnv.effectiveProfileOf(renderBot.sessionId)?.id, 'demo-env')
-  assert.equal(runtime.runtimeEnv.effectiveProfileOf(workerRoomSid)?.id, 'demo-env')
-  assert.equal(runtime.runtimeEnv.effectiveProfileOf(privAgent.id), undefined)
+  const assembledRoom = await root.systemPrompt.assemble({ agent: workerRoomAgent, session: sessionsMap.get(workerRoomSid) })
+  const roomDynamicText = (assembledRoom?.contexts ?? []).map(s => s?.text ?? '').join('\n')
+  assert.match(roomDynamicText, /Demo Env \(demo-env\)/)
+  const assembledPriv = await root.systemPrompt.assemble({ agent: privAgent, session: sessionsMap.get(privAgent.id) })
+  const privDynamicText = (assembledPriv?.contexts ?? []).map(s => s?.text ?? '').join('\n')
+  assert.equal(privDynamicText.includes('Demo Env (demo-env)'), false)
 
   // Private Bot lookup by another Bot stays strictly redacted (no envProfileId/envProfileName leak)
   const privHttpDetail = await runtime.handleHttpRequest({ method: 'GET', subpath: `bots/${privBot.botId}` })
@@ -473,23 +484,28 @@ test('omnimux_bot_env integrates with runtime CRUD, Main-Bot guards, prompt cont
   const raceFlag = join(rootDir, 'race-done')
   writeFileSync(raceBin, `#!/bin/sh\nif [ ! -f "${raceFlag}" ]; then\n  touch "${raceFlag}"\n  sleep 0.3\n  echo "RaceCLI slow-v1"\n  exit 1\nfi\necho "RaceCLI fast-v2"\n`, 'utf8')
   chmodSync(raceBin, 0o755)
-  await runtime.runtimeEnv.save({
-    id: 'race-env',
-    name: 'Race Env',
-    pathPrepend: [binDir],
-    probes: [{ id: 'race', kind: 'binary', target: 'race-cli' }],
+  await runtime.handleHttpRequest({
+    method: 'POST',
+    subpath: 'env-profiles',
+    body: {
+      id: 'race-env',
+      name: 'Race Env',
+      pathPrepend: [binDir],
+      probes: [{ id: 'race', kind: 'binary', target: 'race-cli' }],
+    },
   })
   const { existsSync } = await import('node:fs')
-  const firstCheckPromise = runtime.runtimeEnv.check('race-env')
+  const firstCheckPromise = runtime.handleHttpRequest({ method: 'POST', subpath: 'env-profiles/race-env/check' })
   for (let i = 0; i < 100 && !existsSync(raceFlag); i += 1) {
     await new Promise(resolve => setTimeout(resolve, 10))
   }
   assert.equal(existsSync(raceFlag), true, 'first probe must start before launching second probe')
-  const secondCheck = await runtime.runtimeEnv.check('race-env')
+  const secondCheck = await runtime.handleHttpRequest({ method: 'POST', subpath: 'env-profiles/race-env/check' })
   const firstCheck = await firstCheckPromise
   assert.equal(secondCheck.status, 'ready')
   assert.equal(firstCheck.stale, true)
-  assert.equal(runtime.runtimeEnv.get('race-env')?.lastCheck?.status, 'ready')
+  const raceGet = await runtime.handleHttpRequest({ method: 'GET', subpath: 'env-profiles/race-env' })
+  assert.equal(raceGet.envProfile?.lastCheck?.status, 'ready')
 
   // HTTP routes: GET list, DELETE without confirm returns confirmation-required, DELETE with confirm clears bindings
   const httpList = await runtime.handleHttpRequest({ method: 'GET', subpath: 'env-profiles' })
@@ -511,9 +527,18 @@ test('omnimux_bot_env integrates with runtime CRUD, Main-Bot guards, prompt cont
   const origIsReadOnly = runtime.scheduler.isReadOnly
   runtime.scheduler.isReadOnly = () => true
   try {
-    await assert.rejects(() => runtime.runtimeEnv.save({ id: 'ro-env', name: 'RO' }), { code: 'readonly' })
-    await assert.rejects(() => runtime.runtimeEnv.delete('race-env', { confirm: true }), { code: 'readonly' })
-    await assert.rejects(() => runtime.runtimeEnv.check('race-env'), { code: 'readonly' })
+    await assert.rejects(
+      () => runtime.handleHttpRequest({ method: 'POST', subpath: 'env-profiles', body: { id: 'ro-env', name: 'RO' } }),
+      { code: 'readonly' },
+    )
+    await assert.rejects(
+      () => runtime.handleHttpRequest({ method: 'DELETE', subpath: 'env-profiles/race-env', body: { confirm: true } }),
+      { code: 'readonly' },
+    )
+    await assert.rejects(
+      () => runtime.handleHttpRequest({ method: 'POST', subpath: 'env-profiles/race-env/check' }),
+      { code: 'readonly' },
+    )
   } finally {
     runtime.scheduler.isReadOnly = origIsReadOnly
   }
