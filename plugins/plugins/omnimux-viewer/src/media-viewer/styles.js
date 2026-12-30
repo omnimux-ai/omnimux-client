@@ -848,6 +848,16 @@ export const MEDIA_VIEWER_CSS = `
   z-index: 20;
   box-shadow: 0 6px 18px var(--dsw-alias-bg-layer-1); /* exempt-ui03: 叠卡层次 */
 }
+.omx-slot-card-media.is-previewable {
+  cursor: pointer;
+}
+.omx-slot-card:has(.omx-slot-card-media.is-previewable):hover {
+  border-color: var(--dsw-alias-border-l3) !important;
+}
+.omx-slot-card-media.is-previewable:focus-visible {
+  outline: 2px solid var(--omnimux-accent-ring, var(--dsw-alias-brand-primary));
+  outline-offset: 2px;
+}
 .omx-slot-card-media {
   position: relative;
   display: block;
@@ -867,6 +877,8 @@ export const MEDIA_VIEWER_CSS = `
   object-fit: cover;
   display: block;
   border-radius: 0;
+  pointer-events: none;
+  -webkit-user-drag: none;
 }
 .omx-slot-audio {
   width: 100%;

@@ -19,7 +19,7 @@ import { constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { open, readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { atomicWriteFileSync } from '../lib/host-kit.js'
+import { atomicWriteFileSync, rankCatalogItems } from '../lib/host-kit.js'
 import { checkCatalogFilePath, createGatewayCatalog, fetchPublishedMedia, readPublishedBody } from './gateway-catalog.js'
 import { createSeededRandom, shuffleArray } from './catalog-shuffle.js'
 import { AssetsError } from './mappings.js'
@@ -340,6 +340,7 @@ export function createCloudCatalog(deps = {}) {
     const mediaType = String(query.mediaType ?? '').trim().toLowerCase()
     const usages = String(query.usage ?? '').split(',').filter(Boolean)
     const includeFacets = query.includeFacets === true
+    const autoFacetsOnEmpty = query.autoFacetsOnEmpty === true
     const wants = asTokenList(query.dims)
     const limit = Math.min(200, Math.max(1, Number(query.limit) || 24))
     const offset = Math.max(0, Number(query.offset) || 0)
@@ -357,25 +358,31 @@ export function createCloudCatalog(deps = {}) {
       return true
     })
 
-    const rows = scopedByMedia.filter((row) => {
+    const categoryScoped = scopedByMedia.filter((row) => {
       // 全部 is a scope, not a category: it matches every row, so the search box
       // keeps working while the tab sits on the whole-catalog view.
       if (category !== '' && category !== ALL_CATEGORY && row.category !== category) return false
       if (subCategory !== '' && !catalogShelves(row).includes(subCategory)) return false
-      if (needle === '') return true
-      return (
-        row.name.toLowerCase().includes(needle)
-        || row.description.toLowerCase().includes(needle)
-        || (row.tags ?? []).some((tag) => String(tag).toLowerCase().includes(needle))
-        // 音色按其稳定标识可搜：display name 之外，voice_type（代号/别名键）是
-        // 画布与资产库共用的同一身份。
-        || String(row.meta?.voice_type ?? '').toLowerCase().includes(needle)
-        || matchesRegionKeyword(row.meta?.dims?.region, needle)
-      )
+      return true
     })
 
+    const rows = needle === ''
+      ? categoryScoped
+      : rankCatalogItems(categoryScoped, query.q, {
+          getFields: (row) => [
+            { text: row.name, weight: 6 },
+            // 音色按其稳定标识可搜：display name 之外，voice_type（代号/别名键）是
+            // 画布与资产库共用的同一身份。
+            { text: String(row.meta?.voice_type ?? ''), weight: 5 },
+            { text: (row.tags ?? []).join(' '), weight: 4 },
+            { text: [row.category, row.sub_category, ...(row.sub_categories ?? [])].filter(Boolean).join(' '), weight: 3 },
+            { text: row.description, weight: 2 },
+          ],
+          extraScore: (row) => (matchesRegionKeyword(row.meta?.dims?.region, needle) ? 5 : 0),
+        }).map((entry) => entry.item)
+
     let facets
-    if (includeFacets) {
+    if (includeFacets || (autoFacetsOnEmpty && rows.length === 0)) {
       const catCounts = new Map()
       for (const row of scopedByMedia) {
         if (!row.category) continue

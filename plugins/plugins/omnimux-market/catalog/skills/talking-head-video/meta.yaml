@@ -1,0 +1,24 @@
+display-name-zh: AI 口播短视频
+version: 1.0.0
+tag-en: "Video Creation / AI Talking-Head Video"
+tag-cn: "视频创作 / AI 口播短视频"
+complete-tags-en:
+  - "Video Creation"
+  - "Talking Head"
+  - "Code Motion"
+  - "AIGC Creation"
+complete-tags-cn:
+  - "视频创作"
+  - "口播视频"
+  - "代码动效"
+  - "AIGC 创作"
+summary-en: "End-to-end AI talking-head video workflow with 4-class visual routing, rough cut, code motion, visual review, and Clip export."
+summary-cn: "口播四类画面分流、代码动效、审片台与精剪成片"
+desc-en: "First-party OmniMux end-to-end workflow for AI-assisted talking-head videos across tech explainers, software tutorials, creator vlogs, and hybrid creative explainers. Covers four-class visual routing (talking head, real footage proof, silent AI B-roll, segmented code motion, and hybrid AI-asset orchestration), rough-cut pacing with emotional pause protection and reverse editing, semantic indexing for unnamed raw footage, cross-lighting color matching and voice repair boundaries, modular anti-slop code motion with 1:1 UI walkthrough reconstruction, timestamped marker review workbench batch edits, emotional-arc instrumental BGM, word-level captions, and confirmed Clip export."
+desc-cn: "面向 AI 口播知识科普、软件实操教程、实拍 Vlog 与混合媒介创意口播的一方内置全流程技能。涵盖四类画面分流（真人口播、实拍佐证、静音 AI 空镜、分段代码动效与 AI 素材混合编排）、粗剪情绪留白与反向剪辑、无序相机实拍语义建库检索、跨光照调色匹配与跨环境修音边界、反模板化代码动效与 1:1 界面演示复用、时间戳审片台汇总改稿、情绪曲线纯音乐配乐、词级字幕对齐以及客观终检与确认导出。"
+cover: ""
+author-en: "OmniMux Team"
+author-cn: "OmniMux 团队"
+origin: first-party
+license: MIT
+owner: omnimux-market
