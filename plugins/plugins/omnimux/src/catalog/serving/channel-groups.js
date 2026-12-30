@@ -366,6 +366,22 @@ export function getModelChannelGroups(modelId, snapshot, supportedGroups) {
   return structuredClone(snapshotChannelGroups(modelId, resolved, supportedGroups))
 }
 
+/**
+ * Resolve the gateway snapshot's published default wireGroup for a model,
+ * returning `undefined` when absent, explicitly cleared, or invalid.
+ *
+ * @param {string} modelId
+ * @param {unknown} [snapshot]
+ * @returns {string | undefined}
+ */
+export function resolveSnapshotDefaultGroup(modelId, snapshot) {
+  const preferred = getModelChannelGroups(modelId, snapshot).find((entry) => entry.default === true)
+  const wireGroup = typeof preferred?.wireGroup === 'string' && preferred.wireGroup.trim()
+    ? preferred.wireGroup.trim()
+    : (typeof preferred?.id === 'string' && preferred.id.trim() ? preferred.id.trim() : '')
+  return wireGroup || undefined
+}
+
 function normalizeGroupList(allowedGroups) {
   if (!Array.isArray(allowedGroups)) return []
   return allowedGroups.map((g) => (typeof g === 'string' ? g.trim() : '')).filter(Boolean)

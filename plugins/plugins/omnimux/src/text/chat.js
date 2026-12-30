@@ -19,6 +19,7 @@ const DEFAULT_UA =
  * for the default official API address. Identity tokens never enter this lane.
  * @param {{
  *   model: string,
+ *   group?: string,
  *   prompt: string,
  *   system?: string,
  *   maxTokens: number,
@@ -93,11 +94,19 @@ export async function completeTextViaChat(input) {
       ...mediaParts,
     ],
   })
+  const rawGroup = input.credentialScope === 'byok' ? '' : input.group
+  if (rawGroup !== undefined && rawGroup !== null && typeof rawGroup === 'string' && /[\r\n\x00-\x1f\x7f]/.test(rawGroup)) {
+    throw new OmnimuxError('omnimux-invalid-request', 'invalid routing group header')
+  }
+  const routingGroup = typeof rawGroup === 'string' ? rawGroup.trim() : ''
   const fetcher = input.fetcher ?? fetch
-  const requestHeaders = buildRequestHeaders(apiKey, input.headers)
+  const requestHeaders = buildRequestHeaders(apiKey, input.headers, routingGroup)
   const candidates = Array.isArray(input.candidates) && input.candidates.length > 0
     ? input.candidates.slice(0, 4)
     : [input.model]
+  if (routingGroup && candidates.some((candidate) => typeof candidate === 'string' && candidate.includes('@'))) {
+    throw new OmnimuxError('omnimux-invalid-request', 'cannot combine group header with @group candidates')
+  }
 
   for (const [attempt, candidateModel] of candidates.entries()) {
     const body = {
@@ -177,7 +186,7 @@ export async function completeTextViaChat(input) {
   }
 }
 
-function buildRequestHeaders(apiKey, extraHeaders) {
+function buildRequestHeaders(apiKey, extraHeaders, routingGroup) {
   /** @type {Record<string, string>} */
   const headers = {
     'user-agent': DEFAULT_UA,
@@ -199,6 +208,12 @@ function buildRequestHeaders(apiKey, extraHeaders) {
   headers.authorization = `Bearer ${apiKey}`
   headers['content-type'] = 'application/json'
   headers.accept = 'application/json'
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === 'x-omnimux-group') delete headers[key]
+  }
+  if (routingGroup) {
+    headers['X-Omnimux-Group'] = routingGroup
+  }
   return headers
 }
 
