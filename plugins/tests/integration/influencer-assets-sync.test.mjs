@@ -293,14 +293,15 @@ describe('Cloud Character Studio -> real omnimux-assets Character Library integr
       video_url: 'https://cdn.example/driving.mp4',
       wait: true,
     })
-    const savedLegacyMaterial = await h.tools.get('influencer_save_asset').execute({
+    const savedMaterial = await h.tools.get('influencer_save_asset').execute({
       taskId: motionRes2.task.task_id,
       assetType: 'material',
       name: '兼容物料视频',
     })
-    assert.equal(savedLegacyMaterial.ok, true)
-    assert.equal(savedLegacyMaterial.asset.type, 'custom')
-    assert.equal(h.services.assetLibrary.listAssets({ type: 'custom' }).length, 2)
+    assert.equal(savedMaterial.ok, true)
+    assert.equal(savedMaterial.asset.type, 'material')
+    assert.equal(h.services.assetLibrary.listAssets({ type: 'material' }).length, 1)
+    assert.equal(h.services.assetLibrary.listAssets({ type: 'custom' }).length, 1)
 
     const storedBytes = readFileSync(restored.asset.files[0].real_path)
     assert.equal(Buffer.compare(storedBytes, VALID_PNG_BYTES), 0)

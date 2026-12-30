@@ -89,6 +89,7 @@ export const MANAGED_DOMAIN_RULES: Readonly<Record<ExpertToolDomain, ManagedDoma
       'assets_update',
       'assets_delete',
       'assets_upload',
+      'assets_manage_categories',
     ]),
   }),
   inspiration: Object.freeze({

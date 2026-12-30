@@ -825,14 +825,21 @@ describe('createCloudCatalog: save to local', () => {
     })
   })
 
-  it('maps all 6 cloud categories to their target local library types', async () => {
+  it('preserves all cloud categories (including material, audio, costume, and future gateway ids) when saving locally', async () => {
     const cases = [
       ['character', 'character'],
       ['scene', 'scene'],
       ['prop', 'prop'],
+      ['material', 'material'],
       ['style', 'style'],
-      ['material', 'custom'],
-      ['audio', 'custom'],
+      ['audio', 'audio'],
+      ['costume', 'costume'],
+      ['pose', 'pose'],
+      ['accessory', 'accessory'],
+      ['furniture', 'furniture'],
+      ['animal', 'animal'],
+      ['lighting', 'lighting'],
+      ['future_cat', 'future_cat'],
     ]
     writeCatalog({
       rows: cases.map(([category], index) => ({

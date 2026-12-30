@@ -99,6 +99,25 @@ export function deleteAsset(id) {
   return assetsRequest('/omnimux/assets/library/delete', { method: 'POST', body: { id } })
 }
 
+export function listAssetCategories() {
+  return assetsRequest('/omnimux/assets/categories')
+}
+
+/** @param {string} name */
+export function createAssetCategory(name) {
+  return assetsRequest('/omnimux/assets/categories', { method: 'POST', body: { action: 'create', name } })
+}
+
+/** @param {string} id @param {string} name */
+export function renameAssetCategory(id, name) {
+  return assetsRequest('/omnimux/assets/categories', { method: 'POST', body: { action: 'rename', id, name } })
+}
+
+/** @param {string} id */
+export function deleteAssetCategory(id) {
+  return assetsRequest('/omnimux/assets/categories', { method: 'POST', body: { action: 'delete', id } })
+}
+
 /**
  * @param {string} path
  * @param {string} name

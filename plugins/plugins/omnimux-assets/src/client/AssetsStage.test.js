@@ -55,8 +55,10 @@ describe('Local library category row', () => {
     assert.equal(en['chip.all'], 'All')
   })
 
-  it('appends one chip per asset type, rendering only label without count', () => {
-    assert.match(localNav, /ASSET_TYPE_KEYS\.map\(\(key\) => \(\{ key, label: t\(`type\.\$\{key\}`\) \}\)\)/)
+  it('appends one chip per synced category plus + 自定义, rendering only label without count', () => {
+    assert.match(localNav, /resolvedCategories\.map\(\(cat\) => \(\{/)
+    assert.match(localNav, /resolveCategoryLabel\(cat\.id, resolvedCategories, t\)/)
+    assert.match(localNav, /data-omnimux-add-custom-category="true"/)
     assert.match(localNav, /\{row\.label\}/)
     assert.doesNotMatch(localNav, /omnimux-assets-cloud-count/)
   })

@@ -39,8 +39,10 @@ const CSS = `
   padding: 16px 24px 0;
 }
 .omx-asset-pick__tabs {
-  display: flex; align-items: center; gap: 24px;
+  display: flex; align-items: center; gap: 18px;
+  overflow-x: auto; scrollbar-width: none; min-width: 0; max-width: 100%;
 }
+.omx-asset-pick__tabs::-webkit-scrollbar { display: none; }
 .omx-asset-pick__tab {
   appearance: none; background: transparent; border: none; cursor: pointer;
   font: inherit; font-size: 16px; font-weight: 500; color: var(--dsw-alias-label-tertiary);
@@ -191,10 +193,18 @@ const DEFAULT_STRINGS = {
   'composerAdd.cat.all': '全部',
   'composerAdd.cat.character': '角色',
   'composerAdd.cat.scene': '场景',
-  'composerAdd.cat.style': '风格包',
   'composerAdd.cat.prop': '道具',
-  'composerAdd.cat.knowledge': '知识包',
-  'composerAdd.cat.custom': '自定义',
+  'composerAdd.cat.material': '特效素材',
+  'composerAdd.cat.style': '风格',
+  'composerAdd.cat.audio': '声音',
+  'composerAdd.cat.costume': '服饰',
+  'composerAdd.cat.pose': '姿势',
+  'composerAdd.cat.accessory': '配饰',
+  'composerAdd.cat.furniture': '家具',
+  'composerAdd.cat.animal': '动物',
+  'composerAdd.cat.lighting': '灯光',
+  'composerAdd.cat.knowledge': '提示词',
+  'composerAdd.cat.custom': '未分类',
   'composerAdd.searchPlaceholder': '搜索资产名称、描述、标签…',
   'composerAdd.selectedMeta': '已选 {n} 项，还可添加 {m} 项',
   'composerAdd.selectedMetaUnbounded': '已选 {n} 项',
@@ -234,7 +244,10 @@ async function defaultFetchAssets() {
     json = {};
   }
   if (!response.ok) throw new Error(json.message || json.error || `HTTP ${response.status}`);
-  return Array.isArray(json.assets) ? json.assets : [];
+  return {
+    assets: Array.isArray(json.assets) ? json.assets : [],
+    categories: Array.isArray(json.categories) ? json.categories : [],
+  };
 }
 
 /**
@@ -277,6 +290,7 @@ export function AssetPicker({
   const [activeTag, setActiveTag] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [assets, setAssets] = useState([]);
+  const [serverCategories, setServerCategories] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState(() => new Set());
@@ -317,8 +331,15 @@ export function AssetPicker({
     setLoading(true);
     Promise.resolve()
       .then(() => (fetchAssets || defaultFetchAssets)())
-      .then((rows) => {
-        if (requestRevision.current === revision) setAssets(Array.isArray(rows) ? rows : []);
+      .then((result) => {
+        if (requestRevision.current !== revision) return;
+        if (Array.isArray(result)) {
+          setAssets(result);
+          setServerCategories([]);
+        } else {
+          setAssets(Array.isArray(result?.assets) ? result.assets : []);
+          setServerCategories(Array.isArray(result?.categories) ? result.categories : []);
+        }
       })
       .catch((caught) => {
         if (requestRevision.current === revision) {
@@ -333,10 +354,29 @@ export function AssetPicker({
     };
   }, [open, fetchAssets, closeAddModal]);
 
+  const categoryList = useMemo(() => {
+    if (Array.isArray(categories) && categories.length > 0) {
+      return categories.map((item) => (typeof item === 'string' ? { id: item } : item)).filter((item) => item?.id);
+    }
+    if (serverCategories.length > 0) return serverCategories;
+    return ASSET_CATEGORIES.map((id) => ({ id }));
+  }, [categories, serverCategories]);
+
   const tabs = useMemo(
-    () => ['all', ...(Array.isArray(categories) && categories.length > 0 ? categories : ASSET_CATEGORIES)],
-    [categories],
+    () => ['all', ...categoryList.map((item) => item.id)],
+    [categoryList],
   );
+
+  const labelForCategory = useCallback((id) => {
+    if (id === 'all') return tt('composerAdd.cat.all');
+    const row = categoryList.find((item) => item.id === id);
+    if (row?.kind === 'custom') return row.name || row.zh || id;
+    const key = `composerAdd.cat.${id}`;
+    const translated = tt(key);
+    if (translated && translated !== key) return translated;
+    if (row) return (tt('composerAdd.cat.all') === 'All' ? (row.en || row.zh) : (row.zh || row.en)) || id;
+    return id;
+  }, [categoryList, tt]);
 
   const availableTags = useMemo(() => {
     const set = new Set();
@@ -448,7 +488,7 @@ export function AssetPicker({
         <PickerHeaderTabs
           tabs={tabs.map((id) => ({
             id,
-            label: tt(id === 'all' ? 'composerAdd.cat.all' : `composerAdd.cat.${id}`),
+            label: labelForCategory(id),
           }))}
           activeTab={category}
           onTabChange={setCategory}
@@ -508,7 +548,7 @@ export function AssetPicker({
                     selected={isSelected}
                     alreadyAdded={already}
                     disabled={disableNew}
-                    typeLabel={tt(`composerAdd.cat.${asset.type || 'custom'}`)}
+                    typeLabel={labelForCategory(asset.type || 'custom')}
                     alreadyLabel={tt('composerAdd.alreadyAdded')}
                     missingLabel={tt('composerAdd.missing')}
                     onToggle={(row) => {
@@ -545,7 +585,7 @@ export function AssetPicker({
                     selected={isSelected}
                     alreadyAdded={already}
                     disabled={disableNew}
-                    typeLabel={tt(`composerAdd.cat.${asset.type || 'custom'}`)}
+                    typeLabel={labelForCategory(asset.type || 'custom')}
                     alreadyLabel={tt('composerAdd.alreadyAdded')}
                     missingLabel={tt('composerAdd.missing')}
                     onToggle={(row) => {
@@ -568,7 +608,8 @@ export function AssetPicker({
 
       <AssetAddModal
         open={open && initialPick !== null}
-        presetType={category !== 'all' && ASSET_TYPE_KEYS.includes(category) ? category : 'character'}
+        presetType={category !== 'all' && categoryList.some((item) => item.id === category) ? category : 'character'}
+        categories={categoryList}
         initialPick={initialPick}
         t={tt}
         onClose={closeAddModal}

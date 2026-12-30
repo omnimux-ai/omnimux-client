@@ -496,8 +496,17 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
     totalAssets: 5,
     categories: [
       { id: 'character', zh: '角色', en: 'Character', total: 3, pages: 1, sub_categories: [{ id: 'female', pages: 1 }, { id: 'male', pages: 1 }] },
+      { id: 'scene', zh: '场景', en: 'Scenes', total: 0, pages: 0, sub_categories: [] },
+      { id: 'prop', zh: '道具', en: 'Props', total: 0, pages: 0, sub_categories: [] },
       { id: 'material', zh: '素材', en: 'Material', total: 1, pages: 1, sub_categories: [{ id: 'texture', pages: 1 }] },
+      { id: 'style', zh: '风格', en: 'Styles', total: 0, pages: 0, sub_categories: [] },
       { id: 'audio', zh: '声音', en: 'Audio', total: 1, pages: 1, sub_categories: [{ id: 'bgm', pages: 1 }] },
+      { id: 'costume', zh: '服饰', en: 'Outfits', total: 0, pages: 0, sub_categories: [] },
+      { id: 'pose', zh: '姿势', en: 'Poses', total: 0, pages: 0, sub_categories: [] },
+      { id: 'accessory', zh: '配饰', en: 'Accessories', total: 0, pages: 0, sub_categories: [] },
+      { id: 'furniture', zh: '家具', en: 'Furniture', total: 0, pages: 0, sub_categories: [] },
+      { id: 'animal', zh: '动物', en: 'Animals', total: 0, pages: 0, sub_categories: [] },
+      { id: 'lighting', zh: '灯光', en: 'Lighting', total: 0, pages: 0, sub_categories: [] },
     ],
   }
 
@@ -509,6 +518,24 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
     text: async () => JSON.stringify(body),
   })
 
+  const customCategories = []
+  const builtInLocalCategories = () => [
+    { id: 'character', zh: '角色', en: 'Characters', kind: 'cloud' },
+    { id: 'scene', zh: '场景', en: 'Scenes', kind: 'cloud' },
+    { id: 'prop', zh: '道具', en: 'Props', kind: 'cloud' },
+    { id: 'material', zh: '特效素材', en: 'Elements', kind: 'cloud' },
+    { id: 'style', zh: '风格', en: 'Styles', kind: 'cloud' },
+    { id: 'audio', zh: '声音', en: 'Audio', kind: 'cloud' },
+    { id: 'costume', zh: '服饰', en: 'Outfits', kind: 'cloud' },
+    { id: 'pose', zh: '姿势', en: 'Poses', kind: 'cloud' },
+    { id: 'accessory', zh: '配饰', en: 'Accessories', kind: 'cloud' },
+    { id: 'furniture', zh: '家具', en: 'Furniture', kind: 'cloud' },
+    { id: 'animal', zh: '动物', en: 'Animals', kind: 'cloud' },
+    { id: 'lighting', zh: '灯光', en: 'Lighting', kind: 'cloud' },
+    { id: 'knowledge', zh: '提示词', en: 'Prompts', kind: 'builtin' },
+    ...customCategories.map((c) => ({ ...c, zh: c.name, en: c.name, kind: 'custom' })),
+  ]
+
   const origFetch = globalThis.fetch
   globalThis.fetch = async (url, init = {}) => {
     const rawUrl = String(url)
@@ -518,9 +545,41 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
     if (pathname === '/omnimux/assets/state') {
       return okJson({
         assets: localAssets.map((a) => ({ ...a })),
+        categories: builtInLocalCategories(),
+        custom_categories: customCategories.map((c) => ({ ...c })),
         mappings: [],
         revisions: { lrev, arev: 0, mrev: 0 },
       })
+    }
+    if (pathname === '/omnimux/assets/categories' && init.method === 'POST') {
+      const payload = JSON.parse(init.body)
+      if (payload.action === 'create') {
+        const cat = { id: `cat_${String(customCategories.length + 1).padStart(4, '0')}abcd`, name: String(payload.name || '').trim(), created_at: new Date().toISOString() }
+        customCategories.push(cat)
+        lrev += 1
+        return okJson({ category: cat, categories: builtInLocalCategories(), custom_categories: customCategories.map((c) => ({ ...c })), lrev })
+      }
+      if (payload.action === 'rename') {
+        const cat = customCategories.find((c) => c.id === payload.id)
+        if (!cat) return okJson({ error: 'category-not-found' }, 404)
+        cat.name = String(payload.name || '').trim()
+        lrev += 1
+        return okJson({ category: { ...cat }, categories: builtInLocalCategories(), custom_categories: customCategories.map((c) => ({ ...c })), lrev })
+      }
+      if (payload.action === 'delete') {
+        const idx = customCategories.findIndex((c) => c.id === payload.id)
+        if (idx < 0) return okJson({ error: 'category-not-found' }, 404)
+        customCategories.splice(idx, 1)
+        let reassignedCount = 0
+        for (const asset of localAssets) {
+          if (asset.type === payload.id) {
+            asset.type = 'custom'
+            reassignedCount += 1
+          }
+        }
+        lrev += 1
+        return okJson({ id: payload.id, reassignedCount, categories: builtInLocalCategories(), custom_categories: customCategories.map((c) => ({ ...c })), lrev })
+      }
     }
     if (pathname === '/omnimux/assets/cloud/manifest.json') {
       return okJson(manifestBody)
@@ -554,7 +613,7 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
       const all = [...cloudRows.character, ...cloudRows.material]
       const row = all.find((r) => r.id === payload.id)
       assert.ok(row, `unexpected cloud id: ${payload.id}`)
-      const targetType = row.category === 'material' || row.category === 'audio' ? 'custom' : row.category
+      const targetType = row.category
       const created = {
         id: payload.variant ? `lib-${row.id}-${payload.variant}` : `lib-${row.id}`,
         name: row.name,
@@ -760,7 +819,7 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
   })
   assert.notEqual(window.document.querySelector('[data-asset-id="lib-character-star-1"]')?.getAttribute('data-highlighted'), 'true')
 
-  // 6. Switch local to List view, save a `material` card -> maps to `custom` (自定义), highlights List <tr> row
+  // 6. Switch local to List view, save a `material` card -> preserves `material` (特效素材), highlights List <tr> row
   const listToggle = window.document.querySelector(`button[aria-label="${zh['view.list']}"]`)
   assert.ok(listToggle)
   await act(async () => {
@@ -781,7 +840,7 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
   const matToast = window.document.querySelector('.omnimux-assets-save-toast')
   assert.ok(matToast)
   assert.match(matToast.textContent, /Gold Foil/)
-  assert.match(matToast.textContent, /自定义/)
+  assert.match(matToast.textContent, /特效素材/)
 
   scrollCalls.length = 0
   await act(async () => {
@@ -789,9 +848,9 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
   })
   await flushStage(act, 6)
 
-  const customChip = Array.from(window.document.querySelectorAll('.omnimux-assets-local-nav .omnimux-assets-cloud-chip'))
-    .find((btn) => btn.textContent === '自定义')
-  assert.equal(customChip?.getAttribute('aria-pressed'), 'true')
+  const materialChip = Array.from(window.document.querySelectorAll('.omnimux-assets-local-nav .omnimux-assets-cloud-chip'))
+    .find((btn) => btn.textContent === '特效素材')
+  assert.equal(materialChip?.getAttribute('aria-pressed'), 'true')
   const listRow = window.document.querySelector('tr.omnimux-assets-list-row[data-asset-id="lib-material-star-1"]')
   assert.ok(listRow, 'expected jumped local material row in List view')
   assert.equal(listRow.getAttribute('data-highlighted'), 'true')
@@ -883,4 +942,89 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
   assert.equal(window.document.querySelector('.omnimux-assets-save-toast'), null)
   assert.equal(window.document.querySelector('[data-asset-id="lib-character-modal-1-front"]')?.getAttribute('data-highlighted'), 'true')
   assert.ok(window.document.querySelector('[data-asset-id="lib-legacy-knight"]'), 'existing legacy favorite remains in the local library')
+
+  // 9. Verify local category bar parity with cloud categories + custom category CRUD lifecycle
+  const getChipLabels = () => Array.from(
+    window.document.querySelectorAll('.omnimux-assets-local-nav .omnimux-assets-cloud-chip'),
+  ).map((btn) => btn.textContent.trim())
+  assert.deepEqual(
+    getChipLabels(),
+    ['全部', '角色', '场景', '道具', '特效素材', '风格', '声音', '服饰', '姿势', '配饰', '家具', '动物', '灯光', '提示词', '自定义', '垃圾箱'],
+  )
+
+  const setInputValue = (el, val) => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+    setter.call(el, val)
+    el.dispatchEvent(new window.Event('input', { bubbles: true }))
+    el.dispatchEvent(new window.Event('change', { bubbles: true }))
+  }
+
+  // Create custom category 品牌主视觉
+  await act(async () => {
+    window.document.querySelector('[data-omnimux-add-custom-category="true"]').click()
+  })
+  await flushStage(act, 2)
+  await act(async () => {
+    setInputValue(window.document.querySelector('[data-kit="ModalDialog"] input'), '品牌主视觉')
+  })
+  await act(async () => {
+    Array.from(window.document.querySelectorAll('[data-kit="ModalDialog"] button'))
+      .find((b) => b.textContent.trim() === '添加分类').click()
+  })
+  await flushStage(act, 4)
+  assert.deepEqual(
+    getChipLabels(),
+    ['全部', '角色', '场景', '道具', '特效素材', '风格', '声音', '服饰', '姿势', '配饰', '家具', '动物', '灯光', '提示词', '品牌主视觉', '自定义', '垃圾箱'],
+  )
+
+  // Seed an asset in the newly created category, then verify rename & delete preserve it as custom
+  const createdCatId = customCategories[0].id
+  localAssets.push({
+    id: 'lib-custom-brand-1',
+    name: '主视觉封面',
+    type: createdCatId,
+    source: 'manual',
+    created_at: new Date().toISOString(),
+    files: [],
+    tags: [],
+    description: '',
+  })
+  lrev += 1
+
+  // Rename via chip overflow menu
+  await act(async () => {
+    window.document.querySelector('.omnimux-assets-local-custom-more').click()
+  })
+  await flushStage(act, 2)
+  await act(async () => {
+    window.document.querySelector('[role="menuitem"][data-menu-id="rename"]').click()
+  })
+  await flushStage(act, 2)
+  await act(async () => {
+    setInputValue(window.document.querySelector('[data-kit="ModalDialog"] input'), '核心素材')
+  })
+  await act(async () => {
+    Array.from(window.document.querySelectorAll('[data-kit="ModalDialog"] button'))
+      .find((b) => b.textContent.trim() === '保存名称').click()
+  })
+  await flushStage(act, 4)
+  assert.equal(getChipLabels().includes('核心素材'), true)
+  assert.equal(getChipLabels().includes('品牌主视觉'), false)
+
+  // Delete via chip overflow menu + ConfirmModal -> asset preserved under custom (未分类)
+  await act(async () => {
+    window.document.querySelector('.omnimux-assets-local-custom-more').click()
+  })
+  await flushStage(act, 2)
+  await act(async () => {
+    window.document.querySelector('[role="menuitem"][data-menu-id="delete"]').click()
+  })
+  await flushStage(act, 2)
+  await act(async () => {
+    Array.from(window.document.querySelectorAll('[data-kit="ConfirmModal"] button'))
+      .find((b) => b.textContent.trim() === '确认删除').click()
+  })
+  await flushStage(act, 4)
+  assert.equal(getChipLabels().includes('核心素材'), false)
+  assert.equal(localAssets.find((a) => a.id === 'lib-custom-brand-1')?.type, 'custom')
 })

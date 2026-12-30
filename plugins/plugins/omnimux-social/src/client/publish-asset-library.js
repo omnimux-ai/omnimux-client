@@ -7,10 +7,17 @@ export const CLOUD_ASSET_PAGE_SIZE = 48
 export const ASSET_LIBRARY_CATEGORIES = Object.freeze([
   'character',
   'scene',
-  'style',
   'prop',
+  'material',
+  'style',
+  'audio',
+  'costume',
+  'pose',
+  'accessory',
+  'furniture',
+  'animal',
+  'lighting',
   'knowledge',
-  'custom',
 ])
 export const CLOUD_ASSET_CATEGORIES = Object.freeze([
   'character',
@@ -18,6 +25,13 @@ export const CLOUD_ASSET_CATEGORIES = Object.freeze([
   'prop',
   'material',
   'style',
+  'audio',
+  'costume',
+  'pose',
+  'accessory',
+  'furniture',
+  'animal',
+  'lighting',
 ])
 
 const VIDEO_EXT_RE = /\.(?:mp4|mov|webm|m4v)$/i
@@ -116,6 +130,33 @@ export async function fetchAssetLibrary(fetchImpl = fetch) {
 }
 
 /**
+ * Fetch local asset rows together with dynamic synced & custom categories.
+ */
+export async function fetchAssetLibraryWithCategories(fetchImpl = fetch) {
+  const res = await fetchImpl(ASSET_LIBRARY_ROUTE, {
+    method: 'GET',
+    credentials: 'same-origin',
+    cache: 'no-store',
+  })
+  const text = await res.text()
+  let data = null
+  if (text) {
+    try {
+      data = JSON.parse(text)
+    } catch (err) {
+      throw new Error(`Invalid asset library JSON (${res.status}): ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  if (!res.ok || data?.ok === false) {
+    throw Object.assign(new Error(data?.message || data?.error || `HTTP ${res.status}`), { status: res.status })
+  }
+  return {
+    assets: Array.isArray(data?.assets) ? data.assets : [],
+    categories: Array.isArray(data?.categories) ? data.categories : [],
+  }
+}
+
+/**
  * Search official Cloud Assets filtered strictly by compatible media type and optional category/subCategory/query.
  */
 export async function fetchCloudAssetLibrary({
@@ -190,7 +231,10 @@ export function projectLibraryMediaItems(assets = [], {
     const compatibleFiles = files.filter((file) => file?.id && isCompatibleFileForMediaKind(file, mediaKind))
     if (compatibleFiles.length === 0) continue
 
-    const source = ASSET_LIBRARY_CATEGORIES.includes(asset.type) ? asset.type : 'custom'
+    const rawType = typeof asset.type === 'string' ? asset.type.trim() : ''
+    const source = rawType && (ASSET_LIBRARY_CATEGORIES.includes(rawType) || /^cat_[a-z0-9]{4,32}$/.test(rawType) || /^[a-z][a-z0-9_-]{0,63}$/.test(rawType))
+      ? rawType
+      : 'custom'
     const badgeLabel = categoryLabels[source] || categoryLabels.custom || source
     const tags = Array.isArray(asset.tags) ? asset.tags.map((tag) => String(tag || '').trim()).filter(Boolean) : []
     const multiFiles = compatibleFiles.length > 1

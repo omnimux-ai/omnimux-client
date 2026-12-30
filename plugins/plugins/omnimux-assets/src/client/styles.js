@@ -145,6 +145,67 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   background: var(--dsw-alias-border-l2);
   flex: none;
 }
+.omnimux-assets-local-custom-chip-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.omnimux-assets-local-nav .omnimux-assets-local-nav-row .omnimux-assets-local-custom-chip-wrap.is-selected .omnimux-assets-local-custom-chip,
+.omnimux-assets-local-nav .omnimux-assets-local-nav-row .omnimux-assets-local-custom-chip-wrap.is-menu-open .omnimux-assets-local-custom-chip,
+.omnimux-assets-local-nav .omnimux-assets-local-nav-row .omnimux-assets-local-custom-chip-wrap:hover .omnimux-assets-local-custom-chip,
+.omnimux-assets-local-nav .omnimux-assets-local-nav-row .omnimux-assets-local-custom-chip-wrap:focus-within .omnimux-assets-local-custom-chip {
+  padding-inline-end: 28px;
+}
+.omnimux-assets-local-custom-more-slot {
+  position: absolute;
+  inset-inline-end: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  opacity: 0;
+  pointer-events: none;
+}
+.omnimux-assets-local-custom-more {
+  border-radius: 999px;
+}
+.omnimux-assets-local-custom-chip-wrap.is-selected .omnimux-assets-local-custom-more-slot,
+.omnimux-assets-local-custom-chip-wrap.is-menu-open .omnimux-assets-local-custom-more-slot,
+.omnimux-assets-local-custom-chip-wrap:hover .omnimux-assets-local-custom-more-slot,
+.omnimux-assets-local-custom-chip-wrap:focus-within .omnimux-assets-local-custom-more-slot {
+  opacity: 1;
+  pointer-events: auto;
+}
+.omnimux-assets-local-nav .omnimux-assets-local-nav-row .omnimux-assets-add-custom-chip {
+  border: 1px dashed var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-secondary);
+}
+.omnimux-assets-local-nav .omnimux-assets-local-nav-row .omnimux-assets-add-custom-chip:hover:not(:disabled) {
+  border-color: var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-primary);
+}
+.omnimux-assets-detail-type-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.omnimux-assets-inline-cat-btn {
+  flex: none;
+  white-space: nowrap;
+}
+.omnimux-assets-inline-cat-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.omnimux-assets-custom-cat-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 .omnimux-trash-view {
   display: flex;
   flex-direction: column;

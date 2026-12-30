@@ -2876,3 +2876,67 @@ describe('sendPreview Range / HEAD / 3-arg compatibility', () => {
     assert.equal(chunks.length, 0)
   })
 })
+
+describe('custom category HTTP routes', () => {
+  let root
+  let realDir
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'omnimux-assets-cats-'))
+    realDir = join(root, 'src')
+    mkdirSync(realDir, { recursive: true })
+  })
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('supports GET/POST /omnimux/assets/categories and exposes categories in /state and /library', async () => {
+    const { dispatcher } = makeDispatcher()
+
+    const stateRes = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/assets/state' })
+    assert.equal(stateRes.status, 200)
+    assert.equal(Array.isArray(stateRes.body.categories), true)
+    assert.equal(stateRes.body.categories.some((c) => c.id === 'costume' && c.zh === '服饰'), true)
+    assert.equal(stateRes.body.categories.some((c) => c.id === 'knowledge' && c.zh === '提示词'), true)
+    assert.deepEqual(stateRes.body.custom_categories, [])
+
+    const createRes = await dispatcher.dispatch(post('/omnimux/assets/categories', { action: 'create', name: '项目甲' }))
+    assert.equal(createRes.status, 200)
+    const catId = createRes.body.category.id
+    assert.match(catId, /^cat_[a-z0-9]{4,32}$/)
+
+    const conflictRes = await dispatcher.dispatch(post('/omnimux/assets/categories', { action: 'create', name: '项目甲' }))
+    assert.equal(conflictRes.status, 409)
+    assert.equal(conflictRes.body.error, 'category-name-conflict')
+
+    const invalidRes = await dispatcher.dispatch(post('/omnimux/assets/categories', { action: 'create', name: 'a/b' }))
+    assert.equal(invalidRes.status, 400)
+    assert.equal(invalidRes.body.error, 'category-name-invalid')
+
+    const assetRes = await dispatcher.dispatch(post('/omnimux/assets/library', { name: '封面图', type: catId }))
+    assert.equal(assetRes.status, 200)
+    assert.equal(assetRes.body.asset.cite, '@项目甲/封面图')
+
+    const renameRes = await dispatcher.dispatch(post('/omnimux/assets/categories', { action: 'rename', id: catId, name: '项目乙' }))
+    assert.equal(renameRes.status, 200)
+    assert.equal(renameRes.body.category.name, '项目乙')
+
+    const listRes = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/assets/library' })
+    assert.equal(listRes.status, 200)
+    assert.equal(listRes.body.assets[0].cite, '@项目乙/封面图')
+    assert.equal(listRes.body.custom_categories.length, 1)
+
+    const delRes = await dispatcher.dispatch(post('/omnimux/assets/categories', { action: 'delete', id: catId }))
+    assert.equal(delRes.status, 200)
+    assert.equal(delRes.body.reassignedCount, 1)
+
+    const getCats = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/assets/categories' })
+    assert.equal(getCats.status, 200)
+    assert.deepEqual(getCats.body.custom_categories, [])
+
+    const afterLib = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/assets/library' })
+    assert.equal(afterLib.body.assets[0].type, 'custom')
+    assert.equal(afterLib.body.assets[0].cite, '@未分类/封面图')
+  })
+})

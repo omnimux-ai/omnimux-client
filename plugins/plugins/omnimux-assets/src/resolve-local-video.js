@@ -88,15 +88,27 @@ function isStrictlyInside(root, target) {
 const ASSET_CITE_TYPE_MAP = Object.freeze({
   角色: 'character',
   场景: 'scene',
-  风格包: 'style',
   道具: 'prop',
+  特效素材: 'material',
+  素材: 'material',
+  风格: 'style',
+  风格包: 'style',
+  声音: 'audio',
+  服饰: 'costume',
+  姿势: 'pose',
+  配饰: 'accessory',
+  家具: 'furniture',
+  动物: 'animal',
+  灯光: 'lighting',
+  提示词: 'knowledge',
   知识包: 'knowledge',
+  未分类: 'custom',
   自定义: 'custom',
 })
 const ARTIFACT_PREFIX = 'artifact:'
 const ARTIFACT_ID_RE = /^art_[A-Za-z0-9_-]{1,128}$/
 
-function parseAssetRef(rawRef) {
+function parseAssetRef(rawRef, dynamicCategories = []) {
   if (typeof rawRef !== 'string') {
     return { ok: false, reason: 'invalid-ref', message: 'asset virtual reference must be a string' }
   }
@@ -123,6 +135,21 @@ function parseAssetRef(rawRef) {
         expectedType = assetType
         matchedCite = true
         break
+      }
+    }
+    if (!matchedCite && Array.isArray(dynamicCategories)) {
+      for (const cat of dynamicCategories) {
+        const label = typeof cat?.name === 'string' && cat.name.trim()
+          ? cat.name.trim()
+          : (typeof cat?.zh === 'string' ? cat.zh.trim() : '')
+        if (!label || !cat?.id) continue
+        const prefix = `@${label}/`
+        if (body.startsWith(prefix)) {
+          body = body.slice(prefix.length)
+          expectedType = cat.id
+          matchedCite = true
+          break
+        }
       }
     }
     if (!matchedCite) {
@@ -335,7 +362,8 @@ export function resolveAssetManagedMedia({ library, artifacts, paths }, rawRefOr
   )
 
   if (raw.startsWith('@') || raw.startsWith('asset:')) {
-    const parsed = parseAssetRef(raw)
+    const dynamicCategories = typeof library?.listCategories === 'function' ? library.listCategories() : []
+    const parsed = parseAssetRef(raw, dynamicCategories)
     if (!parsed.ok) return parsed
 
     if (!parsed.requestedName && ARTIFACT_ID_RE.test(parsed.idOrHandle) && typeof artifacts?.get === 'function' && typeof paths?.dir === 'string' && typeof paths?.artifactsDir === 'string') {
@@ -477,7 +505,8 @@ export function resolveAssetManagedMedia({ library, artifacts, paths }, rawRefOr
  * @param {string} rawRef
  */
 export function resolveAssetLocalVideo({ library, paths }, rawRef) {
-  const parsed = parseAssetRef(rawRef)
+  const dynamicCategories = typeof library?.listCategories === 'function' ? library.listCategories() : []
+  const parsed = parseAssetRef(rawRef, dynamicCategories)
   if (!parsed.ok) return parsed
 
   let asset = library.getView(parsed.idOrHandle)

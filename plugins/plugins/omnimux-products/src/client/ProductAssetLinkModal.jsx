@@ -8,17 +8,32 @@ const ASSET_CATEGORIES = Object.freeze([
   { id: 'all', labelKey: 'assetPicker.catAll' },
   { id: 'character', labelKey: 'assetPicker.catCharacter' },
   { id: 'scene', labelKey: 'assetPicker.catScene' },
-  { id: 'style', labelKey: 'assetPicker.catStyle' },
   { id: 'prop', labelKey: 'assetPicker.catProp' },
+  { id: 'material', labelKey: 'assetPicker.catMaterial' },
+  { id: 'style', labelKey: 'assetPicker.catStyle' },
+  { id: 'audio', labelKey: 'assetPicker.catAudio' },
+  { id: 'costume', labelKey: 'assetPicker.catCostume' },
+  { id: 'pose', labelKey: 'assetPicker.catPose' },
+  { id: 'accessory', labelKey: 'assetPicker.catAccessory' },
+  { id: 'furniture', labelKey: 'assetPicker.catFurniture' },
+  { id: 'animal', labelKey: 'assetPicker.catAnimal' },
+  { id: 'lighting', labelKey: 'assetPicker.catLighting' },
   { id: 'knowledge', labelKey: 'assetPicker.catKnowledge' },
-  { id: 'custom', labelKey: 'assetPicker.catCustom' },
 ])
 
 const TYPE_LABEL_KEY = Object.freeze({
   character: 'assetPicker.catCharacter',
   scene: 'assetPicker.catScene',
-  style: 'assetPicker.catStyle',
   prop: 'assetPicker.catProp',
+  material: 'assetPicker.catMaterial',
+  style: 'assetPicker.catStyle',
+  audio: 'assetPicker.catAudio',
+  costume: 'assetPicker.catCostume',
+  pose: 'assetPicker.catPose',
+  accessory: 'assetPicker.catAccessory',
+  furniture: 'assetPicker.catFurniture',
+  animal: 'assetPicker.catAnimal',
+  lighting: 'assetPicker.catLighting',
   knowledge: 'assetPicker.catKnowledge',
   custom: 'assetPicker.catCustom',
 })
@@ -72,6 +87,7 @@ export function ProductAssetLinkModal(props) {
   } = props
 
   const [assets, setAssets] = useState([])
+  const [serverCategories, setServerCategories] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [category, setCategory] = useState('all')
@@ -113,10 +129,13 @@ export function ProductAssetLinkModal(props) {
         if (cancelled) return
         if (res?.ok && Array.isArray(res.body?.assets)) {
           setAssets(res.body.assets)
+          setServerCategories(Array.isArray(res.body?.categories) ? res.body.categories : [])
         } else if (Array.isArray(res)) {
           setAssets(res)
+          setServerCategories([])
         } else {
           setAssets([])
+          setServerCategories([])
           setError(res?.body?.message || res?.body?.error || t('assetPicker.loadFailed'))
         }
       })
@@ -172,6 +191,33 @@ export function ProductAssetLinkModal(props) {
       return hay.includes(kw)
     })
   }, [assets, category, query])
+
+  const categoryTabs = useMemo(() => {
+    if (serverCategories.length === 0) return ASSET_CATEGORIES
+    return [
+      { id: 'all', labelKey: 'assetPicker.catAll', label: t('assetPicker.catAll') },
+      ...serverCategories.map((cat) => {
+        const key = TYPE_LABEL_KEY[cat.id]
+        const translated = key ? t(key) : ''
+        const label = cat.kind === 'custom'
+          ? (cat.name || cat.zh || cat.id)
+          : (translated && translated !== key ? translated : (cat.zh || cat.en || cat.id))
+        return { id: cat.id, label }
+      }),
+    ]
+  }, [serverCategories, t])
+
+  const labelForType = useCallback((typeId) => {
+    const serverMatch = serverCategories.find((cat) => cat.id === typeId)
+    if (serverMatch?.kind === 'custom') return serverMatch.name || serverMatch.zh || typeId
+    const key = TYPE_LABEL_KEY[typeId]
+    if (key) {
+      const translated = t(key)
+      if (translated && translated !== key) return translated
+    }
+    if (serverMatch) return serverMatch.zh || serverMatch.en || typeId
+    return t('assetPicker.catCustom')
+  }, [serverCategories, t])
 
   const toggleSelection = useCallback((entry) => {
     const key = assetRefKeyOf(entry.asset_ref)
@@ -288,7 +334,7 @@ export function ProductAssetLinkModal(props) {
           const already = alreadyKeys.has(key)
           const isSelected = selected.has(key)
           const canDrill = files.length > 1 || (single && (single.kind === 'directory' || single.is_dir === true))
-          const catLabel = t(TYPE_LABEL_KEY[asset.type] || 'assetPicker.catCustom')
+          const catLabel = labelForType(asset.type)
 
           return (
             <div
@@ -469,7 +515,7 @@ export function ProductAssetLinkModal(props) {
         {!drill ? (
           <div className="omnimux-products-asset-picker-toolbar">
             <div className="omnimux-products-asset-picker-chips" role="group" aria-label={t('assetPicker.title')}>
-              {ASSET_CATEGORIES.map((cat) => (
+              {categoryTabs.map((cat) => (
                 <Button
                   key={cat.id}
                   variant="ghost"
@@ -478,7 +524,7 @@ export function ProductAssetLinkModal(props) {
                   aria-pressed={category === cat.id}
                   onClick={() => setCategory(cat.id)}
                 >
-                  {t(cat.labelKey)}
+                  {cat.label || t(cat.labelKey)}
                 </Button>
               ))}
             </div>

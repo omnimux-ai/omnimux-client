@@ -2,9 +2,12 @@ import { cloudSaveKey, isCloudAssetSaved } from './cloud-save-flight.js'
 import { permitsCloudAction } from './cloud-feed-helpers.js'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { Button, ConfirmModal, EmptyState, FilterBar, IconButton, PageHeader, SearchField, Tabs } from 'dsh-ui-kit'
-import { ChatIcon, GridIcon, ListIcon, PlusIcon } from './icons.jsx'
-import { AddAssetDialog, ASSET_TYPE_KEYS } from './AddAssetDialog.jsx'
+import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, ConfirmModal, EmptyState, FilterBar, IconButton, InputField, ModalDialog, PageHeader, SearchField, Tabs } from 'dsh-ui-kit'
+import { ChatIcon, DotsIcon, GridIcon, ListIcon, PlusIcon } from './icons.jsx'
+import { AddAssetDialog } from './AddAssetDialog.jsx'
+import { DEFAULT_LOCAL_CATEGORIES, mergeLocalCategories, resolveCategoryLabel } from './local-categories.js'
+import { prefetchCloudManifest, useCloudManifest } from './use-cloud-manifest.js'
 import { AssetBrowse } from './AssetBrowse.jsx'
 import { AssetGrid } from './AssetGrid.jsx'
 import { AssetDetail } from './AssetDetail.jsx'
@@ -22,7 +25,6 @@ import { addAssetToConversation } from './add-to-chat.js'
 import { revealAssetEntry } from './api.js'
 import { injectAssetsStyles } from './styles.js'
 import { useAssetsFeed } from './use-assets-feed.js'
-import { prefetchCloudManifest } from './use-cloud-manifest.js'
 import { ProductCategoryNav } from './ProductCategoryNav.jsx'
 import { ProductTab } from './ProductTab.jsx'
 import { ProductFormPage } from 'omnimux-products/ui'
@@ -116,42 +118,182 @@ function AssetsActionRow(props) {
   )
 }
 
+function CustomCategoryDialog(props) {
+  const { open, mode, initialName = '', busy = false, error = '', t, onClose, onSubmit } = props
+  const [name, setName] = useState(initialName)
+  const inputRef = useRef(null)
+  useEffect(() => {
+    if (!open) return
+    setName(initialName)
+    inputRef.current?.focus()
+  }, [open, initialName])
+  if (!open) return null
+  const isRename = mode === 'rename'
+  const canSubmit = name.trim() !== '' && !busy
+  return (
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      title={t(isRename ? 'customCategory.renameTitle' : 'customCategory.createTitle')}
+      closeLabel={t('stage.close')}
+      size="sm"
+      footer={(
+        <>
+          <Button variant="outline" disabled={busy} onClick={onClose}>
+            {t('customCategory.cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={!canSubmit}
+            loading={busy}
+            onClick={() => { void onSubmit(name.trim()) }}
+          >
+            {t(isRename ? 'customCategory.renameConfirm' : 'customCategory.createConfirm')}
+          </Button>
+        </>
+      )}
+    >
+      <div className="omnimux-assets-custom-cat-dialog">
+        <InputField
+          ref={inputRef}
+          value={name}
+          placeholder={t('customCategory.namePlaceholder')}
+          disabled={busy}
+          onChange={(event) => { setName(event.target.value) }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && canSubmit) {
+              event.preventDefault()
+              void onSubmit(name.trim())
+            }
+          }}
+        />
+        {error ? <p className="omnimux-assets-error" role="alert">{error}</p> : null}
+      </div>
+    </ModalDialog>
+  )
+}
+
 /**
- * Category row for the local library: the same chip treatment and the same
- * shape as the cloud tab's first level, driven by the local type vocabulary
- * instead of catalog categories.
- *
- * The row always leads with 全部 and then lists every asset type.
- * An empty library still renders the row: a filter row that appears only
- * after the first asset would move the grid under the user.
+ * Category row for the local library: matches cloud category order and labels
+ * dynamically, appends 提示词 (knowledge) and user custom categories, plus the
+ * `+ 自定义` creation pill before the divider and 垃圾箱.
  * @param {{
  *   t: (key: string) => string,
+ *   categories?: any[],
  *   filterType: string,
  *   onTypeChange: (type: string) => void,
+ *   onAddCustom?: () => void,
+ *   onRenameCustom?: (category: any) => void,
+ *   onDeleteCustom?: (category: any) => void,
  * }} props
  */
 function LocalCategoryNav(props) {
-  const { t, filterType, onTypeChange } = props
+  const { t, categories, filterType, onTypeChange, onAddCustom, onRenameCustom, onDeleteCustom } = props
+  const [menuCategoryId, setMenuCategoryId] = useState('')
+  const resolvedCategories = useMemo(
+    () => (Array.isArray(categories) && categories.length > 0 ? categories : DEFAULT_LOCAL_CATEGORIES),
+    [categories],
+  )
   const rows = useMemo(() => [
-    { key: '', label: t('chip.all') },
-    ...ASSET_TYPE_KEYS.map((key) => ({ key, label: t(`type.${key}`) })),
-  ], [t])
+    { key: '', label: t('chip.all'), kind: 'scope' },
+    ...resolvedCategories.map((cat) => ({
+      key: cat.id,
+      label: resolveCategoryLabel(cat.id, resolvedCategories, t),
+      kind: cat.kind || 'cloud',
+      raw: cat,
+    })),
+  ], [resolvedCategories, t])
 
   return (
     <div className="omnimux-assets-local-nav">
       <div className="omnimux-assets-local-nav-row" role="group" aria-label={t('local.nav.label')}>
-        {rows.map((row) => (
+        {rows.map((row) => {
+          if (row.kind !== 'custom') {
+            return (
+              <Button
+                key={row.key || 'all'}
+                variant="ghost"
+                size="sm"
+                className="omnimux-assets-cloud-chip"
+                aria-pressed={row.key === filterType ? 'true' : 'false'}
+                onClick={() => onTypeChange(row.key)}
+              >
+                {row.label}
+              </Button>
+            )
+          }
+          const isSelected = row.key === filterType
+          const menuOpen = menuCategoryId === row.key
+          const menuItems = [
+            { id: 'rename', label: t('customCategory.rename') },
+            { id: 'delete', label: t('customCategory.delete'), danger: true },
+          ]
+          return (
+            <span
+              key={row.key}
+              className={`omnimux-assets-local-custom-chip-wrap${isSelected ? ' is-selected' : ''}${menuOpen ? ' is-menu-open' : ''}`}
+              onContextMenu={(event) => {
+                event.preventDefault()
+                setMenuCategoryId(row.key)
+              }}
+            >
+              <Button
+                variant="ghost"
+                size="sm"
+                className="omnimux-assets-cloud-chip omnimux-assets-local-custom-chip"
+                aria-pressed={isSelected ? 'true' : 'false'}
+                onClick={() => onTypeChange(row.key)}
+              >
+                {row.label}
+              </Button>
+              <span className="omnimux-assets-local-custom-more-slot">
+                <Menu
+                  open={menuOpen}
+                  portal
+                  dense
+                  align="end"
+                  items={menuItems}
+                  onSelect={(itemId) => {
+                    setMenuCategoryId('')
+                    if (itemId === 'rename') onRenameCustom?.(row.raw)
+                    else if (itemId === 'delete') onDeleteCustom?.(row.raw)
+                  }}
+                  onClose={() => setMenuCategoryId('')}
+                  anchor={(
+                    <IconButton
+                      variant="ghost"
+                      size="xs"
+                      className="omnimux-assets-local-custom-more"
+                      aria-label={`${t('local.nav.manageCustom')} ${row.label}`}
+                      aria-haspopup="menu"
+                      aria-expanded={menuOpen}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        setMenuCategoryId((prev) => (prev === row.key ? '' : row.key))
+                      }}
+                    >
+                      <DotsIcon size={12} />
+                    </IconButton>
+                  )}
+                />
+              </span>
+            </span>
+          )
+        })}
+        {onAddCustom ? (
           <Button
-            key={row.key || 'all'}
+            key="__add_custom__"
             variant="ghost"
             size="sm"
-            className="omnimux-assets-cloud-chip"
-            aria-pressed={row.key === filterType ? 'true' : 'false'}
-            onClick={() => onTypeChange(row.key)}
+            className="omnimux-assets-cloud-chip omnimux-assets-add-custom-chip"
+            data-omnimux-add-custom-category="true"
+            aria-label={t('local.nav.addCustomAria')}
+            leadingIcon={<PlusIcon size={12} />}
+            onClick={onAddCustom}
           >
-            {row.label}
+            {t('local.nav.addCustom')}
           </Button>
-        ))}
+        ) : null}
         <span className="omnimux-assets-local-nav-divider" aria-hidden="true" />
         <Button
           key={TRASH_FILTER_KEY}
@@ -303,7 +445,7 @@ export function AssetsSelectionBar(props) {
 }
 
 function AssetsMainView(props) {
-  const { t, feed, emptyProps, onOpenAdd, onPreview, onEditDetail, onBatchReplicate, highlightedAssetId = '' } = props
+  const { t, feed, categories, emptyProps, onOpenAdd, onPreview, onEditDetail, onBatchReplicate, highlightedAssetId = '' } = props
   const {
     detail,
     setDetail,
@@ -351,6 +493,7 @@ function AssetsMainView(props) {
     <AssetGrid
       t={t}
       assets={visible}
+      categories={categories}
       viewMode={viewMode}
       emptyLabel={emptyLabel}
       emptyActionLabel={emptyActionLabel}
@@ -381,6 +524,7 @@ function AssetsBody(props) {
     t,
     productT = t,
     feed,
+    categories,
     emptyProps,
     onPreview,
     onCloudPreview,
@@ -498,6 +642,7 @@ function AssetsBody(props) {
         <AssetsMainView
           t={t}
           feed={feed}
+          categories={categories}
           emptyProps={emptyProps}
           onOpenAdd={onOpenAdd}
           onPreview={onPreview}
@@ -511,7 +656,7 @@ function AssetsBody(props) {
 }
 
 function AddAssetDialogItem(props) {
-  const { t, feed } = props
+  const { t, feed, categories, onCreateCategory } = props
   const onCancel = () => {
     feed.setCreating(null)
     feed.setFormError('')
@@ -521,6 +666,8 @@ function AddAssetDialogItem(props) {
       t={t}
       busy={feed.busy}
       presetType={feed.creating || 'character'}
+      categories={categories}
+      onCreateCategory={onCreateCategory}
       error={feed.formError}
       onCancel={onCancel}
       onPick={feed.handlePick}
@@ -567,15 +714,24 @@ function ConfirmRemoveDialogItem(props) {
 }
 
 function AssetsDialogs(props) {
-  const { t, feed, detailModalOpen, onCloseDetailModal } = props
+  const { t, feed, categories, onCreateCategory, detailModalOpen, onCloseDetailModal } = props
   return (
     <>
-      {feed.creating ? <AddAssetDialogItem t={t} feed={feed} /> : null}
+      {feed.creating ? (
+        <AddAssetDialogItem
+          t={t}
+          feed={feed}
+          categories={categories}
+          onCreateCategory={onCreateCategory}
+        />
+      ) : null}
       {feed.pendingRemove ? <ConfirmRemoveDialogItem t={t} feed={feed} /> : null}
       {detailModalOpen && feed.detail ? (
         <AssetDetail
           t={t}
           asset={feed.detail}
+          categories={categories}
+          onCreateCategory={onCreateCategory}
           busy={feed.busy}
           error={feed.formError}
           onClose={onCloseDetailModal}
@@ -687,15 +843,25 @@ export function AssetsStage(props) {
   const [batchRecipeAsset, setBatchRecipeAsset] = useState(null)
   const [locateTarget, setLocateTarget] = useState(null)
   const [highlightedAssetId, setHighlightedAssetId] = useState('')
+  const [categoryDialog, setCategoryDialog] = useState(null)
+  const [categoryBusy, setCategoryBusy] = useState(false)
+  const [categoryError, setCategoryError] = useState('')
+  const [pendingDeleteCategory, setPendingDeleteCategory] = useState(null)
   const pendingLocateRef = useRef('')
   const highlightTimerRef = useRef(null)
   const feed = useAssetsFeed({ t, open: visible })
+  const { manifest: cloudManifestData } = useCloudManifest({ enabled: visible })
+  const localCategories = useMemo(
+    () => mergeLocalCategories(feed.categories, cloudManifestData?.categories, feed.customCategories),
+    [feed.categories, cloudManifestData?.categories, feed.customCategories],
+  )
   // One save controller for the whole stage: the cloud cards and the preview
   // modal share it, so a row saved from either one is marked in both and stays
   // synced with the local library records.
   const cloudSave = useCloudSave({
     t,
     localAssets: feed.assets,
+    categories: localCategories,
     localAssetsReady: typeof feed.revisions?.lrev === 'number',
     onAssetSaved: feed.upsertAsset,
   })
@@ -715,7 +881,7 @@ export function AssetsStage(props) {
   }, [visible])
   const everOpened = true
 
-  const emptyProps = computeEmptyState(feed.filterType, feed.query, t)
+  const emptyProps = computeEmptyState(feed.filterType, feed.query, t, localCategories)
   /**
    * 初始一级 Tab。外部深链（`products_*` 自动跟随、产品选择器「前往产品库管理」）
    * 会通过工作台 `view`/`meta` 带 `filterType: 'product'`，必须在这里落地，
@@ -965,6 +1131,41 @@ export function AssetsStage(props) {
     }
   }, [])
 
+  const handleSubmitCategoryDialog = useCallback(async (name) => {
+    if (!categoryDialog || categoryBusy) return
+    setCategoryBusy(true)
+    setCategoryError('')
+    try {
+      const res = categoryDialog.mode === 'rename'
+        ? await feed.handleRenameCategory(categoryDialog.category.id, name)
+        : await feed.handleCreateCategory(name)
+      if (!res?.ok) {
+        setCategoryError(res?.error || t('customCategory.errorInvalid'))
+        return
+      }
+      if (categoryDialog.mode === 'create' && res.category?.id) {
+        feed.setFilterType?.(res.category.id)
+      }
+      setCategoryDialog(null)
+    } finally {
+      setCategoryBusy(false)
+    }
+  }, [categoryBusy, categoryDialog, feed, t])
+
+  const handleConfirmDeleteCategory = useCallback(async () => {
+    if (!pendingDeleteCategory || categoryBusy) return
+    setCategoryBusy(true)
+    try {
+      const res = await feed.handleDeleteCategory(pendingDeleteCategory.id)
+      if (!res?.ok) {
+        feed.setError?.(res?.error || t('error.generic'))
+      }
+      setPendingDeleteCategory(null)
+    } finally {
+      setCategoryBusy(false)
+    }
+  }, [categoryBusy, feed, pendingDeleteCategory, t])
+
   const handleTextSaved = useCallback(() => {
     if (typeof feed.refreshState === 'function') {
       void feed.refreshState(true)
@@ -994,13 +1195,24 @@ export function AssetsStage(props) {
       <div className="omx-stage-sticky" ref={railRef}>
       <AssetsFilterBar t={t} feed={feed} sourceTab={sourceTab} onSourceTabChange={setSourceTab} />
       {sourceTab === 'local' ? (
-        // The local tab draws its own category row here, under the toolbar. The
-        // cloud tab draws one from the catalog manifest inside its own view, so
-        // mounting this one there as well would stack two rows of chips.
+        // The local tab draws its own category row synced with cloud categories,
+        // plus 提示词, user custom categories, and the + 自定义 action pill.
         <LocalCategoryNav
           t={t}
+          categories={localCategories}
           filterType={feed.filterType}
           onTypeChange={feed.setFilterType}
+          onAddCustom={() => {
+            setCategoryError('')
+            setCategoryDialog({ mode: 'create', category: null })
+          }}
+          onRenameCustom={(category) => {
+            setCategoryError('')
+            setCategoryDialog({ mode: 'rename', category })
+          }}
+          onDeleteCustom={(category) => {
+            setPendingDeleteCategory(category)
+          }}
         />
       ) : null}
       {sourceTab === 'product' ? (
@@ -1026,6 +1238,7 @@ export function AssetsStage(props) {
         t={t}
         productT={productT}
         feed={feed}
+        categories={localCategories}
         emptyProps={emptyProps}
         onPreview={setPreviewTarget}
         onCloudPreview={openCloudPreview}
@@ -1055,12 +1268,40 @@ export function AssetsStage(props) {
       <AssetsDialogs
         t={t}
         feed={feed}
+        categories={localCategories}
+        onCreateCategory={feed.handleCreateCategory}
         detailModalOpen={detailModalOpen}
         onCloseDetailModal={() => {
           feed.setFormError('')
           setDetailModalOpen(false)
         }}
       />
+      <CustomCategoryDialog
+        open={Boolean(categoryDialog)}
+        mode={categoryDialog?.mode || 'create'}
+        initialName={categoryDialog?.category?.name || ''}
+        busy={categoryBusy}
+        error={categoryError}
+        t={t}
+        onClose={() => {
+          setCategoryDialog(null)
+          setCategoryError('')
+        }}
+        onSubmit={handleSubmitCategoryDialog}
+      />
+      {pendingDeleteCategory ? (
+        <ConfirmModal
+          open
+          onClose={() => setPendingDeleteCategory(null)}
+          title={t('customCategory.deleteTitle').replace('{name}', () => String(pendingDeleteCategory.name || ''))}
+          message={t('customCategory.deleteHint')}
+          confirmLabel={t('customCategory.deleteConfirm')}
+          cancelLabel={t('customCategory.cancel')}
+          confirmVariant="danger"
+          confirmLoading={categoryBusy}
+          onConfirm={() => { void handleConfirmDeleteCategory() }}
+        />
+      ) : null}
       {previewTarget && (
         isEditableTextPreview(previewTarget) ? (
           <AssetTextEditorModal

@@ -2,8 +2,7 @@
 
 OmniMux **创作资产库**（v0.2）：一条资产是有名字、类型、描述、可选素材路径的创作对象，不是文件夹挂载。
 
-- **六类常驻**：角色 / 场景 / 风格包 / 道具 / 知识包 / 自定义（自定义 = 未选分类）。这是**本地**资产类型；
-  云端清单的六个分类见下文，两者不是一套
+- **本地分类与云端对齐**：内置分类实时对齐云端目录（离线兜底 12 类：角色 / 场景 / 道具 / 特效素材 / 风格 / 声音 / 服饰 / 姿势 / 配饰 / 家具 / 动物 / 灯光），末尾附「提示词」（内部 ID `knowledge`，零迁移兼容存量复刻配方）与用户自定义分类（`cat_*`，支持新增 / 重命名 / 删除；删除仅将资产重归 `custom`「未分类」，不删资产或文件）。
 - **素材物化（2026-08-30）**：导入 copy 进 `$DSH_HOME/omnimux/assets/data/files/<id>/`。用户原文件不删、不改名。删资产记录可回收受管副本。安全边界详见 [插件安全边界契约](../../docs/contracts/plugin-security-boundaries.md)。
 - **手动入库**时，创建和替换文件均须使用本次选择器或桌面拖放选中的文件。选择限用一次，15 分钟后需重选。文件夹按选择范围逐项检查，含符号链接、硬链接文件或受保护文件时拒绝整批。仅修改描述或创建空资产无需选文件。画布媒体由 Workflow 核对项目和资产登记，生成物按已登记的 ID 提升。
 - **入口**：侧栏「资产库」→ 一级页「+ 添加资产」弹窗。本轮不做导入资产包
@@ -156,7 +155,7 @@ Host 从 Gateway 的 `/api/assets/v1/snapshot?surface=desktop` 读取完整目�
 ### 收藏到本地与定位跳转
 
 - **入口与持久化同步**：公共单行流、瀑布流与预览弹窗统一提供「收藏到本地」星标操作，与本地资产 `source: cloud:<id>` 持久化状态实时同步（重开或刷新保持已收藏；本地删除后解锁可再次收藏；官方试听音色仅支持试听，不提供收藏并由后端拒绝保存）。
-- **本地库分类映射**：`character` 归入 `character`（角色），`scene` 归入 `scene`（场景），`prop` 归入 `prop`（道具），`style` 归入 `style`（风格包），其它有收藏权限且缺少本地分类的素材归入 `custom`（自定义）。
+- **本地库分类映射**：收藏云端素材时原样保留其云端分类 ID（`character`、`scene`、`prop`、`material`、`style`、`audio`、`costume`、`pose`、`accessory`、`furniture`、`animal`、`lighting` 及后续网关新增分类），缺失或非法的类别兜底归入 `custom`（未分类）。
 - **名称消毒**：`cloudCatalog.saveToLocal` 默认使用 `sanitizePromotedAssetName` 去除斜杠并裁剪至 40 UTF-16 字符内，重名追加 `(2)` 时截断词干，防止长标题或含 `/` 条目写入本地时触发 `name-invalid`。
 - **顶部 Toast 与跨页定位**：保存成功后通过 Portal 在页面顶部弹出通知条（4.5s 自动收起，鼠标悬停或键盘聚焦暂停倒计时），附带可点击「查看」动作；点击「查看」关闭提示与弹窗、清空搜索词、切换到「本地」标签与目标分类，并滚动居中定位目标卡片或列表行，高亮显示 2.4s。
 
@@ -193,14 +192,15 @@ omnimux/assets/
 
 ## Agent tools
 
-本插件共注册 8 个 Agent 工具，完整契约见 [插件 Agent 工具契约清单](../../docs/contracts/plugin-agent-tools-inventory.md)：
+本插件共注册 9 个 Agent 工具，完整契约见 [插件 Agent 工具契约清单](../../docs/contracts/plugin-agent-tools-inventory.md)：
 
 - `assets_list`：列出全部或按类目过滤本地资产（优先 `scope=assets`，兼容旧 `mappings` / `mapping_files` / `artifacts`）
-- `assets_search`：检索本地与云端资产（`query` 可省略以支持空词浏览）；支持 `include_cloud`、`sub_category`、`media_type`、`limit`、`offset`、`include_facets` 并返回 `cloud_total` / `cloud_facets`。查询非本地分类（如 `material`）时自动隔离无关本地角色资产并透传 `cloud_error`（例如未登录时的 `needs-omnimux`）
-- `assets_cloud_save`：按公共素材 ID、可选修订和变体核验用途权限并保存至本地库
+- `assets_search`：检索本地与云端资产（`query` 可省略以支持空词浏览）；支持 `include_cloud`、`sub_category`、`media_type`、`limit`、`offset`、`include_facets` 并返回 `cloud_total` / `cloud_facets`。查询已知本地/云端同步分类时会同时检索本地与云端并透传 `cloud_error`（例如未登录时的 `needs-omnimux`）
+- `assets_cloud_save`：按公共素材 ID、可选修订和变体核验用途权限并保存至本地库（默认保留云端原分类）
 - `assets_get`：按 id 或 handle 取一条资产详情与当前可见文件
 - `assets_create`：新建本地创作资产
 - `assets_update`：更新本地资产元数据与文件引用
+- `assets_manage_categories`：列出本地全部分类或新增、重命名、删除用户自定义分类（删除需 `confirm=true`，仅将已有资产重归未分类）
 - `assets_delete`：删除本地资产记录（受引用守卫保护，永不删除用户原文件）
 - `assets_upload`：上报产物到自有 artifacts 目录；不会自动变成某类资产
 

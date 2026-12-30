@@ -811,3 +811,61 @@ test('all 8 omnimux-assets tools sanitize tool outputs to lossless JSON', async 
     assert.equal(Object.hasOwn(first, 'default_variant'), variant.default_variant !== undefined, `matrix-${idx} default_variant own-property`)
   }
 })
+
+test('assets_manage_categories supports list/create/rename/delete with confirm guard and new category search/create', async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'omnimux-assets-tool-cats-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const registered = new Map()
+  apply({
+    tools: { register: (tool) => registered.set(tool.name, tool) },
+    systemPrompt: { section() {} },
+  })
+  const manage = registered.get('assets_manage_categories')
+  assert.ok(manage, 'assets_manage_categories must be registered')
+
+  const list0 = await manage.execute({ action: 'list' })
+  assert.equal(list0.categories.some((c) => c.id === 'costume' && c.zh === '服饰'), true)
+  assert.equal(list0.categories.some((c) => c.id === 'knowledge' && c.zh === '提示词'), true)
+
+  const created = await manage.execute({ action: 'create', name: '客户组' })
+  assert.equal(created.ok, true)
+  const catId = created.category.id
+
+  const costumeAsset = await registered.get('assets_create').execute({ name: '风衣造型', type: 'costume' })
+  assert.equal(costumeAsset.asset.type, 'costume')
+  assert.equal(costumeAsset.asset.cite, '@服饰/风衣造型')
+
+  const customAsset = await registered.get('assets_create').execute({ name: 'Logo规范', type: catId })
+  assert.equal(customAsset.asset.type, catId)
+  assert.equal(customAsset.asset.cite, '@客户组/Logo规范')
+
+  const foundCostume = await registered.get('assets_search').execute({ type: 'costume', query: '风衣', include_cloud: false })
+  assert.equal(foundCostume.assets.length, 1)
+
+  const foundCustom = await registered.get('assets_search').execute({ type: catId, query: 'Logo', include_cloud: false })
+  assert.equal(foundCustom.assets.length, 1)
+
+  const renamed = await manage.execute({ action: 'rename', id: catId, name: 'VIP客户' })
+  assert.equal(renamed.ok, true)
+  assert.equal(renamed.category.name, 'VIP客户')
+
+  await assert.rejects(
+    () => manage.execute({ action: 'delete', id: catId }),
+    (err) => err?.code === 'confirmation-required',
+  )
+
+  const deleted = await manage.execute({ action: 'delete', id: catId, confirm: true })
+  assert.equal(deleted.ok, true)
+  assert.equal(deleted.reassignedCount, 1)
+
+  const fetched = await registered.get('assets_get').execute({ id: customAsset.asset.id })
+  assert.equal(fetched.asset.type, 'custom')
+  assert.equal(fetched.asset.cite, '@未分类/Logo规范')
+})

@@ -7,32 +7,63 @@ import type { SubjectPack } from '../editor/components/assets/types.ts';
 export const LIBRARY_ASSET_TYPES = [
   'character',
   'scene',
-  'style',
   'prop',
+  'material',
+  'style',
+  'audio',
+  'costume',
+  'pose',
+  'accessory',
+  'furniture',
+  'animal',
+  'lighting',
   'knowledge',
   'custom',
 ] as const;
 
 export type LibraryAssetType = (typeof LIBRARY_ASSET_TYPES)[number];
 
-/** TYPE_CITE 1:1 — capsule copy, never 「机甲」/「Lora」 as type ids. */
+/** TYPE_CITE 1:1 — aligned with cloud catalog labels, knowledge -> 提示词, custom -> 未分类. */
 export const TYPE_CITE: Record<LibraryAssetType, string> = {
   character: '角色',
   scene: '场景',
-  style: '风格包',
   prop: '道具',
-  knowledge: '知识包',
-  custom: '自定义',
+  material: '特效素材',
+  style: '风格',
+  audio: '声音',
+  costume: '服饰',
+  pose: '姿势',
+  accessory: '配饰',
+  furniture: '家具',
+  animal: '动物',
+  lighting: '灯光',
+  knowledge: '提示词',
+  custom: '未分类',
 };
 
-export const SUBJECT_CATEGORY_TABS: Array<{ id: 'all' | LibraryAssetType; label: string }> = [
+export interface LibraryCategoryView {
+  id: string;
+  zh?: string;
+  en?: string;
+  name?: string;
+  kind?: 'cloud' | 'builtin' | 'custom' | string;
+}
+
+export const SUBJECT_CATEGORY_TABS: Array<{ id: string; label: string }> = [
   { id: 'all', label: '全部' },
   { id: 'character', label: TYPE_CITE.character },
   { id: 'scene', label: TYPE_CITE.scene },
-  { id: 'style', label: TYPE_CITE.style },
   { id: 'prop', label: TYPE_CITE.prop },
+  { id: 'material', label: TYPE_CITE.material },
+  { id: 'style', label: TYPE_CITE.style },
+  { id: 'audio', label: TYPE_CITE.audio },
+  { id: 'costume', label: TYPE_CITE.costume },
+  { id: 'pose', label: TYPE_CITE.pose },
+  { id: 'accessory', label: TYPE_CITE.accessory },
+  { id: 'furniture', label: TYPE_CITE.furniture },
+  { id: 'animal', label: TYPE_CITE.animal },
+  { id: 'lighting', label: TYPE_CITE.lighting },
   { id: 'knowledge', label: TYPE_CITE.knowledge },
-  { id: 'custom', label: TYPE_CITE.custom },
 ];
 
 export interface LibraryFileView {
@@ -54,11 +85,24 @@ export interface LibraryAssetView {
   updatedAt?: number;
 }
 
-export function normalizeLibraryType(type: unknown): LibraryAssetType {
-  if (typeof type === 'string' && (LIBRARY_ASSET_TYPES as readonly string[]).includes(type)) {
-    return type as LibraryAssetType;
-  }
+export function normalizeLibraryType(type: unknown, categories?: LibraryCategoryView[]): string {
+  if (typeof type !== 'string') return 'custom';
+  const raw = type.trim();
+  if ((LIBRARY_ASSET_TYPES as readonly string[]).includes(raw)) return raw;
+  if (Array.isArray(categories) && categories.some((c) => c?.id === raw)) return raw;
+  if (/^cat_[a-z0-9]{4,32}$/.test(raw)) return raw;
   return 'custom';
+}
+
+export function resolveLibraryCategoryLabel(type: string, categories?: LibraryCategoryView[]): string {
+  if (Array.isArray(categories)) {
+    const match = categories.find((c) => c?.id === type);
+    if (match) {
+      if (match.kind === 'custom') return match.name || match.zh || type;
+      return match.zh || TYPE_CITE[type as LibraryAssetType] || match.en || type;
+    }
+  }
+  return TYPE_CITE[type as LibraryAssetType] || TYPE_CITE.custom;
 }
 
 export function libraryPreviewUrl(assetId: string, fileId?: string): string {
@@ -72,11 +116,11 @@ function asStringArray(value: unknown): string[] {
   return value.filter((row): row is string => typeof row === 'string' && row.trim() !== '');
 }
 
-export function mapLibraryAssetToSubject(asset: LibraryAssetView): SubjectPack {
+export function mapLibraryAssetToSubject(asset: LibraryAssetView, categories?: LibraryCategoryView[]): SubjectPack {
   const id = typeof asset.id === 'string' && asset.id.trim() !== '' ? asset.id : '';
   const name = typeof asset.name === 'string' && asset.name.trim() !== '' ? asset.name : '未命名主体';
-  const type = normalizeLibraryType(asset.type);
-  const cite = TYPE_CITE[type];
+  const type = normalizeLibraryType(asset.type, categories);
+  const cite = resolveLibraryCategoryLabel(type, categories);
   const files = Array.isArray(asset.files) ? asset.files : [];
   const coverId =
     (asset.cover && typeof asset.cover.id === 'string' && asset.cover.id)

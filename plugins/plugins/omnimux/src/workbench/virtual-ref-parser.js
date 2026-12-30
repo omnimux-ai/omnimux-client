@@ -8,9 +8,21 @@
 export const ASSET_CITE_TYPE_MAP = Object.freeze({
   角色: 'character',
   场景: 'scene',
-  风格包: 'style',
   道具: 'prop',
+  特效素材: 'material',
+  素材: 'material',
+  风格: 'style',
+  风格包: 'style',
+  声音: 'audio',
+  服饰: 'costume',
+  姿势: 'pose',
+  配饰: 'accessory',
+  家具: 'furniture',
+  动物: 'animal',
+  灯光: 'lighting',
+  提示词: 'knowledge',
   知识包: 'knowledge',
+  未分类: 'custom',
   自定义: 'custom',
 })
 

@@ -72,12 +72,19 @@
         "category": "library",
         "isWriteOperation": true,
         "requiresAuth": false
+      },
+      {
+        "name": "assets_manage_categories",
+        "summary": "列出资产库分类或增删改用户自定义分类（删除仅重归未分类）",
+        "category": "library",
+        "isWriteOperation": true,
+        "requiresAuth": false
       }
     ],
     "seamsProvided": [
       {
         "name": "assetLibrary",
-        "interfaceDoc": "ctx.get('assetLibrary').getAsset(id) / .listAssets(filter) / .listFileEntries(assetId, fileId, subPath) / .resolveEntryPath(assetId, fileId, subPath) / .resolvePreview(assetId, fileId, subPath) / .resolveLocalVideo(ref) / .resolveCloudMedia(id, which, variant, revision) / .readTextFile(...) / .writeTextFile(...) / .ingestDownloadedImage(input) / .saveTypedAsset(input) / .attachFiles(input) / .findBySource(source, opts)"
+        "interfaceDoc": "ctx.get('assetLibrary').getAsset(id) / .listAssets(filter) / .listCategories() / .listCustomCategories() / .listFileEntries(assetId, fileId, subPath) / .resolveEntryPath(assetId, fileId, subPath) / .resolvePreview(assetId, fileId, subPath) / .resolveLocalVideo(ref) / .resolveCloudMedia(id, which, variant, revision) / .readTextFile(...) / .writeTextFile(...) / .ingestDownloadedImage(input) / .saveTypedAsset(input) / .attachFiles(input) / .findBySource(source, opts)"
       },
       {
         "name": "assetImportSources",

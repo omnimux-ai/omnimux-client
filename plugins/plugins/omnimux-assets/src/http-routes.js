@@ -59,6 +59,11 @@ const STATUS_BY_CODE = {
   'catalog-version-conflict': 409,
   'remote-fetch-failed': 502,
   'name-conflict': 409,
+  'category-name-invalid': 400,
+  'category-name-conflict': 409,
+  'category-not-found': 404,
+  'category-limit-reached': 400,
+  'confirmation-required': 400,
   'file-conflict': 409,
   'type-invalid': 400,
   'name-invalid': 400,
@@ -611,6 +616,8 @@ export function createAssetsDispatcher(deps) {
         arev: currentA,
         unchanged: false,
         assets: library ? library.list() : [],
+        categories: library?.listCategories ? library.listCategories() : [],
+        custom_categories: library?.listCustomCategories ? library.listCustomCategories() : [],
         mappings: mappings.list(),
       },
     }
@@ -869,10 +876,77 @@ export function createAssetsDispatcher(deps) {
       }
 
       // ---- local library ------------------------------------------------
+      if (library && method === 'GET' && path === '/omnimux/assets/categories') {
+        return {
+          status: 200,
+          body: {
+            lrev: library.revision(),
+            categories: library.listCategories(),
+            custom_categories: library.listCustomCategories(),
+          },
+        }
+      }
+
+      if (library && method === 'POST' && path === '/omnimux/assets/categories') {
+        const problem = jsonBodyProblem(req)
+        if (problem) return problem
+        const body = /** @type {{ action?: string, id?: string, name?: string }} */ (req.body)
+        const action = String(body.action ?? '').trim()
+        if (action === 'create') {
+          const category = library.addCustomCategory(body.name)
+          if (onAssetChanged) onAssetChanged('update', { id: category.id, type: category.id })
+          return {
+            status: 200,
+            body: {
+              category,
+              categories: library.listCategories(),
+              custom_categories: library.listCustomCategories(),
+              lrev: library.revision(),
+            },
+          }
+        }
+        if (action === 'rename') {
+          const category = library.renameCustomCategory(body.id, body.name)
+          if (onAssetChanged) onAssetChanged('update', { id: category.id, type: category.id })
+          return {
+            status: 200,
+            body: {
+              category,
+              categories: library.listCategories(),
+              custom_categories: library.listCustomCategories(),
+              lrev: library.revision(),
+            },
+          }
+        }
+        if (action === 'delete') {
+          const deleted = library.removeCustomCategory(body.id)
+          if (onAssetChanged) onAssetChanged('update', { id: deleted.id, type: 'custom' })
+          return {
+            status: 200,
+            body: {
+              id: deleted.id,
+              reassignedCount: deleted.reassignedCount,
+              categories: library.listCategories(),
+              custom_categories: library.listCustomCategories(),
+              lrev: library.revision(),
+            },
+          }
+        }
+        throw new AssetsError('invalid-json', 'action must be create, rename, or delete')
+      }
+
       if (library && method === 'GET' && path === '/omnimux/assets/library') {
         const type = url.searchParams.get('type') || ''
         const query = url.searchParams.get('q') || ''
-        return { status: 200, body: { lrev: library.revision(), assets: library.list({ type, query }) } }
+        return {
+          status: 200,
+          body: {
+            lrev: library.revision(),
+            assets: library.list({ type, query }),
+            categories: library.listCategories ? library.listCategories() : [],
+            custom_categories: library.listCustomCategories ? library.listCustomCategories() : [],
+          },
+        }
       }
 
       if (library && method === 'GET' && path === '/omnimux/assets/library/detail') {

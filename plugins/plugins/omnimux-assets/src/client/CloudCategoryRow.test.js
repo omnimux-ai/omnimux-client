@@ -85,8 +85,10 @@ describe('Cloud category row layout and refresh shuffle cache contract', () => {
   it('contains complete i18n locales for category descriptions and view all CTA in zh and en', () => {
     assert.equal(zh['cloud.category.viewAll'], '查看全部')
     assert.equal(en['cloud.category.viewAll'], 'View all')
-    const cats = ['character', 'scene', 'prop', 'material', 'style', 'audio']
+    const cats = ['character', 'scene', 'prop', 'material', 'style', 'audio', 'costume', 'pose', 'accessory', 'furniture', 'animal', 'lighting']
     for (const c of cats) {
+      assert.equal(typeof zh[`cloud.category.${c}`], 'string', `zh cloud.category.${c}`)
+      assert.equal(typeof en[`cloud.category.${c}`], 'string', `en cloud.category.${c}`)
       assert.equal(typeof zh[`cloud.categoryDesc.${c}`], 'string', `zh cloud.categoryDesc.${c}`)
       assert.equal(typeof en[`cloud.categoryDesc.${c}`], 'string', `en cloud.categoryDesc.${c}`)
     }

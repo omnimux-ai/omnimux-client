@@ -3,7 +3,22 @@ import { Badge, Button, DropdownSelect, IconButton, InputField, ModalDialog } fr
 import { ModalCloseButton } from '../ModalCloseButton.jsx';
 import { pickAssetPaths } from './asset-file-picker.js';
 
-export const ASSET_TYPE_KEYS = ['character', 'scene', 'style', 'prop', 'knowledge', 'custom'];
+export const ASSET_TYPE_KEYS = [
+  'character',
+  'scene',
+  'prop',
+  'material',
+  'style',
+  'audio',
+  'costume',
+  'pose',
+  'accessory',
+  'furniture',
+  'animal',
+  'lighting',
+  'knowledge',
+  'custom',
+];
 
 /**
  * 纯矢量文件图标
@@ -75,6 +90,7 @@ function extractBaseName(filePath) {
 export function AssetAddModal({
   open,
   presetType = 'character',
+  categories,
   initialPick = null,
   t,
   onClose,
@@ -82,10 +98,14 @@ export function AssetAddModal({
   onSubmit,
   onSuccess,
 }) {
+  const categoryList = Array.isArray(categories) && categories.length > 0
+    ? categories.map((item) => (typeof item === 'string' ? { id: item } : item)).filter((item) => item?.id)
+    : ASSET_TYPE_KEYS.map((id) => ({ id }));
+  const allowedIds = categoryList.map((item) => item.id);
   const nameRef = useRef(null);
   const [name, setName] = useState('');
   const [type, setType] = useState(
-    ASSET_TYPE_KEYS.includes(presetType) ? presetType : 'character',
+    allowedIds.includes(presetType) ? presetType : (allowedIds[0] || 'character'),
   );
   const [description, setDescription] = useState('');
   const [tagsOpen, setTagsOpen] = useState(false);
@@ -137,7 +157,7 @@ export function AssetAddModal({
 
   useLayoutEffect(() => {
     if (!open) return undefined;
-    setType(ASSET_TYPE_KEYS.includes(presetType) ? presetType : 'character');
+    setType(allowedIds.includes(presetType) ? presetType : (allowedIds[0] || 'character'));
     setName('');
     setDescription('');
     setTags([]);
@@ -210,10 +230,16 @@ export function AssetAddModal({
 
   if (!open) return null;
 
-  const typeOptions = ASSET_TYPE_KEYS.map((key) => ({
-    value: key,
-    label: t ? t(`composerAdd.cat.${key}`) : key,
-  }));
+  const typeOptions = categoryList.map((item) => {
+    if (item.kind === 'custom') return { value: item.id, label: item.name || item.zh || item.id };
+    const key = `composerAdd.cat.${item.id}`;
+    const translated = t ? t(key) : key;
+    if (translated && translated !== key) return { value: item.id, label: translated };
+    return {
+      value: item.id,
+      label: (t && t('composerAdd.cat.all') === 'All' ? (item.en || item.zh) : (item.zh || item.en)) || item.id,
+    };
+  });
 
   const canSubmit = name.trim() !== '' && !busy && !picking;
 

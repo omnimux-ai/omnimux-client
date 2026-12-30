@@ -506,7 +506,7 @@ async function resolveSelectorHandle(selector, {
             fallbackName: res.displayName,
           }
         }
-        if (trimmed.startsWith('@asset/') || trimmed.startsWith('@assets/') || trimmed.startsWith('@materials/assets/') || /^@(?:角色|场景|风格包|道具|知识包|自定义)\//.test(trimmed)) {
+        if (trimmed.startsWith('@asset/') || trimmed.startsWith('@assets/') || trimmed.startsWith('@materials/assets/') || /^@(?:角色|场景|道具|特效素材|素材|风格|风格包|声音|服饰|姿势|配饰|家具|动物|灯光|提示词|知识包|未分类|自定义)\//.test(trimmed)) {
           const lib = getAssetLibrary?.()
           if (!lib || typeof lib.resolveManagedMedia !== 'function') {
             throw new ClipDomainError('media-resolver-unavailable', 'Asset library service is unavailable.')

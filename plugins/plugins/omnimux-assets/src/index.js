@@ -4,7 +4,7 @@ import { createImportSources } from './import-sources.js'
 import { createArtifactPromoter } from './artifact-promotion.js'
 import { createArtifactStore } from './artifacts.js'
 import { createCloudCatalog } from './cloud-catalog.js'
-import { ASSET_TYPES, createLibraryStore } from './library.js'
+import { createLibraryStore } from './library.js'
 import { createTextVersionStore } from './text-versions.js'
 import { moveLocalAssetToTrash, registerAssetsTrashRestorer } from './trash.js'
 import { createMappingStore, AssetsError } from './mappings.js'
@@ -21,12 +21,11 @@ export { formatAssetUri, isAssetUri, parseAssetUri, resolveAssetUri, toAssetUri,
 export const name = 'omnimux-assets'
 export const inject = ['tools', 'systemPrompt']
 
-const LOCAL_ASSET_TYPES = new Set(ASSET_TYPES)
-
 const ASSETS_PROMPT = `This workspace may use the OmniMux creative asset library (omnimux-assets).
-Use assets_list (scope "assets") and assets_search to query both local assets and 6,375+ bundled/cloud public assets (characters, scenes, props, hooks, styles, audio) unless include_cloud is false.
+Use assets_list (scope "assets") and assets_search to query both local assets and bundled/cloud public assets (characters, scenes, props, effects, styles, audio, outfits, poses, accessories, furniture, animals, lighting, prompts, and custom categories) unless include_cloud is false.
+Use assets_manage_categories to list, create, rename, or delete custom categories (deleting moves assets to uncategorized without deleting files).
 For cloud/public assets referenced by cloud id, use assets_cloud_save to download them into the local library.
-Each asset is a reusable creative object (name + type + description + materialized files). Cite it as @类型/名称 (example: @角色/林晓). Missing managed copies are omitted from files.
+Each asset is a reusable creative object (name + type + description + materialized files). Cite it as @类型/名称 (example: @角色/林晓, @风格/胶片, @提示词/复刻配方). Missing managed copies are omitted from files.
 assets_upload reports produced files; it does not create a typed asset.
 Never modify, move, or delete the user's original desktop file.`
 
@@ -173,12 +172,30 @@ export function apply(ctx, config) {
   const mappings = createMappingStore({ paths })
   const artifacts = createArtifactStore({ paths })
   const textVersions = createTextVersionStore({ paths })
+  /** @type {ReturnType<typeof createCloudCatalog> | null} */
+  let cloud = null
+  const getCloudCategories = () => {
+    if (!cloud) return null
+    try {
+      const manifest = cloud.getManifest()
+      return manifest && typeof manifest === 'object'
+        ? {
+            source: typeof manifest.source === 'string' ? manifest.source : 'bundled',
+            categories: Array.isArray(manifest.categories) ? manifest.categories : [],
+          }
+        : null
+    } catch (error) {
+      if (error instanceof AssetsError && error.code === 'catalog-unavailable') return null
+      throw error
+    }
+  }
   const library = createLibraryStore({
     paths,
+    getCloudCategories,
     onRemoveAsset: (assetId) => textVersions.recycleAssetSnapshots(assetId),
   })
   library.migrateMappings(mappings)
-  const cloud = createCloudCatalog({
+  cloud = createCloudCatalog({
     library,
     catalogDir: typeof config?.catalogDir === 'string' ? config.catalogDir : undefined,
     gateway: config?.catalogGatewayUrl ?? (config?.catalogDir ? '' : process.env.OMNIMUX_SITE_URL || 'https://omnimux.ai'),
@@ -248,7 +265,7 @@ export function apply(ctx, config) {
     const limit = Math.min(50, Math.max(1, Number(safeArgs.limit) || 10))
     const offset = Math.max(0, Number(safeArgs.offset) || 0)
     const includeFacets = safeArgs.include_facets === true
-    const isCloudOnlyCategory = Boolean(type && type !== 'all' && !LOCAL_ASSET_TYPES.has(type))
+    const isCloudOnlyCategory = Boolean(type && type !== 'all' && !library.isKnownType(type))
     const hasCloudOnlyFilter = isCloudOnlyCategory || Boolean(subCategory) || Boolean(mediaType)
     const localAssets = hasCloudOnlyFilter
       ? []
@@ -300,6 +317,8 @@ export function apply(ctx, config) {
     ctx.provide('assetLibrary', {
       getAsset: (id) => library.getView(id),
       listAssets: (filter) => library.list(filter),
+      listCategories: () => library.listCategories(),
+      listCustomCategories: () => library.listCustomCategories(),
       searchAssets,
       listFileEntries: (assetId, fileId, subPath = '') => library.listFileEntries(assetId, fileId, subPath),
       resolveEntryPath: (assetId, fileId, subPath = '') => library.resolveEntryPath(assetId, fileId, subPath),
@@ -411,16 +430,16 @@ export function apply(ctx, config) {
   ctx.tools.register({
     name: 'assets_list',
     description:
-      'Read the OmniMux creative asset library. Prefer scope "assets" (optional type: character/scene/style/prop/knowledge/custom). Legacy scopes "mappings" / "mapping_files" / "artifacts" remain. Missing file paths are omitted. Read-only. Data lives under $DSH_HOME/omnimux/assets.',
+      'Read the OmniMux asset library. Prefer scope "assets" (optional type matching synced cloud, knowledge/prompts, custom, or cat_* IDs). Legacy scopes remain. Read-only.',
     parameters: objectParams({
       scope: {
         type: 'string',
         required: true,
         enum: ['assets', 'mappings', 'mapping_files', 'artifacts'],
-        description: 'What to list: creative assets (preferred), legacy mappings, one mapping\'s files, or artifacts',
+        description: 'assets (preferred), mappings, mapping_files, or artifacts',
       },
-      mapping_id: { type: 'string', description: 'Required when scope is mapping_files' },
-      type: { type: 'string', description: 'Optional type filter for assets or artifacts' },
+      mapping_id: { type: 'string', description: 'Required for mapping_files' },
+      type: { type: 'string', description: 'Optional category id filter' },
     }),
     output: jsonOut,
     async execute(args) {
@@ -452,16 +471,16 @@ export function apply(ctx, config) {
   ctx.tools.register({
     name: 'assets_search',
     description:
-      'Search local and cloud creative assets by keyword, category, sub_category (e.g. hook, green-screen), media_type (video/image/audio), tags, or facets. Supports empty query when browsing cloud categories. Pass cloud_assets[].id to assets_cloud_save before calling assets_get.',
+      'Search local and cloud assets by keyword, category, sub_category, media_type, or facets. Empty query browses categories. Pass cloud_assets[].id to assets_cloud_save before assets_get.',
     parameters: objectParams({
-      query: { type: 'string', description: 'Optional case-insensitive substring (empty string browses the selected category/sub_category)' },
-      type: { type: 'string', description: 'Optional category filter (local: character/scene/style/prop/knowledge/custom; cloud also supports material/audio/all)' },
-      sub_category: { type: 'string', description: 'Optional cloud sub-category shelf (e.g. hook, green-screen, female, male, bgm, voiceover)' },
-      media_type: { type: 'string', enum: ['image', 'video', 'audio', 'other'], description: 'Optional cloud media type filter' },
-      include_cloud: { type: 'boolean', description: 'Search cloud assets too (default true while local matches < limit)' },
-      limit: { type: 'number', description: 'Max cloud items to return (1-50, default 10)' },
-      offset: { type: 'number', description: 'Cloud result offset for pagination (default 0)' },
-      include_facets: { type: 'boolean', description: 'Include cloud category and subCategory counts in cloud_facets' },
+      query: { type: 'string', description: 'Optional substring query' },
+      type: { type: 'string', description: 'Category id (cloud/local/knowledge/custom/cat_* or all)' },
+      sub_category: { type: 'string', description: 'Optional cloud sub-category shelf' },
+      media_type: { type: 'string', enum: ['image', 'video', 'audio', 'other'], description: 'Cloud media type filter' },
+      include_cloud: { type: 'boolean', description: 'Include cloud matches (default true while local < limit)' },
+      limit: { type: 'number', description: 'Max cloud items (1-50, default 10)' },
+      offset: { type: 'number', description: 'Cloud pagination offset' },
+      include_facets: { type: 'boolean', description: 'Include cloud category counts' },
     }),
     output: jsonOut,
     async execute(args) {
@@ -472,16 +491,15 @@ export function apply(ctx, config) {
   ctx.tools.register({
     name: 'assets_cloud_save',
     description:
-      'Download a public/cloud asset by its catalog id and save it into the local creative asset library. Downloads both cover image and media files, and automatically registers the asset in local assets. Call this when the user asks to download or import a cloud asset into local assets.',
+      'Download a cloud asset by id into the local library (preserves cloud category by default).',
     parameters: objectParams({
-      id: { type: 'string', required: true, description: 'Cloud asset id (e.g. character-fantasy-genrex-2908f54b4d8c)' },
-      variant: { type: 'string', description: 'Optional variant key from the public catalog' },
-      revision: { type: 'string', description: 'Optional revision from the selected public catalog item' },
-      name: { type: 'string', description: 'Optional custom name for the local asset' },
+      id: { type: 'string', required: true, description: 'Cloud asset id' },
+      variant: { type: 'string', description: 'Optional variant key' },
+      revision: { type: 'string', description: 'Optional catalog revision' },
+      name: { type: 'string', description: 'Optional custom local name' },
       type: {
         type: 'string',
-        enum: ['character', 'scene', 'style', 'prop', 'knowledge', 'custom'],
-        description: 'Optional asset category type; defaults to the cloud category',
+        description: 'Optional local category id (synced cloud, knowledge, custom, or cat_*)',
       },
     }),
     output: jsonOut,
@@ -525,8 +543,7 @@ export function apply(ctx, config) {
   ctx.tools.register(
     defineTool({
       name: 'assets_get',
-      description:
-        'Get one creative asset by id or handle, including description and currently visible file refs.',
+      description: 'Get one asset by id or handle with description and visible file refs.',
       parameters: {
         id: { type: 'string', required: true, description: 'Asset id (ast_…) or handle' },
       },
@@ -543,28 +560,27 @@ export function apply(ctx, config) {
   ctx.tools.register({
     name: 'assets_create',
     description:
-      'Create a new creative asset (character/scene/style/prop/knowledge/custom) in the OmniMux asset library, or idempotently promote a generated artifact by artifact_id. Materializes files into the managed vault under $DSH_HOME/omnimux/assets/data/files/<id>/ without altering user originals.',
+      'Create an asset (character/scene/prop/material/style/audio/costume/pose/accessory/furniture/animal/lighting/knowledge/custom/cat_*) or promote artifact_id.',
     parameters: objectParams({
-      name: { type: 'string', description: 'Display name of the asset (required unless artifact_id is supplied; 1-40 characters, no slashes)' },
+      name: { type: 'string', description: 'Display name (required unless artifact_id; 1-40 chars)' },
       type: {
         type: 'string',
-        enum: ['character', 'scene', 'style', 'prop', 'knowledge', 'custom'],
-        description: 'Asset category type; defaults to custom if omitted',
+        description: 'Category id (defaults to custom)',
       },
-      description: { type: 'string', description: 'Detailed asset description or prompt notes (max 4000 chars)' },
+      description: { type: 'string', description: 'Description (max 4000 chars)' },
       tags: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Search and classification tags (max 20 tags)',
+        description: 'Tags (max 20)',
       },
       files: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Array of local file paths or relative paths to ingest into the managed asset vault',
+        description: 'Local file paths to ingest into vault',
       },
       artifact_id: {
         type: 'string',
-        description: 'Optional generated artifact id (art_…) to promote idempotently from the artifacts store',
+        description: 'Artifact id (art_…) to promote idempotently',
       },
     }),
     output: jsonOut,
@@ -597,26 +613,24 @@ export function apply(ctx, config) {
 
   ctx.tools.register({
     name: 'assets_update',
-    description:
-      'Update an existing creative asset in the library (name, type, description, tags, or replace files).',
+    description: 'Update an asset (name, type, description, tags, or replace files).',
     parameters: objectParams({
       id: { type: 'string', required: true, description: 'Asset id (ast_…) or handle' },
-      name: { type: 'string', description: 'Updated display name (1-40 chars, no slashes)' },
+      name: { type: 'string', description: 'Updated name (1-40 chars)' },
       type: {
         type: 'string',
-        enum: ['character', 'scene', 'style', 'prop', 'knowledge', 'custom'],
-        description: 'Updated category type',
+        description: 'Updated category id (cloud, knowledge, custom, or cat_*)',
       },
       description: { type: 'string', description: 'Updated description (max 4000 chars)' },
       tags: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Updated tags array (max 20 tags; replaces existing tags)',
+        description: 'Replacement tags (max 20)',
       },
       files: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Replacement files array (ingests new paths into vault)',
+        description: 'Replacement file paths',
       },
     }),
     output: jsonOut,
@@ -649,16 +663,68 @@ export function apply(ctx, config) {
   })
 
   ctx.tools.register({
-    name: 'assets_delete',
+    name: 'assets_manage_categories',
     description:
-      'Delete a creative asset from the library and recycle its managed files copy. User originals are never unlinked. Destructive action requiring confirm=true.',
+      'List all local asset categories (synced cloud, prompts/knowledge, custom) or create/rename/delete user custom categories. Delete reassigns assets to uncategorized and requires confirm=true.',
+    parameters: objectParams({
+      action: { type: 'string', required: true, enum: ['list', 'create', 'rename', 'delete'], description: 'Category operation' },
+      id: { type: 'string', description: 'Custom category id (cat_…) for rename/delete' },
+      name: { type: 'string', description: 'Category name (1-20 chars) for create/rename' },
+      confirm: { type: 'boolean', description: 'Must be true for delete' },
+    }),
+    output: jsonOut,
+    async execute(args) {
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const action = safeArgs.action
+      if (action === 'list') {
+        return sanitizeLosslessJson({
+          categories: library.listCategories(),
+          custom_categories: library.listCustomCategories(),
+        })
+      }
+      if (action === 'create') {
+        const category = library.addCustomCategory(safeArgs.name)
+        emitChanged('update', { id: category.id, type: category.id })
+        return sanitizeLosslessJson({
+          ok: true,
+          category,
+          categories: library.listCategories(),
+          custom_categories: library.listCustomCategories(),
+        })
+      }
+      if (action === 'rename') {
+        const category = library.renameCustomCategory(safeArgs.id, safeArgs.name)
+        emitChanged('update', { id: category.id, type: category.id })
+        return sanitizeLosslessJson({
+          ok: true,
+          category,
+          categories: library.listCategories(),
+          custom_categories: library.listCustomCategories(),
+        })
+      }
+      if (action === 'delete') {
+        if (safeArgs.confirm !== true) {
+          throw new AssetsError('confirmation-required', 'assets_manage_categories delete requires confirm=true')
+        }
+        const deleted = library.removeCustomCategory(safeArgs.id)
+        emitChanged('update', { id: deleted.id, type: 'custom' })
+        return sanitizeLosslessJson({
+          ok: true,
+          ...deleted,
+          categories: library.listCategories(),
+          custom_categories: library.listCustomCategories(),
+        })
+      }
+      throw new AssetsError('invalid-action', `unknown action ${String(action)}; expected one of: list, create, rename, delete`)
+    },
+  })
+
+  ctx.tools.register({
+    name: 'assets_delete',
+    description: 'Delete an asset and recycle its managed vault copy. Requires confirm=true.',
     parameters: objectParams({
       id: { type: 'string', required: true, description: 'Asset id (ast_…) or handle' },
-      confirm: {
-        type: 'boolean',
-        required: true,
-        description: 'Must be true to confirm permanent deletion of the asset record',
-      },
+      confirm: { type: 'boolean', required: true, description: 'Must be true to confirm deletion' },
     }),
     output: jsonOut,
     async execute(args) {
@@ -693,15 +759,14 @@ export function apply(ctx, config) {
 
   ctx.tools.register({
     name: 'assets_upload',
-    description:
-      'Report one produced file as an OmniMux assets artifact: copies it into the plugin-owned store under $DSH_HOME/omnimux/assets/artifacts (sha256 content-addressed, deduplicated). The source file is never modified or moved. agent is required; run_id decides whether the artifact is marked traced. Refuses content that looks like a secret token.',
+    description: 'Report a produced file as a content-addressed artifact under $DSH_HOME/omnimux/assets/artifacts without altering the source file.',
     parameters: objectParams({
-      path: { type: 'string', required: true, description: 'Absolute path of the produced file on this machine' },
-      title: { type: 'string', description: 'Display title; defaults to the file name' },
-      agent: { type: 'string', required: true, description: 'Name of the agent that produced the file' },
-      run_id: { type: 'string', description: 'Run id when known; presence marks the artifact traced' },
-      model: { type: 'string', description: 'Model that produced the file' },
-      prompt_hash: { type: 'string', description: 'sha256-prefixed prompt digest' },
+      path: { type: 'string', required: true, description: 'Absolute source file path' },
+      title: { type: 'string', description: 'Optional display title' },
+      agent: { type: 'string', required: true, description: 'Producing agent name' },
+      run_id: { type: 'string', description: 'Optional run id' },
+      model: { type: 'string', description: 'Optional model id' },
+      prompt_hash: { type: 'string', description: 'Optional sha256 prompt digest' },
     }),
     output: jsonOut,
     async execute(args) {

@@ -427,12 +427,32 @@ export function StyleIcon(props) {
   )
 }
 
-/** 知识包语义图标：书册轮廓 */
+/** 提示词语义图标：书册轮廓 */
 export function KnowledgeIcon(props) {
   return (
     <Icon {...props}>
       <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
       <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z" />
+    </Icon>
+  )
+}
+
+/** 服饰语义图标 */
+export function CostumeIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M8 4 4 7l2 3 2-1v11h8V9l2 1 2-3-4-3a4 4 0 0 1-8 0Z" />
+    </Icon>
+  )
+}
+
+/** 灯光语义图标 */
+export function LightingIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M9 18h6" />
+      <path d="M10 21h4" />
+      <path d="M12 3a6 6 0 0 0-3.8 10.6c.7.6 1.3 1.4 1.5 2.4h4.6c.2-1 .8-1.8 1.5-2.4A6 6 0 0 0 12 3Z" />
     </Icon>
   )
 }
@@ -577,8 +597,16 @@ export function StarIcon({ size = 14, filled = false }) {
 const ASSET_TYPE_ICONS = {
   character: CharacterIcon,
   scene: SceneIcon,
-  style: StyleIcon,
   prop: BoxIcon,
+  material: SparkIcon,
+  style: StyleIcon,
+  audio: AudioIcon,
+  costume: CostumeIcon,
+  pose: CharacterIcon,
+  accessory: TagIcon,
+  furniture: BoxIcon,
+  animal: SparkIcon,
+  lighting: LightingIcon,
   knowledge: KnowledgeIcon,
   custom: CustomAssetIcon,
 }
@@ -588,7 +616,7 @@ const ASSET_TYPE_ICONS = {
  * @param {{ type?: string, size?: number }} props
  */
 export function AssetTypeIcon({ type, size = 15 }) {
-  const Component = ASSET_TYPE_ICONS[type] ?? FileIcon
+  const Component = ASSET_TYPE_ICONS[type] ?? (typeof type === 'string' && type.startsWith('cat_') ? TagIcon : FileIcon)
   return <Component size={size} />
 }
 
