@@ -1,9 +1,19 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Badge, Button, IconButton, IconCloseOutline16, InputField, createPortalSafe } from 'dsh-ui-kit/controls'
 import {
-  IconAgentPresetOutlineRegular, IconChecklistOutlineRegular, IconLayersOutlineRegular,
-  IconPaperPlaneOutlineRegular, IconStopFillRegular,
+  IconAgentPresetOutlineRegular, IconChecklistOutlineRegular, IconChevronUpOutlineRegular,
+  IconLayersOutlineRegular, IconPaperPlaneOutlineRegular, IconStopFillRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
+import {
+  WORKER_DOCK_CLOSE_DELAY,
+  WORKER_DOCK_OPEN_DELAY,
+  compareWorkerDockItems,
+  computeCenteredDockPopoverPosition,
+  computeScrollFadeState,
+  nextWorkerDockListIndex,
+  workerDockItemGlyph,
+  workerDockPillGlyph,
+} from './worker-dock-helpers.js'
 import { ApprovalRejectEditor } from './AttentionInbox.jsx'
 import { FirstRunBootCard } from './FirstRunBootCard.jsx'
 import { focusFirstFocusable, isImeComposing, trapDialogFocus } from './a11y-helpers.js'
@@ -71,18 +81,32 @@ export function formatWorkerModelLabel(model, effort) {
   return cleanEffort ? `${label} ${cleanEffort}` : label
 }
 
-export function WorkerLiveMeta({ t, item }) {
+export function WorkerLiveMeta({ t, item, inline = false }) {
   if (!item?.model && !item?.liveTool?.name) return null
   const modelLabel = item.model ? formatWorkerModelLabel(item.model, item.effort) : ''
   const fullModelTitle = [item.model, item.effort].filter(Boolean).join(' ')
-  return <div className="omx-worker-live-meta">
+  const Tag = inline ? 'span' : 'div'
+  return <Tag className="omx-worker-live-meta">
     {item.model && (
       <span className="omx-worker-model-badge" title={fullModelTitle || modelLabel}>
         <Badge size="sm" variant="neutral">{modelLabel}</Badge>
       </span>
     )}
     {item.liveTool?.name && <span className="omx-worker-live-tool" title={t('workerLiveTool', { tool: item.liveTool.name })}>{t('workerLiveTool', { tool: item.liveTool.name })}</span>}
-  </div>
+  </Tag>
+}
+
+function WorkerDockGlyph({ glyph, chip = false }) {
+  if (glyph === 'running' && chip) {
+    return <span className="omx-worker-dock-dot-grid" aria-hidden="true">
+      <span /><span /><span />
+      <span /><span /><span />
+      <span /><span /><span />
+    </span>
+  }
+  return <span className="omx-worker-dock-glyph" aria-hidden="true">
+    <span className="omx-worker-dock-dot" data-glyph={glyph} />
+  </span>
 }
 
 export function PausedWorkHeading({ workRef, from, to }) {
@@ -130,18 +154,14 @@ function computePopoverPosition(triggerEl) {
 function computeDockPopoverPosition(triggerEl, popoverEl) {
   const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280
   const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800
-  const width = Math.min(416, Math.max(260, vw - 16))
   const rect = triggerEl?.getBoundingClientRect?.() ?? {}
-  const hasRect = Boolean(rect.top || rect.bottom || rect.left || rect.right)
-  const anchorLeft = hasRect && Number.isFinite(rect.left) ? rect.left : 16
-  const left = Math.max(8, Math.min(anchorLeft, vw - width - 8))
-  const anchorTop = hasRect && rect.top > 0 ? rect.top : Math.max(120, vh - 72)
-  const availableAbove = Math.max(120, anchorTop - 16)
-  const maxHeight = Math.min(460, Math.floor(vh * 0.7), availableAbove)
-  const measured = popoverEl?.offsetHeight > 0 ? popoverEl.offsetHeight : Math.min(maxHeight, 320)
-  const usedHeight = Math.min(maxHeight, measured)
-  const top = Math.max(8, Math.min(anchorTop - usedHeight - 8, vh - usedHeight - 8))
-  return { top, left, width, maxHeight }
+  const measured = popoverEl?.offsetHeight > 0 ? popoverEl.offsetHeight : 0
+  return computeCenteredDockPopoverPosition(rect, measured, { width: vw, height: vh })
+}
+
+function isHoverCapablePointer(event) {
+  const type = event?.pointerType
+  return !type || type === 'mouse' || type === 'pen'
 }
 
 function TaskFollowUpRow({ t, taskId, draft, mode, readOnly, busyKey, onDraftChange, onModeChange, onSend }) {
@@ -762,7 +782,8 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
   const [actionError, setActionError] = useState()
   const [rejectingId, setRejectingId] = useState(null)
   const [dockOpen, setDockOpen] = useState(false)
-  const [dockPos, setDockPos] = useState({ top: 120, left: 16, width: 416, maxHeight: 360 })
+  const [dockPos, setDockPos] = useState({ top: 120, left: 16, width: 480, maxHeight: 340 })
+  const [scrollFade, setScrollFade] = useState('none')
   const [draftByTask, setDraftByTask] = useState({})
   const [modeByTask, setModeByTask] = useState({})
   const [openSteerTaskId, setOpenSteerTaskId] = useState(null)
@@ -773,8 +794,12 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
   const mountedRef = useRef(true)
   const pillRef = useRef(null)
   const dockPopoverRef = useRef(null)
+  const dockListRef = useRef(null)
+  const steerTriggerRefs = useRef(new Map())
+  const followUpRefs = useRef(new Map())
   const rejectTriggerRefs = useRef(new Map())
-  const dockOpenedByClickRef = useRef(false)
+  const openerModeRef = useRef(null)
+  const [openerMode, setOpenerMode] = useState(null)
   const hoverOpenTimerRef = useRef(null)
   const hoverCloseTimerRef = useRef(null)
   const scopeKeyRef = useRef(scopeKey)
@@ -792,14 +817,26 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
     }
   }
 
-  function openDock({ byClick = false } = {}) {
-    if (!dockOpen) dockOpenedByClickRef.current = byClick
-    else if (byClick) dockOpenedByClickRef.current = true
+  function updateScrollFade() {
+    const listEl = dockListRef.current
+    if (!listEl) return
+    setScrollFade(computeScrollFadeState(listEl.scrollTop, listEl.clientHeight, listEl.scrollHeight))
+  }
+
+  function setOpener(mode) {
+    openerModeRef.current = mode
+    setOpenerMode(mode)
+  }
+
+  function openDock(mode = 'press') {
+    if (!dockOpen) setOpener(mode)
+    else if (mode === 'press' || mode === 'key') setOpener(mode)
     setDockPos(computeDockPopoverPosition(pillRef.current, dockPopoverRef.current))
     setDockOpen(true)
   }
 
-  function scheduleHoverOpen() {
+  function scheduleHoverOpen(event) {
+    if (!isHoverCapablePointer(event)) return
     if (hoverCloseTimerRef.current !== null) {
       clearTimeout(hoverCloseTimerRef.current)
       hoverCloseTimerRef.current = null
@@ -807,12 +844,13 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
     if (dockOpen || hoverOpenTimerRef.current !== null) return
     hoverOpenTimerRef.current = setTimeout(() => {
       hoverOpenTimerRef.current = null
-      openDock({ byClick: false })
-    }, 150)
+      openDock('hover')
+    }, WORKER_DOCK_OPEN_DELAY)
   }
 
-  function scheduleHoverClose() {
-    if (dockOpenedByClickRef.current) return
+  function scheduleHoverClose(event) {
+    if (!isHoverCapablePointer(event)) return
+    if (openerModeRef.current !== 'hover') return
     if (hoverOpenTimerRef.current !== null) {
       clearTimeout(hoverOpenTimerRef.current)
       hoverOpenTimerRef.current = null
@@ -820,8 +858,37 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
     if (!dockOpen || hoverCloseTimerRef.current !== null) return
     hoverCloseTimerRef.current = setTimeout(() => {
       hoverCloseTimerRef.current = null
+      setOpener(null)
       setDockOpen(false)
-    }, 150)
+    }, WORKER_DOCK_CLOSE_DELAY)
+  }
+
+  function focusFirstRow() {
+    const first = dockListRef.current?.querySelector?.('[data-omx-worker-open]')
+    if (first?.focus) {
+      first.focus()
+      return true
+    }
+    focusFirstFocusable(dockPopoverRef.current)
+    return false
+  }
+
+  function handleListKeyDown(event) {
+    const target = event.target
+    if (target?.closest?.('.omx-worker-row-followup')) return
+    const tag = target?.tagName
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return
+    const openButtons = [...(dockListRef.current?.querySelectorAll?.('[data-omx-worker-open]') ?? [])]
+    if (openButtons.length === 0) return
+    const doc = dockListRef.current?.ownerDocument ?? document
+    const active = doc?.activeElement
+    const currentIndex = openButtons.indexOf(active)
+    if (currentIndex === -1) return
+    const next = nextWorkerDockListIndex(event.key, currentIndex, openButtons.length)
+    if (next === null) return
+    event.preventDefault()
+    if (next === 'pill') pillRef.current?.focus?.()
+    else openButtons[next]?.focus?.()
   }
 
   if (scopeKeyRef.current !== scopeKey) {
@@ -833,6 +900,8 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
   if (lastScopeKey !== scopeKey) {
     setLastScopeKey(scopeKey)
     clearHoverTimers()
+    openerModeRef.current = null
+    setOpenerMode(null)
     setBusyKey(undefined)
     setActionError(undefined)
     setRejectingId(null)
@@ -844,8 +913,12 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
     setPausedIdx(0)
   }
 
-  const activeTasks = match && snapshot ? tasksForChat(snapshot, sessionId).filter(isActiveTask) : []
-  const activeWorks = match && snapshot ? dedupWorksForTasks(worksForBot(snapshot, match.bot.id, match.task), activeTasks) : []
+  const activeTasks = match && snapshot
+    ? [...tasksForChat(snapshot, sessionId).filter(isActiveTask)].sort(compareWorkerDockItems)
+    : []
+  const activeWorks = match && snapshot
+    ? [...dedupWorksForTasks(worksForBot(snapshot, match.bot.id, match.task), activeTasks)].sort(compareWorkerDockItems)
+    : []
   const paused = match && snapshot ? pausedWorksForBot(snapshot, match.bot.id, match.task) : []
   const approvals = match && snapshot ? approvalsForChat(snapshot, sessionId, match.bot.id, match.task) : []
   const hasWorkerDock = activeTasks.length > 0 || activeWorks.length > 0
@@ -875,20 +948,34 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
   }, [])
 
   useEffect(() => {
-    if (dockOpen && dockOpenedByClickRef.current) {
-      focusFirstFocusable(dockPopoverRef.current)
+    if (dockOpen && openerModeRef.current === 'key') {
+      focusFirstRow()
     }
   }, [dockOpen])
 
   useEffect(() => {
+    if (!dockOpen || !openSteerTaskId) return undefined
+    const container = followUpRefs.current.get(openSteerTaskId)
+    container?.querySelector?.('input')?.focus?.()
+    return undefined
+  }, [dockOpen, openSteerTaskId])
+
+  useEffect(() => {
     if (!hasWorkerDock) {
       clearHoverTimers()
-      dockOpenedByClickRef.current = false
+      setOpener(null)
+      setOpenSteerTaskId(null)
       if (dockOpen) setDockOpen(false)
       return undefined
     }
-    if (!dockOpen) return undefined
-    const updatePos = () => setDockPos(computeDockPopoverPosition(pillRef.current, dockPopoverRef.current))
+    if (!dockOpen) {
+      setScrollFade('none')
+      return undefined
+    }
+    const updatePos = () => {
+      setDockPos(computeDockPopoverPosition(pillRef.current, dockPopoverRef.current))
+      updateScrollFade()
+    }
     updatePos()
     const rafId = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
       ? window.requestAnimationFrame(updatePos)
@@ -902,13 +989,21 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
       const doc = dockPopoverRef.current?.ownerDocument ?? document
       const active = doc?.activeElement
       if (event.key === 'Tab') {
-        if (dockOpenedByClickRef.current || dockPopoverRef.current?.contains(active)) {
+        if (openerModeRef.current === 'press' || openerModeRef.current === 'key' || dockPopoverRef.current?.contains(active)) {
           trapDialogFocus(dockPopoverRef.current, event)
         }
         return
       }
       if (event.key !== 'Escape' || isImeComposing(event)) return
       if (active?.closest?.('.omx-reject-editor')) return
+      if (openSteerTaskId !== null && active?.closest?.('.omx-worker-row-followup')) {
+        event.preventDefault()
+        event.stopPropagation()
+        const prevTaskId = openSteerTaskId
+        setOpenSteerTaskId(null)
+        steerTriggerRefs.current.get(prevTaskId)?.focus?.()
+        return
+      }
       event.preventDefault()
       event.stopPropagation()
       const activeOutsideFocused = Boolean(
@@ -918,9 +1013,10 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
         && active !== doc?.body
         && active !== doc?.documentElement,
       )
-      const shouldRestore = dockOpenedByClickRef.current || !activeOutsideFocused
+      const shouldRestore = openerModeRef.current !== 'hover' || !activeOutsideFocused
       clearHoverTimers()
-      dockOpenedByClickRef.current = false
+      setOpener(null)
+      setOpenSteerTaskId(null)
       setDockOpen(false)
       if (shouldRestore) pillRef.current?.focus?.()
     }
@@ -928,6 +1024,8 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
       const target = event.target
       if (dockPopoverRef.current?.contains(target) || pillRef.current?.contains(target)) return
       clearHoverTimers()
+      setOpener(null)
+      setOpenSteerTaskId(null)
       setDockOpen(false)
     }
     window.addEventListener('resize', updatePos)
@@ -940,7 +1038,7 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
       document.removeEventListener('keydown', onKeyDown, true)
       document.removeEventListener('pointerdown', onPointerDown)
     }
-  }, [dockOpen, hasWorkerDock])
+  }, [dockOpen, hasWorkerDock, openSteerTaskId])
 
   useEffect(() => {
     if (!dockOpen) return undefined
@@ -951,7 +1049,10 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
 
   useEffect(() => {
     if (!dockOpen || !hasWorkerDock) return undefined
-    const updatePos = () => setDockPos(computeDockPopoverPosition(pillRef.current, dockPopoverRef.current))
+    const updatePos = () => {
+      setDockPos(computeDockPopoverPosition(pillRef.current, dockPopoverRef.current))
+      updateScrollFade()
+    }
     if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
       const rafId = window.requestAnimationFrame(updatePos)
       return () => window.cancelAnimationFrame(rafId)
@@ -968,6 +1069,7 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
   const botNameById = new Map(bots.map(b => [b.id, b.name]))
   const activeLang = typeof document !== 'undefined' ? document.documentElement?.lang : ''
   const runningCount = activeTasks.length + activeWorks.length
+  const pillGlyph = workerDockPillGlyph(activeTasks, activeWorks, approvals)
   const dockPopoverStyle = {
     '--omnimux-bots-popover-top': `${dockPos.top}px`,
     '--omnimux-bots-popover-left': `${dockPos.left}px`,
@@ -1048,36 +1150,47 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
       <Button
         ref={pillRef}
         size="xs"
-        variant={approvals.length > 0 ? 'secondary' : 'outline'}
+        variant="ghost"
         className="omx-worker-dock-pill"
-        leadingIcon={<IconChecklistOutlineRegular size={13} />}
         aria-expanded={dockOpen}
         aria-haspopup="dialog"
         aria-label={t('workerDockTitle')}
         onMouseEnter={scheduleHoverOpen}
         onMouseLeave={scheduleHoverClose}
-        onClick={() => {
+        onPointerEnter={scheduleHoverOpen}
+        onPointerLeave={scheduleHoverClose}
+        onKeyDown={event => {
+          if (dockOpen && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+            event.preventDefault()
+            focusFirstRow()
+          }
+        }}
+        onClick={event => {
           clearHoverTimers()
-          if (dockOpen && !dockOpenedByClickRef.current) {
-            dockOpenedByClickRef.current = true
-            focusFirstFocusable(dockPopoverRef.current)
+          const byKey = event?.detail === 0
+          if (dockOpen && !byKey && openerModeRef.current === 'hover') {
+            setOpener('press')
             return
           }
           if (dockOpen) {
-            dockOpenedByClickRef.current = false
+            setOpener(null)
+            setOpenSteerTaskId(null)
             setDockOpen(false)
           } else {
-            openDock({ byClick: true })
+            openDock(byKey ? 'key' : 'press')
           }
         }}
       >
-        <span>{t('workerDockTitle')}</span>
-        {runningCount > 0 && <Badge size="sm" variant="brand" className="omx-worker-dock-running">
-          {t('workerDockRunning', { count: runningCount })}
-        </Badge>}
-        {approvals.length > 0 && <Badge size="sm" variant="warning" className="omx-worker-dock-approvals">
+        <WorkerDockGlyph glyph={pillGlyph} chip />
+        {approvals.length > 0 && <span className="omx-worker-dock-approvals">
           {t('workerDockApprovals', { count: approvals.length })}
-        </Badge>}
+        </span>}
+        {runningCount > 0 && <span className="omx-worker-dock-running">
+          {t('workerDockRunning', { count: runningCount })}
+        </span>}
+        <span className="omx-worker-dock-chevron" data-expanded={dockOpen ? 'true' : 'false'} aria-hidden="true">
+          <IconChevronUpOutlineRegular size={12} />
+        </span>
       </Button>
     </div>}
 
@@ -1087,6 +1200,7 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
         className="omx-worker-dock-popover"
         role="dialog"
         aria-label={t('workerDockTitle')}
+        data-opener={openerMode ?? undefined}
         style={dockPopoverStyle}
         onMouseEnter={() => {
           if (hoverCloseTimerRef.current !== null) {
@@ -1096,11 +1210,18 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
           taskHold.bind.onMouseEnter()
           workHold.bind.onMouseEnter()
         }}
-        onMouseLeave={() => {
+        onMouseLeave={event => {
           taskHold.bind.onMouseLeave()
           workHold.bind.onMouseLeave()
-          scheduleHoverClose()
+          scheduleHoverClose(event)
         }}
+        onPointerEnter={event => {
+          if (isHoverCapablePointer(event) && hoverCloseTimerRef.current !== null) {
+            clearTimeout(hoverCloseTimerRef.current)
+            hoverCloseTimerRef.current = null
+          }
+        }}
+        onPointerLeave={scheduleHoverClose}
         onPointerDown={() => {
           taskHold.bind.onPointerDown()
           workHold.bind.onPointerDown()
@@ -1122,166 +1243,248 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
           workHold.bind.onBlurCapture(event)
         }}
       >
-        <div className="omx-task-popover-head">
-          <div className="omx-task-meta">
-            <span className="omx-task-popover-title">{t('workerDockTitle')}</span>
-            {readOnly && <Badge size="sm" variant="neutral">{t('readonly')}</Badge>}
-          </div>
-          <IconButton
-            size="sm"
-            variant="ghost"
-            aria-label={t('close')}
-            onClick={() => {
-              clearHoverTimers()
-              setDockOpen(false)
-              pillRef.current?.focus?.()
-            }}
-          >
-            <IconCloseOutline16 size={14} />
-          </IconButton>
-        </div>
+        {readOnly && <div className="omx-worker-dock-readonly-bar">
+          <Badge size="sm" variant="neutral">{t('readonly')}</Badge>
+        </div>}
 
-        {displayedTasks.length > 0 && <div className="omx-task-section">
-          <span className="omx-task-section-title">{t('activeTasks')}</span>
+        <div
+          ref={dockListRef}
+          className="omx-worker-dock-list"
+          data-scroll-fade={scrollFade}
+          onScroll={updateScrollFade}
+          onKeyDown={handleListKeyDown}
+        >
           {displayedTasks.map(task => {
             const draft = draftByTask[task.id] ?? ''
             const askKey = askStateLabelKey(task.askState)
             const canOpenTask = Boolean(task.sessionId && task.sessionId !== sessionId && openSession)
             const ageText = formatRelativeAge(task.turnStartedAt ?? task.updatedAt ?? task.startedAt ?? task.createdAt, t, ageNow)
-            const collapseFollowUp = displayedTasks.length > 1
-            const followUpOpen = !collapseFollowUp || openSteerTaskId === task.id
-            return <div key={task.id} className="omx-task-card omx-worker-row-compact">
-              <div className="omx-task-meta omx-worker-row-top">
+            const followUpOpen = openSteerTaskId === task.id
+            const glyph = workerDockItemGlyph(task)
+            const hasTaskActions = Boolean(botsClient?.sendTask || botsClient?.stopTask)
+            const actionCount = (botsClient?.sendTask ? 1 : 0) + (botsClient?.stopTask ? 1 : 0)
+            const actionsPinned = followUpOpen || busyKey === `stop:${task.id}`
+            const showDetail = task.status !== 'running' || Boolean(askKey) || Boolean(task.model) || Boolean(task.liveTool?.name)
+            const rowBody = <>
+              <span className="omx-worker-row-icon">
+                <WorkerDockGlyph glyph={glyph} />
+              </span>
+              <span className="omx-worker-row-body">
+                <span className="omx-worker-row-head">
+                  <span className="omx-task-name" title={task.title}>
+                    <span className="omx-task-name-text">{task.title}</span>
+                  </span>
+                  {ageText && <span className="omx-worker-age">{ageText}</span>}
+                </span>
+                {showDetail && <span className="omx-worker-row-detail">
+                  {task.status !== 'running' && (
+                    <span data-urgent={task.status === 'waiting_approval' ? 'true' : undefined}>
+                      {t(taskStatusLabelKey(task.status))}
+                    </span>
+                  )}
+                  {askKey && (
+                    <span data-urgent={task.askState === 'awaiting-answer' ? 'true' : undefined}>
+                      {t(askKey)}
+                    </span>
+                  )}
+                  <WorkerLiveMeta inline t={t} item={task} />
+                </span>}
+              </span>
+            </>
+            return <div
+              key={task.id}
+              className="omx-task-card omx-worker-row-compact omx-worker-row"
+              data-worker-row-id={task.id}
+              data-has-actions={hasTaskActions ? 'true' : 'false'}
+              data-action-count={String(actionCount)}
+              data-actions-visible={actionsPinned ? 'true' : 'false'}
+            >
+              <div className="omx-worker-row-line">
                 {canOpenTask ? (
                   <Button
                     size="xs"
                     variant="ghost"
                     staticScale
-                    className="omx-task-name"
-                    title={task.title}
+                    className="omx-worker-row-main omx-worker-row-open"
+                    data-omx-worker-open={task.id}
+                    aria-label={`${t('openTaskSession')} ${task.title}`}
                     onClick={() => {
                       clearHoverTimers()
+                      setOpener(null)
+                      setOpenSteerTaskId(null)
                       setDockOpen(false)
                       openSession(task.sessionId)
                     }}
                   >
-                    <span className="omx-task-name-text">{task.title}</span>
+                    {rowBody}
                   </Button>
                 ) : (
-                  <span className="omx-task-name" title={task.title}>{task.title}</span>
+                  <div className="omx-worker-row-main omx-worker-row-static">
+                    {rowBody}
+                  </div>
                 )}
-                {ageText && <span className="omx-worker-age">{ageText}</span>}
-                <Badge size="sm" variant={taskStatusBadgeVariant(task.status)}>{t(taskStatusLabelKey(task.status))}</Badge>
-                <Badge size="sm" variant="neutral">{t(originLabelKey(task.origin))}</Badge>
-                {askKey && <Badge size="sm" variant={task.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}
+                {hasTaskActions && <div className="omx-worker-row-actions" onClick={event => event.stopPropagation()}>
+                  {botsClient?.sendTask && <Button
+                    ref={el => {
+                      if (el) steerTriggerRefs.current.set(task.id, el)
+                      else steerTriggerRefs.current.delete(task.id)
+                    }}
+                    size="xs"
+                    variant="ghost"
+                    className="omx-worker-action-btn"
+                    aria-expanded={followUpOpen}
+                    disabled={readOnly}
+                    onClick={() => {
+                      setOpener('press')
+                      setOpenSteerTaskId(prev => (prev === task.id ? null : task.id))
+                    }}
+                  >
+                    {t('workerDockSteerToggle')}
+                  </Button>}
+                  {botsClient?.stopTask && <Button
+                    size="xs"
+                    variant="ghost"
+                    className="omx-worker-action-btn omx-worker-action-danger"
+                    leadingIcon={<IconStopFillRegular size={11} />}
+                    disabled={readOnly || busyKey !== undefined}
+                    loading={busyKey === `stop:${task.id}`}
+                    onClick={() => {
+                      const callScopeKey = scopeKeyRef.current
+                      const callVersion = scopeVersionRef.current
+                      void runGuarded(`stop:${task.id}`, async () => {
+                        await botsClient.stopTask(task.id, {})
+                        if (scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
+                          taskHold.releaseId(task.id)
+                        }
+                      })
+                    }}
+                  >
+                    {t('stopTask')}
+                  </Button>}
+                </div>}
               </div>
-              <WorkerLiveMeta t={t} item={task} />
-              <div className="omx-task-actions">
-                {canOpenTask && <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => {
-                    clearHoverTimers()
-                    setDockOpen(false)
-                    openSession(task.sessionId)
-                  }}
-                >
-                  {t('openTaskSession')}
-                </Button>}
-                {collapseFollowUp && botsClient?.sendTask && <Button
-                  size="xs"
-                  variant="ghost"
-                  aria-expanded={followUpOpen}
-                  onClick={() => setOpenSteerTaskId(prev => (prev === task.id ? null : task.id))}
-                >
-                  {t('workerDockSteerToggle')}
-                </Button>}
-                {botsClient?.stopTask && <Button
-                  size="xs"
-                  variant="outline"
-                  leadingIcon={<IconStopFillRegular size={11} />}
-                  disabled={readOnly || busyKey !== undefined}
-                  loading={busyKey === `stop:${task.id}`}
-                  onClick={() => {
-                    const callScopeKey = scopeKeyRef.current
-                    const callVersion = scopeVersionRef.current
-                    void runGuarded(`stop:${task.id}`, async () => {
-                      await botsClient.stopTask(task.id, {})
-                      if (scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
-                        taskHold.releaseId(task.id)
-                      }
-                    })
-                  }}
-                >
-                  {t('stopTask')}
-                </Button>}
-              </div>
-              {botsClient?.sendTask && followUpOpen && <TaskFollowUpRow
-                t={t}
-                taskId={task.id}
-                draft={draft}
-                mode={modeByTask[task.id] ?? 'steer'}
-                readOnly={readOnly}
-                busyKey={busyKey}
-                onDraftChange={value => setDraftByTask(prev => ({ ...prev, [task.id]: value }))}
-                onModeChange={value => setModeByTask(prev => ({ ...prev, [task.id]: value }))}
-                onSend={() => void handleSendTask(task)}
-              />}
+              {botsClient?.sendTask && followUpOpen && <div
+                ref={el => {
+                  if (el) followUpRefs.current.set(task.id, el)
+                  else followUpRefs.current.delete(task.id)
+                }}
+                className="omx-worker-row-followup"
+                onClick={event => event.stopPropagation()}
+              >
+                <TaskFollowUpRow
+                  t={t}
+                  taskId={task.id}
+                  draft={draft}
+                  mode={modeByTask[task.id] ?? 'steer'}
+                  readOnly={readOnly}
+                  busyKey={busyKey}
+                  onDraftChange={value => setDraftByTask(prev => ({ ...prev, [task.id]: value }))}
+                  onModeChange={value => setModeByTask(prev => ({ ...prev, [task.id]: value }))}
+                  onSend={() => void handleSendTask(task)}
+                />
+              </div>}
             </div>
           })}
-        </div>}
 
-        {displayedWorks.length > 0 && <div className="omx-task-section">
-          <span className="omx-task-section-title">{t('delegations')}</span>
+          {displayedTasks.length > 0 && displayedWorks.length > 0 && (
+            <div className="omx-worker-dock-group-label" aria-hidden="true">
+              {t('delegations')}
+            </div>
+          )}
+
           {displayedWorks.map(work => {
             const askKey = askStateLabelKey(work.askState)
             const canOpenWork = Boolean(work.sessionId && work.sessionId !== sessionId && openSession)
             const ageText = formatRelativeAge(work.turnStartedAt ?? work.updatedAt ?? work.startedAt ?? work.createdAt, t, ageNow)
-            return <div key={work.workId} className="omx-work-card omx-worker-row-compact">
-              <div className="omx-task-meta omx-worker-row-top">
-                {work.ref && <Badge size="sm" variant="neutral">{`#${work.ref}`}</Badge>}
-                <span className="omx-task-name">
-                  {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' → ')}
+            const participants = [botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' → ')
+            const glyph = workerDockItemGlyph(work)
+            const hasWorkActions = Boolean(botsClient?.cancelWork)
+            const workBusy = busyKey === `cancel:${work.workId}`
+            const showDetail = work.status !== 'running' || Boolean(askKey) || Boolean(work.model) || Boolean(work.liveTool?.name)
+            const rowBody = <>
+              <span className="omx-worker-row-icon">
+                <WorkerDockGlyph glyph={glyph} />
+              </span>
+              <span className="omx-worker-row-body">
+                <span className="omx-worker-row-head">
+                  {work.ref && <span className="omx-worker-ref">{`#${work.ref}`}</span>}
+                  <span className="omx-task-name" title={participants}>
+                    <span className="omx-task-name-text">{participants}</span>
+                  </span>
+                  {ageText && <span className="omx-worker-age">{ageText}</span>}
                 </span>
-                {ageText && <span className="omx-worker-age">{ageText}</span>}
-                <Badge size="sm" variant="default">{t(workStatusLabelKey(work.status))}</Badge>
-                {askKey && <Badge size="sm" variant={work.askState === 'answered-delivered' ? 'brand' : 'warning'}>{t(askKey)}</Badge>}
-              </div>
-              <WorkerLiveMeta t={t} item={work} />
-              <div className="omx-task-actions">
-                {canOpenWork && <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => {
-                    clearHoverTimers()
-                    setDockOpen(false)
-                    openSession(work.sessionId)
-                  }}
-                >
-                  {t('openTaskSession')}
-                </Button>}
-                {botsClient?.cancelWork && <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={readOnly || busyKey !== undefined}
-                  loading={busyKey === `cancel:${work.workId}`}
-                  onClick={() => {
-                    const callScopeKey = scopeKeyRef.current
-                    const callVersion = scopeVersionRef.current
-                    void runGuarded(`cancel:${work.workId}`, async () => {
-                      await botsClient.cancelWork(work.workId, {})
-                      if (scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
-                        workHold.releaseId(work.workId)
-                      }
-                    })
-                  }}
-                >
-                  {t('cancelWork')}
-                </Button>}
+                {showDetail && <span className="omx-worker-row-detail">
+                  {work.status !== 'running' && (
+                    <span data-urgent={work.status === 'paused' ? 'true' : undefined}>
+                      {t(workStatusLabelKey(work.status))}
+                    </span>
+                  )}
+                  {askKey && (
+                    <span data-urgent={work.askState === 'awaiting-answer' ? 'true' : undefined}>
+                      {t(askKey)}
+                    </span>
+                  )}
+                  <WorkerLiveMeta inline t={t} item={work} />
+                </span>}
+              </span>
+            </>
+            return <div
+              key={work.workId}
+              className="omx-work-card omx-worker-row-compact omx-worker-row"
+              data-worker-row-id={work.workId}
+              data-has-actions={hasWorkActions ? 'true' : 'false'}
+              data-action-count={hasWorkActions ? '1' : '0'}
+              data-actions-visible={workBusy ? 'true' : 'false'}
+            >
+              <div className="omx-worker-row-line">
+                {canOpenWork ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    staticScale
+                    className="omx-worker-row-main omx-worker-row-open"
+                    data-omx-worker-open={work.workId}
+                    aria-label={`${t('openTaskSession')} ${participants}`}
+                    onClick={() => {
+                      clearHoverTimers()
+                      setOpener(null)
+                      setOpenSteerTaskId(null)
+                      setDockOpen(false)
+                      openSession(work.sessionId)
+                    }}
+                  >
+                    {rowBody}
+                  </Button>
+                ) : (
+                  <div className="omx-worker-row-main omx-worker-row-static">
+                    {rowBody}
+                  </div>
+                )}
+                {hasWorkActions && <div className="omx-worker-row-actions" onClick={event => event.stopPropagation()}>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    className="omx-worker-action-btn omx-worker-action-danger"
+                    disabled={readOnly || busyKey !== undefined}
+                    loading={workBusy}
+                    onClick={() => {
+                      const callScopeKey = scopeKeyRef.current
+                      const callVersion = scopeVersionRef.current
+                      void runGuarded(`cancel:${work.workId}`, async () => {
+                        await botsClient.cancelWork(work.workId, {})
+                        if (scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
+                          workHold.releaseId(work.workId)
+                        }
+                      })
+                    }}
+                  >
+                    {t('cancelWork')}
+                  </Button>
+                </div>}
               </div>
             </div>
           })}
-        </div>}
+        </div>
       </div>,
       document.body,
     )}

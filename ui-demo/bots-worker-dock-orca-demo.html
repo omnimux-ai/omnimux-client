@@ -1,0 +1,1454 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>后台工作栏交互预览</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --dsw-alias-bg-base: #ffffff;
+      --dsw-alias-card-fill: #fafafa;
+      --dsw-alias-card-fill-hover: #f5f5f5;
+      --dsw-alias-bg-layer-2: #ffffff;
+      --dsw-alias-bg-module-platform: #f5f6f7;
+      --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+      --dsw-alias-interactive-bg-hover-solid: #eceef2;
+      --dsw-alias-interactive-bg-hover-danger: rgba(220, 38, 38, 0.10);
+      --dsw-alias-border-l1: rgba(0, 0, 0, 0.06);
+      --dsw-alias-border-l2: rgba(0, 0, 0, 0.12);
+      --dsw-alias-border-l3: rgba(0, 0, 0, 0.18);
+      --dsw-alias-label-primary: #0f1115;
+      --dsw-alias-label-secondary: #4e545f;
+      --dsw-alias-label-tertiary: #606772;
+      --dsw-alias-state-warn-primary: #b45309;
+      --dsw-alias-state-warn-label: #92400e;
+      --dsw-alias-state-warn-tertiary: rgba(245, 158, 11, 0.12);
+      --dsw-alias-state-error-primary: #b91c1c;
+      --dsw-alias-state-business-primary: #4f46e5;
+      --dsw-alias-state-success-primary: #047857;
+      --omnimux-accent-solid: #4f46e5;
+      --omnimux-accent-on-solid: #ffffff;
+      --omnimux-accent-ring: rgba(79, 70, 229, 0.75);
+      --dsw-shadow-lv1: 0 2px 8px rgba(15, 17, 21, 0.08);
+      --dsw-shadow-lv3: 0 12px 32px rgba(15, 17, 21, 0.14), 0 2px 6px rgba(15, 17, 21, 0.06);
+      --dsw-radius-xs: 6px;
+      --dsw-radius-sm: 8px;
+      --dsw-radius-md: 12px;
+      --dsw-radius-lg: 16px;
+      --dsw-radius-panel: 28px;
+      --omnimux-motion-dur-fast: 140ms;
+      --omnimux-motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+      --font-mono: "SF Mono", "JetBrains Mono", Menlo, Consolas, "PingFang SC", "Microsoft YaHei";
+      --bar-progress-a: #16a34a;
+      --bar-progress-b: #4f86f7;
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --dsw-alias-bg-base: #151517;
+      --dsw-alias-card-fill: #212123;
+      --dsw-alias-card-fill-hover: #292929;
+      --dsw-alias-bg-layer-2: #2c2c2e;
+      --dsw-alias-bg-module-platform: #353638;
+      --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+      --dsw-alias-interactive-bg-hover-solid: #3a3a3d;
+      --dsw-alias-interactive-bg-hover-danger: rgba(242, 90, 90, 0.18);
+      --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+      --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+      --dsw-alias-border-l3: rgba(255, 255, 255, 0.18);
+      --dsw-alias-label-primary: #f9fafb;
+      --dsw-alias-label-secondary: #cfd3d6;
+      --dsw-alias-label-tertiary: #adb2b8;
+      --dsw-alias-state-warn-primary: #f59e0b;
+      --dsw-alias-state-warn-label: #fcd34d;
+      --dsw-alias-state-warn-tertiary: rgba(245, 158, 11, 0.16);
+      --dsw-alias-state-error-primary: #f87171;
+      --dsw-alias-state-business-primary: #818cf8;
+      --dsw-alias-state-success-primary: #34d399;
+      --omnimux-accent-solid: #b0b2ff;
+      --omnimux-accent-on-solid: #0b0d12;
+      --omnimux-accent-ring: rgba(176, 178, 255, 0.65);
+      --dsw-shadow-lv1: 0 2px 10px rgba(0, 0, 0, 0.35);
+      --dsw-shadow-lv3: 0 14px 36px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.32);
+      --bar-progress-a: #22c55e;
+      --bar-progress-b: #60a5fa;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    .shell {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 16px 20px 24px;
+      gap: 16px;
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--dsw-alias-border-l1);
+    }
+
+    .toolbar-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      margin-inline-end: auto;
+      white-space: nowrap;
+    }
+
+    .segmented {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px;
+      gap: 2px;
+      border-radius: 9999px;
+      background: var(--dsw-alias-bg-module-platform);
+      max-width: 100%;
+      overflow-x: auto;
+    }
+
+    .seg-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 9999px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 140ms var(--omnimux-motion-ease-out), color 140ms var(--omnimux-motion-ease-out), transform 90ms var(--omnimux-motion-ease-out);
+    }
+
+    .seg-btn:hover {
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .seg-btn:active {
+      transform: scale(0.96);
+    }
+
+    .seg-btn[aria-pressed="true"] {
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      box-shadow: var(--dsw-shadow-lv1);
+    }
+
+    .seg-btn:focus-visible,
+    .omx-worker-dock-pill:focus-visible,
+    .omx-worker-row-open:focus-visible,
+    .omx-worker-action-btn:focus-visible,
+    .omx-send-mode-chip:focus-visible,
+    .omx-followup-send:focus-visible {
+      outline: 2px solid var(--omnimux-accent-ring);
+      outline-offset: 2px;
+    }
+
+    .stage {
+      position: relative;
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      width: 100%;
+      max-width: 760px;
+      min-height: 520px;
+      margin: 0 auto;
+      padding: 20px 16px 16px;
+      border-radius: 20px;
+      background: var(--dsw-alias-bg-base);
+      border: 1px solid var(--dsw-alias-border-l1);
+      overflow: hidden;
+    }
+
+    .transcript {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 12px 8px 18px;
+      color: var(--dsw-alias-label-primary);
+      font-size: 14px;
+      line-height: 1.65;
+    }
+
+    .tx-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--dsw-alias-label-secondary);
+    }
+
+    .tx-meta-accent {
+      color: var(--dsw-alias-state-business-primary);
+      font-size: 13px;
+    }
+
+    .tx-paragraph {
+      margin: 0;
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .tx-strong {
+      margin: 0;
+      color: var(--dsw-alias-label-primary);
+      font-weight: 500;
+    }
+
+    .goal-strip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--dsw-alias-card-fill);
+      border: 1px solid var(--dsw-alias-border-l1);
+      font-size: 13px;
+      color: var(--dsw-alias-label-secondary);
+      margin-bottom: 10px;
+      min-width: 0;
+    }
+
+    .goal-strip-text {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .progress-strip {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--dsw-alias-card-fill);
+      border: 1px solid var(--dsw-alias-border-l1);
+      font-size: 13px;
+      margin-top: 8px;
+      min-width: 0;
+    }
+
+    .progress-label {
+      flex: 0 0 auto;
+      font-weight: 500;
+      color: var(--dsw-alias-label-primary);
+      white-space: nowrap;
+    }
+
+    .progress-track {
+      flex: 1 1 auto;
+      height: 6px;
+      border-radius: 9999px;
+      background: var(--dsw-alias-bg-module-platform);
+      overflow: hidden;
+      display: flex;
+    }
+
+    .progress-fill-a {
+      width: 12.5%;
+      background: var(--bar-progress-a);
+    }
+
+    .progress-fill-b {
+      width: 12.5%;
+      background: var(--bar-progress-b);
+    }
+
+    .progress-pct {
+      flex: 0 0 auto;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: var(--dsw-alias-label-secondary);
+    }
+
+    .composer-shell {
+      margin-top: 10px;
+      padding: 12px 14px;
+      border-radius: var(--dsw-radius-panel);
+      background: var(--dsw-alias-card-fill);
+      border: 1px solid var(--dsw-alias-border-l2);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      color: var(--dsw-alias-label-tertiary);
+      font-size: 14px;
+    }
+
+    .composer-send {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: var(--omnimux-accent-solid);
+      color: var(--omnimux-accent-on-solid);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+    }
+
+    /* ===== New Orca-aligned WorkerDock ===== */
+    .omx-worker-dock-bar {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-width: 0;
+      position: relative;
+      z-index: 20;
+    }
+
+    .omx-worker-dock-pill {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      height: 28px;
+      max-width: 100%;
+      padding: 0 10px;
+      border-radius: 9999px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      box-shadow: var(--dsw-shadow-lv1);
+      font-family: inherit;
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 500;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out), border-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out), transform 90ms var(--omnimux-motion-ease-out);
+    }
+
+    .omx-worker-dock-pill:hover {
+      background: var(--dsw-alias-card-fill-hover);
+      border-color: var(--dsw-alias-border-l3);
+    }
+
+    .omx-worker-dock-pill:active {
+      transform: scale(0.96);
+    }
+
+    .omx-worker-dock-pill[aria-expanded="true"] {
+      background: var(--dsw-alias-interactive-bg-hover-solid);
+      border-color: var(--dsw-alias-border-l3);
+    }
+
+    .omx-worker-dock-running {
+      font-size: 12px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .omx-worker-dock-approvals {
+      font-size: 12px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--dsw-alias-state-warn-label);
+    }
+
+    .omx-worker-dock-chevron {
+      display: inline-flex;
+      align-items: center;
+      color: var(--dsw-alias-label-secondary);
+      transition: transform var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+    }
+
+    .omx-worker-dock-chevron[data-expanded="true"] {
+      transform: rotate(180deg);
+    }
+
+    @keyframes omx-worker-dot-wave {
+      0%, 60%, 100% { opacity: 0.3; }
+      25% { opacity: 0.95; }
+    }
+
+    .omx-worker-dock-dot-grid {
+      display: inline-grid;
+      grid-template-columns: repeat(3, 2px);
+      gap: 1px;
+      flex: none;
+    }
+
+    .omx-worker-dock-dot-grid > span {
+      display: block;
+      width: 2px;
+      height: 2px;
+      border-radius: 1px;
+      background: var(--dsw-alias-state-business-primary);
+      opacity: 0.9;
+      animation: omx-worker-dot-wave 2s ease-in-out infinite both;
+    }
+
+    .omx-worker-dock-dot-grid > span:nth-child(1) { animation-delay: 0ms; }
+    .omx-worker-dock-dot-grid > span:nth-child(2),
+    .omx-worker-dock-dot-grid > span:nth-child(4) { animation-delay: 267ms; }
+    .omx-worker-dock-dot-grid > span:nth-child(3),
+    .omx-worker-dock-dot-grid > span:nth-child(5),
+    .omx-worker-dock-dot-grid > span:nth-child(7) { animation-delay: 533ms; }
+    .omx-worker-dock-dot-grid > span:nth-child(6),
+    .omx-worker-dock-dot-grid > span:nth-child(8) { animation-delay: 800ms; }
+    .omx-worker-dock-dot-grid > span:nth-child(9) { animation-delay: 1067ms; }
+
+    .omx-worker-dock-glyph {
+      display: inline-flex;
+      width: 12px;
+      height: 12px;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+    }
+
+    .omx-worker-dock-dot {
+      display: block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      box-sizing: border-box;
+    }
+
+    .omx-worker-dock-dot[data-glyph="ask"] { background: var(--dsw-alias-state-warn-primary); }
+    .omx-worker-dock-dot[data-glyph="failed"] { background: var(--dsw-alias-state-error-primary); }
+    .omx-worker-dock-dot[data-glyph="running"] { background: var(--dsw-alias-state-business-primary); }
+    .omx-worker-dock-dot[data-glyph="done"] { background: var(--dsw-alias-state-success-primary); }
+    .omx-worker-dock-dot[data-glyph="queued"] {
+      border: 1.5px solid var(--dsw-alias-label-secondary);
+      background: transparent;
+    }
+
+    @keyframes omx-worker-dock-enter {
+      from {
+        opacity: 0;
+        transform: translateY(4px) scale(0.985);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    .omx-worker-dock-popover {
+      position: fixed;
+      z-index: 960;
+      width: var(--omx-pop-width, 460px);
+      top: var(--omx-pop-top, 120px);
+      left: var(--omx-pop-left, 16px);
+      max-width: calc(100vw - 16px);
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      overflow: visible;
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: var(--dsw-radius-lg);
+      box-shadow: var(--dsw-shadow-lv3);
+      transform-origin: bottom center;
+      animation: omx-worker-dock-enter var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+    }
+
+    .omx-worker-dock-popover::after {
+      content: "";
+      position: absolute;
+      inset-inline: 25%;
+      top: 100%;
+      height: 8px;
+      pointer-events: none;
+    }
+
+    .omx-worker-dock-popover[data-opener="hover"]::after {
+      pointer-events: auto;
+    }
+
+    .omx-worker-dock-readonly-bar {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      padding: 2px 8px 6px;
+      margin-bottom: 2px;
+      border-bottom: 1px solid var(--dsw-alias-border-l1);
+      font-size: 12px;
+      color: var(--dsw-alias-label-secondary);
+    }
+
+    .omx-readonly-pill {
+      display: inline-flex;
+      align-items: center;
+      height: 20px;
+      padding: 0 7px;
+      border-radius: 9999px;
+      background: var(--dsw-alias-bg-module-platform);
+      color: var(--dsw-alias-label-secondary);
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    .omx-worker-dock-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      max-height: var(--omx-pop-max-height, 340px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+
+    .omx-worker-dock-list[data-scroll-fade="top"] {
+      mask-image: linear-gradient(to bottom, transparent, currentColor 18px, currentColor);
+    }
+    .omx-worker-dock-list[data-scroll-fade="bottom"] {
+      mask-image: linear-gradient(to bottom, currentColor, currentColor calc(100% - 18px), transparent);
+    }
+    .omx-worker-dock-list[data-scroll-fade="both"] {
+      mask-image: linear-gradient(to bottom, transparent, currentColor 18px, currentColor calc(100% - 18px), transparent);
+    }
+
+    .omx-worker-dock-group-label {
+      margin-top: 4px;
+      padding: 6px 8px 2px 28px;
+      border-top: 1px solid var(--dsw-alias-border-l1);
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--dsw-alias-label-tertiary);
+    }
+
+    .omx-worker-row {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      border-radius: var(--dsw-radius-sm);
+      background: transparent;
+      min-width: 0;
+      transition: background-color 120ms var(--omnimux-motion-ease-out);
+    }
+
+    .omx-worker-row:hover,
+    .omx-worker-row:focus-within,
+    .omx-worker-row[data-actions-visible="true"] {
+      background: var(--dsw-alias-interactive-bg-hover);
+    }
+
+    .omx-worker-row-line {
+      display: flex;
+      align-items: flex-start;
+      width: 100%;
+      min-width: 0;
+    }
+
+    .omx-worker-row-main {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: inherit;
+      font-family: inherit;
+      display: flex;
+      align-items: flex-start;
+      flex: 1 1 0%;
+      width: auto;
+      gap: 8px;
+      min-height: 36px;
+      padding: 7px 8px;
+      text-align: left;
+      border-radius: var(--dsw-radius-sm);
+      min-width: 0;
+    }
+
+    .omx-worker-row-open:focus-visible {
+      outline: 2px solid var(--omnimux-accent-ring);
+      outline-offset: -2px;
+    }
+
+    .omx-worker-row-open {
+      cursor: pointer;
+    }
+
+    .omx-worker-row-open::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+    }
+
+    .omx-worker-row-icon {
+      display: inline-flex;
+      width: 12px;
+      height: 18px;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+    }
+
+    .omx-worker-row-body {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+
+    .omx-worker-row-head {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .omx-worker-ref {
+      flex: none;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--dsw-alias-label-tertiary);
+    }
+
+    .omx-task-name {
+      flex: 1 1 auto;
+      min-width: 0;
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 500;
+      color: var(--dsw-alias-label-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .omx-worker-age {
+      flex: none;
+      font-size: 12px;
+      line-height: 18px;
+      font-variant-numeric: tabular-nums;
+      color: var(--dsw-alias-label-tertiary);
+    }
+
+    .omx-worker-row-detail {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--dsw-alias-label-secondary);
+      min-width: 0;
+    }
+
+    .omx-worker-row-detail [data-urgent="true"] {
+      color: var(--dsw-alias-state-warn-label);
+      font-weight: 500;
+    }
+
+    .omx-worker-model-tag {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--dsw-alias-label-secondary);
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .omx-worker-row-actions {
+      position: absolute;
+      top: 5px;
+      inset-inline-end: 6px;
+      z-index: 2;
+      display: inline-flex;
+      align-items: center;
+      flex: none;
+      gap: 2px;
+      border-radius: var(--dsw-radius-xs);
+      background: transparent;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+    }
+
+    .omx-worker-row[data-has-actions="true"]:is(:hover, :focus-within, [data-actions-visible="true"]) .omx-worker-age {
+      display: none;
+    }
+
+    .omx-worker-row[data-has-actions="true"]:is(:hover, :focus-within, [data-actions-visible="true"]) .omx-worker-row-actions {
+      position: relative;
+      top: auto;
+      inset-inline-end: auto;
+      margin: 5px 6px 0 0;
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    @media (pointer: coarse) {
+      .omx-worker-row[data-has-actions="true"] .omx-worker-age {
+        display: none;
+      }
+      .omx-worker-row-actions {
+        position: relative;
+        top: auto;
+        inset-inline-end: auto;
+        margin: 5px 6px 0 0;
+        opacity: 1;
+        pointer-events: auto;
+      }
+    }
+
+    .omx-worker-action-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: var(--dsw-radius-xs);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 120ms var(--omnimux-motion-ease-out), color 120ms var(--omnimux-motion-ease-out);
+    }
+
+    .omx-worker-action-btn:hover:not(:disabled) {
+      background: var(--dsw-alias-interactive-bg-hover);
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .omx-worker-action-btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+
+    .omx-worker-action-danger:hover:not(:disabled) {
+      background: var(--dsw-alias-interactive-bg-hover-danger);
+      color: var(--dsw-alias-state-error-primary);
+    }
+
+    .omx-worker-row-followup {
+      position: relative;
+      z-index: 2;
+      padding: 2px 8px 8px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .omx-send-modes {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+
+    .omx-send-mode-chip {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 9999px;
+      cursor: pointer;
+    }
+
+    .omx-send-mode-chip[aria-pressed="true"] {
+      background: var(--dsw-alias-bg-module-platform);
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .omx-followup-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .omx-followup-input {
+      flex: 1 1 auto;
+      min-width: 0;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: var(--dsw-radius-sm);
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+      font-family: inherit;
+      font-size: 13px;
+    }
+
+    .omx-followup-send {
+      flex: none;
+      appearance: none;
+      border: 0;
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 9999px;
+      background: var(--omnimux-accent-solid);
+      color: var(--omnimux-accent-on-solid);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .omx-followup-send:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+
+    .toast {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 990;
+      padding: 6px 14px;
+      border-radius: 9999px;
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      border: 1px solid var(--dsw-alias-border-l2);
+      box-shadow: var(--dsw-shadow-lv3);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .toast[hidden] {
+      display: none !important;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .omx-worker-dock-dot-grid > span,
+      .omx-worker-dock-popover {
+        animation: none;
+      }
+      .omx-worker-dock-chevron,
+      .omx-worker-row-actions,
+      .omx-worker-dock-pill {
+        transition: none;
+      }
+    }
+
+    @media (max-width: 600px) {
+      .shell {
+        padding: 10px 10px 16px;
+        gap: 10px;
+      }
+      .stage {
+        min-height: 480px;
+        padding: 14px 10px 12px;
+      }
+      .omx-worker-action-btn {
+        min-height: 28px;
+        padding: 0 8px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="toolbar">
+      <h1 class="toolbar-title">后台工作栏</h1>
+      <div class="segmented" role="group" aria-label="场景">
+        <button type="button" class="seg-btn" data-scene="delegation" aria-pressed="true">协作委派</button>
+        <button type="button" class="seg-btn" data-scene="mixed" aria-pressed="false">混合紧急</button>
+        <button type="button" class="seg-btn" data-scene="scroll" aria-pressed="false">长列表</button>
+        <button type="button" class="seg-btn" data-scene="readonly" aria-pressed="false">只读窗口</button>
+      </div>
+      <div class="segmented" role="group" aria-label="主题">
+        <button type="button" class="seg-btn" data-theme-btn="dark" aria-pressed="true">深色</button>
+        <button type="button" class="seg-btn" data-theme-btn="light" aria-pressed="false">浅色</button>
+      </div>
+    </div>
+
+    <main class="stage" aria-label="对话工作区">
+      <div class="transcript">
+        <div class="tx-meta">已注入上下文</div>
+        <p class="tx-strong">只出一条小别墅搭建视频，不做封面、发布稿或排期，不操作发布账号。出片后我会按你前面的要求，简短总结这次实跑发现的桌面端问题。</p>
+        <div class="tx-meta">已调用工具 执行了命令，已搜索代码等</div>
+        <p class="tx-paragraph">已从原帖核对到不同时刻的画面。制片已把证据交给拆图岗，动画岗在处理这栋别墅的拱门、折角露台和细长尖塔。视频会保留搭建顺序，声音重新制作。</p>
+        <div class="tx-meta">准备编辑文件</div>
+        <div class="tx-meta tx-meta-accent">深度求索中</div>
+      </div>
+
+      <div class="goal-strip">
+        <span class="goal-strip-text">进行中的目标 以用户提供的磁力片小别墅视频为参考，交付一条本地有声三维搭建视频</span>
+      </div>
+
+      <div class="omx-worker-dock-bar">
+        <button
+          id="dock-pill"
+          type="button"
+          class="omx-worker-dock-pill"
+          aria-expanded="true"
+          aria-haspopup="dialog"
+          aria-label="后台工作栏"
+        ></button>
+      </div>
+
+      <div class="progress-strip">
+        <span class="progress-label">磁力片小别墅实跑</span>
+        <div class="progress-track" aria-hidden="true">
+          <div class="progress-fill-a"></div>
+          <div class="progress-fill-b"></div>
+        </div>
+        <span class="progress-pct">25.00%</span>
+      </div>
+
+      <div class="composer-shell">
+        <span>输入消息或追问</span>
+        <span class="composer-send" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <path d="M8 12.5V3.5M8 3.5L4 7.5M8 3.5L12 7.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+      </div>
+    </main>
+  </div>
+
+  <div id="dock-popover" class="omx-worker-dock-popover" role="dialog" aria-label="后台工作栏">
+    <div id="dock-readonly" class="omx-worker-dock-readonly-bar" hidden>
+      <span class="omx-readonly-pill">只读</span>
+    </div>
+    <div id="dock-list" class="omx-worker-dock-list" data-scroll-fade="none"></div>
+  </div>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script>
+    const SCENES = {
+      delegation: {
+        readOnly: false,
+        approvals: 0,
+        tasks: [],
+        works: [
+          { id: 'w1', ref: 'W1', title: '主助理 → 磁力片动画', status: 'queued', statusLabel: '排队中', age: '1m', openable: true },
+          { id: 'w2', ref: '', title: '主助理 → 主助理', status: 'waiting', statusLabel: '等待中', age: '3m', openable: false },
+        ],
+      },
+      mixed: {
+        readOnly: false,
+        approvals: 1,
+        tasks: [
+          { id: 't1', title: '校验分镜时间轴与音频同步', status: 'waiting_approval', statusLabel: '待审批', age: '2m', model: 'deepseek-reasoner high', tool: '正在调用 read_file', openable: true, urgent: true },
+          { id: 't2', title: '渲染拱门与尖塔贴图', status: 'running', statusLabel: '执行中', age: '1m', model: 'claude-sonnet-4 medium', tool: '正在调用 run_command', openable: true },
+        ],
+        works: [
+          { id: 'w1', ref: 'W1', title: '主助理 → 磁力片动画', status: 'queued', statusLabel: '排队中', age: '4m', openable: true },
+          { id: 'w2', ref: 'W2', title: '拆图岗 → 音画合成', status: 'running', statusLabel: '执行中', age: '1m', openable: true },
+        ],
+      },
+      scroll: {
+        readOnly: false,
+        approvals: 1,
+        tasks: [
+          { id: 's1', title: '审批导出高清视频', status: 'waiting_approval', statusLabel: '待审批', age: '1m', openable: true, urgent: true },
+          { id: 's2', title: '生成第 1 镜底座结构', status: 'running', statusLabel: '执行中', age: '2m', tool: '正在调用 run_command', openable: true },
+          { id: 's3', title: '生成第 2 镜立面拱门', status: 'running', statusLabel: '执行中', age: '3m', openable: true },
+          { id: 's4', title: '生成第 3 镜折角露台', status: 'running', statusLabel: '执行中', age: '4m', openable: true },
+          { id: 's5', title: '生成第 4 镜细长尖塔', status: 'running', statusLabel: '执行中', age: '5m', openable: true },
+        ],
+        works: [
+          { id: 'sw1', ref: 'W1', title: '主助理 → 拆图岗', status: 'queued', statusLabel: '排队中', age: '1m', openable: true },
+          { id: 'sw2', ref: 'W2', title: '拆图岗 → 动画岗', status: 'waiting', statusLabel: '等待中', age: '2m', openable: true },
+          { id: 'sw3', ref: 'W3', title: '动画岗 → 音效岗', status: 'waiting', statusLabel: '等待中', age: '3m', openable: false },
+          { id: 'sw4', ref: 'W4', title: '音效岗 → 质检岗', status: 'queued', statusLabel: '排队中', age: '4m', openable: true },
+        ],
+      },
+      readonly: {
+        readOnly: true,
+        approvals: 0,
+        tasks: [
+          { id: 'r1', title: '后台帧率压测', status: 'running', statusLabel: '执行中', age: '6m', model: 'deepseek-reasoner high', openable: true },
+        ],
+        works: [
+          { id: 'rw1', ref: 'W1', title: '主助理 → 磁力片动画', status: 'queued', statusLabel: '排队中', age: '1m', openable: true },
+        ],
+      },
+    };
+
+    const TIER = { ask: 0, failed: 1, running: 2, queued: 3, done: 4 };
+    const state = {
+      scene: 'delegation',
+      theme: 'dark',
+      open: true,
+      opener: 'press',
+      openSteerId: null,
+      steerMode: 'steer',
+      hoverOpenTimer: null,
+      hoverCloseTimer: null,
+      toastTimer: null,
+    };
+
+    const pillEl = document.getElementById('dock-pill');
+    const popoverEl = document.getElementById('dock-popover');
+    const readonlyEl = document.getElementById('dock-readonly');
+    const listEl = document.getElementById('dock-list');
+    const toastEl = document.getElementById('toast');
+
+    function glyphOf(status) {
+      if (status === 'waiting_approval' || status === 'awaiting-answer') return 'ask';
+      if (status === 'failed') return 'failed';
+      if (status === 'running') return 'running';
+      if (status === 'done') return 'done';
+      return 'queued';
+    }
+
+    function pillGlyphOf(scene) {
+      let best = 'done';
+      if (scene.approvals > 0) return 'ask';
+      for (const item of [...scene.tasks, ...scene.works]) {
+        const g = glyphOf(item.status);
+        if (TIER[g] < TIER[best]) best = g;
+      }
+      return best;
+    }
+
+    function makeGlyphEl(glyph, chip) {
+      if (glyph === 'running' && chip) {
+        const grid = document.createElement('span');
+        grid.className = 'omx-worker-dock-dot-grid';
+        grid.setAttribute('aria-hidden', 'true');
+        for (let i = 0; i < 9; i++) {
+          grid.appendChild(document.createElement('span'));
+        }
+        return grid;
+      }
+      const wrap = document.createElement('span');
+      wrap.className = 'omx-worker-dock-glyph';
+      wrap.setAttribute('aria-hidden', 'true');
+      const dot = document.createElement('span');
+      dot.className = 'omx-worker-dock-dot';
+      dot.dataset.glyph = glyph;
+      wrap.appendChild(dot);
+      return wrap;
+    }
+
+    function showToast(text) {
+      toastEl.textContent = text;
+      toastEl.hidden = false;
+      clearTimeout(state.toastTimer);
+      state.toastTimer = setTimeout(() => { toastEl.hidden = true; }, 1800);
+    }
+
+    function updateScrollFade() {
+      const top = listEl.scrollTop > 1;
+      const bottom = listEl.scrollTop + listEl.clientHeight < listEl.scrollHeight - 1;
+      listEl.dataset.scrollFade = top && bottom ? 'both' : top ? 'top' : bottom ? 'bottom' : 'none';
+    }
+
+    function positionPopover() {
+      if (!state.open) return;
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const width = Math.min(480, Math.max(280, vw - 16));
+      const rect = pillEl.getBoundingClientRect();
+      const centerX = rect.left + rect.width / 2;
+      const left = Math.max(8, Math.min(Math.round(centerX - width / 2), vw - width - 8));
+      const anchorTop = rect.top > 0 ? rect.top : vh - 120;
+      const maxHeight = Math.min(340, Math.floor(vh * 0.55), Math.max(120, anchorTop - 16));
+      popoverEl.style.setProperty('--omx-pop-width', `${width}px`);
+      popoverEl.style.setProperty('--omx-pop-left', `${left}px`);
+      popoverEl.style.setProperty('--omx-pop-max-height', `${maxHeight}px`);
+      const measured = popoverEl.offsetHeight || Math.min(maxHeight, 240);
+      const top = Math.max(8, Math.min(anchorTop - measured - 8, vh - measured - 8));
+      popoverEl.style.setProperty('--omx-pop-top', `${top}px`);
+      updateScrollFade();
+    }
+
+    function buildRow(item, kind, readOnly) {
+      const row = document.createElement('div');
+      row.className = 'omx-worker-row';
+      row.dataset.workerRowId = item.id;
+      const hasActions = kind === 'task' || true;
+      row.dataset.hasActions = hasActions ? 'true' : 'false';
+      const followUpOpen = kind === 'task' && state.openSteerId === item.id;
+      row.dataset.actionsVisible = followUpOpen ? 'true' : 'false';
+
+      const main = document.createElement(item.openable ? 'button' : 'div');
+      main.className = item.openable ? 'omx-worker-row-main omx-worker-row-open' : 'omx-worker-row-main';
+      if (item.openable) {
+        main.type = 'button';
+        main.setAttribute('aria-label', `打开会话 ${item.title}`);
+        main.addEventListener('click', () => {
+          showToast(`打开会话 ${item.title}`);
+        });
+      }
+
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'omx-worker-row-icon';
+      iconWrap.appendChild(makeGlyphEl(glyphOf(item.status), false));
+      main.appendChild(iconWrap);
+
+      const body = document.createElement('span');
+      body.className = 'omx-worker-row-body';
+
+      const head = document.createElement('span');
+      head.className = 'omx-worker-row-head';
+      if (item.ref) {
+        const ref = document.createElement('span');
+        ref.className = 'omx-worker-ref';
+        ref.textContent = `#${item.ref}`;
+        head.appendChild(ref);
+      }
+      const title = document.createElement('span');
+      title.className = 'omx-task-name';
+      title.textContent = item.title;
+      title.title = item.title;
+      head.appendChild(title);
+
+      const age = document.createElement('span');
+      age.className = 'omx-worker-age';
+      age.textContent = item.age;
+      head.appendChild(age);
+      body.appendChild(head);
+
+      const showDetail = item.status !== 'running' || item.model || item.tool;
+      if (showDetail) {
+        const detail = document.createElement('span');
+        detail.className = 'omx-worker-row-detail';
+        if (item.status !== 'running') {
+          const st = document.createElement('span');
+          st.textContent = item.statusLabel;
+          if (item.urgent) st.dataset.urgent = 'true';
+          detail.appendChild(st);
+        }
+        if (item.model) {
+          const model = document.createElement('span');
+          model.className = 'omx-worker-model-tag';
+          model.textContent = item.model;
+          detail.appendChild(model);
+        }
+        if (item.tool) {
+          const tool = document.createElement('span');
+          tool.textContent = item.tool;
+          detail.appendChild(tool);
+        }
+        body.appendChild(detail);
+      }
+
+      main.appendChild(body);
+      const line = document.createElement('div');
+      line.className = 'omx-worker-row-line';
+      line.appendChild(main);
+      const actions = document.createElement('div');
+      line.appendChild(actions);
+      row.appendChild(line);
+      actions.className = 'omx-worker-row-actions';
+      actions.addEventListener('click', (e) => e.stopPropagation());
+
+      if (kind === 'task') {
+        const steerBtn = document.createElement('button');
+        steerBtn.type = 'button';
+        steerBtn.className = 'omx-worker-action-btn';
+        steerBtn.textContent = '插话';
+        steerBtn.disabled = readOnly;
+        steerBtn.setAttribute('aria-expanded', followUpOpen ? 'true' : 'false');
+        steerBtn.addEventListener('click', () => {
+          state.opener = 'press';
+          state.openSteerId = state.openSteerId === item.id ? null : item.id;
+          render();
+          if (state.openSteerId === item.id) {
+            listEl.querySelector('.omx-followup-input')?.focus();
+          }
+        });
+        actions.appendChild(steerBtn);
+
+        const stopBtn = document.createElement('button');
+        stopBtn.type = 'button';
+        stopBtn.className = 'omx-worker-action-btn omx-worker-action-danger';
+        stopBtn.disabled = readOnly;
+        stopBtn.textContent = '停止任务';
+        stopBtn.addEventListener('click', () => showToast(`已停止 ${item.title}`));
+        actions.appendChild(stopBtn);
+      } else {
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'omx-worker-action-btn omx-worker-action-danger';
+        cancelBtn.disabled = readOnly;
+        cancelBtn.textContent = '取消工单';
+        cancelBtn.addEventListener('click', () => showToast(`已取消 ${item.title}`));
+        actions.appendChild(cancelBtn);
+      }
+
+      if (followUpOpen) {
+        const fu = document.createElement('div');
+        fu.className = 'omx-worker-row-followup';
+        const modes = document.createElement('div');
+        modes.className = 'omx-send-modes';
+        for (const [m, label] of [['queue', '排队'], ['steer', '纠偏'], ['interrupt', '打断']]) {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'omx-send-mode-chip';
+          chip.textContent = label;
+          chip.setAttribute('aria-pressed', state.steerMode === m ? 'true' : 'false');
+          chip.addEventListener('click', () => {
+            state.steerMode = m;
+            render();
+          });
+          modes.appendChild(chip);
+        }
+        fu.appendChild(modes);
+
+        const frow = document.createElement('div');
+        frow.className = 'omx-followup-row';
+        const input = document.createElement('input');
+        input.className = 'omx-followup-input';
+        input.placeholder = '输入追问或纠偏指令';
+        const send = document.createElement('button');
+        send.type = 'button';
+        send.className = 'omx-followup-send';
+        send.textContent = state.steerMode === 'interrupt' ? '打断转向' : '发送';
+        send.addEventListener('click', () => {
+          showToast(`已发送 ${input.value || '指令'}`);
+          state.openSteerId = null;
+          render();
+        });
+        frow.appendChild(input);
+        frow.appendChild(send);
+        fu.appendChild(frow);
+        row.appendChild(fu);
+      }
+
+      return row;
+    }
+
+    function render() {
+      const scene = SCENES[state.scene];
+      const runningCount = scene.tasks.length + scene.works.length;
+      const pillGlyph = pillGlyphOf(scene);
+
+      pillEl.innerHTML = '';
+      pillEl.appendChild(makeGlyphEl(pillGlyph, true));
+      if (scene.approvals > 0) {
+        const appr = document.createElement('span');
+        appr.className = 'omx-worker-dock-approvals';
+        appr.textContent = `${scene.approvals} 项待审批`;
+        pillEl.appendChild(appr);
+      }
+      if (runningCount > 0) {
+        const run = document.createElement('span');
+        run.className = 'omx-worker-dock-running';
+        run.textContent = `${runningCount} 个运行中`;
+        pillEl.appendChild(run);
+      }
+      const chev = document.createElement('span');
+      chev.className = 'omx-worker-dock-chevron';
+      chev.dataset.expanded = state.open ? 'true' : 'false';
+      chev.setAttribute('aria-hidden', 'true');
+      chev.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4 10L8 6L12 10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      pillEl.appendChild(chev);
+      pillEl.setAttribute('aria-expanded', state.open ? 'true' : 'false');
+
+      popoverEl.hidden = !state.open;
+      if (state.opener) popoverEl.dataset.opener = state.opener;
+      else delete popoverEl.dataset.opener;
+      readonlyEl.hidden = !scene.readOnly;
+      listEl.innerHTML = '';
+
+      for (const task of scene.tasks) {
+        listEl.appendChild(buildRow(task, 'task', scene.readOnly));
+      }
+      if (scene.tasks.length > 0 && scene.works.length > 0) {
+        const groupLabel = document.createElement('div');
+        groupLabel.className = 'omx-worker-dock-group-label';
+        groupLabel.setAttribute('aria-hidden', 'true');
+        groupLabel.textContent = '协作委派';
+        listEl.appendChild(groupLabel);
+      }
+      for (const work of scene.works) {
+        listEl.appendChild(buildRow(work, 'work', scene.readOnly));
+      }
+
+      if (state.open) {
+        requestAnimationFrame(positionPopover);
+      }
+    }
+
+    function clearTimers() {
+      clearTimeout(state.hoverOpenTimer);
+      clearTimeout(state.hoverCloseTimer);
+      state.hoverOpenTimer = null;
+      state.hoverCloseTimer = null;
+    }
+
+    pillEl.addEventListener('pointerenter', (e) => {
+      if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
+      clearTimeout(state.hoverCloseTimer);
+      if (state.open || state.hoverOpenTimer) return;
+      state.hoverOpenTimer = setTimeout(() => {
+        state.hoverOpenTimer = null;
+        state.opener = 'hover';
+        state.open = true;
+        render();
+      }, 150);
+    });
+
+    function scheduleClose() {
+      if (state.opener !== 'hover') return;
+      clearTimeout(state.hoverOpenTimer);
+      state.hoverOpenTimer = null;
+      clearTimeout(state.hoverCloseTimer);
+      state.hoverCloseTimer = setTimeout(() => {
+        state.hoverCloseTimer = null;
+        state.open = false;
+        state.opener = null;
+        render();
+      }, 240);
+    }
+
+    pillEl.addEventListener('pointerleave', scheduleClose);
+    popoverEl.addEventListener('pointerenter', () => {
+      clearTimeout(state.hoverCloseTimer);
+      state.hoverCloseTimer = null;
+    });
+    popoverEl.addEventListener('pointerleave', scheduleClose);
+
+    pillEl.addEventListener('click', (e) => {
+      clearTimers();
+      if (state.open && state.opener === 'hover' && e.detail > 0) {
+        state.opener = 'press';
+        return;
+      }
+      state.open = !state.open;
+      state.opener = state.open ? (e.detail === 0 ? 'key' : 'press') : null;
+      if (!state.open) state.openSteerId = null;
+      render();
+    });
+
+    pillEl.addEventListener('keydown', (e) => {
+      if (state.open && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault();
+        listEl.querySelector('.omx-worker-row-open')?.focus();
+      }
+    });
+
+    listEl.addEventListener('scroll', updateScrollFade);
+    listEl.addEventListener('keydown', (e) => {
+      if (e.target.closest('.omx-worker-row-followup')) return;
+      const items = [...listEl.querySelectorAll('.omx-worker-row-open')];
+      const idx = items.indexOf(document.activeElement);
+      if (idx === -1) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        items[Math.min(items.length - 1, idx + 1)]?.focus();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (idx === 0) pillEl.focus();
+        else items[idx - 1]?.focus();
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        items[0]?.focus();
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        items[items.length - 1]?.focus();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (!state.open || e.key !== 'Escape') return;
+      if (state.openSteerId && document.activeElement?.closest('.omx-worker-row-followup')) {
+        e.preventDefault();
+        state.openSteerId = null;
+        render();
+        return;
+      }
+      e.preventDefault();
+      state.open = false;
+      state.openSteerId = null;
+      state.opener = null;
+      render();
+      pillEl.focus();
+    });
+
+    document.addEventListener('pointerdown', (e) => {
+      if (!state.open) return;
+      if (popoverEl.contains(e.target) || pillEl.contains(e.target)) return;
+      state.open = false;
+      state.openSteerId = null;
+      state.opener = null;
+      render();
+    });
+
+    window.addEventListener('resize', positionPopover);
+
+    document.querySelectorAll('[data-scene]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.scene = btn.dataset.scene;
+        state.open = true;
+        state.opener = 'press';
+        state.openSteerId = null;
+        document.querySelectorAll('[data-scene]').forEach((el) => {
+          el.setAttribute('aria-pressed', el === btn ? 'true' : 'false');
+        });
+        render();
+      });
+    });
+
+    document.querySelectorAll('[data-theme-btn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.theme = btn.dataset.themeBtn;
+        document.documentElement.dataset.theme = state.theme;
+        document.querySelectorAll('[data-theme-btn]').forEach((el) => {
+          el.setAttribute('aria-pressed', el === btn ? 'true' : 'false');
+        });
+        requestAnimationFrame(positionPopover);
+      });
+    });
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('theme') === 'light' || params.get('theme') === 'dark') {
+      state.theme = params.get('theme');
+      document.documentElement.dataset.theme = state.theme;
+      document.querySelectorAll('[data-theme-btn]').forEach((el) => {
+        el.setAttribute('aria-pressed', el.dataset.themeBtn === state.theme ? 'true' : 'false');
+      });
+    }
+    if (params.get('scene') && SCENES[params.get('scene')]) {
+      state.scene = params.get('scene');
+      document.querySelectorAll('[data-scene]').forEach((el) => {
+        el.setAttribute('aria-pressed', el.dataset.scene === state.scene ? 'true' : 'false');
+      });
+    }
+
+    render();
+  </script>
+</body>
+</html>

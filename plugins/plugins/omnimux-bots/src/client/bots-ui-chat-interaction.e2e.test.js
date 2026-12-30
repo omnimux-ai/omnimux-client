@@ -510,34 +510,39 @@ test('PR 2: TaskActionDock gesture-hold freeze, >1 steer collapse, relative age,
   await h.act(async () => { h.container.querySelector('button[aria-label="下一条"]').click() })
   assert.match(h.container.textContent, /审批乙/)
 
-  // Open Worker Dock popover -> >1 active tasks collapse follow-up row behind '插话'
+  // Open Worker Dock popover -> active tasks sort by recency (乙 <1m before 甲 2m) and collapse follow-up behind '插话'
   await h.act(async () => { h.container.querySelector('.omx-worker-dock-pill').click() })
   await h.flush()
   const pop = h.dom.window.document.body.querySelector('.omx-worker-dock-popover')
   assert.ok(pop)
   assert.equal(pop.querySelector('input[placeholder="输入追问或纠偏指令"]'), null)
-  assert.match(pop.querySelector('.omx-worker-age')?.textContent ?? '', /2m/)
+  const ages = [...pop.querySelectorAll('.omx-worker-age')].map(el => el.textContent.trim())
+  assert.deepEqual(ages, ['<1m', '2m'])
   const steerBtn = [...pop.querySelectorAll('button')].find(b => b.textContent.trim() === '插话')
   assert.ok(steerBtn)
   await h.act(async () => { steerBtn.click() })
   assert.ok(pop.querySelector('input[placeholder="输入追问或纠偏指令"]'))
 
-  // Gesture-hold freeze keeps initial task order while hovered
+  // Gesture-hold freeze keeps initial task order while hovered even when 任务甲 becomes newer
   await h.act(async () => { pop.dispatchEvent(new h.dom.window.MouseEvent('mouseover', { bubbles: true })) })
-  const reorderedTasks = [initialTasks[1], initialTasks[0]]
+  const reorderedTasks = [
+    { ...initialTasks[0], updatedAt: now - 1_000 },
+    initialTasks[1],
+  ]
   await h.act(async () => { renderDock(makeSnap(reorderedTasks, approvals)) })
   await h.flush()
   const namesWhileHeld = [...pop.querySelectorAll('.omx-worker-row-compact .omx-task-name')].map(el => el.textContent.trim())
-  assert.deepEqual(namesWhileHeld, ['任务甲', '任务乙'])
+  assert.deepEqual(namesWhileHeld, ['任务乙', '任务甲'])
 
-  // Closing and reopening popover resets gesture-hold flags and flushes live order
-  await h.act(async () => { pop.querySelector('button[aria-label="关闭"]').click() })
+  // Closing via pill toggle and reopening resets gesture-hold flags and flushes live order
+  await h.act(async () => { h.container.querySelector('.omx-worker-dock-pill').click() })
   await h.flush()
+  assert.equal(h.dom.window.document.body.querySelector('.omx-worker-dock-popover'), null)
   await h.act(async () => { h.container.querySelector('.omx-worker-dock-pill').click() })
   await h.flush()
   const reopenedPop = h.dom.window.document.body.querySelector('.omx-worker-dock-popover')
   const namesAfterReopen = [...reopenedPop.querySelectorAll('.omx-worker-row-compact .omx-task-name')].map(el => el.textContent.trim())
-  assert.deepEqual(namesAfterReopen, ['任务乙', '任务甲'])
+  assert.deepEqual(namesAfterReopen, ['任务甲', '任务乙'])
 
   // Quiet ghost TaskHeaderBar pill when urgentCount === 0
   const quietSnap = makeSnap(initialTasks, [])

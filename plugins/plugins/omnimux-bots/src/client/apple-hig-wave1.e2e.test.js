@@ -953,13 +953,17 @@ test('Wave 1: styles.css and locales enforce DESIGN.md v3.0 material, corner-sha
     '.omx-mention-popover',
     '.omx-mem-move-menu',
     '.omx-attention-popover',
-    '.omx-worker-dock-popover',
     '.omx-waiting-popover',
   ]
   for (const sel of popoverSelectors) {
     const re = new RegExp(`${sel.replace('.', '\\.')}\\s*\\{[^}]*background:\\s*var\\(--dsw-specific-menu,\\s*var\\(--dsw-alias-bg-layer-2\\)\\)`, 's')
     assert.match(css, re, `${sel} must use --dsw-specific-menu with --dsw-alias-bg-layer-2 fallback`)
   }
+  assert.match(
+    css,
+    /\.omx-worker-dock-popover\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2,\s*var\(--dsw-alias-bg-base\)\)/s,
+    '.omx-worker-dock-popover must use opaque --dsw-alias-bg-layer-2 with --dsw-alias-bg-base fallback',
+  )
   assert.match(css, /\.omx-bot-section-toggle\s*\{[^}]*min-height:\s*28px;/s)
   assert.match(css, /\.omx-bot-swatch::after\s*\{[^}]*inset:\s*-6px;/s)
   assert.match(css, /\.omx-bot-ctx-swatch::after\s*\{[^}]*inset:\s*-6px;/s)
