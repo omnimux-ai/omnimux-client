@@ -581,6 +581,29 @@ test('captureLiveChannelSnapshot clears stale .sig on 404 and rejects concurrent
   )
   // Valid snapshot written earlier must stay intact when concurrent drift throws.
   assert.equal(readFileSync(staleV2Path, 'utf8'), validV2)
+
+  const driftedV1 = JSON.stringify({ version: '2.0.44', channel: 'beta', sha256: {} })
+  const mockV1ChannelDrift = async url => {
+    const parsed = new URL(url)
+    if (parsed.pathname === '/api/desktop/v2/stable.json') {
+      return new Response(validV2, { status: 200 })
+    }
+    if (parsed.pathname === '/api/desktop/version-stable.json') {
+      return new Response(driftedV1, { status: 200 })
+    }
+    return new Response('missing', { status: 404 })
+  }
+  await assert.rejects(
+    () => captureLiveChannelSnapshot({
+      ledgerDir,
+      channel: 'stable',
+      baseUrl: 'https://dl.omnimux.ai',
+      liveManifest: { version: '2.0.44', channel: 'stable' },
+      fetchImpl: mockV1ChannelDrift,
+    }),
+    /snapshot v1 version\/channel drift/,
+  )
+  assert.equal(readFileSync(staleV2Path, 'utf8'), validV2)
 })
 
 test('executePlan rejects unsigned promote plans with leftover .sig files', async () => {
@@ -671,18 +694,16 @@ test('executePlan live lifecycle enforces single-use approvalHash replay protect
       env: mockEnv,
     })).ok, true)
 
-    // Pre-upload R2 failure releases the marker so a clean retry succeeds.
+    // Transient PUT failure on attempt 1 is retried in-process by r2-dist-sync and succeeds.
     mock.uploadLog.length = 0
     mock.purgeLog.length = 0
     mock.setFailPutOnceKey('api/desktop/v2/beta.json')
-    const failEnv = Object.assign({}, mockEnv, { OMNIMUX_TEST_NOOP: '1' })
-    // r2-dist-sync retries PUT up to 3 times; failPutOnceKey only fails attempt 1, so retry succeeds in-process.
     const betaExec = await executePlan({
       planPath: betaPlan.planPath,
       confirmHumanApproval: betaPlan.plan.approvalHash,
       dryRun: false,
       ledgerDir,
-      env: failEnv,
+      env: mockEnv,
     })
     assert.equal(betaExec.ok, true)
     const betaUploadedKeys = mock.uploadLog.map(item => item.key)
@@ -726,7 +747,8 @@ test('executePlan live lifecycle enforces single-use approvalHash replay protect
       requireSignature: true,
       ledgerDir,
     })
-    // Simulate purge failure after R2 upload succeeded: marker must lock as partial-executed and block blind replay.
+    // Simulate purge failure after R2 upload succeeded: marker must lock as partial-executed and surface recovery guidance.
+    const expectedRecovery = 'node app/scripts/cf-purge-cache.mjs --version 2.0.45'
     mock.setFailPurgeStatus(500)
     await assert.rejects(
       () => executePlan({
@@ -736,12 +758,19 @@ test('executePlan live lifecycle enforces single-use approvalHash replay protect
         ledgerDir,
         env: mockEnv,
       }),
-      /cf-purge-cache\.mjs/,
+      error => /cf-purge-cache\.mjs/.test(String(error?.message))
+        && String(error?.message).includes('partial-executed')
+        && String(error?.message).includes(expectedRecovery),
     )
     const partialMarker = JSON.parse(readFileSync(join(ledgerDir, 'audit', 'executed', `${stablePlan.plan.approvalHash}.json`), 'utf8'))
     assert.equal(partialMarker.status, 'partial-executed')
     assert.equal(partialMarker.r2Uploaded, true)
     assert.equal(partialMarker.purgeFailed, true)
+    assert.equal(partialMarker.purgePending, true)
+    assert.equal(partialMarker.recoveryCommand, expectedRecovery)
+    const channelState = JSON.parse(readFileSync(join(ledgerDir, 'channels', 'stable', 'state.json'), 'utf8'))
+    assert.equal(channelState.activeVersion, '2.0.45')
+    assert.equal(channelState.purgePending, true)
     await assert.rejects(
       () => executePlan({
         planPath: stablePlan.planPath,
@@ -750,7 +779,7 @@ test('executePlan live lifecycle enforces single-use approvalHash replay protect
         ledgerDir,
         env: mockEnv,
       }),
-      /partial-executed/,
+      error => /partial-executed/.test(String(error?.message)) && String(error?.message).includes(expectedRecovery),
     )
     mock.setFailPurgeStatus(0)
 
@@ -858,4 +887,25 @@ test('executePlan live lifecycle enforces single-use approvalHash replay protect
   } finally {
     await mock.close()
   }
+})
+
+test('executePlan reports file and line context for corrupted audit events.jsonl', async () => {
+  const ledgerDir = makeTmp('omnimux-ctl-bad-audit-')
+  const artifactsDir = makeArtifacts('2.0.45', 'bad-audit')
+  registerCandidate({ version: '2.0.45', dir: artifactsDir, ledgerDir })
+  assert.equal((await qualifyCandidate({ version: '2.0.45', ledgerDir })).ok, true)
+  const planRes = await planPromote({ version: '2.0.45', channel: 'beta', offline: true, ledgerDir })
+  const auditPath = join(ledgerDir, 'audit', 'events.jsonl')
+  const existing = readFileSync(auditPath, 'utf8')
+  const corruptedLine = existing.trimEnd().split(/\r?\n/u).length + 1
+  writeFileSync(auditPath, `${existing}{not-valid-json\n`, 'utf8')
+  await assert.rejects(
+    () => executePlan({
+      planPath: planRes.planPath,
+      confirmHumanApproval: planRes.plan.approvalHash,
+      dryRun: true,
+      ledgerDir,
+    }),
+    new RegExp(`corrupted audit log entry in .*events\\.jsonl:${String(corruptedLine)}`),
+  )
 })

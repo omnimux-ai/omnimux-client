@@ -64,7 +64,14 @@ export function resolveCloudflareApiBaseUrl(rawOverride = process.env.CLOUDFLARE
   if (!isOfficial && !isLoopback) {
     throw new Error('CLOUDFLARE_API_BASE_URL must target https://api.cloudflare.com or loopback http://127.0.0.1 / http://localhost')
   }
-  return trimmed.replace(/\/+$/u, '')
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error('CLOUDFLARE_API_BASE_URL must not include credentials, query parameters, or fragments')
+  }
+  const normalizedPath = parsed.pathname.replace(/\/+$/u, '')
+  if (normalizedPath !== '/client/v4') {
+    throw new Error('CLOUDFLARE_API_BASE_URL pathname must be /client/v4')
+  }
+  return `${parsed.origin}${normalizedPath}`
 }
 
 async function cloudflare(token, path, init) {

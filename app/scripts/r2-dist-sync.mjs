@@ -33,36 +33,15 @@ import {
   fetchLiveManifest,
   parseVersion,
 } from './verify-version-advance.mjs'
+import { resolveCloudflareApiBaseUrl } from './cf-purge-cache.mjs'
 import { parseSignatureEnvelope, signManifestBytes, verifyManifestBytes } from './sign-release-manifest.mjs'
+
+export { resolveCloudflareApiBaseUrl }
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID
 const BUCKET_NAME = process.env.CLOUDFLARE_R2_BUCKET || 'omnimux-dist'
 const CDN_BASE_URL = process.env.OMNIMUX_DIST_BASE_URL || 'https://dl.omnimux.ai'
-
-const DEFAULT_CLOUDFLARE_API_BASE_URL = 'https://api.cloudflare.com/client/v4'
-
-/**
- * Allow overriding the Cloudflare API origin strictly with loopback HTTP servers
- * for offline subprocess verification; reject all other origins so bearer tokens
- * cannot be redirected to untrusted hosts.
- */
-export function resolveCloudflareApiBaseUrl(rawOverride = process.env.CLOUDFLARE_API_BASE_URL) {
-  const trimmed = typeof rawOverride === 'string' ? rawOverride.trim() : ''
-  if (!trimmed) return DEFAULT_CLOUDFLARE_API_BASE_URL
-  let parsed
-  try {
-    parsed = new URL(trimmed)
-  } catch (cause) {
-    throw new Error(`CLOUDFLARE_API_BASE_URL is not a valid URL: ${trimmed}`, { cause })
-  }
-  const isOfficial = parsed.protocol === 'https:' && parsed.hostname === 'api.cloudflare.com'
-  const isLoopback = parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')
-  if (!isOfficial && !isLoopback) {
-    throw new Error('CLOUDFLARE_API_BASE_URL must target https://api.cloudflare.com or loopback http://127.0.0.1 / http://localhost')
-  }
-  return trimmed.replace(/\/+$/u, '')
-}
 
 /**
  * Resolve the Cloudflare account ID from the environment.
