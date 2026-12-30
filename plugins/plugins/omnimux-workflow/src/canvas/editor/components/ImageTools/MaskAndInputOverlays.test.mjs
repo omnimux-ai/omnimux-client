@@ -344,15 +344,15 @@ test('ImageMaskEditorOverlay falls back to stage rect when initialSize is absent
       stroke() {},
     };
   };
-  let deferredOnLoad = null;
+  const imageLoads = [];
   const savedImageDesc = Object.getOwnPropertyDescriptor(globalThis, 'Image');
   class FakeImage {
     set src(_v) {
-      deferredOnLoad = () => {
+      imageLoads.push(() => {
         this.naturalWidth = 400;
         this.naturalHeight = 300;
         this.onload?.();
-      };
+      });
     }
   }
   globalThis.Image = FakeImage;
@@ -369,6 +369,7 @@ test('ImageMaskEditorOverlay falls back to stage rect when initialSize is absent
     useCanvasStore.setState({ catalogRuntime: makeEditCatalog() });
 
     let submitted = 0;
+    const errors = [];
     const host = document.getElementById('root');
     activeRoot = createRoot(host);
     await act(async () => {
@@ -381,7 +382,7 @@ test('ImageMaskEditorOverlay falls back to stage rect when initialSize is absent
             variant: 'erase',
             imageUrl: 'data:image/png;base64,AAAA',
             onSubmit: () => { submitted += 1; },
-            onError: () => {},
+            onError: (msg) => { errors.push(String(msg)); },
             onClose: () => {},
           }),
         ),
@@ -403,14 +404,23 @@ test('ImageMaskEditorOverlay falls back to stage rect when initialSize is absent
     const submitBtn = host.querySelector('[data-image-mask-panel="erase"] .wf-imgtool-btn--square');
     assert.equal(submitBtn.disabled, false);
 
+    const loadsBeforeSubmit = imageLoads.length;
     await act(async () => { submitBtn.click(); });
-    // Unmount before compositing completes, then trigger deferred image load
+    // Flush microtasks until compositing creates its Image instance (if any)
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const compositeLoad = imageLoads.length > loadsBeforeSubmit ? imageLoads.at(-1) : null;
+    assert.ok(compositeLoad, 'compositing must start an image load before unmount');
+    // Unmount before compositing completes, then resolve deferred image load
     await act(async () => {
       activeRoot.unmount();
       activeRoot = null;
     });
-    await act(async () => { deferredOnLoad?.(); });
+    await act(async () => { compositeLoad(); });
     assert.equal(submitted, 0, 'unmounted compositing must not invoke onSubmit');
+    assert.equal(errors.length, 0, 'unmounted compositing must not invoke onError');
   } finally {
     if (savedImageDesc) Object.defineProperty(globalThis, 'Image', savedImageDesc);
     else delete globalThis.Image;

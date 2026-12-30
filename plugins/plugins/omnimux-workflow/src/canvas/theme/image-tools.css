@@ -2010,7 +2010,7 @@
   overflow: hidden;
 }
 
-.wf-imgtool-watermark-inline-bar {
+.wf-imgtool-inline-capsule.wf-imgtool-watermark-inline-bar {
   gap: 8px;
   padding: 6px 10px;
 }
@@ -2097,7 +2097,7 @@
   outline-offset: 2px;
 }
 
-.wf-imgtool-inline-wrap-bar {
+.wf-imgtool-inline-capsule.wf-imgtool-inline-wrap-bar {
   border-radius: 20px;
   flex-wrap: wrap;
   justify-content: center;
