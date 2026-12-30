@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadAllPluginSurfaces } from './agent-tools-suite/loader.mjs';
+import { loadAllPluginSurfaces, mountPluginSurface } from './agent-tools-suite/loader.mjs';
 import { validateToolContract } from './agent-tools-suite/schema-lint.mjs';
 import { isBareOpaqueValidationError, testEnumBranches, testToolExecution } from './agent-tools-suite/execution-guard.mjs';
 import { testToolSecurity } from './agent-tools-suite/security-guard.mjs';
@@ -23,7 +23,6 @@ import {
   validateBaseline,
 } from './agent-tools-suite/budget.mjs';
 import { createMockToolContext } from './agent-tools-suite/mock-context.mjs';
-import { apply as applyOmnimux } from '../plugins/omnimux/src/index.js';
 import {
   resetCurrentSnapshotResolver,
   resolveReadOnlySnapshot,
@@ -200,7 +199,10 @@ describe('DSH Agent Tools Unified Test Suite', async () => {
     const ctxA = createMockToolContext();
     const ctxB = createMockToolContext();
     try {
-      await applyOmnimux(ctxA, { catalog: { remote: false, bundledDir: dirA }, apps: { remote: false }, tool: true });
+      await mountPluginSurface('omnimux', {
+        ctx: ctxA,
+        config: { catalog: { remote: false, bundledDir: dirA }, apps: { remote: false }, tool: true },
+      });
       const textEnumA = ctxA.tools.get('omnimux_text_complete').parameters.properties.model.enum;
       assert.equal(textEnumA[0], 'synthetic-v2-alpha');
       assert.equal(textEnumA.includes(retiredId), false);
@@ -227,7 +229,10 @@ describe('DSH Agent Tools Unified Test Suite', async () => {
       assert.equal(textEnumB.includes('synthetic-v2-alpha'), false);
       assert.equal(textEnumB.includes(retiredId), false);
 
-      await applyOmnimux(ctxB, { catalog: { remote: false, bundledDir: dirB }, apps: { remote: false }, tool: true });
+      await mountPluginSurface('omnimux', {
+        ctx: ctxB,
+        config: { catalog: { remote: false, bundledDir: dirB }, apps: { remote: false }, tool: true },
+      });
       const listB = await ctxB.tools.get('omnimux_models_list').execute({ operation: 'vision_chat' }, ctxB);
       assert.equal(listB.models.some((m) => m.id === 'synthetic-v2-beta'), true);
       assert.equal(listB.models.some((m) => m.id === 'synthetic-v2-alpha'), false);

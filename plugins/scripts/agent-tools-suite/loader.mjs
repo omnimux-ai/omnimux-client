@@ -119,6 +119,37 @@ function extractStaticTools(pluginDir) {
 }
 
 /**
+ * 动态挂载单个插件到指定隔离测试上下文（供回归测试复用，避免测试文件直接导入插件 apply 入口）。
+ * @param {string} pluginName
+ * @param {{ rootDir?: string, config?: object, ctx?: object }} [options]
+ */
+export async function mountPluginSurface(pluginName, {
+  rootDir = DEFAULT_PLUGINS_WORKSPACE,
+  config = { catalog: { remote: false }, apps: { remote: false }, tool: true },
+  ctx = createMockToolContext(),
+} = {}) {
+  if (typeof pluginName !== 'string' || !/^[a-z0-9._-]+$/i.test(pluginName)) {
+    throw new Error(`Invalid plugin name: ${String(pluginName)}`);
+  }
+  const pluginDir = join(rootDir, 'plugins', pluginName);
+  const pkgEntry = packageEntry(pluginDir);
+  const candidates = [...new Set([
+    pkgEntry,
+    join(pluginDir, 'src/index.js'),
+    join(pluginDir, 'src/tools.js'),
+  ].filter(Boolean))];
+  for (const entryFile of candidates) {
+    if (!existsSync(entryFile)) continue;
+    const mod = await import(pathToFileURL(entryFile).href);
+    if (typeof mod.apply === 'function') {
+      await mod.apply(ctx, config);
+      return { ctx, tools: ctx.tools };
+    }
+  }
+  throw new Error(`Plugin "${pluginName}" has no mountable apply() entry under ${pluginDir}`);
+}
+
+/**
  * 动态装配并加载工作区内全部插件导出的工具列表
  * @param {string} rootDir plugins 工作区根目录
  * @returns {Promise<Map<string, object>>} toolName -> ToolObject
