@@ -101,7 +101,7 @@ const appRow = (appId, name, createdAt, binding = {}) => ({
   workflowBinding: { workspaceId: `ws_${appId}`, nodes: [], edges: [], ...binding },
 })
 
-async function mountPage({ sidebar = null, t = (key) => zh[key] || key, projects = [] } = {}) {
+async function mountPage({ sidebar = null, openTabs, t = (key) => zh[key] || key, projects = [] } = {}) {
   const { JSDOM } = require('jsdom')
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' })
   const restoreDom = installPrimitiveDom(dom.window)
@@ -124,7 +124,7 @@ async function mountPage({ sidebar = null, t = (key) => zh[key] || key, projects
   const nativeSidebarRight = sidebar
     ? {
       mounted: { getSnapshot: () => sidebar.getSnapshot?.()?.sessionId || 'sess-1', subscribe: () => () => {} },
-      openTabs: { getSnapshot: () => [{ sessionId: sidebar.getSnapshot?.()?.sessionId || 'sess-1', tabId: 'native-app-tab-1', kind: 'omnimux-workflow:app' }] },
+      openTabs: { getSnapshot: () => (openTabs !== undefined ? openTabs : [{ sessionId: sidebar.getSnapshot?.()?.sessionId || 'sess-1', tabId: 'native-app-tab-1', kind: 'omnimux-workflow:app' }]) },
       active: () => undefined,
       isExpanded: () => true,
       openTab: (kind, opts) => sidebar.openTab?.({ type: kind, ...(opts?.params || {}) }, opts?.params?.scope),
@@ -317,8 +317,13 @@ test('清单损坏 → 真实空态（不抛异常、不伪造数据）；存储
 
 test('点卡片打开应用标签页，使用 native APP_TAB_ID 与 meta.appId', async () => {
   const opened = []
-  const sidebar = { openTab: (seed, scope) => opened.push({ seed, scope }), closeTab() {} }
-  const page = await mountPage({ sidebar, projects: [{ id: 'proj_1', title: '项目一', path: '/tmp/proj_1', pages: [{ id: 'page_1', title: '创作页 1', canvasWorkspaceId: 'ws_page_1' }] }] })
+  const focused = []
+  const sidebar = {
+    openTab: (seed, scope) => opened.push({ seed, scope }),
+    focus: (id) => focused.push(id),
+    closeTab() {},
+  }
+  const page = await mountPage({ sidebar, openTabs: [], projects: [{ id: 'proj_1', title: '项目一', path: '/tmp/proj_1', pages: [{ id: 'page_1', title: '创作页 1', canvasWorkspaceId: 'ws_page_1' }] }] })
   try {
     seedManifests([appRow('app_marketing', '营销短片', '2026-09-10T00:00:00.000Z')])
     await openAppsTab(page.act, page.container)
@@ -329,6 +334,17 @@ test('点卡片打开应用标签页，使用 native APP_TAB_ID 与 meta.appId',
     assert.equal(opened[0].seed.meta?.appId, 'app_marketing')
     assert.equal(opened[0].seed.title, '营销短片')
   } finally { await page.teardown() }
+
+  // 单页复用：已有打开中的 omnimux-workflow:app 标签时直接聚焦复用，不再新建第 2 个标签。
+  const reused = await mountPage({ sidebar, projects: [{ id: 'proj_1', title: '项目一', path: '/tmp/proj_1', pages: [{ id: 'page_1', title: '创作页 1', canvasWorkspaceId: 'ws_page_1' }] }] })
+  try {
+    seedManifests([appRow('app_marketing', '营销短片', '2026-09-10T00:00:00.000Z')])
+    await openAppsTab(reused.act, reused.container)
+    await reused.act(async () => cardEls(reused.container)[0].click())
+
+    assert.equal(opened.length, 1)
+    assert.deepEqual(focused, ['native-app-tab-1'])
+  } finally { await reused.teardown() }
 })
 
 test('卡片「更多」→ 删除先弹二次确认，取消后记录与卡片都保留', async () => {

@@ -205,6 +205,7 @@ test('live-channel + editor-session: background open-queued never calls wb.open 
   assert.equal(openedTabs.length, 1)
   assert.equal(openedTabs[0].sessionId, 'sess-b')
   assert.equal(openedTabs[0].kind, 'omnimux-clip:studio')
+  assert.equal(openedTabs[0].dedupeKey, 'sess-b:omnimux-clip:studio')
   assert.equal(openedTabs[0].params.meta.clip.projectId, 'proj-b-1')
   assert.equal(storage.consumeQueuedStudioProject('sess-b'), 'proj-b-1')
 
@@ -411,14 +412,110 @@ test('editor-session: selectStudioProject and new project do not snap back on ta
   assert.equal(session.getSnapshot().projectId, undefined)
 })
 
-test('Studio registration & OpenReel App source contracts enforce multi-tab isolation and cut global autosave', () => {
+test('editor-session: single-page A -> manual B -> external A (via metaRevision without requestId) auto-saves B and preserves conflict block', async (t) => {
+  const localStorage = makeStorage()
+  const sessionStorage = makeStorage()
+  const writtenHost = []
+  let activeId = null
+  let dirty = false
+  let hostRevisionById = new Map([['proj-a', 1], ['proj-b', 1]])
+  let failWriteCode = null
+  let metaRevision = 1
+  const win = {
+    document: { visibilityState: 'visible' },
+    localStorage,
+    sessionStorage,
+    setInterval,
+    clearInterval,
+    __omnimuxWorkbench: {
+      getCurrentSessionId: () => 'sess-a',
+      getActiveSurface: () => ({ sessionId: 'sess-a', tabId: 'omnimux-clip:studio', instanceId: 'tab-single', panelOpen: true }),
+    },
+  }
+  const storage = createClipPersistence(win)
+  storage.readHost = async (id) => ({ project: { id, name: id }, revision: hostRevisionById.get(id) ?? 1 })
+  storage.readLocal = async () => null
+  storage.writeLocal = async () => {}
+  storage.writeHost = async (record) => {
+    if (failWriteCode) {
+      const err = new Error(failWriteCode)
+      err.code = failWriteCode
+      throw err
+    }
+    const nextRev = (hostRevisionById.get(record.project.id) ?? 0) + 1
+    hostRevisionById.set(record.project.id, nextRev)
+    writtenHost.push({ id: record.project.id, revision: nextRev })
+    return { revision: nextRev }
+  }
+  let changeListener = null
+  const native = {
+    projectId: () => activeId,
+    capture: () => (activeId ? { project: { id: activeId, name: activeId }, fingerprint: `${activeId}:${dirty ? 'dirty' : 'clean'}`, media: {} } : null),
+    suspend() {},
+    welcome: async () => { activeId = null; dirty = false },
+    load: async (record) => { activeId = record.project.id; dirty = false },
+    subscribe: (fn) => { changeListener = fn; return () => { changeListener = null } },
+    subscribeContext: () => () => {},
+    isEditorReady: () => Boolean(activeId),
+  }
+  const session = createEditorSession({
+    storage,
+    native,
+    debounce: 60_000,
+    document: win.document,
+    workbench: () => win.__omnimuxWorkbench,
+  })
+  t.after(() => session.dispose())
+
+  let requestedProjectId = 'proj-a'
+  const detach = session.add({
+    id: 'entry-single',
+    tabId: 'omnimux-clip:studio',
+    mode: 'standalone',
+    sessionId: 'sess-a',
+    tabInstanceId: 'tab-single',
+    isVisible: () => true,
+    getStudioRequest: () => ({ projectId: requestedProjectId, key: `${requestedProjectId}#${metaRevision}` }),
+  })
+  t.after(detach)
+  await session.getWaiting()
+  assert.equal(session.getSnapshot().projectId, 'proj-a')
+
+  // Manual switch to proj-b without bumping metaRevision must NOT bounce back to proj-a.
+  assert.equal(session.selectStudioProject('proj-b'), true)
+  await session.getWaiting()
+  assert.equal(session.getSnapshot().projectId, 'proj-b')
+
+  // Mutate proj-b, then externally re-open proj-a without requestId (metaRevision bumps).
+  dirty = true
+  changeListener?.()
+  metaRevision = 2
+  requestedProjectId = 'proj-a'
+  session.reconcile()
+  await session.getWaiting()
+  assert.equal(writtenHost.some((item) => item.id === 'proj-b'), true, 'switching back to A must auto-save dirty B first')
+  assert.equal(session.getSnapshot().projectId, 'proj-a')
+
+  // If writeHost hits REVISION_CONFLICT during switch away, editor preserves conflict notice instead of dropping edits.
+  dirty = true
+  changeListener?.()
+  failWriteCode = 'REVISION_CONFLICT'
+  metaRevision = 3
+  requestedProjectId = 'proj-b'
+  session.reconcile()
+  await session.getWaiting()
+  assert.equal(session.getSnapshot().conflict, true)
+  assert.equal(session.getSnapshot().phase, 'blocked')
+})
+
+test('Studio registration & OpenReel App source contracts enforce single-page studio registration and cut global autosave', () => {
   const indexSrc = readFileSync(join(HERE, 'index.js'), 'utf8')
   const tabSrc = readFileSync(join(HERE, 'OpenReelStudioTab.jsx'), 'utf8')
   const appSrc = readFileSync(join(HERE, 'openreel/web/App.tsx'), 'utf8')
 
-  assert.doesNotMatch(indexSrc, /\bsingle:\s*true\b/)
-  assert.match(indexSrc, /\bmultiple:\s*true\b/)
-  assert.match(indexSrc, /\bdedupeKey:/)
+  assert.match(indexSrc, /\bsingle:\s*true\b/)
+  assert.doesNotMatch(indexSrc, /\bmultiple:\s*true\b/)
+  assert.doesNotMatch(indexSrc, /\bdedupeKey:/)
   assert.match(indexSrc, /registerNativeWorkbenchTab/)
   assert.match(indexSrc, /'tab\.scopeAll':\s*'全部'/)
   assert.doesNotMatch(indexSrc, /全部工程/)

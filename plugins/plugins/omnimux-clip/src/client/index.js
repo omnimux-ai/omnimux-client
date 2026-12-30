@@ -390,12 +390,7 @@ export function apply(ctx) {
       icon: renderClipIcon,
       order: 10,
       hidden: false,
-      multiple: true,
-      dedupeKey: (tab) => {
-        const projectId = tab?.meta?.clip?.projectId
-        if (typeof projectId === 'string' && projectId) return `clip:${projectId}`
-        return typeof tab?.id === 'string' && tab.id ? `tab:${tab.id}` : 'clip:new'
-      },
+      single: true,
       component: (props) => createElement(LazyOpenReelStudioTab, props),
     })
   }

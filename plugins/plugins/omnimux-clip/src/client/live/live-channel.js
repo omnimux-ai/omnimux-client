@@ -406,15 +406,14 @@ export function createLiveChannel({ session, storage, native, execute, window, s
       rememberHandledQueuedOpen(requestId)
       const wb = window.__omnimuxWorkbench
       if (clip.mode === 'standalone') {
-        const tabId = `omnimux-clip:studio:${clip.projectId}`
-        storage.rememberStudioProject?.(JSON.stringify([sessionId, tabId]), clip.projectId)
+        const dedupeKey = `${sessionId}:${STUDIO_TAB}`
         storage.rememberQueuedStudioProject?.(sessionId, clip.projectId)
         // Native sidebarRight.openTab always targets the mounted session; queue non-mounted opens until arrival.
         if (!isActiveSession) {
           wb?.queueBackgroundOpen?.({
             sessionId,
             kind: STUDIO_TAB,
-            dedupeKey: tabId,
+            dedupeKey,
             params: {
               title: clip.title || 'Clip',
               meta: { clip: { ...clip, requestId, sessionId } },
