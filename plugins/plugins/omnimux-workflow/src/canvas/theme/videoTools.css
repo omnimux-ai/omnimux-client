@@ -2719,22 +2719,21 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-/* 视频高清放大弹窗 */
-.wf-video-upscale-dialog {
-  width: min(520px, calc(100vw - 24px));
-  max-height: calc(100vh - 32px);
-  overflow: hidden;
-}
-
-.wf-video-upscale-body {
+/* 视频高清放大底部配置面板（挂载在新建 video_upscale 节点正下方 ConfigPanelShell，外壳卡片由 .wf-panel-shell__card 提供） */
+.wf-video-upscale-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  min-height: 0;
-  overflow-y: auto;
-  padding-right: 2px;
+  gap: 12px;
+  padding: 14px 16px;
+  width: 100%;
+  box-sizing: border-box;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
 }
 
+/* 共享源视频信息块（仍由 VideoRetimeModal 复用，待其迁移完成后再移除） */
 .wf-video-upscale-source {
   display: flex;
   align-items: center;
@@ -2784,10 +2783,74 @@
   font-variant-numeric: tabular-nums;
 }
 
-.wf-video-upscale-section {
+.wf-video-upscale-panel__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wf-video-upscale-panel__title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.wf-video-upscale-panel__rows {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+}
+
+.wf-video-upscale-panel__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.wf-video-upscale-panel__label {
+  flex: 0 0 116px;
+  padding-top: 7px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.wf-video-upscale-panel__select {
+  flex: 1 1 200px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 28px 0 10px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-card-fill, var(--dsw-alias-bg-module-platform));
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+}
+
+.wf-video-upscale-panel__select:focus-visible {
+  outline: 2px solid var(--omnimux-accent-ring, var(--dsw-alias-brand-primary));
+  outline-offset: 2px;
+}
+
+.wf-video-upscale-panel__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+
+.wf-video-upscale-panel__submit {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .wf-video-upscale-input {
@@ -2814,29 +2877,29 @@
 }
 
 .wf-video-upscale-banner {
-  padding: 12px 14px;
+  padding: 10px 12px;
   border-radius: 10px;
   background: var(--dsw-alias-interactive-bg-hover-danger, var(--dsw-alias-bg-module-platform));
   color: var(--dsw-alias-state-error-primary, var(--dsw-alias-label-primary));
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .wf-video-upscale-note {
   font-size: 12px;
   line-height: 16px;
   color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 480px) {
-  .wf-video-upscale-footer {
-    flex-direction: column;
-    align-items: stretch;
+  .wf-video-upscale-panel {
+    padding: 12px;
   }
 
-  .wf-video-upscale-footer .wf-video-tools-footer-right {
-    margin-left: 0;
-    justify-content: flex-end;
+  .wf-video-upscale-panel__label {
+    flex-basis: 100%;
+    padding-top: 0;
   }
 }
 
