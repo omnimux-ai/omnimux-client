@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,6 +8,7 @@ import { createManagedMediaDirProvider, sniffManagedMediaMime } from '../../plug
 import { createLibraryMediaProvider } from '../../plugins/omnimux-assets/src/media-provider.js'
 import { validateUploadPaths } from '../../plugins/omnimux-browser/src/upload-security.ts'
 import { validateMotionRenderInput } from '../../plugins/omnimux-clip/src/motion/sceneValidator.js'
+import { resolveAuthorizedMediaDigest } from '../../plugins/omnimux-clip/src/media/resolveToolMedia.js'
 import { assertSafeLocalMediaPath, sniffMediaFormat } from '../../plugins/omnimux-influencer/src/media-security.js'
 import { createInspirationMediaProvider } from '../../plugins/omnimux-inspiration/src/media-provider.js'
 import { createProductMediaProvider } from '../../plugins/omnimux-products/src/media-provider.js'
@@ -285,4 +287,175 @@ test('consumer security parity matrix covers clip, video, influencer, browser, a
   assert.equal(sniffSafeMedia(M4A_AVIF), null)
   assert.equal(sniffSafeMedia(SVG), null)
   assert.equal(sniffSafeMedia(MP4)?.kind, 'video')
+})
+
+test('producer-to-consumer virtual handle handoff matrix ensures clip, video, and hub resolver parity with zero path leaks', async (t) => {
+  const root = makeRoot(t)
+  const cwd = join(root, 'workspace')
+  const assetDir = join(root, 'assets')
+  const inspDir = join(root, 'inspiration', 'media')
+  const prodDir = join(root, 'products', 'media')
+  const outsideDir = join(root, 'outside')
+  for (const d of [cwd, assetDir, inspDir, prodDir, outsideDir]) mkdirSync(d, { recursive: true })
+
+  const inspMp4 = join(inspDir, 'insp_handoff.mp4')
+  const inspEscapeMp4 = join(inspDir, 'insp_escape.mp4')
+  const astPng = join(assetDir, 'ast_handoff.png')
+  const astMp4 = join(assetDir, 'ast_video.mp4')
+  const prdMp4 = join(prodDir, 'prd_handoff.mp4')
+  const prdSpoofMp4 = join(prodDir, 'prd_spoof.mp4')
+  const cwdMp4 = join(cwd, 'session-clip.mp4')
+  const outsideMp4 = join(outsideDir, 'outside.mp4')
+
+  writeFileSync(inspMp4, MP4)
+  writeFileSync(astPng, PNG)
+  writeFileSync(astMp4, MP4)
+  writeFileSync(prdMp4, MP4)
+  writeFileSync(prdSpoofMp4, HTML)
+  writeFileSync(cwdMp4, MP4)
+  writeFileSync(outsideMp4, MP4)
+  symlinkSync(outsideMp4, inspEscapeMp4)
+
+  const mp4Sha = createHash('sha256').update(MP4).digest('hex')
+  const pngSha = createHash('sha256').update(PNG).digest('hex')
+
+  const assets = new Map([
+    ['ast_handoff', {
+      id: 'ast_handoff',
+      name: 'Hero PNG',
+      type: 'image',
+      cover_file_id: 'f_png',
+      files: [{ id: 'f_png', kind: 'image', real_path: astPng, original_name: 'ast_handoff.png' }],
+    }],
+    ['ast_video', {
+      id: 'ast_video',
+      name: 'Hero Video',
+      type: 'video',
+      cover_file_id: 'f_mp4',
+      files: [{ id: 'f_mp4', kind: 'video', real_path: astMp4, original_name: 'ast_video.mp4' }],
+    }],
+  ])
+
+  const resolver = createMediaResolver()
+  resolver.registerProvider(createLibraryMediaProvider({
+    paths: { dir: assetDir, artifactsDir: join(assetDir, 'artifacts') },
+    library: {
+      getView: (id) => assets.get(id) ?? null,
+      list: () => [...assets.values()],
+      resolveEntryPath(libraryAssetId, fileId) {
+        if (libraryAssetId === 'ast_handoff' && fileId === 'f_png') return { absolutePath: astPng, isDirectory: false }
+        if (libraryAssetId === 'ast_video' && fileId === 'f_mp4') return { absolutePath: astMp4, isDirectory: false }
+        const err = new Error('not found')
+        err.code = 'asset-not-found'
+        throw err
+      },
+    },
+    artifacts: { get: () => null },
+  }))
+  resolver.registerProvider(createInspirationMediaProvider({
+    paths: { mediaDir: inspDir },
+    store: {
+      get(id) {
+        if (id === 'insp_handoff') return { id: 'insp_handoff', local_paths: { video: inspMp4 } }
+        if (id === 'insp_escape') return { id: 'insp_escape', local_paths: { video: inspEscapeMp4 } }
+        return null
+      },
+      readAll: () => [
+        { id: 'insp_handoff', local_paths: { video: inspMp4 } },
+        { id: 'insp_escape', local_paths: { video: inspEscapeMp4 } },
+      ],
+    },
+  }))
+  resolver.registerProvider(createProductMediaProvider({
+    paths: { mediaDir: prodDir },
+    library: {
+      get(id) {
+        if (id === 'prd_handoff') {
+          return { id: 'prd_handoff', media: [{ id: 'med_mp4', real_path: prdMp4, visible: true }] }
+        }
+        if (id === 'prd_spoof') {
+          return { id: 'prd_spoof', media: [{ id: 'med_spoof', real_path: prdSpoofMp4, visible: true }] }
+        }
+        return null
+      },
+    },
+  }))
+
+  const clipDeps = {
+    cwd,
+    sessionId: 'sess-handoff',
+    session: { deriveMessages: () => [] },
+    store: { load: () => { throw new Error('unexpected project store load') } },
+    getMediaResolver: () => resolver,
+  }
+
+  // Positive parity across Hub mediaResolver, omnimux-clip, and omnimux-video
+  for (const [ref, expectedSha, expectedMime, checkVideo] of [
+    ['@inspiration/insp_handoff', mp4Sha, 'video/mp4', true],
+    [inspMp4, mp4Sha, 'video/mp4', true],
+    ['@asset/ast_handoff', pngSha, 'image/png', false],
+    ['@asset/ast_video', mp4Sha, 'video/mp4', true],
+    ['@product/prd_handoff', mp4Sha, 'video/mp4', true],
+  ]) {
+    const resolved = await resolver.resolveReference(ref, { sessionId: 'sess-handoff' })
+    assert.equal(resolved.ok, true, `resolver should accept ${ref}: ${JSON.stringify(resolved)}`)
+    const opened = await resolver.open(resolved.handle)
+    assert.equal(opened.mimeType, expectedMime)
+    const clipDigest = await resolveAuthorizedMediaDigest({ path: ref }, clipDeps)
+    assert.equal(clipDigest.sha256, expectedSha, `clip digest mismatch for ${ref}`)
+    if (checkVideo) {
+      const vid = await assertLocalVideo(ref, { sessionId: 'sess-handoff', mediaResolver: resolver })
+      assert.equal(vid.bytes, MP4.length)
+      assert.equal(vid.kind, 'path')
+    }
+  }
+
+  // Workspace-local video resolves cleanly in clip_look_media path resolver
+  const localDigest = await resolveAuthorizedMediaDigest({ path: 'session-clip.mp4' }, clipDeps)
+  assert.equal(localDigest.sha256, mp4Sha)
+
+  // Negative parity: outside path, symlink escape, spoofed payload, and raw POSIX escape must fail without leaking host root
+  const outsideResolved = await resolver.resolveReference(outsideMp4, { sessionId: 'sess-handoff' })
+  assert.equal(outsideResolved.ok, false)
+  assert.equal(String(outsideResolved.message || '').includes(root), false)
+  await assert.rejects(
+    () => resolveAuthorizedMediaDigest({ path: outsideMp4 }, clipDeps),
+    (err) => !String(err?.message || '').includes(root),
+  )
+
+  const escapeDenied = await resolver.resolveReference('@inspiration/insp_escape', { sessionId: 'sess-handoff' })
+  assert.equal(escapeDenied.ok, false, 'resolver must reject symlink escape @inspiration/insp_escape')
+  assert.equal(String(escapeDenied.message || '').includes(root), false, 'resolver leaked root for @inspiration/insp_escape')
+  await assert.rejects(
+    () => resolveAuthorizedMediaDigest({ path: '@inspiration/insp_escape' }, clipDeps),
+    (err) => !String(err?.message || '').includes(root),
+  )
+  await assert.rejects(
+    () => assertLocalVideo('@inspiration/insp_escape', { sessionId: 'sess-handoff', mediaResolver: resolver }),
+    (err) => !String(err?.message || '').includes(root),
+  )
+
+  const spoofResolved = await resolver.resolveReference('@product/prd_spoof', { sessionId: 'sess-handoff' })
+  if (spoofResolved.ok) {
+    assert.equal((await resolver.stat(spoofResolved.handle)).status, 'unsupported')
+    await assert.rejects(
+      () => resolver.open(spoofResolved.handle),
+      (err) => !String(err?.message || '').includes(root),
+    )
+  } else {
+    assert.equal(String(spoofResolved.message || '').includes(root), false, 'resolver leaked root for @product/prd_spoof')
+  }
+  await assert.rejects(
+    () => resolveAuthorizedMediaDigest({ path: '@product/prd_spoof' }, clipDeps),
+    (err) => !String(err?.message || '').includes(root),
+  )
+
+  await assert.rejects(
+    () => resolveAuthorizedMediaDigest({ path: '@/etc/passwd' }, clipDeps),
+    (err) => !String(err?.message || '').includes(root),
+  )
+  await assert.rejects(
+    () => assertLocalVideo('@/etc/passwd', { sessionId: 'sess-handoff', mediaResolver: resolver }),
+    (err) => !String(err?.message || '').includes(root),
+  )
 })

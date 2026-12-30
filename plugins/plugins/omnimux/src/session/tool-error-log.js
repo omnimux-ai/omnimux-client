@@ -563,10 +563,63 @@ function matchesFilter(value, needle) {
   return String(value ?? '').toLowerCase().includes(String(needle).toLowerCase())
 }
 
+const RELATIVE_SINCE_RE = /^(\d+(?:\.\d+)?)\s*(s|m|h|d)$/i
+const ISO_SINCE_RE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i
+const DURATION_UNIT_MS = Object.freeze({
+  s: 1000,
+  m: 60 * 1000,
+  h: 3600 * 1000,
+  d: 24 * 3600 * 1000,
+})
+
+/**
+ * Parse a `--since` boundary into epoch milliseconds.
+ * Accepts ISO-8601 timestamps, relative durations (`30m`, `2h`, `7d`, `90s`),
+ * `Date` instances, or non-negative epoch milliseconds.
+ * @param {string | number | Date} raw
+ * @param {number} [nowMs]
+ * @returns {number}
+ */
+export function parseToolErrorSince(raw, nowMs = Date.now()) {
+  if (raw instanceof Date) {
+    const ms = raw.getTime()
+    if (!Number.isFinite(ms)) throw new Error('--since Date must be valid')
+    return ms
+  }
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw < 0) throw new Error('--since epoch ms must be a non-negative finite number')
+    return raw
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    const rel = RELATIVE_SINCE_RE.exec(trimmed)
+    if (rel) {
+      const amount = Number(rel[1])
+      const unitMs = DURATION_UNIT_MS[rel[2].toLowerCase()]
+      if (!Number.isFinite(amount) || amount <= 0 || !unitMs) {
+        throw new Error('--since relative duration must be positive (e.g. 30m, 2h, 7d)')
+      }
+      return nowMs - amount * unitMs
+    }
+    if (ISO_SINCE_RE.test(trimmed)) {
+      const normalized = trimmed.includes(' ') ? trimmed.replace(' ', 'T') : trimmed
+      const parsed = Date.parse(normalized)
+      if (Number.isFinite(parsed)) return parsed
+    }
+  }
+  throw new Error('--since must be an ISO-8601 timestamp, epoch ms, Date, or relative duration like 30m / 2h / 7d')
+}
+
 export async function summarizeToolErrorLogs(options = {}) {
   const dir = resolve(options.dir || toolErrorLogDir(options.homeDir))
   const hours = typeof options.hours === 'number' && Number.isFinite(options.hours) ? options.hours : 24
   const all = options.all === true
+  if (options.since !== undefined && all) {
+    throw new Error('--since cannot be combined with --all')
+  }
+  if (options.since !== undefined && options.hours !== undefined) {
+    throw new Error('--since cannot be combined with --hours')
+  }
   const limit = typeof options.limit === 'number' && Number.isFinite(options.limit) && options.limit >= 0
     ? Math.floor(options.limit)
     : 20
@@ -574,12 +627,15 @@ export async function summarizeToolErrorLogs(options = {}) {
     ? Math.floor(options.top)
     : 15
   const nowMs = options.now instanceof Date ? options.now.getTime() : (typeof options.now === 'number' ? options.now : Date.now())
-  const cutoffMs = all ? null : (hours > 0 ? nowMs - hours * 3600 * 1000 : nowMs)
+  const sinceMs = options.since !== undefined ? parseToolErrorSince(options.since, nowMs) : null
+  const sinceIso = sinceMs !== null ? new Date(sinceMs).toISOString() : null
+  const cutoffMs = all ? null : (sinceMs !== null ? sinceMs : (hours > 0 ? nowMs - hours * 3600 * 1000 : nowMs))
 
   const empty = {
     exists: false,
     dir,
-    windowHours: all ? null : hours,
+    windowHours: (all || sinceIso) ? null : hours,
+    ...(sinceIso ? { since: sinceIso } : {}),
     filesScanned: 0,
     skippedMalformedLines: 0,
     total: 0,
@@ -726,7 +782,8 @@ export async function summarizeToolErrorLogs(options = {}) {
   return {
     exists: true,
     dir,
-    windowHours: all ? null : hours,
+    windowHours: (all || sinceIso) ? null : hours,
+    ...(sinceIso ? { since: sinceIso } : {}),
     filesScanned,
     skippedMalformedLines,
     total: matched.length,
@@ -746,7 +803,9 @@ function singleLine(raw) {
 
 export function formatToolErrorSummary(summary) {
   const lines = []
-  const windowLabel = summary.windowHours === null ? 'all time' : `last ${summary.windowHours}h`
+  const windowLabel = summary.since
+    ? `since ${summary.since}`
+    : (summary.windowHours === null ? 'all time' : `last ${summary.windowHours}h`)
   lines.push(`Tool Error Summary (${windowLabel})`)
   lines.push(`Log dir: ${summary.dir}`)
   if (!summary.exists) {

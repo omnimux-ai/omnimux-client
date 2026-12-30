@@ -3,7 +3,7 @@
  * One-click summary CLI for the Hub's rolling local tool-error log.
  *
  * Usage:
- *   corepack pnpm tool:errors [--hours 24 | --all] [--plugin <p>] [--tool <t>]
+ *   corepack pnpm tool:errors [--hours 24 | --since <time> | --all] [--plugin <p>] [--tool <t>]
  *                             [--code <c>] [--session <s>] [--limit 20] [--top 15]
  *                             [--dir <path>] [--home <dshHome>] [--json]
  */
@@ -33,6 +33,8 @@ function parseArgs(argv) {
       opts.json = true
     } else if (arg === '--hours') {
       opts.hours = Number(requireValue(argv, ++i, '--hours'))
+    } else if (arg === '--since') {
+      opts.since = requireValue(argv, ++i, '--since')
     } else if (arg === '--limit') {
       opts.limit = Number(requireValue(argv, ++i, '--limit'))
     } else if (arg === '--top') {
@@ -62,6 +64,7 @@ function printHelp() {
     '',
     'Options:',
     '  --hours <N>       Look back N hours (default: 24)',
+    '  --since <time>    Only include failures at or after ISO-8601 time or relative duration (e.g. 30m, 2h)',
     '  --all             Scan all retained log files regardless of age',
     '  --plugin <name>   Filter by plugin name substring',
     '  --tool <name>     Filter by tool name substring',
@@ -81,6 +84,12 @@ async function main() {
   if (opts.help) {
     printHelp()
     return
+  }
+  if (opts.since !== undefined && opts.all) {
+    throw new Error('--since cannot be combined with --all')
+  }
+  if (opts.since !== undefined && opts.hours !== undefined) {
+    throw new Error('--since cannot be combined with --hours')
   }
   if (opts.hours !== undefined && (!Number.isFinite(opts.hours) || opts.hours <= 0)) {
     throw new Error('--hours must be a positive number (use --all for no time limit)')
