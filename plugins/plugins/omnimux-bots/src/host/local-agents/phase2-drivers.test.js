@@ -1,0 +1,670 @@
+import { spawn } from 'node:child_process'
+import assert from 'node:assert/strict'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { probeSignIn, scanBuiltInEngines } from './discover.js'
+import { ENGINES, KINDS, signedInFor } from './engines.js'
+import { installLocalAgents } from './index.js'
+import { INITIAL_STATE } from '../state.js'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const fixturesDir = join(here, 'fixtures')
+const require = createRequire(import.meta.url)
+const toolsRequire = createRequire(require.resolve('@deepseek-ai/dsh-tools/package.json'))
+const { Context } = toolsRequire('@deepseek-ai/cordis')
+
+function writeWrapper(binDir, name, fixtureName) {
+  const target = join(binDir, name)
+  const fixturePath = join(fixturesDir, fixtureName)
+  const script = `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fixturePath)} "$@"\n`
+  writeFileSync(target, script, { mode: 0o755 })
+  chmodSync(target, 0o755)
+  return target
+}
+
+function makeWorkspace(t) {
+  const root = mkdtempSync(join(tmpdir(), 'omx-p2-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const binDir = join(root, 'bin')
+  const homeDir = join(root, 'home')
+  const dshHome = join(root, 'dsh')
+  const workDir = join(root, 'work')
+  for (const d of [binDir, homeDir, dshHome, workDir]) mkdirSync(d, { recursive: true })
+  return { root, binDir, homeDir, dshHome, workDir }
+}
+
+function makeSessionTools() {
+  return [
+    {
+      name: 'omnimux_bot_list_directory',
+      description: 'List directory entries',
+      parameters: { type: 'object', properties: { path: { type: 'string' } } },
+    },
+  ]
+}
+
+async function collectStream(iter) {
+  let text = ''
+  let thought = ''
+  const toolCalls = []
+  let usage
+  let finish
+  for await (const chunk of iter) {
+    if (chunk.type === 'text-delta') text += chunk.text
+    else if (chunk.type === 'reasoning-delta') thought += chunk.text
+    else if (chunk.type === 'block-end' && chunk.block?.type === 'tool-call') toolCalls.push(chunk.block)
+    else if (chunk.type === 'usage') usage = chunk.usage
+    else if (chunk.type === 'finish') finish = chunk
+  }
+  return { text, thought, toolCalls, usage, finish }
+}
+
+function installTestService(t, ws, opts = {}) {
+  let state = structuredClone(INITIAL_STATE)
+  const persisted = new Map()
+  const svc = installLocalAgents({
+    ctx: new Context(),
+    home: ws.dshHome,
+    state,
+    warn: () => {},
+    workDirOf: () => ws.workDir,
+    readOnly: () => undefined,
+    ownerOf: sid => (opts.readOnlySessions?.has(sid) ? { bot: { id: 'b-ro', permission: 'read-only' } } : undefined),
+    updateState: async (fn) => {
+      fn(state)
+      if (state.localAgents?.sessions) {
+        persisted.clear()
+        for (const [k, v] of Object.entries(state.localAgents.sessions)) persisted.set(k, v)
+      }
+    },
+  }, {
+    homeDir: ws.homeDir,
+    searchDirs: [ws.binDir],
+    platform: 'darwin',
+    ...(opts.env ? { env: opts.env } : {}),
+    ...(opts.spawnChild ? { spawnChild: opts.spawnChild } : {}),
+  })
+  t.after(() => svc.dispose())
+  return { svc, persisted }
+}
+
+test('Phase 2 catalog: ENGINES exposes 32 built-in CLIs with Pi, Muse, and ZCode metadata and Pi auth probe', async (t) => {
+  const ws = makeWorkspace(t)
+  assert.equal(Object.keys(ENGINES).length, 32)
+  assert.equal(KINDS.includes('pi'), true)
+  assert.equal(KINDS.includes('muse'), true)
+  assert.equal(KINDS.includes('zcode'), true)
+
+  const engineMap = new Map(Object.entries(ENGINES))
+  const piSpec = engineMap.get('local-pi')
+  const museSpec = engineMap.get('local-muse')
+  const zcodeSpec = engineMap.get('local-zcode')
+
+  assert.equal(piSpec?.kind, 'pi')
+  assert.equal(piSpec?.railOrder, 7)
+  assert.deepEqual(piSpec?.args, ['--mode', 'rpc'])
+  assert.deepEqual(piSpec?.permissionModes, [])
+
+  assert.equal(museSpec?.kind, 'muse')
+  assert.equal(museSpec?.railOrder, 25)
+  assert.deepEqual(museSpec?.args, ['serve'])
+  assert.deepEqual(museSpec?.permissionModes, ['read-only', 'ask', 'workspace-write', 'review', 'danger-full-access'])
+
+  assert.equal(zcodeSpec?.kind, 'zcode')
+  assert.equal(zcodeSpec?.railOrder, 28)
+  assert.deepEqual(zcodeSpec?.args, ['app-server', '--stdio'])
+  assert.deepEqual(zcodeSpec?.permissionModes, ['read-only', 'ask', 'workspace-write', 'danger-full-access'])
+
+  const piBin = writeWrapper(ws.binDir, 'pi', 'fake-pi.mjs')
+  writeWrapper(ws.binDir, 'muse', 'fake-muse.mjs')
+  writeWrapper(ws.binDir, 'zcode', 'fake-zcode.mjs')
+
+  const scan = scanBuiltInEngines({ env: {}, home: ws.homeDir, platform: 'darwin', searchDirs: [ws.binDir] })
+  assert.equal(scan.found.has('local-pi'), true)
+  assert.equal(scan.found.has('local-muse'), true)
+  assert.equal(scan.found.has('local-zcode'), true)
+
+  const authDir = join(ws.homeDir, '.pi', 'agent')
+  mkdirSync(authDir, { recursive: true })
+  const authPath = join(authDir, 'auth.json')
+  writeFileSync(authPath, '{}')
+  assert.equal(await probeSignIn(piBin, signedInFor(piSpec, piBin), { home: ws.homeDir, platform: 'darwin' }), null)
+  writeFileSync(authPath, JSON.stringify({ anthropic: { type: 'oauth' } }))
+  assert.equal(await probeSignIn(piBin, signedInFor(piSpec, piBin), { home: ws.homeDir, platform: 'darwin' }), true)
+})
+
+test('PiEngine: model probe, streaming, handled disposition, MCP extension token cleanup, read-only, resume, compact, cancel, crash', async (t) => {
+  const ws = makeWorkspace(t)
+  writeWrapper(ws.binDir, 'pi', 'fake-pi.mjs')
+  const { svc, persisted } = installTestService(t, ws, { readOnlySessions: new Set(['pi-ro']) })
+
+  const list = await svc.freshList('local-pi')
+  assert.equal(list.models.length, 2)
+  assert.equal(list.models[0].id, 'anthropic/claude-sonnet-4')
+  assert.equal(list.models[0].contextWindow, 200000)
+  assert.ok(list.models[0].reasoning?.efforts?.some(e => e.id === 'high'))
+  assert.equal(list.models[1].reasoning, undefined)
+
+  // Streaming + thinking + usage + session persistence
+  const piHist = [
+    { role: 'system', content: 'PI_SYS_MARKER' },
+    { role: 'user', content: 'hello pi' },
+  ]
+  const t1 = await collectStream(svc.adapter.stream({
+    provider: 'local-pi',
+    model: 'anthropic/claude-sonnet-4',
+    reasoningEffort: 'high',
+    sessionId: 'pi-live',
+    tools: makeSessionTools(),
+    messages: piHist,
+  }))
+  assert.equal(t1.finish?.reason?.kind, 'stop')
+  assert.equal(t1.thought, 'pi-thought')
+  assert.equal(t1.text, 'PI_ECHO:hello pi')
+  assert.ok(t1.usage?.inputTokens > 0)
+  assert.equal(persisted.get('pi-live')?.kind, 'pi')
+  assert.ok(persisted.get('pi-live')?.cliSessionId)
+  piHist.push({ role: 'assistant', content: t1.text })
+
+  // Handled disposition finishes immediately
+  piHist.push({ role: 'user', content: '[HANDLED]' })
+  const handled = await collectStream(svc.adapter.stream({
+    provider: 'local-pi',
+    model: 'anthropic/claude-sonnet-4',
+    sessionId: 'pi-live',
+    tools: makeSessionTools(),
+    messages: piHist,
+  }))
+  assert.equal(handled.finish?.reason?.kind, 'stop')
+  piHist.push({ role: 'assistant', content: '' })
+
+  // MCP env var is deleted by the extension before child work runs, and system prompt loads
+  piHist.push({ role: 'user', content: '[ENV_CHECK]' })
+  const envCheck = await collectStream(svc.adapter.stream({
+    provider: 'local-pi',
+    model: 'anthropic/claude-sonnet-4',
+    sessionId: 'pi-live',
+    tools: makeSessionTools(),
+    messages: piHist,
+  }))
+  assert.equal(envCheck.finish?.reason?.kind, 'stop')
+  const envMeta = JSON.parse(envCheck.text.replace(/^ENV:/u, ''))
+  assert.equal(envMeta.leakedMcpEnv, false)
+  assert.equal(envMeta.hasMcpServer, true)
+  assert.equal(envMeta.sysHasMarker, true)
+  assert.equal(envMeta.model, 'anthropic/claude-sonnet-4')
+  assert.equal(envMeta.effort, 'high')
+  piHist.push({ role: 'assistant', content: envCheck.text })
+
+  // Real LoopbackMcp tool call round-trip
+  piHist.push({ role: 'user', content: '[CALL_MCP omnimux_bot_list_directory {"path":"."}]' })
+  const mcp1 = await collectStream(svc.adapter.stream({
+    provider: 'local-pi',
+    model: 'anthropic/claude-sonnet-4',
+    sessionId: 'pi-live',
+    tools: makeSessionTools(),
+    messages: piHist,
+  }))
+  assert.equal(mcp1.finish?.reason?.kind, 'tool-calls')
+  assert.equal(mcp1.toolCalls[0].name, 'omnimux_bot_list_directory')
+  piHist.push(
+    { role: 'assistant', content: [{ type: 'tool-call', id: mcp1.toolCalls[0].id, name: 'omnimux_bot_list_directory', arguments: '{}' }] },
+    { role: 'tool', toolCallId: mcp1.toolCalls[0].id, content: 'index.js' },
+  )
+  const mcp2 = await collectStream(svc.adapter.stream({
+    provider: 'local-pi',
+    model: 'anthropic/claude-sonnet-4',
+    sessionId: 'pi-live',
+    tools: makeSessionTools(),
+    messages: piHist,
+  }))
+  assert.equal(mcp2.finish?.reason?.kind, 'stop')
+  assert.equal(mcp2.text, 'PI_MCP:index.js')
+  piHist.push({ role: 'assistant', content: mcp2.text })
+
+  // Compact
+  const cmp = await svc.localAgentCompact('pi-live')
+  assert.equal(cmp.compacted, true)
+
+  // Abort / cancel
+  piHist.push({ role: 'user', content: '[SLOW_ABORT]' })
+  const ac = new AbortController()
+  const abortTimer = setTimeout(() => ac.abort(), 50)
+  const aborted = await collectStream(svc.adapter.stream({
+    provider: 'local-pi',
+    model: 'anthropic/claude-sonnet-4',
+    sessionId: 'pi-live',
+    signal: ac.signal,
+    tools: makeSessionTools(),
+    messages: piHist,
+  }))
+  clearTimeout(abortTimer)
+  assert.equal(aborted.finish?.reason?.kind, 'aborted')
+
+  // Read-only session passes --tools read,grep,find,ls --no-mcp
+  const roCheck = await collectStream(svc.adapter.stream({
+    provider: 'local-pi',
+    model: 'anthropic/claude-sonnet-4',
+    sessionId: 'pi-ro',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: '[ENV_CHECK]' }],
+  }))
+  const roMeta = JSON.parse(roCheck.text.replace(/^ENV:/u, ''))
+  assert.equal(roMeta.toolsArg, 'read,grep,find,ls')
+  assert.equal(roMeta.hasNoMcp, true)
+  assert.equal(roMeta.hasMcpServer, false)
+
+  // Ephemeral purpose / ask passes --no-session and --no-mcp
+  const askText = await svc.localAgentAsk({ id: 'b-ask', model: 'local-pi/default' }, 'PI_SYS_MARKER', '[ENV_CHECK]', { route: 'local-pi' })
+  const askMeta = JSON.parse(askText.replace(/^ENV:/u, ''))
+  assert.equal(askMeta.hasNoSession, true)
+  assert.equal(askMeta.hasNoMcp, true)
+
+  // Resume missing -> LOCAL_AGENT_SESSION_LOST
+  persisted.set('pi-lost', { route: 'local-pi', kind: 'pi', cliSessionId: 'missing-sess.jsonl' })
+  const lostSvc = installLocalAgents({
+    ctx: new Context(),
+    home: ws.dshHome,
+    state: { ...structuredClone(INITIAL_STATE), localAgents: { ...INITIAL_STATE.localAgents, sessions: { 'pi-lost': { route: 'local-pi', kind: 'pi', cliSessionId: 'missing-sess.jsonl' } } } },
+    warn: () => {},
+    workDirOf: () => ws.workDir,
+    readOnly: () => undefined,
+  }, { homeDir: ws.homeDir, searchDirs: [ws.binDir], platform: 'darwin' })
+  t.after(() => lostSvc.dispose())
+  const lostRes = await collectStream(lostSvc.adapter.stream({
+    provider: 'local-pi',
+    model: 'anthropic/claude-sonnet-4',
+    sessionId: 'pi-lost',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: 'hi' }],
+  }))
+  assert.equal(lostRes.finish?.reason?.failure?.code, 'LOCAL_AGENT_SESSION_LOST')
+
+  // Unexpected exit crash
+  const crashRes = await collectStream(svc.adapter.stream({
+    provider: 'local-pi',
+    model: 'anthropic/claude-sonnet-4',
+    sessionId: 'pi-crash',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: '[EXIT_CRASH]' }],
+  }))
+  assert.equal(crashRes.finish?.reason?.failure?.code, 'LOCAL_AGENT_EXIT')
+})
+
+test('MuseEngine: contributor filter, no duplicate item/completed text, capability-gated MCP, stale approval retry, read-only deny, cancel fallback', async (t) => {
+  const ws = makeWorkspace(t)
+  writeWrapper(ws.binDir, 'muse', 'fake-muse.mjs')
+  const prevStale = process.env.FAKE_MUSE_STALE_APPROVAL_ONCE
+  process.env.FAKE_MUSE_STALE_APPROVAL_ONCE = '1'
+  t.after(() => {
+    if (prevStale === undefined) delete process.env.FAKE_MUSE_STALE_APPROVAL_ONCE
+    else process.env.FAKE_MUSE_STALE_APPROVAL_ONCE = prevStale
+  })
+
+  const { svc, persisted } = installTestService(t, ws, { readOnlySessions: new Set(['muse-ro']) })
+
+  const list = await svc.freshList('local-muse')
+  assert.equal(list.models.length, 1, 'contributor model must be filtered out')
+  assert.equal(list.models[0].id, 'muse-pro')
+  assert.equal(list.models[0].contextWindow, 256000)
+  assert.equal(list.models[0].reasoning?.defaultEffort, 'high')
+
+  // Meta + no duplicate delta/completed echo + contextUsage
+  const museHist = [
+    { role: 'system', content: 'MUSE_SYS_MARKER' },
+    { role: 'user', content: '[META_CHECK]' },
+  ]
+  const t1 = await collectStream(svc.adapter.stream({
+    provider: 'local-muse',
+    model: 'muse-pro',
+    reasoningEffort: 'high',
+    sessionId: 'muse-live',
+    tools: makeSessionTools(),
+    messages: museHist,
+  }))
+  assert.equal(t1.finish?.reason?.kind, 'stop')
+  assert.equal(t1.thought, 'muse-thought')
+  assert.equal(t1.text.startsWith('MUSE_META:'), true)
+  const meta = JSON.parse(t1.text.replace(/^MUSE_META:/u, ''))
+  assert.equal(meta.model, 'muse-pro')
+  assert.equal(meta.effort, 'high')
+  assert.equal(meta.hasDevPrompt, true)
+  assert.equal(meta.hasMcp, true)
+  assert.equal(svc.localAgentContext('muse-live')?.used, 4200)
+  assert.equal(persisted.get('muse-live')?.kind, 'muse')
+  museHist.push({ role: 'assistant', content: t1.text })
+
+  // Real LoopbackMcp tool call round-trip
+  museHist.push({ role: 'user', content: '[CALL_MCP omnimux_bot_list_directory {"path":"."}]' })
+  const m1 = await collectStream(svc.adapter.stream({
+    provider: 'local-muse',
+    model: 'muse-pro',
+    sessionId: 'muse-live',
+    tools: makeSessionTools(),
+    messages: museHist,
+  }))
+  assert.equal(m1.finish?.reason?.kind, 'tool-calls')
+  museHist.push(
+    { role: 'assistant', content: [{ type: 'tool-call', id: m1.toolCalls[0].id, name: 'omnimux_bot_list_directory', arguments: '{}' }] },
+    { role: 'tool', toolCallId: m1.toolCalls[0].id, content: 'README.md' },
+  )
+  const m2 = await collectStream(svc.adapter.stream({
+    provider: 'local-muse',
+    model: 'muse-pro',
+    sessionId: 'muse-live',
+    tools: makeSessionTools(),
+    messages: museHist,
+  }))
+  assert.equal(m2.finish?.reason?.kind, 'stop')
+  assert.equal(m2.text, 'MUSE_MCP:README.md')
+  museHist.push({ role: 'assistant', content: m2.text })
+
+  // Approval bridge with stale requirementId retry
+  museHist.push({ role: 'user', content: '[NEED_PERMISSION echo hi]' })
+  const p1 = await collectStream(svc.adapter.stream({
+    provider: 'local-muse',
+    model: 'muse-pro',
+    sessionId: 'muse-live',
+    tools: makeSessionTools(),
+    messages: museHist,
+  }))
+  assert.equal(p1.finish?.reason?.kind, 'tool-calls')
+  assert.equal(p1.toolCalls[0].name, 'omnimux_bot_approve_cli_action')
+  museHist.push(
+    { role: 'assistant', content: [{ type: 'tool-call', id: p1.toolCalls[0].id, name: 'omnimux_bot_approve_cli_action', arguments: p1.toolCalls[0].arguments }] },
+    { role: 'tool', toolCallId: p1.toolCalls[0].id, content: JSON.stringify({ decision: 'allow' }) },
+  )
+  const p2 = await collectStream(svc.adapter.stream({
+    provider: 'local-muse',
+    model: 'muse-pro',
+    sessionId: 'muse-live',
+    tools: makeSessionTools(),
+    messages: museHist,
+  }))
+  assert.equal(p2.finish?.reason?.kind, 'stop')
+  assert.equal(p2.text, 'MUSE_PERM:allow_once@2', 'approval/decide must retry once with fresh requirementId')
+  museHist.push({ role: 'assistant', content: p2.text })
+
+  // Read-only auto-denies approval without surfacing approval tool call
+  const roPerm = await collectStream(svc.adapter.stream({
+    provider: 'local-muse',
+    model: 'muse-pro',
+    sessionId: 'muse-ro',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: '[NEED_PERMISSION rm -rf x]' }],
+  }))
+  assert.equal(roPerm.toolCalls.length, 0)
+  assert.equal(roPerm.text, 'MUSE_PERM:deny@2')
+
+  // userInput/requested is auto-cancelled so headless bots never hang
+  museHist.push({ role: 'user', content: '[USER_INPUT_TEST]' })
+  const uiRes = await collectStream(svc.adapter.stream({
+    provider: 'local-muse',
+    model: 'muse-pro',
+    sessionId: 'muse-live',
+    tools: makeSessionTools(),
+    messages: museHist,
+  }))
+  assert.equal(uiRes.text, 'MUSE_UI_CANCELLED:ui-1')
+  museHist.push({ role: 'assistant', content: uiRes.text })
+
+  // turn/interrupt -> turn/cancel fallback
+  museHist.push({ role: 'user', content: '[FORCE_CANCEL_FALLBACK]' })
+  const acMuse = new AbortController()
+  const cancelTimer = setTimeout(() => acMuse.abort(), 50)
+  const cancelledMuse = await collectStream(svc.adapter.stream({
+    provider: 'local-muse',
+    model: 'muse-pro',
+    sessionId: 'muse-live',
+    signal: acMuse.signal,
+    tools: makeSessionTools(),
+    messages: museHist,
+  }))
+  clearTimeout(cancelTimer)
+  assert.equal(cancelledMuse.finish?.reason?.kind, 'aborted')
+
+  // Compact
+  const cmp = await svc.localAgentCompact('muse-live')
+  assert.equal(cmp.compacted, true)
+
+  // Resume missing -> LOCAL_AGENT_SESSION_LOST
+  const lostSvc = installLocalAgents({
+    ctx: new Context(),
+    home: ws.dshHome,
+    state: { ...structuredClone(INITIAL_STATE), localAgents: { ...INITIAL_STATE.localAgents, sessions: { 'muse-lost': { route: 'local-muse', kind: 'muse', cliSessionId: 'missing-sess' } } } },
+    warn: () => {},
+    workDirOf: () => ws.workDir,
+    readOnly: () => undefined,
+  }, { homeDir: ws.homeDir, searchDirs: [ws.binDir], platform: 'darwin' })
+  t.after(() => lostSvc.dispose())
+  const lostRes = await collectStream(lostSvc.adapter.stream({
+    provider: 'local-muse',
+    model: 'muse-pro',
+    sessionId: 'muse-lost',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: 'hi' }],
+  }))
+  assert.equal(lostRes.finish?.reason?.failure?.code, 'LOCAL_AGENT_SESSION_LOST')
+
+  // sessionMcp capability absent -> config omits mcpServers
+  process.env.FAKE_MUSE_NO_SESSION_MCP = '1'
+  t.after(() => { delete process.env.FAKE_MUSE_NO_SESSION_MCP })
+  const noMcpRes = await collectStream(svc.adapter.stream({
+    provider: 'local-muse',
+    model: 'muse-pro',
+    sessionId: 'muse-nomcp',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: '[META_CHECK]' }],
+  }))
+  const noMcpMeta = JSON.parse(noMcpRes.text.replace(/^MUSE_META:/u, ''))
+  assert.equal(noMcpMeta.hasMcp, false)
+
+  // Crash
+  const crashRes = await collectStream(svc.adapter.stream({
+    provider: 'local-muse',
+    model: 'muse-pro',
+    sessionId: 'muse-crash',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: '[EXIT_CRASH]' }],
+  }))
+  assert.equal(crashRes.finish?.reason?.failure?.code, 'LOCAL_AGENT_EXIT')
+})
+
+test('ZcodeEngine: scratch probe storage isolation, env allowlist stripping, MCP, duplicate requestId dedupe, read-only deny, stop, crash', async (t) => {
+  const ws = makeWorkspace(t)
+  writeWrapper(ws.binDir, 'zcode', 'fake-zcode.mjs')
+  const prevUnsafe = process.env.ZCODE_UNSAFE_DESKTOP_TOKEN
+  const prevSafe = process.env.ZCODE_BASE_URL
+  process.env.ZCODE_UNSAFE_DESKTOP_TOKEN = 'must-not-leak'
+  process.env.ZCODE_BASE_URL = 'https://safe.example'
+  t.after(() => {
+    if (prevUnsafe === undefined) delete process.env.ZCODE_UNSAFE_DESKTOP_TOKEN
+    else process.env.ZCODE_UNSAFE_DESKTOP_TOKEN = prevUnsafe
+    if (prevSafe === undefined) delete process.env.ZCODE_BASE_URL
+    else process.env.ZCODE_BASE_URL = prevSafe
+  })
+
+  const capturedProbeEnvs = []
+  const spySpawn = (file, args, opts) => {
+    if (opts?.env?.ZCODE_STORAGE_DIR) capturedProbeEnvs.push({ storageDir: opts.env.ZCODE_STORAGE_DIR, dbPath: opts.env.ZCODE_SESSION_DB_PATH, unsafeLeaked: Boolean(opts.env.ZCODE_UNSAFE_DESKTOP_TOKEN) })
+    return spawn(file, args, opts)
+  }
+  const { svc, persisted } = installTestService(t, ws, { readOnlySessions: new Set(['zc-ro']), spawnChild: spySpawn })
+
+  const list = await svc.freshList('local-zcode')
+  assert.equal(list.models.length, 2)
+  assert.equal(list.models[0].id, 'zai/glm-5')
+  assert.equal(list.models[0].reasoning?.defaultEffort, 'medium')
+  assert.ok(capturedProbeEnvs.length >= 1)
+  assert.equal(capturedProbeEnvs[0].unsafeLeaked, false)
+  assert.ok(capturedProbeEnvs[0].storageDir.includes('omb-zcode-probe-'))
+  assert.equal(capturedProbeEnvs[0].dbPath, join(capturedProbeEnvs[0].storageDir, 'db.sqlite'))
+  assert.equal(existsSync(capturedProbeEnvs[0].storageDir), false, 'ZCode scratch probe dir must be removed after freshList')
+
+  // Unsafe env stripped, safe allowlist kept, reasoning + text streamed, context tracked
+  const zcHist = [
+    { role: 'system', content: 'ZC_SYS_MARKER' },
+    { role: 'user', content: '[ENV_CHECK]' },
+  ]
+  const envCheck = await collectStream(svc.adapter.stream({
+    provider: 'local-zcode',
+    model: 'zai/glm-5',
+    reasoningEffort: 'high',
+    sessionId: 'zc-live',
+    tools: makeSessionTools(),
+    messages: zcHist,
+  }))
+  assert.equal(envCheck.finish?.reason?.kind, 'stop')
+  const meta = JSON.parse(envCheck.text.replace(/^ZC_ENV:/u, ''))
+  assert.equal(meta.unsafeLeaked, false)
+  assert.equal(meta.safeKept, 'https://safe.example')
+  assert.equal(meta.hasMcp, true)
+  assert.equal(meta.mode, 'edit')
+  assert.equal(meta.planEnabled, false)
+  assert.equal(persisted.get('zc-live')?.kind, 'zcode')
+  zcHist.push({ role: 'assistant', content: envCheck.text })
+
+  // Echo + reasoning + stateUpdated context
+  zcHist.push({ role: 'user', content: 'ping zcode' })
+  const echo = await collectStream(svc.adapter.stream({
+    provider: 'local-zcode',
+    model: 'zai/glm-5',
+    sessionId: 'zc-live',
+    tools: makeSessionTools(),
+    messages: zcHist,
+  }))
+  assert.equal(echo.finish?.reason?.kind, 'stop')
+  assert.equal(echo.thought, 'zc-thought')
+  assert.equal(echo.text, 'ZC_ECHO:ping zcode')
+  assert.equal(svc.localAgentContext('zc-live')?.used, 3100)
+  assert.equal(svc.localAgentContext('zc-live')?.size, 128000)
+  zcHist.push({ role: 'assistant', content: echo.text })
+
+  // Real LoopbackMcp tool call round-trip
+  zcHist.push({ role: 'user', content: '[CALL_MCP omnimux_bot_list_directory {"path":"."}]' })
+  const m1 = await collectStream(svc.adapter.stream({
+    provider: 'local-zcode',
+    model: 'zai/glm-5',
+    sessionId: 'zc-live',
+    tools: makeSessionTools(),
+    messages: zcHist,
+  }))
+  assert.equal(m1.finish?.reason?.kind, 'tool-calls')
+  zcHist.push(
+    { role: 'assistant', content: [{ type: 'tool-call', id: m1.toolCalls[0].id, name: 'omnimux_bot_list_directory', arguments: '{}' }] },
+    { role: 'tool', toolCallId: m1.toolCalls[0].id, content: 'zcode.js' },
+  )
+  const m2 = await collectStream(svc.adapter.stream({
+    provider: 'local-zcode',
+    model: 'zai/glm-5',
+    sessionId: 'zc-live',
+    tools: makeSessionTools(),
+    messages: zcHist,
+  }))
+  assert.equal(m2.finish?.reason?.kind, 'stop')
+  assert.equal(m2.text, 'ZC_MCP:zcode.js')
+  zcHist.push({ role: 'assistant', content: m2.text })
+
+  // Duplicate requestId re-announcements collapse into ONE approval tool call and settle BOTH frames
+  zcHist.push({ role: 'user', content: '[NEED_PERMISSION write file]' })
+  const p1 = await collectStream(svc.adapter.stream({
+    provider: 'local-zcode',
+    model: 'zai/glm-5',
+    sessionId: 'zc-live',
+    tools: makeSessionTools(),
+    messages: zcHist,
+  }))
+  assert.equal(p1.finish?.reason?.kind, 'tool-calls')
+  assert.equal(p1.toolCalls.length, 1)
+  assert.equal(p1.toolCalls[0].name, 'omnimux_bot_approve_cli_action')
+  zcHist.push(
+    { role: 'assistant', content: [{ type: 'tool-call', id: p1.toolCalls[0].id, name: 'omnimux_bot_approve_cli_action', arguments: p1.toolCalls[0].arguments }] },
+    { role: 'tool', toolCallId: p1.toolCalls[0].id, content: JSON.stringify({ decision: 'allow' }) },
+  )
+  const p2 = await collectStream(svc.adapter.stream({
+    provider: 'local-zcode',
+    model: 'zai/glm-5',
+    sessionId: 'zc-live',
+    tools: makeSessionTools(),
+    messages: zcHist,
+  }))
+  assert.equal(p2.finish?.reason?.kind, 'stop')
+  assert.equal(p2.text, 'ZC_PERM:allow/allow')
+  zcHist.push({ role: 'assistant', content: p2.text })
+
+  // Read-only sets build + planEnabled and auto-denies both permission frames
+  const zcRoHist = [{ role: 'user', content: '[ENV_CHECK]' }]
+  const roEnv = await collectStream(svc.adapter.stream({
+    provider: 'local-zcode',
+    model: 'zai/glm-5',
+    sessionId: 'zc-ro',
+    tools: makeSessionTools(),
+    messages: zcRoHist,
+  }))
+  const roMeta = JSON.parse(roEnv.text.replace(/^ZC_ENV:/u, ''))
+  assert.equal(roMeta.mode, 'build')
+  assert.equal(roMeta.planEnabled, true)
+  zcRoHist.push({ role: 'assistant', content: roEnv.text }, { role: 'user', content: '[NEED_PERMISSION write file]' })
+
+  const roPerm = await collectStream(svc.adapter.stream({
+    provider: 'local-zcode',
+    model: 'zai/glm-5',
+    sessionId: 'zc-ro',
+    tools: makeSessionTools(),
+    messages: zcRoHist,
+  }))
+  assert.equal(roPerm.toolCalls.length, 0)
+  assert.equal(roPerm.text, 'ZC_PERM:deny/deny')
+
+  // Compact
+  const cmp = await svc.localAgentCompact('zc-live')
+  assert.equal(cmp.compacted, true)
+
+  // Cancel / stop
+  zcHist.push({ role: 'user', content: '[WAIT_STOP]' })
+  const ac = new AbortController()
+  const stopTimer = setTimeout(() => ac.abort(), 50)
+  const stopped = await collectStream(svc.adapter.stream({
+    provider: 'local-zcode',
+    model: 'zai/glm-5',
+    sessionId: 'zc-live',
+    signal: ac.signal,
+    tools: makeSessionTools(),
+    messages: zcHist,
+  }))
+  clearTimeout(stopTimer)
+  assert.equal(stopped.finish?.reason?.kind, 'aborted')
+
+  // Resume missing -> LOCAL_AGENT_SESSION_LOST
+  const lostSvc = installLocalAgents({
+    ctx: new Context(),
+    home: ws.dshHome,
+    state: { ...structuredClone(INITIAL_STATE), localAgents: { ...INITIAL_STATE.localAgents, sessions: { 'zc-lost': { route: 'local-zcode', kind: 'zcode', cliSessionId: 'missing-sess' } } } },
+    warn: () => {},
+    workDirOf: () => ws.workDir,
+    readOnly: () => undefined,
+  }, { homeDir: ws.homeDir, searchDirs: [ws.binDir], platform: 'darwin' })
+  t.after(() => lostSvc.dispose())
+  const lostRes = await collectStream(lostSvc.adapter.stream({
+    provider: 'local-zcode',
+    model: 'zai/glm-5',
+    sessionId: 'zc-lost',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: 'hi' }],
+  }))
+  assert.equal(lostRes.finish?.reason?.failure?.code, 'LOCAL_AGENT_SESSION_LOST')
+
+  // Crash
+  const crashRes = await collectStream(svc.adapter.stream({
+    provider: 'local-zcode',
+    model: 'zai/glm-5',
+    sessionId: 'zc-crash',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: '[EXIT_CRASH]' }],
+  }))
+  assert.equal(crashRes.finish?.reason?.failure?.code, 'LOCAL_AGENT_EXIT')
+})

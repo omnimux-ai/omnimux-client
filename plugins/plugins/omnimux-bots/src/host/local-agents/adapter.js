@@ -10,7 +10,12 @@ import { LoopbackMcp } from '../../vendor/local-agents/mcp.js'
 import { CLAUDE_MODELS, ClaudeEngine } from './claude.js'
 import { CodexEngine } from './codex.js'
 import { AcpEngine } from './acp.js'
+import { PiEngine } from './pi.js'
+import { MuseEngine } from './muse.js'
+import { ZcodeEngine } from './zcode.js'
 import { MCP_SERVER_NAME, bareToolName, signInFor } from './engines.js'
+
+const isPerSessionKind = kind => kind === 'codex' || kind === 'pi' || kind === 'muse' || kind === 'zcode'
 
 const DEFAULT_CONTEXT_WINDOW = 200_000
 const APPROVAL_TOOL_NAME = 'omnimux_bot_approve_cli_action'
@@ -258,9 +263,9 @@ export function createLocalAgentAdapter(deps = {}) {
     spawnChild,
   } = deps
 
-  const sharedEngines = new Map() // route -> ClaudeEngine | AcpEngine (Codex always per-session!)
+  const sharedEngines = new Map() // route -> ClaudeEngine | AcpEngine (codex/pi/muse/zcode always per-session!)
   const liveSessions = new Map()  // dshSessionId -> LiveSessionState
-  const ephemeralCodex = new Set()
+  const perSessionEngines = new Set()
   const approvalDecisions = new Map() // dshSessionId -> Map<callId, 'allow' | 'deny'>
   const idleCloseMs = deps.idleCloseMs ?? IDLE_CLOSE_MS
   const idleSessionCloseMs = deps.idleSessionCloseMs ?? deps.idleCloseMs ?? IDLE_SESSION_CLOSE_MS
@@ -342,12 +347,21 @@ export function createLocalAgentAdapter(deps = {}) {
     }
   }
 
+  function createPerSessionEngine(meta, extraDeps = {}) {
+    const depsObj = { ...getEngineDeps(), ...extraDeps }
+    if (meta.spec.kind === 'codex') return new CodexEngine(meta.spec, meta.executable, depsObj)
+    if (meta.spec.kind === 'pi') return new PiEngine(meta.spec, meta.executable, depsObj)
+    if (meta.spec.kind === 'muse') return new MuseEngine(meta.spec, meta.executable, depsObj)
+    if (meta.spec.kind === 'zcode') return new ZcodeEngine(meta.spec, meta.executable, depsObj)
+    return undefined
+  }
+
   function getOrCreateRouteEngine(meta) {
     if (!meta?.executable) return undefined
-    if (meta.spec.kind === 'codex') {
-      const codex = new CodexEngine(meta.spec, meta.executable, getEngineDeps())
-      ephemeralCodex.add(codex)
-      return codex
+    if (isPerSessionKind(meta.spec.kind)) {
+      const eng = createPerSessionEngine(meta)
+      perSessionEngines.add(eng)
+      return eng
     }
     const existing = sharedEngines.get(meta.route)
     if (existing && existing.executable === meta.executable) return existing
@@ -447,10 +461,10 @@ export function createLocalAgentAdapter(deps = {}) {
           try { live.mcp.detach?.() } catch (err) { debug('mcp detach skipped', err) }
         }
       }
-      if (live.codexEngine) {
-        try { live.codexEngine.dispose() } catch (err) { debug('codex dispose skipped', err) }
-        ephemeralCodex.delete(live.codexEngine)
-        live.codexEngine = undefined
+      if (live.ownedEngine) {
+        try { live.ownedEngine.dispose() } catch (err) { debug('owned engine dispose skipped', err) }
+        perSessionEngines.delete(live.ownedEngine)
+        live.ownedEngine = undefined
       }
       if (live.engine && !engineInUse(live.engine, live)) {
         if (live.kind === 'acp' && live.spec?.cwdPerProcess === true && typeof live.engine.dispose === 'function') {
@@ -742,8 +756,8 @@ export function createLocalAgentAdapter(deps = {}) {
       throw Object.assign(new Error(`${meta?.spec?.name ?? 'Local CLI'} executable is not available.`), { code: 'LOCAL_AGENT_MISSING' })
     }
     const kind = meta.spec.kind
-    const engine = kind === 'codex'
-      ? new CodexEngine(meta.spec, meta.executable, { ...getEngineDeps(), isProbe: false })
+    const engine = isPerSessionKind(kind)
+      ? createPerSessionEngine(meta, { isProbe: false })
       : (kind === 'claude'
         ? new ClaudeEngine(meta.spec, meta.executable, getEngineDeps())
         : new AcpEngine(meta.spec, meta.executable, { ...getEngineDeps(), isProbe: true, cwd }))
@@ -756,6 +770,16 @@ export function createLocalAgentAdapter(deps = {}) {
       } else if (kind === 'codex') {
         handle = await engine.open({ cwd, mode, ephemeral: true, instructions: system, mcp: undefined, extraEnv })
         await handle.send([{ type: 'text', text: prompt }])
+      } else if (kind === 'pi') {
+        handle = await engine.open({ cwd, mode, system, ephemeral: true, mcp: undefined, extraEnv })
+        await handle.send(prompt)
+      } else if (kind === 'muse') {
+        handle = await engine.open({ cwd, mode, instructions: system, mcp: undefined, extraEnv })
+        await handle.send([{ type: 'text', text: prompt }])
+      } else if (kind === 'zcode') {
+        handle = await engine.open({ cwd, mode, instructions: system, mcp: undefined, extraEnv })
+        const fullPrompt = system ? `<instructions>\n${system}\n</instructions>\n\n${prompt}` : prompt
+        await handle.send(fullPrompt)
       } else {
         handle = await engine.open({ cwd, mode, requiredPreset: mode, mcp: undefined, extraEnv })
         const fullPrompt = system ? `<instructions>\n${system}\n</instructions>\n\n${prompt}` : prompt
@@ -788,7 +812,7 @@ export function createLocalAgentAdapter(deps = {}) {
       }
     } finally {
       try { await handle?.close?.() } catch (err) { debug('ask handle close skipped', err) }
-      if (kind === 'codex' || kind === 'acp') {
+      if (isPerSessionKind(kind) || kind === 'acp') {
         try { engine.dispose() } catch (err) { debug('ask engine dispose skipped', err) }
       }
     }
@@ -921,7 +945,7 @@ export function createLocalAgentAdapter(deps = {}) {
           cliSessionId: undefined,
           engine: undefined,
           handle: undefined,
-          codexEngine: undefined,
+          ownedEngine: undefined,
           mcp: undefined,
           dead: false,
           pendingWaiters: new Map(),
@@ -1001,7 +1025,9 @@ export function createLocalAgentAdapter(deps = {}) {
       try {
         if (!live.turnInFlight || !live.handle || !settledAnyTool) {
           const rawSystemText = extractSystemPrompt(options)
-          const systemText = live.kind === 'acp' ? withBridgeRules(rawSystemText, live.spec) : rawSystemText
+          const systemText = (live.kind === 'acp' || live.kind === 'pi' || live.kind === 'muse' || live.kind === 'zcode')
+            ? withBridgeRules(rawSystemText, live.spec)
+            : rawSystemText
           const nextHash = sha256(systemText)
           const prevSentCount = live.sentCount
           const prevPromptHash = live.promptHash
@@ -1047,7 +1073,7 @@ export function createLocalAgentAdapter(deps = {}) {
 
             const engine = getOrCreateRouteEngine(meta)
             live.engine = engine
-            if (meta.spec.kind === 'codex') live.codexEngine = engine
+            if (isPerSessionKind(meta.spec.kind)) live.ownedEngine = engine
 
             const mcpCreds = live.mcp ? { url: live.mcp.url, token: live.mcp.token, server: live.mcp } : undefined
             if (meta.spec.kind === 'claude') {
@@ -1072,6 +1098,51 @@ export function createLocalAgentAdapter(deps = {}) {
               })
               live.cliSessionId = live.handle.id
               await savePersistedCliSession?.(sessionId, { route: live.route, kind: 'codex', cliSessionId: live.cliSessionId })
+            } else if (meta.spec.kind === 'pi') {
+              live.handle = await engine.open({
+                cwd: live.cwd,
+                model: options.model,
+                effort: options.reasoningEffort,
+                mode,
+                system: systemText,
+                ...(persistedCliId ? { resumeId: persistedCliId, resumeOnly: true } : {}),
+                mcp: mcpCreds,
+                extraEnv,
+              })
+              if (live.handle.id) {
+                live.cliSessionId = live.handle.id
+                await savePersistedCliSession?.(sessionId, { route: live.route, kind: 'pi', cliSessionId: live.cliSessionId })
+              }
+            } else if (meta.spec.kind === 'muse') {
+              live.handle = await engine.open({
+                cwd: live.cwd,
+                model: options.model,
+                effort: options.reasoningEffort,
+                mode,
+                ...(persistedCliId ? { resumeId: persistedCliId, resumeOnly: true } : {}),
+                instructions: systemText,
+                mcp: mcpCreds,
+                extraEnv,
+              })
+              if (live.handle.id) {
+                live.cliSessionId = live.handle.id
+                await savePersistedCliSession?.(sessionId, { route: live.route, kind: 'muse', cliSessionId: live.cliSessionId })
+              }
+            } else if (meta.spec.kind === 'zcode') {
+              live.handle = await engine.open({
+                cwd: live.cwd,
+                model: options.model,
+                effort: options.reasoningEffort,
+                mode,
+                ...(persistedCliId ? { resumeId: persistedCliId, resumeOnly: true } : {}),
+                instructions: systemText,
+                mcp: mcpCreds,
+                extraEnv,
+              })
+              if (live.handle.id) {
+                live.cliSessionId = live.handle.id
+                await savePersistedCliSession?.(sessionId, { route: live.route, kind: 'zcode', cliSessionId: live.cliSessionId })
+              }
             } else {
               live.handle = await engine.open({
                 cwd: live.cwd,
@@ -1092,7 +1163,7 @@ export function createLocalAgentAdapter(deps = {}) {
 
           let includeSystemInPrompt = false
           const promptChanged = prevPromptHash !== undefined && prevPromptHash !== nextHash
-          if (firstOpen && live.kind === 'acp' && systemText) {
+          if (firstOpen && (live.kind === 'acp' || live.kind === 'zcode') && systemText) {
             includeSystemInPrompt = true
           } else if (promptChanged) {
             if (live.kind === 'codex' && typeof live.handle.injectDeveloper === 'function') {
@@ -1144,6 +1215,16 @@ export function createLocalAgentAdapter(deps = {}) {
               ...images.map(img => ({ type: 'image', url: `data:${img.mimeType};base64,${img.data}` })),
             ]
             await live.handle.send(input, { effort: options.reasoningEffort, onBeforeSend: () => openLoopbackCalls(live) })
+          } else if (live.kind === 'pi') {
+            await live.handle.send(bodyText, images, { effort: options.reasoningEffort, onBeforeSend: () => openLoopbackCalls(live) })
+          } else if (live.kind === 'muse') {
+            const parts = [
+              { type: 'text', text: bodyText },
+              ...images.map(img => ({ type: 'image', mediaType: img.mimeType, base64Data: img.data })),
+            ]
+            await live.handle.send(parts, { effort: options.reasoningEffort, onBeforeSend: () => openLoopbackCalls(live) })
+          } else if (live.kind === 'zcode') {
+            await live.handle.send(bodyText, images, { model: options.model, effort: options.reasoningEffort, onBeforeSend: () => openLoopbackCalls(live) })
           } else {
             const blocks = [
               { type: 'text', text: bodyText },
@@ -1225,9 +1306,9 @@ export function createLocalAgentAdapter(deps = {}) {
       if (!live?.handle || live.turnInFlight) return ''
       live.turnInFlight = true
       try {
-        if (live.kind === 'claude') {
-          live.handle.send(prompt)
-        } else if (live.kind === 'codex') {
+        if (live.kind === 'claude' || live.kind === 'pi' || live.kind === 'zcode') {
+          await live.handle.send(prompt)
+        } else if (live.kind === 'codex' || live.kind === 'muse') {
           await live.handle.send([{ type: 'text', text: prompt }])
         } else {
           void live.handle.send([{ type: 'text', text: prompt }])
@@ -1285,10 +1366,10 @@ export function createLocalAgentAdapter(deps = {}) {
         try { eng.dispose?.() } catch (err) { debug('engine dispose skipped', err) }
       }
       sharedEngines.clear()
-      for (const eng of ephemeralCodex) {
-        try { eng.dispose?.() } catch (err) { debug('ephemeral codex dispose skipped', err) }
+      for (const eng of perSessionEngines) {
+        try { eng.dispose?.() } catch (err) { debug('per-session engine dispose skipped', err) }
       }
-      ephemeralCodex.clear()
+      perSessionEngines.clear()
     },
   }
 

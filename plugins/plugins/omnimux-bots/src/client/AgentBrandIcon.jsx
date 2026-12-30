@@ -156,6 +156,26 @@ export function AgentBrandIcon({ agentId = 'cloud', size = 18, className = '' })
         <path d="m12.8 12.8 3.2 3.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
       </svg>
     )
+  } else if (base === 'local-pi') {
+    glyph = (
+      <svg {...props}>
+        <path d="M4.2 5.6h11.6M7.4 5.6v9.8M12.8 5.6v7.4c0 1.4.8 2.4 2 2.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    )
+  } else if (base === 'local-muse') {
+    glyph = (
+      <svg {...props}>
+        <path d="M3.4 15V6.2c0-1.1 1.3-1.6 2-.8L10 10.6l4.6-5.2c.7-.8 2-.3 2 .8V15" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx="10" cy="14.6" r="1.2" fill="currentColor" />
+      </svg>
+    )
+  } else if (base === 'local-zcode') {
+    glyph = (
+      <svg {...props}>
+        <path d="M4.2 5h8.2L4.2 15h8.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="m14.2 7.4 2.4 2.6-2.4 2.6" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    )
   } else if (base === 'local-qwen-code') {
     glyph = (
       <svg {...props}>

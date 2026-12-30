@@ -95,7 +95,7 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 
 ## 本地 CLI 智能体与 MCP 审批桥
 
-`omnimux-bots` 支持以模型 API（Model API）或本地 CLI（Claude Code、Codex CLI、27 个内置 ACP CLI 及自定义 `local-acp-<id>`，内置共 29 个本地 CLI 引擎）和隔离 Profile 运行 Bot。插件启动零子进程探测，运行期以 `cleanEnv()` 剥离宿主密钥与 `OMNIMUX_*`/`DSH_*` 环境变量，经回环 Streamable HTTP/stdio MCP（服务名 `omnimux_bots`）复用 `omnimux_bot_*` 工具并通过 `omnimux_bot_approve_cli_action` 桥接权限审批（附带 `admissionEpoch`、`bindingEpoch` 与请求体超时防护，未确认停止时抑制暖保活）；用户可经团队设置面板或插件详情页管理本地 CLI 与隔离 Profile。阶段一新增 `local-opencode2`、`local-omp`、`local-hermes`、`local-mimo-code` 与 `local-dsh-cli` 五个通用 ACP 引擎，补齐 Hermes 的 `['acp', '--version']` 探测、同名非 DSH 二进制拦截（`refusedVersionIsAnotherProgram`）、Qoder/OpenCode 模型清单解析与各智能体权限能力矩阵。
+`omnimux-bots` 支持以模型 API（Model API）或本地 CLI（Claude Code、Codex CLI、Pi、Muse、ZCode、27 个内置 ACP CLI 及自定义 `local-acp-<id>`，内置共 32 个本地 CLI 引擎）和隔离 Profile 运行 Bot。插件启动零子进程探测，运行期以 `cleanEnv()` 剥离宿主密钥与 `OMNIMUX_*`/`DSH_*` 环境变量，经回环 Streamable HTTP/stdio MCP（服务名 `omnimux_bots`）复用 `omnimux_bot_*` 工具并通过 `omnimux_bot_approve_cli_action` 桥接权限审批（附带 `admissionEpoch`、`bindingEpoch` 与请求体超时防护，未确认停止时抑制暖保活）；用户可经团队设置面板或插件详情页管理本地 CLI 与隔离 Profile。阶段一新增 `local-opencode2`、`local-omp`、`local-hermes`、`local-mimo-code` 与 `local-dsh-cli` 五个通用 ACP 引擎，补齐 Hermes 的 `['acp', '--version']` 探测、同名非 DSH 二进制拦截（`refusedVersionIsAnotherProgram`）、Qoder/OpenCode 模型清单解析与各智能体权限能力矩阵；阶段二补齐 Pi（`--mode rpc` JSONL）、Muse（`serve` MSP JSON-RPC 2.0）与 ZCode（`app-server --stdio` JSON-RPC 2.0）三个原生驱动、对应品牌图标及伪 CLI 进程级集成测试。
 
 ## 新建 Bot 弹窗收敛与三栏智能体选择器
 
