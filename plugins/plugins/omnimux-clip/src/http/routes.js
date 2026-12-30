@@ -11,7 +11,7 @@ import { assertProjectId, ensureClipDirs, exportMp4Path } from '../paths.js'
 import { MAX_IMAGE_UPLOAD_BYTES, inspectStagedMedia, persistToClipVault } from '../media/clipVault.js'
 import { createProxyTranscodeService, normalizeProxyPreset, probeProxyCapabilities } from '../media/proxyTranscode.js'
 import { generateMediaContactSheet, validateContactSheetOptions } from '../media/contactSheet.js'
-import { createMediaIndexStore, indexMediaFile, indexProjectMedia, searchProjectMedia, validateMediaIndexOptions } from '../media/mediaIndex.js'
+import { compactMediaIndexSummary, createMediaIndexStore, indexMediaFile, indexProjectMedia, searchProjectMedia, validateMediaIndexOptions } from '../media/mediaIndex.js'
 import { compactNoteProjection, createMediaNotesStore } from '../media/mediaNotes.js'
 import { resolveAuthorizedMediaDigest, resolveAuthorizedMediaFile } from '../media/resolveToolMedia.js'
 import { mapResolverError, reconcileProjectMedia, resolveProjectMediaStream } from '../media/reconcile.js'
@@ -800,6 +800,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
           throw ClipDomainError.pathDenied('HTTP contact-sheet endpoint requires inspirationId, productId, libraryAssetId, projectAssetId, canvasNodeId, motionClipId, or projectId + mediaId.')
         }
         validateContactSheetOptions({
+          times: body.times,
           fromSec: body.fromSec,
           toSec: body.toSec,
           count: body.count,
@@ -826,6 +827,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
             sha256: resolved.sha256,
             mimeType: resolved.mimeType,
             displayName: resolved.displayName,
+            times: body.times,
             fromSec: body.fromSec,
             toSec: body.toSec,
             count: body.count,
@@ -837,7 +839,9 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
             runChild: mediaFfmpeg?.runChild,
           })
           const note = await notesStore.get(resolved.sha256)
-          const visualNote = compactNoteProjection(note)
+          const visualNote = compactNoteProjection(note, { includeShots: true })
+          const cachedIndex = indexStore?.get ? await indexStore.get(resolved.sha256) : null
+          const mediaIndex = compactMediaIndexSummary(cachedIndex)
           return {
             status: 200,
             body: {
@@ -845,6 +849,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
               ...(resolved.projectId ? { projectId: resolved.projectId } : {}),
               ...(resolved.mediaId ? { mediaId: resolved.mediaId } : {}),
               ...(visualNote ? { visualNote } : {}),
+              ...(mediaIndex ? { mediaIndex } : {}),
             },
           }
         } finally {

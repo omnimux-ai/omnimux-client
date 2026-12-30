@@ -6,6 +6,7 @@ import { formatPendingQuestionsSection, sliceSafe } from './delivery.js'
 import { formatBotDetailBlock, formatBotMutationReceipt } from './bot-readback.js'
 import { BotError } from './state.js'
 import {
+  auditSkillCapabilities,
   cleanSkillDirs,
   resolveEffectiveBotSkillDirs,
   scanMultipleSkillDirs,
@@ -27,6 +28,7 @@ export function mountBotTeamTools(ctx, {
   runtimeEnv,
   teamBlueprint,
   workspaceSearch,
+  scheduler,
   extraFolders,
   getTeamDir,
   getDataRoots,
@@ -86,9 +88,10 @@ export function mountBotTeamTools(ctx, {
 
   const listTool = defineTool({
     name: 'omnimux_bot_list',
-    description: 'Inspect the team roster, current activity status, sections, and visible group chats.',
+    description: 'Inspect the team roster, current activity status, sections, visible group chats, and active delegation stages.',
     parameters: {
       bot: { type: 'string', description: 'Optional Bot id or exact name to inspect.' },
+      work: { type: 'string', description: 'Optional work ref (e.g. W1) or id to inspect live delegation stage and queue blocker.' },
       include_hidden: { type: 'boolean', description: 'Include hidden Bots when true.' },
     },
     isConcurrencySafe: () => true,
@@ -100,6 +103,79 @@ export function mountBotTeamTools(ctx, {
       const owner = resolveOwner(exec?.agent)
       if (!owner) throw new BotError('stale', 'Only active team Bot sessions can call omnimux_bot_list.')
       const state = getState()
+      const db = scheduler?.coordDb && !scheduler.coordDb.isClosed?.() ? scheduler.coordDb : undefined
+
+      const isArchivedPrivateBot = (botId) => Boolean(
+        botId && Array.isArray(state.privateArchives) && state.privateArchives.some(a => a?.id === botId),
+      )
+      const isPrivateBotId = (botId) => Boolean(
+        botId && (state.bots?.[botId]?.private === true || isArchivedPrivateBot(botId)),
+      )
+      const labelBot = (botId, emptyFallback, forcePrivate = false) => {
+        if (!botId) return forcePrivate ? 'private Bot' : emptyFallback
+        const bot = state.bots?.[botId]
+        if (botId === owner.bot.id) return bot?.name || emptyFallback
+        if (!bot) return (forcePrivate || isArchivedPrivateBot(botId)) ? 'private Bot' : 'former Bot'
+        return bot.private === true ? 'private Bot' : (bot.name || 'former Bot')
+      }
+
+      const resolveCallerIdOfWork = (w) => {
+        const call = typeof db?.listCalls === 'function'
+          ? (db.listCalls({ childWorkId: w.workId, limit: 1 }) ?? [])[0]
+          : undefined
+        return call?.callerBotId
+          ?? (w.parentWorkId ? db?.getWork?.(w.parentWorkId)?.botId : undefined)
+          ?? w.meta?.callerBotId
+      }
+
+      const formatWorkSummaryLine = (w) => {
+        const diag = typeof scheduler?.explainQueuedWork === 'function'
+          ? scheduler.explainQueuedWork(w, { viewerBotId: owner.bot.id })
+          : { stage: w.status, waitingReason: null, blockerBotName: null, blockerWorkRef: null, queuedMs: 0, staleWait: false }
+        const callerId = resolveCallerIdOfWork(w)
+        const forcePrivate = w.privacyScoped === true || w.visibility === 'private'
+        const callerLabel = labelBot(callerId, 'system', forcePrivate)
+        const targetLabel = labelBot(w.botId, 'former Bot', forcePrivate)
+        const ref = w.workRef ? `#${w.workRef}` : w.workId
+        const blocker = diag?.blockerBotName
+          ? ` (${diag.blockerBotName}${diag.blockerWorkRef ? ` #${String(diag.blockerWorkRef).replace(/^#/, '')}` : ''})`
+          : ''
+        const waitPart = diag?.waitingReason ? `, waiting: ${diag.waitingReason}${blocker}` : ''
+        const agePart = diag?.stage === 'queued' ? `, queued: ${Math.round((diag.queuedMs ?? 0) / 1000)}s` : ''
+        const stalePart = diag?.staleWait ? ' [STALE]' : ''
+        return `- ${ref} (${w.workId}): stage: ${diag?.stage ?? w.status}, from: ${callerLabel}, to: ${targetLabel}${waitPart}${agePart}${stalePart}`
+      }
+
+      if (typeof args?.work === 'string' && args.work.trim() !== '') {
+        if (!db) throw new BotError('unavailable', 'Coordination database is unavailable.')
+        const rawRef = args.work.trim()
+        const normalizedRef = rawRef.replace(/^#/, '').toUpperCase()
+        const rawFound = db.getWork?.(rawRef)
+          ?? (typeof db.getWorkByRef === 'function'
+            ? db.getWorkByRef(normalizedRef)
+            : (db.listWorks?.({ limit: 500 }) ?? []).find(w => w && String(w.workRef ?? '').toUpperCase() === normalizedRef))
+        const found = (rawFound && rawFound.kind !== 'foreground' && rawFound.originKind !== 'request_dedup')
+          ? rawFound
+          : undefined
+        if (!found) {
+          throw new BotError('forbidden', 'Work not accessible.')
+        }
+        const isMain = roster.isMain(owner.bot.id)
+        const callerId = resolveCallerIdOfWork(found)
+        const isParticipant = Boolean(found.botId === owner.bot.id || callerId === owner.bot.id)
+        const involvesPrivate = Boolean(
+          found.privacyScoped === true
+          || found.visibility === 'private'
+          || isPrivateBotId(found.botId)
+          || isPrivateBotId(callerId),
+        )
+        const isRoomMember = Boolean(found.roomId && (state.rooms?.[found.roomId]?.members ?? []).includes(owner.bot.id))
+        if (!isParticipant && (!isMain || involvesPrivate) && (!isRoomMember || involvesPrivate)) {
+          throw new BotError('forbidden', 'Work not accessible.')
+        }
+        return formatWorkSummaryLine(found)
+      }
+
       const allBots = Object.values(state.bots ?? {})
       if (allBots.length === 0) return 'No Bots yet.'
 
@@ -141,6 +217,23 @@ export function mountBotTeamTools(ctx, {
         }
       } else if (sections.length > 0) {
         lines.push('', `Sections: ${sections.map(s => `"${s.name}" (${s.id})`).join(', ')}`)
+      }
+      if (db) {
+        const isMain = roster.isMain(owner.bot.id)
+        const activeDelegations = (db.listWorks?.({ activeOnly: true, order: 'asc', limit: 100 }) ?? []).filter(w => {
+          if (!w || w.kind === 'foreground' || w.originKind === 'request_dedup') return false
+          const callerId = resolveCallerIdOfWork(w)
+          const isParticipant = w.botId === owner.bot.id || callerId === owner.bot.id
+          if (isParticipant) return true
+          if (!isMain) return false
+          return w.privacyScoped !== true
+            && w.visibility !== 'private'
+            && !isPrivateBotId(w.botId)
+            && !isPrivateBotId(callerId)
+        })
+        if (activeDelegations.length > 0) {
+          lines.push('', 'Active delegations:', ...activeDelegations.slice(0, 20).map(formatWorkSummaryLine))
+        }
       }
       if (typeof needInputWorksFor === 'function') {
         const pendingSection = formatPendingQuestionsSection(needInputWorksFor(owner.bot.id), {
@@ -480,7 +573,38 @@ export function mountBotTeamTools(ctx, {
         rooms: state.rooms,
         privateArchives: state.privateArchives,
       }
-      const formatResult = (header, boundDirs, skills, warnings) => {
+      const bridge = ctx.get?.('omnimuxBotLlmBridge')
+      let availableModels
+      let modelAvailabilityError
+      if (typeof bridge?.listSelectableModels === 'function' && typeof runtimeConfig?.listSelectableModels === 'function') {
+        try {
+          availableModels = await runtimeConfig.listSelectableModels({ includeUnavailable: false })
+        } catch (err) {
+          modelAvailabilityError = String(err?.message ?? err?.code ?? 'model lookup failed').slice(0, 200)
+          ctx.logger?.warn?.('omnimux-bots: skill audit model lookup failed', err)
+        }
+      }
+      const resolveToolsForAgent = (agent) => {
+        if (!agent || typeof ctx.tools?.getAll !== 'function') return { tools: undefined, error: undefined }
+        try {
+          return {
+            tools: ctx.tools.getAll(agent).map(tool => tool?.name).filter(Boolean),
+            error: undefined,
+          }
+        } catch (err) {
+          ctx.logger?.warn?.('omnimux-bots: skill audit tool lookup failed', err)
+          return { tools: undefined, error: String(err?.message ?? err?.code ?? 'tool lookup failed').slice(0, 200) }
+        }
+      }
+      const formatResult = (header, boundDirs, skills, warnings, { envProfilesForAudit, boundEnvProfileIds, availableTools, toolAvailabilityError }) => {
+        const audit = auditSkillCapabilities(skills, {
+          availableTools,
+          availableModels,
+          toolAvailabilityError,
+          modelAvailabilityError,
+          envProfiles: envProfilesForAudit,
+          boundEnvProfileIds,
+        })
         const lines = [header]
         if (boundDirs) {
           lines.push(`Bound skillDirs: ${boundDirs.length > 0 ? boundDirs.join(', ') : 'none'}`)
@@ -489,9 +613,30 @@ export function mountBotTeamTools(ctx, {
           lines.push('Skills: none.')
         } else {
           lines.push(`Skills (${skills.length}):`)
-          for (const skill of skills) {
-            const flags = [skill.source, skill.symlinked ? 'symlink' : ''].filter(Boolean).join(', ')
+          for (let i = 0; i < skills.length; i += 1) {
+            const skill = skills[i]
+            const auditEntry = audit.skills[i]
+            const flags = [
+              skill.source,
+              skill.symlinked ? 'symlink' : '',
+              auditEntry?.declared ? auditEntry.status : '',
+            ].filter(Boolean).join(', ')
             lines.push(`- ${skill.name} [${flags}]: ${skill.description}`)
+          }
+        }
+        if (audit.declaredCount > 0) {
+          lines.push(`Capability audit (blocked: ${audit.blockedCount}, unchecked: ${audit.uncheckedCount}, degraded: ${audit.degradedCount}, ready: ${audit.readyCount}):`)
+          for (const entry of audit.skills) {
+            if (!entry.declared) continue
+            const detail = [
+              ...entry.missingRequired.map(item => `missing_required ${item.kind}:${item.name}${item.reason ? ` (${item.reason})` : ''}`),
+              ...entry.missingOptional.map(item => `missing_optional ${item.kind}:${item.name}`),
+              ...entry.unchecked.map(item => `unchecked ${item.kind}:${item.name}${item.reason ? ` (${item.reason})` : ''}`),
+            ]
+            lines.push(`- ${entry.name} [${entry.status}]${detail.length > 0 ? `: ${detail.join(', ')}` : ': all declared capabilities available'}`)
+            for (const alt of entry.alternatives) {
+              lines.push(`  - Advisory alternative (requires user approval, may incur cost${alt.modelId ? `, modelId: ${alt.modelId}` : ''}): ${alt.label}`)
+            }
           }
         }
         if (warnings.length > 0) {
@@ -509,11 +654,13 @@ export function mountBotTeamTools(ctx, {
           isPrivate: owner.bot.private === true,
           excludeBotId: owner.bot.id,
         })
+        const { tools, error } = resolveToolsForAgent(exec?.agent)
         return formatResult(
           `Workspace skill scan: ${scanned.root}`,
           undefined,
           scanned.skills,
           scanned.warnings,
+          { envProfilesForAudit: undefined, boundEnvProfileIds: undefined, availableTools: tools, toolAvailabilityError: error },
         )
       }
 
@@ -523,18 +670,22 @@ export function mountBotTeamTools(ctx, {
       if (target.private === true && target.id !== owner.bot.id) {
         throw new BotError('forbidden', 'Private Bot skills cannot be inspected by other Bots.')
       }
-      const room = target.id === owner.bot.id && owner.room?.id ? state.rooms?.[owner.room.id] : undefined
+      const room = target.private !== true && target.id === owner.bot.id && owner.room?.id ? state.rooms?.[owner.room.id] : undefined
       const dirs = resolveEffectiveBotSkillDirs(target, room)
       const scanned = await scanMultipleSkillDirs(dirs, {
         ...scanOpts,
         isPrivate: target.private === true,
         excludeBotId: target.id,
       })
+      const targetAgent = target.id === owner.bot.id ? exec?.agent : ctx.agents?.get?.(target.sessionId)
+      const { tools, error } = resolveToolsForAgent(targetAgent)
+      const boundEnvProfileIds = [target.envProfileId, room?.envProfileId].filter(Boolean)
       return formatResult(
         `Effective skills for ${target.name} (${target.id}):`,
         dirs,
         scanned.skills,
         scanned.warnings,
+        { envProfilesForAudit: state.envProfiles, boundEnvProfileIds, availableTools: tools, toolAvailabilityError: error },
       )
     },
   })

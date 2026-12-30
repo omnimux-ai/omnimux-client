@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Button, DropdownSelect } from 'dsh-ui-kit'
 import { useHostLocale } from './useHostLocale.js'
 import OpenReelApp from './openreel/web/App.tsx'
@@ -252,6 +252,17 @@ function StudioCreateForm({ t, runtime, sessionId, onCreated, onWelcome, onSelec
   )
 }
 
+const NOOP_OVERLAY_SUBSCRIBE = () => () => {}
+
+function useTabOverlayMetaRevision(tabId) {
+  const wb = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
+  const subscribe = typeof wb?.subscribeTabOverlay === 'function' ? wb.subscribeTabOverlay : NOOP_OVERLAY_SUBSCRIBE
+  const getSnapshot = () => (tabId && typeof wb?.getTabMetaRevision === 'function'
+    ? (wb.getTabMetaRevision(tabId) ?? 0)
+    : 0)
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
+
 export function OpenReelStudioTab({ t, scope, tab, sessionId: propSessionId, locale, runtime, visible = true }) {
   useHostLocale(locale)
   useEffect(() => {
@@ -261,12 +272,16 @@ export function OpenReelStudioTab({ t, scope, tab, sessionId: propSessionId, loc
   const root = useRef(null)
   const [showWelcome, setShowWelcome] = useState(false)
   const clip = tab?.meta?.clip
+  const overlayMetaRev = useTabOverlayMetaRevision(tab?.id)
   const matchesSession = Boolean(!clip?.sessionId || (sessionId && clip.sessionId === sessionId))
+  const fallbackRequestKey = clip?.projectId
+    ? (overlayMetaRev > 0 ? `${clip.projectId}#${overlayMetaRev}` : clip.projectId)
+    : undefined
   const view = useEditorSeat(runtime, {
     mode: 'standalone', root, sessionId, tabInstanceId: tab?.id,
     isVisible: () => visible && root.current?.isConnected && root.current.dataset.visible === 'true',
     studioRequest: clip?.mode === 'standalone' && matchesSession ? {
-      projectId: clip.projectId, key: clip.requestId ?? clip.projectId, mediaReturn: clip.mediaReturn,
+      projectId: clip.projectId, key: clip.requestId ?? fallbackRequestKey, mediaReturn: clip.mediaReturn,
     } : undefined,
   })
 

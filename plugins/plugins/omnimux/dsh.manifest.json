@@ -464,6 +464,10 @@
       {
         "name": "omnimuxToolDomains",
         "interfaceDoc": "ctx.get('omnimuxToolDomains').isDomainActive(scope, domain) / .isManagedOmniAgent(scope) / .getActivatedDomains(scope)"
+      },
+      {
+        "name": "assetTrash",
+        "interfaceDoc": "ctx.get('assetTrash').registerRestorer(kind, handler) / .moveToTrash(input) / .list(filter?) / .getSettings() / .updateSettings(patch) / .restore(id) / .purge(id) / .empty(filter?) / .sweepExpired(nowMs?)"
       }
     ],
     "seamsConsumed": [],
@@ -478,7 +482,8 @@
       }
     ],
     "storageDomains": [
-      "$DSH_HOME/omnimux/"
+      "$DSH_HOME/omnimux/",
+      "$DSH_HOME/omnimux/trash/"
     ]
   },
   "skills": [],

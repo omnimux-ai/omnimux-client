@@ -249,10 +249,27 @@ async function downloadAnalyzeVideo(args) {
   }
 }
 
-export async function handleBatchDelete({ req, store }) {
+import { moveInspirationToTrash, unlinkManagedInspirationFiles } from './trash-vault.js'
+
+export async function handleBatchDelete({ req, store, paths, getAssetTrash }) {
   const body = req.body || {}
   const ids = Array.isArray(body.ids) ? body.ids : []
   if (ids.length === 0) return fail(400, 'ids array is required')
+  const assetTrash = typeof getAssetTrash === 'function' ? getAssetTrash() : undefined
+  if (assetTrash && typeof assetTrash.moveToTrash === 'function') {
+    const idSet = new Set(ids)
+    const rawItems = (store.readAll ? store.readAll() : []).filter((item) => idSet.has(item.id))
+    const stagedManagedPaths = []
+    const trashedIds = []
+    for (const item of rawItems) {
+      const moved = await moveInspirationToTrash({ assetTrash, item, paths: paths ?? store.paths })
+      if (moved.trashedId) trashedIds.push(moved.trashedId)
+      stagedManagedPaths.push(...moved.managedPaths)
+    }
+    const result = await store.deleteBatch(rawItems.map((it) => it.id), { skipSystemTrash: true })
+    await unlinkManagedInspirationFiles(stagedManagedPaths, (paths ?? store.paths)?.mediaDir)
+    return { status: 200, body: { data: { ...result, trashedIds } } }
+  }
   const result = await store.deleteBatch(ids)
   return { status: 200, body: { data: result } }
 }
@@ -300,7 +317,16 @@ export function handlePatchItem({ id, req, store }) {
   return { status: 200, body: { data: updated } }
 }
 
-export async function handleDeleteItem({ id, store }) {
+export async function handleDeleteItem({ id, store, paths, getAssetTrash }) {
+  const assetTrash = typeof getAssetTrash === 'function' ? getAssetTrash() : undefined
+  if (assetTrash && typeof assetTrash.moveToTrash === 'function') {
+    const raw = (store.readAll ? store.readAll() : []).find((item) => item.id === id)
+    if (!raw) return fail(404, 'not found')
+    const moved = await moveInspirationToTrash({ assetTrash, item: raw, paths: paths ?? store.paths })
+    const removed = await store.delete(id, { skipSystemTrash: true })
+    await unlinkManagedInspirationFiles(moved.managedPaths, (paths ?? store.paths)?.mediaDir)
+    return { status: 200, body: { data: { ...removed, trashedId: moved.trashedId } } }
+  }
   const removed = await store.delete(id)
   return { status: 200, body: { data: removed } }
 }

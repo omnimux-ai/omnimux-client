@@ -346,51 +346,6 @@
     }
     .pill-x:hover { background: var(--dsw-alias-interactive-bg-active); color: var(--dsw-alias-label-primary); }
 
-    .more-toggle {
-      appearance: none;
-      border: 0;
-      background: transparent;
-      color: var(--dsw-alias-label-secondary);
-      font: inherit;
-      font-size: 12px;
-      font-weight: 500;
-      padding: 4px 6px;
-      border-radius: 8px;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-    }
-    .more-toggle:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
-
-    .advanced-panel {
-      border: 1px solid var(--dsw-alias-border-l1);
-      background: var(--dsw-alias-card-fill);
-      border-radius: 12px;
-      padding: 12px;
-      display: grid;
-      gap: 10px;
-    }
-    .advanced-panel[hidden] { display: none; }
-    .adv-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      font-size: 12px;
-    }
-    .adv-input {
-      height: 30px;
-      border: 1px solid var(--dsw-alias-border-l2);
-      border-radius: 8px;
-      background: var(--dsw-alias-bg-layer-2);
-      color: var(--dsw-alias-label-primary);
-      font: inherit;
-      font-size: 12px;
-      padding: 0 8px;
-      width: 170px;
-    }
-
     /* Footer */
     .modal-footer {
       display: flex;
@@ -810,33 +765,6 @@
           <button class="project-pill" type="button" id="project-trigger">
             <span id="project-pill-text">+ 关联到项目</span>
           </button>
-          <button class="more-toggle" type="button" id="more-toggle" aria-expanded="false">
-            <span id="more-toggle-arrow">▸</span>
-            <span>更多选项</span>
-          </button>
-        </div>
-
-        <div class="advanced-panel" id="advanced-panel" hidden>
-          <div class="adv-row">
-            <span>角色短标</span>
-            <input class="adv-input" type="text" placeholder="例如 主编、评审" aria-label="角色短标" />
-          </div>
-          <div class="adv-row">
-            <span>设为团队主 Bot</span>
-            <input type="checkbox" aria-label="设为团队主 Bot" />
-          </div>
-          <div class="adv-row">
-            <span>隐私模式</span>
-            <input type="checkbox" aria-label="隐私模式" />
-          </div>
-          <div class="adv-row">
-            <span>所属分组</span>
-            <select class="adv-input" aria-label="所属分组">
-              <option>未分组</option>
-              <option>研发团队</option>
-              <option>内容团队</option>
-            </select>
-          </div>
         </div>
 
         <footer class="modal-footer">
@@ -1170,14 +1098,6 @@
         }
         closeAllPopovers();
       });
-    });
-
-    document.getElementById('more-toggle').addEventListener('click', () => {
-      const panel = document.getElementById('advanced-panel');
-      const open = panel.hidden;
-      panel.hidden = !open;
-      document.getElementById('more-toggle').setAttribute('aria-expanded', String(open));
-      document.getElementById('more-toggle-arrow').textContent = open ? '▾' : '▸';
     });
 
     document.getElementById('open-templates-btn').addEventListener('click', () => {

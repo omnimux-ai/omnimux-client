@@ -11,6 +11,19 @@ export const AVATAR_CODE_MAX = 64
 export const AVATAR_VARIANTS = Object.freeze([
   'classic', 'chubby', 'cat', 'cloud', 'mecha', 'flame', 'octo', 'horn',
 ])
+export const AVATAR_CORE_VARIANTS = Object.freeze([
+  'classic', 'chubby', 'mecha', 'cat',
+])
+export const AVATAR_WOOL_VARIANT_MAP = Object.freeze({
+  classic: 'classic',
+  chubby: 'chubby',
+  mecha: 'mecha',
+  cat: 'cat',
+  cloud: 'chubby',
+  flame: 'classic',
+  octo: 'classic',
+  horn: 'cat',
+})
 export const AVATAR_ACCESSORIES = Object.freeze([
   'none', 'headphones', 'halo', 'antenna', 'glasses', 'crown', 'sprout', 'visor',
 ])
@@ -86,19 +99,28 @@ function keyedPick(seed, key, list) {
   return list[Math.min(index, list.length - 1)]
 }
 
-// Deterministic avatar for a seed (a Bot id). Weighted so that most Bots stay
-// calm: roughly half carry no accessory and no outfit, which keeps the roster
-// visually coherent while still giving every Bot a distinct silhouette.
+export function resolveWoolVariant(variant) {
+  return AVATAR_WOOL_VARIANT_MAP[variant] ?? 'classic'
+}
+
+export function normalizeCoreAvatarDna(dna) {
+  return {
+    variant: resolveWoolVariant(dna?.variant),
+    accessory: 'none',
+    outfit: 'none',
+    eye: 'pill',
+  }
+}
+
+// Deterministic avatar for a seed (a Bot id). Emits clean prop-free core wool
+// silhouettes so rosters remain cohesive across 19 colors and compact sizes.
 export function avatarFromSeed(seed) {
   const s = String(seed ?? 'omnimux-bot')
-  const calm = (key, list) => (
-    mulberry32(fnv1a32(`${s}:${key}:calm`))() < 0.5 ? list[0] : keyedPick(s, key, list)
-  )
   return {
-    variant: keyedPick(s, 'variant', AVATAR_VARIANTS),
-    accessory: calm('accessory', AVATAR_ACCESSORIES),
-    outfit: calm('outfit', AVATAR_OUTFITS),
-    eye: keyedPick(s, 'eye', AVATAR_EYES),
+    variant: keyedPick(s, 'variant', AVATAR_CORE_VARIANTS),
+    accessory: 'none',
+    outfit: 'none',
+    eye: 'pill',
   }
 }
 

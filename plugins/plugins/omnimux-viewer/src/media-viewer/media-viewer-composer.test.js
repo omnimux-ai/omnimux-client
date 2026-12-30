@@ -1277,7 +1277,7 @@ describe('MediaViewerComposer Component Contract', () => {
       '必须提取 scopedVideoBuckets 过滤当前作用域下的 buckets'
     );
     assert.ok(
-      composerSrc.includes("const adaptiveOp = deriveAdaptiveOperation(model, 'video', scopedVideoBuckets, videoModeId);"),
+      composerSrc.includes("const adaptiveOp = deriveAdaptiveOperation(model, 'video', scopedVideoBuckets, videoModeId, channelRef.current);"),
       '必须将 scopedVideoBuckets 与当前页签提示传入 deriveAdaptiveOperation 进行精准推导'
     );
   });
@@ -1751,8 +1751,8 @@ describe('MediaViewerComposer Component Contract', () => {
 
       it('项 4: MediaViewerComposer.jsx videoSlots 依赖数组移除未使用的 bucketKey', () => {
         assert.ok(
-          composerSrc.includes('}, [mode, model, slots]);'),
-          'videoSlots useMemo 必须移除未使用的 bucketKey 依赖'
+          composerSrc.includes('}, [mode, model, channel, slots]);'),
+          'videoSlots useMemo 必须包含 channel 并移除未使用的 bucketKey 依赖'
         );
       });
 

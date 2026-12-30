@@ -97,7 +97,7 @@ test('template creation applies defaults, boundary section, firstRun kickoff, an
   assert.equal(bot.templateId, 'viral-script-editor')
   assert.equal(bot.role, '脚本编导')
   assert.equal(bot.color, 'orange')
-  assert.equal(bot.avatar.shape, 'g1:flame.headphones.none.focus')
+  assert.equal(bot.avatar.shape, 'g1:classic.none.none.pill')
   assert.ok(bot.instructions.includes(READ_ONLY_BOUNDARY_HEADING))
   assert.equal(bot.firstRun, true)
   assert.equal(bot.firstRunKickoff.status, 'sent')

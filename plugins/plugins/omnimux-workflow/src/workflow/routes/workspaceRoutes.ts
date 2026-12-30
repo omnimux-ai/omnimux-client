@@ -8,11 +8,13 @@ import { jsonBodyProblem, messageOf } from '../../http/helpers.ts';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
 import type { ProjectRecord, ProjectStore } from '../../projects/ProjectStore.ts';
 import { isValidSessionBindingId, type SessionPageStore } from '../../projects/SessionPageStore.ts';
+import type { AssetTrashLike } from '../trash.ts';
 import { notFound, type RouteTry, type WorkflowDispatchRequest } from './dispatch.ts';
 
 export interface WorkspaceRoutesOptions {
   sessionPageStore?: SessionPageStore;
   emitHubEvent?: (event: { type: string; payload: Record<string, unknown> }) => void;
+  getAssetTrash?: () => AssetTrashLike | undefined;
 }
 
 export function createWorkspaceRoutes(
@@ -20,7 +22,7 @@ export function createWorkspaceRoutes(
   projectStore?: ProjectStore,
   options: WorkspaceRoutesOptions = {},
 ): { tryHandle: RouteTry } {
-  const { sessionPageStore, emitHubEvent } = options;
+  const { sessionPageStore, emitHubEvent, getAssetTrash } = options;
   const workspacesPath = `${WORKFLOW_ROUTE_PREFIX}/api/workspaces`;
   const workspaceRouteRe = new RegExp(`^${WORKFLOW_ROUTE_PREFIX}/api/workspaces/([^/]+)$`);
   // PR3: lightweight version probe for external-edit detection (agent tools
@@ -439,12 +441,97 @@ export function createWorkspaceRoutes(
       }
       if (method === 'DELETE') {
         if (project && projectStore) {
-          const removedCanvasId = project.pages?.find((p) => p.id === pageId)?.canvasWorkspaceId;
-          const updatedProject = projectStore.removePage(project.id, pageId);
-          if (removedCanvasId) {
-            sessionPageStore?.removeByCanvasWorkspaceId(removedCanvasId);
-          }
-          return { status: 200, body: { ok: true, project: updatedProject } };
+          return (async () => {
+            const existingPages = project.pages ?? [];
+            const targetPage = existingPages.find((p) => p.id === pageId);
+            if (!targetPage) {
+              return {
+                status: 404,
+                body: { error: 'page-not-found', message: `page ${pageId} not found in project ${project.id}` },
+              };
+            }
+            if (existingPages.length <= 1) {
+              return {
+                status: 400,
+                body: { error: 'cannot-delete-last-page', message: '项目至少需要保留一个创作页' },
+              };
+            }
+            const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
+            const bodyObj = req.body && typeof req.body === 'object' ? req.body as { sessionId?: unknown } : null;
+            const rawSessionId = bodyObj?.sessionId ?? parsedUrl.searchParams.get('sessionId');
+            const sessionId = isValidSessionBindingId(rawSessionId) ? rawSessionId.trim() : null;
+
+            let canvasSnapshot = null;
+            try {
+              canvasSnapshot = store.get(targetPage.canvasWorkspaceId);
+            } catch {
+              canvasSnapshot = null;
+            }
+            const trash = getAssetTrash?.();
+            let trashedId: string | null = null;
+            if (trash && typeof trash.moveToTrash === 'function') {
+              const moved = await trash.moveToTrash({
+                kind: 'creation_page',
+                sourcePlugin: 'omnimux-workflow',
+                originalId: targetPage.id,
+                title: targetPage.title,
+                subtitle: project.title,
+                category: 'creation_page',
+                payload: {
+                  projectId: project.id,
+                  projectPath: project.path,
+                  page: targetPage,
+                  canvasSnapshot,
+                },
+              });
+              trashedId = moved?.item?.id ?? null;
+            }
+            const updatedProject = projectStore.removePage(project.id, pageId);
+            try {
+              store.removeFromProject(project.path, targetPage.canvasWorkspaceId);
+            } catch (removeError) {
+              console.debug('[omnimux-workflow] deleted page project canvas cleanup warning:', messageOf(removeError));
+            }
+            try {
+              store.remove(targetPage.canvasWorkspaceId);
+            } catch (removeError) {
+              console.debug('[omnimux-workflow] deleted page canvas cleanup warning:', messageOf(removeError));
+            }
+            sessionPageStore?.removeByCanvasWorkspaceId(targetPage.canvasWorkspaceId);
+            const nextPage = updatedProject.pages?.find((p) => p.id === updatedProject.activePageId)
+              ?? updatedProject.pages?.[0]
+              ?? null;
+            if (sessionId && nextPage && sessionPageStore && !sessionPageStore.get(sessionId)) {
+              const binding = sessionPageStore.set({
+                sessionId,
+                projectId: updatedProject.id,
+                projectPath: updatedProject.path,
+                pageId: nextPage.id,
+                canvasWorkspaceId: nextPage.canvasWorkspaceId,
+              });
+              emitSessionPageChanged({
+                sessionId,
+                projectId: updatedProject.id,
+                projectPath: updatedProject.path,
+                pageId: nextPage.id,
+                pageTitle: nextPage.title,
+                canvasWorkspaceId: nextPage.canvasWorkspaceId,
+                openCanvas: false,
+                source: 'http',
+                updatedAt: binding.updatedAt,
+              });
+            }
+            return {
+              status: 200,
+              body: {
+                ok: true,
+                trashedId,
+                project: updatedProject,
+                nextPage,
+                nextWorkspaceId: nextPage?.canvasWorkspaceId ?? null,
+              },
+            };
+          })();
         }
         return { status: 200, body: { ok: true } };
       }

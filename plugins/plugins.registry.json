@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-30T04:23:49.801Z",
+  "updatedAt": "2026-12-30T12:00:29.766Z",
   "topology": {
     "tiers": [
       {
@@ -24,8 +24,8 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 239,
-      "totalSeams": 20
+      "totalTools": 243,
+      "totalSeams": 21
     }
   },
   "plugins": [
@@ -495,6 +495,10 @@
           {
             "name": "omnimuxToolDomains",
             "interfaceDoc": "ctx.get('omnimuxToolDomains').isDomainActive(scope, domain) / .isManagedOmniAgent(scope) / .getActivatedDomains(scope)"
+          },
+          {
+            "name": "assetTrash",
+            "interfaceDoc": "ctx.get('assetTrash').registerRestorer(kind, handler) / .moveToTrash(input) / .list(filter?) / .getSettings() / .updateSettings(patch) / .restore(id) / .purge(id) / .empty(filter?) / .sweepExpired(nowMs?)"
           }
         ],
         "seamsConsumed": [],
@@ -509,7 +513,8 @@
           }
         ],
         "storageDomains": [
-          "$DSH_HOME/omnimux/"
+          "$DSH_HOME/omnimux/",
+          "$DSH_HOME/omnimux/trash/"
         ]
       },
       "skills": [],
@@ -606,6 +611,7 @@
           }
         ],
         "seamsConsumed": [
+          "assetTrash",
           "identity"
         ],
         "slots": [
@@ -764,6 +770,27 @@
             "requiresAuth": true
           },
           {
+            "name": "omnimux_bot_workspace_skills",
+            "summary": "枚举工作区技能或查看指定 Bot 已绑定的生效技能与断链、循环、无效元数据诊断",
+            "category": "bot",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_env",
+            "summary": "列出、查看、校验或（仅主 Bot）保存与删除共享非敏感运行环境配置和声明式探针",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_team",
+            "summary": "仅主 Bot 可用原子创建完整团队，支持查看三态就绪度（已创建、环境就绪、流程验证）与记录验证证据",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
             "name": "omnimux_bot_group_create",
             "summary": "仅主 Bot 可用：新建 2 至 12 名非隐私成员的群聊并设置管理员、回复策略与目录",
             "category": "bot",
@@ -852,6 +879,13 @@
             "summary": "将本地 CLI 智能体的待审批命令或写入请求桥接至用户审批卡片并返回允许或拒绝决议",
             "category": "bot",
             "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_workspace_search",
+            "summary": "在受控工作区内异步检索文件路径或正文，覆盖 .agents/.venv/.dsh 等隐藏目录与有效符号链接并拦截受保护目录",
+            "category": "bot",
+            "isWriteOperation": false,
             "requiresAuth": true
           }
         ],
@@ -1504,6 +1538,7 @@
         ],
         "seamsProvided": [],
         "seamsConsumed": [
+          "assetTrash",
           "reader",
           "headlessSkill",
           "hubEvents",
@@ -1899,6 +1934,7 @@
           }
         ],
         "seamsConsumed": [
+          "assetTrash",
           "headlessSkill",
           "mediaResolver",
           "pageFetch",
@@ -2372,7 +2408,7 @@
           },
           {
             "name": "workflow_page",
-            "summary": "按会话独立查询、切换、新建或重命名项目创作页",
+            "summary": "按会话独立查询、切换、新建、重命名或删除项目创作页（删除移入垃圾箱）",
             "category": "canvas",
             "isWriteOperation": true,
             "requiresAuth": false
@@ -2468,6 +2504,7 @@
         "seamsConsumed": [
           "agents",
           "assetLibrary",
+          "assetTrash",
           "audioGenerate",
           "connection",
           "headlessSkill",

@@ -3,8 +3,10 @@
  * Performs zero LLM calls and zero filesystem/network I/O.
  */
 
-import { resolveNodeKind } from '../../shared/graph/materialNode.ts';
+import { MATERIAL_TYPES, resolveNodeKind } from '../../shared/graph/materialNode.ts';
 import type { CanvasWorkspaceSnapshot } from '../../shared/canvasTypes.ts';
+
+const MATERIAL_TYPE_SET = new Set<string>(MATERIAL_TYPES);
 
 export interface WorkflowDiagnosticIssue {
   severity: 'error' | 'warning';
@@ -165,9 +167,13 @@ export function diagnoseWorkflowWorkspace(workspace: Pick<CanvasWorkspaceSnapsho
     const data = (node.data && typeof node.data === 'object' ? node.data : {}) as Record<string, unknown>;
     const inCount = incoming.get(id) ?? 0;
     const outCount = (outgoing.get(id) ?? []).length;
-    const kind = resolveNodeKind(data);
-    const isGenerate = kind === 'generate';
-    const isOutput = node.type === 'output' || data.materialType === 'output';
+    const nodeType = readTrimmedString(node?.type);
+    const materialType = readTrimmedString(data.materialType);
+    // Only material nodes (or legacy untyped nodes carrying a known materialType)
+    // participate in generate-node diagnostics; table/director/group/note/comment do not.
+    const isMaterialNode = nodeType === 'material' || (nodeType === '' && MATERIAL_TYPE_SET.has(materialType));
+    const isGenerate = isMaterialNode && resolveNodeKind(data) === 'generate';
+    const isOutput = nodeType === 'output' || ((nodeType === '' || nodeType === 'material') && materialType === 'output');
 
     if ((isGenerate || isOutput) && inCount === 0 && outCount === 0 && nodeIds.size > 1) {
       issues.push({

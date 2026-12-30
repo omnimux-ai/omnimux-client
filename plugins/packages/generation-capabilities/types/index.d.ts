@@ -238,3 +238,101 @@ export type DeclaredParameterResult =
 export function checkParameterMember(definition: ParameterDefinition, value: unknown, policy?: ParameterPolicy): ParameterMemberResult;
 /** Whole operation fields override model fields. Undefined is absent; legacy also treats null/empty string as absent. */
 export function evaluateDeclaredParameters(request: Readonly<Record<string, unknown>>, operationDefinitions?: Readonly<Record<string, ParameterDefinition>>, modelDefinitions?: Readonly<Record<string, ParameterDefinition>>, policy?: ParameterPolicy): DeclaredParameterResult;
+
+export interface ProjectedOption {
+  readonly value: string;
+  readonly rawVal: string;
+  readonly label: string;
+}
+export interface ProjectedEnumDomain {
+  readonly options: readonly ProjectedOption[];
+  readonly defaultValue: string | undefined;
+  readonly readOnly: boolean;
+  readonly declared: boolean;
+}
+export interface ProjectedSoundDomain {
+  readonly supported: boolean;
+  readonly fixed?: boolean;
+  readonly defaultValue?: boolean;
+}
+export interface ProjectedDurationDomain {
+  readonly declared: boolean;
+  readonly min: number | null;
+  readonly max: number | null;
+  readonly step: number;
+  readonly defaultValue: number | null | undefined;
+  readonly allowAuto: boolean;
+  readonly options: readonly number[] | null;
+}
+export interface ProjectedImageDomains {
+  readonly aspectRatio: ProjectedEnumDomain;
+  readonly resolution: ProjectedEnumDomain;
+  readonly quality: ProjectedEnumDomain;
+  readonly background: ProjectedEnumDomain;
+  readonly outputFormat: ProjectedEnumDomain;
+}
+export interface ProjectedVideoDomains {
+  readonly isGrouped: boolean;
+  readonly operations: readonly string[];
+  readonly operationId: string | undefined;
+  readonly effectiveVariant: Record<string, unknown> | null;
+  readonly aspectRatio: ProjectedEnumDomain;
+  readonly resolution: ProjectedEnumDomain;
+  readonly outputFormat: ProjectedEnumDomain;
+  readonly sound: ProjectedSoundDomain;
+  readonly duration: ProjectedDurationDomain;
+}
+
+export function mergeOperationParameters(
+  modelParameters: Readonly<Record<string, any>> | undefined | null,
+  operationParameters: Readonly<Record<string, any>> | undefined | null,
+  options?: { readonly operationId?: string; readonly modelDeclaresAnyOpParams?: boolean },
+): Record<string, any>;
+export function applyParameterLineConstraint(
+  field: string,
+  definition: Readonly<Record<string, any>>,
+  constraint: Readonly<Record<string, any>>,
+): Record<string, any> | null;
+export function narrowParametersByConstraints(
+  parameters: Readonly<Record<string, any>> | undefined | null,
+  constraints: Readonly<Record<string, any>> | undefined | null,
+): Record<string, any>;
+export function mergeDurationDefinitions(
+  durations: readonly Readonly<Record<string, any>>[],
+  fallback?: Readonly<Record<string, any>>,
+): Record<string, any>;
+export function resolveSoundDomain(
+  soundDefinitions: readonly (Readonly<Record<string, any>> | undefined)[],
+): ProjectedSoundDomain;
+export function mergeEffectiveVideoVariants(
+  variants: readonly Readonly<Record<string, any>>[] | undefined,
+  operationId: string | undefined,
+): Record<string, any>;
+export function matchEffectiveVideoVariant(
+  variants: readonly Readonly<Record<string, any>>[] | undefined,
+  operationId: string | undefined,
+  candidateParams?: Readonly<Record<string, any>>,
+  changedKey?: string,
+): { variant: Record<string, any> | null; reconciledParams: Record<string, any> };
+export function normalizeProjectedDuration(
+  value: unknown,
+  domain: Partial<ProjectedDurationDomain> | undefined,
+): number | undefined;
+export function computeDurationDomain(
+  durDef: Readonly<Record<string, any>> | undefined,
+  durConstraint: Readonly<Record<string, any>> | undefined,
+): ProjectedDurationDomain;
+export function projectMediaParameterDomains(input: {
+  readonly kind: 'image';
+  readonly model?: Readonly<Record<string, any>> | null;
+  readonly channel?: Readonly<Record<string, any>> | null;
+  readonly operationId?: string;
+  readonly currentParams?: Readonly<Record<string, any>>;
+}): ProjectedImageDomains;
+export function projectMediaParameterDomains(input: {
+  readonly kind: 'video';
+  readonly model?: Readonly<Record<string, any>> | null;
+  readonly channel?: Readonly<Record<string, any>> | null;
+  readonly operationId?: string;
+  readonly currentParams?: Readonly<Record<string, any>>;
+}): ProjectedVideoDomains;

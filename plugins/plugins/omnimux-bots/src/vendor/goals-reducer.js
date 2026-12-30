@@ -6,6 +6,7 @@
 // - Shimmed and exported `GOAL_IDLE_NUDGES` (2), `GOAL_STAGE_REWORK_LIMIT` (4), and surrogate-safe `headOf` from upstream `constants.js` and `text.js`.
 // - Exported bounds, error helpers, and prompt duty/nudge constants (`TITLE_MAX`, `BRIEF_MAX`, `TEXT_MAX`, `REASON_MAX`, `EVENTS_MAX`, `PAST_MAX`, `wrongState`, `noGoal`, `allPassed`, `DUTY_*`, `dutyOf`, `NUDGE_LINE`, `RESUME_LINE`) for OmniMux Bots host consumption.
 // - De-branded references in `noGoal`, `allPassed`, `DUTY_*`, and `NUDGE_LINE` (upstream lines 3, 32, 35, 443-457) from `'DS Bot'` -> `'OmniMux Bots'` and `'group_goal'` -> `'omnimux_bot_group_goal'`.
+// - Added optional task `deliverable`/`blocker` bounds and fields plus scoped member `reportGoalTask` helper for shared group goal reporting.
 // - Added pure `describeGoalPendingConfirmation(goal)` helper surfacing non-human report handoff guidance without altering DSH session-goal authority.
 //
 // Group goals: one outcome the whole group works toward, checked stage by stage.
@@ -30,6 +31,8 @@ const STAGE_ACCEPTANCE_MAX = 1000
 const TASKS_MAX = 12
 const TASK_MAX = 500
 const NOTE_MAX = 300
+export const DELIVERABLE_MAX = 500
+export const BLOCKER_MAX = 300
 export const REASON_MAX = 300
 const FEEDBACK_MAX = 1000
 const EVENT_TEXT_MAX = 300
@@ -158,7 +161,14 @@ function buildStage(goal, stage, position, previous, status) {
     status,
     tasks: stage.tasks.map((task) => {
       const kept = previous?.tasks.find(old => old.botId === task.botId && old.task === task.task)
-      return { id: `t${++goal.counter.task}`, ...task, status: kept?.status ?? 'pending' }
+      return {
+        id: `t${++goal.counter.task}`,
+        ...task,
+        status: kept?.status ?? 'pending',
+        ...(kept?.note !== undefined ? { note: kept.note } : {}),
+        ...(kept?.deliverable !== undefined ? { deliverable: kept.deliverable } : {}),
+        ...(kept?.blocker !== undefined ? { blocker: kept.blocker } : {}),
+      }
     }),
     reworks: 0,
   }
@@ -262,6 +272,22 @@ export function reviseGoal(room, input, by, memberOf, memberNames, now = Date.no
   return { goal, reply: { event: 'revise', title: goal.title, count: goal.stages.length, text: reason } }
 }
 
+const REPORT_STATUSES = new Set(['pending', 'working', 'reported'])
+
+function setValidatedTaskText(task, field, text) {
+  if (text === undefined) return
+  if (text === '') delete task[field]
+  else task[field] = text
+}
+
+function validateOptionalTaskText(field, rawValue, max) {
+  if (rawValue === undefined) return {}
+  if (typeof rawValue !== 'string') return { error: `${field} must be a string.` }
+  const text = rawValue.trim()
+  if (text.length > max) return { error: tooLong(field, max) }
+  return { text }
+}
+
 export function taskGoal(room, input, by, memberOf, memberNames, now = Date.now()) {
   const goal = room.goal
   if (goal === undefined) return { error: noGoal(room) }
@@ -274,7 +300,7 @@ export function taskGoal(room, input, by, memberOf, memberNames, now = Date.now(
   let task
   if (taskId !== '') {
     task = stage.tasks.find(item => item.id === taskId)
-    if (task === undefined) return { error: `Stage ${number} of "${room.name}" has no task ${taskId}.` }
+    if (task === undefined) return { code: 'not-found', error: `Stage ${number} of "${room.name}" has no task ${taskId}.` }
     if (name !== '') {
       const bot = memberOf(name)
       if (bot === undefined) return { error: `${name} is not a member of "${room.name}". Members: ${memberNames.join(', ')}.` }
@@ -285,19 +311,100 @@ export function taskGoal(room, input, by, memberOf, memberNames, now = Date.now(
     const bot = memberOf(name)
     if (bot === undefined) return { error: `${name} is not a member of "${room.name}". Members: ${memberNames.join(', ')}.` }
     task = stage.tasks.find(item => item.botId === bot.id)
-    if (task === undefined) return { error: `${name} has no task in stage ${number} of "${room.name}".` }
+    if (task === undefined) return { code: 'not-found', error: `${name} has no task in stage ${number} of "${room.name}".` }
   }
   const status = input.status === undefined ? undefined : String(input.status)
-  const note = input.note === undefined ? undefined : String(input.note).trim()
-  if (status === undefined && note === undefined) return { error: required('status or note', 'task') }
-  if (note !== undefined && note.length > NOTE_MAX) return { error: tooLong('note', NOTE_MAX) }
-  if (status !== undefined) task.status = status
-  if (note !== undefined) {
-    if (note === '') delete task.note
-    else task.note = note
+  const noteCheck = validateOptionalTaskText('note', input.note, NOTE_MAX)
+  if (noteCheck.error !== undefined) return noteCheck
+  const deliverableCheck = validateOptionalTaskText('deliverable', input.deliverable, DELIVERABLE_MAX)
+  if (deliverableCheck.error !== undefined) return deliverableCheck
+  const blockerCheck = validateOptionalTaskText('blocker', input.blocker, BLOCKER_MAX)
+  if (blockerCheck.error !== undefined) return blockerCheck
+  if (status === undefined && input.note === undefined && input.deliverable === undefined && input.blocker === undefined) {
+    return { error: required('status, note, deliverable, or blocker', 'task') }
   }
-  touchGoal(goal, { kind: 'task', by, stage: stage.id, text: headOf(note ?? status, EVENT_TEXT_MAX) }, now, { keepNudges: true })
+  if (status !== undefined) task.status = status
+  setValidatedTaskText(task, 'note', noteCheck.text)
+  setValidatedTaskText(task, 'deliverable', deliverableCheck.text)
+  setValidatedTaskText(task, 'blocker', blockerCheck.text)
+  const eventParts = [
+    noteCheck.text,
+    deliverableCheck.text ? `deliverable: ${deliverableCheck.text}` : '',
+    blockerCheck.text ? `blocker: ${blockerCheck.text}` : '',
+  ].filter(Boolean)
+  const eventText = eventParts.length > 0 ? eventParts.join(' | ') : (status || 'updated')
+  touchGoal(goal, { kind: 'task', by, stage: stage.id, text: headOf(eventText, EVENT_TEXT_MAX) }, now, { keepNudges: true })
   return { goal }
+}
+
+/** Allow an assigned group member to report progress, deliverable, or blocker on their own task only. */
+export function reportGoalTask(room, input, actorBotId, memberOf, now = Date.now()) {
+  const goal = room.goal
+  if (goal === undefined) return { error: noGoal(room) }
+  if (goal.status !== 'active') return { error: wrongState(room, goal, 'report', 'active') }
+  const number = input.stage === undefined ? goal.current + 1 : Number(input.stage)
+  const stage = Number.isInteger(number) ? goal.stages[number - 1] : undefined
+  if (stage === undefined) return { code: 'not-found', error: `The goal of "${room.name}" has no stage ${number}.` }
+  if (number - 1 !== goal.current || stage.status !== 'active') {
+    return { code: 'forbidden', error: `Members can only report tasks in the current active stage (${goal.current + 1}).` }
+  }
+
+  const name = String(input.bot ?? '').trim()
+  if (name !== '') {
+    const target = memberOf?.(name)
+    if (!target || target.id !== actorBotId) {
+      return { code: 'forbidden', error: 'Members can only report their own assigned goal tasks.' }
+    }
+  }
+
+  const taskId = String(input.task_id ?? '').trim()
+  let task
+  if (taskId !== '') {
+    task = stage.tasks.find(item => item.id === taskId)
+    if (task === undefined) return { code: 'not-found', error: `Stage ${number} of "${room.name}" has no task ${taskId}.` }
+    if (task.botId !== actorBotId) {
+      return { code: 'forbidden', error: 'Members can only report their own assigned goal tasks.' }
+    }
+  } else {
+    const mine = stage.tasks.filter(item => item.botId === actorBotId)
+    if (mine.length === 0) {
+      return { code: 'forbidden', error: `You have no assigned task in stage ${number} of "${room.name}".` }
+    }
+    if (mine.length > 1) {
+      return { error: `Multiple tasks are assigned to you in stage ${number}; specify task_id.` }
+    }
+    task = mine[0]
+  }
+
+  const status = input.status === undefined ? undefined : String(input.status)
+  if (status === 'done') {
+    return { code: 'forbidden', error: 'Members cannot mark a goal task done; report status "reported" for admin or Main Bot verification.' }
+  }
+  if (status !== undefined && !REPORT_STATUSES.has(status)) {
+    return { error: 'report status must be "pending", "working", or "reported".' }
+  }
+  const noteCheck = validateOptionalTaskText('note', input.note, NOTE_MAX)
+  if (noteCheck.error !== undefined) return noteCheck
+  const deliverableCheck = validateOptionalTaskText('deliverable', input.deliverable, DELIVERABLE_MAX)
+  if (deliverableCheck.error !== undefined) return deliverableCheck
+  const blockerCheck = validateOptionalTaskText('blocker', input.blocker, BLOCKER_MAX)
+  if (blockerCheck.error !== undefined) return blockerCheck
+  if (status === undefined && input.note === undefined && input.deliverable === undefined && input.blocker === undefined) {
+    return { error: required('status, note, deliverable, or blocker', 'report') }
+  }
+
+  if (status !== undefined) task.status = status
+  setValidatedTaskText(task, 'note', noteCheck.text)
+  setValidatedTaskText(task, 'deliverable', deliverableCheck.text)
+  setValidatedTaskText(task, 'blocker', blockerCheck.text)
+  const eventParts = [
+    blockerCheck.text ? `blocker: ${blockerCheck.text}` : '',
+    deliverableCheck.text ? `deliverable: ${deliverableCheck.text}` : '',
+    noteCheck.text,
+  ].filter(Boolean)
+  const eventText = eventParts.length > 0 ? eventParts.join(' | ') : (status || 'reported')
+  touchGoal(goal, { kind: 'task', by: actorBotId, stage: stage.id, text: headOf(eventText, EVENT_TEXT_MAX) }, now, { keepNudges: true })
+  return { goal, task }
 }
 
 export function passGoal(room, input, by, now = Date.now()) {
@@ -341,6 +448,8 @@ export function reworkGoal(room, input, by, memberOf, memberNames, now = Date.no
     if (only !== undefined && task.botId !== only.id) continue
     task.status = 'pending'
     delete task.note
+    delete task.deliverable
+    delete task.blocker
   }
   stage.reworks += 1
   stage.reworksSinceResume = (stage.reworksSinceResume ?? 0) + 1

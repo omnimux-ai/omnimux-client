@@ -281,6 +281,27 @@ export function appCategoryLabelKey(category) {
  * 查不到就整体放弃），因此由组件把「哪个标签页正开着哪个应用」登记回来。
  */
 const openAppTabs = new Map()
+const MAX_OPEN_APP_MANIFESTS = 30
+const openAppManifests = new Map()
+
+/** 缓存最近打开应用的清单（供单页切换后避开宿主不可变 params.extra.manifest 回弹）。 */
+export function rememberOpenAppManifest(appId, manifest) {
+  const id = textOf(appId || manifest?.appId)
+  if (!id || !plainObject(manifest) || (manifest.appId && textOf(manifest.appId) !== id)) return
+  openAppManifests.delete(id)
+  openAppManifests.set(id, manifest)
+  while (openAppManifests.size > MAX_OPEN_APP_MANIFESTS) {
+    const oldest = openAppManifests.keys().next().value
+    if (oldest === undefined) break
+    openAppManifests.delete(oldest)
+  }
+}
+
+/** 读取内存中最近打开应用的清单兜底（无则返回 null）。 */
+export function readOpenAppManifest(appId) {
+  const id = textOf(appId)
+  return id ? openAppManifests.get(id) ?? null : null
+}
 
 /** 登记 / 更新某个标签页当前展示的应用。 */
 export function registerOpenAppTab(tabId, appId) {
@@ -314,6 +335,7 @@ export function forgetOpenAppTab(tabId) {
 /** 测试用：清空登记表（模块级状态，跨用例必须显式重置）。 */
 export function resetOpenAppTabs() {
   openAppTabs.clear()
+  openAppManifests.clear()
 }
 
 /**

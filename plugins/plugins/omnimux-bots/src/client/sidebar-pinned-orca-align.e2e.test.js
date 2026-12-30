@@ -743,7 +743,7 @@ test('SectionFormModal polish: headless icon chrome, autofocus, create/rename, e
   // 4. CSS + Real Chromium geometry probe: 28px swatches, 40px non-overlapping hit target, slash ::before, no scrollbars/clipping, ring-gap scoping.
   const css = readFileSync(join(here, 'styles.css'), 'utf8')
   assert.match(css, /\.omx-inset-group-card\s*\{[^}]*--omx-swatch-ring-gap:\s*var\(--dsw-alias-card-fill\)/s, 'inspector card must scope --omx-swatch-ring-gap to card fill')
-  assert.match(css, /\.omx-avatar-popover\s*\{[^}]*--omx-swatch-ring-gap:\s*var\(--dsw-specific-menu,\s*var\(--dsw-alias-bg-layer-2\)\)/s, 'avatar popover must scope --omx-swatch-ring-gap to menu surface')
+  assert.match(css, /\.omx-avatar-popover\s*\{[^}]*--omx-swatch-ring-gap:\s*var\(--dsw-alias-bg-layer-2,\s*var\(--dsw-alias-bg-base\)\)/s, 'avatar popover must scope --omx-swatch-ring-gap to opaque layer 2 surface')
   assert.match(css, /button\.omx-bot-swatch\.omx-bot-swatch:hover:not\(:disabled\):not\(:active\)/, 'hover scale must yield to active press feedback')
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*button\.omx-bot-swatch\.omx-bot-swatch\s*\{\s*transition:\s*none;\s*\}\s*button\.omx-bot-swatch\.omx-bot-swatch:hover:not\(:disabled\):not\(:active\)\s*\{\s*transform:\s*none;/s, 'reduced-motion hover override must match specificity')
 
@@ -829,4 +829,267 @@ test('SectionFormModal polish: headless icon chrome, autofocus, create/rename, e
   assert.notEqual(geo.noneBefore, 'none', 'modal none swatch must paint ::before diagonal slash')
   assert.notEqual(geo.ctxBefore, 'none', 'context menu none swatch must paint ::before diagonal slash')
   assert.equal(geo.dlgBorderW, '1px', 'SectionFormModal must render 1px outer border')
+})
+
+test('L2 context menu, submenu, and sibling popovers stay 100% opaque under translucent non-darwin --dsw-specific-menu (#1603)', () => {
+  const css = readFileSync(join(here, 'styles.css'), 'utf8')
+  assert.equal(css.includes('--dsw-specific-menu'), false, 'styles.css must not reference translucent --dsw-specific-menu')
+  assert.equal(/backdrop-filter/i.test(css), false, 'styles.css must not use backdrop-filter on L2 surfaces')
+
+  const surfaceClasses = [
+    'omx-bot-context-menu',
+    'omx-bot-context-submenu',
+    'omx-bot-options-menu',
+    'omx-bot-create-menu',
+    'omx-task-popover',
+    'omx-mention-popover',
+    'omx-mem-move-menu',
+    'omx-attention-popover',
+    'omx-waiting-popover',
+    'omx-bot-hover-popover',
+    'omx-bot-toast',
+    'omx-perm-menu',
+    'omx-room-members-popover',
+    'omx-reply-picker-popover',
+    'omx-bot-hero-avatar-badge',
+    'omx-avatar-popover',
+    'omx-agent-picker-popover',
+    'omx-project-popover',
+  ]
+
+  const buttonCss = readFileSync(join(repoRoot, 'packages/dsh-ui-kit/src/button/Button.module.css'), 'utf8')
+  const probe = runStyleDomProbe({
+    name: 'bots-l2-opaque-non-darwin',
+    styles: `
+      :root {
+        --omnimux-motion-dur-fast: 0ms;
+        --omnimux-motion-dur-press: 0ms;
+        --dsw-specific-menu: rgba(252, 253, 254, 0.7);
+        --dsw-alias-bg-layer-2: rgb(255, 255, 255);
+        --dsw-alias-bg-base: rgb(255, 255, 255);
+        --dsw-alias-border-l2: rgba(0, 0, 0, 0.1);
+        --dsw-alias-label-primary: rgb(15, 17, 21);
+        --dsw-alias-label-secondary: rgb(97, 102, 107);
+        --dsw-alias-state-error-primary: rgb(236, 19, 19);
+        --dsw-alias-state-business-primary: rgb(65, 118, 230);
+        --omnimux-accent-ring: rgb(79, 70, 229);
+      }
+      body[data-ds-dark-theme="true"] {
+        --dsw-specific-menu: rgba(48, 49, 54, 0.64);
+        --dsw-alias-bg-layer-2: rgb(44, 44, 46);
+        --dsw-alias-bg-base: rgb(21, 21, 23);
+        --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+        --dsw-alias-label-primary: rgb(249, 250, 251);
+        --dsw-alias-label-secondary: rgb(207, 211, 214);
+        --dsw-alias-state-error-primary: rgb(242, 90, 90);
+        --dsw-alias-state-business-primary: rgb(122, 170, 255);
+        --omnimux-accent-ring: rgb(155, 150, 246);
+      }
+      ${buttonCss}
+      ${css}
+    `,
+    viewportHeight: 800,
+    html: `
+      ${surfaceClasses.map(cls => `<div class="${cls}" data-probe-surface="${cls}"></div>`).join('\n')}
+      <div class="omx-bot-context-menu" id="probe-ctx-text">
+        <button type="button" class="button omx-bot-ctx-item">重命名</button>
+        <button type="button" class="button omx-bot-ctx-item omx-bot-ctx-danger">删除 Bot</button>
+        <button type="button" class="omx-bot-ctx-swatch" id="probe-ctx-swatch" data-color="blue" aria-pressed="true"></button>
+      </div>
+      <div class="omx-avatar-popover" id="probe-av-popover">
+        <button type="button" class="omx-bot-swatch" id="probe-av-swatch" data-color="blue" aria-pressed="true"></button>
+      </div>
+      <span class="omx-agent-brand-profile-dot" id="probe-profile-dot"></span>
+    `,
+    measure: () => {
+      const parseColor = str => {
+        const s = String(str || '').trim()
+        const m = s.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/i)
+        if (!m) return null
+        return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]), raw: s }
+      }
+      const lum = ({ r, g, b }) => {
+        const ch = v => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4) }
+        return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
+      }
+      const contrast = (c1, c2) => (Math.max(lum(c1), lum(c2)) + 0.05) / (Math.min(lum(c1), lum(c2)) + 0.05)
+      const inspect = dark => {
+        if (dark) document.body.setAttribute('data-ds-dark-theme', 'true')
+        else document.body.removeAttribute('data-ds-dark-theme')
+        const surfaces = [...document.querySelectorAll('[data-probe-surface]')].map(el => {
+          const cs = getComputedStyle(el)
+          return {
+            cls: el.getAttribute('data-probe-surface'),
+            bg: parseColor(cs.backgroundColor),
+            backdrop: cs.backdropFilter || 'none',
+          }
+        })
+        const menuBg = parseColor(getComputedStyle(document.getElementById('probe-ctx-text')).backgroundColor)
+        const itemColor = parseColor(getComputedStyle(document.querySelector('#probe-ctx-text .omx-bot-ctx-item')).color)
+        const dangerColor = parseColor(getComputedStyle(document.querySelector('#probe-ctx-text .omx-bot-ctx-danger')).color)
+        const swatchShadow = getComputedStyle(document.getElementById('probe-ctx-swatch')).boxShadow
+        const avatarSwatchShadow = getComputedStyle(document.getElementById('probe-av-swatch')).boxShadow
+        const profileDotShadow = getComputedStyle(document.getElementById('probe-profile-dot')).boxShadow
+        return {
+          surfaces,
+          swatchShadow,
+          avatarSwatchShadow,
+          profileDotShadow,
+          itemContrast: contrast(itemColor, menuBg),
+          dangerContrast: contrast(dangerColor, menuBg),
+        }
+      }
+      return {
+        dark: inspect(true),
+        light: inspect(false),
+      }
+    },
+  })
+
+  for (const [mode, res, expectedRgb] of [
+    ['dark', probe.dark, 'rgb(44, 44, 46)'],
+    ['light', probe.light, 'rgb(255, 255, 255)'],
+  ]) {
+    assert.equal(res.surfaces.length, surfaceClasses.length, `${mode}: probe must inspect all ${surfaceClasses.length} surfaces`)
+    for (const s of res.surfaces) {
+      assert.equal(s.backdrop, 'none', `${mode}: ${s.cls} must not apply backdrop-filter`)
+      assert.equal(s.bg?.a, 1, `${mode}: ${s.cls} alpha must equal 1`)
+      assert.equal(s.bg?.raw, expectedRgb, `${mode}: ${s.cls} must resolve to opaque ${expectedRgb}`)
+    }
+    assert.ok(res.swatchShadow.includes(expectedRgb), `${mode}: active swatch inner ring must use opaque ${expectedRgb}, got ${res.swatchShadow}`)
+    assert.equal(/0\.64|0\.7\b/.test(res.swatchShadow), false, `${mode}: active swatch inner ring must not inherit translucent token`)
+    assert.ok(res.avatarSwatchShadow.includes(expectedRgb), `${mode}: avatar popover swatch inner ring must use opaque ${expectedRgb}, got ${res.avatarSwatchShadow}`)
+    assert.equal(/0\.64|0\.7\b/.test(res.avatarSwatchShadow), false, `${mode}: avatar popover swatch inner ring must not inherit translucent token`)
+    assert.ok(res.profileDotShadow.includes(expectedRgb), `${mode}: profile dot cutout ring must use opaque ${expectedRgb}, got ${res.profileDotShadow}`)
+    assert.equal(/0\.64|0\.7\b/.test(res.profileDotShadow), false, `${mode}: profile dot cutout ring must not inherit translucent token`)
+    assert.ok(res.itemContrast >= 10, `${mode}: context menu item contrast ${res.itemContrast.toFixed(2)} must be >= 10:1`)
+    assert.ok(res.dangerContrast >= 4.0, `${mode}: context menu danger item contrast ${res.dangerContrast.toFixed(2)} must be >= 4.0:1`)
+  }
+})
+
+test('Folder card hover, focus-within, and menu-open fade mask clears overlaid action buttons and resets on coarse touch (#1637)', () => {
+  const css = readFileSync(join(here, 'styles.css'), 'utf8')
+  const buttonCss = readFileSync(join(repoRoot, 'packages/dsh-ui-kit/src/button/Button.module.css'), 'utf8')
+
+  assert.match(
+    css,
+    /\.omx-bot-section-head:hover\s*>\s*\.omx-bot-folder-toggle\s+\.omx-bot-row-body,\s*\.omx-bot-section-head:focus-within\s*>\s*\.omx-bot-folder-toggle\s+\.omx-bot-row-body,\s*\.omx-bot-section-head\[data-menu-open='true'\]\s*>\s*\.omx-bot-folder-toggle\s+\.omx-bot-row-body\s*\{\s*mask-image:\s*linear-gradient\(to left,\s*transparent 48px,\s*black 68px\);\s*-webkit-mask-image:\s*linear-gradient\(to left,\s*transparent 48px,\s*black 68px\);/s,
+    'folder card hover, focus-within, and menu-open must apply 48px..68px right-edge fade mask',
+  )
+  const coarseStart = css.indexOf('@media (hover: none) and (pointer: coarse)', css.indexOf('.omx-bot-line[data-has-waits'))
+  assert.ok(coarseStart > 0, 'coarse touch media block for sidebar rows must exist')
+  let depth = 0
+  let coarseEnd = coarseStart
+  for (let i = css.indexOf('{', coarseStart); i < css.length; i++) {
+    if (css.charAt(i) === '{') depth++
+    else if (css.charAt(i) === '}') {
+      depth--
+      if (depth === 0) { coarseEnd = i + 1; break }
+    }
+  }
+  const coarseBlock = css.slice(coarseStart, coarseEnd)
+  assert.match(
+    coarseBlock,
+    /\.omx-bot-section-head\[data-menu-open='true'\]\s+\.omx-bot-urgent-badge\s*\{\s*opacity:\s*1;\s*pointer-events:\s*auto;/s,
+    'coarse touch media must restore urgent badge when menu is open',
+  )
+  assert.match(
+    coarseBlock,
+    /\.omx-bot-section-head:hover\s*>\s*\.omx-bot-folder-toggle\s+\.omx-bot-row-body,\s*\.omx-bot-section-head:focus-within\s*>\s*\.omx-bot-folder-toggle\s+\.omx-bot-row-body,\s*\.omx-bot-section-head\[data-menu-open='true'\]\s*>\s*\.omx-bot-folder-toggle\s+\.omx-bot-row-body\s*\{\s*mask-image:\s*none;\s*-webkit-mask-image:\s*none;/s,
+    'coarse touch media must clear folder card fade mask for static action buttons',
+  )
+
+  const folderMarkup = (id, width, attrs = '') => `
+    <div style="width:${width}px">
+      <div class="omx-bot-line omx-bot-section-head" id="${id}" ${attrs}>
+        <button type="button" class="omx-bot-folder-toggle omx-bot-section-toggle">
+          <span class="omx-bot-folder-icon-tile" aria-hidden="true"></span>
+          <span class="omx-bot-row-body">
+            <span class="omx-bot-row-top"><span class="omx-bot-row-name">内容创作与社媒投放全链路协作组</span></span>
+            <span class="omx-bot-row-sub">4 个 Bot</span>
+          </span>
+        </button>
+        <span class="omx-bot-row-end-controls">
+          <button type="button" class="button iconOnly xs omx-bot-fold-btn"></button>
+          <button type="button" class="button iconOnly xs omx-bot-fold-btn"></button>
+        </span>
+      </div>
+    </div>
+  `
+
+  const probe = runStyleDomProbe({
+    name: 'bots-folder-hover-fade-mask',
+    styles: `
+      :root {
+        --omnimux-motion-dur-fast: 0ms;
+        --omnimux-motion-dur-press: 0ms;
+        --dsw-radius-md: 12px;
+        --dsw-alias-bg-module-platform: rgb(53, 54, 56);
+        --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+        --dsw-alias-label-primary: rgb(249, 250, 251);
+        --dsw-alias-label-secondary: rgb(207, 211, 214);
+        --dsw-alias-label-tertiary: rgb(173, 178, 184);
+      }
+      ${buttonCss}
+      ${css}
+    `,
+    viewportHeight: 600,
+    html: `
+      ${folderMarkup('probe-rest', 260)}
+      ${folderMarkup('probe-menu-260', 260, 'data-menu-open="true"')}
+      ${folderMarkup('probe-menu-220', 220, 'data-menu-open="true"')}
+      ${folderMarkup('probe-focus', 260)}
+      <div style="width:260px">
+        <div class="omx-bot-line omx-bot-section-head" id="probe-rename">
+          <div class="omx-bot-inline-rename-wrap" data-row-kind="section">
+            <span class="omx-bot-folder-icon-tile" aria-hidden="true"></span>
+            <div class="omx-bot-row-body"><input type="text" id="probe-rename-input" value="长分组重命名输入测试" /></div>
+          </div>
+        </div>
+      </div>
+    `,
+    measure: () => {
+      const read = (id) => {
+        const head = document.getElementById(id)
+        const body = head.querySelector('.omx-bot-row-body')
+        const controls = head.querySelector('.omx-bot-row-end-controls')
+        const bcs = getComputedStyle(body)
+        const br = body.getBoundingClientRect()
+        const cr = controls ? controls.getBoundingClientRect() : null
+        return {
+          maskImage: bcs.maskImage || bcs.webkitMaskImage || 'none',
+          controlsOpacity: controls ? getComputedStyle(controls).opacity : null,
+          clearanceNeeded: cr ? Math.round((br.right - cr.left) * 10) / 10 : null,
+        }
+      }
+      const rest = read('probe-rest')
+      const menu260 = read('probe-menu-260')
+      const menu220 = read('probe-menu-220')
+      document.querySelector('#probe-focus .omx-bot-folder-toggle').focus()
+      const focused = read('probe-focus')
+      document.getElementById('probe-rename-input').focus()
+      const renameFocused = read('probe-rename')
+      return { rest, menu260, menu220, focused, renameFocused }
+    },
+  })
+
+  assert.equal(probe.rest.maskImage, 'none', 'resting folder card must not apply fade mask')
+  assert.equal(probe.rest.controlsOpacity, '0', 'resting folder card must hide action buttons')
+  for (const [label, state] of [
+    ['menu260', probe.menu260],
+    ['menu220', probe.menu220],
+    ['focused', probe.focused],
+  ]) {
+    assert.equal(state.controlsOpacity, '1', `${label}: action buttons must be visible`)
+    assert.equal(
+      state.maskImage,
+      'linear-gradient(to left, rgba(0, 0, 0, 0) 48px, rgb(0, 0, 0) 68px)',
+      `${label}: unexpected computed fade mask ${state.maskImage}`,
+    )
+    assert.ok(
+      typeof state.clearanceNeeded === 'number' && state.clearanceNeeded > 0 && state.clearanceNeeded <= 48,
+      `${label}: overlaid controls need ${state.clearanceNeeded}px (expected >0 and <=48px)`,
+    )
+  }
+  assert.equal(probe.renameFocused.maskImage, 'none', 'inline rename row must stay unmasked even when focused')
 })

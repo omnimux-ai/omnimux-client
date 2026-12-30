@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from 'dsh-ui-kit/controls'
+import { BotAvatar } from './avatar-art.jsx'
 import { errorKey } from './commands.jsx'
 
 /** Determine whether the first-run setup tray should remain visible above the composer. */
@@ -83,28 +84,33 @@ export function FirstRunBootCard({
         data-omx-first-run-state="failed"
         role="alert"
       >
-        <div className="omx-first-run-retry-row">
-          <span className="omx-first-run-error-wrap">
-            <span className="omx-first-run-step-mark" data-state="failed" aria-hidden="true">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="9" />
-                <path d="M12 8v4.5" />
-                <path d="M12 16h.01" />
-              </svg>
-            </span>
-            <span className="omx-first-run-error-text">
-              {retryError ? t(errorKey(retryError)) : (kickoff?.error || t('firstRunKickoffFailedDefault'))}
-            </span>
+        <div className="omx-first-run-body">
+          <span className="omx-first-run-avatar">
+            <BotAvatar bot={bot} size={44} state="failed" />
           </span>
-          <Button
-            size="xs"
-            variant="primary"
-            disabled={readOnly || retrying}
-            loading={retrying}
-            onClick={() => void handleRetry()}
-          >
-            {t('firstRunRetryKickoff')}
-          </Button>
+          <div className="omx-first-run-retry-row">
+            <span className="omx-first-run-error-wrap">
+              <span className="omx-first-run-step-mark" data-state="failed" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 8v4.5" />
+                  <path d="M12 16h.01" />
+                </svg>
+              </span>
+              <span className="omx-first-run-error-text">
+                {retryError ? t(errorKey(retryError)) : (kickoff?.error || t('firstRunKickoffFailedDefault'))}
+              </span>
+            </span>
+            <Button
+              size="xs"
+              variant="primary"
+              disabled={readOnly || retrying}
+              loading={retrying}
+              onClick={() => void handleRetry()}
+            >
+              {t('firstRunRetryKickoff')}
+            </Button>
+          </div>
         </div>
       </div>
     )
@@ -123,14 +129,19 @@ export function FirstRunBootCard({
       role="status"
       aria-live="polite"
     >
-      <ol className="omx-first-run-steps">
-        {steps.map(step => (
-          <li key={step.id} className="omx-first-run-step" data-state={step.state}>
-            <StepIcon state={step.state} />
-            <span className="omx-first-run-step-label">{step.label}</span>
-          </li>
-        ))}
-      </ol>
+      <div className="omx-first-run-body">
+        <span className="omx-first-run-avatar">
+          <BotAvatar bot={bot} size={44} state="running" watch />
+        </span>
+        <ol className="omx-first-run-steps">
+          {steps.map(step => (
+            <li key={step.id} className="omx-first-run-step" data-state={step.state}>
+              <StepIcon state={step.state} />
+              <span className="omx-first-run-step-label">{step.label}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
     </div>
   )
 }

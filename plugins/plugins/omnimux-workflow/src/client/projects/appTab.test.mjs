@@ -58,7 +58,9 @@ describe('AppTab and AI App Workflow integration', () => {
     assert.match(src, /APP_TAB_ID/)
     assert.match(src, /registerAppTab/)
     assert.match(src, /order:\s*6/)
-    assert.match(src, /single:\s*false/)
+    assert.match(src, /single:\s*true/)
+    const registerBlock = src.slice(src.indexOf('const registerAppTab'))
+    assert.doesNotMatch(registerBlock, /dedupeKey:/)
     assert.match(src, /component:\s*\(props\)\s*=>\s*createElement\((?:Lazy)?AppTab/)
   })
 
@@ -99,9 +101,9 @@ describe('AppTab and AI App Workflow integration', () => {
     const src = readFileSync(join(here, 'AppTab.jsx'), 'utf8')
     assert.doesNotMatch(src, /builtinApps/, '不得再导入已退役的 builtinApps.js')
     assert.doesNotMatch(src, /\/omnimux-apps\/api\/apps/, '不得请求已下线的 /omnimux-apps/api/apps')
-    // 缓存命中路径不得回归：仍先读本地缓存
-    assert.match(src, /const cached = readCachedManifest\(appId\)[\s\S]*?if \(cached\)/)
-    // 缓存缺失时立即清空旧 manifest，避免串台
+    // 缓存命中路径不得回归：仍先读本地缓存，再读同会话内存清单兜底
+    assert.match(src, /const resolved = readCachedManifest\(appId\) \|\| readOpenAppManifest\(appId\)[\s\S]*?if \(resolved\)/)
+    // 缓存缺失时保留同 appId 实时清单，否则清空旧 manifest，避免串台
     assert.match(src, /setManifest\(\(prev\) => \(prev && prev\.appId === appId \? prev : null\)\)/)
     assert.match(src, /const next = detail\?\.manifest \|\| readCachedManifest\(nextId\)/)
   })

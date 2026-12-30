@@ -49,7 +49,8 @@ describe('UX overhaul regression: omnimux-viewer', () => {
     assert.equal(src.includes('输入 @ 引用'), false, 'must not promise unimplemented @ mention');
     assert.equal(src.includes('使用 @ 指定参考图或参考视频'), false, 'must not promise unimplemented @ mention');
     assert.match(src, /if\s*\(asset\.file\s*&&\s*!asset\.assetId\s*&&\s*\(activeSlot\.type\s*===\s*'video'\s*\|\|\s*activeSlot\.type\s*===\s*'audio'\)\)/);
-    assert.match(src, /points:\s*mode === 'image' && config\.catalogLive\?\.image\s*\?\s*config\.channel\?\.points\s*:\s*null/);
+    assert.match(src, /pricing:\s*config\.catalogLive\?\.\[mode\]\s*\?\s*config\.channel\?\.pricing\s*:\s*null/);
+    assert.match(src, /duration:\s*mode === 'video'\s*\?\s*config\.params\?\.duration\s*:\s*undefined/);
   });
 
   it('MediaConfigControls & ViewerCard contain zero middle dots and project video parameters from contract', () => {

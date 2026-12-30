@@ -5,6 +5,7 @@ import { resolveInputPath } from '../remote-media.js'
 export const AUDIO_CODECS = {
   mp3: { codec: 'libmp3lame', ext: 'mp3' },
   m4a: { codec: 'aac', ext: 'm4a' },
+  wav: { codec: 'pcm_s16le', ext: 'wav', uncompressed: true },
 }
 
 /** @param {object} input */
@@ -16,7 +17,7 @@ export function resolveAudioFormat(input) {
 function validateFormat(input) {
   const fmt = resolveAudioFormat(input)
   if (!fmt) {
-    throw new VideoError('video-invalid-input', 'outputFormat must be mp3 or m4a')
+    throw new VideoError('video-invalid-input', 'outputFormat must be mp3, m4a, or wav')
   }
   return fmt
 }
@@ -51,7 +52,8 @@ export function buildExtractArgs(input, out) {
     args.push('-t', String(input.durationSeconds))
   }
   args.push('-vn')
-  args.push('-acodec', AUDIO_CODECS[fmt].codec, '-ab', bitrate)
+  args.push('-acodec', AUDIO_CODECS[fmt].codec)
+  if (!AUDIO_CODECS[fmt].uncompressed) args.push('-ab', bitrate)
   args.push(String(out))
   return args
 }
@@ -108,7 +110,7 @@ export function buildPrepareArgs(input, out) {
   }
   args.push('-vn')
   args.push('-acodec', AUDIO_CODECS[fmt].codec)
-  args.push('-ab', String(input?.audioBitrate ?? '128k'))
+  if (!AUDIO_CODECS[fmt].uncompressed) args.push('-ab', String(input?.audioBitrate ?? '128k'))
   if (input?.sampleRate !== undefined && input?.sampleRate !== null) {
     args.push('-ar', String(input.sampleRate))
   }

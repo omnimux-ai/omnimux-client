@@ -3,8 +3,6 @@ import type { CropRect } from '../../../../shared/imageTools/cropMath.ts';
 import type { AnnotationItem } from '../../../../shared/imageTools/annotateModel.ts';
 import type { ImageToolId, ImageToolMode, ResolvedImageEditModel } from '../../../../shared/imageTools/types.ts';
 import { CustomizeToolbarModal } from './CustomizeToolbarModal';
-import { ImageAnnotateOverlay } from './ImageAnnotateOverlay';
-import { ImageCropOverlay } from './ImageCropOverlay';
 import { ImageLightboxModal } from './ImageLightboxModal';
 import { MultiAnglePanel } from './MultiAnglePanel';
 import { RelightPanel } from './RelightPanel';
@@ -91,28 +89,6 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
         open
         imageUrl={previewUrl}
         label={label}
-        onClose={onClose}
-      />
-    );
-  }
-  if (mode === 'crop' && onApplyCrop) {
-    return (
-      <ImageCropOverlay
-        open
-        imageUrl={previewUrl}
-        label={label}
-        onConfirm={onApplyCrop}
-        onClose={onClose}
-      />
-    );
-  }
-  if (mode === 'annotate' && onSaveAnnotate) {
-    return (
-      <ImageAnnotateOverlay
-        open
-        imageUrl={previewUrl}
-        label={label}
-        onSave={onSaveAnnotate}
         onClose={onClose}
       />
     );
