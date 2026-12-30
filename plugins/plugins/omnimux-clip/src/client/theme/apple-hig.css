@@ -1070,7 +1070,7 @@
 .openreel-studio-root .clip-export-dialog .clip-export-preset-card[data-selected="true"] {
   background: var(--accent-soft);
   border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
+  box-shadow: none;
 }
 
 .openreel-studio-root .clip-export-dialog .clip-export-thumb-frame {
@@ -1119,6 +1119,10 @@
 .openreel-studio-root .clip-export-dialog .clip-export-accordion-body {
   border-top: 1px solid var(--clip-hig-hairline);
   padding: 12px 14px;
+}
+
+.openreel-studio-root .clip-export-dialog .clip-export-accordion-body[hidden] {
+  display: none;
 }
 
 .openreel-studio-root .clip-export-dialog .clip-export-chevron {
@@ -1226,6 +1230,14 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
+}
+
+.openreel-studio-root .clip-export-dialog [role="switch"][data-state="checked"] > span {
+  background: var(--accent-fg);
+}
+
+.openreel-studio-root .clip-export-dialog [role="switch"][data-state="unchecked"] > span {
+  background: var(--dsw-alias-label-primary, var(--fg));
 }
 
 .openreel-studio-root .clip-export-dialog .export-dialog-footer {
@@ -1337,8 +1349,10 @@
     overflow-y: hidden;
     border-right: 0;
     border-bottom: 1px solid var(--clip-hig-hairline);
-    padding: 8px 12px;
+    padding: 8px 28px 8px 12px;
     scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(to right, currentColor 0%, currentColor calc(100% - 28px), transparent 100%);
+    mask-image: linear-gradient(to right, currentColor 0%, currentColor calc(100% - 28px), transparent 100%);
   }
   .openreel-studio-root .clip-export-dialog .clip-export-platform-item {
     width: auto;

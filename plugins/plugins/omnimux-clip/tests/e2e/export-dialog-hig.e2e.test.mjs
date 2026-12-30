@@ -384,6 +384,18 @@ test('export dialog converges to Apple HIG progressive disclosure across themes 
     await dialog.locator('#export-burn-in-timecode').click();
     await dialog.locator('#export-burn-in-source').waitFor();
     await dialog.locator('#export-burn-in-position').waitFor();
+    const switchContrast = await dialog.evaluate(() => {
+      const sw = document.querySelector('#export-use-previews');
+      const thumb = sw?.querySelector('span');
+      if (!sw || !thumb) return null;
+      return {
+        checked: sw.getAttribute('data-state'),
+        trackBg: getComputedStyle(sw).backgroundColor,
+        thumbBg: getComputedStyle(thumb).backgroundColor,
+      };
+    });
+    assert.ok(switchContrast && switchContrast.checked === 'checked', 'Use previews switch must default to checked');
+    assert.notEqual(switchContrast.trackBg, switchContrast.thumbBg, 'Checked switch thumb must contrast with its track');
     await dialog.locator('#export-burn-in-timecode').click();
     await moreToggle.click();
     assert.equal(await dialog.locator('[data-testid="export-timecode-burn-in"]').count(), 0);
@@ -393,9 +405,11 @@ test('export dialog converges to Apple HIG progressive disclosure across themes 
       const toggle = dialog.locator(`[data-testid="export-custom-toggle-${key}"]`);
       assert.equal(await toggle.getAttribute('aria-expanded'), 'false', `${key} accordion must start collapsed`);
     }
+    assert.equal(await dialog.locator('[data-testid="encoder-picker"]').count(), 1, 'EncoderPicker must stay mounted while collapsed so encoderBlocked stays active');
+    assert.equal(await dialog.locator('#export-codec').isVisible(), false, 'Encoding controls must be visually hidden while collapsed');
     await dialog.locator('[data-testid="export-custom-toggle-encoding"]').click();
     assert.equal(await dialog.locator('[data-testid="export-custom-toggle-encoding"]').getAttribute('aria-expanded'), 'true');
-    await dialog.locator('#export-codec').waitFor();
+    await dialog.locator('#export-codec').waitFor({ state: 'visible' });
 
     await dialog.getByRole('tab', { name: 'Presets', exact: true }).click();
     await page.evaluate(() => {

@@ -412,12 +412,12 @@ const UsePreviewsToggle: React.FC<{
           : t("No frames rendered with Render In to Out match this export's resolution and frame rate, so everything renders fresh.")
       }
     >
-      <div className="flex items-center gap-2">
-        <Label htmlFor="export-use-previews" className="text-[12px] font-medium text-fg">
+      <label htmlFor="export-use-previews" className="flex cursor-pointer items-center gap-2">
+        <span className="text-[12px] font-medium text-fg">
           {t("Use previews")}
-        </Label>
+        </span>
         <span className="text-[11px] text-fg-muted">{match ? t("Rendered frames available") : t("Nothing rendered yet")}</span>
-      </div>
+      </label>
       <Switch
         id="export-use-previews"
         checked={checked}
@@ -2008,12 +2008,11 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                     />
                     <span>{t("Encoding & color")}</span>
                   </span>
-                  <span className="text-[11.5px] font-normal tabular-nums text-fg-muted">
-                    {`${customSettings.codec.toUpperCase()}  ${customSettings.bitrate} kbps  ${customSettings.hdr && customSettings.hdr !== "none" ? customSettings.hdr.toUpperCase() : "SDR"}`}
+                  <span className={cn("text-[11.5px] font-normal tabular-nums", encoderBlocked ? "text-status-warning" : "text-fg-muted")}>
+                    {`${customSettings.codec.toUpperCase()}${!["prores", "dnxhr", "xdcamhd422", "avcintra100"].includes(customSettings.codec) ? `  ${customSettings.bitrate} kbps` : ""}  ${customSettings.hdr && customSettings.hdr !== "none" ? customSettings.hdr.toUpperCase() : "SDR"}`}
                   </span>
                 </button>
-                {openCustomSections.encoding && (
-                <div className="clip-export-accordion-body">
+                <div className="clip-export-accordion-body" hidden={!openCustomSections.encoding}>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1.5">
                     <Label
@@ -2351,7 +2350,6 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                   )}
                 </div>
                 </div>
-                )}
               </section>
 
               <section className="clip-export-accordion" data-testid="export-custom-section-audio">
@@ -2919,9 +2917,6 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                   aria-hidden
                 />
                 <span>{t("More options")}</span>
-                {exportSection === "range" && validMarkedRange ? (
-                  <span className="clip-export-active-chip">{t("Marked In/Out")}</span>
-                ) : null}
                 {timecodeBurnIn.enabled && activeTab !== "stills" ? (
                   <span className="clip-export-active-chip">{t("Burn in timecode")}</span>
                 ) : null}
@@ -3130,6 +3125,22 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
               className="rounded-md border border-status-warning/30 bg-status-warning/10 px-3 py-2 text-[11px] text-status-warning"
             >
               {validationError}
+            </Alert>
+          )}
+          {encoderBlocked && activeTab === "custom" && !openCustomSections.encoding && (
+            <Alert
+              role="alert"
+              data-testid="encoder-blocked-banner"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-warning/30 bg-status-warning/10 px-3 py-2 text-[11px] text-status-warning"
+            >
+              <span>{t("Choose another encoder to export.")}</span>
+              <button
+                type="button"
+                className="underline"
+                onClick={() => setOpenCustomSections((current) => ({ ...current, encoding: true }))}
+              >
+                {t("Encoding & color")}
+              </button>
             </Alert>
           )}
           {webExportAdjustment?.wasAdjusted && (

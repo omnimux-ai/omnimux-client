@@ -39,6 +39,8 @@ test('ExportDialog defaults non-core disclosures to collapsed and removes middle
   assert.match(src, /data-testid="export-custom-toggle-audio"/)
   assert.match(src, /data-testid="export-custom-toggle-captions"/)
   assert.match(src, /data-testid="export-custom-toggle-enhance"/)
+  assert.match(src, /className="clip-export-accordion-body" hidden=\{!openCustomSections\.encoding\}/)
+  assert.match(src, /!\[[^\]]*"prores"[^\]]*\]\.includes\(customSettings\.codec\)/)
 })
 
 test('ExportPresetManager translates Delete button and dsw-map removes conflicting narrow platform width rule', () => {
@@ -70,6 +72,5 @@ test('Chinese export dictionary fixes MT artifacts and keeps short labels clean'
   assert.equal(zh['More options'], '更多选项')
   assert.equal(zh['Manage presets'], '管理预设')
   assert.equal(zh['Encoding & color'], '编码与色彩')
-  assert.equal(zh['Device & estimate'], '设备与预估')
   assert.equal(zh['{0} kbps audio'], '{0} kbps 音频')
 })

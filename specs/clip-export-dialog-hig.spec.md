@@ -56,3 +56,13 @@
 - 推翻条件：默认折叠导致既有 E2E 核心按钮不可见、展开交互失效、出现 `·` / `•` 分隔符、触发 `apple-hig-clip.test.js` / `verify:dsw-tokens` / `guard:popover` / `clip-i18n.test.js` 任一红灯，或实拍截图存在裁切、重叠及浅色白叠白。
 - 最小实验：先在仓外生成交互式 HTML 前后对比演示并通过 `copy-lint.mjs` 与目视检查；再在工作树内构建真实插件产物，运行 Playwright 实机截图核验深/浅双主题与宽屏/分屏/窄屏视口，并补齐单测与独立端到端回归测试 `export-dialog-hig.e2e.test.mjs`。
 - 原创与许可证声明：本任务新增规格、样式、测试与演示均为本仓原创编写（AGPL-3.0），未复制任何第三方代码或视觉资产；沿用本仓已包含的 Lucide 图标与语义 `--dsw-*` Token。
+
+## 回归验证
+
+### 自定义页「编码与色彩」折叠时卸载编码器探针导致 `encoderBlocked` 校验失效
+
+- 输入范围：`ExportDialog.tsx` 自定义模式（`activeTab === "custom"`）下的 `Encoding & color` 手风琴与内嵌 `EncoderPicker`（H.264 / H.265 / AV1）；同时覆盖默认折叠打开态与展开后再收起态。
+- 性质：只要处于自定义模式，即使 `Encoding & color` 处于折叠态，`EncoderPicker` 仍须保持挂载（通过 `hidden={!openCustomSections.encoding}` 仅在视觉上隐藏面板）以便持续执行可用性探测并维持 `encoderBlocked` 禁用态；且固定档位编码器（`prores` / `dnxhr` / `xdcamhd422` / `avcintra100`）折叠摘要不再展示被忽略的码率数值。
+- 属性用例：`plugins/plugins/omnimux-clip/src/client/export-dialog-hig.test.js`
+- 撤回后失败：仅撤回 `ExportDialog.tsx` 中 `className="clip-export-accordion-body" hidden={!openCustomSections.encoding}` 回条件挂载 `{openCustomSections.encoding && ...}` 后运行 `node --test plugins/plugins/omnimux-clip/src/client/export-dialog-hig.test.js`，`ExportDialog defaults non-core disclosures to collapsed and removes middle dots and bullets` 失败（3 pass / 1 fail），报错 `AssertionError [ERR_ASSERTION]: The input did not match the regular expression /className="clip-export-accordion-body" hidden=\{!openCustomSections\.encoding\}/`。
+- 恢复后通过：恢复修复后运行同一命令，4/4 通过，退出码为 0；另于打包后 Chromium E2E `plugins/plugins/omnimux-clip/tests/e2e/export-dialog-hig.e2e.test.mjs` 实测自定义页折叠态下 `encoder-picker` 数量为 1 且 `#export-codec` 不可见，展开后 `#export-codec` 可见，并同步验证已开启 `Switch` 滑块圆点与轨道背景色不同（3/3 通过）。

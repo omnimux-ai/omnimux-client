@@ -425,6 +425,6 @@ export const zhEditorChrome = {
   "More options": "更多选项",
   "Manage presets": "管理预设",
   "Encoding & color": "编码与色彩",
-  "Device & estimate": "设备与预估",
+  "Choose another encoder to export.": "请选择其他编码器后再导出。",
   "{0} kbps audio": "{0} kbps 音频",
 }
