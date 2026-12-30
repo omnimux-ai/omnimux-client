@@ -15,6 +15,10 @@ describe('mediaResolver seam', () => {
       { v: 1, scope: 'library-file', libraryAssetId: 'ast_lib', fileId: 'file_1' },
     )
     assert.deepEqual(
+      validateMediaHandle({ v: 1, scope: 'library-file', libraryAssetId: 'ast_lib', fileId: 'file_1', subPath: 'sub/clip.mp4' }),
+      { v: 1, scope: 'library-file', libraryAssetId: 'ast_lib', fileId: 'file_1', subPath: 'sub/clip.mp4' },
+    )
+    assert.deepEqual(
       validateMediaHandle({ v: 1, scope: 'clip-vault', sha256: VALID_SHA, mimeType: 'Video/MP4', size: 1024 }),
       { v: 1, scope: 'clip-vault', sha256: VALID_SHA, mimeType: 'video/mp4', size: 1024 },
     )
@@ -47,6 +51,9 @@ describe('mediaResolver seam', () => {
       { v: 1, scope: 'project-asset', workspaceId: 'ws_demo', rel: '/abs/path.mp4' },
       { v: 1, scope: 'project-asset', workspaceId: 'ws_demo', rel: 'artifacts/a.mp4', sha256: 'not-a-sha' },
       { v: 1, scope: 'library-file', libraryAssetId: 'https://evil', fileId: 'file_1' },
+      { v: 1, scope: 'library-file', libraryAssetId: 'ast_lib', fileId: 'file_1', subPath: '../escape.mp4' },
+      { v: 1, scope: 'library-file', libraryAssetId: 'ast_lib', fileId: 'file_1', subPath: '/abs/path.mp4' },
+      { v: 1, scope: 'library-file', libraryAssetId: 'ast_lib', fileId: 'file_1', subPath: 'a\\b.mp4' },
       { v: 1, scope: 'clip-vault', sha256: VALID_SHA, mimeType: 'image/svg+xml', size: 12 },
       { v: 1, scope: 'clip-vault', sha256: VALID_SHA, mimeType: 'video/mp4', size: 0 },
       { v: 1, scope: 'canvas-node', workspaceId: 'bad_ws', nodeId: 'node_1' },

@@ -109,3 +109,60 @@ export function SparkIcon(props) {
     </Icon>
   )
 }
+
+export function FolderIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+    </Icon>
+  )
+}
+
+export function VideoIcon(props) {
+  return (
+    <Icon {...props}>
+      <rect x="3" y="5" width="14" height="14" rx="2" />
+      <path d="m17 10 4-2v8l-4-2Z" />
+    </Icon>
+  )
+}
+
+export function AudioIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M9 18V5l12-2v13" />
+      <circle cx="6" cy="18" r="3" />
+      <circle cx="18" cy="16" r="3" />
+    </Icon>
+  )
+}
+
+export function TextFileIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
+      <path d="M14 3v5h5" />
+      <path d="M9 13h6" />
+      <path d="M9 17h4" />
+    </Icon>
+  )
+}
+
+export function LibraryLinkIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M4 19.5V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14.5" />
+      <path d="M4 15h16" />
+      <path d="M9 8h6" />
+      <path d="M9 11h4" />
+    </Icon>
+  )
+}
+
+export function ChevronRightIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="m9 6 6 6-6 6" />
+    </Icon>
+  )
+}

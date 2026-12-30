@@ -110,11 +110,19 @@ export function validateMediaHandle(raw) {
     if (!isRefId(raw.libraryAssetId) || !isRefId(raw.fileId)) {
       throw new MediaResolverError('invalid-media-handle', 'library-file handle requires valid libraryAssetId and fileId.')
     }
+    let subPath
+    if (raw.subPath !== undefined) {
+      if (!isSafeRelativePosixPath(raw.subPath)) {
+        throw new MediaResolverError('invalid-media-handle', 'library-file subPath must be a safe relative POSIX path.')
+      }
+      subPath = raw.subPath
+    }
     return {
       v: 1,
       scope: 'library-file',
       libraryAssetId: raw.libraryAssetId,
       fileId: raw.fileId,
+      ...(subPath !== undefined ? { subPath } : {}),
       ...(sha256 ? { sha256 } : {}),
     }
   }

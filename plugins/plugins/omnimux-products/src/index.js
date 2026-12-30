@@ -1,8 +1,9 @@
 import { createProductsDispatcher, registerProductsRoutes } from './http-routes.js'
 import { importProductFromUrl } from './link-importer.js'
 import { createLibraryStore, listViewOf, ProductsError } from './library.js'
-import { cleanupRemovedManagedMedia, copyProductMediaList } from './local-media-ingest.js'
+import { cleanupRemovedManagedMedia, copyProductMediaList, isAssetRefItem } from './local-media-ingest.js'
 import { createProductMediaProvider, resolveProductManagedMedia } from './media-provider.js'
+import { normalizeSubPath } from './media-types.js'
 import { resolveProductsPaths } from './paths.js'
 import { persistProductImages } from './product-images.js'
 import { registerProductsSkills } from './products-skills.js'
@@ -15,11 +16,11 @@ export const inject = ['tools', 'systemPrompt']
 
 const PRODUCTS_PROMPT = `This workspace may use the OmniMux product library (omnimux-products).
 Prefer products_search / products_list before inventing a sellable item. Cite as @产品/{name} (example: @产品/某防晒). Include selling_points when you mention a product.
-Each product is a named sellable object (name + selling copy + optional path-referenced cover). Default context is the cover image plus copy — call products_read_media only when you need the full gallery. Do not dump every product image into context.
+Each product is a named sellable object (name + selling copy + optional cover and multi-format materials: files, folders, text, image, video, audio, documents). Product media supports linking local Asset Library items via reference index ({ source: 'asset-ref', asset_ref: { asset_id, file_id?, sub_path? } } or @asset/... / @角色/... refs) without copying files — reading a product tracks linked assets live. Default context is the cover image plus copy — call products_read_media only when you need the full gallery or linked asset folder entries. Do not dump every product image into context.
 products_create requires a legal name. Physical goods also need selling_points or description. Digital goods (kind=digital) need link or brand_strategy or selling_points or description — do not fill SKU/price/promotion for digital; those are physical fields. Page forms can import a landing page into the form (the dialog link bar); Agent/skills may also fill link and strategy.
 products_update may patch fields; rename uses the same handle rule and 409s on duplicates. Omit brand_strategy to keep the stored strategy; send null to clear it.
-products_delete deletes a record (requires confirm=true) and cleans up managed media copies while leaving external user originals untouched.
-Never modify, move, or delete a file under a product real_path. Do not treat the library as a workspace cwd. After creating or updating, tell the user they can see the row on the 资产库 page.`
+products_delete deletes a record (requires confirm=true) and cleans up managed media copies while leaving external user originals and linked Asset Library items untouched.
+Never modify, move, or delete a file under a product real_path or linked asset. Do not treat the library as a workspace cwd. After creating or updating, tell the user they can see the row on the 资产库 page.`
 
 const COPY_FIELDS = {
   kind: {
@@ -47,13 +48,26 @@ const COPY_FIELDS = {
     items: {
       type: 'object',
       properties: {
+        source: { type: 'string', enum: ['managed', 'asset-ref'] },
+        asset_ref: {
+          type: 'object',
+          properties: {
+            asset_id: { type: 'string' },
+            file_id: { type: 'string' },
+            sub_path: { type: 'string' },
+          },
+          additionalProperties: false,
+        },
+        asset_id: { type: 'string' },
+        file_id: { type: 'string' },
+        sub_path: { type: 'string' },
         real_path: { type: 'string' },
         path: { type: 'string' },
         original_name: { type: 'string' },
       },
       additionalProperties: true,
     },
-    description: 'Local file paths or virtual refs. External media is copied into managed storage; missing paths throw.',
+    description: 'Local files/folders (text, image, video, audio, documents) copied to managed storage, or Asset Library reference indexes ({ source: "asset-ref", asset_ref: { asset_id, file_id?, sub_path? } }, asset_id, or @asset/... / @角色/... virtual refs) stored without copying and tracked live on read.',
   },
   cover_media_id: { type: 'string', description: 'Visible media id to use as cover' },
   brand_strategy: {
@@ -78,19 +92,26 @@ const COPY_FIELDS = {
 export function apply(ctx) {
   registerProductsSkills(ctx)
   const paths = resolveProductsPaths()
-  const library = createLibraryStore({ paths })
+  const getAssetLibrary = () => ctx.get?.('assetLibrary')
+  const getMediaResolver = () => ctx.get?.('mediaResolver')
+  const library = createLibraryStore({ paths, getAssetLibrary })
   if (typeof ctx.provide === 'function') {
     ctx.provide('productsLibrary', Object.freeze({
       list: (opts = {}) => library.list(opts).map(listViewOf),
       getView: (idOrHandle) => library.getView(idOrHandle),
-      resolveManagedMedia: (refOrPath) => resolveProductManagedMedia({ library, paths }, refOrPath),
+      resolveManagedMedia: (refOrPath) => resolveProductManagedMedia({ library, paths, getAssetLibrary }, refOrPath),
     }))
   }
 
   const mountMediaProvider = (mediaCtx) => {
     const resolver = mediaCtx.mediaResolver ?? mediaCtx.get?.('mediaResolver')
     if (!resolver || typeof resolver.registerProvider !== 'function') return
-    const provider = createProductMediaProvider({ library, paths })
+    const provider = createProductMediaProvider({
+      library,
+      paths,
+      getAssetLibrary,
+      getMediaResolver: () => mediaCtx.mediaResolver ?? getMediaResolver(),
+    })
     const mount = () => resolver.registerProvider(provider)
     if (typeof mediaCtx.effect === 'function') mediaCtx.effect(mount, 'omnimux-products: media resolver provider')
     else mount()
@@ -203,15 +224,114 @@ export function apply(ctx) {
     },
   })
 
+  const ASSET_VIRTUAL_TYPE_BY_PREFIX = Object.freeze({
+    '@角色/': 'character',
+    '@场景/': 'scene',
+    '@风格包/': 'style',
+    '@道具/': 'prop',
+    '@知识包/': 'knowledge',
+    '@自定义/': 'custom',
+  })
+  const ASSET_VIRTUAL_PREFIXES = [
+    '@asset/', '@assets/', '@materials/assets/', 'asset:',
+    ...Object.keys(ASSET_VIRTUAL_TYPE_BY_PREFIX),
+  ]
+
+  function resolveAssetVirtualRef(candidate) {
+    const prefix = ASSET_VIRTUAL_PREFIXES.find((p) => candidate.startsWith(p))
+    if (!prefix) return null
+    const expectedType = ASSET_VIRTUAL_TYPE_BY_PREFIX[prefix] || ''
+    const assetLib = getAssetLibrary()
+    if (!assetLib || typeof assetLib.getAsset !== 'function') {
+      throw new ProductsError('asset-library-unavailable', 'assetLibrary service is unavailable to link asset reference')
+    }
+    const rest = candidate.slice(prefix.length).trim()
+    if (!rest || rest.includes('\\') || /[\x00-\x1f\x7f]/.test(rest)) {
+      throw new ProductsError('media-path-invalid', 'invalid asset virtual reference')
+    }
+    const segments = rest.split('/')
+    if (segments.some((seg) => !seg || seg === '.' || seg === '..')) {
+      throw new ProductsError('media-path-invalid', 'invalid asset virtual reference')
+    }
+    const idOrHandle = segments[0]
+    const requestedSub = segments.length > 1 ? segments.slice(1).join('/') : ''
+    let asset = assetLib.getAsset(idOrHandle)
+    if (asset && expectedType && asset.type !== expectedType) {
+      asset = null
+    }
+    if (!asset && typeof assetLib.listAssets === 'function') {
+      const list = assetLib.listAssets(expectedType ? { type: expectedType } : {})
+      if (Array.isArray(list)) {
+        asset = list.find((row) => (
+          row
+          && (!expectedType || row.type === expectedType)
+          && (row.id === idOrHandle || row.handle === idOrHandle || row.name === idOrHandle)
+        )) ?? null
+      }
+    }
+    if (!asset) {
+      throw new ProductsError('asset-not-found', `referenced asset not found: ${idOrHandle}`)
+    }
+    const files = Array.isArray(asset.files) ? asset.files : []
+    if (!requestedSub) {
+      return {
+        source: 'asset-ref',
+        asset_ref: { asset_id: asset.id },
+        original_name: asset.name || asset.id,
+      }
+    }
+    const head = segments[1]
+    const tail = segments.length > 2 ? normalizeSubPath(segments.slice(2).join('/')) : ''
+    if (tail === null) throw new ProductsError('media-path-invalid', 'invalid sub path in asset reference')
+    const matched = files.find((f) => f && (f.id === head || f.original_name === head))
+    if (!matched) {
+      throw new ProductsError('asset-file-not-found', `referenced file not found on asset ${asset.id}: ${head}`)
+    }
+    return {
+      source: 'asset-ref',
+      asset_ref: {
+        asset_id: asset.id,
+        file_id: matched.id,
+        ...(tail ? { sub_path: tail } : {}),
+      },
+      original_name: tail ? tail.split('/').pop() : (matched.original_name || head),
+    }
+  }
+
   async function resolveProductMediaRefs(rawMedia) {
     if (!Array.isArray(rawMedia)) return rawMedia
-    const resolver = ctx.get?.('mediaResolver')
+    const resolver = getMediaResolver()
     const out = []
     for (const item of rawMedia) {
+      if (isAssetRefItem(item)) {
+        const container = item.asset_ref && typeof item.asset_ref === 'object' ? item.asset_ref : item
+        const normalizedSub = container.sub_path ? normalizeSubPath(container.sub_path) : ''
+        if (normalizedSub === null) {
+          throw new ProductsError('media-invalid', 'asset_ref.sub_path must be a safe relative POSIX path')
+        }
+        out.push({
+          ...(typeof item.id === 'string' && item.id ? { id: item.id } : {}),
+          source: 'asset-ref',
+          asset_ref: {
+            asset_id: String(container.asset_id || '').trim(),
+            ...(container.file_id ? { file_id: String(container.file_id).trim() } : {}),
+            ...(normalizedSub ? { sub_path: normalizedSub } : {}),
+          },
+          ...(typeof item.original_name === 'string' && item.original_name ? { original_name: item.original_name } : {}),
+        })
+        continue
+      }
       const candidate = typeof item === 'string'
         ? item.trim()
         : (item && typeof item === 'object' ? String(item.real_path ?? item.path ?? '').trim() : '')
-      if (candidate && /^(?:@|asset:|rival:|\/omnimux-workflow\/|\/omnimux\/api\/media\/file\?)/i.test(candidate)) {
+      if (candidate) {
+        const linked = resolveAssetVirtualRef(candidate)
+        if (linked) {
+          out.push(linked)
+          continue
+        }
+      }
+      if (candidate && /^(?:@|rival:|\/omnimux-workflow\/|\/omnimux\/api\/media\/file\?)/i.test(candidate)) {
         if (!resolver || typeof resolver.resolveReference !== 'function') {
           throw new ProductsError('media-path-invalid', 'mediaResolver is unavailable to resolve virtual reference')
         }

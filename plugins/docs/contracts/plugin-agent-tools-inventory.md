@@ -128,7 +128,7 @@ superseded_by: null
 ---
 
 ### 3.2 `omnimux-assets`（创作资产库）
-- **功能域**：角色、场景、风格包、道具、知识包、自定义 6 大类资产与产物管理。
+- **功能域**：角色、场景、风格包、道具、知识包、自定义 6 大类资产与产物管理；`assetLibrary` Seam 向产品库等只读消费方提供 `listFileEntries` / `resolveEntryPath` / `resolvePreview` 查询接口。
 - **存储**：`$DSH_HOME/omnimux/assets/data/files/<id>/`。
 - **状态**：已实装 8 个工具（查询、检索、云端导入、上传与增改删齐备）。
 - **公共素材同源**：Host HTTP、`assets_search`、`assets_cloud_save` 与社媒使用的 `assetLibrary.resolveCloudMedia` 读取同一 Gateway 快照。托管素材的保存或分享由网关校验固定修订和变体。画布新增风格前按目录详情核验当前修订和用途。离线目录读取最近成功缓存，本地副本沿用本地资产库。
@@ -149,7 +149,7 @@ superseded_by: null
 ---
 
 ### 3.3 `omnimux-products`（产品库）
-- **功能域**：要卖的货（商品名称、卖点、目标受众、品牌策略、主图引用）。
+- **功能域**：要卖的货（商品名称、卖点、目标受众、品牌策略、主图引用与多格式素材）。`media[]` 支持受管本地文件/文件夹（文本、图片、视频、音频与文档）及资产库关联索引（`source: "asset-ref"`，`asset_ref: { asset_id, file_id?, sub_path? }`，零复制，读取时实时追踪源资产状态；源资产被移除或服务不可用时显式标注 `missing` / `unavailable`）。
 - **存储**：`$DSH_HOME/omnimux/products/library.json`。
 - **状态**：已实装 7 个工具（查询、读取媒体与增改删齐备）。
 

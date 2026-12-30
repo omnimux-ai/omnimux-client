@@ -15,7 +15,8 @@ import { createHash } from 'node:crypto'
 import { constants as fsConstants, lstatSync, realpathSync } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join, parse as parsePath, relative, resolve, sep } from 'node:path'
-import { sniffProductMediaType } from './local-media-ingest.js'
+import { sniffAudioMediaType, sniffProductMediaType } from './local-media-ingest.js'
+import { isBlockedActiveExt } from './media-types.js'
 import { mediaDirOf } from './paths.js'
 
 const BLOCK_BYTES = 256 * 1024
@@ -100,59 +101,9 @@ function sniffVerifiedProductMime(head, fileName) {
     return resolvedMime === expectedMime ? resolvedMime : null
   }
 
-  // Extension-gated container / audio magic bytes accepted by product media.
-  if (ext === '.wav' && head.length >= 12 && head.subarray(0, 4).toString('ascii') === 'RIFF' && head.subarray(8, 12).toString('ascii') === 'WAVE') {
-    return expectedMime
-  }
-  if (ext === '.m4a' && head.length >= 12 && head.subarray(4, 8).toString('ascii') === 'ftyp') {
-    const brand = head.subarray(8, 12).toString('ascii').toLowerCase()
-    if (['m4a ', 'm4b ', 'isom', 'iso2', 'mp42'].includes(brand)) return expectedMime
-  }
-  if (ext === '.flac' && head.length >= 8 && head.subarray(0, 4).toString('ascii') === 'fLaC' && (head[4] & 0x7f) === 0) {
-    return expectedMime
-  }
-  if ((ext === '.ogg' || ext === '.opus') && head.length >= 6 && head.subarray(0, 4).toString('ascii') === 'OggS' && head[4] === 0 && (head[5] & 0xf8) === 0) {
-    return expectedMime
-  }
-  if (ext === '.mp3') {
-    const isId3v2 = head.length >= 10
-      && head.subarray(0, 3).toString('ascii') === 'ID3'
-      && head[3] >= 2 && head[3] <= 4
-      && head[4] === 0
-      && (head[5] & 0x0f) === 0
-      && ((head[6] | head[7] | head[8] | head[9]) & 0x80) === 0
-    const isMpegFrame = head.length >= 4
-      && head[0] === 0xff
-      && (head[1] & 0xe0) === 0xe0
-      && head[1] !== 0xfe && head[1] !== 0xff
-      && ((head[1] >> 3) & 0x03) !== 1
-      && ((head[1] >> 1) & 0x03) !== 0
-      && ((head[2] >> 4) & 0x0f) !== 0x0f
-      && ((head[2] >> 2) & 0x03) !== 0x03
-    if (isId3v2 || isMpegFrame) return expectedMime
-  }
-  if (ext === '.aac') {
-    const isAdtsFrame = head.length >= 7
-      && head[0] === 0xff
-      && (head[1] & 0xf6) === 0xf0
-      && ((head[2] >> 2) & 0x0f) !== 0x0f
-    if (isAdtsFrame) return expectedMime
-  }
-  if (ext === '.flv' && head.length >= 9) {
-    if (
-      head.subarray(0, 3).toString('ascii') === 'FLV'
-      && head[3] === 0x01
-      && (head[4] & 0xfa) === 0
-      && head.readUInt32BE(5) >= 9
-    ) {
-      return expectedMime
-    }
-  }
-  if (ext === '.aiff' && head.length >= 12) {
-    const form = head.subarray(8, 12).toString('ascii')
-    if (head.subarray(0, 4).toString('ascii') === 'FORM' && (form === 'AIFF' || form === 'AIFC')) {
-      return expectedMime
-    }
+  const audioDetected = sniffAudioMediaType(head, ext)
+  if (audioDetected) {
+    return audioDetected.mime === expectedMime ? audioDetected.mime : null
   }
   return null
 }
@@ -393,10 +344,59 @@ function getProductRecord(library, idOrHandle) {
   return null
 }
 
+function resolveLinkedAssetTarget(entry, getAssetLibrary) {
+  if (!entry || entry.source !== 'asset-ref' || !entry.asset_ref?.asset_id) return null
+  const assetLib = typeof getAssetLibrary === 'function' ? getAssetLibrary() : null
+  if (!assetLib || typeof assetLib.getAsset !== 'function') {
+    return { status: 'unavailable' }
+  }
+  const ref = entry.asset_ref
+  let asset
+  try {
+    asset = assetLib.getAsset(ref.asset_id)
+  } catch {
+    return { status: 'not_found' }
+  }
+  if (!asset) return { status: 'not_found' }
+  const files = Array.isArray(asset.files) ? asset.files : []
+  const fileId = ref.file_id || (files.length === 1 ? files[0]?.id : '')
+  if (!fileId) return { status: 'unsupported' }
+  const targetFile = files.find((f) => f && f.id === fileId)
+  if (!targetFile) return { status: 'not_found' }
+  const subPath = ref.sub_path || ''
+  if (typeof assetLib.resolveEntryPath !== 'function') return { status: 'unavailable' }
+  let resolved
+  try {
+    resolved = assetLib.resolveEntryPath(asset.id, fileId, subPath)
+  } catch (err) {
+    if (err?.code === 'path-denied') return { status: 'access_denied' }
+    return { status: 'not_found' }
+  }
+  if (!resolved || resolved.isDirectory) return { status: 'unsupported' }
+  const displayName = subPath ? basename(subPath) : String(targetFile.original_name || basename(resolved.absolutePath))
+  if (isBlockedActiveExt(extOf(displayName)) || !Object.hasOwn(ALLOWED_MEDIA_MIME_BY_EXT, extOf(resolved.absolutePath))) {
+    return { status: 'unsupported' }
+  }
+  return {
+    status: 'ok',
+    libraryAssetId: asset.id,
+    fileId,
+    ...(subPath ? { subPath } : {}),
+    path: resolved.absolutePath,
+    displayName,
+  }
+}
+
 function isSupportedMediaEntry(entry) {
   if (!entry || typeof entry !== 'object') return false
+  if (entry.visible === false || entry.is_dir === true || entry.kind === 'directory') return false
+  if (entry.source === 'asset-ref') {
+    if (!entry.asset_ref?.asset_id) return false
+    const name = entry.original_name || entry.real_path || ''
+    if (!name) return true
+    return Object.hasOwn(ALLOWED_MEDIA_MIME_BY_EXT, extOf(name))
+  }
   if (typeof entry.real_path !== 'string' || !entry.real_path.trim()) return false
-  if (entry.visible === false) return false
   return Object.hasOwn(ALLOWED_MEDIA_MIME_BY_EXT, extOf(entry.real_path))
 }
 
@@ -415,17 +415,83 @@ function parseProductVirtualRef(raw) {
 
 /**
  * Build the `product-media` provider backed by an `omnimux-products` library store.
- * @param {{ library: { get?: Function, getView?: Function }, paths?: { mediaDir?: string, libraryFile?: string } }} deps
+ * Linked `asset-ref` entries delegate containment and streaming strictly through
+ * the Hub `mediaResolver` `library-file` provider.
+ * @param {{
+ *   library: { get?: Function, getView?: Function },
+ *   paths?: { mediaDir?: string, libraryFile?: string },
+ *   getAssetLibrary?: () => any,
+ *   getMediaResolver?: () => any,
+ * }} deps
  */
-export function createProductMediaProvider({ library, paths }) {
-  async function inspectTarget(handle, signal) {
+export function createProductMediaProvider({ library, paths, getAssetLibrary, getMediaResolver }) {
+  async function inspectTarget(handle, signal, auth) {
     const product = getProductRecord(library, handle.productId)
     if (!product || !Array.isArray(product.media)) {
       return { status: 'not_found', error: mediaError('media-not-found', 'Product media entry was not found.') }
     }
     const entry = product.media.find((item) => item && item.id === handle.mediaId && item.visible !== false)
-    if (!entry || typeof entry.real_path !== 'string' || !entry.real_path.trim()) {
+    if (!entry) {
       return { status: 'not_found', error: mediaError('media-not-found', 'Product media entry was not found.') }
+    }
+    if (entry.source === 'asset-ref') {
+      const linked = resolveLinkedAssetTarget(entry, getAssetLibrary)
+      if (!linked || linked.status === 'not_found') {
+        return { status: 'not_found', error: mediaError('media-not-found', 'Linked asset media was not found.') }
+      }
+      if (linked.status === 'access_denied') {
+        return { status: 'access_denied', error: mediaError('access-denied', 'Access to linked asset media was denied.') }
+      }
+      if (linked.status === 'unavailable' || linked.status === 'unsupported') {
+        return { status: 'unsupported', error: mediaError('unsupported-media', 'Linked asset entry is not supported media.') }
+      }
+      const resolver = typeof getMediaResolver === 'function' ? getMediaResolver() : null
+      if (!resolver || typeof resolver.stat !== 'function') {
+        return { status: 'unsupported', error: mediaError('unsupported-media', 'mediaResolver is unavailable for linked asset delegation.') }
+      }
+      const libHandle = {
+        v: 1,
+        scope: 'library-file',
+        libraryAssetId: linked.libraryAssetId,
+        fileId: linked.fileId,
+        ...(linked.subPath ? { subPath: linked.subPath } : {}),
+        ...(handle.sha256 ? { sha256: handle.sha256 } : {}),
+      }
+      const delegated = await resolver.stat(libHandle, auth, signal)
+      const canonicalHandle = {
+        v: 1,
+        scope: 'product-media',
+        productId: product.id,
+        mediaId: entry.id,
+        ...(delegated.currentSha256 ? { sha256: delegated.currentSha256 } : {}),
+      }
+      const delegatedError = delegated.status === 'ok'
+        ? undefined
+        : delegated.status === 'digest_mismatch'
+          ? mediaError('media-version-mismatch', 'Product media content no longer matches the recorded digest.')
+          : delegated.status === 'access_denied'
+            ? mediaError('access-denied', 'Access to linked asset media was denied.')
+            : delegated.status === 'unsupported'
+              ? mediaError('unsupported-media', 'Linked asset entry is not supported media.')
+              : mediaError('media-not-found', 'Linked asset media was not found.')
+      return {
+        delegated: true,
+        libHandle,
+        status: delegated.status,
+        exists: delegated.exists ?? false,
+        canonicalHandle,
+        currentSha256: delegated.currentSha256,
+        size: delegated.size,
+        mimeType: delegated.mimeType,
+        displayName: linked.displayName || delegated.displayName,
+        ...(delegatedError ? { error: delegatedError } : {}),
+      }
+    }
+    if (typeof entry.real_path !== 'string' || !entry.real_path.trim()) {
+      return { status: 'not_found', error: mediaError('media-not-found', 'Product media entry was not found.') }
+    }
+    if (entry.is_dir === true || entry.kind === 'directory') {
+      return { status: 'unsupported', error: mediaError('unsupported-media', 'Product directories cannot be opened as media.') }
     }
     const ext = extOf(entry.real_path)
     if (!Object.hasOwn(ALLOWED_MEDIA_MIME_BY_EXT, ext)) {
@@ -490,8 +556,8 @@ export function createProductMediaProvider({ library, paths }) {
 
   return {
     scope: 'product-media',
-    async stat(handle, _auth, signal) {
-      const inspected = await inspectTarget(handle, signal)
+    async stat(handle, auth, signal) {
+      const inspected = await inspectTarget(handle, signal, auth)
       if (inspected.status !== 'ok') {
         return {
           status: inspected.status,
@@ -514,7 +580,7 @@ export function createProductMediaProvider({ library, paths }) {
       }
     },
     async resolveRef(rawRef) {
-      const res = resolveProductManagedMedia({ library, paths }, rawRef)
+      const res = resolveProductManagedMedia({ library, paths, getAssetLibrary }, rawRef)
       if (!res?.ok) return res
       return {
         ok: true,
@@ -524,7 +590,7 @@ export function createProductMediaProvider({ library, paths }) {
       }
     },
     async resolvePath(absPath) {
-      const res = resolveProductManagedMedia({ library, paths }, absPath)
+      const res = resolveProductManagedMedia({ library, paths, getAssetLibrary }, absPath)
       if (!res?.ok) return res
       return {
         ok: true,
@@ -533,10 +599,22 @@ export function createProductMediaProvider({ library, paths }) {
         displayName: res.displayName,
       }
     },
-    async open(handle, _auth, signal) {
-      const inspected = await inspectTarget(handle, signal)
+    async open(handle, auth, signal) {
+      const inspected = await inspectTarget(handle, signal, auth)
       if (inspected.status !== 'ok') {
         throw inspected.error ?? mediaError('media-not-found', 'Product media file could not be opened.')
+      }
+      if (inspected.delegated && inspected.libHandle) {
+        const resolver = typeof getMediaResolver === 'function' ? getMediaResolver() : null
+        if (!resolver || typeof resolver.open !== 'function') {
+          throw mediaError('unsupported-media', 'mediaResolver is unavailable for linked asset delegation.')
+        }
+        const opened = await resolver.open(inspected.libHandle, auth, signal)
+        return {
+          ...opened,
+          canonicalHandle: inspected.canonicalHandle,
+          displayName: inspected.displayName || opened.displayName,
+        }
       }
       const { realPath, integrity, canonicalHandle, currentSha256, size, mimeType, displayName } = inspected
       return {
@@ -563,7 +641,7 @@ export function createProductMediaProvider({ library, paths }) {
  * registered absolute file path inside the product media directory to a canonical
  * `{ productId, mediaId, displayName }` handle identity.
  */
-export function resolveProductManagedMedia({ library, paths }, rawRefOrPath) {
+export function resolveProductManagedMedia({ library, paths, getAssetLibrary }, rawRefOrPath) {
   const raw = typeof rawRefOrPath === 'string' ? rawRefOrPath.trim() : ''
   if (!raw || CONTROL_CHAR_RE.test(raw)) {
     return { ok: false, reason: 'invalid-ref', message: 'invalid product media reference' }
@@ -597,6 +675,24 @@ export function resolveProductManagedMedia({ library, paths }, rawRefOrPath) {
         reason: 'no-local-media',
         productId: product.id,
         message: 'product has no supported local media',
+      }
+    }
+    if (entry.source === 'asset-ref') {
+      const linked = resolveLinkedAssetTarget(entry, getAssetLibrary)
+      if (!linked || linked.status !== 'ok') {
+        return {
+          ok: false,
+          reason: linked?.status === 'access_denied' ? 'path-denied' : 'no-local-media',
+          productId: product.id,
+          message: 'linked asset media is unavailable',
+        }
+      }
+      return {
+        ok: true,
+        productId: product.id,
+        mediaId: entry.id,
+        path: linked.path,
+        displayName: linked.displayName,
       }
     }
     const verified = verifyContainedProductMediaFile(entry.real_path, mediaDir)

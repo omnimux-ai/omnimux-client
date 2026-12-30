@@ -77,7 +77,7 @@
     "seamsProvided": [
       {
         "name": "assetLibrary",
-        "interfaceDoc": "ctx.get('assetLibrary').getAsset(id) / .listAssets(filter) / .resolveLocalVideo(ref) / .resolveCloudMedia(id, which, variant, revision) / .readTextFile(...) / .writeTextFile(...) / .ingestDownloadedImage(input) / .saveTypedAsset(input) / .attachFiles(input) / .findBySource(source, opts)"
+        "interfaceDoc": "ctx.get('assetLibrary').getAsset(id) / .listAssets(filter) / .listFileEntries(assetId, fileId, subPath) / .resolveEntryPath(assetId, fileId, subPath) / .resolvePreview(assetId, fileId, subPath) / .resolveLocalVideo(ref) / .resolveCloudMedia(id, which, variant, revision) / .readTextFile(...) / .writeTextFile(...) / .ingestDownloadedImage(input) / .saveTypedAsset(input) / .attachFiles(input) / .findBySource(source, opts)"
       },
       {
         "name": "assetImportSources",

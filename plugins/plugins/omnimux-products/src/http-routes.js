@@ -11,12 +11,19 @@ import { isAbsolute, resolve } from 'node:path'
 import { createDraftMediaRegistry } from './draft-media.js'
 import { LinkImportError, importProductFromUrl } from './link-importer.js'
 import { PRODUCT_KINDS, listViewOf, ProductsError } from './library.js'
-import { cleanupRemovedManagedMedia, copyProductMediaList, ingestLocalMediaFile, isManagedMediaPath } from './local-media-ingest.js'
+import {
+  cleanupRemovedManagedMedia,
+  copyProductMediaList,
+  ingestLocalMediaEntry,
+  isAssetRefItem,
+  isManagedMediaPath,
+} from './local-media-ingest.js'
 import { normalizeImportUrl } from './page-source-fetcher.js'
 import { mediaDirOf } from './paths.js'
 import {
   hostRequestRejection,
   HttpBodyError,
+  parseByteRange,
   readJsonBody as hostKitReadJsonBody,
   sendJson as hostKitSendJson,
 } from '../lib/host-kit.js'
@@ -55,37 +62,112 @@ const STATUS_BY_CODE = {
   'picker-unavailable': 503,
   'product-not-found': 404,
   'draft-media-not-found': 404,
+  'asset-library-unavailable': 503,
+  'asset-not-found': 404,
+  'asset-file-not-found': 404,
+  'file-not-text': 400,
+  'file-too-large': 413,
+  'path-not-dir': 400,
+  'folder-too-large': 413,
   'name-conflict': 409,
   'not-local': 403,
 }
 
-/**
- * Read-only media stream. Never writes user files.
- * @param {import('node:http').ServerResponse} res
- * @param {number} status
- * @param {{ absolutePath: string, mime: string, size?: number }} stream
- */
-export function sendPreview(res, status, stream) {
-  res.writeHead(status, {
-    'Content-Type': stream.mime,
-    'X-Content-Type-Options': 'nosniff',
-    'Cross-Origin-Resource-Policy': 'same-origin',
-    ...(stream.mime.split(';')[0].trim().toLowerCase() === 'image/svg+xml'
-      ? {
-          'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
-          'Content-Disposition': 'attachment',
-        }
-      : {}),
-    ...(Number.isFinite(stream.size) ? { 'Content-Length': String(stream.size) } : {}),
-    'Cache-Control': 'private, max-age=30',
-  })
-  createReadStream(stream.absolutePath).on('error', () => {
+function pipePreviewStream(res, absolutePath, range = undefined) {
+  const fileStream = range
+    ? createReadStream(absolutePath, { start: range.start, end: range.end })
+    : createReadStream(absolutePath)
+  fileStream.on('error', () => {
     if (!res.headersSent) {
       sendJson(res, 500, { error: 'internal', message: 'preview stream failed' })
       return
     }
     res.destroy()
-  }).pipe(res)
+  })
+  res.on?.('close', () => {
+    if (!res.writableEnded) fileStream.destroy()
+  })
+  fileStream.pipe(res)
+}
+
+/**
+ * Read-only media stream with HTTP Range (206 / 416) and HEAD support. Never writes user files.
+ * @param {import('node:http').ServerResponse} res
+ * @param {number} status
+ * @param {{ absolutePath: string, mime: string, size?: number }} stream
+ * @param {{ method?: string, headers?: Record<string, string | string[] | undefined> }} [req]
+ */
+export function sendPreview(res, status, stream, req = undefined) {
+  const baseHeaders = {
+    'Content-Type': stream.mime,
+    'X-Content-Type-Options': 'nosniff',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Content-Security-Policy': "sandbox; default-src 'none'",
+    ...(stream.mime.split(';')[0].trim().toLowerCase() === 'image/svg+xml'
+      ? { 'Content-Disposition': 'attachment' }
+      : {}),
+    'Cache-Control': 'private, max-age=30',
+  }
+  const size = Number.isFinite(stream.size) && stream.size >= 0 ? Number(stream.size) : null
+  const isHead = String(req?.method || '').toUpperCase() === 'HEAD'
+
+  if (status === 200 && size !== null) {
+    const range = parseByteRange(header(req, 'range'), size)
+    if (range && 'invalid' in range) {
+      res.writeHead(416, {
+        ...baseHeaders,
+        'Accept-Ranges': 'bytes',
+        'Content-Range': `bytes */${size}`,
+      })
+      res.end()
+      return
+    }
+    if (range) {
+      res.writeHead(206, {
+        ...baseHeaders,
+        'Accept-Ranges': 'bytes',
+        'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
+        'Content-Length': String(range.end - range.start + 1),
+      })
+      if (isHead) {
+        res.end()
+        return
+      }
+      pipePreviewStream(res, stream.absolutePath, range)
+      return
+    }
+  }
+
+  res.writeHead(status, {
+    ...baseHeaders,
+    ...(size !== null ? { 'Accept-Ranges': 'bytes', 'Content-Length': String(size) } : {}),
+  })
+  if (isHead || size === 0) {
+    res.end()
+    return
+  }
+  pipePreviewStream(res, stream.absolutePath)
+}
+
+/**
+ * Send raw UTF-8 text preview safely (sandbox CSP, nosniff, no-store).
+ * @param {import('node:http').ServerResponse} res
+ * @param {number} status
+ * @param {string} text
+ * @param {Record<string, string>} [headers]
+ */
+export function sendText(res, status, text, headers = {}) {
+  const payload = Buffer.from(String(text ?? ''), 'utf8')
+  res.writeHead(status, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Content-Length': String(payload.length),
+    'X-Content-Type-Options': 'nosniff',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Content-Security-Policy': "sandbox; default-src 'none'",
+    'Cache-Control': 'no-store',
+    ...headers,
+  })
+  res.end(payload)
 }
 
 /**
@@ -308,8 +390,20 @@ function parseProductPath(pathname) {
   const rest = pathname.slice(`${PREFIX}/`.length)
   const retryImport = rest.match(/^([^/]+)\/retry-import$/)
   if (retryImport) return { kind: 'retry-import', id: decodeURIComponent(retryImport[1]) }
+  const draftFiles = rest.match(/^draft-media\/([^/]+)\/files$/)
+  if (draftFiles) return { kind: 'draft-media-files', id: decodeURIComponent(draftFiles[1]) }
+  const draftText = rest.match(/^draft-media\/([^/]+)\/text$/)
+  if (draftText) return { kind: 'draft-media-text', id: decodeURIComponent(draftText[1]) }
   const draft = rest.match(/^draft-media\/(.+)$/)
   if (draft) return { kind: 'draft-media', id: decodeURIComponent(draft[1]) }
+  const mediaItemFiles = rest.match(/^([^/]+)\/media\/([^/]+)\/files$/)
+  if (mediaItemFiles) {
+    return { kind: 'media-item-files', id: decodeURIComponent(mediaItemFiles[1]), mediaId: decodeURIComponent(mediaItemFiles[2]) }
+  }
+  const mediaItemText = rest.match(/^([^/]+)\/media\/([^/]+)\/text$/)
+  if (mediaItemText) {
+    return { kind: 'media-item-text', id: decodeURIComponent(mediaItemText[1]), mediaId: decodeURIComponent(mediaItemText[2]) }
+  }
   const mediaItem = rest.match(/^([^/]+)\/media\/([^/]+)$/)
   if (mediaItem) {
     return { kind: 'media-item', id: decodeURIComponent(mediaItem[1]), mediaId: decodeURIComponent(mediaItem[2]) }
@@ -567,6 +661,7 @@ export function createProductsDispatcher(deps) {
     const missing = []
     const externalPaths = []
     for (const item of rawMedia) {
+      if (isAssetRefItem(item)) continue
       const rawPath = typeof item === 'string'
         ? item.trim()
         : (typeof item?.real_path === 'string'
@@ -691,7 +786,7 @@ export function createProductsDispatcher(deps) {
           for (const raw of rawPaths) {
             const resolvedPath = resolve(raw)
             const grant = approved.get(resolvedPath)
-            const item = await ingestLocalMediaFile(resolvedPath, {
+            const item = await ingestLocalMediaEntry(resolvedPath, {
               mediaDir,
               trustedRoot,
               expectedIdentity: grant && grant.dev != null && grant.ino != null
@@ -712,7 +807,15 @@ export function createProductsDispatcher(deps) {
         return {
           status: 200,
           body: {
-            media: staged.map(({ id, real_path, original_name }) => ({ id, real_path, original_name })),
+            media: staged.map(({ id, real_path, original_name, kind, is_dir, size, entries_count }) => ({
+              id,
+              real_path,
+              original_name,
+              kind,
+              is_dir: Boolean(is_dir),
+              size: Number.isFinite(size) ? size : null,
+              ...(Number.isFinite(entries_count) ? { entries_count } : {}),
+            })),
           },
         }
       }
@@ -868,31 +971,70 @@ export function createProductsDispatcher(deps) {
         return { status: 200, body: { product, media: product.media } }
       }
 
-      if (method === 'GET' && parsed.kind === 'media-item') {
-        const stream = library.resolvePreview(parsed.id, parsed.mediaId)
+      if (method === 'GET' && parsed.kind === 'media-item-files') {
+        const subPath = url.searchParams.get('path') || ''
+        return { status: 200, body: library.listMediaEntries(parsed.id, parsed.mediaId, subPath) }
+      }
+
+      if (method === 'GET' && parsed.kind === 'media-item-text') {
+        const subPath = url.searchParams.get('path') || ''
+        const doc = await library.readMediaText(parsed.id, parsed.mediaId, subPath)
+        return {
+          status: 200,
+          text: doc.content,
+          headers: {
+            'X-Product-Text-Name': encodeURIComponent(String(doc.name || '')),
+            'X-Product-Text-Size': String(doc.size ?? 0),
+          },
+        }
+      }
+
+      if ((method === 'GET' || method === 'HEAD') && parsed.kind === 'media-item') {
+        const subPath = url.searchParams.get('path') || ''
+        const stream = library.resolvePreview(parsed.id, parsed.mediaId, subPath)
         return { status: 200, stream }
       }
 
+      if (method === 'GET' && parsed.kind === 'draft-media-files') {
+        const subPath = url.searchParams.get('path') || ''
+        return { status: 200, body: drafts.listEntries(parsed.id, subPath) }
+      }
+
+      if (method === 'GET' && parsed.kind === 'draft-media-text') {
+        const subPath = url.searchParams.get('path') || ''
+        const doc = await drafts.readText(parsed.id, subPath)
+        return {
+          status: 200,
+          text: doc.content,
+          headers: {
+            'X-Product-Text-Name': encodeURIComponent(String(doc.name || '')),
+            'X-Product-Text-Size': String(doc.size ?? 0),
+          },
+        }
+      }
+
       /**
-       * GET /omnimux/products/draft-media/{mediaId}
+       * GET/HEAD /omnimux/products/draft-media/{mediaId}?path=<subPath>
        * 只读，无副作用。创建态下产品记录还不存在，走不了 `?preview=`；
        * 这里按登记表解析路径，并且只放行本插件媒体目录内的文件。
        */
-      if (method === 'GET' && parsed.kind === 'draft-media') {
-        const stream = drafts.resolvePreview(parsed.id)
+      if ((method === 'GET' || method === 'HEAD') && parsed.kind === 'draft-media') {
+        const subPath = url.searchParams.get('path') || ''
+        const stream = drafts.resolvePreview(parsed.id, subPath)
         if (!stream) throw new ProductsError('draft-media-not-found', 'draft media not found')
         return { status: 200, stream }
       }
 
-      if (method === 'GET' && parsed.kind === 'item') {
+      if ((method === 'GET' || method === 'HEAD') && parsed.kind === 'item') {
         const preview = url.searchParams.get('preview')
         if (preview) {
-          const stream = library.resolvePreview(parsed.id, preview)
+          const subPath = url.searchParams.get('path') || ''
+          const stream = library.resolvePreview(parsed.id, preview, subPath)
           return { status: 200, stream }
         }
-        // Editing must retain persisted references even when files are currently unavailable.
+        // Editing must retain persisted references even when files or linked assets are unavailable.
         const product = url.searchParams.get('view') === 'edit'
-          ? library.get(parsed.id)
+          ? (typeof library.getForEdit === 'function' ? library.getForEdit(parsed.id) : library.get(parsed.id))
           : library.getView(parsed.id)
         if (!product) throw new ProductsError('product-not-found', 'product not found')
         return { status: 200, body: { product } }
@@ -1002,7 +1144,11 @@ export function registerProductsRoutes(webServer, dispatcher, deps = {}) {
         })
         if (res.writableEnded || res.destroyed) return
         if (result.stream) {
-          sendPreview(res, result.status, result.stream)
+          sendPreview(res, result.status, result.stream, req)
+          return
+        }
+        if (typeof result.text === 'string') {
+          sendText(res, result.status, result.text, result.headers)
           return
         }
         sendJson(res, result.status, result.body)

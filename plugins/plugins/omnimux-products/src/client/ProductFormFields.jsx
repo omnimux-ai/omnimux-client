@@ -15,6 +15,8 @@ import { importErrorKeyOf } from './api.js'
 import { LinkIcon } from './icons.jsx'
 import { TextareaField } from './ProductFormSections.jsx'
 import { CoverDropzone, MediaList } from './ProductMediaSection.jsx'
+import { ProductAssetLinkModal } from './ProductAssetLinkModal.jsx'
+import { ProductMaterialPreviewModal } from './ProductMaterialPreviewModal.jsx'
 import { ScreenshotPreview } from './ScreenshotPreview.jsx'
 import { StrategyFields } from './ProductStrategyFields.jsx'
 
@@ -273,9 +275,28 @@ export function UrlImportBar(props) {
   )
 }
 
-/** 素材区：拖拽/选择入口 + 已选素材列表。分类标签是独立分区，不在这里重复渲染。 */
+/** 素材区：拖拽/选择入口 + 已选素材列表 + 关联资产库与预览弹窗。分类标签是独立分区，不在这里重复渲染。 */
 export function MediaSection(props) {
-  const { t, state, actions, mediaActions, onPick, previewOf } = props
+  const { t, state, actions, mediaActions, onPick, previewOf, productId = '' } = props
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [previewFile, setPreviewFile] = useState(null)
+
+  const handleOpenPicker = () => {
+    setPickerOpen(true)
+  }
+
+  const handleClosePicker = () => {
+    setPickerOpen(false)
+  }
+
+  const handleConfirmAssets = (entries) => {
+    actions.handleLinkAssets?.(entries)
+  }
+
+  const mergedMediaActions = {
+    ...mediaActions,
+    onPreview: (file) => { setPreviewFile(file) },
+  }
 
   return (
     <>
@@ -283,6 +304,7 @@ export function MediaSection(props) {
         t={t}
         onAddPaths={actions.handleAddPaths}
         onPick={onPick}
+        onOpenAssetPicker={handleOpenPicker}
       />
 
       {state.media.length > 0 ? (
@@ -291,9 +313,25 @@ export function MediaSection(props) {
           media={state.media}
           coverId={state.coverId}
           previewOf={previewOf}
-          actions={mediaActions}
+          actions={mergedMediaActions}
         />
       ) : null}
+
+      <ProductAssetLinkModal
+        open={pickerOpen}
+        t={t}
+        existingMedia={state.media}
+        onClose={handleClosePicker}
+        onConfirm={handleConfirmAssets}
+      />
+
+      <ProductMaterialPreviewModal
+        open={Boolean(previewFile)}
+        t={t}
+        file={previewFile}
+        productId={productId}
+        onClose={() => { setPreviewFile(null) }}
+      />
     </>
   )
 }

@@ -1711,3 +1711,144 @@ describe('ProductsDispatcher & registerProductsRoutes URL import cancellation', 
     }
   })
 })
+
+describe('ProductsDispatcher multi-format staging, asset-ref routes, range & text previews', () => {
+  it('stages folder/audio/text, rejects svg/.env, mixes managed + asset-ref without copying refs, serves files/text/Range/HEAD, and keeps asset on delete', async () => {
+    const mediaDir = join(root, 'store', 'media')
+    mkdirSync(mediaDir, { recursive: true })
+    const packDir = join(root, 'local-pack')
+    mkdirSync(packDir, { recursive: true })
+    const wavBytes = Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00', 'latin1')
+    const wavFile = join(packDir, 'voice.wav')
+    const noteFile = join(packDir, 'notes.md')
+    const svgFile = join(root, 'bad.svg')
+    const envFile = join(root, '.env')
+    writeFileSync(wavFile, wavBytes)
+    writeFileSync(noteFile, '# product brief')
+    writeFileSync(svgFile, '<svg></svg>')
+    writeFileSync(envFile, 'SECRET=1')
+
+    const assetFile = join(root, 'asset-copy.wav')
+    writeFileSync(assetFile, wavBytes)
+    const assets = new Map([
+      ['ast_keep', {
+        id: 'ast_keep',
+        name: '音频资产',
+        type: 'custom',
+        cite: '@自定义/音频资产',
+        files: [{ id: 'fil_a1', original_name: 'asset-copy.wav', real_path: assetFile, kind: 'audio', size: wavBytes.length }],
+      }],
+    ])
+    const assetLib = {
+      getAsset: (id) => assets.get(id) ?? null,
+      resolveEntryPath: (assetId, fileId) => {
+        const a = assets.get(assetId)
+        const f = a?.files?.find((row) => row.id === fileId)
+        if (!f) throw Object.assign(new Error('missing'), { code: 'path-not-found' })
+        return { absolutePath: f.real_path, isDirectory: false }
+      },
+      resolvePreview: (assetId, fileId) => {
+        const resolved = assetLib.resolveEntryPath(assetId, fileId)
+        return { absolutePath: resolved.absolutePath, mime: 'audio/wav', size: wavBytes.length }
+      },
+      listFileEntries: () => ({ entries: [] }),
+      readTextFile: async () => ({ content: '', name: '', size: 0 }),
+    }
+    const library = createLibraryStore({
+      paths: { libraryFile: join(root, 'store', 'library.json') },
+      getAssetLibrary: () => assetLib,
+    })
+    const dispatcher = createProductsDispatcher({ library, paths: { libraryFile: join(root, 'store', 'library.json'), mediaDir } })
+
+    // Reject .svg and .env during stage.
+    for (const [badPath, code] of [[svgFile, 'unsupported-media-type'], [envFile, 'path-denied']]) {
+      const rej = await dispatcher.dispatch({
+        ...post('/omnimux/products/media/stage', { paths: [badPath] }),
+        takeSelectedFiles: async (paths) => paths.map((p) => ({ path: p })),
+      })
+      assert.equal(rej.body.error, code, badPath)
+    }
+
+    // Stage folder, audio, text.
+    const staged = await dispatcher.dispatch({
+      ...post('/omnimux/products/media/stage', { paths: [packDir, wavFile, noteFile] }),
+      takeSelectedFiles: async (paths) => paths.map((p) => ({ path: p })),
+    })
+    assert.equal(staged.status, 200)
+    assert.equal(staged.body.media.length, 3)
+    const stagedDir = staged.body.media[0]
+    assert.equal(stagedDir.kind, 'directory')
+    assert.equal(stagedDir.is_dir, true)
+
+    // Create mixing staged managed items and asset-ref (no OS picker grant needed for asset-ref).
+    const managedBefore = readdirSync(mediaDir).length
+    const created = await dispatcher.dispatch(post('/omnimux/products', {
+      name: '混合素材商品',
+      media: [
+        ...staged.body.media,
+        { source: 'asset-ref', asset_ref: { asset_id: 'ast_keep' } },
+      ],
+    }))
+    assert.equal(created.status, 200)
+    assert.equal(readdirSync(mediaDir).length, managedBefore)
+    const product = created.body.product
+    assert.equal(product.linked_asset_count, 1)
+
+    const dirMed = product.media.find((m) => m.is_dir)
+    const textMed = product.media.find((m) => m.kind === 'text')
+    const audioMed = product.media.find((m) => m.kind === 'audio' && m.source === 'managed')
+    const refMed = product.media.find((m) => m.source === 'asset-ref')
+
+    // List folder entries and fetch text preview.
+    const filesRes = await dispatcher.dispatch({ method: 'GET', url: `/omnimux/products/${product.id}/media/${dirMed.id}/files` })
+    assert.equal(filesRes.status, 200)
+    assert.equal(filesRes.body.entries.length, 2)
+
+    const textRes = await dispatcher.dispatch({ method: 'GET', url: `/omnimux/products/${product.id}/media/${textMed.id}/text` })
+    assert.equal(textRes.status, 200)
+    assert.equal(textRes.text, '# product brief')
+
+    // Verify sendPreview Range 206, invalid 416, and HEAD zero body + sandbox CSP.
+    const audioPreview = await dispatcher.dispatch({ method: 'GET', url: `/omnimux/products/${product.id}/media/${audioMed.id}` })
+    assert.equal(audioPreview.status, 200)
+    assert.equal(audioPreview.stream.mime, 'audio/wav')
+
+    const callSendPreview = async (method, rangeHeader) => {
+      let status = 0
+      let headers = {}
+      const chunks = []
+      const res = new PassThrough()
+      res.writeHead = (s, h) => { status = s; headers = h }
+      res.on('data', (c) => chunks.push(c))
+      const done = new Promise((r) => res.once('finish', r))
+      sendPreview(res, 200, audioPreview.stream, { method, headers: rangeHeader ? { range: rangeHeader } : {} })
+      await done
+      return { status, headers, body: Buffer.concat(chunks) }
+    }
+    const partial = await callSendPreview('GET', 'bytes=0-3')
+    assert.equal(partial.status, 206)
+    assert.deepEqual(partial.body, wavBytes.subarray(0, 4))
+    assert.equal(partial.headers['Content-Security-Policy'], "sandbox; default-src 'none'")
+    assert.equal(partial.headers['X-Content-Type-Options'], 'nosniff')
+
+    const invalid = await callSendPreview('GET', 'bytes=999-1000')
+    assert.equal(invalid.status, 416)
+
+    const head = await callSendPreview('HEAD', 'bytes=0-3')
+    assert.equal(head.status, 206)
+    assert.equal(head.body.length, 0)
+
+    // Missing asset retained on GET ?view=edit.
+    assets.delete('ast_keep')
+    const editRes = await dispatcher.dispatch({ method: 'GET', url: `/omnimux/products/${product.id}?view=edit` })
+    assert.equal(editRes.status, 200)
+    const editRef = editRes.body.product.media.find((m) => m.id === refMed.id)
+    assert.equal(editRef.status, 'missing')
+
+    // DELETE cleans managed copies/dirs while leaving Asset Library file intact.
+    const deleted = await dispatcher.dispatch(del(`/omnimux/products/${product.id}`))
+    assert.equal(deleted.status, 200)
+    assert.equal(existsSync(dirMed.real_path), false)
+    assert.equal(existsSync(assetFile), true)
+  })
+})

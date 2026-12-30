@@ -34,6 +34,9 @@ export function buildProductReference(product) {
         selling_points: product.selling_points || '',
         link: product.link || '',
         categories: Array.isArray(product.categories) ? product.categories : [],
+        media_count: Number.isFinite(Number(product.media_count)) ? Number(product.media_count) : undefined,
+        linked_asset_count: Number.isFinite(Number(product.linked_asset_count)) ? Number(product.linked_asset_count) : 0,
+        linked_assets: Array.isArray(product.linked_assets) ? product.linked_assets : [],
       },
     },
   }

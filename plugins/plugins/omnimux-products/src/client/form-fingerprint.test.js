@@ -224,4 +224,51 @@ describe('products form · the fingerprint reads the same fields from both sourc
     assert.notEqual(printOf({ media: reordered }), printOf({}))
     assert.notEqual(payloadOf({ media: reordered }), payloadOf({}))
   })
+
+  it('tracks asset-ref add/remove/reorder, stays clean when reopened, and omits synthetic real_path in payload', () => {
+    const refA = {
+      id: 'med_ref_a',
+      source: 'asset-ref',
+      asset_ref: { asset_id: 'ast_1', file_id: 'fil_1', sub_path: 'sub/a.mp4' },
+      original_name: 'a.mp4',
+      real_path: '/should-not-leak-in-payload/a.mp4',
+    }
+    const refB = {
+      id: 'med_ref_b',
+      source: 'asset-ref',
+      asset_ref: { asset_id: 'ast_2' },
+      original_name: '林晓',
+    }
+
+    const basePrint = printOf({ media: [refA] })
+    assert.notEqual(printOf({ media: [refA, refB] }), basePrint)
+    assert.notEqual(printOf({ media: [refB, refA] }), printOf({ media: [refA, refB] }))
+    assert.notEqual(printOf({ media: [] }), basePrint)
+
+    const reopened = formSnapshotOf({
+      name: BASE_FIELDS.name,
+      kind: 'physical',
+      selling_points: BASE_FIELDS.selling,
+      target_audience: BASE_FIELDS.audience,
+      brand: BASE_FIELDS.brand,
+      features: BASE_FIELDS.features,
+      price: BASE_FIELDS.price,
+      sku: BASE_FIELDS.sku,
+      promotion: BASE_FIELDS.promotion,
+      link: BASE_FIELDS.link,
+      categories: ['Home & Kitchen'],
+      media: [refA],
+      cover_media_id: 'med_desktop',
+    })
+    assert.equal(isFingerprintDirty(printOf({ media: [refA] }), computeProductFingerprint(reopened)), false)
+
+    const wire = formOf({ media: [refA, refB] }).payload()
+    assert.deepEqual(wire.media[0], {
+      id: 'med_ref_a',
+      source: 'asset-ref',
+      asset_ref: { asset_id: 'ast_1', file_id: 'fil_1', sub_path: 'sub/a.mp4' },
+      original_name: 'a.mp4',
+    })
+    assert.equal('real_path' in wire.media[0], false)
+  })
 })

@@ -246,6 +246,9 @@ export function apply(ctx, config) {
     ctx.provide('assetLibrary', {
       getAsset: (id) => library.getView(id),
       listAssets: (filter) => library.list(filter),
+      listFileEntries: (assetId, fileId, subPath = '') => library.listFileEntries(assetId, fileId, subPath),
+      resolveEntryPath: (assetId, fileId, subPath = '') => library.resolveEntryPath(assetId, fileId, subPath),
+      resolvePreview: (assetId, fileId, subPath = '') => library.resolvePreview(assetId, fileId, subPath),
       resolveLocalVideo: (ref) => resolveAssetLocalVideo({ library, paths }, ref),
       resolveManagedMedia: (refOrPath) => resolveAssetManagedMedia({ library, artifacts, paths }, refOrPath),
       resolveCloudMedia: async (id, which = 'media', variant = '', revision = '') => {
