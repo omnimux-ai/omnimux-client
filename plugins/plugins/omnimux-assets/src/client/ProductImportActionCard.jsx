@@ -19,7 +19,7 @@ const CARD_CSS = `
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   padding: 8px 10px;
   border-radius: 8px;
   border: 1px solid var(--dsw-alias-border-l1);
@@ -28,6 +28,37 @@ const CARD_CSS = `
   line-height: 16px;
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
+}
+.omx-ac-receipt-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.omx-ac-receipt-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-1);
+  object-fit: cover;
+  flex-shrink: 0;
+  display: block;
+}
+.omx-ac-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.omx-ac-thumb-fallback {
+  width: 100%;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-tertiary);
+  background: var(--dsw-alias-bg-layer-2);
 }
 .omx-ac-name-input {
   max-width: 280px;
@@ -61,6 +92,25 @@ function formatText(template, params) {
   return out
 }
 
+function ProductThumbFallbackIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <circle cx="9" cy="10" r="1.5" />
+      <path d="M21 15l-5-5-9 9" />
+    </svg>
+  )
+}
+
+function buildProductPreviewUrl(product) {
+  if (!isPlainObject(product) || typeof product.id !== 'string' || !product.id.trim()) return ''
+  const coverId = typeof product.cover_media_id === 'string' && product.cover_media_id.trim()
+    ? product.cover_media_id.trim()
+    : (Array.isArray(product.thumbnails) && typeof product.thumbnails[0]?.id === 'string' ? product.thumbnails[0].id.trim() : '')
+  if (!coverId) return ''
+  return `/omnimux/products/${encodeURIComponent(product.id.trim())}?preview=${encodeURIComponent(coverId)}`
+}
+
 /**
  * Interactive checklist card body for `omnimux_product_import_plan`.
  */
@@ -78,8 +128,45 @@ export function ProductImportActionCard({ proposal, decision, summary, fallback,
     for (const item of details?.items ?? []) initial[item.id] = item.name
     return initial
   })
+  const [hydratedThumbs, setHydratedThumbs] = useState({})
+  const [brokenThumbs, setBrokenThumbs] = useState({})
   const [busy, setBusy] = useState(false)
   const [localError, setLocalError] = useState('')
+
+  useEffect(() => {
+    setHydratedThumbs({})
+    setBrokenThumbs({})
+    const missing = (details?.items ?? []).filter((item) => item.existingProductId && !item.thumbnailUrl)
+    if (missing.length === 0 || typeof fetch !== 'function') return undefined
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    void (async () => {
+      try {
+        const res = await fetch('/omnimux/products/state', controller ? { signal: controller.signal } : undefined)
+        if (!res || !res.ok) return
+        const payload = await res.json()
+        const products = Array.isArray(payload?.products) ? payload.products : []
+        const byId = new Map()
+        for (const prod of products) {
+          if (isPlainObject(prod) && typeof prod.id === 'string' && prod.id.trim()) {
+            byId.set(prod.id.trim(), prod)
+          }
+        }
+        const next = {}
+        for (const item of missing) {
+          const url = buildProductPreviewUrl(byId.get(item.existingProductId))
+          if (url) next[item.id] = url
+        }
+        if (Object.keys(next).length > 0 && !controller?.signal.aborted) {
+          setHydratedThumbs(next)
+        }
+      } catch (err) {
+        if (err?.name !== 'AbortError') {
+          console.debug?.('[omnimux-assets:action-card] cover hydration skipped:', err instanceof Error ? err.message : String(err))
+        }
+      }
+    })()
+    return () => { controller?.abort() }
+  }, [details])
 
   if (!details) return fallback
 
@@ -121,6 +208,12 @@ export function ProductImportActionCard({ proposal, decision, summary, fallback,
     })
   }
 
+  const thumbById = new Map()
+  for (const item of details.items) {
+    const src = item.thumbnailUrl || hydratedThumbs[item.id] || ''
+    if (src) thumbById.set(item.id, src)
+  }
+
   const receiptContent = Array.isArray(decision?.data?.results) && decision.data.results.length > 0
     ? (
         <ul className="omx-ac-receipt-list">
@@ -137,9 +230,23 @@ export function ProductImportActionCard({ proposal, decision, summary, fallback,
               : row.status === 'skipped'
                 ? 'warning'
                 : 'error'
+            const thumbSrc = thumbById.get(row.id) || ''
+            const showThumb = Boolean(thumbSrc) && !brokenThumbs[row.id]
             return (
               <li key={row.id} className="omx-ac-receipt-row">
-                <span>{row.status === 'failed' ? row.name : `@产品/${row.name}`}</span>
+                <span className="omx-ac-receipt-lead">
+                  {showThumb ? (
+                    <img
+                      className="omx-ac-receipt-thumb"
+                      src={thumbSrc}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                      onError={() => { setBrokenThumbs((prev) => ({ ...prev, [row.id]: true })) }}
+                    />
+                  ) : null}
+                  <span>{row.status === 'failed' ? row.name : `@产品/${row.name}`}</span>
+                </span>
                 <Badge size="sm" variant={variant}>{label}</Badge>
               </li>
             )
@@ -225,9 +332,26 @@ export function ProductImportActionCard({ proposal, decision, summary, fallback,
           : t('actionCard.import.conflictHintSkip'),
       )
     }
+    const thumbSrc = thumbById.get(item.id) || ''
+    const showThumb = Boolean(thumbSrc) && !brokenThumbs[item.id]
     return {
       id: item.id,
       title: nameMap[item.id] ?? item.name,
+      thumbnailShape: 'square',
+      thumbnail: showThumb ? (
+        <img
+          className="omx-ac-thumb-img"
+          src={thumbSrc}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => { setBrokenThumbs((prev) => ({ ...prev, [item.id]: true })) }}
+        />
+      ) : (
+        <span className="omx-ac-thumb-fallback">
+          <ProductThumbFallbackIcon />
+        </span>
+      ),
       badge: (
         <>
           <Badge size="sm" variant="neutral">

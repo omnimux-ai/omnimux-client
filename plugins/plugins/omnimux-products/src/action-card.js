@@ -39,6 +39,7 @@ Required shape:
         "kind": "physical",
         "selling_points": "核心卖点",
         "categories": ["类目"],
+        "thumbnailUrl": "https://cdn.example.com/product.jpg",
         "media": [],
         "defaultSelected": true
       }
@@ -48,8 +49,40 @@ Required shape:
 \`\`\`
 
 Rules:
-- Never fabricate unverified local file paths in \`media\`.
+- Populate \`thumbnailUrl\` (safe \`https://\` or same-origin \`/omnimux/...\` preview URL) or \`coverMediaId\` whenever a verified preview image exists so the user can recognize items visually.
+- Never fabricate unverified local file paths in \`media\` or put raw filesystem paths in \`thumbnailUrl\`.
 - Respect the action card status notice returned on the next turn; do not re-offer a dismissed card.`
+
+const SAFE_MEDIA_ID_RE = /^[A-Za-z0-9._-]{1,80}$/
+const SAFE_RELATIVE_PREVIEW_RE = /^\/(?:omnimux|omnimux-workflow)\/[^\s\\]+$/
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
+
+function normalizeSafeThumbnailUrl(value) {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) return null
+  if (/^https:\/\//i.test(trimmed)) {
+    if (trimmed.length > 2048 || /\s/.test(trimmed)) return null
+    try {
+      const parsed = new URL(trimmed)
+      return parsed.protocol === 'https:' ? trimmed : null
+    } catch {
+      return null
+    }
+  }
+  if (trimmed.length > 1024) return null
+  if (!SAFE_RELATIVE_PREVIEW_RE.test(trimmed)) return null
+  if (trimmed.includes('//')) return null
+  const pathOnly = trimmed.split('?', 1)[0].split('#', 1)[0]
+  if (/(?:^|\/)\.\.(?:\/|$)/.test(pathOnly)) return null
+  return trimmed
+}
+
+function normalizeSafeMediaId(value) {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return SAFE_MEDIA_ID_RE.test(trimmed) ? trimmed : null
+}
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -129,6 +162,22 @@ export function validateProductImportDetails(raw) {
         return fail(`details.items[${i}].existingProductId must be a non-empty string`)
       }
       normalized.existingProductId = entry.existingProductId.trim().slice(0, 80)
+    }
+
+    if (entry.thumbnailUrl !== undefined) {
+      const safeThumb = normalizeSafeThumbnailUrl(entry.thumbnailUrl)
+      if (!safeThumb) {
+        return fail(`details.items[${i}].thumbnailUrl must be a safe https:// or /omnimux/ preview URL`)
+      }
+      normalized.thumbnailUrl = safeThumb
+    }
+
+    if (entry.coverMediaId !== undefined) {
+      const safeMediaId = normalizeSafeMediaId(entry.coverMediaId)
+      if (!safeMediaId) {
+        return fail(`details.items[${i}].coverMediaId must be a valid media identifier`)
+      }
+      normalized.coverMediaId = safeMediaId
     }
 
     if (entry.media !== undefined) {

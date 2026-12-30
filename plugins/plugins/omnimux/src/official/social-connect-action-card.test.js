@@ -56,6 +56,28 @@ describe('omnimux_social_connect_plan host action card', () => {
     assert.deepEqual(ok.data.platforms, ['tiktok', 'instagram'])
   })
 
+  it('preserves safe https and exact account avatar URLs while stripping unsafe values', () => {
+    const ok = validateSocialConnectDetails({
+      provider: 'zernio',
+      platforms: ['tiktok', 'instagram'],
+      accounts: [
+        { id: 'a1', platform: 'tiktok', status: 'active', avatar_url: 'https://cdn.example.com/a1.jpg' },
+        { id: 'a2', platform: 'instagram', status: 'active', avatar_url: '/omnimux/accounts/a2/avatar' },
+        { id: 'a3', platform: 'tiktok', status: 'active', avatar_url: '/omnimux/accounts/other/avatar' },
+        { id: 'a4', platform: 'tiktok', status: 'active', avatar_url: 'javascript:alert(1)' },
+        { id: 'a5', platform: 'tiktok', status: 'active', avatar_url: 'http://evil.example.com/a.jpg' },
+        { id: 'a6', platform: 'tiktok', status: 'active', avatar_url: 'data:image/png;base64,AAAA' },
+      ],
+    })
+    assert.equal(ok.success, true)
+    assert.equal(ok.data.accounts[0].avatar_url, 'https://cdn.example.com/a1.jpg')
+    assert.equal(ok.data.accounts[1].avatar_url, '/omnimux/accounts/a2/avatar')
+    assert.equal(Object.hasOwn(ok.data.accounts[2], 'avatar_url'), false)
+    assert.equal(Object.hasOwn(ok.data.accounts[3], 'avatar_url'), false)
+    assert.equal(Object.hasOwn(ok.data.accounts[4], 'avatar_url'), false)
+    assert.equal(Object.hasOwn(ok.data.accounts[5], 'avatar_url'), false)
+  })
+
   it('skips registration when capability gate disables omnimux_accounts_list', () => {
     const h = createHarness({
       client: { withPat: async () => ({ accounts: [] }) },

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { createElement, useEffect, useMemo, useState } from 'react'
 import { ChecklistActionCardBody } from 'dsh-ui-kit/action-card'
 import { Badge, Button } from 'dsh-ui-kit/controls'
-import { SOCIAL_CONNECT_ACTION, parseSocialConnectDetails } from './social-connect-schema.js'
+import { getPlatformIconSpec } from 'dsh-ui-kit/social-platforms'
+import { SOCIAL_CONNECT_ACTION, parseSocialConnectDetails, safeAvatarUrl } from './social-connect-schema.js'
 
 export { SOCIAL_CONNECT_ACTION, parseSocialConnectDetails }
 const SELECTABLE_STATUSES = new Set(['active', 'expiring'])
@@ -20,7 +21,7 @@ const CARD_CSS = `
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   padding: 8px 10px;
   border-radius: 8px;
   border: 1px solid var(--dsw-alias-border-l1);
@@ -29,6 +30,84 @@ const CARD_CSS = `
   line-height: 16px;
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
+}
+.omx-sc-receipt-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.omx-sc-receipt-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-1);
+  object-fit: cover;
+  flex-shrink: 0;
+  display: block;
+}
+.omx-sc-avatar-frame {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.omx-sc-avatar-img {
+  width: 40px;
+  height: 40px;
+  border-radius: 9999px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-2);
+  object-fit: cover;
+  display: block;
+}
+.omx-sc-plat-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  background: var(--omx-sc-plat-bg, var(--dsw-alias-bg-layer-3));
+}
+.omx-sc-plat-glyph-light {
+  color: var(--dsw-alias-label-primary-foreground);
+}
+.omx-sc-plat-glyph-dark {
+  color: var(--dsw-alias-label-primary);
+}
+.omx-sc-plat-glyph-inherit {
+  color: var(--dsw-alias-label-secondary);
+}
+.omx-sc-plat-badge-lg {
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--dsw-alias-border-l1);
+}
+.omx-sc-plat-badge-sm {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--dsw-alias-bg-layer-1);
+}
+.omx-sc-plat-badge-xs {
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--dsw-alias-border-l1);
+}
+.omx-sc-plat-badge-muted {
+  opacity: 0.72;
+}
+.omx-sc-plat-svg {
+  width: calc(var(--omx-sc-plat-scale, 0.68) * 100%);
+  height: calc(var(--omx-sc-plat-scale, 0.68) * 100%);
+  display: block;
 }
 .omx-sc-auth-row {
   display: flex;
@@ -71,6 +150,30 @@ function accountDisplayLabel(acc) {
   return handle ? `${title} (${handle})` : title
 }
 
+function PlatformIconBadge({ platform, size = 'lg', muted = false }) {
+  const spec = getPlatformIconSpec(platform)
+  const glyphClass = spec.badgeGlyphColor === 'light'
+    ? 'omx-sc-plat-glyph-light'
+    : spec.badgeGlyphColor === 'dark'
+      ? 'omx-sc-plat-glyph-dark'
+      : 'omx-sc-plat-glyph-inherit'
+  const cls = [
+    'omx-sc-plat-badge',
+    `omx-sc-plat-badge-${size}`,
+    glyphClass,
+    muted ? 'omx-sc-plat-badge-muted' : '',
+  ].filter(Boolean).join(' ')
+  const badgeBg = spec.badgeBackground || 'var(--dsw-alias-bg-layer-3)'
+  const badgeScale = String(spec.badgeGlyphScale ?? 0.68)
+  return (
+    <span className={cls} style={{ '--omx-sc-plat-bg': badgeBg, '--omx-sc-plat-scale': badgeScale }} aria-hidden="true">
+      <svg className="omx-sc-plat-svg" viewBox={spec.badge.viewBox}>
+        {spec.badge.elements.map((el, idx) => createElement(el.tag, { key: idx, ...el.attrs }))}
+      </svg>
+    </span>
+  )
+}
+
 /**
  * Interactive checklist card body for `omnimux_social_connect_plan`.
  */
@@ -92,6 +195,7 @@ export function SocialConnectActionCard({ proposal, decision, summary, fallback,
     }
     return initial
   })
+  const [brokenAvatars, setBrokenAvatars] = useState({})
   const [busy, setBusy] = useState(false)
   const [localError, setLocalError] = useState('')
 
@@ -158,12 +262,30 @@ export function SocialConnectActionCard({ proposal, decision, summary, fallback,
   const receiptContent = phase === 'confirmed' && Array.isArray(decision?.data?.selectedAccounts)
     ? (
         <ul className="omx-sc-receipt-list">
-          {decision.data.selectedAccounts.map((acc) => (
-            <li key={acc.id} className="omx-sc-receipt-row">
-              <span>{accountDisplayLabel(acc)}</span>
-              <Badge size="sm" variant="success">{t('actionCard.social.receiptSelected')}</Badge>
-            </li>
-          ))}
+          {decision.data.selectedAccounts.map((acc) => {
+            const avatarSrc = safeAvatarUrl(acc.avatar_url, acc.id)
+            const showAvatar = Boolean(avatarSrc) && !brokenAvatars[acc.id]
+            return (
+              <li key={acc.id} className="omx-sc-receipt-row">
+                <span className="omx-sc-receipt-lead">
+                  {showAvatar ? (
+                    <img
+                      className="omx-sc-receipt-avatar"
+                      src={avatarSrc}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                      onError={() => { setBrokenAvatars((prev) => ({ ...prev, [acc.id]: true })) }}
+                    />
+                  ) : (
+                    <PlatformIconBadge platform={acc.platform} size="xs" />
+                  )}
+                  <span>{accountDisplayLabel(acc)}</span>
+                </span>
+                <Badge size="sm" variant="success">{t('actionCard.social.receiptSelected')}</Badge>
+              </li>
+            )
+          })}
         </ul>
       )
     : undefined
@@ -214,9 +336,27 @@ export function SocialConnectActionCard({ proposal, decision, summary, fallback,
       : acc.status === 'expiring'
         ? t('actionCard.social.hintExpiring')
         : t('actionCard.social.hintExpired')
+    const avatarSrc = safeAvatarUrl(acc.avatar_url, acc.id)
+    const showAvatar = Boolean(avatarSrc) && !brokenAvatars[acc.id]
     return {
       id: acc.id,
       title: accountDisplayLabel(acc),
+      thumbnailShape: 'circle',
+      thumbnail: showAvatar ? (
+        <span className="omx-sc-avatar-frame">
+          <img
+            className="omx-sc-avatar-img"
+            src={avatarSrc}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onError={() => { setBrokenAvatars((prev) => ({ ...prev, [acc.id]: true })) }}
+          />
+          <PlatformIconBadge platform={acc.platform} size="sm" />
+        </span>
+      ) : (
+        <PlatformIconBadge platform={acc.platform} size="lg" muted={!isReady} />
+      ),
       badge: <Badge size="sm" variant={badgeVariant}>{badgeText}</Badge>,
       subtitle,
       checked: isReady && Boolean(selectedMap[acc.id]),
@@ -239,6 +379,8 @@ export function SocialConnectActionCard({ proposal, decision, summary, fallback,
   const missingItems = missingEntries.map((entry) => ({
     id: entry.id,
     title: entry.title,
+    thumbnailShape: 'circle',
+    thumbnail: <PlatformIconBadge platform={entry.platform} size="lg" muted />,
     badge: <Badge size="sm" variant="error">{t('actionCard.social.statusMissing')}</Badge>,
     subtitle: t('actionCard.social.hintMissing'),
     checked: false,

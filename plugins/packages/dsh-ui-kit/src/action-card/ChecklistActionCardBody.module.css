@@ -131,6 +131,38 @@
   opacity: 1;
 }
 
+.thumbSlot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.thumbSquare {
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background-color: var(--dsw-alias-bg-layer-2);
+}
+
+.thumbCircle {
+  width: 40px;
+  height: 40px;
+  border-radius: 9999px;
+  overflow: visible;
+}
+
+.itemHasThumb .checkbox {
+  margin-top: 16px;
+}
+
+.itemHasCircleThumb .checkbox {
+  margin-top: 12px;
+}
+
 .content {
   display: flex;
   flex-direction: column;
@@ -235,6 +267,12 @@
   .itemExtra {
     margin-left: 26px;
     width: calc(100% - 26px);
+  }
+
+  .itemHasThumb .itemExtra {
+    margin-left: 0;
+    width: 100%;
+    justify-content: flex-end;
   }
 
   .footer {

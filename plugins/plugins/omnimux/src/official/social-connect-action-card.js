@@ -1,6 +1,6 @@
 import { assertCapabilityEnabled, isToolEnabled } from '../gate/guard.js'
 import { connectAccount, listAccounts } from './accounts.js'
-import { pickAccountsView, pickConnectView } from './public-account.js'
+import { localAvatarUrl, pickAccountsView, pickConnectView } from './public-account.js'
 
 export const SOCIAL_CONNECT_ACTION = 'omnimux_social_connect_plan'
 export const SOCIAL_CONNECT_SKILL_NAME = 'omnimux-social-connect-card'
@@ -44,6 +44,23 @@ function fail(message) {
   return { success: false, error: new Error(message) }
 }
 
+function isSafeAvatarUrl(value, id) {
+  if (typeof value !== 'string') return false
+  const trimmed = value.trim()
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return false
+  if (/^https:\/\//i.test(trimmed)) {
+    if (trimmed.length > 2048 || /\s/.test(trimmed)) return false
+    try {
+      const parsed = new URL(trimmed)
+      return parsed.protocol === 'https:'
+    } catch {
+      return false
+    }
+  }
+  const expected = localAvatarUrl(id)
+  return expected !== '' && trimmed === expected
+}
+
 function sanitizeAccountSnapshot(row) {
   if (!isPlainObject(row)) return null
   const id = typeof row.id === 'string' ? row.id.trim() : (typeof row.id === 'number' ? String(row.id) : '')
@@ -55,6 +72,9 @@ function sanitizeAccountSnapshot(row) {
     if (typeof row[key] === 'string' && row[key].trim()) {
       out[key] = row[key].trim().slice(0, 120)
     }
+  }
+  if (isSafeAvatarUrl(row.avatar_url, id)) {
+    out.avatar_url = row.avatar_url.trim()
   }
   return out
 }

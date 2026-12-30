@@ -83,12 +83,39 @@ describe('omnimux_recipe_batch_plan host action card', () => {
     const ok = validateRecipeBatchDetails({
       recipeAssetId: 'ast_1',
       recipeName: '美妆模板',
+      recipeThumbnailUrl: '/omnimux/api/media/file?name=recipe-cover.jpg',
       aspect: '9:16',
       durationSec: 18,
-      products: [{ productId: 'prd_1', name: '防晒霜', mediaCount: 2 }],
+      products: [{
+        productId: 'prd_1',
+        name: '防晒霜',
+        mediaCount: 2,
+        thumbnailUrl: 'https://cdn.example.com/p1.jpg',
+        coverMediaId: 'med_1',
+      }],
     })
     assert.equal(ok.success, true)
     assert.equal(Object.hasOwn(ok.data, 'estimatedCredits'), false)
+    assert.equal(ok.data.recipeThumbnailUrl, '/omnimux/api/media/file?name=recipe-cover.jpg')
+    assert.equal(ok.data.products[0].thumbnailUrl, 'https://cdn.example.com/p1.jpg')
+    assert.equal(ok.data.products[0].coverMediaId, 'med_1')
+
+    assert.equal(validateRecipeBatchDetails({
+      recipeAssetId: 'ast_1',
+      recipeName: '美妆模板',
+      recipeThumbnailUrl: 'javascript:alert(1)',
+      products: [{ productId: 'prd_1', name: '防晒霜' }],
+    }).success, false)
+    assert.equal(validateRecipeBatchDetails({
+      recipeAssetId: 'ast_1',
+      recipeName: '美妆模板',
+      products: [{ productId: 'prd_1', name: '防晒霜', thumbnailUrl: '/omnimux/products/../secret' }],
+    }).success, false)
+    assert.equal(validateRecipeBatchDetails({
+      recipeAssetId: 'ast_1',
+      recipeName: '美妆模板',
+      products: [{ productId: 'prd_1', name: '防晒霜', coverMediaId: 'bad/id' }],
+    }).success, false)
   })
 
   it('refuses unknown productIds and long prefixes, starts valid batch, syncs completion, and supports refresh', async () => {

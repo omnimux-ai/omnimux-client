@@ -87,6 +87,7 @@ const primitivesStubPlugin = {
     }))
     build.onResolve({ filter: /^dsh-ui-kit\/action-card$/ }, () => ({ path: resolve(UI_KIT_LIB, 'action-card.js') }))
     build.onResolve({ filter: /^dsh-ui-kit\/controls$/ }, () => ({ path: resolve(UI_KIT_LIB, 'controls.js') }))
+    build.onResolve({ filter: /^dsh-ui-kit\/social-platforms$/ }, () => ({ path: resolve(HERE, '../../packages/dsh-ui-kit/src/social-platforms.js') }))
   },
 }
 
@@ -151,7 +152,7 @@ const RUNTIME_BUNDLE = (await esbuild.build({
                 details: {
                   onConflict: 'skip',
                   items: [
-                    { id: 'c1', name: '冰感防晒霜', kind: 'physical', selling_points: '清爽不粘腻', media: ['a.png'] },
+                    { id: 'c1', name: '冰感防晒霜', kind: 'physical', selling_points: '清爽不粘腻', media: ['a.png'], thumbnailUrl: '/omnimux/products/draft-media/med_draft_1' },
                     { id: 'c2', name: '便携补光灯', kind: 'physical', selling_points: '折叠便携', existingProductId: 'prd_old' },
                   ],
                 },
@@ -188,6 +189,7 @@ const RUNTIME_BUNDLE = (await esbuild.build({
                 details: {
                   recipeAssetId: 'ast_1',
                   recipeName: '美妆快节奏口播',
+                  recipeThumbnailUrl: '/omnimux/api/media/file?name=recipe-cover.jpg',
                   aspect: '9:16',
                   durationSec: 18,
                   projectNamePrefix: '夏季',
@@ -238,9 +240,10 @@ const RUNTIME_BUNDLE = (await esbuild.build({
                 brief: '确认可用发布账号',
                 details: {
                   provider: 'zernio',
-                  platforms: ['tiktok', 'x'],
+                  platforms: ['tiktok', 'instagram', 'x'],
                   accounts: [
-                    { id: 'acc_1', platform: 'tiktok', status: 'active', username: 'aura.us' },
+                    { id: 'acc_1', platform: 'tiktok', status: 'active', username: 'aura.us', avatar_url: '/omnimux/accounts/acc_1/avatar' },
+                    { id: 'acc_2', platform: 'x', status: 'expired', username: 'aura_old' },
                   ],
                 },
               },
@@ -350,12 +353,51 @@ test('real Chromium: all three checklist action cards render and complete full i
       }
       const run = async () => {
         const { React, createRoot, DemoHarness, frameCss } = window.__AC_PROBE
-        const record = { product: [], recipe: [], social: [] }
+        const record = { product: [], recipe: [], social: [], fetchCalls: [] }
         window.open = () => null
+        window.fetch = async (url) => {
+          record.fetchCalls.push(String(url))
+          if (String(url) === '/omnimux/products/state') {
+            return {
+              ok: true,
+              json: async () => ({
+                revision: 1,
+                products: [
+                  { id: 'prd_old', handle: 'prd_old', name: '便携补光灯', cover_media_id: 'med_old_cover', thumbnails: [] },
+                  { id: 'prd_1', handle: 'prd_1', name: '冰感防晒霜', cover_media_id: 'med_p1', thumbnails: [] },
+                ],
+              }),
+            }
+          }
+          return { ok: false, json: async () => ({}) }
+        }
+        const observedSrcs = {
+          productDraft: '',
+          productOld: '',
+          recipeCover: '',
+          recipePrd1: '',
+          socialAvatar: '',
+        }
+        const captureImgs = () => {
+          const p1 = document.querySelector('#card-product [data-checklist-item="c1"] img')?.getAttribute('src')
+          const p2 = document.querySelector('#card-product [data-checklist-item="c2"] img')?.getAttribute('src')
+          const rc = document.querySelector('#card-recipe .omx-rb-recipe-thumb')?.getAttribute('src')
+          const r1 = document.querySelector('#card-recipe [data-checklist-item="prd_1"] img')?.getAttribute('src')
+          const sa = document.querySelector('#card-social [data-checklist-item="acc_1"] .omx-sc-avatar-img')?.getAttribute('src')
+          if (p1) observedSrcs.productDraft = p1
+          if (p2) observedSrcs.productOld = p2
+          if (rc) observedSrcs.recipeCover = rc
+          if (r1) observedSrcs.recipePrd1 = r1
+          if (sa) observedSrcs.socialAvatar = sa
+        }
+        const observer = new MutationObserver(captureImgs)
         const shell = document.getElementById('probe-shell')
+        observer.observe(shell, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] })
         const root = createRoot(shell)
         root.render(React.createElement(DemoHarness, { record }))
-        await wait(60)
+        await wait(160)
+        captureImgs()
+        observer.disconnect()
 
         const lightBg = getComputedStyle(document.getElementById('card-product')).backgroundColor
         const lightOverflow = document.documentElement.scrollWidth > window.innerWidth
@@ -365,6 +407,35 @@ test('real Chromium: all three checklist action cards render and complete full i
           document.getElementById('bad-r-fallback')?.textContent,
           document.getElementById('bad-s-fallback')?.textContent,
         ]
+
+        // Thumbnail dimensions, auto-hydration, empty-media placeholder, and platform badge overlay checks
+        const squareThumbs = [...document.querySelectorAll('[data-checklist-thumb="square"]')].map((el) => {
+          const r = el.getBoundingClientRect()
+          return { w: Math.round(r.width), h: Math.round(r.height) }
+        })
+        const circleThumbs = [...document.querySelectorAll('[data-checklist-thumb="circle"]')].map((el) => {
+          const r = el.getBoundingClientRect()
+          return { w: Math.round(r.width), h: Math.round(r.height) }
+        })
+        const hydratedSrcs = {
+          ...observedSrcs,
+          recipeEmptyDash: Boolean(document.querySelector('#card-recipe [data-checklist-item="prd_2"] .omx-rb-thumb-empty')),
+          socialExpiredBadge: Boolean(document.querySelector('#card-social [data-checklist-item="acc_2"] .omx-sc-plat-badge-lg')),
+          socialMissingBadge: Boolean(document.querySelector('#card-social [data-checklist-item="missing:instagram"] .omx-sc-plat-badge-lg')),
+        }
+
+        // Because the probe page runs offline without managed media routes, real Chromium fires
+        // native `error` events on the 5 relative preview URLs and must swap every one cleanly to SVG fallback.
+        const remainingBrokenImgs = [...shell.querySelectorAll('img')].filter((img) => img.complete && img.naturalWidth === 0).length
+        const errorFallback = {
+          productDraftFallbackVisible: Boolean(document.querySelector('#card-product [data-checklist-item="c1"] .omx-ac-thumb-fallback')),
+          productOldFallbackVisible: Boolean(document.querySelector('#card-product [data-checklist-item="c2"] .omx-ac-thumb-fallback')),
+          recipePrd1FallbackVisible: Boolean(document.querySelector('#card-recipe [data-checklist-item="prd_1"] .omx-rb-thumb-fallback')),
+          recipeCoverGone: !document.querySelector('#card-recipe .omx-rb-recipe-thumb'),
+          socialFallbackBadge: Boolean(document.querySelector('#card-social [data-checklist-item="acc_1"] .omx-sc-plat-badge-lg')),
+          socialAvatarGone: !document.querySelector('#card-social [data-checklist-item="acc_1"] .omx-sc-avatar-img'),
+          remainingBrokenImgs,
+        }
 
         document.body.setAttribute('data-ds-dark-theme', '')
         await wait(30)
@@ -445,6 +516,10 @@ test('real Chromium: all three checklist action cards render and complete full i
           lightOverflow,
           lightMiddot,
           fallbacks,
+          squareThumbs,
+          circleThumbs,
+          hydratedSrcs,
+          errorFallback,
           narrow,
           checkedAfterInputClick,
           productReceipt,
@@ -467,6 +542,27 @@ test('real Chromium: all three checklist action cards render and complete full i
   assert.equal(report.lightOverflow, false)
   assert.equal(report.lightMiddot, false)
   assert.deepEqual(report.fallbacks, ['fallback-product', 'fallback-recipe', 'fallback-social'])
+  assert.equal(report.squareThumbs.length, 4)
+  for (const box of report.squareThumbs) assert.deepEqual(box, { w: 48, h: 48 })
+  assert.equal(report.circleThumbs.length, 3)
+  for (const box of report.circleThumbs) assert.deepEqual(box, { w: 40, h: 40 })
+  assert.equal(report.hydratedSrcs.productDraft, '/omnimux/products/draft-media/med_draft_1')
+  assert.equal(report.hydratedSrcs.productOld, '/omnimux/products/prd_old?preview=med_old_cover')
+  assert.equal(report.hydratedSrcs.recipeCover, '/omnimux/api/media/file?name=recipe-cover.jpg')
+  assert.equal(report.hydratedSrcs.recipePrd1, '/omnimux/products/prd_1?preview=med_p1')
+  assert.equal(report.hydratedSrcs.recipeEmptyDash, true)
+  assert.equal(report.hydratedSrcs.socialAvatar, '/omnimux/accounts/acc_1/avatar')
+  assert.equal(report.hydratedSrcs.socialExpiredBadge, true)
+  assert.equal(report.hydratedSrcs.socialMissingBadge, true)
+  assert.deepEqual(report.errorFallback, {
+    productDraftFallbackVisible: true,
+    productOldFallbackVisible: true,
+    recipePrd1FallbackVisible: true,
+    recipeCoverGone: true,
+    socialFallbackBadge: true,
+    socialAvatarGone: true,
+    remainingBrokenImgs: 0,
+  })
   assert.ok(report.narrow.scrollWidth <= report.narrow.innerWidth, `narrow overflow: ${report.narrow.scrollWidth} > ${report.narrow.innerWidth}`)
   assert.equal(report.narrow.hasMiddleDot, false)
   assert.equal(report.checkedAfterInputClick, 'true')

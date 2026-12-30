@@ -9,7 +9,45 @@ const CARD_CSS = `
 .omx-rb-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
+}
+.omx-rb-recipe-thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-2);
+  object-fit: cover;
+  flex-shrink: 0;
+  display: block;
+}
+.omx-rb-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.omx-rb-thumb-fallback {
+  width: 100%;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-tertiary);
+  background: var(--dsw-alias-bg-layer-2);
+}
+.omx-rb-thumb-empty {
+  width: 100%;
+  height: 100%;
+  border-radius: 7px;
+  border: 1px dashed var(--dsw-alias-border-l3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-tertiary);
+  background: var(--dsw-alias-bg-layer-2);
+  box-sizing: border-box;
 }
 .omx-rb-receipt-list {
   margin: 0;
@@ -24,7 +62,7 @@ const CARD_CSS = `
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   padding: 8px 10px;
   border-radius: 8px;
   border: 1px solid var(--dsw-alias-border-l1);
@@ -33,6 +71,22 @@ const CARD_CSS = `
   line-height: 16px;
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
+}
+.omx-rb-receipt-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.omx-rb-receipt-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-1);
+  object-fit: cover;
+  flex-shrink: 0;
+  display: block;
 }
 `
 
@@ -58,6 +112,33 @@ function formatText(template, params) {
   return out
 }
 
+function RecipeProductPlaceholderIcon({ empty }) {
+  if (empty) {
+    return (
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3" y="5" width="18" height="14" rx="2" strokeDasharray="3 2" />
+        <path d="M8 15l3-3 2 2 3-3 2 2" />
+      </svg>
+    )
+  }
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <circle cx="9" cy="10" r="1.5" />
+      <path d="M21 15l-5-5-9 9" />
+    </svg>
+  )
+}
+
+function buildProductPreviewUrl(product) {
+  if (!isPlainObject(product) || typeof product.id !== 'string' || !product.id.trim()) return ''
+  const coverId = typeof product.cover_media_id === 'string' && product.cover_media_id.trim()
+    ? product.cover_media_id.trim()
+    : (Array.isArray(product.thumbnails) && typeof product.thumbnails[0]?.id === 'string' ? product.thumbnails[0].id.trim() : '')
+  if (!coverId) return ''
+  return `/omnimux/products/${encodeURIComponent(product.id.trim())}?preview=${encodeURIComponent(coverId)}`
+}
+
 /**
  * Interactive checklist card body for `omnimux_recipe_batch_plan`.
  */
@@ -71,8 +152,53 @@ export function RecipeBatchActionCard({ proposal, decision, summary, fallback, a
     return initial
   })
   const [prefix, setPrefix] = useState(() => details?.projectNamePrefix ?? '')
+  const [hydratedThumbs, setHydratedThumbs] = useState({})
+  const [brokenThumbs, setBrokenThumbs] = useState({})
+  const [recipeThumbBroken, setRecipeThumbBroken] = useState(false)
   const [busy, setBusy] = useState(false)
   const [localError, setLocalError] = useState('')
+
+  useEffect(() => {
+    setHydratedThumbs({})
+    setBrokenThumbs({})
+    setRecipeThumbBroken(false)
+    const missing = (details?.products ?? []).filter((p) => !p.thumbnailUrl)
+    if (missing.length === 0 || typeof fetch !== 'function') return undefined
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    void (async () => {
+      try {
+        const res = await fetch('/omnimux/products/state', controller ? { signal: controller.signal } : undefined)
+        if (!res || !res.ok) return
+        const payload = await res.json()
+        const products = Array.isArray(payload?.products) ? payload.products : []
+        const byId = new Map()
+        const byHandle = new Map()
+        const byName = new Map()
+        for (const prod of products) {
+          if (!isPlainObject(prod)) continue
+          if (typeof prod.id === 'string' && prod.id.trim()) byId.set(prod.id.trim(), prod)
+          if (typeof prod.handle === 'string' && prod.handle.trim()) byHandle.set(prod.handle.trim(), prod)
+          if (typeof prod.name === 'string' && prod.name.trim() && !byName.has(prod.name.trim())) {
+            byName.set(prod.name.trim(), prod)
+          }
+        }
+        const next = {}
+        for (const item of missing) {
+          const match = byId.get(item.productId) ?? byHandle.get(item.productId) ?? byName.get(item.name)
+          const url = buildProductPreviewUrl(match)
+          if (url) next[item.productId] = url
+        }
+        if (Object.keys(next).length > 0 && !controller?.signal.aborted) {
+          setHydratedThumbs(next)
+        }
+      } catch (err) {
+        if (err?.name !== 'AbortError') {
+          console.debug?.('[omnimux-clip:action-card] cover hydration skipped:', err instanceof Error ? err.message : String(err))
+        }
+      }
+    })()
+    return () => { controller?.abort() }
+  }, [details])
 
   if (!details) return fallback
 
@@ -110,8 +236,24 @@ export function RecipeBatchActionCard({ proposal, decision, summary, fallback, a
     statusMessage = decision?.data?.errorMessage || t('actionCard.batch.failed')
   }
 
+  const thumbByProductId = new Map()
+  for (const p of details.products) {
+    const src = p.thumbnailUrl || hydratedThumbs[p.productId] || ''
+    if (src) thumbByProductId.set(p.productId, src)
+  }
+
   const headerMeta = (
     <div className="omx-rb-meta">
+      {details.recipeThumbnailUrl && !recipeThumbBroken ? (
+        <img
+          className="omx-rb-recipe-thumb"
+          src={details.recipeThumbnailUrl}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => { setRecipeThumbBroken(true) }}
+        />
+      ) : null}
       {details.aspect ? <Badge size="sm" variant="neutral">{formatText(t('actionCard.batch.aspect'), { aspect: details.aspect })}</Badge> : null}
       {details.durationSec !== undefined ? <Badge size="sm" variant="neutral">{formatText(t('actionCard.batch.duration'), { sec: details.durationSec })}</Badge> : null}
       {details.segmentCount !== undefined ? <Badge size="sm" variant="neutral">{formatText(t('actionCard.batch.segments'), { n: details.segmentCount })}</Badge> : null}
@@ -133,9 +275,23 @@ export function RecipeBatchActionCard({ proposal, decision, summary, fallback, a
                     ? t('actionCard.batch.itemCanceled')
                     : t('actionCard.batch.itemFailed')
             const variant = item.status === 'done' ? 'success' : item.status === 'failed' ? 'error' : 'warning'
+            const thumbSrc = thumbByProductId.get(item.productId) || ''
+            const showThumb = Boolean(thumbSrc) && !brokenThumbs[item.productId]
             return (
               <li key={item.productId} className="omx-rb-receipt-row">
-                <span>{item.projectName || item.productName || item.productId}</span>
+                <span className="omx-rb-receipt-lead">
+                  {showThumb ? (
+                    <img
+                      className="omx-rb-receipt-thumb"
+                      src={thumbSrc}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                      onError={() => { setBrokenThumbs((prev) => ({ ...prev, [item.productId]: true })) }}
+                    />
+                  ) : null}
+                  <span>{item.projectName || item.productName || item.productId}</span>
+                </span>
                 <Badge size="sm" variant={variant}>{label}</Badge>
               </li>
             )
@@ -161,25 +317,45 @@ export function RecipeBatchActionCard({ proposal, decision, summary, fallback, a
     }
   }
 
-  const items = details.products.map((product) => ({
-    id: product.productId,
-    title: product.name,
-    badge: (
-      <>
-        {product.mediaCount !== undefined ? (
-          <Badge size="sm" variant="neutral">
-            {product.mediaCount > 0
-              ? formatText(t('actionCard.batch.mediaCount'), { n: product.mediaCount })
-              : t('actionCard.batch.noMedia')}
-          </Badge>
-        ) : null}
-        {product.warning ? <Badge size="sm" variant="warning">{t('actionCard.batch.warningTag')}</Badge> : null}
-      </>
-    ),
-    subtitle: product.warning || t('actionCard.batch.itemHint'),
-    checked: Boolean(selectedMap[product.productId]),
-    locked: isRunning,
-  }))
+  const items = details.products.map((product) => {
+    const thumbSrc = thumbByProductId.get(product.productId) || ''
+    const showThumb = Boolean(thumbSrc) && !brokenThumbs[product.productId]
+    const isEmptyMedia = product.mediaCount === 0
+    return {
+      id: product.productId,
+      title: product.name,
+      thumbnailShape: 'square',
+      thumbnail: showThumb ? (
+        <img
+          className="omx-rb-thumb-img"
+          src={thumbSrc}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => { setBrokenThumbs((prev) => ({ ...prev, [product.productId]: true })) }}
+        />
+      ) : (
+        <span className={isEmptyMedia ? 'omx-rb-thumb-empty' : 'omx-rb-thumb-fallback'}>
+          <RecipeProductPlaceholderIcon empty={isEmptyMedia} />
+        </span>
+      ),
+      badge: (
+        <>
+          {product.mediaCount !== undefined ? (
+            <Badge size="sm" variant="neutral">
+              {product.mediaCount > 0
+                ? formatText(t('actionCard.batch.mediaCount'), { n: product.mediaCount })
+                : t('actionCard.batch.noMedia')}
+            </Badge>
+          ) : null}
+          {product.warning ? <Badge size="sm" variant="warning">{t('actionCard.batch.warningTag')}</Badge> : null}
+        </>
+      ),
+      subtitle: product.warning || t('actionCard.batch.itemHint'),
+      checked: Boolean(selectedMap[product.productId]),
+      locked: isRunning,
+    }
+  })
 
   return (
     <ChecklistActionCardBody

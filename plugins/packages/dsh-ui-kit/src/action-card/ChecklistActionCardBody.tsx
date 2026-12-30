@@ -6,12 +6,15 @@ import "../motion/tokens.ts";
 import css from "./ChecklistActionCardBody.module.css";
 
 export type ChecklistActionCardStatusTone = "neutral" | "success" | "warning" | "danger";
+export type ChecklistActionCardThumbnailShape = "square" | "circle";
 
 export interface ChecklistActionCardItem {
   readonly id: string;
   readonly title: ReactNode;
   readonly subtitle?: ReactNode;
   readonly badge?: ReactNode;
+  readonly thumbnail?: ReactNode;
+  readonly thumbnailShape?: ChecklistActionCardThumbnailShape;
   readonly detail?: ReactNode;
   readonly extra?: ReactNode;
   readonly error?: ReactNode;
@@ -186,6 +189,8 @@ export function ChecklistActionCardBody({
                     onKeyDown={handleKeyDown}
                     className={cx(
                       css.item,
+                      item.thumbnail != null && css.itemHasThumb,
+                      item.thumbnail != null && item.thumbnailShape === "circle" && css.itemHasCircleThumb,
                       checked && css.itemSelected,
                       locked && css.itemLocked,
                       disabled && css.itemDisabled,
@@ -196,6 +201,19 @@ export function ChecklistActionCardBody({
                         <path d={CHECKMARK_PATH} />
                       </svg>
                     </span>
+
+                    {item.thumbnail != null ? (
+                      <span
+                        className={cx(
+                          css.thumbSlot,
+                          item.thumbnailShape === "circle" ? css.thumbCircle : css.thumbSquare,
+                        )}
+                        data-checklist-thumb={item.thumbnailShape === "circle" ? "circle" : "square"}
+                        aria-hidden="true"
+                      >
+                        {item.thumbnail}
+                      </span>
+                    ) : null}
 
                     <div className={css.content}>
                       <div className={css.itemHead}>

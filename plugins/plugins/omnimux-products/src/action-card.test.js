@@ -80,11 +80,48 @@ describe('omnimux_product_import_plan host action card', () => {
     }).success, false)
     const ok = validateProductImportDetails({
       onConflict: 'update',
-      items: [{ id: 'p1', name: '冰感防晒霜', kind: 'physical', selling_points: '清爽不粘腻', categories: ['美妆'] }],
+      items: [{
+        id: 'p1',
+        name: '冰感防晒霜',
+        kind: 'physical',
+        selling_points: '清爽不粘腻',
+        categories: ['美妆'],
+        thumbnailUrl: 'https://cdn.example.com/sunscreen.jpg',
+        coverMediaId: 'med_cover_1',
+      }],
     })
     assert.equal(ok.success, true)
     assert.equal(ok.data.onConflict, 'update')
     assert.equal(ok.data.items[0].defaultSelected, true)
+    assert.equal(ok.data.items[0].thumbnailUrl, 'https://cdn.example.com/sunscreen.jpg')
+    assert.equal(ok.data.items[0].coverMediaId, 'med_cover_1')
+
+    assert.equal(validateProductImportDetails({
+      items: [{ id: 'p2', name: '草稿商品', thumbnailUrl: '/omnimux/products/draft-media/med_draft_1' }],
+    }).success, true)
+    assert.equal(validateProductImportDetails({
+      items: [{ id: 'p3', name: '已有商品', thumbnailUrl: '/omnimux/products/prd_1?preview=med_1' }],
+    }).success, true)
+
+    for (const badUrl of [
+      'javascript:alert(1)',
+      'data:image/svg+xml,<svg></svg>',
+      'http://insecure.example.com/a.png',
+      'file:///tmp/a.png',
+      '/tmp/a.png',
+      '//evil.example.com/a.png',
+      '/omnimux/products/../../etc/passwd',
+    ]) {
+      assert.equal(
+        validateProductImportDetails({ items: [{ id: 'bad_thumb', name: '商品', thumbnailUrl: badUrl }] }).success,
+        false,
+        `expected unsafe thumbnailUrl to fail: ${badUrl}`,
+      )
+    }
+    assert.equal(
+      validateProductImportDetails({ items: [{ id: 'bad_mid', name: '商品', coverMediaId: '../escape' }] }).success,
+      false,
+    )
   })
 
   it('imports selected subset with name overrides, copies proposal media, and refuses forged payload media/paths', async (t) => {
