@@ -4,12 +4,13 @@ import { fileURLToPath } from 'node:url'
 import { VideoError } from '../errors.js'
 import { runControlled, truncateTail } from './ffmpeg.js'
 
-const ASAR_SEGMENT_RE = /(?:^|[\\/])([^\\/]+\.asar)([\\/])/i
+const ASAR_SEGMENT_RE = /(?:^|[\\/])([^\\/]+\.asar)(?=[\\/])/gi
 
 /**
  * Resolve a bundled script URL/path into a physical filesystem path readable by
  * external `python3` or `uv` subprocesses (which cannot read inside `app.asar`).
- * Prefers the `.asar.unpacked` sibling; when absent, stages bytes into `tmpDir`.
+ * Prefers the `.asar.unpacked` sibling for the innermost archive segment; when
+ * absent, stages bytes into `tmpDir`.
  *
  * @param {URL | string} scriptUrl
  * @param {{
@@ -27,13 +28,12 @@ export async function resolveExecutableScriptPath(scriptUrl, opts = {}) {
   if (!rawPath) {
     throw new VideoError('video-script-unavailable', 'engine script path is empty')
   }
-  const match = ASAR_SEGMENT_RE.exec(rawPath)
-  if (!match) return rawPath
+  const matches = [...rawPath.matchAll(ASAR_SEGMENT_RE)]
+  const lastMatch = matches.at(-1)
+  if (!lastMatch || lastMatch.index === undefined) return rawPath
 
-  const unpackedPath = rawPath.replace(ASAR_SEGMENT_RE, (full, asarName, sep) => {
-    const prefix = full.startsWith(asarName) ? '' : full[0]
-    return `${prefix}${asarName}.unpacked${sep}`
-  })
+  const insertAt = lastMatch.index + lastMatch[0].length
+  const unpackedPath = `${rawPath.slice(0, insertAt)}.unpacked${rawPath.slice(insertAt)}`
   const statPath = opts.statPath ?? stat
   try {
     const st = await statPath(unpackedPath)

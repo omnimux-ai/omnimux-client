@@ -45,9 +45,19 @@ test('resolveExecutableScriptPath prefers .asar.unpacked sibling for POSIX and W
     }),
     winOut,
   )
+
+  // Nested/adjacent .asar segments target the innermost archive boundary and preserve casing.
+  const nestedIn = '/outer/foo.asar/app.ASAR/node_modules/omnimux-video/scripts/depth_engine.py'
+  const nestedOut = '/outer/foo.asar/app.ASAR.unpacked/node_modules/omnimux-video/scripts/depth_engine.py'
+  assert.equal(
+    await resolveExecutableScriptPath(nestedIn, {
+      statPath: async (p) => ({ isFile: () => p === nestedOut }),
+    }),
+    nestedOut,
+  )
 })
 
-test('resolveExecutableScriptPath stages script bytes into tmpDir when .asar.unpacked is absent', async () => {
+test('resolveExecutableScriptPath stages script bytes into tmpDir with mode 0o600 when .asar.unpacked is absent or not a file', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'video-script-stage-'))
   try {
     const archivePath = '/Applications/App.app/Contents/Resources/app.asar/node_modules/omnimux-video/scripts/stems_engine.py'
@@ -66,13 +76,32 @@ test('resolveExecutableScriptPath stages script bytes into tmpDir when .asar.unp
     })
     assert.equal(staged, join(dir, 'stems_engine.py'))
     assert.deepEqual(await readFile(staged), payload)
+    assert.equal((await stat(staged)).mode & 0o777, 0o600)
+
+    // Directory at unpackedPath must not be treated as a script file.
+    const stagedFromDir = await resolveExecutableScriptPath(archivePath, {
+      tmpDir: dir,
+      statPath: async () => ({ isFile: () => false }),
+      readScript: async () => payload,
+    })
+    assert.equal(stagedFromDir, join(dir, 'stems_engine.py'))
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
 })
 
-test('resolveExecutableScriptPath fails with video-script-unavailable when archive script cannot be staged', async () => {
+test('resolveExecutableScriptPath rethrows unexpected stat errors and fails with video-script-unavailable when unstageable', async () => {
   const archivePath = '/Applications/App.app/Contents/Resources/app.asar/node_modules/omnimux-video/scripts/depth_engine.py'
+  await assert.rejects(
+    () => resolveExecutableScriptPath(archivePath, {
+      statPath: async () => {
+        const err = new Error('permission denied')
+        err.code = 'EACCES'
+        throw err
+      },
+    }),
+    (err) => err?.code === 'EACCES',
+  )
   await assert.rejects(
     () => resolveExecutableScriptPath(archivePath, {
       statPath: async () => {

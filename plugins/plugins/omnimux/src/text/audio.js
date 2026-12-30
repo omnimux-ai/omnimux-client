@@ -147,7 +147,8 @@ export function mediaFromAudioMagic(bytes, declaredMime) {
   if (bytes.length >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
     const declaredBoxSize = view.getUint32(0, false)
-    const brandEnd = Math.min(declaredBoxSize >= 12 ? declaredBoxSize : bytes.length, bytes.length, 64)
+    if (declaredBoxSize < 12) return undefined
+    const brandEnd = Math.min(declaredBoxSize, bytes.length, 64)
     const isM4aBrand = (offset) => (
       offset + 4 <= bytes.length
       && bytes[offset] === 0x4d

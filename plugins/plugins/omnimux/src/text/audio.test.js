@@ -37,6 +37,10 @@ test('mediaFromAudioMagic detects WAV, MP3, WebM, M4A/M4B while rejecting generi
   // Sliced Buffer with non-zero byteOffset must read the declared box size correctly.
   const padded = Buffer.concat([Buffer.alloc(7, 0xff), M4A_COMPAT_BYTES])
   assert.equal(mediaFromAudioMagic(padded.subarray(7)), 'audio/m4a')
+  // Malformed ftyp declared box sizes (< 12, including 0 and 1 largesize) must not scan past the box boundary.
+  assert.equal(mediaFromAudioMagic(Buffer.from('0000000b6674797069736f6d000002004d344120', 'hex')), undefined)
+  assert.equal(mediaFromAudioMagic(Buffer.from('000000016674797000000000000000204d344120', 'hex')), undefined)
+  assert.equal(mediaFromAudioMagic(Buffer.from('000000006674797069736f6d000002004d344120', 'hex')), undefined)
 })
 
 test('probeTextAudio accepts local M4A/WebM/WAV/MP3 and rejects generic MP4 with updated message', async () => {
