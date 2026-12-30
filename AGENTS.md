@@ -32,7 +32,7 @@ plugins/    产品插件；仓库根单一 pnpm workspace；含共享包（如 p
 2. **前端演示先行**：桌面和插件 UI 改动在产品代码前交付可交互 HTML 演示并自检修正；用户指定设计约束与人工评审点仍有效。
 3. **视觉与设计系统单一真源**：统一遵循 [DESIGN.md](DESIGN.md)（v3.0），消费 `plugins/packages/dsh-ui-kit`（[README](plugins/packages/dsh-ui-kit/README.md)）与宿主 `--dsw-alias-*` / `--dsw-specific-*` Token；禁裸色 Hex/rgba、臆造 Token 或夸张文案。
 4. **UI 交互与反馈契约**：瞬态结果走 Toast/浮层，不造成布局跳动；慢内容保留几何占位并给出可恢复错误态（已知失败禁无限 loading），非模态筛选下拉不加多余确认弹窗；检查须覆盖亮/暗双主题、打开态浮层与窄屏。遵循 Show, Don't Tell（控件/画面已直观体现时禁冗余播报，禁为测试塞 UI 文案）；Toast 仅用于失败/阻断错误、需人工补救异常、或无视觉变化回执。
-5. **契约单一真源与工具面同源**：以上游真实契约为准，禁自造默认值、伪造就绪态或静默回退，缺失/未识别须显式降级或报错。UI 与 `ctx.tools` 共享同一领域 Store/Service 及版本/校验/冲突语义（破坏性操作带显式确认守卫），并同 PR 更新[插件工具契约清单](plugins/docs/contracts/plugin-agent-tools-inventory.md)。
+5. **契约单一真源与双面同源交付**：以上游真实契约为准，禁自造默认值、伪造就绪态或静默回退，缺失/未识别须显式降级或报错。插件凡属业务读取、编辑或动作能力（非纯视图 `UI-Only`），UI/HTTP 与 `ctx.tools` 必须共享同一领域 Store/Service 同 PR 成对交付（破坏性操作带显式确认守卫），严禁仅暴露 HTTP 路由而缺位工具；新增或变更垂直工具须归入按需领域白名单（`domains.js` / `expert-tool-domains.ts`）、优先动作聚合与列表摘要瘦身控上下文预算，并同 PR 更新[插件工具契约清单](plugins/docs/contracts/plugin-agent-tools-inventory.md)与[路由对齐台账](plugins/docs/contracts/plugin-route-tool-parity.json)。
 6. **i18n 与子模块**：i18n 走脚本不手改 JSON；密钥不入日志；`app/deepseek-harness` pin 改动须同步更新 `PROVENANCE.json`。
 7. **文档随改动复核**：改变结构、工具契约、构建脚本或发布边界时同步更新受影响文档；区分「当前已实现」与「规划中」。
 8. **运行时回归与异步交接**：入口/契约回归挂接真实宿主包与加载顺序，禁宽松假桩；异步交接带作用域、代际取消与可验证回执，重启恢复隔离已停止或已替代上下文，Host 主线程严禁同步文件 I/O。

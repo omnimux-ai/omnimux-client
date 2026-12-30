@@ -22,9 +22,30 @@ const REPO_ROOT = WORKSPACE_ROOT;
 const PLUGINS_DIR = join(WORKSPACE_ROOT, 'plugins');
 const INVENTORY_PATH = 'docs/contracts/plugin-agent-tools-inventory.md';
 const TRACKED_INVENTORY = `plugins/${INVENTORY_PATH}`;
+const ROUTE_PARITY_PATH = 'docs/contracts/plugin-route-tool-parity.json';
+const TRACKED_ROUTE_PARITY = `plugins/${ROUTE_PARITY_PATH}`;
+const DOMAINS_PATH = 'plugins/omnimux/src/tools/domains.js';
+const TRACKED_DOMAINS = `plugins/${DOMAINS_PATH}`;
 
 const ignoredSourceFolders = new Set(['client', 'node_modules', '__tests__']);
+const ignoredRouteFolders = new Set(['client', 'node_modules', '__tests__', 'tests']);
 const isToolSource = file => /\.(?:js|ts)$/.test(file) && !/\.(?:test|spec)\./.test(file);
+
+/**
+ * Shared Hub meta/utility tools that intentionally stay visible across omni-agent
+ * and market expert scopes rather than living inside a lazy vertical domain.
+ */
+export const INTENTIONALLY_UNMANAGED_HUB_UTILITIES = Object.freeze(new Set([
+  'omnimux_activate_tools',
+  'omnimux_catalog_search',
+  'omnimux_models_list',
+  'omnimux_page_fetch',
+  'omnimux_text_complete',
+  'omnimux_jev_decision',
+  'omnimux_speech_to_text',
+]));
+
+const MIN_UI_ONLY_REASON_CHARS = 10;
 
 // 颜色输出
 const colors = {
@@ -184,6 +205,217 @@ function collectStringConstants(cleanCode) {
   return map;
 }
 
+function collectRouteConstants(cleanCode) {
+  const map = new Map();
+  const constRegex = /(?:^|[;\n])\s*(?:export\s+)?const\s+([A-Za-z_$][\w$]*)(?:\s*:\s*[^=]+)?\s*=\s*(['"`])(\/[A-Za-z0-9_/-]*)\2/g;
+  let match;
+  while ((match = constRegex.exec(cleanCode)) !== null) {
+    map.set(match[1], match[3]);
+  }
+  return map;
+}
+
+/**
+ * Extract declarative HTTP write/action routes (`POST`/`PUT`/`PATCH`/`DELETE`)
+ * from server source files while ignoring comments and generic method guards.
+ * @param {string} code
+ * @returns {string[]} sorted unique route keys (`<METHOD> kind:<k>` or `<METHOD> <path>`)
+ */
+export function scanHttpWriteRoutesInSource(code) {
+  const cleanCode = stripCommentsPreserveStrings(code);
+  const consts = collectRouteConstants(cleanCode);
+  const routes = new Set();
+  const methodFirst = /\b(?:req\.)?method\s*===\s*['"](POST|PUT|PATCH|DELETE)['"]\s*&&\s*(?:parsed\.kind\s*===\s*['"]([^'"]+)['"]|(?:pathname|path)\s*===\s*(?:['"]([^'"]+)['"]|([A-Z_][A-Z0-9_]*)))/g;
+  const pathFirst = /(?:parsed\.kind\s*===\s*['"]([^'"]+)['"]|(?:pathname|path)\s*===\s*(?:['"]([^'"]+)['"]|([A-Z_][A-Z0-9_]*)))\s*&&\s*\b(?:req\.)?method\s*===\s*['"](POST|PUT|PATCH|DELETE)['"]/g;
+
+  let match;
+  while ((match = methodFirst.exec(cleanCode)) !== null) {
+    const method = match[1];
+    if (match[2]) routes.add(`${method} kind:${match[2]}`);
+    else if (match[3]) routes.add(`${method} ${match[3]}`);
+    else if (match[4] && consts.has(match[4])) routes.add(`${method} ${consts.get(match[4])}`);
+  }
+  while ((match = pathFirst.exec(cleanCode)) !== null) {
+    const method = match[4];
+    if (match[1]) routes.add(`${method} kind:${match[1]}`);
+    else if (match[2]) routes.add(`${method} ${match[2]}`);
+    else if (match[3] && consts.has(match[3])) routes.add(`${method} ${consts.get(match[3])}`);
+  }
+  return [...routes].sort();
+}
+
+function scanCodeHttpWriteRoutes(pluginName) {
+  const srcDir = join(PLUGINS_DIR, pluginName, 'src');
+  if (!existsSync(srcDir)) return [];
+  const routes = new Set();
+  function walk(dir) {
+    for (const file of readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = join(dir, file.name);
+      if (file.isDirectory()) {
+        if (!ignoredRouteFolders.has(file.name)) walk(fullPath);
+      } else if (isToolSource(file.name)) {
+        for (const route of scanHttpWriteRoutesInSource(readFileSync(fullPath, 'utf-8'))) {
+          routes.add(route);
+        }
+      }
+    }
+  }
+  walk(srcDir);
+  return [...routes].sort();
+}
+
+function extractStringLiterals(snippet) {
+  const values = [];
+  const re = /['"]([^'"]+)['"]/g;
+  let m;
+  while ((m = re.exec(snippet)) !== null) values.push(m[1]);
+  return values;
+}
+
+/**
+ * Parse `MANAGED_DOMAIN_RULES` from `domains.js` source text into a pure
+ * resolver function without importing runtime modules (works in git-tree diff mode).
+ * @param {string} domainsSource
+ * @returns {(toolName: string) => string | null}
+ */
+export function parseManagedDomainResolver(domainsSource) {
+  const clean = stripCommentsPreserveStrings(domainsSource);
+  const start = clean.indexOf('export const MANAGED_DOMAIN_RULES');
+  if (start === -1) return () => null;
+  const objText = extractCallObject(`(${clean.slice(start)})`, 0);
+  if (!objText) return () => null;
+
+  /** @type {Array<{ domain: string, exact: string[], prefixes: string[] }>} */
+  const rules = [];
+  const domainHeaderRe = /^\s{2}([a-z_][a-z0-9_]*)\s*:\s*Object\.freeze\s*\(\s*\{/gm;
+  let m;
+  while ((m = domainHeaderRe.exec(objText)) !== null) {
+    const domain = m[1];
+    const block = extractCallObject(objText, m.index + m[0].indexOf('Object.freeze'));
+    if (!block) continue;
+    const exactMatch = block.match(/\bexact\s*:\s*Object\.freeze\s*\(\s*\[([\s\S]*?)\]\s*\)/);
+    const prefixesMatch = block.match(/\bprefixes\s*:\s*Object\.freeze\s*\(\s*\[([\s\S]*?)\]\s*\)/);
+    rules.push({
+      domain,
+      exact: exactMatch ? extractStringLiterals(exactMatch[1]) : [],
+      prefixes: prefixesMatch ? extractStringLiterals(prefixesMatch[1]) : [],
+    });
+  }
+  return (toolName) => {
+    if (typeof toolName !== 'string' || !toolName) return null;
+    for (const rule of rules) {
+      if (rule.exact.includes(toolName)) return rule.domain;
+      if (rule.prefixes.some((prefix) => toolName.startsWith(prefix))) return rule.domain;
+    }
+    return null;
+  };
+}
+
+/**
+ * Audit HTTP write/action routes against `plugin-route-tool-parity.json`.
+ * @param {{
+ *   plugin: string,
+ *   scannedRoutes: string[],
+ *   parityPluginMap?: Record<string, { kind?: string, tools?: string[], reason?: string }> | null,
+ *   allRegisteredTools: Set<string>,
+ * }} input
+ * @returns {{ errors: string[], warnings: string[], ratchetRoutes: string[] }}
+ */
+export function auditRouteParity({ plugin, scannedRoutes, parityPluginMap, allRegisteredTools }) {
+  const errors = [];
+  const warnings = [];
+  const ratchetRoutes = [];
+  const map = parityPluginMap === null || parityPluginMap === undefined
+    ? {}
+    : parityPluginMap;
+  if (typeof map !== 'object' || Array.isArray(map)) {
+    errors.push(`[${plugin}] plugin-route-tool-parity.json 中该插件映射必须为普通对象`);
+    return { errors, warnings, ratchetRoutes };
+  }
+  const scannedSet = new Set(scannedRoutes);
+
+  for (const route of scannedRoutes) {
+    if (!Object.hasOwn(map, route)) {
+      errors.push(`[${plugin}] HTTP 写/动作路由未在 plugin-route-tool-parity.json 登记: ${route}（须映射为 tool 或附 >=${MIN_UI_ONLY_REASON_CHARS} 字理由的 ui-only）`);
+      continue;
+    }
+    const entry = map[route];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      errors.push(`[${plugin}] 路由映射格式非法: ${route}`);
+      continue;
+    }
+    if (entry.kind === 'tool') {
+      const tools = Array.isArray(entry.tools) ? entry.tools.filter((t) => typeof t === 'string' && t.trim()) : [];
+      if (tools.length === 0) {
+        errors.push(`[${plugin}] 路由映射 kind=tool 必须声明非空 tools 数组: ${route}`);
+        continue;
+      }
+      for (const toolName of tools) {
+        if (!allRegisteredTools.has(toolName)) {
+          errors.push(`[${plugin}] 路由 ${route} 映射到未注册工具: ${toolName}`);
+        }
+      }
+    } else if (entry.kind === 'ui-only') {
+      const reason = typeof entry.reason === 'string' ? entry.reason.replace(/\s+/g, '') : '';
+      if (reason.length < MIN_UI_ONLY_REASON_CHARS) {
+        errors.push(`[${plugin}] 路由 ${route} 声明 ui-only 但缺少理由（至少 ${MIN_UI_ONLY_REASON_CHARS} 个非空字符）`);
+      }
+    } else if (entry.kind === 'legacy-ratchet') {
+      ratchetRoutes.push(route);
+      warnings.push(`[${plugin}] 存量未审计 HTTP 路由 (legacy-ratchet): ${route}`);
+    } else {
+      errors.push(`[${plugin}] 路由 ${route} 使用未知 kind="${String(entry.kind)}"（仅允许 tool / ui-only / legacy-ratchet）`);
+    }
+  }
+
+  for (const registeredRoute of Object.keys(map).sort()) {
+    if (!scannedSet.has(registeredRoute)) {
+      errors.push(`[${plugin}] plugin-route-tool-parity.json 存在过期路由映射（源码已不存在）: ${registeredRoute}`);
+    }
+  }
+
+  return { errors, warnings, ratchetRoutes };
+}
+
+/**
+ * Ensure every registered plugin tool (outside shared Hub utilities) resolves
+ * to a managed domain in `domains.js` so vertical tools stay lazily loaded.
+ * @param {{
+ *   plugin: string,
+ *   codeTools: string[],
+ *   resolveDomain: (toolName: string) => string | null,
+ *   allowUnmanaged?: Set<string> | ReadonlySet<string>,
+ * }} input
+ * @returns {{ errors: string[] }}
+ */
+export function auditLazyDomainCoverage({
+  plugin,
+  codeTools,
+  resolveDomain,
+  allowUnmanaged = INTENTIONALLY_UNMANAGED_HUB_UTILITIES,
+}) {
+  const errors = [];
+  for (const toolName of [...codeTools].sort()) {
+    if (allowUnmanaged.has(toolName)) continue;
+    if (resolveDomain(toolName) === null) {
+      errors.push(`[${plugin}] 工具 "${toolName}" 未归入 plugins/plugins/omnimux/src/tools/domains.js 受管域（将导致首轮常驻膨胀）`);
+    }
+  }
+  return { errors };
+}
+
+function collectRatchetKeys(parityDoc) {
+  const out = new Set();
+  const plugins = parityDoc?.plugins && typeof parityDoc.plugins === 'object' ? parityDoc.plugins : {};
+  for (const [plugin, routes] of Object.entries(plugins)) {
+    if (!routes || typeof routes !== 'object') continue;
+    for (const [route, entry] of Object.entries(routes)) {
+      if (entry?.kind === 'legacy-ratchet') out.add(`${plugin}::${route}`);
+    }
+  }
+  return out;
+}
+
 function resolveToolNameInObject(obj, stringConsts) {
   const literalMatch = obj.match(/\bname:\s*['"`]([a-zA-Z0-9_-]+)['"`]/);
   if (literalMatch) return literalMatch[1];
@@ -322,29 +554,143 @@ function isTrackedToolSource(file, mode, entries) {
     && entries.has(`plugins/plugins/${plugin}/package.json`);
 }
 
-function inventoryProblems(tree, cache) {
+function isTrackedRouteSource(file, mode, entries) {
+  if (!mode.startsWith('100') || !file.startsWith('plugins/plugins/')) return false;
+  const [, , plugin, folder, ...source] = file.split('/');
+  const name = source.at(-1);
+  return !plugin.startsWith('.') && folder === 'src' && name && isToolSource(name)
+    && !source.slice(0, -1).some(part => ignoredRouteFolders.has(part))
+    && entries.has(`plugins/plugins/${plugin}/package.json`);
+}
+
+function readJsonFromTree(tree, trackedPath) {
+  if (!/^100/.test(tree.entries.get(trackedPath)?.mode || '')) return { ok: false, data: null };
+  try {
+    return { ok: true, data: JSON.parse(tree.readText([trackedPath]).get(trackedPath)) };
+  } catch {
+    return { ok: false, data: null };
+  }
+}
+
+/**
+ * Validate `plugin-route-tool-parity.json` structure consistently across live
+ * and git-tree diff modes.
+ * @param {unknown} doc
+ * @returns {string | null} error message when invalid, else null
+ */
+export function validateRouteParityDoc(doc) {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    return '根节点必须为普通对象';
+  }
+  if (doc.version !== 1) {
+    return `version 必须为 1（当前为 ${String(doc.version)}）`;
+  }
+  if (!doc.plugins || typeof doc.plugins !== 'object' || Array.isArray(doc.plugins)) {
+    return 'plugins 必须为非数组普通对象';
+  }
+  return null;
+}
+
+function inventoryProblems(tree, cache, { requireDomains = false, requireParity = false } = {}) {
   if (!/^100/.test(tree.entries.get(TRACKED_INVENTORY)?.mode || '')) {
-    return [`缺少工具契约清单 ${TRACKED_INVENTORY}`];
+    return { problems: [`缺少工具契约清单 ${TRACKED_INVENTORY}`], ratchetKeys: new Set() };
   }
   const sources = [...tree.entries].filter(([file, { mode }]) => isTrackedToolSource(file, mode, tree.entries));
-  const needed = sources.filter(([, { object }]) => !cache.has(object)).map(([file]) => file);
-  const texts = tree.readText([TRACKED_INVENTORY, ...needed]);
-  const registered = new Set();
+  const routeSources = [...tree.entries].filter(([file, { mode }]) => isTrackedRouteSource(file, mode, tree.entries));
+  const needed = new Set();
   for (const [file, { object }] of sources) {
+    if (!cache.has(object)) needed.add(file);
+  }
+  for (const [file, { object }] of routeSources) {
+    if (!cache.has(`route:${object}`)) needed.add(file);
+  }
+  const hasDomains = /^100/.test(tree.entries.get(TRACKED_DOMAINS)?.mode || '');
+  const hasParity = /^100/.test(tree.entries.get(TRACKED_ROUTE_PARITY)?.mode || '');
+  const toRead = [TRACKED_INVENTORY, ...(hasDomains ? [TRACKED_DOMAINS] : []), ...needed];
+  const texts = tree.readText(toRead);
+  const registered = new Set();
+  const pluginTools = new Map();
+  for (const [file, { object }] of sources) {
+    const plugin = file.split('/')[2];
     let names = cache.get(object);
     if (!names) {
       names = findToolNamesInSource(texts.get(file));
       cache.set(object, names);
     }
-    for (const name of names) registered.add(name);
+    let set = pluginTools.get(plugin);
+    if (!set) {
+      set = new Set();
+      pluginTools.set(plugin, set);
+    }
+    for (const name of names) {
+      registered.add(name);
+      set.add(name);
+    }
   }
 
   const implemented = new Set(parseInventoryTools(texts.get(TRACKED_INVENTORY)).tools
     .filter(tool => tool.status === 'Implemented').map(tool => tool.name));
-  return [
+  const problems = [
     ...[...registered].filter(name => !implemented.has(name)).map(name => `已注册但未登记为 Implemented ${name}`),
     ...[...implemented].filter(name => !registered.has(name)).map(name => `登记为 Implemented 但未注册 ${name}`),
   ];
+
+  // Lazy-domain coverage audit when domains.js exists in tree (fail closed if deleted from base)
+  if (!hasDomains) {
+    if (requireDomains) problems.push(`缺少按需领域白名单真源 ${TRACKED_DOMAINS}`);
+  } else {
+    const resolveDomain = parseManagedDomainResolver(texts.get(TRACKED_DOMAINS));
+    for (const [plugin, tools] of pluginTools) {
+      const domainAudit = auditLazyDomainCoverage({ plugin, codeTools: [...tools], resolveDomain });
+      problems.push(...domainAudit.errors);
+    }
+  }
+
+  // Route-to-tool parity audit when registry exists in tree (fail closed if deleted or malformed)
+  let ratchetKeys = new Set();
+  if (!hasParity) {
+    if (requireParity) problems.push(`缺少路由对齐台账 ${TRACKED_ROUTE_PARITY}`);
+  } else {
+    const parityRes = readJsonFromTree(tree, TRACKED_ROUTE_PARITY);
+    if (!parityRes.ok) {
+      problems.push(`无法解析路由对齐台账 ${TRACKED_ROUTE_PARITY}`);
+    } else {
+      const schemaError = validateRouteParityDoc(parityRes.data);
+      if (schemaError) {
+        problems.push(`路由对齐台账格式无效 ${TRACKED_ROUTE_PARITY}: ${schemaError}`);
+      } else {
+        const pluginRoutes = new Map();
+        for (const [file, { object }] of routeSources) {
+          const plugin = file.split('/')[2];
+          let routes = cache.get(`route:${object}`);
+          if (!routes) {
+            routes = scanHttpWriteRoutesInSource(texts.get(file));
+            cache.set(`route:${object}`, routes);
+          }
+          let set = pluginRoutes.get(plugin);
+          if (!set) {
+            set = new Set();
+            pluginRoutes.set(plugin, set);
+          }
+          for (const r of routes) set.add(r);
+        }
+        const parityPlugins = parityRes.data.plugins;
+        const allPlugins = new Set([...pluginRoutes.keys(), ...Object.keys(parityPlugins)]);
+        for (const plugin of [...allPlugins].sort()) {
+          const audit = auditRouteParity({
+            plugin,
+            scannedRoutes: [...(pluginRoutes.get(plugin) || [])].sort(),
+            parityPluginMap: Object.hasOwn(parityPlugins, plugin) ? parityPlugins[plugin] : null,
+            allRegisteredTools: registered,
+          });
+          problems.push(...audit.errors);
+        }
+        ratchetKeys = collectRatchetKeys(parityRes.data);
+      }
+    }
+  }
+
+  return { problems, ratchetKeys };
 }
 
 /**
@@ -436,8 +782,41 @@ async function runAudits() {
 
   // 2. 逐插件进行代码扫描与双向审计
   log.header('Dimension A & B & C: 插件代码与双面交付能力审计');
-  
+
+  const routeParityPath = join(REPO_ROOT, ROUTE_PARITY_PATH);
+  let routeParityDoc = null;
+  if (!existsSync(routeParityPath)) {
+    log.fail(`缺少路由对齐台账: ${routeParityPath}`);
+    totalErrors++;
+  } else {
+    try {
+      const parsedDoc = JSON.parse(readFileSync(routeParityPath, 'utf-8'));
+      const schemaError = validateRouteParityDoc(parsedDoc);
+      if (schemaError) {
+        log.fail(`路由对齐台账格式无效: ${routeParityPath} (${schemaError})`);
+        totalErrors++;
+      } else {
+        routeParityDoc = parsedDoc;
+        log.pass('成功加载路由与工具对齐台账 plugin-route-tool-parity.json');
+      }
+    } catch (err) {
+      log.fail(`路由对齐台账解析失败: ${err.message}`);
+      totalErrors++;
+    }
+  }
+
+  const domainsFilePath = join(REPO_ROOT, DOMAINS_PATH);
+  const resolveDomain = existsSync(domainsFilePath)
+    ? parseManagedDomainResolver(readFileSync(domainsFilePath, 'utf-8'))
+    : () => null;
+  if (!existsSync(domainsFilePath)) {
+    log.fail(`缺少按需领域白名单真源: ${domainsFilePath}`);
+    totalErrors++;
+  }
+
   const allDiscoveredTools = new Map();
+  const pluginToolsMap = new Map();
+  const pluginRoutesMap = new Map();
 
   for (const plugin of plugins) {
     const pluginDir = join(PLUGINS_DIR, plugin);
@@ -445,6 +824,8 @@ async function runAudits() {
     if (!existsSync(pkgPath)) continue;
 
     const { tools: codeTools, toolDetails } = scanCodeRegisteredTools(plugin);
+    pluginToolsMap.set(plugin, codeTools);
+    pluginRoutesMap.set(plugin, scanCodeHttpWriteRoutes(plugin));
     
     for (const t of codeTools) {
       allDiscoveredTools.set(t, plugin);
@@ -471,7 +852,7 @@ async function runAudits() {
       }
     }
 
-    // B. 工具 output 契约静态校验 (DSH Tool Output Contract Guard)
+    // C. 工具 output 契约静态校验 (DSH Tool Output Contract Guard)
     let pluginOutputErrors = 0;
     for (const detail of toolDetails) {
       if (!detail.hasOutput) {
@@ -521,6 +902,50 @@ async function runAudits() {
         }
       }
     }
+
+    // F. 垂直插件按需领域覆盖校验（防止新工具逃逸到首轮常驻列表）
+    if (codeTools.length > 0 && existsSync(domainsFilePath)) {
+      const domainAudit = auditLazyDomainCoverage({ plugin, codeTools, resolveDomain });
+      for (const msg of domainAudit.errors) {
+        log.fail(msg);
+        totalErrors++;
+      }
+      if (domainAudit.errors.length === 0) {
+        log.pass(`[${plugin}] 全部工具已归入按需受管域或显式核心豁免集合`);
+      }
+    }
+  }
+
+  // B.2 HTTP 写/动作路由 ↔ Agent 工具 / UI-Only 对齐检查 (Dimension B)
+  log.header('Dimension B: HTTP 写/动作路由与 Agent 工具双面交付审计');
+  let totalRoutes = 0;
+  let totalRatchetRoutes = 0;
+  if (routeParityDoc) {
+    const allRegisteredTools = new Set(allDiscoveredTools.keys());
+    const allRoutePlugins = new Set([...pluginRoutesMap.keys(), ...Object.keys(routeParityDoc.plugins)]);
+    for (const plugin of [...allRoutePlugins].sort()) {
+      const scannedRoutes = pluginRoutesMap.get(plugin) || [];
+      totalRoutes += scannedRoutes.length;
+      const parityPluginMap = routeParityDoc.plugins[plugin] || null;
+      if (scannedRoutes.length === 0 && !parityPluginMap) continue;
+      const audit = auditRouteParity({
+        plugin,
+        scannedRoutes,
+        parityPluginMap,
+        allRegisteredTools,
+      });
+      totalRatchetRoutes += audit.ratchetRoutes.length;
+      for (const msg of audit.errors) {
+        log.fail(msg);
+        totalErrors++;
+      }
+      if (audit.ratchetRoutes.length > 0) {
+        log.warn(`[${plugin}] 存量未审计 HTTP 路由 (legacy-ratchet): ${audit.ratchetRoutes.length} 条`);
+        totalWarnings += audit.ratchetRoutes.length;
+      } else if (audit.errors.length === 0 && scannedRoutes.length > 0) {
+        log.pass(`[${plugin}] HTTP 写/动作路由 (${scannedRoutes.length} 条) 已 100% 完成工具映射或显式 ui-only 豁免`);
+      }
+    }
   }
 
   // D.2 反向检查：文档登记为 Implemented 但源码未注册的幽灵工具
@@ -535,6 +960,7 @@ async function runAudits() {
   console.log(`- 真实扫描代码已实装工具数: ${colors.bold}${allDiscoveredTools.size}${colors.reset} 个`);
   console.log(`- 契约文档 Implemented 工具数: ${colors.bold}${inventoryImplementedMap.size}${colors.reset} 个`);
   console.log(`- 契约文档 Planned 待实现工具数: ${colors.bold}${inventoryPlannedMap.size}${colors.reset} 个`);
+  console.log(`- 已扫描 HTTP 写/动作路由数: ${colors.bold}${totalRoutes}${colors.reset} 条 (legacy-ratchet: ${totalRatchetRoutes} 条)`);
 
   console.log('\n----------------------------------------');
   if (totalErrors > 0) {
@@ -560,7 +986,23 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     try {
       const { base, head } = compareDocTrees(args);
       const cache = new Map();
-      process.exitCode = reportDocDelta('工具清单', new Set(inventoryProblems(base, cache)), inventoryProblems(head, cache));
+      const baseHasDomains = /^100/.test(base.entries.get(TRACKED_DOMAINS)?.mode || '');
+      const baseHasParity = /^100/.test(base.entries.get(TRACKED_ROUTE_PARITY)?.mode || '');
+      const baseResult = inventoryProblems(base, cache, { requireDomains: baseHasDomains, requireParity: baseHasParity });
+      const headResult = inventoryProblems(head, cache, { requireDomains: baseHasDomains, requireParity: baseHasParity });
+      const headProblems = [...headResult.problems];
+      // Prevent adding new legacy-ratchet route exemptions when the parity registry already exists on base.
+      if (baseHasParity) {
+        for (const key of headResult.ratchetKeys) {
+          if (!baseResult.ratchetKeys.has(key)) {
+            const sepIdx = key.indexOf('::');
+            const plugin = sepIdx >= 0 ? key.slice(0, sepIdx) : key;
+            const route = sepIdx >= 0 ? key.slice(sepIdx + 2) : '';
+            headProblems.push(`[${plugin}] 禁止新增 legacy-ratchet 路由豁免: ${route}（须直接配齐工具或附 >=${MIN_UI_ONLY_REASON_CHARS} 字理由登记为 ui-only）`);
+          }
+        }
+      }
+      process.exitCode = reportDocDelta('工具清单', new Set(baseResult.problems), headProblems);
     } catch (error) {
       console.error(error.message);
       process.exitCode = 1;
