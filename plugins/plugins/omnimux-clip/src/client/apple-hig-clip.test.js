@@ -331,42 +331,45 @@ test('popover.tsx and apple-hig.css clamp popovers inside editor container bound
   assert.match(popoverSrc, /import\s*\{[^}]*\bEditorRadixPortal\b[^}]*\}\s*from\s*["']@openreel\/ui\/lib\/portal-root["']/)
   assert.match(popoverSrc, /import\s*\{[^}]*\buseEditorPortalRoot\b[^}]*\}\s*from\s*["']@openreel\/ui\/lib\/portal-root["']/)
   assert.match(popoverSrc, /collisionPadding\s*=\s*8/)
-  assert.match(popoverSrc, /collisionBoundary=\{\s*collisionBoundary\s*\?\?\s*\(\s*portal\s*\?\?\s*undefined\s*\)\s*\}/)
+  const contentMatch = /<PopoverPrimitive\.Content\b[\s\S]*?\/>/.exec(popoverSrc)
+  assert.ok(contentMatch, 'popover.tsx must render PopoverPrimitive.Content')
+  assert.match(contentMatch[0], /\bcollisionPadding=\{\s*collisionPadding\s*\}/)
+  assert.match(contentMatch[0], /\bcollisionBoundary=\{\s*collisionBoundary\s*\?\?\s*\(\s*portal\s*\?\?\s*undefined\s*\)\s*\}/)
 
   const css = stripComments(readFileSync(APPLE_CSS_PATH, 'utf8'))
   assert.match(
     css,
-    /\.openreel-studio-root\s+\[data-radix-popper-content-wrapper\]\s*>\s*\[role="dialog"\]\s*\{[^}]*max-width:\s*calc\(100cqi\s*-\s*24px\)/s,
-    'Popovers inside .openreel-studio-root must bound max-width against clip-stage container width',
+    /\.openreel-studio-root\s+\[data-radix-popper-content-wrapper\]\s*>\s*\[role="dialog"\]\s*\{[^}]*max-width:\s*min\(calc\(100cqi\s*-\s*24px\),\s*var\(--radix-popover-content-available-width,\s*calc\(100cqi\s*-\s*24px\)\)\)\s*(?:;|\})/s,
+    'Popovers inside .openreel-studio-root must bound max-width against both clip-stage width and caller available width',
   )
   assert.match(
     css,
-    /\.openreel-studio-root\s+\[data-radix-popper-content-wrapper\]\s*>\s*\[role="dialog"\]\.bg-popover:not\(\.bg-bg-1\):not\(\.bg-bg-2\):not\(\.clip-track-delete-popover\)\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2/s,
+    /\.openreel-studio-root\s+\[data-radix-popper-content-wrapper\]\s*>\s*\[role="dialog"\]\.bg-popover:not\(\.bg-bg-1\):not\(\.bg-bg-2\):not\(\.clip-track-delete-popover\)\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2,\s*var\(--dsw-alias-bg-base,\s*var\(--bg-1\)\)\)\s*(?:;|\})/s,
     'Dark-mode popovers must use opaque --dsw-alias-bg-layer-2 surface instead of translucent menu token',
   )
   assert.match(
     css,
-    /\.openreel-studio-root\[data-theme="light"\]\s+\[data-radix-popper-content-wrapper\]\s*>\s*\[role="dialog"\]\.bg-popover:not\(\.bg-bg-1\):not\(\.bg-bg-2\):not\(\.clip-track-delete-popover\)\s*\{[^}]*background:\s*var\(--dsw-alias-bg-base/s,
+    /\.openreel-studio-root\[data-theme="light"\]\s+\[data-radix-popper-content-wrapper\]\s*>\s*\[role="dialog"\]\.bg-popover:not\(\.bg-bg-1\):not\(\.bg-bg-2\):not\(\.clip-track-delete-popover\)\s*\{[^}]*background:\s*var\(--dsw-alias-bg-base,\s*var\(--bg-1\)\)\s*(?:;|\})/s,
     'Light-mode popovers must use opaque --dsw-alias-bg-base surface',
   )
   assert.match(
     css,
-    /\.openreel-studio-root\s+\.workspace-timeline-advanced\s*\{[^}]*max-width:\s*100%[^}]*max-height:\s*min\(400px,\s*var\(--radix-popover-content-available-height,\s*400px\)\)/s,
+    /\.openreel-studio-root\s+\.workspace-timeline-advanced\s*\{[^}]*max-width:\s*100%\s*(?:;|\})[^}]*max-height:\s*min\(400px,\s*var\(--radix-popover-content-available-height,\s*400px\)\)\s*(?:;|\})/s,
     'Advanced timeline tools container must stay within popover width and available height',
   )
   assert.match(
     css,
-    /\.openreel-studio-root\s+\.workspace-timeline-advanced\s*>\s*div\s*\{[^}]*height:\s*auto[^}]*flex-wrap:\s*wrap[^}]*border:\s*0[^}]*background:\s*transparent/s,
+    /\.openreel-studio-root\s+\.workspace-timeline-advanced\s*>\s*div\s*\{[^}]*height:\s*auto\s*(?:;|\})[^}]*flex-wrap:\s*wrap\s*(?:;|\})[^}]*border:\s*0\s*(?:;|\})[^}]*background:\s*transparent\s*(?:;|\})/s,
     'Advanced timeline tools inner row must beat Tailwind utility specificity so wrapped rows never clip at 48px',
   )
   assert.match(
     css,
-    /\.openreel-studio-root\s+:not\(\.mobile-timeline-advanced-popover\)\s*>\s*\.workspace-timeline-advanced\s*>\s*div\s*\{[^}]*padding:\s*0/s,
-    'Desktop advanced timeline tools inner row must reset Tailwind px-4 padding',
+    /\.openreel-studio-root\s+:not\(\.mobile-timeline-advanced-popover\)\s*>\s*\.workspace-timeline-advanced\s*>\s*div\s*\{[^}]*gap:\s*8px\s+10px\s*(?:;|\})[^}]*padding:\s*0\s*(?:;|\})/s,
+    'Desktop advanced timeline tools inner row must keep mobile gap and padding untouched',
   )
   assert.match(
     css,
-    /\.openreel-studio-root\s+\.workspace-timeline-advanced\s+\.ml-auto\s*\{[^}]*margin-left:\s*0[^}]*flex-wrap:\s*wrap[^}]*max-width:\s*100%/s,
+    /\.openreel-studio-root\s+\.workspace-timeline-advanced\s+\.ml-auto\s*\{[^}]*margin-left:\s*0\s*(?:;|\})[^}]*flex-wrap:\s*wrap\s*(?:;|\})[^}]*max-width:\s*100%\s*(?:;|\})/s,
     'Advanced timeline tools trailing controls must wrap cleanly in narrow split panes',
   )
 })

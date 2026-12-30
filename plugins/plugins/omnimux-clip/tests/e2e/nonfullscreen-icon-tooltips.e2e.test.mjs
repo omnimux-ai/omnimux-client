@@ -751,11 +751,50 @@ test('Pro mode wraps >320px loop tooltip without truncation and opens Manage tra
       assert.ok(bg && !bg.includes('/') && !bg.startsWith('rgba(') && bg !== 'transparent', `${label} background must be opaque, got ${bg}`);
     };
 
+    const waitForStudioState = async ({ theme, width }) => {
+      await page.waitForFunction(
+        ({ expectedTheme, expectedWidth }) => {
+          const root = document.querySelector('#studio .openreel-studio-root');
+          if (!root) return false;
+          if (expectedTheme && root.getAttribute('data-theme') !== expectedTheme) return false;
+          if (expectedWidth && Math.round(root.getBoundingClientRect().width) !== expectedWidth) return false;
+          return true;
+        },
+        { expectedTheme: theme, expectedWidth: width },
+        { timeout: 3000 },
+      );
+    };
+
+    const waitForSettledRect = async (locator) => {
+      const handle = await locator.elementHandle();
+      assert.ok(handle, 'Expected visible element handle for geometry settle check');
+      try {
+        await page.waitForFunction(
+          (el) => {
+            if (!el.isConnected) return false;
+            const style = getComputedStyle(el);
+            if (parseFloat(style.opacity) < 0.99) return false;
+            const r = el.getBoundingClientRect();
+            const sig = [r.left, r.right, r.top, r.bottom, r.width, r.height].map((n) => n.toFixed(2)).join(',');
+            const prev = el.__clipSettledSig;
+            el.__clipSettledSig = sig;
+            return sig === prev && r.width > 0 && r.height > 0;
+          },
+          handle,
+          { timeout: 3000 },
+        );
+      } finally {
+        await handle.evaluate((el) => { delete el.__clipSettledSig; });
+        await handle.dispose();
+      }
+    };
+
+    await waitForStudioState({ theme: 'dark', width: 760 });
     const moreBtn = studio.locator('button[aria-label="更多时间工具"]').first();
     await moreBtn.click();
     const morePopover = studio.locator('[role="dialog"][aria-label="更多时间工具"]').first();
     await morePopover.waitFor({ state: 'visible', timeout: 3000 });
-    await page.waitForTimeout(150);
+    await waitForSettledRect(morePopover);
     const more760 = await measureInPane(morePopover, 'morePopover 760px dark');
     assertInPane(more760, 4);
     const clip760 = await assertNoVerticalClip('morePopover 760px dark');
@@ -773,6 +812,7 @@ test('Pro mode wraps >320px loop tooltip without truncation and opens Manage tra
     await layersBtn.click();
     const layersPopover = studio.locator('[role="dialog"][aria-label="轨道图层"]').first();
     await layersPopover.waitFor({ state: 'visible', timeout: 3000 });
+    await waitForSettledRect(layersPopover);
     assert.equal(await layersBtn.getAttribute('data-state'), 'open', 'PopoverTrigger must retain data-state="open" inside ClipTooltip');
     const layers760 = await measureInPane(layersPopover, 'layersPopover 760px dark');
     assertInPane(layers760, 4);
@@ -794,12 +834,13 @@ test('Pro mode wraps >320px loop tooltip without truncation and opens Manage tra
 
     // Light theme at 760x700 inside 1200x800 viewport (toggle host theme attribute as Test 2 does)
     await page.evaluate(() => document.body.removeAttribute('data-ds-dark-theme'));
-    await page.waitForTimeout(150);
+    await waitForStudioState({ theme: 'light', width: 760 });
     await moreBtn.click();
     await morePopover.waitFor({ state: 'visible', timeout: 3000 });
-    await page.waitForTimeout(150);
+    await waitForSettledRect(morePopover);
     const more760Light = await measureInPane(morePopover, 'morePopover 760px light');
     assertInPane(more760Light, 4);
+    const clip760Light = await assertNoVerticalClip('morePopover 760px light');
     const lightMoreBg = await morePopover.evaluate((el) => getComputedStyle(el).backgroundColor);
     assertOpaqueBg(lightMoreBg, 'morePopover 760px light');
     assert.notEqual(lightMoreBg, darkMoreBg, `Light-mode popover background must change from dark (${darkMoreBg} -> ${lightMoreBg})`);
@@ -812,22 +853,25 @@ test('Pro mode wraps >320px loop tooltip without truncation and opens Manage tra
       document.body.setAttribute('data-ds-dark-theme', '');
       document.getElementById('studio').style.width = '560px';
     });
-    await page.waitForTimeout(180);
+    await waitForStudioState({ theme: 'dark', width: 560 });
     await moreBtn.scrollIntoViewIfNeeded();
     await moreBtn.click();
     await morePopover.waitFor({ state: 'visible', timeout: 3000 });
-    await page.waitForTimeout(150);
+    await waitForSettledRect(morePopover);
     const more560 = await measureInPane(morePopover, 'morePopover 560px dark');
     assert.ok(more560.el.w <= 537, `560px popover exceeded calc(100cqi - 24px): ${JSON.stringify(more560)}`);
     assertInPane(more560, 4);
     const clip560 = await assertNoVerticalClip('morePopover 560px dark');
+    const dark560Bg = await morePopover.evaluate((el) => getComputedStyle(el).backgroundColor);
+    assertOpaqueBg(dark560Bg, 'morePopover 560px dark');
+    assert.equal(dark560Bg, darkMoreBg, `560px dark popover background must match 760px dark (${darkMoreBg} vs ${dark560Bg})`);
     const layersBtn560 = await measureInPane(layersBtn, 'layersBtn 560px dark');
     assertInPane(layersBtn560, 0);
     if (shotsDir) await page.screenshot({ path: join(shotsDir, 'verify-pro-560-more-tools-popover.png'), clip: { x: 0, y: 0, width: 560, height: 700 } });
     await page.keyboard.press('Escape');
     await morePopover.waitFor({ state: 'hidden', timeout: 3000 });
 
-    t.diagnostic(JSON.stringify({ enLoopTip, zhLoopTip, more760, clip760, layers760, layers760Bg, more760Light, darkMoreBg, lightMoreBg, more560, clip560 }));
+    t.diagnostic(JSON.stringify({ enLoopTip, zhLoopTip, more760, clip760, layers760, layers760Bg, more760Light, clip760Light, darkMoreBg, lightMoreBg, more560, clip560, dark560Bg }));
   } finally {
     await page.close();
   }

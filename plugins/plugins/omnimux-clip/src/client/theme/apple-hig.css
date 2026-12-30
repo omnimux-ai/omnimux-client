@@ -298,7 +298,7 @@
 /* Keep editor popovers (including More timeline tools) inside the clip-stage pane
    rather than sizing against 100vw of the host window in narrow split panes. */
 .openreel-studio-root [data-radix-popper-content-wrapper] > [role="dialog"] {
-  max-width: calc(100cqi - 24px);
+  max-width: min(calc(100cqi - 24px), var(--radix-popover-content-available-width, calc(100cqi - 24px)));
 }
 
 .openreel-studio-root [data-radix-popper-content-wrapper] > [role="dialog"].bg-popover:not(.bg-bg-1):not(.bg-bg-2):not(.clip-track-delete-popover) {
@@ -319,12 +319,12 @@
 .openreel-studio-root .workspace-timeline-advanced > div {
   height: auto;
   flex-wrap: wrap;
-  gap: 8px 10px;
   border: 0;
   background: transparent;
 }
 
 .openreel-studio-root :not(.mobile-timeline-advanced-popover) > .workspace-timeline-advanced > div {
+  gap: 8px 10px;
   padding: 0;
 }
 
