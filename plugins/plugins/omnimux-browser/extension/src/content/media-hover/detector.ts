@@ -29,7 +29,7 @@ import {
   normalizeMedia,
   resolveMediaSource,
 } from './payload.ts'
-import { isControlSizedElement } from './video-anchor.ts'
+import { findControlSizedElement } from './video-anchor.ts'
 import { isPostOrWorkMedia, normalizeHost } from './classifier.ts'
 import type { AnchorRect, HoverCandidate, HoveredMedia } from './types.ts'
 
@@ -75,7 +75,7 @@ export function resolvePointerTarget(
 ): Element | null {
   const top = hitTest(x, y)
   if (top === null) return null
-  if (isControlSizedElement(top)) return null
+  if (findControlSizedElement(top) !== null) return null
   return findMediaElement(top, { x, y })
 }
 
@@ -268,6 +268,7 @@ export class MediaDetector {
   private fallbackTarget(point?: { x: number; y: number }): Element | null {
     const target = this.lastMouseTarget
     if (target === null) return null
+    if (findControlSizedElement(target) !== null) return null
     const media = findMediaElement(target, point) ?? (point === undefined ? nearestMediaAncestor(target) : null)
     if (media !== null && point !== undefined) {
       const rect = this.rectOf(media)

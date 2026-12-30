@@ -279,4 +279,43 @@ describe('detector wiring', () => {
     expect(onCandidate).not.toHaveBeenCalled()
     detector.dispose()
   })
+
+  it('returns null and blocks fallbackTarget when hovering nested icon inside a remove button', () => {
+    const { wrapper, video } = appendOverlaidVideo({ src: 'https://cdn.example.com/v/clip.mp4' })
+    const removeBtn = document.createElement('button')
+    removeBtn.setAttribute('aria-label', '移除')
+    const inner = document.createElement('div')
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+    svg.appendChild(path)
+    inner.appendChild(svg)
+    removeBtn.appendChild(inner)
+    wrapper.appendChild(removeBtn)
+    box(removeBtn, 656, 112, 32, 32)
+    box(inner, 660, 116, 24, 24)
+    box(svg, 663, 119, 18, 18)
+    box(path, 663, 119, 18, 18)
+
+    expect(resolvePointerTarget(670, 126, () => path)).toBeNull()
+    expect(resolvePointerTarget(670, 126, () => svg)).toBeNull()
+    expect(resolvePointerTarget(670, 126, () => inner)).toBeNull()
+    expect(resolvePointerTarget(400, 250, () => wrapper)).toBe(video)
+
+    const seen: string[] = []
+    const detector = new MediaDetector(
+      { onCandidate: (candidate) => { seen.push(candidate.payload.type) } },
+      {
+        elementFromPoint: () => path,
+        viewport: () => ({ ...VIEWPORT }),
+        now: () => 1_700_000_000_000,
+        host: () => 'x.com',
+      },
+    )
+    detector.start()
+    path.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 670, clientY: 126 }))
+    svg.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 670, clientY: 126 }))
+    removeBtn.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 670, clientY: 126 }))
+    expect(seen).toEqual([])
+    detector.dispose()
+  })
 })

@@ -1,0 +1,98 @@
+{
+  "task": "fix-x-video-remove-button-anchor",
+  "issue": "#1617",
+  "verificationLevel": "real-chromium-unpacked-extension-mocked-x-dom",
+  "checkedAt": "2026-12-30T12:13:20Z",
+  "haloWidthPx": 2.5,
+  "minClearancePx": 10,
+  "scenarios": [
+    {
+      "name": "dark-desktop",
+      "theme": "dark",
+      "viewport": { "width": 1280, "height": 900 },
+      "collapsed": {
+        "capsule": { "left": 844, "top": 139, "right": 868, "bottom": 163, "width": 24, "height": 24 },
+        "removeBtn": { "left": 878, "top": 137, "right": 910, "bottom": 169, "width": 32, "height": 32 },
+        "gapToRemovePx": 10,
+        "gapPastHaloPx": 7.5
+      },
+      "expanded": {
+        "capsule": { "left": 740, "top": 139, "right": 868, "bottom": 163, "width": 128, "height": 24 },
+        "editBtnRight": 428,
+        "gapToRemovePx": 10,
+        "gapToEditPx": 312
+      },
+      "removeSvgClickCount": 1,
+      "cluster": {
+        "capsuleRight": 828,
+        "altBtnLeft": 838,
+        "gapToAltPx": 10
+      },
+      "timelineControl": {
+        "capsuleRight": 908,
+        "videoRight": 922,
+        "insetRightPx": 14
+      }
+    },
+    {
+      "name": "light-desktop",
+      "theme": "light",
+      "viewport": { "width": 1280, "height": 900 },
+      "collapsed": {
+        "capsule": { "left": 844, "top": 139, "right": 868, "bottom": 163, "width": 24, "height": 24 },
+        "removeBtn": { "left": 878, "top": 137, "right": 910, "bottom": 169, "width": 32, "height": 32 },
+        "gapToRemovePx": 10,
+        "gapPastHaloPx": 7.5
+      },
+      "expanded": {
+        "capsule": { "left": 740, "top": 139, "right": 868, "bottom": 163, "width": 128, "height": 24 },
+        "editBtnRight": 428,
+        "gapToRemovePx": 10,
+        "gapToEditPx": 312
+      },
+      "removeSvgClickCount": 1,
+      "cluster": {
+        "capsuleRight": 828,
+        "altBtnLeft": 838,
+        "gapToAltPx": 10
+      },
+      "timelineControl": {
+        "capsuleRight": 908,
+        "videoRight": 922,
+        "insetRightPx": 14
+      }
+    },
+    {
+      "name": "dark-narrow",
+      "theme": "dark",
+      "viewport": { "width": 430, "height": 900 },
+      "collapsed": {
+        "capsule": { "left": 310, "top": 139, "right": 334, "bottom": 163, "width": 24, "height": 24 },
+        "removeBtn": { "left": 344, "top": 137, "right": 376, "bottom": 169, "width": 32, "height": 32 },
+        "gapToRemovePx": 10,
+        "gapPastHaloPx": 7.5
+      },
+      "expanded": {
+        "capsule": { "left": 206, "top": 139, "right": 334, "bottom": 163, "width": 128, "height": 24 },
+        "editBtnRight": 112,
+        "gapToRemovePx": 10,
+        "gapToEditPx": 94
+      },
+      "removeSvgClickCount": 1,
+      "cluster": {
+        "capsuleRight": 294,
+        "altBtnLeft": 304,
+        "gapToAltPx": 10
+      },
+      "timelineControl": {
+        "capsuleRight": 374,
+        "videoRight": 388,
+        "insetRightPx": 14
+      }
+    }
+  ],
+  "unverified": [
+    "Authenticated live X/Twitter reply composer session not exercised (verified against mocked x.com URL in real Chromium loading built extension/dist)."
+  ],
+  "visualInspection": "Inspected dark desktop collapsed/expanded/cluster, light desktop collapsed/expanded, and dark narrow collapsed PNG screenshots; zero overlap with Edit, ALT, or Remove controls."
+}

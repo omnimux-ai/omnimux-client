@@ -17,7 +17,7 @@
  * @module
  */
 
-import { IMAGE_ANCHOR_POLICY, MEDIA_OVERLAY_HOST_ID, VIDEO_ANCHOR_SPEC } from './messages.ts'
+import { CAPSULE_SPEC, IMAGE_ANCHOR_POLICY, MEDIA_OVERLAY_HOST_ID, VIDEO_ANCHOR_SPEC } from './messages.ts'
 import { measureElement } from './payload.ts'
 import type { AnchorRect, CapsuleAnchorPolicy, MediaKind } from './types.ts'
 
@@ -50,6 +50,7 @@ const CONTROL_SELECTOR = [
   'textarea',
   'summary',
   '[role="button"]',
+  '[role="link"]',
   '[role="slider"]',
   '[role="checkbox"]',
   '[role="switch"]',
@@ -72,45 +73,134 @@ export function isControlSizedElement(element: Element): boolean {
 }
 
 /**
+ * Resolves a hit element or its nearest control ancestor when it is sized like
+ * a single corner/player button rather than a full-card wrapper.
+ */
+export function findControlSizedElement(element: Element): Element | null {
+  const control = element.matches(CONTROL_SELECTOR) ? element : element.closest(CONTROL_SELECTOR)
+  if (control === null) return null
+  return isControlSizedElement(control) ? control : null
+}
+
+/**
+ * Bounded probe offsets (inset from top-right) covering the default capsule and
+ * halo footprint so off-centre corner buttons (e.g. X's Remove icon) are caught.
+ */
+const CORNER_PROBE_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [VIDEO_ANCHOR_SPEC.probeInsetX, VIDEO_ANCHOR_SPEC.probeInsetY],
+  [14, 14],
+  [36, 24],
+  [24, 36],
+  [14, 32],
+]
+
+/** Maximum chained probes used to step past adjacent top-right button clusters. */
+const MAX_STEP_LEFT_PROBES = 2
+
+interface ControlBounds {
+  left: number
+  right: number
+  top: number
+  bottom: number
+}
+
+function extractCornerControl(media: Element, rect: AnchorRect, hit: Element | null): ControlBounds | null {
+  if (hit === null) return null
+  // A player with no custom chrome reports the video element itself; that is
+  // "no control found", not "a control the size of the whole frame".
+  if (hit === media || media.contains(hit) || hit.contains(media)) return null
+  const control = findControlSizedElement(hit)
+  if (control === null || control === media || media.contains(control) || control.contains(media)) return null
+
+  const box = control.getBoundingClientRect()
+  if (box.right <= rect.left || box.left >= rect.right) return null
+  if (box.bottom <= rect.top || box.top >= rect.bottom) return null
+  return { left: box.left, right: box.right, top: box.top, bottom: box.bottom }
+}
+
+/**
+ * Walks the paint stack at `(x, y)` inside `media`, skipping overlay nodes and
+ * non-control siblings until either a corner control or the media plane is hit.
+ */
+function probeStackAt(media: Element, rect: AnchorRect, x: number, y: number): ControlBounds | null {
+  if (typeof document === 'undefined') return null
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null
+  if (x <= rect.left || x >= rect.right || y <= rect.top || y >= rect.bottom) return null
+
+  if (typeof document.elementsFromPoint === 'function') {
+    for (const hit of document.elementsFromPoint(x, y)) {
+      if (isOverlayNode(hit)) continue
+      if (hit === media || hit.contains(media)) break
+      const found = extractCornerControl(media, rect, hit)
+      if (found !== null) return found
+    }
+    return null
+  }
+  if (typeof document.elementFromPoint !== 'function') return null
+  const hit = document.elementFromPoint(x, y)
+  if (!(hit instanceof Element) || isOverlayNode(hit)) return null
+  return extractCornerControl(media, rect, hit)
+}
+
+/**
  * Hit tests the media's top-right corner for a player control.
  *
- * The probe point is `(right - probeInsetX, top + probeInsetY)`. A hit only
- * counts when it is control-shaped *and* sits inside the media box; anything
- * else reads as "no probe", which keeps the fixed default on an unknown player.
+ * When an explicit `hitTest` stub is supplied, probes the single canonical
+ * point `(right - probeInsetX, top + probeInsetY)` while resolving nested
+ * control descendants (`<svg>`, `<path>`, wrapper `<div>`) to their enclosing
+ * control. When omitted (the live document path), inspects the `elementsFromPoint`
+ * stack across {@link CORNER_PROBE_OFFSETS} and steps past adjacent clusters.
  *
  * @param media - The media element being anchored.
  * @param rect - The media element's current bounding rect.
- * @param hitTest - Page hit test that skips the overlay, or `null` outside a document.
+ * @param hitTest - Optional single-point hit test, or `null` outside a document.
  */
 export function probeCornerControl(
   media: Element,
   rect: AnchorRect,
-  hitTest: ((x: number, y: number) => Element | null) | null = defaultHitTest(),
+  hitTest?: ((x: number, y: number) => Element | null) | null,
 ): ControlProbe {
   if (hitTest === null) return UNMEASURED_CONTROL
 
-  const x = rect.right - VIDEO_ANCHOR_SPEC.probeInsetX
-  const y = rect.top + VIDEO_ANCHOR_SPEC.probeInsetY
-  if (x <= rect.left || y >= rect.bottom) return UNMEASURED_CONTROL
+  if (hitTest !== undefined) {
+    const x = rect.right - VIDEO_ANCHOR_SPEC.probeInsetX
+    const y = rect.top + VIDEO_ANCHOR_SPEC.probeInsetY
+    if (x <= rect.left || y >= rect.bottom) return UNMEASURED_CONTROL
 
-  let hit: Element | null
-  try {
-    hit = hitTest(x, y)
-  } catch {
-    return UNMEASURED_CONTROL
+    let hit: Element | null
+    try {
+      hit = hitTest(x, y)
+    } catch (error) {
+      console.debug('[omnimux-browser] probeCornerControl hitTest failed:', error)
+      return UNMEASURED_CONTROL
+    }
+    const found = extractCornerControl(media, rect, hit)
+    return found === null ? UNMEASURED_CONTROL : { controlLeft: found.left, measured: true }
   }
-  if (hit === null) return UNMEASURED_CONTROL
 
-  // A player with no custom chrome reports the video element itself; that is
-  // "no control found", not "a control the size of the whole frame".
-  if (hit === media || media.contains(hit) || hit.contains(media)) return UNMEASURED_CONTROL
-  if (!isControlSizedElement(hit)) return UNMEASURED_CONTROL
+  let leftmost: number | null = null
+  for (const [insetX, insetY] of CORNER_PROBE_OFFSETS) {
+    const found = probeStackAt(media, rect, rect.right - insetX, rect.top + insetY)
+    if (found !== null && (leftmost === null || found.left < leftmost)) {
+      leftmost = found.left
+    }
+  }
+  if (leftmost === null) return UNMEASURED_CONTROL
 
-  const box = hit.getBoundingClientRect()
-  if (box.right <= rect.left || box.left >= rect.right) return UNMEASURED_CONTROL
-  if (box.bottom <= rect.top || box.top >= rect.bottom) return UNMEASURED_CONTROL
+  for (let step = 0; step < MAX_STEP_LEFT_PROBES; step += 1) {
+    const nextRight = leftmost - VIDEO_ANCHOR_SPEC.minClearance
+    if (rect.right - nextRight >= VIDEO_ANCHOR_SPEC.offsetXRange[1]) break
+    const adjacent = probeStackAt(
+      media,
+      rect,
+      nextRight - CAPSULE_SPEC.collapsedWidth / 2,
+      rect.top + VIDEO_ANCHOR_SPEC.probeInsetY,
+    )
+    if (adjacent === null || adjacent.left >= leftmost) break
+    leftmost = adjacent.left
+  }
 
-  return { controlLeft: box.left, measured: true }
+  return { controlLeft: leftmost, measured: true }
 }
 
 /**
@@ -155,13 +245,13 @@ export function resolveCapsuleAnchor(
 export class VideoAnchorProbe {
   private readonly cache = new WeakMap<
     Element,
-    { probe: ControlProbe; at: number; width: number; height: number }
+    { probe: ControlProbe; at: number; width: number; height: number; right: number }
   >()
-  private readonly hitTest: ((x: number, y: number) => Element | null) | null
+  private readonly hitTest: ((x: number, y: number) => Element | null) | null | undefined
   private readonly now: () => number
 
   constructor(
-    hitTest: ((x: number, y: number) => Element | null) | null = defaultHitTest(),
+    hitTest?: ((x: number, y: number) => Element | null) | null,
     now: () => number = () => Date.now(),
   ) {
     this.hitTest = hitTest
@@ -180,11 +270,12 @@ export class VideoAnchorProbe {
     if (cached !== undefined
       && at - cached.at < VIDEO_ANCHOR_SPEC.cacheMs
       && cached.width === width
-      && cached.height === height) {
+      && cached.height === height
+      && cached.right === rect.right) {
       return cached.probe
     }
     const probe = probeCornerControl(media, rect, this.hitTest)
-    this.cache.set(media, { probe, at, width, height })
+    this.cache.set(media, { probe, at, width, height, right: rect.right })
     return probe
   }
 }
@@ -199,30 +290,6 @@ function clamp(value: number, min: number, max: number): number {
   if (value < min) return min
   if (value > max) return max
   return value
-}
-
-/**
- * `document.elementsFromPoint` minus the overlay's own host, or `null` where no
- * document exists. Once the pill is visible it covers the probe point, so the
- * first hit would otherwise always be the overlay itself.
- */
-function defaultHitTest(): ((x: number, y: number) => Element | null) | null {
-  if (typeof document === 'undefined') return null
-  if (typeof document.elementsFromPoint === 'function') {
-    return (x, y) => {
-      for (const hit of document.elementsFromPoint(x, y)) {
-        if (isOverlayNode(hit)) continue
-        return hit
-      }
-      return null
-    }
-  }
-  if (typeof document.elementFromPoint !== 'function') return null
-  return (x, y) => {
-    const hit = document.elementFromPoint(x, y)
-    if (!(hit instanceof Element) || isOverlayNode(hit)) return null
-    return hit
-  }
 }
 
 /** Whether a hit belongs to the overlay: its host, or a node inside its shadow tree. */
