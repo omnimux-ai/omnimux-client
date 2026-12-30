@@ -37,7 +37,7 @@
 4. 目标会话处于 `sending` / `submitting` / `adjudicating` / `claimed` 时弹出了覆盖确认或改动了草稿/附件。
 5. 运行以下命令出现失败或未预期跳过：
    - `corepack pnpm --dir plugins run build:all`
-   - `node --test plugins/plugins/omnimux/src/client/session-prefill/session-prefill.test.js plugins/plugins/omnimux/src/client/session-prefill/session-prefill-consumer.test.js`
+   - `node --test plugins/plugins/omnimux/src/client/session-prefill/session-prefill.test.js plugins/plugins/omnimux/src/client/session-prefill/session-prefill-consumer.test.js plugins/plugins/omnimux/src/client/session-prefill/session-prefill-consumer-overwrite.test.js`
    - `corepack pnpm --filter omnimux test`
    - `corepack pnpm --filter omnimux-inspiration test`
    - `corepack pnpm --dir plugins run verify:stages && corepack pnpm --dir plugins run verify:dsw-tokens && corepack pnpm --dir plugins run guard:popover && corepack pnpm --dir plugins run lint:i18n && node --test plugins/scripts/verify-anti-slop.test.mjs && corepack pnpm --dir plugins run verify:decision-research && corepack pnpm prepush:check`
@@ -75,4 +75,11 @@
 - 输入范围：目标空白会话包含纯文本草稿、含行内芯片草稿、原生附件（`attachmentIds` / `imageIds`）、OmniMux 会话附件（`window.__omnimuxAttachments`）、草稿文本与新提示词完全相同、以及非 `plain` 发送锁定态（`sending` / `submitting` / `adjudicating` / `claimed`）。
 - 关键性质：默认（不传 `overwrite`）严格保护既有草稿/附件并返回 `draft-protected`；传入 `handleDraftProtected` 时不弹红错 toast 且交由 UI 确认；`取消` 零写入且不关闭抽屉；`覆盖` 在写入新附件前清理全部旧附件且支持同文读回；非 `plain` phase 在 `replace`/`overwrite` 下返回 `composer-busy` 且零副作用。
 - 兄弟入口排查：覆盖 `InspirationDetailSidebar`、`InspirationPreviewModal`（`InspirationSection` 与 `preview-service`）、`InspirationSection` 卡片「立即复刻」与「存为配方」、以及 `RivalAccountsPanel` 的「AI 拆解」→「带入新会话」。
-- 自动化用例落点：`plugins/plugins/omnimux/src/client/session-prefill/session-prefill.test.js`、`plugins/plugins/omnimux/src/client/session-prefill/session-prefill-consumer.test.js`、`plugins/plugins/omnimux-inspiration/src/client/replicate-to-chat.test.js`、`plugins/plugins/omnimux-inspiration/src/client/creation-handoff.test.js`、`plugins/plugins/omnimux-inspiration/src/client/draft-overwrite-confirm.e2e.test.js`。
+- 自动化用例落点：`plugins/plugins/omnimux/src/client/session-prefill/session-prefill.test.js`、`plugins/plugins/omnimux/src/client/session-prefill/session-prefill-consumer.test.js`、`plugins/plugins/omnimux/src/client/session-prefill/session-prefill-consumer-overwrite.test.js`、`plugins/plugins/omnimux-inspiration/src/client/replicate-to-chat.test.js`、`plugins/plugins/omnimux-inspiration/src/client/creation-handoff.test.js`、`plugins/plugins/omnimux-inspiration/src/client/draft-overwrite-confirm.e2e.test.js`。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-inspiration/src/client/save-recipe.test.js` :: `keeps the in-progress replicate status out of the recipe path but lets failures through`
+  - 原断言：`assert.match(source, /saveRecipeToChat\(row, \{ onStatus \}\)/)`，假定 `handleSaveRecipe` 调用 `saveRecipeToChat` 时仅传单一 `onStatus` 字段。
+  - 必须改的理由：Issue #1703 为「存为配方」新增草稿冲突覆盖确认，`handleSaveRecipe` 需向 `saveRecipeToChat` 透传 `overwrite` 或 `handleDraftProtected` 选项，同时保持 `onStatus: withoutReplicatingStatus(...)` 过滤契约不变。
+  - 新期望证据：断言调整为 `assert.match(source, /saveRecipeToChat\(row,\s*\{\s*onStatus\b/)` 并原样保留 `assert.match(source, /withoutReplicatingStatus\(/)`，`omnimux-inspiration` 全量单测（2093 + 265）与 `draft-overwrite-confirm.e2e.test.js`（3/3）均通过。
