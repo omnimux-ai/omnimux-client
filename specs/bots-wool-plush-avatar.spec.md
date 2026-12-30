@@ -60,3 +60,13 @@
 - `plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js` :: `create dialog previews a random avatar, lets every trait be picked, and submits a complete silhouette code`
 - `plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js` :: `edit dialog shows the derived avatar for legacy Bots, sends nothing when untouched, and saves a changed one`
 - `plugins/plugins/omnimux-bots/src/host/first-run.test.js` :: `template creation applies defaults, boundary section, firstRun kickoff, and rejects unknown templateId`
+
+## 回归验证
+
+### 19 色双主题纽扣眼对比度与已停止态眼色保持
+
+- 输入范围：全部 19 种预设色（`DEFAULT_BOT_COLORS`）在亮暗双主题下的 38 组毛绒面部采样亮度（约 0.619），以及 `stopped` 状态样式规则。
+- 性质：全部 38 组颜色与主题组合的纽扣眼对比度始终 >= 3.5，且 `stopped` 状态不得覆盖颜色自身匹配的眼色与投影变量。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/avatar-art.test.js`
+- 撤回后失败：在隔离工作树临时撤回 `styles.css` 中 `stopped` 规则与 `green` 深色眼映射后运行 `node --test --test-name-pattern="button-eye contrast" plugins/plugins/omnimux-bots/src/client/avatar-art.test.js`，退出码 1，断言报错 `AssertionError [ERR_ASSERTION]: stopped must preserve color-matched eye stroke`。
+- 恢复后通过：恢复修复后运行同一命令与输入全部通过，退出码 0。
