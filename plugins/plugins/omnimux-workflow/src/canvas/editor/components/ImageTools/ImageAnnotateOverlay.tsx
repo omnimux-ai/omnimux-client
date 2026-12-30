@@ -18,7 +18,8 @@ import {
   redoAnnotation,
   undoAnnotation,
 } from '../../../../shared/imageTools/annotateModel.ts';
-import { ImageInlineSlot } from './ImageInlineSlotsContext';
+import { ImageInlineSlot, useImageInlineSlots } from './ImageInlineSlotsContext';
+import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
 
 export interface ImageAnnotateOverlayProps {
   open: boolean;
@@ -38,6 +39,7 @@ export const ImageAnnotateOverlay: React.FC<ImageAnnotateOverlayProps> = ({
   onClose,
 }) => {
   const t = useT();
+  const slotsCtx = useImageInlineSlots();
   const [tool, setTool] = useState<AnnotateTool>('brush');
   const [color, setColor] = useState<string>(ANNOTATE_COLORS[0]!.hex);
   const [strokeWidth, setStrokeWidth] = useState<number>(DEFAULT_ANNOTATE_STROKE_WIDTH);
@@ -75,6 +77,10 @@ export const ImageAnnotateOverlay: React.FC<ImageAnnotateOverlayProps> = ({
     setDraftItem(null);
     setTextEntry(null);
     setTool('brush');
+  }, [open, imageUrl]);
+
+  useEffect(() => {
+    if (!open || !imageUrl) return;
     if (initialSize && initialSize.width > 0 && initialSize.height > 0) {
       setNaturalSize({ w: initialSize.width, h: initialSize.height });
       return;
@@ -89,12 +95,21 @@ export const ImageAnnotateOverlay: React.FC<ImageAnnotateOverlayProps> = ({
         setNaturalSize({ w: probe.naturalWidth, h: probe.naturalHeight });
       }
     };
+    probe.onerror = () => {
+      if (!cancelled) setNaturalSize(null);
+    };
     probe.src = imageUrl;
     return () => {
       cancelled = true;
       probe.onload = null;
+      probe.onerror = null;
     };
   }, [initialSize?.height, initialSize?.width, imageUrl, open]);
+
+  useEffect(() => {
+    if (!open || !hasTextEntry || !slotsCtx) return undefined;
+    return slotsCtx.registerEscapeGuard(() => false);
+  }, [hasTextEntry, open, slotsCtx]);
 
   useEffect(() => {
     if (!open) return;
@@ -198,10 +213,9 @@ export const ImageAnnotateOverlay: React.FC<ImageAnnotateOverlayProps> = ({
       setTextEntry(next);
       return;
     }
-    try {
-      (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-    } catch (error) {
-      console.warn('[omnimux-workflow/annotate] setPointerCapture skipped:', error);
+    const captureTarget = event.currentTarget as HTMLElement;
+    if (typeof captureTarget.setPointerCapture === 'function') {
+      captureTarget.setPointerCapture(event.pointerId);
     }
     const item: AnnotationItem = tool === 'brush'
       ? { id: genId('br'), type: 'brush', color, strokeWidth, points: [pt] }
@@ -261,6 +275,9 @@ export const ImageAnnotateOverlay: React.FC<ImageAnnotateOverlayProps> = ({
           role="toolbar"
           aria-label={label ? `${label} ${t('imgTool.annotate.title')}` : t('imgTool.annotate.title')}
           data-image-annotate-toolbar="true"
+          onPointerDown={stopToolbarNativeEvent}
+          onMouseDown={stopToolbarNativeEvent}
+          onClick={(e) => e.stopPropagation()}
         >
           <button
             type="button"
@@ -375,7 +392,12 @@ export const ImageAnnotateOverlay: React.FC<ImageAnnotateOverlayProps> = ({
           ref={boardRef}
           className="wf-imgtool-annotate-inline-board"
           data-image-annotate-overlay="true"
-          onPointerDown={handlePointerDown}
+          onPointerDown={(event) => {
+            stopToolbarNativeEvent(event);
+            handlePointerDown(event);
+          }}
+          onMouseDown={stopToolbarNativeEvent}
+          onClick={(e) => e.stopPropagation()}
           onPointerMove={handlePointerMove}
           onPointerUp={finalizeDraft}
           onPointerCancel={() => { draftRef.current = null; setDraftItem(null); }}

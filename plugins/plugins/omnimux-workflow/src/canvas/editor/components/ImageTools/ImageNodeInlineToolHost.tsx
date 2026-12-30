@@ -86,6 +86,7 @@ export const ImageNodeInlineToolHost: React.FC<ImageNodeInlineToolHostProps> = (
     containsTarget: () => true,
     dismissOnOutsidePointerDown: false,
     dismissOnEscape: true,
+    shouldHandleEscape: (event) => slotsCtx?.shouldHandleEscape(event) ?? true,
     onDismiss: () => onDismiss?.(),
   });
 

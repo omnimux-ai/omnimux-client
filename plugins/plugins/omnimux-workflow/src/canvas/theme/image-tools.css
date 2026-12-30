@@ -2345,6 +2345,17 @@
   display: none;
 }
 
+.wf-imgtool-inline-capsule--scroll .wf-imgtool-crop-ratios {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.wf-imgtool-inline-capsule--scroll .wf-imgtool-bar-sep,
+.wf-imgtool-inline-capsule--scroll .wf-imgtool-swatch,
+.wf-imgtool-inline-capsule--scroll .wf-imgtool-icon-btn {
+  flex-shrink: 0;
+}
+
 .wf-imgtool-crop-inline-stage,
 .wf-imgtool-annotate-inline-board {
   position: absolute;

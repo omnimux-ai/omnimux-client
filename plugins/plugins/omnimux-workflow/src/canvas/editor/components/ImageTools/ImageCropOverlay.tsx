@@ -12,6 +12,7 @@ import {
   resolveCropAspect,
 } from '../../../../shared/imageTools/cropMath.ts';
 import { ImageInlineSlot } from './ImageInlineSlotsContext';
+import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
 
 export interface ImageCropOverlayProps {
   open: boolean;
@@ -53,6 +54,10 @@ export const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
     setPreset('free');
     presetRef.current = 'free';
     dragRef.current = null;
+  }, [open, imageUrl]);
+
+  useEffect(() => {
+    if (!open || !imageUrl) return;
     if (initialSize && initialSize.width > 0 && initialSize.height > 0) {
       setNaturalSize(initialSize);
       return;
@@ -72,10 +77,14 @@ export const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
         }
       }
     };
+    probe.onerror = () => {
+      if (!cancelled) setNaturalSize(null);
+    };
     probe.src = imageUrl;
     return () => {
       cancelled = true;
       probe.onload = null;
+      probe.onerror = null;
     };
   }, [initialSize?.height, initialSize?.width, imageUrl, open]);
 
@@ -157,6 +166,9 @@ export const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
           role="toolbar"
           aria-label={label ? `${label} ${t('imgTool.crop.title')}` : t('imgTool.crop.title')}
           data-image-crop-toolbar="true"
+          onPointerDown={stopToolbarNativeEvent}
+          onMouseDown={stopToolbarNativeEvent}
+          onClick={(e) => e.stopPropagation()}
         >
           <button
             type="button"
@@ -202,6 +214,9 @@ export const ImageCropOverlay: React.FC<ImageCropOverlayProps> = ({
           ref={stageRef}
           className="wf-imgtool-crop-inline-stage"
           data-image-crop-overlay="true"
+          onPointerDown={stopToolbarNativeEvent}
+          onMouseDown={stopToolbarNativeEvent}
+          onClick={(e) => e.stopPropagation()}
         >
           <div className="wf-imgtool-crop-mask-layer" aria-hidden="true">
             <div className="wf-imgtool-crop-shade" style={boxStyle} />

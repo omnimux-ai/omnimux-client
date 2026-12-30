@@ -195,3 +195,91 @@ test('ImageAnnotateOverlay renders inline top-bar and overlay slots without moda
   assert.ok(Array.isArray(savedItems) && savedItems.length >= 1);
   assert.equal(savedItems[0].type, 'brush');
 });
+
+test('ImageAnnotateOverlay Escape clears active text input before inline host closes tool session', async () => {
+  activeDom = installDom();
+  const { ImageAnnotateOverlay, ImageInlineSlotsProvider, ImageNodeInlineToolHost } = await bundleComponents();
+  let closeCalls = 0;
+  const host = document.getElementById('root');
+  activeRoot = createRoot(host);
+  await act(async () => {
+    activeRoot.render(
+      React.createElement(
+        ImageInlineSlotsProvider,
+        null,
+        React.createElement(ImageNodeInlineToolHost, {
+          mode: 'annotate',
+          slot: 'overlay',
+          acceptSlotPortal: true,
+          onDismiss: () => { closeCalls += 1; },
+        }),
+        React.createElement(ImageNodeInlineToolHost, { mode: 'annotate', slot: 'top-bar', acceptSlotPortal: true }),
+        React.createElement(ImageAnnotateOverlay, {
+          open: true,
+          imageUrl: 'https://example.com/sample.png',
+          label: 'Portrait',
+          initialSize: { width: 800, height: 600 },
+          onSave: () => {},
+          onClose: () => { closeCalls += 1; },
+        }),
+      ),
+    );
+  });
+
+  // Switch to text tool and open inline input
+  const textBtn = [...host.querySelectorAll('[data-image-annotate-toolbar="true"] button')].find(
+    (b) => b.textContent?.includes('文字') || b.textContent?.toLowerCase().includes('text'),
+  );
+  assert.ok(textBtn);
+  await act(async () => { textBtn.click(); });
+
+  const board = host.querySelector('[data-image-annotate-overlay="true"]');
+  board.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300 });
+  await act(async () => {
+    const down = new window.MouseEvent('pointerdown', { bubbles: true, button: 0, buttons: 1, clientX: 50, clientY: 60 });
+    Object.defineProperty(down, 'pointerId', { value: 2 });
+    board.dispatchEvent(down);
+  });
+  assert.ok(host.querySelector('.wf-imgtool-annotate-input'));
+
+  // First Escape closes textEntry only
+  await act(async () => {
+    window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  });
+  assert.equal(host.querySelector('.wf-imgtool-annotate-input'), null);
+  assert.equal(closeCalls, 0);
+
+  // Second Escape dismisses the inline tool session
+  await act(async () => {
+    window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  });
+  assert.equal(closeCalls, 1);
+});
+
+test('ImageCropOverlay preserves preset selection when initialSize updates mid-session', async () => {
+  activeDom = installDom();
+  const { ImageCropOverlay, ImageInlineSlotsProvider, ImageNodeInlineToolHost } = await bundleComponents();
+  const host = document.getElementById('root');
+  activeRoot = createRoot(host);
+  const renderWithSize = (initialSize) => React.createElement(
+    ImageInlineSlotsProvider,
+    null,
+    React.createElement(ImageNodeInlineToolHost, { mode: 'crop', slot: 'top-bar', acceptSlotPortal: true }),
+    React.createElement(ImageNodeInlineToolHost, { mode: 'crop', slot: 'overlay', acceptSlotPortal: true }),
+    React.createElement(ImageCropOverlay, {
+      open: true,
+      imageUrl: 'https://example.com/sample.png',
+      label: 'Portrait',
+      initialSize,
+      onConfirm: () => {},
+      onClose: () => {},
+    }),
+  );
+  await act(async () => { activeRoot.render(renderWithSize(undefined)); });
+  const ratioBtn = [...host.querySelectorAll('.wf-imgtool-crop-ratios button')].find((b) => b.textContent?.trim() === '1:1');
+  assert.ok(ratioBtn);
+  await act(async () => { ratioBtn.click(); });
+  assert.equal(ratioBtn.getAttribute('aria-pressed'), 'true');
+  await act(async () => { activeRoot.render(renderWithSize({ width: 1000, height: 800 })); });
+  assert.equal(ratioBtn.getAttribute('aria-pressed'), 'true');
+});
