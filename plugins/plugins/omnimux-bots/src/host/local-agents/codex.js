@@ -29,9 +29,13 @@ export class CodexEngine {
     this.peer = undefined
     this.initPromise = undefined
     this.isProbe = deps.isProbe === true
+    this.retired = false
   }
 
   async ensurePeer(extraEnv = {}) {
+    if (this.retired) {
+      throw Object.assign(new Error(`${this.spec.name} disposed`), { code: 'LOCAL_AGENT_CLOSED' })
+    }
     if (this.peer && this.child && this.child.exitCode === null) {
       await this.initPromise
       return this.peer
@@ -42,10 +46,12 @@ export class CodexEngine {
     const env = this.isProbe
       ? probeEnv({ ...(this.spec.env ?? {}), ...extraEnv })
       : cleanEnv({ ...(this.spec.env ?? {}), ...extraEnv })
+    const useProbeGroup = this.isProbe && process.platform !== 'win32'
     const launch = launchOf(this.executable, baseArgs)
     const child = this.spawnChild(launch.file, launch.args, {
       env,
       stdio: ['pipe', 'pipe', 'pipe'],
+      detached: useProbeGroup,
       windowsHide: true,
       ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     })
@@ -57,6 +63,10 @@ export class CodexEngine {
         resolveSpawn()
       })
     })
+    if (this.retired) {
+      terminateChild(child, { processGroup: useProbeGroup, forceKillAfterMs: this.isProbe ? 1_000 : 5_000 })
+      throw Object.assign(new Error(`${this.spec.name} disposed`), { code: 'LOCAL_AGENT_CLOSED' })
+    }
     const peer = new JsonRpcPeer((msg) => {
       if (child.stdin && !child.stdin.destroyed) {
         child.stdin.write(`${JSON.stringify(msg)}\n`)
@@ -458,35 +468,46 @@ export class CodexEngine {
     )
   }
 
-  async listModels(extraEnv = {}) {
-    const peer = await this.ensurePeer(extraEnv)
-    const reply = await peer.request('model/list', {}, { timeout: INIT_TIMEOUT_MS })
-    const raw = Array.isArray(reply?.data) ? reply.data : (Array.isArray(reply?.models) ? reply.models : [])
-    return raw.filter(m => m && typeof m.id === 'string').map((m) => {
-      const efforts = Array.isArray(m.supportedReasoningEfforts)
-        ? sortEfforts(m.supportedReasoningEfforts.map((e) => {
-            const id = typeof e === 'string' ? e : (e.id ?? e.reasoningEffort)
-            const name = typeof e === 'string' ? e : (e.name ?? id)
-            return id ? { id, name, ...(e.description ? { description: e.description } : {}) } : null
-          }).filter(Boolean))
-        : []
-      return {
-        id: m.id,
-        name: typeof m.displayName === 'string' && m.displayName ? m.displayName : (m.name ?? m.id),
-        ...(typeof m.description === 'string' && m.description ? { description: m.description } : {}),
-        ...(efforts.length > 0 ? { reasoning: { efforts } } : {}),
-      }
-    })
+  async listModels(extraEnv = {}, { signal } = {}) {
+    if (this.retired || signal?.aborted) return []
+    const onAbort = () => this.dispose()
+    signal?.addEventListener('abort', onAbort, { once: true })
+    try {
+      const peer = await this.ensurePeer(extraEnv)
+      const reply = await peer.request('model/list', {}, { timeout: INIT_TIMEOUT_MS })
+      const raw = Array.isArray(reply?.data) ? reply.data : (Array.isArray(reply?.models) ? reply.models : [])
+      return raw.filter(m => m && typeof m.id === 'string').map((m) => {
+        const efforts = Array.isArray(m.supportedReasoningEfforts)
+          ? sortEfforts(m.supportedReasoningEfforts.map((e) => {
+              const id = typeof e === 'string' ? e : (e.id ?? e.reasoningEffort)
+              const name = typeof e === 'string' ? e : (e.name ?? id)
+              return id ? { id, name, ...(e.description ? { description: e.description } : {}) } : null
+            }).filter(Boolean))
+          : []
+        return {
+          id: m.id,
+          name: typeof m.displayName === 'string' && m.displayName ? m.displayName : (m.name ?? m.id),
+          ...(typeof m.description === 'string' && m.description ? { description: m.description } : {}),
+          ...(efforts.length > 0 ? { reasoning: { efforts } } : {}),
+        }
+      })
+    } finally {
+      signal?.removeEventListener('abort', onAbort)
+    }
   }
 
   dispose() {
+    this.retired = true
     for (const th of this.threads.values()) {
       th.dead = true
       th.turnId = undefined
       th.peer = undefined
     }
     if (this.child) {
-      terminateChild(this.child)
+      terminateChild(this.child, {
+        processGroup: this.isProbe && process.platform !== 'win32',
+        forceKillAfterMs: this.isProbe ? 1_000 : 5_000,
+      })
       this.child = undefined
     }
     this.peer?.close()

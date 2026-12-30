@@ -192,11 +192,16 @@ export async function waitForProcessesToExit(
     await new Promise(resolveDelay => setTimeout(resolveDelay, 100))
   }
 
+  const survivingProcs = listPosixProcesses()
+  const commandByPid = new Map(survivingProcs.map(row => [row.pid, row.command]))
   const remaining: string[] = []
   for (const pid of trackedPids) {
-    if (isPidAlive(pid)) remaining.push(`pid:${String(pid)}`)
+    if (isPidAlive(pid)) {
+      const cmd = commandByPid.get(pid)
+      remaining.push(cmd ? `pid:${String(pid)} (${cmd.slice(0, 140)})` : `pid:${String(pid)}`)
+    }
   }
-  for (const row of listPosixProcesses()) {
+  for (const row of survivingProcs) {
     if (row.pid !== process.pid && row.command.includes(sandboxRoot)) {
       remaining.push(`sandbox-pid:${String(row.pid)} (${row.command.slice(0, 120)})`)
     }

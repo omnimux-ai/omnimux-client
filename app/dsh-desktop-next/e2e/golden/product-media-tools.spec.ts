@@ -107,9 +107,22 @@ async function revealViewerTool(page: Page, callId: string): Promise<Locator> {
   return call.locator('.dshview-card')
 }
 
+async function activateToolDomain(page: Page, gateway: ScriptedGateway, domain: 'media_gen' | 'clip'): Promise<void> {
+  const raw = await useTool(page, gateway, `GOLDEN_ACTIVATE_${domain.toUpperCase()}`, {
+    id: `call_golden_activate_${domain}`,
+    name: 'omnimux_activate_tools',
+    arguments: { domains: [domain] },
+  })
+  expect(raw, `omnimux_activate_tools(${domain}) returned JSON string`).toBeTypeOf('string')
+  const parsed = JSON.parse(raw as string) as { ok?: boolean }
+  expect(parsed.ok, `omnimux_activate_tools unlocked ${domain}`).toBe(true)
+}
+
 async function assertVideoAndViewer(page: Page, gateway: ScriptedGateway, video: string): Promise<void> {
+  await activateToolDomain(page, gateway, 'media_gen')
+
   const thumbnail = join(dirname(video), 'golden-preview.png')
-  await useTool(page, gateway, 'GOLDEN_EXTRACT_THUMBNAIL', {
+  const thumbResult = await useTool(page, gateway, 'GOLDEN_EXTRACT_THUMBNAIL', {
     id: 'call_golden_thumbnail',
     name: 'video_process',
     arguments: {
@@ -118,6 +131,7 @@ async function assertVideoAndViewer(page: Page, gateway: ScriptedGateway, video:
       dest: thumbnail,
     },
   })
+  expect(JSON.stringify(thumbResult), 'video_process succeeded').not.toContain('UNKNOWN_TOOL')
   const bytes = await readFile(thumbnail)
   expect(bytes.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
 
@@ -184,6 +198,7 @@ async function saveClipTimeline(page: Page, video: string): Promise<string> {
 
 async function assertClipExport(session: GoldenElectronSession, gateway: ScriptedGateway, projectId: string): Promise<void> {
   await navigateHome(session.page)
+  await activateToolDomain(session.page, gateway, 'clip')
   const content = await useTool(session.page, gateway, 'GOLDEN_CLIP_EXPORT Export this local clip to MP4.', {
     id: 'call_golden_clip_export',
     name: 'clip_export',
