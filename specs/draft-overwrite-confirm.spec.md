@@ -70,7 +70,7 @@
 - 最小实验：先在独立 HTML 原型与真实打包组件浏览器夹具中实测亮/暗主题、`390px` 窄屏与原生 `<dialog>` 顶层交互，再跑通 `session-prefill` 单测、消费端集成测与端到端测试。
 - 原创与许可证声明：完全基于仓内既有组件与约定原创实现，未复制第三方代码或视觉资产。
 
-## 回归验证
+## 测试覆盖与兄弟入口排查
 
 - 输入范围：目标空白会话包含纯文本草稿、含行内芯片草稿、原生附件（`attachmentIds` / `imageIds`）、OmniMux 会话附件（`window.__omnimuxAttachments`）、草稿文本与新提示词完全相同、以及非 `plain` 发送锁定态（`sending` / `submitting` / `adjudicating` / `claimed`）。
 - 关键性质：默认（不传 `overwrite`）严格保护既有草稿/附件并返回 `draft-protected`；传入 `handleDraftProtected` 时不弹红错 toast 且交由 UI 确认；`取消` 零写入且不关闭抽屉；`覆盖` 在写入新附件前清理全部旧附件且支持同文读回；非 `plain` phase 在 `replace`/`overwrite` 下返回 `composer-busy` 且零副作用。
