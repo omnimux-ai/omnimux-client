@@ -91,15 +91,15 @@ This desktop release excludes five optional DSH packages for remote Office previ
 
 Upstream recommendation cards can still install official connectors. If an installation failure points to the absent Connectors tab, retry from the card or open the connector under Plugins → Beta Plugins → More.
 
-### Built-in Office skill boundary
+### Built-in Office skill and preview boundary
 
-The sole active desktop shell `dsh-desktop-next` excludes upstream Office skills and document preview native binaries (the frozen legacy `dsh-plugin-desktop` shell that retained `0.2.1-rc.3` defaults has been retired and removed):
+The sole active desktop shell `dsh-desktop-next` enables and ships DSH's built-in Office conversion preview and Office skills, keeping only the matching single-architecture native engine per package:
 
 | Desktop shell | Pinned DSH baseline | Upstream Office skills (`@deepseek-ai/dsh-skill-office`, 7 skills: `office`, `office-docx`, `office-pptx`, `office-xlsx`, `office-export-pdf`, `office-render`, `office-recalculate`) | Rationale & source of truth |
 |---|---|---|---|
-| `app/dsh-desktop-next` (sole active shell) | `0.4.0-rc.1` | **Not shipped** (disabled by default) | Installer size tradeoff: Office preview pulls `@deepseek-ai/libreoffice-kit-*` (~305 MB across dual CPU architectures). [`cordis.patch.yml`](../dsh-desktop-next/cordis.patch.yml) explicitly disables `office-kit` and `skill-office`, paired with [`runtime-file-policy.ts`](../dsh-desktop-next/scripts/runtime-file-policy.ts) excluding `@deepseek-ai/dsh-skill-office`, `@deepseek-ai/dsh-office-kit`, `@deepseek-ai/dsh-tool-office`, and `@deepseek-ai/libreoffice-kit-*` from the release payload (pinned by `dsh-desktop-next/tests/payload-exclusions.spec.ts`). |
+| `app/dsh-desktop-next` (sole active shell) | `0.4.0-rc.1` | **Shipped** (enabled, per-target engine) | Provides high-fidelity Word / PPT / Office PDF conversion preview and built-in Office skills out of the box. [`cordis.patch.yml`](../dsh-desktop-next/cordis.patch.yml) keeps `office-kit` and `skill-office` enabled; [`runtime-file-policy.ts`](../dsh-desktop-next/scripts/runtime-file-policy.ts) filters `@deepseek-ai/libreoffice-kit-*` to the target platform/CPU engine, and `prepare-pack.ts` unpacks the closure for child processes (pinned by [`payload-exclusions.spec.ts`](../dsh-desktop-next/tests/payload-exclusions.spec.ts)). Experimental `office-frame-forwarding-bundle` remains excluded. |
 
-Product plugins must never duplicate those 7 upstream Office skill slugs (enforced by `plugins/scripts/verify-skill-hygiene.mjs`). On `dsh-desktop-next`, users who need `.docx` / `.xlsx` / `.pptx` processing can rely on local scripts/tools or install community/personal skills on demand via DSH Terminal.
+Product plugins must never duplicate those 7 upstream Office skill slugs (enforced by `plugins/scripts/verify-skill-hygiene.mjs`). `src/host/index.ts` points `skill-office.pythonEnvironment` at `workspace-dependencies` when the bundled primary runtime is prepared.
 
 ## Stable updates and isolated recovery
 

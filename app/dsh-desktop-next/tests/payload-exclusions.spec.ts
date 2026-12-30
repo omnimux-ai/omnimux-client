@@ -27,11 +27,6 @@ describe('payload exclusions', () => {
     // Direct composition rows are disabled below. The payload's manifest
     // pruning and the profile's optional selections cover the other bundles.
     for (const name of [
-      '@deepseek-ai/libreoffice-kit',
-      '@deepseek-ai/libreoffice-kit-darwin-arm64',
-      '@deepseek-ai/dsh-office-kit',
-      '@deepseek-ai/dsh-tool-office',
-      '@deepseek-ai/dsh-skill-office',
       '@deepseek-ai/dsh-experimental-voice-input-bundle',
       '@deepseek-ai/dsh-experimental-speech-to-text',
       '@deepseek-ai/dsh-experimental-speech-to-text-sensevoice',
@@ -44,12 +39,16 @@ describe('payload exclusions', () => {
     }
   })
 
-  it('keeps packages the app still needs', () => {
+  it('ships built-in Office preview and keeps packages the app still needs', () => {
     for (const name of [
       'ws',
       'react',
       '@deepseek-ai/dsh-base',
       '@deepseek-ai/dsh-web-app',
+      '@deepseek-ai/dsh-office-kit',
+      '@deepseek-ai/dsh-skill-office',
+      '@deepseek-ai/libreoffice-kit',
+      '@deepseek-ai/libreoffice-kit-darwin-arm64',
       '@deepseek-ai/schemastery',
       'node-pty',
       '@img/sharp-darwin-arm64',
@@ -58,11 +57,11 @@ describe('payload exclusions', () => {
     }
   })
 
-  it('disables excluded base rows and leaves optional bundles to profile selection', () => {
+  it('keeps Office preview enabled and leaves optional bundles to profile selection', () => {
     const disabled = disabledRowIds(cordisPatch)
 
-    expect(disabled).toContain('office-kit')
-    expect(disabled).toContain('skill-office')
+    expect(disabled).not.toContain('office-kit')
+    expect(disabled).not.toContain('skill-office')
     expect(cordisPatch).not.toMatch(/^- id: (?:voice-input|agents-anywhere-bridge(?:-next)?)$/mu)
     const { dependencies, dsh: { optionalBundles } } = JSON.parse(readFileSync(join(desktopRoot, 'package.json'), 'utf8'))
     expect(dependencies).toHaveProperty('@deepseek-ai/dsh-experimental-voice-input-bundle')

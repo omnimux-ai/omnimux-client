@@ -40,19 +40,13 @@
   disabled: true
 # ── Features this release line does not ship ────────────────────────────────
 #
-# The rows below select Office in the base composition. Disable them along
-# with their payload exclusions so the Host does not resolve an absent package.
+# The rows below select features this release line does not ship.
 # Voice input and Agents Anywhere are optional bundles. The payload prunes
 # unshipped voice input from the installation manifest, and the profile opens
 # Agents Anywhere only when the user selected it.
-#
-# Office preview pulls `libreoffice-kit` (305 MB across both CPUs).
-- id: office-kit
-  name: '@deepseek-ai/dsh-office-kit'
-  disabled: true
-- id: skill-office
-  name: '@deepseek-ai/dsh-skill-office'
-  disabled: true
+# Office preview (`office-kit`) and Office skills (`skill-office`) are enabled
+# from the base composition; per-target `libreoffice-kit-*` filtering keeps
+# each platform package limited to its own engine.
 # OmniMux public user-feedback questionnaire URL injected into
 # globalThis.__DSH_CONTACT_CONFIG__ by @deepseek-ai/dsh-client-ui-settings-account.
 - id: ui-settings-account
