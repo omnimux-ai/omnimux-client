@@ -15,6 +15,7 @@ automated tests so agents detect and fix regressions before merge.
 
 ## When to Activate
 
+- Adding or changing any plugin business capability, HTTP write/action route, or domain Store/Service method (even if the task starts from UI).
 - Changing any tool schema, description, `execute()` validator, or error message.
 - Changing model catalog projection, Contract v2 aliases, default selection,
   replacement suggestions, or template model IDs.
@@ -22,7 +23,7 @@ automated tests so agents detect and fix regressions before merge.
   `@inspiration`, `@asset`, `@product`, or local session media paths.
 - Fixing a runtime failure surfaced in `pnpm tool:errors` or a live session.
 
-## Four Required Regression Checks
+## Five Required Regression Checks
 
 ### 1. Mutated Live Catalog Snapshot (Catalog Drift)
 
@@ -71,6 +72,30 @@ When triaging a real session failure:
 3. Prove revert/restore (or mutation failure) before shipping the fix.
 4. Re-check `tool:errors` after live verification to confirm zero new failures
    of that bucket.
+
+### 5. Dual-Surface Parity & Anti-Bloat Audit
+
+When adding or changing plugin business capabilities or HTTP write/action routes:
+1. Audit every plugin HTTP write/action route and domain Store operation; map
+   each to a registered `ctx.tools` tool or an explicit `ui-only` exemption
+   (with rationale >= 10 chars) in
+   `plugins/docs/contracts/plugin-route-tool-parity.json` (never add new
+   `legacy-ratchet` entries).
+2. Prefer extending existing tools or aggregating related actions behind mode
+   parameters instead of creating one tool per UI button (keep each tool schema
+   `<= 2000` serialized chars).
+3. Enforce progressive disclosure: list/search tools return compact summaries
+   (no full nested blobs or full media galleries); detail tools (`*_get`) return
+   full payloads and sanitized broken-media diagnostics.
+4. Register every vertical plugin tool in
+   `plugins/plugins/omnimux/src/tools/domains.js`,
+   `plugins/plugins/omnimux-market/src/expert-tool-domains.ts`,
+   `dsh.manifest.json`, and
+   `plugins/docs/contracts/plugin-agent-tools-inventory.md` so cold-start
+   sessions keep them lazily unloaded.
+5. Run `corepack pnpm --dir plugins run verify:tools` and
+   `node plugins/scripts/test-agent-tools.mjs --all --budget` to prove route
+   coverage, lazy-domain membership, lossless JSON, and context budget parity.
 
 ## Minimal Verification Commands
 

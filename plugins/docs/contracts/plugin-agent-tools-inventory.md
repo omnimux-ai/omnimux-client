@@ -39,6 +39,14 @@ superseded_by: null
    - **L2 (Standard Tool)**：辅助查询、多维搜索、状态拉取、统计聚合、配置探查。必须暴露 Tool。
    - **L3 (Diagnostic Tool)**：高级探针、流媒体元数据查询、内部运行诊断。按需暴露 Tool。
    - **UI-Only (Exempted)**：纯前端视口平移缩放、弹窗开闭、光标聚焦、本地高亮。**严禁暴露 Tool**，防止上下文膨胀。
+5. **HTTP 业务写路由与工具对齐台账 (`plugin-route-tool-parity.json`)**：
+   [路由与工具对齐台账](plugin-route-tool-parity.json)由 `scripts/verify-plugin-agent-tools.mjs`（`pnpm verify:tools` Dimension B）静态核验：所有插件业务写/动作 HTTP 路由必须映射到已注册 `Implemented` 工具，或显式登记为 `ui-only`（附 ≥10 字符豁免理由）。存量未审计路由暂列 `legacy-ratchet` 逐步清零，差异模式（`--base`/`--head`）严禁新增任何 `legacy-ratchet` 或未映射路由。
+6. **按需领域加载与防工具膨胀铁律**：
+   基于 DSH 原生 `agent.ctx.tools.restrict({ deny })` 与中枢 15 个惰性垂直域（`omnimux_activate_tools`），所有垂直插件工具必须同时遵守：
+   - **强制入惰性域**：同步登记进 `plugins/omnimux/src/tools/domains.js` 与 `plugins/omnimux-market/src/expert-tool-domains.ts`，禁止漏配退化为首轮常驻工具（由 `verify:tools` 强制校验）。
+   - **动作聚合**：同类操作按参数模式收口进同一工具，严禁「一按钮一工具」；单工具定义序列化上限 `2000` 字符（由 `pnpm test:agent-tools -- --budget` 守护）。
+   - **渐进式披露**：列表/搜索工具仅返回紧凑摘要（禁止每行倾倒嵌套大对象或完整图库），完整结构由 `*_get` 返回。
+   - **结构化自愈报错**：复杂嵌套字段在描述中只给精炼合法键名骨架，遇到未知键或越界参数抛出可读错误并提示合法范围，严禁静默丢弃字段。
 
 ---
 
