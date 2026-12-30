@@ -50,3 +50,21 @@ Complete Phase 3 of the video tools UI aesthetic upgrade by transforming `VideoB
   - *Falsified if*: Live browser QA shows misaligned connector offset or clipping at right/bottom viewport edges.
 - **A2**: Removing the decorative header model pill in `VideoElementReplaceModal` does not break any existing automated test.
   - *Falsified if*: `prepush:check` or existing workflow tests assert `[data-elrep-model]` or `.wf-video-reshoot-bar__model` inside `VideoElementReplaceModal`.
+
+## 回归验证
+
+### 原位配置卡连接线 1px 外延偏移
+
+- 输入范围：右侧锚定 `.wf-video-anchor-card__connector--right` 与左侧锚定 `.wf-video-anchor-card__connector--left` 样式规则，卡片与源节点间距为 `16px`。
+- 性质：连接线水平偏移量严格等于 `-16px`，不出现 `-17px` 的 1px 外延溢出。
+- 属性用例：`plugins/plugins/omnimux-workflow/tests/VideoInlineConfigCardsPolish.test.mjs`
+- 撤回后失败：在修复前运行 `node --test plugins/plugins/omnimux-workflow/tests/VideoInlineConfigCardsPolish.test.mjs`，右侧连接线规则实际为 `left: -17px;`，断言预期匹配 `left: -16px;` 失败。
+- 恢复后通过：将左右连接线偏移校准为 `-16px` 后重跑同一命令，该用例退出码为 0 并全部通过。
+
+### 视口跨越 640px 断点切换布局时丢失焦点
+
+- 输入范围：`VideoBreakdownModal` 与 `VideoElementReplaceModal` 在桌面端 `1280x800` 锚定打开并将焦点置于卡片内控件（维度按钮与描述输入框），随后视口缩放至 `500x800` 并恢复至 `1280x800`。
+- 性质：在 `anchored` 与 `centered` 之间双向切换时，外层 portal 根容器保持稳定槽位，卡片 DOM 节点不被卸载重建，当前键盘焦点始终停留在原交互控件上。
+- 属性用例：`plugins/plugins/omnimux-workflow/tests/VideoInlineConfigCardsPolish.test.mjs`
+- 撤回后失败：在修复前运行 `node --test plugins/plugins/omnimux-workflow/tests/VideoInlineConfigCardsPolish.test.mjs`，两个弹窗在 `anchored -> centered` 切换时均触发 `AssertionError: card DOM node must not remount when flipping anchored -> centered`。
+- 恢复后通过：统一两个弹窗的 `createPortal` 外层根容器后重跑同一命令，全部 3 项用例退出码为 0 并通过。
