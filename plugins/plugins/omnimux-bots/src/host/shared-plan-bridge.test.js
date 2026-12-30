@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { workspaceRegistryFixture } from '../../tests/fixtures/workspaces.mjs'
+import { registerBotRoutes } from '../../../omnimux/src/host/bot-http.js'
+import { ERROR_CODES } from '../protocol.js'
 import { createBotRuntime } from './index.js'
 
 async function setupSharedPlanFixture(t) {
@@ -189,16 +193,50 @@ test('authorized member sees assigned_to_me, ownership, deliverable, blocker and
   assert.equal(httpView.plan.stages[0].tasks.find(item => item.id === 't2').ownerName, 'Admin')
   assert.equal(httpView.plan.stages[0].tasks.find(item => item.id === 't2').assignedToMe, false)
 
-  // Clearing blocker via empty string syncs immediately
-  await goalTool.execute({ action: 'report', task_id: 't1', blocker: '' }, devCtx)
+  // Clearing deliverable and blocker via empty string syncs immediately
+  await goalTool.execute({ action: 'report', task_id: 't1', deliverable: '', blocker: '' }, devCtx)
   const afterClear = await goalTool.execute({ group: 'PlanRoom', action: 'show' }, mainCtx)
   assert.equal(afterClear.includes('Waiting for staging quota confirmation'), false)
-  assert.match(afterClear, /deliverable: src\/bridge\.js and 8 passing tests/)
+  assert.equal(afterClear.includes('src/bridge.js and 8 passing tests'), false)
+
+  // Restore deliverable/blocker, verify reviseGoal preserves them on unchanged tasks, and verify taskGoal supports them
+  await goalTool.execute({ action: 'report', task_id: 't1', status: 'reported', deliverable: 'src/bridge.js', blocker: 'pending review' }, devCtx)
+  await goalTool.execute({
+    action: 'revise',
+    reason: 'Clarify stage 2 only',
+    stages: [
+      {
+        title: 'Build',
+        acceptance: 'Code and docs ready',
+        tasks: [
+          { bot: 'Dev', task: 'Implement API bridge' },
+          { bot: 'Admin', task: 'Review architecture' },
+        ],
+      },
+      {
+        title: 'Verify',
+        acceptance: 'Regression checks pass',
+        tasks: [
+          { bot: 'Observer', task: 'Confirm rollout checklist' },
+        ],
+      },
+    ],
+  }, adminCtx)
+  const afterRevise = await runtime.groupGoals.applyGoalAction(room.id, { action: 'show' }, { actor: f.main.botId })
+  const keptDevTask = afterRevise.plan.stages[0].tasks.find(item => item.ownerName === 'Dev')
+  assert.equal(keptDevTask.status, 'reported')
+  assert.equal(keptDevTask.deliverable, 'src/bridge.js')
+  assert.equal(keptDevTask.blocker, 'pending review')
+
+  await goalTool.execute({ action: 'task', bot: 'Dev', deliverable: 'src/bridge-v2.js', blocker: 'awaiting signoff' }, adminCtx)
+  const afterAdminTask = await runtime.groupGoals.applyGoalAction(room.id, { action: 'show' }, { actor: f.main.botId })
+  assert.equal(afterAdminTask.plan.stages[0].tasks.find(item => item.ownerName === 'Dev').deliverable, 'src/bridge-v2.js')
+  assert.equal(afterAdminTask.plan.stages[0].tasks.find(item => item.ownerName === 'Dev').blocker, 'awaiting signoff')
 
   // Admin rework clears stale deliverable and blocker
   await goalTool.execute({ action: 'rework', bot: 'Dev', reason: 'Add edge-case check' }, adminCtx)
   const afterRework = await runtime.groupGoals.applyGoalAction(room.id, { action: 'show' }, { actor: f.main.botId })
-  const reworkedTask = afterRework.plan.stages[0].tasks.find(item => item.id === 't1')
+  const reworkedTask = afterRework.plan.stages[0].tasks.find(item => item.ownerName === 'Dev')
   assert.equal(reworkedTask.status, 'pending')
   assert.equal(reworkedTask.deliverable, undefined)
   assert.equal(reworkedTask.blocker, undefined)
@@ -214,14 +252,23 @@ test('member report rejects cross-member mutations, done status, unassigned memb
     title: 'Guarded Plan',
     objective: 'Test strict ownership rules',
     acceptance: 'No unauthorized edits',
-    stages: [{
-      title: 'S1',
-      acceptance: 'Done',
-      tasks: [
-        { bot: 'Dev', task: 'Task A' },
-        { bot: 'Admin', task: 'Task B' },
-      ],
-    }],
+    stages: [
+      {
+        title: 'S1',
+        acceptance: 'Done',
+        tasks: [
+          { bot: 'Dev', task: 'Task A' },
+          { bot: 'Admin', task: 'Task B' },
+        ],
+      },
+      {
+        title: 'S2',
+        acceptance: 'Verified',
+        tasks: [
+          { bot: 'Dev', task: 'Task Follow-up' },
+        ],
+      },
+    ],
   }, mainCtx)
 
   await assert.rejects(
@@ -247,6 +294,35 @@ test('member report rejects cross-member mutations, done status, unassigned memb
   await assert.rejects(
     () => goalTool.execute({ action: 'report', task_id: 't999', note: 'missing' }, devCtx),
     { code: 'not-found' },
+  )
+  // Cannot report on future stage 2 while stage 1 is active
+  await assert.rejects(
+    () => goalTool.execute({ action: 'report', stage: 2, deliverable: 'early' }, devCtx),
+    { code: 'forbidden' },
+  )
+  // Main Bot (non-member) and user calling report are pointed toward action="task"
+  await assert.rejects(
+    () => goalTool.execute({ group: 'PlanRoom', action: 'report', deliverable: 'x' }, mainCtx),
+    { code: 'forbidden', message: /action="task"/ },
+  )
+  // Deliverable / blocker bounds and non-string type guards
+  await assert.rejects(
+    () => goalTool.execute({ action: 'report', task_id: 't1', deliverable: 'x'.repeat(501) }, devCtx),
+    { code: 'invalid' },
+  )
+  await assert.rejects(
+    () => goalTool.execute({ action: 'report', task_id: 't1', blocker: 'y'.repeat(301) }, devCtx),
+    { code: 'invalid' },
+  )
+  await assert.rejects(
+    () => f.runtime.groupGoals.executeGoalAction(f.room.id, { action: 'report', task_id: 't1', deliverable: null }, { actor: f.dev.botId }),
+    { code: 'invalid' },
+  )
+  // Pass stage 1 and confirm member cannot reopen passed stage 1
+  await goalTool.execute({ action: 'pass', evidence: 'Stage 1 verified' }, f.adminCtx)
+  await assert.rejects(
+    () => goalTool.execute({ action: 'report', stage: 1, task_id: 't1', status: 'pending', blocker: 'late' }, devCtx),
+    { code: 'forbidden' },
   )
 
   // Non-admin member with multiple tasks in the same stage must specify task_id
@@ -304,10 +380,18 @@ test('separates session-scope-mismatch, forbidden without existence oracle, and 
 
   const privExisting = await catchErr(() => goalTool.execute({ group: 'PlanRoom', action: 'show' }, privCtx))
   const privMissing = await catchErr(() => goalTool.execute({ group: 'DoesNotExistRoom', action: 'show' }, privCtx))
+  const privNoGroup = await catchErr(() => goalTool.execute({ action: 'show' }, privCtx))
   const privDirect = await catchErr(() => runtime.groupGoals.executeGoalAction(room.id, { action: 'show' }, { actor: f.priv.botId }))
+  const privDirectMissing = await catchErr(() => runtime.groupGoals.executeGoalAction('nonexistent-room', { action: 'show' }, { actor: f.priv.botId }))
+  const outDirectExisting = await catchErr(() => runtime.groupGoals.executeGoalAction(room.id, { action: 'show' }, { actor: f.outsider.botId }))
+  const outDirectMissing = await catchErr(() => runtime.groupGoals.executeGoalAction('nonexistent-room', { action: 'show' }, { actor: f.outsider.botId }))
   assert.equal(privExisting?.code, 'forbidden')
   assert.deepEqual(privExisting, privMissing)
+  assert.equal(privNoGroup?.code, 'forbidden')
   assert.equal(privDirect?.code, 'forbidden')
+  assert.deepEqual(privDirect, privDirectMissing)
+  assert.equal(outDirectExisting?.code, 'forbidden')
+  assert.deepEqual(outDirectExisting, outDirectMissing)
 
   // Main Bot receives not-found for nonexistent valid group names
   await assert.rejects(
@@ -316,6 +400,7 @@ test('separates session-scope-mismatch, forbidden without existence oracle, and 
   )
 
   // Passing a session-local tree_... ID returns actionable session-scope-mismatch
+  assert.ok(ERROR_CODES.includes('session-scope-mismatch'))
   const treeGroupErr = await catchErr(() => goalTool.execute({ group: 'tree_local123', action: 'show' }, devCtx))
   assert.equal(treeGroupErr?.code, 'session-scope-mismatch')
   assert.match(treeGroupErr?.message ?? '', /session-local task tree ID/i)
@@ -325,9 +410,48 @@ test('separates session-scope-mismatch, forbidden without existence oracle, and 
   assert.equal(treeTaskErr?.code, 'session-scope-mismatch')
   assert.match(treeTaskErr?.message ?? '', /omnimux_bot_group_goal/)
 
-  const treeHttpErr = await catchErr(() => runtime.groupGoals.executeGoalAction('tree_http456', { action: 'show' }, { actor: 'user' }))
-  assert.equal(treeHttpErr?.code, 'session-scope-mismatch')
-
   const treePrivErr = await catchErr(() => goalTool.execute({ group: 'tree_priv789', action: 'show' }, privCtx))
   assert.equal(treePrivErr?.code, 'session-scope-mismatch')
+
+  // Verify real HTTP boundary maps session-scope-mismatch to HTTP 400 (never 500 internal)
+  const routes = new Map()
+  const webServer = {
+    register(spec) {
+      routes.set(`${spec.kind}:${spec.path}`, spec.handler)
+      return () => routes.delete(`${spec.kind}:${spec.path}`)
+    },
+  }
+  let internalErrors = 0
+  const unregister = registerBotRoutes(webServer, runtime, () => { internalErrors += 1 })
+  t.after(() => unregister())
+  const prefixHandler = routes.get('prefix:/omnimux/bots')
+  assert.ok(prefixHandler)
+  const req = Readable.from([Buffer.from(JSON.stringify({ action: 'show' }))])
+  req.method = 'POST'
+  req.url = '/omnimux/bots/groups/tree_http456/goal'
+  req.headers = {
+    host: '127.0.0.1:4000',
+    origin: 'http://127.0.0.1:4000',
+    'content-type': 'application/json',
+    'sec-fetch-site': 'same-origin',
+  }
+  req.socket = { encrypted: false }
+  const res = new EventEmitter()
+  res.headersSent = false
+  res.writableEnded = false
+  res.statusCode = 200
+  res.setHeader = () => {}
+  res.writeHead = (status) => {
+    res.statusCode = status
+    res.headersSent = true
+  }
+  res.end = (chunk) => {
+    res.writableEnded = true
+    res.headersSent = true
+    res.body = JSON.parse(String(chunk))
+  }
+  await prefixHandler(req, res, { principal: { kind: 'owner' } })
+  assert.equal(internalErrors, 0)
+  assert.equal(res.statusCode, 400)
+  assert.deepEqual(res.body, { ok: false, code: 'session-scope-mismatch' })
 })

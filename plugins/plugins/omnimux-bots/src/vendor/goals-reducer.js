@@ -160,7 +160,14 @@ function buildStage(goal, stage, position, previous, status) {
     status,
     tasks: stage.tasks.map((task) => {
       const kept = previous?.tasks.find(old => old.botId === task.botId && old.task === task.task)
-      return { id: `t${++goal.counter.task}`, ...task, status: kept?.status ?? 'pending' }
+      return {
+        id: `t${++goal.counter.task}`,
+        ...task,
+        status: kept?.status ?? 'pending',
+        ...(kept?.note !== undefined ? { note: kept.note } : {}),
+        ...(kept?.deliverable !== undefined ? { deliverable: kept.deliverable } : {}),
+        ...(kept?.blocker !== undefined ? { blocker: kept.blocker } : {}),
+      }
     }),
     reworks: 0,
   }
@@ -266,18 +273,16 @@ export function reviseGoal(room, input, by, memberOf, memberNames, now = Date.no
 
 const REPORT_STATUSES = new Set(['pending', 'working', 'reported'])
 
-function applyOptionalTaskText(task, field, rawValue, max) {
-  if (rawValue === undefined) return {}
-  const text = String(rawValue).trim()
-  if (text.length > max) return { error: tooLong(field, max) }
+function setValidatedTaskText(task, field, text) {
+  if (text === undefined) return
   if (text === '') delete task[field]
   else task[field] = text
-  return { text }
 }
 
 function validateOptionalTaskText(field, rawValue, max) {
   if (rawValue === undefined) return {}
-  const text = String(rawValue).trim()
+  if (typeof rawValue !== 'string') return { error: `${field} must be a string.` }
+  const text = rawValue.trim()
   if (text.length > max) return { error: tooLong(field, max) }
   return { text }
 }
@@ -318,10 +323,15 @@ export function taskGoal(room, input, by, memberOf, memberNames, now = Date.now(
     return { error: required('status, note, deliverable, or blocker', 'task') }
   }
   if (status !== undefined) task.status = status
-  applyOptionalTaskText(task, 'note', input.note, NOTE_MAX)
-  applyOptionalTaskText(task, 'deliverable', input.deliverable, DELIVERABLE_MAX)
-  applyOptionalTaskText(task, 'blocker', input.blocker, BLOCKER_MAX)
-  const eventText = noteCheck.text || deliverableCheck.text || blockerCheck.text || status || 'updated'
+  setValidatedTaskText(task, 'note', noteCheck.text)
+  setValidatedTaskText(task, 'deliverable', deliverableCheck.text)
+  setValidatedTaskText(task, 'blocker', blockerCheck.text)
+  const eventParts = [
+    noteCheck.text,
+    deliverableCheck.text ? `deliverable: ${deliverableCheck.text}` : '',
+    blockerCheck.text ? `blocker: ${blockerCheck.text}` : '',
+  ].filter(Boolean)
+  const eventText = eventParts.length > 0 ? eventParts.join(' | ') : (status || 'updated')
   touchGoal(goal, { kind: 'task', by, stage: stage.id, text: headOf(eventText, EVENT_TEXT_MAX) }, now, { keepNudges: true })
   return { goal }
 }
@@ -334,6 +344,9 @@ export function reportGoalTask(room, input, actorBotId, memberOf, now = Date.now
   const number = input.stage === undefined ? goal.current + 1 : Number(input.stage)
   const stage = Number.isInteger(number) ? goal.stages[number - 1] : undefined
   if (stage === undefined) return { code: 'not-found', error: `The goal of "${room.name}" has no stage ${number}.` }
+  if (number - 1 !== goal.current || stage.status !== 'active') {
+    return { code: 'forbidden', error: `Members can only report tasks in the current active stage (${goal.current + 1}).` }
+  }
 
   const name = String(input.bot ?? '').trim()
   if (name !== '') {
@@ -380,12 +393,15 @@ export function reportGoalTask(room, input, actorBotId, memberOf, now = Date.now
   }
 
   if (status !== undefined) task.status = status
-  applyOptionalTaskText(task, 'note', input.note, NOTE_MAX)
-  applyOptionalTaskText(task, 'deliverable', input.deliverable, DELIVERABLE_MAX)
-  applyOptionalTaskText(task, 'blocker', input.blocker, BLOCKER_MAX)
-  const eventText = blockerCheck.text
-    ? `blocker: ${blockerCheck.text}`
-    : (deliverableCheck.text ? `deliverable: ${deliverableCheck.text}` : (noteCheck.text || status || 'reported'))
+  setValidatedTaskText(task, 'note', noteCheck.text)
+  setValidatedTaskText(task, 'deliverable', deliverableCheck.text)
+  setValidatedTaskText(task, 'blocker', blockerCheck.text)
+  const eventParts = [
+    blockerCheck.text ? `blocker: ${blockerCheck.text}` : '',
+    deliverableCheck.text ? `deliverable: ${deliverableCheck.text}` : '',
+    noteCheck.text,
+  ].filter(Boolean)
+  const eventText = eventParts.length > 0 ? eventParts.join(' | ') : (status || 'reported')
   touchGoal(goal, { kind: 'task', by: actorBotId, stage: stage.id, text: headOf(eventText, EVENT_TEXT_MAX) }, now, { keepNudges: true })
   return { goal, task }
 }

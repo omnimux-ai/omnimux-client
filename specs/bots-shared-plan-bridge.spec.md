@@ -15,7 +15,8 @@
   - 收紧工具定义描述并补充 `report`、`deliverable`、`blocker`，确保保持在 2000 字符预算内。
 - `plugins/plugins/omnimux-bots/src/host/prompt.js`：在群聊规则中简短提示使用 `omnimux_bot_group_goal show/report` 同步群目标并避免传入会话本地 `tree_...` ID。
 - `plugins/plugins/omnimux-bots/dsh.manifest.json`、`plugins/docs/contracts/plugin-agent-tools-inventory.md`：同步 12 个动作与自报契约说明。
-- `plugins/plugins/omnimux-bots/src/host/shared-plan-bridge.test.js`：新增端到端与边界回归测试。
+- `plugins/plugins/omnimux-bots/src/protocol.js`、`plugins/plugins/omnimux/src/host/bot-http.js`：登记 `session-scope-mismatch` 错误码并映射为 HTTP 400。
+- `plugins/plugins/omnimux-bots/src/host/shared-plan-bridge.test.js`：新增端到端、存在性侧信道、非当前阶段拦截、字段校验与真实 HTTP 边界回归测试。
 
 ## 回归验证
 
@@ -25,5 +26,5 @@
   2. 成员无法越权修改他人任务、无分配任务或将任务设为 `done`；返工会清除旧的 `deliverable` 和 `blocker`。
   3. 非成员与隐私 Bot 对存在与不存在群聊均得到完全一致的 `forbidden`（无存在性泄漏）；主 Bot 对不存在群聊得到 `not-found`；传入 `tree_...` 返回可操作的 `session-scope-mismatch`。
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/shared-plan-bridge.test.js`
-- 撤回后失败：在 `plugins/plugins/omnimux-bots/src/vendor/goals-reducer.js` 中临时将 `reportGoalTask` 的归属校验 `if (task.botId !== actorBotId) {` 改为 `if (false) {`，运行 `node --test plugins/plugins/omnimux-bots/src/host/shared-plan-bridge.test.js` 失败（exit 1），`member report rejects cross-member mutations, done status, unassigned members, and admin verbs with forbidden` 拦截到越权修改他人任务。
-- 恢复后通过：恢复 `if (task.botId !== actorBotId) {` 后重跑同一测试通过（3/3，exit 0）。
+- 撤回后失败：逐项撤回 `goals-reducer.js` 归属校验 `if (task.botId !== actorBotId)`、当前活跃阶段校验 `if (number - 1 !== goal.current || stage.status !== 'active')`、`group-goals.js` 直调前置鉴权 `if (!canAccessBefore)`、以及 `bot-http.js` 的 `session-scope-mismatch` 状态码映射后，分别运行 `node --test plugins/plugins/omnimux-bots/src/host/shared-plan-bridge.test.js` 均失败（4 次均为 exit 1）。
+- 恢复后通过：恢复全部 4 处实现后重跑同一测试通过（3/3，exit 0）。

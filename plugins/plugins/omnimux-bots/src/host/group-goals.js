@@ -146,6 +146,7 @@ export function createGroupGoalsService(ctx, {
       lines.push(`Current stage ${goal.current + 1} "${stage.title}", done when: ${stage.acceptance}`)
       const allTasks = stage.tasks ?? []
       const myTasks = allTasks.filter(task => task.botId === member.id)
+      const otherTasks = allTasks.filter(task => task.botId !== member.id)
       if (myTasks.length === 0) lines.push('assigned_to_me: none in this stage.')
       else {
         lines.push('assigned_to_me:')
@@ -154,15 +155,17 @@ export function createGroupGoalsService(ctx, {
           lines.push(`  - ${nameOf(task.botId)}${idTag}: ${task.task} [${TASK_LABEL[task.status] ?? task.status}]${formatGoalTaskDetails(task)}`)
         }
       }
-      if (allTasks.length > 0) {
+      if (otherTasks.length > 0) {
         lines.push('Current stage tasks:')
-        for (const task of allTasks) {
+        for (const task of otherTasks) {
           const idTag = task.id ? ` (${task.id})` : ''
           lines.push(`  - ${nameOf(task.botId)}${idTag}: ${task.task} [${TASK_LABEL[task.status] ?? task.status}]${formatGoalTaskDetails(task)}`)
         }
       }
+      if (goal.status === 'active' && myTasks.length > 0) {
+        lines.push('Update only your own assigned task via omnimux_bot_group_goal action="report" (status, note, deliverable, blocker).')
+      }
     }
-    lines.push('Update only your own assigned task via omnimux_bot_group_goal action="report" (status, note, deliverable, blocker).')
     lines.push('Work only toward this. When you finish your task, end your reply with the evidence: files changed, commands run, and observed output.')
     if (goal.status === 'paused') lines.push('The goal is paused: finish only what you are doing now and start no new stage work.')
     return { lines, stage: `${stage === undefined ? count : goal.current + 1}/${count}` }
@@ -319,7 +322,19 @@ export function createGroupGoalsService(ctx, {
     let nextPrompt = ''
 
     const stateBefore = getState?.()
-    if (!Object.hasOwn(stateBefore?.rooms ?? {}, roomId) && isSessionLocalPlanId(roomId)) {
+    const rawRoomBefore = stateBefore?.rooms && Object.hasOwn(stateBefore.rooms, roomId) ? stateBefore.rooms[roomId] : undefined
+    if (!isUser) {
+      const actorBotBefore = stateBefore?.bots?.[actor]
+      const isPrivateBefore = actorBotBefore?.private === true
+      const canAccessBefore = !isPrivateBefore && (isMain?.(actor) || Boolean(rawRoomBefore && (rawRoomBefore.members ?? []).includes(actor)))
+      if (!canAccessBefore) {
+        if (isSessionLocalPlanId(roomId)) {
+          throw sessionScopeMismatchError(String(roomId).trim())
+        }
+        throw new BotError('forbidden', 'You do not have access to that group goal.')
+      }
+    }
+    if (!rawRoomBefore && isSessionLocalPlanId(roomId)) {
       throw sessionScopeMismatchError(String(roomId).trim())
     }
 
@@ -344,6 +359,9 @@ export function createGroupGoalsService(ctx, {
       }
       const of = memberOfRoom(nextRoom)
       if (action === 'report') {
+        if (isUser || (isMain?.(actor) && !(nextRoom.members ?? []).includes(actor))) {
+          throw new BotError('forbidden', 'Use action="task" to update member tasks; action="report" is for assigned group members updating their own task.')
+        }
         const reportRes = reportGoalTask(nextRoom, args, actor, of)
         if (reportRes?.error) {
           throw new BotError(reportRes.code ?? 'invalid', reportRes.error)
@@ -707,11 +725,11 @@ export function createGroupGoalsService(ctx, {
         }
         throw new BotError('not-found', `Group "${targetGroup}" was not found.`)
       }
-      if (!room) {
-        throw new BotError('invalid', 'Specify which group chat to access.')
-      }
       if (bot.private === true) {
         throw new BotError('forbidden', 'You do not have access to that group goal.')
+      }
+      if (!room) {
+        throw new BotError('invalid', 'Specify which group chat to access.')
       }
       const fromInsideTargetRoom = Boolean(owner.room?.id === room.id || owner.task?.roomId === room.id)
       const fromOwnChat = !owner.room && !owner.task
