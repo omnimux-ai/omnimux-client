@@ -6,6 +6,7 @@ import {
 } from '@omnimux/client-shared/model-contracts';
 import {
   defaultMediaChannel,
+  formatModelCapabilityDesc,
   imageParameterOptions,
   normalizeVideoDuration,
   parseCatalogToCascade,
@@ -591,25 +592,33 @@ export function MediaModelCascade({ config, open, onToggle, onPicked }) {
             className="omx-cascade-col omx-col-model"
             onMouseEnter={() => aimRef.current?.cancel('brand')}
           >
-            {(hoveredBrand?.models || []).map((m) => (
-              <button // exempt-ui01: 型号卡片按钮
-                key={m.id}
-                type="button"
-                className={`omx-model-card-tile ${hoveredModel?.id === m.id ? 'is-active' : ''}`}
-                onMouseEnter={() => handleModelHover(m)}
-                onFocus={() => { aimRef.current?.reset(); setHoveredModel(m); }}
-                onClick={() => pickChannel(hoveredBrand, m, defaultMediaChannel(m))}
-              >
-                <div className="omx-model-card-head">
-                  <span>{m.name}</span>
-                  <span className="omx-cascade-indicators">
-                    {model?.id === m.id && <CheckIcon />}
-                    {Array.isArray(m.channels) && m.channels.length > 0 && <DisclosureChevron />}
-                  </span>
-                </div>
-                <div className="omx-model-card-desc">{m.desc}</div>
-              </button>
-            ))}
+            {(hoveredBrand?.models || []).map((m) => {
+              const effectiveChannel = (m.id === model?.id && channel) ? channel : defaultMediaChannel(m);
+              const cardDesc = formatModelCapabilityDesc({
+                kind: config.mode,
+                model: m,
+                channel: effectiveChannel,
+              }) || m.desc;
+              return (
+                <button // exempt-ui01: 型号卡片按钮
+                  key={m.id}
+                  type="button"
+                  className={`omx-model-card-tile ${hoveredModel?.id === m.id ? 'is-active' : ''}`}
+                  onMouseEnter={() => handleModelHover(m)}
+                  onFocus={() => { aimRef.current?.reset(); setHoveredModel(m); }}
+                  onClick={() => pickChannel(hoveredBrand, m, defaultMediaChannel(m))}
+                >
+                  <div className="omx-model-card-head">
+                    <span>{m.name}</span>
+                    <span className="omx-cascade-indicators">
+                      {model?.id === m.id && <CheckIcon />}
+                      {Array.isArray(m.channels) && m.channels.length > 0 && <DisclosureChevron />}
+                    </span>
+                  </div>
+                  {cardDesc ? <div className="omx-model-card-desc">{cardDesc}</div> : null}
+                </button>
+              );
+            })}
           </div>
 
           <div

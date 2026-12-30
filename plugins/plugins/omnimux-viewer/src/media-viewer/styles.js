@@ -1893,7 +1893,7 @@ button.omx-slot-add:hover,
   height: 32px;
   padding: 2px;
   gap: 2px;
-  background: var(--dsw-alias-bg-layer-2);
+  background: var(--dsw-alias-bg-layer-1);
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 999px;
   display: flex;
@@ -1925,17 +1925,17 @@ button.omx-slot-add:hover,
   cursor: pointer;
 }
 
+.omx-mode-pill:not(.is-active):not(:disabled):hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
 .omx-mode-pill.is-active {
   background: var(--dsw-alias-bg-layer-2);
-  border-color: var(--dsw-alias-border-l3);
+  border-color: var(--dsw-alias-label-primary);
   color: var(--dsw-alias-label-primary);
   font-weight: 500;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); /* exempt-ui03: 激活态分段胶囊微阴影 */
-}
-
-.omx-mode-pill.is-readonly {
-  cursor: default;
-  opacity: 0.85;
 }
 
 .omx-choice-tile-grid {
@@ -1962,11 +1962,28 @@ button.omx-slot-add:hover,
               color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 
+.omx-choice-tile:not(.is-active):not(:disabled):hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  border-color: var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-primary);
+}
+
 .omx-choice-tile.is-active {
   background: var(--dsw-alias-interactive-bg-active);
   border-color: var(--dsw-alias-label-primary);
   color: var(--dsw-alias-label-primary);
   font-weight: 500;
+}
+
+.omx-mode-pill.is-readonly,
+.omx-choice-tile.is-readonly {
+  cursor: default;
+  opacity: 0.85;
+}
+
+.omx-mode-pill.is-active.is-readonly,
+.omx-choice-tile.is-active.is-readonly {
+  border-color: var(--dsw-alias-border-l3);
 }
 
 .omx-duration-auto-btn {
@@ -2935,6 +2952,7 @@ button.omx-slot-add:hover,
   .omx-model-card-tile,
   .omx-version-row,
   .omx-mode-pill,
+  .omx-choice-tile,
   .omx-ratio-card,
   .omx-send-cta-btn,
   .omx-external-mode-btn,

@@ -12,7 +12,7 @@ models:
     label: Seedance 2.0 Fast
     family: bytedance
     badge: 快速
-    subtitle: 480p/720p · 4–15s · 有声
+    subtitle: 480p/720p / 4–15s
     aliases:
       - seedance-2.0-fast
     routing:
@@ -239,7 +239,7 @@ models:
     label: Seedance 2.0 Mini
     family: bytedance
     badge: 成本向
-    subtitle: 480p/720p · 4–15s · 有声
+    subtitle: 480p/720p / 4–15s
     aliases:
       - seedance-2.0-mini
     routing:
@@ -462,7 +462,7 @@ models:
     label: Seedance 2.5
     family: bytedance
     badge: 旗舰
-    subtitle: 480p–1080p · 4–30s/自动 · 有声
+    subtitle: 480p–1080p / 4–30s 自动
     aliases:
       - seedance-2.5
     routing:
@@ -899,7 +899,7 @@ models:
   - id: seedance-2-0
     label: Seedance 2.0
     family: bytedance
-    subtitle: 480p/720p/1080p/4k · 4–15s · 有声
+    subtitle: 480p–4k / 4–15s
     aliases:
       - seedance-2.0
     routing:

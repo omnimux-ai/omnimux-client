@@ -12,7 +12,13 @@ import { submitDirectMediaGeneration } from './direct-submit.js';
 import { indexSessionEventEntries, resolveMediaLineage } from './session-lineage.js';
 import { estimateMediaPoints } from './media-cost.js';
 import { operationsOf } from './media-slot.js';
-import { parseCatalogToCascade, videoParameterOptions } from './MediaViewerComposerData.js';
+import {
+  formatModelCapabilityDesc,
+  parseCatalogToCascade,
+  sanitizeCascadeCopy,
+  videoParameterOptions,
+} from './MediaViewerComposerData.js';
+import { MEDIA_VIEWER_CSS } from './styles.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -433,4 +439,128 @@ test('sound-tiered video pricing survives parseCatalogToCascade -> estimateMedia
     dom.window.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('模型卡片文案对齐当前线路能力且剔除中点分隔符与无效有声标记', () => {
+  assert.equal(sanitizeCascadeCopy('官方原生专线 · 按秒计费'), '官方原生专线 / 按秒计费');
+  assert.equal(sanitizeCascadeCopy('标准版 1K · 高分档依渠道'), '标准版 1K / 高分档依渠道');
+  assert.equal(sanitizeCascadeCopy('  ·  480p  ·  '), '480p');
+  assert.equal(sanitizeCascadeCopy(''), '');
+  assert.equal(sanitizeCascadeCopy(null), '');
+
+  const catalog = {
+    image: [
+      {
+        id: 'legacy-img',
+        label: 'Legacy Image',
+        family: 'openai',
+        subtitle: '标准版 1K · 高分档依渠道',
+        operations: [{ id: 'text_to_image', label: '文生图', listed: true, output: { type: 'image' }, inputs: [] }],
+        channelGroups: [{ id: 'default', label: '标准版', badge: '基础清晰度 · 异步出图', default: true, enabled: true }],
+      },
+    ],
+    video: [
+      {
+        id: 'seedance-2-5',
+        label: 'Seedance 2.5',
+        family: 'bytedance',
+        subtitle: '480p–1080p · 4–30s/自动 · 有声',
+        parameters: {
+          resolution: { options: [{ value: '480p', label: '480p' }, { value: '720p', label: '720p' }, { value: '1080p', label: '1080p' }], defaultValue: '720p' },
+          duration: { min: 5, max: 30, step: 1, defaultValue: 5 },
+        },
+        operations: [{ id: 'text_to_video', label: '文生视频', listed: true, output: { type: 'video' }, inputs: [] }],
+        channelGroups: [
+          {
+            id: 'std-720',
+            label: '标准版',
+            badge: '官方原生专线 · 按秒计费',
+            default: true,
+            enabled: true,
+            constraints: { parameters: { resolution: { fixed: '720p' } } },
+          },
+          {
+            id: 'sound-1080',
+            label: '有声档',
+            badge: '按秒计费',
+            enabled: true,
+            effectiveOperations: [
+              {
+                operationId: 'text_to_video',
+                parameters: {
+                  resolution: { options: [{ value: '1080p', label: '1080p' }], defaultValue: '1080p' },
+                  duration: { min: 4, max: 15, step: 1, defaultValue: 5 },
+                  sound: { supported: true, defaultValue: true },
+                },
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'muse-vid-2',
+        label: 'Muse Video 2.0',
+        family: 'muse',
+        operations: [{ id: 'text_to_video', label: '文生视频', listed: true, output: { type: 'video' }, inputs: [] }],
+        channelGroups: [
+          {
+            id: 'default',
+            label: '标准版',
+            default: true,
+            enabled: true,
+            effectiveOperations: [
+              {
+                operationId: 'text_to_video',
+                parameters: {
+                  resolution: { options: [{ value: '720p', label: '720p' }], defaultValue: '720p' },
+                  duration: { min: 4, max: 30, step: 1, defaultValue: 5 },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const imgCascade = parseCatalogToCascade(catalog.image, 'image');
+  assert.equal(imgCascade[0].models[0].desc, '标准版 1K / 高分档依渠道');
+  assert.equal(imgCascade[0].models[0].channels[0].tag, '基础清晰度 / 异步出图');
+
+  const vidCascade = parseCatalogToCascade(catalog.video, 'video');
+  const seedance = vidCascade.flatMap((b) => b.models).find((m) => m.id === 'seedance-2-5');
+  assert.ok(seedance);
+  assert.equal(seedance.desc, '720p / 5–30s');
+  assert.equal(seedance.desc.includes('·'), false);
+  assert.equal(seedance.desc.includes('有声'), false);
+  assert.equal(seedance.channels[0].tag, '官方原生专线 / 按秒计费');
+  assert.equal(
+    formatModelCapabilityDesc({ kind: 'video', model: seedance, channel: seedance.channels[1] }),
+    '1080p / 4–15s / 有声',
+  );
+
+  const muse = vidCascade.flatMap((b) => b.models).find((m) => m.id === 'muse-vid-2');
+  assert.ok(muse);
+  assert.equal(muse.desc, '720p / 4–30s');
+});
+
+test('参数面板分段胶囊与选择磁贴选中态边框对比度统一，单值只读保留柔和灰框', () => {
+  const ruleBody = (selector) => {
+    const start = MEDIA_VIEWER_CSS.indexOf(selector);
+    assert.notEqual(start, -1, `缺少选择器 ${selector}`);
+    const open = MEDIA_VIEWER_CSS.indexOf('{', start);
+    const close = MEDIA_VIEWER_CSS.indexOf('}', open);
+    return MEDIA_VIEWER_CSS.slice(open + 1, close);
+  };
+
+  assert.match(ruleBody('.omx-mode-track {'), /background:\s*var\(--dsw-alias-bg-layer-1\);/);
+  const pillActive = ruleBody('.omx-mode-pill.is-active {');
+  assert.match(pillActive, /background:\s*var\(--dsw-alias-bg-layer-2\);/);
+  assert.match(pillActive, /border-color:\s*var\(--dsw-alias-label-primary\);/);
+
+  const tileActive = ruleBody('.omx-choice-tile.is-active {');
+  assert.match(tileActive, /border-color:\s*var\(--dsw-alias-label-primary\);/);
+
+  const readonlyActive = ruleBody('.omx-mode-pill.is-active.is-readonly,');
+  assert.match(readonlyActive, /border-color:\s*var\(--dsw-alias-border-l3\);/);
 });

@@ -41,14 +41,133 @@ const VIDEO_OP_LABELS = Object.freeze({
   edit: '视频编辑',
 });
 
+const RESOLUTION_RANK = Object.freeze({
+  '360p': 1,
+  '480p': 2,
+  '540p': 3,
+  '720p': 4,
+  '768p': 5,
+  '1080p': 6,
+  '1k': 6,
+  '1.5k': 7,
+  '2k': 8,
+  '4k': 9,
+});
+
+function resolutionSortKey(label) {
+  const key = String(label || '').trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(RESOLUTION_RANK, key) ? RESOLUTION_RANK[key] : Number.POSITIVE_INFINITY;
+}
+
+/**
+ * Strip middot separators from legacy catalog subtitles/badges for UI display.
+ *
+ * @param {unknown} text
+ * @returns {string}
+ */
+export function sanitizeCascadeCopy(text) {
+  if (typeof text !== 'string') return '';
+  return text
+    .replace(/\s*·\s*/g, ' / ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^(?:\/\s*)+|(?:\s*\/)+$/g, '')
+    .trim();
+}
+
+function inferCatalogItemKind(item, channels, explicitKind) {
+  if (explicitKind === 'image' || explicitKind === 'video') return explicitKind;
+  if (item?.effectiveVideoVersion !== undefined) return 'video';
+  if ((channels || []).some((ch) => Array.isArray(ch?.effectiveOperations) && ch.effectiveOperations.length > 0)) {
+    return 'video';
+  }
+  const ops = Array.isArray(item?.operations) ? item.operations : [];
+  if (ops.some((op) => op?.output?.type === 'video' || /video|first_frame|first_last_frame/i.test(String(op?.id || '')))) {
+    return 'video';
+  }
+  return 'image';
+}
+
+/**
+ * Derive model card capability copy from the projected active/default line contract
+ * so video cards never display stale static middots or unsupported `有声` flags.
+ *
+ * @param {{ kind?: string, model?: object, channel?: object }} [input]
+ * @returns {string}
+ */
+export function formatModelCapabilityDesc({ kind, model, channel } = {}) {
+  const fallback = sanitizeCascadeCopy(
+    model?.raw?.subtitle || model?.subtitle || model?.raw?.badge || model?.badge || '',
+  );
+  const resolvedKind = kind
+    || ((Array.isArray(channel?.effectiveOperations) || model?.effectiveVideoVersion !== undefined) ? 'video' : undefined);
+
+  if (resolvedKind !== 'video') {
+    return fallback;
+  }
+
+  const projected = projectMediaParameterDomains({
+    kind: 'video',
+    model,
+    channel,
+  });
+
+  const parts = [];
+  const resOptions = projected.resolution?.options || [];
+  if (resOptions.length === 1) {
+    const single = String(resOptions[0].label || resOptions[0].value || '').trim();
+    if (single) parts.push(single);
+  } else if (resOptions.length >= 2) {
+    const labels = resOptions
+      .map((opt) => String(opt.label || opt.value || '').trim())
+      .filter(Boolean);
+    const ranked = labels.map((label, index) => ({ label, index, rank: resolutionSortKey(label) }));
+    const allRanked = ranked.every((entry) => Number.isFinite(entry.rank));
+    if (allRanked) {
+      ranked.sort((a, b) => a.rank - b.rank || a.index - b.index);
+      const first = ranked[0].label;
+      const last = ranked[ranked.length - 1].label;
+      parts.push(first === last ? first : `${first}–${last}`);
+    } else if (labels.length > 0) {
+      parts.push(labels.join('/'));
+    }
+  }
+
+  const dur = projected.duration;
+  if (dur && dur.declared !== false) {
+    let durText = '';
+    if (Array.isArray(dur.options) && dur.options.length > 0) {
+      const nums = dur.options
+        .map((opt) => (typeof opt === 'object' && opt !== null ? Number(opt.value) : Number(opt)))
+        .filter((val) => Number.isFinite(val) && val > 0)
+        .sort((a, b) => a - b);
+      if (nums.length === 1) durText = `${nums[0]}s`;
+      else if (nums.length >= 2) durText = nums[0] === nums[nums.length - 1] ? `${nums[0]}s` : `${nums[0]}–${nums[nums.length - 1]}s`;
+    } else if (Number.isFinite(dur.min) && Number.isFinite(dur.max)) {
+      durText = dur.min === dur.max ? `${dur.min}s` : `${dur.min}–${dur.max}s`;
+    }
+    if (dur.autoSupported) {
+      durText = durText ? `${durText} 自动` : '自动';
+    }
+    if (durText) parts.push(durText);
+  }
+
+  if (projected.sound?.supported === true) {
+    parts.push('有声');
+  }
+
+  return parts.length > 0 ? parts.join(' / ') : fallback;
+}
+
 /**
  * 将中枢原生列表转换为级联数据结构 (Brand -> Model -> Channel)，
  * 完整保留结构化报价 `pricing` 与分组视频 `effectiveOperations`。
  *
  * @param {Array<object>} rawList
+ * @param {'image' | 'video'} [kind]
  * @returns {Array<{ brandId: string, brandName: string, models: Array<object> }>}
  */
-export function parseCatalogToCascade(rawList = []) {
+export function parseCatalogToCascade(rawList = [], kind) {
   const brandMap = new Map();
 
   for (const item of rawList || []) {
@@ -95,7 +214,7 @@ export function parseCatalogToCascade(rawList = []) {
           const numeric = Number(raw);
           return Number.isFinite(numeric) && numeric >= 0 ? numeric : null;
         })(),
-        tag: ch.badge || '',
+        tag: sanitizeCascadeCopy(ch.badge || ''),
         billing: formatBillingLabel(sanitizedPricing?.billingMode ?? ch.pricing?.billingMode) || '按条计费',
         ratio: ch.pricing?.discountRate && ch.pricing.discountRate > 1 ? `×${ch.pricing.discountRate.toFixed(2)}` : '',
         discount: ch.pricing?.discountRate && ch.pricing.discountRate < 1 ? `${Math.round(ch.pricing.discountRate * 10)} 折` : '',
@@ -113,14 +232,21 @@ export function parseCatalogToCascade(rawList = []) {
       });
     }
 
-    brandEntry.models.push({
+    const modelEntry = {
       id: item.id,
       name: item.label || item.id,
-      desc: item.subtitle || item.badge || '',
+      desc: '',
       ...(item.effectiveVideoVersion !== undefined ? { effectiveVideoVersion: item.effectiveVideoVersion } : {}),
       raw: item,
       channels,
+    };
+    const defaultCh = defaultMediaChannel(modelEntry);
+    modelEntry.desc = formatModelCapabilityDesc({
+      kind: inferCatalogItemKind(item, channels, kind),
+      model: modelEntry,
+      channel: defaultCh,
     });
+    brandEntry.models.push(modelEntry);
   }
 
   return Array.from(brandMap.values());
