@@ -76,7 +76,8 @@ const START_TASK_RECEIPT_ID_RE = /^Started background task ".*"\s+\(([^()\s]+)\)
 function parseBotToolReceiptId(toolName, resultJson, resultText) {
   if (toolName === 'omnimux_bot_create') {
     if (resultJson?.botId ?? resultJson?.id) return String(resultJson.botId ?? resultJson.id)
-    const match = CREATE_RECEIPT_ID_RE.exec(String(resultText ?? '').trim())
+    const firstLine = String(resultText ?? '').split(/\r?\n/, 1)[0].trim()
+    const match = CREATE_RECEIPT_ID_RE.exec(firstLine)
     return match?.[1]
   }
   if (toolName === 'omnimux_bot_start_task') {

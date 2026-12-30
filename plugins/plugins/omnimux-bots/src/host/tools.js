@@ -3,6 +3,7 @@ import { registerBotTool } from './tool-admission.js'
 import { AVATAR_ACCESSORIES, AVATAR_EYES, AVATAR_OUTFITS, AVATAR_VARIANTS } from '../avatar.js'
 import { cleanExtraDirs, cleanWorkDir } from './folders.js'
 import { formatPendingQuestionsSection, sliceSafe } from './delivery.js'
+import { formatBotDetailBlock, formatBotMutationReceipt } from './bot-readback.js'
 import { BotError } from './state.js'
 
 function hasForbiddenBotMutation(args) {
@@ -43,17 +44,21 @@ export function mountBotTeamTools(ctx, {
     return Boolean(owner && roster.isMain(owner.bot.id))
   }
 
+  const botActivityStatus = (bot) => {
+    const live = ctx.agents?.get?.(bot.sessionId)
+    const activeJobCount = runningJobs?.(bot.sessionId)?.length ?? 0
+    return live?.status === 'running'
+      ? 'running'
+      : (activeJobCount > 0 ? 'running (background job)' : 'idle')
+  }
+
   const formatBotLine = (bot, selfId, state) => {
     if (bot.private === true && bot.id !== selfId) {
       return `- ${bot.name} (id: ${bot.id}${bot.role ? `, role: ${bot.role}` : ''}, private Bot, closed to other Bots)`
     }
     const secName = (state.sections ?? []).find(s => s.id === bot.sectionId)?.name
     const model = bot.appliedModel ?? bot.model
-    const live = ctx.agents?.get?.(bot.sessionId)
-    const activeJobCount = runningJobs?.(bot.sessionId)?.length ?? 0
-    const status = live?.status === 'running'
-      ? 'running'
-      : (activeJobCount > 0 ? 'running (background job)' : 'idle')
+    const status = botActivityStatus(bot)
     const tags = [
       `id: ${bot.id}`,
       bot.role ? `role: ${bot.role}` : '',
@@ -89,11 +94,19 @@ export function mountBotTeamTools(ctx, {
       const allBots = Object.values(state.bots ?? {})
       if (allBots.length === 0) return 'No Bots yet.'
 
-      let filtered = allBots
-      if (typeof args?.bot === 'string' && args.bot.trim() !== '') {
+      const isSingleLookup = typeof args?.bot === 'string' && args.bot.trim() !== ''
+      if (isSingleLookup) {
         const target = roster.resolveBotRef(args.bot.trim())
-        filtered = [target]
-      } else if (args?.include_hidden !== true) {
+        return formatBotDetailBlock(target, state, {
+          isMain: roster.isMain(target.id),
+          status: botActivityStatus(target),
+          selfId: owner.bot.id,
+          viewerIsMain: roster.isMain(owner.bot.id),
+        })
+      }
+
+      let filtered = allBots
+      if (args?.include_hidden !== true) {
         filtered = allBots.filter(b => b.hidden !== true || b.id === owner.bot.id || roster.isMain(b.id))
       }
 
@@ -197,7 +210,10 @@ export function mountBotTeamTools(ctx, {
         ...(typeof args.avatar === 'string' && args.avatar.trim() !== '' ? { avatar: args.avatar } : {}),
         createdBy: owner.bot.id,
       }, { actor: owner.bot.id })
-      return `Created ${bot.name} (${bot.id})${bot.workDir ? ` working in ${bot.workDir}` : ''}.`
+      return formatBotMutationReceipt('Created', bot, getState(), {
+        isMain: roster.isMain(bot.id),
+        briefSent: typeof args.brief === 'string' && args.brief.trim() !== '',
+      })
     },
   })
 
@@ -289,7 +305,10 @@ export function mountBotTeamTools(ctx, {
         ? `\nMemory note: ${updated.name} still has ${memCount} private memory ${memCount === 1 ? 'entry' : 'entries'} from before this change; memory tidy will audit them against the new profile.`
         : ''
 
-      return `Updated ${updated.name} (${updated.id}).${memNote}`
+      return formatBotMutationReceipt('Updated', updated, getState(), {
+        isMain: roster.isMain(updated.id),
+        extraLines: memNote ? [memNote.trimStart()] : [],
+      })
     },
   })
 

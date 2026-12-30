@@ -392,14 +392,14 @@ superseded_by: null
 | 保存协作任务的反问答复，按目标工单实际状态返回执行中、排队、待核验、失败或仍在等待等反馈 | 调度视图 → 回复追问 / `coordination.sqlite` | `omnimux_bot_answer_work` | L1 | `Implemented` | 否 |
 | 取消正在执行或等待中的协作委派链并在必要时通知等待方 | 调度视图 → 取消协作 / `POST /omnimux/bots/works/:workId/cancel` | `omnimux_bot_cancel_work` | L1 | `Implemented` | 否 |
 | 向团队成员投递零唤醒静默便签（仅在目标下次真实唤醒首步附带） | 调度视图 → 静默便签 / `coordination.sqlite` | `omnimux_bot_note` | L1 | `Implemented` | 否 |
-| 列出团队全部 Bot（隐私 Bot 对他人脱敏占位）、实时状态、分组与可见群聊 | Bots 列表 / `GET /omnimux/bots/state` | `omnimux_bot_list` | L2 | `Implemented` | 否 |
-| 仅主 Bot 可用：创建新 Bot（名称、角色、指令、可选模型/思考强度、剪影头像编码、目录与开场简报；省略头像时自动生成） | 新建 Bot / `POST /omnimux/bots/bots` | `omnimux_bot_create` | L1 | `Implemented` | 否 (外部目录走审批) |
-| 修改自身或（主 Bot）非隐私 Bot 的名称、角色、颜色、剪影头像、指令、模型、思考强度与目录 | Bot 设置与编辑 / `PATCH /omnimux/bots/bots/:id` | `omnimux_bot_update` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 列出团队全部 Bot（隐私 Bot 对他人脱敏占位）、实时状态、分组与可见群聊；指定 `bot` 时返回完整配置、所属群聊与未截断岗位指令 | Bots 列表 / `GET /omnimux/bots/state`、`GET /omnimux/bots/bots/:id` | `omnimux_bot_list` | L2 | `Implemented` | 否 |
+| 仅主 Bot 可用：创建新 Bot（名称、角色、指令、可选模型/思考强度、剪影头像编码、目录与开场简报；省略头像时自动生成）并返回已生效配置摘要 | 新建 Bot / `POST /omnimux/bots/bots` | `omnimux_bot_create` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 修改自身或（主 Bot）非隐私 Bot 的名称、角色、颜色、剪影头像、指令、模型、思考强度与目录并返回已生效配置摘要 | Bot 设置与编辑 / `PATCH /omnimux/bots/bots/:id` | `omnimux_bot_update` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 仅主 Bot 可用：立即中止目标非隐私 Bot 的运行回合或后台任务并静默记录原因 | 停止 Bot / `POST /omnimux/bots/bots/:id/stop` | `omnimux_bot_stop` | L1 | `Implemented` | 否 |
 | 查询可用于 Bot 的模型清单（含本地 CLI 引擎与思考强度档位） | 模型选择器 / `GET /omnimux/bots/models` | `omnimux_bot_list_models` | L2 | `Implemented` | 否 |
 | 仅主 Bot 可用：按精确 ID 删除一个空白侧栏分组（不移动或删除条目） | 侧栏分组清理 | `omnimux_bot_delete_section` | L1 | `Implemented` | 否 (仅删除空分组，不移动或删除条目) |
-| 仅主 Bot 可用：新建 2 至 12 名非隐私成员群聊，配置管理员、回复模式、公告与工作目录 | 新建群聊 / `POST /omnimux/bots/groups` | `omnimux_bot_group_create` | L1 | `Implemented` | 否 (外部目录走审批) |
-| 主 Bot 或群管理员可用：修改群聊名称、成员、管理员、回复策略与公告（目录与分组仅主 Bot 可改） | 群聊设置 / `PATCH /omnimux/bots/groups/:id` | `omnimux_bot_group_update` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 仅主 Bot 可用：新建 2 至 12 名非隐私成员群聊，配置管理员、回复模式、公告与工作目录并返回完整成员名映射与配置回执 | 新建群聊 / `POST /omnimux/bots/groups` | `omnimux_bot_group_create` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 主 Bot 或群管理员可用：修改群聊名称、成员、管理员、回复策略与公告（目录与分组仅主 Bot 可改）并返回完整成员名映射与配置回执 | 群聊设置 / `PATCH /omnimux/bots/groups/:id` | `omnimux_bot_group_update` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 仅主 Bot 可用：永久删除群聊并清理账本记录与进行中的成员回合 | 删除群聊确认框 / `DELETE /omnimux/bots/groups/:id` | `omnimux_bot_group_delete` | L1 | `Implemented` | 是 (`confirm: true`) |
 | 向群聊投递请求、邀请或只读通知，可传 `request_id` 复查同一次发送。请求模式可附 `report_back` 取得群结算回执 | 群聊输入框 / `POST /omnimux/bots/groups/:id/post`（可选 `requestId`） | `omnimux_bot_group_post` | L1 | `Implemented` | 否 |
 | 按消息序号、向上翻页游标或关键词查询群聊账本历史消息 | 群聊记录与检索 / `GET /omnimux/bots/groups/:id/rows` | `omnimux_bot_group_read` | L2 | `Implemented` | 否 |

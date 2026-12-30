@@ -1,8 +1,27 @@
 import { NOT_HANDLED, decodePathParam } from './params.js'
+import { buildBotProfileProjection } from '../bot-readback.js'
+import { BotError } from '../state.js'
 
 export async function handleRosterGet({ cleanSubpath, query, snapshot, services }) {
-  const { runtimeConfig } = services
+  const { runtimeConfig, roster } = services
   if (cleanSubpath === 'state') return snapshot()
+  const botGetMatch = /^bots\/([^/]+)$/.exec(cleanSubpath)
+  if (botGetMatch) {
+    const rawRef = decodePathParam(botGetMatch[1])
+    const state = snapshot()
+    const bots = Array.isArray(state.bots) ? state.bots : Object.values(state.bots ?? {})
+    const bot = bots.find(entry => entry && entry.id === rawRef)
+      ?? bots.find(entry => entry && entry.name === rawRef)
+    if (!bot) throw new BotError('not-found', `Bot "${rawRef}" not found.`)
+    const mainIds = Array.isArray(state.mainBotIds) ? state.mainBotIds : []
+    const isMain = typeof roster?.isMain === 'function' ? roster.isMain(bot.id) : mainIds.includes(bot.id)
+    return {
+      bot: buildBotProfileProjection(bot, state, {
+        isMain,
+        includeFullInstructions: true,
+      }),
+    }
+  }
   if (cleanSubpath === 'models') {
     return {
       models: await runtimeConfig.listSelectableModels({
