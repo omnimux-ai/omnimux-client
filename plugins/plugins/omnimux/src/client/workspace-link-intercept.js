@@ -8,6 +8,7 @@
  */
 
 import { currentSessionId, getWorkbenchSidebarRight, hostDocument, hostWindow } from './workbench/host-adapter.js'
+import { getReplaceablePreviewTabId as defaultGetReplaceablePreviewTabId } from './workbench/preview-slot.js'
 
 const KNOWN_EXACT_FILES = new Set([
   'makefile',
@@ -217,8 +218,9 @@ function isPlainLeftClick(event) {
  * @param {Document | null | undefined} [doc]
  * @param {{
  *   selfOrigin?: string,
- *   getSidebarRight?: () => { openResource?: (address: string) => void } | null | undefined,
+ *   getSidebarRight?: () => { openResource?: (address: string, options?: { replaceTab?: string }) => void } | null | undefined,
  *   getSessionId?: () => string | undefined,
+ *   getReplaceablePreviewTabId?: (sessionId: string, opts?: { sidebarRight?: object | null, doc?: Document | null }) => string | undefined,
  * }} [deps]
  * @returns {() => void} idempotent disposer
  */
@@ -234,6 +236,9 @@ export function installWorkspaceLinkIntercept(doc = hostDocument(), deps = {}) {
   const getSessionId = typeof deps.getSessionId === 'function'
     ? deps.getSessionId
     : () => currentSessionId()
+  const getReplaceableTab = typeof deps.getReplaceablePreviewTabId === 'function'
+    ? deps.getReplaceablePreviewTabId
+    : defaultGetReplaceablePreviewTabId
 
   const onClick = (event) => {
     if (!event || event.defaultPrevented || !isPlainLeftClick(event)) return
@@ -259,7 +264,13 @@ export function installWorkspaceLinkIntercept(doc = hostDocument(), deps = {}) {
     event.preventDefault?.()
     event.stopPropagation?.()
     try {
-      sidebarRight.openResource(buildSessionFileResourceAddress(sessionId, relPath))
+      const address = buildSessionFileResourceAddress(sessionId, relPath)
+      const replaceTab = getReplaceableTab(sessionId, { sidebarRight, doc })
+      if (replaceTab) {
+        sidebarRight.openResource(address, { replaceTab })
+      } else {
+        sidebarRight.openResource(address)
+      }
     } catch (error) {
       console.debug('[omnimux-workspace-link] openResource failed:', relPath, error)
     }

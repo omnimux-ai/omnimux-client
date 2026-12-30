@@ -26,6 +26,8 @@ export const SIDEBAR_ARCHIVE_ID = 'omnimux-viewer/sidebar-archive'
 export const SIDEBAR_SQLITE_ID = 'omnimux-viewer/sidebar-sqlite'
 export const SIDEBAR_FONT_ID = 'omnimux-viewer/sidebar-font'
 export const SIDEBAR_EDITOR_ID = 'omnimux-viewer/sidebar-editor'
+export const SIDEBAR_PIN_ACTION_ID = 'omnimux-viewer/sidebar-pin-action'
+export const SIDEBAR_PIN_MENU_ITEM_ID = 'omnimux-viewer/sidebar-pin-menu-item'
 export const SIDEBAR_EDIT_ACTION_ID = 'omnimux-viewer/sidebar-edit-action'
 export const SIDEBAR_UNPREVIEWABLE_ID = 'omnimux-viewer/sidebar-unpreviewable-note'
 
@@ -36,6 +38,8 @@ export interface SidebarStageComponents {
   readonly SidebarSqliteBody?: ComponentType<any>
   readonly SidebarFontBody?: ComponentType<any>
   readonly SidebarTextEditorBody?: ComponentType<any>
+  readonly SidebarPreviewPinAction?: ComponentType<any>
+  readonly SidebarPreviewPinMenuItem?: ComponentType<any>
   readonly SidebarEditHeaderAction?: ComponentType<any>
   readonly SidebarUnpreviewableNote?: ComponentType<any>
 }
@@ -195,6 +199,26 @@ export function registerSidebarDocumentExtensions(
     key: SIDEBAR_VIDEO_ID,
     locale: options.namespace,
   }, LazyVideoAction)))
+
+  const LazyPinAction = options.makeLazy('SidebarPreviewPinAction')
+  disposers.push(slots.inject('sidebar.right.tab.document.actions', () => slots.register({
+    name: 'sidebar.right.tab.document.actions',
+    id: SIDEBAR_PIN_ACTION_ID,
+    order: 40,
+    label: () => t('sidebar.pinTab'),
+    locale: options.namespace,
+    inject: (sessionId: string) => ({ sessionId }),
+  }, (props: Record<string, unknown>) => createElement(LazyPinAction, props))))
+
+  const LazyPinMenuItem = options.makeLazy('SidebarPreviewPinMenuItem')
+  disposers.push(slots.inject('sidebar.right.tab.menu.item', () => slots.register({
+    name: 'sidebar.right.tab.menu.item',
+    id: SIDEBAR_PIN_MENU_ITEM_ID,
+    order: 40,
+    label: () => t('sidebar.pinMenuPin'),
+    locale: options.namespace,
+    inject: (sessionId: string) => ({ sessionId }),
+  }, (props: Record<string, unknown>) => createElement(LazyPinMenuItem, props))))
 
   const LazyEditHeader = options.makeLazy('SidebarEditHeaderAction')
   disposers.push(slots.inject('sidebar.right.tab.document.actions', () => slots.register({

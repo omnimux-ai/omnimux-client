@@ -494,6 +494,36 @@ const SIDEBAR_SHEET = `
   background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2));
   color: var(--dsw-alias-label-primary);
 }
+.omxsv-headerBtnActive {
+  background: var(--dsw-alias-state-business-tertiary, var(--dsw-alias-bg-layer-3));
+  color: var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary));
+  border-color: var(--dsw-alias-brand-primary);
+  font-weight: 600;
+}
+.omxsv-headerBtnActive:hover {
+  background: var(--dsw-alias-state-business-tertiary, var(--dsw-alias-bg-layer-3));
+  color: var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary));
+}
+.omxsv-menuItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 10px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.omxsv-menuItem:hover {
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2));
+}
 
 .omxsv-unpreviewableNote {
   max-width: 360px;

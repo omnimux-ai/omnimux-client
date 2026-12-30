@@ -20,10 +20,12 @@ import {
 } from './address.ts'
 import { parseDelimited, serializeDelimited, type ParsedDelimitedTable } from './csv.ts'
 import type { SidebarDocumentContent } from './SidebarMediaView.tsx'
+import { resolveDocumentTabContext } from './SidebarPreviewPinAction.tsx'
 
 export interface SidebarEditorBodyProps {
   readonly resourceAddress: string
   readonly content: SidebarDocumentContent
+  readonly ownerTabId?: string
   readonly t: (key: string) => string
 }
 
@@ -112,7 +114,7 @@ function renderSafeMarkdownBlocks(text: string): ReactNode[] {
   return nodes
 }
 
-export function SidebarTextEditorBody({ resourceAddress, content, t }: SidebarEditorBodyProps): ReactNode {
+export function SidebarTextEditorBody({ resourceAddress, content, ownerTabId, t }: SidebarEditorBodyProps): ReactNode {
   const parsed = useMemo(() => parseSidebarFileAddress(resourceAddress), [resourceAddress])
   const filePath = parsed?.path ?? ''
   const isMd = isMarkdownPath(filePath)
@@ -134,9 +136,19 @@ export function SidebarTextEditorBody({ resourceAddress, content, t }: SidebarEd
   const [csvTable, setCsvTable] = useState<ParsedDelimitedTable | null>(null)
   const [csvError, setCsvError] = useState<string | null>(null)
 
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const revision = content.kind === 'renderer' ? (content.revision ?? 0) : 0
   const cbRef = useRef({ loaded: content.loaded, failed: content.failed, t })
   cbRef.current = { loaded: content.loaded, failed: content.failed, t }
+
+  const autoPinCurrentTab = useCallback(() => {
+    const resolved = resolveDocumentTabContext(rootRef.current, parsed?.sessionId, ownerTabId)
+    if (!resolved.sessionId || !resolved.tabId) return
+    const wb = typeof window !== 'undefined'
+      ? (window as { __omnimuxWorkbench?: { pinPreviewTab?: (sid: string, tid: string) => boolean } }).__omnimuxWorkbench
+      : undefined
+    wb?.pinPreviewTab?.(resolved.sessionId, resolved.tabId)
+  }, [parsed?.sessionId, ownerTabId])
 
   const dirty = draft !== originalText
 
@@ -222,6 +234,7 @@ export function SidebarTextEditorBody({ resourceAddress, content, t }: SidebarEd
 
   const performSave = useCallback(async (force: boolean) => {
     if (!parsed || !writable || saving) return
+    autoPinCurrentTab()
     setSaving(true)
     setSaveNotice(null)
     try {
@@ -261,7 +274,7 @@ export function SidebarTextEditorBody({ resourceAddress, content, t }: SidebarEd
     } finally {
       setSaving(false)
     }
-  }, [parsed, writable, saving, draft, baseHash, t])
+  }, [parsed, writable, saving, draft, baseHash, t, autoPinCurrentTab])
 
   const handleTextareaKeyDown = useCallback((e: KeyboardEvent<HTMLTextAreaElement>) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
@@ -271,19 +284,23 @@ export function SidebarTextEditorBody({ resourceAddress, content, t }: SidebarEd
     }
     if (e.key === 'Tab') {
       e.preventDefault()
+      autoPinCurrentTab()
       const el = e.currentTarget
       const start = el.selectionStart
       const end = el.selectionEnd
       const next = `${draft.slice(0, start)}  ${draft.slice(end)}`
       setDraft(next)
-      requestAnimationFrame(() => {
-        el.selectionStart = start + 2
-        el.selectionEnd = start + 2
-      })
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          el.selectionStart = start + 2
+          el.selectionEnd = start + 2
+        })
+      }
     }
-  }, [draft, performSave])
+  }, [draft, performSave, autoPinCurrentTab])
 
   const updateCsvCell = useCallback((rIdx: number, cIdx: number, value: string) => {
+    autoPinCurrentTab()
     setCsvTable((prev) => {
       if (!prev) return prev
       const rows = prev.rows.map((row, r) => (r === rIdx ? row.map((cell, c) => (c === cIdx ? value : cell)) : row))
@@ -291,9 +308,10 @@ export function SidebarTextEditorBody({ resourceAddress, content, t }: SidebarEd
       setDraft(serializeDelimited(updated))
       return updated
     })
-  }, [])
+  }, [autoPinCurrentTab])
 
   const addCsvRow = useCallback(() => {
+    autoPinCurrentTab()
     setCsvTable((prev) => {
       if (!prev) return prev
       const cols = prev.rows[0]?.length ?? 1
@@ -302,9 +320,10 @@ export function SidebarTextEditorBody({ resourceAddress, content, t }: SidebarEd
       setDraft(serializeDelimited(updated))
       return updated
     })
-  }, [])
+  }, [autoPinCurrentTab])
 
   const addCsvCol = useCallback(() => {
+    autoPinCurrentTab()
     setCsvTable((prev) => {
       if (!prev) return prev
       const rows = prev.rows.map((row, r) => [...row, r === 0 ? `col_${row.length + 1}` : ''])
@@ -312,9 +331,10 @@ export function SidebarTextEditorBody({ resourceAddress, content, t }: SidebarEd
       setDraft(serializeDelimited(updated))
       return updated
     })
-  }, [])
+  }, [autoPinCurrentTab])
 
   const deleteCsvRow = useCallback((rIdx: number) => {
+    autoPinCurrentTab()
     setCsvTable((prev) => {
       if (!prev || prev.rows.length <= 1) return prev
       const rows = prev.rows.filter((_row, r) => r !== rIdx)
@@ -322,7 +342,7 @@ export function SidebarTextEditorBody({ resourceAddress, content, t }: SidebarEd
       setDraft(serializeDelimited(updated))
       return updated
     })
-  }, [])
+  }, [autoPinCurrentTab])
 
   const lineNumbers = useMemo(() => {
     const count = Math.max(1, draft.split('\n').length)
@@ -343,7 +363,7 @@ export function SidebarTextEditorBody({ resourceAddress, content, t }: SidebarEd
   }
 
   return (
-    <div className="omxsv-root" data-omxsv-kind="editor" data-omxsv-dirty={dirty ? 'true' : 'false'}>
+    <div ref={rootRef} className="omxsv-root" data-omxsv-kind="editor" data-omxsv-dirty={dirty ? 'true' : 'false'}>
       <div className="omxsv-toolbar">
         {dirty && <span className="omxsv-dirtyDot" title={t('sidebar.editorDirty')} />}
         {isMd && (
@@ -497,7 +517,7 @@ export function SidebarTextEditorBody({ resourceAddress, content, t }: SidebarEd
                 readOnly={!writable}
                 spellCheck={false}
                 data-omxsv-editor-textarea="true"
-                onChange={e => { setDraft(e.target.value); setSaveNotice(null) }}
+                onChange={e => { autoPinCurrentTab(); setDraft(e.target.value); setSaveNotice(null) }}
                 onKeyDown={handleTextareaKeyDown}
               />
             </div>
@@ -522,6 +542,8 @@ export interface SidebarEditHeaderActionProps {
 
 export function SidebarEditHeaderAction({ absolutePath, hostId, sessionId, t }: SidebarEditHeaderActionProps): ReactNode {
   const [open, setOpen] = useState(false)
+  const [ownerTabId, setOwnerTabId] = useState<string | undefined>(undefined)
+  const btnRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
     if (!open) return undefined
@@ -563,14 +585,28 @@ export function SidebarEditHeaderAction({ absolutePath, hostId, sessionId, t }: 
             {t('action.close')}
           </button>
         </div>
-        <SidebarTextEditorBody resourceAddress={resourceAddress} content={{ kind: 'renderer', revision: 1 }} t={t} />
+        <SidebarTextEditorBody resourceAddress={resourceAddress} content={{ kind: 'renderer', revision: 1 }} ownerTabId={ownerTabId} t={t} />
       </div>
     </div>
   ) : null
 
   return (
     <>
-      <button type="button" className="omxsv-headerBtn" data-omxsv-open-editor="true" onClick={() => setOpen(true)}>
+      <button
+        ref={btnRef}
+        type="button"
+        className="omxsv-headerBtn"
+        data-omxsv-open-editor="true"
+        onClick={() => {
+          const resolved = resolveDocumentTabContext(btnRef.current, resolvedSessionId)
+          setOwnerTabId(resolved.tabId)
+          if (resolved.sessionId && resolved.tabId && typeof window !== 'undefined') {
+            const wb = (window as { __omnimuxWorkbench?: { pinPreviewTab?: (sid: string, tid: string) => boolean } }).__omnimuxWorkbench
+            wb?.pinPreviewTab?.(resolved.sessionId, resolved.tabId)
+          }
+          setOpen(true)
+        }}
+      >
         {t('sidebar.editorOpen')}
       </button>
       {overlay && typeof document !== 'undefined' && document.body ? createPortal(overlay, document.body) : overlay}

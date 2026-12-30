@@ -4,4 +4,5 @@ export { FullscreenImagePreview } from '../media-viewer/FullscreenImagePreview.j
 export { SidebarMediaBody, SidebarVideoAction } from '../sidebar/SidebarMediaView.tsx'
 export { SidebarArchiveBody, SidebarSqliteBody, SidebarFontBody } from '../sidebar/SidebarInspectors.tsx'
 export { SidebarTextEditorBody, SidebarEditHeaderAction } from '../sidebar/SidebarTextEditor.tsx'
+export { SidebarPreviewPinAction, SidebarPreviewPinMenuItem } from '../sidebar/SidebarPreviewPinAction.tsx'
 export { SidebarUnpreviewableNote } from '../sidebar/SidebarUnpreviewableNote.tsx'

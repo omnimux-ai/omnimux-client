@@ -83,6 +83,7 @@ export type ViewerKey =
   | 'sidebar.unpreviewable.label' | 'sidebar.unpreviewable.executable'
   | 'sidebar.unpreviewable.diskImage' | 'sidebar.unpreviewable.design'
   | 'sidebar.unpreviewable.iwork' | 'sidebar.unpreviewable.fontLegacy'
+  | 'sidebar.pinTab' | 'sidebar.pinnedTab' | 'sidebar.pinMenuPin' | 'sidebar.pinMenuUnpin'
 
 /** Simplified Chinese copy. */
 export const zh: Record<ViewerKey, string> = {
@@ -274,6 +275,10 @@ export const zh: Record<ViewerKey, string> = {
   'sidebar.unpreviewable.design': '专有设计稿文件不支持直接预览，请使用对应设计软件打开',
   'sidebar.unpreviewable.iwork': '苹果办公文档格式暂不支持内嵌预览，请使用对应应用打开',
   'sidebar.unpreviewable.fontLegacy': '该旧版字体格式不支持浏览器直接渲染',
+  'sidebar.pinTab': '固定标签',
+  'sidebar.pinnedTab': '已固定',
+  'sidebar.pinMenuPin': '固定此标签',
+  'sidebar.pinMenuUnpin': '取消固定',
 }
 
 /** English copy. */
@@ -466,4 +471,8 @@ export const en: Record<ViewerKey, string> = {
   'sidebar.unpreviewable.design': 'Proprietary design files require their native editor.',
   'sidebar.unpreviewable.iwork': 'Apple iWork documents are not supported inline. Open with the native app.',
   'sidebar.unpreviewable.fontLegacy': 'Legacy font format is not supported by the browser renderer.',
+  'sidebar.pinTab': 'Pin Tab',
+  'sidebar.pinnedTab': 'Pinned',
+  'sidebar.pinMenuPin': 'Pin Tab',
+  'sidebar.pinMenuUnpin': 'Unpin Tab',
 }
