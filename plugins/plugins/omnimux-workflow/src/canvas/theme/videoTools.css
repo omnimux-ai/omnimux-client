@@ -1513,7 +1513,7 @@
 }
 
 .wf-video-anchor-card__connector--right {
-  left: -17px;
+  left: -16px;
 }
 
 .wf-video-anchor-card__connector--right::before {
@@ -1521,7 +1521,7 @@
 }
 
 .wf-video-anchor-card__connector--left {
-  right: -17px;
+  right: -16px;
 }
 
 .wf-video-anchor-card__connector--left::before {

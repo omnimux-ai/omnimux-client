@@ -217,33 +217,19 @@ export const VideoBreakdownModal: React.FC<VideoBreakdownModalProps> = ({
     </div>
   );
 
-  if (isAnchored) {
-    return createPortal(
-      <div
-        className="wf-video-anchor-shell nodrag nowheel nopan"
-        style={{ left: placement.left, top: placement.top }}
-      >
-        <span
-          className={`wf-video-anchor-card__connector wf-video-anchor-card__connector--${placement.side}`}
-          style={{ top: placement.connectorOffsetY }}
-          aria-hidden="true"
-        />
-        {cardNode}
-      </div>,
-      document.body,
-    );
-  }
-
   return createPortal(
     <div
-      className="wf-video-anchor-backdrop nodrag nowheel nopan"
-      role="presentation"
-      onPointerDown={stopToolbarNativeEvent}
-      onMouseDown={(event) => {
+      className={isAnchored
+        ? 'wf-video-anchor-shell nodrag nowheel nopan'
+        : 'wf-video-anchor-backdrop nodrag nowheel nopan'}
+      role={isAnchored ? undefined : 'presentation'}
+      style={isAnchored ? { left: placement.left, top: placement.top } : undefined}
+      onPointerDown={isAnchored ? undefined : stopToolbarNativeEvent}
+      onMouseDown={isAnchored ? undefined : (event) => {
         stopToolbarNativeEvent(event);
         backdropMouseDownRef.current = event.button === 0 && event.target === event.currentTarget;
       }}
-      onClick={(event) => {
+      onClick={isAnchored ? undefined : (event) => {
         event.stopPropagation();
         const startedOnBackdrop = backdropMouseDownRef.current;
         backdropMouseDownRef.current = false;
@@ -252,6 +238,13 @@ export const VideoBreakdownModal: React.FC<VideoBreakdownModalProps> = ({
         }
       }}
     >
+      {isAnchored ? (
+        <span
+          className={`wf-video-anchor-card__connector wf-video-anchor-card__connector--${placement.side}`}
+          style={{ top: placement.connectorOffsetY }}
+          aria-hidden="true"
+        />
+      ) : null}
       {cardNode}
     </div>,
     document.body,

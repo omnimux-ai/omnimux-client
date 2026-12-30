@@ -324,33 +324,19 @@ export const VideoElementReplaceModal: React.FC<VideoElementReplaceModalProps> =
     </div>
   );
 
-  if (isAnchored) {
-    return createPortal(
-      <div
-        className="wf-video-anchor-shell nodrag nowheel nopan"
-        style={{ left: placement.left, top: placement.top }}
-      >
-        <span
-          className={`wf-video-anchor-card__connector wf-video-anchor-card__connector--${placement.side}`}
-          style={{ top: placement.connectorOffsetY }}
-          aria-hidden="true"
-        />
-        {cardNode}
-      </div>,
-      document.body,
-    );
-  }
-
   return createPortal(
     <div
-      className="wf-video-anchor-backdrop nodrag nowheel nopan"
-      role="presentation"
-      onPointerDown={stopToolbarNativeEvent}
-      onMouseDown={(e) => {
+      className={isAnchored
+        ? 'wf-video-anchor-shell nodrag nowheel nopan'
+        : 'wf-video-anchor-backdrop nodrag nowheel nopan'}
+      role={isAnchored ? undefined : 'presentation'}
+      style={isAnchored ? { left: placement.left, top: placement.top } : undefined}
+      onPointerDown={isAnchored ? undefined : stopToolbarNativeEvent}
+      onMouseDown={isAnchored ? undefined : (e) => {
         stopToolbarNativeEvent(e);
         backdropMouseDownRef.current = e.button === 0 && e.target === e.currentTarget;
       }}
-      onClick={(e) => {
+      onClick={isAnchored ? undefined : (e) => {
         e.stopPropagation();
         const startedOnBackdrop = backdropMouseDownRef.current;
         backdropMouseDownRef.current = false;
@@ -359,6 +345,13 @@ export const VideoElementReplaceModal: React.FC<VideoElementReplaceModalProps> =
         }
       }}
     >
+      {isAnchored ? (
+        <span
+          className={`wf-video-anchor-card__connector wf-video-anchor-card__connector--${placement.side}`}
+          style={{ top: placement.connectorOffsetY }}
+          aria-hidden="true"
+        />
+      ) : null}
       {cardNode}
     </div>,
     document.body,
