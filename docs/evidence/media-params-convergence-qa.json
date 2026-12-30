@@ -50,6 +50,15 @@
     "modelContractAndBundleGates": "pass (26/26 tests)",
     "omnimuxWorkflowParamTests": "201/201 pass"
   },
+  "independentReview": {
+    "verdict": "PASS",
+    "headSha": "0bbb87343f2ef5af0c1f91f5b5026f272e4c9c86",
+    "round1FindingsResolved": [
+      "P1-1: sanitizePricingTiers preserves boolean and finite numeric tiers[].when dimensions",
+      "P1-2: grouped video useEffect/params scope to effectiveVariant.parameters and updateVideoParam uses videoOptions.operationId",
+      "P2: pricing-estimate unitUsd fallback, projection fixed-silent/duration/caseInsensitive fixes, readonly useQualityTiles guard, handleSwitchMode channelRef, choice-tile ellipsis"
+    ]
+  },
   "untested": [
     "Pre-existing omnimux-viewer test:e2e suites that fail on baseline (missing local historical report JSONs, missing mountFullscreenPreviewHost export, Modal/Tooltip export mismatch in dsh-client-ui-primitives@0.4.0-rc.1, and 3054 browser space cleanup assertion) were not modified.",
     "Live authenticated gateway generation calls against production endpoints were not executed in this offline worktree QA.",

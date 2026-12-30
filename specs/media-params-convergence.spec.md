@@ -121,3 +121,29 @@
 - `plugins/plugins/omnimux-viewer/src/media-viewer/gpt-image-gateway-3071.e2e.test.js` :: `image channel switch retains ratio and narrows standard resolution/batch without widening`
 - `plugins/plugins/omnimux-viewer/src/media-viewer/ux-overhaul-viewer.test.js` :: `MediaViewerComposer eliminates Show-Dont-Tell notices & fake @ mention text, rejects local A/V early, and keeps per-second video cost hidden`
 - `plugins/plugins/omnimux-viewer/src/media-viewer/media-config-controls.e2e.test.js` :: `Step 5: MediaConfigControls.jsx 文案白名单与 DOM 结构契约`
+
+## 回归验证
+
+### 阶梯报价布尔 sound 维度清洗
+
+- 输入范围：含布尔 `sound: false` / `sound: true` 维度条件的按秒视频阶梯 `pricing.tiers` 报价（10s 时长）。
+- 性质：`sanitizeGenerationPricing` 保留布尔与有限数值维度键，后续 `estimateChannelMediaCost` 命中唯一分档并返回精确积分（12 与 8），不退化为区间。
+- 属性用例：`plugins/packages/client-shared/test/model-contracts-params-pricing.test.mjs`
+- 撤回后失败：内存撤回 `sanitizePricingTiers` 对 `boolean`/`number` 的保留分支后运行 `node --test plugins/packages/client-shared/test/model-contracts-params-pricing.test.mjs`，5 通过 1 失败（`preserves boolean and numeric tier dimensions in sanitizeGenerationPricing for sound-tiered video quotes` 失败）。
+- 恢复后通过：恢复同一代码后执行同一命令，6/6 通过，退出码为 0。
+
+### 分组视频多变体切换回弹与未声明字段泄漏
+
+- 输入范围：同一 `video_multi_ref` 操作下变体 A 声明 `720p`、`sound: { supported: true, defaultValue: true }` 与 `outputFormat: ['mp4']`，变体 B 仅声明 `1080p` 与 `duration: 4..10`（不含 `sound` 与 `outputFormat`）。
+- 性质：从变体 A 切换至 `1080p` 后状态保持在变体 B，不得重新注入 `hasSound` 或 `outputFormat`，也不得因 `videoOperationId` 与 `videoOptions.operationId` 不一致而回弹至 `720p`。
+- 属性用例：`plugins/plugins/omnimux-viewer/src/media-viewer/media-params-convergence.test.js`
+- 撤回后失败：修改 `updateVideoParam` 为未归一的 `videoOperationId` 并从并集域回填时，运行 `omnimux-viewer` 单测报 `AssertionError [ERR_ASSERTION]: 切换至无 sound/outputFormat 的 1080p 变体后不得回弹至 720p ('720p' !== '1080p')`。
+- 恢复后通过：恢复 `videoOptions.operationId ?? videoOperationId` 与 `effectiveVariant.parameters` 作用域守卫后重跑 `omnimux-viewer` 全部单测，384 通过 0 失败（2 项因未装 LibreOffice 跳过）。
+
+### 分组视频固定静音匹配顺序依赖与失效时长合并
+
+- 输入范围：同一操作下包含固定静音 `{ supported: false, fixed: false }` 与 `duration: { supported: false }` 的变体 A，以及 `caseInsensitive: true` 且 `duration.options: [5, 10]` 的变体 B，分别按 `[A, B]` 与 `[B, A]` 传入。
+- 性质：变体匹配结果与传入顺序无关，合并后的 `outputFormat` 按大小写不敏感去重且不继承 `supported: false` 污染有效时长域，`computeDurationDomain({ supported: false, options: [5] })` 返回 `declared: false`。
+- 属性用例：`plugins/packages/generation-capabilities/test/projection.test.mjs`
+- 撤回后失败：修复前 `valueFitsDefinition` 对 `{ supported: false, fixed: false }` 返回 `false`，导致 `[A, B]` 与 `[B, A]` 顺序匹配结果不一致，`mergeDurationDefinitions` 保留 `supported: false`，且 `MP4`/`mp4` 未去重。
+- 恢复后通过：补全上述三处契约处理并重建 `generation-core.js` 后，运行 `@omnimux/generation-capabilities` 测试全部通过（19/19 联合回归用例全绿，退出码 0）。
