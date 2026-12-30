@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { resolveCloudflareApiBaseUrl } from './cf-purge-cache.mjs'
+import { downloadRemoteChannelSnapshot } from './r2-dist-sync.mjs'
 import { generateEd25519KeyPair, signManifestBytes, verifyManifestBytes } from './sign-release-manifest.mjs'
 
 const script = fileURLToPath(new URL('./r2-dist-sync.mjs', import.meta.url))
@@ -832,4 +833,31 @@ test('rejects non-official non-loopback CLOUDFLARE_API_BASE_URL in r2-dist-sync 
     () => resolveCloudflareApiBaseUrl('http://127.0.0.1:8080/v1'),
     /pathname must be \/client\/v4/,
   )
+})
+
+test('downloadRemoteChannelSnapshot rejects invalid channel or targetVersion before issuing HTTP requests', async () => {
+  let called = 0
+  const spyFetch = async () => {
+    called += 1
+    return new Response('should not run', { status: 500 })
+  }
+  await assert.rejects(
+    () => downloadRemoteChannelSnapshot({
+      channel: '../evil',
+      targetVersion: '2.0.44',
+      baseUrl: 'http://127.0.0.1:8080',
+      fetchImpl: spyFetch,
+    }),
+    /invalid channel/,
+  )
+  await assert.rejects(
+    () => downloadRemoteChannelSnapshot({
+      channel: 'stable',
+      targetVersion: '../2.0.44',
+      baseUrl: 'http://127.0.0.1:8080',
+      fetchImpl: spyFetch,
+    }),
+    /not a canonical SemVer version/,
+  )
+  assert.equal(called, 0)
 })

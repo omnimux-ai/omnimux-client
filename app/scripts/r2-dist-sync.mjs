@@ -490,8 +490,12 @@ export async function planSnapshotArchive({ channel, baseUrl = CDN_BASE_URL, fet
  */
 export async function downloadRemoteChannelSnapshot({ channel, targetVersion, baseUrl = CDN_BASE_URL, fetchImpl = fetch }) {
   if (!channel) throw new Error('--channel is required for remote snapshot download')
+  if (channel !== 'stable' && channel !== 'beta' && channel !== 'next') {
+    throw new Error(`invalid channel ${JSON.stringify(channel)}; expected stable, beta, or next`)
+  }
   if (!targetVersion) throw new Error('--target-version is required for remote snapshot download')
   const normalizedTarget = targetVersion.replace(/^v/u, '')
+  parseVersion(normalizedTarget)
   const origin = baseUrl.replace(/\/$/u, '')
   const prefix = snapshotKeyPrefix(channel, normalizedTarget)
   const bust = String(Date.now())
@@ -513,9 +517,14 @@ export async function downloadRemoteChannelSnapshot({ channel, targetVersion, ba
     throw new Error(`archived snapshot not found at ${origin}/${prefix}/${channel}.json`)
   }
   const tempDir = mkdtempSync(join(tmpdir(), 'omnimux-remote-snap-'))
-  writeFileSync(join(tempDir, `${channel}.json`), rawV2)
-  if (rawSig) writeFileSync(join(tempDir, `${channel}.json.sig`), rawSig)
-  if (rawV1) writeFileSync(join(tempDir, `version-${channel}.json`), rawV1)
+  try {
+    writeFileSync(join(tempDir, `${channel}.json`), rawV2)
+    if (rawSig) writeFileSync(join(tempDir, `${channel}.json.sig`), rawSig)
+    if (rawV1) writeFileSync(join(tempDir, `version-${channel}.json`), rawV1)
+  } catch (error) {
+    rmSync(tempDir, { recursive: true, force: true })
+    throw error
+  }
   return {
     snapshotDir: tempDir,
     prefix,
