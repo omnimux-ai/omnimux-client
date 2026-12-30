@@ -9,7 +9,7 @@ import { workspaceRegistryFixture } from '../../../tests/fixtures/workspaces.mjs
 import { fileURLToPath } from 'node:url'
 import { createLocalAgentAdapter } from './adapter.js'
 import { createContextRuntime } from '../context-runtime.js'
-import { AcpEngine, extractStdioBridgePath, hasExplicitExternalServer, ownToolCall } from './acp.js'
+import { AcpEngine, extractStdioBridgePath, hasExplicitExternalServer, ownToolCall, parseModelListing } from './acp.js'
 import { cleanEnv, codexConfigSkipsOpenAiAuth, findExecutable, probeEnv, probeSignIn, refreshSearchDirs, scanBuiltInEngines } from './discover.js'
 import { ClaudeEngine } from './claude.js'
 import { CodexEngine } from './codex.js'
@@ -1524,6 +1524,129 @@ test('readAttachmentBytes rejects symlink, guarded data dir, oversized, and non-
     () => localSvc.readAttachmentBytes({ attachmentId: 'att-svg', path: spoofSvg }),
     { code: 'invalid' },
   )
+})
+
+test('Phase 1 ACP engines catalog, calibrated overrides, Hermes versionArgs, and local-dsh-cli refusal guard', async (t) => {
+  const { binDir, homeDir, dshHome } = makeFakeWorkspace(t)
+  const expectedNew = [
+    { id: 'local-opencode2', cmd: 'opencode2', args: ['acp'], env: { OPENCODE_CLIENT: 'acp', OPENCODE_ENABLE_QUESTION_TOOL: 'false' }, railOrder: 11 },
+    { id: 'local-omp', cmd: 'omp', args: ['acp'], env: { PI_NO_PTY: '1' }, railOrder: 6 },
+    { id: 'local-hermes', cmd: 'hermes', args: ['acp'], versionArgs: ['acp', '--version'], railOrder: 9 },
+    { id: 'local-mimo-code', cmd: 'mimo', args: ['acp'], env: { MIMOCODE_ENABLE_QUESTION_TOOL: 'false' }, modelsArgs: ['models', '--verbose'], railOrder: 17 },
+    { id: 'local-dsh-cli', cmd: 'dsh', args: ['acp'], refusedVersionIsAnotherProgram: true, railOrder: 26 },
+  ]
+  const engineEntries = new Map(Object.entries(ENGINES))
+  for (const item of expectedNew) {
+    const spec = engineEntries.get(item.id)
+    assert.ok(spec, `Missing ENGINES[${item.id}]`)
+    assert.equal(spec.kind, 'acp')
+    assert.equal(spec.cmd, item.cmd)
+    assert.deepEqual(spec.args, item.args)
+    assert.equal(spec.railOrder, item.railOrder)
+    assert.ok(Array.isArray(spec.permissionModes) && spec.permissionModes.length > 0)
+    if (item.env) assert.deepEqual(spec.env, item.env)
+    if (item.versionArgs) assert.deepEqual(spec.versionArgs, item.versionArgs)
+    if (item.modelsArgs) assert.deepEqual(spec.modelsArgs, item.modelsArgs)
+    if (item.refusedVersionIsAnotherProgram) assert.equal(spec.refusedVersionIsAnotherProgram, true)
+  }
+
+  assert.deepEqual(ENGINES['local-auggie'].permissionModes, [])
+  assert.ok(ENGINES['local-codebuddy'].cmds.includes('cbc'))
+  assert.deepEqual(ENGINES['local-qoder'].modelsArgs, ['--list-models'])
+  assert.deepEqual(ENGINES['local-opencode'].env, { OPENCODE_CLIENT: 'acp', OPENCODE_ENABLE_QUESTION_TOOL: 'false' })
+  assert.equal(ENGINES['local-opencode'].railOrder, 5)
+
+  const hermesPath = join(binDir, 'hermes')
+  const dshPath = join(binDir, 'dsh')
+  writeFileSync(hermesPath, '#!/bin/sh\necho "hermes acp 0.9.1"\n', { mode: 0o755 })
+  writeFileSync(dshPath, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  chmodSync(hermesPath, 0o755)
+  chmodSync(dshPath, 0o755)
+
+  const seenArgs = []
+  let dshOk = false
+  const localSvc = installLocalAgents({
+    ctx: new Context(),
+    home: dshHome,
+    state: structuredClone(INITIAL_STATE),
+    warn: () => {},
+  }, {
+    homeDir,
+    searchDirs: [binDir],
+    platform: 'darwin',
+    runCommand: async (file, args) => {
+      seenArgs.push({ file, args })
+      if (file.endsWith('/hermes')) {
+        return { ok: true, code: 0, stdout: 'hermes 0.9.1\n', stderr: '' }
+      }
+      if (file.endsWith('/dsh')) {
+        return dshOk
+          ? { ok: true, code: 0, stdout: 'dsh 0.4.0\n', stderr: '' }
+          : { ok: false, code: 1, stdout: '', stderr: 'unknown option --version' }
+      }
+      return { ok: false, code: 1, stdout: '', stderr: '' }
+    },
+  })
+  t.after(() => localSvc.dispose())
+
+  const first = await localSvc.scan({ probe: true })
+  const hermesCall = seenArgs.find(c => c.file.endsWith('/hermes'))
+  assert.deepEqual(hermesCall?.args, ['acp', '--version'])
+  const hermesEntry = first.builtIn.find(e => e.id === 'local-hermes')
+  assert.equal(hermesEntry.available, true)
+  assert.equal(hermesEntry.railOrder, 9)
+  assert.deepEqual(hermesEntry.permissionModes, ['read-only', 'ask', 'workspace-write', 'danger-full-access'])
+
+  const dshBad = first.builtIn.find(e => e.id === 'local-dsh-cli')
+  assert.equal(dshBad.available, false, 'unrelated dsh binary failing --version must not be marked available')
+  assert.equal(dshBad.versionRefused, true)
+  assert.equal(dshBad.executable, undefined)
+
+  // Cached non-probe scan preserves refusal state until binary changes
+  const cached = await localSvc.scan({ probe: false })
+  const dshCached = cached.builtIn.find(e => e.id === 'local-dsh-cli')
+  assert.equal(dshCached.available, false)
+  assert.equal(dshCached.versionRefused, true)
+  assert.equal(localSvc.localAgentCapability('local-dsh-cli')?.available, false, 'localAgentCapability must stay fail-closed when versionRefused is set')
+  assert.equal(localSvc.localAgentLaunchPreset('local-dsh-cli')?.available, false, 'localAgentLaunchPreset must stay fail-closed when versionRefused is set')
+
+  // Valid dsh binary passes probe and becomes available
+  dshOk = true
+  writeFileSync(dshPath, '#!/bin/sh\necho "dsh 0.4.0"\n', { mode: 0o755 })
+  const second = await localSvc.scan({ probe: true })
+  const dshGood = second.builtIn.find(e => e.id === 'local-dsh-cli')
+  assert.equal(dshGood.available, true)
+  assert.equal(dshGood.versionRefused, undefined)
+  assert.ok(dshGood.executable)
+  assert.equal(localSvc.localAgentCapability('local-dsh-cli')?.available, true)
+  assert.equal(localSvc.localAgentLaunchPreset('local-dsh-cli')?.available, true)
+})
+
+test('parseModelListing supports Qoder display format, OpenCode verbose lines, dedup, and skips truncated/flag noise', () => {
+  const sample = [
+    'Available models:',
+    '----------------',
+    '{',
+    '  "ignored": true',
+    '}',
+    'Qwen3 Coder Plus (qwen3-coder-plus)',
+    'Auto Model (auto)',
+    'Truncated Name (very-long-id…)',
+    'Flag Noise (--not-a-model)',
+    'opencode/big-pickle   Big Pickle (fast)',
+    'opencode/big-pickle   Big Pickle Duplicate',
+    'provider/alpha-2026 - Alpha Model',
+    'claude-sonnet-4-6',
+    '--',
+  ].join('\n')
+
+  assert.deepEqual(parseModelListing(sample), [
+    { id: 'qwen3-coder-plus', name: 'Qwen3 Coder Plus' },
+    { id: 'auto', name: 'Auto Model' },
+    { id: 'opencode/big-pickle', name: 'Big Pickle (fast)' },
+    { id: 'provider/alpha-2026', name: 'Alpha Model' },
+    { id: 'claude-sonnet-4-6', name: 'claude-sonnet-4-6' },
+  ])
 })
 
 test('trailing runtime-context, developer, and silent context messages after tool results settle pending MCP and permission waiters while waking user messages still fail closed', async t => {

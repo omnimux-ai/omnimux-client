@@ -1,5 +1,5 @@
 /**
- * Generic ACP stdio JSON-RPC driver supporting 22 built-in CLIs and custom `local-acp-<id>`.
+ * Generic ACP stdio JSON-RPC driver supporting 27 built-in CLIs and custom `local-acp-<id>`.
  * Handles `initialize`, HTTP -> stdio -> none MCP fallback ladder (with standalone `0o700` ASAR
  * extraction for `mcp-stdio.js`), `session/new` / `session/load`, `session/set_config_option` +
  * legacy fallbacks, `cwdPerProcess` coordination (Antigravity), permission bridging, and catalog probing.
@@ -327,11 +327,28 @@ export function normalizeAcpModels(configOptions = [], modelsPayload = undefined
 export function parseModelListing(stdout) {
   const lines = String(stdout ?? '').split(/\r?\n/u).map(l => l.trim()).filter(Boolean)
   const items = []
+  const seen = new Set()
+  const push = (id, name) => {
+    const cleanId = String(id ?? '').trim()
+    if (!cleanId || cleanId.startsWith('-') || cleanId.endsWith('…') || seen.has(cleanId)) return
+    seen.add(cleanId)
+    const cleanName = String(name ?? '').trim()
+    items.push({ id: cleanId, name: cleanName || cleanId })
+  }
   for (const line of lines) {
-    if (/^(?:id|model|available|--|─|═)/i.test(line)) continue
-    const token = /^([a-z0-9][a-z0-9._:/-]{1,80})(?:\s+[-–|:]\s*(.+)|\s{2,}(.+))?$/iu.exec(line)
+    if (/^(?:id|model|available|--|─|═|\{|\[|\}|\]|")/i.test(line)) continue
+    const token = /^([a-z0-9][a-z0-9._:/-]{1,120})(?:\s+[-–|:]\s*(.+)|\s{2,}(.+))?$/iu.exec(line)
     if (token) {
-      items.push({ id: token[1], name: (token[2] ?? token[3] ?? token[1]).trim() })
+      push(token[1], token[2] ?? token[3] ?? token[1])
+      continue
+    }
+    const paren = /^(.+?)\s+\(([^()\s]+)\)$/u.exec(line)
+    if (paren) {
+      const id = paren[2]
+      const label = paren[1].trim()
+      if (!id.endsWith('…') && !id.startsWith('-')) {
+        push(id, label)
+      }
     }
   }
   return items
@@ -863,8 +880,11 @@ class AcpWorker {
       const res = await runProbeCommand(this.executable, this.spec.modelsArgs, {
         env: probeEnv({ ...(this.spec.env ?? {}), ...extraEnv }),
         timeoutMs: 5_000,
+      }).catch(err => {
+        debug('models probe skipped', err)
+        return { ok: false, stdout: '' }
       })
-      if (res.ok) listModels = parseModelListing(res.stdout)
+      if (res?.ok) listModels = parseModelListing(res.stdout)
     }
     const peer = await this.ensurePeer(cwd, extraEnv)
     const opened = await peer.request('session/new', { cwd: cwd ?? process.cwd(), mcpServers: [] }, { timeout: START_TIMEOUT_MS })

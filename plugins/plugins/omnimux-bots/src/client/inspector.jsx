@@ -46,7 +46,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const { tab } = useTabInfo()
   const sessionId = tab.navigation.params?.sessionId
   const snapshot = useBots(state => state)
-  const { bots = [], mainBotIds = [], sections = [], rooms = [], privateArchives = [], waiting = {} } = snapshot
+  const { bots = [], mainBotIds = [], sections = [], rooms = [], privateArchives = [], localAgents, waiting = {} } = snapshot
   const match = ownSession(bots, sessionId)
   const statuses = useSessionStatus(state => state)
   const status = statuses?.get?.(sessionId)
@@ -1601,7 +1601,11 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
       bots={bots}
       rooms={rooms}
       sections={sections}
-      readCatalogs={readCatalogs}
+      localAgents={localAgents}
+      readCatalogs={resolvedReadCatalogs}
+      readLocalAgents={botsClient?.readLocalAgents}
+      refreshLocalAgents={botsClient?.refreshLocalAgents}
+      readLocalAgentModels={botsClient?.readLocalAgentModels}
       run={run}
       t={t}
       onClose={() => setEditing(false)}

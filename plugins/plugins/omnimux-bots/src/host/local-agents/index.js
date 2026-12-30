@@ -1,5 +1,5 @@
 /**
- * Facade installing local CLI agents (Claude Code, Codex CLI, 22 built-in ACP CLIs,
+ * Facade installing local CLI agents (Claude Code, Codex CLI, 27 built-in ACP CLIs,
  * custom ACP definitions, and isolated profiles), loopback MCP & 28th approval tool
  * `omnimux_bot_approve_cli_action`, lazy probing, and HTTP/route registration.
  */
@@ -18,14 +18,17 @@ import { AcpEngine } from './acp.js'
 import { CodexEngine } from './codex.js'
 import { findExecutable, probeSignIn, probeVersion, refreshSearchDirs, runProbeCommand, scanBuiltInEngines } from './discover.js'
 import {
+  DEFAULT_CUSTOM_ACP_PERMISSION_MODES,
   ENGINES,
   baseRouteOf,
   customRoute,
+  engineRailOrder,
   ensureProfileDir,
   isLocalAgentRoute as isLocalRouteSyntax,
   signInFor,
   signedInFor,
   splitProfileRoute,
+  supportedPermissionModesForRoute,
   validateCustom,
   validateProfile,
 } from './engines.js'
@@ -221,8 +224,11 @@ export function installLocalAgents(rt, opts = {}) {
     const dirs = Array.isArray(searchDirsOpt)
       ? searchDirsOpt
       : refreshSearchDirs({ env, home: homeDir })
+    const versionRefused = probeCache.get(baseRoute)?.versionRefused === true
     let executable
-    if (spec.custom) {
+    if (versionRefused) {
+      executable = undefined
+    } else if (spec.custom) {
       if (customEntry?.id && customEntry?.command) {
         executable = findExecutable(customEntry.command, { env, home: homeDir, searchDirs: dirs })
       }
@@ -483,10 +489,12 @@ export function installLocalAgents(rt, opts = {}) {
         let version = prev?.version
         let versionFingerprint = prev?.versionFingerprint
         let signedIn = prev?.signedIn ?? null
+        let versionRefused = false
         let signInSpec
         if (probe && hit?.executable) {
           const startFp = await executableFingerprint(hit.executable)
           const probed = await probeVersion(hit.executable, {
+            args: spec.versionArgs,
             signal,
             runCommand: opts.runCommand ?? runProbeCommand,
           })
@@ -501,10 +509,13 @@ export function installLocalAgents(rt, opts = {}) {
               version = undefined
               versionFingerprint = undefined
             }
+            if (!probed && spec.refusedVersionIsAnotherProgram === true && !version) {
+              versionRefused = true
+            }
           }
           const versionText = versionTextOf(version)
           signInSpec = signedInFor(spec, hit.executable, { platform, version: versionText })
-          if (signInSpec) {
+          if (signInSpec && !versionRefused) {
             signedIn = await probeSignIn(hit.executable, signInSpec, {
               extraEnv: spec.env ?? {},
               isolated: false,
@@ -516,35 +527,42 @@ export function installLocalAgents(rt, opts = {}) {
           } else {
             signedIn = null
           }
-          probeCache.set(spec.id, { version, versionFingerprint, signedIn, probedAt: Date.now() })
+          probeCache.set(spec.id, { version, versionFingerprint, signedIn, versionRefused, probedAt: Date.now() })
         } else {
           if (hit?.executable && version !== undefined && versionFingerprint !== undefined) {
             const currentFp = await executableFingerprint(hit.executable)
             if (currentFp !== versionFingerprint) {
               version = undefined
               versionFingerprint = undefined
-              probeCache.set(spec.id, { version, versionFingerprint, signedIn: null, probedAt: prev?.probedAt ?? Date.now() })
+              probeCache.set(spec.id, { version, versionFingerprint, signedIn: null, versionRefused: false, probedAt: prev?.probedAt ?? Date.now() })
               signedIn = null
             }
+          } else if (hit?.executable && prev?.versionRefused === true) {
+            versionRefused = true
           }
           const versionText = versionTextOf(version)
           signInSpec = signedInFor(spec, hit?.executable, { platform, version: versionText })
           if (signInSpec === undefined) signedIn = null
         }
         const versionText = versionTextOf(version)
+        const isAvailable = Boolean(hit?.executable) && !versionRefused
+        const permissionModes = supportedPermissionModesForRoute(spec.id)
         return {
           route: spec.id,
           id: spec.id,
           name: spec.name,
           kind: spec.kind,
           cmd: spec.cmd,
-          available: Boolean(hit?.executable),
-          ...(hit?.executable ? { executable: hit.executable } : {}),
+          available: isAvailable,
+          ...(isAvailable && hit?.executable ? { executable: hit.executable } : {}),
           ...(version ? { version } : {}),
+          ...(versionRefused ? { versionRefused: true } : {}),
           signedIn,
           signInCheckable: signInSpec !== undefined,
           signIn: signInFor(spec, hit?.executable, { platform, version: versionText }),
           supportsProfiles: spec.supportsProfiles === true,
+          railOrder: engineRailOrder(spec.id),
+          permissionModes: Array.isArray(permissionModes) ? [...permissionModes] : null,
         }
       })
 
@@ -575,6 +593,8 @@ export function installLocalAgents(rt, opts = {}) {
           available: Boolean(hit?.executable),
           ...(hit?.executable ? { executable: hit.executable } : {}),
           ...(version ? { version } : {}),
+          railOrder: 800,
+          permissionModes: [...DEFAULT_CUSTOM_ACP_PERMISSION_MODES],
         }
       })
 
@@ -597,6 +617,7 @@ export function installLocalAgents(rt, opts = {}) {
           })
           probeCache.set(prof.route, { signedIn, probedAt: Date.now() })
         }
+        const basePermissionModes = baseSpec ? supportedPermissionModesForRoute(baseSpec.id) : null
         return {
           ...prof,
           kind: baseSpec?.kind ?? 'codex',
@@ -607,6 +628,8 @@ export function installLocalAgents(rt, opts = {}) {
           signIn: baseSpec
             ? signInFor(baseSpec, { executable: hit?.executable, configDir: prof.configDir, profileEnv: prof.profileEnv, platform, version: baseVersionText })
             : '',
+          railOrder: baseSpec ? engineRailOrder(baseSpec.id) : 900,
+          permissionModes: Array.isArray(basePermissionModes) ? [...basePermissionModes] : null,
         }
       })
 
