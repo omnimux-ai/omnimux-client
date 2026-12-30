@@ -129,6 +129,7 @@ export function GroupDrawer({
   const pendingPatchCountRef = useRef(0)
   const roomIdRef = useRef(room?.id)
   const roomRef = useRef(room)
+  const envCheckSeqRef = useRef(0)
   const armedCancelTimerRef = useRef(null)
   const skipBlurCommitRef = useRef(null)
   const extraDirsRef = useRef(extraDirs)
@@ -172,6 +173,9 @@ export function GroupDrawer({
   useEffect(() => {
     setShowAllDelegations(false)
     clearArmedCancel()
+    envCheckSeqRef.current += 1
+    setEnvCheckBusy(false)
+    setEnvCheckError('')
   }, [room?.id])
 
   useEffect(() => {
@@ -888,15 +892,16 @@ export function GroupDrawer({
                   disabled={readOnly || envCheckBusy}
                   onClick={() => {
                     const targetRoomId = room.id
+                    const checkSeq = ++envCheckSeqRef.current
                     setEnvCheckBusy(true)
                     setEnvCheckError('')
                     void Promise.resolve(botsClient.checkEnvProfile(envProfileId))
                       .catch(err => {
-                        if (!mountedRef.current || roomIdRef.current !== targetRoomId) return
-                        setEnvCheckError(String(err?.message ?? err?.code ?? 'error'))
+                        if (!mountedRef.current || roomIdRef.current !== targetRoomId || envCheckSeqRef.current !== checkSeq) return
+                        setEnvCheckError(t(errorKey(err?.code ?? 'internal')))
                       })
                       .finally(() => {
-                        if (!mountedRef.current || roomIdRef.current !== targetRoomId) return
+                        if (!mountedRef.current || roomIdRef.current !== targetRoomId || envCheckSeqRef.current !== checkSeq) return
                         setEnvCheckBusy(false)
                       })
                   }}
@@ -911,6 +916,8 @@ export function GroupDrawer({
               options={envProfileOptions}
               disabled={readOnly}
               onChange={next => {
+                envCheckSeqRef.current += 1
+                setEnvCheckBusy(false)
                 setEnvProfileId(next)
                 setEnvCheckError('')
                 void savePatch({ env_profile: next || null })

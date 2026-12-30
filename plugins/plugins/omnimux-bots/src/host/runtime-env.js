@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { constants as fsConstants } from 'node:fs'
-import { access, lstat, realpath, stat } from 'node:fs/promises'
-import { delimiter, isAbsolute, join, resolve } from 'node:path'
+import { access, lstat, readlink, realpath, stat } from 'node:fs/promises'
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { looksSecret } from '../vendor/memory-entries.js'
 import { detectSecrets, redactSecretsForLog } from '../vendor/secret-mask.js'
@@ -19,18 +19,88 @@ export const PROBE_MAX_BUFFER = 64 * 1024
 const OUTPUT_CLIP_CHARS = 600
 
 const PROFILE_ID_RE = /^[a-zA-Z0-9_.-]{1,160}$/
+const LABEL_RE = /^[^\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff]+$/u
 const FORBIDDEN_PROFILE_IDS = new Set(['__proto__', 'constructor', 'prototype'])
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
-const RESERVED_ENV_PREFIXES = ['DSH_', 'OMNIMUX_', 'DYLD_']
-const RESERVED_ENV_KEYS = new Set(['LD_PRELOAD', 'LD_LIBRARY_PATH', 'NODE_OPTIONS', 'PATH'])
-const SECRET_KEY_RE = /(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIAL|COOKIE|PRIVATE|CERT)/i
+const RESERVED_ENV_PREFIXES = ['DSH_', 'OMNIMUX_', 'DYLD_', 'LD_', 'NODE_', 'NPM_CONFIG_', 'GIT_CONFIG_']
+const RESERVED_ENV_KEYS = new Set([
+  'PATH',
+  'BASH_ENV',
+  'ENV',
+  'PROMPT_COMMAND',
+  'PYTHONSTARTUP',
+  'PYTHONPATH',
+  'PYTHONINSPECT',
+  'PYTHONUSERBASE',
+  'PYTHONHOME',
+  'PYTHONEXECUTABLE',
+  'PYTHONOPTIMIZE',
+  'PYTHONBREAKPOINT',
+  'PYTHONCASEOK',
+  'PERL5OPT',
+  'PERL5LIB',
+  'RUBYOPT',
+  'RUBYLIB',
+  'JAVA_TOOL_OPTIONS',
+  '_JAVA_OPTIONS',
+  'GIT_SSH_COMMAND',
+  'GIT_EXEC_PATH',
+  'ZDOTDIR',
+  'IFS',
+  'CDPATH',
+  'GCONV_PATH',
+  'HOSTALIASES',
+  'SSLKEYLOGFILE',
+  'BROWSER',
+  'EDITOR',
+  'VISUAL',
+  'PAGER',
+])
+const SAFE_PARENT_ENV_KEYS = new Set([
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'TMPDIR',
+  'TEMP',
+  'TMP',
+  'LANG',
+  'TERM',
+  'SHELL',
+  'SYSTEMROOT',
+  'WINDIR',
+  'COMSPEC',
+  'PATHEXT',
+  'LOCALAPPDATA',
+  'APPDATA',
+  'USERPROFILE',
+])
+const ALLOWED_VERSION_ARGS = new Set(['--version', '-v', '-V', 'version', '-version', '--help', '-h'])
+const FORBIDDEN_BINARY_TARGETS = new Set([
+  'sh', 'bash', 'zsh', 'dash', 'ksh', 'csh', 'tcsh', 'fish', 'pwsh', 'powershell', 'cmd',
+  'env', 'printenv', 'cat', 'head', 'tail', 'less', 'more', 'sed', 'awk', 'perl', 'ruby',
+  'node', 'python', 'python3', 'php', 'find', 'grep', 'rg', 'curl', 'wget', 'nc', 'netcat',
+  'ssh', 'scp', 'tar', 'cp', 'mv', 'rm', 'dd', 'tee', 'xargs', 'eval', 'exec',
+])
+const SECRET_KEY_RE = /(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|AUTH|CREDENTIAL|COOKIE|PRIVATE|CERT|DSN|WEBHOOK)/i
 const PYTHON_MODULE_RE = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/
 const BINARY_NAME_RE = /^[A-Za-z0-9._-]+$/
+
+function normalizedBinaryName(targetPath) {
+  return basename(String(targetPath ?? '')).toLowerCase().replace(/\.(?:exe|cmd|bat|com)$/i, '')
+}
+
+function assertAllowedBinaryTarget(target, probeId) {
+  const name = normalizedBinaryName(target)
+  if (FORBIDDEN_BINARY_TARGETS.has(name)) {
+    throw new BotError('forbidden', `Binary probe "${probeId}" cannot target shell, interpreter, or inspection command "${name}".`)
+  }
+}
 
 /** Validate that an env variable key and value carry no reserved hooks or credential material. */
 export function assertSafeEnvVar(key, value) {
   const cleanKey = String(key ?? '').trim()
-  if (!ENV_KEY_RE.test(cleanKey)) {
+  if (!ENV_KEY_RE.test(cleanKey) || FORBIDDEN_PROFILE_IDS.has(cleanKey)) {
     throw new BotError('invalid', `Invalid environment variable name: "${cleanKey}".`)
   }
   const upper = cleanKey.toUpperCase()
@@ -84,8 +154,8 @@ export async function validateEnvProfile(raw, { teamDir, dataRoots, bots, privat
     throw new BotError('invalid', 'Env profile id must contain only letters, digits, dots, underscores, or hyphens.')
   }
   const name = String(raw.name ?? '').trim()
-  if (!name || name.length > 120) {
-    throw new BotError('invalid', 'Env profile name is required (max 120 chars).')
+  if (!name || name.length > 120 || !LABEL_RE.test(name)) {
+    throw new BotError('invalid', 'Env profile name is required (max 120 chars, no control characters).')
   }
   const description = typeof raw.description === 'string' ? raw.description.trim().slice(0, 500) : ''
 
@@ -95,11 +165,18 @@ export async function validateEnvProfile(raw, { teamDir, dataRoots, bots, privat
     throw new BotError('limit', `At most ${MAX_PATH_PREPEND} pathPrepend entries are allowed.`)
   }
   for (const item of rawPaths) {
-    const expanded = expandHome(String(item ?? '').trim())
+    const trimmedItem = String(item ?? '').trim()
+    if (trimmedItem.includes(delimiter)) {
+      throw new BotError('invalid', `pathPrepend entries cannot contain "${delimiter}": "${item}".`)
+    }
+    const expanded = expandHome(trimmedItem)
     if (!expanded || !isAbsolute(expanded)) {
       throw new BotError('invalid', `pathPrepend entries must be absolute paths: "${item}".`)
     }
     const canonical = await realBeyond(expanded)
+    if (canonical.includes(delimiter)) {
+      throw new BotError('invalid', `Canonical pathPrepend cannot contain "${delimiter}": "${canonical}".`)
+    }
     if (await isGuardedDataDir(canonical, { dataRoots, teamDir }) || await isPrivateProtectedPath(canonical, privacyOpts)) {
       throw new BotError('forbidden', `Protected data directory cannot be added to pathPrepend: ${canonical}`)
     }
@@ -129,20 +206,26 @@ export async function validateEnvProfile(raw, { teamDir, dataRoots, bots, privat
       throw new BotError('invalid', `Probe at index ${idx} must be an object.`)
     }
     const probeId = String(probe.id ?? `probe-${idx + 1}`).trim()
-    if (!PROFILE_ID_RE.test(probeId) || seenProbeIds.has(probeId)) {
+    if (!PROFILE_ID_RE.test(probeId) || FORBIDDEN_PROFILE_IDS.has(probeId) || seenProbeIds.has(probeId)) {
       throw new BotError('invalid', `Invalid or duplicate probe id: "${probeId}".`)
     }
     seenProbeIds.add(probeId)
-    const label = typeof probe.label === 'string' && probe.label.trim() ? probe.label.trim().slice(0, 120) : probeId
+    const rawLabel = typeof probe.label === 'string' && probe.label.trim() ? probe.label.trim().slice(0, 120) : probeId
+    if (!LABEL_RE.test(rawLabel)) {
+      throw new BotError('invalid', `Invalid characters in probe label for "${probeId}".`)
+    }
+    const label = rawLabel
 
     if (probe.kind === 'binary') {
       const target = String(probe.target ?? '').trim()
       const expandedTarget = expandHome(target)
-      if (!target || (!isAbsolute(expandedTarget) && !BINARY_NAME_RE.test(target))) {
+      if (!target || expandedTarget.length > 4096 || (!isAbsolute(expandedTarget) && !BINARY_NAME_RE.test(target))) {
         throw new BotError('invalid', `Invalid binary probe target: "${target}".`)
       }
+      assertAllowedBinaryTarget(isAbsolute(expandedTarget) ? expandedTarget : target, probeId)
       if (isAbsolute(expandedTarget)) {
         const canonicalTarget = await realBeyond(expandedTarget)
+        assertAllowedBinaryTarget(canonicalTarget, probeId)
         if (await isGuardedDataDir(canonicalTarget, { dataRoots, teamDir }) || await isPrivateProtectedPath(canonicalTarget, privacyOpts)) {
           throw new BotError('forbidden', `Protected data path cannot be used as binary probe target: ${canonicalTarget}`)
         }
@@ -151,8 +234,8 @@ export async function validateEnvProfile(raw, { teamDir, dataRoots, bots, privat
       const versionArgs = Array.isArray(rawVersionArgs)
         ? rawVersionArgs.slice(0, 6).map(arg => String(arg))
         : ['--version']
-      if (versionArgs.some(arg => arg.length > 120 || /[\u0000\r\n]/.test(arg))) {
-        throw new BotError('invalid', `Invalid versionArgs on probe "${probeId}".`)
+      if (versionArgs.length > 6 || versionArgs.some(arg => !ALLOWED_VERSION_ARGS.has(arg))) {
+        throw new BotError('invalid', `Binary probe "${probeId}" versionArgs only allow standard version flags (${[...ALLOWED_VERSION_ARGS].join(', ')}).`)
       }
       const rawExpected = probe.expectedSubstr ?? probe.expected_substr
       const expectedSubstr = typeof rawExpected === 'string' && rawExpected.trim()
@@ -168,14 +251,14 @@ export async function validateEnvProfile(raw, { teamDir, dataRoots, bots, privat
       })
     } else if (probe.kind === 'python_module') {
       const mod = String(probe.module ?? '').trim()
-      if (!PYTHON_MODULE_RE.test(mod)) {
+      if (!PYTHON_MODULE_RE.test(mod) || mod.length > 200) {
         throw new BotError('invalid', `Invalid Python module name "${mod}" on probe "${probeId}".`)
       }
       const rawPythonPath = probe.pythonPath ?? probe.python_path
       const rawPy = typeof rawPythonPath === 'string' && rawPythonPath.trim()
         ? expandHome(rawPythonPath.trim())
         : 'python3'
-      if (!isAbsolute(rawPy) && !BINARY_NAME_RE.test(rawPy)) {
+      if (rawPy.length > 4096 || (!isAbsolute(rawPy) && !BINARY_NAME_RE.test(rawPy))) {
         throw new BotError('invalid', `Invalid pythonPath "${rawPy}" on probe "${probeId}".`)
       }
       if (isAbsolute(rawPy)) {
@@ -193,11 +276,14 @@ export async function validateEnvProfile(raw, { teamDir, dataRoots, bots, privat
       })
     } else if (probe.kind === 'path_exists') {
       const targetPath = expandHome(String(probe.path ?? '').trim())
-      if (!targetPath || !isAbsolute(targetPath)) {
-        throw new BotError('invalid', `path_exists probe "${probeId}" requires an absolute path.`)
+      if (!targetPath || targetPath.length > 4096 || !isAbsolute(targetPath)) {
+        throw new BotError('invalid', `path_exists probe "${probeId}" requires an absolute path (max 4096 chars).`)
       }
-      if (await isPrivateProtectedPath(targetPath, privacyOpts)) {
-        throw new BotError('forbidden', `Private protected path cannot be used in path_exists probe "${probeId}".`)
+      if (
+        await isGuardedDataDir(targetPath, { dataRoots, teamDir })
+        || await isPrivateProtectedPath(targetPath, privacyOpts)
+      ) {
+        throw new BotError('forbidden', `Protected path cannot be used in path_exists probe "${probeId}".`)
       }
       const rawEntryType = probe.entryType ?? probe.entry_type
       const entryType = rawEntryType === 'file' || rawEntryType === 'dir' ? rawEntryType : 'any'
@@ -233,9 +319,7 @@ function buildProbeEnv(profile) {
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue
     const upper = key.toUpperCase()
-    if (RESERVED_ENV_KEYS.has(upper) && upper !== 'PATH') continue
-    if (RESERVED_ENV_PREFIXES.some(prefix => upper.startsWith(prefix))) continue
-    if (SECRET_KEY_RE.test(key)) continue
+    if (!SAFE_PARENT_ENV_KEYS.has(upper) && !upper.startsWith('LC_')) continue
     sanitized[key] = value
   }
   const basePath = process.env.PATH ?? ''
@@ -247,6 +331,14 @@ function buildProbeEnv(profile) {
     ...(profile?.envVars ?? {}),
     PATH: nextPath,
   }
+}
+
+async function isBrokenLinkIntoProtectedPath(candidatePath, { dataRoots, teamDir, bots, privateArchives, resolveWorkspacePath }) {
+  const rawLinkTarget = await readlink(candidatePath).catch(() => undefined)
+  if (!rawLinkTarget) return false
+  const resolvedLinkTarget = resolve(dirname(candidatePath), rawLinkTarget)
+  if (await isGuardedDataDir(resolvedLinkTarget, { dataRoots, teamDir })) return true
+  return isPrivateProtectedPath(resolvedLinkTarget, { bots, privateArchives, resolveWorkspacePath })
 }
 
 async function resolveBinaryCandidate(target, searchPath) {
@@ -262,13 +354,16 @@ async function resolveBinaryCandidate(target, searchPath) {
   return undefined
 }
 
-async function inspectExecutablePath(candidatePath) {
+async function inspectExecutablePath(candidatePath, guardOpts) {
   const linkInfo = await lstat(candidatePath).catch(() => undefined)
   if (!linkInfo) {
     return { ok: false, status: 'missing', message: `Executable not found: ${candidatePath}` }
   }
   const targetStat = await stat(candidatePath).catch(() => undefined)
   if (!targetStat) {
+    if (linkInfo.isSymbolicLink() && guardOpts && await isBrokenLinkIntoProtectedPath(candidatePath, guardOpts)) {
+      return { ok: false, status: 'guarded', message: 'Protected data path refused.' }
+    }
     return {
       ok: false,
       status: linkInfo.isSymbolicLink() ? 'broken-symlink' : 'missing',
@@ -290,7 +385,7 @@ async function inspectExecutablePath(candidatePath) {
   return { ok: true, resolvedPath }
 }
 
-async function runExecProbe(command, args, env, timeoutMs = PROBE_TIMEOUT_MS) {
+async function runExecProbe(command, args, env, timeoutMs = PROBE_TIMEOUT_MS, signal) {
   try {
     const { stdout, stderr } = await execFileAsync(command, args, {
       env,
@@ -298,23 +393,27 @@ async function runExecProbe(command, args, env, timeoutMs = PROBE_TIMEOUT_MS) {
       timeout: timeoutMs,
       maxBuffer: PROBE_MAX_BUFFER,
       windowsHide: true,
+      ...(signal ? { signal } : {}),
     })
-    return { ok: true, code: 0, stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), timedOut: false }
+    return { ok: true, code: 0, stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), timedOut: false, aborted: false }
   } catch (err) {
-    const timedOut = Boolean(err?.killed && err?.signal) || err?.code === 'ETIMEDOUT'
+    const aborted = Boolean(signal?.aborted) || err?.name === 'AbortError'
+    const timedOut = !aborted && (Boolean(err?.killed && err?.signal) || err?.code === 'ETIMEDOUT')
     return {
       ok: false,
       code: typeof err?.code === 'number' ? err.code : null,
       stdout: String(err?.stdout ?? ''),
       stderr: String(err?.stderr ?? err?.message ?? ''),
       timedOut,
+      aborted,
     }
   }
 }
 
-async function runSingleProbe(probe, env, { dataRoots, teamDir, bots, privateArchives, resolveWorkspacePath, timeoutMs = PROBE_TIMEOUT_MS } = {}) {
+async function runSingleProbe(probe, env, { dataRoots, teamDir, bots, privateArchives, resolveWorkspacePath, timeoutMs = PROBE_TIMEOUT_MS, signal } = {}) {
   const startedAt = Date.now()
   const privacyOpts = { bots, privateArchives, resolveWorkspacePath }
+  const guardOpts = { dataRoots, teamDir, ...privacyOpts }
   if (probe.kind === 'path_exists') {
     const target = resolve(expandHome(probe.path))
     if (await isGuardedDataDir(target, { dataRoots, teamDir }) || await isPrivateProtectedPath(target, privacyOpts)) {
@@ -326,6 +425,9 @@ async function runSingleProbe(probe, env, { dataRoots, teamDir, bots, privateArc
     }
     const targetStat = await stat(target).catch(() => undefined)
     if (!targetStat) {
+      if (linkInfo.isSymbolicLink() && await isBrokenLinkIntoProtectedPath(target, guardOpts)) {
+        return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'guarded', message: 'Protected data path refused.', durationMs: Date.now() - startedAt }
+      }
       return {
         id: probe.id,
         label: probe.label,
@@ -346,6 +448,13 @@ async function runSingleProbe(probe, env, { dataRoots, teamDir, bots, privateArc
   }
 
   if (probe.kind === 'binary') {
+    const versionArgs = Array.isArray(probe.versionArgs) ? probe.versionArgs : ['--version']
+    if (versionArgs.length > 6 || versionArgs.some(arg => !ALLOWED_VERSION_ARGS.has(arg))) {
+      return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'forbidden', message: 'Disallowed binary probe arguments refused.', durationMs: Date.now() - startedAt }
+    }
+    if (FORBIDDEN_BINARY_TARGETS.has(normalizedBinaryName(probe.target))) {
+      return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'forbidden', message: 'Disallowed binary probe target refused.', durationMs: Date.now() - startedAt }
+    }
     const candidate = await resolveBinaryCandidate(probe.target, env.PATH)
     if (!candidate) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'missing', message: `Command not found on PATH: ${probe.target}`, durationMs: Date.now() - startedAt }
@@ -353,15 +462,22 @@ async function runSingleProbe(probe, env, { dataRoots, teamDir, bots, privateArc
     if (await isGuardedDataDir(await realBeyond(candidate), { dataRoots, teamDir }) || await isPrivateProtectedPath(candidate, privacyOpts)) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'guarded', message: 'Protected data executable refused.', durationMs: Date.now() - startedAt }
     }
-    const check = await inspectExecutablePath(candidate)
+    const check = await inspectExecutablePath(candidate, guardOpts)
     if (!check.ok) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: check.status, message: check.message, durationMs: Date.now() - startedAt }
+    }
+    if (FORBIDDEN_BINARY_TARGETS.has(normalizedBinaryName(check.resolvedPath))) {
+      return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'forbidden', message: 'Disallowed binary probe target refused.', durationMs: Date.now() - startedAt }
     }
     if (await isGuardedDataDir(check.resolvedPath, { dataRoots, teamDir }) || await isPrivateProtectedPath(check.resolvedPath, privacyOpts)) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'guarded', message: 'Protected data executable refused.', durationMs: Date.now() - startedAt }
     }
-    const run = await runExecProbe(check.resolvedPath, probe.versionArgs ?? ['--version'], env, timeoutMs)
+    // Preserve symlink argv[0] so shims/multicall binaries resolve correctly.
+    const run = await runExecProbe(candidate, versionArgs, env, timeoutMs, signal)
     const combined = scrubOutput(run.stdout || run.stderr)
+    if (run.aborted) {
+      return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'aborted', message: 'Probe aborted.', resolvedPath: check.resolvedPath, durationMs: Date.now() - startedAt }
+    }
     if (run.timedOut) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'timeout', message: `Probe timed out after ${timeoutMs}ms`, resolvedPath: check.resolvedPath, durationMs: Date.now() - startedAt }
     }
@@ -382,7 +498,7 @@ async function runSingleProbe(probe, env, { dataRoots, teamDir, bots, privateArc
     if (await isGuardedDataDir(await realBeyond(pyCandidate), { dataRoots, teamDir }) || await isPrivateProtectedPath(pyCandidate, privacyOpts)) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'guarded', message: 'Protected data interpreter refused.', durationMs: Date.now() - startedAt }
     }
-    const pyCheck = await inspectExecutablePath(pyCandidate)
+    const pyCheck = await inspectExecutablePath(pyCandidate, guardOpts)
     if (!pyCheck.ok) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: pyCheck.status, message: pyCheck.message, durationMs: Date.now() - startedAt }
     }
@@ -390,8 +506,12 @@ async function runSingleProbe(probe, env, { dataRoots, teamDir, bots, privateArc
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'guarded', message: 'Protected data interpreter refused.', durationMs: Date.now() - startedAt }
     }
     const code = 'import importlib, sys; m = importlib.import_module(sys.argv[1]); print(getattr(m, "__version__", "ok"))'
-    const run = await runExecProbe(pyCheck.resolvedPath, ['-c', code, probe.module], env, timeoutMs)
+    // Preserve symlink argv[0] for virtualenv pyvenv.cfg discovery; pass -E -s to ignore PYTHONPATH and user site hooks.
+    const run = await runExecProbe(pyCandidate, ['-E', '-s', '-c', code, probe.module], env, timeoutMs, signal)
     const combined = scrubOutput(run.stdout || run.stderr)
+    if (run.aborted) {
+      return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'aborted', message: 'Python module check aborted.', resolvedPath: pyCheck.resolvedPath, durationMs: Date.now() - startedAt }
+    }
     if (run.timedOut) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'timeout', message: `Python module check timed out after ${timeoutMs}ms`, resolvedPath: pyCheck.resolvedPath, durationMs: Date.now() - startedAt }
     }
@@ -405,14 +525,15 @@ async function runSingleProbe(probe, env, { dataRoots, teamDir, bots, privateArc
 }
 
 /** Execute all declarative probes in an env profile without invoking a shell. */
-export async function checkEnvProfile(profile, { dataRoots, teamDir, bots, privateArchives, resolveWorkspacePath, timeoutMs = PROBE_TIMEOUT_MS } = {}) {
+export async function checkEnvProfile(profile, { dataRoots, teamDir, bots, privateArchives, resolveWorkspacePath, timeoutMs = PROBE_TIMEOUT_MS, signal } = {}) {
   if (!profile) {
     throw new BotError('not-found', 'Runtime environment profile not found.')
   }
   const env = buildProbeEnv(profile)
   const results = []
   for (const probe of profile.probes ?? []) {
-    results.push(await runSingleProbe(probe, env, { dataRoots, teamDir, bots, privateArchives, resolveWorkspacePath, timeoutMs }))
+    if (signal?.aborted) break
+    results.push(await runSingleProbe(probe, env, { dataRoots, teamDir, bots, privateArchives, resolveWorkspacePath, timeoutMs, signal }))
   }
   const passed = results.filter(item => item.ok).length
   const failed = results.length - passed

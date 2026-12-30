@@ -82,7 +82,7 @@ export async function handleRosterWrite({ method, cleanSubpath, body, requestId,
   const envCheckMatch = /^env-profiles\/([^/]+)\/check$/.exec(cleanSubpath)
   if (envCheckMatch && method === 'POST') {
     if (!services?.runtimeEnv) throw new BotError('unavailable', 'Runtime environment service is unavailable.')
-    return services.runtimeEnv.check(decodePathParam(envCheckMatch[1]))
+    return services.runtimeEnv.check(decodePathParam(envCheckMatch[1]), { signal })
   }
   const envDelMatch = /^env-profiles\/([^/]+)$/.exec(cleanSubpath)
   if (envDelMatch && method === 'DELETE') {

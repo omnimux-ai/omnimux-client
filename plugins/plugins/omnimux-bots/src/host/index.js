@@ -895,6 +895,13 @@ async function mountRuntime(ctx, domain, options = {}) {
   }
   services.workspaceSkills = workspaceSkills
 
+  const envProfileEpochs = new Map()
+  const envProfileCheckSeqs = new Map()
+  let envCheckCounter = 0
+  const bumpEnvEpoch = (profileId) => {
+    envProfileEpochs.set(profileId, (envProfileEpochs.get(profileId) ?? 0) + 1)
+  }
+
   const runtimeEnv = {
     list() {
       return Object.values(state.envProfiles ?? {}).map(item => structuredClone(item))
@@ -908,18 +915,18 @@ async function mountRuntime(ctx, domain, options = {}) {
       if (services.scheduler?.isReadOnly?.()) {
         throw new BotError('readonly', 'The Bot runtime is read-only.')
       }
-      const validated = await validateEnvProfile(rawProfile, {
-        teamDir: getTeamDir(),
-        dataRoots: getDataRoots(),
-        bots: state.bots,
-        privateArchives: state.privateArchives,
-        resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
-      })
       return serialize(async () => {
         if (closing || quarantined) throw new BotError('unavailable', 'The Bot runtime is unavailable.')
         if (services.scheduler?.isReadOnly?.()) {
           throw new BotError('readonly', 'The Bot runtime is read-only.')
         }
+        const validated = await validateEnvProfile(rawProfile, {
+          teamDir: getTeamDir(),
+          dataRoots: getDataRoots(),
+          bots: state.bots,
+          privateArchives: state.privateArchives,
+          resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
+        })
         const prevMap = state.envProfiles ?? {}
         const existing = Object.hasOwn(prevMap, validated.id) ? prevMap[validated.id] : undefined
         if (!existing && Object.keys(prevMap).length >= MAX_ENV_PROFILES) {
@@ -939,6 +946,7 @@ async function mountRuntime(ctx, domain, options = {}) {
           ...state,
           envProfiles: { ...prevMap, [nextProfile.id]: nextProfile },
         })
+        bumpEnvEpoch(nextProfile.id)
         return structuredClone(nextProfile)
       })
     },
@@ -968,7 +976,7 @@ async function mountRuntime(ctx, domain, options = {}) {
             const copy = { ...entry }
             delete copy.envProfileId
             nextBots[botId] = copy
-            clearedBots += 1
+            if (entry.private !== true) clearedBots += 1
           }
         }
         const nextRooms = { ...(state.rooms ?? {}) }
@@ -987,13 +995,20 @@ async function mountRuntime(ctx, domain, options = {}) {
           bots: nextBots,
           rooms: nextRooms,
         })
+        bumpEnvEpoch(key)
         return { ok: true, deleted: true, id: key, clearedBots, clearedRooms }
       })
     },
-    async check(profileId, { timeoutMs } = {}) {
+    async check(profileId, { timeoutMs, signal } = {}) {
+      if (services.scheduler?.isReadOnly?.()) {
+        throw new BotError('readonly', 'The Bot runtime is read-only.')
+      }
       const key = String(profileId ?? '').trim()
       const target = this.get(key)
       if (!target) throw new BotError('not-found', `Runtime env profile "${key}" not found.`)
+      const startEpoch = envProfileEpochs.get(key) ?? 0
+      const checkSeq = ++envCheckCounter
+      envProfileCheckSeqs.set(key, checkSeq)
       // Execute declarative subprocess probes outside the serialized state lock.
       const result = await checkEnvProfile(target, {
         dataRoots: getDataRoots(),
@@ -1002,12 +1017,20 @@ async function mountRuntime(ctx, domain, options = {}) {
         privateArchives: structuredClone(state.privateArchives ?? []),
         resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        ...(signal ? { signal } : {}),
       })
       return serialize(async () => {
         if (closing || quarantined || services.scheduler?.isReadOnly?.()) return { ...result, stale: true }
         const prevMap = state.envProfiles ?? {}
         const current = Object.hasOwn(prevMap, key) ? prevMap[key] : undefined
-        if (!current || current.updatedAt !== target.updatedAt) {
+        const currentEpoch = envProfileEpochs.get(key) ?? 0
+        if (
+          !current
+          || currentEpoch !== startEpoch
+          || current.updatedAt !== target.updatedAt
+          || envProfileCheckSeqs.get(key) !== checkSeq
+          || signal?.aborted
+        ) {
           return { ...result, stale: true }
         }
         const updatedProfile = { ...current, lastCheck: result }

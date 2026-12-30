@@ -68,7 +68,7 @@
 
 - `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `5 M1 tools enforce when gating, execute double-checks, approval requests, and output.render`
   - 原断言：`memberAgent` 与 `mainAgent` 的 `mountBotTeamTools` 工具集不含 `omnimux_bot_env`（共 7 项团队配置工具）。
-  - 必须改的理由：#1497 新增面向所有活跃 Bot 会话的 `omnimux_bot_env` 工具（`list`/`get`/`check` 只读并发安全，`save`/`delete` 仅主 Bot），须纳入成员与主 Bot 可见集合（项目会话仍不可见）。
+  - 必须改的理由：#1497 新增面向所有活跃 Bot 会话的 `omnimux_bot_env` 工具（`list`/`get` 只读并发安全，`save`/`delete`/`check` 非并发安全，其中 `save`/`delete` 仅主 Bot），须纳入成员与主 Bot 可见集合（项目会话仍不可见）。
   - 新期望证据：补充 `omnimux_bot_env` 后 `tools.test.js` 全量通过，且项目会话仍为空集。
 - `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `all 30 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots`
   - 原断言：断言 `defs.length === 30`，未涵盖按动作区分并发安全性的 `omnimux_bot_env`。

@@ -90,6 +90,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const mountedRef = useRef(true)
   const scopeKeyRef = useRef(scopeKey)
   const scopeVersionRef = useRef(0)
+  const envCheckSeqRef = useRef(0)
   const taskInFlightRef = useRef(null)
   const skipBlurCommitRef = useRef(null)
   const extraDirsRef = useRef([])
@@ -106,6 +107,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   if (scopeKeyRef.current !== scopeKey) {
     scopeKeyRef.current = scopeKey
     scopeVersionRef.current += 1
+    envCheckSeqRef.current += 1
     taskInFlightRef.current = null
   }
 
@@ -1158,15 +1160,26 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
           if (!canCheckEnv || envCheckBusy) return
           const targetScopeKey = scopeKeyRef.current
           const targetScopeVersion = scopeVersionRef.current
+          const checkSeq = ++envCheckSeqRef.current
           setEnvCheckBusy(true)
           setEnvCheckError('')
           void Promise.resolve(botsClient.checkEnvProfile(bot.envProfileId))
             .catch(err => {
-              if (!mountedRef.current || scopeKeyRef.current !== targetScopeKey || scopeVersionRef.current !== targetScopeVersion) return
-              setEnvCheckError(String(err?.message ?? err?.code ?? 'error'))
+              if (
+                !mountedRef.current
+                || scopeKeyRef.current !== targetScopeKey
+                || scopeVersionRef.current !== targetScopeVersion
+                || envCheckSeqRef.current !== checkSeq
+              ) return
+              setEnvCheckError(t(errorKey(err?.code ?? 'internal')))
             })
             .finally(() => {
-              if (!mountedRef.current || scopeKeyRef.current !== targetScopeKey || scopeVersionRef.current !== targetScopeVersion) return
+              if (
+                !mountedRef.current
+                || scopeKeyRef.current !== targetScopeKey
+                || scopeVersionRef.current !== targetScopeVersion
+                || envCheckSeqRef.current !== checkSeq
+              ) return
               setEnvCheckBusy(false)
             })
         }
@@ -1743,6 +1756,8 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
                     options={envProfileOptions}
                     disabled={busy || readOnly}
                     onChange={next => {
+                      envCheckSeqRef.current += 1
+                      setEnvCheckBusy(false)
                       setEnvCheckError('')
                       void submit({ action: 'updateBot', botId: bot.id, envProfileId: next || null })
                     }}

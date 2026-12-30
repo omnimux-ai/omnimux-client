@@ -455,6 +455,13 @@ export const zh = {
   envProfileCheckFailed: "{passed}/{total} 通过，{failed} 项异常",
   envProfileNoProbes: "未配置探针",
   envProfileNoSecretNote: "禁止保存明文密钥，探针通过 execFile（无 shell）执行并自动脱敏输出。",
+  envProfileProbeIdAria: "探针 ID",
+  envProfileProbeEntryTypeAria: "路径类型",
+  envProfileEntryAny: "任意",
+  envProfileEntryFile: "文件",
+  envProfileEntryDir: "目录",
+  envProfileProbeLabelPlaceholder: "显示名称（选填）",
+  envProfileProbeExpectedPlaceholder: "版本包含文本（选填）",
 }
 
 export const en = {
@@ -914,4 +921,11 @@ export const en = {
   envProfileCheckFailed: "{passed}/{total} passed, {failed} failed",
   envProfileNoProbes: "No probes configured",
   envProfileNoSecretNote: "Plaintext secrets are rejected. Probes run via execFile (no shell) with redacted output.",
+  envProfileProbeIdAria: "Probe ID",
+  envProfileProbeEntryTypeAria: "Entry type",
+  envProfileEntryAny: "Any",
+  envProfileEntryFile: "File",
+  envProfileEntryDir: "Directory",
+  envProfileProbeLabelPlaceholder: "Display label (optional)",
+  envProfileProbeExpectedPlaceholder: "Expected output substring (optional)",
 }

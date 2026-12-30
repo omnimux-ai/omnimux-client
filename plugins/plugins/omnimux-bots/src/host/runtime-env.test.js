@@ -44,10 +44,39 @@ test('assertSafeEnvVar and validateEnvProfile reject secret keys, reserved keys,
   // Valid non-secret env var accepted
   assert.deepEqual(assertSafeEnvVar('RENDER_PROFILE', 'studio'), ['RENDER_PROFILE', 'studio'])
 
-  // Guarded pathPrepend refused
+  // Guarded pathPrepend and path_exists refused at validation time
   await assert.rejects(
     () => validateEnvProfile({ id: 'bad-path', name: 'Bad', pathPrepend: [dshHome] }, { dataRoots: [dshHome] }),
     { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => validateEnvProfile({ id: 'bad-exists', name: 'Bad', probes: [{ id: 'p1', kind: 'path_exists', path: dshHome }] }, { dataRoots: [dshHome] }),
+    { code: 'forbidden' },
+  )
+  // pathPrepend containing PATH delimiter and __proto__ env key refused
+  await assert.rejects(
+    () => validateEnvProfile({ id: 'delim-path', name: 'Bad', pathPrepend: [`${rootDir}:/bin`] }, { dataRoots: [dshHome] }),
+    { code: 'invalid' },
+  )
+  assert.throws(() => assertSafeEnvVar('__proto__', 'x'), { code: 'invalid' })
+  assert.throws(() => assertSafeEnvVar('PYTHONPATH', '/tmp'), { code: 'forbidden' })
+  assert.throws(() => assertSafeEnvVar('DATABASE_URL', 'postgres://u:p@h/db'), { code: 'forbidden' })
+  // Binary probe abuse (shells, interpreters, env dumpers, arbitrary versionArgs) refused
+  await assert.rejects(
+    () => validateEnvProfile({ id: 'sh-exec', name: 'Bad', probes: [{ id: 'p', kind: 'binary', target: '/bin/sh', versionArgs: ['-c', 'id'] }] }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => validateEnvProfile({ id: 'cat-exec', name: 'Bad', probes: [{ id: 'p', kind: 'binary', target: 'cat', versionArgs: ['--version'] }] }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => validateEnvProfile({ id: 'arg-exec', name: 'Bad', probes: [{ id: 'p', kind: 'binary', target: 'demo-tool', versionArgs: ['-c', 'id'] }] }),
+    { code: 'invalid' },
+  )
+  await assert.rejects(
+    () => validateEnvProfile({ id: 'proto-probe', name: 'Bad', probes: [{ id: '__proto__', kind: 'path_exists', path: rootDir }] }, { dataRoots: [dshHome] }),
+    { code: 'invalid' },
   )
 
   // Unsupported raw shell probe refused
@@ -90,7 +119,7 @@ test('assertSafeEnvVar and validateEnvProfile reject secret keys, reserved keys,
     id: 'snake-env',
     name: 'Snake Case',
     probes: [
-      { id: 'b1', kind: 'binary', target: 'node', version_args: ['-v'], expected_substr: 'v' },
+      { id: 'b1', kind: 'binary', target: 'demo-tool', version_args: ['-v'], expected_substr: 'v' },
       { id: 'p1', kind: 'python_module', python_path: 'python3', module: 'json' },
       { id: 'd1', kind: 'path_exists', path: dshHome, entry_type: 'dir' },
     ],
@@ -135,10 +164,28 @@ test('checkEnvProfile distinguishes healthy binary, broken symlink, non-executab
   writeFileSync(badWrapper, '#!/bin/sh\necho "boom sk-test1234567890abcdefghij" >&2\nexit 2\n', 'utf8')
   chmodSync(badWrapper, 0o755)
 
-  // Fake python3 script validating module arg safely
+  // Fake python3 script verifying -E -s flags and symlink argv[0] preservation
   const fakePy = join(binDir, 'fake-python')
-  writeFileSync(fakePy, '#!/bin/sh\nif [ "$3" = "scene_core" ]; then echo "1.8.0"; exit 0; fi\necho "ModuleNotFoundError: $3" >&2\nexit 1\n', 'utf8')
+  writeFileSync(
+    fakePy,
+    '#!/bin/sh\nif [ "$1" = "-E" ] && [ "$2" = "-s" ] && [ "$3" = "-c" ]; then\n  if [ "$5" = "scene_core" ]; then echo "1.8.0 argv0=$0"; exit 0; fi\n  echo "ModuleNotFoundError: $5" >&2; exit 1\nfi\necho "missing isolation flags" >&2; exit 2\n',
+    'utf8',
+  )
   chmodSync(fakePy, 0o755)
+  const venvDir = join(rootDir, 'venv', 'bin')
+  mkdirSync(venvDir, { recursive: true })
+  const venvPyLink = join(venvDir, 'python')
+  symlinkSync(fakePy, venvPyLink)
+
+  // Broken symlink pointing into a private Bot folder must report guarded (no existence oracle)
+  const privProbeDir = join(rootDir, 'priv-probe-target')
+  mkdirSync(privProbeDir, { recursive: true })
+  const privBrokenLink = join(binDir, 'priv-broken-link')
+  symlinkSync(join(privProbeDir, 'missing-secret-file'), privBrokenLink)
+
+  // Symlink masquerading as a benign binary name pointing to /bin/sh must be refused
+  const sneakySh = join(binDir, 'innocent-tool')
+  symlinkSync('/bin/sh', sneakySh)
 
   const profile = await validateEnvProfile({
     id: 'render-env',
@@ -151,19 +198,25 @@ test('checkEnvProfile distinguishes healthy binary, broken symlink, non-executab
       { id: 'broken-bin', kind: 'binary', target: 'tool-broken' },
       { id: 'noexec-bin', kind: 'binary', target: 'tool-noexec' },
       { id: 'fail-bin', kind: 'binary', target: 'tool-fail' },
-      { id: 'py-ok', kind: 'python_module', pythonPath: fakePy, module: 'scene_core' },
+      { id: 'sneaky-sh', kind: 'binary', target: 'innocent-tool' },
+      { id: 'py-ok', kind: 'python_module', pythonPath: venvPyLink, module: 'scene_core' },
       { id: 'py-miss', kind: 'python_module', pythonPath: fakePy, module: 'missing_mod' },
       { id: 'dir-ok', kind: 'path_exists', path: dataDir, entryType: 'dir' },
       { id: 'dir-wrong', kind: 'path_exists', path: dataDir, entryType: 'file' },
-      { id: 'dir-guarded', kind: 'path_exists', path: dshHome, entryType: 'dir' },
+      { id: 'priv-link', kind: 'path_exists', path: privBrokenLink, entryType: 'file' },
     ],
   }, { dataRoots: [dshHome] })
 
-  const report = await checkEnvProfile(profile, { dataRoots: [dshHome] })
+  const checkPrivacyOpts = {
+    dataRoots: [dshHome],
+    bots: { 'b-priv': { id: 'b-priv', private: true, workDir: privProbeDir } },
+    privateArchives: [],
+  }
+  const report = await checkEnvProfile(profile, checkPrivacyOpts)
   const byId = new Map(report.probes.map(p => [p.id, p]))
   assert.equal(report.status, 'failed')
   assert.equal(report.passed, 3)
-  assert.equal(report.failed, 7)
+  assert.equal(report.failed, 8)
 
   assert.equal(byId.get('ok-bin').status, 'ok')
   assert.equal(byId.get('mismatch-bin').status, 'version-mismatch')
@@ -171,11 +224,19 @@ test('checkEnvProfile distinguishes healthy binary, broken symlink, non-executab
   assert.equal(byId.get('noexec-bin').status, 'not-executable')
   assert.equal(byId.get('fail-bin').status, 'nonzero-exit')
   assert.equal(byId.get('fail-bin').message.includes('1234567890abcdefghij'), false, 'secret must be scrubbed')
+  assert.equal(byId.get('sneaky-sh').status, 'forbidden')
   assert.equal(byId.get('py-ok').status, 'ok')
+  assert.ok(byId.get('py-ok').message.includes(`argv0=${venvPyLink}`), 'venv symlink argv[0] must be preserved')
   assert.equal(byId.get('py-miss').status, 'missing-module')
   assert.equal(byId.get('dir-ok').status, 'ok')
   assert.equal(byId.get('dir-wrong').status, 'wrong-type')
-  assert.equal(byId.get('dir-guarded').status, 'guarded')
+  assert.equal(byId.get('priv-link').status, 'guarded')
+  // Check-time guard also blocks guarded dataRoots even on a pre-existing profile record
+  const guardedData = await checkEnvProfile(
+    { id: 'dsh-check', name: 'DshCheck', pathPrepend: [], envVars: {}, probes: [{ id: 'd', label: 'd', kind: 'path_exists', path: dshHome, entryType: 'dir' }] },
+    { dataRoots: [dshHome] },
+  )
+  assert.equal(guardedData.probes[0].status, 'guarded')
 
   // Dynamic context formatting stays concise and includes failure summary
   const ctxText = renderRuntimeEnvContext({ ...profile, lastCheck: report })
@@ -195,12 +256,14 @@ test('checkEnvProfile distinguishes healthy binary, broken symlink, non-executab
     { code: 'forbidden' },
   )
 
-  // Parent process secrets and reserved host env vars are stripped before running probes
+  // Parent process secrets (including non-matching names like DATABASE_URL) and reserved host env vars are stripped before running probes
   const envDumper = join(binDir, 'dump-env')
-  writeFileSync(envDumper, '#!/bin/sh\necho "API=$OPENAI_API_KEY DSH=$DSH_SECRET MODE=$RENDER_MODE"\n', 'utf8')
+  writeFileSync(envDumper, '#!/bin/sh\necho "DB=$DATABASE_URL API=$OPENAI_API_KEY DSH=$DSH_SECRET MODE=$RENDER_MODE"\n', 'utf8')
   chmodSync(envDumper, 0o755)
+  const prevDbUrl = process.env.DATABASE_URL
   const prevApiKey = process.env.OPENAI_API_KEY
   const prevDshSecret = process.env.DSH_SECRET
+  process.env.DATABASE_URL = 'postgres://leak:secret@host/db'
   process.env.OPENAI_API_KEY = 'parent-leak-should-not-pass'
   process.env.DSH_SECRET = 'dsh-leak-should-not-pass'
   try {
@@ -213,8 +276,10 @@ test('checkEnvProfile distinguishes healthy binary, broken symlink, non-executab
     }, { dataRoots: [dshHome] })
     const isoReport = await checkEnvProfile(cleanProfile, { dataRoots: [dshHome] })
     assert.equal(isoReport.probes[0].status, 'ok')
-    assert.equal(isoReport.probes[0].message, 'API= DSH= MODE=safe')
+    assert.equal(isoReport.probes[0].message, 'DB= API= DSH= MODE=safe')
   } finally {
+    if (prevDbUrl === undefined) delete process.env.DATABASE_URL
+    else process.env.DATABASE_URL = prevDbUrl
     if (prevApiKey === undefined) delete process.env.OPENAI_API_KEY
     else process.env.OPENAI_API_KEY = prevApiKey
     if (prevDshSecret === undefined) delete process.env.DSH_SECRET
@@ -386,27 +451,49 @@ test('omnimux_bot_env integrates with runtime CRUD, Main-Bot guards, prompt cont
     { code: 'forbidden' },
   )
 
-  // Dynamic systemPrompt.context injects profile for bound Bot and room member, never for private Bot
-  const promptFor = async (agent) => {
-    const assembled = await root.systemPrompt.assemble({ agent, session: agent.session })
-    const blocks = [
-      ...(assembled?.sections ?? []).map(s => s?.text ?? ''),
-      ...(assembled?.contexts ?? []).map(s => s?.text ?? ''),
-      ...(assembled?.messages ?? []).map(m => typeof m === 'string' ? m : (m?.text ?? '')),
-    ]
-    return blocks.join('\n')
-  }
-  const renderCtx = runtime.runtimeEnv.effectiveProfileOf(renderBot.sessionId)
-  assert.equal(renderCtx?.id, 'demo-env')
+  // Dynamic systemPrompt.context (NOT static sections) injects profile for bound Bot and room member, never for private Bot
+  const assembledRender = await root.systemPrompt.assemble({ agent: agentsMap.get(renderBot.sessionId), session: sessionsMap.get(renderBot.sessionId) })
+  const staticText = (assembledRender?.sections ?? []).map(s => s?.text ?? '').join('\n')
+  const dynamicText = (assembledRender?.contexts ?? []).map(s => s?.text ?? '').join('\n')
+  assert.equal(staticText.includes('Demo Env (demo-env)'), false, 'env profile status must stay out of static sections')
+  assert.match(dynamicText, /Demo Env \(demo-env\)/)
+  assert.match(dynamicText, /ready \(1\/1 passed\)/)
+  assert.equal(runtime.runtimeEnv.effectiveProfileOf(renderBot.sessionId)?.id, 'demo-env')
   assert.equal(runtime.runtimeEnv.effectiveProfileOf(workerRoomSid)?.id, 'demo-env')
   assert.equal(runtime.runtimeEnv.effectiveProfileOf(privAgent.id), undefined)
-  const assembledRender = await promptFor(agentsMap.get(renderBot.sessionId))
-  assert.match(assembledRender, /Demo Env \(demo-env\)/)
-  assert.match(assembledRender, /ready \(1\/1 passed\)/)
+
+  // Private Bot lookup by another Bot stays strictly redacted (no envProfileId/envProfileName leak)
+  const privHttpDetail = await runtime.handleHttpRequest({ method: 'GET', subpath: `bots/${privBot.botId}` })
+  assert.equal(privHttpDetail.bot.envProfileId, null)
+  const privListDetail = await listTool.execute({ bot: 'Vault' }, { agent: mainAgent, callId: 'e-priv' })
+  assert.equal(privListDetail.includes('EnvProfile:'), false)
+
+  // Concurrent check race: an older slower check must not overwrite a newer check result
+  const raceBin = join(binDir, 'race-cli')
+  const raceFlag = join(rootDir, 'race-done')
+  writeFileSync(raceBin, `#!/bin/sh\nif [ ! -f "${raceFlag}" ]; then\n  touch "${raceFlag}"\n  sleep 0.3\n  echo "RaceCLI slow-v1"\n  exit 1\nfi\necho "RaceCLI fast-v2"\n`, 'utf8')
+  chmodSync(raceBin, 0o755)
+  await runtime.runtimeEnv.save({
+    id: 'race-env',
+    name: 'Race Env',
+    pathPrepend: [binDir],
+    probes: [{ id: 'race', kind: 'binary', target: 'race-cli' }],
+  })
+  const { existsSync } = await import('node:fs')
+  const firstCheckPromise = runtime.runtimeEnv.check('race-env')
+  for (let i = 0; i < 100 && !existsSync(raceFlag); i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.equal(existsSync(raceFlag), true, 'first probe must start before launching second probe')
+  const secondCheck = await runtime.runtimeEnv.check('race-env')
+  const firstCheck = await firstCheckPromise
+  assert.equal(secondCheck.status, 'ready')
+  assert.equal(firstCheck.stale, true)
+  assert.equal(runtime.runtimeEnv.get('race-env')?.lastCheck?.status, 'ready')
 
   // HTTP routes: GET list, DELETE without confirm returns confirmation-required, DELETE with confirm clears bindings
   const httpList = await runtime.handleHttpRequest({ method: 'GET', subpath: 'env-profiles' })
-  assert.equal(httpList.envProfiles.length, 1)
+  assert.equal(httpList.envProfiles.length, 2)
   const needConfirm = await runtime.handleHttpRequest({ method: 'DELETE', subpath: 'env-profiles/demo-env', body: {} })
   assert.equal(needConfirm.ok, false)
   assert.equal(needConfirm.error, 'confirmation-required')
@@ -419,4 +506,15 @@ test('omnimux_bot_env integrates with runtime CRUD, Main-Bot guards, prompt cont
   assert.equal(deleted.clearedRooms, 1)
   assert.equal(runtime.snapshot().bots.find(b => b.id === renderBot.id)?.envProfileId, undefined)
   assert.equal(runtime.snapshot().rooms.find(r => r.id === groupCreated.id)?.envProfileId, undefined)
+
+  // Read-only secondary runtime refuses save, delete, and check before running probes
+  const origIsReadOnly = runtime.scheduler.isReadOnly
+  runtime.scheduler.isReadOnly = () => true
+  try {
+    await assert.rejects(() => runtime.runtimeEnv.save({ id: 'ro-env', name: 'RO' }), { code: 'readonly' })
+    await assert.rejects(() => runtime.runtimeEnv.delete('race-env', { confirm: true }), { code: 'readonly' })
+    await assert.rejects(() => runtime.runtimeEnv.check('race-env'), { code: 'readonly' })
+  } finally {
+    runtime.scheduler.isReadOnly = origIsReadOnly
+  }
 })

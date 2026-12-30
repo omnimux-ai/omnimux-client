@@ -431,7 +431,7 @@ test('all 31 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
   assert.equal(byName.get('omnimux_bot_group_goal')?.isConcurrencySafe?.({ action: 'start' }), false)
   assert.equal(byName.get('omnimux_bot_env')?.isConcurrencySafe?.({ action: 'list' }), true)
   assert.equal(byName.get('omnimux_bot_env')?.isConcurrencySafe?.({ action: 'get' }), true)
-  assert.equal(byName.get('omnimux_bot_env')?.isConcurrencySafe?.({ action: 'check' }), true)
+  assert.equal(byName.get('omnimux_bot_env')?.isConcurrencySafe?.({ action: 'check' }), false)
   assert.equal(byName.get('omnimux_bot_env')?.isConcurrencySafe?.({ action: 'save' }), false)
   assert.equal(byName.get('omnimux_bot_env')?.isConcurrencySafe?.({ action: 'delete' }), false)
   assert.equal(byName.get('omnimux_bot_delete_section')?.isConcurrencySafe, undefined)

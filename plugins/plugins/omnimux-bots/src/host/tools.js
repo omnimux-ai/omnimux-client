@@ -550,7 +550,7 @@ export function mountBotTeamTools(ctx, {
       probes: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'Declarative binary, python_module, or path_exists probes (max 12).' },
       confirm: { type: 'boolean', description: 'Must be true to delete a profile.' },
     },
-    isConcurrencySafe: args => ['list', 'get', 'check'].includes(args?.action),
+    isConcurrencySafe: args => ['list', 'get'].includes(args?.action),
     output: {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: String(value) }],
@@ -579,7 +579,7 @@ export function mountBotTeamTools(ctx, {
       if (action === 'check') {
         const id = String(args?.id ?? '').trim()
         if (!id) throw new BotError('invalid', 'id is required for action="check".')
-        const checked = await runtimeEnv.check(id)
+        const checked = await runtimeEnv.check(id, { signal: exec?.signal })
         return JSON.stringify(checked, null, 2)
       }
       if (action === 'save') {

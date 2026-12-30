@@ -36,8 +36,15 @@ function formatEnvVarsText(map) {
   return Object.entries(map ?? {}).map(([k, v]) => `${k}=${v}`).join('\n')
 }
 
+let draftProbeCounter = 0
+function nextDraftKey() {
+  draftProbeCounter += 1
+  return `draft-probe-${draftProbeCounter}`
+}
+
 function toDraftProbe(probe, idx) {
   const base = {
+    _key: nextDraftKey(),
     id: probe?.id || `probe-${idx + 1}`,
     label: probe?.label || '',
     kind: probe?.kind || 'binary',
@@ -140,9 +147,9 @@ export function RuntimeEnvsPanel({ envProfiles = [], botsClient, readOnly = fals
     { value: 'path_exists', label: t('envProfileProbeKindPath') },
   ]
   const entryTypeOptions = [
-    { value: 'any', label: 'any' },
-    { value: 'file', label: 'file' },
-    { value: 'dir', label: 'dir' },
+    { value: 'any', label: t('envProfileEntryAny') },
+    { value: 'file', label: t('envProfileEntryFile') },
+    { value: 'dir', label: t('envProfileEntryDir') },
   ]
 
   function openNew() {
@@ -155,7 +162,7 @@ export function RuntimeEnvsPanel({ envProfiles = [], botsClient, readOnly = fals
       description: '',
       pathPrependText: '',
       envVarsText: '',
-      probes: [{ ...DEFAULT_PROBE }],
+      probes: [{ ...DEFAULT_PROBE, _key: nextDraftKey() }],
     })
   }
 
@@ -201,8 +208,13 @@ export function RuntimeEnvsPanel({ envProfiles = [], botsClient, readOnly = fals
       .split(/\r?\n/)
       .map(s => s.trim())
       .filter(Boolean)
+    const nextId = editing.id.trim()
+    if (editing.isNew && list.some(item => item.id === nextId)) {
+      setErrorCode('conflict')
+      return
+    }
     const payload = {
-      id: editing.id.trim(),
+      id: nextId,
       name: editing.name.trim(),
       description: editing.description.trim(),
       pathPrepend,
@@ -326,7 +338,7 @@ export function RuntimeEnvsPanel({ envProfiles = [], botsClient, readOnly = fals
               disabled={readOnly || Boolean(busyKey) || editing.probes.length >= 12}
               onClick={() => setEditing(prev => ({
                 ...prev,
-                probes: [...prev.probes, { ...DEFAULT_PROBE, id: `probe-${prev.probes.length + 1}` }],
+                probes: [...prev.probes, { ...DEFAULT_PROBE, _key: nextDraftKey(), id: `probe-${prev.probes.length + 1}` }],
               }))}
             >
               {t('envProfileAddProbe')}
@@ -335,7 +347,7 @@ export function RuntimeEnvsPanel({ envProfiles = [], botsClient, readOnly = fals
           <span className="omx-bot-caption">{t('envProfileProbesHint')}</span>
           <div className="omx-env-probe-editor-list">
             {editing.probes.map((probe, idx) => (
-              <div key={idx} className="omx-env-probe-editor">
+              <div key={probe._key ?? `${idx}-${probe.id}`} className="omx-env-probe-editor">
                 <div className="omx-env-probe-editor-top">
                   <DropdownSelect
                     aria-label={t('envProfileProbes')}
@@ -348,7 +360,7 @@ export function RuntimeEnvsPanel({ envProfiles = [], botsClient, readOnly = fals
                     }))}
                   />
                   <InputField
-                    aria-label="probe id"
+                    aria-label={t('envProfileProbeIdAria')}
                     placeholder="id"
                     value={probe.id}
                     disabled={readOnly || Boolean(busyKey)}
@@ -369,6 +381,28 @@ export function RuntimeEnvsPanel({ envProfiles = [], botsClient, readOnly = fals
                   >
                     <IconCloseOutline16 size={12} />
                   </IconButton>
+                </div>
+                <div className="omx-env-form-grid">
+                  <InputField
+                    placeholder={t('envProfileProbeLabelPlaceholder')}
+                    value={probe.label}
+                    disabled={readOnly || Boolean(busyKey)}
+                    onChange={e => setEditing(prev => ({
+                      ...prev,
+                      probes: prev.probes.map((item, i) => (i === idx ? { ...item, label: e.target.value } : item)),
+                    }))}
+                  />
+                  {probe.kind === 'binary' && (
+                    <InputField
+                      placeholder={t('envProfileProbeExpectedPlaceholder')}
+                      value={probe.expectedSubstr}
+                      disabled={readOnly || Boolean(busyKey)}
+                      onChange={e => setEditing(prev => ({
+                        ...prev,
+                        probes: prev.probes.map((item, i) => (i === idx ? { ...item, expectedSubstr: e.target.value } : item)),
+                      }))}
+                    />
+                  )}
                 </div>
                 {probe.kind === 'binary' && (
                   <div className="omx-env-form-grid">
@@ -429,7 +463,7 @@ export function RuntimeEnvsPanel({ envProfiles = [], botsClient, readOnly = fals
                       }))}
                     />
                     <DropdownSelect
-                      aria-label="entry type"
+                      aria-label={t('envProfileProbeEntryTypeAria')}
                       value={probe.entryType}
                       options={entryTypeOptions}
                       disabled={readOnly || Boolean(busyKey)}
