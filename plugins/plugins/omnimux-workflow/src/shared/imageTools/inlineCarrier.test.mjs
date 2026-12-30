@@ -48,12 +48,19 @@ test('resolveInlinePanelWidth clamps cleanly for narrow viewports and guards inv
   assert.equal(resolveInlinePanelWidth(420, undefined), 420);
 });
 
-test('isMigratedInlineImageToolMode activates crop, annotate, and grid_split in PR 3', () => {
-  assert.deepEqual([...INLINE_MIGRATED_IMAGE_TOOL_MODES].sort(), ['annotate', 'crop', 'grid_split']);
-  assert.equal(isMigratedInlineImageToolMode('crop'), true);
-  assert.equal(isMigratedInlineImageToolMode('annotate'), true);
-  assert.equal(isMigratedInlineImageToolMode('grid_split'), true);
-  assert.equal(isMigratedInlineImageToolMode('erase'), false);
+test('isMigratedInlineImageToolMode activates crop, annotate, grid_split, element_edit, erase, inpaint, and remove_watermark in PR 4', () => {
+  assert.deepEqual(
+    [...INLINE_MIGRATED_IMAGE_TOOL_MODES].sort(),
+    ['annotate', 'crop', 'element_edit', 'erase', 'grid_split', 'inpaint', 'remove_watermark'],
+  );
+  for (const mode of ['crop', 'annotate', 'grid_split', 'element_edit', 'erase', 'inpaint', 'remove_watermark']) {
+    assert.equal(isMigratedInlineImageToolMode(mode), true, `${mode} should be migrated inline`);
+  }
   assert.equal(isMigratedInlineImageToolMode('multi_angle'), false);
+  assert.equal(isMigratedInlineImageToolMode('outpaint'), false);
   assert.equal(resolveInlineBottomPanelWidth('crop'), undefined);
+  assert.equal(resolveInlineBottomPanelWidth('erase'), undefined);
+  assert.equal(resolveInlineBottomPanelWidth('remove_watermark'), undefined);
+  assert.equal(resolveInlineBottomPanelWidth('element_edit'), 480);
+  assert.equal(resolveInlineBottomPanelWidth('inpaint'), 480);
 });

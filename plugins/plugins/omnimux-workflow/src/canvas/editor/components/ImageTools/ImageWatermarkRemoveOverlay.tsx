@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Redo2, Trash2, Undo2, X } from 'lucide-react';
 import { useT } from '../../../i18n';
 import {
@@ -8,7 +7,6 @@ import {
   IMAGE_WATERMARK_METHODS,
   IMAGE_WATERMARK_MIN_BOX,
   clampWatermarkBox,
-  computeContainedImageRect,
   createWatermarkHistory,
   pushWatermarkHistory,
   redoWatermarkHistory,
@@ -17,7 +15,7 @@ import {
   type ImageWatermarkMethod,
 } from '../../../../shared/imageTools/imageWatermarkContract.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
-import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
+import { ImageInlineSlot } from './ImageInlineSlotsContext';
 
 export interface ImageWatermarkSubmitPayload {
   regions: ImageWatermarkBox[];
@@ -55,18 +53,13 @@ export const ImageWatermarkRemoveOverlay: React.FC<ImageWatermarkRemoveOverlayPr
   const t = useT();
   const [history, setHistory] = useState(() => createWatermarkHistory<DraftRegionItem>([]));
   const [method, setMethod] = useState<ImageWatermarkMethod>(DEFAULT_IMAGE_WATERMARK_METHOD);
-  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
-  const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
   const [draftBox, setDraftBox] = useState<ImageWatermarkBox | null>(null);
   const [movingBox, setMovingBox] = useState<{ id: string; box: ImageWatermarkBox } | null>(null);
 
-  const stageWrapRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const imgRef = useRef<HTMLImageElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
-  const backdropDownRef = useRef(false);
   const draftRef = useRef<ImageWatermarkBox | null>(null);
   const movingRef = useRef<{ id: string; box: ImageWatermarkBox } | null>(null);
   const regionsRef = useRef<DraftRegionItem[]>(history.present);
@@ -89,6 +82,7 @@ export const ImageWatermarkRemoveOverlay: React.FC<ImageWatermarkRemoveOverlayPr
       if (prevFocusRef.current?.isConnected) prevFocusRef.current.focus();
       prevFocusRef.current = null;
     }
+    return undefined;
   }, [open]);
 
   useEffect(() => () => {
@@ -108,45 +102,7 @@ export const ImageWatermarkRemoveOverlay: React.FC<ImageWatermarkRemoveOverlayPr
     draftRef.current = null;
     movingRef.current = null;
     interactionRef.current = null;
-    const img = imgRef.current;
-    if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
-      setNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
-    } else {
-      setNaturalSize(null);
-    }
   }, [open, imageUrl]);
-
-  useEffect(() => {
-    if (!open) return;
-    const el = stageWrapRef.current;
-    if (!el) return;
-    const sync = () => {
-      const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) {
-        setContainerSize({ width: r.width, height: r.height });
-      }
-    };
-    sync();
-    if (typeof ResizeObserver === 'function') {
-      const observer = new ResizeObserver(sync);
-      observer.observe(el);
-      return () => observer.disconnect();
-    }
-    return undefined;
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [onClose, open]);
 
   const commitRegions = useCallback((next: DraftRegionItem[]) => {
     setHistory((prev) => pushWatermarkHistory(prev, next));
@@ -192,7 +148,7 @@ export const ImageWatermarkRemoveOverlay: React.FC<ImageWatermarkRemoveOverlayPr
   }, [commitRegions]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) return undefined;
     const onMove = (event: PointerEvent) => {
       const active = interactionRef.current;
       if (!active || event.pointerId !== active.pointerId) return;
@@ -221,37 +177,33 @@ export const ImageWatermarkRemoveOverlay: React.FC<ImageWatermarkRemoveOverlayPr
     };
     const onUp = (event: PointerEvent) => finishInteraction(event.pointerId, true);
     const onCancel = (event: PointerEvent) => finishInteraction(event.pointerId, false);
+    const onBlur = () => finishInteraction(undefined, false);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onBlur);
     };
   }, [finishInteraction, open]);
 
-  if (!open || !imageUrl || typeof document === 'undefined') return null;
+  if (!open || !imageUrl) return null;
 
-  const portalRoot = getImageToolOverlayPortalRoot();
-  if (!portalRoot) return null;
-  const stageRect = computeContainedImageRect(
-    Math.max(0, containerSize.width - 24),
-    Math.max(0, containerSize.height - 24),
-    naturalSize?.width,
-    naturalSize?.height,
-  );
   const regions = history.present;
   const displayed = regions.map((item) =>
     movingBox && movingBox.id === item.id ? { ...item, box: movingBox.box } : item,
   );
+  const title = label ? `${label} ${t('imgTool.watermark.title')}` : t('imgTool.watermark.title');
 
   const beginDraw = (event: React.PointerEvent<HTMLDivElement>) => {
+    stopToolbarNativeEvent(event);
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     if (regions.length >= IMAGE_WATERMARK_MAX_REGIONS) return;
     const rect = stageRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0 || rect.height <= 0) return;
-    event.stopPropagation();
     event.preventDefault();
     const startX = clamp((event.clientX - rect.left) / rect.width, 0, 1);
     const startY = clamp((event.clientY - rect.top) / rect.height, 0, 1);
@@ -281,81 +233,123 @@ export const ImageWatermarkRemoveOverlay: React.FC<ImageWatermarkRemoveOverlayPr
     setMovingBox({ id, box: target.box });
   };
 
-  return createPortal(
-    <div
-      className="wf-imgtool-backdrop wf-canvas-root nodrag nowheel nopan"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('imgTool.watermark.title')}
-      onPointerDown={(e) => {
-        backdropDownRef.current = e.target === e.currentTarget;
-        stopToolbarNativeEvent(e);
-      }}
-      onMouseDown={stopToolbarNativeEvent}
-      onClick={(e) => {
-        if (backdropDownRef.current && e.target === e.currentTarget) {
-          onClose();
-        }
-        backdropDownRef.current = false;
-      }}
-    >
-      <section
-        className="wf-imgtool-dialog wf-imgtool-watermark-dialog"
-        onClick={stopToolbarNativeEvent}
-      >
-        <div className="wf-imgtool-watermark-header">
-          <div>
-            <h2 className="wf-imgtool-watermark-title">{t('imgTool.watermark.title')}</h2>
-            <p className="wf-imgtool-watermark-desc">{t('imgTool.watermark.desc')}</p>
-          </div>
+  return (
+    <>
+      <ImageInlineSlot slot="top-bar">
+        <div
+          className="wf-imgtool-inline-capsule wf-imgtool-inline-wrap-bar"
+          role="toolbar"
+          aria-label={title}
+          data-image-watermark-toolbar="true"
+          onPointerDown={stopToolbarNativeEvent}
+          onMouseDown={stopToolbarNativeEvent}
+          onClick={(e) => e.stopPropagation()}
+        >
           <button
             ref={closeBtnRef}
             type="button"
-            className="wf-imgtool-watermark-icon-btn"
+            className="wf-imgtool-icon-btn"
             aria-label={t('imgTool.watermark.cancel')}
             onClick={onClose}
           >
-            <X size={16} />
+            <X size={15} />
+          </button>
+          <span className="wf-imgtool-mask-title">{t('imgTool.watermark.title')}</span>
+          <span className="wf-imgtool-bar-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="wf-imgtool-icon-btn"
+            disabled={history.past.length === 0}
+            aria-label={t('imgTool.watermark.undo')}
+            onClick={() => setHistory((prev) => undoWatermarkHistory(prev))}
+          >
+            <Undo2 size={14} />
+          </button>
+          <button
+            type="button"
+            className="wf-imgtool-icon-btn"
+            disabled={history.future.length === 0}
+            aria-label={t('imgTool.watermark.redo')}
+            onClick={() => setHistory((prev) => redoWatermarkHistory(prev))}
+          >
+            <Redo2 size={14} />
+          </button>
+          <button
+            type="button"
+            className="wf-imgtool-icon-btn"
+            disabled={regions.length === 0}
+            aria-label={t('imgTool.watermark.clear')}
+            onClick={() => commitRegions([])}
+          >
+            <Trash2 size={14} />
           </button>
         </div>
+      </ImageInlineSlot>
 
-        <div className="wf-imgtool-watermark-toolbar">
-          <div className="wf-imgtool-watermark-tool-group">
-            <span className="wf-imgtool-watermark-badge" data-testid="wf-watermark-count">
-              {t('imgTool.watermark.count').replace('{count}', String(regions.length))}
-            </span>
-            <button
-              type="button"
-              className="wf-imgtool-watermark-tool-btn"
-              disabled={history.past.length === 0}
-              aria-label={t('imgTool.watermark.undo')}
-              onClick={() => setHistory((prev) => undoWatermarkHistory(prev))}
+      <ImageInlineSlot slot="overlay">
+        <div
+          ref={stageRef}
+          className="wf-imgtool-annotate-inline-board wf-imgtool-watermark-inline-stage"
+          data-testid="wf-watermark-stage"
+          data-image-watermark-overlay="true"
+          onPointerDown={beginDraw}
+          onMouseDown={stopToolbarNativeEvent}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {regions.length === 0 && !draftBox ? (
+            <div className="wf-imgtool-el-empty">{t('imgTool.watermark.desc')}</div>
+          ) : null}
+          {displayed.map((item) => (
+            <div
+              key={item.id}
+              className="wf-imgtool-watermark-box"
+              data-testid="wf-watermark-box"
+              style={{
+                left: `${item.box.x * 100}%`,
+                top: `${item.box.y * 100}%`,
+                width: `${item.box.w * 100}%`,
+                height: `${item.box.h * 100}%`,
+              }}
+              onPointerDown={(e) => beginMove(item.id, e)}
             >
-              <Undo2 size={13} />
-              <span>{t('imgTool.watermark.undo')}</span>
-            </button>
-            <button
-              type="button"
-              className="wf-imgtool-watermark-tool-btn"
-              disabled={history.future.length === 0}
-              aria-label={t('imgTool.watermark.redo')}
-              onClick={() => setHistory((prev) => redoWatermarkHistory(prev))}
-            >
-              <Redo2 size={13} />
-              <span>{t('imgTool.watermark.redo')}</span>
-            </button>
-            <button
-              type="button"
-              className="wf-imgtool-watermark-tool-btn"
-              disabled={regions.length === 0}
-              aria-label={t('imgTool.watermark.clear')}
-              onClick={() => commitRegions([])}
-            >
-              <Trash2 size={13} />
-              <span>{t('imgTool.watermark.clear')}</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                className="wf-imgtool-watermark-box-del"
+                aria-label={t('imgTool.watermark.deleteBox')}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  commitRegions(regions.filter((r) => r.id !== item.id));
+                }}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+          {draftBox && draftBox.w > 0 && draftBox.h > 0 ? (
+            <div
+              className="wf-imgtool-watermark-box wf-imgtool-watermark-box--draft"
+              style={{
+                left: `${draftBox.x * 100}%`,
+                top: `${draftBox.y * 100}%`,
+                width: `${draftBox.w * 100}%`,
+                height: `${draftBox.h * 100}%`,
+              }}
+            />
+          ) : null}
+        </div>
+      </ImageInlineSlot>
 
+      <ImageInlineSlot slot="bottom-panel">
+        <div
+          className="wf-imgtool-inline-capsule wf-imgtool-inline-wrap-bar wf-imgtool-watermark-inline-bar"
+          role="toolbar"
+          aria-label={t('imgTool.watermark.methodLabel')}
+          data-image-watermark-panel="true"
+          onPointerDown={stopToolbarNativeEvent}
+          onMouseDown={stopToolbarNativeEvent}
+          onClick={(e) => e.stopPropagation()}
+        >
           <div className="wf-imgtool-watermark-segmented" role="group" aria-label={t('imgTool.watermark.methodLabel')}>
             {IMAGE_WATERMARK_METHODS.map((m) => (
               <button
@@ -369,93 +363,21 @@ export const ImageWatermarkRemoveOverlay: React.FC<ImageWatermarkRemoveOverlayPr
               </button>
             ))}
           </div>
-        </div>
-
-        <div ref={stageWrapRef} className="wf-imgtool-watermark-stage-wrap">
-          <div
-            ref={stageRef}
-            className="wf-imgtool-watermark-stage"
-            data-testid="wf-watermark-stage"
-            style={
-              stageRect.width > 0 && stageRect.height > 0
-                ? { width: `${stageRect.width}px`, height: `${stageRect.height}px` }
-                : undefined
-            }
-            onPointerDown={beginDraw}
+          <span className="wf-imgtool-bar-sep" aria-hidden="true" />
+          <span className="wf-imgtool-watermark-badge" data-testid="wf-watermark-count">
+            {t('imgTool.watermark.count').replace('{count}', String(regions.length))}
+          </span>
+          <button
+            type="button"
+            className="wf-imgtool-btn wf-imgtool-btn--primary"
+            disabled={regions.length === 0}
+            data-testid="wf-watermark-submit"
+            onClick={() => onConfirm({ regions: regions.map((r) => r.box), method })}
           >
-            <img
-              ref={imgRef}
-              src={imageUrl}
-              alt={label || t('imgTool.watermark.title')}
-              className="wf-imgtool-watermark-img"
-              draggable={false}
-              onLoad={(event) => {
-                const el = event.currentTarget;
-                if (el.naturalWidth > 0 && el.naturalHeight > 0) {
-                  setNaturalSize({ width: el.naturalWidth, height: el.naturalHeight });
-                }
-              }}
-            />
-            {displayed.map((item) => (
-              <div
-                key={item.id}
-                className="wf-imgtool-watermark-box"
-                data-testid="wf-watermark-box"
-                style={{
-                  left: `${item.box.x * 100}%`,
-                  top: `${item.box.y * 100}%`,
-                  width: `${item.box.w * 100}%`,
-                  height: `${item.box.h * 100}%`,
-                }}
-                onPointerDown={(e) => beginMove(item.id, e)}
-              >
-                <button
-                  type="button"
-                  className="wf-imgtool-watermark-box-del"
-                  aria-label={t('imgTool.watermark.deleteBox')}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    commitRegions(regions.filter((r) => r.id !== item.id));
-                  }}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-            {draftBox && draftBox.w > 0 && draftBox.h > 0 && (
-              <div
-                className="wf-imgtool-watermark-box wf-imgtool-watermark-box--draft"
-                style={{
-                  left: `${draftBox.x * 100}%`,
-                  top: `${draftBox.y * 100}%`,
-                  width: `${draftBox.w * 100}%`,
-                  height: `${draftBox.h * 100}%`,
-                }}
-              />
-            )}
-          </div>
+            {t('imgTool.watermark.confirm')}
+          </button>
         </div>
-
-        <div className="wf-imgtool-watermark-footer">
-          <span className="wf-imgtool-watermark-hint">{t('imgTool.watermark.hint')}</span>
-          <div className="wf-imgtool-watermark-actions">
-            <button type="button" className="wf-imgtool-watermark-btn" onClick={onClose}>
-              {t('imgTool.watermark.cancel')}
-            </button>
-            <button
-              type="button"
-              className="wf-imgtool-watermark-btn wf-imgtool-watermark-btn--primary"
-              disabled={regions.length === 0}
-              data-testid="wf-watermark-submit"
-              onClick={() => onConfirm({ regions: regions.map((r) => r.box), method })}
-            >
-              {t('imgTool.watermark.confirm')}
-            </button>
-          </div>
-        </div>
-      </section>
-    </div>,
-    portalRoot,
+      </ImageInlineSlot>
+    </>
   );
 };

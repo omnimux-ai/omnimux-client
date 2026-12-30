@@ -42,8 +42,7 @@ function installDom() {
   return dom;
 }
 
-async function loadOverlay() {
-  const entry = join(here, 'ImageWatermarkRemoveOverlay.tsx');
+async function loadBundle() {
   const i18nStub = `
     export const useT = () => (key) => ({
       'imgTool.watermark.title': '本地去水印',
@@ -57,27 +56,37 @@ async function loadOverlay() {
       'imgTool.watermark.method.auto': '智能选择',
       'imgTool.watermark.method.delogo': '邻域插值',
       'imgTool.watermark.method.blur': '柔和模糊',
-      'imgTool.watermark.hint': '可绘制多处选框，最多 32 处',
       'imgTool.watermark.cancel': '取消',
       'imgTool.watermark.confirm': '开始去水印',
     }[key] ?? key);
   `;
   const compiled = await esbuild.build({
-    entryPoints: [entry],
+    stdin: {
+      contents: `
+        export { ImageWatermarkRemoveOverlay } from './src/canvas/editor/components/ImageTools/ImageWatermarkRemoveOverlay.tsx';
+        export { ImageInlineSlotsProvider } from './src/canvas/editor/components/ImageTools/ImageInlineSlotsContext.tsx';
+        export { ImageNodeInlineToolHost } from './src/canvas/editor/components/ImageTools/ImageNodeInlineToolHost.tsx';
+      `,
+      resolveDir: pkgRoot,
+      loader: 'ts',
+    },
     bundle: true,
     write: false,
     format: 'cjs',
     platform: 'node',
     jsx: 'automatic',
-    external: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
+    external: ['react', 'react-dom', 'react-dom/client', 'lucide-react', '@xyflow/react'],
     plugins: [
       {
         name: 'wm-overlay-stubs',
         setup(build) {
-          build.onResolve({ filter: /^lucide-react$/ }, () => ({ path: 'lucide', namespace: 'stub' }));
+          build.onResolve({ filter: /^(lucide-react|@xyflow\/react)$/ }, (args) => ({ path: args.path, namespace: 'stub' }));
           build.onResolve({ filter: /\/i18n(\/index\.ts)?$/ }, () => ({ path: 'i18n', namespace: 'stub' }));
           build.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => {
-            if (args.path === 'lucide') {
+            if (args.path === '@xyflow/react') {
+              return { contents: 'module.exports = { useStore: (fn) => fn({ transform: [0, 0, 1] }) };', loader: 'js' };
+            }
+            if (args.path === 'lucide-react') {
               return {
                 contents: 'export const Redo2 = () => null; export const Trash2 = () => null; export const Undo2 = () => null; export const X = () => null;',
                 loader: 'js',
@@ -91,7 +100,7 @@ async function loadOverlay() {
   });
   const mod = { exports: {} };
   new Function('require', 'module', 'exports', compiled.outputFiles[0].text)(req, mod, mod.exports);
-  return mod.exports.ImageWatermarkRemoveOverlay;
+  return mod.exports;
 }
 
 describe('ImageWatermarkRemoveOverlay', () => {
@@ -105,28 +114,48 @@ describe('ImageWatermarkRemoveOverlay', () => {
     dom = null;
   });
 
-  it('disables submit when empty, draws/undoes/redoes/clears box, switches method, and submits', async () => {
+  it('renders inline without backdrop or duplicate img, draws/undoes/redoes/clears box, switches method, submits, and restores focus', async () => {
     dom = installDom();
-    const Overlay = await loadOverlay();
+    const { ImageWatermarkRemoveOverlay, ImageInlineSlotsProvider, ImageNodeInlineToolHost } = await loadBundle();
     const submitted = [];
     let closed = 0;
-    root = createRoot(document.getElementById('root'));
+    const host = document.getElementById('root');
+    root = createRoot(host);
 
     const opener = document.createElement('button');
     opener.id = 'wm-opener';
     document.body.appendChild(opener);
     opener.focus();
 
-    await act(async () => {
-      root.render(React.createElement(Overlay, {
-        open: true,
+    const renderWithOpen = (open) => React.createElement(
+      ImageInlineSlotsProvider,
+      null,
+      React.createElement(ImageNodeInlineToolHost, { mode: 'remove_watermark', slot: 'top-bar', acceptSlotPortal: true }),
+      React.createElement(ImageNodeInlineToolHost, {
+        mode: 'remove_watermark',
+        slot: 'overlay',
+        acceptSlotPortal: true,
+        onDismiss: () => { closed += 1; },
+      }),
+      React.createElement(ImageNodeInlineToolHost, { mode: 'remove_watermark', slot: 'bottom-panel', acceptSlotPortal: true }),
+      React.createElement(ImageWatermarkRemoveOverlay, {
+        open,
         imageUrl: '/sample.png',
         label: '测试图',
         onConfirm: (p) => submitted.push(p),
         onClose: () => { closed += 1; },
-      }));
+      }),
+    );
+
+    await act(async () => {
+      root.render(renderWithOpen(true));
     });
 
+    assert.equal(document.querySelector('.wf-imgtool-backdrop'), null);
+    assert.equal(host.querySelectorAll('img').length, 0);
+    assert.ok(host.querySelector('[data-image-inline-top-bar="remove_watermark"] [data-image-watermark-toolbar="true"]'));
+    assert.ok(host.querySelector('[data-image-inline-overlay="remove_watermark"] [data-image-watermark-overlay="true"]'));
+    assert.ok(host.querySelector('[data-image-inline-bottom-panel="remove_watermark"] [data-image-watermark-panel="true"]'));
     assert.equal(document.querySelector('[data-testid="wf-watermark-submit"]').disabled, true);
     assert.equal(document.querySelector('[data-testid="wf-watermark-count"]').textContent, '已框选 0 处');
 
@@ -166,28 +195,76 @@ describe('ImageWatermarkRemoveOverlay', () => {
     assert.equal(document.querySelectorAll('[data-testid="wf-watermark-box"]').length, 0);
     assert.equal(document.querySelector('[data-testid="wf-watermark-submit"]').disabled, true);
 
-    // Escape closes and re-render closed restores focus
-    await act(async () => { window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' })); });
+    // Host Escape closes and re-render closed restores focus
+    await act(async () => { window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
     assert.equal(closed, 1);
     await act(async () => {
-      root.render(React.createElement(Overlay, {
-        open: false,
-        imageUrl: '/sample.png',
-        label: '测试图',
-        onConfirm: (p) => submitted.push(p),
-        onClose: () => { closed += 1; },
-      }));
+      root.render(renderWithOpen(false));
     });
     assert.equal(document.activeElement, opener);
   });
 
-  it('image-tools.css watermark section uses opaque border-box styling and real accent tokens', () => {
+  it('clears draft box on pointercancel or blur and restores focus on unmount', async () => {
+    dom = installDom();
+    const { ImageWatermarkRemoveOverlay, ImageInlineSlotsProvider, ImageNodeInlineToolHost } = await loadBundle();
+    const host = document.getElementById('root');
+    root = createRoot(host);
+
+    const opener = document.createElement('button');
+    opener.id = 'wm-opener-unmount';
+    document.body.appendChild(opener);
+    opener.focus();
+
+    await act(async () => {
+      root.render(
+        React.createElement(
+          ImageInlineSlotsProvider,
+          null,
+          React.createElement(ImageNodeInlineToolHost, { mode: 'remove_watermark', slot: 'top-bar', acceptSlotPortal: true }),
+          React.createElement(ImageNodeInlineToolHost, { mode: 'remove_watermark', slot: 'overlay', acceptSlotPortal: true }),
+          React.createElement(ImageNodeInlineToolHost, { mode: 'remove_watermark', slot: 'bottom-panel', acceptSlotPortal: true }),
+          React.createElement(ImageWatermarkRemoveOverlay, {
+            open: true,
+            imageUrl: '/sample.png',
+            label: '测试图',
+            onConfirm: () => {},
+            onClose: () => {},
+          }),
+        ),
+      );
+    });
+
+    const stage = document.querySelector('[data-testid="wf-watermark-stage"]');
+    stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 200, right: 400, bottom: 200 });
+
+    await act(async () => {
+      stage.dispatchEvent(new window.PointerEvent('pointerdown', { pointerId: 2, button: 0, clientX: 40, clientY: 40, bubbles: true }));
+      window.dispatchEvent(new window.PointerEvent('pointermove', { pointerId: 2, clientX: 160, clientY: 120 }));
+      window.dispatchEvent(new window.PointerEvent('pointercancel', { pointerId: 2 }));
+    });
+    assert.equal(document.querySelectorAll('[data-testid="wf-watermark-box"]').length, 0);
+
+    await act(async () => {
+      stage.dispatchEvent(new window.PointerEvent('pointerdown', { pointerId: 3, button: 0, clientX: 40, clientY: 40, bubbles: true }));
+      window.dispatchEvent(new window.PointerEvent('pointermove', { pointerId: 3, clientX: 160, clientY: 120 }));
+      window.dispatchEvent(new window.Event('blur'));
+    });
+    assert.equal(document.querySelectorAll('[data-testid="wf-watermark-box"]').length, 0);
+
+    await act(async () => {
+      root.unmount();
+      root = null;
+    });
+    assert.equal(document.activeElement, opener);
+  });
+
+  it('image-tools.css inline watermark section uses border-box styling and real accent tokens without modal dialog rules', () => {
     const cssSrc = readFileSync(cssPath, 'utf8');
-    const start = cssSrc.indexOf('/* ==================== 本地去水印弹窗 (ImageWatermarkRemoveOverlay) ==================== */');
-    assert.ok(start >= 0, 'missing ImageWatermarkRemoveOverlay CSS section');
-    const slice = cssSrc.slice(start);
-    assert.match(slice, /\.wf-imgtool-watermark-dialog[\s\S]*?box-sizing:\s*border-box/);
-    assert.match(slice, /\.wf-imgtool-watermark-dialog[\s\S]*?background:\s*var\(--dsw-alias-bg-layer-2,\s*var\(--dsw-alias-bg-base,\s*Canvas\)\)/);
+    const start = cssSrc.indexOf('/* ==================== 本地去水印原节点内联覆盖层 (ImageWatermarkRemoveOverlay) ==================== */');
+    assert.ok(start >= 0, 'missing inline ImageWatermarkRemoveOverlay CSS section');
+    const slice = cssSrc.slice(start, cssSrc.indexOf('/* ==================== 原节点内联工具宿主', start));
+    assert.ok(!slice.includes('.wf-imgtool-watermark-dialog'));
+    assert.match(slice, /\.wf-imgtool-watermark-badge[\s\S]*?box-sizing:\s*border-box/);
     assert.match(slice, /\.wf-imgtool-watermark-box-del[\s\S]*?top:\s*4px;[\s\S]*?right:\s*4px;/);
     assert.match(slice, /\.wf-imgtool-watermark-box-del[\s\S]*?color:\s*var\(--dsw-alias-label-on-color,\s*Canvas\)/);
     assert.match(slice, /--omnimux-accent-container/);

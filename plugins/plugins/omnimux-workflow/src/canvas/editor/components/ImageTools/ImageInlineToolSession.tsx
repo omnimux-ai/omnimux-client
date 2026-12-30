@@ -5,9 +5,12 @@
  */
 
 import React from 'react';
+import { ElementEditOverlay } from './ElementEditOverlay';
 import { ImageAnnotateOverlay } from './ImageAnnotateOverlay';
 import { ImageCropOverlay } from './ImageCropOverlay';
 import { ImageGridSplitOverlay } from './ImageGridSplitOverlay';
+import { ImageMaskEditorOverlay } from './ImageMaskEditorOverlay';
+import { ImageWatermarkRemoveOverlay } from './ImageWatermarkRemoveOverlay';
 import type { ImageToolsOverlayHostProps } from './ImageToolsOverlayHost';
 
 export interface ImageInlineToolSessionProps {
@@ -29,6 +32,11 @@ export const ImageInlineToolSession: React.FC<ImageInlineToolSessionProps> = ({
     onApplyCrop,
     onSaveAnnotate,
     onConfirmGridSplit,
+    onSubmitMask,
+    onMaskError,
+    onSubmitElementEdit,
+    onElementEditError,
+    onSubmitRemoveWatermark,
     onClose,
   } = overlayProps;
   const initialSize =
@@ -68,6 +76,41 @@ export const ImageInlineToolSession: React.FC<ImageInlineToolSessionProps> = ({
         rows={gridSplitSpec.rows}
         cols={gridSplitSpec.cols}
         onConfirm={onConfirmGridSplit}
+        onClose={onClose}
+      />
+    );
+  }
+  if ((mode === 'erase' || mode === 'inpaint') && onSubmitMask && onMaskError) {
+    return (
+      <ImageMaskEditorOverlay
+        open
+        variant={mode}
+        imageUrl={previewUrl}
+        initialSize={initialSize}
+        onSubmit={onSubmitMask}
+        onError={onMaskError}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'element_edit' && onSubmitElementEdit && onElementEditError) {
+    return (
+      <ElementEditOverlay
+        open
+        imageUrl={previewUrl}
+        onSubmit={onSubmitElementEdit}
+        onError={onElementEditError}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'remove_watermark' && onSubmitRemoveWatermark) {
+    return (
+      <ImageWatermarkRemoveOverlay
+        open
+        label={label}
+        imageUrl={previewUrl}
+        onConfirm={onSubmitRemoveWatermark}
         onClose={onClose}
       />
     );

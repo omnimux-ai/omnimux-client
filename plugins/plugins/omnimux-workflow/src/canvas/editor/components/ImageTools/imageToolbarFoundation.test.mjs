@@ -72,10 +72,7 @@ test('remaining unmigrated image-tool modal overlays portal to document.body wit
     'MultiAnglePanel.tsx',
     'RelightPanel.tsx',
     'EmotionAdjustOverlay.tsx',
-    'ImageMaskEditorOverlay.tsx',
-    'ElementEditOverlay.tsx',
     'OutpaintOverlay.tsx',
-    'ImageWatermarkRemoveOverlay.tsx',
     'ImageUpscaleModal.tsx',
     'ImageCutoutModal.tsx',
   ];
