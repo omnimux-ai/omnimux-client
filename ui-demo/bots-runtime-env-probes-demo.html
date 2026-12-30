@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>共享运行环境与可执行探针 交互演示</title>
+  <style>
+    :root, [data-theme="light"] {
+      --bg-canvas: #f5f6f8;
+      --bg-panel: #ffffff;
+      --bg-row: #f7f8fa;
+      --bg-ok-soft: #ecfdf3;
+      --bg-warn-soft: #fff5e8;
+      --bg-err-soft: #fdeeee;
+      --border-l1: #e4e7ec;
+      --border-l2: #d6dae2;
+      --label-primary: #14171f;
+      --label-secondary: #535b6b;
+      --accent: #2563eb;
+      --ok: #15803d;
+      --warn: #b45309;
+      --err: #b91c1c;
+    }
+    [data-theme="dark"] {
+      --bg-canvas: #0f1116;
+      --bg-panel: #171a21;
+      --bg-row: #1f232c;
+      --bg-ok-soft: rgba(34, 197, 94, 0.14);
+      --bg-warn-soft: rgba(245, 158, 11, 0.14);
+      --bg-err-soft: rgba(239, 68, 68, 0.15);
+      --border-l1: #2a2f3a;
+      --border-l2: #363c49;
+      --label-primary: #f2f4f8;
+      --label-secondary: #b1b8c6;
+      --accent: #60a5fa;
+      --ok: #4ade80;
+      --warn: #fbbf24;
+      --err: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; background: var(--bg-canvas); color: var(--label-primary); font-size: 13px; line-height: 1.45; }
+    .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; background: var(--bg-panel); border-bottom: 1px solid var(--border-l1); }
+    .topbar h1 { margin: 0; font-size: 15px; font-weight: 600; }
+    .toolbar { display: flex; gap: 8px; flex-wrap: wrap; }
+    .btn { border: 1px solid var(--border-l2); background: var(--bg-panel); color: var(--label-primary); border-radius: 8px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+    [data-theme="dark"] .btn-primary { color: #0b1220; }
+    .stage { max-width: 980px; margin: 20px auto; padding: 0 16px 32px; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; }
+    .stage.narrow { max-width: 390px; grid-template-columns: 1fr; }
+    .card { background: var(--bg-panel); border: 1px solid var(--border-l1); border-radius: 14px; overflow: hidden; }
+    .card-head { padding: 12px 14px; border-bottom: 1px solid var(--border-l1); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .card-head h2 { margin: 0; font-size: 13px; font-weight: 600; }
+    .card-body { padding: 12px 14px; display: grid; gap: 12px; }
+    .profile-card { border: 1px solid var(--border-l1); background: var(--bg-row); border-radius: 12px; padding: 12px; display: grid; gap: 8px; }
+    .row-between { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--label-secondary); overflow-wrap: anywhere; }
+    .badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 500; }
+    .badge-ok { background: var(--bg-ok-soft); color: var(--ok); }
+    .badge-err { background: var(--bg-err-soft); color: var(--err); }
+    .badge-warn { background: var(--bg-warn-soft); color: var(--warn); }
+    .probe-list { display: grid; gap: 6px; }
+    .probe-row { background: var(--bg-panel); border: 1px solid var(--border-l1); border-radius: 8px; padding: 8px 10px; display: grid; gap: 3px; }
+    select { width: 100%; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border-l2); background: var(--bg-panel); color: var(--label-primary); font-size: 12px; }
+    @media (max-width: 780px) { .stage { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <h1>共享运行环境与可执行探针（#1497 演示）</h1>
+    <div class="toolbar">
+      <button class="btn" id="toggleTheme" type="button">切换暗色主题</button>
+      <button class="btn" id="toggleWidth" type="button">预览窄屏 390px</button>
+      <button class="btn" id="toggleFail" type="button">切换断链失败态</button>
+    </div>
+  </header>
+  <main class="stage" id="stage">
+    <section class="card">
+      <div class="card-head">
+        <h2>团队设置 / 运行环境档案</h2>
+        <span class="badge badge-ok" id="headerBadge">拒绝明文密钥</span>
+      </div>
+      <div class="card-body" id="profiles"></div>
+    </section>
+    <aside class="card">
+      <div class="card-head">
+        <h2>Bot 检查器 / 环境绑定</h2>
+        <button class="btn btn-primary" id="recheckBtn" type="button">检测环境</button>
+      </div>
+      <div class="card-body">
+        <label for="envSelect" style="font-size:12px;font-weight:600;">当前绑定档案</label>
+        <select id="envSelect">
+          <option value="render-env">三维渲染环境（render-env）</option>
+          <option value="none">不绑定</option>
+        </select>
+        <div class="probe-list" id="sidebarProbes"></div>
+        <div style="font-size:12px;color:var(--label-secondary);">仅向会话注入非敏感环境变量与最近探针结果，通过动态上下文传递，不破坏静态前缀缓存。</div>
+      </div>
+    </aside>
+  </main>
+  <script>
+    const state = { dark: false, narrow: false, broken: false };
+    function probes() {
+      if (state.broken) {
+        return [
+          { id: 'render-bin', kind: 'binary', ok: false, status: 'broken-symlink', msg: '断链符号链接：/usr/local/bin/render-cli' },
+          { id: 'py-mod', kind: 'python_module', ok: false, status: 'missing-module', msg: '缺少模块：scene_core' },
+          { id: 'asset-dir', kind: 'path_exists', ok: true, status: 'ok', msg: '目录存在：/workspace/render-assets' },
+        ];
+      }
+      return [
+        { id: 'render-bin', kind: 'binary', ok: true, status: 'ok', msg: 'render-cli 4.5.3 LTS' },
+        { id: 'py-mod', kind: 'python_module', ok: true, status: 'ok', msg: 'scene_core (1.8.0)' },
+        { id: 'asset-dir', kind: 'path_exists', ok: true, status: 'ok', msg: '目录存在：/workspace/render-assets' },
+      ];
+    }
+    function render() {
+      document.documentElement.dataset.theme = state.dark ? 'dark' : 'light';
+      document.getElementById('toggleTheme').textContent = state.dark ? '切换亮色主题' : '切换暗色主题';
+      document.getElementById('stage').classList.toggle('narrow', state.narrow);
+      document.getElementById('toggleWidth').textContent = state.narrow ? '恢复宽屏布局' : '预览窄屏 390px';
+      const list = probes();
+      const failed = list.filter(p => !p.ok).length;
+      document.getElementById('profiles').innerHTML = `
+        <div class="profile-card">
+          <div class="row-between">
+            <strong>三维渲染环境</strong>
+            <span class="badge ${failed ? 'badge-err' : 'badge-ok'}">${failed ? `异常 ${failed} / ${list.length}` : `就绪 ${list.length} / ${list.length}`}</span>
+          </div>
+          <div class="mono">PATH 前置：/workspace/render-env/bin</div>
+          <div class="mono">环境变量：RENDER_PROFILE=studio</div>
+          <div class="probe-list">
+            ${list.map(p => `<div class="probe-row"><div class="row-between"><strong>${p.id} (${p.kind})</strong><span class="badge ${p.ok ? 'badge-ok' : 'badge-err'}">${p.status}</span></div><div class="mono">${p.msg}</div></div>`).join('')}
+          </div>
+        </div>
+      `;
+      document.getElementById('sidebarProbes').innerHTML = list.map(p =>
+        `<div class="probe-row"><div class="row-between"><span>${p.id}</span><span class="badge ${p.ok ? 'badge-ok' : 'badge-err'}">${p.status}</span></div><span class="mono">${p.msg}</span></div>`
+      ).join('');
+    }
+    document.getElementById('toggleTheme').onclick = () => { state.dark = !state.dark; render(); };
+    document.getElementById('toggleWidth').onclick = () => { state.narrow = !state.narrow; render(); };
+    document.getElementById('toggleFail').onclick = () => { state.broken = !state.broken; render(); };
+    document.getElementById('recheckBtn').onclick = () => { render(); };
+    render();
+  </script>
+</body>
+</html>

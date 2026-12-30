@@ -162,4 +162,8 @@ node ui-demo/bots-projects/build.mjs --verify-vendor
 
 `omnimux-bots` 支持为 Bot 与群聊绑定最多 8 个 `skillDirs`（跨工作区或技能根目录），并新增第 30 项只读工具 `omnimux_bot_workspace_skills` 与 HTTP 入口 `GET /omnimux/bots/skills`、`POST /omnimux/bots/skills/scan`。运行时经 `agent.ctx.get('skills')?.registerProvider` 在单个 Agent 作用域内热注册与失效刷新（不修改 DSH 宿主源码，不写入磁盘副本），自动扫描 `.dsh/skills`、`.agents/skills` 与 `.claude/skills`，并显式报告断链、循环符号链接、无效元数据与受保护目录告警。详见 [工作区技能绑定规格](../../../specs/bots-workspace-skills.spec.md)。
 
+## 共享运行环境配置与可执行探针
+
+`omnimux-bots` 支持定义可复用的非敏感 `envProfiles`（`pathPrepend`、`envVars` 与声明式 `binary`/`python_module`/`path_exists` 探针），并绑定至 Bot 或群聊。新增第 31 项工具 `omnimux_bot_env`（`list`/`get`/`save`/`delete`/`check`）、HTTP 路由 `/omnimux/bots/env-profiles*` 以及团队设置「运行环境」页签。探针通过 `execFile`（`shell: false`、5 秒超时、输出脱敏）在状态锁外执行并区分断链、无执行权限、坏包装脚本与缺失模块；凭据类键名、保留前缀与密钥形态值会被拒绝落盘，删除需 `confirm: true` 并清理绑定；激活的环境摘要通过动态 `systemPrompt.context`（`interpolate: false`）注入会话。详见 [共享运行环境规格](../../../specs/bots-runtime-env-probes.spec.md)。
+
 [实施规格与验收项](../../../specs/bots-projects-demo.spec.md) | [M6 本地 CLI 规格](../../../specs/bots-m6-local-cli.spec.md) | [DS Bot v0.4.15 同步规格](../../../specs/bots-ds-bot-v0.4.15-sync.spec.md)
