@@ -36,6 +36,7 @@ import { NewLocalProjectDialog } from './NewLocalProjectDialog.jsx'
 import { dismissProductStage, runNewProject } from './newProject.js'
 import { closeAppTab, openAppTab } from './projectCanvas.js'
 import { createProjectNavigation } from './project-navigation.js'
+import { useWorkspaceContext } from './workspace-context.js'
 import { ProjectFolderCard } from './ProjectFolderCard.jsx'
 import { ProjectPagesTab } from './ProjectPagesTab.jsx'
 import { ProjectAssetsTab } from './ProjectAssetsTab.jsx'
@@ -146,11 +147,12 @@ function mergeProjectCoverPayload(project, coverEntry) {
 }
 
 export function ProjectLibraryPage(props) {
-  const { t, visible = true, sessions, workspaces, layout, getSessionNavigation, getSidebarRight, getSidebarRightTabs, presence } = props
+  const { t, visible = true, sessions, workspaces, layout, getSessionNavigation, getSidebarRight, getSidebarRightTabs, workspaceContext } = props
   useEffect(() => { injectWorkflowStyles() }, [])
+  const currentContext = useWorkspaceContext(workspaceContext)
   const navigation = React.useMemo(
-    () => createProjectNavigation({ sessions, workspaces, layout, getSessionNavigation, getSidebarRight, getSidebarRightTabs, t, presence }),
-    [sessions, workspaces, layout, getSessionNavigation, getSidebarRight, getSidebarRightTabs, t, presence],
+    () => createProjectNavigation({ sessions, workspaces, layout, getSessionNavigation, getSidebarRight, getSidebarRightTabs, workspaceContext, t }),
+    [sessions, workspaces, layout, getSessionNavigation, getSidebarRight, getSidebarRightTabs, workspaceContext, t],
   )
 
   const workspacesRef = useRef(workspaces)
@@ -665,13 +667,13 @@ export function ProjectLibraryPage(props) {
         getSessionNavigation,
         getSidebarRight,
         getSidebarRightTabs,
+        workspaceContext,
       }, payload)
       if (!created?.ok) {
         setError(created?.error || t('projects.genericError') || '创建失败')
         return created
       }
       setDialogOpen(false)
-      presence?.markVisible?.(created.project?.path || created.cwd)
       await reload()
       if (created.canvasOpened === false) {
         setError(t('projects.canvasNotOpened') || '项目已创建，但创作画布未能打开，请重试。')
@@ -866,7 +868,9 @@ export function ProjectLibraryPage(props) {
           {detailTab === 'pages' && (
             <ProjectPagesTab
               pages={currentProjectPages}
-              activePageId={projectDetail?.activePageId}
+              activePageId={currentContext?.project?.id === selectedProject?.id
+                ? (currentContext?.activePage?.id ?? projectDetail?.activePageId)
+                : projectDetail?.activePageId}
               openingPageId={openingPageId}
               onOpenPage={handleOpenPage}
               onCreatePage={handleCreatePageInProject}

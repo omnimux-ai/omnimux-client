@@ -10,8 +10,8 @@ import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(join(here, 'CanvasTab.jsx'), 'utf8')
 
-test('源码契约：无 targetWorkspaceId 不渲染 CanvasBridge', () => {
-  assert.match(src, /targetWorkspaceId && !isLoading \?/)
+test('源码契约：仅在可见且存在 targetWorkspaceId 时渲染 CanvasBridge', () => {
+  assert.match(src, /visible && targetWorkspaceId && !isLoading \?/)
   assert.match(src, /<CanvasLoadingState t=\{t\} \/>/)
   const bridgeIdx = src.lastIndexOf('<CanvasBridge')
   const guardIdx = src.indexOf('targetWorkspaceId && !isLoading')
@@ -27,9 +27,10 @@ test('源码契约：画布目标只从 WorkspaceContextStore 解析', () => {
 })
 
 test('源码契约：注册 Context Contributor 携带目标 canvas workspaceId', () => {
+  assert.match(src, /const liveWorkspaceId = mediaReturn\.workspaceId \|\| targetWorkspaceId/)
   assert.match(src, /registerContextContributor\(CANVAS_TAB_ID/)
   assert.match(src, /kind:\s*'canvas'/)
-  assert.match(src, /extra:\s*\{\s*workspaceId:\s*targetWorkspaceId[,\s}]/)
+  assert.match(src, /extra:\s*\{\s*workspaceId:\s*liveWorkspaceId[,\s}]/)
   assert.match(src, /CANVAS_PAGE_ID/)
 })
 

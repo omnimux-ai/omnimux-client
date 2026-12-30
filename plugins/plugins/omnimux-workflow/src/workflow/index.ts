@@ -31,6 +31,7 @@ import { createWorkspaceStore } from './workspace/WorkspaceStore';
 import { createGenerationPreferencesStore } from './workspace/GenerationPreferencesStore';
 import { createProjectAssetsStore } from './workspace/ProjectAssetsStore';
 import { createProjectStore } from '../projects/ProjectStore';
+import { createSessionPageStore } from '../projects/SessionPageStore';
 import { createWorkspaceProjectBinder } from '../projects/workspaceProjectBinding';
 import { setWorkflowFfmpegResolverGetter, type FfmpegResolverLike } from './ffmpegBin.ts';
 import { ensureLibraryRoot } from '../projects/library';
@@ -102,6 +103,15 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
   // ~/Movies/OmniMux/Projects (and its .external-projects.json).
   const libraryRoot = opts.libraryRoot ?? (opts.paths ? join(paths.root, 'library') : ensureLibraryRoot());
   const projectStore = createProjectStore({ libraryRoot });
+  const sessionPageStore = createSessionPageStore({ filePath: join(paths.root, 'session-pages.json') });
+  const emitHubEvent = (event: { type: string; payload: Record<string, unknown> }): void => {
+    try {
+      const bus = typeof ctx.get === 'function' ? ctx.get('hubEvents') as { emit?: (ev: unknown) => void } | undefined : undefined;
+      bus?.emit?.(event);
+    } catch (error) {
+      console.debug('[omnimux-workflow] hubEvents emit failed:', error instanceof Error ? error.message : String(error));
+    }
+  };
   /**
    * 会话 id → 工作区目录（会话 `header.cwd`）。宿主 `agents` 服务缺失、会话已结束时
    * 返回 undefined，调用方按「不登记」降级（Issue #2104）；绝不抛错。
@@ -189,6 +199,8 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
     libraryRoot,
     builtInAssetsStore: assetsStore,
     projectStore,
+    sessionPageStore,
+    emitHubEvent,
     resolveAssetsRoot,
     // Issue #2104：客户端打开创作画布前按会话问「这个工作区属于哪个项目」，
     // 缺失即登记，保证工作区始终有项目。
@@ -333,6 +345,8 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
           directorHost,
           directorOperations,
           projectStore,
+          sessionPageStore,
+          emitHubEvent,
           assetsStore,
           fetchLibraryDetail: libraryHttp.fetchLibraryDetail,
           resolveSessionWorkspaceDir: readSessionWorkspaceDir,
@@ -379,8 +393,9 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
     setWorkflowFfmpegResolverGetter(null);
     for (const dispose of disposers) dispose();
     disposers.length = 0;
-    // Flush + detach in-memory executions (persisted state stays recoverable).
+    // Flush + detach in-memory executions and session page bindings.
     executionManager.disposeAll();
+    void sessionPageStore.flush();
     // 摘除 ComfyUI 后端的宿主退出钩子；不杀后端，owner 机制管它的生命周期。
     comfyBackendService.dispose();
   };

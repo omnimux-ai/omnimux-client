@@ -115,50 +115,76 @@ export function isUserTakeover({ lastAutoTabId, activeTabId, targetTabId }) {
  * }} deps
  * @returns {() => void} disposer
  */
+const MAX_FOLLOW_SESSIONS = 200
+
 export function mountSurfaceFollow(ctx, deps) {
   if (!ctx || typeof ctx.on !== 'function') return () => {}
   const mailbox = deps?.mailbox
   if (!mailbox || typeof mailbox.sendRpc !== 'function') return () => {}
   const getSettings = typeof deps.getSettings === 'function' ? deps.getSettings : () => null
 
-  /** @type {{ mutedSessionId: string|null, mutedTurn: number|null, turn: number, sessionId: string, followedTabIds: Set<string>, lastAutoTabId: string|null }} */
-  const state = {
-    mutedSessionId: null,
-    mutedTurn: null,
-    turn: 0,
-    sessionId: '',
-    followedTabIds: new Set(),
-    lastAutoTabId: null,
+  /** @type {Map<string, { mutedTurn: number|null, turn: number, followedTabIds: Set<string>, lastAutoTabId: string|null }>} */
+  const sessionStates = new Map()
+
+  const touchSessionState = (sessionId, turn) => {
+    let entry = sessionStates.get(sessionId)
+    if (entry) {
+      sessionStates.delete(sessionId)
+    } else {
+      entry = {
+        mutedTurn: null,
+        turn,
+        followedTabIds: new Set(),
+        lastAutoTabId: null,
+      }
+    }
+    if (turn !== entry.turn) {
+      entry.turn = turn
+      entry.followedTabIds = new Set()
+    }
+    sessionStates.set(sessionId, entry)
+    while (sessionStates.size > MAX_FOLLOW_SESSIONS) {
+      const oldestKey = sessionStates.keys().next().value
+      if (oldestKey === undefined) break
+      sessionStates.delete(oldestKey)
+    }
+    return entry
   }
 
   const off = ctx.on('tools/execute', async (exec, next) => {
     try {
       const sessionId = exec?.agent?.session?.id || ''
       const turn = Number.isFinite(exec?.turn) ? exec.turn : 0
-      if (turn !== state.turn || sessionId !== state.sessionId) {
-        state.turn = turn
-        state.sessionId = sessionId
-        state.followedTabIds = new Set()
-      }
+      const stateKey = sessionId || 'default'
+      const state = touchSessionState(stateKey, turn)
 
       const settings = getSettings()
       const enabled = isAutoFollowEnabled(settings)
-      const view = mailbox.getActiveView(sessionId)
-      const surface = view?.uiContext?.surface
+      const view = mailbox.getActiveView(sessionId || undefined)
+      if (!view?.uiContext) {
+        return next()
+      }
+      // Do not disturb a different foreground session when a background session executes a tool.
+      if (sessionId) {
+        const freshest = mailbox.getActiveView()
+        if (freshest?.sessionId && freshest.sessionId !== sessionId && freshest.stale !== true) {
+          return next()
+        }
+      }
+      const surface = view.uiContext.surface
       const activeTabId = surface?.tabId || null
       const panelOpen = surface?.panelOpen !== false
 
       // 用户已在本轮手动接管 → 本轮不再自动跟随，并在无工具消费时快速返回。
       const tabIdForTool = resolveSurfaceForTool(exec?.name)
       if (tabIdForTool && isUserTakeover({ lastAutoTabId: state.lastAutoTabId, activeTabId, targetTabId: tabIdForTool })) {
-        state.mutedSessionId = sessionId
         state.mutedTurn = turn
       }
 
       const decision = decideSurfaceFollow({
         follow: {
           enabled,
-          mutedSessionId: state.mutedSessionId,
+          mutedSessionId: state.mutedTurn === turn ? sessionId : null,
           mutedTurn: state.mutedTurn,
           followedTabIds: state.followedTabIds,
           lastAutoTabId: state.lastAutoTabId,
@@ -186,8 +212,9 @@ export function mountSurfaceFollow(ctx, deps) {
           auto: true,
         })
       }
-    } catch {
+    } catch (error) {
       // 自动跟随是体验增强，失败绝不阻断工具执行。
+      console.debug('[omnimux/workbench] surface follow failed:', error instanceof Error ? error.message : String(error))
     }
     return next()
   })

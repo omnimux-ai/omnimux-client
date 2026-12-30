@@ -24,6 +24,7 @@ import {
   createWorkflowRunTool,
   createWorkflowSnapshotTool,
 } from './agentReadTools.ts';
+import { createWorkflowPageTool } from './agentPageTools.ts';
 import {
   createWorkflowCreateTool,
   createWorkflowNodeAddTool,
@@ -55,11 +56,11 @@ export { DEFAULT_RUN_WAIT_TIMEOUT_MS } from './agentToolShared.ts';
 const WORKFLOW_PROMPT = `This workspace may mount the OmniMux workflow canvas (omnimux-workflow): a creative canvas where the user builds node DAGs (text/image/video/audio material nodes) and executes them through the OmniMux generation gateway.
 
 Workspace targeting (CRITICAL):
-1. If the latest user message <ui_context> includes view: canvas and workspace: <id>, that id IS the current canvas. Pass it as workspace_id, or omit workspace_id and the tool will use the same default.
-2. An explicit workspace_id in the user request overrides ui_context.
-3. Do NOT call workflow_list merely to rediscover the current canvas. Do NOT ask the user which canvas/workspace to use when a valid current workspace is available.
-4. workflow_list is only for: user asks to browse/list workspaces; no usable current workspace; or the user names another workspace that needs lookup/disambiguation.
-5. Never invent node/edge ids — read workflow_snapshot (include_nodes=true) before editing an existing graph.
+1. Project folders own the list of creation pages; each session independently binds its own creation page.
+2. When workspace_id is omitted, tools target this session's Host-bound creation page (falling back to session-scoped ui_context, then project default).
+3. Use workflow_page (list / current / switch / create / rename) to inspect or change this session's creation page without disturbing other sessions. Check otherSessionIds to avoid editing the same page another active session is working on unless intentional.
+4. An explicit workspace_id in the user request overrides the bound page (validated against the current project).
+5. Do NOT call workflow_list merely to rediscover the current canvas. Never invent node/edge ids — read workflow_snapshot (include_nodes=true) before editing an existing graph.
 
 Reading: workflow_snapshot returns the workspace graph and can list the published video group choices for one node with node_id. workflow_run starts an execution (full or subset with node_ids). Pass the returned executionId as execution_id to check or wait for the same run. For a wait timeout, keep following that execution_id without starting a new run.
 Editing: workflow_create makes a new empty canvas; workflow_node_add adds a material node (returns its id; for text, content sets manual text while prompt sets model generation; for image/video/audio, source imports local path/URL/assetId/fileId with nodeKind="import"); workflow_node_update patches label/prompt/content/tool/params/position, or sets set_media/relink on media nodes; workflow_node_remove deletes nodes (edges cascade); workflow_connect / workflow_disconnect wire and unwire edges. Write tools fail with a structured error (invalid-args / no-current-workspace / node-not-found / mutation-rejected with reasonCode like cycle or type_contract) — fix the arguments and retry, do not work around the validation. After each edit the response carries the new workspace version; the open canvas refreshes itself within a few seconds.
@@ -82,6 +83,7 @@ export function registerWorkflowAgentSeats(
   if (tools && typeof tools.register === 'function') {
     const specs = [
       createWorkflowListTool(deps),
+      createWorkflowPageTool(deps),
       createWorkflowRunTool(deps),
       createWorkflowSnapshotTool(deps),
       createWorkflowCreateTool(deps),

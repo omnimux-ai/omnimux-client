@@ -1,14 +1,15 @@
 /**
- * Native right-sidebar canvas tab: the workspace-scoped canvas projection.
+ * Native right-sidebar canvas tab: per-session creation page projection.
  *
- * The tab no longer owns a canvas target. WorkspaceContextStore derives the
- * target from the active session's workspace + project + active page; this
- * component only renders it. The old per-session canvas caches and the
- * session-binding side-effect route are intentionally not consulted.
+ * Workspace ownership comes from WorkspaceContextStore (session.cwd -> project).
+ * Each session independently owns its bound creation page (Host SessionPageStore
+ * SSOT). `<CanvasBridge>` only mounts while `visible === true` so keepMounted
+ * background tabs never evict the single-root canvas island.
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Button } from 'dsh-ui-kit'
 import { workspacePathToCanvasId } from '../../shared/sessionWorkspaceId.ts'
+import { setSessionCanvasPage } from '../api.js'
 import { CanvasBridge, CanvasLoadingState } from '../CanvasBridge.jsx'
 import { injectWorkflowStyles } from '../styles.js'
 import { NewLocalProjectDialog } from './NewLocalProjectDialog.jsx'
@@ -27,9 +28,22 @@ function safeGetService(target, prop) {
   if (!target || typeof target !== 'object') return undefined
   try {
     return target[prop]
-  } catch {
+  } catch (error) {
+    console.debug('[omnimux-workflow] service lookup unavailable', prop, error)
     return undefined
   }
+}
+
+function readMetaCanvasHint(meta, sessionId) {
+  if (!meta || typeof meta !== 'object') return { pageId: undefined, canvasWorkspaceId: undefined }
+  const owner = typeof meta.canvasSessionId === 'string' && meta.canvasSessionId ? meta.canvasSessionId : undefined
+  if (owner && sessionId && owner !== sessionId) {
+    return { pageId: undefined, canvasWorkspaceId: undefined }
+  }
+  const pageId = typeof meta.pageId === 'string' && meta.pageId.trim() ? meta.pageId.trim() : undefined
+  const rawWs = meta.canvasWorkspaceId ?? meta.workspaceId ?? meta.extra?.workspaceId
+  const canvasWorkspaceId = typeof rawWs === 'string' && rawWs.trim() ? rawWs.trim() : undefined
+  return { pageId, canvasWorkspaceId }
 }
 
 /**
@@ -38,7 +52,8 @@ function safeGetService(target, prop) {
  *   t: (key: string) => string,
  *   visible: boolean,
  *   scope?: { sessionId?: string, pageId?: string },
- *   tab?: { id?: string, meta?: { focusGroupId?: unknown, pageId?: unknown } },
+ *   tab?: { id?: string, meta?: { focusGroupId?: unknown, pageId?: unknown, canvasWorkspaceId?: unknown, canvasSessionId?: unknown } },
+ *   navigation?: { revision?: number },
  *   sessions?: object,
  *   workspaces?: object,
  *   layout?: object,
@@ -54,6 +69,7 @@ export function CanvasTab({
   visible,
   scope,
   tab,
+  navigation,
   sessions: propSessions,
   workspaces: propWorkspaces,
   layout: propLayout,
@@ -62,7 +78,6 @@ export function CanvasTab({
   getSidebarRightTabs,
   workspaceContext,
   clipMediaReturn,
-  presence,
 }) {
   useEffect(() => { injectWorkflowStyles() }, [])
   const locale = ctx?.locale
@@ -74,12 +89,26 @@ export function CanvasTab({
   const context = useWorkspaceContext(workspaceContext)
   const contextForThisSession = context.sessionId === sessionId ? context : null
   const project = contextForThisSession?.project ?? null
-  const metaPageId = typeof tab?.meta?.pageId === 'string' ? tab.meta.pageId : undefined
-  const fallbackPageId = metaPageId || (typeof scope?.pageId === 'string' ? scope.pageId : undefined)
   const clipRequest = readCanvasClipNavigation(tab?.meta)
-  const requestedPage = project?.pages?.find(page => page.canvasWorkspaceId === clipRequest?.workspaceId)
-  const pageId = requestedPage?.id || fallbackPageId
-  const activePage = project ? resolveWorkspaceContextPage(project, pageId) : null
+  const requestedPage = project?.pages?.find((page) => page.canvasWorkspaceId === clipRequest?.workspaceId)
+  const metaHint = readMetaCanvasHint(tab?.meta, sessionId)
+  const scopePageId = typeof scope?.pageId === 'string' ? scope.pageId : undefined
+  const hostSessionBound = contextForThisSession?.sessionPageSource === 'session' && Boolean(contextForThisSession?.activePage)
+  const metaMatchedPage = project?.pages?.find((page) => (
+    (metaHint.canvasWorkspaceId && page.canvasWorkspaceId === metaHint.canvasWorkspaceId)
+    || (metaHint.pageId && page.id === metaHint.pageId)
+  )) ?? null
+  const pageId = requestedPage?.id
+    || (hostSessionBound ? contextForThisSession.activePage.id : undefined)
+    || metaMatchedPage?.id
+    || scopePageId
+  const activePage = project
+    ? (requestedPage
+      ?? (hostSessionBound ? contextForThisSession.activePage : null)
+      ?? metaMatchedPage
+      ?? contextForThisSession?.activePage
+      ?? resolveWorkspaceContextPage(project, pageId))
+    : null
   const scratchWorkspaceId = !project && contextForThisSession?.workspacePath
     ? workspacePathToCanvasId(contextForThisSession.workspacePath)
     : undefined
@@ -94,6 +123,7 @@ export function CanvasTab({
   )
   const isLoading = !contextReady || (contextForThisSession?.status === 'loading-project' && !project)
   const hostRef = useRef(null)
+  const lastSyncedNavRevRef = useRef(null)
   const [projectDialogOpen, setProjectDialogOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [createError, setCreateError] = useState('')
@@ -104,9 +134,33 @@ export function CanvasTab({
   const requestedWorkspaceId = clipRequest?.workspaceId
   const resolvedPageId = requestedPage?.id
   const tabId = tab?.id
+  const navRev = typeof navigation?.revision === 'number' ? navigation.revision : undefined
   const mediaReturn = useCanvasClipMediaReturn({
     manager: clipMediaReturn, hostRef, sessionId, tab, visible, initialWorkspaceId: targetWorkspaceId, workspaceContext,
   })
+  const liveWorkspaceId = mediaReturn.workspaceId || targetWorkspaceId
+
+  // Sync explicit navigation metadata (e.g. workbench_open_tab) to Host SessionPageStore.
+  useEffect(() => {
+    if (!visible || !sessionId || !project || !metaMatchedPage || navRev === undefined) return
+    const navKey = `${sessionId}:${navRev}:${metaMatchedPage.id}`
+    if (lastSyncedNavRevRef.current === navKey) return
+    lastSyncedNavRevRef.current = navKey
+    if (contextForThisSession?.activePage?.id === metaMatchedPage.id
+      && contextForThisSession?.sessionPageSource === 'session') return
+    workspaceContext?.setSessionPage?.(sessionId, {
+      pageId: metaMatchedPage.id,
+      canvasWorkspaceId: metaMatchedPage.canvasWorkspaceId,
+    })
+    void setSessionCanvasPage(sessionId, {
+      projectId: project.id,
+      projectPath: project.path,
+      pageId: metaMatchedPage.id,
+      canvasWorkspaceId: metaMatchedPage.canvasWorkspaceId,
+    }).catch((error) => {
+      console.debug('[omnimux-workflow] sync nav meta to session page store failed', error)
+    })
+  }, [visible, sessionId, project, metaMatchedPage, navRev, contextForThisSession?.activePage?.id, contextForThisSession?.sessionPageSource, workspaceContext])
 
   useEffect(() => {
     if (!visible) {
@@ -133,6 +187,30 @@ export function CanvasTab({
     setClipNavigation(current => current === operation ? null : current)
   }, [])
 
+  const handleActivePageChange = useCallback((newWorkspaceId) => {
+    const matchedPage = project?.pages?.find((page) => page.canvasWorkspaceId === newWorkspaceId)
+    if (sessionId && newWorkspaceId) {
+      workspaceContext?.setSessionPage?.(sessionId, {
+        pageId: matchedPage?.id || null,
+        canvasWorkspaceId: newWorkspaceId,
+      })
+      const wb = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
+      if (tabId) {
+        wb?.updateTab?.(tabId, {
+          meta: {
+            ...(matchedPage?.id ? { pageId: matchedPage.id } : {}),
+            canvasWorkspaceId: newWorkspaceId,
+            canvasSessionId: sessionId,
+          },
+        })
+      }
+      if (typeof window !== 'undefined') {
+        void window.__omnimuxHubEvents?.pushViewport?.()
+      }
+    }
+    mediaReturn.onActivePageChange(newWorkspaceId)
+  }, [project?.pages, sessionId, tabId, workspaceContext, mediaReturn])
+
   useEffect(() => {
     if (visible && isUnprojected && autoPromptedSession !== sessionId) {
       setAutoPromptedSession(sessionId)
@@ -146,15 +224,15 @@ export function CanvasTab({
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
     if (!api || typeof api.registerContextContributor !== 'function') return undefined
-    if (!visible || !targetWorkspaceId) return undefined
+    if (!visible || !liveWorkspaceId || !contextForThisSession) return undefined
     const unsub = api.registerContextContributor(CANVAS_TAB_ID, () => {
       const binding = visibleClipBinding(hostRef.current)
-      const clip = binding?.workspaceId === targetWorkspaceId ? { mode: 'canvas', ...binding } : undefined
+      const clip = binding?.workspaceId === liveWorkspaceId ? { mode: 'canvas', ...binding } : undefined
       return {
         view: {
           kind: 'canvas',
           pageId: CANVAS_PAGE_ID,
-          extra: { workspaceId: targetWorkspaceId, ...(clip ? { clip } : {}) },
+          extra: { workspaceId: liveWorkspaceId, ...(clip ? { clip } : {}) },
         },
         selection: [],
       }
@@ -163,7 +241,7 @@ export function CanvasTab({
       if (typeof unsub === 'function') unsub()
       else api.unregisterContextContributor?.(CANVAS_TAB_ID)
     }
-  }, [targetWorkspaceId, visible])
+  }, [liveWorkspaceId, visible, contextForThisSession])
 
   const onClose = useCallback(() => {}, [])
 
@@ -171,7 +249,7 @@ export function CanvasTab({
     <div
       ref={hostRef}
       data-omnimux-canvas-tab=""
-      data-canvas-workspace-id={mediaReturn.workspaceId}
+      data-canvas-workspace-id={liveWorkspaceId}
       data-canvas-session-id={sessionId || ''}
       className="omnimux-workflow-canvas-tab"
       data-visible={visible ? 'true' : 'false'}
@@ -198,7 +276,7 @@ export function CanvasTab({
               {t('projects.newButton') || '新建项目'}
             </Button>
           </div>
-        ) : targetWorkspaceId && !isLoading ? (
+        ) : visible && targetWorkspaceId && !isLoading ? (
           <CanvasBridge
             onClose={onClose}
             t={t}
@@ -209,7 +287,7 @@ export function CanvasTab({
             clipNavigation={visible && clipNavigation && clipNavigation.sessionId === sessionId && clipNavigation.workspaceId === targetWorkspaceId
               ? clipNavigation : undefined}
             onClipNavigationHandled={handleClipNavigation}
-            onActivePageChange={mediaReturn.onActivePageChange}
+            onActivePageChange={handleActivePageChange}
             existingWorkspaceOnly={mediaReturn.existingWorkspaceOnly}
             registerMediaReturnCanvas={mediaReturn.registerMediaReturnCanvas}
             clipMediaFocus={mediaReturn.clipMediaFocus}
@@ -250,6 +328,7 @@ export function CanvasTab({
                   getSessionNavigation,
                   getSidebarRight,
                   getSidebarRightTabs,
+                  workspaceContext,
                   t,
                 },
                 payload,
@@ -262,7 +341,6 @@ export function CanvasTab({
               if (res.canvasOpened === false) {
                 setCreateError(t('projects.canvasNotOpened') || '项目已创建，但创作画布未能打开，请重试。')
               }
-              presence?.markVisible?.(res.project?.path || contextForThisSession?.workspacePath)
               await workspaceContext?.refresh?.()
               return res
             } catch (err) {

@@ -37,6 +37,14 @@ export function tabSwitchQuotaNotice(tabId) {
   return `为避免频繁跳转，本会话自动切换工作台页面的次数（${MAX_TAB_SWITCHES_PER_SESSION} 次）已用完，这次没有再自动切到「${label}」。请手动打开右侧「${label}」查看结果；换一个会话后额度会重新计算。`
 }
 
+function resolveExecSessionId(exec) {
+  const raw = exec?.agent?.session?.id ?? exec?.session?.id
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed === 'default') return undefined
+  return trimmed
+}
+
 /**
  * @param {object} ctx
  * @param {{
@@ -84,7 +92,7 @@ export function mountWorkbenchTools(ctx, deps) {
       additionalProperties: false,
     },
     output,
-    execute: async () => mailbox.getActiveView(),
+    execute: async (_args, exec) => mailbox.getActiveView(resolveExecSessionId(exec)),
   })
 
   // Viewport routing rules — order 40, before vertical ops (assets=50, workflow=60).
@@ -132,7 +140,7 @@ export function mountWorkbenchTools(ctx, deps) {
       additionalProperties: false,
     },
     output,
-    execute: async (args) => {
+    execute: async (args, exec) => {
       const { tabId, reason, view, highlightIds, undoToken } = args || {}
 
       if (!reason || typeof reason !== 'string' || reason.trim().length < 4) {
@@ -159,9 +167,14 @@ export function mountWorkbenchTools(ctx, deps) {
         return { ok: true, applied: false, code: 'user-denied' }
       }
 
-      // Check current viewport state
-      const currentView = mailbox.getActiveView()
-      const surface = currentView?.uiContext?.surface
+      const execSessionId = resolveExecSessionId(exec)
+      // Check current viewport state scoped to the executing session when available.
+      const currentView = mailbox.getActiveView(execSessionId)
+      const matchedContext = currentView?.uiContext
+        && (!execSessionId || !currentView.uiContext.sessionId || currentView.uiContext.sessionId === execSessionId)
+        ? currentView.uiContext
+        : null
+      const surface = matchedContext?.surface
 
       if (surface && surface.panelOpen === false) {
         return { ok: true, applied: false, code: 'panel-collapsed' }
@@ -169,16 +182,16 @@ export function mountWorkbenchTools(ctx, deps) {
 
       // 细粒度比对：如果请求携带了具体画布 ID 或过滤器变更，不能当作 already-active 拦截
       const targetWorkspaceId = view?.extra?.workspaceId || view?.workspaceId || view?.canvasWorkspaceId
-      const currentWorkspaceId = currentView?.uiContext?.view?.extra?.workspaceId || currentView?.uiContext?.view?.workspaceId
+      const currentWorkspaceId = matchedContext?.view?.extra?.workspaceId || matchedContext?.view?.workspaceId
       const isWorkspaceSwitch = Boolean(targetWorkspaceId && (!currentWorkspaceId || targetWorkspaceId !== currentWorkspaceId))
       const hasHighlights = Array.isArray(highlightIds) && highlightIds.length > 0
-      const hasFilterChange = Boolean(view?.filterType && view.filterType !== currentView?.uiContext?.view?.filterType)
+      const hasFilterChange = Boolean(view?.filterType && view.filterType !== matchedContext?.view?.filterType)
 
       if (surface && surface.tabId === tabId && !isWorkspaceSwitch && !hasHighlights && !hasFilterChange) {
         return { ok: true, applied: true, code: 'already-active' }
       }
 
-      const sessionId = currentView?.uiContext?.sessionId || 'default'
+      const sessionId = execSessionId || matchedContext?.sessionId || 'default'
       const switchCount = sessionSwitchCounts.get(sessionId) || 0
       if (!undoToken && switchCount >= MAX_TAB_SWITCHES_PER_SESSION) {
         // Issue #2104：配额是「本会话累计」，同一会话内重试必然再失败，
