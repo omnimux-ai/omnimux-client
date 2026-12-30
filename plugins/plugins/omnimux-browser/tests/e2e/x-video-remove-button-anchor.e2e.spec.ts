@@ -6,12 +6,13 @@
  * status URL fulfilled with inline reply composer markup, hovers videos, and
  * verifies exact geometry, halo clearance, clickability, and control baseline.
  */
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 import { describe, expect, it } from 'vitest'
+import { chromiumLaunchArgs, resolveChromiumExecutable } from './chromium-runtime.ts'
 
 const PLUGIN_ROOT = resolve(import.meta.dirname, '../..')
 const DIST = join(PLUGIN_ROOT, 'extension/dist')
@@ -104,24 +105,6 @@ const POSTER_SVG = Buffer.from(
   '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="1280" height="720" fill="#455f4f"/></svg>',
 )
 
-function chromiumExecutable(): string | undefined {
-  const cacheRoot = join(homedir(), 'Library', 'Caches', 'ms-playwright')
-  if (!existsSync(cacheRoot)) return undefined
-  for (const dir of readdirSync(cacheRoot).filter((entry) => entry.startsWith('chromium-')).sort().reverse()) {
-    const candidate = join(
-      cacheRoot,
-      dir,
-      'chrome-mac-arm64',
-      'Google Chrome for Testing.app',
-      'Contents',
-      'MacOS',
-      'Google Chrome for Testing',
-    )
-    if (existsSync(candidate)) return candidate
-  }
-  return undefined
-}
-
 const hasPlaywright = (() => {
   try {
     createRequire(import.meta.url).resolve('playwright-core')
@@ -130,7 +113,7 @@ const hasPlaywright = (() => {
     return false
   }
 })()
-const executable = chromiumExecutable()
+const executable = resolveChromiumExecutable()
 const runnable = hasPlaywright && executable !== undefined && existsSync(join(DIST, 'manifest.json'))
 
 describe.skipIf(!runnable)('[environment-unavailable] X video hover capsule avoids top-right remove button', () => {
@@ -140,11 +123,7 @@ describe.skipIf(!runnable)('[environment-unavailable] X video hover capsule avoi
       executablePath: executable,
       headless: true,
       viewport: { width: 1280, height: 900 },
-      args: [
-        `--disable-extensions-except=${DIST}`,
-        `--load-extension=${DIST}`,
-        '--no-first-run',
-      ],
+      args: chromiumLaunchArgs({ extensionDir: DIST }),
     })
 
     try {
@@ -175,12 +154,13 @@ describe.skipIf(!runnable)('[environment-unavailable] X video hover capsule avoi
         }
       })
 
-      const waitForVisible = async () => {
-        await page.waitForFunction(() => {
+      const waitForVisible = async (expectedMediaKey: string) => {
+        await page.waitForFunction((key: string) => {
           const bar = document.getElementById('omnimux-media-hover-root')?.shadowRoot?.querySelector('.omnimux-capsule-bar')
-          return Boolean(bar && bar.classList.contains('is-visible'))
-        }, { timeout: 10_000 })
-        await page.waitForTimeout(250)
+          const mediaId = bar?.getAttribute('data-media-id') ?? ''
+          return Boolean(bar && bar.classList.contains('is-visible') && mediaId.includes(key))
+        }, expectedMediaKey, { timeout: 10_000 })
+        await page.waitForTimeout(180)
       }
 
       // 1. Composer reply video: collapsed capsule clears Remove button + 2.5px halo.
@@ -190,7 +170,7 @@ describe.skipIf(!runnable)('[environment-unavailable] X video hover capsule avoi
       expect(compBox !== null && removeBox !== null && editBox !== null).toBe(true)
 
       await page.mouse.move(compBox!.x + compBox!.width / 2, compBox!.y + compBox!.height / 2)
-      await waitForVisible()
+      await waitForVisible('2138055638148395304')
       const collapsed = await readCapsule()
       expect(collapsed).not.toBeNull()
       expect(collapsed!.right + HALO_WIDTH_PX).toBeLessThan(removeBox!.x)
@@ -214,7 +194,7 @@ describe.skipIf(!runnable)('[environment-unavailable] X video hover capsule avoi
       const clusterBox = await page.locator('#v-cluster').boundingBox()
       const altBox = await page.locator('#alt-btn').boundingBox()
       await page.mouse.move(clusterBox!.x + clusterBox!.width / 2, clusterBox!.y + clusterBox!.height / 2)
-      await waitForVisible()
+      await waitForVisible('2138055638148395305')
       const clusterCap = await readCapsule()
       expect(clusterCap).not.toBeNull()
       expect(clusterCap!.right + HALO_WIDTH_PX).toBeLessThan(altBox!.x)
@@ -223,7 +203,7 @@ describe.skipIf(!runnable)('[environment-unavailable] X video hover capsule avoi
       await page.locator('#timeline-card').scrollIntoViewIfNeeded()
       const tlBox = await page.locator('#v-timeline').boundingBox()
       await page.mouse.move(tlBox!.x + tlBox!.width / 2, tlBox!.y + tlBox!.height / 2)
-      await waitForVisible()
+      await waitForVisible('2138055638148395306')
       const tlCap = await readCapsule()
       expect(tlCap).not.toBeNull()
       expect(Math.round(tlBox!.x + tlBox!.width - tlCap!.right)).toBe(14)

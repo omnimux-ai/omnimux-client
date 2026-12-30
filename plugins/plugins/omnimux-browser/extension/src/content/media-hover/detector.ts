@@ -218,8 +218,10 @@ export class MediaDetector {
     const point = this.pointOf(event)
     if (point === null) return
     this.lastMouseTarget = event.target instanceof Element ? event.target : null
-    const element = resolvePointerTarget(point.x, point.y, (x, y) => this.env.elementFromPoint(x, y))
-      ?? this.fallbackTarget(point)
+    const hit = this.env.elementFromPoint(point.x, point.y)
+    const element = hit !== null
+      ? resolvePointerTarget(point.x, point.y, () => hit)
+      : this.fallbackTarget(point)
     if (element === null) {
       if (this.current !== null) {
         this.current = null

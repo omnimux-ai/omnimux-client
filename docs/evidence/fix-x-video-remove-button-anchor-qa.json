@@ -2,7 +2,7 @@
   "task": "fix-x-video-remove-button-anchor",
   "issue": "#1617",
   "verificationLevel": "real-chromium-unpacked-extension-mocked-x-dom",
-  "checkedAt": "2026-12-30T12:13:20Z",
+  "checkedAt": "2026-12-30T12:27:42Z",
   "haloWidthPx": 2.5,
   "minClearancePx": 10,
   "scenarios": [

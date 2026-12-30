@@ -97,6 +97,13 @@ const CORNER_PROBE_OFFSETS: ReadonlyArray<readonly [number, number]> = [
 /** Maximum chained probes used to step past adjacent top-right button clusters. */
 const MAX_STEP_LEFT_PROBES = 2
 
+/** Offsets relative to a stepped-left capsule's right edge covering its footprint. */
+const STEP_LEFT_PROBE_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [CAPSULE_SPEC.collapsedWidth / 2, VIDEO_ANCHOR_SPEC.probeInsetY],
+  [CAPSULE_SPEC.collapsedWidth, VIDEO_ANCHOR_SPEC.probeInsetY],
+  [CAPSULE_SPEC.collapsedWidth / 2, 32],
+]
+
 interface ControlBounds {
   left: number
   right: number
@@ -190,14 +197,20 @@ export function probeCornerControl(
   for (let step = 0; step < MAX_STEP_LEFT_PROBES; step += 1) {
     const nextRight = leftmost - VIDEO_ANCHOR_SPEC.minClearance
     if (rect.right - nextRight >= VIDEO_ANCHOR_SPEC.offsetXRange[1]) break
-    const adjacent = probeStackAt(
-      media,
-      rect,
-      nextRight - CAPSULE_SPEC.collapsedWidth / 2,
-      rect.top + VIDEO_ANCHOR_SPEC.probeInsetY,
-    )
-    if (adjacent === null || adjacent.left >= leftmost) break
-    leftmost = adjacent.left
+    let stepLeft: number | null = null
+    for (const [offsetLeft, offsetTop] of STEP_LEFT_PROBE_OFFSETS) {
+      const adjacent = probeStackAt(
+        media,
+        rect,
+        nextRight - offsetLeft,
+        rect.top + offsetTop,
+      )
+      if (adjacent !== null && adjacent.left < leftmost && (stepLeft === null || adjacent.left < stepLeft)) {
+        stepLeft = adjacent.left
+      }
+    }
+    if (stepLeft === null) break
+    leftmost = stepLeft
   }
 
   return { controlLeft: leftmost, measured: true }
@@ -245,7 +258,7 @@ export function resolveCapsuleAnchor(
 export class VideoAnchorProbe {
   private readonly cache = new WeakMap<
     Element,
-    { probe: ControlProbe; at: number; width: number; height: number; right: number }
+    { probe: ControlProbe; at: number; width: number; height: number; right: number; topVisible: boolean }
   >()
   private readonly hitTest: ((x: number, y: number) => Element | null) | null | undefined
   private readonly now: () => number
@@ -266,16 +279,18 @@ export class VideoAnchorProbe {
     const at = this.now()
     const width = rect.right - rect.left
     const height = rect.bottom - rect.top
+    const topVisible = rect.top + VIDEO_ANCHOR_SPEC.probeInsetY >= 0
     const cached = this.cache.get(media)
     if (cached !== undefined
       && at - cached.at < VIDEO_ANCHOR_SPEC.cacheMs
       && cached.width === width
       && cached.height === height
-      && cached.right === rect.right) {
+      && cached.right === rect.right
+      && cached.topVisible === topVisible) {
       return cached.probe
     }
     const probe = probeCornerControl(media, rect, this.hitTest)
-    this.cache.set(media, { probe, at, width, height, right: rect.right })
+    this.cache.set(media, { probe, at, width, height, right: rect.right, topVisible })
     return probe
   }
 }

@@ -225,17 +225,55 @@ describe('probe cache', () => {
   it('invalidates cached controlLeft on horizontal shift while reusing across vertical scroll', () => {
     const media = document.createElement('video')
     document.body.appendChild(media)
+    const button = appendControl(656, 112, 32, 32)
     let calls = 0
-    const cache = new VideoAnchorProbe(() => { calls += 1; return null }, () => 1_000)
+    let currentLeft = 656
+    let currentTop = 112
+    button.getBoundingClientRect = () => ({
+      x: currentLeft,
+      y: currentTop,
+      left: currentLeft,
+      top: currentTop,
+      right: currentLeft + 32,
+      bottom: currentTop + 32,
+      width: 32,
+      height: 32,
+      toJSON: () => ({}),
+    }) as DOMRect
+    const cache = new VideoAnchorProbe(() => { calls += 1; return button }, () => 1_000)
 
-    cache.probe(media, rect(100, 100, 600, 340))
+    const first = cache.probe(media, rect(100, 100, 600, 340))
+    expect(first).toEqual({ controlLeft: 656, measured: true })
     // Pure vertical scroll keeps rect.right unchanged.
-    cache.probe(media, rect(100, 260, 600, 340))
+    currentTop = 272
+    const scrolled = cache.probe(media, rect(100, 260, 600, 340))
+    expect(scrolled).toEqual({ controlLeft: 656, measured: true })
     expect(calls).toBe(1)
 
     // Horizontal layout shift moves rect.right so the old controlLeft is stale.
-    cache.probe(media, rect(180, 260, 600, 340))
+    currentLeft = 736
+    const shifted = cache.probe(media, rect(180, 260, 600, 340))
     expect(calls).toBe(2)
+    expect(shifted).toEqual({ controlLeft: 736, measured: true })
+  })
+
+  it('re-probes when the top-right corner scrolls from above the viewport into view', () => {
+    const media = document.createElement('video')
+    document.body.appendChild(media)
+    let calls = 0
+    const button = appendControl(656, 52, 32, 32)
+    const cache = new VideoAnchorProbe((_x, y) => {
+      calls += 1
+      return y < 0 ? null : button
+    }, () => 1_000)
+
+    const offscreen = cache.probe(media, rect(100, -60, 600, 340))
+    expect(offscreen).toEqual(UNMEASURED_CONTROL)
+    expect(calls).toBe(1)
+
+    const visible = cache.probe(media, rect(100, 40, 600, 340))
+    expect(calls).toBe(2)
+    expect(visible).toEqual({ controlLeft: 656, measured: true })
   })
 })
 
@@ -392,6 +430,28 @@ describe('nested corner controls, stack probing, and cluster avoidance', () => {
       const policy = resolveCapsuleAnchor(anchor, 'video', probe)
       expect(policy.offsetX).toBe(anchor.right - 616 + VIDEO_ANCHOR_SPEC.minClearance)
       expect(policy.offsetX).toBeLessThanOrEqual(VIDEO_ANCHOR_SPEC.offsetXRange[1])
+    })
+  })
+
+  it('steps left of a second corner button separated by a 24px gap hitting the capsule left edge', () => {
+    const media = document.createElement('video')
+    document.body.appendChild(media)
+    const anchor = rect(100, 100, 600, 340)
+    stubBox(media, 100, 100, 600, 340)
+
+    // Remove button at 656..688 (right inset 12px) -> nextRight = 646, capsule left edge = 622.
+    // Second button at 600..632 (24px gap from Remove) hits the left-edge probe at 622.
+    const remove = appendNestedRemoveButton(656, 112, 32)
+    const spacedBtn = appendControl(600, 112, 32, 32)
+    withElementsFromPoint((x, y) => {
+      if (y >= 112 && y <= 144) {
+        if (x >= 656 && x <= 688) return [remove.path, media]
+        if (x >= 600 && x <= 632) return [spacedBtn, media]
+      }
+      return [media]
+    }, () => {
+      const probe = probeCornerControl(media, anchor)
+      expect(probe).toEqual({ controlLeft: 600, measured: true })
     })
   })
 })

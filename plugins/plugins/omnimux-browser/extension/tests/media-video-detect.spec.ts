@@ -318,4 +318,35 @@ describe('detector wiring', () => {
     expect(seen).toEqual([])
     detector.dispose()
   })
+
+  it('does not fall back to wrapper event.target when elementFromPoint deliberately rejects a control', () => {
+    const { wrapper } = appendOverlaidVideo({ src: 'https://cdn.example.com/v/clip.mp4' })
+    const removeBtn = document.createElement('button')
+    removeBtn.setAttribute('aria-label', '移除')
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+    svg.appendChild(path)
+    removeBtn.appendChild(svg)
+    wrapper.appendChild(removeBtn)
+    box(removeBtn, 656, 112, 32, 32)
+    box(svg, 663, 119, 18, 18)
+    box(path, 663, 119, 18, 18)
+
+    const seen: string[] = []
+    const detector = new MediaDetector(
+      { onCandidate: (candidate) => { seen.push(candidate.payload.type) } },
+      {
+        elementFromPoint: () => path,
+        viewport: () => ({ ...VIEWPORT }),
+        now: () => 1_700_000_000_000,
+        host: () => 'x.com',
+      },
+    )
+    detector.start()
+    // event.target is the video wrapper (e.g. pointer capture / retargeting),
+    // while hit testing resolves the nested Remove icon at (670, 126).
+    wrapper.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 670, clientY: 126 }))
+    expect(seen).toEqual([])
+    detector.dispose()
+  })
 })
