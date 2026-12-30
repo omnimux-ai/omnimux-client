@@ -165,7 +165,7 @@ it('accepts a missing unused-feature edge and flags an unused-feature package th
   const { resources } = await assembled((app) => {
     const manifestPath = join(app, 'node_modules', 'native-pkg', 'package.json')
     const native = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>
-    writeFileSync(manifestPath, JSON.stringify({ ...native, dependencies: { '@deepseek-ai/dsh-skill-office': '*' } }))
+    writeFileSync(manifestPath, JSON.stringify({ ...native, dependencies: { '@deepseek-ai/dsh-experimental-voice-input-bundle': '*' } }))
   }, false)
   const source = archivedPayload(resources)
   try { expect(() => verifyNextPayload(source)).not.toThrow() } finally { source.close() }
@@ -182,7 +182,7 @@ it('accepts a missing unused-feature edge and flags an unused-feature package th
       dsh?: { optionalBundles?: string[]; protectedBundles?: string[] }
     }
     manifest.dependencies['@deepseek-ai/dsh-experimental-voice-input-bundle'] = '0.2.2-rc.5'
-    manifest.optionalDependencies = { '@deepseek-ai/dsh-skill-office': '0.2.2-rc.5' }
+    manifest.optionalDependencies = { '@dataiku/uv': '0.12.0' }
     manifest.dsh = {
       optionalBundles: ['@deepseek-ai/dsh-experimental-voice-input-bundle'],
       protectedBundles: ['@deepseek-ai/dsh-experimental-voice-input-bundle', 'missing-protected-bundle', '' as string],
@@ -193,7 +193,7 @@ it('accepts a missing unused-feature edge and flags an unused-feature package th
   try {
     expect(auditNextPayload(staleManifestSource, target)).toEqual(expect.arrayContaining([
       'package.json: dependencies.@deepseek-ai/dsh-experimental-voice-input-bundle: Voice input is not shipped must not remain in packaged manifest',
-      'package.json: optionalDependencies.@deepseek-ai/dsh-skill-office: Office skill is not shipped must not remain in packaged manifest',
+      'package.json: optionalDependencies.@dataiku/uv: Python runtime for the unshipped Agents Anywhere bridge must not remain in packaged manifest',
       'package.json: dsh.optionalBundles.@deepseek-ai/dsh-experimental-voice-input-bundle: Voice input is not shipped must not remain in packaged manifest',
       'package.json: dsh.protectedBundles.@deepseek-ai/dsh-experimental-voice-input-bundle: Voice input is not shipped must not remain in packaged manifest',
       'package.json: dsh.protectedBundles.missing-protected-bundle: must be declared in dependencies',

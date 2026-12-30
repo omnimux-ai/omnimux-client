@@ -98,7 +98,7 @@ export async function main(): Promise<void> {
   const profile = loadNextProfile(projectDir, home, NEXT_PACKAGE, packageManager, releaseChannel)
   installPackagedHubResolution(profile, NEXT_PACKAGE, releaseChannel)
   recordSkippedBundles(profile.skippedBundles, hostLog)
-  // The workspace dependency tool needs the bundled payload; Office skills are excluded (runtime-file-policy.ts).
+  // The workspace dependency tool needs the bundled payload; Office skills point at the same runtime when available.
   const dependencies = resolveWorkspaceDependenciesConfig(runtimeDir, primaryRuntime, home)
   const runtimePatch = join(projectDir, 'desktop-next.runtime.patch.json')
   atomicJson(runtimePatch, [
@@ -106,6 +106,7 @@ export async function main(): Promise<void> {
     { id: 'connection', config: { trustedHosts } },
     ...(dependencies ? [
       { id: 'workspace-dependencies', disabled: false, config: dependencies },
+      { id: 'skill-office', config: { pythonEnvironment: 'workspace-dependencies' } },
     ] : []),
   ])
   // runProfile installs the outbound proxy policy from this environment before any plugin mounts.
