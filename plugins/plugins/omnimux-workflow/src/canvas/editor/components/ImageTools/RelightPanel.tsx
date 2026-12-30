@@ -1,5 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useEffect, useMemo, useState } from 'react';
 import { RotateCcw, Sun, X } from 'lucide-react';
 import { useT } from '../../../i18n';
 import { useCanvasStore } from '../../../store/canvasStore';
@@ -14,7 +13,7 @@ import {
   type RelightParams,
 } from '../../../../shared/imageTools/relightPrompt.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
-import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
+import { ImageInlineSlot } from './ImageInlineSlotsContext';
 import { ImageToolToggleSwitch } from './ImageToolToggleSwitch';
 import { RelightSphereGizmo } from './RelightSphereGizmo';
 
@@ -32,12 +31,10 @@ export const RelightPanel: React.FC<RelightPanelProps> = ({
   onClose,
 }) => {
   const t = useT();
-  const catalog = useCanvasStore((state) => state.catalogRuntime);
+  const catalog = useCanvasStore((state) => (open ? state.catalogRuntime : null));
   const models = useMemo(() => listImageEditModels(catalog), [catalog]);
   const [params, setParams] = useState<RelightParams>(() => createDefaultRelightParams());
   const [selectedModelId, setSelectedModelId] = useState<string>('');
-
-  const backdropDownRef = useRef(false);
 
   useEffect(() => {
     if (!open) return;
@@ -52,43 +49,21 @@ export const RelightPanel: React.FC<RelightPanelProps> = ({
     }
   }, [catalog, models, open, selectedModelId]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.repeat) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [onClose, open]);
-
   if (!open || !imageUrl) return null;
 
   const activeModel = resolveImageEditModel(catalog, selectedModelId || undefined);
-  const portalRoot = getImageToolOverlayPortalRoot();
-  if (!portalRoot) return null;
 
-  return createPortal(
-    <div
-      className="wf-imgtool-backdrop wf-canvas-root nodrag nowheel nopan"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('imgTool.relight.title')}
-      onPointerDown={(event) => {
-        backdropDownRef.current = event.target === event.currentTarget;
-        stopToolbarNativeEvent(event);
-      }}
-      onMouseDown={stopToolbarNativeEvent}
-      onClick={(event) => {
-        if (event.target === event.currentTarget && backdropDownRef.current) onClose();
-        backdropDownRef.current = false;
-      }}
-    >
-      <div className="wf-imgtool-editor-card" onClick={(event) => event.stopPropagation()}>
+  return (
+    <ImageInlineSlot slot="bottom-panel">
+      <div
+        className="wf-imgtool-inline-panel wf-imgtool-inline-editor-card"
+        role="region"
+        aria-label={t('imgTool.relight.title')}
+        data-image-relight-panel="true"
+        onPointerDown={stopToolbarNativeEvent}
+        onMouseDown={stopToolbarNativeEvent}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="wf-imgtool-modal__head">
           <h3 className="wf-imgtool-modal__title">{t('imgTool.relight.title')}</h3>
           <button
@@ -101,7 +76,7 @@ export const RelightPanel: React.FC<RelightPanelProps> = ({
           </button>
         </div>
 
-        <div className="wf-imgtool-editor-grid">
+        <div className="wf-imgtool-editor-grid wf-imgtool-inline-relight-grid">
           <div className="wf-imgtool-relight-left">
             <div className="wf-imgtool-segmented" role="group" aria-label={t('imgTool.relight.viewMode')}>
               <button
@@ -249,7 +224,6 @@ export const RelightPanel: React.FC<RelightPanelProps> = ({
           </div>
         </div>
       </div>
-    </div>,
-    portalRoot,
+    </ImageInlineSlot>
   );
 };

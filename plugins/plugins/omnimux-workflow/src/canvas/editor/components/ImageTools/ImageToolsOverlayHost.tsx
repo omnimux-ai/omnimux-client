@@ -5,12 +5,9 @@ import type { ImageToolId, ImageToolMode, ResolvedImageEditModel } from '../../.
 import type { GridSplitConfirmPayload } from './ImageGridSplitOverlay';
 import { CustomizeToolbarModal } from './CustomizeToolbarModal';
 import { ImageLightboxModal } from './ImageLightboxModal';
-import { MultiAnglePanel } from './MultiAnglePanel';
-import { RelightPanel } from './RelightPanel';
-import { EmotionAdjustOverlay } from './EmotionAdjustOverlay';
 import type { MaskEditorSubmitPayload } from './ImageMaskEditorOverlay';
 import type { ElementEditSubmitPayload } from './ElementEditOverlay';
-import { OutpaintOverlay, type OutpaintSubmitPayload } from './OutpaintOverlay';
+import type { OutpaintSubmitPayload } from './OutpaintOverlay';
 import { ImageUpscaleModal, type ImageUpscaleSubmitPayload } from './ImageUpscaleModal';
 import { ImageCutoutModal, type ImageCutoutSubmitPayload } from './ImageCutoutModal';
 import type { ImageWatermarkSubmitPayload } from './ImageWatermarkRemoveOverlay';
@@ -54,13 +51,6 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
   previewUrl,
   label,
   onSavePins,
-  onApplyCrop,
-  onSaveAnnotate,
-  onSubmitMultiAngle,
-  onSubmitRelight,
-  onSubmitEmotion,
-  onSubmitOutpaint,
-  onOutpaintError,
   onSubmitHdUpscale,
   onSubmitRemoveBackground,
   onSubmitLipSync,
@@ -87,47 +77,6 @@ export const ImageToolsOverlayHost: React.FC<ImageToolsOverlayHostProps> = ({
         open
         imageUrl={previewUrl}
         label={label}
-        onClose={onClose}
-      />
-    );
-  }
-  if (mode === 'multi_angle' && onSubmitMultiAngle) {
-    return (
-      <MultiAnglePanel
-        open
-        imageUrl={previewUrl}
-        onSubmit={onSubmitMultiAngle}
-        onClose={onClose}
-      />
-    );
-  }
-  if (mode === 'relight' && onSubmitRelight) {
-    return (
-      <RelightPanel
-        open
-        imageUrl={previewUrl}
-        onSubmit={onSubmitRelight}
-        onClose={onClose}
-      />
-    );
-  }
-  if (mode === 'emotion' && onSubmitEmotion) {
-    return (
-      <EmotionAdjustOverlay
-        open
-        imageUrl={previewUrl}
-        onSubmit={onSubmitEmotion}
-        onClose={onClose}
-      />
-    );
-  }
-  if (mode === 'outpaint' && onSubmitOutpaint && onOutpaintError) {
-    return (
-      <OutpaintOverlay
-        open
-        imageUrl={previewUrl}
-        onSubmit={onSubmitOutpaint}
-        onError={onOutpaintError}
         onClose={onClose}
       />
     );

@@ -1,5 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useEffect, useMemo, useState } from 'react';
 import { RotateCcw, Sparkles, X } from 'lucide-react';
 import { useT } from '../../../i18n';
 import { useCanvasStore } from '../../../store/canvasStore';
@@ -15,7 +14,7 @@ import {
   type MultiAngleShotScale,
 } from '../../../../shared/imageTools/multiAnglePrompt.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
-import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
+import { ImageInlineSlot } from './ImageInlineSlotsContext';
 import { ImageToolToggleSwitch } from './ImageToolToggleSwitch';
 import { MultiAngleSphereGizmo } from './MultiAngleSphereGizmo';
 
@@ -44,12 +43,10 @@ export const MultiAnglePanel: React.FC<MultiAnglePanelProps> = ({
   onClose,
 }) => {
   const t = useT();
-  const catalog = useCanvasStore((state) => state.catalogRuntime);
+  const catalog = useCanvasStore((state) => (open ? state.catalogRuntime : null));
   const models = useMemo(() => listImageEditModels(catalog), [catalog]);
   const [params, setParams] = useState<MultiAngleParams>(() => createDefaultMultiAngleParams());
   const [selectedModelId, setSelectedModelId] = useState<string>('');
-
-  const backdropDownRef = useRef(false);
 
   useEffect(() => {
     if (!open) return;
@@ -64,43 +61,21 @@ export const MultiAnglePanel: React.FC<MultiAnglePanelProps> = ({
     }
   }, [catalog, models, open, selectedModelId]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.repeat) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [onClose, open]);
-
   if (!open || !imageUrl) return null;
 
   const activeModel = resolveImageEditModel(catalog, selectedModelId || undefined);
-  const portalRoot = getImageToolOverlayPortalRoot();
-  if (!portalRoot) return null;
 
-  return createPortal(
-    <div
-      className="wf-imgtool-backdrop wf-canvas-root nodrag nowheel nopan"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('imgTool.multiAngle.title')}
-      onPointerDown={(event) => {
-        backdropDownRef.current = event.target === event.currentTarget;
-        stopToolbarNativeEvent(event);
-      }}
-      onMouseDown={stopToolbarNativeEvent}
-      onClick={(event) => {
-        if (event.target === event.currentTarget && backdropDownRef.current) onClose();
-        backdropDownRef.current = false;
-      }}
-    >
-      <div className="wf-imgtool-editor-card" onClick={(event) => event.stopPropagation()}>
+  return (
+    <ImageInlineSlot slot="bottom-panel">
+      <div
+        className="wf-imgtool-inline-panel wf-imgtool-inline-editor-card"
+        role="region"
+        aria-label={t('imgTool.multiAngle.title')}
+        data-image-multi-angle-panel="true"
+        onPointerDown={stopToolbarNativeEvent}
+        onMouseDown={stopToolbarNativeEvent}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="wf-imgtool-modal__head">
           <h3 className="wf-imgtool-modal__title">{t('imgTool.multiAngle.title')}</h3>
           <button
@@ -127,7 +102,7 @@ export const MultiAnglePanel: React.FC<MultiAnglePanelProps> = ({
           ))}
         </div>
 
-        <div className="wf-imgtool-editor-grid">
+        <div className="wf-imgtool-editor-grid wf-imgtool-inline-editor-grid">
           <MultiAngleSphereGizmo
             imageUrl={imageUrl}
             azimuthDeg={params.azimuthDeg}
@@ -278,7 +253,6 @@ export const MultiAnglePanel: React.FC<MultiAnglePanelProps> = ({
           </div>
         </div>
       </div>
-    </div>,
-    portalRoot,
+    </ImageInlineSlot>
   );
 };

@@ -7,7 +7,7 @@
  * - ElementEditOverlay mounts inline with zero backdrop or duplicate <img>, omits empty
  *   .wf-imgtool-el-list when marks.length === 0, exposes empty header + delete action in pill,
  *   and consumes Escape to cancel pending move-target mode before closing the inline session.
- * - OutpaintOverlay (scheduled for PR 5) retains its top ratio bar and 2-row action card.
+ * - OutpaintOverlay mounts inline with top ratio bar, 8-handle expansion frame, zero backdrop or duplicate <img>, and 2-row action card with labeled CTA.
  */
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -429,31 +429,43 @@ test('ImageMaskEditorOverlay falls back to stage rect when initialSize is absent
   }
 });
 
-test('OutpaintOverlay renders top ratio bar and 2-row bottom action card with labeled CTA', async () => {
+test('OutpaintOverlay renders inline with top ratio bar, 8 handles, and 2-row bottom action card with labeled CTA', async () => {
   activeDom = installDom();
-  const { OutpaintOverlay, useCanvasStore } = await bundleOverlays();
+  const mod = await bundleOverlays();
+  const { OutpaintOverlay, useCanvasStore } = mod;
   useCanvasStore.setState({ catalogRuntime: makeEditCatalog() });
 
-  activeRoot = createRoot(document.getElementById('root'));
+  const host = document.getElementById('root');
+  activeRoot = createRoot(host);
   await act(async () => {
-    activeRoot.render(React.createElement(OutpaintOverlay, {
-      open: true,
-      imageUrl: 'data:image/png;base64,AAAA',
-      onSubmit: () => {},
-      onError: () => {},
-      onClose: () => {},
-    }));
+    activeRoot.render(
+      wrapInline(
+        mod,
+        'outpaint',
+        React.createElement(OutpaintOverlay, {
+          open: true,
+          imageUrl: 'data:image/png;base64,AAAA',
+          initialSize: { width: 800, height: 600 },
+          onSubmit: () => {},
+          onError: () => {},
+          onClose: () => {},
+        }),
+      ),
+    );
   });
 
-  const backdrop = document.body.querySelector('.wf-imgtool-backdrop');
-  const topBar = backdrop.querySelector('.wf-imgtool-crop-bar');
+  assert.equal(document.querySelector('.wf-imgtool-backdrop'), null);
+  assert.equal(host.querySelectorAll('img').length, 0);
+  const topBar = host.querySelector('[data-image-inline-top-bar="outpaint"] [data-image-outpaint-toolbar="true"]');
   assert.ok(topBar, 'top bar must exist');
   assert.ok(topBar.querySelector('.wf-imgtool-mask-title'), 'title must appear in top bar');
-  assert.ok(topBar.querySelector('.wf-imgtool-crop-ratios'), 'ratio presets must move to top bar');
+  assert.ok(topBar.querySelector('.wf-imgtool-crop-ratios'), 'ratio presets must appear in top bar');
+  assert.equal(host.querySelectorAll('[data-outpaint-handle]').length, 8, 'all 8 expansion handles must render');
 
-  const card = backdrop.querySelector('.wf-imgtool-action-card');
+  const card = host.querySelector('[data-image-inline-bottom-panel="outpaint"] [data-image-outpaint-panel="true"]');
   assert.ok(card, 'bottom action card must exist');
   assert.ok(card.querySelector('.wf-imgtool-action-card__input'), 'prompt input must sit on row 1');
   const submitBtn = card.querySelector('.wf-imgtool-btn--primary');
   assert.ok(submitBtn?.textContent?.trim().length > 0, 'outpaint CTA must show visible label');
+  assert.equal(submitBtn.disabled, true, 'zero expansion keeps submit disabled');
 });

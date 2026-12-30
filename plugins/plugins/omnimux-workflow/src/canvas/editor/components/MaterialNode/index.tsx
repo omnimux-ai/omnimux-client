@@ -3290,6 +3290,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         ref={nodeCardRef}
         className={`wf-material-node__card ${
           isDraggingOver ? 'wf-material-node__card--dragover' : ''
+        } ${
+          materialType === 'image' && imageTools.mode === 'outpaint'
+            ? 'wf-material-node--inline-overflow'
+            : ''
         }`}
         style={{
           width: nodeWidth,
