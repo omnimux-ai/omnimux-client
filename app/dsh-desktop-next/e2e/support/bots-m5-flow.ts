@@ -22,7 +22,15 @@ import {
   type StepEvidenceRecorder,
 } from './bots-m1-flow.ts'
 import { installM4GatewayFallbacks } from './bots-m4-flow.ts'
-import type { RecordedChatMessage, RecordedChatRequest, ScriptedGateway } from './scripted-gateway.ts'
+import {
+  countToolsAfterLastUser,
+  extractMessageText,
+  getMessagesAfterLastUser,
+  getToolResultsAfterLastUser,
+  getTurnPromptText,
+  type RecordedChatRequest,
+  type ScriptedGateway,
+} from './scripted-gateway.ts'
 
 export interface BotsM5FlowOptions {
   readonly recorder?: StepEvidenceRecorder
@@ -73,72 +81,6 @@ export interface BotsM5FlowResult {
   readonly privateBotId: string
   readonly toggleBotId: string
   readonly companionBotId: string
-}
-
-function extractMessageText(content: unknown): string {
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content
-    .map(part => {
-      if (typeof part === 'string') return part
-      if (part && typeof part === 'object' && 'text' in part && typeof part.text === 'string') return part.text
-      return ''
-    })
-    .filter(Boolean)
-    .join('\n')
-}
-
-function stripSystemReminders(text: string): string {
-  return text
-    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/giu, '')
-    .replace(/<ui_context\b[^>]*>[\s\S]*?<\/ui_context>/giu, '')
-    .replace(/\[model changed:[^\]]*\]/giu, '')
-    .trim()
-}
-
-function isInjectedMemoryMessage(text: string): boolean {
-  return (
-    text.startsWith('## Memory update')
-    || text.startsWith('## Your memory (MEMORY.md)')
-    || text.startsWith('## Group memory,')
-    || text.startsWith('## Possibly relevant memory')
-    || text.startsWith('Memory is unavailable until its pending change')
-  )
-}
-
-function getTurnPromptText(req: RecordedChatRequest): string {
-  for (let i = req.messages.length - 1; i >= 0; i -= 1) {
-    const msg = req.messages[i]
-    if (msg?.role !== 'user') continue
-    const text = stripSystemReminders(extractMessageText(msg.content))
-    if (!text || isInjectedMemoryMessage(text)) continue
-    return text
-  }
-  return req.lastUserText
-}
-
-function getMessagesAfterLastUser(req: RecordedChatRequest): RecordedChatMessage[] {
-  let lastUserIdx = -1
-  for (let i = req.messages.length - 1; i >= 0; i -= 1) {
-    const msg = req.messages[i]
-    if (msg?.role !== 'user') continue
-    const text = stripSystemReminders(extractMessageText(msg.content))
-    if (!text || isInjectedMemoryMessage(text)) continue
-    lastUserIdx = i
-    break
-  }
-  return lastUserIdx >= 0 ? req.messages.slice(lastUserIdx + 1) : req.messages
-}
-
-function countToolsAfterLastUser(req: RecordedChatRequest): number {
-  return getMessagesAfterLastUser(req).filter(m => m.role === 'tool').length
-}
-
-function getToolResultsAfterLastUser(req: RecordedChatRequest): string {
-  return getMessagesAfterLastUser(req)
-    .filter(m => m.role === 'tool')
-    .map(m => extractMessageText(m.content))
-    .join('\n')
 }
 
 function getToolResultListAfterLastUser(req: RecordedChatRequest): Array<{ name?: string; text: string }> {
