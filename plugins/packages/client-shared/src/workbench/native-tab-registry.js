@@ -373,7 +373,7 @@ function buildTabIcon(icon) {
  *   single?: boolean,
  *   multiple?: boolean,
  *   dedupeKey?: (tab: { id?: string, meta?: Record<string, unknown> }) => string | undefined,
- *   keepMounted?: boolean,
+ *   keepMounted?: boolean, // defaults to false; opt in only when unmounting hidden tabs cannot safely recover active work (e.g. interactive video export)
  *   guide?: readonly object[],
  *   component: Function,
  * }} descriptor
@@ -511,7 +511,7 @@ export function registerNativeWorkbenchTab(ctx, descriptor) {
     id: implId,
     kind,
     multiple: descriptor.multiple === true || descriptor.single === false,
-    keepMounted: descriptor.keepMounted !== false,
+    keepMounted: descriptor.keepMounted === true,
     priority: 'extension',
     title: () => resolveNativeTabTitle(descriptor.title, undefined, kind),
     ...(Array.isArray(descriptor.guide) ? { guide: descriptor.guide } : {}),

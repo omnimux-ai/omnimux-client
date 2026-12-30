@@ -24,7 +24,7 @@ import {
 
 export const VIDEO_HD_UPSCALE_ORIGIN = 'video_hd_upscale';
 
-function buildCanonicalUpscaleRouting(
+export function buildCanonicalUpscaleRouting(
   model: ResolvedCloudVideoModel,
   catalog?: CapabilityCatalog | null,
 ): Record<string, unknown> | undefined {

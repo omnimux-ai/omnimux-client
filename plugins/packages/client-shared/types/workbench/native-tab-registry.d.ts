@@ -29,6 +29,11 @@ export interface NativeWorkbenchTabDescriptor {
   single?: boolean;
   multiple?: boolean;
   dedupeKey?: (tab: { id?: string; meta?: Record<string, unknown> }) => string | undefined;
+  /**
+   * Keep the tab body mounted while hidden. Defaults to `false` so inactive
+   * plugin tabs release DOM, canvas, and media memory; opt in with `true` only
+   * when React unmount cannot safely interrupt active work.
+   */
   keepMounted?: boolean;
   guide?: readonly Record<string, unknown>[];
   component: (props: Record<string, unknown>) => unknown;

@@ -435,4 +435,63 @@ describe('batch2-p1 omnimux-assets regressions', () => {
     act(() => { root.unmount() })
     dom.window.close()
   })
+
+  it('useCloudSave keeps in-flight save alive across unmount and remount until completion', async () => {
+    const dom = installDom()
+    let resolveDeferred
+    let capturedSignal
+    const { useCloudSave, resetCloudSaveStoreForTests } = await bundleComponent(join(here, 'use-cloud-save.js'), {
+      './cloud-save.js': `
+        module.exports = {
+          saveCloudAssetToLocal: (asset, io) => {
+            globalThis.__capturedBgSaveSignal = io.signal;
+            return new Promise((resolve) => {
+              globalThis.__resolveBgSave = resolve;
+              io.onProgress?.({ loaded: 25, total: 100, percent: 25 });
+            });
+          },
+        };
+      `,
+    })
+    resetCloudSaveStoreForTests()
+    let latest
+    function Harness() {
+      latest = useCloudSave({ t })
+      return null
+    }
+    const rootEl = document.getElementById('root')
+    let root = createRoot(rootEl)
+    await act(async () => { root.render(React.createElement(Harness)) })
+    let savePromise
+    await act(async () => {
+      savePromise = latest.save({ id: 'cloud-bg-1', name: 'Background Item' })
+    })
+    await flushUi(10)
+    capturedSignal = globalThis.__capturedBgSaveSignal
+    resolveDeferred = globalThis.__resolveBgSave
+    assert.equal(capturedSignal?.aborted, false)
+    assert.equal(latest.savingIds.has('cloud-bg-1'), true)
+
+    // Unmount simulates keepMounted: false tab switch away; save MUST continue.
+    await act(async () => { root.unmount() })
+    assert.equal(capturedSignal?.aborted, false, 'unmount must not abort in-flight cloud save')
+
+    // Resolve while unmounted.
+    resolveDeferred({ ok: true, asset: { id: 'local-bg-1', name: 'Background Item', type: 'image' } })
+    const ok = await savePromise
+    assert.equal(ok, true)
+
+    // Remount simulates switching back; saved state must be visible immediately.
+    root = createRoot(rootEl)
+    await act(async () => { root.render(React.createElement(Harness)) })
+    await flushUi(10)
+    assert.equal(latest.savingIds.has('cloud-bg-1'), false)
+    assert.equal(latest.savedIds.has('cloud-bg-1'), true)
+
+    act(() => { root.unmount() })
+    resetCloudSaveStoreForTests()
+    delete globalThis.__capturedBgSaveSignal
+    delete globalThis.__resolveBgSave
+    dom.window.close()
+  })
 })

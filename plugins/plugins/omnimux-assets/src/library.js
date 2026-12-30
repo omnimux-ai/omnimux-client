@@ -14,7 +14,7 @@ import { AssetsError, newRecordId } from './mappings.js'
 import { formatAssetUri, isAssetUri, parseAssetUri, toAssetUri } from './protocol.js'
 import { assertSafeIngestSource, copyIntoVault, copyIntoVaultSync, isInsideDir, resolveVaultRelPath } from './ingest.js'
 import { clampUtf16Safe } from './utf16.js'
-import { atomicWriteFile, atomicWriteFileSync } from '../lib/host-kit.js'
+import { atomicWriteFile, atomicWriteFileSync, rankCatalogItems } from '../lib/host-kit.js'
 import {
   TEXT_FILE_MAX_BYTES,
   isEditableTextExt,
@@ -651,14 +651,21 @@ export function createLibraryStore(opts = {}) {
 
   function list(filter = {}) {
     const type = str(filter.type).trim()
-    const query = str(filter.query).trim().toLowerCase()
+    const query = str(filter.query).trim()
     let rows = state.assets.map((asset) => viewOf(materializeAssetSync(asset), fs, vaultRoot))
     if (type && TYPE_SET.has(type)) rows = rows.filter((row) => row.type === type)
     if (query) {
-      rows = rows.filter((row) => {
-        const hay = `${row.name}\n${row.handle}\n${row.description}\n${row.tags.join('\n')}`.toLowerCase()
-        return hay.includes(query)
-      })
+      rows = rankCatalogItems(rows, query, {
+        getFields: (row) => [
+          { text: row.name, weight: 6 },
+          { text: row.handle, weight: 5 },
+          { text: row.tags.join(' '), weight: 4 },
+          { text: row.description, weight: 2.5 },
+          { text: row.type, weight: 1.5 },
+        ],
+        tieBreaker: (a, b) => String(b.updated_at).localeCompare(String(a.updated_at)),
+      }).map((entry) => entry.item)
+      return rows
     }
     rows.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
     return rows

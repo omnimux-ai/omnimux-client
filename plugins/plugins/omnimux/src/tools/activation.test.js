@@ -37,6 +37,7 @@ const MARKET_DOMAINS_LIB = join(PLUGINS_ROOT, 'omnimux-market', 'lib', 'expert-t
 
 const INTENTIONALLY_UNMANAGED_HUB_UTILITIES = new Set([
   'omnimux_activate_tools',
+  'omnimux_catalog_search',
   'omnimux_models_list',
   'omnimux_page_fetch',
   'omnimux_text_complete',
@@ -346,6 +347,7 @@ describe('OmniMux Tool Domain Taxonomy & Pure Helpers', () => {
   it('computes denied tools only for inactive lazy domains while preserving core, bots, viewer, workbench, and third-party tools', () => {
     const universe = [
       'omnimux_activate_tools',
+      'omnimux_catalog_search',
       'workbench_get_active_view',
       'workbench_open_tab',
       'display_file',
@@ -423,11 +425,13 @@ describe('OmniMux Tool Domain Taxonomy & Pure Helpers', () => {
       'inspiration',
     ])
     assert.deepEqual(resolveDomainsForVirtualReferences('Review @"/Users/demo/clip 01.mp4"'), ['media_gen'])
+    assert.deepEqual(resolveDomainsForVirtualReferences('Use @materials/templates/tpl-123.tpl'), ['inspiration'])
     assert.deepEqual(resolveDomainsForVirtualReferences('plain text without unified refs'), [])
 
     assert.deepEqual(resolveDomainsForSkill('  Clip-Craft '), ['clip', 'media_gen'])
     assert.deepEqual(resolveDomainsForSkill('app-social-video'), ['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen', 'social_data', 'analytics'])
     assert.deepEqual(resolveDomainsForSkill('narrative-film-director'), ['assets', 'workflow', 'clip', 'media_gen'])
+    assert.deepEqual(resolveDomainsForSkill('talking-head-video'), ['assets', 'workflow', 'clip', 'media_gen'])
     assert.deepEqual(resolveDomainsForSkill('global-ad-localizer'), ['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen', 'social_data'])
     assert.deepEqual(resolveDomainsForSkill('ugc-ad-en'), ['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen'])
     assert.deepEqual(resolveDomainsForSkill('viral-slideshow-v2'), ['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen'])

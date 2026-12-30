@@ -19,6 +19,7 @@ description: 面向纯原创剧情短片、剧集单集、动画混合媒介与�
 | `character-scene-storyboard` | 纯前期美术设定板 | 仅输出角色三视图、场景氛围与静态分镜设定图，不做视频与剪辑 |
 | `cinematic-motion-language` | 单镜头运镜与物理提示词 | 聚焦单条视频运镜语法，可在本技能需要深度运镜时协同 |
 | `stickman-video-director` | 极简火柴人知识解说 | 六幕线条解说短片，不用于剧情角色表演与写实调度 |
+| `talking-head-video` | AI 口播短视频全流程 | 知识科普、产品实操教程、实拍 Vlog 与代码动效混合口播 |
 | `clip-craft` | 剪辑工作台通用判断层 | 阶段 5 时间轴操作、安全区、诊断与导出纪律以 `clip-craft` 为准 |
 
 ## 2. 随附资产（按阶段按需读取）

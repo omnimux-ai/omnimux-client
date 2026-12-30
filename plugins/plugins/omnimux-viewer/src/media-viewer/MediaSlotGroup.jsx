@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { MAX_INLINE_IMAGE_BYTES, acceptForSlot, inferMimeType, orderAfterRemoval, rejectionOf, resolveDesktopFilePath } from './media-slot.js';
+import { getSafePreviewMediaUrl } from './fullscreen-utils.js';
 
 /**
  * 一套素材卡槽。图片、视频、音频共用这一个组件，只换图标和能接收的文件。
@@ -80,6 +81,7 @@ export function MediaSlotGroup({
   onReject,
   disabled = false,
   onOpenReferencePicker,
+  onPreviewItem,
   lockReason = '',
   framePair = null,
 }) {
@@ -164,13 +166,40 @@ export function MediaSlotGroup({
           const shown = expanded || index >= count - PILE_AT;
           const shift = expanded ? `${index * STEP}px` : pileShift(index, count);
           const badgeText = item.markBadge || item.badge || null;
+          const canPreview = typeof onPreviewItem === 'function'
+            && Boolean(getSafePreviewMediaUrl(item?.url));
+          const fallbackKindLabel = slot.type === 'video' ? '视频' : slot.type === 'audio' ? '音频' : '图片';
+          const previewTitle = item.name || item.title || fallbackKindLabel;
+          const previewLabel = `预览 ${previewTitle}`;
+          const activateCard = () => {
+            if (!canPreview) return;
+            if (piled && !expanded) {
+              setOpen(true);
+              return;
+            }
+            onPreviewItem(item, slot, index);
+          };
           return (
             <div
               key={item.id}
               className={`omx-slot-card is-depth-${Math.min(count - 1 - index, 2)}${shown ? '' : ' is-hidden'}`}
               style={{ '--slot-shift': shift, '--slot-z': index + 1 }}
             >
-              <span className="omx-slot-card-media">
+              <span
+                className={`omx-slot-card-media${canPreview ? ' is-previewable' : ''}`}
+                role={canPreview ? 'button' : undefined}
+                tabIndex={canPreview ? (shown ? 0 : -1) : undefined}
+                aria-label={canPreview ? previewLabel : undefined}
+                title={canPreview ? previewTitle : undefined}
+                onClick={canPreview ? () => activateCard() : undefined}
+                onKeyDown={canPreview ? (event) => {
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    activateCard();
+                  }
+                } : undefined}
+              >
                 {/* 支持已填入卡片角标渲染（标记 N / 首帧 / 尾帧） */}
                 {badgeText ? (
                   <span className="omx-slot-badge-mark">{badgeText}</span>

@@ -500,7 +500,8 @@ export function createRoomReportsService({
         .filter(row => rowKind(row) === undefined && typeof row.text === 'string' && row.text.trim() !== '')
         .map(row => `${rowWho(row)}: ${row.text}`)
       const repliedNames = new Set(rows.filter(row => rowKind(row) === undefined).map(rowWho))
-      const stoppedNames = [...new Set(rows.filter(row => rowKind(row) === 'stopped').map(rowWho).filter(Boolean))]
+      const stoppedRows = rows.filter(row => rowKind(row) === 'stopped')
+      const stoppedNames = [...new Set(stoppedRows.map(rowWho).filter(Boolean))]
       const passed = [...new Set(report.passed ?? [])].filter(name => !repliedNames.has(name) && !stoppedNames.includes(name))
       const failedRows = rows.filter(row => rowKind(row) === 'failed')
       const failedNames = [...new Set([...(report.failed ?? []), ...failedRows.map(rowWho).filter(Boolean)])]
@@ -533,10 +534,21 @@ export function createRoomReportsService({
         ? `Paused in "${room.name}": members made no measurable progress; waiting for the user there.`
         : ''
       const goalStopped = goal?.status === 'stopped' && (goal.endedAt ?? 0) >= report.at
+      const stoppedDetails = stoppedRows
+        .filter(row => row.stopCause || row.stopReason || row.partialPreview)
+        .map(row => {
+          const parts = [
+            row.stopCause ? `cause=${row.stopCause}` : '',
+            row.stopReason ? `reason=${row.stopReason}` : '',
+            row.partialPreview ? `partial=${JSON.stringify(row.partialPreview)}` : '',
+          ].filter(Boolean)
+          return `- ${rowWho(row)}: ${parts.join(', ')}`
+        })
+      const stoppedGuidance = 'Do not treat stopped work as [PASS] or blindly redispatch without inspecting cause and partial output.'
       const stoppedLine = report.stopped === true && !goalStopped
-        ? `Work in "${room.name}" was stopped before finishing.`
+        ? [`Work in "${room.name}" was stopped before finishing.`, ...stoppedDetails, stoppedGuidance].join('\n')
         : report.stopped !== true && stoppedNames.length > 0
-          ? `Stopped before finishing: ${stoppedNames.join(', ')}.`
+          ? [`Stopped before finishing: ${stoppedNames.join(', ')}.`, ...stoppedDetails, stoppedGuidance].join('\n')
           : ''
       const failedLine = failedNames.length > 0
         ? `Could not answer due to model failure: ${failedNames.join(', ')}.`

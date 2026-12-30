@@ -214,6 +214,22 @@
       }
     },
     {
+      "slug": "talking-head-video",
+      "category": "创作视频",
+      "aliases": [
+        "口播短视频",
+        "AI口播",
+        "知识科普视频",
+        "口播剪辑"
+      ],
+      "override": {
+        "name": "AI 口播短视频",
+        "title": "AI 口播短视频",
+        "description": "口播四类画面分流、代码动效与审片成片",
+        "summary": "口播四类画面分流、代码动效与审片成片"
+      }
+    },
+    {
       "slug": "clip-craft",
       "category": "创作视频",
       "aliases": [

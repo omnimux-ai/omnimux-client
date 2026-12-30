@@ -149,7 +149,6 @@ import { VideoDepthModal, type VideoDepthOptions } from '../VideoTools/VideoDept
 import { VideoElementReplaceModal } from '../VideoTools/VideoElementReplaceModal';
 import { VideoReversePromptModal } from '../VideoTools/VideoReversePromptModal';
 import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
-import { VideoUpscaleModal } from '../VideoTools/VideoUpscaleModal';
 import { VideoMattingBar } from '../VideoTools/VideoMattingBar';
 import { VideoRetimeModal } from '../VideoTools/VideoRetimeModal';
 import { VideoSlowmoCompareModal } from '../VideoTools/VideoSlowmoCompareModal';
@@ -308,7 +307,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [videoReversePromptOpen, setVideoReversePromptOpen] = useState(false);
   const [videoElementReplaceOpen, setVideoElementReplaceOpen] = useState(false);
   const [videoCreativeIntroOpen, setVideoCreativeIntroOpen] = useState(false);
-  const [videoUpscaleOpen, setVideoUpscaleOpen] = useState(false);
   const [videoRetimeOpen, setVideoRetimeOpen] = useState(false);
   const [slowmoCompareOpen, setSlowmoCompareOpen] = useState(false);
   const [videoSceneSplitOpen, setVideoSceneSplitOpen] = useState(false);
@@ -2111,7 +2109,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onSmartExtend: handleOpenSmartExtend,
     onElementReplace: () => setVideoElementReplaceOpen(true),
     onCreativeIntro: () => setVideoCreativeIntroOpen(true),
-    onHdUpscale: () => setVideoUpscaleOpen(true),
+    onHdUpscale: () => { videoUpscaleAction.spawnUpscaleDraft(); },
     onSmartMatting: () => setActiveVideoInlineTool((prev) => (prev?.kind === 'matting' ? null : { kind: 'matting' })),
     onMultilingualDub: () => setVideoDubbingOpen(true),
     onVideoRetime: () => setVideoRetimeOpen(true),
@@ -3788,24 +3786,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             videoModel={videoCreativeIntroAction.videoModel}
             onConfirm={videoCreativeIntroAction.runCreativeIntro}
             onClose={() => setVideoCreativeIntroOpen(false)}
-          />
-          <VideoUpscaleModal
-            open={videoUpscaleOpen}
-            label={label}
-            durationSeconds={
-              typeof (nodeData as Record<string, unknown>).duration === 'number'
-                ? ((nodeData as Record<string, unknown>).duration as number)
-                : undefined
-            }
-            width={nodeData.dimensions?.width}
-            height={nodeData.dimensions?.height}
-            models={videoUpscaleAction.models}
-            onConfirm={(payload) => {
-              if (videoUpscaleAction.runUpscale(payload)) {
-                setVideoUpscaleOpen(false);
-              }
-            }}
-            onClose={() => setVideoUpscaleOpen(false)}
           />
           <VideoRetimeModal
             open={videoRetimeOpen}
