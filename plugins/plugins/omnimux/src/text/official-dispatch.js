@@ -167,7 +167,7 @@ export function runOfficialSubmitGuard({
 /**
  * Dispatch an official chat completion request, run OutputGuard, and attach metadata.
  * @param {{
- *   route: { modelId: string, candidates?: string[] },
+ *   route: { modelId: string, group?: string, routed?: boolean, candidates?: string[] },
  *   prompt: string,
  *   system: string,
  *   maxTokens?: number,
@@ -199,6 +199,7 @@ export async function dispatchOfficialChat({
   const result = await completeTextViaChat({
     model: route.modelId,
     candidates: route.candidates,
+    ...(!route.routed && route.group ? { group: route.group } : {}),
     prompt,
     system,
     maxTokens,

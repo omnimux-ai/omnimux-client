@@ -1,4 +1,6 @@
+import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
 import { buildModelCatalog } from '../catalog/list.js'
+import { parseModelAndGroup, resolveSnapshotDefaultGroup } from '../catalog/serving/channel-groups.js'
 import { parseToolModel } from './pinned-lane.js'
 import { readScenarioSettings } from '../settings/runtime-mode.js'
 import { readJsonBody, requestRejection, sendJson } from '../http/server.js'
@@ -91,9 +93,11 @@ export function registerTextCompleteRoutes(webServer, deps = {}) {
         }
         const credentials = deps.getCredentials?.() ?? deps.credentials
         const env = deps.env ?? process.env
+        const snapshot = resolveCurrentSnapshot().snapshot
         const catalog = buildModelCatalog({
           env,
           settingsDefaults: runtimeSettings,
+          snapshot,
           ...(deps.gate ? { gate: deps.gate } : {}),
         })
         const fallbackModel = model || catalog.defaults.text
@@ -107,8 +111,13 @@ export function registerTextCompleteRoutes(webServer, deps = {}) {
             '自定义供应商默认模型需通过 textComplete 服务执行，请在服务就绪后重试',
           )
         }
+        const parsedFallback = parseModelAndGroup(fallbackModel)
+        const fallbackGroup = parsedFallback.group
+          ? undefined
+          : resolveSnapshotDefaultGroup(parsedFallback.modelId || fallbackModel, snapshot)
         const chatResult = await completeTextViaChat({
           model: fallbackModel,
+          ...(fallbackGroup ? { group: fallbackGroup } : {}),
           prompt,
           system,
           maxTokens: maxTokens ?? HTTP_DEFAULT_MAX_TOKENS,

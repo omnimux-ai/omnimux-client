@@ -19,6 +19,7 @@ const DEFAULT_UA =
  * for the default official API address. Identity tokens never enter this lane.
  * @param {{
  *   model: string,
+ *   group?: string,
  *   prompt: string,
  *   system?: string,
  *   maxTokens: number,
@@ -93,8 +94,14 @@ export async function completeTextViaChat(input) {
       ...mediaParts,
     ],
   })
+  const routingGroup = input.credentialScope === 'byok'
+    ? ''
+    : (typeof input.group === 'string' ? input.group.trim() : '')
+  if (routingGroup && /[\r\n]/.test(routingGroup)) {
+    throw new OmnimuxError('omnimux-invalid-request', 'invalid routing group header')
+  }
   const fetcher = input.fetcher ?? fetch
-  const requestHeaders = buildRequestHeaders(apiKey, input.headers)
+  const requestHeaders = buildRequestHeaders(apiKey, input.headers, routingGroup)
   const candidates = Array.isArray(input.candidates) && input.candidates.length > 0
     ? input.candidates.slice(0, 4)
     : [input.model]
@@ -177,7 +184,7 @@ export async function completeTextViaChat(input) {
   }
 }
 
-function buildRequestHeaders(apiKey, extraHeaders) {
+function buildRequestHeaders(apiKey, extraHeaders, routingGroup) {
   /** @type {Record<string, string>} */
   const headers = {
     'user-agent': DEFAULT_UA,
@@ -199,6 +206,12 @@ function buildRequestHeaders(apiKey, extraHeaders) {
   headers.authorization = `Bearer ${apiKey}`
   headers['content-type'] = 'application/json'
   headers.accept = 'application/json'
+  if (routingGroup) {
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === 'x-omnimux-group') delete headers[key]
+    }
+    headers['X-Omnimux-Group'] = routingGroup
+  }
   return headers
 }
 
