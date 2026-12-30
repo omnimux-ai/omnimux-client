@@ -11,7 +11,7 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronRight, Ellipsis } from 'lucide-react';
-import { useCanvasZoom } from '../hooks/useCanvasZoom';
+import { useCanvasZoom, useOptionalCanvasStoreApi } from '../hooks/useCanvasZoom';
 import { useT } from '../../i18n';
 import { inverseScaleForZoom } from '../utils/nodeVisualMath';
 import {
@@ -21,7 +21,7 @@ import {
   partitionToolbarActions,
   type ToolbarSection,
 } from '../utils/nodeToolbarLogic';
-import { computePillClampShift } from '../utils/pillClamp';
+import { computePillClampShift, computePillHorizontalClampShift } from '../utils/pillClamp';
 import { useCanvasDismissLayer } from '../utils/canvasDismissLayer.ts';
 import { stopToolbarNativeEvent } from './toolbarPointerGuard';
 
@@ -241,13 +241,16 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
 }) => {
   const t = useT();
   const zoom = useCanvasZoom();
+  const flowStore = useOptionalCanvasStoreApi();
   const calculatedInverseScale = useMemo(() => inverseScaleForZoom(zoom), [zoom]);
   const inverseScale = externalInverseScale ?? calculatedInverseScale;
 
   const measureRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const clampShiftRef = useRef(0);
+  const clampShiftXRef = useRef(0);
   const [clampShift, setClampShift] = useState(0);
+  const [clampShiftX, setClampShiftX] = useState(0);
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const actionBtnRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
@@ -476,28 +479,66 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
   return () => window.removeEventListener('resize', onResize);
   }, [anyMenuOpen]);
 
-  // 视口上沿保护：胶囊不得被 .react-flow 的 overflow 裁掉（Issue #3604）。
-  // 用「未加偏移的 top」反推，避免测量到已下移的位置后反复归零。
+  // Keep refs aligned with committed DOM shifts so consecutive measurements subtract the real applied offset.
   useLayoutEffect(() => {
-    if (!visible) return;
+    clampShiftRef.current = clampShift;
+    clampShiftXRef.current = clampShiftX;
+  }, [clampShift, clampShiftX]);
+
+  // 视口边界保护：胶囊不得被 .react-flow 的 overflow 裁掉（Issue #3604, #1510）。
+  // 用「未加偏移的位置」反推，避免测量到已偏移的位置后反复归零或自激。
+  useLayoutEffect(() => {
+    if (!visible) {
+      setClampShift((prev) => (prev === 0 ? prev : 0));
+      setClampShiftX((prev) => (prev === 0 ? prev : 0));
+      return;
+    }
+    let rafId: number | null = null;
     const measure = () => {
       const el = rootRef.current;
       if (!el) return;
       const boundary = el.closest('.react-flow') as HTMLElement | null;
       if (!boundary) {
-        clampShiftRef.current = 0;
         setClampShift((prev) => (prev === 0 ? prev : 0));
+        setClampShiftX((prev) => (prev === 0 ? prev : 0));
         return;
       }
-      const pillTop = el.getBoundingClientRect().top;
+      const pillRect = el.getBoundingClientRect();
+      const boundaryRect = boundary.getBoundingClientRect();
+      const pillTop = pillRect.top;
       const unclampedTop = pillTop - clampShiftRef.current * zoom;
       const shift = computePillClampShift({
         pillTop: unclampedTop,
-        boundaryTop: boundary.getBoundingClientRect().top,
+        boundaryTop: boundaryRect.top,
         zoom,
       });
-      clampShiftRef.current = shift;
       setClampShift((prev) => (Math.abs(prev - shift) < 0.5 ? prev : shift));
+
+      const nodeEl = el.closest('.react-flow__node') ?? el.parentElement;
+      const nodeRect = nodeEl?.getBoundingClientRect();
+      const unclampedLeft = pillRect.left - clampShiftXRef.current * zoom;
+      const unclampedRight = pillRect.right - clampShiftXRef.current * zoom;
+      const shiftX = computePillHorizontalClampShift({
+        pillLeft: unclampedLeft,
+        pillRight: unclampedRight,
+        boundaryLeft: boundaryRect.left,
+        boundaryRight: boundaryRect.right,
+        nodeLeft: nodeRect && nodeRect.width > 0 ? nodeRect.left : undefined,
+        nodeRight: nodeRect && nodeRect.width > 0 ? nodeRect.right : undefined,
+        zoom,
+      });
+      setClampShiftX((prev) => (Math.abs(prev - shiftX) < 0.5 ? prev : shiftX));
+    };
+    const scheduleMeasure = () => {
+      if (typeof requestAnimationFrame === 'undefined') {
+        measure();
+        return;
+      }
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        measure();
+      });
     };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
@@ -508,11 +549,46 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
     }
     window.addEventListener('resize', measure);
 
+    const ownerNodeId = rootRef.current?.closest('.react-flow__node')?.getAttribute('data-id') ?? null;
+    const readOwnerPos = (state: { nodeLookup?: Map<string, { internals?: { positionAbsolute?: { x: number; y: number } }; position?: { x: number; y: number } }> }) => {
+      if (!ownerNodeId || !state.nodeLookup || typeof state.nodeLookup.get !== 'function') return undefined;
+      const entry = state.nodeLookup.get(ownerNodeId);
+      return entry?.internals?.positionAbsolute ?? entry?.position;
+    };
+    let unsubscribeStore: (() => void) | undefined;
+    if (flowStore) {
+      const initialState = flowStore.getState();
+      let prevTx = initialState.transform?.[0];
+      let prevTy = initialState.transform?.[1];
+      const initialPos = readOwnerPos(initialState);
+      let prevNodeX = initialPos?.x;
+      let prevNodeY = initialPos?.y;
+      unsubscribeStore = flowStore.subscribe((nextState) => {
+        const nextTx = nextState.transform?.[0];
+        const nextTy = nextState.transform?.[1];
+        const nextPos = readOwnerPos(nextState);
+        const nextNodeX = nextPos?.x;
+        const nextNodeY = nextPos?.y;
+        if (nextTx === prevTx && nextTy === prevTy && nextNodeX === prevNodeX && nextNodeY === prevNodeY) {
+          return;
+        }
+        prevTx = nextTx;
+        prevTy = nextTy;
+        prevNodeX = nextNodeX;
+        prevNodeY = nextNodeY;
+        scheduleMeasure();
+      });
+    }
+
   return () => {
+      if (rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
+        cancelAnimationFrame(rafId);
+      }
+      unsubscribeStore?.();
       observer?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [visible, zoom, list, topOffset]);
+  }, [visible, zoom, list, topOffset, overflowKeys, flowStore]);
 
   const portalContainer = rootRef.current?.closest('.wf-canvas-root') ?? (typeof document !== 'undefined' ? document.body : null);
   const handleToggleActionMenu = useCallback(
@@ -568,13 +644,21 @@ export const FloatingTopPill: React.FC<FloatingTopPillProps> = ({
     setMoreOpen((open) => !open);
   };
 
+  const clampedLeft = clampShiftX
+    ? clampShiftX > 0
+      ? `calc(50% + ${clampShiftX}px)`
+      : `calc(50% - ${Math.abs(clampShiftX)}px)`
+    : undefined;
+
   return (
     <div
       ref={rootRef}
       className={`wf-floating-top-pill nodrag nowheel nopan ${className}`.trim()}
       data-pill-clamp-shift={clampShift ? Math.round(clampShift * 100) / 100 : undefined}
+      data-pill-clamp-shift-x={clampShiftX ? Math.round(clampShiftX * 100) / 100 : undefined}
       style={{
         top: -(topOffset * inverseScale) + clampShift,
+        ...(clampedLeft ? { left: clampedLeft } : null),
         transform: `translate(-50%, -100%) scale(${inverseScale})`,
         transformOrigin: 'bottom center',
         ...style,
