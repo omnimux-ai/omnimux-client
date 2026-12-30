@@ -184,12 +184,16 @@
         ]
       },
       "POST kind:import-from-link": {
-        "kind": "legacy-ratchet",
-        "reason": "待紧随其后的 omnimux-products 双面补齐 PR 暴露 products_import_from_link 并清零"
+        "kind": "tool",
+        "tools": [
+          "products_import_from_link"
+        ]
       },
       "POST kind:import-jobs": {
-        "kind": "legacy-ratchet",
-        "reason": "待紧随其后的 omnimux-products 双面补齐 PR 暴露 products_import_from_link 并清零"
+        "kind": "tool",
+        "tools": [
+          "products_import_from_link"
+        ]
       },
       "POST kind:media-stage": {
         "kind": "ui-only",
@@ -200,8 +204,10 @@
         "reason": "调用原生系统文件或文件夹选择弹窗，仅服务桌面交互"
       },
       "POST kind:retry-import": {
-        "kind": "legacy-ratchet",
-        "reason": "待紧随其后的 omnimux-products 双面补齐 PR 暴露 products_import_from_link 并清零"
+        "kind": "tool",
+        "tools": [
+          "products_import_from_link"
+        ]
       },
       "PUT kind:item": {
         "kind": "tool",

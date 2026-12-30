@@ -1129,4 +1129,10 @@ describe('OmniMux Tool Activation Coordinator', () => {
     dispose()
     h.disposeAll()
   })
+
+  it('hides products_import_from_link at omni-agent cold start and unlocks it on products domain activation', () => {
+    const universe = ['workbench_get_active_view', 'products_list', 'products_import_from_link', 'clip_edit']
+    assert.deepEqual(computeOmniAgentDeniedTools(universe, []), ['clip_edit', 'products_import_from_link', 'products_list'])
+    assert.deepEqual(computeOmniAgentDeniedTools(universe, ['products']), ['clip_edit'])
+  })
 })

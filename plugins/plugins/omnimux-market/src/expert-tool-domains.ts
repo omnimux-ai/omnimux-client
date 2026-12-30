@@ -73,6 +73,7 @@ export const MANAGED_DOMAIN_RULES: Readonly<Record<ExpertToolDomain, ManagedDoma
       'products_search',
       'products_get',
       'products_read_media',
+      'products_import_from_link',
       'products_create',
       'products_update',
       'products_delete',

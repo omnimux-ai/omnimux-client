@@ -1,10 +1,21 @@
-import { createProductsDispatcher, registerProductsRoutes } from './http-routes.js'
-import { importProductFromUrl } from './link-importer.js'
-import { createLibraryStore, listViewOf, ProductsError } from './library.js'
-import { cleanupRemovedManagedMedia, copyProductMediaList, isAssetRefItem } from './local-media-ingest.js'
+import { randomUUID } from 'node:crypto'
+import { realpath } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import {
+  BRAND_STRATEGY_MODULE_KEYS,
+  assertKnownBrandStrategyKeys,
+  fillEmptyBrandStrategy,
+  mergeBrandStrategy,
+} from './brand-strategy.js'
+import { createDraftMediaRegistry } from './draft-media.js'
+import { createHubSeams, createProductsDispatcher, registerProductsRoutes } from './http-routes.js'
+import { LinkImportError, importProductFromUrl } from './link-importer.js'
+import { PRODUCT_KINDS, PRODUCT_STATUSES, createLibraryStore, listViewOf, toolListViewOf, ProductsError } from './library.js'
+import { cleanupRemovedManagedMedia, copyProductMediaList, isAssetRefItem, isManagedMediaPath } from './local-media-ingest.js'
+import { normalizeImportUrl } from './page-source-fetcher.js'
 import { moveProductToTrash, registerProductsTrashRestorer } from './trash.js'
 import { createProductMediaProvider, resolveProductManagedMedia } from './media-provider.js'
-import { normalizeSubPath } from './media-types.js'
+import { assetRefKeyOf, normalizeSubPath } from './media-types.js'
 import { resolveProductsPaths } from './paths.js'
 import { persistProductImages } from './product-images.js'
 import { registerProductsSkills } from './products-skills.js'
@@ -15,66 +26,99 @@ import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, objectParams 
 export const name = 'omnimux-products'
 export const inject = ['tools', 'systemPrompt']
 
-const PRODUCTS_PROMPT = `This workspace may use the OmniMux product library (omnimux-products).
-Prefer products_search / products_list before inventing a sellable item. Cite as @产品/{name} (example: @产品/某防晒). Include selling_points when you mention a product.
-Each product is a named sellable object (name + selling copy + optional cover and multi-format materials: files, folders, text, image, video, audio, documents). Product media supports linking local Asset Library items via reference index ({ source: 'asset-ref', asset_ref: { asset_id, file_id?, sub_path? } } or @asset/... / @角色/... refs) without copying files — reading a product tracks linked assets live. Default context is the cover image plus copy — call products_read_media only when you need the full gallery or linked asset folder entries. Do not dump every product image into context.
-products_create requires a legal name. Physical goods also need selling_points or description. Digital goods (kind=digital) need link or brand_strategy or selling_points or description — do not fill SKU/price/promotion for digital; those are physical fields. Page forms can import a landing page into the form (the dialog link bar); Agent/skills may also fill link and strategy.
-products_update may patch fields; rename uses the same handle rule and 409s on duplicates. Omit brand_strategy to keep the stored strategy; send null to clear it.
-products_delete deletes a record (requires confirm=true) and cleans up managed media copies while leaving external user originals and linked Asset Library items untouched.
-Never modify, move, or delete a file under a product real_path or linked asset. Do not treat the library as a workspace cwd. After creating or updating, tell the user they can see the row on the 资产库 page.`
+const PRODUCTS_PROMPT = `OmniMux product library (omnimux-products).
+Prefer products_search / products_list before inventing a sellable item. Cite as @产品/{name}; include selling_points. List/search return compact strategy summaries — call products_get for full brand_strategy and missing_media diagnostics.
+When given a product or brand URL, call products_import_from_link first (defaults to mode="draft", returning extracted copy, 6-module brand_strategy, and screenshots or product images). Review/supplement, then save with products_create/products_update or products_import_from_link(mode="create"|"update", overrides=...). Omit url in mode="update" to retry an import_failed item.
+Materials support multi-format local files/folders and zero-copy Asset Library links ({ source: 'asset-ref', asset_ref: { asset_id, file_id?, sub_path? } } or @asset/... / @角色/... refs), tracked live on read.
+Physical goods need selling_points or description. Digital goods (kind=digital) need link, brand_strategy, selling_points, or description (no SKU/price/promotion).
+products_update accepts id, handle, or @产品/{name}; merges brand_strategy modules by default (replace overwrites, null clears) and rejects unknown module keys. Use add_media/remove_media_ids and cover_media_id/cover_index for incremental edits.
+products_delete requires confirm=true (moves record to trash, cleans managed copies, keeps external originals and linked Asset Library items). Never modify/delete a product real_path or linked asset. After writes, point users to the 资产库 page.`
 
-const COPY_FIELDS = {
-  kind: {
-    type: 'string',
-    enum: ['physical', 'digital'],
-    description: 'physical|digital (default physical)',
-  },
-  description: { type: 'string', description: 'Longer product description (max 4000 chars)' },
-  selling_points: { type: 'string', description: 'How to sell this product (max 4000 chars)' },
-  target_audience: { type: 'string', description: 'Who this is for (max 4000 chars)' },
-  brand: { type: 'string', description: 'Brand name (max 4000 chars)' },
-  features: { type: 'string', description: 'Feature copy (max 4000 chars)' },
-  price: { type: 'string', description: 'Free-text price (max 4000 chars)' },
-  sku: { type: 'string', description: 'SKU / item code (max 4000 chars)' },
-  promotion: { type: 'string', description: 'Promo copy (max 4000 chars)' },
-  categories: {
-    type: 'array',
-    items: { type: 'string' },
-    description: 'Up to 5 free tags',
-  },
-  language: { type: 'string', description: 'Language hint; default auto' },
-  link: { type: 'string', description: 'Store URL; stored, never fetched in P0' },
-  media: {
-    type: 'array',
-    items: {
+const STRATEGY_MODULES_HINT = BRAND_STRATEGY_MODULE_KEYS.join(', ')
+
+const MEDIA_ITEM_SCHEMA = {
+  type: 'object',
+  properties: {
+    source: { type: 'string', enum: ['managed', 'asset-ref'] },
+    asset_ref: {
       type: 'object',
       properties: {
-        source: { type: 'string', enum: ['managed', 'asset-ref'] },
-        asset_ref: {
-          type: 'object',
-          properties: {
-            asset_id: { type: 'string' },
-            file_id: { type: 'string' },
-            sub_path: { type: 'string' },
-          },
-          additionalProperties: false,
-        },
-        real_path: { type: 'string' },
-        path: { type: 'string' },
-        original_name: { type: 'string' },
+        asset_id: { type: 'string' },
+        file_id: { type: 'string' },
+        sub_path: { type: 'string' },
       },
-      additionalProperties: true,
+      additionalProperties: false,
     },
-    description: 'Files/folders or asset-ref indexes (@asset/…, @角色/…).',
+    real_path: { type: 'string' },
+    path: { type: 'string' },
+    original_name: { type: 'string' },
   },
-  cover_media_id: { type: 'string', description: 'Visible media id to use as cover' },
+  additionalProperties: true,
+}
+
+const COPY_FIELDS = {
+  kind: { type: 'string', enum: [...PRODUCT_KINDS] },
+  description: { type: 'string' },
+  selling_points: { type: 'string' },
+  target_audience: { type: 'string' },
+  brand: { type: 'string' },
+  features: { type: 'string' },
+  price: { type: 'string', description: 'physical' },
+  sku: { type: 'string', description: 'physical' },
+  promotion: { type: 'string', description: 'physical' },
+  categories: { type: 'array', items: { type: 'string' }, description: 'max 5' },
+  language: { type: 'string' },
+  link: { type: 'string', description: 'stored URL' },
+  media: { type: 'array', items: MEDIA_ITEM_SCHEMA, description: 'files/folders or asset-ref' },
+  cover_media_id: { type: 'string' },
   brand_strategy: {
-    oneOf: [
-      { type: 'object', additionalProperties: true },
-      { type: 'null' },
-    ],
-    description: 'Optional object; null clears.',
+    oneOf: [{ type: 'object', additionalProperties: true }, { type: 'null' }],
+    description: `${STRATEGY_MODULES_HINT}|null`,
   },
+}
+
+function mediaIdentityKey(entry) {
+  if (isAssetRefItem(entry)) {
+    return assetRefKeyOf(entry.asset_ref) || ''
+  }
+  return typeof entry?.real_path === 'string' && entry.real_path ? `path:${entry.real_path}` : ''
+}
+
+const IMPORT_MODES = Object.freeze(['draft', 'create', 'update'])
+const MERGE_STRATEGIES = Object.freeze(['fill_empty', 'overwrite'])
+const STRATEGY_MODES = Object.freeze(['merge', 'replace'])
+const TEXT_PATCH_KEYS = Object.freeze([
+  'description',
+  'selling_points',
+  'target_audience',
+  'brand',
+  'features',
+  'price',
+  'sku',
+  'promotion',
+  'link',
+])
+
+function stripUndefined(value) {
+  if (value === undefined) return null
+  if (value === null || typeof value !== 'object') return value
+  if (Array.isArray(value)) {
+    const dense = []
+    for (let i = 0; i < value.length; i += 1) {
+      dense.push(stripUndefined(value[i]))
+    }
+    return dense
+  }
+  /** @type {Record<string, unknown>} */
+  const out = {}
+  for (const [k, v] of Object.entries(value)) {
+    if (v !== undefined) out[k] = stripUndefined(v)
+  }
+  return out
+}
+
+function asPlainObject(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : null
 }
 
 /**
@@ -133,18 +177,23 @@ export function apply(ctx) {
   // 两条媒体链路都只在这里接线：数字产品捕获双端首屏，实物产品下载商品图。
   // 导入器把两个 seam 都留成可选，因此没有宿主挂载时不会跑任何浏览器代码，
   // 导入单测也无需任何桩就能走降级路径。
+  const drafts = createDraftMediaRegistry({ mediaDir: paths.mediaDir })
+  const hub = createHubSeams(ctx)
+  const runImportFromUrl = (args) => importProductFromUrl({
+    ...args,
+    paths,
+    captureScreenshots: captureSiteScreenshots,
+    persistProductImages,
+  })
   const dispatcher = createProductsDispatcher({
     library,
     ctx,
+    hub,
+    draftMedia: drafts,
     getService: (name) => ctx.get?.(name),
     // 草稿媒体登记表要落在这个媒体目录内才算合法（创建态图片只读预览）。
     paths,
-    importFromUrl: (args) => importProductFromUrl({
-      ...args,
-      paths,
-      captureScreenshots: captureSiteScreenshots,
-      persistProductImages,
-    }),
+    importFromUrl: runImportFromUrl,
   })
 
   const mountHttp = (httpCtx) => {
@@ -172,43 +221,52 @@ export function apply(ctx) {
   ctx.tools.register({
     name: 'products_list',
     description:
-      'List OmniMux products. Optional search over name/handle/brand/selling_points/sku. Returns cover path + media_count, not the full gallery. Read-only. Data lives under $DSH_HOME/omnimux/products.',
+      'List products with optional query, kind, and status filters. Returns compact summaries (strategy module flags + media_count); call products_get for full details.',
     parameters: objectParams({
       query: { type: 'string', description: 'Optional case-insensitive substring' },
+      kind: { type: 'string', enum: [...PRODUCT_KINDS], description: 'Filter by physical or digital' },
+      status: { type: 'string', enum: [...PRODUCT_STATUSES], description: 'Filter by active, importing, or import_failed' },
     }),
     output: jsonOut,
     async execute(args) {
-      const safe = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
-      const query = typeof safe.query === 'string' && safe.query.trim() !== '' ? safe.query.trim() : ''
-      return { products: library.list(query ? { query } : {}).map(listViewOf) }
+      const safe = asPlainObject(args) ?? {}
+      const filter = {}
+      if (typeof safe.query === 'string' && safe.query.trim() !== '') filter.query = safe.query.trim()
+      if (typeof safe.kind === 'string' && safe.kind.trim() !== '') filter.kind = safe.kind.trim()
+      if (typeof safe.status === 'string' && safe.status.trim() !== '') filter.status = safe.status.trim()
+      return { products: library.list(filter).map(toolListViewOf) }
     },
   })
 
   ctx.tools.register({
     name: 'products_search',
     description:
-      'Search products by name, handle, brand, selling_points, target_audience, sku, or categories. Missing disk paths are omitted from cover/media.',
+      'Search products by keyword across name/handle/brand/selling_points/target_audience/sku/categories with optional kind/status filters. Returns compact summaries.',
     parameters: objectParams({
       query: { type: 'string', required: true, description: 'Case-insensitive substring' },
+      kind: { type: 'string', enum: [...PRODUCT_KINDS], description: 'Filter by physical or digital' },
+      status: { type: 'string', enum: [...PRODUCT_STATUSES], description: 'Filter by active, importing, or import_failed' },
     }),
     output: jsonOut,
     async execute(args) {
-      const safe = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
-      const query = typeof safe.query === 'string' ? safe.query : ''
-      return { products: library.list({ query }).map(listViewOf) }
+      const safe = asPlainObject(args) ?? {}
+      const filter = { query: typeof safe.query === 'string' ? safe.query : '' }
+      if (typeof safe.kind === 'string' && safe.kind.trim() !== '') filter.kind = safe.kind.trim()
+      if (typeof safe.status === 'string' && safe.status.trim() !== '') filter.status = safe.status.trim()
+      return { products: library.list(filter).map(toolListViewOf) }
     },
   })
 
   ctx.tools.register({
     name: 'products_get',
     description:
-      'Get one product by id (prd_…) or handle, including copy fields, currently visible media, kind, and brand_strategy when persisted.',
+      'Get one product by id (prd_…), handle, or @产品/{name}, including copy fields, visible media, missing_media diagnostics, kind, and full brand_strategy.',
     parameters: objectParams({
-      id: { type: 'string', required: true, description: 'Product id (prd_…) or handle' },
+      id: { type: 'string', required: true, description: 'Product id (prd_…), handle, or @产品/{name}' },
     }),
     output: jsonOut,
     async execute(args) {
-      const safe = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const safe = asPlainObject(args) ?? {}
       const id = typeof safe.id === 'string' ? safe.id : ''
       const product = library.getView(id)
       if (!product) throw new ProductsError('product-not-found', `no product ${id}`)
@@ -219,13 +277,13 @@ export function apply(ctx) {
   ctx.tools.register({
     name: 'products_read_media',
     description:
-      'Return the full visible media set for one product (id or handle). Fails wholly if the product is missing — never returns a half package.',
+      'Return the full visible media set for one product (id, handle, or @产品/{name}). Fails wholly if missing.',
     parameters: objectParams({
-      id: { type: 'string', required: true, description: 'Product id (prd_…) or handle' },
+      id: { type: 'string', required: true, description: 'Product id (prd_…), handle, or @产品/{name}' },
     }),
     output: jsonOut,
     async execute(args) {
-      const safe = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const safe = asPlainObject(args) ?? {}
       const id = typeof safe.id === 'string' ? safe.id : ''
       const product = library.getView(id)
       if (!product) throw new ProductsError('product-not-found', `no product ${id}`)
@@ -359,21 +417,324 @@ export function apply(ctx) {
     return out
   }
 
+  async function copyMediaWithRollback(rawMedia) {
+    const resolved = await resolveProductMediaRefs(rawMedia)
+    const canonicalMediaDir = paths.mediaDir
+      ? await realpath(paths.mediaDir).catch(() => resolve(paths.mediaDir))
+      : ''
+    const beforeManaged = new Set()
+    if (Array.isArray(resolved) && paths.mediaDir) {
+      for (const item of resolved) {
+        if (isAssetRefItem(item)) continue
+        const rawPath = typeof item === 'string'
+          ? item.trim()
+          : (typeof item?.real_path === 'string' ? item.real_path.trim() : (typeof item?.path === 'string' ? item.path.trim() : ''))
+        if (!rawPath) continue
+        if (isManagedMediaPath(rawPath, paths.mediaDir) || isManagedMediaPath(rawPath, canonicalMediaDir)) {
+          beforeManaged.add(resolve(rawPath))
+        }
+      }
+    }
+    const copied = await copyProductMediaList(resolved, {
+      mediaDir: paths.mediaDir,
+      trustedRoot: paths.trustedRoot,
+    })
+    const newlyCopied = Array.isArray(copied)
+      ? copied.filter((entry) => !isAssetRefItem(entry) && entry?.real_path && !beforeManaged.has(resolve(entry.real_path)))
+      : []
+    return { media: copied, newlyCopied }
+  }
+
+  function assertCoverMediaIdInList(coverMediaId, mediaList) {
+    const targetCoverId = coverMediaId.trim()
+    if (!mediaList.some((m) => m.id === targetCoverId)) {
+      const validIds = mediaList.map((m) => m.id)
+      throw new ProductsError(
+        'cover-media-not-found',
+        validIds.length === 0
+          ? `cover_media_id "${targetCoverId}" not found; product has no media`
+          : `cover_media_id "${targetCoverId}" not found; available ids: ${validIds.join(', ')}`,
+      )
+    }
+    return targetCoverId
+  }
+
+  ctx.tools.register({
+    name: 'products_import_from_link',
+    description:
+      'Parse a product/brand URL via headlessSkill, extracting copy, 6-module brand_strategy, and desktop/mobile screenshots (digital) or product images (physical). Defaults to mode="draft" (no DB write). Use mode="create" or "update" (omit url to retry import_failed id) with optional overrides.',
+    parameters: objectParams({
+      url: { type: 'string', description: 'http(s) URL; optional only when mode="update" retries stored link' },
+      kind: { type: 'string', enum: [...PRODUCT_KINDS], description: 'physical or digital hint' },
+      mode: { type: 'string', enum: [...IMPORT_MODES], description: 'draft (default), create, or update' },
+      id: { type: 'string', description: 'Target id/handle/@产品/{name} for mode="update"' },
+      merge_strategy: { type: 'string', enum: [...MERGE_STRATEGIES], description: 'update mode: fill_empty (default) or overwrite' },
+      language: { type: 'string', description: 'Target language hint' },
+      model: { type: 'string', description: 'Optional headlessSkill model override' },
+      overrides: { type: 'object', additionalProperties: true, description: 'Field corrections applied before create/update' },
+    }),
+    output: jsonOut,
+    async execute(args, exec) {
+      const safe = asPlainObject(args) ?? {}
+      const mode = safe.mode === undefined ? 'draft' : String(safe.mode).trim()
+      if (!IMPORT_MODES.includes(mode)) {
+        throw new ProductsError('mode-invalid', `mode must be one of: ${IMPORT_MODES.join(', ')}`)
+      }
+      if (safe.kind !== undefined && !PRODUCT_KINDS.includes(safe.kind)) {
+        throw new ProductsError('kind-invalid', `kind must be one of: ${PRODUCT_KINDS.join(', ')}`)
+      }
+      const mergeStrategy = safe.merge_strategy === undefined ? 'fill_empty' : String(safe.merge_strategy).trim()
+      if (!MERGE_STRATEGIES.includes(mergeStrategy)) {
+        throw new ProductsError('merge-strategy-invalid', `merge_strategy must be one of: ${MERGE_STRATEGIES.join(', ')}`)
+      }
+      const overrides = safe.overrides === undefined ? {} : asPlainObject(safe.overrides)
+      if (!overrides) {
+        throw new ProductsError('invalid-overrides', 'overrides must be a plain object')
+      }
+      if (Object.prototype.hasOwnProperty.call(overrides, 'brand_strategy') && overrides.brand_strategy !== null) {
+        assertKnownBrandStrategyKeys(overrides.brand_strategy)
+      }
+
+      let existing = null
+      let targetUrl = typeof safe.url === 'string' ? safe.url.trim() : ''
+      let targetKind = safe.kind
+      if (mode === 'update') {
+        const id = typeof safe.id === 'string' ? safe.id.trim() : ''
+        if (!id) throw new ProductsError('id-required', 'mode="update" requires target product id, handle, or @产品/{name}')
+        existing = library.get(id)
+        if (!existing) throw new ProductsError('product-not-found', `no product ${id}`)
+        if (!targetUrl) targetUrl = String(existing.link || '').trim()
+        if (!targetKind) targetKind = existing.kind === 'digital' ? 'digital' : 'physical'
+      }
+
+      const normalizedUrl = normalizeImportUrl(targetUrl)
+      if (!normalizedUrl) {
+        throw new LinkImportError('invalid-url', 'url must be a valid http or https URL')
+      }
+
+      const draft = await runImportFromUrl({
+        url: normalizedUrl,
+        ...(targetKind ? { kind: targetKind } : {}),
+        model: typeof safe.model === 'string' ? safe.model : undefined,
+        language: typeof safe.language === 'string' ? safe.language : undefined,
+        hub,
+        signal: exec?.signal,
+      })
+      drafts.register(draft?.media)
+
+      if (mode === 'draft') {
+        return stripUndefined({
+          mode: 'draft',
+          draft,
+          next_step: 'Review draft fields, brand_strategy, and media; save via products_create/products_update or re-run with mode="create"/"update" and overrides.',
+        })
+      }
+
+      const parsedMedia = Array.isArray(draft?.media) ? draft.media : []
+      const parsedKind = draft?.kind === 'digital' ? 'digital' : (targetKind === 'digital' ? 'digital' : 'physical')
+
+      if (mode === 'create') {
+        const nameCandidate = typeof overrides.name === 'string' && overrides.name.trim()
+          ? overrides.name.trim()
+          : (typeof draft?.name === 'string' && draft.name.trim() ? draft.name.trim() : '')
+        /** @type {Record<string, unknown>} */
+        const createInput = {
+          name: nameCandidate,
+          kind: overrides.kind ?? parsedKind,
+          link: typeof overrides.link === 'string' && overrides.link.trim()
+            ? overrides.link.trim()
+            : (typeof draft?.link === 'string' && draft.link.trim() ? draft.link.trim() : normalizedUrl),
+          requireContent: true,
+        }
+        for (const key of TEXT_PATCH_KEYS) {
+          if (key === 'link') continue
+          const val = overrides[key] !== undefined ? overrides[key] : draft?.[key]
+          if (typeof val === 'string' && val.trim()) createInput[key] = val.trim()
+        }
+        if (overrides.categories !== undefined) {
+          createInput.categories = overrides.categories
+        } else if (Array.isArray(draft?.categories) && draft.categories.length > 0) {
+          createInput.categories = draft.categories
+        }
+        if (overrides.language !== undefined) {
+          createInput.language = overrides.language
+        }
+        if (Object.prototype.hasOwnProperty.call(overrides, 'brand_strategy')) {
+          createInput.brand_strategy = overrides.brand_strategy === null
+            ? null
+            : mergeBrandStrategy(draft?.brand_strategy ?? null, overrides.brand_strategy)
+        } else if (draft?.brand_strategy) {
+          createInput.brand_strategy = draft.brand_strategy
+        }
+        const mediaSource = overrides.media !== undefined ? overrides.media : parsedMedia
+        /** @type {Array<{ real_path: string }>} */
+        let newlyCopied = []
+        let product
+        try {
+          if (Array.isArray(mediaSource) && mediaSource.length > 0) {
+            const copiedRes = await copyMediaWithRollback(mediaSource)
+            createInput.media = copiedRes.media
+            newlyCopied = copiedRes.newlyCopied
+            if (typeof overrides.cover_media_id === 'string' && overrides.cover_media_id.trim()) {
+              createInput.cover_media_id = assertCoverMediaIdInList(overrides.cover_media_id, createInput.media)
+            } else if (overrides.media === undefined && typeof draft?.cover_media_id === 'string' && draft.cover_media_id) {
+              const origIdx = parsedMedia.findIndex((m) => m?.id === draft.cover_media_id)
+              if (origIdx >= 0 && createInput.media[origIdx]?.id) {
+                createInput.cover_media_id = createInput.media[origIdx].id
+              }
+            }
+          } else if (typeof overrides.cover_media_id === 'string' && overrides.cover_media_id.trim()) {
+            assertCoverMediaIdInList(overrides.cover_media_id, [])
+          }
+          product = library.add(createInput)
+        } catch (err) {
+          if (newlyCopied.length > 0) {
+            await cleanupRemovedManagedMedia(newlyCopied, { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot })
+          }
+          throw err
+        }
+        return stripUndefined({
+          mode: 'create',
+          product,
+          analysis: draft?.analysis ?? null,
+          screenshots: draft?.screenshots ?? null,
+        })
+      }
+
+      // mode === 'update' (also retries import_failed records)
+      /** @type {Record<string, unknown>} */
+      const patch = {
+        status: 'active',
+        import_error: '',
+        import_started_at: null,
+        link: typeof overrides.link === 'string' && overrides.link.trim()
+          ? overrides.link.trim()
+          : (typeof draft?.link === 'string' && draft.link.trim() ? draft.link.trim() : normalizedUrl),
+      }
+      if (typeof overrides.name === 'string' && overrides.name.trim()) {
+        patch.name = overrides.name.trim()
+      } else if (mergeStrategy === 'overwrite' && typeof draft?.name === 'string' && draft.name.trim()) {
+        patch.name = draft.name.trim()
+      }
+      if (overrides.kind !== undefined) patch.kind = overrides.kind
+      else if (mergeStrategy === 'overwrite' || existing.status === 'import_failed') patch.kind = parsedKind
+
+      for (const key of TEXT_PATCH_KEYS) {
+        if (key === 'link') continue
+        if (overrides[key] !== undefined) {
+          patch[key] = overrides[key]
+        } else if (typeof draft?.[key] === 'string' && draft[key].trim()) {
+          if (mergeStrategy === 'overwrite' || !String(existing[key] || '').trim()) {
+            patch[key] = draft[key].trim()
+          }
+        }
+      }
+      if (overrides.categories !== undefined) {
+        patch.categories = overrides.categories
+      } else if (Array.isArray(draft?.categories) && draft.categories.length > 0) {
+        if (mergeStrategy === 'overwrite' || !Array.isArray(existing.categories) || existing.categories.length === 0) {
+          patch.categories = draft.categories
+        }
+      }
+      if (overrides.language !== undefined) patch.language = overrides.language
+
+      if (Object.hasOwn(overrides, 'brand_strategy')) {
+        if (overrides.brand_strategy === null) {
+          patch.brand_strategy = null
+        } else {
+          const baseStrategy = mergeStrategy === 'overwrite'
+            ? (draft?.brand_strategy ?? null)
+            : fillEmptyBrandStrategy(existing.brand_strategy, draft?.brand_strategy ?? null)
+          patch.brand_strategy = mergeBrandStrategy(baseStrategy, overrides.brand_strategy)
+        }
+      } else if (draft?.brand_strategy) {
+        patch.brand_strategy = mergeStrategy === 'overwrite'
+          ? draft.brand_strategy
+          : fillEmptyBrandStrategy(existing.brand_strategy, draft.brand_strategy)
+      }
+
+      const incomingRaw = overrides.media !== undefined ? overrides.media : parsedMedia
+      /** @type {Array<{ real_path: string }>} */
+      let newlyCopied = []
+      let product
+      try {
+        const existingMedia = Array.isArray(existing.media) ? existing.media : []
+        let resultingMedia = existingMedia
+        if (Array.isArray(incomingRaw) && incomingRaw.length > 0) {
+          const copiedRes = await copyMediaWithRollback(incomingRaw)
+          const copiedIncoming = copiedRes.media
+          newlyCopied = copiedRes.newlyCopied
+          const seenKeys = new Set(existingMedia.map(mediaIdentityKey).filter(Boolean))
+          const appended = copiedIncoming.filter((m) => {
+            const key = mediaIdentityKey(m)
+            if (!key || seenKeys.has(key)) return false
+            seenKeys.add(key)
+            return true
+          })
+          if (appended.length > 0) {
+            patch.media = [...existingMedia, ...appended]
+          }
+          resultingMedia = Array.isArray(patch.media) ? patch.media : existingMedia
+          if (typeof overrides.cover_media_id === 'string' && overrides.cover_media_id.trim()) {
+            patch.cover_media_id = assertCoverMediaIdInList(overrides.cover_media_id, resultingMedia)
+          } else if (mergeStrategy === 'overwrite' && overrides.media === undefined && typeof draft?.cover_media_id === 'string' && draft.cover_media_id) {
+            const origIdx = parsedMedia.findIndex((m) => m?.id === draft.cover_media_id)
+            const targetPath = origIdx >= 0 ? copiedIncoming[origIdx]?.real_path : ''
+            const matched = targetPath ? resultingMedia.find((m) => m.real_path === targetPath) : null
+            if (matched?.id) patch.cover_media_id = matched.id
+          } else if (existing.cover_media_id && resultingMedia.some((m) => m.id === existing.cover_media_id)) {
+            patch.cover_media_id = existing.cover_media_id
+          }
+        } else if (typeof overrides.cover_media_id === 'string' && overrides.cover_media_id.trim()) {
+          patch.cover_media_id = assertCoverMediaIdInList(overrides.cover_media_id, resultingMedia)
+        }
+        product = library.update(existing.id, patch)
+      } catch (err) {
+        if (newlyCopied.length > 0) {
+          await cleanupRemovedManagedMedia(newlyCopied, { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot })
+        }
+        throw err
+      }
+      return stripUndefined({
+        mode: 'update',
+        product,
+        analysis: draft?.analysis ?? null,
+        screenshots: draft?.screenshots ?? null,
+      })
+    },
+  })
+
   ctx.tools.register({
     name: 'products_create',
     description:
-      'Create a product in library.json. Physical: name + selling_points/description. Digital: name + link/brand_strategy/selling_points/description (no SKU/price/promotion). source=manual. Duplicate handle -> name-conflict. Copies external media into managed storage.',
+      'Create product (text<=4000; physical needs selling_points/description; digital needs link/brand_strategy/selling_points/description, no price/sku/promo). Use products_import_from_link to fetch URLs.',
     parameters: objectParams({
-      name: { type: 'string', required: true, description: 'Display name, 1–40 characters, no slash' },
+      name: { type: 'string', required: true, description: '1-40 chars, no slash' },
       ...COPY_FIELDS,
     }),
     output: jsonOut,
     async execute(args) {
-      const safe = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
-      const nextArgs = safe.media !== undefined
-        ? { ...safe, media: await copyProductMediaList(await resolveProductMediaRefs(safe.media), { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot }) }
-        : safe
-      const product = library.add({ ...nextArgs, requireContent: true })
+      const safe = asPlainObject(args) ?? {}
+      if (Object.hasOwn(safe, 'brand_strategy') && safe.brand_strategy !== null) {
+        assertKnownBrandStrategyKeys(safe.brand_strategy)
+      }
+      /** @type {Array<{ real_path: string }>} */
+      let newlyCopied = []
+      let product
+      try {
+        let nextArgs = safe
+        if (safe.media !== undefined) {
+          const copiedRes = await copyMediaWithRollback(safe.media)
+          newlyCopied = copiedRes.newlyCopied
+          nextArgs = { ...safe, media: copiedRes.media }
+        }
+        product = library.add({ ...nextArgs, requireContent: true })
+      } catch (err) {
+        if (newlyCopied.length > 0) {
+          await cleanupRemovedManagedMedia(newlyCopied, { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot })
+        }
+        throw err
+      }
       return { product }
     },
   })
@@ -381,26 +742,144 @@ export function apply(ctx) {
   ctx.tools.register({
     name: 'products_update',
     description:
-      'Partial-update a product by id or handle. Rename uses handle rule (409 on conflict). Copies new external media into managed storage.',
+      'Update product by id/handle/@产品/{name}. Merges brand_strategy (replace overwrites, null clears). Supports add_media/remove_media_ids/cover_index.',
     parameters: objectParams({
-      id: { type: 'string', required: true, description: 'Product id (prd_…) or handle' },
-      name: { type: 'string', description: 'New display name (1-40 chars, no slash)' },
+      id: { type: 'string', required: true, description: 'id/handle/@产品/{name}' },
+      name: { type: 'string', description: '1-40 chars, no slash' },
       ...COPY_FIELDS,
+      brand_strategy_mode: { type: 'string', enum: [...STRATEGY_MODES] },
+      add_media: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'same shape as media' },
+      remove_media_ids: { type: 'array', items: { type: 'string' } },
+      cover_index: { type: 'integer', description: '0-based' },
     }),
     output: jsonOut,
     async execute(args) {
-      const safe = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const safe = asPlainObject(args) ?? {}
       const id = typeof safe.id === 'string' ? safe.id : ''
+      const existing = library.get(id)
+      if (!existing) throw new ProductsError('product-not-found', `no product ${id}`)
+
+      const strategyMode = safe.brand_strategy_mode === undefined ? 'merge' : String(safe.brand_strategy_mode).trim()
+      if (!STRATEGY_MODES.includes(strategyMode)) {
+        throw new ProductsError('brand-strategy-mode-invalid', `brand_strategy_mode must be one of: ${STRATEGY_MODES.join(', ')}`)
+      }
+
+      const hasFullMedia = safe.media !== undefined
+      const hasAddMedia = safe.add_media !== undefined
+      const hasRemoveMedia = safe.remove_media_ids !== undefined
+      if (hasFullMedia && (hasAddMedia || hasRemoveMedia)) {
+        throw new ProductsError('media-invalid', 'use either full media replacement or incremental add_media/remove_media_ids, not both')
+      }
+      if (safe.cover_index !== undefined && typeof safe.cover_media_id === 'string' && safe.cover_media_id.trim()) {
+        throw new ProductsError('cover-invalid', 'specify either cover_media_id or cover_index, not both')
+      }
+
       /** @type {Record<string, unknown>} */
       const patch = {}
       for (const [key, value] of Object.entries(safe)) {
-        if (key === 'id' || value === undefined) continue
+        if (['id', 'brand_strategy_mode', 'add_media', 'remove_media_ids', 'cover_index'].includes(key) || value === undefined) continue
         patch[key] = value
       }
-      if (patch.media !== undefined) {
-        patch.media = await copyProductMediaList(await resolveProductMediaRefs(patch.media), { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot })
+
+      if (Object.hasOwn(patch, 'brand_strategy')) {
+        if (patch.brand_strategy === null) {
+          patch.brand_strategy = null
+        } else {
+          assertKnownBrandStrategyKeys(patch.brand_strategy)
+          if (strategyMode !== 'replace' && existing.brand_strategy) {
+            patch.brand_strategy = mergeBrandStrategy(existing.brand_strategy, patch.brand_strategy)
+          }
+        }
       }
-      const product = library.update(id, patch)
+
+      /** @type {Array<{ real_path: string }>} */
+      let removedMediaRows = []
+      /** @type {Array<{ real_path: string }>} */
+      let newlyCopied = []
+      const existingMedia = Array.isArray(existing.media) ? existing.media : []
+      let resultingMedia = existingMedia
+      let product
+
+      try {
+        if (hasFullMedia) {
+          const copiedRes = await copyMediaWithRollback(patch.media)
+          const nextMedia = copiedRes.media
+          newlyCopied = copiedRes.newlyCopied
+          patch.media = nextMedia
+          resultingMedia = nextMedia
+          const nextKeys = new Set(nextMedia.map(mediaIdentityKey).filter(Boolean))
+          removedMediaRows = existingMedia.filter((m) => !isAssetRefItem(m) && !nextKeys.has(mediaIdentityKey(m)))
+          if (patch.cover_media_id === undefined && existing.cover_media_id && nextMedia.some((m) => m.id === existing.cover_media_id)) {
+            patch.cover_media_id = existing.cover_media_id
+          }
+        } else if (hasAddMedia || hasRemoveMedia) {
+          const removeSet = new Set(
+            Array.isArray(safe.remove_media_ids)
+              ? safe.remove_media_ids.filter((item) => typeof item === 'string' && item.trim()).map((item) => item.trim())
+              : [],
+          )
+          if (hasRemoveMedia && !Array.isArray(safe.remove_media_ids)) {
+            throw new ProductsError('media-invalid', 'remove_media_ids must be an array of strings')
+          }
+          const kept = existingMedia.filter((m) => !removeSet.has(m.id))
+          removedMediaRows = existingMedia.filter((m) => removeSet.has(m.id) && !isAssetRefItem(m))
+          const seenKeys = new Set(kept.map(mediaIdentityKey).filter(Boolean))
+          const added = []
+          if (hasAddMedia) {
+            if (!Array.isArray(safe.add_media)) {
+              throw new ProductsError('media-invalid', 'add_media must be an array')
+            }
+            const copiedRes = await copyMediaWithRollback(safe.add_media)
+            newlyCopied = copiedRes.newlyCopied
+            for (const item of copiedRes.media) {
+              const key = mediaIdentityKey(item)
+              if (!key || !seenKeys.has(key)) {
+                if (key) seenKeys.add(key)
+                added.push(item)
+              }
+            }
+          }
+          resultingMedia = [...kept, ...added]
+          patch.media = resultingMedia
+          if (patch.cover_media_id === undefined && existing.cover_media_id && resultingMedia.some((m) => m.id === existing.cover_media_id)) {
+            patch.cover_media_id = existing.cover_media_id
+          }
+        }
+
+        if (safe.cover_index !== undefined) {
+          if (!Number.isInteger(safe.cover_index) || safe.cover_index < 0 || safe.cover_index >= resultingMedia.length) {
+            throw new ProductsError(
+              'cover-index-invalid',
+              resultingMedia.length === 0
+                ? 'product has no media; cannot set cover_index'
+                : `cover_index must be an integer in 0..${resultingMedia.length - 1} (got ${String(safe.cover_index)})`,
+            )
+          }
+          const targetEntry = resultingMedia[safe.cover_index]
+          const targetId = typeof targetEntry?.id === 'string' && targetEntry.id.trim()
+            ? targetEntry.id.trim()
+            : `med_${randomUUID().replace(/-/g, '').slice(0, 8)}`
+          if (targetEntry?.id !== targetId) {
+            resultingMedia = resultingMedia.map((item, idx) => (
+              idx === safe.cover_index ? { ...item, id: targetId } : item
+            ))
+            patch.media = resultingMedia
+          }
+          patch.cover_media_id = targetId
+        } else if (typeof patch.cover_media_id === 'string' && patch.cover_media_id.trim()) {
+          patch.cover_media_id = assertCoverMediaIdInList(patch.cover_media_id, resultingMedia)
+        }
+
+        product = library.update(existing.id, patch)
+      } catch (err) {
+        if (newlyCopied.length > 0) {
+          await cleanupRemovedManagedMedia(newlyCopied, { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot })
+        }
+        throw err
+      }
+      if (removedMediaRows.length > 0) {
+        await cleanupRemovedManagedMedia(removedMediaRows, { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot })
+      }
       return { product }
     },
   })
@@ -410,7 +889,7 @@ export function apply(ctx) {
     description:
       'Delete a product from the library and clean up its managed media copies. Destructive action requiring confirm=true.',
     parameters: objectParams({
-      id: { type: 'string', required: true, description: 'Product id (prd_…) or handle' },
+      id: { type: 'string', required: true, description: 'Product id (prd_…), handle, or @产品/{name}' },
       confirm: {
         type: 'boolean',
         required: true,
@@ -445,12 +924,13 @@ export function apply(ctx) {
   })
 }
 
-/** Test helper: the seven live tool names, in register order. */
+/** Test helper: the eight live tool names, in register order. */
 export const PRODUCT_TOOL_NAMES = Object.freeze([
   'products_list',
   'products_search',
   'products_get',
   'products_read_media',
+  'products_import_from_link',
   'products_create',
   'products_update',
   'products_delete',
