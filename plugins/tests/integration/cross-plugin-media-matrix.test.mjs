@@ -435,16 +435,16 @@ test('producer-to-consumer virtual handle handoff matrix ensures clip, video, an
     (err) => !String(err?.message || '').includes(root),
   )
 
+  // Product resolveReference verifies ownership & extension allowlist; magic-byte sniffing runs in stat()/open()
+  // and in omnimux-clip's resolveAuthorizedMediaDigest (which calls resolver.stat()).
+  // Note: omnimux-video assertLocalVideo currently validates extension & file stat only (tracked separately).
   const spoofResolved = await resolver.resolveReference('@product/prd_spoof', { sessionId: 'sess-handoff' })
-  if (spoofResolved.ok) {
-    assert.equal((await resolver.stat(spoofResolved.handle)).status, 'unsupported')
-    await assert.rejects(
-      () => resolver.open(spoofResolved.handle),
-      (err) => !String(err?.message || '').includes(root),
-    )
-  } else {
-    assert.equal(String(spoofResolved.message || '').includes(root), false, 'resolver leaked root for @product/prd_spoof')
-  }
+  assert.equal(spoofResolved.ok, true, 'product resolveReference is ownership+extension scoped; stat/open enforces magic bytes')
+  assert.equal((await resolver.stat(spoofResolved.handle)).status, 'unsupported')
+  await assert.rejects(
+    () => resolver.open(spoofResolved.handle),
+    (err) => !String(err?.message || '').includes(root),
+  )
   await assert.rejects(
     () => resolveAuthorizedMediaDigest({ path: '@product/prd_spoof' }, clipDeps),
     (err) => !String(err?.message || '').includes(root),

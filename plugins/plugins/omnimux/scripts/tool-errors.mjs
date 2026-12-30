@@ -64,7 +64,7 @@ function printHelp() {
     '',
     'Options:',
     '  --hours <N>       Look back N hours (default: 24)',
-    '  --since <time>    Only include failures at or after ISO-8601 time or relative duration (e.g. 30m, 2h)',
+    '  --since <time>    Only include failures at or after UTC/offset ISO-8601 time (or YYYY-MM-DD / 30m / 2h)',
     '  --all             Scan all retained log files regardless of age',
     '  --plugin <name>   Filter by plugin name substring',
     '  --tool <name>     Filter by tool name substring',

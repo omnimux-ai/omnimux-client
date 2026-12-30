@@ -391,6 +391,7 @@ test('parseToolErrorSince and summarizeToolErrorLogs support ISO-8601, relative 
   const dir = await makeTempDir(t)
   const nowMs = Date.parse('2026-12-30T10:00:00.000Z')
   assert.equal(parseToolErrorSince('2026-12-30T09:00:00Z', nowMs), Date.parse('2026-12-30T09:00:00.000Z'))
+  assert.equal(parseToolErrorSince('2026-12-30', nowMs), Date.parse('2026-12-30T00:00:00.000Z'))
   assert.equal(parseToolErrorSince('30m', nowMs), nowMs - 30 * 60 * 1000)
   assert.equal(parseToolErrorSince('2h', nowMs), nowMs - 2 * 3600 * 1000)
   assert.equal(parseToolErrorSince('7d', nowMs), nowMs - 7 * 24 * 3600 * 1000)
@@ -399,6 +400,12 @@ test('parseToolErrorSince and summarizeToolErrorLogs support ISO-8601, relative 
   assert.throws(() => parseToolErrorSince('invalid', nowMs))
   assert.throws(() => parseToolErrorSince('0h', nowMs))
   assert.throws(() => parseToolErrorSince(-1, nowMs))
+  assert.throws(() => parseToolErrorSince(1e16, nowMs))
+  assert.throws(() => parseToolErrorSince('99999999999d', nowMs))
+  assert.throws(() => parseToolErrorSince('100000000d', nowMs))
+  assert.throws(() => parseToolErrorSince('2026-02-31', nowMs))
+  assert.throws(() => parseToolErrorSince('2026-02-31T10:00:00Z', nowMs))
+  assert.throws(() => parseToolErrorSince('2026-12-30T09:00:00', nowMs))
   assert.throws(() => parseToolErrorSince(new Date('invalid'), nowMs))
 
   const rows = [

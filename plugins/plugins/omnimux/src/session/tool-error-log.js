@@ -564,7 +564,8 @@ function matchesFilter(value, needle) {
 }
 
 const RELATIVE_SINCE_RE = /^(\d+(?:\.\d+)?)\s*(s|m|h|d)$/i
-const ISO_SINCE_RE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i
+const ISO_SINCE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:?\d{2}))?$/i
+const MAX_EPOCH_MS = 8.64e15
 const DURATION_UNIT_MS = Object.freeze({
   s: 1000,
   m: 60 * 1000,
@@ -572,23 +573,37 @@ const DURATION_UNIT_MS = Object.freeze({
   d: 24 * 3600 * 1000,
 })
 
+function assertValidEpochMs(ms, label) {
+  if (!Number.isFinite(ms) || ms < 0 || ms > MAX_EPOCH_MS) {
+    throw new Error(`--since ${label} is out of valid timestamp range (0..${MAX_EPOCH_MS})`)
+  }
+  return ms
+}
+
+function isValidCalendarDate(year, month, day) {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false
+  const probe = new Date(Date.UTC(year, month - 1, day))
+  return (
+    probe.getUTCFullYear() === year
+    && probe.getUTCMonth() === month - 1
+    && probe.getUTCDate() === day
+  )
+}
+
 /**
  * Parse a `--since` boundary into epoch milliseconds.
- * Accepts ISO-8601 timestamps, relative durations (`30m`, `2h`, `7d`, `90s`),
- * `Date` instances, or non-negative epoch milliseconds.
+ * Accepts UTC/offset ISO-8601 timestamps (or date-only `YYYY-MM-DD` as UTC midnight),
+ * relative durations (`30m`, `2h`, `7d`, `90s`), `Date` instances, or epoch ms.
  * @param {string | number | Date} raw
  * @param {number} [nowMs]
  * @returns {number}
  */
 export function parseToolErrorSince(raw, nowMs = Date.now()) {
   if (raw instanceof Date) {
-    const ms = raw.getTime()
-    if (!Number.isFinite(ms)) throw new Error('--since Date must be valid')
-    return ms
+    return assertValidEpochMs(raw.getTime(), 'Date')
   }
   if (typeof raw === 'number') {
-    if (!Number.isFinite(raw) || raw < 0) throw new Error('--since epoch ms must be a non-negative finite number')
-    return raw
+    return assertValidEpochMs(raw, 'epoch ms')
   }
   if (typeof raw === 'string') {
     const trimmed = raw.trim()
@@ -599,15 +614,30 @@ export function parseToolErrorSince(raw, nowMs = Date.now()) {
       if (!Number.isFinite(amount) || amount <= 0 || !unitMs) {
         throw new Error('--since relative duration must be positive (e.g. 30m, 2h, 7d)')
       }
-      return nowMs - amount * unitMs
+      return assertValidEpochMs(nowMs - amount * unitMs, 'relative duration')
     }
-    if (ISO_SINCE_RE.test(trimmed)) {
+    const iso = ISO_SINCE_RE.exec(trimmed)
+    if (iso) {
+      const year = Number(iso[1])
+      const month = Number(iso[2])
+      const day = Number(iso[3])
+      if (!isValidCalendarDate(year, month, day)) {
+        throw new Error(`--since calendar date does not exist: ${trimmed}`)
+      }
+      if (iso[4] !== undefined) {
+        const hour = Number(iso[4])
+        const minute = Number(iso[5])
+        const second = iso[6] !== undefined ? Number(iso[6]) : 0
+        if (hour > 23 || minute > 59 || second > 59) {
+          throw new Error(`--since time-of-day is out of range: ${trimmed}`)
+        }
+      }
       const normalized = trimmed.includes(' ') ? trimmed.replace(' ', 'T') : trimmed
       const parsed = Date.parse(normalized)
-      if (Number.isFinite(parsed)) return parsed
+      if (Number.isFinite(parsed)) return assertValidEpochMs(parsed, 'ISO-8601 timestamp')
     }
   }
-  throw new Error('--since must be an ISO-8601 timestamp, epoch ms, Date, or relative duration like 30m / 2h / 7d')
+  throw new Error('--since must be an ISO-8601 UTC/offset timestamp (e.g. 2026-12-30T09:00:00Z or 2026-12-30), epoch ms, Date, or relative duration (30m / 2h / 7d)')
 }
 
 export async function summarizeToolErrorLogs(options = {}) {
