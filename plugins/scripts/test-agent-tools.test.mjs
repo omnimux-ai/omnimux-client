@@ -309,16 +309,22 @@ describe('DSH Agent Tools Unified Test Suite', async () => {
     assert.equal(undefBranchRes.ok, false);
     assert.equal(undefBranchRes.failures[0].phase, 'undefined_result');
 
+    let sawNumericEnumProbe = false;
     const intEnumTool = {
       name: 'mock_int_enum_tool',
       parameters: { type: 'object', properties: { fps: { type: 'integer', enum: [24, 30, 60] } } },
       execute: async (args) => {
-        assert.equal(typeof args?.fps, 'number');
-        if (![24, 30, 60].includes(args.fps)) throw new Error('fps must be one of 24, 30, 60');
+        if (!args || typeof args !== 'object' || args.fps === undefined) return { ok: true };
+        assert.equal(typeof args.fps, 'number');
+        if (![24, 30, 60].includes(args.fps)) {
+          sawNumericEnumProbe = true;
+          throw new Error('fps must be one of 24, 30, 60');
+        }
         return { ok: true };
       },
     };
     assert.equal((await testToolExecution(intEnumTool)).ok, true);
+    assert.equal(sawNumericEnumProbe, true);
 
     const modelsList = allToolsMap.get('omnimux_models_list');
     assert.ok(modelsList, 'omnimux_models_list must be loaded');
