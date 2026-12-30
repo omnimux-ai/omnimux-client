@@ -95,3 +95,12 @@ export {
   createManagedMediaDirProvider,
   sniffManagedMediaMime,
 } from './managed-media-provider.js'
+
+export {
+  BILINGUAL_SYNONYM_GROUPS,
+  buildFacetCounts,
+  normalizeSearchText,
+  rankCatalogItems,
+  scoreCatalogItem,
+  tokenizeBilingualQuery,
+} from './catalog-search.js'

@@ -26,6 +26,7 @@ test('resolveImageToolCarrier keeps only customize and lightbox as modals', () =
     'inpaint',
     'element_edit',
     'outpaint',
+    'grid_split',
     'hd_upscale',
     'remove_background',
     'remove_watermark',
@@ -47,10 +48,11 @@ test('resolveInlinePanelWidth clamps cleanly for narrow viewports and guards inv
   assert.equal(resolveInlinePanelWidth(420, undefined), 420);
 });
 
-test('isMigratedInlineImageToolMode activates only crop and annotate in PR 2', () => {
-  assert.deepEqual([...INLINE_MIGRATED_IMAGE_TOOL_MODES].sort(), ['annotate', 'crop']);
+test('isMigratedInlineImageToolMode activates crop, annotate, and grid_split in PR 3', () => {
+  assert.deepEqual([...INLINE_MIGRATED_IMAGE_TOOL_MODES].sort(), ['annotate', 'crop', 'grid_split']);
   assert.equal(isMigratedInlineImageToolMode('crop'), true);
   assert.equal(isMigratedInlineImageToolMode('annotate'), true);
+  assert.equal(isMigratedInlineImageToolMode('grid_split'), true);
   assert.equal(isMigratedInlineImageToolMode('erase'), false);
   assert.equal(isMigratedInlineImageToolMode('multi_angle'), false);
   assert.equal(resolveInlineBottomPanelWidth('crop'), undefined);

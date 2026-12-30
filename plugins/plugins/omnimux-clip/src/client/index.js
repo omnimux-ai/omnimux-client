@@ -391,6 +391,8 @@ export function apply(ctx) {
       order: 10,
       hidden: false,
       single: true,
+      // OpenReel interactive export cancels on React unmount (export-runner.ts); keep mounted.
+      keepMounted: true,
       component: (props) => createElement(LazyOpenReelStudioTab, props),
     })
   }

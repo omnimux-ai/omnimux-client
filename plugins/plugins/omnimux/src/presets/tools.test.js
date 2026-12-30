@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   mountPresetsTools,
   queryMarketingPresets,
+  getMarketingPresetDetail,
   PRESET_DIMENSIONS,
 } from './tools.js'
 
@@ -121,4 +122,24 @@ test('Marketing Presets Tool: 工具注册与 Schema 契约校验', async () => 
   assert.equal(searchExec.items[0].dimension, 'hook')
   assert.ok(searchExec.items[0].titleZh)
   assert.ok(searchExec.items[0].prompt)
+  assert.ok(tool.description.includes('104 款广告格式') && tool.description.includes('84 款') && tool.description.includes('34 款'))
+
+  const badLimit = await tool.execute({ limit: 0 }, { callId: 'call_host', signal: null })
+  assert.equal(badLimit.ok, false)
+  assert.equal(badLimit.error, 'invalid-limit')
+  assert.equal(badLimit.retryable, true)
+
+  const detail = getMarketingPresetDetail('gxgen-hook-01-epic-fail')
+  assert.ok(detail)
+  assert.equal(detail.dimension, 'hook')
+  assert.ok(detail.prompt)
+  assert.equal(getMarketingPresetDetail('nonexistent-preset-id'), null)
+
+  const synonymHit = queryMarketingPresets({ query: '街头采访', limit: 10 })
+  assert.ok(synonymHit.total > 0)
+
+  const zeroHit = queryMarketingPresets({ query: 'zzzz-unmatchable-preset-token-987654' })
+  assert.equal(zeroHit.total, 0)
+  assert.ok(zeroHit.facets?.dimensions?.length === 3)
+  assert.ok(zeroHit.facets?.categories?.length > 0)
 })

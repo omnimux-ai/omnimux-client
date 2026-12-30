@@ -200,7 +200,7 @@
       },
       {
         "name": "omnimux_bot_group_goal",
-        "summary": "查看或推进群聊分阶段目标生命周期（起草、启动、修订、指派、验收、返工与完成等）",
+        "summary": "查看或自报群聊分阶段目标任务（含交付物与阻塞项），并供主 Bot 与群管理员推进目标生命周期",
         "category": "bot",
         "isWriteOperation": true,
         "requiresAuth": true

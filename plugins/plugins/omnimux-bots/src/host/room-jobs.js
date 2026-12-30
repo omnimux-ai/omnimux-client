@@ -113,5 +113,5 @@ export function createRoomJobTracker(owner, key, { jobTimeoutMs, jobNoticeMs }) 
     return { status: 'running', deadline: expires(), following }
   }
 
-  return { observe, result, jobIds: () => [...jobs.keys()] }
+  return { observe, result, jobIds: () => [...jobs.keys()], partialText: () => chunks.join('') }
 }

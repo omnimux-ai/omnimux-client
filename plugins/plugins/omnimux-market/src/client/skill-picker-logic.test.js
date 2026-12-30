@@ -396,13 +396,13 @@ describe('agent preset skill bindings', () => {
     assert.equal(binding.tabs[0].id, 'all')
   })
 
-  it('tiktok-agent preset carries complete per-skill metadata across 4 categories (39 skills)', () => {
+  it('tiktok-agent preset carries complete per-skill metadata across 4 categories (40 skills)', () => {
     const binding = getPresetSkillBinding('tiktok-agent')
     assert.equal(binding.skills.length, AGENT_PRESET_SKILL_BINDINGS['tiktok-agent'].skills.length)
-    assert.equal(binding.skills.length, 39)
+    assert.equal(binding.skills.length, 40)
 
     const titles = new Set(binding.skills.map((s) => s.name))
-    // 创作视频（13）
+    // 创作视频（14）
     assert.ok(titles.has('复刻爆款视频'))
     assert.ok(titles.has('创作带货视频'))
     assert.ok(titles.has('拆解视频'))
@@ -415,6 +415,7 @@ describe('agent preset skill bindings', () => {
     assert.ok(titles.has('UGC 逐镜复刻'))
     assert.ok(titles.has('短剧带货创作'))
     assert.ok(titles.has('剧情影视导演'))
+    assert.ok(titles.has('AI 口播短视频'))
     assert.ok(titles.has('智能视频剪辑'))
     // 创作图片（7）
     assert.ok(titles.has('制作商品轮播图'))
@@ -451,7 +452,7 @@ describe('agent preset skill bindings', () => {
     const binding = getPresetSkillBinding('tiktok-agent')
     const counts = {}
     for (const skill of binding.skills) counts[skill.category] = (counts[skill.category] || 0) + 1
-    assert.deepEqual(counts, { 创作视频: 13, 创作图片: 7, 分析洞察: 11, 文案运营: 8 })
+    assert.deepEqual(counts, { 创作视频: 14, 创作图片: 7, 分析洞察: 11, 文案运营: 8 })
 
     for (const cat of binding.categories.map((c) => c.id)) {
       assert.equal(filterPresetSkills(binding.skills, cat).length, counts[cat] || 0, `category ${cat}`)

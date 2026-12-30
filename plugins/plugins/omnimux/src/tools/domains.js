@@ -335,6 +335,7 @@ const EXACT_SKILL_DOMAIN_MAP = Object.freeze({
   'shoppable-carousel': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen']),
   'social-caption': Object.freeze(['products', 'social_data', 'publish_accounts', 'analytics']),
   'social-card': Object.freeze(['products', 'assets', 'workflow', 'media_gen']),
+  'talking-head-video': Object.freeze(['assets', 'workflow', 'clip', 'media_gen']),
   'tiktok-growth': Object.freeze(['social_data', 'analytics', 'publish_accounts']),
   'tiktok-selection-risk-audit': Object.freeze(['tiktok_selection', 'products']),
   'tiktok-selection-video-script': Object.freeze(['tiktok_selection', 'products', 'workflow', 'media_gen']),
@@ -442,6 +443,8 @@ export function resolveDomainsForVirtualReferences(text) {
     } else if (classified.kind === 'product') {
       out.add('products')
       out.add('media_gen')
+    } else if (classified.kind === 'template') {
+      out.add('inspiration')
     }
   }
   if (localMediaRefs.length > 0) {
@@ -487,7 +490,7 @@ export function extractDomainsFromDeclaredTools(declaredTools) {
 }
 
 const RENDERED_DOMAIN_CATALOG = [
-  'Domain tools start unloaded. Call `omnimux_activate_tools` for domains below; `workbench_open_tab` and `skill` also auto-activate with an activation notice. Ready next step, kept for session:',
+  'Call `omnimux_catalog_search` on Turn 1 for built-in catalogs. Domain tools start unloaded; use `omnimux_activate_tools` below (`workbench_open_tab`/`skill` auto-activate with an activation notice):',
   ...LAZY_OMNI_AGENT_DOMAINS.map((domain) => `- \`${domain}\`: ${DOMAIN_CATALOG_SUMMARIES[domain]}`),
 ].join('\n')
 

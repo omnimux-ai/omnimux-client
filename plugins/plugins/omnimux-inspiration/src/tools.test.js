@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { INSPIRATION_TOOL_NAMES, apply } from './index.js'
+import { createLocalStore } from './local-store.js'
+import { resolveInspirationPaths } from './paths.js'
 
 describe('inspiration tools registration', () => {
   it('registers every name in INSPIRATION_TOOL_NAMES, including update, delete and favorite', () => {
@@ -164,7 +166,92 @@ describe('inspiration tools registration', () => {
       const failedCloud = await searchTool.execute({ query: 'cal', include_cloud: true })
       assert.deepEqual(failedCloud.cloud_items, [])
       assert.equal(failedCloud.cloud_total, 0)
+      assert.equal(failedCloud.cloud_status, 'auth-required')
       assert.match(String(failedCloud.cloud_error || ''), /登录|OmniMux/)
+    } finally {
+      if (prevHome === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = prevHome
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('inspirationLibrary.searchInspirations supplements cloud when local < 3, skips cloud when >= 3, handles pre-aborted signals, and ranks bilingual local matches', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'insp-tools-seam-'))
+    const prevHome = process.env.DSH_HOME
+    process.env.DSH_HOME = tmp
+    try {
+      let slowMode = false
+      let cloudCalls = 0
+      const registered = new Map()
+      const provided = new Map()
+      apply({
+        tools: { register: (t) => { registered.set(t.name, t) } },
+        provide: (name, api) => { provided.set(name, api) },
+        get: (name) => {
+          if (name === 'inspirationCatalog') {
+            return {
+              listItems: async () => {
+                cloudCalls += 1
+                if (slowMode) {
+                  await new Promise((resolve) => setTimeout(resolve, 200))
+                }
+                return {
+                  total: 1,
+                  items: [{ id: 88, title: 'Skincare Hook', type: 'video', source_platform: 'tiktok', tags: ['beauty'] }],
+                }
+              },
+            }
+          }
+          return undefined
+        },
+      })
+
+      const inspLib = provided.get('inspirationLibrary')
+      assert.equal(typeof inspLib?.searchInspirations, 'function')
+
+      // Empty local (< 3) supplements cloud automatically without include_cloud: true
+      const supplemented = await inspLib.searchInspirations({ query: '美妆护肤' })
+      assert.equal(cloudCalls, 1)
+      assert.equal(supplemented.cloud_status, 'ok')
+      assert.equal(supplemented.cloud_items.length, 1)
+
+      // Explicit include_cloud: false skips cloud
+      const skipped = await inspLib.searchInspirations({ query: '美妆护肤', include_cloud: false })
+      assert.equal(cloudCalls, 1)
+      assert.equal(skipped.cloud_status, 'skipped')
+      assert.equal(skipped.cloud_items, undefined)
+
+      // Pre-aborted signal returns immediately without invoking cloud listItems
+      const preAborted = new AbortController()
+      preAborted.abort()
+      const abortedRes = await inspLib.searchInspirations({ query: '美妆护肤' }, { signal: preAborted.signal })
+      assert.equal(cloudCalls, 1)
+      assert.equal(abortedRes.cloud_status, 'aborted')
+
+      // Slow cloud triggers timeout isolation cleanly
+      slowMode = true
+      const timedOut = await inspLib.searchInspirations({ query: '美妆护肤' }, { timeoutMs: 25 })
+      assert.equal(timedOut.cloud_status, 'timeout')
+      assert.match(String(timedOut.cloud_error || ''), /timed out/)
+
+      // Bilingual local ranking + cloud supplement threshold (1 local -> supplements, 3 local -> skips cloud)
+      slowMode = false
+      const localStore = createLocalStore({ paths: resolveInspirationPaths() })
+      localStore.add({ title: 'Lipstick Routine 1', type: 'video', source_platform: 'tiktok', tags: ['beauty'] })
+      const callsBeforeOne = cloudCalls
+      const oneLocal = await inspLib.searchInspirations({ query: '美妆口红' })
+      assert.equal(oneLocal.count, 1)
+      assert.equal(cloudCalls, callsBeforeOne + 1, '1 local (< 3) should still supplement cloud')
+      assert.equal(oneLocal.cloud_status, 'ok')
+
+      localStore.add({ title: 'Skincare Serum 2', type: 'video', source_platform: 'tiktok', tags: ['skincare'] })
+      localStore.add({ title: 'Makeup Lipstick UGC 3', type: 'video', source_platform: 'tiktok', tags: ['makeup'] })
+      const callsBeforeThree = cloudCalls
+      const threeLocal = await inspLib.searchInspirations({ query: '美妆口红' })
+      assert.equal(threeLocal.count, 3)
+      assert.equal(cloudCalls, callsBeforeThree, '3 local (>= 3) should skip cloud when include_cloud omitted')
+      assert.equal(threeLocal.cloud_status, 'skipped')
+      assert.match(threeLocal.items[0].title, /Lipstick/i)
     } finally {
       if (prevHome === undefined) delete process.env.DSH_HOME
       else process.env.DSH_HOME = prevHome

@@ -25,6 +25,8 @@ import {
   computeGridSliceRects,
   planGridSplitDownstream,
 } from '../../../../shared/imageTools/gridSplitPlanner.ts';
+import type { ResolvedImageUpscaleModel } from '../../../../shared/imageTools/imageUpscaleContract.ts';
+import { planImageUpscaleNode } from '../../../../shared/imageTools/planImageUpscaleDownstream.ts';
 import { normalizedCropToPixels, type CropRect } from '../../../../shared/imageTools/cropMath.ts';
 import type { AnnotationItem } from '../../../../shared/imageTools/annotateModel.ts';
 import type { ImageWatermarkBox, ImageWatermarkMethod } from '../../../../shared/imageTools/imageWatermarkContract.ts';
@@ -316,6 +318,14 @@ export async function runLocalGridSplitTool(input: {
   baseLabel: string;
   rows: number;
   cols: number;
+  selectedIndices?: readonly number[];
+  createGroup?: boolean;
+  groupTitle?: string;
+  upscale?: {
+    model: ResolvedImageUpscaleModel;
+    validatedParams: Readonly<Record<string, string>>;
+    labelSuffix: string;
+  };
   getCurrentWorkspaceId?: () => string | null;
   onError: (message: string) => void;
 }): Promise<string[]> {
@@ -335,6 +345,9 @@ export async function runLocalGridSplitTool(input: {
     sourceNodeWidth: sourceWidth,
     parentGroupId: source.parentId,
     baseLabel: input.baseLabel,
+    groupTitle: input.groupTitle,
+    createGroup: input.createGroup,
+    selectedIndices: input.selectedIndices,
     imageWidth: Math.max(input.cols, Math.round(estimatedWidth)),
     imageHeight: Math.max(input.rows, Math.round(estimatedHeight)),
     rows: input.rows,
@@ -343,6 +356,7 @@ export async function runLocalGridSplitTool(input: {
     workspaceId: input.workspaceId,
     currentNodes: store.nodes as unknown as ImageToolGraphNode[],
   });
+  if (plan.tiles.length === 0) return [];
 
   // Provision placeholder task cards immediately before asynchronous slicing begins.
   store.applyCanvasInputMutation(
@@ -443,6 +457,48 @@ export async function runLocalGridSplitTool(input: {
         });
         useCanvasStore.getState().applyCanvasInputMutation({ nodePatches: patches as never[] });
         succeededIds.push(tile.nodeId);
+        if (input.upscale) {
+          try {
+            const liveStore = useCanvasStore.getState();
+            const tileNode = liveStore.nodes.find((n) => n.id === tile.nodeId);
+            if (tileNode) {
+              const tilePos = tileNode.position ?? { x: 0, y: 0 };
+              const upPlan = planImageUpscaleNode({
+                sourceImageNodeId: tile.nodeId,
+                sourcePosition: tilePos,
+                sourceNodeWidth: plan.tileWidth,
+                parentGroupId: tileNode.parentId,
+                label: `${tile.label} ${input.upscale.labelSuffix}`,
+                model: input.upscale.model,
+                validatedParams: input.upscale.validatedParams,
+                aspectWidth: item.width,
+                aspectHeight: item.height,
+                currentNodes: liveStore.nodes as unknown as ImageToolGraphNode[],
+              });
+              const upNodes = upPlan.addNodes.map((n) => ({
+                ...n,
+                selected: false,
+                data: { ...(n.data ?? {}), __workspaceId: input.workspaceId },
+              }));
+              const upGroupPatches = computeGroupExpansionPatches(
+                liveStore.nodes,
+                tileNode.parentId,
+                upNodes,
+              );
+              const upApplied = liveStore.applyCanvasInputMutation({
+                addNodes: upNodes as never[],
+                addEdges: upPlan.addEdges as never[],
+                nodePatches: upGroupPatches as never[],
+              });
+              if (upApplied.status !== 'allowed') {
+                input.onError('Upscale node creation skipped');
+              }
+            }
+          } catch (upErr) {
+            const upMsg = upErr instanceof Error && upErr.message ? upErr.message : 'Upscale node creation failed';
+            input.onError(upMsg);
+          }
+        }
       } catch (error) {
         if (controller.signal.aborted || isAbortError(error) || !isImageTaskTargetLive(input.workspaceId, tile.nodeId, input.getCurrentWorkspaceId)) {
           continue;

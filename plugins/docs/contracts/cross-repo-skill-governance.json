@@ -1,13 +1,13 @@
 {
   "$schema": "omnimux.cross-repo-skill-governance/v1",
   "summary": {
-    "totalUniqueSkills": 79,
+    "totalUniqueSkills": 80,
     "sharedKernel": 38,
-    "desktopOnly": 24,
+    "desktopOnly": 25,
     "headlessOnly": 11,
     "gatewayOnly": 4,
     "consolidate": 13,
-    "convergedTarget": 66
+    "convergedTarget": 67
   },
   "skills": [
     {
@@ -425,6 +425,14 @@
       "quadrant": "desktop-only",
       "ssotRepo": "omnimux-client",
       "canonicalSlug": "narrative-film-director",
+      "presetCategory": "创作视频",
+      "headlessOnly": false
+    },
+    {
+      "slug": "talking-head-video",
+      "quadrant": "desktop-only",
+      "ssotRepo": "omnimux-client",
+      "canonicalSlug": "talking-head-video",
       "presetCategory": "创作视频",
       "headlessOnly": false
     },

@@ -1,11 +1,12 @@
 /**
- * useVideoUpscaleAction — connects `VideoUpscaleModal` to live catalog
+ * useVideoUpscaleAction — connects `VideoUpscaleConfigPanel` to live catalog
  * `video_upscale` models and the pure downstream planner.
  */
 
 import { useCallback, useMemo } from 'react';
 import type { CapabilityCatalog } from '../../../shared/api';
 import {
+  createInitialVideoUpscaleDraft,
   listVideoUpscaleModels,
   validateVideoUpscaleSelection,
   type VideoUpscaleDraft,
@@ -115,5 +116,17 @@ export function useVideoUpscaleAction(input: UseVideoUpscaleActionInput) {
     ],
   );
 
-  return { models, runUpscale };
+  const spawnUpscaleDraft = useCallback((): boolean => {
+    const first = models[0];
+    if (!first) {
+      toast.error(t('videoUpscale.unavailable'));
+      return false;
+    }
+    return runUpscale({
+      modelId: first.modelId,
+      draft: createInitialVideoUpscaleDraft(first),
+    });
+  }, [models, runUpscale, t]);
+
+  return { models, runUpscale, spawnUpscaleDraft };
 }

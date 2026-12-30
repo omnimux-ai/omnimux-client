@@ -10,7 +10,7 @@ export function mountTemplatesTools(ctx) {
   ctx.tools.register({
     name: 'omnimux_creative_templates_search',
     description:
-      '检索与查询全量短视频灵感模板（涵盖 395+ 套涵盖软件演示、黄金开场、真实种草、视效大片、模特试穿、行业精选、硬核评测等分类），获取模板列表、来源平台、时长与提示词摘要，供营销短视频对标与分镜策划参考。',
+      '检索与查询全量 402 条短视频灵感模板（395 套创意模板与 7 款精选应用，覆盖软件演示、黄金开场、真实种草、视效大片、模特试穿、行业精选、硬核评测），支持双语同义词与提示词摘要。',
     parameters: {
       type: 'object',
       properties: {
@@ -38,8 +38,19 @@ export function mountTemplatesTools(ctx) {
     output: JSON_TOOL_OUTPUT,
     execute: async (args = {}) => {
       try {
+        const safeArgs = args && typeof args === 'object' ? args : {}
+        if (safeArgs.limit !== undefined && (!Number.isInteger(safeArgs.limit) || safeArgs.limit < 1 || safeArgs.limit > 50)) {
+          return {
+            ok: false,
+            error: 'invalid-limit',
+            retryable: true,
+            remediation: 'Pass an integer limit between 1 and 50.',
+            total: 0,
+            items: [],
+          }
+        }
         const { queryCreativeTemplates } = await import('./tools.js')
-        const result = queryCreativeTemplates(args || {})
+        const result = queryCreativeTemplates(safeArgs)
         return {
           ok: true,
           ...result,
@@ -80,7 +91,12 @@ export function mountTemplatesTools(ctx) {
         const { getCreativeTemplateDetail } = await import('./tools.js')
         const detail = getCreativeTemplateDetail(id)
         if (!detail) {
-          return { ok: false, error: `Template not found: ${id}` }
+          return {
+            ok: false,
+            error: `Template not found: ${id}`,
+            retryable: true,
+            remediation: 'Call omnimux_creative_templates_search or omnimux_catalog_search to find a valid template ID.',
+          }
         }
         return {
           ok: true,

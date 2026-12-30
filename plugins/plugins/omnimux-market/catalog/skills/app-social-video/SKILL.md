@@ -15,6 +15,7 @@ description: "面向移动 App 与软件产品的社媒短视频和启动图文�
 | --- | --- | --- |
 | `app-social-video`（本技能） | **移动 App / SaaS 社媒短视频与启动轮播** | 用真实 App 界面与录屏策划 1 核多钩短视频（`social-video` / `evergreen-paid`）或延迟露出轮播（`launch-carousel`），含投流陷阱审计、付费墙承诺校验与 `clip_motion_clip` UI 动效 |
 | `create-selling-video` | 常规实物卖点带货短视频 | 单人讲解或实物商品功能演示短视频 |
+| `talking-head-video` | AI 口播短视频全流程 | 知识科普、产品实操教程、实拍 Vlog 与代码动效混合口播 |
 | `short-drama-selling` | 多角色冲突反转短剧带货 | 45-75s 后置植入反转短剧或 15-30s 错位反转剧情广告 |
 | `ugc-ad-replicate` / `replicate-viral-video` | 参考视频逐镜复刻 | 已有对标爆款参考视频，需按原片切点与词级对齐逐镜复刻 |
 | `viral-slideshow-replicate` | 跨品类爆款图文裂变 | 已有参考图文笔记，需参数化模板并批量置换跨品类商品 |

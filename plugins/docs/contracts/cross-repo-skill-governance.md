@@ -40,6 +40,6 @@ updated: "2026-12-24"
 ## 4. 四象限规模对账
 
 - **象限一（`shared-kernel`）**：38 项（`omnimux-client` 主源 30 项 + `omnimux-gateway` 主源 8 项）
-- **象限二（`desktop-only`）**：25 项（桌面工具、编排与元能力 11 项 + 会话引导 2 项 + Headless 抽取契约 12 项）
+- **象限二（`desktop-only`）**：26 项（桌面工具、编排与元能力 12 项 + 会话引导 2 项 + Headless 抽取契约 12 项）
 - **象限三（`gateway-only`）**：4 项（`omnimux`、`omnimux-research`、`omnimux-influencer`、`omnimux-social`）
-- **象限四（`consolidate`）**：13 项（横跨 G1–G9 共 9 组重叠，去重后净收敛为 66 项正交资产）
+- **象限四（`consolidate`）**：13 项（横跨 G1–G9 共 9 组重叠，去重后净收敛为 68 项正交资产）

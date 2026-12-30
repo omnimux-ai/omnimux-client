@@ -1,13 +1,40 @@
 /**
  * @file tools.js
  * 灵感模板与生成工作流 Agent 只读查询工具：
- * 开放全量 395+ 套短视频爆款灵感模板（含分镜提示词、时长、平台来源与结构化工作流元数据），
- * 供 Agent 作为生成策划、分镜对标与多模态创作时的上下文参考知识库。
+ * 开放全量 402 套创意模板与精选应用（395 套创意模板 + 7 款精选应用），
+ * 接入共享双语检索引擎，支持中文提示词、英文提示词、双语同义词与分类汇总。
  */
 
 import { ALL_CREATIVE_TEMPLATES, findTemplateById } from './data.js';
-import { JSON_TOOL_OUTPUT } from '../tools/schema.js';
+import { buildFacetCounts, rankCatalogItems } from '../../lib/host-kit.js';
 export { mountTemplatesTools } from './register.js';
+
+export const CREATIVE_TEMPLATE_COUNT = ALL_CREATIVE_TEMPLATES.length;
+
+function resolvePlatform(item) {
+  return item.sourcePlatform || (item.isApp ? 'omnimux-app' : 'creatify');
+}
+
+function summarizeText(text, max = 160) {
+  if (typeof text !== 'string' || !text) return '';
+  return text.length > max ? `${text.slice(0, max)}...` : text;
+}
+
+/**
+ * 统计模板分类与来源平台分布（供零命中回传提示与统一检索复用）
+ * @param {readonly object[]} [items]
+ * @returns {{ categories: Array<{ id: string, count: number }>, platforms: Array<{ id: string, count: number }> }}
+ */
+export function getCreativeTemplateFacets(items = ALL_CREATIVE_TEMPLATES) {
+  const facets = buildFacetCounts(items, {
+    categories: (item) => item?.categorySlug || item?.categoryKey || 'general',
+    platforms: (item) => (item ? resolvePlatform(item) : ''),
+  });
+  return {
+    categories: facets.categories || [],
+    platforms: facets.platforms || [],
+  };
+}
 
 /**
  * 检索灵感模板列表
@@ -16,21 +43,21 @@ export { mountTemplatesTools } from './register.js';
  * @param {string} [params.platform]
  * @param {string} [params.query]
  * @param {number} [params.limit=10]
- * @returns {{ total: number, items: Array<object> }}
+ * @returns {{ total: number, items: Array<object>, facets?: { categories: Array<{ id: string, count: number }>, platforms: Array<{ id: string, count: number }> } }}
  */
 export function queryCreativeTemplates({
   category,
   platform,
   query,
   limit = 10,
+  includeZhSummary = false,
 } = {}) {
   const catFilter = category ? String(category).toLowerCase().trim() : '';
   const platFilter = platform ? String(platform).toLowerCase().trim() : '';
-  const qFilter = query ? String(query).toLowerCase().trim() : '';
+  const qFilter = query ? String(query).trim() : '';
   const maxItems = Math.max(1, Math.min(Number.isFinite(limit) ? Math.floor(limit) : 10, 50));
 
-  const results = [];
-
+  const filtered = [];
   for (const item of ALL_CREATIVE_TEMPLATES) {
     if (!item) continue;
 
@@ -44,45 +71,50 @@ export function queryCreativeTemplates({
 
     // 2. 平台来源匹配
     if (platFilter) {
-      const srcPlat = String(item.sourcePlatform || '').toLowerCase();
+      const srcPlat = String(resolvePlatform(item)).toLowerCase();
       if (!srcPlat.includes(platFilter)) continue;
     }
 
-    // 3. 关键词模糊检索 (title, titleEn, prompt, description, tags)
-    if (qFilter) {
-      const hay = [
-        item.title,
-        item.titleZh,
-        item.titleEn,
-        item.description,
-        item.prompt,
-        item.badge,
-        item.categorySlug,
-        item.id,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
+    filtered.push(item);
+  }
 
-      if (!hay.includes(qFilter)) continue;
-    }
+  const ranked = qFilter
+    ? rankCatalogItems(filtered, qFilter, {
+        getFields: (item) => [
+          { text: item.title || item.titleZh || '', weight: 6 },
+          { text: item.titleEn || '', weight: 5 },
+          { text: [item.categoryNameZh, item.categorySlug, item.categoryKey, item.badge].filter(Boolean).join(' '), weight: 4 },
+          { text: [
+            ...(Array.isArray(item.tags) ? item.tags : []),
+            ...(Array.isArray(item.manifest?.metadata?.tags) ? item.manifest.metadata.tags : []),
+          ].filter(Boolean).join(' '), weight: 4 },
+          { text: [item.descZh, item.descEn, item.description].filter(Boolean).join(' '), weight: 3 },
+          { text: item.promptZh || '', weight: 3 },
+          { text: item.prompt || '', weight: 2.5 },
+          { text: item.id || item.appId || '', weight: 2 },
+        ],
+      }).map((entry) => entry.item)
+    : filtered;
 
-    // 简版摘要输出（节省上下文 Token）
-    const promptSummary = item.prompt
-      ? item.prompt.slice(0, 160) + (item.prompt.length > 160 ? '...' : '')
-      : '';
-
+  const items = ranked.slice(0, maxItems).map((item) => {
     const summary = {
       id: item.id || item.appId,
       title: item.title || item.titleZh,
       titleEn: item.titleEn || '',
       categorySlug: item.categorySlug || item.categoryKey || 'general',
-      sourcePlatform: item.sourcePlatform || (item.isApp ? 'omnimux-app' : 'creatify'),
+      sourcePlatform: resolvePlatform(item),
       duration: item.duration || '15s',
       isApp: Boolean(item.isApp),
       hasWorkflow: Boolean(item.workflow || item.manifest),
-      promptSummary,
+      promptSummary: summarizeText(item.prompt || item.descEn || item.descZh || item.description || '', 160),
     };
+    if (includeZhSummary && item.promptZh) {
+      summary.promptZhSummary = summarizeText(item.promptZh, 160);
+    }
+    const desc = item.descZh || item.descEn || item.description || '';
+    if (includeZhSummary && desc) {
+      summary.description = summarizeText(desc, 160);
+    }
     if (item.workflow) {
       summary.workflowSummary = {
         nodeChain: item.workflow.nodeChain || '',
@@ -90,12 +122,13 @@ export function queryCreativeTemplates({
         modelsUsed: item.workflow.modelsUsed || [],
       };
     }
-    results.push(summary);
-  }
+    return summary;
+  });
 
   return {
-    total: results.length,
-    items: results.slice(0, maxItems),
+    total: ranked.length,
+    items,
+    ...(ranked.length === 0 ? { facets: getCreativeTemplateFacets() } : {}),
   };
 }
 
@@ -114,12 +147,16 @@ export function getCreativeTemplateDetail(templateId) {
     title: item.title || item.titleZh,
     titleEn: item.titleEn || '',
     categorySlug: item.categorySlug || item.categoryKey || 'general',
-    sourcePlatform: item.sourcePlatform || (item.isApp ? 'omnimux-app' : 'creatify'),
+    sourcePlatform: resolvePlatform(item),
     duration: item.duration || '15s',
     isApp: Boolean(item.isApp),
-    prompt: item.prompt || item.descZh || item.description || '',
+    description: item.descZh || item.descEn || item.description || '',
+    prompt: item.prompt || item.descEn || item.descZh || item.description || '',
+    promptZh: item.promptZh || item.descZh || '',
     workflow: item.workflow || null,
-    thumbnailUrl: item.thumbnailUrl || item.cover || '',
+    manifest: item.manifest || null,
+    videoVariants: Array.isArray(item.videoVariants) ? item.videoVariants : [],
+    thumbnailUrl: item.thumbnailUrl || item.coverUrl || item.cover || '',
     previewVideoUrl: item.previewVideoUrl || '',
   };
 }

@@ -41,17 +41,18 @@ description: "OmniMux Clip 专业剪辑判断层。用于剪视频、修时间�
 
 ## 台本、节拍与自动剪辑
 
-- **台本分析与气口精剪**：先用 `clip_analyze(mode: "transcript")` 读出分句、`pauses` 停顿与 `fillers` 口癖区间（或用 `query` 搜索关键词），再用 `cut_transcript_ranges`（`pauses` / `fillers` / `ranges`）连同画面、音频、Marker 与词级字幕整体一步涟漪裁切；无台本时的单纯轨间空隙用 `cut_silences`。
-- **端侧素材索引与跨模态检索**：需要对单条或整项目未索引素材自动发现切点、曝光与运动强度，或用中英文关键词查找工程内特定镜头/字幕时，先调用 `clip_analyze(mode: "media_index")`（传 `projectId` 可整项目批量索引去重，导入/保存亦会后台异步补建 SHA-256 索引），再调用 `clip_analyze(mode: "search", projectId, query)`（支持中英视觉标签与同义词）联合检索字幕台本、视觉笔记（`clip_note_media`）与素材索引并定位时间轴片段。
-- **确定性粗剪规划与时间轴自检优化**：面对多段可用素材需要快速搭建初始成片骨架时，先调 `clip_analyze(mode: "plan", projectId, style?, targetDurationSec?, aspectRatio?, beats?)` 生成可直接传入 `clip_edit` 的标准化装配清单；成片后调 `clip_analyze(mode: "improve", projectId, targetLufs?, maxStaticShotSec?, focus?)` 巡检黑场空隙、台本气口停顿与口癖、音乐闪避与首尾淡入淡出、响度偏离、曝光过暗过曝以及长静态镜头，并按「属性调整 → 从后向前删空隙 → 台本裁切」安全顺序一键修整。
-- **节拍分析、高光与音乐卡点**：需卡点或抽高光时，先用 `clip_analyze(mode: "beats")` 读取真实 `bpm`、`beats[]` 与 `downbeats[]`，或 `clip_analyze(mode: "highlights")` 抽取高能量口播片段。拿到真实节拍点后，用 `set_marker` 标出关键卡点/章节，再通过 `sync_clips_to_beats`（推荐 `cut-to-beats` 截长对齐或 `preserve-duration` 重排起点）完成音画对齐。切勿猜测或编造 `bpm` 与节拍时间戳。
-- **人声闪避、淡入淡出与轨道增益**：背景音乐与人声并存时，先用 `set_audio_ducking` 将人声标为 `dialogue`、音乐标为 `music` 并开启实时闪避；音频首尾与接点短淡用 `set_volume(fadeInSec, fadeOutSec)` 防爆音，口播降噪除杂开启 `voiceIsolation: true`，多轨对比排查和总线平衡使用 `set_track_state(solo, gainDb)`。
-- **克制精剪、调色与多画幅交付**：
-  - 默认用**硬切与 2–6 帧 J/L-cut** 建立节奏，不堆砌转场，只在章节/时空切换或用户明确要求时加短转场（≤0.4s）。
-  - 调色与 Look 预设通过 `clip_templates(kind: "look")` 查出后经 `set_grade` 适度微调，同一工程最多选一种核心 Look，确保同一场景曝光、色温与肤色连贯，避免重度滤镜叠加过曝。
-  - 仅在强调关键停顿、定格标题底版或画幅倒放转场时克制使用 `freeze_frame`、`reverse_clip` 与 `add_solid`，用完在可见编辑器抽帧检查遮挡。
-  - 修改画布比例/帧率/背景用 `set_sequence`；设定试看/局部导出区间用 `set_in_out`；需不改动原工程横屏结构而派生竖屏/方屏交付时，在 `clip_export` 传 `aspectShape`（`9:16` / `1:1` / `4:5`）与归一化焦点 `reframe`（`{ x, y }`），导出指定片段传 `rangeOnly: true`（或 `fromSec` / `toSec`），并按场景配 `loudnessTargetLufs`（口播推荐 `-14`，播客推荐 `-16`）与 `truePeakLimitDbtp`。
-- **变速、重构图、定格与拆分边界**：变速曲线用 `set_speed_ramp`；构图/裁剪/推镜用 `set_transform`；音画独立剪辑用 `detach_audio`；复制同款设置镜头或标题层用 `duplicate_clip`；切片用 `split_clip`（距两端 ≥0.08 秒），裁剪用 `trim_clip` / `remove_range`。
+- **台本气口精剪与反向剪辑**：`clip_analyze(mode: "transcript")` 读分句、`pauses`、`fillers` 后用 `cut_transcript_ranges` 一步涟漪裁切（保护情绪留白设 `keepPauseSec` 或显式 `ranges`）；无台本空隙用 `cut_silences`。动效铺满锁定音轨时支持**反向剪辑**：在观点/情绪高点用上层轨或 `overwrite: true` 切回真人口播。
+- **无序实拍建库检索**：随机编号素材先跑 `clip_analyze(mode: "media_index")`（传 `projectId` 批量去重），配 `clip_look_media` 抽帧与 `clip_note_media` 记 `shots[]`，再调 `clip_analyze(mode: "search", projectId, query)` 联合检索台本、笔记与索引。
+- **粗剪规划与自检优化**：多素材搭骨架用 `clip_analyze(mode: "plan", projectId, ...)`；成片后用 `clip_analyze(mode: "improve", projectId, ...)` 巡检空隙、口癖、闪避、响度、曝光与长静镜，按「属性 → 从后删空隙 → 台本裁切」修整。
+- **节拍卡点与高光**：先 `clip_analyze(mode: "beats" | "highlights")` 取真实 `bpm`/`beats[]`/`downbeats[]`，用 `set_marker` 标点再 `sync_clips_to_beats` 对齐；禁编造节拍。
+- **跨环境修音与闪避**：人声/音乐共存用 `set_audio_ducking`（`dialogue`/`music`）；差旅房间对棚录用 `set_volume(voiceIsolation: true, fadeInSec, fadeOutSec)`、`set_track_state(solo, gainDb)` 及按需 `video_process`（`audio_analyze`/`audio_prepare`/`audio_stems`），导出配 `loudnessTargetLufs: -14`（播客 `-16`）。重度混响/EQ 超出内置能力须诚实说明。
+- **审片台批注改稿**：用 `clip_snapshot` / `clip_look_media` + `display_file` 复核帧，问题记入 `set_marker(kind: "comment")` 汇总后单批 `clip_edit` / `relink_media` 修完（自动精修最多 2 轮）。
+- **克制精剪、跨光调色与多画幅交付**：
+  - 默认硬切与 2–6 帧 J/L-cut；转场仅用于章节换场（≤0.4s）。
+  - 跨光匹配先并排对比参考帧与偏色帧，用 `clip_templates(kind: "look")` 选**唯一**核心 Look，再把可复用 `set_grade` 参数批量套用于同光照组；诚实说明不支持导入 `.cube` LUT。
+  - `freeze_frame`/`reverse_clip`/`add_solid` 克制使用并抽帧验遮挡。
+  - 改规格用 `set_sequence`、试看区间用 `set_in_out`；派生画幅在 `clip_export` 传 `aspectShape`/`reframe`、局部导出传 `rangeOnly`（或 `fromSec`/`toSec`）、响度传 `loudnessTargetLufs`/`truePeakLimitDbtp`。
+- **变速、重构图与拆分**：`set_speed_ramp` / `set_transform` / `detach_audio` / `duplicate_clip` / `split_clip`（距两端 ≥0.08s）/ `trim_clip` / `remove_range`。
 
 ## 禁止
 

@@ -15,7 +15,7 @@ export const ASSET_CITE_TYPE_MAP = Object.freeze({
 })
 
 const ASSET_CITE_LABELS = Object.keys(ASSET_CITE_TYPE_MAP)
-const VIRTUAL_NAMESPACE_SOURCE = `(?:inspiration|assets?|products?|产品|${ASSET_CITE_LABELS.join('|')}|materials\\/(?:products|trending|assets))`
+const VIRTUAL_NAMESPACE_SOURCE = `(?:inspiration|assets?|products?|产品|${ASSET_CITE_LABELS.join('|')}|materials\\/(?:products|trending|assets|templates))`
 const REFERENCE_BODY_SOURCE = `[^\\s'"\`<>()\\[\\]{}（）【】「」『』《》,，;；!！?？。、|]+`
 const REFERENCE_PATTERN = new RegExp(`@${VIRTUAL_NAMESPACE_SOURCE}\\/${REFERENCE_BODY_SOURCE}`, 'gu')
 const PRECEDING_EMAIL_CHAR_RE = /[A-Za-z0-9._%+-]/u
@@ -24,7 +24,7 @@ const RIVAL_REF_RE = /^rival:[A-Za-z0-9_.-]{1,128}:[A-Za-z0-9_.-]{1,128}(?:\/[A-
 const ASSET_COLON_REF_RE = /^asset:[^\s/\\:\x00-\x1f\x7f]{1,256}$/u
 const LOCAL_AT_REF_RE = /^@(?:"(\/(?:[^"\r\n\0]+)|~[\\/](?:[^"\r\n\0]+)|[A-Za-z]:[\\/](?:[^"\r\n\0]+))"|(\/(?:[^\s'"`<>\r\n\0]+)|~[\\/](?:[^\s'"`<>\r\n\0]+)|[A-Za-z]:[\\/](?:[^\s'"`<>\r\n\0]+)))$/u
 const VIDEO_EXT_RE = /\.(?:mp4|m4v|mov|webm|mkv|avi|flv)$/i
-const NON_VIDEO_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif|bmp|tiff?|heic|heif|mp3|m4a|aac|wav|flac|ogg|opus|aiff|json|prd|md|txt|csv)$/i
+const NON_VIDEO_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif|bmp|tiff?|heic|heif|mp3|m4a|aac|wav|flac|ogg|opus|aiff|json|prd|md|txt|csv|tpl)$/i
 const LOCAL_MEDIA_EXT_RE = /\.(?:mp4|m4v|mov|webm|mkv|avi|flv|png|jpe?g|webp|gif|avif|bmp|tiff?|heic|heif|mp3|m4a|aac|wav|flac|ogg|opus|aiff)$/i
 
 function cleanTrailingPunctuation(raw) {
@@ -113,10 +113,11 @@ export function extractLocalMediaAtReferences(text) {
  * @param {unknown} rawRef
  * @param {{ homeDir?: string }} [options]
  * @returns {{
- *   kind: 'inspiration' | 'asset' | 'product' | 'local-path' | null,
+ *   kind: 'inspiration' | 'asset' | 'product' | 'template' | 'local-path' | null,
  *   raw: string,
  *   normalized?: string,
  *   assetType?: string,
+ *   templateId?: string,
  *   localPath?: string,
  * }}
  */
@@ -164,6 +165,10 @@ export function classifyVirtualReference(rawRef, options = {}) {
     const tail = raw.slice('@materials/products/'.length)
     return { kind: 'product', raw, normalized: `@product/${tail}` }
   }
+  if (raw.startsWith('@materials/templates/')) {
+    const tail = raw.slice('@materials/templates/'.length)
+    return { kind: 'template', raw, normalized: raw, templateId: tail.replace(/\.tpl$/i, '') }
+  }
   for (const label of ASSET_CITE_LABELS) {
     const prefix = `@${label}/`
     if (raw.startsWith(prefix)) {
@@ -183,7 +188,7 @@ export function classifyVirtualReference(rawRef, options = {}) {
  */
 export function isLikelyVideoReference(rawRef) {
   const classified = classifyVirtualReference(rawRef)
-  if (classified.kind === 'product' || classified.kind === null) return false
+  if (classified.kind === 'product' || classified.kind === 'template' || classified.kind === null) return false
   const target = (classified.localPath ?? classified.raw).toLowerCase()
   if (NON_VIDEO_EXT_RE.test(target)) return false
   if (VIDEO_EXT_RE.test(target)) return true
