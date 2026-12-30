@@ -491,10 +491,19 @@ test('E2E: 全屏顶层预览命中、标注合成、打点评论与就地编辑
         toolPill: read('.omx-fp-tool-pill'),
       };
     })()`);
+    const parseAlpha = (bg) => {
+      const s = String(bg || '').trim().toLowerCase();
+      if (!s || s === 'transparent') return 0;
+      const legacy = s.match(/^rgba?\([^(),]+,[^(),]+,[^(),]+,\s*([^(),]+)\)$/);
+      if (legacy) return Number.parseFloat(legacy[1]);
+      const modern = s.match(/^(?:rgba?|color)\([\s\S]*\/\s*([^\s)]+)\s*\)$/);
+      if (modern) return Number.parseFloat(modern[1]);
+      return 1;
+    };
     for (const [label, info] of Object.entries(menuSurface)) {
       assert.ok(info, `${label} surface must exist`);
       assert.equal(info.backdrop, 'none', `${label} must not use backdrop-filter`);
-      assert.doesNotMatch(info.bg, /^rgba\(\s*\d+,\s*\d+,\s*\d+,\s*0?\.\d+\s*\)$/, `${label} must stay opaque, got ${info.bg}`);
+      assert.equal(parseAlpha(info.bg), 1, `${label} must stay opaque, got ${info.bg}`);
     }
     if (SHOTS_DIR) {
       mkdirSync(SHOTS_DIR, { recursive: true });

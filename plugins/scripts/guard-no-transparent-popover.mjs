@@ -395,10 +395,13 @@ export function isFloatingContainerSelector(selector) {
 export const KNOWN_UNDEFINED_TOKENS = new Set(['--dsw-alias-bg-elevated'])
 export const TRANSLUCENT_MENU_TOKENS = new Set(['--dsw-specific-menu', '--dsw-menu-surface-fill'])
 
-const BARE_TRANSLUCENT_MENU_RE = /^var\(\s*(--(?:dsw-specific-menu|dsw-menu-surface-fill))(?![a-z0-9-])/i
+const TRANSLUCENT_MENU_REF_RE = /--(?:dsw-specific-menu|dsw-menu-surface-fill)(?![a-z0-9-])/i
+const OPAQUE_RELATIVE_COLOR_RE = /^(?:rgb|hsl|hwb|lab|lch|oklab|oklch|color)\(\s*from\b[\s\S]*\/\s*(?:1(?:\.0+)?|100%)\s*\)$/i
 
 function isBareTranslucentMenuToken(value) {
-  return BARE_TRANSLUCENT_MENU_RE.test(String(value).trim())
+  const v = String(value).trim()
+  if (!TRANSLUCENT_MENU_REF_RE.test(v)) return false
+  return !OPAQUE_RELATIVE_COLOR_RE.test(v)
 }
 
 const SURFACE_DECLARATION = /^\s*(background(?:-color)?|(?:-webkit-)?backdrop-filter|opacity)\s*:\s*([\s\S]*)$/i
@@ -560,6 +563,7 @@ function isOpaqueColorValue(value) {
     if (!varMatch[2]) return !KNOWN_UNDEFINED_TOKENS.has(token)
     return isOpaqueColorValue(varMatch[2])
   }
+  if (TRANSLUCENT_MENU_REF_RE.test(v)) return OPAQUE_RELATIVE_COLOR_RE.test(v)
   if (/^#[0-9a-f]{8}$/.test(v)) return v.slice(-2) === 'ff'
   if (/^#[0-9a-f]{4}$/.test(v)) return v.slice(-1) === 'f'
   if (/^#[0-9a-f]{3}$|^#[0-9a-f]{6}$/.test(v)) return true

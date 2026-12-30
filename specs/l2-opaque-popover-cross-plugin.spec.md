@@ -10,7 +10,7 @@
 
 ## 证伪方式
 
-在 `plugins/tests/e2e/guard-no-transparent-popover.test.mjs` 中注入裸用 `--dsw-specific-menu` 与 `--dsw-menu-surface-fill` 样本验证门禁以 `POPOVER_NO_TRANSLUCENT_MENU_TOKEN` 致命拦截；将任一已修兄弟插件样式撤回后确认门禁测试或插件测试失败；同时验证全仓 2600+ 源码零误报（`rgb(from ... / 1)` 与 `--dsw-menu-surface-fill: var(...)` 覆写仍通过），并在 `omnimux-viewer` 真实浏览器 E2E 中注入 `0.7`/`0.64` 半透明令牌断言 `alpha = 1`。
+在 `plugins/tests/e2e/guard-no-transparent-popover.test.mjs` 中注入裸用与简写/混色包装的 `--dsw-specific-menu` 与 `--dsw-menu-surface-fill` 样本验证门禁以 `POPOVER_NO_TRANSLUCENT_MENU_TOKEN` 致命拦截，同时验证 L1 玻璃使用半透明令牌触发 `L1_GLASS_INSUFFICIENT_BACKDROP` 与 `scanPopoverOpacity` 扫描 `omnimux-viewer/src/media-viewer/`；将任一已修兄弟插件样式撤回后确认门禁测试或插件测试失败；并验证全仓 2600+ 源码零误报（`rgb(from ... / 1)` 与 `--dsw-menu-surface-fill: var(...)` 覆写仍通过）。
 
 ## 改动范围
 
@@ -29,9 +29,9 @@
 - 性质：L2 浮层最终有效底色不得直接裸用 `--dsw-specific-menu` 或 `--dsw-menu-surface-fill`（`rgb(from ... r g b / 1)` 与自定义属性覆写合法）；所有受检浮层 `backdrop-filter` 为 `none` 且计算背景 `alpha === 1`。
 - 属性用例：`plugins/tests/e2e/guard-no-transparent-popover.test.mjs`
 - 撤回后失败：撤回 `fullscreen-preview-styles.js`、`dsw-map.css`、`omnimux-social/src/client/styles.js` 与 `folderStyles.js` 后执行 `node --test --test-name-pattern "硬门禁 1" plugins/tests/e2e/guard-no-transparent-popover.test.mjs` 返回退出码 1（拦截 6 处 `POPOVER_NO_TRANSLUCENT_MENU_TOKEN` 违规：`.openreel-studio-switcher-menu`、`.omnimux-social-activity-popover`、`.omnimux-social-expiry-popover`、`.omx-fp-zoom-menu`、`.omx-fp-pin-menu`、`.omx-fp-comment-popover`）；执行 `node --test --test-name-pattern "opaque menu" plugins/plugins/omnimux-viewer/src/media-viewer/fullscreen-image-preview.test.js` 返回退出码 1（`doesNotMatch /--dsw-specific-menu|--dsw-menu-surface-fill/`）。
-- 恢复后通过：恢复改动后 `guard:popover` 扫描 2677 个源文件 0 阻断；定向 8 文件测试（含 `guard-no-transparent-popover.test.mjs`、`guard-ui-design.test.mjs`、`fullscreen-image-preview.test.js`、`apple-hig-clip.test.js`、`ui-audit-p0.test.js`、`pageCard-moreMenu-design-polish.e2e.test.mjs`、`mentionPopover.styles.test.mjs`、`portalOpacity.test.mjs`）94/94 pass（0 fail, 0 skip）；`omnimux-viewer` 全量 386/388 pass（0 fail, 2 skipped，含真实浏览器 E2E 注入 `0.7`/`0.64` 半透明令牌验证不透明）；`omnimux-clip` 全量 664/664 pass（0 fail, 0 skip）；`omnimux-social` 全量 460/460 pass（0 fail, 0 skip）；`verify:dsw-tokens`（19 包 0 未定义）、`test:ui`（734 文件 0 违规，仅存量 2 条 `omnimux-influencer` `UI08` 告警）、`build:all`（15/15 插件成功）。
+- 恢复后通过：恢复改动后 `guard:popover` 扫描 2677 个源文件 0 阻断；`guard-no-transparent-popover.test.mjs` 33/33 pass（含简写/混色/相对色缺省 alpha 绕过拦截、L1 半透明底拦截与 `omnimux-viewer/src/media-viewer/` 目录扫描）；定向 8 文件测试 94/94 pass（0 fail, 0 skip）；`omnimux-viewer` 默认脚本 386/388 pass（0 fail, 2 skipped；注：`fullscreen-image-preview.e2e.test.js` 未纳入 `run-tests.mjs`，单独运行时在基线既有的 `fullscreen-host.js` 导出名漂移 `mountFullscreenPreviewHost` 处编译失败，本 PR 不越界修复）；`omnimux-clip` 全量 664/664 pass（0 fail, 0 skip）；`omnimux-social` 全量 460/460 pass（0 fail, 0 skip）；`verify:dsw-tokens`（19 包 0 未定义）、`test:ui`（734 文件 0 违规，仅存量 2 条 `omnimux-influencer` `UI08` 告警）、`build:all`（15/15 插件成功）。
 
-兄弟路径排查：全仓 15 个业务插件已逐一检索 `--dsw-specific-menu` 与 `--dsw-menu-surface-fill`；`omnimux-bots` 已在 PR #1616 修复；`omnimux-inspiration`、`omnimux/nav-rail.js`、`omnimux/sidebar-panel-chrome.js` 均为自定义属性覆写为实底令牌（合法）；`omnimux-clip` 3 处与 `omnimux-workflow` 2 处已采用 `rgb(from ... r g b / 1)` 强制不透明（合法）；其余插件未引用这两个半透明菜单令牌。
+兄弟路径排查：全仓 15 个业务插件已逐一检索 `--dsw-specific-menu` 与 `--dsw-menu-surface-fill`；`omnimux-bots` 已在 PR #1616 修复；`omnimux-inspiration`、`omnimux/nav-rail.js`、`omnimux/sidebar-panel-chrome.js` 均为自定义属性覆写为实底令牌（合法）；`omnimux-clip` 3 个文件共 4 处与 `omnimux-workflow` 2 处已采用 `rgb(from ... r g b / 1)` 强制不透明（合法）；其余插件未引用这两个半透明菜单令牌。
 
 ## 开源对标与方案决策
 
@@ -59,7 +59,7 @@
 ### 证伪条件与最小验证
 
 - 推翻条件：全仓 `guard:popover` 扫描在放行 `rgb(from ... / 1)` 与自定义属性覆写后仍误报合法样式，或任一插件真实浏览器 E2E 测得修改后背景 `alpha < 1`。
-- 最小实验：对 `plugins/tests/e2e/guard-no-transparent-popover.test.mjs` 执行故障注入与全仓 2600+ 文件扫描，并在 `omnimux-viewer` 真实浏览器 E2E 中断言 `alpha === 1`。
+- 最小实验：对 `plugins/tests/e2e/guard-no-transparent-popover.test.mjs` 执行故障注入与全仓 2600+ 文件扫描，并在撤回兄弟插件样式后确认门禁与单测确定性变红。
 - 原创与许可证声明：全部规则、样式替换与测试均为本仓原创修改，未复制第三方代码或视觉资产。
 
 ## 旧标准变更
@@ -71,7 +71,7 @@
 - `plugins/plugins/omnimux-viewer/src/media-viewer/fullscreen-image-preview.e2e.test.js` :: `E2E: 全屏顶层预览命中、标注合成、打点评论与就地编辑闭环 (Issue #1131)`
   - 原断言：fallback 主题将 `--dsw-specific-menu` 设为不透明 `rgb(...)`，且仅断言 `.omx-fp-zoom-menu` 的 `backdropFilter === 'none'`。
   - 变更原因：为真实复现非 `darwin` 半透明令牌场景并验证实底兜底生效，将 fallback 主题改为 `rgba(252,253,254,0.7)` / `rgba(48,49,54,0.64)`，同时扩展断言验证 `.omx-fp-zoom-menu`、`.omx-fp-doc-pill`、`.omx-fp-tool-pill` 均为不透明背景且无 `backdrop-filter`。
-  - 新期望证据：真实浏览器 E2E 通过（见下方复跑结果）。
+  - 新期望证据：静态断言与源码审阅已对齐（该文件未纳入 `omnimux-viewer/scripts/run-tests.mjs`，单独运行因基线提交 `#1336` 将 `mountFullscreenPreviewHost` 更名为 `mountLazyFullscreenPreviewHost` 而在打包阶段失败，本次未越界改动该宿主入口，待后续独立工单修复）。
 - `plugins/plugins/omnimux-clip/src/client/apple-hig-clip.test.js` :: `dsw-map.css upgrades light-mode surfaces to card-fill and module-platform without hardcoded hex leaks`
   - 原断言：断言 `--bg-elev: var(--dsw-specific-menu,`。
   - 变更原因：#1671 将 `--bg-elev` 改为 `var(--dsw-alias-bg-layer-2, var(--bg-1))` 消除半透明来源。

@@ -673,4 +673,29 @@ test('L2 浮层严禁裸用半透明菜单令牌（允许 rgb(from ... / 1) 与�
     '}',
   ].join('\n')
   assert.deepEqual(checkContentForTransparencyViolations(customPropOverride, clientStylesheet), [])
+
+  for (const bypass of [
+    '.omx-sample-menu { background: no-repeat var(--dsw-specific-menu); }',
+    '.omx-sample-menu { background: color-mix(in srgb, var(--dsw-specific-menu) 90%, white); }',
+    '.omx-sample-menu { background: rgb(from var(--dsw-specific-menu) r g b); }',
+    '.omx-sample-menu { background: rgb(from var(--dsw-specific-menu) r g b / 0.5) no-repeat; }',
+  ]) {
+    const hits = checkContentForTransparencyViolations(bypass, clientStylesheet)
+    assert.ok(
+      hits.some((v) => v.rule === 'POPOVER_NO_TRANSLUCENT_MENU_TOKEN' && v.fatal),
+      `Expected POPOVER_NO_TRANSLUCENT_MENU_TOKEN for bypass "${bypass}", got: ${JSON.stringify(hits)}`,
+    )
+  }
+
+  const l1Translucent = '.omx-page-header { background: var(--dsw-specific-menu); backdrop-filter: blur(20px); }'
+  const l1Hits = checkContentForTransparencyViolations(l1Translucent, clientStylesheet)
+  assert.ok(
+    l1Hits.some((v) => v.rule === 'L1_GLASS_INSUFFICIENT_BACKDROP' && v.fatal),
+    `Expected L1_GLASS_INSUFFICIENT_BACKDROP for translucent menu token on L1 glass, got: ${JSON.stringify(l1Hits)}`,
+  )
+
+  const viewerDir = path.join(root, 'plugins/omnimux-viewer/src/media-viewer')
+  const viewerScan = scanPopoverOpacity({ dir: viewerDir })
+  assert.ok(viewerScan.scannedFiles > 0, 'scanPopoverOpacity must scan omnimux-viewer/src/media-viewer/')
+  assert.equal(viewerScan.violations.filter((v) => v.fatal).length, 0)
 })
