@@ -42,8 +42,18 @@
 
 ## 回归验证
 
-- 输入范围：`video_depth`（`mode: 'fast' | 'quality'`、布尔 `invert` 与 `sideBySide`）、`video_reverse_prompt`（`identityMode` 含 `A`/`B`/`C` 别名、`productOrPropSwap` 含前置控制字符/空白与跨索引 160 的 Emoji 代理对）、`video_clean_region`（`mode: 'auto' | 'box'` 与 `method: 'auto' | 'delogo' | 'blur'`），以及去字幕控条在 `1280px`、`520px`、`481px`、`390px` 视口与 `350px` 宽视频卡片内的布局几何。
-- 关键性质：缺省可选参数时既有底层载荷不变；`productOrPropSwap` 先清洗控制字符和孤立代理再按 UTF-16 安全截断至 160 字符并由 `JSON.stringify` 隔离；`VideoSubtitleRemoveBar` 在全部测试视口宽度下右边界与主确认按钮均留在卡片内且零横向溢出；`.wf-video-sub-bar__method--active` 含 `CanvasText` 兜底。
-- 撤回与恢复实跑：此前未改时独立评审检出 `box` 模式在 `481px–565px` 存在溢出风险且 `buildVideoReversePromptInput` 先截断后清洗导致边界代理对缺陷；修复并补充 `VideoToolsAdvancedOptions.test.mjs` 后实跑 `node --test` 通过 8/8（含 `videoReversePrompt.test.mjs` 与 `VideoToolsAdvancedOptions.test.mjs`），隔离 Chromium 在 `1280`/`520`/`481`/`390` 四档宽度均通过边界校验。
-- 兄弟路径排查：同源 `VideoCropBar` 已使用 `flex-wrap: wrap` 防止窄容器溢出；`VideoDepthModal` 与 `VideoReversePromptModal` 的初始 `estimatedWidth` 均同步对齐 `.wf-video-anchor-card` 的 `380px`；全量 `videoTools.css` 均未在含 `frame` 的类名上使用 `display: grid`。
+### 商品替换文本边界清洗
+
+- 输入范围：`buildVideoReversePromptInput` 与 `parseReversePromptVideoRequest` 接收的 `productOrPropSwap` 字符串，覆盖前置控制字符、多余空白以及跨第 160 个 UTF-16 编码单元的 Emoji 代理对。
+- 性质：先清洗控制字符并折叠空白，再按 UTF-16 安全截断至最多 160 个编码单元且不产生孤立代理字符，并经 `JSON.stringify` 隔离进技能输入。
+- 属性用例：`plugins/plugins/omnimux-workflow/tests/VideoToolsAdvancedOptions.test.mjs`
+- 撤回后失败：运行 `node --import ./plugins/plugins/omnimux-workflow/test-setup.mjs --test plugins/plugins/omnimux-workflow/tests/VideoToolsAdvancedOptions.test.mjs`（临时退回先截断再清洗逻辑），前置控制字符占用截断额度并切断末尾代理对，`cleaned.length` 断言失败。
+- 恢复后通过：同一测试命令在当前修复代码上全部通过，退出码为 0。
+
+### 去字幕控条宽度与框选模式换行
+
+- 输入范围：`VideoSubtitleRemoveBar` 的 `auto` 与 `box`（`boxCount: 2`）模式，以及 `1280px`、`520px`、`481px`、`390px` 视口下的 `350px` 宽源视频卡片。
+- 性质：控条始终不超出源视频卡片右边界，主确认按钮留在控条内部，无横向页面溢出，选中态文字具备 `CanvasText` 兜底。
+- 原回归：`plugins/plugins/omnimux-workflow/tests/VideoCropAndSubtitleBar.test.mjs`
+- 覆盖边界：原用例覆盖 `auto`/`box` 控条与设计规范令牌；本 PR 在 `VideoToolsAdvancedOptions.test.mjs` 补齐 `box` 模式方法切换，并在隔离 Chromium 实测四档宽度均无溢出（`barRightWithinCard: true`、`confirmWithinBar: true`、`overflow: false`）。
 
