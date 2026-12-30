@@ -2271,3 +2271,60 @@
     min-height: 200px;
   }
 }
+
+/* ==================== 原节点内联工具宿主 (ImageNodeInlineToolHost) ==================== */
+
+.wf-imgtool-inline-host-top {
+  position: absolute;
+  left: 50%;
+  width: max-content;
+  z-index: 36;
+  pointer-events: auto;
+  display: flex;
+  justify-content: center;
+}
+
+.wf-imgtool-inline-host-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  pointer-events: auto;
+}
+
+.wf-imgtool-inline-host-bottom {
+  position: absolute;
+  top: calc(100% + 12px);
+  left: 50%;
+  width: max-content;
+  z-index: 35;
+  pointer-events: auto;
+  display: flex;
+  justify-content: center;
+}
+
+.wf-imgtool-inline-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-elevated, var(--wb-surface-elevated));
+  border: 1px solid var(--dsw-alias-border-l2, var(--wb-border));
+  box-shadow: var(--wb-shadow-pop);
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+  white-space: nowrap;
+}
+
+.wf-imgtool-inline-panel {
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--dsw-alias-bg-elevated, var(--wb-surface-elevated));
+  border: 1px solid var(--dsw-alias-border-l2, var(--wb-border));
+  box-shadow: var(--wb-shadow-pop);
+  color: var(--dsw-alias-label-primary, var(--wb-text-primary));
+}
