@@ -7,6 +7,7 @@
 // - Exported bounds, error helpers, and prompt duty/nudge constants (`TITLE_MAX`, `BRIEF_MAX`, `TEXT_MAX`, `REASON_MAX`, `EVENTS_MAX`, `PAST_MAX`, `wrongState`, `noGoal`, `allPassed`, `DUTY_*`, `dutyOf`, `NUDGE_LINE`, `RESUME_LINE`) for OmniMux Bots host consumption.
 // - De-branded references in `noGoal`, `allPassed`, `DUTY_*`, and `NUDGE_LINE` (upstream lines 3, 32, 35, 443-457) from `'DS Bot'` -> `'OmniMux Bots'` and `'group_goal'` -> `'omnimux_bot_group_goal'`.
 // - Added optional task `deliverable`/`blocker` bounds and fields plus scoped member `reportGoalTask` helper for shared group goal reporting.
+// - Added pure `describeGoalPendingConfirmation(goal)` helper surfacing non-human report handoff guidance without altering DSH session-goal authority.
 //
 // Group goals: one outcome the whole group works toward, checked stage by stage.
 // The state lives on the room (room.goal, archived into room.pastGoals), the admin
@@ -574,3 +575,32 @@ export const DUTY_DRAFT = [
 ].join('\n')
 export const NUDGE_LINE = 'Goal check from OmniMux Bots: nothing is running in this group and the goal is not finished. Take the next step now: hand out the current stage\'s tasks that are not done, check a stage whose members have reported, or complete the goal if every stage passed. If you are waiting for the user, reply [PASS].'
 export const RESUME_LINE = 'The user resumed the goal. Take the next step now.'
+
+const DELIVERED_PENDING_GUIDANCE = 'This is a non-human report turn and cannot close a user-confirmed session-level goal. Present deliverables and evidence to the user and request direct user confirmation before closing.'
+const AWAITING_FINAL_GUIDANCE = 'Every stage passed. Verify overall acceptance, present deliverables to the user, and request direct user confirmation before closing any session-level goal.'
+
+/** Describe whether a group goal requires direct user confirmation before closing a session-level goal. */
+export function describeGoalPendingConfirmation(goal) {
+  if (goal?.status === 'complete') {
+    return {
+      required: true,
+      status: 'delivered_pending_user_confirmation',
+      reason: 'non_human_report_cannot_close_session_goal',
+      guidance: DELIVERED_PENDING_GUIDANCE,
+    }
+  }
+  if (
+    goal?.status === 'active'
+    && Array.isArray(goal.stages)
+    && goal.stages.length > 0
+    && goal.stages.every(stage => stage?.status === 'passed')
+  ) {
+    return {
+      required: true,
+      status: 'awaiting_final_confirmation',
+      reason: 'all_stages_passed_pending_user_confirmation',
+      guidance: AWAITING_FINAL_GUIDANCE,
+    }
+  }
+  return { required: false, status: 'none' }
+}
