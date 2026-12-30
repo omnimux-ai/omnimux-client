@@ -418,6 +418,7 @@ test('closes all 59 previously unmanaged bots/influencer/browser/clip tools whil
 
   const INTENTIONALLY_UNMANAGED_HUB_UTILITIES = new Set([
     'omnimux_activate_tools',
+    'omnimux_catalog_search',
     'omnimux_models_list',
     'omnimux_page_fetch',
     'omnimux_text_complete',

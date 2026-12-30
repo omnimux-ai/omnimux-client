@@ -204,7 +204,7 @@ test('registerNativeWorkbenchTab registers exact kind, omnimux-tab implId, body/
     assert.equal(types[0].id, 'omnimux-tab:omnimux-workflow:app')
     assert.equal(types[0].kind, 'omnimux-workflow:app')
     assert.equal(types[0].multiple, true)
-    assert.equal(types[0].keepMounted, true)
+    assert.equal(types[0].keepMounted, false)
     assert.equal(types[0].priority, 'extension')
     assert.equal(types[0].title(), 'AI 应用')
 
@@ -292,6 +292,69 @@ test('registerNativeWorkbenchTab registers and disposes dedupeKey on __omnimuxWo
     assert.equal(getNativeTabDedupeKey('omnimux-clip:studio'), undefined)
   } finally {
     clearNativeTabDedupeKeysForTests()
+    globalThis.window = prevWin
+  }
+})
+
+test('registerNativeWorkbenchTab defaults keepMounted to false, honors explicit true, and preserves overlay across unmount/remount until signal aborts', () => {
+  const prevWin = globalThis.window
+  const overlay = createNativeTabOverlayStore()
+  const controller = new AbortController()
+  globalThis.window = {
+    __omnimuxWorkbench: {
+      getTabOverlay: (id) => overlay.get(id),
+      subscribeTabOverlay: (fn) => overlay.subscribe(fn),
+    },
+  }
+  try {
+    const { ctx, types, slots } = createMockCtx({ active: 'zh' })
+    registerNativeWorkbenchTab(ctx, {
+      id: 'omnimux-test:default',
+      title: 'Default',
+      component: (props) => React.createElement('div', null, `${props.tab.title}:${props.tab.meta?.projectId}`),
+    })
+    registerNativeWorkbenchTab(ctx, {
+      id: 'omnimux-test:explicit-false',
+      title: 'Explicit False',
+      keepMounted: false,
+      component: () => null,
+    })
+    registerNativeWorkbenchTab(ctx, {
+      id: 'omnimux-test:explicit-true',
+      title: 'Explicit True',
+      keepMounted: true,
+      component: () => null,
+    })
+
+    assert.equal(types[0].keepMounted, false)
+    assert.equal(types[1].keepMounted, false)
+    assert.equal(types[2].keepMounted, true)
+
+    overlay.syncFromNavigation('tab-persist-1', { revision: 1, params: { meta: { projectId: 'p-1' } } }, controller.signal)
+    overlay.updateTab('tab-persist-1', { title: 'Saved Title', meta: { projectId: 'p-2' } })
+
+    const bodySlot = slots.find((s) => s.opts.name === 'sidebar.right.pane.tab' && s.opts.key === 'omnimux-tab:omnimux-test:default')
+    const useTabInfo = () => ({
+      tab: {
+        id: 'tab-persist-1',
+        kind: 'omnimux-test:default',
+        title: 'Fallback',
+        visible: true,
+        navigation: { revision: 1, params: { meta: { projectId: 'p-1' } } },
+        signal: controller.signal,
+      },
+    })
+
+    // Simulate unmount + remount without aborting tab.signal: overlay must persist.
+    const firstHtml = renderToStaticMarkup(React.createElement(bodySlot.component, { sessionId: 's-1', useTabInfo }))
+    const remountHtml = renderToStaticMarkup(React.createElement(bodySlot.component, { sessionId: 's-1', useTabInfo }))
+    assert.match(firstHtml, /Saved Title:p-2/)
+    assert.match(remountHtml, /Saved Title:p-2/)
+
+    // Aborting tab.signal clears overlay state.
+    controller.abort()
+    assert.equal(overlay.get('tab-persist-1'), undefined)
+  } finally {
     globalThis.window = prevWin
   }
 })

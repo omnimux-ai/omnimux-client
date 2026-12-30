@@ -47,8 +47,8 @@ superseded_by: null
 | 统计指标 | 数值 | 说明 |
 |---|---|---|
 | **活跃插件总数** | 15 个 | 当前工作区包含 `ctx.tools` 工具注册的活跃产品插件与中枢 |
-| **已注册 Agent 工具总数** | 243 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
-| **中枢与核心域插件** | 5 个 | `omnimux` (58 tools), `omnimux-bots` (33 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (14 tools), `omnimux-clip` (18 tools) |
+| **已注册 Agent 工具总数** | 244 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
+| **中枢与核心域插件** | 5 个 | `omnimux` (59 tools), `omnimux-bots` (33 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (14 tools), `omnimux-clip` (18 tools) |
 | **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-social` (15), `omnimux-inspiration` (12), `omnimux-influencer` (10), `omnimux-assets` (8), `omnimux-products` (7), `omnimux-video` (5), `omnimux-analytics` (2), `omnimux-viewer` (1) |
 
 ---
@@ -117,6 +117,7 @@ superseded_by: null
 | 检索官方营销广告格式、黄金前3秒钩子与视觉风格预设 | 营销预设目录查询 | `omnimux_marketing_presets_search` | L2 | `Implemented` | 否 |
 | 检索全量短视频创意灵感模板（分类、平台与关键词过滤） | 创意模板目录搜索 | `omnimux_creative_templates_search` | L2 | `Implemented` | 否 |
 | 获取指定短视频创意模板的完整提示词、分镜结构与工作流 | 创意模板详情查看 | `omnimux_creative_template_get` | L2 | `Implemented` | 否 |
+| 跨创意模板、营销预设、本地与公共资产及灵感库的统一双语只读检索与模板/预设详情直读 | 首轮常驻统一素材发现入口 | `omnimux_catalog_search` | L1 | `Implemented` | 否 |
 | 抓取网页并解析 Markdown | 灵感/知识库采集 | `omnimux_page_fetch` | L2 | `Implemented` | 否 |
 | 统一多模型文本与结构化生成 | 文本节点与大模型中继 | `omnimux_text_complete` | L2 | `Implemented` | 否 |
 | TypeSafe Jev 结构化决策与量化评估 | 智能体决策路由器与评估门禁 | `omnimux_jev_decision` | L2 | `Implemented` | 否 |
@@ -399,9 +400,9 @@ superseded_by: null
 | 仅主 Bot 可用：立即中止目标非隐私 Bot 的运行回合或后台任务并静默记录原因 | 停止 Bot / `POST /omnimux/bots/bots/:id/stop` | `omnimux_bot_stop` | L1 | `Implemented` | 否 |
 | 查询可用于 Bot 的模型清单（含本地 CLI 引擎与思考强度档位） | 模型选择器 / `GET /omnimux/bots/models` | `omnimux_bot_list_models` | L2 | `Implemented` | 否 |
 | 仅主 Bot 可用：按精确 ID 删除一个空白侧栏分组（不移动或删除条目） | 侧栏分组清理 | `omnimux_bot_delete_section` | L1 | `Implemented` | 否 (仅删除空分组，不移动或删除条目) |
-| 枚举指定工作区或查看 Bot 已绑定生效技能及断链、循环符号链接与无效元数据告警（隐私 Bot 对他人拦截） | 检查器技能来源 / `GET /omnimux/bots/skills`、`POST /omnimux/bots/skills/scan` | `omnimux_bot_workspace_skills` | L2 | `Implemented` | 否 |
+| 枚举指定工作区或查看 Bot 已绑定生效技能及断链、循环符号链接、无效元数据告警（工具侧附带声明式能力预检 `requires_tools`/`requires_models`/`requires_env_profile` 与需审批/付费提示的候选替代；隐私 Bot 对他人拦截） | 检查器技能来源 / `GET /omnimux/bots/skills`、`POST /omnimux/bots/skills/scan`（HTTP 仅扫描诊断） | `omnimux_bot_workspace_skills` | L2 | `Implemented` | 否 |
 | 列出、查看、校验或（仅主 Bot）保存与删除共享非敏感运行环境配置和声明式探针（删除需二次确认并清理 Bot/群绑定） | 团队设置「运行环境」 / `GET/POST /omnimux/bots/env-profiles`、`DELETE /omnimux/bots/env-profiles/:id`、`POST /omnimux/bots/env-profiles/:id/check` | `omnimux_bot_env` | L1 | `Implemented` | 条件 (`action=delete` 需 `confirm: true`) |
-| 原子创建完整 Bot 团队（主 Bot，预检与前置目录审批、失败仅回滚新建实体），查看三态就绪度或记录业务验证证据 | 群聊抽屉「团队就绪状态」 / `POST /omnimux/bots/teams`、`GET /omnimux/bots/teams/:id/readiness`、`POST /omnimux/bots/teams/:id/readiness/check`、`POST /omnimux/bots/teams/:id/readiness/verify` | `omnimux_bot_team` | L1 | `Implemented` | 否 |
+| 原子创建完整 Bot 团队（主 Bot，预检与前置目录审批、失败仅回滚新建实体），查看三态就绪度（含技能声明式能力预检）或记录业务验证证据 | 群聊抽屉「团队就绪状态」 / `POST /omnimux/bots/teams`、`GET /omnimux/bots/teams/:id/readiness`、`POST /omnimux/bots/teams/:id/readiness/check`、`POST /omnimux/bots/teams/:id/readiness/verify` | `omnimux_bot_team` | L1 | `Implemented` | 否 |
 | 在受控工作区内异步检索文件路径或正文（覆盖 `.agents`/`.venv`/`.dsh` 等非噪声隐藏目录与有效符号链接，带环检测与逐项隐私拦截） | `POST /omnimux/bots/workspace/search` | `omnimux_bot_workspace_search` | L2 | `Implemented` | 否 |
 | 仅主 Bot 可用：新建 2 至 12 名非隐私成员群聊，配置管理员、回复模式、公告、工作目录与共享技能目录并返回完整成员名映射与配置回执 | 新建群聊 / `POST /omnimux/bots/groups` | `omnimux_bot_group_create` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 主 Bot 或群管理员可用：修改群聊名称、成员、管理员、回复策略与公告（目录、技能目录与分组仅主 Bot 可改）并返回完整成员名映射与配置回执 | 群聊设置 / `PATCH /omnimux/bots/groups/:id` | `omnimux_bot_group_update` | L1 | `Implemented` | 否 (外部目录走审批) |
@@ -411,7 +412,7 @@ superseded_by: null
 | 跨回合分页或按关键词检索当前 Bot 私有 1v1 对话或可见群聊历史 | Bot 历史检索 | `omnimux_bot_read_own_chat` | L2 | `Implemented` | 否 |
 | 仅群成员会话内可用：维护群聊任务看板（`open`、`update`、`complete`、`cancel`、`show`） | 群任务看板 / `POST /omnimux/bots/groups/:id/tasks` | `omnimux_bot_group_task` | L1 | `Implemented` | 否 |
 | 查看或维护群聊共享待办清单（`list`、`add`、`check`、`remove`、`clear`，上限 100 项） | 群待办清单 / `POST /omnimux/bots/groups/:id/todos` | `omnimux_bot_group_todo` | L1 | `Implemented` | 否 |
-| 查看（全可见 Bot）或推进（主 Bot 与群管理员）群聊分阶段目标生命周期（11 个动作） | 群目标面板 / `POST /omnimux/bots/groups/:id/goal` | `omnimux_bot_group_goal` | L1 | `Implemented` | 否 |
+| 查看（含归属、交付物、阻塞项与 `assigned_to_me`）、成员自报本人任务（`report`）或推进（主 Bot 与群管理员）群聊分阶段目标生命周期（12 个动作，区分 `session-scope-mismatch` / `forbidden` / `not-found`） | 群目标面板 / `POST /omnimux/bots/groups/:id/goal` | `omnimux_bot_group_goal` | L1 | `Implemented` | 否 |
 | 在自有、群聊或团队长期记忆中新增或替换一条事实（支持主题、`until` 与置顶） | 记忆面板 / `POST /omnimux/bots/memory/add`、`POST /omnimux/bots/memory/edit` | `omnimux_bot_remember` | L1 | `Implemented` | 否 |
 | 从自有、群聊或团队长期记忆移除一条错误或过期条目并记录变更日志 | 记忆面板 / `POST /omnimux/bots/memory/forget` | `omnimux_bot_forget` | L1 | `Implemented` | 否 |
 | 检索自有、群聊与团队长期记忆或读取指定主题与索引 | 记忆面板 / `GET /omnimux/bots/memory` | `omnimux_bot_recall` | L2 | `Implemented` | 否 |

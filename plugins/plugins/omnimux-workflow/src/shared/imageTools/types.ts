@@ -45,6 +45,7 @@ export type ImageToolMode =
   | 'inpaint'
   | 'element_edit'
   | 'outpaint'
+  | 'grid_split'
   | 'hd_upscale'
   | 'remove_background'
   | 'remove_watermark'

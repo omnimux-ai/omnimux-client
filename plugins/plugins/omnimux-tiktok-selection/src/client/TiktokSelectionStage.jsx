@@ -70,8 +70,7 @@ export function TiktokSelectionStage({ t, visible = true }) {
   const mountedRef = useRef(true)
   const jobsPollInFlightRef = useRef(false)
   const wasJobsActiveRef = useRef(false)
-  // Keep-alive: once opened, stay mounted and hide in place instead of
-  // unmounting, so panel state (filters, task progress) survives tab switches.
+  // Native tabs default to keepMounted: false; server-side jobs continue and reload on remount.
   const [everOpened, setEverOpened] = useState(visible)
   useEffect(() => {
     if (visible) setEverOpened(true)

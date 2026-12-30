@@ -1,10 +1,10 @@
 /**
  * The save-to-local controller for the cloud source tab.
  *
- * One controller per stage rather than one per view: the cloud cards and the
- * preview modal share it, so a row saved from either entry point is marked in
- * both. `savedIds` syncs with the local library's `cloud:<id>` records so the
- * collected state persists across reloads and clears when removed locally.
+ * State and AbortControllers live in a module-scoped store rather than inside
+ * the React hook instance so unmounting the Assets tab under default
+ * `keepMounted: false` never cancels an in-flight cloud save; explicit
+ * `cancel(asset)` remains the only abort path.
  *
  * The save is single-flight *per asset id* — a repeat click on the same row
  * while its copy is in progress is dropped rather than racing that row into the
@@ -18,6 +18,95 @@ import { saveCloudAssetToLocal } from './cloud-save.js'
 
 /** How long the "saved" notice stays on screen. */
 export const CLOUD_NOTICE_MS = 4500
+
+const cloudSaveStore = {
+  flight: createCloudSaveFlight(),
+  /** @type {Map<string, AbortController>} */
+  controllers: new Map(),
+  /** @type {Record<string, any>} */
+  progressByKey: {},
+  /** @type {{ id: number, kind: 'success' | 'error', text: string, asset: any | null } | null} */
+  toast: null,
+  toastPaused: false,
+  toastSeq: 0,
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  toastTimer: null,
+  /** @type {Set<() => void>} */
+  listeners: new Set(),
+  /** @type {Set<(asset: any) => void>} */
+  savedCallbacks: new Set(),
+}
+
+function clearToastTimer() {
+  if (cloudSaveStore.toastTimer !== null) {
+    clearTimeout(cloudSaveStore.toastTimer)
+    cloudSaveStore.toastTimer = null
+  }
+}
+
+function emitStore() {
+  for (const listener of cloudSaveStore.listeners) {
+    listener()
+  }
+}
+
+function scheduleToastDismiss() {
+  clearToastTimer()
+  if (!cloudSaveStore.toast || cloudSaveStore.toastPaused) return
+  cloudSaveStore.toastTimer = setTimeout(() => {
+    cloudSaveStore.toastTimer = null
+    cloudSaveStore.toast = null
+    cloudSaveStore.toastPaused = false
+    emitStore()
+  }, CLOUD_NOTICE_MS)
+}
+
+function setToast(next) {
+  cloudSaveStore.toast = next
+  if (!next) cloudSaveStore.toastPaused = false
+  scheduleToastDismiss()
+  emitStore()
+}
+
+function setProgressByKey(updater) {
+  const prev = cloudSaveStore.progressByKey
+  const next = typeof updater === 'function' ? updater(prev) : updater
+  if (next === prev) return
+  cloudSaveStore.progressByKey = next
+  emitStore()
+}
+
+function nextToastId() {
+  cloudSaveStore.toastSeq += 1
+  return cloudSaveStore.toastSeq
+}
+
+function readStoreSnapshot() {
+  return {
+    savedIds: new Set(cloudSaveStore.flight.savedIds),
+    savingIds: new Set(cloudSaveStore.flight.savingIds),
+    progressByKey: cloudSaveStore.progressByKey,
+    toast: cloudSaveStore.toast,
+  }
+}
+
+/**
+ * Test-only reset for module-level cloud save state.
+ */
+export function resetCloudSaveStoreForTests() {
+  for (const controller of cloudSaveStore.controllers.values()) {
+    controller.abort()
+  }
+  cloudSaveStore.controllers.clear()
+  clearToastTimer()
+  cloudSaveStore.flight = createCloudSaveFlight()
+  cloudSaveStore.progressByKey = {}
+  cloudSaveStore.toast = null
+  cloudSaveStore.toastPaused = false
+  cloudSaveStore.toastSeq = 0
+  cloudSaveStore.listeners.clear()
+  cloudSaveStore.savedCallbacks.clear()
+}
 
 /**
  * @param {(key: string) => string} t
@@ -52,49 +141,52 @@ function formatSavedNoticeText(t, assetName, savedAsset) {
  */
 export function useCloudSave(options) {
   const { t, localAssets, localAssetsReady = false, onAssetSaved } = options
-  const [savedIds, setSavedIds] = useState(() => new Set())
-  const [savingIds, setSavingIds] = useState(() => new Set())
-  const [progressByKey, setProgressByKey] = useState(() => ({}))
-  const [toast, setToast] = useState(/** @type {{ id: number, kind: 'success' | 'error', text: string, asset: any | null } | null} */ (null))
-  const [toastPaused, setToastPaused] = useState(false)
-  const toastSeqRef = useRef(0)
-  const controllersRef = useRef(/** @type {Map<string, AbortController>} */ (new Map()))
-  const flightRef = useRef(/** @type {ReturnType<typeof createCloudSaveFlight> | null} */ (null))
-  if (flightRef.current === null) flightRef.current = createCloudSaveFlight()
+  const [snapshot, setSnapshot] = useState(readStoreSnapshot)
+  const onAssetSavedRef = useRef(onAssetSaved)
+  onAssetSavedRef.current = onAssetSaved
 
-  useEffect(() => () => {
-    for (const controller of controllersRef.current.values()) {
-      controller.abort()
+  useEffect(() => {
+    const sync = () => {
+      setSnapshot(readStoreSnapshot())
     }
-    controllersRef.current.clear()
+    const callback = (asset) => {
+      onAssetSavedRef.current?.(asset)
+    }
+    cloudSaveStore.listeners.add(sync)
+    cloudSaveStore.savedCallbacks.add(callback)
+    sync()
+    return () => {
+      cloudSaveStore.listeners.delete(sync)
+      cloudSaveStore.savedCallbacks.delete(callback)
+    }
   }, [])
 
   useEffect(() => {
     if (!localAssetsReady || !Array.isArray(localAssets)) return
-    const flight = flightRef.current
-    if (!flight) return
     const persisted = extractSavedCloudIds(localAssets)
-    if (flight.syncSaved(persisted)) {
-      setSavedIds(new Set(flight.savedIds))
+    if (cloudSaveStore.flight.syncSaved(persisted)) {
+      emitStore()
     }
   }, [localAssetsReady, localAssets])
 
   const dismissToast = useCallback(() => {
+    cloudSaveStore.toastPaused = false
     setToast(null)
-    setToastPaused(false)
   }, [])
 
   const pauseToast = useCallback(() => {
-    setToastPaused(true)
+    cloudSaveStore.toastPaused = true
+    clearToastTimer()
   }, [])
 
   const resumeToast = useCallback(() => {
-    setToastPaused(false)
+    cloudSaveStore.toastPaused = false
+    scheduleToastDismiss()
   }, [])
 
   const cancel = useCallback((asset) => {
     const key = cloudSaveKey(asset, asset?.variant)
-    const controller = controllersRef.current.get(key)
+    const controller = cloudSaveStore.controllers.get(key)
     if (controller) controller.abort()
   }, [])
 
@@ -104,23 +196,18 @@ export function useCloudSave(options) {
    * @returns {Promise<boolean>}
    */
   const save = useCallback(async (asset) => {
-    const flight = flightRef.current
+    const flight = cloudSaveStore.flight
     const id = cloudSaveKey(asset, asset?.variant)
     // A row with no id, a row already in flight and a row already saved are all
     // dropped here: the first has nothing to save, and the other two are visible
     // on the card itself (saving / saved), so the click is explained, not lost.
     if (isCloudAssetSaved(flight.savedIds, asset, asset?.variant) || flight.admit(id) !== 'accept') return false
     const controller = new AbortController()
-    controllersRef.current.set(id, controller)
-    setSavingIds(new Set(flight.savingIds))
+    cloudSaveStore.controllers.set(id, controller)
+    cloudSaveStore.toastPaused = false
     setProgressByKey((prev) => ({ ...prev, [id]: { loaded: 0, total: 0, percent: null } }))
     setToast(null)
-    setToastPaused(false)
     let ok = false
-    const nextToastId = () => {
-      toastSeqRef.current += 1
-      return toastSeqRef.current
-    }
     try {
       const result = await saveCloudAssetToLocal(asset, {
         signal: controller.signal,
@@ -142,7 +229,11 @@ export function useCloudSave(options) {
       const savedAsset = result.asset
         ? { ...result.asset, source: result.asset.source || `${CLOUD_SOURCE_PREFIX}${id}` }
         : null
-      if (savedAsset) onAssetSaved?.(savedAsset)
+      if (savedAsset) {
+        for (const cb of cloudSaveStore.savedCallbacks) {
+          cb(savedAsset)
+        }
+      }
       setToast({
         id: nextToastId(),
         kind: 'success',
@@ -158,8 +249,8 @@ export function useCloudSave(options) {
       setToast({ id: nextToastId(), kind: 'error', text: t('error.saveFailed'), asset: null })
       return false
     } finally {
-      if (controllersRef.current.get(id) === controller) {
-        controllersRef.current.delete(id)
+      if (cloudSaveStore.controllers.get(id) === controller) {
+        cloudSaveStore.controllers.delete(id)
       }
       setProgressByKey((prev) => {
         if (!(id in prev)) return prev
@@ -168,20 +259,11 @@ export function useCloudSave(options) {
         return next
       })
       flight.settle(id, ok)
-      setSavedIds(new Set(flight.savedIds))
-      setSavingIds(new Set(flight.savingIds))
+      emitStore()
     }
-  }, [onAssetSaved, t])
+  }, [t])
 
-  useEffect(() => {
-    if (!toast || toastPaused) return undefined
-    const timer = setTimeout(() => {
-      setToast(null)
-      setToastPaused(false)
-    }, CLOUD_NOTICE_MS)
-    return () => { clearTimeout(timer) }
-  }, [toast, toastPaused])
-
+  const { savedIds, savingIds, progressByKey, toast } = snapshot
   const notice = toast?.text ?? ''
   return { savedIds, savingIds, progressByKey, notice, toast, dismissToast, pauseToast, resumeToast, save, cancel }
 }

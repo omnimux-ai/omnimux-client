@@ -111,5 +111,12 @@ describe('Reference navigation', () => {
     const characterHint = buildReferenceNavigationHint('- [资产]: @角色/林晓')
     assert.match(characterHint, /@角色\/林晓/)
     assert.doesNotMatch(characterHint, /video_analyze/)
+
+    assert.deepEqual(extractVirtualReferences('参考模板 @materials/templates/tpl-demo-01.tpl。'), [
+      '@materials/templates/tpl-demo-01.tpl',
+    ])
+    const templateHint = buildReferenceNavigationHint('- [模板]: @materials/templates/tpl-demo-01.tpl')
+    assert.match(templateHint, /@materials\/templates\/tpl-demo-01\.tpl/)
+    assert.doesNotMatch(templateHint, /video_analyze/)
   })
 })

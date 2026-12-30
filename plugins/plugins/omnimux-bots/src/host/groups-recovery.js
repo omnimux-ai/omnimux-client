@@ -5,11 +5,15 @@ import { BotError } from './state.js'
 import { recoverInvitation } from './room-recovery.js'
 import { invitationId } from './room-posts.js'
 import {
+  PARTIAL_PREVIEW_MAX,
   TERMINAL_STATUSES,
   assertWritable,
+  classifyGroupStop,
   groupBook,
+  parseBotText,
   pickRoom,
   resolveMemberBot,
+  sanitizeSingleLine,
 } from './groups-helpers.js'
 
 export function createGroupRecovery({
@@ -76,16 +80,26 @@ export function createGroupRecovery({
     })
   }
 
-  function stopGroupWorks(roomId, botIds, reason, by, workId) {
+  function stopGroupWorks(roomId, botIds, reason, by, workId, stopMeta) {
     if (!writableCoordDb()) return
     const db = coordDb()
     const works = workId
       ? [db.getWork(workId)]
       : db.listWorks({ roomId, kind: 'room_work', activeOnly: true, limit: -1 })
+    const { stopCause, stopReason } = classifyGroupStop({
+      stoppedByRequest: by === 'user',
+      error: reason,
+    })
+    const resultMeta = {
+      stopCause: stopMeta?.stopCause ?? stopCause,
+      stopReason: stopMeta?.stopReason ?? stopReason,
+      ...(stopMeta?.partialPreview ? { partialPreview: stopMeta.partialPreview } : {}),
+    }
+    const stopBy = resultMeta.stopCause === 'user' ? 'user' : 'system'
     for (const work of works) {
       if (work?.kind !== 'room_work' || work.originKind !== 'group' || work.roomId !== roomId || !botIds.includes(work.botId) ||
           TERMINAL_STATUSES.has(work.status)) continue
-      const result = db.stopWork(work.workId, { reason, by })
+      const result = db.stopWork(work.workId, { reason: resultMeta.stopReason, by: stopBy, resultMeta })
       for (const id of result.wokenParents) {
         const parent = db.getWork(id)
         if (parent?.originKind === 'group') void scheduleGroupParentWake(id)
@@ -107,17 +121,27 @@ export function createGroupRecovery({
       }
     }
     let settlement
+    let partialPreview = ''
     if (active) {
+      const waiter = sessionWaiters.get(active.sessionId)
+      const partialText = waiter?.jobs?.partialText?.() || waiter?.chunks?.join('') || ''
+      const partialParsed = parseBotText(partialText)
+      partialPreview = partialParsed.passed ? '' : sanitizeSingleLine(partialParsed.text || partialText, PARTIAL_PREVIEW_MAX)
       active.abortController?.abort?.()
       sessionWaiters.delete(active.sessionId)
       if (active.settle) {
-        settlement = active.settle({ status: 'stopped', error: reason, stoppedByRequest: true })
+        settlement = active.settle({
+          status: 'stopped',
+          error: reason,
+          stoppedByRequest: true,
+          ...(partialText ? { partialText } : {}),
+        })
       } else {
         activeSpeakers.delete(key)
       }
     }
     // A rejected ledger write must not leave an already delivered turn running.
-    const stopWorks = async () => stopGroupWorks(roomId, [botId], reason, by)
+    const stopWorks = async () => stopGroupWorks(roomId, [botId], reason, by, undefined, partialPreview ? { partialPreview } : undefined)
 
     const current = findRoom(getState(), roomId)?.sessions?.[botId]
     const sessions = new Set([active?.sessionId, current].filter(Boolean))
