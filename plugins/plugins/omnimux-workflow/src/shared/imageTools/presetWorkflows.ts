@@ -5,9 +5,11 @@
  */
 
 import { snapAspectRatioToModel } from './catalogResolver.ts';
+import { IMAGE_TOOL_DEFAULT_WIDTH } from './derivedNodeLayout.ts';
 import type { ResolvedImageEditModel } from './types.ts';
 
 export type PresetWorkflowGroup = 'nine_grid' | 'portrait' | 'panorama';
+export type PortraitIntensity = 'light' | 'natural' | 'hd';
 
 export interface PresetWorkflowSpec {
   id: string;
@@ -15,6 +17,55 @@ export interface PresetWorkflowSpec {
   labelKey: string;
   preferredAspectRatio: string;
   prompt: string;
+}
+
+export interface PresetNodeMeta {
+  presetId: string;
+  presetGroup: PresetWorkflowGroup;
+  presetLabelKey: string;
+  defaultPrompt: string;
+  portraitIntensity?: PortraitIntensity;
+  preferredAspectRatio?: string;
+  aspectRatioSnappedFrom?: string;
+}
+
+export const PORTRAIT_INTENSITY_LEVELS: readonly PortraitIntensity[] = Object.freeze([
+  'light',
+  'natural',
+  'hd',
+]);
+
+const PORTRAIT_INTENSITY_CLAUSES: Readonly<Record<PortraitIntensity, string>> = Object.freeze({
+  light: '【质感强度：轻度】仅做轻微肤色均匀与自然降噪，最大程度保留原始皮肤纹理与微瑕真实感。',
+  natural: '【质感强度：自然】均衡优化皮肤肌理、发丝细节与柔和光影，呈现干净通透的自然人像质感。',
+  hd: '【质感强度：高清】强化毛孔级真实肌理、眉眼锐度与发丝层次，搭配精致影棚级质感表现。',
+});
+
+export function buildPortraitPresetPrompt(
+  basePrompt: string,
+  intensity: PortraitIntensity = 'natural',
+): string {
+  const clause = PORTRAIT_INTENSITY_CLAUSES[intensity] ?? PORTRAIT_INTENSITY_CLAUSES.natural;
+  const trimmed = basePrompt.trim();
+  return trimmed ? `${clause} ${trimmed}` : clause;
+}
+
+export function resolvePresetNodeDimensions(
+  preferredAspectRatio: string,
+  baseWidth: number = IMAGE_TOOL_DEFAULT_WIDTH,
+): { width: number; height: number } {
+  const parts = preferredAspectRatio.split(':');
+  const rw = parts.length === 2 ? Number(parts[0]) : NaN;
+  const rh = parts.length === 2 ? Number(parts[1]) : NaN;
+  if (!Number.isFinite(rw) || !Number.isFinite(rh) || rw <= 0 || rh <= 0) {
+    return { width: baseWidth, height: baseWidth };
+  }
+  const ratio = rw / rh;
+  if (ratio >= 2) {
+    const width = Math.max(baseWidth, 420);
+    return { width, height: Math.round(width / ratio) };
+  }
+  return { width: baseWidth, height: Math.round(baseWidth / ratio) };
 }
 
 export const PRESET_WORKFLOWS: readonly PresetWorkflowSpec[] = Object.freeze([
@@ -115,14 +166,48 @@ export function listPresetWorkflowsByGroup(group: PresetWorkflowGroup): PresetWo
   return PRESET_WORKFLOWS.filter((item) => item.group === group);
 }
 
+export interface ResolvedPresetLaunchConfig {
+  prompt: string;
+  aspectRatio?: string;
+  preferredAspectRatio: string;
+  aspectRatioSnappedFrom?: string;
+  nodeWidth: number;
+  nodeHeight: number;
+  origin: string;
+  presetMeta: PresetNodeMeta;
+}
+
 export function resolvePresetLaunchConfig(
   preset: PresetWorkflowSpec,
   model: ResolvedImageEditModel,
-): { prompt: string; aspectRatio?: string; origin: string } {
+): ResolvedPresetLaunchConfig {
   const aspectRatio = snapAspectRatioToModel(preset.preferredAspectRatio, model.aspectRatioOptions);
+  const snappedFrom = aspectRatio && aspectRatio !== preset.preferredAspectRatio
+    ? preset.preferredAspectRatio
+    : undefined;
+  const isPortrait = preset.group === 'portrait';
+  const portraitIntensity: PortraitIntensity | undefined = isPortrait ? 'natural' : undefined;
+  const prompt = isPortrait
+    ? buildPortraitPresetPrompt(preset.prompt, 'natural')
+    : preset.prompt;
+  const dims = resolvePresetNodeDimensions(preset.preferredAspectRatio);
+  const presetMeta: PresetNodeMeta = {
+    presetId: preset.id,
+    presetGroup: preset.group,
+    presetLabelKey: preset.labelKey,
+    defaultPrompt: preset.prompt,
+    ...(portraitIntensity ? { portraitIntensity } : {}),
+    preferredAspectRatio: preset.preferredAspectRatio,
+    ...(snappedFrom ? { aspectRatioSnappedFrom: snappedFrom } : {}),
+  };
   return {
-    prompt: preset.prompt,
+    prompt,
     ...(aspectRatio ? { aspectRatio } : {}),
+    preferredAspectRatio: preset.preferredAspectRatio,
+    ...(snappedFrom ? { aspectRatioSnappedFrom: snappedFrom } : {}),
+    nodeWidth: dims.width,
+    nodeHeight: dims.height,
     origin: `image_preset_${preset.id}`,
+    presetMeta,
   };
 }

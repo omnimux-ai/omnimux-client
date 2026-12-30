@@ -167,6 +167,7 @@ import './specialPanels/registerImageSpecialPanels';
 import '../../VideoTools/VideoReversePromptConfigPanel';
 import '../../VideoTools/VideoElementReplaceOriginPanel';
 import '../../VideoTools/VideoReshootOriginPanel';
+import { PresetSkillChipBar, readPresetNodeMeta } from './PresetSkillChipBar';
 
 export { resolveConfigPanelShellWidth };
 
@@ -1862,6 +1863,21 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
             </div>
           ) : null}
         </div>
+
+        {(() => {
+          const presetMeta = readPresetNodeMeta(nodeData);
+          if (!presetMeta) return null;
+          const actualAspectRatio = imageEffectiveParams?.aspectRatio
+            ?? (typeof nodeData.params?.aspectRatio === 'string' ? nodeData.params.aspectRatio : undefined);
+          return (
+            <PresetSkillChipBar
+              presetMeta={presetMeta}
+              actualAspectRatio={actualAspectRatio}
+              execBusy={execBusy}
+              onUpdateNodeData={onUpdateNodeData}
+            />
+          );
+        })()}
 
         <PromptTokenEditor
           ref={promptEditorRef}
