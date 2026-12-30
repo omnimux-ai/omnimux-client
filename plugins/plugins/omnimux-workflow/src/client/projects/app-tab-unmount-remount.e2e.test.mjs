@@ -74,7 +74,7 @@ describe('AppTab unmount and remount recovery (keepMounted: false)', () => {
         required: [],
       },
       fieldMappings: {
-        refImage: { widget: 'image-upload' },
+        refImage: { widget: 'media-uploader' },
       },
     }
 
@@ -91,17 +91,16 @@ describe('AppTab unmount and remount recovery (keepMounted: false)', () => {
         jsx: 'automatic',
         external: ['react', 'react-dom', 'react/jsx-runtime', 'dsh-ui-kit'],
       })
-      const { AppTab, clearAppFormDraftCacheForTests, writeCachedTasks } = await import(pathToFileURL(outFile).href)
+      const { AppTab, clearAppFormDraftCacheForTests, patchTaskRecordForApp, writeCachedTasks } = await import(pathToFileURL(outFile).href)
       clearAppFormDraftCacheForTests()
 
       writeCachedTasks('app-remount-check', [
         {
           taskId: 'task-persisted-1',
           appId: 'app-remount-check',
-          status: 'completed',
+          status: 'running',
           createdAt: '2026-12-30T10:00:00.000Z',
           updatedAt: '2026-12-30T10:00:05.000Z',
-          outputs: { mediaUrl: 'https://example.test/out.png' },
         },
       ])
 
@@ -122,24 +121,33 @@ describe('AppTab unmount and remount recovery (keepMounted: false)', () => {
         promptInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
       })
 
-      // Trigger file input upload to ensure Object URLs are created and revoked on unmount.
+      // Click the refImage upload trigger first so handleOpenUpload sets uploadTargetKeyRef.
+      const uploadTrigger = host.querySelector('.omx-apptab-uploader, [aria-label="本地上传"]')
+      assert.ok(uploadTrigger, 'upload trigger must exist')
       const fileInput = host.querySelector('input[type="file"]')
-      if (fileInput) {
+      assert.ok(fileInput, 'hidden file input must exist')
+      const origClick = fileInput.click
+      fileInput.click = () => {}
+      try {
+        await act(async () => {
+          uploadTrigger.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+        })
         await act(async () => {
           const fakeFile = new dom.window.File(['img'], 'sample.png', { type: 'image/png' })
           Object.defineProperty(fileInput, 'files', { value: [fakeFile], configurable: true })
           fileInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
         })
+      } finally {
+        fileInput.click = origClick
       }
+      assert.equal(urlCounter, 1, 'upload must create one Object URL')
 
       // Unmount (simulating keepMounted: false tab switch away).
       await act(async () => {
         root.unmount()
       })
       root = null
-      if (urlCounter > 0) {
-        assert.ok(revokedUrls.length >= urlCounter, 'all created object URLs must be revoked on unmount')
-      }
+      assert.deepEqual(revokedUrls, ['blob:https://example.test/mock-1'], 'all created object URLs must be revoked on unmount')
 
       // Remount same tabId (simulating switching back).
       root = createRoot(host)
@@ -150,6 +158,18 @@ describe('AppTab unmount and remount recovery (keepMounted: false)', () => {
       assert.match(host.textContent || '', /任务记录 \(1\)/)
       const restoredPrompt = host.querySelector('textarea, input[type="text"]')
       assert.equal(restoredPrompt?.value, 'survives hidden unmount')
+
+      // Simulate an older unmounted poller completing the task; remounted AppTab must refresh reactively.
+      await act(async () => {
+        patchTaskRecordForApp({
+          targetAppId: 'app-remount-check',
+          currentAppId: 'app-remount-check',
+          isMounted: false,
+          taskId: 'task-persisted-1',
+          patch: { status: 'completed', outputs: { mediaUrl: 'https://example.test/out.png' } },
+        })
+      })
+      assert.match(host.textContent || '', /生成成功/)
     } finally {
       if (root) {
         await act(async () => { root.unmount() })

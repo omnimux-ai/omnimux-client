@@ -19,7 +19,7 @@ Tracking issue: #1577
 
 - 决策级别：L2-Heavy
 - 决策类型：contract
-- 决策边界：改变 `plugins/packages/client-shared` 共享注册器 `registerNativeWorkbenchTab` 的 `keepMounted` 默认语义（跨 10 个插件包共 12 个标签页），不可改动 `app/deepseek-harness/` 子模块，并须确保进行中的视频交互导出不因切页被取消。
+- 决策边界：改变 `plugins/packages/client-shared` 共享注册器 `registerNativeWorkbenchTab` 的 `keepMounted` 默认语义（跨 9 个插件包共 12 个标签页），不可改动 `app/deepseek-harness/` 子模块，并须确保进行中的视频交互导出与资产云端保存不因切页被取消。
 
 ### 对标 1：DSH `ui-sidebar-right` 原生标签保活契约
 
@@ -48,7 +48,7 @@ Tracking issue: #1577
 | 方案 | 核心收益 | 代价与风险 | 反例与失效边界 | 结论 |
 | --- | --- | --- | --- | --- |
 | 方案 A（维持默认 `keepMounted: true`，逐个插件补 `keepMounted: false`） | 改动表面看起来局部、旧单测无需更新 | 新增插件标签仍会默认常驻内存，持续回退资源占用目标 | 后续新增任意插件忘记显式传 `false` 即重新造成多页常驻内存泄漏 | 放弃 |
-| 方案 B（默认改为 `keepMounted: false`，仅对确需保活的 `omnimux-clip:studio` 显式传 `keepMounted: true`） | 与宿主 `ui-sidebar-right` 及 VS Code 语义完全对齐，新增插件默认节省资源，11 个现有插件页即刻卸载释放 | 必须核验其余 11 个标签卸载与重挂载恢复安全性，并更新共享契约文档与单测 | `omnimux-clip:studio` 交互式导出会在卸载时触发 `cancel()`（已显式 `keepMounted: true` 保护）；`omnimux-workflow:app` 卸载时依赖标量草稿缓存与 `localStorage` 任务记录恢复（须回归验证） | 采用 |
+| 方案 B（默认改为 `keepMounted: false`，仅对确需保活的 `omnimux-clip:studio` 显式传 `keepMounted: true`，并将 `omnimux-assets:library` 云端保存上提到模块级存储） | 与宿主 `ui-sidebar-right` 及 VS Code 语义完全对齐，新增插件默认节省资源，11 个现有插件页即刻卸载释放，进行中的云端保存不随切页中断 | 必须核验其余标签卸载与重挂载恢复安全性，并更新共享契约文档与单测 | `omnimux-clip:studio` 交互式导出会在卸载时触发 `cancel()`（已显式 `keepMounted: true` 保护）；`omnimux-assets:library` 原 `useCloudSave` 在卸载时中断保存（已上提到模块级存储保护）；`omnimux-workflow:app` 依赖标量草稿缓存、`localStorage` 任务记录与 `omnimux-app-tasks-updated` 事件刷新；`omnimux-social:hub` 交互式扫码/设备登录弹窗在切页卸载时停止客户端轮询（内测标签可接受边界，重开后需重新查看） | 采用 |
 
 ### 证伪条件与最小验证
 

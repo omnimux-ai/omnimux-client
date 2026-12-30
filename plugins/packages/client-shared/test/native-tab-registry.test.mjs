@@ -311,7 +311,7 @@ test('registerNativeWorkbenchTab defaults keepMounted to false, honors explicit 
     registerNativeWorkbenchTab(ctx, {
       id: 'omnimux-test:default',
       title: 'Default',
-      component: () => null,
+      component: (props) => React.createElement('div', null, `${props.tab.title}:${props.tab.meta?.projectId}`),
     })
     registerNativeWorkbenchTab(ctx, {
       id: 'omnimux-test:explicit-false',
@@ -323,7 +323,7 @@ test('registerNativeWorkbenchTab defaults keepMounted to false, honors explicit 
       id: 'omnimux-test:explicit-true',
       title: 'Explicit True',
       keepMounted: true,
-      component: (props) => React.createElement('div', null, `${props.tab.title}:${props.tab.meta?.projectId}`),
+      component: () => null,
     })
 
     assert.equal(types[0].keepMounted, false)
@@ -333,11 +333,11 @@ test('registerNativeWorkbenchTab defaults keepMounted to false, honors explicit 
     overlay.syncFromNavigation('tab-persist-1', { revision: 1, params: { meta: { projectId: 'p-1' } } }, controller.signal)
     overlay.updateTab('tab-persist-1', { title: 'Saved Title', meta: { projectId: 'p-2' } })
 
-    const bodySlot = slots.find((s) => s.opts.name === 'sidebar.right.pane.tab' && s.opts.key === 'omnimux-tab:omnimux-test:explicit-true')
+    const bodySlot = slots.find((s) => s.opts.name === 'sidebar.right.pane.tab' && s.opts.key === 'omnimux-tab:omnimux-test:default')
     const useTabInfo = () => ({
       tab: {
         id: 'tab-persist-1',
-        kind: 'omnimux-test:explicit-true',
+        kind: 'omnimux-test:default',
         title: 'Fallback',
         visible: true,
         navigation: { revision: 1, params: { meta: { projectId: 'p-1' } } },
