@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  BRAND_STRATEGY_MODULE_KEYS,
+  assertKnownBrandStrategyKeys,
   emptyBrandStrategy,
+  fillEmptyBrandStrategy,
   isDigitalProduct,
   isPlainStrategy,
+  mergeBrandStrategy,
   normalizeBrandStrategy,
+  summarizeBrandStrategy,
 } from './brand-strategy.js'
 import { ProductsError } from './errors.js'
 
@@ -180,5 +185,105 @@ describe('brand-strategy · a report the model namespaced', () => {
     assert.deepEqual(out.market_and_competition.customer_segments, [
       { name: 'AI 应用开发者', percentage: 60 },
     ])
+  })
+})
+
+describe('brand-strategy · strict key check, partial merge, and summary', () => {
+  it('rejects unknown top-level module keys and lists valid module names', () => {
+    assert.doesNotThrow(() => assertKnownBrandStrategyKeys(null))
+    assert.doesNotThrow(() => assertKnownBrandStrategyKeys({ brand_basic_info: { product: { name: 'A' } } }))
+    assert.throws(
+      () => assertKnownBrandStrategyKeys({ bogus_module: { a: 1 } }),
+      (error) => (
+        error instanceof ProductsError
+        && error.code === 'brand-strategy-invalid'
+        && error.message.includes('bogus_module')
+        && BRAND_STRATEGY_MODULE_KEYS.every((k) => error.message.includes(k))
+      ),
+    )
+  })
+
+  it('partially merges modules without wiping untouched modules and clears on null', () => {
+    const merged = mergeBrandStrategy(BARE, {
+      brand_basic_info: { product: { category: '多模态平台' } },
+      tone_and_voice: { dos: ['先给结论'] },
+    })
+    assert.equal(merged.brand_basic_info.company.name, 'MiniMax')
+    assert.equal(merged.brand_basic_info.product.name, 'MiniMax 开放平台')
+    assert.equal(merged.brand_basic_info.product.category, '多模态平台')
+    assert.deepEqual(merged.tone_and_voice.dos, ['先给结论'])
+    assert.deepEqual(merged.tone_and_voice.donts, ['夸大效果'])
+    assert.equal(merged.mission_and_positioning.mission, '让智能触手可及')
+    assert.equal(mergeBrandStrategy(BARE, null), null)
+  })
+
+  it('summarizes presence and non-empty module names compactly', () => {
+    assert.deepEqual(summarizeBrandStrategy(null), {
+      has_brand_strategy: false,
+      brand_strategy_modules: [],
+    })
+    const partial = {
+      brand_basic_info: { product: { name: 'OmniMux' } },
+      mission_and_positioning: { mission: '人人可创作' },
+    }
+    assert.deepEqual(summarizeBrandStrategy(partial), {
+      has_brand_strategy: true,
+      brand_strategy_modules: ['brand_basic_info', 'mission_and_positioning'],
+    })
+  })
+
+  it('rejects wrapper-masked unknown top-level keys and malformed module container types', () => {
+    assert.throws(
+      () => assertKnownBrandStrategyKeys({
+        bogus_top_level: 123,
+        brand_strategy: { brand_basic_info: { product: { name: 'A' } } },
+      }),
+      (error) => error instanceof ProductsError && error.code === 'brand-strategy-invalid' && error.message.includes('bogus_top_level'),
+    )
+    assert.throws(
+      () => assertKnownBrandStrategyKeys({
+        typo_key: { brand_basic_info: { product: { name: 'A' } } },
+      }),
+      (error) => error instanceof ProductsError && error.code === 'brand-strategy-invalid' && error.message.includes('typo_key'),
+    )
+    assert.throws(
+      () => assertKnownBrandStrategyKeys({ brand_basic_info: 'bad' }),
+      (error) => error instanceof ProductsError && error.code === 'brand-strategy-invalid',
+    )
+    assert.throws(
+      () => assertKnownBrandStrategyKeys({ content_angles: {} }),
+      (error) => error instanceof ProductsError && error.code === 'brand-strategy-invalid',
+    )
+    assert.throws(
+      () => assertKnownBrandStrategyKeys({ brand_basic_info: { company: 'bad' } }),
+      (error) => error instanceof ProductsError && error.code === 'brand-strategy-invalid',
+    )
+  })
+
+  it('fillEmptyBrandStrategy preserves populated fields when incoming draft has materialized empty defaults', () => {
+    const base = normalizeBrandStrategy({
+      ...report(),
+      market_and_competition: {
+        customer_segments: [{ name: 'AI 应用开发者', percentage: 60 }],
+        competitors: [],
+      },
+    })
+    const partialDraft = normalizeBrandStrategy({
+      brand_basic_info: { company: { name: 'ParsedCo', locale: 'en' } },
+      mission_and_positioning: { mission: 'Parsed mission' },
+      market_and_competition: { competitors: [{ name: 'NewRival', website: 'https://newrival.example.com' }] },
+    })
+    const filled = fillEmptyBrandStrategy(base, partialDraft)
+    assert.equal(filled.brand_basic_info.company.name, 'MiniMax')
+    assert.equal(filled.brand_basic_info.company.locale, 'cn')
+    assert.equal(filled.brand_basic_info.product.name, 'MiniMax 开放平台')
+    assert.equal(filled.content_angles.length, 1)
+    assert.deepEqual(filled.tone_and_voice.dos, ['用数据说话'])
+    assert.equal(filled.mission_and_positioning.mission, '让智能触手可及')
+    assert.deepEqual(filled.mission_and_positioning.differentiation, ['性价比'])
+    assert.equal(filled.market_and_competition.customer_segments.length, 1)
+    // Incoming fills only what was empty in base
+    assert.equal(filled.market_and_competition.competitors.length, 1)
+    assert.equal(filled.market_and_competition.competitors[0].name, 'NewRival')
   })
 })

@@ -24,7 +24,7 @@ import {
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, resolve, sep } from 'node:path'
 import { atomicWriteFileSync } from '../lib/host-kit.js'
-import { emptyBrandStrategy, isDigitalProduct, isPlainStrategy, normalizeBrandStrategy } from './brand-strategy.js'
+import { emptyBrandStrategy, isDigitalProduct, isPlainStrategy, normalizeBrandStrategy, summarizeBrandStrategy } from './brand-strategy.js'
 import { ProductsError } from './errors.js'
 import {
   TEXT_FILE_MAX_BYTES,
@@ -797,6 +797,7 @@ function normalizeMedia(media, fs, opts = {}) {
 function viewOf(product, fs, getAssetLibrary) {
   const visibleMedia = []
   const linkedAssets = []
+  const missingMedia = []
   let missingAssetCount = 0
   let missingLocalCount = 0
 
@@ -818,12 +819,24 @@ function viewOf(product, fs, getAssetLibrary) {
         })
       } else {
         missingAssetCount += 1
+        missingMedia.push({
+          id: row.id,
+          source: 'asset-ref',
+          status: resolved.status,
+          original_name: str(row.original_name) || str(resolved.refMeta?.asset_name) || row.asset_ref.asset_id,
+          asset_ref: { ...row.asset_ref },
+        })
       }
       continue
     }
     const live = localMediaView(row.real_path, fs, row.original_name)
     if (!live) {
       missingLocalCount += 1
+      missingMedia.push({
+        id: row.id,
+        source: 'managed',
+        original_name: str(row.original_name) || basename(str(row.real_path)) || row.id,
+      })
       continue
     }
     visibleMedia.push({
@@ -853,6 +866,7 @@ function viewOf(product, fs, getAssetLibrary) {
     cover_media_id: cover ? cover.id : null,
     cover,
     missing_media_count: missingLocalCount + missingAssetCount,
+    missing_media: missingMedia,
     brand_strategy: cloneStrategy(product.brand_strategy),
     cite: citeOf(product.name),
   }
@@ -908,6 +922,21 @@ export function listViewOf(view) {
     created_at: view.created_at,
     updated_at: view.updated_at,
     cite: view.cite,
+  }
+}
+
+/**
+ * Compact Agent tool list/search projection: omits full `brand_strategy` blobs
+ * to avoid bloating context across large catalogs; callers fetch full strategy
+ * via `products_get`. UI HTTP `/state` continues using `listViewOf`.
+ * @param {ReturnType<typeof viewOf>} view
+ */
+export function toolListViewOf(view) {
+  const base = listViewOf(view)
+  const { brand_strategy: _omitStrategy, ...compact } = base
+  return {
+    ...compact,
+    ...summarizeBrandStrategy(view.brand_strategy),
   }
 }
 
@@ -1067,7 +1096,17 @@ export function createLibraryStore(opts = {}) {
 
   function list(filter = {}) {
     const query = str(filter.query).trim().toLowerCase()
+    const rawKind = str(filter.kind).trim()
+    const rawStatus = str(filter.status).trim()
+    if (rawKind && !KIND_SET.has(rawKind)) {
+      throw new ProductsError('kind-invalid', `unknown product kind "${rawKind}"; expected one of: ${PRODUCT_KINDS.join(', ')}`)
+    }
+    if (rawStatus && !STATUS_SET.has(rawStatus)) {
+      throw new ProductsError('status-invalid', `unknown product status "${rawStatus}"; expected one of: ${PRODUCT_STATUSES.join(', ')}`)
+    }
     let rows = state.products.map((product) => viewOf(product, fs, getAssetLibrary))
+    if (rawKind) rows = rows.filter((row) => row.kind === rawKind)
+    if (rawStatus) rows = rows.filter((row) => row.status === rawStatus)
     if (query) {
       rows = rows.filter((row) => {
         const linkedNames = (row.linked_assets || []).map((a) => `${a.asset_name || ''}\n${a.asset_cite || ''}`).join('\n')
@@ -1111,17 +1150,21 @@ export function createLibraryStore(opts = {}) {
     return { key, fromVirtualRef: false }
   }
 
-  /**
-   * Raw persisted product record (retains missing refs).
-   * @param {string} idOrHandle
-   */
-  function get(idOrHandle) {
+  function findProductIndex(idOrHandle) {
     const { key, fromVirtualRef } = normalizeProductLookupKey(idOrHandle)
-    const found = state.products.find((product) => (
+    return state.products.findIndex((product) => (
       product.id === key
       || product.handle === key
       || (fromVirtualRef && product.name === key)
     ))
+  }
+
+  /**
+   * @param {string} idOrHandle
+   */
+  function get(idOrHandle) {
+    const index = findProductIndex(idOrHandle)
+    const found = index >= 0 ? state.products[index] : undefined
     return found
       ? {
           ...found,
@@ -1254,7 +1297,8 @@ export function createLibraryStore(opts = {}) {
   }
 
   function update(idOrHandle, patch) {
-    const found = state.products.find((product) => product.id === idOrHandle || product.handle === idOrHandle)
+    const index = findProductIndex(idOrHandle)
+    const found = index >= 0 ? state.products[index] : undefined
     if (!found) throw new ProductsError('product-not-found', 'product not found')
     const existingAssetRefKeys = new Set(
       found.media
@@ -1326,7 +1370,7 @@ export function createLibraryStore(opts = {}) {
    * @param {string} idOrHandle
    */
   function remove(idOrHandle) {
-    const index = state.products.findIndex((product) => product.id === idOrHandle || product.handle === idOrHandle)
+    const index = findProductIndex(idOrHandle)
     if (index < 0) throw new ProductsError('product-not-found', 'product not found')
     state.products.splice(index, 1)
     state.revision += 1
@@ -1621,12 +1665,8 @@ export function createLibraryStore(opts = {}) {
   }
 
   function getRaw(idOrHandle) {
-    const { key, fromVirtualRef } = normalizeProductLookupKey(idOrHandle)
-    const found = state.products.find((product) => (
-      product.id === key
-      || product.handle === key
-      || (fromVirtualRef && product.name === key)
-    ))
+    const index = findProductIndex(idOrHandle)
+    const found = index >= 0 ? state.products[index] : undefined
     return found ? structuredClone(found) : null
   }
 

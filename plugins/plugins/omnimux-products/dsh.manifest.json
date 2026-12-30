@@ -59,6 +59,13 @@
         "requiresAuth": false
       },
       {
+        "name": "products_import_from_link",
+        "summary": "解析落地页链接提取卖点、品牌战略与双端首屏/商品图（默认草稿，支持建档/更新/失败重试）",
+        "category": "ecommerce",
+        "isWriteOperation": true,
+        "requiresAuth": false
+      },
+      {
         "name": "products_delete",
         "summary": "删除指定商品记录（破坏性操作需 confirm=true，不删除磁盘原文件）",
         "category": "ecommerce",

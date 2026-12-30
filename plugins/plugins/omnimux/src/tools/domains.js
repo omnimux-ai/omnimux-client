@@ -65,6 +65,7 @@ export const MANAGED_DOMAIN_RULES = Object.freeze({
       'products_search',
       'products_get',
       'products_read_media',
+      'products_import_from_link',
       'products_create',
       'products_update',
       'products_delete',
@@ -251,7 +252,7 @@ export const MANAGED_DOMAIN_RULES = Object.freeze({
 
 /** @type {Readonly<Record<string, string>>} */
 export const DOMAIN_CATALOG_SUMMARIES = Object.freeze({
-  products: 'Product catalog CRUD & specs (`products_*`)',
+  products: 'Product catalog CRUD, URL auto-import & screenshots (`products_*`)',
   assets: 'Reusable characters, scenes, voices & media assets (`assets_*`)',
   inspiration: 'Viral references, rival accounts, creative templates & marketing presets (`inspiration_*`, `omnimux_inspiration_*`)',
   workflow: 'Visual Canvas DAG, nodes, execution & 3D Director (`workflow_*`, `canvas_*_table_node`)',
