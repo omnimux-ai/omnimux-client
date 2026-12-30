@@ -59,6 +59,16 @@ export const SubjectLibraryView: React.FC<SubjectLibraryViewProps> = ({
       case 'character': return t('assets.tag.character') || defaultLabel;
       case 'scene': return t('assets.tag.scene') || defaultLabel;
       case 'prop': return t('assets.tag.prop') || defaultLabel;
+      case 'material': return isEn ? 'Elements' : defaultLabel;
+      case 'style': return isEn ? 'Styles' : defaultLabel;
+      case 'audio': return isEn ? 'Audio' : defaultLabel;
+      case 'costume': return isEn ? 'Outfits' : defaultLabel;
+      case 'pose': return isEn ? 'Poses' : defaultLabel;
+      case 'accessory': return isEn ? 'Accessories' : defaultLabel;
+      case 'furniture': return isEn ? 'Furniture' : defaultLabel;
+      case 'animal': return isEn ? 'Animals' : defaultLabel;
+      case 'lighting': return isEn ? 'Lighting' : defaultLabel;
+      case 'knowledge': return isEn ? 'Prompts' : defaultLabel;
       default: return defaultLabel;
     }
   };

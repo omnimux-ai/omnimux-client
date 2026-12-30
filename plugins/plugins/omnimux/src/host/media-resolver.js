@@ -283,7 +283,12 @@ export function createMediaResolver() {
       return { ok: false, reason: 'invalid-ref', message: 'media reference must be a non-empty string' }
     }
     const raw = rawRefOrPath.trim()
-    const classified = classifyVirtualReference(raw, { homeDir: homedir() })
+    const assetProvider = providers.get('library-file')
+    const categories = typeof assetProvider?.listCategories === 'function' ? assetProvider.listCategories() : []
+    const classified = classifyVirtualReference(raw, {
+      homeDir: homedir(),
+      ...(Array.isArray(categories) && categories.length > 0 ? { categories } : {}),
+    })
 
     function normalizeProviderResult(scope, res) {
       if (!res?.ok) return res
@@ -321,30 +326,6 @@ export function createMediaResolver() {
         }
       }
       return normalizeProviderResult(scope, res)
-    }
-
-    if (
-      classified.kind === null
-      && raw.startsWith('@')
-      && raw.includes('/')
-      && !raw.startsWith('@inspiration/')
-      && !raw.startsWith('@product/')
-      && !raw.startsWith('@products/')
-      && !raw.startsWith('@产品/')
-      && !raw.startsWith('@materials/')
-    ) {
-      const assetProvider = providers.get('library-file')
-      if (assetProvider && typeof assetProvider.resolveRef === 'function') {
-        const res = await assetProvider.resolveRef(raw, auth, signal)
-        if (res?.ok) return normalizeProviderResult('library-file', res)
-        if (res && res.reason !== 'invalid-ref') {
-          return {
-            ok: false,
-            reason: res.reason || 'not-found',
-            message: res.message || 'Failed to resolve asset media reference.',
-          }
-        }
-      }
     }
 
     const candidatePath = classified.kind === 'local-path' ? classified.localPath : raw

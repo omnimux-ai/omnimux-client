@@ -231,11 +231,12 @@ export function projectLibraryMediaItems(assets = [], {
     const compatibleFiles = files.filter((file) => file?.id && isCompatibleFileForMediaKind(file, mediaKind))
     if (compatibleFiles.length === 0) continue
 
+    const RESERVED_SOURCE_IDS = new Set(['constructor', 'prototype', '__proto__', 'tostring', 'valueof', 'hasownproperty'])
     const rawType = typeof asset.type === 'string' ? asset.type.trim() : ''
-    const source = rawType && (ASSET_LIBRARY_CATEGORIES.includes(rawType) || /^cat_[a-z0-9]{4,32}$/.test(rawType) || /^[a-z][a-z0-9_-]{0,63}$/.test(rawType))
+    const source = rawType && !RESERVED_SOURCE_IDS.has(rawType) && (ASSET_LIBRARY_CATEGORIES.includes(rawType) || /^cat_[a-z0-9]{4,32}$/.test(rawType) || /^[a-z][a-z0-9_-]{0,63}$/.test(rawType))
       ? rawType
       : 'custom'
-    const badgeLabel = categoryLabels[source] || categoryLabels.custom || source
+    const badgeLabel = (Object.hasOwn(categoryLabels, source) && categoryLabels[source]) || categoryLabels.custom || source
     const tags = Array.isArray(asset.tags) ? asset.tags.map((tag) => String(tag || '').trim()).filter(Boolean) : []
     const multiFiles = compatibleFiles.length > 1
 

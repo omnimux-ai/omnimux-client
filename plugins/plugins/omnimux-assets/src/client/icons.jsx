@@ -616,7 +616,9 @@ const ASSET_TYPE_ICONS = {
  * @param {{ type?: string, size?: number }} props
  */
 export function AssetTypeIcon({ type, size = 15 }) {
-  const Component = ASSET_TYPE_ICONS[type] ?? (typeof type === 'string' && type.startsWith('cat_') ? TagIcon : FileIcon)
+  const Component = (typeof type === 'string' && Object.hasOwn(ASSET_TYPE_ICONS, type))
+    ? ASSET_TYPE_ICONS[type]
+    : (typeof type === 'string' && type.startsWith('cat_') ? TagIcon : FileIcon)
   return <Component size={size} />
 }
 

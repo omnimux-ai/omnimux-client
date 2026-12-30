@@ -59,6 +59,7 @@ export const RESERVED_CATEGORY_IDS = Object.freeze(new Set([
 ]))
 export const RESERVED_CATEGORY_NAMES = Object.freeze(new Set([
   '全部', 'all', '垃圾箱', 'trash', '自定义', 'custom', '未分类', 'uncategorized',
+  'inspiration', 'product', 'products', '产品', 'asset', 'assets', 'materials',
 ]))
 
 export const CUSTOM_CATEGORY_ID_RE = /^cat_[a-z0-9]{4,32}$/
@@ -1127,7 +1128,7 @@ export function createLibraryStore(opts = {}) {
       changes.handle = handle
     }
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'type')) {
-      changes.type = normalizeStoreType(patch.type)
+      changes.type = str(patch.type).trim() === current.type ? current.type : normalizeStoreType(patch.type)
     }
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'description')) {
       changes.description = normalizeDescription(patch.description)

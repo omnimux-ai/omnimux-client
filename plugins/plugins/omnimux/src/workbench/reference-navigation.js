@@ -25,10 +25,11 @@ export { extractVirtualReferences }
  * Build the navigation block for a block of attached context.
  *
  * @param {unknown} text
+ * @param {{ categories?: Array<{ id?: string, name?: string, zh?: string }> }} [options]
  * @returns {string} the block, or '' when the text carries no unified reference
  */
-export function buildReferenceNavigationHint(text) {
-  const references = extractVirtualReferences(text)
+export function buildReferenceNavigationHint(text, options = {}) {
+  const references = extractVirtualReferences(text, options)
   if (references.length === 0) return ''
   const hasLikelyVideo = references.some((ref) => isLikelyVideoReference(ref))
   const usageLine = hasLikelyVideo
@@ -48,11 +49,12 @@ export function buildReferenceNavigationHint(text) {
  * Append the navigation block to attached-context text.
  *
  * @param {unknown} text
+ * @param {{ categories?: Array<{ id?: string, name?: string, zh?: string }> }} [options]
  * @returns {string} the original text, with the block appended when applicable
  */
-export function withReferenceNavigation(text) {
+export function withReferenceNavigation(text, options = {}) {
   if (typeof text !== 'string' || text.length === 0) return typeof text === 'string' ? text : ''
-  const hint = buildReferenceNavigationHint(text)
+  const hint = buildReferenceNavigationHint(text, options)
   if (!hint) return text
   return `${text}\n\n${hint}`
 }

@@ -575,6 +575,9 @@ describe('LibraryStore cloud-aligned and custom categories', () => {
     assert.equal(reloaded.getView(promptAsset.id)?.cite, '@提示词/开场口播')
     assert.deepEqual(reloaded.list({ type: 'vehicle' }).map((a) => a.id), [cloudAsset.id])
     assert.deepEqual(reloaded.list({ type: 'cat_deleted01' }), [])
+    const editedOffline = await reloaded.update(cloudAsset.id, { name: '赛博摩托Pro', type: 'vehicle', description: '离线编辑' })
+    assert.equal(editedOffline.type, 'vehicle')
+    assert.equal(editedOffline.name, '赛博摩托Pro')
     assert.equal(isValidDynamicCategoryId('constructor'), false)
     assert.equal(isValidDynamicCategoryId('prototype'), false)
     assert.equal(isValidDynamicCategoryId('__proto__'), false)
@@ -586,6 +589,8 @@ describe('LibraryStore cloud-aligned and custom categories', () => {
     assert.match(created.id, /^cat_[a-z0-9]{4,32}$/)
     assert.throws(() => store.addCustomCategory('客户a'), (err) => err?.code === 'category-name-conflict')
     assert.throws(() => store.addCustomCategory('全部'), (err) => err?.code === 'category-name-conflict')
+    assert.throws(() => store.addCustomCategory('产品'), (err) => err?.code === 'category-name-conflict')
+    assert.throws(() => store.addCustomCategory('inspiration'), (err) => err?.code === 'category-name-conflict')
     assert.throws(() => store.addCustomCategory('bad/name'), (err) => err?.code === 'category-name-invalid')
 
     const asset = await store.add({ name: '主形象', type: created.id })

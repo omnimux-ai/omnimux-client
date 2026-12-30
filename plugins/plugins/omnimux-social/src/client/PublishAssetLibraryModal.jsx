@@ -328,7 +328,7 @@ export function PublishAssetLibraryModal({
         : CLOUD_ASSET_CATEGORIES
       return [
         { id: 'all', label: categoryLabels.all },
-        ...catIds.map((id) => ({ id, label: categoryLabels[id] || id })),
+        ...catIds.map((id) => ({ id, label: (Object.hasOwn(categoryLabels, id) && categoryLabels[id]) || id })),
       ]
     }
     const localIds = localCategories.length > 0
@@ -336,7 +336,7 @@ export function PublishAssetLibraryModal({
       : ASSET_LIBRARY_CATEGORIES
     return [
       { id: 'all', label: categoryLabels.all },
-      ...localIds.map((id) => ({ id, label: categoryLabels[id] || id })),
+      ...localIds.map((id) => ({ id, label: (Object.hasOwn(categoryLabels, id) && categoryLabels[id]) || id })),
     ]
   }, [libraryScope, cloudFacets.categories, localCategories, categoryLabels])
 

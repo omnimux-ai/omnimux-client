@@ -37,7 +37,10 @@ const CLOUD_LABEL_OVERRIDES = Object.freeze({
   style: Object.freeze({ zh: '风格', en: 'Styles' }),
 })
 
-const RESERVED_IDS = new Set(['all', '__trash__', 'artifact', 'workspace', 'tmp'])
+const RESERVED_IDS = new Set([
+  'all', '__trash__', 'artifact', 'workspace', 'tmp',
+  'constructor', 'prototype', '__proto__', 'tostring', 'valueof', 'hasownproperty',
+])
 const DEFAULT_CLOUD_MAP = new Map(DEFAULT_CLOUD_CATEGORIES.map((row) => [row.id, row]))
 
 /**
@@ -59,7 +62,7 @@ export function mergeLocalCategories(stateCategories, cloudManifestCategories, c
     const id = typeof raw?.id === 'string' ? raw.id.trim() : ''
     if (!id || RESERVED_IDS.has(id) || id === 'knowledge' || id === 'custom' || seenCloud.has(id)) return
     seenCloud.add(id)
-    const override = CLOUD_LABEL_OVERRIDES[id]
+    const override = Object.hasOwn(CLOUD_LABEL_OVERRIDES, id) ? CLOUD_LABEL_OVERRIDES[id] : undefined
     const fallback = DEFAULT_CLOUD_MAP.get(id)
     const zh = override?.zh || String(raw?.zh || '').trim() || fallback?.zh || id
     const en = override?.en || String(raw?.en || '').trim() || fallback?.en || zh
