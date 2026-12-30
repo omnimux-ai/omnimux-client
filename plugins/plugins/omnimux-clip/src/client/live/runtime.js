@@ -3,6 +3,7 @@ import { createClipPersistence } from './persistence.js'
 import { createEditorSession } from './editor-session.js'
 import { createLiveChannel } from './live-channel.js'
 import { hydrateHostSystemMemory } from './host-memory.js'
+import { probeHostProxyCapabilities } from './host-proxy.js'
 import { createMediaHandoff } from './media-handoff.js'
 import { nativeEditorState } from './native-state.ts'
 import { runNativeCommand } from './run-command.ts'
@@ -46,6 +47,7 @@ export function createClipRuntime(window, stage) {
   }
   const mediaHandoff = createMediaHandoff({ window, session, closePortal })
   void hydrateHostSystemMemory()
+  void probeHostProxyCapabilities()
   void channel.renew()
   return {
     session,

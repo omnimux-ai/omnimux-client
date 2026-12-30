@@ -29,6 +29,7 @@ import {
   useDesktopIngestStore,
 } from "./desktop-ingest";
 import { clipNow } from "../../../i18n/index.js";
+import { requestHostProxy } from "../../../live/host-proxy.js";
 
 /**
  * Proxy / ingest workflow on the web side: the ingest preset, the background proxy job queue
@@ -361,10 +362,33 @@ function hydratePersisted(): void {
       try {
         // A project file is untrusted: only this app's own proxy records may be read back as a proxy.
         const record = ref.storage === "idb" && isProxyRecordId(ref.path) ? await loadMediaRecord(ref.path) : null;
+        let resolvedBlob: Blob | null = record?.blob ?? null;
+        let width = item.proxy?.width ?? 0;
+        let height = item.proxy?.height ?? 0;
+        if (!resolvedBlob && ref.storage === "idb") {
+          const cached = await requestHostProxy({
+            projectId: current.id,
+            mediaId: item.id,
+            preset: ref.preset ?? "medium",
+            cacheOnly: true,
+          }).catch(() => null);
+          if (cached?.status === "ok" && cached.blob) {
+            resolvedBlob = cached.blob;
+            if (cached.width) width = cached.width;
+            if (cached.height) height = cached.height;
+            void persistProxyBytes(current.id, item.id, cached.blob, {
+              width,
+              height,
+              duration: item.proxy?.duration ?? item.metadata.duration,
+              frameRate: item.proxy?.frameRate ?? item.metadata.frameRate,
+              codec: item.proxy?.codec ?? "h264",
+            }).catch(() => undefined);
+          }
+        }
         const latest = useProjectStore.getState().project;
         const live = latest.id === current.id ? latest.mediaLibrary.items.find((i) => i.id === item.id) : undefined;
         if (!live?.proxy || live.isPlaceholder) return;
-        if (record?.blob) previewProxyCache.hydrate(live, record.blob, { width: live.proxy.width, height: live.proxy.height, preset: live.proxy.preset });
+        if (resolvedBlob) previewProxyCache.hydrate(live, resolvedBlob, { width: width || live.proxy.width, height: height || live.proxy.height, preset: live.proxy.preset });
         else useProxyIngestStore.setState((s) => ({ missing: { ...s.missing, [item.id]: true } }));
       } catch {
         useProxyIngestStore.setState((s) => ({ missing: { ...s.missing, [item.id]: true } }));

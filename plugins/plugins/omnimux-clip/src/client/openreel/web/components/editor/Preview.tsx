@@ -166,8 +166,10 @@ import { canHoldLayerFrame, type LayerFrame } from "./preview/layer-frame";
 import { reconcileActiveLayerDecoders } from "./preview/decoder-lifecycle";
 import { NativeFrameGate, VideoFrameTokens } from "./preview/native-frame-gate";
 import { isColorBypassed } from "./preview/program-frame-control";
-import { DecoderRefusals, admitDecoder, decoderLimitActive, decoderLimitMessage, noticeAfterFailedProxy, precheckDecoder, requestProxyFallback, syncProxyOutcomes, type ProxyFallbackResult, type ProxyRequestLedger } from "./preview/decoder-refusals";
-import { proxiesOn, queueProxies } from "../../services/proxy-ingest";
+import { DecoderRefusals, admitDecoder, decoderLimitActive, noticeAfterFailedProxy, precheckDecoder, requestProxyFallback, syncProxyOutcomes, type ProxyFallbackResult, type ProxyRequestLedger } from "./preview/decoder-refusals";
+import { proxiesOn, queueProxies, setProxiesOn } from "../../services/proxy-ingest";
+import { PreviewPlaybackMenu } from "../../../../preview/PreviewPlaybackMenu.jsx";
+import { DecoderLimitNotice } from "../../../../preview/DecoderLimitNotice.jsx";
 import { captureNativeVideoFrame, decodeFrameWithWebCodecs } from "./preview/video-frame";
 import { cacheProjectPreview } from "../../services/project-preview-cache";
 import { seekVideoFrame, waitForVideoMetadata } from "./preview/native-video-ready";
@@ -9093,6 +9095,7 @@ export const Preview: React.FC = () => {
         <PreviewTransportControls duration={actualEndTime} frameRate={settings.frameRate} playing={isPlaying}
           lockedReason={playbackLockedReason} exporting={exportState.isExporting} onTogglePlayback={togglePlayback} />
         <div data-preview-tools className="flex gap-1.5 items-center">
+          <PreviewPlaybackMenu />
           <ClipTooltip label={t("Loop {0} to {1} • I: mark start • O: mark end • Shift+L: toggle", [formatFrameTimecode(previewLoopRange?.start ?? 0, settings.frameRate), formatFrameTimecode(previewLoopRange?.end ?? 0, settings.frameRate)])} side="top" disabled={actualEndTime <= 0 || exportState.isExporting} proOnly>
             <ShadcnButton variant="ghost" size="icon-sm" data-clip-pro-only="true" data-tooltip={t("Loop {0} to {1} • I: mark start • O: mark end • Shift+L: toggle", [formatFrameTimecode(previewLoopRange?.start ?? 0, settings.frameRate), formatFrameTimecode(previewLoopRange?.end ?? 0, settings.frameRate)])} aria-pressed={loopEnabled} onClick={handleToggleLoop} type="button" aria-label={loopEnabled ? t("Disable preview loop") : t("Enable preview loop")} disabled={(actualEndTime <= 0 || exportState.isExporting)} className={cn("inline-flex shrink-0 items-center justify-center rounded-[7px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50", "h-7 w-7", "bg-transparent text-fg-muted hover:bg-bg-2 hover:text-fg", `w-[34px] h-[34px] grid place-items-center rounded-[7px] transition-colors ${loopEnabled ? "bg-accent/15 text-accent" : "bg-bg-2 text-fg-2 hover:bg-bg-3 hover:text-fg"}`)}>
               {<PreviewTransportIcon name="loop" size={16} strokeWidth={1.8} />}
@@ -9207,11 +9210,23 @@ export const Preview: React.FC = () => {
           <MotionTrackingOverlay clipId={(selectedClip || clipAtPlayhead)?.id ?? null} bounds={clipBounds} />
           <PlanarTrackOverlay clipId={(selectedClip || clipAtPlayhead)?.id ?? null} bounds={clipBounds} />
 
-          {decoderLimitHit && (
-            <div role="status" aria-live="polite" data-testid="decoder-limit-notice" className="absolute left-1/2 top-3 z-30 w-max max-w-[min(92%,34rem)] -translate-x-1/2 rounded-md border border-border bg-bg-2 px-2.5 py-1.5 text-[11px] text-fg-2 shadow-sm">
-              {decoderLimitMessage(decoderFallback)}
-            </div>
-          )}
+          <DecoderLimitNotice
+            visible={decoderLimitHit}
+            fallback={decoderFallback}
+            refusedMediaIds={decoderLimitHit ? decoderRefusalsRef.current.active(getMemoryGovernor().epoch) : []}
+            playbackQuality={playbackQuality}
+            onLowerQuality={() => setPlaybackQuality("half")}
+            onEnableProxies={(mediaIds: string[]) => {
+              setProxiesOn(true);
+              const queued = mediaIds.length ? queueProxies(mediaIds) : { queued: [] as string[] };
+              setDecoderFallback(queued.queued.length ? "queued" : null);
+            }}
+            onBuildProxies={(mediaIds: string[]) => {
+              setProxiesOn(true);
+              const queued = mediaIds.length ? queueProxies(mediaIds, undefined, true) : { queued: [] as string[] };
+              setDecoderFallback(queued.queued.length ? "queued" : "unavailable");
+            }}
+          />
           <PreviewFrameStatus busy={previewFramePending} failed={previewFrameFailed} reason={previewFailureReason} onRetry={() => requestPausedFrame(useTimelineStore.getState().playheadPosition)} />
 
           {showCompositionGrid && !cropMode ? (

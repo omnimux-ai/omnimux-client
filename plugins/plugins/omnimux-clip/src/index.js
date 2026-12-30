@@ -7,6 +7,7 @@ import { createMediaIndexStore, createProjectAutoIndexer } from './media/mediaIn
 import { createMediaNotesStore } from './media/mediaNotes.js'
 import { resolveAuthorizedMediaFile } from './media/resolveToolMedia.js'
 import { createMediaTransferRegistry } from './media/mediaTransfer.js'
+import { createProxyTranscodeService } from './media/proxyTranscode.js'
 import { ensureClipDirs, resolveClipPaths } from './paths.js'
 import { createProjectStore } from './store/projectStore.js'
 import { createClipRewindProvider } from './rewindProvider.js'
@@ -60,6 +61,7 @@ export function apply(ctx) {
   const motionService = createMotionClipService({ paths, getMediaResolver, getAssetLibrary, getWorkflowClip, getFfmpegResolver })
   const mediaNotes = createMediaNotesStore({ paths })
   const mediaIndex = createMediaIndexStore({ paths })
+  const proxyService = createProxyTranscodeService({ paths })
   const autoIndexer = createProjectAutoIndexer({
     paths,
     indexStore: mediaIndex,
@@ -95,6 +97,7 @@ export function apply(ctx) {
     mediaNotes,
     mediaIndex,
     autoIndexer,
+    proxyService,
   })
   const tools = createClipTools({
     store,
@@ -114,7 +117,7 @@ export function apply(ctx) {
     getFfmpegResolver,
     getAttachments: () => ctx.get?.('attachments'),
   })
-  ctx.effect?.(() => () => { setDefaultFfmpegResolverGetter(null); broker.dispose(); mediaTransfers.clear(); recipeBatch.dispose(); motionService.dispose(); autoIndexer.dispose() }, 'omnimux-clip: live commands')
+  ctx.effect?.(() => () => { setDefaultFfmpegResolverGetter(null); broker.dispose(); mediaTransfers.clear(); recipeBatch.dispose(); motionService.dispose(); autoIndexer.dispose(); proxyService.dispose() }, 'omnimux-clip: live commands')
 
   if (typeof ctx.provide === 'function') {
     ctx.provide('clipEditor', createClipEditorSeam({ store }))

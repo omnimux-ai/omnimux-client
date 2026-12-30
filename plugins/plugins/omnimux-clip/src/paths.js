@@ -19,6 +19,7 @@ export function resolveClipPaths(opts = {}) {
     exportsDir: join(dir, 'exports'),
     snapshotsDir: join(dir, 'snapshots'),
     blobsDir: join(dir, 'blobs'),
+    proxiesDir: join(dir, 'proxies'),
     motionDir: join(dir, 'motion'),
     notesDir: join(dir, 'notes'),
     indexDir: join(dir, 'index'),
@@ -38,6 +39,7 @@ export function ensureClipDirs(paths, fs = { mkdirSync }) {
   fs.mkdirSync(paths.exportsDir, { recursive: true, mode: 0o700 })
   fs.mkdirSync(paths.snapshotsDir, { recursive: true, mode: 0o700 })
   if (paths.blobsDir) fs.mkdirSync(paths.blobsDir, { recursive: true, mode: 0o700 })
+  if (paths.proxiesDir) fs.mkdirSync(paths.proxiesDir, { recursive: true, mode: 0o700 })
   if (paths.motionDir) fs.mkdirSync(paths.motionDir, { recursive: true, mode: 0o700 })
   if (paths.notesDir) fs.mkdirSync(paths.notesDir, { recursive: true, mode: 0o700 })
   if (paths.indexDir) fs.mkdirSync(paths.indexDir, { recursive: true, mode: 0o700 })
