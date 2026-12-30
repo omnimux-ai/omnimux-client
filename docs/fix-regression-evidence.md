@@ -46,5 +46,5 @@
 ### 常见拦截与写法要点
 
 - **单条 `###` 只填单个测试路径**：`属性用例` 按单路径精确匹配本次有实质新增代码的测试文件，切勿用逗号或顿号合并多个路径；涉及多文件修复时拆成多条 `###`。
-- **修改既有测试避免动态语法**：对既有测试文件做增量修改时，禁止新增 `await import(...)`、计算下标访问（如 `arr[arr.length - 1]`、`headers[key]`，改用 `.at(-1)` 或 `Map`）与调用位展开 `fn(...args)`，否则会被旧测试标准门禁按执行风险硬拒且不可经 `## 旧标准变更` 放行；需动态加载 JSX 编译产物的端到端测试应新建独立 `*.e2e.test.js` 文件。
-- **双向验证留白与原始值断言**：临时撤回源码跑失败验证时，优先在内存暂存原内容并于 `finally` 写回恢复，避免写本机 `.bak` 文件或干扰仓库既有 stash；JSDOM + React 断言统一比较原始值（如 `el?.getAttribute('src') ?? null` 或 `Boolean(el)`），避免失败时 `assert.equal(domNode, null)` 递归序列化 React Fiber 导致进程卡死。
+- **避免动态语法（区分 CI 与写入期 Hook）**：对既有测试做增量修改时，禁止新增 `await import(...)`、计算下标访问（如 `arr[arr.length - 1]`、`headers[key]`，改用 `.at(-1)` 或 `Map`）与调用位展开 `fn(...args)`，否则会被旧测试标准门禁（`verify-test-standard-declarations.mjs`）按执行风险硬拒且不可经 `## 旧标准变更` 放行。新建测试文件虽在 CI 侧跳过基线比对（`before === null`），但在写入期 Hook（`guard-anti-cheat.mjs`）仍会校验动态语法，不得将拆分新文件当作绕过动态语法拦截的通用手法。
+- **双向验证内存暂存与原始值断言**：临时撤回源码跑失败验证时，优先在内存暂存原内容并于 `finally` 写回恢复，避免写本机 `.bak` 文件或干扰仓库既有 stash；JSDOM + React 断言统一比较原始值（如 `el?.getAttribute('src') ?? null` 或 `Boolean(el)`），避免失败时 `assert.equal(domNode, null)` 递归序列化 React Fiber 导致进程卡死。

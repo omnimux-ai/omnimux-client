@@ -57,7 +57,7 @@
 
 - **超时竞态与外部浏览器目标必须闭环取消与归属校验，禁止无观察 `Promise.race`、泄漏新建标签页或用入参推断归属**（`seen 1`，最近 `2026-12-30`）
   - 为什么：`Promise.race` 超时后未给底层 Promise 挂拒绝处理或 `AbortSignal` 写盘守卫，会触发 `unhandledRejection` 并在退避后继续并发写库；新建 CDP 空白页若在 attach 失败时不关闭会随重试持续泄漏，用配置项冒充实际归属还会误操作用户标签页，重试循环不透传剩余壁钟预算会放大实际超时耗时。
-  - 正例：#1505 / PR #1525（`rival-refresh.js` 与 `rival-accounts-service.js` 透传 `AbortSignal`、拦截延迟拒绝并在写盘前校验中止态；`cdp-session.js` 与 `pibrowse-pages.js` 透传剩余 `attachTimeoutMs`、attach 失败调用 `Target.closeTarget` 清理孤立页、以实际获取到的 `ownsBlankTaskTarget` 判定归属）。
+  - 正例：#1505 / PR #1525（`rival-refresh.js` 与 `rival-accounts-service.js` 透传 `AbortSignal`、拦截延迟拒绝并在写盘前校验中止态；`pibrowse-pages.js` 透传剩余 `attachTimeoutMs`，`cdp-session.js` 在 attach 失败调用 `Target.closeTarget` 清理孤立页并以 `ownsBlankTaskTarget` 导出实际归属 `blankTaskTarget`，`resident-session-pool.js` 据此校验归属）。
 
 ### 打包与基线
 

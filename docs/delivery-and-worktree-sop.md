@@ -22,11 +22,11 @@
 
 ## 界面改动实测证据与端到端门禁配合
 
-修改前端源码（`/src/client/`、`.jsx`/`.tsx`/`.css`）时，质量闭环门禁与二进制媒体零新增门禁同时生效，按以下顺序落盘可一次通过：
+修改前端源码（`/src/client/`、`/extension/src/`、`/client/` 及 `.jsx`/`.tsx`/`.css`）时，质量闭环门禁与二进制媒体零新增门禁同时生效，按以下顺序落盘可一次通过：
 
 1. **浏览器验收通道**：使用 `ego-browser` 新建独立命名任务空间（完成后 `finish({ keep: [] })` 清理）或仓内 `corepack pnpm --dir plugins run test:worktree-web`，严禁在仓外自写直连调试端口的临时脚本。
-2. **截图与结构化记录分置**：原始 PNG 截图仅存仓外或已忽略目录（如 `.workbuddy/evidence/`）供目视核验与 PR 附件，严禁提交进 `docs/evidence/`；在 `docs/evidence/<task>-qa.json` 提交纯文本结构化验收记录（覆盖亮/暗主题、窄屏与未测项声明，不含本机路径与真实用户账号）。
-3. **修改时间顺序**：须在编写或修改 `*.e2e.test.js` 之前落盘上述文本证据，且若后续再次修订 `specs/<task>.spec.md`，须同步刷新 `docs/evidence/<task>-qa.json` 使其修改时间不早于规格文档。
+2. **截图与结构化记录分置**：原始 PNG 截图仅存仓外或已忽略目录（如 `.workbuddy/evidence/`）供目视核验与 PR 附件，严禁提交进 `docs/evidence/`；在 `docs/evidence/<task>-qa.json`（或 `.md`、`.agent-reports/` 下同类纯文本记录）提交结构化验收记录（覆盖亮/暗主题、窄屏与未测项声明，不含本机路径与真实用户账号）。
+3. **验证先后顺序与新鲜度窗口**：在编写或修改端到端测试（`*.e2e.test.*`、`/tests/e2e/`、`/e2e/` 或 `/tests?/*.spec.{ts,js}`）之前须先落盘上述验证证据，且证据修改时间须不早于任务改动集合内所有非历史 `specs/*.md` 的最新时间并落在 4 小时有效窗口内；若规格有实质性修订，须重跑受影响验证并更新证据记录，禁止仅改写时间戳。
 
 ## 自动合并与入队口径
 
