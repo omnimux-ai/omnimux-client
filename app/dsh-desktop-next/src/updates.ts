@@ -4,6 +4,7 @@ import {
   OmniMuxUpdateCoordinator,
   type OmniMuxUpdateChannel,
   type OmniMuxUpdateEnvironment,
+  type OmniMuxUpdateMode,
   type UpdateArtifactRequest,
   type UpdateHttpRequest,
 } from './omnimux-updater/index.ts'
@@ -19,6 +20,14 @@ export interface NextUpdateOptions {
   environment?: OmniMuxUpdateEnvironment
   /** Active release channel (defaults to `stable`). */
   channel?: OmniMuxUpdateChannel
+  /** Automatic update behavior (defaults to `notify`). */
+  updateMode?: OmniMuxUpdateMode
+  /** Days to wait before offering a non-mandatory release (defaults to `0`). */
+  updateDelayDays?: number
+  /** Clock override for deterministic delay/staleness tests. */
+  now?: () => number
+  /** Returns true when no active work blocks an automatic restart after silent download. */
+  canAutoInstall?: () => Promise<boolean>
   /** Installed executable path for macOS App Translocation and permission preflight checks. */
   executablePath?: string
   /** Running OS version string for `minOsVersion` enforcement. */

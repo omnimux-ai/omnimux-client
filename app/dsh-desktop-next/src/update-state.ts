@@ -1,9 +1,9 @@
 /** Serializable update state helpers and localized labels shared across UI, tray, and dialogs. */
 
 import { OMNIMUX_RELEASES_URL } from './product-identity.ts'
-import type { NextUpdateState, OmniMuxUpdateChannel, OmniMuxUpdateEnvironment, OmniMuxUpdateErrorCode } from './omnimux-updater/types.ts'
+import type { NextUpdateState, OmniMuxDelayedUpdate, OmniMuxUpdateChannel, OmniMuxUpdateEnvironment, OmniMuxUpdateErrorCode, OmniMuxUpdateMode } from './omnimux-updater/types.ts'
 
-export type { NextUpdateState, OmniMuxUpdateChannel, OmniMuxUpdateEnvironment, OmniMuxUpdateErrorCode }
+export type { NextUpdateState, OmniMuxDelayedUpdate, OmniMuxUpdateChannel, OmniMuxUpdateEnvironment, OmniMuxUpdateErrorCode, OmniMuxUpdateMode }
 
 export function formatArtifactSize(bytes: number | undefined): string | undefined {
   if (bytes === undefined || !Number.isFinite(bytes) || bytes <= 0) return undefined
@@ -15,7 +15,11 @@ export function updateLabel(state: NextUpdateState, language: string): string {
   const t = (zh: string, en: string) => language.toLowerCase().startsWith('zh') ? zh : en
   switch (state.phase) {
     case 'checking': return t('正在检查更新…', 'Checking for updates…')
-    case 'current': return t('已是最新版本', 'Up to date')
+    case 'current':
+      if (state.delayedUpdate) {
+        return t(`已暂缓更新 ${state.delayedUpdate.version}`, `Update ${state.delayedUpdate.version} held by delay`)
+      }
+      return t('已是最新版本', 'Up to date')
     case 'available':
       return state.mandatory
         ? t(`发现必需更新 ${state.version}`, `Required update available: ${state.version}`)

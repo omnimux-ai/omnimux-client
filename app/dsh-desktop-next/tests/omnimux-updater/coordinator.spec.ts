@@ -319,3 +319,138 @@ it('skips cleaning shared downloads dir in non-installable environments, cleans 
   await dl
   expect(cancelPreparing.snapshot().phase).toBe('available')
 })
+
+it('supports off/auto updateMode, holds auto-restart when tasks are busy, and installs when idle', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'omnimux-coord-modes-')); roots.push(dir)
+  const dmg = makeDmg()
+  const request = makeSignedRequest(() => makeManifest('2.0.26', 'stable', dmg))
+  const artifactRequest: UpdateArtifactRequest = async url => ({ finalUrl: url, response: new Response(dmg.bytes) })
+
+  // 1. updateMode: 'off' does not trigger background checks on start() or checkIfStale().
+  vi.useFakeTimers()
+  try {
+    const offReq = vi.fn<UpdateHttpRequest>(request)
+    const offCoord = new OmniMuxUpdateCoordinator({
+      version: '2.0.25',
+      platform: 'darwin',
+      executablePath: '/Applications/OmniMux.app/Contents/MacOS/OmniMux',
+      environment: 'production',
+      updateMode: 'off',
+      userData: join(dir, 'off-data'),
+      arch: 'arm64',
+      publicKeys: TEST_PUBLIC_KEYS,
+      preflight: async () => {},
+      request: offReq,
+      artifactRequest,
+      changed: vi.fn(),
+      log: vi.fn(),
+      prepare: vi.fn(async () => {}),
+      install: vi.fn(async () => {}),
+    })
+    owners.push(offCoord)
+    offCoord.start()
+    offCoord.checkIfStale()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(offReq).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
+
+  // 2. updateMode: 'auto' silently downloads and holds restart when canAutoInstall returns false.
+  const heldInstall = vi.fn(async () => {})
+  const heldCoord = new OmniMuxUpdateCoordinator({
+    version: '2.0.25',
+    platform: 'darwin',
+    executablePath: '/Applications/OmniMux.app/Contents/MacOS/OmniMux',
+    environment: 'production',
+    updateMode: 'auto',
+    userData: join(dir, 'held-data'),
+    arch: 'arm64',
+    publicKeys: TEST_PUBLIC_KEYS,
+    preflight: async () => {},
+    request,
+    artifactRequest,
+    canAutoInstall: async () => false,
+    changed: vi.fn(),
+    log: vi.fn(),
+    prepare: vi.fn(async () => {}),
+    install: heldInstall,
+  })
+  owners.push(heldCoord)
+  await heldCoord.check(true)
+  await vi.waitFor(() => expect(heldCoord.snapshot()).toMatchObject({ phase: 'ready', automaticInstallHeld: true }))
+  expect(heldInstall).not.toHaveBeenCalled()
+
+  // 3. updateMode: 'auto' automatically invokes install when canAutoInstall returns true.
+  const autoInstall = vi.fn(async () => {})
+  const autoCoord = new OmniMuxUpdateCoordinator({
+    version: '2.0.25',
+    platform: 'darwin',
+    executablePath: '/Applications/OmniMux.app/Contents/MacOS/OmniMux',
+    environment: 'production',
+    updateMode: 'auto',
+    userData: join(dir, 'auto-data'),
+    arch: 'arm64',
+    publicKeys: TEST_PUBLIC_KEYS,
+    preflight: async () => {},
+    request,
+    artifactRequest,
+    canAutoInstall: async () => true,
+    changed: vi.fn(),
+    log: vi.fn(),
+    prepare: vi.fn(async () => {}),
+    install: autoInstall,
+  })
+  owners.push(autoCoord)
+  await autoCoord.check(true)
+  await vi.waitFor(() => expect(autoInstall).toHaveBeenCalledOnce())
+})
+
+it('persists dismissedVersion and reassuranceSeen, clears dismissal on manual check, and re-checks on setUpdateDelayDays', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'omnimux-coord-ui-prefs-')); roots.push(dir)
+  const dmg = makeDmg()
+  const now = Date.parse('2026-12-29T00:00:00.000Z')
+  const manifest = { ...makeManifest('2.0.26', 'stable', dmg), publishedAt: '2026-12-28T00:00:00.000Z' }
+  const coord = new OmniMuxUpdateCoordinator({
+    version: '2.0.25',
+    platform: 'darwin',
+    executablePath: '/Applications/OmniMux.app/Contents/MacOS/OmniMux',
+    environment: 'production',
+    userData: dir,
+    arch: 'arm64',
+    now: () => now,
+    publicKeys: TEST_PUBLIC_KEYS,
+    preflight: async () => {},
+    request: makeSignedRequest(() => manifest),
+    artifactRequest: async url => ({ finalUrl: url, response: new Response(dmg.bytes) }),
+    changed: vi.fn(),
+    log: vi.fn(),
+    prepare: vi.fn(async () => {}),
+    install: vi.fn(async () => {}),
+  })
+  owners.push(coord)
+
+  await coord.check(true)
+  expect(coord.snapshot().phase).toBe('available')
+  coord.dismissUpdate('2.0.26')
+  coord.markReassuranceSeen()
+  expect(coord.snapshot()).toMatchObject({ dismissedVersion: '2.0.26', reassuranceSeen: true })
+
+  // Manual check clears dismissal so the offer surfaces again.
+  await coord.check(false)
+  expect(coord.snapshot().dismissedVersion).toBeUndefined()
+
+  // Increasing updateDelayDays re-checks immediately and holds the 1-day-old release.
+  await coord.setUpdateDelayDays(7)
+  expect(coord.snapshot().phase).toBe('current')
+  expect(coord.snapshot().delayedUpdate).toMatchObject({ version: '2.0.26' })
+
+  // Skipping delay checks immediately without altering saved delay.
+  await coord.check(false, { ignoreUpdateDelay: true })
+  expect(coord.snapshot().phase).toBe('available')
+  expect(coord.snapshot().updateDelayDays).toBe(7)
+
+  // Persisted reassuranceSeen survives reload.
+  const persisted = JSON.parse(await readFile(join(dir, 'omnimux-updates', 'state.json'), 'utf8')) as Record<string, unknown>
+  expect(persisted.reassuranceSeen).toBe(true)
+})
