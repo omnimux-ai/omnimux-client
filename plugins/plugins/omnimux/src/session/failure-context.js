@@ -22,6 +22,7 @@ import { redactToolErrorText } from './tool-error-log.js'
 export const MAX_FAILURE_SESSIONS = 64
 export const MAX_FAILURES_PER_SESSION = 8
 export const MAX_SAFE_MESSAGE_CHARS = 240
+export const MAX_RETRY_AFTER_MS = 600_000
 
 const LOCAL_CLI_PROVIDERS = new Set(['claude-code', 'codex', 'openai-codex', 'gemini-cli'])
 const MACHINE_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/
@@ -100,6 +101,107 @@ function cleanDurationMs(value) {
   return Math.round(value)
 }
 
+function cleanRetryAfterMs(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null
+  return Math.min(MAX_RETRY_AFTER_MS, Math.max(1000, Math.round(value)))
+}
+
+function parseRetryAfterHeaderValue(raw, nowMs) {
+  if (typeof raw === 'number') {
+    return raw > 0 && Number.isFinite(raw) ? cleanRetryAfterMs(raw * 1000) : null
+  }
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed)
+    return seconds > 0 && Number.isFinite(seconds) ? cleanRetryAfterMs(seconds * 1000) : null
+  }
+  const targetMs = Date.parse(trimmed)
+  if (Number.isFinite(targetMs) && targetMs > nowMs) {
+    return cleanRetryAfterMs(targetMs - nowMs)
+  }
+  return null
+}
+
+function readHeaderRetryAfter(headers) {
+  if (!headers || typeof headers !== 'object') return undefined
+  if (typeof headers.get === 'function') {
+    const value = headers.get('retry-after') ?? headers.get('Retry-After')
+    if (value !== null && value !== undefined) return value
+  }
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === 'retry-after') return value
+  }
+  return undefined
+}
+
+const RETRY_AFTER_EN_RE = /(?:retry|try again|wait)\s+(?:after|in)\s+(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|sec(?:onds?)?|m|min(?:utes?)?)/i
+const RETRY_AFTER_ZH_RE = /(\d+(?:\.\d+)?)\s*(?:秒|s)(?:后|之后)?(?:再)?重试/i
+
+function parseRetryAfterFromMessage(message) {
+  if (typeof message !== 'string' || !message.trim()) return null
+  const enMatch = RETRY_AFTER_EN_RE.exec(message)
+  if (enMatch) {
+    const amount = Number(enMatch[1])
+    const unit = enMatch[2].toLowerCase()
+    if (!Number.isFinite(amount) || amount <= 0) return null
+    if (unit.startsWith('ms') || unit.startsWith('millisecond')) return cleanRetryAfterMs(amount)
+    if (unit.startsWith('m')) return cleanRetryAfterMs(amount * 60_000)
+    return cleanRetryAfterMs(amount * 1000)
+  }
+  const zhMatch = RETRY_AFTER_ZH_RE.exec(message)
+  if (zhMatch) {
+    const seconds = Number(zhMatch[1])
+    return seconds > 0 && Number.isFinite(seconds) ? cleanRetryAfterMs(seconds * 1000) : null
+  }
+  return null
+}
+
+/**
+ * Extract an upstream rate-limit cooldown duration in milliseconds from
+ * structured fields, `Retry-After` headers, or explicit wait phrasing in error text.
+ * Returns `null` when absent so the Host never invents upstream quota values.
+ * @param {unknown} errorOrRaw
+ * @param {number} [nowMs]
+ * @returns {number | null}
+ */
+export function extractRetryAfterMs(errorOrRaw, nowMs = Date.now()) {
+  let cursor = errorOrRaw
+  let messageHint = null
+  const seen = new Set()
+
+  for (let depth = 0; depth < 4 && cursor && typeof cursor === 'object'; depth += 1) {
+    if (seen.has(cursor)) break
+    seen.add(cursor)
+
+    const msCandidate = cursor.retryAfterMs ?? cursor.retry_after_ms
+    if (typeof msCandidate === 'number') {
+      const cleaned = cleanRetryAfterMs(msCandidate)
+      if (cleaned !== null) return cleaned
+    } else if (typeof msCandidate === 'string' && /^\d+(?:\.\d+)?$/.test(msCandidate.trim())) {
+      const cleaned = cleanRetryAfterMs(Number(msCandidate.trim()))
+      if (cleaned !== null) return cleaned
+    }
+
+    const secCandidate = cursor.retryAfter ?? cursor.retry_after ?? cursor['retry-after']
+    const parsedSec = parseRetryAfterHeaderValue(secCandidate, nowMs)
+    if (parsedSec !== null) return parsedSec
+
+    const headerCandidate = readHeaderRetryAfter(cursor.headers) ?? readHeaderRetryAfter(cursor.response?.headers)
+    const parsedHeader = parseRetryAfterHeaderValue(headerCandidate, nowMs)
+    if (parsedHeader !== null) return parsedHeader
+
+    if (!messageHint && typeof cursor.message === 'string' && cursor.message.trim()) {
+      messageHint = cursor.message
+    }
+
+    cursor = cursor.error ?? cursor.cause ?? cursor.response ?? cursor.details ?? cursor.data
+  }
+
+  return parseRetryAfterFromMessage(messageHint)
+}
+
 /**
  * Classify a provider identifier into Hub's coexisting channel taxonomy.
  * Checks `byok-` prefix first so `byok-anthropic` is never misread as local CLI.
@@ -157,6 +259,7 @@ export function sanitizeFailureRecord(raw) {
     model: cleanString(raw.model, 160),
     status: cleanStatus(raw.status),
     durationMs: cleanDurationMs(raw.durationMs),
+    retryAfterMs: cleanRetryAfterMs(raw.retryAfterMs),
     updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : new Date().toISOString(),
   }
   return out
@@ -229,6 +332,10 @@ export function createSessionFailureTracker(options = {}) {
     if (!sessionId) return null
     const status = cleanStatus(input.status)
     const code = normalizeFailureCode(input.code, input.message, input.error, status)
+    const retryAfterMs = cleanRetryAfterMs(input.retryAfterMs)
+      ?? extractRetryAfterMs(input.error)
+      ?? extractRetryAfterMs({ message: typeof input.message === 'string' ? input.message : input.error?.message })
+      ?? null
     const sanitized = sanitizeFailureRecord({
       sessionId,
       turn: input.turn,
@@ -239,6 +346,7 @@ export function createSessionFailureTracker(options = {}) {
       model: input.model,
       status,
       durationMs: input.durationMs,
+      retryAfterMs,
       updatedAt: nowIso(),
     })
     if (!sanitized) return null
@@ -261,6 +369,11 @@ export function createSessionFailureTracker(options = {}) {
     const rawCode = input.code ?? input.error?.code ?? matchesRequest?.code
     const rawMessage = input.message ?? input.error?.message ?? matchesRequest?.message
     const code = normalizeFailureCode(rawCode, rawMessage, input.error, status)
+    const retryAfterMs = cleanRetryAfterMs(input.retryAfterMs)
+      ?? extractRetryAfterMs(input.error)
+      ?? extractRetryAfterMs({ message: rawMessage })
+      ?? matchesRequest?.retryAfterMs
+      ?? null
 
     const sanitized = sanitizeFailureRecord({
       sessionId,
@@ -273,6 +386,7 @@ export function createSessionFailureTracker(options = {}) {
       model: input.model ?? matchesRequest?.model ?? null,
       status,
       durationMs: cleanDurationMs(input.durationMs) ?? matchesRequest?.durationMs ?? null,
+      retryAfterMs,
       updatedAt: nowIso(),
     })
     if (!sanitized) return null
@@ -369,6 +483,7 @@ export function mountSessionFailureTracker(ctx, options = {}) {
               code: failure?.code,
               status: extractStatusFromError(failure),
               durationMs: computedDuration,
+              retryAfterMs: extractRetryAfterMs(failure),
               message: failure?.message,
               error: failure,
             })
@@ -402,6 +517,7 @@ export function mountSessionFailureTracker(ctx, options = {}) {
           step: event.data.step ?? event.step,
           code: errObj?.code ?? event.data.reason.code,
           message: errObj?.message ?? (typeof errObj === 'string' ? errObj : undefined),
+          retryAfterMs: extractRetryAfterMs(errObj),
           error: errObj,
           provider: errObj?.provider,
           model: errObj?.model,

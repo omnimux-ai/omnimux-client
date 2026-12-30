@@ -58,6 +58,7 @@ export function unwrapTurnErrorNode(node) {
  *   model: string | null,
  *   status: number | null,
  *   durationMs: number | null,
+ *   retryAfterMs: number | null,
  * }}
  */
 export function classifyTurnFailure({ node = null, hostFailure = null } = {}) {
@@ -84,6 +85,9 @@ export function classifyTurnFailure({ node = null, hostFailure = null } = {}) {
     : null
   const durationMs = typeof hostFailure?.durationMs === 'number' && Number.isFinite(hostFailure.durationMs)
     ? hostFailure.durationMs
+    : null
+  const retryAfterMs = typeof hostFailure?.retryAfterMs === 'number' && Number.isFinite(hostFailure.retryAfterMs) && hostFailure.retryAfterMs > 0
+    ? Math.round(hostFailure.retryAfterMs)
     : null
 
   let category = 'generic'
@@ -152,6 +156,7 @@ export function classifyTurnFailure({ node = null, hostFailure = null } = {}) {
     model,
     status,
     durationMs,
+    retryAfterMs,
   }
 }
 

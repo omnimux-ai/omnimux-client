@@ -9,6 +9,7 @@ import React, { act } from 'react'
 import { createRequire } from 'node:module'
 import { parseByokPut } from '../../byok/store.js'
 import { en, zh } from '../locales.js'
+import * as autoRecovery from './auto-recovery.js'
 import * as classify from './classify.js'
 import * as quotaFailure from '../quota-failure.js'
 import * as textKeyProviders from '../text-key-providers.js'
@@ -58,6 +59,7 @@ function loadJsxModule(relPath, extraMocks = {}) {
     'react-dom': ReactDomPkg,
     'dsh-ui-kit': dshUiKit,
     './classify.js': classify,
+    './auto-recovery.js': autoRecovery,
     '../quota-failure.js': quotaFailure,
     '../text-key-providers.js': textKeyProviders,
     ...extraMocks,
@@ -553,6 +555,177 @@ describe('TurnFailureRecoveryCard', () => {
     await flush()
 
     assert.equal(retryCount, 0)
+  })
+
+  it('shows rate-limit cooldown bar, supports pause/resume, auto-retries once on expiry, and cancels on model switch', async () => {
+    await mountJsdom()
+    const origSetInterval = globalThis.setInterval
+    const origClearInterval = globalThis.clearInterval
+    const origDateNow = Date.now
+    let fakeNow = 50_000
+    let timerId = 1
+    const timers = new Map()
+    Date.now = () => fakeNow
+    globalThis.setInterval = (fn, ms) => {
+      const id = timerId++
+      timers.set(id, { fn, ms })
+      return id
+    }
+    globalThis.clearInterval = (id) => { timers.delete(id) }
+
+    const advance = async (ms) => {
+      fakeNow += ms
+      await act(async () => {
+        for (const entry of [...timers.values()]) entry.fn()
+      })
+    }
+
+    try {
+      let retries = 0
+      const dirSnapshot = {
+        groups: [{
+          id: 'omnimux',
+          name: 'Official',
+          models: [
+            { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' },
+            { id: 'gpt-5.2', name: 'GPT-5.2' },
+          ],
+        }],
+      }
+      const directory = {
+        load: async () => {},
+        select: async () => ({ ok: true }),
+        store: { subscribe: () => () => {}, getSnapshot: () => dirSnapshot },
+      }
+      await act(async () => {
+        root.render(React.createElement(TurnFailureRecoveryCard, {
+          node: wrapTurnError({ seq: 90, turn: 9, step: 0, message: 'rate limit', code: 'RATE_LIMIT' }),
+          sessionId: 's-cooldown',
+          useChat: (sel) => sel({ order: ['n1'], nodes: new Map([['n1', { turn: 9 }]]) }),
+          useProjection: () => 90,
+          t,
+          fetcher: async () => ({
+            ok: true,
+            json: async () => ({ ok: true, failure: { code: 'RATE_LIMIT', channelType: 'official', provider: 'omnimux', model: 'gemini-2.5-pro', status: 429, retryAfterMs: 3000 } }),
+          }),
+          getModelDirectories: () => ({ directoryFor: () => directory }),
+          retryTurn: async () => { retries += 1; return { ok: true } },
+        }))
+      })
+      await flush()
+
+      const bar = dom.window.document.querySelector('[data-omx-fr-cooldown]')
+      assert.ok(bar)
+      assert.equal(bar.getAttribute('data-cooldown-source'), 'upstream')
+      assert.equal(bar.getAttribute('data-cooldown-status'), 'running')
+
+      const toggleBtn = dom.window.document.querySelector('[data-omx-fr-cooldown-toggle]')
+      await act(async () => { toggleBtn.click() })
+      assert.equal(bar.getAttribute('data-cooldown-status'), 'paused')
+      await advance(5000)
+      assert.equal(retries, 0)
+
+      await act(async () => { toggleBtn.click() })
+      assert.equal(bar.getAttribute('data-cooldown-status'), 'running')
+      await advance(3000)
+      await flush()
+      assert.equal(retries, 1)
+
+      // Switching model cancels cooldown so timer never fires late
+      retries = 0
+      await act(async () => {
+        root.render(React.createElement(TurnFailureRecoveryCard, {
+          key: 'second-turn',
+          node: wrapTurnError({ seq: 91, turn: 10, step: 0, message: 'rate limit', code: 'RATE_LIMIT' }),
+          sessionId: 's-cooldown-2',
+          useChat: (sel) => sel({ order: ['n1'], nodes: new Map([['n1', { turn: 10 }]]) }),
+          useProjection: () => 91,
+          t,
+          fetcher: async () => ({
+            ok: true,
+            json: async () => ({ ok: true, failure: { code: 'RATE_LIMIT', channelType: 'official', provider: 'omnimux', model: 'gemini-2.5-pro', status: 429, retryAfterMs: 3000 } }),
+          }),
+          getModelDirectories: () => ({ directoryFor: () => directory }),
+          retryTurn: async () => { retries += 1; return { ok: true } },
+        }))
+      })
+      await flush()
+      assert.ok(dom.window.document.querySelector('[data-omx-fr-cooldown]'))
+      const altBtn = dom.window.document.querySelector('[data-omx-alt-model="omnimux/gpt-5.2"]')
+      await act(async () => { altBtn.click() })
+      await flush()
+      assert.equal(retries, 1)
+      await advance(10_000)
+      assert.equal(retries, 1)
+    } finally {
+      Date.now = origDateNow
+      globalThis.setInterval = origSetInterval
+      globalThis.clearInterval = origClearInterval
+    }
+  })
+
+  it('ignores focus before top-up, reports still-insufficient balance without looping, and resumes only after quota recovers', async () => {
+    await mountJsdom()
+    let ensureCalls = 0
+    let ensureResult = { ok: false, reason: 'quota' }
+    let openedWallet = 0
+    let retries = 0
+    const prevQuota = dom.window.__omnimuxQuota
+    dom.window.__omnimuxQuota = {
+      openWallet: () => { openedWallet += 1 },
+      ensureQuota: async () => { ensureCalls += 1; return ensureResult },
+    }
+    try {
+      await act(async () => {
+        root.render(React.createElement(TurnFailureRecoveryCard, {
+          node: wrapTurnError({ seq: 95, turn: 11, step: 0, message: 'insufficient quota', code: 'ACCOUNT_QUOTA' }),
+          sessionId: 's-quota',
+          useChat: (sel) => sel({ order: ['n1'], nodes: new Map([['n1', { turn: 11 }]]) }),
+          useProjection: () => 95,
+          t,
+          fetcher: async () => ({
+            ok: true,
+            json: async () => ({ ok: true, failure: { code: 'ACCOUNT_QUOTA', channelType: 'official', provider: 'omnimux', model: 'gemini-2.5-pro', status: 402 } }),
+          }),
+          retryTurn: async () => { retries += 1; return { ok: true } },
+        }))
+      })
+      await flush()
+
+      // Focus before clicking "去充值" must NOT probe quota
+      await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')) })
+      await flush()
+      assert.equal(ensureCalls, 0)
+
+      // Click "去充值" -> enters waiting state
+      const topUpBtn = [...dom.window.document.querySelectorAll('button')]
+        .find((b) => b.textContent === zh['failureRecovery.quotaAction'])
+      assert.ok(topUpBtn)
+      await act(async () => { topUpBtn.click() })
+      assert.equal(openedWallet, 1)
+
+      // Returning with insufficient balance shows hint and does NOT retry
+      await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')) })
+      await flush()
+      assert.equal(ensureCalls, 1)
+      assert.equal(retries, 0)
+      const hint = dom.window.document.querySelector('[data-omx-fr-quota-hint="still-insufficient"]')
+      assert.ok(hint)
+      assert.equal(hint.textContent, zh['failureRecovery.quotaStillInsufficient'])
+
+      // Manual "复检并重试" checks quota first before resuming
+      ensureResult = { ok: true }
+      const recheckBtn = [...dom.window.document.querySelectorAll('button')]
+        .find((b) => b.textContent === zh['failureRecovery.recheckRetry'])
+      assert.ok(recheckBtn)
+      await act(async () => { recheckBtn.click() })
+      await flush()
+      assert.equal(ensureCalls, 2)
+      assert.equal(retries, 1)
+    } finally {
+      if (prevQuota === undefined) delete dom.window.__omnimuxQuota
+      else dom.window.__omnimuxQuota = prevQuota
+    }
   })
 })
 

@@ -245,6 +245,7 @@ test('real Chromium: light desktop, dark popover/BYOK, and 390px narrow recovery
         const light = {
           hasHist: Boolean(document.querySelector('[data-omx-fr-hist]')),
           hasCard: Boolean(document.querySelector('[data-omx-fr-card]')),
+          hasCooldown: Boolean(document.querySelector('[data-omx-fr-cooldown]')),
           hasSendBar: Boolean(document.querySelector('[data-omx-fr-send-bar]')),
           altCount: document.querySelectorAll('[data-omx-alt-model]').length,
           hasMiddleDot: document.body.innerText.includes('\u00b7'),
@@ -352,6 +353,7 @@ test('real Chromium: light desktop, dark popover/BYOK, and 390px narrow recovery
         const narrow = {
           scrollWidth: idoc.documentElement.scrollWidth,
           innerWidth: iframe.contentWindow.innerWidth,
+          hasCooldown: Boolean(idoc.querySelector('[data-omx-fr-cooldown]')),
           sendBarHeight: Math.round(sendBar.getBoundingClientRect().height),
           buttonsVisibleIn390: barButtons.every((b) => {
             const r = b.getBoundingClientRect()
@@ -371,6 +373,7 @@ test('real Chromium: light desktop, dark popover/BYOK, and 390px narrow recovery
   assert.equal(report.done, true, report.error || 'probe did not complete')
   assert.equal(report.light.hasHist, true)
   assert.equal(report.light.hasCard, true)
+  assert.equal(report.light.hasCooldown, true)
   assert.equal(report.light.hasSendBar, true)
   assert.equal(report.light.altCount, 3)
   assert.equal(report.light.hasMiddleDot, false)
@@ -389,6 +392,7 @@ test('real Chromium: light desktop, dark popover/BYOK, and 390px narrow recovery
   assert.equal(report.byok.inputRemovedOrCleared, true)
 
   assert.ok(report.narrow.scrollWidth <= report.narrow.innerWidth, `narrow overflow: ${report.narrow.scrollWidth} > ${report.narrow.innerWidth}`)
+  assert.equal(report.narrow.hasCooldown, true)
   assert.ok(report.narrow.sendBarHeight < 120, `send bar too tall at 390px: ${report.narrow.sendBarHeight}`)
   assert.equal(report.narrow.buttonsVisibleIn390, true)
 })

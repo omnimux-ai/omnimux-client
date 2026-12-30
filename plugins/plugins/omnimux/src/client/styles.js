@@ -2802,6 +2802,47 @@ body[data-ds-dark-theme] .omx-agent-brand-image.is-light { display: none; }
   line-height: 18px;
   color: var(--dsw-alias-state-error-primary);
 }
+.omx-fr-cooldown {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--dsw-alias-state-warn-primary);
+  background: var(--dsw-alias-state-warn-tertiary);
+}
+.omx-fr-cooldown-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.omx-fr-cooldown-text {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--dsw-alias-state-warn-label);
+}
+.omx-fr-cooldown-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--dsw-alias-border-l2);
+  overflow: hidden;
+}
+.omx-fr-cooldown-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--dsw-alias-state-warn-label);
+  transition: width 250ms linear;
+}
+.omx-fr-quota-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
 .omx-fr-link-btn {
   flex-shrink: 0;
   border: none;
