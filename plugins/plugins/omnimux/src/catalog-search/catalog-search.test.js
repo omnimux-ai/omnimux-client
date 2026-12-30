@@ -7,6 +7,9 @@ import { mountTemplatesTools } from '../templates/register.js'
 import { mountPresetsTools } from '../presets/register.js'
 import { ALL_CREATIVE_TEMPLATES } from '../templates/data.js'
 import { PRESET_DIMENSIONS } from '../presets/tools.js'
+import { createHubEventBus } from '../events/hub-event-bus.js'
+import { CREATIVE_BRIEF_TOOL_NAME, createCreativeBriefCoordinator, mountCreativeBriefTool } from '../tools/creative-brief.js'
+import { JSON_TOOL_OUTPUT } from '../tools/schema.js'
 
 const FORBIDDEN_SCHEMA_KEYS = new Set([
   'minimum',
@@ -329,4 +332,93 @@ test('10-query Chinese e-commerce & short-video benchmark: unified bilingual sea
   assert.ok(newMatchedQueries >= 9, `expected >= 9/10 queries matched, got ${newMatchedQueries}/10`)
   assert.ok(newMatchedQueries > legacyMatchedQueries, 'new search must match strictly more queries than legacy .includes()')
   assert.ok(newTotalHits > legacyTotalHits, 'new search must return strictly more relevant hits than legacy .includes()')
+})
+
+test('searchUnifiedCatalog exposes sanitized visual previews that resolve cleanly in mountCreativeBriefTool', async () => {
+  const ctx = {
+    get(name) {
+      if (name === 'assetLibrary') {
+        return {
+          searchAssets: async () => ({
+            assets: [{ id: 'asset-local-1', name: '本地主视觉', type: 'scene', tags: ['美妆'] }],
+            cloud_assets: [
+              {
+                id: 'cloud-ok-1',
+                name: '云端摄影棚',
+                category: 'scene',
+                thumb_url: 'https://assets.omnimux.ai/thumbs/cloud-ok-1.webp',
+              },
+              {
+                id: 'cloud-unsafe-1',
+                name: '非法协议',
+                category: 'scene',
+                thumb_url: 'javascript:alert(1)',
+              },
+            ],
+            cloud_total: 2,
+          }),
+        }
+      }
+      return undefined
+    },
+  }
+
+  const res = await searchUnifiedCatalog(ctx, { query: '口红', scopes: ['templates', 'assets'], limit: 3 })
+  assert.equal(res.ok, true)
+  const tplWithPreview = res.buckets.templates.items.find((it) => Boolean(it.previewUrl))
+  assert.ok(tplWithPreview, 'template items should include sanitized previewUrl')
+  const cloudOk = res.buckets.assets.items.find((it) => it.id === 'cloud-ok-1')
+  const cloudUnsafe = res.buckets.assets.items.find((it) => it.id === 'cloud-unsafe-1')
+  const localAsset = res.buckets.assets.items.find((it) => it.id === 'asset-local-1')
+  assert.equal(cloudOk?.previewUrl, 'https://assets.omnimux.ai/thumbs/cloud-ok-1.webp')
+  assert.equal(cloudUnsafe?.previewUrl, undefined)
+  assert.equal(localAsset?.previewAssetId, '@asset/asset-local-1')
+  assert.ok(res.next_steps.some((step) => step.includes('omnimux_ask_creative_brief')))
+
+  const hubEvents = createHubEventBus()
+  const requests = []
+  const off = hubEvents.subscribe((event) => {
+    if (event.type === 'omnimux:creative-brief-requested') {
+      requests.push(event.payload)
+      coordinator.resolve(event.payload.id, { selected: ['tpl'] })
+    }
+  })
+  const coordinator = createCreativeBriefCoordinator({ hubEvents })
+  const registered = new Map()
+  mountCreativeBriefTool(
+    { tools: { register: (def) => registered.set(def.name, def) } },
+    {
+      coordinator,
+      mediaResolver: {
+        resolveReference: async (ref) => (ref === '@asset/asset-local-1'
+          ? { ok: true, handle: { v: 1, scope: 'library-file', libraryAssetId: 'asset-local-1', fileId: 'f1' } }
+          : { ok: false }),
+      },
+      jsonOut: JSON_TOOL_OUTPUT,
+    },
+  )
+  try {
+    const out = await registered.get(CREATIVE_BRIEF_TOOL_NAME).execute(
+      {
+        question: '选择更贴合的视觉方向',
+        options: [
+          { id: 'tpl', label: tplWithPreview.title, previewUrl: tplWithPreview.previewUrl },
+          { id: 'cloud', label: cloudOk.name, previewUrl: cloudOk.previewUrl },
+          { id: 'local', label: localAsset.name, previewAssetId: localAsset.previewAssetId },
+        ],
+      },
+      { agent: { session: { id: 'sess-visual-bridge' } } },
+    )
+    assert.equal(out.ok, true)
+    assert.equal(out.status, 'submitted')
+    assert.deepEqual(out.selected, ['tpl'])
+    assert.equal(requests.length, 1)
+    for (const opt of requests[0].options) {
+      assert.equal(opt.previewStatus, 'ready')
+      assert.ok(opt.previewUrl)
+    }
+  } finally {
+    off()
+    coordinator.disposeAll()
+  }
 })

@@ -17,6 +17,12 @@ import {
   type CreateTemplatePayload,
 } from './templateSchema.ts';
 
+export const SAFE_TEMPLATE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+export function isValidTemplateId(id: unknown): id is string {
+  return typeof id === 'string' && SAFE_TEMPLATE_ID_RE.test(id);
+}
+
 export class TemplateStore {
   readonly templatesDir: string;
 
@@ -52,6 +58,7 @@ export class TemplateStore {
   }
 
   get(id: string): WorkflowTemplate | null {
+    if (!isValidTemplateId(id)) return null;
     const file = join(this.templatesDir, `${id}.json`);
     if (!existsSync(file)) return null;
     try {
@@ -66,6 +73,9 @@ export class TemplateStore {
 
   save(payload: CreateTemplatePayload & { id?: string }): WorkflowTemplate {
     const validated = createTemplatePayloadSchema.parse(payload);
+    if (payload.id !== undefined && !isValidTemplateId(payload.id)) {
+      throw new Error('invalid template id');
+    }
     const id = payload.id || `tmpl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const now = new Date().toISOString();
 
@@ -92,6 +102,7 @@ export class TemplateStore {
   }
 
   delete(id: string): boolean {
+    if (!isValidTemplateId(id)) return false;
     const targetFile = join(this.templatesDir, `${id}.json`);
     if (existsSync(targetFile)) {
       rmSync(targetFile, { force: true });

@@ -101,6 +101,13 @@
         "requiresAuth": false
       },
       {
+        "name": "workflow_templates",
+        "summary": "检索、读取、实例化、保存或删除 10 套内置画布预设与用户保存模板（删除需 confirm=true）",
+        "category": "canvas",
+        "isWriteOperation": true,
+        "requiresAuth": false
+      },
+      {
         "name": "canvas_write_table_node",
         "summary": "创建表格节点或全量覆写已有表格的内容",
         "category": "canvas",

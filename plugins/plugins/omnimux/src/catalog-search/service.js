@@ -12,6 +12,7 @@
  */
 
 import { sanitizeLosslessJson } from '../../lib/host-kit.js'
+import { sanitizePreviewUrl } from '../tools/creative-brief.js'
 
 export const CATALOG_SCOPES = Object.freeze(['templates', 'presets', 'assets', 'inspirations'])
 export const DEFAULT_CATALOG_LIMIT = 5
@@ -134,18 +135,21 @@ function resolveBucketFilters(scopes, rawCategory, rawQuery) {
 }
 
 function summarizeAssetLocal(item) {
+  const id = item?.id || ''
   return {
     source: 'local',
-    id: item?.id || '',
+    id,
     name: item?.name || '',
     type: item?.type || 'custom',
     cite: item?.cite || '',
     tags: Array.isArray(item?.tags) ? item.tags.slice(0, 8) : [],
     description: trimText(item?.description || '', 140),
+    ...(id ? { previewAssetId: `@asset/${id}` } : {}),
   }
 }
 
 function summarizeAssetCloud(item) {
+  const previewUrl = sanitizePreviewUrl(item?.thumb_url || item?.cover_url)
   return {
     source: 'cloud',
     id: item?.id || '',
@@ -155,22 +159,26 @@ function summarizeAssetCloud(item) {
     media_type: item?.media_type || '',
     tags: Array.isArray(item?.tags) ? item.tags.slice(0, 8) : [],
     description: trimText(item?.description || '', 140),
+    ...(previewUrl ? { previewUrl } : {}),
   }
 }
 
 function summarizeInspirationLocal(item) {
+  const id = item?.id || ''
   return {
     source: 'local',
-    id: item?.id || '',
+    id,
     title: item?.title || '',
     platform: item?.platform || '',
     type: item?.type || '',
     tags: Array.isArray(item?.tags) ? item.tags.slice(0, 8) : [],
     hook_summary: trimText(typeof item?.hook_summary === 'string' ? item.hook_summary : '', 140),
+    ...(id ? { previewAssetId: `@inspiration/${id}/cover` } : {}),
   }
 }
 
 function summarizeInspirationCloud(item) {
+  const previewUrl = sanitizePreviewUrl(item?.cover_url)
   return {
     source: 'cloud',
     id: item?.id || '',
@@ -182,6 +190,7 @@ function summarizeInspirationCloud(item) {
     category: item?.category || '',
     views: typeof item?.views === 'number' ? item.views : 0,
     tags: Array.isArray(item?.tags) ? item.tags.slice(0, 8) : [],
+    ...(previewUrl ? { previewUrl } : {}),
   }
 }
 
@@ -250,6 +259,7 @@ async function queryInspirationCatalogFallback(catalog, query, category, limit, 
         category: row?.category || '',
         views: typeof row?.views === 'number' ? row.views : (Number(row?.stats?.views) || 0),
         tags: Array.isArray(row?.tags) ? row.tags : [],
+        cover_url: row?.cover_url || '',
       })
     })
     return {
@@ -295,6 +305,12 @@ function buildNextSteps(results, totalHits) {
   }
   if (results.inspirations?.items?.some((it) => it.source === 'cloud')) {
     steps.push('To localize a cloud inspiration item, activate domain "inspiration" via omnimux_activate_tools and call inspiration_create({ cloud_id }).')
+  }
+  const visualCandidates = ['templates', 'assets', 'inspirations']
+    .flatMap((scope) => Array.isArray(results[scope]?.items) ? results[scope].items : [])
+    .filter((it) => Boolean(it?.previewUrl || it?.previewAssetId))
+  if (visualCandidates.length >= 2) {
+    steps.push('If creative direction is genuinely ambiguous, pass 2-4 visual candidates (with previewUrl or previewAssetId) to omnimux_ask_creative_brief instead of plain text questions; skip if the user already specified or pre-bound a template.')
   }
   if (totalHits === 0) {
     steps.push('Retry with a broader Chinese or English keyword, or filter using one of the returned facets.')
@@ -407,7 +423,13 @@ export async function searchUnifiedCatalog(ctx, args = {}, exec = {}) {
             data: {
               status: 'ok',
               total: res.total,
-              items: res.items,
+              items: res.items.map((item) => {
+                const previewUrl = sanitizePreviewUrl(item.thumbnailUrl)
+                return {
+                  ...item,
+                  ...(previewUrl ? { previewUrl } : {}),
+                }
+              }),
               ...(res.facets ? { facets: res.facets } : {}),
             },
           }

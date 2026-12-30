@@ -43,11 +43,13 @@ import { mountPresetsTools } from '../presets/register.js'
 import { mountReader } from '../reader/mount.js'
 import { mountSessionModelInjector } from '../session/context-injector.js'
 import { mountCacheTelemetry } from '../session/cache-telemetry.js'
+import { mountCatalogTelemetry } from '../session/catalog-telemetry.js'
 import { mountSessionFailureTracker } from '../session/failure-context.js'
 import { createAssetTrashService, TRASH_SWEEP_INTERVAL_MS } from '../trash/store.js'
 import { mountRewindCheckpoints } from '../session/rewind-checkpoints.js'
 import { createSessionRewindService } from '../session/rewind-service.js'
 import { mountTaskAnchor } from '../session/task-anchor.js'
+import { mountTemplatePrebinding } from '../session/template-prebinding.js'
 import { mountToolErrorLog } from '../session/tool-error-log.js'
 import { createSessionModelPreference } from '../session/model-preference.js'
 import { mountTemplatesTools } from '../templates/register.js'
@@ -494,9 +496,11 @@ export function apply(ctx, config = {}) {
   })
   mountWorkbenchContextInjector(ctx, { mailbox, hubEvents })
   mountSessionModelInjector(ctx, { preference: sessionModelPreference })
+  const templatePrebinding = mountTemplatePrebinding(ctx, { mailbox })
   mountTaskAnchor(ctx, { sessionModelPreference })
   mountToolErrorLog(ctx)
   mountCacheTelemetry(ctx)
+  mountCatalogTelemetry(ctx, { hasPreboundTemplate: templatePrebinding.hasPrebound })
   if (typeof ctx.on === 'function') mountCommentInjector(ctx)
   mountContractsPrompt(ctx)
   ctx.reflect?.provide?.('omnimuxBotLlmBridge', createBotLlmBridge(ctx, { listCatalog }))
