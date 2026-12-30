@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { JSDOM } from 'jsdom'
 import {
   activateProjectCanvas,
   APP_TAB_ID,
@@ -960,6 +961,130 @@ describe('P0 画布打开：右栏 seat 挂载后才允许 openTab（Issue #3928
       assert.equal(updates[2].tabId, 'app-bound-1')
     } finally {
       bindNativeSidebar(null)
+      if (previous === undefined) delete globalThis.window
+      else globalThis.window = previous
+    }
+  })
+
+  it('activateProjectCanvas focuses an existing canvas tab across panes/floats instead of opening a duplicate', async () => {
+    const previous = globalThis.window
+    const updates = []
+    const opened = []
+    const focused = []
+    globalThis.window = {
+      __omnimuxWorkbench: {
+        updateTab(tabId, patch) { updates.push({ tabId, patch }) },
+        setConversationCollapsed() {},
+        setFocus() {},
+      },
+    }
+    const sidebarRight = {
+      mounted: { getSnapshot: () => 'sess-reuse', subscribe: () => () => {} },
+      openTabs: {
+        getSnapshot: () => [{ sessionId: 'sess-reuse', tabId: 'canvas-existing', kind: CANVAS_TAB_ID }],
+      },
+      active: () => ({ id: 'other-tab', kind: 'guide' }),
+      focus(tabId, options) { focused.push({ tabId, options }) },
+      openTab(kind, opts) { opened.push({ kind, opts }) },
+      isExpanded: () => true,
+    }
+    const sidebarRightTabs = { get: (id) => (id === CANVAS_TAB_ID ? { id } : undefined) }
+    try {
+      const ok = await activateProjectCanvas({
+        sidebarRight,
+        sidebarRightTabs,
+        sessionNavigation: { openSession() {} },
+        t: (key) => key,
+      }, {
+        sessionId: 'sess-reuse',
+        cwd: '/tmp/ws',
+        canvasWorkspaceId: 'ws_target',
+        pageId: 'page_target',
+      })
+      assert.equal(ok, true)
+      assert.equal(opened.length, 0)
+      assert.deepEqual(focused, [{ tabId: 'canvas-existing', options: { reveal: true } }])
+      assert.equal(updates.length, 1)
+      assert.equal(updates[0].tabId, 'canvas-existing')
+      assert.equal(updates[0].patch.meta.canvasWorkspaceId, 'ws_target')
+      assert.equal(updates[0].patch.meta.pageId, 'page_target')
+    } finally {
+      if (previous === undefined) delete globalThis.window
+      else globalThis.window = previous
+    }
+  })
+
+  it('activateProjectCanvas retries focus on SEAT_UNMOUNTED and preserves collapsed dock for floating canvas', async () => {
+    const previous = globalThis.window
+    let toggleCalls = 0
+    let focusAttempts = 0
+    const opened = []
+    const dom = new JSDOM(`
+      <div data-sidebar-right-session="other-session">
+        <div data-dockkit-host="float">
+          <section data-dockkit-float="pane-other" data-dockkit-content="canvas-float"></section>
+        </div>
+      </div>
+      <div data-sidebar-right-session="sess-float" id="sess-float-root">
+        <div data-dockkit-host="float">
+          <section data-dockkit-float="pane-float" data-dockkit-content="canvas-float"></section>
+        </div>
+      </div>
+    `)
+    assert.equal(dom.window.document.querySelectorAll('[data-dockkit-host="float"][data-dockkit-content]').length, 0)
+    globalThis.window = {
+      document: dom.window.document,
+      __omnimuxWorkbench: {
+        updateTab() {},
+        setConversationCollapsed() {},
+        setFocus() {},
+      },
+    }
+    const sidebarRight = {
+      mounted: { getSnapshot: () => 'sess-float', subscribe: () => () => {} },
+      openTabs: { getSnapshot: () => [{ sessionId: 'sess-float', tabId: 'canvas-float', kind: CANVAS_TAB_ID }] },
+      active: () => undefined,
+      focus() {
+        focusAttempts += 1
+        if (focusAttempts === 1) throw new Error('sidebarRight: no session surface is mounted')
+      },
+      openTab(kind, opts) { opened.push({ kind, opts }) },
+      isExpanded: () => false,
+      toggleExpanded() { toggleCalls += 1 },
+    }
+    const sidebarRightTabs = { get: (id) => (id === CANVAS_TAB_ID ? { id } : undefined) }
+    try {
+      const ok = await activateProjectCanvas({
+        sidebarRight,
+        sidebarRightTabs,
+        sessionNavigation: { openSession() {} },
+        t: (key) => key,
+      }, {
+        sessionId: 'sess-float',
+        cwd: '/tmp/ws',
+        seatTimeoutMs: 400,
+      })
+      assert.equal(ok, true)
+      assert.equal(focusAttempts, 2)
+      assert.equal(opened.length, 0)
+      assert.equal(toggleCalls, 0)
+
+      // Negative control: other-session float with same tabId must NOT suppress expanding sess-float's dock.
+      dom.window.document.getElementById('sess-float-root').innerHTML =
+        '<div data-dockkit-host="dock"><section data-dockkit-pane="pane-d" data-dockkit-content="canvas-float"></section></div>'
+      const okDock = await activateProjectCanvas({
+        sidebarRight,
+        sidebarRightTabs,
+        sessionNavigation: { openSession() {} },
+        t: (key) => key,
+      }, {
+        sessionId: 'sess-float',
+        cwd: '/tmp/ws',
+        seatTimeoutMs: 400,
+      })
+      assert.equal(okDock, true)
+      assert.equal(toggleCalls, 1)
+    } finally {
       if (previous === undefined) delete globalThis.window
       else globalThis.window = previous
     }

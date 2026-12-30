@@ -232,6 +232,13 @@
         "category": "bot",
         "isWriteOperation": true,
         "requiresAuth": true
+      },
+      {
+        "name": "omnimux_bot_workspace_search",
+        "summary": "在受控工作区内异步检索文件路径或正文，覆盖 .agents/.venv/.dsh 等隐藏目录与有效符号链接并拦截受保护目录",
+        "category": "bot",
+        "isWriteOperation": false,
+        "requiresAuth": true
       }
     ],
     "seamsProvided": ["omnimuxBots", "omnimuxBotsClient"],

@@ -9,7 +9,7 @@ import { createClipCommandBroker } from './live/command-broker.js'
 import { resolveClipPaths } from './paths.js'
 import { createNativeProject } from './store/nativeProject.js'
 import { createProjectStore } from './store/projectStore.js'
-import { createClipTools } from './tools.js'
+import { createClipTools, registerClipTools } from './tools.js'
 
 async function tempStore(t) {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'clip-session-iso-'))
@@ -416,5 +416,163 @@ test('command-broker: unpinned mid-flight session switch degrades clip_open to q
   await assert.rejects(
     () => offlineSwitchPromise,
     (err) => err instanceof ClipDomainError && err.code === 'EDITOR_OFFLINE',
+  )
+})
+
+test('tools & broker: background autoOpen fails fast on queued open and distinguishes conversation-inactive EDITOR_OFFLINE', async (t) => {
+  const { store } = await tempStore(t)
+  const sent = []
+  const winA = makeWindow('win-fg-a', 'sess-a', sent)
+  const broker = createClipCommandBroker({
+    getHubEvents: () => ({
+      getWindows: (sid) => (winA.isAlive() && winA.getViewport()?.sessionId === sid ? [winA] : []),
+      getAllWindows: () => (winA.isAlive() ? [winA] : []),
+    }),
+  })
+  t.after(() => broker.dispose())
+  let exportBegins = 0
+  const exportJobs = {
+    begin() {
+      exportBegins += 1
+      return { exportJobId: exportBegins, uploadToken: 'tok_bg_unused' }
+    },
+    get: () => null,
+  }
+  const tools = createClipTools({ store, broker, exportJobs })
+  const registered = new Map()
+  registerClipTools({ tools: { register(tool) { registered.set(tool.name, tool); return () => {} } } }, tools)
+
+  const createdB = await registered.get('clip_create').execute({ name: 'Background B' }, { session: { id: 'sess-b' } })
+
+  // autoOpen=true from background sess-b queues open without stealing focus and fails fast with EDITOR_NOT_VISIBLE (untruncated)
+  await assert.rejects(
+    () => registered.get('clip_snapshot').execute({
+      projectId: createdB.projectId,
+      times: [0],
+      autoOpen: true,
+      requestId: 'req-bg-snap',
+    }, { session: { id: 'sess-b' } }),
+    (err) => {
+      assert.equal(err instanceof ClipDomainError, true)
+      assert.equal(err.code, 'EDITOR_NOT_VISIBLE')
+      assert.equal(err.details?.reason, 'open-queued')
+      assert.equal(err.details?.requestId, 'req-bg-snap:open')
+      assert.match(err.message, /then retry\./i)
+      return true
+    },
+  )
+  assert.equal(sent.some((e) => e.type === 'omnimux:clip:open-queued' && e.payload.sessionId === 'sess-b'), true)
+  assert.equal(sent.every((e) => e.type === 'omnimux:clip:open-queued'), true)
+
+  // Retrying while still backgrounded stays deduplicated (no duplicate open-queued push)
+  const queuedPushesBefore = sent.filter((e) => e.type === 'omnimux:clip:open-queued').length
+  await assert.rejects(
+    () => registered.get('clip_snapshot').execute({
+      projectId: createdB.projectId,
+      times: [0],
+      autoOpen: true,
+      requestId: 'req-bg-snap',
+    }, { session: { id: 'sess-b' } }),
+    (err) => err instanceof ClipDomainError && err.code === 'EDITOR_NOT_VISIBLE' && err.details?.reason === 'open-queued',
+  )
+  assert.equal(sent.filter((e) => e.type === 'omnimux:clip:open-queued').length, queuedPushesBefore)
+
+  // clip_export with autoOpen=true also fails fast with open-queued before live export dispatch
+  await assert.rejects(
+    () => registered.get('clip_export').execute({
+      projectId: createdB.projectId,
+      confirm: true,
+      autoOpen: true,
+      requestId: 'req-bg-exp',
+    }, { session: { id: 'sess-b' } }),
+    (err) => {
+      assert.equal(err instanceof ClipDomainError, true)
+      assert.equal(err.code, 'EDITOR_NOT_VISIBLE')
+      assert.equal(err.details?.reason, 'open-queued')
+      assert.equal(err.details?.requestId, 'req-bg-exp:open')
+      return true
+    },
+  )
+  assert.equal(exportBegins, 0)
+
+  // autoOpen=false while another window is alive on sess-a reports untruncated conversation-inactive reason
+  await assert.rejects(
+    () => registered.get('clip_snapshot').execute({
+      projectId: createdB.projectId,
+      times: [0],
+    }, { session: { id: 'sess-b' } }),
+    (err) => {
+      assert.equal(err instanceof ClipDomainError, true)
+      assert.equal(err.code, 'EDITOR_OFFLINE')
+      assert.equal(err.details?.reason, 'conversation-inactive')
+      assert.match(err.message, /another conversation is active.*then retry\./i)
+      return true
+    },
+  )
+
+  // Switch active window to sess-b and lease createdB: retrying with SAME requestId 'req-bg-snap' proceeds to live command
+  winA.setViewport({
+    ok: true,
+    sessionId: 'sess-b',
+    surface: { panelOpen: true, tabId: 'omnimux-clip:studio', instanceId: 'tab-b' },
+    view: { extra: { clip: { mode: 'standalone', visible: true, projectId: createdB.projectId, editorInstanceId: 'ed-b', revision: 1, revisionEpoch: 0 } } },
+  })
+  broker.lease(winA, {
+    mode: 'standalone',
+    projectId: createdB.projectId,
+    editorInstanceId: 'ed-b',
+    tabInstanceId: 'tab-b',
+    revision: 1,
+    revisionEpoch: 0,
+  })
+
+  // Pinned stale windowInstanceId while sess-b window is alive must NOT claim conversation-inactive
+  await assert.rejects(
+    () => registered.get('clip_snapshot').execute({
+      projectId: createdB.projectId,
+      windowInstanceId: 'win-stale',
+      times: [0],
+    }, { session: { id: 'sess-b' } }),
+    (err) => err instanceof ClipDomainError && err.code === 'EDITOR_OFFLINE' && err.details?.reason === undefined,
+  )
+
+  // Viewport-less alive window must NOT claim conversation-inactive
+  const prevVp = winA.getViewport()
+  winA.setViewport(null)
+  await assert.rejects(
+    () => registered.get('clip_snapshot').execute({
+      projectId: createdB.projectId,
+      times: [0],
+    }, { session: { id: 'sess-b' } }),
+    (err) => err instanceof ClipDomainError && err.code === 'EDITOR_OFFLINE' && err.details?.reason === undefined,
+  )
+  winA.setViewport(prevVp)
+
+  // Same-requestId retry now dispatches live omnimux:clip:command (aborted immediately after observing dispatch)
+  const retryAbort = new AbortController()
+  const retryPromise = registered.get('clip_snapshot').execute({
+    projectId: createdB.projectId,
+    times: [0],
+    autoOpen: true,
+    requestId: 'req-bg-snap',
+  }, { session: { id: 'sess-b' }, signal: retryAbort.signal })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(sent.some((e) => e.type === 'omnimux:clip:command' && e.payload.requestId === 'req-bg-snap'), true)
+  retryAbort.abort(new Error('retry-dispatch-verified'))
+  await assert.rejects(() => retryPromise, /retry-dispatch-verified|REQUEST_EXPIRED/)
+
+  // Once all windows disconnect, EDITOR_OFFLINE keeps plain message without conversation-inactive reason
+  winA.kill()
+  await assert.rejects(
+    () => registered.get('clip_snapshot').execute({
+      projectId: createdB.projectId,
+      times: [0],
+    }, { session: { id: 'sess-b' } }),
+    (err) => {
+      assert.equal(err instanceof ClipDomainError, true)
+      assert.equal(err.code, 'EDITOR_OFFLINE')
+      assert.equal(err.details?.reason, undefined)
+      return true
+    },
   )
 })

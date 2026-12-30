@@ -498,10 +498,15 @@ function findExecutedApproval(ledgerDir, approvalHash) {
   const auditPath = join(ledgerDir, 'audit', 'events.jsonl')
   if (!existsSync(auditPath)) return null
   const lines = readFileSync(auditPath, 'utf8').split(/\r?\n/u)
-  for (const line of lines) {
-    const trimmed = line.trim()
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const trimmed = lines[idx].trim()
     if (!trimmed) continue
-    const entry = JSON.parse(trimmed)
+    let entry
+    try {
+      entry = JSON.parse(trimmed)
+    } catch (cause) {
+      throw new Error(`corrupted audit log entry in ${auditPath}:${String(idx + 1)}`, { cause })
+    }
     if (entry.event === 'plan-executed' && entry.dryRun === false && entry.approvalHash === approvalHash) {
       return { status: 'executed', executedAt: entry.at }
     }
@@ -564,9 +569,9 @@ export async function captureLiveChannelSnapshot({ ledgerDir, channel, baseUrl, 
     } catch (cause) {
       throw new Error(`snapshot v1 for ${channel} is invalid JSON`, { cause })
     }
-    if (parsedV1?.version !== liveManifest.version) {
+    if (parsedV1?.version !== liveManifest.version || (parsedV1?.channel !== undefined && parsedV1.channel !== channel)) {
       throw new Error(
-        `snapshot v1 version drift for ${channel}: expected ${liveManifest.version}, got ${String(parsedV1?.version)}`,
+        `snapshot v1 version/channel drift for ${channel}: expected ${liveManifest.version}/${channel}, got ${String(parsedV1?.version)}/${String(parsedV1?.channel)}`,
       )
     }
   }
@@ -985,20 +990,23 @@ function runCommandOrThrow(command, args, { cwd, env }) {
       child.kill('SIGKILL')
       rejectPromise(new Error(`${command} ${args.join(' ')} timed out after 1800000ms`))
     }, 30 * 60 * 1000)
-    child.stdout.on('data', chunk => { stdout += String(chunk) })
-    child.stderr.on('data', chunk => { stderr += String(chunk) })
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
+    child.stdout.on('data', chunk => { stdout += chunk })
+    child.stderr.on('data', chunk => { stderr += chunk })
     child.on('error', error => {
       if (settled) return
       settled = true
       clearTimeout(timer)
       rejectPromise(error)
     })
-    child.on('close', status => {
+    child.on('close', (status, signal) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
       if (status !== 0) {
-        rejectPromise(new Error(`${command} ${args.join(' ')} exited ${String(status)}\n${(stderr || stdout).trim()}`))
+        const exitLabel = signal ? `terminated by signal ${signal}` : `exited ${String(status)}`
+        rejectPromise(new Error(`${command} ${args.join(' ')} ${exitLabel}\n${(stderr || stdout).trim()}`))
         return
       }
       resolvePromise(stdout)
@@ -1030,8 +1038,11 @@ export async function executePlan({
   const priorExecution = findExecutedApproval(resolvedLedger, expectedHash)
   if (priorExecution) {
     const when = priorExecution.executedAt ? ` at ${priorExecution.executedAt}` : ''
+    const recovery = priorExecution.status === 'partial-executed' && priorExecution.recoveryCommand
+      ? ` Run manual purge to complete recovery: ${priorExecution.recoveryCommand}`
+      : ''
     throw new Error(
-      `replay blocked: approvalHash ${expectedHash} was already ${String(priorExecution.status || 'executed')}${when}; generate a fresh plan`,
+      `replay blocked: approvalHash ${expectedHash} was already ${String(priorExecution.status || 'executed')}${when}; generate a fresh plan.${recovery}`,
     )
   }
 
@@ -1145,13 +1156,15 @@ export async function executePlan({
     throw error
   }
 
+  const targetVer = plan.version ?? plan.targetVersion
+  const recoveryCommand = `node app/scripts/cf-purge-cache.mjs --version ${targetVer} --channel ${plan.channel}`
   let r2Completed = false
   try {
     if (plan.planType === 'promote') {
       await runCommandOrThrow(process.execPath, buildPromoteArgs(promoteRec), { cwd: APP_ROOT, env })
       r2Completed = true
       if (!skipPurge && !plan.partial) {
-        await runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.version], { cwd: APP_ROOT, env })
+        await runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.version, '--channel', plan.channel], { cwd: APP_ROOT, env })
       }
       if (!plan.partial) {
         const updatedPromotions = [
@@ -1169,7 +1182,7 @@ export async function executePlan({
       await runCommandOrThrow(process.execPath, buildRolloutArgs(), { cwd: APP_ROOT, env })
       r2Completed = true
       if (!skipPurge) {
-        await runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.version], { cwd: APP_ROOT, env })
+        await runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.version, '--channel', plan.channel], { cwd: APP_ROOT, env })
       }
       const recPath = candidateRecordPath(resolvedLedger, plan.version)
       const rec = readJsonIfExists(recPath)
@@ -1189,38 +1202,84 @@ export async function executePlan({
       await runCommandOrThrow(process.execPath, buildStopBleedArgs(), { cwd: APP_ROOT, env })
       r2Completed = true
       if (!skipPurge) {
-        await runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.targetVersion], { cwd: APP_ROOT, env })
+        await runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.targetVersion, '--channel', plan.channel], { cwd: APP_ROOT, env })
       }
     } else {
       throw new Error(`unknown planType: ${String(plan.planType)}`)
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
+    const failedAt = new Date().toISOString()
     appendAudit(resolvedLedger, {
       event: 'plan-execution-failed',
       planType: plan.planType,
       channel: plan.channel,
-      version: plan.version ?? plan.targetVersion,
+      version: targetVer,
       approvalHash: expectedHash,
       planPath: resolvedPlanPath,
       r2Uploaded: r2Completed,
+      ...(r2Completed ? { purgePending: true, recoveryCommand } : {}),
       error: message,
     })
     if (r2Completed) {
+      if (!plan.partial) {
+        atomicWriteJson(join(resolvedLedger, 'channels', plan.channel, 'state.json'), {
+          channel: plan.channel,
+          activeVersion: targetVer,
+          lastPlanType: plan.planType,
+          lastApprovalHash: expectedHash,
+          purgePending: true,
+          updatedAt: failedAt,
+        })
+        if (plan.planType === 'promote' && promoteRec) {
+          const updatedPromotions = [
+            ...(promoteRec.promotions ?? []),
+            {
+              channel: plan.channel,
+              rolloutPercentage: plan.rolloutPercentage,
+              approvalHash: expectedHash,
+              purgePending: true,
+              executedAt: failedAt,
+            },
+          ]
+          atomicWriteJson(candidateRecordPath(resolvedLedger, plan.version), { ...promoteRec, promotions: updatedPromotions })
+        } else if (plan.planType === 'rollout') {
+          const recPath = candidateRecordPath(resolvedLedger, plan.version)
+          const rec = readJsonIfExists(recPath)
+          if (rec) {
+            const updatedPromotions = [
+              ...(rec.promotions ?? []),
+              {
+                channel: plan.channel,
+                rolloutPercentage: plan.afterPercentage,
+                approvalHash: expectedHash,
+                purgePending: true,
+                executedAt: failedAt,
+              },
+            ]
+            atomicWriteJson(recPath, { ...rec, promotions: updatedPromotions })
+          }
+        }
+      }
       writeApprovalMarker(markerPath, {
         status: 'partial-executed',
         approvalHash: expectedHash,
         planType: plan.planType,
         channel: plan.channel,
-        version: plan.version ?? plan.targetVersion,
+        version: targetVer,
         r2Uploaded: true,
         purgeFailed: true,
-        failedAt: new Date().toISOString(),
+        purgePending: true,
+        recoveryCommand,
+        failedAt,
         error: message,
       })
-    } else {
-      rmSync(markerPath, { force: true })
+      throw new Error(
+        `R2 sync succeeded for ${plan.channel} ${targetVer} but CDN purge failed (${message}); approvalHash ${expectedHash} is locked as partial-executed. Run manual purge to recover: ${recoveryCommand}`,
+        { cause: error },
+      )
     }
+    rmSync(markerPath, { force: true })
     throw error
   }
 

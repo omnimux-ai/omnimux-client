@@ -3674,13 +3674,12 @@ test('M5 BotInspector and BotTree keep Overview createTask/editBot and mutating 
   const tasksCreateBtn = [...tasksPanel.querySelectorAll('button')].find(b => b.textContent.trim() === '新建任务')
   assert.equal(tasksCreateBtn?.disabled, true)
 
-  // BotTree mutating controls inside + menu and BotRow createTask are disabled in readOnly,
-  // while the + menu remains openable so TeamSettings stays viewable read-only.
+  // BotTree mutating controls inside + menu stay disabled in readOnly,
+  // while the inline BotRow createTask button is removed and the + menu remains openable
+  // so TeamSettings stays viewable read-only.
   const createTrigger = h.container.querySelector('button[aria-label="新建"]')
   assert.equal(createTrigger?.disabled, false)
-  const treeCreateTaskBtns = [...h.container.querySelectorAll('.omx-bot-line button[aria-label="新建任务"]')]
-  assert.ok(treeCreateTaskBtns.length >= 1)
-  for (const btn of treeCreateTaskBtns) assert.equal(btn.disabled, true)
+  assert.equal(h.container.querySelectorAll('.omx-bot-line button[aria-label="新建任务"]').length, 0)
 
   await h.act(async () => { createTrigger.click() })
   await h.flush()
@@ -4580,8 +4579,16 @@ test('Modal UI standard (#728): TeamSettingsDialog omits footer Close and locks 
   await h.act(async () => { secDlg.querySelector('button[aria-label="关闭"]').click() })
   await h.flush()
 
-  // 5. CreateDialog (task): footer sits outside <form>
-  await h.act(async () => { h.container.querySelector('.omx-bot-line button[aria-label="新建任务"]').click() })
+  // 5. CreateDialog (task): opened from Bot row context menu; footer sits outside <form>
+  const botRowBtn = h.container.querySelector('.omx-bot-line .omx-bot-session[data-row-kind="bot"]')
+  assert.ok(botRowBtn)
+  await h.act(async () => {
+    botRowBtn.dispatchEvent(new h.dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }))
+  })
+  const ctxMenu = await h.waitFor(() => h.dom.window.document.body.querySelector('.omx-bot-context-menu[role="menu"]'))
+  const ctxCreateTaskItem = [...ctxMenu.querySelectorAll('[role="menuitem"], button')].find(el => el.textContent.trim() === '新建任务')
+  assert.ok(ctxCreateTaskItem)
+  await h.act(async () => { ctxCreateTaskItem.click() })
   await h.flush()
   const taskDlg = h.dom.window.document.querySelector('[role="dialog"]')
   assert.ok(taskDlg)

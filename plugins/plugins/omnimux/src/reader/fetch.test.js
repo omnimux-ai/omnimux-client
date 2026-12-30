@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { OmnimuxError } from '../errors/omnimux-error.js'
-import { READER_GROUP, resolveReaderBaseUrl } from './client.js'
+import { READER_GROUP, READER_UNAVAILABLE_MESSAGE, resolveReaderBaseUrl } from './client.js'
 import { clipPageContent, fetchPage, normalizePageUrl } from './fetch.js'
 
 describe('normalizePageUrl', () => {
@@ -251,7 +251,10 @@ describe('fetchPage', () => {
       (error) => error instanceof OmnimuxError
         && error.code === 'CHANNEL_UNAVAILABLE'
         && error.status === 503
-        && error.retryable === true,
+        && error.retryable === true
+        && error.message === READER_UNAVAILABLE_MESSAGE
+        && !error.message.includes('模型')
+        && !error.message.includes('换一个'),
     )
   })
 

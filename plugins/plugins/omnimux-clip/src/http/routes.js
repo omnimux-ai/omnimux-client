@@ -9,6 +9,7 @@ import { readCanvasBinding, resolveWorkflowBinding, sameBinding } from '../live/
 import { MAX_RECEIPT_BYTES } from '../live/snapshot.js'
 import { assertProjectId, ensureClipDirs, exportMp4Path } from '../paths.js'
 import { MAX_IMAGE_UPLOAD_BYTES, inspectStagedMedia, persistToClipVault } from '../media/clipVault.js'
+import { createProxyTranscodeService, normalizeProxyPreset, probeProxyCapabilities } from '../media/proxyTranscode.js'
 import { generateMediaContactSheet, validateContactSheetOptions } from '../media/contactSheet.js'
 import { createMediaIndexStore, indexMediaFile, indexProjectMedia, searchProjectMedia, validateMediaIndexOptions } from '../media/mediaIndex.js'
 import { compactNoteProjection, createMediaNotesStore } from '../media/mediaNotes.js'
@@ -47,6 +48,7 @@ const EXPORT_UPLOAD_PATH = /^\/exports\/([1-9]\d{0,15})\/upload$/
 const EXPORT_CANCEL_PATH = /^\/exports\/([1-9]\d{0,15})\/cancel$/
 const EXPORT_RETRY_CANVAS_PATH = /^\/exports\/([1-9]\d{0,15})\/retry-canvas$/
 const MEDIA_BYTES_PATH = /^\/projects\/([^/]+)\/media\/([^/]+)\/bytes$/
+const MEDIA_PROXY_PATH = /^\/projects\/([^/]+)\/media\/([^/]+)\/proxy$/
 const MEDIA_RECONCILE_PATH = /^\/projects\/([^/]+)\/media\/reconcile$/
 const PROJECT_MEDIA_INDEX_ALL_PATH = /^\/projects\/([^/]+)\/media\/index-all$/
 const PROJECT_PLAN_PATH = /^\/projects\/([^/]+)\/plan$/
@@ -184,11 +186,43 @@ function objectBody(body) {
   return body
 }
 
-export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, getInspirationLibrary, getProductsLibrary, recipeBatch, motionService, mediaTransfers, mediaNotes, mediaIndex, autoIndexer, mediaFfmpeg }) {
+export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, getInspirationLibrary, getProductsLibrary, recipeBatch, motionService, mediaTransfers, mediaNotes, mediaIndex, autoIndexer, mediaFfmpeg, proxyService }) {
   ensureClipDirs(paths)
   store ??= createProjectStore({ paths, fs })
   const notesStore = mediaNotes ?? createMediaNotesStore({ paths })
   const indexStore = mediaIndex ?? createMediaIndexStore({ paths })
+  let fallbackProxyService
+  const getProxyService = () => proxyService ?? (fallbackProxyService ??= createProxyTranscodeService({
+    paths,
+    bin: mediaFfmpeg?.bin,
+    runChild: mediaFfmpeg?.runChild,
+  }))
+  const buildProxyStreamResponse = (artifact, method) => ({
+    status: 200,
+    headers: {
+      'Content-Type': 'video/mp4',
+      'Content-Length': String(artifact.size),
+      'X-Content-SHA256': artifact.proxySha256,
+      'X-Clip-Proxy-Source-SHA256': artifact.sourceSha256,
+      'X-Clip-Proxy-Cached': artifact.cached ? '1' : '0',
+      'X-Clip-Proxy-Preset': artifact.preset,
+      'X-Clip-Proxy-Width': String(artifact.width),
+      'X-Clip-Proxy-Height': String(artifact.height),
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "sandbox; default-src 'none'",
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'Cache-Control': 'no-store',
+    },
+    mediaStream: {
+      openRange: artifact.openRange,
+      start: 0,
+      end: Math.max(0, artifact.size - 1),
+      size: artifact.size,
+      sha256: artifact.proxySha256,
+      mimeType: 'video/mp4',
+      method,
+    },
+  })
   let fallbackRecipeBatch
   const getRecipeBatch = () => recipeBatch ?? (fallbackRecipeBatch ??= createRecipeBatchService({
     paths,
@@ -612,6 +646,86 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
             method,
           },
         }
+      }
+
+      const mediaProxy = path.match(MEDIA_PROXY_PATH)
+      if (mediaProxy && method === 'POST') {
+        const id = assertProjectId(decodeURIComponent(mediaProxy[1]))
+        const mediaId = decodeURIComponent(mediaProxy[2])
+        if (!isReferenceId(mediaId)) throw ClipDomainError.invalidId('invalid media id')
+        const body = req.body === undefined ? {} : objectBody(req.body)
+        if (body.path !== undefined || body.sourceUrl !== undefined) {
+          throw ClipDomainError.pathDenied('HTTP proxy endpoint does not accept raw local paths or URLs.')
+        }
+        const preset = normalizeProxyPreset(body.preset ?? searchParams.get('preset'))
+        const force = body.force === true || searchParams.get('force') === '1' || searchParams.get('force') === 'true'
+        const cacheOnly = body.cacheOnly === true || searchParams.get('cacheOnly') === '1' || searchParams.get('cacheOnly') === 'true'
+        const sessionId = req.window?.getViewport()?.sessionId
+        const resolved = await resolveAuthorizedMediaFile(
+          { projectId: id, mediaId },
+          {
+            store,
+            paths,
+            sessionId,
+            getMediaResolver,
+            getWorkflowClip,
+            getAssetLibrary,
+            getInspirationLibrary,
+            getProductsLibrary,
+            getMotionService: getMotion,
+            signal: req.signal,
+          },
+        )
+        try {
+          if (!String(resolved.mimeType || '').trim().toLowerCase().startsWith('video/')) {
+            throw new ClipDomainError('unsupported-media', 'Only video files can generate preview proxies.')
+          }
+          const artifact = await getProxyService().transcodeProxy({
+            sourcePath: resolved.filePath,
+            sourceSha256: resolved.sha256,
+            preset,
+            force,
+            cacheOnly,
+            signal: req.signal,
+          })
+          return buildProxyStreamResponse(artifact, method)
+        } finally {
+          await resolved.cleanup()
+        }
+      }
+
+      if (path === '/media/proxy/capabilities' && method === 'GET') {
+        return {
+          status: 200,
+          body: await probeProxyCapabilities({
+            bin: mediaFfmpeg?.bin,
+            runChild: mediaFfmpeg?.runChild,
+            signal: req.signal,
+          }),
+        }
+      }
+
+      if (path === '/media/proxy' && method === 'POST') {
+        if (!req.tempPath) throw ClipDomainError.invalidJson('Video upload body is required for proxy transcoding.')
+        const preset = normalizeProxyPreset(searchParams.get('preset'))
+        const force = searchParams.get('force') === '1' || searchParams.get('force') === 'true'
+        const rawNameHeader = req.headers?.[MEDIA_NAME_HEADER]
+        const fileName = typeof rawNameHeader === 'string' && rawNameHeader
+          ? (/%(?![0-9A-Fa-f]{2})/.test(rawNameHeader) ? rawNameHeader : decodeURIComponent(rawNameHeader))
+          : undefined
+        const claimedMimeType = typeof req.headers?.[MEDIA_MIME_HEADER] === 'string' ? req.headers[MEDIA_MIME_HEADER] : undefined
+        const staged = await inspectStagedMedia({ paths, tempPath: req.tempPath, fileName, claimedMimeType, purpose: 'video-proxy', signal: req.signal })
+        if (!String(staged.mimeType || '').trim().toLowerCase().startsWith('video/')) {
+          throw new ClipDomainError('unsupported-media', 'Only video files can generate preview proxies.')
+        }
+        const artifact = await getProxyService().transcodeProxy({
+          sourcePath: staged.stagedPath,
+          sourceSha256: staged.sha256,
+          preset,
+          force,
+          signal: req.signal,
+        })
+        return buildProxyStreamResponse(artifact, method)
       }
 
       const mediaReconcile = path.match(MEDIA_RECONCILE_PATH)
@@ -1097,7 +1211,23 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
     return { uploadToken, projectId }
   }
 
-  return { dispatch, paths, authorizeExportUpload }
+  async function checkProxyUploadPreconditions(searchParams, signal) {
+    normalizeProxyPreset(searchParams.get('preset'))
+    const caps = await probeProxyCapabilities({
+      bin: mediaFfmpeg?.bin,
+      runChild: mediaFfmpeg?.runChild,
+      signal,
+    })
+    if (!caps.available) {
+      throw new ClipDomainError(
+        'ffmpeg-missing',
+        'Local FFmpeg is unavailable to generate preview proxies.',
+        caps.runtimeHint ? { runtimeHint: caps.runtimeHint } : undefined,
+      )
+    }
+  }
+
+  return { dispatch, paths, authorizeExportUpload, checkProxyUploadPreconditions }
 }
 
 export function registerClipRoutes(webServer, dispatcher, deps = {}) {
@@ -1123,6 +1253,7 @@ export function registerClipRoutes(webServer, dispatcher, deps = {}) {
         }
         const versioned = method === 'POST' && path.match(EXPORT_UPLOAD_PATH)
         const mediaUpload = method === 'PUT' && MEDIA_BYTES_PATH.test(path)
+        const proxyUpload = method === 'POST' && path === '/media/proxy'
         let exportUpload
         if (versioned) {
           if (!hasRawExportContent(req)) {
@@ -1130,14 +1261,21 @@ export function registerClipRoutes(webServer, dispatcher, deps = {}) {
           }
           exportUpload = dispatcher.authorizeExportUpload(versioned[1], req.headers?.[EXPORT_UPLOAD_PROOF_HEADER], searchParams.get('projectId'))
         }
-        if (mediaUpload && !hasRawExportContent(req)) {
+        if ((mediaUpload || proxyUpload) && !hasRawExportContent(req)) {
           return sendJson(res, 415, { error: 'unsupported-media', message: 'Upload media bytes as application/octet-stream.' })
+        }
+        if (proxyUpload) {
+          if (typeof dispatcher.checkProxyUploadPreconditions === 'function') {
+            await dispatcher.checkProxyUploadPreconditions(searchParams, abort.signal)
+          } else {
+            normalizeProxyPreset(searchParams.get('preset'))
+          }
         }
         const isImageMediaUpload = mediaUpload && (
           String(req.headers?.[MEDIA_PURPOSE_HEADER] || '').trim().toLowerCase() === 'background-image'
           || /^image\//i.test(String(req.headers?.[MEDIA_MIME_HEADER] || '').trim())
         )
-        if (versioned || mediaUpload || (method === 'POST' && hasRawExportContent(req) && SAVE_EXPORT_PATH.test(path))) {
+        if (versioned || mediaUpload || proxyUpload || (method === 'POST' && hasRawExportContent(req) && SAVE_EXPORT_PATH.test(path))) {
           tempPath = await writeRawUpload(req, paths.tmpDir, fs, isImageMediaUpload ? { maxBytes: MAX_IMAGE_UPLOAD_BYTES } : undefined)
         }
         const wantsBody = !tempPath && (method === 'POST' || method === 'PUT')

@@ -293,7 +293,22 @@ export function createClipCommandBroker({
     if (matching.length === 1) return matching[0]
     if (matching.length > 1) throw ambiguous(context)
     if (savedFallback && selector.projectId && !selector.windowInstanceId) return null
-    if (!scoped.length) throw new ClipDomainError('EDITOR_OFFLINE', 'No authenticated Clip window is connected to this conversation.')
+    if (!scoped.length) {
+      const hasOtherWindow = !selector.windowInstanceId
+        && (getHubEvents?.()?.getAllWindows?.() ?? []).some((window) => {
+          if (!window?.isAlive?.()) return false
+          const otherSid = window.getViewport?.()?.sessionId
+          return Boolean(otherSid && otherSid !== context.sessionId)
+        })
+      if (hasOtherWindow) {
+        throw new ClipDomainError(
+          'EDITOR_OFFLINE',
+          'No Clip window is connected to this conversation (another conversation is active). Switch to this conversation or open Clip here, then retry.',
+          { reason: 'conversation-inactive' },
+        )
+      }
+      throw new ClipDomainError('EDITOR_OFFLINE', 'No authenticated Clip window is connected to this conversation.')
+    }
     if (visible.length) throw ambiguous(context)
     throw new ClipDomainError('EDITOR_NOT_VISIBLE', 'Open the target Clip editor to run this command.')
   }
@@ -592,7 +607,17 @@ export function createClipCommandBroker({
       throw ClipDomainError.invalidJson('presentation must be foreground or background.')
     }
     const { id, hash, previous } = requestIdentity({ ...options, operation: 'clip_open', presentation })
-    if (previous) return wait(previous, options.signal)
+    if (previous) {
+      if (presentation === 'foreground' && previous.state === 'succeeded' && previous.result?.status === 'queued') {
+        const refreshedTarget = options.resolveTarget()
+        const refreshedContext = scope(options.sessionId, { ...refreshedTarget, windowInstanceId: options.selector.windowInstanceId })
+        if (refreshedContext.matching.length === 1) {
+          return openValue(previous, refreshedContext.matching[0])
+        }
+        if (refreshedContext.matching.length > 1) throw ambiguous(refreshedContext)
+      }
+      return wait(previous, options.signal)
+    }
     const target = options.resolveTarget()
     const context = scope(options.sessionId, { ...target, windowInstanceId: options.selector.windowInstanceId })
     const { matching, scoped } = context

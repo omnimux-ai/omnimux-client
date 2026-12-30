@@ -52,9 +52,9 @@ import { clipNow } from "../../../../i18n/index.js";
 import { useClipT } from "../../../../i18n/index.js";
 
 const QUALITY_LABELS: Record<PreviewProxyPreset, string> = {
-  low: "Up to 540p · Fastest",
-  medium: "Up to 720p · Balanced",
-  high: "Up to 1080p · Clearer",
+  low: "Up to 540p (Faster)",
+  medium: "Up to 720p (Balanced)",
+  high: "Up to 1080p (Clearer)",
 };
 
 const PRESET_LABELS: Record<IngestPreset, string> = {

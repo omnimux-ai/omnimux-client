@@ -35,6 +35,12 @@ export const RASTER_IMAGE_MIMES = new Set([
   'image/avif',
   'image/bmp',
 ])
+export const STRICT_VIDEO_MIMES = new Set([
+  'video/mp4',
+  'video/quicktime',
+  'video/webm',
+  'video/x-msvideo',
+])
 
 const MIME_BY_EXT = Object.freeze({
   '.mp4': 'video/mp4',
@@ -127,7 +133,7 @@ function looksLikeSvgOrHtml(head) {
 function normalizeClaimedMime(value) {
   if (typeof value !== 'string') return undefined
   const base = value.split(';', 1)[0]?.trim().toLowerCase() ?? ''
-  if (!base || base === 'application/octet-stream' || base === 'image/svg+xml') return undefined
+  if (!base || base === 'application/octet-stream' || base.includes('svg')) return undefined
   if (/^(?:video|audio|image)\/[a-z0-9.+-]+$/i.test(base)) return base
   return undefined
 }
@@ -271,6 +277,27 @@ export async function inspectStagedMedia({ paths, tempPath, fileName, claimedMim
     const sniffed = sniffMime(integrity.head)
     if (!sniffed || !RASTER_IMAGE_MIMES.has(sniffed)) {
       throw new ClipDomainError('unsupported-media', 'Only PNG, JPEG, WebP, GIF, AVIF, or BMP raster images are supported.')
+    }
+    const safeName = sanitizeUploadFileName(fileName, sniffed)
+    return {
+      stagedPath: staged,
+      sha256: integrity.digest,
+      size: integrity.size,
+      mimeType: sniffed,
+      fileName: safeName,
+    }
+  }
+  if (purpose === 'video-proxy') {
+    if (
+      looksLikeSvgOrHtml(integrity.head)
+      || (typeof fileName === 'string' && /\.svgz?$/iu.test(fileName))
+      || (typeof claimedMimeType === 'string' && /svg/i.test(claimedMimeType))
+    ) {
+      throw new ClipDomainError('unsupported-media', 'Only MP4, QuickTime, WebM, Matroska, or AVI video files are supported for preview proxies.')
+    }
+    const sniffed = sniffMime(integrity.head)
+    if (!sniffed || !STRICT_VIDEO_MIMES.has(sniffed)) {
+      throw new ClipDomainError('unsupported-media', 'Only MP4, QuickTime, WebM, Matroska, or AVI video files are supported for preview proxies.')
     }
     const safeName = sanitizeUploadFileName(fileName, sniffed)
     return {
