@@ -127,7 +127,14 @@ import type { NodeSlotEngineState } from '../../../../shared/graph/slotContractT
 import type { SlotPickRequest } from './ConfigPanel/SlotWells/types.ts';
 import { submitNodeImmediate } from './submitNode.ts';
 import { MediaCardBody } from './CardBody/MediaCardBody';
-import { ImageNodeInlineToolHost, ImageToolsOverlayHost, useImageNodeTools } from '../ImageTools';
+import {
+  ImageInlineSlotsProvider,
+  ImageInlineToolSession,
+  ImageNodeInlineToolHost,
+  ImageToolsOverlayHost,
+  useImageNodeTools,
+} from '../ImageTools';
+import { isMigratedInlineImageToolMode } from '../../../../shared/imageTools/inlineCarrier.ts';
 import { resolveConfigPanelShellWidth } from './ConfigPanel/originPanelRegistry';
 import { retryLocalDerivedImageNode } from '../ImageTools/derivedImageNodeRunner.ts';
 import { NodeCornerMarkers } from './StatusMask/NodeCornerMarkers';
@@ -1562,12 +1569,16 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     chatAction: chatPillAction,
   });
 
+  const isImageInlineMigrated = materialType === 'image' && isMigratedInlineImageToolMode(imageTools.mode);
   const hasImageInlineSlots =
     materialType === 'image'
-    && Boolean(
-      imageTools.inlineHostSlots.topBarContent
-      || imageTools.inlineHostSlots.overlayContent
-      || imageTools.inlineHostSlots.bottomPanelContent,
+    && (
+      isImageInlineMigrated
+      || Boolean(
+        imageTools.inlineHostSlots.topBarContent
+        || imageTools.inlineHostSlots.overlayContent
+        || imageTools.inlineHostSlots.bottomPanelContent,
+      )
     );
 
   const handleOpenAudioLipSync = useCallback(() => {
@@ -3276,6 +3287,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   }, [isCompatError, liveGroupCompat, persistedCompat, t]);
 
   return (
+    <ImageInlineSlotsProvider>
     <div
       className={`wf-material-node ${materialType === 'audio' ? 'wf-material-node--audio' : ''} ${selected ? 'wf-material-node--selected' : ''} ${dragging ? 'wf-material-node--dragging' : ''} ${isCompatError ? 'wf-material-node--compat-error' : ''}`}
       data-compat-error={isCompatError ? (liveGroupCompat?.reasonCode ?? 'operation_incompatible') : undefined}
@@ -3512,6 +3524,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           <ImageNodeInlineToolHost
             mode={imageTools.mode}
             slot="overlay"
+            acceptSlotPortal
             overlayContent={imageTools.inlineHostSlots.overlayContent}
             onDismiss={hasImageInlineSlots ? imageTools.closeMode : undefined}
           />
@@ -3523,11 +3536,13 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           <ImageNodeInlineToolHost
             mode={imageTools.mode}
             slot="top-bar"
+            acceptSlotPortal
             topBarContent={imageTools.inlineHostSlots.topBarContent}
           />
           <ImageNodeInlineToolHost
             mode={imageTools.mode}
             slot="bottom-panel"
+            acceptSlotPortal
             bottomPanelContent={imageTools.inlineHostSlots.bottomPanelContent}
             bottomPanelWidth={imageTools.inlineHostSlots.bottomPanelWidth}
           />
@@ -3674,6 +3689,13 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       />
 
       {materialType === 'image' && <ImageToolsOverlayHost {...imageTools.overlayProps} />}
+      {isImageInlineMigrated && (
+        <ImageInlineToolSession
+          overlayProps={imageTools.overlayProps}
+          sourceWidth={nodeData.dimensions?.width}
+          sourceHeight={nodeData.dimensions?.height}
+        />
+      )}
 
       {materialType === 'video' && (
         <>
@@ -3886,6 +3908,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         />
       )}
     </div>
+    </ImageInlineSlotsProvider>
   );
 };
 

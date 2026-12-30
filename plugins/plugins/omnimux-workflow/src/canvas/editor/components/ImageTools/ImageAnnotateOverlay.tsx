@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Check, Pencil, Redo2, Square, Trash2, Type, Undo2, X } from 'lucide-react';
 import { useT } from '../../../i18n';
 import {
@@ -19,13 +18,14 @@ import {
   redoAnnotation,
   undoAnnotation,
 } from '../../../../shared/imageTools/annotateModel.ts';
+import { ImageInlineSlot, useImageInlineSlots } from './ImageInlineSlotsContext';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
-import { getImageToolOverlayPortalRoot } from './overlayPortal.ts';
 
 export interface ImageAnnotateOverlayProps {
   open: boolean;
   imageUrl?: string;
   label?: string;
+  initialSize?: { width: number; height: number };
   onSave: (items: AnnotationItem[]) => void;
   onClose: () => void;
 }
@@ -34,19 +34,24 @@ export const ImageAnnotateOverlay: React.FC<ImageAnnotateOverlayProps> = ({
   open,
   imageUrl,
   label,
+  initialSize,
   onSave,
   onClose,
 }) => {
   const t = useT();
+  const slotsCtx = useImageInlineSlots();
   const [tool, setTool] = useState<AnnotateTool>('brush');
   const [color, setColor] = useState<string>(ANNOTATE_COLORS[0]!.hex);
   const [strokeWidth, setStrokeWidth] = useState<number>(DEFAULT_ANNOTATE_STROKE_WIDTH);
   const [history, setHistory] = useState<AnnotationHistoryState>(() => createInitialAnnotationState());
   const [draftItem, setDraftItem] = useState<AnnotationItem | null>(null);
   const [textEntry, setTextEntry] = useState<{ x: number; y: number; value: string } | null>(null);
-  const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
+  const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(
+    () => (initialSize && initialSize.width > 0 && initialSize.height > 0
+      ? { w: initialSize.width, h: initialSize.height }
+      : null),
+  );
   const boardRef = useRef<HTMLDivElement | null>(null);
-  const imgRef = useRef<HTMLImageElement | null>(null);
   const textInputRef = useRef<HTMLInputElement | null>(null);
   const draftRef = useRef<AnnotationItem | null>(null);
   const textEntryRef = useRef<{ x: number; y: number; value: string } | null>(null);
@@ -65,20 +70,46 @@ export const ImageAnnotateOverlay: React.FC<ImageAnnotateOverlayProps> = ({
   }, [hasTextEntry, textEntryX, textEntryY]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !imageUrl) return;
     setHistory(createInitialAnnotationState());
     draftRef.current = null;
     textEntryRef.current = null;
     setDraftItem(null);
     setTextEntry(null);
     setTool('brush');
-    const el = imgRef.current;
-    if (el && el.complete && el.naturalWidth > 0 && el.naturalHeight > 0) {
-      setNaturalSize({ w: el.naturalWidth, h: el.naturalHeight });
-    } else {
-      setNaturalSize(null);
-    }
   }, [open, imageUrl]);
+
+  useEffect(() => {
+    if (!open || !imageUrl) return;
+    if (initialSize && initialSize.width > 0 && initialSize.height > 0) {
+      setNaturalSize({ w: initialSize.width, h: initialSize.height });
+      return;
+    }
+    setNaturalSize(null);
+    if (typeof Image === 'undefined') return;
+    let cancelled = false;
+    const probe = new Image();
+    probe.onload = () => {
+      if (cancelled) return;
+      if (probe.naturalWidth > 0 && probe.naturalHeight > 0) {
+        setNaturalSize({ w: probe.naturalWidth, h: probe.naturalHeight });
+      }
+    };
+    probe.onerror = () => {
+      if (!cancelled) setNaturalSize(null);
+    };
+    probe.src = imageUrl;
+    return () => {
+      cancelled = true;
+      probe.onload = null;
+      probe.onerror = null;
+    };
+  }, [initialSize?.height, initialSize?.width, imageUrl, open]);
+
+  useEffect(() => {
+    if (!open || !hasTextEntry || !slotsCtx) return undefined;
+    return slotsCtx.registerEscapeGuard(() => false);
+  }, [hasTextEntry, open, slotsCtx]);
 
   useEffect(() => {
     if (!open) return;
@@ -115,11 +146,11 @@ export const ImageAnnotateOverlay: React.FC<ImageAnnotateOverlayProps> = ({
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.repeat) return;
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && hasTextEntry) {
         event.preventDefault();
         event.stopPropagation();
-        if (hasTextEntry) { textEntryRef.current = null; setTextEntry(null); }
-        else onClose();
+        textEntryRef.current = null;
+        setTextEntry(null);
       } else if (
         (event.metaKey || event.ctrlKey)
         && !event.altKey
@@ -134,7 +165,7 @@ export const ImageAnnotateOverlay: React.FC<ImageAnnotateOverlayProps> = ({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [hasTextEntry, onClose, open]);
+  }, [hasTextEntry, open]);
 
   if (!open || !imageUrl) return null;
 
@@ -165,8 +196,14 @@ export const ImageAnnotateOverlay: React.FC<ImageAnnotateOverlayProps> = ({
   };
 
   const handlePointerDown = (event: React.PointerEvent) => {
-    if (event.button !== 0 || !naturalSize) return;
+    if (event.button !== 0) return;
     event.stopPropagation();
+    if (!naturalSize) {
+      const box = boardRef.current?.getBoundingClientRect();
+      if (box && box.width > 0 && box.height > 0) {
+        setNaturalSize({ w: Math.round(box.width), h: Math.round(box.height) });
+      }
+    }
     const pt = getNormPoint(event);
     if (tool === 'text') {
       event.preventDefault();
@@ -176,35 +213,15 @@ export const ImageAnnotateOverlay: React.FC<ImageAnnotateOverlayProps> = ({
       setTextEntry(next);
       return;
     }
-    try {
-      (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-    } catch (error) {
-      console.warn('[omnimux-workflow/annotate] setPointerCapture skipped:', error);
+    const captureTarget = event.currentTarget as HTMLElement;
+    if (typeof captureTarget.setPointerCapture === 'function') {
+      captureTarget.setPointerCapture(event.pointerId);
     }
-    if (tool === 'brush') {
-      const item: AnnotationItem = {
-        id: genId('br'),
-        type: 'brush',
-        color,
-        strokeWidth,
-        points: [pt],
-      };
-      draftRef.current = item;
-      setDraftItem(item);
-    } else {
-      const item: AnnotationItem = {
-        id: genId('rc'),
-        type: 'rect',
-        color,
-        strokeWidth,
-        x: pt.x,
-        y: pt.y,
-        width: 0,
-        height: 0,
-      };
-      draftRef.current = item;
-      setDraftItem(item);
-    }
+    const item: AnnotationItem = tool === 'brush'
+      ? { id: genId('br'), type: 'brush', color, strokeWidth, points: [pt] }
+      : { id: genId('rc'), type: 'rect', color, strokeWidth, x: pt.x, y: pt.y, width: 0, height: 0 };
+    draftRef.current = item;
+    setDraftItem(item);
   };
 
   const handlePointerMove = (event: React.PointerEvent) => {
@@ -239,7 +256,8 @@ export const ImageAnnotateOverlay: React.FC<ImageAnnotateOverlayProps> = ({
   const hasPendingText = Boolean(textEntry?.value.trim());
   const canSave = history.items.length > 0 || hasPendingText;
   const renderedItems = draftItem ? [...history.items, draftItem] : history.items;
-  const strokeScale = naturalSize ? Math.max(1, Math.max(naturalSize.w, naturalSize.h) / 600) : 1;
+  const viewSize = naturalSize ?? { w: 1000, h: 1000 };
+  const strokeScale = Math.max(1, Math.max(viewSize.w, viewSize.h) / 600);
   const inputStyle: React.CSSProperties | undefined = textEntry
     ? {
       ...(textEntry.x > 0.72 ? { right: `${(1 - textEntry.x) * 100}%` } : { left: `${textEntry.x * 100}%` }),
@@ -249,21 +267,18 @@ export const ImageAnnotateOverlay: React.FC<ImageAnnotateOverlayProps> = ({
     }
     : undefined;
 
-  const portalRoot = getImageToolOverlayPortalRoot();
-  if (!portalRoot) return null;
-
-  return createPortal(
-    <div
-      className="wf-imgtool-backdrop wf-canvas-root nodrag nowheel nopan"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('imgTool.annotate.title')}
-      onPointerDown={stopToolbarNativeEvent}
-      onMouseDown={stopToolbarNativeEvent}
-      onClick={onClose}
-    >
-      <div className="wf-imgtool-crop-dialog" onClick={(event) => event.stopPropagation()}>
-        <div className="wf-imgtool-crop-bar">
+  return (
+    <>
+      <ImageInlineSlot slot="top-bar">
+        <div
+          className="wf-imgtool-inline-capsule wf-imgtool-inline-capsule--scroll"
+          role="toolbar"
+          aria-label={label ? `${label} ${t('imgTool.annotate.title')}` : t('imgTool.annotate.title')}
+          data-image-annotate-toolbar="true"
+          onPointerDown={stopToolbarNativeEvent}
+          onMouseDown={stopToolbarNativeEvent}
+          onClick={(e) => e.stopPropagation()}
+        >
           <button
             type="button"
             className="wf-imgtool-icon-btn"
@@ -273,6 +288,7 @@ export const ImageAnnotateOverlay: React.FC<ImageAnnotateOverlayProps> = ({
           >
             <X size={16} />
           </button>
+          <span className="wf-imgtool-bar-sep" aria-hidden="true" />
           <button
             type="button"
             aria-pressed={tool === 'brush'}
@@ -360,6 +376,7 @@ export const ImageAnnotateOverlay: React.FC<ImageAnnotateOverlayProps> = ({
           <button
             type="button"
             className="wf-imgtool-btn wf-imgtool-btn--primary"
+            data-image-annotate-save="true"
             disabled={!canSave}
             onMouseDown={keepFocusOut}
             onClick={handleSaveClick}
@@ -368,117 +385,107 @@ export const ImageAnnotateOverlay: React.FC<ImageAnnotateOverlayProps> = ({
             <span>{t('imgTool.annotate.save')}</span>
           </button>
         </div>
+      </ImageInlineSlot>
 
-        <div className="wf-imgtool-crop-stage-wrap">
-          <div
-            ref={boardRef}
-            className="wf-imgtool-annotate-board"
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={finalizeDraft}
-            onPointerCancel={() => { draftRef.current = null; setDraftItem(null); }}
-            onLostPointerCapture={() => { draftRef.current = null; setDraftItem(null); }}
+      <ImageInlineSlot slot="overlay">
+        <div
+          ref={boardRef}
+          className="wf-imgtool-annotate-inline-board"
+          data-image-annotate-overlay="true"
+          onPointerDown={(event) => {
+            stopToolbarNativeEvent(event);
+            handlePointerDown(event);
+          }}
+          onMouseDown={stopToolbarNativeEvent}
+          onClick={(e) => e.stopPropagation()}
+          onPointerMove={handlePointerMove}
+          onPointerUp={finalizeDraft}
+          onPointerCancel={() => { draftRef.current = null; setDraftItem(null); }}
+          onLostPointerCapture={() => { draftRef.current = null; setDraftItem(null); }}
+        >
+          <svg
+            viewBox={`0 0 ${viewSize.w} ${viewSize.h}`}
+            preserveAspectRatio="none"
+            className="wf-imgtool-annotate-svg"
           >
-            <img
-              ref={imgRef}
-              src={imageUrl}
-              alt={label || t('imgTool.annotate.title')}
-              draggable={false}
-              className="wf-imgtool-crop-img"
-              onLoad={(event) => {
-                const el = event.currentTarget;
-                if (el.naturalWidth > 0 && el.naturalHeight > 0) {
-                  setNaturalSize({ w: el.naturalWidth, h: el.naturalHeight });
-                }
+            {renderedItems.map((item) => {
+              if (item.type === 'brush') {
+                const d = item.points
+                  .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x * viewSize.w} ${p.y * viewSize.h}`)
+                  .join(' ');
+                return (
+                  <path
+                    key={item.id}
+                    d={d}
+                    fill="none"
+                    stroke={item.color}
+                    strokeWidth={item.strokeWidth * strokeScale}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                );
+              }
+              if (item.type === 'rect') {
+                const rx = item.width < 0 ? item.x + item.width : item.x;
+                const ry = item.height < 0 ? item.y + item.height : item.y;
+                return (
+                  <rect
+                    key={item.id}
+                    x={rx * viewSize.w}
+                    y={ry * viewSize.h}
+                    width={Math.abs(item.width) * viewSize.w}
+                    height={Math.abs(item.height) * viewSize.h}
+                    fill="none"
+                    stroke={item.color}
+                    strokeWidth={item.strokeWidth * strokeScale}
+                    strokeLinejoin="miter"
+                  />
+                );
+              }
+              return (
+                <text
+                  key={item.id}
+                  x={item.x * viewSize.w}
+                  y={item.y * viewSize.h}
+                  fill={item.color}
+                  dominantBaseline="hanging"
+                  fontFamily={ANNOTATE_FONT_FAMILY}
+                  fontSize={Math.round(Math.max(16, item.strokeWidth * 4.5 * strokeScale))}
+                  fontWeight="600"
+                >
+                  {item.text}
+                </text>
+              );
+            })}
+          </svg>
+          {textEntry ? (
+            <input
+              ref={textInputRef}
+              type="text"
+              autoFocus
+              maxLength={MAX_ANNOTATE_TEXT_LEN}
+              value={textEntry.value}
+              placeholder={t('imgTool.annotate.textPlaceholder')}
+              className="wf-imgtool-annotate-input"
+              style={inputStyle}
+              onPointerDown={(event) => event.stopPropagation()}
+              onMouseDown={(event) => event.stopPropagation()}
+              onChange={(event) => {
+                const val = event.target.value;
+                if (textEntryRef.current) textEntryRef.current = { ...textEntryRef.current, value: val };
+                setTextEntry((prev) => (prev ? { ...prev, value: val } : null));
+              }}
+              onBlur={commitText}
+              onKeyDown={(event) => {
+                event.stopPropagation();
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === 'Enter') commitText();
+                if (event.key === 'Escape') { textEntryRef.current = null; setTextEntry(null); }
               }}
             />
-            {naturalSize ? (
-              <svg
-                viewBox={`0 0 ${naturalSize.w} ${naturalSize.h}`}
-                preserveAspectRatio="xMidYMid meet"
-                className="wf-imgtool-annotate-svg"
-              >
-                {renderedItems.map((item) => {
-                  if (item.type === 'brush') {
-                    const d = item.points
-                      .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x * naturalSize.w} ${p.y * naturalSize.h}`)
-                      .join(' ');
-                    return (
-                      <path
-                        key={item.id}
-                        d={d}
-                        fill="none"
-                        stroke={item.color}
-                        strokeWidth={item.strokeWidth * strokeScale}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    );
-                  }
-                  if (item.type === 'rect') {
-                    const rx = item.width < 0 ? item.x + item.width : item.x;
-                    const ry = item.height < 0 ? item.y + item.height : item.y;
-                    return (
-                      <rect
-                        key={item.id}
-                        x={rx * naturalSize.w}
-                        y={ry * naturalSize.h}
-                        width={Math.abs(item.width) * naturalSize.w}
-                        height={Math.abs(item.height) * naturalSize.h}
-                        fill="none"
-                        stroke={item.color}
-                        strokeWidth={item.strokeWidth * strokeScale}
-                        strokeLinejoin="miter"
-                      />
-                    );
-                  }
-                  return (
-                    <text
-                      key={item.id}
-                      x={item.x * naturalSize.w}
-                      y={item.y * naturalSize.h}
-                      fill={item.color}
-                      dominantBaseline="hanging"
-                      fontFamily={ANNOTATE_FONT_FAMILY}
-                      fontSize={Math.round(Math.max(16, item.strokeWidth * 4.5 * strokeScale))}
-                      fontWeight="600"
-                    >
-                      {item.text}
-                    </text>
-                  );
-                })}
-              </svg>
-            ) : null}
-            {textEntry ? (
-              <input
-                ref={textInputRef}
-                type="text"
-                autoFocus
-                maxLength={MAX_ANNOTATE_TEXT_LEN}
-                value={textEntry.value}
-                placeholder={t('imgTool.annotate.textPlaceholder')}
-                className="wf-imgtool-annotate-input"
-                style={inputStyle}
-                onPointerDown={(event) => event.stopPropagation()}
-                onMouseDown={(event) => event.stopPropagation()}
-                onChange={(event) => {
-                  const val = event.target.value;
-                  if (textEntryRef.current) textEntryRef.current = { ...textEntryRef.current, value: val };
-                  setTextEntry((prev) => (prev ? { ...prev, value: val } : null));
-                }}
-                onBlur={commitText}
-                onKeyDown={(event) => {
-                  event.stopPropagation();
-                  if (event.nativeEvent.isComposing) return;
-                  if (event.key === 'Enter') commitText();
-                  if (event.key === 'Escape') { textEntryRef.current = null; setTextEntry(null); }
-                }}
-              />
-            ) : null}
-          </div>
+          ) : null}
         </div>
-      </div>
-    </div>,
-    portalRoot,
+      </ImageInlineSlot>
+    </>
   );
 };
