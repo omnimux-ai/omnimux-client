@@ -40,6 +40,7 @@ export interface PlanLayerSeparationDownstreamInput {
   aspectHeight?: number;
   layers: readonly LayerSeparationLayerSpec[];
   currentNodes: readonly ImageToolGraphNode[];
+  defaultLayerError?: string;
   createId?: (prefix: string, index?: number) => string;
 }
 
@@ -83,24 +84,7 @@ export function planLayerSeparationDownstream(
   const addEdges: ImageToolGraphEdge[] = [];
   const layerNodeIds: string[] = [];
   const groupNodeId = useGroup ? makeId('group_layers') : null;
-
-  if (groupNodeId) {
-    const groupW = nodeWidth + GROUP_PAD_X * 2;
-    const groupH = totalHeight + GROUP_PAD_TOP + GROUP_PAD_BOTTOM;
-    addNodes.push({
-      id: groupNodeId,
-      type: 'group',
-      position: anchorPos,
-      width: groupW,
-      height: groupH,
-      style: { width: groupW, height: groupH },
-      data: {
-        title: input.groupTitle,
-        label: input.groupTitle,
-        collapsed: false,
-      },
-    });
-  }
+  const childNodes: ImageToolGraphNode[] = [];
 
   for (let i = 0; i < input.layers.length; i += 1) {
     const layer = input.layers[i]!;
@@ -113,11 +97,11 @@ export function planLayerSeparationDownstream(
     const parentId = groupNodeId ?? input.parentGroupId;
     const isOk = Boolean(layer.ok && layer.mediaUrl);
 
-    addNodes.push({
+    childNodes.push({
       id: layerNodeId,
       type: 'material',
       position,
-      selected: i === 0,
+      selected: !groupNodeId && i === 0,
       ...(parentId ? { parentId, extent: 'parent' as const } : {}),
       data: {
         label: layer.label,
@@ -146,12 +130,40 @@ export function planLayerSeparationDownstream(
           : {
             status: 'failed',
             executionStatus: 'error',
-            executionError: layer.error || 'Layer extraction failed',
+            executionError: layer.error || input.defaultLayerError || 'Layer extraction failed',
           }),
       },
     });
     addEdges.push(createImageProvenanceEdge(input.sourceNodeId, layerNodeId, `layer_${layer.index}`));
   }
+
+  if (groupNodeId) {
+    const groupW = nodeWidth + GROUP_PAD_X * 2;
+    const groupH = totalHeight + GROUP_PAD_TOP + GROUP_PAD_BOTTOM;
+    addNodes.push({
+      id: groupNodeId,
+      type: 'group',
+      position: anchorPos,
+      width: groupW,
+      height: groupH,
+      selected: true,
+      style: { width: groupW, height: groupH, zIndex: 0 },
+      data: {
+        title: input.groupTitle,
+        label: input.groupTitle,
+        color: '',
+        isCollapsed: false,
+        expandedBounds: { width: groupW, height: groupH },
+        minWidth: groupW,
+        minHeight: groupH,
+        padding: GROUP_PAD_X,
+        nodeIds: [...layerNodeIds],
+        origin: LAYER_SEPARATION_ORIGIN,
+        sourceImageNodeId: input.sourceNodeId,
+      },
+    });
+  }
+  addNodes.push(...childNodes);
 
   return { groupNodeId, addNodes, addEdges, layerNodeIds };
 }

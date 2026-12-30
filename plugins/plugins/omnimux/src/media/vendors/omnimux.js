@@ -222,13 +222,19 @@ export function pickMediaUrls(raw) {
 
   // Image task records contain the provider's actual outputs beneath data.data;
   // prefer them over the gateway content proxy, which may lag ready artifacts.
-  addProviderList(providerResult?.result_data)
-  addProviderList(providerResult?.results)
-  addProviderList(data?.result_data)
-  addProviderList(data?.results)
-  addProviderList(row.result_data)
-  addProviderList(row.results)
-  if (urls.length > 0) return urls
+  // Return at the highest-priority non-empty tier so fallback aliases never
+  // materialize as phantom extra layers.
+  for (const list of [
+    providerResult?.result_data,
+    providerResult?.results,
+    data?.result_data,
+    data?.results,
+    row.result_data,
+    row.results,
+  ]) {
+    addProviderList(list)
+    if (urls.length > 0) return urls
+  }
 
   for (const direct of [
     row.videoUrl, row.video_url, row.imageUrl, row.image_url,
@@ -240,7 +246,7 @@ export function pickMediaUrls(raw) {
   ]) {
     if (typeof direct === 'string' && direct.trim()) {
       addUrl(direct)
-      break
+      return urls
     }
   }
 
@@ -255,10 +261,13 @@ export function pickMediaUrls(raw) {
         addUrl(`data:image/png;base64,${item.b64_json.trim()}`)
       }
     }
+    if (urls.length > 0) return urls
   }
+
   const topB64 = row.b64_json ?? data?.b64_json
   if (typeof topB64 === 'string' && topB64.trim()) {
     addUrl(`data:image/png;base64,${topB64.trim()}`)
+    return urls
   }
 
   for (const list of [
@@ -271,6 +280,7 @@ export function pickMediaUrls(raw) {
     for (const item of list) {
       if (typeof item === 'string') addUrl(item)
     }
+    if (urls.length > 0) return urls
   }
 
   if (Array.isArray(row.outputs)) {
@@ -279,6 +289,7 @@ export function pickMediaUrls(raw) {
         addHttpUrl(item.content_url ?? item.contentUrl ?? item.url)
       }
     }
+    if (urls.length > 0) return urls
   }
 
   // AutoDL lane (`/v1/tasks/{id}/artifacts`): produced files are listed under

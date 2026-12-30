@@ -753,7 +753,11 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
   );
   const handleSubmitLayerSeparation = useCallback(
     (payload: LayerSeparationSubmitPayload) => {
-      if (!canOperateImage || !previewUrl || layerSeparatingRef.current) return;
+      if (!canOperateImage || !previewUrl) return;
+      if (layerSeparatingRef.current) {
+        toast.error(t('imgTool.layerSep.busy'));
+        return;
+      }
       if (!workspaceId) {
         toast.error(t('imgTool.error.noWorkspace'));
         return;

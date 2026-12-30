@@ -30,10 +30,6 @@ export async function runLayerSeparationTool(input: {
   const source = store.nodes.find((n) => n.id === input.sourceNodeId) as ImageToolGraphNode | undefined;
   if (!source) return [];
 
-  const sourceData = (source.data as Record<string, unknown> | undefined) ?? {};
-  const dims = sourceData.dimensions as { width?: number; height?: number } | undefined;
-  const sourceWidth = Number(sourceData.nodeWidth) || IMAGE_TOOL_DEFAULT_WIDTH;
-
   try {
     const res = await separateImageLayers(input.workspaceId, {
       nodeId: input.sourceNodeId,
@@ -57,16 +53,20 @@ export async function runLayerSeparationTool(input: {
     const liveStore = useCanvasStore.getState();
     const liveSource = liveStore.nodes.find((n) => n.id === input.sourceNodeId) as ImageToolGraphNode | undefined;
     if (!liveSource) return [];
+    const liveSourceData = (liveSource.data as Record<string, unknown> | undefined) ?? {};
+    const liveDims = liveSourceData.dimensions as { width?: number; height?: number } | undefined;
+    const liveSourceWidth = Number(liveSourceData.nodeWidth) || IMAGE_TOOL_DEFAULT_WIDTH;
 
     const plan = planLayerSeparationDownstream({
       sourceNodeId: input.sourceNodeId,
       sourcePosition: liveSource.position ?? { x: 0, y: 0 },
-      sourceNodeWidth: sourceWidth,
+      sourceNodeWidth: liveSourceWidth,
       parentGroupId: liveSource.parentId,
       groupTitle: input.groupTitle,
       workspaceId: input.workspaceId,
-      aspectWidth: dims?.width,
-      aspectHeight: dims?.height,
+      aspectWidth: liveDims?.width,
+      aspectHeight: liveDims?.height,
+      defaultLayerError: input.fallbackError,
       layers: res.body.data.layers.map((layer) => ({
         ...layer,
         label: `${input.layerLabelPrefix} ${layer.index + 1}`,
@@ -99,10 +99,14 @@ export async function runLayerSeparationTool(input: {
     const failedCount = res.body.data.layers.filter((item) => !item.ok).length;
     if (failedCount > 0) {
       const firstErr = res.body.data.layers.find((item) => !item.ok)?.error;
-      input.onError(firstErr || input.partialFailedMessage(failedCount));
+      const summary = input.partialFailedMessage(failedCount);
+      input.onError(firstErr ? `${summary}: ${firstErr}` : summary);
     }
     return plan.layerNodeIds;
   } catch (error) {
+    if (input.getCurrentWorkspaceId && input.getCurrentWorkspaceId() !== input.workspaceId) {
+      return [];
+    }
     const message = error instanceof Error && error.message ? error.message : input.fallbackError;
     input.onError(message);
     return [];

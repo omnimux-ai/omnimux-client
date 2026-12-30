@@ -21,13 +21,13 @@ export function createLayerSeparationRoutes(deps: LayerSeparationServiceDeps): {
       } catch {
         throw new LayerSeparationError('not-local', '拒绝跨来源的图层分离请求', 403);
       }
-      const input = parseLayerSeparationRequest(req.body);
       let workspaceId: string;
       try {
         workspaceId = decodeURIComponent(match[1]!);
       } catch {
         throw new LayerSeparationError('invalid-workspace', '工作区标识无效', 400);
       }
+      const input = parseLayerSeparationRequest(req.body);
       const result = await runSeparate(workspaceId, input, req.signal);
       const body: LayerSeparationResponse = {
         ok: true,

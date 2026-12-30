@@ -124,6 +124,25 @@ describe('layer decomposition contract and multi-URL media outputs', () => {
       'https://cdn.example/a.png',
       'data:image/png;base64,cG5nMg==',
     ])
+
+    // Mixed fallback tiers must return only the highest-priority non-empty tier.
+    const mixedProvider = {
+      data: {
+        data: {
+          result_data: [{ url: 'https://cdn.example/real-1.png' }],
+          results: [{ url: 'https://proxy.example/alias-1.png' }],
+        },
+        url: 'https://proxy.example/top-level.png',
+      },
+    }
+    assert.deepEqual(pickMediaUrls(mixedProvider), ['https://cdn.example/real-1.png'])
+
+    const mixedDirectAndArtifacts = {
+      url: 'https://cdn.example/direct.png',
+      data: [{ url: 'https://cdn.example/row-data.png' }],
+      artifacts: [{ url: 'https://cdn.example/artifact.png' }],
+    }
+    assert.deepEqual(pickMediaUrls(mixedDirectAndArtifacts), ['https://cdn.example/direct.png'])
   })
 
   it('executeOmnimuxImage returns all deduplicated layer urls while writing layer 0 to dest', async (t) => {

@@ -292,6 +292,7 @@ export const zh = {
   "imgTool.layerSep.failed": "图层分离失败，请重试",
   "imgTool.layerSep.partialFailed": "有 {count} 个图层保存失败",
   "imgTool.layerSep.createFailed": "创建图层节点失败，请重试",
+  "imgTool.layerSep.busy": "图层分离正在处理中，请稍候",
 } as const;
 
 export const en: Record<keyof typeof zh, string> = {
@@ -588,4 +589,5 @@ export const en: Record<keyof typeof zh, string> = {
   "imgTool.layerSep.failed": "Layer separation failed, please try again",
   "imgTool.layerSep.partialFailed": "{count} layer(s) failed to save",
   "imgTool.layerSep.createFailed": "Failed to create layer nodes, please try again",
+  "imgTool.layerSep.busy": "Layer separation is already running, please wait",
 };

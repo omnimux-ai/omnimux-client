@@ -68,6 +68,8 @@ export const ImageLayerSeparationOverlay: React.FC<ImageLayerSeparationOverlayPr
   const stageRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const drawRef = useRef<{ pointerId: number; startX: number; startY: number; rect: DOMRect } | null>(null);
   const boxSeqRef = useRef(0);
 
@@ -96,7 +98,7 @@ export const ImageLayerSeparationOverlay: React.FC<ImageLayerSeparationOverlayPr
       if (event.key !== 'Escape' || event.isComposing || event.repeat) return;
       event.preventDefault();
       event.stopPropagation();
-      onClose();
+      onCloseRef.current();
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => {
@@ -105,7 +107,7 @@ export const ImageLayerSeparationOverlay: React.FC<ImageLayerSeparationOverlayPr
       if (prevFocusRef.current?.isConnected) prevFocusRef.current.focus();
       prevFocusRef.current = null;
     };
-  }, [onClose, open]);
+  }, [open]);
 
   const pushBoxes = useCallback((next: LayerSeparationBox[]) => {
     setHistory((prev) => ({
@@ -209,7 +211,7 @@ export const ImageLayerSeparationOverlay: React.FC<ImageLayerSeparationOverlayPr
     <>
       <ImageInlineSlot slot="top-bar">
         <div
-          className="wf-imgtool-inline-capsule nodrag nowheel nopan"
+          className="wf-imgtool-inline-capsule wf-imgtool-inline-capsule--scroll nodrag nowheel nopan"
           data-layer-separation-topbar="true"
           onPointerDown={stopToolbarNativeEvent}
           onMouseDown={stopToolbarNativeEvent}
