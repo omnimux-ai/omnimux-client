@@ -324,3 +324,49 @@ test('apple-hig.css restores direct-child parity for ClipTooltip wrapper spans',
     'Reduced motion rules must cover anchor-wrapped timeline toolbar buttons without hitting track trigger',
   )
 })
+
+test('popover.tsx and apple-hig.css clamp popovers inside editor container bounds', () => {
+  const popoverPath = join(CLIENT_DIR, 'openreel', 'ui', 'components', 'popover.tsx')
+  const popoverSrc = stripComments(readFileSync(popoverPath, 'utf8'))
+  assert.match(popoverSrc, /import\s*\{[^}]*\bEditorRadixPortal\b[^}]*\}\s*from\s*["']@openreel\/ui\/lib\/portal-root["']/)
+  assert.match(popoverSrc, /import\s*\{[^}]*\buseEditorPortalRoot\b[^}]*\}\s*from\s*["']@openreel\/ui\/lib\/portal-root["']/)
+  assert.match(popoverSrc, /collisionPadding\s*=\s*8/)
+  assert.match(popoverSrc, /collisionBoundary=\{\s*collisionBoundary\s*\?\?\s*\(\s*portal\s*\?\?\s*undefined\s*\)\s*\}/)
+
+  const css = stripComments(readFileSync(APPLE_CSS_PATH, 'utf8'))
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\[data-radix-popper-content-wrapper\]\s*>\s*\[role="dialog"\]\s*\{[^}]*max-width:\s*calc\(100cqi\s*-\s*24px\)/s,
+    'Popovers inside .openreel-studio-root must bound max-width against clip-stage container width',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\[data-radix-popper-content-wrapper\]\s*>\s*\[role="dialog"\]\.bg-popover:not\(\.bg-bg-1\):not\(\.bg-bg-2\):not\(\.clip-track-delete-popover\)\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2/s,
+    'Dark-mode popovers must use opaque --dsw-alias-bg-layer-2 surface instead of translucent menu token',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\[data-theme="light"\]\s+\[data-radix-popper-content-wrapper\]\s*>\s*\[role="dialog"\]\.bg-popover:not\(\.bg-bg-1\):not\(\.bg-bg-2\):not\(\.clip-track-delete-popover\)\s*\{[^}]*background:\s*var\(--dsw-alias-bg-base/s,
+    'Light-mode popovers must use opaque --dsw-alias-bg-base surface',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\.workspace-timeline-advanced\s*\{[^}]*max-width:\s*100%[^}]*max-height:\s*min\(400px,\s*var\(--radix-popover-content-available-height,\s*400px\)\)/s,
+    'Advanced timeline tools container must stay within popover width and available height',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\.workspace-timeline-advanced\s*>\s*div\s*\{[^}]*height:\s*auto[^}]*flex-wrap:\s*wrap[^}]*border:\s*0[^}]*background:\s*transparent/s,
+    'Advanced timeline tools inner row must beat Tailwind utility specificity so wrapped rows never clip at 48px',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+:not\(\.mobile-timeline-advanced-popover\)\s*>\s*\.workspace-timeline-advanced\s*>\s*div\s*\{[^}]*padding:\s*0/s,
+    'Desktop advanced timeline tools inner row must reset Tailwind px-4 padding',
+  )
+  assert.match(
+    css,
+    /\.openreel-studio-root\s+\.workspace-timeline-advanced\s+\.ml-auto\s*\{[^}]*margin-left:\s*0[^}]*flex-wrap:\s*wrap[^}]*max-width:\s*100%/s,
+    'Advanced timeline tools trailing controls must wrap cleanly in narrow split panes',
+  )
+})
