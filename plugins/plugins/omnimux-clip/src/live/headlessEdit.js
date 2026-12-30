@@ -11,10 +11,19 @@ import { assertProjectId, ensureClipDirs } from '../paths.js'
 import { projectEditResult } from '../timeline/editProjection.js'
 import { mediaContentDigest, sourceProjection } from '../timeline/nativeProjectFields.js'
 import {
+  DEFAULT_PERSISTENT_SHADOW_DRAFT_MAX_PER_PROJECT,
+  PERSISTENT_SHADOW_DRAFT_TTL_MS,
   computeProjectNetDiff,
   createShadowDraftManager,
   validateDraftOption,
 } from '../timeline/shadowDraft.js'
+import {
+  clearShadowDraftRecords,
+  deleteShadowDraftRecord,
+  loadShadowDraftRecord,
+  pruneProjectShadowDraftRecords,
+  saveShadowDraftRecord,
+} from '../timeline/shadowDraftPersistence.js'
 import { resolveWorkflowBinding } from './command-broker.js'
 import { resolveFfmpegBinAsync } from '../motion/ffmpegPipe.js'
 
@@ -432,7 +441,38 @@ export function createHeadlessEditRunner({
 }) {
   const ledger = new Map()
   const projectQueues = new Map()
-  const shadowDrafts = createShadowDraftManager({ now })
+  const shadowDrafts = createShadowDraftManager({ ttlMs: PERSISTENT_SHADOW_DRAFT_TTL_MS, maxDrafts: 32, now })
+
+  function draftExpiresAt(updatedAt) {
+    return Math.trunc(updatedAt) + PERSISTENT_SHADOW_DRAFT_TTL_MS
+  }
+
+  async function getOrHydrateDraft(projectId, draftId, { sessionKey }) {
+    try {
+      return {
+        entry: shadowDrafts.get(draftId, { projectId, sessionKey }),
+        hydratedFromDisk: false,
+      }
+    } catch (error) {
+      if (!(error instanceof ClipDomainError) || error.code !== 'DRAFT_NOT_FOUND') throw error
+      if (shadowDrafts.has(draftId)) throw error
+      const record = await loadShadowDraftRecord(store.paths, projectId, draftId, {
+        ttlMs: PERSISTENT_SHADOW_DRAFT_TTL_MS,
+        now,
+      })
+      if (!record) {
+        throw new ClipDomainError('DRAFT_NOT_FOUND', 'The shadow draft was not found or has expired.', { draftId })
+      }
+      if (record.sessionKey !== sessionKey) {
+        throw new ClipDomainError('DRAFT_NOT_FOUND', 'The shadow draft does not belong to this session.', { draftId })
+      }
+      const hydrated = shadowDrafts.hydrate(record)
+      if (!hydrated) {
+        throw new ClipDomainError('DRAFT_NOT_FOUND', 'The shadow draft was not found or has expired.', { draftId })
+      }
+      return { entry: hydrated, hydratedFromDisk: true }
+    }
+  }
 
   function sweepLedger() {
     const current = now()
@@ -902,7 +942,9 @@ export function createHeadlessEditRunner({
       }
 
       if (draftOption.action === 'discard') {
+        await getOrHydrateDraft(envelope.projectId, draftOption.draftId, { sessionKey })
         const discarded = shadowDrafts.discard(draftOption.draftId, { projectId: envelope.projectId, sessionKey })
+        await deleteShadowDraftRecord(store.paths, envelope.projectId, draftOption.draftId)
         const netDiff = computeProjectNetDiff(discarded.baseProject, discarded.workingProject)
         return {
           requestId,
@@ -941,8 +983,10 @@ export function createHeadlessEditRunner({
       }
 
       if (draftOption.action === 'inspect') {
-        const entry = shadowDrafts.get(draftOption.draftId, { projectId: envelope.projectId, sessionKey })
+        const { entry, hydratedFromDisk } = await getOrHydrateDraft(envelope.projectId, draftOption.draftId, { sessionKey })
         assertHeadlessDraftRevision(entry)
+        if (hydratedFromDisk) entry.updatedAt = now()
+        await saveShadowDraftRecord(store.paths, entry)
         const netDiff = computeProjectNetDiff(entry.baseProject, entry.workingProject)
         return {
           requestId,
@@ -965,6 +1009,7 @@ export function createHeadlessEditRunner({
             baseRevision: entry.baseRevision,
             stagedBatchCount: entry.stagedBatchCount,
             stagedOperationCount: entry.stagedOperationCount,
+            expiresAt: draftExpiresAt(entry.updatedAt),
             netDiff,
           },
         }
@@ -972,7 +1017,7 @@ export function createHeadlessEditRunner({
 
       if (draftOption.action === 'stage') {
         const existing = draftOption.draftId
-          ? shadowDrafts.get(draftOption.draftId, { projectId: envelope.projectId, sessionKey })
+          ? (await getOrHydrateDraft(envelope.projectId, draftOption.draftId, { sessionKey })).entry
           : null
         if (existing) assertHeadlessDraftRevision(existing)
         const baseProject = existing ? existing.baseProject : envelope.project
@@ -1007,10 +1052,17 @@ export function createHeadlessEditRunner({
               baseRevision: existing ? existing.baseRevision : envelope.revision,
               stagedBatchCount: (existing ? existing.stagedBatchCount : 0) + 1,
               stagedOperationCount: (existing ? existing.stagedOperationCount : 0) + opsList.length,
+              expiresAt: draftExpiresAt(existing ? existing.updatedAt : now()),
               netDiff,
             },
           }
         }
+        const previousSnapshot = existing ? {
+          ...existing,
+          baseProject: structuredClone(existing.baseProject),
+          workingProject: structuredClone(existing.workingProject),
+          descriptions: [...existing.descriptions],
+        } : null
         const activeEntry = existing ?? shadowDrafts.open({
           projectId: envelope.projectId,
           sessionKey,
@@ -1025,6 +1077,19 @@ export function createHeadlessEditRunner({
           description: executed.description,
           confirmDestructive: effectiveDestructive,
         })
+        try {
+          await saveShadowDraftRecord(store.paths, updated)
+          await pruneProjectShadowDraftRecords(store.paths, envelope.projectId, {
+            ttlMs: PERSISTENT_SHADOW_DRAFT_TTL_MS,
+            maxPerProject: DEFAULT_PERSISTENT_SHADOW_DRAFT_MAX_PER_PROJECT,
+            now,
+            keepDraftId: updated.draftId,
+          })
+        } catch (error) {
+          if (previousSnapshot) shadowDrafts.hydrate(previousSnapshot)
+          else shadowDrafts.discard(activeEntry.draftId, { projectId: envelope.projectId, sessionKey })
+          throw error
+        }
         return {
           requestId,
           projectId: envelope.projectId,
@@ -1046,13 +1111,14 @@ export function createHeadlessEditRunner({
             baseRevision: updated.baseRevision,
             stagedBatchCount: updated.stagedBatchCount,
             stagedOperationCount: updated.stagedOperationCount,
+            expiresAt: draftExpiresAt(updated.updatedAt),
             netDiff,
           },
         }
       }
 
       // draftOption.action === 'commit'
-      const entry = shadowDrafts.get(draftOption.draftId, { projectId: envelope.projectId, sessionKey })
+      const { entry } = await getOrHydrateDraft(envelope.projectId, draftOption.draftId, { sessionKey })
       assertHeadlessDraftRevision(entry)
       const effectiveDestructive = args.confirmDestructive === true || entry.confirmDestructive
       let finalProject = structuredClone(entry.workingProject)
@@ -1098,6 +1164,7 @@ export function createHeadlessEditRunner({
             baseRevision: entry.baseRevision,
             stagedBatchCount,
             stagedOperationCount,
+            expiresAt: draftExpiresAt(entry.updatedAt),
             netDiff,
           },
         }
@@ -1105,6 +1172,7 @@ export function createHeadlessEditRunner({
 
       if (netDiff.isNoop) {
         shadowDrafts.discard(entry.draftId, { projectId: envelope.projectId, sessionKey })
+        await deleteShadowDraftRecord(store.paths, envelope.projectId, entry.draftId)
         return {
           requestId,
           projectId: envelope.projectId,
@@ -1162,6 +1230,11 @@ export function createHeadlessEditRunner({
         }
       }
       shadowDrafts.discard(entry.draftId, { projectId: envelope.projectId, sessionKey })
+      try {
+        await deleteShadowDraftRecord(store.paths, envelope.projectId, entry.draftId)
+      } catch (error) {
+        console.warn('[omnimux-clip] headless commit draft cleanup warning:', error?.message ?? String(error))
+      }
       return {
         requestId,
         projectId: envelope.projectId,
@@ -1206,12 +1279,19 @@ export function createHeadlessEditRunner({
     }
   }
 
-  function getShadowDraft(projectId, draftId, { sessionId, expectedRevision, envelope: providedEnvelope } = {}) {
+  async function getShadowDraft(projectId, draftId, { sessionId, expectedRevision, envelope: providedEnvelope } = {}) {
     const cleanId = assertProjectId(projectId)
     const envelope = providedEnvelope ?? store.load(cleanId)
     assertEnvelopeAccess(envelope, sessionId)
     const sessionKey = sessionId ?? 'anonymous'
-    const entry = shadowDrafts.get(draftId, { projectId: cleanId, sessionKey })
+    const { entry } = await getOrHydrateDraft(cleanId, draftId, { sessionKey })
+    if (hasLiveLease?.(cleanId, sessionId)) {
+      throw ClipDomainError.revisionConflict(
+        envelope.revision,
+        'A live Clip editor is active for this project. Re-read with clip_get and retry.',
+        0,
+      )
+    }
     const effectiveExpectedRevision = expectedRevision ?? envelope.revision
     if (entry.baseRevision !== effectiveExpectedRevision) {
       throw ClipDomainError.revisionConflict(
@@ -1229,12 +1309,15 @@ export function createHeadlessEditRunner({
         stagedBatchCount: entry.stagedBatchCount,
         stagedOperationCount: entry.stagedOperationCount,
         isNoop: netDiff.isNoop,
+        expiresAt: draftExpiresAt(entry.updatedAt),
       },
     }
   }
 
-  function clearShadowDrafts(projectId) {
-    return projectId ? shadowDrafts.clearForProject(projectId) : shadowDrafts.clearAll()
+  async function clearShadowDrafts(projectId) {
+    const removed = projectId ? shadowDrafts.clearForProject(projectId) : shadowDrafts.clearAll()
+    await clearShadowDraftRecords(store.paths, projectId)
+    return removed
   }
 
   return { runHeadlessEdit, getShadowDraft, clearShadowDrafts }

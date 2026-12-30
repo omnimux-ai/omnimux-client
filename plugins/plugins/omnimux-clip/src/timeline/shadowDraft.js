@@ -1,13 +1,15 @@
 import { ClipDomainError } from '../errors.js'
 
 export const SHADOW_DRAFT_ACTIONS = Object.freeze(['stage', 'inspect', 'commit', 'discard'])
-export const DEFAULT_SHADOW_DRAFT_TTL_MS = 15 * 60_000
+export const DEFAULT_SHADOW_DRAFT_TTL_MS = 2 * 60 * 60_000
+export const PERSISTENT_SHADOW_DRAFT_TTL_MS = 24 * 60 * 60_000
 export const DEFAULT_SHADOW_DRAFT_MAX = 8
+export const DEFAULT_PERSISTENT_SHADOW_DRAFT_MAX_PER_PROJECT = 8
 
 const SHADOW_DRAFT_ACTION_SET = new Set(SHADOW_DRAFT_ACTIONS)
 const DRAFT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const OVERLAY_FIELDS = ['textClips', 'shapeClips', 'svgClips', 'stickerClips']
-const RUNTIME_TRANSIENT_KEYS = new Set([
+export const SHADOW_DRAFT_TRANSIENT_KEYS = new Set([
   'blob',
   'fileHandle',
   'thumbnailUrl',
@@ -17,6 +19,7 @@ const RUNTIME_TRANSIENT_KEYS = new Set([
   'videoElement',
   'audioBuffer',
 ])
+const RUNTIME_TRANSIENT_KEYS = SHADOW_DRAFT_TRANSIENT_KEYS
 const TOP_LEVEL_TRANSIENT_KEYS = new Set(['modifiedAt', 'createdAt'])
 const SAFE_ENTITY_ID_RE = /^[A-Za-z0-9._:-]{1,256}$/
 const SAFE_DIFF_ID_RE = /^[A-Za-z0-9._:-]{1,256}(?:#[0-9]+)?$/
@@ -497,12 +500,61 @@ export function createShadowDraftManager({
     return count
   }
 
+  function has(draftId) {
+    prune()
+    return isValidDraftId(draftId) && entries.has(draftId)
+  }
+
+  function hydrate(rawEntry) {
+    prune()
+    if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) return null
+    if (!isValidDraftId(rawEntry.draftId)) return null
+    if (typeof rawEntry.projectId !== 'string' || !rawEntry.projectId) return null
+    if (typeof rawEntry.sessionKey !== 'string' || !rawEntry.sessionKey) return null
+    if (!Number.isSafeInteger(rawEntry.baseRevision) || rawEntry.baseRevision < 0) return null
+    if (!rawEntry.baseProject || typeof rawEntry.baseProject !== 'object' || Array.isArray(rawEntry.baseProject)) return null
+    if (!rawEntry.workingProject || typeof rawEntry.workingProject !== 'object' || Array.isArray(rawEntry.workingProject)) return null
+    if (!Number.isFinite(rawEntry.createdAt) || rawEntry.createdAt < 0) return null
+    if (!Number.isFinite(rawEntry.updatedAt) || rawEntry.updatedAt < 0) return null
+    if (now() - rawEntry.updatedAt >= ttlMs) return null
+    if (!entries.has(rawEntry.draftId)) evictOldestIfNeeded()
+    const descriptions = Array.isArray(rawEntry.descriptions)
+      ? rawEntry.descriptions.filter((item) => typeof item === 'string').slice(-20).map((item) => item.slice(0, 300))
+      : []
+    const entry = {
+      draftId: rawEntry.draftId,
+      projectId: rawEntry.projectId,
+      sessionKey: rawEntry.sessionKey,
+      baseRevision: rawEntry.baseRevision,
+      baseRevisionEpoch: Number.isSafeInteger(rawEntry.baseRevisionEpoch) && rawEntry.baseRevisionEpoch >= 0
+        ? rawEntry.baseRevisionEpoch
+        : 0,
+      baseProjectRef: null,
+      baseActionExecutorRef: null,
+      baseProject: cloneProject(rawEntry.baseProject),
+      workingProject: cloneProject(rawEntry.workingProject),
+      stagedBatchCount: Number.isSafeInteger(rawEntry.stagedBatchCount) && rawEntry.stagedBatchCount >= 0
+        ? rawEntry.stagedBatchCount
+        : 0,
+      stagedOperationCount: Number.isSafeInteger(rawEntry.stagedOperationCount) && rawEntry.stagedOperationCount >= 0
+        ? rawEntry.stagedOperationCount
+        : 0,
+      confirmDestructive: Boolean(rawEntry.confirmDestructive),
+      descriptions,
+      createdAt: rawEntry.createdAt,
+      updatedAt: rawEntry.updatedAt,
+    }
+    entries.delete(entry.draftId)
+    entries.set(entry.draftId, entry)
+    return entry
+  }
+
   function stats() {
     prune()
     return { size: entries.size, maxDrafts, ttlMs, draftIds: [...entries.keys()] }
   }
 
-  return { open, get, update, discard, clearForProject, clearAll, stats, prune }
+  return { open, get, has, hydrate, update, discard, clearForProject, clearAll, stats, prune }
 }
 
 const SAFE_DRAFT_STATUS_SET = new Set(['open', 'preview', 'committed', 'committed_noop', 'discarded'])
@@ -560,6 +612,7 @@ export function sanitizeDraftSummary(rawDraft) {
     baseRevision: Number.isSafeInteger(rawDraft?.baseRevision) && rawDraft.baseRevision >= 0 ? rawDraft.baseRevision : 0,
     stagedBatchCount: Number.isInteger(rawDraft?.stagedBatchCount) && rawDraft.stagedBatchCount >= 0 ? rawDraft.stagedBatchCount : 0,
     stagedOperationCount: Number.isInteger(rawDraft?.stagedOperationCount) && rawDraft.stagedOperationCount >= 0 ? rawDraft.stagedOperationCount : 0,
+    ...(Number.isSafeInteger(rawDraft?.expiresAt) && rawDraft.expiresAt >= 0 ? { expiresAt: rawDraft.expiresAt } : {}),
     netDiff: sanitizeNetDiff(rawDraft?.netDiff),
   }
 }
