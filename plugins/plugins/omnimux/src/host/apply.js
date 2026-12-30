@@ -43,6 +43,8 @@ import { mountReader } from '../reader/mount.js'
 import { mountSessionModelInjector } from '../session/context-injector.js'
 import { mountCacheTelemetry } from '../session/cache-telemetry.js'
 import { mountSessionFailureTracker } from '../session/failure-context.js'
+import { mountRewindCheckpoints } from '../session/rewind-checkpoints.js'
+import { createSessionRewindService } from '../session/rewind-service.js'
 import { mountTaskAnchor } from '../session/task-anchor.js'
 import { mountToolErrorLog } from '../session/tool-error-log.js'
 import { createSessionModelPreference } from '../session/model-preference.js'
@@ -343,6 +345,15 @@ export function apply(ctx, config = {}) {
   // omitted. Owned by the hub so both readers share one authority.
   const sessionModelPreference = createSessionModelPreference()
   const sessionFailureTracker = mountSessionFailureTracker(ctx)
+  const rewindCheckpoints = mountRewindCheckpoints(ctx, { homeDir, logger: ctx.logger })
+  const sessionRewind = createSessionRewindService({
+    checkpoints: rewindCheckpoints,
+    getSessionController: () => ctx.get?.('sessionController'),
+    getSessionQuery: () => httpDeps.sessionQuery ?? ctx.get?.('sessionQuery'),
+    getWorkspaceRegistry: () => ctx.get?.('workspaceRegistry'),
+    getAgents: () => ctx.get?.('agents'),
+    logger: ctx.logger,
+  })
   mountHostInjectedRoutes(ctx, {
     hub,
     store,
@@ -354,6 +365,7 @@ export function apply(ctx, config = {}) {
     ffmpegResolver,
     sessionModelPreference,
     sessionFailureTracker,
+    sessionRewind,
     readReferenceStorageConfig,
   })
 
@@ -473,6 +485,8 @@ export function apply(ctx, config = {}) {
     ctx.provide('nativeFilePicker', nativeFilePicker)
     // Federated cross-plugin media handle registry; domain plugins own bytes & ACLs.
     ctx.provide('mediaResolver', mediaResolver)
+    // Optional checkpoint registry for domain plugins participating in session rewind.
+    ctx.provide('rewindCheckpoints', rewindCheckpoints)
   }
   mountCatalogModelsTool(ctx, { listCatalog, gate: hub.gate, jsonOut })
   mountToolActivationCoordinator(ctx, { mailbox, jsonOut })

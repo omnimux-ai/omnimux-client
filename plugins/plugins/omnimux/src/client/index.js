@@ -54,6 +54,8 @@ import { getCachedPickersChunk, loadPickersChunk, makeLazyPickersView } from './
 import { OMNIMUX_CREATIVE_BRIEF_KIND, getGlobalCreativeBriefStore } from './creative-question/store.js'
 import { NeedsYouIsland } from './creative-question/NeedsYouIsland.jsx'
 import { OMNIMUX_APPROVAL_KIND, getGlobalInteractiveConfirmStore } from './interactive-confirm/store.js'
+import { RewindActionButton } from './rewind/RewindActionButton.jsx'
+import { getGlobalRewindStore } from './rewind/store.js'
 
 const OMNIMUX_SOCIAL_TOOLVIEW_KEYS = Object.freeze([
   'omnimux_x_search', 'omnimux_x_posts', 'omnimux_x_tweet',
@@ -114,6 +116,7 @@ const FfmpegSettingsSection = makeLazyHubView('./client.settings.js', 'FfmpegSet
 const ModelsSettingsCard = makeLazyHubView('./client.settings.js', 'ModelsSettingsCard', { fallback: true })
 const LazySocialToolView = makeLazyPickersView('OmnimuxSocialToolView')
 const LazyApprovalComposer = makeLazyPickersView('OmnimuxApprovalComposer')
+const LazyRewindConfirmDialog = makeLazyPickersView('RewindConfirmDialog')
 function LazyFailedSendRecoveryBar(props) {
   const promptError = typeof props?.useSession === 'function'
     ? (props.useSession((s) => s.promptError) ?? null)
@@ -161,6 +164,18 @@ function LazyTurnFailureRecoveryCard(props) {
       createElement('span', { className: 'omx-fr-hist-text' }, fallbackText),
     ),
   )
+}
+
+function RewindDialogHost({ t, openSession }) {
+  const store = getGlobalRewindStore()
+  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+  if (!snapshot?.request) return null
+  return createElement(LazyRewindConfirmDialog, {
+    request: snapshot.request,
+    t,
+    openSession,
+    store,
+  })
 }
 
 function QuotaNoticeSuppressor({ dismiss }) {
@@ -593,6 +608,29 @@ export function apply(ctx) {
   const attachmentStore = getGlobalAttachmentStore()
   const interactiveConfirmStore = getGlobalInteractiveConfirmStore()
   mountSessionPrefill(ctx)
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay',
+    id: 'omnimux-session-rewind-dialog',
+    order: 33,
+    locale: NS,
+    inject: () => ({
+      t,
+      openSession: (sessionId) => {
+        const uiWorkspace = ctx.get?.('uiWorkspace')
+        if (typeof uiWorkspace?.openSession === 'function') return uiWorkspace.openSession(sessionId)
+        const sessions = hostSessions || guideSessions
+        if (typeof sessions?.open === 'function') return sessions.open(sessionId)
+        return undefined
+      },
+    }),
+  }, RewindDialogHost))
+  ctx.slots.inject('conversation.chat.user-actions', () => ctx.slots.register({
+    name: 'conversation.chat.user-actions',
+    id: 'omnimux-session-rewind-action',
+    order: 10,
+    locale: NS,
+    inject: (sessionId) => ({ sessionId, t }),
+  }, RewindActionButton))
   ctx.slots.inject('conversation.composer', () => ctx.slots.register({
     name: 'conversation.composer',
     id: 'omnimux-approval-composer',

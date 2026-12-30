@@ -10,3 +10,4 @@ export { CreativeQuestionComposer } from './creative-question/CreativeQuestionCo
 export { OmnimuxApprovalComposer } from './interactive-confirm/OmnimuxApprovalComposer.jsx'
 export { TurnFailureRecoveryCard } from './failure-recovery/TurnFailureRecoveryCard.jsx'
 export { FailedSendRecoveryBar } from './failure-recovery/FailedSendRecoveryBar.jsx'
+export { RewindConfirmDialog } from './rewind/RewindConfirmDialog.jsx'

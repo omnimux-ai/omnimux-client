@@ -52,6 +52,7 @@ import { registerWorkflowAgentSeats } from './agent/agentTools';
 import { createDirectorSessionFactory } from './director/directorSession.ts';
 import { createDirectorHost } from './director/directorHost.ts';
 import { createDirectorOperations } from './director/directorOperations.ts';
+import { createWorkflowRewindProvider } from './rewindProvider.ts';
 import { registerWorkflowSkills, type WorkflowSkillContextLike } from './workflowSkills.ts';
 import type { AgentSeatContext } from './agent/agentTools';
 // Installs the same pure catalog line resolver as the canvas bundle.
@@ -275,6 +276,40 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
     ctx.inject(['mediaResolver'], (inner) => mountMediaProviders(inner as Parameters<typeof mountMediaProviders>[0]));
   } else {
     mountMediaProviders(ctx as Parameters<typeof mountMediaProviders>[0]);
+  }
+
+  const mountRewindProvider = (rwCtx: { rewindCheckpoints?: unknown; get?: (name: string) => unknown; effect?: (fn: () => () => void, label?: string) => void }) => {
+    const registry = (rwCtx.rewindCheckpoints ?? rwCtx.get?.('rewindCheckpoints')) as
+      | { registerProvider?: (provider: unknown) => () => void }
+      | undefined;
+    if (!registry || typeof registry.registerProvider !== 'function') return;
+    const mount = () => {
+      const disposeProvider = registry.registerProvider!(createWorkflowRewindProvider({
+        store,
+        projectStore,
+        readSessionWorkspaceDir,
+        getHubEvents: () => (typeof ctx.get === 'function' ? ctx.get('hubEvents') : undefined) as
+          | { emit?: (event: { type: string; payload?: unknown }) => void }
+          | undefined,
+      }));
+      const cleanup = () => {
+        disposeProvider?.();
+      };
+      disposers.push(cleanup);
+      return cleanup;
+    };
+    if (typeof rwCtx.effect === 'function') {
+      rwCtx.effect(mount, 'omnimux-workflow: rewind checkpoint provider');
+    } else if (typeof ctx.effect === 'function') {
+      ctx.effect(mount, 'omnimux-workflow: rewind checkpoint provider');
+    } else {
+      mount();
+    }
+  };
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['rewindCheckpoints'], (inner) => mountRewindProvider(inner as Parameters<typeof mountRewindProvider>[0]));
+  } else {
+    mountRewindProvider(ctx as Parameters<typeof mountRewindProvider>[0]);
   }
 
   const mountHttp = (httpCtx: { webServer?: WebServer }) => {
