@@ -632,3 +632,64 @@ test('real Chromium: pinned rows, 54px folder cards, 12px member indent, contras
     }
   }
 })
+
+test('SectionFormModal polish: headless icon chrome, autofocus input, localized swatches, ring clearance, and no-color slash (#1584)', async t => {
+  const { dom, React, root, mod } = mountSidebar(t)
+  const doc = dom.window.document
+  const tr = makeTranslator(mod.zh)
+  const calls = []
+  const renderTree = makeRenderTree(React, root, mod, tr, calls)
+  await renderTree({
+    phase: 'ready',
+    bots: [{ id: 'b-1', name: '助手', color: 'blue', sessionId: 's-1', tasks: [] }],
+    mainBotIds: [],
+    sections: [],
+    rooms: [],
+    roomRows: [],
+    privateArchives: [],
+    approvals: [],
+    pausedWorks: [],
+    waiting: {},
+    botActivity: {},
+  })
+
+  await React.act(async () => { doc.querySelector('button[aria-label="新建"]').click() })
+  await React.act(async () => { doc.body.querySelector('.omx-bot-create-menu [role="menuitem"][aria-label="新建分组"]').click() })
+
+  const dlg = doc.body.querySelector('[role="dialog"].omx-bot-section-dialog')
+  assert.ok(dlg, 'SectionFormModal must render with .omx-bot-section-dialog class')
+  assert.ok(dlg.querySelector('h2 svg'), 'SectionFormModal must render a titleIcon SVG in headless ModalDialog chrome')
+
+  const closeBtn = dlg.querySelector('button[aria-label="关闭"]')
+  assert.ok(closeBtn, 'SectionFormModal must expose accessible close button')
+  assert.match(closeBtn.className, /dshUk-Button-ghost/, 'close button must use borderless ghost IconButton variant')
+
+  const nameInput = dlg.querySelector('input[placeholder="例如 内容团队"]')
+  assert.ok(nameInput, 'section name input must exist')
+  assert.equal(nameInput.getAttribute('data-modal-autofocus'), '', 'section name input must declare data-modal-autofocus')
+
+  const swatches = [...dlg.querySelectorAll('.omx-bot-swatches .omx-bot-swatch')]
+  assert.deepEqual(
+    swatches.map(el => el.getAttribute('aria-label')),
+    ['默认无色', '蓝色', '橙色', '绿色', '紫罗兰', '玫瑰'],
+    'swatches must use localized Chinese aria-labels without raw English color keys',
+  )
+  assert.deepEqual(
+    swatches.map(el => el.getAttribute('title')),
+    ['默认无色', '蓝色', '橙色', '绿色', '紫罗兰', '玫瑰'],
+    'swatches must expose localized title tooltips',
+  )
+  assert.equal(dlg.querySelector('.omx-bot-section-color-value')?.textContent, '默认无色')
+
+  await React.act(async () => { swatches[1].click() })
+  assert.equal(dlg.querySelector('.omx-bot-section-color-value')?.textContent, '蓝色')
+  assert.equal(swatches[1].getAttribute('aria-pressed'), 'true')
+
+  const css = readFileSync(join(here, 'styles.css'), 'utf8')
+  const swatchesBlock = css.match(/\.omx-bot-swatches\s*\{([^}]*)\}/s)?.[1] ?? ''
+  const padMatch = swatchesBlock.match(/padding:\s*([0-9]+)px\s+([0-9]+)px\s+([0-9]+)px/)
+  assert.ok(padMatch && Number(padMatch[1]) >= 6 && Number(padMatch[2]) >= 6 && Number(padMatch[3]) >= 6, '.omx-bot-swatches must reserve >= 6px padding to absorb focus/active ring and ::after hit target')
+  assert.match(css, /button\.omx-bot-swatch\.omx-bot-swatch\[aria-pressed='true'\]\s*\{[^}]*var\(--dsw-alias-bg-layer-2\)/s, 'selected swatch inner gap must use --dsw-alias-bg-layer-2 instead of --dsw-alias-bg-base')
+  assert.match(css, /button\.omx-bot-swatch\.omx-bot-swatch\[data-color='none'\]::before,\s*\.omx-bot-ctx-swatch\[data-color='none'\]::before\s*\{[^}]*rotate\(-45deg\)/s, 'none-color swatch must render diagonal slash in both modal and context menu')
+  assert.match(css, /\[role="dialog"\]\.omx-bot-section-dialog\.omx-bot-section-dialog\s*\{[^}]*border:\s*1px solid var\(--dsw-alias-border-l2\)/s, 'SectionFormModal must declare crisp outer border token')
+})

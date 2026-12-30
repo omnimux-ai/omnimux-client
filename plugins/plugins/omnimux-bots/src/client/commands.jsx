@@ -25,10 +25,19 @@ import { isImeComposing } from './a11y-helpers.js'
 import { BotAvatar } from './avatar-art.jsx'
 import { BotAgentPicker } from './BotAgentPicker.jsx'
 import { BotAvatarPopover } from './BotAvatarPopover.jsx'
+import { FolderLayersGlyph, FolderPlusGlyph } from './BotFolderCard.jsx'
 import { BotProjectPopover } from './BotProjectPopover.jsx'
 import { BotTemplatesDialog } from './BotTemplatesDialog.jsx'
 import { PermissionPicker } from './PermissionPicker.jsx'
 import { isNeverPermissionPreset } from './store.js'
+
+const SECTION_COLOR_KEYS = Object.freeze({
+  blue: 'colorBlue',
+  orange: 'colorOrange',
+  green: 'colorGreen',
+  violet: 'colorViolet',
+  rose: 'colorRose',
+})
 
 export function useBotCommand(run) {
   const inFlight = useRef(false)
@@ -1000,11 +1009,14 @@ export function SectionFormModal({ open = true, mode = 'create', section, initia
   const { busy, error, errorDetails, dismissError, submit } = useBotCommand(run)
   const canSave = name.trim() !== ''
   const close = () => { if (!busy) onClose() }
+  const activeColorLabel = color ? t(SECTION_COLOR_KEYS[color] ?? color) : t('colorNone')
 
   return <ModalDialog
     open={open}
     size="sm"
+    className="omx-bot-section-dialog"
     title={t(isRename ? 'renameSection' : 'createSection')}
+    titleIcon={isRename ? <FolderLayersGlyph size={16} /> : <FolderPlusGlyph size={16} />}
     onClose={close}
     closeLabel={t('close')}
     footer={<div className="omx-bot-form-actions">
@@ -1031,6 +1043,7 @@ export function SectionFormModal({ open = true, mode = 'create', section, initia
       <InputField
         label={t('sectionName')}
         placeholder={t('sectionNamePlaceholder')}
+        data-modal-autofocus=""
         required
         maxLength={SECTION_NAME_MAX}
         value={name}
@@ -1038,21 +1051,28 @@ export function SectionFormModal({ open = true, mode = 'create', section, initia
         onChange={event => setName(event.target.value)}
       />
       <div className="omx-bot-field">
-        <span className="omx-bot-field-label">{t('color')}</span>
+        <div className="omx-bot-section-color-head">
+          <span className="omx-bot-field-label">{t('color')}</span>
+          <span className="omx-bot-section-color-value">{activeColorLabel}</span>
+        </div>
         <div className="omx-bot-swatches" role="group" aria-label={t('color')}>
-          {['', ...SECTION_COLORS].map(swatch => (
-            <Button
-              key={swatch || 'none'}
-              size="xs"
-              variant="ghost"
-              className="omx-bot-swatch"
-              data-color={swatch || 'none'}
-              aria-label={t(swatch ? 'colorLabel' : 'colorNone', { color: swatch })}
-              aria-pressed={color === swatch}
-              disabled={busy}
-              onClick={() => setColor(swatch)}
-            />
-          ))}
+          {['', ...SECTION_COLORS].map(swatch => {
+            const swatchLabel = swatch ? t(SECTION_COLOR_KEYS[swatch] ?? swatch) : t('colorNone')
+            return (
+              <Button
+                key={swatch || 'none'}
+                size="xs"
+                variant="ghost"
+                className="omx-bot-swatch"
+                data-color={swatch || 'none'}
+                aria-label={swatchLabel}
+                title={swatchLabel}
+                aria-pressed={color === swatch}
+                disabled={busy}
+                onClick={() => setColor(swatch)}
+              />
+            )
+          })}
         </div>
       </div>
       <ModalInlineError t={t} code={error} details={errorDetails} dismiss={dismissError} />
