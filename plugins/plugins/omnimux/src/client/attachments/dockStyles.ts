@@ -306,6 +306,34 @@ export const DOCK_STYLES = `
   padding: 4px 8px;
   gap: 6px;
 }
+.omx-att-card--folder {
+  height: 44px;
+  min-width: 140px;
+  max-width: 210px;
+  border-radius: 10px;
+  padding: 5px 10px 5px 6px;
+  gap: 8px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.omx-att-card__file-icon--folder {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: var(--dsw-alias-bg-module-platform);
+  border: 1px solid var(--dsw-alias-border-l1);
+}
+.omx-att-card--folder .omx-att-card__file-title {
+  max-width: 144px;
+  font-size: 13px;
+  line-height: 16px;
+}
+.omx-att-card__file-ext--folder {
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 14px;
+  letter-spacing: 0;
+  text-transform: none;
+}
 .omx-att-card--clickable {
   cursor: pointer;
 }

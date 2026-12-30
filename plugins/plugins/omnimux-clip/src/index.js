@@ -9,6 +9,7 @@ import { resolveAuthorizedMediaFile } from './media/resolveToolMedia.js'
 import { createMediaTransferRegistry } from './media/mediaTransfer.js'
 import { ensureClipDirs, resolveClipPaths } from './paths.js'
 import { createProjectStore } from './store/projectStore.js'
+import { createClipRewindProvider } from './rewindProvider.js'
 import { createDefaultRecipeStore } from './recipes/store.js'
 import { createRecipeBatchService } from './recipes/batch.js'
 import { createMotionClipService } from './motion/service.js'
@@ -179,4 +180,22 @@ export function apply(ctx) {
   }
   if (typeof ctx.inject === 'function') ctx.inject(['mediaResolver'], mountVaultProvider)
   else mountVaultProvider(ctx)
+
+  const mountRewindProvider = (rwCtx) => {
+    const registry = rwCtx.rewindCheckpoints ?? rwCtx.get?.('rewindCheckpoints')
+    if (!registry || typeof registry.registerProvider !== 'function') return
+    const mount = () => {
+      const disposeProvider = registry.registerProvider(createClipRewindProvider({
+        store,
+        getHubEvents,
+      }))
+      return () => {
+        disposeProvider?.()
+      }
+    }
+    if (typeof rwCtx.effect === 'function') rwCtx.effect(mount, 'omnimux-clip: rewind checkpoint provider')
+    else mount()
+  }
+  if (typeof ctx.inject === 'function') ctx.inject(['rewindCheckpoints'], mountRewindProvider)
+  else mountRewindProvider(ctx)
 }

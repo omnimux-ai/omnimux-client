@@ -1,4 +1,5 @@
 import { createComposerAddController } from './controller.js'
+import { createLocalPickerController } from './local-picker.js'
 import { LIBRARY_STAGE_PROMPT_EVENT } from '@omnimux/client-shared/library-stage-model'
 import { currentSessionId } from '../workbench/host-adapter.js'
 
@@ -43,6 +44,12 @@ export function installComposerAddCapture(doc, { t, store, sessions }) {
   let focusTarget = null
   let currentModel = null
   const toast = createToast(doc)
+  const localPicker = createLocalPickerController(doc, {
+    t,
+    store,
+    getCurrentSessionId: () => currentSessionId(sessions),
+    notify: message => toast.show(message),
+  })
   const controller = createComposerAddController({
     t,
     store,
@@ -70,6 +77,9 @@ export function installComposerAddCapture(doc, { t, store, sessions }) {
     },
   })
   return {
+    openFile(sessionId) {
+      localPicker.openFile(sessionId)
+    },
     openLibrary(sessionId) {
       controller.openLibrary(sessionId)
     },
@@ -81,6 +91,7 @@ export function installComposerAddCapture(doc, { t, store, sessions }) {
     },
     dispose() {
       currentModel = null
+      localPicker.dispose()
       controller.dispose()
       toast.dispose()
     },

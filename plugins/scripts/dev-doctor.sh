@@ -9,7 +9,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PLUGINS_ROOT="${OMNIMUX_PLUGINS_DIR:-$REPO_ROOT/plugins}"
 PROD_HOME="${OMNIMUX_DOCTOR_HOME:-$HOME/.omnimux-dev}"
-PROD_PROFILE="$PROD_HOME/profiles/omnimux"
+source "$SCRIPT_DIR/resolve-omnimux-profile.sh"
+PROD_PROFILE="$(resolve_omnimux_profile_dir "$PROD_HOME")" || exit 1
 PLUGINS=(omnimux omnimux-assets omnimux-products omnimux-market omnimux-workflow omnimux-inspiration omnimux-clip omnimux-video omnimux-analytics omnimux-social)
 fails=0
 warns=0

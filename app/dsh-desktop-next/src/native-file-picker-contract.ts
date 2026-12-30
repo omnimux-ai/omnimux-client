@@ -3,16 +3,32 @@ export const DESKTOP_FILE_PICKER_CHANNEL = 'dsh-desktop:native-file-picker'
 export const DESKTOP_FILE_DROP_CHANNEL = 'dsh-desktop:native-file-drop'
 export const MAX_DESKTOP_SELECTED_FILES = 256
 
-export interface NativeFilePickerRequest {
+export type NativeFilePickerKind = 'file' | 'directory' | 'file-or-directory'
+
+export interface NativeFilePickerEntry {
+  path: string
   kind: 'file' | 'directory'
+}
+
+export interface NativeFilePickerRequest {
+  kind: NativeFilePickerKind
   multiple?: boolean
   extensions?: string[]
   prompt?: string
 }
 
 export type NativeFilePickerResult =
-  | { ok: true; path: string | null; paths: string[] }
-  | { ok: false; error: 'picker-gesture-required' | 'picker-invalid-request' | 'picker-busy' | 'picker-unavailable' | 'picker-failed' }
+  | { ok: true; path: string | null; paths: string[]; entries?: NativeFilePickerEntry[] }
+  | {
+    ok: false
+    error:
+      | 'picker-gesture-required'
+      | 'picker-invalid-request'
+      | 'picker-unsupported'
+      | 'picker-busy'
+      | 'picker-unavailable'
+      | 'picker-failed'
+  }
 
 export interface NativeFilePickerBridge {
   version: 1

@@ -6,6 +6,7 @@ import { createBotTasksService } from './bot-tasks.js'
 import { createCrossBoundaryGuard } from './cross-boundary-guard.js'
 import { BOTS_SOURCE_KIND, deliverPrompt, readSessionEvidence, sliceSafe } from './delivery.js'
 import { installExtraFolders } from './extra-folders.js'
+import { createFirstRunTracker } from './first-run.js'
 import { dshHomeOf, within } from './folders.js'
 import { createGroupGoalsService } from './group-goals.js'
 import { createGroupTasksService } from './group-tasks.js'
@@ -137,11 +138,20 @@ async function mountRuntime(ctx, domain, options = {}) {
     },
   })
   const { snapshot } = snapshotRuntime
+  const firstRunTracker = createFirstRunTracker({
+    ownerOf: sid => owned.get(sid),
+    onCompleteFirstRun: botId => {
+      if (closing || quarantined) return undefined
+      return serialize(() => services.roster?.completeFirstRun?.(botId))
+    },
+    warn: (msg, err) => ctx.logger?.warn?.(msg, err),
+  })
   const offPreviewEvent = typeof ctx.on === 'function'
     ? ctx.on('session/event', (session, event) => {
       const sid = session?.id
       const owner = sid ? owned.get(sid) : undefined
       if (owner && !owner.blocked) snapshotRuntime.recordSessionEvent(sid, event)
+      firstRunTracker.recordSessionEvent(session, event)
     })
     : undefined
 
@@ -507,11 +517,12 @@ async function mountRuntime(ctx, domain, options = {}) {
     getTeamDir,
     getDataRoots,
     provisionSession,
-    // The roster commits creation before sending its optional welcome brief.
-    // It has no dispatching receipt to reconcile a timeout against.
-    deliverMessage: ({ sessionId, requestId, text }) => deliver(ctx, {
-      sessionId, requestId, text, recover: false, timeoutMs: null,
-    }),
+    // The roster commits creation before sending its optional welcome brief or
+    // first-run kickoff. First-run kickoffs carry an explicit producer source so
+    // turn completion tracking can distinguish them from the owner's first turn.
+    deliverMessage: ({ sessionId, requestId, text, source }) => source
+      ? deliverPrompt(ctx, { sessionId, requestId, text, mode: 'queue', source, flush: true })
+      : deliver(ctx, { sessionId, requestId, text, recover: false, timeoutMs: null }),
     stopTask: (botId, taskId, reason, opts) => services.botTasks.stopTask(botId, taskId, reason, {
       ...opts, stateLockHeld: true, cascadeChildren: true,
     }),
@@ -551,6 +562,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     },
     onBotDeleted(deletedBotId, { bot, touchedRoomIds } = {}) {
       actions.forgetBotReceipts(deletedBotId)
+      firstRunTracker.forgetSession(bot?.sessionId)
       approvals.cancelApprovalsForBot(deletedBotId)
       services.botTasks.forgetBotTasks(bot)
       services.handoffs.forgetBotWork(deletedBotId)
@@ -854,6 +866,8 @@ async function mountRuntime(ctx, domain, options = {}) {
   const serializedRoster = Object.freeze({
     ...roster,
     createBot: (input, opts) => serialize(() => roster.createBot(input, opts)),
+    retryKickoff: (botId, opts) => serialize(() => roster.retryKickoff(botId, opts)),
+    completeFirstRun: botId => serialize(() => roster.completeFirstRun(botId)),
     updateBot: (input, opts) => serialize(() => roster.updateBot(input, opts)),
     deleteBot: async (botId) => {
       const out = await serialize(() => roster.deleteBot(botId))
@@ -944,6 +958,7 @@ async function mountRuntime(ctx, domain, options = {}) {
       disposal = chain.then(async () => {
         listeners.clear()
         offPreviewEvent?.()
+        firstRunTracker.dispose()
         snapshotRuntime.dispose()
         offWorkSettled()
         offToolResultNorm?.()

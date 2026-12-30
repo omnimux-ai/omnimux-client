@@ -441,6 +441,11 @@ test('Wave 3 UI E2E: Worker Dock pill, 150ms hover, interrupt send mode, backgro
   assert.equal(dockPop.querySelectorAll('.omx-work-card').length, 1)
   assert.ok(dockPop.textContent.includes('API 合规检查'))
 
+  const steerBtn = [...dockPop.querySelectorAll('button')].find(b => b.textContent.trim() === '插话')
+  assert.ok(steerBtn)
+  await h.act(async () => { steerBtn.click() })
+  await h.flush()
+
   const interruptChip = dockPop.querySelector('[data-omx-send-mode="interrupt"]')
   assert.ok(interruptChip)
   await h.act(async () => { interruptChip.click() })
@@ -462,8 +467,8 @@ test('Wave 3 UI E2E: Worker Dock pill, 150ms hover, interrupt send mode, backgro
     requestId: sendReq.body.requestId,
   })
 
-  // Primary jump from Worker Dock -> opens background task session -> W3-1 TaskHeaderBar shows badge + return button
-  const jumpTaskBtn = [...dockPop.querySelectorAll('button')].find(b => b.textContent.trim() === '打开会话')
+  // Primary full-row jump from Worker Dock -> opens background task session -> W3-1 TaskHeaderBar shows badge + return button
+  const jumpTaskBtn = dockPop.querySelector('[data-omx-worker-open="t-act-1"]')
   assert.ok(jumpTaskBtn)
   await h.act(async () => { jumpTaskBtn.click() })
   await h.flush()

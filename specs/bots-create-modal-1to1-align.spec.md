@@ -9,7 +9,7 @@
 1. 将 `BotFormModal` 收敛为极简主面板（顶部淡色渐变带、64px 圆角方形头像按钮与编辑浮层、大号无框名称输入、5 行职责输入框、`智能体` 全宽触发器、虚线 `+ 关联到项目` 胶囊、默认折叠的 `更多选项`，底部提供 `模板` 与带 `⌘↵` 提示的 `创建` 主按钮），并去掉单机环境下无意义的「电脑」单选下拉框，可在保持现有主 Bot、隐私模式、智能体预设、附加目录、分组与初始简报能力完整可达的前提下，让首屏创建路径与参考图 1:1 对齐。
 2. 将原本扁平混排的 `<DropdownSelect>` 模型下拉替换为 1:1 对齐的三栏智能体选择器（顶部 `聊天默认`、全局搜索框与 `↻` 实时刷新按钮、左 `46px` 品牌图标轨、中模型列与懒探测状态、右 `176px` 推理强度列、底部按智能体能力过滤的 `权限` 行），可一次完成云端与本地 CLI 智能体切换、模型刷出、思考强度调节与权限配置，且严格遵守 `DESIGN.md` v3.0 L2 高不透明背板（无 `backdrop-filter`）与隐私 Bot 权限红线。
 3. 在 `src/host/local-agents/engines.js` 补齐 5 个走通用 ACP 协议的内置引擎（`local-opencode2`、`local-omp`、`local-hermes`、`local-mimo-code`、`local-dsh-cli`），并校准既有 20 个引擎的环境变量、版本探测参数（如 Hermes `['acp', '--version']`）、同名非 DSH 二进制拦截（`refusedVersionIsAnotherProgram`）、模型清单解析（Qoder `Display Name (model-id)` 与 OpenCode 详情输出）、`railOrder` 与 `permissionModes`，同时保持现有 24 个内置 CLI 与云端模型能力不退化。
-4. 新增轻量原创 `BotTemplatesModal`（研发工程、内容运营、团队协作、个人效率），选中后可直接预填名称、头像 DNA、主题色与职责指令。阶段二再独立补齐 Pi（RPC）、Muse（MSP）与 ZCode（app-server）三个专有协议驱动。
+4. 底部 `模板` 入口直接复用主干已上线的场景模板库（`BotTemplatesDialog.jsx` + `src/templates.js`），保留首轮引导 `firstRun` 与默认只读起步开关，避免出现双套模板真源。阶段二再独立补齐 Pi（RPC）、Muse（MSP）与 ZCode（app-server）三个专有协议驱动。
 
 ## 证伪方式
 
@@ -22,7 +22,7 @@
 
 - 决策级别：L2-Heavy
 - 决策类型：ux-paradigm
-- 决策边界：本次仅改造 `plugins/plugins/omnimux-bots`（宿主 `local-agents/{engines,discover,acp,index}.js` 与 `roster.js`，客户端新增 `AgentBrandIcon.jsx`、`BotAgentPicker.jsx`、`BotAvatarPopover.jsx`、`BotProjectPopover.jsx`、`bot-templates.js`、`BotTemplatesModal.jsx` 与 `create-bot-1to1-align.e2e.test.js`，重构 `commands.jsx`、`tree.jsx`、`styles.css`、`locales/{core,localAgents}.js` 及相关测试与 `README.md`）、`app/dsh-desktop-next/e2e/support/bots-m{1,5}-flow.ts` 选择器、本规格及演示 HTML；不修改 `app/deepseek-harness`，不新增运行时依赖，不改变 29 项工具清单与数据库 Schema，不提交任何二进制媒体资产。
+- 决策边界：本次仅改造 `plugins/plugins/omnimux-bots`（宿主 `local-agents/{engines,discover,acp,index}.js` 与 `roster.js`，客户端新增 `AgentBrandIcon.jsx`、`BotAgentPicker.jsx`、`BotAvatarPopover.jsx`、`BotProjectPopover.jsx` 与 `create-bot-1to1-align.e2e.test.js`，重构 `commands.jsx`、`tree.jsx`、`styles.css`、`locales/{core,localAgents}.js` 并复用主干 `BotTemplatesDialog.jsx` + `src/templates.js` 及更新相关测试与 `README.md`）、`app/dsh-desktop-next/e2e/support/bots-m{1,5}-flow.ts` 选择器、本规格及演示 HTML；不修改 `app/deepseek-harness`，不新增运行时依赖，不改变 29 项工具清单与数据库 Schema，不提交任何二进制媒体资产。
 
 ### 对标 1：stablyai/orca
 
@@ -57,7 +57,7 @@
 
 - 推翻条件：演示页或成品界面在亮/暗双主题、`390px` 窄屏出现重叠、透底、横向溢出或违背 `UI01–UI12`；或 5 个新引擎探测/权限过滤/隐私隔离/`prepush:check`/CI 任一失败。
 - 最小实验：先在隔离 Chromium 中验证交互演示页 `ui-demo/bots-create-modal-1to1-align-demo.html`（默认态、头像浮层、三栏智能体选择器、跨智能体搜索、项目关联浮层、模板弹窗、亮/暗与 `390px`），实看截图确认后再实施宿主与客户端代码，并完成撤回/恢复回归证伪。
-- 原创与许可证声明：新增 `AgentBrandIcon.jsx`、`BotAgentPicker.jsx`、`BotAvatarPopover.jsx`、`BotProjectPopover.jsx`、`bot-templates.js`、`BotTemplatesModal.jsx`、`create-bot-1to1-align.e2e.test.js`、本规格与演示 HTML 均为本仓原创编写（AGPL-3.0）。
+- 原创与许可证声明：新增 `AgentBrandIcon.jsx`、`BotAgentPicker.jsx`、`BotAvatarPopover.jsx`、`BotProjectPopover.jsx`、`create-bot-1to1-align.e2e.test.js`、本规格与演示 HTML 均为本仓原创编写（AGPL-3.0）。
 
 ## 回归验证
 
@@ -85,13 +85,13 @@
 - 撤回后失败：临时将 `commands.jsx` 中 `{isPrivate && (` 改回 `{isPrivate && !hasCustomDir && (` 并运行 `node --test --test-name-pattern="PR #1524 review regressions" src/client/create-bot-1to1-align.e2e.test.js`，退出码 `1`（首字符输入后 DOM 节点被卸载）。
 - 恢复后通过：恢复条件后运行同一命令，退出码 `0`（`pass 1 / fail 0`）。
 
-### 内置模板主题色键白名单校验
+### 场景模板主题色键白名单校验（复用 `src/templates.js`）
 
-- 输入范围：`BOT_TEMPLATES` 全部 10 个内置模板（研发工程、内容运营、团队协作、个人效率）的 `color` 字段与 `DEFAULT_BOT_COLORS` 集合。
-- 性质：每个内置模板的 `color` 必须属于 `DEFAULT_BOT_COLORS`，保证头像色板选中态、顶部淡色带 CSS 变量与宿主 `isValidColor` 持久化一致。
+- 输入范围：合入 `origin/main` 后统一复用的 `src/templates.js` `BOT_TEMPLATES` 全部模板的 `color` 字段与 `DEFAULT_BOT_COLORS` 集合。
+- 性质：每个模板的 `color` 必须属于 `DEFAULT_BOT_COLORS`，保证头像色板选中态、顶部淡色带 CSS 变量与宿主 `isValidColor` 持久化一致。
 - 属性用例：`plugins/plugins/omnimux-bots/src/client/create-bot-1to1-align.e2e.test.js`
-- 撤回后失败：临时将 `bot-templates.js` 中 `release-scheduler` 的 `color` 改回 `'teal'` 并运行 `node --test --test-name-pattern="BotFormModal converged layout" src/client/create-bot-1to1-align.e2e.test.js`，退出码 `1`（模板颜色不在 `DEFAULT_BOT_COLORS`）。
-- 恢复后通过：恢复 `'cyan'`/`'cobalt'`/`'orange'` 后运行同一命令，退出码 `0`（`pass 1 / fail 0`）。
+- 撤回后失败：此前独立模板表含 `'teal'`/`'indigo'`/`'amber'` 时运行 `node --test --test-name-pattern="BotFormModal converged layout" src/client/create-bot-1to1-align.e2e.test.js`，退出码 `1`（模板颜色不在 `DEFAULT_BOT_COLORS`）。
+- 恢复后通过：收口复用 `src/templates.js` 并保持全部模板颜色在白名单内，运行同一命令退出码 `0`（`pass 1 / fail 0`）。
 
 ## 旧标准变更
 
@@ -130,3 +130,6 @@
 - `app/dsh-desktop-next/e2e/support/bots-m5-flow.ts` :: `*`
   - 原断言：直接点击隐私开关并校验 `[aria-label="工作目录"]` 禁用与弹窗根节点权限菜单。
   - 变更理由与新证据：同步改为先展开 `.omx-bot-advanced-toggle`，核对 `.omx-project-pill-dashed` 并通过 `.omx-agent-picker-popover` 校验隐私 Bot 禁用 `danger-full-access`。
+- `plugins/plugins/omnimux-bots/src/client/templates-first-run.e2e.test.js` :: `BotFormModal does not re-apply cleared template when bots list updates`
+  - 原断言：清空已套用模板后断言 `.omx-bot-template-banner` 仍存在且 `data-has-template="false"`。
+  - 变更理由与新证据：收敛后空白新建态不渲染顶部模板横幅（模板入口移至底部幽灵按钮 `.omx-bot-templates-btn`），清空模板后断言 `.omx-bot-template-banner` 已卸载为 `null`；模板防重套用核心契约不变，已复验通过。

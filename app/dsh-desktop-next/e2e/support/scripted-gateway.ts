@@ -98,7 +98,7 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.end(JSON.stringify(payload))
 }
 
-function extractMessageText(content: unknown): string {
+export function extractMessageText(content: unknown): string {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
   return content
@@ -111,12 +111,57 @@ function extractMessageText(content: unknown): string {
     .join('\n')
 }
 
-function stripSystemReminders(text: string): string {
+export function stripSystemReminders(text: string): string {
   return text
     .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/giu, '')
     .replace(/<ui_context\b[^>]*>[\s\S]*?<\/ui_context>/giu, '')
     .replace(/\[model changed:[^\]]*\]/giu, '')
     .trim()
+}
+
+export function isInjectedMemoryMessage(text: string): boolean {
+  return (
+    text.startsWith('## Memory update')
+    || text.startsWith('## Your memory (MEMORY.md)')
+    || text.startsWith('## Group memory,')
+    || text.startsWith('## Possibly relevant memory')
+    || text.startsWith('Memory is unavailable until its pending change')
+  )
+}
+
+export function getTurnPromptText(req: RecordedChatRequest): string {
+  for (let i = req.messages.length - 1; i >= 0; i -= 1) {
+    const msg = req.messages[i]
+    if (msg?.role !== 'user') continue
+    const text = stripSystemReminders(extractMessageText(msg.content))
+    if (!text || isInjectedMemoryMessage(text)) continue
+    return text
+  }
+  return req.lastUserText
+}
+
+export function getMessagesAfterLastUser(req: RecordedChatRequest): RecordedChatMessage[] {
+  let lastUserIdx = -1
+  for (let i = req.messages.length - 1; i >= 0; i -= 1) {
+    const msg = req.messages[i]
+    if (msg?.role !== 'user') continue
+    const text = stripSystemReminders(extractMessageText(msg.content))
+    if (!text || isInjectedMemoryMessage(text)) continue
+    lastUserIdx = i
+    break
+  }
+  return lastUserIdx >= 0 ? req.messages.slice(lastUserIdx + 1) : req.messages
+}
+
+export function countToolsAfterLastUser(req: RecordedChatRequest): number {
+  return getMessagesAfterLastUser(req).filter(m => m.role === 'tool').length
+}
+
+export function getToolResultsAfterLastUser(req: RecordedChatRequest): string {
+  return getMessagesAfterLastUser(req)
+    .filter(m => m.role === 'tool')
+    .map(m => extractMessageText(m.content))
+    .join('\n')
 }
 
 function extractLastUserText(messages: Array<{ role?: string; content?: unknown }>): string {

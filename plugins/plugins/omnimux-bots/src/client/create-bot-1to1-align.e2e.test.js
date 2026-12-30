@@ -30,8 +30,8 @@ async function compileCreateBotBundle() {
         export { BotAgentPicker, buildAgentEntries } from './BotAgentPicker.jsx'
         export { BotAvatarPopover } from './BotAvatarPopover.jsx'
         export { BotProjectPopover } from './BotProjectPopover.jsx'
-        export { BotTemplatesModal } from './BotTemplatesModal.jsx'
-        export { BOT_TEMPLATES, BOT_TEMPLATE_CATEGORIES } from './bot-templates.js'
+        export { BotTemplatesDialog } from './BotTemplatesDialog.jsx'
+        export { BOT_TEMPLATES, BOT_TEMPLATE_CATEGORIES } from '../templates.js'
         export { DEFAULT_BOT_COLORS } from '../protocol.js'
         export { zh, en } from './locales.js'
       `,
@@ -257,22 +257,22 @@ test('BotFormModal converged layout: hero avatar popover, templates prefill, con
   assert.equal(doc.body.querySelector('.omx-avatar-popover'), null)
   assert.equal(closed, 0, 'Escape inside avatar popover must not close BotFormModal')
 
-  // Templates modal: category filter starts with 全部, switching filters, preview + apply prefills fields
+  // Templates modal (shared BotTemplatesDialog + src/templates.js): category filter starts with 全部, apply prefills fields
   await React.act(async () => { dlg.querySelector('.omx-bot-templates-btn').click() })
-  const tplDlg = doc.body.querySelector('[role="dialog"].omx-templates-dialog')
+  const tplDlg = doc.body.querySelector('[role="dialog"].omx-tpl-dialog')
   assert.ok(tplDlg)
-  const catPills = [...tplDlg.querySelectorAll('.omx-templates-cat-pill')]
+  const catPills = [...tplDlg.querySelectorAll('.omx-tpl-chip')]
   assert.equal(catPills[0].textContent.trim(), '全部')
-  await React.act(async () => { catPills.find(el => el.textContent.trim() === '内容运营').click() })
-  assert.ok(tplDlg.querySelector('.omx-templates-detail-desc').textContent.length > 0)
+  await React.act(async () => { catPills[1].click() })
   await React.act(async () => {
-    [...tplDlg.querySelectorAll('button')].find(el => el.textContent.trim() === '使用模板').click()
+    [...tplDlg.querySelectorAll('button')].find(el => el.textContent.trim() === '使用此模板').click()
   })
-  assert.equal(doc.body.querySelector('[role="dialog"].omx-templates-dialog'), null)
+  assert.equal(doc.body.querySelector('[role="dialog"].omx-tpl-dialog'), null)
   const nameInput = dlg.querySelector('.omx-bot-hero-name')
   assert.ok(nameInput.value.trim().length > 0, 'template must prefill Bot name')
   assert.ok(dlg.querySelector('.omx-bot-purpose-box').value.trim().length > 0, 'template must prefill purpose')
   assert.equal(dlg.querySelector('.omx-bot-templates-btn'), null, 'templates button hides once name or purpose is filled')
+  assert.equal(dlg.querySelector('.omx-bot-template-banner')?.getAttribute('data-has-template'), 'true')
 
   // Duplicate name triggers conflict hint and one-click suggestion
   await React.act(async () => { setInputValue(nameInput, '值班助理') })

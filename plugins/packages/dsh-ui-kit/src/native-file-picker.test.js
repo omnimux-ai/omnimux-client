@@ -46,6 +46,7 @@ test('Web gets its existing response and propagates the original network failure
 test('Desktop failures, invalid payloads, and rejected transport stay distinct from cancellation', async () => {
   const outcomes = [
     [async () => ({ ok: false, error: 'picker-busy' }), 409, 'picker-busy'],
+    [async () => ({ ok: false, error: 'picker-unsupported' }), 501, 'picker-unsupported'],
     [async () => ({ ok: false, error: 'picker-gesture-required' }), 403, 'picker-gesture-required'],
     [async () => ({ ok: true, path: null, paths: [''] }), 500, 'picker-failed'],
     [async () => { throw new Error('renderer closed') }, 500, 'picker-failed'],
@@ -57,4 +58,18 @@ test('Desktop failures, invalid payloads, and rejected transport stay distinct f
     assert.equal(result.body.error, error)
     assert.deepEqual(result.body.paths, [])
   }
+})
+
+test('Desktop forwards classified entries for file-or-directory selections', async () => {
+  const entries = [
+    { path: '/tmp/素材目录', kind: 'directory' },
+    { path: '/tmp/说明.pdf', kind: 'file' },
+  ]
+  const paths = entries.map(row => row.path)
+  const carrier = desktop(async () => ({ ok: true, path: paths[0], paths, entries }))
+  assert.deepEqual(await requestFilePicker({ kind: 'file-or-directory', multiple: true }, unused, carrier), {
+    ok: true,
+    status: 200,
+    body: { path: paths[0], paths, entries },
+  })
 })

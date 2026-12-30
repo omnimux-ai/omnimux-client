@@ -14,12 +14,19 @@ import {
   SECTION_COLORS,
   SECTION_NAME_MAX,
 } from '../protocol.js'
-import { encodeAvatarShape, randomAvatarDna, resolveAvatarDna } from '../avatar.js'
+import { encodeAvatarShape, parseAvatarShape, randomAvatarDna, resolveAvatarDna } from '../avatar.js'
+import {
+  applyReadOnlyBoundary,
+  buildTemplateInstructions,
+  dedupeBotName,
+  localizeTemplate,
+} from '../templates.js'
 import { isImeComposing } from './a11y-helpers.js'
+import { BotAvatar } from './avatar-art.jsx'
 import { BotAgentPicker } from './BotAgentPicker.jsx'
 import { BotAvatarPopover } from './BotAvatarPopover.jsx'
 import { BotProjectPopover } from './BotProjectPopover.jsx'
-import { BotTemplatesModal } from './BotTemplatesModal.jsx'
+import { BotTemplatesDialog } from './BotTemplatesDialog.jsx'
 import { PermissionPicker } from './PermissionPicker.jsx'
 import { isNeverPermissionPreset } from './store.js'
 
@@ -146,6 +153,10 @@ export function BotFormModal({
   mode = 'create',
   bot,
   defaultSectionId = '',
+  initialTemplate = null,
+  onOpenTemplates,
+  onClearTemplate,
+  lang,
   isMain = false,
   hasOtherMain = false,
   hasAnyBot = false,
@@ -164,6 +175,10 @@ export function BotFormModal({
   onSaved,
 }) {
   const isEdit = mode === 'edit' && Boolean(bot)
+  const activeLang = lang ?? (typeof document !== 'undefined' ? document.documentElement?.lang : 'zh')
+  const [selectedTemplate, setSelectedTemplate] = useState(() => (!isEdit && initialTemplate ? initialTemplate : null))
+  const [readOnlyStart, setReadOnlyStart] = useState(() => (!isEdit && Boolean(initialTemplate?.readOnlyDefault)))
+  const initialTplLocalized = !isEdit && initialTemplate ? localizeTemplate(initialTemplate, activeLang) : null
   const formId = useId()
   const agentField = useId()
   const presetField = useId()
@@ -178,19 +193,31 @@ export function BotFormModal({
     ? ''
     : (bot?.workspaceId ?? '')
 
-  const [name, setName] = useState(isEdit ? (bot.name ?? '') : '')
-  const [role, setRole] = useState(isEdit ? (bot.role ?? '') : '')
+  const [name, setName] = useState(
+    isEdit ? (bot.name ?? '') : (initialTplLocalized ? dedupeBotName(initialTplLocalized.name, bots) : ''),
+  )
+  const [role, setRole] = useState(
+    isEdit ? (bot.role ?? '') : (initialTplLocalized?.role ?? ''),
+  )
   const [workspaceChoice, setWorkspaceChoice] = useState(initialWorkspace)
   const [workDir, setWorkDir] = useState(isEdit ? (bot.workDir ?? '') : '')
   const [extraDirs, setExtraDirs] = useState(isEdit ? [...(bot.extraDirs ?? [])] : [])
   const [extraDirInput, setExtraDirInput] = useState('')
-  const [instructions, setInstructions] = useState(isEdit ? (bot.instructions ?? '') : '')
+  const [instructions, setInstructions] = useState(
+    isEdit
+      ? (bot.instructions ?? '')
+      : (initialTemplate ? buildTemplateInstructions(initialTemplate, { readOnlyStart: initialTemplate.readOnlyDefault !== false, lang: activeLang }) : ''),
+  )
   const [model, setModel] = useState(isEdit ? (bot.model ?? '') : '')
   const [effort, setEffort] = useState(isEdit ? (bot.effort ?? '') : '')
   const [agentPreset, setAgentPreset] = useState(isEdit ? (bot.agentPreset ?? '') : '')
   const [permission, setPermission] = useState(isEdit ? (bot.permission ?? '') : '')
-  const [color, setColor] = useState(isEdit ? (bot.color ?? 'blue') : 'blue')
-  const [avatarDna, setAvatarDna] = useState(() => (isEdit ? resolveAvatarDna(bot) : randomAvatarDna()))
+  const [color, setColor] = useState(isEdit ? (bot.color ?? 'blue') : (initialTemplate?.color ?? 'blue'))
+  const [avatarDna, setAvatarDna] = useState(() => (
+    isEdit
+      ? resolveAvatarDna(bot)
+      : (initialTemplate ? (parseAvatarShape(initialTemplate.avatar) ?? randomAvatarDna()) : randomAvatarDna())
+  ))
   // Compared at submit time so an avatar changed elsewhere while this dialog is open is never overwritten by a stale value.
   const initialAvatarShape = useRef(isEdit ? encodeAvatarShape(resolveAvatarDna(bot)) : undefined)
   const [sectionChoice, setSectionChoice] = useState(isEdit ? (bot.sectionId ?? '') : (defaultSectionId ?? ''))
@@ -328,6 +355,52 @@ export function BotFormModal({
     ? t('privacyFirstBotBlocked')
     : (editPrivateBlocker ?? t('privacyBoundaryHint'))
 
+  const lastPropTemplateIdRef = useRef(!isEdit && initialTemplate ? initialTemplate.id : null)
+  useEffect(() => {
+    if (isEdit) return
+    const nextId = initialTemplate?.id ?? null
+    if (lastPropTemplateIdRef.current === nextId) return
+    lastPropTemplateIdRef.current = nextId
+    setSelectedTemplate(initialTemplate ?? null)
+    if (initialTemplate) {
+      const loc = localizeTemplate(initialTemplate, activeLang)
+      const nextReadOnly = initialTemplate.readOnlyDefault !== false
+      setName(dedupeBotName(loc.name, bots))
+      setRole(loc.role)
+      setColor(initialTemplate.color)
+      setAvatarDna(parseAvatarShape(initialTemplate.avatar) ?? randomAvatarDna())
+      setReadOnlyStart(nextReadOnly)
+      setInstructions(buildTemplateInstructions(initialTemplate, { readOnlyStart: nextReadOnly, lang: activeLang }))
+    }
+  }, [isEdit, initialTemplate, activeLang, bots])
+
+  function applyChosenTemplate(tpl) {
+    if (!tpl) return
+    const loc = localizeTemplate(tpl, activeLang)
+    const nextReadOnly = tpl.readOnlyDefault !== false
+    setSelectedTemplate(tpl)
+    setName(dedupeBotName(loc.name, bots))
+    setRole(loc.role)
+    if (tpl.color) setColor(tpl.color)
+    setAvatarDna(parseAvatarShape(tpl.avatar) ?? randomAvatarDna())
+    setReadOnlyStart(nextReadOnly)
+    setInstructions(buildTemplateInstructions(tpl, { readOnlyStart: nextReadOnly, lang: activeLang }))
+    setTemplatesOpen(false)
+    requestAnimationFrame(() => nameInputRef.current?.focus?.())
+  }
+
+  function handleReadOnlyStartToggle(next) {
+    setReadOnlyStart(next)
+    setInstructions(prev => applyReadOnlyBoundary(prev, next, { lang: activeLang }))
+  }
+
+  function handleClearSelectedTemplate() {
+    setSelectedTemplate(null)
+    setReadOnlyStart(false)
+    setInstructions(prev => applyReadOnlyBoundary(prev, false, { lang: activeLang }))
+    onClearTemplate?.()
+  }
+
   const hasCustomDir = workDir.trim() !== ''
   const customDirMode = !isEdit && (isPrivate || workspaceChoice === '__custom__' || (!workspaceChoice && hasCustomDir))
   const hasDirForCreate = isPrivate ? hasCustomDir : true
@@ -430,6 +503,9 @@ export function BotFormModal({
         ...(!isPrivate && main ? { main: true } : {}),
         ...(isPrivate ? { private: true } : {}),
         ...(brief.trim() ? { brief: brief.trim() } : {}),
+        firstRun: brief.trim() === '',
+        ...(selectedTemplate ? { templateId: selectedTemplate.id } : {}),
+        ...(readOnlyStart ? { readOnlyStart: true } : {}),
       }
       void submit({ primary }, result => onSaved?.(result))
       return
@@ -509,7 +585,10 @@ export function BotFormModal({
                 <rect x="9" y="9" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
               </svg>
             )}
-            onClick={() => setTemplatesOpen(true)}
+            onClick={() => {
+              if (typeof onOpenTemplates === 'function') onOpenTemplates()
+              else setTemplatesOpen(true)
+            }}
           >
             {t('templatesButton')}
           </Button>
@@ -522,6 +601,39 @@ export function BotFormModal({
     >
       <div className="omx-bot-form-band" data-color={color || 'blue'} aria-hidden="true" />
       <form id={formId} className="omx-bot-form omx-bot-form-hero-layout" onSubmit={handleSubmit} onKeyDown={handleFormKeyDown}>
+        {!isEdit && selectedTemplate && (() => {
+          const loc = localizeTemplate(selectedTemplate, activeLang)
+          return (
+            <div className="omx-bot-template-banner" data-has-template="true">
+              <div className="omx-bot-template-banner-info">
+                <span className="omx-bot-avatar-tile omx-bot-template-banner-avatar" data-color={selectedTemplate.color}>
+                  <BotAvatar bot={{ id: `tpl:${selectedTemplate.id}`, color: selectedTemplate.color }} dna={parseAvatarShape(selectedTemplate.avatar) ?? undefined} size={20} />
+                </span>
+                <span className="omx-bot-template-banner-text">
+                  <span className="omx-bot-template-banner-label">{t('appliedTemplateLabel')}</span>
+                  <span className="omx-bot-template-banner-name">{loc.name}</span>
+                </span>
+              </div>
+              <div className="omx-bot-template-banner-actions">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    if (typeof onOpenTemplates === 'function') onOpenTemplates()
+                    else setTemplatesOpen(true)
+                  }}
+                >
+                  {t('switchTemplate')}
+                </Button>
+                <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={handleClearSelectedTemplate}>
+                  {t('clearTemplate')}
+                </Button>
+              </div>
+            </div>
+          )
+        })()}
         <div className="omx-bot-hero-row">
           <BotAvatarPopover
             value={avatarDna}
@@ -546,8 +658,8 @@ export function BotFormModal({
               onChange={event => setName(event.target.value)}
             />
             {nameTaken && (
-              <div className="omx-bot-name-conflict" role="alert">
-                <span>{t('nameTakenHint')}</span>
+              <div className="omx-bot-name-conflict omx-bot-inline-warn" role="alert">
+                <span>{t('duplicateBotNameHint', { name: trimmedName })}</span>
                 {suggestedName && suggestedName !== trimmedName && (
                   <Button
                     type="button"
@@ -596,6 +708,21 @@ export function BotFormModal({
             t={t}
           />
         </div>
+
+        {!isEdit && selectedTemplate && (
+          <div className="omx-bot-switch-row omx-bot-readonly-start-row">
+            <div className="omx-bot-switch-meta">
+              <span className="omx-bot-switch-title">{t('readOnlyStartTitle')}</span>
+              <span className="omx-bot-switch-hint">{t('readOnlyStartHint')}</span>
+            </div>
+            <Switch
+              checked={readOnlyStart}
+              onChange={handleReadOnlyStartToggle}
+              label={t('readOnlyStartTitle')}
+              disabled={busy}
+            />
+          </div>
+        )}
 
         {isPrivate && isLocalModel && (
           <p className="omx-local-cli-disclosure" role="note">{t('privateLocalCliDisclosure')}</p>
@@ -672,6 +799,21 @@ export function BotFormModal({
         )}
 
         <div className="omx-bot-advanced-panel" hidden={!advancedOpen}>
+          {!isEdit && !selectedTemplate && (
+            <div className="omx-bot-switch-row omx-bot-readonly-start-row">
+              <div className="omx-bot-switch-meta">
+                <span className="omx-bot-switch-title">{t('readOnlyStartTitle')}</span>
+                <span className="omx-bot-switch-hint">{t('readOnlyStartHint')}</span>
+              </div>
+              <Switch
+                checked={readOnlyStart}
+                onChange={handleReadOnlyStartToggle}
+                label={t('readOnlyStartTitle')}
+                disabled={busy}
+              />
+            </div>
+          )}
+
           <InputField
             label={t('role')}
             placeholder={t('rolePlaceholder')}
@@ -816,19 +958,14 @@ export function BotFormModal({
     </ModalDialog>
 
     {templatesOpen && (
-      <BotTemplatesModal
+      <BotTemplatesDialog
         open={templatesOpen}
-        onClose={() => setTemplatesOpen(false)}
-        onApply={tpl => {
-          setName(suggestFreeBotName(tpl.name, bots))
-          setRole(tpl.role ?? '')
-          setInstructions(tpl.instructions ?? '')
-          if (tpl.color) setColor(tpl.color)
-          if (tpl.dna) setAvatarDna({ ...tpl.dna })
-          setTemplatesOpen(false)
-          requestAnimationFrame(() => nameInputRef.current?.focus?.())
-        }}
+        existingBots={bots}
+        lang={activeLang}
         t={t}
+        onSelectTemplate={applyChosenTemplate}
+        onCreateBlank={() => setTemplatesOpen(false)}
+        onClose={() => setTemplatesOpen(false)}
       />
     )}
   </>

@@ -63,6 +63,14 @@ export async function handleRosterWrite({ method, cleanSubpath, body, requestId,
       requestId,
     }, signal)
   }
+  const kickoffRetryMatch = /^bots\/([^/]+)\/kickoff-retry$/.exec(cleanSubpath)
+  if (kickoffRetryMatch && method === 'POST') {
+    return run({
+      action: 'retryKickoff',
+      botId: decodePathParam(kickoffRetryMatch[1]),
+      requestId,
+    }, signal)
+  }
   if (method === 'POST' && cleanSubpath === 'sections') {
     return run({ ...(body ?? {}), action: 'saveSection', requestId }, signal)
   }

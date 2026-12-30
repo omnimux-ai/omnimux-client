@@ -309,4 +309,29 @@ describe('multimodal asset rendering', () => {
     assert.equal(events[2].target.mediaKind, 'text');
     assert.equal(events[2].target.textContent, '第一幕旁白内容');
   });
+
+  it('renders dedicated folder micro-card with icon and 文件夹 label', () => {
+    const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>');
+    const doc = dom.window.document;
+    const folderAtt: ConversationAttachment = {
+      id: 'att-folder-sub',
+      fingerprint: 'fp-folder-sub',
+      sessionId: 'sess-9',
+      sourcePlugin: 'omnimux',
+      kind: 'folder',
+      entityId: '/Users/demo/磁力片小课堂-第1期',
+      title: '磁力片小课堂-第1期',
+      extension: 'FOLDER',
+      relativePath: '/Users/demo/磁力片小课堂-第1期',
+      status: 'ready',
+      createdAt: 4,
+      metadata: { isDirectory: true },
+    };
+    const card = createAttachmentCardElement(folderAtt, doc, 'sess-9');
+    assert.ok(card.classList.contains('omx-user-att-card--folder'));
+    assert.equal(card.getAttribute('data-omnimux-attachment-kind'), 'folder');
+    assert.ok(card.querySelector('.omx-user-att-card__folder-icon svg'));
+    assert.equal(card.querySelector('.omx-user-att-card__name')?.textContent, '磁力片小课堂-第1期');
+    assert.equal(card.querySelector('.omx-user-att-card__badge')?.textContent, '文件夹');
+  });
 });
