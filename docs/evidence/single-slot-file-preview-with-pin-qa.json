@@ -1,0 +1,27 @@
+{
+  "task": "single-slot-file-preview-with-pin",
+  "issue": 1578,
+  "date": "2026-12-30",
+  "scope": "single-slot file/image/video preview tab with explicit pin (header toggle, context menu item, double-click, edit auto-pin, float auto-pin, cross-session float scoping, post-commit chip sync)",
+  "verification": {
+    "buildAll": {
+      "status": "pass",
+      "pluginsBuilt": 15
+    },
+    "unitTests": {
+      "omnimuxPreviewAndWorkbenchSuite": "24/24 pass (including preview-slot.e2e.test.js post-commit timing, cross-session tab2 isolation, null openTabs snapshot preservation, ref-counted style, close icon dblclick ignore)",
+      "omnimuxViewerTypecheck": "pass",
+      "omnimuxViewerSuite": "395 pass, 0 fail, 2 skipped (including drag-to-float MutationObserver auto-pin and portaled editor ownerTabId + Tab key auto-pin)"
+    },
+    "gates": {
+      "verifyStages": "pass",
+      "verifyDswTokens": "pass (0 undefined tokens)",
+      "guardPopover": "pass (0 blockers across 2636 files)",
+      "verifyAntiSlop": "3/3 pass"
+    },
+    "browserVisualQa": {
+      "lightTheme": "pass (upright pinned chip, italic preview chip, active pinned toggle contrast, opaque context menu)",
+      "darkNarrowTheme": "pass (360px container, ellipsis filename truncation, single-row header buttons without overflow, opaque context menu)"
+    }
+  }
+}

@@ -36,6 +36,7 @@ import {
 } from './workbench/host-adapter.js'
 import { installWorkspaceLinkIntercept } from './workspace-link-intercept.js'
 import { clearSessionSingletonRetries, reconcileSessionSingletonTabs } from './workbench/session-singleton.js'
+import { clearPreviewSlotRetries, installPreviewChipDblClickPin, reconcilePreviewSlot } from './workbench/preview-slot.js'
 // x.ai 全壳 overrideTokens 已临时关闭：发送钮在暗色下变成白底白箭头。
 // 恢复时：重新 import applyXaiShellTheme，并把 'theme' 加回 inject + package.json dsh.client.inject。
 // import { applyXaiShellTheme } from './xai-theme.js'
@@ -192,6 +193,11 @@ export function installHubChrome(ctx) {
             sidebarRight: inner.sidebarRight,
             getSidebarRightTabs: getWorkbenchSidebarRightTabs,
           })
+          reconcilePreviewSlot({
+            sessionId: initialMounted,
+            sidebarRight: inner.sidebarRight,
+            doc: document,
+          })
           flushPendingNativeOpens(initialMounted, { sidebarRight: inner.sidebarRight })
         }
         const unsubscribeMounted = typeof mounted?.subscribe === 'function'
@@ -204,6 +210,11 @@ export function installHubChrome(ctx) {
                   sessionId: nextMounted,
                   sidebarRight: inner.sidebarRight,
                   getSidebarRightTabs: getWorkbenchSidebarRightTabs,
+                })
+                reconcilePreviewSlot({
+                  sessionId: nextMounted,
+                  sidebarRight: inner.sidebarRight,
+                  doc: document,
                 })
                 flushPendingNativeOpens(nextMounted, { sidebarRight: inner.sidebarRight })
               }
@@ -222,6 +233,11 @@ export function installHubChrome(ctx) {
                   sidebarRight: inner.sidebarRight,
                   getSidebarRightTabs: getWorkbenchSidebarRightTabs,
                 })
+                reconcilePreviewSlot({
+                  sessionId: currentMounted,
+                  sidebarRight: inner.sidebarRight,
+                  doc: document,
+                })
               }
               requestRailActivationSync()
               notifyWorkbenchChange()
@@ -231,6 +247,7 @@ export function installHubChrome(ctx) {
           unsubscribeMounted()
           unsubscribeOpenTabs()
           clearSessionSingletonRetries()
+          clearPreviewSlotRetries()
           bindWorkbenchDeps({ sidebarRight: null })
         }
       }, 'omnimux: native sidebar context')
@@ -273,6 +290,7 @@ export function installHubChrome(ctx) {
     const unsubWidthGuard = installComposerWidthGuard()
     const unsubTabReconciler = installTabViewportReconciler()
     const unsubWorkspaceLinks = installWorkspaceLinkIntercept(document)
+    const unsubPreviewDblClick = installPreviewChipDblClickPin(document)
     return () => {
       unsubActivation?.()
       unsubNavRail?.()
@@ -293,6 +311,7 @@ export function installHubChrome(ctx) {
       unsubWidthGuard?.()
       unsubTabReconciler?.()
       unsubWorkspaceLinks?.()
+      unsubPreviewDblClick?.()
     }
   }, 'omnimux: product-stage chrome, chat toggle, topbar sidebar toggle & workbench left-rail sync')
   // 临时关闭：ctx.effect(() => applyXaiShellTheme(ctx), 'omnimux: xai shell theme')
