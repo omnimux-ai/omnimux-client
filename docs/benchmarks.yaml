@@ -1,5 +1,5 @@
 version: 1
-updated_at: "2026-12-27"
+updated_at: "2026-12-30"
 schema_notes: >-
   领域对标种子索引：只记录公开可访问的产品页、开源仓库或本仓基准入口；
   开源仓库条目须绑定固定 commit SHA 或明确版本号，严禁写入私有地址、内网端点或本机路径。
@@ -184,6 +184,70 @@ domains:
           - 交互检查是否同时覆盖视觉、菜单顺序、快捷键、拖拽边界、空态与 220px 极窄侧栏？
           - 涉及上游截图与最新主线差异时，是否单独列出并交由用户拍板，且未引入无后端支撑的假开关？
         boundary_notes: 仅借鉴交互模型与信息层级，严禁复制第三方代码、文案或视觉资产；样式须严格遵循本仓 DESIGN.md 与 dsh-ui-kit 语义 Token，无对应后端字段的状态不得伪造开关。
+
+  - id: video-editor-agent-and-timeline
+    scope: 视频剪辑插件（omnimux-clip）的 Agent 工具契约、无窗预览与渲染桥接、影子草稿事务、时间轴层级/坐标语义与媒体检视分析实践
+    decision_types:
+      - architecture
+      - contract
+      - ux-paradigm
+      - workflow
+    benchmarks:
+      - name: Augani/openreel-video
+        kind: oss-repo
+        status: active
+        pinned_ref: "ed150e8900a6b75713d4fd57418ea132e1a0a888"
+        urls:
+          - https://github.com/Augani/openreel-video/blob/ed150e8900a6b75713d4fd57418ea132e1a0a888/apps/desktop/src/main/mcp/core.ts
+          - https://github.com/Augani/openreel-video/blob/ed150e8900a6b75713d4fd57418ea132e1a0a888/apps/desktop/src/main/mcp/editor-window.ts
+          - https://github.com/Augani/openreel-video/blob/ed150e8900a6b75713d4fd57418ea132e1a0a888/apps/desktop/src/main/mcp/renderer-bridge.ts
+          - https://github.com/Augani/openreel-video/blob/ed150e8900a6b75713d4fd57418ea132e1a0a888/apps/desktop/src/main/mcp/path-guard.ts
+          - https://github.com/Augani/openreel-video/blob/ed150e8900a6b75713d4fd57418ea132e1a0a888/packages/agent/src/headless-host.ts
+          - https://github.com/Augani/openreel-video/blob/ed150e8900a6b75713d4fd57418ea132e1a0a888/packages/agent/src/mcp-tools.ts
+          - https://github.com/Augani/openreel-video/blob/ed150e8900a6b75713d4fd57418ea132e1a0a888/packages/agent/src/lazy-tool-groups.ts
+          - https://github.com/Augani/openreel-video/blob/ed150e8900a6b75713d4fd57418ea132e1a0a888/packages/agent/src/list-overlays.ts
+        focus: omnimux-clip 的原生上游项目（本仓当前 vendor 基准为 v1.0.0 / c8f33f212c8d39ff9cfabb3302a44423d8dad83d）；重点参考其最新主干的隐藏渲染窗按需创建与就绪队列（ensureEditorWindow + renderer-bridge，无可见窗口即可操控与抽帧）、强类型按域懒加载工具与 get_capabilities 自省、按错误码自动附带修复提示（MCP_ERROR_HINTS）、纯 Node 快照回滚 HeadlessHost、以及 list_overlays 与 inspect_frames 对齐模式。
+        acceptance_questions:
+          - 当剪辑器不在前台或用户切到其他会话时，Agent 能否不抢焦点完成编辑、抽帧核验与状态读取？
+          - 工具 Schema、错误提示与能力自省是否足够完整，避免 Agent 盲猜字段名反复试错？
+          - 吸收上游新能力时是否严格遵守 plugins/docs/contracts/openreel-vendor-contract.md 的同步边界与最小接缝？
+        boundary_notes: MIT 许可；本仓已按 openreel-vendor-contract.md 引入 v1.0.0 编辑器与渲染管线，升级或吸收最新上游桌面 MCP 与 agent 能力时须逐项核对本地安全补丁、画布桥、宿主鉴权与双主题 Token 边界，不照搬上游自带聊天面板或自备密钥直连。
+
+      - name: nexu-io/openmotion
+        kind: oss-repo
+        status: active
+        pinned_ref: "7390abc9237e80bf1846d5975f00a532c5c5466c"
+        urls:
+          - https://github.com/nexu-io/openmotion/blob/7390abc9237e80bf1846d5975f00a532c5c5466c/docs/mcp-phase1-tools.md
+          - https://github.com/nexu-io/openmotion/blob/7390abc9237e80bf1846d5975f00a532c5c5466c/shared/phase1-tools.ts
+          - https://github.com/nexu-io/openmotion/blob/7390abc9237e80bf1846d5975f00a532c5c5466c/packages/edit-core/schema.ts
+          - https://github.com/nexu-io/openmotion/blob/7390abc9237e80bf1846d5975f00a532c5c5466c/shared/clip-move-guide.ts
+          - https://github.com/nexu-io/openmotion/blob/7390abc9237e80bf1846d5975f00a532c5c5466c/scripts/verify-export.ts
+          - https://github.com/nexu-io/openmotion/blob/7390abc9237e80bf1846d5975f00a532c5c5466c/skills/openmotion-recreate/SKILL.md
+        focus: 重点参考其向模型完整暴露组合命令 Schema（edit-core/schema.ts + 最小可执行示例）、统一版本哈希与 requestId 幂等语义（严格区分 applied=false 可新请求重试与未知终态须原样重放）、无头后台导出配合确定性技术核验（verify-export 的 ffprobe/全流解码/seek/SHA-256 存证并分离技术验收与人眼复核）、以及代码动效与参考视频复刻工作流。
+        acceptance_questions:
+          - 批量编辑命令是否提供完整严格的参数 Schema 与清晰示例，且失败时准确区分未落盘与未知终态？
+          - 导出与复刻链路是否具备不依赖前台页面的后台渲染、技术解码核验与原片对比能力？
+        boundary_notes: Apache-2.0 许可，仅吸收工具契约、无头核验与复刻流程工程思路，严禁复制第三方代码、模板资产或文案；本仓保持 OpenReel 多轨非线性剪辑与 WebCodecs 为主编辑器，不替换为 Hyperframes 主工作区。
+
+      - name: robbietilton/Editroom
+        kind: oss-repo
+        status: active
+        pinned_ref: "34eefa77b8a76a6d012d4a7f98cae8efae62f0bd"
+        urls:
+          - https://github.com/robbietilton/Editroom/blob/34eefa77b8a76a6d012d4a7f98cae8efae62f0bd/Editroom/MCP/MCPTools.swift
+          - https://github.com/robbietilton/Editroom/blob/34eefa77b8a76a6d012d4a7f98cae8efae62f0bd/Editroom/MCP/MCPBridge.swift
+          - https://github.com/robbietilton/Editroom/blob/34eefa77b8a76a6d012d4a7f98cae8efae62f0bd/Editroom/MCP/ContactSheet.swift
+          - https://github.com/robbietilton/Editroom/blob/34eefa77b8a76a6d012d4a7f98cae8efae62f0bd/Editroom/Magic/MCPDraft.swift
+          - https://github.com/robbietilton/Editroom/blob/34eefa77b8a76a6d012d4a7f98cae8efae62f0bd/Editroom/Magic/AutoPlanner.swift
+          - https://github.com/robbietilton/Editroom/blob/34eefa77b8a76a6d012d4a7f98cae8efae62f0bd/Editroom/Magic/LocalImprover.swift
+          - https://github.com/robbietilton/Editroom/blob/34eefa77b8a76a6d012d4a7f98cae8efae62f0bd/Editroom/Magic/AgentPresence.swift
+          - https://github.com/robbietilton/Editroom/blob/34eefa77b8a76a6d012d4a7f98cae8efae62f0bd/Editroom/Magic/MediaNotes.swift
+        focus: 重点参考其对 Agent 极友好的时间轴契约设计：指令首句明确定义 V1 在底、高轨盖低轨与覆写回执语义；get_frame 直接从合成引擎渲染含草稿状态在内的任意时间帧（无需前台焦点，后台启动不抢焦点）；look_at_media 支持按精确时间点数组抽帧拼图并联动持久化视觉笔记；越界报错直接给出素材真实时长并合理钳位；MCPDraft 支持草稿内预览与多步波纹删除自动合并回放。
+        acceptance_questions:
+          - 轨道层级方向、覆盖影响与素材边界报错是否让 Agent 在首轮就能无歧义判断并安全自愈？
+          - 影子草稿期间能否直接预览合成帧，且看片工具是否支持按精确切点时间数组一次取帧？
+        boundary_notes: MIT 许可，仅吸收 Agent 工具人体工学、草稿事务与媒体检视设计思路，严禁复制 Swift/AppKit 源码或图标资产；本仓所有实现保持跨平台 Node/React/WebCodecs 架构并严格遵守宿主媒体鉴权与安全边界。
 
   - id: product-problem-baseline
     scope: 本仓任务基线、必要性判定与共享组件约束
