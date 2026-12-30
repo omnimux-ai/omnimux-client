@@ -455,8 +455,8 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
       <div class="probe-sidebar" id="probe-sidebar">${markup}</div>
       <div class="omx-bot-create-menu" id="probe-menu"></div>
       <div class="omx-bot-hover-popover" id="probe-hover"></div>
-      <div className="omx-bot-options-menu" id="probe-options"></div>
-      <span class="omx-bots-options-wrap" data-revealed="true" id="probe-options-revealed"></span>
+      <div class="omx-bot-options-menu" id="probe-options"></div>
+      <div class="probe-sidebar" aria-hidden="true"><div class="omx-bots-tree"><div class="omx-bot-line omx-bots-header-line"><span class="omx-bots-options-wrap" data-revealed="true" id="probe-options-revealed"></span></div></div></div>
     `,
     measure: () => {
       const parseColor = str => {

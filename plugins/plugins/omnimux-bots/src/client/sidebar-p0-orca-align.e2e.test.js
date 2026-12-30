@@ -576,13 +576,71 @@ test('P0 Orca alignment: idle-only filter-empty card restores rows and in-flight
     const undoBtn = doc.querySelector('.omx-bot-toast-action')
     assert.ok(undoBtn)
     undoBtn.click()
+    for (let i = 0; i < 4; i += 1) await Promise.resolve()
   })
+  assert.deepEqual(
+    calls.filter(c => c.action === 'setFlags' && c.botId === 'b-src').map(c => c.sectionId),
+    ['sec-b'],
+    'Undo rollback must not fire before the in-flight forward move settles',
+  )
   await React.act(async () => {
     resolveDropMove()
     for (let i = 0; i < 6; i += 1) await Promise.resolve()
   })
-  assert.ok(
-    calls.some(c => c.action === 'setFlags' && c.botId === 'b-src' && c.sectionId === 'sec-a'),
-    'Undo rollback setFlags must still fire after in-flight drop settles',
+  assert.deepEqual(
+    calls.filter(c => c.action === 'setFlags' && c.botId === 'b-src').map(c => c.sectionId),
+    ['sec-b', 'sec-a'],
+    'Undo rollback setFlags must fire exactly once after in-flight drop succeeds',
+  )
+
+  // 3. Rejected forward cross-section drop: Undo must NOT dispatch a rollback setFlags
+  const failedCalls = []
+  await React.act(async () => {
+    root.render(React.createElement(mod.BotTree, {
+      t: tr,
+      wide: true,
+      expandSidebar() {},
+      useBots: fn => fn(inFlightSnap),
+      useSessions: fn => fn({ ids: [], byId: {} }),
+      useWorkspaces: fn => fn({ items: [{ workspaceId: 'ws-1', title: 'Workspace' }] }),
+      useSessionStatus: fn => fn(new Map()),
+      run: async payload => {
+        failedCalls.push(payload)
+        const err = new Error('conflict')
+        err.code = 'conflict'
+        throw err
+      },
+      refresh() {},
+      openSession() {},
+      openRoom() {},
+      createGroup: async () => ({}),
+      updateGroup: async (roomId, patch) => ({ id: roomId, ...patch }),
+    }))
+  })
+  const srcLineFail = doc.querySelector('button[data-bot-id="b-src"]').closest('.omx-bot-line')
+  const dstWrapFail = doc.querySelector('.omx-bot-row-wrap[data-bot-id="b-dst"]')
+  const dtFail = makeDragDataTransfer()
+  const makeDragFail = (type, init = {}) => {
+    const ev = new dom.window.Event(type, { bubbles: true, cancelable: true })
+    ev.dataTransfer = dtFail
+    ev.clientY = init.clientY ?? 0
+    return ev
+  }
+  await React.act(async () => {
+    srcLineFail.dispatchEvent(makeDragFail('dragstart'))
+    dstWrapFail.dispatchEvent(makeDragFail('dragover', { clientY: 0 }))
+    dstWrapFail.dispatchEvent(makeDragFail('drop', { clientY: 0 }))
+    srcLineFail.dispatchEvent(makeDragFail('dragend'))
+  })
+  await React.act(async () => {
+    const undoBtn = doc.querySelector('.omx-bot-toast-action')
+    assert.ok(undoBtn)
+    undoBtn.click()
+    for (let i = 0; i < 6; i += 1) await Promise.resolve()
+  })
+  assert.deepEqual(
+    failedCalls.filter(c => c.action === 'setFlags' && c.botId === 'b-src').map(c => c.sectionId),
+    ['sec-b'],
+    'Undo must not dispatch rollback when forward move failed',
   )
 })

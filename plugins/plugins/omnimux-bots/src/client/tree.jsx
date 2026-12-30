@@ -1445,22 +1445,22 @@ export function BotTree({
     })
   }
 
-  function moveBotToSection(bot, targetSectionId) {
+  function moveBotToSection(bot, targetSectionId, onDone) {
     if (!bot || readOnly) return null
     const nextSectionId = targetSectionId || null
     if ((bot.sectionId ?? null) === nextSectionId) return null
-    return submit({ action: 'setFlags', botId: bot.id, sectionId: nextSectionId })
+    return submit({ action: 'setFlags', botId: bot.id, sectionId: nextSectionId }, onDone)
   }
 
-  function moveGroupToSection(room, targetSectionId) {
+  function moveGroupToSection(room, targetSectionId, onDone) {
     if (!room || readOnly) return null
     const nextSectionId = targetSectionId || null
     if ((room.sectionId ?? null) === nextSectionId) return null
     if (nextSectionId) {
-      return submit({ action: 'saveSection', id: nextSectionId, add: [room.id] })
+      return submit({ action: 'saveSection', id: nextSectionId, add: [room.id] }, onDone)
     }
     if (room.sectionId) {
-      return submit({ action: 'saveSection', id: room.sectionId, remove: [room.id] })
+      return submit({ action: 'saveSection', id: room.sectionId, remove: [room.id] }, onDone)
     }
     return null
   }
@@ -1606,15 +1606,17 @@ export function BotTree({
 
     const targetSectionId = targetEntry.kind === 'bot' ? (targetEntry.bot.sectionId ?? null) : (targetEntry.room.sectionId ?? null)
     let didMoveSection = false
+    let forwardMoveSucceeded = false
     let movedFromSectionId = null
     let sectionMovePromise = null
+    const markForwardDone = () => { forwardMoveSucceeded = true }
     if (payload.kind === 'bot') {
       const bot = botsById.get(payload.id)
       const currentSectionId = bot ? (bot.sectionId ?? null) : null
       if (bot && currentSectionId !== targetSectionId) {
         didMoveSection = true
         movedFromSectionId = currentSectionId
-        sectionMovePromise = moveBotToSection(bot, targetSectionId)
+        sectionMovePromise = moveBotToSection(bot, targetSectionId, markForwardDone)
       }
     } else if (payload.kind === 'group') {
       const room = rooms.find(r => r.id === payload.id)
@@ -1622,7 +1624,7 @@ export function BotTree({
       if (room && currentSectionId !== targetSectionId) {
         didMoveSection = true
         movedFromSectionId = currentSectionId
-        sectionMovePromise = moveGroupToSection(room, targetSectionId)
+        sectionMovePromise = moveGroupToSection(room, targetSectionId, markForwardDone)
       }
     }
 
@@ -1650,9 +1652,9 @@ export function BotTree({
             }
           }
           if (undoCmd) {
-            void Promise.resolve(sectionMovePromise).finally(() => {
-              if (readOnlyRef.current) return
-              void Promise.resolve(run(undoCmd)).catch(err => {
+            void Promise.resolve(sectionMovePromise).then(() => {
+              if (!forwardMoveSucceeded || readOnlyRef.current) return
+              void Promise.resolve().then(() => run(undoCmd)).catch(err => {
                 if (!mountedRef.current) return
                 setInlineError(err?.code ?? 'internal')
               })
