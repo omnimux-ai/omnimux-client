@@ -542,8 +542,8 @@ export interface LocalMediaProbeItem {
   name?: string;
   /** Content SHA-256 hex digest when requested via includeDigest. */
   sha256?: string;
-  /** Probed media duration in seconds for video/audio files when available. */
-  durationSec?: number | null;
+  /** Probed media duration in seconds for video/audio files when requested via includeDuration. */
+  durationSec?: number;
   /** A transient version of the file that supplied the content metadata. */
   revision?: string;
 }

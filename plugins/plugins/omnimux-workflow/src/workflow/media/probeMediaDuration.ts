@@ -76,25 +76,52 @@ function parseDurationOutput(raw: string): number | null {
   if (!firstLine || firstLine.toUpperCase() === 'N/A') return null;
   const value = Number(firstLine);
   if (!Number.isFinite(value) || value <= 0) return null;
-  return Math.round(value * 1000) / 1000;
+  const rounded = Math.round(value * 1000) / 1000;
+  return rounded > 0 ? rounded : null;
+}
+
+function errorMessageOf(err: unknown): string {
+  if (err instanceof Error) return err.message || err.name;
+  if (err && typeof err === 'object' && 'message' in err && typeof (err as { message?: unknown }).message === 'string') {
+    return (err as { message: string }).message || 'ffprobe failed';
+  }
+  try {
+    return String(err);
+  } catch {
+    return 'ffprobe failed';
+  }
 }
 
 export async function probeMediaDuration(
   filePath: string,
   options: ProbeMediaDurationOptions = {},
 ): Promise<ProbeMediaDurationResult> {
+  if (options.signal?.aborted) {
+    throw options.signal.reason ?? new Error('Media duration probe aborted');
+  }
   if (typeof filePath !== 'string' || filePath.trim() === '' || filePath.includes('\0')) {
     return { durationSec: null, error: 'invalid file path' };
   }
   const timeoutMs = options.timeoutMs ?? MEDIA_DURATION_PROBE_TIMEOUT_MS;
   const maxBuffer = options.maxBuffer ?? MEDIA_DURATION_PROBE_MAX_BUFFER;
   const execFileFn = options.execFileFn ?? (execFile as unknown as ExecFileLike);
-  const candidates = options.resolveCandidates
-    ? await options.resolveCandidates()
-    : await resolveWorkflowFfmpegCandidatesAsync('ffprobe', {
-        ...(options.ffmpegResolver ? { ffmpegResolver: options.ffmpegResolver } : {}),
-        ...(options.env ? { env: options.env } : {}),
-      });
+  let candidates: string[];
+  try {
+    candidates = options.resolveCandidates
+      ? await options.resolveCandidates()
+      : await resolveWorkflowFfmpegCandidatesAsync('ffprobe', {
+          ...(options.ffmpegResolver ? { ffmpegResolver: options.ffmpegResolver } : {}),
+          ...(options.env ? { env: options.env } : {}),
+        });
+  } catch (err) {
+    if (options.signal?.aborted) {
+      throw options.signal.reason ?? err;
+    }
+    return { durationSec: null, error: errorMessageOf(err) };
+  }
+  if (options.signal?.aborted) {
+    throw options.signal.reason ?? new Error('Media duration probe aborted');
+  }
 
   if (!candidates.length) {
     return { durationSec: null, error: 'ffprobe unavailable' };
@@ -104,6 +131,7 @@ export async function probeMediaDuration(
     '-v', 'error',
     '-show_entries', 'format=duration',
     '-of', 'default=noprint_wrappers=1:nokey=1',
+    '--',
     filePath,
   ];
 
@@ -124,9 +152,11 @@ export async function probeMediaDuration(
       }
       return { durationSec: null, error: 'missing or non-positive media duration' };
     } catch (err) {
-      if (options.signal?.aborted) throw err;
+      if (options.signal?.aborted) {
+        throw options.signal.reason ?? err;
+      }
       const errno = (err as NodeJS.ErrnoException | null)?.code;
-      lastError = err instanceof Error ? err.message : String(err);
+      lastError = errorMessageOf(err);
       if (errno === 'ENOENT' || errno === 'EACCES') {
         continue;
       }

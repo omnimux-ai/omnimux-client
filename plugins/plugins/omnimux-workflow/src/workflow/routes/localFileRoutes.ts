@@ -161,6 +161,7 @@ async function probeOne(
   rawPath: string,
   contentMime: boolean,
   includeDigest: boolean,
+  includeDuration: boolean,
   signal?: AbortSignal,
   probeDuration?: (filePath: string, signal?: AbortSignal) => Promise<ProbeMediaDurationResult>,
 ): Promise<LocalMediaProbeItem> {
@@ -185,8 +186,9 @@ async function probeOne(
         console.warn('[localFileRoutes] could not compute probe sha256:', err instanceof Error ? err.message : String(err));
       }
     }
-    let durationSec: number | null | undefined;
-    const isTimedMedia = typeof metadata.mime === 'string'
+    let durationSec: number | undefined;
+    const isTimedMedia = includeDuration
+      && typeof metadata.mime === 'string'
       && (metadata.mime.startsWith('video/') || metadata.mime.startsWith('audio/'));
     if (isTimedMedia) {
       try {
@@ -280,7 +282,7 @@ export function createLocalFileRoutes(deps: LocalFileRouteDeps = {}): { tryHandl
       if (denied) return denied;
       const problem = jsonBodyProblem(req.body);
       if (problem) return problem;
-      const body = (req.body ?? {}) as { paths?: unknown; contentMime?: boolean; includeDigest?: boolean };
+      const body = (req.body ?? {}) as { paths?: unknown; contentMime?: boolean; includeDigest?: boolean; includeDuration?: boolean };
       if (!Array.isArray(body.paths)) {
         return jsonError(400, 'invalid-json', 'paths must be an array');
       }
@@ -288,7 +290,14 @@ export function createLocalFileRoutes(deps: LocalFileRouteDeps = {}): { tryHandl
       const items = await mapConcurrent(
         raw,
         2,
-        itemPath => probeOne(itemPath, body.contentMime === true, body.includeDigest === true, req.signal, deps.probeDuration),
+        itemPath => probeOne(
+          itemPath,
+          body.contentMime === true,
+          body.includeDigest === true,
+          body.includeDuration === true,
+          req.signal,
+          deps.probeDuration,
+        ),
         req.signal,
       );
       return { status: 200, body: { items } };
