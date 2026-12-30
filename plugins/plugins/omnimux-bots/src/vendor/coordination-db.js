@@ -3189,7 +3189,14 @@ export function openCoordinationDb({
         ...(resultMeta !== undefined ? { resultMeta } : {}),
         notifyParents,
         ...(suppressParentBotId !== undefined ? { suppressParentBotId } : {}),
-        error: { code: 'work/stopped', message: reason, ...(by ? { by } : {}) },
+        error: {
+          code: 'work/stopped',
+          message: reason,
+          ...(by ? { by } : {}),
+          ...(resultMeta?.stopCause ? { stopCause: resultMeta.stopCause } : {}),
+          ...(resultMeta?.stopReason ? { stopReason: resultMeta.stopReason } : {}),
+          ...(resultMeta?.partialPreview ? { partialPreview: resultMeta.partialPreview } : {}),
+        },
       })
       return { ...res, stoppedChildren }
     })

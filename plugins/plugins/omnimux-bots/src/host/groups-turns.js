@@ -32,6 +32,39 @@ import {
   parseMentions,
 } from './groups-helpers.js'
 
+const STOP_REASON_MAX = 200
+const PARTIAL_PREVIEW_MAX = 300
+
+function sanitizeSingleLine(raw, maxLen) {
+  if (typeof raw !== 'string') return ''
+  const cleaned = raw.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!cleaned) return ''
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 3)}...` : cleaned
+}
+
+function classifyGroupStop({ stoppedByRequest = false, stoppedByJob = false, error } = {}) {
+  const reason = sanitizeSingleLine(errorTextOf(error, ''), STOP_REASON_MAX)
+  const lower = reason.toLowerCase()
+  let stopCause = 'unknown'
+  if (stoppedByJob || lower.includes('timed out') || lower.includes('timeout')) {
+    stopCause = 'timeout'
+  } else if (stoppedByRequest || lower.includes('user stopped') || lower.includes('group member stopped')) {
+    stopCause = 'user'
+  } else if (lower.includes('discarded from inbox')) {
+    stopCause = 'inbox_discarded'
+  } else if (lower.includes('cancel') || lower.includes('abort') || lower.includes('upstream')) {
+    stopCause = 'upstream_cancelled'
+  }
+  const stopReason = reason || (
+    stopCause === 'timeout' ? 'Timed out waiting for completion'
+      : stopCause === 'inbox_discarded' ? 'Discarded from inbox'
+        : stopCause === 'user' ? 'Stopped by request'
+          : stopCause === 'upstream_cancelled' ? 'Cancelled upstream'
+            : 'Stopped before finishing'
+  )
+  return { stopCause, stopReason }
+}
+
 export function createGroupTurns({
   ctx,
   getState,
@@ -131,11 +164,12 @@ export function createGroupTurns({
           const status = stoppedByTurnGuard || kind === 'turn/cancelled' || reasonKind === 'aborted'
             ? 'stopped'
             : (kind === 'turn/error' || reasonKind === 'error' || reasonKind === 'blocked' ? 'failed' : 'done')
+          const partialText = waiter.chunks.join('') || (typeof event.text === 'string' ? event.text : '')
           await waiter.settle({
             status,
-            text: stoppedByTurnGuard ? '' : (waiter.chunks.join('') || (typeof event.text === 'string' ? event.text : '')),
+            text: stoppedByTurnGuard ? '' : partialText,
             error: stoppedByTurnGuard ? 'Stopped' : (event.error ?? event.data?.reason?.error ?? undefined),
-            ...(stoppedByTurnGuard ? { stoppedByRequest: true } : {}),
+            ...(stoppedByTurnGuard ? { stoppedByRequest: true, ...(partialText ? { partialText } : {}) } : {}),
           })
         }
       } catch (error) {
@@ -236,7 +270,11 @@ export function createGroupTurns({
           }).catch(error => warn('Discarded active group turn settlement failed', error))
           return
         }
-        const stopped = db.stopWork(work.workId, { reason: 'Discarded from inbox', by: 'system' })
+        const stopped = db.stopWork(work.workId, {
+          reason: 'Discarded from inbox',
+          by: 'system',
+          resultMeta: { stopCause: 'inbox_discarded', stopReason: 'Discarded from inbox' },
+        })
         for (const pId of stopped?.wokenParents ?? []) {
           const pw = db.getWork(pId)
           if (pw?.kind === 'room_work' && pw.originKind === 'group') void scheduleGroupParentWake(pId)
@@ -544,7 +582,7 @@ export function createGroupTurns({
         })
       })
 
-      const commitTurn = async ({ status = 'done', text = '', error, stoppedByRequest = false, stoppedByJob = false } = {}) => {
+      const commitTurn = async ({ status = 'done', text = '', error, stoppedByRequest = false, stoppedByJob = false, partialText } = {}) => {
         if (turnState.settled || runtime.disposed) return
         if (!isCurrent() && status !== 'stopped') {
           status = 'stopped'
@@ -561,6 +599,15 @@ export function createGroupTurns({
         if (sessionWaiters.get(activeMemberSessionId)?.key === deliveryKey) sessionWaiters.delete(activeMemberSessionId)
 
       const parsed = parseBotText(text)
+      const stopDiag = status === 'stopped'
+        ? (() => {
+            const { stopCause, stopReason } = classifyGroupStop({ stoppedByRequest, stoppedByJob, error })
+            const partialParsed = partialText !== undefined ? parseBotText(partialText) : parsed
+            const rawPartial = partialParsed.passed ? '' : (partialParsed.text || (partialText ?? text))
+            const partialPreview = sanitizeSingleLine(rawPartial, PARTIAL_PREVIEW_MAX)
+            return { stopCause, stopReason, partialPreview }
+          })()
+        : null
       const currentRoom = findRoom(getState(), roomId)
       let loggedRow = null
 
@@ -627,6 +674,9 @@ export function createGroupTurns({
           fromName: bot.name,
           text: '[Stopped]',
           kind: 'stopped',
+          stopCause: stopDiag.stopCause,
+          stopReason: stopDiag.stopReason,
+          ...(stopDiag.partialPreview ? { partialPreview: stopDiag.partialPreview } : {}),
           route: roomVisible(),
           ...(callId ? { callId } : {}),
         }, stoppedByRequest)
@@ -645,7 +695,15 @@ export function createGroupTurns({
         const db = coordDb()
         try {
           if (status === 'stopped') {
-            const res = db.stopWork(workId, { reason: errorTextOf(error, 'Stopped'), by: stoppedByJob ? 'system' : 'user' })
+            const res = db.stopWork(workId, {
+              reason: stopDiag.stopReason,
+              by: stopDiag.stopCause === 'user' ? 'user' : 'system',
+              resultMeta: {
+                stopCause: stopDiag.stopCause,
+                stopReason: stopDiag.stopReason,
+                ...(stopDiag.partialPreview ? { partialPreview: stopDiag.partialPreview } : {}),
+              },
+            })
             for (const pId of res?.wokenParents ?? []) {
               const pw = db.getWork(pId)
               if (pw?.kind === 'room_work' && pw.originKind === 'group') wokenGroupParents.push(pId)
