@@ -743,7 +743,7 @@ test('SectionFormModal polish: headless icon chrome, autofocus, create/rename, e
   // 4. CSS + Real Chromium geometry probe: 28px swatches, 40px non-overlapping hit target, slash ::before, no scrollbars/clipping, ring-gap scoping.
   const css = readFileSync(join(here, 'styles.css'), 'utf8')
   assert.match(css, /\.omx-inset-group-card\s*\{[^}]*--omx-swatch-ring-gap:\s*var\(--dsw-alias-card-fill\)/s, 'inspector card must scope --omx-swatch-ring-gap to card fill')
-  assert.match(css, /\.omx-avatar-popover\s*\{[^}]*--omx-swatch-ring-gap:\s*var\(--dsw-specific-menu,\s*var\(--dsw-alias-bg-layer-2\)\)/s, 'avatar popover must scope --omx-swatch-ring-gap to menu surface')
+  assert.match(css, /\.omx-avatar-popover\s*\{[^}]*--omx-swatch-ring-gap:\s*var\(--dsw-alias-bg-layer-2,\s*var\(--dsw-alias-bg-base\)\)/s, 'avatar popover must scope --omx-swatch-ring-gap to opaque layer 2 surface')
   assert.match(css, /button\.omx-bot-swatch\.omx-bot-swatch:hover:not\(:disabled\):not\(:active\)/, 'hover scale must yield to active press feedback')
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*button\.omx-bot-swatch\.omx-bot-swatch\s*\{\s*transition:\s*none;\s*\}\s*button\.omx-bot-swatch\.omx-bot-swatch:hover:not\(:disabled\):not\(:active\)\s*\{\s*transform:\s*none;/s, 'reduced-motion hover override must match specificity')
 
@@ -829,4 +829,127 @@ test('SectionFormModal polish: headless icon chrome, autofocus, create/rename, e
   assert.notEqual(geo.noneBefore, 'none', 'modal none swatch must paint ::before diagonal slash')
   assert.notEqual(geo.ctxBefore, 'none', 'context menu none swatch must paint ::before diagonal slash')
   assert.equal(geo.dlgBorderW, '1px', 'SectionFormModal must render 1px outer border')
+})
+
+test('L2 context menu, submenu, and sibling popovers stay 100% opaque under translucent non-darwin --dsw-specific-menu (#1603)', () => {
+  const css = readFileSync(join(here, 'styles.css'), 'utf8')
+  assert.equal(css.includes('--dsw-specific-menu'), false, 'styles.css must not reference translucent --dsw-specific-menu')
+  assert.equal(/backdrop-filter/i.test(css), false, 'styles.css must not use backdrop-filter on L2 surfaces')
+
+  const surfaceClasses = [
+    'omx-bot-context-menu',
+    'omx-bot-context-submenu',
+    'omx-bot-options-menu',
+    'omx-bot-create-menu',
+    'omx-task-popover',
+    'omx-mention-popover',
+    'omx-mem-move-menu',
+    'omx-attention-popover',
+    'omx-waiting-popover',
+    'omx-bot-hover-popover',
+    'omx-bot-toast',
+    'omx-perm-menu',
+    'omx-room-members-popover',
+    'omx-reply-picker-popover',
+    'omx-bot-hero-avatar-badge',
+    'omx-avatar-popover',
+    'omx-agent-picker-popover',
+    'omx-project-popover',
+  ]
+
+  const buttonCss = readFileSync(join(repoRoot, 'packages/dsh-ui-kit/src/button/Button.module.css'), 'utf8')
+  const probe = runStyleDomProbe({
+    name: 'bots-l2-opaque-non-darwin',
+    styles: `
+      :root {
+        --dsw-specific-menu: rgba(252, 253, 254, 0.7);
+        --dsw-alias-bg-layer-2: rgb(255, 255, 255);
+        --dsw-alias-bg-base: rgb(255, 255, 255);
+        --dsw-alias-border-l2: rgba(0, 0, 0, 0.12);
+        --dsw-alias-label-primary: rgb(15, 17, 21);
+        --dsw-alias-label-secondary: rgb(78, 84, 95);
+        --dsw-alias-state-error-primary: rgb(220, 38, 38);
+        --dsw-alias-state-business-primary: rgb(65, 118, 230);
+        --omnimux-accent-ring: rgb(79, 70, 229);
+      }
+      body[data-ds-dark-theme="true"] {
+        --dsw-specific-menu: rgba(48, 49, 54, 0.64);
+        --dsw-alias-bg-layer-2: rgb(44, 44, 46);
+        --dsw-alias-bg-base: rgb(21, 21, 23);
+        --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+        --dsw-alias-label-primary: rgb(249, 250, 251);
+        --dsw-alias-label-secondary: rgb(207, 211, 214);
+        --dsw-alias-state-error-primary: rgb(242, 90, 90);
+        --dsw-alias-state-business-primary: rgb(122, 170, 255);
+        --omnimux-accent-ring: rgb(155, 150, 246);
+      }
+      ${buttonCss}
+      ${css}
+    `,
+    viewportWidth: 390,
+    viewportHeight: 800,
+    html: `
+      ${surfaceClasses.map(cls => `<div class="${cls}" data-probe-surface="${cls}"></div>`).join('\n')}
+      <div class="omx-bot-context-menu" id="probe-ctx-text">
+        <button type="button" class="button omx-bot-ctx-item">重命名</button>
+        <button type="button" class="button omx-bot-ctx-item omx-bot-ctx-danger">删除 Bot</button>
+        <button type="button" class="omx-bot-ctx-swatch" id="probe-ctx-swatch" data-color="blue" aria-pressed="true"></button>
+      </div>
+    `,
+    measure: () => {
+      const parseColor = str => {
+        const s = String(str || '').trim()
+        const m = s.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/i)
+        if (!m) return null
+        return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]), raw: s }
+      }
+      const lum = ({ r, g, b }) => {
+        const ch = v => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4) }
+        return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
+      }
+      const contrast = (c1, c2) => (Math.max(lum(c1), lum(c2)) + 0.05) / (Math.min(lum(c1), lum(c2)) + 0.05)
+      const inspect = dark => {
+        if (dark) document.body.setAttribute('data-ds-dark-theme', 'true')
+        else document.body.removeAttribute('data-ds-dark-theme')
+        const surfaces = [...document.querySelectorAll('[data-probe-surface]')].map(el => {
+          const cs = getComputedStyle(el)
+          return {
+            cls: el.getAttribute('data-probe-surface'),
+            bg: parseColor(cs.backgroundColor),
+            backdrop: cs.backdropFilter || 'none',
+          }
+        })
+        const menuBg = parseColor(getComputedStyle(document.getElementById('probe-ctx-text')).backgroundColor)
+        const itemColor = parseColor(getComputedStyle(document.querySelector('#probe-ctx-text .omx-bot-ctx-item')).color)
+        const dangerColor = parseColor(getComputedStyle(document.querySelector('#probe-ctx-text .omx-bot-ctx-danger')).color)
+        const swatchShadow = getComputedStyle(document.getElementById('probe-ctx-swatch')).boxShadow
+        return {
+          surfaces,
+          swatchShadow,
+          itemContrast: contrast(itemColor, menuBg),
+          dangerContrast: contrast(dangerColor, menuBg),
+        }
+      }
+      return {
+        dark: inspect(true),
+        light: inspect(false),
+      }
+    },
+  })
+
+  for (const [mode, res, expectedRgb] of [
+    ['dark', probe.dark, 'rgb(44, 44, 46)'],
+    ['light', probe.light, 'rgb(255, 255, 255)'],
+  ]) {
+    assert.equal(res.surfaces.length, surfaceClasses.length, `${mode}: probe must inspect all ${surfaceClasses.length} surfaces`)
+    for (const s of res.surfaces) {
+      assert.equal(s.backdrop, 'none', `${mode}: ${s.cls} must not apply backdrop-filter`)
+      assert.equal(s.bg?.a, 1, `${mode}: ${s.cls} alpha must equal 1`)
+      assert.equal(s.bg?.raw, expectedRgb, `${mode}: ${s.cls} must resolve to opaque ${expectedRgb}`)
+    }
+    assert.ok(res.swatchShadow.includes(expectedRgb), `${mode}: active swatch inner ring must use opaque ${expectedRgb}, got ${res.swatchShadow}`)
+    assert.equal(/0\.64|0\.7\b/.test(res.swatchShadow), false, `${mode}: active swatch inner ring must not inherit translucent token`)
+    assert.ok(res.itemContrast >= 10, `${mode}: context menu item contrast ${res.itemContrast.toFixed(2)} must be >= 10:1`)
+    assert.ok(res.dangerContrast >= 4.0, `${mode}: context menu danger item contrast ${res.dangerContrast.toFixed(2)} must be >= 4.0:1`)
+  }
 })

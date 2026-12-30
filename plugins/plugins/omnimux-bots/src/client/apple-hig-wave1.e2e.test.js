@@ -960,8 +960,8 @@ test('Wave 1: styles.css and locales enforce DESIGN.md v3.0 material, corner-sha
     '.omx-waiting-popover',
   ]
   for (const sel of popoverSelectors) {
-    const re = new RegExp(`${sel.replace('.', '\\.')}\\s*\\{[^}]*background:\\s*var\\(--dsw-specific-menu,\\s*var\\(--dsw-alias-bg-layer-2\\)\\)`, 's')
-    assert.match(css, re, `${sel} must use --dsw-specific-menu with --dsw-alias-bg-layer-2 fallback`)
+    const re = new RegExp(`${sel.replace('.', '\\.')}\\s*\\{[^}]*background:\\s*var\\(--dsw-alias-bg-layer-2,\\s*var\\(--dsw-alias-bg-base\\)\\)`, 's')
+    assert.match(css, re, `${sel} must use opaque --dsw-alias-bg-layer-2 with --dsw-alias-bg-base fallback`)
   }
   assert.match(
     css,
