@@ -4356,8 +4356,10 @@ test('Wave 2: sidebar prioritizes waitingApproval over running/failed, surfaces 
   const contentSection = [...h.container.querySelectorAll('.omx-bot-section-block')]
     .find(el => el.textContent.includes('内容线'))
   assert.ok(contentSection)
-  assert.match(contentSection.textContent, /发布协作群/)
-  assert.ok(contentSection.querySelector('[data-row-kind="group"]'))
+  const contentSecId = contentSection.getAttribute('data-section-id')
+  const contentMembers = [...h.container.querySelectorAll(`[data-bot-parent-folder="${contentSecId}"]`)]
+  assert.equal(contentMembers.some(el => /发布协作群/.test(el.textContent)), true)
+  assert.equal(contentMembers.some(el => el.querySelector('[data-row-kind="group"]')), true)
 
   // Select bot -> test inline Soul editor preserving unsaved draft across background snapshot broadcast
   await h.act(async () => { botRow.click() })

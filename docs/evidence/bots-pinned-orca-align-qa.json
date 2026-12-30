@@ -1,0 +1,53 @@
+{
+  "task": "bots-pinned-orca-align",
+  "issue": "#1554",
+  "benchmark": "stablyai/orca@67a3bee8d8ed01ce724480f8801286e66831a921",
+  "phase1PrototypeVerified": {
+    "status": "approved-by-user",
+    "matrix": [
+      "dark-260px",
+      "light-260px",
+      "dark-220px",
+      "light-390px"
+    ],
+    "notes": "Interactive HTML prototype inspected in isolated browser across dark/light themes and narrow widths; fixed hover ellipsis button overlapping amber badge and 390px toolbar wrapping prior to approval."
+  },
+  "verifiedChecks": [
+    {
+      "name": "plugins build:all",
+      "result": "pass",
+      "detail": "15/15 plugins built cleanly (omnimux-bots rebuilt after edge-case fixes)"
+    },
+    {
+      "name": "targeted sidebar/wave/template tests",
+      "result": "pass",
+      "detail": "80/80 passed including sidebar-pins.test.js, sidebar-order.test.js, sidebar-pinned-orca-align.e2e.test.js, sidebar-1to1-align.e2e.test.js, sidebar-p0-orca-align.e2e.test.js, apple-hig-wave1.e2e.test.js, bot-team-ui.e2e.test.js, and bot-templates.e2e.test.js"
+    },
+    {
+      "name": "omnimux-bots full test suite",
+      "result": "pass",
+      "detail": "1008/1008 passed, 0 failed, 0 skipped (including group-chat-ui.e2e.test.js and real Chromium probes across dark260, light260, dark220, light390)"
+    },
+    {
+      "name": "verify:dsw-tokens",
+      "result": "pass",
+      "detail": "19 plugins/packages scanned, 0 undefined token references"
+    },
+    {
+      "name": "guard:popover",
+      "result": "pass",
+      "detail": "2610 source files scanned, 0 blocking issues"
+    },
+    {
+      "name": "verify-anti-slop.test.mjs",
+      "result": "pass",
+      "detail": "3/3 tests passed"
+    },
+    {
+      "name": "verify:decision-research",
+      "result": "pass",
+      "detail": "Passed (uncommitted working tree)"
+    }
+  ],
+  "pendingChecks": []
+}
