@@ -905,24 +905,36 @@ async function mountRuntime(ctx, domain, options = {}) {
       return structuredClone(state.envProfiles[key])
     },
     async save(rawProfile) {
+      if (services.scheduler?.isReadOnly?.()) {
+        throw new BotError('readonly', 'The Bot runtime is read-only.')
+      }
       const validated = await validateEnvProfile(rawProfile, {
         teamDir: getTeamDir(),
         dataRoots: getDataRoots(),
+        bots: state.bots,
+        privateArchives: state.privateArchives,
+        resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
       })
       return serialize(async () => {
         if (closing || quarantined) throw new BotError('unavailable', 'The Bot runtime is unavailable.')
+        if (services.scheduler?.isReadOnly?.()) {
+          throw new BotError('readonly', 'The Bot runtime is read-only.')
+        }
         const prevMap = state.envProfiles ?? {}
         const existing = Object.hasOwn(prevMap, validated.id) ? prevMap[validated.id] : undefined
         if (!existing && Object.keys(prevMap).length >= MAX_ENV_PROFILES) {
           throw new BotError('limit', `At most ${MAX_ENV_PROFILES} runtime env profiles are allowed.`)
         }
+        const nextUpdatedAt = existing
+          ? Math.max(validated.updatedAt, (existing.updatedAt ?? 0) + 1)
+          : validated.updatedAt
         const definitionUnchanged = existing
           && JSON.stringify(existing.pathPrepend) === JSON.stringify(validated.pathPrepend)
           && JSON.stringify(existing.envVars) === JSON.stringify(validated.envVars)
           && JSON.stringify(existing.probes) === JSON.stringify(validated.probes)
         const nextProfile = definitionUnchanged && existing.lastCheck
-          ? { ...validated, lastCheck: structuredClone(existing.lastCheck) }
-          : validated
+          ? { ...validated, updatedAt: nextUpdatedAt, lastCheck: structuredClone(existing.lastCheck) }
+          : { ...validated, updatedAt: nextUpdatedAt }
         await commitDirect({
           ...state,
           envProfiles: { ...prevMap, [nextProfile.id]: nextProfile },
@@ -931,12 +943,18 @@ async function mountRuntime(ctx, domain, options = {}) {
       })
     },
     async delete(profileId, { confirm } = {}) {
+      if (services.scheduler?.isReadOnly?.()) {
+        throw new BotError('readonly', 'The Bot runtime is read-only.')
+      }
       if (confirm !== true) {
         throw new BotError('invalid', 'Deleting an env profile requires confirm: true.')
       }
       const key = String(profileId ?? '').trim()
       return serialize(async () => {
         if (closing || quarantined) throw new BotError('unavailable', 'The Bot runtime is unavailable.')
+        if (services.scheduler?.isReadOnly?.()) {
+          throw new BotError('readonly', 'The Bot runtime is read-only.')
+        }
         const prevMap = state.envProfiles ?? {}
         if (!key || !Object.hasOwn(prevMap, key)) {
           throw new BotError('not-found', `Runtime env profile "${key}" not found.`)
@@ -980,10 +998,13 @@ async function mountRuntime(ctx, domain, options = {}) {
       const result = await checkEnvProfile(target, {
         dataRoots: getDataRoots(),
         teamDir: getTeamDir(),
+        bots: structuredClone(state.bots),
+        privateArchives: structuredClone(state.privateArchives ?? []),
+        resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       })
       return serialize(async () => {
-        if (closing || quarantined) return { ...result, stale: true }
+        if (closing || quarantined || services.scheduler?.isReadOnly?.()) return { ...result, stale: true }
         const prevMap = state.envProfiles ?? {}
         const current = Object.hasOwn(prevMap, key) ? prevMap[key] : undefined
         if (!current || current.updatedAt !== target.updatedAt) {

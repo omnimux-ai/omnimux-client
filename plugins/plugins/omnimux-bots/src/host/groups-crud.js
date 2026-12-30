@@ -188,6 +188,9 @@ export function createGroupCrudActions({
     }
 
     await mutateState((draft) => {
+      if (resolvedEnvProfileId && (!draft.envProfiles || !Object.hasOwn(draft.envProfiles, resolvedEnvProfileId))) {
+        throw new BotError('not-found', `Unknown runtime env profile "${resolvedEnvProfileId}".`)
+      }
       if (sectionsChanged) draft.sections = workingSections
       draft.rooms[roomId] = room
     })
@@ -333,8 +336,12 @@ export function createGroupCrudActions({
         else delete target.skillDirs
       }
       if (hasEnvProfilePatch) {
-        if (nextEnvProfileId) target.envProfileId = nextEnvProfileId
-        else delete target.envProfileId
+        if (nextEnvProfileId) {
+          if (!draft.envProfiles || !Object.hasOwn(draft.envProfiles, nextEnvProfileId)) {
+            throw new BotError('not-found', `Unknown runtime env profile "${nextEnvProfileId}".`)
+          }
+          target.envProfileId = nextEnvProfileId
+        } else delete target.envProfileId
       }
       if (hasSectionPatch) {
         if (nextSectionId) target.sectionId = nextSectionId

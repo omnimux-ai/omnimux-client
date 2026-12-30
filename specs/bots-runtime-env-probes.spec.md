@@ -58,15 +58,27 @@
 
 ### 断链可执行文件探针分类
 
-- 缺陷与输入范围：`binary` 探针指向已删除目标的断链符号链接时，若仅凭 `stat` 失败返回 `missing`，会掩盖坏链接问题并增加排查成本；同时覆盖健康二进制、无执行权限文件、非零退出坏包装脚本（含凭据脱敏）、版本不匹配、`python_module` 导入与 `path_exists`。
+- 输入范围：`binary` 探针指向已删除目标的断链符号链接时，同时覆盖健康二进制、无执行权限文件、非零退出坏包装脚本（含凭据脱敏）、版本不匹配、`python_module` 导入、`path_exists`、隐私目录拦截与蛇形探针参数兼容。
+- 性质：断链可执行文件必须精确返回 `broken-symlink` 而非 `missing`；坏包装脚本不得泄露凭据形态文本；隐私 Bot 目录与归档目录在保存与执行探针两个阶段均被拦截。
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/runtime-env.test.js`
-- 回退失败证据：临时移除 `inspectExecutablePath` 中 `linkInfo.isSymbolicLink()` 分支后运行 `node --test src/host/runtime-env.test.js`，断言 `'missing' === 'broken-symlink'` 失败，退出码 1。
-- 恢复通过证据：恢复该分支后运行同一测试，3/3 全部通过，退出码 0。
-- 兄弟路径排查：同步核查 `path_exists` 与 `python_module` 探针均调用 `lstat`/`stat` 区分 `broken-symlink` 与 `missing`，并在执行前检查 `isGuardedDataDir` 与 `buildProbeEnv` 密钥剥离。
+- 撤回后失败：临时移除 `inspectExecutablePath` 中 `linkInfo.isSymbolicLink()` 分支后运行 `node --test src/host/runtime-env.test.js`，断言 `'missing' === 'broken-symlink'` 失败，退出码 `1`。
+- 恢复后通过：恢复该分支后运行同一测试，3/3 全部通过，退出码 `0`。
 
 ## 旧标准变更
 
-- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `5 M1 tools enforce when gating, execute double-checks, approval requests, and output.render`（新增 `omnimux_bot_env` 工具，`memberAgent` 与 `mainAgent` 期望集合各增加 1 项）
-- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `all 31 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots`（原 `all 30 ...` 标题与断言数量由 30 同步增至 31，并将 `omnimux_bot_env` 纳入按动作区分只读并发的工具集合）
-- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `all 31 omnimux_bot_* tools enforce exact when-gating across Project, Member, Group Member, Group Admin, Main Bot, and Local CLI`（原 `all 30 ...` 标题同步增至 31）
-- `plugins/plugins/omnimux-bots/src/host/privacy.test.js` :: `HTTP-only private flag: omitted from AI tool schemas, rejected in tool execute, accepted via HTTP`（工具总数断言 `h.tools.size` 由 30 同步增至 31）
+- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `5 M1 tools enforce when gating, execute double-checks, approval requests, and output.render`
+  - 原断言：`memberAgent` 与 `mainAgent` 的 `mountBotTeamTools` 工具集不含 `omnimux_bot_env`（共 7 项团队配置工具）。
+  - 必须改的理由：#1497 新增面向所有活跃 Bot 会话的 `omnimux_bot_env` 工具（`list`/`get`/`check` 只读并发安全，`save`/`delete` 仅主 Bot），须纳入成员与主 Bot 可见集合（项目会话仍不可见）。
+  - 新期望证据：补充 `omnimux_bot_env` 后 `tools.test.js` 全量通过，且项目会话仍为空集。
+- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `all 30 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots`
+  - 原断言：断言 `defs.length === 30`，未涵盖按动作区分并发安全性的 `omnimux_bot_env`。
+  - 必须改的理由：#1497 新增第 31 项工具 `omnimux_bot_env`，用例名与总数期望同步更新为 31，并将 `omnimux_bot_env` 纳入 `actionGatedReadVerbs`。
+  - 新期望证据：`defs.length === 31`、与 `dsh.manifest.json` 完全一致且通过 2000 字符、`< 0.8` Dice 与零中点检查。
+- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `all 30 omnimux_bot_* tools enforce exact when-gating across Project, Member, Group Member, Group Admin, Main Bot, and Local CLI`
+  - 原断言：用例标题写作 `30`。
+  - 必须改的理由：#1497 将插件工具总数扩展为 31。
+  - 新期望证据：更新标题后 `tools.test.js` 全量通过。
+- `plugins/plugins/omnimux-bots/src/host/privacy.test.js` :: `HTTP-only private flag: omitted from AI tool schemas, rejected in tool execute, accepted via HTTP`
+  - 原断言：`assert.equal(h.tools.size, 30)`。
+  - 必须改的理由：#1497 新增第 31 项工具 `omnimux_bot_env` 后，`omnimux-bots` 注册工具总数变为 31。
+  - 新期望证据：`assert.equal(h.tools.size, 31)` 通过，且 `omnimux_bot_create`/`update`/`approve_cli_action` 仍不含 `private` 参数。

@@ -5,7 +5,7 @@ import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { looksSecret } from '../vendor/memory-entries.js'
 import { detectSecrets, redactSecretsForLog } from '../vendor/secret-mask.js'
-import { expandHome, isGuardedDataDir, realBeyond } from './folders.js'
+import { expandHome, isGuardedDataDir, realBeyond, within } from './folders.js'
 import { BotError } from './state.js'
 
 const execFileAsync = promisify(execFile)
@@ -50,8 +50,32 @@ export function assertSafeEnvVar(key, value) {
   return [cleanKey, cleanValue]
 }
 
+/** Return true if targetPath overlaps any active private Bot directory or retained private archive. */
+export async function isPrivateProtectedPath(targetPath, { bots = {}, privateArchives = [], resolveWorkspacePath } = {}) {
+  if (typeof targetPath !== 'string' || targetPath.trim() === '') return false
+  const canonical = await realBeyond(targetPath)
+  const overlaps = (a, b) => within(a, b) || within(b, a)
+  for (const bot of Object.values(bots ?? {})) {
+    if (!bot || bot.private !== true) continue
+    const wsDir = !bot.workDir && bot.workspaceId && typeof resolveWorkspacePath === 'function'
+      ? resolveWorkspacePath(bot.workspaceId)
+      : undefined
+    for (const rawDir of [bot.workDir, wsDir, ...(bot.extraDirs ?? [])].filter(Boolean)) {
+      if (overlaps(canonical, await realBeyond(rawDir))) return true
+    }
+  }
+  for (const archive of Array.isArray(privateArchives) ? privateArchives : []) {
+    if (!archive) continue
+    for (const rawDir of [archive.workDir, archive.archivePath, ...(archive.extraDirs ?? [])].filter(Boolean)) {
+      if (overlaps(canonical, await realBeyond(rawDir))) return true
+    }
+  }
+  return false
+}
+
 /** Validate and normalize one declarative runtime env profile before persistence. */
-export async function validateEnvProfile(raw, { teamDir, dataRoots } = {}) {
+export async function validateEnvProfile(raw, { teamDir, dataRoots, bots, privateArchives, resolveWorkspacePath } = {}) {
+  const privacyOpts = { bots, privateArchives, resolveWorkspacePath }
   if (!raw || typeof raw !== 'object') {
     throw new BotError('invalid', 'Runtime environment profile must be an object.')
   }
@@ -76,7 +100,7 @@ export async function validateEnvProfile(raw, { teamDir, dataRoots } = {}) {
       throw new BotError('invalid', `pathPrepend entries must be absolute paths: "${item}".`)
     }
     const canonical = await realBeyond(expanded)
-    if (await isGuardedDataDir(canonical, { dataRoots, teamDir })) {
+    if (await isGuardedDataDir(canonical, { dataRoots, teamDir }) || await isPrivateProtectedPath(canonical, privacyOpts)) {
       throw new BotError('forbidden', `Protected data directory cannot be added to pathPrepend: ${canonical}`)
     }
     if (!pathPrepend.includes(canonical)) pathPrepend.push(canonical)
@@ -119,18 +143,20 @@ export async function validateEnvProfile(raw, { teamDir, dataRoots } = {}) {
       }
       if (isAbsolute(expandedTarget)) {
         const canonicalTarget = await realBeyond(expandedTarget)
-        if (await isGuardedDataDir(canonicalTarget, { dataRoots, teamDir })) {
+        if (await isGuardedDataDir(canonicalTarget, { dataRoots, teamDir }) || await isPrivateProtectedPath(canonicalTarget, privacyOpts)) {
           throw new BotError('forbidden', `Protected data path cannot be used as binary probe target: ${canonicalTarget}`)
         }
       }
-      const versionArgs = Array.isArray(probe.versionArgs)
-        ? probe.versionArgs.slice(0, 6).map(arg => String(arg))
+      const rawVersionArgs = probe.versionArgs ?? probe.version_args
+      const versionArgs = Array.isArray(rawVersionArgs)
+        ? rawVersionArgs.slice(0, 6).map(arg => String(arg))
         : ['--version']
       if (versionArgs.some(arg => arg.length > 120 || /[\u0000\r\n]/.test(arg))) {
         throw new BotError('invalid', `Invalid versionArgs on probe "${probeId}".`)
       }
-      const expectedSubstr = typeof probe.expectedSubstr === 'string' && probe.expectedSubstr.trim()
-        ? probe.expectedSubstr.trim().slice(0, 120)
+      const rawExpected = probe.expectedSubstr ?? probe.expected_substr
+      const expectedSubstr = typeof rawExpected === 'string' && rawExpected.trim()
+        ? rawExpected.trim().slice(0, 120)
         : undefined
       probes.push({
         id: probeId,
@@ -145,15 +171,16 @@ export async function validateEnvProfile(raw, { teamDir, dataRoots } = {}) {
       if (!PYTHON_MODULE_RE.test(mod)) {
         throw new BotError('invalid', `Invalid Python module name "${mod}" on probe "${probeId}".`)
       }
-      const rawPy = typeof probe.pythonPath === 'string' && probe.pythonPath.trim()
-        ? expandHome(probe.pythonPath.trim())
+      const rawPythonPath = probe.pythonPath ?? probe.python_path
+      const rawPy = typeof rawPythonPath === 'string' && rawPythonPath.trim()
+        ? expandHome(rawPythonPath.trim())
         : 'python3'
       if (!isAbsolute(rawPy) && !BINARY_NAME_RE.test(rawPy)) {
         throw new BotError('invalid', `Invalid pythonPath "${rawPy}" on probe "${probeId}".`)
       }
       if (isAbsolute(rawPy)) {
         const canonicalPy = await realBeyond(rawPy)
-        if (await isGuardedDataDir(canonicalPy, { dataRoots, teamDir })) {
+        if (await isGuardedDataDir(canonicalPy, { dataRoots, teamDir }) || await isPrivateProtectedPath(canonicalPy, privacyOpts)) {
           throw new BotError('forbidden', `Protected data path cannot be used as pythonPath: ${canonicalPy}`)
         }
       }
@@ -169,7 +196,11 @@ export async function validateEnvProfile(raw, { teamDir, dataRoots } = {}) {
       if (!targetPath || !isAbsolute(targetPath)) {
         throw new BotError('invalid', `path_exists probe "${probeId}" requires an absolute path.`)
       }
-      const entryType = probe.entryType === 'file' || probe.entryType === 'dir' ? probe.entryType : 'any'
+      if (await isPrivateProtectedPath(targetPath, privacyOpts)) {
+        throw new BotError('forbidden', `Private protected path cannot be used in path_exists probe "${probeId}".`)
+      }
+      const rawEntryType = probe.entryType ?? probe.entry_type
+      const entryType = rawEntryType === 'file' || rawEntryType === 'dir' ? rawEntryType : 'any'
       probes.push({
         id: probeId,
         label,
@@ -281,11 +312,12 @@ async function runExecProbe(command, args, env, timeoutMs = PROBE_TIMEOUT_MS) {
   }
 }
 
-async function runSingleProbe(probe, env, { dataRoots, teamDir, timeoutMs = PROBE_TIMEOUT_MS } = {}) {
+async function runSingleProbe(probe, env, { dataRoots, teamDir, bots, privateArchives, resolveWorkspacePath, timeoutMs = PROBE_TIMEOUT_MS } = {}) {
   const startedAt = Date.now()
+  const privacyOpts = { bots, privateArchives, resolveWorkspacePath }
   if (probe.kind === 'path_exists') {
     const target = resolve(expandHome(probe.path))
-    if (await isGuardedDataDir(target, { dataRoots, teamDir })) {
+    if (await isGuardedDataDir(target, { dataRoots, teamDir }) || await isPrivateProtectedPath(target, privacyOpts)) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'guarded', message: 'Protected data path refused.', durationMs: Date.now() - startedAt }
     }
     const linkInfo = await lstat(target).catch(() => undefined)
@@ -318,14 +350,14 @@ async function runSingleProbe(probe, env, { dataRoots, teamDir, timeoutMs = PROB
     if (!candidate) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'missing', message: `Command not found on PATH: ${probe.target}`, durationMs: Date.now() - startedAt }
     }
-    if (await isGuardedDataDir(await realBeyond(candidate), { dataRoots, teamDir })) {
+    if (await isGuardedDataDir(await realBeyond(candidate), { dataRoots, teamDir }) || await isPrivateProtectedPath(candidate, privacyOpts)) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'guarded', message: 'Protected data executable refused.', durationMs: Date.now() - startedAt }
     }
     const check = await inspectExecutablePath(candidate)
     if (!check.ok) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: check.status, message: check.message, durationMs: Date.now() - startedAt }
     }
-    if (await isGuardedDataDir(check.resolvedPath, { dataRoots, teamDir })) {
+    if (await isGuardedDataDir(check.resolvedPath, { dataRoots, teamDir }) || await isPrivateProtectedPath(check.resolvedPath, privacyOpts)) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'guarded', message: 'Protected data executable refused.', durationMs: Date.now() - startedAt }
     }
     const run = await runExecProbe(check.resolvedPath, probe.versionArgs ?? ['--version'], env, timeoutMs)
@@ -347,14 +379,14 @@ async function runSingleProbe(probe, env, { dataRoots, teamDir, timeoutMs = PROB
     if (!pyCandidate) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'missing', message: `Python interpreter not found: ${probe.pythonPath || 'python3'}`, durationMs: Date.now() - startedAt }
     }
-    if (await isGuardedDataDir(await realBeyond(pyCandidate), { dataRoots, teamDir })) {
+    if (await isGuardedDataDir(await realBeyond(pyCandidate), { dataRoots, teamDir }) || await isPrivateProtectedPath(pyCandidate, privacyOpts)) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'guarded', message: 'Protected data interpreter refused.', durationMs: Date.now() - startedAt }
     }
     const pyCheck = await inspectExecutablePath(pyCandidate)
     if (!pyCheck.ok) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: pyCheck.status, message: pyCheck.message, durationMs: Date.now() - startedAt }
     }
-    if (await isGuardedDataDir(pyCheck.resolvedPath, { dataRoots, teamDir })) {
+    if (await isGuardedDataDir(pyCheck.resolvedPath, { dataRoots, teamDir }) || await isPrivateProtectedPath(pyCheck.resolvedPath, privacyOpts)) {
       return { id: probe.id, label: probe.label, kind: probe.kind, ok: false, status: 'guarded', message: 'Protected data interpreter refused.', durationMs: Date.now() - startedAt }
     }
     const code = 'import importlib, sys; m = importlib.import_module(sys.argv[1]); print(getattr(m, "__version__", "ok"))'
@@ -373,14 +405,14 @@ async function runSingleProbe(probe, env, { dataRoots, teamDir, timeoutMs = PROB
 }
 
 /** Execute all declarative probes in an env profile without invoking a shell. */
-export async function checkEnvProfile(profile, { dataRoots, teamDir, timeoutMs = PROBE_TIMEOUT_MS } = {}) {
+export async function checkEnvProfile(profile, { dataRoots, teamDir, bots, privateArchives, resolveWorkspacePath, timeoutMs = PROBE_TIMEOUT_MS } = {}) {
   if (!profile) {
     throw new BotError('not-found', 'Runtime environment profile not found.')
   }
   const env = buildProbeEnv(profile)
   const results = []
   for (const probe of profile.probes ?? []) {
-    results.push(await runSingleProbe(probe, env, { dataRoots, teamDir, timeoutMs }))
+    results.push(await runSingleProbe(probe, env, { dataRoots, teamDir, bots, privateArchives, resolveWorkspacePath, timeoutMs }))
   }
   const passed = results.filter(item => item.ok).length
   const failed = results.length - passed

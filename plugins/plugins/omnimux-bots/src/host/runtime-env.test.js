@@ -69,6 +69,41 @@ test('assertSafeEnvVar and validateEnvProfile reject secret keys, reserved keys,
     }),
     { code: 'invalid' },
   )
+
+  // Private Bot and archive directories refused by validateEnvProfile (no existence oracle)
+  const privDir = join(rootDir, 'priv-bot')
+  mkdirSync(privDir, { recursive: true })
+  const privacyOpts = { bots: { 'b-priv': { id: 'b-priv', private: true, workDir: privDir } }, privateArchives: [] }
+  await assert.rejects(
+    () => validateEnvProfile({ id: 'priv-path', name: 'Bad', pathPrepend: [privDir] }, { dataRoots: [dshHome], ...privacyOpts }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => validateEnvProfile({ id: 'priv-exists', name: 'Bad', probes: [{ id: 'p1', kind: 'path_exists', path: join(privDir, 'secret.txt') }] }, { dataRoots: [dshHome], ...privacyOpts }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => validateEnvProfile({ id: 'priv-bin', name: 'Bad', probes: [{ id: 'p1', kind: 'binary', target: join(privDir, 'tool') }] }, { dataRoots: [dshHome], ...privacyOpts }),
+    { code: 'forbidden' },
+  )
+  const snakeProfile = await validateEnvProfile({
+    id: 'snake-env',
+    name: 'Snake Case',
+    probes: [
+      { id: 'b1', kind: 'binary', target: 'node', version_args: ['-v'], expected_substr: 'v' },
+      { id: 'p1', kind: 'python_module', python_path: 'python3', module: 'json' },
+      { id: 'd1', kind: 'path_exists', path: dshHome, entry_type: 'dir' },
+    ],
+  }, { dataRoots: [join(rootDir, 'other-data')] })
+  assert.deepEqual(snakeProfile.probes[0].versionArgs, ['-v'])
+  assert.equal(snakeProfile.probes[0].expectedSubstr, 'v')
+  assert.equal(snakeProfile.probes[1].pythonPath, 'python3')
+  assert.equal(snakeProfile.probes[2].entryType, 'dir')
+  const guardedAtCheck = await checkEnvProfile(
+    { id: 'priv-check', name: 'PrivCheck', pathPrepend: [], envVars: {}, probes: [{ id: 'p1', label: 'p1', kind: 'path_exists', path: join(privDir, 'secret.txt'), entryType: 'file' }] },
+    { dataRoots: [dshHome], ...privacyOpts },
+  )
+  assert.equal(guardedAtCheck.probes[0].status, 'guarded')
 })
 
 test('checkEnvProfile distinguishes healthy binary, broken symlink, non-executable, failing wrapper, version mismatch, python_module, and path_exists without a shell', async (t) => {

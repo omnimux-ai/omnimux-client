@@ -435,6 +435,9 @@ export function createRosterService(ctx, {
 
       // Re-read state immediately before committing after all async awaits
       const state = getState()
+      if (resolvedEnvProfileId && (!state.envProfiles || !Object.hasOwn(state.envProfiles, resolvedEnvProfileId))) {
+        throw new BotError('not-found', `Unknown runtime env profile "${resolvedEnvProfileId}".`)
+      }
       if (findBotByName(cleanName)) {
         throw new BotError('conflict', `A Bot named "${cleanName}" already exists.`)
       }
