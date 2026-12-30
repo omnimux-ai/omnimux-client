@@ -510,6 +510,62 @@ test('assets_search browses cloud-only material/hook videos without query or loc
   assert.ok(brokenRes.cloud_error && brokenRes.cloud_error.length > 0)
 })
 
+test('assets_search supplements cloud assets when local matches < limit, supports Chinese bilingual search, auto-facets on empty, and exposes assetLibrary.searchAssets', async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'assets-supplement-test-'))
+  const catalogDir = makeTempCatalog(tmp)
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  t.after(() => {
+    if (prevHome !== undefined) process.env.DSH_HOME = prevHome
+    else delete process.env.DSH_HOME
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const registered = new Map()
+  const provided = new Map()
+  apply({
+    tools: { register: (tool) => registered.set(tool.name, tool) },
+    provide: (name, api) => provided.set(name, api),
+    systemPrompt: { section() {} },
+  }, { catalogDir })
+
+  const createTool = registered.get('assets_create')
+  const searchTool = registered.get('assets_search')
+  const assetLibrary = provided.get('assetLibrary')
+  assert.equal(typeof assetLibrary?.searchAssets, 'function')
+
+  // Seed 1 local asset matching 'cyberpunk'
+  await createTool.execute({
+    name: 'Local Cyberpunk Hero',
+    type: 'character',
+    description: 'local neon hero character',
+    tags: ['cyberpunk'],
+  })
+
+  // 1 local match < limit 10 must STILL supplement with bundled cloud assets
+  const supplemented = await searchTool.execute({ query: '赛博朋克', limit: 10 })
+  assert.equal(supplemented.assets.length, 1)
+  assert.ok(supplemented.cloud_assets?.length > 0, 'should supplement cloud assets when local < limit')
+  assert.ok(supplemented.cloud_total > 0)
+
+  // Seam returns equivalent structure
+  const viaSeam = await assetLibrary.searchAssets({ query: '赛博朋克', limit: 5 })
+  assert.equal(viaSeam.assets.length, 1)
+  assert.ok(viaSeam.cloud_assets?.length > 0)
+
+  // Explicit include_cloud: false skips cloud even when local matches < limit
+  const localOnly = await searchTool.execute({ query: '赛博朋克', limit: 10, include_cloud: false })
+  assert.equal(localOnly.assets.length, 1)
+  assert.equal(localOnly.cloud_assets, undefined)
+  assert.equal(localOnly.cloud_total, undefined)
+
+  // Zero-hit query auto-populates cloud_facets
+  const zeroHit = await searchTool.execute({ query: 'zzzz-no-such-asset-token-98765' })
+  assert.deepEqual(zeroHit.assets, [])
+  assert.equal(zeroHit.cloud_total, 0)
+  assert.ok(zeroHit.cloud_facets?.categories?.length > 0)
+})
+
 function collectNonLosslessJsonPaths(value, path = '$', seen = new Set(), issues = []) {
   if (value === undefined) {
     issues.push(`${path}: undefined`)

@@ -422,3 +422,55 @@ export interface ManagedMediaDirProvider {
 
 export function sniffManagedMediaMime(head: Buffer, fileName: string): string | null
 export function createManagedMediaDirProvider(options: ManagedMediaDirProviderOptions): ManagedMediaDirProvider
+
+export const BILINGUAL_SYNONYM_GROUPS: readonly (readonly string[])[]
+
+export interface CatalogSearchExpandedGroup {
+  term: string
+  synonyms: string[]
+  isBigram: boolean
+}
+
+export interface ParsedBilingualQuery {
+  raw: string
+  normalized: string
+  primaryTerms: string[]
+  expandedGroups: CatalogSearchExpandedGroup[]
+}
+
+export interface CatalogSearchField {
+  text?: unknown
+  weight?: number
+}
+
+export interface CatalogSearchScore {
+  score: number
+  matchedTerms: string[]
+}
+
+export interface RankedCatalogEntry<T> {
+  item: T
+  score: number
+  matchedTerms: string[]
+}
+
+export interface RankCatalogItemsOptions<T> {
+  getFields: (item: T) => CatalogSearchField[]
+  extraScore?: (item: T, parsed: ParsedBilingualQuery) => number
+  tieBreaker?: (a: T, b: T) => number
+  minScore?: number
+}
+
+export interface FacetCountEntry {
+  id: string
+  count: number
+}
+
+export function normalizeSearchText(input: unknown): string
+export function tokenizeBilingualQuery(query: unknown): ParsedBilingualQuery
+export function scoreCatalogItem(fields: CatalogSearchField[], parsedOrRaw: ParsedBilingualQuery | string): CatalogSearchScore
+export function rankCatalogItems<T>(items: readonly T[], query: unknown, options: RankCatalogItemsOptions<T>): Array<RankedCatalogEntry<T>>
+export function buildFacetCounts<T>(
+  items: readonly T[],
+  extractors: Record<string, (item: T) => string | string[] | null | undefined>,
+): Record<string, FacetCountEntry[]>

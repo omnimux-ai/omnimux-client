@@ -23,12 +23,13 @@ export function resolveClipPaths(opts = {}) {
     motionDir: join(dir, 'motion'),
     notesDir: join(dir, 'notes'),
     indexDir: join(dir, 'index'),
+    draftsDir: join(dir, 'drafts'),
     tmpDir: join(dir, 'tmp'),
   }
 }
 
 /**
- * Ensure `{projects,exports,snapshots,blobs,motion,notes,index,tmp}/` exist. Safe to call on every
+ * Ensure `{projects,exports,snapshots,blobs,motion,notes,index,drafts,tmp}/` exist. Safe to call on every
  * plugin apply — mkdir is recursive and idempotent.
  * @param {ReturnType<typeof resolveClipPaths>} paths
  * @param {{ mkdirSync?: typeof mkdirSync }} [fs]
@@ -43,6 +44,7 @@ export function ensureClipDirs(paths, fs = { mkdirSync }) {
   if (paths.motionDir) fs.mkdirSync(paths.motionDir, { recursive: true, mode: 0o700 })
   if (paths.notesDir) fs.mkdirSync(paths.notesDir, { recursive: true, mode: 0o700 })
   if (paths.indexDir) fs.mkdirSync(paths.indexDir, { recursive: true, mode: 0o700 })
+  if (paths.draftsDir) fs.mkdirSync(paths.draftsDir, { recursive: true, mode: 0o700 })
   fs.mkdirSync(paths.tmpDir, { recursive: true, mode: 0o700 })
   return paths
 }
@@ -179,4 +181,38 @@ export function mediaIndexPath(paths, digest) {
   const clean = assertSha256(digest)
   const base = paths.indexDir ?? join(paths.dir, 'index')
   return assertInsideClipRoot(base, join(base, clean.slice(0, 2), `${clean}.json`))
+}
+
+/**
+ * Validate a shadow draft identifier used as a JSON filename stem.
+ * @param {string} id
+ */
+export function assertShadowDraftId(id) {
+  if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id) || id.includes('..')) {
+    throw ClipDomainError.invalidId(`invalid shadow draft id: ${String(id)}`)
+  }
+  return id
+}
+
+/**
+ * Resolve the per-project shadow draft storage directory inside `paths.draftsDir`.
+ * @param {ReturnType<typeof resolveClipPaths>} paths
+ * @param {string} projectId
+ */
+export function shadowDraftProjectDir(paths, projectId) {
+  assertProjectId(projectId)
+  const base = paths.draftsDir ?? join(paths.dir, 'drafts')
+  return assertInsideClipRoot(base, join(base, projectId))
+}
+
+/**
+ * Resolve one persisted shadow draft JSON file path inside `paths.draftsDir/<projectId>/`.
+ * @param {ReturnType<typeof resolveClipPaths>} paths
+ * @param {string} projectId
+ * @param {string} draftId
+ */
+export function shadowDraftFilePath(paths, projectId, draftId) {
+  const dir = shadowDraftProjectDir(paths, projectId)
+  assertShadowDraftId(draftId)
+  return assertInsideClipRoot(dir, join(dir, `${draftId}.json`))
 }

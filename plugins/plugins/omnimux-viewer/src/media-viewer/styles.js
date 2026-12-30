@@ -848,6 +848,16 @@ export const MEDIA_VIEWER_CSS = `
   z-index: 20;
   box-shadow: 0 6px 18px var(--dsw-alias-bg-layer-1); /* exempt-ui03: 叠卡层次 */
 }
+.omx-slot-card-media.is-previewable {
+  cursor: pointer;
+}
+.omx-slot-card:has(.omx-slot-card-media.is-previewable):hover {
+  border-color: var(--dsw-alias-border-l3) !important;
+}
+.omx-slot-card-media.is-previewable:focus-visible {
+  outline: 2px solid var(--omnimux-accent-ring, var(--dsw-alias-brand-primary));
+  outline-offset: 2px;
+}
 .omx-slot-card-media {
   position: relative;
   display: block;
@@ -867,6 +877,8 @@ export const MEDIA_VIEWER_CSS = `
   object-fit: cover;
   display: block;
   border-radius: 0;
+  pointer-events: none;
+  -webkit-user-drag: none;
 }
 .omx-slot-audio {
   width: 100%;
@@ -1292,6 +1304,8 @@ button.omx-slot-add:hover,
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   flex-shrink: 0;
   transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
@@ -1615,7 +1629,9 @@ button.omx-slot-add:hover,
 
 /* 截图三：模型参数配置面板 */
 .omx-params-panel {
-  width: 480px;
+  width: min(480px, calc(100vw - 24px));
+  max-height: min(460px, calc(100vh - 140px));
+  overflow-y: auto;
   padding: 18px 20px;
   flex-direction: column;
   gap: 16px;
@@ -1676,6 +1692,50 @@ button.omx-slot-add:hover,
   color: var(--dsw-alias-label-primary);
   font-weight: 500;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); /* exempt-ui03: 激活态分段胶囊微阴影 */
+}
+
+.omx-mode-pill.is-readonly {
+  cursor: default;
+  opacity: 0.85;
+}
+
+.omx-choice-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.omx-choice-tile {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+              border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+              color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.omx-choice-tile.is-active {
+  background: var(--dsw-alias-interactive-bg-active);
+  border-color: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+.omx-duration-auto-btn {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 .omx-inline-flex-center {
@@ -1760,6 +1820,7 @@ button.omx-slot-add:hover,
 .ratio-3-4 { width: 14px; height: 18px; }
 .ratio-21-9 { width: 20px; height: 9px; }
 .ratio-auto { width: 16px; height: 12px; border-style: dashed; }
+.ratio-adaptive { width: 16px; height: 12px; border-style: dashed; }
 
 .omx-ratio-label {
   font-size: 12px;
@@ -1776,6 +1837,70 @@ button.omx-slot-add:hover,
   display: flex;
   align-items: flex-start;
   gap: 20px;
+}
+
+.omx-clarity-sound-row--wrap {
+  flex-wrap: wrap;
+  gap: 14px 16px;
+}
+
+.omx-clarity-sound-row--wrap > .omx-param-subcol {
+  min-width: 112px;
+}
+
+@media (max-width: 520px) {
+  .omx-mv-toolbar-bar {
+    position: relative;
+    flex-wrap: wrap;
+  }
+
+  .omx-media-config-controls {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .omx-capsule-divider {
+    display: none;
+  }
+
+  .omx-popover-anchor {
+    position: static;
+  }
+
+  .omx-capsule-trigger {
+    max-width: 100%;
+  }
+
+  .omx-cascade-panel {
+    left: 0;
+    right: 0;
+    bottom: calc(100% + 8px);
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .omx-params-panel {
+    left: 0;
+    right: 0;
+    bottom: calc(100% + 8px);
+    width: 100%;
+    max-width: 100%;
+    max-height: min(440px, calc(100vh - 140px));
+    padding: 14px;
+  }
+
+  .omx-ratio-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  .omx-clarity-sound-row {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .omx-param-subcol {
+    width: 100%;
+  }
 }
 
 .omx-param-subcol {

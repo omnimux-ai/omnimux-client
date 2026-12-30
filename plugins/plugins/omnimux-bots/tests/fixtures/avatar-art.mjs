@@ -17,7 +17,7 @@ export async function loadBotAvatarFixture() {
     await build({
       stdin: {
         contents: `
-export { BotAvatar, AVATAR_COMPACT_MAX } from './avatar-art.jsx'
+export { AvatarPicker, BotAvatar, AVATAR_COMPACT_MAX } from './avatar-art.jsx'
 export * as React from 'react'
 export { renderToStaticMarkup } from 'react-dom/server'
 `,

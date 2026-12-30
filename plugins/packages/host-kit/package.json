@@ -49,6 +49,10 @@
     "./managed-media-provider": {
       "types": "./types/index.d.ts",
       "import": "./src/managed-media-provider.js"
+    },
+    "./catalog-search": {
+      "types": "./types/index.d.ts",
+      "import": "./src/catalog-search.js"
     }
   },
   "files": [
@@ -57,7 +61,7 @@
     "scripts"
   ],
   "scripts": {
-    "test": "node --test test/ssrf.test.mjs test/atomic-write.test.mjs test/skills.test.mjs test/dsh-home.test.mjs test/http.test.mjs test/tools.test.mjs test/social-cdn.test.mjs test/chrome.test.mjs test/cdp.test.mjs test/managed-media-provider.test.mjs scripts/client-bundle.test.mjs"
+    "test": "node --test test/ssrf.test.mjs test/atomic-write.test.mjs test/skills.test.mjs test/dsh-home.test.mjs test/http.test.mjs test/tools.test.mjs test/social-cdn.test.mjs test/chrome.test.mjs test/cdp.test.mjs test/managed-media-provider.test.mjs test/catalog-search.test.mjs scripts/client-bundle.test.mjs"
   },
   "license": "MIT"
 }

@@ -9,6 +9,11 @@ import {
 } from 'dsh-ui-kit';
 import { extractMediaBasename } from './session-lineage.js';
 import { canRetryGeneration } from './generation-runner.js';
+import {
+  formatImageBackgroundLabel,
+  formatImageQualityLabel,
+  formatOutputFormatLabel,
+} from '@omnimux/client-shared/model-contracts';
 
 function tr(t, key, fallback) {
   const val = typeof t === 'function' ? t(key) : '';
@@ -65,9 +70,12 @@ export function MediaLineageDrawer({
   const paramChips = [
     info.model,
     info.operation,
-    info.aspectRatio,
+    info.aspectRatio === 'auto' || info.aspectRatio === 'adaptive' ? '自适应' : info.aspectRatio,
     info.resolution,
-    info.duration !== undefined && info.duration !== null && info.duration !== '' ? `${info.duration}` : '',
+    info.quality ? formatImageQualityLabel(info.quality, info.quality, 'summary') : '',
+    info.background === 'transparent' ? '透明背景' : (info.background ? formatImageBackgroundLabel(info.background, info.background) : ''),
+    info.outputFormat ? formatOutputFormatLabel(info.outputFormat) : '',
+    info.duration !== undefined && info.duration !== null && info.duration !== '' ? (Number(info.duration) === -1 ? '自动' : `${info.duration}`) : '',
     typeof info.sound === 'boolean' ? (info.sound ? '有声' : '无声') : '',
   ].filter(Boolean);
 

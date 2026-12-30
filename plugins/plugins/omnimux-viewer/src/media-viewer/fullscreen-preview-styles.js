@@ -25,6 +25,10 @@ export const FULLSCREEN_PREVIEW_CSS = `
   animation: omx-fp-fade-in var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }
 
+.omx-fp-overlay--nested {
+  z-index: 2147482600;
+}
+
 .omx-fp-overlay * {
   box-sizing: border-box;
 }
@@ -280,11 +284,38 @@ html[data-fullscreen] .omx-fp-topbar {
   font-size: 11px;
 }
 
-.omx-fp-thumb img {
+.omx-fp-thumb img,
+.omx-fp-thumb video {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+  pointer-events: none;
+}
+
+.omx-fp-thumb-audio {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-primary);
+  pointer-events: none;
+}
+
+.omx-fp-thumb-kind {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  corner-shape: round;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dsw-alias-bg-mask-1);
+  color: var(--dsw-alias-label-on-color);
   pointer-events: none;
 }
 
@@ -346,6 +377,66 @@ html[data-fullscreen] .omx-fp-topbar {
 
 .omx-fp-video.is-commenting {
   cursor: crosshair;
+}
+
+.omx-fp-overlay[data-preview-only="true"] .omx-fp-image,
+.omx-fp-overlay[data-preview-only="true"] .omx-fp-video {
+  max-height: calc(100vh - 120px);
+}
+
+.omx-fp-audio-card {
+  width: min(440px, calc(100vw - 48px));
+  padding: 24px;
+  border-radius: var(--dsw-radius-lg, 16px);
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2));
+  box-shadow: var(--dsw-shadow-lv3);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: var(--dsw-alias-label-primary);
+  user-select: text;
+}
+
+.omx-fp-audio-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  corner-shape: round;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dsw-alias-bg-layer-3);
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
+}
+
+.omx-fp-audio-title {
+  max-width: 100%;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.omx-fp-audio-meta {
+  margin: -6px 0 0;
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.omx-fp-audio {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
 }
 
 .omx-fp-video-dock {
@@ -810,6 +901,11 @@ html[data-fullscreen] .omx-fp-topbar {
 }
 
 /* Popover notices rendered from MediaViewerComposer inside fullscreen layer */
+.omx-fp-composer-dock .omx-params-panel {
+  max-height: min(380px, calc(100vh - 180px));
+  overflow-y: auto;
+}
+
 .omx-fp-composer-dock .omx-slot-notice {
   z-index: 2147482550;
 }
@@ -868,6 +964,21 @@ html[data-fullscreen] .omx-fp-topbar {
   .omx-fp-image {
     max-width: calc(100vw - 24px);
     max-height: 40vh;
+  }
+
+  .omx-fp-video {
+    max-width: calc(100vw - 24px);
+    max-height: 45vh;
+  }
+
+  .omx-fp-overlay[data-preview-only="true"] .omx-fp-image,
+  .omx-fp-overlay[data-preview-only="true"] .omx-fp-video {
+    max-height: 62vh;
+  }
+
+  .omx-fp-audio-card {
+    width: calc(100vw - 24px);
+    padding: 18px 16px;
   }
 
   .omx-fp-stage[data-has-rail="false"] .omx-fp-image {

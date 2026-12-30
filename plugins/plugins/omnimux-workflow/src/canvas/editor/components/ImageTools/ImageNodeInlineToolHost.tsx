@@ -3,18 +3,27 @@
  *
  * Mirrors `VideoNodeInlineToolHost` while providing three mutually-coordinated
  * slots anchored to the image node DOM (no fullscreen modal backdrop):
- * - `top-bar`: counter-scaled capsule anchored 12px above the card
+ * - `top-bar`: counter-scaled capsule anchored above the card header
  * - `overlay`: direct card-surface interaction layer (`inset: 0`)
  * - `bottom-panel`: counter-scaled bar or config card anchored 12px below
+ *
+ * Supports both direct `*Content` props and node-local portal anchoring via
+ * `ImageInlineSlotsProvider` (`acceptSlotPortal`).
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ImageToolMode } from '../../../../shared/imageTools/types.ts';
-import { isInlineImageToolMode, resolveInlinePanelWidth } from '../../../../shared/imageTools/inlineCarrier.ts';
+import {
+  isInlineImageToolMode,
+  isMigratedInlineImageToolMode,
+  resolveInlineBottomPanelWidth,
+  resolveInlinePanelWidth,
+} from '../../../../shared/imageTools/inlineCarrier.ts';
 import { useCanvasZoom } from '../../hooks/useCanvasZoom';
 import { inverseScaleForZoom } from '../../utils/nodeVisualMath';
 import { useCanvasDismissLayer } from '../../utils/canvasDismissLayer';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
+import { useImageInlineSlots } from './ImageInlineSlotsContext';
 
 export interface ImageNodeInlineToolHostProps {
   mode: ImageToolMode;
@@ -22,6 +31,8 @@ export interface ImageNodeInlineToolHostProps {
   topBarContent?: React.ReactNode;
   overlayContent?: React.ReactNode;
   bottomPanelContent?: React.ReactNode;
+  /** When true, exposes this slot DOM node to `ImageInlineSlotsProvider`. */
+  acceptSlotPortal?: boolean;
   /** Preferred bottom panel width in screen px (counter-scaled). */
   bottomPanelWidth?: number;
   /** Screen-px clearance above the card top edge (clears NodeHeader at any zoom). */
@@ -38,15 +49,29 @@ export const ImageNodeInlineToolHost: React.FC<ImageNodeInlineToolHostProps> = (
   topBarContent,
   overlayContent,
   bottomPanelContent,
+  acceptSlotPortal = false,
   bottomPanelWidth,
   topOffset = DEFAULT_INLINE_TOP_OFFSET,
   onDismiss,
 }) => {
   const active = isInlineImageToolMode(mode);
+  const migratedPortal = acceptSlotPortal && isMigratedInlineImageToolMode(mode);
+  const slotsCtx = useImageInlineSlots();
   const zoom = useCanvasZoom();
   const [viewportWidth, setViewportWidth] = useState<number | undefined>(
     () => (typeof window !== 'undefined' ? window.innerWidth : undefined),
   );
+
+  const registerSlotEl = slotsCtx?.registerSlotEl;
+  const hostRef = useCallback((el: HTMLDivElement | null) => {
+    registerSlotEl?.(slot, el);
+  }, [registerSlotEl, slot]);
+
+  useEffect(() => {
+    return () => {
+      registerSlotEl?.(slot, null);
+    };
+  }, [registerSlotEl, slot]);
 
   useEffect(() => {
     if (!active || slot === 'overlay' || typeof window === 'undefined') return undefined;
@@ -61,6 +86,7 @@ export const ImageNodeInlineToolHost: React.FC<ImageNodeInlineToolHostProps> = (
     containsTarget: () => true,
     dismissOnOutsidePointerDown: false,
     dismissOnEscape: true,
+    shouldHandleEscape: (event) => slotsCtx?.shouldHandleEscape(event) ?? true,
     onDismiss: () => onDismiss?.(),
   });
 
@@ -69,9 +95,10 @@ export const ImageNodeInlineToolHost: React.FC<ImageNodeInlineToolHostProps> = (
   if (!active) return null;
 
   if (slot === 'overlay') {
-    if (!overlayContent) return null;
+    if (!overlayContent && !migratedPortal) return null;
     return (
       <div
+        ref={acceptSlotPortal ? hostRef : undefined}
         className="wf-imgtool-inline-host-overlay nodrag nowheel nopan"
         data-image-inline-overlay={mode}
         onPointerDown={stopToolbarNativeEvent}
@@ -84,10 +111,11 @@ export const ImageNodeInlineToolHost: React.FC<ImageNodeInlineToolHostProps> = (
   }
 
   if (slot === 'top-bar') {
-    if (!topBarContent) return null;
-    const maxW = resolveInlinePanelWidth(720, viewportWidth);
+    if (!topBarContent && !migratedPortal) return null;
+    const maxW = resolveInlinePanelWidth(760, viewportWidth);
     return (
       <div
+        ref={acceptSlotPortal ? hostRef : undefined}
         className="wf-imgtool-inline-host-top nodrag nowheel nopan"
         data-image-inline-top-bar={mode}
         style={{
@@ -105,13 +133,15 @@ export const ImageNodeInlineToolHost: React.FC<ImageNodeInlineToolHostProps> = (
     );
   }
 
-  if (!bottomPanelContent) return null;
-  const effectiveWidth = typeof bottomPanelWidth === 'number'
-    ? resolveInlinePanelWidth(bottomPanelWidth, viewportWidth)
+  if (!bottomPanelContent && !migratedPortal) return null;
+  const preferredBottomWidth = bottomPanelWidth ?? resolveInlineBottomPanelWidth(mode);
+  const effectiveWidth = typeof preferredBottomWidth === 'number'
+    ? resolveInlinePanelWidth(preferredBottomWidth, viewportWidth)
     : undefined;
 
   return (
     <div
+      ref={acceptSlotPortal ? hostRef : undefined}
       className="wf-imgtool-inline-host-bottom nodrag nowheel nopan"
       data-image-inline-bottom-panel={mode}
       style={{

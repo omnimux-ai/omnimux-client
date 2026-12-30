@@ -42,6 +42,7 @@ function minimalPackages() {
     'packages/generation-capabilities/src/codes.js': 'export const GUARD_CODES = Object.freeze({})\n',
     'packages/generation-capabilities/src/index.js': "export { canonicalMime } from './assets.js'\nexport * from './units.js'\n",
     'packages/generation-capabilities/src/parameters.js': 'export function checkParameterMember() { return { status: "member" } }\n',
+    'packages/generation-capabilities/src/projection.js': 'export function projectMediaParameterDomains() { return {} }\n',
     'packages/generation-capabilities/src/units.js': 'export const BYTES_PER_MB = 1048576\n',
     'packages/generation-capabilities/types/index.d.ts': 'export declare const BYTES_PER_MB: number\nexport declare function canonicalMime(m: string): string\n',
     'packages/client-shared/package.json': JSON.stringify({
@@ -50,6 +51,9 @@ function minimalPackages() {
       type: 'module',
     }),
     'packages/client-shared/src/model-contracts.js': 'export const LEGACY_OPERATION_MAP = Object.freeze({ i2v: "first_frame" })\n',
+    'packages/client-shared/src/model-contracts/aspect-geometry.js': 'export const ASPECT_RATIO_GEOMETRIES = Object.freeze({})\n',
+    'packages/client-shared/src/model-contracts/parameter-policy.js': 'export const CORE_CURATED_MEDIA_PARAMS = Object.freeze({ image: [], video: [] })\n',
+    'packages/client-shared/src/model-contracts/pricing-estimate.js': 'export function estimateChannelMediaCost() { return null }\n',
   }
 }
 
