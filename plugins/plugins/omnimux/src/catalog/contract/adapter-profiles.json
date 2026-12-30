@@ -16,7 +16,7 @@
       "id": "imageGenerate",
       "seam": "imageGenerate",
       "status": "live",
-      "operations": ["text_to_image", "image_to_image", "multi_reference", "inpaint_outpaint", "image_upscale"],
+      "operations": ["text_to_image", "image_to_image", "multi_reference", "inpaint_outpaint", "image_upscale", "layer_decomposition"],
       "outputTypes": ["image"],
       "logicalFields": ["prompt", "image", "images", "references", "duration", "aspectRatio", "resolution", "size", "quality", "n", "watermark", "version", "complexity", "background", "outputFormat", "seed"],
       "vendorFields": ["operation", "prompt", "image", "images", "image_urls", "references", "duration", "metadata", "size", "aspect_ratio", "resolution", "quality", "n", "watermark", "version", "complexity", "background", "output_format", "seed"],
@@ -24,6 +24,10 @@
       "operationVendorShapes": {
         "image_upscale": {
           "allow": ["operation", "image", "images", "image_urls", "resolution", "output_format"],
+          "require": ["operation"]
+        },
+        "layer_decomposition": {
+          "allow": ["operation", "prompt", "image", "images", "image_urls", "resolution", "aspect_ratio", "output_format"],
           "require": ["operation"]
         }
       },

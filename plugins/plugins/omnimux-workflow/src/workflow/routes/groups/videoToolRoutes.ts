@@ -19,6 +19,7 @@ import { createVideoCompareRoutes } from '../videoCompareRoutes.ts';
 import { createImageSlideshowRoutes } from '../imageSlideshowRoutes.ts';
 import { createVideoSceneSplitRoutes } from '../videoSceneSplitRoutes.ts';
 import { createImageCleanRegionRoutes } from '../imageCleanRegionRoutes.ts';
+import { createLayerSeparationRoutes } from '../layerSeparationRoutes.ts';
 import { createVideoDubbingRoutes } from '../videoDubbingRoutes.ts';
 import { createVideoSeparateAvRoutes } from '../videoSeparateAvRoutes.ts';
 import { createVideoTranscribeRoutes } from '../videoTranscribeRoutes.ts';
@@ -173,6 +174,14 @@ export function createVideoToolRouteGroup(deps: VideoToolRouteGroupDeps) {
     resolveProjectFile,
     persistProjectMedia,
   });
+  const layerSeparationRoutes = createLayerSeparationRoutes({
+    store,
+    mediaDir,
+    getSeam,
+    fetcher: deps.fetcher,
+    resolveProjectFile,
+    persistProjectMedia,
+  });
   const videoDubbingRoutes = createVideoDubbingRoutes({
     store,
     mediaDir,
@@ -238,6 +247,7 @@ export function createVideoToolRouteGroup(deps: VideoToolRouteGroupDeps) {
     imageSlideshowRoutes,
     videoSceneSplitRoutes,
     imageCleanRegionRoutes,
+    layerSeparationRoutes,
     videoDubbingRoutes,
     videoSeparateAvRoutes,
     videoTranscribeRoutes,

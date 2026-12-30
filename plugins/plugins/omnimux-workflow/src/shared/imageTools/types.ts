@@ -10,6 +10,7 @@ export const IMAGE_TOOLBAR_PREFS_EVENT = 'omnimux:image-toolbar-pins-changed';
 
 export type ImageToolId =
   | 'replace'
+  | 'layer_separation'
   | 'element_edit'
   | 'multi_angle'
   | 'grid_split'
@@ -46,6 +47,7 @@ export type ImageToolMode =
   | 'element_edit'
   | 'outpaint'
   | 'grid_split'
+  | 'layer_separation'
   | 'hd_upscale'
   | 'remove_background'
   | 'remove_watermark'

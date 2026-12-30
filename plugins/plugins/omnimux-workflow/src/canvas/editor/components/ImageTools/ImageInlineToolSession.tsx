@@ -10,6 +10,7 @@ import { EmotionAdjustOverlay } from './EmotionAdjustOverlay';
 import { ImageAnnotateOverlay } from './ImageAnnotateOverlay';
 import { ImageCropOverlay } from './ImageCropOverlay';
 import { ImageGridSplitOverlay } from './ImageGridSplitOverlay';
+import { ImageLayerSeparationOverlay } from './ImageLayerSeparationOverlay';
 import { ImageMaskEditorOverlay } from './ImageMaskEditorOverlay';
 import { ImageWatermarkRemoveOverlay } from './ImageWatermarkRemoveOverlay';
 import { MultiAnglePanel } from './MultiAnglePanel';
@@ -46,6 +47,7 @@ export const ImageInlineToolSession: React.FC<ImageInlineToolSessionProps> = ({
     onSubmitOutpaint,
     onOutpaintError,
     onSubmitRemoveWatermark,
+    onSubmitLayerSeparation,
     onClose,
   } = overlayProps;
   const initialSize =
@@ -162,6 +164,15 @@ export const ImageInlineToolSession: React.FC<ImageInlineToolSessionProps> = ({
         open
         imageUrl={previewUrl}
         onSubmit={onSubmitEmotion}
+        onClose={onClose}
+      />
+    );
+  }
+  if (mode === 'layer_separation' && onSubmitLayerSeparation) {
+    return (
+      <ImageLayerSeparationOverlay
+        open
+        onSubmit={onSubmitLayerSeparation}
         onClose={onClose}
       />
     );

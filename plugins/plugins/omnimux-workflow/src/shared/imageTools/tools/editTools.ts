@@ -1,5 +1,15 @@
 import type { ImageToolMeta } from '../types.ts';
 
+export const LAYER_SEPARATION_IMAGE_TOOL: ImageToolMeta = Object.freeze({
+  id: 'layer_separation',
+  labelKey: 'imgTool.layerSep.title',
+  titleKey: 'imgTool.layerSep.title',
+  category: 'more',
+  placement: 'pinnable',
+  defaultPinned: false,
+  order: 1,
+});
+
 export const HD_UPSCALE_IMAGE_TOOL: ImageToolMeta = Object.freeze({
   id: 'hd_upscale',
   labelKey: 'imgTool.hdUpscale.title',

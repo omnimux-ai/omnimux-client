@@ -27,6 +27,7 @@ test('resolveImageToolCarrier keeps only customize and lightbox as modals', () =
     'element_edit',
     'outpaint',
     'grid_split',
+    'layer_separation',
     'hd_upscale',
     'remove_background',
     'remove_watermark',
@@ -48,7 +49,7 @@ test('resolveInlinePanelWidth clamps cleanly for narrow viewports and guards inv
   assert.equal(resolveInlinePanelWidth(420, undefined), 420);
 });
 
-test('isMigratedInlineImageToolMode activates all 11 B-class inline tools by PR 5', () => {
+test('isMigratedInlineImageToolMode activates all 12 B-class inline tools including layer_separation', () => {
   const expected = [
     'annotate',
     'crop',
@@ -57,6 +58,7 @@ test('isMigratedInlineImageToolMode activates all 11 B-class inline tools by PR 
     'erase',
     'grid_split',
     'inpaint',
+    'layer_separation',
     'multi_angle',
     'outpaint',
     'relight',
@@ -78,4 +80,5 @@ test('isMigratedInlineImageToolMode activates all 11 B-class inline tools by PR 
   assert.equal(resolveInlineBottomPanelWidth('multi_angle'), 480);
   assert.equal(resolveInlineBottomPanelWidth('relight'), 460);
   assert.equal(resolveInlineBottomPanelWidth('emotion'), 528);
+  assert.equal(resolveInlineBottomPanelWidth('layer_separation'), 480);
 });
