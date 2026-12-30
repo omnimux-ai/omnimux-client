@@ -2327,6 +2327,7 @@ export const WORKFLOW_CSS = `
     animation: none;
   }
   .omx-apptab-cta-btn:active:not(:disabled),
+  .omnimux-page-card:active:not(.omnimux-page-card--skeleton):not(.omnimux-page-card--opening),
   .omnimux-assets-tab .omnimux-assets-action-card:active {
     transform: none;
   }

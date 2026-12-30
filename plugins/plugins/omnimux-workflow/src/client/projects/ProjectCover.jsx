@@ -43,6 +43,8 @@ function CoverGlyph({ kind, pageVariant = false }) {
           <circle cx="23" cy="25" r="4" />
           <path d="m10 48 15-14 10 9 9-11 10 16" />
         </>
+      ) : kind === 'audio' ? (
+        <path d="M12 32h4M20 22v20M28 14v36M36 24v16M44 18v28M52 30v4" />
       ) : (
         <path d="M17 8h22l10 10v38H17Z M39 8v12h10 M24 30h18 M24 38h18 M24 46h12" />
       )}
@@ -284,7 +286,23 @@ export function PageCardCover({ cover }) {
     )
   }
 
+  if (cover === null) {
+    return (
+      <span
+        className="omnimux-page-cover omnimux-page-cover--empty"
+        data-cover-layout="empty"
+        data-cover-count="0"
+        data-cover-kind="empty"
+        data-cover-state="placeholder"
+        data-cover-unavailable="false"
+      >
+        <EmptyPageGlyph />
+      </span>
+    )
+  }
+
   const visualItems = resolveVisualCoverItems(cover)
+  const hadDeclaredVisualItems = Array.isArray(cover.items) && cover.items.length > 0
   if (visualItems.length > 0) {
     const layout = visualItems.length === 1 ? 'single' : visualItems.length === 2 ? 'double' : 'triple'
     return (
@@ -319,7 +337,7 @@ export function PageCardCover({ cover }) {
   }
 
   const kind = cover.kind || 'empty'
-  const isUnavailable = Boolean(cover.unavailable)
+  const isUnavailable = Boolean(cover.unavailable || (hadDeclaredVisualItems && kind !== 'audio'))
   const layout = isUnavailable ? 'unavailable' : kind === 'document' ? 'document' : 'empty'
   return (
     <span

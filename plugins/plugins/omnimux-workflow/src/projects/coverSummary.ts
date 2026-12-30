@@ -66,7 +66,7 @@ function visualItemsOfNode(node: RecordData): CoverMediaItem[] {
   );
   const thumbnailUrl = mediaKind === 'image'
     ? mediaUrl
-    : firstUrl(nodeThumb, assets[0]?.type === mediaKind ? assets[0]?.thumbnail : undefined);
+    : firstUrl(nodeThumb, text(assets[0]?.type) === mediaKind ? assets[0]?.thumbnail : undefined);
   if (!mediaUrl && !(mediaKind === 'video' && thumbnailUrl)) return [];
   return [{
     kind: mediaKind,

@@ -78,6 +78,7 @@ async function withDom(fn) {
   const restoreDom = installPrimitiveDom(dom.window)
   const defineGlobal = (name, value) => Object.defineProperty(globalThis, name, { value, writable: true, configurable: true })
   const prevIO = globalThis.IntersectionObserver
+  const prevNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
   defineGlobal('window', dom.window)
   defineGlobal('document', dom.window.document)
   defineGlobal('navigator', dom.window.navigator)
@@ -108,6 +109,8 @@ async function withDom(fn) {
     dom.window.close()
     delete globalThis.window
     delete globalThis.document
+    if (prevNavigatorDesc) Object.defineProperty(globalThis, 'navigator', prevNavigatorDesc)
+    else delete globalThis.navigator
     delete globalThis.localStorage
     delete globalThis.CustomEvent
     delete globalThis.Event
@@ -136,6 +139,10 @@ test('E2E: 创作页卡片按 0/1/2/3/4+ 素材与不可用过滤渲染对应布
     { id: 'pg_quad', title: '四素材上限页', updatedAt: '2026-12-23T00:00:00.000Z', cover: { kind: 'image', items: [img('q1'), img('q2'), img('q3'), img('q4')] } },
     { id: 'pg_degraded', title: '部分不可用降级页', updatedAt: '2026-12-22T00:00:00.000Z', cover: { kind: 'image', items: [img('ok1'), { ...img('bad'), unavailable: true }, img('ok2')] } },
     { id: 'pg_all_bad', title: '全部不可用页', updatedAt: '2026-12-21T00:00:00.000Z', cover: { kind: 'image', unavailable: true, items: [{ ...img('x1'), unavailable: true }] } },
+    { id: 'pg_items_only_bad', title: '仅子项不可用页', updatedAt: '2026-12-21T00:00:00.000Z', cover: { kind: 'image', items: [{ ...img('x2'), unavailable: true }] } },
+    { id: 'pg_audio_bad', title: '音频不可用页', updatedAt: '2026-12-21T00:00:00.000Z', cover: { kind: 'audio', unavailable: true } },
+    { id: 'pg_audio_mixed', title: '音视频混合页', updatedAt: '2026-12-21T00:00:00.000Z', cover: { kind: 'audio', mediaUrl: 'https://example.test/a.wav', items: [img('m1'), { kind: 'video', nodeId: 'v1', thumbnailUrl: 'https://example.test/v1.jpg', sourceRevision: 'vr1' }] } },
+    { id: 'pg_null', title: '空对象封面页', updatedAt: '2026-12-20T00:00:00.000Z', cover: null },
     { id: 'pg_loading', title: '元数据加载页', updatedAt: '2026-12-20T00:00:00.000Z' },
   ]
 
@@ -167,6 +174,10 @@ test('E2E: 创作页卡片按 0/1/2/3/4+ 素材与不可用过滤渲染对应布
       ['triple', 3],
       ['double', 2],
       ['unavailable', 0],
+      ['unavailable', 0],
+      ['unavailable', 0],
+      ['double', 2],
+      ['empty', 0],
       ['loading', 1],
     ]
 
@@ -182,11 +193,17 @@ test('E2E: 创作页卡片按 0/1/2/3/4+ 素材与不可用过滤渲染对应布
       assert.equal(openBtn.querySelectorAll('div').length, 0, `${pages[idx].title} button 内严禁嵌套 div`)
     })
 
-    // 校验样式表契约：防止胶囊圆角回退与菜单裁切
+    // 音频不可用不得误显示文档图标路径（M17 8h22...）
+    assert.equal(cards[11].querySelector('svg path')?.getAttribute('d'), 'M12 32h4M20 22v20M28 14v36M36 24v16M44 18v28M52 30v4')
+
+    // 校验样式表契约：防止胶囊圆角回退、焦点环权重打平、网格行高缺失与菜单裁切
     assert.match(WORKFLOW_CSS, /\.omnimux-page-card\s*\{[^}]*overflow:\s*visible;/)
     assert.match(WORKFLOW_CSS, /\.omnimux-page-card\s*\{[^}]*gap:\s*0;/)
     assert.match(WORKFLOW_CSS, /\.omnimux-page-card-cover\s*\{[^}]*aspect-ratio:\s*4\s*\/\s*3;/)
+    assert.match(WORKFLOW_CSS, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.omnimux-page-card:active:not\(\.omnimux-page-card--skeleton\):not\(\.omnimux-page-card--opening\)/)
     assert.match(FOLDER_STYLES, /\.omnimux-page-card\s+button\.omnimux-page-open\s*\{[^}]*border-radius:\s*0;/)
+    assert.match(FOLDER_STYLES, /\.omnimux-page-card\s+button\.omnimux-page-open:focus-visible\s*\{[^}]*outline-offset:\s*-2px;/)
+    assert.match(FOLDER_STYLES, /\.omnimux-page-cover\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\);/)
     assert.match(FOLDER_STYLES, /\.omnimux-page-cover--double\s*\{\s*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/)
     assert.match(FOLDER_STYLES, /\.omnimux-page-cover--triple\s*\{\s*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\);/)
 

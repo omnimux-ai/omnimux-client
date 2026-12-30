@@ -29,7 +29,7 @@
   - `unavailable?: boolean`
 - `CoverSummary` 增加可选字段 `items?: CoverMediaItem[]`。
 - `summarizeCover(nodes, order)` 规则：
-  - 主 `cover` 选取逻辑与既有契约完全一致（稳定 `order` 下首个有效媒体，或仅存在本地路径时返回 `{ kind, nodeId, unavailable: true }`）。
+  - 主 `cover` 选取优先沿用稳定 `order` 下的首个有效媒体，并修正了旧逻辑遇到前置离线 `realPath` 节点即提前终止的行为：现在仅记录 `firstUnavailable` 并继续扫描后续有效媒体（因此前置离线节点后若仍有有效音频/图片/视频，将返回后续有效媒体而非直接降级为 `unavailable`；仅当全画布无任何有效媒体时返回 `firstUnavailable`）。此变化同步改善了含失效前置节点的 `ProjectFolderCard` 表现。
   - 额外按稳定 `order` 收集最多 `3` 项唯一且浏览器可访问的可视媒体（仅 `image` / `video`；跳过 `audio`、`text`、空提示词及无 URL 的离线路径）。
   - 支持单个节点包含多个同类型 `mediaAssets`（如批量生图节点）；视频多资产仅对 `assetIndex === 0` 复用节点级 `thumbnailUrl`/`outputThumbnailUrl`/`coverUrl`，其余资产仅取自身 `asset.thumbnail`，避免封面重复。
   - 按 `mediaUrl || thumbnailUrl` 去重；仅当 `visualItems.length > 0` 时挂载 `items` 字段，避免改变空画布、文档、纯音频及纯不可用场景既有 `deepEqual` 契约。
@@ -104,3 +104,13 @@
 - 推翻条件：实测出现椭圆裁切残留、多素材缓存重建丢失稳定顺序、列表接口 revision 读取翻倍，或既有 `ProjectFolderCard`/操作菜单契约回退。
 - 最小实验：先在独立可交互 HTML 演示中用 Chromium 核验亮/暗双主题、`1440x900` 与 `390x844` 下单/双/三视图与空态比例及分隔线效果，再落地产品代码并执行单测、E2E 与实渲染验证。
 - 原创与许可证声明：全部实现为本仓原创代码，未复制第三方代码或视觉资产。
+
+## 回归验证
+
+### 创作页卡片空值封面、不可用音频图标、子项全不可用回退与焦点环权重
+
+- 输入范围：创作页卡片 `cover` 传入 `null`、`{ kind: 'audio', unavailable: true }`、`{ kind: 'image', items: [{ unavailable: true }] }`、`{ kind: 'audio', items: [image, video] }`，以及真实 `Button.module.css` 存在 `.button:focus-visible` 的样式表环境。
+- 性质：`cover: null` 安全渲染 `empty` 虚线框而不抛异常；音频不可用显示独立波形图标而非文档图标；子项全部不可用且顶层缺 `unavailable` 时降级为 `unavailable`；焦点环选择器 `.omnimux-page-card button.omnimux-page-open:focus-visible` 权重高于 `Button.module.css` 并维持 `outline-offset: -2px`；减弱动效 `transform: none` 与基础规则位于同一 `styles.js` 样式表。
+- 属性用例：`plugins/plugins/omnimux-workflow/tests/pageCard-multi-asset-layout.e2e.test.mjs`
+- 撤回后失败：在本地将 `ProjectCover.jsx`、`folderStyles.js` 与 `styles.js` 临时回退至 `4f10f71dc` 后运行 `node --import ./plugins/plugins/omnimux-workflow/test-setup.mjs --test plugins/plugins/omnimux-workflow/tests/pageCard-multi-asset-layout.e2e.test.mjs`，用例因 `TypeError: Cannot read properties of null (reading 'kind')` 失败（1 pass / 1 fail，EXIT=1）。
+- 恢复后通过：恢复修复文件后运行同一命令全部通过（2 pass / 0 fail，退出码 0）。
