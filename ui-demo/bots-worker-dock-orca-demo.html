@@ -485,9 +485,13 @@
     .omx-worker-dock-popover::after {
       content: "";
       position: absolute;
-      inset-inline: 0;
+      inset-inline: 25%;
       top: 100%;
-      height: 12px;
+      height: 8px;
+      pointer-events: none;
+    }
+
+    .omx-worker-dock-popover[data-opener="hover"]::after {
       pointer-events: auto;
     }
 
@@ -558,6 +562,13 @@
       background: var(--dsw-alias-interactive-bg-hover);
     }
 
+    .omx-worker-row-line {
+      display: flex;
+      align-items: flex-start;
+      width: 100%;
+      min-width: 0;
+    }
+
     .omx-worker-row-main {
       appearance: none;
       border: 0;
@@ -566,13 +577,19 @@
       font-family: inherit;
       display: flex;
       align-items: flex-start;
+      flex: 1 1 0%;
+      width: auto;
       gap: 8px;
-      width: 100%;
       min-height: 36px;
       padding: 7px 8px;
       text-align: left;
       border-radius: var(--dsw-radius-sm);
       min-width: 0;
+    }
+
+    .omx-worker-row-open:focus-visible {
+      outline: 2px solid var(--omnimux-accent-ring);
+      outline-offset: -2px;
     }
 
     .omx-worker-row-open {
@@ -672,8 +689,8 @@
       z-index: 2;
       display: inline-flex;
       align-items: center;
+      flex: none;
       gap: 2px;
-      padding: 1px 0 1px 6px;
       border-radius: var(--dsw-radius-xs);
       background: transparent;
       opacity: 0;
@@ -682,22 +699,29 @@
     }
 
     .omx-worker-row[data-has-actions="true"]:is(:hover, :focus-within, [data-actions-visible="true"]) .omx-worker-age {
-      visibility: hidden;
+      display: none;
     }
 
     .omx-worker-row[data-has-actions="true"]:is(:hover, :focus-within, [data-actions-visible="true"]) .omx-worker-row-actions {
+      position: relative;
+      top: auto;
+      inset-inline-end: auto;
+      margin: 5px 6px 0 0;
       opacity: 1;
       pointer-events: auto;
     }
 
     @media (pointer: coarse) {
       .omx-worker-row[data-has-actions="true"] .omx-worker-age {
-        visibility: hidden;
+        display: none;
       }
       .omx-worker-row-actions {
+        position: relative;
+        top: auto;
+        inset-inline-end: auto;
+        margin: 5px 6px 0 0;
         opacity: 1;
         pointer-events: auto;
-        background: var(--dsw-alias-bg-layer-2);
       }
     }
 
@@ -1141,9 +1165,12 @@
       }
 
       main.appendChild(body);
-      row.appendChild(main);
-
+      const line = document.createElement('div');
+      line.className = 'omx-worker-row-line';
+      line.appendChild(main);
       const actions = document.createElement('div');
+      line.appendChild(actions);
+      row.appendChild(line);
       actions.className = 'omx-worker-row-actions';
       actions.addEventListener('click', (e) => e.stopPropagation());
 
@@ -1180,8 +1207,6 @@
         cancelBtn.addEventListener('click', () => showToast(`已取消 ${item.title}`));
         actions.appendChild(cancelBtn);
       }
-
-      row.appendChild(actions);
 
       if (followUpOpen) {
         const fu = document.createElement('div');
@@ -1253,6 +1278,8 @@
       pillEl.setAttribute('aria-expanded', state.open ? 'true' : 'false');
 
       popoverEl.hidden = !state.open;
+      if (state.opener) popoverEl.dataset.opener = state.opener;
+      else delete popoverEl.dataset.opener;
       readonlyEl.hidden = !scene.readOnly;
       listEl.innerHTML = '';
 

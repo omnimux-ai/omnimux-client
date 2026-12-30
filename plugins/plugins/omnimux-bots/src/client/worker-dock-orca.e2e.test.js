@@ -352,8 +352,12 @@ test('Orca WorkerDock: CSS enforces opaque surface, hover bridge, and scroll fad
     /\.omx-worker-dock-popover\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2,\s*var\(--dsw-alias-bg-base\)\)/s,
   )
   assert.match(css, /\.omx-worker-dock-popover\s*\{[^}]*overflow:\s*visible;/s)
-  assert.match(css, /\.omx-worker-dock-popover::after\s*\{[^}]*height:\s*12px;/s)
+  assert.match(css, /\.omx-worker-dock-popover::after\s*\{[^}]*height:\s*8px;[^}]*pointer-events:\s*none;/s)
+  assert.match(css, /\.omx-worker-dock-popover\[data-opener='hover'\]::after\s*\{[^}]*pointer-events:\s*auto;/s)
+  assert.match(css, /\.omx-worker-dock-popover \.omx-worker-row-main\s*\{[^}]*flex:\s*1 1 0%;[^}]*width:\s*auto;/s)
   assert.match(css, /\.omx-worker-dock-list\[data-scroll-fade='bottom'\]/s)
   assert.match(css, /\.omx-worker-dock-popover \.omx-worker-row-open:hover:not\(:disabled\)[^{]*\{[^}]*background:\s*transparent;/s)
+  assert.match(css, /\.omx-worker-dock-popover \.omx-worker-row-open:focus-visible\s*\{[^}]*outline-offset:\s*-2px;/s)
   assert.match(css, /\.omx-worker-row-detail\s*\{[^}]*white-space:\s*normal;/s)
+  assert.match(css, /\.omx-worker-row\[data-has-actions='true'\]:is\(:hover, :focus-within, \[data-actions-visible='true'\]\) \.omx-worker-row-actions\s*\{[^}]*position:\s*relative;/s)
 })

@@ -64,7 +64,7 @@
 ### R1 浮层 100% 实底防透底契约
 
 - 输入范围：`.omx-worker-dock-popover` 的背景声明、悬停桥接 `::after` 伪元素、`.omx-worker-dock-list[data-scroll-fade]` 渐隐规则、`.omx-worker-row-open:hover` 透明底色与 `.omx-worker-row-detail` `white-space: normal`。
-- 性质：`.omx-worker-dock-popover` 必须使用 100% 不透明的 `var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base))`（禁用在非 macOS 下半透明的 `--dsw-specific-menu`），外层 `overflow: visible` 配底部 `12px` `::after` 悬停桥接区，内层滚动区配置柔边渐隐，可点击行不叠加双层悬停底色。
+- 性质：`.omx-worker-dock-popover` 必须使用 100% 不透明的 `var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base))`（禁用在非 macOS 下半透明的 `--dsw-specific-menu`），外层 `overflow: visible` 配底部仅在 `hover` 态激活的 `8px` `::after` 悬停桥接区（精确填满 `8px` 间隙不压住胶囊顶部热区），内层滚动区配置 `black` `mask-image` 柔边渐隐与聚焦环内缩防裁切，行尾操作在悬停/聚焦/触屏时切回 flex 流（`position: relative`）与标题并排截断防叠字，可点击行不叠加双层悬停底色。
 - 属性用例：`plugins/plugins/omnimux-bots/src/client/worker-dock-orca.e2e.test.js`
 - 撤回后失败：临时将 `styles.css` 中 `.omx-worker-dock-popover` 的 `background` 退回 `var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2))`，执行 `node --test --test-name-pattern="CSS enforces opaque surface" plugins/plugins/omnimux-bots/src/client/worker-dock-orca.e2e.test.js` 退出码 `1`（`AssertionError`: 正则未匹配到 `--dsw-alias-bg-layer-2` 实底声明）。
 - 恢复后通过：恢复实底声明后重跑同一命令退出码 `0`（`pass 1`）。
