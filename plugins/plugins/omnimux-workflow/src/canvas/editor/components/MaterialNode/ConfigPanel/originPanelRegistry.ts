@@ -26,6 +26,8 @@ export interface OriginConfigPanelProps {
   runtimeSettings?: RuntimeByokChannelSettings | null;
   onOpenResourcePicker?: (requestOrMode?: SlotPickRequest | 'add' | 'replace', targetSlotIndex?: number) => void;
   onTriggerDerivedAction?: () => void;
+  videoRef?: React.RefObject<HTMLVideoElement | null>;
+  onSeekPreview?: (seconds: number) => void;
 }
 
 export interface OriginConfigPanelEntry {

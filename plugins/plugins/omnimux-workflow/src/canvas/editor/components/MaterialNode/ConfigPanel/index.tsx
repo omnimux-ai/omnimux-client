@@ -148,6 +148,10 @@ export interface ConfigPanelProps {
   onOpenStyleLibrary?: () => void;
   /** 触发注册表派生任务面板对应的节点级动作/重试逻辑。 */
   onTriggerDerivedAction?: () => void;
+  /** 可选视频预览元素引用，供片段重拍等注册表面板读取时长并同步预览。 */
+  videoRef?: React.RefObject<HTMLVideoElement | null>;
+  /** 可选视频预览跳转回调，供注册表面板的时间轴拖动联动。 */
+  onSeekPreview?: (seconds: number) => void;
 }
 
 import {
@@ -161,6 +165,7 @@ import '../../VideoTools/VideoUpscaleConfigPanel';
 import '../../VideoTools/VideoDepthConfigPanel';
 import '../../VideoTools/VideoReversePromptConfigPanel';
 import '../../VideoTools/VideoElementReplaceOriginPanel';
+import '../../VideoTools/VideoReshootOriginPanel';
 
 export { resolveConfigPanelShellWidth };
 
@@ -2131,6 +2136,8 @@ const ConfigPanel: React.FC<ConfigPanelProps> = (props) => {
           runtimeSettings={props.runtimeSettings}
           onOpenResourcePicker={props.onOpenResourcePicker}
           onTriggerDerivedAction={props.onTriggerDerivedAction}
+          videoRef={props.videoRef}
+          onSeekPreview={props.onSeekPreview}
         />
       ) : kind === 'import' ? (
         <ImportConfigPanel
