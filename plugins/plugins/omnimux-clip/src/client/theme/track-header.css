@@ -3,73 +3,156 @@
  * Strictly scoped under .openreel-studio-root using host DSW and OpenReel semantic tokens only.
  */
 
-.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-header {
+.openreel-studio-root .workspace-track-header {
   border-bottom-color: var(--dsw-alias-border-l2, var(--border));
 }
 
-.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-header[data-active="true"] {
+.openreel-studio-root .workspace-track-header[data-active="true"] {
   background: color-mix(in srgb, var(--dsw-alias-brand-primary, var(--accent)) 8%, var(--dsw-alias-bg-layer-1, var(--bg-1)));
 }
 
-.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-header[data-locked="true"] {
+.openreel-studio-root .workspace-track-header[data-locked="true"] {
   background: color-mix(in srgb, var(--dsw-alias-bg-layer-2, var(--bg-2)) 65%, var(--dsw-alias-bg-layer-1, var(--bg-1)));
 }
 
-.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-header[data-audio-divider="true"] {
+.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-header[data-audio-divider="true"],
+.openreel-studio-root .editor-shell.editor-compact .workspace-track-header[data-audio-divider="true"] {
   border-bottom: 2px solid var(--dsw-alias-border-l3, var(--border-strong));
   padding-bottom: 1px;
   box-shadow: inset 0 -1px var(--dsw-alias-border-l2, var(--border));
 }
 
-.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-label {
+.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-label,
+.openreel-studio-root .editor-shell.editor-compact .workspace-track-label {
   min-width: 0;
   flex: 1 1 0;
 }
 
-.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-controls:not([hidden]) {
+.openreel-studio-root .workspace-track-controls:not([hidden]) {
   display: flex;
   align-items: center;
   flex: none;
   margin-left: auto;
 }
 
-.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-header[data-renaming="true"] .workspace-track-controls:not([hidden]) {
+.openreel-studio-root .workspace-track-header[data-renaming="true"] .workspace-track-controls:not([hidden]) {
   display: none;
 }
 
+.openreel-studio-root .editor-shell.editor-compact .workspace-track-controls [data-clip-pro-only="true"],
+.openreel-studio-root .editor-shell.editor-compact .workspace-track-label [data-clip-pro-only="true"],
+.openreel-studio-root[data-clip-ui-mode="simple"] .workspace-track-header:not([data-renaming="true"]) .workspace-track-label,
+.openreel-studio-root .editor-shell.editor-compact .workspace-track-header:not([data-renaming="true"]) .workspace-track-label {
+  display: none !important;
+}
+
 .openreel-studio-root[data-clip-ui-mode="simple"] .editor-shell:not(.editor-compact) .workspace-track-header {
-  padding: 0 10px;
-  gap: 4px;
+  padding: 0 6px 0 10px;
+  gap: 6px;
 }
 
 .openreel-studio-root[data-clip-ui-mode="simple"] .editor-shell:not(.editor-compact) .workspace-track-controls:not([hidden]) {
+  gap: 4px;
+}
+
+.openreel-studio-root .editor-shell.editor-compact .workspace-track-header {
+  padding: 0 6px 0 8px;
+  gap: 4px;
+}
+
+.openreel-studio-root .editor-shell.editor-compact .workspace-track-controls:not([hidden]) {
   gap: 2px;
 }
 
 .openreel-studio-root[data-clip-ui-mode="pro"] .editor-shell:not(.editor-compact) .workspace-track-header {
   padding: 0 6px;
-  gap: 3px;
+  gap: 2px;
 }
 
 .openreel-studio-root[data-clip-ui-mode="pro"] .editor-shell:not(.editor-compact) .workspace-track-controls:not([hidden]) {
   gap: 1px;
 }
 
-.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn {
+.openreel-studio-root .workspace-track-badge {
+  border: 0;
   padding: 0;
   min-width: 0;
+  min-height: 0;
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--dsw-alias-label-tertiary, var(--fg-muted));
-  transition: background-color 0.12s ease, color 0.12s ease, transform 0.12s ease;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary, var(--fg-3));
+  transition: background-color 140ms cubic-bezier(0.16, 1, 0.3, 1), color 140ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.openreel-studio-root[data-clip-ui-mode="simple"] .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
+.openreel-studio-root[data-clip-ui-mode="simple"] .editor-shell:not(.editor-compact) .workspace-track-badge {
+  width: 22px;
+  height: 22px;
+}
+
+.openreel-studio-root[data-clip-ui-mode="simple"] .editor-shell:not(.editor-compact) .workspace-track-badge svg {
+  width: 14px;
+  height: 14px;
+}
+
+.openreel-studio-root .editor-shell.editor-compact .workspace-track-badge {
+  width: 20px;
+  height: 20px;
+}
+
+.openreel-studio-root .editor-shell.editor-compact .workspace-track-badge svg {
+  width: 13px;
+  height: 13px;
+}
+
+.openreel-studio-root[data-clip-ui-mode="pro"] .editor-shell:not(.editor-compact) .workspace-track-badge {
+  width: 18px;
+  height: 18px;
+}
+
+.openreel-studio-root[data-clip-ui-mode="pro"] .editor-shell:not(.editor-compact) .workspace-track-badge svg {
+  width: 13px;
+  height: 13px;
+}
+
+.openreel-studio-root button.workspace-track-badge:hover {
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+  color: var(--dsw-alias-label-primary, var(--fg));
+}
+
+.openreel-studio-root button.workspace-track-badge:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary, var(--accent));
+  outline-offset: 1px;
+}
+
+.openreel-studio-root .workspace-track-controls > button.clip-track-action-btn {
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+  transition: background-color 120ms ease, color 120ms ease, transform 90ms ease;
+}
+
+.openreel-studio-root .clip-track-action-spacer {
+  flex: none;
+  display: inline-block;
+}
+
+.openreel-studio-root[data-clip-ui-mode="simple"] .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn,
+.openreel-studio-root[data-clip-ui-mode="simple"] .editor-shell:not(.editor-compact) .clip-track-action-spacer {
+  width: 22px;
+  height: 22px;
 }
 
 .openreel-studio-root[data-clip-ui-mode="simple"] .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn svg {
@@ -77,11 +160,28 @@
   height: 14px;
 }
 
+.openreel-studio-root .editor-shell.editor-compact .workspace-track-controls > button.clip-track-action-btn,
+.openreel-studio-root .editor-shell.editor-compact .clip-track-action-spacer {
+  width: 22px;
+  height: 22px;
+}
+
+.openreel-studio-root .editor-shell.editor-compact .workspace-track-controls > button.clip-track-action-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
 .openreel-studio-root[data-clip-ui-mode="pro"] .editor-shell:not(.editor-compact) .workspace-track-controls > button {
   width: 18px;
   height: 18px;
   min-width: 0;
+  min-height: 0;
   border-radius: 4px;
+}
+
+.openreel-studio-root[data-clip-ui-mode="pro"] .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn {
+  border-radius: 9999px;
+  corner-shape: round;
 }
 
 .openreel-studio-root[data-clip-ui-mode="pro"] .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn svg {
@@ -89,40 +189,53 @@
   height: 12px;
 }
 
-.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn:hover:not(:disabled) {
+.openreel-studio-root[data-clip-ui-mode="pro"] .editor-shell:not(.editor-compact) .clip-track-action-spacer {
+  display: none;
+}
+
+.openreel-studio-root .workspace-track-controls > button.clip-track-action-btn:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover, var(--hover));
   color: var(--dsw-alias-label-primary, var(--fg));
 }
 
-.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn:active:not(:disabled) {
-  transform: scale(0.96);
+.openreel-studio-root .workspace-track-controls > button.clip-track-action-btn:active:not(:disabled) {
+  transform: scale(var(--omnimux-motion-press-scale, 0.96));
 }
 
-.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn:focus-visible {
+.openreel-studio-root .workspace-track-controls > button.clip-track-action-btn:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary, var(--accent));
   outline-offset: 1px;
 }
 
-.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn:disabled {
+.openreel-studio-root .workspace-track-controls > button.clip-track-action-btn:disabled {
   opacity: 0.35;
   cursor: not-allowed;
 }
 
-.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn[data-active="true"][data-track-action="mute"] {
+.openreel-studio-root .workspace-track-controls > button.clip-track-action-btn[data-active="true"][data-track-action="lock"] {
+  color: var(--dsw-alias-state-warn-label, var(--accent));
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--accent)) 16%, transparent);
+}
+
+.openreel-studio-root .workspace-track-controls > button.clip-track-action-btn[data-active="true"][data-track-action="lock"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, var(--accent)) 24%, transparent);
+}
+
+.openreel-studio-root .workspace-track-controls > button.clip-track-action-btn[data-active="true"][data-track-action="mute"] {
   color: var(--dsw-alias-state-error-primary, var(--status-error));
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary, var(--status-error)) 14%, transparent);
 }
 
-.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn[data-active="true"][data-track-action="mute"]:hover:not(:disabled) {
+.openreel-studio-root .workspace-track-controls > button.clip-track-action-btn[data-active="true"][data-track-action="mute"]:hover:not(:disabled) {
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary, var(--status-error)) 22%, transparent);
 }
 
-.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn[data-active="true"][data-track-action="hide"] {
+.openreel-studio-root .workspace-track-controls > button.clip-track-action-btn[data-active="true"][data-track-action="hide"] {
   color: var(--dsw-alias-label-primary, var(--fg));
-  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+  background: var(--dsw-alias-interactive-bg-active, var(--hover));
 }
 
-.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn[data-track-action="delete"]:hover:not(:disabled) {
+.openreel-studio-root .workspace-track-controls > button.clip-track-action-btn[data-track-action="delete"]:hover:not(:disabled) {
   color: var(--dsw-alias-state-error-primary, var(--status-error));
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary, var(--status-error)) 14%, transparent);
 }
@@ -174,11 +287,27 @@
   opacity: 0.92;
 }
 
+@media (hover: none) and (pointer: coarse) {
+  .openreel-studio-root .editor-shell.editor-compact .workspace-track-controls > button.clip-track-action-btn,
+  .openreel-studio-root .editor-shell.editor-compact .workspace-track-badge {
+    min-width: 0;
+    min-height: 0;
+    position: relative;
+  }
+  .openreel-studio-root .editor-shell.editor-compact .workspace-track-controls > button.clip-track-action-btn::after,
+  .openreel-studio-root .editor-shell.editor-compact button.workspace-track-badge::after {
+    content: "";
+    position: absolute;
+    inset: -6px -1px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn {
+  .openreel-studio-root .workspace-track-badge,
+  .openreel-studio-root .workspace-track-controls > button.clip-track-action-btn {
     transition: none;
   }
-  .openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn:active:not(:disabled) {
+  .openreel-studio-root .workspace-track-controls > button.clip-track-action-btn:active:not(:disabled) {
     transform: none;
   }
 }

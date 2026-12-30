@@ -669,6 +669,7 @@
 /* ── Track Headers (semantic rail tint + compact badges) ──────────────────── */
 
 .openreel-studio-root .workspace-track-header {
+  position: relative;
   border-bottom-color: var(--clip-hig-hairline);
 }
 
@@ -686,30 +687,37 @@
   pointer-events: none;
 }
 
-.openreel-studio-root .workspace-track-header[data-header-audio="true"]::before {
+.openreel-studio-root .workspace-track-header[data-header-audio="true"]::before,
+.openreel-studio-root .workspace-track-header[data-track-kind="audio"]::before {
   background: var(--c-audio-waveform, var(--accent));
 }
 
-.openreel-studio-root .workspace-track-header:not([data-header-audio="true"])::before {
+.openreel-studio-root .workspace-track-header[data-track-kind="text"]::before,
+.openreel-studio-root .workspace-track-header[data-track-kind="image"]::before,
+.openreel-studio-root .workspace-track-header[data-track-kind="graphics"]::before {
+  background: var(--c-text, var(--accent));
+}
+
+.openreel-studio-root .workspace-track-header:not([data-header-audio="true"]):not([data-track-kind="audio"]):not([data-track-kind="text"]):not([data-track-kind="image"]):not([data-track-kind="graphics"])::before {
   background: var(--c-video, var(--accent));
 }
 
 .openreel-studio-root .workspace-track-badge {
-  border-radius: 5px;
-  font-family: var(--clip-hig-mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  padding: 2px 6px;
+  border-radius: 9999px;
+  corner-shape: round;
+  padding: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary, var(--fg-3));
 }
 
-.openreel-studio-root .workspace-track-header[data-header-audio="true"] .workspace-track-badge:not([data-track-targeted="true"]) {
-  background: color-mix(in srgb, var(--c-audio-waveform, var(--accent)) 16%, var(--bg-2));
+.openreel-studio-root .workspace-track-header[data-active="true"] .workspace-track-badge:not([data-track-targeted="true"]) {
+  box-shadow: none;
   color: var(--dsw-alias-label-primary, var(--fg));
 }
 
-.openreel-studio-root .workspace-track-header:not([data-header-audio="true"]) .workspace-track-badge:not([data-track-targeted="true"]) {
-  background: color-mix(in srgb, var(--c-video, var(--accent)) 18%, var(--bg-2));
-  color: var(--dsw-alias-label-primary, var(--fg));
+.openreel-studio-root .workspace-track-header .workspace-track-badge[data-track-targeted="true"] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
 }
 
 /* ── Clips (consistent 6px radius, 1px cut gap, soft top highlight) ────────── */
