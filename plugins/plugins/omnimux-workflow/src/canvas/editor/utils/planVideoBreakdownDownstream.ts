@@ -82,6 +82,71 @@ function hasDrawableEdge(edges: readonly DownstreamEdge[], source: string, targe
   return edges.some((edge) => edge.source === source && edge.target === target);
 }
 
+export interface PlanVideoBreakdownDraftInput {
+  videoNodeId: string;
+  videoPosition: { x: number; y: number };
+  videoNodeWidth: number;
+  parentGroupId?: string;
+  label?: string;
+  sourceVideoPath?: string;
+  dimensions: readonly VideoBreakdownDimension[];
+  currentNodes: readonly DownstreamGraphNode[];
+  createNodeId?: () => string;
+}
+
+/**
+ * 新建下游「逐帧拉片」待拉片表格草稿节点（Paradigm A）。
+ * 节点创建时为 empty + idle，由 TableNode 卡内 VideoBreakdownDraftCard 选择维度并触发执行。
+ */
+export function planVideoBreakdownDraft(
+  input: PlanVideoBreakdownDraftInput,
+): VideoBreakdownProvisionPlan {
+  const nodeLabel = sanitizeVideoToolLabel(input.label) || '逐帧拉片';
+  const newNodeId =
+    input.createNodeId?.() ?? `tbl_brk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const position = findNextDownstreamSlot({
+    sourceNodeId: input.videoNodeId,
+    sourcePosition: input.videoPosition,
+    sourceNodeWidth: input.videoNodeWidth,
+    parentGroupId: input.parentGroupId,
+    slotHeight: BREAKDOWN_SLOT_HEIGHT,
+    currentNodes: input.currentNodes,
+  });
+
+  const newNode: BreakdownCreatedTableNode = {
+    id: newNodeId,
+    type: 'table',
+    position,
+    selected: true,
+    ...(input.parentGroupId ? { parentId: input.parentGroupId, extent: 'parent' as const } : {}),
+    data: {
+      label: nodeLabel,
+      title: nodeLabel,
+      materialType: 'table',
+      status: 'empty',
+      executionStatus: 'idle',
+      tableId: '',
+      tablePath: '',
+      columnCount: 0,
+      rowCount: 0,
+      previewRows: [],
+      origin: VIDEO_FRAME_BREAKDOWN_ORIGIN,
+      sourceVideoNodeId: input.videoNodeId,
+      breakdownDimensions: [...input.dimensions],
+      ...(input.sourceVideoPath ? { sourceVideoPath: input.sourceVideoPath } : {}),
+    },
+  };
+
+  const parentPatch = buildDerivedGroupPatch(input.currentNodes, input.parentGroupId, [newNode as unknown as DownstreamCreatedNode]);
+  return {
+    mode: 'create',
+    targetNodeId: newNodeId,
+    addNodes: [newNode],
+    addEdges: [buildLineageEdge(input.videoNodeId, newNodeId)],
+    nodePatches: parentPatch ? [parentPatch] : [],
+  };
+}
+
 export function planVideoBreakdownProvisioning(
   input: PlanVideoBreakdownProvisioningInput,
 ): VideoBreakdownProvisionPlan {

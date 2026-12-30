@@ -57,7 +57,6 @@ async function bundlePolishModule() {
   await esbuild.build({
     stdin: {
       contents: [
-        `export { VideoBreakdownModal } from './src/canvas/editor/components/VideoTools/VideoBreakdownModal.tsx';`,
         `export { VideoElementReplaceModal } from './src/canvas/editor/components/VideoTools/VideoElementReplaceModal.tsx';`,
         `export { setLocale } from './src/canvas/i18n/index.ts';`,
       ].join('\n'),
@@ -108,85 +107,6 @@ test('anchor card connector stems align exactly to the 16px gap without 1px over
   assert.match(leftRule[1], /(?:^|[;\s])right:\s*-16px;/, 'left connector must offset by exact -16px gap');
   assert.doesNotMatch(rightRule[1], /-17px/, 'no -17px overhang on right connector');
   assert.doesNotMatch(leftRule[1], /-17px/, 'no -17px overhang on left connector');
-});
-
-test('VideoBreakdownModal preserves DOM node instance and active focus when crossing the 640px breakpoint', async () => {
-  const window = installDom(1280, 800);
-  const React = pluginRequire('react');
-  const ReactDom = pluginRequire('react-dom');
-  const ReactDomClient = pluginRequire('react-dom/client');
-  const JsxRuntime = pluginRequire('react/jsx-runtime');
-  globalThis.__wfPolishDeps = {
-    react: React,
-    reactDom: ReactDom,
-    reactDomClient: ReactDomClient,
-    jsxRuntime: JsxRuntime,
-  };
-  const { act } = React;
-  const { tmpDir, outfile } = await bundlePolishModule();
-  const { VideoBreakdownModal, setLocale } = createRequire(import.meta.url)(outfile);
-
-  const anchorEl = window.document.createElement('div');
-  anchorEl.getBoundingClientRect = () => ({ left: 100, right: 480, top: 200, bottom: 414, width: 380, height: 214, x: 100, y: 200, toJSON() {} });
-  window.document.body.appendChild(anchorEl);
-  const anchorRef = { current: anchorEl };
-
-  const container = window.document.getElementById('root');
-  const root = ReactDomClient.createRoot(container);
-
-  try {
-    setLocale('zh');
-    await act(async () => {
-      root.render(React.createElement(VideoBreakdownModal, {
-        open: true,
-        durationSeconds: 8,
-        width: 1920,
-        height: 1080,
-        anchorRef,
-        onConfirm: () => {},
-        onClose: () => {},
-      }));
-    });
-
-    const cardEl = window.document.querySelector('[data-video-breakdown-modal="true"]');
-    const dimBtn = cardEl.querySelector('[data-breakdown-dim="shots"]');
-    assert.equal(cardEl.getAttribute('data-anchor-mode'), 'anchored');
-    // Flush initial rAF focus timer so it cannot steal focus mid-test under CI load.
-    await act(async () => { await new Promise((r) => setTimeout(r, 15)); });
-    dimBtn.focus();
-    assert.ok(window.document.activeElement === dimBtn);
-
-    await act(async () => {
-      window.innerWidth = 500;
-      window.dispatchEvent(new window.Event('resize'));
-    });
-
-    const centeredCard = window.document.querySelector('[data-video-breakdown-modal="true"]');
-    assert.equal(centeredCard.getAttribute('data-anchor-mode'), 'centered');
-    assert.equal(centeredCard.parentElement.getAttribute('role'), 'presentation');
-    assert.equal(centeredCard.parentElement.querySelector('.wf-video-anchor-card__connector'), null);
-    assert.equal(centeredCard.parentElement.style.left, '');
-    assert.ok(centeredCard === cardEl, 'card DOM node must not remount when flipping anchored -> centered');
-    assert.ok(window.document.activeElement === dimBtn, 'active focus must remain on dimension button across anchored -> centered');
-
-    await act(async () => {
-      window.innerWidth = 1280;
-      window.dispatchEvent(new window.Event('resize'));
-    });
-
-    const reAnchoredCard = window.document.querySelector('[data-video-breakdown-modal="true"]');
-    assert.equal(reAnchoredCard.getAttribute('data-anchor-mode'), 'anchored');
-    assert.equal(reAnchoredCard.parentElement.getAttribute('role'), null);
-    assert.ok(reAnchoredCard.parentElement.querySelector('.wf-video-anchor-card__connector'));
-    assert.ok(reAnchoredCard.parentElement.style.left !== '');
-    assert.ok(reAnchoredCard === cardEl, 'card DOM node must not remount when flipping centered -> anchored');
-    assert.ok(window.document.activeElement === dimBtn, 'active focus must remain on dimension button across centered -> anchored');
-  } finally {
-    await act(async () => { root.unmount(); });
-    anchorEl.remove();
-    rmSync(tmpDir, { recursive: true, force: true });
-    delete globalThis.__wfPolishDeps;
-  }
 });
 
 test('VideoElementReplaceModal preserves DOM node instance and textarea focus when crossing the 640px breakpoint', async () => {

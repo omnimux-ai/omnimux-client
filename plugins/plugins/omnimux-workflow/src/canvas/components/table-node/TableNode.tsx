@@ -21,6 +21,12 @@ import { shouldSelfHealDerivedTaskNode } from '../../editor/utils/derivedTaskAct
 import { retryDerivedTableNode } from '../../editor/components/MaterialNode/nodeMediaOperations.ts';
 import { retryVideoBreakdownTableNode } from '../../editor/hooks/useVideoBreakdownAction.ts';
 import { VIDEO_FRAME_BREAKDOWN_ORIGIN } from '../../editor/utils/planVideoBreakdownDownstream.ts';
+import { VideoBreakdownDraftCard } from '../../editor/components/VideoTools/VideoBreakdownDraftCard.tsx';
+import {
+  VIDEO_BREAKDOWN_DIMENSIONS,
+  normalizeBreakdownDimensions,
+  type VideoBreakdownDimension,
+} from '../../../shared/videoTools/breakdownContract.ts';
 import { useCanvasRuntime } from '../../editor/CanvasRuntimeContext.tsx';
 import type { GenerationStatus } from '../../editor/utils/nodeVisualMath.ts';
 import type { NodeExecutionApiStatus, ApiUpstream } from '../../../shared/api.ts';
@@ -73,11 +79,31 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
   });
   const { document, addRow } = session;
 
+  // 视频工具栏派生表格（内容拆解 / 分镜表 / 逐帧拉片）：
+  // 逐帧拉片草稿态（empty / idle 且未进入运行或错误）由卡内维度选择接管，不预拉取不存在的表格文档。
+  const derivedOrigin = (data as any)?.origin as string | undefined;
+  const isDerivedTable = typeof derivedOrigin === 'string' && DERIVED_TABLE_ORIGINS.has(derivedOrigin);
+  const derivedExecutionStatus = ((data as any)?.executionStatus ?? undefined) as
+    | NodeExecutionApiStatus
+    | undefined;
+  const derivedLocalStatus = (data as any)?.status as string | undefined;
+  const derivedExecutionError =
+    typeof (data as any)?.executionError === 'string' ? ((data as any).executionError as string) : undefined;
+  const rawExecutionStatus = (data as any)?.executionStatus as string | undefined;
+  const isBreakdownDraft =
+    derivedOrigin === VIDEO_FRAME_BREAKDOWN_ORIGIN
+    && (derivedLocalStatus === 'empty' || rawExecutionStatus === 'idle')
+    && !derivedExecutionError
+    && derivedExecutionStatus !== 'running'
+    && derivedExecutionStatus !== 'pending'
+    && derivedLocalStatus !== 'generating';
+
   useEffect(() => {
+    if (isBreakdownDraft) return;
     if (effectiveTableId && workspaceId) {
       void tableDocumentCache.ensure(workspaceId, effectiveTableId, { forceReload: false });
     }
-  }, [effectiveTableId, workspaceId]);
+  }, [effectiveTableId, isBreakdownDraft, workspaceId]);
 
   const [isHovered, setIsHovered] = useState(false);
   const [isSavingFile, setIsSavingFile] = useState(false);
@@ -86,26 +112,16 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
   const rows = document.rows || [];
   const effectiveRowCount = rows.length > 0 ? rows.length : l1RowCount;
 
-  // 视频工具栏派生表格（内容拆解 / 分镜表）：预建后即进入生成中状态，
-  // 失败态与重试都落在本节点，源视频节点不被写入 running/error。
-  const derivedOrigin = (data as any)?.origin as string | undefined;
-  const isDerivedTable = typeof derivedOrigin === 'string' && DERIVED_TABLE_ORIGINS.has(derivedOrigin);
-  const derivedExecutionStatus = ((data as any)?.executionStatus ?? undefined) as
-    | NodeExecutionApiStatus
-    | undefined;
-  const derivedLocalStatus = (data as any)?.status as string | undefined;
   const generationStatus: GenerationStatus | null = useMemo(() => {
-    if (!isDerivedTable) return null;
+    if (!isDerivedTable || isBreakdownDraft) return null;
     if (derivedExecutionStatus === 'running' || derivedExecutionStatus === 'pending') return 'generating';
     if (derivedExecutionStatus === 'error') return 'failed';
     if (derivedLocalStatus === 'generating') return 'generating';
     if (derivedLocalStatus === 'failed') return 'failed';
     if (derivedExecutionStatus === 'completed') return 'completed';
     return 'completed';
-  }, [derivedExecutionStatus, derivedLocalStatus, isDerivedTable]);
+  }, [derivedExecutionStatus, derivedLocalStatus, isBreakdownDraft, isDerivedTable]);
   const isDerivedReady = generationStatus === null || generationStatus === 'completed';
-  const derivedExecutionError =
-    typeof (data as any)?.executionError === 'string' ? ((data as any).executionError as string) : undefined;
   const derivedExecutionUpstream = (data as any)?.executionUpstream as ApiUpstream | undefined;
   const derivedTaskId = typeof (data as any)?.taskId === 'string' ? ((data as any).taskId as string) : undefined;
   const liveProgress = readNodeExecutionProgress(data as Record<string, unknown>);
@@ -149,7 +165,7 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
   const { addToConversation } = useAddToConversation();
 
   const handleOpenFullscreen = useCallback(async () => {
-    if (!isDerivedReady) return;
+    if (!isDerivedReady || isBreakdownDraft) return;
     if (effectiveTableId && workspaceId && session.loadState !== 'ready') {
       try {
         await tableDocumentCache.ensure(workspaceId, effectiveTableId, { forceReload: false });
@@ -159,7 +175,27 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
     }
     const latestDoc = tableDocumentCache.getSession(effectiveTableId)?.document || session.document;
     openStage(effectiveTableId, latestDoc || session.document);
-  }, [effectiveTableId, isDerivedReady, openStage, session.document, session.loadState, workspaceId]);
+  }, [effectiveTableId, isBreakdownDraft, isDerivedReady, openStage, session.document, session.loadState, workspaceId]);
+
+  const draftDimensions: VideoBreakdownDimension[] = useMemo(() => {
+    const raw = (data as any)?.breakdownDimensions;
+    if (raw === undefined) return [...VIDEO_BREAKDOWN_DIMENSIONS];
+    return normalizeBreakdownDimensions(raw);
+  }, [data]);
+
+  const handleToggleBreakdownDimension = useCallback((dim: VideoBreakdownDimension) => {
+    const next = draftDimensions.includes(dim)
+      ? draftDimensions.filter((item) => item !== dim)
+      : VIDEO_BREAKDOWN_DIMENSIONS.filter((item) => item === dim || draftDimensions.includes(item));
+    applyCanvasInputMutation({
+      nodePatches: [
+        {
+          nodeId: id,
+          data: { breakdownDimensions: next },
+        },
+      ],
+    });
+  }, [applyCanvasInputMutation, draftDimensions, id]);
 
   const handleRetryDerived = useCallback(
     (e?: React.MouseEvent) => {
@@ -269,7 +305,13 @@ export const TableNode: React.FC<NodeProps> = memo(({ id, data, selected }) => {
   // 卡片主体：空态或表格预览。派生表格节点在生成中/失败时由
   // GenerationStateContainer 接管展示（骨架 / 失败卡片 + 重试），
   // 完成态原样渲染既有内容，保持普通表格节点行为不变。
-  const renderCardContent = () => (effectiveRowCount === 0 ? (
+  const renderCardContent = () => (isBreakdownDraft ? (
+    <VideoBreakdownDraftCard
+      dimensions={draftDimensions}
+      onToggleDimension={handleToggleBreakdownDimension}
+      onStart={() => { retryVideoBreakdownTableNode(id, t, workspaceId, getLiveWorkspaceId); }}
+    />
+  ) : effectiveRowCount === 0 ? (
     <div className="wf-node-empty wf-node-empty--text" style={{ padding: '24px 16px', height: '100%', boxSizing: 'border-box' }}>
       <div className="wf-node-empty__icon-box">
         <Table size={32} strokeWidth={1.75} className="wf-node-empty__icon" />

@@ -56,7 +56,6 @@ async function bundleCardsModule() {
     stdin: {
       contents: [
         `export { computeAnchorCardPosition } from './src/canvas/editor/components/VideoTools/videoAnchorCardPosition.ts';`,
-        `export { VideoBreakdownModal } from './src/canvas/editor/components/VideoTools/VideoBreakdownModal.tsx';`,
         `export { VideoElementReplaceModal } from './src/canvas/editor/components/VideoTools/VideoElementReplaceModal.tsx';`,
         `export { setLocale } from './src/canvas/i18n/index.ts';`,
       ].join('\n'),
@@ -182,100 +181,6 @@ test('computeAnchorCardPosition handles right placement, left flip, clamping, an
       cardHeight: 400,
     }).mode, 'centered');
   } finally {
-    rmSync(tmpDir, { recursive: true, force: true });
-    delete globalThis.__wfCardDeps;
-  }
-});
-
-test('VideoBreakdownModal anchors beside source node with zero backdrop veil, toggles dims, and falls back centered without anchorRef', async () => {
-  const window = installDom(1280, 800);
-  const React = pluginRequire('react');
-  const ReactDom = pluginRequire('react-dom');
-  const ReactDomClient = pluginRequire('react-dom/client');
-  const JsxRuntime = pluginRequire('react/jsx-runtime');
-  globalThis.__wfCardDeps = {
-    react: React,
-    reactDom: ReactDom,
-    reactDomClient: ReactDomClient,
-    jsxRuntime: JsxRuntime,
-  };
-  const { act } = React;
-  const { tmpDir, outfile } = await bundleCardsModule();
-  const { VideoBreakdownModal, setLocale } = createRequire(import.meta.url)(outfile);
-
-  const anchorEl = window.document.createElement('div');
-  anchorEl.getBoundingClientRect = () => ({ left: 100, right: 480, top: 200, bottom: 414, width: 380, height: 214, x: 100, y: 200, toJSON() {} });
-  window.document.body.appendChild(anchorEl);
-  const anchorRef = { current: anchorEl };
-
-  const confirmed = [];
-  let closes = 0;
-
-  const container = window.document.getElementById('root');
-  const root = ReactDomClient.createRoot(container);
-
-  try {
-    setLocale('zh');
-    await act(async () => {
-      root.render(React.createElement(VideoBreakdownModal, {
-        open: true,
-        durationSeconds: 8.4,
-        width: 1920,
-        height: 1080,
-        anchorRef,
-        videoUrl: 'https://example.invalid/source.mp4',
-        onConfirm: (dims) => confirmed.push(dims),
-        onClose: () => { closes += 1; },
-      }));
-    });
-
-    const card = window.document.querySelector('[data-video-breakdown-modal="true"]');
-    assert.ok(card);
-    assert.equal(card.getAttribute('data-anchor-mode'), 'anchored');
-    assert.equal(card.getAttribute('data-anchor-side'), 'right');
-    assert.equal(card.getAttribute('aria-modal'), 'false');
-    assert.equal(window.document.querySelector('.wf-video-anchor-backdrop'), null, 'no dimming veil in anchored mode');
-    assert.equal(card.querySelector('video')?.getAttribute('src'), 'https://example.invalid/source.mp4');
-
-    // Toggle off all three dimensions -> confirm disabled.
-    for (const dim of ['shots', 'motion', 'music']) {
-      await act(async () => { card.querySelector(`[data-breakdown-dim="${dim}"]`).click(); });
-    }
-    const confirmBtn = card.querySelector('[data-breakdown-confirm="true"]');
-    assert.equal(confirmBtn.disabled, true);
-
-    await act(async () => { card.querySelector('[data-breakdown-dim="shots"]').click(); });
-    assert.equal(confirmBtn.disabled, false);
-    await act(async () => { confirmBtn.click(); });
-    assert.deepEqual(confirmed, [['shots']]);
-    assert.equal(closes, 1);
-
-    // Outside pointer click dismisses anchored card.
-    await act(async () => {
-      window.document.body.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, button: 0 }));
-    });
-    assert.equal(closes, 2);
-
-    // Centered fallback when anchorRef is omitted.
-    await act(async () => {
-      root.render(React.createElement(VideoBreakdownModal, {
-        open: true,
-        durationSeconds: 8.4,
-        onConfirm: () => {},
-        onClose: () => { closes += 1; },
-      }));
-    });
-    const centeredCard = window.document.querySelector('[data-video-breakdown-modal="true"]');
-    assert.equal(centeredCard.getAttribute('data-anchor-mode'), 'centered');
-    assert.ok(window.document.querySelector('.wf-video-anchor-backdrop'));
-
-    await act(async () => {
-      window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    });
-    assert.equal(closes, 3);
-  } finally {
-    await act(async () => { root.unmount(); });
-    anchorEl.remove();
     rmSync(tmpDir, { recursive: true, force: true });
     delete globalThis.__wfCardDeps;
   }

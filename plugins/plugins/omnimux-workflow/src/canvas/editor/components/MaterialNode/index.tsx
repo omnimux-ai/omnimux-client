@@ -144,7 +144,6 @@ import {
   retrySpeechToTextNode,
 } from './nodeMediaOperations';
 import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeModal';
-import { VideoBreakdownModal } from '../VideoTools/VideoBreakdownModal';
 import { VideoElementReplaceModal } from '../VideoTools/VideoElementReplaceModal';
 import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
 import { VideoMattingBar } from '../VideoTools/VideoMattingBar';
@@ -300,7 +299,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [submitPending, setSubmitPending] = useState(false);
   const [styleModalOpen, setStyleModalOpen] = useState(false);
   const [videoCustomizeOpen, setVideoCustomizeOpen] = useState(false);
-  const [videoBreakdownOpen, setVideoBreakdownOpen] = useState(false);
   const [videoElementReplaceOpen, setVideoElementReplaceOpen] = useState(false);
   const [videoCreativeIntroOpen, setVideoCreativeIntroOpen] = useState(false);
   const [videoRetimeOpen, setVideoRetimeOpen] = useState(false);
@@ -2048,7 +2046,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onRemoveSubtitle: handleOpenRemoveSubtitle,
     onSeparateAv: (mode) => { void videoSeparateAction.runSeparate(mode); },
     onReversePrompt: () => { videoReversePromptAction.spawnReversePromptDraft(); },
-    onFrameBreakdown: () => setVideoBreakdownOpen(true),
+    onFrameBreakdown: () => { videoBreakdownAction.spawnBreakdownDraft(); },
     onClipReshoot: handleOpenClipReshoot,
     onSmartExtend: handleOpenSmartExtend,
     onElementReplace: () => setVideoElementReplaceOpen(true),
@@ -3666,20 +3664,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             width={nodeData.dimensions?.width}
             height={nodeData.dimensions?.height}
             onClose={() => setVideoPreviewOpen(false)}
-          />
-          <VideoBreakdownModal
-            open={videoBreakdownOpen}
-            durationSeconds={
-              typeof (nodeData as Record<string, unknown>).duration === 'number'
-                ? ((nodeData as Record<string, unknown>).duration as number)
-                : undefined
-            }
-            width={nodeData.dimensions?.width}
-            height={nodeData.dimensions?.height}
-            anchorRef={nodeCardRef}
-            videoUrl={previewUrl || mediaUrl}
-            onConfirm={(dims) => { void videoBreakdownAction.runBreakdown(dims); }}
-            onClose={() => setVideoBreakdownOpen(false)}
           />
           <VideoElementReplaceModal
             open={videoElementReplaceOpen}
