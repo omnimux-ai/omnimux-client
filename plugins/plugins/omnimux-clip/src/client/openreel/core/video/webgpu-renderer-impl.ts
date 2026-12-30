@@ -417,23 +417,9 @@ export class WebGPURenderer implements Renderer {
       fragment: {
         module: shaderModule,
         entryPoint: "fragmentMain",
-        targets: [
-          {
-            format,
-            blend: {
-              color: {
-                srcFactor: "src-alpha",
-                dstFactor: "one-minus-src-alpha",
-                operation: "add",
-              },
-              alpha: {
-                srcFactor: "one",
-                dstFactor: "one-minus-src-alpha",
-                operation: "add",
-              },
-            },
-          },
-        ],
+        // The framebuffer already contains premultiplied colors. Copying without blending avoids
+        // double-premultiplying translucent layers during the present pass.
+        targets: [{ format }],
       },
       primitive: {
         topology: "triangle-list",
@@ -675,57 +661,13 @@ export class WebGPURenderer implements Renderer {
       this.renderFrameBufferToScreen(presentRenderPass);
       presentRenderPass.end();
 
-      // Submit commands and wait for completion
+      // Submit commands and hand off the rendered OffscreenCanvas surface directly.
+      // Avoiding staging-buffer mapAsync readback eliminates per-frame GPU/CPU stalls and row copies.
       const commandBuffer = commandEncoder.finish();
       this.device.queue.submit([commandBuffer]);
-
-      // Use mapAsync to ensure GPU work is done
-      // Create a staging buffer to read back the frame from the frame buffer (not swap chain)
-      const bytesPerRow = Math.ceil((width * 4) / 256) * 256;
-      const buffer = this.device.createBuffer({
-        size: bytesPerRow * height,
-        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-      });
-
-      let mapped = false;
-      try {
-        const copyEncoder = this.device.createCommandEncoder();
-        copyEncoder.copyTextureToBuffer(
-          { texture: frameBuffer },
-          { buffer, bytesPerRow },
-          { width, height },
-        );
-        this.device.queue.submit([copyEncoder.finish()]);
-
-        await buffer.mapAsync(1); // GPUMapMode.READ = 1
-        mapped = true;
-        const arrayBuffer = buffer.getMappedRange();
-        const srcData = new Uint8ClampedArray(arrayBuffer);
-
-        // Copy data accounting for potential padding in bytesPerRow
-        const dstData = new Uint8ClampedArray(width * height * 4);
-        const srcBytesPerRow = bytesPerRow;
-        const dstBytesPerRow = width * 4;
-
-        for (let y = 0; y < height; y++) {
-          const srcOffset = y * srcBytesPerRow;
-          const dstOffset = y * dstBytesPerRow;
-          dstData.set(
-            srcData.subarray(srcOffset, srcOffset + dstBytesPerRow),
-            dstOffset,
-          );
-        }
-
-        const imageData = new ImageData(dstData, width, height);
-        this.lastRenderTime = performance.now() - startTime;
-
-        return createImageBitmap(imageData, {
-          premultiplyAlpha: "premultiply",
-        });
-      } finally {
-        if (mapped) buffer.unmap();
-        buffer.destroy();
-      }
+      const bitmap = this.canvas.transferToImageBitmap();
+      this.lastRenderTime = performance.now() - startTime;
+      return bitmap;
     } finally {
       this.frameInFlight = false;
       const next = this.pendingResize;
