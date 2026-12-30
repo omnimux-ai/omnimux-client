@@ -99,6 +99,7 @@ import { placeSequenceOnTimeline } from "../../services/sequence-commands";
 import { addMarkerAtPlayhead, addRangeMarker, editMarker } from "../../services/marker-commands";
 import { clipNow } from "../../../../i18n/index.js";
 import { useClipT } from "../../../../i18n/index.js";
+import { ClipTooltip } from "../../../../theme/ClipTooltip.jsx";
 import { AgentTimelineOverlay } from "../../../../presence/AgentTimelineOverlay";
 
 const TRACK_LAYER_FILTERS: readonly {
@@ -137,22 +138,25 @@ const TLTool = ({
   extra?: React.ReactNode;
 }) => {
   const clipT = useClipT();
+  const tooltipLabel = clipT(title) ?? clipT("Timeline tool");
   return (
-  <ShadcnButton
-    type="button" variant="ghost" size="icon-sm"
-    aria-label={clipT(title) ?? clipT("Timeline tool")}
-    aria-pressed={active}
-    data-clip-pro-only={proOnly ? "true" : undefined}
-    onClick={onClick}
-    disabled={disabled}
-    data-tip-bottom={title}
-    className={`relative grid place-items-center transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
-      active ? "text-accent" : "text-fg-muted hover:text-fg-2"
-    }`}
-  >
-    {children}
-    {extra}
-  </ShadcnButton>
+  <ClipTooltip label={tooltipLabel} side="bottom" disabled={Boolean(disabled)}>
+    <ShadcnButton
+      type="button" variant="ghost" size="icon-sm"
+      aria-label={tooltipLabel}
+      aria-pressed={active}
+      data-clip-pro-only={proOnly ? "true" : undefined}
+      data-tooltip={tooltipLabel}
+      onClick={onClick}
+      disabled={disabled}
+      className={`relative grid place-items-center transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+        active ? "text-accent" : "text-fg-muted hover:text-fg-2"
+      }`}
+    >
+      {children}
+      {extra}
+    </ShadcnButton>
+  </ClipTooltip>
 );
 };
 
@@ -1096,7 +1100,20 @@ export const Timeline: React.FC<{ onOpenMedia?: () => void }> = ({ onOpenMedia }
         <div className="contents" data-clip-pro-only="true"><EditPointTrimEntry /></div>
         <span className="workspace-toolbar-divider" />
         <DropdownMenu>
-          <DropdownMenuTrigger asChild><ShadcnButton variant="ghost" size="sm" className="workspace-timeline-track-trigger"><Plus size={14} aria-hidden />{clipT("Track")}</ShadcnButton></DropdownMenuTrigger>
+          <ClipTooltip label={clipT("Add track")} side="bottom">
+            <DropdownMenuTrigger asChild>
+              <ShadcnButton
+                variant="ghost"
+                size="sm"
+                className="workspace-timeline-track-trigger"
+                aria-label={clipT("Add track")}
+                data-tooltip={clipT("Add track")}
+              >
+                <Plus size={14} aria-hidden />
+                <span className="workspace-track-trigger-label">{clipT("Track")}</span>
+              </ShadcnButton>
+            </DropdownMenuTrigger>
+          </ClipTooltip>
           <DropdownMenuContent side="top" align="start" className="w-48">{addTrackMenu}</DropdownMenuContent>
         </DropdownMenu>
         <ShadcnPopover>
@@ -1172,9 +1189,11 @@ export const Timeline: React.FC<{ onOpenMedia?: () => void }> = ({ onOpenMedia }
             }
           }}
         >
-          <PopoverTrigger asChild>
-            <ShadcnButton variant="ghost" size="icon-sm" data-tip-bottom="Track layers" aria-label={clipT("Manage track layers")} title={clipT("Manage track layers")} className={showLayersPanel ? "bg-bg-2 text-fg-2" : "text-fg-muted"}><Layers size={16} aria-hidden /></ShadcnButton>
-          </PopoverTrigger>
+          <ClipTooltip label={clipT("Manage track layers")} side="bottom">
+            <PopoverTrigger asChild>
+              <ShadcnButton variant="ghost" size="icon-sm" data-tooltip={clipT("Manage track layers")} aria-label={clipT("Manage track layers")} className={showLayersPanel ? "bg-bg-2 text-fg-2" : "text-fg-muted"}><Layers size={16} aria-hidden /></ShadcnButton>
+            </PopoverTrigger>
+          </ClipTooltip>
           <PopoverContent side="top" align="start" aria-label={clipT("Track layers")} className={cn("w-[340px] max-w-[calc(100vw-24px)] p-0", phone && "mobile-track-layers-popover")}>
               <div className="flex items-center justify-between px-3 py-2.5 border-b border-border bg-bg-2">
                 <span className="text-xs font-semibold text-fg">{clipT("Track Layers")}</span>

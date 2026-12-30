@@ -21,7 +21,8 @@ import { getQuickExportPresets, type QuickExportPresetId } from "../../services/
 import { WorkspaceSaveStatus } from "./WorkspaceSaveStatus";
 import { EditorMenuBar } from "./EditorMenuBar";
 import React, { lazy, Suspense, useCallback, useState, useEffect, useMemo, useRef } from "react";
-import { X } from "@/icons/lucide-compat";
+import { Archive, X } from "@/icons/lucide-compat";
+import { ClipTooltip } from "../../../../theme/ClipTooltip.jsx";
 import { useProjectStore } from "../../stores/project-store";
 import { useUIStore } from "../../stores/ui-store";
 import { useTimelineStore } from "../../stores/timeline-store";
@@ -351,11 +352,17 @@ export const Toolbar: React.FC<{ canvasMode?: boolean }> = ({ canvasMode: isCanv
       <div className="workspace-actions">
         <div data-toolbar-section="left" className="openreel-toolbar-left contents">
         <div className="workspace-history">
-          <ShadcnButton variant="ghost" size="icon" aria-label={t("Undo")} onClick={() => void useProjectStore.getState().undo()}><EditorHeaderIcon kind="undo" /></ShadcnButton>
-          <ShadcnButton variant="ghost" size="icon" aria-label={t("Redo")} onClick={() => void useProjectStore.getState().redo()}><EditorHeaderIcon kind="redo" /></ShadcnButton>
+          <ClipTooltip label={t("Undo (⌘Z)")} side="bottom">
+            <ShadcnButton variant="ghost" size="icon" aria-label={t("Undo")} data-tooltip={t("Undo (⌘Z)")} onClick={() => void useProjectStore.getState().undo()}><EditorHeaderIcon kind="undo" /></ShadcnButton>
+          </ClipTooltip>
+          <ClipTooltip label={t("Redo (⇧⌘Z)")} side="bottom">
+            <ShadcnButton variant="ghost" size="icon" aria-label={t("Redo")} data-tooltip={t("Redo (⇧⌘Z)")} onClick={() => void useProjectStore.getState().redo()}><EditorHeaderIcon kind="redo" /></ShadcnButton>
+          </ClipTooltip>
         </div>
         {!isCanvasMode && <span className="contents" data-clip-pro-only="true"><ExportQueueButton className="workspace-queue h-7 w-7 text-fg-2" /></span>}
-        <ShadcnButton variant="secondary" data-clip-pro-only="true" className="workspace-share" title={t("Back up or package this project")} aria-label={t("Project backup")} onClick={() => setIsShareOpen(true)}>{t("Backup")}</ShadcnButton>
+        <ClipTooltip label={t("Back up or package this project")} side="bottom">
+          <ShadcnButton variant="secondary" data-clip-pro-only="true" className="workspace-share" data-tooltip={t("Back up or package this project")} aria-label={t("Project backup")} onClick={() => setIsShareOpen(true)}><Archive size={14} aria-hidden="true" /><span className="workspace-share-label">{t("Backup")}</span></ShadcnButton>
+        </ClipTooltip>
         </div>
         <div data-toolbar-section="right" className="openreel-toolbar-right inline-flex items-center gap-2.5">
         <ClipModeToggle />

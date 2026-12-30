@@ -215,6 +215,7 @@ import type {
   SegmentationResult,
 } from "@openreel/core";
 import { useClipT } from "../../../../i18n/index.js";
+import { ClipTooltip } from "../../../../theme/ClipTooltip.jsx";
 
 /** Seek-anchor sampling window: this many sources nearest the playhead are decoded in the background. */
 const ANCHOR_SAMPLED_MEDIA = 2;
@@ -8977,24 +8978,29 @@ export const Preview: React.FC = () => {
         <PreviewTransportControls duration={actualEndTime} frameRate={settings.frameRate} playing={isPlaying}
           lockedReason={playbackLockedReason} exporting={exportState.isExporting} onTogglePlayback={togglePlayback} />
         <div data-preview-tools className="flex gap-1.5 items-center">
-          <ShadcnButton variant="ghost" size="icon-sm" data-clip-pro-only="true" title={t("Loop {0} to {1} • I: mark start • O: mark end • Shift+L: toggle", [formatFrameTimecode(previewLoopRange?.start ?? 0, settings.frameRate), formatFrameTimecode(previewLoopRange?.end ?? 0, settings.frameRate)])} aria-pressed={loopEnabled} onClick={handleToggleLoop} type="button" aria-label={loopEnabled ? t("Disable preview loop") : t("Enable preview loop")} disabled={(actualEndTime <= 0 || exportState.isExporting)} className={cn("inline-flex shrink-0 items-center justify-center rounded-[7px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50", "h-7 w-7", "bg-transparent text-fg-muted hover:bg-bg-2 hover:text-fg", `w-[34px] h-[34px] grid place-items-center rounded-[7px] transition-colors ${loopEnabled ? "bg-accent/15 text-accent" : "bg-bg-2 text-fg-2 hover:bg-bg-3 hover:text-fg"}`)}>
-            {<PreviewTransportIcon name="loop" size={16} strokeWidth={1.8} />}
-          </ShadcnButton>
-          <ShadcnButton variant="ghost" size="icon-sm" onClick={() => setIsMuted(!userMuted)} type="button" data-preview-muted={isMuted} aria-label={isMuted ? t("Unmute") : t("Mute")} title={isMuted ? t("Unmute") : t("Mute")} className={cn("inline-flex shrink-0 items-center justify-center rounded-[7px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50", "h-7 w-7", "bg-transparent text-fg-muted hover:bg-bg-2 hover:text-fg", `w-[34px] h-[34px] grid place-items-center rounded-[7px] transition-colors ${
-              isMuted
-                ? "bg-bg-2 text-status-error"
-                : "bg-bg-2 text-fg-2 hover:text-fg hover:bg-bg-3"
-            }`)}>
-            {isMuted ? <VolumeX size={16} /> : <PreviewTransportIcon name="volume" size={16} strokeWidth={1.8} />}
-          </ShadcnButton>
-
-          <ShadcnButton variant="ghost" size="icon-sm" data-preview-fullscreen aria-pressed={isFullscreen} onClick={handleFullscreen} type="button" aria-label={isFullscreen ? t("Exit Full Screen") : t("Full Screen")} title={isFullscreen ? t("Exit Full Screen") : t("Full Screen")} className={cn("inline-flex shrink-0 items-center justify-center rounded-[7px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50", "h-7 w-7", "bg-transparent text-fg-muted hover:bg-bg-2 hover:text-fg", `w-[34px] h-[34px] grid place-items-center rounded-[7px] transition-colors ${
-              isFullscreen
-                ? "bg-accent-soft text-accent"
-                : "bg-bg-2 text-fg-2 hover:text-fg hover:bg-bg-3"
-            }`)}>
-            {<PreviewTransportIcon name="fullscreen" size={16} strokeWidth={1.8} />}
-          </ShadcnButton>
+          <ClipTooltip label={t("Loop {0} to {1} • I: mark start • O: mark end • Shift+L: toggle", [formatFrameTimecode(previewLoopRange?.start ?? 0, settings.frameRate), formatFrameTimecode(previewLoopRange?.end ?? 0, settings.frameRate)])} side="top" disabled={actualEndTime <= 0 || exportState.isExporting}>
+            <ShadcnButton variant="ghost" size="icon-sm" data-clip-pro-only="true" data-tooltip={loopEnabled ? t("Disable preview loop") : t("Enable preview loop")} aria-pressed={loopEnabled} onClick={handleToggleLoop} type="button" aria-label={loopEnabled ? t("Disable preview loop") : t("Enable preview loop")} disabled={(actualEndTime <= 0 || exportState.isExporting)} className={cn("inline-flex shrink-0 items-center justify-center rounded-[7px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50", "h-7 w-7", "bg-transparent text-fg-muted hover:bg-bg-2 hover:text-fg", `w-[34px] h-[34px] grid place-items-center rounded-[7px] transition-colors ${loopEnabled ? "bg-accent/15 text-accent" : "bg-bg-2 text-fg-2 hover:bg-bg-3 hover:text-fg"}`)}>
+              {<PreviewTransportIcon name="loop" size={16} strokeWidth={1.8} />}
+            </ShadcnButton>
+          </ClipTooltip>
+          <ClipTooltip label={isMuted ? t("Unmute") : t("Mute")} side="top">
+            <ShadcnButton variant="ghost" size="icon-sm" onClick={() => setIsMuted(!userMuted)} type="button" data-preview-muted={isMuted} data-tooltip={isMuted ? t("Unmute") : t("Mute")} aria-label={isMuted ? t("Unmute") : t("Mute")} className={cn("inline-flex shrink-0 items-center justify-center rounded-[7px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50", "h-7 w-7", "bg-transparent text-fg-muted hover:bg-bg-2 hover:text-fg", `w-[34px] h-[34px] grid place-items-center rounded-[7px] transition-colors ${
+                isMuted
+                  ? "bg-bg-2 text-status-error"
+                  : "bg-bg-2 text-fg-2 hover:text-fg hover:bg-bg-3"
+              }`)}>
+              {isMuted ? <VolumeX size={16} /> : <PreviewTransportIcon name="volume" size={16} strokeWidth={1.8} />}
+            </ShadcnButton>
+          </ClipTooltip>
+          <ClipTooltip label={isFullscreen ? t("Exit Full Screen") : t("Full Screen")} side="top">
+            <ShadcnButton variant="ghost" size="icon-sm" data-preview-fullscreen aria-pressed={isFullscreen} onClick={handleFullscreen} type="button" data-tooltip={isFullscreen ? t("Exit Full Screen") : t("Full Screen")} aria-label={isFullscreen ? t("Exit Full Screen") : t("Full Screen")} className={cn("inline-flex shrink-0 items-center justify-center rounded-[7px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50", "h-7 w-7", "bg-transparent text-fg-muted hover:bg-bg-2 hover:text-fg", `w-[34px] h-[34px] grid place-items-center rounded-[7px] transition-colors ${
+                isFullscreen
+                  ? "bg-accent-soft text-accent"
+                  : "bg-bg-2 text-fg-2 hover:text-fg hover:bg-bg-3"
+              }`)}>
+              {<PreviewTransportIcon name="fullscreen" size={16} strokeWidth={1.8} />}
+            </ShadcnButton>
+          </ClipTooltip>
 
         </div>
         </div>
