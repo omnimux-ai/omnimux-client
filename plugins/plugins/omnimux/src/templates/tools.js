@@ -50,6 +50,7 @@ export function queryCreativeTemplates({
   platform,
   query,
   limit = 10,
+  includeZhSummary = false,
 } = {}) {
   const catFilter = category ? String(category).toLowerCase().trim() : '';
   const platFilter = platform ? String(platform).toLowerCase().trim() : '';
@@ -107,11 +108,11 @@ export function queryCreativeTemplates({
       hasWorkflow: Boolean(item.workflow || item.manifest),
       promptSummary: summarizeText(item.prompt || item.descEn || item.descZh || item.description || '', 160),
     };
-    if (item.promptZh) {
+    if (includeZhSummary && item.promptZh) {
       summary.promptZhSummary = summarizeText(item.promptZh, 160);
     }
     const desc = item.descZh || item.descEn || item.description || '';
-    if (desc) {
+    if (includeZhSummary && desc) {
       summary.description = summarizeText(desc, 160);
     }
     if (item.workflow) {

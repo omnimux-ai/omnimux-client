@@ -148,7 +148,9 @@ test('queryCreativeTemplates: 双语索引 promptZh/descZh、详情字段与零�
   // Matches Chinese promptZh on pippit template whose English prompt says "Hydra Mist Face Spray"
   const sprayRes = queryCreativeTemplates({ query: '护肤喷雾开场', limit: 10 });
   assert.ok(sprayRes.total > 0, '应通过中文双语检索命中开场喷雾模板');
-  assert.ok(sprayRes.items[0].promptZhSummary, '摘要应包含 promptZhSummary');
+  assert.equal(Object.hasOwn(sprayRes.items[0], 'promptZhSummary'), false, '默认摘要合同不额外扩展字段');
+  const sprayWithZh = queryCreativeTemplates({ query: '护肤喷雾开场', limit: 10, includeZhSummary: true });
+  assert.ok(sprayWithZh.items[0].promptZhSummary, 'includeZhSummary=true 时应包含 promptZhSummary');
 
   // Matches featured app via descZh/titleEn/bilingual synonyms
   const saasRes = queryCreativeTemplates({ query: 'SaaS软件录屏演示', limit: 10 });

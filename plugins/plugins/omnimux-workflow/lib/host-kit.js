@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: 6b96fd3826976feaa9783e50664c5df1786d6f394af71e0e462e1fb4117e7fec
+// Generated from @omnimux/host-kit; source-sha256: 5ccd9da7994d5e52ec5c81c0781e12a9578cff4f899a2fd300022837ce3ac39c
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -2297,9 +2297,9 @@ function escapeRegex(value) {
 function isShortAsciiTerm(term) {
   return !CJK_RE.test(term) && term.length <= 3 && /^[a-z0-9-]+$/.test(term);
 }
-function matchesTermInText(text, term, { allowSingleCharSubstring = false, exactWord = false } = {}) {
+function matchesTermInText(text, term, { allowShortSubstring = false, exactWord = false } = {}) {
   if (!text || !term) return false;
-  if (allowSingleCharSubstring && term.length === 1) {
+  if (allowShortSubstring && term.length <= 2 && !CJK_RE.test(term)) {
     return text.includes(term);
   }
   if (isShortAsciiTerm(term)) {
@@ -2455,10 +2455,10 @@ function scoreCatalogItem(fields, parsedOrRaw) {
   }
   let score = 0;
   const matchedTerms = [];
-  const singleChar = parsed.normalized.length === 1;
+  const shortDirectAscii = parsed.normalized.length <= 2 && !CJK_RE.test(parsed.normalized);
   let maxPhraseBonus = 0;
   for (const field of normalizedFields) {
-    if (matchesTermInText(field.text, parsed.normalized, { allowSingleCharSubstring: singleChar })) {
+    if (matchesTermInText(field.text, parsed.normalized, { allowShortSubstring: shortDirectAscii })) {
       const bonus = 12 * field.weight;
       if (bonus > maxPhraseBonus) maxPhraseBonus = bonus;
     }
@@ -2480,7 +2480,7 @@ function scoreCatalogItem(fields, parsedOrRaw) {
     let matchedDirect = false;
     let matchedLabel = "";
     for (const field of normalizedFields) {
-      if (matchesTermInText(field.text, group.term, { allowSingleCharSubstring: singleChar })) {
+      if (matchesTermInText(field.text, group.term, { allowShortSubstring: shortDirectAscii })) {
         const directScore = 4 * field.weight * termWeight;
         if (directScore > bestGroupScore) {
           bestGroupScore = directScore;

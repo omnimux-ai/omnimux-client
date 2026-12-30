@@ -400,6 +400,7 @@ export async function searchUnifiedCatalog(ctx, args = {}, exec = {}) {
             category: filters.templateCategory,
             query: filters.templateQuery || undefined,
             limit,
+            includeZhSummary: true,
           })
           return {
             scope,

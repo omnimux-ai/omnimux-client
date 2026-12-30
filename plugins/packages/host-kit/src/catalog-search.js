@@ -92,9 +92,9 @@ function isShortAsciiTerm(term) {
   return !CJK_RE.test(term) && term.length <= 3 && /^[a-z0-9-]+$/.test(term)
 }
 
-function matchesTermInText(text, term, { allowSingleCharSubstring = false, exactWord = false } = {}) {
+function matchesTermInText(text, term, { allowShortSubstring = false, exactWord = false } = {}) {
   if (!text || !term) return false
-  if (allowSingleCharSubstring && term.length === 1) {
+  if (allowShortSubstring && term.length <= 2 && !CJK_RE.test(term)) {
     return text.includes(term)
   }
   if (isShortAsciiTerm(term)) {
@@ -312,12 +312,12 @@ export function scoreCatalogItem(fields, parsedOrRaw) {
   let score = 0
   const matchedTerms = []
 
-  const singleChar = parsed.normalized.length === 1
+  const shortDirectAscii = parsed.normalized.length <= 2 && !CJK_RE.test(parsed.normalized)
 
   // 1. Exact full-phrase match bonus (highest signal).
   let maxPhraseBonus = 0
   for (const field of normalizedFields) {
-    if (matchesTermInText(field.text, parsed.normalized, { allowSingleCharSubstring: singleChar })) {
+    if (matchesTermInText(field.text, parsed.normalized, { allowShortSubstring: shortDirectAscii })) {
       const bonus = 12 * field.weight
       if (bonus > maxPhraseBonus) maxPhraseBonus = bonus
     }
@@ -344,7 +344,7 @@ export function scoreCatalogItem(fields, parsedOrRaw) {
     let matchedLabel = ''
 
     for (const field of normalizedFields) {
-      if (matchesTermInText(field.text, group.term, { allowSingleCharSubstring: singleChar })) {
+      if (matchesTermInText(field.text, group.term, { allowShortSubstring: shortDirectAscii })) {
         const directScore = 4 * field.weight * termWeight
         if (directScore > bestGroupScore) {
           bestGroupScore = directScore
