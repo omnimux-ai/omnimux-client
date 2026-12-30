@@ -6,7 +6,7 @@
  * 拿不到 owned 清单时的显式跳过、profile 缺失/非法。
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -157,7 +157,20 @@ test('resolveTargetApp 只映射受管的 .omnimux-dev / .omnimux，不再推导
   try {
     assert.equal(resolveTargetApp(join(homedir(), '.omnimux-dev', 'profiles', 'omnimux')), '/Applications/OmniMux Dev.app')
     assert.equal(resolveTargetApp(join(homedir(), '.omnimux', 'profiles', 'omnimux')), '/Applications/OmniMux.app')
+    assert.equal(resolveTargetApp(join(homedir(), '.omnimux', 'profiles', 'desktop')), '/Applications/OmniMux.app')
+    assert.equal(resolveTargetApp(join(tmpdir(), 'fixture', '.omnimux', 'profiles', 'desktop')), '/Applications/OmniMux.app')
+    assert.equal(resolveTargetApp(join(tmpdir(), 'fixture', '.omnimux-dev', 'profiles', 'desktop')), '/Applications/OmniMux Dev.app')
     assert.equal(resolveTargetApp(join(homedir(), '.dsh', 'profiles', 'omnimux')), null)
+    const aliasRoot = mkdtempSync(join(tmpdir(), 'profile-alias-'))
+    try {
+      const realProd = join(aliasRoot, '.omnimux')
+      mkdirSync(join(realProd, 'profiles', 'desktop'), { recursive: true })
+      const aliasHome = join(aliasRoot, 'prod-alias')
+      symlinkSync(realProd, aliasHome, 'dir')
+      assert.equal(resolveTargetApp(join(aliasHome, 'profiles', 'desktop')), '/Applications/OmniMux.app')
+    } finally {
+      rmSync(aliasRoot, { recursive: true, force: true })
+    }
   } finally {
     if (previousEnv !== undefined) process.env.OMNIMUX_PREFLIGHT_TARGET_APP = previousEnv
   }

@@ -64,7 +64,7 @@ function readArchiveBytes(asarPath) {
 }
 
 const HOST_PACKAGE_PREFIX = '@deepseek-ai/';
-// 两个受管物化目标 home（`<home>/profiles/omnimux`）各自的宿主 App：
+// 两个受管物化目标 home（`<home>/profiles/<active>`）各自的宿主 App：
 // Dev → OmniMux Dev.app、Prod → OmniMux.app。
 const TARGET_APP_BY_HOME_NAME = new Map([
   ['.omnimux-dev', '/Applications/OmniMux Dev.app'],
