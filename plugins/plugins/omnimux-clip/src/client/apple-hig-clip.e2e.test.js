@@ -298,6 +298,7 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
         const summary = root.querySelector('.workspace-timeline-summary')
         const exportBtn = root.querySelector('.workspace-export')
         const exportRect = exportBtn.getBoundingClientRect()
+        const exportLabelW = exportBtn.querySelector('.workspace-export-label')?.getBoundingClientRect().width ?? 0
         const aiEditBtn = root.querySelector('.omnimux-clip-ai-edit')
         const aiEditRect = aiEditBtn ? aiEditBtn.getBoundingClientRect() : { width: 0, height: 0 }
         const recipeBtn = root.querySelector('.omnimux-clip-export-recipe')
@@ -355,6 +356,7 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
           rangeBtnOverflow: rangeBtn.scrollWidth > rangeBtn.clientWidth + 1,
           zoomWidth: zoom.getBoundingClientRect().width,
           exportW: exportRect.width,
+          exportLabelW,
           exportH: exportRect.height,
           exportRadius: getComputedStyle(exportBtn).borderRadius,
           modeH: modeToggle.getBoundingClientRect().height,
@@ -426,7 +428,7 @@ test('E2E: built bundle apple-hig.css keeps dock, In/Out rows, zoom slider, topb
     assert.notEqual(m.drawerDisplay, 'none', `${key} must keep drawer toggle visible`)
     assert.ok(m.aiEditW > 56, `${key} AI edit must show text label in fullscreen, got ${m.aiEditW}px`)
     assert.ok(m.exportRecipeW > 56, `${key} export recipe must show text label in fullscreen, got ${m.exportRecipeW}px`)
-    assert.ok(m.exportW > 40, `${key} export button must show text label in fullscreen, got ${m.exportW}px`)
+    assert.ok(m.exportLabelW > 10 && m.exportW > 32, `${key} export button must show text label in fullscreen, got width=${m.exportW}px label=${m.exportLabelW}px`)
     assert.ok(m.savedW > 40, `${key} saved status must show text label in fullscreen, got ${m.savedW}px`)
     assert.ok(m.trackTriggerW > 40, `${key} track trigger must show text label in fullscreen, got ${m.trackTriggerW}px`)
   }
