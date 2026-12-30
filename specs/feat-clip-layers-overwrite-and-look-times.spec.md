@@ -73,3 +73,7 @@
   - 原断言：`assert.deepEqual(b2.results[0], ...)` 期望 `set_transform` 回执不包含 `coordinateSpace` 字段。
   - 变更理由：本 PR 显式向 `set_transform`、`add_text` 与 `add_solid` 回执补充 `coordinateSpace`（媒体为 `center-px-offset`，文字/图形为 `normalized-0-1`），消除双坐标系盲猜。
   - 新期望证据：该用例更新为校验 `coordinateSpace: 'center-px-offset'`，并在 `plugins/plugins/omnimux-clip/src/timeline/layersAndOverwrite.test.js` 校验文字与纯色层返回 `normalized-0-1` 及媒体返回 `center-px-offset`。
+- `plugins/plugins/omnimux-clip/src/session-isolation.test.js` :: `tools & broker: background autoOpen fails fast on queued open and distinguishes conversation-inactive EDITOR_OFFLINE`
+  - 原断言：在另一会话持活窗口且未传 `autoOpen` 时，调用 `clip_snapshot({ projectId: createdB.projectId, times: [0] })` 期望抛出 `EDITOR_OFFLINE`（`reason: 'conversation-inactive'`）。
+  - 变更理由：主干合并 #1580 后，带 `projectId` 的 `clip_snapshot` 按设计启用无头渲染回退（不再走纯实时 `EDITOR_OFFLINE` 分支），导致与 #1574 合入的旧断言在主干冲突。
+  - 新期望证据：该用例改为对纯实时入口（省略 `projectId` 的 `clip_snapshot({ times: [0] })`，覆盖后台会话 `conversation-inactive`、无视口活跃窗口与全部断连三个分支，以及省略 `autoOpen` 的 `clip_export({ projectId, confirm: true })`）断言 `EDITOR_OFFLINE` 并保持 `exportBegins === 0`，同时保留带过期 `windowInstanceId` 仍走实时拒止。
