@@ -372,11 +372,7 @@ export function apply(ctx) {
       icon: renderWorkflowIcon,
       order: 6,
       hidden: false,
-      single: false,
-      dedupeKey: (tab) => {
-        const appId = tab?.meta?.appId
-        return typeof appId === 'string' && appId ? `app:${appId}` : undefined
-      },
+      single: true,
       component: (props) => createElement(LazyAppTab, {
         ...props,
         t,

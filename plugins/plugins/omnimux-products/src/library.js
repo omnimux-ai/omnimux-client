@@ -1620,14 +1620,48 @@ export function createLibraryStore(opts = {}) {
     return changed
   }
 
+  function getRaw(idOrHandle) {
+    const { key, fromVirtualRef } = normalizeProductLookupKey(idOrHandle)
+    const found = state.products.find((product) => (
+      product.id === key
+      || product.handle === key
+      || (fromVirtualRef && product.name === key)
+    ))
+    return found ? structuredClone(found) : null
+  }
+
+  function restoreRecord(record) {
+    if (!record || typeof record !== 'object' || typeof record.id !== 'string' || !record.id.trim()) {
+      throw new ProductsError('invalid-record', 'invalid product record for restore')
+    }
+    const existingById = state.products.find((product) => product.id === record.id)
+    if (existingById) return viewOf(existingById, fs, getAssetLibrary)
+    const hydrated = hydrateProduct(structuredClone(record))
+    const baseHandle = str(hydrated.handle || hydrated.name).trim() || hydrated.id
+    let candidateHandle = baseHandle
+    let suffix = 2
+    while (state.products.some((product) => product.handle === candidateHandle)) {
+      candidateHandle = `${baseHandle} (${suffix})`
+      suffix += 1
+    }
+    hydrated.handle = candidateHandle
+    hydrated.updated_at = new Date().toISOString()
+    state.products.push(hydrated)
+    state.revision += 1
+    persist()
+    return viewOf(hydrated, fs, getAssetLibrary)
+  }
+
   return {
     list,
     get,
+    getRaw,
     getForEdit,
     getView,
     add,
     update,
     remove,
+    restoreRecord,
     revision,
     resolvePreview,
     listMediaEntries,

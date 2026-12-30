@@ -135,21 +135,21 @@ export function createWorkflowPageTool(deps: WorkflowAgentDeps): AgentToolSpec {
   return {
     name: 'workflow_page',
     description:
-      'Manage per-session creation pages inside the current project without affecting other sessions: list, current, switch, create, or rename. Shows soft occupancy (otherSessionIds). Background switches persist silently and never steal foreground focus.',
+      'Manage per-session creation pages in the current project: list, current, switch, create, rename, delete (moves to Trash; requires confirm:true). Exposes otherSessionIds; background switches never steal focus.',
     parameters: objectParams({
       action: {
         type: 'string',
-        enum: ['list', 'current', 'switch', 'create', 'rename'],
+        enum: ['list', 'current', 'switch', 'create', 'rename', 'delete'],
         required: true,
         description: 'Page operation',
       },
       page_id: {
         type: 'string',
-        description: 'Target page id (switch/rename)',
+        description: 'Target page id',
       },
       workspace_id: {
         type: 'string',
-        description: 'Target canvas workspace id (switch/rename)',
+        description: 'Target canvas workspace id',
       },
       title: {
         type: 'string',
@@ -157,22 +157,26 @@ export function createWorkflowPageTool(deps: WorkflowAgentDeps): AgentToolSpec {
       },
       bind: {
         type: 'boolean',
-        description: 'Bind created page to this session (default true)',
+        description: 'Bind created page (default true)',
       },
       open_canvas: {
         type: 'boolean',
-        description: 'Open or queue canvas tab for this session (default true for switch/create)',
+        description: 'Open canvas tab (default true)',
+      },
+      confirm: {
+        type: 'boolean',
+        description: 'Required true for delete',
       },
       max_parallel: {
         type: 'integer',
-        description: 'Optional parallel node limit on create (1-16)',
+        description: 'Parallel node limit on create (1-16)',
       },
     }),
     output: jsonOut,
     async execute(args, exec?: unknown) {
       const action = readString(args, 'action');
-      if (!action || !['list', 'current', 'switch', 'create', 'rename'].includes(action)) {
-        return errorBody('invalid-args', 'action must be list | current | switch | create | rename');
+      if (!action || !['list', 'current', 'switch', 'create', 'rename', 'delete'].includes(action)) {
+        return errorBody('invalid-args', 'action must be list | current | switch | create | rename | delete');
       }
       const sessionContext = extractSessionContext(exec);
       const sessionId = sessionContext.sessionId;
@@ -422,6 +426,114 @@ export function createWorkflowPageTool(deps: WorkflowAgentDeps): AgentToolSpec {
             otherSessionCount: 0,
           },
           boundToSession: Boolean(binding),
+        };
+      }
+
+      if (action === 'delete') {
+        if (args.confirm !== true) {
+          return errorBody('confirmation-required', 'workflow_page delete requires confirm: true');
+        }
+        if (!project || !deps.projectStore) {
+          return errorBody('no-current-workspace', 'delete requires a project for this session');
+        }
+        const pages = project.pages || [];
+        let targetPage = pageIdArg
+          ? pages.find((p) => p.id === pageIdArg)
+          : (workspaceIdArg ? pages.find((p) => p.canvasWorkspaceId === workspaceIdArg) : undefined);
+        if (!pageIdArg && !workspaceIdArg) {
+          targetPage = resolveCurrentPage(deps, project, sessionId).page ?? undefined;
+        }
+        if (!targetPage) {
+          if (workspaceIdArg && !pageIdArg) {
+            return errorBody(
+              'outside-project-boundary',
+              `workspace "${workspaceIdArg}" does not belong to current project "${project.title}"`,
+            );
+          }
+          return errorBody('page-not-found', `page "${pageIdArg || workspaceIdArg || ''}" not found in project "${project.title}"`);
+        }
+        if (workspaceIdArg && targetPage.canvasWorkspaceId !== workspaceIdArg) {
+          return errorBody(
+            'outside-project-boundary',
+            `workspace "${workspaceIdArg}" does not match page "${targetPage.id}"`,
+          );
+        }
+        if (pages.length <= 1) {
+          return errorBody('cannot-delete-last-page', '项目至少需要保留一个创作页');
+        }
+        let canvasSnapshot = null;
+        try {
+          canvasSnapshot = deps.store.get(targetPage.canvasWorkspaceId);
+        } catch {
+          canvasSnapshot = null;
+        }
+        const trash = deps.getAssetTrash?.();
+        let trashedId: string | null = null;
+        if (trash && typeof trash.moveToTrash === 'function') {
+          try {
+            const moved = await trash.moveToTrash({
+              kind: 'creation_page',
+              sourcePlugin: 'omnimux-workflow',
+              originalId: targetPage.id,
+              title: targetPage.title,
+              subtitle: project.title,
+              category: 'creation_page',
+              payload: {
+                projectId: project.id,
+                projectPath: project.path,
+                page: targetPage,
+                canvasSnapshot,
+              },
+            });
+            trashedId = moved?.item?.id ?? null;
+          } catch (err) {
+            return errorBody('trash-failed', err instanceof Error ? err.message : String(err));
+          }
+        }
+        const updated = deps.projectStore.removePage(project.id, targetPage.id);
+        try {
+          deps.store.removeFromProject(project.path, targetPage.canvasWorkspaceId);
+        } catch (removeError) {
+          console.debug('[omnimux-workflow] deleted page project canvas cleanup warning:', removeError instanceof Error ? removeError.message : String(removeError));
+        }
+        try {
+          deps.store.remove(targetPage.canvasWorkspaceId);
+        } catch (removeError) {
+          console.debug('[omnimux-workflow] deleted page canvas cleanup warning:', removeError instanceof Error ? removeError.message : String(removeError));
+        }
+        deps.sessionPageStore?.removeByCanvasWorkspaceId(targetPage.canvasWorkspaceId);
+        const nextPage = updated.pages.find((p) => p.id === updated.activePageId) ?? updated.pages[0] ?? null;
+        if (sessionId && isValidSessionBindingId(sessionId) && nextPage && deps.sessionPageStore && !deps.sessionPageStore.get(sessionId)) {
+          const binding = deps.sessionPageStore.set({
+            sessionId,
+            projectId: updated.id,
+            projectPath: updated.path,
+            pageId: nextPage.id,
+            canvasWorkspaceId: nextPage.canvasWorkspaceId,
+          });
+          emitPageChanged(deps, {
+            sessionId,
+            projectId: updated.id,
+            projectPath: updated.path,
+            pageId: nextPage.id,
+            pageTitle: nextPage.title,
+            canvasWorkspaceId: nextPage.canvasWorkspaceId,
+            openCanvas,
+            source: 'agent',
+            updatedAt: binding.updatedAt,
+          });
+        }
+        return {
+          ok: true,
+          action: 'delete',
+          trashedId,
+          project: { id: updated.id, title: updated.title },
+          deletedPage: {
+            pageId: targetPage.id,
+            title: targetPage.title,
+            workspaceId: targetPage.canvasWorkspaceId,
+          },
+          nextPage: nextPage ? formatPageEntry(deps, nextPage, nextPage.canvasWorkspaceId, sessionId) : null,
         };
       }
 

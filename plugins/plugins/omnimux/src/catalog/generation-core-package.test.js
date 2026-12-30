@@ -14,7 +14,7 @@ const hub = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const root = resolve(hub, '../..')
 const core = join(root, 'packages/generation-capabilities')
 const scope = join(root, '.tmp/3267-implementation')
-const sources = ['package.json', 'src/assets.js', 'src/candidate.js', 'src/codes.js', 'src/index.js', 'src/parameters.js', 'src/units.js', 'types/index.d.ts']
+const sources = ['package.json', 'src/assets.js', 'src/candidate.js', 'src/codes.js', 'src/index.js', 'src/parameters.js', 'src/projection.js', 'src/units.js', 'types/index.d.ts']
 const facades = ['src/catalog/contract/units.js', 'src/catalog/contract/submit-guard/codes.js', 'src/catalog/contract/submit-guard/slots.js']
 const candidatePackScript = `const c = {operation:{id:'op',inputs:[]},parameters:{n:{type:'number',options:[5]}},constraints:{},knownOperationIds:['op'],currentEligibility:'eligible'}; const s = {assets:[],logicalParameters:{n:5},parameterSources:{n:{source:'explicit',value:5}},parameterAuthority:'resolved'}; const ready = core.evaluateCandidateRequest(c,s); if (ready.status!=='ready' || ready.effectiveParameters.n!==5) throw new Error('packed candidate positive'); const rejected = core.evaluateCandidateRequest({...c,constraints:{parameters:{n:{fixed:15}}}},s); if(rejected.status!=='rejected' || rejected.assignment!==undefined) throw new Error('packed candidate negative');`
 const sha = (text) => createHash('sha256').update(text).digest('hex')
@@ -117,7 +117,7 @@ test('pure shared source and neutral/browser bundle have no runtime dependency o
   assert.equal(pkg.sideEffects, false)
   assert.deepEqual(pkg.dependencies ?? {}, {})
   assert.deepEqual(pkg.peerDependencies ?? {}, {})
-  assert.deepEqual(readdirSync(join(core, 'src')).sort(), ['assets.js', 'candidate.js', 'codes.js', 'index.js', 'parameters.js', 'units.js'])
+  assert.deepEqual(readdirSync(join(core, 'src')).sort(), ['assets.js', 'candidate.js', 'codes.js', 'index.js', 'parameters.js', 'projection.js', 'units.js'])
   for (const file of sources.filter((file) => file.endsWith('.js'))) assertPure(readFileSync(join(core, file), 'utf8'), file, true)
   for (const platform of ['neutral', 'browser']) {
     const result = await esbuild.build({ absWorkingDir: core, entryPoints: ['src/index.js'], bundle: true, platform, format: 'esm', write: false, metafile: true })

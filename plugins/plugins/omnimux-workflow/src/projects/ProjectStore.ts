@@ -95,8 +95,10 @@ export interface ProjectStore {
   findByCanvasWorkspaceId(workspaceId: string): ProjectRecord | null;
   addPage(projectId: string, pageTitle: string, opts?: { canvasWorkspaceId?: string; loadMemory?: boolean; activate?: boolean }): ProjectRecord;
   removePage(projectId: string, pageId: string): ProjectRecord;
+  restorePage(projectId: string, page: ProjectPage): ProjectRecord;
   renamePage(projectId: string, pageId: string, title: string): ProjectRecord;
   setActivePage(projectId: string, pageId: string): ProjectRecord;
+  restoreProject(input: { record: ProjectRecord; wasExternal?: boolean }): ProjectRecord;
   /**
    * 摘除元数据，保留用户文件夹与画布/资产（默认）；
    * `purge: true`（删除项目）再删 `.omnimux/canvases/` 与 `assets.json`，用户自有文件仍保留。
@@ -945,6 +947,12 @@ export function createProjectStore(opts: {
       const current = requireProject(projectId);
       const repaired = repairProjectRecord({ ...current.project, path: current.dir });
       const existingPages = repaired.pages ?? [];
+      if (!existingPages.some((p) => p.id === pageId)) {
+        throw new ProjectStoreError('page-not-found', `page ${pageId} not found in project ${projectId}`);
+      }
+      if (existingPages.length <= 1) {
+        throw new ProjectStoreError('cannot-delete-last-page', '项目至少需要保留一个创作页');
+      }
       const nextPages = existingPages.filter((p) => p.id !== pageId);
       const nextActiveId =
         repaired.activePageId === pageId
@@ -959,6 +967,87 @@ export function createProjectStore(opts: {
       };
       const persisted = persistProject(repaired.path, next);
       return repairProjectRecord(persisted);
+    },
+
+    restorePage(projectId: string, page: ProjectPage): ProjectRecord {
+      const current = requireProject(projectId);
+      const repaired = repairProjectRecord({ ...current.project, path: current.dir });
+      const existingPages = repaired.pages ?? [];
+      const wsId = typeof page?.canvasWorkspaceId === 'string' ? page.canvasWorkspaceId.trim() : '';
+      if (!page?.id || !/^ws_[a-zA-Z0-9_-]{1,128}$/.test(wsId)) {
+        throw new ProjectStoreError('invalid-id', 'invalid page id or canvasWorkspaceId for restore');
+      }
+      const alreadyExists = existingPages.some(
+        (p) => (p.id === page.id && p.canvasWorkspaceId === wsId) || p.canvasWorkspaceId === wsId,
+      );
+      if (alreadyExists) return repaired;
+      const nextPageId = existingPages.some((p) => p.id === page.id)
+        ? `page_${randomUUID().replace(/-/g, '').slice(0, 12)}`
+        : page.id;
+      const now = new Date().toISOString();
+      const restoredPage: ProjectPage = {
+        ...page,
+        id: nextPageId,
+        title: validateTitle(page.title || '创作页'),
+        canvasWorkspaceId: wsId,
+        createdAt: page.createdAt || now,
+        updatedAt: now,
+      };
+      const nextPages = [...existingPages, restoredPage];
+      const nextActiveId = repaired.activePageId && nextPages.some((p) => p.id === repaired.activePageId)
+        ? repaired.activePageId
+        : restoredPage.id;
+      const { path: _path, ...projectData } = repaired;
+      const next: Project = {
+        ...projectData,
+        pages: nextPages,
+        activePageId: nextActiveId,
+        updatedAt: now,
+      };
+      return repairProjectRecord(persistProject(repaired.path, next));
+    },
+
+    restoreProject(input: { record: ProjectRecord; wasExternal?: boolean }): ProjectRecord {
+      const rawRecord = input?.record;
+      const projectRoot = typeof rawRecord?.path === 'string' ? rawRecord.path.trim() : '';
+      if (!projectRoot || !isProjectId(rawRecord?.id ?? '')) {
+        throw new ProjectStoreError('invalid-id', 'invalid project record for restore');
+      }
+      const resolvedRoot = resolve(projectRoot);
+      const resolvedLibrary = resolve(libraryRoot);
+      if (resolvedRoot === resolvedLibrary) {
+        throw new ProjectStoreError('path-denied', 'project root cannot equal library root');
+      }
+      const insideLib = isInsideDir(resolvedRoot, resolvedLibrary);
+      if (insideLib && !input.wasExternal) {
+        assertProjectInsideLibrary(resolvedRoot, resolvedLibrary);
+        assertProjectWriteSafe(resolvedRoot, resolvedLibrary);
+      }
+      if (!existsSync(resolvedRoot)) {
+        if (insideLib && !input.wasExternal) {
+          mkdirSync(resolvedRoot, { recursive: true });
+        } else {
+          throw new ProjectStoreError('project-root-missing', '原项目文件夹不存在，无法还原');
+        }
+      }
+      const paths = resolveProjectPaths(resolvedRoot);
+      if (existsSync(paths.projectFile)) {
+        const existing = lookupByRoot(paths.projectRoot);
+        if (existing && existing.id === rawRecord.id) return existing;
+        throw new ProjectStoreError('project-exists', '原位置已存在其他项目，无法覆盖还原');
+      }
+      const { path: _path, ...candidate } = rawRecord;
+      const parsed = parseProject(candidate);
+      if (!parsed) {
+        throw new ProjectStoreError('project-record-invalid', '项目垃圾箱档案损坏，无法还原');
+      }
+      if (input.wasExternal || !insideLib) {
+        registerExternalProjectDir(paths.projectRoot);
+      }
+      return repairProjectRecord(persistProject(paths.projectRoot, {
+        ...parsed,
+        updatedAt: new Date().toISOString(),
+      }));
     },
 
     renamePage(projectId: string, pageId: string, title: string): ProjectRecord {

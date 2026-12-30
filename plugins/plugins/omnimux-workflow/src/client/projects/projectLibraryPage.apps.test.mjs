@@ -101,7 +101,7 @@ const appRow = (appId, name, createdAt, binding = {}) => ({
   workflowBinding: { workspaceId: `ws_${appId}`, nodes: [], edges: [], ...binding },
 })
 
-async function mountPage({ sidebar = null, t = (key) => zh[key] || key, projects = [] } = {}) {
+async function mountPage({ sidebar = null, openTabs, t = (key) => zh[key] || key, projects = [] } = {}) {
   const { JSDOM } = require('jsdom')
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' })
   const restoreDom = installPrimitiveDom(dom.window)
@@ -116,6 +116,19 @@ async function mountPage({ sidebar = null, t = (key) => zh[key] || key, projects
   defineGlobal('MouseEvent', dom.window.MouseEvent)
   defineGlobal('KeyboardEvent', dom.window.KeyboardEvent)
   defineGlobal('PointerEvent', dom.window.PointerEvent || dom.window.MouseEvent)
+  const prevFetch = globalThis.fetch
+  const trashPosts = []
+  defineGlobal('fetch', async (url, init) => {
+    if (String(url) === '/omnimux/trash/items' && init?.method === 'POST') {
+      trashPosts.push(JSON.parse(String(init.body || '{}')))
+      if (typeof globalThis.__testTrashResponse === 'function') {
+        return globalThis.__testTrashResponse(url, init)
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, item: { id: 'tr_test00001' } }) }
+    }
+    if (typeof prevFetch === 'function') return prevFetch(url, init)
+    return { ok: false, status: 404, json: async () => ({}) }
+  })
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   if (typeof globalThis.IntersectionObserver === 'undefined') {
     globalThis.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} }
@@ -124,7 +137,7 @@ async function mountPage({ sidebar = null, t = (key) => zh[key] || key, projects
   const nativeSidebarRight = sidebar
     ? {
       mounted: { getSnapshot: () => sidebar.getSnapshot?.()?.sessionId || 'sess-1', subscribe: () => () => {} },
-      openTabs: { getSnapshot: () => [{ sessionId: sidebar.getSnapshot?.()?.sessionId || 'sess-1', tabId: 'native-app-tab-1', kind: 'omnimux-workflow:app' }] },
+      openTabs: { getSnapshot: () => (openTabs !== undefined ? openTabs : [{ sessionId: sidebar.getSnapshot?.()?.sessionId || 'sess-1', tabId: 'native-app-tab-1', kind: 'omnimux-workflow:app' }]) },
       active: () => undefined,
       isExpanded: () => true,
       openTab: (kind, opts) => sidebar.openTab?.({ type: kind, ...(opts?.params || {}) }, opts?.params?.scope),
@@ -188,6 +201,7 @@ async function mountPage({ sidebar = null, t = (key) => zh[key] || key, projects
     container,
     root,
     setVisible,
+    trashPosts,
     async teardown() {
       await act(async () => root.unmount())
       restoreDom()
@@ -201,6 +215,9 @@ async function mountPage({ sidebar = null, t = (key) => zh[key] || key, projects
       delete globalThis.KeyboardEvent
       delete globalThis.PointerEvent
       delete globalThis.__testProjects
+      delete globalThis.__testTrashResponse
+      if (prevFetch === undefined) delete globalThis.fetch
+      else defineGlobal('fetch', prevFetch)
     },
   }
 }
@@ -317,8 +334,13 @@ test('清单损坏 → 真实空态（不抛异常、不伪造数据）；存储
 
 test('点卡片打开应用标签页，使用 native APP_TAB_ID 与 meta.appId', async () => {
   const opened = []
-  const sidebar = { openTab: (seed, scope) => opened.push({ seed, scope }), closeTab() {} }
-  const page = await mountPage({ sidebar, projects: [{ id: 'proj_1', title: '项目一', path: '/tmp/proj_1', pages: [{ id: 'page_1', title: '创作页 1', canvasWorkspaceId: 'ws_page_1' }] }] })
+  const focused = []
+  const sidebar = {
+    openTab: (seed, scope) => opened.push({ seed, scope }),
+    focus: (id) => focused.push(id),
+    closeTab() {},
+  }
+  const page = await mountPage({ sidebar, openTabs: [], projects: [{ id: 'proj_1', title: '项目一', path: '/tmp/proj_1', pages: [{ id: 'page_1', title: '创作页 1', canvasWorkspaceId: 'ws_page_1' }] }] })
   try {
     seedManifests([appRow('app_marketing', '营销短片', '2026-09-10T00:00:00.000Z')])
     await openAppsTab(page.act, page.container)
@@ -329,6 +351,17 @@ test('点卡片打开应用标签页，使用 native APP_TAB_ID 与 meta.appId',
     assert.equal(opened[0].seed.meta?.appId, 'app_marketing')
     assert.equal(opened[0].seed.title, '营销短片')
   } finally { await page.teardown() }
+
+  // 单页复用：已有打开中的 omnimux-workflow:app 标签时直接聚焦复用，不再新建第 2 个标签。
+  const reused = await mountPage({ sidebar, projects: [{ id: 'proj_1', title: '项目一', path: '/tmp/proj_1', pages: [{ id: 'page_1', title: '创作页 1', canvasWorkspaceId: 'ws_page_1' }] }] })
+  try {
+    seedManifests([appRow('app_marketing', '营销短片', '2026-09-10T00:00:00.000Z')])
+    await openAppsTab(reused.act, reused.container)
+    await reused.act(async () => cardEls(reused.container)[0].click())
+
+    assert.equal(opened.length, 1)
+    assert.deepEqual(focused, ['native-app-tab-1'])
+  } finally { await reused.teardown() }
 })
 
 test('卡片「更多」→ 删除先弹二次确认，取消后记录与卡片都保留', async () => {
@@ -378,8 +411,11 @@ test('确认删除：移除记录、关掉对应应用标签页、列表刷新',
     await page.act(async () => page.container.querySelectorAll('[aria-haspopup="menu"]')[0].click())
     await page.act(async () => menuItems()[1].click())
     await page.act(async () => buttonByText(dialogEl(), '删除').click())
-    await page.act(async () => { await Promise.resolve() })
+    await page.act(async () => { await new Promise((r) => setTimeout(r, 0)) })
 
+    assert.equal(page.trashPosts.length, 1, '删除应用前必须先写入统一垃圾箱')
+    assert.equal(page.trashPosts[0].kind, 'published_app')
+    assert.equal(page.trashPosts[0].originalId, 'app_marketing')
     const left = JSON.parse(realStorage().getItem(MANIFESTS_KEY))
     assert.equal(left.app_marketing, undefined, '确认后目标记录必须被移除')
     assert.ok(left.app_keep, '其他应用必须原样保留')
@@ -388,6 +424,26 @@ test('确认删除：移除记录、关掉对应应用标签页、列表刷新',
   } finally {
     await page.teardown()
   }
+})
+
+test('垃圾箱接口失败时：保留应用卡片与清单，不伪造删除成功', async () => {
+  const closed = []
+  const sidebar = { openTab() {}, closeTab: (id) => closed.push(id) }
+  const page = await mountPage({ sidebar, projects: [{ id: 'proj_1', title: '项目一', path: '/tmp/proj_1', pages: [{ id: 'page_1', title: '创作页 1', canvasWorkspaceId: 'ws_page_1' }] }] })
+  try {
+    seedManifests([appRow('app_marketing', '营销短片', '2026-09-10T00:00:00.000Z')])
+    globalThis.__testTrashResponse = () => ({ ok: false, status: 500, json: async () => ({ ok: false, error: 'internal' }) })
+    await openAppsTab(page.act, page.container)
+    await page.act(async () => page.container.querySelector('[aria-haspopup="menu"]').click())
+    await page.act(async () => menuItems()[1].click())
+    await page.act(async () => buttonByText(dialogEl(), '删除').click())
+    await page.act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+
+    assert.equal(cardEls(page.container).length, 1, '垃圾箱写入失败必须保留卡片')
+    assert.equal(closed.length, 0, '失败不得关闭标签页')
+    assert.match(page.container.textContent, /删除应用失败/)
+    assert.ok(JSON.parse(realStorage().getItem(MANIFESTS_KEY)).app_marketing, '失败不得移除清单记录')
+  } finally { await page.teardown() }
 })
 
 test('删除写盘失败：卡片保留并报错，不伪造成功', async () => {
@@ -409,7 +465,7 @@ test('删除写盘失败：卡片保留并报错，不伪造成功', async () =>
     await page.act(async () => page.container.querySelector('[aria-haspopup="menu"]').click())
     await page.act(async () => menuItems()[1].click())
     await page.act(async () => buttonByText(dialogEl(), '删除').click())
-    await page.act(async () => { await Promise.resolve() })
+    await page.act(async () => { await new Promise((r) => setTimeout(r, 0)) })
 
     assert.equal(cardEls(page.container).length, 1, '写盘失败必须保留卡片')
     assert.equal(closed.length, 0, '失败不得关闭标签页')

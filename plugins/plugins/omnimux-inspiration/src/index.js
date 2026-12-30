@@ -5,6 +5,7 @@ import { basename, extname, join, relative, resolve, sep } from 'node:path'
 import { toSocialPlatformId } from 'dsh-ui-kit/social-platforms'
 import { resolveDshHome, resolveInspirationPaths } from './paths.js'
 import { createLocalStore } from './local-store.js'
+import { moveInspirationToTrash, registerInspirationTrashRestorer, unlinkManagedInspirationFiles } from './trash-vault.js'
 import {
   LOCAL_PREFIX,
   assertLocalWrite,
@@ -542,6 +543,17 @@ export function apply(ctx) {
   if (typeof ctx.inject === 'function') ctx.inject(['mediaResolver'], mountMediaProvider)
   else mountMediaProvider(ctx)
 
+  const mountTrashRestorer = (trashCtx) => {
+    const assetTrash = trashCtx.assetTrash ?? trashCtx.get?.('assetTrash')
+    if (!assetTrash || typeof assetTrash.registerRestorer !== 'function') return
+    const mount = () => registerInspirationTrashRestorer({ assetTrash, store, paths })
+    if (typeof trashCtx.effect === 'function') trashCtx.effect(mount, 'omnimux-inspiration: asset trash restorer')
+    else if (typeof ctx.effect === 'function') ctx.effect(mount, 'omnimux-inspiration: asset trash restorer')
+    else mount()
+  }
+  if (typeof ctx.inject === 'function') ctx.inject(['assetTrash'], mountTrashRestorer)
+  else mountTrashRestorer(ctx)
+
   const resolveSocialData = () => (typeof ctx.get === 'function' ? ctx.get('socialData') : undefined)
   const resolveSocialOps = () => {
     const svc = typeof ctx.get === 'function' ? ctx.get('omnimuxSocial') : undefined
@@ -621,6 +633,7 @@ export function apply(ctx) {
     // Hub capability `inspirationCatalog` owns authenticated reads of cloud catalog
     // rows and media objects when promoting a cloud item into the local vault.
     inspirationCatalog: () => (typeof ctx.get === 'function' ? ctx.get('inspirationCatalog') : undefined),
+    getAssetTrash: () => (typeof ctx.get === 'function' ? ctx.get('assetTrash') : undefined),
   })
 
   if (typeof ctx.effect === 'function') {
@@ -1119,6 +1132,15 @@ export function apply(ctx) {
       }
       const id = typeof safeArgs.id === 'string' ? safeArgs.id.trim() : ''
       if (!id) throw new Error('id is required')
+      const assetTrash = typeof ctx.get === 'function' ? ctx.get('assetTrash') : undefined
+      if (assetTrash && typeof assetTrash.moveToTrash === 'function') {
+        const raw = (store.readAll ? store.readAll() : []).find((item) => item.id === id)
+        if (!raw) throw Object.assign(new Error(`inspiration ${id} not found`), { code: 'not-found', status: 404 })
+        const moved = await moveInspirationToTrash({ assetTrash, item: raw, paths })
+        const removed = await store.delete(id, { skipSystemTrash: true })
+        await unlinkManagedInspirationFiles(moved.managedPaths, paths.mediaDir)
+        return sanitizeLosslessJson({ ok: true, id: removed.id, deleted: true, trashedId: moved.trashedId }, { undefinedProperty: 'null', nullishFallback: {} })
+      }
       const removed = await store.delete(id)
       return sanitizeLosslessJson({ ok: true, id: removed.id, deleted: true }, { undefinedProperty: 'null', nullishFallback: {} })
     },

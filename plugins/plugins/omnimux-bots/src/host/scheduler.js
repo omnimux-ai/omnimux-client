@@ -47,6 +47,7 @@ export function createScheduler(ctx, {
   busyTimeoutMs = 5000,
   recoveryTimeoutMs = 30_000,
   recoveryRetryMs = 3_000,
+  staleWaitMs = 120_000,
   warn = () => {},
 } = {}) {
   const botsDir = join(dshHome, 'omnimux', 'bots')
@@ -179,6 +180,7 @@ export function createScheduler(ctx, {
   const {
     collectBusySessions,
     hasCanonicalWorkspaceConflict,
+    explainQueuedWork,
     dispatchClaimedWork,
     kickScheduler,
     kickSchedulerSafe,
@@ -212,6 +214,7 @@ export function createScheduler(ctx, {
     activate,
     pendingBotIds,
     pendingWorkIds,
+    staleWaitMs,
     isStopped,
     emitWorkSettled,
     applyDeliveryEffects,
@@ -372,6 +375,8 @@ export function createScheduler(ctx, {
       if (entry) entry.info = info
     },
     activeClaims,
+    explainQueuedWork,
+    staleWaitMs,
     kickScheduler,
     yieldToolTurn,
     markStrippedEmptyTurn,

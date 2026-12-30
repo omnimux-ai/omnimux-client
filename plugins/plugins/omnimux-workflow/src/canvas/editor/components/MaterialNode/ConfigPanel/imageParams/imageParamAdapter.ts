@@ -23,6 +23,11 @@ import {
   type UpstreamMediaSnapshot,
 } from '../../../../../../shared/validation/operationUi.ts';
 import { narrowModelByLineConstraints } from '../../../../../../shared/validation/lineConstraints.ts';
+import {
+  formatImageBackgroundLabel as sharedFormatImageBackgroundLabel,
+  formatImageQualityLabel as sharedFormatImageQualityLabel,
+} from '../../../../../../../lib/model-contracts.js';
+import { mergeOperationParameters } from '../../../../../../../lib/generation-core.js';
 import { estimateSegmentOverflow } from '../cfg/controlKind.ts';
 import { directoryChannelGroups, resolveLineConstraints } from '../channelGroups.ts';
 import type {
@@ -125,16 +130,11 @@ export function resolveEffectiveImageParams(
     catalogModelDef && Array.isArray(catalogModelDef.operations)
       && catalogModelDef.operations.some((op) => op?.parameters && typeof op.parameters === 'object'),
   );
-  let baseSchema: ModelParameterSchema = rawBaseSchema;
-  if (operation !== 'image_upscale' && operationOption) {
-    if (opParams && Object.hasOwn(opParams, 'background')) {
-      baseSchema = { ...rawBaseSchema, background: opParams.background };
-    } else if ((opParams || modelDeclaresAnyOpParams) && Object.hasOwn(rawBaseSchema, 'background')) {
-      const next = { ...rawBaseSchema };
-      delete next.background;
-      baseSchema = next;
-    }
-  }
+  const baseSchema: ModelParameterSchema = operation === 'image_upscale'
+    ? (mergeOperationParameters(undefined, opParams, { operationId: operation }) as ModelParameterSchema)
+    : (operationOption
+        ? (mergeOperationParameters(rawBaseSchema, opParams, { operationId: operation, modelDeclaresAnyOpParams }) as ModelParameterSchema)
+        : rawBaseSchema);
   let schema: ModelParameterSchema = lineConstraints?.parameters && Object.keys(lineConstraints.parameters).length > 0
     ? narrowModelByLineConstraints({ id: model, parameters: baseSchema }, model, lineConstraints).parameters ?? baseSchema
     : baseSchema;
@@ -220,69 +220,16 @@ export function buildImageModeOptions(
   }));
 }
 
-const IMAGE_QUALITY_POPOVER_LABELS: Readonly<Record<string, string>> = Object.freeze({
-  auto: '自动',
-  low: '低',
-  medium: '中',
-  standard: '标准',
-  high: '高',
-  hd: '高清',
-  xhigh: '超高',
-  ultra: '超高',
-  max: '极致',
-});
-
-const IMAGE_QUALITY_SUMMARY_LABELS: Readonly<Record<string, string>> = Object.freeze({
-  ...IMAGE_QUALITY_POPOVER_LABELS,
-  hd: '高',
-});
-
-/**
- * 将图像 quality 枚举映射为简短中文展示文案；保留非原始自定义模型标签，
- * 未知枚举值原样透传，不影响底层写入或提交字段。
- */
 export function formatImageQualityLabel(
   value: string,
   rawLabel?: string,
   mode: 'popover' | 'summary' = 'popover',
 ): string {
-  const val = value.trim();
-  const valKey = val.toLowerCase();
-  const lbl = (rawLabel ?? '').trim();
-  const lblKey = lbl.toLowerCase();
-  const dict = mode === 'summary' ? IMAGE_QUALITY_SUMMARY_LABELS : IMAGE_QUALITY_POPOVER_LABELS;
-
-  if (!lbl || lblKey === valKey) {
-    return dict[valKey] ?? (lbl || val);
-  }
-  if (dict[lblKey]) {
-    return dict[lblKey];
-  }
-  if (mode === 'summary') {
-    if (dict[valKey]) return dict[valKey];
-    if (/高清|hd/i.test(lbl)) return '高';
-    if (/标准|standard/i.test(lbl)) return '标准';
-  }
-  return lbl;
+  return sharedFormatImageQualityLabel(value, rawLabel, mode);
 }
 
-const IMAGE_BACKGROUND_LABELS: Readonly<Record<string, string>> = Object.freeze({
-  opaque: '不透明',
-  transparent: '透明',
-});
-
-/**
- * 将图像 background 枚举映射为简短中文文案；保留未知值或自定义标签。
- */
 export function formatImageBackgroundLabel(value: string, rawLabel?: string): string {
-  const val = value.trim();
-  const valKey = val.toLowerCase();
-  const lbl = (rawLabel ?? '').trim();
-  const lblKey = lbl.toLowerCase();
-  if (!lbl || lblKey === valKey) {
-    return IMAGE_BACKGROUND_LABELS[valKey] ?? (lbl || val);
-  }
-  return IMAGE_BACKGROUND_LABELS[lblKey] ?? lbl;
+  return sharedFormatImageBackgroundLabel(value, rawLabel);
 }
 
 /**

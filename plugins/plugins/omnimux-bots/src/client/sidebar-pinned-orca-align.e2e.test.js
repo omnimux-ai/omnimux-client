@@ -966,3 +966,130 @@ test('L2 context menu, submenu, and sibling popovers stay 100% opaque under tran
     assert.ok(res.dangerContrast >= 4.0, `${mode}: context menu danger item contrast ${res.dangerContrast.toFixed(2)} must be >= 4.0:1`)
   }
 })
+
+test('Folder card hover, focus-within, and menu-open fade mask clears overlaid action buttons and resets on coarse touch (#1637)', () => {
+  const css = readFileSync(join(here, 'styles.css'), 'utf8')
+  const buttonCss = readFileSync(join(repoRoot, 'packages/dsh-ui-kit/src/button/Button.module.css'), 'utf8')
+
+  assert.match(
+    css,
+    /\.omx-bot-section-head:hover\s*>\s*\.omx-bot-folder-toggle\s+\.omx-bot-row-body,\s*\.omx-bot-section-head:focus-within\s*>\s*\.omx-bot-folder-toggle\s+\.omx-bot-row-body,\s*\.omx-bot-section-head\[data-menu-open='true'\]\s*>\s*\.omx-bot-folder-toggle\s+\.omx-bot-row-body\s*\{\s*mask-image:\s*linear-gradient\(to left,\s*transparent 48px,\s*black 68px\);\s*-webkit-mask-image:\s*linear-gradient\(to left,\s*transparent 48px,\s*black 68px\);/s,
+    'folder card hover, focus-within, and menu-open must apply 48px..68px right-edge fade mask',
+  )
+  const coarseStart = css.indexOf('@media (hover: none) and (pointer: coarse)', css.indexOf('.omx-bot-line[data-has-waits'))
+  assert.ok(coarseStart > 0, 'coarse touch media block for sidebar rows must exist')
+  let depth = 0
+  let coarseEnd = coarseStart
+  for (let i = css.indexOf('{', coarseStart); i < css.length; i++) {
+    if (css.charAt(i) === '{') depth++
+    else if (css.charAt(i) === '}') {
+      depth--
+      if (depth === 0) { coarseEnd = i + 1; break }
+    }
+  }
+  const coarseBlock = css.slice(coarseStart, coarseEnd)
+  assert.match(
+    coarseBlock,
+    /\.omx-bot-section-head\[data-menu-open='true'\]\s+\.omx-bot-urgent-badge\s*\{\s*opacity:\s*1;\s*pointer-events:\s*auto;/s,
+    'coarse touch media must restore urgent badge when menu is open',
+  )
+  assert.match(
+    coarseBlock,
+    /\.omx-bot-section-head:hover\s*>\s*\.omx-bot-folder-toggle\s+\.omx-bot-row-body,\s*\.omx-bot-section-head:focus-within\s*>\s*\.omx-bot-folder-toggle\s+\.omx-bot-row-body,\s*\.omx-bot-section-head\[data-menu-open='true'\]\s*>\s*\.omx-bot-folder-toggle\s+\.omx-bot-row-body\s*\{\s*mask-image:\s*none;\s*-webkit-mask-image:\s*none;/s,
+    'coarse touch media must clear folder card fade mask for static action buttons',
+  )
+
+  const folderMarkup = (id, width, attrs = '') => `
+    <div style="width:${width}px">
+      <div class="omx-bot-line omx-bot-section-head" id="${id}" ${attrs}>
+        <button type="button" class="omx-bot-folder-toggle omx-bot-section-toggle">
+          <span class="omx-bot-folder-icon-tile" aria-hidden="true"></span>
+          <span class="omx-bot-row-body">
+            <span class="omx-bot-row-top"><span class="omx-bot-row-name">内容创作与社媒投放全链路协作组</span></span>
+            <span class="omx-bot-row-sub">4 个 Bot</span>
+          </span>
+        </button>
+        <span class="omx-bot-row-end-controls">
+          <button type="button" class="button iconOnly xs omx-bot-fold-btn"></button>
+          <button type="button" class="button iconOnly xs omx-bot-fold-btn"></button>
+        </span>
+      </div>
+    </div>
+  `
+
+  const probe = runStyleDomProbe({
+    name: 'bots-folder-hover-fade-mask',
+    styles: `
+      :root {
+        --omnimux-motion-dur-fast: 0ms;
+        --omnimux-motion-dur-press: 0ms;
+        --dsw-radius-md: 12px;
+        --dsw-alias-bg-module-platform: rgb(53, 54, 56);
+        --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+        --dsw-alias-label-primary: rgb(249, 250, 251);
+        --dsw-alias-label-secondary: rgb(207, 211, 214);
+        --dsw-alias-label-tertiary: rgb(173, 178, 184);
+      }
+      ${buttonCss}
+      ${css}
+    `,
+    viewportHeight: 600,
+    html: `
+      ${folderMarkup('probe-rest', 260)}
+      ${folderMarkup('probe-menu-260', 260, 'data-menu-open="true"')}
+      ${folderMarkup('probe-menu-220', 220, 'data-menu-open="true"')}
+      ${folderMarkup('probe-focus', 260)}
+      <div style="width:260px">
+        <div class="omx-bot-line omx-bot-section-head" id="probe-rename">
+          <div class="omx-bot-inline-rename-wrap" data-row-kind="section">
+            <span class="omx-bot-folder-icon-tile" aria-hidden="true"></span>
+            <div class="omx-bot-row-body"><input type="text" id="probe-rename-input" value="长分组重命名输入测试" /></div>
+          </div>
+        </div>
+      </div>
+    `,
+    measure: () => {
+      const read = (id) => {
+        const head = document.getElementById(id)
+        const body = head.querySelector('.omx-bot-row-body')
+        const controls = head.querySelector('.omx-bot-row-end-controls')
+        const bcs = getComputedStyle(body)
+        const br = body.getBoundingClientRect()
+        const cr = controls ? controls.getBoundingClientRect() : null
+        return {
+          maskImage: bcs.maskImage || bcs.webkitMaskImage || 'none',
+          controlsOpacity: controls ? getComputedStyle(controls).opacity : null,
+          clearanceNeeded: cr ? Math.round((br.right - cr.left) * 10) / 10 : null,
+        }
+      }
+      const rest = read('probe-rest')
+      const menu260 = read('probe-menu-260')
+      const menu220 = read('probe-menu-220')
+      document.querySelector('#probe-focus .omx-bot-folder-toggle').focus()
+      const focused = read('probe-focus')
+      document.getElementById('probe-rename-input').focus()
+      const renameFocused = read('probe-rename')
+      return { rest, menu260, menu220, focused, renameFocused }
+    },
+  })
+
+  assert.equal(probe.rest.maskImage, 'none', 'resting folder card must not apply fade mask')
+  assert.equal(probe.rest.controlsOpacity, '0', 'resting folder card must hide action buttons')
+  for (const [label, state] of [
+    ['menu260', probe.menu260],
+    ['menu220', probe.menu220],
+    ['focused', probe.focused],
+  ]) {
+    assert.equal(state.controlsOpacity, '1', `${label}: action buttons must be visible`)
+    assert.equal(
+      state.maskImage,
+      'linear-gradient(to left, rgba(0, 0, 0, 0) 48px, rgb(0, 0, 0) 68px)',
+      `${label}: unexpected computed fade mask ${state.maskImage}`,
+    )
+    assert.ok(
+      typeof state.clearanceNeeded === 'number' && state.clearanceNeeded > 0 && state.clearanceNeeded <= 48,
+      `${label}: overlaid controls need ${state.clearanceNeeded}px (expected >0 and <=48px)`,
+    )
+  }
+  assert.equal(probe.renameFocused.maskImage, 'none', 'inline rename row must stay unmasked even when focused')
+})

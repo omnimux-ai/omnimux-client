@@ -15,7 +15,12 @@ export const CLIENT_SHARED_ROOT = resolve(here, '..')
 
 // Keep sourceFiles aligned with omnimux/scripts/build-client.mjs so both Hub
 // and Workflow emit byte-identical `lib/model-contracts.js` bundles.
-export const MODEL_CONTRACTS_SOURCES = Object.freeze(['src/model-contracts.js'])
+export const MODEL_CONTRACTS_SOURCES = Object.freeze([
+  'src/model-contracts.js',
+  'src/model-contracts/aspect-geometry.js',
+  'src/model-contracts/parameter-policy.js',
+  'src/model-contracts/pricing-estimate.js',
+])
 
 function loadEsbuild(clientSharedRoot) {
   const candidates = [

@@ -237,7 +237,7 @@ describe('P3-D shadow draft engine and single-undo compaction', () => {
     const p2 = makeBaseProject('proj-2')
 
     assert.equal(DEFAULT_SHADOW_DRAFT_MAX, 8)
-    assert.equal(DEFAULT_SHADOW_DRAFT_TTL_MS, 15 * 60_000)
+    assert.equal(DEFAULT_SHADOW_DRAFT_TTL_MS, 2 * 60 * 60_000)
 
     const d1 = mgr.open({ projectId: 'proj-1', sessionKey: 'sess-a', baseRevision: 1, baseProject: p1 })
     assert.throws(
@@ -259,6 +259,58 @@ describe('P3-D shadow draft engine and single-undo compaction', () => {
     clock += 500
     assert.throws(() => mgr.get(d3.draftId, { projectId: 'proj-1', sessionKey: 'sess-a' }), (e) => e.code === 'DRAFT_NOT_FOUND')
     assert.equal(mgr.stats().size, 0)
+
+    // hydrate() restores valid entries, rejects expired ones, and sanitizeDraftSummary forwards optional expiresAt
+    const hydrated = mgr.hydrate({
+      draftId: 'draft_hydrated_1',
+      projectId: 'proj-1',
+      sessionKey: 'sess-a',
+      baseRevision: 2,
+      baseRevisionEpoch: 0,
+      baseProject: p1,
+      workingProject: p1,
+      stagedBatchCount: 2,
+      stagedOperationCount: 4,
+      confirmDestructive: true,
+      descriptions: ['batch 1'],
+      createdAt: clock - 100,
+      updatedAt: clock - 50,
+    })
+    assert.equal(hydrated.draftId, 'draft_hydrated_1')
+    assert.equal(hydrated.stagedBatchCount, 2)
+    assert.equal(mgr.has('draft_hydrated_1'), true)
+    assert.equal(mgr.hydrate({
+      draftId: 'draft_expired_1',
+      projectId: 'proj-1',
+      sessionKey: 'sess-a',
+      baseRevision: 2,
+      baseProject: p1,
+      workingProject: p1,
+      createdAt: clock - 2000,
+      updatedAt: clock - 1000,
+    }), null)
+    const withExpiry = sanitizeDraftSummary({
+      draftId: 'draft_exp',
+      action: 'stage',
+      status: 'open',
+      baseRevision: 1,
+      stagedBatchCount: 1,
+      stagedOperationCount: 1,
+      expiresAt: 123456789,
+      netDiff: { isNoop: false },
+    })
+    assert.equal(withExpiry.expiresAt, 123456789)
+    const withoutExpiry = sanitizeDraftSummary({
+      draftId: 'draft_no_exp',
+      action: 'stage',
+      status: 'open',
+      baseRevision: 1,
+      stagedBatchCount: 1,
+      stagedOperationCount: 1,
+      expiresAt: -5,
+      netDiff: { isNoop: false },
+    })
+    assert.equal(Object.hasOwn(withoutExpiry, 'expiresAt'), false)
   })
 
   it('stages multi-turn headless edits, projects uncommitted draft via clip_get, compacts to +1 revision, skips no-ops, and guards conflicts', async (t) => {
@@ -548,7 +600,7 @@ describe('P3-D shadow draft engine and single-undo compaction', () => {
       operations: [{ type: 'set_speed', clipId: 'clip-1', speed: 1.5 }],
     }, { sessionId: 'sess-a' })
     activeLease = true
-    assert.throws(
+    await assert.rejects(
       () => runner.getShadowDraft(canvasBinding.projectId, leasedStage.draft.draftId, { sessionId: 'sess-a' }),
       (e) => e.code === 'REVISION_CONFLICT',
     )

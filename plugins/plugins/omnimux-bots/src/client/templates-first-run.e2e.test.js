@@ -287,6 +287,9 @@ test('FirstRunBootCard renders attached pending dock, failed retry, and disappea
   assert.equal(dock?.getAttribute('data-attached-only'), 'true')
   assert.equal(dom.window.document.querySelector('.omx-first-run-card')?.getAttribute('data-omx-first-run-state'), 'pending')
   assert.equal(dom.window.document.querySelectorAll('.omx-first-run-step').length, 3)
+  const pendingAvatar = dom.window.document.querySelector('.omx-first-run-avatar .omx-avatar')
+  assert.equal(pendingAvatar?.getAttribute('data-state'), 'running')
+  assert.equal(pendingAvatar?.getAttribute('data-watch'), 'true')
 
   // Failed state shows sanitized error and Retry button
   await React.act(async () => {
@@ -298,6 +301,7 @@ test('FirstRunBootCard renders attached pending dock, failed retry, and disappea
   })
   const failedCard = dom.window.document.querySelector('.omx-first-run-card')
   assert.equal(failedCard?.getAttribute('data-omx-first-run-state'), 'failed')
+  assert.equal(failedCard?.querySelector('.omx-first-run-avatar .omx-avatar')?.getAttribute('data-state'), 'failed')
   assert.match(failedCard.textContent, /模型凭据校验超时/)
 
   const retryBtn = [...failedCard.querySelectorAll('button')].find(b => b.textContent.trim() === '重新尝试')

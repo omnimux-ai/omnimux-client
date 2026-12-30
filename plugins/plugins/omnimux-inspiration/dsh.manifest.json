@@ -66,6 +66,7 @@
     ],
     "seamsProvided": [],
     "seamsConsumed": [
+      "assetTrash",
       "reader",
       "headlessSkill",
       "hubEvents",

@@ -296,6 +296,7 @@ function sanitizePricingTiers(raw) {
     if (whenRow) {
       for (const [k, v] of Object.entries(whenRow)) {
         if (typeof v === 'string' && v.trim()) when[k] = v.trim()
+        else if (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) when[k] = v
       }
     }
     const tier = readTrimmedText(rec.tier)
@@ -615,3 +616,29 @@ export function formatPointsLabel(pointsEstimate) {
     ? `≈${pointsEstimate} 积分`
     : '当前参数不支持报价'
 }
+
+export {
+  CORE_CURATED_MEDIA_PARAMS,
+  KNOWN_DEFERRED_ADVANCED_PARAMS,
+  IMAGE_QUALITY_POPOVER_LABELS,
+  IMAGE_QUALITY_SUMMARY_LABELS,
+  IMAGE_BACKGROUND_LABELS,
+  formatImageQualityLabel,
+  formatImageBackgroundLabel,
+  formatOutputFormatLabel,
+} from './model-contracts/parameter-policy.js'
+
+export {
+  DEFAULT_ASPECT_RATIO_GEOMETRY,
+  ASPECT_RATIO_GEOMETRIES,
+  SUPPORTED_ASPECT_RATIOS,
+  getAspectRatioGeometry,
+  getAspectRatioCssBox,
+} from './model-contracts/aspect-geometry.js'
+
+export {
+  USD_TO_POINTS_RATE,
+  POINTS_REFERENCE_SECONDS,
+  formatEstimatedPoints,
+  estimateChannelMediaCost,
+} from './model-contracts/pricing-estimate.js'

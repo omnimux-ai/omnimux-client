@@ -56,6 +56,9 @@ export interface WorkspaceStore {
   create(name: string | undefined, id?: string, options?: { maxParallel?: number }): CanvasWorkspaceSnapshot;
   get(id: string): CanvasWorkspaceSnapshot;
   save(id: string, payload: SaveCanvasWorkspacePayload): WorkspaceSaveResult;
+  restoreSnapshot(snapshot: CanvasWorkspaceSnapshot, opts?: { projectRoot?: string }): CanvasWorkspaceSnapshot;
+  existsInProject(projectRoot: string, id: string): boolean;
+  removeFromProject(projectRoot: string, id: string): void;
   remove(id: string): void;
 }
 
@@ -278,6 +281,43 @@ export function createWorkspaceStore(opts: {
       const cleaned = strict.data as CanvasWorkspaceSnapshot;
       atomicWriteJson(fileOf(id), cleaned);
       return { snapshot: cleaned };
+    },
+
+    restoreSnapshot(snapshot: CanvasWorkspaceSnapshot, opts?: { projectRoot?: string }): CanvasWorkspaceSnapshot {
+      if (!snapshot || typeof snapshot.id !== 'string' || !isWorkspaceId(snapshot.id)) {
+        throw new WorkflowStoreError('invalid-id', 'invalid workspace id in snapshot');
+      }
+      const strict = workspaceSnapshotSchema.safeParse(snapshot);
+      if (!strict.success) {
+        throw new WorkflowStoreError(
+          'invalid-snapshot',
+          `snapshot failed schema validation: ${strict.error.issues
+            .slice(0, 3)
+            .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+            .join('; ')}`,
+        );
+      }
+      const cleaned = strict.data as CanvasWorkspaceSnapshot;
+      const targetFile = opts?.projectRoot
+        ? projectCanvasFile(opts.projectRoot, cleaned.id)
+        : fileOf(cleaned.id);
+      atomicWriteJson(targetFile, cleaned);
+      return cleaned;
+    },
+
+    existsInProject(projectRoot: string, id: string): boolean {
+      if (!isWorkspaceId(id)) return false;
+      try {
+        return existsSync(projectCanvasFile(projectRoot, id));
+      } catch {
+        return false;
+      }
+    },
+
+    removeFromProject(projectRoot: string, id: string): void {
+      if (!isWorkspaceId(id)) return;
+      const file = projectCanvasFile(projectRoot, id);
+      if (existsSync(file)) rmSync(file, { force: true });
     },
 
     remove(id: string): void {
