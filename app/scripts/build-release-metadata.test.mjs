@@ -240,3 +240,51 @@ test('cf-purge-cache includes all releases/latest/* aliases uploaded and verifie
   }
   assert.equal(new Set(urls).size, urls.length, 'purge URL list must not contain duplicates')
 })
+
+test('CLI promotes plain x.y.z artifacts to --channel beta with JSON output and rejects prerelease on stable', () => {
+  const dir = fixture({
+    'OmniMux-2.0.45-arm64.dmg': 'arm64 bytes',
+    'OmniMux-2.0.45-x64.dmg': 'x64 bytes',
+    'OmniMux-2.0.45-x64-Setup.exe': 'windows bytes',
+  })
+  const pair = generateEd25519KeyPair()
+  const betaRes = spawnSync(process.execPath, [
+    script,
+    '--version', '2.0.45',
+    '--channel', 'beta',
+    '--dir', dir,
+    '--require-platforms', 'mac-arm64,mac-x64,windows',
+    '--rollout-percentage', '100',
+    '--key-id', 'k1',
+    '--require-signature',
+    '--json',
+  ], {
+    encoding: 'utf8',
+    env: { ...process.env, OMNIMUX_UPDATE_SIGNING_PRIVATE_KEY: pair.privateKeyBase64 },
+  })
+  assert.equal(betaRes.status, 0, betaRes.stderr)
+  const summary = JSON.parse(betaRes.stdout)
+  assert.equal(summary.ok, true)
+  assert.equal(summary.version, '2.0.45')
+  assert.equal(summary.channel, 'beta')
+  assert.equal(summary.signed, true)
+  assert.equal(existsSync(join(dir, 'api', 'desktop', 'version-beta.json')), true)
+  assert.equal(existsSync(join(dir, 'api', 'desktop', 'v2', 'beta.json')), true)
+  assert.equal(existsSync(join(dir, 'api', 'desktop', 'v2', 'beta.json.sig')), true)
+  assert.equal(existsSync(join(dir, 'api', 'desktop', 'version-stable.json')), false)
+  const betaV2 = JSON.parse(readFileSync(join(dir, 'api', 'desktop', 'v2', 'beta.json'), 'utf8'))
+  assert.equal(betaV2.channel, 'beta')
+  assert.equal(betaV2.rollout.salt, '2.0.45-beta')
+  assert.equal(betaV2.artifacts['darwin-arm64'].url, 'https://dl.omnimux.ai/releases/v2.0.45/OmniMux-2.0.45-arm64.dmg')
+
+  const badDir = fixture({
+    'OmniMux-2.0.45-beta.1-arm64.dmg': 'arm64 bytes',
+    'OmniMux-2.0.45-beta.1-x64.dmg': 'x64 bytes',
+    'OmniMux-2.0.45-beta.1-x64-Setup.exe': 'windows bytes',
+  })
+  const rejected = spawnSync(process.execPath, [
+    script, '--version', '2.0.45-beta.1', '--channel', 'stable', '--dir', badDir,
+  ], { encoding: 'utf8' })
+  assert.equal(rejected.status, 1)
+  assert.match(rejected.stderr, /prerelease suffix/)
+})

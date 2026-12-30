@@ -17,6 +17,8 @@
     "plugins:build": "pnpm --dir plugins run build:all",
     "plugins:verify": "node scripts/verify-plugin-builds.mjs",
     "plugins:prepare": "node scripts/prepare-local-plugins.mjs",
+    "release:ctl": "node app/scripts/release-ctl.mjs",
+    "release:drill": "node app/scripts/release-loopback-drill.mjs",
     "tool:errors": "node plugins/plugins/omnimux/scripts/tool-errors.mjs"
   }
 }
