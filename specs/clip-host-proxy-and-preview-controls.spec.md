@@ -72,10 +72,18 @@
 - 撤回后失败：若撤回本次改造，`decoderLimitMessage(...)` 在中文环境下回退英文原文、`zh/v1Editing.js` 恢复错误译文（如 `完整 Res`/`离线`/`近处在`），且 `apple-hig.css` 若沿用半透明 `--dsw-specific-menu` 与暗色同值令牌则出现浮层透底与主按钮白底白字不可读。
 - 恢复后通过：运行 `node --test plugins/plugins/omnimux-clip/src/client/host-proxy-and-preview-controls.test.js plugins/plugins/omnimux-clip/src/client/clip-i18n.test.js plugins/plugins/omnimux-clip/src/client/simple-mode-contract.test.js plugins/plugins/omnimux-clip/src/client/apple-hig-clip.test.js` 全部通过（退出码 0），`verify:stages`、`verify:dsw-tokens` 与 `guard:popover` 0 阻断项，且真实 Chromium 暗/浅双主题与 390px 窄屏实看确认浮层不透明（暗色 `rgb(44, 44, 46)`、浅色 `rgb(255, 255, 255)`）、按钮对比清晰、无重复控件与零报错。
 
-### 评审加固：真实 `media_missing` 回退、严格视频魔数、并发强制重编与错误脱敏
+### 评审加固：严格视频魔数、并发强制重编、活动流保护与错误脱敏
 
-- 输入范围：无宿主源工程条目返回的真实 `400 media_missing`、`401`/`403`/`504`/`TimeoutError`、`probeHostProxyCapabilities({ force: true })` 状态恢复、`force: true` 并发覆盖与 `dispose()`、双等待方同时取消后恢复、LRU 命中刷新顺序与流式读取保护、伪造 `.mp4`（`ffconcat`/HTML/SVG/PNG/WAV/`video/svg+xml`）、预暂存缺失 FFmpeg 与非法档位、含本机路径的 FFprobe/FFmpeg 错误输出，以及 `resolveHostOrBrowserProxy` 在 `ffmpeg-missing` 时跳过上传且不触发 wasm 回退。
-- 性质：强制重编按摘要串行中止旧任务且无并发竞态；所有报错均脱敏不含本机或二进制路径；伪造非视频载荷严格返回 `415` 且不启动 FFmpeg；活动流读取不被淘汰中断；`401`/`403`/`504`/`ffmpeg-missing` 不触发远端 `ffmpeg-core.wasm` 回退。
-- 属性用例：`plugins/plugins/omnimux-clip/src/media/proxyTranscode.test.js` 与 `plugins/plugins/omnimux-clip/src/client/host-proxy-and-preview-controls.test.js`
-- 撤回后失败：撤回对应修复后，`media_missing` 无法回退上传、`force: true` 会同时启动两个 FFmpeg 进程争抢同一缓存路径、伪造 `.mp4` 会绕过魔数检查、FFprobe/FFmpeg 错误正文会透出本机路径、`401`/`403`/`504` 会错误映射为 `offline` 触发 wasm 回退。
-- 恢复后通过：见本次提交前 `omnimux-clip` 全量测试与门禁运行记录。
+- 输入范围：无宿主源工程条目返回的真实 `400 media_missing`、`force: true` 并发覆盖与 `dispose()`、双等待方同时取消后恢复、LRU 命中刷新顺序与活动 `openRange` 读取保护、伪造 `.mp4`（`ffconcat`/HTML/SVG/PNG/WAV/`video/svg+xml`）、预暂存缺失 FFmpeg 与非法档位，以及含本机路径的 FFprobe/FFmpeg 错误输出。
+- 性质：强制重编按摘要串行中止旧任务且无并发竞态；所有报错均脱敏不含本机或二进制路径；伪造非视频载荷严格返回 `415` 且不启动 FFmpeg；活动流读取不被淘汰中断；缺失 FFmpeg 与非法档位在暂存前被拒绝。
+- 属性用例：`plugins/plugins/omnimux-clip/src/media/proxyTranscode.test.js`
+- 撤回后失败：撤回对应修复后，`force: true` 会同时启动两个 FFmpeg 进程争抢同一缓存路径、伪造 `.mp4` 会绕过魔数检查、FFprobe/FFmpeg 错误正文会透出本机路径、活动流可能在淘汰中被删除。
+- 恢复后通过：运行 `corepack pnpm --dir plugins --filter omnimux-clip test` 全部 634/634 通过（0 失败，0 跳过，退出码 0）。
+
+### 评审加固：客户端 `media_missing` 回退、超时鉴权报错与无 wasm 冷下载
+
+- 输入范围：`400 media_missing`、`401`/`403`/`504`/`TimeoutError`、`probeHostProxyCapabilities({ force: true })` 恢复缓存，以及 `resolveHostOrBrowserProxy` 在已知/返回 `ffmpeg-missing` 与 `offline` 下的分支。
+- 性质：真实 `400 media_missing` 正常回退上传或返回 `not-cached`；`401`/`403`/`504`/`TimeoutError` 显式报错而不映射为 `offline`；`force: true` 探测更新缓存；`ffmpeg-missing` 时跳过上传且不触发远端 `ffmpeg-core.wasm` 回退。
+- 属性用例：`plugins/plugins/omnimux-clip/src/client/host-proxy-and-preview-controls.test.js`
+- 撤回后失败：撤回对应修复后，`media_missing` 无法回退上传，`401`/`403`/`504` 会错误映射为 `offline` 触发 wasm 回退，强制重探不会刷新缓存，`ffmpeg-missing` 仍可能发起上传。
+- 恢复后通过：运行 `corepack pnpm --dir plugins --filter omnimux-clip test` 全部 634/634 通过（0 失败，0 跳过，退出码 0）。
