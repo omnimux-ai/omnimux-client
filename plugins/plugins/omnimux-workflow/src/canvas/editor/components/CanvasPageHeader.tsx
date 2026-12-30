@@ -13,18 +13,25 @@
  */
 
 import React, { memo, useState, useEffect, useRef, useCallback } from 'react';
-import { Layers, ChevronDown, Check, Plus, Pencil } from 'lucide-react';
+import { Layers, ChevronDown, Check, Plus, Pencil, Trash2 } from 'lucide-react';
 import {
   fetchProjectPages,
   createProjectPage,
   setActiveProjectPage,
   renameProjectPage,
+  deleteProjectPage,
+  fetchTrashSettings,
   type ProjectPageDto,
 } from '../../bridge/apiClient';
 import { stopToolbarNativeEvent } from './toolbarPointerGuard';
 import { useCanvasDismissLayer } from '../utils/canvasDismissLayer.ts';
 import { createPageRenameTracker } from './pageRenameTracker.ts';
-import { toast } from '../../ui';
+import { CustomModal, toast } from '../../ui';
+
+function formatRetentionLabel(days: number): string {
+  if (days === 0) return '永不自动清理';
+  return `${days} 天后自动彻底删除`;
+}
 
 export interface CanvasPageHeaderProps {
   workspaceId: string | null;
@@ -43,6 +50,9 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
   const [activePageId, setActivePageId] = useState<string>('page-default');
   const [editingPageId, setEditingPageId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState<string>('');
+  const [pendingDeletePage, setPendingDeletePage] = useState<ProjectPageDto | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [retentionDays, setRetentionDays] = useState<number>(30);
 
   const popoverRef = useRef<HTMLDivElement>(null);
   const capsuleRef = useRef<HTMLDivElement>(null);
@@ -223,6 +233,57 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
     }
   };
 
+  // 6. 打开删除确认弹窗（至少保留一个创作页）
+  const handleRequestDelete = (e: React.MouseEvent, page: ProjectPageDto) => {
+    e.stopPropagation();
+    if (pages.length <= 1) return;
+    setIsOpen(false);
+    setEditingPageId(null);
+    setPendingDeletePage(page);
+    void fetchTrashSettings()
+      .then((res) => {
+        const days = res.body?.settings?.retentionDays;
+        if (res.ok && typeof days === 'number' && [0, 7, 14, 30, 90].includes(days)) {
+          setRetentionDays(days);
+        }
+      })
+      .catch(() => {
+        // Keep current retention label when settings lookup fails transiently.
+      });
+  };
+
+  // 7. 确认移入垃圾箱
+  const handleConfirmDelete = async () => {
+    if (!workspaceId || !pendingDeletePage || deleting) return;
+    const target = pendingDeletePage;
+    setDeleting(true);
+    try {
+      const res = await deleteProjectPage(workspaceId, target.id, sessionId);
+      if (!res.ok) {
+        const errCode = (res.body as { error?: string } | undefined)?.error;
+        toast.error(errCode === 'cannot-delete-last-page' ? '至少保留一个创作页' : '移入垃圾箱失败，请重试');
+        return;
+      }
+      const nextPages = Array.isArray(res.body?.project?.pages)
+        ? res.body.project.pages
+        : pages.filter((p) => p.id !== target.id);
+      setPages(nextPages);
+      renameTrackerRef.current.recordPages(nextPages);
+      setPendingDeletePage(null);
+      const nextWsId = res.body?.nextWorkspaceId || res.body?.nextPage?.canvasWorkspaceId || nextPages[0]?.canvasWorkspaceId;
+      const nextActiveId = res.body?.nextPage?.id || nextPages[0]?.id;
+      if (target.id === activePageId || target.canvasWorkspaceId === workspaceId) {
+        if (nextActiveId) setActivePageId(nextActiveId);
+        if (nextWsId && onSwitchWorkspaceId) onSwitchWorkspaceId(nextWsId);
+      }
+      toast.success('已移入垃圾箱，可在资产库本地垃圾箱中还原');
+    } catch {
+      toast.error('移入垃圾箱失败，请重试');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <div
       className="wf-page-header-controls nodrag nopan"
@@ -236,7 +297,11 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
         className="wf-page-header-capsule"
         title="点击切换或新建创作页"
         onClick={() => {
-          setIsOpen((prev) => !prev);
+          setIsOpen((prev) => {
+            const next = !prev;
+            if (next) void loadPages();
+            return next;
+          });
           setEditingPageId(null);
         }}
       >
@@ -289,9 +354,24 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
                         type="button"
                         className="wf-page-edit-btn"
                         title="重命名"
+                        aria-label={`重命名 ${p.title}`}
                         onClick={(e) => handleStartRename(e, p)}
                       >
                         <Pencil size={11} />
+                      </button>
+                    )}
+                    {/* 悬停删除图标（仅剩一页时禁用） */}
+                    {!isEditing && (
+                      <button /* exempt-ui01: 创作页移入垃圾箱图标按钮 */
+                        type="button"
+                        className="wf-page-delete-btn"
+                        title={pages.length <= 1 ? '至少保留一个创作页' : '移入垃圾箱'}
+                        aria-label={pages.length <= 1 ? '至少保留一个创作页' : `删除 ${p.title}`}
+                        disabled={pages.length <= 1}
+                        aria-disabled={pages.length <= 1 ? 'true' : undefined}
+                        onClick={(e) => handleRequestDelete(e, p)}
+                      >
+                        <Trash2 size={11} />
                       </button>
                     )}
                     {/* 选中打勾图标 */}
@@ -318,6 +398,38 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
           </div>
         </div>
       )}
+
+      <CustomModal
+        open={Boolean(pendingDeletePage)}
+        onCancel={() => { if (!deleting) setPendingDeletePage(null); }}
+        title="移入垃圾箱"
+        width={400}
+        footer={(
+          <>
+            <button
+              type="button"
+              className="wf-modal-btn wf-modal-btn--secondary"
+              disabled={deleting}
+              onClick={() => setPendingDeletePage(null)}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="wf-modal-btn wf-modal-btn--danger"
+              disabled={deleting}
+              onClick={() => void handleConfirmDelete()}
+            >
+              {deleting ? '移入中…' : '移入垃圾箱'}
+            </button>
+          </>
+        )}
+      >
+        <p className="wf-modal-desc" style={{ margin: 0, lineHeight: 1.6 }}>
+          确认将创作页「{pendingDeletePage?.title}」移入垃圾箱？
+          移入后可在「资产库 / 本地 / 垃圾箱」中随时还原，当前策略为{formatRetentionLabel(retentionDays)}。
+        </p>
+      </CustomModal>
     </div>
   );
 });

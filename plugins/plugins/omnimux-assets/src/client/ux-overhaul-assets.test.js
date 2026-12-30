@@ -139,7 +139,7 @@ function loadRemovalStage() {
     './use-cloud-save.js': 'export const useCloudSave = () => ({ savedIds: new Set(), savingIds: new Set(), notice: "", save: () => {} })',
     './feed-helpers.js': 'export const computeEmptyState = () => ({ title: "", description: "" })',
     './add-to-chat.js': 'export const addAssetToConversation = () => {}',
-    './api.js': 'export const revealAssetEntry = () => {}',
+    './api.js': 'export const revealAssetEntry = () => {}; export const listTrash = async () => ({ ok: true, body: { items: [], countsByKind: {}, total: 0, settings: { retentionDays: 30 } } }); export const getTrashSettings = async () => ({ ok: true, body: { settings: { retentionDays: 30 } } }); export const updateTrashSettings = async () => ({ ok: true, body: { settings: { retentionDays: 30 } } }); export const restoreTrashItem = async () => ({ ok: true, body: {} }); export const ackRestoreTrashItem = async () => ({ ok: true, body: {} }); export const purgeTrashItem = async () => ({ ok: true, body: {} }); export const emptyTrash = async () => ({ ok: true, body: {} }); export const trashPreviewUrl = (id) => "/omnimux/trash/" + id + "/preview"',
     './styles.js': 'export const injectAssetsStyles = () => {}',
     './use-assets-feed.js': 'export const useAssetsFeed = () => globalThis.__testStageFeed',
     './use-cloud-manifest.js': 'export const prefetchCloudManifest = () => {}',
@@ -217,8 +217,8 @@ describe('UX overhaul regression: omnimux-assets', () => {
     assert.match(stageSrc, /mapping\.removeHintSingle/)
     assert.match(stageSrc, /（关联资产：/)
     assert.match(stageSrc, /if \(sourceTab === 'cloud'\)\s*\{\s*return null\s*\}/)
-    assert.match(stageSrc, /\{sourceTab === 'local' \?\s*\(\s*<AssetsViewToggle/)
-    assert.match(stageSrc, /\{sourceTab === 'local' \? <AssetsSelectionBar/)
+    assert.match(stageSrc, /\{sourceTab === 'local' && feed\.filterType !== TRASH_FILTER_KEY \?\s*\(\s*<AssetsViewToggle/)
+    assert.match(stageSrc, /\{sourceTab === 'local' && feed\.filterType !== TRASH_FILTER_KEY \? <AssetsSelectionBar/)
     assert.match(stageSrc, /feed\.clearSelection\?\.\(\)/)
     assert.match(stageSrc, /t\('select\.removeTitle'\)/)
 
@@ -1210,6 +1210,14 @@ describe('UX overhaul regression: omnimux-assets', () => {
         export function previewUrl(id) { return '/preview/' + id }
         export function cloudMediaUrl(id) { return '/cloud/' + id }
         export async function cloudManifest() { return { ok: true, body: { items: [] } } }
+        export async function listTrash() { return { ok: true, body: { items: [], countsByKind: {}, total: 0, settings: { retentionDays: 30 } } } }
+        export async function getTrashSettings() { return { ok: true, body: { settings: { retentionDays: 30 } } } }
+        export async function updateTrashSettings() { return { ok: true, body: { settings: { retentionDays: 30 } } } }
+        export async function restoreTrashItem() { return { ok: true, body: {} } }
+        export async function ackRestoreTrashItem() { return { ok: true, body: {} } }
+        export async function purgeTrashItem() { return { ok: true, body: {} } }
+        export async function emptyTrash() { return { ok: true, body: {} } }
+        export function trashPreviewUrl(id) { return '/omnimux/trash/' + id + '/preview' }
       `,
       './add-to-chat.js': `
         export function addMediaToConversation() {}

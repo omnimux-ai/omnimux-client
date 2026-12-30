@@ -12,6 +12,7 @@ import { createDraftMediaRegistry } from './draft-media.js'
 import { LinkImportError, importProductFromUrl } from './link-importer.js'
 import { PRODUCT_KINDS, listViewOf, ProductsError } from './library.js'
 import { cleanupRemovedManagedMedia, copyProductMediaList, ingestLocalMediaFile, isManagedMediaPath } from './local-media-ingest.js'
+import { moveProductToTrash } from './trash.js'
 import { normalizeImportUrl } from './page-source-fetcher.js'
 import { mediaDirOf } from './paths.js'
 import {
@@ -928,12 +929,17 @@ export function createProductsDispatcher(deps) {
           active.abort()
           activeImports.delete(parsed.id)
         }
-        const existing = library.get(parsed.id)
-        library.remove(parsed.id)
-        if (existing?.media?.length) {
-          await cleanupRemovedManagedMedia(existing.media, { mediaDir, trustedRoot })
+        const { raw, trashedId } = await moveProductToTrash({
+          assetTrash: deps.getService?.('assetTrash'),
+          library,
+          paths: deps.paths ?? { mediaDir },
+          id: parsed.id,
+        })
+        library.remove(raw.id)
+        if (raw?.media?.length) {
+          await cleanupRemovedManagedMedia(raw.media, { mediaDir, trustedRoot })
         }
-        return { status: 200, body: { revision: library.revision() } }
+        return { status: 200, body: { revision: library.revision(), trashedId } }
       }
 
       return { status: 404, body: { error: 'not-found', message: 'unknown route' } }
