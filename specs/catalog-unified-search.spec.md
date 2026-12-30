@@ -72,3 +72,26 @@
   - 原断言：`gate.enabled: false` 时本地非受控工具总数为 `7`。
   - 必须改的理由：`omnimux_catalog_search` 为纯只读本地与接缝聚合入口（与 `omnimux_creative_templates_search`、`omnimux_marketing_presets_search` 同级），不调用受门控的外部模型供应商，因此在关闭门控时仍保持注册，数量由 `7` 增至 `8`。
   - 新期望证据：断言更新为 `8`，`apply.test.js` 在隔离 `DSH_HOME` 下 15/15 通过。
+
+## 回归验证
+
+### 创意模板默认摘要字段合同
+
+- 输入范围：默认无参调用 `queryCreativeTemplates()` 以及显式传入 `includeZhSummary: true` 的调用。
+- 性质：默认调用严格保持既有 9 个摘要字段集合不变，中文提示词仍参与双语检索打分且仅在 `includeZhSummary: true` 时附加 `promptZhSummary` 与 `description`。
+- 原回归：`plugins/plugins/omnimux/src/templates/data.test.js`
+- 覆盖边界：原用例直接断言 `Object.keys(summary)` 等于既有 9 字段集合，配合 `plugins/plugins/omnimux/src/templates/tools.test.js` 验证默认无额外键且 `includeZhSummary: true` 附带 `promptZhSummary`。历史撤回验证未单独重跑；在合入修复前 CI `Plugin tests (hub)` 中该用例因新增 `promptZhSummary` 与 `description` 明确失败，修复后重跑全部通过。
+
+### 短 ASCII 字符子串检索合同
+
+- 输入范围：公共资产目录 `cloud.search({ q })` 中长度为 1 至 2 字符的显式 ASCII 查询（如 `a`、`in`）与同义词扩展项（如 `cat`、`man`、`ui`）。
+- 性质：显式短查询保持子串兼容，而所有同义词扩展项继续强制双端整词边界，避免 `cat` 误撞 `catch`/`catalogue` 或 `ui` 误撞 `build`。
+- 原回归：`plugins/plugins/omnimux-assets/src/client/character-filter-catalog.test.js`
+- 覆盖边界：原用例直接断言拉丁美洲角色行上 `q: 'in'` 的计数与子串语义一致（54 条），且不匹配全部行；修复前 CI `Plugin tests (rest)` 中返回 `45 !== 54` 失败，修复后重跑全部通过。同义词双端整词边界由 `plugins/packages/host-kit/test/catalog-search.test.mjs` 与独立评审复核覆盖。
+
+### 市场专家工具域非托管白名单对齐
+
+- 输入范围：仓库内所有活跃插件 `dsh.manifest.json#capabilities.tools` 与 `resolveManagedToolDomain` 的分类结果。
+- 性质：`omnimux_catalog_search` 作为 Hub 常驻只读核心工具保持非托管，同时在 `omnimux` 与 `omnimux-market` 两侧白名单测试中同步登记，其余托管工具不逃逸。
+- 原回归：`plugins/plugins/omnimux-market/src/tests/expert-tool-scope.test.ts`
+- 覆盖边界：原用例在编译产物 `lib/tests/expert-tool-scope.test.js` 上扫描全部插件清单；修复前 CI `Plugin tests (market-inspiration)` 报 `omnimux:omnimux_catalog_search` 逃逸失败，修复并同步白名单重建后重跑全部通过。
