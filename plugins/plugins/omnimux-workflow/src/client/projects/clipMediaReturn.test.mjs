@@ -362,3 +362,42 @@ test('clipMediaReturn syncs pageId and canvasWorkspaceId metadata when reusing a
     else globalThis.window = previousWindow
   }
 })
+
+test('clipMediaReturn refreshes stale canvasSessionId and leaves collapsed dock closed for floating canvas', async () => {
+  const previousWindow = globalThis.window
+  const updates = []
+  let toggleCalls = 0
+  globalThis.window = {
+    document: {
+      querySelectorAll: (selector) => (String(selector).includes('data-dockkit-host="float"')
+        ? [{ dataset: { dockkitContent: CANVAS_TAB_ID }, getAttribute: (k) => (k === 'data-dockkit-content' ? CANVAS_TAB_ID : null) }]
+        : []),
+    },
+    __omnimuxWorkbench: {
+      updateTab(tabId, patch) { updates.push({ tabId, patch }) },
+    },
+  }
+  const h = setup({ opened: true })
+  h.sidebarRight.isExpanded = () => false
+  h.sidebarRight.toggleExpanded = () => { toggleCalls += 1 }
+  h.sidebarRight.focus = () => {}
+  h.manager.registerSeat(sessionId, CANVAS_TAB_ID, {
+    read: () => ({
+      tab: { id: CANVAS_TAB_ID, meta: { pageId: recentPage.id, canvasWorkspaceId: recentPage.canvasWorkspaceId, canvasSessionId: 'stale-session' } },
+      workspaceId: recentPage.canvasWorkspaceId,
+      adapter: {},
+    }),
+  })
+  try {
+    const handle = await h.manager.prepare(request())
+    assert.ok(handle)
+    assert.equal(await handle.activate(), true)
+    assert.equal(toggleCalls, 0)
+    assert.equal(updates.length, 1)
+    assert.equal(updates[0].patch.meta.canvasSessionId, sessionId)
+  } finally {
+    h.manager.dispose()
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+  }
+})

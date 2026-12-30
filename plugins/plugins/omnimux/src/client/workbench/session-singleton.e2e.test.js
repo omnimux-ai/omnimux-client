@@ -12,7 +12,7 @@ import {
   queueNativeBackgroundOpen,
 } from './host-adapter.js'
 import { openWorkbench } from './sidebar-controller.js'
-import { reconcileSessionSingletonTabs } from './session-singleton.js'
+import { clearSessionSingletonRetries, reconcileSessionSingletonTabs } from './session-singleton.js'
 
 function createSimulatedHost({ initialMounted = 's-1', tabs = [] } = {}) {
   let mountedId = initialMounted
@@ -209,6 +209,58 @@ describe('E2E: session-wide singleton workbench tab lifecycle', () => {
       assert.equal(host.openTabsList.filter((row) => row.kind === 'omnimux-clip:studio').length, 2)
     } finally {
       disposeDedupe()
+      clearSessionSingletonRetries()
+      host.dispose()
+    }
+  })
+
+  it('recovers persisted duplicates after delayed seat adoption and late tab registration', async () => {
+    let adopted = false
+    let assetsRegistered = false
+    const tabListeners = new Set()
+    const registry = {
+      get: (kind) => (assetsRegistered && kind === 'omnimux-assets:library'
+        ? { id: 'omnimux-tab:omnimux-assets:library', kind, multiple: false }
+        : undefined),
+      subscribe(fn) {
+        tabListeners.add(fn)
+        return () => tabListeners.delete(fn)
+      },
+      registerAssets() {
+        assetsRegistered = true
+        for (const fn of tabListeners) fn()
+      },
+    }
+    const host = createSimulatedHost({
+      initialMounted: 's-persisted',
+      tabs: [
+        { sessionId: 's-persisted', tabId: 'persisted-a', kind: 'omnimux-assets:library' },
+        { sessionId: 's-persisted', tabId: 'persisted-b', kind: 'omnimux-assets:library' },
+      ],
+    })
+    const realClose = host.sidebarRight.close.bind(host.sidebarRight)
+    host.sidebarRight.close = (tabId) => {
+      if (!adopted) throw new Error('sidebarRight: no session surface is mounted')
+      realClose(tabId)
+    }
+    const unsubTabs = registry.subscribe(() => {
+      reconcileSessionSingletonTabs({
+        sessionId: host.sidebarRight.mounted.getSnapshot(),
+        sidebarRight: host.sidebarRight,
+        getSidebarRightTabs: () => registry,
+      })
+    })
+    try {
+      // Simulate plugin registering after sidebarRightTabs service exists while seat is not yet adopted
+      registry.registerAssets()
+      assert.equal(host.openTabsList.length, 2)
+      adopted = true
+      await new Promise((r) => setTimeout(r, 90))
+      assert.equal(host.openTabsList.length, 1)
+      assert.equal(host.openTabsList[0].tabId, 'persisted-a')
+    } finally {
+      unsubTabs()
+      clearSessionSingletonRetries()
       host.dispose()
     }
   })

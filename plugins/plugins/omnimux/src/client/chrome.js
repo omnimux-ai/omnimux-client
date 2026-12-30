@@ -35,7 +35,7 @@ import {
   recordMountedSessionId,
 } from './workbench/host-adapter.js'
 import { installWorkspaceLinkIntercept } from './workspace-link-intercept.js'
-import { reconcileSessionSingletonTabs } from './workbench/session-singleton.js'
+import { clearSessionSingletonRetries, reconcileSessionSingletonTabs } from './workbench/session-singleton.js'
 // x.ai 全壳 overrideTokens 已临时关闭：发送钮在暗色下变成白底白箭头。
 // 恢复时：重新 import applyXaiShellTheme，并把 'theme' 加回 inject + package.json dsh.client.inject。
 // import { applyXaiShellTheme } from './xai-theme.js'
@@ -155,16 +155,24 @@ export function installHubChrome(ctx) {
       inner.effect(() => {
         const tabs = inner.sidebarRightTabs ?? inner.get?.('sidebarRightTabs')
         workbench.bind({ sidebarRightTabs: tabs })
-        const existingSidebarRight = getWorkbenchSidebarRight()
-        const currentMounted = existingSidebarRight ? mountedSessionId(existingSidebarRight) : undefined
-        if (currentMounted) {
-          reconcileSessionSingletonTabs({
-            sessionId: currentMounted,
-            sidebarRight: existingSidebarRight,
-            sidebarRightTabs: tabs,
-          })
+        const runReconcile = () => {
+          const existingSidebarRight = getWorkbenchSidebarRight()
+          const currentMounted = existingSidebarRight ? mountedSessionId(existingSidebarRight) : undefined
+          if (currentMounted) {
+            reconcileSessionSingletonTabs({
+              sessionId: currentMounted,
+              sidebarRight: existingSidebarRight,
+              sidebarRightTabs: tabs,
+              getSidebarRightTabs: getWorkbenchSidebarRightTabs,
+            })
+          }
         }
+        runReconcile()
+        const unsubscribeTabs = typeof tabs?.subscribe === 'function'
+          ? tabs.subscribe(runReconcile)
+          : () => {}
         return () => {
+          unsubscribeTabs()
           if (getWorkbenchSidebarRightTabs() === tabs) workbench.bind({ sidebarRightTabs: null })
         }
       }, 'omnimux: native sidebar tabs registry')
@@ -182,7 +190,7 @@ export function installHubChrome(ctx) {
           reconcileSessionSingletonTabs({
             sessionId: initialMounted,
             sidebarRight: inner.sidebarRight,
-            sidebarRightTabs: getWorkbenchSidebarRightTabs(),
+            getSidebarRightTabs: getWorkbenchSidebarRightTabs,
           })
           flushPendingNativeOpens(initialMounted, { sidebarRight: inner.sidebarRight })
         }
@@ -195,7 +203,7 @@ export function installHubChrome(ctx) {
                 reconcileSessionSingletonTabs({
                   sessionId: nextMounted,
                   sidebarRight: inner.sidebarRight,
-                  sidebarRightTabs: getWorkbenchSidebarRightTabs(),
+                  getSidebarRightTabs: getWorkbenchSidebarRightTabs,
                 })
                 flushPendingNativeOpens(nextMounted, { sidebarRight: inner.sidebarRight })
               }
@@ -212,7 +220,7 @@ export function installHubChrome(ctx) {
                 reconcileSessionSingletonTabs({
                   sessionId: currentMounted,
                   sidebarRight: inner.sidebarRight,
-                  sidebarRightTabs: getWorkbenchSidebarRightTabs(),
+                  getSidebarRightTabs: getWorkbenchSidebarRightTabs,
                 })
               }
               requestRailActivationSync()
@@ -222,6 +230,7 @@ export function installHubChrome(ctx) {
         return () => {
           unsubscribeMounted()
           unsubscribeOpenTabs()
+          clearSessionSingletonRetries()
           bindWorkbenchDeps({ sidebarRight: null })
         }
       }, 'omnimux: native sidebar context')

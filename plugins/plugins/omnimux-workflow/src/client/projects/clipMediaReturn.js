@@ -152,12 +152,23 @@ export function createClipMediaReturn({ workspaceContext, getSidebarRight, getSi
             const reconcileTab = beginTransfer(transfer, current)
             const existingCanvasId = current.tab?.id
               || readCanvasTabs(transfer.sessionId, current.sidebarRight.openTabs)?.[0]?.id
+            let reusedFloating = false
             if (existingCanvasId && typeof current.sidebarRight.focus === 'function') {
+              const doc = typeof globalThis !== 'undefined' && globalThis.window ? globalThis.window.document : undefined
+              if (doc && typeof doc.querySelectorAll === 'function') {
+                for (const node of doc.querySelectorAll('[data-dockkit-host="float"][data-dockkit-content], [data-dockkit-float] [data-dockkit-content]')) {
+                  if (node?.dataset?.dockkitContent === existingCanvasId || node?.getAttribute?.('data-dockkit-content') === existingCanvasId) {
+                    reusedFloating = true
+                    break
+                  }
+                }
+              }
               current.sidebarRight.focus(existingCanvasId, { reveal: true })
             } else {
               await current.sidebarRight.openTab(CANVAS_TAB_ID, { params })
             }
-            if (typeof current.sidebarRight.isExpanded === 'function'
+            if (!reusedFloating
+              && typeof current.sidebarRight.isExpanded === 'function'
               && !current.sidebarRight.isExpanded()
               && typeof current.sidebarRight.toggleExpanded === 'function') {
               current.sidebarRight.toggleExpanded()
@@ -168,6 +179,7 @@ export function createClipMediaReturn({ workspaceContext, getSidebarRight, getSi
               const needsMetaSync = !current.canvas?.adapter
                 || current.tab?.meta?.pageId !== transfer.pageId
                 || current.tab?.meta?.canvasWorkspaceId !== workspaceId
+                || current.tab?.meta?.canvasSessionId !== transfer.sessionId
               if (targetTabId && needsMetaSync) {
                 const wb = typeof globalThis !== 'undefined' && globalThis.window ? globalThis.window.__omnimuxWorkbench : undefined
                 wb?.updateTab?.(targetTabId, { meta })

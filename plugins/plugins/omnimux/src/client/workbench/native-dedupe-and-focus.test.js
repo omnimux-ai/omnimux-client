@@ -271,4 +271,70 @@ describe('native dedupeKey, rebound retry, and focus session fallback', () => {
     assert.equal(globalThis.window.__omnimuxWorkbench.getTabOverlay('canvas-split-1')?.title, 'Canvas Updated')
     assert.deepEqual(globalThis.window.__omnimuxWorkbench.getTabOverlay('canvas-split-1')?.meta, { pageId: 'page-2' })
   })
+
+  it('retries focus() on SEAT_UNMOUNTED and preserves collapsed docked column when reusing a floating singleton tab', async () => {
+    const { sidebarRight, sessions, calls } = makeNativeEnv({
+      initialMounted: 's-1',
+      openTabs: [
+        { sessionId: 's-1', tabId: 'assets-float-1', kind: 'omnimux-assets:library', contentId: 'sidebar://omnimux-assets:library' },
+      ],
+    })
+    sidebarRight.setExpanded(false)
+    let focusAttempts = 0
+    sidebarRight.focus = (tabId, options) => {
+      focusAttempts += 1
+      if (focusAttempts === 1) throw new Error('sidebarRight: no session surface is mounted')
+      calls.focusCalls = calls.focusCalls || []
+      calls.focusCalls.push({ tabId, options })
+    }
+    const prevQueryAll = globalThis.window.document.querySelectorAll
+    globalThis.window.document.querySelectorAll = (selector) => {
+      if (String(selector).includes('data-dockkit-host="float"')) {
+        return [{ dataset: { dockkitContent: 'assets-float-1' }, getAttribute: (k) => (k === 'data-dockkit-content' ? 'assets-float-1' : null) }]
+      }
+      return prevQueryAll(selector)
+    }
+    const sidebarRightTabs = {
+      get: (kind) => (kind === 'omnimux-assets:library'
+        ? { id: `omnimux-tab:${kind}`, kind, multiple: false }
+        : undefined),
+    }
+    bindWorkbenchDeps({ sidebarRight, sidebarRightTabs, sessions })
+
+    const ok = await openWorkbench({
+      tabId: 'omnimux-assets:library',
+      title: 'Assets Float',
+      preserveLayout: true,
+    })
+    assert.equal(ok, true)
+    assert.equal(focusAttempts, 2)
+    assert.equal(calls.openTab.length, 0)
+    assert.equal(calls.toggleExpanded, 0)
+  })
+
+  it('does not hijack DSH built-in kinds (guide, text, files) as OmniMux singletons', async () => {
+    const { sidebarRight, sessions, calls } = makeNativeEnv({
+      initialMounted: 's-1',
+      openTabs: [
+        { sessionId: 's-1', tabId: 'guide-1', kind: 'guide', contentId: 'sidebar://guide' },
+        { sessionId: 's-1', tabId: 'files-1', kind: 'files', contentId: 'sidebar://files' },
+      ],
+    })
+    const focusCalls = []
+    sidebarRight.focus = (tabId, options) => { focusCalls.push({ tabId, options }) }
+    const builtins = new Map([
+      ['guide', { id: '@deepseek-ai/dsh-client-ui-sidebar-right/guide', kind: 'guide' }],
+      ['files', { id: '@deepseek-ai/dsh-client-ui-sidebar-files', kind: 'files' }],
+    ])
+    const sidebarRightTabs = {
+      get: (kind) => builtins.get(kind),
+    }
+    bindWorkbenchDeps({ sidebarRight, sidebarRightTabs, sessions })
+
+    assert.equal(await openWorkbench({ tabId: 'guide', preserveLayout: true }), true)
+    queueNativeBackgroundOpen({ sessionId: 's-1', kind: 'files', dedupeKey: 's-1:files' })
+    assert.equal(flushPendingNativeOpens('s-1'), 1)
+    assert.equal(focusCalls.length, 0)
+    assert.equal(calls.openTab.length, 2)
+  })
 })

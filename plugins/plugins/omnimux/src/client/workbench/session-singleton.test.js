@@ -5,6 +5,7 @@ import {
   registerNativeTabDedupeKey,
 } from '@omnimux/client-shared/native-workbench-tab'
 import {
+  clearSessionSingletonRetries,
   isSessionSingletonKind,
   reconcileSessionSingletonTabs,
 } from './session-singleton.js'
@@ -156,5 +157,55 @@ describe('session-singleton reconciler', () => {
     assert.equal(nestedClosed, 0)
     assert.deepEqual(sidebarRight.closed, ['canvas-2'])
     assert.ok(sidebarRight.rows.some((row) => row.tabId === 'canvas-1'))
+  })
+
+  it('retries persisted duplicate reconciliation after SEAT_UNMOUNTED resolves and respects late registry getter', async () => {
+    let adopted = false
+    let registered = false
+    const registry = {
+      get: (kind) => (registered && kind === 'omnimux-assets:library'
+        ? { id: 'omnimux-tab:omnimux-assets:library', kind, multiple: false }
+        : undefined),
+    }
+    const sidebarRight = makeFakeSidebar({
+      mounted: 's-1',
+      activeId: 'asset-2',
+      tabs: [
+        { sessionId: 's-1', tabId: 'asset-1', kind: 'omnimux-assets:library' },
+        { sessionId: 's-1', tabId: 'asset-2', kind: 'omnimux-assets:library' },
+      ],
+    })
+    const realClose = sidebarRight.close.bind(sidebarRight)
+    sidebarRight.close = (tabId) => {
+      if (!adopted) throw new Error('sidebarRight: no session surface is mounted')
+      realClose(tabId)
+    }
+
+    try {
+      // Late registration: returns 0 without scheduling error while unregistered
+      assert.equal(reconcileSessionSingletonTabs({
+        sessionId: 's-1',
+        sidebarRight,
+        getSidebarRightTabs: () => registry,
+      }), 0)
+
+      // Now registered, but not yet adopted: schedules retry
+      registered = true
+      assert.equal(reconcileSessionSingletonTabs({
+        sessionId: 's-1',
+        sidebarRight,
+        getSidebarRightTabs: () => registry,
+      }), 0)
+      assert.equal(sidebarRight.rows.length, 2)
+
+      // Seat adopts before retry fires -> retry closes asset-1 and keeps active asset-2
+      adopted = true
+      await new Promise((r) => setTimeout(r, 90))
+      assert.deepEqual(sidebarRight.closed, ['asset-1'])
+      assert.equal(sidebarRight.rows.length, 1)
+      assert.equal(sidebarRight.rows[0].tabId, 'asset-2')
+    } finally {
+      clearSessionSingletonRetries()
+    }
   })
 })

@@ -60,3 +60,29 @@ DSH 原生 `ui-sidebar-right` 对按 `kind` 打开的页面默认执行**窗格�
 - 推翻条件：前置查重或收口器导致任意 DSH 内置标签（`guide`/`text`/`files`/`browser`/`terminal`）或 `multiple: true` 插件标签被误关，或触发 `openTabs.subscribe` 无限递归，或无法在跨分栏/浮窗场景下聚焦复用既有标签。
 - 最小实验：先编写 `session-singleton.test.js`、`native-dedupe-and-focus.test.js` 与 `projectCanvas` 复用单测验证双向证伪条件，再完成真实浏览器/worktree 验收并写入结构化 QA 证据。
 - 原创与许可证声明：原创实现，复用仓内既有 `@omnimux/client-shared` 与 `ui-sidebar-right` 公开接口，未复制第三方代码或视觉资产。
+
+## 回归验证
+
+### 持久化重复副本延迟收口与注册表后到补跑
+
+- 输入范围：当前挂载会话已从持久化存储恢复出 2 个同类型单页工作台标签（`omnimux-assets:library`），且 `sidebarRightTabs` 在视图 `adopt()` 之前或之后完成注册，`sidebarRight.close` 首次抛出 `no session surface is mounted`。
+- 性质：视图尚未完成 `adopt()` 时不丢弃收口意图，待有界重试期间视图就绪后应关闭重复副本并保留当前激活项。
+- 属性用例：`plugins/plugins/omnimux/src/client/workbench/session-singleton.test.js`
+- 撤回后失败：在内存暂存并关闭 `retryForSeat` 有界重试分支后运行 `node --test plugins/plugins/omnimux/src/client/workbench/session-singleton.test.js`，断言退出码为 1，`retries persisted duplicate reconciliation after SEAT_UNMOUNTED resolves and respects late registry getter` 报 `AssertionError [ERR_ASSERTION]`（`deepStrictEqual` 失败，重复副本未被关闭）。
+- 恢复后通过：恢复源码后同一命令全部通过，退出码为 0。
+
+### 浮窗单页复用保持停靠栏收起与挂载重试
+
+- 输入范围：会话中已存在处于浮窗的单页工作台标签（`data-dockkit-host="float"`），停靠栏处于收起态（`isExpanded() === false`），首次 `sidebarRight.focus()` 抛出 `no session surface is mounted`。
+- 性质：复用已有单页标签走 `focus` 重试且不新建副本，浮窗态下不得额外调用 `toggleExpanded()` 展开停靠栏，同时不劫持 DSH 内置 `guide`/`files`。
+- 属性用例：`plugins/plugins/omnimux/src/client/workbench/native-dedupe-and-focus.test.js`
+- 撤回后失败：在内存暂存并撤回 `reusedFloating = isTabInFloat(matchedTabId)` 后运行 `node --test plugins/plugins/omnimux/src/client/workbench/native-dedupe-and-focus.test.js`，断言退出码为 1，`retries focus() on SEAT_UNMOUNTED and preserves collapsed docked column when reusing a floating singleton tab` 报 `AssertionError [ERR_ASSERTION]`（`strictEqual` 失败）。
+- 恢复后通过：恢复源码后同一命令全部通过，退出码为 0。
+
+### 画布回流复用同步陈旧会话标识
+
+- 输入范围：当前会话已挂载并激活目标画布标签（存在 `canvas.adapter`、`pageId` 与 `canvasWorkspaceId` 相同但 `canvasSessionId` 为旧会话标识），且画布位于浮窗。
+- 性质：复用已有画布时不重复 `openTab`、浮窗态不强制展开停靠栏，且仍通过 `updateTab` 将 `canvasSessionId` 同步为当前会话。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/client/projects/clipMediaReturn.test.mjs`
+- 撤回后失败：在内存暂存并移除 `current.tab?.meta?.canvasSessionId !== transfer.sessionId` 判定后运行 `node --import ./plugins/plugins/omnimux-workflow/test-setup.mjs --test plugins/plugins/omnimux-workflow/src/client/projects/clipMediaReturn.test.mjs`，断言退出码为 1，`clipMediaReturn refreshes stale canvasSessionId and leaves collapsed dock closed for floating canvas` 报 `AssertionError [ERR_ASSERTION]`（`strictEqual` 失败）。
+- 恢复后通过：恢复源码后同一命令全部通过，退出码为 0。

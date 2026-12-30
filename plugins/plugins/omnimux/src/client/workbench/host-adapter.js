@@ -31,6 +31,53 @@ const pendingFlushTimers = new Map()
 const SEAT_UNMOUNTED_ERROR_RE = /no session surface is mounted/i
 const PENDING_FLUSH_RETRY_MS = 50
 const PENDING_FLUSH_MAX_ATTEMPTS = 50
+const IMPL_ID_PREFIX = 'omnimux-tab:'
+
+/**
+ * Determine whether `kind` is a single-page OmniMux workbench tab governed by
+ * session-wide uniqueness. Excludes DSH built-in kinds (`guide`, `text`,
+ * `files`, `browser`, `terminal`, etc.) and any `multiple: true` or dedupeKey kind.
+ * @param {string} kind
+ * @param {{ get?: (kind: string) => { id?: string, multiple?: boolean } | undefined } | null | undefined} sidebarRightTabs
+ * @returns {boolean}
+ */
+export function isSessionSingletonKind(kind, sidebarRightTabs) {
+  if (typeof kind !== 'string' || !kind) return false
+  if (!sidebarRightTabs || typeof sidebarRightTabs.get !== 'function') return false
+  let def
+  try {
+    def = sidebarRightTabs.get(kind)
+  } catch (error) {
+    console.debug('[omnimux-workbench] tab definition lookup failed:', kind, error)
+    return false
+  }
+  if (!def || def.multiple === true) return false
+  if (typeof getNativeTabDedupeKey(kind) === 'function') return false
+  if (typeof def.id === 'string' && def.id.startsWith(IMPL_ID_PREFIX)) return true
+  return kind.startsWith('omnimux-') && (kind.includes(':') || kind.endsWith('-stage'))
+}
+
+/**
+ * Check whether `tabId` is currently rendered inside a DSH floating pane.
+ * Uses attribute comparison instead of interpolated CSS selectors.
+ * @param {string | undefined} tabId
+ * @param {Document | null | undefined} [doc]
+ * @returns {boolean}
+ */
+export function isTabInFloat(tabId, doc = hostDocument()) {
+  if (!tabId || !doc || typeof doc.querySelectorAll !== 'function') return false
+  try {
+    const floatNodes = doc.querySelectorAll('[data-dockkit-host="float"][data-dockkit-content], [data-dockkit-float] [data-dockkit-content]')
+    for (const node of floatNodes) {
+      if (node?.dataset?.dockkitContent === tabId || node?.getAttribute?.('data-dockkit-content') === tabId) {
+        return true
+      }
+    }
+  } catch (error) {
+    console.debug('[omnimux-workbench] float tab probe failed:', tabId, error)
+  }
+  return false
+}
 
 function clearPendingFlushTimer(sessionId) {
   const timer = pendingFlushTimers.get(sessionId)
@@ -201,12 +248,20 @@ export function flushPendingNativeOpens(sessionId, options = {}) {
       continue
     }
     try {
-      const def = typeof sidebarRightTabs?.get === 'function' ? sidebarRightTabs.get(entry.kind) : undefined
-      const isMultiple = def?.multiple === true || typeof getNativeTabDedupeKey(entry.kind) === 'function'
-      const openTabs = !isMultiple ? listNativeOpenTabs(sid, sidebarRight) : null
-      const existing = Array.isArray(openTabs)
-        ? openTabs.find((row) => row?.kind === entry.kind && row.tabId)
-        : undefined
+      const isSingleton = isSessionSingletonKind(entry.kind, sidebarRightTabs)
+      const openTabs = isSingleton ? listNativeOpenTabs(sid, sidebarRight) : null
+      let existing
+      if (Array.isArray(openTabs)) {
+        let activeTab = null
+        try {
+          activeTab = typeof sidebarRight.active === 'function' ? sidebarRight.active() : null
+        } catch (error) {
+          console.debug('[omnimux-workbench] sidebarRight.active read failed in flushPendingNativeOpens:', error)
+        }
+        existing = (activeTab?.id && activeTab?.kind === entry.kind
+          ? openTabs.find((row) => row?.kind === entry.kind && row.tabId === activeTab.id)
+          : undefined) || openTabs.find((row) => row?.kind === entry.kind && row.tabId)
+      }
       if (existing && typeof sidebarRight.focus === 'function') {
         sidebarRight.focus(existing.tabId, { reveal: true })
         const title = entry.params && typeof entry.params.title === 'string' && entry.params.title ? entry.params.title : undefined

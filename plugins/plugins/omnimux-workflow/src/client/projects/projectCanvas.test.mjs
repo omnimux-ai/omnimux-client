@@ -1012,4 +1012,55 @@ describe('P0 画布打开：右栏 seat 挂载后才允许 openTab（Issue #3928
       else globalThis.window = previous
     }
   })
+
+  it('activateProjectCanvas retries focus on SEAT_UNMOUNTED and preserves collapsed dock for floating canvas', async () => {
+    const previous = globalThis.window
+    let toggleCalls = 0
+    let focusAttempts = 0
+    const opened = []
+    globalThis.window = {
+      document: {
+        querySelectorAll: (selector) => (String(selector).includes('data-dockkit-host="float"')
+          ? [{ dataset: { dockkitContent: 'canvas-float' }, getAttribute: (k) => (k === 'data-dockkit-content' ? 'canvas-float' : null) }]
+          : []),
+      },
+      __omnimuxWorkbench: {
+        updateTab() {},
+        setConversationCollapsed() {},
+        setFocus() {},
+      },
+    }
+    const sidebarRight = {
+      mounted: { getSnapshot: () => 'sess-float', subscribe: () => () => {} },
+      openTabs: { getSnapshot: () => [{ sessionId: 'sess-float', tabId: 'canvas-float', kind: CANVAS_TAB_ID }] },
+      active: () => undefined,
+      focus() {
+        focusAttempts += 1
+        if (focusAttempts === 1) throw new Error('sidebarRight: no session surface is mounted')
+      },
+      openTab(kind, opts) { opened.push({ kind, opts }) },
+      isExpanded: () => false,
+      toggleExpanded() { toggleCalls += 1 },
+    }
+    const sidebarRightTabs = { get: (id) => (id === CANVAS_TAB_ID ? { id } : undefined) }
+    try {
+      const ok = await activateProjectCanvas({
+        sidebarRight,
+        sidebarRightTabs,
+        sessionNavigation: { openSession() {} },
+        t: (key) => key,
+      }, {
+        sessionId: 'sess-float',
+        cwd: '/tmp/ws',
+        seatTimeoutMs: 400,
+      })
+      assert.equal(ok, true)
+      assert.equal(focusAttempts, 2)
+      assert.equal(opened.length, 0)
+      assert.equal(toggleCalls, 0)
+    } finally {
+      if (previous === undefined) delete globalThis.window
+      else globalThis.window = previous
+    }
+  })
 })

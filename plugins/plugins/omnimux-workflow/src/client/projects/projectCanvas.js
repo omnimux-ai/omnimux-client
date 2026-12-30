@@ -552,6 +552,21 @@ export async function activateProjectCanvas(ctx, opts = {}) {
     ...(scope ? { scope } : {}),
   }
 
+  const isCanvasInFloat = (tabId) => {
+    const win = resolveHostWindow()
+    const doc = win?.document
+    if (!tabId || !doc || typeof doc.querySelectorAll !== 'function') return false
+    try {
+      const floatNodes = doc.querySelectorAll('[data-dockkit-host="float"][data-dockkit-content], [data-dockkit-float] [data-dockkit-content]')
+      for (const node of floatNodes) {
+        if (node?.dataset?.dockkitContent === tabId || node?.getAttribute?.('data-dockkit-content') === tabId) return true
+      }
+    } catch (error) {
+      console.debug('[omnimux-workflow] float canvas probe failed', tabId, error)
+    }
+    return false
+  }
+
   const findExistingCanvasTabId = () => {
     const openTabs = readOpenTabsList(sidebarRight, sessionId || mountedSessionOf({ sidebarRight }).sessionId)
     return openTabs?.find((row) => row.kind === CANVAS_TAB_ID)?.tabId
@@ -568,7 +583,7 @@ export async function activateProjectCanvas(ctx, opts = {}) {
     if (existingTabId && typeof sidebarRight.focus === 'function') {
       try {
         sidebarRight.focus(existingTabId, { reveal: true })
-        return { ok: true, tabId: existingTabId }
+        return { ok: true, tabId: existingTabId, reused: true, floating: isCanvasInFloat(existingTabId) }
       } catch (error) {
         return { ok: false, error }
       }
@@ -576,7 +591,7 @@ export async function activateProjectCanvas(ctx, opts = {}) {
     return openCanvasTab(sidebarRight, CANVAS_TAB_ID, params)
   }
 
-  const commit = (preferredTabId) => {
+  const commit = (preferredTabId, { floating = false } = {}) => {
     const nextMeta = {}
     if (focusGroupId) nextMeta.focusGroupId = focusGroupId
     if (scopedCanvasWorkspaceId) nextMeta.canvasWorkspaceId = scopedCanvasWorkspaceId
@@ -587,7 +602,7 @@ export async function activateProjectCanvas(ctx, opts = {}) {
     if (tabId && Object.keys(nextMeta).length > 0) {
       win?.__omnimuxWorkbench?.updateTab?.(tabId, { meta: nextMeta })
     }
-    expandIfCollapsed(sidebarRight)
+    if (!floating) expandIfCollapsed(sidebarRight)
     const workbench = win?.__omnimuxWorkbench
     if (workbench) {
       try { workbench.setConversationCollapsed?.(false, { sessionId }) } catch { /* ignore */ }
@@ -601,23 +616,27 @@ export async function activateProjectCanvas(ctx, opts = {}) {
       const msg = attempt.error instanceof Error ? attempt.error.message : String(attempt.error ?? '')
       if (/no session surface is mounted/i.test(msg)) {
         const seatTimeoutMs = opts.seatTimeoutMs ?? 2500
+        const deadline = Date.now() + Math.max(0, seatTimeoutMs)
         let seated = false
         if (mountedSessionOf({ sidebarRight }).sessionId === sessionId) {
-          if (seatTimeoutMs > 0) {
-            await waitMs(Math.min(50, seatTimeoutMs))
-            seated = true
+          while (Date.now() < deadline) {
+            await waitMs(50)
+            attempt = openOrFocusCanvasTab()
+            if (attempt.ok) break
+            const retryMsg = attempt.error instanceof Error ? attempt.error.message : String(attempt.error ?? '')
+            if (!/no session surface is mounted/i.test(retryMsg)) break
           }
         } else {
           seated = await waitForMountedSession({ sidebarRight }, sessionId, seatTimeoutMs)
+          if (seated) attempt = openOrFocusCanvasTab()
         }
-        if (seated) attempt = openOrFocusCanvasTab()
       }
     }
     if (!attempt.ok) {
       console.warn('[omnimux-workflow] canvas tab open refused', attempt.error)
       return false
     }
-    commit(attempt.tabId)
+    commit(attempt.tabId, { floating: attempt.floating === true })
     return true
   }
 
@@ -638,7 +657,7 @@ export async function activateProjectCanvas(ctx, opts = {}) {
       console.warn('[omnimux-workflow] canvas tab re-open refused', retried.error)
       return
     }
-    commit(retried.tabId)
+    commit(retried.tabId, { floating: retried.floating === true })
   })
 }
 
