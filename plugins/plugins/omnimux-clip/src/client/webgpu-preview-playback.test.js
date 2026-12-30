@@ -100,6 +100,9 @@ function createDeferredSubmitGpuDevice() {
     return buf
   }
 
+  const copyToBufferCalls = []
+  const createdPipelines = []
+
   const device = {
     lost: new Promise(() => {}),
     createTexture: (desc) => makeTexture(desc),
@@ -108,7 +111,11 @@ function createDeferredSubmitGpuDevice() {
     createShaderModule: (desc) => ({ label: desc?.label }),
     createBindGroupLayout: (desc) => ({ label: desc?.label, entries: desc?.entries ?? [] }),
     createPipelineLayout: () => ({}),
-    createRenderPipeline: (desc) => ({ label: desc?.label }),
+    createRenderPipeline: (desc) => {
+      const pipeline = { label: desc?.label, fragment: desc?.fragment }
+      createdPipelines.push(pipeline)
+      return pipeline
+    },
     createComputePipeline: (desc) => ({ label: desc?.label }),
     createBindGroup: (desc) => ({ label: desc?.label, entries: desc?.entries ?? [] }),
     createCommandEncoder: () => {
@@ -116,7 +123,9 @@ function createDeferredSubmitGpuDevice() {
       const pendingDispatches = []
       return {
         copyTextureToTexture() {},
-        copyTextureToBuffer() {},
+        copyTextureToBuffer(...args) {
+          copyToBufferCalls.push(args)
+        },
         beginRenderPass(desc) {
           let pipeline = null
           const groups = new Map()
@@ -200,7 +209,7 @@ function createDeferredSubmitGpuDevice() {
     destroy() {},
   }
 
-  return { device, createdBuffers, submittedDraws, submittedDispatches }
+  return { device, createdBuffers, submittedDraws, submittedDispatches, copyToBufferCalls, createdPipelines }
 }
 
 function installWebGpuGlobals() {
@@ -252,12 +261,17 @@ function installWebGpuGlobals() {
     constructor(width, height) {
       this.width = width
       this.height = height
+      this.transferCount = 0
     }
     getContext() {
       return {
         configure() {},
         getCurrentTexture: () => ({ createView: () => ({}) }),
       }
+    }
+    transferToImageBitmap() {
+      this.transferCount++
+      return { width: this.width, height: this.height, transferred: true, close() {} }
     }
   }
 
@@ -484,45 +498,61 @@ describe('syncRendererDimensions and WebGPURenderer.resize', () => {
     }
   })
 
-  it('defers resize while endFrame() is suspended at mapAsync and applies it once readback settles', async () => {
+  it('presents via transferToImageBitmap with zero MAP_READ readback and keeps composite pass unblended', async () => {
+    const restore = installWebGpuGlobals()
+    try {
+      const gpu = createDeferredSubmitGpuDevice()
+      const renderer = createInitializedRenderer(1080, 1920, gpu)
+      await renderer.createCompositePipeline('bgra8unorm')
+      await renderer.createTransformPipeline('rgba8unorm')
+      await renderer.createBorderRadiusPipeline('rgba8unorm')
+
+      const composite = gpu.createdPipelines.find((p) => p.label === 'Composite Pipeline' && p.fragment)
+      const transform = gpu.createdPipelines.find((p) => p.label === 'Transform Pipeline' && p.fragment)
+      const borderRadius = gpu.createdPipelines.find((p) => p.label === 'Border Radius Pipeline' && p.fragment)
+      assert.ok(composite, 'composite pipeline must be created')
+      assert.equal(composite.fragment.targets[0].blend, undefined, 'present pass must not double-blend premultiplied framebuffer')
+      assert.ok(transform?.fragment?.targets?.[0]?.blend, 'transform pipeline must keep layer alpha blending')
+      assert.ok(borderRadius?.fragment?.targets?.[0]?.blend, 'border radius pipeline must keep layer alpha blending')
+
+      const buffersBefore = gpu.createdBuffers.length
+      renderer.beginFrame()
+      const bitmap = await renderer.endFrame()
+      assert.equal(bitmap.transferred, true)
+      assert.equal(bitmap.width, 1080)
+      assert.equal(bitmap.height, 1920)
+      assert.equal(renderer.canvas.transferCount, 1)
+      assert.equal(gpu.copyToBufferCalls.length, 0, 'endFrame must not copyTextureToBuffer')
+      const mapReadBuffers = gpu.createdBuffers
+        .slice(buffersBefore)
+        .filter((b) => (b.usage & globalThis.GPUBufferUsage.MAP_READ) !== 0)
+      assert.equal(mapReadBuffers.length, 0, 'endFrame must not allocate MAP_READ staging buffers')
+      renderer.destroy()
+    } finally {
+      restore()
+    }
+  })
+
+  it('defers resize while endFrame() is suspended at queue submit/transfer and applies it once settled', async () => {
     const restore = installWebGpuGlobals()
     try {
       const gpu = createDeferredSubmitGpuDevice()
       const renderer = createInitializedRenderer(1920, 1080, gpu)
       const initialBuffers = [...renderer.frameBuffers]
 
-      let releaseMapAsync
-      let enteredMapAsync
-      const mapEntered = new Promise((resolve) => {
-        enteredMapAsync = resolve
-      })
-      const originalCreateBuffer = gpu.device.createBuffer
-      gpu.device.createBuffer = (desc) => {
-        const buf = originalCreateBuffer(desc)
-        if ((desc?.usage ?? 0) & globalThis.GPUBufferUsage.MAP_READ) {
-          buf.mapAsync = () => {
-            enteredMapAsync()
-            return new Promise((resolve) => {
-              releaseMapAsync = resolve
-            })
-          }
-        }
-        return buf
+      // Resize triggered inside transferToImageBitmap (while frameInFlight is true) must defer
+      renderer.canvas.transferToImageBitmap = function () {
+        this.transferCount++
+        renderer.resize(1080, 1920)
+        assert.equal(initialBuffers[0].destroyed, false)
+        assert.equal(initialBuffers[1].destroyed, false)
+        assert.equal(renderer.frameBuffers[0], initialBuffers[0])
+        assert.deepEqual(renderer.frameBuffers[0].size, { width: 1920, height: 1080 })
+        return { width: this.width, height: this.height, transferred: true, close() {} }
       }
 
       renderer.beginFrame()
-      const framePromise = renderer.endFrame()
-      await mapEntered
-
-      // Resize during in-flight readback must not destroy active frameBuffers
-      renderer.resize(1080, 1920)
-      assert.equal(initialBuffers[0].destroyed, false)
-      assert.equal(initialBuffers[1].destroyed, false)
-      assert.equal(renderer.frameBuffers[0], initialBuffers[0])
-      assert.deepEqual(renderer.frameBuffers[0].size, { width: 1920, height: 1080 })
-
-      releaseMapAsync()
-      const bitmap = await framePromise
+      const bitmap = await renderer.endFrame()
       assert.equal(bitmap.width, 1920)
       assert.equal(bitmap.height, 1080)
 
