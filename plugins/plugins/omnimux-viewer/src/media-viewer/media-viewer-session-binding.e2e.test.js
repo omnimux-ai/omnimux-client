@@ -37,7 +37,7 @@ const ignoreCssPlugin = {
       namespace: 'mock-ui-kit',
     }));
     build.onLoad({ filter: /.*/, namespace: 'mock-ui-kit' }, () => ({
-      contents: 'export const Button = (props) => props.children || null; export const CopyButton = (props) => props.label || null; export const GenWaveCard = (props) => null; export const ConfirmModal = () => null; export const Tabs = () => null; export const EmptyState = () => null; export const IconButton = (props) => props.children || null; export const IconCloseOutline16 = () => null; export const IconDownloadOutline16 = () => null; export const IconRightUpOutline14 = () => null;',
+      contents: 'export const Button = (props) => props.children || null; export const CopyButton = (props) => props.label || null; export const DropdownSelect = () => null; export const SearchField = () => null; export const GenWaveCard = (props) => null; export const ConfirmModal = () => null; export const Tabs = () => null; export const EmptyState = () => null; export const IconButton = (props) => props.children || null; export const IconChevronLeftOutline14 = () => null; export const IconCloseOutline16 = () => null; export const IconDownloadOutline16 = () => null; export const IconRightUpOutline14 = () => null;',
       loader: 'js',
     }));
   },
@@ -125,8 +125,9 @@ describe('MediaViewerTab session binding & isolation', () => {
     bindWorkbenchDeps({ sessions: mockSessionsC });
 
     const htmlC = renderToString(React.createElement(MediaViewerTab, { sessions: mockSessionsC }));
-    // Must display empty state
-    assert.ok(htmlC.includes('当前会话暂无生成的图片或视频'), 'Empty session must display empty state guidance');
+    // Empty sessions default to the cloud prompt library view while staying isolated from other sessions.
+    assert.equal(htmlC.includes('data-omx-prompt-library="true"'), true, 'Empty session must default to inspiration prompt library');
+    assert.equal(htmlC.includes('data-view-mode="inspiration"'), true, 'Empty session toolbar must start in inspiration mode');
     assert.equal(htmlC.includes('https://example.com/a1.jpg'), false, 'Empty session must NOT leak other media');
     assert.equal(htmlC.includes('https://example.com/b1.jpg'), false, 'Empty session must NOT leak other media');
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Button, ConfirmModal, Tabs } from 'dsh-ui-kit';
+import { Button, ConfirmModal, SearchField, Tabs } from 'dsh-ui-kit';
 import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 import { OrganicShimmerOverlay } from './OrganicShimmerOverlay.jsx';
 import { GeneratingStateCard } from './GeneratingStateCard.jsx';
@@ -14,10 +14,12 @@ import { materializeAssetFile, submitDirectMediaGeneration } from './direct-subm
 import { isElementShown } from './prefill-claim.js';
 import { injectFlowAlignmentStyles } from './flow-alignment-styles.js';
 import { injectHighlightsLineageStyles } from './highlights-styles.js';
+import { injectPromptLibraryStyles } from './prompt-library-styles.js';
 import { resolveMediaLineage, useSessionMediaLineage } from './session-lineage.js';
 import { locateMediaInChat } from './view-in-chat.js';
 import { buildSessionShareSnapshot, renderReadonlyShareHtml } from './share-snapshot.js';
 import { SessionHighlightsGallery } from './SessionHighlightsGallery.jsx';
+import { PromptLibraryView } from './PromptLibraryView.jsx';
 import { MediaLineageDrawer } from './MediaLineageDrawer.jsx';
 
 export const MEDIA_VIEWER_TAB_ID = 'omnimux:media-viewer';
@@ -80,6 +82,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
     injectMediaViewerStyles();
     injectFlowAlignmentStyles();
     injectHighlightsLineageStyles();
+    injectPromptLibraryStyles();
   }, []);
 
   const store = getGlobalMediaViewerStore();
@@ -143,12 +146,30 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
 
   const imageRef = useRef(null);
   const viewerRootRef = useRef(null);
+  const bodyMainRef = useRef(null);
   const stageRef = useRef(null);
   const [draftText, setDraftText] = useState('');
-  const [viewMode, setViewMode] = useState('canvas');
+  const hasSessionTasksWithMedia = state.generationTasks.some((task) => task.sessionId === sessionId && task.media?.length > 0);
+  const hasSessionMedia = thumbnailsList.length > 0 || hasSessionTasksWithMedia;
+  const [viewMode, setViewMode] = useState(() => (hasSessionMedia ? 'canvas' : 'inspiration'));
+  const prevSessionIdRef = useRef(sessionId);
+  const prevHasSessionMediaRef = useRef(hasSessionMedia);
+  useEffect(() => {
+    const sessionChanged = prevSessionIdRef.current !== sessionId;
+    const gainedMedia = !prevHasSessionMediaRef.current && hasSessionMedia;
+    prevSessionIdRef.current = sessionId;
+    prevHasSessionMediaRef.current = hasSessionMedia;
+    if (sessionChanged) {
+      setViewMode(hasSessionMedia ? 'canvas' : 'inspiration');
+    } else if (gainedMedia) {
+      setViewMode('canvas');
+    }
+  }, [sessionId, hasSessionMedia]);
   const [lineageOpen, setLineageOpen] = useState(false);
   const [externalPrefill, setExternalPrefill] = useState(null);
   const [locateError, setLocateError] = useState('');
+  const [promptMediaFilter, setPromptMediaFilter] = useState('all');
+  const [promptSearchQuery, setPromptSearchQuery] = useState('');
   const locateErrorTimerRef = useRef(null);
   const hasThumbnails = thumbnailsList.length > 1;
 
@@ -186,14 +207,25 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
     }
   }, [lineageById, locateError, trText]);
 
-  const handleReusePrompt = useCallback(({ prompt, kind }) => {
+  const handleReusePrompt = useCallback(({ prompt, kind, modelKey }) => {
     if (!prompt) return;
     setExternalPrefill({
       prompt,
       kind: kind === 'video' ? 'video' : 'image',
+      modelKey: typeof modelKey === 'string' ? modelKey : '',
       token: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     });
     setViewMode('canvas');
+  }, []);
+
+  const handleUseLibraryPrompt = useCallback((item) => {
+    if (!item?.prompt) return;
+    setExternalPrefill({
+      prompt: item.prompt,
+      kind: item.mediaType === 'video' ? 'video' : 'image',
+      modelKey: typeof item.modelKey === 'string' ? item.modelKey : '',
+      token: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    });
   }, []);
 
   const handleExternalPrefillConsumed = useCallback((token) => {
@@ -224,6 +256,10 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
       id: 'highlights',
       label: trText('mediaViewer.view.highlights', '画廊'),
     },
+    {
+      id: 'inspiration',
+      label: trText('mediaViewer.view.inspiration', '灵感'),
+    },
   ]), [trText]);
 
   const galleryFilterTabs = React.useMemo(() => ([
@@ -239,20 +275,30 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
 
   // 动态同步舞台净可用宽高与底部悬浮输入框避让区（不设 container-type，避免破坏 fixed 浮层包含块）
   useLayoutEffect(() => {
+    const bodyMain = bodyMainRef.current;
     const stage = stageRef.current;
-    if (!stage) return undefined;
-    const composerEl = stage.parentElement?.querySelector?.('.omx-mv-composer-outer') || null;
+    if (!bodyMain && !stage) return undefined;
+    const composerEl = bodyMain?.querySelector?.('.omx-mv-composer-outer')
+      || stage?.parentElement?.querySelector?.('.omx-mv-composer-outer')
+      || null;
     const syncStageBudget = () => {
-      const stageRect = stage.getBoundingClientRect?.();
-      if (!stageRect || stageRect.width <= 0 || stageRect.height <= 0) return;
+      const containerRect = (bodyMain || stage)?.getBoundingClientRect?.();
+      if (!containerRect || containerRect.width <= 0 || containerRect.height <= 0) return;
       const composerRect = composerEl?.getBoundingClientRect?.();
       const composerReserve = (
+        viewMode !== 'highlights' &&
         composerRect &&
         composerRect.height > 0 &&
-        composerRect.top < stageRect.bottom
+        composerRect.top < containerRect.bottom
       )
-        ? Math.ceil(stageRect.bottom - composerRect.top + 16)
-        : (compactLayout ? 156 : 164);
+        ? Math.ceil(containerRect.bottom - composerRect.top + 16)
+        : (compactLayout ? 224 : 180);
+      if (bodyMain) {
+        bodyMain.style.setProperty('--omnimux-mv-composer-reserve', `${composerReserve}px`);
+      }
+      if (!stage) return;
+      const stageRect = stage.getBoundingClientRect?.();
+      if (!stageRect || stageRect.width <= 0 || stageRect.height <= 0) return;
       const padTop = compactLayout ? 12 : 16;
       const padLeft = hasThumbnails ? (compactLayout ? 76 : 84) : (compactLayout ? 16 : 24);
       const padRight = compactLayout ? 12 : 24;
@@ -269,7 +315,8 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
     syncStageBudget();
     if (typeof ResizeObserver !== 'function') return undefined;
     const observer = new ResizeObserver(syncStageBudget);
-    observer.observe(stage);
+    if (bodyMain) observer.observe(bodyMain);
+    if (stage) observer.observe(stage);
     if (composerEl) observer.observe(composerEl);
     return () => observer.disconnect();
   }, [hasThumbnails, compactLayout, viewMode]);
@@ -318,7 +365,13 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
   const handleDirectSubmit = async (payload) => submitDirectMediaGeneration({
     store,
     sessionId,
-    payload,
+    payload: {
+      ...payload,
+      onAccepted: (...args) => {
+        setViewMode('canvas');
+        payload?.onAccepted?.(...args);
+      },
+    },
     appendToFullscreen: false,
   });
 
@@ -596,6 +649,17 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                 <span>添加评论</span>
               </button>
             )
+          ) : viewMode === 'inspiration' ? (
+            <div className="omx-mv-toolbar__filter" data-omx-prompt-media-filter="true">
+              <Tabs
+                items={galleryFilterTabs}
+                activeId={promptMediaFilter}
+                onChange={setPromptMediaFilter}
+                variant="underline"
+                size="sm"
+                aria-label="媒体类型筛选"
+              />
+            </div>
           ) : (
             <div className="omx-mv-toolbar__filter" data-omx-gallery-filter="true">
               <Tabs
@@ -690,6 +754,16 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                 </svg>
               </button>
             </>
+          ) : viewMode === 'inspiration' ? (
+            <SearchField
+              className="omx-mv-prompt-search"
+              value={promptSearchQuery}
+              onValueChange={setPromptSearchQuery}
+              onClear={() => setPromptSearchQuery('')}
+              placeholder={trText('mediaViewer.promptLibrary.search', '搜索提示词')}
+              aria-label={trText('mediaViewer.promptLibrary.search', '搜索提示词')}
+              debounceMs={0}
+            />
           ) : (
             <>
               <Button
@@ -716,8 +790,18 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
       {/* 主舞台区 */}
       <div className="omx-mv-stage-wrapper">
         <div className="omx-mv-body-layout">
-          <div className="omx-mv-body-main">
-            {viewMode === 'highlights' ? (
+          <div className="omx-mv-body-main" ref={bodyMainRef}>
+            {viewMode === 'inspiration' ? (
+              <PromptLibraryView
+                mediaFilter={promptMediaFilter}
+                searchQuery={promptSearchQuery}
+                compactLayout={compactLayout}
+                onResetSearch={() => setPromptSearchQuery('')}
+                onMediaFilterChange={setPromptMediaFilter}
+                onUsePrompt={handleUseLibraryPrompt}
+                t={t}
+              />
+            ) : viewMode === 'highlights' ? (
               <SessionHighlightsGallery
                 items={thumbnailsList}
                 activeId={activeItem?.id || null}
@@ -922,6 +1006,17 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                       <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
                     </svg>
                     <span className="omx-mv-empty-state__text">当前会话暂无生成的图片或视频</span>
+                    <div className="omx-mv-empty-state__actions">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        shape="pill"
+                        data-omx-open-prompt-library="true"
+                        onClick={() => setViewMode('inspiration')}
+                      >
+                        {trText('mediaViewer.promptLibrary.browse', '浏览提示词库')}
+                      </Button>
+                    </div>
                   </div>
                 ) : null}
 
@@ -993,15 +1088,17 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                 })}
               </div>
             </div>
-          <MediaViewerComposer
-            onDirectSubmit={handleDirectSubmit}
-            disabled={false}
-            externalPrefill={externalPrefill}
-            onExternalPrefillConsumed={handleExternalPrefillConsumed}
-            t={t}
-          />
         </div>
             )}
+            <div hidden={viewMode === 'highlights'}>
+              <MediaViewerComposer
+                onDirectSubmit={handleDirectSubmit}
+                disabled={false}
+                externalPrefill={externalPrefill}
+                onExternalPrefillConsumed={handleExternalPrefillConsumed}
+                t={t}
+              />
+            </div>
           </div>
           <MediaLineageDrawer
             open={lineageOpen}

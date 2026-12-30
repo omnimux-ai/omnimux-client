@@ -7,6 +7,7 @@ import {
   parseCatalogToCascade,
   videoParameterOptions,
 } from './MediaViewerComposerData.js';
+import { findCatalogModelMatch } from './prompt-catalog-model.js';
 
 /**
  * 媒体生成配置控件（模型级联 + 参数面板）**唯一真源**。
@@ -103,6 +104,29 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
   const [hoveredBrand, setHoveredBrand] = useState(undefined);
   const [hoveredModel, setHoveredModel] = useState(undefined);
   const selectionRef = useRef({ modelId: '', channelId: '' });
+  const pendingModelKeyRef = useRef(null);
+
+  const selectPreferredModel = useCallback((targetMode, rawModelKey) => {
+    const cleanKey = typeof rawModelKey === 'string' ? rawModelKey.trim() : '';
+    if (!cleanKey) {
+      pendingModelKeyRef.current = null;
+      return;
+    }
+    const normalizedMode = MEDIA_MODES.includes(targetMode) ? targetMode : mode;
+    pendingModelKeyRef.current = { mode: normalizedMode, modelKey: cleanKey };
+    const list = catalogMap[normalizedMode] || [];
+    if (normalizedMode === mode && list.length > 0) {
+      const matched = findCatalogModelMatch(list, cleanKey);
+      pendingModelKeyRef.current = null;
+      if (matched) {
+        setBrand(matched.brand);
+        setModel(matched.model);
+        setChannel(matched.channel || defaultMediaChannel(matched.model));
+        setHoveredBrand(matched.brand);
+        setHoveredModel(matched.model);
+      }
+    }
+  }, [catalogMap, mode]);
 
   useEffect(() => {
     selectionRef.current = { modelId: model?.id || '', channelId: channel?.id || '' };
@@ -116,6 +140,19 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
       setHoveredBrand(undefined);
       setHoveredModel(undefined);
       return;
+    }
+    const pending = pendingModelKeyRef.current;
+    if (pending && pending.mode === mode) {
+      pendingModelKeyRef.current = null;
+      const matched = findCatalogModelMatch(currentCascadeList, pending.modelKey);
+      if (matched) {
+        setBrand(matched.brand);
+        setModel(matched.model);
+        setChannel(matched.channel || defaultMediaChannel(matched.model));
+        setHoveredBrand(matched.brand);
+        setHoveredModel(matched.model);
+        return;
+      }
     }
     const previous = selectionRef.current;
     const preferredId = catalogDefaults[mode];
@@ -231,6 +268,7 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
     videoRes, setVideoRes,
     hasSound, setHasSound,
     duration: effectiveDuration, setDuration,
+    selectPreferredModel,
     params,
   };
 }

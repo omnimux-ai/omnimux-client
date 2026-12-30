@@ -187,13 +187,24 @@ export function MediaViewerComposer({
     if (!externalPrefill?.prompt || !externalPrefill?.token) return;
     if (consumedPrefillTokenRef.current === externalPrefill.token) return;
     consumedPrefillTokenRef.current = externalPrefill.token;
+    const targetKind = externalPrefill.kind === 'video' ? 'video' : 'image';
     setPrompt(externalPrefill.prompt);
     setUserPromptSuffix(externalPrefill.prompt);
     userPromptSuffixRef.current = externalPrefill.prompt;
-    setMode(externalPrefill.kind === 'video' ? 'video' : 'image');
+    if (externalPrefill.modelKey) {
+      config.selectPreferredModel?.(targetKind, externalPrefill.modelKey);
+    }
+    setMode(targetKind);
     closePopovers();
     onExternalPrefillConsumed?.(externalPrefill.token);
-  }, [externalPrefill, setMode, closePopovers, onExternalPrefillConsumed]);
+    if (typeof promptRef.current?.focus === 'function') {
+      const len = externalPrefill.prompt.length;
+      promptRef.current.focus();
+      if (typeof promptRef.current.setSelectionRange === 'function') {
+        promptRef.current.setSelectionRange(len, len);
+      }
+    }
+  }, [externalPrefill, setMode, config.selectPreferredModel, closePopovers, onExternalPrefillConsumed]);
 
   useEffect(() => {
     if (!notice) return undefined;

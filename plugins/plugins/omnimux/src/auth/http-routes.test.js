@@ -468,6 +468,7 @@ describe('auth http dispatcher', () => {
       'prefix:/omnimux/accounts',
       'prefix:/omnimux/analytics',
       'prefix:/omnimux/inspiration',
+      'prefix:/omnimux/prompt-catalog',
       'exact:/omnimux/avatar',
       'prefix:/omnimux/composer/attachments',
       'exact:/omnimux/text/complete',
