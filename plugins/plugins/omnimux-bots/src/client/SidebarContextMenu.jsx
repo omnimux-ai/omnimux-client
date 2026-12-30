@@ -30,10 +30,14 @@ const SECTION_COLOR_OPTIONS = Object.freeze([
   ...SECTION_COLORS.map(id => ({ id, key: SECTION_COLOR_KEYS[id] ?? id })),
 ])
 
-function pinMoveShortcut(dir) {
+function PinMoveShortcut({ dir }) {
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '')
-  const arrow = dir < 0 ? '↑' : '↓'
-  return isMac ? `⌥${arrow}` : `Alt+${arrow}`
+  return (
+    <span className="omx-bot-ctx-kbd" aria-hidden="true">
+      <span>{isMac ? '⌥' : 'Alt+'}</span>
+      {dir < 0 ? <ArrowUpGlyph size={10} /> : <ArrowDownGlyph size={10} />}
+    </span>
+  )
 }
 
 function clampMenuPosition(x, y, width = 244, height = 300) {
@@ -282,7 +286,7 @@ export function SidebarContextMenu({
               <ArrowUpGlyph size={13} />
               <span>{t('moveItemUp')}</span>
             </span>
-            <span className="omx-bot-ctx-kbd">{pinMoveShortcut(-1)}</span>
+            <PinMoveShortcut dir={-1} />
           </Button>
           <Button
             size="sm"
@@ -300,7 +304,7 @@ export function SidebarContextMenu({
               <ArrowDownGlyph size={13} />
               <span>{t('moveItemDown')}</span>
             </span>
-            <span className="omx-bot-ctx-kbd">{pinMoveShortcut(1)}</span>
+            <PinMoveShortcut dir={1} />
           </Button>
         </>
       )}
@@ -650,7 +654,7 @@ export function SidebarContextMenu({
                 <ArrowUpGlyph size={13} />
                 <span>{t('moveItemUp')}</span>
               </span>
-              {isPinned && <span className="omx-bot-ctx-kbd">{pinMoveShortcut(-1)}</span>}
+              {isPinned && <PinMoveShortcut dir={-1} />}
             </Button>
 
             <Button
@@ -669,7 +673,7 @@ export function SidebarContextMenu({
                 <ArrowDownGlyph size={13} />
                 <span>{t('moveItemDown')}</span>
               </span>
-              {isPinned && <span className="omx-bot-ctx-kbd">{pinMoveShortcut(1)}</span>}
+              {isPinned && <PinMoveShortcut dir={1} />}
             </Button>
 
             <div className="omx-bot-ctx-sep" role="separator" />
