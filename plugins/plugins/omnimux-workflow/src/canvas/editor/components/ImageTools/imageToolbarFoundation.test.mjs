@@ -65,12 +65,10 @@ test('compositeAnnotationsToBlob cleans up resources and useImageNodeTools reset
   assert.match(toolsHookSrc, /mode === 'annotate' && \(!previewUrl \|\| isOffline \|\| isGenerating\)/);
 });
 
-test('all 13 image-tool modal overlays portal to document.body with wf-canvas-root token scope', () => {
+test('remaining unmigrated image-tool modal overlays portal to document.body with wf-canvas-root token scope', () => {
   const portalHelperFiles = [
     'CustomizeToolbarModal.tsx',
     'ImageLightboxModal.tsx',
-    'ImageCropOverlay.tsx',
-    'ImageAnnotateOverlay.tsx',
     'MultiAnglePanel.tsx',
     'RelightPanel.tsx',
     'EmotionAdjustOverlay.tsx',

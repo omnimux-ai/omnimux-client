@@ -27,7 +27,6 @@ import {
   parseModelAndGroup,
   readChannelRouting,
   resolveReferenceDurationAlignment,
-  estimateDynamicGenerationPoints,
   sanitizeGenerationPricing,
 } from '../src/model-contracts.js'
 
@@ -358,71 +357,6 @@ describe('@omnimux/client-shared/model-contracts', () => {
         durationSchema: { options: [-1], allowAuto: true },
       }),
       { available: false, reason: 'no_numeric_duration' },
-    )
-  })
-
-  it('estimates dynamic generation points from Hub pricing without fabricating missing prices', () => {
-    assert.equal(estimateDynamicGenerationPoints({ pricing: null, capability: 'video', duration: 10 }), null)
-    assert.equal(
-      estimateDynamicGenerationPoints({ pricing: { billingMode: 'per_token', pointsEstimate: 5 }, capability: 'video', duration: 10 }),
-      null,
-    )
-    assert.equal(
-      estimateDynamicGenerationPoints({ pricing: { billingMode: 'payg', pointsEstimate: null }, capability: 'video', duration: 10 }),
-      null,
-    )
-    assert.deepEqual(
-      estimateDynamicGenerationPoints({
-        pricing: { billingMode: 'per_second', effectiveUnitPriceUsd: 0.08, pointsEstimate: 4 },
-        capability: 'video',
-        duration: 12,
-      }),
-      { kind: 'exact', points: 9.6, text: '9.6', unitSuffix: '', billingMode: 'per_second', durationSec: 12 },
-    )
-    assert.deepEqual(
-      estimateDynamicGenerationPoints({
-        pricing: { billingMode: 'per_second', effectiveUnitPriceUsd: 0.08, pointsEstimate: 4 },
-        capability: 'video',
-        duration: -1,
-      }),
-      { kind: 'rate', points: 0.8, text: '0.8', unitSuffix: '/秒', billingMode: 'per_second' },
-    )
-    const tiered = {
-      billingMode: 'per_second',
-      quoteKind: 'tiered',
-      quoteUnit: 'second',
-      tiers: [
-        { tier: '480p', when: { resolution: '480p' }, unitUsd: 0.05, points: 2.5 },
-        { tier: '720p', when: { resolution: '720p' }, unitUsd: 0.1, points: 5 },
-      ],
-    }
-    assert.deepEqual(
-      estimateDynamicGenerationPoints({ pricing: tiered, capability: 'video', resolution: '720P', duration: 10 }),
-      { kind: 'exact', points: 10, text: '10', unitSuffix: '', billingMode: 'per_second', durationSec: 10 },
-    )
-    assert.deepEqual(
-      estimateDynamicGenerationPoints({ pricing: tiered, capability: 'video', resolution: '4k', duration: 10 }),
-      null,
-    )
-    assert.deepEqual(
-      estimateDynamicGenerationPoints({ pricing: tiered, capability: 'video', duration: 10 }),
-      {
-        kind: 'range',
-        points: null,
-        range: { min: 5, max: 10 },
-        text: '5–10',
-        unitSuffix: '',
-        billingMode: 'per_second',
-        durationSec: 10,
-      },
-    )
-    assert.deepEqual(
-      estimateDynamicGenerationPoints({
-        pricing: { billingMode: 'per_task', pointsEstimate: 0.13 },
-        capability: 'image',
-        count: 2,
-      }),
-      { kind: 'exact', points: 0.26, text: '0.26', unitSuffix: '', billingMode: 'per_task' },
     )
   })
 })

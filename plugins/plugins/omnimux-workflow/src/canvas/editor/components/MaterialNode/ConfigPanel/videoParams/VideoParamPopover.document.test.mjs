@@ -188,7 +188,7 @@ test('reference duration alignment button clicks target duration, reflects activ
         label: '自动 (15s)',
         alreadyAligned: false,
       },
-      estimatedCost: { kind: 'exact', points: 12, text: '12', unitSuffix: '', billingMode: 'per_second', durationSec: 15 },
+      estimatedCost: { mode: 'exact', points: 12, text: '12' },
     },
   );
   const alignBtn = active.byTestId('wf-video-duration-align-btn');
@@ -230,8 +230,8 @@ test('reference duration alignment button clicks target duration, reflects activ
     { operation: 'video_multi_ref', operationLabel: '全能参考', effectiveOperations: [refOp], duration: -1 },
     {
       schema: { duration: { range: { min: 4, max: 30, step: 1 }, defaultValue: 5, allowAuto: true } },
-      estimatedCost: { kind: 'rate', points: 0.8, text: '0.8', unitSuffix: '/秒', billingMode: 'per_second' },
+      estimatedCost: { mode: 'rate', points: 4, text: '4', suffix: '/5秒' },
     },
   );
-  assert.equal(textOf(autoRate.byTestId('wf-video-cost-estimate')), '预估消耗≈0.8 积分/秒');
+  assert.equal(textOf(autoRate.byTestId('wf-video-cost-estimate')), '预估消耗≈4 积分/5秒');
 });

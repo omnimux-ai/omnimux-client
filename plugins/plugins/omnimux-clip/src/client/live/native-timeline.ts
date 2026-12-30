@@ -97,17 +97,173 @@ export function requireNewItemId(project: Project, value: unknown): string {
   return id
 }
 
+function visualTrackZIndex(project: Project, trackId: string): number | undefined {
+  const visual = project.timeline.tracks.filter(track => track.type !== 'audio')
+  const pos = visual.findIndex(track => track.id === trackId)
+  return pos < 0 ? undefined : visual.length - 1 - pos
+}
+
+function fmtSec(value: number): string {
+  return Number.isFinite(value) ? `${Number(value.toFixed(3))}s` : String(value)
+}
+
+export interface OverwriteReceipt {
+  removedClipIds: string[]
+  trimmedClipIds: string[]
+  splitClipIds: string[]
+}
+
+const OVERWRITE_RECEIPT_KINDS = new Set(['media', 'text', 'shape', 'svg', 'sticker', 'adjustment'])
+
+function subtractIntervals(
+  range: { start: number; end: number },
+  excluded: readonly { start: number; end: number }[],
+): Array<{ start: number; end: number }> {
+  let remaining: Array<{ start: number; end: number }> = [range]
+  for (const ex of excluded) {
+    const next: Array<{ start: number; end: number }> = []
+    for (const part of remaining) {
+      if (ex.end <= part.start + EPS || ex.start >= part.end - EPS) {
+        next.push(part)
+        continue
+      }
+      if (ex.start > part.start + EPS) next.push({ start: part.start, end: ex.start })
+      if (ex.end < part.end - EPS) next.push({ start: ex.end, end: part.end })
+    }
+    remaining = next
+  }
+  return remaining.filter(part => part.end - part.start > EPS)
+}
+
+export function clearOverwriteRange(
+  draft: NativeDraft,
+  trackId: string,
+  startTime: number,
+  duration: number,
+  excludeItemIds: readonly string[] = [],
+): OverwriteReceipt | undefined {
+  if (!Number.isFinite(startTime + duration) || duration <= EPS) {
+    invalid('The clip must have a positive, finite duration')
+  }
+  requireTrack(draft.project, trackId)
+  const endTime = startTime + duration
+  const excludeSet = new Set(excludeItemIds)
+  const trackItems = getTrackItems(draft.project, trackId)
+  const colliding = trackItems.filter(item =>
+    !excludeSet.has(item.id)
+    && item.startTime < endTime - EPS
+    && endOf(item) > startTime + EPS)
+  if (!colliding.length) return undefined
+
+  for (const item of colliding) {
+    if (item.kind === 'motion' || (item.kind === 'media' && item.item.metadata?.motionClip)) {
+      throw motionDenied()
+    }
+    if (graphicInstanceOfClip(draft.project, item.id)) {
+      throw new ClipDomainError('graphic-member-readonly', 'Cannot overwrite a graphic template member clip; remove or ungroup its graphic instance first.')
+    }
+  }
+
+  const excludedIntervals = trackItems
+    .filter(item => excludeSet.has(item.id))
+    .map(item => ({ start: item.startTime, end: endOf(item) }))
+    .sort((a, b) => a.start - b.start)
+  const hasPreExistingOverlap = colliding.some(item =>
+    excludedIntervals.some(ex => item.startTime < ex.end - EPS && endOf(item) > ex.start + EPS))
+
+  const removedSet = new Set<string>()
+  const trimmedSet = new Set<string>()
+  const splitSet = new Set<string>()
+  const recordEdits = (plan: TimelineToolPlan) => {
+    for (const edit of plan.edits) {
+      if (!OVERWRITE_RECEIPT_KINDS.has(edit.kind)) continue
+      if (edit.before && !edit.after) {
+        if (splitSet.has(edit.id)) splitSet.delete(edit.id)
+        else {
+          trimmedSet.delete(edit.id)
+          removedSet.add(edit.id)
+        }
+      } else if (edit.before && edit.after) {
+        if (!splitSet.has(edit.id)) trimmedSet.add(edit.id)
+      } else if (!edit.before && edit.after) {
+        splitSet.add(edit.id)
+      }
+    }
+  }
+
+  if (hasPreExistingOverlap) {
+    const filterExcluded = <T extends { id: string }>(items: readonly T[] | undefined): T[] | undefined => (
+      items ? items.filter(item => !excludeSet.has(item.id)) : undefined
+    )
+    const scratch: Project = {
+      ...draft.project,
+      timeline: {
+        ...draft.project.timeline,
+        tracks: draft.project.timeline.tracks.map(track =>
+          track.id === trackId
+            ? { ...track, clips: track.clips.filter(clip => !excludeSet.has(clip.id)) }
+            : track),
+      },
+      ...(draft.project.textClips ? { textClips: filterExcluded(draft.project.textClips) } : {}),
+      ...(draft.project.shapeClips ? { shapeClips: filterExcluded(draft.project.shapeClips) } : {}),
+      ...(draft.project.svgClips ? { svgClips: filterExcluded(draft.project.svgClips) } : {}),
+      ...(draft.project.stickerClips ? { stickerClips: filterExcluded(draft.project.stickerClips) } : {}),
+      ...(draft.project.adjustmentLayers ? { adjustmentLayers: filterExcluded(draft.project.adjustmentLayers) } : {}),
+      ...(draft.project.motionInstances ? { motionInstances: filterExcluded(draft.project.motionInstances) } : {}),
+    }
+    const plan = planLift(scratch, { start: startTime, end: endTime }, newId(), [trackId])
+    const affectedIds = new Set(plan.edits.filter(e => OVERWRITE_RECEIPT_KINDS.has(e.kind) && !e.after).map(e => e.id))
+    const filtered = plan.edits.filter(edit => {
+      if (edit.kind !== 'transition') return true
+      const tr = edit.before as Transition | null
+      if (!tr) return true
+      const touchesExcluded = excludeSet.has(tr.clipAId) || (tr.clipBId !== undefined && excludeSet.has(tr.clipBId))
+      const touchesAffected = affectedIds.has(tr.clipAId) || (tr.clipBId !== undefined && affectedIds.has(tr.clipBId))
+      return !(touchesExcluded && !touchesAffected)
+    })
+    const safePlan = { ...plan, edits: filtered }
+    recordEdits(safePlan)
+    draft.plan(safePlan)
+  } else {
+    const subRanges = subtractIntervals({ start: startTime, end: endTime }, excludedIntervals)
+      .sort((a, b) => b.start - a.start)
+    for (const range of subRanges) {
+      const plan = planLift(draft.project, range, newId(), [trackId])
+      if (!plan.edits.length) continue
+      recordEdits(plan)
+      draft.plan(plan)
+    }
+  }
+
+  const removedClipIds = [...removedSet].sort()
+  const trimmedClipIds = [...trimmedSet].sort()
+  const splitClipIds = [...splitSet].sort()
+  if (!removedClipIds.length && !trimmedClipIds.length && !splitClipIds.length) return undefined
+  return { removedClipIds, trimmedClipIds, splitClipIds }
+}
+
 export function requirePlacement(project: Project, trackId: string, startTime: number, duration: number, excludeItemIds?: string[]): void {
   if (!Number.isFinite(startTime + duration) || duration <= EPS) invalid('The clip must have a positive, finite duration')
   const placement = resolveTimelinePlacement(project, { targetTrackId: trackId, startTime, duration, policy: 'gap', excludeItemIds })
   if (!placement.ok) {
-    if (placement.reason === 'overlap') throw ClipDomainError.clipOverlap()
+    if (placement.reason === 'overlap') {
+      const excludeSet = new Set(excludeItemIds ?? [])
+      const endTime = startTime + duration
+      const colliding = getTrackItems(project, trackId)
+        .filter(item => !excludeSet.has(item.id) && item.startTime < endTime - EPS && endOf(item) > startTime + EPS)
+        .slice(0, 5)
+        .map(item => `${item.id} [${fmtSec(item.startTime)}..${fmtSec(endOf(item))}]`)
+      const suffix = colliding.length ? `: ${colliding.join(', ')}` : ''
+      throw ClipDomainError.clipOverlap(
+        `clips overlap on track ${trackId} for range [${fmtSec(startTime)}..${fmtSec(endTime)}]${suffix}. Pass overwrite: true to replace/trim colliding clips on this track, or use another track / free interval.`,
+      )
+    }
     if (placement.reason === 'track-locked') throw locked()
     throw ClipDomainError.notFound('The destination track does not exist')
   }
 }
 
-export async function addTrack(draft: NativeDraft, operation: Fields, role?: Track['role']): Promise<{ trackId: string }> {
+export async function addTrack(draft: NativeDraft, operation: Fields, role?: Track['role']): Promise<{ trackId: string; index: number; zIndex?: number }> {
   const trackType = operation.trackType ?? operation.kind
   if (trackType !== 'video' && trackType !== 'audio' && trackType !== 'image' && trackType !== 'text' && trackType !== 'graphics') {
     invalid('trackType must be video, audio, image, text or graphics')
@@ -121,7 +277,9 @@ export async function addTrack(draft: NativeDraft, operation: Fields, role?: Tra
   const name = operation.name === undefined ? undefined : text(operation.name, 'name', 256).trim()
   if (name === '') invalid('Track name is required')
   await draft.action('track/add', { trackType, trackId, position, name, role })
-  return { trackId }
+  const index = draft.project.timeline.tracks.findIndex(track => track.id === trackId)
+  const zIndex = visualTrackZIndex(draft.project, trackId)
+  return { trackId, index, ...(zIndex !== undefined ? { zIndex } : {}) }
 }
 
 export async function setTrackState(draft: NativeDraft, operation: Fields) {
@@ -229,8 +387,10 @@ export async function addMediaClip(draft: NativeDraft, operation: Fields, media:
   requireSourceRange(project, { mediaId: media.id, outPoint }, inPoint, outPoint)
   const timedDuration = (outPoint - inPoint) / rate
   if (duration !== undefined && Math.abs(duration - timedDuration) > EPS) invalid('Duration must match the source range at the selected speed')
-  requirePlacement(project, track.id, startTime, timedDuration)
-  const clipId = requireNewItemId(project, operation.clipId)
+  const overwrite = boolean(operation.overwrite, 'overwrite') === true
+  const overwritten = overwrite ? clearOverwriteRange(draft, track.id, startTime, timedDuration) : undefined
+  requirePlacement(draft.project, track.id, startTime, timedDuration)
+  const clipId = requireNewItemId(draft.project, operation.clipId)
   const clip = {
     ...createMediaClip(media, track.id, clipId),
     startTime, duration: timedDuration, inPoint, outPoint,
@@ -238,7 +398,7 @@ export async function addMediaClip(draft: NativeDraft, operation: Fields, media:
     ...(rate !== 1 ? { speed: rate } : {}),
   }
   await draft.action('clip/add', { trackId: track.id, clipId, mediaId: media.id, startTime, sourceClip: clip })
-  return { clipId, trackId: track.id, mediaId: media.id, startSec: startTime, durationSec: timedDuration }
+  return { clipId, trackId: track.id, mediaId: media.id, startSec: startTime, durationSec: timedDuration, ...(overwritten ? { overwritten } : {}) }
 }
 
 export function splitClip(draft: NativeDraft, operation: Fields) {
@@ -293,14 +453,17 @@ export function trimClip(draft: NativeDraft, operation: Fields) {
   if (retime) requireSourceRange(initial, clip, sourceIn, sourceOut)
   if (duration !== undefined && Math.abs(duration - nextDuration) > EPS) invalid('Duration must match the source range at the selected speed')
   const startTime = start ?? clip.startTime
-  requirePlacement(initial, trackId, startTime, nextDuration, [id])
+  const overwrite = boolean(operation.overwrite, 'overwrite') === true
+  const overwritten = overwrite ? clearOverwriteRange(draft, trackId, startTime, nextDuration, [id]) : undefined
+  requirePlacement(draft.project, trackId, startTime, nextDuration, [id])
   const offset = (reversed ? clip.outPoint - sourceOut : sourceIn - clip.inPoint) / rate
-  const trimmed = retime ? createClipFragment(clip, { startTime, duration: nextDuration, fromTime: clip.startTime + offset, inserted: false }, id, initial) : { ...clip, startTime }
-  const track = requireTrack(initial, trackId)
-  draft.plan({ label: 'Trim clip', delta: 0, edits: [{ kind: 'media', id, trackId, index: track.clips.indexOf(clip), before: clip,
+  const trimmed = retime ? createClipFragment(clip, { startTime, duration: nextDuration, fromTime: clip.startTime + offset, inserted: false }, id, draft.project) : { ...clip, startTime }
+  const track = requireTrack(draft.project, trackId)
+  const currentClip = track.clips.find(candidate => candidate.id === id) ?? clip
+  draft.plan({ label: 'Trim clip', delta: 0, edits: [{ kind: 'media', id, trackId, index: track.clips.indexOf(currentClip), before: currentClip,
     after: { ...trimmed, inPoint: sourceIn, outPoint: sourceOut } }] })
   draft.replace(preserveTransitions(draft.project, initial))
-  return { clipId: id, startSec: startTime, durationSec: nextDuration, sourceInSec: sourceIn, sourceOutSec: sourceOut }
+  return { clipId: id, startSec: startTime, durationSec: nextDuration, sourceInSec: sourceIn, sourceOutSec: sourceOut, ...(overwritten ? { overwritten } : {}) }
 }
 
 export async function moveClip(draft: NativeDraft, operation: Fields) {
@@ -311,7 +474,9 @@ export async function moveClip(draft: NativeDraft, operation: Fields) {
   if (from.type !== to.type) invalid('Moving a clip across tracks requires tracks of the same type')
   const startTime = seconds(operation, 'startSec', 'startTimeMs') ?? seconds(operation, 'toSec', 'toMs')
   if (startTime === undefined) invalid('startSec is required')
-  requirePlacement(initial, to.id, startTime, item.duration, [item.id])
+  const overwrite = boolean(operation.overwrite, 'overwrite') === true
+  const overwritten = overwrite ? clearOverwriteRange(draft, to.id, startTime, item.duration, [item.id]) : undefined
+  requirePlacement(draft.project, to.id, startTime, item.duration, [item.id])
   if (item.kind === 'media') {
     await draft.action('clip/move', { clipId: item.id, trackId: to.id, startTime })
     const next = draft.project
@@ -325,7 +490,7 @@ export async function moveClip(draft: NativeDraft, operation: Fields) {
   } else if (item.kind === 'text' || item.kind === 'shape' || item.kind === 'svg' || item.kind === 'sticker') {
     await draft.action(`${item.kind}/update`, { clipId: item.id, updates: { trackId: to.id, startTime } })
   } else invalid('This timeline item needs its native inspector to move')
-  return { clipId: item.id, trackId: to.id, startSec: startTime }
+  return { clipId: item.id, trackId: to.id, startSec: startTime, ...(overwritten ? { overwritten } : {}) }
 }
 
 export async function removeClip(draft: NativeDraft, operation: Fields) {

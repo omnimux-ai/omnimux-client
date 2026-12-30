@@ -27,7 +27,7 @@ before(async () => {
       contents: `
         export { MediaSlotGroup } from './MediaSlotGroup.jsx';
         export { MediaConfigControls, useMediaGenerationConfig } from './MediaConfigControls.jsx';
-        export { estimateComposerCost } from './media-cost.js';
+        export { estimateMediaPoints } from './media-cost.js';
         export { resolveReferenceDurationAlignment } from '@omnimux/client-shared/model-contracts';
       `,
       resolveDir: here,
@@ -82,12 +82,21 @@ async function withDom(fn, catalogPayload) {
       operationId: 'video_multi_ref',
       currentDuration: config.duration,
     }) : null;
-    const cost = bundle.estimateComposerCost({
-      mode: 'video',
-      channel: config.channel,
-      params: config.params,
-      catalogLive: config.catalogLive,
+    const cost = bundle.estimateMediaPoints({
+      pricing: config.catalogLive?.video ? config.channel?.pricing : null,
+      points: config.catalogLive?.video ? config.channel?.points : null,
+      kind: 'video',
+      count: 1,
+      duration: config.params?.duration,
+      dimensions: {
+        ...(config.params?.resolution ? { resolution: config.params.resolution } : {}),
+        ...(config.params?.aspectRatio ? { aspectRatio: config.params.aspectRatio } : {}),
+        ...(typeof config.params?.hasSound === 'boolean' ? { sound: String(config.params.hasSound) } : {}),
+      },
     });
+    const costText = cost
+      ? (cost.mode === 'note' ? cost.text : `预估消耗 ≈${cost.text} 积分${cost.suffix || ''}`)
+      : '';
     return React.createElement(
       React.Fragment,
       null,
@@ -102,7 +111,7 @@ async function withDom(fn, catalogPayload) {
         showOpMode: false,
         referenceDurationAlignment: align,
       }),
-      cost ? React.createElement('span', { className: 'omx-mv-cost' }, `预估消耗 ≈${cost.text} 积分${cost.unitSuffix || ''}`) : null,
+      cost ? React.createElement('span', { className: 'omx-mv-cost' }, costText) : null,
       React.createElement('output', { id: 'duration-out' }, String(config.duration ?? '')),
     );
   }
@@ -198,7 +207,7 @@ describe('video reference duration badge, alignment, and live cost e2e', () => {
       assert.ok(autoBtn);
       await act(async () => { autoBtn.click(); });
       assert.equal(document.getElementById('duration-out').textContent, '-1');
-      assert.equal(document.querySelector('.omx-mv-cost').textContent, '预估消耗 ≈1.4 积分/秒');
+      assert.equal(document.querySelector('.omx-mv-cost').textContent, '预估消耗 ≈7 积分/5秒');
     }, TIERED_CATALOG);
   });
 

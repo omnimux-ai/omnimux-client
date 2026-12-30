@@ -28,8 +28,8 @@ import {
   SoundSwitchSegment,
 } from './SegmentControls.tsx';
 import type {
-  DynamicGenerationPointsEstimate,
-  ReferenceDurationAlignmentResult,
+  EstimatedMediaCost,
+  ReferenceDurationAlignment,
 } from '@omnimux/client-shared/model-contracts';
 import type { EffectiveVideoParams, VideoNodeParams } from './types.ts';
 
@@ -50,9 +50,9 @@ export interface VideoParamPopoverProps {
   /** 参数变更回调：key 与 value 强类型关联 */
   onParamChange: <K extends keyof VideoNodeParams>(key: K, value: VideoNodeParams[K]) => void;
   /** 基于当前消费参考视频时长计算的显式对齐建议（纯展示与点击写入，不静默覆写） */
-  referenceDurationAlignment?: ReferenceDurationAlignmentResult | null;
+  referenceDurationAlignment?: ReferenceDurationAlignment | null;
   /** 基于目录报价推导的实时预估消耗（无明确价格/BYOK/词元计费时传 null） */
-  estimatedCost?: DynamicGenerationPointsEstimate | null;
+  estimatedCost?: EstimatedMediaCost | null;
 }
 
 /**
@@ -354,7 +354,9 @@ export function VideoParamPopover({
           >
             <span className="wf-video-param-popover__cost-label">预估消耗</span>
             <span className="wf-video-param-popover__cost-value">
-              ≈{estimatedCost.text} 积分{estimatedCost.unitSuffix || ''}
+              {estimatedCost.mode === 'note'
+                ? estimatedCost.text
+                : `≈${estimatedCost.text} 积分${estimatedCost.suffix || ''}`}
             </span>
           </div>
         ) : null}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { estimateComposerCost, estimateMediaPoints, formatEstimatedPoints } from './media-cost.js';
+import { estimateMediaPoints, formatEstimatedPoints } from './media-cost.js';
 
 describe('media cost estimate', () => {
   it('multiplies the catalog estimate by the batch count', () => {
@@ -38,51 +38,58 @@ describe('media cost estimate', () => {
     assert.equal(formatEstimatedPoints(Number.NaN), '');
   });
 
-  it('derives dynamic composer cost for per-second video, auto rate, tiered, and unknown lines', () => {
-    assert.equal(
-      estimateComposerCost({
-        mode: 'video',
-        catalogLive: { video: false },
-        channel: { pricing: { billingMode: 'per_second', pointsEstimate: 5 } },
-        params: { duration: 10 },
-      }),
-      null,
-    );
+  it('computes tiered image pricing across dimensions and batch count', () => {
+    const pricing = {
+      quoteKind: 'tiered',
+      billingMode: 'per_task',
+      tiers: [
+        { when: { resolution: '1K', quality: 'medium' }, points: 0.2 },
+        { when: { resolution: '4K', quality: 'high' }, points: 1.6 },
+      ],
+    };
     assert.deepEqual(
-      estimateComposerCost({
-        mode: 'video',
-        catalogLive: { video: true },
-        channel: { pricing: { billingMode: 'per_second', pointsEstimate: 9.6 } },
-        params: { duration: 10 },
-      }),
-      { kind: 'exact', points: 19, text: '19', unitSuffix: '', billingMode: 'per_second', durationSec: 10 },
-    );
-    assert.deepEqual(
-      estimateComposerCost({
-        mode: 'video',
-        catalogLive: { video: true },
-        channel: { pricing: { billingMode: 'per_second', effectiveUnitPriceUsd: 0.08 } },
-        params: { duration: -1 },
-      }),
-      { kind: 'rate', points: 0.8, text: '0.8', unitSuffix: '/秒', billingMode: 'per_second' },
+      estimateMediaPoints({ pricing, kind: 'image', count: 2, dimensions: { resolution: '4K', quality: 'high' } }),
+      { mode: 'exact', points: 3.2, text: '3.2' },
     );
     assert.equal(
-      estimateComposerCost({
-        mode: 'video',
-        catalogLive: { video: true },
-        channel: { pricing: { billingMode: 'per_token', pointsEstimate: 12 } },
-        params: { duration: 5 },
-      }),
+      estimateMediaPoints({ pricing, kind: 'image', count: 1, dimensions: { resolution: '8K', quality: 'high' } }),
       null,
     );
+  });
+
+  it('computes per-second video pricing with explicit duration and /5s reference rate', () => {
+    const pricing = {
+      quoteKind: 'linear',
+      quoteUnit: 'second',
+      billingMode: 'per_second',
+      effectiveUnitPriceUsd: 0.08,
+      pointsEstimate: 4,
+    };
     assert.deepEqual(
-      estimateComposerCost({
-        mode: 'image',
-        catalogLive: { image: true },
-        channel: { points: 0.13 },
-        params: { batch: '2' },
+      estimateMediaPoints({ pricing, kind: 'video', duration: 10 }),
+      { mode: 'exact', points: 8, text: '8' },
+    );
+    assert.deepEqual(
+      estimateMediaPoints({ pricing, kind: 'video' }),
+      { mode: 'rate', points: 4, text: '4', suffix: '/5秒' },
+    );
+  });
+
+  it('returns range and note modes for structured quotes', () => {
+    assert.deepEqual(
+      estimateMediaPoints({
+        pricing: { quoteKind: 'range', pointsRange: { min: 1.2, max: 3.4 } },
+        kind: 'image',
+        count: 1,
       }),
-      { kind: 'exact', points: 0.26, text: '0.26', unitSuffix: '', billingMode: 'per_task' },
+      { mode: 'range', min: 1.2, max: 3.4, text: '1.2–3.4' },
+    );
+    assert.deepEqual(
+      estimateMediaPoints({
+        pricing: { quoteKind: 'token', billingMode: 'per_token' },
+        kind: 'video',
+      }),
+      { mode: 'note', text: '按词元计费' },
     );
   });
 });

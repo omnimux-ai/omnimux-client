@@ -2,7 +2,7 @@
 
 ## 假设
 
-1. 独立媒体生成面板（`omnimux-viewer`）与画布视频节点（`omnimux-workflow`）均消费中枢下发的网关目录快照，目录线路 `pricing` 字段包含按秒计费（`billingMode: 'per_second'` / `quoteUnit: 'second'`）、阶梯计费（`quoteKind: 'tiered'` + `tiers`）、按任务固定计费（`per_task`）或区间/词元/动态未知价格；前端不维护本地价格表，只在价格字段充分时按当前时长与维度实时推导积分预估。
+1. 独立媒体生成面板（`omnimux-viewer`）与画布视频节点（`omnimux-workflow`）均消费中枢下发的网关目录快照，并统一复用 `@omnimux/client-shared/model-contracts`（`src/model-contracts/pricing-estimate.js` 的 `estimateChannelMediaCost`）按目录 `pricing` 字段实时推导按秒、阶梯、区间、按任务或说明性报价；前端不维护第二份价格表，画布侧对缺失 `pricing` 或 BYOK 线路保持隐藏。
 2. 两个界面此前仅在槽位契约显式声明 `maxDurationSec` / `totalMaxDurationSec` 时探测本地视频时长，导致无时长上限的模型放入视频后缺少 `durationSec`；将视频时长探测改为默认非阻断执行（仅在槽位确实声明时长上限且探测失败时才拒绝入槽）即可补齐槽位时长角标与一键对齐的数据源，且不会误伤原有合法上传。
 3. 参考视频时长对齐必须保持显式用户点击触发（`自动 (Xs)`），不静默覆写用户已选时长；对 `video_extend`、`digital_human`、`video_upscale` 等非参考时长语义操作及固定单时长配置隐藏对齐按钮；对存在联合上限（`combinedOutputMaxDurationSec`）且剩余额度不足的情况置为禁用并提示原因。
 
@@ -36,7 +36,7 @@
 - 证据引用：plugins/plugins/omnimux-viewer/src/media-viewer/MediaViewerComposer.jsx、plugins/plugins/omnimux-viewer/src/media-viewer/MediaViewerComposerData.js、plugins/plugins/omnimux-viewer/src/media-viewer/media-cost.js 与 plugins/packages/generation-capabilities/src/assets.js
 - 证据等级：source-read
 - 许可证核验：AGPL-3.0 / MIT（本仓自有插件与共享包源码，无外部第三方代码复制）
-- 借鉴点：在共享包 @omnimux/client-shared/model-contracts 维护单一纯函数真源，并通过 build:model-contracts 同步产物到 omnimux 与 omnimux-workflow，使双界面时长格式化、对齐约束、语义排除与按秒/阶梯报价推导保持完全一致。
+- 借鉴点：在共享包 `@omnimux/client-shared/model-contracts` 模块化维护单一纯函数真源——直接复用 `src/model-contracts/pricing-estimate.js` 的 `estimateChannelMediaCost` 实时计价器，新增 `src/model-contracts/reference-duration.js` 封装紧凑时长格式化与对齐约束，并通过 `build:model-contracts` 同步产物到 `omnimux` 与 `omnimux-workflow`。
 - 不采用及原因：不采用「连入参考视频即静默覆写生成时长」，避免按秒模型静默涨价、覆写用户手调时长、触发 combinedOutputMaxDurationSec 联合上限冲突与污染撤销栈；不采用在前端维护第二份模型价格表，未知、词元或 BYOK 报价保持隐藏。
 - 反面样本或已知限制：MediaViewerComposerData.js 此前丢弃完整 pricing 对象，导致视频模式只能整体隐藏预估消耗；若按视频模型前缀跨操作标签扫描 buckets，会把参考视频的对齐按钮泄漏到首尾帧等无关标签页。
 
@@ -52,14 +52,3 @@
 - 推翻条件：若 `/omnimux/model-catalog` 或 `/omnimux-workflow/api/capabilities` 透传层丢失 `pricing.effectiveUnitPriceUsd`、`pricing.tiers` 或 `pricing.billingMode`，导致线上按秒视频模型全部退化为无法按秒重算，则需先修复目录投影契约；若实测出现无故拒收无时长上限模型的视频上传，则回退探测失败处理分支。
 - 最小实验：先在 `@omnimux/client-shared` 实现三个纯函数并通过全部边界单测，同步生成内置 `lib/model-contracts.js` 后跑通 `verify-model-contract-bundles.test.mjs` 与 `verify-pricing-points-integrity.test.mjs`；编码前交付可交互 HTML 演示完成双主题与窄屏核查。
 - 原创与许可证声明：全部代码与样式为本仓原创实现，未复制第三方代码或视觉资产。
-
-## 旧标准变更
-
-- `plugins/plugins/omnimux-viewer/src/media-viewer/flow-alignment.dom.test.js` :: `图像模式显示成本预估，视频模式隐藏`
-  - 原断言：切换到视频模式后断言 `.omx-mv-cost` 为 `null`（因为旧实现未接入视频按秒与阶梯实时计费推导，避免把 5s 基准价误标为任意时长价格）。
-  - 必须改的理由：本次需求明确要求视频模式按当前时长与维度实时显示预估消耗，同时在未知价格、BYOK 或词元计费场景保持隐藏。
-  - 新期望证据：视频模式使用带 `billingMode: 'per_second'` 报价的合成目录时展示随 `duration` 变化的 `.omx-mv-cost`；使用无价格/词元/BYOK 报价时 `.omx-mv-cost` 仍为 `null`。
-- `plugins/plugins/omnimux-viewer/src/media-viewer/ux-overhaul-viewer.test.js` :: `MediaViewerComposer eliminates Show-Dont-Tell notices & fake @ mention text, rejects local A/V early, and keeps per-second video cost hidden`
-  - 原断言：用源码正则匹配 `points: mode === 'image' && config.catalogLive?.image ? config.channel?.points : null`，硬编码仅图像模式展示成本、视频模式一律隐藏。
-  - 必须改的理由：本次需求将视频模式接入中枢目录 `pricing` 字段实时推导按秒/阶梯/按任务消耗，由 `estimateComposerCost` 统一收口并保留 `catalogLive` 校验，旧源码正则不再成立。
-  - 新期望证据：源码正则校验 `MediaViewerComposer.jsx` 统一通过 `estimateComposerCost({ mode, channel: config.channel, params: config.params, catalogLive: config.catalogLive })` 推导消耗，同时 `media-cost.test.js` 与 `flow-alignment.dom.test.js` 验证无报价、词元计费与目录未就绪时仍隐藏 `.omx-mv-cost`。

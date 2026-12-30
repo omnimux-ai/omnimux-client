@@ -97,9 +97,9 @@ describe('MediaViewer UI Polish & Spec Compliance', () => {
 
     // 底栏参数胶囊回显生成方式与纯数字张数
     assert.match(jsxContent, /showOpMode \? imageOpMode : ''/, '底栏胶囊必须按需显示生成方式');
-    assert.match(jsxContent, /imageAspect, imageRes, imageBatch/, '底栏胶囊必须包含比例、清晰度与纯数字张数');
+    assert.match(jsxContent, /imageAspectLabel,\s*imageRes,\s*imageQualitySummary,\s*imageBgSummary,\s*imageFormatSummary,\s*imageBatch/, '底栏胶囊必须包含实际声明的图像精选参数与纯数字张数');
     assert.doesNotMatch(jsxContent, /imageBatch\}张/, '底栏胶囊张数严禁携带“张”字');
-    assert.match(jsxContent, /imageSummaryParts\.join/, '参数摘要字符串必须由实际存在的字段拼接');
+    assert.match(jsxContent, /imageSummaryParts : videoSummaryParts\)\.join/, '参数摘要字符串必须由实际存在的字段拼接');
   });
 
   it('Step 7: 视频时长滑块刻度两端对齐（4s/15s 不得堆叠左侧）', () => {

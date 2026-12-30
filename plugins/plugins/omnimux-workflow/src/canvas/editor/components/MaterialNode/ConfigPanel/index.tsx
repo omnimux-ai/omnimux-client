@@ -149,11 +149,14 @@ export interface ConfigPanelProps {
 }
 
 import {
-  estimateDynamicGenerationPoints,
+  estimateChannelMediaCost,
   resolveReferenceDurationAlignment,
 } from '../../../../../../lib/model-contracts.js';
 import { getModelVisuals } from './modelVisuals';
 import { ImportConfigPanelImpl, type ImportConfigPanelProps } from './ImportConfigPanel';
+import { resolveOriginConfigPanel, resolveConfigPanelShellWidth } from './originPanelRegistry';
+
+export { resolveConfigPanelShellWidth };
 
 const ImportConfigPanel: React.FC<ImportConfigPanelProps> = (props) => <ImportConfigPanelImpl {...props} />;
 
@@ -724,13 +727,15 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
       const groups = directoryChannelGroups(activeCatalog, modelValue);
       return findSelectedChannelGroup(groups, params.routing, null, true) ?? findDefaultChannelGroup(groups);
     })();
-    if (!selectedGroup || isByokGroup(selectedGroup)) return null;
-    return estimateDynamicGenerationPoints({
-      pricing: selectedGroup.pricing ?? null,
-      capability: 'video',
+    if (!selectedGroup || !selectedGroup.pricing || isByokGroup(selectedGroup)) return null;
+    return estimateChannelMediaCost({
+      pricing: selectedGroup.pricing,
+      kind: 'video',
       duration: videoEffectiveParams.duration,
-      resolution: videoEffectiveParams.resolution,
-      sound: videoEffectiveParams.sound,
+      dimensions: {
+        ...(videoEffectiveParams.resolution ? { resolution: videoEffectiveParams.resolution } : {}),
+        ...(typeof videoEffectiveParams.sound === 'boolean' ? { sound: String(videoEffectiveParams.sound) } : {}),
+      },
     });
   }, [materialType, videoEffectiveParams, visualParametersUnavailable, managedVideo?.group, activeCatalog, modelValue, params.routing]);
 
@@ -2104,10 +2109,23 @@ export class ConfigPanelErrorBoundary extends React.Component<
 }
 
 const ConfigPanel: React.FC<ConfigPanelProps> = (props) => {
+  const originPanel = resolveOriginConfigPanel(props.nodeData.origin);
   const kind = resolveNodeKind(props.nodeData);
   return (
     <ConfigPanelErrorBoundary nodeId={props.nodeId}>
-      {kind === 'import' ? (
+      {originPanel ? (
+        <originPanel.component
+          nodeId={props.nodeId}
+          nodeData={props.nodeData}
+          catalog={props.catalog}
+          onUpdateNodeData={props.onUpdateNodeData}
+          onGenerate={props.onGenerate}
+          execBusy={props.execBusy}
+          isSubmitting={props.isSubmitting}
+          runtimeSettings={props.runtimeSettings}
+          onOpenResourcePicker={props.onOpenResourcePicker}
+        />
+      ) : kind === 'import' ? (
         <ImportConfigPanel
           nodeData={props.nodeData}
           execBusy={props.execBusy}

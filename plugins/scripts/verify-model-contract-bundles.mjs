@@ -33,7 +33,7 @@ const defaultPluginsWorkspaceRoot = resolve(here, '..')
 const BUILD_WIRING_SCRIPTS = ['scripts/build-client.mjs', 'scripts/build.mjs', 'scripts/build-host.mjs']
 
 const TARGET_MODEL_CONTRACT_IDENTIFIERS =
-  'LEGACY_OPERATION_MAP|BYOK_PROVIDER_DISPLAY_MAP|BRAND_NAME_MAP|MIME_ALIAS_MAP|sanitizePricing|sanitizeErrorPricing|formatPriceLabel|formatBillingLabel|formatPointsLabel|formatPriceChip|formatOptionLabel|formatConstraintOptionLabel|durationIsValid'
+  'LEGACY_OPERATION_MAP|BYOK_PROVIDER_DISPLAY_MAP|BRAND_NAME_MAP|MIME_ALIAS_MAP|ASPECT_RATIO_GEOMETRIES|IMAGE_QUALITY_POPOVER_LABELS|IMAGE_BACKGROUND_LABELS|DEFAULT_VIDEO_RESOLUTIONS|DEFAULT_VIDEO_RATIOS|sanitizePricing|sanitizeErrorPricing|formatPriceLabel|formatBillingLabel|formatPointsLabel|formatPriceChip|formatOptionLabel|formatConstraintOptionLabel|durationIsValid'
 const CANDIDATE_PREFILTER_RE = new RegExp(`(?:${TARGET_MODEL_CONTRACT_IDENTIFIERS}|自备|\\\\u)`)
 
 function resolveTransformEsbuild(workspaceRoot, injected) {
@@ -83,6 +83,8 @@ function buildDuplicateHelperRegex(namesPattern) {
 
 const DUPLICATE_MODEL_CONTRACT_CONST_RE =
   /\b(?:export\s+)?(?:const|let|var)\s+(?:LEGACY_OPERATION_MAP|BYOK_PROVIDER_DISPLAY_MAP|BRAND_NAME_MAP|MIME_ALIAS_MAP)\s*(?::[^=\n]*(?:=>[^=\n]*)*)?=/
+const DUPLICATE_MEDIA_PARAM_LITERAL_RE =
+  /\b(?:export\s+)?(?:const|let|var)\s+(?:ASPECT_RATIO_GEOMETRIES|IMAGE_QUALITY_POPOVER_LABELS|IMAGE_BACKGROUND_LABELS|DEFAULT_VIDEO_RESOLUTIONS|DEFAULT_VIDEO_RATIOS)\s*(?::[^=\n]*)?=\s*(?:Object\.freeze\s*\(\s*)?[\[{]/
 const DUPLICATE_MODEL_CONTRACT_HELPER_RE = buildDuplicateHelperRegex(
   '(?:sanitizePricing|sanitizeErrorPricing|formatPriceLabel|formatBillingLabel|formatPointsLabel|formatPriceChip|formatOptionLabel|formatConstraintOptionLabel)',
 )
@@ -184,7 +186,7 @@ function verifyNoDuplicateModelContracts(pluginsWorkspaceRoot, problems, esbuild
         const relPath = relative(pluginDir, filePath).split(sep).join('/')
         const repoRel = `${entry.name}/${relPath}`
 
-        if (DUPLICATE_MODEL_CONTRACT_CONST_RE.test(content)) {
+        if (DUPLICATE_MODEL_CONTRACT_CONST_RE.test(content) || DUPLICATE_MEDIA_PARAM_LITERAL_RE.test(content)) {
           problems.push(`[${entry.name}] duplicate model-contract map declaration in ${relPath}: import from shared model-contracts or generation-core instead`)
         }
         if (DUPLICATE_MODEL_CONTRACT_HELPER_RE.test(content)) {

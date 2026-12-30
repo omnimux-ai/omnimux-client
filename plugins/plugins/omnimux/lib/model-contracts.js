@@ -1,4 +1,665 @@
-// Generated from @omnimux/client-shared; source-sha256: b3f6d463f186ac8aa5ff198762d86fd202f9a7ae89d387e885f336428267a106
+// Generated from @omnimux/client-shared; source-sha256: 28ab1f2a8e761d212e3b1ac10194ff60b4646531a57cfe447a0abf79442c2136
+
+// src/model-contracts/parameter-policy.js
+var CORE_CURATED_MEDIA_PARAMS = Object.freeze({
+  image: Object.freeze(["aspectRatio", "resolution", "quality", "background", "outputFormat"]),
+  video: Object.freeze(["aspectRatio", "resolution", "sound", "duration", "outputFormat"])
+});
+var KNOWN_DEFERRED_ADVANCED_PARAMS = Object.freeze({
+  image: Object.freeze(["prompt", "seed", "n", "size", "version", "complexity"]),
+  video: Object.freeze([
+    "prompt",
+    "seed",
+    "watermark",
+    "fps",
+    "bitrate",
+    "bitrateLevel",
+    "resolutionLimit",
+    "scene",
+    "enhanceStyle",
+    "returnLastFrame",
+    "webSearch",
+    "nsfwCheck",
+    "referenceTaskType",
+    "generationType",
+    "fileUrl",
+    "linkUrl"
+  ])
+});
+var IMAGE_QUALITY_POPOVER_LABELS = Object.freeze({
+  auto: "\u81EA\u52A8",
+  low: "\u4F4E",
+  medium: "\u4E2D",
+  standard: "\u6807\u51C6",
+  high: "\u9AD8",
+  hd: "\u9AD8\u6E05",
+  xhigh: "\u8D85\u9AD8",
+  ultra: "\u8D85\u9AD8",
+  max: "\u6781\u81F4"
+});
+var IMAGE_QUALITY_SUMMARY_LABELS = Object.freeze({
+  ...IMAGE_QUALITY_POPOVER_LABELS,
+  hd: "\u9AD8"
+});
+function formatImageQualityLabel(value, rawLabel, mode = "popover") {
+  const val = String(value ?? "").trim();
+  const valKey = val.toLowerCase();
+  const lbl = String(rawLabel ?? "").trim();
+  const lblKey = lbl.toLowerCase();
+  const dict = mode === "summary" ? IMAGE_QUALITY_SUMMARY_LABELS : IMAGE_QUALITY_POPOVER_LABELS;
+  if (!lbl || lblKey === valKey) {
+    return dict[valKey] ?? (lbl || val);
+  }
+  if (dict[lblKey]) {
+    return dict[lblKey];
+  }
+  if (mode === "summary") {
+    if (dict[valKey]) return dict[valKey];
+    if (/高清|hd/i.test(lbl)) return "\u9AD8";
+    if (/标准|standard/i.test(lbl)) return "\u6807\u51C6";
+  }
+  return lbl;
+}
+var IMAGE_BACKGROUND_LABELS = Object.freeze({
+  opaque: "\u4E0D\u900F\u660E",
+  transparent: "\u900F\u660E"
+});
+function formatImageBackgroundLabel(value, rawLabel) {
+  const val = String(value ?? "").trim();
+  const valKey = val.toLowerCase();
+  const lbl = String(rawLabel ?? "").trim();
+  const lblKey = lbl.toLowerCase();
+  if (!lbl || lblKey === valKey) {
+    return IMAGE_BACKGROUND_LABELS[valKey] ?? (lbl || val);
+  }
+  return IMAGE_BACKGROUND_LABELS[lblKey] ?? lbl;
+}
+function formatOutputFormatLabel(value) {
+  const trimmed = String(value ?? "").trim();
+  return trimmed ? trimmed.toUpperCase() : "";
+}
+
+// src/model-contracts/aspect-geometry.js
+var DEFAULT_VIEWBOX = "0 0 24 24";
+var DEFAULT_RX = 2;
+var DEFAULT_RY = 2;
+var DEFAULT_STROKE_WIDTH = 1.5;
+var DEFAULT_ASPECT_RATIO_GEOMETRY = Object.freeze({
+  ratio: "16:9",
+  label: "16:9",
+  width: 22,
+  height: 12.4,
+  rectWidth: 22,
+  rectHeight: 12.4,
+  x: 1,
+  y: 5.8,
+  rx: DEFAULT_RX,
+  ry: DEFAULT_RY,
+  strokeWidth: DEFAULT_STROKE_WIDTH,
+  isDashed: false,
+  viewBox: DEFAULT_VIEWBOX
+});
+var ASPECT_RATIO_GEOMETRIES = Object.freeze({
+  "16:9": DEFAULT_ASPECT_RATIO_GEOMETRY,
+  "9:16": Object.freeze({
+    ratio: "9:16",
+    label: "9:16",
+    width: 12.4,
+    height: 22,
+    rectWidth: 12.4,
+    rectHeight: 22,
+    x: 5.8,
+    y: 1,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    isDashed: false,
+    viewBox: DEFAULT_VIEWBOX
+  }),
+  "1:1": Object.freeze({
+    ratio: "1:1",
+    label: "1:1",
+    width: 18,
+    height: 18,
+    rectWidth: 18,
+    rectHeight: 18,
+    x: 3,
+    y: 3,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    isDashed: false,
+    viewBox: DEFAULT_VIEWBOX
+  }),
+  "4:3": Object.freeze({
+    ratio: "4:3",
+    label: "4:3",
+    width: 20,
+    height: 15,
+    rectWidth: 20,
+    rectHeight: 15,
+    x: 2,
+    y: 4.5,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    isDashed: false,
+    viewBox: DEFAULT_VIEWBOX
+  }),
+  "3:4": Object.freeze({
+    ratio: "3:4",
+    label: "3:4",
+    width: 15,
+    height: 20,
+    rectWidth: 15,
+    rectHeight: 20,
+    x: 4.5,
+    y: 2,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    isDashed: false,
+    viewBox: DEFAULT_VIEWBOX
+  }),
+  "3:2": Object.freeze({
+    ratio: "3:2",
+    label: "3:2",
+    width: 21,
+    height: 14,
+    rectWidth: 21,
+    rectHeight: 14,
+    x: 1.5,
+    y: 5,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    isDashed: false,
+    viewBox: DEFAULT_VIEWBOX
+  }),
+  "2:3": Object.freeze({
+    ratio: "2:3",
+    label: "2:3",
+    width: 14,
+    height: 21,
+    rectWidth: 14,
+    rectHeight: 21,
+    x: 5,
+    y: 1.5,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    isDashed: false,
+    viewBox: DEFAULT_VIEWBOX
+  }),
+  "5:4": Object.freeze({
+    ratio: "5:4",
+    label: "5:4",
+    width: 19.5,
+    height: 15.6,
+    rectWidth: 19.5,
+    rectHeight: 15.6,
+    x: 2.25,
+    y: 4.2,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    isDashed: false,
+    viewBox: DEFAULT_VIEWBOX
+  }),
+  "4:5": Object.freeze({
+    ratio: "4:5",
+    label: "4:5",
+    width: 15.6,
+    height: 19.5,
+    rectWidth: 15.6,
+    rectHeight: 19.5,
+    x: 4.2,
+    y: 2.25,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    isDashed: false,
+    viewBox: DEFAULT_VIEWBOX
+  }),
+  "2:1": Object.freeze({
+    ratio: "2:1",
+    label: "2:1",
+    width: 22,
+    height: 11,
+    rectWidth: 22,
+    rectHeight: 11,
+    x: 1,
+    y: 6.5,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    isDashed: false,
+    viewBox: DEFAULT_VIEWBOX
+  }),
+  "1:2": Object.freeze({
+    ratio: "1:2",
+    label: "1:2",
+    width: 11,
+    height: 22,
+    rectWidth: 11,
+    rectHeight: 22,
+    x: 6.5,
+    y: 1,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    isDashed: false,
+    viewBox: DEFAULT_VIEWBOX
+  }),
+  "21:9": Object.freeze({
+    ratio: "21:9",
+    label: "21:9",
+    width: 22,
+    height: 9.4,
+    rectWidth: 22,
+    rectHeight: 9.4,
+    x: 1,
+    y: 7.3,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    isDashed: false,
+    viewBox: DEFAULT_VIEWBOX
+  }),
+  "9:21": Object.freeze({
+    ratio: "9:21",
+    label: "9:21",
+    width: 9.4,
+    height: 22,
+    rectWidth: 9.4,
+    rectHeight: 22,
+    x: 7.3,
+    y: 1,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    isDashed: false,
+    viewBox: DEFAULT_VIEWBOX
+  }),
+  auto: Object.freeze({
+    ratio: "auto",
+    label: "\u81EA\u9002\u5E94",
+    width: 18,
+    height: 18,
+    rectWidth: 18,
+    rectHeight: 18,
+    x: 3,
+    y: 3,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    strokeDasharray: "2 2",
+    isDashed: true,
+    viewBox: DEFAULT_VIEWBOX
+  }),
+  adaptive: Object.freeze({
+    ratio: "adaptive",
+    label: "\u81EA\u9002\u5E94",
+    width: 18,
+    height: 18,
+    rectWidth: 18,
+    rectHeight: 18,
+    x: 3,
+    y: 3,
+    rx: DEFAULT_RX,
+    ry: DEFAULT_RY,
+    strokeWidth: DEFAULT_STROKE_WIDTH,
+    strokeDasharray: "2 2",
+    isDashed: true,
+    viewBox: DEFAULT_VIEWBOX
+  })
+});
+var SUPPORTED_ASPECT_RATIOS = Object.freeze(Object.keys(ASPECT_RATIO_GEOMETRIES));
+var NUMERIC_RATIO_RE = /^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$/;
+function round1(value) {
+  return Math.round(value * 10) / 10;
+}
+function getAspectRatioGeometry(ratio) {
+  if (!ratio) return DEFAULT_ASPECT_RATIO_GEOMETRY;
+  const normalized = String(ratio).trim().toLowerCase();
+  if (normalized === "auto" || normalized === "adaptive" || normalized === "\u81EA\u9002\u5E94") {
+    return ASPECT_RATIO_GEOMETRIES.auto;
+  }
+  const preset = (Object.prototype.hasOwnProperty.call(ASPECT_RATIO_GEOMETRIES, ratio) ? ASPECT_RATIO_GEOMETRIES[ratio] : void 0) ?? (Object.prototype.hasOwnProperty.call(ASPECT_RATIO_GEOMETRIES, normalized) ? ASPECT_RATIO_GEOMETRIES[normalized] : void 0);
+  if (preset) return preset;
+  const match = NUMERIC_RATIO_RE.exec(String(ratio));
+  if (match) {
+    const rawW = Number(match[1]);
+    const rawH = Number(match[2]);
+    if (Number.isFinite(rawW) && Number.isFinite(rawH) && rawW > 0 && rawH > 0) {
+      const clampedRatio = Math.min(3, Math.max(1 / 3, rawW / rawH));
+      const isSquare = Math.abs(clampedRatio - 1) < 1e-6;
+      const maxSide = isSquare ? 18 : 22;
+      const width = isSquare ? 18 : clampedRatio > 1 ? maxSide : Math.max(6, round1(maxSide * clampedRatio));
+      const height = isSquare ? 18 : clampedRatio > 1 ? Math.max(6, round1(maxSide / clampedRatio)) : maxSide;
+      return {
+        ratio: String(ratio).trim(),
+        label: String(ratio).trim(),
+        width,
+        height,
+        rectWidth: width,
+        rectHeight: height,
+        x: round1((24 - width) / 2),
+        y: round1((24 - height) / 2),
+        rx: DEFAULT_RX,
+        ry: DEFAULT_RY,
+        strokeWidth: DEFAULT_STROKE_WIDTH,
+        isDashed: false,
+        viewBox: DEFAULT_VIEWBOX
+      };
+    }
+  }
+  return DEFAULT_ASPECT_RATIO_GEOMETRY;
+}
+function getAspectRatioCssBox(ratio, boxSize = 20) {
+  const geo = getAspectRatioGeometry(ratio);
+  if (geo.isDashed) {
+    return {
+      width: Math.round(boxSize * 0.8),
+      height: Math.round(boxSize * 0.6),
+      isDashed: true
+    };
+  }
+  const scale = boxSize / 22;
+  return {
+    width: Math.max(6, Math.round(geo.width * scale)),
+    height: Math.max(6, Math.round(geo.height * scale)),
+    isDashed: false
+  };
+}
+
+// src/model-contracts/pricing-estimate.js
+var USD_TO_POINTS_RATE = 10;
+var POINTS_REFERENCE_SECONDS = 5;
+function formatEstimatedPoints(points) {
+  const value = Number(points);
+  if (!Number.isFinite(value) || value < 0) return "";
+  if (value >= 10) return String(Math.round(value));
+  if (value >= 1) return Number(value.toFixed(1)).toString();
+  return Number(value.toFixed(2)).toString();
+}
+function roundDisplayPoints(raw) {
+  if (raw >= 10) return Math.round(raw);
+  if (raw >= 1) return Math.round(raw * 10) / 10;
+  return Math.round(raw * 100) / 100;
+}
+function formatScaledPoints(raw) {
+  const rounded = roundDisplayPoints(raw);
+  const text = rounded === 0 && raw > 0 ? "<0.01" : formatEstimatedPoints(rounded);
+  return { points: rounded, text };
+}
+function clampImageBatch(count) {
+  const batch = Number.parseInt(String(count ?? 1), 10);
+  return Math.min(4, Math.max(1, Number.isFinite(batch) && batch > 0 ? batch : 1));
+}
+function tierMatchesDimensions(tierWhen, dimensions) {
+  if (!tierWhen || typeof tierWhen !== "object") return false;
+  for (const [key, expectedRaw] of Object.entries(dimensions)) {
+    if (expectedRaw === void 0 || expectedRaw === null || expectedRaw === "") continue;
+    if (!Object.prototype.hasOwnProperty.call(tierWhen, key)) continue;
+    const actualRaw = tierWhen[key];
+    if (actualRaw === void 0 || actualRaw === null || actualRaw === "") return false;
+    const actual = String(actualRaw).trim().toLowerCase();
+    const expected = String(expectedRaw).trim().toLowerCase();
+    if (actual === expected) continue;
+    if (key === "sound") {
+      const norm = (v) => v === "true" || v === "on" || v === "1" || v === "yes" ? "true" : v === "false" || v === "off" || v === "0" || v === "no" ? "false" : v;
+      if (norm(actual) === norm(expected)) continue;
+    }
+    return false;
+  }
+  return true;
+}
+function estimateChannelMediaCost(input = {}) {
+  const kind = input?.kind === "video" ? "video" : "image";
+  const pricing = input?.pricing && typeof input.pricing === "object" ? input.pricing : null;
+  const dimensions = input?.dimensions && typeof input.dimensions === "object" ? input.dimensions : {};
+  const batch = kind === "image" ? clampImageBatch(input?.count) : 1;
+  const numericDuration = input?.duration === void 0 || input?.duration === null || input?.duration === "" ? NaN : Number(input.duration);
+  const hasPositiveDuration = Number.isFinite(numericDuration) && numericDuration > 0;
+  const isPerSecond = Boolean(pricing && (pricing.quoteUnit === "second" || pricing.billingMode === "per_second"));
+  if (!pricing) {
+    if (typeof input?.points !== "number" || !Number.isFinite(input.points) || input.points < 0) return null;
+    const scaled = formatScaledPoints(input.points * batch);
+    return { mode: "exact", points: scaled.points, text: scaled.text };
+  }
+  if (Array.isArray(pricing.tiers) && pricing.tiers.length > 0) {
+    const matched = pricing.tiers.filter((tier) => tierMatchesDimensions(tier?.when, dimensions));
+    if (matched.length === 0) return null;
+    const rawValues = matched.map((tier) => {
+      if (kind === "video" && isPerSecond) {
+        if (hasPositiveDuration) {
+          if (typeof tier.unitUsd === "number" && Number.isFinite(tier.unitUsd) && tier.unitUsd >= 0) {
+            return tier.unitUsd * numericDuration * USD_TO_POINTS_RATE;
+          }
+          if (typeof tier.points === "number" && Number.isFinite(tier.points) && tier.points >= 0) {
+            return tier.points / POINTS_REFERENCE_SECONDS * numericDuration;
+          }
+          return NaN;
+        }
+        if (typeof tier.points === "number" && Number.isFinite(tier.points) && tier.points >= 0) return tier.points;
+        return typeof tier.unitUsd === "number" && Number.isFinite(tier.unitUsd) && tier.unitUsd >= 0 ? tier.unitUsd * POINTS_REFERENCE_SECONDS * USD_TO_POINTS_RATE : NaN;
+      }
+      return typeof tier.points === "number" && Number.isFinite(tier.points) && tier.points >= 0 ? tier.points * batch : NaN;
+    }).filter((v) => Number.isFinite(v));
+    if (rawValues.length === 0) return null;
+    const minRaw = Math.min(...rawValues);
+    const maxRaw = Math.max(...rawValues);
+    const minScaled = formatScaledPoints(minRaw);
+    const maxScaled = formatScaledPoints(maxRaw);
+    const suffix = kind === "video" && isPerSecond && !hasPositiveDuration ? "/5\u79D2" : void 0;
+    if (minScaled.points === maxScaled.points) {
+      return {
+        mode: suffix ? "rate" : "exact",
+        points: minScaled.points,
+        text: minScaled.text,
+        ...suffix ? { suffix } : {}
+      };
+    }
+    return {
+      mode: "range",
+      min: minScaled.points,
+      max: maxScaled.points,
+      text: `${minScaled.text}\u2013${maxScaled.text}`,
+      ...suffix ? { suffix } : {}
+    };
+  }
+  if (kind === "video" && isPerSecond) {
+    if (hasPositiveDuration) {
+      const unitUsd = pricing.effectiveUnitPriceUsd;
+      const est5s = pricing.pointsEstimate;
+      let raw = NaN;
+      if (typeof unitUsd === "number" && Number.isFinite(unitUsd) && unitUsd >= 0) {
+        raw = unitUsd * numericDuration * USD_TO_POINTS_RATE;
+      } else if (typeof est5s === "number" && Number.isFinite(est5s) && est5s >= 0) {
+        raw = est5s / POINTS_REFERENCE_SECONDS * numericDuration;
+      }
+      if (Number.isFinite(raw)) {
+        const scaled = formatScaledPoints(raw);
+        return { mode: "exact", points: scaled.points, text: scaled.text };
+      }
+    }
+    if (pricing.pointsRange && typeof pricing.pointsRange.min === "number" && Number.isFinite(pricing.pointsRange.min) && typeof pricing.pointsRange.max === "number" && Number.isFinite(pricing.pointsRange.max)) {
+      const minScaled = formatScaledPoints(pricing.pointsRange.min);
+      const maxScaled = formatScaledPoints(pricing.pointsRange.max);
+      return {
+        mode: "range",
+        min: minScaled.points,
+        max: maxScaled.points,
+        text: minScaled.points === maxScaled.points ? minScaled.text : `${minScaled.text}\u2013${maxScaled.text}`,
+        suffix: "/5\u79D2"
+      };
+    }
+    if (typeof pricing.pointsEstimate === "number" && Number.isFinite(pricing.pointsEstimate) && pricing.pointsEstimate >= 0) {
+      const scaled = formatScaledPoints(pricing.pointsEstimate);
+      return { mode: "rate", points: scaled.points, text: scaled.text, suffix: "/5\u79D2" };
+    }
+    return {
+      mode: "note",
+      text: typeof pricing.pointsNote === "string" && pricing.pointsNote.trim() ? pricing.pointsNote.trim() : "\u6309\u79D2\u8BA1\u8D39"
+    };
+  }
+  if (typeof pricing.pointsEstimate === "number" && Number.isFinite(pricing.pointsEstimate) && pricing.pointsEstimate >= 0) {
+    const scaled = formatScaledPoints(pricing.pointsEstimate * batch);
+    return { mode: "exact", points: scaled.points, text: scaled.text };
+  }
+  if (pricing.pointsRange && typeof pricing.pointsRange.min === "number" && Number.isFinite(pricing.pointsRange.min) && typeof pricing.pointsRange.max === "number" && Number.isFinite(pricing.pointsRange.max)) {
+    const minScaled = formatScaledPoints(pricing.pointsRange.min * batch);
+    const maxScaled = formatScaledPoints(pricing.pointsRange.max * batch);
+    return {
+      mode: minScaled.points === maxScaled.points ? "exact" : "range",
+      min: minScaled.points,
+      max: maxScaled.points,
+      ...minScaled.points === maxScaled.points ? { points: minScaled.points } : {},
+      text: minScaled.points === maxScaled.points ? minScaled.text : `${minScaled.text}\u2013${maxScaled.text}`
+    };
+  }
+  if (typeof pricing.pointsNote === "string" && pricing.pointsNote.trim()) {
+    return { mode: "note", text: pricing.pointsNote.trim() };
+  }
+  if (pricing.quoteKind === "token" || pricing.billingMode === "per_token") {
+    return { mode: "note", text: "\u6309\u8BCD\u5143\u8BA1\u8D39" };
+  }
+  if (pricing.quoteKind === "dynamic") {
+    return { mode: "note", text: "\u52A8\u6001\u8BA1\u4EF7" };
+  }
+  if (typeof input?.points === "number" && Number.isFinite(input.points) && input.points >= 0) {
+    const scaled = formatScaledPoints(input.points * batch);
+    return { mode: "exact", points: scaled.points, text: scaled.text };
+  }
+  return null;
+}
+
+// src/model-contracts/reference-duration.js
+var REFERENCE_DURATION_EXCLUDED_OPERATIONS = /* @__PURE__ */ new Set([
+  "video_extend",
+  "digital_human",
+  "avatar",
+  "video_upscale"
+]);
+var DURATION_ALIGN_EPS = 1e-9;
+var DURATION_ROUND_TOLERANCE = 0.05;
+function formatCompactVideoDuration(durationSec) {
+  if (typeof durationSec !== "number" || !Number.isFinite(durationSec) || durationSec <= 0) {
+    return null;
+  }
+  if (durationSec < 60) {
+    const rounded = Math.round(durationSec);
+    if (Math.abs(durationSec - rounded) < DURATION_ROUND_TOLERANCE) {
+      return `${Math.max(1, rounded)}s`;
+    }
+    return `${Number(durationSec.toFixed(1))}s`;
+  }
+  const totalSec = Math.round(durationSec);
+  const minutes = Math.floor(totalSec / 60);
+  const seconds = totalSec % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+function resolveReferenceDurationAlignment(input = {}) {
+  const opId = typeof input?.operationId === "string" ? input.operationId.trim() : "";
+  if (opId && REFERENCE_DURATION_EXCLUDED_OPERATIONS.has(opId)) {
+    return { available: false, reason: "operation_excluded" };
+  }
+  const rawDurations = Array.isArray(input?.referenceDurations) ? input.referenceDurations : [];
+  const valid = rawDurations.filter((d) => typeof d === "number" && Number.isFinite(d) && d > 0);
+  if (valid.length === 0) {
+    return { available: false, reason: "no_reference_video" };
+  }
+  const maxRefDurationSec = Math.max(...valid);
+  const totalRefDurationSec = valid.reduce((sum, d) => sum + d, 0);
+  const combinedMax = typeof input?.combinedOutputMaxDurationSec === "number" && Number.isFinite(input.combinedOutputMaxDurationSec) ? input.combinedOutputMaxDurationSec : Number.POSITIVE_INFINITY;
+  const combinedRemaining = Number.isFinite(combinedMax) ? combinedMax - totalRefDurationSec : Number.POSITIVE_INFINITY;
+  const schema = input?.durationSchema && typeof input.durationSchema === "object" ? input.durationSchema : null;
+  if (!schema) {
+    return { available: false, reason: "no_numeric_duration" };
+  }
+  const rawRange = schema.range && typeof schema.range === "object" ? schema.range : null;
+  const rangeMin = Number(rawRange?.min);
+  const rangeMax = Number(rawRange?.max);
+  const rangeStep = Number(rawRange?.step) > 0 ? Number(rawRange.step) : 1;
+  const hasRange = Boolean(rawRange && Number.isFinite(rangeMin) && Number.isFinite(rangeMax) && rangeMin > 0 && rangeMax >= rangeMin);
+  const currentNumeric = input?.currentDuration === void 0 || input?.currentDuration === null || input?.currentDuration === "" ? Number.NaN : Number(input.currentDuration);
+  if (hasRange) {
+    if (rangeMin === rangeMax) {
+      return { available: false, reason: "fixed_duration" };
+    }
+    const effectiveMax = Math.min(rangeMax, combinedRemaining);
+    const maxLattice = rangeMin + Math.floor((effectiveMax - rangeMin + DURATION_ALIGN_EPS) / rangeStep) * rangeStep;
+    if (effectiveMax < rangeMin - DURATION_ALIGN_EPS || maxLattice < rangeMin - DURATION_ALIGN_EPS) {
+      return {
+        available: true,
+        disabled: true,
+        targetDuration: null,
+        maxRefDurationSec,
+        clamped: true,
+        clampedBy: "combined_limit",
+        label: `\u81EA\u52A8 (${Math.ceil(maxRefDurationSec)}s)`,
+        alreadyAligned: false,
+        reason: "combined_limit_exceeded",
+        message: "\u53C2\u8003\u89C6\u9891\u603B\u65F6\u957F\u5DF2\u8D85\u51FA\u6A21\u578B\u8054\u5408\u4E0A\u9650"
+      };
+    }
+    const desired = Math.ceil(maxRefDurationSec);
+    const snappedUp = desired <= rangeMin ? rangeMin : rangeMin + Math.ceil((desired - rangeMin - DURATION_ALIGN_EPS) / rangeStep) * rangeStep;
+    const alignedDuration2 = Number(Math.min(maxLattice, Math.max(rangeMin, snappedUp)).toFixed(6));
+    const clamped2 = alignedDuration2 < maxRefDurationSec - DURATION_ROUND_TOLERANCE;
+    const clampedBy2 = !clamped2 ? null : combinedRemaining < rangeMax - DURATION_ALIGN_EPS ? "combined_limit" : "model_max";
+    return {
+      available: true,
+      disabled: false,
+      targetDuration: alignedDuration2,
+      maxRefDurationSec,
+      clamped: clamped2,
+      clampedBy: clampedBy2,
+      label: `\u81EA\u52A8 (${alignedDuration2}s)`,
+      alreadyAligned: Number.isFinite(currentNumeric) && currentNumeric === alignedDuration2
+    };
+  }
+  const rawOptions = Array.isArray(schema.options) ? schema.options : [];
+  const positiveOptions = [...new Set(
+    rawOptions.map((item) => Number(item && typeof item === "object" ? item.value : item)).filter((val) => Number.isFinite(val) && val > 0)
+  )].sort((a, b) => a - b);
+  if (positiveOptions.length === 0) {
+    return { available: false, reason: "no_numeric_duration" };
+  }
+  if (positiveOptions.length <= 1) {
+    return { available: false, reason: "fixed_duration" };
+  }
+  const admissible = positiveOptions.filter((val) => val <= combinedRemaining + DURATION_ALIGN_EPS);
+  if (admissible.length === 0) {
+    return {
+      available: true,
+      disabled: true,
+      targetDuration: null,
+      maxRefDurationSec,
+      clamped: true,
+      clampedBy: "combined_limit",
+      label: `\u81EA\u52A8 (${Math.ceil(maxRefDurationSec)}s)`,
+      alreadyAligned: false,
+      reason: "combined_limit_exceeded",
+      message: "\u53C2\u8003\u89C6\u9891\u603B\u65F6\u957F\u5DF2\u8D85\u51FA\u6A21\u578B\u8054\u5408\u4E0A\u9650"
+    };
+  }
+  const modelMax = positiveOptions[positiveOptions.length - 1];
+  const alignedDuration = admissible.find((val) => val >= maxRefDurationSec - DURATION_ROUND_TOLERANCE) ?? admissible[admissible.length - 1];
+  const clamped = alignedDuration < maxRefDurationSec - DURATION_ROUND_TOLERANCE;
+  const clampedBy = !clamped ? null : combinedRemaining < modelMax - DURATION_ALIGN_EPS ? "combined_limit" : "model_max";
+  return {
+    available: true,
+    disabled: false,
+    targetDuration: alignedDuration,
+    maxRefDurationSec,
+    clamped,
+    clampedBy,
+    label: `\u81EA\u52A8 (${alignedDuration}s)`,
+    alreadyAligned: Number.isFinite(currentNumeric) && currentNumeric === alignedDuration
+  };
+}
 
 // src/model-contracts.js
 var LEGACY_OPERATION_MAP = Object.freeze({
@@ -195,6 +856,7 @@ function sanitizePricingTiers(raw) {
     if (whenRow) {
       for (const [k, v] of Object.entries(whenRow)) {
         if (typeof v === "string" && v.trim()) when[k] = v.trim();
+        else if (typeof v === "boolean" || typeof v === "number" && Number.isFinite(v)) when[k] = v;
       }
     }
     const tier = readTrimmedText(rec.tier);
@@ -412,358 +1074,41 @@ function formatBillingLabel(billingMode) {
 function formatPointsLabel(pointsEstimate) {
   return typeof pointsEstimate === "number" && Number.isFinite(pointsEstimate) ? `\u2248${pointsEstimate} \u79EF\u5206` : "\u5F53\u524D\u53C2\u6570\u4E0D\u652F\u6301\u62A5\u4EF7";
 }
-var REFERENCE_DURATION_EXCLUDED_OPERATIONS = /* @__PURE__ */ new Set([
-  "video_extend",
-  "digital_human",
-  "video_upscale"
-]);
-var DURATION_ALIGN_EPS = 1e-9;
-var DURATION_ROUND_TOLERANCE = 0.05;
-var USD_TO_POINTS_RATE = 10;
-var POINTS_REFERENCE_SECONDS = 5;
-function formatCompactVideoDuration(durationSec) {
-  if (typeof durationSec !== "number" || !Number.isFinite(durationSec) || durationSec <= 0) {
-    return null;
-  }
-  if (durationSec < 60) {
-    const rounded = Math.round(durationSec);
-    if (Math.abs(durationSec - rounded) < DURATION_ROUND_TOLERANCE) {
-      return `${Math.max(1, rounded)}s`;
-    }
-    return `${Number(durationSec.toFixed(1))}s`;
-  }
-  const totalSec = Math.round(durationSec);
-  const minutes = Math.floor(totalSec / 60);
-  const seconds = totalSec % 60;
-  return `${minutes}:${String(seconds).padStart(2, "0")}`;
-}
-function resolveReferenceDurationAlignment(input = {}) {
-  const opId = typeof input?.operationId === "string" ? mapLegacyOperation(input.operationId) || input.operationId.trim() : "";
-  if (opId && REFERENCE_DURATION_EXCLUDED_OPERATIONS.has(opId)) {
-    return { available: false, reason: "operation_excluded" };
-  }
-  const rawDurations = Array.isArray(input?.referenceDurations) ? input.referenceDurations : [];
-  const valid = rawDurations.filter((d) => typeof d === "number" && Number.isFinite(d) && d > 0);
-  if (valid.length === 0) {
-    return { available: false, reason: "no_reference_video" };
-  }
-  const maxRefDurationSec = Math.max(...valid);
-  const totalRefDurationSec = valid.reduce((sum, d) => sum + d, 0);
-  const combinedMax = typeof input?.combinedOutputMaxDurationSec === "number" && Number.isFinite(input.combinedOutputMaxDurationSec) ? input.combinedOutputMaxDurationSec : Number.POSITIVE_INFINITY;
-  const combinedRemaining = Number.isFinite(combinedMax) ? combinedMax - totalRefDurationSec : Number.POSITIVE_INFINITY;
-  const schema = input?.durationSchema && typeof input.durationSchema === "object" ? input.durationSchema : null;
-  if (!schema) {
-    return { available: false, reason: "no_numeric_duration" };
-  }
-  const rawRange = schema.range && typeof schema.range === "object" ? schema.range : null;
-  const rangeMin = Number(rawRange?.min);
-  const rangeMax = Number(rawRange?.max);
-  const rangeStep = Number(rawRange?.step) > 0 ? Number(rawRange.step) : 1;
-  const hasRange = Boolean(rawRange && Number.isFinite(rangeMin) && Number.isFinite(rangeMax) && rangeMin > 0 && rangeMax >= rangeMin);
-  const currentNumeric = input?.currentDuration === void 0 || input?.currentDuration === null || input?.currentDuration === "" ? Number.NaN : Number(input.currentDuration);
-  if (hasRange) {
-    if (rangeMin === rangeMax) {
-      return { available: false, reason: "fixed_duration" };
-    }
-    const effectiveMax = Math.min(rangeMax, combinedRemaining);
-    const maxLattice = rangeMin + Math.floor((effectiveMax - rangeMin + DURATION_ALIGN_EPS) / rangeStep) * rangeStep;
-    if (effectiveMax < rangeMin - DURATION_ALIGN_EPS || maxLattice < rangeMin - DURATION_ALIGN_EPS) {
-      return {
-        available: true,
-        disabled: true,
-        targetDuration: null,
-        maxRefDurationSec,
-        clamped: true,
-        clampedBy: "combined_limit",
-        label: `\u81EA\u52A8 (${Math.ceil(maxRefDurationSec)}s)`,
-        alreadyAligned: false,
-        reason: "combined_limit_exceeded",
-        message: "\u53C2\u8003\u89C6\u9891\u603B\u65F6\u957F\u5DF2\u8D85\u51FA\u6A21\u578B\u8054\u5408\u4E0A\u9650"
-      };
-    }
-    const desired = Math.ceil(maxRefDurationSec);
-    const snappedUp = desired <= rangeMin ? rangeMin : rangeMin + Math.ceil((desired - rangeMin - DURATION_ALIGN_EPS) / rangeStep) * rangeStep;
-    const alignedDuration2 = Number(Math.min(maxLattice, Math.max(rangeMin, snappedUp)).toFixed(6));
-    const clamped2 = alignedDuration2 < maxRefDurationSec - DURATION_ROUND_TOLERANCE;
-    const clampedBy2 = !clamped2 ? null : combinedRemaining < rangeMax - DURATION_ALIGN_EPS ? "combined_limit" : "model_max";
-    return {
-      available: true,
-      disabled: false,
-      targetDuration: alignedDuration2,
-      maxRefDurationSec,
-      clamped: clamped2,
-      clampedBy: clampedBy2,
-      label: `\u81EA\u52A8 (${alignedDuration2}s)`,
-      alreadyAligned: Number.isFinite(currentNumeric) && currentNumeric === alignedDuration2
-    };
-  }
-  const rawOptions = Array.isArray(schema.options) ? schema.options : [];
-  const positiveOptions = [...new Set(
-    rawOptions.map((item) => Number(item && typeof item === "object" ? item.value : item)).filter((val) => Number.isFinite(val) && val > 0)
-  )].sort((a, b) => a - b);
-  if (positiveOptions.length === 0) {
-    return { available: false, reason: "no_numeric_duration" };
-  }
-  if (positiveOptions.length <= 1) {
-    return { available: false, reason: "fixed_duration" };
-  }
-  const admissible = positiveOptions.filter((val) => val <= combinedRemaining + DURATION_ALIGN_EPS);
-  if (admissible.length === 0) {
-    return {
-      available: true,
-      disabled: true,
-      targetDuration: null,
-      maxRefDurationSec,
-      clamped: true,
-      clampedBy: "combined_limit",
-      label: `\u81EA\u52A8 (${Math.ceil(maxRefDurationSec)}s)`,
-      alreadyAligned: false,
-      reason: "combined_limit_exceeded",
-      message: "\u53C2\u8003\u89C6\u9891\u603B\u65F6\u957F\u5DF2\u8D85\u51FA\u6A21\u578B\u8054\u5408\u4E0A\u9650"
-    };
-  }
-  const modelMax = positiveOptions[positiveOptions.length - 1];
-  const alignedDuration = admissible.find((val) => val >= maxRefDurationSec - DURATION_ROUND_TOLERANCE) ?? admissible[admissible.length - 1];
-  const clamped = alignedDuration < maxRefDurationSec - DURATION_ROUND_TOLERANCE;
-  const clampedBy = !clamped ? null : combinedRemaining < modelMax - DURATION_ALIGN_EPS ? "combined_limit" : "model_max";
-  return {
-    available: true,
-    disabled: false,
-    targetDuration: alignedDuration,
-    maxRefDurationSec,
-    clamped,
-    clampedBy,
-    label: `\u81EA\u52A8 (${alignedDuration}s)`,
-    alreadyAligned: Number.isFinite(currentNumeric) && currentNumeric === alignedDuration
-  };
-}
-function roundDynamicPoints(raw) {
-  if (raw >= 10) return Math.round(raw);
-  if (raw >= 1) return Math.round(raw * 10) / 10;
-  return Math.round(raw * 100) / 100;
-}
-function formatDynamicPointsText(raw) {
-  if (!Number.isFinite(raw) || raw < 0) return "";
-  if (raw === 0) return "0";
-  const rounded = roundDynamicPoints(raw);
-  if (rounded === 0 && raw > 0) return "<0.01";
-  if (rounded >= 10) return String(Math.round(rounded));
-  if (rounded >= 1) return Number(rounded.toFixed(1)).toString();
-  return Number(rounded.toFixed(2)).toString();
-}
-function clampImageQuantity(count) {
-  const parsed = Number.parseInt(String(count ?? 1), 10);
-  if (!Number.isFinite(parsed) || parsed < 1) return 1;
-  return Math.min(4, parsed);
-}
-function normalizeFiniteNonNegative(value) {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
-}
-function matchTierDimensions(when, dimensions) {
-  if (!when || typeof when !== "object") return true;
-  for (const [rawKey, expectedRaw] of Object.entries(when)) {
-    const key = rawKey.toLowerCase();
-    const expected = String(expectedRaw ?? "").trim().toLowerCase();
-    if (!expected) continue;
-    let actual;
-    if (key === "resolution") actual = dimensions.resolution;
-    else if (key === "quality") actual = dimensions.quality;
-    else if (key === "size") actual = dimensions.size;
-    else if (key === "generate_audio" || key === "sound") actual = dimensions.sound;
-    else continue;
-    if (actual === void 0 || actual === null || actual === "") continue;
-    if (String(actual).trim().toLowerCase() !== expected) return false;
-  }
-  return true;
-}
-function estimateDynamicGenerationPoints(input = {}) {
-  const pricing = input?.pricing;
-  if (!pricing || typeof pricing !== "object") return null;
-  if (pricing.billingMode === "per_token" || pricing.quoteKind === "token" || pricing.billingMode === "payg") {
-    return null;
-  }
-  const capability = typeof input?.capability === "string" ? input.capability : "image";
-  const isPerSecond = capability === "video" && (pricing.billingMode === "per_second" || pricing.quoteUnit === "second");
-  const rawDuration = input?.duration === void 0 || input?.duration === null || input?.duration === "" ? Number.NaN : Number(input.duration);
-  const isAutoDuration = rawDuration === -1 || input?.duration === "auto" || input?.duration === "-1";
-  const hasPositiveDuration = Number.isFinite(rawDuration) && rawDuration > 0;
-  const soundDim = typeof input?.sound === "boolean" ? String(input.sound) : typeof input?.sound === "string" && input.sound.trim() ? input.sound.trim().toLowerCase() : void 0;
-  const dimensions = {
-    resolution: typeof input?.resolution === "string" && input.resolution.trim() ? input.resolution.trim() : void 0,
-    quality: typeof input?.quality === "string" && input.quality.trim() ? input.quality.trim() : void 0,
-    size: typeof input?.size === "string" && input.size.trim() ? input.size.trim() : void 0,
-    sound: soundDim
-  };
-  const hasSuppliedDimension = Object.values(dimensions).some((v) => v !== void 0);
-  if (pricing.quoteKind === "tiered" && Array.isArray(pricing.tiers) && pricing.tiers.length > 0) {
-    let matched = pricing.tiers.filter((tier) => tier && typeof tier === "object" && matchTierDimensions(tier.when, dimensions));
-    if (matched.length === 0) {
-      if (hasSuppliedDimension) return null;
-      matched = pricing.tiers.filter((tier) => tier && typeof tier === "object");
-    }
-    const perUnitValues = matched.map((tier) => {
-      const unitUsd = normalizeFiniteNonNegative(tier.unitUsd);
-      if (unitUsd !== null) return unitUsd * USD_TO_POINTS_RATE;
-      const tierPts = normalizeFiniteNonNegative(tier.points);
-      if (tierPts !== null) return isPerSecond ? tierPts / POINTS_REFERENCE_SECONDS : tierPts;
-      return null;
-    }).filter((v) => v !== null);
-    if (perUnitValues.length === 0) return null;
-    if (isPerSecond) {
-      if (isAutoDuration) {
-        const minRaw = Math.min(...perUnitValues);
-        const maxRaw = Math.max(...perUnitValues);
-        if (minRaw === maxRaw) {
-          return {
-            kind: "rate",
-            points: roundDynamicPoints(minRaw),
-            text: formatDynamicPointsText(minRaw),
-            unitSuffix: "/\u79D2",
-            billingMode: "per_second"
-          };
-        }
-        return {
-          kind: "rate",
-          points: null,
-          range: { min: roundDynamicPoints(minRaw), max: roundDynamicPoints(maxRaw) },
-          text: `${formatDynamicPointsText(minRaw)}\u2013${formatDynamicPointsText(maxRaw)}`,
-          unitSuffix: "/\u79D2",
-          billingMode: "per_second"
-        };
-      }
-      if (!hasPositiveDuration) return null;
-      const minTotal2 = Math.min(...perUnitValues) * rawDuration;
-      const maxTotal2 = Math.max(...perUnitValues) * rawDuration;
-      if (minTotal2 === maxTotal2) {
-        return {
-          kind: "exact",
-          points: roundDynamicPoints(minTotal2),
-          text: formatDynamicPointsText(minTotal2),
-          unitSuffix: "",
-          billingMode: "per_second",
-          durationSec: rawDuration
-        };
-      }
-      return {
-        kind: "range",
-        points: null,
-        range: { min: roundDynamicPoints(minTotal2), max: roundDynamicPoints(maxTotal2) },
-        text: `${formatDynamicPointsText(minTotal2)}\u2013${formatDynamicPointsText(maxTotal2)}`,
-        unitSuffix: "",
-        billingMode: "per_second",
-        durationSec: rawDuration
-      };
-    }
-    const quantity = capability === "image" ? clampImageQuantity(input?.count) : 1;
-    const minTotal = Math.min(...perUnitValues) * quantity;
-    const maxTotal = Math.max(...perUnitValues) * quantity;
-    if (minTotal === maxTotal) {
-      return {
-        kind: "exact",
-        points: roundDynamicPoints(minTotal),
-        text: formatDynamicPointsText(minTotal),
-        unitSuffix: "",
-        billingMode: pricing.billingMode || "per_task"
-      };
-    }
-    return {
-      kind: "range",
-      points: null,
-      range: { min: roundDynamicPoints(minTotal), max: roundDynamicPoints(maxTotal) },
-      text: `${formatDynamicPointsText(minTotal)}\u2013${formatDynamicPointsText(maxTotal)}`,
-      unitSuffix: "",
-      billingMode: pricing.billingMode || "per_task"
-    };
-  }
-  if (isPerSecond) {
-    const effUsd = normalizeFiniteNonNegative(pricing.effectiveUnitPriceUsd);
-    const unitUsd = normalizeFiniteNonNegative(pricing.unitPriceUsd);
-    const ratio = normalizeFiniteNonNegative(pricing.groupRatio);
-    const ptsEst = normalizeFiniteNonNegative(pricing.pointsEstimate);
-    const ptsPerSec = effUsd !== null ? effUsd * USD_TO_POINTS_RATE : unitUsd !== null && ratio !== null ? unitUsd * ratio * USD_TO_POINTS_RATE : ptsEst !== null ? ptsEst / POINTS_REFERENCE_SECONDS : null;
-    if (ptsPerSec !== null) {
-      if (isAutoDuration) {
-        return {
-          kind: "rate",
-          points: roundDynamicPoints(ptsPerSec),
-          text: formatDynamicPointsText(ptsPerSec),
-          unitSuffix: "/\u79D2",
-          billingMode: "per_second"
-        };
-      }
-      if (!hasPositiveDuration) return null;
-      const total = ptsPerSec * rawDuration;
-      return {
-        kind: "exact",
-        points: roundDynamicPoints(total),
-        text: formatDynamicPointsText(total),
-        unitSuffix: "",
-        billingMode: "per_second",
-        durationSec: rawDuration
-      };
-    }
-    const range = pricing.pointsRange;
-    if (range && normalizeFiniteNonNegative(range.min) !== null && normalizeFiniteNonNegative(range.max) !== null) {
-      if (isAutoDuration) {
-        const minRate = range.min / POINTS_REFERENCE_SECONDS;
-        const maxRate = range.max / POINTS_REFERENCE_SECONDS;
-        return {
-          kind: "rate",
-          points: minRate === maxRate ? roundDynamicPoints(minRate) : null,
-          ...minRate < maxRate ? { range: { min: roundDynamicPoints(minRate), max: roundDynamicPoints(maxRate) } } : {},
-          text: minRate === maxRate ? formatDynamicPointsText(minRate) : `${formatDynamicPointsText(minRate)}\u2013${formatDynamicPointsText(maxRate)}`,
-          unitSuffix: "/\u79D2",
-          billingMode: "per_second"
-        };
-      }
-      if (!hasPositiveDuration) return null;
-      const minTotal = range.min / POINTS_REFERENCE_SECONDS * rawDuration;
-      const maxTotal = range.max / POINTS_REFERENCE_SECONDS * rawDuration;
-      return {
-        kind: minTotal === maxTotal ? "exact" : "range",
-        points: minTotal === maxTotal ? roundDynamicPoints(minTotal) : null,
-        ...minTotal < maxTotal ? { range: { min: roundDynamicPoints(minTotal), max: roundDynamicPoints(maxTotal) } } : {},
-        text: minTotal === maxTotal ? formatDynamicPointsText(minTotal) : `${formatDynamicPointsText(minTotal)}\u2013${formatDynamicPointsText(maxTotal)}`,
-        unitSuffix: "",
-        billingMode: "per_second",
-        durationSec: rawDuration
-      };
-    }
-    return null;
-  }
-  const fixedPoints = normalizeFiniteNonNegative(pricing.pointsEstimate);
-  if (fixedPoints !== null) {
-    const quantity = capability === "image" ? clampImageQuantity(input?.count) : 1;
-    const total = fixedPoints * quantity;
-    return {
-      kind: "exact",
-      points: roundDynamicPoints(total),
-      text: formatDynamicPointsText(total),
-      unitSuffix: "",
-      billingMode: pricing.billingMode || "per_task"
-    };
-  }
-  return null;
-}
 export {
   ALLOWED_QUOTE_KINDS,
+  ASPECT_RATIO_GEOMETRIES,
   BYOK_DEFAULT_BADGE,
   BYOK_PROVIDER_DISPLAY_MAP,
+  CORE_CURATED_MEDIA_PARAMS,
+  DEFAULT_ASPECT_RATIO_GEOMETRY,
   IGNORED_GENERATION_WRAPPER_CODES,
+  IMAGE_BACKGROUND_LABELS,
+  IMAGE_QUALITY_POPOVER_LABELS,
+  IMAGE_QUALITY_SUMMARY_LABELS,
+  KNOWN_DEFERRED_ADVANCED_PARAMS,
   LEGACY_OPERATION_MAP,
   MAX_GENERATION_ERROR_DEPTH,
   MAX_GENERATION_ERROR_OPERATIONS,
   MAX_GENERATION_ERROR_SUGGESTED_GROUPS,
-  estimateDynamicGenerationPoints,
+  POINTS_REFERENCE_SECONDS,
+  SUPPORTED_ASPECT_RATIOS,
+  USD_TO_POINTS_RATE,
+  estimateChannelMediaCost,
   extractGenerationErrorRecord,
   findDefaultChannelGroup,
   findSelectedChannelGroup,
   formatBillingLabel,
   formatCompactVideoDuration,
+  formatEstimatedPoints,
+  formatImageBackgroundLabel,
+  formatImageQualityLabel,
   formatOptionLabel,
+  formatOutputFormatLabel,
   formatPointsLabel,
   formatPriceChip,
   formatPriceLabel,
+  getAspectRatioCssBox,
+  getAspectRatioGeometry,
   isByokGroup,
   isChannelGroupAvailable,
   mapLegacyOperation,

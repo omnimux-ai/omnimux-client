@@ -1157,14 +1157,14 @@ export async function executePlan({
   }
 
   const targetVer = plan.version ?? plan.targetVersion
-  const recoveryCommand = `node app/scripts/cf-purge-cache.mjs --version ${targetVer}`
+  const recoveryCommand = `node app/scripts/cf-purge-cache.mjs --version ${targetVer} --channel ${plan.channel}`
   let r2Completed = false
   try {
     if (plan.planType === 'promote') {
       await runCommandOrThrow(process.execPath, buildPromoteArgs(promoteRec), { cwd: APP_ROOT, env })
       r2Completed = true
       if (!skipPurge && !plan.partial) {
-        await runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.version], { cwd: APP_ROOT, env })
+        await runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.version, '--channel', plan.channel], { cwd: APP_ROOT, env })
       }
       if (!plan.partial) {
         const updatedPromotions = [
@@ -1182,7 +1182,7 @@ export async function executePlan({
       await runCommandOrThrow(process.execPath, buildRolloutArgs(), { cwd: APP_ROOT, env })
       r2Completed = true
       if (!skipPurge) {
-        await runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.version], { cwd: APP_ROOT, env })
+        await runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.version, '--channel', plan.channel], { cwd: APP_ROOT, env })
       }
       const recPath = candidateRecordPath(resolvedLedger, plan.version)
       const rec = readJsonIfExists(recPath)
@@ -1202,7 +1202,7 @@ export async function executePlan({
       await runCommandOrThrow(process.execPath, buildStopBleedArgs(), { cwd: APP_ROOT, env })
       r2Completed = true
       if (!skipPurge) {
-        await runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.targetVersion], { cwd: APP_ROOT, env })
+        await runCommandOrThrow(process.execPath, [purgeScript, '--version', plan.targetVersion, '--channel', plan.channel], { cwd: APP_ROOT, env })
       }
     } else {
       throw new Error(`unknown planType: ${String(plan.planType)}`)

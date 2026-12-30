@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { resolveCloudflareApiBaseUrl } from './cf-purge-cache.mjs'
+import { downloadRemoteChannelSnapshot } from './r2-dist-sync.mjs'
 import { generateEd25519KeyPair, signManifestBytes, verifyManifestBytes } from './sign-release-manifest.mjs'
 
 const script = fileURLToPath(new URL('./r2-dist-sync.mjs', import.meta.url))
@@ -606,10 +607,46 @@ test('live subprocess upload beta, rollout, stop-bleed, and cf-purge-cache work 
     assert.ok(betaKeys.includes('api/desktop/v2/beta.json.sig'))
     assert.ok(betaKeys.includes('api/desktop/v2/beta.json'))
     assert.ok(betaKeys.indexOf('api/desktop/v2/beta.json.sig') < betaKeys.indexOf('api/desktop/v2/beta.json'))
+    assert.ok(betaKeys.indexOf('api/desktop/snapshots/beta/v2.0.45/beta.json.sig') < betaKeys.indexOf('api/desktop/snapshots/beta/v2.0.45/beta.json'))
+    assert.ok(betaKeys.indexOf('api/desktop/snapshots/beta/v2.0.45/beta.json') < betaKeys.indexOf('api/desktop/v2/beta.json'))
+    assert.ok(betaKeys.includes('api/desktop/snapshots/beta/v2.0.45/version-beta.json'))
     assert.equal(betaKeys.some(key => key.startsWith('releases/latest/')), false)
     assert.equal(betaKeys.includes('plugins/dsh-index.json'), false)
     assert.equal(mock.objects.get('api/desktop/v2/beta.json').body.toString('utf8'), v2BetaRaw)
     assert.equal(mock.uploadLog.at(0).auth, 'Bearer test-r2-token')
+
+    // 1b. Verify checks --expected-rollout-percentage (matches 100, rejects 10).
+    const verifyOk = await runNodeScript(script, [
+      'verify', '--version', '2.0.45', '--channel', 'beta',
+      '--required-platforms', 'mac-arm64,mac-x64,windows',
+      '--expected-rollout-percentage', '100', '--require-v2',
+      '--public-key', pair.publicKeyBase64,
+    ], baseEnv)
+    assert.equal(verifyOk.status, 0, verifyOk.stdout + verifyOk.stderr)
+    const verifyBadPct = await runNodeScript(script, [
+      'verify', '--version', '2.0.45', '--channel', 'beta',
+      '--required-platforms', 'mac-arm64,mac-x64,windows',
+      '--expected-rollout-percentage', '10', '--require-v2',
+      '--public-key', pair.publicKeyBase64,
+    ], baseEnv)
+    assert.equal(verifyBadPct.status, 1)
+    assert.match(verifyBadPct.stdout, /rollout percentage \(100\) does not match expected 10/)
+
+    // 1c. snapshot-archive skips missing channels cleanly and archives live beta feed.
+    const snapSkip = await runNodeScript(script, ['snapshot-archive', '--channel', 'next', '--json'], baseEnv)
+    assert.equal(snapSkip.status, 0, snapSkip.stderr)
+    assert.equal(JSON.parse(snapSkip.stdout).skipped, true)
+
+    mock.uploadLog.length = 0
+    const snapBeta = await runNodeScript(script, ['snapshot-archive', '--channel', 'beta', '--json'], baseEnv)
+    assert.equal(snapBeta.status, 0, snapBeta.stderr)
+    const snapBetaJson = JSON.parse(snapBeta.stdout)
+    assert.equal(snapBetaJson.skipped, false)
+    assert.deepEqual(mock.uploadLog.map(item => item.key), [
+      'api/desktop/snapshots/beta/v2.0.45/beta.json.sig',
+      'api/desktop/snapshots/beta/v2.0.45/beta.json',
+      'api/desktop/snapshots/beta/v2.0.45/version-beta.json',
+    ])
 
     // 2. Live rollout (10 -> 30) on stable, verifying uploaded signature against uploaded bytes.
     mock.uploadLog.length = 0
@@ -636,6 +673,8 @@ test('live subprocess upload beta, rollout, stop-bleed, and cf-purge-cache work 
     ], baseEnv)
     assert.equal(rollRes.status, 0, rollRes.stdout + rollRes.stderr)
     assert.deepEqual(mock.uploadLog.map(item => item.key), [
+      'api/desktop/snapshots/stable/v2.0.45/stable.json.sig',
+      'api/desktop/snapshots/stable/v2.0.45/stable.json',
       'api/desktop/v2/stable.json.sig',
       'api/desktop/v2/stable.json',
     ])
@@ -693,7 +732,47 @@ test('live subprocess upload beta, rollout, stop-bleed, and cf-purge-cache work 
     assert.equal(mock.objects.get('api/desktop/version-stable.json').body.toString('utf8'), oldV1Raw)
     assert.equal(mock.uploadLog.some(item => item.key.startsWith('releases/latest/')), false)
 
-    // 4. Live cf-purge-cache prefers CLOUDFLARE_PURGE_TOKEN and stays within 30 URLs/batch.
+    // 3b. Cloud stop-bleed without --snapshot-dir downloads archived snapshot directly from R2.
+    mock.uploadLog.length = 0
+    mock.objects.set('api/desktop/snapshots/stable/v2.0.44/stable.json', { body: Buffer.from(oldV2Raw, 'utf8'), contentType: 'application/json' })
+    mock.objects.set('api/desktop/snapshots/stable/v2.0.44/stable.json.sig', { body: Buffer.from(oldSigRaw, 'utf8'), contentType: 'application/json' })
+    mock.objects.set('api/desktop/snapshots/stable/v2.0.44/version-stable.json', { body: Buffer.from(oldV1Raw, 'utf8'), contentType: 'application/json' })
+    const liveStable45 = Buffer.from(JSON.stringify({
+      schemaVersion: 2,
+      product: 'omnimux',
+      channel: 'stable',
+      version: '2.0.45',
+      rollout: { percentage: 100, salt: '2.0.45-stable' },
+      artifacts: {},
+    }), 'utf8')
+    mock.objects.set('api/desktop/v2/stable.json', { body: liveStable45, contentType: 'application/json' })
+    const remoteStopRes = await runNodeScript(script, [
+      'stop-bleed', '--channel', 'stable', '--expected-live-version', '2.0.45',
+      '--target-version', '2.0.44',
+      '--reason', 'critical startup crash regression in 2.0.45',
+      '--require-signature', '--json',
+    ], baseEnv)
+    assert.equal(remoteStopRes.status, 0, remoteStopRes.stdout + remoteStopRes.stderr)
+    assert.equal(JSON.parse(remoteStopRes.stdout).snapshotSource, 'remote')
+    assert.equal(mock.objects.get('api/desktop/v2/stable.json').body.toString('utf8'), oldV2Raw)
+
+    // 4. Live cf-purge-cache prefers CLOUDFLARE_PURGE_TOKEN, stays within 30 URLs/batch, and scopes --channel beta.
+    mock.purgeLog.length = 0
+    const betaPurgeRes = await runNodeScript(purgeScript, ['--version', '2.0.45', '--channel', 'beta'], baseEnv)
+    assert.equal(betaPurgeRes.status, 0, betaPurgeRes.stdout + betaPurgeRes.stderr)
+    const betaPurged = []
+    for (const batch of mock.purgeLog) {
+      assert.equal(batch.auth, 'Bearer test-purge-token')
+      assert.ok(batch.files.length <= 30)
+      for (const fileUrl of batch.files) betaPurged.push(fileUrl)
+    }
+    assert.ok(betaPurged.includes(`${mock.baseUrl}/api/desktop/v2/beta.json`))
+    assert.ok(betaPurged.includes(`${mock.baseUrl}/api/desktop/snapshots/beta/v2.0.45/beta.json`))
+    assert.equal(betaPurged.some(item => item.includes('/releases/latest/')), false)
+    assert.equal(betaPurged.includes(`${mock.baseUrl}/plugins/dsh-index.json`), false)
+    assert.equal(betaPurged.some(item => item.includes('/stable.json')), false)
+
+    mock.purgeLog.length = 0
     const purgeRes = await runNodeScript(purgeScript, ['--version', '2.0.45'], baseEnv)
     assert.equal(purgeRes.status, 0, purgeRes.stdout + purgeRes.stderr)
     assert.ok(mock.purgeLog.length >= 1)
@@ -754,4 +833,31 @@ test('rejects non-official non-loopback CLOUDFLARE_API_BASE_URL in r2-dist-sync 
     () => resolveCloudflareApiBaseUrl('http://127.0.0.1:8080/v1'),
     /pathname must be \/client\/v4/,
   )
+})
+
+test('downloadRemoteChannelSnapshot rejects invalid channel or targetVersion before issuing HTTP requests', async () => {
+  let called = 0
+  const spyFetch = async () => {
+    called += 1
+    return new Response('should not run', { status: 500 })
+  }
+  await assert.rejects(
+    () => downloadRemoteChannelSnapshot({
+      channel: '../evil',
+      targetVersion: '2.0.44',
+      baseUrl: 'http://127.0.0.1:8080',
+      fetchImpl: spyFetch,
+    }),
+    /invalid channel/,
+  )
+  await assert.rejects(
+    () => downloadRemoteChannelSnapshot({
+      channel: 'stable',
+      targetVersion: '../2.0.44',
+      baseUrl: 'http://127.0.0.1:8080',
+      fetchImpl: spyFetch,
+    }),
+    /not a canonical SemVer version/,
+  )
+  assert.equal(called, 0)
 })

@@ -31,6 +31,7 @@ import {
   channelForVersion,
   compareVersions,
   fetchLiveManifest,
+  parseRolloutPercentage,
   parseVersion,
 } from './verify-version-advance.mjs'
 import { resolveCloudflareApiBaseUrl } from './cf-purge-cache.mjs'
@@ -138,7 +139,7 @@ function contentTypeForKey(key) {
 /**
  * 上传单个文件到 R2 存储桶（大文件优先走 S3 分片上传以绕过 REST API 100MB 限制，带重试机制）
  */
-async function uploadObjectToR2(token, key, filePath, maxRetries = 3) {
+async function uploadObjectToR2(token, key, filePath, maxRetries = 3, { logStream = process.stdout } = {}) {
   const stat = statSync(filePath)
   const sizeMB = (stat.size / (1024 * 1024)).toFixed(2)
   const contentType = contentTypeForKey(key)
@@ -147,7 +148,7 @@ async function uploadObjectToR2(token, key, filePath, maxRetries = 3) {
   let lastError = null
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
-      process.stdout.write(`  ⏳ [${attempt}/${maxRetries}] 正在上传 ${key} (${sizeMB} MB)... `)
+      logStream.write(`  ⏳ [${attempt}/${maxRetries}] 正在上传 ${key} (${sizeMB} MB)... `)
 
       if (s3Creds) {
         const endpoint = `https://${resolveAccountId()}.r2.cloudflarestorage.com`
@@ -168,7 +169,7 @@ async function uploadObjectToR2(token, key, filePath, maxRetries = 3) {
         if (proc.status !== 0) {
           throw new Error(`aws s3 cp failed (exit ${proc.status}): ${(proc.stderr || proc.stdout || '').trim()}`)
         }
-        process.stdout.write(`✅ 成功 (S3 Multipart)\n`)
+        logStream.write(`✅ 成功 (S3 Multipart)\n`)
         return { etag: 's3-multipart' }
       }
 
@@ -196,11 +197,11 @@ async function uploadObjectToR2(token, key, filePath, maxRetries = 3) {
         throw new Error(`Cloudflare API 报错: ${JSON.stringify(json.errors)}`)
       }
 
-      process.stdout.write(`✅ 成功 (ETag: ${json.result?.etag || 'ok'})\n`)
+      logStream.write(`✅ 成功 (ETag: ${json.result?.etag || 'ok'})\n`)
       return json.result
     } catch (err) {
       lastError = err
-      process.stdout.write(`❌ 失败: ${err.message}\n`)
+      logStream.write(`❌ 失败: ${err.message}\n`)
       if (attempt < maxRetries) {
         await new Promise(r => setTimeout(r, 2000 * attempt))
       }
@@ -372,6 +373,165 @@ function resolveSnapshotFiles(snapshotDir, channel) {
   return { v1Path, v2Path, sigPath }
 }
 
+/** Immutable R2 prefix holding archived channel manifests for cloud `stop-bleed`. */
+export function snapshotKeyPrefix(channel, version) {
+  return `api/desktop/snapshots/${channel}/v${version}`
+}
+
+/**
+ * Fetch and validate the current live channel manifest + signature bytes so
+ * they can be archived under `api/desktop/snapshots/<channel>/v<version>/`.
+ */
+export async function planSnapshotArchive({ channel, baseUrl = CDN_BASE_URL, fetchImpl = fetch }) {
+  if (!channel) throw new Error('--channel is required for snapshot-archive')
+  if (channel !== 'stable' && channel !== 'beta' && channel !== 'next') {
+    throw new Error(`invalid channel ${JSON.stringify(channel)}; expected stable, beta, or next`)
+  }
+  const live = await fetchLiveManifest({ channel, baseUrl, fetchImpl })
+  if (!live || !live.version) {
+    return {
+      ok: true,
+      mode: 'snapshot-archive',
+      channel,
+      skipped: true,
+      reason: 'no live manifest published yet',
+      uploadKeys: [],
+      files: [],
+    }
+  }
+  const origin = baseUrl.replace(/\/$/u, '')
+  const bust = String(Date.now())
+  const fetchRaw = async (urlPath) => {
+    const res = await fetchImpl(`${origin}/${urlPath}?verify=${bust}`, {
+      headers: { 'cache-control': 'no-cache', pragma: 'no-cache' },
+    })
+    if (res.status === 404) return null
+    if (!res.ok) throw new Error(`snapshot GET ${origin}/${urlPath} failed: HTTP ${String(res.status)}`)
+    return Buffer.from(await res.arrayBuffer())
+  }
+  const [rawV2, rawSig, rawV1] = await Promise.all([
+    fetchRaw(`api/desktop/v2/${channel}.json`),
+    fetchRaw(`api/desktop/v2/${channel}.json.sig`),
+    fetchRaw(`api/desktop/version-${channel}.json`),
+  ])
+  if (rawV2) {
+    let parsedV2
+    try {
+      parsedV2 = JSON.parse(rawV2.toString('utf8'))
+    } catch (cause) {
+      throw new Error(`snapshot v2 for ${channel} is invalid JSON`, { cause })
+    }
+    if (parsedV2?.schemaVersion !== 2 || parsedV2?.product !== 'omnimux'
+      || parsedV2?.version !== live.version || parsedV2?.channel !== channel) {
+      throw new Error(
+        `snapshot v2 version/channel drift for ${channel}: expected ${live.version}/${channel}, got ${String(parsedV2?.version)}/${String(parsedV2?.channel)}`,
+      )
+    }
+    if (rawSig) {
+      let parsedSig
+      try {
+        parsedSig = JSON.parse(rawSig.toString('utf8'))
+      } catch (cause) {
+        throw new Error(`snapshot signature for ${channel} is invalid JSON`, { cause })
+      }
+      parseSignatureEnvelope(parsedSig)
+    }
+  }
+  if (rawV1) {
+    let parsedV1
+    try {
+      parsedV1 = JSON.parse(rawV1.toString('utf8'))
+    } catch (cause) {
+      throw new Error(`snapshot v1 for ${channel} is invalid JSON`, { cause })
+    }
+    if (parsedV1?.version !== live.version || (parsedV1?.channel !== undefined && parsedV1.channel !== channel)) {
+      throw new Error(
+        `snapshot v1 version/channel drift for ${channel}: expected ${live.version}/${channel}, got ${String(parsedV1?.version)}/${String(parsedV1?.channel)}`,
+      )
+    }
+  }
+  if (!rawV2 && !rawV1) {
+    return {
+      ok: true,
+      mode: 'snapshot-archive',
+      channel,
+      skipped: true,
+      reason: 'live manifest vanished before snapshot fetch',
+      uploadKeys: [],
+      files: [],
+    }
+  }
+  const prefix = snapshotKeyPrefix(channel, live.version)
+  const files = []
+  if (rawV2 && rawSig) {
+    files.push({ key: `${prefix}/${channel}.json.sig`, name: `${channel}.json.sig`, bytes: rawSig })
+  }
+  if (rawV2) {
+    files.push({ key: `${prefix}/${channel}.json`, name: `${channel}.json`, bytes: rawV2 })
+  }
+  if (rawV1) {
+    files.push({ key: `${prefix}/version-${channel}.json`, name: `version-${channel}.json`, bytes: rawV1 })
+  }
+  return {
+    ok: true,
+    mode: 'snapshot-archive',
+    channel,
+    version: live.version,
+    skipped: false,
+    prefix,
+    uploadKeys: files.map(item => item.key),
+    files,
+  }
+}
+
+/**
+ * Download an archived channel snapshot from R2/CDN into a temporary directory
+ * for cloud `stop-bleed` dispatches when `--snapshot-dir` is omitted.
+ */
+export async function downloadRemoteChannelSnapshot({ channel, targetVersion, baseUrl = CDN_BASE_URL, fetchImpl = fetch }) {
+  if (!channel) throw new Error('--channel is required for remote snapshot download')
+  if (channel !== 'stable' && channel !== 'beta' && channel !== 'next') {
+    throw new Error(`invalid channel ${JSON.stringify(channel)}; expected stable, beta, or next`)
+  }
+  if (!targetVersion) throw new Error('--target-version is required for remote snapshot download')
+  const normalizedTarget = targetVersion.replace(/^v/u, '')
+  parseVersion(normalizedTarget)
+  const origin = baseUrl.replace(/\/$/u, '')
+  const prefix = snapshotKeyPrefix(channel, normalizedTarget)
+  const bust = String(Date.now())
+  const fetchRaw = async (name) => {
+    const url = `${origin}/${prefix}/${name}`
+    const res = await fetchImpl(`${url}?verify=${bust}`, {
+      headers: { 'cache-control': 'no-cache', pragma: 'no-cache' },
+    })
+    if (res.status === 404) return null
+    if (!res.ok) throw new Error(`GET ${url} failed: HTTP ${String(res.status)}`)
+    return Buffer.from(await res.arrayBuffer())
+  }
+  const [rawV2, rawSig, rawV1] = await Promise.all([
+    fetchRaw(`${channel}.json`),
+    fetchRaw(`${channel}.json.sig`),
+    fetchRaw(`version-${channel}.json`),
+  ])
+  if (!rawV2) {
+    throw new Error(`archived snapshot not found at ${origin}/${prefix}/${channel}.json`)
+  }
+  const tempDir = mkdtempSync(join(tmpdir(), 'omnimux-remote-snap-'))
+  try {
+    writeFileSync(join(tempDir, `${channel}.json`), rawV2)
+    if (rawSig) writeFileSync(join(tempDir, `${channel}.json.sig`), rawSig)
+    if (rawV1) writeFileSync(join(tempDir, `version-${channel}.json`), rawV1)
+  } catch (error) {
+    rmSync(tempDir, { recursive: true, force: true })
+    throw error
+  }
+  return {
+    snapshotDir: tempDir,
+    prefix,
+    cleanup: () => { rmSync(tempDir, { recursive: true, force: true }) },
+  }
+}
+
 /**
  * Plan an audited emergency feed stop-bleed rollback using an archived channel
  * snapshot. Verifies live version expectation, rollback reason, signature (when
@@ -506,6 +666,7 @@ OmniMux R2 产物同步与分发工具
   upload [选项]                     上传本地构建产物至 R2 亚太存储桶
   verify [选项]                     巡检 CDN (https://dl.omnimux.ai) 直链可用性
   rollout [选项]                    对已发布版本执行单调灰度比例调整（10 -> 30 -> 100）
+  snapshot-archive [选项]           将线上当前渠道清单与签名归档至 R2 snapshots 目录
   stop-bleed [选项]                 使用已归档快照执行受审计的紧急清单止血回切
 
 选项：
@@ -520,11 +681,12 @@ OmniMux R2 产物同步与分发工具
   --urgency <normal|critical>       rollout 可选紧急级别
   --expected-live-version <ver>     stop-bleed 必填：预期线上当前版本（防并发覆盖）
   --target-version <ver>            stop-bleed 必填：回切目标已归档旧版本
-  --snapshot-dir <path>             stop-bleed 必填：已归档目标清单目录
+  --snapshot-dir <path>             stop-bleed 可选：本地归档快照目录（缺省自动从 R2 snapshots 拉取）
   --reason <text>                   stop-bleed 必填：止血原因（至少 10 个非空白字符）
   --key-id <id>                     Ed25519 签名密钥 ID（默认 k1）
   --public-key <base64>             Ed25519 验证公钥（Base64）
   --require-signature               强制要求 Ed25519 签名/验签
+  --expected-rollout-percentage <n> verify 可选：校验线上 Manifest v2 当前放量百分比
   --dry-run                         仅生成并校验计划，不读取 Cloudflare 凭据、不写远端
   --json                            输出结构化 JSON
   --force                           强制重新上传已存在的同大小文件
@@ -556,7 +718,9 @@ async function main() {
 
   const isDryRun = args.includes('--dry-run')
   const isJson = args.includes('--json')
-  const needsToken = command === 'list' || command === 'upload' || ((command === 'rollout' || command === 'stop-bleed') && !isDryRun)
+  const uploadOpts = { logStream: isJson ? process.stderr : process.stdout }
+  const needsToken = command === 'list' || command === 'upload'
+    || ((command === 'rollout' || command === 'stop-bleed' || command === 'snapshot-archive') && !isDryRun)
   const token = needsToken ? resolveCloudflareToken() : null
 
   if (command === 'list') {
@@ -600,6 +764,42 @@ async function main() {
     return match?.[1] ?? null
   }
 
+  if (command === 'snapshot-archive') {
+    const channel = readFlag(args, '--channel')
+    const plan = await planSnapshotArchive({ channel, baseUrl: CDN_BASE_URL })
+    if (!isDryRun && !plan.skipped) {
+      const stageDir = mkdtempSync(join(tmpdir(), 'omnimux-r2-snapshot-'))
+      try {
+        for (const item of plan.files) {
+          const stagedPath = join(stageDir, item.name)
+          writeFileSync(stagedPath, item.bytes)
+          await uploadObjectToR2(token, item.key, stagedPath, 3, uploadOpts)
+        }
+      } finally {
+        rmSync(stageDir, { recursive: true, force: true })
+      }
+    }
+    const output = {
+      ok: plan.ok,
+      mode: 'snapshot-archive',
+      dryRun: isDryRun,
+      channel: plan.channel,
+      version: plan.version ?? null,
+      skipped: plan.skipped,
+      reason: plan.reason ?? null,
+      prefix: plan.prefix ?? null,
+      uploadKeys: plan.uploadKeys,
+    }
+    if (isJson) {
+      process.stdout.write(`${JSON.stringify(output, null, 2)}\n`)
+    } else if (plan.skipped) {
+      console.log(`snapshot-archive (${plan.channel}): skipped (${plan.reason})`)
+    } else {
+      console.log(`snapshot-archive ${isDryRun ? '(dry-run) ' : ''}${plan.channel} ${plan.version}: ${String(plan.uploadKeys.length)} objects -> ${plan.prefix}`)
+    }
+    return
+  }
+
   if (command === 'rollout') {
     const requestedVersion = readFlag(args, '--version')?.replace(/^v/, '') ?? version
     const channel = readFlag(args, '--channel') ?? channelForVersion(requestedVersion)
@@ -615,18 +815,24 @@ async function main() {
       minSupportedVersion: readFlag(args, '--min-supported-version')?.replace(/^v/, ''),
       urgency: readFlag(args, '--urgency'),
     })
+    const snapPrefix = snapshotKeyPrefix(plan.channel, plan.version)
+    const snapSigKey = plan.sigKey ? `${snapPrefix}/${channel}.json.sig` : null
+    const snapV2Key = `${snapPrefix}/${channel}.json`
+    const uploadKeys = plan.changed
+      ? [...(snapSigKey ? [snapSigKey] : []), snapV2Key, ...(plan.sigKey ? [plan.sigKey] : []), plan.v2Key]
+      : []
     if (!isDryRun && plan.changed) {
       const stageDir = mkdtempSync(join(tmpdir(), 'omnimux-r2-rollout-'))
       try {
-        // Upload .sig before .json so polling clients never observe a new manifest paired with a stale signature.
-        if (plan.serializedSig && plan.sigKey) {
-          const sigPath = join(stageDir, `${channel}.json.sig`)
-          writeFileSync(sigPath, plan.serializedSig)
-          await uploadObjectToR2(token, plan.sigKey, sigPath)
-        }
+        const sigPath = plan.serializedSig && plan.sigKey ? join(stageDir, `${channel}.json.sig`) : null
         const v2Path = join(stageDir, `${channel}.json`)
+        if (sigPath) writeFileSync(sigPath, plan.serializedSig)
         writeFileSync(v2Path, plan.serializedV2)
-        await uploadObjectToR2(token, plan.v2Key, v2Path)
+        // Archive snapshot and upload .sig before .json so polling clients never observe a stale signature.
+        if (sigPath && snapSigKey) await uploadObjectToR2(token, snapSigKey, sigPath, 3, uploadOpts)
+        await uploadObjectToR2(token, snapV2Key, v2Path, 3, uploadOpts)
+        if (sigPath && plan.sigKey) await uploadObjectToR2(token, plan.sigKey, sigPath, 3, uploadOpts)
+        await uploadObjectToR2(token, plan.v2Key, v2Path, 3, uploadOpts)
       } finally {
         rmSync(stageDir, { recursive: true, force: true })
       }
@@ -642,7 +848,7 @@ async function main() {
       changed: plan.changed,
       signed: plan.signed,
       keyId: plan.keyId,
-      uploadKeys: plan.changed ? [...(plan.sigKey ? [plan.sigKey] : []), plan.v2Key] : [],
+      uploadKeys,
     }
     if (isJson) {
       process.stdout.write(`${JSON.stringify(output, null, 2)}\n`)
@@ -656,31 +862,47 @@ async function main() {
     const channel = readFlag(args, '--channel')
     const expectedLiveVersion = readFlag(args, '--expected-live-version')?.replace(/^v/, '')
     const targetVersion = (readFlag(args, '--target-version') ?? readFlag(args, '--version'))?.replace(/^v/, '')
-    const snapshotDir = readFlag(args, '--snapshot-dir')
+    const explicitSnapshotDir = readFlag(args, '--snapshot-dir')
     const reason = readFlag(args, '--reason')
     const publicKey = readFlag(args, '--public-key') ?? process.env.OMNIMUX_UPDATE_PUBLIC_KEY
-    const plan = await planStopBleedRollback({
-      channel,
-      expectedLiveVersion,
-      targetVersion,
-      snapshotDir,
-      reason,
-      baseUrl: CDN_BASE_URL,
-      publicKey,
-      requireSignature: args.includes('--require-signature'),
-    })
-    if (!isDryRun) {
-      // Upload .sig before .json so polling clients never observe a rolled-back manifest paired with a stale signature.
-      if (plan.files.sig) await uploadObjectToR2(token, `api/desktop/v2/${channel}.json.sig`, plan.files.sig)
-      await uploadObjectToR2(token, `api/desktop/v2/${channel}.json`, plan.files.v2)
-      if (plan.files.v1) await uploadObjectToR2(token, `api/desktop/version-${channel}.json`, plan.files.v1)
-    }
-    const output = { ...plan, dryRun: isDryRun }
-    if (isJson) {
-      process.stdout.write(`${JSON.stringify(output, null, 2)}\n`)
-    } else {
-      console.log(`stop-bleed ${isDryRun ? '(dry-run) ' : ''}${plan.channel}: ${plan.expectedLiveVersion} -> ${plan.targetVersion}`)
-      console.log(`WARNING: ${plan.warning}`)
+    let remoteSnapshot = null
+    try {
+      const snapshotDir = explicitSnapshotDir
+        ? explicitSnapshotDir
+        : (remoteSnapshot = await downloadRemoteChannelSnapshot({
+          channel,
+          targetVersion,
+          baseUrl: CDN_BASE_URL,
+        })).snapshotDir
+      const plan = await planStopBleedRollback({
+        channel,
+        expectedLiveVersion,
+        targetVersion,
+        snapshotDir,
+        reason,
+        baseUrl: CDN_BASE_URL,
+        publicKey,
+        requireSignature: args.includes('--require-signature'),
+      })
+      if (!isDryRun) {
+        // Upload .sig before .json so polling clients never observe a rolled-back manifest paired with a stale signature.
+        if (plan.files.sig) await uploadObjectToR2(token, `api/desktop/v2/${channel}.json.sig`, plan.files.sig, 3, uploadOpts)
+        await uploadObjectToR2(token, `api/desktop/v2/${channel}.json`, plan.files.v2, 3, uploadOpts)
+        if (plan.files.v1) await uploadObjectToR2(token, `api/desktop/version-${channel}.json`, plan.files.v1, 3, uploadOpts)
+      }
+      const output = {
+        ...plan,
+        snapshotSource: explicitSnapshotDir ? 'local' : 'remote',
+        dryRun: isDryRun,
+      }
+      if (isJson) {
+        process.stdout.write(`${JSON.stringify(output, null, 2)}\n`)
+      } else {
+        console.log(`stop-bleed ${isDryRun ? '(dry-run) ' : ''}${plan.channel}: ${plan.expectedLiveVersion} -> ${plan.targetVersion}`)
+        console.log(`WARNING: ${plan.warning}`)
+      }
+    } finally {
+      remoteSnapshot?.cleanup()
     }
     return
   }
@@ -754,6 +976,8 @@ async function main() {
     const requiredPlatforms = requiredIdx === -1 ? [] : (args[requiredIdx + 1] ?? '').split(',').map(token => token.trim()).filter(Boolean)
     const verifyHashes = args.includes('--verify-hashes')
     const requireV2 = args.includes('--require-v2')
+    const rawExpectedRollout = readFlag(args, '--expected-rollout-percentage')
+    const expectedRolloutPercentage = rawExpectedRollout !== undefined ? parseRolloutPercentage(rawExpectedRollout) : undefined
     const publicKeyIdx = args.indexOf('--public-key')
     let publicKey = process.env.OMNIMUX_UPDATE_PUBLIC_KEY
     if (publicKeyIdx !== -1) {
@@ -812,6 +1036,9 @@ async function main() {
           }
           if (v2?.version !== version || v2?.channel !== channel) {
             throw new Error(`Manifest v2 version/channel (${String(v2?.version)}/${String(v2?.channel)}) does not match ${version}/${channel}`)
+          }
+          if (expectedRolloutPercentage !== undefined && v2?.rollout?.percentage !== expectedRolloutPercentage) {
+            throw new Error(`Manifest v2 rollout percentage (${String(v2?.rollout?.percentage)}) does not match expected ${String(expectedRolloutPercentage)}`)
           }
           const versionPrefix = `${CDN_BASE_URL}/releases/v${version}/`
           for (const token of requiredPlatforms) {
@@ -1066,13 +1293,15 @@ async function main() {
               throw new Error(`refusing to publish ${v1Name}: missing required platform hash ${key}`)
             }
           }
-          const stat = statSync(v1File)
-          uploadPlan.push({ key: `api/desktop/${v1Name}`, file: v1File, size: stat.size })
-          console.log(`  • 版本元数据 (v1): ${v1File}`)
+          const snapPrefix = snapshotKeyPrefix(expectedChannel, version)
+          const v1Stat = statSync(v1File)
+          uploadPlan.push({ key: `${snapPrefix}/${v1Name}`, file: v1File, size: v1Stat.size })
+          uploadPlan.push({ key: `api/desktop/${v1Name}`, file: v1File, size: v1Stat.size })
+          console.log(`  • 版本元数据 (v1 + snapshot): ${v1File}`)
         }
         // Manifest v2 + Ed25519 signature envelopes live under api/desktop/v2/.
-        // Upload them strictly after the immutable release artifacts above so no
-        // client can observe a v2 manifest pointing at an unuploaded object.
+        // Upload snapshot archive copies and live manifests strictly after the
+        // immutable release artifacts above, always uploading .sig before .json.
         const v2Dir = join(metadataDir, 'v2')
         const v2Name = `${expectedChannel}.json`
         const v2File = join(v2Dir, v2Name)
@@ -1095,15 +1324,22 @@ async function main() {
               throw new Error(`refusing to publish ${v2Name}: artifact ${key} url (${entry.url}) must point under ${versionPrefix}`)
             }
           }
-          if (existsSync(sigFile)) {
+          const snapPrefix = snapshotKeyPrefix(expectedChannel, version)
+          const hasSig = existsSync(sigFile)
+          let sigStat = null
+          if (hasSig) {
             parseSignatureEnvelope(JSON.parse(readFileSync(sigFile, 'utf8')))
-            const sigStat = statSync(sigFile)
+            sigStat = statSync(sigFile)
+            uploadPlan.push({ key: `${snapPrefix}/${sigName}`, file: sigFile, size: sigStat.size })
+          }
+          const stat = statSync(v2File)
+          uploadPlan.push({ key: `${snapPrefix}/${v2Name}`, file: v2File, size: stat.size })
+          if (hasSig && sigStat) {
             // Upload .sig before .json so polling clients never see a new manifest with an old signature.
             uploadPlan.push({ key: `api/desktop/v2/${sigName}`, file: sigFile, size: sigStat.size })
           }
-          const stat = statSync(v2File)
           uploadPlan.push({ key: `api/desktop/v2/${v2Name}`, file: v2File, size: stat.size })
-          console.log(`  • 版本元数据 (v2 + sig): ${v2File}`)
+          console.log(`  • 版本元数据 (v2 + sig + snapshot): ${v2File}`)
         } else if (existsSync(sigFile)) {
           throw new Error(`refusing to publish orphan signature ${sigName} without ${v2Name}`)
         }

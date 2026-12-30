@@ -20,6 +20,7 @@ export const GENERATION_CORE_SOURCES = Object.freeze([
   'src/codes.js',
   'src/index.js',
   'src/parameters.js',
+  'src/projection.js',
   'src/units.js',
   'types/index.d.ts',
 ])

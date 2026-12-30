@@ -163,69 +163,108 @@ export declare function formatPriceLabel(
 export declare function formatBillingLabel(billingMode?: string | null): string;
 export declare function formatPointsLabel(pointsEstimate?: number | null): string;
 
-export declare function formatCompactVideoDuration(durationSec?: number | null): string | null;
+export declare const CORE_CURATED_MEDIA_PARAMS: Readonly<{
+  readonly image: readonly string[];
+  readonly video: readonly string[];
+}>;
+export declare const KNOWN_DEFERRED_ADVANCED_PARAMS: Readonly<{
+  readonly image: readonly string[];
+  readonly video: readonly string[];
+}>;
+export declare const IMAGE_QUALITY_POPOVER_LABELS: Readonly<Record<string, string>>;
+export declare const IMAGE_QUALITY_SUMMARY_LABELS: Readonly<Record<string, string>>;
+export declare const IMAGE_BACKGROUND_LABELS: Readonly<Record<string, string>>;
+export declare function formatImageQualityLabel(
+  value: string,
+  rawLabel?: string,
+  mode?: 'popover' | 'summary',
+): string;
+export declare function formatImageBackgroundLabel(value: string, rawLabel?: string): string;
+export declare function formatOutputFormatLabel(value: unknown): string;
 
-export interface ReferenceDurationAlignmentSchema {
-  readonly range?: { readonly min?: number; readonly max?: number; readonly step?: number } | null;
-  readonly options?: ReadonlyArray<number | { readonly value?: number | string }> | null;
-  readonly allowAuto?: boolean;
+export interface SharedAspectRatioGeometry {
+  readonly ratio: string;
+  readonly label: string;
+  readonly width: number;
+  readonly height: number;
+  readonly rectWidth: number;
+  readonly rectHeight: number;
+  readonly x: number;
+  readonly y: number;
+  readonly rx: number;
+  readonly ry: number;
+  readonly strokeWidth: number;
+  readonly strokeDasharray?: string;
+  readonly isDashed: boolean;
+  readonly viewBox: string;
 }
 
-export interface ResolveReferenceDurationAlignmentInput {
-  readonly referenceDurations?: ReadonlyArray<number | null | undefined>;
-  readonly durationSchema?: ReferenceDurationAlignmentSchema | null;
+export declare const DEFAULT_ASPECT_RATIO_GEOMETRY: SharedAspectRatioGeometry;
+export declare const ASPECT_RATIO_GEOMETRIES: Readonly<Record<string, SharedAspectRatioGeometry>>;
+export declare const SUPPORTED_ASPECT_RATIOS: readonly string[];
+export declare function getAspectRatioGeometry(ratio: string): SharedAspectRatioGeometry;
+export declare function getAspectRatioCssBox(
+  ratio: string,
+  boxSize?: number,
+): { width: number; height: number; isDashed: boolean };
+
+export declare const USD_TO_POINTS_RATE: number;
+export declare const POINTS_REFERENCE_SECONDS: number;
+export interface EstimatedMediaCost {
+  readonly mode: 'exact' | 'range' | 'rate' | 'note';
+  readonly points?: number;
+  readonly min?: number;
+  readonly max?: number;
+  readonly text: string;
+  readonly suffix?: string;
+}
+export declare function formatEstimatedPoints(points: number): string;
+export declare function estimateChannelMediaCost(input?: {
+  readonly pricing?: FormatPriceLabelPricing & {
+    readonly quoteKind?: QuoteKind;
+    readonly quoteUnit?: string;
+    readonly billingMode?: string;
+    readonly effectiveUnitPriceUsd?: number | null;
+    readonly tiers?: readonly GenerationErrorPricingTier[];
+  } | null;
+  readonly points?: number | null;
+  readonly kind?: 'image' | 'video';
+  readonly count?: number | string | null;
+  readonly duration?: number | string | null;
+  readonly dimensions?: Readonly<Record<string, unknown>>;
+}): EstimatedMediaCost | null;
+
+export interface ReferenceDurationAlignmentInput {
+  readonly referenceDurations?: readonly (number | null | undefined)[];
+  readonly durationSchema?: {
+    readonly range?: { readonly min?: number; readonly max?: number; readonly step?: number } | null;
+    readonly options?: readonly (number | { readonly value?: number | string })[] | null;
+    readonly allowAuto?: boolean;
+  } | null;
   readonly combinedOutputMaxDurationSec?: number | null;
   readonly operationId?: string | null;
   readonly currentDuration?: number | string | null;
 }
 
-export type ReferenceDurationAlignmentResult =
-  | {
-      readonly available: false;
-      readonly reason:
-        | 'operation_excluded'
-        | 'no_reference_video'
-        | 'fixed_duration'
-        | 'no_numeric_duration';
-    }
-  | {
-      readonly available: true;
-      readonly disabled: boolean;
-      readonly targetDuration: number | null;
-      readonly maxRefDurationSec: number;
-      readonly clamped: boolean;
-      readonly clampedBy: 'combined_limit' | 'model_max' | null;
-      readonly label: string;
-      readonly alreadyAligned: boolean;
-      readonly reason?: 'combined_limit_exceeded';
-      readonly message?: string;
-    };
+export interface ReferenceDurationAlignment {
+  readonly available: boolean;
+  readonly disabled?: boolean;
+  readonly targetDuration?: number | null;
+  readonly maxRefDurationSec?: number;
+  readonly clamped?: boolean;
+  readonly clampedBy?: 'model_max' | 'combined_limit' | null;
+  readonly label?: string;
+  readonly alreadyAligned?: boolean;
+  readonly reason?:
+    | 'operation_excluded'
+    | 'no_reference_video'
+    | 'no_numeric_duration'
+    | 'fixed_duration'
+    | 'combined_limit_exceeded';
+  readonly message?: string;
+}
 
+export declare function formatCompactVideoDuration(durationSec?: number | null): string | null;
 export declare function resolveReferenceDurationAlignment(
-  input?: ResolveReferenceDurationAlignmentInput,
-): ReferenceDurationAlignmentResult;
-
-export interface EstimateDynamicGenerationPointsInput {
-  readonly pricing?: GenerationErrorPricing | null;
-  readonly capability?: 'image' | 'video' | 'audio' | string;
-  readonly duration?: number | string | null;
-  readonly resolution?: string | null;
-  readonly quality?: string | null;
-  readonly size?: string | null;
-  readonly sound?: boolean | string | null;
-  readonly count?: number | string | null;
-}
-
-export interface DynamicGenerationPointsEstimate {
-  readonly kind: 'exact' | 'range' | 'rate';
-  readonly points: number | null;
-  readonly range?: { readonly min: number; readonly max: number };
-  readonly text: string;
-  readonly unitSuffix: '' | '/秒';
-  readonly billingMode: string;
-  readonly durationSec?: number;
-}
-
-export declare function estimateDynamicGenerationPoints(
-  input?: EstimateDynamicGenerationPointsInput,
-): DynamicGenerationPointsEstimate | null;
+  input?: ReferenceDurationAlignmentInput,
+): ReferenceDurationAlignment;

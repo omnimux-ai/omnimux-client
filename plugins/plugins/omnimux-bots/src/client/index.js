@@ -6,6 +6,7 @@ import { GroupMentionButton, GroupStopButton, ROOM_MEMBER_TRIGGER_NAME, createRo
 import { BotComposerModelPill, TaskActionDock, TaskHeaderBar } from './TaskHeaderBar.jsx'
 import { NS, zh, en } from './locales.js'
 import { bindBotConversationPresentation } from './conversation-presentation.js'
+import { ensureWoolFilterDefs } from './wool-filters.js'
 import styles from './styles.css'
 
 const BOT_TOOLVIEW_KEYS = Object.freeze([
@@ -111,6 +112,7 @@ export function apply(ctx) {
     document.head.append(el)
     return () => el.remove()
   }, 'omnimux-bots: styles')
+  ctx.effect(() => ensureWoolFilterDefs(document, { managed: true }), 'omnimux-bots: wool filter defs')
   const client = createBotClient({ fetcher: globalThis.fetch, events: ctx.omnimuxHubEventClient })
   const dispose = ctx.reflect.provide('omnimuxBotsClient', client)
   ctx.effect(() => () => {

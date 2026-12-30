@@ -33,11 +33,11 @@
       ]
     },
     "unitAndContractGates": {
-      "clientShared": "typecheck PASS; 70/70 tests PASS (including formatCompactVideoDuration, resolveReferenceDurationAlignment, estimateDynamicGenerationPoints)",
-      "viewer": "Full omnimux-viewer test suite: 381 tests, 379 pass, 0 fail, 2 by-design skipped (includes media-cost, flow-alignment DOM, video-ref-duration-cost e2e, and updated ux-overhaul-viewer cost assertion)",
-      "workflow": "VideoParamPopover.test.mjs, VideoParamPopover.document.test.mjs, slotInteractionRefinement.test.mjs (32/32 PASS); panelVisualRestoration.test.mjs (5/5 PASS); asyncImports.runtime.test.mjs (24/24 PASS); ResourcePickerModal.test.mjs (20/20 PASS)",
-      "staticGates": "verify:dsw-tokens PASS (0 undefined); guard:popover PASS (0 blockers); verify:model-contracts PASS (21/21); verify-model-contract-bundles, verify-pricing-points-integrity, verify-anti-slop, verify-test-standard-declarations 40/40 PASS",
-      "postSpecRevisionCheck": "Re-ran full omnimux-viewer suite after updating ux-overhaul-viewer.test.js and adding its declared entry under ## 旧标准变更: 381 tests, 379 pass, 0 fail, 2 by-design skipped"
+      "clientShared": "typecheck PASS; 76/76 tests PASS (converged onto PR #1638 estimateChannelMediaCost + modular reference-duration.js)",
+      "viewer": "build PASS; full omnimux-viewer test suite: 390 tests, 388 pass, 0 fail, 2 by-design skipped (zero weakened existing tests)",
+      "workflow": "build PASS; VideoParamPopover, VideoParamPopover.document, slotInteractionRefinement, panelVisualRestoration, asyncImports.runtime, ResourcePickerModal (81/81 PASS)",
+      "staticGates": "verify-model-contract-bundles PASS (model-contracts=2, generation-core=3, 5/5 tests PASS); verify-cross-plugin-model-alignment PASS; verify:dsw-tokens PASS; guard:popover PASS",
+      "postSpecRevisionCheck": "Re-ran after merging origin/main (PR #1638 & #1643) and converging pricing onto estimateChannelMediaCost (removing ## 旧标准变更): client-shared 76/76 PASS; omnimux-viewer 388/390 pass (0 fail, 2 skipped); omnimux-workflow 81/81 PASS; bundles & cross-plugin alignment PASS"
     },
     "notes": "Synthetic catalog pricing used for offline verification; no real paid video generation calls executed. No raw PNG screenshots committed to Git."
   },

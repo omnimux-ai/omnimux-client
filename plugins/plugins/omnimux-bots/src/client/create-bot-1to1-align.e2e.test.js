@@ -9,6 +9,7 @@ import * as esbuild from 'esbuild'
 import { JSDOM } from 'jsdom'
 import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import { runStyleDomProbe } from '../../../../scripts/test-fixtures/style-dom-probe.mjs'
+import { ENGINES } from '../host/local-agents/engines.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '../../../..')
@@ -31,6 +32,7 @@ async function compileCreateBotBundle() {
         export { BotAvatarPopover } from './BotAvatarPopover.jsx'
         export { BotProjectPopover } from './BotProjectPopover.jsx'
         export { BotTemplatesDialog } from './BotTemplatesDialog.jsx'
+        export { AgentBrandIcon, AGENT_BRAND_MARK_IDS } from './AgentBrandIcon.jsx'
         export { BOT_TEMPLATES, BOT_TEMPLATE_CATEGORIES } from '../templates.js'
         export { DEFAULT_BOT_COLORS } from '../protocol.js'
         export { zh, en } from './locales.js'
@@ -238,7 +240,8 @@ test('BotFormModal converged layout: hero avatar popover, templates prefill, con
   assert.equal(dlg.querySelector('.omx-bot-purpose-box')?.getAttribute('rows'), '5')
   assert.ok(dlg.querySelector('.omx-agent-picker-trigger'), 'full-width agent picker trigger must render')
   assert.ok(dlg.querySelector('.omx-project-pill-dashed'), 'dashed + link project pill must render')
-  assert.equal(dlg.querySelector('.omx-bot-advanced-toggle')?.getAttribute('aria-expanded'), 'false', 'advanced section collapsed by default in create mode')
+  assert.equal(dlg.querySelector('.omx-bot-advanced-toggle'), null, 'create mode must omit More options toggle')
+  assert.equal(dlg.querySelector('.omx-bot-advanced-panel'), null, 'create mode must omit More options panel')
   assert.ok(dlg.querySelector('.omx-bot-templates-btn'), 'templates button visible when empty')
   assert.equal(dlg.textContent.includes('·'), false, 'zero middle dots in converged modal')
 
@@ -308,6 +311,7 @@ test('BotFormModal converged layout: hero avatar popover, templates prefill, con
   // Standalone Bot edit mode (no workspaceId and no workDir) keeps Save button enabled
   await React.act(async () => {
     root.render(React.createElement(mod.BotFormModal, {
+      key: 'standalone-edit',
       open: true,
       mode: 'edit',
       bot: { id: 'b-solo', name: '独立助手', sessionId: 's-solo', segments: [], tasks: [] },
@@ -328,6 +332,9 @@ test('BotFormModal converged layout: hero avatar popover, templates prefill, con
   await flush()
   const editSubmit = doc.querySelector('[role="dialog"].omx-bot-form-dialog button[type="submit"]')
   assert.equal(editSubmit?.disabled, false, 'standalone Bot edit mode must keep Save enabled')
+  const editPanel = doc.querySelector('[role="dialog"].omx-bot-form-dialog .omx-bot-advanced-panel')
+  assert.ok(editPanel, 'edit mode must keep More options panel accessible for post-creation configuration')
+  assert.equal(editPanel.hidden, false, 'edit mode opens More options panel by default')
 })
 
 test('PR #1524 review regressions: inline private workDir stays mounted per keystroke and lazily probed model keeps effort on submit', async t => {
@@ -335,8 +342,43 @@ test('PR #1524 review regressions: inline private workDir stays mounted per keys
   const tr = makeTranslator(mod.zh)
   const calls = []
 
+  // 1. In edit mode for a private Bot, type one character at a time — input element must remain mounted (same DOM node)
   await React.act(async () => {
     root.render(React.createElement(mod.BotFormModal, {
+      key: 'priv-edit',
+      open: true,
+      mode: 'edit',
+      bot: { id: 'b-priv', name: '私密研报', private: true, workDir: '', sessionId: 's-priv', segments: [], tasks: [] },
+      hasAnyBot: true,
+      bots: [{ id: 'b-priv', name: '私密研报', private: true, workDir: '', sessionId: 's-priv' }],
+      rooms: [],
+      workspaces: [{ value: 'ws-1', label: 'Workspace 1' }],
+      sections: [],
+      localAgents: SAMPLE_LOCAL_AGENTS,
+      readCatalogs: async () => SAMPLE_CATALOGS,
+      readLocalAgents: async () => SAMPLE_LOCAL_AGENTS,
+      run: async payload => { calls.push(payload); return { botId: 'b-priv' } },
+      t: tr,
+      onClose: () => {},
+      onSaved: () => {},
+    }))
+  })
+  await flush()
+
+  const editDlg = doc.querySelector('[role="dialog"].omx-bot-form-dialog')
+  const workDirInput = editDlg.querySelector('input[placeholder="输入本地目录绝对路径"]')
+  assert.ok(workDirInput)
+  await React.act(async () => { setInputValue(workDirInput, '/') })
+  await flush()
+  assert.equal(editDlg.querySelector('input[placeholder="输入本地目录绝对路径"]'), workDirInput, 'first keystroke must not unmount inline private workDir input')
+  await React.act(async () => { setInputValue(workDirInput, '/private/vault') })
+  await flush()
+  assert.equal(editDlg.querySelector('input[placeholder="输入本地目录绝对路径"]'), workDirInput)
+
+  // 2. In create mode, pick a lazily probed local model with efforts, select 'high', and confirm submit carries effort: 'high'
+  await React.act(async () => {
+    root.render(React.createElement(mod.BotFormModal, {
+      key: 'hermes-create',
       open: true,
       mode: 'create',
       hasAnyBot: true,
@@ -350,7 +392,7 @@ test('PR #1524 review regressions: inline private workDir stays mounted per keys
       readLocalAgentModels: async route => ({
         models: [{ id: `${route}-reasoner`, name: 'Hermes Reasoner', reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] } }],
       }),
-      run: async payload => { calls.push(payload); return { botId: 'b-priv' } },
+      run: async payload => { calls.push(payload); return { botId: 'b-hermes' } },
       t: tr,
       onClose: () => {},
       onSaved: () => {},
@@ -361,22 +403,6 @@ test('PR #1524 review regressions: inline private workDir stays mounted per keys
   const dlg = doc.querySelector('[role="dialog"].omx-bot-form-dialog')
   const nameInput = dlg.querySelector('.omx-bot-hero-name')
   await React.act(async () => { setInputValue(nameInput, '私密研报') })
-
-  // 1. Toggle privacy ON and type one character at a time — input element must remain mounted (same DOM node)
-  await React.act(async () => { dlg.querySelector('.omx-bot-advanced-toggle').click() })
-  await flush()
-  await React.act(async () => { dlg.querySelector('[role="switch"][aria-label="隐私模式"]').click() })
-  await flush()
-  const workDirInput = dlg.querySelector('input[placeholder="输入本地目录绝对路径"]')
-  assert.ok(workDirInput)
-  await React.act(async () => { setInputValue(workDirInput, '/') })
-  await flush()
-  assert.equal(dlg.querySelector('input[placeholder="输入本地目录绝对路径"]'), workDirInput, 'first keystroke must not unmount inline private workDir input')
-  await React.act(async () => { setInputValue(workDirInput, '/private/vault') })
-  await flush()
-  assert.equal(dlg.querySelector('input[placeholder="输入本地目录绝对路径"]'), workDirInput)
-
-  // 2. Pick a lazily probed local model with efforts, select 'high', and confirm submit carries effort: 'high'
   await React.act(async () => { dlg.querySelector('.omx-agent-picker-trigger').click() })
   await flush()
   const pop = doc.body.querySelector('.omx-agent-picker-popover')
@@ -402,8 +428,8 @@ test('PR #1524 review regressions: inline private workDir stays mounted per keys
   await flush()
 
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].private, true)
-  assert.equal(calls[0].workDir, '/private/vault')
+  assert.equal(calls[0].private, undefined)
+  assert.equal(calls[0].workDir, null, 'create render must not inherit workDir from prior edit render')
   assert.equal(calls[0].model, 'local-hermes/local-hermes-reasoner')
   assert.equal(calls[0].effort, 'high', 'lazily probed model effort must survive submit')
 })
@@ -885,11 +911,36 @@ test('real Chromium: template-applied BotFormModal fits above the fold at 1366x7
 
   const dlgEl = doc.querySelector('[role="dialog"].omx-bot-form-dialog.omx-bot-form-converged')
   assert.ok(dlgEl, 'converged create modal must stay mounted after selecting template')
+  assert.equal(dlgEl.querySelector('.omx-bot-advanced-toggle'), null, 'create mode must omit More options toggle')
+  assert.equal(dlgEl.querySelector('.omx-bot-advanced-panel'), null, 'create mode must omit More options panel')
   const templateModalMarkup = dlgEl.outerHTML
 
-  await React.act(async () => { dlgEl.querySelector('.omx-bot-advanced-toggle').click() })
+  // Edit mode retains the expanded More options panel and scrolls internally without shrinking footer
+  await React.act(async () => {
+    root.render(React.createElement(mod.BotFormModal, {
+      key: 'fold-edit',
+      open: true,
+      mode: 'edit',
+      bot: { id: 'b-edit', name: '编辑验证', role: '主编', instructions: '保持稳定输出', sessionId: 's-edit', segments: [], tasks: [] },
+      hasAnyBot: true,
+      bots: [{ id: 'b-edit', name: '编辑验证', sessionId: 's-edit' }],
+      rooms: [],
+      workspaces: [{ value: 'ws-1', label: 'Core App' }],
+      sections: [],
+      localAgents: SAMPLE_LOCAL_AGENTS,
+      readCatalogs: async () => SAMPLE_CATALOGS,
+      readLocalAgents: async () => SAMPLE_LOCAL_AGENTS,
+      t: tr,
+      onClose: () => {},
+      onSaved: () => {},
+      run: async () => ({}),
+    }))
+  })
   await flush()
-  const expandedModalMarkup = dlgEl.outerHTML
+  const editDlgEl = doc.querySelector('[role="dialog"].omx-bot-form-dialog.omx-bot-form-converged')
+  assert.ok(editDlgEl.querySelector('.omx-bot-advanced-panel'), 'edit mode must render More options panel')
+  assert.equal(editDlgEl.querySelector('.omx-bot-advanced-panel').hidden, false, 'edit mode More options panel starts expanded')
+  const expandedModalMarkup = editDlgEl.outerHTML
 
   const stylesCss = readFileSync(join(here, 'styles.css'), 'utf8')
   const badgeCss = readFileSync(join(repoRoot, 'packages/dsh-ui-kit/src/badge/Badge.module.css'), 'utf8')
@@ -1047,4 +1098,57 @@ test('real Chromium: template-applied BotFormModal fits above the fold at 1366x7
     res.expanded.footerH >= res.collapsed.footerH - 1,
     `footer must not shrink when expanded (collapsed=${res.collapsed.footerH}, expanded=${res.expanded.footerH})`,
   )
+})
+
+test('AgentBrandIcon renders cohesive monochrome SVG marks for cloud and all 29 built-in engines with profile badge and custom fallback', async t => {
+  const { doc, React, root, mod } = mountDom(t)
+  const expectedIds = ['cloud', ...Object.keys(ENGINES)]
+  const markIds = new Set(mod.AGENT_BRAND_MARK_IDS)
+
+  assert.equal(expectedIds.length, 30, 'expected cloud + 29 built-in engines')
+  for (const id of expectedIds) {
+    assert.equal(markIds.has(id), true, `missing AGENT_BRAND_MARK_IDS entry for ${id}`)
+  }
+
+  await React.act(async () => {
+    root.render(React.createElement(
+      'div',
+      { id: 'brand-icons-test' },
+      expectedIds.map(id => React.createElement(
+        'span',
+        { key: id, 'data-agent-id': id },
+        React.createElement(mod.AgentBrandIcon, { agentId: id, size: 18 }),
+      )),
+      React.createElement(
+        'span',
+        { key: 'profile', 'data-agent-id': 'local-codex-cli@work' },
+        React.createElement(mod.AgentBrandIcon, { agentId: 'local-codex-cli@work', size: 18 }),
+      ),
+      React.createElement(
+        'span',
+        { key: 'custom', 'data-agent-id': 'local-acp-my-tool' },
+        React.createElement(mod.AgentBrandIcon, { agentId: 'local-acp-my-tool', size: 18 }),
+      ),
+    ))
+  })
+
+  for (const id of expectedIds) {
+    const holder = doc.querySelector(`[data-agent-id="${id}"]`)
+    const svg = holder?.querySelector('svg.omx-agent-brand-svg')
+    assert.ok(svg, `built-in agent ${id} must render an SVG brand mark instead of monogram`)
+    assert.equal(holder.querySelector('.omx-agent-brand-mono'), null, `${id} must not fall back to monogram`)
+    assert.equal(svg.getAttribute('aria-hidden'), 'true', `${id} SVG must be aria-hidden`)
+    assert.ok(svg.getAttribute('viewBox'), `${id} SVG must declare a viewBox`)
+    assert.equal(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|oklch\(/i.test(svg.outerHTML), false, `${id} SVG must stay strictly monochrome`)
+  }
+
+  const baseCodexSvg = doc.querySelector('[data-agent-id="local-codex-cli"] svg.omx-agent-brand-svg')?.outerHTML
+  const profileHolder = doc.querySelector('[data-agent-id="local-codex-cli@work"]')
+  const profileWrap = profileHolder?.querySelector('.omx-agent-brand-wrap')
+  assert.equal(profileWrap?.getAttribute('data-profile'), 'true')
+  assert.ok(profileHolder?.querySelector('.omx-agent-brand-profile-dot'), 'profile route must show corner dot')
+  assert.equal(profileHolder?.querySelector('svg.omx-agent-brand-svg')?.outerHTML, baseCodexSvg)
+
+  const customMono = doc.querySelector('[data-agent-id="local-acp-my-tool"] .omx-agent-brand-mono')
+  assert.equal(customMono?.textContent, 'MT', 'unknown custom ACP route must fall back to 2-letter monogram')
 })

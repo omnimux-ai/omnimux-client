@@ -29,6 +29,7 @@
 3. **零特权回环演练**：`corepack pnpm release:drill --json` 无需管理员权限、不修改 `/etc/hosts` 或系统钥匙串，直接调用桌面端真实 Manifest v2 校验与下载器模块验证 7 项端到端场景（含篡改签名、篡改安装包、强更下限、止血不降级与前向修复）。
 4. **紧急止血与审批哈希**：遇严重线上故障使用 `plan-stop-bleed`（必填 `--expected-live-version`、`--target-version`、`--reason` 并校验已归档快照签名及产物可达性），所有真实写远端操作执行前必须向用户展示 `approvalSummaryZh` 并传入匹配的 `--confirm-human-approval <approvalHash>`；紧急回切仅拦截未升级设备，已升级设备仍须发布更高版本修复包向前覆盖。
 5. **账本边界**：本地不可变候选账本位于已忽略的 `app/.build/release-ledger/`，严禁提交进 Git 或写入凭据密钥。
+6. **云端工作流对齐**：[R2 分发工作流](../.github/workflows/r2-publish.yml) 支持 `publish`、`partial`、`rollout`、`stop-bleed` 四模式与 `beta`/`stable` 解耦渠道（规划与输入校验收口于 `app/scripts/r2-publish-plan.mjs`）。每次发布与放量会自动将清单及签名原字节归档至 `api/desktop/snapshots/<channel>/v<version>/`，供云端 `stop-bleed` 免本地目录拉取验签回切；`beta` 渠道发布与按渠道清缓存（`cf-purge-cache.mjs --channel beta`）不触碰 `releases/latest/*`、`plugins/dsh-index.json` 或 `stable` 清单。
 
 ## 界面改动实测证据与端到端门禁配合
 

@@ -442,11 +442,24 @@ test('Wave 1: sidebar right-click context menu on Bot/Group/Section, cascading s
   await h.flush()
   const createDialog = h.doc.body.querySelector('[role="dialog"]')
   assert.ok(createDialog)
-  assert.match(createDialog.textContent, /核心组/, 'BotFormModal should open advanced section and preselect defaultSectionId')
+  assert.equal(createDialog.querySelector('.omx-bot-advanced-toggle'), null, 'create mode must omit More options toggle')
+  assert.equal(createDialog.querySelector('.omx-bot-advanced-panel'), null, 'create mode must omit More options panel')
+  const createNameInput = createDialog.querySelector('input[placeholder="输入 Bot 名称"]')
+  assert.ok(createNameInput)
   await h.act(async () => {
-    ;[...createDialog.querySelectorAll('button')].find(el => el.textContent.trim() === '取消')?.click()
+    const prev = createNameInput.value
+    createNameInput.value = '核心助手'
+    createNameInput._valueTracker?.setValue(prev)
+    createNameInput.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
   })
   await h.flush()
+  await h.act(async () => {
+    createDialog.querySelector('button[type="submit"]').click()
+  })
+  await h.flush()
+  assert.equal(calls.at(-1)?.action, 'createBot')
+  assert.equal(calls.at(-1)?.name, '核心助手')
+  assert.equal(calls.at(-1)?.sectionId, 'sec-a', 'folder-triggered create must still preserve defaultSectionId silently')
 
   // Sole main bot: removeMainBot must be disabled
   const leadLine = h.container.querySelector('[data-bot-id="bot-lead"] .omx-bot-line')
@@ -960,8 +973,8 @@ test('Wave 1: styles.css and locales enforce DESIGN.md v3.0 material, corner-sha
     '.omx-waiting-popover',
   ]
   for (const sel of popoverSelectors) {
-    const re = new RegExp(`${sel.replace('.', '\\.')}\\s*\\{[^}]*background:\\s*var\\(--dsw-specific-menu,\\s*var\\(--dsw-alias-bg-layer-2\\)\\)`, 's')
-    assert.match(css, re, `${sel} must use --dsw-specific-menu with --dsw-alias-bg-layer-2 fallback`)
+    const re = new RegExp(`${sel.replace('.', '\\.')}\\s*\\{[^}]*background:\\s*var\\(--dsw-alias-bg-layer-2,\\s*var\\(--dsw-alias-bg-base\\)\\)`, 's')
+    assert.match(css, re, `${sel} must use opaque --dsw-alias-bg-layer-2 with --dsw-alias-bg-base fallback`)
   }
   assert.match(
     css,

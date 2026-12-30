@@ -174,39 +174,41 @@ export function MediaSlotGroup({
               className={`omx-slot-card is-depth-${Math.min(count - 1 - index, 2)}${shown ? '' : ' is-hidden'}`}
               style={{ '--slot-shift': shift, '--slot-z': index + 1 }}
             >
-              {/* 支持已填入卡片角标渲染（标记 N / 首帧 / 尾帧） */}
-              {badgeText ? (
-                <span className="omx-slot-badge-mark">{badgeText}</span>
-              ) : null}
+              <span className="omx-slot-card-media">
+                {/* 支持已填入卡片角标渲染（标记 N / 首帧 / 尾帧） */}
+                {badgeText ? (
+                  <span className="omx-slot-badge-mark">{badgeText}</span>
+                ) : null}
 
-              {slot.type === 'audio' ? (
-                <span className="omx-slot-audio">{ICONS.audio}</span>
-              ) : slot.type === 'video' ? (
-                <>
-                  <video
-                    src={item.url}
-                    muted
-                    playsInline
-                    preload="metadata"
-                    onLoadedMetadata={(event) => {
-                      const rawDur = event.currentTarget?.duration;
-                      if (!Number.isFinite(rawDur) || rawDur <= 0) return;
-                      if (item.durationSec === undefined || item.durationSec === null) {
-                        setMeasuredDurations((prev) => (prev[item.id] === rawDur ? prev : { ...prev, [item.id]: rawDur }));
-                        onVideoDurationResolved?.(item.id, rawDur);
-                      }
-                    }}
-                  />
-                  {(() => {
-                    const resolved = item.durationSec ?? item.duration ?? item.metadata?.durationSec ?? item.metadata?.duration ?? measuredDurations[item.id];
-                    const durationLabel = formatCompactVideoDuration(resolved);
-                    return durationLabel ? <span className="omx-slot-duration">{durationLabel}</span> : null;
-                  })()}
-                </>
-              ) : (
-                <img src={item.url} alt="" />
-              )}
-              <button // exempt-ui01: 卡槽内的移除是 18px 叠层按钮，套不进 32px 的通用按钮
+                {slot.type === 'audio' ? (
+                  <span className="omx-slot-audio">{ICONS.audio}</span>
+                ) : slot.type === 'video' ? (
+                  <>
+                    <video
+                      src={item.url}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      onLoadedMetadata={(event) => {
+                        const rawDur = event.currentTarget?.duration;
+                        if (!Number.isFinite(rawDur) || rawDur <= 0) return;
+                        if (item.durationSec === undefined || item.durationSec === null) {
+                          setMeasuredDurations((prev) => (prev[item.id] === rawDur ? prev : { ...prev, [item.id]: rawDur }));
+                          onVideoDurationResolved?.(item.id, rawDur);
+                        }
+                      }}
+                    />
+                    {(() => {
+                      const resolved = item.durationSec ?? item.duration ?? item.metadata?.durationSec ?? item.metadata?.duration ?? measuredDurations[item.id];
+                      const durationLabel = formatCompactVideoDuration(resolved);
+                      return durationLabel ? <span className="omx-slot-duration">{durationLabel}</span> : null;
+                    })()}
+                  </>
+                ) : (
+                  <img src={item.url} alt="" />
+                )}
+              </span>
+              <button // exempt-ui01: 卡槽内的移除是 16px 叠层按钮，套不进 32px 的通用按钮
                 type="button"
                 className="omx-slot-remove"
                 aria-label="移除"
@@ -215,8 +217,8 @@ export function MediaSlotGroup({
                   removeAt(index);
                 }}
               >
-                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                  <path d="M2 2l6 6M8 2 2 8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                <svg width="8" height="8" viewBox="0 0 10 10" aria-hidden="true">
+                  <path d="M2 2l6 6M8 2 2 8" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" />
                 </svg>
               </button>
             </div>
