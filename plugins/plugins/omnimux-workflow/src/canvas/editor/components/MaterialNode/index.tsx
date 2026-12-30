@@ -1563,6 +1563,14 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     chatAction: chatPillAction,
   });
 
+  const hasImageInlineSlots =
+    materialType === 'image'
+    && Boolean(
+      imageTools.inlineHostSlots.topBarContent
+      || imageTools.inlineHostSlots.overlayContent
+      || imageTools.inlineHostSlots.bottomPanelContent,
+    );
+
   const handleOpenAudioLipSync = useCallback(() => {
     setAudioLipSyncOpen(true);
   }, []);
@@ -3278,7 +3286,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       onMouseLeave={() => setIsHovered(false)}
     >
       {/* 顶部悬浮胶囊栏 */}
-      {showFloatingPill && !(materialType === 'image' && Boolean(imageTools.inlineHostSlots.topBarContent || imageTools.inlineHostSlots.overlayContent || imageTools.inlineHostSlots.bottomPanelContent)) && (
+      {showFloatingPill && !hasImageInlineSlots && (
         <FloatingTopPill
           actions={pillActions}
           maxWidth={pillMaxWidthForNode(
@@ -3506,7 +3514,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             mode={imageTools.mode}
             slot="overlay"
             overlayContent={imageTools.inlineHostSlots.overlayContent}
-            onDismiss={imageTools.closeMode}
+            onDismiss={hasImageInlineSlots ? imageTools.closeMode : undefined}
           />
         )}
       </div>
@@ -3621,7 +3629,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       )}
 
       {/* 配置面板（SRT 字幕节点防御性不渲染，闸门见 isConfigPanelVisible） */}
-      {panelVisible && !isSrtSubtitle && !(materialType === 'image' && Boolean(imageTools.inlineHostSlots.topBarContent || imageTools.inlineHostSlots.overlayContent || imageTools.inlineHostSlots.bottomPanelContent)) && (
+      {panelVisible && !isSrtSubtitle && !hasImageInlineSlots && (
         <ConfigPanelShell width={resolveConfigPanelShellWidth(nodeData)}>
           <ConfigPanel
             nodeId={id}

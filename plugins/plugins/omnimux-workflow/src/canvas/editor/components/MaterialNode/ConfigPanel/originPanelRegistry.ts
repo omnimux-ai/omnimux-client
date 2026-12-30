@@ -49,7 +49,13 @@ export function resolveOriginConfigPanel(origin: unknown): OriginConfigPanelEntr
   return ORIGIN_PANEL_REGISTRY.get(origin) ?? null;
 }
 
-export function resolveConfigPanelShellWidth(nodeData?: { origin?: unknown } | null): number {
-  const entry = resolveOriginConfigPanel(nodeData?.origin);
-  return entry?.panelWidth ?? DEFAULT_ORIGIN_PANEL_SHELL_WIDTH;
+export function resolveConfigPanelShellWidth(
+  nodeData?: MaterialNodeData | { origin?: unknown } | null,
+): number {
+  const origin = (nodeData as { origin?: unknown } | null | undefined)?.origin;
+  const entry = resolveOriginConfigPanel(origin);
+  if (entry && Number.isFinite(entry.panelWidth) && entry.panelWidth > 0) {
+    return entry.panelWidth;
+  }
+  return DEFAULT_ORIGIN_PANEL_SHELL_WIDTH;
 }

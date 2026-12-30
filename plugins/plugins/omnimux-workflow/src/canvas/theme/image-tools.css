@@ -2276,8 +2276,8 @@
 
 .wf-imgtool-inline-host-top {
   position: absolute;
-  bottom: calc(100% + 12px);
   left: 50%;
+  width: max-content;
   z-index: 36;
   pointer-events: auto;
   display: flex;
@@ -2295,6 +2295,7 @@
   position: absolute;
   top: calc(100% + 12px);
   left: 50%;
+  width: max-content;
   z-index: 35;
   pointer-events: auto;
   display: flex;

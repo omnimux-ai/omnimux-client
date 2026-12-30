@@ -7,18 +7,37 @@ import type { ImageToolMode } from './types.ts';
 
 export type ImageToolCarrier = 'idle' | 'modal' | 'inline';
 
+export const IMAGE_TOOL_CARRIER_MAP: Readonly<Record<ImageToolMode, ImageToolCarrier>> = {
+  idle: 'idle',
+  customize: 'modal',
+  lightbox: 'modal',
+  crop: 'inline',
+  annotate: 'inline',
+  multi_angle: 'inline',
+  relight: 'inline',
+  emotion: 'inline',
+  erase: 'inline',
+  inpaint: 'inline',
+  element_edit: 'inline',
+  outpaint: 'inline',
+  hd_upscale: 'inline',
+  remove_background: 'inline',
+  remove_watermark: 'inline',
+  lip_sync: 'inline',
+};
+
 /**
  * Only global toolbar customization and fullscreen read-only lightbox preview
  * belong in fullscreen modal backdrops; all creative tools render on-canvas.
  */
-export const IMAGE_MODAL_TOOL_MODES: ReadonlySet<ImageToolMode> = new Set<ImageToolMode>([
-  'customize',
-  'lightbox',
-]);
+export const IMAGE_MODAL_TOOL_MODES: ReadonlySet<ImageToolMode> = new Set<ImageToolMode>(
+  (Object.keys(IMAGE_TOOL_CARRIER_MAP) as ImageToolMode[]).filter(
+    (mode) => IMAGE_TOOL_CARRIER_MAP[mode] === 'modal',
+  ),
+);
 
 export function resolveImageToolCarrier(mode: ImageToolMode): ImageToolCarrier {
-  if (mode === 'idle') return 'idle';
-  return IMAGE_MODAL_TOOL_MODES.has(mode) ? 'modal' : 'inline';
+  return IMAGE_TOOL_CARRIER_MAP[mode] ?? 'inline';
 }
 
 export function isInlineImageToolMode(mode: ImageToolMode): boolean {

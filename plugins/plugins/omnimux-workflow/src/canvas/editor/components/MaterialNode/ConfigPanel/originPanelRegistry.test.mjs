@@ -20,6 +20,14 @@ test('originPanelRegistry resolves registered origin entries, falls back cleanly
   assert.equal(resolveOriginConfigPanel('test_origin_panel')?.component, Dummy);
   assert.equal(resolveConfigPanelShellWidth({ origin: 'test_origin_panel' }), 420);
 
+  const disposeBad = registerOriginConfigPanel({
+    origin: 'test_bad_width',
+    panelWidth: 0,
+    component: Dummy,
+  });
+  assert.equal(resolveConfigPanelShellWidth({ origin: 'test_bad_width' }), 600);
+  disposeBad();
+
   dispose();
   assert.equal(resolveOriginConfigPanel('test_origin_panel'), null);
   assert.equal(resolveConfigPanelShellWidth({ origin: 'test_origin_panel' }), 600);

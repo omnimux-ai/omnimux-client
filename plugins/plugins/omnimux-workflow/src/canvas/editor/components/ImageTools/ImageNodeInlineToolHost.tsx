@@ -24,9 +24,13 @@ export interface ImageNodeInlineToolHostProps {
   bottomPanelContent?: React.ReactNode;
   /** Preferred bottom panel width in screen px (counter-scaled). */
   bottomPanelWidth?: number;
+  /** Screen-px clearance above the card top edge (clears NodeHeader at any zoom). */
+  topOffset?: number;
   /** Optional dismiss callback triggered by Escape when inline mode is active. */
   onDismiss?: () => void;
 }
+
+const DEFAULT_INLINE_TOP_OFFSET = 32;
 
 export const ImageNodeInlineToolHost: React.FC<ImageNodeInlineToolHostProps> = ({
   mode,
@@ -35,6 +39,7 @@ export const ImageNodeInlineToolHost: React.FC<ImageNodeInlineToolHostProps> = (
   overlayContent,
   bottomPanelContent,
   bottomPanelWidth,
+  topOffset = DEFAULT_INLINE_TOP_OFFSET,
   onDismiss,
 }) => {
   const active = isInlineImageToolMode(mode);
@@ -86,8 +91,9 @@ export const ImageNodeInlineToolHost: React.FC<ImageNodeInlineToolHostProps> = (
         className="wf-imgtool-inline-host-top nodrag nowheel nopan"
         data-image-inline-top-bar={mode}
         style={{
+          top: -(topOffset * counterScale),
           maxWidth: maxW,
-          transform: `translateX(-50%) scale(${counterScale})`,
+          transform: `translate(-50%, -100%) scale(${counterScale})`,
           transformOrigin: 'bottom center',
         }}
         onPointerDown={stopToolbarNativeEvent}
