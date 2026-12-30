@@ -127,7 +127,8 @@ import type { NodeSlotEngineState } from '../../../../shared/graph/slotContractT
 import type { SlotPickRequest } from './ConfigPanel/SlotWells/types.ts';
 import { submitNodeImmediate } from './submitNode.ts';
 import { MediaCardBody } from './CardBody/MediaCardBody';
-import { ImageToolsOverlayHost, useImageNodeTools } from '../ImageTools';
+import { ImageNodeInlineToolHost, ImageToolsOverlayHost, useImageNodeTools } from '../ImageTools';
+import { resolveConfigPanelShellWidth } from './ConfigPanel/originPanelRegistry';
 import { retryLocalDerivedImageNode } from '../ImageTools/derivedImageNodeRunner.ts';
 import { NodeCornerMarkers } from './StatusMask/NodeCornerMarkers';
 import { MaterialNodeHandles } from './NodeHandles/MaterialNodeHandles';
@@ -1560,6 +1561,14 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     saveFileAction: saveFilePillAction,
     chatAction: chatPillAction,
   });
+
+  const hasImageInlineSlots =
+    materialType === 'image'
+    && Boolean(
+      imageTools.inlineHostSlots.topBarContent
+      || imageTools.inlineHostSlots.overlayContent
+      || imageTools.inlineHostSlots.bottomPanelContent,
+    );
 
   const handleOpenAudioLipSync = useCallback(() => {
     setAudioLipSyncOpen(true);
@@ -3276,7 +3285,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       onMouseLeave={() => setIsHovered(false)}
     >
       {/* 顶部悬浮胶囊栏 */}
-      {showFloatingPill && (
+      {showFloatingPill && !hasImageInlineSlots && (
         <FloatingTopPill
           actions={pillActions}
           maxWidth={pillMaxWidthForNode(
@@ -3499,7 +3508,31 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             }
           />
         )}
+        {materialType === 'image' && (
+          <ImageNodeInlineToolHost
+            mode={imageTools.mode}
+            slot="overlay"
+            overlayContent={imageTools.inlineHostSlots.overlayContent}
+            onDismiss={hasImageInlineSlots ? imageTools.closeMode : undefined}
+          />
+        )}
       </div>
+
+      {materialType === 'image' && (
+        <>
+          <ImageNodeInlineToolHost
+            mode={imageTools.mode}
+            slot="top-bar"
+            topBarContent={imageTools.inlineHostSlots.topBarContent}
+          />
+          <ImageNodeInlineToolHost
+            mode={imageTools.mode}
+            slot="bottom-panel"
+            bottomPanelContent={imageTools.inlineHostSlots.bottomPanelContent}
+            bottomPanelWidth={imageTools.inlineHostSlots.bottomPanelWidth}
+          />
+        </>
+      )}
 
       {materialType === 'video' && (
         <VideoNodeInlineToolHost
@@ -3603,8 +3636,8 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       )}
 
       {/* 配置面板（SRT 字幕节点防御性不渲染，闸门见 isConfigPanelVisible） */}
-      {panelVisible && !isSrtSubtitle && (
-        <ConfigPanelShell>
+      {panelVisible && !isSrtSubtitle && !hasImageInlineSlots && (
+        <ConfigPanelShell width={resolveConfigPanelShellWidth(nodeData)}>
           <ConfigPanel
             nodeId={id}
             nodeData={nodeData}

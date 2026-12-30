@@ -25,10 +25,21 @@ export {
  * single → parent dir exists; multi → the directory exists; none → no-op.
  * @param {string} dest @param {'single'|'multi'|'none'} kind
  */
-export async function prepDest(dest, kind) {
+export async function prepDest(dest, kind, capability = '') {
   if (kind === 'none') return
   if (!String(dest || '').trim()) {
-    throw new VideoError('video-invalid-input', `dest is required for ${kind} capabilities`)
+    if (kind === 'single') {
+      throw new VideoError(
+        'video-invalid-input',
+        capability ? `dest (output file path) is required for ${capability}` : 'dest is required for single capabilities',
+      )
+    }
+    throw new VideoError(
+      'video-invalid-input',
+      capability
+        ? `dest (output directory path) is required for ${capability} (multi-output capability)`
+        : 'dest is required for multi capabilities',
+    )
   }
   if (kind === 'single') await mkdir(dirname(dest), { recursive: true })
   else await mkdir(dest, { recursive: true })
@@ -68,7 +79,8 @@ export async function executeVideoProcess({ capability, input, dest, signal, bin
   if (signal?.aborted) {
     throw new VideoError('video-canceled', 'video process canceled')
   }
-  await prepDest(dest, cap.destKind)
+  const effectiveDestKind = typeof cap.resolveDestKind === 'function' ? cap.resolveDestKind(input) : cap.destKind
+  await prepDest(dest, effectiveDestKind, cap.slug)
 
   const tmpDir = await mkdtemp(join(tmpdir(), 'omnimux-video-'))
   /** @type {Set<string>} files written this request (cleaned on failure) */

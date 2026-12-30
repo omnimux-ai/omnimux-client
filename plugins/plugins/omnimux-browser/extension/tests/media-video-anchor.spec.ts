@@ -13,6 +13,7 @@ import { CAPSULE_SPEC, IMAGE_ANCHOR_POLICY, VIDEO_ANCHOR_SPEC, computeCapsuleGeo
 import {
   UNMEASURED_CONTROL,
   VideoAnchorProbe,
+  findControlSizedElement,
   isControlSizedElement,
   probeCornerControl,
   resolveCapsuleAnchor,
@@ -219,5 +220,238 @@ describe('probe cache', () => {
     cache.probe(media, rect(0, 0, 600, 340))
     cache.probe(media, rect(0, 0, 600, 500))
     expect(calls).toBe(2)
+  })
+
+  it('invalidates cached controlLeft on horizontal shift while reusing across vertical scroll', () => {
+    const media = document.createElement('video')
+    document.body.appendChild(media)
+    const button = appendControl(656, 112, 32, 32)
+    let calls = 0
+    let currentLeft = 656
+    let currentTop = 112
+    button.getBoundingClientRect = () => ({
+      x: currentLeft,
+      y: currentTop,
+      left: currentLeft,
+      top: currentTop,
+      right: currentLeft + 32,
+      bottom: currentTop + 32,
+      width: 32,
+      height: 32,
+      toJSON: () => ({}),
+    }) as DOMRect
+    const cache = new VideoAnchorProbe(() => { calls += 1; return button }, () => 1_000)
+
+    const first = cache.probe(media, rect(100, 100, 600, 340))
+    expect(first).toEqual({ controlLeft: 656, measured: true })
+    // Pure vertical scroll keeps rect.right unchanged.
+    currentTop = 272
+    const scrolled = cache.probe(media, rect(100, 260, 600, 340))
+    expect(scrolled).toEqual({ controlLeft: 656, measured: true })
+    expect(calls).toBe(1)
+
+    // Horizontal layout shift moves rect.right so the old controlLeft is stale.
+    currentLeft = 736
+    const shifted = cache.probe(media, rect(180, 260, 600, 340))
+    expect(calls).toBe(2)
+    expect(shifted).toEqual({ controlLeft: 736, measured: true })
+  })
+
+  it('re-probes when the top-right corner scrolls from above the viewport into view', () => {
+    const media = document.createElement('video')
+    document.body.appendChild(media)
+    let calls = 0
+    const button = appendControl(656, 52, 32, 32)
+    const cache = new VideoAnchorProbe((_x, y) => {
+      calls += 1
+      return y < 0 ? null : button
+    }, () => 1_000)
+
+    const offscreen = cache.probe(media, rect(100, -60, 600, 340))
+    expect(offscreen).toEqual(UNMEASURED_CONTROL)
+    expect(calls).toBe(1)
+
+    const visible = cache.probe(media, rect(100, 40, 600, 340))
+    expect(calls).toBe(2)
+    expect(visible).toEqual({ controlLeft: 656, measured: true })
+  })
+})
+
+describe('nested corner controls, stack probing, and cluster avoidance', () => {
+  const ORIGINAL_ELEMENTS_FROM_POINT = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint')
+
+  function stubBox(element: Element, left: number, top: number, width: number, height: number): void {
+    element.getBoundingClientRect = () => ({
+      x: left,
+      y: top,
+      left,
+      top,
+      right: left + width,
+      bottom: top + height,
+      width,
+      height,
+      toJSON: () => ({}),
+    }) as DOMRect
+  }
+
+  function appendNestedRemoveButton(left: number, top: number, size: number, tag: 'button' | 'div' = 'button'): {
+    button: Element
+    innerDiv: HTMLDivElement
+    svg: SVGElement
+    path: SVGElement
+  } {
+    const button = document.createElement(tag)
+    if (tag === 'div') button.setAttribute('role', 'button')
+    button.setAttribute('aria-label', '移除')
+    const innerDiv = document.createElement('div')
+    innerDiv.setAttribute('dir', 'ltr')
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+    svg.appendChild(path)
+    innerDiv.appendChild(svg)
+    button.appendChild(innerDiv)
+    document.body.appendChild(button)
+    stubBox(button, left, top, size, size)
+    stubBox(innerDiv, left + 4, top + 4, size - 8, size - 8)
+    stubBox(svg, left + 7, top + 7, size - 14, size - 14)
+    stubBox(path, left + 7, top + 7, size - 14, size - 14)
+    return { button, innerDiv, svg, path }
+  }
+
+  function withElementsFromPoint(impl: (x: number, y: number) => Element[], run: () => void): void {
+    Object.defineProperty(document, 'elementsFromPoint', {
+      configurable: true,
+      writable: true,
+      value: impl,
+    })
+    try {
+      run()
+    } finally {
+      if (ORIGINAL_ELEMENTS_FROM_POINT) {
+        Object.defineProperty(document, 'elementsFromPoint', ORIGINAL_ELEMENTS_FROM_POINT)
+      } else {
+        delete (document as unknown as Record<string, unknown>).elementsFromPoint
+      }
+    }
+  }
+
+  it('keeps clearance comfortably beyond the outer capsule halo', () => {
+    expect(VIDEO_ANCHOR_SPEC.minClearance).toBeGreaterThanOrEqual(CAPSULE_SPEC.haloWidth + 4)
+  })
+
+  it('resolves descendant div/svg/path hits inside button and role=button remove controls', () => {
+    const media = document.createElement('video')
+    document.body.appendChild(media)
+    const anchor = rect(100, 100, 600, 340)
+    stubBox(media, 100, 100, 600, 340)
+
+    for (const tag of ['button', 'div'] as const) {
+      const { button, innerDiv, svg, path } = appendNestedRemoveButton(656, 112, 32, tag)
+      expect(findControlSizedElement(innerDiv)).toBe(button)
+      expect(findControlSizedElement(svg)).toBe(button)
+      expect(findControlSizedElement(path)).toBe(button)
+      const probe = probeCornerControl(media, anchor, () => path)
+      expect(probe).toEqual({ controlLeft: 656, measured: true })
+    }
+  })
+
+  it('skips overlay nodes and decorative siblings while stopping at the media plane', () => {
+    const media = document.createElement('video')
+    document.body.appendChild(media)
+    const anchor = rect(100, 100, 600, 340)
+    stubBox(media, 100, 100, 600, 340)
+
+    const overlayHost = document.createElement('div')
+    overlayHost.id = 'omnimux-media-hover-root'
+    const decoy = document.createElement('div')
+    const fullPlayCatcher = document.createElement('button')
+    stubBox(fullPlayCatcher, 100, 100, 600, 340)
+    const { path } = appendNestedRemoveButton(656, 112, 32)
+    const behindButton = appendControl(650, 112, 32, 32)
+    document.body.append(overlayHost, decoy, fullPlayCatcher)
+
+    withElementsFromPoint((x, y) => {
+      if (x >= 656 && x <= 688 && y >= 112 && y <= 144) {
+        return [overlayHost, decoy, fullPlayCatcher, path, media, behindButton]
+      }
+      return [media, behindButton]
+    }, () => {
+      expect(probeCornerControl(media, anchor)).toEqual({ controlLeft: 656, measured: true })
+    })
+  })
+
+  it('ignores buttons painted only behind the media element', () => {
+    const media = document.createElement('video')
+    document.body.appendChild(media)
+    const anchor = rect(100, 100, 600, 340)
+    stubBox(media, 100, 100, 600, 340)
+    const behindButton = appendControl(656, 112, 32, 32)
+
+    withElementsFromPoint(() => [media, behindButton], () => {
+      expect(probeCornerControl(media, anchor)).toEqual(UNMEASURED_CONTROL)
+    })
+  })
+
+  it('detects tight-corner and lower-offset remove buttons via multi-point probing', () => {
+    const media = document.createElement('video')
+    document.body.appendChild(media)
+    const anchor = rect(100, 100, 600, 340)
+    stubBox(media, 100, 100, 600, 340)
+
+    const tight = appendNestedRemoveButton(676, 104, 20)
+    withElementsFromPoint((x, y) => (x >= 676 && x <= 696 && y >= 104 && y <= 124 ? [tight.path, media] : [media]), () => {
+      expect(probeCornerControl(media, anchor)).toEqual({ controlLeft: 676, measured: true })
+    })
+    tight.button.remove()
+
+    const lower = appendNestedRemoveButton(656, 128, 32)
+    withElementsFromPoint((x, y) => (x >= 656 && x <= 688 && y >= 128 && y <= 160 ? [lower.svg, media] : [media]), () => {
+      expect(probeCornerControl(media, anchor)).toEqual({ controlLeft: 656, measured: true })
+    })
+  })
+
+  it('steps left of an adjacent two-button corner cluster within offsetXRange', () => {
+    const media = document.createElement('video')
+    document.body.appendChild(media)
+    const anchor = rect(100, 100, 600, 340)
+    stubBox(media, 100, 100, 600, 340)
+
+    const remove = appendNestedRemoveButton(656, 112, 32)
+    const altBtn = appendControl(616, 112, 32, 32)
+    withElementsFromPoint((x, y) => {
+      if (y >= 112 && y <= 144) {
+        if (x >= 656 && x <= 688) return [remove.path, media]
+        if (x >= 616 && x <= 648) return [altBtn, media]
+      }
+      return [media]
+    }, () => {
+      const probe = probeCornerControl(media, anchor)
+      expect(probe).toEqual({ controlLeft: 616, measured: true })
+      const policy = resolveCapsuleAnchor(anchor, 'video', probe)
+      expect(policy.offsetX).toBe(anchor.right - 616 + VIDEO_ANCHOR_SPEC.minClearance)
+      expect(policy.offsetX).toBeLessThanOrEqual(VIDEO_ANCHOR_SPEC.offsetXRange[1])
+    })
+  })
+
+  it('steps left of a second corner button separated by a 24px gap hitting the capsule left edge', () => {
+    const media = document.createElement('video')
+    document.body.appendChild(media)
+    const anchor = rect(100, 100, 600, 340)
+    stubBox(media, 100, 100, 600, 340)
+
+    // Remove button at 656..688 (right inset 12px) -> nextRight = 646, capsule left edge = 622.
+    // Second button at 600..632 (24px gap from Remove) hits the left-edge probe at 622.
+    const remove = appendNestedRemoveButton(656, 112, 32)
+    const spacedBtn = appendControl(600, 112, 32, 32)
+    withElementsFromPoint((x, y) => {
+      if (y >= 112 && y <= 144) {
+        if (x >= 656 && x <= 688) return [remove.path, media]
+        if (x >= 600 && x <= 632) return [spacedBtn, media]
+      }
+      return [media]
+    }, () => {
+      const probe = probeCornerControl(media, anchor)
+      expect(probe).toEqual({ controlLeft: 600, measured: true })
+    })
   })
 })
