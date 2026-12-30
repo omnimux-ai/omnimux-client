@@ -325,6 +325,9 @@ export function createRosterService(ctx, {
       const botId = mintId('bot')
       const sessionId = mintId('session-bot')
       const sessionCwd = finalWorkDir ?? (!isPrivate && input.workspaceId === undefined ? getTeamDir?.() : undefined)
+      if (!sessionCwd && input.workspaceId === undefined) {
+        throw new BotError('workspace-not-found', 'No default team directory or workspace is configured for this Bot.')
+      }
       // Validate before provisioning so a malformed code can never leave an orphan session behind.
       const avatar = effectiveAvatarInput ? cleanAvatarInput(effectiveAvatarInput) : { shape: encodeAvatarShape(avatarFromSeed(botId)) }
       const checkWorkspaceBinding = await provisionSession(ctx, {

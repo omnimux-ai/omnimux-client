@@ -8,7 +8,7 @@
  *
  * 禁止 connectWorkspace、sessions.create({ cwd })、resolveCurrentCwd 当库作用域。
  */
-import { createProject } from '../api.js'
+import { createProject, setSessionCanvasPage } from '../api.js'
 import { normalizeWorkspacePath, resolveCurrentCwd, resolveWorkspaceForCwd } from './cwd.js'
 import { validateProjectTitle } from './folderName.js'
 import { activateProjectCanvas, focusSessionForCanvas } from './projectCanvas.js'
@@ -113,6 +113,8 @@ async function openOnSession(ctx, sessionId, cwd, extra = {}) {
   const opened = await activateProjectCanvas(ctx, {
     sessionId,
     cwd,
+    pageId: extra.pageId,
+    canvasWorkspaceId: extra.canvasWorkspaceId,
     focusGroupId: extra.focusGroupId,
     timeoutMs: extra.timeoutMs,
   })
@@ -186,9 +188,23 @@ export async function runNewProject(ctx, opts = {}) {
       if (!session.ok) return { ok: false, error: friendlyCreateError(session.error, ctx.t) }
       sessionId = session.sessionId
     }
-    const canvasId = activeCanvasId(project)
+    const pages = Array.isArray(project.pages) ? project.pages : []
+    const initialPage = pages.find((page) => page?.id === project.activePageId) || pages[0] || null
+    const canvasId = initialPage?.canvasWorkspaceId || activeCanvasId(project)
+    if (sessionId && initialPage?.id && canvasId) {
+      ctx.workspaceContext?.setSessionPage?.(sessionId, { pageId: initialPage.id, canvasWorkspaceId: canvasId })
+      void setSessionCanvasPage(sessionId, {
+        projectId: project.id,
+        projectPath: projectRoot,
+        pageId: initialPage.id,
+        canvasWorkspaceId: canvasId,
+      }).catch((error) => {
+        console.debug('[omnimux-workflow] initial session canvas page bind failed', error)
+      })
+    }
     const canvasOpened = await openOnSession(ctx, sessionId, projectRoot, {
-      workspaceId: canvasId,
+      pageId: initialPage?.id,
+      canvasWorkspaceId: canvasId,
       timeoutMs: opts.timeoutMs,
     })
     return {

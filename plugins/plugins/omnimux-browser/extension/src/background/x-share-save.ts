@@ -21,17 +21,44 @@ import {
   type CaptureMediaBody,
 } from './capture-save.ts'
 import { IMPORT_URL_PATH } from './media-export.ts'
+import { readAccountImportOutcome } from './save-target.ts'
 import type { XVariantLookup } from './x-video-variants.ts'
 
 /** Runtime message name sent from the X share menu content script to the worker. */
 export const X_SHARE_TO_INSPIRATION_MESSAGE = 'DSH_X_SHARE_TO_INSPIRATION'
 
+/** Runtime message name sent from the X profile More menu to add an account to monitoring. */
+export const X_PROFILE_TO_ACCOUNT_MONITOR_MESSAGE = 'DSH_X_PROFILE_TO_ACCOUNT_MONITOR'
+
+/** Inspiration plugin endpoint for adding a monitored account. */
+export const RIVAL_ACCOUNTS_PATH = '/omnimux/inspiration/local/rival-accounts'
+
 const LOCAL_CREATE_PATH = '/omnimux/inspiration/local'
 const STATUS_URL_RE = /^https?:\/\/(?:[a-z0-9-]+\.)?(?:x\.com|twitter\.com)\/.*\/status\/(\d+)/i
 const TWEET_ID_RE = /^\d{5,25}$/
+const X_PROFILE_HANDLE_RE = /^[A-Za-z0-9_]{1,30}$/
 const CAPTURE_TIMEOUT_MS = 30_000
 const IMPORT_TIMEOUT_MS = 15_000
 const CREATE_TIMEOUT_MS = 10_000
+const ACCOUNT_IMPORT_TIMEOUT_MS = 10_000
+
+const X_RESERVED_PROFILE_SEGMENTS = new Set([
+  'about', 'account', 'accounts', 'ads', 'api', 'blog', 'bookmarks', 'business',
+  'c', 'channel', 'clips', 'communities', 'compose', 'discover', 'download',
+  'embed', 'explore', 'feed', 'following', 'foryou', 'gaming', 'hashtag', 'help',
+  'home', 'i', 'intent', 'jobs', 'legal', 'lists', 'live', 'login', 'logout',
+  'messages', 'moments', 'music', 'notifications', 'p', 'place', 'playlist',
+  'premium', 'press', 'privacy', 'reel', 'reels', 'results', 'search', 'settings',
+  'share', 'shorts', 'signup', 'status', 'stories', 'terms', 'topics', 'tos',
+  'trending', 'tweet', 'upload', 'user', 'verified', 'video', 'videos', 'watch',
+  'who_to_follow',
+])
+
+const X_PROFILE_SUBTABS = new Set([
+  'with_replies', 'highlights', 'articles', 'media', 'likes', 'superfollows',
+  'subs', 'affiliates', 'followers', 'following', 'verified_followers',
+  'followers_you_follow', 'lists', 'topics', 'about', 'photo', 'header_photo',
+])
 
 /** Normalized tweet payload sent from the X share menu content script. */
 export interface XShareTweetPayload {
@@ -51,12 +78,19 @@ export interface XShareTweetPayload {
   poll?: TweetPoll
 }
 
+/** Normalized profile payload sent from the X profile More menu to the worker. */
+export interface XProfileMonitorPayload {
+  url: string
+  handle: string
+}
+
 /** Structured outcome returned to the content script to pick toast copy. */
 export type XShareSaveOutcome =
-  | { ok: true; code: 'saved' | 'duplicate' }
+  | { ok: true; code: 'saved' | 'duplicate'; target?: 'inspiration' | 'account'; handle?: string }
   | {
     ok: false
     code: 'invalid-request' | 'unreachable' | 'unauthorized' | 'header-overflow' | 'timeout' | 'rejected'
+    target?: 'inspiration' | 'account'
     detail?: string
   }
 
@@ -71,12 +105,16 @@ export interface SyndicationTweetData {
   authorAvatar: string
 }
 
-/** Injectable dependencies for {@link saveXTweetToHost}. */
-export interface XShareSaveDeps {
+/** Injectable dependencies for {@link saveXProfileToHost}. */
+export interface XProfileSaveDeps {
   resolveHostBase: (options?: { forceProbe?: boolean }) => Promise<string | null>
   clearCachedHostBase: () => void
   getBridgeToken: () => Promise<string>
   fetchImpl: typeof fetch
+}
+
+/** Injectable dependencies for {@link saveXTweetToHost}. */
+export interface XShareSaveDeps extends XProfileSaveDeps {
   lookupXVariant: (tweetId: string) => Promise<XVariantLookup>
   cacheSavedPost: (post: {
     url: string
@@ -145,6 +183,62 @@ const VALID_SHAPES = new Set<TweetShape>([
   'poll',
   'link',
 ])
+
+function isXHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase()
+  return host === 'x.com' || host === 'twitter.com' || host.endsWith('.x.com') || host.endsWith('.twitter.com')
+}
+
+/** Validate a bare or `@`-prefixed X profile handle, rejecting reserved site paths. */
+export function isValidXProfileHandle(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false
+  const bare = raw.trim().replace(/^@+/, '')
+  if (!X_PROFILE_HANDLE_RE.test(bare)) return false
+  return !X_RESERVED_PROFILE_SEGMENTS.has(bare.toLowerCase())
+}
+
+/**
+ * Canonicalize an X/Twitter profile URL (including supported profile sub-tabs)
+ * into `{ url: "https://x.com/<handle>", handle }`. Rejects status links,
+ * reserved pages, and non-X hosts.
+ */
+export function canonicalizeXProfileUrl(raw: unknown): XProfileMonitorPayload | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (trimmed === '') return null
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch (error) {
+    console.debug('[omnimux-browser] invalid X profile URL:', error)
+    return null
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+  if (!isXHostname(parsed.hostname)) return null
+  let segments: string[]
+  try {
+    segments = parsed.pathname.split('/').filter(Boolean).map((part) => decodeURIComponent(part))
+  } catch (error) {
+    console.debug('[omnimux-browser] failed to decode X profile path:', error)
+    return null
+  }
+  if (segments.length === 0 || segments.length > 2) return null
+  if (segments.length === 2 && !X_PROFILE_SUBTABS.has(segments[1]!.toLowerCase())) return null
+  const bareHandle = segments[0]!.trim().replace(/^@+/, '')
+  if (!isValidXProfileHandle(bareHandle)) return null
+  return {
+    url: `https://x.com/${bareHandle}`,
+    handle: bareHandle,
+  }
+}
+
+/** Strictly validate an incoming runtime message carrying an X profile monitor payload. */
+export function readXProfileMonitorPayload(message: unknown): XProfileMonitorPayload | null {
+  if (!isRecord(message)) return null
+  const raw = isRecord(message.payload) ? message.payload : null
+  if (raw === null) return null
+  return canonicalizeXProfileUrl(raw.url)
+}
 
 /** Strictly validate an incoming runtime message carrying an X share payload. */
 export function readXShareTweetPayload(message: unknown): XShareTweetPayload | null {
@@ -294,7 +388,7 @@ function mapStatusFailure(status: number, body: Record<string, unknown> | null):
 }
 
 async function postWithReconnect(
-  deps: XShareSaveDeps,
+  deps: XProfileSaveDeps,
   initialBase: string,
   path: string,
   body: Record<string, unknown>,
@@ -495,4 +589,51 @@ export async function saveXTweetToHost(
     return { ok: true, code: 'saved' }
   }
   return mapStatusFailure(sent.response.status, body)
+}
+
+/**
+ * Add one X/Twitter profile strictly through the account monitoring endpoint.
+ * Never falls back to inspiration post endpoints or writes to media cache.
+ */
+export async function saveXProfileToHost(
+  payload: XProfileMonitorPayload,
+  deps: XProfileSaveDeps,
+): Promise<XShareSaveOutcome> {
+  const initialBase = await deps.resolveHostBase()
+  if (initialBase === null) return { ok: false, code: 'unreachable', target: 'account' }
+  const bridgeToken = (await deps.getBridgeToken()).trim()
+  const sent = await postWithReconnect(
+    deps,
+    initialBase,
+    RIVAL_ACCOUNTS_PATH,
+    { url: payload.url, background: true },
+    ACCOUNT_IMPORT_TIMEOUT_MS,
+    bridgeToken,
+  )
+  if ('outcome' in sent) return { ...sent.outcome, target: 'account' }
+  const body = await readJsonSafe(sent.response)
+  if (sent.response.status === 409) {
+    const outcome = readAccountImportOutcome(body)
+    return {
+      ok: true,
+      code: 'duplicate',
+      target: 'account',
+      handle: outcome.handle ?? `@${payload.handle}`,
+    }
+  }
+  if (
+    sent.response.ok
+    || sent.response.status === 200
+    || sent.response.status === 201
+    || sent.response.status === 202
+  ) {
+    const outcome = readAccountImportOutcome(body)
+    return {
+      ok: true,
+      code: outcome.existing ? 'duplicate' : 'saved',
+      target: 'account',
+      handle: outcome.handle ?? `@${payload.handle}`,
+    }
+  }
+  return { ...mapStatusFailure(sent.response.status, body), target: 'account' }
 }

@@ -376,7 +376,18 @@ async function openNativeWorkbenchTab({ opts, tabId, forcedFocus, reqSeq, sessio
   const mergedMeta = opts.meta && typeof opts.meta === 'object'
     ? (opts.view && typeof opts.view === 'object' ? { ...opts.meta, ...opts.view } : { ...opts.meta })
     : (opts.view && typeof opts.view === 'object' ? { ...opts.view } : undefined)
-  if (mergedMeta) params.meta = mergedMeta
+  const targetWsId = opts.view?.extra?.workspaceId || opts.view?.workspaceId || opts.view?.canvasWorkspaceId || opts.meta?.canvasWorkspaceId
+  const targetPageId = typeof opts.view?.pageId === 'string' && opts.view.pageId.trim()
+    ? opts.view.pageId.trim()
+    : (typeof opts.meta?.pageId === 'string' && opts.meta.pageId.trim() ? opts.meta.pageId.trim() : undefined)
+  const finalMeta = tabId === 'omnimux-workflow:canvas' && (targetWsId || targetPageId)
+    ? {
+        ...(mergedMeta || {}),
+        ...(targetWsId ? { canvasWorkspaceId: targetWsId, canvasSessionId: sessionId } : {}),
+        ...(targetPageId ? { pageId: targetPageId } : {}),
+      }
+    : mergedMeta
+  if (finalMeta) params.meta = finalMeta
 
   if (opts.reveal === false && hasMountedSessionFeed(sidebarRight) && mountedSessionId(sidebarRight) !== sessionId) {
     queueNativeBackgroundOpen({
@@ -427,7 +438,7 @@ async function openNativeWorkbenchTab({ opts, tabId, forcedFocus, reqSeq, sessio
       sessionId,
       tabId,
       opts,
-      mergedMeta,
+      mergedMeta: finalMeta,
       win,
     })
     let focusedTabId = matchedTabId
@@ -444,14 +455,13 @@ async function openNativeWorkbenchTab({ opts, tabId, forcedFocus, reqSeq, sessio
       if (active?.id && active?.kind === tabId) focusedTabId = active.id
     }
 
-    if (focusedTabId && (mergedMeta || typeof opts.title === 'string')) {
+    if (focusedTabId && (finalMeta || typeof opts.title === 'string')) {
       win?.__omnimuxWorkbench?.updateTab?.(focusedTabId, {
         ...(typeof opts.title === 'string' && opts.title ? { title: opts.title } : {}),
-        ...(mergedMeta ? { meta: mergedMeta } : {}),
+        ...(finalMeta ? { meta: finalMeta } : {}),
       })
     }
 
-    const targetWsId = opts.view?.extra?.workspaceId || opts.view?.workspaceId || opts.view?.canvasWorkspaceId || opts.meta?.canvasWorkspaceId
     if (targetWsId && typeof window !== 'undefined') {
       try {
         window.dispatchEvent(new CustomEvent('omnimux:active-canvas-changed', {

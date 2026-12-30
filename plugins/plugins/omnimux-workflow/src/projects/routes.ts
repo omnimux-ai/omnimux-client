@@ -29,6 +29,7 @@ import { extensionOf, sniffMimeType } from '../shared/localMedia.ts';
 import { defaultProjectLibrary, displayHomePath, ensureLibraryRoot, resolveVideosDir } from './library';
 import { ProjectPathError, resolveProjectRelPath, resolveSafeProjectPath, toProjectRelativePath } from './paths';
 import { createProjectStore, ProjectStoreError, validateTitle, type ProjectStore } from './ProjectStore';
+import { isValidSessionBindingId, type SessionPageStore } from './SessionPageStore';
 import { isEnsureProjectError, type EnsureProjectMode } from './ensureProject';
 import { ensureWorkspaceProjectBound } from './workspaceProjectBinding';
 import { sessionToWorkspaceId } from '../shared/sessionWorkspaceId';
@@ -353,6 +354,8 @@ export interface ProjectDispatcher {
 export function createProjectDispatcher(opts: {
   libraryRoot?: string;
   projectStore?: ProjectStore;
+  sessionPageStore?: SessionPageStore;
+  emitHubEvent?: (event: { type: string; payload: Record<string, unknown> }) => void;
   workspaceStore?: WorkspaceStore;
   mediaRevision?: (url: string) => string;
   listMediaRevision?: MediaRevision;
@@ -638,7 +641,27 @@ export function createProjectDispatcher(opts: {
             }
             const { store } = scopedStore();
             const found = store.findByRoot(lookupPath);
-            return { status: 200, body: { project: found ? { ...enrich(found), ...bindingOf(store, found) } : null } };
+            if (!found) {
+              return { status: 200, body: { project: null } };
+            }
+            const rawSessionId = url.searchParams.get('sessionId');
+            const sessionId = isValidSessionBindingId(rawSessionId) ? rawSessionId.trim() : null;
+            const resolvedSessionPage = sessionId && opts.sessionPageStore
+              ? opts.sessionPageStore.resolveForProject(sessionId, found)
+              : null;
+            return {
+              status: 200,
+              body: {
+                project: { ...enrich(found), ...bindingOf(store, found) },
+                ...(resolvedSessionPage?.page ? {
+                  sessionPage: {
+                    pageId: resolvedSessionPage.page.id,
+                    canvasWorkspaceId: resolvedSessionPage.page.canvasWorkspaceId,
+                    source: resolvedSessionPage.source,
+                  },
+                } : {}),
+              },
+            };
           }
           req.signal?.throwIfAborted();
           await mkdir(libraryRoot, { recursive: true });
@@ -707,9 +730,10 @@ export function createProjectDispatcher(opts: {
         if (method === 'POST') {
           const problem = jsonBodyProblem(req.body);
           if (problem) return problem;
-          const body = req.body as { title?: unknown; canvasWorkspaceId?: unknown; loadMemory?: unknown };
+          const body = req.body as { title?: unknown; canvasWorkspaceId?: unknown; loadMemory?: unknown; sessionId?: unknown };
           const title = validateTitle(body.title);
           store.get(projectId);
+          const sessionId = isValidSessionBindingId(body.sessionId) ? body.sessionId.trim() : null;
           let canvasWorkspaceId = typeof body.canvasWorkspaceId === 'string' && body.canvasWorkspaceId.trim() !== ''
             ? body.canvasWorkspaceId.trim()
             : undefined;
@@ -733,21 +757,45 @@ export function createProjectDispatcher(opts: {
             if (createdNewWorkspace && canvasWorkspaceId && opts.workspaceStore) {
               try {
                 opts.workspaceStore.remove(canvasWorkspaceId);
-              } catch {
-                // 忽略清理异常，向上抛出原始写入异常
+              } catch (cleanupError) {
+                console.debug?.('[omnimux-workflow] rollback workspace remove warning:', messageOf(cleanupError));
               }
             }
             throw error;
           }
 
-          const newPage = updatedProject.pages?.find((p) => p.id === updatedProject.activePageId)
-            ?? updatedProject.pages?.find((p) => p.canvasWorkspaceId === canvasWorkspaceId);
+          const newPage = updatedProject.pages?.find((p) => p.canvasWorkspaceId === canvasWorkspaceId);
+          let binding = null;
+          if (sessionId && newPage && opts.sessionPageStore) {
+            binding = opts.sessionPageStore.set({
+              sessionId,
+              projectId: updatedProject.id,
+              projectPath: updatedProject.path,
+              pageId: newPage.id,
+              canvasWorkspaceId: newPage.canvasWorkspaceId,
+            });
+            opts.emitHubEvent?.({
+              type: 'omnimux:workflow:session-page-changed',
+              payload: {
+                sessionId,
+                projectId: updatedProject.id,
+                projectPath: updatedProject.path,
+                pageId: newPage.id,
+                pageTitle: newPage.title,
+                canvasWorkspaceId: newPage.canvasWorkspaceId,
+                openCanvas: false,
+                source: 'http',
+                updatedAt: binding.updatedAt,
+              },
+            });
+          }
 
           return {
             status: 200,
             body: {
               project: updatedProject,
               page: newPage,
+              ...(binding ? { binding } : {}),
             },
           };
         }
@@ -763,17 +811,58 @@ export function createProjectDispatcher(opts: {
         if (method === 'PATCH') {
           const problem = jsonBodyProblem(req.body);
           if (problem) return problem;
-          const body = req.body as { title?: unknown; active?: unknown };
+          const body = req.body as { title?: unknown; active?: unknown; sessionId?: unknown };
           if (typeof body.title === 'string') {
             return { status: 200, body: { project: store.renamePage(projectId, pageId, body.title) } };
           }
           if (body.active === true) {
+            const sessionId = isValidSessionBindingId(body.sessionId) ? body.sessionId.trim() : null;
+            if (sessionId && opts.sessionPageStore) {
+              const project = store.get(projectId);
+              const page = project.pages?.find((p) => p.id === pageId);
+              if (!page) {
+                throw new ProjectStoreError('page-not-found', `page ${pageId} not found in project ${projectId}`);
+              }
+              const binding = opts.sessionPageStore.set({
+                sessionId,
+                projectId: project.id,
+                projectPath: project.path,
+                pageId: page.id,
+                canvasWorkspaceId: page.canvasWorkspaceId,
+              });
+              opts.emitHubEvent?.({
+                type: 'omnimux:workflow:session-page-changed',
+                payload: {
+                  sessionId,
+                  projectId: project.id,
+                  projectPath: project.path,
+                  pageId: page.id,
+                  pageTitle: page.title,
+                  canvasWorkspaceId: page.canvasWorkspaceId,
+                  openCanvas: false,
+                  source: 'http',
+                  updatedAt: binding.updatedAt,
+                },
+              });
+              return { status: 200, body: { project, page, binding } };
+            }
             return { status: 200, body: { project: store.setActivePage(projectId, pageId) } };
           }
           return { status: 400, body: { error: 'invalid-json', message: 'title or active is required' } };
         }
         if (method === 'DELETE') {
-          return { status: 200, body: { project: store.removePage(projectId, pageId) } };
+          let removedCanvasId: string | undefined;
+          try {
+            const existing = store.get(projectId);
+            removedCanvasId = existing.pages?.find((p) => p.id === pageId)?.canvasWorkspaceId;
+          } catch (lookupError) {
+            console.debug?.('[omnimux-workflow] delete page pre-lookup warning:', messageOf(lookupError));
+          }
+          const updated = store.removePage(projectId, pageId);
+          if (removedCanvasId) {
+            opts.sessionPageStore?.removeByCanvasWorkspaceId(removedCanvasId);
+          }
+          return { status: 200, body: { project: updated } };
         }
         return { status: 404, body: { error: 'not-found', message: 'unknown route' } };
       }

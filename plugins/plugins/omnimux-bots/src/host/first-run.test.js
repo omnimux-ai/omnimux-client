@@ -305,3 +305,67 @@ test('retryKickoff is a no-op when sent, and templateId with explicit firstRun:f
   assert.equal(f.delivered[1].source, undefined)
   assert.match(f.delivered[1].text, /Check PR auth diff/)
 })
+
+test('first-run tracker allows only user/retry sources and ignores DSH 0.4.0-rc.1 system-reminder user/message events', async () => {
+  const completed = []
+  const kickoffReqId = 'kickoff:bot-dsh-v4:req1'
+  const bot = {
+    id: 'bot-dsh-v4',
+    firstRun: true,
+    firstRunKickoff: { status: 'sent', requestId: kickoffReqId, updatedAt: 1 },
+  }
+  const owner = { bot, foreground: true, blocked: false }
+  const tracker = createFirstRunTracker({
+    ownerOf: sid => (sid === 's-dsh-v4' ? owner : undefined),
+    onCompleteFirstRun: async (botId) => {
+      completed.push(botId)
+      bot.firstRun = false
+    },
+  })
+
+  // Turn 1 mirrors the real DSH 0.4.0-rc.1 kickoff event sequence captured in Dev.
+  tracker.recordSessionEvent({ id: 's-dsh-v4' }, { type: 'turn/start', data: { turn: 1 } })
+  for (const data of [
+    { source: { kind: 'omnimux-bots-own-memory', form: 'snapshot' } },
+    { source: { kind: BOTS_SOURCE_KIND, role: 'kickoff', idempotencyKey: kickoffReqId, rpcId: kickoffReqId } },
+    { source: { kind: 'agent-instructions', form: 'instructions' } },
+    { source: { kind: 'runtime-context', form: 'snapshot' } },
+    { source: { kind: 'skill-catalog', form: 'snapshot' } },
+    { content: [{ type: 'text', text: '<system-reminder>missing source</system-reminder>' }] },
+    { source: { kind: 'user', idempotencyKey: kickoffReqId } },
+  ]) {
+    tracker.recordSessionEvent({ id: 's-dsh-v4' }, { type: 'user/message', data })
+  }
+  tracker.recordSessionEvent({ id: 's-dsh-v4' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  await new Promise(r => setImmediate(r))
+  assert.deepEqual(completed, [])
+  assert.equal(bot.firstRun, true)
+
+  // Turn 2: real owner message (`user` or `retry` source) clears firstRun on clean completion.
+  tracker.recordSessionEvent({ id: 's-dsh-v4' }, { type: 'turn/start', data: { turn: 2 } })
+  tracker.recordSessionEvent({ id: 's-dsh-v4' }, { type: 'user/message', data: { source: { kind: 'user' } } })
+  tracker.recordSessionEvent({ id: 's-dsh-v4' }, { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } })
+  await new Promise(r => setImmediate(r))
+  assert.deepEqual(completed, ['bot-dsh-v4'])
+  assert.equal(bot.firstRun, false)
+
+  // Also confirm source.kind === 'retry' counts as an owner message on a fresh Bot.
+  const retryCompleted = []
+  const retryBot = { id: 'bot-retry', firstRun: true, firstRunKickoff: { status: 'sent', requestId: 'kickoff:bot-retry:1', updatedAt: 1 } }
+  const retryTracker = createFirstRunTracker({
+    ownerOf: sid => (sid === 's-retry' ? { bot: retryBot, foreground: true, blocked: false } : undefined),
+    onCompleteFirstRun: async (botId) => {
+      retryCompleted.push(botId)
+      retryBot.firstRun = false
+    },
+  })
+  retryTracker.recordSessionEvent({ id: 's-retry' }, { type: 'turn/start', data: { turn: 1 } })
+  retryTracker.recordSessionEvent({ id: 's-retry' }, { type: 'user/message', data: { source: { kind: 'retry' } } })
+  retryTracker.recordSessionEvent({ id: 's-retry' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  await new Promise(r => setImmediate(r))
+  assert.deepEqual(retryCompleted, ['bot-retry'])
+  assert.equal(retryBot.firstRun, false)
+
+  tracker.dispose()
+  retryTracker.dispose()
+})

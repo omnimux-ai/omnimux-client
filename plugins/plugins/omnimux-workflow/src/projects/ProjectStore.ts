@@ -93,7 +93,7 @@ export interface ProjectStore {
   findByRoot(projectRoot: string): ProjectRecord | null;
   /** Resolve a canvas `ws_*` id to the owning project via pages. */
   findByCanvasWorkspaceId(workspaceId: string): ProjectRecord | null;
-  addPage(projectId: string, pageTitle: string, opts?: { canvasWorkspaceId?: string; loadMemory?: boolean }): ProjectRecord;
+  addPage(projectId: string, pageTitle: string, opts?: { canvasWorkspaceId?: string; loadMemory?: boolean; activate?: boolean }): ProjectRecord;
   removePage(projectId: string, pageId: string): ProjectRecord;
   renamePage(projectId: string, pageId: string, title: string): ProjectRecord;
   setActivePage(projectId: string, pageId: string): ProjectRecord;
@@ -906,7 +906,7 @@ export function createProjectStore(opts: {
       return null;
     },
 
-    addPage(projectId: string, pageTitle: string, opts: { canvasWorkspaceId?: string; loadMemory?: boolean } = {}): ProjectRecord {
+    addPage(projectId: string, pageTitle: string, opts: { canvasWorkspaceId?: string; loadMemory?: boolean; activate?: boolean } = {}): ProjectRecord {
       const current = requireProject(projectId);
       const repaired = repairProjectRecord({ ...current.project, path: current.dir });
       const trimmed = validateTitle(pageTitle);
@@ -927,12 +927,14 @@ export function createProjectStore(opts: {
       };
       const existingPages = repaired.pages ?? [];
       const nextPages = [...existingPages, newPage];
-      // b. 将 project.activePageId 设置为新页面的 pageId
+      // b. 默认不覆盖项目共享 activePageId（仅当显式 activate: true 或原 activePageId 失效时更新）
+      const hasValidActive = Boolean(repaired.activePageId && existingPages.some((p) => p.id === repaired.activePageId));
+      const nextActivePageId = opts.activate === true || !hasValidActive ? pageId : repaired.activePageId;
       const { path: _path, ...projectData } = repaired;
       const next: Project = {
         ...projectData,
         pages: nextPages,
-        activePageId: pageId,
+        activePageId: nextActivePageId,
         updatedAt: now,
       };
       // d. 持久化写盘

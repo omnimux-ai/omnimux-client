@@ -1,9 +1,4 @@
-import {
-  BOTS_SOURCE_KIND,
-  isClockSource,
-  isContextOnlySource,
-  isSilentBotSource,
-} from './delivery.js'
+const OWNER_USER_SOURCE_KINDS = new Set(['user', 'retry'])
 
 const NON_CLEAN_TURN_REASONS = new Set([
   'error',
@@ -16,23 +11,29 @@ const NON_CLEAN_TURN_REASONS = new Set([
 ])
 
 /**
- * Determine whether a `user/message` event belongs to synthetic kickoff/internal traffic
- * rather than the owner's first real message.
+ * Determine whether a `user/message` event is a real owner turn input rather than
+ * synthetic kickoff traffic or host-injected reminders (`agent-instructions`,
+ * `runtime-context`, skill catalog, memory snapshots).
  */
-export function isKickoffOrInternalUserMessage(eventData, bot) {
+export function isOwnerFirstRunMessage(eventData, bot) {
   if (!eventData || typeof eventData !== 'object') return false
   const source = eventData.source ?? eventData.message?.source
-  if (source && typeof source === 'object') {
-    if (source.kind === BOTS_SOURCE_KIND) return true
-    if (isContextOnlySource(source) || isSilentBotSource(source) || isClockSource(source)) return true
-    const kickoffReqId = bot?.firstRunKickoff?.requestId
-    if (kickoffReqId && (source.idempotencyKey === kickoffReqId || source.rpcId === kickoffReqId)) {
-      return true
-    }
-  }
+  if (!source || typeof source !== 'object') return false
+  if (!OWNER_USER_SOURCE_KINDS.has(source.kind)) return false
   const kickoffReqId = bot?.firstRunKickoff?.requestId
-  if (kickoffReqId && eventData.requestId === kickoffReqId) return true
-  return false
+  if (kickoffReqId && (
+    source.idempotencyKey === kickoffReqId
+    || source.rpcId === kickoffReqId
+    || eventData.requestId === kickoffReqId
+  )) {
+    return false
+  }
+  return true
+}
+
+/** Inverse helper retained for compatibility with callers and unit tests. */
+export function isKickoffOrInternalUserMessage(eventData, bot) {
+  return !isOwnerFirstRunMessage(eventData, bot)
 }
 
 /** Return true only when a `turn/end` event completed cleanly without error or cancellation. */
@@ -62,7 +63,7 @@ function scanTurnForOwnerMessage(session, bot) {
     const ev = events[i]
     if (!ev) continue
     if (ev.type === 'turn/start') break
-    if (ev.type === 'user/message' && !isKickoffOrInternalUserMessage(ev.data, bot)) {
+    if (ev.type === 'user/message' && isOwnerFirstRunMessage(ev.data, bot)) {
       return true
     }
   }
@@ -70,8 +71,8 @@ function scanTurnForOwnerMessage(session, bot) {
 }
 
 /**
- * Track foreground first-run turns so synthetic kickoff replies keep `firstRun: true`,
- * while the owner's first clean non-error turn flips `firstRun` to `false`.
+ * Track foreground first-run turns so synthetic kickoff and host-injected turns keep
+ * `firstRun: true`, while the owner's first clean non-error turn flips `firstRun` to `false`.
  */
 export function createFirstRunTracker({ ownerOf, onCompleteFirstRun, warn } = {}) {
   const activeTurns = new Map()
@@ -95,7 +96,7 @@ export function createFirstRunTracker({ ownerOf, onCompleteFirstRun, warn } = {}
     }
 
     if (event.type === 'user/message') {
-      if (!isKickoffOrInternalUserMessage(event.data, owner.bot)) {
+      if (isOwnerFirstRunMessage(event.data, owner.bot)) {
         const entry = activeTurns.get(sid) ?? { turn: undefined, hasOwnerMessage: false }
         entry.hasOwnerMessage = true
         activeTurns.set(sid, entry)

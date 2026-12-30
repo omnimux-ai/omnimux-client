@@ -49,11 +49,31 @@ export function fetchProjectCovers(ids = [], opts = {}) {
 /**
  * 按文件夹绝对路径认项目（含库外已有档案）。
  * @param {string} projectRoot
+ * @param {string} [sessionId] 传入时一并返回该会话在宿主侧绑定的创作页
  */
-export function findProjectByRoot(projectRoot) {
+export function findProjectByRoot(projectRoot, sessionId) {
   const path = typeof projectRoot === 'string' ? projectRoot.trim() : ''
   if (!path) return Promise.resolve({ ok: false, status: 400, body: { error: 'invalid-project-root' } })
-  return workflowRequest(`/omnimux-workflow/api/projects?path=${encodeURIComponent(path)}`)
+  const sid = typeof sessionId === 'string' && sessionId.trim() && sessionId.trim() !== 'default'
+    ? `&sessionId=${encodeURIComponent(sessionId.trim())}`
+    : ''
+  return workflowRequest(`/omnimux-workflow/api/projects?path=${encodeURIComponent(path)}${sid}`)
+}
+
+/**
+ * 写入指定会话当前绑定的创作页（不覆写项目共享 activePageId）。
+ * @param {string} sessionId
+ * @param {{ projectId?: string, projectPath?: string, pageId?: string, canvasWorkspaceId?: string, openCanvas?: boolean }} payload
+ */
+export function setSessionCanvasPage(sessionId, payload = {}) {
+  const sid = typeof sessionId === 'string' ? sessionId.trim() : ''
+  if (!sid || sid === 'default') {
+    return Promise.resolve({ ok: false, status: 400, body: { error: 'invalid-args', message: 'valid sessionId is required' } })
+  }
+  return workflowRequest(`/omnimux-workflow/api/sessions/${encodeURIComponent(sid)}/canvas-page`, {
+    method: 'PUT',
+    body: payload,
+  })
 }
 
 /**

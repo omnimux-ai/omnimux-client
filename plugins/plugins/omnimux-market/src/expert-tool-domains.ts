@@ -104,6 +104,7 @@ export const MANAGED_DOMAIN_RULES: Readonly<Record<ExpertToolDomain, ManagedDoma
       'workflow_disconnect',
       'workflow_execution_control',
       'workflow_list',
+      'workflow_page',
       'workflow_run',
       'workflow_snapshot',
       'workflow_create',

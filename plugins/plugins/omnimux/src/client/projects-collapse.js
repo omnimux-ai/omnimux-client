@@ -7,6 +7,10 @@ export const PROJECTS_NEW_SESSION_ATTR = 'data-omnimux-projects-new-session'
 export const TOP_NEW_SESSION_HIDDEN_ATTR = 'data-omnimux-top-new-session-hidden'
 export const PROJECTS_ENHANCED_ATTR = 'data-omnimux-projects-enhanced'
 export const PROJECTS_COLLAPSED_ATTR = 'data-omnimux-projects-collapsed'
+export const BOTS_HIDDEN_STORAGE_KEY = 'omnimux:sidebar:bots-hidden'
+export const BOTS_VISIBILITY_EVENT = 'omnimux:bots-visibility-changed'
+export const BOTS_HIDDEN_ATTR = 'data-omnimux-bots-hidden'
+export const BOTS_RESTORE_ATTR = 'data-omnimux-bots-restore'
 
 const PROJECTS_LABEL_ATTR = 'data-omnimux-projects-label'
 const NAV_RAIL_ACTIVE_ATTR = 'data-omnimux-nav-rail-active'
@@ -265,13 +269,53 @@ html[${NAV_RAIL_ACTIVE_ATTR}="1"] [data-sidebar-scrollport]:has(.omx-sidebar-spl
   border-top: 1px solid var(--dsw-alias-border-l2);
 }
 
+.omx-sidebar-split[${BOTS_HIDDEN_ATTR}="true"] > .omx-sidebar-bots-pane,
+.omx-sidebar-split[${BOTS_HIDDEN_ATTR}="true"] > .omx-sidebar-split-handle,
+.omx-sidebar-split:has([${BOTS_HIDDEN_ATTR}="true"]) > .omx-sidebar-bots-pane,
+.omx-sidebar-split:has([${BOTS_HIDDEN_ATTR}="true"]) > .omx-sidebar-split-handle {
+  display: none;
+}
+
+.omx-sidebar-bots-restore-bar {
+  flex: none;
+  margin-top: auto;
+  padding: 6px 10px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.omx-sidebar-bots-restore-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-xs, 6px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.omx-sidebar-bots-restore-btn:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.omx-sidebar-bots-restore-btn:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+
 .omx-sidebar-split:has([${PROJECTS_COLLAPSED_ATTR}="true"]) > .omx-sidebar-split-handle {
   display: none;
 }
 
 .omx-sidebar-split:has([${PROJECTS_COLLAPSED_ATTR}="true"]) > .omx-sidebar-projects-pane {
   flex: none;
-  margin-top: auto;
   border-top: 1px solid var(--dsw-alias-border-l2);
 }
 
@@ -282,9 +326,14 @@ html[${NAV_RAIL_ACTIVE_ATTR}="1"] [data-sidebar-scrollport]:has(.omx-sidebar-spl
 }
 
 .omx-sidebar-split:has([${PROJECTS_COLLAPSED_ATTR}="true"]):not(:has([data-omnimux-bots-collapsed="true"])) > .omx-sidebar-bots-pane {
-  flex: 1 1 0%;
+  flex: 0 1 auto;
   height: auto;
   max-height: none;
+}
+
+.omx-sidebar-split[${BOTS_HIDDEN_ATTR}="true"] > .omx-sidebar-projects-pane,
+.omx-sidebar-split:has([${BOTS_HIDDEN_ATTR}="true"]) > .omx-sidebar-projects-pane {
+  border-top: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

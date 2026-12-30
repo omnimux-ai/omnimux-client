@@ -1,14 +1,22 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Writable } from 'node:stream'
+import { JSDOM } from 'jsdom'
+import '../../tests/fixtures/dom-bootstrap.mjs'
+import React, { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { resolveInspirationPaths } from '../paths.js'
+import { createLocalInspirationDispatcher } from '../http-routes.js'
 import { createRivalAccountsStore } from '../rival/rival-accounts-store.js'
 import { resolveRivalPaths } from '../rival/rival-paths.js'
 import { createRivalRefreshScheduler } from '../rival/rival-refresh.js'
 import { createRivalRemote } from '../rival/rival-remote.js'
 import { createRivalAccountsService } from '../rival/rival-accounts-service.js'
 import { createRivalDispatcher, RIVAL_PREFIX } from '../rival/rival-routes.js'
+import { useRivalFeed } from './use-rival-feed.js'
 import {
   accountHealth,
   coolingMinutesLeft,
@@ -316,6 +324,177 @@ describe('E2E：小红书账号的浏览器更新闭环（#3839）', () => {
       assert.equal(row.cover_src, 'https://sns-webpic-qc.xhscdn.com/a.jpg')
       assert.equal(row.stats.likes, 321)
     } finally {
+      await cleanup()
+    }
+  })
+})
+
+describe('E2E：采集刷新可靠性修复 (#1505)', () => {
+  function invokeStream(streamLocalMedia, reqUrl) {
+    return new Promise((resolveStream, rejectStream) => {
+      let status = 0
+      const headers = new Map()
+      const chunks = []
+      const res = new Writable({
+        write(chunk, _enc, cb) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+          cb()
+        },
+      })
+      res.writeHead = (code, hdrs = {}) => {
+        status = code
+        for (const [key, value] of Object.entries(hdrs)) headers.set(key, value)
+        return res
+      }
+      res.setHeader = (key, value) => { headers.set(key, value) }
+      res.getHeader = (key) => headers.get(key)
+      res.on('finish', () => resolveStream({ status, headers, body: Buffer.concat(chunks) }))
+      res.on('error', rejectStream)
+      Promise.resolve(streamLocalMedia({ method: 'GET', url: reqUrl, headers: {} }, res)).catch(rejectStream)
+    })
+  }
+
+  it('无后缀 WebP 在单层 rival-accounts 目录落盘并由真实 streamLocalMedia 返回 200 image/webp', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'rival-media-e2e-'))
+    const WEBP_BYTES = Buffer.from('UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=', 'base64')
+    try {
+      const inspPaths = resolveInspirationPaths({ homeDir: root })
+      const rivalPaths = resolveRivalPaths({ paths: inspPaths })
+      const store = createRivalAccountsStore({ paths: rivalPaths, now: () => NOW })
+      const account = store.addAccount({
+        platform: 'xiaohongshu',
+        external_id: 'demo_e2e_uid',
+        handle: 'demo_e2e_uid',
+        profile_url: 'https://www.xiaohongshu.com/user/profile/demo_e2e_uid',
+      })
+      const remote = {
+        supportsPlatform: () => true,
+        createCycle: () => ({
+          calls: () => 0,
+          fetchUser: async () => ({
+            status: 'ok',
+            profile: { nickname: 'Demo Creator', avatar_url: 'https://cdn.example.invalid/avatar-no-ext' },
+          }),
+          fetchPosts: async () => ({
+            status: 'ok',
+            rows: [{ id: 'p_e2e_1', url: 'https://www.xiaohongshu.com/explore/p_e2e_1', cover_url: 'https://cdn.example.invalid/cover-no-ext' }],
+          }),
+        }),
+      }
+      const service = createRivalAccountsService({
+        store,
+        remote,
+        paths: rivalPaths,
+        now: () => NOW,
+        downloadMediaImpl: async (_url, targetDir, opts) => {
+          mkdirSync(targetDir, { recursive: true })
+          const rawPath = join(targetDir, `${opts?.prefix || ''}raw`)
+          writeFileSync(rawPath, WEBP_BYTES)
+          return rawPath
+        },
+      })
+      const cycle = await service.runCycle({ account })
+      assert.equal(cycle.ok, true)
+      assert.equal(cycle.accountPatch.avatar_url.endsWith('.webp'), true)
+      assert.equal(cycle.accountPatch.avatar_url.includes('rival-accounts/rival-accounts'), false)
+
+      const prefix = '/omnimux/inspiration/local/media/'
+      assert.equal(cycle.accountPatch.avatar_url.startsWith(prefix), true)
+      const relAvatar = cycle.accountPatch.avatar_url.slice(prefix.length)
+      const diskAvatar = join(inspPaths.mediaDir, relAvatar)
+      assert.equal(existsSync(diskAvatar), true)
+      assert.equal(diskAvatar.includes('rival-accounts/rival-accounts'), false)
+
+      const localDispatcher = createLocalInspirationDispatcher({
+        localStore: { paths: inspPaths, list: () => ({ items: [], total: 0 }), platforms: () => [], readAll: () => [], get: () => null },
+      })
+      const streamed = await invokeStream(localDispatcher.streamLocalMedia, cycle.accountPatch.avatar_url)
+      assert.equal(streamed.status, 200)
+      assert.equal(streamed.headers.get('Content-Type'), 'image/webp')
+      assert.deepEqual(streamed.body, WEBP_BYTES)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('useRivalFeed 对接真实 dispatcher 超过 42 次推进轮询不触发 error.generic 且完成后清除排队提示', async () => {
+    const world = makeWorld()
+    const dom = new JSDOM('<!DOCTYPE html><html><body><div id="host"></div></body></html>', { url: 'http://localhost:3000' })
+    const prevWindow = globalThis.window
+    const prevDoc = globalThis.document
+    const prevAct = globalThis.IS_REACT_ACT_ENVIRONMENT
+    globalThis.window = dom.window
+    globalThis.document = dom.window.document
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    const container = dom.window.document.getElementById('host')
+    const reactRoot = createRoot(container)
+    let accountPolls = 0
+    let latestState = null
+
+    function makeApi() {
+      return {
+        async fetchRivalAccounts() {
+          accountPolls += 1
+          const res = await call(world.dispatcher, 'GET', RIVAL_PREFIX)
+          const doneCount = accountPolls < 44 ? Math.min(1, Math.floor(accountPolls / 20)) : 2
+          const items = Array.from({ length: 2 }, (_, idx) => ({
+            ...(res.body?.data?.items?.at(0) || {}),
+            id: `ra_poll_${idx + 1}`,
+            nickname: `Demo ${idx + 1}`,
+            handle: `@demo_poll_${idx + 1}`,
+            platform: 'tiktok',
+            profile_url: `https://www.tiktok.com/@demo_poll_${idx + 1}`,
+            refresh_state: idx < doneCount ? 'idle' : 'running',
+            last_refresh_at: new Date(NOW + accountPolls * 1000).toISOString(),
+            post_count: idx < doneCount ? 1 : 0,
+          }))
+          return {
+            ok: true,
+            status: 200,
+            body: { data: { items, total: items.length, config_summary: { poll_interval_ms: 5 } } },
+          }
+        },
+        async fetchRivalFeed() {
+          const res = await call(world.dispatcher, 'GET', `${RIVAL_PREFIX}/posts?page=1&page_size=20`)
+          return { ok: res.status === 200, status: res.status, body: res.body }
+        },
+        async fetchRivalStatus() {
+          const res = await call(world.dispatcher, 'GET', `${RIVAL_PREFIX}/status`)
+          return { ok: res.status === 200, status: res.status, body: res.body }
+        },
+        async refreshRivalAccount() {
+          return { ok: true, status: 202, body: { data: { queued: true, status: 'queued' } } }
+        },
+      }
+    }
+
+    const api = makeApi()
+    function Harness() {
+      latestState = useRivalFeed({ enabled: true, api, pollIntervalMs: 5, watchBudgetMs: 250 })
+      return null
+    }
+    try {
+      await act(async () => {
+        reactRoot.render(React.createElement(Harness))
+      })
+      await act(async () => {
+        await latestState.refreshPool()
+      })
+      const deadline = Date.now() + 8000
+      while ((accountPolls < 45 || latestState?.fetching || latestState?.refreshNotice !== null) && Date.now() < deadline) {
+        await act(async () => {
+          await new Promise((resolveWait) => setTimeout(resolveWait, 20))
+        })
+      }
+      assert.equal(accountPolls >= 44, true, `expected >=44 polled reads, got ${accountPolls}`)
+      assert.equal(latestState.error, null)
+      assert.equal(latestState.refreshNotice, null)
+    } finally {
+      await act(async () => reactRoot.unmount())
+      globalThis.window = prevWindow
+      globalThis.document = prevDoc
+      globalThis.IS_REACT_ACT_ENVIRONMENT = prevAct
+      dom.window.close()
       await cleanup()
     }
   })

@@ -6,11 +6,16 @@ import { registerNativeWorkbenchTab } from '@omnimux/client-shared/native-workbe
 import '../shared/validation/installLineConstraintResolver.ts'
 import { NS, en, zh } from './locales.js'
 import { mountSidebarEntry, WORKFLOW_LIBRARY_TAB_ID } from './sidebar-entry.js'
-import { bindNativeSidebar, CANVAS_TAB_ID, APP_TAB_ID } from './projects/projectCanvas.js'
+import {
+  activateProjectCanvas,
+  bindNativeSidebar,
+  APP_TAB_ID,
+  CANVAS_SENTINEL_PATH,
+  CANVAS_TAB_ID,
+} from './projects/projectCanvas.js'
 import { createClipMediaReturn } from './projects/clipMediaReturn.js'
 import { installWorkflowGlobal } from './projects/workflow-global.js'
 import { createWorkspaceContextStore } from './projects/workspace-context.js'
-import { createCanvasPresence } from './projects/canvas-presence.js'
 
 let cachedStagePromise = null
 let cachedStageModule = null
@@ -60,6 +65,144 @@ const LazyAppTab = makeLazyView('AppTab')
 export const name = 'omnimux-workflow'
 export const inject = ['locale', 'sessions', 'workspaces', 'layout']
 
+function readForegroundSessionId(sessions, sidebarRight) {
+  try {
+    const mounted = sidebarRight?.mounted?.getSnapshot?.()
+    if (typeof mounted === 'string' && mounted) return mounted
+  } catch (error) {
+    console.debug('[omnimux-workflow] foreground mounted read failed', error)
+  }
+  try {
+    const current = sessions?.list?.getSnapshot?.()?.current
+    return typeof current === 'string' && current ? current : undefined
+  } catch (error) {
+    console.debug('[omnimux-workflow] foreground current read failed', error)
+    return undefined
+  }
+}
+
+function findSessionCanvasTabId(sidebarRight, sessionId) {
+  try {
+    const openTabs = sidebarRight?.openTabs?.getSnapshot?.()
+    if (!Array.isArray(openTabs)) return undefined
+    return openTabs.find((row) => row?.sessionId === sessionId && row?.kind === CANVAS_TAB_ID)?.tabId
+  } catch (error) {
+    console.debug('[omnimux-workflow] openTabs snapshot unavailable', error)
+    return undefined
+  }
+}
+
+function mountSessionPageEventBridge({
+  workspaceContext,
+  sessions,
+  layout,
+  getSessionNavigation,
+  getSidebarRight,
+  getSidebarRightTabs,
+  t,
+}) {
+  let stopped = false
+  let unsubscribe = null
+  let retryTimer = null
+  const queuedBackgroundSessions = new Set()
+
+  const onSessionPageChanged = (event) => {
+    const payload = event?.payload
+    if (!payload || typeof payload !== 'object') return
+    const targetSessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : ''
+    const canvasWorkspaceId = typeof payload.canvasWorkspaceId === 'string' ? payload.canvasWorkspaceId.trim() : ''
+    const pageId = typeof payload.pageId === 'string' ? payload.pageId.trim() : ''
+    if (!targetSessionId || targetSessionId === 'default' || !canvasWorkspaceId) return
+
+    workspaceContext.setSessionPage(targetSessionId, {
+      pageId: pageId || null,
+      canvasWorkspaceId,
+    })
+
+    const sidebarRight = getSidebarRight?.()
+    const foregroundSessionId = readForegroundSessionId(sessions, sidebarRight)
+    const wb = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
+    const meta = {
+      ...(pageId ? { pageId } : {}),
+      canvasWorkspaceId,
+      canvasSessionId: targetSessionId,
+    }
+
+    if (targetSessionId === foregroundSessionId) {
+      queuedBackgroundSessions.delete(targetSessionId)
+      const existingTabId = findSessionCanvasTabId(sidebarRight, targetSessionId)
+      if (existingTabId) {
+        wb?.updateTab?.(existingTabId, { meta })
+      } else if (payload.openCanvas === true) {
+        void activateProjectCanvas(
+          { layout, t, sessions, getSessionNavigation, getSidebarRight, getSidebarRightTabs },
+          {
+            sessionId: targetSessionId,
+            cwd: typeof payload.projectPath === 'string' ? payload.projectPath : undefined,
+            projectId: typeof payload.projectId === 'string' ? payload.projectId : undefined,
+            pageId: pageId || undefined,
+            title: typeof payload.pageTitle === 'string' && payload.pageTitle ? payload.pageTitle : undefined,
+            canvasWorkspaceId,
+          },
+        )
+      }
+      return
+    }
+
+    // Background session: never navigate or steal foreground focus.
+    // Also refresh any already-queued background open payload when a newer switch arrives with openCanvas=false.
+    const shouldRefreshQueued = queuedBackgroundSessions.has(targetSessionId)
+    if ((payload.openCanvas === true || shouldRefreshQueued) && typeof wb?.queueBackgroundOpen === 'function') {
+      queuedBackgroundSessions.add(targetSessionId)
+      wb.queueBackgroundOpen({
+        sessionId: targetSessionId,
+        kind: CANVAS_TAB_ID,
+        params: {
+          title: typeof payload.pageTitle === 'string' && payload.pageTitle ? payload.pageTitle : t('details.canvasTab'),
+          path: CANVAS_SENTINEL_PATH,
+          meta,
+          scope: {
+            sessionId: targetSessionId,
+            ...(typeof payload.projectPath === 'string' && payload.projectPath ? { cwd: payload.projectPath } : {}),
+            canvasWorkspaceId,
+          },
+        },
+        dedupeKey: `${targetSessionId}:${CANVAS_TAB_ID}`,
+      })
+    }
+  }
+
+  const attach = () => {
+    if (stopped || unsubscribe) return true
+    const hubEvents = typeof window !== 'undefined' ? window.__omnimuxHubEvents : undefined
+    if (hubEvents && typeof hubEvents.subscribe === 'function') {
+      unsubscribe = hubEvents.subscribe('omnimux:workflow:session-page-changed', onSessionPageChanged)
+      return true
+    }
+    return false
+  }
+
+  if (!attach() && typeof setInterval === 'function') {
+    const started = Date.now()
+    retryTimer = setInterval(() => {
+      if (attach() || Date.now() - started > 15_000) {
+        clearInterval(retryTimer)
+        retryTimer = null
+      }
+    }, 100)
+  }
+
+  return () => {
+    stopped = true
+    if (retryTimer !== null) {
+      clearInterval(retryTimer)
+      retryTimer = null
+    }
+    try { unsubscribe?.() } catch (error) { console.debug('[omnimux-workflow] session-page event unsubscribe failed', error) }
+    unsubscribe = null
+  }
+}
+
 /**
  * @param {{
  *   locale: { register: Function, bind: Function },
@@ -82,8 +225,8 @@ export function apply(ctx) {
   const getSessionNavigation = () => {
     try {
       if (typeof ctx.get === 'function') return ctx.get('uiWorkspace')
-    } catch {
-      // ignore: 老壳没有该服务，由调用方回退 sessions.open 或报可见失败
+    } catch (error) {
+      console.debug('[omnimux-workflow] uiWorkspace unavailable', error)
     }
     return undefined
   }
@@ -119,7 +262,6 @@ export function apply(ctx) {
     t,
   })
   ctx.effect(() => () => clipMediaReturn.dispose(), 'omnimux-workflow: Clip media return')
-  let canvasPresence = null
 
   // Cross-plugin seam: inspiration (and future callers) create a project
   // without importing this package. Disposer deletes window.__omnimuxWorkflow.
@@ -129,6 +271,8 @@ export function apply(ctx) {
     layout: ctx.layout,
     getSessionNavigation,
     getSidebarRight,
+    getSidebarRightTabs,
+    workspaceContext,
     prepareClipMediaReturn: clipMediaReturn.prepare,
     t,
   }
@@ -191,7 +335,7 @@ export function apply(ctx) {
         getSessionNavigation,
         getSidebarRight,
         getSidebarRightTabs,
-        presence: canvasPresence,
+        workspaceContext,
       }),
     })
   }
@@ -216,7 +360,6 @@ export function apply(ctx) {
         getSidebarRightTabs,
         workspaceContext,
         clipMediaReturn,
-        presence: canvasPresence,
       }),
     })
   }
@@ -250,7 +393,9 @@ export function apply(ctx) {
   const bindWorkbench = (patch) => {
     try {
       window.__omnimuxWorkbench?.bind?.(patch)
-    } catch {}
+    } catch (error) {
+      console.debug('[omnimux-workflow] workbench bind failed', error)
+    }
   }
 
   if (typeof ctx.inject === 'function') {
@@ -258,18 +403,17 @@ export function apply(ctx) {
       const sidebarRight = inner.sidebarRight ?? inner.get?.('sidebarRight')
       const sidebarRightTabs = inner.sidebarRightTabs ?? inner.get?.('sidebarRightTabs')
       const slots = inner.slots ?? inner.get?.('slots')
-      canvasPresence = createCanvasPresence({
-        sessions: ctx.sessions,
-        workspaces: ctx.workspaces,
-        getSidebarRight: () => sidebarRight ?? getSidebarRight(),
-        getSidebarRightTabs: () => sidebarRightTabs ?? getSidebarRightTabs(),
-        getSessionNavigation,
-        layout: ctx.layout,
-        t,
-      })
-      inner.effect(() => () => canvasPresence?.dispose(), 'omnimux-workflow: canvas presence')
       bindWorkbench({ sidebarRight, sidebarRightTabs, layout: ctx.layout, sessions: ctx.sessions })
       inner.effect(() => bindNativeSidebar({ sidebarRight, sidebarRightTabs }), 'omnimux-workflow: sidebar binding')
+      inner.effect(() => mountSessionPageEventBridge({
+        workspaceContext,
+        sessions: ctx.sessions,
+        layout: ctx.layout,
+        getSessionNavigation,
+        getSidebarRight: () => sidebarRight ?? getSidebarRight(),
+        getSidebarRightTabs: () => sidebarRightTabs ?? getSidebarRightTabs(),
+        t,
+      }), 'omnimux-workflow: session page event bridge')
       inner.effect(() => registerWorkflowLibraryTab(sidebarRightTabs, slots), 'omnimux-workflow: library tab')
       inner.effect(() => registerCanvas(sidebarRightTabs, slots), 'omnimux-workflow: canvas tab')
       inner.effect(() => registerAppTab(sidebarRightTabs, slots), 'omnimux-workflow: app tab')

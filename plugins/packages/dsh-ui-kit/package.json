@@ -83,6 +83,11 @@
       "import": "./lib/controls.js",
       "default": "./lib/controls.js"
     },
+    "./action-card": {
+      "types": "./lib/action-card.d.ts",
+      "import": "./lib/action-card.js",
+      "default": "./lib/action-card.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -97,7 +102,8 @@
     "./lib/picker-dialog.js",
     "./lib/tokens.js",
     "./lib/button.js",
-    "./lib/controls.js"
+    "./lib/controls.js",
+    "./lib/action-card.js"
   ],
   "engines": {
     "node": ">=22.19.0"

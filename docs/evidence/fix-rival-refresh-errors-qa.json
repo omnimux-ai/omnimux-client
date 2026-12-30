@@ -1,0 +1,56 @@
+{
+  "issue": 1505,
+  "feature": "rival-refresh-reliability",
+  "environment": {
+    "mode": "worktree-ego-browser",
+    "plugin": "omnimux-inspiration",
+    "mediaBackend": "real resolveRivalPaths + alignMediaExtension + createLocalInspirationDispatcher.streamLocalMedia",
+    "syntheticAccounts": 15,
+    "realModelRequest": false,
+    "note": "Bundled InspirationStage with dsh-ui-kit and pinned @deepseek-ai/dsh-client-ui-primitives against an ephemeral localhost server serving synthetic @demo_acct_01..15 fixtures, a real extensionless WebP localized into single-layer media/rival-accounts/avatars/, and a 404 avatar URL to exercise onError fallback. Real TikTok/X network scraping was not run live in this browser pass."
+  },
+  "checks": [
+    {
+      "name": "single-layer-webp-media-stream",
+      "pass": true,
+      "evidence": "extensionless WebP aligned to .webp under media/rival-accounts/avatars/ (no double-nested rival-accounts/rival-accounts); streamLocalMedia returned HTTP 200 image/webp"
+    },
+    {
+      "name": "polling-over-44-ticks-no-read-failed",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "pollTicks=47, settledByClient=true, hasReadFailedBanner=false, hasQueuedNotice=false, rowCount=15, refresh button restored"
+    },
+    {
+      "name": "avatar-webp-load-and-broken-fallback-dark",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "row1ImgLoaded=true (1x1 image/webp), row2ImgPresent=false, row2AvatarFallback=B, brokenImgCount=0, warningCount=1, overflowX=false (1440/1440), visually verified"
+    },
+    {
+      "name": "account-monitor-light-theme",
+      "viewport": "1440x900",
+      "theme": "light",
+      "pass": true,
+      "evidence": "hasReadFailedBanner=false, hasQueuedNotice=false, row1ImgLoaded=true, row2ImgPresent=false, row2AvatarFallback=B, brokenImgCount=0, overflowX=false (1440/1440), visually verified"
+    },
+    {
+      "name": "account-monitor-narrow-390px",
+      "viewport": "390x844",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "hasReadFailedBanner=false, hasQueuedNotice=false, row1ImgLoaded=true, row2ImgPresent=false, row2AvatarFallback=B, brokenImgCount=0, overflowX=false (390/390), visually verified"
+    },
+    {
+      "name": "rival-pool-health-e2e-suite",
+      "pass": true,
+      "evidence": "rival-pool-health.e2e.test.js (8/8) + rival-refresh-avatar.e2e.test.js (1/1) passed covering single-layer WebP streamLocalMedia 200 image/webp, useRivalFeed >42 progressive polls with real dispatcher, and AccountFilterRow onError fallback and URL-change recovery (bidirectional revert failed with broken src)"
+    }
+  ],
+  "notVerified": [
+    "Live external TikTok/X/Instagram/Xiaohongshu network collection under real user sessions/proxy was not executed in this offline worktree QA pass.",
+    "Synthetic timeline card used a 1x1 lossless WebP test fixture (rendered as a solid square avatar) rather than a portrait photograph, and omitted author_nickname lookup fields on the mock post."
+  ]
+}

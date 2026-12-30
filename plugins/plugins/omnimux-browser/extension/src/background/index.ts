@@ -110,8 +110,11 @@ import { PanelPresence } from './panel-presence.ts'
 import { normalizeSaveRequestId, saveImageAssetRpc } from './save-image-assets.ts'
 import { TIKTOK_RUNTIME_MESSAGE } from '../content/tiktok-scene/messages.ts'
 import {
+  X_PROFILE_TO_ACCOUNT_MONITOR_MESSAGE,
   X_SHARE_TO_INSPIRATION_MESSAGE,
+  readXProfileMonitorPayload,
   readXShareTweetPayload,
+  saveXProfileToHost,
   saveXTweetToHost,
 } from './x-share-save.ts'
 import { httpBaseFromBridgeUrl } from './media-export.ts'
@@ -901,6 +904,34 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
       (error) => {
         console.debug('[omnimux-browser] x-share-save handler error:', error)
         sendResponse({ ok: true, result: { ok: false, code: 'rejected' } })
+      },
+    )
+    return true // async response
+  }
+
+  // ---- X/Twitter profile More menu shortcut (account monitoring) ----
+  if (type === X_PROFILE_TO_ACCOUNT_MONITOR_MESSAGE) {
+    const payload = readXProfileMonitorPayload(message)
+    if (payload === null) {
+      sendResponse({ ok: true, result: { ok: false, code: 'invalid-request', target: 'account' } })
+      return
+    }
+    void (async () => {
+      await settingsReady
+      return saveXProfileToHost(payload, {
+        resolveHostBase: (options) => hostSave.hostHttpBase(options),
+        clearCachedHostBase: () => {
+          discoveredBridgeUrl = ''
+          hostSave.resetDiscoveredHostBase()
+        },
+        getBridgeToken: async () => settings.token.trim() || (await readStoredBridgeToken()),
+        fetchImpl: loopbackFetch,
+      })
+    })().then(
+      (result) => { sendResponse({ ok: true, result }) },
+      (error) => {
+        console.debug('[omnimux-browser] x-profile-save handler error:', error)
+        sendResponse({ ok: true, result: { ok: false, code: 'rejected', target: 'account' } })
       },
     )
     return true // async response

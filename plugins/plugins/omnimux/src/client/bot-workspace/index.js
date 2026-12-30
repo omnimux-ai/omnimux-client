@@ -33,6 +33,9 @@ const SPLIT_RESIZE_LABEL = Object.freeze({
 const SPLIT_RESIZE_TOOLTIP = Object.freeze({
   zh: '拖动调整高度，双击恢复默认', en: 'Drag to resize, double-click to reset',
 })
+const RESTORE_BOTS_LABEL = Object.freeze({
+  zh: '开启 Bots 栏', en: 'Show Bots',
+})
 
 function supportsRelease(release) {
   return release?.version === DSH_VERSION
@@ -56,7 +59,7 @@ function readNativeEntry(slots) {
   return matches ? entry : undefined
 }
 
-function createWorkspaceRegion(NativeWorkspaceBrowser, readProjectsTitle, readSplitLabel, readSplitTooltip) {
+function createWorkspaceRegion(NativeWorkspaceBrowser, readProjectsTitle, readSplitLabel, readSplitTooltip, readRestoreBotsLabel) {
   return function BotWorkspaceRegion({
     renderSlot, t, wide, expandSidebar, useBotTreeAvailable, useProjectOwnership, searchSessions, ...nativeProps
   }) {
@@ -94,6 +97,7 @@ function createWorkspaceRegion(NativeWorkspaceBrowser, readProjectsTitle, readSp
         projectsSlot,
         resizeLabel: readSplitLabel(),
         resizeTooltip: readSplitTooltip(),
+        restoreBotsLabel: readRestoreBotsLabel(),
       })
     }
 
@@ -101,8 +105,8 @@ function createWorkspaceRegion(NativeWorkspaceBrowser, readProjectsTitle, readSp
   }
 }
 
-function registerRegion(slots, native, sources, readProjectsTitle, readSplitLabel, readSplitTooltip) {
-  const component = createWorkspaceRegion(native.component, readProjectsTitle, readSplitLabel, readSplitTooltip)
+function registerRegion(slots, native, sources, readProjectsTitle, readSplitLabel, readSplitTooltip, readRestoreBotsLabel) {
+  const component = createWorkspaceRegion(native.component, readProjectsTitle, readSplitLabel, readSplitTooltip, readRestoreBotsLabel)
   const children = { [BOT_TREE_SLOT]: { kind: 'single', scope: 'root' } }
   for (const { native: name, alias } of BROWSER_SLOTS) children[alias] = native.children[name]
   const dispose = slots.register({
@@ -141,7 +145,7 @@ function syncAlias(slots, name, entries, aliases) {
   }
 }
 
-function followNativeRegion(slots, sources, readProjectsTitle, readSplitLabel, readSplitTooltip) {
+function followNativeRegion(slots, sources, readProjectsTitle, readSplitLabel, readSplitTooltip, readRestoreBotsLabel) {
   let region
   let failedNative
   const clearRegion = () => {
@@ -177,7 +181,7 @@ function followNativeRegion(slots, sources, readProjectsTitle, readSplitLabel, r
     try {
       if (region?.native !== native) {
         clearRegion()
-        region = registerRegion(slots, native, sources, readProjectsTitle, readSplitLabel, readSplitTooltip)
+        region = registerRegion(slots, native, sources, readProjectsTitle, readSplitLabel, readSplitTooltip, readRestoreBotsLabel)
       }
       BROWSER_SLOTS.forEach(({ alias }, index) => {
         let mirrored = region.aliases.get(alias)
@@ -239,6 +243,7 @@ export function registerBotWorkspace(ctx) {
       () => locale.resolveText(PROJECTS_TITLE),
       () => locale.resolveText(SPLIT_RESIZE_LABEL),
       () => locale.resolveText(SPLIT_RESIZE_TOOLTIP),
+      () => locale.resolveText(RESTORE_BOTS_LABEL),
     ),
   )
 }

@@ -119,6 +119,57 @@ function extractStaticTools(pluginDir) {
 }
 
 /**
+ * 动态挂载单个插件到指定隔离测试上下文（供回归测试复用，避免测试文件直接导入插件 apply 入口）。
+ * @param {string} pluginName
+ * @param {{ rootDir?: string, config?: object, ctx?: object }} [options]
+ */
+export async function mountPluginSurface(pluginName, {
+  rootDir = DEFAULT_PLUGINS_WORKSPACE,
+  config = { catalog: { remote: false }, apps: { remote: false }, tool: true },
+  ctx,
+} = {}) {
+  if (
+    typeof pluginName !== 'string'
+    || pluginName === '.'
+    || pluginName === '..'
+    || !/^[a-z0-9][a-z0-9._-]*$/i.test(pluginName)
+  ) {
+    throw new Error(`Invalid plugin name: ${String(pluginName)}`);
+  }
+  const pluginsRoot = resolve(rootDir, 'plugins');
+  const pluginDir = resolve(pluginsRoot, pluginName);
+  if (!pluginDir.startsWith(`${pluginsRoot}/`)) {
+    throw new Error(`Plugin path escapes workspace: ${pluginName}`);
+  }
+  const ownsCtx = ctx === undefined;
+  const activeCtx = ownsCtx ? createMockToolContext() : ctx;
+  try {
+    const pkgEntry = packageEntry(pluginDir);
+    const candidates = [...new Set([
+      pkgEntry,
+      join(pluginDir, 'src/index.js'),
+      join(pluginDir, 'src/tools.js'),
+    ].filter(Boolean))];
+    for (const entryFile of candidates) {
+      const resolvedEntry = resolve(entryFile);
+      if (!resolvedEntry.startsWith(`${pluginDir}/`)) {
+        throw new Error(`Plugin entry escapes plugin directory: ${pluginName}`);
+      }
+      if (!existsSync(resolvedEntry)) continue;
+      const mod = await import(pathToFileURL(resolvedEntry).href);
+      if (typeof mod.apply === 'function') {
+        await mod.apply(activeCtx, config);
+        return { ctx: activeCtx, tools: activeCtx.tools };
+      }
+    }
+    throw new Error(`Plugin "${pluginName}" has no mountable apply() entry`);
+  } catch (error) {
+    if (ownsCtx) activeCtx.cleanup();
+    throw error;
+  }
+}
+
+/**
  * 动态装配并加载工作区内全部插件导出的工具列表
  * @param {string} rootDir plugins 工作区根目录
  * @returns {Promise<Map<string, object>>} toolName -> ToolObject

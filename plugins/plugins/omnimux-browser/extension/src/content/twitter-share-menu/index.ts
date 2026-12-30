@@ -1,27 +1,29 @@
 /**
- * X/Twitter share menu mount entry.
+ * X/Twitter menu mount entry.
  *
- * Watches for tweet Share Menu popups (`[role="menu"]`, `[data-testid="Dropdown"]`),
- * inserts the OmniMux "加入灵感库" item directly above "添加到书签文件夹", and
- * forwards the owning tweet payload to the background worker.
+ * Watches for tweet Share Menu popups (saving posts to the local inspiration
+ * library) and profile header More (`...`) popups (routing profiles strictly
+ * through the account monitoring add-account path).
  *
  * @module
  */
 
 import { detectShareMenuLocale, outcomeToastText, shareMenuCopy } from './copy.ts'
-import { extractTweetForShareMenu } from './extract.ts'
+import { extractProfileForMoreMenu, extractTweetForShareMenu } from './extract.ts'
 import {
   SHARE_INSPIRATION_ATTR,
   SHARE_INSPIRATION_WRAP_ATTR,
+  classifyXMenu,
   closeShareMenu,
   injectShareMenuItem,
+  isProfileMoreTriggerElement,
   isShareTriggerElement,
-  isTweetShareMenu,
   owningArticleOfTrigger,
   resolveOwningTweetFromMenu,
+  type ProfileTriggerContext,
   type ShareTriggerContext,
 } from './menu.ts'
-import { sendXShareToInspiration } from './transport.ts'
+import { sendXProfileToAccountMonitor, sendXShareToInspiration } from './transport.ts'
 import './styles.css'
 
 const TOAST_ID = 'omnimux-x-share-toast'
@@ -64,6 +66,7 @@ export function initTwitterShareMenu(doc: Document = document): ShareMenuHandle 
   shell[HANDLE_SLOT]?.dispose()
 
   let lastTrigger: ShareTriggerContext | null = null
+  let lastProfileTrigger: ProfileTriggerContext | null = null
   let disposed = false
   const inFlightUrls = new Set<string>()
   const toastTimers = new Set<number>()
@@ -71,18 +74,71 @@ export function initTwitterShareMenu(doc: Document = document): ShareMenuHandle 
   const recordTrigger = (event: Event): void => {
     const target = event.target
     if (!(target instanceof Element)) return
-    const trigger = isShareTriggerElement(target)
-    if (trigger === null) {
-      // Clear stale share context when user clicks elsewhere (outside the menu itself).
-      if (event.type === 'click' && target.closest(MENU_SELECTOR) === null) {
-        lastTrigger = null
+    const shareTrigger = isShareTriggerElement(target)
+    if (shareTrigger !== null) {
+      lastProfileTrigger = null
+      lastTrigger = {
+        trigger: shareTrigger,
+        article: owningArticleOfTrigger(shareTrigger),
+        at: Date.now(),
       }
       return
     }
-    lastTrigger = {
-      trigger,
-      article: owningArticleOfTrigger(trigger),
-      at: Date.now(),
+    const profileTrigger = isProfileMoreTriggerElement(target)
+    if (profileTrigger !== null) {
+      lastTrigger = null
+      lastProfileTrigger = {
+        trigger: profileTrigger,
+        at: Date.now(),
+      }
+      return
+    }
+    // Clear stale trigger context when user clicks elsewhere (outside the menu itself).
+    if (event.type === 'click' && target.closest(MENU_SELECTOR) === null) {
+      lastTrigger = null
+      lastProfileTrigger = null
+    }
+  }
+
+  const handleSaveProfile = async (menu: HTMLElement): Promise<void> => {
+    const copy = shareMenuCopy(detectShareMenuLocale(doc))
+    // Extract before Escape closes the popup so Base UI / React unmounting cannot drop @handle items.
+    const payload = extractProfileForMoreMenu(menu, doc.location?.href ?? '')
+    lastProfileTrigger = null
+    lastTrigger = null
+    closeShareMenu(menu, doc)
+
+    if (payload === null) {
+      if (!disposed) showToast(doc, copy.noAccount)
+      return
+    }
+    const key = payload.url.toLowerCase()
+    if (inFlightUrls.has(key)) return
+    inFlightUrls.add(key)
+
+    let savingTimer: number | null = null
+    if (win !== null) {
+      savingTimer = win.setTimeout(() => {
+        savingTimer = null
+        if (!disposed) showToast(doc, copy.accountSaving)
+      }, SAVING_TOAST_DELAY_MS)
+      toastTimers.add(savingTimer)
+    }
+
+    try {
+      const outcome = await sendXProfileToAccountMonitor(payload)
+      if (savingTimer !== null && win !== null) {
+        win.clearTimeout(savingTimer)
+        toastTimers.delete(savingTimer)
+        savingTimer = null
+      }
+      if (!disposed) showToast(doc, outcomeToastText(outcome, copy))
+    } finally {
+      if (savingTimer !== null && win !== null) {
+        win.clearTimeout(savingTimer)
+        toastTimers.delete(savingTimer)
+      }
+      inFlightUrls.delete(key)
     }
   }
 
@@ -90,6 +146,7 @@ export function initTwitterShareMenu(doc: Document = document): ShareMenuHandle 
     const copy = shareMenuCopy(detectShareMenuLocale(doc))
     const article = resolveOwningTweetFromMenu(menu, lastTrigger, doc)
     lastTrigger = null
+    lastProfileTrigger = null
     closeShareMenu(menu, doc)
 
     if (article === null) {
@@ -131,11 +188,14 @@ export function initTwitterShareMenu(doc: Document = document): ShareMenuHandle 
   }
 
   const inspectMenu = (menu: HTMLElement): void => {
-    if (!isTweetShareMenu(menu, lastTrigger, doc)) return
+    const kind = classifyXMenu(menu, lastTrigger, lastProfileTrigger, doc)
+    if (kind === null) return
     const copy = shareMenuCopy(detectShareMenuLocale(doc))
     injectShareMenuItem(menu, {
       label: copy.menuLabel,
-      onSelect: () => { void handleSave(menu) },
+      onSelect: () => {
+        void (kind === 'profile-more' ? handleSaveProfile(menu) : handleSave(menu))
+      },
     })
   }
 

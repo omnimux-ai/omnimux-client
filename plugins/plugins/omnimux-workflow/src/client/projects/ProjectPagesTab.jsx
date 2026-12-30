@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Button, IconButton, IconEditOutline16, IconLoadingOutline16, IconTrashOutline16 } from 'dsh-ui-kit'
-import { ProjectCover } from './ProjectCover.jsx'
+import { PageCardCover } from './ProjectCover.jsx'
+import { injectFolderStyles } from './folderStyles.js'
 
 function formatPageDate(value) {
   if (!value) return '-'
@@ -48,6 +49,8 @@ function ProjectPageCard({ page, active, busy = false, onOpenPage, onRenamePage,
       <div className="omnimux-page-card-cover">
         <Button
           variant="ghost"
+          shape="default"
+          staticScale
           className="omnimux-page-open"
           aria-label={`${t?.('projects.open') || '打开'} ${page.title}`}
           disabled={busy}
@@ -56,7 +59,7 @@ function ProjectPageCard({ page, active, busy = false, onOpenPage, onRenamePage,
             requestOpen()
           }}
         >
-          <ProjectCover cover={page.cover} />
+          <PageCardCover cover={page.cover} />
         </Button>
       </div>
 
@@ -159,6 +162,9 @@ export function ProjectPagesTab({
   onDeletePage,
   t,
 }) {
+  useEffect(() => {
+    injectFolderStyles()
+  }, [])
   const hasPages = Array.isArray(pages) && pages.length > 0
   if (loading && !hasPages) {
     return (
@@ -166,7 +172,11 @@ export function ProjectPagesTab({
         <div className="omnimux-pages-grid">
           {Array.from({ length: 4 }, (_, index) => (
             <div key={index} className="omnimux-page-card omnimux-page-card--skeleton" aria-hidden="true">
-              <div className="omnimux-page-card-cover omnimux-skeleton-block" />
+              <div className="omnimux-page-card-cover">
+                <div className="omnimux-page-cover omnimux-page-cover--loading">
+                  <div className="omnimux-page-cover-tile omnimux-skeleton-block" />
+                </div>
+              </div>
               <div className="omnimux-page-card-info">
                 <div className="omnimux-skeleton-line omnimux-skeleton-line--title" />
                 <div className="omnimux-skeleton-line omnimux-skeleton-line--meta" />

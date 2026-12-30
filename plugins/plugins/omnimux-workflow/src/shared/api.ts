@@ -184,6 +184,9 @@ export const WORKFLOW_API_ROUTES = {
   /** PATCH/DELETE: one project page associated with a canvas workspace. */
   workspaceProjectPageItem: (workspaceId: string, pageId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/project-pages/${pageId}`,
+  /** GET/PUT: per-session active canvas page binding. */
+  sessionCanvasPage: (sessionId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/sessions/${sessionId}/canvas-page`,
 } as const;
 
 /** GET /api/manifest response. */

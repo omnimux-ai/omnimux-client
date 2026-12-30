@@ -429,6 +429,13 @@ describe('auth http dispatcher', () => {
           callback({ sessionQuery: sessionQuerySentinel })
           return
         }
+        if (deps[0] === 'actionCards') {
+          assert.ok(
+            deps.length === 1 || (deps.length === 2 && deps[1] === 'skills'),
+            `unexpected actionCards inject deps: ${JSON.stringify(deps)}`,
+          )
+          return
+        }
         if (deps[0] === 'llm') {
           assert.deepEqual(deps, ['llm', 'settings'])
           return

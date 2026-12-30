@@ -29,6 +29,7 @@ import {
   errorBody,
   readString,
   readBoolean,
+  readUiContextWorkspaceId,
   resolveWorkspace,
   withWorkspace,
   waitForTerminal,
@@ -40,7 +41,7 @@ import { sessionToWorkspaceId } from '../../shared/sessionWorkspaceId.ts';
 import type { CanvasWorkspaceSnapshot, WorkspaceSummary } from '../../shared/canvasTypes.ts';
 
 export function createWorkflowListTool(deps: WorkflowAgentDeps): AgentToolSpec {
-  const { store, executionManager, projectStore, resolveSessionWorkspaceDir } = deps;
+  const { store, executionManager, projectStore, sessionPageStore, getActiveView, resolveSessionWorkspaceDir } = deps;
   return {
     name: 'workflow_list',
     description:
@@ -58,35 +59,78 @@ export function createWorkflowListTool(deps: WorkflowAgentDeps): AgentToolSpec {
       if (!workspaceDir && sessionContext.sessionId && resolveSessionWorkspaceDir) {
         try {
           workspaceDir = resolveSessionWorkspaceDir(sessionContext.sessionId);
-        } catch {
-          // ignore
+        } catch (err) {
+          console.debug('[omnimux-workflow] resolveSessionWorkspaceDir failed:', err instanceof Error ? err.message : String(err));
         }
       }
 
-      let workspaces: WorkspaceSummary[] = [];
+      let workspaces: Array<WorkspaceSummary & {
+        pageId?: string;
+        isCurrentSession?: boolean;
+        otherSessionIds?: string[];
+        otherSessionCount?: number;
+      }> = [];
+      let projectMeta: { id: string; title: string } | undefined;
+      let currentSessionPage: { pageId: string; title: string; workspaceId: string; source: string } | undefined;
 
       if (projectStore && workspaceDir) {
         const project = projectStore.findByRoot(workspaceDir);
         if (project) {
-          const projectCanvasIds = new Set(
-            (project.pages || []).map((p) => p.canvasWorkspaceId).filter(Boolean),
-          );
+          projectMeta = { id: project.id, title: project.title };
+          const pages = project.pages || [];
+          const pageByCanvas = new Map(pages.map((p) => [p.canvasWorkspaceId, p]));
+          const projectCanvasIds = new Set(pageByCanvas.keys());
+
+          const bound = sessionPageStore?.resolveForProject(sessionContext.sessionId, project);
+          let currentPage = bound?.source === 'session' ? bound.page : null;
+          let currentSource = bound?.source === 'session' ? 'session-binding' : 'project-default';
+          if (!currentPage) {
+            const fromUi = readUiContextWorkspaceId(getActiveView, sessionContext.sessionId);
+            if (fromUi && pageByCanvas.has(fromUi)) {
+              currentPage = pageByCanvas.get(fromUi) ?? null;
+              currentSource = 'ui-context';
+            }
+          }
+          if (!currentPage) {
+            currentPage = pages.find((p) => p.id === project.activePageId) ?? pages[0] ?? null;
+          }
+          if (currentPage) {
+            currentSessionPage = {
+              pageId: currentPage.id,
+              title: currentPage.title,
+              workspaceId: currentPage.canvasWorkspaceId,
+              source: currentSource,
+            };
+          }
+
           const allWorkspaces = store.list();
-          workspaces = allWorkspaces.filter((w) => projectCanvasIds.has(w.id));
-          const foundIds = new Set(workspaces.map((w) => w.id));
-          for (const page of project.pages || []) {
-            if (page.canvasWorkspaceId && !foundIds.has(page.canvasWorkspaceId)) {
-              workspaces.push({
+          const byId = new Map(allWorkspaces.map((w) => [w.id, w]));
+          workspaces = pages
+            .filter((page) => Boolean(page.canvasWorkspaceId) && projectCanvasIds.has(page.canvasWorkspaceId))
+            .map((page) => {
+              const row = byId.get(page.canvasWorkspaceId) ?? {
                 id: page.canvasWorkspaceId,
                 name: page.title || '创作页',
                 version: 0,
                 nodeCount: 0,
                 updatedAt: page.updatedAt || page.createdAt || new Date().toISOString(),
-              });
-            }
-          }
+              };
+              const otherSessionIds = sessionPageStore
+                ? sessionPageStore
+                  .listSessionsForCanvas(page.canvasWorkspaceId, { excludeSessionId: sessionContext.sessionId })
+                  .map((b) => b.sessionId)
+                : [];
+              return {
+                ...row,
+                pageId: page.id,
+                isCurrentSession: currentPage?.canvasWorkspaceId === page.canvasWorkspaceId,
+                otherSessionIds,
+                otherSessionCount: otherSessionIds.length,
+              };
+            });
         } else if (sessionContext.sessionId) {
-          const defWsId = sessionToWorkspaceId(sessionContext.sessionId);
+          const boundCanvasId = sessionPageStore?.get(sessionContext.sessionId)?.canvasWorkspaceId;
+          const defWsId = boundCanvasId || sessionToWorkspaceId(sessionContext.sessionId);
           if (defWsId) {
             workspaces = store.list().filter((w) => w.id === defWsId);
           }
@@ -95,13 +139,16 @@ export function createWorkflowListTool(deps: WorkflowAgentDeps): AgentToolSpec {
         workspaces = store.list();
       }
 
+      const payload: Record<string, unknown> = { workspaces };
+      if (projectMeta) payload.project = projectMeta;
+      if (currentSessionPage) payload.currentSessionPage = currentSessionPage;
       if (!readBoolean(args, 'include_executions')) {
-        return { workspaces };
+        return payload;
       }
       const executions = executionManager
         .listExecutions()
         .slice(0, LIST_EXECUTIONS_LIMIT);
-      return { workspaces, executions };
+      return { ...payload, executions };
     },
   };
 }
@@ -187,7 +234,7 @@ export function createWorkflowRunTool(deps: WorkflowAgentDeps): AgentToolSpec {
       },
     }),
     output: jsonOut,
-    async execute(args) {
+    async execute(args, exec?: unknown) {
       const workspaceId = readString(args, 'workspace_id');
       const workspaceName = readString(args, 'workspace_name');
       const existingId = readString(args, 'execution_id');
@@ -229,7 +276,14 @@ export function createWorkflowRunTool(deps: WorkflowAgentDeps): AgentToolSpec {
         }
         requestedMaxParallel = args.max_parallel;
       }
-      const resolved = resolveWorkspace(store, workspaceId, workspaceName, { getActiveView });
+      const sessionContext = extractSessionContext(exec);
+      const resolved = resolveWorkspace(store, workspaceId, workspaceName, {
+        getActiveView,
+        projectStore: deps.projectStore,
+        sessionPageStore: deps.sessionPageStore,
+        resolveSessionWorkspaceDir: deps.resolveSessionWorkspaceDir,
+        sessionContext,
+      });
       if ('error' in resolved) return resolved;
       const workspace = resolved.snapshot;
 
@@ -415,12 +469,19 @@ export function createWorkflowSnapshotTool(deps: WorkflowAgentDeps): AgentToolSp
       },
     }),
     output: jsonOut,
-    async execute(args) {
+    async execute(args, exec?: unknown) {
+      const sessionContext = extractSessionContext(exec);
       const resolved = resolveWorkspace(
         store,
         readString(args, 'workspace_id'),
         readString(args, 'workspace_name'),
-        { getActiveView },
+        {
+          getActiveView,
+          projectStore: deps.projectStore,
+          sessionPageStore: deps.sessionPageStore,
+          resolveSessionWorkspaceDir: deps.resolveSessionWorkspaceDir,
+          sessionContext,
+        },
       );
       if ('error' in resolved) return resolved;
       const workspaceId = resolved.snapshot.id;

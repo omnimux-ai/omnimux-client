@@ -64,6 +64,6 @@ describe('CanvasPageHeader Component', () => {
   });
 
   it('supports selecting and activating existing pages', () => {
-    assert.match(source, /setActiveProjectPage\(workspaceId,\s*page\.id\)/);
+    assert.match(source, /setActiveProjectPage\(workspaceId,\s*page\.id,\s*sessionId\)/);
   });
 });

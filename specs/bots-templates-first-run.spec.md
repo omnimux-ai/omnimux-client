@@ -153,3 +153,13 @@
 - 推翻条件：合成 kickoff 回合结束后提前清零 `firstRun`，或动态首轮规则污染静态 `systemPrompt.section` 导致跨 Bot 前缀变化，或破坏既有侧边栏 `+` 菜单与无 `firstRun` 单测契约。
 - 最小实验：通过 `templates.test.js` 校验 8 套模板数据与拼装输出，通过 `first-run.test.js` 验证合成 kickoff 与用户首回合的状态机迁移，通过 `sidebar-1to1-align.e2e.test.js` 与真实 Chromium 验证双主题与 `390px` 窄屏表现。
 - 原创与许可证声明：全部代码、8 套中文场景模板文案与交互演示为本仓原创实现，未复制第三方源码或视觉资产。
+
+## 回归验证
+
+### 宿主系统提醒消息不得提前结束首轮引导
+
+- 输入范围：来自开发版真实会话日志的 DSH 0.4.0-rc.1 首轮开场回合事件序列，包含 `omnimux-bots-own-memory`、`omnimux-bots`（`role: 'kickoff'`）、`agent-instructions`、`runtime-context`、`skill-catalog`、缺失 `source` 字段的系统提醒消息、匹配 `kickoffRequestId` 的 `user` 来源消息，以及后续真实的 `user` 或 `retry` 来源用户消息。
+- 性质：首轮退出跟踪器仅将 `source.kind` 为 `user` 或 `retry` 且不匹配当前 `firstRunKickoff.requestId` 的消息计为用户首回合输入；任何宿主注入或开场回合消息完成时必须保持 `firstRun: true`，用户首个正常回合完成后才置为 `false`。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/first-run.test.js`
+- 撤回后失败：在修复前的黑名单实现下运行 `node --test plugins/plugins/omnimux-bots/src/host/first-run.test.js`，`first-run tracker allows only user/retry sources and ignores DSH 0.4.0-rc.1 system-reminder user/message events` 在开场回合结束处断言 `completed` 为 `[]` 失败（实际返回 `['bot-dsh-v4']`）。
+- 恢复后通过：改用 `user`/`retry` 白名单实现后同一命令 9/9 通过（含 35/35 关联回归全部通过），退出码为 0。

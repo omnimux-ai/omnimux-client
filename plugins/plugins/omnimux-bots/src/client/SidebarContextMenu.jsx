@@ -56,8 +56,12 @@ export function SidebarContextMenu({
   sections = [],
   readOnly = false,
   canDeleteGroup = true,
+  canRenameGroup = true,
   canRemoveMain = true,
   onClose,
+  onRenameBot,
+  onRenameGroup,
+  onHideBots,
   onTogglePin,
   onMoveBotToSection,
   onMoveGroupToSection,
@@ -203,7 +207,11 @@ export function SidebarContextMenu({
 
   const menuLabel = menu.kind === 'bot'
     ? (menu.bot?.name || t('bots'))
-    : (menu.kind === 'group' ? (menu.room?.name || t('createGroup')) : (menu.section?.name || t('createSection')))
+    : menu.kind === 'group'
+      ? (menu.room?.name || t('createGroup'))
+      : menu.kind === 'botsSection'
+        ? t('sidebarTitle')
+        : (menu.section?.name || t('createSection'))
 
   return createPortalSafe(
     <>
@@ -215,8 +223,39 @@ export function SidebarContextMenu({
         style={menuStyle}
         onKeyDown={handleMenuKeyDown}
       >
+        {menu.kind === 'botsSection' && (
+          <Button
+            size="sm"
+            variant="ghost"
+            role="menuitem"
+            className="omx-bot-ctx-item"
+            onClick={() => {
+              onHideBots?.()
+              closeAndRestore(false)
+            }}
+          >
+            <span>{t('hideBotsSection')}</span>
+          </Button>
+        )}
+
         {menu.kind === 'bot' && menu.bot && (
           <>
+            <Button
+              size="sm"
+              variant="ghost"
+              role="menuitem"
+              className="omx-bot-ctx-item"
+              disabled={readOnly}
+              onMouseEnter={() => setSubmenuOpen(false)}
+              onClick={() => {
+                onRenameBot?.(menu.bot)
+                closeAndRestore(false)
+              }}
+            >
+              <span>{t('renameEntry')}</span>
+              <span className="omx-bot-ctx-kbd">F2</span>
+            </Button>
+
             <Button
               size="sm"
               variant="ghost"
@@ -340,6 +379,22 @@ export function SidebarContextMenu({
 
         {menu.kind === 'group' && menu.room && (
           <>
+            <Button
+              size="sm"
+              variant="ghost"
+              role="menuitem"
+              className="omx-bot-ctx-item"
+              disabled={readOnly || !canRenameGroup}
+              onMouseEnter={() => setSubmenuOpen(false)}
+              onClick={() => {
+                onRenameGroup?.(menu.room)
+                closeAndRestore(false)
+              }}
+            >
+              <span>{t('renameEntry')}</span>
+              <span className="omx-bot-ctx-kbd">F2</span>
+            </Button>
+
             <Button
               ref={moveTriggerRef}
               size="sm"

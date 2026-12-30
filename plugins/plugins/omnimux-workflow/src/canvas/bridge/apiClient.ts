@@ -585,6 +585,7 @@ export interface ProjectPageDto {
   canvasWorkspaceId?: string;
   createdAt: string;
   updatedAt?: string;
+  otherSessionCount?: number;
 }
 
 export interface ProjectPagesResponse {
@@ -594,27 +595,38 @@ export interface ProjectPagesResponse {
   pages: ProjectPageDto[];
 }
 
-export function fetchProjectPages(workspaceId: string): Promise<ApiResult<ProjectPagesResponse>> {
-  return request<ProjectPagesResponse>(WORKFLOW_API_ROUTES.workspaceProjectPages(encodeURIComponent(workspaceId)));
+export function fetchProjectPages(workspaceId: string, sessionId?: string): Promise<ApiResult<ProjectPagesResponse>> {
+  const sid = typeof sessionId === 'string' && sessionId.trim() && sessionId.trim() !== 'default'
+    ? `?sessionId=${encodeURIComponent(sessionId.trim())}`
+    : '';
+  return request<ProjectPagesResponse>(`${WORKFLOW_API_ROUTES.workspaceProjectPages(encodeURIComponent(workspaceId))}${sid}`);
 }
 
 export function createProjectPage(
   workspaceId: string,
   title?: string,
-): Promise<ApiResult<{ page: ProjectPageDto; workspace: CanvasWorkspaceSnapshot }>> {
-  return request<{ page: ProjectPageDto; workspace: CanvasWorkspaceSnapshot }>(
+  sessionId?: string,
+): Promise<ApiResult<{ page: ProjectPageDto; workspace: CanvasWorkspaceSnapshot; pages?: ProjectPageDto[] }>> {
+  const sid = typeof sessionId === 'string' && sessionId.trim() && sessionId.trim() !== 'default'
+    ? sessionId.trim()
+    : undefined;
+  return request<{ page: ProjectPageDto; workspace: CanvasWorkspaceSnapshot; pages?: ProjectPageDto[] }>(
     WORKFLOW_API_ROUTES.workspaceProjectPages(encodeURIComponent(workspaceId)),
-    { method: 'POST', body: { title } },
+    { method: 'POST', body: { title, ...(sid ? { sessionId: sid } : {}) } },
   );
 }
 
 export function setActiveProjectPage(
   workspaceId: string,
   pageId: string,
+  sessionId?: string,
 ): Promise<ApiResult<{ ok: boolean; activePage?: ProjectPageDto; canvasWorkspaceId: string }>> {
+  const sid = typeof sessionId === 'string' && sessionId.trim() && sessionId.trim() !== 'default'
+    ? sessionId.trim()
+    : undefined;
   return request<{ ok: boolean; activePage?: ProjectPageDto; canvasWorkspaceId: string }>(
     WORKFLOW_API_ROUTES.workspaceProjectPageItem(encodeURIComponent(workspaceId), encodeURIComponent(pageId)),
-    { method: 'PATCH', body: { active: true } },
+    { method: 'PATCH', body: { active: true, ...(sid ? { sessionId: sid } : {}) } },
   );
 }
 

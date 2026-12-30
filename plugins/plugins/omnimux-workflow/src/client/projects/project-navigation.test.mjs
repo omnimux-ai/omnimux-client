@@ -70,6 +70,34 @@ test('registers a missing workspace before creating a session', async () => {
   assert.equal(created.length, 1)
 })
 
+test('openPage binds the target session via Host session-page API without mutating project.activePageId', async () => {
+  const opened = []
+  const boundCalls = []
+  const store = services({
+    workspaces: [{ workspaceId: 'w1', path: '/work/a', title: 'A', sessionIds: ['s1'] }],
+    sessions: [{ id: 's1', cwd: '/work/a', updatedAt: 1, blank: false }],
+  })
+  const navigation = createProjectNavigation({
+    ...store,
+    bindSessionPage: async (sessionId, payload) => {
+      boundCalls.push({ sessionId, payload })
+      return { ok: true, status: 200, body: { ok: true } }
+    },
+    activateCanvas: async (_ctx, opts) => { opened.push(opts); return true },
+  })
+  const project = {
+    id: 'p1', title: '项目', path: '/work/a', activePageId: 'page1',
+    pages: [{ id: 'page1', canvasWorkspaceId: 'ws_1' }, { id: 'page2', canvasWorkspaceId: 'ws_2' }],
+  }
+  const result = await navigation.openPage(project, project.pages[1])
+  assert.equal(result.ok, true)
+  assert.equal(boundCalls.length, 1)
+  assert.equal(boundCalls[0].sessionId, 's1')
+  assert.equal(boundCalls[0].payload.pageId, 'page2')
+  assert.equal(boundCalls[0].payload.canvasWorkspaceId, 'ws_2')
+  assert.equal(opened[0].canvasWorkspaceId, 'ws_2')
+})
+
 test('missing path fails visibly and never creates an ungrouped session', async () => {
   const created = []
   const store = services({ createSession: async () => { created.push('session'); return 'bad' } })

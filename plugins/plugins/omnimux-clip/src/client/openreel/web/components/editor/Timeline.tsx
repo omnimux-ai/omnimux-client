@@ -53,6 +53,7 @@ import { useProjectStore } from "../../stores/project-store";
 import { useTimelineStore, ZOOM_PRESETS } from "../../stores/timeline-store";
 import { useCompactEditor } from "../../hooks/useCompactEditor";
 import { usePhoneEditor } from "../../hooks/usePhoneEditor";
+import { useClipUiMode } from "../../../../simple-mode/uiModeStore.js";
 import { usePhoneTimeline } from "./mobile/usePhoneTimeline";
 import { phoneTrackLayout, phoneKeyframesHeight, phoneDecorationScroll } from "./mobile/mobile-timeline-layout";
 import "./mobile/mobile-timeline.css";
@@ -164,7 +165,8 @@ export const Timeline: React.FC<{ onOpenMedia?: () => void }> = ({ onOpenMedia }
   const clipT = useClipT();
   const compact = useCompactEditor();
   const phone = usePhoneEditor();
-  const headerWidth = phone ? 0 : compact ? 108 : 169;
+  const { mode: uiMode } = useClipUiMode();
+  const headerWidth = phone ? 0 : compact ? 132 : uiMode === "pro" ? 180 : 144;
   const containerRef = useRef<HTMLDivElement>(null);
   const tracksRef = useRef<HTMLDivElement>(null);
   const trackHeadersRef = useRef<HTMLDivElement>(null);

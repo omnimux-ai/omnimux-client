@@ -455,8 +455,7 @@ it('skips a required unused-feature package, records why, and still seals a reso
   const { root, desktop } = workspace()
   const modules = join(desktop, 'node_modules')
   const manifest = JSON.parse(readFileSync(join(desktop, 'package.json'), 'utf8')) as { dependencies: Record<string, string> }
-  // The shape the real tree has: the shell and the official runtime both require Office and voice packages
-  // whose cordis rows the Next profile disables, and the Office skill pulls the LibreOffice runtime.
+  // Office packages are now shipped, while voice input and `@dataiku/uv` remain excluded.
   manifest.dependencies['@deepseek-ai/dsh-skill-office'] = '*'
   manifest.dependencies['@deepseek-ai/dsh-experimental-voice-input-bundle'] = '*'
   writeFileSync(join(desktop, 'package.json'), JSON.stringify(manifest))
@@ -469,7 +468,10 @@ it('skips a required unused-feature package, records why, and still seals a reso
   const peer = JSON.parse(readFileSync(peerManifest, 'utf8')) as Record<string, unknown>
   writeFileSync(peerManifest, JSON.stringify({ ...peer, dependencies: { '@deepseek-ai/dsh-skill-office': '*', 'bridge-user': '*' } }))
   const names = collectProductionClosure(desktop, target).map(pkg => pkg.name)
-  for (const name of ['@deepseek-ai/dsh-skill-office', '@deepseek-ai/libreoffice-kit', '@deepseek-ai/dsh-experimental-voice-input-bundle', '@dataiku/uv']) {
+  for (const name of ['@deepseek-ai/dsh-skill-office', '@deepseek-ai/libreoffice-kit']) {
+    expect(names, name).toContain(name)
+  }
+  for (const name of ['@deepseek-ai/dsh-experimental-voice-input-bundle', '@dataiku/uv']) {
     expect(names, name).not.toContain(name)
   }
   expect(names).toContain('bridge-user')
@@ -478,19 +480,18 @@ it('skips a required unused-feature package, records why, and still seals a reso
   expect(skipped).toEqual([
     { name: '@dataiku/uv', requiredBy: ['bridge-user'], reason: 'Python runtime for the unshipped Agents Anywhere bridge' },
     { name: '@deepseek-ai/dsh-experimental-voice-input-bundle', requiredBy: ['dsh-desktop-next'], reason: 'Voice input is not shipped' },
-    { name: '@deepseek-ai/dsh-skill-office', requiredBy: ['dsh-desktop-next', 'peer-user'], reason: 'Office skill is not shipped' },
   ])
   const output = join(root, 'payload')
   const log: string[] = []
   const descriptor = await preparePayload({ desktopRoot: desktop, output, target, electronVersion: '44.0.0', log: message => log.push(message) })
-  expect(existsSync(join(output, 'node_modules', '@deepseek-ai', 'dsh-skill-office'))).toBe(false)
-  expect(existsSync(join(output, 'node_modules', '@deepseek-ai', 'libreoffice-kit'))).toBe(false)
+  expect(existsSync(join(output, 'node_modules', '@deepseek-ai', 'dsh-skill-office'))).toBe(true)
+  expect(existsSync(join(output, 'node_modules', '@deepseek-ai', 'libreoffice-kit'))).toBe(true)
   expect(existsSync(join(output, 'node_modules', '@dataiku', 'uv'))).toBe(false)
   // The packaged manifest drops skipped unused-feature packages so PluginManager never surfaces them as missing/problem.
   const preparedManifest = JSON.parse(readFileSync(join(output, 'package.json'), 'utf8')) as {
     dependencies?: Record<string, string>
   }
-  expect(preparedManifest.dependencies?.['@deepseek-ai/dsh-skill-office']).toBeUndefined()
+  expect(preparedManifest.dependencies?.['@deepseek-ai/dsh-skill-office']).toBe('*')
   expect(preparedManifest.dependencies?.['@deepseek-ai/dsh-experimental-voice-input-bundle']).toBeUndefined()
   // The source manifest remains untouched for development checks and audit reporting.
   const sourceManifest = JSON.parse(readFileSync(join(desktop, 'package.json'), 'utf8')) as {
@@ -498,11 +499,10 @@ it('skips a required unused-feature package, records why, and still seals a reso
   }
   expect(sourceManifest.dependencies?.['@deepseek-ai/dsh-experimental-voice-input-bundle']).toBe('*')
   // A shared package the payload does not carry cannot be recorded, and the dependency check accepts the deliberate gap.
-  expect(descriptor.sharedPackages.map(entry => entry.name)).not.toContain('@deepseek-ai/dsh-skill-office')
+  expect(descriptor.sharedPackages.map(entry => entry.name)).toContain('@deepseek-ai/dsh-skill-office')
   expect(descriptor.sharedPackages.map(entry => entry.name)).not.toContain('@deepseek-ai/dsh-experimental-voice-input-bundle')
   expect(() => verifyNextPayload(physicalPayload(output))).not.toThrow()
   expect(log).toEqual(expect.arrayContaining([
-    'Skipped unused feature @deepseek-ai/dsh-skill-office (required by dsh-desktop-next, peer-user): Office skill is not shipped',
     'Skipped unused feature @dataiku/uv (required by bridge-user): Python runtime for the unshipped Agents Anywhere bridge',
   ]))
   // The record survives the run beside the sealed payload, so the omission is auditable after packaging.

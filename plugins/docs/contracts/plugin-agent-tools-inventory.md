@@ -120,8 +120,8 @@ superseded_by: null
 | 抓取网页并解析 Markdown | 灵感/知识库采集 | `omnimux_page_fetch` | L2 | `Implemented` | 否 |
 | 统一多模型文本与结构化生成 | 文本节点与大模型中继 | `omnimux_text_complete` | L2 | `Implemented` | 否 |
 | TypeSafe Jev 结构化决策与量化评估 | 智能体决策路由器与评估门禁 | `omnimux_jev_decision` | L2 | `Implemented` | 否 |
-| 读取右侧工作台的 Tab、视图和选中项 | 右侧工作台视口 | `workbench_get_active_view` | L2 | `Implemented` | 否 |
-| 打开或切换右侧工作台 Tab | 左栏 / Tab 条 / 对话内「打开」 | `workbench_open_tab` | L1 | `Implemented` | 否（受工作台设置、配额及撤销约束） |
+| 读取当前会话对应的右侧工作台 Tab、视图和选中项 | 右侧工作台视口（按会话隔离） | `workbench_get_active_view` | L2 | `Implemented` | 否 |
+| 打开或切换当前会话右侧工作台 Tab（后台会话静默排队，不抢占前台焦点） | 左栏 / Tab 条 / 对话内「打开」 | `workbench_open_tab` | L1 | `Implemented` | 否（受工作台设置、配额及撤销约束） |
 | 发起带视觉参考预览与商品/资产/本地素材挂载的创作提问确认卡 | 对话底部提问确认卡 / `POST /omnimux/creative-briefs/:id/resolve` | `omnimux_ask_creative_brief` | L1 | `Implemented` | 否 |
 | 按需激活指定 OmniMux 领域工具组，保持基础对话精简 | 中枢 `omni-agent` 动态域协调器 | `omnimux_activate_tools` | L1 | `Implemented` | 否 |
 
@@ -204,10 +204,11 @@ superseded_by: null
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 项目会话列出当前项目的创作页画布，有项目库和工作目录但未匹配项目时按会话查找，否则列出全部工作区。工具可用 `include_executions` 附带 Host 全局最近 5 条执行概览，不按当前项目过滤 | `GET /omnimux-workflow/api/workspaces` 列出全部工作区，不含执行记录 | `workflow_list` | L1 | `Implemented` | 否 |
+| 项目会话列出当前项目的创作页画布并标注当前会话绑定与其他会话软占用（`otherSessionIds` / `otherSessionCount`），有项目库和工作目录但未匹配项目时按会话查找，否则列出全部工作区。工具可用 `include_executions` 附带 Host 全局最近 5 条执行概览，不按当前项目过滤 | `GET /omnimux-workflow/api/workspaces` 列出全部工作区，不含执行记录 | `workflow_list` | L1 | `Implemented` | 否 |
+| 按会话独立管理项目创作页（`list` / `current` / `switch` / `create` / `rename`），暴露软占用信息（`otherSessionIds` / `otherSessionCount`），仅写入宿主会话绑定并在后台静默排队开画布，不覆写项目共享默认页 | `GET/PUT /omnimux-workflow/api/sessions/:sessionId/canvas-page`、`GET/POST /omnimux-workflow/api/workspaces/:id/project-pages`、`PATCH /omnimux-workflow/api/workspaces/:id/project-pages/:pageId` | `workflow_page` | L1 | `Implemented` | 否 |
 | 执行工作区或指定节点，使用与界面相同的[线路检查](canvas-generation.md#执行和恢复)。已受理任务按原标识恢复。用 `execution_id` 查询或等待已有执行；支持传入 `max_parallel`（1 到 16 整数，默认随工作区默认 4）覆盖单次运行并行度，以及 `dry_run`、`max_points`、`allow_unknown_cost` 做生前子图预算估算与拦截；就绪拒绝、终态失败与 `nodes[]` 摘要携带可选结构化 `errorDetail`（含 `model`/`group`/`operation`/`supportedOperations`/`suggestedGroups`/`pricing`） | 顶部「运行」及节点生成按钮 / `POST /workspaces/:id/executions` | `workflow_run` | L1 | `Implemented` | 否 |
 | 获取画布快照。用 `node_id` 查询指定节点及其分组生成选项；用 `include_diagnostics: true` 执行零 LLM 确定性图诊断 | 画布加载与节点配置 | `workflow_snapshot` | L1 | `Implemented` | 否 |
-| 创建新工作区与画布；支持可选 `max_parallel`（1 到 16 整数，默认 4）初始化执行并发度 | 新建工作区按钮 | `workflow_create` | L1 | `Implemented` | 否 |
+| 创建新工作区与画布；支持可选 `max_parallel`（1 到 16 整数，默认 4）、`bind`（默认仅绑定当前会话）与 `open_canvas` | 新建工作区按钮 | `workflow_create` | L1 | `Implemented` | 否 |
 | 向画布添加物料/AI生成节点（支持通过 `source` 导入本地路径/URL/`assetId`/`fileId` 媒体并校验非文本 `content`） | 左侧物料库拖拽入画布 | `workflow_node_add` | L1 | `Implemented` | 否 |
 | 更新指定节点的参数与配置。线路分组的选择、默认值及参数校验遵循[画布生成契约](canvas-generation.md#选择和素材)。图片节点的生成方式由参考图绑定派生，不在 patch 中单独选择。支持 `patch.set_media`（将空/生成/导入媒体节点原地导入或替换为本地路径/URL/`assetId`/`fileId`）与 `patch.relink`（恢复断链或重链既有媒体节点），同时拒绝非文本节点误传 `patch.content`；可用 `patch.swap_reference_images` 交换有序参考图卡槽的起始图 | 节点右侧属性面板、导入/替换/重新链接与参考图卡槽的起始图设置 | `workflow_node_update` | L1 | `Implemented` | 否 |
 | 移除画布上的指定节点及其相连边 | 节点选中按 Delete 键 | `workflow_node_remove` | L1 | `Implemented` | 否（可撤销画布编辑） |
@@ -392,14 +393,14 @@ superseded_by: null
 | 保存协作任务的反问答复，按目标工单实际状态返回执行中、排队、待核验、失败或仍在等待等反馈 | 调度视图 → 回复追问 / `coordination.sqlite` | `omnimux_bot_answer_work` | L1 | `Implemented` | 否 |
 | 取消正在执行或等待中的协作委派链并在必要时通知等待方 | 调度视图 → 取消协作 / `POST /omnimux/bots/works/:workId/cancel` | `omnimux_bot_cancel_work` | L1 | `Implemented` | 否 |
 | 向团队成员投递零唤醒静默便签（仅在目标下次真实唤醒首步附带） | 调度视图 → 静默便签 / `coordination.sqlite` | `omnimux_bot_note` | L1 | `Implemented` | 否 |
-| 列出团队全部 Bot（隐私 Bot 对他人脱敏占位）、实时状态、分组与可见群聊 | Bots 列表 / `GET /omnimux/bots/state` | `omnimux_bot_list` | L2 | `Implemented` | 否 |
-| 仅主 Bot 可用：创建新 Bot（名称、角色、指令、可选模型/思考强度、剪影头像编码、目录与开场简报；省略头像时自动生成） | 新建 Bot / `POST /omnimux/bots/bots` | `omnimux_bot_create` | L1 | `Implemented` | 否 (外部目录走审批) |
-| 修改自身或（主 Bot）非隐私 Bot 的名称、角色、颜色、剪影头像、指令、模型、思考强度与目录 | Bot 设置与编辑 / `PATCH /omnimux/bots/bots/:id` | `omnimux_bot_update` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 列出团队全部 Bot（隐私 Bot 对他人脱敏占位）、实时状态、分组与可见群聊；指定 `bot` 时返回完整配置、所属群聊与未截断岗位指令 | Bots 列表 / `GET /omnimux/bots/state`、`GET /omnimux/bots/bots/:id` | `omnimux_bot_list` | L2 | `Implemented` | 否 |
+| 仅主 Bot 可用：创建新 Bot（名称、角色、指令、可选模型/思考强度、剪影头像编码、目录与开场简报；省略头像时自动生成）并返回已生效配置摘要 | 新建 Bot / `POST /omnimux/bots/bots` | `omnimux_bot_create` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 修改自身或（主 Bot）非隐私 Bot 的名称、角色、颜色、剪影头像、指令、模型、思考强度与目录并返回已生效配置摘要 | Bot 设置与编辑 / `PATCH /omnimux/bots/bots/:id` | `omnimux_bot_update` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 仅主 Bot 可用：立即中止目标非隐私 Bot 的运行回合或后台任务并静默记录原因 | 停止 Bot / `POST /omnimux/bots/bots/:id/stop` | `omnimux_bot_stop` | L1 | `Implemented` | 否 |
 | 查询可用于 Bot 的模型清单（含本地 CLI 引擎与思考强度档位） | 模型选择器 / `GET /omnimux/bots/models` | `omnimux_bot_list_models` | L2 | `Implemented` | 否 |
 | 仅主 Bot 可用：按精确 ID 删除一个空白侧栏分组（不移动或删除条目） | 侧栏分组清理 | `omnimux_bot_delete_section` | L1 | `Implemented` | 否 (仅删除空分组，不移动或删除条目) |
-| 仅主 Bot 可用：新建 2 至 12 名非隐私成员群聊，配置管理员、回复模式、公告与工作目录 | 新建群聊 / `POST /omnimux/bots/groups` | `omnimux_bot_group_create` | L1 | `Implemented` | 否 (外部目录走审批) |
-| 主 Bot 或群管理员可用：修改群聊名称、成员、管理员、回复策略与公告（目录与分组仅主 Bot 可改） | 群聊设置 / `PATCH /omnimux/bots/groups/:id` | `omnimux_bot_group_update` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 仅主 Bot 可用：新建 2 至 12 名非隐私成员群聊，配置管理员、回复模式、公告与工作目录并返回完整成员名映射与配置回执 | 新建群聊 / `POST /omnimux/bots/groups` | `omnimux_bot_group_create` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 主 Bot 或群管理员可用：修改群聊名称、成员、管理员、回复策略与公告（目录与分组仅主 Bot 可改）并返回完整成员名映射与配置回执 | 群聊设置 / `PATCH /omnimux/bots/groups/:id` | `omnimux_bot_group_update` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 仅主 Bot 可用：永久删除群聊并清理账本记录与进行中的成员回合 | 删除群聊确认框 / `DELETE /omnimux/bots/groups/:id` | `omnimux_bot_group_delete` | L1 | `Implemented` | 是 (`confirm: true`) |
 | 向群聊投递请求、邀请或只读通知，可传 `request_id` 复查同一次发送。请求模式可附 `report_back` 取得群结算回执 | 群聊输入框 / `POST /omnimux/bots/groups/:id/post`（可选 `requestId`） | `omnimux_bot_group_post` | L1 | `Implemented` | 否 |
 | 按消息序号、向上翻页游标或关键词查询群聊账本历史消息 | 群聊记录与检索 / `GET /omnimux/bots/groups/:id/rows` | `omnimux_bot_group_read` | L2 | `Implemented` | 否 |

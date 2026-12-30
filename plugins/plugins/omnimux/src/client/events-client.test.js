@@ -68,6 +68,35 @@ describe('EventsClient', () => {
     assert.equal(acks[1].applied, true)
   })
 
+  it('queues explicit background session RPC with reveal=false and skips auto-follow for background sessions', async () => {
+    const calls = []
+    const acks = []
+    const client = createEventsClient({
+      fetch: async (_url, { body }) => { acks.push(JSON.parse(body)); return { ok: true } },
+      getWorkbench: () => ({
+        getCurrentSessionId: () => 'sess-foreground',
+        open: async (opts) => { calls.push(opts); return true },
+        getUiContext: () => ({ sessionId: 'sess-foreground', surface: { tabId: 'omnimux-workflow:canvas', panelOpen: true } }),
+      }),
+    })
+
+    await client.notifyMessageForTests({
+      type: 'omnimux:workbench:rpc',
+      payload: { requestId: 'bg_auto', auto: true, sessionId: 'sess-background', tabId: 'omnimux-assets:library' },
+    })
+    assert.equal(calls.length, 0)
+    assert.deepEqual([acks[0].applied, acks[0].code], [false, 'background-session'])
+
+    await client.notifyMessageForTests({
+      type: 'omnimux:workbench:rpc',
+      payload: { requestId: 'bg_explicit', sessionId: 'sess-background', tabId: 'omnimux-workflow:canvas', view: { extra: { workspaceId: 'ws_bg' } } },
+    })
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].sessionId, 'sess-background')
+    assert.equal(calls[0].reveal, false)
+    assert.deepEqual([acks[1].applied, acks[1].code], [true, 'queued'])
+  })
+
   it('notifies subscribers on specific and wildcard events', () => {
     const client = createEventsClient()
     const received = []

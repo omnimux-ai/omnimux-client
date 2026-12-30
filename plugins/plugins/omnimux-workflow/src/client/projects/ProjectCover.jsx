@@ -18,9 +18,18 @@ const AUDIO_WAVEFORM_PATH = (() => {
   return segments.join('')
 })()
 
-function CoverGlyph({ kind }) {
+function CoverGlyph({ kind, pageVariant = false }) {
   return (
-    <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      className={pageVariant ? 'omnimux-page-cover-placeholder-icon' : undefined}
+      viewBox="0 0 64 64"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={pageVariant ? '3.4' : '2.2'}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       {kind === 'empty' ? (
         <path d="M9 49V16a4 4 0 0 1 4-4h12l6 8h18a4 4 0 0 1 4 4v5H23l-9 20h35l7-20" />
       ) : kind === 'video' ? (
@@ -34,9 +43,28 @@ function CoverGlyph({ kind }) {
           <circle cx="23" cy="25" r="4" />
           <path d="m10 48 15-14 10 9 9-11 10 16" />
         </>
+      ) : kind === 'audio' ? (
+        <path d="M12 32h4M20 22v20M28 14v36M36 24v16M44 18v28M52 30v4" />
       ) : (
         <path d="M17 8h22l10 10v38H17Z M39 8v12h10 M24 30h18 M24 38h18 M24 46h12" />
       )}
+    </svg>
+  )
+}
+
+function EmptyPageGlyph() {
+  return (
+    <svg
+      className="omnimux-page-cover-placeholder-icon"
+      viewBox="0 0 28 28"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="4" y="4" width="20" height="20" rx="5" strokeDasharray="4.5 3.5" />
     </svg>
   )
 }
@@ -49,8 +77,7 @@ function AudioCover() {
   )
 }
 
-/** Static cover only: media playback never starts in the project library. */
-export function ProjectCover({ cover, renderFrame }) {
+function useCoverThumbnailState(cover) {
   const pendingMeta = cover === undefined
   const kind = cover?.kind || 'empty'
   const mediaSource = cover?.thumbnailUrl || cover?.mediaUrl || ''
@@ -159,6 +186,40 @@ export function ProjectCover({ cover, renderFrame }) {
         ? 'unavailable'
         : 'placeholder'
 
+  return { root, kind, url, setFailedUrl, showImage, isUnavailable, isLoading, coverState }
+}
+
+/** Static phrasing tile for creation page 1/2/3-asset layouts (safe inside <Button>). */
+function CoverTile({ item }) {
+  const { root, kind, url, setFailedUrl, showImage, isUnavailable, isLoading, coverState } = useCoverThumbnailState(item)
+  return (
+    <span
+      ref={root}
+      className={`omnimux-page-cover-tile omnimux-cover-content omnimux-cover-content--${kind}${isLoading ? ' omnimux-cover-content--loading' : ''}${showImage ? ' omnimux-cover-content--has-media' : ''}`}
+      data-cover-kind={kind}
+      data-cover-state={coverState}
+      data-cover-unavailable={isUnavailable ? 'true' : 'false'}
+      aria-busy={isLoading ? 'true' : undefined}
+    >
+      {showImage ? (
+        <img
+          src={url}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailedUrl(url)}
+        />
+      ) : isLoading ? null : (
+        <CoverGlyph kind={kind} pageVariant />
+      )}
+    </span>
+  )
+}
+
+/** Static cover only: media playback never starts in the project library. */
+export function ProjectCover({ cover, renderFrame }) {
+  const { root, kind, url, setFailedUrl, showImage, isUnavailable, isLoading, coverState } = useCoverThumbnailState(cover)
+
   const content = (
     <div
       ref={root}
@@ -185,4 +246,109 @@ export function ProjectCover({ cover, renderFrame }) {
   )
 
   return renderFrame ? renderFrame(content, null) : content
+}
+
+function resolveVisualCoverItems(cover) {
+  if (!cover || typeof cover !== 'object') return []
+  if (Array.isArray(cover.items)) {
+    return cover.items
+      .filter((item) => (
+        item
+        && !item.unavailable
+        && (item.kind === 'image' || item.kind === 'video')
+        && Boolean(item.thumbnailUrl || item.mediaUrl)
+      ))
+      .slice(0, 3)
+  }
+  if (!cover.unavailable && (cover.kind === 'image' || cover.kind === 'video') && Boolean(cover.thumbnailUrl || cover.mediaUrl)) {
+    return [cover]
+  }
+  return []
+}
+
+/** Creation page card cover supporting 1/2/3-asset layouts and calm empty states. */
+export function PageCardCover({ cover }) {
+  useEffect(() => {
+    injectFolderStyles()
+  }, [])
+
+  if (cover === undefined) {
+    return (
+      <span
+        className="omnimux-page-cover omnimux-page-cover--loading"
+        data-cover-layout="loading"
+        data-cover-kind="empty"
+        data-cover-state="loading"
+        aria-busy="true"
+      >
+        <span className="omnimux-page-cover-tile omnimux-cover-content omnimux-cover-content--loading" />
+      </span>
+    )
+  }
+
+  if (cover === null) {
+    return (
+      <span
+        className="omnimux-page-cover omnimux-page-cover--empty"
+        data-cover-layout="empty"
+        data-cover-count="0"
+        data-cover-kind="empty"
+        data-cover-state="placeholder"
+        data-cover-unavailable="false"
+      >
+        <EmptyPageGlyph />
+      </span>
+    )
+  }
+
+  const visualItems = resolveVisualCoverItems(cover)
+  const hadDeclaredVisualItems = Array.isArray(cover.items) && cover.items.length > 0
+  if (visualItems.length > 0) {
+    const layout = visualItems.length === 1 ? 'single' : visualItems.length === 2 ? 'double' : 'triple'
+    return (
+      <span
+        className={`omnimux-page-cover omnimux-page-cover--${layout}`}
+        data-cover-layout={layout}
+        data-cover-count={String(visualItems.length)}
+        data-cover-kind={cover.kind || visualItems[0].kind}
+      >
+        {visualItems.map((item, index) => {
+          const itemKey = `${item.nodeId || item.kind}-${item.sourceRevision || item.thumbnailUrl || item.mediaUrl || ''}-${index}`
+          return <CoverTile key={itemKey} item={item} />
+        })}
+      </span>
+    )
+  }
+
+  if (cover.kind === 'audio' && !cover.unavailable) {
+    return (
+      <span
+        className="omnimux-page-cover omnimux-page-cover--audio"
+        data-cover-layout="audio"
+        data-cover-count="1"
+        data-cover-kind="audio"
+        data-cover-state="placeholder"
+      >
+        <span className="omnimux-page-cover-tile omnimux-cover-content omnimux-cover-content--audio">
+          <AudioCover />
+        </span>
+      </span>
+    )
+  }
+
+  const kind = cover.kind || 'empty'
+  const isUnavailable = Boolean(cover.unavailable || (hadDeclaredVisualItems && kind !== 'audio'))
+  const layout = isUnavailable ? 'unavailable' : kind === 'document' ? 'document' : 'empty'
+  return (
+    <span
+      className={`omnimux-page-cover omnimux-page-cover--${layout}`}
+      data-cover-layout={layout}
+      data-cover-count="0"
+      data-cover-kind={kind}
+      data-cover-state={isUnavailable ? 'unavailable' : 'placeholder'}
+      data-cover-unavailable={isUnavailable ? 'true' : 'false'}
+    >
+      {kind === 'empty' && !isUnavailable ? <EmptyPageGlyph /> : <CoverGlyph kind={kind} pageVariant />}
+    </span>
+  )
 }

@@ -63,9 +63,18 @@ export function assertSafeSegment(raw, label, { stripLeadingAt = false } = {}) {
   return seg
 }
 
+export function normalizeSocialProfileUrl(canonicalPlatform, validatedUrl) {
+  if (canonicalPlatform !== 'x' && canonicalPlatform !== 'instagram') return validatedUrl
+  const parsed = new URL(validatedUrl)
+  const match = /^\/(?:@|%40)+([A-Za-z0-9._-]+)\/?$/i.exec(parsed.pathname)
+  if (!match || match[1] === '.' || match[1] === '..') return validatedUrl
+  parsed.pathname = canonicalPlatform === 'instagram' ? `/${match[1]}/` : `/${match[1]}`
+  return parsed.toString()
+}
+
 export function resolveValidatedTargetUrl(canonicalPlatform, { profileUrl, handle, externalId }) {
   if (profileUrl !== undefined && profileUrl !== null && String(profileUrl).trim() !== '') {
-    return assertPlatformTargetUrl(canonicalPlatform, profileUrl)
+    return normalizeSocialProfileUrl(canonicalPlatform, assertPlatformTargetUrl(canonicalPlatform, profileUrl))
   }
   let built = ''
   if (canonicalPlatform === 'douyin') {
@@ -97,7 +106,7 @@ export function resolveValidatedTargetUrl(canonicalPlatform, { profileUrl, handl
   if (!built) {
     throw new SocialError('invalid-input', `Unable to resolve target profile URL for platform "${canonicalPlatform}"`)
   }
-  return assertPlatformTargetUrl(canonicalPlatform, built)
+  return normalizeSocialProfileUrl(canonicalPlatform, assertPlatformTargetUrl(canonicalPlatform, built))
 }
 
 export function inferPlatformFromUrl(rawUrl) {

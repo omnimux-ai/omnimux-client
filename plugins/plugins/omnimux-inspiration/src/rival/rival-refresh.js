@@ -44,13 +44,18 @@ import {
  */
 
 /**
- * @param {{ store: any, remote: any, runCycle?: Function, now?: () => number, tickIntervalMs?: number, cooldownMinutes?: { single: number, all: number }, onError?: (err: unknown) => void }} deps
+ * @param {{ store: any, remote: any, runCycle?: Function, now?: () => number, tickIntervalMs?: number, jobTimeoutMs?: number, cooldownMinutes?: { single: number, all: number }, onError?: (err: unknown) => void }} deps
  */
 export function createRivalRefreshScheduler(deps) {
   const store = deps.store
   const remote = deps.remote
   const now = typeof deps.now === 'function' ? deps.now : () => Date.now()
   const tickIntervalMs = typeof deps.tickIntervalMs === 'number' ? deps.tickIntervalMs : TICK_INTERVAL_MS
+  const jobTimeoutMs = deps.jobTimeoutMs === 0
+    ? 0
+    : (typeof deps.jobTimeoutMs === 'number' && Number.isFinite(deps.jobTimeoutMs) && deps.jobTimeoutMs > 0
+      ? deps.jobTimeoutMs
+      : REFRESH_STALE_AFTER_MS)
   const cooldownMinutes = deps.cooldownMinutes ?? {
     single: MANUAL_COOLDOWN_MINUTES.single,
     all: MANUAL_COOLDOWN_MINUTES.all,
@@ -350,9 +355,33 @@ export function createRivalRefreshScheduler(deps) {
    */
   async function executeJob(accountId, account) {
     let outcome
+    let timeoutHandle = null
+    let timedOut = false
+    const abortController = new AbortController()
     jobActive = true
     try {
-      outcome = await runCycle({ account, cycle: {} })
+      const cyclePromise = runCycle({ account, cycle: {}, signal: abortController.signal })
+      // Observe late rejections if jobTimeoutMs wins the race so Node never emits unhandledRejection.
+      Promise.resolve(cyclePromise).catch((lateErr) => {
+        if (timedOut) {
+          console.warn('[omnimux-inspiration] timed-out rival refresh cycle rejected:', lateErr instanceof Error ? lateErr.message : String(lateErr))
+        }
+      })
+      outcome = jobTimeoutMs > 0
+        ? await Promise.race([
+          cyclePromise,
+          new Promise((_, reject) => {
+            timeoutHandle = setTimeout(() => {
+              timedOut = true
+              const err = new Error('账号采集超时，请稍后重试')
+              err.code = RIVAL_ERROR_CODES.CLOUD_ERROR
+              abortController.abort(err)
+              reject(err)
+            }, jobTimeoutMs)
+            timeoutHandle.unref?.()
+          }),
+        ])
+        : await cyclePromise
     } catch (err) {
       outcome = {
         ok: false,
@@ -365,6 +394,8 @@ export function createRivalRefreshScheduler(deps) {
           ? /** @type {any} */ (err).calls_used
           : 0,
       }
+    } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle)
     }
     try {
       if (outcome && outcome.ok) {

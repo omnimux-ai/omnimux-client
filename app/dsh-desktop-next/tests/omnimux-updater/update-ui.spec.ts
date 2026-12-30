@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { formatDownloadMeta, NextUpdateSettings, pickUpdateNotes, splitUpdateNote, updatePrimaryButtonLabel } from '../../src/client/updates.tsx'
 import { UpdateCornerStackView } from '../../src/client/update-card.tsx'
 import { SidebarUpdatePillView, UpdateShellOverlayView, shouldShowSidebarUpdatePill } from '../../src/client/update-indicator.tsx'
-import { deriveSidebarPillModel, resetUpdateUiForTests, syncFromDesktopUpdate, getUpdateUiSnapshot } from '../../src/client/update-ui-store.ts'
+import { deriveSidebarPillModel, enterSettingsUpdatesView, resetUpdateUiForTests, shouldShowUpdateCard, syncFromDesktopUpdate, getUpdateUiSnapshot } from '../../src/client/update-ui-store.ts'
 import { DEFAULT_PREFERENCES, type DesktopState } from '../../src/desktop-contract.ts'
 import type { NextUpdateState } from '../../src/update-state.ts'
 
@@ -434,4 +434,62 @@ it('renders Orca-style floating corner card stack, reassurance tip, auto-restart
     getUpdateUiSnapshot(),
     'zh-CN',
   )).toBeNull()
+})
+
+it('suppresses floating corner card and post-update notice while Settings updates view is mounted, and suppresses Settings-initiated check outcomes after closing', () => {
+  const releaseFirst = enterSettingsUpdatesView()
+  const releaseSecond = enterSettingsUpdatesView()
+  expect(getUpdateUiSnapshot().settingsViewOpen).toBe(true)
+
+  const phases: NextUpdateState[] = [
+    { phase: 'checking', installable: true, userInitiated: true },
+    { phase: 'current', installable: true, userInitiated: true },
+    { phase: 'available', version: '2.0.45', installable: true },
+    { phase: 'downloading', version: '2.0.45', installable: true, received: 10, total: 100 },
+    { phase: 'preparing', version: '2.0.45', installable: true },
+    { phase: 'ready', version: '2.0.45', installable: true },
+    { phase: 'installing', version: '2.0.45', installable: true },
+    { phase: 'error', version: '2.0.45', installable: true, error: 'download', errorCode: 'OFFLINE', failurePhase: 'check', userInitiated: true },
+  ]
+  for (const update of phases) {
+    expect(shouldShowUpdateCard(update, getUpdateUiSnapshot())).toBe(false)
+  }
+
+  const hiddenStack = renderToStaticMarkup(createElement(UpdateCornerStackView, {
+    state: {
+      ...baseState,
+      updates: {
+        phase: 'error',
+        version: '2.0.45',
+        installable: true,
+        error: 'download',
+        errorCode: 'OFFLINE',
+        failurePhase: 'check',
+        userInitiated: true,
+        justUpdatedFrom: '2.0.43',
+      },
+    },
+    ui: getUpdateUiSnapshot(),
+    language: 'zh-CN',
+    run: vi.fn(),
+  }))
+  expect(hiddenStack).toBe('')
+
+  // Releasing once keeps settingsViewOpen true; releasing twice is idempotent and flips to false.
+  releaseFirst()
+  releaseFirst()
+  expect(getUpdateUiSnapshot().settingsViewOpen).toBe(true)
+  releaseSecond()
+  expect(getUpdateUiSnapshot().settingsViewOpen).toBe(false)
+
+  // Once closed, actionable phases surface again while Settings-initiated check outcomes stay suppressed.
+  expect(shouldShowUpdateCard({ phase: 'available', version: '2.0.45', installable: true }, getUpdateUiSnapshot())).toBe(true)
+  expect(shouldShowUpdateCard({ phase: 'downloading', version: '2.0.45', installable: true, received: 10, total: 100 }, getUpdateUiSnapshot())).toBe(true)
+  expect(shouldShowUpdateCard({ phase: 'ready', version: '2.0.45', installable: true }, getUpdateUiSnapshot())).toBe(true)
+
+  const afterSettingsRun = { ...getUpdateUiSnapshot(), settingsRun: 'running' as const }
+  expect(shouldShowUpdateCard({ phase: 'checking', installable: true, userInitiated: true }, afterSettingsRun)).toBe(false)
+  expect(shouldShowUpdateCard({ phase: 'current', installable: true, userInitiated: true }, afterSettingsRun)).toBe(false)
+  expect(shouldShowUpdateCard({ phase: 'error', version: '2.0.45', installable: true, error: 'download', failurePhase: 'check', userInitiated: true }, afterSettingsRun)).toBe(false)
+  expect(shouldShowUpdateCard({ phase: 'error', version: '2.0.45', installable: true, error: 'download', failurePhase: 'install', userInitiated: true }, afterSettingsRun)).toBe(true)
 })

@@ -78,6 +78,7 @@ export function AccountFilterRow({ row, t, selected = false, onSelect, onMore, o
   const warningTitle = warningText ? [warningText, quotaReason].filter(Boolean).join('；') : ''
   const warningId = `omnimux-rival-warning-${row.id}`
   const [tipPos, setTipPos] = useState(null)
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState(null)
 
   const handleRetry = (event) => {
     event.preventDefault()
@@ -109,7 +110,9 @@ export function AccountFilterRow({ row, t, selected = false, onSelect, onMore, o
         }}
       >
         <span className="omnimux-rival-filter-avatar" aria-hidden="true">
-          {row.avatarUrl ? <img src={row.avatarUrl} alt="" loading="lazy" /> : row.initial}
+          {row.avatarUrl && failedAvatarUrl !== row.avatarUrl ? (
+            <img src={row.avatarUrl} alt="" loading="lazy" onError={() => setFailedAvatarUrl(row.avatarUrl)} />
+          ) : row.initial}
         </span>
         <span className="omnimux-rival-filter-info">
           <span className="omnimux-rival-filter-name-row">

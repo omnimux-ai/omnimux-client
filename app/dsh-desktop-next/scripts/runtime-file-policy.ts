@@ -122,22 +122,19 @@ export function nextRuntimeFileExclusion(path: string, target: NextPackagingTarg
  * the installer.
  *
  * Each entry is a whole feature this release line does not ship:
- *  - `dsh-office-to-pdf` / `dsh-skill-office` pull `libreoffice-kit`, 305 MB of
- *    dual-architecture LibreOffice binaries for Office document preview.
  *  - the voice-input bundle pulls `sherpa-onnx`, 69 MB of speech models.
  *  - `@dataiku/uv` is the Python runtime the Agents Anywhere bridge uses; that
  *    bridge is an optional profile bundle this line does not enable.
+ *
+ * Office preview (`@deepseek-ai/dsh-office-kit`, `@deepseek-ai/dsh-skill-office`,
+ * and `@deepseek-ai/libreoffice-kit-*`) IS shipped, with `nextRuntimeFileExclusion`
+ * retaining only the engine matching the target platform and CPU architecture.
  *
  * For excluded base plugins, disable their `cordis.patch.yml` rows so the Host
  * never resolves their missing packages. The payload prunes excluded optional
  * bundles from its installation manifests.
  */
 const UNUSED_FEATURE_PACKAGES: readonly (readonly [RegExp, string])[] = [
-  [/^@deepseek-ai\/dsh-office-kit$/u, 'Office preview is not shipped'],
-  [/^@deepseek-ai\/dsh-tool-office$/u, 'Office tools are not shipped'],
-  [/^@deepseek-ai\/dsh-office-to-pdf$/u, 'Office preview is not shipped'],
-  [/^@deepseek-ai\/dsh-skill-office$/u, 'Office skill is not shipped'],
-  [/^@deepseek-ai\/libreoffice-kit(?:-|$)/u, 'LibreOffice runtime for the unshipped Office preview'],
   [/^@deepseek-ai\/dsh-experimental-voice-input-bundle$/u, 'Voice input is not shipped'],
   [/^@deepseek-ai\/dsh-experimental-speech-to-text(?:-|$)/u, 'Speech-to-text runtime for the unshipped voice input'],
   [/^sherpa-onnx(?:-|$)/u, 'Speech model runtime for the unshipped voice input'],
