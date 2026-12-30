@@ -9,6 +9,7 @@ import * as esbuild from 'esbuild'
 import { JSDOM } from 'jsdom'
 import { dshPrimitivesForTest } from '../../../../scripts/test-fixtures/dsh-primitives.mjs'
 import { runStyleDomProbe } from '../../../../scripts/test-fixtures/style-dom-probe.mjs'
+import { ENGINES } from '../host/local-agents/engines.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '../../../..')
@@ -31,6 +32,7 @@ async function compileCreateBotBundle() {
         export { BotAvatarPopover } from './BotAvatarPopover.jsx'
         export { BotProjectPopover } from './BotProjectPopover.jsx'
         export { BotTemplatesDialog } from './BotTemplatesDialog.jsx'
+        export { AgentBrandIcon, AGENT_BRAND_MARK_IDS } from './AgentBrandIcon.jsx'
         export { BOT_TEMPLATES, BOT_TEMPLATE_CATEGORIES } from '../templates.js'
         export { DEFAULT_BOT_COLORS } from '../protocol.js'
         export { zh, en } from './locales.js'
@@ -1047,4 +1049,57 @@ test('real Chromium: template-applied BotFormModal fits above the fold at 1366x7
     res.expanded.footerH >= res.collapsed.footerH - 1,
     `footer must not shrink when expanded (collapsed=${res.collapsed.footerH}, expanded=${res.expanded.footerH})`,
   )
+})
+
+test('AgentBrandIcon renders cohesive monochrome SVG marks for cloud and all 29 built-in engines with profile badge and custom fallback', async t => {
+  const { doc, React, root, mod } = mountDom(t)
+  const expectedIds = ['cloud', ...Object.keys(ENGINES)]
+  const markIds = new Set(mod.AGENT_BRAND_MARK_IDS)
+
+  assert.equal(expectedIds.length, 30, 'expected cloud + 29 built-in engines')
+  for (const id of expectedIds) {
+    assert.equal(markIds.has(id), true, `missing AGENT_BRAND_MARK_IDS entry for ${id}`)
+  }
+
+  await React.act(async () => {
+    root.render(React.createElement(
+      'div',
+      { id: 'brand-icons-test' },
+      expectedIds.map(id => React.createElement(
+        'span',
+        { key: id, 'data-agent-id': id },
+        React.createElement(mod.AgentBrandIcon, { agentId: id, size: 18 }),
+      )),
+      React.createElement(
+        'span',
+        { key: 'profile', 'data-agent-id': 'local-codex-cli@work' },
+        React.createElement(mod.AgentBrandIcon, { agentId: 'local-codex-cli@work', size: 18 }),
+      ),
+      React.createElement(
+        'span',
+        { key: 'custom', 'data-agent-id': 'local-acp-my-tool' },
+        React.createElement(mod.AgentBrandIcon, { agentId: 'local-acp-my-tool', size: 18 }),
+      ),
+    ))
+  })
+
+  for (const id of expectedIds) {
+    const holder = doc.querySelector(`[data-agent-id="${id}"]`)
+    const svg = holder?.querySelector('svg.omx-agent-brand-svg')
+    assert.ok(svg, `built-in agent ${id} must render an SVG brand mark instead of monogram`)
+    assert.equal(holder.querySelector('.omx-agent-brand-mono'), null, `${id} must not fall back to monogram`)
+    assert.equal(svg.getAttribute('aria-hidden'), 'true', `${id} SVG must be aria-hidden`)
+    assert.ok(svg.getAttribute('viewBox'), `${id} SVG must declare a viewBox`)
+    assert.equal(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|oklch\(/i.test(svg.outerHTML), false, `${id} SVG must stay strictly monochrome`)
+  }
+
+  const baseCodexSvg = doc.querySelector('[data-agent-id="local-codex-cli"] svg.omx-agent-brand-svg')?.outerHTML
+  const profileHolder = doc.querySelector('[data-agent-id="local-codex-cli@work"]')
+  const profileWrap = profileHolder?.querySelector('.omx-agent-brand-wrap')
+  assert.equal(profileWrap?.getAttribute('data-profile'), 'true')
+  assert.ok(profileHolder?.querySelector('.omx-agent-brand-profile-dot'), 'profile route must show corner dot')
+  assert.equal(profileHolder?.querySelector('svg.omx-agent-brand-svg')?.outerHTML, baseCodexSvg)
+
+  const customMono = doc.querySelector('[data-agent-id="local-acp-my-tool"] .omx-agent-brand-mono')
+  assert.equal(customMono?.textContent, 'MT', 'unknown custom ACP route must fall back to 2-letter monogram')
 })
