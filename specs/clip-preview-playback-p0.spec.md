@@ -54,17 +54,27 @@
 - 最小实验：先通过 `preview-playback-p0.test.js` 验证 4→4 切点释放顺序（对比先开后关反向证伪）、8/16/32/64 GB 预算单调性、半分辨率估算、`PlaybackCanvasStream`、`createLookaheadPlanner`、`canHoldLayerFrame` 和 `BlobSource` 读取器归零；再通过 `webgpu-preview-playback.test.js` 验证零 `MAP_READ` 回读与多层 uniform 隔离；最后用真实 `ffmpeg` 生成的 4 路竖屏 MP4 在真实 Chromium 中播过同步切点并人工目视核验截图。
 - 原创与许可证声明：切点先释放再打开生命周期、宿主 `/health` 真实内存回填、`computeGovernorLimit` 高内存阶梯与 `estimatePlaybackDecoderBytes` 分层折算均为本仓原创实现；移植自 `Augani/openreel-video` 的播放优化模块遵循其 MIT 许可并延续既有 `THIRD_PARTY_NOTICES.md` 与契约文档记录。
 
-## 回归验证记录
+## 旧标准变更
 
-- 缺陷与输入范围：
-  1. 嵌入宿主时默认按 8 GB 估算内存且上限锁死 3 GB；`GET /health` 现返回非负安全整数 `systemMemoryBytes`，客户端在异常/离线/非法返回值时保持安全降级不抛未处理拒绝。
-  2. 多轨同步切镜（含 4 轨同时切入新片段、带转场片段边界）及高分辨率静态小分屏图层（缩放 0.25–0.5，无动画/无裁剪/无空间特效）。
-  3. 播放期间逐帧 GPU `mapAsync` 回读、透明度双重相乘、`lastGoodFrameRef` 整屏位图拷贝、重复帧合成、暂停后未回收的解码器/预热句柄及 `mediabunny` 旧版 `BlobSource` 读取流未释放。
-- 关键属性与不变量：
-  1. `computeGovernorLimit` 在 `<= 16 GB` 与上游一致（8 GB=2.4 GB，16 GB=3.0 GB），在 `> 16 GB` 单调增长且封顶 6.0 GB（32 GB=5.4 GB，64 GB=6.0 GB）。
-  2. `estimatePlaybackDecoderBytes(w, h, w, h) === estimateDecoderBytes(w, h)`；半分辨率 1080p 静态分屏降至约 119 MB，8 GB 下可同时容纳 4 路。
-  3. 切点时先释放已离开且不在当前转场窗口内的解码器并清理过期预热项，再并行打开缺失活动解码器，最后在余量充足时预热下一片段。
-  4. `WebGPURenderer.endFrame()` 零 `MAP_READ` buffer、零 `copyTextureToBuffer`，直接调用 `transferToImageBitmap()`，合成通道不二次预乘混合，并保留多层 uniform buffer 隔离与 `frameInFlight` 期间延迟 resize。
-  5. 播完停靠终帧（`#1144`）保持不变，暂停/切换工程/卸载时 `openDecoders` 与 `lookahead` 全部释放归零。
-- 撤回/恢复与兄弟路径排查：
-  - 覆盖暂停/恢复播放、反向步进、流读取异常及内存高压（`readAhead = false`）时 `PlaybackCanvasStream` 安全回退至 `CanvasSink.getCanvas()`；覆盖单层/多层 WebGPU 与 2D 合成、`useGPUFrames` 与带文字叠加层的 2D 路径、独立工坊与画布 Portal 双入口共用 `createClipRuntime` 的内存回填。
+- `plugins/plugins/omnimux-clip/src/client/webgpu-preview-playback.test.js` :: `defers resize while endFrame() is suspended at mapAsync and applies it once readback settles`
+  - 原断言：在 `endFrame()` 挂起于 `GPUBuffer.mapAsync` 回读阶段时调用 `renderer.resize(1080, 1920)` 须延迟生效，直至 `mapAsync` 完成后再重建 `frameBuffers`。
+  - 必须改的理由：`WebGPURenderer.endFrame()` 升级为零回读 `this.canvas.transferToImageBitmap()`，不再创建 `MAP_READ` staging buffer 或调用 `mapAsync`，因此原基于 `mapAsync` 的挂起钩子不再存在。
+  - 新期望证据：在同一文件中重命名为 `defers resize while endFrame() is suspended at queue submit/transfer and applies it once settled`（在 `transferToImageBitmap()` 执行期间即 `frameInFlight === true` 时触发 `resize`），保留并验证 `initialBuffers` 在帧结束前未销毁且完成后重建为 `1080×1920`，同时新增 `presents via transferToImageBitmap with zero MAP_READ readback and keeps composite pass unblended` 断言零 `MAP_READ` buffer 与零 `copyTextureToBuffer`。
+
+## 回归验证
+
+### 多轨切点解码限额与播放主路径优化
+
+- 输入范围：8 GB / 16 GB / 32 GB / 64 GB 内存档位、4 路 1080×1920 静态分屏在 `t = 2.0s` 同步切镜（含带转场与带 `emphasisAnimation` 边界）、`GET /health` 正常/异常/离线响应、以及 `mediabunny@1.66.8` `BlobSource` 多次随机跳转与释放。
+- 性质：`computeGovernorLimit` 在 `<= 16 GB` 保持原上限并在高内存桌面单调放宽至 6 GB；`estimatePlaybackDecoderBytes` 满分辨率与原函数相等且半分辨率 4 路静态分屏可在 8 GB 内全部准入；切点先释放离开片段再打开新片段实现 0 拒绝；`PlaybackCanvasStream` 在反向、内存高压与流错误（含 `iterator.return()` 同步抛错）下均释放挂起样本并回退；`TransitionBridge.getTransitionWindow()` 驱动提前预热；`BlobSource` 读取流在反复跳转与释放后泄漏数为 0。
+- 属性用例：`plugins/plugins/omnimux-clip/src/client/preview-playback-p0.test.js`
+- 撤回后失败：运行 `node --test plugins/plugins/omnimux-clip/src/client/preview-playback-p0.test.js`，其中反向对照组验证旧版先开后关顺序在 4→4 同步切镜下触发 `refusedCount >= 1`；此外在 `c1c64e984` 之前的独立评审静态复核中发现 `this.engine` 错拼导致 `getTransitionWindow()` 恒返回 `null`、`errStream` 触发错误分支前未越过 `0.55` 帧。
+- 恢复后通过：同一命令 `node --test plugins/plugins/omnimux-clip/src/client/preview-playback-p0.test.js plugins/plugins/omnimux-clip/src/client/multitrack-preview-playback.e2e.test.js` 全部 12/12 通过（退出码 0），`omnimux-clip` 全量测试通过且 `mediabunny` 未取消流读取器为 0。
+
+### 宿主机物理内存接口与 WebGPU 零回读呈现
+
+- 输入范围：Clip 宿主 `GET /omnimux-clip/api/health` 请求、`WebGPURenderer` 单层/多层混合管线与 `endFrame()` 呈现。
+- 性质：`/health` 返回正安全整数 `systemMemoryBytes`；`WebGPURenderer.endFrame()` 不创建 `MAP_READ` buffer 且不调用 `copyTextureToBuffer`，`Composite Pipeline` 取消二次预乘混合而 `Transform Pipeline` 与 `Border Radius Pipeline` 保留正常透明混合，多层 uniform 隔离与 `frameInFlight` 延迟 resize 维持不变。
+- 属性用例：`plugins/plugins/omnimux-clip/src/client/webgpu-preview-playback.test.js`
+- 撤回后失败：旧版 `WebGPURenderer.endFrame()` 每帧分配 `GPUBufferUsage.MAP_READ` staging buffer 并调用 `copyTextureToBuffer`，`Composite Pipeline` 携带多余 `blend` 配置；若撤回本次改动，新增的零回读与去二次预乘断言失败。
+- 恢复后通过：运行 `node --test plugins/plugins/omnimux-clip/src/client/webgpu-preview-playback.test.js plugins/plugins/omnimux-clip/src/http/batch2-media-and-export-security.test.js` 全部通过（退出码 0），且真实 Chromium 无文字层 WebGPU 跨切点 4 列渲染完整无空白。
