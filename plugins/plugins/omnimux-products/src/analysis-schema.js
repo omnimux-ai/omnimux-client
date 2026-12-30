@@ -132,6 +132,33 @@ export const BRAND_STRATEGY_OUTPUT_SCHEMA = Object.freeze({
 })
 
 /**
+ * Strict JSON Schema validated by Hub `headlessSkill` for `products-digital-basics`.
+ * Compact five-field shape so digital forms populate before the full brand strategy finishes.
+ */
+export const DIGITAL_BASICS_OUTPUT_SCHEMA = Object.freeze({
+  type: 'object',
+  additionalProperties: false,
+  required: [
+    'name',
+    'brand',
+    'selling_points',
+    'target_audience',
+    'categories',
+  ],
+  properties: {
+    name: { type: ['string', 'null'] },
+    brand: { type: ['string', 'null'] },
+    selling_points: { type: ['string', 'null'] },
+    target_audience: { type: ['string', 'null'] },
+    categories: {
+      type: 'array',
+      maxItems: 5,
+      items: { type: 'string' },
+    },
+  },
+})
+
+/**
  * Strict JSON Schema validated by Hub `headlessSkill` for `products-physical-import`.
  */
 export const PHYSICAL_IMPORT_OUTPUT_SCHEMA = Object.freeze({
@@ -200,6 +227,29 @@ export function buildBrandStrategyUserInput({ url = '', language = '中文', pag
   lines.push(
     '',
     '以下是已提供的产品页面正文/简介：',
+    '---',
+    String(pageContent || '').trim(),
+    '---',
+  )
+  return lines.join('\n')
+}
+
+/**
+ * Build concise structured user input for `products-digital-basics`.
+ * Methodology and output rules live in `skills/products-digital-basics/SKILL.md`.
+ *
+ * @param {{ url?: string, language?: string, pageContent: string }} params
+ * @returns {string}
+ */
+export function buildDigitalBasicsUserInput({ url = '', language = '中文', pageContent }) {
+  const lines = [
+    `目标语言：${String(language || '中文').trim() || '中文'}`,
+  ]
+  const cleanUrl = String(url || '').trim()
+  if (cleanUrl) lines.push(`参考 URL（仅作来源标注，不代表已访问）：${cleanUrl}`)
+  lines.push(
+    '',
+    '以下是已提供的数字产品落地页正文/简介：',
     '---',
     String(pageContent || '').trim(),
     '---',

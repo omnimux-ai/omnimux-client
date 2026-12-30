@@ -123,6 +123,38 @@ describe('mountReader', () => {
       assert.equal(seenGroup, 'data-reader')
     }
   })
+
+  it('forwards exec signal and timeoutMs through the pageFetch seam', async () => {
+    const provided = new Map()
+    let seenSignal = null
+    const controller = new AbortController()
+    mountReader(
+      {
+        tools: { register() {} },
+        provide(name, value) { provided.set(name, value) },
+      },
+      {
+        hub: { official: { mount: true }, gate: parseGateConfig(undefined) },
+        env: { OMNIMUX_API_KEY: 'sk-test' },
+        fetcher: (_url, init) => new Promise((_resolve, reject) => {
+          seenSignal = init?.signal ?? null
+          init?.signal?.addEventListener?.('abort', () => {
+            reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }))
+          }, { once: true })
+        }),
+        objectParams,
+        jsonOut: JSON_TOOL_OUTPUT,
+        rethrow,
+      },
+    )
+    const seam = provided.get('pageFetch')
+    assert.equal(typeof seam?.fetch, 'function')
+    await assert.rejects(
+      () => seam.fetch({ url: 'https://example.com' }, { signal: controller.signal, timeoutMs: 35 }),
+      (error) => error instanceof OmnimuxError && error.code === 'omnimux-timeout',
+    )
+    assert.equal(seenSignal?.aborted, true)
+  })
 })
 
 describe('apply registers reader with official tools', () => {

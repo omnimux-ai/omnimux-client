@@ -85,6 +85,7 @@
   },
   "skills": [
     "skills/products-brand-strategy/SKILL.md",
+    "skills/products-digital-basics/SKILL.md",
     "skills/products-physical-import/SKILL.md"
   ],
   "dependencies": {
@@ -95,6 +96,11 @@
   },
   "skillMetadata": {
     "products-brand-strategy": {
+      "origin": "first-party",
+      "license": "SEE LICENSE IN LICENSE",
+      "owner": "omnimux-products"
+    },
+    "products-digital-basics": {
       "origin": "first-party",
       "license": "SEE LICENSE IN LICENSE",
       "owner": "omnimux-products"

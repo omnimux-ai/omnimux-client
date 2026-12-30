@@ -1710,4 +1710,81 @@ describe('ProductsDispatcher & registerProductsRoutes URL import cancellation', 
       console.warn = prevWarn
     }
   })
+
+  it('streams NDJSON stage, patch (with draft-media immediately readable), and done lines over HTTP', async () => {
+    const mediaDir = join(root, 'ndjson-media')
+    mkdirSync(mediaDir, { recursive: true })
+    const shotFile = join(mediaDir, 'site-demo-desktop-1.png')
+    writeFileSync(shotFile, Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'))
+
+    const draftMedia = createDraftMediaRegistry({ mediaDir })
+    const { dispatcher } = makeDispatcher({
+      mediaDir,
+      draftMedia,
+      importFromUrl: async ({ onStage, onPatch }) => {
+        onStage?.('fetching')
+        onPatch?.({ name: 'Demo App', kind: 'digital', link: 'https://demo.example.com' }, 'heuristic')
+        await new Promise((r) => setTimeout(r, 15))
+        onPatch?.({
+          media: [{ id: 'med_stream1', real_path: shotFile, original_name: 'site-demo-desktop-1.png' }],
+          cover_media_id: 'med_stream1',
+        }, 'media')
+        assert.equal(draftMedia.size(), 1)
+        onStage?.('analyzing-strategy')
+        await new Promise((r) => setTimeout(r, 15))
+        return {
+          name: 'Demo App Refined',
+          kind: 'digital',
+          link: 'https://demo.example.com',
+          media: [{ id: 'med_stream1', real_path: shotFile, original_name: 'site-demo-desktop-1.png' }],
+          cover_media_id: 'med_stream1',
+          analysis: { mode: 'model', model: 'demo-model', reason: null },
+        }
+      },
+    })
+
+    let mountedRoute = null
+    const dispose = registerProductsRoutes(
+      { register: (route) => { mountedRoute = route; return () => {} } },
+      dispatcher,
+      { getConnection: () => ({ requestRejection: () => undefined }) },
+    )
+    const server = createServer((req, res) => { void mountedRoute.handler(req, res, undefined) })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = server.address().port
+
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/omnimux/products/import-from-link`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/x-ndjson, application/json',
+        },
+        body: JSON.stringify({ url: 'https://demo.example.com', kind: 'digital' }),
+      })
+      assert.equal(res.status, 200)
+      assert.match(String(res.headers.get('content-type')), /application\/x-ndjson/)
+      const lines = (await res.text()).trim().split('\n').map((line) => JSON.parse(line))
+      assert.deepEqual(
+        lines.map((row) => (row.type === 'patch' ? `patch:${row.phase}` : row.type)),
+        ['stage', 'patch:heuristic', 'patch:media', 'stage', 'done'],
+      )
+      assert.equal(lines[4].data.name, 'Demo App Refined')
+
+      // Non-NDJSON callers still receive plain JSON.
+      const jsonRes = await fetch(`http://127.0.0.1:${port}/omnimux/products/import-from-link`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url: 'https://demo.example.com', kind: 'digital' }),
+      })
+      assert.equal(jsonRes.status, 200)
+      assert.match(String(jsonRes.headers.get('content-type')), /application\/json/)
+      const jsonBody = await jsonRes.json()
+      assert.equal(jsonBody.success, true)
+      assert.equal(jsonBody.data.name, 'Demo App Refined')
+    } finally {
+      dispose()
+      await new Promise((resolve) => server.close(() => resolve()))
+    }
+  })
 })

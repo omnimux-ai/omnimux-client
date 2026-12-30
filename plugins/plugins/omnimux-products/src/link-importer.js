@@ -70,8 +70,18 @@ import {
   isTikTokShopCdnHost,
   isTikTokShopProductUrl,
 } from './tiktok-shop-import.js'
-import { ANALYSIS_MODES, analyzeLandingPage, isDigitalLandingPage, normalizeHub } from './ai-analysis.js'
-import { persistProductImages } from './product-images.js'
+import {
+  ANALYSIS_MODES,
+  analyzeDigitalBasics,
+  analyzeLandingPage,
+  isDigitalLandingPage,
+  normalizeHub,
+} from './ai-analysis.js'
+import {
+  downloadProductImages,
+  persistDownloadedProductImages,
+  persistProductImages,
+} from './product-images.js'
 import { persistSiteScreenshots } from './site-shots-store.js'
 import {
   SCREENSHOT_BUDGET_MS,
@@ -322,6 +332,11 @@ export async function assembleProductImageDraft(images, input) {
  *   hub?: { headlessSkill?: { run: Function }, pageFetch?: Function, socialData?: Function } | null,
  *   fetcher?: typeof fetch,
  *   timeoutMs?: number,
+ *   readerTimeoutMs?: number,
+ *   hubGraceMs?: number,
+ *   localGraceMs?: number,
+ *   onStage?: (stage: 'fetching' | 'extracting' | 'capturing' | 'downloading-media' | 'analyzing-strategy') => void,
+ *   onPatch?: (patch: Record<string, unknown>, phase: 'heuristic' | 'media' | 'basics' | 'strategy') => void,
  *   captureScreenshots?: Function,
  *   persistScreenshots?: Function,
  *   persistProductImages?: Function,
@@ -340,6 +355,9 @@ export async function importProductFromUrl(args) {
   // `physical` switches the browser off; an open question is still answered by
   // the page itself.
   const explicitKind = args?.kind === 'digital' || args?.kind === 'physical' ? requestedKind : null
+  const onStage = typeof args?.onStage === 'function' ? args.onStage : null
+  const onPatch = typeof args?.onPatch === 'function' ? args.onPatch : null
+  const streaming = onPatch !== null
   const extraPublicFetchDeps = args?.publicFetchDeps && typeof args.publicFetchDeps === 'object'
     ? args.publicFetchDeps
     : {}
@@ -352,9 +370,19 @@ export async function importProductFromUrl(args) {
   const timeoutMs = Number.isFinite(args?.timeoutMs) ? Number(args.timeoutMs) : DEFAULT_TIMEOUT_MS
   const hub = normalizeHub(args?.hub)
 
+  const emitStage = (stage) => {
+    if (!onStage || signal?.aborted) return
+    onStage(stage)
+  }
+  const emitPatch = (patch, phase) => {
+    if (!onPatch || signal?.aborted) return
+    onPatch(patch, phase)
+  }
+
   // TikTok Shop physical listings: prefer official social-data models over HTML/Jina.
   if (requestedKind === 'physical' && isTikTokShopProductUrl(url) && hub && typeof hub.socialData === 'function') {
     try {
+      emitStage('fetching')
       throwIfAborted(signal)
       const shop = await fetchTikTokShopProductViaHub({ url, socialData: hub.socialData, signal })
       throwIfAborted(signal)
@@ -398,6 +426,8 @@ export async function importProductFromUrl(args) {
       if (!isUsableImport(draft)) {
         throw new LinkImportError('link-import-empty', 'no product information was found on the page')
       }
+      emitPatch({ ...draft, media: [], cover_media_id: null }, 'heuristic')
+      emitStage('downloading-media')
       const paths = args?.paths ?? null
       const shopImageFetcher = args?.fetcher
         ? fetcher
@@ -433,30 +463,203 @@ export async function importProductFromUrl(args) {
     }
   }
 
-  const source = await readPageSource({ url, fetcher, timeoutMs, hub, signal })
-  throwIfAborted(signal)
-  // A page that advertises no goods at all is a brand / software site, even when
-  // the form was left on the physical default.
-  const kind = isDigitalLandingPage({ kind: requestedKind, page: source.page, url }) ? 'digital' : 'physical'
+  emitStage('fetching')
+  // For an explicit digital form import, launch screenshot capture at T=0 so
+  // browser startup overlaps the page fetch instead of waiting for HTML first.
+  const earlyShotsController = typeof AbortController === 'function' ? new AbortController() : null
+  const onParentAbort = () => {
+    if (earlyShotsController && !earlyShotsController.signal.aborted) {
+      earlyShotsController.abort(signal?.reason)
+    }
+  }
+  if (earlyShotsController && signal) {
+    if (signal.aborted) earlyShotsController.abort(signal.reason)
+    else signal.addEventListener?.('abort', onParentAbort, { once: true })
+  }
 
-  const fields = buildProductFields({ url, kind, page: source.page })
-  const paths = args?.paths ?? null
+  const earlyShots = explicitKind === 'digital'
+    ? startScreenshotCapture(args?.captureScreenshots, {
+        url,
+        kind: 'digital',
+        requestedKind: 'digital',
+        env: args?.env,
+        signal: earlyShotsController?.signal ?? signal,
+      })
+    : null
 
-  // Started here — after the page read named the kind, and alongside the model
-  // call — so the browser work overlaps the seconds the model spends thinking.
-  // A physical request never reaches `capture` (see `startScreenshotCapture`).
-  const shots = startScreenshotCapture(args?.captureScreenshots, {
-    url,
-    kind,
-    requestedKind: explicitKind,
-    env: args?.env,
-    signal,
-  })
-
-  const [analysis, capture] = await Promise.all([
-    analyzeLandingPage({
+  let source
+  try {
+    source = await readPageSource({
+      url,
+      fetcher,
+      timeoutMs,
       hub,
-      kind,
+      signal,
+      readerTimeoutMs: args?.readerTimeoutMs,
+      hubGraceMs: args?.hubGraceMs,
+      localGraceMs: args?.localGraceMs,
+    })
+  } catch (error) {
+    if (earlyShotsController && !earlyShotsController.signal.aborted) {
+      earlyShotsController.abort(error)
+    }
+    if (earlyShots) {
+      earlyShots.catch((shotErr) => {
+        console.debug('[link-importer] cancelled early screenshot capture:', shotErr instanceof Error ? shotErr.message : String(shotErr))
+      })
+    }
+    if (earlyShotsController && signal) {
+      signal.removeEventListener?.('abort', onParentAbort)
+    }
+    throw error
+  }
+
+  try {
+    throwIfAborted(signal)
+    // A page that advertises no goods at all is a brand / software site, even when
+    // the form was left on the physical default.
+    const kind = isDigitalLandingPage({ kind: requestedKind, page: source.page, url }) ? 'digital' : 'physical'
+    const fields = buildProductFields({ url, kind, page: source.page })
+    const paths = args?.paths ?? null
+    const heuristicUsable = isUsableImport(fields)
+
+    if (streaming && heuristicUsable) {
+      emitPatch({
+        ...fields,
+        kind,
+        brand_strategy: null,
+        analysis: { mode: ANALYSIS_MODES.HEURISTIC, model: null, reason: null },
+        media: [],
+        cover_media_id: null,
+      }, 'heuristic')
+    }
+
+    if (kind === 'digital') {
+      const shots = earlyShots ?? startScreenshotCapture(args?.captureScreenshots, {
+        url,
+        kind,
+        requestedKind: explicitKind,
+        env: args?.env,
+        signal: earlyShotsController?.signal ?? signal,
+      })
+      emitStage('extracting')
+
+      if (!streaming) {
+        const [analysis, capture] = await Promise.all([
+          analyzeLandingPage({
+            hub,
+            kind,
+            url,
+            page: source.page,
+            markdown: source.markdown,
+            title: source.title,
+            model: args?.model,
+            language: args?.language,
+            signal,
+          }),
+          shots,
+        ])
+        throwIfAborted(signal)
+        const draft = mergeAnalysisDraft(fields, analysis, { url, kind })
+        if (!isUsableImport(draft)) {
+          throw new LinkImportError('link-import-empty', 'no product information was found on the page')
+        }
+        const screenshots = await assembleScreenshotDraft(capture, {
+          url,
+          paths,
+          persist: args?.persistScreenshots,
+          signal,
+        })
+        return { ...draft, ...screenshots }
+      }
+
+      let persistedScreenshots = null
+      let strategyDone = false
+      const shotsTask = shots.then(async (capture) => {
+        if (!heuristicUsable || signal?.aborted) return capture
+        const assembled = await assembleScreenshotDraft(capture, {
+          url,
+          paths,
+          persist: args?.persistScreenshots,
+          signal,
+        })
+        persistedScreenshots = assembled
+        emitPatch(assembled, 'media')
+        return capture
+      })
+      const basicsTask = analyzeDigitalBasics({
+        hub,
+        url,
+        page: source.page,
+        markdown: source.markdown,
+        title: source.title,
+        model: args?.model,
+        language: args?.language,
+        signal,
+      }).then((basics) => {
+        if (basics.mode === ANALYSIS_MODES.MODEL && basics.fields && !signal?.aborted) {
+          const basicsDraft = mergeAnalysisDraft(fields, basics, { url, kind: 'digital' })
+          emitPatch({
+            name: basicsDraft.name,
+            brand: basicsDraft.brand,
+            selling_points: basicsDraft.selling_points,
+            target_audience: basicsDraft.target_audience,
+            categories: basicsDraft.categories,
+            link: basicsDraft.link,
+            kind: 'digital',
+          }, 'basics')
+        }
+        if (!strategyDone && !signal?.aborted) emitStage('analyzing-strategy')
+        return basics
+      })
+      const strategyTask = analyzeLandingPage({
+        hub,
+        kind: 'digital',
+        url,
+        page: source.page,
+        markdown: source.markdown,
+        title: source.title,
+        model: args?.model,
+        language: args?.language,
+        signal,
+      }).finally(() => { strategyDone = true })
+
+      const [analysis, basics, capture] = await Promise.all([strategyTask, basicsTask, shotsTask])
+      throwIfAborted(signal)
+
+      // Overlay fast basics beneath the full strategy so a degraded strategy still keeps AI basics.
+      const baseWithBasics = basics?.mode === ANALYSIS_MODES.MODEL && basics.fields
+        ? mergeAnalysisDraft(fields, basics, { url, kind: 'digital' })
+        : fields
+      const draft = mergeAnalysisDraft(baseWithBasics, analysis, { url, kind: 'digital' })
+      if (!isUsableImport(draft)) {
+        throw new LinkImportError('link-import-empty', 'no product information was found on the page')
+      }
+      const screenshots = persistedScreenshots ?? await assembleScreenshotDraft(capture, {
+        url,
+        paths,
+        persist: args?.persistScreenshots,
+        signal,
+      })
+      return { ...draft, ...screenshots }
+    }
+
+    // Physical listing: download product images concurrently in parallel with LLM extraction.
+    if (earlyShotsController && !earlyShotsController.signal.aborted) {
+      earlyShotsController.abort()
+    }
+    if (earlyShots) {
+      earlyShots.catch((shotErr) => {
+        console.debug('[link-importer] discarded early shots for physical listing:', shotErr instanceof Error ? shotErr.message : String(shotErr))
+      })
+    }
+    emitStage('extracting')
+
+    const useConcurrentPreload = !args?.persistProductImages && Boolean(paths) && fields.images.length > 0
+    let persistedGallery = null
+    const analysisTask = analyzeLandingPage({
+      hub,
+      kind: 'physical',
       url,
       page: source.page,
       markdown: source.markdown,
@@ -464,33 +667,57 @@ export async function importProductFromUrl(args) {
       model: args?.model,
       language: args?.language,
       signal,
-    }),
-    shots,
-  ])
-  throwIfAborted(signal)
+    })
 
-  const draft = mergeAnalysisDraft(fields, analysis, { url, kind })
-  if (!isUsableImport(draft)) {
-    throw new LinkImportError('link-import-empty', 'no product information was found on the page')
-  }
+    const preloadTask = useConcurrentPreload
+      ? downloadProductImages({ images: fields.images, fetcher, signal }).then(async (downloaded) => {
+          if (!streaming || !heuristicUsable || signal?.aborted || downloaded.length === 0) {
+            return downloaded
+          }
+          const media = await persistDownloadedProductImages({
+            downloaded,
+            url,
+            paths,
+            signal,
+          })
+          persistedGallery = { media, cover_media_id: media.length > 0 ? media[0].id : null }
+          emitPatch(persistedGallery, 'media')
+          return downloaded
+        })
+      : Promise.resolve(null)
 
-  if (kind === 'digital') {
-    const screenshots = await assembleScreenshotDraft(capture, {
+    const [analysis, downloaded] = await Promise.all([analysisTask, preloadTask])
+    throwIfAborted(signal)
+
+    const draft = mergeAnalysisDraft(fields, analysis, { url, kind: 'physical' })
+    if (!isUsableImport(draft)) {
+      throw new LinkImportError('link-import-empty', 'no product information was found on the page')
+    }
+
+    if (persistedGallery) {
+      return { ...draft, ...persistedGallery }
+    }
+    if (useConcurrentPreload && Array.isArray(downloaded)) {
+      const media = await persistDownloadedProductImages({
+        downloaded,
+        url,
+        paths,
+        signal,
+      })
+      throwIfAborted(signal)
+      return { ...draft, media, cover_media_id: media.length > 0 ? media[0].id : null }
+    }
+    const gallery = await assembleProductImageDraft(draft.images, {
       url,
       paths,
-      persist: args?.persistScreenshots,
+      fetcher,
+      persist: args?.persistProductImages,
       signal,
     })
-    return { ...draft, ...screenshots }
+    return { ...draft, ...gallery }
+  } finally {
+    if (earlyShotsController && signal) {
+      signal.removeEventListener?.('abort', onParentAbort)
+    }
   }
-
-  // 实物：页面里的商品图就是这次导入的媒体。第一张即封面。
-  const gallery = await assembleProductImageDraft(draft.images, {
-    url,
-    paths,
-    fetcher,
-    persist: args?.persistProductImages,
-    signal,
-  })
-  return { ...draft, ...gallery }
 }

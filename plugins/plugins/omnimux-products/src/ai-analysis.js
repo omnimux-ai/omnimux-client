@@ -14,8 +14,10 @@
  */
 import {
   BRAND_STRATEGY_OUTPUT_SCHEMA,
+  DIGITAL_BASICS_OUTPUT_SCHEMA,
   PHYSICAL_IMPORT_OUTPUT_SCHEMA,
   buildBrandStrategyUserInput,
+  buildDigitalBasicsUserInput,
   buildLandingAnalysisFingerprint,
   buildPhysicalImportUserInput,
   validateAgainstOutputSchema,
@@ -23,6 +25,7 @@ import {
 import { normalizeBrandStrategy } from './brand-strategy.js'
 import {
   PRODUCTS_BRAND_STRATEGY_SKILL,
+  PRODUCTS_DIGITAL_BASICS_SKILL,
   PRODUCTS_PHYSICAL_IMPORT_SKILL,
 } from './products-skills.js'
 
@@ -32,7 +35,9 @@ export const ANALYSIS_MODES = Object.freeze({
 })
 
 const MAX_MODEL_CHARS = 24000
+export const MAX_MODEL_CHARS_FAST = 10000
 const MAX_TOKENS_DIGITAL = 6000
+export const MAX_TOKENS_DIGITAL_BASICS = 600
 const MAX_TOKENS_PHYSICAL = 2000
 const CATEGORIES_MAX = 5
 
@@ -509,7 +514,7 @@ export function isDigitalLandingPage(input) {
  * The text handed to the model: heading, summary, then the cleanest body copy
  * available (hub Markdown when the hub read the page, extracted text otherwise).
  *
- * @param {{ title?: unknown, markdown?: unknown, page?: object | null }} input
+ * @param {{ title?: unknown, markdown?: unknown, page?: object | null, maxChars?: number }} input
  * @returns {string}
  */
 export function composePageContent(input) {
@@ -523,7 +528,10 @@ export function composePageContent(input) {
   if (summary && summary !== heading) blocks.push(summary)
   if (body) blocks.push(body)
   const merged = blocks.join('\n\n')
-  return merged.length > MAX_MODEL_CHARS ? merged.slice(0, MAX_MODEL_CHARS) : merged
+  const limit = Number.isFinite(input?.maxChars) && Number(input.maxChars) > 0
+    ? Number(input.maxChars)
+    : MAX_MODEL_CHARS
+  return merged.length > limit ? merged.slice(0, limit) : merged
 }
 
 /**
@@ -704,6 +712,9 @@ export async function analyzeLandingPage(input) {
   const inputFingerprint = buildLandingAnalysisFingerprint({ kind, url, language, pageContent })
 
   try {
+    const requestedReasoning = input?.reasoning !== undefined
+      ? input.reasoning
+      : (digital ? undefined : 'minimal')
     const answer = await headless.run({
       skillName,
       input: userInput,
@@ -716,6 +727,7 @@ export async function analyzeLandingPage(input) {
       // one HTTP import never cancels or stalls a concurrent identical import.
       ...(input?.signal ? {} : { inputFingerprint }),
       ...(requestedModel ? { model: requestedModel } : {}),
+      ...(requestedReasoning !== undefined ? { reasoning: requestedReasoning } : {}),
       maxTokens: digital ? MAX_TOKENS_DIGITAL : MAX_TOKENS_PHYSICAL,
       ...(input?.signal ? { signal: input.signal } : {}),
     })
@@ -764,6 +776,97 @@ export async function analyzeLandingPage(input) {
     }
   } catch (error) {
     return degraded(formatHeadlessFailureReason(error, skillName), kind)
+  }
+}
+
+/**
+ * Extract compact core fields for a digital landing page so the form fills
+ * quickly while the full six-module brand strategy finishes separately.
+ * Never throws: unavailable seams, model errors, or schema failures degrade cleanly.
+ *
+ * @param {{
+ *   hub?: Record<string, unknown> | null,
+ *   url?: string,
+ *   page?: object | null,
+ *   markdown?: string,
+ *   title?: string,
+ *   model?: string,
+ *   language?: string,
+ *   signal?: AbortSignal,
+ * }} input
+ * @returns {Promise<{ mode: string, model: string | null, reason: string | null, kind: 'digital', brand_strategy: null, fields: object | null }>}
+ */
+export async function analyzeDigitalBasics(input) {
+  const hub = normalizeHub(input?.hub)
+  const headless = /** @type {{ run?: Function } | undefined} */ (hub?.headlessSkill)
+  if (!headless || typeof headless.run !== 'function') {
+    return degraded('宿主未提供无头技能大模型通道（omnimux headlessSkill 未装载或未启用）', 'digital')
+  }
+  const pageContent = composePageContent({
+    title: input?.title,
+    markdown: input?.markdown,
+    page: input?.page,
+    maxChars: MAX_MODEL_CHARS_FAST,
+  })
+  if (!pageContent) return degraded('页面正文为空，未提交给模型', 'digital')
+
+  const requestedModel = text(input?.model) || undefined
+  const language = text(input?.language) || '中文'
+  const url = text(input?.url)
+  const userInput = buildDigitalBasicsUserInput({ url, language, pageContent })
+  const inputFingerprint = buildLandingAnalysisFingerprint({
+    kind: 'digital',
+    url,
+    language,
+    pageContent: `basics:${pageContent}`,
+  })
+
+  try {
+    const answer = await headless.run({
+      skillName: PRODUCTS_DIGITAL_BASICS_SKILL,
+      input: userInput,
+      outputSchema: DIGITAL_BASICS_OUTPUT_SCHEMA,
+      modality: 'text',
+      label: '数字商品基础信息快速提取',
+      ownerPlugin: 'omnimux-products',
+      targetId: url || 'digital',
+      ...(input?.signal ? {} : { inputFingerprint }),
+      ...(requestedModel ? { model: requestedModel } : {}),
+      reasoning: 'minimal',
+      maxTokens: MAX_TOKENS_DIGITAL_BASICS,
+      ...(input?.signal ? { signal: input.signal } : {}),
+    })
+
+    const payload = answer && typeof answer === 'object' ? /** @type {{ data?: unknown, model?: unknown }} */ (answer).data : null
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return degraded('无头技能未返回结构化数据', 'digital')
+    }
+    const schemaErrors = validateAgainstOutputSchema(payload, DIGITAL_BASICS_OUTPUT_SCHEMA)
+    if (schemaErrors.length > 0) {
+      return degraded(`结构化分析输出未通过 JSON Schema 校验：${schemaErrors.join('; ')}`, 'digital')
+    }
+    const row = /** @type {Record<string, unknown>} */ (payload)
+    const fields = {
+      name: text(row.name),
+      brand: text(row.brand),
+      selling_points: text(row.selling_points),
+      target_audience: text(row.target_audience),
+      categories: categoryList(row.categories),
+    }
+    if (!fields.name && !fields.selling_points && !fields.brand && !fields.target_audience) {
+      return degraded('模型回答未包含基础商品字段', 'digital')
+    }
+    const resolvedModel = text(/** @type {{ model?: unknown }} */ (answer).model) || requestedModel || null
+    return {
+      mode: ANALYSIS_MODES.MODEL,
+      model: resolvedModel,
+      reason: null,
+      kind: 'digital',
+      brand_strategy: null,
+      fields,
+    }
+  } catch (error) {
+    return degraded(formatHeadlessFailureReason(error, PRODUCTS_DIGITAL_BASICS_SKILL), 'digital')
   }
 }
 

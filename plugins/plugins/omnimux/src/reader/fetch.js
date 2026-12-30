@@ -48,13 +48,21 @@ export function clipPageContent(text) {
  * @param {{
  *   fetcher?: typeof fetch,
  *   env?: Record<string, string | undefined>,
+ *   timeoutMs?: number,
  *   resolveApiKey?: () => Promise<string | undefined> | string | undefined,
  * }} deps
- * @param {{ url?: string }} args
+ * @param {{ url?: string, timeoutMs?: number }} args
+ * @param {{ signal?: AbortSignal, timeoutMs?: number }} [exec]
  */
-export async function fetchPage(deps, args) {
+export async function fetchPage(deps, args, exec) {
   const url = normalizePageUrl(args?.url)
-  const markdown = await postReader(deps, { url })
+  const effectiveExec = exec || Number.isFinite(args?.timeoutMs)
+    ? {
+        ...(exec && typeof exec === 'object' ? exec : {}),
+        ...(exec?.timeoutMs === undefined && Number.isFinite(args?.timeoutMs) ? { timeoutMs: Number(args.timeoutMs) } : {}),
+      }
+    : undefined
+  const markdown = await postReader(deps, { url }, effectiveExec)
   const parsed = parseReaderMarkdown(markdown)
   const clipped = clipPageContent(parsed.pageContent)
   return {

@@ -156,13 +156,21 @@ export function ProductCommerceFields(props) {
   )
 }
 
+const IMPORT_STAGE_KEYS = Object.freeze({
+  fetching: 'add.urlImport.stageFetching',
+  extracting: 'add.urlImport.stageExtracting',
+  capturing: 'add.urlImport.stageCapturing',
+  'downloading-media': 'add.urlImport.stageDownloadingMedia',
+  'analyzing-strategy': 'add.urlImport.stageStrategy',
+})
+
 /**
  * Minimal link bar: paste a landing page, press Enter, fields fill in.
  * Failures stay inline and never block manual entry. `kind` rides along so the
  * server can take the physical route (product images, no browser) or the
  * digital one (two viewports, brand strategy).
  *
- * @param {{ t: (key: string) => string, kind: 'physical' | 'digital', onImported: (data: object) => void }} props
+ * @param {{ t: (key: string) => string, kind: 'physical' | 'digital', onImported: (data: object, options?: object) => void }} props
  */
 export function UrlImportBar(props) {
   const { t, kind, onImported } = props
@@ -197,10 +205,23 @@ export function UrlImportBar(props) {
     abortRef.current = controller
     const seq = seqRef.current + 1
     seqRef.current = seq
+    let receivedPatch = false
     setPhase('loading')
     setMessage(t('add.urlImport.loading'))
     try {
-      const result = await importFromLink(value, kind, { signal: controller.signal })
+      const result = await importFromLink(value, kind, {
+        signal: controller.signal,
+        onStage: (stage) => {
+          if (seqRef.current !== seq || controller.signal.aborted) return
+          const key = Object.hasOwn(IMPORT_STAGE_KEYS, stage) ? IMPORT_STAGE_KEYS[stage] : 'add.urlImport.loading'
+          setMessage(t(key))
+        },
+        onPatch: (patchData, patchPhase) => {
+          if (seqRef.current !== seq || controller.signal.aborted) return
+          receivedPatch = true
+          onImported(patchData, { progressive: true, importSeq: seq, phase: patchPhase })
+        },
+      })
       if (seqRef.current !== seq || controller.signal.aborted) return
       const data = result.ok ? result.body?.data : null
       if (!data || typeof data !== 'object') {
@@ -208,7 +229,7 @@ export function UrlImportBar(props) {
         setMessage(t(importErrorKeyOf(result.body)))
         return
       }
-      onImported(data)
+      onImported(data, receivedPatch ? { progressive: true, importSeq: seq, phase: 'final' } : undefined)
       setPhase('success')
       setMessage(data.analysis?.mode === 'heuristic' ? t('add.urlImport.degraded') : '')
     } catch {

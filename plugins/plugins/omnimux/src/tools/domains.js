@@ -324,6 +324,7 @@ const EXACT_SKILL_DOMAIN_MAP = Object.freeze({
   'omnimux-transcript-intelligence': Object.freeze(['inspiration', 'media_gen', 'social_data']),
   'omnimux-trend-discovery': Object.freeze(['inspiration', 'social_data', 'analytics', 'tiktok_selection']),
   'products-brand-strategy': Object.freeze(['products', 'assets']),
+  'products-digital-basics': Object.freeze(['products']),
   'products-physical-import': Object.freeze(['products']),
   'replicate-carousel': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen']),
   'replicate-viral-video': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen']),

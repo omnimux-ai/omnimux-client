@@ -267,7 +267,7 @@ export function createHubSeams(ctx, deps) {
 
     /**
      * @param {string} url
-     * @param {{ signal?: AbortSignal }} [exec]
+     * @param {{ signal?: AbortSignal, timeoutMs?: number }} [exec]
      * @returns {Promise<unknown>}
      */
     async pageFetch(url, exec) {
@@ -812,6 +812,7 @@ export function createProductsDispatcher(deps) {
         if (req.signal?.aborted) {
           throw new LinkImportError('link-import-aborted', 'product link import aborted')
         }
+        const onImportEvent = typeof req.onImportEvent === 'function' ? req.onImportEvent : null
         const data = await importFromUrl({
           url: body.url,
           kind: body.kind === 'digital' ? 'digital' : 'physical',
@@ -819,6 +820,18 @@ export function createProductsDispatcher(deps) {
           language: typeof body.language === 'string' ? body.language : undefined,
           hub,
           signal: req.signal,
+          ...(onImportEvent
+            ? {
+                onStage: (stage) => {
+                  if (!req.signal?.aborted) onImportEvent({ type: 'stage', stage })
+                },
+                onPatch: (patchData, phase) => {
+                  if (req.signal?.aborted) return
+                  drafts.register(patchData?.media)
+                  onImportEvent({ type: 'patch', phase, data: patchData })
+                },
+              }
+            : {}),
         })
         if (req.signal?.aborted) {
           throw new LinkImportError('link-import-aborted', 'product link import aborted')
@@ -983,10 +996,33 @@ export function registerProductsRoutes(webServer, dispatcher, deps = {}) {
           return
         }
         const method = (req.method || 'GET').toUpperCase()
+        const reqUrl = req.url || `${PREFIX}/state`
+        const pathname = new URL(reqUrl, 'http://127.0.0.1').pathname
+        const wantsNdjson = method === 'POST'
+          && pathname === `${PREFIX}/import-from-link`
+          && String(header(req, 'accept') || '').includes('application/x-ndjson')
+        let ndjsonStarted = false
+        const writeNdjsonLine = (payload) => {
+          if (res.writableEnded || res.destroyed) return
+          const line = JSON.stringify(payload)
+          if (SECRET_PATTERN.test(line)) {
+            console.warn('[omnimux-products] dropped NDJSON line matching secret pattern')
+            return
+          }
+          if (!ndjsonStarted) {
+            ndjsonStarted = true
+            res.writeHead(200, {
+              'Content-Type': 'application/x-ndjson; charset=utf-8',
+              'X-Content-Type-Options': 'nosniff',
+              'Cache-Control': 'no-store',
+            })
+          }
+          res.write(`${line}\n`)
+        }
         const body = method === 'POST' || method === 'PUT' ? await readJsonBody(req) : undefined
         const result = await dispatcher.dispatch({
           method,
-          url: req.url || `${PREFIX}/state`,
+          url: reqUrl,
           origin: header(req, 'origin'),
           referer: header(req, 'referer'),
           secFetchSite: header(req, 'sec-fetch-site'),
@@ -999,8 +1035,18 @@ export function registerProductsRoutes(webServer, dispatcher, deps = {}) {
           takeSelectedFiles: (paths) => webServer.takeSelectedFiles?.(req, paths),
           body,
           signal: abortController.signal,
+          onImportEvent: wantsNdjson ? writeNdjsonLine : undefined,
         })
         if (res.writableEnded || res.destroyed) return
+        if (ndjsonStarted) {
+          if (result.status >= 200 && result.status < 300) {
+            writeNdjsonLine({ type: 'done', ...(result.body && typeof result.body === 'object' ? result.body : {}) })
+          } else {
+            writeNdjsonLine({ type: 'error', status: result.status, ...(result.body && typeof result.body === 'object' ? result.body : {}) })
+          }
+          if (!res.writableEnded && !res.destroyed) res.end()
+          return
+        }
         if (result.stream) {
           sendPreview(res, result.status, result.stream)
           return

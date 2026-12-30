@@ -12,6 +12,7 @@ import {
   importedMediaOf,
   importedPatchOf,
   mergeImportedMedia,
+  shouldApplyProgressiveField,
 } from './useProductFormState.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -90,6 +91,11 @@ describe('products client · link import copy', () => {
       'add.urlImport.button': ['自动填充', 'Auto-fill'],
       'add.urlImport.cancel': ['取消', 'Cancel'],
       'add.urlImport.loading': ['正在解析…', 'Parsing…'],
+      'add.urlImport.stageFetching': ['正在读取网页…', 'Reading page…'],
+      'add.urlImport.stageExtracting': ['正在整理基础信息…', 'Extracting basics…'],
+      'add.urlImport.stageCapturing': ['正在捕获首屏截图…', 'Capturing screenshots…'],
+      'add.urlImport.stageDownloadingMedia': ['正在下载产品图片…', 'Downloading product images…'],
+      'add.urlImport.stageStrategy': ['基础信息已填充，正在补充品牌战略…', 'Basics filled, generating brand strategy…'],
       'add.urlImport.invalidUrl': ['请输入合法的网页链接', 'Please enter a valid URL'],
       'add.urlImport.failed': ['解析失败，请检查链接或手动输入', 'Failed to parse link, please fill manually'],
       'add.urlImport.failedProxy': ['代理连接失败或当前不支持非加密链接，请检查代理、改用 https 或手动输入', 'Proxy connection failed or plain HTTP is not supported. Check proxy settings, use https, or fill manually'],
@@ -604,5 +610,105 @@ describe('products client · imported screenshots', () => {
     assert.match(source, /add\.shots\.isCover/)
     const styles = read('styles.js')
     assert.match(styles, /\.omnimux-products-filelist-row\.is-cover/)
+  })
+})
+
+describe('products client · progressive NDJSON import and edit protection', () => {
+  it('streams stage and patch events from NDJSON and falls back to plain JSON', async () => {
+    const stages = []
+    const patches = []
+    const events = [
+      { type: 'stage', stage: 'fetching' },
+      { type: 'patch', phase: 'heuristic', data: { name: 'Initial Name', kind: 'digital' } },
+      { type: 'stage', stage: 'analyzing-strategy' },
+      { type: 'done', success: true, data: { name: 'Final Name', kind: 'digital', analysis: { mode: 'model' } } },
+    ]
+    globalThis.fetch = async (_url, init) => {
+      assert.match(String(init.headers.Accept), /application\/x-ndjson/)
+      const payload = events.map((e) => JSON.stringify(e)).join('\n') + '\n'
+      return new Response(payload, {
+        status: 200,
+        headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+      })
+    }
+    const result = await importFromLink('https://demo.example.com', 'digital', {
+      onStage: (stage) => stages.push(stage),
+      onPatch: (data, phase) => patches.push({ phase, name: data.name }),
+    })
+    assert.deepEqual(stages, ['fetching', 'analyzing-strategy'])
+    assert.deepEqual(patches, [{ phase: 'heuristic', name: 'Initial Name' }])
+    assert.equal(result.ok, true)
+    assert.equal(result.body.data.name, 'Final Name')
+
+    globalThis.fetch = async () => new Response(JSON.stringify({ success: true, data: { name: 'Plain JSON' } }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+    const plain = await importFromLink('https://demo.example.com', 'digital', { onStage: () => {} })
+    assert.equal(plain.ok, true)
+    assert.equal(plain.body.data.name, 'Plain JSON')
+  })
+
+  it('updates untouched auto-filled fields on later patches while preserving manual edits', () => {
+    assert.equal(shouldApplyProgressiveField('', 'Auto'), true)
+    assert.equal(shouldApplyProgressiveField('Auto', 'Auto'), true)
+    assert.equal(shouldApplyProgressiveField('User Edit', 'Auto'), false)
+
+    const fields = { name: '', selling: '', audience: '', brand: '', features: '', price: '', sku: '', promotion: '', link: '', kind: 'digital' }
+    const setters = {
+      setName: (value) => { fields.name = value },
+      setSelling: (value) => { fields.selling = value },
+      setAudience: (value) => { fields.audience = value },
+      setBrand: (value) => { fields.brand = value },
+      setFeatures: (value) => { fields.features = value },
+      setPrice: (value) => { fields.price = value },
+      setSku: (value) => { fields.sku = value },
+      setPromotion: (value) => { fields.promotion = value },
+      setLink: (value) => { fields.link = value },
+      setKind: (value) => { fields.kind = value },
+    }
+    const mediaState = {
+      categories: [],
+      media: [],
+      coverId: null,
+      setCategories: (next) => { mediaState.categories = typeof next === 'function' ? next(mediaState.categories) : next },
+      setMedia: (next) => { mediaState.media = typeof next === 'function' ? next(mediaState.media) : next },
+      setCoverId: (next) => { mediaState.coverId = next },
+    }
+    const strategyState = {
+      strategyOpen: true,
+      strategyTouched: true,
+      strategy: {},
+      setStrategyOpen: () => {},
+      setStrategyTouched: () => {},
+      setStrategy: (value) => { strategyState.strategy = value },
+      openStrategy: () => {},
+      patchStrategy: () => {},
+    }
+    const liveFieldsRef = { current: { ...fields } }
+    const liveMediaRef = { current: { media: [], coverId: null } }
+    const progressiveTrackerRef = { current: { importSeq: null, autoFilled: {}, userEditedStrategyInSeq: false } }
+    const bundle = bundleFormReturn(
+      { fields, setters },
+      mediaState,
+      strategyState,
+      false,
+      { liveFieldsRef, liveMediaRef, progressiveTrackerRef },
+    )
+
+    bundle.actions.applyImportedData({ name: 'Heuristic Title', selling_points: 'Old pitch' }, { progressive: true, importSeq: 7, phase: 'heuristic' })
+    assert.equal(liveFieldsRef.current.name, 'Heuristic Title')
+
+    // Simulate user editing name mid-stream while leaving selling_points untouched.
+    liveFieldsRef.current = { ...liveFieldsRef.current, name: 'Custom User Title' }
+    fields.name = 'Custom User Title'
+
+    bundle.actions.applyImportedData(
+      { name: 'AI Refined Title', selling_points: 'Refined pitch', brand: 'DemoBrand' },
+      { progressive: true, importSeq: 7, phase: 'basics' },
+    )
+    assert.equal(fields.name, 'Custom User Title')
+    assert.equal(fields.selling, 'Refined pitch')
+    assert.equal(fields.brand, 'DemoBrand')
   })
 })

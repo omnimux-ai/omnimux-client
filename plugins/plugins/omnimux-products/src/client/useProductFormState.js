@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { emptyBrandStrategy, isDigitalProduct, normalizeBrandStrategy } from '../brand-strategy.js'
 
 /* ------------------------------------------------------------------ 指纹常量 */
@@ -371,25 +371,47 @@ export function mergeImportedMedia(current, incoming) {
 }
 
 /**
+ * Decide whether a progressive auto-fill patch may write to a form field.
+ * Preserves any non-empty value the user typed or modified since the last patch.
+ *
+ * @param {unknown} currentValue
+ * @param {unknown} previousAutoFilledValue
+ * @returns {boolean}
+ */
+export function shouldApplyProgressiveField(currentValue, previousAutoFilledValue) {
+  const current = typeof currentValue === 'string' ? currentValue.trim() : ''
+  if (!current) return true
+  const previous = typeof previousAutoFilledValue === 'string' ? previousAutoFilledValue.trim() : ''
+  return current === previous
+}
+
+/**
  * Apply the media half of an import: merge, then take the cover only when it is
  * still free and actually reachable in the merged list.
  *
  * @param {{ media?: Array<object>, coverId?: string | null, setMedia?: Function, setCoverId?: Function }} mediaState
  * @param {Record<string, unknown> | null | undefined} data
+ * @param {{ current?: { media?: Array<object>, coverId?: string | null } } | null} [liveMediaRef]
  */
-function applyImportedMedia(mediaState, data) {
+function applyImportedMedia(mediaState, data, liveMediaRef = null) {
   const incoming = importedMediaOf(data)
   if (incoming.length === 0) return
-  const merged = mergeImportedMedia(mediaState.media, incoming)
-  if (typeof mediaState.setMedia === 'function') mediaState.setMedia(merged)
+  const baseMedia = Array.isArray(liveMediaRef?.current?.media) ? liveMediaRef.current.media : mediaState.media
+  const merged = mergeImportedMedia(baseMedia, incoming)
+  if (liveMediaRef?.current) liveMediaRef.current = { ...liveMediaRef.current, media: merged }
+  if (typeof mediaState.setMedia === 'function') {
+    mediaState.setMedia((current) => mergeImportedMedia(current, incoming))
+  }
   // 实物导入的商品图没有单独的封面字段：第一张入库图就是封面。数字导入带
   // `cover_media_id`（桌面首屏），优先用它。
   const wanted = importedCoverIdOf(data) ?? (incoming.find((file) => file.id)?.id ?? null)
   if (!wanted) return
   // "Take it if free": a cover the user picked by hand always wins.
-  if (mediaState.coverId) return
+  const currentCover = liveMediaRef?.current ? liveMediaRef.current.coverId : mediaState.coverId
+  if (currentCover) return
   // Reachability guard — same rule the library applies when it writes a cover.
   if (!merged.some((file) => file.id === wanted)) return
+  if (liveMediaRef?.current) liveMediaRef.current = { ...liveMediaRef.current, coverId: wanted }
   if (typeof mediaState.setCoverId === 'function') mediaState.setCoverId(wanted)
 }
 
@@ -582,7 +604,16 @@ export function useProductBaseFields(initial, pinnedKind) {
   }
 }
 
-export function bundleFormReturn(base, mediaState, strategyState, busy) {
+export function bundleFormReturn(base, mediaState, strategyState, busy, refs = {}) {
+  const liveFieldsRef = refs.liveFieldsRef ?? null
+  const liveMediaRef = refs.liveMediaRef ?? null
+  const progressiveTrackerRef = refs.progressiveTrackerRef ?? {
+    current: {
+      importSeq: null,
+      autoFilled: {},
+      userEditedStrategyInSeq: false,
+    },
+  }
   const canSubmit = base.fields.name.trim() !== '' && !busy
   const payload = () => buildPayload({
     name: base.fields.name,
@@ -605,6 +636,18 @@ export function bundleFormReturn(base, mediaState, strategyState, busy) {
       strategyTouched: strategyState.strategyTouched,
     },
   })
+
+  const setterByField = {
+    name: base.setters?.setName,
+    selling: base.setters?.setSelling,
+    audience: base.setters?.setAudience,
+    brand: base.setters?.setBrand,
+    features: base.setters?.setFeatures,
+    price: base.setters?.setPrice,
+    sku: base.setters?.setSku,
+    promotion: base.setters?.setPromotion,
+    link: base.setters?.setLink,
+  }
 
   return {
     state: {
@@ -629,39 +672,66 @@ export function bundleFormReturn(base, mediaState, strategyState, busy) {
        * filled when the analysis answered, empty when it did not — is visible
        * on arrival.
        *
-       * Imported media append to the media list, and the first imported row
-       * becomes the cover only when the user has not picked one already:
-       * product images for a physical listing, the desktop first screen for a
-       * digital one.
+       * When `options.progressive` is true, tracks values written during the
+       * active `options.importSeq` so later patches never overwrite fields the
+       * user edited mid-stream.
+       *
+       * @param {Record<string, unknown>} data
+       * @param {{ progressive?: boolean, importSeq?: number, phase?: string }} [options]
        */
-      applyImportedData: (data) => {
+      applyImportedData: (data, options = undefined) => {
         const patch = importedPatchOf(data)
-        if (patch.name) base.setters.setName(patch.name)
-        if (patch.selling) base.setters.setSelling(patch.selling)
-        if (patch.audience) base.setters.setAudience(patch.audience)
-        if (patch.brand) base.setters.setBrand(patch.brand)
-        if (patch.features) base.setters.setFeatures(patch.features)
-        if (patch.price) base.setters.setPrice(patch.price)
-        if (patch.sku) base.setters.setSku(patch.sku)
-        if (patch.promotion) base.setters.setPromotion(patch.promotion)
-        if (patch.link) base.setters.setLink(patch.link)
+        const progressive = options?.progressive === true
+        const tracker = progressiveTrackerRef.current
+        const isFirstProgressivePatch = progressive && options?.importSeq !== tracker.importSeq
+        if (progressive && isFirstProgressivePatch) {
+          tracker.importSeq = options?.importSeq ?? null
+          tracker.autoFilled = {}
+          tracker.userEditedStrategyInSeq = false
+        }
+
+        const currentFields = liveFieldsRef?.current ?? base.fields
+        const nextLiveFields = { ...currentFields }
+        for (const key of Object.keys(setterByField)) {
+          const nextValue = patch[key]
+          if (!nextValue) continue
+          const setter = setterByField[key]
+          if (typeof setter !== 'function') continue
+          if (progressive && !isFirstProgressivePatch) {
+            if (!shouldApplyProgressiveField(currentFields[key], tracker.autoFilled[key])) {
+              continue
+            }
+          }
+          setter(nextValue)
+          nextLiveFields[key] = nextValue
+          if (progressive) tracker.autoFilled[key] = nextValue
+        }
+        if (liveFieldsRef) liveFieldsRef.current = nextLiveFields
+
         if (patch.categories.length > 0) {
           mediaState.setCategories((current) => patch.categories.reduce(
             (list, tag) => appendCategoryTag(list, tag),
             current,
           ))
         }
-        applyImportedMedia(mediaState, data)
+        applyImportedMedia(mediaState, data, liveMediaRef)
         const strategy = importedStrategyOf(data)
         if (importedKindOf(data) === 'digital' || strategy) {
           base.setters.setKind('digital')
           strategyState.setStrategyOpen(true)
           strategyState.setStrategyTouched(true)
         }
-        if (strategy) strategyState.setStrategy(strategy)
+        if (strategy && (!progressive || !tracker.userEditedStrategyInSeq)) {
+          strategyState.setStrategy(strategy)
+        }
       },
       openStrategy: strategyState.openStrategy,
-      patchStrategy: strategyState.patchStrategy,
+      patchStrategy: (mutator) => {
+        if (progressiveTrackerRef.current.importSeq !== null) {
+          progressiveTrackerRef.current.userEditedStrategyInSeq = true
+        }
+        return strategyState.patchStrategy(mutator)
+      },
       handleAddTag: mediaState.handleAddTag,
       handleRemoveTag: mediaState.handleRemoveTag,
       handleAddPaths: mediaState.handleAddPaths,
@@ -690,6 +760,15 @@ export function useProductFormState(initial, busy, kind, options = {}) {
   const base = useProductBaseFields(initial, pinnedKind)
   const mediaState = useMediaAndTags(initial, options)
   const strategyState = useStrategyState(initial, pinnedKind)
+  const liveFieldsRef = useRef(base.fields)
+  liveFieldsRef.current = base.fields
+  const liveMediaRef = useRef({ media: mediaState.media, coverId: mediaState.coverId })
+  liveMediaRef.current = { media: mediaState.media, coverId: mediaState.coverId }
+  const progressiveTrackerRef = useRef({
+    importSeq: null,
+    autoFilled: {},
+    userEditedStrategyInSeq: false,
+  })
 
   const baselineKey = `${String(initial?.id ?? 'new')}:${String(initial?.updated_at ?? '')}`
   const [baselinePrint, setBaselinePrint] = useState(
@@ -703,6 +782,20 @@ export function useProductFormState(initial, busy, kind, options = {}) {
    */
   const applySnapshot = useCallback((data) => {
     const snapshot = formSnapshotOf(data, pinnedKind)
+    progressiveTrackerRef.current = { importSeq: null, autoFilled: {}, userEditedStrategyInSeq: false }
+    liveFieldsRef.current = {
+      name: snapshot.name,
+      kind: pinnedKind ?? snapshot.kind,
+      selling: snapshot.selling,
+      audience: snapshot.audience,
+      brand: snapshot.brand,
+      features: snapshot.features,
+      price: snapshot.price,
+      sku: snapshot.sku,
+      promotion: snapshot.promotion,
+      link: snapshot.link,
+    }
+    liveMediaRef.current = { media: snapshot.media, coverId: snapshot.coverId }
     base.resetBaseFields(snapshot)
     mediaState.setCategories(snapshot.categories)
     mediaState.setMedia(snapshot.media)
@@ -719,7 +812,11 @@ export function useProductFormState(initial, busy, kind, options = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed reset
   }, [baselineKey, applySnapshot])
 
-  const bundle = bundleFormReturn(base, mediaState, strategyState, busy)
+  const bundle = bundleFormReturn(base, mediaState, strategyState, busy, {
+    liveFieldsRef,
+    liveMediaRef,
+    progressiveTrackerRef,
+  })
   const currentFingerprint = computeProductFingerprint(bundle.state)
 
   return {
