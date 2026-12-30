@@ -425,7 +425,7 @@ export function createShadowDraftManager({
     return entry
   }
 
-  function get(draftId, { projectId, sessionKey } = {}) {
+  function get(draftId, { projectId, sessionKey, touch = true } = {}) {
     prune()
     if (!isValidDraftId(draftId)) {
       throw new ClipDomainError('DRAFT_NOT_FOUND', 'The shadow draft was not found or has expired.', { draftId })
@@ -440,8 +440,10 @@ export function createShadowDraftManager({
     if (sessionKey !== undefined && entry.sessionKey !== sessionKey) {
       throw new ClipDomainError('DRAFT_NOT_FOUND', 'The shadow draft does not belong to this session.', { draftId })
     }
-    entry.updatedAt = now()
-    touchLru(entry)
+    if (touch) {
+      entry.updatedAt = now()
+      touchLru(entry)
+    }
     return entry
   }
 

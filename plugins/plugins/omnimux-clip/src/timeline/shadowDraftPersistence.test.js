@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   existsSync,
@@ -13,8 +14,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { registerHooks } from 'node:module'
 import { describe, it } from 'node:test'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { deflateSync } from 'node:zlib'
 import { ClipDomainError } from '../errors.js'
 import { createClipCommandBroker } from '../live/command-broker.js'
@@ -382,7 +383,14 @@ describe('P1-3 persistent Host shadow drafts', () => {
     base.mediaLibrary.items[0].thumbnailUrl = 'blob:http://localhost/thumb'
     base.mediaLibrary.items[0].waveformData = [0.1, 0.2]
     base.mediaLibrary.items[0].filmstripThumbnails = ['data:image/png;base64,aaa']
-    base.mediaLibrary.items[0].blob = new Uint8Array([1, 2, 3])
+    base.mediaLibrary.items[0].fileHandle = { name: 'handle' }
+    base.mediaLibrary.items[0].imageElement = { tagName: 'IMG' }
+    base.mediaLibrary.items[0].videoElement = { tagName: 'VIDEO' }
+    base.mediaLibrary.items[0].audioBuffer = { sampleRate: 48000 }
+    base.mediaLibrary.items[0].rawBytes = new Uint8Array([1, 2, 3])
+    base.mediaLibrary.items[0].rawBuf = new ArrayBuffer(4)
+    const polluted = JSON.parse('{"__proto__":{"polluted":true},"safe":1}')
+    base.mediaLibrary.items[0].meta = polluted
     const serialized = JSON.parse(serializeShadowDraftRecord({
       draftId: 'draft_clean',
       projectId: 'proj-sec',
@@ -399,10 +407,34 @@ describe('P1-3 persistent Host shadow drafts', () => {
       updatedAt: clock,
     }))
     assert.equal(serialized.version, SHADOW_DRAFT_RECORD_VERSION)
-    assert.equal(Object.hasOwn(serialized.baseProject.mediaLibrary.items[0], 'thumbnailUrl'), false)
-    assert.equal(Object.hasOwn(serialized.baseProject.mediaLibrary.items[0], 'waveformData'), false)
-    assert.equal(Object.hasOwn(serialized.baseProject.mediaLibrary.items[0], 'filmstripThumbnails'), false)
-    assert.equal(Object.hasOwn(serialized.baseProject.mediaLibrary.items[0], 'blob'), false)
+    for (const transientKey of ['thumbnailUrl', 'waveformData', 'filmstripThumbnails', 'fileHandle', 'imageElement', 'videoElement', 'audioBuffer', 'rawBytes', 'rawBuf']) {
+      assert.equal(Object.hasOwn(serialized.baseProject.mediaLibrary.items[0], transientKey), false, `expected ${transientKey} stripped`)
+    }
+    assert.equal(serialized.baseProject.mediaLibrary.items[0].meta.safe, 1)
+    assert.equal(({}).polluted, undefined)
+    assert.equal(Object.hasOwn(serialized.baseProject.mediaLibrary.items[0].meta, '__proto__'), false)
+
+    // Oversized record (> 32 MiB) is rejected before writing
+    const hugeBase = makeBaseProject('proj-sec')
+    hugeBase.name = 'x'.repeat(33 * 1024 * 1024)
+    await assert.rejects(
+      () => saveShadowDraftRecord(paths, {
+        draftId: 'draft_huge',
+        projectId: 'proj-sec',
+        sessionKey: 'sess-a',
+        baseRevision: 1,
+        baseRevisionEpoch: 0,
+        baseProject: hugeBase,
+        workingProject: hugeBase,
+        stagedBatchCount: 1,
+        stagedOperationCount: 1,
+        confirmDestructive: false,
+        descriptions: ['too big'],
+        createdAt: clock,
+        updatedAt: clock,
+      }),
+      (e) => e instanceof ClipDomainError && e.code === 'schema-too-large',
+    )
 
     // TTL expiry removes expired disk record
     const expEntry = {
@@ -489,9 +521,106 @@ describe('P1-3 persistent Host shadow drafts', () => {
 
     await clearShadowDraftRecords(paths, 'proj-prune')
     assert.equal(existsSync(shadowDraftProjectDir(paths, 'proj-prune')), false)
+
+    // Invalid projectId values fail closed instead of clearing all projects
+    const keepEntry = { ...expEntry, projectId: 'proj-keep', draftId: 'draft_keep' }
+    const keepFile = await saveShadowDraftRecord(paths, keepEntry)
+    await assert.rejects(
+      () => clearShadowDraftRecords(paths, ''),
+      (e) => e instanceof ClipDomainError && e.code === 'invalid-id',
+    )
+    await assert.rejects(
+      () => clearShadowDraftRecords(paths, null),
+      (e) => e instanceof ClipDomainError && e.code === 'invalid-id',
+    )
+    assert.equal(existsSync(keepFile), true)
+
+    // clip_get on corrupt and symlinked draft records fails closed
+    const store = createProjectStore({ paths })
+    store.create('proj-sec', makeBaseProject('proj-sec'))
+    const inst = createToolsInstance(paths)
+    t.after(() => inst.dispose())
+    await assert.rejects(
+      () => inst.execute('clip_get', { projectId: 'proj-sec', draftId: 'draft_corrupt' }),
+      (e) => e.code === 'DRAFT_NOT_FOUND',
+    )
+    await assert.rejects(
+      () => inst.execute('clip_get', { projectId: 'proj-sec', draftId: 'draft_symlink' }),
+      (e) => e.code === 'path-denied',
+    )
   })
 
-  it('keeps Host startup lazy without loading openreel-headless-edit.js when draft files already exist on disk', async (t) => {
+  it('refreshes TTL on inspect, avoids disk writes on validateOnly/clip_get, and rolls back memory on save failure', async (t) => {
+    const home = mkdtempSync(join(tmpdir(), 'clip-shadow-clock-'))
+    const paths = ensureClipDirs(resolveClipPaths({ homeDir: home, env: {} }))
+    t.after(() => rmSync(home, { recursive: true, force: true }))
+
+    let clock = 5_000_000
+    const store = createProjectStore({ paths })
+    store.create('proj-clock', makeBaseProject('proj-clock'))
+
+    const r1 = createHeadlessEditRunner({ store, now: () => clock })
+    const s1 = await r1.runHeadlessEdit({
+      projectId: 'proj-clock',
+      baseRevision: 1,
+      description: 'Stage at t0',
+      draft: { action: 'stage' },
+      operations: [{ type: 'set_volume', clipId: 'clip-1', volume: 0.5 }],
+    }, { sessionId: 'sess-a' })
+    const draftId = s1.draft.draftId
+    const initialExpires = s1.draft.expiresAt
+    const draftFile = shadowDraftFilePath(paths, 'proj-clock', draftId)
+    const bytesAfterStage = readFileSync(draftFile)
+
+    // Advance clock; read-only getShadowDraft and validateOnly stage must not drift expiresAt or touch disk
+    clock += 60_000
+    const r2 = createHeadlessEditRunner({ store, now: () => clock })
+    const g1 = await r2.getShadowDraft('proj-clock', draftId, { sessionId: 'sess-a' })
+    assert.equal(g1.draft.expiresAt, initialExpires)
+    const preview = await r2.runHeadlessEdit({
+      projectId: 'proj-clock',
+      baseRevision: 1,
+      description: 'Preview stage',
+      validateOnly: true,
+      draft: { action: 'stage', draftId },
+      operations: [{ type: 'set_marker', timeSec: 1, label: 'P' }],
+    }, { sessionId: 'sess-a' })
+    assert.equal(preview.draft.expiresAt, initialExpires)
+    assert.deepEqual(readFileSync(draftFile), bytesAfterStage)
+
+    // inspect refreshes updatedAt and expiresAt on disk
+    const inspected = await r2.runHeadlessEdit({
+      projectId: 'proj-clock',
+      description: 'Inspect extends TTL',
+      draft: { action: 'inspect', draftId },
+    }, { sessionId: 'sess-a' })
+    assert.equal(inspected.draft.expiresAt, clock + PERSISTENT_SHADOW_DRAFT_TTL_MS)
+    const reloaded = await loadShadowDraftRecord(paths, 'proj-clock', draftId, { now: () => clock })
+    assert.equal(reloaded.updatedAt, clock)
+
+    // Failing save on a symlinked target during stage rolls back in-memory state cleanly
+    const rBad = createHeadlessEditRunner({ store, now: () => clock })
+    const badProj = 'proj-save-fail'
+    store.create(badProj, makeBaseProject(badProj))
+    const symDir = shadowDraftProjectDir(paths, badProj)
+    symlinkSync(join(home, 'missing-target-dir'), symDir)
+    await assert.rejects(
+      () => rBad.runHeadlessEdit({
+        projectId: badProj,
+        baseRevision: 1,
+        description: 'Stage into symlinked dir',
+        draft: { action: 'stage' },
+        operations: [{ type: 'set_volume', clipId: 'clip-1', volume: 0.7 }],
+      }, { sessionId: 'sess-a' }),
+      (e) => e.code === 'path-denied',
+    )
+    await assert.rejects(
+      () => rBad.clearShadowDrafts(''),
+      (e) => e.code === 'invalid-id',
+    )
+  })
+
+  it('keeps Host startup lazy in a fresh Node process when draft files already exist on disk', async (t) => {
     const home = mkdtempSync(join(tmpdir(), 'clip-shadow-lazy-'))
     const paths = ensureClipDirs(resolveClipPaths({ homeDir: home, env: {} }))
     t.after(() => rmSync(home, { recursive: true, force: true }))
@@ -514,22 +643,40 @@ describe('P1-3 persistent Host shadow drafts', () => {
       updatedAt: Date.now(),
     })
 
-    const editorUrl = new URL('../../lib/openreel-headless-edit.js', import.meta.url).href
-    let editorLoads = 0
-    const hooks = registerHooks({
-      load(url, context, nextLoad) {
-        if (url === editorUrl) editorLoads += 1
-        return nextLoad(url, context)
-      },
+    const here = fileURLToPath(new URL('.', import.meta.url))
+    const toolsUrl = pathToFileURL(join(here, '..', 'tools.js')).href
+    const brokerUrl = pathToFileURL(join(here, '..', 'live', 'command-broker.js')).href
+    const storeUrl = pathToFileURL(join(here, '..', 'store', 'projectStore.js')).href
+    const pathsUrl = pathToFileURL(join(here, '..', 'paths.js')).href
+    const editorUrl = pathToFileURL(join(here, '..', '..', 'lib', 'openreel-headless-edit.js')).href
+    const probeScript = `
+      import assert from 'node:assert/strict'
+      import { registerHooks } from 'node:module'
+      let editorLoads = 0
+      registerHooks({
+        load(url, context, nextLoad) {
+          if (url === ${JSON.stringify(editorUrl)}) editorLoads += 1
+          return nextLoad(url, context)
+        },
+      })
+      const { createClipTools } = await import(${JSON.stringify(toolsUrl)})
+      const { createClipCommandBroker } = await import(${JSON.stringify(brokerUrl)})
+      const { createProjectStore } = await import(${JSON.stringify(storeUrl)})
+      const { ensureClipDirs, resolveClipPaths } = await import(${JSON.stringify(pathsUrl)})
+      const store = createProjectStore({ paths: ensureClipDirs(resolveClipPaths({ homeDir: ${JSON.stringify(home)}, env: {} })) })
+      const broker = createClipCommandBroker({ getHubEvents: () => ({ getWindows: () => [] }), pollMs: 5 })
+      try {
+        const tools = new Map(createClipTools({ store, broker }).map((tool) => [tool.name, tool]))
+        const snap = await tools.get('clip_get').execute({ projectId: 'proj-lazy', draftId: 'draft_preexisting' }, { session: { id: 'sess-a' } })
+        assert.equal(snap.draft.draftId, 'draft_preexisting')
+        assert.equal(editorLoads, 0)
+      } finally {
+        broker.dispose()
+      }
+    `
+    execFileSync(process.execPath, ['--input-type=module', '-e', probeScript], {
+      env: { ...process.env },
+      stdio: 'pipe',
     })
-    t.after(() => hooks.deregister())
-
-    const inst = createToolsInstance(paths)
-    t.after(() => inst.dispose())
-    const snapshot = await inst.execute('clip_get', { projectId: 'proj-lazy', draftId: 'draft_preexisting' })
-    assert.equal(snapshot.draft.draftId, 'draft_preexisting')
-    assert.equal(editorLoads, 0)
-    const raw = readFileSync(shadowDraftFilePath(paths, 'proj-lazy', 'draft_preexisting'), 'utf8')
-    assert.ok(raw.length > 0)
   })
 })

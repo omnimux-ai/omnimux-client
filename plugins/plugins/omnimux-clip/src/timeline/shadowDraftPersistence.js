@@ -19,8 +19,9 @@ import {
 export const SHADOW_DRAFT_RECORD_VERSION = 1
 
 const MAX_SHADOW_DRAFT_BYTES = 32 * 1024 * 1024
-const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)
+const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
 const WRITE_FLAGS = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0)
+const POLLUTING_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 function isPlainRecord(value) {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value))
@@ -39,9 +40,9 @@ function stripTransientValue(value) {
     return value.map((item) => stripTransientValue(item))
   }
   if (typeof value === 'object') {
-    const out = {}
+    const out = Object.create(null)
     for (const [key, child] of Object.entries(value)) {
-      if (SHADOW_DRAFT_TRANSIENT_KEYS.has(key)) continue
+      if (SHADOW_DRAFT_TRANSIENT_KEYS.has(key) || POLLUTING_KEYS.has(key)) continue
       if (child === undefined || typeof child === 'function' || typeof child === 'symbol') continue
       if (typeof Blob !== 'undefined' && child instanceof Blob) continue
       if (typeof ArrayBuffer !== 'undefined' && (child instanceof ArrayBuffer || ArrayBuffer.isView(child))) continue
@@ -161,6 +162,9 @@ export async function saveShadowDraftRecord(paths, entry) {
   await assertFileNotSymlink(filePath)
 
   const serialized = Buffer.from(serializeShadowDraftRecord(entry), 'utf8')
+  if (serialized.length > MAX_SHADOW_DRAFT_BYTES) {
+    throw ClipDomainError.schemaTooLarge('Shadow draft exceeds the 32MB persistence limit.')
+  }
   const tmpPath = assertInsideClipRoot(projectDir, join(projectDir, `.${entry.draftId}.${randomUUID()}.tmp`))
   let fh
   let renamed = false
@@ -169,7 +173,7 @@ export async function saveShadowDraftRecord(paths, entry) {
     let offset = 0
     while (offset < serialized.length) {
       const { bytesWritten } = await fh.write(serialized, offset, serialized.length - offset, offset)
-      if (!bytesWritten) break
+      if (!bytesWritten) throw new Error('Short write while persisting shadow draft.')
       offset += bytesWritten
     }
     await fh.close()
@@ -343,13 +347,14 @@ export async function pruneProjectShadowDraftRecords(
  */
 export async function clearShadowDraftRecords(paths, projectId) {
   const baseDir = draftsBaseDir(paths)
-  if (!await assertDirNotSymlink(baseDir)) return
-  if (projectId) {
+  if (projectId !== undefined) {
     assertProjectId(projectId)
+    if (!await assertDirNotSymlink(baseDir)) return
     const projectDir = shadowDraftProjectDir(paths, projectId)
     if (!await assertDirNotSymlink(projectDir)) return
     await rm(projectDir, { recursive: true, force: true })
     return
   }
+  if (!await assertDirNotSymlink(baseDir)) return
   await rm(baseDir, { recursive: true, force: true })
 }
