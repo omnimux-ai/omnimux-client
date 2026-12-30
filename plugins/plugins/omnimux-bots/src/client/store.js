@@ -665,6 +665,9 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     stopTask(taskId, { reason } = {}) {
       return postSubroute(`tasks/${encodeURIComponent(taskId)}/stop`, reason !== undefined ? { reason } : {})
     },
+    retryKickoff(botId) {
+      return postSubroute(`bots/${encodeURIComponent(botId)}/kickoff-retry`, {})
+    },
     async readTaskReport(taskId, { botId, offset = 0, limit = 8000 } = {}) {
       const params = new URLSearchParams()
       if (botId !== undefined && botId !== '') params.set('botId', String(botId))

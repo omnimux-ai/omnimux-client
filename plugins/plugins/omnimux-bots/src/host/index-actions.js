@@ -59,6 +59,9 @@ export function hasV2CreateFields(input) {
     || input.pickModel !== undefined
     || input.private !== undefined
     || input.createdBy !== undefined
+    || input.templateId !== undefined
+    || input.firstRun !== undefined
+    || input.readOnlyStart !== undefined
 }
 
 /** Reject part switch or task close operations while a native agent still has active or queued work. */
@@ -576,6 +579,15 @@ export function createRuntimeActions(ctx, {
           actorId: actor,
         })
         completedReceipts.set(key, { fingerprint, botId: out.botId, result: out })
+        return out
+      }
+      case 'retryKickoff': {
+        if (sourceAgent) {
+          throw new BotError('forbidden', 'Only the user can retry Bot startup kickoff.')
+        }
+        const updated = await roster.retryKickoff(input.botId, { requestId: input.requestId })
+        const out = { bot: structuredClone(updated) }
+        completedReceipts.set(key, { fingerprint, botId: updated.id, result: out })
         return out
       }
       case 'saveSection': {
