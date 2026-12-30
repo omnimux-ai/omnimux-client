@@ -338,4 +338,54 @@ describe('Loopback CDP isolated-world session engine', () => {
       (err) => err instanceof SocialError && err.code === 'runtime-unavailable' && stalePattern.test(err.message),
     )
   })
+
+  it('creates and attaches directly to a blank target when createBlankTarget is true, and enables DOM lazily when attach DOM.enable fails', async () => {
+    const calls = []
+    class SelectiveWs extends makeFakeWebSocket({ openSync: true, responder: () => ({}) }) {
+      send(raw) {
+        const req = JSON.parse(raw)
+        calls.push(req)
+        if (req.method === 'DOM.enable' && !calls.some((c) => c.method === 'DOM.getDocument') && req.id < 5) {
+          setTimeout(() => {
+            this.emit('message', { data: JSON.stringify({ id: req.id, error: { code: -32000, message: 'DOM stall during attach' } }) })
+          }, 0)
+          return
+        }
+        let result = {}
+        if (req.method === 'Target.getTargets') {
+          result = { targetInfos: [{ targetId: 't_heavy', type: 'page', url: 'https://www.tiktok.com/' }] }
+        } else if (req.method === 'Target.createTarget') {
+          result = { targetId: 't_blank_new' }
+        } else if (req.method === 'Target.attachToTarget') {
+          result = { sessionId: 's_blank' }
+        } else if (req.method === 'DOM.getDocument') {
+          result = { root: { nodeType: 9, children: [] } }
+        }
+        setTimeout(() => {
+          this.emit('message', { data: JSON.stringify({ id: req.id, result }) })
+        }, 0)
+      }
+    }
+
+    const session = await createCdpPageSession({
+      wsEndpoint: 'ws://127.0.0.1:9560/devtools/browser/blank',
+      background: true,
+      urlHint: 'tiktok',
+      createBlankTarget: true,
+      preferBlank: true,
+      WebSocketImpl: SelectiveWs,
+    })
+
+    assert.equal(session.blankTaskTarget, true)
+    assert.equal(session.targetId, 't_blank_new')
+    assert.equal(session.createdTargetId, 't_blank_new')
+    const attachCall = calls.find((c) => c.method === 'Target.attachToTarget')
+    assert.equal(attachCall.params.targetId, 't_blank_new', 'must never attach to the heavy existing tab')
+    const domEnableCallsBefore = calls.filter((c) => c.method === 'DOM.enable').length
+    assert.equal(domEnableCallsBefore, 1)
+
+    await session.findFileInput()
+    assert.equal(calls.filter((c) => c.method === 'DOM.enable').length, 2, 'DOM.enable must be retried lazily before DOM.getDocument')
+    await session.dispose()
+  })
 })

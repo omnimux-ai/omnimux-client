@@ -1013,4 +1013,35 @@ describe('T03: a platform without a cloud collector is terminal, never backed of
     assert.equal(updated.error_code, 'identity-unverified')
     assert.equal(updated.next_auto_refresh_at, null)
   })
+
+  it('times out a hung runCycle into backoff and unblocks queued accounts behind it', async () => {
+    const world = makeWorld({ nowMs: () => FIXED_NOW })
+    const executed = []
+    const scheduler = createRivalRefreshScheduler({
+      store: world.store,
+      remote: world.remote,
+      now: () => FIXED_NOW,
+      jobTimeoutMs: 40,
+      runCycle: async ({ account }) => {
+        executed.push(account.id)
+        if (account.handle === '@demo_hung') {
+          return new Promise(() => {})
+        }
+        return { ok: true, calls_used: 0, accountPatch: {} }
+      },
+    })
+    const stuck = world.store.addAccount({ platform: 'x', external_id: '@demo_hung', handle: '@demo_hung' })
+    const next = world.store.addAccount({ platform: 'x', external_id: '@demo_next', handle: '@demo_next' })
+    scheduler.enqueue({ account_id: stuck.id, mode: 'manual' })
+    scheduler.enqueue({ account_id: next.id, mode: 'manual' })
+    await scheduler.settled()
+    assert.deepEqual(executed, [stuck.id, next.id])
+    const stuckAfter = world.store.getAccount(stuck.id)
+    const nextAfter = world.store.getAccount(next.id)
+    assert.equal(stuckAfter.refresh_state, 'backoff')
+    assert.equal(stuckAfter.error_code, 'cloud-error')
+    assert.match(stuckAfter.error_message, /超时/)
+    assert.equal(nextAfter.refresh_state, 'idle')
+    assert.equal(nextAfter.refresh_count, 1)
+  })
 })

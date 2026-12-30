@@ -349,4 +349,64 @@ describe('createResidentSessionPool', () => {
     })
     assert.equal(drv.stops.includes('p_vis_ok'), true, 'completed cold headless=false run must close when autoClose !== false')
   })
+
+  it('uses blankTaskTarget directly in a single attach and surfaces real openCdpPage errors with warning logs', async () => {
+    const warnings = []
+    const openArgs = []
+    const drv = {
+      running: new Set(),
+      stops: [],
+      async launchProfile({ id }) {
+        this.running.add(id)
+        return { ok: true, id, reused: false }
+      },
+      async openCdpPage(args) {
+        openArgs.push(args)
+        if (args.profileId === 'p_err') {
+          throw new Error('Timed out connecting to loopback CDP WebSocket')
+        }
+        return {
+          targetId: 't_direct_blank',
+          createdTargetId: 't_direct_blank',
+          blankTaskTarget: true,
+          async call() { return {} },
+          async callBrowser() { throw new Error('must not perform second Target.createTarget when blankTaskTarget is true') },
+          async evalMain() { return 'about:blank' },
+          async getWindowInfo() { return { windowId: 1, windowState: 'minimized', bounds: {} } },
+          async startBackgroundWindowGuard() { return { stop: async () => {}, getEnforceCount: () => 0 } },
+          async dispose() {},
+        }
+      },
+      async stopProfile({ id }) {
+        this.running.delete(id)
+        this.stops.push(id)
+        return { ok: true }
+      },
+    }
+    const pool = createResidentSessionPool({
+      driver: drv,
+      configStore: { load: async () => ({ residentSessions: true, sessionIdleSeconds: 1800, maxLiveProfiles: 4 }) },
+      logger: { warn: (msg, meta) => warnings.push({ msg, meta }) },
+      sweepIntervalMs: 0,
+    })
+    activePools.push(pool)
+
+    const tid = await pool.withSession({ profileId: 'p_direct', urlHint: 'x.com' }, async (lease) => {
+      assert.equal(lease.pooled, true)
+      return lease.cdp.targetId
+    })
+    assert.equal(tid, 't_direct_blank')
+    assert.equal(openArgs.length, 1, 'blankTaskTarget must attach in one openCdpPage call')
+    assert.equal(openArgs[0].createBlankTarget, true)
+    assert.equal(openArgs[0].urlHint, '')
+
+    let surfaced = null
+    await pool.withSession({ profileId: 'p_err' }, async (lease) => {
+      surfaced = lease.cdpError
+    })
+    assert.equal(surfaced.reasonCode, 'cdp_unavailable')
+    assert.match(surfaced.message, /Timed out connecting to loopback CDP WebSocket/)
+    assert.ok(warnings.some((w) => w.meta?.profileId === 'p_err' && /Timed out/.test(w.meta?.error || '')))
+    assert.deepEqual(drv.stops, ['p_err'])
+  })
 })

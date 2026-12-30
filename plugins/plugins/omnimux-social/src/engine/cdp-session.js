@@ -184,32 +184,84 @@ export async function createCdpPageSession({
   background = true,
   urlHint = '',
   targetId: preferredTargetId = '',
+  createBlankTarget = false,
+  preferBlank = false,
+  createBlankBackground = false,
+  attachTimeoutMs = 10_000,
   WebSocketImpl,
   logger,
 } = {}) {
   const client = createRawCdpClient(wsEndpoint, { WebSocketImpl, logger })
   await client.open()
 
+  const attachBudgetMs = Number.isFinite(Number(attachTimeoutMs)) && Number(attachTimeoutMs) > 0
+    ? Number(attachTimeoutMs)
+    : 10_000
   let sessionId = null
   let targetId = null
+  let createdTargetId = null
+  let domEnabled = false
   try {
-    const { targetInfos } = await client.call('Target.getTargets', {}, undefined, 5_000)
+    const { targetInfos } = await client.call('Target.getTargets', {}, undefined, attachBudgetMs)
     const pages = (targetInfos || []).filter((t) => t?.type === 'page' && !String(t.url || '').startsWith('devtools://'))
-    const hint = String(urlHint || '').toLowerCase()
     const nonProbe = pages.filter((t) => !String(t.url || '').startsWith('http://fury.invalid/'))
-    const picked =
-      (preferredTargetId ? pages.find((t) => t.targetId === preferredTargetId) : null) ||
-      (hint ? pages.find((t) => String(t.url || '').toLowerCase().includes(hint)) : null) ||
-      nonProbe[nonProbe.length - 1] ||
-      pages[pages.length - 1]
-    if (!picked) {
+    if (createBlankTarget) {
+      const blankTab = preferBlank
+        ? nonProbe.find((t) => String(t.url || '') === 'about:blank')
+        : null
+      if (blankTab?.targetId) {
+        targetId = blankTab.targetId
+      } else {
+        let created = null
+        if (createBlankBackground) {
+          created = await client.call('Target.createTarget', { url: 'about:blank', background: true }, undefined, attachBudgetMs)
+            .catch((err) => {
+              logger?.warn?.('omnimux-social: background blank target create failed, retrying foreground', {
+                error: err instanceof Error ? err.message : String(err),
+              })
+              return client.call('Target.createTarget', { url: 'about:blank' }, undefined, attachBudgetMs)
+            })
+        } else {
+          created = await client.call('Target.createTarget', { url: 'about:blank' }, undefined, attachBudgetMs)
+        }
+        if (created?.targetId) {
+          targetId = created.targetId
+          createdTargetId = created.targetId
+        }
+      }
+      if (!targetId) {
+        const fallbackPicked =
+          (preferredTargetId ? pages.find((t) => t.targetId === preferredTargetId) : null) ||
+          nonProbe[nonProbe.length - 1] ||
+          pages[pages.length - 1]
+        if (fallbackPicked) targetId = fallbackPicked.targetId
+      }
+    } else {
+      const hint = String(urlHint || '').toLowerCase()
+      const picked =
+        (preferredTargetId ? pages.find((t) => t.targetId === preferredTargetId) : null) ||
+        (hint ? pages.find((t) => String(t.url || '').toLowerCase().includes(hint)) : null) ||
+        nonProbe[nonProbe.length - 1] ||
+        pages[pages.length - 1]
+      if (picked) targetId = picked.targetId
+    }
+    if (!targetId) {
       throw new SocialError('runtime-unavailable', 'No open browser tab available for CDP attachment')
     }
-    targetId = picked.targetId
-    const attached = await client.call('Target.attachToTarget', { targetId, flatten: true }, undefined, 5_000)
+    const attached = await client.call('Target.attachToTarget', { targetId, flatten: true }, undefined, attachBudgetMs)
     sessionId = attached.sessionId
-    await client.call('DOM.enable', {}, sessionId, 5_000)
-    await client.call('Page.enable', {}, sessionId, 5_000).catch(() => {})
+    await client.call('DOM.enable', {}, sessionId, attachBudgetMs)
+      .then(() => { domEnabled = true })
+      .catch((err) => {
+        logger?.warn?.('omnimux-social: DOM.enable deferred during attach', {
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
+    await client.call('Page.enable', {}, sessionId, attachBudgetMs).catch((err) => {
+      logger?.debug?.('omnimux-social: Page.enable skipped during attach', {
+        error: err instanceof Error ? err.message : String(err),
+      })
+    })
     if (background) {
       await client.call('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId).catch((err) => {
         logger?.warn?.('omnimux-social: focus emulation skipped', { error: err?.message })
@@ -218,6 +270,12 @@ export async function createCdpPageSession({
   } catch (err) {
     client.close()
     throw err
+  }
+
+  async function ensureDomEnabled() {
+    if (domEnabled) return
+    await client.call('DOM.enable', {}, sessionId, attachBudgetMs)
+    domEnabled = true
   }
 
   async function getRootFrameId() {
@@ -268,6 +326,7 @@ export async function createCdpPageSession({
   }
 
   async function findFileInput({ preferVideo = false, preferImage = false, preferImageOnly = false } = {}) {
+    await ensureDomEnabled()
     const doc = await client.call('DOM.getDocument', { depth: -1, pierce: true }, sessionId)
     const inputs = findFileInputsInDomTree(doc?.root, [])
     if (inputs.length === 0) return null
@@ -286,6 +345,7 @@ export async function createCdpPageSession({
   }
 
   async function setFileInputFiles(nodeId, files) {
+    await ensureDomEnabled()
     await client.call('DOM.setFileInputFiles', { nodeId, files }, sessionId)
   }
 
@@ -356,7 +416,7 @@ export async function createCdpPageSession({
       ? { x, y }
       : cursorTracker.getOrSeed(cursorSessionKey, targetId, { ...viewport, rng })
     if (mode !== 'human') {
-      await client.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: pt.x, y: pt.y, deltaX, deltaY }, sessionId)
+      await client.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: pt.x, y: pt.y, deltaX, deltaY }, sessionId, 5_000)
       return { steps: 1, deltaX, deltaY }
     }
     const frames = generateWheelSteps(deltaX, deltaY, { speed, rng })
@@ -365,6 +425,7 @@ export async function createCdpPageSession({
         'Input.dispatchMouseEvent',
         { type: 'mouseWheel', x: pt.x, y: pt.y, deltaX: frame.deltaX, deltaY: frame.deltaY },
         sessionId,
+        5_000,
       )
       if (frame.delayMs > 0) await humanSleep(frame.delayMs)
     }
@@ -417,6 +478,7 @@ export async function createCdpPageSession({
   }
 
   async function clickShadowButton(hostTagName, labelRe = /./, opts = {}) {
+    await ensureDomEnabled()
     const doc = await client.call('DOM.getDocument', { depth: -1, pierce: true }, sessionId)
     const button = findShadowButtonInDomTree(doc?.root, hostTagName, labelRe)
     if (!button?.backendNodeId) return false
@@ -974,6 +1036,8 @@ function createNetworkCapture({
   return {
     targetId,
     sessionId,
+    blankTaskTarget: Boolean(createBlankTarget),
+    createdTargetId,
     getRootFrameId,
     getWindowInfo,
     setWindowBounds,

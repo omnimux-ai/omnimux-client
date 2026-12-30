@@ -11,16 +11,16 @@
  * is how the "exactly two cloud calls" rule stays auditable.
  */
 
-import { existsSync } from 'node:fs'
+import { existsSync, unlinkSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { downloadMedia } from '../downloader.js'
+import { alignMediaExtension, downloadMedia, isKnownUnrenderableCover } from '../downloader.js'
 import { isReviewedSocialMediaCdnHost } from '../url-policy.js'
-import { RIVAL_MEDIA_DIR_NAME } from './constants.js'
+import { DEFAULT_COVER_EXT, RIVAL_MEDIA_DIR_NAME } from './constants.js'
 import { detectInputKind, parseRivalIdentity, rivalIdentityValue } from './rival-identity.js'
 import { advanceMetrics, averageRecentViews, buildAccountProfile, computeAnalysis, computeMonitor } from './rival-analyze.js'
 import { markPotential } from './rival-potential.js'
 import { mergeAccountPosts, paginateFeed, sortFeedRows } from './rival-feed.js'
-import { rivalMediaFilename, rivalMediaUrl } from './rival-paths.js'
+import { rivalMediaFilename, rivalMediaUrl, sanitizeId } from './rival-paths.js'
 import { RivalRemoteError } from './rival-remote.js'
 import { readBudgetOverrun } from './rival-accounts-store.js'
 import {
@@ -51,6 +51,8 @@ export class RivalServiceError extends Error {
     this.detail = meta.detail
   }
 }
+
+const NON_IMAGE_MEDIA_EXT_RE = /\.(?:mp4|webm|mov|m4v|heic|heif)$/i
 
 /** @param {unknown} value */
 function isPlainObject(value) {
@@ -116,27 +118,52 @@ export function createRivalAccountsService(deps) {
     return typeof value === 'string' && /^https?:\/\//i.test(value.trim())
   }
 
+  function resolveAccountMediaDir(accountId) {
+    if (!paths?.mediaDir) return null
+    const safeAccountId = sanitizeId(accountId)
+    const baseRoot = paths?.inspiration?.mediaDir
+      ? join(paths.inspiration.mediaDir, RIVAL_MEDIA_DIR_NAME)
+      : (basename(paths.mediaDir) === RIVAL_MEDIA_DIR_NAME
+        ? paths.mediaDir
+        : join(paths.mediaDir, RIVAL_MEDIA_DIR_NAME))
+    return join(baseRoot, safeAccountId)
+  }
+
   function existingLocalMediaUrl(accountId, candidateUrl) {
-    if (typeof candidateUrl !== 'string' || !paths?.mediaDir) return null
-    const prefix = `/omnimux/inspiration/local/media/${RIVAL_MEDIA_DIR_NAME}/${accountId}/`
+    if (typeof candidateUrl !== 'string') return null
+    const accountDir = resolveAccountMediaDir(accountId)
+    if (!accountDir) return null
+    const safeAccountId = sanitizeId(accountId)
+    const prefix = `/omnimux/inspiration/local/media/${RIVAL_MEDIA_DIR_NAME}/${safeAccountId}/`
     if (!candidateUrl.startsWith(prefix)) return null
     const fileName = candidateUrl.slice(prefix.length).split('?')[0]
     if (!fileName || fileName.includes('/') || fileName.includes('..')) return null
-    return existsSync(join(paths.mediaDir, RIVAL_MEDIA_DIR_NAME, accountId, fileName)) ? candidateUrl : null
+    if (NON_IMAGE_MEDIA_EXT_RE.test(fileName)) return null
+    return existsSync(join(accountDir, fileName)) ? candidateUrl : null
   }
 
   async function localizeMediaUrl(accountId, remoteUrl, prefix) {
-    if (!paths?.mediaDir || !isExternalHttpUrl(remoteUrl)) return remoteUrl
+    const targetDir = resolveAccountMediaDir(accountId)
+    if (!targetDir || !isExternalHttpUrl(remoteUrl)) return remoteUrl
     try {
-      const targetDir = join(paths.mediaDir, RIVAL_MEDIA_DIR_NAME, accountId)
       const downloaded = await downloadMediaImpl(remoteUrl, targetDir, {
         prefix,
+        ext: DEFAULT_COVER_EXT,
         fetcher,
         resolver,
         allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
       })
       if (downloaded) {
-        return `/omnimux/inspiration/local/media/${RIVAL_MEDIA_DIR_NAME}/${accountId}/${basename(downloaded)}`
+        const aligned = alignMediaExtension(downloaded)
+        if (isKnownUnrenderableCover(aligned)) {
+          try {
+            unlinkSync(aligned)
+          } catch (cleanupErr) {
+            console.debug?.('[rival-accounts-service] cleanup unrenderable cover failed:', cleanupErr?.message || cleanupErr)
+          }
+          return remoteUrl
+        }
+        return `/omnimux/inspiration/local/media/${RIVAL_MEDIA_DIR_NAME}/${sanitizeId(accountId)}/${basename(aligned)}`
       }
     } catch (err) {
       console.warn(`[rival-accounts-service] localize ${prefix} failed, keeping remote URL:`, err?.message || err)
@@ -226,19 +253,28 @@ export function createRivalAccountsService(deps) {
       throw new RivalRemoteError(RIVAL_ERROR_CODES.CLOUD_ERROR, '云端作品数据格式无法识别，请稍后重试', { callsUsed: cycle.calls() })
     }
     const rows = (posts.rows || []).slice(0, POSTS_PER_REFRESH)
-    const mediaCfg = typeof store.getConfig === 'function' ? (store.getConfig()?.media_download || {}) : {}
+    const cfg = typeof store.readConfig === 'function'
+      ? store.readConfig()
+      : (typeof store.getConfig === 'function' ? store.getConfig() : null)
+    const mediaCfg = cfg?.media_download || {}
     const shouldLocalizeCover = mediaCfg.cover !== false && Boolean(paths?.mediaDir)
     const shouldLocalizeAvatar = mediaCfg.avatar !== false && Boolean(paths?.mediaDir)
-    const existingPostsByExternal = new Map()
-    if (shouldLocalizeCover && typeof store.listPosts === 'function') {
+    const existingPostsByKey = new Map()
+    const readPostsFn = typeof store.readPosts === 'function'
+      ? () => store.readPosts(account.id)
+      : (typeof store.listPosts === 'function' ? () => store.listPosts(account.id) : null)
+    if (shouldLocalizeCover && readPostsFn) {
       try {
-        const currentPosts = store.listPosts(account.id)
+        const currentPosts = readPostsFn()
         for (const p of Array.isArray(currentPosts) ? currentPosts : (currentPosts?.items || [])) {
-          const k = String(p?.external_id || p?.post_id || p?.source_url || '')
-          if (k) existingPostsByExternal.set(k, p)
+          if (!p || typeof p !== 'object') continue
+          for (const rawKey of [p.id, p.external_id, p.post_id, p.url, p.source_url]) {
+            const k = rawKey ? String(rawKey) : ''
+            if (k && !existingPostsByKey.has(k)) existingPostsByKey.set(k, p)
+          }
         }
       } catch (err) {
-        console.debug?.('[rival-accounts-service] listPosts cache lookup skipped:', err?.message || err)
+        console.debug?.('[rival-accounts-service] readPosts cache lookup skipped:', err?.message || err)
       }
     }
 
@@ -251,8 +287,15 @@ export function createRivalAccountsService(deps) {
           cursor += 1
           const row = localizedRows[idx]
           if (!row || !isExternalHttpUrl(row.cover_url)) continue
-          const key = String(row.external_id || row.post_id || row.source_url || '')
-          const cachedLocal = key ? existingLocalMediaUrl(account.id, existingPostsByExternal.get(key)?.cover_url) : null
+          let existingMatch = null
+          for (const rawKey of [row.id, row.external_id, row.post_id, row.url, row.source_url]) {
+            const k = rawKey ? String(rawKey) : ''
+            if (k && existingPostsByKey.has(k)) {
+              existingMatch = existingPostsByKey.get(k)
+              break
+            }
+          }
+          const cachedLocal = existingMatch ? existingLocalMediaUrl(account.id, existingMatch.cover_url) : null
           if (cachedLocal) {
             row.cover_url = cachedLocal
             continue

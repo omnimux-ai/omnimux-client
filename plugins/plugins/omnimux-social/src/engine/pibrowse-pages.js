@@ -92,17 +92,39 @@ export function createPiBrowsePages({
     return []
   }
 
-  async function openCdpPage({ profileId, background = true, urlHint = '', targetId = '' } = {}) {
+  async function openCdpPage({
+    profileId,
+    background = true,
+    urlHint = '',
+    targetId = '',
+    createBlankTarget = false,
+    preferBlank = false,
+    createBlankBackground = false,
+  } = {}) {
     if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
     if (!sidecar.getStatus().running) {
       throw new SocialError('sidecar-offline', 'fury-agent sidecar is not running', { profileId })
     }
-    const preferredTargetId = targetId || liveEndpoints.get(profileId)?.activeTargetId || ''
+    const preferredTargetId = createBlankTarget
+      ? targetId
+      : (targetId || liveEndpoints.get(profileId)?.activeTargetId || '')
     if (typeof deps.cdpSessionFactory === 'function') {
-      return deps.cdpSessionFactory({ profileId, background, urlHint, targetId: preferredTargetId })
+      return deps.cdpSessionFactory({
+        profileId,
+        background,
+        urlHint,
+        targetId: preferredTargetId,
+        createBlankTarget,
+        preferBlank,
+        createBlankBackground,
+      })
     }
-    const maxAttempts = Number.isInteger(deps.cdpConnectRetries) && deps.cdpConnectRetries > 0 ? deps.cdpConnectRetries : 6
-    const retryDelayMs = Number.isFinite(Number(deps.cdpConnectDelayMs)) ? Number(deps.cdpConnectDelayMs) : 350
+    const maxAttempts = Number.isInteger(deps.cdpConnectRetries) && deps.cdpConnectRetries > 0 ? deps.cdpConnectRetries : 20
+    const retryDelayMs = Number.isFinite(Number(deps.cdpConnectDelayMs)) ? Number(deps.cdpConnectDelayMs) : 500
+    const maxDurationMs = Number.isFinite(Number(deps.cdpConnectTimeoutMs)) && Number(deps.cdpConnectTimeoutMs) > 0
+      ? Number(deps.cdpConnectTimeoutMs)
+      : 20_000
+    const deadline = Date.now() + maxDurationMs
     let lastErr = null
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const wsEndpoint = await resolveWsEndpoint(profileId)
@@ -113,6 +135,9 @@ export function createPiBrowsePages({
             background: Boolean(background),
             urlHint,
             targetId: preferredTargetId,
+            createBlankTarget,
+            preferBlank,
+            createBlankBackground,
             WebSocketImpl: deps.WebSocketImpl,
             logger,
           })
@@ -129,9 +154,16 @@ export function createPiBrowsePages({
           `No CDP WebSocket endpoint available for profile "${profileId}" (ensure launch with cdp: true)`,
         )
       }
-      if (attempt + 1 < maxAttempts) {
-        await new Promise((r) => setTimeout(r, retryDelayMs))
-      }
+      if (attempt + 1 >= maxAttempts || Date.now() >= deadline) break
+      const waitMs = Math.max(0, Math.min(retryDelayMs, deadline - Date.now()))
+      if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs))
+    }
+    if (lastErr) {
+      logger?.warn?.('omnimux-social: openCdpPage exhausted retries', {
+        profileId,
+        attempts: maxAttempts,
+        error: lastErr instanceof Error ? lastErr.message : String(lastErr),
+      })
     }
     throw lastErr
   }

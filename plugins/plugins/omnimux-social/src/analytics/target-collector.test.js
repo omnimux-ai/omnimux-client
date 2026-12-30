@@ -4,6 +4,7 @@ import { createResidentSessionPool } from '../engine/resident-session-pool.js'
 import { createAnalyticsCollectorRegistry } from './collectors/registry.js'
 import { createDirectTransportRegistry } from './direct-http.js'
 import { assertPlatformTargetUrl, createTargetDataCollector } from './target-collector.js'
+import { resolveValidatedTargetUrl } from './target-url.js'
 
 describe('assertPlatformTargetUrl SSRF & allowlist guards', () => {
   it('accepts valid public profile/post URLs and normalizes aliases', () => {
@@ -868,5 +869,46 @@ describe('createTargetDataCollector lifecycle, security, and output normalizatio
     assert.equal(mismatchRes.data.stats.views, null)
     assert.equal(mismatchRes.data.author.name, 'Real DOM Author')
     assert.equal(mismatchRes.data.cover_url, 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg')
+  })
+
+  it('normalizes leading @ on X and Instagram profile URLs while leaving TikTok/YouTube handles and post URLs intact', async () => {
+    const navigated = []
+    const collector = createTargetDataCollector({
+      accountsStore: { list: async () => [] },
+      driver: {
+        getRuntimeStatus: async () => ({ sidecar: { running: true }, agent: { installed: true }, core: { installed: true } }),
+        listProfiles: async () => [{ id: 'prof_norm', tags: ['omnimux-data-collector'], running: false }],
+        listProxies: async () => [],
+        launchProfile: async () => ({ ok: true, id: 'prof_norm', reused: false }),
+        openCdpPage: async () => ({
+          createNetworkCapture: () => ({ start: async () => {}, stop: async () => [] }),
+          call: async (method, params) => {
+            if (method === 'Page.navigate') navigated.push(params.url)
+            return {}
+          },
+          evalMain: async (script) => {
+            if (script.includes('readyState')) return { href: navigated.at(-1), readyState: 'complete', hasBody: true, wafMarker: false }
+            return { url: navigated.at(-1), title: 'Profile', text: 'Profile', nickname: 'Demo User', domPosts: [] }
+          },
+          dispose: async () => {},
+        }),
+        stopProfile: async () => {},
+      },
+      collectors: createAnalyticsCollectorRegistry(),
+    })
+
+    await collector.collectProfile({ platform: 'x', profileUrl: 'https://x.com/@demo_creator' })
+    await collector.collectProfile({ platform: 'x', profileUrl: 'https://x.com/@@demo_double' })
+    await collector.collectProfile({ platform: 'instagram', profileUrl: 'https://www.instagram.com/@demo_ig' })
+    await collector.collectProfile({ platform: 'tiktok', profileUrl: 'https://www.tiktok.com/@demo_tt' })
+    assert.deepEqual(navigated, [
+      'https://x.com/demo_creator',
+      'https://x.com/demo_double',
+      'https://www.instagram.com/demo_ig/',
+      'https://www.tiktok.com/@demo_tt',
+    ])
+
+    assert.equal(resolveValidatedTargetUrl('youtube', { profileUrl: 'https://www.youtube.com/@demo_yt' }), 'https://www.youtube.com/@demo_yt')
+    assert.equal(resolveValidatedTargetUrl('x', { profileUrl: 'https://x.com/demo_creator/status/1860000111222' }), 'https://x.com/demo_creator/status/1860000111222')
   })
 })
