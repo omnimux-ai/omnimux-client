@@ -29,7 +29,7 @@ export interface PreviewProxyState {
 }
 interface ProxyDependencies {
   loadOriginal: (projectId: string, item: MediaItem) => Promise<Blob>;
-  generate: (file: File, preset: PreviewProxyPreset, onProgress: (value: number) => void, signal: AbortSignal) => Promise<Blob>;
+  generate: (file: File, preset: PreviewProxyPreset, onProgress: (value: number) => void, signal: AbortSignal, context?: { projectId: string; item: MediaItem }) => Promise<Blob>;
   inspect?: (blob: Blob) => Promise<{ width: number; height: number; duration?: number; frameRate?: number; codec?: string }>;
   maxBytes?: number;
   /** Resolved lazily at the first size check (desktop scales it with RAM). */
@@ -221,7 +221,7 @@ export class PreviewProxyCache {
         if (!isCurrent()) return;
         const latest = this.store.getState().entries[id];
         if (latest) this.patch(id, { ...latest, progress: Math.max(0, Math.min(1, value)) });
-      }, controller.signal);
+      }, controller.signal, { projectId, item: entry.source });
       if (!isCurrent()) return;
       const dimensions = await this.dependencies.inspect?.(blob);
       if (!isCurrent()) return;

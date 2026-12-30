@@ -2,6 +2,7 @@ import { setMediaMemoryBudgetFromSystemMemory } from '../openreel/core/device/me
 import { requestClip } from './persistence.js'
 
 let hydratedPromise = null
+let hydratedSystemMemoryBytes = null
 
 /**
  * Fetches host physical RAM once from Clip Host `/health` and feeds it into the
@@ -19,6 +20,7 @@ export function hydrateHostSystemMemory({
     .then((res) => {
       const bytes = res?.systemMemoryBytes
       if (typeof bytes === 'number' && Number.isFinite(bytes) && bytes > 0) {
+        hydratedSystemMemoryBytes = bytes
         apply(bytes)
         return { applied: true, systemMemoryBytes: bytes }
       }
@@ -34,6 +36,11 @@ export function hydrateHostSystemMemory({
   return job
 }
 
+export function getHydratedSystemMemoryBytes() {
+  return hydratedSystemMemoryBytes
+}
+
 export function resetHostSystemMemoryCacheForTest() {
   hydratedPromise = null
+  hydratedSystemMemoryBytes = null
 }
