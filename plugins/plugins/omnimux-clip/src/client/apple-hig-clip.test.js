@@ -124,8 +124,12 @@ test('dsw-map.css upgrades light-mode surfaces to card-fill and module-platform 
   const allowlist = loadAllowlistSet()
   assert.match(css, /--bg-1:\s*var\(--dsw-alias-card-fill,/)
   assert.match(css, /--bg-2:\s*var\(--dsw-alias-bg-module-platform,/)
-  assert.match(css, /--bg-elev:\s*var\(--dsw-specific-menu,/)
+  assert.match(css, /--bg-elev:\s*var\(--dsw-alias-bg-layer-2,/)
   assert.match(css, /--track-bg:\s*var\(--dsw-specific-sidebar-fill,/)
+  for (const rel of ['theme/dsw-map.css', 'theme/apple-hig.css', 'live/editor-seat.css']) {
+    const fileCss = readFileSync(join(CLIENT_DIR, rel), 'utf8')
+    assert.doesNotMatch(fileCss, /--dsw-specific-menu|--dsw-menu-surface-fill/, `${rel} must not use bare translucent menu tokens`)
+  }
   for (const match of css.matchAll(/--dsw-[a-z0-9-]+/gi)) {
     const token = match[0]
     assert.equal(allowlist.has(token), true, `Unknown DSW token in dsw-map.css: ${token}`)

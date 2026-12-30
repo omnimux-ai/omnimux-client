@@ -176,10 +176,10 @@ test('more-menu panel geometry follows the design tokens and cannot collapse to 
     assert.doesNotMatch(rule, /#[0-9a-fA-F]{3,8}\b/, '菜单样式不得出现裸色硬编码')
     assert.doesNotMatch(rule, /rgba?\(/, '菜单样式不得出现裸色硬编码')
   }
-  assert.match(p, /var\(--dsw-alias-bg-overlay\)/, '面板底色必须走官方设计令牌')
+  assert.match(p, /background:\s*var\(--dsw-alias-bg-layer-2,\s*var\(--dsw-alias-bg-base\)\)/, '面板底色必须使用不透明 L2 官方设计令牌')
   assert.match(p, /var\(--dsw-alias-border-l2\)/, '面板描边必须走官方设计令牌')
   assert.match(p, /var\(--dsw-alias-bg-mask-1\)/, '面板阴影必须走官方设计令牌')
-  assert.match(p, /backdrop-filter:\s*blur\(16px\)/, '面板必须声明 16px 毛玻璃滤镜')
+  assert.doesNotMatch(p, /backdrop-filter|--dsw-specific-menu|--dsw-alias-bg-elevated/, '面板严禁使用 backdrop-filter、半透明 --dsw-specific-menu 或未定义的 --dsw-alias-bg-elevated')
   assert.match(i, /border-radius:\s*6px/, '子项圆角必须严格满足内切几何 10px - 4px = 6px')
   assert.match(i, /height:\s*32px/, '子项高度必须遵循 32px 控件基准高')
   assert.match(source, /omnimux-folder-menu-item--danger/, '必须包含危险项样式规则')

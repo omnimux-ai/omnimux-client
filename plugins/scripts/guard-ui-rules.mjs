@@ -277,7 +277,7 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0, option
         lineNum,
         lineText,
         message: '侧边栏协调器浮层严禁使用 backdrop-filter 伪毛玻璃滤镜，避免透出底层内容',
-        fix: '使用不透明 --dsw-specific-menu 或 --dsw-alias-bg-layer-2（配不透明回退），移除 backdrop-filter',
+        fix: '使用不透明 --dsw-alias-bg-layer-2（配 --dsw-alias-bg-base 回退）或 rgb(from ... r g b / 1)，严禁裸用半透明 --dsw-specific-menu / --dsw-menu-surface-fill，并移除 backdrop-filter',
         designSection: '[DESIGN.md](DESIGN.md) §4.2 (L1/L2 材质分层与浮层防透底规范)',
       })
     }

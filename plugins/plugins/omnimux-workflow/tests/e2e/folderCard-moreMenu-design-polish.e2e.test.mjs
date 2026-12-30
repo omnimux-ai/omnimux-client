@@ -36,16 +36,16 @@ test('E2E: 项目卡片操作菜单全链路遵循 design.md 设计规范契约'
     '解散项目菜单项必须携带 data-danger 契约属性',
   )
 
-  // 3. 浮层材质规范：必须使用 elevated 提升层底色与 16px 毛玻璃滤镜
+  // 3. 浮层材质规范：必须使用不透明 L2 表面，禁用 backdrop-filter 与半透明菜单令牌
   assert.match(
     stylesSrc,
-    /background:\s*var\(--dsw-alias-bg-elevated,\s*var\(--dsw-alias-bg-overlay\)\)/,
-    '菜单面板必须优先采用 elevated 提升层背景',
+    /\.omnimux-folder-menu\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2,\s*var\(--dsw-alias-bg-base\)\)/,
+    '菜单面板必须采用不透明 --dsw-alias-bg-layer-2 底色（配 --dsw-alias-bg-base 回退）',
   )
-  assert.match(
+  assert.doesNotMatch(
     stylesSrc,
-    /backdrop-filter:\s*blur\(16px\)/,
-    '菜单面板必须具备 16px 苹果级毛玻璃滤镜',
+    /\.omnimux-folder-menu\s*\{[^}]*(?:backdrop-filter|--dsw-specific-menu|--dsw-alias-bg-elevated)/,
+    '菜单面板严禁使用 backdrop-filter、半透明 --dsw-specific-menu 或未定义的 --dsw-alias-bg-elevated',
   )
   assert.match(
     stylesSrc,

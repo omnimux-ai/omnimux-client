@@ -46,11 +46,16 @@ test('E2E: 创作页卡片操作菜单全链路遵循 design.md 设计规范契�
     '创作页操作菜单严禁再直接回落到 projects.delete',
   )
 
-  // 3. 样式规则契约：卡片必须支持悬停展示更多操作按键，浮层具备毛玻璃、内切几何与黑白纯净主题
+  // 3. 样式规则契约：卡片必须支持悬停展示更多操作按键，浮层具备不透明 L2 表面、内切几何与双主题令牌
   assert.match(
     stylesSrc,
-    /\.omnimux-folder-menu\s*\{[^}]*--dsw-alias-bg-elevated:\s*var\(--dsw-specific-menu,\s*var\(--dsw-alias-bg-base\)\)/,
-    '菜单浮层必须显式定义深邃纯黑底色，彻底根除水泥灰回退',
+    /\.omnimux-folder-menu\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2,\s*var\(--dsw-alias-bg-base\)\)/,
+    '菜单浮层必须使用不透明 --dsw-alias-bg-layer-2 表面（配 --dsw-alias-bg-base 回退）',
+  )
+  assert.doesNotMatch(
+    stylesSrc,
+    /\.omnimux-folder-menu\s*\{[^}]*(?:backdrop-filter|--dsw-specific-menu|--dsw-alias-bg-elevated)/,
+    '菜单浮层严禁再使用 backdrop-filter、半透明 --dsw-specific-menu 或未定义的 --dsw-alias-bg-elevated',
   )
   assert.match(
     stylesSrc,

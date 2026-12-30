@@ -540,6 +540,7 @@ export function SafeComponent() {
       const out = handle(payload).hookSpecificOutput
       assert.equal(out.permissionDecision, 'deny')
       assert.ok(out.permissionReason.includes('UI05'))
+      assert.ok(out.permissionReason.includes('--dsw-alias-bg-layer-2'))
       assert.ok(out.permissionReason.includes('--dsw-specific-menu'))
       assert.equal(out.permissionReason.includes('--dsw-alias-bg-elevated'), false)
     })
