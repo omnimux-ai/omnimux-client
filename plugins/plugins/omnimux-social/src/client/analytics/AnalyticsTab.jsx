@@ -300,15 +300,21 @@ export function AnalyticsTab({
   const lastSyncedLabel = formatRelativeSync(dashboard?.syncStatus?.lastSyncedAt, t)
   const hasAccounts = (accounts || []).some((acc) => acc.status !== 'archived')
   const isEmptyView = emptyState?.code === 'no_accounts' || emptyState?.code === 'no_data'
-  const hasNarrowingFilter = platform !== 'all' || accountId !== 'all' || debouncedSearch.trim() !== ''
+  const hasSearchQuery = debouncedSearch.trim() !== ''
+  const hasNarrowingFilter = platform !== 'all' || accountId !== 'all' || hasSearchQuery
+  const hasNoWorksInResult = (dashboard?.kpi?.postsCount?.value ?? 0) === 0 && (dashboard?.topPosts?.length ?? 0) === 0
   const isFilteredEmpty = Boolean(
     dashboard
     && !isEmptyView
-    && (hasNarrowingFilter || (timeRange !== '30d' && (dashboard.platformBreakdown?.length ?? 0) === 0))
-    && (dashboard.kpi?.postsCount?.value ?? 0) === 0
-    && (dashboard.topPosts?.length ?? 0) === 0
-    && (dashboard.engagementOverTime?.buckets?.length ?? 0) === 0
-    && !(dashboard.followerEvolution?.hasTrend),
+    && hasNoWorksInResult
+    && (
+      hasSearchQuery
+      || (
+        (hasNarrowingFilter || (timeRange !== '30d' && (dashboard.platformBreakdown?.length ?? 0) === 0))
+        && (dashboard.engagementOverTime?.buckets?.length ?? 0) === 0
+        && !(dashboard.followerEvolution?.hasTrend)
+      )
+    ),
   )
 
   return (
@@ -498,6 +504,13 @@ export function AnalyticsTab({
             metric={metric}
             onMetricChange={setMetric}
             dayLabels={dayLabels}
+            timeRange={timeRange}
+            hasNarrowingFilter={hasNarrowingFilter}
+            onChangeTimeRange={setTimeRange}
+            onResetFilters={handleResetFilters}
+            onSyncNow={handleSyncNow}
+            hasAccounts={hasAccounts}
+            isSyncActive={isSyncActive}
             t={t}
           />
           <AnalyticsTablesSection

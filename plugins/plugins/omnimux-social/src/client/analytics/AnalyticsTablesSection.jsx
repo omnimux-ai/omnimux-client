@@ -13,6 +13,7 @@ import { getPlatformMeta } from 'dsh-ui-kit/social-platforms'
 import { SelectionCheckbox } from '../AccountCard.jsx'
 import { PaginationBar } from '../PaginationBar.jsx'
 import { PlatformBadge } from '../platforms.js'
+import { ChartEmptyState } from './SvgChart.jsx'
 import { healthLabelKey, healthVariant, WorkCompareCard } from './WorkCompareCard.jsx'
 import { buildAnalyticsCsv, downloadCsv } from './csv.js'
 import { formatCompactNumber, formatDateTime, formatPercent, formatSignedNumber } from './format.js'
@@ -145,30 +146,34 @@ export function AnalyticsTablesSection({
             <span className="omnimux-social-muted-tag">{platformRows.length}</span>
           </span>
         </div>
-        <div className="omnimux-social-analytics-table-scroll">
-          <Table stickyHeader dense>
-            {renderHeader(PLATFORM_COLS, platformSort, setPlatformSort)}
-            <TableBody>
-              {platformRows.map((row) => {
-                const meta = getPlatformMeta(row.platform)
-                return (
-                  <TableRow key={row.platform}>
-                    <TableCell className="omnimux-social-table-nowrap">
-                      <span className="omnimux-social-table-inline-row">
-                        <PlatformBadge platform={row.platform} size={16} shape="rounded" />
-                        <span>{row.label || meta.label}</span>
-                      </span>
-                    </TableCell>
-                    <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(row.accountsCount)}</TableCell>
-                    <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(row.followersCount)}</TableCell>
-                    <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(row.postsCount)}</TableCell>
-                    {metricCells(row)}
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
-        </div>
+        {platformRows.length === 0 ? (
+          <ChartEmptyState icon="table" label={t('anaEmptyNoPlatforms')} compact />
+        ) : (
+          <div className="omnimux-social-analytics-table-scroll">
+            <Table stickyHeader dense>
+              {renderHeader(PLATFORM_COLS, platformSort, setPlatformSort)}
+              <TableBody>
+                {platformRows.map((row) => {
+                  const meta = getPlatformMeta(row.platform)
+                  return (
+                    <TableRow key={row.platform}>
+                      <TableCell className="omnimux-social-table-nowrap">
+                        <span className="omnimux-social-table-inline-row">
+                          <PlatformBadge platform={row.platform} size={16} shape="rounded" />
+                          <span>{row.label || meta.label}</span>
+                        </span>
+                      </TableCell>
+                      <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(row.accountsCount)}</TableCell>
+                      <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(row.followersCount)}</TableCell>
+                      <TableCell align="right" className="omnimux-social-table-num">{formatCompactNumber(row.postsCount)}</TableCell>
+                      {metricCells(row)}
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        )}
       </div>
 
       <WorkCompareCard
@@ -204,7 +209,7 @@ export function AnalyticsTablesSection({
                 ))}
               </div>
             )}
-            <span className="omnimux-social-muted-tag">{t('anaCsvSortedNote')}</span>
+            {postRows.length > 0 && <span className="omnimux-social-muted-tag">{t('anaCsvSortedNote')}</span>}
             <Button
               variant="outline"
               size="xs"
@@ -216,7 +221,15 @@ export function AnalyticsTablesSection({
           </div>
         </div>
         {pagedPosts.length === 0 ? (
-          <div className="omnimux-social-subline">{t('anaNoMatchedWorks')}</div>
+          <ChartEmptyState
+            icon="table"
+            label={healthFilter !== 'all' ? t('anaEmptyNoHealthMatch') : t('anaNoMatchedWorks')}
+            action={healthFilter !== 'all' && typeof onHealthFilterChange === 'function' ? (
+              <Button variant="secondary" size="xs" onClick={() => onHealthFilterChange('all')}>
+                {t('anaShowAllWorks')}
+              </Button>
+            ) : null}
+          />
         ) : (
           <div className="omnimux-social-analytics-table-scroll">
             <Table stickyHeader dense>
