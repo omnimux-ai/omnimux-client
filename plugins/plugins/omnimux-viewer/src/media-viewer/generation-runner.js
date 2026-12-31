@@ -7,6 +7,7 @@
  */
 
 import { describeGenerationFailure, INTERRUPTED_REASON } from './generation-failure.js';
+import { stripLegacyManagedOrigin } from './media-slot.js';
 import { resolveCatalogReference } from './picker-asset-mime.js';
 
 const RETRIEVE_MAX_ATTEMPTS = 200;
@@ -64,6 +65,22 @@ async function postGenerate(body, fetchImpl) {
     } catch {
       throw new Error('公共素材不可用，请重新选择');
     }
+  }
+  if (Array.isArray(body.references) && body.references.length > 0) {
+    let changed = false;
+    const normalizedRefs = body.references.map((ref) => {
+      if (!ref || typeof ref !== 'object') return ref;
+      const nextUrl = typeof ref.url === 'string' ? stripLegacyManagedOrigin(ref.url) : ref.url;
+      const nextPathOrUrl = typeof ref.pathOrUrl === 'string' ? stripLegacyManagedOrigin(ref.pathOrUrl) : ref.pathOrUrl;
+      if (nextUrl === ref.url && nextPathOrUrl === ref.pathOrUrl) return ref;
+      changed = true;
+      return {
+        ...ref,
+        ...(typeof ref.url === 'string' ? { url: nextUrl } : {}),
+        ...(typeof ref.pathOrUrl === 'string' ? { pathOrUrl: nextPathOrUrl } : {}),
+      };
+    });
+    if (changed) body = { ...body, references: normalizedRefs };
   }
   // fetch 连接层 reject 直接上抛，由调用方统一映射为网关类失败文案
   const resp = await fetchImpl('/omnimux/api/media/generate', {

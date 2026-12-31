@@ -697,6 +697,39 @@ export function resolveDesktopFilePath(file) {
   return '';
 }
 
+const LEGACY_MANAGED_PATHNAMES = new Set([
+  '/omnimux/api/media/file',
+  '/omnimux-viewer/asset',
+  '/omnimux-workflow/api/local-file',
+  '/api/local-file',
+  '/omnimux/assets/library/preview',
+]);
+const LEGACY_MANAGED_ORIGIN_RE = /^(?:dsh-app:\/\/app|https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?)(?=\/)/i;
+
+/**
+ * 剥离历史遗留的桌面端（dsh-app://app）或本机回环 origin，
+ * 仅作用于已知站内受管路由白名单，其余地址原样返回。
+ * @param {unknown} url
+ */
+export function stripLegacyManagedOrigin(url) {
+  if (typeof url !== 'string') return url;
+  const trimmed = url.trim();
+  if (!trimmed || !LEGACY_MANAGED_ORIGIN_RE.test(trimmed)) return url;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.username || parsed.password) return url;
+    const isDesktopApp = parsed.protocol === 'dsh-app:' && parsed.hostname.toLowerCase() === 'app' && !parsed.port;
+    const isLoopback = (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+      && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname.toLowerCase());
+    if ((isDesktopApp || isLoopback) && LEGACY_MANAGED_PATHNAMES.has(parsed.pathname)) {
+      return `${parsed.pathname}${parsed.search}`;
+    }
+  } catch (err) {
+    console.debug?.('[media-slot] stripLegacyManagedOrigin skipped malformed URL:', err?.message || err);
+  }
+  return url;
+}
+
 /**
  * 权威单一真源 URL 白名单判定函数：
  * 可提交地址只含同源相对路径 /（排除 //）、公网 https://、不超过 5MB 的光栅图 data URL。
@@ -723,7 +756,9 @@ export function isAllowedReferenceUrl(url) {
         return false;
       }
       return true;
-    } catch {}
+    } catch (err) {
+      console.debug?.('[media-slot] isAllowedReferenceUrl skipped malformed URL:', err?.message || err);
+    }
     return false;
   }
   if (trimmed.startsWith('blob:')) return false;
@@ -763,15 +798,12 @@ export function serializeReferenceAssets(assets, activeOperation) {
     .map((item) => {
       const normalizeReferenceUrl = (value) => {
         if (typeof value !== 'string') return undefined;
-        const trimmed = value.trim();
-        if (isAllowedReferenceUrl(trimmed) && !trimmed.startsWith('blob:')) return trimmed;
+        const normalized = stripLegacyManagedOrigin(value).trim();
+        if (isAllowedReferenceUrl(normalized) && !normalized.startsWith('blob:')) return normalized;
         return undefined;
       };
-      const rawUrl = normalizeReferenceUrl(item.url) || normalizeReferenceUrl(item.path);
-      // 站内相对路径（以 / 开头且非 //）自动补全当前 window.location.origin，确保后端与外部探针可正确通过 HTTP 读取
-      const validUrl = (rawUrl && rawUrl.startsWith('/') && !rawUrl.startsWith('//') && typeof window !== 'undefined' && window.location?.origin)
-        ? `${window.location.origin}${rawUrl}`
-        : rawUrl;
+      // 站内受管路径一律保持规范相对路径，避免桌面端拼接 dsh-app://app 或开发端写死旧回环端口。
+      const validUrl = normalizeReferenceUrl(item.url) || normalizeReferenceUrl(item.path);
       const validAssetId = item.assetId != null && String(item.assetId).trim() !== ''
         ? String(item.assetId)
         : undefined;
