@@ -108,6 +108,9 @@ test('planExecutionWriteRebase merges completed and error outcomes onto concurre
   const cleared = rebaseHostWrite(pendingBase, doneRemote, runningLocal, WS);
   assert.ok(cleared, 'expected clean rebase for pending -> running -> completed');
   const clearedNode = cleared.nodes.find((n) => n.id === 'n_a');
+  assert.equal(clearedNode.data.executionStatus, 'completed');
+  assert.equal(clearedNode.data.executionProgress, undefined);
+  assert.equal(clearedNode.data.executionProgressMessage, undefined);
   // Reordered object keys on remote must still match canonical equality.
   const reorderedRemote = makeGraph([
     {
