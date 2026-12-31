@@ -222,7 +222,7 @@ export function SimpleBarChart({
         width={width}
         height={height}
         className="omnimux-social-analytics-chart"
-        role="img"
+        role="group"
         data-chart-kind="simple-bar"
       >
         {ticks.map((tickVal, idx) => {
@@ -248,7 +248,7 @@ export function SimpleBarChart({
               key={bucket.key || idx}
               data-bar-idx={idx}
               tabIndex={0}
-              role="listitem"
+              role="graphics-symbol"
               aria-label={`${bucket.label || bucket.key}: ${formatValue(val)}`}
               onMouseEnter={() => setActiveIdx(idx)}
               onFocus={() => setActiveIdx(idx)}
@@ -364,15 +364,23 @@ export function LineAreaChart({
   const labelEvery = computeLabelStep(count, plotW, 68)
   const isSingleSeries = safeSeries.length === 1
 
-  const activeItems = activeIdx != null
-    ? safeSeries
+  const formatReadoutAt = (idx) => {
+    if (idx == null) return ''
+    const items = safeSeries
       .map((s) => {
-        const raw = s.values[activeIdx]
+        const raw = s.values[idx]
         if (raw == null || raw === '' || !Number.isFinite(Number(raw))) return null
-        return { key: s.key || s.label, label: s.label, val: Number(raw) }
+        return { label: s.label, val: Number(raw) }
       })
       .filter(Boolean)
-    : []
+    const lbl = String(labels[idx] || '')
+    if (items.length === 0) return lbl
+    const valsText = items
+      .map((it) => (safeSeries.length > 1 ? `${it.label} ${formatValue(it.val)}` : formatValue(it.val)))
+      .join('  ')
+    return lbl ? `${lbl}  ${valsText}` : valsText
+  }
+  const singleStopStyle = safeSeries[0]?.color ? { '--omx-stop-color': safeSeries[0].color } : undefined
 
   return (
     <div
@@ -397,9 +405,7 @@ export function LineAreaChart({
             <span />
           )}
           <span className="omnimux-social-chart-readout" data-chart-readout="line">
-            {activeItems.length > 0
-              ? `${labels[activeIdx] || ''}  ${activeItems.map((it) => (safeSeries.length > 1 ? `${it.label} ${formatValue(it.val)}` : formatValue(it.val))).join('  ')}`
-              : ''}
+            {formatReadoutAt(activeIdx)}
           </span>
         </div>
       )}
@@ -408,7 +414,7 @@ export function LineAreaChart({
         width={width}
         height={chartHeight}
         className="omnimux-social-analytics-chart"
-        role="img"
+        role={isSingle ? 'img' : 'group'}
         data-chart-kind="line-area"
         data-chart-state={dataState}
       >
@@ -417,15 +423,15 @@ export function LineAreaChart({
             <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
               <stop
                 offset="0%"
-                stopColor={safeSeries[0]?.color || undefined}
                 stopOpacity="0.22"
-                className={safeSeries[0]?.color ? undefined : 'omnimux-social-analytics-svg-stop'}
+                className="omnimux-social-analytics-svg-stop"
+                style={singleStopStyle}
               />
               <stop
                 offset="100%"
-                stopColor={safeSeries[0]?.color || undefined}
                 stopOpacity="0"
-                className={safeSeries[0]?.color ? undefined : 'omnimux-social-analytics-svg-stop'}
+                className="omnimux-social-analytics-svg-stop"
+                style={singleStopStyle}
               />
             </linearGradient>
           </defs>
@@ -562,7 +568,7 @@ export function LineAreaChart({
           )
         })}
 
-        {!isSingle && labels.map((lbl, idx) => {
+        {!isSingle && labels.map((_, idx) => {
           const sliceW = count <= 1 ? plotW : plotW / count
           const cx = xForIndex(idx)
           return (
@@ -574,7 +580,7 @@ export function LineAreaChart({
               height={plotH}
               fill="transparent"
               tabIndex={0}
-              aria-label={String(lbl || '')}
+              aria-label={formatReadoutAt(idx)}
               onMouseEnter={() => setActiveIdx(idx)}
               onFocus={() => setActiveIdx(idx)}
               onBlur={() => setActiveIdx(null)}

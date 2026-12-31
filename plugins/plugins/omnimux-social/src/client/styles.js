@@ -803,7 +803,7 @@ export const STYLES = `
   font-variant-numeric: tabular-nums;
 }
 .omnimux-social-analytics-svg-stop {
-  stop-color: var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
+  stop-color: var(--omx-stop-color, var(--omnimux-accent-solid, var(--dsw-alias-brand-primary)));
 }
 .omnimux-social-analytics-svg-dot {
   fill: var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
