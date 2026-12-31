@@ -15,12 +15,15 @@ import { createLibraryMediaProvider } from '../../plugins/omnimux-assets/src/med
 import { validateUploadPaths } from '../../plugins/omnimux-browser/src/upload-security.ts'
 import { validateMotionRenderInput } from '../../plugins/omnimux-clip/src/motion/sceneValidator.js'
 import { resolveAuthorizedMediaDigest } from '../../plugins/omnimux-clip/src/media/resolveToolMedia.js'
+import { createInfluencerGatewayService } from '../../plugins/omnimux-influencer/src/gateway-service.js'
 import { assertSafeLocalMediaPath, sniffMediaFormat } from '../../plugins/omnimux-influencer/src/media-security.js'
 import { createInspirationMediaProvider } from '../../plugins/omnimux-inspiration/src/media-provider.js'
 import { createProductMediaProvider } from '../../plugins/omnimux-products/src/media-provider.js'
 import { sniffSafeMedia } from '../../plugins/omnimux-social/src/publish/media-store.js'
 import { assertLocalVideo } from '../../plugins/omnimux-video/src/understand/pack-video.js'
 import { createMediaResolver } from '../../plugins/omnimux/src/host/media-resolver.js'
+import { OmnimuxError } from '../../plugins/omnimux/src/errors/omnimux-error.js'
+import { createInfluencerApi } from '../../plugins/omnimux/src/official/influencer.js'
 
 const PNG = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -700,4 +703,164 @@ test('desktop dsh-app://app direct submission and legacy retry work end-to-end t
   const retryRefs = forwardedGenerateBodies.at(1).references
   assert.equal(retryRefs.at(0).url, persistedUrl)
   assert.equal(retryRefs.at(0).pathOrUrl, persistedUrl)
+})
+
+test('influencer_inspect_video and createInfluencerApi upload managed media across all DSH_HOME scopes and preserve forbidden-path', async (t) => {
+  const prevDshHome = process.env.DSH_HOME
+  const dshHome = makeRoot(t)
+  process.env.DSH_HOME = dshHome
+  t.after(() => {
+    if (prevDshHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevDshHome
+  })
+
+  const inspMediaDir = join(dshHome, 'omnimux', 'inspirations', 'media')
+  const inspVideosDir = join(inspMediaDir, 'videos')
+  mkdirSync(inspVideosDir, { recursive: true })
+  const inspVideoPath = join(inspVideosDir, 'video_insp_repro_01.mp4')
+  writeFileSync(inspVideoPath, MP4)
+
+  const managedVideoSubpaths = [
+    'omnimux/inspirations/media/videos',
+    'omnimux/clip/exports',
+    'omnimux/clip/snapshots',
+    'omnimux/workflow/media',
+    'omnimux/influencer/cache',
+    'omnimux/influencer/uploads',
+    'omnimux/influencer/outputs',
+    'omnimux/generations',
+  ]
+  const managedImageSubpaths = [
+    'omnimux/assets/data/files',
+    'omnimux/assets/artifacts',
+    'omnimux/products/media',
+    'omnimux/tiktok-selection/assets',
+    'omnimux/social/media/objects',
+    'omnimux/social/media/evidence',
+  ]
+
+  const gatewayCalls = []
+  const fakeClient = {
+    withPat: async (path, init = {}) => {
+      gatewayCalls.push({ path, method: init.method, body: init.body })
+      if (path === '/api/v1/files/upload/stream') {
+        const uploadKind = init.body?.get?.('upload_path') || 'photos'
+        return {
+          success: true,
+          data: {
+            file_id: `f_${gatewayCalls.length}`,
+            file_url: `https://cdn.example.com/uploads/${uploadKind}/sample_${gatewayCalls.length}.bin`,
+          },
+        }
+      }
+      if (path === '/api/influencer/v1/videos/inspect') {
+        return { success: true, data: { ok: true, mode: init.body?.mode, video_url: init.body?.video_url } }
+      }
+      throw new Error(`unexpected gateway path: ${path}`)
+    },
+    withPatRaw: async () => {
+      throw new Error('unexpected withPatRaw call')
+    },
+  }
+
+  const realApi = createInfluencerApi({ client: fakeClient, siteBaseUrl: 'https://omnimux.ai' })
+  const resolver = createMediaResolver()
+  resolver.registerProvider(createInspirationMediaProvider({
+    paths: { mediaDir: inspMediaDir },
+    store: {
+      get(id) {
+        if (id === 'insp_repro_01') {
+          return { id: 'insp_repro_01', title: 'Sample clip', local_paths: { video: inspVideoPath } }
+        }
+        return null
+      },
+      readAll: () => [],
+    },
+  }))
+
+  const services = new Map([
+    ['mediaResolver', resolver],
+    ['omnimuxInfluencer', realApi],
+  ])
+  const influencerService = createInfluencerGatewayService({
+    home: dshHome,
+    getService: (serviceName) => services.get(serviceName),
+  })
+
+  // Real chain: @inspiration/<id> -> mediaResolver -> assertSafeLocalMediaPath -> createInfluencerApi.uploadLocalFile -> inspectVideo
+  const inspectResult = await influencerService.inspectVideo({
+    mode: 'recreate',
+    video_url: '@inspiration/insp_repro_01',
+  })
+  assert.equal(inspectResult.ok, true)
+  assert.equal(inspectResult.mode, 'recreate')
+  assert.match(inspectResult.video_url, /^https:\/\/cdn\.example\.com\/uploads\/videos\//)
+  assert.equal(gatewayCalls.at(0)?.path, '/api/v1/files/upload/stream')
+  assert.equal(gatewayCalls.at(1)?.path, '/api/influencer/v1/videos/inspect')
+
+  // All 14 managed media roots must stay consistent between media-security.js and official/influencer.js
+  for (const subpath of managedVideoSubpaths) {
+    const dir = join(dshHome, subpath)
+    mkdirSync(dir, { recursive: true })
+    const filePath = join(dir, 'sample.mp4')
+    writeFileSync(filePath, MP4)
+    const checked = await assertSafeLocalMediaPath(filePath, 'video')
+    const uploaded = await realApi.uploadLocalFile(checked.physicalPath, { uploadPath: 'videos' })
+    assert.match(uploaded.file_url, /^https:\/\/cdn\.example\.com\/uploads\/videos\//)
+  }
+  for (const subpath of managedImageSubpaths) {
+    const dir = join(dshHome, subpath)
+    mkdirSync(dir, { recursive: true })
+    const filePath = join(dir, 'sample.png')
+    writeFileSync(filePath, PNG)
+    const checked = await assertSafeLocalMediaPath(filePath, 'image')
+    const uploaded = await realApi.uploadLocalFile(checked.physicalPath, { uploadPath: 'photos' })
+    assert.match(uploaded.file_url, /^https:\/\/cdn\.example\.com\/uploads\/photos\//)
+  }
+
+  // Unmanaged paths inside DSH_HOME (even with valid image magic bytes) and escapes must fail closed without leaking host paths
+  const unmanagedAssetRoot = join(dshHome, 'omnimux', 'assets')
+  mkdirSync(unmanagedAssetRoot, { recursive: true })
+  const unmanagedPng = join(unmanagedAssetRoot, 'stray.png')
+  writeFileSync(unmanagedPng, PNG)
+  const authJson = join(dshHome, 'auth.json')
+  writeFileSync(authJson, JSON.stringify({ token: 'fake' }))
+  const symlinkEscape = join(inspVideosDir, 'escape.mp4')
+  symlinkSync(inspVideoPath, symlinkEscape)
+  const fakePng = join(inspMediaDir, 'disguised.png')
+  writeFileSync(fakePng, SVG)
+
+  for (const denied of [unmanagedPng, authJson, symlinkEscape]) {
+    await assert.rejects(
+      () => realApi.uploadLocalFile(denied, { uploadPath: denied.endsWith('.mp4') ? 'videos' : 'photos' }),
+      (err) => {
+        assert.equal(err?.code, 'forbidden-path')
+        assert.equal(err?.status, 403)
+        assert.equal(String(err?.message || '').includes(dshHome), false)
+        return true
+      },
+    )
+  }
+  await assert.rejects(
+    () => realApi.uploadLocalFile(fakePng, { uploadPath: 'photos' }),
+    (err) => err?.code === 'unsupported-media-type' && err?.status === 415,
+  )
+
+  // mapCloudError must preserve forbidden-path instead of remapping HTTP 403 to needs-omnimux
+  const policyDeniedServices = new Map([
+    ['omnimuxInfluencer', {
+      getSiteBaseUrl: () => 'https://omnimux.ai',
+      uploadLocalFile: async () => {
+        throw new OmnimuxError('forbidden-path', 'Upload path inside DSH home must reside in managed media storage', { status: 403 })
+      },
+    }],
+  ])
+  const policyDeniedService = createInfluencerGatewayService({
+    home: dshHome,
+    getService: (serviceName) => policyDeniedServices.get(serviceName),
+  })
+  await assert.rejects(
+    () => policyDeniedService.inspectVideo({ mode: 'recreate', video_url: inspVideoPath }),
+    (err) => err?.code === 'forbidden-path' && err?.status === 403,
+  )
 })

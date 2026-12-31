@@ -1,5 +1,6 @@
 import { lstatSync, realpathSync } from 'node:fs'
 import { open as openFile, readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, parse as parseFsPath, relative, resolve, sep } from 'node:path'
 import { REDIRECT_STATUSES, resolveDshHome } from '../../lib/host-kit.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
@@ -30,6 +31,25 @@ const FORBIDDEN_SYSTEM_ROOTS = [
   '/sys',
   '/dev',
 ]
+
+// Matches managed media allowlists in omnimux-influencer/src/media-security.js
+// and omnimux-browser/src/upload-security.ts so every resolved handle can upload.
+const ALLOWED_MANAGED_MEDIA_SUBPATHS = Object.freeze([
+  ['omnimux', 'assets', 'data', 'files'],
+  ['omnimux', 'assets', 'artifacts'],
+  ['omnimux', 'inspirations', 'media'],
+  ['omnimux', 'products', 'media'],
+  ['omnimux', 'clip', 'exports'],
+  ['omnimux', 'clip', 'snapshots'],
+  ['omnimux', 'workflow', 'media'],
+  ['omnimux', 'influencer', 'cache'],
+  ['omnimux', 'influencer', 'uploads'],
+  ['omnimux', 'influencer', 'outputs'],
+  ['omnimux', 'tiktok-selection', 'assets'],
+  ['omnimux', 'social', 'media', 'objects'],
+  ['omnimux', 'social', 'media', 'evidence'],
+  ['omnimux', 'generations'],
+])
 
 function isLoopbackUrl(parsed) {
   return parsed.protocol === 'http:'
@@ -128,7 +148,7 @@ export function sniffUploadMediaFormat(buf) {
 }
 
 function isUnderDir(candidatePath, baseDir) {
-  const rel = relative(baseDir, candidatePath)
+  const rel = relative(baseDir.toLowerCase(), candidatePath.toLowerCase())
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
 
@@ -161,20 +181,41 @@ function assertNotForbiddenSensitivePath(targetPath) {
     throw new OmnimuxError('forbidden-path', 'Upload path targets a protected system directory', { status: 403 })
   }
   try {
-    const dshHome = realpathSync(resolveDshHome())
-    if (isUnderDir(targetPath, dshHome)) {
-      const allowedMediaRoots = [
-        resolve(dshHome, 'omnimux', 'assets'),
-        resolve(dshHome, 'omnimux', 'influencer', 'cache'),
-        resolve(dshHome, 'omnimux', 'influencer', 'uploads'),
-        resolve(dshHome, 'omnimux', 'influencer', 'outputs'),
-      ]
+    const rawDshHome = resolveDshHome()
+    const dshHomes = new Set([resolve(rawDshHome)])
+    const userHome = homedir()
+    if (userHome) {
+      dshHomes.add(resolve(userHome, '.dsh'))
+      dshHomes.add(resolve(userHome, '.omnimux'))
+    }
+    for (const candidate of [...dshHomes]) {
+      try {
+        dshHomes.add(realpathSync(candidate))
+      } catch (err) {
+        if (err?.code !== 'ENOENT') {
+          console.debug('[omnimux] dshHome realpath failed:', err?.code ?? 'unknown')
+        }
+      }
+    }
+    if (process.platform === 'darwin') {
+      for (const h of [...dshHomes]) {
+        if (h.startsWith('/private/var/') || h.startsWith('/private/tmp/')) dshHomes.add(h.slice('/private'.length))
+        else if (h.startsWith('/var/') || h.startsWith('/tmp/')) dshHomes.add(`/private${h}`)
+      }
+    }
+    const matchingHome = [...dshHomes].find((h) => isUnderDir(targetPath, h))
+    if (matchingHome) {
+      const allowedMediaRoots = ALLOWED_MANAGED_MEDIA_SUBPATHS.map((segments) => resolve(matchingHome, ...segments))
       if (!allowedMediaRoots.some((root) => isUnderDir(targetPath, root))) {
         throw new OmnimuxError('forbidden-path', 'Upload path inside DSH home must reside in managed media storage', { status: 403 })
       }
+    } else if (parts.some((p) => p === '.dsh' || p.startsWith('.omnimux'))) {
+      throw new OmnimuxError('forbidden-path', 'Upload path inside DSH home must reside in managed media storage', { status: 403 })
     }
   } catch (err) {
     if (err instanceof OmnimuxError) throw err
+    console.warn('[omnimux] DSH home verification failed:', err?.code ?? err?.message ?? 'unknown')
+    throw new OmnimuxError('forbidden-path', 'Unable to verify managed media root policy', { status: 403 })
   }
 }
 
