@@ -1839,20 +1839,33 @@ button.omx-slot-add:hover,
 
 .omx-version-info {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
 }
 
 .omx-version-name {
+  font-size: 13px;
   font-weight: 600;
+  line-height: 1.35;
   color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
+.omx-version-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .omx-version-pts {
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .omx-version-badge {

@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>统一模型分组显示命名与双行版本排版 · 修改前后演示</title>
+<style>
+  :root {
+    --dsw-alias-bg-base: #eef0f3;
+    --dsw-alias-bg-primary: #ffffff;
+    --dsw-alias-bg-secondary: #f6f7f9;
+    --dsw-alias-bg-layer-2: #f3f4f6;
+    --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+    --dsw-alias-interactive-bg-active: rgba(79, 70, 229, 0.11);
+    --dsw-alias-border-l1: rgba(0, 0, 0, 0.08);
+    --dsw-alias-border-l2: rgba(0, 0, 0, 0.14);
+    --dsw-alias-label-primary: #0f1115;
+    --dsw-alias-label-secondary: #4e545f;
+    --dsw-alias-label-tertiary: #606772;
+    --dsw-alias-state-error-primary: #b91c1c;
+    --dsw-alias-state-error-bg: rgba(185, 28, 28, 0.08);
+    --dsw-alias-state-success-primary: #047857;
+    --dsw-alias-state-success-bg: rgba(4, 120, 87, 0.09);
+    --omnimux-accent-container: rgba(79, 70, 229, 0.11);
+    --omnimux-accent-on-container: #4338ca;
+  }
+  :root[data-theme="dark"] body, body[data-theme="dark"] {
+    --dsw-alias-bg-base: #151517;
+    --dsw-alias-bg-primary: #212123;
+    --dsw-alias-bg-secondary: #1b1b1c;
+    --dsw-alias-bg-layer-2: #2c2c2e;
+    --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+    --dsw-alias-interactive-bg-active: rgba(176, 178, 255, 0.17);
+    --dsw-alias-border-l1: rgba(255, 255, 255, 0.08);
+    --dsw-alias-border-l2: rgba(255, 255, 255, 0.16);
+    --dsw-alias-label-primary: #f9fafb;
+    --dsw-alias-label-secondary: #cfd3d6;
+    --dsw-alias-label-tertiary: #adb2b8;
+    --dsw-alias-state-error-primary: #fca5a5;
+    --dsw-alias-state-error-bg: rgba(252, 165, 165, 0.14);
+    --dsw-alias-state-success-primary: #34d399;
+    --dsw-alias-state-success-bg: rgba(52, 211, 153, 0.14);
+    --omnimux-accent-container: rgba(176, 178, 255, 0.17);
+    --omnimux-accent-on-container: #ceceff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; color: inherit; }
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 14px 20px;
+    background: var(--dsw-alias-bg-primary);
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+  }
+  .topbar h1 { margin: 0; font-size: 15px; font-weight: 600; }
+  .topbar .sub { font-size: 12px; color: var(--dsw-alias-label-secondary); margin-top: 2px; }
+  .spacer { flex: 1; }
+  .seg {
+    display: inline-flex;
+    padding: 3px;
+    gap: 2px;
+    border-radius: 999px;
+    background: var(--dsw-alias-bg-secondary);
+    border: 1px solid var(--dsw-alias-border-l1);
+  }
+  .seg button {
+    border: 0;
+    background: transparent;
+    min-height: 36px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+    cursor: pointer;
+  }
+  .seg button.active {
+    background: var(--dsw-alias-bg-primary);
+    color: var(--dsw-alias-label-primary);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  }
+  .page { max-width: 1080px; margin: 0 auto; padding: 20px 16px 48px; }
+  .intro { margin-bottom: 16px; }
+  .intro p { margin: 0; font-size: 13px; color: var(--dsw-alias-label-secondary); line-height: 1.6; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  .panel {
+    background: var(--dsw-alias-bg-primary);
+    border: 1px solid var(--dsw-alias-border-l1);
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  .panel-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+  }
+  .pill {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+  .before .pill { color: var(--dsw-alias-state-error-primary); background: var(--dsw-alias-state-error-bg); }
+  .after .pill { color: var(--dsw-alias-state-success-primary); background: var(--dsw-alias-state-success-bg); }
+  .panel-head .label { font-size: 13px; font-weight: 600; }
+  .panel-body { padding: 12px; display: flex; flex-direction: column; gap: 14px; }
+  .model-group-title {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--dsw-alias-label-tertiary);
+    margin: 0 0 6px 4px;
+  }
+  .version-list { display: flex; flex-direction: column; gap: 4px; }
+  .omx-version-row {
+    width: 100%;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    cursor: pointer;
+  }
+  .omx-version-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
+  .omx-version-row.is-active {
+    background: var(--omnimux-accent-container);
+    color: var(--omnimux-accent-on-container);
+  }
+  /* 修改前：单行混排 */
+  .before .omx-version-info {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    min-width: 0;
+  }
+  .before .omx-version-name {
+    font-weight: 600;
+    color: var(--dsw-alias-label-primary);
+  }
+  /* 修改后：统一双行结构 */
+  .after .omx-version-info {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    flex: 1;
+  }
+  .after .omx-version-name {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--dsw-alias-label-primary);
+    overflow-wrap: anywhere;
+  }
+  .after .omx-version-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  .omx-version-pts {
+    color: var(--dsw-alias-label-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  .omx-version-badge, .omx-version-tag {
+    color: var(--dsw-alias-label-tertiary);
+    font-variant-numeric: tabular-nums;
+  }
+  .omx-version-badge.is-discount {
+    color: var(--dsw-alias-state-error-primary);
+    font-weight: 500;
+  }
+  .check { font-size: 14px; font-weight: 700; color: var(--dsw-alias-label-primary); flex-shrink: 0; }
+  .canvas-note {
+    margin-top: 16px;
+    padding: 12px 14px;
+    background: var(--dsw-alias-bg-primary);
+    border: 1px solid var(--dsw-alias-border-l1);
+    border-radius: 12px;
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+    line-height: 1.6;
+  }
+</style>
+</head>
+<body data-theme="dark">
+  <header class="topbar">
+    <div>
+      <h1>模型分组命名统一与双行版本排版</h1>
+      <div class="sub">修改前后对照（媒体查看器版本列 + 画布前缀剥离口径）</div>
+    </div>
+    <div class="spacer"></div>
+    <div class="seg" role="group" aria-label="主题切换">
+      <button type="button" data-set-theme="dark" class="active">暗色</button>
+      <button type="button" data-set-theme="light">亮色</button>
+    </div>
+  </header>
+
+  <main class="page">
+    <section class="intro">
+      <p>目标：统一后缀为「版」，去除重复模型名前缀与括号宣传语，低价单线路池如实显示「畅享版」并移除硬编码副标题；所有版本行固定为两行结构（第一行名称，第二行按 积分 → 折扣/倍率 → 计费方式 → 短标签 排列）。</p>
+    </section>
+
+    <section class="grid">
+      <div class="panel before">
+        <div class="panel-head">
+          <span class="pill">修改前</span>
+          <span class="label">混用版/档/池 + 重复前缀 + 单行折行</span>
+        </div>
+        <div class="panel-body" id="beforeBody"></div>
+      </div>
+
+      <div class="panel after">
+        <div class="panel-head">
+          <span class="pill">修改后</span>
+          <span class="label">统一「版」+ 去前缀 + 固定两行排版</span>
+        </div>
+        <div class="panel-body" id="afterBody"></div>
+      </div>
+    </section>
+
+    <section class="canvas-note">
+      画布选择器复用同一套 <code>formatChannelGroupDisplayLabel</code> 归一化逻辑：悬停查看完整全局分组名（<code>title</code> / <code>aria-label</code>），主文案仅展示单模型短名，与媒体查看器完全一致。
+    </section>
+  </main>
+
+<script>
+  const BEFORE_GROUPS = [
+    {
+      model: 'GPT Image 2.6',
+      rows: [
+        { name: '标准版（主流高品质专线）', price: '≈0.11–0.52 积分', billing: '按条计费', active: true },
+        { name: 'GPT Image 2.6 经济档', price: '≈0.07–0.34 积分', discount: '7 折', billing: '按条计费' },
+      ],
+    },
+    {
+      model: 'Muse Image',
+      rows: [
+        { name: '标准版', price: '≈0.01 积分', discount: '3 折', tag: '畅享出图专线', billing: '按条计费', active: true },
+      ],
+    },
+    {
+      model: 'Seedance 2.5',
+      rows: [
+        { name: 'Seedance 2.5 480p 经济档', price: '≈0.25 积分', discount: '0.6 折', billing: '按秒计费' },
+        { name: 'Seedance 2.5 720p 标准档', price: '≈0.77 积分', discount: '1.9 折', billing: '按秒计费', active: true },
+        { name: 'Seedance 2.5 1080p 全能档', price: '≈1.51 积分', discount: '3.8 折', billing: '按秒计费' },
+      ],
+    },
+    {
+      model: 'Wan 3.0',
+      rows: [
+        { name: 'Wan 3.0 720p 档', price: '≈0.44 积分', billing: '按秒计费', active: true },
+        { name: 'Wan 3.0 720p 经济档', price: '≈0.32 积分', discount: '7.1 折', billing: '按秒计费' },
+        { name: 'Wan 3.0 Prime 档', price: '≈1.32 积分', ratio: '×1.50', billing: '按秒计费' },
+      ],
+    },
+    {
+      model: 'MiniMax H3 Video',
+      rows: [
+        { name: 'H3 视频 高速档', price: '≈0.23 积分', discount: '9 折', billing: '按秒计费' },
+        { name: 'H3 数字人口播', price: '≈0.25 积分', billing: '按秒计费', active: true },
+      ],
+    },
+  ];
+
+  const AFTER_GROUPS = [
+    {
+      model: 'GPT Image 2.6',
+      rows: [
+        { name: '标准版', full: '标准版', price: '≈0.11–0.52 积分', billing: '按条计费', active: true },
+        { name: '经济版', full: 'GPT Image 2.6 经济版', price: '≈0.07–0.34 积分', discount: '7 折', billing: '按条计费' },
+      ],
+    },
+    {
+      model: 'Muse Image',
+      rows: [
+        { name: '畅享版', full: '畅享版', price: '≈0.01 积分', discount: '3 折', billing: '按条计费', active: true },
+      ],
+    },
+    {
+      model: 'Seedance 2.5',
+      rows: [
+        { name: '480p 经济版', full: 'Seedance 2.5 480p 经济版', price: '≈0.25 积分', discount: '0.6 折', billing: '按秒计费' },
+        { name: '720p 标准版', full: 'Seedance 2.5 720p 标准版', price: '≈0.77 积分', discount: '1.9 折', billing: '按秒计费', active: true },
+        { name: '1080p 全能版', full: 'Seedance 2.5 1080p 全能版', price: '≈1.51 积分', discount: '3.8 折', billing: '按秒计费' },
+      ],
+    },
+    {
+      model: 'Wan 3.0',
+      rows: [
+        { name: '720p 标准版', full: 'Wan 3.0 720p 标准版', price: '≈0.44 积分', billing: '按秒计费', active: true },
+        { name: '720p 经济版', full: 'Wan 3.0 720p 经济版', price: '≈0.32 积分', discount: '7.1 折', billing: '按秒计费' },
+        { name: '旗舰版', full: 'Wan 3.0 旗舰版', price: '≈1.32 积分', ratio: '×1.50', billing: '按秒计费' },
+      ],
+    },
+    {
+      model: 'MiniMax H3 Video',
+      rows: [
+        { name: '高速版', full: 'MiniMax H3 Video 高速版', price: '≈0.23 积分', discount: '9 折', billing: '按秒计费' },
+        { name: '数字人口播', full: 'MiniMax H3 Video 数字人口播', price: '≈0.25 积分', billing: '按秒计费', active: true },
+      ],
+    },
+  ];
+
+  function renderPanel(container, groups, after) {
+    container.innerHTML = groups.map((group) => `
+      <div>
+        <div class="model-group-title">${group.model}</div>
+        <div class="version-list">
+          ${group.rows.map((row) => `
+            <button type="button" class="omx-version-row ${row.active ? 'is-active' : ''}" title="${row.full || row.name}">
+              <div class="omx-version-info">
+                ${after ? `
+                  <div class="omx-version-name">${row.name}</div>
+                  <div class="omx-version-meta">
+                    <span class="omx-version-pts">${row.price}</span>
+                    ${row.ratio ? `<span class="omx-version-badge">${row.ratio}</span>` : ''}
+                    ${row.discount ? `<span class="omx-version-badge is-discount">${row.discount}</span>` : ''}
+                    <span class="omx-version-tag">${row.billing}</span>
+                    ${row.tag ? `<span class="omx-version-tag">${row.tag}</span>` : ''}
+                  </div>
+                ` : `
+                  <span class="omx-version-name">${row.name}</span>
+                  <span class="omx-version-pts">${row.price}</span>
+                  ${row.ratio ? `<span class="omx-version-badge">${row.ratio}</span>` : ''}
+                  ${row.discount ? `<span class="omx-version-badge">${row.discount}</span>` : ''}
+                  ${row.tag ? `<span class="omx-version-tag">${row.tag}</span>` : ''}
+                  <span class="omx-version-tag">${row.billing}</span>
+                `}
+              </div>
+              ${row.active ? '<span class="check" aria-hidden="true">✓</span>' : ''}
+            </button>
+          `).join('')}
+        </div>
+      </div>
+    `).join('');
+  }
+
+  renderPanel(document.getElementById('beforeBody'), BEFORE_GROUPS, false);
+  renderPanel(document.getElementById('afterBody'), AFTER_GROUPS, true);
+
+  const syncTheme = (theme) => {
+    document.documentElement.setAttribute('data-theme', theme);
+    document.body.setAttribute('data-theme', theme);
+    for (const b of document.querySelectorAll('[data-set-theme]')) {
+      b.classList.toggle('active', b.getAttribute('data-set-theme') === theme);
+    }
+  };
+  const initialTheme = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  syncTheme(initialTheme);
+  for (const btn of document.querySelectorAll('[data-set-theme]')) {
+    btn.addEventListener('click', () => syncTheme(btn.getAttribute('data-set-theme')));
+  }
+</script>
+</body>
+</html>

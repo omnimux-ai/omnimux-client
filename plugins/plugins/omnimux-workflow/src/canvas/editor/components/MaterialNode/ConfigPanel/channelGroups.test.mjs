@@ -201,6 +201,14 @@ describe('Canvas ConfigPanel ChannelGroups', () => {
     assert.equal(formatChannelGroupLabel('H3 文生创意（纯文字描述生成视频；480p/768p，最长 15 秒）'), 'H3 文生创意');
     assert.equal(formatChannelGroupLabel('H3 数字人口播（人像图 + 口播音频，自动对口型；480p/768p，最长 15 秒）'), 'H3 数字人口播');
     assert.equal(formatChannelGroupLabel('Claude Max（仅限CC）'), 'Claude Max（仅限CC）');
+    assert.equal(
+      formatChannelGroupLabel('GPT Image 2.6 经济版', { modelId: 'gpt-image-2.6', modelName: 'GPT Image 2.6' }),
+      '经济版',
+    );
+    assert.equal(
+      formatChannelGroupLabel('Seedance 2.5 720p 全能版', { modelId: 'seedance-2-5', modelName: 'Seedance 2.5' }),
+      '720p 全能版',
+    );
     assert.equal(formatChannelGroupLabel(''), '');
   });
 

@@ -154,6 +154,17 @@ export interface FormatPriceLabelOptions {
   readonly emptyLabel?: string;
 }
 
+export interface ChannelGroupDisplayLabelContext {
+  readonly modelId?: string | null;
+  readonly modelName?: string | null;
+  readonly brandName?: string | null;
+  readonly family?: string | null;
+}
+
+export declare function formatChannelGroupDisplayLabel(
+  label?: string | null,
+  modelContext?: ChannelGroupDisplayLabelContext,
+): string;
 export declare function formatOptionLabel(name: string, value: unknown): string;
 export declare function formatPriceChip(rate?: number | null): string;
 export declare function formatPriceLabel(

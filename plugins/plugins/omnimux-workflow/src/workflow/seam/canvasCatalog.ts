@@ -27,6 +27,7 @@ function channelGroups(value: unknown): CatalogChannelGroupDto[] | undefined {
     return [{
       id,
       label: typeof group.label === 'string' && group.label.trim() ? group.label : id,
+      ...(typeof group.fullLabel === 'string' && group.fullLabel.trim() ? { fullLabel: group.fullLabel } : {}),
       ...(typeof group.badge === 'string' ? { badge: group.badge } : {}),
       ...(typeof group.wireGroup === 'string' ? { wireGroup: group.wireGroup } : {}),
       ...(typeof group.wireModel === 'string' ? { wireModel: group.wireModel } : {}),

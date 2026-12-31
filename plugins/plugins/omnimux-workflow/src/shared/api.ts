@@ -477,6 +477,7 @@ export interface CatalogChannelGroupPricingDto {
 export interface CatalogChannelGroupDto {
   id: string;
   label: string;
+  fullLabel?: string;
   badge?: string;
   /** Gateway group appended as `model@wireGroup`; falls back to `id`. */
   wireGroup?: string;

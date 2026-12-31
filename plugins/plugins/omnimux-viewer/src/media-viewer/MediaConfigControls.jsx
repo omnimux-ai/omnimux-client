@@ -643,12 +643,18 @@ export function MediaModelCascade({ config, open, onToggle, onPicked }) {
                 }}
               >
                 <div className="omx-version-info">
-                  <span className="omx-version-name">{c.name}</span>
-                  <span className="omx-version-pts">{c.price}</span>
-                  {c.ratio && <span className="omx-version-badge">{c.ratio}</span>}
-                  {c.discount && <span className="omx-version-badge">{c.discount}</span>}
-                  {c.tag ? <span className="omx-version-tag">{c.tag}</span> : null}
-                  {c.billing ? <span className="omx-version-tag">{c.billing}</span> : null}
+                  <div
+                    className="omx-version-name"
+                    title={c.fullName || undefined}
+                    aria-label={c.fullName || undefined}
+                  >{c.name}</div>
+                  <div className="omx-version-meta">
+                    <span className="omx-version-pts">{c.price}</span>
+                    {c.ratio && <span className="omx-version-badge">{c.ratio}</span>}
+                    {c.discount && <span className="omx-version-badge">{c.discount}</span>}
+                    {c.billing ? <span className="omx-version-tag">{c.billing}</span> : null}
+                    {c.tag ? <span className="omx-version-tag">{c.tag}</span> : null}
+                  </div>
                 </div>
                 {channel?.id === c.id && <CheckIcon size={15} stroke="var(--dsw-alias-label-primary)" />}
               </button>

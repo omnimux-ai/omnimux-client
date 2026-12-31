@@ -9,6 +9,7 @@
  * labels, badges, SLA and compatibility constraints for lines the snapshot sells.
  */
 
+import { formatChannelGroupDisplayLabel } from '../../../lib/model-contracts.js'
 import { gatewayCandidates, parseModelAndGroup, toProductId } from './id-universe.js'
 import {
   BYOK_PROVIDER_DISPLAY_MAP,
@@ -50,7 +51,7 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
     {
       "id": "standard",
       "label": "标准版",
-      "badge": "官方原生专线 · 按秒计费",
+      "badge": "官方原生",
       "sla": {
         "stability24h": 98,
         "avgWaitTimeSec": 90
@@ -63,7 +64,7 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
     {
       "id": "standard",
       "label": "标准版",
-      "badge": "极速出片 · 官方专线",
+      "badge": "极速出片",
       "sla": {
         "stability24h": 100,
         "avgWaitTimeSec": 30
@@ -76,7 +77,7 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
     {
       "id": "standard",
       "label": "标准版",
-      "badge": "轻量视频官方专线",
+      "badge": "轻量视频",
       "sla": {
         "stability24h": 100,
         "avgWaitTimeSec": 45
@@ -115,7 +116,7 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
     {
       "id": "standard",
       "label": "标准版",
-      "badge": "基础清晰度 · 异步出图",
+      "badge": "基础清晰度 / 异步出图",
       "wireGroup": "default",
       "constraints": {
         "parameters": {
@@ -135,7 +136,7 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
     {
       "id": "economy",
       "label": "经济版",
-      "badge": "经济走量 · 独立线路",
+      "badge": "独立线路",
       "wireGroup": "gpt-image-2.5-economy",
       "enabled": true
     }
@@ -144,7 +145,7 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
     {
       "id": "standard",
       "label": "标准版",
-      "badge": "Google 官方专线",
+      "badge": "Google 官方",
       "sla": {
         "stability24h": 99,
         "avgWaitTimeSec": 8
@@ -157,7 +158,7 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
     {
       "id": "standard",
       "label": "标准版",
-      "badge": "Seedream 官方专线",
+      "badge": "Seedream 官方",
       "wireGroup": "default",
       "enabled": true
     }
@@ -166,26 +167,8 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
     {
       "id": "standard",
       "label": "标准版",
-      "badge": "Suno 音乐生成官方专线",
+      "badge": "Suno 官方",
       "wireGroup": "default",
-      "enabled": true
-    }
-  ],
-  "muse-image": [
-    {
-      "id": "pool",
-      "label": "标准版",
-      "badge": "畅享出图专线",
-      "wireGroup": "pool",
-      "enabled": true
-    }
-  ],
-  "muse-video": [
-    {
-      "id": "pool",
-      "label": "标准版",
-      "badge": "畅享视频专线",
-      "wireGroup": "pool",
       "enabled": true
     }
   ]
@@ -314,15 +297,29 @@ export function snapshotChannelGroups(modelId, snapshot, supportedGroups) {
   })
   const { orderedGroups, defaultGroup } = gatewayGroupDisplay(snapshotModel, permitted, snapshot.groups?.usable)
 
+  const modelContext = {
+    modelId: canonical,
+    modelName: typeof snapshotModel.displayName === 'string' && snapshotModel.displayName.trim()
+      ? snapshotModel.displayName.trim()
+      : canonical,
+  }
+
   return orderedGroups.map((wireGroup) => {
     const override = overrideByWire.get(wireGroup)
     const pricing = gatewayPricingBlock(snapshotModel, ratios(snapshot, wireGroup), { wireGroup })
     const gatewayLabel = typeof labels[wireGroup] === 'string' && labels[wireGroup].trim() ? labels[wireGroup].trim() : ''
+    const hasOverrideLabel = typeof override?.label === 'string' && override.label.trim()
+    const normalizedGatewayLabel = !hasOverrideLabel && gatewayLabel
+      ? formatChannelGroupDisplayLabel(gatewayLabel, modelContext)
+      : ''
     return {
       id: typeof override?.id === 'string' && override.id.trim() ? override.id : wireGroup,
-      label: typeof override?.label === 'string' && override.label.trim()
+      label: hasOverrideLabel
         ? override.label
-        : (gatewayLabel || wireGroup),
+        : (normalizedGatewayLabel || wireGroup),
+      ...(!hasOverrideLabel && gatewayLabel && normalizedGatewayLabel && gatewayLabel !== normalizedGatewayLabel
+        ? { fullLabel: gatewayLabel }
+        : {}),
       ...(typeof override?.badge === 'string' ? { badge: override.badge } : {}),
       wireGroup,
       // A line may be served by a different upstream model than the product id (the
