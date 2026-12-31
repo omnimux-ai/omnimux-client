@@ -79,7 +79,7 @@ function isStrictlyInside(root, target) {
 }
 
 function isOutside(rel) {
-  return !rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+  return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
 }
 
 function sniffVerifiedProductMime(head, fileName) {
@@ -117,7 +117,12 @@ function inspectRootSegments(configuredRoot) {
     const st = lstatSync(current)
     if (st.isSymbolicLink()) {
       if (process.platform === 'darwin' && i === 0 && current !== configuredRoot && DARWIN_OS_ROOT_SYMLINKS.has(current)) {
-        if (realpathSync(current) === DARWIN_OS_ROOT_SYMLINKS.get(current)) continue
+        try {
+          if (realpathSync(current) === DARWIN_OS_ROOT_SYMLINKS.get(current)) continue
+        } catch (error) {
+          console.warn('[omnimux-products] os root alias check failed:', error?.code ?? 'unknown')
+          return { ok: false, reason: 'symlink' }
+        }
       }
       return { ok: false, reason: 'symlink' }
     }
@@ -155,11 +160,16 @@ function inspectUnavailableRoot(configuredRoot, rootErrorCode) {
     }
     if (st.isSymbolicLink()) {
       if (process.platform === 'darwin' && i === 0 && current !== configuredRoot && DARWIN_OS_ROOT_SYMLINKS.has(current)) {
-        const target = realpathSync(current)
-        if (target === DARWIN_OS_ROOT_SYMLINKS.get(current)) {
-          existingPrefix = current
-          canonicalPrefix = target
-          continue
+        try {
+          const target = realpathSync(current)
+          if (target === DARWIN_OS_ROOT_SYMLINKS.get(current)) {
+            existingPrefix = current
+            canonicalPrefix = target
+            continue
+          }
+        } catch (error) {
+          console.warn('[omnimux-products] os root alias check failed:', error?.code ?? 'unknown')
+          return { ok: false, reason: 'symlink' }
         }
       }
       return { ok: false, reason: 'symlink' }
@@ -234,9 +244,6 @@ export function verifyContainedProductMediaFile(candidate, mediaDir) {
     return { ok: false, reason: 'not-managed', message: 'product media path is outside managed product directory' }
   }
   const parts = rel.split(sep).filter(Boolean)
-  if (parts.length === 0) {
-    return { ok: false, reason: 'path-denied', message: 'product media path must point to a file' }
-  }
   try {
     // Reject symlinked segments inside `realRoot` and verify no non-OS symlink sits above `mediaDir`.
     const rootCheck = inspectRootSegments(configuredRoot)
@@ -245,6 +252,9 @@ export function verifyContainedProductMediaFile(candidate, mediaDir) {
         return { ok: false, reason: 'path-denied', message: 'product media directory unavailable' }
       }
       return { ok: false, reason: 'path-denied', message: 'symlinked product media root is not allowed' }
+    }
+    if (parts.length === 0) {
+      return { ok: false, reason: 'path-denied', message: 'product media path must point to a file' }
     }
     let current = realRoot
     for (let i = 0; i < parts.length; i += 1) {

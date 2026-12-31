@@ -196,7 +196,7 @@ describe('omnimux-assets library-file media provider', () => {
   })
 
   it('returns not-managed for outside paths and fails closed for inside paths, virtual refs, and symlink loops when vault dir is unconfigured, non-directory, or unreadable', async () => {
-    const { dir, library } = makeWorkspace()
+    const { dir, paths, library } = makeWorkspace()
     const videoSrc = join(dir, 'asset-src.mp4')
     writeFileSync(videoSrc, Buffer.from('asset-source-bytes'))
     const asset = await library.add({
@@ -204,10 +204,29 @@ describe('omnimux-assets library-file media provider', () => {
       type: 'scene',
       files: [{ real_path: videoSrc, original_name: 'asset-src.mp4' }],
     })
+    const fileId = asset.files[0].id
+    const handle = { v: 1, scope: 'library-file', libraryAssetId: asset.id, fileId }
     const outsideFile = join(dir, 'external-outside.mp4')
     writeFileSync(outsideFile, Buffer.from('external-video'))
 
-    // Unconfigured vault dir: outside raw path returns not-managed.
+    // Root path itself must fail closed with path-denied (not not-managed).
+    const normalSelf = verifyContainedVaultFile(paths.dir, paths.dir)
+    assert.equal(normalSelf.ok, false)
+    assert.equal(normalSelf.reason, 'path-denied')
+    assert.equal(normalSelf.message, 'asset media path must point to a file')
+    const missingRoot = join(dir, 'missing-vault-root')
+    const missingSelf = verifyContainedVaultFile(missingRoot, missingRoot)
+    assert.equal(missingSelf.ok, false)
+    assert.equal(missingSelf.reason, 'path-denied')
+    assert.equal(missingSelf.message, 'asset media path must point to a file')
+    const symSelfRoot = join(dir, 'sym-self-root')
+    symlinkSync(paths.dir, symSelfRoot)
+    const symSelf = verifyContainedVaultFile(symSelfRoot, symSelfRoot)
+    assert.equal(symSelf.ok, false)
+    assert.equal(symSelf.reason, 'path-denied')
+    assert.equal(symSelf.message, 'symlinked asset vault root is not allowed')
+
+    // Unconfigured vault dir: outside raw path returns not-managed; explicit @asset and artifact refs fail closed.
     const unconfiguredCheck = verifyContainedVaultFile(outsideFile, '')
     assert.equal(unconfiguredCheck.ok, false)
     assert.equal(unconfiguredCheck.reason, 'not-managed')
@@ -218,7 +237,18 @@ describe('omnimux-assets library-file media provider', () => {
     assert.equal(unconfiguredRaw.reason, 'not-managed')
     assert.equal(unconfiguredRaw.message.includes(dir), false)
 
-    // Non-directory ancestor (ENOTDIR): outside returns not-managed; inside and @asset ref fail closed.
+    const unconfiguredAssetRef = resolveAssetManagedMedia({ library, paths: {} }, `@asset/${asset.id}`)
+    assert.equal(unconfiguredAssetRef.ok, false)
+    assert.equal(unconfiguredAssetRef.reason, 'path-denied')
+
+    const stubArtifacts = {
+      get: (id) => (id === 'art_unavail1' ? { id: 'art_unavail1', content_ref: 'artifacts/demo.mp4', title: 'demo' } : null),
+    }
+    const unconfiguredArtRef = resolveAssetManagedMedia({ library, artifacts: stubArtifacts, paths: {} }, '@asset/art_unavail1')
+    assert.equal(unconfiguredArtRef.ok, false)
+    assert.equal(unconfiguredArtRef.reason, 'path-denied')
+
+    // Non-directory ancestor (ENOTDIR): outside returns not-managed; inside/self, @asset ref, and provider stat/open fail closed.
     const fileAncestor = join(dir, 'file-parent')
     writeFileSync(fileAncestor, 'not-a-directory')
     const notDirRoot = join(fileAncestor, 'assets')
@@ -239,11 +269,20 @@ describe('omnimux-assets library-file media provider', () => {
     assert.equal(notDirInside.message, 'asset vault directory unavailable')
     assert.equal(notDirInside.message.includes(dir), false)
 
+    const notDirSelf = verifyContainedVaultFile(notDirRoot, notDirRoot)
+    assert.equal(notDirSelf.ok, false)
+    assert.equal(notDirSelf.reason, 'path-denied')
+    assert.equal(notDirSelf.message, 'asset vault directory unavailable')
+
     const notDirRef = resolveAssetManagedMedia({ library, paths: { dir: notDirRoot } }, `@asset/${asset.id}`)
     assert.equal(notDirRef.ok, false)
     assert.equal(notDirRef.reason, 'path-denied')
 
-    // Regular file as root itself: outside returns not-managed; inside fails closed.
+    const notDirProvider = createLibraryMediaProvider({ library, paths: { dir: notDirRoot } })
+    assert.equal((await notDirProvider.stat(handle)).status, 'access_denied')
+    await assert.rejects(() => notDirProvider.open(handle), (err) => err.code === 'access-denied')
+
+    // Regular file as root itself: outside returns not-managed; inside/self fails closed.
     const fileRoot = join(dir, 'vault-as-file')
     writeFileSync(fileRoot, 'file-not-dir')
 
@@ -258,13 +297,19 @@ describe('omnimux-assets library-file media provider', () => {
     assert.equal(fileRootInside.message, 'asset vault directory unavailable')
     assert.equal(fileRootInside.message.includes(dir), false)
 
-    // Permission-denied parent (EACCES): outside returns not-managed; inside fails closed.
+    const fileRootSelf = verifyContainedVaultFile(fileRoot, fileRoot)
+    assert.equal(fileRootSelf.ok, false)
+    assert.equal(fileRootSelf.reason, 'path-denied')
+    assert.equal(fileRootSelf.message, 'asset vault directory unavailable')
+
+    // Permission-denied parent (EACCES): outside returns not-managed; inside/self and provider stat/open fail closed.
     const lockedParent = join(dir, 'locked-parent')
     const lockedRoot = join(lockedParent, 'assets')
     mkdirSync(lockedRoot, { recursive: true })
-    chmodSync(lockedParent, 0o000)
-    try {
-      if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    const isPosixNonRoot = process.platform !== 'win32' && process.getuid?.() !== 0
+    if (isPosixNonRoot) {
+      chmodSync(lockedParent, 0o000)
+      try {
         const lockedOutside = verifyContainedVaultFile(outsideFile, lockedRoot)
         assert.equal(lockedOutside.ok, false)
         assert.equal(lockedOutside.reason, 'not-managed')
@@ -280,9 +325,18 @@ describe('omnimux-assets library-file media provider', () => {
         assert.equal(lockedInside.reason, 'path-denied')
         assert.equal(lockedInside.message, 'asset vault directory unavailable')
         assert.equal(lockedInside.message.includes(dir), false)
+
+        const lockedSelf = verifyContainedVaultFile(lockedRoot, lockedRoot)
+        assert.equal(lockedSelf.ok, false)
+        assert.equal(lockedSelf.reason, 'path-denied')
+        assert.equal(lockedSelf.message, 'asset vault directory unavailable')
+
+        const lockedProvider = createLibraryMediaProvider({ library, paths: { dir: lockedRoot } })
+        assert.equal((await lockedProvider.stat(handle)).status, 'access_denied')
+        await assert.rejects(() => lockedProvider.open(handle), (err) => err.code === 'access-denied')
+      } finally {
+        chmodSync(lockedParent, 0o700)
       }
-    } finally {
-      chmodSync(lockedParent, 0o700)
     }
 
     // Symlink loop (ELOOP) and non-OS symlink pointing to a regular file must still fail closed.
@@ -294,6 +348,10 @@ describe('omnimux-assets library-file media provider', () => {
     assert.equal(loopCheck.ok, false)
     assert.equal(loopCheck.reason, 'path-denied')
     assert.equal(loopCheck.message.includes(dir), false)
+
+    const loopProvider = createLibraryMediaProvider({ library, paths: { dir: loopA } })
+    assert.equal((await loopProvider.stat(handle)).status, 'access_denied')
+    await assert.rejects(() => loopProvider.open(handle), (err) => err.code === 'access-denied')
 
     const symToFile = join(dir, 'sym-to-file')
     symlinkSync(fileAncestor, symToFile)

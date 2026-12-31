@@ -7,7 +7,7 @@ const DARWIN_OS_ROOT_SYMLINKS = new Map([
 ])
 
 function isOutside(rel) {
-  return !rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+  return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
 }
 
 function inspectRootSegments(configuredRoot) {
@@ -19,7 +19,12 @@ function inspectRootSegments(configuredRoot) {
     const st = lstatSync(current)
     if (st.isSymbolicLink()) {
       if (process.platform === 'darwin' && i === 0 && current !== configuredRoot && DARWIN_OS_ROOT_SYMLINKS.has(current)) {
-        if (realpathSync(current) === DARWIN_OS_ROOT_SYMLINKS.get(current)) continue
+        try {
+          if (realpathSync(current) === DARWIN_OS_ROOT_SYMLINKS.get(current)) continue
+        } catch (error) {
+          console.warn('[omnimux-assets] os root alias check failed:', error?.code ?? 'unknown')
+          return { ok: false, reason: 'symlink' }
+        }
       }
       return { ok: false, reason: 'symlink' }
     }
@@ -57,11 +62,16 @@ function inspectUnavailableRoot(configuredRoot, rootErrorCode) {
     }
     if (st.isSymbolicLink()) {
       if (process.platform === 'darwin' && i === 0 && current !== configuredRoot && DARWIN_OS_ROOT_SYMLINKS.has(current)) {
-        const target = realpathSync(current)
-        if (target === DARWIN_OS_ROOT_SYMLINKS.get(current)) {
-          existingPrefix = current
-          canonicalPrefix = target
-          continue
+        try {
+          const target = realpathSync(current)
+          if (target === DARWIN_OS_ROOT_SYMLINKS.get(current)) {
+            existingPrefix = current
+            canonicalPrefix = target
+            continue
+          }
+        } catch (error) {
+          console.warn('[omnimux-assets] os root alias check failed:', error?.code ?? 'unknown')
+          return { ok: false, reason: 'symlink' }
         }
       }
       return { ok: false, reason: 'symlink' }
@@ -329,9 +339,6 @@ export function verifyContainedVaultFile(candidate, vaultDir) {
     return { ok: false, reason: 'not-managed', message: 'asset media path is outside managed asset vault' }
   }
   const parts = rel.split(sep).filter(Boolean)
-  if (parts.length === 0) {
-    return { ok: false, reason: 'path-denied', message: 'asset media path must point to a file' }
-  }
   let current = realVault
   try {
     const rootCheck = inspectRootSegments(configuredRoot)
@@ -340,6 +347,9 @@ export function verifyContainedVaultFile(candidate, vaultDir) {
         return { ok: false, reason: 'path-denied', message: 'asset vault directory unavailable' }
       }
       return { ok: false, reason: 'path-denied', message: 'symlinked asset vault root is not allowed' }
+    }
+    if (parts.length === 0) {
+      return { ok: false, reason: 'path-denied', message: 'asset media path must point to a file' }
     }
     for (let i = 0; i < parts.length; i += 1) {
       current = join(current, parts[i])
@@ -363,7 +373,7 @@ export function verifyContainedVaultFile(candidate, vaultDir) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
       return { ok: false, reason: 'no-local-media', message: 'asset media file was not found' }
     }
-    console.warn('[omnimux-assets] vault path verification failed:', error?.code ?? error?.message ?? error)
+    console.warn('[omnimux-assets] vault path verification failed:', error?.code ?? 'unknown')
     return { ok: false, reason: 'path-denied', message: 'asset vault path verification failed' }
   }
 }
@@ -395,9 +405,12 @@ export function resolveAssetManagedMedia({ library, artifacts, paths }, rawRefOr
     const parsed = parseAssetRef(raw, dynamicCategories)
     if (!parsed.ok) return parsed
 
-    if (!parsed.requestedName && ARTIFACT_ID_RE.test(parsed.idOrHandle) && typeof artifacts?.get === 'function' && typeof paths?.dir === 'string' && typeof paths?.artifactsDir === 'string') {
+    if (!parsed.requestedName && ARTIFACT_ID_RE.test(parsed.idOrHandle) && typeof artifacts?.get === 'function') {
       const art = artifacts.get(parsed.idOrHandle)
       if (art && typeof art.content_ref === 'string' && art.content_ref) {
+        if (typeof paths?.dir !== 'string' || !paths.dir.trim() || typeof paths?.artifactsDir !== 'string' || !paths.artifactsDir.trim()) {
+          return { ok: false, reason: 'path-denied', message: 'asset vault directory is not configured' }
+        }
         const candidateArt = join(paths.dir, ...art.content_ref.split('/'))
         const verifiedArt = verifyContainedVaultFile(candidateArt, paths.artifactsDir)
         if (!verifiedArt.ok) {
@@ -455,23 +468,20 @@ export function resolveAssetManagedMedia({ library, artifacts, paths }, rawRefOr
     try {
       resolved = library.resolveEntryPath(asset.id, file.id)
     } catch (error) {
-      console.warn('[omnimux-assets] resolveEntryPath failed:', error?.code ?? error?.message ?? error)
+      console.warn('[omnimux-assets] resolveEntryPath failed:', error?.code ?? 'unknown')
       return { ok: false, reason: 'path-denied', message: 'asset media file is unavailable or denied' }
     }
     if (!resolved || resolved.isDirectory) {
       return { ok: false, reason: 'no-local-media', assetId: asset.id, message: `asset ${asset.id} entry is not a regular file` }
     }
-    let realPath = resolved.absolutePath
-    if (typeof paths?.dir === 'string' && paths.dir.trim()) {
-      const verified = verifyContainedVaultFile(resolved.absolutePath, paths.dir)
-      if (!verified.ok) {
-        if (verified.reason === 'not-managed') {
-          return { ok: false, reason: 'path-denied', message: verified.message }
-        }
-        return verified
+    const verified = verifyContainedVaultFile(resolved.absolutePath, paths?.dir)
+    if (!verified.ok) {
+      if (verified.reason === 'not-managed') {
+        return { ok: false, reason: 'path-denied', message: verified.message }
       }
-      realPath = verified.path
+      return verified
     }
+    const realPath = verified.path
     return {
       ok: true,
       libraryAssetId: asset.id,

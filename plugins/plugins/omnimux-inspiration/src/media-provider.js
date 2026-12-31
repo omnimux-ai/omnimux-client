@@ -19,7 +19,7 @@ const DARWIN_OS_ROOT_SYMLINKS = new Map([
 ])
 
 function isOutside(rel) {
-  return !rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+  return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
 }
 
 function inspectRootSegments(configuredRoot) {
@@ -31,7 +31,12 @@ function inspectRootSegments(configuredRoot) {
     const st = lstatSync(current)
     if (st.isSymbolicLink()) {
       if (process.platform === 'darwin' && i === 0 && current !== configuredRoot && DARWIN_OS_ROOT_SYMLINKS.has(current)) {
-        if (realpathSync(current) === DARWIN_OS_ROOT_SYMLINKS.get(current)) continue
+        try {
+          if (realpathSync(current) === DARWIN_OS_ROOT_SYMLINKS.get(current)) continue
+        } catch (error) {
+          console.warn('[omnimux-inspiration] os root alias check failed:', error?.code ?? 'unknown')
+          return { ok: false, reason: 'symlink' }
+        }
       }
       return { ok: false, reason: 'symlink' }
     }
@@ -69,11 +74,16 @@ function inspectUnavailableRoot(configuredRoot, rootErrorCode) {
     }
     if (st.isSymbolicLink()) {
       if (process.platform === 'darwin' && i === 0 && current !== configuredRoot && DARWIN_OS_ROOT_SYMLINKS.has(current)) {
-        const target = realpathSync(current)
-        if (target === DARWIN_OS_ROOT_SYMLINKS.get(current)) {
-          existingPrefix = current
-          canonicalPrefix = target
-          continue
+        try {
+          const target = realpathSync(current)
+          if (target === DARWIN_OS_ROOT_SYMLINKS.get(current)) {
+            existingPrefix = current
+            canonicalPrefix = target
+            continue
+          }
+        } catch (error) {
+          console.warn('[omnimux-inspiration] os root alias check failed:', error?.code ?? 'unknown')
+          return { ok: false, reason: 'symlink' }
         }
       }
       return { ok: false, reason: 'symlink' }
@@ -226,9 +236,6 @@ function verifyContainedMediaFile(candidate, mediaDir) {
   }
 
   const parts = rel.split(sep).filter(Boolean)
-  if (parts.length === 0) {
-    return { ok: false, reason: 'path-denied', message: 'inspiration media path must point to a file' }
-  }
 
   try {
     const rootCheck = inspectRootSegments(configuredRoot)
@@ -237,6 +244,9 @@ function verifyContainedMediaFile(candidate, mediaDir) {
         return { ok: false, reason: 'path-denied', message: 'inspiration media directory unavailable' }
       }
       return { ok: false, reason: 'path-denied', message: 'symlinked inspiration media root is not allowed' }
+    }
+    if (parts.length === 0) {
+      return { ok: false, reason: 'path-denied', message: 'inspiration media path must point to a file' }
     }
     let current = realRoot
     for (let i = 0; i < parts.length; i += 1) {
@@ -261,7 +271,7 @@ function verifyContainedMediaFile(candidate, mediaDir) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
       return { ok: false, reason: 'no-local-media', message: 'inspiration media file was not found' }
     }
-    console.warn('[omnimux-inspiration] media path verification failed:', error?.code ?? error?.message ?? error)
+    console.warn('[omnimux-inspiration] media path verification failed:', error?.code ?? 'unknown')
     return { ok: false, reason: 'path-denied', message: 'inspiration media path verification failed' }
   }
 }

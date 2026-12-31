@@ -25,24 +25,24 @@
 
 ### 商品库根目录未配置与不可用判定
 
-- 输入范围：商品库 `mediaDir` 为未配置（空字符串或 `{}`）、`ENOTDIR` 非目录祖先、普通文件根目录、`EACCES` 无权限父目录（非 root POSIX 执行并 `finally` 恢复权限）、`ELOOP` 符号链接循环与符号链接指向普通文件祖先；输入为目录外文件、目录内文件与显式 `@product/<id>` 引用。
-- 性质：目录未配置或非符号链接异常时，目录外原始路径返回 `not-managed` 且不泄露宿主路径；目录内路径与显式 `@product/<id>` 引用仍返回 `path-denied`；`ELOOP` 与非系统符号链接祖先仍返回 `path-denied`。
+- 输入范围：商品库 `mediaDir` 为未配置（空字符串或 `{}`）、`ENOTDIR` 非目录祖先、普通文件根目录、`EACCES` 无权限父目录（非 root POSIX 执行并 `finally` 恢复权限）、`ELOOP` 符号链接循环与符号链接指向普通文件祖先；输入为目录外文件、目录内文件、根目录本身（含正常、未初始化与符号链接根目录）、显式 `@product/<id>` 引用以及 `provider.stat()`/`open()` 句柄调用。
+- 性质：目录未配置或非符号链接异常时，目录外原始路径返回 `not-managed` 且不泄露宿主路径；目录内路径、根目录本身与显式 `@product/<id>` 引用仍返回 `path-denied`（符号链接根目录返回 `symlinked` 固定消息）；`provider.stat()`/`open()` 映射为 `access_denied`/`access-denied`；`ELOOP`、非系统符号链接祖先及 Darwin OS 别名校验异常仍返回 `path-denied`。
 - 属性用例：`plugins/plugins/omnimux-products/src/media-provider.test.js`
 - 撤回后失败：仅将 `plugins/plugins/omnimux-products/src/media-provider.js` 撤回至 `origin/main` 并运行 `node --test --test-name-pattern "unconfigured, non-directory, or unreadable" plugins/plugins/omnimux-products/src/media-provider.test.js`，断言失败：`actual: 'path-denied', expected: 'not-managed'`（退出码 1）。
 - 恢复后通过：恢复同一文件并重跑同一命令，全部通过（退出码 0）。
 
 ### 灵感库根目录未配置与不可用判定
 
-- 输入范围：灵感库 `paths` 与 `rivalPaths` 均未配置、`ENOTDIR` 非目录祖先、普通文件根目录、`EACCES` 无权限父目录（非 root POSIX 执行并 `finally` 恢复权限）、`ELOOP` 符号链接循环与符号链接指向普通文件祖先；输入为目录外文件、目录内文件与显式 `@inspiration/<id>` 引用。
-- 性质：目录未配置或非符号链接异常时，目录外原始路径返回 `not-managed` 且不泄露宿主路径；目录内路径与显式 `@inspiration/<id>` 引用仍返回 `path-denied`；`ELOOP` 与非系统符号链接祖先仍返回 `path-denied`。
+- 输入范围：灵感库 `paths` 与 `rivalPaths` 均未配置、`ENOTDIR` 非目录祖先、普通文件根目录、`EACCES` 无权限父目录（非 root POSIX 执行并 `finally` 恢复权限）、`ELOOP` 符号链接循环与符号链接指向普通文件祖先；输入为目录外文件、目录内文件、根目录本身（含正常、未初始化与符号链接根目录）、显式 `@inspiration/<id>` 引用以及 `provider.stat()`/`open()` 句柄调用。
+- 性质：目录未配置或非符号链接异常时，目录外原始路径返回 `not-managed` 且不泄露宿主路径；目录内路径、根目录本身与显式 `@inspiration/<id>` 引用仍返回 `path-denied`（符号链接根目录返回 `symlinked` 固定消息）；`provider.stat()`/`open()` 映射为 `access_denied`/`access-denied`；`ELOOP`、非系统符号链接祖先及 Darwin OS 别名校验异常仍返回 `path-denied`。
 - 属性用例：`plugins/plugins/omnimux-inspiration/src/media-provider.test.js`
 - 撤回后失败：仅将 `plugins/plugins/omnimux-inspiration/src/media-provider.js` 撤回至 `origin/main` 并运行 `node --test --test-name-pattern "unconfigured, non-directory, or unreadable" plugins/plugins/omnimux-inspiration/src/media-provider.test.js`，断言失败：`actual: 'path-denied', expected: 'not-managed'`（退出码 1）。
 - 恢复后通过：恢复同一文件并重跑同一命令，全部通过（退出码 0）。
 
 ### 资产库根目录未配置与不可用判定
 
-- 输入范围：资产库 `vaultDir` 为未配置（空字符串或 `{}`）、`ENOTDIR` 非目录祖先、普通文件根目录、`EACCES` 无权限父目录（非 root POSIX 执行并 `finally` 恢复权限）、`ELOOP` 符号链接循环与符号链接指向普通文件祖先；输入为目录外文件、目录内文件与显式 `@asset/<id>` 引用。
-- 性质：目录未配置或非符号链接异常时，目录外原始路径返回 `not-managed` 且不泄露宿主路径；目录内路径与显式 `@asset/<id>` 引用仍返回 `path-denied`；`ELOOP` 与非系统符号链接祖先仍返回 `path-denied`。
+- 输入范围：资产库 `vaultDir` 为未配置（空字符串或 `{}`）、`ENOTDIR` 非目录祖先、普通文件根目录、`EACCES` 无权限父目录（非 root POSIX 执行并 `finally` 恢复权限）、`ELOOP` 符号链接循环与符号链接指向普通文件祖先；输入为目录外文件、目录内文件、根目录本身（含正常、未初始化与符号链接根目录）、显式 `@asset/<id>` 与 `@asset/art_...` 引用以及 `provider.stat()`/`open()` 句柄调用。
+- 性质：目录未配置或非符号链接异常时，目录外原始路径返回 `not-managed` 且不泄露宿主路径；目录内路径、根目录本身以及显式 `@asset/<id>`、`@asset/art_...` 引用仍返回 `path-denied`（符号链接根目录返回 `symlinked` 固定消息）；`provider.stat()`/`open()` 映射为 `access_denied`/`access-denied`；`ELOOP`、非系统符号链接祖先及 Darwin OS 别名校验异常仍返回 `path-denied`。
 - 属性用例：`plugins/plugins/omnimux-assets/src/media-provider.test.js`
 - 撤回后失败：仅将 `plugins/plugins/omnimux-assets/src/resolve-local-video.js` 撤回至 `origin/main` 并运行 `node --test --test-name-pattern "unconfigured, non-directory, or unreadable" plugins/plugins/omnimux-assets/src/media-provider.test.js`，断言失败：`actual: 'path-denied', expected: 'not-managed'`（退出码 1）。
 - 恢复后通过：恢复同一文件并重跑同一命令，全部通过（退出码 0）。
