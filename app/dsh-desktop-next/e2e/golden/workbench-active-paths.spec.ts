@@ -1,0 +1,267 @@
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { Page } from 'playwright'
+import { expect, it } from 'vitest'
+import {
+  BOTS_E2E_DIAGNOSTIC_PATTERNS,
+  BOTS_E2E_ORACLE_OPTIONS,
+  completeByokOpenAiOnboarding,
+  enableBundleInProfileManifest,
+  sendComposerPrompt,
+  waitForResponseText,
+} from '../support/bots-m1-flow.ts'
+import { ensureWorkspaceComposer } from '../support/choose-workspace.ts'
+import { createGoldenSandbox, launchGoldenElectron, type GoldenElectronSession } from '../support/electron-harness.ts'
+import { assertPinnedHost, signInOfficial } from '../support/product-plugin-runtime.ts'
+import { getTurnPromptText, ScriptedGateway, type RecordedChatRequest } from '../support/scripted-gateway.ts'
+
+const WAIT_MS = 20_000
+const TREND_ID = 'golden_trend_coffee'
+const TREND_TITLE = 'Golden rainy morning coffee'
+const SOCIAL_TAB = 'omnimux-social:workbench'
+const ANALYTICS_LABEL = /^(?:增长复盘|Analytics)$/u
+const SCHEDULE_LABEL = /^(?:内容排期|Schedule)$/u
+
+async function capture(page: Page, name: string): Promise<void> {
+  const dir = process.env.OMNIMUX_E2E_ARTIFACT_DIR
+  if (!dir) return
+  await mkdir(dir, { recursive: true })
+  await page.screenshot({ path: join(dir, `active-paths-${name}.png`), animations: 'disabled' })
+}
+
+async function openAssetsBesideChat(page: Page): Promise<void> {
+  await page.locator('[data-omnimux-rail-item="assets"]').click({ timeout: WAIT_MS })
+  await page.locator('.omnimux-assets-stage:visible').waitFor({ state: 'visible', timeout: WAIT_MS })
+  const exitFullscreen = page.locator('button[data-sidebar-right-mode="push"]:visible')
+  if (await exitFullscreen.count()) await exitFullscreen.click({ timeout: WAIT_MS })
+  await page.locator('[data-sidebar-right-panel="push"][data-sidebar-right-open]:visible')
+    .waitFor({ state: 'visible', timeout: WAIT_MS })
+  await page.locator('[data-composer-card] [contenteditable="true"]:visible')
+    .waitFor({ state: 'visible', timeout: WAIT_MS })
+}
+
+async function assertHomeTrending(page: Page, gateway: ScriptedGateway): Promise<void> {
+  const listRequests: URL[] = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (request.method() === 'GET' && url.pathname === '/omnimux/inspiration') listRequests.push(url)
+  })
+
+  await ensureWorkspaceComposer(page)
+  const explore = page.locator('[data-omnimux-explore-section]:visible')
+  const openTrending = explore.locator('button[data-primary-tab="trending"]')
+  await openTrending.waitFor({ state: 'visible', timeout: WAIT_MS })
+  const chatCount = gateway.getChatRequests().length
+
+  const [response] = await Promise.all([
+    page.waitForResponse(candidate => {
+      const url = new URL(candidate.url())
+      return url.pathname === '/omnimux/inspiration'
+        && url.searchParams.get('sort') === 'views'
+        && url.searchParams.get('projection') === 'lean'
+        && candidate.ok()
+    }, { timeout: WAIT_MS }),
+    openTrending.click({ timeout: WAIT_MS }),
+  ])
+  expect(JSON.stringify(await response.json())).toContain(TREND_ID)
+  expect(gateway.getRequests().filter(({ method, pathname, url }) =>
+    method === 'GET' && pathname === '/api/inspiration/v1/inspirations'
+      && new URL(url, gateway.baseUrl).searchParams.get('type') === 'video').length,
+    'the hidden trends feed never fetched video rows',
+  ).toBe(0)
+  expect(listRequests.every(url => url.searchParams.get('projection') === 'lean')).toBe(true)
+
+  const card = explore.locator('[data-library-lane="trending"]').filter({ hasText: TREND_TITLE })
+  const recreate = card.locator('.omnimux-trending-recreate-btn')
+  const editor = page.locator('[data-composer-card] [contenteditable="true"]:visible')
+  const attachment = page.locator('[data-omnimux-attachments-dock] [data-omnimux-attachment-id]')
+    .filter({ hasText: TREND_TITLE })
+  const clickRecreate = async () => {
+    await card.hover({ timeout: WAIT_MS })
+    await recreate.click({ timeout: WAIT_MS })
+  }
+
+  await clickRecreate()
+  await expect.poll(() => editor.innerText(), { timeout: WAIT_MS }).toContain(`#${TREND_ID}`)
+  await attachment.waitFor({ state: 'visible', timeout: WAIT_MS })
+  await capture(page, 'trending-draft')
+  await clickRecreate()
+  await expect.poll(async () => (await editor.innerText()).trim(), { timeout: WAIT_MS }).toBe('')
+  await attachment.waitFor({ state: 'detached', timeout: WAIT_MS })
+
+  await clickRecreate()
+  await attachment.waitFor({ state: 'visible', timeout: WAIT_MS })
+  await openAssetsBesideChat(page)
+  await explore.waitFor({ state: 'hidden', timeout: WAIT_MS })
+  expect(await editor.innerText()).toContain(`#${TREND_ID}`)
+  await attachment.waitFor({ state: 'visible', timeout: WAIT_MS })
+  expect(gateway.getChatRequests().length, 'replicate remains a draft').toBe(chatCount)
+  expect(listRequests.every(url => url.searchParams.get('projection') === 'lean')).toBe(true)
+}
+
+async function openGrowthReviewByTool(page: Page, gateway: ScriptedGateway, id: string): Promise<void> {
+  const prompt = `Open the growth review for the ${id} check.`
+  const callId = `call_golden_social_${id}`
+  const done = `Growth review request ${id} finished.`
+  const matches = (request: RecordedChatRequest) => getTurnPromptText(request) === prompt
+  const result = (request: RecordedChatRequest) => request.messages.find(message =>
+    message.role === 'tool' && message.tool_call_id === callId)
+
+  gateway.addChatRule({
+    match: request => matches(request) && result(request) !== undefined,
+    chunks: [done],
+  })
+  gateway.addChatRule({
+    match: matches,
+    chunks: [],
+    toolCalls: [{
+      id: callId,
+      name: 'workbench_open_tab',
+      arguments: { tabId: SOCIAL_TAB, reason: 'Review social growth', view: { pageId: 'analytics' } },
+    }],
+    finishReason: 'tool_calls',
+  })
+
+  await sendComposerPrompt(page, prompt)
+  const receipt = await gateway.waitForChatRequest(request => matches(request) && result(request) !== undefined, WAIT_MS)
+  const tool = receipt.tools?.find(candidate => (
+    candidate as { function?: { name?: string } } | null
+  )?.function?.name === 'workbench_open_tab') as {
+    function?: { parameters?: { properties?: { tabId?: { enum?: string[] } } } }
+  } | undefined
+  expect(tool?.function?.parameters?.properties?.tabId?.enum).toContain(SOCIAL_TAB)
+  expect(tool?.function?.parameters?.properties?.tabId?.enum).not.toContain('omnimux-analytics:library')
+  const content = result(receipt)?.content
+  expect(typeof content === 'string' ? JSON.parse(content) : content).toMatchObject({
+    ok: true, applied: true, code: 'opened',
+  })
+  await waitForResponseText(page, done, WAIT_MS)
+}
+
+async function assertSocialAnalytics(session: GoldenElectronSession, gateway: ScriptedGateway): Promise<void> {
+  const { page, oracle } = session
+  await ensureWorkspaceComposer(page)
+  await openAssetsBesideChat(page)
+  const stage = page.locator('.omnimux-social-stage:visible')
+  const analytics = stage.locator('[data-active-tab="analytics"]')
+  const growthTab = stage.getByRole('tab', { name: ANALYTICS_LABEL })
+  const scheduleTab = stage.getByRole('tab', { name: SCHEDULE_LABEL })
+  const occurrence = () => stage.evaluate(node =>
+    node.closest('[data-sidebar-right-occurrence]')?.getAttribute('data-sidebar-right-occurrence'))
+  expect(await stage.count()).toBe(0)
+
+  await openGrowthReviewByTool(page, gateway, 'initial')
+  await analytics.waitFor({ state: 'visible', timeout: WAIT_MS })
+  expect(await growthTab.getAttribute('aria-selected')).toBe('true')
+  const originalOccurrence = await occurrence()
+  expect(originalOccurrence).toBeTypeOf('string')
+  oracle.assertClean('after the first growth review navigation')
+  await capture(page, 'growth-review-light')
+
+  await scheduleTab.click({ timeout: WAIT_MS })
+  await stage.locator('[data-active-tab="publish"]').waitFor({ state: 'visible', timeout: WAIT_MS })
+  expect(await scheduleTab.getAttribute('aria-selected')).toBe('true')
+  await openGrowthReviewByTool(page, gateway, 'reuse')
+  await analytics.waitFor({ state: 'visible', timeout: WAIT_MS })
+  expect(await growthTab.getAttribute('aria-selected')).toBe('true')
+  expect(await occurrence()).toBe(originalOccurrence)
+
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.waitForFunction(() => document.body.hasAttribute('data-ds-dark-theme'), undefined, { timeout: WAIT_MS })
+  oracle.assertClean('after reusing the growth review tab in dark mode')
+  await capture(page, 'growth-review-dark')
+  await page.locator('button[data-sidebar-right-mode="fullscreen"]:visible').click({ timeout: WAIT_MS })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await analytics.waitFor({ state: 'visible', timeout: WAIT_MS })
+  await growthTab.click({ trial: true, timeout: WAIT_MS })
+  await capture(page, 'growth-review-narrow')
+  oracle.assertClean('after checking the narrow growth review layout')
+}
+
+function launchActivePaths(
+  sandbox: ReturnType<typeof createGoldenSandbox>,
+  gateway: ScriptedGateway,
+): Promise<GoldenElectronSession> {
+  return launchGoldenElectron(sandbox, {
+    gatewayBaseUrl: gateway.baseUrl,
+    oracleOptions: BOTS_E2E_ORACLE_OPTIONS,
+  })
+}
+
+it('prefills and undoes replication from the visible homepage trend card', async () => {
+  const sandbox = createGoldenSandbox('workbench-active-paths-home')
+  let gateway: ScriptedGateway | undefined
+  let session: GoldenElectronSession | undefined
+  try {
+    gateway = await ScriptedGateway.start()
+    gateway.setNextDeviceFlow({ autoApproveAfterPolls: 1 })
+    gateway.setRouteFailure('/api/inspiration/v1/inspirations', 200, {
+      items: [{
+        id: TREND_ID,
+        title: TREND_TITLE,
+        type: 'video',
+        stats: { views: 12_000_000, likes: 300_000 },
+      }],
+      total: 1,
+      page: 1,
+      page_size: 48,
+    })
+
+    session = await launchActivePaths(sandbox, gateway)
+    await signInOfficial(session, gateway)
+    await session.page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
+    await session.page.setViewportSize({ width: 1440, height: 900 })
+    await assertHomeTrending(session.page, gateway)
+    await session.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
+  } catch (error) {
+    if (!session) throw error
+    const artifacts = await session.captureFailureArtifacts('workbench-active-paths-home')
+    throw new Error(`${String(error)}\nFailure artifacts saved to: ${artifacts}`, { cause: error })
+  } finally {
+    try { await session?.close({ skipOracleAssert: true, skipDiagnosticsAssert: true }) }
+    finally {
+      try { await gateway?.close() }
+      finally { await sandbox.cleanup() }
+    }
+  }
+}, 120_000)
+
+it('opens growth review through the real workbench tool when the Social Ops tab is new or reused', async () => {
+  const sandbox = createGoldenSandbox('workbench-active-paths-social')
+  let gateway: ScriptedGateway | undefined
+  let session: GoldenElectronSession | undefined
+  try {
+    gateway = await ScriptedGateway.start()
+    session = await launchActivePaths(sandbox, gateway)
+    await assertPinnedHost(session.page)
+    await session.dismissPreviewNoticeIfPresent()
+    await completeByokOpenAiOnboarding(session.page, gateway)
+    await session.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
+
+    const socialDir = join(sandbox.desktopNextHome, 'omnimux', 'social')
+    await mkdir(socialDir, { recursive: true, mode: 0o700 })
+    await writeFile(join(socialDir, 'config.json'), JSON.stringify({
+      agentPath: join(sandbox.tmpDir, process.platform === 'win32' ? 'fury-agent.exe' : 'fury-agent'),
+      autoRegisterMcp: false,
+    }), { mode: 0o600 })
+    enableBundleInProfileManifest(sandbox, 'omnimux-social')
+
+    session = await launchActivePaths(sandbox, gateway)
+    await assertPinnedHost(session.page)
+    await session.page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
+    await session.page.setViewportSize({ width: 1440, height: 900 })
+    await assertSocialAnalytics(session, gateway)
+    expect(gateway.getUnexpectedRequests().map(({ method, pathname }) => ({ method, pathname }))).toEqual([])
+    await session.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
+  } catch (error) {
+    if (!session) throw error
+    const artifacts = await session.captureFailureArtifacts('workbench-active-paths-social')
+    throw new Error(`${String(error)}\nFailure artifacts saved to: ${artifacts}`, { cause: error })
+  } finally {
+    try { await session?.close({ skipOracleAssert: true, skipDiagnosticsAssert: true }) }
+    finally {
+      try { await gateway?.close() }
+      finally { await sandbox.cleanup() }
+    }
+  }
+}, 180_000)

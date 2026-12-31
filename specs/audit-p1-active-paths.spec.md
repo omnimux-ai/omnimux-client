@@ -86,6 +86,8 @@
 
 - 输入范围：旧独立页签、社媒排期页、已选复盘页、前台重用、其他会话、后台请求与未挂载目标。
 - 性质：工具只发布可导航目标，前台须确认本次会话实际显示复盘，后台不得声称已显示。
-- 属性用例：`plugins/plugins/omnimux/src/workbench/tools.test.js`、`plugins/plugins/omnimux/src/client/events-client.test.js`、`plugins/plugins/omnimux-social/src/client/ui-simplify.test.js`
+- 属性用例：`plugins/plugins/omnimux/src/workbench/tools.test.js`
 - 撤回后失败：在 50d4ef54d 上新增的 6 个用例均失败。社媒停在内容排期时返回 already-active，前台不切页也报告 opened。
 - 恢复后通过：工具与事件 27 项、社媒组件 19 项通过。保留后台排队、历史标题及遥测识别，不新增 HTTP 路由。
+
+同一组导航回归另由 `plugins/plugins/omnimux/src/client/events-client.test.js` 和 `plugins/plugins/omnimux-social/src/client/ui-simplify.test.js` 检查渲染回执与手动切换。未收到显式复盘请求时，初始页仍由用户保存的社媒标签顺序决定。
