@@ -380,8 +380,17 @@ test('Quick Prompts end-to-end client flow against real store and dispatcher', a
     assert.equal(insertedCalls.length, 1)
     assert.match(insertedCalls[0].text, /先分析根因/)
 
-    // 2. Hidden trigger ignores Alt+P; visible trigger opens on Alt+P, filters, searches, ArrowDown+Enter, Esc
+    // 2. Trigger icon contract + hidden trigger ignores Alt+P; visible trigger opens on Alt+P, filters, searches, ArrowDown+Enter, Esc
     const triggerBtn = win.document.querySelector('[data-omx-qp-trigger="true"]')
+    const triggerSvg = triggerBtn.querySelector('svg')
+    assert.equal(Boolean(triggerSvg), true)
+    assert.equal(triggerSvg.getAttribute('viewBox'), '0 0 24 24')
+    assert.equal(triggerSvg.getAttribute('width'), '16')
+    assert.equal(triggerSvg.getAttribute('height'), '16')
+    assert.equal(triggerSvg.getAttribute('aria-hidden'), 'true')
+    assert.equal(triggerSvg.querySelectorAll('path').length, 4)
+    assert.equal(triggerSvg.hasAttribute('id'), false)
+    assert.equal((triggerSvg.getAttribute('class') || '').includes('libtv'), false)
     triggerBtn.getClientRects = () => []
     await act(async () => {
       win.document.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'p', code: 'KeyP', altKey: true, bubbles: true, cancelable: true }))

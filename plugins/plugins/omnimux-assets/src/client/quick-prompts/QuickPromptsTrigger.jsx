@@ -94,7 +94,7 @@ export function QuickPromptsTrigger(props) {
           handleToggle()
         }}
       >
-        <PromptBubbleIcon size={15} />
+        <PromptBubbleIcon size={16} />
       </IconButton>
       <QuickPromptsPopover
         open={isOpen}
