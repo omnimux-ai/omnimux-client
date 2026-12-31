@@ -838,7 +838,8 @@ test('QuickPromptsPopover anchors above visible dock bars and clamps bottomOffse
     export { resetGlobalQuickPromptsStore } from './quick-prompts/store.js'
     export { zh } from './locales.js'
   `)
-  const t = (key) => (Object.hasOwn(mod.zh, key) ? mod.zh[key] : key)
+  const dict = new Map(Object.entries(mod.zh))
+  const t = (key) => (dict.has(key) ? dict.get(key) : key)
   const mockRect = (top, bottom, left = 100, right = 700) => ({
     top,
     bottom,
