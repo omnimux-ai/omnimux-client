@@ -8,7 +8,6 @@ import { UrlToVideoModal } from './UrlToVideoModal.jsx'
 import { RecreateViralAdsModal } from './RecreateViralAdsModal.jsx'
 import { BulkCreateAdsModal } from './BulkCreateAdsModal.jsx'
 import { CreativePresetsModal } from '@omnimux/client-shared/presets'
-import { TrendingReplicateSection } from './trending/TrendingReplicateSection.jsx'
 import { ExploreTemplatesSection, attachCardToConversation, removeCardFromConversation } from './templates/ExploreTemplatesSection.jsx'
 import { LIBRARY_STAGE_PROMPT_EVENT, mergeLibraryPrompt, removeLibraryPrompt } from '@omnimux/client-shared/library-prompt'
 import { useComposerDocking, ICON_CHEVRON_DOWN } from './useComposerDocking.js'
@@ -370,16 +369,6 @@ function BlankSessionGuide({
   }
 
   /**
-   * 爆款对标吸底输入框提交：把复刻指令交回会话输入框所有权方。
-   * 只预填、不代发，用户保有最终发送权。
-   * 不弹 toast：复刻对象已挂成附件缩略图、技能药丸也已点亮，
-   * 界面本身即是回执，再弹一层提示只会变成视觉干扰。
-   */
-  function handleTrendingApply(prompt) {
-    applyDraftRef.current?.(prompt, { toastKey: null, restoreNotice: true })
-  }
-
-  /**
    * 6 大 Tab 栏卡片与输入框交互统一收敛中枢：
    * 无论来自爆款趋势、创意模板、技能、资产库、灵感库还是商品库：
    * 统一执行：
@@ -547,11 +536,6 @@ function BlankSessionGuide({
             onContentRebuild={holdScroll}
             t={t}
           />
-
-          {/* 兼容测试契约保留 */}
-          <div style={{ display: 'none' }}>
-            <TrendingReplicateSection t={t} onApplyPrompt={handleTrendingApply} sessionId={sessionId} />
-          </div>
         </>
       )}
 

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
+import { createNativeTabOverlayStore } from '@omnimux/client-shared/native-workbench-tab'
 import { buildAnalyticsDashboard } from '../analytics/aggregator.js'
 import { en, zh } from './locales.js'
 import { STYLES } from './styles.js'
@@ -994,6 +995,64 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       host.remove()
     }
   })
+})
+
+it('opens the growth review on a native navigation request and leaves manual page selection in control', async (t) => {
+  const previousFetch = globalThis.fetch
+  const previousWorkbench = window.__omnimuxWorkbench
+  const instanceId = 'social-tab-instance'
+  const sessionId = 'social-session'
+  const contributors = new Map()
+  const overlays = createNativeTabOverlayStore()
+  globalThis.fetch = createMockFetch({ accounts: [], records: [] })
+  window.__omnimuxWorkbench = {
+    getTabOverlay: overlays.get,
+    updateTab: overlays.updateTab,
+    getActiveSurface: () => ({ instanceId, sessionId, panelOpen: true }),
+    registerContextContributor(kind, contribute) {
+      contributors.set(kind, contribute)
+      return () => contributors.delete(kind)
+    },
+  }
+
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  t.after(() => {
+    act(() => root.unmount())
+    host.remove()
+    globalThis.fetch = previousFetch
+    window.__omnimuxWorkbench = previousWorkbench
+  })
+  const render = (revision, socialPageRequestId) => act(async () => {
+    overlays.syncFromNavigation(instanceId, { revision, params: { meta: { pageId: 'analytics', socialPageRequestId } } })
+    const meta = overlays.get(instanceId).meta
+    root.render(h(SocialStage, { t: tZh, visible: true, tab: { id: instanceId, meta }, scope: { sessionId } }))
+  })
+  const expectPage = (pageId, label) => {
+    assert.equal(host.querySelector('.omnimux-social-content')?.dataset.activeTab, pageId)
+    assert.ok([...host.querySelectorAll('[role="tab"][aria-selected="true"]')].some(tab => tab.textContent.trim() === label))
+    assert.equal(contributors.get('omnimux-social:workbench')?.()?.view?.pageId, pageId)
+  }
+
+  await render(1, 'first-review-request')
+  await flushUi()
+  expectPage('analytics', zh.tabAnalytics)
+  assert.ok(host.querySelector('.omnimux-social-analytics-wrap'))
+
+  const schedule = [...host.querySelectorAll('[role="tab"]')].find(tab => tab.textContent.trim() === zh.tabPublish)
+  await act(async () => schedule.click())
+  await render(1, 'first-review-request')
+  expectPage('publish', zh.tabPublish)
+
+  await act(async () => root.render(null))
+  await render(1, 'first-review-request')
+  await flushUi()
+  expectPage('publish', zh.tabPublish)
+
+  await render(2, 'second-review-request')
+  await flushUi()
+  expectPage('analytics', zh.tabAnalytics)
 })
 
 describe('social analytics dashboard lifecycle', () => {

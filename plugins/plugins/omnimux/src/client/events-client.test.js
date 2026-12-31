@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createEventsClient, installHubEventsGlobal } from './events-client.js'
+import { createWorkbenchMailbox } from '../workbench/mailbox.js'
+import { createHubEventBus } from '../events/hub-event-bus.js'
 
 describe('EventsClient', () => {
   it('dispatches RPC and sends ack', async () => {
@@ -43,6 +45,85 @@ describe('EventsClient', () => {
     assert.equal(ackPayload.applied, true)
     assert.equal(ackPayload.code, 'opened')
     assert.equal(ackPayload.tabId, 'omnimux-assets:library')
+  })
+
+  it('acknowledges the growth review only after the target session shows it', async (t) => {
+    const tabId = 'omnimux-social:workbench'
+    const sessionId = 'social-session'
+    let pageId = 'publish'
+    let visibleSessionId = sessionId
+    const listeners = new Set()
+    const opened = []
+    const acks = []
+    const client = createEventsClient({
+      fetch: async (_url, { body }) => { acks.push(JSON.parse(body)); return { ok: true } },
+      getWorkbench: () => workbench,
+    })
+    t.after(() => client.disconnect())
+    const workbench = {
+      open: async (request) => { opened.push(request); return true },
+      getCurrentSessionId: () => visibleSessionId,
+      getUiContext: () => ({ sessionId: visibleSessionId, surface: { tabId, panelOpen: true }, view: { pageId } }),
+      subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener) },
+    }
+    const request = { requestId: 'review-open', sessionId, tabId, view: { pageId: 'analytics' } }
+    const opening = client.notifyMessageForTests({ type: 'omnimux:workbench:rpc', payload: request })
+    await Promise.resolve()
+    assert.equal(opened[0].sessionId, sessionId)
+    assert.deepEqual(opened[0].view, request.view)
+    assert.equal(opened[0].meta?.socialPageRequestId, request.requestId)
+    assert.deepEqual(acks, [])
+    assert.equal(listeners.size, 1)
+
+    pageId = 'analytics'
+    for (const listener of [...listeners]) listener()
+    await opening
+    assert.deepEqual([acks[0].applied, acks[0].code], [true, 'opened'])
+    assert.equal(listeners.size, 0)
+
+    pageId = 'publish'
+    const interrupted = client.notifyMessageForTests({ type: 'omnimux:workbench:rpc', payload: { ...request, requestId: 'review-interrupted' } })
+    await Promise.resolve()
+    visibleSessionId = 'other-session'
+    pageId = 'analytics'
+    for (const listener of [...listeners]) listener()
+    await interrupted
+    assert.equal(acks[1].applied, false, 'analytics from another session cannot confirm this request')
+    assert.equal(acks[1].background, true, 'a window that left the target session cannot veto its foreground peer')
+    assert.equal(listeners.size, 0)
+  })
+
+  it('reports disabled or unconfirmed growth review as unapplied and queues background requests', async () => {
+    const tabId = 'omnimux-social:workbench'
+    const sessionId = 'social-session'
+    let canOpen = false
+    const opened = []
+    const acks = []
+    const workbench = {
+      open: async (request) => { opened.push(request); return canOpen },
+      getCurrentSessionId: () => sessionId,
+      getUiContext: () => ({ sessionId, surface: { tabId, panelOpen: true }, view: { pageId: 'publish' } }),
+    }
+    const client = createEventsClient({
+      fetch: async (_url, { body }) => { acks.push(JSON.parse(body)); return { ok: true } },
+      getWorkbench: () => workbench,
+    })
+    const send = (requestId, target = sessionId) => client.notifyMessageForTests({
+      type: 'omnimux:workbench:rpc',
+      payload: { requestId, sessionId: target, tabId, view: { pageId: 'analytics' } },
+    })
+
+    await send('review-disabled')
+    assert.deepEqual([acks[0].applied, acks[0].code], [false, 'open-failed'])
+    canOpen = true
+    await send('review-unconfirmed')
+    assert.deepEqual([acks[1].applied, acks[1].code], [false, 'view-not-confirmed'])
+    await send('review-queued', 'background-session')
+    assert.deepEqual([acks[2].applied, acks[2].code], [true, 'queued'])
+    assert.equal(acks[2].background, true)
+    assert.equal(opened[2].reveal, false)
+    assert.equal(opened[2].sessionId, 'background-session')
+    assert.equal(opened[2].meta?.socialPageRequestId, 'review-queued')
   })
 
   it('rechecks the Portal before applying an in-flight automatic clip switch', async () => {
@@ -395,4 +476,101 @@ describe('event connection lifecycle', () => {
     await operation
     assert.equal(posts, 0)
   })
+})
+
+it('does not navigate a hidden window even when that window has the requested session', async (t) => {
+  const previous = globalThis.document
+  globalThis.document = { visibilityState: 'hidden' }
+  t.after(() => {
+    if (previous === undefined) delete globalThis.document
+    else globalThis.document = previous
+  })
+  const tabId = 'omnimux-social:workbench'
+  const sessionId = 'selected-but-hidden'
+  let panelOpen = true
+  const view = { pageId: 'analytics' }
+  const acks = []
+  const opens = []
+  const client = createEventsClient({
+    fetch: async (_url, { body }) => { acks.push(JSON.parse(body)); return { ok: true } },
+    getWorkbench: () => ({
+      getCurrentSessionId: () => sessionId,
+      getUiContext: () => ({ sessionId, surface: { tabId, panelOpen }, view }),
+      open: async request => { opens.push(request); return true },
+    }),
+  })
+  t.after(() => client.disconnect())
+  await client.notifyMessageForTests({
+    type: 'omnimux:workbench:rpc',
+    payload: { requestId: 'hidden-review', sessionId, tabId, view },
+  })
+  assert.deepEqual(opens, [])
+  assert.equal(acks[0].applied, false)
+  assert.equal(acks[0].code, 'window-hidden')
+  assert.equal(acks[0].background, true)
+  globalThis.document.visibilityState = 'visible'
+  panelOpen = false
+  await client.notifyMessageForTests({
+    type: 'omnimux:workbench:rpc',
+    payload: { requestId: 'collapsed-review', sessionId, tabId, view },
+  })
+  assert.deepEqual(opens, [])
+  assert.equal(acks[1].code, 'panel-collapsed')
+  assert.equal(acks[1].background, true)
+})
+
+it('does not replay a growth review after the mailbox deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 })
+  const hubEvents = createHubEventBus()
+  const mailbox = createWorkbenchMailbox({ hubEvents, rpcTimeoutMs: 120 })
+  const cursor = hubEvents.emit({ type: 'omnimux:assets:changed' }).id
+  const request = { requestId: 'delayed', tabId: 'omnimux-social:workbench', view: { pageId: 'analytics' } }
+  const result = mailbox.sendRpc(request)
+  t.mock.timers.tick(121)
+  assert.equal((await result).code, 'rpc-timeout')
+  const [event] = hubEvents.getEventsSince(cursor)
+  assert.equal(event.payload.requestId, request.requestId)
+  const opens = []
+  const acks = []
+  const client = createEventsClient({
+    getWorkbench: () => ({ open: async options => { opens.push(options); return true } }),
+    fetch: async (_url, { body }) => { acks.push(JSON.parse(body)); return { ok: true } },
+  })
+  t.after(() => client.disconnect())
+  await client.notifyMessageForTests(event)
+  assert.deepEqual(opens, [])
+  assert.deepEqual(acks, [])
+})
+
+it('socket close cancels both pending native retries and growth review confirmation', async (t) => {
+  const { Socket, instances } = sockets()
+  const listeners = new Set()
+  const opens = []
+  const acks = []
+  const tabId = 'omnimux-social:workbench'
+  const client = createEventsClient({
+    WebSocket: Socket, streamUrl: 'ws://localhost/omnimux/events/stream',
+    getWorkbench: () => ({
+      getUiContext: () => ({ sessionId: 'current', surface: { tabId, panelOpen: true }, view: { pageId: 'publish' } }),
+      open: async options => { opens.push(options); return true },
+      subscribe: callback => { listeners.add(callback); return () => listeners.delete(callback) },
+    }),
+    fetch: async (url, { body }) => {
+      if (url.endsWith('/rpc/ack')) acks.push(JSON.parse(body))
+      return { ok: true }
+    },
+  })
+  t.after(() => client.disconnect())
+  client.connect()
+  instances[0].open()
+  instances[0].emit({ type: 'omnimux:workbench:rpc',
+    payload: { requestId: 'lost', tabId, view: { pageId: 'analytics' } } })
+  await flush()
+  assert.equal(listeners.size, 1)
+  assert.equal(opens[0].shouldContinue(), true)
+  instances[0].close()
+  await flush()
+  assert.equal(opens[0].shouldContinue(), false)
+  assert.equal(listeners.size, 0)
+  assert.deepEqual(acks, [])
 })

@@ -6,7 +6,8 @@
  * cannot overwrite each other's active workbench state.
  */
 
-import { isViewportStale, validateEnvelope, validateRpcAck } from './contract.js'
+import { randomUUID } from 'node:crypto'
+import { isSocialAnalyticsView, isViewportStale, validateEnvelope, validateRpcAck } from './contract.js'
 
 export const RPC_TIMEOUT_MS = 2000
 
@@ -18,7 +19,7 @@ export function createWorkbenchMailbox(options = {}) {
   const viewportsBySession = new Map()
   /** Most recently updated session (fallback when caller omits sessionId). */
   let lastSessionId = null
-  const pendingRpcs = new Map() // requestId -> { resolve, timer }
+  const pendingRpcs = new Map()
   /** @type {Set<(envelope: object) => void>} */
   const viewportListeners = new Set()
 
@@ -103,12 +104,69 @@ export function createWorkbenchMailbox(options = {}) {
     }
   }
 
-  function handleRpcAck(ackBody) {
+  function hasOpenPanel(sessionId) {
+    // The shared viewport may be the last heartbeat from a hidden sibling.
+    return hubEvents?.getWindows?.(sessionId).some(window => window.getViewport()?.surface?.panelOpen === true) ?? false
+  }
+
+  // A turn refresh consumes the Clip snapshot. Ask only for a visible review receipt,
+  // directly on live connections so this read cannot be replayed as a navigation.
+  function isReviewVisible(sessionId, signal) {
+    if (!sessionId || sessionId === 'default' || signal?.aborted) return false
+    const windows = hubEvents?.getAllWindows?.() ?? []
+    if (!windows.length) return false
+    const requestId = randomUUID()
+    const timeout = Math.min(rpcTimeoutMs, 600)
+    const expiresAt = Date.now() + timeout
+    return new Promise(resolve => {
+      const finish = () => {
+        signal?.removeEventListener('abort', finish)
+        clearTimeout(timer)
+        pendingRpcs.delete(requestId)
+        resolve(false)
+      }
+      const timer = setTimeout(finish, timeout)
+      signal?.addEventListener('abort', finish, { once: true })
+      pendingRpcs.set(requestId, { timer, finish, visibleSession: sessionId, windows: new Set(windows), expiresAt, resolve })
+      for (const window of windows) window.send('omnimux:workbench:review-visible', { requestId, expiresAt })
+    })
+  }
+
+  async function confirmVisibleReview(pending, ack, sender, verifySession) {
+    if (!pending.windows.has(sender) || !sender.isAlive() || !ack.ok || !ack.applied ||
+        ack.code !== 'already-active' || ack.sessionId !== pending.visibleSession ||
+        !Number.isFinite(ack.capturedAt)) return { ok: true }
+
+    // The first receipt after a session change can precede its heartbeat.
+    // Verify the new session and only let a newer viewport contradict that receipt.
+    if (sender.getViewport()?.sessionId !== ack.sessionId && !await verifySession?.(ack.sessionId)) return { ok: true }
+    if (!sender.isAlive() || Date.now() >= pending.expiresAt || pendingRpcs.get(ack.requestId) !== pending) return { ok: true }
+    const current = sender.getViewport()
+    if (current && current.capturedAt > ack.capturedAt && (current.sessionId !== ack.sessionId ||
+        !current.surface?.panelOpen || !isSocialAnalyticsView(current.surface.tabId, current.view))) return { ok: true }
+    pending.resolve(true)
+    return { ok: true }
+  }
+
+  function handleRpcAck(ackBody, sender, verifySession) {
     const val = validateRpcAck(ackBody)
     if (!val.valid) return { ok: false, error: val.error }
     const pending = pendingRpcs.get(ackBody.requestId)
     if (!pending) {
       return { ok: false, error: 'unknown-request-id' }
+    }
+    if (pending.visibleSession) return confirmVisibleReview(pending, ackBody, sender, verifySession)
+    // Only a rendered review can finish a broadcast early. A second window may still be mounting.
+    if (pending.review) {
+      const { background, ...receipt } = ackBody
+      if (background === true || receipt.code === 'queued' || receipt.code === 'no-workbench') {
+        if (!pending.fallback || receipt.applied) pending.fallback = receipt
+        return { ok: true }
+      }
+      if (!receipt.ok || !receipt.applied || !['opened', 'already-active'].includes(receipt.code)) {
+        pending.foregroundFailure = receipt
+        return { ok: true }
+      }
     }
     clearTimeout(pending.timer)
     pendingRpcs.delete(ackBody.requestId)
@@ -122,27 +180,34 @@ export function createWorkbenchMailbox(options = {}) {
     }
     const requestId = rpcPayload.requestId
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
+      const pending = { resolve, review: isSocialAnalyticsView(rpcPayload.tabId, rpcPayload.view) }
+      pending.timer = setTimeout(() => {
         pendingRpcs.delete(requestId)
-        resolve({
+        resolve(pending.foregroundFailure ?? pending.fallback ?? {
           ok: true,
           applied: false,
           code: 'rpc-timeout',
         })
       }, rpcTimeoutMs)
 
-      pendingRpcs.set(requestId, { resolve, timer })
+      pendingRpcs.set(requestId, pending)
 
       hubEvents.emit({
         type: 'omnimux:workbench:rpc',
-        payload: rpcPayload,
+        // The event replay window outlives a navigation request. Reconnection must not renew it.
+        payload: pending.review ? { ...rpcPayload, expiresAt: Date.now() + rpcTimeoutMs } : rpcPayload,
       })
     })
   }
 
   function clearPending() {
     for (const [, item] of pendingRpcs.entries()) {
+      if (item.visibleSession) {
+        item.finish()
+        continue
+      }
       clearTimeout(item.timer)
+      if (item.review) item.resolve({ ok: true, applied: false, code: 'rpc-cancelled' })
     }
     pendingRpcs.clear()
   }
@@ -151,6 +216,8 @@ export function createWorkbenchMailbox(options = {}) {
     updateViewport,
     onViewportUpdate,
     getActiveView,
+    hasOpenPanel,
+    isReviewVisible,
     handleRpcAck,
     sendRpc,
     clearPending,

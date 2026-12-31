@@ -1,11 +1,52 @@
 /** Hub event subscription and bounded workbench viewport/RPC delivery. */
-import { isCanvasClipActive } from '../workbench/contract.js'
+import { isCanvasClipActive, isSocialAnalyticsView } from '../workbench/contract.js'
 
 export const HUB_EVENTS_GLOBAL_KEY = '__omnimuxHubEvents'
 export const WATCHDOG_TIMEOUT_MS = 5000
 export const HEARTBEAT_INTERVAL_MS = 2000
 export const REQUEST_TIMEOUT_MS = 3000
 export const RECONNECT_DELAY_MS = 3000
+// Leave time to post the receipt before the Host mailbox's two-second timeout.
+const SOCIAL_VIEW_TIMEOUT_MS = 1500
+
+function readSocialAnalyticsView(wb, sessionId) {
+  if (globalThis.document?.visibilityState === 'hidden') return false
+  const context = wb.getUiContext?.()
+  if (sessionId && context?.sessionId !== sessionId) return context?.sessionId ? false : undefined
+  if (context?.surface?.panelOpen && isSocialAnalyticsView(context.surface.tabId, context.view)) return true
+  return undefined
+}
+
+function confirmSocialAnalyticsView(wb, sessionId, deadline, signal) {
+  const readConfirmation = () => readSocialAnalyticsView(wb, sessionId)
+  if (signal.aborted || Date.now() >= deadline) return false
+  const initial = readConfirmation()
+  if (initial !== undefined) return initial
+  if (typeof wb.subscribe !== 'function') return false
+
+  return new Promise((resolve) => {
+    let received = false
+    let unsubscribe
+    const complete = (confirmed) => {
+      if (received) return
+      received = true
+      clearTimeout(timer)
+      unsubscribe?.()
+      signal.removeEventListener('abort', cancel)
+      resolve(confirmed)
+    }
+    const cancel = () => complete(false)
+    const observe = () => {
+      const confirmed = readConfirmation()
+      if (confirmed !== undefined) complete(confirmed)
+    }
+    const timer = setTimeout(cancel, Math.max(0, deadline - Date.now()))
+    signal.addEventListener('abort', cancel, { once: true })
+    unsubscribe = wb.subscribe(observe)
+    if (received) unsubscribe?.()
+    else observe()
+  })
+}
 
 export function createEventsClient(options = {}) {
   const WebSocketImpl = options.WebSocket ?? globalThis.WebSocket
@@ -26,6 +67,7 @@ export function createEventsClient(options = {}) {
   let detachSocketListeners = null
   let running = false
   let generation = 0
+  let reviewConnection = new AbortController()
   let watchdogTimer = null
   let heartbeatTimer = null
   let reconnectTimer = null
@@ -82,19 +124,42 @@ export function createEventsClient(options = {}) {
     const requestGeneration = generation
     const { requestId, tabId, path, view, meta, highlightIds, sessionId: rawSessionId, auto } = payload
     const wb = getWorkbench()
+    const socialAnalytics = isSocialAnalyticsView(tabId, view)
+    const reviewSignal = reviewConnection.signal
+    const now = Date.now()
+    const deadline = Math.min(now + SOCIAL_VIEW_TIMEOUT_MS, payload.expiresAt ?? Infinity)
+    if (socialAnalytics && now >= deadline) return
+    const navigationMeta = socialAnalytics ? { ...meta, socialPageRequestId: requestId } : meta
     let applied = false
     let code = 'no-workbench'
     const targetSessionId = typeof rawSessionId === 'string' && rawSessionId.trim() && rawSessionId.trim() !== 'default'
       ? rawSessionId.trim()
       : undefined
-    const activeSessionId = wb?.getCurrentSessionId?.() || wb?.getUiContext?.()?.sessionId
+    const readSession = () => wb?.getCurrentSessionId?.() || wb?.getUiContext?.()?.sessionId
+    const activeSessionId = readSession()
+    const hiddenReview = socialAnalytics && globalThis.document?.visibilityState === 'hidden'
     const isBackgroundSession = Boolean(
       targetSessionId
       && activeSessionId
       && activeSessionId !== 'default'
       && targetSessionId !== activeSessionId,
     )
-    if (wb && typeof wb.open === 'function') {
+    const reviewSession = targetSessionId ?? activeSessionId
+    const panelCollapsed = () => wb?.getUiContext?.()?.surface?.panelOpen === false
+    const collapsedReview = socialAnalytics && !isBackgroundSession && panelCollapsed()
+    const isReviewForeground = () => !isBackgroundSession && globalThis.document?.visibilityState !== 'hidden'
+      && readSession() === reviewSession && !panelCollapsed()
+    const reviewOptions = socialAnalytics ? {
+      timeoutMs: deadline - now,
+      shouldContinue: () => !reviewSignal.aborted && Date.now() < deadline
+        && (isBackgroundSession
+          ? globalThis.document?.visibilityState !== 'hidden' && readSession() === activeSessionId
+          : isReviewForeground()),
+    } : {}
+    // A mounted session can still be focused by open({ reveal: false }). Hidden windows must not navigate.
+    if (hiddenReview || collapsedReview) {
+      code = hiddenReview ? 'window-hidden' : 'panel-collapsed'
+    } else if (wb && typeof wb.open === 'function') {
       try {
         if (isBackgroundSession) {
           if (auto === true) {
@@ -104,14 +169,18 @@ export function createEventsClient(options = {}) {
               tabId,
               path: path || tabId,
               view,
-              meta,
+              meta: navigationMeta,
               highlightIds,
               sessionId: targetSessionId,
+              ...reviewOptions,
               reveal: false,
               preserveLayout: true,
             }))
             code = applied ? 'queued' : 'open-failed'
           }
+        } else if (socialAnalytics && !highlightIds?.length && readSocialAnalyticsView(wb, reviewSession)) {
+          applied = true
+          code = 'already-active'
         } else if (auto === true && tabId === 'omnimux-clip:studio' && isCanvasClipActive(wb.getUiContext?.())) {
           // The Portal can open between the last viewport heartbeat and this RPC.
           code = 'canvas-clip-active'
@@ -123,22 +192,40 @@ export function createEventsClient(options = {}) {
             tabId,
             path: path || tabId,
             view,
-            meta,
+            meta: navigationMeta,
             highlightIds,
             ...(targetSessionId ? { sessionId: targetSessionId } : {}),
+            ...reviewOptions,
             ...(auto === true ? { reveal: false } : {}),
             preserveLayout: true,
           }))
           code = applied ? 'opened' : 'open-failed'
+          if (applied && socialAnalytics) {
+            applied = await confirmSocialAnalyticsView(wb, reviewSession, deadline, reviewSignal)
+            if (!applied) code = 'view-not-confirmed'
+          }
         }
       } catch (error) {
         console.error('[EventsClient] RPC open failed:', error)
+        applied = false
         code = 'error'
       }
     }
-    if (!fetchImpl || !requestId || generation !== requestGeneration) return
+    if (!fetchImpl || !requestId || generation !== requestGeneration || (socialAnalytics && reviewSignal.aborted)) return
+    const background = socialAnalytics && !isReviewForeground()
+    if (background && (code === 'opened' || code === 'already-active')) {
+      applied = false
+      code = 'view-not-confirmed'
+    }
+    const message = socialAnalytics && !applied
+      ? '未能确认已打开增长复盘。请确认社媒运营已启用，并尝试从社媒运营手动打开。'
+      : undefined
     try {
-      await postJson(rpcAckUrl, { requestId, ok: true, applied, code, tabId })
+      await postJson(rpcAckUrl, {
+        requestId, ok: true, applied, code, tabId,
+        ...(message ? { message } : {}),
+        ...(background ? { background: true } : {}),
+      })
     } catch (error) {
       if (generation === requestGeneration) console.error('[EventsClient] RPC ack failed:', error)
     }
@@ -158,6 +245,20 @@ export function createEventsClient(options = {}) {
         return pushViewport()
       }
       return
+    }
+    if (event.type === 'omnimux:workbench:review-visible') {
+      const { requestId, expiresAt } = event.payload
+      if (!windowIdentity || !fetchImpl || !requestId || !(Date.now() < expiresAt)) return
+      const wb = getWorkbench()
+      const sessionId = wb?.getCurrentSessionId?.() || wb?.getUiContext?.()?.sessionId
+      if (!sessionId || !readSocialAnalyticsView(wb, sessionId)) return
+      const signal = reviewConnection.signal
+      const capturedAt = Math.max(Date.now(), lastViewportCaptureAt + 1)
+      lastViewportCaptureAt = capturedAt
+      return postJson(rpcAckUrl, { requestId, sessionId, capturedAt, ok: true, applied: true, code: 'already-active' }, windowIdentity.proof)
+        .catch(error => {
+          if (!signal.aborted) console.error('[EventsClient] review visibility acknowledgement failed:', error)
+        })
     }
     if (event.type === 'omnimux:viewport:refresh') {
       if (windowIdentity && /^[0-9a-f-]{36}$/.test(event.payload.requestId)) return pushViewport(event.payload.requestId)
@@ -264,9 +365,15 @@ export function createEventsClient(options = {}) {
     }, RECONNECT_DELAY_MS)
   }
 
+  function cancelReviewNavigation() {
+    reviewConnection.abort()
+    reviewConnection = new AbortController()
+  }
+
   function releaseSocket(current) {
     if (socket !== current) return
     socket = null
+    cancelReviewNavigation()
     healthy = false
     windowIdentity = null
     cancelViewportRequests()
@@ -345,6 +452,7 @@ export function createEventsClient(options = {}) {
     clearTimeout(reconnectTimer)
     watchdogTimer = heartbeatTimer = reconnectTimer = null
     if (socket) releaseSocket(socket)
+    else cancelReviewNavigation()
     cancelViewportRequests()
     windowIdentity = null
     for (const controller of requests) controller.abort()

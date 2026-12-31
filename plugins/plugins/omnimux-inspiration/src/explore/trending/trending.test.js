@@ -325,9 +325,9 @@ test('trending: 复刻接管契约（搬迁原生输入框 / 只预填不代发�
     '素材已在输入框内侧，吸底时不得再单独把卡槽拽到框外',
   )
 
-  // 4. 会话指南必须挂载该板块并只预填、不代发
-  assert.ok(sessionGuide.includes('<TrendingReplicateSection'), 'BlankSessionGuide 必须渲染爆款对标板块')
-  assert.ok(sessionGuide.includes('handleTrendingApply'), '必须提供复刻指令落地处理器')
+  // 4. 首页复刻由可见探索模板接入原生输入框。
+  assert.match(sessionGuide, /<ExploreTemplatesSection\s[^>]*onApplyTrending=\{handleExploreTrendingApply\}/)
+  assert.doesNotMatch(sessionGuide, /<TrendingReplicateSection\b/)
   assert.ok(sessionGuide.includes('inputActions.setDraft'), '复刻只能走官方输入框 API 预填')
   assert.ok(!sessionGuide.includes('clickSend'), '不得代用户发送：仅预填输入框，发送权归用户')
 })

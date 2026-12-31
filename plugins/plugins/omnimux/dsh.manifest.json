@@ -411,7 +411,7 @@
       },
       {
         "name": "workbench_open_tab",
-        "summary": "打开或切换右侧工作台指定功能选项卡",
+        "summary": "打开或切换右侧工作台选项卡，支持进入社媒运营的增长复盘",
         "category": "workbench",
         "isWriteOperation": true,
         "requiresAuth": false

@@ -7,7 +7,7 @@
  * `output: { schema, render, presentationMeta? }` (same contract as hub media/text tools).
  */
 
-import { WORKBENCH_OCCUPANTS, isValidTabId } from './contract.js'
+import { SOCIAL_WORKBENCH_TAB_ID, WORKBENCH_NAVIGABLE_OCCUPANTS, isSocialAnalyticsView, isValidTabId } from './contract.js'
 import { JSON_TOOL_OUTPUT } from '../tools/schema.js'
 
 export const MAX_TAB_SWITCHES_PER_SESSION = 3
@@ -26,9 +26,8 @@ const TAB_LABELS = {
   'omnimux:media-viewer': '图像生成',
   'omnimux-influencer:workbench': '角色工作台',
   'omnimux-tiktok-selection:workbench': '跟爆选品',
-  'omnimux-social:workbench': '社媒运营',
+  [SOCIAL_WORKBENCH_TAB_ID]: '社媒运营',
   'omnimux:asset-hub': '素材中心',
-  'omnimux-analytics:library': '数据分析',
 }
 
 /** 命中切换配额时的可读说明：说明原因 + 给出下一步动作。 */
@@ -114,7 +113,7 @@ export function mountWorkbenchTools(ctx, deps) {
       properties: {
         tabId: {
           type: 'string',
-          enum: [...WORKBENCH_OCCUPANTS],
+          enum: [...WORKBENCH_NAVIGABLE_OCCUPANTS],
           description:
             'Valid workbench occupant tabId',
         },
@@ -124,7 +123,7 @@ export function mountWorkbenchTools(ctx, deps) {
         },
         view: {
           type: 'object',
-          description: '可选的子视图或分类参数，如 { filterType: "character" }',
+          description: '可选的子视图或分类。打开社媒运营的增长复盘时，tabId 用 omnimux-social:workbench，view 用 { "pageId": "analytics" }。',
         },
         highlightIds: {
           type: 'array',
@@ -157,7 +156,7 @@ export function mountWorkbenchTools(ctx, deps) {
           ok: true,
           applied: false,
           code: 'unknown-tab',
-          message: `Unknown tabId "${String(tabId)}". Valid tabIds: ${WORKBENCH_OCCUPANTS.join(', ')}.`,
+          message: `Unknown tabId "${String(tabId)}". Valid tabIds: ${WORKBENCH_NAVIGABLE_OCCUPANTS.join(', ')}.`,
         }
       }
 
@@ -165,6 +164,11 @@ export function mountWorkbenchTools(ctx, deps) {
       const settings = typeof getSettings === 'function' ? getSettings() : null
       if (settings && settings.allowAgentSwitchTab === false) {
         return { ok: true, applied: false, code: 'user-denied' }
+      }
+
+      const socialAnalytics = isSocialAnalyticsView(tabId, view)
+      if (tabId === SOCIAL_WORKBENCH_TAB_ID && view?.pageId !== undefined && !socialAnalytics) {
+        return { ok: true, applied: false, code: 'unknown-view', message: '社媒运营支持直接打开增长复盘（view.pageId 为 analytics）。省略 view 可打开社媒运营。' }
       }
 
       const execSessionId = resolveExecSessionId(exec)
@@ -176,7 +180,7 @@ export function mountWorkbenchTools(ctx, deps) {
         : null
       const surface = matchedContext?.surface
 
-      if (surface && surface.panelOpen === false) {
+      if (surface?.panelOpen === false && !(socialAnalytics && mailbox.hasOpenPanel?.(matchedContext.sessionId))) {
         return { ok: true, applied: false, code: 'panel-collapsed' }
       }
 
@@ -187,13 +191,18 @@ export function mountWorkbenchTools(ctx, deps) {
       const hasHighlights = Array.isArray(highlightIds) && highlightIds.length > 0
       const hasFilterChange = Boolean(view?.filterType && view.filterType !== matchedContext?.view?.filterType)
 
-      if (surface && surface.tabId === tabId && !isWorkspaceSwitch && !hasHighlights && !hasFilterChange) {
+      // The workbench heartbeat can lag behind a manual switch inside Social Ops.
+      if (surface && surface.tabId === tabId && !socialAnalytics && !isWorkspaceSwitch && !hasHighlights && !hasFilterChange) {
         return { ok: true, applied: true, code: 'already-active' }
       }
 
       const sessionId = execSessionId || matchedContext?.sessionId || 'default'
       const switchCount = sessionSwitchCounts.get(sessionId) || 0
       if (!undoToken && switchCount >= MAX_TAB_SWITCHES_PER_SESSION) {
+        // A fresh viewport can confirm an existing page without dispatching another navigation.
+        if (socialAnalytics && !hasHighlights && await mailbox.isReviewVisible?.(sessionId, exec?.signal)) {
+          return { ok: true, applied: true, code: 'already-active' }
+        }
         // Issue #2104：配额是「本会话累计」，同一会话内重试必然再失败，
         // 因此不假装重试，改为给人话 + 可执行动作。
         return {
@@ -224,7 +233,7 @@ export function mountWorkbenchTools(ctx, deps) {
       const ack = await mailbox.sendRpc(rpcPayload)
 
       if (ack?.ok && ack?.applied) {
-        if (!undoToken) {
+        if (!undoToken && !(socialAnalytics && ack.code === 'already-active')) {
           sessionSwitchCounts.set(sessionId, switchCount + 1)
         }
       }

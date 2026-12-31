@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { mountWorkbenchTools, WORKBENCH_VIEWPORT_PROMPT_SECTION, MAX_TAB_SWITCHES_PER_SESSION } from './tools.js'
 import { createHubEventBus } from '../events/hub-event-bus.js'
+import { createEventsClient } from '../client/events-client.js'
 import { createWorkbenchMailbox } from './mailbox.js'
 import { JSON_TOOL_OUTPUT } from '../tools/schema.js'
 import { createTestToolContext } from '../test-support/tool-context.js'
@@ -113,6 +114,77 @@ describe('Workbench Tools', () => {
     assert.equal(res.ok, true)
     assert.equal(res.applied, true)
     assert.equal(res.code, 'already-active')
+  })
+
+  it('omits the retired standalone analytics tab and refuses requests for it', async () => {
+    const { tools, ctx } = captureTools()
+    const bus = createHubEventBus()
+    const mailbox = createWorkbenchMailbox({ hubEvents: bus })
+    const calls = []
+    bus.subscribe(event => calls.push(event))
+    mountWorkbenchTools(ctx, { mailbox })
+
+    const tool = tools.get('workbench_open_tab')
+    assert.equal(tool.parameters.properties.tabId.enum.includes('omnimux-analytics:library'), false)
+    assert.equal(tool.parameters.properties.tabId.enum.includes('omnimux-social:workbench'), true)
+    const result = await tool.execute({ tabId: 'omnimux-analytics:library', reason: '查看增长复盘' })
+    assert.equal(result.applied, false)
+    assert.equal(result.code, 'unknown-tab')
+    assert.equal(calls.length, 0)
+  })
+
+  it('forwards the growth review view when Social Ops is already on another page', async () => {
+    const { tools, ctx } = captureTools()
+    const bus = createHubEventBus()
+    const mailbox = createWorkbenchMailbox({ hubEvents: bus })
+    const sessionId = 'social-session'
+    const tabId = 'omnimux-social:workbench'
+    const scope = { agent: { session: { id: sessionId } } }
+    const open = { tabId, reason: '查看增长复盘', view: { pageId: 'analytics' } }
+    mailbox.updateViewport({
+      schemaVersion: 1,
+      ok: true,
+      capturedAt: Date.now(),
+      sessionId,
+      surface: { tabId, panelOpen: true },
+      view: { pageId: 'publish' },
+    })
+    const requests = []
+    bus.subscribe(({ type, payload }) => {
+      if (type !== 'omnimux:workbench:rpc') return
+      requests.push(payload)
+      mailbox.handleRpcAck({ requestId: payload.requestId, ok: true, applied: true, code: 'opened' })
+    })
+    mountWorkbenchTools(ctx, { mailbox })
+    const tool = tools.get('workbench_open_tab')
+
+    const result = await tool.execute(open, scope)
+    assert.equal(result.code, 'opened')
+    assert.equal(result.applied, true)
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].sessionId, sessionId)
+    assert.deepEqual(requests[0].view, { pageId: 'analytics' })
+  })
+
+  it('leaves the social workbench unchanged for unknown views or disabled Agent switching', async () => {
+    const { tools, ctx } = captureTools()
+    const bus = createHubEventBus()
+    const mailbox = createWorkbenchMailbox({ hubEvents: bus })
+    const calls = []
+    const settings = { allowAgentSwitchTab: true }
+    bus.subscribe(event => calls.push(event))
+    mountWorkbenchTools(ctx, { mailbox, getSettings: () => settings })
+    const tool = tools.get('workbench_open_tab')
+    const args = { tabId: 'omnimux-social:workbench', reason: '查看增长复盘' }
+    const unknown = await tool.execute({ ...args, view: { pageId: 'unknown-page' } })
+    assert.equal(unknown.applied, false)
+    assert.equal(unknown.code, 'unknown-view')
+
+    settings.allowAgentSwitchTab = false
+    const denied = await tool.execute({ ...args, view: { pageId: 'analytics' } })
+    assert.equal(denied.applied, false)
+    assert.equal(denied.code, 'user-denied')
+    assert.equal(calls.length, 0)
   })
 
   it('workbench_open_tab 在同为创作画布但切换不同 workspaceId 时正常下发 RPC 并不报 already-active', async () => {
@@ -231,4 +303,123 @@ describe('Workbench Tools', () => {
     assert.equal(sent[0].sessionId, 'sess-a')
     assert.equal(sent[0].view.extra.workspaceId, 'ws_a2')
   })
+})
+
+it('checks other live windows for the same review session before reporting a collapsed panel', async (t) => {
+  const { tools, ctx } = captureTools()
+  const bus = createHubEventBus()
+  const mailbox = createWorkbenchMailbox({ hubEvents: bus })
+  const sessionId = 'shared-social'
+  const tabId = 'omnimux-social:workbench'
+  const envelope = { schemaVersion: 1, ok: true, capturedAt: Date.now(), sessionId }
+  const windows = []
+  for (const panelOpen of [true, false]) {
+    const handle = bus.attachWindow({ send: () => true, isAuthenticated: () => true })
+    windows.push(handle)
+    t.after(() => handle.dispose())
+    const viewport = { ...envelope, surface: { tabId, panelOpen } }
+    const req = { headers: { 'x-omnimux-window-proof': handle.proof } }
+    assert.equal(await bus.updateWindowViewport(req, viewport, sid => sid === sessionId), true)
+    assert.ok(mailbox.updateViewport(viewport).ok)
+  }
+  const requests = []
+  bus.subscribe(({ payload }) => {
+    requests.push(payload)
+    mailbox.handleRpcAck({ requestId: payload.requestId, applied: true, ok: true, code: 'opened' })
+  })
+  mountWorkbenchTools(ctx, { mailbox })
+  const open = () => tools.get('workbench_open_tab').execute({
+    tabId, reason: '查看复盘', view: { pageId: 'analytics' },
+  }, { agent: { session: { id: sessionId } } })
+  assert.equal((await open()).code, 'opened')
+  windows[0].dispose()
+  assert.equal((await open()).code, 'panel-collapsed')
+  assert.equal(requests.length, 1)
+})
+
+it('reconfirming a visible growth review leaves the full quota for actual switches', async (t) => {
+  const { tools, ctx } = captureTools()
+  const bus = createHubEventBus()
+  const mailbox = createWorkbenchMailbox({ hubEvents: bus })
+  const sessionId = 'review-quota'
+  const tabId = 'omnimux-social:workbench'
+  let pageId = 'analytics'
+  let switches = 0
+  const client = createEventsClient({
+    getWorkbench: () => ({
+      getCurrentSessionId: () => sessionId,
+      getUiContext: () => ({ sessionId, surface: { tabId, panelOpen: true }, view: { pageId } }),
+      open: async () => { switches++; pageId = 'analytics'; return true },
+    }),
+    fetch: async (_url, { body }) => mailbox.handleRpcAck(JSON.parse(body)),
+  })
+  const unsubscribe = bus.subscribe(event => client.notifyMessageForTests(event))
+  t.after(() => { unsubscribe(); client.disconnect() })
+  mountWorkbenchTools(ctx, { mailbox })
+  const open = () => tools.get('workbench_open_tab').execute({
+    tabId, reason: '查看复盘', view: { pageId: 'analytics' },
+  }, { agent: { session: { id: sessionId } } })
+  for (let i = 0; i < MAX_TAB_SWITCHES_PER_SESSION; i++) assert.equal((await open()).code, 'already-active')
+  assert.equal(switches, 0)
+  for (let i = 0; i < MAX_TAB_SWITCHES_PER_SESSION; i++) {
+    pageId = 'publish'
+    assert.equal((await open()).code, 'opened')
+  }
+  const cached = { schemaVersion: 1, ok: true, sessionId, capturedAt: Date.now(), surface: { tabId, panelOpen: true }, view: { pageId } }
+  mailbox.updateViewport(cached)
+  let extraOpens = 0
+  const stop = bus.subscribe(event => { if (event.type === 'omnimux:workbench:rpc') extraOpens++ })
+  t.after(stop)
+  let frozen = true
+  let turnRefreshes = 0
+  async function connectWindow(readContext, consumeClipTurnFreeze) {
+    const peer = createEventsClient({
+      getWorkbench: () => ({ getUiContext: readContext, consumeClipTurnFreeze }),
+      fetch: async (url, { body, headers }) => {
+        const req = { headers }
+        if (url.endsWith('/rpc/ack')) return mailbox.handleRpcAck(JSON.parse(body), bus.authorizeWindow(req))
+        return { ok: await bus.updateWindowViewport(req, JSON.parse(body), () => true) }
+      },
+    })
+    const handle = bus.attachWindow({
+      isAuthenticated: () => true,
+      send: event => {
+        if (event.type === 'omnimux:viewport:refresh') turnRefreshes++
+        void peer.notifyMessageForTests(event)
+        return true
+      },
+    })
+    t.after(() => { handle.dispose(); peer.disconnect() })
+    await peer.notifyMessageForTests({ type: 'omnimux:window-ready', payload: handle })
+    return handle
+  }
+  const handle = await connectWindow(() => ({ ...cached, view: { pageId } }))
+  const clip = await connectWindow(() => ({
+    ...cached, sessionId: 'other-clip', surface: { tabId: 'omnimux-clip:studio', panelOpen: true },
+    view: { playhead: frozen ? 2 : 9 },
+  }), () => { frozen = false })
+  assert.equal((await open()).code, 'already-active')
+  assert.equal(frozen, true, 'the review check cannot consume another session’s frozen Clip turn')
+  assert.equal(turnRefreshes, 0)
+  const clipViews = await bus.refreshViewports('other-clip')
+  assert.equal(clipViews[0].view.playhead, 2)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(frozen, false, 'a normal turn still consumes the freeze')
+  clip.dispose()
+  assert.equal((await open()).code, 'already-active')
+  const silent = bus.attachWindow({ isAuthenticated: () => true, send: () => true })
+  t.after(() => silent.dispose())
+  assert.deepEqual(await bus.refreshViewports(sessionId), [], 'a silent peer still blocks unique targeting')
+  assert.equal((await open()).code, 'already-active', 'one verified foreground receipt confirms presence')
+  pageId = 'publish'
+  assert.equal((await open()).code, 'quota-exceeded', 'a silent peer cannot confirm a stale page')
+  silent.dispose()
+  assert.equal((await open()).code, 'quota-exceeded', 'a stale analytics heartbeat must not confirm the page')
+  handle.dispose()
+  assert.equal((await open()).code, 'quota-exceeded')
+  const unrelated = await connectWindow(() => ({ ...cached, sessionId: 'different-review' }))
+  assert.equal((await open()).code, 'quota-exceeded', 'a different visible review cannot stand in for the target')
+  unrelated.dispose()
+  assert.equal(extraOpens, 0)
+  assert.equal(switches, MAX_TAB_SWITCHES_PER_SESSION)
 })

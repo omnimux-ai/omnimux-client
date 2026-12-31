@@ -130,7 +130,7 @@ superseded_by: null
 | 统一多模型文本与结构化生成 | 文本节点与大模型中继 | `omnimux_text_complete` | L2 | `Implemented` | 否 |
 | TypeSafe Jev 结构化决策与量化评估 | 智能体决策路由器与评估门禁 | `omnimux_jev_decision` | L2 | `Implemented` | 否 |
 | 读取当前会话对应的右侧工作台 Tab、视图和选中项 | 右侧工作台视口（按会话隔离） | `workbench_get_active_view` | L2 | `Implemented` | 否 |
-| 打开或切换当前会话右侧工作台 Tab（后台会话静默排队，不抢占前台焦点） | 左栏 / Tab 条 / 对话内「打开」 | `workbench_open_tab` | L1 | `Implemented` | 否（受工作台设置、配额及撤销约束） |
+| 打开或切换当前会话右侧工作台 Tab。增长复盘入口为 `tabId: omnimux-social:workbench`，`view.pageId: analytics`。前台回执确认对应会话实际显示该子页，可见窗口中的其他会话仅排队，隐藏窗口不切页并报告未应用。多窗口有前台确认时立即返回，在请求期限内未确认则优先报告前台失败，其次才是后台回执。 | 左栏 / Tab 条 / 对话内「打开」 | `workbench_open_tab` | L1 | `Implemented` | 否（受工作台设置、配额及撤销约束） |
 | 发起带视觉参考预览与商品/资产/本地素材挂载的创作提问确认卡 | 对话底部提问确认卡 / `POST /omnimux/creative-briefs/:id/resolve` | `omnimux_ask_creative_brief` | L1 | `Implemented` | 否 |
 | 按需激活指定 OmniMux 领域工具组，保持基础对话精简 | 中枢 `omni-agent` 动态域协调器 | `omnimux_activate_tools` | L1 | `Implemented` | 否 |
 
@@ -312,7 +312,7 @@ superseded_by: null
 |---|---|---|---|---|---|
 | 读取日指标与帖子。帖子按平台分页，时间窗和账号仅用于日指标 | 中枢服务 `dailyMetrics` 和 `posts` | `analytics_query_metrics` | L2 | `Implemented` | 否 |
 | 返回数据源可用性和上游载荷。传入 `includeTopPosts: false` 时只查日指标 | 同上，可省略 `posts` | `analytics_get_summary` | L2 | `Implemented` | 否 |
-| 读取本机 90 天去标识化按日自动化漏斗整型计数汇总（G5 北极星指标） | `GET /omnimux-analytics/local-funnel` | `analytics_get_local_funnel` | L1 | `Implemented` | 否 |
+| 读取本机最近 7、14 或 30 天的去标识化按日自动化漏斗整型计数汇总，默认 7 天（G5 北极星指标） | `GET /omnimux-analytics/local-funnel` | `analytics_get_local_funnel` | L1 | `Implemented` | 否 |
 
 中枢服务缺失时返回 `needs-hub`（503）。部分来源出错时保留成功数据和 `errors`，并设置 `partial: true`。请求的来源全部失败时抛出 502 错误。
 

@@ -11,6 +11,7 @@ import {
   installWorkbenchGlobal,
   resetWorkbenchForTests,
 } from '../workbench.js'
+import { createEventsClient } from '../events-client.js'
 import { openWorkbench } from './sidebar-controller.js'
 import { setWorkbenchFocus } from './split-focus-width.js'
 
@@ -116,6 +117,42 @@ describe('native dedupeKey, rebound retry, and focus session fallback', () => {
     resetWorkbenchForTests(globalThis.window)
     clearPendingNativeOpensForTests()
     globalThis.window = prevWindow
+  })
+
+  it('does not reopen the panel when it collapses while the growth review waits for a native seat', async (t) => {
+    const tabId = 'omnimux-social:workbench'
+    const env = makeNativeEnv({ tabs: [tabId] })
+    const { sidebarRight, calls } = env
+    sidebarRight.setExpanded(true)
+    const open = sidebarRight.openTab
+    let attempts = 0
+    sidebarRight.openTab = (kind, options) => {
+      if (++attempts === 1) {
+        sidebarRight.setExpanded(false)
+        throw new Error('sidebarRight: no session surface is mounted')
+      }
+      open(kind, options)
+    }
+    bindWorkbenchDeps(env)
+    const acks = []
+    const client = createEventsClient({
+      getWorkbench: () => ({
+        open: openWorkbench,
+        getCurrentSessionId: () => 's-1',
+        getUiContext: () => ({ sessionId: 's-1', surface: { tabId, panelOpen: sidebarRight.isExpanded() } }),
+      }),
+      fetch: async (_url, { body }) => { acks.push(JSON.parse(body)); return { ok: true } },
+    })
+    t.after(() => client.disconnect())
+    await client.notifyMessageForTests({
+      type: 'omnimux:workbench:rpc',
+      payload: { tabId, sessionId: 's-1', requestId: 'delayed-review', view: { pageId: 'analytics' } },
+    })
+    assert.equal(attempts, 1)
+    assert.equal(calls.openTab.length, 0)
+    assert.equal(sidebarRight.isExpanded(), false)
+    assert.equal(acks[0].applied, false)
+    assert.equal(acks[0].background, true)
   })
 
   it('focuses existing multiple:true tab on matching dedupeKey and opens second tab on different projectId', async () => {
