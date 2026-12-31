@@ -463,10 +463,30 @@ export function createClipCommandBroker({
     return record.result
   }
 
+  function pendingRefresh(initial, signal) {
+    if (initial.scoped.length > 0 || signal?.aborted || disposed) return null
+    const hubEvents = getHubEvents?.()
+    return typeof hubEvents?.refreshViewports === 'function' ? hubEvents : null
+  }
+
+  async function refreshViewportAndRescope(hubEvents, sessionId, selector, signal) {
+    await hubEvents.refreshViewports(sessionId, signal)
+    if (signal?.aborted) throw signal.reason
+    if (disposed) throw new ClipDomainError('EDITOR_OFFLINE', 'The Clip Host stopped.')
+    return scope(sessionId, selector)
+  }
+
   async function run(options) {
     const { id, hash, previous } = requestIdentity(options)
     if (previous) return wait(previous, options.signal)
-    const current = select(scope(options.sessionId, options.selector), options.selector, options.savedFallback)
+    let context = scope(options.sessionId, options.selector)
+    const refreshHub = pendingRefresh(context, options.signal)
+    if (refreshHub) {
+      context = await refreshViewportAndRescope(refreshHub, options.sessionId, options.selector, options.signal)
+      const rechecked = findExisting(id, options.sessionId, hash)
+      if (rechecked) return wait(rechecked, options.signal)
+    }
+    const current = select(context, options.selector, options.savedFallback)
     if (!current) return null
     if (current.binding) resolveWorkflowBinding(getWorkflowClip?.(), current.binding, current.sessionId)
     const baseRevision = options.baseRevision ?? current.revision
@@ -610,7 +630,12 @@ export function createClipCommandBroker({
     if (previous) {
       if (presentation === 'foreground' && previous.state === 'succeeded' && previous.result?.status === 'queued') {
         const refreshedTarget = options.resolveTarget()
-        const refreshedContext = scope(options.sessionId, { ...refreshedTarget, windowInstanceId: options.selector.windowInstanceId })
+        const refreshedSelector = { ...refreshedTarget, windowInstanceId: options.selector.windowInstanceId }
+        let refreshedContext = scope(options.sessionId, refreshedSelector)
+        const refreshHub = pendingRefresh(refreshedContext, options.signal)
+        if (refreshHub) {
+          refreshedContext = await refreshViewportAndRescope(refreshHub, options.sessionId, refreshedSelector, options.signal)
+        }
         if (refreshedContext.matching.length === 1) {
           return openValue(previous, refreshedContext.matching[0])
         }
@@ -619,7 +644,20 @@ export function createClipCommandBroker({
       return wait(previous, options.signal)
     }
     const target = options.resolveTarget()
-    const context = scope(options.sessionId, { ...target, windowInstanceId: options.selector.windowInstanceId })
+    const selector = { ...target, windowInstanceId: options.selector.windowInstanceId }
+    let context = scope(options.sessionId, selector)
+    const refreshHub = presentation === 'background' ? null : pendingRefresh(context, options.signal)
+    if (refreshHub) {
+      context = await refreshViewportAndRescope(refreshHub, options.sessionId, selector, options.signal)
+      const rechecked = findExisting(id, options.sessionId, hash)
+      if (rechecked) {
+        if (presentation === 'foreground' && rechecked.state === 'succeeded' && rechecked.result?.status === 'queued') {
+          if (context.matching.length === 1) return openValue(rechecked, context.matching[0])
+          if (context.matching.length > 1) throw ambiguous(context)
+        }
+        return wait(rechecked, options.signal)
+      }
+    }
     const { matching, scoped } = context
     if (presentation === 'background' || (!scoped.length && !options.selector.windowInstanceId)) {
       const record = recordFor(options, id, hash, 'opening')

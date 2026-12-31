@@ -485,3 +485,357 @@ describe('clip_snapshot windowless & shadow draft routing', () => {
     )
   })
 })
+
+function makeRefreshableHarness(t, { rendererOverride } = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'omnimux-clip-snap-refresh-'))
+  const workspaceDir = join(home, 'workspace')
+  mkdirSync(workspaceDir, { recursive: true })
+  const paths = ensureClipDirs(resolveClipPaths({ homeDir: home, env: {} }))
+  const store = createProjectStore({ paths })
+  const windows = new Map()
+  let nowMs = 1_000_000
+  let refreshCalls = 0
+  let onRefresh = null
+
+  const getWindows = (sessionId) => {
+    const out = []
+    for (const entry of windows.values()) {
+      if (entry.alive && entry.viewport && nowMs - entry.receivedAt <= 5500 && entry.viewport.sessionId === sessionId) {
+        out.push(entry.info)
+      }
+    }
+    return out
+  }
+  const getAllWindows = () => {
+    const out = []
+    for (const entry of windows.values()) {
+      if (entry.alive) out.push(entry.info)
+    }
+    return out
+  }
+  const broker = createClipCommandBroker({
+    now: () => nowMs,
+    getHubEvents: () => ({
+      getWindows,
+      getAllWindows,
+      async refreshViewports(sessionId, signal) {
+        refreshCalls += 1
+        if (onRefresh) await onRefresh({ sessionId, signal })
+        if (signal?.aborted) return []
+        return getWindows(sessionId).map((info) => info.getViewport()).filter(Boolean)
+      },
+    }),
+    pollMs: 5,
+  })
+  const exportJobs = {
+    begin: () => ({ exportJobId: 1, uploadToken: 'tok_unused_export' }),
+    get: () => null,
+  }
+  const rawTools = createClipTools({
+    store,
+    broker,
+    exportJobs,
+    headlessSnapshotRenderer: rendererOverride,
+  })
+  const registered = new Map()
+  registerClipTools({ tools: { register: (tool) => { registered.set(tool.name, tool); return () => {} } } }, rawTools)
+
+  t.after(() => {
+    broker.dispose()
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  function connectWindow(id, sessionId, viewport) {
+    const events = []
+    const entry = {
+      alive: true,
+      receivedAt: nowMs,
+      viewport: viewport ?? {
+        ok: true,
+        sessionId,
+        surface: { tabId: 'other', instanceId: `tab:other-${id}`, panelOpen: false },
+        view: null,
+      },
+      events,
+      info: null,
+    }
+    entry.info = {
+      windowInstanceId: id,
+      isAlive: () => entry.alive,
+      getViewport: () => (entry.alive && entry.viewport && nowMs - entry.receivedAt <= 5500 ? entry.viewport : null),
+      send(type, payload) {
+        if (!entry.alive) return false
+        events.push({ type, payload })
+        return true
+      },
+    }
+    entry.touch = (nextViewport) => {
+      if (nextViewport !== undefined) entry.viewport = nextViewport
+      entry.receivedAt = nowMs
+    }
+    entry.kill = () => { entry.alive = false }
+    windows.set(id, entry)
+    return entry
+  }
+
+  return {
+    store,
+    broker,
+    connectWindow,
+    advanceTime: (ms) => { nowMs += ms },
+    setOnRefresh: (fn) => { onRefresh = fn },
+    getRefreshCalls: () => refreshCalls,
+    execute: (name, args, exec = { session: { id: 'sess-a', header: { cwd: workspaceDir } } }) => registered.get(name).execute(args, exec),
+  }
+}
+
+describe('clip_snapshot stale viewport refresh and offline remediation', () => {
+  it('refreshes stale heartbeats before classifying EDITOR_OFFLINE or queuing autoOpen', async (t) => {
+    const h = makeRefreshableHarness(t)
+    const proj = createNativeProject('proj-refresh', 'Refresh Proj')
+    proj.settings = { width: 16, height: 16, frameRate: 30 }
+    h.store.create('proj-refresh', proj)
+
+    const win = h.connectWindow('win-live', 'sess-a')
+    // Simulate renderer heartbeat falling past the 5500ms TTL while the panel is collapsed.
+    h.advanceTime(6000)
+    assert.equal(win.info.getViewport(), null)
+
+    h.setOnRefresh(async () => {
+      win.touch({
+        ok: true,
+        sessionId: 'sess-a',
+        surface: { tabId: 'omnimux-clip:studio', instanceId: 'tab:live', panelOpen: false },
+        view: null,
+      })
+    })
+
+    // Pinned windowInstanceId wakes the alive collapsed socket and reports EDITOR_NOT_VISIBLE, not EDITOR_OFFLINE.
+    await assert.rejects(
+      () => h.execute('clip_snapshot', { projectId: 'proj-refresh', windowInstanceId: 'win-live', times: [0] }),
+      (err) => err instanceof ClipDomainError
+        && err.code === 'EDITOR_NOT_VISIBLE'
+        && /Omit windowInstanceId and autoOpen with projectId to capture headlessly, or open Clip\.$/.test(err.message),
+    )
+    assert.equal(h.getRefreshCalls(), 1)
+
+    // Warm cache hit does not trigger refreshViewports (no extra microtask on hot path).
+    await assert.rejects(
+      () => h.execute('clip_snapshot', { projectId: 'proj-refresh', windowInstanceId: 'win-live', times: [0] }),
+      (err) => err instanceof ClipDomainError && err.code === 'EDITOR_NOT_VISIBLE',
+    )
+    assert.equal(h.getRefreshCalls(), 1)
+
+    // Let heartbeat lapse again: autoOpen=true wakes the active window and sends omnimux:clip:open instead of queuing.
+    h.advanceTime(6000)
+    const openAttempt = h.execute('clip_snapshot', {
+      projectId: 'proj-refresh',
+      times: [0],
+      autoOpen: true,
+      requestId: 'snap-refresh-open',
+    })
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    assert.equal(win.events.at(-1)?.type, 'omnimux:clip:open')
+    assert.equal(win.events.some((ev) => ev.type === 'omnimux:clip:open-queued'), false)
+
+    const visibleViewport = {
+      ok: true,
+      sessionId: 'sess-a',
+      surface: { tabId: 'omnimux-clip:studio', instanceId: 'tab:live', panelOpen: true },
+      view: { extra: { clip: { mode: 'standalone', projectId: 'proj-refresh', editorInstanceId: 'ed-live', tabInstanceId: 'tab:live', title: 'Refresh Proj', revision: 1, revisionEpoch: 0 } } },
+    }
+    win.touch(visibleViewport)
+    const { leaseId } = h.broker.lease(win.info, visibleViewport.view.extra.clip)
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    const claimed = await h.broker.claim(win.info, { leaseId, requestId: 'snap-refresh-open' })
+    const pngBytes = makePng(16, 16, [40, 180, 90])
+    await h.broker.receipt(win.info, {
+      leaseId,
+      requestId: 'snap-refresh-open',
+      receiptToken: claimed.command.receiptToken,
+      result: { revision: 1, frames: [{ timeSec: 0, base64: pngBytes.toString('base64') }] },
+    })
+    const liveResult = await openAttempt
+    assert.equal(liveResult.frames.length, 1)
+    assert.equal(h.getRefreshCalls(), 2)
+
+    // Queued foreground open retry also wakes a stale viewport before returning queued.
+    const otherWin = h.connectWindow('win-other-retry', 'sess-b')
+    h.broker.release(win.info, { leaseId })
+    win.kill()
+    const queued = await h.broker.open({
+      selector: { projectId: 'proj-refresh' },
+      requestId: 'req-queued-refresh',
+      sessionId: 'sess-a',
+      timeoutMs: 2000,
+      resolveTarget: () => ({ projectId: 'proj-refresh', mode: 'standalone', title: 'Refresh Proj', revision: 1 }),
+    })
+    assert.equal(queued.status, 'queued')
+    otherWin.touch({
+      ok: true,
+      sessionId: 'sess-a',
+      surface: { tabId: 'omnimux-clip:studio', instanceId: 'tab:other-retry', panelOpen: true },
+      view: { extra: { clip: { mode: 'standalone', projectId: 'proj-refresh', editorInstanceId: 'ed-retry', tabInstanceId: 'tab:other-retry', title: 'Refresh Proj', revision: 1, revisionEpoch: 0 } } },
+    })
+    h.broker.lease(otherWin.info, otherWin.viewport.view.extra.clip)
+    h.advanceTime(6000)
+    h.setOnRefresh(async () => {
+      otherWin.touch()
+    })
+    const retried = await h.broker.open({
+      selector: { projectId: 'proj-refresh' },
+      requestId: 'req-queued-refresh',
+      sessionId: 'sess-a',
+      timeoutMs: 2000,
+      resolveTarget: () => ({ projectId: 'proj-refresh', mode: 'standalone', title: 'Refresh Proj', revision: 1 }),
+    })
+    assert.equal(retried.status, 'opened')
+    assert.equal(retried.windowInstanceId, 'win-other-retry')
+  })
+
+  it('aborts cleanly if signal fires while refreshing a stale viewport', async (t) => {
+    const h = makeRefreshableHarness(t)
+    const proj = createNativeProject('proj-abort', 'Abort Proj')
+    h.store.create('proj-abort', proj)
+    const win = h.connectWindow('win-abort', 'sess-a')
+    h.advanceTime(6000)
+
+    const controller = new AbortController()
+    h.setOnRefresh(async () => {
+      controller.abort(new Error('refresh-canceled'))
+    })
+
+    await assert.rejects(
+      () => h.execute('clip_snapshot', { projectId: 'proj-abort', windowInstanceId: 'win-abort', times: [0] }, {
+        session: { id: 'sess-a' },
+        signal: controller.signal,
+      }),
+      /refresh-canceled/,
+    )
+    assert.equal(win.events.length, 0)
+  })
+
+  it('provides untruncated headless remediation on stale windowInstanceId, autoOpen offline/queued, and missing projectId', async (t) => {
+    const pngBytes = makePng(16, 16, [90, 90, 220])
+    const h = makeRefreshableHarness(t, {
+      rendererOverride: async ({ times }) => times.map((timeSec) => ({
+        timeSec,
+        width: 16,
+        height: 16,
+        base64: pngBytes.toString('base64'),
+      })),
+    })
+    const proj = createNativeProject('proj-remediate', 'Remediate Proj')
+    proj.settings = { width: 16, height: 16, frameRate: 30 }
+    h.store.create('proj-remediate', proj)
+
+    // Case 1: no window connected at all
+    await assert.rejects(
+      () => h.execute('clip_snapshot', { projectId: 'proj-remediate', times: [0], autoOpen: true }),
+      (err) => {
+        assert.equal(err instanceof ClipDomainError, true)
+        assert.equal(err.code, 'EDITOR_OFFLINE')
+        assert.match(err.message, /Omit autoOpen and windowInstanceId with projectId to capture headlessly\.$/)
+        return true
+      },
+    )
+    await assert.rejects(
+      () => h.execute('clip_snapshot', { times: [0] }),
+      (err) => {
+        assert.equal(err instanceof ClipDomainError, true)
+        assert.equal(err.code, 'EDITOR_OFFLINE')
+        assert.equal(err.details?.reason, undefined)
+        assert.match(err.message, /Pass a saved projectId without windowInstanceId and autoOpen to capture headlessly\.$/)
+        return true
+      },
+    )
+
+    // Case 2: another conversation active -> open-queued and conversation-inactive keep codes/details and add remediation
+    h.connectWindow('win-other', 'sess-other')
+    await assert.rejects(
+      () => h.execute('clip_snapshot', { projectId: 'proj-remediate', times: [0], autoOpen: true, requestId: 'snap-bg-guide' }),
+      (err) => {
+        assert.equal(err instanceof ClipDomainError, true)
+        assert.equal(err.code, 'EDITOR_NOT_VISIBLE')
+        assert.equal(err.details?.reason, 'open-queued')
+        assert.match(err.message, /then retry\. Or omit autoOpen with projectId to capture headlessly\./)
+        return true
+      },
+    )
+    await assert.rejects(
+      () => h.execute('clip_snapshot', { times: [0] }),
+      (err) => {
+        assert.equal(err instanceof ClipDomainError, true)
+        assert.equal(err.code, 'EDITOR_OFFLINE')
+        assert.equal(err.details?.reason, 'conversation-inactive')
+        assert.match(err.message, /another conversation is active.*then retry\. Or pass projectId without autoOpen to capture headlessly\./i)
+        return true
+      },
+    )
+    // clip_export must NOT receive snapshot-specific headless guidance
+    await assert.rejects(
+      () => h.execute('clip_export', { projectId: 'proj-remediate', confirm: true, autoOpen: true, requestId: 'exp-bg-guide' }),
+      (err) => {
+        assert.equal(err instanceof ClipDomainError, true)
+        assert.equal(err.code, 'EDITOR_NOT_VISIBLE')
+        assert.equal(err.details?.reason, 'open-queued')
+        assert.equal(/headlessly/i.test(err.message), false)
+        return true
+      },
+    )
+
+    // Case 3: pinned stale windowInstanceId keeps details.reason undefined and suggests omitting it; omitting succeeds headlessly
+    await assert.rejects(
+      () => h.execute('clip_snapshot', { projectId: 'proj-remediate', windowInstanceId: 'win-stale', times: [0] }),
+      (err) => {
+        assert.equal(err instanceof ClipDomainError, true)
+        assert.equal(err.code, 'EDITOR_OFFLINE')
+        assert.equal(err.details?.reason, undefined)
+        assert.match(err.message, /Omit windowInstanceId and autoOpen with projectId to capture headlessly, or re-read with clip_get\.$/)
+        return true
+      },
+    )
+    const fallbackSnap = await h.execute('clip_snapshot', { projectId: 'proj-remediate', times: [0] })
+    assert.equal(fallbackSnap.executionMode, 'headless')
+    assert.equal(fallbackSnap.frames.length, 1)
+
+    // Case 4: Host shutdown / disposed broker keeps original Host error message instead of masking it
+    h.broker.dispose()
+    await assert.rejects(
+      () => h.execute('clip_snapshot', { projectId: 'proj-remediate', windowInstanceId: 'win-stale', times: [0] }),
+      (err) => err instanceof ClipDomainError && err.code === 'EDITOR_OFFLINE' && err.message === '[EDITOR_OFFLINE] The Clip Host stopped.',
+    )
+  })
+
+  it('adds headless remediation if a window disconnects right after autoOpen resolves', async (t) => {
+    const h = makeRefreshableHarness(t)
+    const proj = createNativeProject('proj-race', 'Race Proj')
+    proj.settings = { width: 16, height: 16, frameRate: 30 }
+    h.store.create('proj-race', proj)
+
+    const visibleViewport = {
+      ok: true,
+      sessionId: 'sess-a',
+      surface: { tabId: 'omnimux-clip:studio', instanceId: 'tab:race', panelOpen: true },
+      view: { extra: { clip: { mode: 'standalone', projectId: 'proj-race', editorInstanceId: 'ed-race', tabInstanceId: 'tab:race', title: 'Race Proj', revision: 1, revisionEpoch: 0 } } },
+    }
+    const win = h.connectWindow('win-race', 'sess-a', visibleViewport)
+    const { leaseId } = h.broker.lease(win.info, visibleViewport.view.extra.clip)
+    assert.ok(leaseId)
+    win.info.send = () => {
+      win.kill()
+      return false
+    }
+
+    await assert.rejects(
+      () => h.execute('clip_snapshot', { projectId: 'proj-race', times: [0], autoOpen: true, requestId: 'snap-race-offline' }),
+      (err) => {
+        assert.equal(err instanceof ClipDomainError, true)
+        assert.equal(err.code, 'EDITOR_OFFLINE')
+        assert.equal(err.details?.requestId, 'snap-race-offline')
+        assert.match(err.message, /Omit autoOpen and windowInstanceId with projectId to capture headlessly\./)
+        return true
+      },
+    )
+  })
+})
