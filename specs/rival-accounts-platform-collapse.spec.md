@@ -41,3 +41,17 @@
 ## 免调研声明
 
 本任务属于 `omnimux-inspiration` 单插件内部的 `UI-Only` 交互增强，不新增运行时依赖、不改变后端 HTTP 路由、不涉及 `ctx.tools` 或跨包公共契约。视觉、图标与全部折叠切换语义严格沿用本仓 `DESIGN.md`（v3.0）令牌规范与 `omnimux-bots` 侧栏已合入的全部折叠/展开交互模式（`plugins/plugins/omnimux-bots/src/client/tree.jsx`），持久化键命名与容错方式沿用 `omnimux-inspiration` 既有 `localStorage` 规范。
+
+## 回归验证
+
+### 非数组持久化数据与空态折叠按钮隐藏守卫
+
+- 输入范围：`rival-collapse.js` 的 `normalizeCollapsedPlatforms` / `readCollapsedPlatforms` 接收 `null`、字符串 `'x'`、JSON 对象 `'{"x":true}'`、`'null'` 与非法 JSON；`RivalAccountColumn` 在 `accounts` 为空数组（`groups.length === 0`）与仅筛选出单平台（`tiktok`）时渲染。
+- 性质：非数组持久化值一律归一化为空集合而不抛出异常；当 `groups.length === 0` 时不渲染头部全部折叠按钮；在单平台筛选下执行全部折叠再全部展开，必须保留已隐藏平台（`x`、`xiaohongshu`）的折叠记录。
+- 属性用例：`plugins/plugins/omnimux-inspiration/src/client/rival-collapse.test.js`、`plugins/plugins/omnimux-inspiration/src/client/rival-account-collapse.e2e.test.js`
+- 撤回后失败：
+  1. 临时将 `rival-collapse.js` 的 `if (!Array.isArray(raw)) return []` 替换为 `if (raw === null) return []`，运行 `node --test plugins/plugins/omnimux-inspiration/src/client/rival-collapse.test.js` 退出码 `1`，`normalizes arrays by trimming strings, dropping invalid entries, and deduplicating in order` 报 `AssertionError [ERR_ASSERTION]`（`actual: ['x'], expected: []`）。
+  2. 临时将 `RivalAccountColumn.jsx` 的 `{groups.length > 0 ? (` 替换为 `{true ? (`，运行 `node --test plugins/plugins/omnimux-inspiration/src/client/rival-account-collapse.e2e.test.js` 退出码 `1`，`monitored accounts column supports single-platform collapse, collapse-all/expand-all, selected indicator, and persistence (#1779)` 报 `AssertionError [ERR_ASSERTION]`（`actual: true, expected: false`）。
+- 恢复后通过：恢复两处源码后重跑上述两条命令，分别通过 `7/7`（退出码 `0`）与 `2/2`（退出码 `0`），零失败、零跳过。
+
+兄弟路径排查：已核查同组件 `togglePlatform` 与 `toggleAllPlatforms` 均已通过 `collapsedRef` 在状态更新器外计算并同步写入 `localStorage`（避免 React StrictMode 重复写副作用），且两者均执行 `setMenu(null)`；样式层 `.omnimux-rival-accounts .omnimux-rival-account-group-toggle.has-selected` 及 `:hover` 态均锁定 `--dsw-alias-label-primary`。
