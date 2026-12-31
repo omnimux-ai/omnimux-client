@@ -1,3 +1,5 @@
+import { readMp4AudioEditOffsetSeconds } from "./mp4-audio-timing";
+
 type MediaBunnyModule = typeof import("mediabunny");
 
 interface AudioPrimingConfig {
@@ -75,12 +77,15 @@ async function measureAacEncoderPriming(library: MediaBunnyModule, config: Audio
     try {
       const track = await input.getPrimaryAudioTrack();
       if (!track) throw new Error("Audio timing probe produced no audio track.");
+      // Restore raw media-timeline offsets when the muxer wrote a priming edit list
+      // (mediabunny >= 1.66 shifts encoded AAC packet timestamps negatively via elst).
+      const editOffsetSec = readMp4AudioEditOffsetSeconds(new Uint8Array(target.buffer));
       const decoded = new Float32Array(buffer.length + 8192);
       for await (const sample of new AudioSampleSink(track).samples()) {
         try {
           const pcm = sample.toAudioBuffer();
           if (pcm.sampleRate !== config.sampleRate) throw new Error("Audio timing probe changed its sample rate.");
-          const offset = Math.round(sample.timestamp * config.sampleRate);
+          const offset = Math.round((sample.timestamp + editOffsetSec) * config.sampleRate);
           if (offset < 0 || offset + pcm.length > decoded.length) throw new Error("Audio timing probe exceeded its sample window.");
           decoded.set(pcm.getChannelData(0), offset);
         } finally {

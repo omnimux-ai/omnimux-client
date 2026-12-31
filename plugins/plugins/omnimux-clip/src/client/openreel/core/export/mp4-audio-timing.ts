@@ -39,6 +39,91 @@ function setDuration(header: Uint8Array, value: number, track = false): void {
   }
 }
 
+const MEDIA_RATE_ONE = 0x00010000;
+
+function findTopLevelBox(bytes: Uint8Array, targetType: string): Uint8Array | null {
+  const boxView = view(bytes);
+  for (let offset = 0; offset < bytes.length;) {
+    if (offset + 8 > bytes.length) throw new Error("Incomplete MP4 timing metadata.");
+    const size32 = boxView.getUint32(offset);
+    let size = size32;
+    let headerSize = 8;
+    if (size32 === 1) {
+      if (offset + 16 > bytes.length) throw new Error("Incomplete MP4 timing metadata.");
+      const size64 = boxView.getBigUint64(offset + 8);
+      if (size64 > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("Invalid MP4 timing metadata.");
+      size = Number(size64);
+      headerSize = 16;
+    } else if (size32 === 0) {
+      size = bytes.length - offset;
+    }
+    if (size < headerSize || offset + size > bytes.length) throw new Error("Invalid MP4 timing metadata.");
+    if (decoder.decode(bytes.subarray(offset + 4, offset + 8)) === targetType) {
+      if (headerSize !== 8) throw new Error("Unsupported extended MP4 timing header.");
+      return bytes.slice(offset, offset + size);
+    }
+    offset += size;
+  }
+  return null;
+}
+
+function readSingleMediaEdit(elst: Uint8Array): { mediaTime: number; segmentDuration: bigint } | null {
+  if (elst.length < 16) return null;
+  const version = elst[8];
+  if (version !== 0 && version !== 1) return null;
+  const elstView = view(elst);
+  if (elstView.getUint32(12) !== 1) return null;
+  const expectedLength = version === 1 ? 36 : 28;
+  if (elst.length !== expectedLength) return null;
+  const segmentDuration = version === 1 ? elstView.getBigUint64(16) : BigInt(elstView.getUint32(16));
+  const mediaTime = version === 1 ? elstView.getBigInt64(24) : BigInt(elstView.getInt32(20));
+  const mediaRate = elstView.getInt32(version === 1 ? 32 : 24);
+  if (mediaTime < 0n || mediaTime > BigInt(Number.MAX_SAFE_INTEGER) || mediaRate !== MEDIA_RATE_ONE) return null;
+  return { mediaTime: Number(mediaTime), segmentDuration };
+}
+
+function parseSingleAudioEdit(trackChildren: Box[]): { hasEdit: false } | { hasEdit: true; mediaTime: number; segmentDuration: bigint } | null {
+  const editBoxes = trackChildren.filter((child) => child.type === "edts");
+  if (editBoxes.length === 0) return { hasEdit: false };
+  if (editBoxes.length !== 1) return null;
+  const edtsChildren = children(editBoxes[0]!.bytes);
+  if (edtsChildren.length !== 1 || edtsChildren[0]!.type !== "elst") return null;
+  const parsed = readSingleMediaEdit(edtsChildren[0]!.bytes);
+  if (!parsed) return null;
+  return { hasEdit: true, mediaTime: parsed.mediaTime, segmentDuration: parsed.segmentDuration };
+}
+
+/**
+ * Returns the leading edit-list media offset (in seconds) applied to the single audio track,
+ * or 0 when the container has no `edts`/`elst`. Fails closed on multi-entry, empty, or non-1x edits.
+ */
+export function readMp4AudioEditOffsetSeconds(mp4Bytes: Uint8Array): number {
+  const moov = findTopLevelBox(mp4Bytes, "moov");
+  if (!moov) return 0;
+  let audioTracks = 0;
+  let offsetSeconds = 0;
+  for (const track of children(moov).filter((child) => child.type === "trak")) {
+    const trackChildren = children(track.bytes);
+    const media = trackChildren.find((child) => child.type === "mdia");
+    if (!media) continue;
+    const mediaChildren = children(media.bytes);
+    const handler = mediaChildren.find((child) => child.type === "hdlr");
+    if (!handler || decoder.decode(handler.bytes.subarray(16, 20)) !== "soun") continue;
+    audioTracks++;
+    const edit = parseSingleAudioEdit(trackChildren);
+    if (!edit) throw new Error("Unsupported MP4 audio edit list.");
+    if (edit.hasEdit) {
+      const mediaHeader = mediaChildren.find((child) => child.type === "mdhd");
+      if (!mediaHeader) throw new Error("MP4 audio timing header is missing.");
+      const mediaScale = timescale(mediaHeader.bytes);
+      if (mediaScale <= 0) throw new Error("Invalid MP4 audio timescale.");
+      offsetSeconds = edit.mediaTime / mediaScale;
+    }
+  }
+  if (audioTracks > 1) throw new Error("Expected one mixed audio track in the MP4 export.");
+  return offsetSeconds;
+}
+
 /** Preserve all encoded samples and offsets; tell players to skip measured AAC priming and end padding. */
 export function applyMp4AudioTiming(moov: Uint8Array, primingSamples: number, sampleRate: number, audioFrames: number): Uint8Array {
   if (![primingSamples, audioFrames].every((value) => Number.isSafeInteger(value) && value >= 0) || !Number.isFinite(sampleRate) || sampleRate <= 0) throw new Error("Invalid audio timing.");
@@ -54,7 +139,10 @@ export function applyMp4AudioTiming(moov: Uint8Array, primingSamples: number, sa
     const mediaChildren = children(media.bytes);
     const handler = mediaChildren.find((child) => child.type === "hdlr");
     if (!handler || decoder.decode(handler.bytes.subarray(16, 20)) !== "soun") continue;
-    if (trackChildren.some((child) => child.type === "edts")) throw new Error("MP4 audio already contains an edit list.");
+    // mediabunny >= 1.66 emits a single-entry priming-trim edit list; replace it in place,
+    // while failing closed on multi-entry, empty-edit, or non-1x edit lists.
+    const existingEdit = parseSingleAudioEdit(trackChildren);
+    if (!existingEdit) throw new Error("MP4 audio already contains an edit list.");
     const mediaHeader = mediaChildren.find((child) => child.type === "mdhd");
     const trackHeader = trackChildren.find((child) => child.type === "tkhd");
     if (!mediaHeader || !trackHeader) throw new Error("MP4 audio timing header is missing.");
@@ -68,7 +156,13 @@ export function applyMp4AudioTiming(moov: Uint8Array, primingSamples: number, sa
     editView.setBigInt64(16, BigInt(mediaStart));
     editView.setInt16(24, 1); // media rate 1.0
     setDuration(trackHeader.bytes, segmentDuration, true);
-    track.bytes = box("trak", [...trackChildren.map((child) => child.bytes), box("edts", [box("elst", [edit])])]);
+    const newEdts = box("edts", [box("elst", [edit])]);
+    track.bytes = box(
+      "trak",
+      existingEdit.hasEdit
+        ? trackChildren.map((child) => (child.type === "edts" ? newEdts : child.bytes))
+        : [...trackChildren.map((child) => child.bytes), newEdts],
+    );
     audioTracks++;
   }
   if (audioTracks !== 1) throw new Error("Expected one mixed audio track in the MP4 export.");
