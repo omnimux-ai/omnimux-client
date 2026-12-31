@@ -1,4 +1,4 @@
-// Generated from @omnimux/client-shared; source-sha256: a192c76f61867b0b08ed89c791a54032e1dd647f9e46edd3652fdb8230031dc2
+// Generated from @omnimux/client-shared; source-sha256: 4ab942aaee02716eaab5a5ebfaddd5fda2bd25317112859c958077efc8f848d2
 
 // src/model-contracts/parameter-policy.js
 var CORE_CURATED_MEDIA_PARAMS = Object.freeze({
@@ -1075,11 +1075,11 @@ function formatChannelGroupDisplayLabel(label, modelContext) {
     ].sort((a, b) => b.text.length - a.text.length);
     for (const candidate of candidates) {
       const escaped = candidate.text.split(/\s+/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
-      const pattern = new RegExp(`^${escaped}(?:\\s+|\\s*[\xB7\u30FB]\\s*)(.+)$`, "i");
+      const pattern = new RegExp(`^${escaped}(?:\\s*[\xB7\u30FB]\\s*|\\s+)(.+)$`, "i");
       const match = compact.match(pattern);
       if (!match) continue;
       const remainder = match[1].trim();
-      if (!remainder || /^[（()）、，,;；·・/\-]/.test(remainder)) continue;
+      if (!remainder || /^[（()）、，,;；·・/\-]/.test(remainder)) break;
       if (candidate.allowAnyRemainder || /^(?:\d+[pPkK]\b|[\u4e00-\u9fff])/.test(remainder)) {
         compact = remainder;
         break;

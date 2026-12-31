@@ -594,11 +594,11 @@ export function formatChannelGroupDisplayLabel(label, modelContext) {
         .split(/\s+/)
         .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
         .join('\\s+')
-      const pattern = new RegExp(`^${escaped}(?:\\s+|\\s*[·・]\\s*)(.+)$`, 'i')
+      const pattern = new RegExp(`^${escaped}(?:\\s*[·・]\\s*|\\s+)(.+)$`, 'i')
       const match = compact.match(pattern)
       if (!match) continue
       const remainder = match[1].trim()
-      if (!remainder || /^[（()）、，,;；·・/\-]/.test(remainder)) continue
+      if (!remainder || /^[（()）、，,;；·・/\-]/.test(remainder)) break
       if (candidate.allowAnyRemainder || /^(?:\d+[pPkK]\b|[\u4e00-\u9fff])/.test(remainder)) {
         compact = remainder
         break
