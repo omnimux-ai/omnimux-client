@@ -131,11 +131,17 @@ export function verifyMultimodalContracts({
       }
       const formats = new Set(array(input.allowedMimes).map(toMime).filter(Boolean));
       const allowed = new Set(array(slot.allowedMimes).map(toMime).filter(Boolean));
+      // The projected operation includes the local upload limit when the gateway omits it.
+      const limitBytes = input.maxSizeMb * 1024 * 1024;
+      const lastAllowedByte = input.maxSizeExclusive ? Math.ceil(limitBytes) - 1 : Math.floor(limitBytes);
+      const sizeBytes = Number.isFinite(limitBytes) ? Math.min(1024, lastAllowedByte) : 1024;
       if (slot.min !== input.min || slot.max !== input.max || allowed.size !== formats.size
+          || slot.maxSizeMb !== input.maxSizeMb || Boolean(slot.maxSizeExclusive) !== Boolean(input.maxSizeExclusive)
+          || sizeBytes < 1
           || !(remainingSlotCapacity(layout, slot, 0, 0) >= Math.max(1, input.min))
-          || !acceptsFeedAsset(slot, { type: 'image', sizeBytes: 1 })
-          || [...formats].some((mimeType) => !allowed.has(mimeType) || !acceptsFeedAsset(slot, { type: 'image', mimeType, sizeBytes: 1 }))) {
-        errors.push(`[CANVAS_IMAGE_SLOT_UNUSABLE] ${label} 的空画布图片槽 ${input.slot} 未保留操作的数量或可接收格式`);
+          || !acceptsFeedAsset(slot, { type: 'image', sizeBytes })
+          || [...formats].some((mimeType) => !allowed.has(mimeType) || !acceptsFeedAsset(slot, { type: 'image', mimeType, sizeBytes }))) {
+        errors.push(`[CANVAS_IMAGE_SLOT_UNUSABLE] ${label} 的空画布图片槽 ${input.slot} 未保留操作的数量、文件大小或可接收格式`);
       }
     }
     verifyPrompt({ declaration, operation, label, errors });

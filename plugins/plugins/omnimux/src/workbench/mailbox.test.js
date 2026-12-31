@@ -212,5 +212,15 @@ describe('growth review receipts across windows', () => {
     const rejected = { ...queued, applied: false, code: 'view-not-confirmed' }
     mailbox.handleRpcAck(rejected)
     assert.deepEqual(await blocked, rejected)
+
+    const concurrent = mailbox.sendRpc(request)
+    mailbox.handleRpcAck(rejected)
+    mailbox.handleRpcAck(opened)
+    assert.deepEqual(await concurrent, opened)
+
+    const cancelled = mailbox.sendRpc(request)
+    mailbox.handleRpcAck(queued)
+    mailbox.clearPending()
+    assert.equal((await cancelled).code, 'rpc-cancelled')
   })
 })

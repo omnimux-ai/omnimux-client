@@ -115,11 +115,17 @@ export function createWorkbenchMailbox(options = {}) {
     if (!pending) {
       return { ok: false, error: 'unknown-request-id' }
     }
-    // Broadcast reaches every window. A queue receipt cannot confirm or veto the target window's view.
-    if (pending.review && (ackBody.background === true || ackBody.code === 'queued' || ackBody.code === 'no-workbench')) {
+    // Only a rendered review can finish a broadcast early. A second window may still be mounting.
+    if (pending.review) {
       const { background, ...receipt } = ackBody
-      if (!pending.fallback || receipt.applied) pending.fallback = receipt
-      return { ok: true }
+      if (background === true || receipt.code === 'queued' || receipt.code === 'no-workbench') {
+        if (!pending.fallback || receipt.applied) pending.fallback = receipt
+        return { ok: true }
+      }
+      if (!receipt.ok || !receipt.applied || receipt.code !== 'opened') {
+        pending.foregroundFailure = receipt
+        return { ok: true }
+      }
     }
     clearTimeout(pending.timer)
     pendingRpcs.delete(ackBody.requestId)
@@ -136,7 +142,7 @@ export function createWorkbenchMailbox(options = {}) {
       const pending = { resolve, review: isSocialAnalyticsView(rpcPayload.tabId, rpcPayload.view) }
       pending.timer = setTimeout(() => {
         pendingRpcs.delete(requestId)
-        resolve(pending.fallback ?? {
+        resolve(pending.foregroundFailure ?? pending.fallback ?? {
           ok: true,
           applied: false,
           code: 'rpc-timeout',
@@ -155,6 +161,7 @@ export function createWorkbenchMailbox(options = {}) {
   function clearPending() {
     for (const [, item] of pendingRpcs.entries()) {
       clearTimeout(item.timer)
+      if (item.review) item.resolve({ ok: true, applied: false, code: 'rpc-cancelled' })
     }
     pendingRpcs.clear()
   }

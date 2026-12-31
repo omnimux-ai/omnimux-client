@@ -87,6 +87,7 @@ describe('EventsClient', () => {
     for (const listener of [...listeners]) listener()
     await interrupted
     assert.equal(acks[1].applied, false, 'analytics from another session cannot confirm this request')
+    assert.equal(acks[1].background, true, 'a window that left the target session cannot veto its foreground peer')
     assert.equal(listeners.size, 0)
   })
 

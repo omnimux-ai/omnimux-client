@@ -225,7 +225,7 @@ test('verifyMultimodalContracts: 模型仍声明支持图片时，操作丢失�
 test('verifyMultimodalContracts: 实际布局必须能接收声明的图片，数量限制不能漂移', () => {
   const snapshot = bundledSnapshot();
   const { id } = fixtureModel(snapshot);
-  for (const patch of [{ allowedMimes: ['video/mp4'] }, { min: 2, max: 1 }]) {
+  for (const patch of [{ maxSizeMb: 1 / (1024 * 1024) }, { allowedMimes: ['video/mp4'] }, { min: 2, max: 1 }]) {
     const result = verifyMultimodalContracts({
       snapshot,
       deriveLayout: (canvas, modelId, operationId) => {

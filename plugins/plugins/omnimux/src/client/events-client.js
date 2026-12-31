@@ -128,7 +128,8 @@ export function createEventsClient(options = {}) {
     const targetSessionId = typeof rawSessionId === 'string' && rawSessionId.trim() && rawSessionId.trim() !== 'default'
       ? rawSessionId.trim()
       : undefined
-    const activeSessionId = wb?.getCurrentSessionId?.() || wb?.getUiContext?.()?.sessionId
+    const readSession = () => wb?.getCurrentSessionId?.() || wb?.getUiContext?.()?.sessionId
+    const activeSessionId = readSession()
     const hiddenReview = socialAnalytics && globalThis.document?.visibilityState === 'hidden'
     const isBackgroundSession = Boolean(
       targetSessionId
@@ -136,7 +137,19 @@ export function createEventsClient(options = {}) {
       && activeSessionId !== 'default'
       && targetSessionId !== activeSessionId,
     )
-    const collapsedReview = socialAnalytics && !isBackgroundSession && wb?.getUiContext?.()?.surface?.panelOpen === false
+    const reviewSession = targetSessionId ?? activeSessionId
+    const panelCollapsed = () => wb?.getUiContext?.()?.surface?.panelOpen === false
+    const collapsedReview = socialAnalytics && !isBackgroundSession && panelCollapsed()
+    const deadline = Date.now() + SOCIAL_VIEW_TIMEOUT_MS
+    const isReviewForeground = () => !isBackgroundSession && globalThis.document?.visibilityState !== 'hidden'
+      && readSession() === reviewSession && !panelCollapsed()
+    const reviewOptions = socialAnalytics ? {
+      timeoutMs: SOCIAL_VIEW_TIMEOUT_MS,
+      shouldContinue: () => generation === requestGeneration && Date.now() < deadline
+        && (isBackgroundSession
+          ? globalThis.document?.visibilityState !== 'hidden' && readSession() === activeSessionId
+          : isReviewForeground()),
+    } : {}
     // A mounted session can still be focused by open({ reveal: false }). Hidden windows must not navigate.
     if (hiddenReview || collapsedReview) {
       code = hiddenReview ? 'window-hidden' : 'panel-collapsed'
@@ -153,7 +166,7 @@ export function createEventsClient(options = {}) {
               meta: navigationMeta,
               highlightIds,
               sessionId: targetSessionId,
-              ...(socialAnalytics ? { timeoutMs: SOCIAL_VIEW_TIMEOUT_MS } : {}),
+              ...reviewOptions,
               reveal: false,
               preserveLayout: true,
             }))
@@ -166,7 +179,6 @@ export function createEventsClient(options = {}) {
           // The user can collapse the right sidebar or hide the window between heartbeats; never pop it back open.
           code = 'panel-collapsed'
         } else {
-          const deadline = Date.now() + SOCIAL_VIEW_TIMEOUT_MS
           applied = Boolean(await wb.open({
             tabId,
             path: path || tabId,
@@ -174,7 +186,7 @@ export function createEventsClient(options = {}) {
             meta: navigationMeta,
             highlightIds,
             ...(targetSessionId ? { sessionId: targetSessionId } : {}),
-            ...(socialAnalytics ? { timeoutMs: SOCIAL_VIEW_TIMEOUT_MS } : {}),
+            ...reviewOptions,
             ...(auto === true ? { reveal: false } : {}),
             preserveLayout: true,
           }))
@@ -197,10 +209,14 @@ export function createEventsClient(options = {}) {
       }
     }
     if (!fetchImpl || !requestId || generation !== requestGeneration) return
+    const background = socialAnalytics && !isReviewForeground()
+    if (background && code === 'opened') {
+      applied = false
+      code = 'view-not-confirmed'
+    }
     const message = socialAnalytics && !applied
       ? '未能确认已打开增长复盘。请确认社媒运营已启用，并尝试从社媒运营手动打开。'
       : undefined
-    const background = socialAnalytics && (isBackgroundSession || collapsedReview || globalThis.document?.visibilityState === 'hidden')
     try {
       await postJson(rpcAckUrl, {
         requestId, ok: true, applied, code, tabId,

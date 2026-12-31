@@ -586,6 +586,7 @@ export async function openWorkbench(opts = {}) {
   const layout = getWorkbenchLayout()
   const contextMatches = (expectedSession) => {
     if (openRequestSeq !== reqSeq) return false
+    if (opts.shouldContinue && !opts.shouldContinue()) return false
     if (getWorkbenchSessions() !== sessions) return false
     if (getWorkbenchLayout() !== layout) return false
     if (hostDocument()?.documentElement?.dataset?.dshProductStage !== stage) return false
