@@ -375,3 +375,54 @@ test('#1386 用户主动取消仍记为 cancelled（超时语义没有污染取�
     rmSync(executionsDir, { recursive: true, force: true });
   }
 });
+
+test('onExecutionTerminal fires at most once per entry for completed/failed/cancelled and tolerates throwing callback', () => {
+  const executionsDir = mkdtempSync(join(tmpdir(), 'omnimux-terminal-funnel-'));
+  try {
+    const events = [];
+    // Completed run
+    const ctxOk = new ExecutionContext({ workflowId: 'ws_ok' });
+    ctxOk.start(1);
+    ctxOk.startNode('n1');
+    const entryOk = makeEntry({ context: ctxOk, abortController: new AbortController(), cancelScheduler: () => {} });
+    setupExecutionListeners(executionsDir, entryOk, undefined, undefined, (info) => events.push({
+      status: info.status,
+      hasDuration: typeof info.durationMs === 'number' && info.durationMs >= 0,
+      errorCode: info.errorCode,
+    }));
+    ctxOk.completeNode('n1', { text: 'ok' });
+    ctxOk.complete();
+    ctxOk.complete(); // duplicate terminal call must not emit twice
+
+    // Timed-out / failed run with throwing callback
+    const ctxFail = new ExecutionContext({ workflowId: 'ws_fail' });
+    ctxFail.start(1);
+    ctxFail.startNode('n1');
+    const entryFail = makeEntry({ context: ctxFail, abortController: new AbortController(), cancelScheduler: () => {} });
+    const entriesFail = new Map([[ctxFail.id, entryFail]]);
+    setupExecutionListeners(executionsDir, entryFail, undefined, undefined, (info) => {
+      events.push({ status: info.status, hasDuration: typeof info.durationMs === 'number', errorCode: info.errorCode });
+      throw new Error('funnel callback boom');
+    });
+    cleanupExecution(entriesFail, ctxFail.id, 'timed-out');
+
+    // Cancelled run
+    const ctxCancel = new ExecutionContext({ workflowId: 'ws_cancel_funnel' });
+    ctxCancel.start(1);
+    ctxCancel.startNode('n1');
+    const entryCancel = makeEntry({ context: ctxCancel, abortController: new AbortController(), cancelScheduler: () => {} });
+    const entriesCancel = new Map([[ctxCancel.id, entryCancel]]);
+    setupExecutionListeners(executionsDir, entryCancel, undefined, undefined, (info) => {
+      events.push({ status: info.status, hasDuration: typeof info.durationMs === 'number', errorCode: info.errorCode });
+    });
+    cleanupExecution(entriesCancel, ctxCancel.id, 'cancelled');
+
+    assert.deepEqual(events, [
+      { status: 'completed', hasDuration: true, errorCode: undefined },
+      { status: 'failed', hasDuration: true, errorCode: 'execution_timeout' },
+      { status: 'cancelled', hasDuration: true, errorCode: undefined },
+    ]);
+  } finally {
+    rmSync(executionsDir, { recursive: true, force: true });
+  }
+});

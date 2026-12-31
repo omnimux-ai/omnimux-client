@@ -134,15 +134,15 @@ describe('GateGuard logic', () => {
     )
   })
 
-  it('production release disables Alpha tools before user gate overrides while allowing promoted beta tools', async (t) => {
+  it('production release disables Hub-gated and registry-declared Alpha tools before user gate overrides while allowing promoted infrastructure/beta tools', async (t) => {
     const blockedTools = {
       omnimux_accounts_list: true,
       omnimux_publish_create: true,
-      omnimux_analytics_daily_metrics: true,
+      omnimux_alpha_fixture_run: true,
+    }
+    const allowedPromotedTools = {
       analytics_query_metrics: true,
       analytics_get_summary: true,
-    }
-    const allowedBetaTools = {
       omnimux_bot_list: true,
       social_runtime_status: true,
       tiktok_selection_query_rank: true,
@@ -151,7 +151,7 @@ describe('GateGuard logic', () => {
     const userOverride = parseGateConfig({
       tools: {
         ...blockedTools,
-        ...allowedBetaTools,
+        ...allowedPromotedTools,
       },
     })
 
@@ -164,7 +164,10 @@ describe('GateGuard logic', () => {
     copyFileSync(join(sourceRoot, 'errors/omnimux-error.js'), join(fixture, 'src/errors/omnimux-error.js'))
     writeFileSync(join(fixture, 'package.json'), '{"type":"module"}\n')
     copyFileSync(join(sourceRoot, 'gate/guard.js'), join(fixture, 'src/gate/guard.js'))
-    copyFileSync(join(sourceRoot, 'plugin-lifecycle.json'), join(fixture, 'src/plugin-lifecycle.json'))
+    writeFileSync(
+      join(fixture, 'src/plugin-lifecycle.json'),
+      JSON.stringify({ 'omnimux-alpha-fixture': { stage: 'alpha', toolPrefixes: ['omnimux_alpha_fixture_'] } }),
+    )
     writeFileSync(join(fixture, 'src/release-channel.json'), '{"channel":"production"}\n')
     const productionGuard = await import(pathToFileURL(join(fixture, 'src/gate/guard.js')).href)
 
@@ -172,7 +175,7 @@ describe('GateGuard logic', () => {
       assert.equal(productionGuard.isToolEnabled(userOverride, toolName), false, toolName)
       assert.equal(isToolEnabled(userOverride, toolName), true, toolName)
     }
-    for (const toolName of Object.keys(allowedBetaTools)) {
+    for (const toolName of Object.keys(allowedPromotedTools)) {
       assert.equal(productionGuard.isToolEnabled(userOverride, toolName), true, toolName)
       assert.equal(isToolEnabled(userOverride, toolName), true, toolName)
     }

@@ -175,6 +175,19 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
       resolveProjectRoot: resolveAssetsRoot,
       registerGenerated: (workspaceId, payload) => assetsStore.registerGenerated(workspaceId, payload),
     }),
+    onExecutionTerminal: ({ entry, status, durationMs, errorCode }) => {
+      emitHubEvent({
+        type: 'omnimux:funnel',
+        payload: {
+          event: 'funnel-workflow-run',
+          status,
+          nodeCount: entry.nodes.length,
+          trigger: 'unknown',
+          ...(durationMs !== undefined ? { durationMs } : {}),
+          ...(errorCode ? { errorCode } : {}),
+        },
+      });
+    },
   });
   // Issue #3690 M4：宿主退出时关闭 ComfyUI 后端；dispose 只摘钩子，不杀后端。
   const comfyBackendService = createComfyBackendService({ dataRoot: paths.root });

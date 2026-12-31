@@ -10,7 +10,7 @@ import { test, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { apply } from './index.js'
-import { ANALYTICS_INGEST_PATH } from './http-routes.js'
+import { ANALYTICS_INGEST_PATH, ANALYTICS_LOCAL_FUNNEL_PATH } from './http-routes.js'
 import { DEFAULT_USER_AGENT } from './queue.js'
 
 const realFetch = globalThis.fetch
@@ -88,6 +88,7 @@ test('a page event reaches the collection request with the site id and dwell tim
 
   assert.deepEqual(routes.map((route) => ({ kind: route.kind, path: route.path })), [
     { kind: 'exact', path: ANALYTICS_INGEST_PATH },
+    { kind: 'exact', path: ANALYTICS_LOCAL_FUNNEL_PATH },
   ])
 
   const server = await serveRoutes(routes)

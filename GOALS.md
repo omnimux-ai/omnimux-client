@@ -7,7 +7,7 @@
 ### G5 — 社交营销内容自动化周有效触达（唯一北极星核心指标）
 
 - **Metric:** 周自动化触达内容数（经工作流画布、批量套拍配方、多 Bot 协同或垂类业务流水线产出，无需人工救火送达目标社媒平台 `published` 或 `saved_to_platform_draft` 且带终态回执与留证的独立营销内容条数，覆盖短视频、图文与动态；国内外统一支持当前 10 大平台并随稳定持续扩展），配套衡量免救火一次送达率与 7 日自动化复跑率
-- **Baseline:** 线上真实数据当前无法测量（measured 2026-12-31, commit `20b995d86`）：依据 [PRIVACY.md](PRIVACY.md) 本地优先策略，线上尚未建立脱敏生产与发布终态计数上报；本地代理基线为 `omnimux-social` 10 平台发布适配器（1 个内置自动养号脚本 `tiktok-warmup.js`，53 条存量未审计写路由，单测 460/460 通过）与 `omnimux-bots`（94 个测试文件，含 `src/vendor/` 5 个，33/33 个工具已纳入 Layer 5 预算，单测 1056/1056 通过），两者在 [plugin-tiers.json](app/config/plugin-tiers.json) 中仍处于默认关闭的 `beta` 档（注：460/460 与 1056/1056 单测系 2026-12-31 于同日 `ca6406c6a` 实测）
+- **Baseline:** 脱敏漏斗采集、本机 90 天按日整数汇总与桌面一键关闭开关已在本分支实装落地（`omnimux-analytics` 晋级 `infrastructure` 常驻预装并补齐 `tab-open`/`tab-close` 与四大终态 `omnimux:funnel` 监听，`GET /omnimux-analytics/local-funnel` 与 `analytics_get_local_funnel` 配对就绪），但**线上连续 14 天真实基线当前仍无法测量**（须待发版并注入收集端站点编号后采集）；本地代理基线为 `omnimux-social` 10 平台发布适配器（1 个内置自动养号脚本 `tiktok-warmup.js`，53 条存量未审计写路由，单测 460/460 通过）与 `omnimux-bots`（94 个测试文件，含 `src/vendor/` 5 个，33/33 个工具已纳入 Layer 5 预算，单测 1056/1056 通过），两者在 [plugin-tiers.json](app/config/plugin-tiers.json) 中仍处于默认关闭的 `beta` 档（注：460/460 与 1056/1056 单测系 2026-12-31 于同日 `ca6406c6a` 实测）
 - **Target:** 阶段一（2027-01-31 前）在 [PRIVACY.md](PRIVACY.md) 边界内上线支持一键关闭或显式同意的脱敏漏斗计数并产出首份连续 14 天真实基线，同时补齐门槛推进 `omnimux-social` 与 `omnimux-bots` 晋级 `preview`；阶段二（2027-03-31 前，待首份真实基线校准后锁定）实现活跃自动化工作台周均有效触达内容不少于 5 条、免救火一次送达率不低于 90%、7 日复跑率不低于 35%
 - **Guardrail:** 因工具侧失误（撞出口、指纹或时区漂移、冷启动锁误放行）导致的账号风控熔断始终为 0；发布落入 `uncertain` 存疑态比例低于 2%；脱敏计数严禁采集正文、媒体、账号名、提示词与本地路径
 - **Method:** 线上脱敏漏斗统计（待 2027-01-31 前在 `omnimux-analytics` 与发布终态补齐）；本地就绪度代理校验 `node app/scripts/plugin-tiers.mjs --check && corepack pnpm --dir plugins run verify:tools && corepack pnpm --filter omnimux-social test && corepack pnpm --filter omnimux-bots test`
@@ -129,7 +129,7 @@
 ### 无头遥测与可观测底座（omnimux-analytics） → serves G5
 
 - **Metric:** 单元测试通过率，以及对工作台 Tab 曝光、内容生产终态与社媒发布终态的脱敏事件覆盖率
-- **Baseline:** 单测 74/74 通过（10 个测试文件，于 2026-12-31 `ca6406c6a` 实测）；当前默认隐藏（`listedByDefault: false`），且仅监听旧舞台页（`stage-open` / `stage-close`），不覆盖工作台 Tab、工作流/剪辑产出与社媒发布终态（measured 2026-12-31, commit `20b995d86`）
+- **Baseline:** `omnimux-analytics` 已晋级 `infrastructure` 常驻预装（市场隐藏），新增桌面一键关闭开关（`desktop-preferences-extra.json` 的 `usageAnalytics`，默认开启）与 `OMNIMUX_ANALYTICS_DISABLED=1` 硬开关，已覆盖旧舞台页（`stage-open` / `stage-close`）、工作台标签页（`tab-open` / `tab-close`）与四大自动化终态（`funnel-social-publish`、`funnel-clip-export`、`funnel-workflow-run`、`funnel-bot-task`），并提供本机 90 天按日整数汇总与 `analytics_get_local_funnel` 工具，单测 89/89 通过（measured 2026-12-31, base `40c930992`）；线上连续 14 天真实基线须待发版并注入收集端站点编号后采集
 - **Target:** 在 2027-01-31 前于 [PRIVACY.md](PRIVACY.md) 边界内扩展工作台 Tab 曝光与核心自动化漏斗（生产、导出、发布/存草稿终态错误码）脱敏计数，提供明确授权或一键关闭机制并产出首份连续 14 天真实基线
 - **Guardrail:** 永不采集输入参数、提示词、错误原文、媒体内容、账号名与本地路径；遥测异常零影响工具执行与主业务管线
 - **Method:** `corepack pnpm --filter omnimux-analytics test`

@@ -51,6 +51,7 @@ export function createPublishOrchestrator(deps) {
     onPublishedAccount,
     notifier = null,
     getScheduler = null,
+    getHubEvents = null,
     logger,
   } = deps
   const adapters = deps.adapters || createAdapterRegistry()
@@ -190,6 +191,7 @@ export function createPublishOrchestrator(deps) {
     executeTaskPreflight: preflightStage.executeTaskPreflight,
     notifier,
     getScheduler,
+    getHubEvents,
     logger,
   })
 
@@ -264,6 +266,24 @@ export function createPublishOrchestrator(deps) {
       reasonCode: resolution,
       message: typeof reason === 'string' && reason.trim() ? reason.trim() : `Manually verified as ${resolution}`,
     })
+    try {
+      const bus = typeof getHubEvents === 'function' ? getHubEvents() : null
+      bus?.emit?.({
+        type: 'omnimux:funnel',
+        payload: {
+          event: 'funnel-social-publish',
+          platform: record.platform || 'other',
+          publishAction: record.publishAction || 'publish',
+          status: nextStatus,
+          reasonCode: resolution,
+          trigger: task?.scheduledAt ? 'schedule' : caller === 'ui' ? 'manual' : caller === 'agent' ? 'agent' : 'unknown',
+        },
+      })
+    } catch (err) {
+      logger?.debug?.('omnimux-social: funnel emit failed on resolveUncertain', {
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
     return updated.record
   }
 

@@ -3322,3 +3322,76 @@ test('task stop verifies native cancellation: rejected', t => checkTaskCancellat
 test('task stop verifies native cancellation: accepted', t => checkTaskCancellation(t, 'accepted'))
 test('task stop verifies native cancellation: failed', t => checkTaskCancellation(t, 'failed'))
 test('task stop verifies native cancellation: live failure', t => checkTaskCancellation(t, 'live failure'))
+
+test('work settlement emits de-identified funnel-bot-task over hubEvents and survives throwing emit', async t => {
+  const emitted = []
+  let shouldThrow = false
+  const model = fixture()
+  const origGet = model.ctx.get.bind(model.ctx)
+  model.ctx.get = (name) => {
+    if (name === 'hubEvents') {
+      return {
+        emit(event) {
+          if (shouldThrow) throw new Error('hubEvents offline')
+          emitted.push(event)
+        },
+      }
+    }
+    return origGet(name)
+  }
+  const { runtime } = await makeRuntime(t, model)
+
+  runtime.scheduler.notifyWorkSettled({
+    status: 'done',
+    outcome: 'done',
+    work: {
+      workId: 'w_secret_1',
+      botId: 'bot_secret_1',
+      kind: 'task',
+      status: 'done',
+      startedAt: 1000,
+      finishedAt: 3500,
+      resultSummary: 'SECRET RESULT SUMMARY',
+    },
+  })
+  runtime.scheduler.notifyWorkSettled({
+    status: 'failed',
+    outcome: 'failed',
+    work: {
+      workId: 'w_secret_2',
+      botId: 'bot_secret_2',
+      kind: 'call',
+      status: 'failed',
+      startedAt: 2000,
+      finishedAt: 2400,
+      error: { code: 'turn/aborted', message: 'PRIVATE PROMPT ECHO' },
+    },
+  })
+  runtime.scheduler.notifyWorkSettled({
+    status: 'stopped',
+    outcome: 'stopped',
+    work: {
+      workId: 'w_secret_3',
+      kind: 'room',
+      status: 'stopped',
+    },
+  })
+
+  assert.deepEqual(emitted, [
+    { type: 'omnimux:funnel', payload: { event: 'funnel-bot-task', status: 'done', kind: 'task', durationMs: 2500 } },
+    { type: 'omnimux:funnel', payload: { event: 'funnel-bot-task', status: 'failed', kind: 'call', durationMs: 400, errorCode: 'turn/aborted' } },
+    { type: 'omnimux:funnel', payload: { event: 'funnel-bot-task', status: 'stopped', kind: 'room' } },
+  ])
+  for (const forbidden of ['w_secret', 'bot_secret', 'SECRET', 'PRIVATE PROMPT']) {
+    assert.ok(!JSON.stringify(emitted).includes(forbidden), `unexpected PII leak: ${forbidden}`)
+  }
+
+  shouldThrow = true
+  assert.doesNotThrow(() => {
+    runtime.scheduler.notifyWorkSettled({
+      status: 'done',
+      outcome: 'done',
+      work: { workId: 'w_secret_4', kind: 'task', status: 'done' },
+    })
+  })
+})

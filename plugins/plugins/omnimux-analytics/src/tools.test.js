@@ -205,3 +205,56 @@ test('omnimux-analytics tolerates a seam that only exposes one capability', asyn
     { source: 'posts', code: 'analytics-seam-incomplete', message: 'Hub 分析接缝缺少 posts 能力，请更新 omnimux 执行中枢' },
   ])
 })
+
+test('analytics_get_local_funnel returns local daily numeric summary without requiring cloud config', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const home = await mkdtemp(join(tmpdir(), 'omnimux-analytics-tool-'))
+  try {
+    const subscribers = []
+    const registered = new Map()
+    const ctx = {
+      tools: { register(tool) { registered.set(tool.name, tool) } },
+      inject(deps, cb) {
+        if (deps.includes('hubEvents')) {
+          cb({ hubEvents: { subscribe(fn) { subscribers.push(fn); return () => {} } } })
+        }
+      },
+      get() { return undefined },
+    }
+    apply(ctx, { dshHome: home, enabled: false, localRollup: true })
+    assert.equal(ANALYTICS_TOOL_NAMES.includes('analytics_get_local_funnel'), true)
+    assert.equal(ANALYTICS_TOOL_NAMES.length, 3)
+
+    subscribers[0]({
+      type: 'omnimux:funnel',
+      payload: {
+        event: 'funnel-social-publish',
+        platform: 'tiktok',
+        publishAction: 'publish',
+        status: 'published',
+        trigger: 'agent',
+        caption: 'never persisted',
+      },
+    })
+
+    const res = await registered.get('analytics_get_local_funnel').execute({ days: 14 })
+    assert.equal(res.ok, true)
+    assert.equal(res.source, 'local-rollup')
+    assert.equal(res.cloudTelemetryEnabled, false)
+    assert.equal(res.localRollupEnabled, true)
+    assert.equal(res.summary.days, 14)
+    assert.equal(res.summary.northStar.automatedDeliveries, 1)
+    assert.equal(res.summary.northStar.published, 1)
+    assert.equal(res.summary.northStar.firstPassDeliveryRate, 1)
+    assert.ok(!JSON.stringify(res).includes('never persisted'))
+
+    await assert.rejects(
+      () => registered.get('analytics_get_local_funnel').execute({ days: 42 }),
+      /7|14|30/,
+    )
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})

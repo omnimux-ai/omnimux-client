@@ -44,9 +44,10 @@ describe('plugin release tiers', () => {
   it('reads the shipped config with the expected tiers', () => {
     const tiers = readPluginTiers()
 
+    assert.ok(tiers.infrastructure.includes('omnimux-analytics'))
     assert.ok(tiers.preview.includes('omnimux'))
     assert.ok(!tiers.preview.includes('omnimux-forms'))
-    assert.ok(tiers.beta.includes('omnimux-analytics'))
+    assert.ok(!tiers.beta.includes('omnimux-analytics'))
     assert.ok(tiers.beta.includes('omnimux-bots'))
     assert.ok(tiers.beta.includes('omnimux-influencer'))
     assert.ok(tiers.beta.includes('omnimux-social'))

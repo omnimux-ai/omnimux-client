@@ -849,6 +849,47 @@ async function mountRuntime(ctx, domain, options = {}) {
 
   const offWorkSettled = scheduler.addWorkSettledListener((settled) => {
     void privacy.onWorkSettled?.(settled)?.catch?.(err => ctx.logger?.warn?.('omnimux-bots: privacy.onWorkSettled failed', err))
+    try {
+      const work = settled?.work
+      const status = settled?.status ?? work?.status ?? settled?.outcome
+      if (status === 'done' || status === 'failed' || status === 'stopped') {
+        const bus = ctx.get?.('hubEvents')
+        if (bus && typeof bus.emit === 'function') {
+          const startedAt = typeof work?.startedAt === 'number'
+            ? work.startedAt
+            : typeof work?.createdAt === 'number'
+              ? work.createdAt
+              : undefined
+          const finishedAt = typeof work?.finishedAt === 'number'
+            ? work.finishedAt
+            : typeof work?.updatedAt === 'number'
+              ? work.updatedAt
+              : undefined
+          const durationMs = startedAt !== undefined && finishedAt !== undefined
+            ? Math.max(0, finishedAt - startedAt)
+            : undefined
+          const errorCode = typeof work?.error?.code === 'string'
+            ? work.error.code
+            : typeof settled?.error?.code === 'string'
+              ? settled.error.code
+              : undefined
+          bus.emit({
+            type: 'omnimux:funnel',
+            payload: {
+              event: 'funnel-bot-task',
+              status,
+              kind: typeof work?.kind === 'string' ? work.kind : 'other',
+              ...(durationMs !== undefined ? { durationMs } : {}),
+              ...(errorCode ? { errorCode } : {}),
+            },
+          })
+        }
+      }
+    } catch (err) {
+      ctx.logger?.debug?.('omnimux-bots: funnel emit failed', {
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
     const roomId = settled?.roomId ?? settled?.work?.roomId
     if (roomId) {
       void roomReports.settleRoomReports(roomId).catch(err => ctx.logger?.warn?.('omnimux-bots: settleRoomReports failed', err))

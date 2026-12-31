@@ -1,0 +1,58 @@
+{
+  "task": "analytics-north-star-funnel",
+  "issue": 1762,
+  "date": "2026-12-31",
+  "scope": "Promote omnimux-analytics to infrastructure tier (hidden from market), align empty plugin-lifecycle registry, add downgrade-safe desktop usageAnalytics toggle (desktop-preferences-extra.json), add closed-whitelist workbench tab tracking and passive hubEvents omnimux:funnel listeners across omnimux-social, omnimux-clip, omnimux-workflow, and omnimux-bots, add 90-day async local daily numeric rollup with paired GET /omnimux-analytics/local-funnel and analytics_get_local_funnel, and update privacy policies (v2.1) and GOALS.md.",
+  "verification": {
+    "buildAll": {
+      "status": "pass",
+      "pluginsBuilt": 15
+    },
+    "pluginLoad": {
+      "verifyPluginLoad": "15/15 pass"
+    },
+    "unitTests": {
+      "omnimuxAnalytics": "89/89 pass",
+      "omnimuxWorkflowConvergence": "12/12 pass",
+      "omnimuxClipFunnelAndBatch": "7/7 pass",
+      "omnimuxBotsHostIndex": "134/134 pass",
+      "omnimuxSocial": "461/463 pass under concurrent load, 2/2 flaky files rerun 6/6 pass",
+      "pluginTiers": "10/10 pass",
+      "syncReleasePolicyAndPrune": "17/17 pass",
+      "gateGuardAndRetireE2e": "8/8 pass",
+      "desktopAppVitest": "6/6 files, 45/45 pass",
+      "desktopTypecheck": "pass"
+    },
+    "liveContractProbe": {
+      "status": "CONTRACT OK",
+      "endpoint": "https://analytics.omnimux.ai/api/send",
+      "note": "Tested with nonexistent UUID (zero data persisted); current payload accepted shape and legacy payload rejected."
+    },
+    "gates": {
+      "verifyTools": "pass (249/249)",
+      "testAgentToolsBudget": "pass (249/249, 28/28 confirm guards, baseline updated for lazy analytics_get_local_funnel, omni-agent cold-start unchanged 11327 chars)",
+      "checkBoundaries": "pass (0 violations)",
+      "verifySilentCatchDiff": "pass (0 new SC1/SC2)",
+      "testUi": "pass (750 files, 0 violations)",
+      "guardPopover": "pass (2717 files, 0 blockers)",
+      "lintI18n": "pass (59 locale files, 15 manifests, 28 parity pairs)",
+      "workspaceCheck": "pass (desktop-patch-audit 12/12)",
+      "elementalStrict": "pass"
+    },
+    "htmlDemoVisualQa": {
+      "tool": "ego-browser",
+      "harness": "standalone HTML demo (native Electron Settings modal not booted)",
+      "status": "pass",
+      "viewports": [
+        "1280x800 dark (toggle on->off->on verified, overflowX=false)",
+        "1280x800 light (darkAttr=false, overflowX=false)",
+        "390x844 narrow (overflowX=false)"
+      ],
+      "screenshots": "stored outside Git in conversation scratch directory"
+    },
+    "unverifiedBoundaries": [
+      "14-day live production baseline requires post-release deployment with injected Umami websiteId",
+      "Native Electron Settings modal not booted directly; verified via standalone HTML demo plus Vitest unit tests"
+    ]
+  }
+}

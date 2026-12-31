@@ -1,6 +1,6 @@
 # omnimux-analytics
 
-OmniMux 产品插件用量埋点（[Beta 内测档位](../../../app/config/plugin-tiers.json)）。**一个 host 端 hook 插件**，观察 DSH 全局工具执行管线，按工具名前缀将全部 15 个活跃产品插件的工具调用与会话启动上报到 **OmniMux 同款 Umami 实例**（`analytics.omnimux.ai`），在同一个后台管理。
+OmniMux 产品插件用量与北极星漏斗埋点（[基础设施档位 `infrastructure`](../../../app/config/plugin-tiers.json)，默认常驻预装且不出现在插件市场）。**一个 host 端 hook 插件**，观察 DSH 全局工具执行管线、工作台标签页变化与四大自动化业务终态，将脱敏计数写入本机 90 天按日整数汇总，并在配置了站点编号且用户未关闭统计开关时上报到 **OmniMux 同款 Umami 实例**（`analytics.omnimux.ai`）。
 
 无需改动任何被统计插件：新插件上线后自动被覆盖（按工具名前缀归属，未匹配的落 `other` 不丢数据）。
 
@@ -11,19 +11,20 @@ OmniMux 产品插件用量埋点（[Beta 内测档位](../../../app/config/plugi
   `plugin` / `tool` / `isError` / `durationMs` / `agent` / `errorName` / `errorCode`；
 - `agent/session-start` — 上报会话启动：`agent` / `source`；
 - 插件加载时上报一次 `plugin-load`（含插件版本）；
-- `POST /omnimux-analytics/event` — 渲染层上报**首层页面使用**：渲染半边订阅枢纽以官方跨插件缝隙暴露的
-  `window.__omnimuxStage`（事件名 `dsh-product-stage`），页面打开/关闭时上报 `stage-open` / `stage-close`
-  （含页面标识与停留时长 `dwellMs`）。队列由宿主持有，渲染层不接触站点编号。
+- `POST /omnimux-analytics/event` — 渲染层上报**首层页面与工作台标签页使用**：渲染半边同时订阅 `window.__omnimuxStage`（`stage-open` / `stage-close`）与 `window.__omnimuxWorkbench`（`tab-open` / `tab-close`），上报页面或标签页标识与停留时长 `dwellMs`。队列由宿主持有，渲染层不接触站点编号；
+- `hubEvents`（`omnimux:funnel`）— 被动监听四大自动化业务终态（`funnel-social-publish`、`funnel-clip-export`、`funnel-workflow-run`、`funnel-bot-task`），经封闭白名单清洗后仅保留枚举、有限整数与机器错误码；
+- 本机 90 天轻量按日整数汇总 — 异步原子写入 `${DSH_HOME}/omnimux-analytics/daily-funnel-rollup.json`（只保存整数计数与日期桶，不含任何内容或隐私字段），通过配对的 `GET /omnimux-analytics/local-funnel?days=7|14|30` 与 Agent 工具 `analytics_get_local_funnel` 读取；
+- 隐私开关同步 — 通过环境变量 `OMNIMUX_ANALYTICS_PREF_FILE` 异步监听桌面偏好文件（`desktop-preferences-extra.json` 中的 `usageAnalytics`，默认开启），在 **设置 → 通用 → 隐私与统计** 关闭后会立即停止云端发送并清空待发队列；`OMNIMUX_ANALYTICS_DISABLED=1`（或 `true`）作为硬开关强制禁用云端发送。
 
 页面事件由本插件的 `/omnimux-analytics/event` 接收。枢纽的 `/omnimux/analytics/*` 用于上游分析，社媒运营通过 `/omnimux/social/analytics/dashboard` 读取本地看板。
 
-**隐私红线**：只发工具名、结果、耗时、错误名/错误码，以及经白名单校验的页面标识与停留时长；**永不发送 arguments、提示词、输出内容或错误 message**（错误 message 可能回显调用输入）。渲染层上报走**封闭白名单**：只接受 `stage-open` / `stage-close` 两个事件名与 `stage` / `dwellMs` 两个字段，其余一律 400 拒收。
+**隐私红线**：只发工具名、结果、耗时、错误名/错误码，以及经白名单校验的页面/标签页标识、停留时长与自动化终态枚举/整数；**永不发送 arguments、提示词、标题、文案、媒体、账号名、工作区标识、本地路径或错误 message**（错误 message 可能回显调用输入）。渲染层上报走**封闭白名单**：仅接受 `stage-open` / `stage-close`（`stage` / `dwellMs`）与 `tab-open` / `tab-close`（`tabId` / `dwellMs`），其余一律 400 拒收。
 
 ## 数据分析入口
 
 社媒数据看板已迁至 [社媒运营](../omnimux-social/README.md)。其中的「数据分析」和 `social_analytics` 读取本地作品及每日快照。
 
-本插件的客户端仅上报页面事件（不再注册已退役看板的语言包），保留历史工作台标识 `omnimux-analytics:library`。Host 工具 `analytics_query_metrics` 和 `analytics_get_summary` 通过枢纽的 `omnimuxAnalytics` 服务查询上游数据。
+本插件的客户端仅上报页面与标签页事件（不再注册已退役看板的语言包），保留历史工作台标识 `omnimux-analytics:library`。Host 工具 `analytics_query_metrics` 和 `analytics_get_summary` 通过枢纽的 `omnimuxAnalytics` 服务查询上游数据，`analytics_get_local_funnel` 读取本机 90 天北极星漏斗日汇总。
 
 ## 配置
 
@@ -130,8 +131,10 @@ Umami 后台（`https://analytics.omnimux.ai`）→ 选择为该插件建的 Sit
 - `tool-call`：各插件的工具调用量、失败率（`data.isError`）、耗时（`data.durationMs`）、agent 分布；
 - `session-start`：会话启动量（哪些 agent 在用什么）；
 - `plugin-load`：插件装载次数 / 版本分布（可发现旧版本仍在跑）；
-- `stage-open` / `stage-close`：首层页面使用（`data.stage` 是页面标识，`stage-close` 另带 `data.dwellMs` 停留时长）。
+- `stage-open` / `stage-close`：旧舞台型一级页面使用（`data.stage` 是页面标识，`stage-close` 另带 `data.dwellMs` 停留时长）；
+- `tab-open` / `tab-close`：工作台标签页使用（`data.tabId` 是白名单标签页标识，`tab-close` 另带 `data.dwellMs` 停留时长）；
+- `funnel-social-publish` / `funnel-clip-export` / `funnel-workflow-run` / `funnel-bot-task`：北极星（G5）四大自动化终态计数与错误码。
 
-按 `data.plugin` 过滤即可对比各插件的使用情况；按 `data.stage` 过滤即可看各功能页面的打开次数与停留时长。
+按 `data.plugin` 过滤即可对比各插件的使用情况；按 `data.stage` 或 `data.tabId` 过滤即可看各功能页面的打开次数与停留时长。
 
-**数据口径（务必先读）**：`stage-open` / `stage-close` 只覆盖 **claim 产品舞台的「舞台型」一级页面**。按 workbench-split 合同，资产 / 产品 / 灵感 / 分析 等一级页面以 workbench Tab 承载且**不得 claim 产品舞台**，因此**不计入**这两类事件（也不产生停留时长）。请把它们读作「舞台型一级页面使用率」，**不要**当作全站页面覆盖率；workbench Tab 的打开统计需另立事件，本插件暂无。离开页面（关闭标签页 / 导航）时会补报最后一段停留时长；切到后台**不算**离开，时间仍计入同一次访问。
+**数据口径（务必先读）**：`stage-open` / `stage-close` 覆盖 claim 产品舞台的「舞台型」一级页面；`tab-open` / `tab-close` 覆盖通过 `window.__omnimuxWorkbench` 打开的工作台标签页（资产、产品、灵感、分析等）。离开页面（关闭标签页 / 导航）时会补报最后一段停留时长；切到后台**不算**离开，时间仍计入同一次访问。本机 `daily-funnel-rollup.json` 只存储按日整数汇总（默认保留 90 天），当云端站点编号未配置或用户关闭统计开关时，本机汇总仍可为本地诊断工具 `analytics_get_local_funnel` 提供北极星指标口径（无数据分母时比率返回 `null`）。

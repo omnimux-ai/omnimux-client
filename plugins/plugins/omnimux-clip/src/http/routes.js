@@ -186,7 +186,7 @@ function objectBody(body) {
   return body
 }
 
-export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, getInspirationLibrary, getProductsLibrary, recipeBatch, motionService, mediaTransfers, mediaNotes, mediaIndex, autoIndexer, mediaFfmpeg, proxyService }) {
+export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, getInspirationLibrary, getProductsLibrary, getHubEvents, recipeBatch, motionService, mediaTransfers, mediaNotes, mediaIndex, autoIndexer, mediaFfmpeg, proxyService }) {
   ensureClipDirs(paths)
   store ??= createProjectStore({ paths, fs })
   const notesStore = mediaNotes ?? createMediaNotesStore({ paths })
@@ -229,6 +229,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
     store,
     recipeStore: createDefaultRecipeStore({ getAssetLibrary }),
     getProductsLibrary,
+    getHubEvents,
   }))
   let fallbackMotionService
   const getMotion = () => motionService ?? (fallbackMotionService ??= createMotionClipService({

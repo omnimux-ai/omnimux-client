@@ -2,10 +2,10 @@
   "version": 1,
   "unit": "chars",
   "updated": "2026-12-31",
-  "reason": "Add dynamic coverage for omnimux-bots/omnimux-browser and sync main (incl. PR #1726 omnimux-assets quick-prompts tool)",
+  "reason": "新增 analytics_get_local_funnel 读取本机北极星漏斗日汇总（按需域，冷启动不变）",
   "pluginToolChars": {
     "omnimux": 41104,
-    "omnimux-analytics": 995,
+    "omnimux-analytics": 1401,
     "omnimux-assets": 7053,
     "omnimux-bots": 26031,
     "omnimux-browser": 19608,
@@ -68,6 +68,7 @@
   ],
   "renderErrors": [],
   "tools": [
+    "analytics_get_local_funnel",
     "analytics_get_summary",
     "analytics_query_metrics",
     "assets_cloud_save",

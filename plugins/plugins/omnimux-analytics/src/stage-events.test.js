@@ -47,6 +47,19 @@ test('rejects dwell times that are not bounded integers', () => {
   }
 })
 
+test('accepts workbench tab open and close events', () => {
+  assert.deepEqual(parseStageEvent({ name: 'tab-open', tabId: 'omnimux-assets' }), {
+    name: 'tab-open',
+    data: { tabId: 'omnimux-assets' },
+  })
+  assert.deepEqual(parseStageEvent({ name: 'tab-close', tabId: 'omnimux-social:ops', dwellMs: 1500 }), {
+    name: 'tab-close',
+    data: { tabId: 'omnimux-social:ops', dwellMs: 1500 },
+  })
+  assert.equal(parseStageEvent({ name: 'tab-open', stage: 'omnimux-assets' }), undefined)
+  assert.equal(parseStageEvent({ name: 'tab-open', tabId: 'omnimux-assets', title: 'secret' }), undefined)
+})
+
 test('rejects non-object input', () => {
   for (const value of [null, undefined, 'stage-open', 7, []]) {
     assert.equal(parseStageEvent(value), undefined, `value=${String(value)}`)

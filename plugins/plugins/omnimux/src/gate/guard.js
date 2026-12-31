@@ -3,7 +3,7 @@ import lifecycle from '../plugin-lifecycle.json' with { type: 'json' }
 import release from '../release-channel.json' with { type: 'json' }
 
 const lifecycleEntries = Object.entries(lifecycle)
-if (lifecycleEntries.length === 0 || lifecycleEntries.some(([pluginId, entry]) => (
+if (!lifecycle || typeof lifecycle !== 'object' || Array.isArray(lifecycle) || lifecycleEntries.some(([pluginId, entry]) => (
   !pluginId || entry?.stage !== 'alpha' || !Array.isArray(entry.toolPrefixes) ||
   entry.toolPrefixes.some(prefix => typeof prefix !== 'string' || prefix.length === 0)
 ))) {

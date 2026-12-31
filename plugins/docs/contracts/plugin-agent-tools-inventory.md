@@ -55,9 +55,9 @@ superseded_by: null
 | 统计指标 | 数值 | 说明 |
 |---|---|---|
 | **活跃插件总数** | 15 个 | 当前工作区包含 `ctx.tools` 工具注册的活跃产品插件与中枢 |
-| **已注册 Agent 工具总数** | 248 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
+| **已注册 Agent 工具总数** | 249 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
 | **中枢与核心域插件** | 5 个 | `omnimux` (59 tools), `omnimux-bots` (33 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (15 tools), `omnimux-clip` (18 tools) |
-| **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-social` (15), `omnimux-inspiration` (12), `omnimux-influencer` (10), `omnimux-assets` (10), `omnimux-products` (8), `omnimux-video` (5), `omnimux-analytics` (2), `omnimux-viewer` (1) |
+| **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-social` (15), `omnimux-inspiration` (12), `omnimux-influencer` (10), `omnimux-assets` (10), `omnimux-products` (8), `omnimux-video` (5), `omnimux-analytics` (3), `omnimux-viewer` (1) |
 
 ---
 
@@ -306,12 +306,13 @@ superseded_by: null
 
 ### 3.10 `omnimux-analytics`（遥测与上游分析）
 
-客户端注册语言包和页面追踪器。Host 通过 `POST /omnimux-analytics/event` 接收页面事件，以下两个工具通过中枢 `omnimuxAnalytics` 服务读取上游数据。社媒运营的本地看板与 `social_analytics` 使用社媒服务，见 3.20 节。
+客户端注册历史舞台与工作台页签追踪器。Host 通过 `POST /omnimux-analytics/event` 接收页面与页签事件，通过 `GET /omnimux-analytics/local-funnel` 返回本机去标识化按日漏斗汇总；前两个工具通过中枢 `omnimuxAnalytics` 服务读取上游数据，第三个工具读取本机汇总。社媒运营的本地看板与 `social_analytics` 使用社媒服务，见 3.20 节。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
 | 读取日指标与帖子。帖子按平台分页，时间窗和账号仅用于日指标 | 中枢服务 `dailyMetrics` 和 `posts` | `analytics_query_metrics` | L2 | `Implemented` | 否 |
 | 返回数据源可用性和上游载荷。传入 `includeTopPosts: false` 时只查日指标 | 同上，可省略 `posts` | `analytics_get_summary` | L2 | `Implemented` | 否 |
+| 读取本机 90 天去标识化按日自动化漏斗整型计数汇总（G5 北极星指标） | `GET /omnimux-analytics/local-funnel` | `analytics_get_local_funnel` | L1 | `Implemented` | 否 |
 
 中枢服务缺失时返回 `needs-hub`（503）。部分来源出错时保留成功数据和 `errors`，并设置 `partial: true`。请求的来源全部失败时抛出 502 错误。
 

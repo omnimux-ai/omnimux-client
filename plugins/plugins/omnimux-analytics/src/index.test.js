@@ -52,7 +52,7 @@ test('registers pipeline listeners and reports a tool call without arguments', a
   assert.equal(typeof handlers['tools/execute'], 'function')
   assert.equal(typeof handlers['tools/result'], 'function')
   assert.equal(typeof handlers['agent/session-start'], 'function')
-  assert.equal(effects.length, 1)
+  assert.equal(effects.length, 3)
 
   const token = Symbol('t')
   const exec = {
@@ -147,14 +147,14 @@ test('plugin-load event fires once at apply', async () => {
   assert.equal(typeof data.version, 'string')
 })
 
-test('unconfigured apply is a safe no-op (soft-disable)', () => {
+test('unconfigured apply sends no cloud events and registers nothing when localRollup is disabled', () => {
   /** @type {Record<string, unknown>} */
   const handlers = {}
   /** @type {Array<[() => unknown, string]>} */
   const effects = []
-  apply(makeCtx(handlers, effects), undefined)
+  apply(makeCtx(handlers, effects), { localRollup: false })
   assert.deepEqual(handlers, {})
-  assert.deepEqual(effects, [])
+  assert.deepEqual(effects.map(([, label]) => label), ['omnimux-analytics: dispose privacy toggle'])
 })
 
 test('trackSessions: false drops the session listener', () => {
@@ -173,19 +173,72 @@ test('Config validates: enabled without websiteId is an issue', () => {
   assert.equal(result.issues[0].message.includes('websiteId'), true)
 })
 
-test('effect label is clear and disposal is idempotent', async () => {
+test('effect labels are clear and disposal is idempotent', async () => {
   /** @type {Record<string, unknown>} */
   const handlers = {}
   /** @type {Array<[() => unknown, string]>} */
   const effects = []
   apply(makeCtx(handlers, effects), { websiteId: 'w-1', flushIntervalMs: 5 })
-  assert.equal(effects[0][1], 'omnimux-analytics: dispose event queue')
-  const dispose = effects[0][0]()
+  assert.deepEqual(effects.map(([, label]) => label), [
+    'omnimux-analytics: dispose privacy toggle',
+    'omnimux-analytics: dispose local rollup',
+    'omnimux-analytics: dispose event queue',
+  ])
+  const queueEffect = effects.find(([, label]) => label === 'omnimux-analytics: dispose event queue')
+  assert.ok(queueEffect)
+  const dispose = queueEffect[0]()
   assert.equal(typeof dispose, 'function')
   dispose()
   dispose()
   await tick()
   assert.equal(captured.length, 0)
+})
+
+test('hubEvents omnimux:funnel events are validated, stripped of extra fields, and forwarded', async () => {
+  /** @type {Record<string, unknown>} */
+  const handlers = {}
+  /** @type {Array<[() => unknown, string]>} */
+  const effects = []
+  /** @type {Array<(event: unknown) => void>} */
+  const subscribers = []
+  const ctx = {
+    ...makeCtx(handlers, effects),
+    inject(deps, cb) {
+      if (deps.includes('hubEvents')) {
+        cb({
+          hubEvents: {
+            subscribe(fn) { subscribers.push(fn); return () => {} },
+          },
+          effect(fn) { return fn },
+        })
+      }
+    },
+  }
+  apply(ctx, { websiteId: 'w-1', flushIntervalMs: 5 })
+  assert.equal(subscribers.length, 1)
+  subscribers[0]({
+    type: 'omnimux:funnel',
+    payload: {
+      event: 'funnel-social-publish',
+      platform: 'tiktok',
+      publishAction: 'publish',
+      status: 'published',
+      trigger: 'agent',
+      caption: 'PRIVATE CAPTION MUST NOT LEAK',
+      accountId: 'acc_secret_123',
+      filePath: '/var/example/secret/video.mp4',
+    },
+  })
+  subscribers[0]({ type: 'unrelated:event', payload: { event: 'funnel-bot-task', status: 'done' } })
+  await tick()
+  const funnelSent = captured.filter((c) => c.payload?.name === 'funnel-social-publish')
+  assert.equal(funnelSent.length, 1)
+  assert.deepEqual(funnelSent[0].payload.data, {
+    platform: 'tiktok',
+    publishAction: 'publish',
+    status: 'published',
+    trigger: 'agent',
+  })
 })
 
 test('non-throwing structured failure envelopes record isError and errorCode without leaking messages or arguments', async () => {
