@@ -16,6 +16,7 @@ import {
   disposeRenderBridge,
 } from "../bridges/render-bridge";
 import {
+  EffectsBridgeDisposedError,
   initializeEffectsBridge,
   disposeEffectsBridge,
 } from "../bridges/effects-bridge";
@@ -111,10 +112,13 @@ export const useEditorInitialization = () => {
         try {
           await initializeEffectsBridge(width, height);
         } catch (effectsError) {
-          console.error(
-            "[EditorInterface] EffectsBridge initialization failed:",
-            effectsError,
-          );
+          if (!isMounted) return;
+          if (!(effectsError instanceof EffectsBridgeDisposedError)) {
+            console.error(
+              "[EditorInterface] EffectsBridge initialization failed:",
+              effectsError,
+            );
+          }
         }
         mark("effects-bridge");
         if (!isMounted) return;

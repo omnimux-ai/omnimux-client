@@ -79,7 +79,12 @@ export function DesktopApp(): JSX.Element {
         // resizes itself to the frames it processes, so the default 1920x1080 start size is
         // safe for every project format. A failure just leaves the editor to init it later.
         .then(() => import("../bridges/effects-bridge"))
-        .then((bridge) => bridge.initializeEffectsBridge())
+        .then((bridge) =>
+          bridge.initializeEffectsBridge().catch((error: unknown) => {
+            if (error instanceof bridge.EffectsBridgeDisposedError) return;
+            throw error;
+          }),
+        )
         .catch((error) => {
           console.warn("[desktop] editor warm-up failed", error);
         })
