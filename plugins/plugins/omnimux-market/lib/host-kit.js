@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: 7cbfc0e2db55b62c116d466f52ac810f1b91adc6af6346af6b8589e79d8f561d
+// Generated from @omnimux/host-kit; source-sha256: fcde1b6919c5c152d5e535471f648ca2bfdd5e65ef04e666d50952224f815b30
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -2218,26 +2218,130 @@ function createManagedMediaDirProvider(options) {
 
 // src/catalog-search.js
 var BILINGUAL_SYNONYM_GROUPS = Object.freeze([
-  Object.freeze(["\u53E3\u64AD", "\u5E26\u8D27", "\u79CD\u8349", "\u6D4B\u8BC4", "\u8BC4\u6D4B", "\u771F\u5B9E\u79CD\u8349", "ugc", "review", "testimonial", "unboxing", "\u5F00\u7BB1", "\u63A8\u8350"]),
-  Object.freeze(["\u94A9\u5B50", "\u5F00\u5934", "\u5F00\u573A", "\u9EC4\u91D1\u524D3\u79D2", "\u524D3\u79D2", "\u5438\u775B", "hook", "intro", "opening", "scroll-stopper", "reveal", "\u53CD\u8F6C"]),
-  Object.freeze(["\u7F8E\u5986", "\u62A4\u80A4", "\u53E3\u7EA2", "\u5F69\u5986", "\u62A4\u80A4\u54C1", "\u9762\u819C", "\u7CBE\u534E", "beauty", "skincare", "cosmetic", "makeup", "lipstick", "serum"]),
-  Object.freeze(["\u7A7F\u642D", "\u8BD5\u7A7F", "\u670D\u88C5", "\u670D\u9970", "\u6A21\u7279", "\u65F6\u5C1A", "fashion", "try-on", "outfit", "clothing", "apparel", "garment", "hoodie"]),
+  // Content formats & hooks
+  Object.freeze(["\u53E3\u64AD", "\u5E26\u8D27", "\u79CD\u8349", "\u6D4B\u8BC4", "\u8BC4\u6D4B", "\u5B9E\u6D4B", "\u771F\u5B9E\u79CD\u8349", "ugc", "review", "testimonial", "unboxing", "\u5F00\u7BB1", "\u63A8\u8350"]),
+  Object.freeze(["\u94A9\u5B50", "\u5F00\u5934", "\u5F00\u573A", "\u9EC4\u91D1\u524D3\u79D2", "\u524D3\u79D2", "\u5438\u775B", "\u75DB\u70B9\u53CD\u8F6C", "hook", "intro", "opening", "scroll-stopper", "reveal", "\u53CD\u8F6C"]),
+  Object.freeze(["\u75DB\u70B9", "\u89E3\u51B3\u65B9\u6848", "\u5BF9\u6BD4", "\u524D\u540E\u5BF9\u6BD4", "\u524D\u540E\u53CD\u5DEE", "\u53CD\u5DEE", "before", "after", "problem", "solution", "comparison", "transformation"]),
+  Object.freeze(["\u91C7\u8BBF", "\u8857\u91C7", "\u8857\u5934\u91C7\u8BBF", "\u8BBF\u8C08", "interview", "street interview", "vox-pop", "podcast"]),
   Object.freeze(["\u8F6F\u4EF6", "\u5E94\u7528", "\u6F14\u793A", "\u5F55\u5C4F", "\u754C\u9762", "saas", "app", "software", "demo", "ui", "screen", "dashboard"]),
   Object.freeze(["\u7279\u6548", "\u5927\u7247", "\u89C6\u6548", "\u7535\u5F71\u611F", "\u7535\u5F71", "3d", "vfx", "cinematic", "cgi", "billboard", "\u5E7F\u544A\u724C", "\u7279\u6548\u5927\u7247"]),
-  Object.freeze(["\u6297\u6454", "\u9632\u6454", "\u8010\u7528", "\u786C\u6838", "\u66B4\u529B\u6D4B\u8BD5", "\u6781\u9650\u6D4B\u8BD5", "\u8DCC\u843D", "\u6454\u843D", "durability", "drop", "crash", "tough", "impact"]),
-  Object.freeze(["\u5FAE\u8DDD", "\u7279\u5199", "\u7EC6\u8282", "\u8D28\u611F", "asmr", "macro", "close-up", "closeup", "texture", "detail"]),
-  Object.freeze(["\u8D5B\u535A\u670B\u514B", "\u9713\u8679", "\u672A\u6765\u611F", "\u79D1\u5E7B", "cyberpunk", "neon", "futuristic", "sci-fi"]),
-  Object.freeze(["\u5361\u901A", "\u52A8\u6F2B", "\u4E8C\u6B21\u5143", "\u77E2\u91CF", "\u624B\u7ED8", "\u6F2B\u753B", "cartoon", "anime", "vector", "2d", "illustration", "comic"]),
-  Object.freeze(["\u5496\u5561", "\u996E\u54C1", "\u7F8E\u98DF", "\u98DF\u54C1", "\u96F6\u98DF", "\u62B9\u8336", "coffee", "drink", "beverage", "food", "matcha", "cafe", "kitchen"]),
-  Object.freeze(["\u5BA0\u7269", "\u732B", "\u72D7", "pet", "cat", "dog", "puppy", "kitten"]),
-  Object.freeze(["\u5065\u8EAB", "\u8FD0\u52A8", "\u6237\u5916", "fitness", "workout", "gym", "sport", "outdoor"]),
+  Object.freeze(["\u6297\u6454", "\u9632\u6454", "\u8010\u7528", "\u786C\u6838", "\u66B4\u529B\u6D4B\u8BD5", "\u6781\u9650\u6D4B\u8BD5", "\u8DCC\u843D", "\u6454\u843D", "durability", "durable", "drop", "crash", "tough", "impact"]),
+  Object.freeze(["\u5FAE\u8DDD", "\u7279\u5199", "\u7EC6\u8282", "\u8D28\u611F", "macro", "close-up", "closeup", "asmr", "texture", "detail"]),
+  Object.freeze(["\u9759\u7269", "\u9759\u7269\u6444\u5F71", "\u68DA\u62CD", "\u684C\u9762", "\u6446\u62CD", "\u4EA7\u54C1\u7279\u5199", "still life", "tabletop", "product shot"]),
+  // Beauty & personal care
+  Object.freeze(["\u7F8E\u5986", "\u62A4\u80A4", "\u53E3\u7EA2", "\u5F69\u5986", "\u62A4\u80A4\u54C1", "\u9762\u819C", "\u7CBE\u534E", "\u7CBE\u534E\u6DB2", "\u73BB\u5C3F\u9178", "\u654F\u611F\u808C", "\u6D01\u9762", "\u6D17\u9762\u5976", "\u6155\u65AF", "\u9762\u971C", "\u4E73\u6DB2", "\u9632\u6652", "\u9632\u6652\u971C", "\u7C89\u5E95", "\u7C89\u5E95\u6DB2", "\u6C14\u57AB", "\u773C\u5F71", "\u816E\u7EA2", "\u7709\u7B14", "\u5378\u5986", "\u723D\u80A4\u6C34", "\u6C34\u4E73", "\u8865\u6C34", "\u4FDD\u6E7F", "\u4FEE\u62A4", "\u6297\u8001", "\u7F8E\u767D", "\u7D20\u989C\u971C", "\u62A4\u624B\u971C", "skincare", "beauty", "cosmetic", "makeup", "lipstick", "serum", "cream", "lotion", "cleanser", "moisturizer", "sunscreen", "hyaluronic", "mask", "foundation", "toner"]),
+  Object.freeze(["\u53E3\u8154", "\u7259\u5237", "\u7535\u52A8\u7259\u5237", "\u7259\u818F", "\u51B2\u7259\u5668", "\u6F31\u53E3\u6C34", "dental", "oral", "toothbrush"]),
+  Object.freeze(["\u62A4\u53D1", "\u6D17\u53D1\u6C34", "\u62A4\u53D1\u7D20", "\u6C90\u6D74\u9732", "\u8EAB\u4F53\u4E73", "\u4E2A\u62A4", "\u7F8E\u5BB9\u4EEA", "\u6309\u6469\u4EEA", "hair", "shampoo", "conditioner", "body wash", "personal care", "massage"]),
+  // Fragrance & candle (separated so 蜡烛/香薰 fallback to candle while 香水/香氛 fallback to perfume)
+  Object.freeze(["\u8721\u70DB", "\u9999\u85B0\u8721\u70DB", "\u9999\u85B0", "candle", "scented", "aromatherapy", "incense"]),
+  Object.freeze(["\u9999\u6C34", "\u9999\u6C1B", "\u7CBE\u6CB9", "\u6269\u9999", "\u65E0\u706B\u9999\u85B0", "perfume", "fragrance", "scent", "aroma"]),
+  // Fashion, footwear & accessories
+  Object.freeze(["\u7A7F\u642D", "\u8BD5\u7A7F", "\u670D\u88C5", "\u670D\u9970", "\u5973\u88C5", "\u7537\u88C5", "\u6A21\u7279", "\u65F6\u5C1A", "\u6362\u88C5", "\u53D8\u88C5", "\u98CE\u8863", "\u5916\u5957", "\u5927\u8863", "\u5939\u514B", "\u8FDE\u8863\u88D9", "\u88D9\u5B50", "\u536B\u8863", "\u6BDB\u8863", "\u9488\u7EC7\u886B", "\u886C\u886B", "\u725B\u4ED4\u88E4", "\u88E4\u5B50", "\u5185\u8863", "\u6CF3\u8863", "fashion", "try-on", "outfit", "clothing", "apparel", "garment", "hoodie", "dress", "coat", "trench", "jacket", "shirt", "sweater", "jeans", "pants", "skirt", "lookbook"]),
+  Object.freeze(["\u8DD1\u978B", "\u7403\u978B", "\u8FD0\u52A8\u978B", "\u978B", "\u978B\u9774", "\u5E06\u5E03\u978B", "\u677F\u978B", "\u9AD8\u8DDF\u978B", "\u9774\u5B50", "\u51C9\u978B", "\u62D6\u978B", "\u78B3\u677F", "sneaker", "shoe", "footwear", "running", "heel", "boot", "sandal", "loafer"]),
+  Object.freeze(["\u5305\u5305", "\u624B\u63D0\u5305", "\u5355\u80A9\u5305", "\u659C\u630E\u5305", "\u80CC\u5305", "\u53CC\u80A9\u5305", "\u94B1\u5305", "\u7BB1\u5305", "\u884C\u674E\u7BB1", "bag", "handbag", "backpack", "luggage"]),
+  Object.freeze(["\u58A8\u955C", "\u592A\u9633\u955C", "\u773C\u955C", "sunglasses", "eyewear", "glasses"]),
+  Object.freeze(["\u9996\u9970", "\u9970\u54C1", "\u9879\u94FE", "\u8033\u73AF", "\u624B\u94FE", "\u6212\u6307", "\u914D\u9970", "jewelry", "necklace", "earring", "bracelet", "ring", "accessory"]),
+  // 3C digital, watches & gaming (deliberately omit bare verb "watch")
+  Object.freeze(["\u8033\u673A", "\u84DD\u7259\u8033\u673A", "\u964D\u566A", "\u97F3\u7BB1", "\u97F3\u54CD", "headphone", "earbud", "earphone", "speaker"]),
+  Object.freeze(["\u6570\u7801", "\u624B\u673A", "\u624B\u673A\u58F3", "\u7535\u8111", "\u7B14\u8BB0\u672C", "\u5E73\u677F", "\u76F8\u673A", "\u952E\u76D8", "\u9F20\u6807", "\u5145\u7535\u5B9D", "\u5145\u7535\u5668", "phone", "smartphone", "laptop", "tablet", "camera", "keyboard", "charger", "tech", "gadget", "electronics"]),
+  Object.freeze(["\u624B\u8868", "\u667A\u80FD\u624B\u8868", "\u8155\u8868", "smartwatch", "wristwatch", "timepiece"]),
+  Object.freeze(["\u6E38\u620F", "\u7535\u7ADE", "gaming", "game"]),
+  // Food, beverage & tea
+  Object.freeze(["\u996E\u54C1", "\u996E\u6599", "\u679C\u8336", "\u5976\u8336", "\u8336\u996E", "\u6C14\u6CE1", "\u6C14\u6CE1\u6C34", "\u6C7D\u6C34", "\u679C\u6C41", "\u51B0\u996E", "\u51B0\u5757", "\u5496\u5561", "\u62B9\u8336", "drink", "beverage", "coffee", "matcha", "juice", "soda", "sparkling", "ice", "wine"]),
+  Object.freeze(["\u7F8E\u98DF", "\u98DF\u54C1", "\u96F6\u98DF", "\u725B\u5976", "\u9178\u5976", "\u5DE7\u514B\u529B", "\u751C\u54C1", "\u86CB\u7CD5", "\u70D8\u7119", "\u8FA3\u5473", "fruit", "food", "milk", "snack", "chocolate", "cake", "spicy"]),
+  // Home, kitchen appliances, drinkware & furnishings
+  Object.freeze(["\u5BB6\u7535", "\u5C0F\u5BB6\u7535", "\u53A8\u7535", "\u69A8\u6C41\u676F", "\u69A8\u6C41\u673A", "\u7834\u58C1\u673A", "\u5496\u5561\u673A", "\u7A7A\u6C14\u70B8\u9505", "\u7535\u996D\u7172", "\u5439\u98CE\u673A", "\u5438\u5C18\u5668", "\u626B\u5730\u673A", "\u52A0\u6E7F\u5668", "\u7A7A\u6C14\u51C0\u5316\u5668", "\u53A8\u5177", "kitchen", "appliance", "blender", "juicer"]),
+  Object.freeze(["\u53F0\u706F", "\u706F\u5177", "\u6C99\u53D1", "\u5BB6\u5177", "furniture", "lamp", "sofa"]),
+  Object.freeze(["\u4FDD\u6E29\u676F", "\u6C34\u676F", "\u676F\u5B50", "\u74F6\u5B50", "cup", "mug", "bottle"]),
+  // Pets, fitness, outdoor, auto & baby
+  Object.freeze(["\u5BA0\u7269", "\u732B", "\u72D7", "\u732B\u54AA", "\u72D7\u72D7", "\u732B\u7CAE", "\u72D7\u7CAE", "\u5BA0\u7CAE", "\u732B\u7802", "\u5BA0\u7269\u7528\u54C1", "pet", "cat", "dog", "puppy", "kitten"]),
+  Object.freeze(["\u5065\u8EAB", "\u8FD0\u52A8", "\u745C\u4F3D", "\u8DD1\u6B65", "\u9A91\u884C", "fitness", "workout", "gym", "sport", "yoga"]),
+  Object.freeze(["\u6237\u5916", "\u9732\u8425", "\u767B\u5C71", "\u65C5\u884C", "\u51FA\u6E38", "outdoor", "camping", "travel"]),
+  Object.freeze(["\u6C7D\u8F66", "\u8F66\u8F7D", "car", "automotive"]),
+  Object.freeze(["\u6BCD\u5A74", "\u5B9D\u5B9D", "\u5A74\u513F", "\u513F\u7AE5", "\u7AE5\u88C5", "\u7EB8\u5C3F\u88E4", "\u5976\u74F6", "\u73A9\u5177", "baby", "kids", "toddler", "mom", "maternity", "toy"]),
+  // Scenes & rooms (kept separate per room so bedroom/kitchen/living room do not match every category="scene" row)
+  Object.freeze(["\u8336\u5BA4", "\u8336\u5E2D", "\u8336\u53F6", "\u8336\u5177", "\u7EFF\u8336", "\u7EA2\u8336", "\u4E4C\u9F99\u8336", "\u7985\u610F", "\u4E2D\u5F0F", "\u4E1C\u65B9", "tea", "zen", "teahouse"]),
+  Object.freeze(["\u5BA2\u5385", "\u8D77\u5C45\u5BA4", "living room"]),
+  Object.freeze(["\u5367\u5BA4", "\u5E8A\u54C1", "bedroom", "bed"]),
+  Object.freeze(["\u6D74\u5BA4", "\u536B\u751F\u95F4", "bathroom"]),
+  Object.freeze(["\u9633\u53F0", "\u9732\u53F0", "terrace", "balcony"]),
+  Object.freeze(["\u5496\u5561\u9986", "\u9910\u5385", "cafe"]),
+  Object.freeze(["\u6D77\u8FB9", "beach"]),
+  Object.freeze(["\u8857\u5934", "street"]),
+  Object.freeze(["\u573A\u666F", "\u80CC\u666F", "\u5BA4\u5185", "\u6444\u5F71\u68DA", "\u5C45\u5BB6", "\u5BB6\u5C45", "\u5BB6\u88C5", "scene", "background", "studio", "indoor", "interior"]),
   Object.freeze(["\u4E3B\u64AD", "\u4EBA\u7269", "\u89D2\u8272", "\u8FBE\u4EBA", "\u7F51\u7EA2", "\u5973\u751F", "\u5973\u6027", "\u7537\u751F", "\u7537\u6027", "character", "influencer", "host", "avatar", "female", "male", "woman", "man"]),
-  Object.freeze(["\u573A\u666F", "\u80CC\u666F", "\u5BA4\u5185", "\u5BA2\u5385", "\u6444\u5F71\u68DA", "\u6D77\u8FB9", "\u8857\u5934", "scene", "background", "studio", "indoor", "street", "beach", "room"]),
   Object.freeze(["\u914D\u97F3", "\u65C1\u767D", "\u97F3\u4E50", "\u97F3\u6548", "\u80CC\u666F\u97F3\u4E50", "bgm", "audio", "music", "voice", "voiceover", "sound"]),
   Object.freeze(["\u7EFF\u5E55", "\u62A0\u50CF", "\u7D20\u6750", "\u8D34\u7EB8", "\u8F6C\u573A", "green-screen", "greenscreen", "chroma", "overlay", "transition", "material"]),
-  Object.freeze(["\u591A\u5DF4\u80FA", "\u9AD8\u9971\u548C", "\u6781\u7B80", "\u9AD8\u7EA7\u611F", "\u590D\u53E4", "\u80F6\u7247", "dopamine", "minimalist", "luxury", "vintage", "retro", "film"]),
-  Object.freeze(["\u75DB\u70B9", "\u89E3\u51B3\u65B9\u6848", "\u5BF9\u6BD4", "\u524D\u540E\u5BF9\u6BD4", "\u524D\u540E\u53CD\u5DEE", "before", "after", "problem", "solution", "comparison", "transformation"]),
-  Object.freeze(["\u91C7\u8BBF", "\u8857\u91C7", "\u8857\u5934\u91C7\u8BBF", "\u8BBF\u8C08", "interview", "street interview", "vox-pop", "podcast"])
+  Object.freeze(["\u8D5B\u535A\u670B\u514B", "\u9713\u8679", "\u672A\u6765\u611F", "\u79D1\u5E7B", "cyberpunk", "neon", "futuristic", "sci-fi"]),
+  Object.freeze(["\u5361\u901A", "\u52A8\u6F2B", "\u4E8C\u6B21\u5143", "\u77E2\u91CF", "\u624B\u7ED8", "\u6F2B\u753B", "cartoon", "anime", "vector", "2d", "illustration", "comic"]),
+  Object.freeze(["\u591A\u5DF4\u80FA", "\u9AD8\u9971\u548C", "\u6781\u7B80", "\u9AD8\u7EA7\u611F", "\u8F7B\u5962", "\u5962\u534E", "\u590D\u53E4", "\u80F6\u7247", "\u6CD5\u5F0F", "\u65E5\u7CFB", "\u56FD\u98CE", "\u6E05\u51C9", "\u6E05\u723D", "\u590F\u65E5", "\u79CB\u5B63", "\u51AC\u5B63", "dopamine", "minimalist", "minimal", "luxury", "vintage", "retro", "film", "aesthetic", "summer", "autumn", "winter", "fresh", "cool"]),
+  // Promo, poster & campaign (pure alphabetic English peers after Chinese; explicit fallback map avoids '618')
+  Object.freeze(["\u5927\u4FC3", "\u4FC3\u9500", "\u6298\u6263", "\u9650\u65F6\u6298\u6263", "\u79D2\u6740", "\u6EE1\u51CF", "\u4F18\u60E0", "\u7279\u60E0", "\u53CC11", "\u53CC\u5341\u4E00", "618", "\u9ED1\u4E94", "promo", "promotion", "promotional", "sale", "flash sale", "discount", "deal"]),
+  Object.freeze(["\u4E3B\u56FE", "\u6D77\u62A5", "\u5C01\u9762", "\u8F6E\u64AD", "\u56FE\u6587", "\u79CD\u8349\u56FE\u6587", "poster", "banner", "carousel"]),
+  Object.freeze(["\u793C\u76D2", "\u9001\u793C", "\u8282\u65E5", "gift", "holiday"])
+]);
+var FALLBACK_TERM_MAP = /* @__PURE__ */ new Map([
+  ["\u5927\u4FC3", "promo"],
+  ["\u4FC3\u9500", "promo"],
+  ["\u6298\u6263", "discount"],
+  ["\u9650\u65F6\u6298\u6263", "sale"],
+  ["\u79D2\u6740", "flash sale"],
+  ["\u6EE1\u51CF", "promo"],
+  ["\u4F18\u60E0", "promo"],
+  ["\u7279\u60E0", "promo"],
+  ["\u53CC11", "sale"],
+  ["\u53CC\u5341\u4E00", "sale"],
+  ["618", "sale"],
+  ["\u9ED1\u4E94", "sale"],
+  ["\u6D77\u62A5", "poster"],
+  ["\u4E3B\u56FE", "poster"],
+  ["\u5C01\u9762", "poster"],
+  ["\u8F6E\u64AD", "carousel"],
+  ["\u56FE\u6587", "carousel"],
+  ["\u793C\u76D2", "gift"],
+  ["\u9001\u793C", "gift"],
+  ["\u8282\u65E5", "holiday"],
+  ["\u9999\u6C34", "perfume"],
+  ["\u9999\u6C1B", "fragrance"],
+  ["\u8721\u70DB", "candle"],
+  ["\u9999\u85B0\u8721\u70DB", "candle"],
+  ["\u9999\u85B0", "candle"],
+  ["\u73BB\u5C3F\u9178", "skincare"],
+  ["\u8DD1\u978B", "sneaker"],
+  ["\u8336\u5BA4", "tea"],
+  ["\u9759\u7269", "still life"],
+  ["\u624B\u8868", "wristwatch"],
+  ["\u667A\u80FD\u624B\u8868", "smartwatch"],
+  ["\u8155\u8868", "wristwatch"],
+  ["\u624B\u673A\u58F3", "phone"],
+  ["\u76F8\u673A", "camera"],
+  ["\u952E\u76D8", "keyboard"],
+  ["\u7535\u7ADE", "gaming"],
+  ["\u97F3\u7BB1", "speaker"],
+  ["\u97F3\u54CD", "speaker"],
+  ["\u53F0\u706F", "lamp"],
+  ["\u6C99\u53D1", "sofa"],
+  ["\u5E8A\u54C1", "bed"],
+  ["\u74F6\u5B50", "bottle"],
+  ["\u676F\u5B50", "cup"],
+  ["\u4FDD\u6E29\u676F", "mug"],
+  ["\u6D17\u53D1\u6C34", "shampoo"],
+  ["\u6C90\u6D74\u9732", "body wash"],
+  ["\u7259\u5237", "toothbrush"],
+  ["\u53E3\u8154", "dental"],
+  ["\u6C7D\u8F66", "car"],
+  ["\u8F66\u8F7D", "car"],
+  ["\u58A8\u955C", "sunglasses"],
+  ["\u6212\u6307", "jewelry"],
+  ["\u9879\u94FE", "necklace"],
+  ["\u6D77\u8FB9", "beach"],
+  ["\u5BA2\u5385", "living room"],
+  ["\u5367\u5BA4", "bedroom"],
+  ["\u6D74\u5BA4", "bathroom"],
+  ["\u591A\u5DF4\u80FA", "dopamine"],
+  ["\u51AC\u5B63", "winter"],
+  ["\u590F\u65E5", "summer"],
+  ["\u79CB\u5B63", "autumn"]
 ]);
 var CJK_RE = /[\u4e00-\u9fff]/;
 var HAS_CJK_RE = /[\u4e00-\u9fff]+/g;
@@ -2276,7 +2380,6 @@ var SOFT_STOP_TERMS = /* @__PURE__ */ new Set([
   "\u89C6\u9891",
   "\u77ED\u89C6\u9891",
   "\u56FE\u7247",
-  "\u6D77\u62A5",
   "\u6A21\u677F",
   "\u811A\u672C",
   "\u98CE\u683C",
@@ -2291,7 +2394,6 @@ var SOFT_STOP_TERMS = /* @__PURE__ */ new Set([
   "shorts",
   "image",
   "images",
-  "poster",
   "template",
   "templates",
   "script",
@@ -2330,23 +2432,42 @@ var CJK_LEXICON_TERMS = [...SYNONYM_INDEX.keys()].filter((term) => CJK_RE.test(t
 var MIXED_LEXICON_TERMS = [...SYNONYM_INDEX.keys()].filter((term) => CJK_RE.test(term) && /[0-9]/.test(term)).sort((a, b) => b.length - a.length);
 var SHORT_ASCII_PREFIX_CACHE = /* @__PURE__ */ new Map();
 var SHORT_ASCII_EXACT_CACHE = /* @__PURE__ */ new Map();
+var ASCII_SYNONYM_EXACT_CACHE = /* @__PURE__ */ new Map();
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 function isShortAsciiTerm(term) {
   return !CJK_RE.test(term) && term.length <= 3 && /^[a-z0-9-]+$/.test(term);
 }
+function isAsciiSynonymTerm(term) {
+  return !CJK_RE.test(term) && /^[a-z0-9][a-z0-9 -]*$/.test(term);
+}
 function matchesTermInText(text, term, { allowShortSubstring = false, exactWord = false } = {}) {
   if (!text || !term) return false;
   if (allowShortSubstring && term.length <= 2 && !CJK_RE.test(term)) {
     return text.includes(term);
   }
-  if (isShortAsciiTerm(term)) {
-    const cache = exactWord ? SHORT_ASCII_EXACT_CACHE : SHORT_ASCII_PREFIX_CACHE;
-    let re = cache.get(term);
+  if (exactWord && isAsciiSynonymTerm(term)) {
+    if (term.length < 3 || !/^[a-z]+(?:[ -][a-z]+)*$/.test(term)) {
+      let re2 = SHORT_ASCII_EXACT_CACHE.get(term);
+      if (!re2) {
+        re2 = new RegExp(`(?<![a-z0-9])${escapeRegex(term)}(?![a-z0-9])`);
+        SHORT_ASCII_EXACT_CACHE.set(term, re2);
+      }
+      return re2.test(text);
+    }
+    let re = ASCII_SYNONYM_EXACT_CACHE.get(term);
     if (!re) {
-      re = exactWord ? new RegExp(`(?<![a-z0-9])${escapeRegex(term)}(?![a-z0-9])`) : new RegExp(`(?<![a-z0-9])${escapeRegex(term)}`);
-      cache.set(term, re);
+      re = new RegExp(`(?<![a-z0-9])${escapeRegex(term)}(?:s|es)?(?![a-z0-9])`);
+      ASCII_SYNONYM_EXACT_CACHE.set(term, re);
+    }
+    return re.test(text);
+  }
+  if (isShortAsciiTerm(term)) {
+    let re = SHORT_ASCII_PREFIX_CACHE.get(term);
+    if (!re) {
+      re = new RegExp(`(?<![a-z0-9])${escapeRegex(term)}`);
+      SHORT_ASCII_PREFIX_CACHE.set(term, re);
     }
     return re.test(text);
   }
@@ -2476,6 +2597,29 @@ function tokenizeBilingualQuery(query) {
     primaryTerms: finalEntries.map((entry) => entry.term),
     expandedGroups
   };
+}
+var PURE_UNIT_TOKEN_RE = /^\d+(?:s|ms|min|h|m|cm|mm|kg|g|ml|l)$/i;
+var ALPHABETIC_FALLBACK_RE = /^[a-z][a-z -]*$/;
+var EXPLICIT_ASCII_KEYWORD_RE = /^(?=.*[a-z])[a-z0-9][a-z0-9-]*$/;
+function getBilingualFallbackQuery(query) {
+  const normalized = normalizeSearchText(query);
+  if (!normalized || !CJK_RE.test(normalized)) return "";
+  const parsed = tokenizeBilingualQuery(normalized);
+  const hasExplicitAsciiKeyword = parsed.primaryTerms.some(
+    (term) => !CJK_RE.test(term) && term.length >= 2 && EXPLICIT_ASCII_KEYWORD_RE.test(term) && !PURE_UNIT_TOKEN_RE.test(term) && !SOFT_STOP_TERMS.has(term)
+  );
+  if (hasExplicitAsciiKeyword) return "";
+  for (const group of parsed.expandedGroups) {
+    if (group.isBigram) continue;
+    const explicit = FALLBACK_TERM_MAP.get(group.term);
+    if (explicit) return explicit;
+  }
+  for (const group of parsed.expandedGroups) {
+    if (group.isBigram || !Array.isArray(group.synonyms)) continue;
+    const asciiPeer = group.synonyms.find((syn) => !CJK_RE.test(syn) && syn.length >= 3 && ALPHABETIC_FALLBACK_RE.test(syn));
+    if (asciiPeer) return asciiPeer;
+  }
+  return "";
 }
 function scoreCatalogItem(fields, parsedOrRaw) {
   const parsed = typeof parsedOrRaw === "string" ? tokenizeBilingualQuery(parsedOrRaw) : parsedOrRaw;
@@ -3082,6 +3226,7 @@ export {
   expandIpv6Words,
   extractTikTokShopProductId,
   extractTikTokShopRegion,
+  getBilingualFallbackQuery,
   hostRequestRejection,
   isAllowedConnectPort,
   isAllowedPublicPort,
