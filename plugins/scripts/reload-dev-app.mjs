@@ -27,7 +27,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { acquireDevRuntimeLeaseAsync, inspectDevRuntimeLease } from './dev-runtime-lease.mjs';
-import { isDesktopMainProcessCommand, launchApp } from './dev-launch-env.mjs';
+import { isDesktopMainProcessCommand, launchApp, sanitizedDesktopLaunchEnv } from './dev-launch-env.mjs';
 
 export { devLaunchEnv } from './dev-launch-env.mjs';
 
@@ -260,7 +260,7 @@ export async function restartDevApp(opts = {}) {
       };
     }
 
-    if (launchApp(DEV_APP_NAME, { spawn: run }).status !== 0) {
+    if (launchApp(DEV_APP_NAME, { spawn: run, env: sanitizedDesktopLaunchEnv() }).status !== 0) {
       return { restarted: false, reason: 'launch-failed', detail: '重新拉起开发版失败' };
     }
 

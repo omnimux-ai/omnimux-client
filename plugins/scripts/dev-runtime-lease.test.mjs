@@ -17,6 +17,8 @@ import {
   verifyInheritedDevRuntimeLease,
   withDevRuntimeLeaseAsync,
 } from './dev-runtime-lease.mjs'
+import { devSyncQueueLockPath, runCoalescedDevSync } from './dev-sync-queue.mjs'
+import { restartDevApp } from './reload-dev-app.mjs'
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url))
 const leaseScript = join(scriptsDir, 'dev-runtime-lease.mjs')
@@ -413,7 +415,7 @@ test('dev-runtime-lease resolves desktop-next.json active profile and fails clos
   }
 })
 
-test('dev-runtime-lease never steals a live-PID claim file even when older than 10s', () => {
+test('dev-runtime-lease never steals a held flock claim file even when older than 10s and reclaims after SIGKILL', async () => {
   const ctx = makeScratch()
   try {
     const leasePath = devRuntimeLeasePath(ctx.devHome)
@@ -428,21 +430,185 @@ test('dev-runtime-lease never steals a live-PID claim file even when older than 
       acquiredAt: new Date(Date.now() - 60_000).toISOString(),
       expiresAt: new Date(Date.now() - 1000).toISOString(),
     })}\n`)
-    writeFileSync(claimPath, `${JSON.stringify({ pid: process.pid, token: 'live-claim-token', at: Date.now() - 60_000 })}\n`)
-    const past = new Date(Date.now() - 60_000)
-    utimesSync(claimPath, past, past)
 
-    const res = acquireDevRuntimeLease({
+    const holder = spawn('python3', [profileLockScript, 'flock-hold', '--wait', '5', claimPath], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    await new Promise((resolveLocked, rejectLocked) => {
+      let buf = ''
+      holder.stdout.on('data', (chunk) => {
+        buf += chunk.toString('utf8')
+        if (buf.includes('LOCKED')) resolveLocked()
+      })
+      holder.once('exit', (code) => rejectLocked(new Error(`flock-hold exited early: ${String(code)}`)))
+    })
+    try {
+      const past = new Date(Date.now() - 60_000)
+      utimesSync(claimPath, past, past)
+
+      const blocked = acquireDevRuntimeLease({
+        operation: 'restart',
+        owner: 'contender',
+        devHome: ctx.devHome,
+        ignoreMaterializeLock: true,
+      })
+      assert.equal(blocked.acquired, false)
+      assert.equal(blocked.reason, 'contention')
+      assert.equal(existsSync(claimPath), true, 'persistent flock claim file must never be unlinked')
+    } finally {
+      holder.kill('SIGKILL')
+      if (holder.exitCode === null && holder.signalCode === null) {
+        await new Promise((resolveExit) => holder.once('exit', resolveExit))
+      }
+    }
+
+    const reclaimed = acquireDevRuntimeLease({
       operation: 'restart',
       owner: 'contender',
       devHome: ctx.devHome,
       ignoreMaterializeLock: true,
-      isAlive: (pid) => pid === process.pid,
     })
-    assert.equal(res.acquired, false)
-    assert.equal(res.reason, 'contention')
-    assert.equal(JSON.parse(readFileSync(claimPath, 'utf8')).token, 'live-claim-token')
+    assert.equal(reclaimed.acquired, true)
+    reclaimed.release()
   } finally {
+    ctx.cleanup()
+  }
+})
+
+test('dev-sync-queue persistent flock-hold never steals held lock and recovers immediately after SIGKILL', async () => {
+  const ctx = makeScratch()
+  try {
+    const lockPath = devSyncQueueLockPath(ctx.devHome)
+    mkdirSync(dirname(lockPath), { recursive: true })
+    const holder = spawn('python3', [profileLockScript, 'flock-hold', '--wait', '5', lockPath], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    await new Promise((resolveLocked, rejectLocked) => {
+      let buf = ''
+      holder.stdout.on('data', (chunk) => {
+        buf += chunk.toString('utf8')
+        if (buf.includes('LOCKED')) resolveLocked()
+      })
+      holder.once('exit', (code) => rejectLocked(new Error(`flock-hold exited early: ${String(code)}`)))
+    })
+    try {
+      const past = new Date(Date.now() - 60_000)
+      utimesSync(lockPath, past, past)
+      await assert.rejects(
+        () => runCoalescedDevSync({
+          devHome: ctx.devHome,
+          repoRoot: ctx.root,
+          plugins: ['omnimux'],
+          queueLockTimeoutMs: 200,
+          resolveTargetSha: async () => '1111111111111111111111111111111111111111',
+          inspectUpgradeLock: () => ({ busy: false }),
+          inspectMaterializeLock: () => ({ busy: false }),
+        }),
+        /获取同步队列锁超时/,
+      )
+      assert.equal(existsSync(lockPath), true, 'persistent flock queue lock must never be unlinked')
+    } finally {
+      holder.kill('SIGKILL')
+      if (holder.exitCode === null && holder.signalCode === null) {
+        await new Promise((resolveExit) => holder.once('exit', resolveExit))
+      }
+    }
+
+    const ok = await runCoalescedDevSync({
+      devHome: ctx.devHome,
+      repoRoot: ctx.root,
+      plugins: ['omnimux'],
+      debounceMs: 0,
+      noRestart: true,
+      queueLockTimeoutMs: 2000,
+      resolveTargetSha: async () => '1111111111111111111111111111111111111111',
+      checkSyncCoverage: () => ({ covered: true }),
+      inspectUpgradeLock: () => ({ busy: false }),
+      inspectMaterializeLock: () => ({ busy: false }),
+    })
+    assert.equal(ok.ok, true)
+    assert.equal(existsSync(lockPath), true, 'persistent flock queue lock stays in place after release')
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('sync-to-app.sh --no-wait fails fast even when OMNIMUX_LOCK_WAIT_SECONDS=300', () => {
+  const ctx = makeScratch()
+  try {
+    const lease = acquireDevRuntimeLease({
+      operation: 'sync',
+      owner: 'holder',
+      devHome: ctx.devHome,
+      ignoreMaterializeLock: true,
+    })
+    assert.equal(lease.acquired, true)
+    try {
+      const syncScript = join(scriptsDir, 'sync-to-app.sh')
+      const started = Date.now()
+      const blocked = spawnSync('bash', [syncScript, '--isolated', '--no-wait', '--dev'], {
+        env: { ...process.env, HOME: ctx.root, OMNIMUX_LOCK_WAIT_SECONDS: '300' },
+        encoding: 'utf8',
+        timeout: 5000,
+      })
+      assert.equal(blocked.status, 3, blocked.stderr)
+      assert.ok(Date.now() - started < 2500, 'explicit --no-wait must not inherit OMNIMUX_LOCK_WAIT_SECONDS')
+      assert.match(blocked.stderr, /无法获取共享 Dev 运行时租约/)
+    } finally {
+      lease.release()
+    }
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('reload-dev-app restartDevApp strips DSH_* overrides and ELECTRON_RUN_AS_NODE on open', async () => {
+  const ctx = makeScratch()
+  const prevHome = process.env.DSH_HOME
+  const prevNext = process.env.DSH_DESKTOP_NEXT_HOME
+  const prevProfile = process.env.DSH_PROFILE
+  const prevNode = process.env.ELECTRON_RUN_AS_NODE
+  process.env.DSH_HOME = '/wrong/dsh'
+  process.env.DSH_DESKTOP_NEXT_HOME = '/wrong/next'
+  process.env.DSH_PROFILE = 'prod'
+  process.env.ELECTRON_RUN_AS_NODE = '1'
+  try {
+    let launchEnv = null
+    let quitSent = false
+    const fakeRun = (cmd, args, opts) => {
+      if (cmd === 'pgrep') return { status: 0, stdout: '4242\n' }
+      if (cmd === 'ps' && args.includes('command=')) return { status: 0, stdout: '/Applications/OmniMux Dev.app/Contents/MacOS/OmniMux\n' }
+      if (cmd === 'ps' && args.includes('pid=')) return { status: 0, stdout: quitSent ? '' : '4242\n' }
+      if (cmd === 'osascript') { quitSent = true; return { status: 0, stdout: '' } }
+      if (cmd === 'open') { launchEnv = opts?.env ?? null; return { status: 0, stdout: '' } }
+      return { status: 1, stdout: '' }
+    }
+    const res = await restartDevApp({
+      devHome: ctx.devHome,
+      run: fakeRun,
+      sleep: async () => {},
+      quitTimeoutMs: 500,
+      readyTimeoutMs: 100,
+      pollMs: 10,
+      readHealthManifest: () => ({ schemaVersion: 1, pid: 4242, status: 'ready', releaseChannel: 'development' }),
+      inspectUpgradeLock: () => ({ busy: false }),
+      inspectMaterializeLock: () => ({ busy: false }),
+    })
+    assert.equal(res.reason, 'not-ready')
+    assert.ok(launchEnv, 'open should have been called with sanitized env')
+    assert.equal(launchEnv.DSH_HOME, undefined)
+    assert.equal(launchEnv.DSH_DESKTOP_NEXT_HOME, undefined)
+    assert.equal(launchEnv.DSH_PROFILE, undefined)
+    assert.equal(launchEnv.ELECTRON_RUN_AS_NODE, undefined)
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    if (prevNext === undefined) delete process.env.DSH_DESKTOP_NEXT_HOME
+    else process.env.DSH_DESKTOP_NEXT_HOME = prevNext
+    if (prevProfile === undefined) delete process.env.DSH_PROFILE
+    else process.env.DSH_PROFILE = prevProfile
+    if (prevNode === undefined) delete process.env.ELECTRON_RUN_AS_NODE
+    else process.env.ELECTRON_RUN_AS_NODE = prevNode
     ctx.cleanup()
   }
 })
@@ -608,6 +774,142 @@ test('dev-smoke.mjs cdp mode honors matching inherited runtime lease while block
     } finally {
       lease.release()
     }
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('reclaim-stale-lease rejects invalid pid and naive expiresAt, release-lease is flock-serialized noop on mismatch', () => {
+  const ctx = makeScratch()
+  try {
+    const leasePath = devRuntimeLeasePath(ctx.devHome)
+    const claimPath = devRuntimeClaimPath(ctx.devHome)
+    mkdirSync(dirname(leasePath), { recursive: true })
+    const replacement = JSON.stringify({
+      schemaVersion: 1,
+      leaseId: 'new-lease-id',
+      owner: 'new-owner',
+      operation: 'sync',
+      pid: process.pid,
+      acquiredAt: '2026-12-31T08:00:00.000Z',
+      expiresAt: '2099-12-31T00:00:00.000Z',
+    })
+    const statOf = (p) => spawnSync('python3', ['-c', 'import os,sys; s=os.stat(sys.argv[1]); print(s.st_dev, s.st_ino)', p], { encoding: 'utf8' }).stdout.trim().split(' ')
+
+    for (const bad of [
+      { pid: 'not-an-int', expiresAt: '2099-12-31T00:00:00.000Z' },
+      { pid: 0, expiresAt: '2099-12-31T00:00:00.000Z' },
+      { pid: true, expiresAt: '2099-12-31T00:00:00.000Z' },
+      { pid: process.pid, expiresAt: '2026-12-31T08:15:00' },
+      { pid: process.pid, expiresAt: '2026-12-31' },
+    ]) {
+      const content = JSON.stringify({
+        schemaVersion: 1,
+        leaseId: 'target-lease',
+        owner: 'old-owner',
+        operation: 'sync',
+        pid: bad.pid,
+        acquiredAt: '2026-12-31T07:50:00.000Z',
+        expiresAt: bad.expiresAt,
+      })
+      writeFileSync(leasePath, content)
+      const [dev, ino] = statOf(leasePath)
+      const res = spawnSync('python3', [
+        profileLockScript,
+        'reclaim-stale-lease',
+        claimPath,
+        leasePath,
+        'target-lease',
+        dev,
+        ino,
+        String(Date.parse('2026-12-31T08:00:00Z')),
+      ], { input: replacement, encoding: 'utf8' })
+      assert.equal(res.status, 0, res.stderr)
+      assert.equal(JSON.parse(res.stdout.trim()).status, 'invalid-lease', JSON.stringify(bad))
+      assert.equal(readFileSync(leasePath, 'utf8'), content, 'invalid lease must not be overwritten')
+    }
+
+    // release-lease must be a noop if another active lease replaced the expected leaseId.
+    writeFileSync(leasePath, replacement)
+    const noopRes = spawnSync('python3', [profileLockScript, 'release-lease', claimPath, leasePath, 'old-lease-id'], { encoding: 'utf8' })
+    assert.equal(noopRes.status, 0, noopRes.stderr)
+    assert.equal(JSON.parse(noopRes.stdout.trim()).status, 'noop')
+    assert.equal(JSON.parse(readFileSync(leasePath, 'utf8')).leaseId, 'new-lease-id')
+
+    const okRes = spawnSync('python3', [profileLockScript, 'release-lease', claimPath, leasePath, 'new-lease-id'], { encoding: 'utf8' })
+    assert.equal(okRes.status, 0, okRes.stderr)
+    assert.equal(JSON.parse(okRes.stdout.trim()).status, 'released')
+    assert.equal(existsSync(leasePath), false)
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('flock-hold separates exit 11 BUSY from exit 3 unsafe/validation errors and sync-to-app preserves env wait at Level 3', async () => {
+  const ctx = makeScratch()
+  try {
+    const lockPath = join(ctx.root, 'test.lock')
+    const symlinkPath = join(ctx.root, 'sym.lock')
+    writeFileSync(lockPath, '')
+    symlinkSync(lockPath, symlinkPath)
+
+    const symRes = spawnSync('python3', [profileLockScript, 'flock-hold', '--wait', '0', symlinkPath], { encoding: 'utf8' })
+    assert.equal(symRes.status, 3)
+
+    const nlRes = spawnSync('python3', [profileLockScript, 'flock-hold', '--wait', '5\n', lockPath], { encoding: 'utf8' })
+    assert.equal(nlRes.status, 3)
+
+    const holder = spawn('python3', [profileLockScript, 'flock-hold', '--wait', '5', lockPath], { stdio: ['pipe', 'pipe', 'pipe'] })
+    await new Promise((resolveLocked, rejectLocked) => {
+      let buf = ''
+      holder.stdout.on('data', (chunk) => {
+        buf += chunk.toString('utf8')
+        if (buf.includes('LOCKED')) resolveLocked()
+      })
+      holder.once('exit', (code) => rejectLocked(new Error(`flock-hold exited early: ${String(code)}`)))
+    })
+    try {
+      const busyRes = spawnSync('python3', [profileLockScript, 'flock-hold', '--non-blocking', lockPath], { encoding: 'utf8' })
+      assert.equal(busyRes.status, 11)
+      assert.equal(busyRes.stderr.trim(), 'BUSY')
+    } finally {
+      holder.stdin.end()
+      await new Promise((resolveExit) => (holder.exitCode !== null ? resolveExit() : holder.once('exit', resolveExit)))
+    }
+
+    // P1-4: OMNIMUX_LOCK_WAIT_SECONDS without --wait must still wait out a short Level 3 .materialize.lock.
+    const profileDir = join(ctx.devHome, 'profiles', 'omnimux')
+    mkdirSync(profileDir, { recursive: true })
+    const matHolder = spawn('python3', [
+      profileLockScript,
+      'lock',
+      profileDir,
+      '--',
+      process.execPath,
+      '-e',
+      'setTimeout(() => process.exit(0), 450)',
+    ], { stdio: 'ignore' })
+    const waitBusyDeadline = Date.now() + 3000
+    while (Date.now() < waitBusyDeadline) {
+      if (probeProfileMaterializeLock({ devHome: ctx.devHome, profileDir }).busy) break
+      await new Promise((r) => setTimeout(r, 30))
+    }
+    const fakeBin = join(ctx.root, 'fake-git-bin')
+    mkdirSync(fakeBin, { recursive: true })
+    writeFileSync(join(fakeBin, 'git'), '#!/bin/sh\nexit 1\n', { mode: 0o700 })
+    const syncScript = join(scriptsDir, 'sync-to-app.sh')
+    const started = Date.now()
+    const syncRun = spawnSync('bash', [syncScript, '--isolated', '--dev'], {
+      env: { ...process.env, HOME: ctx.root, PATH: `${fakeBin}:${process.env.PATH || '/usr/bin:/bin'}`, OMNIMUX_LOCK_WAIT_SECONDS: '3' },
+      encoding: 'utf8',
+      timeout: 15_000,
+    })
+    const elapsed = Date.now() - started
+    if (matHolder.exitCode === null && matHolder.signalCode === null) {
+      await new Promise((resolveExit) => matHolder.once('exit', resolveExit))
+    }
+    assert.ok(elapsed >= 350, `expected Level 3 wait via OMNIMUX_LOCK_WAIT_SECONDS (elapsed=${elapsed}ms, stderr=${syncRun.stderr})`)
+    assert.equal(syncRun.status, 1, `should clear Level 3 lock and stop at fake git exit 1 (got ${syncRun.status}): ${syncRun.stderr}`)
   } finally {
     ctx.cleanup()
   }

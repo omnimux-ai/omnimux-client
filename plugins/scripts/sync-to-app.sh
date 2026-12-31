@@ -282,8 +282,10 @@ if [ "$ISOLATED_REQUESTED" -eq 1 ]; then
     done
   fi
   ISO_LOCK_WAIT_ARGS=()
+  ISO_LEASE_WAIT_ARGS=(--no-wait)
   if node -e 'const v = Number(process.argv[1]); process.exit(Number.isFinite(v) && v > 0 ? 0 : 1)' "$LOCK_WAIT_SECONDS" 2>/dev/null; then
     ISO_LOCK_WAIT_ARGS=(--wait "$LOCK_WAIT_SECONDS")
+    ISO_LEASE_WAIT_ARGS=(--wait "$LOCK_WAIT_SECONDS")
   fi
   if [ -f "$SCRIPT_ROOT/dev-runtime-lease.mjs" ]; then
     _iso_is_dev_home() {
@@ -312,7 +314,10 @@ EOF
         if [ -n "${OMNIMUX_DEV_RUNTIME_LEASE_ID:-}" ] && node "$SCRIPT_ROOT/dev-runtime-lease.mjs" --verify-inherited "$OMNIMUX_DEV_RUNTIME_LEASE_ID" --home "$HOME/.omnimux-dev" >/dev/null 2>&1; then
           break
         fi
-        exec env -u OMNIMUX_DEV_RUNTIME_LEASE_ID node "$SCRIPT_ROOT/dev-runtime-lease.mjs" --exec --operation sync --owner sync-to-app-isolated --home "$HOME/.omnimux-dev" ${ISO_LOCK_WAIT_ARGS[@]+"${ISO_LOCK_WAIT_ARGS[@]}"} -- bash "$0" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
+        if [ "${#ISO_LOCK_WAIT_ARGS[@]}" -gt 0 ]; then
+          exec env -u OMNIMUX_DEV_RUNTIME_LEASE_ID OMNIMUX_LOCK_WAIT_SECONDS="$LOCK_WAIT_SECONDS" node "$SCRIPT_ROOT/dev-runtime-lease.mjs" --exec --operation sync --owner sync-to-app-isolated --home "$HOME/.omnimux-dev" --wait "$LOCK_WAIT_SECONDS" -- bash "$0" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
+        fi
+        exec env -u OMNIMUX_DEV_RUNTIME_LEASE_ID -u OMNIMUX_LOCK_WAIT_SECONDS node "$SCRIPT_ROOT/dev-runtime-lease.mjs" --exec --operation sync --owner sync-to-app-isolated --home "$HOME/.omnimux-dev" --no-wait -- bash "$0" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
       fi
     done
   fi
@@ -604,8 +609,10 @@ for home_dir in "${TARGET_HOMES[@]}"; do
 done
 
 LOCK_WAIT_ARGS=()
+LEASE_WAIT_ARGS=(--no-wait)
 if node -e 'const v = Number(process.argv[1]); process.exit(Number.isFinite(v) && v > 0 ? 0 : 1)' "$LOCK_WAIT_SECONDS" 2>/dev/null; then
   LOCK_WAIT_ARGS=(--wait "$LOCK_WAIT_SECONDS")
+  LEASE_WAIT_ARGS=(--wait "$LOCK_WAIT_SECONDS")
 fi
 if [ -f "$SCRIPT_ROOT/dev-runtime-lease.mjs" ]; then
   _sync_is_dev_home() {
@@ -634,7 +641,10 @@ EOF
       if [ -n "${OMNIMUX_DEV_RUNTIME_LEASE_ID:-}" ] && node "$SCRIPT_ROOT/dev-runtime-lease.mjs" --verify-inherited "$OMNIMUX_DEV_RUNTIME_LEASE_ID" --home "$HOME/.omnimux-dev" >/dev/null 2>&1; then
         break
       fi
-      exec env -u OMNIMUX_DEV_RUNTIME_LEASE_ID node "$SCRIPT_ROOT/dev-runtime-lease.mjs" --exec --operation sync --owner sync-to-app --home "$HOME/.omnimux-dev" ${LOCK_WAIT_ARGS[@]+"${LOCK_WAIT_ARGS[@]}"} -- bash "$0" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
+      if [ "${#LOCK_WAIT_ARGS[@]}" -gt 0 ]; then
+        exec env -u OMNIMUX_DEV_RUNTIME_LEASE_ID OMNIMUX_LOCK_WAIT_SECONDS="$LOCK_WAIT_SECONDS" node "$SCRIPT_ROOT/dev-runtime-lease.mjs" --exec --operation sync --owner sync-to-app --home "$HOME/.omnimux-dev" --wait "$LOCK_WAIT_SECONDS" -- bash "$0" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
+      fi
+      exec env -u OMNIMUX_DEV_RUNTIME_LEASE_ID -u OMNIMUX_LOCK_WAIT_SECONDS node "$SCRIPT_ROOT/dev-runtime-lease.mjs" --exec --operation sync --owner sync-to-app --home "$HOME/.omnimux-dev" --no-wait -- bash "$0" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
     fi
   done
 fi
@@ -829,6 +839,8 @@ if (!rel || rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(r
     echo "❌ 权威 dsh-ui-kit 不完整：需要 package.json 与 lib/index.js。" >&2
     return 1
   fi
+  # Refresh key file timestamps because rsync -a preserves older source mtimes.
+  touch "$temporary/package.json" "$temporary/lib/index.js"
 
   if [ -e "$managed_kit" ] || [ -L "$managed_kit" ]; then
     backup="$parent/.dsh-ui-kit.previous.$$"

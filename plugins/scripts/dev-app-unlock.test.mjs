@@ -95,3 +95,42 @@ test('unlockDevApp blocks when runtime lease is busy and releases its own lease 
     rmSync(scratch, { recursive: true, force: true });
   }
 });
+
+test('unlockDevApp strips DSH_* overrides alongside ELECTRON_RUN_AS_NODE', async () => {
+  const prevHome = process.env.DSH_HOME;
+  const prevNext = process.env.DSH_DESKTOP_NEXT_HOME;
+  const prevProfile = process.env.DSH_PROFILE;
+  const prevNode = process.env.ELECTRON_RUN_AS_NODE;
+  const prevPath = process.env.PATH;
+  process.env.DSH_HOME = '/wrong/dsh';
+  process.env.DSH_DESKTOP_NEXT_HOME = '/wrong/next';
+  process.env.DSH_PROFILE = 'prod';
+  process.env.ELECTRON_RUN_AS_NODE = '1';
+  process.env.PATH = '';
+  try {
+    const launches = [];
+    const spawn = (command, args, options) => {
+      launches.push({ command, args, options });
+      return { status: 0 };
+    };
+    const result = await unlockDevApp(59999, { spawn, probe: notRunning, devHome: UNLOCKED_DEV_HOME });
+    assert.equal(result.ok, true);
+    assert.equal(launches.length, 1);
+    const env = launches.at(0).options.env;
+    assert.equal(env.DSH_HOME, undefined);
+    assert.equal(env.DSH_DESKTOP_NEXT_HOME, undefined);
+    assert.equal(env.DSH_PROFILE, undefined);
+    assert.equal(env.ELECTRON_RUN_AS_NODE, undefined);
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = prevHome;
+    if (prevNext === undefined) delete process.env.DSH_DESKTOP_NEXT_HOME;
+    else process.env.DSH_DESKTOP_NEXT_HOME = prevNext;
+    if (prevProfile === undefined) delete process.env.DSH_PROFILE;
+    else process.env.DSH_PROFILE = prevProfile;
+    if (prevNode === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
+    else process.env.ELECTRON_RUN_AS_NODE = prevNode;
+    if (prevPath === undefined) delete process.env.PATH;
+    else process.env.PATH = prevPath;
+  }
+});

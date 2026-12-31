@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -226,6 +226,32 @@ test('dev-sync-queue isolates Prod, validates plugin names, and strips dangerous
     assert.equal(customInv.ok, true)
     assert.ok(customInv.args.includes(`--target=${customHome}`))
     assert.equal(customInv.env[RUNTIME_LEASE_ENV_VAR], undefined)
+
+    const noWaitInv = buildIsolatedSyncInvocation({
+      devHome: ctx.devHome,
+      env: { ...dirtyEnv, OMNIMUX_LOCK_WAIT_SECONDS: '300' },
+      waitMs: 0,
+    })
+    assert.equal(noWaitInv.ok, true)
+    assert.equal(noWaitInv.args.includes('--no-wait'), true)
+    assert.equal(noWaitInv.args.includes('--wait'), false)
+    assert.equal(noWaitInv.args.includes('900'), false)
+    assert.equal(noWaitInv.env.OMNIMUX_LOCK_WAIT_SECONDS, undefined)
+
+    const customRestartRes = await runCoalescedDevSync({
+      devHome: customHome,
+      env: { HOME: ctx.root },
+      repoRoot: ctx.root,
+      plugins: ['omnimux'],
+      debounceMs: 0,
+      resolveTargetSha: async () => SHA_1,
+      checkSyncCoverage: () => ({ covered: false }),
+      inspectUpgradeLock: () => ({ busy: false }),
+      inspectMaterializeLock: () => ({ busy: false }),
+      runIsolatedSync: async () => ({ ok: true, syncAction: 'materialized' }),
+    })
+    assert.equal(customRestartRes.ok, true)
+    assert.equal(customRestartRes.restartStatus, 'skipped-custom-home')
   } finally {
     ctx.cleanup()
   }
@@ -276,37 +302,68 @@ test('dev-sync-queue fails claimed entries when resolveTargetSha throws and canc
   }
 })
 
-test('dev-sync-queue never steals a live-PID sync-queue.lock even when older than 10s', async () => {
+test('dev-sync-queue fails closed on symlinked sync-queue.lock without unlinking', async () => {
   const ctx = makeScratch()
   try {
     const lockPath = devSyncQueueLockPath(ctx.devHome)
+    const decoy = join(ctx.root, 'decoy.lock')
     mkdirSync(dirname(lockPath), { recursive: true })
-    writeFileSync(lockPath, `${JSON.stringify({ pid: process.pid, token: 'live-q-token', at: Date.now() - 60_000 })}\n`)
-    const past = new Date(Date.now() - 60_000)
-    utimesSync(lockPath, past, past)
+    writeFileSync(decoy, 'decoy')
+    symlinkSync(decoy, lockPath)
 
-    let fakeNow = 1_000_000
-    const origNow = Date.now
-    Date.now = () => {
-      fakeNow += 6_000
-      return fakeNow
-    }
-    try {
-      await assert.rejects(
-        () => runCoalescedDevSync({
-          devHome: ctx.devHome,
-          repoRoot: ctx.root,
-          plugins: ['omnimux'],
-          resolveTargetSha: async () => SHA_1,
-          sleep: async () => {},
-          isAlive: (pid) => pid === process.pid,
-        }),
-        /获取同步队列锁超时/,
-      )
-    } finally {
-      Date.now = origNow
-    }
-    assert.equal(JSON.parse(readFileSync(lockPath, 'utf8')).token, 'live-q-token')
+    await assert.rejects(
+      () => runCoalescedDevSync({
+        devHome: ctx.devHome,
+        repoRoot: ctx.root,
+        plugins: ['omnimux'],
+        resolveTargetSha: async () => SHA_1,
+      }),
+      /同步队列锁文件状态不安全/,
+    )
+    assert.equal(readFileSync(decoy, 'utf8'), 'decoy')
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('dev-sync-queue marks poisoned queue entry failed instead of leaving it running', async () => {
+  const ctx = makeScratch()
+  try {
+    const queuePath = devSyncQueuePath(ctx.devHome)
+    mkdirSync(dirname(queuePath), { recursive: true })
+    writeFileSync(queuePath, `${JSON.stringify({
+      schemaVersion: 1,
+      entries: [
+        {
+          id: 'poisoned-1',
+          requestedSha: SHA_1,
+          plugins: ['--prod'],
+          fullScope: false,
+          force: false,
+          noRestart: true,
+          requester: 'tampered',
+          pid: 9999998,
+          enqueuedAt: new Date(Date.now() - 10_000).toISOString(),
+          status: 'pending',
+        },
+      ],
+    }, null, 2)}\n`)
+
+    const res = await runCoalescedDevSync({
+      devHome: ctx.devHome,
+      repoRoot: ctx.root,
+      plugins: ['omnimux'],
+      debounceMs: 0,
+      noRestart: true,
+      resolveTargetSha: async () => SHA_1,
+      inspectUpgradeLock: () => ({ busy: false }),
+      inspectMaterializeLock: () => ({ busy: false }),
+      runIsolatedSync: async () => { throw new Error('must never invoke sync with poisoned plugin') },
+    })
+    assert.equal(res.ok, false)
+    assert.match(res.error, /无效插件名/)
+    const saved = JSON.parse(readFileSync(queuePath, 'utf8'))
+    assert.equal(saved.entries.find((e) => e.id === 'poisoned-1').status, 'failed')
   } finally {
     ctx.cleanup()
   }

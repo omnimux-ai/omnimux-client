@@ -22,7 +22,7 @@ import {
   restartDevApp,
   reloadDevApp,
 } from './reload-dev-app.mjs';
-import { launchApp } from './dev-launch-env.mjs';
+import { launchApp, sanitizedDesktopLaunchEnv } from './dev-launch-env.mjs';
 
 const CDP_PORT = Number(process.env.OMNIMUX_CDP_PORT || process.env.OMNIMUX_DEV_CDP_PORT || 9229);
 const CATALOG_CACHE_KEY = 'omnimux.canvas.catalog.cache';
@@ -197,7 +197,10 @@ export async function unlockDevApp(port = CDP_PORT, deps = {}) {
   }
   try {
     const probe = deps.probe ?? probeDevStatus;
-    const launch = () => launchApp('OmniMux Dev', deps.spawn ? { spawn: deps.spawn } : {});
+    const launch = () => launchApp('OmniMux Dev', {
+      ...(deps.spawn ? { spawn: deps.spawn } : {}),
+      env: sanitizedDesktopLaunchEnv(),
+    });
     console.log('== 启动 OmniMux Dev 深度更新一键解锁 ==');
 
     // 1. 探测状态
