@@ -1363,6 +1363,8 @@ test('inherited lock probe enforces dir_fd TOCTOU checks, rejects FIFO/symlink, 
       'def swap_open(path, flags, *args, **kwargs):',
       '    global did_swap',
       '    if path == ".materialize.lock" and kwargs.get("dir_fd") is not None and not did_swap:',
+      '        if hasattr(os, "O_NONBLOCK"):',
+      '            assert flags & os.O_NONBLOCK, f"missing probe O_NONBLOCK in {flags}"',
       '        did_swap = True',
       '        os.unlink(lock_path)',
       '        nfd = real_open(lock_path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)',
@@ -1398,6 +1400,15 @@ test('inherited lock probe enforces dir_fd TOCTOU checks, rejects FIFO/symlink, 
       'finally:',
       '    mod.os.fstat = real_fstat',
       '    os.close(lock_fd2)',
+      'unlocked_fd = real_open(lock_path, os.O_RDWR | os.O_NOFOLLOW)',
+      'try:',
+      '    try:',
+      '        mod._verify_inherited_lock(pathlib.Path(real_profile), unlocked_fd)',
+      '        raise AssertionError("expected unlocked forged FD ValueError")',
+      '    except ValueError as err:',
+      '        assert "inherited FD does not hold lock" in str(err), str(err)',
+      'finally:',
+      '    os.close(unlocked_fd)',
       'fallback_flags = []',
       'def rec_open(path, flags, *args, **kwargs):',
       '    if path == ".materialize.lock" and not (flags & os.O_EXCL):',
@@ -1441,10 +1452,14 @@ test('strict_json depth guard handles escaped backslashes, escaped quotes, and e
       })
     }
 
-    const escapedBackslashDeep = `{"a":"\\\\","b":${'['.repeat(65)}${']'.repeat(65)}}`
+    const escapedBackslashDeep = `{"a":"\\\\","b":${'['.repeat(64)}${']'.repeat(64)}}`
     const bsRes = runJson(escapedBackslashDeep)
     assert.equal(bsRes.status, 3, bsRes.stderr)
     assert.match(bsRes.stderr, /nesting depth/)
+
+    const escapedBackslashOk64 = `{"a":"\\\\","b":${'['.repeat(63)}${']'.repeat(63)}}`
+    const bsOkRes = runJson(escapedBackslashOk64)
+    assert.equal(bsOkRes.status, 0, bsOkRes.stderr)
 
     const escapedQuoteBrackets = `{"a":"\\"${'['.repeat(100)}${']'.repeat(100)}"}`
     const qRes = runJson(escapedQuoteBrackets)
