@@ -114,6 +114,33 @@ describe('video_analyze', () => {
     )
   })
 
+  it('preserves headless-skill-timeout code, upstreamCode, and stage/model remediation', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'omnimux-video-timeout-'))
+    try {
+      const video = tinyMp4(dir)
+      const timeoutMessage = 'Headless skill "video-analyze" timed out after 300000ms during executing (model: gemini-4-carbon). Try a faster model, shorter clip, or video_forensics/video_survey.'
+      await assert.rejects(
+        () => executeVideoAnalyze({
+          video,
+          model: 'gemini-4-carbon',
+          understand: UNDERSTAND,
+          headlessSkill: fakeHeadless(async () => {
+            throw Object.assign(new Error(timeoutMessage), {
+              code: 'headless-skill-timeout',
+              details: { skillName: 'video-analyze', modality: 'video', stage: 'executing', model: 'gemini-4-carbon', timeoutMs: 300_000 },
+            })
+          }),
+        }),
+        (error) => error instanceof VideoError
+          && error.code === 'headless-skill-timeout'
+          && error.upstreamCode === 'headless-skill-timeout'
+          && error.message === timeoutMessage,
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('maps hub video-unsupported to video-understand-unsupported', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'omnimux-video-a2-'))
     try {

@@ -10,8 +10,51 @@ import { inferModality } from './queue.js'
 import { prepareHeadlessTransport } from './transport.js'
 
 export const DEFAULT_TIMEOUT_MS = 120_000
+export const DEFAULT_VIDEO_TIMEOUT_MS = 300_000
+export const DEFAULT_MEDIA_PREP_TIMEOUT_MS = 180_000
 export const MAX_REPAIR_ATTEMPTS = 1
 const DEFAULT_MAX_TOKENS = 4096
+
+/**
+ * Default completion timeout by inferred modality.
+ * Video calls routinely upload multi-MB inline clips and run reasoning models,
+ * so they get a 5-minute budget aligned with Node's default headersTimeout and
+ * other heavy video capabilities, while text and image keep 2 minutes.
+ *
+ * @param {'text' | 'image' | 'video'} modality
+ * @returns {number}
+ */
+export function resolveDefaultTimeoutMs(modality) {
+  if (modality === 'video') return DEFAULT_VIDEO_TIMEOUT_MS
+  return DEFAULT_TIMEOUT_MS
+}
+
+function createTimeoutError({ skillName, modality, stage, timeoutMs, model }) {
+  const modelSuffix = model ? ` (model: ${model})` : ''
+  let hint
+  if (stage === 'preparing-media') {
+    hint = 'Trim the clip or check FFmpeg speed.'
+  } else if (stage === 'repairing-schema') {
+    hint = 'Retry or switch to a faster model.'
+  } else if (modality === 'video') {
+    hint = 'Try a faster model, shorter clip, or video_forensics/video_survey.'
+  } else {
+    hint = 'Retry or switch to a faster model.'
+  }
+  return new OmnimuxError(
+    'headless-skill-timeout',
+    `Headless skill "${skillName}" timed out after ${timeoutMs}ms during ${stage}${modelSuffix}. ${hint}`,
+    {
+      details: {
+        skillName,
+        modality,
+        stage,
+        timeoutMs,
+        ...(model ? { model } : {}),
+      },
+    },
+  )
+}
 
 function normalizeSkillName(raw) {
   const name = typeof raw === 'string' ? raw.trim() : ''
@@ -109,9 +152,14 @@ export async function executeHeadlessSkill(deps, request) {
   assertValidOutputSchema(request.outputSchema)
   const modality = inferModality(request)
   const maxRepairAttempts = normalizeMaxRepair(request.maxRepairAttempts)
-  const timeoutMs = typeof request.timeoutMs === 'number' && Number.isFinite(request.timeoutMs) && request.timeoutMs > 0
+  const hasExplicitRequestTimeout = typeof request.timeoutMs === 'number' && Number.isFinite(request.timeoutMs) && request.timeoutMs > 0
+  const hasConfiguredDefault = typeof deps.defaultTimeoutMs === 'number' && Number.isFinite(deps.defaultTimeoutMs) && deps.defaultTimeoutMs > 0
+  const timeoutMs = hasExplicitRequestTimeout
     ? request.timeoutMs
-    : (deps.defaultTimeoutMs || DEFAULT_TIMEOUT_MS)
+    : (hasConfiguredDefault ? deps.defaultTimeoutMs : resolveDefaultTimeoutMs(modality))
+  // Without an explicit cap, isolate video skill lookup / FFmpeg compression
+  // from the inference budget so large-file transcoding cannot starve the LLM.
+  const separatePrepBudget = !hasExplicitRequestTimeout && !hasConfiguredDefault && modality === 'video'
   const maxTokens = typeof request.maxTokens === 'number' && Number.isFinite(request.maxTokens) && request.maxTokens > 0
     ? request.maxTokens
     : DEFAULT_MAX_TOKENS
@@ -134,11 +182,23 @@ export async function executeHeadlessSkill(deps, request) {
       signal: request.signal,
     },
     async ({ jobId, signal, update }) => {
-      const timed = createTimedSignal(signal, timeoutMs)
+      let prepTimed = separatePrepBudget ? createTimedSignal(signal, DEFAULT_MEDIA_PREP_TIMEOUT_MS) : null
+      let execTimed = separatePrepBudget ? null : createTimedSignal(signal, timeoutMs)
+      let activeTimed = prepTimed || execTimed
+      let activeTimeoutMs = prepTimed ? DEFAULT_MEDIA_PREP_TIMEOUT_MS : timeoutMs
+      let currentStage = 'resolving-skill'
+      let resolvedModel = typeof request.model === 'string' ? request.model.trim() : ''
+      const makeTimeoutError = () => createTimeoutError({
+        skillName,
+        modality,
+        stage: currentStage,
+        timeoutMs: activeTimeoutMs,
+        model: resolvedModel,
+      })
       let transport
       try {
-        update({ stage: 'resolving-skill' })
-        const skill = await deps.skills.get(skillName, { cwd: request.cwd, signal: timed.signal })
+        update({ stage: currentStage })
+        const skill = await deps.skills.get(skillName, { cwd: request.cwd, signal: activeTimed.signal })
         if (!skill || typeof skill.content !== 'string' || !skill.content.trim()) {
           throw new OmnimuxError('headless-skill-not-found', `Skill "${skillName}" was not found or has empty content`)
         }
@@ -149,10 +209,26 @@ export async function executeHeadlessSkill(deps, request) {
         const videoProcess = typeof deps.videoProcess === 'function' ? deps.videoProcess() : deps.videoProcess
         transport = await prepareHeadlessTransport(
           { system: systemPrompt, prompt: structuredPrompt, references: Array.isArray(request.references) ? request.references : undefined },
-          { videoProcess, signal: timed.signal, onPreparing: () => update({ stage: 'preparing-media' }) },
+          {
+            videoProcess,
+            signal: activeTimed.signal,
+            onPreparing: () => {
+              currentStage = 'preparing-media'
+              update({ stage: currentStage })
+            },
+          },
         )
 
-        update({ stage: 'executing' })
+        if (prepTimed) {
+          prepTimed.cleanup()
+          prepTimed = null
+          execTimed = createTimedSignal(signal, timeoutMs)
+          activeTimed = execTimed
+          activeTimeoutMs = timeoutMs
+        }
+
+        currentStage = 'executing'
+        update({ stage: currentStage })
         const initial = await runCompletion(deps.textComplete, {
           system: systemPrompt,
           prompt: structuredPrompt,
@@ -164,14 +240,16 @@ export async function executeHeadlessSkill(deps, request) {
           // route default, and only the mechanical stages below ask for less.
           ...(request.reasoning !== undefined ? { reasoning: request.reasoning } : {}),
           maxTokens,
-          signal: timed.signal,
-        }, timed)
+          signal: activeTimed.signal,
+        }, activeTimed, makeTimeoutError)
 
         const modelUsed = typeof initial?.model === 'string' ? initial.model : (request.model || '')
+        if (modelUsed) resolvedModel = modelUsed
         /** Effective level of the call whose text was accepted. */
         let reasoningEffort = typeof initial?.reasoningEffort === 'string' ? initial.reasoningEffort : null
+        currentStage = 'validating'
         update({
-          stage: 'validating',
+          stage: currentStage,
           ...(modelUsed ? { model: modelUsed } : {}),
           ...(reasoningEffort !== null ? { reasoningEffort } : {}),
         })
@@ -181,7 +259,8 @@ export async function executeHeadlessSkill(deps, request) {
         let repaired = false
 
         if (!validation.ok && maxRepairAttempts > 0) {
-          update({ status: 'repairing', stage: 'repairing-schema' })
+          currentStage = 'repairing-schema'
+          update({ status: 'repairing', stage: currentStage })
           const repairPrompt = buildRepairPrompt({
             rawOutput: rawText,
             errors: validation.errors,
@@ -199,8 +278,8 @@ export async function executeHeadlessSkill(deps, request) {
             ...(request.sessionId !== undefined ? { sessionId: request.sessionId } : {}),
             reasoning: 'minimal',
             maxTokens,
-            signal: timed.signal,
-          }, timed)
+            signal: activeTimed.signal,
+          }, activeTimed, makeTimeoutError)
           rawText = typeof fixed?.text === 'string' ? fixed.text : ''
           validation = parseAndValidate(rawText, request.outputSchema)
           repaired = validation.ok
@@ -241,25 +320,26 @@ export async function executeHeadlessSkill(deps, request) {
           ...(request.inputFingerprint ? { inputFingerprint: request.inputFingerprint } : {}),
         }
       } catch (error) {
-        if (timed.didTimeout()) {
-          throw new OmnimuxError('headless-skill-timeout', `Headless skill "${skillName}" timed out after ${timeoutMs}ms`)
+        if (activeTimed.didTimeout()) {
+          throw makeTimeoutError()
         }
         throw error
       } finally {
         try {
           await transport?.cleanup()
         } finally {
-          timed.cleanup()
+          prepTimed?.cleanup()
+          execTimed?.cleanup()
         }
       }
     },
   )
 }
 
-async function runCompletion(textComplete, req, timed) {
+async function runCompletion(textComplete, req, timed, makeTimeoutError) {
   const response = await textComplete.execute(req)
   if (timed.didTimeout()) {
-    throw new OmnimuxError('headless-skill-timeout', 'Headless skill timed out')
+    throw makeTimeoutError()
   }
   if (!response || response.mode !== 'live' || typeof response.text !== 'string' || !response.text.trim()) {
     throw new OmnimuxError('headless-skill-empty-response', 'Model returned an empty or non-live response')
