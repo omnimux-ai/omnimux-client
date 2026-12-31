@@ -387,10 +387,16 @@ test('Quick Prompts end-to-end client flow against real store and dispatcher', a
     assert.equal(triggerSvg.getAttribute('viewBox'), '0 0 24 24')
     assert.equal(triggerSvg.getAttribute('width'), '16')
     assert.equal(triggerSvg.getAttribute('height'), '16')
+    assert.equal(triggerSvg.getAttribute('fill'), 'none')
+    assert.equal(triggerSvg.getAttribute('stroke'), 'currentColor')
+    assert.equal(triggerSvg.getAttribute('stroke-width'), '1.5')
+    assert.equal(triggerSvg.getAttribute('stroke-linecap'), 'round')
+    assert.equal(triggerSvg.getAttribute('stroke-linejoin'), 'round')
     assert.equal(triggerSvg.getAttribute('aria-hidden'), 'true')
     assert.equal(triggerSvg.querySelectorAll('path').length, 4)
     assert.equal(triggerSvg.hasAttribute('id'), false)
-    assert.equal((triggerSvg.getAttribute('class') || '').includes('libtv'), false)
+    assert.equal(triggerSvg.hasAttribute('class'), false)
+    assert.equal(triggerSvg.querySelector('[id], [class]'), null)
     triggerBtn.getClientRects = () => []
     await act(async () => {
       win.document.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'p', code: 'KeyP', altKey: true, bubbles: true, cancelable: true }))

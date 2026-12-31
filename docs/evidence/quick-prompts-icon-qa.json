@@ -1,6 +1,6 @@
 {
   "task": "quick-prompts-icon",
-  "verifiedAt": "2026-12-31T04:22:00Z",
+  "verifiedAt": "2026-12-31T04:29:00Z",
   "harness": "isolated loopback http server mounting QuickPromptsTrigger, QuickPromptsFloatRow, and zoomed 16px/64px comparisons with HOST_TOKENS_CSS in ego-browser",
   "viewports": [
     { "width": 1280, "height": 800, "theme": "dark", "overflowX": false },
@@ -14,8 +14,11 @@
       "height": "16",
       "pathCount": 4,
       "hasId": false,
-      "className": "",
-      "ariaHidden": "true"
+      "hasClass": false,
+      "ariaHidden": "true",
+      "shaftAngleDeg": 45,
+      "shaftWidth": 3.111,
+      "flarePercent": 0
     },
     "darkAndLightVisualClarity": {
       "passed": true,
