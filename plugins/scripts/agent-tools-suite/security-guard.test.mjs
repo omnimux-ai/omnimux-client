@@ -185,6 +185,21 @@ describe('agent-tools-suite security-guard', () => {
       { confirmPolicy: 'required' },
     )
     assert.equal(jsonOk.ok, false)
+
+    const jsonMalformed = await testToolSecurity(
+      {
+        name: 'demo_json_malformed',
+        _source: 'dynamic',
+        parameters: {
+          type: 'object',
+          properties: { id: { type: 'string' }, confirm: { type: 'boolean' } },
+          required: ['id', 'confirm'],
+        },
+        execute: async () => '{not-json',
+      },
+      { confirmPolicy: 'required' },
+    )
+    assert.equal(jsonMalformed.ok, false)
   })
 
   it('forwards _securitySessionId and options.sessionId to the probe agent context', async () => {
