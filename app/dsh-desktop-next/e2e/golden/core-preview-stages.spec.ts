@@ -80,9 +80,23 @@ async function assertProjects(page: Page): Promise<void> {
 
 async function assertAssetsAndProducts(page: Page): Promise<void> {
   const stage = page.locator('.omnimux-assets-stage')
+  // First-run prompt initialization writes managed folders asynchronously.
+  await hostJson(page, '/omnimux/assets/quick-prompts')
   const body = await readStage(page, '/omnimux/assets/state',
     () => rail(page, 'assets').click({ timeout: WAIT_MS }))
-  expect(body).toMatchObject({ unchanged: false, assets: [], mappings: [] })
+  expect(body).toMatchObject({ unchanged: false, mappings: [] })
+  const folders = [['通用', '常用提示词'], ['研发', '提示词 研发'], ['排查', '提示词 排查']] as const
+  expect(body.assets).toHaveLength(folders.length)
+  for (const [group, name] of folders) {
+    expect(body.assets).toContainEqual(expect.objectContaining({
+      name, type: 'knowledge', tags: ['quick-prompts', group],
+      source: `quick-prompts:group:${encodeURIComponent(group)}`,
+      files: [expect.objectContaining({ kind: 'directory' })],
+    }))
+    await stage.locator('[data-asset-id][data-type="knowledge"]').getByText(name, { exact: true })
+      .waitFor({ state: 'visible', timeout: WAIT_MS })
+  }
+  await stage.getByRole('button', { name: /^(?:场景|Scenes)$/u }).click({ timeout: WAIT_MS })
   await stage.locator('.omnimux-assets-empty').waitFor({ state: 'visible', timeout: WAIT_MS })
   expect(await stage.locator('.omnimux-assets-error').count()).toBe(0)
 

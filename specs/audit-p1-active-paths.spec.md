@@ -63,6 +63,9 @@
 - `plugins/plugins/omnimux-inspiration/src/explore/trending/trending.test.js` :: `trending: 复刻接管契约（搬迁原生输入框 / 只预填不代发）`
   - 理由：旧源码断言要求挂载不可见的独立趋势组件和专用回调。
   - 新期望与证据：绑定统一可见入口，拒绝旧挂载，保留草稿、吸底及不得自动发送的约束。
+- `app/dsh-desktop-next/e2e/golden/core-preview-stages.spec.ts` :: `opens core preview stages from the signed-in desktop and reads their local Host state`
+  - 理由：桌面首次启动已初始化常用提示词。原验收要求全库为空，实际返回三个托管文件夹，阻断后续灵感与剪辑验收。
+  - 新期望与证据：核对三个默认文件夹的来源、分类、目录类型和可见卡片，不允许额外资产。切到未初始化内容的场景分类验空态，仍验证映射、错误态与产品库。
 
 ## 回归验证
 
