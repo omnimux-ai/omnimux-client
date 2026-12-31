@@ -106,6 +106,7 @@ import { STT_NODE_ORIGIN } from '../../utils/planSpeechToTextDownstream.ts';
 import { readNodeExecutionProgress } from '../intermediateFrame.ts';
 import { captureVideoFrame, convertVideoToDepth, extractAudioFromVideo, extractVideoFromUrl } from '../../../bridge/apiClient.ts';
 import { planSelectAndPatchNode } from '../../utils/planSelectAndPatchNode';
+import { panViewportForTool, type RevealToolTarget } from '../../utils/runToolViewportPan.ts';
 import { useExecutionStore } from '../../../store/executionStore';
 import { useCanvasStore, useIsMultiSelected } from '../../../store/canvasStore';
 import { useTextStageStore } from '../../../store/textStageStore';
@@ -334,7 +335,58 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     activeDropUploadsRef.current.clear();
   }, [resolvedWorkspaceId]);
 
-  const { setNodes } = useReactFlow();
+  const { setNodes, getViewport, setViewport } = useReactFlow();
+  const handleRevealNodeForTool = useCallback((target: RevealToolTarget) => {
+    panViewportForTool({
+      target,
+      nodes: useCanvasStore.getState().nodes as never[],
+      getViewport,
+      setViewport,
+    });
+  }, [getViewport, setViewport]);
+  const revPromptRevealRaf1Ref = useRef<number | null>(null);
+  const revPromptRevealRaf2Ref = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (typeof cancelAnimationFrame !== 'function') return;
+    if (revPromptRevealRaf1Ref.current !== null) cancelAnimationFrame(revPromptRevealRaf1Ref.current);
+    if (revPromptRevealRaf2Ref.current !== null) cancelAnimationFrame(revPromptRevealRaf2Ref.current);
+  }, []);
+  const handleReversePromptNodeCreated = useCallback((targetNodeId: string) => {
+    if (typeof requestAnimationFrame !== 'function') return;
+    if (typeof cancelAnimationFrame === 'function') {
+      if (revPromptRevealRaf1Ref.current !== null) cancelAnimationFrame(revPromptRevealRaf1Ref.current);
+      if (revPromptRevealRaf2Ref.current !== null) cancelAnimationFrame(revPromptRevealRaf2Ref.current);
+    }
+    revPromptRevealRaf1Ref.current = requestAnimationFrame(() => {
+      revPromptRevealRaf1Ref.current = null;
+      revPromptRevealRaf2Ref.current = requestAnimationFrame(() => {
+        revPromptRevealRaf2Ref.current = null;
+        handleRevealNodeForTool({ nodeId: targetNodeId, carrier: 'downstream', panelWidthPx: 570 });
+      });
+    });
+  }, [handleRevealNodeForTool]);
+
+  useEffect(() => {
+    if (!activeVideoInlineTool) return undefined;
+    if (typeof requestAnimationFrame !== 'function') return undefined;
+    let cancelled = false;
+    let raf2: number | null = null;
+    const raf1 = requestAnimationFrame(() => {
+      if (cancelled) return;
+      raf2 = requestAnimationFrame(() => {
+        raf2 = null;
+        if (cancelled) return;
+        handleRevealNodeForTool({ nodeId: id, carrier: 'inline' });
+      });
+    });
+    return () => {
+      cancelled = true;
+      if (typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(raf1);
+        if (raf2 !== null) cancelAnimationFrame(raf2);
+      }
+    };
+  }, [activeVideoInlineTool, handleRevealNodeForTool, id]);
 
   // #2255: busy is this node's own state, never the canvas's. Reading the
   // canvas-wide status here disabled every node's generate button while any
@@ -1507,6 +1559,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onReplace: handleReplaceMedia,
     saveFileAction: saveFilePillAction,
     chatAction: chatPillAction,
+    onRevealNodeForTool: handleRevealNodeForTool,
   });
 
   const isImageInlineMigrated = materialType === 'image' && isMigratedInlineImageToolMode(imageTools.mode);
@@ -2355,6 +2408,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             promptText={effectiveTextContent}
             sourceLabel={label}
             workspaceId={resolvedWorkspaceId}
+            onNodeCreated={handleReversePromptNodeCreated}
           />
           {textEditorEl}
         </div>

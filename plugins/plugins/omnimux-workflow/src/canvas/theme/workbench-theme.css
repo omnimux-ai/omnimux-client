@@ -441,6 +441,41 @@ body[data-ds-dark-theme] .wf-canvas-root {
   border-radius: 999px;
   box-shadow: var(--wb-dock-shadow);
   user-select: none;
+  transition: opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+/* Yield the bottom global dock while any node-local inline tool session is active.
+ * `.react-flow` carries an inline z-index stacking context, so it must be lifted
+ * above the yielded dock without exceeding top header (20/30), minimap (20), queue (22),
+ * drawers (35+), drop overlay (40), or comfy fullscreen (40 !important). */
+.wf-canvas-root:not(.wf-canvas-root--comfy-fullscreen)
+  .wf-canvas-editor:has(
+    [data-image-inline-top-bar],
+    [data-image-inline-bottom-panel],
+    [data-image-inline-overlay],
+    [data-video-inline-bar],
+    [data-video-inline-overlay]
+  )
+  .react-flow {
+  z-index: 15 !important;
+}
+
+.wf-canvas-root:not(.wf-canvas-root--comfy-fullscreen)
+  .wf-canvas-editor:has(
+    [data-image-inline-top-bar],
+    [data-image-inline-bottom-panel],
+    [data-image-inline-overlay],
+    [data-video-inline-bar],
+    [data-video-inline-overlay]
+  )
+  .wf-canvas-toolbar {
+  z-index: 5;
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    visibility 0s linear var(--omnimux-motion-dur-fast, 140ms);
 }
 
 .wf-canvas-toolbar__item {
@@ -661,6 +696,7 @@ body[data-ds-dark-theme] .wf-canvas-toolbar__item--primary-add:hover {
 
   .wf-canvas-header__button,
   .wf-canvas-root .react-flow__handle,
+  .wf-canvas-toolbar,
   .wf-canvas-toolbar__item,
   .wf-canvas-toolbar__mode-caret,
   .wf-canvas-toolbar__mode-option {

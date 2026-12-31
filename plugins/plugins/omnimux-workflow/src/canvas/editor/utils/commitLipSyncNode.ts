@@ -18,6 +18,7 @@ export interface CommitLipSyncNodeInput {
   validatedParams: Readonly<Record<string, string | number>>;
   noWorkspaceMessage: string;
   createFailedMessage: string;
+  onCreated?: (nodeId: string) => void;
 }
 
 function toSourceRef(
@@ -87,5 +88,6 @@ export function commitLipSyncNode(input: CommitLipSyncNodeInput): boolean {
 
   store.setNodes((nodes) => nodes.map((n) => ({ ...n, selected: n.id === plan.targetNodeId })));
   store.setSelectedElement('node', plan.targetNodeId);
+  input.onCreated?.(plan.targetNodeId);
   return true;
 }
