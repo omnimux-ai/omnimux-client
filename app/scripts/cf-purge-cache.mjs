@@ -145,6 +145,9 @@ export function releaseUrls(version, baseUrl = CDN_BASE_URL, options = {}) {
       'api/desktop/v2/beta.json.sig',
       'api/desktop/v2/next.json',
       'api/desktop/v2/next.json.sig',
+      'api/desktop/rollout-state/stable.json',
+      'api/desktop/rollout-state/beta.json',
+      'api/desktop/rollout-state/next.json',
       'plugins/dsh-index.json',
     )
   } else if (channel === 'stable') {
@@ -153,6 +156,7 @@ export function releaseUrls(version, baseUrl = CDN_BASE_URL, options = {}) {
       'api/desktop/version-stable.json',
       'api/desktop/v2/stable.json',
       'api/desktop/v2/stable.json.sig',
+      'api/desktop/rollout-state/stable.json',
       'plugins/dsh-index.json',
       ...snapshotPathsForChannel('stable', version),
     )
@@ -161,6 +165,7 @@ export function releaseUrls(version, baseUrl = CDN_BASE_URL, options = {}) {
       `api/desktop/version-${channel}.json`,
       `api/desktop/v2/${channel}.json`,
       `api/desktop/v2/${channel}.json.sig`,
+      `api/desktop/rollout-state/${channel}.json`,
       ...snapshotPathsForChannel(channel, version),
     )
   }

@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs'
 import { isAbsolute, resolve, relative, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { isTargetUIFile, inspectUICode } from './guard-ui-rules.mjs'
+import { isTargetUIFile, isCanvasUIFile, inspectUICode, inspectCanvasNativeSelect } from './guard-ui-rules.mjs'
 import { formatDenyReason } from './guard-ui-formatter.mjs'
 
 /**
@@ -64,7 +64,9 @@ export function handle(rawInput) {
   const fullPath = isAbsolute(rawFilePath) ? rawFilePath : resolve(cwd, rawFilePath)
 
   // 3. 范围判定与白黑名单过滤（1ms 内短路）
-  if (!isTargetUIFile(fullPath, repoRoot)) {
+  const isFullTarget = isTargetUIFile(fullPath, repoRoot)
+  const isCanvasSelectTarget = !isFullTarget && isCanvasUIFile(fullPath, repoRoot)
+  if (!isFullTarget && !isCanvasSelectTarget) {
     return {
       hookSpecificOutput: {
         hookEventName,
@@ -95,7 +97,9 @@ export function handle(rawInput) {
   }
 
   // 5. 规则审查
-  const violations = inspectUICode(codeToCheck, fullPath, lineOffset)
+  const violations = isCanvasSelectTarget
+    ? inspectCanvasNativeSelect(codeToCheck, fullPath, lineOffset)
+    : inspectUICode(codeToCheck, fullPath, lineOffset)
 
   // 6. 裁决输出
   if (violations.length === 0) {

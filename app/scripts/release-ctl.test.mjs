@@ -839,10 +839,15 @@ test('executePlan live lifecycle enforces single-use approvalHash replay protect
       env: mockEnv,
     })).ok, true)
     assert.deepEqual(mock.uploadLog.map(item => item.key), [
+      'api/desktop/rollout-state/stable.json',
       'api/desktop/v2/stable.json.sig',
       'api/desktop/v2/stable.json',
       'api/desktop/version-stable.json',
     ])
+    const haltedState = JSON.parse(mock.objects.get('api/desktop/rollout-state/stable.json').body.toString('utf8'))
+    assert.equal(haltedState.halted, true)
+    assert.equal(haltedState.rolledBackFrom, '2.0.45')
+    assert.equal(haltedState.rolledBackTo, '2.0.44')
     await assert.rejects(
       () => executePlan({
         planPath: stopPlan.planPath,

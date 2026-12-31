@@ -365,7 +365,10 @@ html body .omnimux-products-subscreen[data-window-drag-exclude] [role="button"],
 }
 
 /* 双端首屏截图卡片 */
-.omnimux-products-shot-grid { width: 100%; }
+.omnimux-products-shot-grid {
+  width: 100%;
+  align-items: stretch;
+}
 .omnimux-products-shot-cell {
   display: flex;
   flex-direction: column;
@@ -373,6 +376,8 @@ html body .omnimux-products-subscreen[data-window-drag-exclude] [role="button"],
   min-width: 0;
 }
 .omnimux-products-shot-cell.is-missing {
+  height: 100%;
+  box-sizing: border-box;
   justify-content: center;
   border: 1px dashed var(--dsw-alias-border-l4);
   border-radius: 8px;
@@ -380,6 +385,37 @@ html body .omnimux-products-subscreen[data-window-drag-exclude] [role="button"],
   min-height: 120px;
 }
 .omnimux-products-shot-card { cursor: pointer; }
+.omnimux-products-shot-stage {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.omnimux-products-shot-img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  object-position: center;
+  border-radius: 4px;
+  outline: 1px solid var(--dsw-alias-border-l1);
+  outline-offset: -1px;
+  transition: transform var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+.omnimux-products-shot-card:hover:not([aria-disabled="true"]) .omnimux-products-shot-img {
+  transform: scale(1.02);
+}
+@media (prefers-reduced-motion: reduce) {
+  .omnimux-products-shot-img { transition: none; }
+  .omnimux-products-shot-card:hover:not([aria-disabled="true"]) .omnimux-products-shot-img { transform: none; }
+}
 .omnimux-products-shot-hint {
   font-size: 12px;
   line-height: 16px;

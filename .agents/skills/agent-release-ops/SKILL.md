@@ -101,3 +101,27 @@ After explicit approval to publish or mutate live CDN state from `main` or
    `api/desktop/snapshots/<channel>/v<target>/`, verifies signature and artifact HEAD;
    supports `dry_run=true`):
    `mode=stop-bleed`, `channel=<beta|stable>`, `version=<good-ver>`, `expected_live_version=<bad-ver>`, `reason="<>=10 chars>"`
+
+## Automated Progressive Rollout (`r2-auto-rollout.yml`)
+
+After `r2-publish.yml` promotes a release to `stable` (default `10%`), the hourly
+`.github/workflows/r2-auto-rollout.yml` workflow evaluates safety gates and
+advances monotonically (`10 -> 30 -> 100`) without local machine dependency:
+
+- **Cadence & window**: `12h` soak at `10%`, `12h` soak at `30%` (measured from
+  `rollout.stageUpdatedAt`, falling back to `publishedAt`), promoting only inside
+  `09:00-22:00 Asia/Shanghai`.
+- **Shared lock**: Shares concurrency group `r2-live-stable` with manual
+  `r2-publish.yml` dispatches so promotions and rollbacks never race. Because
+  GitHub Actions retains at most 1 running and 1 pending run per group, if you
+  queue `stop-bleed` while a long `publish` is running, verify the pending
+  `stop-bleed` run is not evicted by the hourly `:15` cron trigger.
+- **Fail-closed brakes**:
+  - Manual pause: set repository variable `OMNIMUX_AUTO_ROLLOUT_PAUSED=true`.
+  - Blocker issues: open any GitHub issue labeled `release-blocker`.
+  - Rollback lock: `stop-bleed` writes `api/desktop/rollout-state/<channel>.json`
+    with `halted: true`; only a new full `publish` clears it.
+  - Integrity & smoke: verifies v1+v2 parity, Ed25519 signature, 3-platform HEAD
+    sizes, and authoritative `desktop-packaged-smoke.yml` (prefers
+    `release/v<ver>` or release tag commit over `main`).
+- **Dry-run preview**: `gh workflow run r2-auto-rollout.yml --ref main -f dry_run=true`.

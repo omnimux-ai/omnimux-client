@@ -19,6 +19,7 @@ import {
 import { useT } from '../../../../../i18n';
 import { stopToolbarNativeEvent } from '../../../toolbarPointerGuard';
 import type { OriginConfigPanelProps } from '../originPanelRegistry';
+import { CustomSelect } from '../../../../../ui/CustomSelect';
 
 function readDraft(params: Record<string, unknown>): ImageUpscaleDraft {
   return {
@@ -146,23 +147,19 @@ export const ImageUpscaleConfigPanel: React.FC<OriginConfigPanelProps> = ({
                 {activeModel.label}
               </div>
             ) : (
-              <select
+              <CustomSelect<string>
                 id={modelSelectId}
+                ariaLabel={t('imgTool.hdUpscale.modelLabel')}
+                variant="standard"
                 className="wf-imgtool-special-select"
-                data-image-upscale-model-select="true"
+                triggerProps={{ 'data-image-upscale-model-select': 'true' }}
                 value={activeModel?.modelId ?? ''}
+                placeholder={t('imgTool.common.selectModel')}
                 disabled={controlsDisabled}
-                onChange={(e) => handleSelectModel(e.target.value)}
-              >
-                {!activeModel && (
-                  <option value="" disabled>
-                    {t('imgTool.common.selectModel')}
-                  </option>
-                )}
-                {models.map((m) => (
-                  <option key={m.modelId} value={m.modelId}>{m.label}</option>
-                ))}
-              </select>
+                popupMatchSelectWidth
+                options={models.map((m) => ({ value: m.modelId, label: m.label }))}
+                onChange={handleSelectModel}
+              />
             )}
           </div>
 
