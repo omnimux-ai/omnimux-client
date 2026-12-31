@@ -574,3 +574,72 @@ it('socket close cancels both pending native retries and growth review confirmat
   assert.equal(listeners.size, 0)
   assert.deepEqual(acks, [])
 })
+
+it('skips hidden or collapsed windows on explicit non-review RPCs and opens expanded empty sidebars', async (t) => {
+  const prevDocument = globalThis.document
+  globalThis.document = { visibilityState: 'hidden' }
+  t.after(() => {
+    if (prevDocument === undefined) delete globalThis.document
+    else globalThis.document = prevDocument
+  })
+  const sessionId = 'explicit-session'
+  let panelOpen = true
+  let reason = 'ok'
+  const opens = []
+  const acks = []
+  const client = createEventsClient({
+    fetch: async (_url, { body }) => { acks.push(JSON.parse(body)); return { ok: true } },
+    getWorkbench: () => ({
+      getCurrentSessionId: () => sessionId,
+      getUiContext: () => ({ sessionId, reason, surface: { tabId: panelOpen ? 'omnimux-assets:library' : null, panelOpen } }),
+      open: async request => { opens.push(request); return true },
+    }),
+  })
+  t.after(() => client.disconnect())
+
+  await client.notifyMessageForTests({
+    type: 'omnimux:workbench:rpc',
+    payload: { requestId: 'hidden-canvas', sessionId, tabId: 'omnimux-workflow:canvas' },
+  })
+  assert.equal(opens.length, 0)
+  assert.equal(acks.at(-1)?.applied, false)
+  assert.equal(acks.at(-1)?.code, 'window-hidden')
+  assert.equal(acks.at(-1)?.background, true)
+
+  globalThis.document.visibilityState = 'visible'
+  panelOpen = false
+  reason = 'panel-collapsed'
+  await client.notifyMessageForTests({
+    type: 'omnimux:workbench:rpc',
+    payload: { requestId: 'collapsed-insp', sessionId, tabId: 'omnimux-inspiration:library' },
+  })
+  assert.equal(opens.length, 0)
+  assert.equal(acks.at(-1)?.applied, false)
+  assert.equal(acks.at(-1)?.code, 'panel-collapsed')
+  assert.equal(acks.at(-1)?.background, true)
+
+  reason = 'no-workbench'
+  await client.notifyMessageForTests({
+    type: 'omnimux:workbench:rpc',
+    payload: { requestId: 'empty-open-canvas', sessionId, tabId: 'omnimux-workflow:canvas' },
+  })
+  assert.equal(opens.length, 1)
+  assert.equal(opens.at(-1)?.tabId, 'omnimux-workflow:canvas')
+  assert.equal(acks.at(-1)?.applied, true)
+  assert.equal(acks.at(-1)?.code, 'opened')
+
+  // Hidden heartbeat from an expanded empty sidebar must normalize reason to panel-collapsed.
+  const heartbeats = []
+  const hiddenClient = createEventsClient({
+    fetch: async (_url, { body }) => { heartbeats.push(JSON.parse(body)); return { ok: true } },
+    getWorkbench: () => ({
+      getCurrentSessionId: () => sessionId,
+      getUiContext: () => ({ schemaVersion: 1, ok: true, sessionId, reason: 'no-workbench', surface: { tabId: null, panelOpen: false } }),
+    }),
+  })
+  t.after(() => hiddenClient.disconnect())
+  globalThis.document.visibilityState = 'hidden'
+  await hiddenClient.pushViewport()
+  assert.equal(heartbeats.at(-1)?.surface?.panelOpen, false)
+  assert.equal(heartbeats.at(-1)?.reason, 'panel-collapsed')
+})

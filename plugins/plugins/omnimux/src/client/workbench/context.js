@@ -155,9 +155,10 @@ function readActiveSurface() {
   const current = currentSessionId()
   const nativeTab = current ? activeNativeTab(native) : null
   const tabId = nativeTab?.kind
-  const panelOpen = Boolean(current && nativeTab && typeof native?.isExpanded === 'function' && native.isExpanded())
+  const expanded = Boolean(current && typeof native?.isExpanded === 'function' && native.isExpanded())
+  const panelOpen = Boolean(expanded && nativeTab)
   const sessionId = current || 'default'
-  return { nativeTab, tabId, panelOpen, sessionId }
+  return { nativeTab, tabId, expanded, panelOpen, sessionId }
 }
 
 /** Read the official active Tab without calling domain contributors. */
@@ -170,7 +171,7 @@ export function getActiveSurface() {
  * @returns {import('../../workbench/contract.js').WorkbenchEnvelope}
  */
 export function getUiContext() {
-  const { nativeTab, sessionId, tabId: activeTab, panelOpen } = readActiveSurface()
+  const { nativeTab, sessionId, tabId: activeTab, expanded, panelOpen } = readActiveSurface()
   const focus = getWorkbenchFocus()
   const conversationCollapsed = Boolean(getConversationCollapsed())
   const overlayTitleOf = (id, fallback) => {
@@ -215,7 +216,7 @@ export function getUiContext() {
     // ignore
   }
 
-  if (!panelOpen) {
+  if (!expanded) {
     reason = 'panel-collapsed'
   } else if (activeTab) {
     reason = 'ok'

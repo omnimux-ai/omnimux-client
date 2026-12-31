@@ -42,6 +42,12 @@ describe('Native sidebar context admission', () => {
     assert.equal(getUiContext().surface.tabId, null)
     assert.equal(getUiContext().surface.panelOpen, false)
   })
+  it('reports no-workbench instead of panel-collapsed when expanded sidebar has no active tab', () => {
+    setup({ expanded: true, tab: null })
+    assert.equal(getUiContext().surface.tabId, null)
+    assert.equal(getUiContext().surface.panelOpen, false)
+    assert.equal(getUiContext().reason, 'no-workbench')
+  })
   it('does not treat a media-shaped instance id as the media kind', () => {
     setup({ tab: { id: media, kind: 'editor' } })
     assert.equal(getUiContext().surface.tabId, 'editor')

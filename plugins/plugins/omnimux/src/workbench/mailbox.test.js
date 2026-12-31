@@ -226,4 +226,31 @@ describe('growth review receipts across windows', () => {
     mailbox.clearPending()
     assert.equal((await cancelled).code, 'rpc-cancelled')
   })
+
+  it('prefers foreground open receipt over hidden sibling ack for non-review tabs', async () => {
+    const bus = createHubEventBus()
+    const w1 = bus.attachWindow({ send: () => true, isAuthenticated: () => true })
+    const w2 = bus.attachWindow({ send: () => true, isAuthenticated: () => true })
+    try {
+      const mailbox = createWorkbenchMailbox({ hubEvents: bus, rpcTimeoutMs: 40 })
+      const canvasRequest = { requestId: 'canvas-req', sessionId: 's1', tabId: 'omnimux-workflow:canvas' }
+      const pending = mailbox.sendRpc(canvasRequest)
+      mailbox.handleRpcAck({ requestId: 'canvas-req', tabId: canvasRequest.tabId, ok: true, applied: false, code: 'window-hidden', background: true })
+      mailbox.handleRpcAck({ requestId: 'canvas-req', tabId: canvasRequest.tabId, ok: true, applied: true, code: 'opened' })
+      const winner = await pending
+      assert.equal(winner.applied, true)
+      assert.equal(winner.code, 'opened')
+      assert.equal('background' in winner, false)
+
+      const fallbackPending = mailbox.sendRpc({ requestId: 'canvas-fb', sessionId: 's1', tabId: 'omnimux-workflow:canvas' })
+      mailbox.handleRpcAck({ requestId: 'canvas-fb', tabId: canvasRequest.tabId, ok: true, applied: false, code: 'window-hidden', background: true })
+      const fallback = await fallbackPending
+      assert.equal(fallback.applied, false)
+      assert.equal(fallback.code, 'window-hidden')
+      assert.equal('background' in fallback, false)
+    } finally {
+      w1.dispose()
+      w2.dispose()
+    }
+  })
 })

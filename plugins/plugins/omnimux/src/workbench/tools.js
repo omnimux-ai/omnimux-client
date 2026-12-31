@@ -36,6 +36,18 @@ export function tabSwitchQuotaNotice(tabId) {
   return `为避免频繁跳转，本会话自动切换工作台页面的次数（${MAX_TAB_SWITCHES_PER_SESSION} 次）已用完，这次没有再自动切到「${label}」。请手动打开右侧「${label}」查看结果；换一个会话后额度会重新计算。`
 }
 
+/** 右侧栏收起时的可读说明：说明原因 + 给出下一步动作。 */
+export function panelCollapsedNotice(tabId) {
+  const label = TAB_LABELS[tabId] || tabId
+  return `右侧工作台当前已收起，这次没有自动打开「${label}」。请先展开右侧栏或手动打开「${label}」查看。`
+}
+
+/** 窗口处于后台隐藏状态时的可读说明：说明原因 + 给出下一步动作。 */
+export function windowHiddenNotice(tabId) {
+  const label = TAB_LABELS[tabId] || tabId
+  return `当前窗口处于后台隐藏状态，这次没有自动打开「${label}」。请切回前台窗口后再试，或手动打开「${label}」查看。`
+}
+
 function resolveExecSessionId(exec) {
   const raw = exec?.agent?.session?.id ?? exec?.session?.id
   if (typeof raw !== 'string') return undefined
@@ -179,9 +191,18 @@ export function mountWorkbenchTools(ctx, deps) {
         ? currentView.uiContext
         : null
       const surface = matchedContext?.surface
+      const viewportFresh = currentView?.stale !== true
+      const expandedEmptySidebar = matchedContext?.reason === 'no-workbench'
+      const hasLiveOpenPanel = Boolean(matchedContext && mailbox.hasOpenPanel?.(matchedContext.sessionId))
 
-      if (surface?.panelOpen === false && !(socialAnalytics && mailbox.hasOpenPanel?.(matchedContext.sessionId))) {
-        return { ok: true, applied: false, code: 'panel-collapsed' }
+      if (viewportFresh && surface?.panelOpen === false && !expandedEmptySidebar && !hasLiveOpenPanel) {
+        return {
+          ok: true,
+          applied: false,
+          code: 'panel-collapsed',
+          retryable: false,
+          message: panelCollapsedNotice(tabId),
+        }
       }
 
       // 细粒度比对：如果请求携带了具体画布 ID 或过滤器变更，不能当作 already-active 拦截
@@ -228,6 +249,7 @@ export function mountWorkbenchTools(ctx, deps) {
         previousTabId: surface?.tabId,
         undoToken: newUndoToken,
         sessionId,
+        ...(hasLiveOpenPanel && surface?.panelOpen === false ? { preferForeground: true } : {}),
       }
 
       const ack = await mailbox.sendRpc(rpcPayload)
@@ -235,6 +257,25 @@ export function mountWorkbenchTools(ctx, deps) {
       if (ack?.ok && ack?.applied) {
         if (!undoToken && !(socialAnalytics && ack.code === 'already-active')) {
           sessionSwitchCounts.set(sessionId, switchCount + 1)
+        }
+      }
+
+      if (ack?.ok && ack?.applied === false && !ack.message) {
+        if (ack.code === 'panel-collapsed') {
+          return {
+            ...ack,
+            retryable: false,
+            message: panelCollapsedNotice(tabId),
+            undoToken: newUndoToken,
+          }
+        }
+        if (ack.code === 'window-hidden') {
+          return {
+            ...ack,
+            retryable: false,
+            message: windowHiddenNotice(tabId),
+            undoToken: newUndoToken,
+          }
         }
       }
 
