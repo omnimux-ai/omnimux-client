@@ -25,7 +25,6 @@ import { createEventsClient, installHubEventsGlobal } from './events-client.js'
 import { createGenerationFeedback } from './media-viewer/generation-feedback.js'
 import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store'
 import { installWebSocketHmr } from '../hmr/client.js'
-import { injectUiContextStyle } from './composer-envelope.js'
 import { installComposerAddCapture } from './composer-add/install.js'
 import { installComposerAddCommands } from './composer-add/commands.js'
 import { createAttachmentAdmission } from './composer-add/attachment-admission.js'
@@ -748,7 +747,6 @@ export function apply(ctx) {
     }, 'omnimux: hub event client')
   })
   if (typeof document !== 'undefined') {
-    ctx.effect(() => { injectUiContextStyle(document) }, 'omnimux: composer context style')
     ctx.effect(() => installUserMessageLinkEnhancer(document), 'omnimux: user message link pill enhancer')
     ctx.effect(() => installUserMessageAttachmentsEnhancer(document), 'omnimux: user message attachments enhancer')
     ctx.effect(() => installAssistantMessageMediaEnhancer(document), 'omnimux: assistant message media enhancer')

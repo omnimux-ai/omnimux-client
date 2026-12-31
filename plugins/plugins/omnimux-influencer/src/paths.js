@@ -41,10 +41,3 @@ export function resolveContainedFilePath(baseDir, rawFileName) {
   }
   return candidate
 }
-
-/**
- * Resolve a basename-only file strictly contained within `cacheDir`.
- */
-export function resolveCacheFilePath(cacheDir, rawFileName) {
-  return resolveContainedFilePath(cacheDir, rawFileName)
-}

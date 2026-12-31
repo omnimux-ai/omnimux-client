@@ -332,21 +332,6 @@ export function assertPublicOrSiteMediaUrl(rawUrl, siteOrigin = '') {
   return parsed.href
 }
 
-export async function sniffFileHeader(filePath) {
-  const head = Buffer.alloc(64)
-  let bytesRead = 0
-  const fh = await openFile(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
-  try {
-    const st = await fh.stat()
-    if (!st.isFile()) return null
-    const res = await fh.read(head, 0, head.length, 0)
-    bytesRead = res.bytesRead
-  } finally {
-    await fh.close()
-  }
-  return sniffMediaFormat(head.subarray(0, bytesRead))
-}
-
 export function pruneCacheDir(cacheDir, { maxEntries = CACHE_MAX_ENTRIES, maxTotalBytes = CACHE_MAX_TOTAL_BYTES, logger = null } = {}) {
   if (!existsSync(cacheDir)) return
   const entries = []

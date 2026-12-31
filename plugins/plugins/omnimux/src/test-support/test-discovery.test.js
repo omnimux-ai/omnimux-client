@@ -97,7 +97,7 @@ describe('Hub test discovery', () => {
     assert.ok(files.length > 0)
     assert.ok(files.includes('src/client/workbench-context.test.js'))
     assert.ok(files.includes('src/client/events-client.test.js'))
-    assert.ok(files.includes('src/client/composer-envelope.test.js'))
+    assert.ok(files.includes('src/workbench/context-injector.test.js'))
     assert.ok(files.includes('src/client/conversation-collapse.test.js'))
     assert.ok(files.includes('src/events/hub-event-bus.test.js'))
   })
