@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-31T12:08:28.106Z",
+  "updatedAt": "2026-12-31T16:25:59.062Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 249,
+      "totalTools": 250,
       "totalSeams": 21
     }
   },
@@ -32,7 +32,7 @@
     {
       "id": "omnimux",
       "name": "omnimux",
-      "version": "0.1.20",
+      "version": "0.1.21",
       "tier": "tier-0-hub",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -534,7 +534,7 @@
     {
       "id": "omnimux-assets",
       "name": "omnimux-assets",
-      "version": "0.2.12",
+      "version": "0.2.13",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -1190,7 +1190,7 @@
     {
       "id": "omnimux-clip",
       "name": "omnimux-clip",
-      "version": "0.1.12",
+      "version": "0.1.13",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -1504,7 +1504,7 @@
     {
       "id": "omnimux-inspiration",
       "name": "omnimux-inspiration",
-      "version": "0.1.11",
+      "version": "0.1.12",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -1622,7 +1622,7 @@
     {
       "id": "omnimux-market",
       "name": "omnimux-market",
-      "version": "0.2.13-omni.14",
+      "version": "0.2.13-omni.15",
       "tier": "tier-1-app",
       "entrypoint": "lib/host.js",
       "status": "active",
@@ -1893,7 +1893,7 @@
     {
       "id": "omnimux-products",
       "name": "omnimux-products",
-      "version": "0.1.12",
+      "version": "0.1.13",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -2422,7 +2422,7 @@
     {
       "id": "omnimux-workflow",
       "name": "omnimux-workflow",
-      "version": "1.0.0-rc.13",
+      "version": "1.0.0-rc.14",
       "tier": "tier-1-app",
       "entrypoint": "dist/index.js",
       "status": "active",
@@ -2482,6 +2482,13 @@
           {
             "name": "workflow_node_remove",
             "summary": "删除画布上的指定节点",
+            "category": "graph",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "workflow_graph_mutate",
+            "summary": "单次原子批量增改删节点与连线（支持幂等与实体指纹校验）",
             "category": "graph",
             "isWriteOperation": true,
             "requiresAuth": false
@@ -2639,7 +2646,7 @@
     {
       "id": "omnimux-analytics",
       "name": "omnimux-analytics",
-      "version": "0.2.9",
+      "version": "0.2.10",
       "tier": "tier-2-vertical",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -2693,7 +2700,7 @@
     {
       "id": "omnimux-video",
       "name": "omnimux-video",
-      "version": "0.1.11",
+      "version": "0.1.12",
       "tier": "tier-2-vertical",
       "entrypoint": "src/index.js",
       "status": "active",
