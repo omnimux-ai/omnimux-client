@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { Badge, Button, PageHeader, Tabs } from 'dsh-ui-kit'
 import { resolveInitialTabId } from 'dsh-ui-kit/tab-order'
 import { AccountsMatrixTab } from './AccountsMatrixTab.jsx'
@@ -68,11 +69,19 @@ function resolveHeaderBadge(overview, t, bootstrapping) {
     return <Badge variant="info">{t('statusPreparing')}</Badge>
   }
   if (overview.sidecar?.running) {
+    const runningLabel = t('statusRunning')
     return (
-      <span className="omnimux-social-status-dot" data-tone="success">
-        <span className="omnimux-social-dot" aria-hidden="true" />
-        <span>{t('statusRunning')}</span>
-      </span>
+      <Tooltip label={runningLabel} side="right" delayMs={240} portal>
+        <span
+          className="omnimux-social-status-dot"
+          data-tone="success"
+          data-icon-only="true"
+          role="status"
+          aria-label={runningLabel}
+        >
+          <span className="omnimux-social-dot" aria-hidden="true" />
+        </span>
+      </Tooltip>
     )
   }
   if (overview.sidecar?.state === 'starting') return <Badge variant="info">{t('statusStarting')}</Badge>
