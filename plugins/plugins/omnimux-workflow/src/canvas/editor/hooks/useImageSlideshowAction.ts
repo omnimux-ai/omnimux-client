@@ -8,6 +8,7 @@ import { runImageSlideshow } from '../../bridge/apiClient.ts';
 import { useCanvasStore } from '../../store/canvasStore';
 import { toast } from '../../ui';
 import {
+  DEFAULT_IMAGE_SLIDESHOW_DRAFT,
   IMAGE_SLIDESHOW_MAX_IMAGES,
   IMAGE_SLIDESHOW_MIN_IMAGES,
   buildImageSlideshowNodeLabel,
@@ -24,6 +25,7 @@ import {
 } from '../utils/derivedTaskActivity.ts';
 import {
   IMAGE_SLIDESHOW_ORIGIN,
+  planImageSlideshowDraft,
   planImageSlideshowProvisioning,
   planImageSlideshowSettlement,
   resolveSlideshowRetrySourcePath,
@@ -129,6 +131,79 @@ export function useImageSlideshowAction(input: UseImageSlideshowActionInput) {
     }
   }, [applyCanvasInputMutation, isTargetActive, t]);
 
+  const spawnSlideshowDraft = useCallback((
+    orderedImages: readonly ImageSlideshowImageSummary[],
+    preselectedAudio: ImageSlideshowAudioSummary | null = null,
+  ): boolean => {
+    if (orderedImages.length < IMAGE_SLIDESHOW_MIN_IMAGES) {
+      toast.error(t('imageSlideshow.err.tooFewImages'));
+      return false;
+    }
+    if (orderedImages.length > IMAGE_SLIDESHOW_MAX_IMAGES) {
+      toast.error(t('imageSlideshow.err.tooManyImages'));
+      return false;
+    }
+    const workspaceId = getWorkspaceId() ?? '';
+    if (!workspaceId) {
+      toast.error(t('imageSlideshow.noWorkspace'));
+      return false;
+    }
+    const store = useCanvasStore.getState();
+    const imageIds = orderedImages.map((img) => img.nodeId);
+    const imagePaths = orderedImages.map((img) => img.imagePath);
+    const commonParentGroupId = resolveCommonParentGroupId(store.nodes, imageIds);
+    const nodeLabel = buildImageSlideshowNodeLabel(orderedImages.length, t('imageSlideshow.nodeBaseLabel'));
+    const firstImg = orderedImages[0];
+
+    const provision = planImageSlideshowDraft({
+      sourceImageNodeIds: imageIds,
+      sourceImagePaths: imagePaths,
+      ...(preselectedAudio ? { sourceAudioNodeId: preselectedAudio.nodeId, sourceAudioPath: preselectedAudio.audioPath } : {}),
+      workspaceId,
+      parentGroupId: commonParentGroupId,
+      draft: { ...DEFAULT_IMAGE_SLIDESHOW_DRAFT },
+      label: nodeLabel,
+      aspectWidth: firstImg?.width,
+      aspectHeight: firstImg?.height,
+      currentNodes: store.nodes as any,
+    });
+    const targetId = provision.targetNodeId;
+    const mergedPatchesById = new Map<string, Record<string, unknown>>();
+    for (const patch of provision.nodePatches) {
+      mergedPatchesById.set(patch.nodeId, { ...patch });
+    }
+    for (const node of store.nodes) {
+      if (!node.selected || node.id === targetId) continue;
+      const existing = mergedPatchesById.get(node.id);
+      if (existing) {
+        existing.node = {
+          ...((existing.node as Record<string, unknown> | undefined) ?? {}),
+          selected: false,
+        };
+      } else {
+        mergedPatchesById.set(node.id, {
+          nodeId: node.id,
+          data: {},
+          node: { selected: false },
+        });
+      }
+    }
+    const applied = applyCanvasInputMutation(
+      {
+        addNodes: provision.addNodes as any,
+        addEdges: provision.addEdges as any,
+        ...(mergedPatchesById.size ? { nodePatches: Array.from(mergedPatchesById.values()) as any } : {}),
+      },
+      { undoStep: true },
+    );
+    if (applied && applied.status !== 'allowed') {
+      toast.error(t('imageSlideshow.toast.failed'));
+      return false;
+    }
+    onSelectTarget?.(targetId);
+    return true;
+  }, [applyCanvasInputMutation, getWorkspaceId, onSelectTarget, t]);
+
   const runSlideshow = useCallback(async (
     orderedImages: readonly ImageSlideshowImageSummary[],
     selectedAudio: ImageSlideshowAudioSummary | null,
@@ -225,13 +300,30 @@ export function useImageSlideshowAction(input: UseImageSlideshowActionInput) {
       return;
     }
     const store = useCanvasStore.getState();
-    const ids = sourceImageNodeIds ? [...sourceImageNodeIds] : [];
-    const savedPaths = sourceImagePaths ?? [];
+    const liveSelfData = store.nodes.find((n) => n.id === nodeId)?.data as Record<string, unknown> | undefined;
+    const liveIds = Array.isArray(liveSelfData?.sourceImageNodeIds)
+      ? (liveSelfData.sourceImageNodeIds as string[])
+      : sourceImageNodeIds;
+    const ids = liveIds ? [...liveIds] : [];
+    const savedPaths = Array.isArray(liveSelfData?.sourceImagePaths)
+      ? (liveSelfData.sourceImagePaths as string[])
+      : (sourceImagePaths ?? []);
+    const liveAudioId =
+      typeof liveSelfData?.sourceAudioNodeId === 'string' && liveSelfData.sourceAudioNodeId.trim()
+        ? liveSelfData.sourceAudioNodeId.trim()
+        : (liveSelfData && 'sourceAudioNodeId' in liveSelfData ? undefined : sourceAudioNodeId);
+    const liveAudioPath =
+      typeof liveSelfData?.sourceAudioPath === 'string' && liveSelfData.sourceAudioPath.trim()
+        ? liveSelfData.sourceAudioPath.trim()
+        : (liveSelfData && 'sourceAudioPath' in liveSelfData ? undefined : sourceAudioPath);
+    const liveRawDraft = (liveSelfData?.slideshowDraft && typeof liveSelfData.slideshowDraft === 'object')
+      ? (liveSelfData.slideshowDraft as Partial<ImageSlideshowDraft>)
+      : savedDraft;
     const images: Array<{ nodeId: string; imagePath: string }> = [];
     for (let i = 0; i < Math.max(ids.length, savedPaths.length); i += 1) {
       const srcId = ids[i] ?? '';
       const srcNode = srcId ? store.nodes.find((n) => n.id === srcId) : undefined;
-      const srcData = srcNode?.data as Record<string, unknown> | undefined;
+      const srcData = srcNode ? ((srcNode.data ?? {}) as Record<string, unknown>) : undefined;
       const resolved = resolveSlideshowRetrySourcePath({
         liveNodeData: srcData,
         pathKeys: IMAGE_PATH_KEYS,
@@ -259,13 +351,13 @@ export function useImageSlideshowAction(input: UseImageSlideshowActionInput) {
     }
 
     let audio: { nodeId: string; audioPath: string } | undefined;
-    if (sourceAudioNodeId || sourceAudioPath) {
-      const audNode = sourceAudioNodeId ? store.nodes.find((n) => n.id === sourceAudioNodeId) : undefined;
-      const audData = audNode?.data as Record<string, unknown> | undefined;
+    if (liveAudioId || liveAudioPath) {
+      const audNode = liveAudioId ? store.nodes.find((n) => n.id === liveAudioId) : undefined;
+      const audData = audNode ? ((audNode.data ?? {}) as Record<string, unknown>) : undefined;
       const resolved = resolveSlideshowRetrySourcePath({
         liveNodeData: audData,
         pathKeys: AUDIO_PATH_KEYS,
-        savedFallbackPath: sourceAudioPath,
+        savedFallbackPath: liveAudioPath,
       });
       if (!resolved.ok) {
         toast.error(
@@ -277,12 +369,12 @@ export function useImageSlideshowAction(input: UseImageSlideshowActionInput) {
         );
         return;
       }
-      audio = { nodeId: sourceAudioNodeId || 'bgm', audioPath: resolved.path };
+      audio = { nodeId: liveAudioId || 'bgm', audioPath: resolved.path };
     }
 
     const validated = validateImageSlideshowDraft(
       images.length,
-      normalizeImageSlideshowDraft(savedDraft),
+      normalizeImageSlideshowDraft(liveRawDraft),
       Boolean(audio),
     );
     if (!validated.ok) {
@@ -290,7 +382,7 @@ export function useImageSlideshowAction(input: UseImageSlideshowActionInput) {
       return;
     }
     const draft = validated.draft;
-    const nodeLabel = label || buildImageSlideshowNodeLabel(images.length, t('imageSlideshow.nodeBaseLabel'));
+    const nodeLabel = buildImageSlideshowNodeLabel(images.length, t('imageSlideshow.nodeBaseLabel'));
     const provision = planImageSlideshowProvisioning({
       sourceImageNodeIds: images.map((img) => img.nodeId),
       sourceImagePaths: images.map((img) => img.imagePath),
@@ -307,10 +399,15 @@ export function useImageSlideshowAction(input: UseImageSlideshowActionInput) {
 
     registerDerivedTask(IMAGE_SLIDESHOW_ORIGIN, nodeId);
     try {
-      applyCanvasInputMutation({
+      const applied = applyCanvasInputMutation({
         ...(provision.addEdges.length ? { addEdges: provision.addEdges as any } : {}),
         nodePatches: provision.nodePatches as any,
       });
+      if (applied && applied.status !== 'allowed') {
+        releaseDerivedTask(IMAGE_SLIDESHOW_ORIGIN, nodeId);
+        toast.error(t('imageSlideshow.toast.failed'));
+        return;
+      }
     } catch (error) {
       releaseDerivedTask(IMAGE_SLIDESHOW_ORIGIN, nodeId);
       throw error;
@@ -331,7 +428,6 @@ export function useImageSlideshowAction(input: UseImageSlideshowActionInput) {
     applyCanvasInputMutation,
     executeAndSettle,
     getWorkspaceId,
-    label,
     nodeId,
     savedDraft,
     sourceAudioNodeId,
@@ -341,5 +437,5 @@ export function useImageSlideshowAction(input: UseImageSlideshowActionInput) {
     t,
   ]);
 
-  return useMemo(() => ({ runSlideshow, retrySlideshow }), [retrySlideshow, runSlideshow]);
+  return useMemo(() => ({ spawnSlideshowDraft, runSlideshow, retrySlideshow }), [retrySlideshow, runSlideshow, spawnSlideshowDraft]);
 }

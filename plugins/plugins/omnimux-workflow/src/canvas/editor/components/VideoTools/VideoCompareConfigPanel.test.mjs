@@ -218,7 +218,7 @@ describe('VideoCompareConfigPanel', () => {
 
     const start = cssSrc.indexOf('/* 双视频分屏对比底部配置面板 (VideoCompareConfigPanel) */');
     assert.ok(start >= 0, 'missing VideoCompareConfigPanel CSS section');
-    const end = cssSrc.indexOf('/* ==================== 多图合成配乐视频弹窗', start);
+    const end = cssSrc.indexOf('/* ==================== 多图合视频配置面板', start);
     const slice = cssSrc.slice(start, end > start ? end : start + 5000);
     assert.doesNotMatch(slice, /--omnimux-accent-soft|--omnimux-accent-text/);
     assert.doesNotMatch(slice, /#[0-9a-fA-F]{3,8}\b/);

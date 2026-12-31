@@ -71,19 +71,13 @@ import {
   planQuickMergeVideos,
   planQuickCompareVideos,
   planQuickSlideshow,
-  listCanvasLocalAudioCandidates,
   planQuickSendToClip,
   type MultiSelectFanInTargetKind,
 } from './utils/planMultiSelectActions.ts';
 import { isDerivedTargetStillActive } from './utils/derivedTaskActivity.ts';
 import { useVideoMergeAction } from './hooks/useVideoMergeAction';
 import { useVideoCompareAction } from './hooks/useVideoCompareAction';
-import type {
-  ImageSlideshowAudioSummary,
-  ImageSlideshowImageSummary,
-} from '../../shared/videoTools/imageSlideshowContract.ts';
 import { useImageSlideshowAction } from './hooks/useImageSlideshowAction';
-import { ImageSlideshowModal } from './components/VideoTools/ImageSlideshowModal';
 import { VideoLipSyncModal } from './components/VideoTools/VideoLipSyncModal';
 import type { LipSyncCanvasCandidate } from '../../shared/videoTools/lipSyncContract.ts';
 import { commitLipSyncNode } from './utils/commitLipSyncNode.ts';
@@ -457,12 +451,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       ),
     [selectedRegularNodes, nodes],
   );
-  const [slideshowModalState, setSlideshowModalState] = useState<{
-    images: ImageSlideshowImageSummary[];
-    audios: ImageSlideshowAudioSummary[];
-    initialAudioNodeId?: string;
-  } | null>(null);
-  const slideshowModalWorkspaceIdRef = useRef<string | null>(null);
 
   const lipSyncPlan = useMemo(
     () => planQuickLipSync(selectedRegularNodes as unknown as CanvasNode[]),
@@ -475,8 +463,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   const lipSyncModalWorkspaceIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    setSlideshowModalState(null);
-    slideshowModalWorkspaceIdRef.current = null;
     setLipSyncModalPair(null);
     lipSyncModalWorkspaceIdRef.current = null;
   }, [workspaceId]);
@@ -529,18 +515,8 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       toast.warning(t('multiSelect.toast.needTwoReadyImages'));
       return;
     }
-    const visibleNodes = liveState.nodes.filter((n) => !hiddenNodeIds.has(n.id));
-    const audios = listCanvasLocalAudioCandidates(
-      visibleNodes as unknown as CanvasNode[],
-      liveState.nodes as unknown as CanvasNode[],
-    );
-    slideshowModalWorkspaceIdRef.current = workspaceIdRef.current;
-    setSlideshowModalState({
-      images: plan.readyImages,
-      audios,
-      initialAudioNodeId: plan.preselectedAudio?.nodeId,
-    });
-  }, [hiddenNodeIds, t]);
+    imageSlideshowAction.spawnSlideshowDraft(plan.readyImages, plan.preselectedAudio ?? null);
+  }, [hiddenNodeIds, imageSlideshowAction, t]);
 
   const handleOpenCompareVideosModal = useCallback(() => {
     const liveState = useCanvasStore.getState();
@@ -2191,24 +2167,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
             : ''}
         </p>
       </CustomModal>
-
-      <ImageSlideshowModal
-        open={slideshowModalState !== null}
-        images={slideshowModalState?.images ?? []}
-        audioCandidates={slideshowModalState?.audios ?? []}
-        initialAudioNodeId={slideshowModalState?.initialAudioNodeId}
-        onConfirm={(orderedImages, selectedAudio, draft) => {
-          const openedWs = slideshowModalWorkspaceIdRef.current;
-          setSlideshowModalState(null);
-          slideshowModalWorkspaceIdRef.current = null;
-          if (!openedWs || openedWs !== workspaceIdRef.current) return;
-          void imageSlideshowAction.runSlideshow(orderedImages, selectedAudio, draft);
-        }}
-        onClose={() => {
-          setSlideshowModalState(null);
-          slideshowModalWorkspaceIdRef.current = null;
-        }}
-      />
 
       <VideoLipSyncModal
         open={lipSyncModalPair !== null}
