@@ -30,9 +30,8 @@ import { WorkflowStoreError } from './WorkflowStoreError.ts';
 const TERMINAL_EXECUTION_STATUSES = new Set(['completed', 'error', 'skipped']);
 const IN_FLIGHT_EXECUTION_STATUSES = new Set(['pending', 'running']);
 
-const CLIP_PROTECTED_FIELDS = new Set([
+const CLIP_RECEIPT_PROTECTED_FIELDS = new Set([
   'clipExportReceipts',
-  'draftRevision',
   'outputVideoUrl',
   'outputMediaHandle',
   'outputRevision',
@@ -108,36 +107,52 @@ function mergeRecordThreeWay(
 function shouldProtectExecutionOutcome(
   existing: SerializedCanvasNode,
   incoming: SerializedCanvasNode,
+  expected: SerializedCanvasNode | undefined,
+  serverAdvanced: boolean,
 ): boolean {
+  if (!serverAdvanced) return false;
   const curStatus = existing.data?.executionStatus;
   if (typeof curStatus !== 'string' || !TERMINAL_EXECUTION_STATUSES.has(curStatus)) return false;
+  // If the client already observed this exact terminal execution outcome, an
+  // intentional clear (media replacement, line switch) must be honored.
+  if (
+    expected
+    && sameValue(existing.data?.executionStatus, expected.data?.executionStatus)
+    && sameValue(existing.data?.lastExecutionId, expected.data?.lastExecutionId)
+  ) {
+    return false;
+  }
   const incStatus = incoming.data?.executionStatus;
   const curExecId = typeof existing.data?.lastExecutionId === 'string' ? existing.data.lastExecutionId : '';
   const incExecId = typeof incoming.data?.lastExecutionId === 'string' ? incoming.data.lastExecutionId : '';
-  // Allow an explicitly newer execution run to supersede the previous outcome.
-  if (incExecId && curExecId && incExecId !== curExecId) return false;
+  const expExecId = typeof expected?.data?.lastExecutionId === 'string' ? expected.data.lastExecutionId : '';
+  // Allow only a genuinely new run id (different from both existing and expected)
+  // to supersede the previous terminal outcome.
+  if (incExecId && curExecId && incExecId !== curExecId && incExecId !== expExecId) return false;
   if (incStatus === undefined || (typeof incStatus === 'string' && IN_FLIGHT_EXECUTION_STATUSES.has(incStatus))) {
     return true;
   }
   return false;
 }
 
-function shouldProtectClipExport(
+function shouldProtectClipReceipts(
   existing: SerializedCanvasNode,
   incoming: SerializedCanvasNode,
 ): boolean {
   if (existing.type !== 'video_composition' || incoming.type !== 'video_composition') return false;
   const curReceipts = Array.isArray(existing.data?.clipExportReceipts) ? existing.data.clipExportReceipts : [];
   const incReceipts = Array.isArray(incoming.data?.clipExportReceipts) ? incoming.data.clipExportReceipts : [];
-  if (curReceipts.length > incReceipts.length && sameValue(incReceipts, curReceipts.slice(0, incReceipts.length))) {
-    return true;
-  }
+  return curReceipts.length > incReceipts.length && sameValue(incReceipts, curReceipts.slice(0, incReceipts.length));
+}
+
+function shouldProtectDraftRevision(
+  existing: SerializedCanvasNode,
+  incoming: SerializedCanvasNode,
+): boolean {
+  if (existing.type !== 'video_composition' || incoming.type !== 'video_composition') return false;
   const curRev = existing.data?.draftRevision;
   const incRev = incoming.data?.draftRevision;
-  if (typeof curRev === 'number' && Number.isSafeInteger(curRev) && (typeof incRev !== 'number' || curRev > incRev)) {
-    return true;
-  }
-  return false;
+  return typeof curRev === 'number' && Number.isSafeInteger(curRev) && (typeof incRev !== 'number' || curRev > incRev);
 }
 
 function isRefreshedClipExportMaterial(
@@ -200,7 +215,7 @@ function mergeNodeWithExisting(
   }
 
   // Re-apply durable host-owned fields when incoming carries a stale overlay.
-  if (shouldProtectExecutionOutcome(existing, incoming)) {
+  if (shouldProtectExecutionOutcome(existing, incoming, expected, serverAdvanced)) {
     const nextData = { ...(merged.data ?? {}) };
     for (const key of EXECUTION_OUTCOME_FIELDS) {
       if (Object.prototype.hasOwnProperty.call(existing.data, key) && existing.data[key] !== undefined) {
@@ -211,14 +226,25 @@ function mergeNodeWithExisting(
     }
     merged = { ...merged, data: nextData };
   }
-  if (shouldProtectClipExport(existing, incoming)) {
+  if (shouldProtectClipReceipts(existing, incoming)) {
     const nextData = { ...(merged.data ?? {}) };
-    for (const key of CLIP_PROTECTED_FIELDS) {
+    for (const key of CLIP_RECEIPT_PROTECTED_FIELDS) {
       if (Object.prototype.hasOwnProperty.call(existing.data, key) && existing.data[key] !== undefined) {
         nextData[key] = cloneJson(existing.data[key]);
+      } else {
+        delete nextData[key];
       }
     }
     merged = { ...merged, data: nextData };
+  }
+  if (shouldProtectDraftRevision(existing, incoming)) {
+    merged = {
+      ...merged,
+      data: {
+        ...(merged.data ?? {}),
+        draftRevision: existing.data.draftRevision,
+      },
+    };
   }
   return merged;
 }
@@ -330,6 +356,8 @@ export function applyWorkspacePatch(
     currentEdgesById.set(edge.id, edge);
     const targetNode = currentNodesById.get(edge.target);
     const isProtectedClipEdge = protectedClipMaterialIds.has(edge.target)
+      && !actualDeletedNodeIds.has(edge.source)
+      && !actualDeletedNodeIds.has(edge.target)
       && edge.source === targetNode?.data?.sourceCompositionNodeId
       && isDrawableClipExportEdge(edge);
     if (

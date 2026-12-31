@@ -92,3 +92,29 @@
   - 原断言：精确锁定 `workflow_*` 工具数为 13 项，且排除 `workflow_director` 后等于 `LEGACY_WORKFLOW_TOOL_NAMES`。
   - 变更理由：按工单 #1778 P0-3 新增 `workflow_graph_mutate`，`workflow_*` 工具数由 13 项增至 14 项；保留既有 13 个工具的参数契约断言，并新增 `workflow_graph_mutate` 关键字段断言。
   - 新期望证据：`src/workflow/agent-tools.test.mjs` 全量通过，`workflow_graph_mutate` 的 `workspace_id`、`operation_id`、`expected_node_hashes` 参数契约均被显式校验。
+
+## 回归验证
+
+### 删除源合成节点与终态执行清除保护
+
+- 输入范围：`workspacePatchMerge.ts` 的 `PATCH` 合并，覆盖无并发主动清除终态 `executionStatus`（媒体替换/切线）、高 `draftRevision` 与更新 `clipExportReceipts` 并存、以及同时删除源 `video_composition` 与过期 `clip_export` 素材节点。
+- 性质：不回退用户主动清除、不回退更新的导出回执列表、且不持久化指向已删除源节点的悬空连线。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/workspace/workspacePatchMerge.test.mjs`
+- 撤回后失败：在内存暂存源码后撤回 `!serverAdvanced` 守卫与 `!actualDeletedNodeIds.has(edge.source)` 判断并运行 `node --import ./test-setup.mjs --test src/workflow/workspace/workspacePatchMerge.test.mjs`，退出码 1，`deleting source video_composition alongside stale Clip material never leaves a dangling edge` 触发 `AssertionError`。
+- 恢复后通过：恢复原代码并运行同一命令，10/10 全部通过，退出码 0。
+
+### 混合远端推进下的 Clip 刷新素材保护
+
+- 输入范围：用户在收到混合远端推进（Clip 导出 `export-1` 升级 `export-2` 且伴随无关 Agent 节点写入）之前，在本地删除了旧的 `clip_export` 素材节点。
+- 性质：`resolveRemoteAdvance` 与 `PATCH` 自动保存应保护已刷新的 Clip 素材及其持久连线，同时保留无关并发编辑与用户本地文本修改。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/bridge/clipPatchSync.test.mjs`
+- 撤回后失败：撤回 `composeThreeWayAndClipRebase` 中对实时图先执行 `clipPlan.apply(args.local)` 的步骤并运行 `node --import ./test-setup.mjs --test src/canvas/bridge/clipPatchSync.test.mjs`，退出码 1，`Mixed remote advance (Clip export + Agent edit) via poll protects refreshed Clip material after local delete` 触发 `AssertionError`。
+- 恢复后通过：恢复原代码并运行同一命令，7/7 全部通过，退出码 0。
+
+### 批量图工具幂等重放元数据与未绑定画布缓存清理
+
+- 输入范围：`workflow_graph_mutate` 携带相同 `operation_id` 重复提交，以及未绑定画布删除后以相同 ID 重建并复用同一 `operationId`。
+- 性质：幂等重放返回完整 `refMap`、`createdNodeIds`、`addedEdges`、`skippedEdges`；删除未绑定画布同步清空内存幂等缓存；`store.save` SSE 事件透传 `actor`。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/workflow/graph/multiAgentConcurrency.test.mjs`
+- 撤回后失败：撤回 `GraphMutator.ts` 的 `...(meta ? { meta } : {})` 透传并运行 `node --import ./test-setup.mjs --test src/workflow/graph/multiAgentConcurrency.test.mjs`，退出码 1，`workflow_graph_mutate handles ref_id wiring, idempotency, cycle rejection, and expected_node_hashes` 触发 `AssertionError`。
+- 恢复后通过：恢复原代码并运行同一命令，5/5 全部通过，退出码 0。

@@ -69,7 +69,7 @@ export interface WorkspaceStore {
   list(): WorkspaceSummary[];
   create(name: string | undefined, id?: string, options?: { maxParallel?: number }): CanvasWorkspaceSnapshot;
   get(id: string): CanvasWorkspaceSnapshot;
-  save(id: string, payload: SaveCanvasWorkspacePayload): WorkspaceSaveResult;
+  save(id: string, payload: SaveCanvasWorkspacePayload, opts?: { actor?: string }): WorkspaceSaveResult;
   patch(id: string, payload: WorkspacePatchPayload): WorkspacePatchResult;
   restoreSnapshot(snapshot: CanvasWorkspaceSnapshot, opts?: { projectRoot?: string }): CanvasWorkspaceSnapshot;
   restoreHistorySnapshot(id: string, snapshotId: string, opts?: { actor?: string }): WorkspaceHistoryRestoreResult;
@@ -256,7 +256,7 @@ export function createWorkspaceStore(opts: {
       return requireSnapshot(id);
     },
 
-    save(id: string, payload: SaveCanvasWorkspacePayload): WorkspaceSaveResult {
+    save(id: string, payload: SaveCanvasWorkspacePayload, saveOpts?: { actor?: string }): WorkspaceSaveResult {
       const current = requireSnapshot(id);
       if (
         typeof payload.expectedVersion === 'number' &&
@@ -307,6 +307,7 @@ export function createWorkspaceStore(opts: {
         workspaceId: id,
         version: cleaned.version,
         updatedAt: cleaned.metadata.updatedAt,
+        ...(saveOpts?.actor ? { actor: saveOpts.actor } : {}),
       });
       return { snapshot: cleaned };
     },
@@ -553,9 +554,7 @@ export function createWorkspaceStore(opts: {
       if (existsSync(homeDir)) {
         rmSync(homeDir, { recursive: true, force: true });
       }
-      if (bound) {
-        history.removeAll(id);
-      }
+      history.removeAll(id);
     },
   };
 }

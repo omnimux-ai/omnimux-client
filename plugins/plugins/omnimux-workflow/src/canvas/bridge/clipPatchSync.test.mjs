@@ -310,11 +310,46 @@ test('PATCH preserves intentional unlink and captures recoverable before_merge s
   assert.equal(f.read().edges.length, 0);
   assert.ok(f.persistence.mergeNotice?.snapshotId);
 
-  const restored = await f.flush(() => f.persistence.restoreHistorySnapshot(f.persistence.mergeNotice.snapshotId));
-  void restored;
+  let restored = false;
+  await f.flush(async () => {
+    restored = await f.persistence.restoreHistorySnapshot(f.persistence.mergeNotice.snapshotId);
+  });
+  assert.equal(restored, true);
   assert.equal(f.persistence.mergeNotice, null);
   assert.equal(note(f.read()), 'agent text');
   assertExport(f.read(), latest);
+});
+
+test('Mixed remote advance (Clip export + Agent edit) via poll protects refreshed Clip material after local delete', async (t) => {
+  const f = await fixture(t, { priorExport: true });
+  const [oldMaterial] = downstream(f.firstExport.graph);
+  const [originalLine] = f.firstExport.graph.edges;
+  await f.flush(() => {
+    f.state().deleteElements([oldMaterial.id], []);
+    f.edit('local note before mixed poll');
+  });
+  const newest = f.commit(2);
+  f.disk.patch(newest.graph.id, {
+    baseVersion: newest.graph.version,
+    upsertNodes: [{
+      id: 'agent_extra',
+      type: 'material',
+      position: { x: 600, y: 200 },
+      data: { materialType: 'text', nodeKind: 'import', content: 'from concurrent agent' },
+    }],
+    actor: 'agent-mixed',
+  });
+  // Poll triggers resolveRemoteAdvance on the mixed advance BEFORE local autosave PATCH fires.
+  await f.poll();
+  await f.autosave();
+
+  const saved = f.read();
+  assert.notEqual(f.persistence.status, 'conflict');
+  assertExport(saved, newest);
+  assertExport(f.state(), newest);
+  assert.deepEqual(saved.edges, [originalLine]);
+  assert.equal(note(saved), 'local note before mixed poll');
+  assert.ok(saved.nodes.some((n) => n.id === 'agent_extra'));
 });
 
 test('PATCH Undo never resurrects a superseded obsolete Clip export material', async (t) => {

@@ -332,3 +332,177 @@ test('stale pre-export deletion protects refreshed Clip export material and dura
   });
   assert.equal(deleted.workspace.nodes.some((n) => n.id === 'out_mat'), false);
 });
+
+test('deleting source video_composition alongside stale Clip material never leaves a dangling edge', (t) => {
+  const { store, id } = makeStore(t);
+  const compNode = {
+    id: 'comp',
+    type: 'video_composition',
+    position: { x: 0, y: 0 },
+    data: { projectId: 'clip_1', outputRevision: 'export-1' },
+  };
+  const oldMaterial = {
+    id: 'out_mat',
+    type: 'material',
+    position: { x: 420, y: 0 },
+    data: {
+      materialType: 'video',
+      origin: 'clip_export',
+      sourceCompositionNodeId: 'comp',
+      outputRevision: 'export-1',
+      mediaUrl: '/omnimux-workflow/api/local-file?path=job-1.mp4&rev=export-1',
+    },
+  };
+  const clipEdge = {
+    id: 'clip-edge-1',
+    source: 'comp',
+    target: 'out_mat',
+    sourceHandle: 'out',
+    targetHandle: 'in',
+  };
+  store.save(id, { expectedVersion: 0, nodes: [compNode, oldMaterial], edges: [clipEdge] });
+  store.save(id, {
+    expectedVersion: 1,
+    nodes: [
+      { ...compNode, data: { ...compNode.data, outputRevision: 'export-2' } },
+      { ...oldMaterial, data: { ...oldMaterial.data, outputRevision: 'export-2', mediaUrl: '/omnimux-workflow/api/local-file?path=job-2.mp4&rev=export-2' } },
+    ],
+    edges: [clipEdge],
+  });
+
+  const patched = store.patch(id, {
+    baseVersion: 1,
+    deleteNodeIds: ['comp', 'out_mat'],
+    deleteEdgeIds: ['clip-edge-1'],
+    expectedNodes: { comp: compNode, out_mat: oldMaterial },
+    expectedEdges: { 'clip-edge-1': clipEdge },
+  });
+  assert.equal(patched.workspace.nodes.some((n) => n.id === 'comp'), false);
+  assert.equal(patched.workspace.edges.some((e) => e.id === 'clip-edge-1'), false);
+});
+
+test('intentional clear of terminal executionStatus succeeds and higher draftRevision never reverts newer receipts', (t) => {
+  const { store, id } = makeStore(t);
+  const completedNode = {
+    id: 'gen1',
+    type: 'material',
+    position: { x: 0, y: 0 },
+    data: {
+      materialType: 'image',
+      executionStatus: 'completed',
+      lastExecutionId: 'exec_1',
+      taskId: 'task_1',
+      generatedContent: 'old output',
+      mediaUrl: 'https://example.com/old.png',
+    },
+  };
+  const compNode = {
+    id: 'comp',
+    type: 'video_composition',
+    position: { x: 300, y: 0 },
+    data: {
+      projectId: 'clip_2',
+      draftRevision: 5,
+      clipExportReceipts: [{ exportJobId: 'j1', outputRevision: 'r1' }],
+      outputThumbnailUrl: 'https://example.com/old-thumb.jpg',
+    },
+  };
+  store.save(id, { expectedVersion: 0, nodes: [completedNode, compNode], edges: [] });
+
+  // No concurrent writer: user explicitly clears execution outcome on replacement.
+  const clearedNode = {
+    id: 'gen1',
+    type: 'material',
+    position: { x: 0, y: 0 },
+    data: {
+      materialType: 'image',
+      mediaUrl: 'https://example.com/new.png',
+    },
+  };
+  const cleared = store.patch(id, {
+    baseVersion: 1,
+    upsertNodes: [clearedNode],
+    expectedNodes: { gen1: completedNode },
+  });
+  const savedGen = cleared.workspace.nodes.find((n) => n.id === 'gen1');
+  assert.equal(savedGen.data.executionStatus, undefined);
+  assert.equal(savedGen.data.taskId, undefined);
+  assert.equal(savedGen.data.mediaUrl, 'https://example.com/new.png');
+
+  // Incoming carries a newer receipt list while server has a higher draftRevision (without thumbnail).
+  const serverComp = cleared.workspace.nodes.find((n) => n.id === 'comp');
+  store.save(id, {
+    expectedVersion: cleared.workspace.version,
+    nodes: [
+      savedGen,
+      {
+        ...serverComp,
+        data: {
+          projectId: 'clip_2',
+          draftRevision: 9,
+          clipExportReceipts: [{ exportJobId: 'j1', outputRevision: 'r1' }],
+        },
+      },
+    ],
+    edges: [],
+  });
+  const incomingComp = {
+    ...compNode,
+    data: {
+      projectId: 'clip_2',
+      draftRevision: 5,
+      clipExportReceipts: [
+        { exportJobId: 'j1', outputRevision: 'r1' },
+        { exportJobId: 'j2', outputRevision: 'r2' },
+      ],
+      outputThumbnailUrl: 'https://example.com/stale-thumb.jpg',
+    },
+  };
+  const merged = store.patch(id, {
+    baseVersion: cleared.workspace.version,
+    upsertNodes: [incomingComp],
+    expectedNodes: { comp: compNode },
+  });
+  const finalComp = merged.workspace.nodes.find((n) => n.id === 'comp');
+  assert.equal(finalComp.data.draftRevision, 9);
+  assert.equal(finalComp.data.clipExportReceipts.length, 2);
+});
+
+test('shouldProtectClipReceipts drops stale Clip keys removed on server', (t) => {
+  const { store, id } = makeStore(t);
+  const baseComp = {
+    id: 'comp',
+    type: 'video_composition',
+    position: { x: 0, y: 0 },
+    data: {
+      projectId: 'clip_3',
+      draftRevision: 1,
+      clipExportReceipts: [{ exportJobId: 'j1', outputRevision: 'r1' }],
+      outputThumbnailUrl: 'https://example.com/old-thumb.jpg',
+    },
+  };
+  store.save(id, { expectedVersion: 0, nodes: [baseComp], edges: [] });
+  store.save(id, {
+    expectedVersion: 1,
+    nodes: [{
+      ...baseComp,
+      data: {
+        projectId: 'clip_3',
+        draftRevision: 2,
+        clipExportReceipts: [
+          { exportJobId: 'j1', outputRevision: 'r1' },
+          { exportJobId: 'j2', outputRevision: 'r2' },
+        ],
+      },
+    }],
+    edges: [],
+  });
+  const patched = store.patch(id, {
+    baseVersion: 1,
+    upsertNodes: [{ ...baseComp, position: { x: 40, y: 40 } }],
+    expectedNodes: { comp: baseComp },
+  });
+  const finalComp = patched.workspace.nodes[0];
+  assert.equal(finalComp.data.clipExportReceipts.length, 2);
+  assert.equal(finalComp.data.outputThumbnailUrl, undefined);
+});

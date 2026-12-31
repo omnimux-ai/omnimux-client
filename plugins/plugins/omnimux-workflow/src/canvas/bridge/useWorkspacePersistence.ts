@@ -159,13 +159,17 @@ function composeThreeWayAndClipRebase(args: {
   remote: CanvasWorkspaceSnapshot;
   workspaceId: string;
 }) {
+  const clipPlan = planClipWriteRebase(args.savedBase, args.remote, args.workspaceId, 'keep-local');
+  // Apply durable Clip protection to the live graph BEFORE generic 3-way rebase so
+  // a stale local delete of an obsolete Clip output does not drop a refreshed export
+  // during a mixed remote advance (Clip export + unrelated Agent edit).
+  const liveLocal = clipPlan ? (clipPlan.apply(args.local) ?? args.local) : args.local;
   const threeWay = rebaseGraphThreeWay({
     base: args.patchBase,
-    local: args.local,
+    local: liveLocal,
     remote: args.remote,
     workspaceId: args.workspaceId,
   });
-  const clipPlan = planClipWriteRebase(args.savedBase, args.remote, args.workspaceId, 'keep-local');
   const replayHistory = clipPlan
     ? (frame: GraphCapture) => {
         // Run clipPlan BEFORE threeWay: if threeWay inserts a newly exported
@@ -525,32 +529,26 @@ export function useWorkspacePersistence(
         }
         if (current) setStatus('saving');
         if (canUsePatch()) {
-          const forceHistorySnapshot = isCurrentScope(scope) && pendingForceHistorySnapshotRef.current;
-          const opId = newOpId();
-          const patchPayload = buildWorkspacePatch(saved.graph, decision.snapshot, {
-            workspaceId: ws.id,
-            baseVersion: saved.version,
-            operationId: opId,
-            actor: 'ui',
-            forceHistorySnapshot,
-          });
-          if (!patchPayload) {
-            return saved;
-          }
-          const patched = await patchWorkspace(ws.id, patchPayload);
-          if (patched.status === 404 || patched.status === 405) {
-            if (isCurrentScope(scope)) patchSupportedRef.current = false;
-          } else if (patched.ok && patched.body.workspace?.id === ws.id) {
+          const applyPatchSuccess = (
+            patchedBody: {
+              workspace: CanvasWorkspaceSnapshot;
+              serverAdvanced?: boolean;
+              snapshotCaptured?: boolean;
+              historySnapshot?: WorkspaceHistorySummary;
+            },
+            patchBase: GraphCapture,
+            savedBase: GraphCapture,
+          ) => {
             if (isCurrentScope(scope)) pendingForceHistorySnapshotRef.current = false;
-            if (patched.body.snapshotCaptured && patched.body.historySnapshot) {
-              publishHistoryNotice(patched.body.historySnapshot);
+            if (patchedBody.snapshotCaptured && patchedBody.historySnapshot) {
+              publishHistoryNotice(patchedBody.historySnapshot);
             }
-            const persisted = patched.body.workspace;
-            if (patched.body.serverAdvanced && isCurrentScope(scope)) {
+            const persisted = patchedBody.workspace;
+            if (patchedBody.serverAdvanced && isCurrentScope(scope)) {
               const liveNow = readStoreCapture();
               const rebased = composeThreeWayAndClipRebase({
-                savedBase: saved.graph,
-                patchBase: decision.snapshot,
+                savedBase,
+                patchBase,
                 local: liveNow,
                 remote: persisted,
                 workspaceId: ws.id,
@@ -562,6 +560,32 @@ export function useWorkspacePersistence(
               }
             }
             return complete(persisted);
+          };
+          const forceHistorySnapshot = isCurrentScope(scope) && pendingForceHistorySnapshotRef.current;
+          const opId = newOpId();
+          const patchPayload = buildWorkspacePatch(saved.graph, decision.snapshot, {
+            workspaceId: ws.id,
+            baseVersion: saved.version,
+            operationId: opId,
+            actor: 'ui',
+            forceHistorySnapshot,
+          });
+          if (!patchPayload) {
+            if (isCurrentScope(scope)) {
+              const canonicalSig = signatureOf(decision.snapshot.nodes, decision.snapshot.edges, { workspaceId: ws.id });
+              rememberSaved({ ...saved, signature: canonicalSig });
+              pendingForceHistorySnapshotRef.current = false;
+              clearAutosaveTimer();
+              setIsDirty(false);
+              setStatus('idle');
+            }
+            return saved;
+          }
+          const patched = await patchWorkspace(ws.id, patchPayload);
+          if (patched.status === 404 || patched.status === 405) {
+            if (isCurrentScope(scope)) patchSupportedRef.current = false;
+          } else if (patched.ok && patched.body.workspace?.id === ws.id) {
+            return applyPatchSuccess(patched.body, decision.snapshot, saved.graph);
           } else if (!patched.ok) {
             if (patched.status === 409) {
               // Retry once against a fresh server snapshot via 3-way merge.
@@ -572,7 +596,12 @@ export function useWorkspacePersistence(
                   reconcile(latest);
                   cause = inferPersistCause(graph.nodes.length);
                   const retryDecision = decide(graph, cause);
-                  if (retryDecision.snapshot) {
+                  if (!retryDecision.snapshot) {
+                    if (retryDecision.reason === 'unchanged') {
+                      pendingForceHistorySnapshotRef.current = false;
+                      return complete(remote);
+                    }
+                  } else {
                     const retryPatch = buildWorkspacePatch(saved.graph, retryDecision.snapshot, {
                       workspaceId: ws.id,
                       baseVersion: saved.version,
@@ -580,17 +609,17 @@ export function useWorkspacePersistence(
                       actor: 'ui',
                       forceHistorySnapshot: isCurrentScope(scope) && pendingForceHistorySnapshotRef.current,
                     });
-                    if (retryPatch) {
-                      const retried = await patchWorkspace(ws.id, retryPatch);
-                      if (retried.ok && retried.body.workspace?.id === ws.id) {
-                        if (isCurrentScope(scope)) pendingForceHistorySnapshotRef.current = false;
-                        if (retried.body.snapshotCaptured && retried.body.historySnapshot) {
-                          publishHistoryNotice(retried.body.historySnapshot);
-                        }
-                        return complete(retried.body.workspace);
-                      }
+                    if (!retryPatch) {
+                      pendingForceHistorySnapshotRef.current = false;
+                      return complete(remote);
+                    }
+                    const retried = await patchWorkspace(ws.id, retryPatch);
+                    if (retried.ok && retried.body.workspace?.id === ws.id) {
+                      return applyPatchSuccess(retried.body, retryDecision.snapshot, saved.graph);
                     }
                   }
+                } else if (latest === 'reload' || latest === 'adopt') {
+                  return complete(remote);
                 }
               }
             }
@@ -675,6 +704,7 @@ export function useWorkspacePersistence(
       if (conflictRef.current) return;
       if (!dirty) {
         clearAutosaveTimer();
+        pendingForceHistorySnapshotRef.current = false;
         setStatus((prev) => (prev === 'pending' ? 'idle' : prev));
         return;
       }

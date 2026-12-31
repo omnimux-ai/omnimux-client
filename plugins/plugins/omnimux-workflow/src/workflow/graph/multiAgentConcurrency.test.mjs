@@ -118,15 +118,23 @@ test('workflow_graph_mutate handles ref_id wiring, idempotency, cycle rejection,
     ],
   };
 
-  const first = await mutateTool.execute(batchArgs);
+  const events = [];
+  const off = store.events.subscribe(ws.id, (evt) => events.push(evt));
+  t.after(off);
+  const first = await mutateTool.execute(batchArgs, { session: { id: 'sess-batch' } });
   assert.equal(first.error, undefined, first.message);
   assert.equal(first.createdNodeIds.length, 3);
   assert.equal(first.addedEdges, 2);
   assert.ok(first.refMap.script && first.refMap.frame1 && first.refMap.frame2);
+  assert.equal(events[0]?.actor, 'sess-batch');
 
-  // Idempotent retry replays without creating duplicates.
-  const retry = await mutateTool.execute(batchArgs);
+  // Idempotent retry replays full metadata without creating duplicates.
+  const retry = await mutateTool.execute(batchArgs, { session: { id: 'sess-batch' } });
   assert.equal(retry.replayed, true);
+  assert.deepEqual(retry.refMap, first.refMap);
+  assert.deepEqual(retry.createdNodeIds, first.createdNodeIds);
+  assert.equal(retry.addedEdges, first.addedEdges);
+  assert.equal(retry.skippedEdges, first.skippedEdges);
   assert.equal(store.get(ws.id).nodes.length, 3);
   assert.equal(store.get(ws.id).edges.length, 2);
 
@@ -192,4 +200,22 @@ test('WorkspaceSSEPublisher streams ready and workspace_updated events and clean
 
   res.emit('close');
   assert.equal(store.events.listenerCount(ws.id), 0);
+});
+
+test('removing an unbound workspace clears its in-memory idempotency cache', (t) => {
+  const { store, ws } = makeFixture(t);
+  store.patch(ws.id, {
+    baseVersion: 0,
+    operationId: 'op_reuse_after_delete',
+    upsertNodes: [{ id: 'n1', type: 'material', position: { x: 0, y: 0 }, data: { materialType: 'text', content: 'first' } }],
+  });
+  store.remove(ws.id);
+  store.create('Recreated', ws.id);
+  const recreated = store.patch(ws.id, {
+    baseVersion: 0,
+    operationId: 'op_reuse_after_delete',
+    upsertNodes: [{ id: 'n2', type: 'material', position: { x: 0, y: 0 }, data: { materialType: 'text', content: 'second' } }],
+  });
+  assert.equal(recreated.replayed, undefined);
+  assert.deepEqual(store.get(ws.id).nodes.map((n) => n.id), ['n2']);
 });

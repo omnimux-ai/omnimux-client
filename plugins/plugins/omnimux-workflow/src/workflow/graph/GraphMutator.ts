@@ -45,6 +45,7 @@ export interface GraphMutationSuccess {
   nodes: CanvasWorkspaceSnapshot['nodes'];
   edges: SerializedCanvasEdge[];
   replayed?: boolean;
+  meta?: Record<string, unknown>;
 }
 
 export interface GraphMutationError {
@@ -74,6 +75,8 @@ export interface GraphMutationOptions {
    * attempt (used for collision-free placement and partial `params` merges).
    */
   planOnLatest?: (latest: CanvasWorkspaceSnapshot) => CanvasInputMutation | GraphMutationError;
+  /** Optional metadata persisted alongside the idempotency record for faithful replays. */
+  buildResultMeta?: () => Record<string, unknown>;
 }
 
 function envelope(
@@ -178,16 +181,22 @@ function planAndSave(
       { reasonCode: plan.reasonCode },
     );
   }
-  const saved = store.save(workspaceId, {
-    expectedVersion: snapshot.version,
-    nodes: plan.nodes,
-    edges: plan.edges,
-  });
+  const saved = store.save(
+    workspaceId,
+    {
+      expectedVersion: snapshot.version,
+      nodes: plan.nodes,
+      edges: plan.edges,
+    },
+    options?.actor ? { actor: options.actor } : undefined,
+  );
+  const meta = options?.buildResultMeta?.();
   return {
     ok: true,
     snapshot: saved.snapshot,
     nodes: saved.snapshot.nodes,
     edges: saved.snapshot.edges,
+    ...(meta ? { meta } : {}),
   };
 }
 

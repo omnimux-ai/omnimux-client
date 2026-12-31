@@ -1231,6 +1231,12 @@ export function createWorkflowGraphMutateTool(deps: WorkflowAgentDeps): AgentToo
           },
           expectedNodeFingerprints,
           actor: sessionContext.sessionId,
+          buildResultMeta: () => ({
+            createdNodeIds,
+            refMap,
+            addedEdges: addedEdgesCount,
+            skippedEdges: skippedEdgesCount,
+          }),
           planOnLatest: (latest): CanvasInputMutation | GraphMutationError => {
             refMap = {};
             createdNodeIds = [];
@@ -1330,14 +1336,20 @@ export function createWorkflowGraphMutateTool(deps: WorkflowAgentDeps): AgentToo
       if (addNodesRaw.length > 0) {
         void bindCanvasWorkspaceProject(deps, workspaceId, null, sessionContext);
       }
+      const meta = result.meta as {
+        createdNodeIds?: string[];
+        refMap?: Record<string, string>;
+        addedEdges?: number;
+        skippedEdges?: number;
+      } | undefined;
       return {
         workspace: workspaceSummary(result.snapshot),
-        createdNodeIds,
-        refMap,
+        createdNodeIds: meta?.createdNodeIds ?? createdNodeIds,
+        refMap: meta?.refMap ?? refMap,
         updatedNodes: updateSpecs.length,
         removedNodes: removeNodeIds.length,
-        addedEdges: addedEdgesCount,
-        skippedEdges: skippedEdgesCount,
+        addedEdges: meta?.addedEdges ?? addedEdgesCount,
+        skippedEdges: meta?.skippedEdges ?? skippedEdgesCount,
         removedEdges: removeEdgeIds.length,
         ...(result.replayed ? { replayed: true } : {}),
       };
