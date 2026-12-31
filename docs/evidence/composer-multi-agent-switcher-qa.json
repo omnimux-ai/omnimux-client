@@ -1,0 +1,85 @@
+{
+  "task": "composer-multi-agent-switcher",
+  "issue": 1800,
+  "spec": "specs/composer-multi-agent-switcher.spec.md",
+  "verifiedAt": "2026-12-31T14:25:00Z",
+  "channel": "ego-browser",
+  "browser": "Chromium (isolated task space)",
+  "source": "Production React components (ComposerSwitcherTrigger, ComposerSwitcherPopover, ComposerAuthChip) with live HUB_CSS and COMPOSER_COMPACT_CSS",
+  "scenarios": [
+    {
+      "id": "dark-antigravity-switcher",
+      "theme": "dark",
+      "viewport": "1080x760",
+      "status": "pass",
+      "observations": [
+        "Popover renders on opaque L2 surface with no backdrop-filter blur or transparency",
+        "Popover anchors above [data-composer-card] top edge with zero textarea occlusion",
+        "All 8 agent rail icons (cloud plus 7 local agents including qwen) and connected dots render without clipping",
+        "Horizontal discrete effort slider shows active label and responds cleanly",
+        "Trigger renders Antigravity icon, model name, and effort label without legacy fixed label hijack"
+      ]
+    },
+    {
+      "id": "dark-codex-version-gate-and-unlock",
+      "theme": "dark",
+      "viewport": "1080x760",
+      "status": "pass",
+      "observations": [
+        "Codex tab shows CLI version update banner and Update action with dimmed non-selectable locked rows",
+        "Clicking Update clears the banner and unlocks the live model list"
+      ]
+    },
+    {
+      "id": "dark-staged-cross-agent-switch",
+      "theme": "dark",
+      "viewport": "1080x760",
+      "status": "pass",
+      "observations": [
+        "Selecting a different agent in an active non-blank session opens the inline staged confirmation banner",
+        "Current session selection remains unchanged until confirmed"
+      ]
+    },
+    {
+      "id": "dark-auth-chip-antigravity-and-codex",
+      "theme": "dark",
+      "viewport": "1080x760",
+      "status": "pass",
+      "observations": [
+        "Bottom composer dock reveals right-aligned sign-in method chip for Antigravity and Codex",
+        "Portaled opaque L2 menu shows 4 Antigravity methods with detected badges and runtime CLI version, and 3 Codex methods with connected, detected, and configured badges",
+        "No middle dot separators appear in visible copy",
+        "Switching to Cloud hides the chip so the empty composer dock stays collapsed"
+      ]
+    },
+    {
+      "id": "light-antigravity-switcher",
+      "theme": "light",
+      "viewport": "1080x760",
+      "status": "pass",
+      "observations": [
+        "Popover renders on opaque L2 light surface with no backdrop-filter and clear contrast",
+        "Effort slider fill, dots, and thumb remain crisp in light theme"
+      ]
+    },
+    {
+      "id": "narrow-390-dark",
+      "theme": "dark",
+      "viewport": "390x740",
+      "status": "pass",
+      "observations": [
+        "Zero horizontal overflow across viewport",
+        "Popover clamps cleanly within 12px side margins above the composer card without occluding the textarea",
+        "Under icon density the trigger hides effort label and truncates model name cleanly"
+      ]
+    }
+  ],
+  "unverified": [
+    "Live real-host Codex or Claude CLI package upgrades via npm or native updaters",
+    "Live Antigravity Gemini Enterprise or Google Agent Platform ADC sign-in round-trips against external accounts"
+  ],
+  "visualIssuesFixed": [
+    "Anchored switcher popover to [data-composer-card] top edge instead of bottom toolbar trigger so it never overlaps the textarea",
+    "Increased .omx-cs-body max-height from 300px to 320px and added rail bottom padding so all 8 icons and status dots render unclipped"
+  ]
+}

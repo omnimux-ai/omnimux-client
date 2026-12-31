@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { en, zh } from '../locales.js'
+import {
+  buildAgentTabs,
+  buildEffortChoices,
+  filterTabModels,
+  formatEffortLabel,
+  resolveAuthChipModel,
+  tabForProvider,
+} from './catalog.js'
+import { createComposerSwitcherStore } from './store.js'
+
+const tZh = (key, params) => {
+  let text = zh[key] ?? key
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      text = text.replaceAll(`{${k}}`, String(v))
+    }
+  }
+  return text
+}
+
+test('tabForProvider maps cloud, 7 local agents, and custom BYOK providers accurately', () => {
+  assert.equal(tabForProvider('omnimux'), 'cloud')
+  assert.equal(tabForProvider('deepseek-account'), 'cloud')
+  assert.equal(tabForProvider('deepseek-official'), 'cloud')
+  assert.equal(tabForProvider('openai-codex'), 'codex')
+  assert.equal(tabForProvider('antigravity-cli'), 'antigravity')
+  assert.equal(tabForProvider('anthropic'), 'claude')
+  assert.equal(tabForProvider('kimi-coding'), 'kimi')
+  assert.equal(tabForProvider('cursor-cli'), 'cursor')
+  assert.equal(tabForProvider('grok-cli'), 'grok')
+  assert.equal(tabForProvider('qwen-cli'), 'qwen')
+  assert.equal(tabForProvider('custom-openrouter'), 'byok')
+})
+
+test('buildAgentTabs hides BYOK when empty, keeps rail order, and surfaces locked Codex models', () => {
+  const baseGroups = [
+    { id: 'omnimux', name: 'OmniMux', models: [{ id: 'gpt-5', name: 'GPT-5' }] },
+    { id: 'openai-codex', name: 'Codex', models: [{ id: 'gpt-5.6-luna', name: 'GPT-5.6-Luna' }] },
+  ]
+  const agents = [
+    {
+      id: 'codex',
+      name: 'Codex CLI',
+      installed: true,
+      version: 'codex-cli 0.168.0',
+      cliUpdatePrompt: {
+        agentId: 'codex',
+        currentVersion: '0.168.0',
+        requiredVersion: '0.177.3',
+        lockedModels: [{ id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', minVersion: '0.177.3' }],
+      },
+    },
+    { id: 'antigravity', name: 'Antigravity CLI', installed: true, version: 'agy 1.6.4' },
+  ]
+
+  const tabsWithoutByok = buildAgentTabs({ groups: baseGroups, agents, byokConfig: { providers: [] }, t: tZh })
+  assert.equal(tabsWithoutByok.some((tab) => tab.id === 'byok'), false)
+  assert.deepEqual(
+    tabsWithoutByok.map((tab) => tab.id),
+    ['cloud', 'codex', 'antigravity', 'claude', 'kimi', 'cursor', 'grok', 'qwen'],
+  )
+  const codexTab = tabsWithoutByok.find((tab) => tab.id === 'codex')
+  assert.equal(codexTab.lockedModels.length, 1)
+  assert.equal(codexTab.cliUpdatePrompt.requiredVersion, '0.177.3')
+
+  const tabsWithByok = buildAgentTabs({
+    groups: [...baseGroups, { id: 'custom-api', name: 'Custom', models: [{ id: 'm1', name: 'Custom M1' }] }],
+    agents,
+    t: tZh,
+  })
+  assert.equal(tabsWithByok.at(-1).id, 'byok')
+  assert.equal(tabsWithByok.at(-1).models.length, 1)
+
+  const search = filterTabModels(tabsWithByok, 'cloud', 'luna')
+  assert.equal(search.searching, true)
+  assert.deepEqual(search.models.map((m) => m.id), ['gpt-5.6-luna'])
+})
+
+test('buildEffortChoices respects OFF_HIDDEN_PROVIDERS and maps localized labels', () => {
+  const reasoning = {
+    defaultEffort: 'medium',
+    efforts: [
+      { id: 'off', name: 'Off' },
+      { id: 'low', name: 'Low' },
+      { id: 'medium', name: 'Medium' },
+      { id: 'xhigh', name: 'Extra High' },
+    ],
+  }
+  const hidden = buildEffortChoices('deepseek-account', reasoning, tZh)
+  assert.deepEqual(hidden.map((c) => c.effort), ['low', 'medium', 'xhigh'])
+  assert.equal(formatEffortLabel('xhigh', '', tZh), '极高')
+
+  const shown = buildEffortChoices('antigravity-cli', reasoning, tZh)
+  assert.deepEqual(shown.map((c) => c.effort), ['off', 'low', 'medium', 'xhigh'])
+})
+
+test('resolveAuthChipModel covers Antigravity 4 methods, Codex/Claude 3 methods, and hides others', () => {
+  assert.equal(resolveAuthChipModel({ providerId: 'omnimux', t: tZh }), null)
+  assert.equal(resolveAuthChipModel({ providerId: 'kimi-coding', t: tZh }), null)
+
+  const agyChip = resolveAuthChipModel({
+    providerId: 'antigravity-cli',
+    agents: [{
+      id: 'antigravity',
+      installed: true,
+      version: 'agy 1.6.4',
+      auth: { state: 'signed-in' },
+      authMethods: {
+        binaryName: 'agy',
+        version: 'v1.6.4',
+        activeMethod: 'google-account',
+        methods: [
+          { id: 'google-account', detected: true },
+          { id: 'gemini-enterprise', detected: false },
+          { id: 'gemini-api-key', detected: false },
+          { id: 'google-agent-platform', detected: true },
+        ],
+      },
+    }],
+    t: tZh,
+  })
+  assert.equal(agyChip.methods.length, 4)
+  assert.equal(agyChip.runtimeLabel, '运行于：你的 agy v1.6.4')
+  assert.equal(agyChip.methods[0].badge, '已检测')
+  assert.equal(agyChip.methods[3].badge, '已检测')
+  assert.equal(agyChip.runtimeLabel.includes('·'), false)
+
+  const codexChip = resolveAuthChipModel({
+    providerId: 'openai-codex',
+    agents: [{
+      id: 'codex',
+      installed: true,
+      version: 'codex-cli 0.177.3',
+      subscription: { connected: true, oauthMethods: ['browser'], cliImport: { importable: true } },
+    }],
+    byokConfig: { providers: [{ id: 'openai', configured: true }] },
+    t: tZh,
+  })
+  assert.equal(codexChip.methods.length, 3)
+  assert.equal(codexChip.methods[0].badge, '已连接')
+  assert.equal(codexChip.methods[1].badge, '已检测')
+  assert.equal(codexChip.methods[2].badge, '已配置')
+  assert.equal(codexChip.runtimeLabel, '运行于：你的 codex v0.177.3')
+
+  const claudeChip = resolveAuthChipModel({
+    providerId: 'anthropic',
+    agents: [{
+      id: 'claude',
+      installed: true,
+      version: '2.1.354 (Claude Code)',
+      subscription: { connected: false, oauthMethods: ['browser'], cliImport: { importable: false } },
+    }],
+    t: tZh,
+  })
+  assert.equal(claudeChip.methods.length, 3)
+  assert.equal(claudeChip.runtimeLabel, '运行于：你的 claude v2.1.354')
+})
+
+test('createComposerSwitcherStore deduplicates in-flight loads, updates, and manages staged switches', async () => {
+  const calls = []
+  let catalogRefreshed = 0
+  const eventTarget = new EventTarget()
+  const store = createComposerSwitcherStore({
+    eventTarget,
+    fetchApi: async (url, init) => {
+      calls.push({ url, method: init?.method || 'GET', body: init?.body })
+      if (url.startsWith('/omnimux/agents?')) {
+        return { agents: [{ id: 'codex', installed: true, version: '0.168.0' }], updatingIds: [] }
+      }
+      if (url === '/omnimux/byok/config') return { providers: [] }
+      if (url === '/omnimux/agents/update') return { ok: true, version: '0.177.3' }
+      return { ok: true }
+    },
+  })
+
+  const unsub = store.subscribe(() => {})
+  await Promise.all([store.load(), store.load()])
+  assert.equal(calls.filter((c) => c.url.startsWith('/omnimux/agents?')).length, 1)
+
+  const upd = await store.runAgentUpdate('codex', { onCatalogRefresh: () => { catalogRefreshed++ } })
+  assert.equal(upd.ok, true)
+  assert.equal(catalogRefreshed, 1)
+  assert.equal(calls.some((c) => c.url === '/omnimux/agents/update' && c.method === 'POST'), true)
+
+  store.stageSwitch('s-1', { provider: 'antigravity-cli', model: 'gemini-neon', name: 'Gemini Neon' })
+  assert.equal(store.getStaged('s-1')?.model, 'gemini-neon')
+  store.clearStaged('s-1')
+  assert.equal(store.getStaged('s-1'), null)
+
+  eventTarget.dispatchEvent(new Event('omnimux:model-catalog-updated'))
+  await new Promise((r) => setTimeout(r, 10))
+  assert.ok(calls.filter((c) => c.url.startsWith('/omnimux/agents?')).length >= 3)
+  unsub()
+  store.dispose()
+})
+
+test('composerSwitcher locale keys are symmetric between zh and en with zero middle dots', () => {
+  const zhKeys = Object.keys(zh).filter((k) => k.startsWith('composerSwitcher.')).sort()
+  const enKeys = Object.keys(en).filter((k) => k.startsWith('composerSwitcher.')).sort()
+  assert.ok(zhKeys.length >= 40)
+  assert.deepEqual(zhKeys, enKeys)
+  for (const key of zhKeys) {
+    assert.equal(zh[key].includes('·'), false, `zh ${key} contains forbidden middle dot`)
+    assert.equal(en[key].includes('·'), false, `en ${key} contains forbidden middle dot`)
+  }
+})
