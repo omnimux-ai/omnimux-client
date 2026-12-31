@@ -2,22 +2,23 @@
  * Crisp monochrome SVG icons for Quick Prompts (zero emoji / Unicode glyphs).
  */
 
-export function PromptBubbleIcon({ size = 15 }) {
+export function PromptBubbleIcon({ size = 16 }) {
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 16 16"
+      viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.45"
+      strokeWidth="1.5"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d="M3.5 3.5h9a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-4l-2.8 2v-2H3.5a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z" />
-      <path d="M5.5 6.8h5" />
-      <path d="M5.5 9.2h3.2" />
+      <path d="M20.25 10.5V7.75a4 4 0 0 0-4-4h-8.5a4 4 0 0 0-4 4v8.5a4 4 0 0 0 4 4h2.75" />
+      <path d="M8 8h8" />
+      <path d="M12 8v7" />
+      <path d="M18.05 13.75a1.56 1.56 0 0 1 2.2 2.2l-4.3 4.3h-2.2v-2.2z" />
     </svg>
   )
 }
