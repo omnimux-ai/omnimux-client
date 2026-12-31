@@ -2,7 +2,10 @@
  * Pure downstream node planner for multi-select local video merging (`video_merge`).
  */
 
-import type { VideoMergeDraft } from '../../../shared/videoTools/videoMergeContract.ts';
+import {
+  DEFAULT_VIDEO_MERGE_DRAFT,
+  type VideoMergeDraft,
+} from '../../../shared/videoTools/videoMergeContract.ts';
 import { calculateGroupBounds } from './nodeVisualMath.ts';
 import { withAbsolutePositions } from './planMultiSelectDragConnect.ts';
 import {
@@ -91,6 +94,88 @@ function dedupeIds(ids: readonly string[]): string[] {
     out.push(id);
   }
   return out;
+}
+
+export interface PlanVideoMergeDraftInput {
+  sourceVideoNodeIds: readonly string[];
+  sourceVideoPaths: readonly string[];
+  workspaceId?: string;
+  parentGroupId?: string;
+  draft?: VideoMergeDraft;
+  label?: string;
+  aspectWidth?: number;
+  aspectHeight?: number;
+  currentNodes: readonly DownstreamGraphNode[];
+  createNodeId?: () => string;
+}
+
+export function planVideoMergeDraft(
+  input: PlanVideoMergeDraftInput,
+): VideoMergeProvisionPlan {
+  const uniqueSourceIds = dedupeIds(input.sourceVideoNodeIds);
+  const newNodeId =
+    input.createNodeId?.() ?? `node_merge_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const sourceNodes = uniqueSourceIds
+    .map((id) => input.currentNodes.find((n) => n.id === id))
+    .filter((n): n is DownstreamGraphNode => Boolean(n));
+  const positionedSources = input.parentGroupId
+    ? sourceNodes
+    : withAbsolutePositions(sourceNodes as any, input.currentNodes as any);
+  const bounds = positionedSources.length > 0
+    ? calculateGroupBounds(positionedSources as any, 0, { includeHeaderOffset: false })
+    : { x: 0, y: 0, width: VIDEO_DOWNSTREAM_NODE_WIDTH, height: 220 };
+  const slotHeight = estimateDownstreamHeight(
+    VIDEO_DOWNSTREAM_NODE_WIDTH,
+    input.aspectWidth,
+    input.aspectHeight,
+    220,
+  );
+  const position = findNextDownstreamSlot({
+    sourceNodeId: uniqueSourceIds[0] ?? '',
+    sourcePosition: { x: bounds.x, y: bounds.y },
+    sourceNodeWidth: bounds.width,
+    parentGroupId: input.parentGroupId,
+    slotHeight,
+    currentNodes: input.currentNodes,
+  });
+  const nodeLabel = sanitizeVideoToolLabel(input.label) || '拼接视频';
+  const draft = input.draft ? { ...input.draft } : { ...DEFAULT_VIDEO_MERGE_DRAFT };
+
+  const newNode: DownstreamCreatedNode = {
+    id: newNodeId,
+    type: 'material',
+    position,
+    selected: true,
+    ...(input.parentGroupId ? { parentId: input.parentGroupId, extent: 'parent' as const } : {}),
+    data: {
+      label: nodeLabel,
+      materialType: 'video',
+      nodeKind: 'import',
+      tool: 'import',
+      selectedTool: 'import',
+      status: 'empty',
+      executionStatus: 'idle',
+      origin: VIDEO_MERGE_ORIGIN,
+      ...(input.workspaceId ? { __workspaceId: input.workspaceId } : {}),
+      sourceVideoNodeIds: [...input.sourceVideoNodeIds],
+      sourceVideoPaths: [...input.sourceVideoPaths],
+      mergeDraft: draft,
+      params: {},
+    },
+  };
+
+  const parentPatch = buildDerivedGroupPatch(input.currentNodes, input.parentGroupId, [newNode]);
+  const addEdges = uniqueSourceIds
+    .filter((srcId) => input.currentNodes.some((n) => n.id === srcId))
+    .map((srcId) => buildLineageEdge(srcId, newNodeId));
+
+  return {
+    mode: 'create',
+    targetNodeId: newNodeId,
+    addNodes: [newNode],
+    addEdges,
+    nodePatches: parentPatch ? [parentPatch] : [],
+  };
 }
 
 export function planVideoMergeProvisioning(
