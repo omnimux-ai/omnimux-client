@@ -21,5 +21,15 @@
 
 ## 验收口径
 
-- `VideoMergeConfigPanel.test.mjs`、`planVideoMergeDownstream.test.mjs` 及画布回归套件全绿，`prepush:check` 通过。
+- `VideoMergeConfigPanel.test.mjs`、`planVideoMergeDownstream.test.mjs`、`useVideoMergeAction.test.mjs` 及画布回归套件全绿，`prepush:check` 通过。
 - 暗色默认、暗色超限/悬停态、亮色默认、390px 窄屏四态真实浏览器截图目检通过。
+
+## 回归验证
+
+### 多段拼接静默丢弃异常源片段
+
+- 输入范围：包含 3 段源视频的拼接草稿节点，中间实时源节点处于离线、远端链接或缺失 `data` 字段状态。
+- 性质：提交拼接时应显式报错拦截，不得静默跳过异常源节点、不得改写草稿为剩余 2 段并留下悬空入边。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/hooks/useVideoMergeAction.test.mjs`
+- 撤回后失败：运行 `node --test plugins/plugins/omnimux-workflow/src/canvas/editor/hooks/useVideoMergeAction.test.mjs`，断言 `must not silently merge remaining 2 clips` 失败（实际 `1 !== 0`）。
+- 恢复后通过：同一命令和输入全部通过，退出码为 0（1/1 pass）。

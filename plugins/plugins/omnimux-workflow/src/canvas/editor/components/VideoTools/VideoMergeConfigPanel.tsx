@@ -120,7 +120,7 @@ export const VideoMergeConfigPanel: React.FC<VideoMergeConfigPanelProps> = ({
     } else {
       onUpdateNodeData({ sourceVideoNodeIds: nextIds, sourceVideoPaths: nextPaths });
     }
-  }, [nodeId, onUpdateNodeData, orderedClips.length, sourceIds, sourcePaths]);
+  }, [nodeId, onUpdateNodeData, orderedClips]);
 
   const setMode = useCallback((nextMode: VideoMergeMode) => {
     onUpdateNodeData({ mergeDraft: { ...draft, mode: nextMode } });

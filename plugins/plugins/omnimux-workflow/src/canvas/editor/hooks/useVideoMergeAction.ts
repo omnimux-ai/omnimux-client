@@ -306,11 +306,13 @@ export function useVideoMergeAction(input: UseVideoMergeActionInput) {
     for (let i = 0; i < Math.max(ids.length, savedPaths.length); i += 1) {
       const srcId = ids[i] ?? '';
       const srcNode = srcId ? store.nodes.find((n) => n.id === srcId) : undefined;
-      const srcData = srcNode?.data as Record<string, unknown> | undefined;
-      if (srcData) {
-        if (!isLiveSourceNodeReady(srcData)) continue;
-        const latestPath = readLocalNodeVideoPath(srcData);
-        if (!latestPath) continue;
+      if (srcNode) {
+        const srcData = (srcNode.data ?? {}) as Record<string, unknown>;
+        const latestPath = isLiveSourceNodeReady(srcData) ? readLocalNodeVideoPath(srcData) : '';
+        if (!latestPath) {
+          toast.error(t('videoMerge.toast.needTwoSources'));
+          return;
+        }
         clips.push({ nodeId: srcId || `clip_${i + 1}`, videoPath: latestPath });
         const dur = srcData.duration;
         clipDurations.push(typeof dur === 'number' && Number.isFinite(dur) && dur > 0 ? dur : undefined);
@@ -408,7 +410,7 @@ export function useVideoMergeAction(input: UseVideoMergeActionInput) {
     } finally {
       releaseDerivedTask(VIDEO_MERGE_ORIGIN, nodeId);
     }
-  }, [applyCanvasInputMutation, getWorkspaceId, isTargetActive, label, nodeId, savedDraft, sourceVideoNodeIds, sourceVideoPaths, t]);
+  }, [applyCanvasInputMutation, getWorkspaceId, isTargetActive, nodeId, savedDraft, sourceVideoNodeIds, sourceVideoPaths, t]);
 
   return useMemo(() => ({ spawnMergeDraft, runMergeVideos, retryMergeVideos }), [spawnMergeDraft, runMergeVideos, retryMergeVideos]);
 }
