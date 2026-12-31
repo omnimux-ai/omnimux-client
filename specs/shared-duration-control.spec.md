@@ -73,7 +73,7 @@
 - `plugins/plugins/omnimux-viewer/src/media-viewer/media-config-controls.e2e.test.js` :: `Step 7: 视频时长滑块刻度两端对齐（4s/15s 不得堆叠左侧）`
   - 原断言：校验旧私有类 `.omx-duration-limits` 的两端对齐 CSS 规则。
   - 变更理由：迁移至共享 `DurationControl`，其刻度容器样式由 `DurationControl.module.css` 的 `.limits` 统一提供。
-  - 新期望证据：改为断言 `DurationControl` 导入与 `DurationControl.module.css` `.limits` 的 `justify-content: space-between` 规则，且真实构建产物浏览器 QA 验证无溢出，`media-config-controls.e2e.test.js` 与 `video-ref-duration-cost.e2e.test.js` 10/10 通过。
+  - 新期望证据：改为断言 `DurationControl` 导入、`<DurationControl ... showLimits` 以及 `MEDIA_VIEWER_CSS` 中 `.omx-duration-header` 的 `justify-content: space-between` 规则，且真实构建产物浏览器 QA 验证无溢出，`media-config-controls.e2e.test.js` 与 `video-ref-duration-cost.e2e.test.js` 10/10 通过。
 - `plugins/plugins/omnimux-viewer/src/media-viewer/video-ref-duration-cost.e2e.test.js` :: `aligns 14.02s within rounding tolerance, keeps align button non-stretching, and enforces URL-keyed fallback parity`
   - 原断言：验证参考对齐按钮对 `14.02s` 的容差对齐及按钮不拉伸样式。
   - 变更理由：按 #1720 移除参考视频对齐按钮与相关样式。
@@ -106,3 +106,13 @@
   - 原断言：断言弹窗中另行渲染静态文本节点 `4s`。
   - 变更理由：迁移至 `CustomSlider` / `DurationControl` 后，最小值与单位 `s` 由 `CustomSlider` 统一渲染，不再重复输出静态 `4s` 节点。
   - 新期望证据：改为断言 `CustomSlider` 的 `value === 4`、`unit === 's'`、`min === 4`、`max === 12` 及 `onChange` 联动，`VideoParamPopover.unset.test.mjs` 7/7 通过。
+
+## 回归验证
+
+### 小数起点格式化精度、失焦未编辑保留自动模式与长按边界清理
+
+- 输入范围：起点带小数但步进为整数的区间（如 `min=0.5, max=10.5, step=1`）、`muted` 自动态下聚焦后未编辑直接失焦的输入框、在 `max - 1` 按住 `+` 触发禁用及拖拽滑出按钮后释放、右键点击滑杆、`min > max` 反向边界、以及 `min=4, max=15` 下逐字符输入 `1` 与 `10`。
+- 性质：格式化精度始终取 `step` 与 `min` 的较大值；未编辑失焦不得触发 `onChange` 退出自动模式；按钮到达边界禁用或拖出释放后长按定时器停止且不吞下一次键盘点击；右键不触发拖拽；反向边界归一化为安全区间；多位数字输入首字符不得被抢跑截断。
+- 属性用例：`plugins/packages/dsh-ui-kit/src/duration-control/duration-control.test.js`
+- 撤回后失败：在内存临时换回修复前构建产物 `243a65967:plugins/packages/dsh-ui-kit/lib/duration-control.js` 并运行 `node --test --test-name-pattern 'computes precision|preserves muted auto mode' src/duration-control/duration-control.test.js`，退出码 1，`computes precision` 报 `AssertionError`（实际 `'1'`，预期 `'0.5'`），`preserves muted auto mode` 报 `AssertionError`（实际 `[ 15 ]`，预期 `[]`）。
+- 恢复后通过：恢复当前构建产物并运行 `node --test src/duration-control/duration-control.test.js`，6/6 全部通过，退出码为 0。
