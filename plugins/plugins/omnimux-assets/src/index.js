@@ -5,6 +5,7 @@ import { createArtifactPromoter } from './artifact-promotion.js'
 import { createArtifactStore } from './artifacts.js'
 import { createCloudCatalog } from './cloud-catalog.js'
 import { createLibraryStore } from './library.js'
+import { createQuickPromptsStore } from './quick-prompts/store.js'
 import { createTextVersionStore } from './text-versions.js'
 import { moveLocalAssetToTrash, registerAssetsTrashRestorer } from './trash.js'
 import { createMappingStore, AssetsError } from './mappings.js'
@@ -234,11 +235,17 @@ export function apply(ctx, config) {
   })
 
   const importSources = createImportSources({ paths, getService: name => ctx.get?.(name) })
+  const quickPrompts = createQuickPromptsStore({
+    library,
+    paths,
+    emitChanged,
+  })
   const dispatcher = createAssetsDispatcher({
     importSources,
     mappings,
     artifacts,
     library,
+    quickPrompts,
     textVersions,
     cloud,
     paths,
@@ -715,6 +722,123 @@ export function apply(ctx, config) {
         })
       }
       throw new AssetsError('invalid-action', `unknown action ${String(action)}; expected one of: list, create, rename, delete`)
+    },
+  })
+
+  ctx.tools.register({
+    name: 'assets_quick_prompts',
+    description:
+      'Manage quick prompts stored as standalone .md files under local knowledge (提示词) folders. Actions: list/get/upsert/delete/toggle_pin/move/set_ui/import/export. delete and replace-mode import require confirm=true.',
+    parameters: objectParams({
+      action: {
+        type: 'string',
+        required: true,
+        enum: ['list', 'get', 'upsert', 'delete', 'toggle_pin', 'move', 'set_ui', 'import', 'export'],
+        description: 'Prompt operation',
+      },
+      id: { type: 'string', description: 'Prompt id' },
+      title: { type: 'string', description: 'Prompt title (1-48 chars)' },
+      group: { type: 'string', description: 'Category folder (1-32 chars)' },
+      pinned: { type: 'boolean', description: 'Pin in composer bar' },
+      content: { type: 'string', description: 'Markdown content' },
+      query: { type: 'string', description: 'Filter keyword for list' },
+      pinned_only: { type: 'boolean', description: 'Filter pinned items' },
+      include_content: { type: 'boolean', description: 'Include full content in list' },
+      direction: { type: 'string', enum: ['up', 'down'], description: 'Reorder step' },
+      collapsed: { type: 'boolean', description: 'Hide floating bar' },
+      data: { description: 'Import JSON ({items} or array)' },
+      mode: { type: 'string', enum: ['merge', 'replace'], description: 'Import mode' },
+      confirm: { type: 'boolean', description: 'Required true for delete/replace' },
+    }),
+    output: jsonOut,
+    async execute(args) {
+      const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+      const action = safeArgs.action
+      if (action === 'list') {
+        const data = await quickPrompts.load()
+        const group = typeof safeArgs.group === 'string' ? safeArgs.group.trim() : ''
+        const query = typeof safeArgs.query === 'string' ? safeArgs.query.trim().toLowerCase() : ''
+        const pinnedOnly = safeArgs.pinned_only === true
+        const includeContent = safeArgs.include_content === true
+        const filtered = data.items.filter((item) => {
+          if (group && item.group !== group) return false
+          if (pinnedOnly && !item.pinned) return false
+          if (query) {
+            const hay = `${item.title} ${item.group} ${item.id} ${item.content}`.toLowerCase()
+            if (!query.split(/\s+/).filter(Boolean).every((t) => hay.includes(t))) return false
+          }
+          return true
+        })
+        return sanitizeLosslessJson({
+          rev: data.rev,
+          ui: data.ui,
+          total: data.items.length,
+          items: filtered.map((item) => ({
+            id: item.id,
+            title: item.title,
+            group: item.group,
+            pinned: item.pinned,
+            assetId: item.assetId,
+            fileName: item.fileName,
+            ...(includeContent ? { content: item.content } : { preview: item.content.replace(/\s+/g, ' ').trim().slice(0, 120) }),
+          })),
+        })
+      }
+      if (action === 'get') {
+        const data = await quickPrompts.load()
+        const id = typeof safeArgs.id === 'string' ? safeArgs.id.trim() : ''
+        const found = data.items.find((item) => item.id === id)
+        if (!found) throw new AssetsError('prompt-not-found', `prompt ${id || '(empty)'} not found`)
+        return sanitizeLosslessJson({ item: found })
+      }
+      if (action === 'upsert') {
+        const res = await quickPrompts.upsertItem({
+          id: safeArgs.id,
+          title: safeArgs.title,
+          group: safeArgs.group,
+          pinned: safeArgs.pinned,
+          content: safeArgs.content,
+        })
+        return sanitizeLosslessJson({ ok: true, item: res.item, total: res.data.items.length })
+      }
+      if (action === 'delete') {
+        if (safeArgs.confirm !== true) {
+          throw new AssetsError('confirmation-required', 'assets_quick_prompts delete requires confirm=true')
+        }
+        const res = await quickPrompts.deleteItem(safeArgs.id)
+        return sanitizeLosslessJson({ ok: true, id: res.id, deleted: true, total: res.data.items.length })
+      }
+      if (action === 'toggle_pin') {
+        const res = await quickPrompts.togglePin(safeArgs.id, safeArgs.pinned)
+        return sanitizeLosslessJson({ ok: true, item: res.item })
+      }
+      if (action === 'move') {
+        const res = await quickPrompts.moveItem(safeArgs.id, safeArgs.direction)
+        return sanitizeLosslessJson({ ok: true, total: res.data.items.length })
+      }
+      if (action === 'set_ui') {
+        const res = await quickPrompts.setUiState({ collapsed: safeArgs.collapsed })
+        return sanitizeLosslessJson({ ok: true, ui: res.data.ui })
+      }
+      if (action === 'export') {
+        return sanitizeLosslessJson(await quickPrompts.exportData())
+      }
+      if (action === 'import') {
+        const mode = safeArgs.mode === 'replace' ? 'replace' : 'merge'
+        if (mode === 'replace' && safeArgs.confirm !== true) {
+          throw new AssetsError('confirmation-required', 'assets_quick_prompts replace import requires confirm=true')
+        }
+        const res = await quickPrompts.importData(safeArgs.data, { mode })
+        return sanitizeLosslessJson({
+          ok: true,
+          mode: res.mode,
+          imported: res.imported,
+          updated: res.updated,
+          skipped: res.skipped,
+          total: res.total,
+        })
+      }
+      throw new AssetsError('invalid-action', `unknown action ${String(action)}`)
     },
   })
 

@@ -1004,6 +1004,7 @@
     "dist:r2-list": "node scripts/r2-dist-sync.mjs list",
     "omnimux:help": "node scripts/omnimux.mjs --help",
     "omnimux:sync": "node scripts/omnimux.mjs sync",
+    "omnimux:sync-dev": "node scripts/omnimux.mjs sync-dev",
     "omnimux:restart": "node scripts/omnimux.mjs restart",
     "omnimux:doctor": "node scripts/omnimux.mjs doctor",
     "omnimux:profile": "node scripts/omnimux.mjs profile",

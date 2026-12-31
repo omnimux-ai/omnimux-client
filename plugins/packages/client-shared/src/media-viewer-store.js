@@ -16,6 +16,65 @@ function getLocalStorage() {
   }
 }
 
+const LEGACY_MANAGED_PATHNAMES = new Set([
+  '/omnimux/api/media/file',
+  '/omnimux-viewer/asset',
+  '/omnimux-workflow/api/local-file',
+  '/api/local-file',
+  '/omnimux/assets/library/preview',
+]);
+const LEGACY_MANAGED_ORIGIN_RE = /^(?:dsh-app:\/\/app|https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?)(?=\/)/i;
+
+function normalizeLegacyManagedMediaUrl(raw) {
+  if (typeof raw !== 'string') return raw;
+  const trimmed = raw.trim();
+  if (!trimmed || !LEGACY_MANAGED_ORIGIN_RE.test(trimmed)) return raw;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.username || parsed.password) return raw;
+    const isDesktopApp = parsed.protocol === 'dsh-app:' && parsed.hostname.toLowerCase() === 'app' && !parsed.port;
+    const isLoopback = (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+      && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname.toLowerCase());
+    if ((isDesktopApp || isLoopback) && LEGACY_MANAGED_PATHNAMES.has(parsed.pathname)) {
+      return `${parsed.pathname}${parsed.search}`;
+    }
+  } catch (err) {
+    console.debug?.('[media-viewer-store] normalizeLegacyManagedMediaUrl skipped malformed URL:', err?.message || err);
+  }
+  return raw;
+}
+
+function normalizePersistedReferences(refs) {
+  if (!Array.isArray(refs)) return { changed: false, references: refs };
+  let changed = false;
+  const normalized = refs.map((ref) => {
+    if (!ref || typeof ref !== 'object') return ref;
+    const nextUrl = typeof ref.url === 'string' ? normalizeLegacyManagedMediaUrl(ref.url) : ref.url;
+    const nextPathOrUrl = typeof ref.pathOrUrl === 'string' ? normalizeLegacyManagedMediaUrl(ref.pathOrUrl) : ref.pathOrUrl;
+    if (nextUrl === ref.url && nextPathOrUrl === ref.pathOrUrl) return ref;
+    changed = true;
+    return {
+      ...ref,
+      ...(typeof ref.url === 'string' ? { url: nextUrl } : {}),
+      ...(typeof ref.pathOrUrl === 'string' ? { pathOrUrl: nextPathOrUrl } : {}),
+    };
+  });
+  return { changed, references: changed ? normalized : refs };
+}
+
+function normalizePersistedMediaItem(item) {
+  if (!item || typeof item !== 'object') return item;
+  const nextUrl = typeof item.url === 'string' ? normalizeLegacyManagedMediaUrl(item.url) : item.url;
+  const reqRefs = normalizePersistedReferences(item.request?.references);
+  const lineageRefs = normalizePersistedReferences(item.lineage?.references);
+  if (nextUrl === item.url && !reqRefs.changed && !lineageRefs.changed) return item;
+  const next = { ...item };
+  if (nextUrl !== item.url) next.url = nextUrl;
+  if (reqRefs.changed) next.request = { ...item.request, references: reqRefs.references };
+  if (lineageRefs.changed) next.lineage = { ...item.lineage, references: lineageRefs.references };
+  return next;
+}
+
 function loadPersistedState() {
   const storage = getLocalStorage();
   if (!storage) return null;
@@ -24,6 +83,9 @@ function loadPersistedState() {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return null;
+    if (Array.isArray(parsed.mediaList)) {
+      return { ...parsed, mediaList: parsed.mediaList.map(normalizePersistedMediaItem) };
+    }
     return parsed;
   } catch (err) {
     return null;

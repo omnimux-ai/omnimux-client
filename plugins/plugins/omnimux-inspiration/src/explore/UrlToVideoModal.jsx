@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { DurationControl } from 'dsh-ui-kit/duration-control'
 import { SplitModalDialog } from '@omnimux/client-shared/split-modal-dialog'
 import {
   URL_TO_VIDEO_STYLES,
@@ -264,28 +265,22 @@ ${targetAudience.trim() ? `目标受众：${targetAudience.trim()}\n` : ''}${key
             <button key="auto-btn" type="button" aria-pressed={isAutoDuration} className="omnimux-u2v-auto-btn" onClick={() => setIsAutoDuration(!isAutoDuration)}> {/* // exempt-ui01: auto duration toggle */}
               {t('guide.url-to-video.duration.auto')}
             </button>
-            <div className="omnimux-u2v-slider-track">
-              <input
-                type="range"
-                min="4"
-                max="180"
-                step="1"
-                value={isAutoDuration ? 15 : duration}
-                onChange={(e) => {
-                  setDuration(Number(e.target.value))
-                  setIsAutoDuration(false)
-                }}
-                onInput={(e) => {
-                  setDuration(Number(e.target.value))
-                  setIsAutoDuration(false)
-                }}
-                className={`omnimux-u2v-slider ${isAutoDuration ? 'is-auto' : ''}`}
-                aria-label={t('guide.url-to-video.duration.label')}
-              />
-            </div>
-            <span className="omnimux-u2v-duration-label">
-              {isAutoDuration ? t('guide.url-to-video.duration.auto') : `${duration}s`}
-            </span>
+            <DurationControl
+              layout="inline"
+              min={4}
+              max={180}
+              step={1}
+              value={isAutoDuration ? 15 : duration}
+              muted={isAutoDuration}
+              mutedDisplayText={isAutoDuration ? t('guide.url-to-video.duration.auto') : undefined}
+              unit="s"
+              showLimits
+              ariaLabel={t('guide.url-to-video.duration.label')}
+              onChange={(next) => {
+                setDuration(next)
+                setIsAutoDuration(false)
+              }}
+            />
           </div>
           <span className="omnimux-u2v-hint">
             {t('guide.url-to-video.duration.hint')}

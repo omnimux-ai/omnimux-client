@@ -15,7 +15,7 @@
  * - 仅在用户明确授权后由脚本/命令执行。
  */
 import http from 'node:http';
-import { inspectDevUpgradeLock } from './dev-upgrade-lock.mjs';
+import { acquireDevRuntimeLeaseAsync, withDevRuntimeLeaseAsync } from './dev-runtime-lease.mjs';
 import {
   verifiedDevMainPids,
   verifiedDevAppPids,
@@ -169,57 +169,82 @@ export async function probeDevStatus(port = CDP_PORT) {
  *   spawn?: (command: string, args: string[], options: { stdio: string, env: NodeJS.ProcessEnv }) => { status: number | null },
  *   probe?: typeof probeDevStatus,
  *   devHome?: string,
+ *   waitLockMs?: number,
+ *   inheritedLeaseId?: string,
  *   inspectUpgradeLock?: () => { busy: boolean, detail?: string },
+ *   inspectMaterializeLock?: () => { busy: boolean, detail?: string },
  * }} [deps]
  */
 export async function unlockDevApp(port = CDP_PORT, deps = {}) {
-  const checkLock = deps.inspectUpgradeLock ?? (() => inspectDevUpgradeLock({ devHome: deps.devHome }));
-  const lock = checkLock();
-  if (lock.busy) {
-    const detail = `共享 Dev 正在执行升级事务，禁止解锁或重启：${lock.detail}`;
+  const leaseHandle = await acquireDevRuntimeLeaseAsync({
+    operation: 'unlock',
+    owner: 'dev-app-unlock',
+    devHome: deps.devHome,
+    waitMs: Number.isFinite(deps.waitLockMs) && deps.waitLockMs > 0 ? deps.waitLockMs : 0,
+    inheritedLeaseId: deps.inheritedLeaseId,
+    inspectUpgradeLock: deps.inspectUpgradeLock,
+    inspectMaterializeLock: deps.inspectMaterializeLock,
+  });
+  if (!leaseHandle.acquired) {
+    const isUpgrade = leaseHandle.reason === 'upgrade-lock'
+      || leaseHandle.reason === 'unsafe-lock'
+      || leaseHandle.reason === 'invalid-lock';
+    const detail = isUpgrade
+      ? `共享 Dev 正在执行升级事务，禁止解锁或重启：${leaseHandle.detail}`
+      : `共享 Dev 正在被其他操作占用，禁止解锁或重启：${leaseHandle.detail}`;
     console.error(`✗ ${detail}`);
-    return { ok: false, error: 'dev-upgrade-in-progress', detail };
+    return { ok: false, error: isUpgrade ? 'dev-upgrade-in-progress' : 'dev-lease-busy', detail };
   }
-  const probe = deps.probe ?? probeDevStatus;
-  const launch = () => launchApp('OmniMux Dev', deps.spawn ? { spawn: deps.spawn } : {});
-  console.log('== 启动 OmniMux Dev 深度更新一键解锁 ==');
+  try {
+    const probe = deps.probe ?? probeDevStatus;
+    const launch = () => launchApp('OmniMux Dev', deps.spawn ? { spawn: deps.spawn } : {});
+    console.log('== 启动 OmniMux Dev 深度更新一键解锁 ==');
 
-  // 1. 探测状态
-  const status = await probe(port);
-  if (!status.running) {
-    console.log('· 开发版应用当前未运行，尝试直接拉起...');
-    const launched = launch();
-    if (launched?.status !== 0) {
-      console.error('✗ 拉起开发版失败（open -a "OmniMux Dev" 返回非 0）');
-      return { ok: false, error: 'launch-failed' };
+    // 1. 探测状态
+    const status = await probe(port);
+    if (!status.running) {
+      console.log('· 开发版应用当前未运行，尝试直接拉起...');
+      const launched = launch();
+      if (launched?.status !== 0) {
+        console.error('✗ 拉起开发版失败（open -a "OmniMux Dev" 返回非 0）');
+        return { ok: false, error: 'launch-failed' };
+      }
+      console.log('✓ 已发送启动指令');
+      return { ok: true, status: 'launched' };
     }
-    console.log('✓ 已发送启动指令');
-    return { ok: true, status: 'launched' };
+
+    // 2. 清除运行中的客户端缓存
+    console.log('== 步骤 1/3: 清理前端 localStorage 目录缓存 ==');
+    const cacheRes = await clearCanvasCache(port);
+    console.log(`  ${cacheRes.cleared ? '✓' : 'ℹ'} ${cacheRes.detail}`);
+
+    // 3. 安全优雅重载宿主
+    console.log('== 步骤 2/3: 优雅重载开发版宿主进程 (Node.js 静态单例) ==');
+    const restartRes = await restartDevApp({
+      port,
+      devHome: deps.devHome,
+      inheritedLeaseId: leaseHandle.lease.leaseId,
+      inspectUpgradeLock: deps.inspectUpgradeLock,
+      inspectMaterializeLock: deps.inspectMaterializeLock,
+    });
+    if (!restartRes.restarted) {
+      console.warn(`  ⚠️ 宿主重启未完成: ${restartRes.reason} (${restartRes.detail})`);
+      return { ok: false, error: restartRes.detail };
+    }
+    console.log(`  ✓ 宿主进程已成功平滑重载 (耗时 ${Math.round((restartRes.waitedMs || 0) / 100) / 10}s)`);
+
+    // 4. 重启就绪后，对新拉起的实例再次确保清缓存与刷新页面
+    console.log('== 步骤 3/3: 确保新页面环境洁净 ==');
+    await clearCanvasCache(port);
+    await reloadDevApp(port, { inheritedLeaseId: leaseHandle.lease.leaseId, devHome: deps.devHome });
+    console.log('  ✓ 页面已自动刷新完成');
+
+    console.log('\n🎉 解锁完成！最新模型契约与所有音色已 100% 装载生效。');
+    console.log('📌 提示：若验证纯文本 TTS 模型，请在画布新建纯文本 Audio 节点（避免连入已有音频素材）。');
+    return { ok: true, status: 'unlocked' };
+  } finally {
+    leaseHandle.release();
   }
-
-  // 2. 清除运行中的客户端缓存
-  console.log('== 步骤 1/3: 清理前端 localStorage 目录缓存 ==');
-  const cacheRes = await clearCanvasCache(port);
-  console.log(`  ${cacheRes.cleared ? '✓' : 'ℹ'} ${cacheRes.detail}`);
-
-  // 3. 安全优雅重载宿主
-  console.log('== 步骤 2/3: 优雅重载开发版宿主进程 (Node.js 静态单例) ==');
-  const restartRes = await restartDevApp({ port });
-  if (!restartRes.restarted) {
-    console.warn(`  ⚠️ 宿主重启未完成: ${restartRes.reason} (${restartRes.detail})`);
-    return { ok: false, error: restartRes.detail };
-  }
-  console.log(`  ✓ 宿主进程已成功平滑重载 (耗时 ${Math.round((restartRes.waitedMs || 0) / 100) / 10}s)`);
-
-  // 4. 重启就绪后，对新拉起的实例再次确保清缓存与刷新页面
-  console.log('== 步骤 3/3: 确保新页面环境洁净 ==');
-  await clearCanvasCache(port);
-  await reloadDevApp(port);
-  console.log('  ✓ 页面已自动刷新完成');
-
-  console.log('\n🎉 解锁完成！最新模型契约与所有音色已 100% 装载生效。');
-  console.log('📌 提示：若验证纯文本 TTS 模型，请在画布新建纯文本 Audio 节点（避免连入已有音频素材）。');
-  return { ok: true, status: 'unlocked' };
 }
 
 // CLI 直调
@@ -231,9 +256,16 @@ if (process.argv[1] && process.argv[1].endsWith('dev-app-unlock.mjs')) {
       process.exit(0);
     });
   } else if (arg === '--clear-cache') {
-    clearCanvasCache().then((r) => {
-      console.log(r.detail);
-      process.exit(r.cleared ? 0 : 1);
+    withDevRuntimeLeaseAsync(
+      { operation: 'unlock', owner: 'dev-app-unlock:clear-cache', waitMs: 0 },
+      () => clearCanvasCache(),
+    ).then((res) => {
+      if (!res.ok) {
+        console.error(`✗ 共享 Dev 忙，拒绝清理缓存：${res.detail || res.reason}`);
+        process.exit(1);
+      }
+      console.log(res.value.detail);
+      process.exit(res.value.cleared ? 0 : 1);
     });
   } else if (arg === '--restart') {
     restartDevApp().then((r) => {

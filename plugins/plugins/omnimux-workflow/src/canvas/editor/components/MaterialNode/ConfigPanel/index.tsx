@@ -156,7 +156,6 @@ export interface ConfigPanelProps {
 
 import {
   estimateChannelMediaCost,
-  resolveReferenceDurationAlignment,
 } from '../../../../../../lib/model-contracts.js';
 import { getModelVisuals } from './modelVisuals';
 import { ImportConfigPanelImpl, type ImportConfigPanelProps } from './ImportConfigPanel';
@@ -707,32 +706,6 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
         : null,
     [materialType, params, schema, modelItem, activeCatalog, lineConstraints, opsState, assignment, consumedFingerprint.prompt, nodeData.autoOperationId, managedVideo, opsCatalog],
   );
-
-  const videoReferenceDurationAlignment = useMemo(() => {
-    if (materialType !== 'video' || !videoEffectiveParams) return null;
-    const activeUpstreamByNodeId = new Map(upstreams.map((item) => [item.nodeId, item]));
-    const refDurations: number[] = [];
-    for (const record of assignment.records) {
-      if (record.state === 'inactive') continue;
-      const upstream = activeUpstreamByNodeId.get(record.occupant.sourceNodeId);
-      if (!upstream || upstream.materialType !== 'video' || upstream.availability !== 'ready') continue;
-      const dur = upstream.durationSec ?? measuredUpstreamDurations[`${upstream.nodeId}\0${upstream.url ?? ''}`];
-      if (typeof dur === 'number' && Number.isFinite(dur) && dur > 0) refDurations.push(dur);
-    }
-    const activeOp = opsState.effectiveOps.find((op) => op.id === videoEffectiveParams.operation);
-    const combinedLimits = (activeOp?.slots ?? [])
-      .filter((slot) => slot.type === 'video' && Number.isFinite(slot.combinedOutputMaxDurationSec))
-      .map((slot) => slot.combinedOutputMaxDurationSec as number);
-    const combinedOutputMaxDurationSec = combinedLimits.length > 0 ? Math.min(...combinedLimits) : undefined;
-    const activeSchema = videoEffectiveParams.choiceSchema ?? videoEffectiveParams.schema;
-    return resolveReferenceDurationAlignment({
-      referenceDurations: refDurations,
-      durationSchema: activeSchema.duration ?? null,
-      combinedOutputMaxDurationSec,
-      operationId: videoEffectiveParams.operation,
-      currentDuration: videoEffectiveParams.duration,
-    });
-  }, [materialType, videoEffectiveParams, upstreams, assignment.records, measuredUpstreamDurations, opsState.effectiveOps]);
 
   const videoEstimatedCost = useMemo(() => {
     if (materialType !== 'video' || !videoEffectiveParams || visualParametersUnavailable) return null;
@@ -2045,7 +2018,6 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
           isOpen={videoPopoverOpen}
           onClose={() => setVideoPopoverOpen(false)}
           onParamChange={(key, value) => updateParam(key as string, value)}
-          referenceDurationAlignment={videoReferenceDurationAlignment}
           estimatedCost={videoEstimatedCost}
         />
       )}

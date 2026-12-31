@@ -903,3 +903,84 @@ test('assets_manage_categories supports list/create/rename/delete with confirm g
   const offlineVehicle = await offlineTools.get('assets_search').execute({ type: 'vehicle', include_cloud: false })
   assert.deepEqual(offlineVehicle.assets.map((a) => a.id), ['ast_veh01'])
 })
+
+test('assets_quick_prompts supports full CRUD, import/export, lossless JSON, and confirm guards', async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'omnimux-assets-tool-qp-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const registered = new Map()
+  apply({
+    tools: { register: (tool) => registered.set(tool.name, tool) },
+    systemPrompt: { section() {} },
+  })
+  const qp = registered.get('assets_quick_prompts')
+  assert.ok(qp, 'assets_quick_prompts must be registered')
+
+  const list0 = await qp.execute({ action: 'list' })
+  assertLosslessJson(list0, 'assets_quick_prompts list')
+  assert.equal(list0.total, 4)
+  assert.equal(typeof list0.items[0].preview, 'string')
+  assert.equal('content' in list0.items[0], false, 'list defaults to compact summaries')
+
+  const created = await qp.execute({
+    action: 'upsert',
+    title: '工具创建项',
+    group: '研发',
+    pinned: true,
+    content: '检查 access_token 和 sk-test123 的脱敏逻辑。',
+  })
+  assertLosslessJson(created, 'assets_quick_prompts upsert')
+  const id = created.item.id
+
+  const fetched = await qp.execute({ action: 'get', id })
+  assertLosslessJson(fetched, 'assets_quick_prompts get')
+  assert.equal(fetched.item.content, '检查 access_token 和 sk-test123 的脱敏逻辑。')
+
+  const toggled = await qp.execute({ action: 'toggle_pin', id, pinned: false })
+  assert.equal(toggled.item.pinned, false)
+
+  const moved = await qp.execute({ action: 'move', id, direction: 'up' })
+  assert.equal(moved.ok, true)
+
+  const uiRes = await qp.execute({ action: 'set_ui', collapsed: true })
+  assert.equal(uiRes.ui.collapsed, true)
+
+  const exported = await qp.execute({ action: 'export' })
+  assertLosslessJson(exported, 'assets_quick_prompts export')
+  assert.equal(exported.items.length, 5)
+
+  await assert.rejects(
+    () => qp.execute({ action: 'delete', id }),
+    (err) => err?.code === 'confirmation-required',
+  )
+  await assert.rejects(
+    () => qp.execute({ action: 'import', mode: 'replace', data: [] }),
+    (err) => err?.code === 'confirmation-required',
+  )
+
+  const merged = await qp.execute({
+    action: 'import',
+    mode: 'merge',
+    data: [{ id: 'tool-imp-1', title: '合并项', group: '写作', pinned: false, content: '润色文字。' }],
+  })
+  assert.equal(merged.imported, 1)
+  assert.equal(merged.total, 6)
+
+  const deleted = await qp.execute({ action: 'delete', id, confirm: true })
+  assert.equal(deleted.deleted, true)
+  assert.equal(deleted.total, 5)
+
+  const replaced = await qp.execute({
+    action: 'import',
+    mode: 'replace',
+    confirm: true,
+    data: [{ id: 'only-one', title: '唯一项', group: '通用', pinned: true, content: '保留内容。' }],
+  })
+  assert.equal(replaced.total, 1)
+})

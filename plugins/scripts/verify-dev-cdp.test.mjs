@@ -33,3 +33,8 @@ test('verify-dev-cdp writes a live QA evidence report', () => {
   ok(src.includes('live-cdp-qa-report.json'), 'should write evidence report')
   ok(src.includes('process.exit(1)'), 'should fail the process on assertion failure')
 })
+
+test('verify-dev-cdp wires --out isolation and shared Dev runtime lease guard', () => {
+  ok(src.includes('--out'), 'should accept --out for isolated report output')
+  ok(src.includes('acquireDevRuntimeLeaseAsync'), 'should acquire shared Dev runtime lease')
+})

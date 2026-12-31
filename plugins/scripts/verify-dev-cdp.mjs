@@ -17,8 +17,9 @@
  * Output: prints PASS/FAIL and writes docs/evidence/live-cdp-qa-report.json.
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { acquireDevRuntimeLeaseAsync } from './dev-runtime-lease.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, '..');
@@ -34,11 +35,22 @@ const ASSERT_PADDING_TOP = process.env.OMNIMUX_CDP_PADDING_TOP || '12px';
 const evidenceDir = join(REPO_ROOT, 'docs', 'evidence');
 const evidenceFile = join(evidenceDir, 'live-cdp-qa-report.json');
 
+const CDP_FETCH_TIMEOUT_MS = 10_000;
+const CDP_WS_TIMEOUT_MS = 15_000;
+
+function parseStrictNonNegNumber(raw) {
+  const text = String(raw ?? '');
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(text)) return null;
+  const value = Number(text);
+  if (!Number.isFinite(value) || !Number.isFinite(value * 1000) || value < 0) return null;
+  return value;
+}
+
 /**
  * Minimal CDP client over the global Node WebSocket (Node >= 22).
  */
 async function cdpEvaluate(expression, returnByValue = true) {
-  const targets = await (await fetch(`${CDP_BASE}/json/list`)).json();
+  const targets = await (await fetch(`${CDP_BASE}/json/list`, { signal: AbortSignal.timeout(CDP_FETCH_TIMEOUT_MS) })).json();
   // Prefer the page target that talks to our host port; fall back to any page.
   const page =
     targets.find((t) => t.type === 'page' && t.url.includes(`:${TARGET_PORT}`)) ||
@@ -47,35 +59,123 @@ async function cdpEvaluate(expression, returnByValue = true) {
 
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   let id = 0;
+  let timer;
   const pending = new Map();
+  const rejectAll = (error) => {
+    for (const entry of pending.values()) entry.reject(error);
+    pending.clear();
+  };
   const send = (method, params = {}) =>
-    new Promise((resolve) => {
+    new Promise((resolveSend, rejectSend) => {
       const i = ++id;
-      pending.set(i, resolve);
+      pending.set(i, { resolve: resolveSend, reject: rejectSend });
       ws.send(JSON.stringify({ id: i, method, params }));
     });
 
   ws.addEventListener('message', (ev) => {
     const m = JSON.parse(ev.data);
     if (m.id && pending.has(m.id)) {
-      pending.get(m.id)(m.result || m);
+      const entry = pending.get(m.id);
       pending.delete(m.id);
+      entry.resolve(m.result || m);
     }
   });
+  ws.addEventListener('close', () => rejectAll(new Error('CDP websocket closed')));
 
-  await new Promise((resolve, reject) => {
-    ws.addEventListener('open', resolve);
-    ws.addEventListener('error', (e) => reject(new Error(e.message || 'CDP ws error')));
+  const timeoutPromise = new Promise((_, rejectTimeout) => {
+    timer = setTimeout(() => {
+      const err = new Error(`CDP evaluation timed out after ${CDP_WS_TIMEOUT_MS}ms`);
+      rejectAll(err);
+      rejectTimeout(err);
+    }, CDP_WS_TIMEOUT_MS);
   });
-  await send('Runtime.enable');
-  const result = await send('Runtime.evaluate', { expression, returnByValue });
-  ws.close();
-  return result?.result?.value ?? null;
+
+  try {
+    const result = await Promise.race([
+      (async () => {
+        await new Promise((resolveOpen, rejectOpen) => {
+          ws.addEventListener('open', resolveOpen, { once: true });
+          ws.addEventListener('error', (e) => rejectOpen(new Error(e.message || 'CDP ws error')), { once: true });
+        });
+        await send('Runtime.enable');
+        return send('Runtime.evaluate', { expression, returnByValue });
+      })(),
+      timeoutPromise,
+    ]);
+    return result?.result?.value ?? null;
+  } finally {
+    clearTimeout(timer);
+    try { ws.close(); } catch (closeError) {
+      if (closeError && process.env.DEBUG_CDP) console.error(closeError);
+    }
+  }
+}
+
+function parseCdpCliArgs(argv) {
+  let stage = 'all';
+  let outPath = process.env.OMNIMUX_CDP_REPORT_PATH || '';
+  let waitSeconds = 0;
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv.at(i);
+    if (token === '--out') {
+      outPath = argv.at(i + 1) || '';
+      if (!outPath) throw new Error('--out requires a report file path');
+      i += 1;
+      continue;
+    }
+    if (token.startsWith('--out=')) {
+      outPath = token.slice('--out='.length);
+      if (!outPath) throw new Error('--out requires a report file path');
+      continue;
+    }
+    if (token === '--no-wait') {
+      waitSeconds = 0;
+      continue;
+    }
+    if (token === '--wait') {
+      const next = argv.at(i + 1);
+      if (next !== undefined && !next.startsWith('-')) {
+        const parsed = parseStrictNonNegNumber(next);
+        if (parsed === null) throw new Error(`invalid --wait seconds: ${next}`);
+        waitSeconds = parsed;
+        i += 1;
+      } else {
+        waitSeconds = 300;
+      }
+      continue;
+    }
+    if (token.startsWith('--wait=')) {
+      const parsed = parseStrictNonNegNumber(token.slice('--wait='.length));
+      if (parsed === null) throw new Error(`invalid --wait option: ${token}`);
+      waitSeconds = parsed;
+      continue;
+    }
+    if (!token.startsWith('-')) {
+      stage = token;
+    }
+  }
+  const reportFile = outPath ? resolve(outPath) : evidenceFile;
+  return { stage, reportFile, waitMs: waitSeconds * 1000 };
 }
 
 async function main() {
-  const stage = process.argv[2] || 'all';
-  console.log(`[CDP QA] Connecting Dev App renderer via ${CDP_BASE} (host port ${TARGET_PORT}, stage: ${stage})`);
+  const cli = parseCdpCliArgs(process.argv.slice(2));
+  const stage = cli.stage;
+  const leaseHandle = await acquireDevRuntimeLeaseAsync({
+    operation: 'cdp-verify',
+    owner: `verify-dev-cdp:${stage}`,
+    waitMs: cli.waitMs,
+    onWait: (busy, remaining) => {
+      console.error(`[CDP QA] waiting for shared Dev runtime lease (${Math.ceil(remaining / 1000)}s left): ${busy.detail}`);
+    },
+  });
+  if (!leaseHandle.acquired) {
+    console.error(`[CDP QA] BLOCKED: ${leaseHandle.detail || leaseHandle.reason}`);
+    process.exit(2);
+  }
+  let ok = false;
+  try {
+    console.log(`[CDP QA] Connecting Dev App renderer via ${CDP_BASE} (host port ${TARGET_PORT}, stage: ${stage})`);
 
   // 1) Probe the panel; if absent, drive the minimal canvas path (创作 → 画布 → 选中节点).
   let state = await cdpEvaluate(`(() => {
@@ -147,7 +247,7 @@ async function main() {
     };
   })()`);
 
-  let ok =
+  ok =
     measure?.present &&
     measure.paddingTop === ASSERT_PADDING_TOP &&
     !measure.matchingPaddingRules?.some((r) => r.important === 'important' && r.paddingTop !== ASSERT_PADDING_TOP);
@@ -175,12 +275,14 @@ async function main() {
     result: ok ? 'PASS' : 'FAIL',
   };
 
-  mkdirSync(evidenceDir, { recursive: true });
-  writeFileSync(evidenceFile, JSON.stringify(report, null, 2));
-  console.log(`[CDP QA] ${report.result}`);
-  console.log(`[CDP QA] selector=${TARGET_SELECTOR} paddingTop=${report.measured.paddingTop} (expected ${ASSERT_PADDING_TOP})`);
-  console.log(`[CDP QA] evidence: ${evidenceFile}`);
-
+    mkdirSync(dirname(cli.reportFile), { recursive: true });
+    writeFileSync(cli.reportFile, JSON.stringify(report, null, 2));
+    console.log(`[CDP QA] ${report.result}`);
+    console.log(`[CDP QA] selector=${TARGET_SELECTOR} paddingTop=${report.measured.paddingTop} (expected ${ASSERT_PADDING_TOP})`);
+    console.log(`[CDP QA] evidence: ${cli.reportFile}`);
+  } finally {
+    leaseHandle.release();
+  }
   if (!ok) process.exit(1);
 }
 

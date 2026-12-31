@@ -6,7 +6,7 @@
  * - 卡槽增删重排时同步刷新胶囊展示与顺序，支持 @ 呼出联想菜单与 Backspace/Delete 原子删除。
  */
 
-import React, { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   formatPromptTokenDisplayLabel,
   formatPromptTokenTitle,
@@ -352,7 +352,10 @@ function resolveAtQueryAtSelection(editor, selection) {
 }
 
 function measureMentionAnchorRect(range, editor) {
-  const rect = typeof range?.getBoundingClientRect === 'function' ? range.getBoundingClientRect() : null;
+  const clientRect = typeof range?.getClientRects === 'function' ? range.getClientRects()[0] : null;
+  const rect = (clientRect && (clientRect.width > 0 || clientRect.height > 0))
+    ? clientRect
+    : (typeof range?.getBoundingClientRect === 'function' ? range.getBoundingClientRect() : null);
   if (rect && (rect.width > 0 || rect.height > 0)) {
     const lineHeight = rect.height > 0 ? rect.height : 22;
     return { x: rect.left, y: rect.top, bottom: rect.bottom > rect.top ? rect.bottom : rect.top + lineHeight };
@@ -376,6 +379,8 @@ export const SlotPromptEditor = forwardRef(function SlotPromptEditor(
   },
   forwardedRef,
 ) {
+  const rawId = useId();
+  const listboxId = `omx-mv-mention-listbox-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const editorRef = useRef(null);
   const composingRef = useRef(false);
   const mentionRangeRef = useRef(null);
@@ -773,6 +778,14 @@ export const SlotPromptEditor = forwardRef(function SlotPromptEditor(
           return;
         }
       }
+      if (e.key === 'Home' || e.key === 'End') {
+        if (filteredCandidates.length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          setActiveIndex(e.key === 'Home' ? 0 : filteredCandidates.length - 1);
+          return;
+        }
+      }
       if (e.key === 'Enter' || e.key === 'Tab') {
         e.preventDefault();
         e.stopPropagation();
@@ -830,6 +843,10 @@ export const SlotPromptEditor = forwardRef(function SlotPromptEditor(
     }
   }, [mentionOpen, closeMention]);
 
+  const activeOptionId = mentionOpen && !disabled && filteredCandidates[activeIndex]
+    ? `${listboxId}-opt-${activeIndex}`
+    : undefined;
+
   return (
     <>
       <div
@@ -841,6 +858,9 @@ export const SlotPromptEditor = forwardRef(function SlotPromptEditor(
         aria-multiline="true"
         aria-disabled={disabled || undefined}
         aria-label={placeholder || '提示词输入框'}
+        aria-controls={mentionOpen && !disabled ? listboxId : undefined}
+        aria-expanded={mentionOpen && !disabled ? true : undefined}
+        aria-activedescendant={activeOptionId}
         data-placeholder={placeholder}
         onInput={handleInput}
         onPaste={handlePaste}
@@ -870,7 +890,7 @@ export const SlotPromptEditor = forwardRef(function SlotPromptEditor(
             if (!editorRef.current || composingRef.current) return;
             const active = typeof document !== 'undefined' ? document.activeElement : null;
             if (active === editorRef.current) return;
-            if (!active?.closest?.('.omx-mention-popover')) {
+            if (!active?.closest?.('.omx-mv-mention-popover')) {
               closeMention();
             }
             syncTokenMedia();
@@ -885,6 +905,7 @@ export const SlotPromptEditor = forwardRef(function SlotPromptEditor(
         items={filteredCandidates}
         activeIndex={activeIndex}
         hasAnySlots={slotReferences.length > 0}
+        listboxId={listboxId}
         onHighlightIndex={setActiveIndex}
         onSelect={handleSelectCandidate}
         onOpenAddAsset={onOpenAddAsset}

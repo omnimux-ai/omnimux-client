@@ -90,6 +90,9 @@ describe('AppTab unmount and remount recovery (keepMounted: false)', () => {
         outfile: outFile,
         jsx: 'automatic',
         external: ['react', 'react-dom', 'react/jsx-runtime', 'dsh-ui-kit'],
+        alias: {
+          'dsh-ui-kit/duration-control': join(HERE, '../../../../../packages/dsh-ui-kit/lib/duration-control.js'),
+        },
       })
       const { AppTab, clearAppFormDraftCacheForTests, patchTaskRecordForApp, writeCachedTasks } = await import(pathToFileURL(outFile).href)
       clearAppFormDraftCacheForTests()

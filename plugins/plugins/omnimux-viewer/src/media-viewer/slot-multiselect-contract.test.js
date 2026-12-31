@@ -49,7 +49,7 @@ before(async () => {
       {
         name: 'same-react',
         setup(builder) {
-          builder.onResolve({ filter: /^react$/ }, () => ({ path: require.resolve('react'), external: true }));
+          builder.onResolve({ filter: /^react(?:\/jsx-runtime)?$/ }, (args) => ({ path: require.resolve(args.path), external: true }));
           builder.onResolve({ filter: /^react-dom(?:\/|$)/ }, (args) => ({ path: require.resolve(args.path), external: true }));
           builder.onResolve({ filter: /^dsh-ui-kit$/ }, () => ({ path: 'dsh-ui-kit', namespace: 'ui-stub' }));
           builder.onLoad({ filter: /.*/, namespace: 'ui-stub' }, () => ({ contents: 'export const ConfirmModal = () => null; export const GenWaveCard = () => null; export const Button = () => null; export const CopyButton = () => null; export const Tabs = () => null; export const EmptyState = () => null; export const IconButton = () => null; export const IconCloseOutline16 = () => null; export const IconDownloadOutline16 = () => null; export const IconRightUpOutline14 = () => null; export const IconChevronLeftOutline14 = () => null; export const SearchField = () => null; export const DropdownSelect = () => null;', loader: 'js' }));

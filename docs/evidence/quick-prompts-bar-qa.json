@@ -1,0 +1,65 @@
+{
+  "task": "quick-prompts-bar",
+  "issue": 1712,
+  "verifiedAt": "2026-12-31T02:20:00Z",
+  "harness": "isolated loopback http server using registerAssetsRoutes + createAssetsDispatcher + createLibraryStore + createQuickPromptsStore + esbuild bundle of QuickPromptsFloatRow and QuickPromptsTrigger (with QuickPromptsPopover) and dsh-ui-kit in ego-browser",
+  "viewports": [
+    { "width": 1280, "height": 800, "theme": "dark", "overflowX": false, "hasMiddleDot": false },
+    { "width": 1280, "height": 800, "theme": "light", "overflowX": false, "hasMiddleDot": false },
+    { "width": 390, "height": 800, "theme": "dark", "overflowX": false, "hasMiddleDot": false }
+  ],
+  "checks": {
+    "seededFloatChipsAndInsert": {
+      "passed": true,
+      "chips": ["先分析别改代码", "代码审查", "精简总结", "定位报错"],
+      "insertedViaInputActions": true
+    },
+    "opaquePopoverAndShortcuts": {
+      "passed": true,
+      "darkBackgroundColor": "rgb(44, 44, 46)",
+      "lightBackgroundColor": "rgb(255, 255, 255)",
+      "backdropFilter": "none",
+      "altPToggle": true,
+      "arrowDownEnterInsert": true,
+      "digit1QuickInsert": true,
+      "escapeClose": true
+    },
+    "categoryFilterAndSearch": {
+      "passed": true,
+      "groups": ["全部", "通用", "研发", "排查"],
+      "filteredDevCount": 1,
+      "searchMatches": 2
+    },
+    "crudPinReorderCollapseAndRawJson": {
+      "passed": true,
+      "codingProseSaved": true,
+      "inlineEditSaved": true,
+      "reorderUpVerified": true,
+      "pinToggleVerified": true,
+      "twoClickDeleteVerified": true,
+      "collapseToggleVerified": true
+    },
+    "jsonExportImportAndExternalSync": {
+      "passed": true,
+      "exportFilename": "omnimux-quick-prompts-2026-12-31.json",
+      "exportCount": 4,
+      "importPreviewSummary": "已解析 1 条提示词，1 个分类（跳过 1 条无效项）",
+      "mergeAndReplaceVerified": true,
+      "externalAssetEditSyncedViaHubEvent": true,
+      "knowledgeAssetsCount": 3
+    },
+    "narrowViewportGeometry": {
+      "passed": true,
+      "viewportWidth": 390,
+      "popoverLeft": 12,
+      "popoverRight": 378,
+      "popoverWidth": 366,
+      "docOverflowX": false
+    }
+  },
+  "summary": {
+    "totalChecks": 6,
+    "passed": 6,
+    "failed": 0
+  }
+}

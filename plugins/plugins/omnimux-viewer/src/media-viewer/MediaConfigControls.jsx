@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DurationControl } from 'dsh-ui-kit/duration-control';
 import { createCascadeAimController } from './cascadeMenuAim.js';
 import {
   formatImageQualityLabel,
@@ -661,7 +662,7 @@ export function MediaModelCascade({ config, open, onToggle, onPicked }) {
 }
 
 /** 参数触发器 + 参数面板（生成模式 / 比例 / 清晰度 / 有声 / 时长 / 张数）。 */
-export function MediaParamsPanel({ config, open, onToggle, showOpMode = true, referenceDurationAlignment = null }) {
+export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) {
   const { mode } = config;
   const {
     imageOpMode,
@@ -1082,10 +1083,33 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true, re
 
               {hasVideoDuration && (
                 <div className="omx-param-group">
-                  <div className="omx-duration-header">
-                    <div className="omx-duration-header-left">
-                      <span className="omx-param-title">时长</span>
-                      {videoOptions.duration.allowAuto && !Array.isArray(videoOptions.duration.options) ? (
+                  {useDiscreteDuration ? (
+                    <>
+                      <div className="omx-duration-header">
+                        <span className="omx-param-title">时长</span>
+                        <span className="omx-duration-val-text">{formatDurationLabel(duration)}</span>
+                      </div>
+                      <div className="omx-mode-track">
+                        {videoOptions.duration.options.map((opt) => (
+                          <button // exempt-ui01: 视频离散时长按钮
+                            key={opt}
+                            type="button"
+                            aria-pressed={duration === opt}
+                            aria-disabled={isSingleDuration ? 'true' : undefined}
+                            disabled={isSingleDuration}
+                            title={isSingleDuration ? '当前线路仅支持此时长' : undefined}
+                            className={`omx-mode-pill ${duration === opt ? 'is-active' : ''}${isSingleDuration ? ' is-readonly' : ''}`}
+                            onClick={() => { if (!isSingleDuration) setDuration(opt); }}
+                          >
+                            {formatDurationLabel(opt)}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <DurationControl
+                      label={<span className="omx-param-title">时长</span>}
+                      headerExtra={videoOptions.duration.allowAuto && !Array.isArray(videoOptions.duration.options) ? (
                         <button // exempt-ui01: 视频自适应时长开关
                           type="button"
                           aria-pressed={duration === -1}
@@ -1098,67 +1122,20 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true, re
                         >
                           自动
                         </button>
-                      ) : null}
-                      {referenceDurationAlignment?.available ? (
-                        <button // exempt-ui01: 对齐参考视频时长按钮
-                          type="button"
-                          data-testid="omx-duration-align-btn"
-                          disabled={Boolean(referenceDurationAlignment.disabled)}
-                          aria-pressed={Boolean(referenceDurationAlignment.alreadyAligned)}
-                          title={referenceDurationAlignment.message
-                            || (referenceDurationAlignment.clamped
-                              ? (referenceDurationAlignment.clampedBy === 'combined_limit'
-                                ? '已按模型联合时长上限夹紧'
-                                : '已按模型最大时长夹紧')
-                              : '对齐当前最长参考视频时长')}
-                          className={`omx-duration-align-btn${referenceDurationAlignment.alreadyAligned ? ' is-active' : ''}`}
-                          onClick={() => {
-                            if (!referenceDurationAlignment.disabled && referenceDurationAlignment.targetDuration != null) {
-                              setDuration(referenceDurationAlignment.targetDuration);
-                            }
-                          }}
-                        >
-                          {referenceDurationAlignment.label}
-                        </button>
-                      ) : null}
-                    </div>
-                    <span className="omx-duration-val-text">{formatDurationLabel(duration)}</span>
-                  </div>
-                  {useDiscreteDuration ? (
-                    <div className="omx-mode-track">
-                      {videoOptions.duration.options.map((opt) => (
-                        <button // exempt-ui01: 视频离散时长按钮
-                          key={opt}
-                          type="button"
-                          aria-pressed={duration === opt}
-                          aria-disabled={isSingleDuration ? 'true' : undefined}
-                          disabled={isSingleDuration}
-                          title={isSingleDuration ? '当前线路仅支持此时长' : undefined}
-                          className={`omx-mode-pill ${duration === opt ? 'is-active' : ''}${isSingleDuration ? ' is-readonly' : ''}`}
-                          onClick={() => { if (!isSingleDuration) setDuration(opt); }}
-                        >
-                          {formatDurationLabel(opt)}
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <>
-                      <input // exempt-ui01: 视频时长原生滑块
-                        type="range"
-                        min={String(videoOptions.duration.min)}
-                        max={String(videoOptions.duration.max)}
-                        step={String(videoOptions.duration.step)}
-                        value={duration === -1
-                          ? (videoOptions.duration.defaultValue > 0 ? videoOptions.duration.defaultValue : videoOptions.duration.min)
-                          : duration}
-                        onChange={(e) => setDuration(Number(e.target.value))}
-                        className="omx-duration-range-input"
-                      />
-                      <div className="omx-duration-limits">
-                        <span>{videoOptions.duration.min}s</span>
-                        <span>{videoOptions.duration.max}s</span>
-                      </div>
-                    </>
+                      ) : undefined}
+                      value={duration === -1
+                        ? (videoOptions.duration.defaultValue > 0 ? videoOptions.duration.defaultValue : videoOptions.duration.min)
+                        : duration}
+                      min={videoOptions.duration.min}
+                      max={videoOptions.duration.max}
+                      step={videoOptions.duration.step}
+                      unit="s"
+                      showLimits
+                      muted={duration === -1}
+                      mutedDisplayText={duration === -1 ? '自动' : undefined}
+                      ariaLabel="时长"
+                      onChange={(next) => setDuration(next)}
+                    />
                   )}
                 </div>
               )}
@@ -1191,7 +1168,7 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true, re
  *   onModelChange?: (selection: object) => void,
  * }} props
  */
-export function MediaConfigControls({ config, showModeSwitch = true, showModelSummary = false, compact = false, showOpMode = true, onModelChange, referenceDurationAlignment = null }) {
+export function MediaConfigControls({ config, showModeSwitch = true, showModelSummary = false, compact = false, showOpMode = true, onModelChange }) {
   const [activePopover, setActivePopover] = useState(null);
   const containerRef = useRef(null);
 
@@ -1297,7 +1274,6 @@ export function MediaConfigControls({ config, showModeSwitch = true, showModelSu
         open={activePopover === 'params'}
         onToggle={() => handleTogglePopover('params')}
         showOpMode={showOpMode}
-        referenceDurationAlignment={referenceDurationAlignment}
       />
 
       {/* 当前模型与版本在快捷方式里是对外唯一的可读回执（免去打开面板确认）；

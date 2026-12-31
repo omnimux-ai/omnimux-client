@@ -378,25 +378,6 @@ export function apply(ctx, config = {}) {
       }
     }, 'omnimux: asset trash sweep')
   }
-  mountHostInjectedRoutes(ctx, {
-    hub,
-    store,
-    hubEvents,
-    mailbox,
-    creativeBrief,
-    interactiveConfirm,
-    assetTrash,
-    httpDeps,
-    ffmpegResolver,
-    sessionModelPreference,
-    sessionFailureTracker,
-    sessionRewind,
-    readReferenceStorageConfig,
-  })
-
-  const legacySettings = modelSync.start()
-  if (legacySettings) httpDeps.settings = legacySettings
-
   const mediaResolver = createMediaResolver()
   const registerHubGenProvider = () => mediaResolver.registerProvider(createManagedMediaDirProvider({
     scope: 'hub-generation',
@@ -408,6 +389,26 @@ export function apply(ctx, config = {}) {
   } else {
     registerHubGenProvider()
   }
+
+  mountHostInjectedRoutes(ctx, {
+    hub,
+    store,
+    hubEvents,
+    mailbox,
+    creativeBrief,
+    interactiveConfirm,
+    assetTrash,
+    httpDeps,
+    ffmpegResolver,
+    mediaResolver,
+    sessionModelPreference,
+    sessionFailureTracker,
+    sessionRewind,
+    readReferenceStorageConfig,
+  })
+
+  const legacySettings = modelSync.start()
+  if (legacySettings) httpDeps.settings = legacySettings
 
   const jsonOut = JSON_TOOL_OUTPUT
   const mediaDeps = {

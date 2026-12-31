@@ -1252,6 +1252,44 @@ def main() -> int:
     if sys.version_info < (3, 12):
         raise ValueError("Python >=3.12 required")
     action = sys.argv[1]
+    if action == "probe-locks":
+        raw_profiles = sys.argv[2:]
+        for raw_profile in raw_profiles:
+            try:
+                raw_info = os.lstat(raw_profile)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(raw_info.st_mode) or not stat.S_ISDIR(raw_info.st_mode):
+                raise ValueError(f"profile directory is unsafe or symlink: {raw_profile}")
+            resolved = os.path.realpath(raw_profile)
+            lock_path = pathlib.Path(resolved) / ".materialize.lock"
+            try:
+                info = os.lstat(lock_path)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+                raise ValueError(f"materialize lock is unsafe or symlink: {lock_path}")
+            fd = os.open(lock_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            try:
+                opened = os.fstat(fd)
+                if not stat.S_ISREG(opened.st_mode):
+                    raise ValueError(f"materialize lock changed during probe: {lock_path}")
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    print(json.dumps({
+                        "busy": True,
+                        "reason": "materialize-lock-active",
+                        "lockPath": str(lock_path),
+                        "detail": f"共享 Dev 正在执行同步事务（锁文件 {lock_path}）",
+                    }))
+                    return 0
+                else:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+        print(json.dumps({"busy": False}))
+        return 0
     if action == "check-locks":
         wait_seconds, raw_profiles = _parse_lock_cli_args(sys.argv[2:])
         inherited = json.loads(os.environ.get("OMNIMUX_PROFILE_LOCKS", "{}"))
