@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { formatAgentError } from '../agent-runtime-api.js'
+import { openAuthUrl } from '../use-omnimux-auth.js'
 import {
   buildAgentTabs,
   buildEffortChoices,
@@ -17,20 +18,9 @@ import { getGlobalComposerSwitcherStore } from './store.js'
 const POPOVER_MAX_WIDTH = 368
 const POPOVER_EDGE_MARGIN = 12
 const POPOVER_GAP = 8
-
-function useSafePortal(useDocumentPortal) {
-  const hostPortal = typeof useDocumentPortal === 'function' ? useDocumentPortal() : null
-  return useCallback(
-    (node) => {
-      if (hostPortal) return hostPortal({ children: node })
-      if (typeof document !== 'undefined' && document.body) {
-        return createPortal(node, document.body)
-      }
-      return node
-    },
-    [hostPortal],
-  )
-}
+const POPOVER_MAX_HEIGHT = 460
+const POPOVER_MIN_HEIGHT = 120
+const POPOVER_FLIP_THRESHOLD = 220
 
 function computePopoverStyle(anchorEl) {
   if (!anchorEl || typeof window === 'undefined') return undefined
@@ -39,17 +29,36 @@ function computePopoverStyle(anchorEl) {
   const cardRect = cardEl ? cardEl.getBoundingClientRect() : trigRect
   const vw = window.innerWidth || 1024
   const vh = window.innerHeight || 768
-  const anchorTop = cardRect.top
-  const bottom = Math.max(POPOVER_EDGE_MARGIN, vh - anchorTop + POPOVER_GAP)
-  const availAbove = anchorTop - POPOVER_EDGE_MARGIN - POPOVER_GAP
-  const maxHeight = Math.max(260, Math.min(460, availAbove > 220 ? availAbove : vh - POPOVER_EDGE_MARGIN * 2))
+  const availAbove = Math.floor(cardRect.top - POPOVER_EDGE_MARGIN - POPOVER_GAP)
+  const availBelow = Math.floor(vh - cardRect.bottom - POPOVER_EDGE_MARGIN - POPOVER_GAP)
+  let vertical
+  if (availAbove >= POPOVER_FLIP_THRESHOLD || availAbove >= availBelow) {
+    if (availAbove < POPOVER_MIN_HEIGHT && availBelow < POPOVER_MIN_HEIGHT) {
+      vertical = {
+        top: `${POPOVER_EDGE_MARGIN}px`,
+        bottom: 'auto',
+        maxHeight: `${Math.max(POPOVER_MIN_HEIGHT, vh - POPOVER_EDGE_MARGIN * 2)}px`,
+      }
+    } else {
+      vertical = {
+        top: 'auto',
+        bottom: `${Math.max(POPOVER_EDGE_MARGIN, Math.round(vh - cardRect.top + POPOVER_GAP))}px`,
+        maxHeight: `${Math.min(POPOVER_MAX_HEIGHT, Math.max(POPOVER_MIN_HEIGHT, availAbove))}px`,
+      }
+    }
+  } else {
+    vertical = {
+      top: `${Math.max(POPOVER_EDGE_MARGIN, Math.round(cardRect.bottom + POPOVER_GAP))}px`,
+      bottom: 'auto',
+      maxHeight: `${Math.min(POPOVER_MAX_HEIGHT, Math.max(POPOVER_MIN_HEIGHT, availBelow))}px`,
+    }
+  }
   if (vw < 480) {
     return {
       left: `${POPOVER_EDGE_MARGIN}px`,
       right: `${POPOVER_EDGE_MARGIN}px`,
-      bottom: `${Math.round(bottom)}px`,
       width: 'auto',
-      maxHeight: `${Math.round(maxHeight)}px`,
+      ...vertical,
     }
   }
   const width = Math.min(POPOVER_MAX_WIDTH, vw - POPOVER_EDGE_MARGIN * 2)
@@ -59,16 +68,15 @@ function computePopoverStyle(anchorEl) {
   return {
     left: `${Math.round(left)}px`,
     right: 'auto',
-    bottom: `${Math.round(bottom)}px`,
     width: `${Math.round(width)}px`,
-    maxHeight: `${Math.round(maxHeight)}px`,
+    ...vertical,
   }
 }
 
 /**
  * Portaled two-column multi-agent switcher popover with cross-channel search,
- * Codex/Claude CLI version gate, local agent setup actions, staged mid-session
- * cross-agent confirmation, and horizontal reasoning effort slider.
+ * Codex/Claude CLI version gate, local agent setup and in-place OAuth progress,
+ * staged mid-session cross-agent confirmation, and horizontal reasoning effort slider.
  */
 export function ComposerSwitcherPopover({
   anchorRef,
@@ -102,7 +110,9 @@ export function ComposerSwitcherPopover({
   const popoverRef = useRef(null)
   const searchRef = useRef(null)
   const railRef = useRef(null)
-  const renderPortal = useSafePortal(useDocumentPortal)
+  const prevSessionRef = useRef(sessionId)
+  // Always mount DSH's returned DocumentPortal component as JSX so its internal hooks live in its own fiber.
+  const HostPortal = typeof useDocumentPortal === 'function' ? useDocumentPortal() : null
 
   const tabs = useMemo(
     () => buildAgentTabs({ groups: dirState.groups, agents: extState.agents, byokConfig: extState.byokConfig, t: tr }),
@@ -117,6 +127,22 @@ export function ComposerSwitcherPopover({
   const [highlightedIdx, setHighlightedIdx] = useState(0)
   const [positionStyle, setPositionStyle] = useState(() => computePopoverStyle(anchorRef?.current))
   const [selectError, setSelectError] = useState('')
+  const [oauthInput, setOauthInput] = useState('')
+
+  const dismiss = useCallback((restoreFocus = false) => {
+    store.clearStaged(sessionId)
+    onClose?.(restoreFocus)
+  }, [onClose, sessionId, store])
+
+  useEffect(() => {
+    if (prevSessionRef.current === sessionId) return
+    prevSessionRef.current = sessionId
+    setActiveTabId(currentTabId)
+    setQuery('')
+    setHighlightedIdx(0)
+    setSelectError('')
+    setOauthInput('')
+  }, [sessionId, currentTabId])
 
   useEffect(() => {
     if (!tabs.some((tab) => tab.id === activeTabId)) {
@@ -128,6 +154,10 @@ export function ComposerSwitcherPopover({
     loadDirectory?.()
     void store.load({ force: false })
   }, [loadDirectory, store])
+
+  useEffect(() => {
+    queueMicrotask(() => { searchRef.current?.focus?.({ preventScroll: true }) })
+  }, [])
 
   useEffect(() => {
     if (railRef.current) railRef.current.scrollTop = 0
@@ -155,13 +185,13 @@ export function ComposerSwitcherPopover({
       const path = typeof event.composedPath === 'function' ? event.composedPath() : []
       if (anchorRef?.current && (anchorRef.current.contains(event.target) || path.includes(anchorRef.current))) return
       if (popoverRef.current && (popoverRef.current.contains(event.target) || path.includes(popoverRef.current))) return
-      onClose?.(false)
+      dismiss(false)
     }
     const onKeyDown = (event) => {
       if (event.isComposing) return
       if (event.key === 'Escape') {
         event.preventDefault()
-        onClose?.(true)
+        dismiss(true)
       }
     }
     document.addEventListener('pointerdown', onPointerDown)
@@ -170,7 +200,7 @@ export function ComposerSwitcherPopover({
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [anchorRef, onClose])
+  }, [anchorRef, dismiss])
 
   const filtered = useMemo(
     () => filterTabModels(tabs, activeTabId, query),
@@ -181,6 +211,13 @@ export function ComposerSwitcherPopover({
     () => findSelectedModel(tabs, dirState.current),
     [tabs, dirState.current],
   )
+
+  useEffect(() => {
+    if (!filtered.searching || filtered.models.length === 0) return
+    const idx = Math.min(highlightedIdx, filtered.models.length - 1)
+    const el = popoverRef.current?.querySelector?.(`#omx-cs-opt-${idx}`)
+    el?.scrollIntoView?.({ block: 'nearest' })
+  }, [filtered.searching, filtered.models.length, highlightedIdx])
 
   const sliderTarget = staged
     ? (() => {
@@ -204,17 +241,21 @@ export function ComposerSwitcherPopover({
     [sliderTarget, tr],
   )
 
-  const busy = Boolean(dirState.pending) || Boolean(extState.busyAction)
+  const busyActions = extState.busyActions || {}
   const activeTab = filtered.activeTab
+  const activeTabBusy = Boolean(dirState.pending)
+    || Boolean(activeTab && (busyActions[`models:${activeTab.id}`] || busyActions[`update:${activeTab.id}`] || busyActions[`import:${activeTab.id}`] || busyActions[`oauth:${activeTab.id}`] || busyActions[`oauth-submit:${activeTab.id}`] || busyActions[`oauth-cancel:${activeTab.id}`] || busyActions[`login:${activeTab.id}`] || busyActions[`connect:${activeTab.id}`]))
+  const isBusyAny = Boolean(dirState.pending) || Object.keys(busyActions).length > 0
 
   const handleRefresh = useCallback(() => {
     setSelectError('')
-    store.clearFeedback()
+    store.clearFeedback('popover')
     loadDirectory?.()
     if (filtered.activeTab?.isLocal) {
-      void store.refreshAgentModels(filtered.activeTab.id)
+      void store.refreshAgentModels(filtered.activeTab.id, { scope: 'popover' })
+    } else {
+      void store.load({ force: true, cachedOnly: false })
     }
-    void store.load({ force: true })
   }, [filtered.activeTab, loadDirectory, store])
 
   const commitModel = useCallback(async (model, { closeAfter = false } = {}) => {
@@ -306,8 +347,28 @@ export function ComposerSwitcherPopover({
     }
   }
 
+  const onRailKeyDown = (event, currentIndex) => {
+    if (tabs.length === 0) return
+    let nextIndex = -1
+    if (event.key === 'ArrowDown') nextIndex = (currentIndex + 1) % tabs.length
+    else if (event.key === 'ArrowUp') nextIndex = (currentIndex - 1 + tabs.length) % tabs.length
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = tabs.length - 1
+    if (nextIndex < 0) return
+    event.preventDefault()
+    const nextTab = tabs[nextIndex]
+    setQuery('')
+    setHighlightedIdx(0)
+    setActiveTabId(nextTab.id)
+    setSelectError('')
+    store.clearFeedback('popover')
+    queueMicrotask(() => {
+      railRef.current?.querySelector?.(`[data-agent-tab="${nextTab.id}"]`)?.focus?.()
+    })
+  }
+
   const isUpdatingTab = (tabId) => (
-    extState.busyAction === `update:${tabId}` || extState.updatingIds.includes(tabId)
+    Boolean(busyActions[`update:${tabId}`]) || extState.updatingIds.includes(tabId)
   )
 
   const renderLocalSetup = (tab) => {
@@ -320,6 +381,86 @@ export function ComposerSwitcherPopover({
     const defaultModel = Array.isArray(agent?.cliModels) && agent.cliModels.length > 0
       ? agent.cliModels[0]
       : (Array.isArray(agent?.models) && agent.models.length > 0 ? agent.models[0] : '')
+    const oauthAttempt = extState.oauthByAgent?.[tab.id] || null
+
+    if (oauthAttempt) {
+      const prompt = oauthAttempt.pendingPrompt
+      return (
+        <div className="omx-cs-setup" data-omx-cs-oauth={tab.id}>
+          <div className="omx-cs-oauth-card">
+            <div className="omx-cs-oauth-text">
+              {oauthAttempt.notice?.message
+                || tr('composerSwitcher.oauth.waiting', undefined, '请在浏览器中完成授权，等待回调…')}
+            </div>
+            {oauthAttempt.notice?.userCode ? (
+              <div className="omx-cs-oauth-code" data-omx-cs-oauth-code="true">
+                {tr('composerSwitcher.oauth.userCode', { code: oauthAttempt.notice.userCode }, `设备码：${oauthAttempt.notice.userCode}`)}
+              </div>
+            ) : null}
+            {prompt ? (
+              <div className="omx-cs-oauth-prompt">
+                <input
+                  type="text"
+                  className="omx-cs-oauth-input"
+                  value={oauthInput}
+                  placeholder={prompt.placeholder || tr('composerSwitcher.oauth.submitPlaceholder', undefined, '粘贴授权码或回调内容')}
+                  aria-label={prompt.message || tr('composerSwitcher.oauth.submitPlaceholder', undefined, '粘贴授权码或回调内容')}
+                  onChange={(event) => setOauthInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && oauthInput.trim()) {
+                      event.preventDefault()
+                      const value = oauthInput
+                      setOauthInput('')
+                      void store.submitAgentOAuthPrompt(tab.id, value, { scope: 'popover', onCatalogRefresh: refreshCatalog })
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="omx-cs-btn omx-cs-btn-primary"
+                  disabled={!oauthInput.trim() || Boolean(busyActions[`oauth-submit:${tab.id}`])}
+                  onClick={() => {
+                    const value = oauthInput
+                    setOauthInput('')
+                    void store.submitAgentOAuthPrompt(tab.id, value, { scope: 'popover', onCatalogRefresh: refreshCatalog })
+                  }}
+                >
+                  {tr('composerSwitcher.oauth.submit', undefined, '提交')}
+                </button>
+              </div>
+            ) : null}
+            <div className="omx-cs-oauth-actions">
+              {oauthAttempt.notice?.url ? (
+                <button
+                  type="button"
+                  className="omx-cs-btn omx-cs-btn-primary"
+                  onClick={() => openAuthUrl(oauthAttempt.notice.url)}
+                >
+                  {tr('composerSwitcher.oauth.openUrl', undefined, '打开授权页')}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="omx-cs-btn"
+                onClick={() => { dismiss(false); openHostSettings() }}
+              >
+                {tr('composerSwitcher.oauth.openSettings', undefined, '在设置中继续')}
+              </button>
+              {oauthAttempt.cancellable !== false ? (
+                <button
+                  type="button"
+                  className="omx-cs-btn omx-cs-btn-ghost"
+                  disabled={Boolean(busyActions[`oauth-cancel:${tab.id}`])}
+                  onClick={() => void store.cancelAgentOAuth(tab.id, { scope: 'popover' })}
+                >
+                  {tr('composerSwitcher.oauth.cancel', undefined, '取消授权')}
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )
+    }
 
     return (
       <div className="omx-cs-setup" data-omx-cs-setup={tab.id}>
@@ -338,10 +479,10 @@ export function ComposerSwitcherPopover({
             <button
               type="button"
               className="omx-cs-btn omx-cs-btn-primary"
-              disabled={busy}
-              onClick={() => void store.importAgentAuth(tab.id, { onCatalogRefresh: refreshCatalog })}
+              disabled={Boolean(busyActions[`import:${tab.id}`])}
+              onClick={() => void store.importAgentAuth(tab.id, { scope: 'popover', onCatalogRefresh: refreshCatalog })}
             >
-              {extState.busyAction === `import:${tab.id}`
+              {busyActions[`import:${tab.id}`]
                 ? tr('composerSwitcher.action.working', undefined, '处理中…')
                 : tr('composerSwitcher.action.importLocal', undefined, '导入本地凭据')}
             </button>
@@ -350,8 +491,8 @@ export function ComposerSwitcherPopover({
             <button
               type="button"
               className="omx-cs-btn"
-              disabled={busy}
-              onClick={() => void store.startAgentOAuth(tab.id, oauthMethods[0])}
+              disabled={Boolean(busyActions[`oauth:${tab.id}`])}
+              onClick={() => void store.startAgentOAuth(tab.id, oauthMethods[0], { scope: 'popover', onCatalogRefresh: refreshCatalog })}
             >
               {tr('composerSwitcher.action.oauthSignIn', undefined, '订阅登录')}
             </button>
@@ -360,8 +501,8 @@ export function ComposerSwitcherPopover({
             <button
               type="button"
               className="omx-cs-btn"
-              disabled={busy}
-              onClick={() => void store.launchAgentLogin(tab.id)}
+              disabled={Boolean(busyActions[`login:${tab.id}`])}
+              onClick={() => void store.launchAgentLogin(tab.id, { scope: 'popover' })}
             >
               {tr('composerSwitcher.action.terminalLogin', undefined, '终端登录')}
             </button>
@@ -370,8 +511,8 @@ export function ComposerSwitcherPopover({
             <button
               type="button"
               className="omx-cs-btn omx-cs-btn-primary"
-              disabled={busy}
-              onClick={() => void store.connectAgent(tab.id, defaultModel, { onCatalogRefresh: refreshCatalog })}
+              disabled={Boolean(busyActions[`connect:${tab.id}`])}
+              onClick={() => void store.connectAgent(tab.id, defaultModel, { scope: 'popover', onCatalogRefresh: refreshCatalog })}
             >
               {tr('composerSwitcher.action.enableNow', undefined, '立即启用')}
             </button>
@@ -379,7 +520,7 @@ export function ComposerSwitcherPopover({
           <button
             type="button"
             className="omx-cs-btn"
-            disabled={busy}
+            disabled={activeTabBusy}
             onClick={handleRefresh}
           >
             {tr('composerSwitcher.action.refresh', undefined, '刷新状态')}
@@ -387,7 +528,7 @@ export function ComposerSwitcherPopover({
           <button
             type="button"
             className="omx-cs-btn omx-cs-btn-ghost"
-            onClick={() => { onClose?.(false); openHostSettings() }}
+            onClick={() => { dismiss(false); openHostSettings() }}
           >
             {tr('composerSwitcher.action.openSettings', undefined, '打开设置')}
           </button>
@@ -396,10 +537,19 @@ export function ComposerSwitcherPopover({
     )
   }
 
+  const scopedError = extState.errorsByScope?.popover || ''
+  const scopedNotice = extState.noticesByScope?.popover || ''
   const errorText = selectError
-    || (extState.actionError ? formatAgentError(tr, extState.actionError) : '')
+    || (scopedError ? formatAgentError(tr, scopedError) : '')
     || dirState.error
     || (extState.status === 'error' ? formatAgentError(tr, extState.error) : '')
+  const noticeText = scopedNotice === 'terminal-login-launched'
+    ? tr('composerSwitcher.notice.terminalLoginLaunched', undefined, '已在终端启动登录流程，完成后请点击刷新状态。')
+    : scopedNotice
+
+  const activeDescendant = filtered.searching && filtered.models.length > 0
+    ? `omx-cs-opt-${Math.min(highlightedIdx, filtered.models.length - 1)}`
+    : undefined
 
   const popoverNode = (
     <div
@@ -417,6 +567,7 @@ export function ComposerSwitcherPopover({
           type="text"
           className="omx-cs-search-input"
           value={query}
+          aria-activedescendant={activeDescendant}
           placeholder={tr('composerSwitcher.searchPlaceholder', undefined, '搜索所有模型和智能体…')}
           onChange={(event) => { setQuery(event.target.value); setHighlightedIdx(0) }}
           onKeyDown={onSearchKeyDown}
@@ -425,33 +576,35 @@ export function ComposerSwitcherPopover({
           type="button"
           className="omx-cs-icon-btn"
           aria-label={tr('composerSwitcher.action.refresh', undefined, '刷新')}
-          disabled={busy}
+          disabled={activeTabBusy}
           onClick={handleRefresh}
         >
-          <RefreshIcon size={14} spinning={extState.status === 'loading' || extState.busyAction.startsWith('models:')} />
+          <RefreshIcon size={14} spinning={extState.status === 'loading' || Boolean(activeTab && busyActions[`models:${activeTab.id}`])} />
         </button>
       </div>
 
       <div className="omx-cs-body">
         <div ref={railRef} className="omx-cs-rail" role="tablist" aria-label={tr('composerSwitcher.railLabel', undefined, '智能体渠道')}>
-          {tabs.map((tab) => {
+          {tabs.map((tab, idx) => {
             const active = !filtered.searching && tab.id === activeTab?.id
             return (
               <button
                 key={tab.id}
                 type="button"
                 role="tab"
+                tabIndex={active ? 0 : -1}
                 aria-selected={active}
                 aria-label={tab.name}
                 title={tab.name}
                 data-agent-tab={tab.id}
                 className={active ? 'omx-cs-rail-item is-active' : 'omx-cs-rail-item'}
+                onKeyDown={(event) => onRailKeyDown(event, idx)}
                 onClick={() => {
                   setQuery('')
                   setHighlightedIdx(0)
                   setActiveTabId(tab.id)
                   setSelectError('')
-                  store.clearFeedback()
+                  store.clearFeedback('popover')
                 }}
               >
                 <SwitcherBrandIcon id={tab.id} size={18} name={tab.name} />
@@ -462,7 +615,7 @@ export function ComposerSwitcherPopover({
         </div>
 
         <div className="omx-cs-pane" role="tabpanel">
-          {staged ? (
+          {!filtered.searching && staged ? (
             <div className="omx-cs-staged" data-omx-cs-staged="true">
               <div className="omx-cs-staged-title">
                 {tr(
@@ -484,7 +637,7 @@ export function ComposerSwitcherPopover({
                 <button
                   type="button"
                   className="omx-cs-btn omx-cs-btn-primary"
-                  disabled={busy}
+                  disabled={isBusyAny}
                   onClick={() => void confirmStagedSwitch()}
                 >
                   {tr('composerSwitcher.staged.confirm', undefined, '立即切换')}
@@ -492,7 +645,7 @@ export function ComposerSwitcherPopover({
                 <button
                   type="button"
                   className="omx-cs-btn"
-                  disabled={busy}
+                  disabled={isBusyAny}
                   onClick={() => store.clearStaged(sessionId)}
                 >
                   {tr('composerSwitcher.staged.cancel', undefined, '取消')}
@@ -518,13 +671,17 @@ export function ComposerSwitcherPopover({
                 type="button"
                 className="omx-cs-update-btn"
                 disabled={isUpdatingTab(activeTab.id)}
-                onClick={() => void store.runAgentUpdate(activeTab.id, { onCatalogRefresh: refreshCatalog })}
+                onClick={() => void store.runAgentUpdate(activeTab.id, { scope: 'popover', onCatalogRefresh: refreshCatalog })}
               >
                 {isUpdatingTab(activeTab.id)
                   ? tr('composerSwitcher.update.updating', undefined, '更新中…')
                   : tr('composerSwitcher.update.action', undefined, '更新')}
               </button>
             </div>
+          ) : null}
+
+          {noticeText ? (
+            <div className="omx-cs-notice" role="status">{noticeText}</div>
           ) : null}
 
           {errorText ? (
@@ -559,6 +716,7 @@ export function ComposerSwitcherPopover({
                 return (
                   <button
                     key={`${model.provider}:${model.id}`}
+                    id={filtered.searching ? `omx-cs-opt-${idx}` : undefined}
                     type="button"
                     role="option"
                     aria-selected={isSelected}
@@ -597,7 +755,7 @@ export function ComposerSwitcherPopover({
       <EffortSlider
         choices={effortChoices}
         activeEffort={sliderTarget?.effort}
-        disabled={locked || busy || effortChoices.length <= 1}
+        disabled={locked || isBusyAny || effortChoices.length <= 1}
         labelDefault={formatEffortLabel(undefined, '', tr)}
         ariaLabel={tr('composerSwitcher.effort.label', undefined, '推理强度')}
         onChange={(nextEffort) => void handleEffortChange(nextEffort)}
@@ -605,5 +763,9 @@ export function ComposerSwitcherPopover({
     </div>
   )
 
-  return renderPortal(popoverNode)
+  if (HostPortal) return <HostPortal>{popoverNode}</HostPortal>
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(popoverNode, document.body)
+  }
+  return popoverNode
 }

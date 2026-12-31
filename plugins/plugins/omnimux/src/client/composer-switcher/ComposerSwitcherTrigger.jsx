@@ -100,6 +100,7 @@ export function ComposerSwitcherTrigger({
           setOpen((prev) => {
             const next = !prev
             if (next) load?.()
+            else store.clearStaged(sessionId)
             return next
           })
         }}

@@ -29,6 +29,10 @@ async function hasAdcFile(env, home, fsPromises) {
   for (const file of candidates) {
     try {
       await fsPromises.access(file, fs.constants.R_OK)
+      if (typeof fsPromises.stat === 'function') {
+        const stat = await fsPromises.stat(file)
+        if (!stat?.isFile?.()) continue
+      }
       return true
     } catch (error) {
       if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR' || error?.code === 'EACCES') continue
@@ -46,7 +50,7 @@ async function hasAdcFile(env, home, fsPromises) {
  *   version?: string,
  *   env?: Record<string, string | undefined>,
  *   home?: string,
- *   fsPromises?: { access?: Function },
+ *   fsPromises?: { access?: Function, stat?: Function },
  *   byokGeminiConfigured?: boolean,
  * }} [options]
  */

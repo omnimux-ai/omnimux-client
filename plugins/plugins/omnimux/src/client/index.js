@@ -750,7 +750,10 @@ export function apply(ctx) {
         locale: NS,
         inject: (sessionId) => {
           const directory = models.directoryFor(sessionId)
+          const address = sessions.subagentAddress(sessionId)
+          const available = address === undefined || address.mode === 'continuable'
           return {
+            available,
             directory: directory.store,
             refreshCatalog: () => models.refreshCatalog?.(),
             t,

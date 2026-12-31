@@ -302,3 +302,210 @@ test('ComposerSwitcherTrigger, Popover, EffortSlider, staged switch, Codex updat
   await act(async () => { dir.set({ current: { provider: 'omnimux', model: 'gpt-5' } }) })
   assert.equal(dom.window.document.querySelector('[data-omx-composer-auth-chip="true"]'), null)
 })
+
+test('hook-bearing useDocumentPortal toggles safely, AuthChip honors available=false and shows errors/OAuth, EffortSlider ignores right-click, refresh avoids duplicate scan, and short viewport stays bounded', async (t) => {
+  const { mod, cleanup: cleanupBundle } = await loadBundledComponents()
+  t.after(cleanupBundle)
+  const { dom, cleanup: cleanupDom } = setupDom()
+  let root = null
+  t.after(() => {
+    try {
+      if (root) act(() => root.unmount())
+    } finally {
+      cleanupDom()
+    }
+  })
+
+  // Mirrors DSH createDocumentPortal: returns a component that invokes React hooks.
+  function createHookPortal() {
+    return function TestDocumentPortal({ children }) {
+      const [layer] = React.useState(() => {
+        const el = dom.window.document.createElement('div')
+        el.setAttribute('data-document-portal', '')
+        return el
+      })
+      React.useLayoutEffect(() => {
+        if (!layer.isConnected) dom.window.document.body.appendChild(layer)
+        return () => layer.remove()
+      }, [layer])
+      return req('react-dom').createPortal(children, layer)
+    }
+  }
+  const TestPortal = createHookPortal()
+  const useDocumentPortal = () => TestPortal
+
+  const requestedUrls = []
+  let loginFail = true
+  const store = createComposerSwitcherStore({
+    eventTarget: dom.window,
+    openUrl: () => {},
+    pollIntervalMs: 60_000,
+    fetchApi: async (url) => {
+      requestedUrls.push(url)
+      if (url === '/omnimux/agents/login') {
+        return loginFail ? { ok: false, error: 'login-blocked' } : { ok: true }
+      }
+      if (url === '/omnimux/agents/oauth/start') {
+        return {
+          ok: true,
+          attemptId: 'att-ui',
+          agentId: 'codex',
+          status: 'awaiting_user',
+          cancellable: true,
+          notice: { url: 'https://example.test/oauth', userCode: 'ZX99-11', message: 'Authorize in browser' },
+          pendingPrompt: { promptId: 'prompt-1', kind: 'text', message: 'Paste code' },
+        }
+      }
+      if (url === '/omnimux/agents/oauth/cancel') return { ok: true, cancelled: true }
+      if (url.startsWith('/omnimux/agents/models?')) {
+        return { ok: true, agent: { id: 'codex', name: 'Codex CLI', installed: true, version: '0.177.3', subscription: { connected: true, oauthMethods: ['browser'], cliImport: { importable: false } } } }
+      }
+      if (url.startsWith('/omnimux/agents?')) {
+        return {
+          updatingIds: [],
+          agents: [
+            { id: 'codex', name: 'Codex CLI', installed: true, version: '0.177.3', subscription: { connected: false, oauthMethods: ['browser'], cliImport: { importable: false } } },
+            { id: 'antigravity', name: 'Antigravity CLI', installed: true, version: 'agy 1.6.4', auth: { state: 'signed-out', loginSupported: true } },
+          ],
+        }
+      }
+      if (url === '/omnimux/byok/config') return { providers: [{ provider: 'openai', configured: true }] }
+      return { ok: true }
+    },
+  })
+
+  const dir = makeDirectory({
+    current: { provider: 'openai-codex', model: 'gpt-5.6-luna', reasoningEffort: 'low' },
+    groups: [
+      {
+        id: 'openai-codex',
+        name: 'Codex',
+        models: [{
+          id: 'gpt-5.6-luna',
+          name: 'GPT-5.6-Luna',
+          reasoning: { defaultEffort: 'low', efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] },
+        }],
+      },
+      { id: 'antigravity-cli', name: 'Antigravity', models: [{ id: 'gemini-neon', name: 'Gemini Neon' }] },
+    ],
+    failures: [],
+    status: 'ready',
+    pending: null,
+    error: null,
+  })
+
+  // Short viewport with card near top so popover must flip below instead of overflowing top < 0.
+  Object.defineProperty(dom.window, 'innerHeight', { value: 280, configurable: true })
+  Object.defineProperty(dom.window, 'innerWidth', { value: 1024, configurable: true })
+  const selections = []
+  const select = async (sel) => { selections.push(sel); return { ok: true } }
+
+  root = createRoot(dom.window.document.getElementById('app'))
+  await act(async () => {
+    root.render(
+      React.createElement(
+        'div',
+        { 'data-composer-seat': '' },
+        React.createElement(
+          'div',
+          { 'data-composer-card': '' },
+          React.createElement(mod.ComposerSwitcherTrigger, {
+            available: true,
+            sessionId: 'sess-1',
+            directory: dir.store,
+            load: () => {},
+            select,
+            refreshCatalog: async () => {},
+            isBlank: () => true,
+            t: tZh,
+            useDocumentPortal,
+            store,
+            popoverComponent: mod.ComposerSwitcherPopover,
+          }),
+        ),
+        React.createElement(mod.ComposerAuthChip, {
+          available: false,
+          directory: dir.store,
+          refreshCatalog: async () => {},
+          t: tZh,
+          useDocumentPortal,
+          store,
+        }),
+      ),
+    )
+  })
+  assert.equal(dom.window.document.querySelector('[data-omx-composer-auth-chip="true"]'), null)
+
+  // Mock card rect near top of short viewport.
+  const card = dom.window.document.querySelector('[data-composer-card]')
+  card.getBoundingClientRect = () => ({ top: 40, bottom: 100, left: 100, right: 600, width: 500, height: 60 })
+
+  const trigger = dom.window.document.querySelector('[data-omx-composer-switcher-trigger="true"]')
+  await act(async () => { trigger.click() })
+  const popover = dom.window.document.querySelector('[data-omx-composer-switcher-popover="true"]')
+  assert.ok(popover)
+  assert.ok(dom.window.document.querySelector('[data-document-portal]'))
+  assert.equal(popover.style.top, '108px', 'short viewport near top must flip below card')
+  assert.equal(popover.style.maxHeight, '160px')
+
+  // Refreshing a local agent tab issues single-agent /models refresh without duplicate full scan.
+  requestedUrls.length = 0
+  await act(async () => { popover.querySelector('.omx-cs-icon-btn').click() })
+  assert.equal(requestedUrls.some((u) => u.startsWith('/omnimux/agents/models?id=codex')), true)
+  assert.equal(requestedUrls.some((u) => u === '/omnimux/agents?refresh=1'), false)
+
+  // EffortSlider ignores right-click on mouse.
+  const slider = popover.querySelector('[role="slider"]')
+  slider.getBoundingClientRect = () => ({ left: 0, right: 200, width: 200, top: 0, bottom: 22, height: 22 })
+  await act(async () => {
+    const ev = new dom.window.MouseEvent('pointerdown', { button: 2, clientX: 190, bubbles: true, cancelable: true })
+    Object.defineProperty(ev, 'pointerType', { value: 'mouse' })
+    slider.dispatchEvent(ev)
+  })
+  assert.equal(selections.length, 0)
+
+  // Toggle auth chip open/close with hook-bearing DocumentPortal, verify inline error & OAuth UI.
+  await act(async () => {
+    root.render(
+      React.createElement(mod.ComposerAuthChip, {
+        available: true,
+        directory: dir.store,
+        refreshCatalog: async () => {},
+        t: tZh,
+        useDocumentPortal,
+        store,
+      }),
+    )
+  })
+  const authBtn = dom.window.document.querySelector('[data-omx-composer-auth-trigger="codex"]')
+  await act(async () => { authBtn.click() })
+  let authMenu = dom.window.document.querySelector('[data-omx-composer-auth-menu="codex"]')
+  assert.ok(authMenu)
+  assert.match(authMenu.textContent, /已配置/)
+
+  // Close and reopen to assert zero Rules-of-Hooks crash.
+  await act(async () => { authBtn.click() })
+  assert.equal(dom.window.document.querySelector('[data-omx-composer-auth-menu="codex"]'), null)
+  await act(async () => { authBtn.click() })
+  authMenu = dom.window.document.querySelector('[data-omx-composer-auth-menu="codex"]')
+  assert.ok(authMenu)
+
+  // Trigger OAuth -> menu stays open with code + prompt + cancel controls.
+  await act(async () => { authMenu.querySelector('[data-auth-method="subscription"]').click() })
+  assert.ok(dom.window.document.querySelector('[data-omx-cs-auth-oauth="codex"]'))
+  assert.match(dom.window.document.querySelector('[data-omx-cs-auth-oauth="codex"]').textContent, /ZX99-11/)
+  await act(async () => {
+    const cancelBtn = dom.window.document.querySelector('[data-omx-cs-auth-oauth="codex"] .omx-cs-btn-ghost')
+    cancelBtn.click()
+  })
+  assert.equal(dom.window.document.querySelector('[data-omx-cs-auth-oauth="codex"]'), null)
+
+  // Switch to Antigravity and verify failed terminal login stays open with inline alert.
+  await act(async () => { dir.set({ current: { provider: 'antigravity-cli', model: 'gemini-neon' } }) })
+  const agyAuthBtn = dom.window.document.querySelector('[data-omx-composer-auth-trigger="antigravity"]')
+  await act(async () => { agyAuthBtn.click() })
+  const agyMenu = dom.window.document.querySelector('[data-omx-composer-auth-menu="antigravity"]')
+  await act(async () => { agyMenu.querySelector('[data-auth-method="google-account"]').click() })
+  assert.match(dom.window.document.querySelector('[data-omx-cs-auth-error="true"]').textContent, /login-blocked/)
+  store.dispose()
+})

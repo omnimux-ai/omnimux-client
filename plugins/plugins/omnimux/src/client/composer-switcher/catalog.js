@@ -308,7 +308,7 @@ export function resolveAuthChipModel({ providerId, agents = [], byokConfig = nul
       ? byokConfig.providers
       : (byokConfig?.providers && typeof byokConfig.providers === 'object' ? Object.values(byokConfig.providers) : [])
     return list.some((entry) => {
-      const id = String(entry?.id || entry?.providerId || '').toLowerCase()
+      const id = String(entry?.provider || entry?.providerId || entry?.id || '').toLowerCase()
       return names.includes(id) && (entry?.configured === true || entry?.enabled === true)
     })
   }

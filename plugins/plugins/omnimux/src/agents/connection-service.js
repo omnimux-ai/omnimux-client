@@ -304,13 +304,22 @@ export function createAgentConnectionService(deps = {}) {
         const finalAuth = cliReady && acp.allowUnverifiedAuth
           ? { state: 'signed-in', method: 'acp', loginSupported }
           : auth
-        const authMethods = agent?.id === 'antigravity' && row.installed === true
-          ? await probeAntigravityAuthMethods({
-              authState: finalAuth.state,
-              version: row.version,
-              ...(typeof deps.antigravityAuthProbeOptions === 'function' ? deps.antigravityAuthProbeOptions() : {}),
-            })
-          : null
+        let authMethods = null
+        if (agent?.id === 'antigravity' && row.installed === true) {
+          let byokGeminiConfigured = false
+          try {
+            const credInfo = await credentials?.describe?.('OMNIMUX_MEDIA_KEY_GOOGLE')
+            byokGeminiConfigured = credInfo?.configured === true
+          } catch (error) {
+            console.debug('[omnimux:antigravity-auth] BYOK Google credential describe skipped:', error?.code || error?.name || 'error')
+          }
+          authMethods = await probeAntigravityAuthMethods({
+            authState: finalAuth.state,
+            version: row.version,
+            byokGeminiConfigured,
+            ...(typeof deps.antigravityAuthProbeOptions === 'function' ? deps.antigravityAuthProbeOptions() : {}),
+          })
+        }
         return {
           ...scanRow,
           ...cliCatalog,
@@ -408,9 +417,10 @@ export function createAgentConnectionService(deps = {}) {
       const activeOAuth = oauthManager.status({ agentId: agent.id })
 
       const effectiveModels = replaceCliModels
-        ? liveModels
+        ? (liveModels.length > 0 ? liveModels : (!routeConfigured && !cliModelsPending ? (row.models ?? []) : []))
         : (cliModelsPending ? [] : (row.models ?? []))
-      const cliUpdatePrompt = row.installed === true
+      const skipCliUpdatePrompt = cliModelsPending && effectiveModels.length === 0
+      const cliUpdatePrompt = row.installed === true && !skipCliUpdatePrompt
         ? evaluateCliModelRequirements(agent.id, row.version, effectiveModels)
         : null
 

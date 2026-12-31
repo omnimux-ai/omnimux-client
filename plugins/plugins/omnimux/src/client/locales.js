@@ -801,6 +801,14 @@ export const zh = {
   'composerSwitcher.auth.claudeApiKey': 'Anthropic API 密钥…',
   'composerSwitcher.auth.importLocal': '导入本地凭据',
   'composerSwitcher.auth.settingsLink': '登录设置…',
+  'composerSwitcher.notice.terminalLoginLaunched': '已在终端启动登录流程，完成后请点击刷新状态。',
+  'composerSwitcher.oauth.waiting': '请在浏览器中完成授权，等待回调…',
+  'composerSwitcher.oauth.userCode': '设备码：{code}',
+  'composerSwitcher.oauth.openUrl': '打开授权页',
+  'composerSwitcher.oauth.submitPlaceholder': '粘贴授权码或回调内容',
+  'composerSwitcher.oauth.submit': '提交',
+  'composerSwitcher.oauth.cancel': '取消授权',
+  'composerSwitcher.oauth.openSettings': '在设置中继续',
 }
 
 export const en = {
@@ -1606,6 +1614,14 @@ export const en = {
   'composerSwitcher.auth.claudeApiKey': 'Anthropic API Key…',
   'composerSwitcher.auth.importLocal': 'Import local credentials',
   'composerSwitcher.auth.settingsLink': 'Sign-in settings…',
+  'composerSwitcher.notice.terminalLoginLaunched': 'Terminal login started. Refresh status after completing sign-in.',
+  'composerSwitcher.oauth.waiting': 'Complete authorization in your browser to continue…',
+  'composerSwitcher.oauth.userCode': 'Device code: {code}',
+  'composerSwitcher.oauth.openUrl': 'Open sign-in page',
+  'composerSwitcher.oauth.submitPlaceholder': 'Paste authorization code or callback',
+  'composerSwitcher.oauth.submit': 'Submit',
+  'composerSwitcher.oauth.cancel': 'Cancel',
+  'composerSwitcher.oauth.openSettings': 'Continue in settings',
 }
 
 

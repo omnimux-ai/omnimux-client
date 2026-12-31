@@ -48,6 +48,7 @@ export function EffortSlider({
 
   const onPointerDown = (event) => {
     if (disabled || !hasChoices) return
+    if (event.pointerType === 'mouse' && event.button !== 0) return
     event.preventDefault()
     const el = trackRef.current
     try {

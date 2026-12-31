@@ -106,3 +106,80 @@ test('createAgentConnectionService attaches additive cliUpdatePrompt and authMet
     rmSync(emptyHome, { recursive: true, force: true })
   }
 })
+
+test('probeAntigravityAuthMethods ignores directory path in GOOGLE_APPLICATION_CREDENTIALS', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'omx-agy-dir-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const res = await probeAntigravityAuthMethods({
+    authState: 'signed-out',
+    version: 'agy 1.6.4',
+    env: { GOOGLE_APPLICATION_CREDENTIALS: dir },
+    home: dir,
+  })
+  assert.equal(res.methods.find((m) => m.id === 'google-agent-platform')?.detected, false)
+})
+
+test('createAgentConnectionService wires BYOK Google credential detection and suppresses cliUpdatePrompt while pending', async () => {
+  const emptyHome = mkdtempSync(join(tmpdir(), 'omx-cs-byok-'))
+  try {
+    const service = createAgentConnectionService({
+      scan: async () => [
+        { id: 'codex', name: 'Codex CLI', installed: true, version: 'codex-cli 0.168.0', models: [], modelsSource: 'pending' },
+        { id: 'antigravity', name: 'Antigravity CLI', installed: true, version: 'agy 1.6.4', models: ['gemini-neon'], modelsSource: 'live' },
+      ],
+      authProbe: async (id) => ({ state: id === 'antigravity' ? 'signed-in' : 'signed-out', method: 'acp' }),
+      credentials: {
+        describe: async (ref) => ({ configured: ref === 'OMNIMUX_MEDIA_KEY_GOOGLE', source: 'keychain', writable: true }),
+      },
+      inspectCliCredential: () => ({ supported: true, importable: false, source: 'none', reason: 'missing' }),
+      settings: { describe: () => [] },
+      antigravityAuthProbeOptions: () => ({ env: {}, home: emptyHome }),
+    })
+    const { status, body } = await service.scanAgents({ refresh: false, modelsMode: 'cached' })
+    service.dispose()
+    assert.equal(status, 200)
+    const codex = body.agents.find((a) => a.id === 'codex')
+    const agy = body.agents.find((a) => a.id === 'antigravity')
+    assert.equal(codex.cliUpdatePrompt, undefined, 'pending cached models must not prematurely lock Codex models')
+    assert.equal(agy.authMethods?.methods.find((m) => m.id === 'gemini-api-key')?.detected, true)
+  } finally {
+    rmSync(emptyHome, { recursive: true, force: true })
+  }
+})
+
+test('createAgentConnectionService keeps row.models fallback when credentialStored && cliOwned && !routeConfigured', async () => {
+  const emptyHome = mkdtempSync(join(tmpdir(), 'omx-cs-fallback-'))
+  try {
+    const service = createAgentConnectionService({
+      scan: async () => [
+        { id: 'codex', name: 'Codex CLI', installed: true, version: 'codex-cli 0.168.0', models: ['gpt-6.3-astra'], modelsSource: 'live' },
+      ],
+      authProbe: async () => ({ state: 'signed-in', method: 'cli' }),
+      credentials: {
+        readRecord: async () => ({ payload: { accountId: 'acct-1' } }),
+        describe: async () => ({ configured: true, source: 'keychain', writable: true }),
+      },
+      inspectCliCredential: () => ({ supported: true, importable: false, source: 'none', reason: 'missing' }),
+      settings: {
+        describe: () => [{
+          options: { id: 'omnimux' },
+          value: { cliCatalogSources: { codex: 'cli' } },
+          revision: 1,
+        }],
+      },
+      antigravityAuthProbeOptions: () => ({ env: {}, home: emptyHome }),
+    })
+    const { status, body } = await service.scanAgents({ refresh: false, modelsMode: 'cached' })
+    service.dispose()
+    assert.equal(status, 200)
+    const codex = body.agents.find((a) => a.id === 'codex')
+    assert.equal(
+      codex.cliUpdatePrompt?.lockedModels?.some((m) => m.id === 'gpt-6.3-astra'),
+      false,
+      'live-served model in row.models must bypass version lock when route is not configured',
+    )
+    assert.equal(codex.cliUpdatePrompt?.requiredVersion, '0.169.1')
+  } finally {
+    rmSync(emptyHome, { recursive: true, force: true })
+  }
+})

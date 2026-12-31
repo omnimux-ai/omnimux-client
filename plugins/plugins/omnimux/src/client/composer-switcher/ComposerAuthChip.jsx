@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { formatAgentError } from '../agent-runtime-api.js'
+import { openAuthUrl } from '../use-omnimux-auth.js'
 import { resolveAuthChipModel } from './catalog.js'
 import { ChevronDownIcon, LoginIcon, SettingsSlidersIcon } from './icons.jsx'
 import { openHostSettings } from './open-settings.js'
@@ -8,37 +10,66 @@ import { getGlobalComposerSwitcherStore } from './store.js'
 const MENU_EDGE_MARGIN = 12
 const MENU_GAP = 8
 const MENU_WIDTH = 264
+const MENU_MAX_HEIGHT = 420
+const MENU_MIN_HEIGHT = 120
+const MENU_FLIP_THRESHOLD = 180
 
 function computeAuthMenuStyle(anchorEl) {
   if (!anchorEl || typeof window === 'undefined') return undefined
   const rect = anchorEl.getBoundingClientRect()
   const vw = window.innerWidth || 1024
   const vh = window.innerHeight || 768
+  const availAbove = Math.floor(rect.top - MENU_EDGE_MARGIN - MENU_GAP)
+  const availBelow = Math.floor(vh - rect.bottom - MENU_EDGE_MARGIN - MENU_GAP)
+  let vertical
+  if (availAbove >= MENU_FLIP_THRESHOLD || availAbove >= availBelow) {
+    if (availAbove < MENU_MIN_HEIGHT && availBelow < MENU_MIN_HEIGHT) {
+      vertical = {
+        top: `${MENU_EDGE_MARGIN}px`,
+        bottom: 'auto',
+        maxHeight: `${Math.max(MENU_MIN_HEIGHT, vh - MENU_EDGE_MARGIN * 2)}px`,
+      }
+    } else {
+      vertical = {
+        top: 'auto',
+        bottom: `${Math.max(MENU_EDGE_MARGIN, Math.round(vh - rect.top + MENU_GAP))}px`,
+        maxHeight: `${Math.min(MENU_MAX_HEIGHT, Math.max(MENU_MIN_HEIGHT, availAbove))}px`,
+      }
+    }
+  } else {
+    vertical = {
+      top: `${Math.max(MENU_EDGE_MARGIN, Math.round(rect.bottom + MENU_GAP))}px`,
+      bottom: 'auto',
+      maxHeight: `${Math.min(MENU_MAX_HEIGHT, Math.max(MENU_MIN_HEIGHT, availBelow))}px`,
+    }
+  }
   if (vw < 480) {
     return {
       left: `${MENU_EDGE_MARGIN}px`,
       right: `${MENU_EDGE_MARGIN}px`,
-      bottom: `${Math.max(MENU_EDGE_MARGIN, Math.round(vh - rect.top + MENU_GAP))}px`,
       width: 'auto',
+      ...vertical,
     }
   }
   const width = Math.min(MENU_WIDTH, vw - MENU_EDGE_MARGIN * 2)
   let left = rect.right - width
   if (left < MENU_EDGE_MARGIN) left = MENU_EDGE_MARGIN
+  if (left + width > vw - MENU_EDGE_MARGIN) left = vw - MENU_EDGE_MARGIN - width
   return {
     left: `${Math.round(left)}px`,
     right: 'auto',
-    bottom: `${Math.max(MENU_EDGE_MARGIN, Math.round(vh - rect.top + MENU_GAP))}px`,
     width: `${Math.round(width)}px`,
+    ...vertical,
   }
 }
 
 /**
  * Bottom composer dock auth-method chip for `antigravity-cli`, `openai-codex`,
- * and `anthropic`. Returns `null` for all other providers so empty dock collapse
- * rules in `composer-compact.js` remain untouched.
+ * and `anthropic`. Returns `null` when unavailable or for other providers so
+ * empty dock collapse rules in `composer-compact.js` remain untouched.
  */
 export function ComposerAuthChip({
+  available = true,
   directory,
   refreshCatalog,
   t,
@@ -55,10 +86,13 @@ export function ComposerAuthChip({
     () => store.getSnapshot(),
   )
   const [open, setOpen] = useState(false)
+  const [oauthInput, setOauthInput] = useState('')
   const triggerRef = useRef(null)
   const menuRef = useRef(null)
+  const prevAgentIdRef = useRef(null)
   const [menuStyle, setMenuStyle] = useState(() => computeAuthMenuStyle(triggerRef.current))
-  const hostPortal = typeof useDocumentPortal === 'function' ? useDocumentPortal() : null
+  // Always mount DSH's returned DocumentPortal component as JSX so its internal hooks live in its own fiber.
+  const HostPortal = typeof useDocumentPortal === 'function' ? useDocumentPortal() : null
 
   const tr = useCallback((key, params, fallback) => {
     if (typeof t !== 'function') return fallback
@@ -77,9 +111,19 @@ export function ComposerAuthChip({
   )
 
   useEffect(() => {
-    if (!chip) return
+    if (!available || !chip) return
     void store.load({ force: false })
-  }, [chip, store])
+  }, [available, chip, store])
+
+  useEffect(() => {
+    const nextAgentId = chip?.agentId || null
+    if (prevAgentIdRef.current !== null && prevAgentIdRef.current !== nextAgentId) {
+      setOpen(false)
+      setOauthInput('')
+    }
+    prevAgentIdRef.current = nextAgentId
+    if ((!available || !chip) && open) setOpen(false)
+  }, [available, chip, open])
 
   useLayoutEffect(() => {
     if (!open) return undefined
@@ -96,6 +140,10 @@ export function ComposerAuthChip({
 
   useEffect(() => {
     if (!open || typeof document === 'undefined') return undefined
+    queueMicrotask(() => {
+      const firstEnabled = menuRef.current?.querySelector?.('[role^="menuitem"]:not(:disabled)')
+      firstEnabled?.focus?.({ preventScroll: true })
+    })
     const onPointerDown = (event) => {
       if (event.target && event.target.isConnected === false) return
       const path = typeof event.composedPath === 'function' ? event.composedPath() : []
@@ -118,20 +166,54 @@ export function ComposerAuthChip({
     }
   }, [open])
 
-  if (!chip) return null
+  if (!available || !chip) return null
 
-  const onSelectMethod = (method) => {
-    if (!method || method.disabled) return
-    setOpen(false)
+  const busyActions = extState.busyActions || {}
+  const oauthAttempt = extState.oauthByAgent?.[chip.agentId] || null
+  const scopedError = extState.errorsByScope?.authChip || ''
+  const scopedNotice = extState.noticesByScope?.authChip || ''
+  const errorText = scopedError ? formatAgentError(tr, scopedError) : ''
+  const noticeText = scopedNotice === 'terminal-login-launched'
+    ? tr('composerSwitcher.notice.terminalLoginLaunched', undefined, '已在终端启动登录流程，完成后请点击刷新状态。')
+    : scopedNotice
+
+  const isMethodBusy = (method) => {
+    if (method.action === 'login') return Boolean(busyActions[`login:${chip.agentId}`])
+    if (method.action === 'import-auth') return Boolean(busyActions[`import:${chip.agentId}`])
+    if (method.action === 'oauth') return Boolean(busyActions[`oauth:${chip.agentId}`])
+    return false
+  }
+
+  const onSelectMethod = async (method) => {
+    if (!method || method.disabled || isMethodBusy(method)) return
+    store.clearFeedback('authChip')
     if (method.action === 'login') {
-      void store.launchAgentLogin(chip.agentId)
+      await store.launchAgentLogin(chip.agentId, { scope: 'authChip' })
     } else if (method.action === 'import-auth') {
-      void store.importAgentAuth(chip.agentId, { onCatalogRefresh: refreshCatalog })
+      const res = await store.importAgentAuth(chip.agentId, { scope: 'authChip', onCatalogRefresh: refreshCatalog })
+      if (res?.ok) setOpen(false)
     } else if (method.action === 'oauth') {
-      void store.startAgentOAuth(chip.agentId, method.oauthMode)
+      const res = await store.startAgentOAuth(chip.agentId, method.oauthMode, { scope: 'authChip', onCatalogRefresh: refreshCatalog })
+      if (res?.ok && res?.status === 'authorized' && res?.connected === true) setOpen(false)
     } else {
+      setOpen(false)
       openHostSettings()
     }
+  }
+
+  const onMenuKeyDown = (event) => {
+    if (event.target?.tagName === 'INPUT') return
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+    const items = [...(menuRef.current?.querySelectorAll?.('[role^="menuitem"]:not(:disabled)') || [])]
+    if (items.length === 0) return
+    event.preventDefault()
+    const currentIdx = items.indexOf(document.activeElement)
+    let nextIdx = 0
+    if (event.key === 'ArrowDown') nextIdx = currentIdx >= 0 ? (currentIdx + 1) % items.length : 0
+    else if (event.key === 'ArrowUp') nextIdx = currentIdx >= 0 ? (currentIdx - 1 + items.length) % items.length : items.length - 1
+    else if (event.key === 'Home') nextIdx = 0
+    else if (event.key === 'End') nextIdx = items.length - 1
+    items[nextIdx]?.focus?.()
   }
 
   const menuNode = open ? (
@@ -142,6 +224,7 @@ export function ComposerAuthChip({
       aria-label={chip.title}
       data-omx-composer-auth-menu={chip.agentId}
       style={menuStyle}
+      onKeyDown={onMenuKeyDown}
     >
       <div className="omx-cs-auth-header">{chip.title}</div>
       <div className="omx-cs-auth-list">
@@ -151,17 +234,95 @@ export function ComposerAuthChip({
             type="button"
             role="menuitemradio"
             aria-checked={method.active}
-            disabled={method.disabled}
+            disabled={method.disabled || isMethodBusy(method)}
             data-auth-method={method.id}
             className={method.active ? 'omx-cs-auth-row is-active' : 'omx-cs-auth-row'}
-            onClick={() => onSelectMethod(method)}
+            onClick={() => void onSelectMethod(method)}
           >
             <span className="omx-cs-auth-dot" aria-hidden="true" />
             <span className="omx-cs-auth-label">{method.label}</span>
-            {method.badge ? <span className="omx-cs-auth-badge">{method.badge}</span> : null}
+            {isMethodBusy(method)
+              ? <span className="omx-cs-auth-badge">{tr('composerSwitcher.action.working', undefined, '处理中…')}</span>
+              : (method.badge ? <span className="omx-cs-auth-badge">{method.badge}</span> : null)}
           </button>
         ))}
       </div>
+      {(errorText || noticeText || oauthAttempt) ? (
+        <div className="omx-cs-auth-feedback">
+          {errorText ? (
+            <div className="omx-cs-auth-error" role="alert" data-omx-cs-auth-error="true">{errorText}</div>
+          ) : null}
+          {noticeText ? (
+            <div className="omx-cs-notice" role="status" data-omx-cs-auth-notice="true">{noticeText}</div>
+          ) : null}
+          {oauthAttempt ? (
+            <div className="omx-cs-oauth-card" data-omx-cs-auth-oauth={chip.agentId}>
+              <div className="omx-cs-oauth-text">
+                {oauthAttempt.notice?.message
+                  || tr('composerSwitcher.oauth.waiting', undefined, '请在浏览器中完成授权，等待回调…')}
+              </div>
+              {oauthAttempt.notice?.userCode ? (
+                <div className="omx-cs-oauth-code">
+                  {tr('composerSwitcher.oauth.userCode', { code: oauthAttempt.notice.userCode }, `设备码：${oauthAttempt.notice.userCode}`)}
+                </div>
+              ) : null}
+              {oauthAttempt.pendingPrompt ? (
+                <div className="omx-cs-oauth-prompt">
+                  <input
+                    type="text"
+                    className="omx-cs-oauth-input"
+                    value={oauthInput}
+                    placeholder={oauthAttempt.pendingPrompt.placeholder || tr('composerSwitcher.oauth.submitPlaceholder', undefined, '粘贴授权码或回调内容')}
+                    aria-label={oauthAttempt.pendingPrompt.message || tr('composerSwitcher.oauth.submitPlaceholder', undefined, '粘贴授权码或回调内容')}
+                    onChange={(event) => setOauthInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && oauthInput.trim()) {
+                        event.preventDefault()
+                        const value = oauthInput
+                        setOauthInput('')
+                        void store.submitAgentOAuthPrompt(chip.agentId, value, { scope: 'authChip', onCatalogRefresh: refreshCatalog })
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="omx-cs-btn omx-cs-btn-primary"
+                    disabled={!oauthInput.trim() || Boolean(busyActions[`oauth-submit:${chip.agentId}`])}
+                    onClick={() => {
+                      const value = oauthInput
+                      setOauthInput('')
+                      void store.submitAgentOAuthPrompt(chip.agentId, value, { scope: 'authChip', onCatalogRefresh: refreshCatalog })
+                    }}
+                  >
+                    {tr('composerSwitcher.oauth.submit', undefined, '提交')}
+                  </button>
+                </div>
+              ) : null}
+              <div className="omx-cs-oauth-actions">
+                {oauthAttempt.notice?.url ? (
+                  <button
+                    type="button"
+                    className="omx-cs-btn omx-cs-btn-primary"
+                    onClick={() => openAuthUrl(oauthAttempt.notice.url)}
+                  >
+                    {tr('composerSwitcher.oauth.openUrl', undefined, '打开授权页')}
+                  </button>
+                ) : null}
+                {oauthAttempt.cancellable !== false ? (
+                  <button
+                    type="button"
+                    className="omx-cs-btn omx-cs-btn-ghost"
+                    disabled={Boolean(busyActions[`oauth-cancel:${chip.agentId}`])}
+                    onClick={() => void store.cancelAgentOAuth(chip.agentId, { scope: 'authChip' })}
+                  >
+                    {tr('composerSwitcher.oauth.cancel', undefined, '取消授权')}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       <div className="omx-cs-auth-divider" />
       <div className="omx-cs-auth-runtime">{chip.runtimeLabel}</div>
       <button
@@ -188,7 +349,10 @@ export function ComposerAuthChip({
         onClick={() => {
           setOpen((prev) => {
             const next = !prev
-            if (next) void store.load({ force: false })
+            if (next) {
+              store.clearFeedback('authChip')
+              void store.load({ force: false })
+            }
             return next
           })
         }}
@@ -198,8 +362,8 @@ export function ComposerAuthChip({
         <ChevronDownIcon size={11} open={open} />
       </button>
       {menuNode
-        ? (hostPortal
-            ? hostPortal({ children: menuNode })
+        ? (HostPortal
+            ? <HostPortal>{menuNode}</HostPortal>
             : (typeof document !== 'undefined' && document.body ? createPortal(menuNode, document.body) : menuNode))
         : null}
     </div>

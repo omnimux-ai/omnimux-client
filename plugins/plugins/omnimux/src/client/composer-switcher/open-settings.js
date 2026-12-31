@@ -10,7 +10,7 @@ export function openHostSettings(win = typeof window !== 'undefined' ? window : 
   }
   const doc = win.document
   const trigger = doc?.querySelector?.(
-    '[data-omnimux-rail-item="settings"], [data-settings-trigger], [aria-label*="设置"], [aria-label*="Settings"]',
+    '[data-omnimux-rail-item="settings"], [data-settings-trigger]',
   )
   if (trigger && typeof trigger.click === 'function') {
     trigger.click()

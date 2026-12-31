@@ -111,6 +111,7 @@ test('composer switcher trigger avoids legacy hijack, keeps opaque L2 popovers i
       const right = document.getElementById('right-empty');
       right.innerHTML = '<span data-omx-bot-local-model="true">Local</span>';
       const hiddenWithBotsPill = getComputedStyle(document.querySelector('.omx-cs-root')).display;
+      const dockAuthHiddenWithBotsPill = getComputedStyle(document.getElementById('dock-auth')).display;
 
       return {
         afterContent,
@@ -125,6 +126,7 @@ test('composer switcher trigger avoids legacy hijack, keeps opaque L2 popovers i
         darkAuthBg,
         darkPopBlur,
         hiddenWithBotsPill,
+        dockAuthHiddenWithBotsPill,
       };
     }`,
   })
@@ -141,4 +143,5 @@ test('composer switcher trigger avoids legacy hijack, keeps opaque L2 popovers i
   assert.equal(probe.darkAuthBg, 'rgb(36, 36, 38)')
   assert.equal(probe.darkPopBlur, 'none')
   assert.equal(probe.hiddenWithBotsPill, 'none')
+  assert.equal(probe.dockAuthHiddenWithBotsPill, 'none')
 })
