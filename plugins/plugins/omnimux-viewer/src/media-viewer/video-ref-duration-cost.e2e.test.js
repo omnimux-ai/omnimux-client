@@ -8,7 +8,6 @@ import { JSDOM } from 'jsdom';
 import React from 'react';
 import ReactDOMTestUtils from 'react-dom/test-utils';
 import ReactDOMClient from 'react-dom/client';
-import { MEDIA_VIEWER_CSS } from './styles.js';
 
 const { act } = ReactDOMTestUtils;
 const { createRoot } = ReactDOMClient;
@@ -28,7 +27,6 @@ before(async () => {
         export { MediaSlotGroup } from './MediaSlotGroup.jsx';
         export { MediaConfigControls, useMediaGenerationConfig } from './MediaConfigControls.jsx';
         export { estimateMediaPoints } from './media-cost.js';
-        export { resolveReferenceDurationAlignment } from '@omnimux/client-shared/model-contracts';
       `,
       resolveDir: here,
     },
@@ -36,10 +34,13 @@ before(async () => {
     format: 'esm',
     platform: 'node',
     outfile,
+    alias: {
+      'dsh-ui-kit/duration-control': resolve(rootDir, 'packages/dsh-ui-kit/lib/duration-control.js'),
+    },
     plugins: [{
       name: 'external-react',
       setup(builder) {
-        builder.onResolve({ filter: /^react$/ }, () => ({ path: 'react', external: true }));
+        builder.onResolve({ filter: /^react(?:\/jsx-runtime)?$/ }, (args) => ({ path: args.path, external: true }));
         builder.onResolve({ filter: /^react-dom\// }, (args) => ({ path: args.path, external: true }));
       },
     }],
@@ -66,22 +67,9 @@ async function withDom(fn, catalogPayload) {
     headers: { 'content-type': 'application/json' },
   });
 
-  function Harness({ videos, combinedMax }) {
+  function Harness({ videos }) {
     const config = bundle.useMediaGenerationConfig({ initialMode: 'video' });
     const [items, setItems] = React.useState(videos);
-    const refDurations = items.map((it) => it.durationSec).filter((d) => typeof d === 'number' && Number.isFinite(d) && d > 0);
-    const dur = config.videoOptions?.duration;
-    const align = dur ? bundle.resolveReferenceDurationAlignment({
-      referenceDurations: refDurations,
-      durationSchema: {
-        range: Array.isArray(dur.options) ? undefined : { min: dur.min, max: dur.max, step: dur.step },
-        options: Array.isArray(dur.options) ? dur.options : undefined,
-        allowAuto: dur.allowAuto,
-      },
-      combinedOutputMaxDurationSec: combinedMax,
-      operationId: 'video_multi_ref',
-      currentDuration: config.duration,
-    }) : null;
     const cost = bundle.estimateMediaPoints({
       pricing: config.catalogLive?.video ? config.channel?.pricing : null,
       points: config.catalogLive?.video ? config.channel?.points : null,
@@ -109,7 +97,6 @@ async function withDom(fn, catalogPayload) {
         config,
         showModeSwitch: false,
         showOpMode: false,
-        referenceDurationAlignment: align,
       }),
       cost ? React.createElement('span', { className: 'omx-mv-cost' }, costText) : null,
       React.createElement('output', { id: 'duration-out' }, String(config.duration ?? '')),
@@ -168,8 +155,8 @@ const TIERED_CATALOG = {
   }],
 };
 
-describe('video reference duration badge, alignment, and live cost e2e', () => {
-  it('displays durations without placeholders, aligns explicitly on click, scales cost across duration/resolution/auto, and respects combined limit', async () => {
+describe('video reference duration badge, shared DurationControl, and live cost e2e', () => {
+  it('displays slot durations without placeholders, omits reference auto-align button, adjusts duration via shared DurationControl, and scales live cost', async () => {
     await withDom(async ({ root, Harness }) => {
       await act(async () => {
         root.render(React.createElement(Harness, {
@@ -188,60 +175,32 @@ describe('video reference duration badge, alignment, and live cost e2e', () => {
       assert.equal(document.querySelector('.omx-mv-cost').textContent, '预估消耗 ≈3.2 积分');
 
       await act(async () => { document.getElementById('paramSummaryTriggerBtn').click(); });
-      const alignBtn = document.querySelector('.omx-duration-align-btn');
-      assert.ok(alignBtn);
-      assert.equal(alignBtn.textContent, '自动 (15s)');
-      assert.equal(alignBtn.getAttribute('aria-pressed'), 'false');
+      assert.equal(document.querySelector('.omx-duration-align-btn'), null);
+      assert.equal(document.querySelector('[data-testid="omx-duration-align-btn"]'), null);
 
-      await act(async () => { alignBtn.click(); });
-      assert.equal(document.getElementById('duration-out').textContent, '15');
-      assert.equal(alignBtn.getAttribute('aria-pressed'), 'true');
-      assert.equal(document.querySelector('.omx-mv-cost').textContent, '预估消耗 ≈12 积分');
+      const control = document.querySelector('[data-dsh-duration-control="true"]');
+      assert.ok(control, 'shared DurationControl must render for continuous duration');
+      const plusBtn = control.querySelector('button[aria-label="增加时长"]');
+      assert.ok(plusBtn);
+      await act(async () => { plusBtn.click(); });
+      assert.equal(document.getElementById('duration-out').textContent, '5');
+      assert.equal(document.querySelector('.omx-mv-cost').textContent, '预估消耗 ≈4 积分');
 
       const res1080 = [...document.querySelectorAll('.omx-mode-pill')].find((el) => el.textContent === '1080p');
       assert.ok(res1080);
       await act(async () => { res1080.click(); });
-      assert.equal(document.querySelector('.omx-mv-cost').textContent, '预估消耗 ≈21 积分');
+      assert.equal(document.querySelector('.omx-mv-cost').textContent, '预估消耗 ≈7 积分');
 
       const autoBtn = [...document.querySelectorAll('.omx-mode-pill')].find((el) => el.textContent === '自动');
       assert.ok(autoBtn);
       await act(async () => { autoBtn.click(); });
       assert.equal(document.getElementById('duration-out').textContent, '-1');
       assert.equal(document.querySelector('.omx-mv-cost').textContent, '预估消耗 ≈7 积分/5秒');
+      assert.equal(control.getAttribute('data-muted'), 'true');
     }, TIERED_CATALOG);
   });
 
-  it('disables alignment when combined duration ceiling is exceeded and preserves active hover specificity in CSS', async () => {
-    await withDom(async ({ root, Harness }) => {
-      await act(async () => {
-        root.render(React.createElement(Harness, {
-          combinedMax: 20,
-          videos: [
-            { id: 'v1', name: 'a.mp4', type: 'video/mp4', url: 'https://example.test/a.mp4', durationSec: 12 },
-            { id: 'v2', name: 'b.mp4', type: 'video/mp4', url: 'https://example.test/b.mp4', durationSec: 14 },
-          ],
-        }));
-      });
-      await act(flush);
-      await act(async () => { document.getElementById('paramSummaryTriggerBtn').click(); });
-      const alignBtn = document.querySelector('.omx-duration-align-btn');
-      assert.ok(alignBtn);
-      assert.equal(alignBtn.disabled, true);
-      assert.match(alignBtn.getAttribute('title') || '', /联合/);
-    }, TIERED_CATALOG);
-
-    assert.match(MEDIA_VIEWER_CSS, /\.omx-duration-align-btn:hover:not\(\.is-active\):not\(:disabled\)/);
-    const workflowCss = readFileSync(
-      resolve(here, '../../../omnimux-workflow/src/canvas/theme/components.css'),
-      'utf8',
-    );
-    assert.match(
-      workflowCss,
-      /\.wf-video-param-popover__duration-align-btn:hover:not\(\.wf-video-param-popover__duration-align-btn--active\):not\(:disabled\)/,
-    );
-  });
-
-  it('aligns 14.02s within rounding tolerance, keeps align button non-stretching, and enforces URL-keyed fallback parity', async () => {
+  it('rounds 14.02s badge cleanly, removes align CSS, and preserves URL-keyed fallback parity', async () => {
     await withDom(async ({ root, Harness }) => {
       await act(async () => {
         root.render(React.createElement(Harness, {
@@ -254,19 +213,13 @@ describe('video reference duration badge, alignment, and live cost e2e', () => {
 
       const badges = [...document.querySelectorAll('.omx-slot-duration')].map((el) => el.textContent);
       assert.deepEqual(badges, ['14s']);
-
-      await act(async () => { document.getElementById('paramSummaryTriggerBtn').click(); });
-      const alignBtn = document.querySelector('.omx-duration-align-btn');
-      assert.ok(alignBtn);
-      assert.equal(alignBtn.textContent, '自动 (14s)');
-      assert.equal(alignBtn.classList.contains('omx-mode-pill'), false);
-
-      await act(async () => { alignBtn.click(); });
-      assert.equal(document.getElementById('duration-out').textContent, '14');
-      assert.equal(alignBtn.getAttribute('aria-pressed'), 'true');
     }, TIERED_CATALOG);
 
-    assert.match(MEDIA_VIEWER_CSS, /\.omx-duration-align-btn\s*\{[^}]*flex:\s*0 0 auto;/);
+    const workflowCss = readFileSync(
+      resolve(here, '../../../omnimux-workflow/src/canvas/theme/components.css'),
+      'utf8',
+    );
+    assert.equal(workflowCss.includes('.wf-video-param-popover__duration-align-btn'), false);
 
     const slotGroupSrc = readFileSync(resolve(here, 'MediaSlotGroup.jsx'), 'utf8');
     const composerSrc = readFileSync(resolve(here, 'MediaViewerComposer.jsx'), 'utf8');

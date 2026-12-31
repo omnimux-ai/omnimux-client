@@ -400,6 +400,7 @@ recordSampleWebmUrl()
     format: 'iife',
     outfile: bundleOut,
     alias: {
+      'dsh-ui-kit/duration-control': join(pluginsRoot, 'packages/dsh-ui-kit/lib/duration-control.js'),
       'dsh-ui-kit/model-brands': join(pluginsRoot, 'packages/dsh-ui-kit/src/model-brands.js'),
       'dsh-ui-kit': join(pluginsRoot, 'packages/dsh-ui-kit/lib/index.js'),
       '@omnimux/client-shared/media-viewer-store': join(pluginsRoot, 'packages/client-shared/src/media-viewer-store.js'),

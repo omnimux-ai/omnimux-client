@@ -1,5 +1,5 @@
 import { a as ButtonVariant, i as ButtonSize, n as ButtonProps, o as IconButton, r as ButtonShape, s as IconButtonProps, t as Button } from "./Button-DfdEs4ex.js";
-import { ComponentType, HTMLAttributes, InputHTMLAttributes, MouseEvent, ReactNode, ReactPortal } from "react";
+import { CSSProperties, ComponentType, HTMLAttributes, InputHTMLAttributes, MouseEvent, ReactNode, ReactPortal } from "react";
 interface CompatIconProps {
   size?: number | undefined;
   className?: string | undefined;
@@ -194,6 +194,57 @@ interface TabsProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onChange'> {
   className?: string;
 }
 declare const Tabs: import("react").ForwardRefExoticComponent<TabsProps & import("react").RefAttributes<HTMLDivElement>>;
+type DurationControlLayout = "stacked" | "inline";
+interface DurationControlProps {
+  /** Current controlled duration value. */
+  value: number;
+  /** Minimum selectable duration. */
+  min: number;
+  /** Maximum selectable duration. */
+  max: number;
+  /** Step increment for slider dragging and stepper buttons. */
+  step?: number;
+  /** Called whenever a valid duration value is selected via drag, click, step, or edit. */
+  onChange: (value: number) => void;
+  /** Optional header label (used in `stacked` layout). */
+  label?: ReactNode;
+  /** Optional extra control placed beside the label in the header row. */
+  headerExtra?: ReactNode;
+  /** Optional node rendered between the header row and slider (e.g. mode segment). */
+  subHeader?: ReactNode;
+  /** Layout mode: `stacked` places stepper in the header; `inline` places it beside the track. */
+  layout?: DurationControlLayout;
+  /** Suffix unit displayed next to the value and limit ticks (defaults to `"s"`). */
+  unit?: string;
+  /** Render min/max limit ticks beneath the slider track. */
+  showLimits?: boolean;
+  /** Accessible label forwarded to both the range input and numeric input. */
+  ariaLabel?: string;
+  /** Optional `id` forwarded to the editable numeric input for `<label htmlFor>`. */
+  inputId?: string;
+  /** Optional `data-testid` forwarded to the editable numeric input. */
+  inputTestId?: string;
+  /** Optional className added directly to the underlying `<input type="range">`. */
+  sliderClassName?: string;
+  /** Mute visual fill/thumb (e.g. while a separate native model `自动` mode is active). */
+  muted?: boolean;
+  /** Label shown inside the numeric field while `muted` is true and unfocused. */
+  mutedDisplayText?: string;
+  /** Highlight the numeric stepper with error styling. */
+  invalid?: boolean;
+  /** Disable both slider dragging and stepper interaction. */
+  disabled?: boolean;
+  /** Optional wrapper class name. */
+  className?: string;
+  /** Optional wrapper inline style. */
+  style?: CSSProperties;
+}
+/**
+ * Shared duration scrubber + numeric stepper control.
+ * Zero dependency on `@deepseek-ai/dsh-client-ui-primitives` so it bundles
+ * cleanly into standalone islands (e.g. canvas IIFE) and lightweight chunks.
+ */
+declare function DurationControl({ value, min, max, step, onChange, label, headerExtra, subHeader, layout, unit, showLimits, ariaLabel, inputId, inputTestId, sliderClassName, muted, mutedDisplayText, invalid, disabled, className, style }: DurationControlProps): import("react").JSX.Element;
 type PortalContainer = HTMLElement | (() => HTMLElement | null) | null | undefined;
 /**
  * Resolves a portal container element safely, defaulting to `document.body` if available.
@@ -203,5 +254,5 @@ declare function resolvePortalContainer(container?: PortalContainer): HTMLElemen
  * Safely renders React children into a DOM portal with SSR protection.
  */
 declare function createPortalSafe(children: ReactNode, container?: PortalContainer, key?: string | null): ReactPortal | null;
-export { Badge, type BadgeProps, type BadgeShape, type BadgeSize, type BadgeVariant, Button, type ButtonProps, type ButtonShape, type ButtonSize, type ButtonVariant, type CompatIconProps, ConfirmModal, type ConfirmModalProps, CopyButton, type CopyButtonProps, type CopyState, type DialogSize, Divider, type DividerProps, type DropdownOption, DropdownSelect, type DropdownSelectProps, EmptyState, type EmptyStateProps, IconButton, type IconButtonProps, IconCheckOutline16, IconCloseOutline16, IconEditOutline16, IconLoadingOutline16, IconPlusOutline16, IconRefreshOutline14, IconRightUpOutline14, IconTrashOutline16, InputField, type InputFieldProps, ModalDialog, type ModalDialogProps, type PortalContainer, SearchField, type SearchFieldHandle, type SearchFieldProps, Tabs, type TabsProps, type TabsVariant, createPortalSafe, resolvePortalContainer };
+export { Badge, type BadgeProps, type BadgeShape, type BadgeSize, type BadgeVariant, Button, type ButtonProps, type ButtonShape, type ButtonSize, type ButtonVariant, type CompatIconProps, ConfirmModal, type ConfirmModalProps, CopyButton, type CopyButtonProps, type CopyState, type DialogSize, Divider, type DividerProps, type DropdownOption, DropdownSelect, type DropdownSelectProps, DurationControl, type DurationControlLayout, type DurationControlProps, EmptyState, type EmptyStateProps, IconButton, type IconButtonProps, IconCheckOutline16, IconCloseOutline16, IconEditOutline16, IconLoadingOutline16, IconPlusOutline16, IconRefreshOutline14, IconRightUpOutline14, IconTrashOutline16, InputField, type InputFieldProps, ModalDialog, type ModalDialogProps, type PortalContainer, SearchField, type SearchFieldHandle, type SearchFieldProps, Tabs, type TabsProps, type TabsVariant, createPortalSafe, resolvePortalContainer };
 //# sourceMappingURL=controls.d.ts.map

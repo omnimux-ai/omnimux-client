@@ -645,5 +645,4 @@ export {
 
 export {
   formatCompactVideoDuration,
-  resolveReferenceDurationAlignment,
 } from './model-contracts/reference-duration.js'

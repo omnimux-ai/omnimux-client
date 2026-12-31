@@ -17,6 +17,7 @@ export const DEFAULT_FLOATING_LAYER_EXCLUDE_SELECTORS = [
   '.wf-custom-select-dropdown',
   '.wf-custom-dropdown-menu',
   '.wf-custom-slider',
+  '[data-dsh-duration-control]',
   '.wf-modal-overlay',
   '.ant-select-dropdown',
   '.ant-slider-thumb',

@@ -33,6 +33,9 @@ const split = await buildSplitClientBundles({
     jsx: 'automatic',
     legalComments: 'none',
     logLevel: 'info',
+    alias: {
+      'dsh-ui-kit/duration-control': join(root, '../../packages/dsh-ui-kit/lib/duration-control.js'),
+    },
     external: sharedExternal,
   },
   entry: {

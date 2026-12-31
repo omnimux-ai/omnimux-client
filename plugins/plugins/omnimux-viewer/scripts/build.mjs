@@ -57,6 +57,7 @@ const shared = {
   logLevel: 'info',
   logOverride: { 'empty-import-meta': 'silent' },
   alias: {
+    'dsh-ui-kit/duration-control': fileURLToPath(new URL('../../../packages/dsh-ui-kit/lib/duration-control.js', import.meta.url)),
     'dsh-ui-kit/model-brands': fileURLToPath(new URL('../../../packages/dsh-ui-kit/src/model-brands.js', import.meta.url)),
     'dsh-ui-kit': fileURLToPath(new URL('../../../packages/dsh-ui-kit/lib/index.js', import.meta.url)),
   },

@@ -10,6 +10,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { DurationControl } from 'dsh-ui-kit/duration-control'
 import { injectWorkflowStyles } from '../styles.js'
 import { narrowModelByLineConstraints } from '../../shared/validation/lineConstraints.ts'
 import { findDefaultChannelGroup, isChannelGroupAvailable } from '../../shared/validation/channelRouting.ts'
@@ -2184,6 +2185,31 @@ export function AppTab(props) {
                         const min = durSpec?.range?.min ?? prop.minimum
                         const max = durSpec?.range?.max ?? prop.maximum
                         const step = durSpec?.range?.step ?? (prop.type === 'integer' ? 1 : 'any')
+                        if (isDur && typeof min === 'number' && typeof max === 'number' && Number.isFinite(min) && Number.isFinite(max) && max > min) {
+                          const numericStep = typeof step === 'number' && Number.isFinite(step) && step > 0 ? step : 1
+                          const numericVal = typeof val === 'number' && Number.isFinite(val)
+                            ? val
+                            : (val !== '' && val !== undefined && val !== null && Number.isFinite(Number(val)) ? Number(val) : min)
+                          return (
+                            <DurationControl
+                              layout="inline"
+                              value={numericVal}
+                              min={min}
+                              max={max}
+                              step={numericStep}
+                              unit="s"
+                              showLimits
+                              invalid={Boolean(error)}
+                              ariaLabel={title}
+                              onChange={(next) => {
+                                const finalVal = selectedModel && activeModelObj
+                                  ? (sanitizeModelDuration(activeModelObj, next) ?? next)
+                                  : next
+                                handleFieldChange(key, finalVal)
+                              }}
+                            />
+                          )
+                        }
                         return (
                           <input
                             type="number"

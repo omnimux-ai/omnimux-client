@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { DurationControl } from 'dsh-ui-kit/duration-control'
 import { SplitModalDialog } from '@omnimux/client-shared/split-modal-dialog'
 import { BULK_CREATE_RATIOS, BULK_CREATE_ADS_EXAMPLES } from './catalog.js'
 import { uploadExploreAttachment } from './explore-upload.js'
@@ -450,30 +451,19 @@ export function BulkCreateAdsModal({ isOpen, onClose, t, onSubmitDraft, uploadAt
           </div>
         </div>
 
-        {/* 4. Duration (视频时长滑块) */}
+        {/* 4. Duration (视频时长滑块与数值调节器) */}
         <div className="omnimux-bulk-field-group">
-          <div className="omnimux-bulk-duration-header">
-            <label className="omnimux-bulk-group-title">
-              {t('guide.bulk-create-ads.duration.label')}
-            </label>
-            <span className="omnimux-bulk-duration-value">{duration}s</span>
-          </div>
-          <div className="omnimux-bulk-slider-box">
-            <input
-              type="range"
-              min="4"
-              max="30"
-              step="1"
-              value={duration}
-              onChange={(e) => setDuration(Number(e.target.value))}
-              className="omnimux-bulk-slider"
-              aria-label="Duration in seconds"
-            />
-            <div className="omnimux-bulk-slider-labels">
-              <span>4s</span>
-              <span>30s</span>
-            </div>
-          </div>
+          <DurationControl
+            label={<span className="omnimux-bulk-group-title">{t('guide.bulk-create-ads.duration.label')}</span>}
+            min={4}
+            max={30}
+            step={1}
+            value={duration}
+            onChange={setDuration}
+            unit="s"
+            showLimits
+            ariaLabel="Duration in seconds"
+          />
         </div>
 
         {/* 5. Number of videos (生成视频数量步进器) */}

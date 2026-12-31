@@ -1,5 +1,5 @@
 import { TooltipSide } from "@deepseek-ai/dsh-client-ui-primitives";
-import { ButtonHTMLAttributes, ComponentType, HTMLAttributes, InputHTMLAttributes, JSX, MouseEvent, ReactNode, ReactPortal, Ref, TableHTMLAttributes, TdHTMLAttributes, ThHTMLAttributes } from "react";
+import { ButtonHTMLAttributes, CSSProperties, ComponentType, HTMLAttributes, InputHTMLAttributes, JSX, MouseEvent, ReactNode, ReactPortal, Ref, TableHTMLAttributes, TdHTMLAttributes, ThHTMLAttributes } from "react";
 interface CompatIconProps {
   size?: number | undefined;
   className?: string | undefined;
@@ -912,5 +912,74 @@ interface ChecklistActionCardBodyProps {
  * Conforms to official `--dsw-alias-*` tokens and avoids native `<button>` elements.
  */
 declare function ChecklistActionCardBody({ summary, headerMeta, toolbarExtra, selectionCountLabel, showSelectAll, selectAllLabel, clearAllLabel, items, onToggle, onToggleAll, receiptContent, statusMessage, statusTone, errorMessage, settled, busy, dismissLabel, onDismiss, secondaryAction, primaryLabel, primaryDisabled, primaryLoading, onPrimary, className }: ChecklistActionCardBodyProps): import("react").JSX.Element;
-export { ACCENT_CHANGE_EVENT, ACCENT_DATA_ATTR, ACCENT_PRESETS, ACCENT_PRESET_IDS, ACCENT_STORAGE_KEY, ACCENT_TOKENS_CSS, type AccentPalette, type AccentPresetId, type AccentPresetSpec, type AccentStorageLike, type AccentTargetLike, AnimatedNumber, type AnimatedNumberProps, type ApplyAccentOptions, Badge, type BadgeProps, type BadgeShape, type BadgeSize, type BadgeVariant, Button, type ButtonProps, type ButtonShape, type ButtonSize, type ButtonVariant, CardGrid, type CardGridProps, type CellContext, ChecklistActionCardBody, type ChecklistActionCardBodyProps, type ChecklistActionCardItem, type ChecklistActionCardSecondaryAction, type ChecklistActionCardStatusTone, type ColumnDef, type CompatIconProps, ComposerCard, type ComposerCardProps, type ComposerCardSurface, type ComposerPrimaryAction, type ComposerPrimaryActionMode, ConfirmModal, type ConfirmModalProps, CopyButton, type CopyButtonProps, type CopyState, DEFAULT_ACCENT_PRESET, DataTable, type DataTableProps, type DialogSize, Divider, type DividerProps, Drawer, type DrawerPlacement, DrawerPortal, type DrawerPortalProps, type DrawerProps, type DropdownOption, DropdownSelect, type DropdownSelectProps, EmptyState, type EmptyStateProps, FilterBar, type FilterBarProps, GenWaveCard, type GenWaveCardProps, type HeaderContext, IconButton, type IconButtonProps, IconCheckOutline16, IconChevronDownOutline14, IconChevronLeftOutline14, IconChevronUpOutline14, IconCloseFill14, IconCloseOutline16, IconCopyOutline16, IconDownloadOutline16, IconEditOutline16, IconEllipsisOutline16, IconLoadingOutline16, IconPaperclipOutline16, IconPlayOutline16, IconPlusOutline16, IconRefreshOutline14, IconRefreshOutline16, IconRightUpOutline14, IconSearchOutline16, IconSendOutline16, IconStopFill16, IconSwap, type IconSwapProps, IconTrashOutline16, InputField, type InputFieldProps, L1_SURFACE_ATTR, L1_SURFACE_VALUE, MATERIAL_TOKENS_CSS, MATERIAL_VARS, MOTION_TOKENS_CSS, MOTION_VARS, type MediaAspectRatio, MediaCard, type MediaCardProps, type MediaCardVariant, ModalDialog, type ModalDialogProps, PageHeader, type PageHeaderProps, type PageHeaderSurface, type PageHeaderTabItem, type PluginAccess, type PortalContainer, type PresencePhase, type PresenceState, SearchField, type SearchFieldHandle, type SearchFieldProps, SelectableTile, type SelectableTileProps, type SidebarCoordinatorApi, type SidebarEntryOptions, type SortDirection, type StageBox, StageContainer, type StageContainerProps, type StageHostSingleton, type StageStore, StatBar, type StatBarProps, type StatItem, Switch, type SwitchProps, type SwitchSize, Table, TableBody, type TableBodyProps, TableCell, type TableCellProps, TableHead, type TableHeadProps, TableHeader, type TableHeaderProps, type TableProps, TableRow, type TableRowProps, Tabs, type TabsProps, type TabsVariant, type TileSelectionMode, Toolbar, type ToolbarProps, type WorkbenchSidebarEntryOptions, type WorkbenchStageStoreOptions, applyAccentPreset, copyToClipboard, createPortalSafe, createSidebarEntry, createStageStore, createWorkbenchSidebarEntry, createWorkbenchStageStore, ensureAccentTokens, ensureMaterialTokens, ensureMotionTokens, focusFirstDescendant, getPrefersReducedMotion, initAccentPreference, isAccentPresetId, normalizeAccentPreset, readAccentPreset, resolvePortalContainer, subscribeAccentPreset, trapFocus, usePrefersReducedMotion, usePresence };
+type DurationControlLayout = "stacked" | "inline";
+interface DurationControlProps {
+  /** Current controlled duration value. */
+  value: number;
+  /** Minimum selectable duration. */
+  min: number;
+  /** Maximum selectable duration. */
+  max: number;
+  /** Step increment for slider dragging and stepper buttons. */
+  step?: number;
+  /** Called whenever a valid duration value is selected via drag, click, step, or edit. */
+  onChange: (value: number) => void;
+  /** Optional header label (used in `stacked` layout). */
+  label?: ReactNode;
+  /** Optional extra control placed beside the label in the header row. */
+  headerExtra?: ReactNode;
+  /** Optional node rendered between the header row and slider (e.g. mode segment). */
+  subHeader?: ReactNode;
+  /** Layout mode: `stacked` places stepper in the header; `inline` places it beside the track. */
+  layout?: DurationControlLayout;
+  /** Suffix unit displayed next to the value and limit ticks (defaults to `"s"`). */
+  unit?: string;
+  /** Render min/max limit ticks beneath the slider track. */
+  showLimits?: boolean;
+  /** Accessible label forwarded to both the range input and numeric input. */
+  ariaLabel?: string;
+  /** Optional `id` forwarded to the editable numeric input for `<label htmlFor>`. */
+  inputId?: string;
+  /** Optional `data-testid` forwarded to the editable numeric input. */
+  inputTestId?: string;
+  /** Optional className added directly to the underlying `<input type="range">`. */
+  sliderClassName?: string;
+  /** Mute visual fill/thumb (e.g. while a separate native model `自动` mode is active). */
+  muted?: boolean;
+  /** Label shown inside the numeric field while `muted` is true and unfocused. */
+  mutedDisplayText?: string;
+  /** Highlight the numeric stepper with error styling. */
+  invalid?: boolean;
+  /** Disable both slider dragging and stepper interaction. */
+  disabled?: boolean;
+  /** Optional wrapper class name. */
+  className?: string;
+  /** Optional wrapper inline style. */
+  style?: CSSProperties;
+}
+/**
+ * Shared duration scrubber + numeric stepper control.
+ * Zero dependency on `@deepseek-ai/dsh-client-ui-primitives` so it bundles
+ * cleanly into standalone islands (e.g. canvas IIFE) and lightweight chunks.
+ */
+declare function DurationControl({ value, min, max, step, onChange, label, headerExtra, subHeader, layout, unit, showLimits, ariaLabel, inputId, inputTestId, sliderClassName, muted, mutedDisplayText, invalid, disabled, className, style }: DurationControlProps): import("react").JSX.Element;
+/**
+ * Pure numeric helpers for DurationControl.
+ * Handles decimal step precision, clamping, lattice snapping, and safe percentage projection.
+ */
+/** Number of fractional decimal places represented by `step` (e.g. `0.5` -> `1`, `1` -> `0`). */
+declare function getStepPrecision(step: number): number;
+/** Round `value` to `precision` fractional digits to eliminate floating-point drift. */
+declare function roundToPrecision(value: number, precision: number): number;
+/** Clamp `value` into `[min, max]` and snap onto the `min + k * step` lattice. */
+declare function clampAndSnapDuration(value: number, min: number, max: number, step?: number): number;
+/** Advance `current` by `deltaSteps` steps, clamped and snapped inside `[min, max]`. */
+declare function stepDurationValue(current: number, deltaSteps: number, min: number, max: number, step?: number): number;
+/** Project `value` onto `[0, 1]` relative to `[min, max]`. Returns `0` when `min >= max`. */
+declare function durationPercent(value: number, min: number, max: number): number;
+/** Format a numeric duration value without trailing floating-point artifacts. */
+declare function formatDurationNumber(value: number, step?: number): string;
+/** Parse a raw decimal input string into a finite number, or `null` when empty/invalid. */
+declare function parseDurationInput(raw: string): number | null;
+export { ACCENT_CHANGE_EVENT, ACCENT_DATA_ATTR, ACCENT_PRESETS, ACCENT_PRESET_IDS, ACCENT_STORAGE_KEY, ACCENT_TOKENS_CSS, type AccentPalette, type AccentPresetId, type AccentPresetSpec, type AccentStorageLike, type AccentTargetLike, AnimatedNumber, type AnimatedNumberProps, type ApplyAccentOptions, Badge, type BadgeProps, type BadgeShape, type BadgeSize, type BadgeVariant, Button, type ButtonProps, type ButtonShape, type ButtonSize, type ButtonVariant, CardGrid, type CardGridProps, type CellContext, ChecklistActionCardBody, type ChecklistActionCardBodyProps, type ChecklistActionCardItem, type ChecklistActionCardSecondaryAction, type ChecklistActionCardStatusTone, type ColumnDef, type CompatIconProps, ComposerCard, type ComposerCardProps, type ComposerCardSurface, type ComposerPrimaryAction, type ComposerPrimaryActionMode, ConfirmModal, type ConfirmModalProps, CopyButton, type CopyButtonProps, type CopyState, DEFAULT_ACCENT_PRESET, DataTable, type DataTableProps, type DialogSize, Divider, type DividerProps, Drawer, type DrawerPlacement, DrawerPortal, type DrawerPortalProps, type DrawerProps, type DropdownOption, DropdownSelect, type DropdownSelectProps, DurationControl, type DurationControlLayout, type DurationControlProps, EmptyState, type EmptyStateProps, FilterBar, type FilterBarProps, GenWaveCard, type GenWaveCardProps, type HeaderContext, IconButton, type IconButtonProps, IconCheckOutline16, IconChevronDownOutline14, IconChevronLeftOutline14, IconChevronUpOutline14, IconCloseFill14, IconCloseOutline16, IconCopyOutline16, IconDownloadOutline16, IconEditOutline16, IconEllipsisOutline16, IconLoadingOutline16, IconPaperclipOutline16, IconPlayOutline16, IconPlusOutline16, IconRefreshOutline14, IconRefreshOutline16, IconRightUpOutline14, IconSearchOutline16, IconSendOutline16, IconStopFill16, IconSwap, type IconSwapProps, IconTrashOutline16, InputField, type InputFieldProps, L1_SURFACE_ATTR, L1_SURFACE_VALUE, MATERIAL_TOKENS_CSS, MATERIAL_VARS, MOTION_TOKENS_CSS, MOTION_VARS, type MediaAspectRatio, MediaCard, type MediaCardProps, type MediaCardVariant, ModalDialog, type ModalDialogProps, PageHeader, type PageHeaderProps, type PageHeaderSurface, type PageHeaderTabItem, type PluginAccess, type PortalContainer, type PresencePhase, type PresenceState, SearchField, type SearchFieldHandle, type SearchFieldProps, SelectableTile, type SelectableTileProps, type SidebarCoordinatorApi, type SidebarEntryOptions, type SortDirection, type StageBox, StageContainer, type StageContainerProps, type StageHostSingleton, type StageStore, StatBar, type StatBarProps, type StatItem, Switch, type SwitchProps, type SwitchSize, Table, TableBody, type TableBodyProps, TableCell, type TableCellProps, TableHead, type TableHeadProps, TableHeader, type TableHeaderProps, type TableProps, TableRow, type TableRowProps, Tabs, type TabsProps, type TabsVariant, type TileSelectionMode, Toolbar, type ToolbarProps, type WorkbenchSidebarEntryOptions, type WorkbenchStageStoreOptions, applyAccentPreset, clampAndSnapDuration, copyToClipboard, createPortalSafe, createSidebarEntry, createStageStore, createWorkbenchSidebarEntry, createWorkbenchStageStore, durationPercent, ensureAccentTokens, ensureMaterialTokens, ensureMotionTokens, focusFirstDescendant, formatDurationNumber, getPrefersReducedMotion, getStepPrecision, initAccentPreference, isAccentPresetId, normalizeAccentPreset, parseDurationInput, readAccentPreset, resolvePortalContainer, roundToPrecision, stepDurationValue, subscribeAccentPreset, trapFocus, usePrefersReducedMotion, usePresence };
 //# sourceMappingURL=index.d.ts.map

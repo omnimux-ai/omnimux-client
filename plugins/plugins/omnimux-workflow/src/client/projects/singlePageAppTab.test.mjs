@@ -139,6 +139,9 @@ describe('single-page AI App tab reuse, float preservation, draft cache, and asy
         outfile: outFile,
         jsx: 'automatic',
         external: ['react', 'react-dom', 'react/jsx-runtime', 'dsh-ui-kit'],
+        alias: {
+          'dsh-ui-kit/duration-control': join(HERE, '../../../../../packages/dsh-ui-kit/lib/duration-control.js'),
+        },
       })
       const {
         patchTaskRecordForApp,
@@ -274,6 +277,9 @@ describe('single-page AI App tab reuse, float preservation, draft cache, and asy
         outfile: outFile,
         jsx: 'automatic',
         external: ['react', 'react-dom', 'react/jsx-runtime', 'dsh-ui-kit'],
+        alias: {
+          'dsh-ui-kit/duration-control': join(HERE, '../../../../../packages/dsh-ui-kit/lib/duration-control.js'),
+        },
       })
       const { AppTab, clearAppFormDraftCacheForTests } = await import(pathToFileURL(outFile).href)
       clearAppFormDraftCacheForTests()

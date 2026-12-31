@@ -18,6 +18,9 @@ async function loadBundledModule(relPath) {
     format: 'cjs',
     platform: 'node',
     external: ['react'],
+    alias: {
+      'dsh-ui-kit/duration-control': new URL('../../../../packages/dsh-ui-kit/lib/duration-control.js', import.meta.url).pathname,
+    },
   })
   const module = { exports: {} }
   new Function('require', 'module', 'exports', output.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports)
@@ -371,10 +374,12 @@ test('url to video modal renders carousel and submits video ad prompt', async ()
 
     const autoBtn = document.querySelector('.omnimux-u2v-auto-btn')
     const slider = document.querySelector('.omnimux-u2v-slider')
-    const durationLabel = document.querySelector('.omnimux-u2v-duration-label')
+    const durationControl = document.querySelector('[data-dsh-duration-control="true"]')
+    const durationInput = durationControl.querySelector('input[type="text"]')
     assert.equal(slider.disabled, false, 'slider must never be disabled in auto mode')
     assert.equal(autoBtn.getAttribute('aria-pressed'), 'true')
-    assert.equal(durationLabel.textContent.trim(), '自动')
+    assert.equal(durationControl.getAttribute('data-muted'), 'true')
+    assert.equal(durationInput.value.trim(), '自动')
 
     await act(async () => {
       const sliderProps = Object.keys(slider).find(k => k.startsWith('__reactProps$'))
@@ -384,7 +389,8 @@ test('url to video modal renders carousel and submits video ad prompt', async ()
     })
     await render()
     assert.equal(autoBtn.getAttribute('aria-pressed'), 'false', 'auto mode should be toggled off after dragging slider')
-    assert.equal(durationLabel.textContent.trim(), '30s', 'duration label should update to 30s')
+    assert.equal(durationControl.getAttribute('data-muted'), 'false')
+    assert.equal(durationInput.value.trim(), '30', 'duration numeric input should update to 30')
 
     const styleBtns = document.querySelectorAll('.omnimux-u2v-style-btn')
     assert.equal(styleBtns.length, 9)

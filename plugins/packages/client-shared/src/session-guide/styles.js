@@ -1099,13 +1099,13 @@ html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="t
 /* 目标时长控件 */
 .omnimux-u2v-duration-row {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  align-items: flex-start;
+  gap: 10px;
   background: var(--dsw-alias-bg-layer-1);
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 8px;
-  padding: 6px 12px;
-  height: 40px;
+  padding: 8px 12px;
+  min-height: 44px;
   box-sizing: border-box;
 }
 .omnimux-u2v-auto-btn {
@@ -1125,59 +1125,6 @@ html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="t
   border: 1.5px solid var(--dsw-alias-brand-primary);
   background: var(--dsw-alias-interactive-bg-active);
   color: var(--dsw-alias-label-primary);
-}
-.omnimux-u2v-slider-track {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  position: relative;
-}
-.omnimux-u2v-slider {
-  width: 100%;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--dsw-alias-bg-layer-2);
-  accent-color: var(--dsw-alias-brand-primary);
-  cursor: pointer;
-  outline: none;
-  margin: 0;
-  transition: opacity 120ms ease;
-}
-.omnimux-u2v-slider.is-auto {
-  opacity: 0.75;
-}
-.omnimux-u2v-slider:hover,
-.omnimux-u2v-slider:active {
-  opacity: 1;
-}
-.omnimux-u2v-slider::-webkit-slider-runnable-track {
-  height: 6px;
-  border-radius: 3px;
-  background: var(--dsw-alias-bg-layer-2);
-}
-.omnimux-u2v-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--dsw-alias-label-primary);
-  border: 2px solid var(--dsw-alias-brand-primary);
-  cursor: pointer;
-  margin-top: -5px;
-  box-shadow: 0 1px 4px var(--dsw-alias-bg-base);
-  transition: transform 120ms ease;
-}
-.omnimux-u2v-slider:active::-webkit-slider-thumb {
-  transform: scale(1.15);
-}
-.omnimux-u2v-duration-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--dsw-alias-label-primary);
-  min-width: 36px;
-  text-align: right;
-  flex: none;
 }
 .omnimux-u2v-hint {
   font-size: 11px;
@@ -2137,43 +2084,6 @@ html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="t
   font-size: 12px;
 }
 
-/* 时长滑块 */
-.omnimux-bulk-duration-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.omnimux-bulk-duration-badge {
-  padding: 2px 10px;
-  border-radius: 12px;
-  background: var(--dsw-alias-bg-layer-2);
-  border: 1px solid var(--dsw-alias-border-l1);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--dsw-alias-label-primary);
-}
-.omnimux-bulk-slider-box {
-  display: flex;
-  flex-direction: column;
-  margin-top: 10px;
-}
-.omnimux-bulk-slider {
-  width: 100%;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--dsw-alias-bg-layer-2);
-  accent-color: var(--dsw-alias-brand-primary);
-  cursor: pointer;
-  margin: 0;
-}
-.omnimux-bulk-slider-labels {
-  display: flex;
-  justify-content: space-between;
-  font-size: 11px;
-  color: var(--dsw-alias-label-tertiary);
-  margin-top: 6px;
-}
-
 /* 步进计数器 */
 .omnimux-bulk-stepper-row {
   display: flex;
@@ -2296,8 +2206,6 @@ html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="t
   .omnimux-u2v-dot,
   .omnimux-u2v-style-btn,
   .omnimux-u2v-auto-btn,
-  .omnimux-u2v-slider,
-  .omnimux-u2v-slider::-webkit-slider-thumb,
   .omnimux-u2v-ratio-btn,
   .omnimux-recreate-dot,
   .omnimux-recreate-nav-btn,

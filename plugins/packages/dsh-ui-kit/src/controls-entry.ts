@@ -40,5 +40,8 @@ export type { SearchFieldHandle, SearchFieldProps } from "./search/SearchField.t
 export { Tabs } from "./tabs/Tabs.tsx";
 export type { TabsProps, TabsVariant } from "./tabs/Tabs.tsx";
 
+export { DurationControl } from "./duration-control/DurationControl.tsx";
+export type { DurationControlLayout, DurationControlProps } from "./duration-control/DurationControl.tsx";
+
 export { createPortalSafe, resolvePortalContainer } from "./internal/portal.ts";
 export type { PortalContainer } from "./internal/portal.ts";
