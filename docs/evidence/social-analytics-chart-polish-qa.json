@@ -1,0 +1,33 @@
+{
+  "slug": "social-analytics-chart-polish",
+  "issue": 1798,
+  "component": "omnimux-social/SvgChart",
+  "viewportStates": [
+    {
+      "name": "qa-polish-01-youtube-dark.png",
+      "scenario": "single-platform-youtube-followers",
+      "theme": "dark",
+      "viewport": "1440x1080@2x",
+      "followerStopColorComputed": "rgb(255, 0, 0)",
+      "followerStopColorAttr": null,
+      "followerHitAriaLabels": ["11-29  1.2K", "11-30  1.5K"],
+      "engHitAriaLabels": ["11-23  4.00%", "11-30  8.00%"],
+      "barSvgRole": "group",
+      "barListitemCount": 0,
+      "barSymbolRole": "graphics-symbol",
+      "barSymbolAria": "11-23: 2",
+      "visuallyInspected": true
+    },
+    {
+      "name": "qa-polish-02-tiktok-light.png",
+      "scenario": "single-platform-tiktok-followers",
+      "theme": "light",
+      "viewport": "1440x1080@2x",
+      "tiktokDarkStopComputed": "rgb(176, 178, 255)",
+      "tiktokLightStopComputed": "rgb(79, 70, 229)",
+      "followerStopColorAttr": null,
+      "visuallyInspected": true
+    }
+  ],
+  "notes": "Verified compiled AnalyticsTab with --omnimux-social-stop-color CSS custom property on SVG linearGradient stops for both YouTube hex and TikTok var(--...) tokens across dark and light themes, SVG group/graphics-symbol a11y roles with zero nested listitem roles, and date+value hit-rect aria-labels. Screenshots inspected outside git."
+}
