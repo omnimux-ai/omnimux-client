@@ -19,7 +19,8 @@ import time
 import unicodedata
 
 SHA_40_RE = re.compile(r"^[0-9a-f]{40}$")
-WAIT_SECONDS_RE = re.compile(r"\A(?:\d+(?:\.\d+)?|\.\d+)\Z")
+WAIT_SECONDS_RE = re.compile(r"\A(?:\d+(?:\.\d+)?|\.\d+)\Z", re.ASCII)
+MAX_POSIX_PID = 2_147_483_647
 LEASE_KEYS = ("acquiredAt", "expiresAt", "leaseId", "operation", "owner", "pid", "schemaVersion")
 LEASE_OPERATIONS = frozenset(("sync", "restart", "cdp-verify", "unlock"))
 SYNC_SOURCE_FILENAME = ".materialize-source.json"
@@ -1201,7 +1202,12 @@ class ArchiveGuard:
                             os.close(probe)
                         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     else:
-                        fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+                        # Use O_CREAT|O_EXCL then fallback to avoid macOS APFS O_CREAT|O_NOFOLLOW ENOENT race.
+                        nofollow = getattr(os, "O_NOFOLLOW", 0)
+                        try:
+                            fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
+                        except FileExistsError:
+                            fd = os.open(lock, os.O_RDWR | nofollow)
                         newly_opened.append(fd)
                         try:
                             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1262,26 +1268,7 @@ def _open_persistent_flock_file(lock_file: str) -> int:
     path = pathlib.Path(lock_file)
     parent_fd = _open_parent_dir_fd(path.parent)
     try:
-        try:
-            existing_info = os.lstat(path.name, dir_fd=parent_fd)
-        except FileNotFoundError:
-            existing_info = None
-        if existing_info is not None and (stat.S_ISLNK(existing_info.st_mode) or not stat.S_ISREG(existing_info.st_mode)):
-            raise ValueError(f"lock file is unsafe or symlink: {path}")
-        fd = os.open(
-            path.name,
-            os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0),
-            0o600,
-            dir_fd=parent_fd,
-        )
-        try:
-            opened = os.fstat(fd)
-            if not stat.S_ISREG(opened.st_mode):
-                raise ValueError(f"lock file changed while opening: {path}")
-        except BaseException:
-            os.close(fd)
-            raise
-        return fd
+        return _open_dir_persistent_flock(parent_fd, path.name, str(path))
     finally:
         os.close(parent_fd)
 
@@ -1293,12 +1280,17 @@ def _open_dir_persistent_flock(parent_fd: int, name: str, label: str) -> int:
         existing_info = None
     if existing_info is not None and (stat.S_ISLNK(existing_info.st_mode) or not stat.S_ISREG(existing_info.st_mode)):
         raise ValueError(f"lock file is unsafe or symlink: {label}")
-    fd = os.open(
-        name,
-        os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0),
-        0o600,
-        dir_fd=parent_fd,
-    )
+    # Use O_CREAT|O_EXCL then fallback to avoid macOS APFS O_CREAT|O_NOFOLLOW ENOENT race.
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(
+            name,
+            os.O_RDWR | os.O_CREAT | os.O_EXCL | nofollow,
+            0o600,
+            dir_fd=parent_fd,
+        )
+    except FileExistsError:
+        fd = os.open(name, os.O_RDWR | nofollow, dir_fd=parent_fd)
     try:
         opened = os.fstat(fd)
         if not stat.S_ISREG(opened.st_mode):
@@ -1318,7 +1310,10 @@ def _parse_utc_iso_ms(raw: object) -> float | None:
         return None
     if dt.tzinfo is None:
         return None
-    ms = dt.timestamp() * 1000.0
+    try:
+        ms = dt.timestamp() * 1000.0
+    except (OverflowError, OSError, ValueError):
+        return None
     if not math.isfinite(ms):
         return None
     return ms
@@ -1330,7 +1325,7 @@ def _validate_lease_record(parsed: object) -> tuple[bool, float | None, str | No
     if tuple(sorted(parsed.keys())) != LEASE_KEYS:
         return False, None, "lease JSON keys do not match contract"
     schema = parsed.get("schemaVersion")
-    if schema != 1 or isinstance(schema, bool):
+    if type(schema) is not int or schema != 1:
         return False, None, "lease schemaVersion invalid"
     lease_id = parsed.get("leaseId")
     if not isinstance(lease_id, str) or not lease_id:
@@ -1342,7 +1337,7 @@ def _validate_lease_record(parsed: object) -> tuple[bool, float | None, str | No
     if not isinstance(operation, str) or operation not in LEASE_OPERATIONS:
         return False, None, "lease operation invalid"
     pid = parsed.get("pid")
-    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+    if type(pid) is not int or pid <= 0 or pid > MAX_POSIX_PID:
         return False, None, "lease pid invalid"
     if _parse_utc_iso_ms(parsed.get("acquiredAt")) is None:
         return False, None, "lease acquiredAt invalid"
@@ -1380,12 +1375,12 @@ def _parse_flock_hold_args(args: list[str]) -> tuple[float, str]:
 
 
 def _pid_is_alive(pid: object) -> bool:
-    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+    if type(pid) is not int or pid <= 0 or pid > MAX_POSIX_PID:
         return False
     try:
         os.kill(pid, 0)
         return True
-    except ProcessLookupError:
+    except (ProcessLookupError, OverflowError):
         return False
     except PermissionError:
         return True
@@ -1406,8 +1401,8 @@ def _reclaim_stale_lease(
     if not replacement_bytes or len(replacement_bytes) > 8192:
         raise ValueError("replacement lease payload must be 1..8192 bytes")
     try:
-        replacement_parsed = json.loads(replacement_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        replacement_parsed = strict_json(replacement_bytes)
+    except (UnicodeDecodeError, ValueError) as error:
         raise ValueError(f"replacement lease payload invalid: {error}") from error
     rep_ok, _, rep_err = _validate_lease_record(replacement_parsed)
     if not rep_ok:
@@ -1452,15 +1447,13 @@ def _reclaim_stale_lease(
                     total += len(chunk)
                 if total > 8192:
                     return {"status": "unsafe-lease", "detail": f"lease file exceeded size limit: {lease_path}"}
-                raw_text = b"".join(chunks).decode("utf-8")
-            except UnicodeDecodeError:
-                return {"status": "invalid-lease", "detail": f"lease file is not valid UTF-8: {lease_path}"}
+                raw_bytes = b"".join(chunks)
             finally:
                 os.close(read_fd)
 
             try:
-                parsed = json.loads(raw_text)
-            except json.JSONDecodeError:
+                parsed = strict_json(raw_bytes)
+            except (UnicodeDecodeError, ValueError):
                 return {"status": "invalid-lease", "detail": f"lease JSON parse failed: {lease_path}"}
             valid, expires_ms, invalid_reason = _validate_lease_record(parsed)
             if not valid or expires_ms is None:
@@ -1553,8 +1546,8 @@ def _release_lease(claim_lock_path: str, lease_path: str, expected_lease_id: str
                     total += len(chunk)
                 if total > 8192:
                     return {"status": "noop"}
-                parsed = json.loads(b"".join(chunks).decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError, OSError):
+                parsed = strict_json(b"".join(chunks))
+            except (UnicodeDecodeError, ValueError, OSError):
                 return {"status": "noop"}
             finally:
                 os.close(read_fd)
@@ -1613,7 +1606,7 @@ def main() -> int:
         if len(sys.argv) != 8:
             raise ValueError("reclaim-stale-lease requires 6 arguments")
         claim_lock_path, lease_path, expected_lease_id, expected_dev_s, expected_ino_s, now_ms_s = sys.argv[2:8]
-        replacement_bytes = sys.stdin.buffer.read()
+        replacement_bytes = sys.stdin.buffer.read(8193)
         result = _reclaim_stale_lease(
             claim_lock_path=claim_lock_path,
             lease_path=lease_path,
