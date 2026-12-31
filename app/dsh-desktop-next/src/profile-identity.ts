@@ -13,9 +13,13 @@ const TIERS = PLUGIN_TIERS as {
   tiers: { infrastructure: string[]; preview: string[]; beta: string[]; alpha: string[]; retired: string[] }
 }
 
-export const OMNIMUX_PRODUCT_BUNDLES: readonly string[] = [
+export const OMNIMUX_INFRASTRUCTURE_BUNDLES: readonly string[] = [
   ...TIERS.tiers.infrastructure,
+]
+
+export const OMNIMUX_PRODUCT_BUNDLES: readonly string[] = [
   ...TIERS.tiers.preview,
+  ...OMNIMUX_INFRASTRUCTURE_BUNDLES,
 ]
 
 /** All OmniMux product bundles physically shipped inside `app.asar` (preinstalled + opt-in beta). */

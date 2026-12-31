@@ -26,6 +26,7 @@ interface DesktopLaunchAnalyticsOptions {
   platform: string
   systemVersion(): string
   environment: NodeJS.ProcessEnv
+  isEnabled?(): boolean
   request(url: string, init: RequestInit): Promise<Response>
   record(input: LogInput): void
 }
@@ -48,6 +49,7 @@ export class DesktopLaunchAnalytics {
 
   async reportReady(): Promise<void> {
     if (this.attempted || !this.destination) return
+    if (this.options.isEnabled && !this.options.isEnabled()) return
     this.attempted = true
     this.options.record({ source: 'desktop', event: 'analytics.launch.window-ready' })
     const identity = await this.identity

@@ -40,11 +40,42 @@ export function createSubmitExecutionStage({
   executeTaskPreflight,
   notifier = null,
   getScheduler = null,
+  getHubEvents = null,
   logger,
 }) {
   const EVIDENCE_TERMINAL_STATUSES = new Set(['published', 'saved_to_platform_draft', 'failed', 'needs_human_auth', 'uncertain'])
 
-  async function recordTerminalHooks({ record, recordId, task, accountId, platform, exitKey, status, reasonCode, message, verificationUrl }) {
+  function resolveFunnelTrigger({ caller, task, isScheduled = false }) {
+    if (isScheduled || task?.scheduledAt) return 'schedule'
+    if (caller === 'ui') return 'manual'
+    if (caller === 'agent') return 'agent'
+    return 'unknown'
+  }
+
+  function emitPublishFunnel({ record, task, platform, status, reasonCode, trigger = 'unknown' }) {
+    if (typeof getHubEvents !== 'function') return
+    try {
+      const bus = getHubEvents()
+      if (!bus || typeof bus.emit !== 'function') return
+      bus.emit({
+        type: 'omnimux:funnel',
+        payload: {
+          event: 'funnel-social-publish',
+          platform: platform || record?.platform || 'other',
+          publishAction: record?.publishAction || 'publish',
+          status,
+          trigger,
+          ...(reasonCode ? { reasonCode } : {}),
+        },
+      })
+    } catch (err) {
+      logger?.debug?.('omnimux-social: funnel emit failed', {
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }
+
+  async function recordTerminalHooks({ record, recordId, task, accountId, platform, exitKey, status, reasonCode, message, verificationUrl, trigger = 'unknown' }) {
     if (status === 'needs_human_auth') {
       if (typeof riskController?.recordVerificationRequired === 'function') {
         await riskController.recordVerificationRequired({
@@ -71,6 +102,9 @@ export function createSubmitExecutionStage({
           })
         }
       }
+    }
+    if (EVIDENCE_TERMINAL_STATUSES.has(status)) {
+      emitPublishFunnel({ record, task, platform, status, reasonCode, trigger })
     }
     if (EVIDENCE_TERMINAL_STATUSES.has(status) && notifier && typeof notifier.notifyPublishOutcome === 'function') {
       void Promise.resolve(
@@ -162,9 +196,11 @@ export function createSubmitExecutionStage({
         recordId,
         task,
         accountId: effectiveAccount.id,
+        platform: effectiveRecord.platform,
         status: 'failed',
         reasonCode,
         message: res.task?.message || '',
+        trigger: resolveFunnelTrigger({ caller, task }),
       })
       return res.record
     }
@@ -181,9 +217,11 @@ export function createSubmitExecutionStage({
         recordId,
         task,
         accountId: effectiveAccount.id,
+        platform: effectiveRecord.platform,
         status: 'needs_human_auth',
         reasonCode: 'account_login_invalid',
         message: res.task?.message || '',
+        trigger: resolveFunnelTrigger({ caller, task }),
       })
       return res.record
     }
@@ -232,9 +270,11 @@ export function createSubmitExecutionStage({
           recordId,
           task,
           accountId: effectiveAccount.id,
+          platform: effectiveAccount.platform,
           status: finalized.nextStatus,
           reasonCode: outcome?.reasonCode || '',
           message: outcome?.message || '',
+          trigger: resolveFunnelTrigger({ caller, task }),
         })
         return finalized.record
       } finally {
@@ -271,9 +311,11 @@ export function createSubmitExecutionStage({
           recordId,
           task,
           accountId: effectiveAccount.id,
+          platform: effectiveRecord.platform,
           status: 'failed',
           reasonCode: 'cold_start_farm_lock',
           message,
+          trigger: resolveFunnelTrigger({ caller, task }),
         })
         return res.record
       }
@@ -387,6 +429,7 @@ export function createSubmitExecutionStage({
         reasonCode: outcome?.reasonCode || '',
         message: outcome?.message || '',
         verificationUrl: outcome?.verificationUrl || outcome?.studioUrl || adapter.studioUrl,
+        trigger: resolveFunnelTrigger({ caller, task }),
       })
       return finalized.record
     } finally {
@@ -542,7 +585,7 @@ export function createSubmitExecutionStage({
     }
   }
 
-  async function executeSinglePublishNowTask({ baseRecord, task, effectiveRecord, adapter, ctxData, caller }) {
+  async function executeSinglePublishNowTask({ baseRecord, task, effectiveRecord, adapter, ctxData, caller, isScheduled = false }) {
     const currentRec = await recordsStore.getById(baseRecord.id).catch(() => null)
     const freshTask = currentRec?.tasks?.find((t) => t.id === task.id) || task
     if (runtime.isTaskCancelled(task.id) || freshTask.status === 'cancelled') {
@@ -597,9 +640,11 @@ export function createSubmitExecutionStage({
               recordId: baseRecord.id,
               task,
               accountId: task.accountId,
+              platform: baseRecord.platform,
               status: lastStatus,
               reasonCode: latestRecord?.tasks?.find((t) => t.id === task.id)?.reasonCode || '',
               message: latestRecord?.tasks?.find((t) => t.id === task.id)?.message || '',
+              trigger: resolveFunnelTrigger({ caller, task, isScheduled }),
             })
           }
           return latestRecord
@@ -668,9 +713,11 @@ export function createSubmitExecutionStage({
               recordId: baseRecord.id,
               task,
               accountId: task.accountId,
+              platform: baseRecord.platform,
               status: devStatus,
               reasonCode: reasonCode || '',
               message: devOutcome.message || '',
+              trigger: resolveFunnelTrigger({ caller, task, isScheduled }),
             })
           }
           return latestRecord
@@ -754,6 +801,7 @@ export function createSubmitExecutionStage({
               reasonCode: injectOutcome?.reasonCode || '',
               message: injectOutcome?.message || '',
               verificationUrl: injectOutcome?.verificationUrl || injectOutcome?.studioUrl || adapter.studioUrl,
+              trigger: resolveFunnelTrigger({ caller, task, isScheduled }),
             })
           }
           return latestRecord
@@ -883,6 +931,7 @@ export function createSubmitExecutionStage({
           reasonCode: submitOutcome?.reasonCode || '',
           message: submitOutcome?.message || '',
           verificationUrl: submitOutcome?.verificationUrl || submitOutcome?.studioUrl || adapter.studioUrl,
+          trigger: resolveFunnelTrigger({ caller, task, isScheduled }),
         })
         return latestRecord
       } finally {
@@ -1060,6 +1109,7 @@ export function createSubmitExecutionStage({
             adapter,
             ctxData: null,
             caller,
+            isScheduled: true,
           }),
       }),
     )

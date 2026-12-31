@@ -153,6 +153,7 @@ export class NextDesktopRuntime {
         updateChannel: extra.updateChannel,
         updateMode: extra.updateMode,
         updateDelayDays: extra.updateDelayDays,
+        usageAnalytics: extra.usageAnalytics,
       }
     }
     this.diagnostics.level = this.preferences.logLevel
@@ -689,7 +690,8 @@ export class NextDesktopRuntime {
         DSH_NEXT_PREFERENCES: JSON.stringify(effective), DSH_NEXT_TRUSTED_HOSTS: JSON.stringify(addresses),
         ...(options.releaseChannel === undefined ? {} : { DSH_NEXT_RELEASE_CHANNEL: options.releaseChannel }),
         [SYSTEM_PROXY_ENV]: JSON.stringify(options.systemProxy?.() ?? {}),
-        ...(this.safeMode ? { DSH_TELEMETRY_DISABLED: '1' } : {}) },
+        OMNIMUX_ANALYTICS_PREF_FILE: this.settings.extraFile,
+        ...(this.safeMode ? { DSH_TELEMETRY_DISABLED: '1', OMNIMUX_ANALYTICS_DISABLED: '1' } : {}) },
       onFailure, options.primaryRuntime, undefined, join(options.root, 'lib', 'host.js'), options.onRestart, options.onNotification,
       (chunk, stream, pid) => this.diagnostics.hostChunk(chunk, stream, pid), options.onTerminal, options.onPermission, options.onPlatformSession, options.onPlatformLogin,
       input => { if (input.event === 'spawn') this.memory.hostStarted(input.pid); if (input.event === 'exit') this.diagnostics.hostClosed(input.pid); this.diagnostics.record(input) },

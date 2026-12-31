@@ -782,23 +782,23 @@ describe('nav-rail 固定左侧导航轨', () => {
       assert.ok(section)
       assert.equal(section.hidden, true, '无固定项时隐藏分隔线与快捷区')
 
-      // 预写入已固定：clip（内置工具）、async-tool（晚到动态插件）、panel:schedules（官方面板）、analytics（Alpha）
+      // 预写入已固定：clip（内置工具）、async-tool（晚到动态插件）、panel:schedules（官方面板）、avatar（Alpha）
       setReleaseChannelForTests('development')
       unregisterAnalytics = coordinator.registerExploreItem({
-        id: 'analytics',
-        label: '数据分析',
+        id: 'avatar',
+        label: '虚拟角色',
         iconSvg: '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M2 14h12"/></svg>',
-        tabId: 'omnimux-analytics:library',
+        tabId: 'omnimux-avatar:studio',
       })
       setPinnedMoreItem('clip', true)
       setPinnedMoreItem('async-tool', true)
       setPinnedMoreItem('panel:schedules', true)
-      setPinnedMoreItem('analytics', true)
+      setPinnedMoreItem('avatar', true)
 
       const listButtons = () => [...doc.querySelectorAll('.omnimux-nav-rail-pinned-list [data-omnimux-rail-pinned]')]
       assert.deepEqual(
         listButtons().map((b) => b.getAttribute('data-omnimux-rail-pinned')),
-        ['clip', 'panel:schedules', 'analytics'],
+        ['clip', 'panel:schedules', 'avatar'],
         '未注册的异步插件暂不渲染空白占位按钮',
       )
       assert.equal(section.hidden, false)
@@ -812,7 +812,7 @@ describe('nav-rail 固定左侧导航轨', () => {
       })
       assert.deepEqual(
         listButtons().map((b) => b.getAttribute('data-omnimux-rail-pinned')),
-        ['clip', 'async-tool', 'panel:schedules', 'analytics'],
+        ['clip', 'async-tool', 'panel:schedules', 'avatar'],
       )
 
       // 正式版过滤 Alpha 项，但保留持久化记录
@@ -822,7 +822,7 @@ describe('nav-rail 固定左侧导航轨', () => {
         listButtons().map((b) => b.getAttribute('data-omnimux-rail-pinned')),
         ['clip', 'async-tool', 'panel:schedules'],
       )
-      assert.ok(JSON.parse(win.localStorage.getItem(NAV_RAIL_PINNED_MORE_STORAGE_KEY)).includes('analytics'))
+      assert.ok(JSON.parse(win.localStorage.getItem(NAV_RAIL_PINNED_MORE_STORAGE_KEY)).includes('avatar'))
 
       // 点击已固定 clip → 一键打开并直接高亮左侧栏 clip 图标，互斥熄灭「更多」
       const clipBtn = doc.querySelector('[data-omnimux-rail-pinned="clip"]')
@@ -851,7 +851,7 @@ describe('nav-rail 固定左侧导航轨', () => {
       unregisterAnalytics()
       setPinnedMoreItem('clip', false)
       setPinnedMoreItem('async-tool', false)
-      setPinnedMoreItem('analytics', false)
+      setPinnedMoreItem('avatar', false)
       assert.equal(section.hidden, true, '全部取消固定后自动隐藏分隔线与快捷区')
     } finally {
       unregisterAnalytics()

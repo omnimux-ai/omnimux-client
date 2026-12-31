@@ -41,11 +41,13 @@ export const DEFAULT_USER_AGENT =
  *   sampleRate: number,
  *   send?: (request: { url: string, payload: Record<string, unknown>, headers?: Record<string, string> }) => Promise<unknown>,
  *   random?: () => number,
+ *   canSend?: () => boolean,
  *   log?: { debug?: (...args: unknown[]) => void },
  * }} options
  * @returns {{
  *   push: (event: AnalyticsEvent) => void,
  *   flush: () => Promise<void>,
+ *   clear: () => void,
  *   dispose: () => void,
  *   stats: { sent: number, dropped: number, failed: number },
  *   pending: () => number,
@@ -62,6 +64,7 @@ export function createEventQueue(options) {
     sampleRate,
     send = defaultSend,
     random = Math.random,
+    canSend = () => true,
     log = console,
   } = options
 
@@ -107,7 +110,7 @@ export function createEventQueue(options) {
    * @param {AnalyticsEvent} event
    */
   function push(event) {
-    if (disposed) return
+    if (disposed || !canSend()) return
     if (sampleRate < 1 && random() >= sampleRate) {
       stats.dropped += 1
       return
@@ -154,6 +157,10 @@ export function createEventQueue(options) {
     /* eslint-disable no-await-in-loop */
     const workers = Array.from({ length: Math.min(concurrency, batch.length) }, async () => {
       while (index < batch.length) {
+        if (!canSend()) {
+          index = batch.length
+          break
+        }
         const request = batch[index]
         index += 1
         try {
@@ -170,12 +177,18 @@ export function createEventQueue(options) {
     }
   }
 
+  function clear() {
+    clearFlushTimer()
+    queue.length = 0
+    flushRequested = false
+  }
+
   /**
    * @returns {void}
    */
   function dispose() {
     disposed = true
-    clearFlushTimer()
+    clear()
   }
 
   function clearFlushTimer() {
@@ -188,6 +201,7 @@ export function createEventQueue(options) {
   return {
     push,
     flush,
+    clear,
     dispose,
     stats,
     pending: () => queue.length,

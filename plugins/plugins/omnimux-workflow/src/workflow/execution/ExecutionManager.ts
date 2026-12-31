@@ -181,6 +181,7 @@ function setupAndRunExecution(
   entries: Map<string, ExecutionEntry>,
   entry: ExecutionEntry,
   onNodeOutcome?: (target: ExecutionEntry, outcomes: NodeOutcomeWriteback[]) => void,
+  onExecutionTerminal?: ExecutionManagerDeps['onExecutionTerminal'],
 ): void {
   entries.set(entry.context.id, entry);
   // #1382: an upstream task reference is written the moment it exists instead of
@@ -188,7 +189,7 @@ function setupAndRunExecution(
   // of a task the hub is already running.
   entry.context.onPersistRequested = () => persistRecord(executionsDir, entry);
   persistRecord(executionsDir, entry);
-  setupExecutionListeners(executionsDir, entry, () => retireEntry(entries, entry), onNodeOutcome);
+  setupExecutionListeners(executionsDir, entry, () => retireEntry(entries, entry), onNodeOutcome, onExecutionTerminal);
   startTimeout(entry, () => cleanupExecution(entries, entry.context.id, 'timed-out'));
   continueExecutionLoop(entry, { isRecovery: false });
 }
@@ -336,7 +337,7 @@ function createExecutionInstance(
     maxParallel: entry.maxParallel,
   });
 
-  setupAndRunExecution(deps.executionsDir, entries, entry, onNodeOutcome);
+  setupAndRunExecution(deps.executionsDir, entries, entry, onNodeOutcome, deps.onExecutionTerminal);
   return entry;
 }
 
@@ -529,7 +530,7 @@ export function createExecutionManager(deps: ExecutionManagerDeps) {
     : undefined;
 
   const handleEntrySetup = (entry: ExecutionEntry): void => {
-    setupExecutionListeners(executionsDir, entry, () => retireEntry(entries, entry), onNodeOutcome);
+    setupExecutionListeners(executionsDir, entry, () => retireEntry(entries, entry), onNodeOutcome, deps.onExecutionTerminal);
     startTimeout(entry, () => cleanupExecution(entries, entry.context.id, 'timed-out'));
   };
 

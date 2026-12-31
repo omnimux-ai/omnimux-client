@@ -480,4 +480,111 @@ describe('PublishOrchestrator, MediaStore, and TikTokAdapter safety gates', () =
       (err) => err instanceof SocialError && err.code === 'media-invalid',
     )
   })
+
+  it('emits de-identified omnimux:funnel events on publishNow and resolveUncertain and survives throwing hubEvents', async () => {
+    const emitted = []
+    let shouldThrow = false
+    const dir = await mkdtemp(join(tmpdir(), 'omx-social-funnel-test-'))
+    dirs.push(dir)
+    const paths = {
+      accountsFile: join(dir, 'accounts.json'),
+      mediaDir: join(dir, 'media'),
+      publishRecordsFile: join(dir, 'publish-records.json'),
+      riskStateFile: join(dir, 'risk-state.json'),
+    }
+    const accountsStore = createAccountsStore({ accountsFile: paths.accountsFile })
+    const riskController = createRiskController({ paths })
+    const mediaStore = createMediaStore({ paths })
+    const recordsStore = createPublishRecordsStore({ paths })
+    const driver = {
+      listProfiles: async () => ({ profiles: [{ id: 'prof_tt', name: 'TT', timezone: 'America/Los_Angeles', languages: ['en-US'], proxy_id: 'px_us' }] }),
+      listProxies: async () => ({ proxies: [{ id: 'px_us', name: 'US', host: '198.51.100.8', port: 1080, last_country: 'US', last_ip: '198.51.100.8' }] }),
+      openUrl: async () => ({ ok: true }),
+      readPage: async () => ({ url: 'https://www.tiktok.com/tiktokstudio/upload?from=webapp', title: 'TikTok Studio', text: 'Select video' }),
+      injectTikTokDraft: async () => ({ ok: true, message: 'Draft injected' }),
+      submitTikTokPublish: async () => ({ confirmed: true, publishedUrl: 'https://www.tiktok.com/@studio/video/999' }),
+    }
+    const orchestrator = createPublishOrchestrator({
+      accountsStore,
+      driver,
+      mediaStore,
+      recordsStore,
+      riskController,
+      getHubEvents: () => ({
+        emit(event) {
+          if (shouldThrow) throw new Error('hubEvents offline')
+          emitted.push(event)
+        },
+      }),
+    })
+
+    const acc = await accountsStore.create({ platform: 'tiktok', handle: '@private_handle', profileId: 'prof_tt' })
+    const videoFile = join(dir, 'funnel.mp4')
+    await writeFile(videoFile, Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18]), Buffer.from('ftypmp42'), Buffer.alloc(12)]))
+    const staged = await mediaStore.stageMedia({ sourcePath: videoFile })
+
+    const rec = await orchestrator.publishNow({
+      platform: 'tiktok',
+      mode: 'video',
+      title: 'Secret Campaign Title',
+      caption: 'Secret Caption Text',
+      accountIds: [acc.id],
+      mediaHashes: [staged.sha256],
+      confirm: true,
+      caller: 'ui',
+    })
+    assert.equal(rec.tasks[0].status, 'published')
+    assert.equal(emitted.length, 1)
+    assert.equal(emitted[0].type, 'omnimux:funnel')
+    assert.equal(emitted[0].payload.event, 'funnel-social-publish')
+    assert.equal(emitted[0].payload.platform, 'tiktok')
+    assert.equal(emitted[0].payload.status, 'published')
+    assert.equal(emitted[0].payload.trigger, 'manual')
+    for (const forbidden of ['title', 'caption', 'accountId', 'handle', 'private_handle', 'Secret']) {
+      assert.ok(!JSON.stringify(emitted[0]).includes(forbidden), `unexpected PII leak: ${forbidden}`)
+    }
+
+    // Resolution emits funnel-social-resolution (separate from automated attempts).
+    const resRec = await recordsStore.create({
+      platform: 'tiktok',
+      title: 'Uncertain Resolution Check',
+      accounts: [{ id: acc.id, platform: 'tiktok', handle: acc.handle }],
+    })
+    await recordsStore.updateTask(resRec.id, resRec.tasks[0].id, { status: 'uncertain', ambiguousAfterSubmit: true })
+    await orchestrator.resolveUncertain({
+      recordId: resRec.id,
+      taskId: resRec.tasks[0].id,
+      resolution: 'confirmed_published',
+      confirm: true,
+      caller: 'ui',
+    })
+    assert.equal(emitted.length, 2)
+    assert.deepEqual(emitted[1], {
+      type: 'omnimux:funnel',
+      payload: {
+        event: 'funnel-social-resolution',
+        platform: 'tiktok',
+        publishAction: 'publish',
+        resolution: 'confirmed_published',
+        trigger: 'manual',
+      },
+    })
+
+    // Throwing hubEvents must never break publish or resolveUncertain.
+    const uncertainRec = await recordsStore.create({
+      platform: 'tiktok',
+      title: 'Uncertain Title',
+      accounts: [{ id: acc.id, platform: 'tiktok', handle: acc.handle }],
+    })
+    await recordsStore.updateTask(uncertainRec.id, uncertainRec.tasks[0].id, { status: 'uncertain', ambiguousAfterSubmit: true })
+    shouldThrow = true
+    const resolved = await orchestrator.resolveUncertain({
+      recordId: uncertainRec.id,
+      taskId: uncertainRec.tasks[0].id,
+      resolution: 'confirmed_published',
+      confirm: true,
+      caller: 'ui',
+    })
+    assert.equal(resolved.tasks[0].status, 'published')
+  })
 })

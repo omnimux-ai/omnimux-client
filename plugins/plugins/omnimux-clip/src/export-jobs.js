@@ -186,7 +186,7 @@ function serializeProjectWrite(key, write) {
  * dispatch. Keep its one-time uploadToken in the targeted claim response.
  * Only the authenticated raw-upload handler may supply tempPath.
  */
-export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg, getFfmpegResolver }) {
+export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg, getFfmpegResolver, getHubEvents }) {
   const jobsDir = join(resolve(paths.exportsDir), 'jobs')
   mkdirSync(jobsDir, { recursive: true, mode: 0o700 })
   const root = realpathSync(jobsDir)
@@ -198,6 +198,30 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg, getFfmpe
   const failedPath = (id) => join(root, `${id}.failed.json`)
   const cancelledPath = (id) => join(root, `${id}.cancelled.json`)
   const canvasPath = (id) => join(versionDir(id), 'canvas.json')
+  const uploadStartedAt = new Map()
+  const emittedExportJobIds = new Set()
+
+  function emitExportFunnel(exportJobId, { status, durationMs, errorCode }) {
+    if (typeof getHubEvents !== 'function') return
+    if (emittedExportJobIds.has(exportJobId)) return
+    emittedExportJobIds.add(exportJobId)
+    try {
+      const bus = getHubEvents()
+      if (!bus || typeof bus.emit !== 'function') return
+      bus.emit({
+        type: 'omnimux:funnel',
+        payload: {
+          event: 'funnel-clip-export',
+          mode: 'single',
+          status,
+          ...(durationMs !== undefined ? { durationMs: Math.max(0, Math.round(durationMs)) } : {}),
+          ...(errorCode ? { errorCode } : {}),
+        },
+      })
+    } catch (error) {
+      console.debug('[omnimux-clip] export funnel emit failed:', error instanceof Error ? error.message : String(error))
+    }
+  }
 
   function requireJob(id) {
     const exportJobId = normalizeJobId(id)
@@ -353,6 +377,13 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg, getFfmpe
       status: 'canvas-failed', error: { code: 'canvas-commit-failed', message: 'The MP4 was saved. Retry the canvas commit using the same export job.' },
     }
     writeJson(canvasPath(exportJobId), persisted)
+    const startedMs = uploadStartedAt.get(exportJobId)
+    const durationMs = startedMs !== undefined ? Date.now() - startedMs : undefined
+    if (persisted.status === 'committed') {
+      emitExportFunnel(exportJobId, { status: 'done', durationMs })
+    } else if (persisted.status === 'canvas-failed') {
+      emitExportFunnel(exportJobId, { status: 'failed', durationMs, errorCode: persisted.error?.code })
+    }
     // Reclaim the duplicate staging MP4 only after the project artifact exists on disk
     // and the canvas graph commit receipt has been durably persisted.
     if (persisted.status === 'committed' && persisted.artifactCommitted === true
@@ -418,6 +449,7 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg, getFfmpe
     const current = receipt(job)
     if (current.status !== 'awaiting-upload') return current
     writeJson(cancelledPath(job.exportJobId), { cancelled: true })
+    emitExportFunnel(job.exportJobId, { status: 'canceled' })
     return receipt(job)
   }
 
@@ -439,6 +471,8 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg, getFfmpe
     const source = sourcePath(tmpDir, tempPath)
     const pendingKey = versionDir(job.exportJobId)
     uploadsInFlight.add(pendingKey)
+    const startedMs = Date.now()
+    uploadStartedAt.set(job.exportJobId, startedMs)
     try {
       const file = await open(source, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
       let stat
@@ -507,7 +541,11 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg, getFfmpe
         return await serializeProjectWrite(join(root, projectId), async () => {
           persistFile(job, finalSource, stat, media, sha256, postResult, verification)
           if (processedTemp) rmSync(source, { force: true })
-          return commitCanvas(job)
+          const out = await commitCanvas(job)
+          if (!job.binding && out.status === 'file-saved') {
+            emitExportFunnel(job.exportJobId, { status: 'done', durationMs: Date.now() - startedMs })
+          }
+          return out
         })
       } finally {
         if (processedTemp) rmSync(processedTemp, { force: true })
@@ -529,9 +567,11 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg, getFfmpe
             ? { errors: error.details.errors }
             : {}),
         })
+        emitExportFunnel(job.exportJobId, { status: 'failed', durationMs: Date.now() - startedMs, errorCode: error.code })
       }
       throw error
     } finally {
+      uploadStartedAt.delete(job.exportJobId)
       uploadsInFlight.delete(pendingKey)
     }
   }

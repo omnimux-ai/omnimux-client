@@ -279,10 +279,16 @@ export function verifyPluginTierAlignment(options = {}) {
     }
   }
 
-  const declaredLocal = new Set([...tiers.preview, ...tiers.beta, ...tiers.alpha])
+  const declaredLocal = new Set([...tiers.infrastructure, ...tiers.preview, ...tiers.beta, ...tiers.alpha])
   for (const dirName of localPlugins.keys()) {
     if (!declaredLocal.has(dirName)) {
       problems.push(`plugins/plugins/${dirName}: undeclared in app/config/plugin-tiers.json`)
+    }
+  }
+
+  for (const name of tiers.infrastructure) {
+    if (lifecycle[name]?.stage === 'alpha') {
+      problems.push(`tiers.infrastructure plugin ${name} cannot be marked stage=alpha in plugin-lifecycle.json`)
     }
   }
 
@@ -364,7 +370,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       process.exitCode = 1
     } else {
       console.log(
-        `plugin-tiers: OK (${report.tiers.preview.length} preview, ${report.tiers.beta.length} beta, ${report.tiers.alpha.length} alpha, ${report.tiers.retired.length} retired)`,
+        `plugin-tiers: OK (${report.tiers.infrastructure.length} infrastructure, ${report.tiers.preview.length} preview, ${report.tiers.beta.length} beta, ${report.tiers.alpha.length} alpha, ${report.tiers.retired.length} retired)`,
       )
     }
   }

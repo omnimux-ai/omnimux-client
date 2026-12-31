@@ -648,12 +648,13 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
   const realHooks = app.mainInject!().hooks as { configLedger?: { getSnapshot: () => { hiddenBundles: Set<string>; listedBundles: Set<string> } } }
   const realLedger = realHooks.configLedger!.getSnapshot()
   expect(realLedger.hiddenBundles.has('omnimux')).toBe(true)
+  expect(realLedger.hiddenBundles.has('omnimux-analytics')).toBe(true)
   expect(realLedger.listedBundles.has('omnimux-workflow')).toBe(true)
   expect(realLedger.listedBundles.has('omnimux-bots')).toBe(true)
   expect(realLedger.listedBundles.has('omnimux-influencer')).toBe(true)
   expect(realLedger.listedBundles.has('omnimux-social')).toBe(true)
   expect(realLedger.listedBundles.has('omnimux-tiktok-selection')).toBe(true)
-  expect(realLedger.listedBundles.has('omnimux-analytics')).toBe(true)
+  expect(realLedger.listedBundles.has('omnimux-analytics')).toBe(false)
   expect(realLedger.listedBundles.has('omnimux')).toBe(false)
 
   const shippedBundle = (name: string, overrides: Record<string, unknown> = {}) => ({
@@ -739,10 +740,10 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
   const devDetail = component(app.page(), 'PackageDetail')!
   expect(hasUninstallButton(devDetail)).toBe(false)
 
-  // Return to list: omnimux core stays hidden despite installed=true; enabled headless beta plugin now shows.
+  // Return to list: omnimux core and infrastructure analytics stay hidden despite installed=true / enabled=true.
   app.actions.setView({ kind: 'list' })
   const devList = app.page()
-  expect(packageNames(devList)).toEqual(['omnimux-workflow', 'omnimux-clip', 'omnimux-bots', 'omnimux-analytics', 'community-demo-plugin'])
+  expect(packageNames(devList)).toEqual(['omnimux-workflow', 'omnimux-clip', 'omnimux-bots', 'community-demo-plugin'])
 
   // Third-party profile-installed plugin retains its uninstall button.
   openEntry(devList, 'package:community-demo-plugin')

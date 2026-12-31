@@ -101,7 +101,7 @@ test('interval mode flushes after flushIntervalMs', async () => {
   queue.dispose()
 })
 
-test('dispose stops timers and accepts nothing further', async () => {
+test('dispose stops timers, clears queued events, and accepts nothing further', async () => {
   const queue = createEventQueue({
     ...BASE,
     flushIntervalMs: 10,
@@ -111,7 +111,26 @@ test('dispose stops timers and accepts nothing further', async () => {
   queue.dispose()
   queue.push({ name: 'b', data: {} }) // no-op
   queue.dispose() // idempotent
-  assert.equal(queue.pending(), 1) // 'a' never flushed, silently dropped on dispose
+  assert.equal(queue.pending(), 0)
+})
+
+test('canSend returning false suppresses pushes and stops in-flight sends', async () => {
+  let allowed = true
+  const sent = []
+  const queue = createEventQueue({
+    ...BASE,
+    flushIntervalMs: 5,
+    canSend: () => allowed,
+    send: async (req) => { sent.push(req.payload.payload.name) },
+  })
+  queue.push({ name: 'before', data: {} })
+  allowed = false
+  queue.clear()
+  queue.push({ name: 'after', data: {} })
+  await queue.flush()
+  assert.deepEqual(sent, [])
+  assert.equal(queue.pending(), 0)
+  queue.dispose()
 })
 
 test('concurrent sends stay bounded and count separately', async () => {

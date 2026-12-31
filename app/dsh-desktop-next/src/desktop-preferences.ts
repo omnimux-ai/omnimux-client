@@ -9,6 +9,7 @@ const isUpdateChannel = (value: unknown): value is DesktopPreferences['updateCha
 const isUpdateMode = (value: unknown): value is DesktopPreferences['updateMode'] => value === 'off' || value === 'notify' || value === 'auto'
 const isUpdateDelayDays = (value: unknown): value is DesktopPreferences['updateDelayDays'] =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_UPDATE_DELAY_DAYS
+const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean'
 
 /**
  * Preferences added after 2.0.22, with their validators. Released builds reject any key they do not know
@@ -22,6 +23,7 @@ const EXTRA_PREFERENCES = {
   updateChannel: isUpdateChannel,
   updateMode: isUpdateMode,
   updateDelayDays: isUpdateDelayDays,
+  usageAnalytics: isBoolean,
 } as const satisfies { readonly [K in keyof DesktopPreferences]?: (value: unknown) => value is DesktopPreferences[K] }
 
 type ExtraPreferenceKey = keyof typeof EXTRA_PREFERENCES

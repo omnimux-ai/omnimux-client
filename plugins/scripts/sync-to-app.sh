@@ -417,14 +417,16 @@ if ! alpha_plugins_output="$(node "$SCRIPT_ROOT/plugin-lifecycle.mjs" list-alpha
   echo "❌ 无法读取 Alpha 插件生命周期注册表，拒绝物化。" >&2
   exit 1
 fi
-[ -n "$alpha_plugins_output" ] || { echo "❌ Alpha 插件生命周期注册表为空，拒绝物化。" >&2; exit 1; }
 ALPHA_PLUGINS_LABEL="${alpha_plugins_output//$'\n'/ }"
-while IFS= read -r plugin_name; do
-  [ -n "$plugin_name" ] && ALPHA_PLUGINS+=("$plugin_name")
-done <<< "$alpha_plugins_output"
+if [ -n "$alpha_plugins_output" ]; then
+  while IFS= read -r plugin_name; do
+    [ -n "$plugin_name" ] && ALPHA_PLUGINS+=("$plugin_name")
+  done <<< "$alpha_plugins_output"
+fi
 
 is_alpha_plugin() {
   local candidate="$1"
+  [ "${#ALPHA_PLUGINS[@]}" -eq 0 ] && return 1
   for alpha_plugin in "${ALPHA_PLUGINS[@]}"; do
     [ "$candidate" = "$alpha_plugin" ] && return 0
   done
@@ -1231,7 +1233,7 @@ cat <<EOF
 
 ✓ 已完成物化到目标 Profile（零副作用，未重启任何进程）。
   【同步目标】: ${TARGET_HOMES[*]}
-  【发布策略】: Dev 保留 Alpha；正式版自动剔除 Alpha (${ALPHA_PLUGINS_LABEL})
+  【发布策略】: Dev 保留 Alpha；正式版自动剔除 Alpha (${ALPHA_PLUGINS_LABEL:-无})
 EOF
 if [ "$HAS_PRODUCTION_TARGET" -eq 0 ]; then
   cat <<'EOF'

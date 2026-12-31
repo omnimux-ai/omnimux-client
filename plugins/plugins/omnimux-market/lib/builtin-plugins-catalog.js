@@ -121,17 +121,6 @@ export const OMNIMUX_PLUGINS_CATALOG = Object.freeze([
     }),
     // 3. 社媒运营
     Object.freeze({
-        id: 'omnimux-analytics',
-        categoryId: 'social-marketing',
-        iconKey: 'analytics',
-        tier: 'beta',
-        titleZh: '数据分析',
-        titleEn: 'Analytics',
-        descZh: '无界面使用统计与遥测插件；社媒效果分析已合并入社媒运营。',
-        descEn: 'Headless usage telemetry plugin. Social analytics now live in Social Ops.',
-        isProtected: false,
-    }),
-    Object.freeze({
         id: 'omnimux-tiktok-selection',
         categoryId: 'social-marketing',
         iconKey: 'tiktok-selection',

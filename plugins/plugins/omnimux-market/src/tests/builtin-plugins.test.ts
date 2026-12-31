@@ -247,7 +247,8 @@ test('listInstalledProductPlugins reads Dev profiles/omnimux with development ma
 
   assert.equal(res.releaseChannel, 'development')
   assert.equal(res.profileName, 'omnimux')
-  assert.equal(res.items.length, 14)
+  assert.equal(res.items.length, 13)
+  assert.equal(res.items.some((it) => it.id === 'omnimux-analytics'), false)
   assert.equal(res.items.find((it) => it.id === 'omnimux-bots')?.tier, 'beta')
   assert.equal(res.items.find((it) => it.id === 'omnimux-social')?.tier, 'beta')
   assert.equal(res.items.find((it) => it.id === 'omnimux-social')?.version, '0.1.0')

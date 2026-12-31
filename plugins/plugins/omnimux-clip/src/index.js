@@ -55,9 +55,9 @@ export function apply(ctx) {
   setDefaultFfmpegResolverGetter(getFfmpegResolver)
   const mediaTransfers = createMediaTransferRegistry()
   const broker = createClipCommandBroker({ getHubEvents, getWorkflowClip })
-  const exportJobs = createExportJobs({ paths, getWorkflowClip, getFfmpegResolver })
+  const exportJobs = createExportJobs({ paths, getWorkflowClip, getFfmpegResolver, getHubEvents })
   const recipeStore = createDefaultRecipeStore({ getAssetLibrary })
-  const recipeBatch = createRecipeBatchService({ paths, store, recipeStore, getProductsLibrary, getMediaResolver })
+  const recipeBatch = createRecipeBatchService({ paths, store, recipeStore, getProductsLibrary, getMediaResolver, getHubEvents })
   const motionService = createMotionClipService({ paths, getMediaResolver, getAssetLibrary, getWorkflowClip, getFfmpegResolver })
   const mediaNotes = createMediaNotesStore({ paths })
   const mediaIndex = createMediaIndexStore({ paths })
@@ -91,6 +91,7 @@ export function apply(ctx) {
     getAssetLibrary,
     getInspirationLibrary,
     getProductsLibrary,
+    getHubEvents,
     recipeBatch,
     motionService,
     mediaTransfers,

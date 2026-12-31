@@ -28,6 +28,13 @@
         "category": "analytics",
         "isWriteOperation": false,
         "requiresAuth": true
+      },
+      {
+        "name": "analytics_get_local_funnel",
+        "summary": "读取本机去标识化的按日自动化漏斗整型计数汇总（G5 北极星指标）",
+        "category": "analytics",
+        "isWriteOperation": false,
+        "requiresAuth": false
       }
     ],
     "seamsProvided": [],
