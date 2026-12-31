@@ -1,0 +1,53 @@
+{
+  "tool": "video-retime",
+  "paradigm": "A (downstream video draft node + bottom ConfigPanelShell)",
+  "retiredModal": "VideoRetimeModal.tsx",
+  "panel": "VideoRetimeConfigPanel.tsx",
+  "viewportShots": [
+    {
+      "shot": "01-dark-default.png",
+      "theme": "dark",
+      "mode": "default",
+      "viewport": "720x680@2x",
+      "overflowX": false,
+      "hasSelect": false,
+      "hasMiddot": false,
+      "submitDisabled": false,
+      "alertText": null
+    },
+    {
+      "shot": "02-dark-invalid.png",
+      "theme": "dark",
+      "mode": "invalid (>600s)",
+      "viewport": "720x720@2x",
+      "overflowX": false,
+      "hasSelect": false,
+      "hasMiddot": false,
+      "submitDisabled": true,
+      "alertText": "预计输出时长超过 600s 上限，请提高倍速"
+    },
+    {
+      "shot": "03-light-default.png",
+      "theme": "light",
+      "mode": "default",
+      "viewport": "720x680@2x",
+      "overflowX": false,
+      "hasSelect": false,
+      "hasMiddot": false,
+      "submitDisabled": false,
+      "alertText": null
+    },
+    {
+      "shot": "04-narrow-390.png",
+      "theme": "dark",
+      "mode": "default",
+      "viewport": "390x760@2x",
+      "overflowX": false,
+      "hasSelect": false,
+      "hasMiddot": false,
+      "submitDisabled": false,
+      "alertText": null
+    }
+  ],
+  "visualInspection": "Passed visual inspection across dark default, dark invalid alert (>600s), light default, and 390px narrow viewports; no overflow, no middots, no native select elements."
+}
