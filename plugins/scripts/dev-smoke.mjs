@@ -24,6 +24,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { isDesktopMainProcessCommand } from './dev-launch-env.mjs';
+import { inspectDevRuntimeLease } from './dev-runtime-lease.mjs';
 
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -600,6 +601,15 @@ export function createDevSmoke(deps = {}) {
 
     try {
       if (mode === 'cdp') {
+        if (!deps.probeCdp) {
+          const leaseStatus = inspectDevRuntimeLease();
+          if (leaseStatus.busy) {
+            report.status = 'blocked';
+            report.blockedReason = `共享 Dev 当前忙（${leaseStatus.reason}）：${leaseStatus.detail || ''}`;
+            push('runtime-lease', false, report.blockedReason);
+            return report;
+          }
+        }
         const targets = await fetchTargets(CDP_PORT);
         if (!Array.isArray(targets) || targets.length === 0) {
           report.status = 'blocked';

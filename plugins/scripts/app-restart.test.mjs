@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { DESKTOP_APPS, inspectMainPids, listMainPids, restartDesktopApp } from './app-restart.mjs';
+import { DESKTOP_APPS, evaluateDevRestartNeed, inspectMainPids, listMainPids, restartDesktopApp } from './app-restart.mjs';
+import { acquireDevRuntimeLease } from './dev-runtime-lease.mjs';
 
 const UNLOCKED_DEV_HOME = join(tmpdir(), 'app-restart-unlocked-probe', '.omnimux-dev');
 
@@ -260,6 +261,7 @@ test('app-restart does not report shared-instance when only GUI main and its hos
     waitMs: 0,
     launchWaitMs: 0,
     devHome: UNLOCKED_DEV_HOME,
+    force: true,
   });
   assert.equal(result.ok, true);
   assert.equal(result.status, 'restarted');
@@ -373,6 +375,8 @@ test('app-restart waits for active upgrade lock when waitLockMs is set and fails
     launchWaitMs: 0,
     waitLockMs: 5000,
     waitLockPollMs: 100,
+    devHome: UNLOCKED_DEV_HOME,
+    inspectMaterializeLock: () => ({ busy: false }),
     inspectUpgradeLock: () => {
       checks += 1;
       return checks < 3
@@ -381,7 +385,8 @@ test('app-restart waits for active upgrade lock when waitLockMs is set and fails
     },
   });
   assert.deepEqual(waited, { ok: true, status: 'launched', pid: '900' });
-  assert.equal(checks, 3);
+  // 2 busy checks + 1 clear check to acquire runtime lease + 1 post-acquire TOCTOU re-check.
+  assert.equal(checks, 4);
   assert.ok(nowOffset >= 200);
 
   let unsafeChecks = 0;
@@ -391,6 +396,8 @@ test('app-restart waits for active upgrade lock when waitLockMs is set and fails
     launch: fake.launch,
     waitLockMs: 5000,
     waitLockPollMs: 100,
+    devHome: UNLOCKED_DEV_HOME,
+    inspectMaterializeLock: () => ({ busy: false }),
     inspectUpgradeLock: () => {
       unsafeChecks += 1;
       return { busy: true, reason: 'unsafe-lock', detail: 'symlink lock' };
@@ -399,4 +406,148 @@ test('app-restart waits for active upgrade lock when waitLockMs is set and fails
   assert.equal(unsafe.ok, false);
   assert.equal(unsafe.status, 'dev-upgrade-in-progress');
   assert.equal(unsafeChecks, 1);
+});
+
+test('evaluateDevRestartNeed skips when up-to-date, reloads on client-only drift, and restarts on host drift', () => {
+  const manifest = {
+    status: 'ready',
+    pid: 4242,
+    profile: 'omnimux',
+    plugins: [
+      { name: 'omnimux', entrySha256: 'host-a', clientSha256: 'client-a' },
+      { name: 'omnimux-assets', entrySha256: 'host-b', clientSha256: 'client-b' },
+    ],
+  };
+  const diskByName = new Map([
+    ['omnimux', { name: 'omnimux', entrySha256: 'host-a', clientSha256: 'client-a' }],
+    ['omnimux-assets', { name: 'omnimux-assets', entrySha256: 'host-b', clientSha256: 'client-b' }],
+  ]);
+  const readHealthManifest = () => ({ status: 'ok', manifest });
+  const inspectPlugin = (name) => diskByName.get(name) ?? null;
+
+  assert.deepEqual(
+    evaluateDevRestartNeed({ devHome: UNLOCKED_DEV_HOME, mainPid: 4242, readHealthManifest, inspectPlugin }),
+    { action: 'skip', reason: 'up-to-date', hostChanged: [], clientChanged: [] },
+  );
+
+  diskByName.set('omnimux-assets', { name: 'omnimux-assets', entrySha256: 'host-b', clientSha256: 'client-b-new' });
+  assert.deepEqual(
+    evaluateDevRestartNeed({ devHome: UNLOCKED_DEV_HOME, mainPid: 4242, readHealthManifest, inspectPlugin }),
+    { action: 'reload-client', reason: 'client-only-changed', hostChanged: [], clientChanged: ['omnimux-assets'] },
+  );
+
+  diskByName.set('omnimux', { name: 'omnimux', entrySha256: 'host-a-new', clientSha256: 'client-a' });
+  assert.deepEqual(
+    evaluateDevRestartNeed({ devHome: UNLOCKED_DEV_HOME, mainPid: 4242, readHealthManifest, inspectPlugin }),
+    { action: 'restart', reason: 'host-changed', hostChanged: ['omnimux'], clientChanged: ['omnimux-assets'] },
+  );
+
+  assert.deepEqual(
+    evaluateDevRestartNeed({ devHome: UNLOCKED_DEV_HOME, mainPid: 9999, readHealthManifest, inspectPlugin }),
+    { action: 'restart', reason: 'health-unconfirmed', hostChanged: [], clientChanged: [] },
+  );
+});
+
+test('restartDesktopApp enforces conditional restart, client reload fallback, --force, and runtime lease exclusion', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'app-restart-lease-'));
+  try {
+    const devHome = join(scratch, '.omnimux-dev');
+
+    // 1. up-to-date skips osascript and open.
+    const skipFake = probe({ pids: ['4242'] });
+    const skipRes = restartDesktopApp('dev', {
+      run: skipFake.run,
+      sleep: skipFake.sleep,
+      launch: skipFake.launch,
+      devHome,
+      evaluateRestartNeed: () => ({ action: 'skip', reason: 'up-to-date', hostChanged: [], clientChanged: [] }),
+    });
+    assert.equal(skipRes.ok, true);
+    assert.equal(skipRes.status, 'up-to-date');
+    assert.deepEqual(skipFake.osascriptCalls(), []);
+
+    // 2. client-only drift reloads without quitting when reload succeeds.
+    const reloadFake = probe({ pids: ['4242'] });
+    let reloadInvoked = 0;
+    const reloadRes = restartDesktopApp('dev', {
+      run: reloadFake.run,
+      sleep: reloadFake.sleep,
+      launch: reloadFake.launch,
+      devHome,
+      evaluateRestartNeed: () => ({ action: 'reload-client', reason: 'client-only-changed', hostChanged: [], clientChanged: ['omnimux'] }),
+      reloadClient: () => { reloadInvoked += 1; return { reloaded: true }; },
+    });
+    assert.equal(reloadRes.ok, true);
+    assert.equal(reloadRes.status, 'reloaded');
+    assert.equal(reloadInvoked, 1);
+    assert.deepEqual(reloadFake.osascriptCalls(), []);
+
+    // 3. client-only drift falls back to graceful restart when reload is unavailable.
+    const fallbackFake = probe({ pids: ['4242'] });
+    const fallbackRes = restartDesktopApp('dev', {
+      run: fallbackFake.run,
+      sleep: fallbackFake.sleep,
+      launch: fallbackFake.launch,
+      waitMs: 0,
+      launchWaitMs: 0,
+      devHome,
+      evaluateRestartNeed: () => ({ action: 'reload-client', reason: 'client-only-changed', hostChanged: [], clientChanged: ['omnimux'] }),
+      reloadClient: () => ({ reloaded: false, reason: 'cdp-reload-unavailable' }),
+    });
+    assert.equal(fallbackRes.ok, true);
+    assert.equal(fallbackRes.status, 'restarted');
+    assert.equal(fallbackFake.osascriptCalls().length, 1);
+
+    // 4. force bypasses skip decision.
+    const forceFake = probe({ pids: ['4242'] });
+    const forceRes = restartDesktopApp('dev', {
+      run: forceFake.run,
+      sleep: forceFake.sleep,
+      launch: forceFake.launch,
+      waitMs: 0,
+      launchWaitMs: 0,
+      devHome,
+      force: true,
+      evaluateRestartNeed: () => { throw new Error('force must bypass evaluateRestartNeed'); },
+    });
+    assert.equal(forceRes.ok, true);
+    assert.equal(forceRes.status, 'restarted');
+
+    // 5. active runtime lease blocks restart, and inherited lease allows re-entrancy.
+    const held = acquireDevRuntimeLease({
+      operation: 'cdp-verify',
+      owner: 'other-bot',
+      devHome,
+      ignoreMaterializeLock: true,
+    });
+    assert.equal(held.acquired, true);
+    try {
+      const blockedFake = probe({ pids: ['4242'] });
+      const blockedRes = restartDesktopApp('dev', {
+        run: blockedFake.run,
+        sleep: blockedFake.sleep,
+        launch: blockedFake.launch,
+        devHome,
+      });
+      assert.equal(blockedRes.ok, false);
+      assert.equal(blockedRes.status, 'dev-lease-busy');
+      assert.deepEqual(blockedFake.calls, []);
+
+      const inheritedFake = probe({ pids: ['4242'] });
+      const inheritedRes = restartDesktopApp('dev', {
+        run: inheritedFake.run,
+        sleep: inheritedFake.sleep,
+        launch: inheritedFake.launch,
+        devHome,
+        inheritedLeaseId: held.lease.leaseId,
+        evaluateRestartNeed: () => ({ action: 'skip', reason: 'up-to-date', hostChanged: [], clientChanged: [] }),
+      });
+      assert.equal(inheritedRes.ok, true);
+      assert.equal(inheritedRes.status, 'up-to-date');
+    } finally {
+      held.release();
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });

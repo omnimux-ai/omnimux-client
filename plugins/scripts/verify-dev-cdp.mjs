@@ -17,8 +17,9 @@
  * Output: prints PASS/FAIL and writes docs/evidence/live-cdp-qa-report.json.
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { acquireDevRuntimeLeaseAsync } from './dev-runtime-lease.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, '..');
@@ -73,9 +74,70 @@ async function cdpEvaluate(expression, returnByValue = true) {
   return result?.result?.value ?? null;
 }
 
+function parseCdpCliArgs(argv) {
+  let stage = 'all';
+  let outPath = process.env.OMNIMUX_CDP_REPORT_PATH || '';
+  let waitSeconds = 0;
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv.at(i);
+    if (token === '--out') {
+      outPath = argv.at(i + 1) || '';
+      if (!outPath) throw new Error('--out requires a report file path');
+      i += 1;
+      continue;
+    }
+    if (token.startsWith('--out=')) {
+      outPath = token.slice('--out='.length);
+      if (!outPath) throw new Error('--out requires a report file path');
+      continue;
+    }
+    if (token === '--no-wait') {
+      waitSeconds = 0;
+      continue;
+    }
+    if (token === '--wait') {
+      const next = argv.at(i + 1);
+      if (next !== undefined && !next.startsWith('-')) {
+        const parsed = Number(next);
+        if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`invalid --wait seconds: ${next}`);
+        waitSeconds = parsed;
+        i += 1;
+      } else {
+        waitSeconds = 300;
+      }
+      continue;
+    }
+    if (token.startsWith('--wait=')) {
+      const parsed = Number(token.slice('--wait='.length));
+      if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`invalid --wait option: ${token}`);
+      waitSeconds = parsed;
+      continue;
+    }
+    if (!token.startsWith('-')) {
+      stage = token;
+    }
+  }
+  const reportFile = outPath ? resolve(outPath) : evidenceFile;
+  return { stage, reportFile, waitMs: waitSeconds * 1000 };
+}
+
 async function main() {
-  const stage = process.argv[2] || 'all';
-  console.log(`[CDP QA] Connecting Dev App renderer via ${CDP_BASE} (host port ${TARGET_PORT}, stage: ${stage})`);
+  const cli = parseCdpCliArgs(process.argv.slice(2));
+  const stage = cli.stage;
+  const leaseHandle = await acquireDevRuntimeLeaseAsync({
+    operation: 'cdp-verify',
+    owner: `verify-dev-cdp:${stage}`,
+    waitMs: cli.waitMs,
+    onWait: (busy, remaining) => {
+      console.error(`[CDP QA] waiting for shared Dev runtime lease (${Math.ceil(remaining / 1000)}s left): ${busy.detail}`);
+    },
+  });
+  if (!leaseHandle.acquired) {
+    console.error(`[CDP QA] BLOCKED: ${leaseHandle.detail || leaseHandle.reason}`);
+    process.exit(2);
+  }
+  try {
+    console.log(`[CDP QA] Connecting Dev App renderer via ${CDP_BASE} (host port ${TARGET_PORT}, stage: ${stage})`);
 
   // 1) Probe the panel; if absent, drive the minimal canvas path (创作 → 画布 → 选中节点).
   let state = await cdpEvaluate(`(() => {
@@ -175,13 +237,16 @@ async function main() {
     result: ok ? 'PASS' : 'FAIL',
   };
 
-  mkdirSync(evidenceDir, { recursive: true });
-  writeFileSync(evidenceFile, JSON.stringify(report, null, 2));
-  console.log(`[CDP QA] ${report.result}`);
-  console.log(`[CDP QA] selector=${TARGET_SELECTOR} paddingTop=${report.measured.paddingTop} (expected ${ASSERT_PADDING_TOP})`);
-  console.log(`[CDP QA] evidence: ${evidenceFile}`);
+    mkdirSync(dirname(cli.reportFile), { recursive: true });
+    writeFileSync(cli.reportFile, JSON.stringify(report, null, 2));
+    console.log(`[CDP QA] ${report.result}`);
+    console.log(`[CDP QA] selector=${TARGET_SELECTOR} paddingTop=${report.measured.paddingTop} (expected ${ASSERT_PADDING_TOP})`);
+    console.log(`[CDP QA] evidence: ${cli.reportFile}`);
 
-  if (!ok) process.exit(1);
+    if (!ok) process.exit(1);
+  } finally {
+    leaseHandle.release();
+  }
 }
 
 main().catch((err) => {

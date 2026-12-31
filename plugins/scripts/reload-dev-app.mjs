@@ -26,7 +26,7 @@ import { spawnSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { inspectDevUpgradeLock, waitForDevUpgradeLockAsync } from './dev-upgrade-lock.mjs';
+import { acquireDevRuntimeLeaseAsync } from './dev-runtime-lease.mjs';
 import { isDesktopMainProcessCommand, launchApp } from './dev-launch-env.mjs';
 
 export { devLaunchEnv } from './dev-launch-env.mjs';
@@ -172,113 +172,125 @@ function requestGracefulQuit(run) {
  * @param {{ run?: Function, probePort?: Function, sleep?: Function, port?: number,
  *   quitTimeoutMs?: number, readyTimeoutMs?: number, pollMs?: number,
  *   devHome?: string, waitLockMs?: number, waitLockPollMs?: number,
- *   inspectUpgradeLock?: () => { busy: boolean, reason?: string, detail?: string } }} [opts]
+ *   inheritedLeaseId?: string,
+ *   inspectUpgradeLock?: () => { busy: boolean, reason?: string, detail?: string },
+ *   inspectMaterializeLock?: () => { busy: boolean, reason?: string, detail?: string } }} [opts]
  * @returns {Promise<{ restarted: boolean, reason?: string, detail?: string, waitedMs?: number }>}
  */
 export async function restartDevApp(opts = {}) {
-  const checkLock = opts.inspectUpgradeLock ?? (() => inspectDevUpgradeLock({ devHome: opts.devHome }));
   const waitLockMs = Number.isFinite(opts.waitLockMs) && opts.waitLockMs > 0 ? opts.waitLockMs : 0;
-  const lock = waitLockMs > 0
-    ? await waitForDevUpgradeLockAsync({
-      devHome: opts.devHome,
-      waitMs: waitLockMs,
-      pollMs: opts.waitLockPollMs,
-      sleep: opts.sleep,
-      inspect: checkLock,
-    })
-    : checkLock();
-  if (lock.busy) {
+  const leaseHandle = await acquireDevRuntimeLeaseAsync({
+    operation: 'restart',
+    owner: 'reload-dev-app',
+    devHome: opts.devHome,
+    waitMs: waitLockMs,
+    pollMs: opts.waitLockPollMs,
+    sleep: opts.sleep,
+    inheritedLeaseId: opts.inheritedLeaseId,
+    inspectUpgradeLock: opts.inspectUpgradeLock,
+    inspectMaterializeLock: opts.inspectMaterializeLock,
+  });
+  if (!leaseHandle.acquired) {
+    const isUpgrade = leaseHandle.reason === 'upgrade-lock'
+      || leaseHandle.reason === 'unsafe-lock'
+      || leaseHandle.reason === 'invalid-lock';
     return {
       restarted: false,
-      reason: 'dev-upgrade-in-progress',
-      detail: `共享 Dev 正在执行升级事务，禁止重启开发版：${lock.detail}`,
+      reason: isUpgrade ? 'dev-upgrade-in-progress' : 'dev-lease-busy',
+      detail: isUpgrade
+        ? `共享 Dev 正在执行升级事务，禁止重启开发版：${leaseHandle.detail}`
+        : `共享 Dev 正在被其他操作占用，禁止重启开发版：${leaseHandle.detail}`,
     };
   }
-  const run = opts.run ?? defaultRun;
-  const probePort = opts.probePort ?? defaultProbePort;
-  const healthFile = opts.healthFile ?? DEFAULT_HEALTH_FILE;
-  const readHealthManifest = opts.readHealthManifest ?? (() => readLiveHealthManifest(healthFile));
-  const wait = opts.sleep ?? sleep;
-  const port = opts.port ?? CDP_PORT;
-  const quitTimeoutMs = opts.quitTimeoutMs ?? 20_000;
-  const readyTimeoutMs = opts.readyTimeoutMs ?? 90_000;
-  const pollMs = opts.pollMs ?? 500;
-  const started = Date.now();
+  try {
+    const run = opts.run ?? defaultRun;
+    const probePort = opts.probePort ?? defaultProbePort;
+    const healthFile = opts.healthFile ?? DEFAULT_HEALTH_FILE;
+    const readHealthManifest = opts.readHealthManifest ?? (() => readLiveHealthManifest(healthFile));
+    const wait = opts.sleep ?? sleep;
+    const port = opts.port ?? CDP_PORT;
+    const quitTimeoutMs = opts.quitTimeoutMs ?? 20_000;
+    const readyTimeoutMs = opts.readyTimeoutMs ?? 90_000;
+    const pollMs = opts.pollMs ?? 500;
+    const started = Date.now();
 
-  const instances = verifiedDevMainPids(run);
-  if (instances.length === 0) {
-    return { restarted: false, reason: 'not-running', detail: '开发版实例未运行，未启动任何进程' };
-  }
-  if (instances.length > 1) {
-    return {
-      restarted: false,
-      reason: 'shared-instance',
-      detail: `检测到 ${instances.length} 个开发版实例同时运行，存在并发占用，已放弃重启，请先协调该冲突`,
-    };
-  }
-
-  const singlePid = instances[0];
-  const initialManifest = readHealthManifest();
-  const manifestMatched = Boolean(
-    initialManifest
-    && initialManifest.status !== 'exiting'
-    && (!initialManifest.releaseChannel || initialManifest.releaseChannel === 'development')
-    && Number(initialManifest.pid) === Number(singlePid),
-  );
-  const cdpPid = manifestMatched ? undefined : cdpListenerPids(port, run).find((pid) => instances.includes(pid));
-  const targetPid = manifestMatched ? singlePid : cdpPid;
-  if (!targetPid) {
-    return {
-      restarted: false,
-      reason: 'no-target',
-      detail: `端口 ${port} 与运行态清单均未匹配到已核实的开发版实例（${singlePid}），未启动任何进程`,
-    };
-  }
-
-  if (!requestGracefulQuit(run)) {
-    return { restarted: false, reason: 'quit-request-failed', detail: '优雅退出请求未被接受，已放弃重启' };
-  }
-
-  const quitDeadline = Date.now() + quitTimeoutMs;
-  while (Date.now() < quitDeadline && isAlive(targetPid, run)) {
-    await wait(pollMs);
-  }
-  if (isAlive(targetPid, run)) {
-    return {
-      restarted: false,
-      reason: 'quit-timeout',
-      detail: '开发版实例未在超时内退出（可能存在未保存工作、活跃生成或并发占用），已放弃重启，未发送任何强杀信号',
-    };
-  }
-
-  if (launchApp(DEV_APP_NAME, { spawn: run }).status !== 0) {
-    return { restarted: false, reason: 'launch-failed', detail: '重新拉起开发版失败' };
-  }
-
-  const readyDeadline = Date.now() + readyTimeoutMs;
-  while (Date.now() < readyDeadline) {
-    if (manifestMatched) {
-      const next = readHealthManifest();
-      if (
-        next
-        && (!next.releaseChannel || next.releaseChannel === 'development')
-        && Number(next.pid) !== Number(targetPid)
-        && next.status === 'ready'
-        && next.rendererHealthy === true
-        && Number(next.bootErrorCount ?? 0) === 0
-        && isAlive(String(next.pid), run)
-      ) {
-        return { restarted: true, mode: 'health-manifest', waitedMs: Date.now() - started };
-      }
-    } else {
-      const targets = await probePort(port);
-      if (Array.isArray(targets) && targets.some((t) => t && t.type === 'page' && t.webSocketDebuggerUrl)) {
-        return { restarted: true, mode: 'cdp', waitedMs: Date.now() - started };
-      }
+    const instances = verifiedDevMainPids(run);
+    if (instances.length === 0) {
+      return { restarted: false, reason: 'not-running', detail: '开发版实例未运行，未启动任何进程' };
     }
-    await wait(pollMs);
+    if (instances.length > 1) {
+      return {
+        restarted: false,
+        reason: 'shared-instance',
+        detail: `检测到 ${instances.length} 个开发版实例同时运行，存在并发占用，已放弃重启，请先协调该冲突`,
+      };
+    }
+
+    const singlePid = instances[0];
+    const initialManifest = readHealthManifest();
+    const manifestMatched = Boolean(
+      initialManifest
+      && initialManifest.status !== 'exiting'
+      && (!initialManifest.releaseChannel || initialManifest.releaseChannel === 'development')
+      && Number(initialManifest.pid) === Number(singlePid),
+    );
+    const cdpPid = manifestMatched ? undefined : cdpListenerPids(port, run).find((pid) => instances.includes(pid));
+    const targetPid = manifestMatched ? singlePid : cdpPid;
+    if (!targetPid) {
+      return {
+        restarted: false,
+        reason: 'no-target',
+        detail: `端口 ${port} 与运行态清单均未匹配到已核实的开发版实例（${singlePid}），未启动任何进程`,
+      };
+    }
+
+    if (!requestGracefulQuit(run)) {
+      return { restarted: false, reason: 'quit-request-failed', detail: '优雅退出请求未被接受，已放弃重启' };
+    }
+
+    const quitDeadline = Date.now() + quitTimeoutMs;
+    while (Date.now() < quitDeadline && isAlive(targetPid, run)) {
+      await wait(pollMs);
+    }
+    if (isAlive(targetPid, run)) {
+      return {
+        restarted: false,
+        reason: 'quit-timeout',
+        detail: '开发版实例未在超时内退出（可能存在未保存工作、活跃生成或并发占用），已放弃重启，未发送任何强杀信号',
+      };
+    }
+
+    if (launchApp(DEV_APP_NAME, { spawn: run }).status !== 0) {
+      return { restarted: false, reason: 'launch-failed', detail: '重新拉起开发版失败' };
+    }
+
+    const readyDeadline = Date.now() + readyTimeoutMs;
+    while (Date.now() < readyDeadline) {
+      if (manifestMatched) {
+        const next = readHealthManifest();
+        if (
+          next
+          && (!next.releaseChannel || next.releaseChannel === 'development')
+          && Number(next.pid) !== Number(targetPid)
+          && next.status === 'ready'
+          && next.rendererHealthy === true
+          && Number(next.bootErrorCount ?? 0) === 0
+          && isAlive(String(next.pid), run)
+        ) {
+          return { restarted: true, mode: 'health-manifest', waitedMs: Date.now() - started };
+        }
+      } else {
+        const targets = await probePort(port);
+        if (Array.isArray(targets) && targets.some((t) => t && t.type === 'page' && t.webSocketDebuggerUrl)) {
+          return { restarted: true, mode: 'cdp', waitedMs: Date.now() - started };
+        }
+      }
+      await wait(pollMs);
+    }
+    return { restarted: false, reason: 'not-ready', detail: '开发版重新拉起后未在超时内就绪，不能声明重启成功' };
+  } finally {
+    leaseHandle.release();
   }
-  return { restarted: false, reason: 'not-ready', detail: '开发版重新拉起后未在超时内就绪，不能声明重启成功' };
 }
 
 /**
