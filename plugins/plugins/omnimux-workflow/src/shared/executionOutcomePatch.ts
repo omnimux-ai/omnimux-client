@@ -162,9 +162,12 @@ export function buildExecutionNodeOutputPatch(
       output.sha256 ?? first.sha256 ?? extractProjectFileRevisionDigest(first.url),
     );
     const assetId = output.assetId || first.assetId;
-    patch.mediaAssets = opts.forPersist
-      ? sanitizeOutputMediaAssetsForPersist(output.mediaAssets, { relativePath, sha256, assetId })
-      : output.mediaAssets;
+    if (opts.forPersist) {
+      const cleaned = sanitizeOutputMediaAssetsForPersist(output.mediaAssets, { relativePath, sha256, assetId });
+      patch.mediaAssets = cleaned.length > 0 ? cleaned : undefined;
+    } else {
+      patch.mediaAssets = output.mediaAssets;
+    }
     patch.relativePath = relativePath;
     patch.relPath = relativePath;
     patch.sha256 = sha256;

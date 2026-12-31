@@ -688,6 +688,12 @@ export function useWorkspacePersistence(
         // Issue #3595: a version-only advance still needs the local save.
         if (typeof decision === 'object' && !decision.clipWrite && !timerRef.current) {
           armAutosave(decision.graph, inferPersistCause(decision.graph.nodes.length));
+        } else if (typeof decision === 'object' && decision.clipWrite && timerRef.current) {
+          // A queued debounce timer captured pre-rebase state; re-arm with the
+          // merged graph (or cancel if clean) so it cannot revert the Host write.
+          const dirty = graphSig(decision.graph.nodes, decision.graph.edges) !== decision.saved.signature;
+          if (dirty) armAutosave(decision.graph, inferPersistCause(decision.graph.nodes.length));
+          else clearAutosaveTimer();
         }
       } catch {
         // Probe failures are silent — the next tick retries.

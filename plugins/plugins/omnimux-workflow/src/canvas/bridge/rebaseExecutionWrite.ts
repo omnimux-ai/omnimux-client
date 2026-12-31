@@ -189,7 +189,10 @@ export function planExecutionWriteRebase(
         if (incompatible) return undefined;
       }
       const patch = buildFieldPatch(delta.after, delta.fields);
-      if (delta.after.data.executionStatus === 'completed' || delta.after.data.executionStatus === 'error' || delta.after.data.executionStatus === 'skipped') {
+      if (delta.after.data.executionStatus === 'completed' || delta.after.data.executionStatus === 'skipped') {
+        Object.assign(patch, EXECUTION_PROGRESS_CLEAR_PATCH);
+        patch.executionErrorDetail = undefined;
+      } else if (delta.after.data.executionStatus === 'error') {
         Object.assign(patch, EXECUTION_PROGRESS_CLEAR_PATCH);
         delete patch.executionErrorDetail;
       }

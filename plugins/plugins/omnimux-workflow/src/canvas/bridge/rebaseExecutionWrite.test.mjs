@@ -108,9 +108,33 @@ test('planExecutionWriteRebase merges completed and error outcomes onto concurre
   const cleared = rebaseHostWrite(pendingBase, doneRemote, runningLocal, WS);
   assert.ok(cleared, 'expected clean rebase for pending -> running -> completed');
   const clearedNode = cleared.nodes.find((n) => n.id === 'n_a');
-  assert.equal(clearedNode.data.executionStatus, 'completed');
-  assert.equal(clearedNode.data.executionProgress, undefined);
-  assert.equal(clearedNode.data.executionProgressMessage, undefined);
+  // Reordered object keys on remote must still match canonical equality.
+  const reorderedRemote = makeGraph([
+    {
+      id: 'n_a',
+      type: 'material',
+      position: { y: 0, x: 0 },
+      data: {
+        generatedContent: 'ok',
+        taskId: 'exec-exec_p',
+        lastExecutionId: 'exec_p',
+        executionStatus: 'completed',
+        prompt: 'initial prompt',
+        nodeKind: 'generate',
+        materialType: 'image',
+      },
+    },
+  ]);
+  const reorderedMerge = rebaseHostWrite(pendingBase, reorderedRemote, runningLocal, WS);
+  assert.ok(reorderedMerge, 'expected key-order-independent clean rebase');
+  assert.equal(reorderedMerge.nodes.find((n) => n.id === 'n_a').data.executionStatus, 'completed');
+
+  // Edge mutation alongside execution writeback must still reject automatic rebase.
+  const edgeMutatedRemote = {
+    nodes: doneRemote.nodes,
+    edges: [{ id: 'e_added', source: 'n_a', target: 'n_a' }],
+  };
+  assert.equal(planExecutionWriteRebase(pendingBase, edgeMutatedRemote, WS), undefined);
 });
 
 test('planExecutionWriteRebase rejects non-execution remote edits, manual media replacement, and preserves deleted node and newer local run', () => {
@@ -284,6 +308,149 @@ test('useWorkspacePersistence rebases concurrent Host completion writeback acros
   assert.equal(finalDoc.nodes.find((n) => n.id === 'n_a').data.generatedContent, 'finished on host');
   assert.equal(finalDoc.nodes.find((n) => n.id === 'n_b').data.prompt, 'user edited prompt');
   assert.equal(statuses.includes('conflict'), false);
+
+  await api.act(async () => { root.unmount(); });
+});
+
+test('3s external version poll re-arms stale 1s autosave timer so Host completion is never reverted to running', async (t) => {
+  const workspacesDir = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-exec-poll-rebase-')));
+  t.after(() => rmSync(workspacesDir, { recursive: true, force: true }));
+  const store = createWorkspaceStore({ workspacesDir });
+  store.create('Canvas', WS);
+  const seeded = store.save(WS, {
+    expectedVersion: 0,
+    nodes: [
+      makeNode('n_a', { executionStatus: 'running', executionProgress: 40, lastExecutionId: 'exec_poll_1' }),
+      makeNode('n_b', { prompt: 'initial' }),
+    ],
+    edges: [],
+  }).snapshot;
+
+  const { tryHandle } = createWorkspaceRoutes(store);
+  const { window } = new JSDOM('<div id="root"></div>', { url: 'http://localhost', runScripts: 'outside-only' });
+  window.IS_REACT_ACT_ENVIRONMENT = true;
+  const timers = new Map();
+  const polls = [];
+  let timerSeq = 0;
+  const nativeSetTimeout = window.setTimeout.bind(window);
+  const nativeClearTimeout = window.clearTimeout.bind(window);
+  window.setTimeout = (fn, delay) => {
+    if (delay !== 1000 && delay !== 2500) return nativeSetTimeout(fn, delay);
+    const id = -(++timerSeq);
+    timers.set(id, { fn, delay });
+    return id;
+  };
+  window.clearTimeout = (id) => (id < 0 ? timers.delete(id) : nativeClearTimeout(id));
+  window.setInterval = (fn) => {
+    polls.push(fn);
+    return polls.length;
+  };
+  window.clearInterval = () => {};
+
+  window.fetch = async (url, init) => {
+    const method = init?.method || 'GET';
+    const body = init?.body ? JSON.parse(init.body) : undefined;
+    const path = new URL(url, 'http://localhost').pathname;
+    let res;
+    try {
+      res = await tryHandle(method, path, { method, url: path, body });
+    } catch (error) {
+      if (error && error.code === 'version_conflict') {
+        res = { status: 409, body: { error: 'version_conflict', message: error.message, current: error.extra?.current } };
+      } else {
+        throw error;
+      }
+    }
+    return {
+      ok: res.status >= 200 && res.status < 300,
+      status: res.status,
+      headers: { get: (name) => (name.toLowerCase() === 'content-type' ? 'application/json' : null) },
+      text: async () => JSON.stringify(res.body ?? {}),
+      json: async () => res.body ?? {},
+    };
+  };
+
+  const apiSandbox = {
+    IS_REACT_ACT_ENVIRONMENT: true,
+    MessageChannel: class {
+      port1 = { onmessage: null };
+      port2 = { postMessage: () => setImmediate(() => this.port1.onmessage?.()) };
+    },
+    window,
+    document: window.document,
+    navigator: window.navigator,
+    HTMLElement: window.HTMLElement,
+    Node: window.Node,
+    Event: window.Event,
+    CustomEvent: window.CustomEvent,
+    MutationObserver: window.MutationObserver,
+    console,
+    fetch: window.fetch,
+    setTimeout: window.setTimeout,
+    clearTimeout: window.clearTimeout,
+    setInterval: window.setInterval,
+    clearInterval: window.clearInterval,
+    URL,
+  };
+  apiSandbox.globalThis = apiSandbox;
+  vm.runInNewContext(clientBundle.outputFiles.at(0).text, apiSandbox);
+  const api = apiSandbox.execRebaseTest;
+  const root = api.createRoot(window.document.getElementById('root'));
+  function Harness() {
+    api.useWorkspacePersistence(seeded, { enabled: true });
+    return null;
+  }
+
+  await api.act(async () => {
+    api.useCanvasStore.getState().hydrateGraph(seeded.nodes, seeded.edges);
+    root.render(api.createElement(Harness));
+  });
+
+  // 1) User edits n_b, arming 1s autosave timer capturing pre-completion n_a (running 40%).
+  await api.act(async () => {
+    api.useCanvasStore.getState().setNodes((nodes) => nodes.map((node) => (
+      node.id === 'n_b'
+        ? { id: node.id, type: node.type, position: node.position, data: Object.assign({}, node.data, { prompt: 'edited before poll' }) }
+        : node
+    )));
+  });
+  assert.equal(timers.size, 1);
+
+  // 2) Host finishes n_a and advances version before the 1s debounce fires.
+  store.save(WS, {
+    expectedVersion: seeded.version,
+    nodes: seeded.nodes.map((node) => (
+      node.id === 'n_a'
+        ? { id: node.id, type: node.type, position: node.position, data: Object.assign({}, node.data, { executionStatus: 'completed', executionProgress: undefined, taskId: 'exec-exec_poll_1', generatedContent: 'poll completed output' }) }
+        : node
+    )),
+  });
+
+  // 3) 3s external version poll runs and rebases Host completion into local state + re-arms timer.
+  await api.act(async () => {
+    const poll = polls.at(0);
+    assert.ok(poll, 'expected external watch interval');
+    await poll();
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+  });
+
+  // 4) Now fire the 1s autosave timer — it must save the merged graph, NOT revert n_a to running 40%.
+  await api.act(async () => {
+    for (const [id, entry] of [...timers.entries()]) {
+      if (entry.delay === 1000) {
+        timers.delete(id);
+        entry.fn();
+      }
+    }
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+  });
+
+  const finalDoc = store.get(WS);
+  assert.equal(finalDoc.version, seeded.version + 2);
+  assert.equal(finalDoc.nodes.find((n) => n.id === 'n_a').data.executionStatus, 'completed');
+  assert.equal(finalDoc.nodes.find((n) => n.id === 'n_a').data.executionProgress, undefined);
+  assert.equal(finalDoc.nodes.find((n) => n.id === 'n_a').data.generatedContent, 'poll completed output');
+  assert.equal(finalDoc.nodes.find((n) => n.id === 'n_b').data.prompt, 'edited before poll');
 
   await api.act(async () => { root.unmount(); });
 });

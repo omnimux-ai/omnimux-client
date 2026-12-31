@@ -310,3 +310,69 @@ test('reopening with one live run still backfills completed sibling and guards l
   assert.equal(nodes.find((n) => n.id === 'n_missing_explicit').data.executionStatus, 'skipped');
   assert.equal(nodes.find((n) => n.id === 'n_missing_explicit').data.generatedContent, 'initial');
 });
+
+test('transient 500 snapshot error and live run missing downstream nodeStates do not settle nodes to skipped', async () => {
+  const h = createRuntime({
+    listExecutions: async () => ({
+      ok: true,
+      body: {
+        executions: [{ id: 'exec_live_dag', workspaceId: 'ws_protect', status: 'running', createdAt: '2026-12-31T04:00:00.000Z', progress: { total: 2, completed: 0, percentage: 0 } }],
+        nodeOutcomes: {
+          n_live_pending: {
+            executionId: 'exec_live_dag',
+            executionStatus: 'running',
+            nodeStatus: 'pending',
+            createdAt: '2026-12-31T04:00:00.000Z',
+            startedAt: 400,
+            completedAt: null,
+            error: null,
+          },
+        },
+      },
+    }),
+    getExecution: async (_ws, execId) => {
+      if (execId === 'exec_live_dag') {
+        return {
+          ok: true,
+          body: {
+            execution: {
+              id: 'exec_live_dag',
+              workspaceId: 'ws_protect',
+              status: 'running',
+              createdAt: '2026-12-31T04:00:00.000Z',
+              startedAt: 400,
+              completedAt: null,
+              error: null,
+              totalNodes: 2,
+              completedNodes: 0,
+              progress: { total: 2, completed: 0, running: 1, pending: 1, percentage: 0 },
+              nodeStates: { n_live_active: { status: 'running', startedAt: 400, completedAt: null, error: null } },
+              nodeOutputs: {},
+              mediaAssets: {},
+              breakpoints: [],
+            },
+          },
+        };
+      }
+      return { ok: false, status: 500, body: { error: 'temporary-unavailable' } };
+    },
+  });
+
+  h.api.useExecutionStore.getState().resetExecution();
+  h.api.useCanvasStore.setState({
+    nodes: [
+      { id: 'n_live_active', type: 'material', position: { x: 0, y: 0 }, data: { executionStatus: 'running', lastExecutionId: 'exec_live_dag' } },
+      { id: 'n_live_pending', type: 'material', position: { x: 100, y: 0 }, data: { executionStatus: 'pending', lastExecutionId: 'exec_live_dag' } },
+      { id: 'n_transient_500', type: 'material', position: { x: 200, y: 0 }, data: { executionStatus: 'running', lastExecutionId: 'exec_flaky_500' } },
+    ],
+    edges: [],
+  });
+
+  await h.mount('ws_protect');
+  await flush();
+
+  const nodes = h.api.useCanvasStore.getState().nodes;
+  assert.equal(nodes.find((n) => n.id === 'n_live_active').data.executionStatus, 'running');
+  assert.equal(nodes.find((n) => n.id === 'n_live_pending').data.executionStatus, 'pending');
+  assert.equal(nodes.find((n) => n.id === 'n_transient_500').data.executionStatus, 'running');
+});

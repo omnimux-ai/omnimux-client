@@ -185,6 +185,7 @@ export function settleInFlightNodes(
   status: 'skipped' | 'error' | 'completed',
   error?: string,
   executionId?: string,
+  excludeNodeIds?: ReadonlySet<string>,
 ): string[] {
   const exec = useExecutionStore.getState();
   const ownedByOtherLiveRun = (nodeId: string): boolean =>
@@ -197,7 +198,9 @@ export function settleInFlightNodes(
 
   const nodeIds = new Set<string>();
   for (const [nodeId, nodeStatus] of Object.entries(exec.nodeStatuses)) {
-    if (IN_FLIGHT_STATUSES.has(nodeStatus) && !ownedByOtherLiveRun(nodeId)) nodeIds.add(nodeId);
+    if (IN_FLIGHT_STATUSES.has(nodeStatus) && !ownedByOtherLiveRun(nodeId) && !excludeNodeIds?.has(nodeId)) {
+      nodeIds.add(nodeId);
+    }
   }
   for (const node of useCanvasStore.getState().nodes) {
     const executionStatus = (node.data as { executionStatus?: NodeExecutionApiStatus }).executionStatus;
@@ -205,6 +208,7 @@ export function settleInFlightNodes(
       executionStatus !== undefined
       && IN_FLIGHT_STATUSES.has(executionStatus)
       && !ownedByOtherLiveRun(node.id)
+      && !excludeNodeIds?.has(node.id)
     ) {
       nodeIds.add(node.id);
     }
@@ -581,11 +585,18 @@ function collectLiveOwnedNodeIds(): Set<string> {
   return owned;
 }
 
+export type ReloadSnapshotLookup =
+  | { kind: 'found'; snapshot: ExecutionSnapshotDto }
+  | { kind: 'not-found' }
+  | { kind: 'unavailable' };
+
 /**
  * Reconcile in-flight nodes that are not owned by any live run after a reload
  * or reopen. Prefers the node's own `lastExecutionId` when present (never
- * pulling an unrelated older run if that id is gone); falls back to the
- * workspace's latest per-node outcome for legacy nodes without it.
+ * pulling an unrelated older run if that id is gone); only settles an explicit
+ * `lastExecutionId` to `skipped` on a confirmed 404 (`not-found`), preserving
+ * in-flight state on transient lookup failures and for nodes matched to a live
+ * run whose `nodeStates` has not yet listed the node.
  */
 export async function reconcileReloadNodeOutcomes(opts: {
   workspaceId: string;
@@ -593,11 +604,12 @@ export async function reconcileReloadNodeOutcomes(opts: {
   allLiveHydrated: boolean;
   startInFlight: () => boolean;
   isCancelled: () => boolean;
-  fetchSnapshot: (executionId: string) => Promise<ExecutionSnapshotDto | null>;
+  fetchSnapshot: (executionId: string) => Promise<ReloadSnapshotLookup>;
   hydrateLiveSnapshot: (snapshot: ExecutionSnapshotDto) => void;
 }): Promise<void> {
   if (opts.isCancelled() || opts.startInFlight()) return;
   const liveOwned = collectLiveOwnedNodeIds();
+  const protectedNodeIds = new Set<string>(liveOwned);
   const candidates = useCanvasStore.getState().nodes.filter((node) => {
     const data = node.data as { executionStatus?: NodeExecutionApiStatus };
     return data.executionStatus !== undefined
@@ -606,13 +618,17 @@ export async function reconcileReloadNodeOutcomes(opts: {
   });
 
   if (candidates.length > 0) {
-    const snapshotCache = new Map<string, ExecutionSnapshotDto | null>();
-    const loadSnapshot = async (executionId: string): Promise<ExecutionSnapshotDto | null> => {
-      if (snapshotCache.has(executionId)) return snapshotCache.get(executionId) ?? null;
-      const loaded = await opts.fetchSnapshot(executionId).catch((error) => {
+    const snapshotCache = new Map<string, ReloadSnapshotLookup>();
+    const loadSnapshot = async (executionId: string): Promise<ReloadSnapshotLookup> => {
+      const cached = snapshotCache.get(executionId);
+      if (cached) return cached;
+      let loaded: ReloadSnapshotLookup;
+      try {
+        loaded = await opts.fetchSnapshot(executionId);
+      } catch (error) {
         console.debug?.('[useExecutionController] reload snapshot fetch failed:', error instanceof Error ? error.message : String(error));
-        return null;
-      });
+        loaded = { kind: 'unavailable' };
+      }
       snapshotCache.set(executionId, loaded);
       return loaded;
     };
@@ -620,7 +636,10 @@ export async function reconcileReloadNodeOutcomes(opts: {
     for (const node of candidates) {
       if (opts.isCancelled() || opts.startInFlight()) return;
       const latestOwned = collectLiveOwnedNodeIds();
-      if (latestOwned.has(node.id)) continue;
+      if (latestOwned.has(node.id)) {
+        protectedNodeIds.add(node.id);
+        continue;
+      }
       const liveNode = useCanvasStore.getState().nodes.find((c) => c.id === node.id);
       if (!liveNode) continue;
       const data = liveNode.data as {
@@ -639,24 +658,36 @@ export async function reconcileReloadNodeOutcomes(opts: {
 
       if (explicitExecId) {
         let outcome: NodeLatestExecutionOutcomeDto | null = null;
+        let confirmedNotFound = false;
         if (hint && hint.executionId === explicitExecId) {
           outcome = hint;
         } else {
-          const snapshot = await loadSnapshot(explicitExecId);
+          const lookup = await loadSnapshot(explicitExecId);
           if (opts.isCancelled() || opts.startInFlight()) return;
-          if (snapshot) {
-            if (isLiveExecutionStatus(snapshot.status)) {
-              opts.hydrateLiveSnapshot(snapshot);
+          if (lookup.kind === 'unavailable') {
+            // Keep in-flight state on transient errors; never overwrite a live run to skipped.
+            protectedNodeIds.add(node.id);
+            continue;
+          }
+          if (lookup.kind === 'not-found') {
+            confirmedNotFound = true;
+          } else {
+            if (isLiveExecutionStatus(lookup.snapshot.status)) {
+              protectedNodeIds.add(node.id);
+              opts.hydrateLiveSnapshot(lookup.snapshot);
               continue;
             }
-            outcome = buildOutcomeFromSnapshot(snapshot, node.id);
+            outcome = buildOutcomeFromSnapshot(lookup.snapshot, node.id);
           }
         }
         if (outcome) {
           if (isLiveExecutionStatus(outcome.executionStatus)) {
-            const snapshot = await loadSnapshot(outcome.executionId);
+            protectedNodeIds.add(node.id);
+            const lookup = await loadSnapshot(outcome.executionId);
             if (opts.isCancelled() || opts.startInFlight()) return;
-            if (snapshot) opts.hydrateLiveSnapshot(snapshot);
+            if (lookup.kind === 'found') {
+              opts.hydrateLiveSnapshot(lookup.snapshot);
+            }
             continue;
           }
           if (outcome.nodeStatus === 'completed' || outcome.nodeStatus === 'error' || outcome.nodeStatus === 'skipped') {
@@ -664,15 +695,24 @@ export async function reconcileReloadNodeOutcomes(opts: {
             continue;
           }
         }
-        writeNodeData(node.id, buildNodeSkippedPatch(explicitExecId));
+        if (confirmedNotFound && opts.allLiveHydrated) {
+          writeNodeData(node.id, buildNodeSkippedPatch(explicitExecId));
+        } else if (!confirmedNotFound) {
+          writeNodeData(node.id, buildNodeSkippedPatch(explicitExecId));
+        } else {
+          protectedNodeIds.add(node.id);
+        }
         continue;
       }
 
       if (hint && executionIdFromTaskId(data.taskId) !== hint.executionId) {
         if (isLiveExecutionStatus(hint.executionStatus)) {
-          const snapshot = await loadSnapshot(hint.executionId);
+          protectedNodeIds.add(node.id);
+          const lookup = await loadSnapshot(hint.executionId);
           if (opts.isCancelled() || opts.startInFlight()) return;
-          if (snapshot) opts.hydrateLiveSnapshot(snapshot);
+          if (lookup.kind === 'found') {
+            opts.hydrateLiveSnapshot(lookup.snapshot);
+          }
           continue;
         }
         if (hint.nodeStatus === 'completed' || hint.nodeStatus === 'error' || hint.nodeStatus === 'skipped') {
@@ -686,7 +726,7 @@ export async function reconcileReloadNodeOutcomes(opts: {
   if (opts.isCancelled() || !opts.allLiveHydrated) return;
   if (opts.startInFlight()) return;
   if (shouldConvergeInFlightOnReload(false) || collectLiveOwnedNodeIds().size > 0) {
-    settleInFlightNodes('skipped');
+    settleInFlightNodes('skipped', undefined, undefined, protectedNodeIds);
   }
 }
 
@@ -996,7 +1036,9 @@ export function useExecutionController(
           isCancelled: () => cancelled,
           fetchSnapshot: async (executionId) => {
             const res = await getExecution(workspaceId, executionId);
-            return res.ok && res.body.execution ? res.body.execution : null;
+            if (res.ok && res.body.execution) return { kind: 'found', snapshot: res.body.execution };
+            if (res.status === 404) return { kind: 'not-found' };
+            return { kind: 'unavailable' };
           },
           hydrateLiveSnapshot: (snapshot) => {
             applySnapshot(snapshot);

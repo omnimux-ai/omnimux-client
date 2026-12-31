@@ -57,16 +57,16 @@
 
 ### 后端回写与前端并发编辑无冲突版本协调
 
-- 输入范围：基准图、仅含 `EXECUTION_OUTCOME_FIELDS` 终态增量的远端快照、含其它节点本地编辑/删除/更新运行/手动替换产物的本地快照，以及 `WorkspaceStore` + `createWorkspaceRoutes` 真实 409 自动保存场景。
-- 性质：纯执行字段远端推进（含不同对象键序）可干净 rebase 到并发本地编辑并保留两侧结果而不触发 `conflict`；混入非执行字段或本地手动改动同一产物字段时拒绝静默合并；已删节点不复活、本地更新运行不被覆盖。
+- 输入范围：基准图、仅含 `EXECUTION_OUTCOME_FIELDS` 终态增量的远端快照（含不同对象键序与边变更拒绝）、含其它节点本地编辑/删除/更新运行/手动替换产物的本地快照、`WorkspaceStore` + `createWorkspaceRoutes` 真实 409 自动保存场景，以及 3s 外部轮询合并后触发旧 1s 防抖定时器场景。
+- 性质：纯执行字段远端推进（含不同对象键序）可干净 rebase 到并发本地编辑并清掉本地新增瞬态进度字段而不触发 `conflict`；3s 轮询合并后旧 1s 防抖定时器会以合并图重排而不会把已完成节点回退成 `running`；混入非执行字段、改边或本地手动改动同一产物字段时拒绝静默合并；已删节点不复活、本地更新运行不被覆盖。
 - 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/bridge/rebaseExecutionWrite.test.mjs`
 - 撤回后失败：在内存临时让 `planHostWriteRebase` 跳过 `planExecutionWriteRebase` 后运行 `node --test plugins/plugins/omnimux-workflow/src/canvas/bridge/rebaseExecutionWrite.test.mjs`，纯执行协调与 409 自动保存 2 项业务断言失败（`expected clean rebase` 得到 `undefined`，以及最终版本预期 `3` 实际停在 `2`，exit 1）。
-- 恢复后通过：恢复同一文件后运行同一命令，3/3 全部通过（exit 0）。
+- 恢复后通过：恢复同一文件并补充键序无关、边变更拒绝、瞬态进度清理与 3s 轮询重排旧防抖用例后运行同一命令，4/4 全部通过（exit 0）。
 
 ### 卸载/切画布清理内存执行态与重开按节点补拉恢复
 
-- 输入范围：活跃运行中卸载控制器或切换 `workspaceId`（`ws_a` 到 `ws_b`）；重启后 `live` 列表为空但节点滞留 `running 40%`；同时存在 1 条活跃任务与已完成兄弟节点；无 `lastExecutionId` 的旧 `taskId` 节点及显式 `lastExecutionId` 指向 404 的节点。
-- 性质：卸载或切换工作区立即关闭全部 SSE 流并把 `useExecutionStore` 重置为 `activeRunCount === 0`；重开时即使无活跃列表或存在其它活跃节点，仍按节点补拉最新已完成产物或错误详情；旧 `taskId` 相同与显式 404 的节点不误套旧结果并安全收敛为 `skipped`。
+- 输入范围：活跃运行中卸载控制器或切换 `workspaceId`（`ws_a` 到 `ws_b`）；重启后 `live` 列表为空但节点滞留 `running 40%`；同时存在 1 条活跃任务与已完成兄弟节点；无 `lastExecutionId` 的旧 `taskId` 节点、显式 `lastExecutionId` 指向 404 的节点、显式 `lastExecutionId` 遇到瞬时 500 失败的节点，以及活跃运行 `nodeStates` 尚未列出下游节点的场景。
+- 性质：卸载或切换工作区立即关闭全部 SSE 流并把 `useExecutionStore` 重置为 `activeRunCount === 0`；重开时即使无活跃列表或存在其它活跃节点，仍按节点补拉最新已完成产物或错误详情；仅在确认 404 且活跃列表全部加载成功时把显式 `lastExecutionId` 收敛为 `skipped`，瞬时 500 失败和匹配到活跃运行但尚无 `nodeStates` 的下游节点均保留在飞态。
 - 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/hooks/executionReopenRecovery.test.mjs`
 - 撤回后失败：在内存临时将 `useExecutionController.ts` 清理钩子里的 `resetScope()` 退回为仅 `closeStream()` 后运行 `node --test plugins/plugins/omnimux-workflow/src/canvas/hooks/executionReopenRecovery.test.mjs`，切换工作区与卸载清理断言失败（`activeRunCount` 预期 `0`，实际为 `1`，exit 1）。
-- 恢复后通过：恢复同一文件后运行同一命令，3/3 全部通过（exit 0）。
+- 恢复后通过：恢复同一文件并补充瞬时 500 与活跃下游保护用例后运行同一命令，4/4 全部通过（exit 0）。

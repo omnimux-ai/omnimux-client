@@ -82,6 +82,7 @@ function hasNewerPersistedRunOnNode(
     (typeof data.lastExecutionId === 'string' && data.lastExecutionId ? data.lastExecutionId : undefined)
     ?? executionIdFromTaskId(data.taskId);
   if (!existingExecId || existingExecId === entry.context.id) return false;
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(existingExecId)) return false;
   const inMemory = deps.entries.get(existingExecId);
   const existingCreatedAt = inMemory?.createdAt
     ?? loadExecutionRecord(deps.executionsDir, existingExecId)?.createdAt;
