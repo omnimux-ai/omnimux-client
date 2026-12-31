@@ -164,43 +164,6 @@ describe('VideoCompareModal & VideoSlowmoCompareModal', () => {
     assert.equal(document.activeElement, trigger);
   });
 
-  it('slow-mo modal validates interval bounds, updates presets, and submits draft', async () => {
-    dom = installDom();
-    const VideoSlowmoCompareModal = await loadComponent('VideoSlowmoCompareModal.tsx', 'VideoSlowmoCompareModal', 'en');
-    const submitted = [];
-    root = createRoot(document.getElementById('root'));
-    await act(async () => {
-      root.render(React.createElement(VideoSlowmoCompareModal, {
-        open: true,
-        label: 'run.mp4',
-        durationSeconds: 10,
-        width: 1280,
-        height: 720,
-        onConfirm: (draft) => submitted.push(draft),
-        onClose: () => {},
-      }));
-    });
-
-    assert.ok(document.querySelector('[data-testid="wf-vslowmo-summary"]').textContent.includes('14.8s'));
-
-    const endInput = document.querySelector('[data-testid="wf-vslowmo-end"]');
-    await act(async () => { setInputValue(endInput, '12'); });
-    assert.equal(document.querySelector('[data-testid="wf-vslowmo-confirm-btn"]').disabled, true);
-    assert.ok(document.querySelector('[data-testid="wf-vslowmo-alert"]').textContent.includes('exceeds source video duration'));
-
-    await act(async () => { setInputValue(endInput, '5.5'); });
-    const presets = Array.from(document.querySelectorAll('.wf-vcompare-preset-btn'));
-    await act(async () => { presets.find((b) => b.textContent === '2x').click(); });
-    await act(async () => { presets.find((b) => b.textContent === 'None').click(); });
-    assert.equal(document.querySelector('[data-testid="wf-vslowmo-confirm-btn"]').disabled, false);
-
-    await act(async () => { document.querySelector('[data-testid="wf-vslowmo-confirm-btn"]').click(); });
-    assert.equal(submitted.length, 1);
-    assert.equal(submitted[0].zoomFactor, 2);
-    assert.equal(submitted[0].freezeSeconds, 0);
-    assert.equal(submitted[0].revealEndSeconds, 5.5);
-  });
-
   it('videoCompare CSS uses semantic tokens only and zh/en keys have parity without middot', () => {
     const start = cssSrc.indexOf('/* ==================== 视频分屏与慢放对比弹窗 (VideoCompareModal) ==================== */');
     assert.ok(start >= 0, 'missing VideoCompareModal CSS section');

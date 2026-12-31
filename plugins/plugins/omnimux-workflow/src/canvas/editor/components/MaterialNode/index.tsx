@@ -149,7 +149,6 @@ import {
 import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeModal';
 import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
 import { VideoMattingBar } from '../VideoTools/VideoMattingBar';
-import { VideoSlowmoCompareModal } from '../VideoTools/VideoSlowmoCompareModal';
 import { VideoDubbingModal } from '../VideoTools/VideoDubbingModal';
 import { VideoLipSyncModal } from '../VideoTools/VideoLipSyncModal';
 import { AudioTranslateModal } from '../AudioTools/AudioTranslateModal';
@@ -299,7 +298,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [styleModalOpen, setStyleModalOpen] = useState(false);
   const [videoCustomizeOpen, setVideoCustomizeOpen] = useState(false);
   const [videoCreativeIntroOpen, setVideoCreativeIntroOpen] = useState(false);
-  const [slowmoCompareOpen, setSlowmoCompareOpen] = useState(false);
   const [videoDubbingOpen, setVideoDubbingOpen] = useState(false);
   const [audioLipSyncOpen, setAudioLipSyncOpen] = useState(false);
   const nodesForAudioLipSync = useCanvasStore((s) => (materialType === 'audio' && audioLipSyncOpen ? s.nodes : null));
@@ -757,6 +755,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     nodeData.origin === VIDEO_DEPTH_ORIGIN
     || nodeData.origin === VIDEO_RETIME_ORIGIN
     || nodeData.origin === VIDEO_SCENE_SPLIT_DRAFT_ORIGIN
+    || (nodeData.origin === VIDEO_COMPARE_ORIGIN && (nodeData as Record<string, unknown>).compareMode === 'reveal_slowmo')
   );
   const canAcceptDrop = !isDepthConfigNode && (kind === 'import' || isEmptyImageNode || isEmptyMediaNode);
 
@@ -2021,9 +2020,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
     t,
   });
-  useEffect(() => {
-    setSlowmoCompareOpen(false);
-  }, [resolvedWorkspaceId]);
   const videoSceneSplitAction = useVideoSceneSplitAction({
     nodeId: id,
     label,
@@ -2116,11 +2112,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onVideoSceneSplit: () => { videoSceneSplitAction.spawnSceneSplitDraft(); },
     onVideoTranscribe: (format) => { void videoTranscribeAction.runTranscribe(format); },
     onVideoCompareSlowmo: () => {
-      if (!videoCompareAction.resolveSelfLocalPath()) {
-        toast.warning(t('videoCompare.noLocalVideo'));
-        return;
-      }
-      setSlowmoCompareOpen(true);
+      videoCompareAction.spawnRevealSlowmoDraft();
     },
     onOpenPreview: handleOpenVideoPreview,
     onOpenCustomize: handleOpenVideoCustomize,
@@ -3772,22 +3764,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             videoModel={videoCreativeIntroAction.videoModel}
             onConfirm={videoCreativeIntroAction.runCreativeIntro}
             onClose={() => setVideoCreativeIntroOpen(false)}
-          />
-          <VideoSlowmoCompareModal
-            open={slowmoCompareOpen}
-            label={label}
-            durationSeconds={
-              typeof (nodeData as Record<string, unknown>).duration === 'number'
-                ? ((nodeData as Record<string, unknown>).duration as number)
-                : undefined
-            }
-            width={nodeData.dimensions?.width}
-            height={nodeData.dimensions?.height}
-            onConfirm={(draft) => {
-              setSlowmoCompareOpen(false);
-              void videoCompareAction.runRevealSlowmo(draft);
-            }}
-            onClose={() => setSlowmoCompareOpen(false)}
           />
           <VideoDubbingModal
             open={videoDubbingOpen}

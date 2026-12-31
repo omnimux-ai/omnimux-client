@@ -1,0 +1,41 @@
+{
+  "slug": "video-compare-slowmo-node-panel",
+  "issue": 1748,
+  "tool": "video-compare-slowmo",
+  "paradigm": "A",
+  "viewportStates": [
+    {
+      "name": "dark-default",
+      "theme": "dark",
+      "viewport": "820x760@2x",
+      "nativeSelects": 0,
+      "overflowX": false,
+      "visuallyInspected": true
+    },
+    {
+      "name": "dark-invalid",
+      "theme": "dark",
+      "viewport": "820x760@2x",
+      "alertVisible": true,
+      "submitDisabled": true,
+      "visuallyInspected": true
+    },
+    {
+      "name": "light-default",
+      "theme": "light",
+      "viewport": "820x760@2x",
+      "overflowX": false,
+      "visuallyInspected": true
+    },
+    {
+      "name": "narrow-390",
+      "theme": "dark",
+      "viewport": "390x844@2x",
+      "overflowX": false,
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "visuallyInspected": true
+    }
+  ],
+  "notes": "VideoSlowmoCompareConfigPanel registered via VideoCompareOriginPanel for compareMode=reveal_slowmo; dual compare modal CSS and test retained until PR 2-5; screenshots verified outside git."
+}
