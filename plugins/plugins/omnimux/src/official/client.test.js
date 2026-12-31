@@ -250,4 +250,100 @@ describe('official client', () => {
     assert.equal(seenHeaders[0]['x-omnimux-client'], 'omnimux-hub')
     assert.ok(seenHeaders[0]['x-omnimux-client-version'])
   })
+
+  it('marks HTTP 405 responses non-retryable with HTTP 405 status, detail extraction, and remediation', async () => {
+    const envelopes = [
+      { error: { message: 'Method Not Allowed' } },
+      { message: 'Method Not Allowed' },
+      { detail: 'Method Not Allowed' },
+      { data: { detail: 'Method Not Allowed' } },
+      {},
+    ]
+    for (const payload of envelopes) {
+      const client = createOfficialClient({
+        siteBaseUrl: 'https://site.example',
+        apiBaseUrl: 'https://api.example',
+        resolveApiKey: () => 'fixture-key',
+        resolveAccess: async () => ({ token: '' }),
+        fetcher: async () => ({
+          ok: false,
+          status: 405,
+          json: async () => payload,
+        }),
+      })
+      await assert.rejects(
+        () => client.withSk('/v1/chat/completions', { method: 'POST', body: { model: 'x-search', keyword: 'sample' } }),
+        (error) => error instanceof OmnimuxError
+          && error.code === 'omnimux-request-failed'
+          && error.status === 405
+          && error.retryable === false
+          && error.message.includes('Method Not Allowed')
+          && error.message.includes('HTTP 405')
+          && typeof error.remediation === 'string'
+          && /HTTP 405/i.test(error.remediation)
+          && /do not retry/i.test(error.remediation),
+      )
+    }
+
+    const nestedDetailClient = createOfficialClient({
+      siteBaseUrl: 'https://site.example',
+      apiBaseUrl: 'https://api.example',
+      resolveApiKey: () => 'fixture-key',
+      resolveAccess: async () => ({ token: '' }),
+      fetcher: async () => ({
+        ok: false,
+        status: 422,
+        json: async () => ({ detail: { message: 'missing keyword parameter' } }),
+      }),
+    })
+    await assert.rejects(
+      () => nestedDetailClient.withSk('/v1/chat/completions', { method: 'POST', body: { model: 'x-search' } }),
+      (error) => error instanceof OmnimuxError
+        && error.status === 422
+        && error.message === 'missing keyword parameter',
+    )
+
+    // Substring digits containing "405" must still append "(HTTP 405)"
+    const digitClient = createOfficialClient({
+      siteBaseUrl: 'https://site.example',
+      apiBaseUrl: 'https://api.example',
+      resolveApiKey: () => 'fixture-key',
+      resolveAccess: async () => ({ token: '' }),
+      fetcher: async () => ({
+        ok: false,
+        status: 405,
+        json: async () => ({ message: 'request id 14059 Method Not Allowed' }),
+      }),
+    })
+    await assert.rejects(
+      () => digitClient.withSk('/v1/chat/completions', { method: 'POST', body: { model: 'x-search' } }),
+      (error) => error instanceof OmnimuxError
+        && error.status === 405
+        && error.retryable === false
+        && error.message.includes('HTTP 405')
+        && error.message.includes('14059'),
+    )
+
+    // pickErrorMessage skips arrays, whitespace-only/object nested fields, and keeps plain-object fallback
+    const edgeCases = [
+      { body: { error: { message: '   ', code: 'real_code' } }, expected: 'real_code' },
+      { body: { error: { message: { nested: true }, type: 'bad_req' } }, expected: 'bad_req' },
+      { body: { detail: [{ msg: 'ignored' }], message: 'fallback message' }, expected: 'fallback message' },
+      { body: { detail: [], error: 'from error' }, expected: 'from error' },
+      { body: { error: { extra_flag: 1 } }, expected: '{"extra_flag":1}' },
+    ]
+    for (const edge of edgeCases) {
+      const edgeClient = createOfficialClient({
+        siteBaseUrl: 'https://site.example',
+        apiBaseUrl: 'https://api.example',
+        resolveApiKey: () => 'fixture-key',
+        resolveAccess: async () => ({ token: '' }),
+        fetcher: async () => ({ ok: false, status: 400, json: async () => edge.body }),
+      })
+      await assert.rejects(
+        () => edgeClient.withSk('/v1/chat/completions', { method: 'POST', body: {} }),
+        (error) => error instanceof OmnimuxError && error.message === edge.expected,
+      )
+    }
+  })
 })
