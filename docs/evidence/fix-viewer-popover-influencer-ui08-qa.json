@@ -1,0 +1,70 @@
+{
+  "issue": 1736,
+  "feature": "fix-viewer-popover-and-influencer-ui08",
+  "environment": {
+    "mode": "worktree-ego-browser",
+    "platformAttr": null,
+    "simulatedSpecificMenuTokens": {
+      "light": "rgba(252, 253, 254, 0.7)",
+      "dark": "rgba(48, 49, 54, 0.64)"
+    },
+    "components": [
+      "omnimux-viewer/PromptPreviewModal + PROMPT_LIBRARY_CSS + dsh-ui-kit",
+      "omnimux-influencer/InfluencerStage + STYLES"
+    ],
+    "realModelRequest": false,
+    "note": "Rendered against a striped red/green backdrop to visually expose any alpha bleed under non-darwin tokens (no html[data-platform=darwin]). Raw PNG screenshots kept outside Git."
+  },
+  "checks": [
+    {
+      "name": "automated-regression-and-gates",
+      "pass": true,
+      "evidence": "omnimux-viewer test=420 pass / 0 fail / 2 skipped (requiredBrowserRegressions includes prompt-library-modal-opacity.e2e.test.js); omnimux-influencer test=10/10 pass; guard:popover=0 fatal (2713 files); scan-ui-gates=0 fatal / 0 warn (749 files); verify-dsw-tokens=0 undefined; verify-stage-scroll=7/7 ok; verify-stages=7/7 ok; i18n-lint=100% ok"
+    },
+    {
+      "name": "viewer-prompt-preview-modal-dark-1280x800",
+      "viewport": "1280x800",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "backgroundColor=rgb(44, 44, 46) (alpha=1), backdropFilter=none, specificMenuVar=rgba(48, 49, 54, 0.64), platformAttr=null, size=1040x680, overflowX=false (1280/1280), visually verified zero stripe bleed"
+    },
+    {
+      "name": "viewer-prompt-preview-modal-light-1280x800",
+      "viewport": "1280x800",
+      "theme": "light",
+      "pass": true,
+      "evidence": "backgroundColor=rgb(245, 247, 250) (alpha=1), backdropFilter=none, specificMenuVar=rgba(252, 253, 254, 0.7), platformAttr=null, size=1040x680, overflowX=false (1280/1280), visually verified zero stripe bleed"
+    },
+    {
+      "name": "viewer-prompt-preview-modal-narrow-390x844",
+      "viewport": "390x844",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "backgroundColor=rgb(44, 44, 46) (alpha=1), backdropFilter=none, specificMenuVar=rgba(48, 49, 54, 0.64), platformAttr=null, size=366x820, overflowX=false (390/390), visually verified stacked layout with zero stripe bleed"
+    },
+    {
+      "name": "influencer-stage-dark-1280x800",
+      "viewport": "1280x800",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "stickyFound=true, stickyHidden=true, stickyHeight=0, stickyChildren=0, legacyHeaderFound=false, bodyTop=0, bodyHeight=800/800, overflowX=false, visually verified full-height clean layout"
+    },
+    {
+      "name": "influencer-stage-light-1280x800",
+      "viewport": "1280x800",
+      "theme": "light",
+      "pass": true,
+      "evidence": "stickyFound=true, stickyHidden=true, stickyHeight=0, stickyChildren=0, legacyHeaderFound=false, bodyTop=0, bodyHeight=800/800, overflowX=false, visually verified full-height clean layout"
+    },
+    {
+      "name": "influencer-stage-narrow-390x844",
+      "viewport": "390x844",
+      "theme": "light",
+      "pass": true,
+      "evidence": "stickyFound=true, stickyHidden=true, stickyHeight=0, stickyChildren=0, legacyHeaderFound=false, bodyTop=0, bodyHeight=844/844, overflowX=false, visually verified full-height clean layout"
+    }
+  ],
+  "notVerified": [
+    "Host SVG icon sprite sheet and Electron WebContentsView native embedding were not mounted in the standalone browser harness; browser fallback state and DOM occlusion/hidden invariants were verified instead."
+  ]
+}
