@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -13,7 +13,9 @@ import {
   devRuntimeLeasePath,
   inspectDevRuntimeLease,
   probeProfileMaterializeLock,
+  releaseLeaseWithFlock,
   resolveActiveDevProfileDir,
+  resolveDefaultPythonBin,
   verifyInheritedDevRuntimeLease,
   withDevRuntimeLeaseAsync,
 } from './dev-runtime-lease.mjs'
@@ -910,6 +912,247 @@ test('flock-hold separates exit 11 BUSY from exit 3 unsafe/validation errors and
     }
     assert.ok(elapsed >= 350, `expected Level 3 wait via OMNIMUX_LOCK_WAIT_SECONDS (elapsed=${elapsed}ms, stderr=${syncRun.stderr})`)
     assert.equal(syncRun.status, 1, `should clear Level 3 lock and stop at fake git exit 1 (got ${syncRun.status}): ${syncRun.stderr}`)
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('atomic lease publish leaves no temp files and never exposes partial invalid-lease under contention', async () => {
+  const ctx = makeScratch()
+  try {
+    const controlDir = dirname(devRuntimeLeasePath(ctx.devHome))
+    const workerCode = [
+      `import { acquireDevRuntimeLease, inspectDevRuntimeLease } from ${JSON.stringify(join(scriptsDir, 'dev-runtime-lease.mjs'))};`,
+      'const [devHome, loopsRaw] = process.argv.slice(1);',
+      'const loops = Number(loopsRaw);',
+      'const bad = [];',
+      'for (let i = 0; i < loops; i += 1) {',
+      '  const snap = inspectDevRuntimeLease({ devHome, ignoreMaterializeLock: true });',
+      '  if (snap.reason === "invalid-lease" || snap.reason === "unsafe-lease") bad.push(snap);',
+      '  const h = acquireDevRuntimeLease({ operation: "sync", owner: `w-${process.pid}-${i}`, devHome, ignoreMaterializeLock: true });',
+      '  if (h.acquired) h.release();',
+      '  else if (h.reason === "invalid-lease" || h.reason === "unsafe-lease") bad.push(h);',
+      '}',
+      'process.stdout.write(JSON.stringify({ bad }));',
+    ].join('\n')
+
+    const runs = await Promise.all(Array.from({ length: 6 }, () => new Promise((resolveDone, rejectDone) => {
+      const child = spawn(process.execPath, ['--input-type=module', '-e', workerCode, ctx.devHome, '12'], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let stdout = ''
+      let stderr = ''
+      child.stdout.on('data', (chunk) => { stdout += chunk.toString('utf8') })
+      child.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8') })
+      child.once('error', rejectDone)
+      child.once('exit', (code) => resolveDone({ code, stdout, stderr }))
+    })))
+
+    for (const run of runs) {
+      assert.equal(run.code, 0, run.stderr)
+      const parsed = JSON.parse(run.stdout)
+      assert.deepEqual(parsed.bad, [], `observed transient invalid/unsafe lease: ${JSON.stringify(parsed.bad)}`)
+    }
+    const leftoverTmp = existsSync(controlDir) ? readdirSync(controlDir).filter((name) => name.endsWith('.tmp')) : []
+    assert.deepEqual(leftoverTmp, [], `temp lease files left behind: ${leftoverTmp.join(', ')}`)
+    assert.equal(existsSync(devRuntimeLeasePath(ctx.devHome)), false)
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('releaseLeaseWithFlock reports errors accurately and handle.release stays retryable on busy', () => {
+  const ctx = makeScratch()
+  try {
+    const leasePath = devRuntimeLeasePath(ctx.devHome)
+    const claimPath = devRuntimeClaimPath(ctx.devHome)
+    mkdirSync(dirname(leasePath), { recursive: true })
+    const fakeBusy = join(ctx.root, 'fake-busy.sh')
+    const fakeFail = join(ctx.root, 'fake-fail.sh')
+    const fakeBadJson = join(ctx.root, 'fake-bad-json.sh')
+    const fakeRetry = join(ctx.root, 'fake-retry.sh')
+    const flagPath = join(ctx.root, 'retry-flag')
+    const realPython = resolveDefaultPythonBin()
+
+    writeFileSync(fakeBusy, '#!/bin/sh\necho \'{"status":"busy"}\'\n', { mode: 0o700 })
+    writeFileSync(fakeFail, '#!/bin/sh\necho "boom" >&2\nexit 1\n', { mode: 0o700 })
+    writeFileSync(fakeBadJson, '#!/bin/sh\necho "{not-json"\n', { mode: 0o700 })
+    writeFileSync(
+      fakeRetry,
+      `#!/bin/sh\nif [ ! -f ${JSON.stringify(flagPath)} ]; then\n  : > ${JSON.stringify(flagPath)}\n  echo '{"status":"busy"}'\n  exit 0\nfi\nexec ${JSON.stringify(realPython)} "$@"\n`,
+      { mode: 0o700 },
+    )
+
+    writeFileSync(leasePath, `${JSON.stringify({
+      schemaVersion: 1,
+      leaseId: 'lease-keep',
+      owner: 'owner-a',
+      operation: 'sync',
+      pid: process.pid,
+      acquiredAt: '2026-12-31T08:00:00.000Z',
+      expiresAt: '2099-12-31T00:00:00.000Z',
+    })}\n`)
+
+    const busyRes = releaseLeaseWithFlock({ claimPath, leasePath, leaseId: 'lease-keep', pythonBin: fakeBusy })
+    assert.equal(busyRes.ok, false)
+    assert.equal(busyRes.status, 'busy')
+    assert.equal(existsSync(leasePath), true)
+
+    const failRes = releaseLeaseWithFlock({ claimPath, leasePath, leaseId: 'lease-keep', pythonBin: fakeFail })
+    assert.equal(failRes.ok, false)
+    assert.equal(failRes.status, 'error')
+    assert.match(failRes.detail, /exit=1/)
+
+    const badJsonRes = releaseLeaseWithFlock({ claimPath, leasePath, leaseId: 'lease-keep', pythonBin: fakeBadJson })
+    assert.equal(badJsonRes.ok, false)
+    assert.equal(badJsonRes.status, 'invalid-response')
+
+    rmSync(leasePath)
+
+    const handle = acquireDevRuntimeLease({
+      operation: 'sync',
+      owner: 'retry-owner',
+      devHome: ctx.devHome,
+      ignoreMaterializeLock: true,
+      pythonBin: fakeRetry,
+    })
+    assert.equal(handle.acquired, true)
+
+    let capturedStderr = ''
+    const origWrite = process.stderr.write
+    process.stderr.write = (chunk) => {
+      capturedStderr += String(chunk)
+      return true
+    }
+    try {
+      const first = handle.release()
+      assert.equal(first.ok, false)
+      assert.equal(first.status, 'busy')
+      assert.equal(existsSync(leasePath), true, 'lease file must remain intact on busy release')
+      assert.match(capturedStderr, /释放共享 Dev 运行时租约失败 \(busy\)/)
+
+      const second = handle.release()
+      assert.equal(second.ok, true)
+      assert.equal(second.status, 'released')
+      assert.equal(existsSync(leasePath), false)
+
+      const third = handle.release()
+      assert.equal(third.ok, true)
+      assert.equal(third.status, 'already-released')
+    } finally {
+      process.stderr.write = origWrite
+    }
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('PID upper-bound, strict schemaVersion, duplicate JSON keys, bounded stdin, and ASCII wait digits are enforced', () => {
+  const ctx = makeScratch()
+  try {
+    const leasePath = devRuntimeLeasePath(ctx.devHome)
+    const claimPath = devRuntimeClaimPath(ctx.devHome)
+    mkdirSync(dirname(leasePath), { recursive: true })
+    const py = resolveDefaultPythonBin()
+    const statOf = (p) => spawnSync(py, ['-c', 'import os,sys; s=os.stat(sys.argv[1]); print(s.st_dev, s.st_ino)', p], { encoding: 'utf8' }).stdout.trim().split(' ')
+    const replacement = JSON.stringify({
+      schemaVersion: 1,
+      leaseId: 'new-lease-id',
+      owner: 'new-owner',
+      operation: 'sync',
+      pid: process.pid,
+      acquiredAt: '2026-12-31T08:00:00.000Z',
+      expiresAt: '2099-12-31T00:00:00.000Z',
+    })
+
+    // JS side must reject pid > 2147483647 as invalid-lease.
+    writeFileSync(leasePath, JSON.stringify({
+      schemaVersion: 1,
+      leaseId: 'overflow-pid',
+      owner: 'old-owner',
+      operation: 'sync',
+      pid: 2147483648,
+      acquiredAt: '2026-12-31T07:50:00.000Z',
+      expiresAt: '2099-12-31T00:00:00.000Z',
+    }))
+    const jsInspect = inspectDevRuntimeLease({ devHome: ctx.devHome, ignoreMaterializeLock: true })
+    assert.equal(jsInspect.busy, true)
+    assert.equal(jsInspect.reason, 'invalid-lease')
+
+    const badPayloads = [
+      '{"schemaVersion":1,"leaseId":"target-lease","owner":"old","operation":"sync","pid":2147483648,"acquiredAt":"2026-12-31T07:50:00.000Z","expiresAt":"2099-12-31T00:00:00.000Z"}',
+      '{"schemaVersion":1,"leaseId":"target-lease","owner":"old","operation":"sync","pid":1000000000000000000000000000000,"acquiredAt":"2026-12-31T07:50:00.000Z","expiresAt":"2099-12-31T00:00:00.000Z"}',
+      '{"schemaVersion":1.0,"leaseId":"target-lease","owner":"old","operation":"sync","pid":1,"acquiredAt":"2026-12-31T07:50:00.000Z","expiresAt":"2099-12-31T00:00:00.000Z"}',
+      '{"schemaVersion":1,"schemaVersion":1,"leaseId":"target-lease","owner":"old","operation":"sync","pid":1,"acquiredAt":"2026-12-31T07:50:00.000Z","expiresAt":"2099-12-31T00:00:00.000Z"}',
+    ]
+    for (const content of badPayloads) {
+      writeFileSync(leasePath, content)
+      const [dev, ino] = statOf(leasePath)
+      const res = spawnSync(py, [
+        profileLockScript,
+        'reclaim-stale-lease',
+        claimPath,
+        leasePath,
+        'target-lease',
+        dev,
+        ino,
+        String(Date.parse('2026-12-31T08:00:00Z')),
+      ], { input: replacement, encoding: 'utf8' })
+      assert.equal(res.status, 0, res.stderr)
+      assert.equal(JSON.parse(res.stdout.trim()).status, 'invalid-lease', content)
+      assert.equal(readFileSync(leasePath, 'utf8'), content)
+    }
+
+    // Bounded stdin >8192 bytes must be rejected cleanly by reclaim-stale-lease.
+    writeFileSync(leasePath, replacement)
+    const [dev, ino] = statOf(leasePath)
+    const oversized = `{"pad":"${'a'.repeat(8200)}"}`
+    const overRes = spawnSync(py, [
+      profileLockScript,
+      'reclaim-stale-lease',
+      claimPath,
+      leasePath,
+      'new-lease-id',
+      dev,
+      ino,
+      String(Date.parse('2026-12-31T08:00:00Z')),
+    ], { input: oversized, encoding: 'utf8' })
+    assert.notEqual(overRes.status, 0)
+    assert.match(overRes.stderr, /1\.\.8192 bytes/)
+
+    // Non-ASCII digit (Arabic-Indic 5, U+0665) must be rejected by WAIT_SECONDS_RE with re.ASCII.
+    const lockPath = join(ctx.root, 'ascii.lock')
+    const waitRes = spawnSync(py, [profileLockScript, 'flock-hold', '--wait', '٥', lockPath], { encoding: 'utf8' })
+    assert.equal(waitRes.status, 3)
+    assert.match(waitRes.stderr, /invalid --wait seconds/)
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('concurrent flock-hold creation on a brand-new lock file never hits APFS O_CREAT ENOENT race', async () => {
+  const ctx = makeScratch()
+  try {
+    const py = resolveDefaultPythonBin()
+    for (let round = 0; round < 5; round += 1) {
+      const lockPath = join(ctx.root, `race-${round}`, 'sync-queue.lock')
+      mkdirSync(dirname(lockPath), { recursive: true })
+      const results = await Promise.all(Array.from({ length: 6 }, () => new Promise((resolveDone, rejectDone) => {
+        const child = spawn(py, [profileLockScript, 'flock-hold', '--wait', '5', lockPath], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+        })
+        let stderr = ''
+        child.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8') })
+        child.stdout.on('data', (chunk) => {
+          if (chunk.toString('utf8').includes('LOCKED')) child.stdin.end()
+        })
+        child.once('error', rejectDone)
+        child.once('exit', (code) => resolveDone({ code, stderr }))
+      })))
+      for (const r of results) {
+        assert.equal(r.code, 0, `round ${round} flock-hold failed: ${r.stderr}`)
+      }
+    }
   } finally {
     ctx.cleanup()
   }

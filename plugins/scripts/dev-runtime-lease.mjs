@@ -17,6 +17,8 @@ import {
   closeSync,
   constants,
   fstatSync,
+  fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -37,6 +39,7 @@ export const RUNTIME_LEASE_OPERATIONS = Object.freeze(['sync', 'restart', 'cdp-v
 export const RUNTIME_LEASE_ENV_VAR = 'OMNIMUX_DEV_RUNTIME_LEASE_ID'
 export const DEFAULT_LEASE_TTL_MS = 15 * 60 * 1000
 const MAX_LEASE_BYTES = 8 * 1024
+const MAX_POSIX_PID = 2_147_483_647
 const MAX_PROFILE_JSON_BYTES = 1024 * 1024
 const PROFILE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u
 const RESERVED_PROFILE_NAME_RE = /^(?:node_modules|con|prn|aux|nul|com[1-9]|lpt[1-9])$/iu
@@ -45,7 +48,12 @@ const WAIT_LOG_INTERVAL_MS = 30_000
 const DEFAULT_WAIT_SECONDS = 900
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const PROFILE_LOCK_SCRIPT = join(SCRIPTS_DIR, 'profile-lock-archive.py')
-export const DEFAULT_PYTHON_BIN = (() => {
+let cachedPythonBinEntry = null
+export function resolveDefaultPythonBin() {
+  const cacheKey = `${process.env.OMNIMUX_PYTHON_BIN || ''}\0${process.env.PATH || ''}`
+  if (cachedPythonBinEntry && cachedPythonBinEntry.key === cacheKey) {
+    return cachedPythonBinEntry.bin
+  }
   const candidates = []
   if (process.env.OMNIMUX_PYTHON_BIN) candidates.push(process.env.OMNIMUX_PYTHON_BIN)
   const whichRes = spawnSync('which', ['python3'], { encoding: 'utf8', timeout: 2000 })
@@ -53,16 +61,21 @@ export const DEFAULT_PYTHON_BIN = (() => {
     const found = String(whichRes.stdout || '').trim()
     if (found) candidates.push(found)
   }
-  candidates.push('/opt/homebrew/bin/python3', '/usr/local/bin/python3')
+  candidates.push('/opt/homebrew/bin/python3', '/usr/local/bin/python3', '/usr/bin/python3')
+  let selected = candidates.at(0) || 'python3'
   for (const bin of [...new Set(candidates)]) {
     const check = spawnSync(bin, ['-c', 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)'], {
       stdio: 'ignore',
       timeout: 2000,
     })
-    if (check.status === 0) return bin
+    if (check.status === 0) {
+      selected = bin
+      break
+    }
   }
-  return candidates.at(0) || 'python3'
-})()
+  cachedPythonBinEntry = { key: cacheKey, bin: selected }
+  return selected
+}
 const OPERATION_SET = new Set(RUNTIME_LEASE_OPERATIONS)
 
 const UNSAFE_OR_INVALID_REASONS = new Set([
@@ -128,7 +141,7 @@ function readLeaseJson(leasePath) {
       || typeof parsed.leaseId !== 'string' || parsed.leaseId.length === 0
       || typeof parsed.owner !== 'string' || parsed.owner.length === 0
       || typeof parsed.operation !== 'string' || !OPERATION_SET.has(parsed.operation)
-      || !Number.isSafeInteger(parsed.pid) || parsed.pid <= 0
+      || !Number.isSafeInteger(parsed.pid) || parsed.pid <= 0 || parsed.pid > MAX_POSIX_PID
       || typeof parsed.acquiredAt !== 'string' || !Number.isFinite(Date.parse(parsed.acquiredAt))
       || typeof parsed.expiresAt !== 'string' || !Number.isFinite(Date.parse(parsed.expiresAt))
     ) {
@@ -322,7 +335,7 @@ export function probeProfileMaterializeLock({
   devHome,
   env = process.env,
   profileDir,
-  pythonBin = DEFAULT_PYTHON_BIN,
+  pythonBin = resolveDefaultPythonBin(),
 } = {}) {
   const targetHome = devHome ?? defaultDevHomeDir(env)
   let targetProfile = profileDir
@@ -412,6 +425,7 @@ export function inspectDevRuntimeLease({
   inspectMaterializeLock,
   ignoreMaterializeLock = false,
   profileDir,
+  pythonBin,
 } = {}) {
   const targetHome = devHome ?? defaultDevHomeDir(env)
   const controlDir = devUpgradeControlDir(targetHome)
@@ -484,7 +498,7 @@ export function inspectDevRuntimeLease({
   }
 
   if (!ignoreMaterializeLock) {
-    const checkMat = inspectMaterializeLock ?? (() => probeProfileMaterializeLock({ devHome: targetHome, env, profileDir }))
+    const checkMat = inspectMaterializeLock ?? (() => probeProfileMaterializeLock({ devHome: targetHome, env, profileDir, pythonBin }))
     const mat = checkMat()
     if (mat?.busy) {
       return {
@@ -517,12 +531,45 @@ function defaultAsyncSleep(ms) {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, Math.max(0, ms)))
 }
 
-function releaseLeaseWithFlock({ claimPath, leasePath, leaseId, pythonBin = DEFAULT_PYTHON_BIN }) {
-  spawnSync(
+export function releaseLeaseWithFlock({ claimPath, leasePath, leaseId, pythonBin = resolveDefaultPythonBin() }) {
+  const res = spawnSync(
     pythonBin,
     [PROFILE_LOCK_SCRIPT, 'release-lease', claimPath, leasePath, leaseId],
     { encoding: 'utf8', timeout: 6000 },
   )
+  if (res.error) {
+    return {
+      ok: false,
+      status: 'error',
+      detail: res.error.message || String(res.error),
+    }
+  }
+  if (res.status !== 0) {
+    return {
+      ok: false,
+      status: 'error',
+      detail: `exit=${String(res.status)} ${(res.stderr || res.stdout || '').trim().slice(0, 240)}`.trim(),
+    }
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(String(res.stdout || '').trim() || '{}')
+  } catch {
+    return {
+      ok: false,
+      status: 'invalid-response',
+      detail: 'release-lease 返回无效 JSON',
+    }
+  }
+  if (parsed?.status === 'released' || parsed?.status === 'noop') {
+    return { ok: true, status: parsed.status }
+  }
+  const status = typeof parsed?.status === 'string' && parsed.status ? parsed.status : 'unknown'
+  return {
+    ok: false,
+    status,
+    detail: typeof parsed?.detail === 'string' && parsed.detail ? parsed.detail : `release-lease 返回状态 ${status}`,
+  }
 }
 
 function reclaimStaleLeaseWithFlock({
@@ -531,7 +578,7 @@ function reclaimStaleLeaseWithFlock({
   existing,
   leaseRecord,
   nowMs,
-  pythonBin = DEFAULT_PYTHON_BIN,
+  pythonBin = resolveDefaultPythonBin(),
 }) {
   const res = spawnSync(
     pythonBin,
@@ -598,15 +645,42 @@ function reclaimStaleLeaseWithFlock({
 }
 
 function writeLeaseExclusive(leasePath, leaseRecord) {
+  const payload = Buffer.from(`${JSON.stringify(leaseRecord)}\n`, 'utf8')
+  const tmpPath = `${leasePath}.${process.pid}-${randomUUID().slice(0, 8)}.tmp`
   const fd = openSync(
-    leasePath,
+    tmpPath,
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
     0o600,
   )
+  let linked = false
   try {
-    writeSync(fd, `${JSON.stringify(leaseRecord)}\n`)
+    try {
+      let written = 0
+      while (written < payload.length) {
+        written += writeSync(fd, payload, written, payload.length - written)
+      }
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+    // Atomic publish preserving EEXIST when another contender already owns leasePath.
+    linkSync(tmpPath, leasePath)
+    linked = true
   } finally {
-    closeSync(fd)
+    unlinkIfExists(tmpPath)
+  }
+  if (linked) {
+    let dirFd
+    try {
+      dirFd = openSync(dirname(leasePath), constants.O_RDONLY)
+      fsyncSync(dirFd)
+    } catch (error) {
+      if (error?.code !== 'EINVAL' && error?.code !== 'EISDIR' && error?.code !== 'EPERM') {
+        process.stderr.write(`⚠ 同步运行时租约目录失败: ${error?.message || String(error)}\n`)
+      }
+    } finally {
+      if (dirFd !== undefined) closeSync(dirFd)
+    }
   }
 }
 
@@ -635,6 +709,7 @@ function attemptAcquireOnce({
   inspectMaterializeLock,
   ignoreMaterializeLock,
   profileDir,
+  pythonBin,
 }) {
   const controlDir = devUpgradeControlDir(targetHome)
   const leasePath = devRuntimeLeasePath(targetHome)
@@ -679,7 +754,7 @@ function attemptAcquireOnce({
 
   // Level 3 pre-check: avoid grabbing a runtime lease while an unmanaged sync holds `.materialize.lock`.
   if (!ignoreMaterializeLock) {
-    const checkMat = inspectMaterializeLock ?? (() => probeProfileMaterializeLock({ devHome: targetHome, env, profileDir }))
+    const checkMat = inspectMaterializeLock ?? (() => probeProfileMaterializeLock({ devHome: targetHome, env, profileDir, pythonBin }))
     const mat = checkMat()
     if (mat?.busy) {
       return {
@@ -715,9 +790,14 @@ function attemptAcquireOnce({
       leasePath,
       lease: leaseRecord,
       release() {
-        if (released) return
-        released = true
-        releaseLeaseWithFlock({ claimPath, leasePath, leaseId: leaseRecord.leaseId })
+        if (released) return { ok: true, status: 'already-released' }
+        const res = releaseLeaseWithFlock({ claimPath, leasePath, leaseId: leaseRecord.leaseId, pythonBin })
+        if (res.ok) {
+          released = true
+        } else {
+          process.stderr.write(`⚠ 释放共享 Dev 运行时租约失败 (${res.status}): ${res.detail || leasePath}\n`)
+        }
+        return res
       },
     }
   }
@@ -760,6 +840,7 @@ function attemptAcquireOnce({
       existing,
       leaseRecord,
       nowMs,
+      pythonBin,
     })
     if (!reclaimed.ok) {
       return {
@@ -817,6 +898,7 @@ function normalizeAcquireOptions(options = {}) {
     inspectMaterializeLock: options.inspectMaterializeLock,
     ignoreMaterializeLock: Boolean(options.ignoreMaterializeLock),
     profileDir: options.profileDir,
+    pythonBin: options.pythonBin,
   }
 }
 

@@ -36,10 +36,10 @@ import {
   isProcessAlive,
 } from './dev-upgrade-lock.mjs'
 import {
-  DEFAULT_PYTHON_BIN,
   RUNTIME_LEASE_ENV_VAR,
   acquireDevRuntimeLeaseAsync,
   resolveActiveDevProfileDir,
+  resolveDefaultPythonBin,
 } from './dev-runtime-lease.mjs'
 import { restartDesktopApp } from './app-restart.mjs'
 
@@ -146,7 +146,7 @@ function parseStrictNonNegNumber(raw) {
   return value
 }
 
-async function withQueueFileLock(devHome, fn, timeoutMs = DEFAULT_QUEUE_LOCK_TIMEOUT_MS, pythonBin = DEFAULT_PYTHON_BIN) {
+async function withQueueFileLock(devHome, fn, timeoutMs = DEFAULT_QUEUE_LOCK_TIMEOUT_MS, pythonBin = resolveDefaultPythonBin()) {
   const controlDir = devUpgradeControlDir(devHome)
   ensureSafeControlDir(controlDir)
   const lockPath = devSyncQueueLockPath(devHome)
@@ -154,7 +154,7 @@ async function withQueueFileLock(devHome, fn, timeoutMs = DEFAULT_QUEUE_LOCK_TIM
   if (probe.exists && (probe.error || !probe.stat || probe.stat.isSymbolicLink() || !probe.stat.isFile())) {
     throw new Error(`同步队列锁文件状态不安全: ${lockPath}`)
   }
-  const clampedMs = Math.max(0, Number.isFinite(timeoutMs) ? timeoutMs : DEFAULT_QUEUE_LOCK_TIMEOUT_MS)
+  const clampedMs = Math.min(86_400_000, Math.max(0, Number.isFinite(timeoutMs) ? timeoutMs : DEFAULT_QUEUE_LOCK_TIMEOUT_MS))
   const waitSec = (clampedMs / 1000).toFixed(6).replace(/\.?0+$/u, '') || '0'
   const child = spawn(
     pythonBin,
@@ -166,7 +166,7 @@ async function withQueueFileLock(devHome, fn, timeoutMs = DEFAULT_QUEUE_LOCK_TIM
   })
   let stderrText = ''
   child.stderr.on('data', (chunk) => {
-    if (stderrText.length < 1024) stderrText += chunk.toString('utf8')
+    if (stderrText.length < 1024) stderrText += chunk.toString('utf8').slice(0, 1024 - stderrText.length)
   })
   const closePromise = new Promise((resolveClose) => {
     child.once('close', (code, signal) => resolveClose({ code, signal }))
@@ -219,7 +219,7 @@ async function withQueueFileLock(devHome, fn, timeoutMs = DEFAULT_QUEUE_LOCK_TIM
         finish(false, new Error(`获取同步队列锁超时: ${lockPath}`))
       }, Math.max(5_000, clampedMs + 5_000))
       child.stdout.on('data', (chunk) => {
-        if (stdoutBuf.length < 4096) stdoutBuf += chunk.toString('utf8')
+        if (stdoutBuf.length < 4096) stdoutBuf += chunk.toString('utf8').slice(0, 4096 - stdoutBuf.length)
         if (stdoutBuf.includes('LOCKED')) finish(true)
       })
       child.once('error', (error) => {
@@ -346,7 +346,7 @@ function defaultCheckSyncCoverage({ targetSha, plugins, fullScope, devHome, repo
       fullScope: Boolean(fullScope),
     }],
   }
-  const res = spawnSync(DEFAULT_PYTHON_BIN, [PROFILE_LOCK_SCRIPT, 'check-sync-source'], {
+  const res = spawnSync(resolveDefaultPythonBin(), [PROFILE_LOCK_SCRIPT, 'check-sync-source'], {
     input: JSON.stringify(payload),
     encoding: 'utf8',
     timeout: 10_000,

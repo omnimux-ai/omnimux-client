@@ -282,10 +282,8 @@ if [ "$ISOLATED_REQUESTED" -eq 1 ]; then
     done
   fi
   ISO_LOCK_WAIT_ARGS=()
-  ISO_LEASE_WAIT_ARGS=(--no-wait)
   if node -e 'const v = Number(process.argv[1]); process.exit(Number.isFinite(v) && v > 0 ? 0 : 1)' "$LOCK_WAIT_SECONDS" 2>/dev/null; then
     ISO_LOCK_WAIT_ARGS=(--wait "$LOCK_WAIT_SECONDS")
-    ISO_LEASE_WAIT_ARGS=(--wait "$LOCK_WAIT_SECONDS")
   fi
   if [ -f "$SCRIPT_ROOT/dev-runtime-lease.mjs" ]; then
     _iso_is_dev_home() {
@@ -609,10 +607,8 @@ for home_dir in "${TARGET_HOMES[@]}"; do
 done
 
 LOCK_WAIT_ARGS=()
-LEASE_WAIT_ARGS=(--no-wait)
 if node -e 'const v = Number(process.argv[1]); process.exit(Number.isFinite(v) && v > 0 ? 0 : 1)' "$LOCK_WAIT_SECONDS" 2>/dev/null; then
   LOCK_WAIT_ARGS=(--wait "$LOCK_WAIT_SECONDS")
-  LEASE_WAIT_ARGS=(--wait "$LOCK_WAIT_SECONDS")
 fi
 if [ -f "$SCRIPT_ROOT/dev-runtime-lease.mjs" ]; then
   _sync_is_dev_home() {
