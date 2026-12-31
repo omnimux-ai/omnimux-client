@@ -157,7 +157,7 @@ import { retryAudioTranslateNode } from '../AudioTools/audioTranslateRunner.ts';
 import { AUDIO_SEPARATE_STEMS_ORIGIN } from '../../utils/planAudioStemsDownstream.ts';
 import { AUDIO_TRANSLATE_ORIGIN } from '../../utils/planAudioTranslateDownstream.ts';
 import { getLocale } from '../../../i18n';
-import { createInitialLipSyncDraft, listLipSyncModels, validateLipSyncSelection } from '../../../../shared/videoTools/lipSyncContract.ts';
+import { createInitialLipSyncDraft, listLipSyncModels, toLipSyncCandidate, validateLipSyncSelection } from '../../../../shared/videoTools/lipSyncContract.ts';
 import { commitLipSyncNode } from '../../utils/commitLipSyncNode.ts';
 import { VideoPreviewModal } from '../VideoTools/VideoPreviewModal';
 import { VideoTrimBar } from '../VideoTools/VideoTrimBar';
@@ -1560,15 +1560,15 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
 
   const handleOpenAudioLipSync = useCallback(() => {
     if (materialType !== 'audio' || effectiveOffline || isGenerating) return;
-    if (resolvedWorkspaceIdRef.current && resolvedWorkspaceId && resolvedWorkspaceIdRef.current !== resolvedWorkspaceId) {
+    if (resolvedWorkspaceId && resolvedWorkspaceIdRef.current !== resolvedWorkspaceId) {
       return;
     }
     const models = listLipSyncModels(useCanvasStore.getState().catalogRuntime);
     const model = models[0] ?? null;
-    const rawDuration = (nodeData as Record<string, unknown>).duration;
-    const audioDuration = typeof rawDuration === 'number' && Number.isFinite(rawDuration) && rawDuration > 0
-      ? rawDuration
-      : undefined;
+    const audioDuration = toLipSyncCandidate(
+      { id, type: 'material', data: nodeData as unknown as Record<string, unknown> },
+      'audio',
+    )?.durationSeconds;
     const validation = model ? validateLipSyncSelection(model, createInitialLipSyncDraft(model, audioDuration)) : null;
     const validatedParams = validation?.ok ? validation.params : {};
     commitLipSyncNode({

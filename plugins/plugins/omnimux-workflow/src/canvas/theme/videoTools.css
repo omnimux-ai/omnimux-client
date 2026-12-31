@@ -4437,6 +4437,72 @@
   }
 }
 
+/* Shared modal footer/action buttons reused by AudioTranslateModal */
+.wf-vlipsync-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 20px 16px;
+  box-sizing: border-box;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+
+.wf-vlipsync-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.wf-vlipsync-btn {
+  height: 36px;
+  padding: 0 16px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-card-fill, var(--dsw-alias-bg-module-platform));
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wf-vlipsync-btn:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.wf-vlipsync-btn--primary {
+  border-color: var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
+  background: var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
+  color: var(--omnimux-accent-on-solid, var(--dsw-alias-label-on-color, Canvas));
+}
+
+.wf-vlipsync-btn--primary:hover:not(:disabled) {
+  border-color: var(--omnimux-accent-hover, var(--omnimux-accent-solid, var(--dsw-alias-brand-primary)));
+  background: var(--omnimux-accent-hover, var(--omnimux-accent-solid, var(--dsw-alias-brand-primary)));
+}
+
+.wf-vlipsync-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.wf-vlipsync-btn:focus-visible {
+  outline: 2px solid var(--omnimux-accent-ring, var(--dsw-alias-brand-primary));
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .wf-vlipsync-footer {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+}
+
 .wf-atrans-card {
   width: min(440px, calc(100vw - 24px));
   max-width: 440px;

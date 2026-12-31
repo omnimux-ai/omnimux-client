@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -95,6 +96,33 @@ test('commitLipSyncNode rejects missing, offline, generating, or failed selected
       assert.deepEqual(errors, ['failed']);
     }
 
+    errors.length = 0;
+    assert.equal(commitLipSyncNode({
+      workspaceId: null,
+      imageNodeId: 'img_ready',
+      audioNodeId: 'aud_ready',
+      label: '对口型',
+      model,
+      validatedParams: { duration: 5 },
+      noWorkspaceMessage: 'no-ws',
+      createFailedMessage: 'failed',
+    }), false);
+    assert.deepEqual(errors, ['no-ws']);
+
+    errors.length = 0;
+    assert.equal(commitLipSyncNode({
+      workspaceId: 'ws_1',
+      imageNodeId: 'img_missing',
+      audioNodeId: 'aud_ready',
+      label: '对口型',
+      model,
+      validatedParams: { duration: 5 },
+      noWorkspaceMessage: 'no-ws',
+      createFailedMessage: 'failed',
+    }), false);
+    assert.deepEqual(errors, ['failed']);
+    assert.equal(mutations.length, 0);
+
     const allowed = commitLipSyncNode({
       workspaceId: 'ws_1',
       imageNodeId: 'img_ready',
@@ -114,4 +142,12 @@ test('commitLipSyncNode rejects missing, offline, generating, or failed selected
   } finally {
     delete globalThis.__lipSyncTest;
   }
+});
+
+test('videoTools.css keeps shared .wf-vlipsync-* footer and button rules consumed by AudioTranslateModal', () => {
+  const css = readFileSync(join(pkgRoot, 'src/canvas/theme/videoTools.css'), 'utf8');
+  for (const selector of ['.wf-vlipsync-footer', '.wf-vlipsync-actions', '.wf-vlipsync-btn', '.wf-vlipsync-btn--primary']) {
+    assert.equal(css.includes(selector), true, `missing shared selector ${selector}`);
+  }
+  assert.equal(css.includes('.wf-vlipsync-dialog'), false, 'retired modal dialog CSS should stay removed');
 });
