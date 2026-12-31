@@ -25,6 +25,7 @@ export interface ReversePromptActionsBarProps {
   promptText: string;
   sourceLabel?: string;
   workspaceId?: string | null;
+  onNodeCreated?: (targetNodeId: string) => void;
 }
 
 export const ReversePromptActionsBar: React.FC<ReversePromptActionsBarProps> = ({
@@ -32,6 +33,7 @@ export const ReversePromptActionsBar: React.FC<ReversePromptActionsBarProps> = (
   promptText,
   sourceLabel,
   workspaceId,
+  onNodeCreated,
 }) => {
   const t = useT();
   const [copied, setCopied] = useState(false);
@@ -133,6 +135,7 @@ export const ReversePromptActionsBar: React.FC<ReversePromptActionsBarProps> = (
     }
     store.setNodes((nodes) => nodes.map((n) => ({ ...n, selected: n.id === targetNodeId })));
     store.setSelectedElement('node', targetNodeId);
+    onNodeCreated?.(targetNodeId);
   };
 
   return (

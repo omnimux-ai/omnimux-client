@@ -88,6 +88,9 @@ import { runImageReversePromptTool } from './reversePromptNodeRunner.ts';
 import { GridSplitPicker } from './GridSplitMenu.tsx';
 import type { GridSplitConfirmPayload } from './ImageGridSplitOverlay';
 import type { ImageToolsOverlayHostProps } from './ImageToolsOverlayHost';
+import { isInlineImageToolMode } from '../../../../shared/imageTools/inlineCarrier.ts';
+import { DEFAULT_ORIGIN_PANEL_SHELL_WIDTH } from '../MaterialNode/ConfigPanel/originPanelRegistry';
+import { findCanvasNodeElement, type RevealToolTarget } from '../../utils/runToolViewportPan.ts';
 
 export interface UseImageNodeToolsInput {
   nodeId: string;
@@ -101,6 +104,7 @@ export interface UseImageNodeToolsInput {
   onReplace: () => void;
   saveFileAction: FloatingPillAction;
   chatAction: FloatingPillAction;
+  onRevealNodeForTool?: (target: RevealToolTarget) => void;
 }
 
 export interface ImageInlineHostSlots {
@@ -133,6 +137,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     onReplace,
     saveFileAction,
     chatAction,
+    onRevealNodeForTool,
   } = input;
 
   const t = useT();
@@ -141,14 +146,113 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
   const [pinnedIds, setPinnedIds] = useState<ImageToolId[]>(() => loadPinnedToolIds());
   const workspaceIdRef = useRef<string | null>(workspaceId);
   workspaceIdRef.current = workspaceId;
+  const onRevealNodeForToolRef = useRef(onRevealNodeForTool);
+  onRevealNodeForToolRef.current = onRevealNodeForTool;
+  const pendingRevealRaf1Ref = useRef<number | null>(null);
+  const pendingRevealRaf2Ref = useRef<number | null>(null);
+
+  const cancelPendingReveal = useCallback(() => {
+    if (typeof cancelAnimationFrame !== 'function') return;
+    if (pendingRevealRaf1Ref.current !== null) {
+      cancelAnimationFrame(pendingRevealRaf1Ref.current);
+      pendingRevealRaf1Ref.current = null;
+    }
+    if (pendingRevealRaf2Ref.current !== null) {
+      cancelAnimationFrame(pendingRevealRaf2Ref.current);
+      pendingRevealRaf2Ref.current = null;
+    }
+  }, []);
+
+  const scheduleReveal = useCallback((target: RevealToolTarget) => {
+    if (!onRevealNodeForToolRef.current || typeof requestAnimationFrame !== 'function') return;
+    cancelPendingReveal();
+    pendingRevealRaf1Ref.current = requestAnimationFrame(() => {
+      pendingRevealRaf1Ref.current = null;
+      pendingRevealRaf2Ref.current = requestAnimationFrame(() => {
+        pendingRevealRaf2Ref.current = null;
+        onRevealNodeForToolRef.current?.(target);
+      });
+    });
+  }, [cancelPendingReveal]);
 
   const getCurrentWorkspaceId = useCallback(() => workspaceIdRef.current, []);
 
   useEffect(() => {
     return () => {
       workspaceIdRef.current = null;
+      cancelPendingReveal();
     };
-  }, []);
+  }, [cancelPendingReveal]);
+
+  useEffect(() => {
+    if (!isInlineImageToolMode(mode)) return undefined;
+    if (typeof document === 'undefined' || typeof requestAnimationFrame !== 'function') return undefined;
+    let cancelled = false;
+    let raf1: number | null = null;
+    let raf2: number | null = null;
+    let observer: ResizeObserver | null = null;
+    let panelEl: HTMLElement | null = null;
+    let primaryPointerDown = false;
+    let lastHeight = 0;
+
+    const onPanelPointerDown = (event: PointerEvent) => {
+      if (event.button === 0) primaryPointerDown = true;
+    };
+    const onWindowPointerEnd = () => {
+      if (primaryPointerDown) {
+        primaryPointerDown = false;
+        if (panelEl) {
+          lastHeight = panelEl.getBoundingClientRect().height;
+        }
+      }
+    };
+
+    raf1 = requestAnimationFrame(() => {
+      raf1 = null;
+      if (cancelled) return;
+      raf2 = requestAnimationFrame(() => {
+        raf2 = null;
+        if (cancelled) return;
+        onRevealNodeForToolRef.current?.({ nodeId, carrier: 'inline', imageMode: mode });
+        if (typeof ResizeObserver === 'undefined') return;
+        panelEl = findCanvasNodeElement(nodeId)?.querySelector<HTMLElement>('[data-image-inline-bottom-panel]') ?? null;
+        if (!panelEl) return;
+        lastHeight = panelEl.getBoundingClientRect().height;
+        panelEl.addEventListener('pointerdown', onPanelPointerDown);
+        window.addEventListener('pointerup', onWindowPointerEnd, { capture: true });
+        window.addEventListener('pointercancel', onWindowPointerEnd, { capture: true });
+        window.addEventListener('blur', onWindowPointerEnd);
+        observer = new ResizeObserver(() => {
+          if (cancelled || !panelEl) return;
+          const nextHeight = panelEl.getBoundingClientRect().height;
+          if (nextHeight < lastHeight) {
+            lastHeight = nextHeight;
+            return;
+          }
+          if (nextHeight - lastHeight > 24 && !primaryPointerDown) {
+            lastHeight = nextHeight;
+            onRevealNodeForToolRef.current?.({ nodeId, carrier: 'inline', imageMode: mode });
+          }
+        });
+        observer.observe(panelEl);
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      if (typeof cancelAnimationFrame === 'function') {
+        if (raf1 !== null) cancelAnimationFrame(raf1);
+        if (raf2 !== null) cancelAnimationFrame(raf2);
+      }
+      if (observer) observer.disconnect();
+      if (panelEl) panelEl.removeEventListener('pointerdown', onPanelPointerDown);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pointerup', onWindowPointerEnd, { capture: true });
+        window.removeEventListener('pointercancel', onWindowPointerEnd, { capture: true });
+        window.removeEventListener('blur', onWindowPointerEnd);
+      }
+    };
+  }, [mode, nodeId]);
   const reversingRef = useRef(false);
   const relightingRef = useRef(false);
   const emotioningRef = useRef(false);
@@ -334,7 +438,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     }
     const cfg = resolvePresetLaunchConfig(preset, model);
     const presetLabel = t(preset.labelKey as 'imgTool.preset.multiCamera9');
-    spawnCloudImageEditNode({
+    const createdId = spawnCloudImageEditNode({
       sourceNodeId: nodeId,
       model,
       prompt: cfg.prompt,
@@ -347,7 +451,14 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       origin: cfg.origin,
       autoRun: false,
     });
-  }, [canOperateImage, label, nodeId, previewUrl, t]);
+    if (createdId) {
+      scheduleReveal({
+        nodeId: createdId,
+        carrier: 'downstream',
+        panelWidthPx: DEFAULT_ORIGIN_PANEL_SHELL_WIDTH,
+      });
+    }
+  }, [canOperateImage, label, nodeId, previewUrl, scheduleReveal, t]);
 
   const nineGridSubItems = useMemo<FloatingPillMenuItem[]>(
     () => listPresetWorkflowsByGroup('nine_grid').map((preset) => ({
@@ -661,7 +772,8 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     store.setNodes((nodes) => nodes.map((n) => ({ ...n, selected: n.id === plan.targetNodeId })));
     store.setSelectedElement('node', plan.targetNodeId);
     setMode('idle');
-  }, [canOperateImage, label, nodeId, previewUrl, t, workspaceId]);
+    scheduleReveal({ nodeId: plan.targetNodeId, carrier: 'downstream', panelWidthPx: 420 });
+  }, [canOperateImage, label, nodeId, previewUrl, scheduleReveal, t, workspaceId]);
   const handleCreateRemoveBackground = useCallback(() => {
     if (!canOperateImage || !previewUrl) return;
     if (!workspaceId) {
@@ -719,7 +831,8 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     store.setNodes((nodes) => nodes.map((n) => ({ ...n, selected: n.id === plan.targetNodeId })));
     store.setSelectedElement('node', plan.targetNodeId);
     setMode('idle');
-  }, [canOperateImage, label, nodeId, previewUrl, t, workspaceId]);
+    scheduleReveal({ nodeId: plan.targetNodeId, carrier: 'downstream', panelWidthPx: 420 });
+  }, [canOperateImage, label, nodeId, previewUrl, scheduleReveal, t, workspaceId]);
   const handleSubmitRemoveWatermark = useCallback(
     (payload: ImageWatermarkSubmitPayload) => {
       if (!canOperateImage || !previewUrl) return;
@@ -816,9 +929,12 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       validatedParams,
       noWorkspaceMessage: t('videoLipSync.noWorkspace'),
       createFailedMessage: t('videoLipSync.createFailed'),
+      onCreated: (createdId) => {
+        scheduleReveal({ nodeId: createdId, carrier: 'downstream', panelWidthPx: 480 });
+      },
     });
     if (ok) setMode('idle');
-  }, [canOperateImage, getCurrentWorkspaceId, label, nodeId, previewUrl, t, workspaceId]);
+  }, [canOperateImage, getCurrentWorkspaceId, label, nodeId, previewUrl, scheduleReveal, t, workspaceId]);
   const buildPrimaryAction = useCallback(
     (id: ImageToolId): FloatingPillAction | null => {
       if (isGenerating) return null;

@@ -106,6 +106,7 @@ import { STT_NODE_ORIGIN } from '../../utils/planSpeechToTextDownstream.ts';
 import { readNodeExecutionProgress } from '../intermediateFrame.ts';
 import { captureVideoFrame, convertVideoToDepth, extractAudioFromVideo, extractVideoFromUrl } from '../../../bridge/apiClient.ts';
 import { planSelectAndPatchNode } from '../../utils/planSelectAndPatchNode';
+import { panViewportForTool, type RevealToolTarget } from '../../utils/runToolViewportPan.ts';
 import { useExecutionStore } from '../../../store/executionStore';
 import { useCanvasStore, useIsMultiSelected } from '../../../store/canvasStore';
 import { useTextStageStore } from '../../../store/textStageStore';
@@ -137,7 +138,7 @@ import {
   useImageNodeTools,
 } from '../ImageTools';
 import { isMigratedInlineImageToolMode } from '../../../../shared/imageTools/inlineCarrier.ts';
-import { resolveConfigPanelShellWidth } from './ConfigPanel/originPanelRegistry';
+import { DEFAULT_ORIGIN_PANEL_SHELL_WIDTH, resolveConfigPanelShellWidth } from './ConfigPanel/originPanelRegistry';
 import { retryLocalDerivedImageNode } from '../ImageTools/derivedImageNodeRunner.ts';
 import { NodeCornerMarkers } from './StatusMask/NodeCornerMarkers';
 import { MaterialNodeHandles } from './NodeHandles/MaterialNodeHandles';
@@ -334,7 +335,61 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     activeDropUploadsRef.current.clear();
   }, [resolvedWorkspaceId]);
 
-  const { setNodes } = useReactFlow();
+  const { setNodes, getViewport, setViewport } = useReactFlow();
+  const handleRevealNodeForTool = useCallback((target: RevealToolTarget) => {
+    panViewportForTool({
+      target,
+      nodes: useCanvasStore.getState().nodes as never[],
+      getViewport,
+      setViewport,
+    });
+  }, [getViewport, setViewport]);
+  const downstreamRevealRaf1Ref = useRef<number | null>(null);
+  const downstreamRevealRaf2Ref = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (typeof cancelAnimationFrame !== 'function') return;
+    if (downstreamRevealRaf1Ref.current !== null) cancelAnimationFrame(downstreamRevealRaf1Ref.current);
+    if (downstreamRevealRaf2Ref.current !== null) cancelAnimationFrame(downstreamRevealRaf2Ref.current);
+  }, []);
+  const scheduleDownstreamReveal = useCallback((targetNodeId: string, panelWidthPx: number) => {
+    if (typeof requestAnimationFrame !== 'function') return;
+    if (typeof cancelAnimationFrame === 'function') {
+      if (downstreamRevealRaf1Ref.current !== null) cancelAnimationFrame(downstreamRevealRaf1Ref.current);
+      if (downstreamRevealRaf2Ref.current !== null) cancelAnimationFrame(downstreamRevealRaf2Ref.current);
+    }
+    downstreamRevealRaf1Ref.current = requestAnimationFrame(() => {
+      downstreamRevealRaf1Ref.current = null;
+      downstreamRevealRaf2Ref.current = requestAnimationFrame(() => {
+        downstreamRevealRaf2Ref.current = null;
+        handleRevealNodeForTool({ nodeId: targetNodeId, carrier: 'downstream', panelWidthPx });
+      });
+    });
+  }, [handleRevealNodeForTool]);
+  const handleReversePromptNodeCreated = useCallback((targetNodeId: string) => {
+    scheduleDownstreamReveal(targetNodeId, DEFAULT_ORIGIN_PANEL_SHELL_WIDTH);
+  }, [scheduleDownstreamReveal]);
+
+  useEffect(() => {
+    if (!activeVideoInlineTool) return undefined;
+    if (typeof requestAnimationFrame !== 'function') return undefined;
+    let cancelled = false;
+    let raf2: number | null = null;
+    const raf1 = requestAnimationFrame(() => {
+      if (cancelled) return;
+      raf2 = requestAnimationFrame(() => {
+        raf2 = null;
+        if (cancelled) return;
+        handleRevealNodeForTool({ nodeId: id, carrier: 'inline' });
+      });
+    });
+    return () => {
+      cancelled = true;
+      if (typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(raf1);
+        if (raf2 !== null) cancelAnimationFrame(raf2);
+      }
+    };
+  }, [activeVideoInlineTool, handleRevealNodeForTool, id]);
 
   // #2255: busy is this node's own state, never the canvas's. Reading the
   // canvas-wide status here disabled every node's generate button while any
@@ -1507,6 +1562,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onReplace: handleReplaceMedia,
     saveFileAction: saveFilePillAction,
     chatAction: chatPillAction,
+    onRevealNodeForTool: handleRevealNodeForTool,
   });
 
   const isImageInlineMigrated = materialType === 'image' && isMigratedInlineImageToolMode(imageTools.mode);
@@ -2355,6 +2411,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             promptText={effectiveTextContent}
             sourceLabel={label}
             workspaceId={resolvedWorkspaceId}
+            onNodeCreated={handleReversePromptNodeCreated}
           />
           {textEditorEl}
         </div>
@@ -3806,6 +3863,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
               validatedParams: payload.validatedParams,
               noWorkspaceMessage: t('videoLipSync.noWorkspace'),
               createFailedMessage: t('videoLipSync.createFailed'),
+              onCreated: (createdId) => scheduleDownstreamReveal(createdId, 480),
             });
             if (ok) setAudioLipSyncOpen(false);
           }}
