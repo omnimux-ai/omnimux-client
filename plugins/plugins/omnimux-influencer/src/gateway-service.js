@@ -54,6 +54,9 @@ function mapCloudError(err) {
   const code = typeof err?.code === 'string' ? err.code : ''
   const status = typeof err?.status === 'number' ? err.status : 500
   const message = err instanceof Error ? err.message : String(err)
+  if (code === 'forbidden-path') {
+    return new InfluencerError('forbidden-path', message || 'Local file path rejected by managed media policy', 403, err?.details)
+  }
   if (code === 'needs-omnimux' || status === 401 || status === 403) {
     return new InfluencerError('needs-omnimux', message || 'OmniMux sign-in required', status === 403 ? 403 : 401)
   }
