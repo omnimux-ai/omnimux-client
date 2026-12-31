@@ -390,7 +390,7 @@ test('Quick Prompts end-to-end client flow against real store and dispatcher', a
     await act(async () => {
       win.document.querySelector('[data-omx-qp-trigger="true"]').click()
     })
-    await waitForActCondition(act, () => Boolean(getPop()?.querySelector('[data-omx-qp-float-toggle="true"]')), { label: 'popover open for default toggle check' })
+    await waitForActCondition(act, () => Boolean(getPop()?.querySelector('[data-omx-qp-float-toggle="true"]')) && getTitles().length === 4, { label: 'popover loaded for default toggle check' })
     assert.equal(win.document.querySelector('[data-omx-qp-float-row="true"]'), null)
     assert.equal(getPop().querySelector('[data-omx-qp-float-toggle="true"]').checked, false)
     await act(async () => {
