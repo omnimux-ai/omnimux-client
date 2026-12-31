@@ -8,7 +8,7 @@
  * explicitly marked with `legacy-shell-only: <reason>`.
  */
 
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -17,6 +17,61 @@ const PLUGINS_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const DEFAULT_SCAN_ROOT = join(PLUGINS_ROOT, 'plugins', 'omnimux', 'src', 'client')
 
 const EXEMPT_RE = /legacy-shell-only\s*:/i
+const CROSS_REGION_EXEMPT_RE = /cross-region-intentional\s*:/i
+
+export const BASE_CROSS_REGION_SIDEBAR_CLASSES = Object.freeze([
+  'iconButton',
+  'moreAnchor',
+  'moreMenu',
+  'session',
+])
+
+const PORTALED_CROSS_REGION_CLASSES = new Set(['moreMenu'])
+const PORTALED_DISCRIMINATOR_RE = /data-match-anchor-width|data-anchor-align|data-omnimux-guide-more-item|GUIDE_MORE_ITEM_ATTR|data-sidebar-right-|isRightbarGuideMoreMenu|isLeftSidebarMoreMenu/
+const IN_TREE_DISCRIMINATOR_RE = /data-pane\s*=\s*["']sidebar["']|sidebarCol|panelList|SIDEBAR_SCOPE|SIDEBAR_COLUMN_SELECTOR|data-sidebar-right-|data-rightbar-col|rightbarCol|data-omnimux-nav-rail|NAV_RAIL_SELECTOR|data-match-anchor-width|data-anchor-align|data-omnimux-guide-more-item|GUIDE_MORE_ITEM_ATTR/
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function collectCssModuleClasses(dir, out = new Set()) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'lib') continue
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      collectCssModuleClasses(full, out)
+    } else if (entry.isFile() && entry.name.endsWith('.module.css')) {
+      const content = readFileSync(full, 'utf8')
+      for (const match of content.matchAll(/\.([a-zA-Z][a-zA-Z0-9_-]{3,})\b/g)) {
+        out.add(match[1])
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * Collect CSS Module class names shared by DSH `ui-sidebar` and `ui-sidebar-right`.
+ * Falls back to `BASE_CROSS_REGION_SIDEBAR_CLASSES` when the submodule is absent.
+ * @param {string} [repoRoot]
+ * @returns {string[]}
+ */
+export function collectSharedSidebarClasses(repoRoot = resolve(PLUGINS_ROOT, '..')) {
+  const leftDir = join(repoRoot, 'app/deepseek-harness/packages/client/ui-sidebar')
+  const rightDir = join(repoRoot, 'app/deepseek-harness/packages/client/ui-sidebar-right')
+  if (!existsSync(leftDir) || !existsSync(rightDir)) {
+    return [...BASE_CROSS_REGION_SIDEBAR_CLASSES]
+  }
+  const left = collectCssModuleClasses(leftDir)
+  const right = collectCssModuleClasses(rightDir)
+  const shared = new Set(BASE_CROSS_REGION_SIDEBAR_CLASSES)
+  for (const cls of left) {
+    if (right.has(cls)) shared.add(cls)
+  }
+  return [...shared].sort()
+}
+
+const DEFAULT_SHARED_SIDEBAR_CLASSES = collectSharedSidebarClasses()
 
 const CSS_TWIN_RULES = [
   {
@@ -211,7 +266,7 @@ function scanJsSource(source) {
     if (ch === '`') {
       const tpl = scanTemplateLiteral(source, i)
       const body = source.slice(tpl.start, tpl.end)
-      if (/\{[^{}]*:[^}]*\}/.test(body) && /\.dshDesktop|data-dsh-desktop-platform/.test(body)) {
+      if (/\{[^{}]*:[^}]*\}/.test(body) && (/\.dshDesktop|data-dsh-desktop-platform/.test(body) || /\[class\*=/.test(body))) {
         cssRanges.push({ start: tpl.start, end: tpl.end, body })
         // Blank CSS template body in JS code view so JS audit doesn't double-report CSS rules.
         codeChars += source.slice(i, tpl.nextIndex).replace(/[^\n]/g, ' ')
@@ -227,7 +282,36 @@ function scanJsSource(source) {
   return { cssRanges, codeWithoutComments: codeChars }
 }
 
-function auditCssBlock(cssBody, baseOffset, fullSource, filePath, violations) {
+function splitTopLevelCommas(selector) {
+  const parts = []
+  let start = 0
+  let parenDepth = 0
+  let bracketDepth = 0
+  for (let i = 0; i < selector.length; i += 1) {
+    const ch = selector[i]
+    if (ch === '\\') {
+      i += 1
+      continue
+    }
+    if (ch === '\'' || ch === '"') {
+      i = skipQuotedString(selector, i) - 1
+      continue
+    }
+    if (ch === '(') parenDepth += 1
+    else if (ch === ')' && parenDepth > 0) parenDepth -= 1
+    else if (ch === '[') bracketDepth += 1
+    else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1
+    else if (ch === ',' && parenDepth === 0 && bracketDepth === 0) {
+      parts.push(selector.slice(start, i).trim())
+      start = i + 1
+    }
+  }
+  const tail = selector.slice(start).trim()
+  if (tail) parts.push(tail)
+  return parts
+}
+
+function auditCssBlock(cssBody, baseOffset, fullSource, filePath, violations, sharedSidebarClasses) {
   // Replace ${...} interpolations with safe placeholders of equal newline count
   const scrubbed = cssBody.replace(/\$\{[^}]*\}/g, (m) => m.replace(/[^\n]/g, '_'))
   // Scan CSS rule headers before each top-level `{ ... }`
@@ -236,76 +320,167 @@ function auditCssBlock(cssBody, baseOffset, fullSource, filePath, violations) {
   while ((match = ruleRe.exec(scrubbed))) {
     const leadingTrivia = match[1] || ''
     const rawSelector = match[2] || ''
-    const selectorOffset = baseOffset + match.index + leadingTrivia.length
+    const selectorLocalStart = match.index + leadingTrivia.length
+    const selectorLocalEnd = selectorLocalStart + rawSelector.length
+    const rawSelectorOriginal = cssBody.slice(selectorLocalStart, selectorLocalEnd)
+    const selectorOffset = baseOffset + selectorLocalStart
     const cleanSelector = stripBlockComments(rawSelector).trim()
     if (!cleanSelector || cleanSelector.startsWith('@')) continue
     // Check exempt comment in leading trivia or inside selector text
-    if (EXEMPT_RE.test(leadingTrivia) || EXEMPT_RE.test(rawSelector)) continue
+    if (!EXEMPT_RE.test(leadingTrivia) && !EXEMPT_RE.test(rawSelector)) {
+      for (const rule of CSS_TWIN_RULES) {
+        if (!rule.legacyRe.test(cleanSelector)) continue
+        if (rule.nextRe.test(cleanSelector)) continue
+        violations.push({
+          file: filePath,
+          line: lineNumberAt(fullSource, selectorOffset),
+          rule: rule.name,
+          selector: cleanSelector.replace(/\s+/g, ' ').slice(0, 180),
+          hint: rule.hint,
+        })
+      }
+    }
 
-    for (const rule of CSS_TWIN_RULES) {
-      if (!rule.legacyRe.test(cleanSelector)) continue
-      if (rule.nextRe.test(cleanSelector)) continue
-      violations.push({
-        file: filePath,
-        line: lineNumberAt(fullSource, selectorOffset),
-        rule: rule.name,
-        selector: cleanSelector.replace(/\s+/g, ' ').slice(0, 180),
-        hint: rule.hint,
-      })
+    if (CROSS_REGION_EXEMPT_RE.test(leadingTrivia) || CROSS_REGION_EXEMPT_RE.test(rawSelectorOriginal)) {
+      continue
+    }
+    const rawClean = stripBlockComments(rawSelectorOriginal).trim()
+    if (!rawClean || !rawClean.includes('[class*=')) continue
+    for (const branch of splitTopLevelCommas(rawClean)) {
+      for (const cls of sharedSidebarClasses) {
+        const clsRe = new RegExp(`\\[class\\*=\\s*["']${escapeRegExp(cls)}["']\\]`)
+        if (!clsRe.test(branch)) continue
+        const discriminatorRe = PORTALED_CROSS_REGION_CLASSES.has(cls)
+          ? PORTALED_DISCRIMINATOR_RE
+          : IN_TREE_DISCRIMINATOR_RE
+        if (discriminatorRe.test(branch)) continue
+        violations.push({
+          file: filePath,
+          line: lineNumberAt(fullSource, selectorOffset),
+          rule: 'css-cross-region-selector-unscoped',
+          selector: branch.replace(/\s+/g, ' ').slice(0, 180),
+          hint: `Class "${cls}" collides between DSH ui-sidebar and ui-sidebar-right; add a region scope/discriminator or /* cross-region-intentional: <reason> */`,
+        })
+      }
     }
   }
 }
 
-function auditJsQueries(originalSource, codeWithoutComments, filePath, violations) {
+function auditJsQueries(originalSource, codeWithoutComments, filePath, violations, sharedSidebarClasses) {
   const origLines = originalSource.split('\n')
   const codeLines = codeWithoutComments.split('\n')
+
+  const trackedInTreeConsts = new Map()
+  const inTreeClasses = sharedSidebarClasses.filter((cls) => !PORTALED_CROSS_REGION_CLASSES.has(cls))
+  const portaledClasses = sharedSidebarClasses.filter((cls) => PORTALED_CROSS_REGION_CLASSES.has(cls))
+  for (const line of codeLines) {
+    const m = /(?:export\s+)?(?:const|let|var)\s+([A-Z][A-Z0-9_]*)\s*=\s*(['"`])([\s\S]*?)\2/.exec(line)
+    if (!m) continue
+    const [, constName, , literal] = m
+    for (const cls of inTreeClasses) {
+      const clsRe = new RegExp(`\\[class\\*=\\s*["']${escapeRegExp(cls)}["']\\]`)
+      if (clsRe.test(literal)) {
+        trackedInTreeConsts.set(constName, cls)
+        break
+      }
+    }
+  }
 
   for (let idx = 0; idx < codeLines.length; idx += 1) {
     const codeLine = codeLines[idx]
     if (!codeLine.trim()) continue
-    // Fast pre-filter: only lines referencing a legacy desktop shell token in active code
-    if (!/\.dshDesktop|data-dsh-desktop-platform/.test(codeLine)) continue
 
     // Check exemption on current or two preceding original lines (handles multi-line querySelector calls)
     const exemptWindow = origLines.slice(Math.max(0, idx - 2), idx + 1).join('\n')
-    if (EXEMPT_RE.test(exemptWindow)) continue
 
-    // Surrounding statement window (supports multi-line querySelector(\n '.dshDesktopFrame'\n) and selector arrays)
-    const windowText = codeLines.slice(Math.max(0, idx - 3), Math.min(codeLines.length, idx + 4)).join('\n')
-    if (!/(?:querySelector(?:All)?|matches|closest|getAttribute|hasAttribute)\s*\(|(?:SELECTOR|SELECTORS)\s*=|['"`][^'"`]*(?:\.dshDesktop|data-dsh-desktop-platform)/.test(windowText)) {
-      continue
+    // Fast pre-filter: legacy desktop shell tokens in active code
+    if (/\.dshDesktop|data-dsh-desktop-platform/.test(codeLine) && !EXEMPT_RE.test(exemptWindow)) {
+      // Surrounding statement window (supports multi-line querySelector(\n '.dshDesktopFrame'\n) and selector arrays)
+      const windowText = codeLines.slice(Math.max(0, idx - 3), Math.min(codeLines.length, idx + 4)).join('\n')
+      if (/(?:querySelector(?:All)?|matches|closest|getAttribute|hasAttribute)\s*\(|(?:SELECTOR|SELECTORS)\s*=|['"`][^'"`]*(?:\.dshDesktop|data-dsh-desktop-platform)/.test(windowText)) {
+        for (const rule of JS_QUERY_TWIN_RULES) {
+          if (!rule.legacyRe.test(codeLine)) continue
+          if (rule.nextRe.test(windowText)) continue
+          violations.push({
+            file: filePath,
+            line: idx + 1,
+            rule: rule.name,
+            selector: origLines[idx].trim().slice(0, 180),
+            hint: rule.hint,
+          })
+        }
+      }
     }
 
-    for (const rule of JS_QUERY_TWIN_RULES) {
-      if (!rule.legacyRe.test(codeLine)) continue
-      if (rule.nextRe.test(windowText)) continue
+    if (CROSS_REGION_EXEMPT_RE.test(exemptWindow)) continue
+
+    // Portaled shared classes (e.g. moreMenu): flag selector constants, arrays, and DOM queries without discriminator
+    for (const cls of portaledClasses) {
+      const clsRe = new RegExp(`\\[class\\*=\\s*(?:["']|\\\\["'])${escapeRegExp(cls)}(?:["']|\\\\["'])\\]`)
+      if (!clsRe.test(codeLine)) continue
+      const windowText = codeLines.slice(Math.max(0, idx - 3), Math.min(codeLines.length, idx + 5)).join('\n')
+      if (PORTALED_DISCRIMINATOR_RE.test(windowText)) continue
       violations.push({
         file: filePath,
         line: idx + 1,
-        rule: rule.name,
+        rule: 'js-cross-region-portaled-selector-unscoped',
         selector: origLines[idx].trim().slice(0, 180),
-        hint: rule.hint,
+        hint: `Portaled class "${cls}" collides between DSH ui-sidebar and ui-sidebar-right; add a discriminator (data-match-anchor-width / data-anchor-align / data-omnimux-guide-more-item) or // cross-region-intentional: <reason>`,
       })
+    }
+
+    // In-tree shared classes (e.g. moreAnchor, iconButton, session): flag DOM query sites lacking region scope/exclusion
+    if (/(?:querySelector(?:All)?|matches|closest)\s*\(/.test(codeLine)) {
+      let matchedCls = null
+      for (const cls of inTreeClasses) {
+        const clsRe = new RegExp(`\\[class\\*=\\s*(?:["']|\\\\["'])${escapeRegExp(cls)}(?:["']|\\\\["'])\\]`)
+        if (clsRe.test(codeLine)) {
+          matchedCls = cls
+          break
+        }
+      }
+      if (!matchedCls) {
+        for (const [constName, cls] of trackedInTreeConsts.entries()) {
+          if (new RegExp(`\\b${escapeRegExp(constName)}\\b`).test(codeLine)) {
+            matchedCls = cls
+            break
+          }
+        }
+      }
+      if (matchedCls) {
+        const windowText = codeLines.slice(Math.max(0, idx - 2), Math.min(codeLines.length, idx + 5)).join('\n')
+        if (!IN_TREE_DISCRIMINATOR_RE.test(windowText)) {
+          violations.push({
+            file: filePath,
+            line: idx + 1,
+            rule: 'js-cross-region-selector-unscoped',
+            selector: origLines[idx].trim().slice(0, 180),
+            hint: `Class "${matchedCls}" collides between DSH ui-sidebar and ui-sidebar-right; scope DOM lookup to its region or exclude sibling containers (or add // cross-region-intentional: <reason>)`,
+          })
+        }
+      }
     }
   }
 }
 
 /**
- * Audit a single JS/TS/CSS source file for un-paired legacy desktop shell selectors.
+ * Audit a single JS/TS/CSS source file for un-paired legacy desktop shell selectors
+ * and unscoped cross-region DSH sidebar selectors.
  * @param {string} source
  * @param {string} filePath
+ * @param {{ sharedSidebarClasses?: string[] }} [options]
  */
-export function auditSource(source, filePath = '<memory>') {
+export function auditSource(source, filePath = '<memory>', { sharedSidebarClasses = DEFAULT_SHARED_SIDEBAR_CLASSES } = {}) {
   const violations = []
   if (filePath.endsWith('.css')) {
-    auditCssBlock(source, 0, source, filePath, violations)
+    auditCssBlock(source, 0, source, filePath, violations, sharedSidebarClasses)
     return violations
   }
   const { cssRanges, codeWithoutComments } = scanJsSource(source)
   for (const range of cssRanges) {
-    auditCssBlock(range.body, range.start, source, filePath, violations)
+    auditCssBlock(range.body, range.start, source, filePath, violations, sharedSidebarClasses)
   }
-  auditJsQueries(source, codeWithoutComments, filePath, violations)
+  auditJsQueries(source, codeWithoutComments, filePath, violations, sharedSidebarClasses)
   return violations
 }
 
@@ -326,13 +501,13 @@ function collectSourceFiles(dir, out = []) {
   return out
 }
 
-export function auditDirectory(scanRoot = DEFAULT_SCAN_ROOT) {
+export function auditDirectory(scanRoot = DEFAULT_SCAN_ROOT, options = {}) {
   const files = collectSourceFiles(scanRoot)
   const violations = []
   for (const file of files) {
     const rel = relative(PLUGINS_ROOT, file)
     const content = readFileSync(file, 'utf8')
-    violations.push(...auditSource(content, rel))
+    violations.push(...auditSource(content, rel, options))
   }
   return { filesScanned: files.length, violations }
 }
@@ -341,12 +516,12 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(__filename)) {
   const target = process.argv[2] ? resolve(process.argv[2]) : DEFAULT_SCAN_ROOT
   const { filesScanned, violations } = auditDirectory(target)
   if (violations.length > 0) {
-    console.error(`verify-next-shell-selectors: FAIL — ${violations.length} legacy selector(s) missing Next shell twin:`)
+    console.error(`verify-next-shell-selectors: FAIL — ${violations.length} selector violation(s):`)
     for (const v of violations) {
       console.error(`  ${v.file}:${v.line} [${v.rule}] ${v.hint}`)
       console.error(`    ${v.selector}`)
     }
     process.exit(1)
   }
-  console.log(`verify-next-shell-selectors: OK — ${filesScanned} files scanned, 0 unpaired legacy shell selectors`)
+  console.log(`verify-next-shell-selectors: OK — ${filesScanned} files scanned, 0 unpaired legacy or unscoped cross-region selectors`)
 }

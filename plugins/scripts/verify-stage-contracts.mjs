@@ -14,7 +14,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { captureStageContracts } from './live-stage-contracts.mjs'
+import { captureStageContracts, verifyGuideMoreToolsReachability } from './live-stage-contracts.mjs'
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -71,10 +71,12 @@ for (const file of stageFiles) {
 }
 
 let targets = []
+let guideReachability = null
 try {
   targets = await captureStageContracts(rootDir)
+  guideReachability = await verifyGuideMoreToolsReachability(rootDir, targets)
 } catch (error) {
-  console.error(`[Sidebar Contract Error] ${error.message}`)
+  console.error(`[Sidebar/More Tools Contract Error] ${error.message}`)
   errors++
 }
 
@@ -82,5 +84,5 @@ if (errors > 0) {
   console.error(`\n❌ Found ${errors} Stage/Store contract violations!`)
   process.exit(1)
 } else {
-  console.log(`PASS: ${stageFiles.length} Stage components; ${targets.length} registered sidebar targets and their runtime contracts.\n`)
+  console.log(`PASS: ${stageFiles.length} Stage components; ${targets.length} registered sidebar targets; ${guideReachability.checkedTabCount} right-sidebar More Tools extension tabs reachable (dev=${guideReachability.devCount}, prod=${guideReachability.prodCount}).\n`)
 }

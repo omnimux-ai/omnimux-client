@@ -33,6 +33,7 @@ The hub is the only place OmniMux talks to providers. Root [AGENTS.md](../../AGE
 - Put session-varying prompt text in `systemPrompt.context({ ..., interpolate: false })` instead of mutating static `systemPrompt.section` prefixes; gate vertical domain sections on tool activation via `host-kit`.
 - Validate tool model enums, defaults, aliases, and fallback suggestions against a mutated live snapshot (delisted legacy model removed, unseen Contract v2 model added, `omnimux/model-catalog-updated` emitted), never only the bundled static floor.
 - Before fixing a runtime tool failure, reproduce it from `pnpm tool:errors` (or a sanitized fixture) as a failing regression test asserting actionable remediation, and verify cross-plugin media handoffs through Hub `mediaResolver`.
+- Scope every DSH host DOM/CSS selector (`[class*=...]`) and `document.body` portal observer to its target region with explicit sibling-region exclusion plus a content-marker fallback; verify `list` slot UI inside real `[data-slot-item]` wrappers, parse colon-namespaced IDs by longest registered `kind` prefix, apply production Alpha gating symmetrically to every merged menu branch, and audit sibling entry surfaces (e.g. right-sidebar Guide "More Tools") whenever retiring or migrating a sidebar/workbench entry.
 
 ## Verify
 
