@@ -157,6 +157,8 @@
     "verify-auto-serving.mjs",
     "verify-auto-serving.test.mjs",
     "verify-bilingual-docs.mjs",
+    "verify-canvas-no-native-select.mjs",
+    "verify-canvas-no-native-select.test.mjs",
     "verify-channel-group-naming.mjs",
     "verify-channel-group-naming.test.mjs",
     "verify-channel-group-pricing.mjs",

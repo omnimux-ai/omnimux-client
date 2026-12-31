@@ -21,6 +21,10 @@ const cssSrc = readFileSync(join(pkgRoot, 'src/canvas/theme/videoTools.css'), 'u
 const materialNodeSrc = readFileSync(join(pkgRoot, 'src/canvas/editor/components/MaterialNode/index.tsx'), 'utf8');
 const configPanelSrc = readFileSync(join(pkgRoot, 'src/canvas/editor/components/MaterialNode/ConfigPanel/index.tsx'), 'utf8');
 const panelSrc = readFileSync(join(here, 'VideoUpscaleConfigPanel.tsx'), 'utf8');
+const imageUpscalePanelSrc = readFileSync(
+  join(pkgRoot, 'src/canvas/editor/components/MaterialNode/ConfigPanel/specialPanels/ImageUpscaleConfigPanel.tsx'),
+  'utf8',
+);
 
 const GROUP_PRO = {
   id: 'line-upscale-pro',
@@ -160,6 +164,8 @@ async function loadPanel() {
               return {
                 contents: [
                   'export const ArrowUp = () => null;',
+                  'export const Check = () => null;',
+                  'export const ChevronDown = () => null;',
                   'export const Maximize2 = () => null;',
                 ].join('\n'),
                 loader: 'js',
@@ -252,10 +258,14 @@ describe('VideoUpscaleConfigPanel', () => {
     assert.equal(document.querySelector('[data-video-upscale-res="1080p"]').getAttribute('aria-pressed'), 'true');
     assert.equal(document.querySelector('[data-video-upscale-style="hd"]').getAttribute('aria-pressed'), 'true');
 
-    // Verify unique generated IDs are wired to labels (no static wf-upscale-panel-* IDs).
-    const modelSelect = document.querySelector('[data-video-upscale-model-select="true"]');
-    assert.equal(modelSelect.id.startsWith('wf-upscale-panel-'), false);
-    assert.ok(document.querySelector(`label[for="${modelSelect.id}"]`));
+    // Verify unique generated IDs are wired to labels and trigger exposes CustomSelect listbox contract.
+    const modelTrigger = document.querySelector('[data-video-upscale-model-select="true"]');
+    assert.equal(modelTrigger.tagName, 'BUTTON');
+    assert.equal(modelTrigger.getAttribute('aria-haspopup'), 'listbox');
+    assert.equal(modelTrigger.getAttribute('aria-expanded'), 'false');
+    assert.equal(modelTrigger.id.startsWith('wf-upscale-panel-'), false);
+    assert.ok(document.querySelector(`label[for="${modelTrigger.id}"]`));
+    assert.equal(document.querySelector('select'), null);
 
     // Click 4K -> updates resolution & canonical routing including videoLineQuote.
     await act(async () => {
@@ -304,10 +314,28 @@ describe('VideoUpscaleConfigPanel', () => {
     assert.ok(document.querySelector('[data-video-upscale-error="true"]').textContent.includes('24 - 60'));
     assert.equal(submitBtn.disabled, true);
 
-    // Switch to lite model -> prunes unsupported params (enhanceStyle, bitrateLevel, fps) & updates routing.
+    // Switch to lite model via CustomSelect listbox (ArrowDown open, Escape close, click option).
     await act(async () => {
-      fireControlChange(modelSelect, 'upscale-lite');
+      modelTrigger.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     });
+    assert.equal(modelTrigger.getAttribute('aria-expanded'), 'true');
+    assert.ok(document.querySelector('.wf-custom-select-dropdown'));
+    await act(async () => {
+      window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    assert.equal(modelTrigger.getAttribute('aria-expanded'), 'false');
+    assert.equal(document.querySelector('.wf-custom-select-dropdown'), null);
+
+    await act(async () => {
+      modelTrigger.click();
+    });
+    const liteOption = [...document.querySelectorAll('.wf-custom-select-dropdown [role="option"]')]
+      .find((el) => el.textContent.includes('Upscale Lite'));
+    assert.ok(liteOption, 'expected Upscale Lite option in open CustomSelect dropdown');
+    await act(async () => {
+      liteOption.click();
+    });
+    assert.equal(document.querySelector('.wf-custom-select-dropdown'), null);
     const afterSwitch = mounted.updates.at(-1).params;
     assert.equal(afterSwitch.model, 'upscale-lite');
     assert.equal(afterSwitch.resolution, '1080p');
@@ -346,10 +374,10 @@ describe('VideoUpscaleConfigPanel', () => {
     });
     root = mounted.root;
 
-    const modelSelect = document.querySelector('[data-video-upscale-model-select="true"]');
+    const modelTrigger = document.querySelector('[data-video-upscale-model-select="true"]');
     const submitBtn = document.querySelector('[data-video-upscale-submit="true"]');
     assert.ok(document.querySelector('[data-video-upscale-stale-model="true"]'));
-    assert.equal(modelSelect.value, '');
+    assert.ok(modelTrigger.textContent.includes(videoToolsZh['videoUpscale.selectModelPlaceholder']));
     assert.equal(submitBtn.disabled, true);
     assert.equal(document.querySelector('[data-video-upscale-res="1080p"]'), null);
 
@@ -359,7 +387,13 @@ describe('VideoUpscaleConfigPanel', () => {
     assert.equal(mounted.getGenerateCount(), 0);
 
     await act(async () => {
-      fireControlChange(modelSelect, 'upscale-pro');
+      modelTrigger.click();
+    });
+    const proOption = [...document.querySelectorAll('.wf-custom-select-dropdown [role="option"]')]
+      .find((el) => el.textContent.includes('Upscale Pro'));
+    assert.ok(proOption, 'expected Upscale Pro option in open CustomSelect dropdown');
+    await act(async () => {
+      proOption.click();
     });
     assert.equal(document.querySelector('[data-video-upscale-stale-model="true"]'), null);
     assert.equal(mounted.updates.at(-1).params.model, 'upscale-pro');
@@ -401,6 +435,12 @@ describe('VideoUpscaleConfigPanel', () => {
     assert.equal(configPanelSrc.includes('props.catalog ?? getCachedCatalog()'), true);
     assert.equal(panelSrc.includes('registerOriginConfigPanel('), true);
     assert.equal(panelSrc.includes('origin: VIDEO_HD_UPSCALE_ORIGIN'), true);
+    assert.equal(panelSrc.includes('CustomSelect'), true);
+    assert.equal(/<select\b/.test(panelSrc), false);
+    assert.equal(imageUpscalePanelSrc.includes('CustomSelect'), true);
+    assert.equal(/<select\b/.test(imageUpscalePanelSrc), false);
+    assert.match(cssSrc, /\.wf-custom-select-trigger\.wf-video-upscale-panel__select\s*\{[^}]*border-radius:\s*var\(--dsw-radius-md,\s*12px\)/s);
+    assert.match(cssSrc, /\.wf-custom-select-trigger\.wf-video-upscale-panel__select\s*\{[^}]*font-size:\s*13px;/s);
 
     assert.equal(cssSrc.includes('.wf-video-upscale-source'), true);
     assert.equal(cssSrc.includes('.wf-video-upscale-panel'), true);

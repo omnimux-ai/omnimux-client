@@ -141,7 +141,7 @@ async function bundleSpecialPanels() {
             contents: `
               const React = require('react');
               const Icon = (p) => React.createElement('svg', p);
-              module.exports = { ArrowUp: Icon, Maximize2: Icon, Mic: Icon, Scissors: Icon, Upload: Icon };
+              module.exports = { ArrowUp: Icon, Check: Icon, ChevronDown: Icon, Maximize2: Icon, Mic: Icon, Scissors: Icon, Upload: Icon };
             `,
             loader: 'js',
           };
@@ -414,7 +414,13 @@ test('ImageUpscaleConfigPanel has no prompt box, handles unavailable/stale state
     }));
   });
   await act(async () => {
-    setInputValue(rootEl.querySelector('[data-image-upscale-model-select="true"]'), 'upscaler-b');
+    rootEl.querySelector('[data-image-upscale-model-select="true"]').click();
+  });
+  const upscalerBOption = [...document.querySelectorAll('.wf-custom-select-dropdown [role="option"]')]
+    .find((el) => el.textContent.includes('Upscaler B'));
+  assert.ok(upscalerBOption, 'expected Upscaler B option in open CustomSelect dropdown');
+  await act(async () => {
+    upscalerBOption.click();
   });
   assert.equal(updates.at(-1).params.model, 'upscaler-b');
   assert.equal(updates.at(-1).params.resolution, '2K');

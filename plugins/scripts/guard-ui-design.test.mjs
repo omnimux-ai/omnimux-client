@@ -347,6 +347,41 @@ export function SafeComponent() {
       }
     })
 
+    it('画布 UI 文件拦截新增原生 <select>，但继续放行 <CustomSelect> 与既有 <button>', () => {
+      const canvasFile = 'plugins/omnimux-workflow/src/canvas/editor/components/VideoTools/Demo.tsx'
+      const denied = handle(JSON.stringify({
+        hook_event_name: 'PreToolUse',
+        tool_name: 'write',
+        tool_input: {
+          file_path: canvasFile,
+          content: 'export const Demo = () => <select><option value="1">One</option></select>',
+        },
+      })).hookSpecificOutput
+      assert.equal(denied.permissionDecision, 'deny')
+      assert.ok(denied.permissionReason.includes('UI01'))
+      assert.ok(denied.permissionReason.includes('CustomSelect'))
+
+      const allowedSelect = handle(JSON.stringify({
+        hook_event_name: 'PreToolUse',
+        tool_name: 'write',
+        tool_input: {
+          file_path: canvasFile,
+          content: 'export const Demo = () => <CustomSelect options={[]} />',
+        },
+      })).hookSpecificOutput
+      assert.equal(allowedSelect.permissionDecision, 'allow')
+
+      const allowedBtn = handle(JSON.stringify({
+        hook_event_name: 'PreToolUse',
+        tool_name: 'write',
+        tool_input: {
+          file_path: canvasFile,
+          content: 'export const Demo = () => <button type="button">OK</button>',
+        },
+      })).hookSpecificOutput
+      assert.equal(allowedBtn.permissionDecision, 'allow')
+    })
+
     it('非 edit/write 工具（如 bash）直接放行', () => {
       const payload = JSON.stringify({
         hook_event_name: 'PreToolUse',
