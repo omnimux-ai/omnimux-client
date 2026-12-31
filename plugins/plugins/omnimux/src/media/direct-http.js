@@ -22,6 +22,115 @@ export const DIRECT_MEDIA_GENERATE_ROUTE = '/omnimux/api/media/generate'
 export const DIRECT_MEDIA_REFERENCES_ROUTE = '/omnimux/api/media/references'
 export const DIRECT_MEDIA_FILE_ROUTE = '/omnimux/api/media/file'
 
+const DIRECT_LEGACY_ORIGIN_PATHNAMES = new Set([
+  DIRECT_MEDIA_FILE_ROUTE,
+  '/omnimux-viewer/asset',
+  '/omnimux-workflow/api/local-file',
+  '/api/local-file',
+])
+const DIRECT_LEGACY_ORIGIN_RE = /^(?:dsh-app:\/\/app|https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?)(?=\/)/i
+const DIRECT_CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/u
+
+/**
+ * Strip legacy desktop (`dsh-app://app`) or loopback origins only for the
+ * known direct-media relative routes, preserving all other URLs unchanged.
+ * @param {unknown} raw
+ */
+export function normalizeDirectReferenceUrl(raw) {
+  if (typeof raw !== 'string') return raw
+  const value = raw.trim()
+  if (!value || !DIRECT_LEGACY_ORIGIN_RE.test(value)) return raw
+  try {
+    const parsed = new URL(value)
+    if (parsed.username || parsed.password) return raw
+    const isDesktopApp = parsed.protocol === 'dsh-app:' && parsed.hostname.toLowerCase() === 'app' && !parsed.port
+    const isLoopback = (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+      && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname.toLowerCase())
+    if ((isDesktopApp || isLoopback) && DIRECT_LEGACY_ORIGIN_PATHNAMES.has(parsed.pathname)) {
+      return `${parsed.pathname}${parsed.search}`
+    }
+  } catch (err) {
+    console.debug?.('[direct-http] normalizeDirectReferenceUrl skipped malformed URL:', err?.message || err)
+  }
+  return raw
+}
+
+/**
+ * Normalize legacy desktop/loopback prefixes on reference entries at the HTTP ingress boundary.
+ * @param {unknown} references
+ */
+export function normalizeDirectReferences(references) {
+  if (!Array.isArray(references)) return references
+  return references.map((row) => {
+    if (!row || typeof row !== 'object') return row
+    const hasPathOrUrl = typeof row.pathOrUrl === 'string'
+    const hasUrl = typeof row.url === 'string'
+    if (!hasPathOrUrl && !hasUrl) return row
+    const nextPathOrUrl = hasPathOrUrl ? normalizeDirectReferenceUrl(row.pathOrUrl) : row.pathOrUrl
+    const nextUrl = hasUrl ? normalizeDirectReferenceUrl(row.url) : row.url
+    if (nextPathOrUrl === row.pathOrUrl && nextUrl === row.url) return row
+    return {
+      ...row,
+      ...(hasPathOrUrl ? { pathOrUrl: nextPathOrUrl } : {}),
+      ...(hasUrl ? { url: nextUrl } : {}),
+    }
+  })
+}
+
+/**
+ * Scope a Hub `mediaResolver` strictly to `hub-generation` managed references
+ * (`/omnimux/api/media/file?...`) so unverified HTTP direct-media requests cannot
+ * resolve other plugin scopes or virtual references.
+ * @param {object | (() => object | undefined)} mediaResolverOrGetter
+ */
+export function createScopedDirectMediaResolver(mediaResolverOrGetter) {
+  return {
+    async resolveReference(rawRef, _auth = {}, signal) {
+      if (typeof rawRef !== 'string') {
+        return { ok: false, reason: 'invalid-ref', message: 'direct media reference is invalid' }
+      }
+      const trimmed = rawRef.trim()
+      if (!trimmed || DIRECT_CONTROL_CHAR_RE.test(trimmed)) {
+        return { ok: false, reason: 'invalid-ref', message: 'direct media reference is invalid' }
+      }
+      if (!trimmed.startsWith(`${DIRECT_MEDIA_FILE_ROUTE}?`)) {
+        return {
+          ok: false,
+          reason: 'path-denied',
+          message: 'direct media route only accepts hub-generation managed media references',
+        }
+      }
+      const resolver = typeof mediaResolverOrGetter === 'function'
+        ? mediaResolverOrGetter()
+        : mediaResolverOrGetter
+      if (!resolver || typeof resolver.resolveReference !== 'function') {
+        return {
+          ok: false,
+          reason: 'needs-provider',
+          message: 'hub-generation mediaResolver is unavailable',
+        }
+      }
+      // Never forward unverified HTTP sessionId into the resolver.
+      const res = await resolver.resolveReference(trimmed, {}, signal)
+      if (!res?.ok) {
+        return res ?? {
+          ok: false,
+          reason: 'path-denied',
+          message: 'direct media reference could not be resolved',
+        }
+      }
+      if (res.scope !== 'hub-generation' || typeof res.path !== 'string' || !res.path) {
+        return {
+          ok: false,
+          reason: 'path-denied',
+          message: 'direct media route only accepts hub-generation managed media references',
+        }
+      }
+      return res
+    },
+  }
+}
+
 const MAX_REFERENCE_IMAGE_BYTES = 15 * 1024 * 1024
 const MAX_REFERENCE_BODY_BYTES = 24 * 1024 * 1024
 
@@ -641,7 +750,8 @@ export function registerDirectMediaRoutes(webServer, deps) {
           sound: typeof body.sound === 'boolean' ? body.sound : undefined,
           seed: body.seed,
           requireListed: plan.requireListed,
-          references: Array.isArray(body.references) ? body.references : undefined,
+          ...(deps?.mediaResolver ? { mediaResolver: deps.mediaResolver } : {}),
+          references: Array.isArray(body.references) ? normalizeDirectReferences(body.references) : undefined,
           taskId: recoveredHandle ? ledgerRecord.upstreamTaskId : normalizedTaskId,
           taskRef: recoveredHandle ? ledgerRecord.taskRef : normalizedTaskRef,
           requestKey: normalizedRequestKey,
@@ -673,7 +783,9 @@ export function registerDirectMediaRoutes(webServer, deps) {
         if (!targetRecord && normalizedRequestKey) {
           try {
             targetRecord = findMediaTaskByRequestKey(normalizedRequestKey, ledgerOpts)
-          } catch {}
+          } catch (ledgerErr) {
+            console.debug?.('[direct-http] findMediaTaskByRequestKey skipped:', ledgerErr?.message || ledgerErr)
+          }
         }
         if (targetRecord?.upstreamTaskId || targetRecord?.artifact?.sourceUrl) {
           try {
