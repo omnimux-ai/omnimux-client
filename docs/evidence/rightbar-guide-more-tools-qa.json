@@ -64,10 +64,18 @@
       "menuRect": { "left": 271, "right": 651, "top": 122, "bottom": 484, "width": 380 },
       "withinBounds": true,
       "result": "pass"
+    },
+    "automatedSlotWrapperDividerAndDegradedFallback": {
+      "runner": "runStyleDomProbe (headless Chromium)",
+      "slotItemWrappedDividerVisible": true,
+      "soloSlotItemDividerDisplay": "none",
+      "degradedAttributeFallbackStayedRightAnchored": true,
+      "result": "pass"
     }
   },
   "visualInspection": "All 5 screenshots (dark, opened, left-rail regression, light, narrow) inspected directly; opaque popover surfaces, clean dividers, aligned icons, zero bleed-through, zero cross-side mis-positioning.",
   "unverified": [
-    "Full packaged Electron desktop app runtime click-through against live DSH 0.4.0-rc.1 React portal rendering will be verified during post-merge Dev sync."
+    "Full packaged Electron desktop app runtime click-through against live DSH 0.4.0-rc.1 React portal rendering will be verified during post-merge Dev sync.",
+    "In automated Chromium probe (guide-more-menu.e2e.test.js), narrow width uses simulated 680px clamping inside a 1600x800 viewport; real 680x720 viewport resizing was verified in the ego-browser run above."
   ]
 }

@@ -118,6 +118,20 @@ export function resolveGuideToolIconSvg(kind, exploreItems) {
   return OFFICIAL_PANEL_ICON_SVG
 }
 
+function resolveGuideEntryKind(entryId, defs) {
+  let matched = ''
+  for (const def of defs) {
+    const candidate = typeof def?.kind === 'string' ? def.kind.trim() : ''
+    if (!candidate) continue
+    if (entryId === candidate || entryId.startsWith(`${candidate}:`)) {
+      if (candidate.length > matched.length) matched = candidate
+    }
+  }
+  if (matched) return matched
+  const lastColon = entryId.lastIndexOf(':')
+  return lastColon > 0 ? entryId.slice(0, lastColon) : entryId
+}
+
 /**
  * 动态汇总右侧栏「更多工具」菜单项：先列未固定的宿主引导卡片，再列已注册扩展页签。
  * @param {{
@@ -142,6 +156,16 @@ export function resolveGuideMoreTools({
   channel = activeChannel(),
 } = {}) {
   const resolvedExplore = resolveExploreItemsSafe(exploreItems)
+  let defs = NO_TABS
+  if (typeof sidebarRightTabs?.entries === 'function') {
+    try {
+      const raw = sidebarRightTabs.entries()
+      if (Array.isArray(raw)) defs = raw
+    } catch (error) {
+      console.debug('[omnimux-guide-more-menu] sidebarRightTabs.entries() failed', error)
+    }
+  }
+
   const unpinnedItems = []
   const seenKinds = new Set()
   const pinnedGuideKinds = new Set()
@@ -149,11 +173,12 @@ export function resolveGuideMoreTools({
   if (Array.isArray(entries)) {
     for (const entry of entries) {
       if (!entry || typeof entry.id !== 'string' || !entry.id.trim()) continue
-      const colonAt = entry.id.indexOf(':')
-      const kind = colonAt >= 0 ? entry.id.slice(0, colonAt) : entry.id
+      const kind = resolveGuideEntryKind(entry.id, defs)
       if (!kind) continue
       if (entry.pinned === false) {
         if (typeof entry.label !== 'string' || !entry.label.trim()) continue
+        const alpha = isAlphaKind(kind)
+        if (channel === 'production' && alpha) continue
         if (seenKinds.has(kind)) continue
         seenKinds.add(kind)
         unpinnedItems.push({
@@ -162,21 +187,11 @@ export function resolveGuideMoreTools({
           kind,
           label: entry.label,
           iconSvg: resolveGuideToolIconSvg(kind, resolvedExplore),
-          alpha: isAlphaKind(kind),
+          alpha,
         })
       } else {
         pinnedGuideKinds.add(kind)
       }
-    }
-  }
-
-  let defs = NO_TABS
-  if (typeof sidebarRightTabs?.entries === 'function') {
-    try {
-      const raw = sidebarRightTabs.entries()
-      if (Array.isArray(raw)) defs = raw
-    } catch (error) {
-      console.debug('[omnimux-guide-more-menu] sidebarRightTabs.entries() failed', error)
     }
   }
 
@@ -234,6 +249,8 @@ export function openGuideToolItem({ item, onDismiss, onOpen, sidebarRight, workb
     return false
   }
   if (sidebarRight && typeof sidebarRight.openTab === 'function') {
+    // sidebar.right.tab.guide.actions 为 root 作用域 slot，宿主不传当前引导 tab；
+    // 这里以 active() 为准（未聚焦分栏/浮窗中的引导页暂无法由该契约单独区分）。
     const activeTab = typeof sidebarRight.active === 'function' ? sidebarRight.active() : undefined
     const guideTabId = activeTab?.kind === 'guide' && typeof activeTab.id === 'string' && activeTab.id
       ? activeTab.id
@@ -252,6 +269,10 @@ export function openGuideToolItem({ item, onDismiss, onOpen, sidebarRight, workb
   return false
 }
 
+/**
+ * 行图标渲染：与 `explore-more-menu.jsx` 同一信任边界，图标取自受信内置常量或同源
+ * `registerExploreItem` 清单（14×14 纯矢量 SVG，无 Emoji）；行文案 `label` 一律作为纯文本交给 React。
+ */
 function guideToolIcon(iconSvg) {
   return (
     <span

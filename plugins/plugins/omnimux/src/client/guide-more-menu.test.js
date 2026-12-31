@@ -244,6 +244,40 @@ describe('动态汇聚扩展页签与过滤规则', () => {
       ])
       const prodItems = api.resolveGuideMoreTools({ sidebarRightTabs: fakeTabs, channel: 'production' })
       assert.deepEqual(normalizePlain(prodItems.map((i) => i.kind)), ['omnimux-clip:studio'])
+
+      const prodUnpinnedAlpha = api.resolveGuideMoreTools({
+        entries: [
+          { id: 'omnimux-avatar:studio:main', label: '数字形象', pinned: false },
+          { id: 'omnimux-clip:studio:main', label: '视频剪辑', pinned: false },
+        ],
+        sidebarRightTabs: fakeTabs,
+        channel: 'production',
+      })
+      assert.deepEqual(normalizePlain(prodUnpinnedAlpha.map((i) => i.kind)), ['omnimux-clip:studio'])
+    } finally {
+      dom.window.close()
+    }
+  })
+
+  it('带冒号的 namespaced kind 在 guide 条目（pinned / unpinned）中准确解析且不重复列出', () => {
+    const { dom, api } = loadBundle()
+    try {
+      const fakeTabs = createFakeTabsRegistry([
+        { id: 'omnimux-tab:omnimux-workflow:canvas', kind: 'omnimux-workflow:canvas', priority: 'extension', title: () => '创作画布' },
+        { id: 'omnimux-tab:omnimux-clip:studio', kind: 'omnimux-clip:studio', priority: 'extension', title: () => '视频剪辑' },
+      ])
+      const resolved = api.resolveGuideMoreTools({
+        entries: [
+          { id: 'omnimux-workflow:canvas:main', label: '创作画布', pinned: false },
+          { id: 'omnimux-clip:studio:main', label: '视频剪辑', pinned: true },
+        ],
+        sidebarRightTabs: fakeTabs,
+        channel: 'development',
+      })
+      assert.deepEqual(normalizePlain(resolved.map((i) => ({ source: i.source, kind: i.kind, label: i.label }))), [
+        { source: 'guide-unpinned', kind: 'omnimux-workflow:canvas', label: '创作画布' },
+      ])
+      assert.match(resolved.at(0).iconSvg, /rx="1"/, '必须命中创作画布专属图标而非截断后的通用图标')
     } finally {
       dom.window.close()
     }

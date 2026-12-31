@@ -182,7 +182,7 @@ test('真实 Chromium：暗色/亮色/窄屏下右侧栏「更多工具」原地
         if (rightRoot) { api.flushSync(() => { rightRoot.unmount() }); rightRoot = null }
         if (rightHost) { rightHost.remove(); rightHost = null }
       }
-      const openRight = (maxViewportWidth = window.innerWidth) => {
+      const openRight = (maxViewportWidth = window.innerWidth, includeOfficialTail = true) => {
         closeRight()
         const host = document.createElement('div')
         host.id = 'e2eRightMore'
@@ -196,36 +196,57 @@ test('真实 Chromium：暗色/亮色/窄屏下右侧栏「更多工具」原地
         const root = api.ReactDOMClient.createRoot(host)
         api.flushSync(() => {
           root.render(h(api.React.Fragment, null,
-            h(GuideContent, {
-              entries: [{ id: 'files:files', label: '工作区文件', pinned: true }],
-              onDismiss: () => { calls.push(['dismiss']); closeRight() },
-              onOpen: (id) => { calls.push(['onOpen', id]) },
-            }),
-            h(MenuItemButton, { onSelect: () => { closeRight() } }, '浏览更多插件'),
-            h(MenuItemButton, { onSelect: () => { closeRight() } }, '创建你的插件'),
+            // 对齐真实 DSH scoped-slots.tsx:1524：每个 list slot 注册项包裹在 display:contents 的 [data-slot-item] 内
+            h('div', { 'data-slot-item': '', style: { display: 'contents' } },
+              h(GuideContent, {
+                entries: [{ id: 'files:files', label: '工作区文件', pinned: true }],
+                onDismiss: () => { calls.push(['dismiss']); closeRight() },
+                onOpen: (id) => { calls.push(['onOpen', id]) },
+              }),
+            ),
+            includeOfficialTail
+              ? h('div', { 'data-slot-item': '', style: { display: 'contents' } },
+                h(MenuItemButton, { onSelect: () => { closeRight() } }, '浏览更多插件'),
+                h(MenuItemButton, { onSelect: () => { closeRight() } }, '创建你的插件'),
+              )
+              : null,
           ))
         })
         rightHost = host
         rightRoot = root
       }
 
-      // 1) Dark desktop
-      openRight()
+      // 1) Dark desktop (真实 [data-slot-item] 包裹下分隔线必须可见)
+      openRight(window.innerWidth, true)
       const rightDarkEl = document.getElementById('e2eRightMore')
       const darkRect = rightDarkEl.getBoundingClientRect()
       const darkStyle = getComputedStyle(rightDarkEl)
+      const dividerEl = rightDarkEl.querySelector('.omnimux-guide-more-divider')
       const darkState = {
         left: Math.round(darkRect.left),
         right: Math.round(darkRect.right),
         background: darkStyle.backgroundColor,
         backdropFilter: darkStyle.backdropFilter,
         shiftVar: rightDarkEl.style.getPropertyValue('--omnimux-more-menu-shift'),
-        hasDivider: Boolean(rightDarkEl.querySelector('.omnimux-guide-more-divider')),
+        hasDivider: Boolean(dividerEl),
+        dividerDisplay: dividerEl ? getComputedStyle(dividerEl).display : 'missing',
         extensionLabels: Array.from(rightDarkEl.querySelectorAll('[data-omnimux-guide-more-item]')).map((el) => el.textContent?.trim() || ''),
       }
 
+      // 1b) 无后续 slot-item 时分隔线必须自动隐藏
+      openRight(window.innerWidth, false)
+      const soloDividerEl = document.getElementById('e2eRightMore').querySelector('.omnimux-guide-more-divider')
+      const soloDividerDisplay = soloDividerEl ? getComputedStyle(soloDividerEl).display : 'missing'
+
+      // 1c) 退化场景：模拟宿主移除 data-match-anchor-width 与 data-anchor-align="end" 后仍靠内容标记免被拉到左侧轨
+      const degradedEl = document.getElementById('e2eRightMore')
+      degradedEl.removeAttribute('data-match-anchor-width')
+      degradedEl.setAttribute('data-anchor-align', 'start')
+      const degradedLeft = Math.round(degradedEl.getBoundingClientRect().left)
+      openRight(window.innerWidth, true)
+
       // 2) Click replace guide tab
-      const canvasBtn = rightDarkEl.querySelector('[data-omnimux-guide-more-item="omnimux-workflow:canvas"] [role="menuitem"]')
+      const canvasBtn = document.getElementById('e2eRightMore').querySelector('[data-omnimux-guide-more-item="omnimux-workflow:canvas"] [role="menuitem"]')
       canvasBtn.click()
       const clickState = {
         calls: calls.slice(),
@@ -245,7 +266,7 @@ test('真实 Chromium：暗色/亮色/窄屏下右侧栏「更多工具」原地
       }
       closeRight()
 
-      // 4) Narrow width clamp (680px)
+      // 4) Simulated narrow width clamp (680px; 真实 680x720 视口由 ego-browser 另行实测)
       document.documentElement.setAttribute('data-theme', 'dark')
       const narrowHost = document.createElement('div')
       narrowHost.id = 'e2eRightMoreNarrow'
@@ -291,6 +312,8 @@ test('真实 Chromium：暗色/亮色/窄屏下右侧栏「更多工具」原地
       return {
         done: true,
         darkState,
+        soloDividerDisplay,
+        degradedLeft,
         clickState,
         lightState,
         narrowState,
@@ -305,6 +328,9 @@ test('真实 Chromium：暗色/亮色/窄屏下右侧栏「更多工具」原地
   assert.equal(result.darkState.backdropFilter, 'none')
   assert.equal(result.darkState.shiftVar, '')
   assert.equal(result.darkState.hasDivider, true)
+  assert.notEqual(result.darkState.dividerDisplay, 'none', '真实 [data-slot-item] 后续存在官方项时分隔线必须可见')
+  assert.equal(result.soloDividerDisplay, 'none', '无后续非空 [data-slot-item] 时分隔线必须自动隐藏')
+  assert.ok(result.degradedLeft > 600, `宿主移除 align/match 属性后仍应靠内容标记保持右侧锚定，实际 left=${result.degradedLeft}`)
   assert.deepEqual(result.darkState.extensionLabels, ['创作画布', '视频剪辑', '团队笔记'])
 
   assert.deepEqual(result.clickState.calls, [

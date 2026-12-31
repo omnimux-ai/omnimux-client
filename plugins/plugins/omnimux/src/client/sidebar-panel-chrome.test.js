@@ -105,7 +105,8 @@ test('「更多」菜单去透明：覆盖该实例的材质变量并禁用毛�
   assert.match(PANEL_CHROME_CSS, /--dsw-menu-surface-fill: var\(--dsw-alias-bg-layer-2, var\(--dsw-alias-bg-base\)\)/)
   assert.match(PANEL_CHROME_CSS, /--dsw-menu-backdrop-filter: none/)
   assert.match(PANEL_CHROME_CSS, /translate: var\(--omnimux-more-menu-shift, 0\) var\(--omnimux-more-menu-shift-y, 0\)/)
-  assert.ok(PANEL_CHROME_CSS.includes(`${MORE_MENU_SELECTOR} {`))
+  assert.ok(PANEL_CHROME_CSS.includes(`${MORE_MENU_SELECTOR}:not(:has([${GUIDE_MORE_ITEM_ATTR}])) {`))
+  assert.ok(PANEL_CHROME_CSS.includes(`html[data-omnimux-nav-rail-active="1"] ${MORE_MENU_SELECTOR}:not(:has([${GUIDE_MORE_ITEM_ATTR}])) {`))
   assert.match(MORE_MENU_SELECTOR, /data-menu-material="translucent"/)
   assert.match(MORE_MENU_SELECTOR, /class\*="moreMenu"/)
 })
@@ -454,11 +455,18 @@ test('positionPanelMenu 定位左侧菜单锚点时忽略右侧栏引导页同�
 
 test('右侧栏「更多工具」菜单样式具备实体底与描边阴影，且不强制固定定位或位移', () => {
   const rules = cssRules(PANEL_CHROME_CSS).filter(
-    (rule) => /:is\(\[data-match-anchor-width\]|:has\(\[data-omnimux-guide-more-item\]\)/.test(rule.selector),
+    (rule) => !/:not\(:has\(\[data-omnimux-guide-more-item\]\)\)/.test(rule.selector)
+      && /:is\(\[data-match-anchor-width\]|:has\(\[data-omnimux-guide-more-item\]\)/.test(rule.selector),
   )
   assert.ok(rules.length > 0, '必须为右侧栏引导页菜单声明实体底样式')
   const rightRule = rules.find((rule) => /--dsw-menu-surface-fill/.test(rule.body))
   assert.ok(rightRule, '必须覆盖 --dsw-menu-surface-fill')
   assert.match(rightRule.body, /--dsw-menu-backdrop-filter:\s*none/)
   assert.doesNotMatch(rightRule.body, /position:\s*fixed|translate:|left:\s*calc/)
+
+  // 真实 DSH list slot 把每项包在 [data-slot-item]（display: contents）内，禁止使用会无条件隐藏分隔线的裸规则
+  const dividerRules = cssRules(PANEL_CHROME_CSS).filter((rule) => /omnimux-guide-more-divider/.test(rule.selector))
+  for (const rule of dividerRules) {
+    assert.doesNotMatch(rule.selector, /(^|,)\s*\.omnimux-guide-more-divider:last-child\s*(,|$)/)
+  }
 })
