@@ -513,12 +513,24 @@ export async function fetchSocialData(client, args, options = {}) {
     if (options.signal?.aborted || error?.name === 'AbortError' || error?.code === 'ABORT_ERR') {
       throw error
     }
-    const normalizedErr = error?.code === 'CHANNEL_UNAVAILABLE'
-      ? new OmnimuxError('CHANNEL_UNAVAILABLE', SOCIAL_DATA_CHANNEL_UNAVAILABLE_MESSAGE, {
-          status: error.status || 503,
-          retryable: true,
-        })
-      : error
+    let normalizedErr = error
+    if (error?.code === 'CHANNEL_UNAVAILABLE') {
+      normalizedErr = new OmnimuxError('CHANNEL_UNAVAILABLE', SOCIAL_DATA_CHANNEL_UNAVAILABLE_MESSAGE, {
+        status: error.status || 503,
+        retryable: true,
+      })
+    } else if (error?.status === 405) {
+      const remediation = `${platform}/${capability} (${model}) failed because the gateway route rejected the HTTP method (HTTP 405). Do not retry with modified queries or shell workarounds; report the server-side ${model} route method mismatch.`
+      const rawMsg = typeof error?.message === 'string' && error.message.trim()
+        ? error.message.trim()
+        : 'Method Not Allowed'
+      const msgBase = rawMsg.includes('405') ? rawMsg : `${rawMsg} (HTTP 405)`
+      normalizedErr = new OmnimuxError(error.code || 'omnimux-request-failed', `${msgBase}: ${remediation}`, {
+        status: 405,
+        retryable: false,
+        remediation,
+      })
+    }
     const canFallbackToResearch = RETRY_WITH_RESEARCH_CODES.has(normalizedErr?.code)
       && (platform === 'tiktok' || platform === 'instagram' || platform === 'x')
       && (capability === 'video' || capability === 'post' || capability === 'tweet')

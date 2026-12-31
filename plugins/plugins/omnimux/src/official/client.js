@@ -93,7 +93,17 @@ export function createOfficialClient(deps) {
       if (classification.kind === 'channel-unavailable') {
         throw new OmnimuxError(classification.code, classification.message, { status: response.status, retryable: classification.retryable })
       }
-      const message = pickErrorMessage(json) || `official request failed (HTTP ${response.status})`
+      const rawMessage = pickErrorMessage(json)
+      if (response.status === 405) {
+        const baseMessage = rawMessage || 'Method Not Allowed'
+        const message = baseMessage.includes('405') ? baseMessage : `${baseMessage} (HTTP 405)`
+        throw new OmnimuxError('omnimux-request-failed', message, {
+          status: 405,
+          retryable: false,
+          remediation: 'The server route rejected the HTTP method (HTTP 405). Do not retry with modified arguments or switch to shell commands; report this server route method mismatch.',
+        })
+      }
+      const message = rawMessage || `official request failed (HTTP ${response.status})`
       throw new OmnimuxError('omnimux-request-failed', message, { status: response.status })
     }
     return json
@@ -249,10 +259,16 @@ function pickErrorMessage(json) {
   if (!json || typeof json !== 'object') return ''
   const row = /** @type {Record<string, unknown>} */ (json)
   const data = row.data && typeof row.data === 'object' ? /** @type {Record<string, unknown>} */ (row.data) : {}
-  const errVal = row.error || row.message || data.error || data.message
-  if (errVal && typeof errVal === 'object') {
-    const errObj = /** @type {Record<string, unknown>} */ (errVal)
-    return String(errObj.message || errObj.code || errObj.type || JSON.stringify(errVal))
+  for (const errVal of [row.error, row.message, row.detail, data.error, data.message, data.detail]) {
+    if (!errVal || Array.isArray(errVal)) continue
+    if (typeof errVal === 'object') {
+      const errObj = /** @type {Record<string, unknown>} */ (errVal)
+      const nested = errObj.message || errObj.code || errObj.type
+      if (nested) return String(nested)
+      continue
+    }
+    const text = String(errVal).trim()
+    if (text) return text
   }
-  return String(errVal || '')
+  return ''
 }

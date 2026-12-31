@@ -250,4 +250,57 @@ describe('official client', () => {
     assert.equal(seenHeaders[0]['x-omnimux-client'], 'omnimux-hub')
     assert.ok(seenHeaders[0]['x-omnimux-client-version'])
   })
+
+  it('marks HTTP 405 responses non-retryable with HTTP 405 status, detail extraction, and remediation', async () => {
+    const envelopes = [
+      { error: { message: 'Method Not Allowed' } },
+      { message: 'Method Not Allowed' },
+      { detail: 'Method Not Allowed' },
+      { data: { detail: 'Method Not Allowed' } },
+      {},
+    ]
+    for (const payload of envelopes) {
+      const client = createOfficialClient({
+        siteBaseUrl: 'https://site.example',
+        apiBaseUrl: 'https://api.example',
+        resolveApiKey: () => 'fixture-key',
+        resolveAccess: async () => ({ token: '' }),
+        fetcher: async () => ({
+          ok: false,
+          status: 405,
+          json: async () => payload,
+        }),
+      })
+      await assert.rejects(
+        () => client.withSk('/v1/chat/completions', { method: 'POST', body: { model: 'x-search', keyword: 'sample' } }),
+        (error) => error instanceof OmnimuxError
+          && error.code === 'omnimux-request-failed'
+          && error.status === 405
+          && error.retryable === false
+          && error.message.includes('Method Not Allowed')
+          && error.message.includes('HTTP 405')
+          && typeof error.remediation === 'string'
+          && /HTTP 405/i.test(error.remediation)
+          && /do not retry/i.test(error.remediation),
+      )
+    }
+
+    const nestedDetailClient = createOfficialClient({
+      siteBaseUrl: 'https://site.example',
+      apiBaseUrl: 'https://api.example',
+      resolveApiKey: () => 'fixture-key',
+      resolveAccess: async () => ({ token: '' }),
+      fetcher: async () => ({
+        ok: false,
+        status: 422,
+        json: async () => ({ detail: { message: 'missing keyword parameter' } }),
+      }),
+    })
+    await assert.rejects(
+      () => nestedDetailClient.withSk('/v1/chat/completions', { method: 'POST', body: { model: 'x-search' } }),
+      (error) => error instanceof OmnimuxError
+        && error.status === 422
+        && error.message === 'missing keyword parameter',
+    )
+  })
 })
