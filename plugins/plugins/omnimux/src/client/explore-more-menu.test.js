@@ -320,16 +320,16 @@ describe('官方「更多」菜单内容', () => {
       menu.cleanup()
     }
 
-    // 动态注册的 Alpha 插件（如 omnimux-analytics）仍必须渲染行内 Alpha 标识与统一说明
+    // 动态注册的 Alpha 插件（如 omnimux-avatar）仍必须渲染行内 Alpha 标识与统一说明
     const { dom, api } = loadMenuBundle()
     try {
       const registry = installRuntimeRegistry(dom, api)
       const runtimeMenu = createMenuRenderer(dom, api, { onDismiss: () => {} })
       const unregister = registry.registerExploreItem({
-        id: 'analytics',
-        label: '数据分析',
+        id: 'avatar',
+        label: '虚拟角色',
         iconSvg: '<svg viewBox="0 0 16 16"></svg>',
-        tabId: 'omnimux-analytics:library',
+        tabId: 'omnimux-avatar:studio',
       })
       await runtimeMenu.render()
       const alphaBadges = runtimeMenu.container.querySelectorAll('.omnimux-explore-more-alpha')

@@ -102,6 +102,20 @@
   原断言以真实 `omnimux-analytics` 验证混合同步；改以合成 `omnimux-alpha-fixture` 验证 Dev 保留 Alpha、Prod 剔除 Alpha 且排除已退役 `~/.dsh`。
 - `plugins/scripts/sync-release-policy.test.mjs` :: `applies production policy to equivalent paths through both sync entrypoints`
   原断言以真实 `omnimux-analytics` 验证等价路径；改以合成 `omnimux-alpha-fixture` 继续覆盖两条同步入口的等价路径生产剔除校验。
+- `plugins/plugins/omnimux-market/src/tests/builtin-plugins.test.ts` :: `listInstalledProductPlugins reads Dev profiles/omnimux with development marker and surfaces Beta + Alpha plugins + versions`
+  原断言期望市场目录含 14 项（含 `omnimux-analytics`）；因 `omnimux-analytics` 晋级 `infrastructure` 并从市场目录隐藏，新断言期望 13 项且不含 `omnimux-analytics`。
+- `plugins/plugins/omnimux/src/client/explore-more-menu.test.js` :: `Alpha 内测项带行内标识，非 Alpha 项保持纯字符串文案（Issue #3823）`
+  原动态 Alpha 样本使用 `omnimux-analytics`；因 `omnimux-analytics` 晋级 `infrastructure`，改为使用仍在 Alpha 的 `omnimux-avatar` 继续完整验证行内标识与说明。
+- `plugins/plugins/omnimux/src/client/nav-rail.test.js` :: `固定「更多」菜单入口至左侧栏：条件显示分隔线、一键直达、互斥高亮、异步插件、渠道过滤与右键取消固定`
+  原固定 Alpha 样本使用 `analytics`；因 `omnimux-analytics` 移出 Alpha，改为使用仍在 Alpha 的 `avatar` 继续完整验证渠道过滤与持久化保留。
+- `plugins/plugins/omnimux/src/client/sidebar-coordinator-modules.test.js` :: `validates, deduplicates, filters by channel, and resets explore registry records`
+  原断言要求 `isAlphaEntry('omnimux-analytics') === true` 并以其测试开发/正式渠道过滤；现断言 `isAlphaEntry('omnimux-analytics') === false` 并改用 `omnimux-avatar` 测试 Alpha 渠道过滤。
+- `plugins/plugins/omnimux/src/client/sidebar-coordinator.test.js` :: `发布渠道过滤：开发版保留全部入口，正式版只过滤 Alpha 测试版`
+  原样本以 `analytics` 作为 Alpha 项；现改为以 `avatar` 验证 Alpha 过滤，并新增断言 `isAlphaExploreItem` 对 `analytics` 返回 `false`。
+- `plugins/plugins/omnimux/src/client/sidebar-coordinator.test.js` :: `正式版渠道：Alpha 行注册不创建元素、不进收敛集合，菜单只剩非 Alpha 项`
+  原样本 `alphaNames` 含 `analytics` 与 `avatar`；现仅保留仍在 Alpha 的 `avatar`。
+- `plugins/plugins/omnimux/src/client/sidebar-coordinator.test.js` :: `侧栏全局 seam 暴露 Alpha 判定与统一说明，供插件自注册菜单复用`
+  原断言期望 `isAlphaEntry('omnimux-analytics') === true`；现改为断言 `false` 并说明已晋级 `infrastructure`。
 
 ## 回归验证
 

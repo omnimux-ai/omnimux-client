@@ -102,7 +102,7 @@ describe('sidebar-coordinator split modules', () => {
   it('validates, deduplicates, filters by channel, and resets explore registry records', () => {
     assert.equal(registry.isAlphaEntry('omnimux-device'), false)
     assert.equal(registry.isAlphaEntry('omnimux-device-entry'), false)
-    assert.equal(registry.isAlphaEntry('omnimux-analytics'), true)
+    assert.equal(registry.isAlphaEntry('omnimux-analytics'), false)
     assert.equal(registry.isAlphaEntry('omnimux-avatar'), true)
     assert.equal(registry.isAlphaEntry(''), false)
     assert.equal(registry.isAlphaEntry(null), false)
@@ -140,10 +140,10 @@ describe('sidebar-coordinator split modules', () => {
     assert.equal(notifications, 2)
 
     const disposeAlpha = registry.registerExploreItemRecord({
-      id: 'analytics',
-      label: '数据分析',
+      id: 'avatar',
+      label: '虚拟角色',
       iconSvg: SAMPLE_ICON_SVG,
-      tabId: 'omnimux-analytics:library',
+      tabId: 'omnimux-avatar:studio',
     })
     assert.equal(notifications, 3)
 
@@ -153,12 +153,12 @@ describe('sidebar-coordinator split modules', () => {
     assert.equal(partnerItem?.label, 'Second Label')
     assert.equal(Object.hasOwn(partnerItem || {}, 'entryId'), false)
     assert.equal(devItems.some((item) => item.id === 'device'), false)
-    assert.equal(devItems.some((item) => item.id === 'analytics'), true)
+    assert.equal(devItems.some((item) => item.id === 'avatar'), true)
 
     registry.setReleaseChannelForTests('production')
     const prodItems = registry.resolveExploreMenuItemsFromRegistry()
     assert.equal(prodItems.some((item) => item.id === 'device'), false)
-    assert.equal(prodItems.some((item) => item.id === 'analytics'), false)
+    assert.equal(prodItems.some((item) => item.id === 'avatar'), false)
     assert.equal(prodItems.some((item) => item.id === 'partner-plugin'), true)
 
     disposeFirst()

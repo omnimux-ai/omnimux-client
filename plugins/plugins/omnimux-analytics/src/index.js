@@ -131,8 +131,18 @@ export function apply(ctx, config) {
     ctx.effect?.(() => () => localRollup.dispose(), 'omnimux-analytics: dispose local rollup')
   }
 
+  let queueDisposed = false
+  /** @type {Array<{ name: string, data: Record<string, unknown> }>} */
+  const preReadyBuffer = []
+
   const recordCloud = (event) => {
-    if (!queue || !privacyToggle.isCloudEnabled()) return false
+    if (!queue || queueDisposed) return false
+    if (!privacyToggle.isReady()) {
+      if (preReadyBuffer.length >= cfg.maxQueue) preReadyBuffer.shift()
+      preReadyBuffer.push(event)
+      return true
+    }
+    if (!privacyToggle.isCloudEnabled()) return false
     queue.push(event)
     return true
   }
@@ -144,7 +154,6 @@ export function apply(ctx, config) {
 
   // 1. Cloud Umami queue (only constructed when endpoint/websiteId enabled and not env-disabled)
   if (cfg.enabled) {
-    let queueDisposed = false
     queue = createEventQueue({
       umamiUrl: cfg.umamiUrl,
       websiteId: cfg.websiteId,
@@ -163,12 +172,22 @@ export function apply(ctx, config) {
       emitLoad()
     } else {
       void privacyToggle.ready.then((enabled) => {
-        if (enabled) emitLoad()
+        if (queueDisposed || !enabled) {
+          preReadyBuffer.length = 0
+          return
+        }
+        emitLoad()
+        const buffered = preReadyBuffer.splice(0, preReadyBuffer.length)
+        for (const event of buffered) {
+          if (queueDisposed || !privacyToggle.isCloudEnabled()) break
+          queue?.push(event)
+        }
       })
     }
 
     ctx.effect?.(() => () => {
       queueDisposed = true
+      preReadyBuffer.length = 0
       queue?.dispose()
     }, 'omnimux-analytics: dispose event queue')
   }
