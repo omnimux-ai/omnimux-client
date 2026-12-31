@@ -382,7 +382,13 @@ it('reconfirming a visible growth review leaves the full quota for actual switch
   })
   t.after(() => handle.dispose())
   assert.equal((await open()).code, 'already-active')
+  const silent = bus.attachWindow({ isAuthenticated: () => true, send: () => true })
+  t.after(() => silent.dispose())
+  assert.deepEqual(await bus.refreshViewports(sessionId), [], 'a silent peer still blocks unique targeting')
+  assert.equal((await open()).code, 'already-active', 'one verified foreground receipt confirms presence')
   pageId = 'publish'
+  assert.equal((await open()).code, 'quota-exceeded', 'a silent peer cannot confirm a stale page')
+  silent.dispose()
   assert.equal((await open()).code, 'quota-exceeded', 'a stale analytics heartbeat must not confirm the page')
   handle.dispose()
   assert.equal((await open()).code, 'quota-exceeded')
