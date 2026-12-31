@@ -168,11 +168,10 @@ describe('VideoSlowmoCompareConfigPanel', () => {
     assert.equal(originSrc.includes('registerOriginConfigPanel('), true);
     assert.equal(originSrc.includes('VIDEO_COMPARE_ORIGIN'), true);
     assert.equal(/<select\b/.test(panelSrc), false);
-    assert.equal(cssSrc.includes('.wf-vcompare-dialog'), true, 'preserve dual compare modal CSS until PR 2-5');
 
     const start = cssSrc.indexOf('/* 单视频慢放对比底部配置面板 (VideoSlowmoCompareConfigPanel) */');
     assert.ok(start >= 0, 'missing VideoSlowmoCompareConfigPanel CSS section');
-    const end = cssSrc.indexOf('/* ==================== 多图合成配乐视频弹窗', start);
+    const end = cssSrc.indexOf('/* 双视频分屏对比底部配置面板', start);
     const slice = cssSrc.slice(start, end > start ? end : start + 4500);
     assert.doesNotMatch(slice, /--omnimux-accent-soft|--omnimux-accent-text/);
     assert.doesNotMatch(slice, /#[0-9a-fA-F]{3,8}\b/);

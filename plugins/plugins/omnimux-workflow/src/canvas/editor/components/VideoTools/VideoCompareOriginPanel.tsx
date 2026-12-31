@@ -1,6 +1,7 @@
 /**
  * VideoCompareOriginPanel — originPanelRegistry dispatcher for `video_compare`
- * nodes, routing `reveal_slowmo` drafts to `VideoSlowmoCompareConfigPanel`.
+ * nodes, routing dual `compare` drafts to `VideoCompareConfigPanel` and
+ * `reveal_slowmo` drafts to `VideoSlowmoCompareConfigPanel`.
  */
 
 import React from 'react';
@@ -11,6 +12,7 @@ import {
 } from '../MaterialNode/ConfigPanel/originPanelRegistry';
 import { isDerivedTaskActive } from '../../utils/derivedTaskActivity.ts';
 import { VIDEO_COMPARE_ORIGIN } from '../../utils/planVideoCompareDownstream.ts';
+import { VideoCompareConfigPanel } from './VideoCompareConfigPanel';
 import { VideoSlowmoCompareConfigPanel } from './VideoSlowmoCompareConfigPanel';
 
 const VideoCompareOriginPanel: React.FC<OriginConfigPanelProps> = ({
@@ -37,7 +39,14 @@ const VideoCompareOriginPanel: React.FC<OriginConfigPanelProps> = ({
       />
     );
   }
-  return null;
+  return (
+    <VideoCompareConfigPanel
+      nodeData={nodeData}
+      busy={busy}
+      onUpdateNodeData={onUpdateNodeData}
+      onRun={() => { onTriggerDerivedAction?.(); }}
+    />
+  );
 };
 
 registerOriginConfigPanel({
