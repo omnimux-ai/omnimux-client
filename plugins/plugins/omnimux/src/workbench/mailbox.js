@@ -127,12 +127,12 @@ export function createWorkbenchMailbox(options = {}) {
       }
       const timer = setTimeout(finish, timeout)
       signal?.addEventListener('abort', finish, { once: true })
-      pendingRpcs.set(requestId, { timer, finish, visibleSession: sessionId, resolve })
+      pendingRpcs.set(requestId, { timer, finish, visibleSession: sessionId, windows: new Set(windows), expiresAt, resolve })
       for (const window of windows) window.send('omnimux:workbench:review-visible', { requestId, expiresAt })
     })
   }
 
-  function handleRpcAck(ackBody) {
+  function handleRpcAck(ackBody, sender) {
     const val = validateRpcAck(ackBody)
     if (!val.valid) return { ok: false, error: val.error }
     const pending = pendingRpcs.get(ackBody.requestId)
@@ -141,6 +141,11 @@ export function createWorkbenchMailbox(options = {}) {
     }
     if (pending.visibleSession) {
       // Other visible windows may still reply until this short query expires.
+      if (!pending.windows.has(sender) || !sender.isAlive() || Date.now() >= pending.expiresAt) return { ok: true }
+      const current = sender.getViewport()
+      if (!Number.isFinite(ackBody.capturedAt) || current?.sessionId !== pending.visibleSession) return { ok: true }
+      if (current.capturedAt > ackBody.capturedAt && (!current.surface?.panelOpen ||
+          !isSocialAnalyticsView(current.surface.tabId, current.view))) return { ok: true }
       if (ackBody.ok && ackBody.applied && ackBody.code === 'already-active'
           && ackBody.sessionId === pending.visibleSession) pending.resolve(true)
       return { ok: true }

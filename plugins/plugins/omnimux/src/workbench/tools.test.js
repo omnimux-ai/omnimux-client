@@ -375,9 +375,9 @@ it('reconfirming a visible growth review leaves the full quota for actual switch
   async function connectWindow(readContext, consumeClipTurnFreeze) {
     const peer = createEventsClient({
       getWorkbench: () => ({ getUiContext: readContext, consumeClipTurnFreeze }),
-      fetch: async (url, { body }) => {
-        if (url.endsWith('/rpc/ack')) return mailbox.handleRpcAck(JSON.parse(body))
-        const req = { headers: { 'x-omnimux-window-proof': handle.proof } }
+      fetch: async (url, { body, headers }) => {
+        const req = { headers }
+        if (url.endsWith('/rpc/ack')) return mailbox.handleRpcAck(JSON.parse(body), bus.authorizeWindow(req))
         return { ok: await bus.updateWindowViewport(req, JSON.parse(body), () => true) }
       },
     })

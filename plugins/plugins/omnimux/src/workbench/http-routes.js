@@ -67,7 +67,7 @@ export function registerWorkbenchHttpRoutes(webServer, deps) {
         return
       }
 
-      const result = mailbox.handleRpcAck(body)
+      const result = mailbox.handleRpcAck(body, deps.hubEvents?.authorizeWindow?.(req))
       sendJson(res, result.ok ? 200 : 400, result)
     },
   }))

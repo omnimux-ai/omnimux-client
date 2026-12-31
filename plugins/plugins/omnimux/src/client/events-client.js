@@ -253,7 +253,9 @@ export function createEventsClient(options = {}) {
       const sessionId = wb?.getCurrentSessionId?.() || wb?.getUiContext?.()?.sessionId
       if (!sessionId || !readSocialAnalyticsView(wb, sessionId)) return
       const signal = reviewConnection.signal
-      return postJson(rpcAckUrl, { requestId, sessionId, ok: true, applied: true, code: 'already-active' })
+      const capturedAt = Math.max(Date.now(), lastViewportCaptureAt + 1)
+      lastViewportCaptureAt = capturedAt
+      return postJson(rpcAckUrl, { requestId, sessionId, capturedAt, ok: true, applied: true, code: 'already-active' }, windowIdentity.proof)
         .catch(error => {
           if (!signal.aborted) console.error('[EventsClient] review visibility acknowledgement failed:', error)
         })
