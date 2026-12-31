@@ -8,10 +8,13 @@ import { CardGrid, EmptyState, MediaCard } from 'dsh-ui-kit'
  * 展示 → 点一下设封面」，不引入新的取数通路。
  */
 
+/** 双视口首屏卡片统一固定 4:3 比例，内部图片按各自原比例缩放居中，避免竖图拉高整行。 */
+export const SHOT_CARD_ASPECT_RATIO = '4:3'
+
 /** 展示顺序与文件名里的视口标识一一对应。 */
 export const SHOT_VIEWPORTS = Object.freeze([
-  Object.freeze({ kind: 'desktop', labelKey: 'add.shots.desktop', sizeKey: 'add.shots.desktopSize', aspectRatio: '16:9' }),
-  Object.freeze({ kind: 'mobile', labelKey: 'add.shots.mobile', sizeKey: 'add.shots.mobileSize', aspectRatio: '9:16' }),
+  Object.freeze({ kind: 'desktop', labelKey: 'add.shots.desktop', sizeKey: 'add.shots.desktopSize', aspectRatio: SHOT_CARD_ASPECT_RATIO }),
+  Object.freeze({ kind: 'mobile', labelKey: 'add.shots.mobile', sizeKey: 'add.shots.mobileSize', aspectRatio: SHOT_CARD_ASPECT_RATIO }),
 ])
 
 /**
@@ -86,12 +89,22 @@ export function ScreenshotPreview(props) {
           )
         }
         const isCover = Boolean(coverId) && coverId === hit.file.id
+        const coverSrc = srcOf(hit.file)
         return (
           <div className="omnimux-products-shot-cell" key={viewport.kind}>
             <MediaCard
               className="omnimux-products-shot-card"
               aspectRatio={viewport.aspectRatio}
-              coverUrl={srcOf(hit.file)}
+              coverNode={coverSrc ? (
+                <div className="omnimux-products-shot-stage">
+                  <img
+                    className="omnimux-products-shot-img"
+                    src={coverSrc}
+                    alt=""
+                    loading="lazy"
+                  />
+                </div>
+              ) : undefined}
               title={t(viewport.labelKey)}
               subtitle={t(viewport.sizeKey)}
               selected={isCover}
