@@ -92,6 +92,14 @@
 - 撤回后失败：在修复前运行该用例，`PiEngine.dispose()` 仅遍历空的 `this.sessions`，断言报错 `AssertionError [ERR_ASSERTION]: PiEngine.listModels() must settle promptly after dispose() (true !== undefined)`。
 - 恢复后通过：在 `PiEngine` 中维护 `this.probeCleanups` 登记探测中断回调（中止等待中的 spawn 与 `pending` 请求并终止子进程）、在 `finally` 移除并在 `dispose()` 执行后，中止结算与子进程退出断言全部通过。
 
+### 用例 5：ZCode 重复权限广播在首次应答后延迟到达时不重复弹窗
+
+- 输入范围：ZCode 会话先发出 `requestId: 'zc-late-dup-req-1'` 的权限请求帧，等宿主完成首次审批并回写结果后，再以相同 `requestId` 发送第二个延迟重复帧，随后在同一会话发出新的不同 `requestId: 'zc-dup-req-1'` 权限请求。
+- 性质：延迟到达的同 `requestId` 重复帧必须直接复用该会话已记录的首次决定而不再次向 `s.queue` 推送审批工具调用；不同 `requestId` 仍须正常弹出一次审批并完成应答。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/local-agents/phase2-drivers.test.js`
+- 撤回后失败：在修复前运行该用例，`settlePermission` 结算后即刻删除 `pendingPermissions` 键导致延迟重复帧被当作新请求入队，断言报错 `AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: actual 'tool-calls' !== expected 'stop'`。
+- 恢复后通过：在 `ZcodeEngine` 每个会话句柄中维护 FIFO 上限 256 的 `settledPermissions` 映射，`onRequest` 命中时直接返回原决策，并在会话关闭或进程退出时随 `this.sessions` 清理后，连续 5 次运行与全量测试全部通过。
+
 ## 旧标准变更
 
 - `plugins/plugins/omnimux-bots/src/client/create-bot-1to1-align.e2e.test.js` :: `AgentBrandIcon renders cohesive monochrome SVG marks for cloud and all 29 built-in engines with profile badge and custom fallback`

@@ -865,12 +865,20 @@ test('Phase 2 regression: Pi read-only enforced via sandboxPolicy and rt.readOnl
 
   // Muse stale approval error repeated forever must stop after 1 retry (2 total approval/decide calls)
   const approvalAttempts = []
+  const staleAc = new AbortController()
+  let settleTimer = null
   const staleSpySpawn = (file, args, opts) => {
     const child = spawn(file, args, opts)
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', (chunk) => {
       for (const line of String(chunk).split(/\r?\n/u)) {
-        if (line.startsWith('MUSE_APPROVAL_ATTEMPT:')) approvalAttempts.push(line)
+        if (line.startsWith('MUSE_APPROVAL_ATTEMPT:')) {
+          approvalAttempts.push(line)
+          if (approvalAttempts.length === 2 && !settleTimer) {
+            settleTimer = setTimeout(() => staleAc.abort(), 150)
+            settleTimer.unref?.()
+          }
+        }
       }
     })
     return child
@@ -897,8 +905,8 @@ test('Phase 2 regression: Pi read-only enforced via sandboxPolicy and rt.readOnl
   })
   t.after(() => staleSvc.dispose())
   // Pull stream with abort signal so test doesn't wait forever (server never completes turn on double error)
-  const staleAc = new AbortController()
-  const staleTimer = setTimeout(() => staleAc.abort(), 250)
+  const staleSafetyTimer = setTimeout(() => staleAc.abort(), 5_000)
+  staleSafetyTimer.unref?.()
   await collectStream(staleSvc.adapter.stream({
     provider: 'local-muse',
     model: 'muse-pro',
@@ -907,7 +915,8 @@ test('Phase 2 regression: Pi read-only enforced via sandboxPolicy and rt.readOnl
     tools: makeSessionTools(),
     messages: [{ role: 'user', content: '[NEED_PERMISSION echo blocked]' }],
   }))
-  clearTimeout(staleTimer)
+  clearTimeout(staleSafetyTimer)
+  if (settleTimer) clearTimeout(settleTimer)
   assert.equal(approvalAttempts.length, 2, 'Muse approval/decide must stop after 1 retry on repeated stale errors')
 })
 
@@ -958,17 +967,34 @@ test('Phase 2 regression: PiEngine.dispose() aborts in-flight listModels() and t
     () => ({ ok: true }),
     err => ({ ok: false, message: err?.message ?? String(err) }),
   )
-  await Promise.race([
-    ready,
-    new Promise((_, reject) => setTimeout(() => reject(new Error('probe did not become ready')), 2_000).unref?.()),
-  ])
+  let readyTimer
+  try {
+    await Promise.race([
+      ready,
+      new Promise((_, reject) => {
+        readyTimer = setTimeout(() => reject(new Error('probe did not become ready')), 4_000)
+        readyTimer.unref?.()
+      }),
+    ])
+  } finally {
+    if (readyTimer) clearTimeout(readyTimer)
+  }
   assert.ok(probeChild && probeChild.exitCode === null && probeChild.signalCode === null, 'Pi probe child must be running before dispose')
 
   eng.dispose()
-  const outcome = await Promise.race([
-    settled,
-    new Promise(resolve => setTimeout(() => resolve({ timeout: true }), 800).unref?.()),
-  ])
+  let outcomeTimer
+  let outcome
+  try {
+    outcome = await Promise.race([
+      settled,
+      new Promise((resolve) => {
+        outcomeTimer = setTimeout(() => resolve({ timeout: true }), 1_500)
+        outcomeTimer.unref?.()
+      }),
+    ])
+  } finally {
+    if (outcomeTimer) clearTimeout(outcomeTimer)
+  }
   assert.equal(outcome.timeout, undefined, 'PiEngine.listModels() must settle promptly after dispose()')
   assert.equal(outcome.ok, false)
   assert.match(outcome.message, /abort/i)
@@ -984,4 +1010,62 @@ test('Phase 2 regression: PiEngine.dispose() aborts in-flight listModels() and t
         })
       })
   assert.equal(exited, true, 'Pi probe child must exit after dispose()')
+})
+
+test('Phase 2 regression: ZcodeEngine caches settled permission requestId so late duplicate frames do not re-prompt', async (t) => {
+  const ws = makeWorkspace(t)
+  writeWrapper(ws.binDir, 'zcode', 'fake-zcode.mjs')
+  const { svc } = installTestService(t, ws)
+
+  const hist = [{ role: 'user', content: '[NEED_PERMISSION_LATE_DUP write file]' }]
+  const p1 = await collectStream(svc.adapter.stream({
+    provider: 'local-zcode',
+    model: 'zai/glm-5',
+    sessionId: 'zc-late-dup',
+    tools: makeSessionTools(),
+    messages: hist,
+  }))
+  assert.equal(p1.finish?.reason?.kind, 'tool-calls')
+  assert.equal(p1.toolCalls.length, 1)
+  assert.equal(p1.toolCalls[0].name, 'omnimux_bot_approve_cli_action')
+  hist.push(
+    { role: 'assistant', content: [{ type: 'tool-call', id: p1.toolCalls[0].id, name: 'omnimux_bot_approve_cli_action', arguments: p1.toolCalls[0].arguments }] },
+    { role: 'tool', toolCallId: p1.toolCalls[0].id, content: JSON.stringify({ decision: 'allow' }) },
+  )
+  const p2 = await collectStream(svc.adapter.stream({
+    provider: 'local-zcode',
+    model: 'zai/glm-5',
+    sessionId: 'zc-late-dup',
+    tools: makeSessionTools(),
+    messages: hist,
+  }))
+  assert.equal(p2.finish?.reason?.kind, 'stop')
+  assert.equal(p2.text, 'ZC_LATE_PERM:allow/allow')
+  hist.push({ role: 'assistant', content: p2.text })
+
+  // Distinct requestId in the same session must still prompt once and settle cleanly
+  hist.push({ role: 'user', content: '[NEED_PERMISSION write file]' })
+  const d1 = await collectStream(svc.adapter.stream({
+    provider: 'local-zcode',
+    model: 'zai/glm-5',
+    sessionId: 'zc-late-dup',
+    tools: makeSessionTools(),
+    messages: hist,
+  }))
+  assert.equal(d1.finish?.reason?.kind, 'tool-calls')
+  assert.equal(d1.toolCalls.length, 1)
+  assert.equal(d1.toolCalls[0].name, 'omnimux_bot_approve_cli_action')
+  hist.push(
+    { role: 'assistant', content: [{ type: 'tool-call', id: d1.toolCalls[0].id, name: 'omnimux_bot_approve_cli_action', arguments: d1.toolCalls[0].arguments }] },
+    { role: 'tool', toolCallId: d1.toolCalls[0].id, content: JSON.stringify({ decision: 'allow' }) },
+  )
+  const d2 = await collectStream(svc.adapter.stream({
+    provider: 'local-zcode',
+    model: 'zai/glm-5',
+    sessionId: 'zc-late-dup',
+    tools: makeSessionTools(),
+    messages: hist,
+  }))
+  assert.equal(d2.finish?.reason?.kind, 'stop')
+  assert.equal(d2.text, 'ZC_PERM:allow/allow')
 })

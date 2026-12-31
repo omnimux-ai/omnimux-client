@@ -237,6 +237,30 @@ async function handleLine(line) {
       return
     }
 
+    if (text.includes('[NEED_PERMISSION_LATE_DUP')) {
+      const r1 = await requestHost('interaction/requestPermission', {
+        sessionId: sid,
+        requestId: 'zc-late-dup-req-1',
+        title: 'Modify file',
+        options: [
+          { id: 'allow_once', label: 'Allow once', kind: 'allow_once', response: { decision: 'allow', scope: 'once' } },
+          { id: 'deny', label: 'Deny', kind: 'reject_once', response: { decision: 'deny', reason: 'user-denied' } },
+        ],
+      }, 'zc-late-frame-1')
+      const r2 = await requestHost('interaction/requestPermission', {
+        sessionId: sid,
+        requestId: 'zc-late-dup-req-1',
+        title: 'Modify file',
+        options: [
+          { id: 'allow_once', label: 'Allow once', kind: 'allow_once', response: { decision: 'allow', scope: 'once' } },
+          { id: 'deny', label: 'Deny', kind: 'reject_once', response: { decision: 'deny', reason: 'user-denied' } },
+        ],
+      }, 'zc-late-frame-2')
+      notify('session/event', { sessionId: sid, event: { type: 'model.streaming', payload: { kind: 'text_delta', delta: `ZC_LATE_PERM:${r1?.decision}/${r2?.decision}` } } })
+      notify('session/event', { sessionId: sid, event: { type: 'turn.completed', payload: { turnId: tid, resultType: 'success' } } })
+      return
+    }
+
     if (text.includes('[NEED_PERMISSION')) {
       const p1 = requestHost('interaction/requestPermission', {
         sessionId: sid,

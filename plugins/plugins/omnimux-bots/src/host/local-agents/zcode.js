@@ -16,6 +16,7 @@ import { LOCAL_TEAM_TOOL_RE, MCP_SERVER_NAME, isMetaToolCall, sortEfforts } from
 const INIT_TIMEOUT_MS = 30_000
 const START_TIMEOUT_MS = 30_000
 const CONTROL_TIMEOUT_MS = 15_000
+const MAX_SETTLED_PERMISSIONS = 256
 
 const ZCODE_SAFE_ENV_KEYS = new Set([
   'ZCODE_STORAGE_DIR',
@@ -219,6 +220,14 @@ export class ZcodeEngine {
     if (!entry || entry.settled) return
     entry.settled = true
     this.pendingPermissions.delete(requestId)
+    const settledMap = entry.session?.settledPermissions
+    if (settledMap) {
+      settledMap.set(requestId, replyObj)
+      if (settledMap.size > MAX_SETTLED_PERMISSIONS) {
+        const oldest = settledMap.keys().next().value
+        settledMap.delete(oldest)
+      }
+    }
     for (const resolveFn of entry.resolvers) resolveFn(replyObj)
   }
 
@@ -258,6 +267,9 @@ export class ZcodeEngine {
         existing.resolvers.push(resolveDup)
       })
     }
+    if (s.settledPermissions.has(requestId)) {
+      return s.settledPermissions.get(requestId)
+    }
 
     const rawOptions = Array.isArray(params.options) && params.options.length > 0
       ? params.options
@@ -275,6 +287,7 @@ export class ZcodeEngine {
     const entry = {
       resolvers: [],
       settled: false,
+      session: s,
     }
     this.pendingPermissions.set(requestId, entry)
 
@@ -562,6 +575,7 @@ export class ZcodeEngine {
         compacting: false,
         sawCompactionEvent: false,
         cancelledTurnIds: new Set(),
+        settledPermissions: new Map(),
         settleCancel,
         queue,
         send: async (text, images = [], { model: turnModel, effort: turnEffort, onBeforeSend } = {}) => {
