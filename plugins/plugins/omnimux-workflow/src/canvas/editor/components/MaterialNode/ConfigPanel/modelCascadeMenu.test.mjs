@@ -220,7 +220,7 @@ test('channel rows render media-capability chips from group or model operations'
   assert.match(cascadeSrc, /groupMediaChipText\(capability\)/);
 });
 test('channel rows keep name and metadata on separate lines', () => {
-  assert.match(cascadeSrc, /formatChannelGroupLabel\(group\.label\)/);
+  assert.match(cascadeSrc, /formatChannelGroupLabel\(group\.label(?:,\s*modelContext)?\)/);
   assert.match(cascadeSrc, /wf-cascade-channel-row__title/);
   assert.match(cascadeSrc, /wf-cascade-channel-row__meta/);
   assert.match(cascadeSrc, /wf-cascade-channel-row__price/);

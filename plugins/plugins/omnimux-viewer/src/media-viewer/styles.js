@@ -1932,6 +1932,7 @@ button.omx-slot-add:hover,
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 9px 10px;
   border-radius: 10px;
   cursor: pointer;
@@ -1940,6 +1941,10 @@ button.omx-slot-add:hover,
   transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
               border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
   box-sizing: border-box;
+}
+
+.omx-version-row > svg {
+  flex-shrink: 0;
 }
 
 .omx-version-row:hover {
@@ -1953,20 +1958,33 @@ button.omx-slot-add:hover,
 
 .omx-version-info {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
 }
 
 .omx-version-name {
+  font-size: 13px;
   font-weight: 600;
+  line-height: 1.35;
   color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
+.omx-version-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .omx-version-pts {
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .omx-version-badge {

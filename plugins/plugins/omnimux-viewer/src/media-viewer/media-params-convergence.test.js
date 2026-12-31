@@ -456,7 +456,15 @@ test('sound-tiered video pricing survives parseCatalogToCascade -> estimateMedia
     assert.equal(readCardDesc(), '720p–1080p / 4–10s / 有声');
     const silentRow = [...document.querySelectorAll('.omx-version-row')].find((el) => el.textContent.includes('静音经济档'));
     assert.ok(silentRow, '必须渲染静音经济档线路');
-    assert.equal(silentRow.querySelector('.omx-version-tag')?.textContent, '官方原生专线 / 按秒计费');
+    const infoEl = silentRow.querySelector('.omx-version-info');
+    assert.equal(infoEl?.children[0]?.className, 'omx-version-name');
+    assert.equal(infoEl?.children[1]?.className, 'omx-version-meta');
+    assert.deepEqual(
+      [...infoEl.children[1].children].map((el) => el.className),
+      ['omx-version-pts', 'omx-version-tag', 'omx-version-tag'],
+    );
+    assert.equal(infoEl.children[1].children[1]?.textContent, '按秒计费');
+    assert.equal(infoEl.children[1].children[2]?.textContent, '官方原生专线 / 按秒计费');
     await act(async () => silentRow.click());
     await act(async () => document.querySelector('#modelCascadeTriggerBtn').click());
     assert.equal(readCardDesc(), '480p / 5–12s');

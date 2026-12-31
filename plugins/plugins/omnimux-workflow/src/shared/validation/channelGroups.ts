@@ -25,6 +25,7 @@ import {
   BYOK_DEFAULT_BADGE,
   BYOK_PROVIDER_DISPLAY_MAP,
   formatBillingLabel,
+  formatChannelGroupDisplayLabel,
   formatPointsLabel,
   formatPriceChip,
   formatPriceLabel,
@@ -32,6 +33,7 @@ import {
 export {
   BYOK_PROVIDER_DISPLAY_MAP,
   formatBillingLabel,
+  formatChannelGroupDisplayLabel,
   formatPointsLabel,
   formatPriceChip,
   formatPriceLabel,
@@ -60,6 +62,7 @@ import type {
 export interface ChannelGroupItem {
   id: string;
   label: string;
+  fullLabel?: string;
   badge?: string;
   /** 渠道分类：官方专线 vs 自备渠道 */
   category?: 'official' | 'byok';
@@ -214,20 +217,11 @@ export function rowChannelGroups(
  * trailing parenthetical descriptions. The full upstream label remains
  * available through the row's title/aria surface.
  */
-export function formatChannelGroupLabel(label?: string | null): string {
-  const text = typeof label === 'string' ? label.trim() : '';
-  if (!text) return '';
-  let compact = text;
-  let previous = '';
-  while (compact !== previous) {
-    previous = compact;
-    compact = compact.replace(/\s*[（(]([^（）()]*)[）)]\s*$/u, (whole, inner: string) => {
-      // Preserve short, meaningful qualifiers (e.g. "Claude Max（仅限CC）").
-      if (inner.trim().length <= 5) return whole;
-      return '';
-    }).trim();
-  }
-  return compact || text;
+export function formatChannelGroupLabel(
+  label?: string | null,
+  modelContext?: { modelId?: string | null; modelName?: string | null },
+): string {
+  return formatChannelGroupDisplayLabel(label, modelContext);
 }
 
 export interface RuntimeByokChannelSettings {

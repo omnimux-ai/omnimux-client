@@ -1,4 +1,4 @@
-// Generated from @omnimux/client-shared; source-sha256: 85cef9a5710baaafec89e88664a79cdbdc5ea670d98bbe4b895de278d0e7c8bb
+// Generated from @omnimux/client-shared; source-sha256: 905f9d40ac5461a7a01bdc03b1d139d6a6a65b0457b343136825a366ecc75c01
 
 // src/model-contracts/parameter-policy.js
 var CORE_CURATED_MEDIA_PARAMS = Object.freeze({
@@ -925,6 +925,63 @@ function extractGenerationErrorRecord(raw, options) {
     ...pricing ? { pricing } : {}
   };
 }
+function formatChannelGroupDisplayLabel(label, modelContext) {
+  const raw = typeof label === "string" ? label.trim() : "";
+  if (!raw) return "";
+  let compact = raw;
+  let previous = "";
+  while (compact !== previous) {
+    previous = compact;
+    compact = compact.replace(/\s*[（(]([^（）()]*)[）)]\s*$/u, (whole, inner) => {
+      if (inner.trim().length <= 5) return whole;
+      return "";
+    }).trim();
+  }
+  if (!compact) return raw;
+  if (modelContext && typeof modelContext === "object") {
+    const fullPrefixes = [];
+    const partialPrefixes = [];
+    const addCandidate = (target, value) => {
+      const cleaned = typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+      if (cleaned && !target.includes(cleaned)) target.push(cleaned);
+    };
+    const rawName = typeof modelContext.modelName === "string" ? modelContext.modelName.trim() : "";
+    const rawId = typeof modelContext.modelId === "string" ? modelContext.modelId.trim() : "";
+    const idSpaced = rawId.replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+    const idDotted = idSpaced.replace(/(?<=\d)\s+(?=\d)/g, ".");
+    for (const source of [rawName, idSpaced, idDotted]) {
+      if (!source) continue;
+      addCandidate(fullPrefixes, source);
+      const tokens = source.split(/\s+/).filter(Boolean);
+      if (tokens.length >= 3) addCandidate(partialPrefixes, `${tokens[0]} ${tokens[1]}`);
+      if (tokens.length >= 2 && /[a-z]/i.test(tokens[0]) && tokens[0].length >= 2) {
+        addCandidate(partialPrefixes, tokens[0]);
+      }
+    }
+    if (/\bh3\b/i.test(`${rawName} ${idSpaced}`)) {
+      addCandidate(partialPrefixes, "H3 \u89C6\u9891");
+      addCandidate(partialPrefixes, "H3");
+    }
+    const candidates = [
+      ...fullPrefixes.map((text) => ({ text, allowAnyRemainder: true })),
+      ...partialPrefixes.map((text) => ({ text, allowAnyRemainder: false }))
+    ].sort((a, b) => b.text.length - a.text.length);
+    for (const candidate of candidates) {
+      const escaped = candidate.text.split(/\s+/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
+      const pattern = new RegExp(`^${escaped}(?:\\s*[\xB7\u30FB]\\s*|\\s+)(.+)$`, "i");
+      const match = compact.match(pattern);
+      if (!match) continue;
+      const remainder = match[1].trim();
+      if (!remainder || /^[（()）、，,;；·・/\-]/.test(remainder)) break;
+      if (candidate.allowAnyRemainder || /^(?:\d+[pPkK]\b|[\u4e00-\u9fff])/.test(remainder)) {
+        compact = remainder;
+        break;
+      }
+      break;
+    }
+  }
+  return compact || raw;
+}
 function formatOptionLabel(name, value) {
   if (name === "aspectRatio") {
     return value === "adaptive" || value === "auto" ? "\u81EA\u9002\u5E94" : String(value);
@@ -991,6 +1048,7 @@ export {
   findDefaultChannelGroup,
   findSelectedChannelGroup,
   formatBillingLabel,
+  formatChannelGroupDisplayLabel,
   formatCompactVideoDuration,
   formatEstimatedPoints,
   formatImageBackgroundLabel,
