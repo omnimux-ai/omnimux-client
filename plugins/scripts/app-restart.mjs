@@ -193,12 +193,16 @@ export function evaluateDevRestartNeed({
   const startEpoch = Number.isFinite(manifest.processStartEpochSec) && manifest.processStartEpochSec > 0
     ? manifest.processStartEpochSec
     : null
+  const bootErrorsInvalid = manifest.bootErrorCount !== undefined
+    && (!Number.isInteger(manifest.bootErrorCount) || manifest.bootErrorCount !== 0)
   if (
     manifest.status !== 'ready'
     || (manifest.hostPhase !== undefined && manifest.hostPhase !== 'ready')
+    || (manifest.releaseChannel !== undefined && manifest.releaseChannel !== 'development')
+    || manifest.rendererHealthy === false
     || manifest.safeMode === true
     || manifest.recoveryMode === true
-    || Number(manifest.bootErrorCount ?? 0) > 0
+    || bootErrorsInvalid
     || startEpoch === null
     || (mainPid !== undefined && Number(manifest.pid) !== Number(mainPid))
   ) {
@@ -234,71 +238,72 @@ export function evaluateDevRestartNeed({
   const requested = Array.isArray(plugins)
     ? plugins.map((name) => String(name || '').trim()).filter(Boolean)
     : []
-  let targetSet
-  if (requested.length > 0) {
-    targetSet = new Set(requested)
-  } else {
-    targetSet = new Set(manifestPlugins.keys())
-    const diskDeclared = readProfilePlugins(resolvedProfileDir)
-    if (!diskDeclared || !diskDeclared.ok) {
-      return { action: 'restart', reason: 'profile-unconfirmed', hostChanged: [], clientChanged: [] }
-    }
-    for (const name of diskDeclared.names) {
-      targetSet.add(name)
-    }
+  const targetSet = new Set([...manifestPlugins.keys(), ...requested])
+  const diskDeclared = readProfilePlugins(resolvedProfileDir)
+  if (!diskDeclared || !diskDeclared.ok) {
+    return { action: 'restart', reason: 'profile-unconfirmed', hostChanged: [], clientChanged: [] }
+  }
+  for (const name of diskDeclared.names) {
+    targetSet.add(name)
   }
   const targets = [...targetSet]
   if (targets.length === 0) {
     return { action: 'restart', reason: 'no-plugin-manifest', hostChanged: [], clientChanged: [] }
   }
 
-  const hostChanged = []
+  const hostChangedSet = new Set()
   const clientChanged = []
 
   // Shared UI kit changes can affect host/client contracts outside individual plugin entry hashes.
+  const snapshotPluginsDir = join(resolvedProfileDir, '.materialize-snapshots', 'plugins')
   for (const kitName of SHARED_UI_KIT_NAMES) {
     const kit = inspectPlugin(kitName, resolvedPluginsDir)
     if (kit && kit.mtimeSec !== null && kit.mtimeSec > startEpoch) {
-      hostChanged.push(kitName)
+      hostChangedSet.add(kitName)
     }
+  }
+  const snapshotKit = inspectPlugin('dsh-ui-kit', snapshotPluginsDir)
+  if (snapshotKit && snapshotKit.mtimeSec !== null && snapshotKit.mtimeSec > startEpoch) {
+    hostChangedSet.add('dsh-ui-kit')
   }
 
   for (const name of targets) {
     const loaded = manifestPlugins.get(name)
     const disk = inspectPlugin(name, resolvedPluginsDir)
     if (!loaded || !disk) {
-      hostChanged.push(name)
+      hostChangedSet.add(name)
       continue
     }
     if ((disk.version ?? null) !== (loaded.version ?? null)) {
-      hostChanged.push(name)
+      hostChangedSet.add(name)
       continue
     }
     if (!disk.entrySha256 || !loaded.entrySha256 || disk.entrySha256 !== loaded.entrySha256) {
-      hostChanged.push(name)
+      hostChangedSet.add(name)
       continue
     }
     const hostMtime = disk.hostMtimeSec !== undefined ? disk.hostMtimeSec : disk.mtimeSec
     if (hostMtime !== null && hostMtime !== undefined && hostMtime > startEpoch) {
-      hostChanged.push(name)
+      hostChangedSet.add(name)
       continue
     }
     const diskClient = disk.clientSha256 ?? null
     const loadedClient = loaded.clientSha256 ?? null
     if (diskClient !== loadedClient) {
-      const hostProvenClean = disk.hostMtimeSec !== undefined && (disk.hostMtimeSec === null || disk.hostMtimeSec <= startEpoch)
+      const hostProvenClean = disk.hostMtimeSec !== undefined && disk.hostMtimeSec !== null && disk.hostMtimeSec <= startEpoch
       if (!hostProvenClean) {
-        hostChanged.push(name)
+        hostChangedSet.add(name)
         continue
       }
       clientChanged.push(name)
       continue
     }
     if (disk.mtimeSec !== null && disk.mtimeSec !== undefined && disk.mtimeSec > startEpoch) {
-      hostChanged.push(name)
+      hostChangedSet.add(name)
     }
   }
 
+  const hostChanged = [...hostChangedSet]
   if (hostChanged.length > 0) {
     return { action: 'restart', reason: 'host-changed', hostChanged, clientChanged }
   }

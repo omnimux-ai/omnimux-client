@@ -17,12 +17,10 @@ import {
   closeSync,
   constants,
   fstatSync,
-  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
   readSync,
-  renameSync,
   unlinkSync,
   writeSync,
 } from 'node:fs'
@@ -39,7 +37,6 @@ export const RUNTIME_LEASE_OPERATIONS = Object.freeze(['sync', 'restart', 'cdp-v
 export const RUNTIME_LEASE_ENV_VAR = 'OMNIMUX_DEV_RUNTIME_LEASE_ID'
 export const DEFAULT_LEASE_TTL_MS = 15 * 60 * 1000
 const MAX_LEASE_BYTES = 8 * 1024
-const MAX_CLAIM_BYTES = 1024
 const MAX_PROFILE_JSON_BYTES = 1024 * 1024
 const PROFILE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u
 const RESERVED_PROFILE_NAME_RE = /^(?:node_modules|con|prn|aux|nul|com[1-9]|lpt[1-9])$/iu
@@ -48,6 +45,24 @@ const WAIT_LOG_INTERVAL_MS = 30_000
 const DEFAULT_WAIT_SECONDS = 900
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const PROFILE_LOCK_SCRIPT = join(SCRIPTS_DIR, 'profile-lock-archive.py')
+export const DEFAULT_PYTHON_BIN = (() => {
+  const candidates = []
+  if (process.env.OMNIMUX_PYTHON_BIN) candidates.push(process.env.OMNIMUX_PYTHON_BIN)
+  const whichRes = spawnSync('which', ['python3'], { encoding: 'utf8', timeout: 2000 })
+  if (whichRes.status === 0) {
+    const found = String(whichRes.stdout || '').trim()
+    if (found) candidates.push(found)
+  }
+  candidates.push('/opt/homebrew/bin/python3', '/usr/local/bin/python3')
+  for (const bin of [...new Set(candidates)]) {
+    const check = spawnSync(bin, ['-c', 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)'], {
+      stdio: 'ignore',
+      timeout: 2000,
+    })
+    if (check.status === 0) return bin
+  }
+  return candidates.at(0) || 'python3'
+})()
 const OPERATION_SET = new Set(RUNTIME_LEASE_OPERATIONS)
 
 const UNSAFE_OR_INVALID_REASONS = new Set([
@@ -307,7 +322,7 @@ export function probeProfileMaterializeLock({
   devHome,
   env = process.env,
   profileDir,
-  pythonBin = 'python3',
+  pythonBin = DEFAULT_PYTHON_BIN,
 } = {}) {
   const targetHome = devHome ?? defaultDevHomeDir(env)
   let targetProfile = profileDir
@@ -502,116 +517,84 @@ function defaultAsyncSleep(ms) {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, Math.max(0, ms)))
 }
 
-function readClaimFile(claimPath) {
-  let fd
-  try {
-    fd = openSync(claimPath, constants.O_RDONLY | constants.O_NOFOLLOW)
-  } catch (error) {
-    if (error?.code === 'ENOENT') return { missing: true }
-    return { valid: false, reason: 'unsafe-lease', detail: `无法安全读取租约认领锁: ${claimPath}` }
-  }
-  try {
-    const info = fstatSync(fd)
-    if (!info.isFile() || info.size > MAX_CLAIM_BYTES) {
-      return { valid: false, reason: 'unsafe-lease', detail: `租约认领锁状态不安全或超限: ${claimPath}` }
-    }
-    const buf = Buffer.alloc(MAX_CLAIM_BYTES + 1)
-    let offset = 0
-    while (offset < buf.length) {
-      const read = readSync(fd, buf, offset, buf.length - offset, null)
-      if (read === 0) break
-      offset += read
-    }
-    if (offset > MAX_CLAIM_BYTES) {
-      return { valid: false, reason: 'unsafe-lease', detail: `租约认领锁超出大小上限: ${claimPath}` }
-    }
-    let parsed
-    try {
-      parsed = JSON.parse(buf.subarray(0, offset).toString('utf8'))
-    } catch {
-      return { valid: false, reason: 'invalid-lease', detail: `租约认领锁 JSON 无效: ${claimPath}` }
-    }
-    if (
-      !parsed
-      || typeof parsed !== 'object'
-      || Array.isArray(parsed)
-      || !Number.isSafeInteger(parsed.pid)
-      || parsed.pid <= 0
-      || typeof parsed.token !== 'string'
-      || parsed.token.length === 0
-    ) {
-      return { valid: false, reason: 'invalid-lease', detail: `租约认领锁字段无效: ${claimPath}` }
-    }
-    return { valid: true, claim: parsed }
-  } finally {
-    closeSync(fd)
-  }
-}
-
-function ownsClaimFile(claimPath, expectedToken) {
-  const current = readClaimFile(claimPath)
-  return Boolean(current.valid && current.claim.pid === process.pid && current.claim.token === expectedToken)
-}
-
-function tryAcquireClaimFile(claimPath, nowMs, isAlive = isProcessAlive) {
-  const token = randomUUID()
-  const tmpPath = `${claimPath}.${process.pid}-${token.slice(0, 8)}.tmp`
-  const fd = openSync(
-    tmpPath,
-    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-    0o600,
+function releaseLeaseWithFlock({ claimPath, leasePath, leaseId, pythonBin = DEFAULT_PYTHON_BIN }) {
+  spawnSync(
+    pythonBin,
+    [PROFILE_LOCK_SCRIPT, 'release-lease', claimPath, leasePath, leaseId],
+    { encoding: 'utf8', timeout: 6000 },
   )
-  try {
-    writeSync(fd, `${JSON.stringify({ pid: process.pid, token, at: nowMs })}\n`)
-  } finally {
-    closeSync(fd)
-  }
-  try {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        linkSync(tmpPath, claimPath)
-        return { acquired: true, token }
-      } catch (error) {
-        if (error?.code !== 'EEXIST') throw error
-      }
-      const existing = readClaimFile(claimPath)
-      if (existing.missing) continue
-      if (!existing.valid) {
-        return { acquired: false, unsafe: true, reason: existing.reason, detail: existing.detail }
-      }
-      if (isAlive(existing.claim.pid)) {
-        return { acquired: false, unsafe: false }
-      }
-      // Dead PID only: rename aside and confirm token before discarding.
-      const graveyard = `${claimPath}.reclaim-${process.pid}-${randomUUID().slice(0, 8)}`
-      try {
-        renameSync(claimPath, graveyard)
-      } catch (renameError) {
-        if (renameError?.code === 'ENOENT') continue
-        return { acquired: false, unsafe: false }
-      }
-      const moved = readClaimFile(graveyard)
-      if (moved.valid && moved.claim.token === existing.claim.token) {
-        unlinkIfExists(graveyard)
-        continue
-      }
-      try {
-        linkSync(graveyard, claimPath)
-      } catch (restoreError) {
-        if (restoreError?.code !== 'EEXIST') throw restoreError
-      }
-      unlinkIfExists(graveyard)
-      return { acquired: false, unsafe: false }
-    }
-    return { acquired: false, unsafe: false }
-  } finally {
-    unlinkIfExists(tmpPath)
-  }
 }
 
-function releaseClaimFile(claimPath, expectedToken) {
-  if (!expectedToken || !ownsClaimFile(claimPath, expectedToken)) return
-  unlinkIfExists(claimPath)
+function reclaimStaleLeaseWithFlock({
+  claimPath,
+  leasePath,
+  existing,
+  leaseRecord,
+  nowMs,
+  pythonBin = DEFAULT_PYTHON_BIN,
+}) {
+  const res = spawnSync(
+    pythonBin,
+    [
+      PROFILE_LOCK_SCRIPT,
+      'reclaim-stale-lease',
+      claimPath,
+      leasePath,
+      existing.lease.leaseId,
+      String(existing.dev),
+      String(existing.ino),
+      String(nowMs),
+    ],
+    {
+      input: `${JSON.stringify(leaseRecord)}\n`,
+      encoding: 'utf8',
+      timeout: 5000,
+    },
+  )
+  if (res.error) {
+    return {
+      ok: false,
+      unsafe: true,
+      reason: 'unsafe-lease',
+      detail: `无法通过 flock 回收陈旧运行时租约: ${res.error.message}`,
+    }
+  }
+  if (res.status !== 0) {
+    return {
+      ok: false,
+      unsafe: true,
+      reason: 'unsafe-lease',
+      detail: `陈旧运行时租约回收失败: ${(res.stderr || res.stdout || '').trim().slice(0, 240)}`,
+    }
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(String(res.stdout || '').trim() || '{}')
+  } catch {
+    return {
+      ok: false,
+      unsafe: true,
+      reason: 'invalid-lease',
+      detail: '陈旧运行时租约回收返回无效 JSON',
+    }
+  }
+  if (parsed.status === 'reclaimed') {
+    return { ok: true }
+  }
+  if (parsed.status === 'unsafe-lease' || parsed.status === 'invalid-lease') {
+    return {
+      ok: false,
+      unsafe: true,
+      reason: parsed.status,
+      detail: parsed.detail || '运行时租约文件状态不安全',
+    }
+  }
+  return {
+    ok: false,
+    unsafe: false,
+    reason: 'contention',
+    detail: '租约状态已变更或正在回收，等待重试',
+  }
 }
 
 function writeLeaseExclusive(leasePath, leaseRecord) {
@@ -734,9 +717,7 @@ function attemptAcquireOnce({
       release() {
         if (released) return
         released = true
-        const current = readLeaseJson(leasePath)
-        if (!current.valid || current.lease.leaseId !== leaseRecord.leaseId) return
-        try { unlinkSync(leasePath) } catch {}
+        releaseLeaseWithFlock({ claimPath, leasePath, leaseId: leaseRecord.leaseId })
       },
     }
   }
@@ -772,42 +753,22 @@ function attemptAcquireOnce({
         detail: `共享 Dev 正在执行 "${existing.lease.operation}"（owner=${existing.lease.owner}，PID ${existing.lease.pid}，租约至 ${existing.lease.expiresAt}）`,
       }
     }
-    // Safe stale reclamation guarded by dead-PID claim lock + ownership verification.
-    const claim = tryAcquireClaimFile(claimPath, nowMs, isAlive)
-    if (!claim.acquired) {
-      if (claim.unsafe) {
-        return { acquired: false, busy: true, reason: claim.reason, leasePath, detail: claim.detail }
+    // Safe stale reclamation serialized by persistent kernel flock(2) on claimPath.
+    const reclaimed = reclaimStaleLeaseWithFlock({
+      claimPath,
+      leasePath,
+      existing,
+      leaseRecord,
+      nowMs,
+    })
+    if (!reclaimed.ok) {
+      return {
+        acquired: false,
+        busy: true,
+        reason: reclaimed.reason,
+        leasePath,
+        detail: reclaimed.detail,
       }
-      return { acquired: false, busy: true, reason: 'contention', leasePath, detail: '正在回收陈旧运行时租约' }
-    }
-    try {
-      const recheck = readLeaseJson(leasePath)
-      if (!recheck.missing) {
-        if (!recheck.valid) {
-          return { acquired: false, busy: true, reason: recheck.reason, leasePath, detail: recheck.detail }
-        }
-        const stillSameStale = recheck.lease.leaseId === existing.lease.leaseId
-          && recheck.dev === existing.dev
-          && recheck.ino === existing.ino
-          && (!isAlive(recheck.lease.pid) || Date.parse(recheck.lease.expiresAt) <= now())
-        if (!stillSameStale) {
-          return { acquired: false, busy: true, reason: 'contention', leasePath, detail: '租约状态已变更，等待重试' }
-        }
-        if (!ownsClaimFile(claimPath, claim.token)) {
-          return { acquired: false, busy: true, reason: 'contention', leasePath, detail: '认领锁归属已变化，放弃回收' }
-        }
-        unlinkIfExists(leasePath)
-      }
-      try {
-        writeLeaseExclusive(leasePath, leaseRecord)
-      } catch (retryError) {
-        if (retryError?.code === 'EEXIST') {
-          return { acquired: false, busy: true, reason: 'contention', leasePath, detail: '租约回收竞态，等待重试' }
-        }
-        throw retryError
-      }
-    } finally {
-      releaseClaimFile(claimPath, claim.token)
     }
   }
 
@@ -1081,7 +1042,11 @@ if (invokedPath === fileURLToPath(import.meta.url)) {
     const onSignal = (signal) => {
       receivedSignal = signal
       if (child.exitCode === null && child.signalCode === null) {
-        child.kill(signal)
+        try {
+          child.kill(signal)
+        } catch (killError) {
+          if (killError?.code !== 'ESRCH') throw killError
+        }
       }
     }
     process.on('SIGINT', onSignal)

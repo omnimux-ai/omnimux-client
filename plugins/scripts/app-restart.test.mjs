@@ -672,3 +672,96 @@ test('restartDesktopApp enforces conditional restart, client reload fallback, --
     rmSync(scratch, { recursive: true, force: true });
   }
 });
+
+test('evaluateDevRestartNeed checks full manifest, snapshot dsh-ui-kit mtime, and unhealthy flags even on scoped restart', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'app-restart-scoped-'));
+  try {
+    const devHome = join(scratch, '.omnimux-dev');
+    const profileDir = join(devHome, 'profiles', 'omnimux');
+    const profilePlugins = join(profileDir, 'node_modules');
+    const snapshotPlugins = join(profileDir, '.materialize-snapshots', 'plugins');
+    mkdirSync(profilePlugins, { recursive: true });
+    mkdirSync(snapshotPlugins, { recursive: true });
+
+    const startEpoch = 1_700_000_000;
+    const manifest = {
+      status: 'ready',
+      hostPhase: 'ready',
+      releaseChannel: 'development',
+      rendererHealthy: true,
+      bootErrorCount: 0,
+      pid: 4242,
+      profile: 'omnimux',
+      processStartEpochSec: startEpoch,
+      plugins: [
+        { name: 'omnimux', version: '0.1.0', entrySha256: 'host-a', clientSha256: 'client-a', mtimeSec: startEpoch - 10 },
+        { name: 'omnimux-assets', version: '0.1.0', entrySha256: 'host-b', clientSha256: 'client-b', mtimeSec: startEpoch - 10 },
+      ],
+    };
+    const diskByKey = new Map([
+      ['omnimux', { name: 'omnimux', version: '0.1.0', entrySha256: 'host-a', clientSha256: 'client-a', mtimeSec: startEpoch - 10, hostMtimeSec: startEpoch - 10 }],
+      ['omnimux-assets', { name: 'omnimux-assets', version: '0.1.0', entrySha256: 'host-b', clientSha256: 'client-b', mtimeSec: startEpoch - 10, hostMtimeSec: startEpoch - 10 }],
+    ]);
+    const readProfilePlugins = () => ({ ok: true, missing: false, names: ['omnimux', 'omnimux-assets'] });
+    const verifyHealthProcess = () => ({ alive: true });
+    const baseOpts = {
+      devHome,
+      profilePlugins,
+      plugins: ['omnimux-assets'],
+      mainPid: 4242,
+      readHealthManifest: () => ({ status: 'ok', manifest }),
+      inspectPlugin: (name, dir) => (dir === snapshotPlugins && name === 'dsh-ui-kit'
+        ? diskByKey.get('snapshot:dsh-ui-kit') ?? null
+        : diskByKey.get(name) ?? null),
+      verifyHealthProcess,
+      readProfilePlugins,
+    };
+
+    // Unrelated host drift in `omnimux` must still trigger restart during scoped `omnimux-assets` sync.
+    diskByKey.set('omnimux', { name: 'omnimux', version: '0.1.0', entrySha256: 'host-a-new', clientSha256: 'client-a', mtimeSec: startEpoch + 10, hostMtimeSec: startEpoch + 10 });
+    assert.deepEqual(
+      evaluateDevRestartNeed(baseOpts),
+      { action: 'restart', reason: 'host-changed', hostChanged: ['omnimux'], clientChanged: [] },
+    );
+
+    // Restore omnimux; snapshot dsh-ui-kit mtime drift triggers restart and deduplicates hostChanged.
+    diskByKey.set('omnimux', { name: 'omnimux', version: '0.1.0', entrySha256: 'host-a', clientSha256: 'client-a', mtimeSec: startEpoch - 10, hostMtimeSec: startEpoch - 10 });
+    diskByKey.set('dsh-ui-kit', { name: 'dsh-ui-kit', mtimeSec: startEpoch + 20 });
+    diskByKey.set('snapshot:dsh-ui-kit', { name: 'dsh-ui-kit', mtimeSec: startEpoch + 25 });
+    assert.deepEqual(
+      evaluateDevRestartNeed(baseOpts),
+      { action: 'restart', reason: 'host-changed', hostChanged: ['dsh-ui-kit'], clientChanged: [] },
+    );
+
+    diskByKey.delete('dsh-ui-kit');
+    diskByKey.delete('snapshot:dsh-ui-kit');
+
+    // Client-only change with null hostMtimeSec fails closed to restart.
+    diskByKey.set('omnimux-assets', { name: 'omnimux-assets', version: '0.1.0', entrySha256: 'host-b', clientSha256: 'client-b-new', mtimeSec: startEpoch + 10, hostMtimeSec: null });
+    assert.deepEqual(
+      evaluateDevRestartNeed(baseOpts),
+      { action: 'restart', reason: 'host-changed', hostChanged: ['omnimux-assets'], clientChanged: [] },
+    );
+
+    // Unhealthy manifests fail closed to health-unconfirmed.
+    diskByKey.set('omnimux-assets', { name: 'omnimux-assets', version: '0.1.0', entrySha256: 'host-b', clientSha256: 'client-b', mtimeSec: startEpoch - 10, hostMtimeSec: startEpoch - 10 });
+    for (const badPatch of [
+      { rendererHealthy: false },
+      { safeMode: true },
+      { releaseChannel: 'production' },
+      { releaseChannel: '' },
+      { bootErrorCount: 'NaN' },
+      { bootErrorCount: -1 },
+      { bootErrorCount: false },
+      { bootErrorCount: '' },
+    ]) {
+      const badManifest = { ...manifest, ...badPatch };
+      assert.deepEqual(
+        evaluateDevRestartNeed({ ...baseOpts, readHealthManifest: () => ({ status: 'ok', manifest: badManifest }) }),
+        { action: 'restart', reason: 'health-unconfirmed', hostChanged: [], clientChanged: [] },
+      );
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
