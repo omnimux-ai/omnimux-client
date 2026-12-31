@@ -150,7 +150,7 @@ function emptyMeta() {
     version: 1,
     revision: 0,
     seeded: false,
-    ui: { collapsed: false },
+    ui: { collapsed: true },
     groups: emptyGroupsMap(),
     items: [],
   }
@@ -224,7 +224,7 @@ export function createQuickPromptsStore(deps) {
           version: 1,
           revision: Number.isFinite(Number(parsed.revision)) ? Number(parsed.revision) : 0,
           seeded: parsed.seeded === true,
-          ui: { collapsed: parsed?.ui?.collapsed === true },
+          ui: { collapsed: parsed?.ui?.collapsed !== false },
           groups: (() => {
             const safeGroups = emptyGroupsMap()
             if (parsed.groups && typeof parsed.groups === 'object' && !Array.isArray(parsed.groups)) {

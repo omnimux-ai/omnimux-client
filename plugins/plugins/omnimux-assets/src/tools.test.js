@@ -950,6 +950,8 @@ test('assets_quick_prompts supports full CRUD, import/export, lossless JSON, and
 
   const uiRes = await qp.execute({ action: 'set_ui', collapsed: true })
   assert.equal(uiRes.ui.collapsed, true)
+  const uiOpen = await qp.execute({ action: 'set_ui', collapsed: false })
+  assert.equal(uiOpen.ui.collapsed, false)
 
   const exported = await qp.execute({ action: 'export' })
   assertLosslessJson(exported, 'assets_quick_prompts export')
