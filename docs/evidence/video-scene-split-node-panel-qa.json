@@ -1,0 +1,54 @@
+{
+  "tool": "video-scene-split",
+  "paradigm": "A (downstream video_scene_split_draft node + bottom ConfigPanelShell; atomic fan-out on submit)",
+  "retiredModal": "VideoSceneSplitModal.tsx",
+  "panel": "VideoSceneSplitConfigPanel.tsx",
+  "viewportShots": [
+    {
+      "shot": "01-dark-detected.png",
+      "theme": "dark",
+      "mode": "default",
+      "viewport": "720x780@2x",
+      "overflowX": false,
+      "itemCount": 3,
+      "submitDisabled": false,
+      "hasMiddot": false,
+      "hasSelect": false
+    },
+    {
+      "shot": "02-dark-error.png",
+      "theme": "dark",
+      "mode": "error (ffmpeg-missing)",
+      "viewport": "720x640@2x",
+      "overflowX": false,
+      "itemCount": 0,
+      "errText": "未检测到 FFmpeg，请先安装后再使用按镜头拆段",
+      "submitDisabled": true,
+      "hasMiddot": false,
+      "hasSelect": false
+    },
+    {
+      "shot": "03-light-detected.png",
+      "theme": "light",
+      "mode": "default",
+      "viewport": "720x780@2x",
+      "overflowX": false,
+      "itemCount": 3,
+      "submitDisabled": false,
+      "hasMiddot": false,
+      "hasSelect": false
+    },
+    {
+      "shot": "04-narrow-390.png",
+      "theme": "dark",
+      "mode": "default",
+      "viewport": "390x860@2x",
+      "overflowX": false,
+      "itemCount": 3,
+      "submitDisabled": false,
+      "hasMiddot": false,
+      "hasSelect": false
+    }
+  ],
+  "visualInspection": "Passed visual inspection across dark detected, dark error, light detected, and 390px narrow viewports; zero overflow, zero middots, zero native select elements."
+}

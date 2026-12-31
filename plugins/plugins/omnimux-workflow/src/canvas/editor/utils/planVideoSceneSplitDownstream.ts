@@ -2,7 +2,11 @@
  * Pure downstream node planner for automatic scene-split batch extraction (`video_scene_split`).
  */
 
-import { buildSceneSplitNodeLabel } from '../../../shared/videoTools/videoSceneSplitContract.ts';
+import {
+  DEFAULT_SCENE_SPLIT_DETECT_DRAFT,
+  buildSceneSplitNodeLabel,
+  type VideoSceneSplitSensitivity,
+} from '../../../shared/videoTools/videoSceneSplitContract.ts';
 import {
   VIDEO_DOWNSTREAM_NODE_WIDTH,
   buildDerivedGroupPatch,
@@ -17,6 +21,7 @@ import {
 } from './videoToolDownstreamPlanner.ts';
 
 export const VIDEO_SCENE_SPLIT_ORIGIN = 'video_scene_split';
+export const VIDEO_SCENE_SPLIT_DRAFT_ORIGIN = 'video_scene_split_draft';
 
 export interface SceneSplitSavedSegment {
   index: number;
@@ -91,6 +96,89 @@ const STALE_MEDIA_CLEAR = {
 
 function hasDrawableEdge(edges: readonly DownstreamEdge[], source: string, target: string): boolean {
   return edges.some((edge) => edge.source === source && edge.target === target);
+}
+
+export interface PlanVideoSceneSplitDraftInput {
+  videoNodeId: string;
+  videoPosition: { x: number; y: number };
+  videoNodeWidth: number;
+  parentGroupId?: string;
+  workspaceId?: string;
+  label?: string;
+  sourceBaseLabel?: string;
+  sourceVideoPath: string;
+  sourceDurationSeconds?: number;
+  aspectWidth?: number;
+  aspectHeight?: number;
+  sensitivity?: VideoSceneSplitSensitivity;
+  minShotSeconds?: number;
+  keepAudio?: boolean;
+  currentNodes: readonly DownstreamGraphNode[];
+  createNodeId?: () => string;
+}
+
+export function planVideoSceneSplitDraft(
+  input: PlanVideoSceneSplitDraftInput,
+): VideoSceneSplitProvisionPlan {
+  const newNodeId =
+    input.createNodeId?.()
+    ?? `node_split_draft_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const slotHeight = estimateDownstreamHeight(
+    input.videoNodeWidth || VIDEO_DOWNSTREAM_NODE_WIDTH,
+    input.aspectWidth,
+    input.aspectHeight,
+    220,
+  );
+  const position = findNextDownstreamSlot({
+    sourceNodeId: input.videoNodeId,
+    sourcePosition: input.videoPosition,
+    sourceNodeWidth: input.videoNodeWidth,
+    parentGroupId: input.parentGroupId,
+    slotHeight,
+    currentNodes: input.currentNodes,
+  });
+  const nodeLabel = sanitizeVideoToolLabel(input.label) || '按镜头拆段';
+
+  const newNode: DownstreamCreatedNode = {
+    id: newNodeId,
+    type: 'material',
+    position,
+    selected: true,
+    ...(input.parentGroupId ? { parentId: input.parentGroupId, extent: 'parent' as const } : {}),
+    data: {
+      label: nodeLabel,
+      materialType: 'video',
+      nodeKind: 'import',
+      tool: 'import',
+      selectedTool: 'import',
+      status: 'empty',
+      executionStatus: 'idle',
+      origin: VIDEO_SCENE_SPLIT_DRAFT_ORIGIN,
+      ...(input.workspaceId ? { __workspaceId: input.workspaceId } : {}),
+      sourceVideoNodeId: input.videoNodeId,
+      sourceVideoPath: input.sourceVideoPath,
+      ...(input.sourceBaseLabel ? { sourceVideoLabel: input.sourceBaseLabel } : {}),
+      ...(typeof input.sourceDurationSeconds === 'number' && Number.isFinite(input.sourceDurationSeconds) && input.sourceDurationSeconds > 0
+        ? { sourceVideoDuration: input.sourceDurationSeconds }
+        : {}),
+      ...(input.aspectWidth && input.aspectHeight
+        ? { sourceVideoDimensions: { width: input.aspectWidth, height: input.aspectHeight } }
+        : {}),
+      sceneSplitSensitivity: input.sensitivity ?? DEFAULT_SCENE_SPLIT_DETECT_DRAFT.sensitivity,
+      sceneSplitMinShotSeconds: input.minShotSeconds ?? DEFAULT_SCENE_SPLIT_DETECT_DRAFT.minShotSeconds,
+      sceneSplitKeepAudio: input.keepAudio ?? true,
+      params: {},
+    },
+  };
+
+  const parentPatch = buildDerivedGroupPatch(input.currentNodes, input.parentGroupId, [newNode]);
+  return {
+    mode: 'create',
+    targetNodeIds: [newNodeId],
+    addNodes: [newNode],
+    addEdges: [buildLineageEdge(input.videoNodeId, newNodeId)],
+    nodePatches: parentPatch ? [parentPatch] : [],
+  };
 }
 
 export function planVideoSceneSplitProvisioning(
@@ -215,7 +303,9 @@ export function planVideoSceneSplitProvisioning(
         params: {},
       },
     });
-    addEdges.push(buildLineageEdge(input.videoNodeId, newNodeId));
+    if (input.currentNodes.some((n) => n.id === input.videoNodeId)) {
+      addEdges.push(buildLineageEdge(input.videoNodeId, newNodeId));
+    }
     targetNodeIds.push(newNodeId);
   }
 

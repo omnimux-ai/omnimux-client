@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  VIDEO_SCENE_SPLIT_DRAFT_ORIGIN,
   VIDEO_SCENE_SPLIT_ORIGIN,
   planVideoSceneSplitBatchSettlement,
+  planVideoSceneSplitDraft,
   planVideoSceneSplitProvisioning,
 } from './planVideoSceneSplitDownstream.ts';
 
@@ -89,4 +91,59 @@ test('planVideoSceneSplitProvisioning supports single-shot in-place retry and ba
   });
   assert.equal(orphanRetry.mode, 'update');
   assert.equal(orphanRetry.addEdges.length, 0);
+});
+
+test('planVideoSceneSplitDraft creates an empty idle draft node with VIDEO_SCENE_SPLIT_DRAFT_ORIGIN and workspaceId', () => {
+  const srcNodes = [
+    { id: 'grp_1', type: 'group', position: { x: 0, y: 0 }, width: 420, height: 320, data: {} },
+    { id: 'vid_1', type: 'material', parentId: 'grp_1', position: { x: 20, y: 20 }, width: 350, data: { materialType: 'video' } },
+  ];
+  const plan = planVideoSceneSplitDraft({
+    videoNodeId: 'vid_1',
+    videoPosition: { x: 20, y: 20 },
+    videoNodeWidth: 350,
+    parentGroupId: 'grp_1',
+    workspaceId: 'ws_1',
+    label: '片头 按镜头拆段',
+    sourceBaseLabel: '片头',
+    sourceVideoPath: '/tmp/clip.mp4',
+    sourceDurationSeconds: 12.5,
+    aspectWidth: 1280,
+    aspectHeight: 720,
+    currentNodes: srcNodes,
+    createNodeId: () => 'split_draft_1',
+  });
+  assert.equal(plan.mode, 'create');
+  assert.deepEqual(plan.targetNodeIds, ['split_draft_1']);
+  const created = plan.addNodes[0];
+  assert.equal(created.parentId, 'grp_1');
+  assert.equal(created.extent, 'parent');
+  assert.equal(created.selected, true);
+  assert.equal(created.data.origin, VIDEO_SCENE_SPLIT_DRAFT_ORIGIN);
+  assert.equal(created.data.__workspaceId, 'ws_1');
+  assert.equal(created.data.nodeKind, 'import');
+  assert.equal(created.data.status, 'empty');
+  assert.equal(created.data.executionStatus, 'idle');
+  assert.equal(created.data.sourceVideoNodeId, 'vid_1');
+  assert.equal(created.data.sourceVideoPath, '/tmp/clip.mp4');
+  assert.equal(plan.addEdges.length, 1);
+  assert.equal(plan.nodePatches.length, 1);
+  assert.equal(plan.nodePatches[0].nodeId, 'grp_1');
+});
+
+test('planVideoSceneSplitProvisioning omits dangling lineage edges when source node is missing in create mode', () => {
+  const plan = planVideoSceneSplitProvisioning({
+    videoNodeId: 'deleted_src',
+    videoPosition: { x: 0, y: 0 },
+    videoNodeWidth: 320,
+    sourceVideoPath: '/tmp/clip.mp4',
+    segments: [{ index: 1, startSeconds: 0, endSeconds: 2 }],
+    keepAudio: true,
+    currentNodes: [],
+    currentEdges: [],
+    createNodeId: (i) => `orphan_split_${i + 1}`,
+  });
+  assert.equal(plan.mode, 'create');
+  assert.equal(plan.addNodes.length, 1);
+  assert.equal(plan.addEdges.length, 0);
 });

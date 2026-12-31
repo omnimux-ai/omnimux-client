@@ -163,6 +163,7 @@ import { resolveOriginConfigPanel, resolveConfigPanelShellWidth } from './origin
 import '../../VideoTools/VideoUpscaleConfigPanel';
 import '../../VideoTools/VideoDepthConfigPanel';
 import '../../VideoTools/VideoRetimeConfigPanel';
+import '../../VideoTools/VideoSceneSplitConfigPanel';
 import './specialPanels/registerImageSpecialPanels';
 import '../../VideoTools/VideoReversePromptConfigPanel';
 import '../../VideoTools/VideoElementReplaceOriginPanel';

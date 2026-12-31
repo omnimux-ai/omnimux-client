@@ -150,7 +150,6 @@ import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeM
 import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
 import { VideoMattingBar } from '../VideoTools/VideoMattingBar';
 import { VideoSlowmoCompareModal } from '../VideoTools/VideoSlowmoCompareModal';
-import { VideoSceneSplitModal } from '../VideoTools/VideoSceneSplitModal';
 import { VideoDubbingModal } from '../VideoTools/VideoDubbingModal';
 import { VideoLipSyncModal } from '../VideoTools/VideoLipSyncModal';
 import { AudioTranslateModal } from '../AudioTools/AudioTranslateModal';
@@ -200,8 +199,7 @@ import { useImageSlideshowAction } from '../../hooks/useImageSlideshowAction';
 import { IMAGE_SLIDESHOW_ORIGIN } from '../../utils/planImageSlideshowDownstream.ts';
 import type { ImageSlideshowDraft } from '../../../../shared/videoTools/imageSlideshowContract.ts';
 import { useVideoSceneSplitAction } from '../../hooks/useVideoSceneSplitAction';
-import { pickLocalVideoPath } from '../../../../shared/videoTools/videoSceneSplitContract.ts';
-import { VIDEO_SCENE_SPLIT_ORIGIN, type SceneSplitSavedSegment } from '../../utils/planVideoSceneSplitDownstream.ts';
+import { VIDEO_SCENE_SPLIT_DRAFT_ORIGIN, VIDEO_SCENE_SPLIT_ORIGIN, type SceneSplitSavedSegment } from '../../utils/planVideoSceneSplitDownstream.ts';
 import { useVideoDubbingAction } from '../../hooks/useVideoDubbingAction';
 import { VIDEO_DUBBING_ORIGIN, type DubbingSavedParams } from '../../utils/planVideoDubbingDownstream.ts';
 import { VIDEO_TRIM_ORIGIN } from '../../utils/planVideoTrimDownstream.ts';
@@ -302,7 +300,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [videoCustomizeOpen, setVideoCustomizeOpen] = useState(false);
   const [videoCreativeIntroOpen, setVideoCreativeIntroOpen] = useState(false);
   const [slowmoCompareOpen, setSlowmoCompareOpen] = useState(false);
-  const [videoSceneSplitOpen, setVideoSceneSplitOpen] = useState(false);
   const [videoDubbingOpen, setVideoDubbingOpen] = useState(false);
   const [audioLipSyncOpen, setAudioLipSyncOpen] = useState(false);
   const nodesForAudioLipSync = useCanvasStore((s) => (materialType === 'audio' && audioLipSyncOpen ? s.nodes : null));
@@ -759,6 +756,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const isDepthConfigNode = materialType === 'video' && (
     nodeData.origin === VIDEO_DEPTH_ORIGIN
     || nodeData.origin === VIDEO_RETIME_ORIGIN
+    || nodeData.origin === VIDEO_SCENE_SPLIT_DRAFT_ORIGIN
   );
   const canAcceptDrop = !isDepthConfigNode && (kind === 'import' || isEmptyImageNode || isEmptyMediaNode);
 
@@ -2046,6 +2044,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     aspectWidth: nodeData.dimensions?.width,
     aspectHeight: nodeData.dimensions?.height,
     getWorkspaceId: () => resolvedWorkspaceIdRef.current ?? null,
+    getLiveWorkspaceId,
     isTargetActive,
     applyCanvasInputMutation,
     onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
@@ -2114,7 +2113,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onSmartMatting: () => setActiveVideoInlineTool((prev) => (prev?.kind === 'matting' ? null : { kind: 'matting' })),
     onMultilingualDub: () => setVideoDubbingOpen(true),
     onVideoRetime: () => { videoRetimeAction.spawnRetimeDraft(); },
-    onVideoSceneSplit: () => setVideoSceneSplitOpen(true),
+    onVideoSceneSplit: () => { videoSceneSplitAction.spawnSceneSplitDraft(); },
     onVideoTranscribe: (format) => { void videoTranscribeAction.runTranscribe(format); },
     onVideoCompareSlowmo: () => {
       if (!videoCompareAction.resolveSelfLocalPath()) {
@@ -3202,6 +3201,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       void imageSlideshowAction.retrySlideshow();
       return;
     }
+    if (materialType === 'video' && nodeData.origin === VIDEO_SCENE_SPLIT_DRAFT_ORIGIN) {
+      void videoSceneSplitAction.executeSceneSplitFromDraft();
+      return;
+    }
     if (materialType === 'video' && nodeData.origin === VIDEO_SCENE_SPLIT_ORIGIN) {
       void videoSceneSplitAction.retrySceneSplitShot();
       return;
@@ -3785,30 +3788,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
               void videoCompareAction.runRevealSlowmo(draft);
             }}
             onClose={() => setSlowmoCompareOpen(false)}
-          />
-          <VideoSceneSplitModal
-            open={videoSceneSplitOpen}
-            workspaceId={resolvedWorkspaceId}
-            nodeId={id}
-            videoPath={pickLocalVideoPath({
-              realPath: nodeData.realPath,
-              relativePath: nodeData.relativePath,
-              mediaUrl,
-              previewUrl,
-            })}
-            label={label}
-            durationSeconds={
-              typeof (nodeData as Record<string, unknown>).duration === 'number'
-                ? ((nodeData as Record<string, unknown>).duration as number)
-                : undefined
-            }
-            width={nodeData.dimensions?.width}
-            height={nodeData.dimensions?.height}
-            onConfirm={(segments, keepAudio) => {
-              setVideoSceneSplitOpen(false);
-              void videoSceneSplitAction.runSceneSplit(segments, keepAudio);
-            }}
-            onClose={() => setVideoSceneSplitOpen(false)}
           />
           <VideoDubbingModal
             open={videoDubbingOpen}
