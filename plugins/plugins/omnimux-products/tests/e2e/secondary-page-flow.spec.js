@@ -21,6 +21,7 @@ import { importProductFromUrl } from '../../src/link-importer.js'
 import { mediaDirOf } from '../../src/paths.js'
 import { DESKTOP_VIEWPORT, MOBILE_VIEWPORT } from '../../src/screenshot-contract.js'
 import { importFromLink } from '../../src/client/api.js'
+import { PRODUCTS_CSS } from '../../src/client/styles.js'
 import {
   bundleFormReturn,
   computeProductFingerprint,
@@ -550,5 +551,31 @@ describe('e2e · link import NDJSON progressive streaming and edit protection', 
     assert.equal(coverId, null)
     assert.equal(media.length, 0)
     assert.equal(strategy.brand_basic_info.company.name, '手改公司')
+  })
+})
+
+describe('e2e · secondary page · 首屏截图卡片固定 4:3 尺寸与等比缩放 (#1716)', () => {
+  it('keeps imported desktop and mobile shots on fixed 4:3 coverNode stages with contain scaling', async () => {
+    const env = makeEnv()
+    const imported = (await post(env.dispatcher, '/omnimux/products/import-from-link', { url: PAGE_URL, kind: 'digital' })).body.data
+    const media = importedMediaOf(imported)
+    assert.equal(media.length, 2)
+    assert.equal(imported.cover_media_id, 'med_desktop')
+
+    const shotSource = readFileSync(new URL('../../src/client/ScreenshotPreview.jsx', import.meta.url), 'utf8')
+    assert.match(shotSource, /export const SHOT_CARD_ASPECT_RATIO = '4:3'/)
+    assert.match(shotSource, /kind: 'desktop'[\s\S]*?aspectRatio:\s*SHOT_CARD_ASPECT_RATIO/)
+    assert.match(shotSource, /kind: 'mobile'[\s\S]*?aspectRatio:\s*SHOT_CARD_ASPECT_RATIO/)
+    assert.doesNotMatch(shotSource, /aspectRatio:\s*'(?:16:9|9:16)'/)
+    assert.doesNotMatch(shotSource, /\bcoverUrl=/)
+    assert.match(shotSource, /coverNode=\{coverSrc \? \(/)
+    assert.match(shotSource, /className="omnimux-products-shot-stage"/)
+    assert.match(shotSource, /className="omnimux-products-shot-img"/)
+
+    assert.match(PRODUCTS_CSS, /\.omnimux-products-shot-grid \{[\s\S]*?align-items:\s*stretch;/)
+    assert.match(PRODUCTS_CSS, /\.omnimux-products-shot-cell\.is-missing \{[\s\S]*?height:\s*100%;/)
+    assert.match(PRODUCTS_CSS, /\.omnimux-products-shot-stage \{[\s\S]*?position:\s*absolute;[\s\S]*?inset:\s*0;[\s\S]*?padding:\s*8px;/)
+    assert.match(PRODUCTS_CSS, /\.omnimux-products-shot-img \{[\s\S]*?object-fit:\s*contain;[\s\S]*?outline:\s*1px solid var\(--dsw-alias-border-l1\);/)
+    assert.match(PRODUCTS_CSS, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.omnimux-products-shot-img \{ transition: none; \}/)
   })
 })
