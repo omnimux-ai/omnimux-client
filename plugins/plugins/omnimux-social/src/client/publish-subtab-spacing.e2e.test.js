@@ -84,7 +84,7 @@ function buildSubTabBody(sub) {
           <h2 class="omnimux-social-pub-rail-title">发布账号</h2>
           <button type="button" class="button ghost staticScale omnimux-social-pub-batch-btn">批量设置</button>
         </aside>
-        <div class="omnimux-social-card" style="height:140px;">compose form</div>
+        <div class="omnimux-social-card" style="height:1100px;">compose form</div>
       </div>`
   }
   return `
@@ -94,7 +94,7 @@ function buildSubTabBody(sub) {
       <button type="button" class="button danger xs">紧急暂停</button>
     </div>
     <div class="omnimux-social-pub-list" style="height:80px;">records list</div>
-    <div class="probe-pagination" style="height:28px;">pagination</div>`
+    <div class="omnimux-social-pagination"><span>共 1 条</span><span>1 / 1</span></div>`
 }
 
 function buildPublishMarkup({ width, theme, sub, id }) {
@@ -131,100 +131,129 @@ function buildPublishMarkup({ width, theme, sub, id }) {
   </div>`
 }
 
-const VIEWPORTS = [
-  { width: 1280, expectedGap: 16 },
-  { width: 390, expectedGap: 12 },
-]
 const THEMES = ['dark', 'light']
 const SUB_TABS = ['calendar', 'compose', 'records']
 
-describe('omnimux-social publish sub-tab vertical spacing geometry', () => {
-  for (const vp of VIEWPORTS) {
-    it(`keeps symmetric ${vp.expectedGap}px vertical spacing at ${vp.width}px across themes and sub-tabs`, () => {
-      const cases = []
-      for (const theme of THEMES) {
-        for (const sub of SUB_TABS) {
-          cases.push({ theme, sub, id: `pub-gap-${vp.width}-${theme}-${sub}` })
-        }
-      }
-
-      const probeHtml = cases.length > 0
-        ? cases.map((c) => buildPublishMarkup({ width: vp.width, theme: c.theme, sub: c.sub, id: c.id })).join('\n')
-        : ''
-
-      const measured = runStyleDomProbe({
-        name: `social-subtab-spacing-${vp.width}`,
-        styles: [HOST_THEME_CSS, SOCIAL_STYLES, TABS_CSS, PAGE_HEADER_CSS, BUTTON_CSS].join('\n'),
-        html: vp.width <= 820
-          ? `<template id="narrow-tpl">${probeHtml}</template><iframe id="narrow-frame" style="width:${vp.width}px;height:4600px;border:0;"></iframe>`
-          : probeHtml,
-        viewportHeight: 820,
-        measure: function () {
-          const frame = document.getElementById('narrow-frame')
-          let rootDoc = document
-          if (frame) {
-            const tpl = document.getElementById('narrow-tpl')
-            const cssText = Array.from(document.querySelectorAll('style'), (s) => s.textContent).join('\n')
-            rootDoc = frame.contentDocument
-            rootDoc.open()
-            rootDoc.write(`<!doctype html><html><head><style>${cssText}</style></head><body>${tpl.innerHTML}</body></html>`)
-            rootDoc.close()
-            void rootDoc.body.offsetHeight
-          }
-          const round = (n) => Math.round(n * 10) / 10
-          return Array.from(rootDoc.querySelectorAll('.probe-host'), (host) => {
-            const scroll = host.querySelector('.omx-stage-scroll')
-            const tabsWrap = host.querySelector('.omnimux-social-tabs-wrap')
-            const activePanel = host.querySelector('.omnimux-social-tab-panel[data-active="true"]')
-            const inactivePanel = host.querySelector('.omnimux-social-tab-panel[data-active="false"]')
-            const subbar = activePanel.querySelector('.omnimux-social-pub-subbar')
-            const panelStyle = rootDoc.defaultView.getComputedStyle(activePanel)
-            const inactiveStyle = rootDoc.defaultView.getComputedStyle(inactivePanel)
-            const nextEl = subbar.nextElementSibling
-            const result = {
-              id: host.id,
-              sub: host.id.split('-').at(-1),
-              panelDisplay: panelStyle.display,
-              panelDirection: panelStyle.flexDirection,
-              panelGap: panelStyle.rowGap,
-              inactiveDisplay: inactiveStyle.display,
-              inactiveHeight: round(inactivePanel.getBoundingClientRect().height),
-              topGap: round(subbar.getBoundingClientRect().top - tabsWrap.getBoundingClientRect().bottom),
-              subbarToNextGap: round(nextEl.getBoundingClientRect().top - subbar.getBoundingClientRect().bottom),
-              overflowX: scroll.scrollWidth > scroll.clientWidth + 1,
-            }
-            const banner = activePanel.querySelector('.omnimux-social-sched-banner')
-            if (banner) {
-              const fb = activePanel.querySelector('.omnimux-social-filterbar')
-              const list = activePanel.querySelector('.omnimux-social-pub-list')
-              const pg = activePanel.querySelector('.probe-pagination')
-              result.bannerMarginBottom = rootDoc.defaultView.getComputedStyle(banner).marginBottom
-              result.filterToBannerGap = round(banner.getBoundingClientRect().top - fb.getBoundingClientRect().bottom)
-              result.bannerToListGap = round(list.getBoundingClientRect().top - banner.getBoundingClientRect().bottom)
-              result.listToPaginationGap = round(pg.getBoundingClientRect().top - list.getBoundingClientRect().bottom)
-            }
-            return result
-          })
-        },
-      })
-
-      assert.equal(measured.length, cases.length)
-      for (const m of measured) {
-        assert.equal(m.panelDisplay, 'flex', `${m.id}: active panel must use flex layout`)
-        assert.equal(m.panelDirection, 'column', `${m.id}: active panel must stack vertically`)
-        assert.equal(m.panelGap, `${vp.expectedGap}px`, `${m.id}: panel rowGap must be ${vp.expectedGap}px`)
-        assert.equal(m.inactiveDisplay, 'none', `${m.id}: inactive panel must stay hidden`)
-        assert.equal(m.inactiveHeight, 0, `${m.id}: inactive panel height must be 0`)
-        assert.equal(m.topGap, vp.expectedGap, `${m.id}: top spacing above subbar must be ${vp.expectedGap}px`)
-        assert.equal(m.subbarToNextGap, vp.expectedGap, `${m.id}: spacing below subbar must be ${vp.expectedGap}px`)
-        assert.equal(m.overflowX, false, `${m.id}: stage scroll container must not overflow horizontally`)
-        if (m.sub === 'records') {
-          assert.equal(m.bannerMarginBottom, '0px', `${m.id}: schedule banner must not carry compensating bottom margin`)
-          assert.equal(m.filterToBannerGap, vp.expectedGap, `${m.id}: filterbar-to-banner gap must be ${vp.expectedGap}px`)
-          assert.equal(m.bannerToListGap, vp.expectedGap, `${m.id}: banner-to-list gap must be ${vp.expectedGap}px`)
-          assert.equal(m.listToPaginationGap, vp.expectedGap, `${m.id}: list-to-pagination gap must be ${vp.expectedGap}px`)
-        }
-      }
-    })
+function runViewportSpacingCase(width) {
+  const cases = []
+  for (const theme of THEMES) {
+    for (const sub of SUB_TABS) {
+      cases.push({ theme, sub, id: `pub-gap-${width}-${theme}-${sub}` })
+    }
   }
+
+  const probeHtml = cases.map((c) => buildPublishMarkup({ width, theme: c.theme, sub: c.sub, id: c.id })).join('\n')
+
+  const measured = runStyleDomProbe({
+    name: `social-subtab-spacing-${width}`,
+    styles: [HOST_THEME_CSS, SOCIAL_STYLES, TABS_CSS, PAGE_HEADER_CSS, BUTTON_CSS].join('\n'),
+    html: width <= 820
+      ? `<template id="narrow-tpl">${probeHtml}</template><iframe id="narrow-frame" style="width:${width}px;height:6400px;border:0;"></iframe>`
+      : probeHtml,
+    viewportHeight: 820,
+    measure: function () {
+      const frame = document.getElementById('narrow-frame')
+      let rootDoc = document
+      if (frame) {
+        const tpl = document.getElementById('narrow-tpl')
+        const cssText = Array.from(document.querySelectorAll('style'), (s) => s.textContent).join('\n')
+        rootDoc = frame.contentDocument
+        rootDoc.open()
+        rootDoc.write(`<!doctype html><html><head><style>${cssText}</style></head><body>${tpl.innerHTML}</body></html>`)
+        rootDoc.close()
+        void rootDoc.body.offsetHeight
+      }
+      const round = (n) => Math.round(n * 10) / 10
+      return Array.from(rootDoc.querySelectorAll('.probe-host'), (host) => {
+        const scroll = host.querySelector('.omx-stage-scroll')
+        const tabsWrap = host.querySelector('.omnimux-social-tabs-wrap')
+        const activePanel = host.querySelector('.omnimux-social-tab-panel[data-active="true"]')
+        const inactivePanel = host.querySelector('.omnimux-social-tab-panel[data-active="false"]')
+        const subbar = activePanel.querySelector('.omnimux-social-pub-subbar')
+        const panelStyle = rootDoc.defaultView.getComputedStyle(activePanel)
+        const inactiveStyle = rootDoc.defaultView.getComputedStyle(inactivePanel)
+        const nextEl = subbar.nextElementSibling
+        const result = {
+          id: host.id,
+          sub: host.id.split('-').at(-1),
+          panelDisplay: panelStyle.display,
+          panelDirection: panelStyle.flexDirection,
+          panelGap: panelStyle.rowGap,
+          inactiveDisplay: inactiveStyle.display,
+          inactiveHeight: round(inactivePanel.getBoundingClientRect().height),
+          topGap: round(subbar.getBoundingClientRect().top - tabsWrap.getBoundingClientRect().bottom),
+          subbarToNextGap: round(nextEl.getBoundingClientRect().top - subbar.getBoundingClientRect().bottom),
+          overflowX: scroll.scrollWidth > scroll.clientWidth + 1,
+        }
+        const rail = activePanel.querySelector('.omnimux-social-pub-accounts-rail')
+        if (rail) {
+          result.railStickyTop = rootDoc.defaultView.getComputedStyle(rail).top
+          scroll.scrollTop = 320
+          result.railGapWhenScrolled = round(rail.getBoundingClientRect().top - tabsWrap.getBoundingClientRect().bottom)
+          scroll.scrollTop = 0
+        }
+        const banner = activePanel.querySelector('.omnimux-social-sched-banner')
+        if (banner) {
+          const fb = activePanel.querySelector('.omnimux-social-filterbar')
+          const list = activePanel.querySelector('.omnimux-social-pub-list')
+          const pg = activePanel.querySelector('.omnimux-social-pagination')
+          result.bannerMarginBottom = rootDoc.defaultView.getComputedStyle(banner).marginBottom
+          result.filterToBannerGap = round(banner.getBoundingClientRect().top - fb.getBoundingClientRect().bottom)
+          result.bannerToListGap = round(list.getBoundingClientRect().top - banner.getBoundingClientRect().bottom)
+          result.listToPaginationGap = round(pg.getBoundingClientRect().top - list.getBoundingClientRect().bottom)
+        }
+        return result
+      })
+    },
+  })
+
+  return { measured, expectedCount: cases.length }
+}
+
+describe('omnimux-social publish sub-tab vertical spacing geometry', () => {
+  it('keeps symmetric 16px vertical spacing at 1280px across themes, sub-tabs, and sticky rail scroll', () => {
+    const { measured, expectedCount } = runViewportSpacingCase(1280)
+    assert.equal(measured.length, expectedCount)
+    for (const m of measured) {
+      assert.equal(m.panelDisplay, 'flex', `${m.id}: active panel must use flex layout`)
+      assert.equal(m.panelDirection, 'column', `${m.id}: active panel must stack vertically`)
+      assert.equal(m.panelGap, '16px', `${m.id}: panel rowGap must be 16px`)
+      assert.equal(m.inactiveDisplay, 'none', `${m.id}: inactive panel must stay hidden`)
+      assert.equal(m.inactiveHeight, 0, `${m.id}: inactive panel height must be 0`)
+      assert.equal(m.topGap, 16, `${m.id}: top spacing above subbar must be 16px`)
+      assert.equal(m.subbarToNextGap, 16, `${m.id}: spacing below subbar must be 16px`)
+      assert.equal(m.overflowX, false, `${m.id}: stage scroll container must not overflow horizontally`)
+      if (m.sub === 'compose') {
+        assert.equal(m.railStickyTop, '65px', `${m.id}: sticky accounts rail top offset must remain 65px`)
+        assert.equal(m.railGapWhenScrolled >= 12, true, `${m.id}: scrolled sticky rail must keep >= 12px clearance`)
+      }
+      if (m.sub === 'records') {
+        assert.equal(m.bannerMarginBottom, '0px', `${m.id}: schedule banner must not carry compensating bottom margin`)
+        assert.equal(m.filterToBannerGap, 16, `${m.id}: filterbar-to-banner gap must be 16px`)
+        assert.equal(m.bannerToListGap, 16, `${m.id}: banner-to-list gap must be 16px`)
+        assert.equal(m.listToPaginationGap, 16, `${m.id}: list-to-pagination gap must be 16px`)
+      }
+    }
+  })
+
+  it('keeps symmetric 12px vertical spacing at 390px across themes and sub-tabs', () => {
+    const { measured, expectedCount } = runViewportSpacingCase(390)
+    assert.equal(measured.length, expectedCount)
+    for (const m of measured) {
+      assert.equal(m.panelDisplay, 'flex', `${m.id}: active panel must use flex layout`)
+      assert.equal(m.panelDirection, 'column', `${m.id}: active panel must stack vertically`)
+      assert.equal(m.panelGap, '12px', `${m.id}: panel rowGap must be 12px`)
+      assert.equal(m.inactiveDisplay, 'none', `${m.id}: inactive panel must stay hidden`)
+      assert.equal(m.inactiveHeight, 0, `${m.id}: inactive panel height must be 0`)
+      assert.equal(m.topGap, 12, `${m.id}: top spacing above subbar must be 12px`)
+      assert.equal(m.subbarToNextGap, 12, `${m.id}: spacing below subbar must be 12px`)
+      assert.equal(m.overflowX, false, `${m.id}: stage scroll container must not overflow horizontally`)
+      if (m.sub === 'records') {
+        assert.equal(m.bannerMarginBottom, '0px', `${m.id}: schedule banner must not carry compensating bottom margin`)
+        assert.equal(m.filterToBannerGap, 12, `${m.id}: filterbar-to-banner gap must be 12px`)
+        assert.equal(m.bannerToListGap, 12, `${m.id}: banner-to-list gap must be 12px`)
+        assert.equal(m.listToPaginationGap, 12, `${m.id}: list-to-pagination gap must be 12px`)
+      }
+    }
+  })
 })

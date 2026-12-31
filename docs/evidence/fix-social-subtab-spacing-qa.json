@@ -1,6 +1,8 @@
 {
   "task": "fix-social-subtab-spacing",
-  "verifiedAt": "2026-12-31T08:57:00Z",
+  "verifiedAt": "2026-12-31T09:13:00Z",
+  "baseCommit": "190a541e010b651161de8899ce565e7b21fb71f6",
+  "stylesUnchangedSinceVisualPass": true,
   "harness": "isolated ego-browser session rendering real omnimux-social styles.js, dsh-ui-kit Tabs/PageHeader/Button CSS modules, and DESIGN.md light/dark host tokens",
   "viewports": [
     {
