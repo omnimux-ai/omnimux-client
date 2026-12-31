@@ -143,12 +143,26 @@ export function QuickPromptsPopover({
     const cardRect = card?.getBoundingClientRect?.() ?? triggerEl?.getBoundingClientRect?.()
     if (!cardRect) return
     const floatRect = floatRow && floatRow.getClientRects?.().length > 0 ? floatRow.getBoundingClientRect() : null
-    const topAnchor = floatRect ? Math.min(cardRect.top, floatRect.top) : cardRect.top
+    let topAnchor = floatRect ? Math.min(cardRect.top, floatRect.top) : cardRect.top
+    const dockSlot = seat?.querySelector?.('[data-slot="conversation.input.dock"]') ?? null
+    if (dockSlot) {
+      for (const node of dockSlot.children) {
+        const candidates = node.hasAttribute?.('data-slot-item') ? [...node.children] : [node]
+        for (const el of candidates) {
+          if (!el || el.getClientRects?.().length === 0) continue
+          const rect = el.getBoundingClientRect?.()
+          if (rect && rect.height > 0 && rect.top < cardRect.top) {
+            topAnchor = Math.min(topAnchor, rect.top)
+          }
+        }
+      }
+    }
     const btnRect = triggerEl?.getBoundingClientRect?.() ?? cardRect
     const popWidth = Math.min(500, window.innerWidth - 24)
     const idealLeft = btnRect.right - popWidth + 24
     const left = Math.max(12, Math.min(idealLeft, window.innerWidth - popWidth - 12))
-    const bottomOffset = Math.max(12, window.innerHeight - topAnchor + 8)
+    const maxBottom = Math.max(12, window.innerHeight - 220)
+    const bottomOffset = Math.max(12, Math.min(maxBottom, window.innerHeight - topAnchor + 8))
     pop.style.setProperty('--omnimux-qp-width', `${Math.round(popWidth)}px`)
     pop.style.setProperty('--omnimux-qp-left', `${Math.round(left)}px`)
     pop.style.setProperty('--omnimux-qp-bottom', `${Math.round(bottomOffset)}px`)

@@ -151,7 +151,7 @@ export function apply(ctx) {
   ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock',
     id: 'omnimux-quick-prompts-bar',
-    order: 90,
+    order: -10,
     locale: NS,
     inject: (sessionId) => ({ sessionId, t }),
   }, LazyQuickPromptsFloatRow)), 'omnimux-assets: quick prompts float bar')
