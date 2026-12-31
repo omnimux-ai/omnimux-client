@@ -1,162 +1,148 @@
 #!/usr/bin/env node
-/**
- * scripts/verify-multimodal-contract-completeness.mjs
- * 
- * 多模态文本模型契约完整性与画布空态卡槽可观测性 机械门禁
- * 
- * 核心检查项：
- * 1. 【底表对账】所有在 cordis.patch.yml 中声明 input 包含 'image' 的多模态模型，
- *    必须在 plugins/omnimux/src/catalog/specs/text-models.yaml 中具备完备的多模态契约声明。
- * 2. 【卡槽与媒体声明】多模态 operation (如 vision_chat) 必须具备合规的 reference_images 槽位 (min: 0, max >= 1, allowedMimes 非空)。
- * 3. 【统一上游输入标准】chat 与 vision_chat 的 prompt 槽位必须声明 valueSources 包含 local_field 与 upstream_output，并具备 composition 组合定义。
- * 4. 【画布空态可见性】对画布白名单中的多模态文本模型，验证 resolveSlotOperation 与 deriveSlotLayout 在空态下必须能派生出媒体卡槽且 addButton === true，严禁折叠为 0 卡槽。
- */
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { readBundledSnapshot } from '../plugins/omnimux/src/catalog/cloud/bundled.js';
+import { usableSnapshotModels } from '../plugins/omnimux/src/catalog/cloud/view.js';
+import { GATEWAY_CONTRACT_SCHEMA_VERSION } from '../plugins/omnimux/src/catalog/gateway-contract.js';
+import { array, toMime } from '../plugins/omnimux/src/catalog/gateway-inputs.js';
+import { buildModelCatalog } from '../plugins/omnimux/src/catalog/list.js';
+import { readCanvasCatalog } from '../plugins/omnimux-workflow/src/workflow/seam/canvasCatalog.ts';
+import { deriveSlotLayout, resolveSlotOperation } from '../plugins/omnimux-workflow/src/shared/graph/feedSlot/index.ts';
+import { buildUpstreamFingerprint } from '../plugins/omnimux-workflow/src/shared/validation/compatKernel.ts';
 
-import { readFileSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import yaml from 'yaml';
-
-const here = dirname(fileURLToPath(import.meta.url));
-const root = resolve(here, '..');
-
-export function parseCordisMultimodalModels(cordisPath) {
-  const content = readFileSync(cordisPath, 'utf8');
-  const parsed = yaml.parse(content);
-  const models = parsed?.plugins?.['llm-pi-ai']?.models ?? [];
-  return models
-    .filter((m) => Array.isArray(m?.input) && m.input.includes('image'))
-    .map((m) => ({ id: m.id, name: m.name, input: m.input }));
+function imageInputs(op) {
+  return array(op.inputs).filter((input) => input?.type === 'image');
 }
 
-export function parseTextModelsSpec(yamlPath) {
-  const content = readFileSync(yamlPath, 'utf8');
-  const models = yaml.parse(content);
-  return Array.isArray(models) ? models : [];
+function verifyImageInput({ raw, input, label, errors }) {
+  const min = Math.max(raw.required === true ? 1 : 0, raw.min ?? 0);
+  const max = input.max;
+  if (input.min !== min || (max !== null && (!Number.isSafeInteger(max) || max < Math.max(min, 1)))
+      || (raw.max != null && raw.max !== max)) {
+    errors.push(`[IMAGE_SLOT_LIMITS] ${label} 的图片槽 ${raw.slot} 未保留网关必填和数量限制，min=${input.min}，max=${max}`);
+  }
+  const declaredMimes = new Set(array(raw.allowedMimes).map(toMime).filter(Boolean));
+  if (declaredMimes.size > 0) {
+    const projectedMimes = new Set(array(input.allowedMimes).map(toMime).filter(Boolean));
+    if (projectedMimes.size !== declaredMimes.size || !Array.from(declaredMimes).every((mime) => projectedMimes.has(mime))) {
+      errors.push(`[IMAGE_MIMES_MISMATCH] ${label} 的图片槽 ${raw.slot} 未保留网关公布的格式范围`);
+    }
+  }
+}
+
+function verifyPrompt({ declaration, operation, label, errors }) {
+  for (const raw of array(declaration.inputs)) {
+    if (raw?.type !== 'text' || (raw.slot !== 'prompt' && raw.role !== 'prompt')) continue;
+    const prompt = array(operation.inputs).find((input) => input.slot === raw.slot && input.role === 'prompt');
+    if (!prompt) {
+      errors.push(`[PROMPT_SLOT_MISSING] ${label} 缺少网关声明的提示词槽 ${raw.slot}`);
+      continue;
+    }
+    const sources = array(prompt.valueSources);
+    if (!sources.includes('local_field') || !sources.includes('upstream_output')) {
+      errors.push(`[PROMPT_SOURCES_MISSING] ${label} 的提示词必须支持本地编辑和上游输入`);
+    }
+    if (prompt.composition?.kind !== 'content_with_instruction') {
+      errors.push(`[PROMPT_COMPOSITION_MISSING] ${label} 的提示词缺少内容与指令的组合契约`);
+    }
+  }
 }
 
 export function verifyMultimodalContracts({
-  cordisPath,
-  textModelsPath,
-  cordisModels: passedCordisModels,
-  textModels: passedTextModels,
-  catalog,
-  resolveSlotOperation,
-  deriveSlotLayout,
-  allowedModelIds,
+  snapshot,
+  readCatalog = readCanvasCatalog,
+  deriveLayout = deriveSlotLayout,
 }) {
   const errors = [];
-  const cordisModels = passedCordisModels ?? (cordisPath ? parseCordisMultimodalModels(cordisPath) : []);
-  const textModels = passedTextModels ?? (textModelsPath ? parseTextModelsSpec(textModelsPath) : []);
-  const textModelMap = new Map(textModels.map((m) => [m.id, m]));
+  const checkedModelIds = [];
+  const unsupportedModelIds = [];
+  const candidates = [];
 
-  for (const cModel of cordisModels) {
-    const spec = textModelMap.get(cModel.id);
-    if (!spec) {
-      // 仅在中枢中声明了 text-models.yaml 的模型进行深度校验
-      continue;
-    }
-
-    // 1. 必须有至少一个媒体输入 operation
-    const operations = spec.operations ?? [];
-    const visionOp = operations.find((op) =>
-      op.output?.type === 'text' &&
-      op.inputs?.some((input) => input.type === 'image' && input.role === 'reference')
-    );
-
-    if (!visionOp) {
-      errors.push(`[CONTRACT_INCOMPLETE] 模型 '${cModel.id}' 在 cordis 声明了 image 输入，但 text-models.yaml 中缺少包含 reference_images 的多模态 operation`);
-      continue;
-    }
-
-    // 2. 检查 reference_images 槽位规范
-    const imageSlot = visionOp.inputs.find((input) => input.type === 'image' && input.role === 'reference');
-    if (!imageSlot || imageSlot.slot !== 'reference_images') {
-      errors.push(`[SLOT_NAMING_ERROR] 模型 '${cModel.id}' 的多模态槽位必须命名为 'reference_images'`);
-    } else {
-      if (imageSlot.min !== 0) {
-        errors.push(`[SLOT_MIN_INVALID] 模型 '${cModel.id}' 的 reference_images 槽位 min 必须为 0（允许纯文本对话提交）`);
-      }
-      if (!imageSlot.max || imageSlot.max < 1) {
-        errors.push(`[SLOT_MAX_INVALID] 模型 '${cModel.id}' 的 reference_images 槽位 max 必须 >= 1`);
-      }
-      if (!Array.isArray(imageSlot.allowedMimes) || imageSlot.allowedMimes.length === 0) {
-        errors.push(`[SLOT_MIMES_MISSING] 模型 '${cModel.id}' 的 reference_images 缺少 allowedMimes 格式声明`);
-      }
-    }
-
-    // 3. 检查 prompt 输入槽位的上游支持规范 (valueSources 与 composition)
-    for (const op of operations) {
-      const promptSlot = op.inputs?.find((input) => input.role === 'prompt');
-      if (promptSlot) {
-        const sources = promptSlot.valueSources ?? [];
-        if (!sources.includes('local_field') || !sources.includes('upstream_output')) {
-          errors.push(`[PROMPT_SOURCES_MISSING] 模型 '${cModel.id}' 操作 '${op.id}' 的 prompt 必须声明 valueSources: ["local_field", "upstream_output"]`);
-        }
-        if (!promptSlot.composition || promptSlot.composition.kind !== 'content_with_instruction') {
-          errors.push(`[PROMPT_COMPOSITION_MISSING] 模型 '${cModel.id}' 操作 '${op.id}' 的 prompt 必须声明 composition: { kind: "content_with_instruction", ... }`);
-        }
-      }
-    }
+  // Select from the gateway declaration before projection so a missing row cannot reduce its own coverage.
+  for (const [id, model] of usableSnapshotModels(snapshot)) {
+    if (model.contract?.schemaVersion !== GATEWAY_CONTRACT_SCHEMA_VERSION) continue;
+    const operations = array(model.contract.operations).filter((op) =>
+      op?.executable === true && op.output?.type === 'text' && imageInputs(op).length > 0);
+    if (operations.length > 0) candidates.push({ id, operations });
+  }
+  if (candidates.length === 0) {
+    return {
+      ok: false,
+      errors: ['[NO_MULTIMODAL_MODELS] 网关快照中没有声明图片输入的可执行文本模型'],
+      checkedModelIds,
+      unsupportedModelIds,
+    };
   }
 
-  // 4. 检查画布白名单多模态模型的空态卡槽派生
-  if (catalog && resolveSlotOperation && deriveSlotLayout && Array.isArray(allowedModelIds)) {
-    const emptyFingerprint = { prompt: '', assets: [], mediaAssets: [], texts: [] };
-    for (const modelId of allowedModelIds) {
-      const isMultimodal = cordisModels.some((m) => m.id === modelId);
-      if (!isMultimodal) continue;
+  const hub = buildModelCatalog({ env: {}, snapshot });
+  const canvas = readCatalog((name) => name === 'modelCatalog' ? { list: () => hub } : undefined);
+  const unavailable = new Set(hub.gateway.adapterUnsupported);
+  const canvasRows = new Set(canvas.text.map((row) => row.id));
+  const models = new Map(array(canvas.models).map((model) => [model.id, model]));
+  const empty = buildUpstreamFingerprint({});
 
-      const opId = resolveSlotOperation(catalog, modelId, undefined, 'text', emptyFingerprint);
-      if (!opId) {
-        errors.push(`[CANVAS_SLOT_RESOLVE_FAILED] 画布多模态模型 '${modelId}' 在空态下 resolveSlotOperation 返回空`);
+  for (const { id, operations } of candidates) {
+    if (unavailable.has(id)) {
+      unsupportedModelIds.push(id);
+      continue;
+    }
+    if (!canvasRows.has(id)) {
+      errors.push(`[CANVAS_MODEL_MISSING] 画布模型目录缺少网关声明的图文文本模型 ${id}`);
+      continue;
+    }
+    const operationId = resolveSlotOperation(canvas, id, undefined, 'text', empty);
+    const operation = array(models.get(id)?.operations).find((op) => op.id === operationId && op.listed === true);
+    const declaration = operations.find((op) => op.id === operationId || operation?.aliases?.includes(op.id));
+    if (!operation || !declaration) {
+      errors.push(`[CANVAS_OPERATION_MISSING] ${id} 的空画布未解析到网关声明的图文操作`);
+      continue;
+    }
+
+    const label = `${id}/${operationId}`;
+    const layout = deriveLayout(canvas, id, operationId);
+    checkedModelIds.push(id);
+    if (layout.preset === 'none' || !layout.addButton) {
+      errors.push(`[CANVAS_SLOTS_COLLAPSED] ${label} 的空画布缺少素材布局或添加按钮`);
+    }
+    for (const raw of imageInputs(declaration)) {
+      const role = raw.role || 'reference';
+      const input = imageInputs(operation).find((item) => item.slot === raw.slot && item.role === role);
+      if (!input) {
+        errors.push(`[IMAGE_CONTRACT_MISSING] ${label} 的契约缺少网关声明的图片槽 ${raw.slot}`);
         continue;
       }
-
-      const layout = deriveSlotLayout(catalog, modelId, opId);
-      if (layout.preset === 'none' || layout.slots.length === 0 || !layout.addButton) {
-        errors.push(`[CANVAS_SLOTS_COLLAPSED] 画布多模态模型 '${modelId}' 在空态下未露出素材卡槽与添加按钮: preset=${layout.preset}, slots=${layout.slots.length}, addButton=${layout.addButton}`);
+      verifyImageInput({ raw, input, label, errors });
+      const slot = layout.slots.find((item) => item.slot === input.slot && item.type === 'image' && item.role === role);
+      if (!slot || (slot.max !== null && !(slot.max > 0))) {
+        errors.push(`[CANVAS_IMAGE_SLOT_MISSING] ${label} 的空画布未提供可用图片槽 ${input.slot}`);
       }
     }
+    verifyPrompt({ declaration, operation, label, errors });
   }
 
-  return { ok: errors.length === 0, errors };
+  if (checkedModelIds.length === 0) {
+    errors.push('[NO_MULTIMODAL_MODELS] 实际检查了零个模型的卡槽，请核对目录和画布投影');
+  }
+  return { ok: errors.length === 0, errors, checkedModelIds, unsupportedModelIds };
 }
 
-async function runCli() {
-  const cordisPath = resolve(root, 'plugins/omnimux/cordis.patch.yml');
-  const textModelsPath = resolve(root, 'plugins/omnimux/src/catalog/specs/text-models.yaml');
-
-  const { getHealthyContractIndex, projectCatalog } = await import(resolve(root, 'plugins/omnimux/src/catalog/project.js'));
-  const catalog = projectCatalog(getHealthyContractIndex());
-  
-  const { resolveSlotOperation, deriveSlotLayout } = await import(resolve(root, 'plugins/omnimux-workflow/src/shared/graph/feedSlot/index.ts'));
-  const { CANVAS_GENERATION_POLICY } = await import(resolve(root, 'plugins/omnimux-workflow/src/shared/generationPolicy.ts'));
-  const allowedModelIds = CANVAS_GENERATION_POLICY.text.allowedModelIds;
-
-  const result = verifyMultimodalContracts({
-    cordisPath,
-    textModelsPath,
-    catalog,
-    resolveSlotOperation,
-    deriveSlotLayout,
-    allowedModelIds,
-  });
-
+function main() {
+  const { snapshot, code } = readBundledSnapshot();
+  if (!snapshot) {
+    throw new Error(`无法读取随包网关快照 (${code})`);
+  }
+  const result = verifyMultimodalContracts({ snapshot });
+  if (result.unsupportedModelIds.length > 0) {
+    console.log(`[verify-multimodal-contract-completeness] 尚无本地适配器的模型：${result.unsupportedModelIds.join(', ')}`);
+  }
   if (!result.ok) {
-    console.error('❌ [verify-multimodal-contract-completeness] 检测到多模态契约不完整或卡槽被折叠:');
-    for (const err of result.errors) {
-      console.error(`  - ${err}`);
-    }
-    process.exit(1);
+    console.error(`[verify-multimodal-contract-completeness] ${result.errors.join('\n')}`);
+    process.exitCode = 1;
+    return;
   }
-
-  console.log('✅ [verify-multimodal-contract-completeness] 所有多模态文本模型契约完备性与画布空态卡槽校验通过！');
+  console.log(`[verify-multimodal-contract-completeness] 已验证 ${result.checkedModelIds.length} 个模型的契约和空画布卡槽`);
 }
 
-if (process.argv[1] && process.argv[1].endsWith('verify-multimodal-contract-completeness.mjs')) {
-  runCli().catch((err) => {
-    console.error('❌ [verify-multimodal-contract-completeness] 运行异常:', err);
-    process.exit(1);
-  });
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main();
 }

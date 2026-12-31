@@ -115,6 +115,77 @@ describe('Workbench Tools', () => {
     assert.equal(res.code, 'already-active')
   })
 
+  it('omits the retired standalone analytics tab and refuses requests for it', async () => {
+    const { tools, ctx } = captureTools()
+    const bus = createHubEventBus()
+    const mailbox = createWorkbenchMailbox({ hubEvents: bus })
+    const calls = []
+    bus.subscribe(event => calls.push(event))
+    mountWorkbenchTools(ctx, { mailbox })
+
+    const tool = tools.get('workbench_open_tab')
+    assert.equal(tool.parameters.properties.tabId.enum.includes('omnimux-analytics:library'), false)
+    assert.equal(tool.parameters.properties.tabId.enum.includes('omnimux-social:workbench'), true)
+    const result = await tool.execute({ tabId: 'omnimux-analytics:library', reason: '查看增长复盘' })
+    assert.equal(result.applied, false)
+    assert.equal(result.code, 'unknown-tab')
+    assert.equal(calls.length, 0)
+  })
+
+  it('forwards the growth review view when Social Ops is already on another page', async () => {
+    const { tools, ctx } = captureTools()
+    const bus = createHubEventBus()
+    const mailbox = createWorkbenchMailbox({ hubEvents: bus })
+    const sessionId = 'social-session'
+    const tabId = 'omnimux-social:workbench'
+    const scope = { agent: { session: { id: sessionId } } }
+    const open = { tabId, reason: '查看增长复盘', view: { pageId: 'analytics' } }
+    mailbox.updateViewport({
+      schemaVersion: 1,
+      ok: true,
+      capturedAt: Date.now(),
+      sessionId,
+      surface: { tabId, panelOpen: true },
+      view: { pageId: 'publish' },
+    })
+    const requests = []
+    bus.subscribe(({ type, payload }) => {
+      if (type !== 'omnimux:workbench:rpc') return
+      requests.push(payload)
+      mailbox.handleRpcAck({ requestId: payload.requestId, ok: true, applied: true, code: 'opened' })
+    })
+    mountWorkbenchTools(ctx, { mailbox })
+    const tool = tools.get('workbench_open_tab')
+
+    const result = await tool.execute(open, scope)
+    assert.equal(result.code, 'opened')
+    assert.equal(result.applied, true)
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].sessionId, sessionId)
+    assert.deepEqual(requests[0].view, { pageId: 'analytics' })
+  })
+
+  it('leaves the social workbench unchanged for unknown views or disabled Agent switching', async () => {
+    const { tools, ctx } = captureTools()
+    const bus = createHubEventBus()
+    const mailbox = createWorkbenchMailbox({ hubEvents: bus })
+    const calls = []
+    const settings = { allowAgentSwitchTab: true }
+    bus.subscribe(event => calls.push(event))
+    mountWorkbenchTools(ctx, { mailbox, getSettings: () => settings })
+    const tool = tools.get('workbench_open_tab')
+    const args = { tabId: 'omnimux-social:workbench', reason: '查看增长复盘' }
+    const unknown = await tool.execute({ ...args, view: { pageId: 'unknown-page' } })
+    assert.equal(unknown.applied, false)
+    assert.equal(unknown.code, 'unknown-view')
+
+    settings.allowAgentSwitchTab = false
+    const denied = await tool.execute({ ...args, view: { pageId: 'analytics' } })
+    assert.equal(denied.applied, false)
+    assert.equal(denied.code, 'user-denied')
+    assert.equal(calls.length, 0)
+  })
+
   it('workbench_open_tab 在同为创作画布但切换不同 workspaceId 时正常下发 RPC 并不报 already-active', async () => {
     const { tools, ctx } = captureTools()
     const bus = createHubEventBus()

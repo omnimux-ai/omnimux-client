@@ -1,85 +1,209 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolve, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import {
-  parseCordisMultimodalModels,
-  parseTextModelsSpec,
-  verifyMultimodalContracts,
-} from './verify-multimodal-contract-completeness.mjs';
+import { readBundledSnapshot } from '../plugins/omnimux/src/catalog/cloud/bundled.js';
+import { usableSnapshotModels } from '../plugins/omnimux/src/catalog/cloud/view.js';
+import { buildModelCatalog } from '../plugins/omnimux/src/catalog/list.js';
+import { readCanvasCatalog } from '../plugins/omnimux-workflow/src/workflow/seam/canvasCatalog.ts';
+import { deriveSlotLayout } from '../plugins/omnimux-workflow/src/shared/graph/feedSlot/index.ts';
+import { verifyMultimodalContracts } from './verify-multimodal-contract-completeness.mjs';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const root = resolve(here, '..');
+function bundledSnapshot() {
+  const { snapshot, code } = readBundledSnapshot();
+  if (!snapshot) throw new Error(`Missing bundled snapshot (${code})`);
+  return snapshot;
+}
 
-test('verifyMultimodalContracts: 真实工程文件全量校验通过', async () => {
-  const cordisPath = resolve(root, 'plugins/omnimux/cordis.patch.yml');
-  const textModelsPath = resolve(root, 'plugins/omnimux/src/catalog/specs/text-models.yaml');
+function fixtureModel(snapshot) {
+  return Array.from(usableSnapshotModels(snapshot).values()).find((model) =>
+    model.contract?.operations?.some((op) =>
+      op.id === 'chat' && op.executable === true && op.output?.type === 'text'
+      && op.inputs?.some((input) => input.type === 'image' && input.allowedMimes?.length > 0)));
+}
 
-  const { getHealthyContractIndex, projectCatalog } = await import(resolve(root, 'plugins/omnimux/src/catalog/project.js'));
-  const catalog = projectCatalog(getHealthyContractIndex());
+function editOperation(model, modelId, change) {
+  if (model.id !== modelId) return model;
+  return {
+    ...model,
+    operations: model.operations.map((op) => op.id === 'chat' ? change(op) : op),
+  };
+}
 
-  const { resolveSlotOperation, deriveSlotLayout } = await import(resolve(root, 'plugins/omnimux-workflow/src/shared/graph/feedSlot/index.ts'));
-  const { CANVAS_GENERATION_POLICY } = await import(resolve(root, 'plugins/omnimux-workflow/src/shared/generationPolicy.ts'));
-  const allowedModelIds = CANVAS_GENERATION_POLICY.text.allowedModelIds;
-
-  const result = verifyMultimodalContracts({
-    cordisPath,
-    textModelsPath,
-    catalog,
-    resolveSlotOperation,
-    deriveSlotLayout,
-    allowedModelIds,
-  });
+test('verifyMultimodalContracts: 真实工程文件全量校验通过', () => {
+  const result = verifyMultimodalContracts({ snapshot: bundledSnapshot() });
 
   assert.equal(result.ok, true, `真实契约校验失败: ${result.errors.join('; ')}`);
+  assert.ok(result.checkedModelIds?.length > 0, '随包目录必须实际检查至少一个模型');
+});
+
+test('verifyMultimodalContracts: 空目录不能通过', () => {
+  const snapshot = { ...bundledSnapshot(), models: [] };
+  const result = verifyMultimodalContracts({ snapshot });
+  assert.equal(result.ok, false, '没有候选模型时不能报告校验通过');
+  assert.ok(result.errors.some((message) => message.includes('[NO_MULTIMODAL_MODELS]')));
+});
+
+test('verifyMultimodalContracts: 画布漏掉单个网关模型不能通过', () => {
+  const snapshot = bundledSnapshot();
+  const { id } = fixtureModel(snapshot);
+  const result = verifyMultimodalContracts({
+    snapshot,
+    readCatalog: (getSeam) => {
+      const canvas = readCanvasCatalog(getSeam);
+      return { ...canvas, text: canvas.text.filter((row) => row.id !== id) };
+    },
+  });
+
+  assert.equal(result.ok, false, '其他模型仍在时也必须发现单个模型被漏掉');
+  assert.ok(result.errors.some((message) => message.includes('[CANVAS_MODEL_MISSING]') && message.includes(id)));
 });
 
 test('verifyMultimodalContracts: 拦截多模态缺少 vision operation 或槽位残缺的模型', () => {
-  const cordisModels = [{ id: 'fake-mm-model', input: ['text', 'image'] }];
-  const brokenSpec = [
-    {
-      id: 'fake-mm-model',
-      operations: [
-        {
-          id: 'chat',
-          output: { type: 'text' },
-          inputs: [{ slot: 'prompt', role: 'prompt', type: 'text' }],
-        },
-      ],
-    },
-  ];
-
+  const snapshot = bundledSnapshot();
+  const { id } = fixtureModel(snapshot);
   const result = verifyMultimodalContracts({
-    cordisModels,
-    textModels: brokenSpec,
-    catalog: null,
-    resolveSlotOperation: null,
-    deriveSlotLayout: null,
-    allowedModelIds: [],
+    snapshot,
+    readCatalog: (getSeam) => {
+      const canvas = readCanvasCatalog(getSeam);
+      return {
+        ...canvas,
+        models: canvas.models.map((model) => editOperation(model, id, (op) => ({
+          ...op,
+          inputs: op.inputs.filter((input) => input.type !== 'image'),
+        }))),
+      };
+    },
   });
 
-  assert.equal(result.ok, false, '缺少 vision_chat 的残缺模型必须被拦截');
-  assert.ok(result.errors.some((e) => e.includes('缺少包含 reference_images 的多模态 operation')));
+  assert.equal(result.ok, false, '还可以添加视频或文档时，也必须发现图片槽被漏掉');
+  assert.ok(result.errors.some((message) => message.includes('[IMAGE_CONTRACT_MISSING]') && message.includes(id)));
 });
 
 test('verifyMultimodalContracts: 拦截画布空态卡槽折叠', () => {
-  const mockCatalog = {
-    models: [
-      {
-        id: 'mm-text',
-        operations: [{ id: 'chat', output: { type: 'text' }, inputs: [] }],
-      },
-    ],
+  const snapshot = bundledSnapshot();
+  const { id } = fixtureModel(snapshot);
+  const result = verifyMultimodalContracts({
+    snapshot,
+    deriveLayout: (canvas, modelId, operationId) => {
+      const layout = deriveSlotLayout(canvas, modelId, operationId);
+      if (modelId !== id) return layout;
+      return { ...layout, preset: 'none', slots: [], addButton: false };
+    },
+  });
+
+  assert.equal(result.ok, false, '真实检查器必须拒绝空画布上的折叠布局');
+  assert.ok(result.errors.some((message) => message.includes('[CANVAS_SLOTS_COLLAPSED]') && message.includes(id)));
+});
+
+test('verifyMultimodalContracts: 图片槽和添加按钮必须分别存在', () => {
+  const snapshot = bundledSnapshot();
+  const { id } = fixtureModel(snapshot);
+  const withoutImage = verifyMultimodalContracts({
+    snapshot,
+    deriveLayout: (canvas, modelId, operationId) => {
+      const layout = deriveSlotLayout(canvas, modelId, operationId);
+      return modelId === id ? { ...layout, slots: layout.slots.filter((slot) => slot.type !== 'image') } : layout;
+    },
+  });
+  const withoutAdd = verifyMultimodalContracts({
+    snapshot,
+    deriveLayout: (canvas, modelId, operationId) => {
+      const layout = deriveSlotLayout(canvas, modelId, operationId);
+      return modelId === id ? { ...layout, addButton: false } : layout;
+    },
+  });
+
+  assert.equal(withoutImage.ok, false, '提示词等其他槽位不能替代图片槽');
+  assert.ok(withoutImage.errors.some((message) => message.includes('[CANVAS_IMAGE_SLOT_MISSING]') && message.includes(id)));
+  assert.equal(withoutAdd.ok, false, '有槽位但没有添加按钮也必须失败');
+  assert.ok(withoutAdd.errors.some((message) => message.includes('[CANVAS_SLOTS_COLLAPSED]') && message.includes(id)));
+});
+
+test('verifyMultimodalContracts: 图片保留已声明的格式和上下限', () => {
+  const snapshot = bundledSnapshot();
+  const { id } = fixtureModel(snapshot);
+  const result = verifyMultimodalContracts({
+    snapshot,
+    readCatalog: (getSeam) => {
+      const canvas = readCanvasCatalog(getSeam);
+      return {
+        ...canvas,
+        models: canvas.models.map((model) => editOperation(model, id, (op) => ({
+          ...op,
+          inputs: op.inputs.map((input) => input.type === 'image'
+            ? { ...input, min: 1, max: 0, allowedMimes: [] }
+            : input),
+        }))),
+      };
+    },
+  });
+
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((message) => message.includes('[IMAGE_SLOT_LIMITS]') && message.includes(id)));
+  assert.ok(result.errors.some((message) => message.includes('[IMAGE_MIMES_MISMATCH]') && message.includes(id)));
+});
+
+test('verifyMultimodalContracts: 声明的提示词要保留来源和组合方式', () => {
+  const snapshot = bundledSnapshot();
+  const { id } = fixtureModel(snapshot);
+  const result = verifyMultimodalContracts({
+    snapshot,
+    readCatalog: (getSeam) => {
+      const canvas = readCanvasCatalog(getSeam);
+      return {
+        ...canvas,
+        models: canvas.models.map((model) => editOperation(model, id, (op) => ({
+          ...op,
+          inputs: op.inputs.map((input) => input.role === 'prompt'
+            ? { ...input, valueSources: ['local_field'], composition: undefined }
+            : input),
+        }))),
+      };
+    },
+  });
+
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((message) => message.includes('[PROMPT_SOURCES_MISSING]') && message.includes(id)));
+  assert.ok(result.errors.some((message) => message.includes('[PROMPT_COMPOSITION_MISSING]') && message.includes(id)));
+});
+
+test('verifyMultimodalContracts: 目录换代发现新模型并排除下架和纯文本模型', () => {
+  const snapshot = bundledSnapshot();
+  const source = fixtureModel(snapshot);
+  const addedId = 'fixture-unseen-multimodal-text';
+  const textOnlyId = 'fixture-plain-text';
+  const added = {
+    ...source,
+    id: addedId,
+    displayName: addedId,
+    contract: { ...source.contract, model_id: addedId },
   };
+  const textOnly = {
+    ...added,
+    id: textOnlyId,
+    displayName: textOnlyId,
+    contract: {
+      ...added.contract,
+      model_id: textOnlyId,
+      input_modalities: ['text'],
+      operations: added.contract.operations.map((op) => ({
+        ...op,
+        inputs: op.inputs.filter((input) => input.type === 'text'),
+      })),
+    },
+  };
+  const rotated = {
+    ...snapshot,
+    models: [...snapshot.models.filter((model) => model.id !== source.id), added, textOnly],
+  };
+  const hub = buildModelCatalog({ env: {}, snapshot: rotated });
+  const addedRow = hub.text.find((row) => row.id === addedId);
+  const textOnlyRow = hub.text.find((row) => row.id === textOnlyId);
+  assert.ok(addedRow?.operations.some((op) => op.aliases?.includes('vision_chat')), '样本经真实中枢生成多模态别名');
+  assert.ok(textOnlyRow?.operations.every((op) => !op.aliases?.includes('vision_chat')), '纯文本样本不应声明多模态别名');
 
-  const mockResolveSlotOperation = () => 'chat';
-  const mockDeriveSlotLayout = () => ({ preset: 'none', slots: [], addButton: false });
-
-  // 模拟空态被折叠为 none
-  const errors = [];
-  const layout = mockDeriveSlotLayout();
-  if (layout.preset === 'none' || layout.slots.length === 0 || !layout.addButton) {
-    errors.push('CANVAS_SLOTS_COLLAPSED');
-  }
-  assert.equal(errors.length, 1);
+  const result = verifyMultimodalContracts({ snapshot: rotated });
+  assert.equal(result.ok, true, result.errors.join('\n'));
+  assert.ok(result.checkedModelIds?.includes(addedId), '新模型必须实际进入检查');
+  assert.equal(result.checkedModelIds.includes(source.id), false);
+  assert.equal(result.checkedModelIds.includes(textOnlyId), false);
 });

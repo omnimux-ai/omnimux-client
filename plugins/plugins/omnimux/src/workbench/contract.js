@@ -2,8 +2,8 @@
  * Workbench 中枢契约（browser-safe，Host 与 Client 共用单真源）。
  *
  * 统一出口：
- * - `WORKBENCH_OCCUPANTS`：workbench Tab occupant 单真源（此前在
- *   `src/workbench/schema.js` 与 `src/client/workbench.js` 各重复一份）。
+ * - `WORKBENCH_OCCUPANTS`：工作台视口识别，包含历史页签。
+ * - `WORKBENCH_NAVIGABLE_OCCUPANTS`：当前可以通过工具请求打开的页签。
  * - `WORKBENCH_FOCUS`：chat / gui / split 焦点模式。
  * - Envelope / Surface / Context / SidebarSnapshot JSDoc 类型。
  * - 信封与快照的验证/判定纯函数。
@@ -11,17 +11,17 @@
  * 本模块禁止依赖 DOM、window 或 Node API，保证浏览器与 Host 两侧均可消费。
  */
 
-/**
- * Workbench Tab occupant 单真源。
- * @type {readonly string[]}
- */
+export const SOCIAL_WORKBENCH_TAB_ID = 'omnimux-social:workbench'
+const RETIRED_ANALYTICS_TAB_ID = 'omnimux-analytics:library'
+
+/** @type {readonly string[]} */
 export const WORKBENCH_OCCUPANTS = Object.freeze([
   'omnimux-workflow:canvas',
   'omnimux-clip:studio',
   'omnimux-assets:library',
   'omnimux-inspiration:library',
-  'omnimux-social:workbench',
-  'omnimux-analytics:library',
+  SOCIAL_WORKBENCH_TAB_ID,
+  RETIRED_ANALYTICS_TAB_ID,
   'omnimux-workflow:library',
   'omnimux-market:plaza',
   'omnimux-influencer:workbench',
@@ -29,6 +29,14 @@ export const WORKBENCH_OCCUPANTS = Object.freeze([
   'omnimux:media-viewer',
   'omnimux:asset-hub',
 ])
+
+export const WORKBENCH_NAVIGABLE_OCCUPANTS = Object.freeze(
+  WORKBENCH_OCCUPANTS.filter(tabId => tabId !== RETIRED_ANALYTICS_TAB_ID),
+)
+
+export function isSocialAnalyticsView(tabId, view) {
+  return tabId === SOCIAL_WORKBENCH_TAB_ID && view?.pageId === 'analytics'
+}
 
 /** 焦点模式：chat = 仅会话（右栏关闭），gui = 面板铺满，split = 会话+面板分栏。 */
 export const WORKBENCH_FOCUS = Object.freeze({
@@ -90,7 +98,7 @@ export const VIEWPORT_STALE_THRESHOLD_MS = 3000
  * @param {unknown} tabId
  */
 export function isValidTabId(tabId) {
-  return typeof tabId === 'string' && WORKBENCH_OCCUPANTS.includes(tabId)
+  return typeof tabId === 'string' && WORKBENCH_NAVIGABLE_OCCUPANTS.includes(tabId)
 }
 
 /**

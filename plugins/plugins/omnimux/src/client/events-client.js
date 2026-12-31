@@ -1,11 +1,49 @@
 /** Hub event subscription and bounded workbench viewport/RPC delivery. */
-import { isCanvasClipActive } from '../workbench/contract.js'
+import { isCanvasClipActive, isSocialAnalyticsView } from '../workbench/contract.js'
 
 export const HUB_EVENTS_GLOBAL_KEY = '__omnimuxHubEvents'
 export const WATCHDOG_TIMEOUT_MS = 5000
 export const HEARTBEAT_INTERVAL_MS = 2000
 export const REQUEST_TIMEOUT_MS = 3000
 export const RECONNECT_DELAY_MS = 3000
+// Leave time to post the receipt before the Host mailbox's two-second timeout.
+const SOCIAL_VIEW_TIMEOUT_MS = 1500
+
+function confirmSocialAnalyticsView(wb, sessionId, deadline, signal) {
+  const readConfirmation = () => {
+    const context = wb.getUiContext?.()
+    if (sessionId && context?.sessionId !== sessionId) return context?.sessionId ? false : undefined
+    if (context?.surface?.panelOpen && isSocialAnalyticsView(context.surface.tabId, context.view)) return true
+    return undefined
+  }
+  if (signal.aborted || Date.now() >= deadline) return false
+  const initial = readConfirmation()
+  if (initial !== undefined) return initial
+  if (typeof wb.subscribe !== 'function') return false
+
+  return new Promise((resolve) => {
+    let received = false
+    let unsubscribe
+    const complete = (confirmed) => {
+      if (received) return
+      received = true
+      clearTimeout(timer)
+      unsubscribe?.()
+      signal.removeEventListener('abort', cancel)
+      resolve(confirmed)
+    }
+    const cancel = () => complete(false)
+    const observe = () => {
+      const confirmed = readConfirmation()
+      if (confirmed !== undefined) complete(confirmed)
+    }
+    const timer = setTimeout(cancel, Math.max(0, deadline - Date.now()))
+    signal.addEventListener('abort', cancel, { once: true })
+    unsubscribe = wb.subscribe(observe)
+    if (received) unsubscribe?.()
+    else observe()
+  })
+}
 
 export function createEventsClient(options = {}) {
   const WebSocketImpl = options.WebSocket ?? globalThis.WebSocket
@@ -82,6 +120,8 @@ export function createEventsClient(options = {}) {
     const requestGeneration = generation
     const { requestId, tabId, path, view, meta, highlightIds, sessionId: rawSessionId, auto } = payload
     const wb = getWorkbench()
+    const socialAnalytics = isSocialAnalyticsView(tabId, view)
+    const navigationMeta = socialAnalytics ? { ...meta, socialPageRequestId: requestId } : meta
     let applied = false
     let code = 'no-workbench'
     const targetSessionId = typeof rawSessionId === 'string' && rawSessionId.trim() && rawSessionId.trim() !== 'default'
@@ -104,9 +144,10 @@ export function createEventsClient(options = {}) {
               tabId,
               path: path || tabId,
               view,
-              meta,
+              meta: navigationMeta,
               highlightIds,
               sessionId: targetSessionId,
+              ...(socialAnalytics ? { timeoutMs: SOCIAL_VIEW_TIMEOUT_MS } : {}),
               reveal: false,
               preserveLayout: true,
             }))
@@ -119,26 +160,42 @@ export function createEventsClient(options = {}) {
           // The user can collapse the right sidebar or hide the window between heartbeats; never pop it back open.
           code = 'panel-collapsed'
         } else {
+          const deadline = Date.now() + SOCIAL_VIEW_TIMEOUT_MS
           applied = Boolean(await wb.open({
             tabId,
             path: path || tabId,
             view,
-            meta,
+            meta: navigationMeta,
             highlightIds,
             ...(targetSessionId ? { sessionId: targetSessionId } : {}),
+            ...(socialAnalytics ? { timeoutMs: SOCIAL_VIEW_TIMEOUT_MS } : {}),
             ...(auto === true ? { reveal: false } : {}),
             preserveLayout: true,
           }))
           code = applied ? 'opened' : 'open-failed'
+          if (applied && socialAnalytics && generation === requestGeneration) {
+            const controller = new AbortController()
+            requests.add(controller)
+            try {
+              applied = await confirmSocialAnalyticsView(wb, targetSessionId ?? activeSessionId, deadline, controller.signal)
+              if (!applied) code = 'view-not-confirmed'
+            } finally {
+              requests.delete(controller)
+            }
+          }
         }
       } catch (error) {
         console.error('[EventsClient] RPC open failed:', error)
+        applied = false
         code = 'error'
       }
     }
     if (!fetchImpl || !requestId || generation !== requestGeneration) return
+    const message = socialAnalytics && !applied
+      ? '未能确认已打开增长复盘。请确认社媒运营已启用，并尝试从社媒运营手动打开。'
+      : undefined
     try {
-      await postJson(rpcAckUrl, { requestId, ok: true, applied, code, tabId })
+      await postJson(rpcAckUrl, { requestId, ok: true, applied, code, tabId, ...(message ? { message } : {}) })
     } catch (error) {
       if (generation === requestGeneration) console.error('[EventsClient] RPC ack failed:', error)
     }

@@ -996,6 +996,55 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
   })
 })
 
+it('opens the growth review on a native navigation request and leaves manual page selection in control', async (t) => {
+  const previousFetch = globalThis.fetch
+  const previousWorkbench = window.__omnimuxWorkbench
+  const instanceId = 'social-tab-instance'
+  const sessionId = 'social-session'
+  const contributors = new Map()
+  globalThis.fetch = createMockFetch({ accounts: [], records: [] })
+  window.__omnimuxWorkbench = {
+    getActiveSurface: () => ({ instanceId, sessionId, panelOpen: true }),
+    registerContextContributor(kind, contribute) {
+      contributors.set(kind, contribute)
+      return () => contributors.delete(kind)
+    },
+  }
+
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  t.after(() => {
+    act(() => root.unmount())
+    host.remove()
+    globalThis.fetch = previousFetch
+    window.__omnimuxWorkbench = previousWorkbench
+  })
+  const render = (socialPageRequestId) => act(async () => {
+    const meta = socialPageRequestId ? { pageId: 'analytics', socialPageRequestId } : undefined
+    root.render(h(SocialStage, { t: tZh, visible: true, tab: { id: instanceId, meta }, scope: { sessionId } }))
+  })
+  const expectPage = (pageId, label) => {
+    assert.equal(host.querySelector('.omnimux-social-content')?.dataset.activeTab, pageId)
+    assert.ok([...host.querySelectorAll('[role="tab"][aria-selected="true"]')].some(tab => tab.textContent.trim() === label))
+    assert.equal(contributors.get('omnimux-social:workbench')?.()?.view?.pageId, pageId)
+  }
+
+  await render('first-review-request')
+  await flushUi()
+  expectPage('analytics', zh.tabAnalytics)
+  assert.ok(host.querySelector('.omnimux-social-analytics-wrap'))
+
+  const schedule = [...host.querySelectorAll('[role="tab"]')].find(tab => tab.textContent.trim() === zh.tabPublish)
+  await act(async () => schedule.click())
+  await render('first-review-request')
+  expectPage('publish', zh.tabPublish)
+
+  await render('second-review-request')
+  await flushUi()
+  expectPage('analytics', zh.tabAnalytics)
+})
+
 describe('social analytics dashboard lifecycle', () => {
   const { AnalyticsTab } = loadClientModule('./analytics/AnalyticsTab.jsx')
 

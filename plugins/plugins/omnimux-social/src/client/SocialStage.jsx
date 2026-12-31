@@ -10,6 +10,7 @@ import { toLocalDateKey } from './calendar-utils.js'
 import { DevicesTab } from './DevicesTab.jsx'
 import { DeviceScreenModal } from './DeviceScreenModal.jsx'
 import { EnvSettingsDrawer } from './EnvSettingsDrawer.jsx'
+import { SOCIAL_TAB_ID } from './nav-constants.js'
 import { OpsPulseBar } from './OpsPulseBar.jsx'
 import { PublishHubTab } from './PublishHubTab.jsx'
 import { RiskGuardTab } from './RiskGuardTab.jsx'
@@ -92,13 +93,14 @@ function resolveHeaderBadge(overview, t, bootstrapping) {
 const SOCIAL_TAB_ORDER_STORAGE_KEY = 'omnimux-social:tab-order'
 const SOCIAL_PRIMARY_TAB_IDS = ['publish', 'analytics', 'accounts', 'automation']
 
-export function SocialStage({ t, visible = true }) {
+export function SocialStage({ t, visible = true, tab, scope }) {
   useEffect(() => {
     injectSocialStyles()
   }, [])
 
+  const analyticsRequestId = tab?.meta?.pageId === 'analytics' ? tab.meta.socialPageRequestId : undefined
   const [activeTab, setActiveTab] = useState(() =>
-    resolveInitialTabId(SOCIAL_TAB_ORDER_STORAGE_KEY, SOCIAL_PRIMARY_TAB_IDS, 'publish'),
+    analyticsRequestId ? 'analytics' : resolveInitialTabId(SOCIAL_TAB_ORDER_STORAGE_KEY, SOCIAL_PRIMARY_TAB_IDS, 'publish'),
   )
   const [accountsSubTab, setAccountsSubTab] = useState('all')
   const [envDrawerOpen, setEnvDrawerOpen] = useState(false)
@@ -114,6 +116,25 @@ export function SocialStage({ t, visible = true }) {
   const [focusedDeviceId, setFocusedDeviceId] = useState(null)
   const [focusedAccountId, setFocusedAccountId] = useState(null)
   const [pendingAddAccountDevice, setPendingAddAccountDevice] = useState(null)
+
+  // A fresh request may reuse the current tab. Its metadata must not override later manual clicks.
+  useEffect(() => {
+    if (analyticsRequestId) setActiveTab('analytics')
+  }, [analyticsRequestId])
+
+  const tabInstanceId = tab?.id
+  const sessionId = scope?.sessionId
+  useEffect(() => {
+    const workbench = window.__omnimuxWorkbench
+    if (!visible || !tabInstanceId || !workbench?.registerContextContributor) return undefined
+    const unregister = workbench.registerContextContributor(SOCIAL_TAB_ID, () => {
+      const surface = workbench.getActiveSurface?.()
+      if (surface?.instanceId !== tabInstanceId || (sessionId && surface.sessionId !== sessionId)) return null
+      return { view: { pageId: activeTab } }
+    }, { merge: true })
+    workbench.notifyNativeTabStateChange?.()
+    return unregister
+  }, [activeTab, sessionId, tabInstanceId, visible])
 
   useEffect(() => {
     if (visible) setEverOpened(true)

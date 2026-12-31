@@ -655,9 +655,11 @@ const REPLICATE_TRENDING_ROWS = [
   },
 ]
 
-test('复刻吸底：写入输入框不再弹「已填入」提示，回执由附件与技能药丸承担', async () => {
+const TRENDING_PATH = '/omnimux/inspiration?sort=views&page=1&page_size=48&projection=lean'
+
+test('首页爆款趋势按需加载，仅从可见卡片预填并撤回复刻', async () => {
   const dom = new JSDOM(
-    '<div id="root" data-phase="hero"><div id="guide"></div><div data-composer-card><div data-composer-input="true" contenteditable="true"></div></div></div>',
+    '<div data-phase="hero"><div id="guide"></div><div data-composer-card><div data-composer-input="true" contenteditable="true"></div><button data-send-button>Send</button></div></div>',
     { url: 'http://localhost/' },
   )
   const previous = {
@@ -665,73 +667,120 @@ test('复刻吸底：写入输入框不再弹「已填入」提示，回执由�
     document: globalThis.document,
     act: globalThis.IS_REACT_ACT_ENVIRONMENT,
     fetch: globalThis.fetch,
+    CustomEvent: globalThis.CustomEvent,
   }
   globalThis.window = dom.window
   globalThis.document = dom.window.document
+  globalThis.CustomEvent = dom.window.CustomEvent
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
-  const attachmentStore = await loadAttachmentStore()
-  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ data: { items: REPLICATE_TRENDING_ROWS, total: REPLICATE_TRENDING_ROWS.length } }) })
+  const trendRequests = []
+  globalThis.fetch = async (url) => {
+    if (url.startsWith('/omnimux/inspiration?')) trendRequests.push(url)
+    if (url !== TRENDING_PATH) return { ok: false, status: 404, json: async () => ({}) }
+    return { ok: true, status: 200, json: async () => ({ data: { items: REPLICATE_TRENDING_ROWS, total: REPLICATE_TRENDING_ROWS.length } }) }
+  }
 
+  const attachmentStore = (await loadAttachmentStore()).getGlobalAttachmentStore()
   const store = createGuideStore()
-  const sessionId = 'sess-replicate-toast'
-  let draft = ''
-  let writes = 0
-  const workbenchSnapshot = { sessionId, state: { panelOpen: false } }
-  const workbench = { subscribe: () => () => {}, getSnapshot: () => workbenchSnapshot }
-  const props = {
+  const root = createRoot(document.querySelector('#guide'))
+  const drafts = new Map()
+  const writes = []
+  const listeners = new Set()
+  let sessionId = 'sess-trend-a'
+  let sends = 0
+  let panelOpen = false
+  const workbench = {
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    getSnapshot: () => ({ sessionId, state: { panelOpen } }),
+  }
+  const props = () => ({
     sessionId,
     useSession: (selector) => selector({ blank: true }),
     useConversation: (selector) => selector({ activeTargets: new Set() }),
-    useInput: (selector) => selector({ draft, phase: 'plain' }),
-    inputActions: { setDraft(value) { draft = value; writes++ } },
+    useInput: (selector) => selector({ draft: drafts.get(sessionId) || '', phase: 'plain' }),
+    inputActions: { setDraft(value) { drafts.set(sessionId, value); writes.push(value) } },
     getCurrentSessionId: () => sessionId,
     store,
     workbench,
-    t: (key) => guideZhMap.get(key) || key,
+    t: (key, fallback) => guideZhMap.get(key) || fallback || key,
+  })
+  const render = () => act(async () => root.render(React.createElement(SessionGuide, props())))
+  const setPanelOpen = (value) => act(async () => {
+    panelOpen = value
+    for (const listener of listeners) listener()
+  })
+  const click = async (selector) => {
+    const button = document.querySelector(selector)
+    assert.ok(button, selector)
+    await act(async () => button.click())
+    await flushMicrotasks()
   }
-  const globalStore = attachmentStore.getGlobalAttachmentStore()
-  globalStore.clear(sessionId)
-  globalStore.setActiveSessionId(sessionId)
-  const root = createRoot(document.querySelector('#guide'))
-  const render = () => act(async () => root.render(React.createElement(SessionGuide, props)))
+  const tab = '[data-omnimux-explore-section] [data-primary-tab="trending"]'
+  const selector = '[data-omnimux-explore-section] [data-trending-id="insp_us_beauty"] .omnimux-trending-recreate-btn'
+  const entities = (owner) => attachmentStore.getSnapshot(owner).map((item) => item.entityId)
+  document.querySelector('[data-send-button]').addEventListener('click', () => sends++)
+  attachmentStore.setActiveSessionId(sessionId)
   try {
+    attachmentStore.addAttachment(sessionId, { sourcePlugin: 'omnimux-assets', kind: 'asset', entityId: 'other-reference', title: 'Other reference' })
     await render()
     await flushMicrotasks()
-    const card = document.querySelector('[data-trending-id]')
-    assert.ok(card, '复刻板块必须渲染出对标卡片（前置条件成立）')
-    assert.equal(document.querySelector('.omnimux-toast-pill'), null, '点之前本来就没有弹窗')
+    assert.deepEqual(trendRequests, [], '精选页不请求隐藏趋势列表')
+    assert.equal(document.querySelectorAll('[data-trending-id]').length, 0)
 
-    await act(async () => {
-      card.querySelector('.omnimux-trending-recreate-btn').dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
-    })
-    await flushMicrotasks()
+    await click(tab)
+    assert.deepEqual(trendRequests, [TRENDING_PATH])
+    assert.equal(document.querySelectorAll('[data-trending-id]').length, 1)
+    assert.equal(document.querySelector(tab).getAttribute('aria-selected'), 'true')
+    await click(selector)
+    assert.match(drafts.get(sessionId), /灵感文件 #insp_us_beauty（US beauty hook/)
+    assert.equal(writes.length, 1)
+    assert.equal(sends, 0)
+    assert.deepEqual(entities(sessionId), ['other-reference', 'insp_us_beauty'])
+    const reference = attachmentStore.getSnapshot(sessionId).at(-1)
+    assert.equal(reference.kind, 'inspiration')
+    assert.equal(reference.previewUrl, '/omnimux/inspiration/local/media/covers/us-beauty.jpg')
+    assert.equal(document.querySelector('[data-omnimux-dock-open]') !== null, true)
+    assert.equal(document.querySelector('.omnimux-toast-pill') !== null, false)
 
-    assert.equal(draft, '复刻这条爆款视频', '复刻指令仍要预填进输入框')
-    assert.equal(writes, 1, '只写一次，仍不代发')
-    assert.equal(globalStore.getSnapshot(sessionId).length, 1, '复刻对象仍要挂进附件栏（界面回执之一）')
-    assert.equal(window.__omnimuxActiveSkill?.slug, 'video-deconstruct', '技能药丸仍要点亮（界面回执之二）')
-    assert.equal(
-      document.querySelector('.omnimux-toast-pill'),
-      null,
-      '有了附件缩略图与技能药丸，不得再弹「已把复刻指令填入下方输入框，可直接发送」',
-    )
-    assert.ok(
-      !document.body.textContent.includes('已把复刻指令填入下方输入框'),
-      '弹窗文案不得出现在页面上',
-    )
+    await click(selector)
+    assert.equal(drafts.get(sessionId), '')
+    assert.deepEqual(entities(sessionId), ['other-reference'])
+    assert.equal(document.querySelector('[data-omnimux-dock-open]') !== null, false)
+    assert.equal(sends, 0)
+
+    await click(selector)
+    await setPanelOpen(true)
+    assert.equal(document.querySelector('[data-omnimux-explore-section]') !== null, false)
+    assert.equal(document.querySelector('[data-omnimux-starter-guide].is-compact') !== null, true)
+    assert.match(drafts.get(sessionId), /insp_us_beauty/)
+    assert.deepEqual(entities(sessionId), ['other-reference', 'insp_us_beauty'])
+    await setPanelOpen(false)
+    assert.equal(document.querySelector(tab) !== null, true)
+    await click('[data-send-button]')
+    assert.equal(sends, 1)
+
+    sessionId = 'sess-trend-b'
+    attachmentStore.setActiveSessionId(sessionId)
+    await render()
+    assert.deepEqual(entities(sessionId), [])
+    assert.equal(drafts.has(sessionId), false)
+    assert.deepEqual(entities('sess-trend-a'), ['other-reference', 'insp_us_beauty'])
   } finally {
     await act(async () => root.unmount())
-    globalStore.clear(sessionId)
-    window.__omnimuxActiveSkill = null
+    attachmentStore.clear('sess-trend-a')
+    attachmentStore.clear('sess-trend-b')
     store.dispose()
     dom.window.close()
     globalThis.window = previous.window
     globalThis.document = previous.document
     globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
     globalThis.fetch = previous.fetch
+    globalThis.CustomEvent = previous.CustomEvent
   }
 })
-
 // ─────────────────────────────────────────────────────────────
 // 分栏（中间栏）：只保留简洁对话模式，不渲染完整引导卡片
 // ─────────────────────────────────────────────────────────────
