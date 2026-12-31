@@ -433,9 +433,34 @@ def _record_sync_source(request: dict) -> dict:
 LIMITS = {"compressed": 128 << 20, "decoded": 544 << 20,
           "payload": 512 << 20, "file": 128 << 20,
           "members": 10000, "path": 1024, "depth": 32, "json": 1 << 20}
+MAX_JSON_DEPTH = 64
 
 
-def strict_json(raw: bytes) -> object:
+def _check_json_depth(text: str, max_depth: int = MAX_JSON_DEPTH) -> None:
+    depth = 0
+    in_string = False
+    escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch in "{[":
+            depth += 1
+            if depth > max_depth:
+                raise ValueError(f"JSON nesting depth exceeds {max_depth}")
+        elif ch in "}]":
+            if depth > 0:
+                depth -= 1
+
+
+def strict_json(raw: bytes, max_depth: int = MAX_JSON_DEPTH) -> object:
     """Decode unambiguous UTF-8 JSON, including nested objects."""
     def pairs(items):
         result = {}
@@ -448,8 +473,14 @@ def strict_json(raw: bytes) -> object:
     def constant(value):
         raise ValueError("non-finite JSON value")
 
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=pairs,
-                      parse_constant=constant)
+    text = raw.decode("utf-8")
+    if text.count("{") + text.count("[") > max_depth:
+        _check_json_depth(text, max_depth)
+    try:
+        return json.loads(text, object_pairs_hook=pairs,
+                          parse_constant=constant)
+    except RecursionError as error:
+        raise ValueError("JSON nesting too deep") from error
 
 
 def safe_path(path: str, missing: bool = False) -> pathlib.Path:
@@ -1110,7 +1141,7 @@ class ArchiveGuard:
             not isinstance(record["id"], str) or not record["id"]
             or not isinstance(record["operation"], str) or not record["operation"]
             or not isinstance(record["createdAt"], str) or not record["createdAt"]
-            or type(record["pid"]) is not int or record["pid"] <= 0
+            or type(record["pid"]) is not int or record["pid"] <= 0 or record["pid"] > MAX_POSIX_PID
         ):
             raise ValueError(f"Dev upgrade lock record values are invalid: {lock_path}")
 
@@ -1119,6 +1150,8 @@ class ArchiveGuard:
             os.kill(pid, 0)
         except ProcessLookupError:
             return
+        except OverflowError as error:
+            raise ValueError(f"Dev upgrade lock PID out of range: {lock_path}") from error
         except PermissionError:
             pass
         raise ActiveUpgradeLockError(
@@ -1187,6 +1220,8 @@ class ArchiveGuard:
                         fd = int(inherited[str(root)])
                         current = os.fstat(fd)
                         expected = lock.lstat()
+                        if stat.S_ISLNK(expected.st_mode) or not stat.S_ISREG(expected.st_mode) or not stat.S_ISREG(current.st_mode):
+                            raise ValueError("inherited lock file is unsafe or symlink")
                         if (current.st_dev, current.st_ino) != (expected.st_dev, expected.st_ino):
                             raise ValueError("inherited lock inode mismatch")
                         # A separate open must conflict: an unlocked forged FD is not authority.
@@ -1202,12 +1237,7 @@ class ArchiveGuard:
                             os.close(probe)
                         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     else:
-                        # Use O_CREAT|O_EXCL then fallback to avoid macOS APFS O_CREAT|O_NOFOLLOW ENOENT race.
-                        nofollow = getattr(os, "O_NOFOLLOW", 0)
-                        try:
-                            fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
-                        except FileExistsError:
-                            fd = os.open(lock, os.O_RDWR | nofollow)
+                        fd = _open_persistent_flock_file(str(lock))
                         newly_opened.append(fd)
                         try:
                             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1668,6 +1698,8 @@ def main() -> int:
             fd = int(inherited[profile])
             info = os.fstat(fd)
             lock = (root / ".materialize.lock").lstat()
+            if stat.S_ISLNK(lock.st_mode) or not stat.S_ISREG(lock.st_mode) or not stat.S_ISREG(info.st_mode):
+                raise ValueError("inherited lock file is unsafe or symlink")
             if (info.st_dev, info.st_ino) != (lock.st_dev, lock.st_ino):
                 raise ValueError("inherited lock inode mismatch")
             probe = os.open(root / ".materialize.lock", os.O_RDWR | os.O_NOFOLLOW)

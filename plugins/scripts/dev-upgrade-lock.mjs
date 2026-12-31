@@ -13,6 +13,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const MAX_LOCK_BYTES = 8 * 1024
+const MAX_POSIX_PID = 2_147_483_647
 
 export function defaultDevHomeDir(env = process.env) {
   const home = env?.HOME || homedir()
@@ -29,12 +30,12 @@ export function devUpgradeLockPath(devHome = defaultDevHomeDir()) {
 }
 
 export function isProcessAlive(pid) {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid > MAX_POSIX_PID) return false
   try {
     process.kill(pid, 0)
     return true
   } catch (error) {
-    return error?.code !== 'ESRCH'
+    return error?.code === 'EPERM'
   }
 }
 
@@ -77,7 +78,7 @@ function readLockJson(lockPath) {
       || typeof parsed.id !== 'string' || parsed.id.length === 0
       || typeof parsed.operation !== 'string' || parsed.operation.length === 0
       || typeof parsed.createdAt !== 'string' || parsed.createdAt.length === 0
-      || !Number.isSafeInteger(parsed.pid) || parsed.pid <= 0) {
+      || !Number.isSafeInteger(parsed.pid) || parsed.pid <= 0 || parsed.pid > MAX_POSIX_PID) {
       return { valid: false, reason: 'invalid-lock', detail: `升级锁字段不符合契约: ${lockPath}` }
     }
     return {
