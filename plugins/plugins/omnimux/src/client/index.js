@@ -34,6 +34,7 @@ import { installAgentPresetsI18n } from './agent-presets-i18n.js'
 import { installSessionCopyI18n } from './session-copy-i18n.js'
 import { installCommandsI18n } from './composer-commands-i18n.js'
 import { installExploreMoreMenu } from './explore-more-menu.jsx'
+import { installGuideMoreMenu } from './guide-more-menu.jsx'
 import { ComposerModeTabs } from './composer-mode/ComposerModeTabs.jsx'
 import { ComposerQuickShortcuts, ComposerQuickShortcutControls } from './composer-quick-shortcuts/ComposerQuickShortcuts.jsx'
 import { ExpertBootstrapBar } from './composer-quick-shortcuts/ExpertBootstrapBar.jsx'
@@ -333,6 +334,8 @@ export function apply(ctx) {
   // 官方侧栏「更多」菜单（sidebar.panellist.actions）：同一份探索入口清单。
   // 老宿主没有该 seat 时靠 ctx.slots.inject 惰性语义 no-op。
   installExploreMoreMenu(ctx, primitives)
+  // 右侧栏引导页「更多工具」菜单（sidebar.right.tab.guide.actions）：动态汇聚已注册扩展页签。
+  installGuideMoreMenu(ctx, primitives)
   installQuotaGlobal(typeof window !== 'undefined' ? window : undefined)
   installHeroBrandSlot(ctx, HeroBrandMark)
   installStatsLineShadow(ctx)

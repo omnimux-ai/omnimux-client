@@ -34,11 +34,23 @@ export const PANEL_ROW_SELECTOR = '[class*="panelRow"]'
 export const PANEL_GLYPH_SELECTOR = '[class*="panelGlyph"]'
 export const PANEL_ACTIVE_SELECTOR = '[class*="panelActive"]'
 
+/** 右侧栏「更多工具」菜单项 DOM 标记，用于双保险区分左右两侧菜单。 */
+export const GUIDE_MORE_ITEM_ATTR = 'data-omnimux-guide-more-item'
+
 /**
- * 官方「更多」菜单本体：portaled 到 body 的 `MenuSurface`（translucent 材质）+ `.moreMenu`。
- * 两个特征同时要求，避免命中其它同样使用半透明材质的官方浮层。
+ * 右侧栏引导页「更多工具」菜单本体：原生 GuideMoreMenu 传入 `minWidthFromAnchor` 与 `align="end"`，
+ * 因此 MenuSurface 同时携带 `data-match-anchor-width` / `data-anchor-align="end"`。
  */
-export const MORE_MENU_SELECTOR = '[data-menu-material="translucent"][class*="moreMenu"]'
+export const RIGHTBAR_GUIDE_MORE_MENU_SELECTOR = [
+  '[data-menu-material="translucent"][class*="moreMenu"][data-match-anchor-width]',
+  '[data-menu-material="translucent"][class*="moreMenu"][data-anchor-align="end"]',
+].join(', ')
+
+/**
+ * 官方左侧栏「更多」菜单本体：portaled 到 body 的 `MenuSurface`（translucent 材质）+ `.moreMenu`，
+ * 并排除右侧栏引导页「更多工具」菜单（后者带 `data-match-anchor-width` 与 `data-anchor-align="end"`）。
+ */
+export const MORE_MENU_SELECTOR = '[data-menu-material="translucent"][class*="moreMenu"]:not([data-match-anchor-width]):not([data-anchor-align="end"])'
 
 /**
  * 官方「更多」按钮的包裹层（官方 `Menu` 的 `className={css.moreAnchor}`）。
@@ -74,6 +86,32 @@ export const PANEL_ROW_METRICS = Object.freeze({
 /** 元素判定：不依赖 `instanceof Element`，跨文档（JSDOM / 别的窗口）同样成立。 */
 function isElement(node) {
   return Boolean(node) && typeof node === 'object' && node.nodeType === 1
+}
+
+/**
+ * 判断弹出层是否为右侧栏引导页「更多工具」菜单。
+ * @param {unknown} node
+ * @returns {boolean}
+ */
+export function isRightbarGuideMoreMenu(node) {
+  if (!isElement(node)) return false
+  return Boolean(
+    node.matches?.(RIGHTBAR_GUIDE_MORE_MENU_SELECTOR)
+    || node.querySelector?.(`[${GUIDE_MORE_ITEM_ATTR}]`),
+  )
+}
+
+/**
+ * 判断弹出层是否为左侧栏「更多」菜单（排除带右侧栏标记的菜单）。
+ * @param {unknown} node
+ * @returns {boolean}
+ */
+export function isLeftSidebarMoreMenu(node) {
+  if (!isElement(node)) return false
+  return Boolean(
+    node.matches?.(MORE_MENU_SELECTOR)
+    && !node.querySelector?.(`[${GUIDE_MORE_ITEM_ATTR}]`),
+  )
 }
 
 /** 侧栏作用域：只在侧栏列内对齐行度量，不碰别的界面上的同名行。 */
@@ -160,6 +198,41 @@ ${MORE_MENU_SELECTOR} [aria-current="page"] {
   background: var(--dsw-alias-interactive-bg-active) !important;
   color: var(--dsw-alias-label-primary) !important;
   font-weight: 500 !important;
+}
+
+/* 右侧栏引导页「更多工具」菜单：实体不透明底与描边阴影，保留宿主原位锚定不拉到左侧轨。 */
+[data-menu-material="translucent"][class*="moreMenu"]:is([data-match-anchor-width], [data-anchor-align="end"]),
+[data-menu-material="translucent"][class*="moreMenu"]:has([${GUIDE_MORE_ITEM_ATTR}]) {
+  --dsw-menu-surface-fill: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
+  --dsw-menu-backdrop-filter: none;
+  border: 1px solid var(--dsw-alias-border-l2);
+  box-shadow: var(--dsw-shadow-lv2);
+}
+
+.omnimux-guide-more-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.omnimux-guide-more-icon svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.omnimux-guide-more-divider {
+  height: 0.5px;
+  margin: 3px 8px;
+  background: var(--dsw-alias-border-l2);
+}
+
+.omnimux-guide-more-divider:last-child,
+[data-slot-item]:last-child > .omnimux-guide-more-divider:last-child {
+  display: none;
 }
 
 ${EXPLORE_MORE_PIN_CSS}
@@ -257,7 +330,7 @@ export function computePanelMenuVerticalOffset({
  * @returns {number} 施加的位移（px），菜单或侧栏不存在时返回 `0`
  */
 export function positionPanelMenu(menu, doc = document) {
-  if (!isElement(menu)) return 0
+  if (!isElement(menu) || isRightbarGuideMoreMenu(menu)) return 0
   const navRail = doc.querySelector(NAV_RAIL_SELECTOR)
   const column = isElement(navRail) ? navRail : doc.querySelector(SIDEBAR_COLUMN_SELECTOR)
   if (!isElement(column)) return 0
@@ -279,9 +352,15 @@ export function positionPanelMenu(menu, doc = document) {
   if (maxWidth === null) menu.style.removeProperty('--omnimux-more-menu-max-width')
   else menu.style.setProperty('--omnimux-more-menu-max-width', `${maxWidth}px`)
 
-  // 纵向：菜单顶边对齐触发按钮顶边。固定轨启用时以固定轨「更多」按钮为锚点。
+  // 纵向：菜单顶边对齐触发按钮顶边。固定轨启用时以固定轨「更多」按钮为锚点，
+  // 否则优先取左侧栏作用域锚点并排除右侧栏引导页的同名锚点。
+  const fallbackAnchor = doc.querySelector(`${SIDEBAR_SCOPE} ${MORE_ANCHOR_SELECTOR}`)
+    ?? Array.from(doc.querySelectorAll(MORE_ANCHOR_SELECTOR)).find(
+      (el) => !el.closest?.('[data-sidebar-right-guide], [data-sidebar-right-panel], [data-sidebar-right-session]'),
+    )
+    ?? null
   const anchor = (isElement(navRail) ? doc.querySelector(NAV_RAIL_MORE_ANCHOR_SELECTOR) : null)
-    ?? doc.querySelector(MORE_ANCHOR_SELECTOR)
+    ?? fallbackAnchor
   if (isElement(anchor) && viewportHeight > 0) {
     const anchorTop = anchor.getBoundingClientRect().top
     if (isElement(navRail) && Number.isFinite(anchorTop) && rect.height > 0) {
@@ -361,7 +440,8 @@ export function installSidebarPanelChrome(doc = document) {
   }
 
   const scan = () => {
-    const menu = doc.querySelector(MORE_MENU_SELECTOR)
+    const candidates = doc.querySelectorAll(MORE_MENU_SELECTOR)
+    const menu = Array.from(candidates).find((node) => isLeftSidebarMoreMenu(node))
     if (isElement(menu)) follow(menu)
     else stop()
   }
@@ -370,7 +450,7 @@ export function installSidebarPanelChrome(doc = document) {
   const observer = new Observer((records) => {
     for (const record of records) {
       for (const node of record.addedNodes) {
-        if (isElement(node) && node.matches(MORE_MENU_SELECTOR)) {
+        if (isLeftSidebarMoreMenu(node)) {
           follow(node)
           return
         }

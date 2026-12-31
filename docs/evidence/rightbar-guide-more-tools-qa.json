@@ -1,0 +1,73 @@
+{
+  "task": "rightbar-guide-more-tools",
+  "issue": 1795,
+  "verifiedAt": "2026-12-31T13:45:00Z",
+  "runner": "ego-browser",
+  "mode": "real-production-modules-harness",
+  "cases": {
+    "darkDesktop": {
+      "viewport": { "width": 1280, "height": 800 },
+      "theme": "dark",
+      "navRailActive": "1",
+      "anchorRect": { "left": 871, "right": 1251, "top": 530, "bottom": 586 },
+      "menuRect": { "left": 871, "right": 1251, "top": 162, "bottom": 524, "width": 380, "height": 362 },
+      "background": "rgb(36, 37, 42)",
+      "backdropFilter": "none",
+      "leftRailShiftApplied": false,
+      "hasDivider": true,
+      "extensionItemCount": 8,
+      "extensionItems": [
+        "创作画布",
+        "图像生成",
+        "视频剪辑",
+        "素材工作台",
+        "项目",
+        "资产库",
+        "技能与专家",
+        "灵感社区"
+      ],
+      "officialTailItems": ["浏览更多插件", "创建你的插件"],
+      "result": "pass"
+    },
+    "clickReplaceGuide": {
+      "clickedItem": "omnimux-workflow:canvas",
+      "calls": [
+        ["dismiss"],
+        ["openTab", "omnimux-workflow:canvas", { "replaceTab": "guide-1" }],
+        ["close", "guide-1"]
+      ],
+      "guideHidden": true,
+      "openedTitle": "创作画布",
+      "menuStillOpen": false,
+      "result": "pass"
+    },
+    "leftRailMoreRegression": {
+      "viewport": { "width": 1280, "height": 800 },
+      "menuRect": { "left": 60, "right": 300, "top": 222, "width": 240 },
+      "background": "rgb(36, 37, 42)",
+      "backdropFilter": "none",
+      "rows": ["插件", "自动化任务", "图像生成", "视频剪辑"],
+      "result": "pass"
+    },
+    "lightDesktop": {
+      "viewport": { "width": 1280, "height": 800 },
+      "theme": "light",
+      "menuRect": { "left": 871, "right": 1251, "top": 162, "bottom": 524, "width": 380 },
+      "background": "rgb(255, 255, 255)",
+      "backdropFilter": "none",
+      "border": "rgba(15, 17, 23, 0.14)",
+      "result": "pass"
+    },
+    "narrowViewport": {
+      "viewport": { "width": 680, "height": 720 },
+      "theme": "dark",
+      "menuRect": { "left": 271, "right": 651, "top": 122, "bottom": 484, "width": 380 },
+      "withinBounds": true,
+      "result": "pass"
+    }
+  },
+  "visualInspection": "All 5 screenshots (dark, opened, left-rail regression, light, narrow) inspected directly; opaque popover surfaces, clean dividers, aligned icons, zero bleed-through, zero cross-side mis-positioning.",
+  "unverified": [
+    "Full packaged Electron desktop app runtime click-through against live DSH 0.4.0-rc.1 React portal rendering will be verified during post-merge Dev sync."
+  ]
+}

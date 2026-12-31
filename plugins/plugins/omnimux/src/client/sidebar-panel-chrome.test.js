@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import {
+  GUIDE_MORE_ITEM_ATTR,
   MORE_MENU_SELECTOR,
   NAV_RAIL_MORE_ANCHOR_SELECTOR,
   NAV_RAIL_SELECTOR,
@@ -12,11 +13,14 @@ import {
   PANEL_MENU_MIN_WIDTH,
   PANEL_MENU_VIEWPORT_MARGIN,
   PANEL_ROW_METRICS,
+  RIGHTBAR_GUIDE_MORE_MENU_SELECTOR,
   computePanelMenuOffset,
   computePanelMenuPlacement,
   computePanelMenuVerticalOffset,
   ensurePanelChromeStyles,
   installSidebarPanelChrome,
+  isLeftSidebarMoreMenu,
+  isRightbarGuideMoreMenu,
   positionPanelMenu,
 } from './sidebar-panel-chrome.js'
 
@@ -367,4 +371,94 @@ test('positionPanelMenu：固定左侧导航激活时基于导航栏更多按钮
 
   positionPanelMenu(menu, doc)
   assert.equal(menu.style.getPropertyValue('--omnimux-more-menu-top'), '240px')
+})
+
+test('右侧栏引导页「更多工具」菜单不命中左侧 MORE_MENU_SELECTOR，且 positionPanelMenu / observer 均不干预', async () => {
+  const dom = new JSDOM('<!doctype html><html data-omnimux-nav-rail-active="1"><head></head><body></body></html>')
+  const doc = dom.window.document
+
+  const rail = doc.createElement('aside')
+  rail.setAttribute('data-omnimux-nav-rail', '1')
+  rail.getBoundingClientRect = () => ({ top: 0, bottom: 900, left: 0, right: 52, width: 52, height: 900 })
+  const railMore = doc.createElement('button')
+  railMore.setAttribute('data-omnimux-rail-item', 'more')
+  railMore.getBoundingClientRect = () => ({ top: 240, bottom: 276, left: 6, right: 46, width: 40, height: 36 })
+  rail.appendChild(railMore)
+  doc.body.appendChild(rail)
+
+  const rightMenuByWidth = doc.createElement('div')
+  rightMenuByWidth.setAttribute('data-menu-material', 'translucent')
+  rightMenuByWidth.setAttribute('data-match-anchor-width', '')
+  rightMenuByWidth.setAttribute('data-anchor-align', 'end')
+  rightMenuByWidth.className = 'GuideBody_moreMenu__i2jkG'
+  rightMenuByWidth.getBoundingClientRect = () => ({ top: 420, bottom: 680, left: 880, right: 1260, width: 380, height: 260 })
+
+  const rightMenuByRowAttr = doc.createElement('div')
+  rightMenuByRowAttr.setAttribute('data-menu-material', 'translucent')
+  rightMenuByRowAttr.className = 'GuideBody_moreMenu__fallback'
+  const toolRow = doc.createElement('div')
+  toolRow.setAttribute(GUIDE_MORE_ITEM_ATTR, 'omnimux-clip:studio')
+  rightMenuByRowAttr.appendChild(toolRow)
+
+  assert.equal(rightMenuByWidth.matches(MORE_MENU_SELECTOR), false)
+  assert.equal(rightMenuByWidth.matches(RIGHTBAR_GUIDE_MORE_MENU_SELECTOR), true)
+  assert.equal(isRightbarGuideMoreMenu(rightMenuByWidth), true)
+  assert.equal(isLeftSidebarMoreMenu(rightMenuByWidth), false)
+  assert.equal(isRightbarGuideMoreMenu(rightMenuByRowAttr), true)
+  assert.equal(isLeftSidebarMoreMenu(rightMenuByRowAttr), false)
+
+  const uninstall = installSidebarPanelChrome(doc)
+  try {
+    doc.body.appendChild(rightMenuByWidth)
+    doc.body.appendChild(rightMenuByRowAttr)
+    await new Promise((resolve) => setTimeout(resolve, 40))
+
+    assert.equal(positionPanelMenu(rightMenuByWidth, doc), 0)
+    assert.equal(positionPanelMenu(rightMenuByRowAttr, doc), 0)
+    for (const prop of ['--omnimux-more-menu-shift', '--omnimux-more-menu-shift-y', '--omnimux-more-menu-top']) {
+      assert.equal(rightMenuByWidth.style.getPropertyValue(prop), '')
+      assert.equal(rightMenuByRowAttr.style.getPropertyValue(prop), '')
+    }
+  } finally {
+    uninstall()
+    dom.window.close()
+  }
+})
+
+test('positionPanelMenu 定位左侧菜单锚点时忽略右侧栏引导页同名 moreAnchor', () => {
+  const { doc, menu, column } = buildGeometryDom()
+  const guideHost = doc.createElement('div')
+  guideHost.setAttribute('data-sidebar-right-guide', '')
+  const rightAnchor = doc.createElement('span')
+  rightAnchor.className = 'GuideBody_moreAnchor__i2jkG'
+  rightAnchor.getBoundingClientRect = () => ({
+    left: 880, right: 1260, width: 380, top: 640, bottom: 696, height: 56, x: 880, y: 640, toJSON() {},
+  })
+  guideHost.appendChild(rightAnchor)
+  doc.body.appendChild(guideHost)
+
+  const leftAnchor = doc.createElement('span')
+  leftAnchor.className = 'SidebarRoot_moreAnchor__abc'
+  leftAnchor.getBoundingClientRect = () => ({
+    left: 0, right: 280, width: 280, top: 200, bottom: 232, height: 32, x: 0, y: 200, toJSON() {},
+  })
+  column.appendChild(leftAnchor)
+
+  menu.getBoundingClientRect = () => ({
+    left: 8, right: 296, width: 288, top: 236, bottom: 636, height: 400, x: 8, y: 236, toJSON() {},
+  })
+
+  positionPanelMenu(menu, doc)
+  assert.equal(menu.style.getPropertyValue('--omnimux-more-menu-shift-y'), '-36px')
+})
+
+test('右侧栏「更多工具」菜单样式具备实体底与描边阴影，且不强制固定定位或位移', () => {
+  const rules = cssRules(PANEL_CHROME_CSS).filter(
+    (rule) => /:is\(\[data-match-anchor-width\]|:has\(\[data-omnimux-guide-more-item\]\)/.test(rule.selector),
+  )
+  assert.ok(rules.length > 0, '必须为右侧栏引导页菜单声明实体底样式')
+  const rightRule = rules.find((rule) => /--dsw-menu-surface-fill/.test(rule.body))
+  assert.ok(rightRule, '必须覆盖 --dsw-menu-surface-fill')
+  assert.match(rightRule.body, /--dsw-menu-backdrop-filter:\s*none/)
+  assert.doesNotMatch(rightRule.body, /position:\s*fixed|translate:|left:\s*calc/)
 })
