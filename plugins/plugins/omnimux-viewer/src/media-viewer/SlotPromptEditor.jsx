@@ -14,6 +14,11 @@ import {
   sanitizePromptRefLabel,
 } from './prompt-ref-format.js';
 import { filterSlotMentionCandidates, parseMarkdownToTokenSegments } from './prompt-token-compiler.js';
+import {
+  clampSelectionOffsets,
+  placeCaretInTextNode,
+  removeEmptyAdjacentTextNodes,
+} from './prompt-caret-helpers.js';
 import { SlotMentionPopover } from './SlotMentionPopover.jsx';
 
 const BLOCK_TAGS = new Set(['DIV', 'P', 'LI', 'BLOCKQUOTE']);
@@ -524,8 +529,15 @@ export const SlotPromptEditor = forwardRef(function SlotPromptEditor(
     lastPropValueRef.current = value;
     const currentDomMd = domToMarkdown(editor);
     if (value !== currentDomMd) {
+      const isFocused = typeof document !== 'undefined' && document.activeElement === editor;
+      const savedOffsets = isFocused ? captureMarkdownSelection(editor) : null;
       closeMention();
       syncMarkdownToDom(value);
+      if (isFocused && savedOffsets) {
+        const clamped = clampSelectionOffsets(savedOffsets, value.length);
+        const restored = clamped ? restoreMarkdownSelection(editor, clamped) : null;
+        if (restored) caretRangeRef.current = restored.cloneRange();
+      }
     } else {
       lastRenderedMarkdownRef.current = value;
     }
@@ -718,9 +730,11 @@ export const SlotPromptEditor = forwardRef(function SlotPromptEditor(
     if (!editor || disabled || !candidate) return;
     const raw = candidate.raw || `@ref[${candidate.nodeId}:${candidate.slotIndex}:${sanitizePromptRefLabel(candidate.label)}]`;
     const tokenSpan = createTokenSpan(candidate, raw, 'node-ref');
+    const spaceNode = document.createTextNode(' ');
+    let sel = null;
 
     if (typeof window !== 'undefined' && window.getSelection && document.createRange) {
-      const sel = window.getSelection();
+      sel = window.getSelection();
       const withinEditor = (range) => Boolean(range && editor.contains(range.startContainer) && editor.contains(range.endContainer));
       const mention = mentionOpen ? mentionRangeRef.current : null;
       const active = sel?.rangeCount ? sel.getRangeAt(0) : null;
@@ -730,29 +744,30 @@ export const SlotPromptEditor = forwardRef(function SlotPromptEditor(
       if (sel && range) {
         range.deleteContents();
         range.insertNode(tokenSpan);
-        const spaceNode = document.createTextNode(' ');
+        removeEmptyAdjacentTextNodes(tokenSpan);
         if (tokenSpan.nextSibling) {
           tokenSpan.parentNode?.insertBefore(spaceNode, tokenSpan.nextSibling);
         } else {
           tokenSpan.parentNode?.appendChild(spaceNode);
         }
-        range.setStartAfter(spaceNode);
-        range.collapse(true);
-        sel.removeAllRanges();
-        sel.addRange(range);
-        caretRangeRef.current = range.cloneRange();
       } else {
         editor.appendChild(tokenSpan);
-        const spaceNode = document.createTextNode(' ');
         editor.appendChild(spaceNode);
       }
     } else {
       editor.appendChild(tokenSpan);
+      editor.appendChild(spaceNode);
     }
 
     emitMarkdownChange(domToMarkdown(editor));
     closeMention();
-    editor.focus();
+    if (typeof document !== 'undefined' && document.activeElement !== editor) {
+      editor.focus();
+    }
+    if (sel) {
+      const placed = placeCaretInTextNode(document, sel, spaceNode, spaceNode.nodeValue?.length ?? 1);
+      if (placed) caretRangeRef.current = placed.cloneRange();
+    }
   }, [disabled, mentionOpen, emitMarkdownChange, closeMention]);
 
   const handleEditorKeyDown = useCallback((e) => {
@@ -890,9 +905,10 @@ export const SlotPromptEditor = forwardRef(function SlotPromptEditor(
             if (!editorRef.current || composingRef.current) return;
             const active = typeof document !== 'undefined' ? document.activeElement : null;
             if (active === editorRef.current) return;
-            if (!active?.closest?.('.omx-mv-mention-popover')) {
-              closeMention();
+            if (active?.closest?.('.omx-mv-mention-popover')) {
+              return;
             }
+            closeMention();
             syncTokenMedia();
           });
         }}

@@ -1,7 +1,7 @@
 /**
- * 图像生成输入框 @xxx 自动适配素材卡槽引用端到端回归测试 (Issue #1672 / #1727)
- * 对应规格：specs/viewer-prompt-at-ref.spec.md · specs/viewer-mention-popover-apple-hig.spec.md
- * 实测证据：docs/evidence/viewer-mention-popover-apple-hig-qa.json
+ * 图像生成输入框 @xxx 自动适配素材卡槽引用端到端回归测试 (Issue #1672 / #1727 / #1740)
+ * 对应规格：specs/viewer-prompt-at-ref.spec.md · specs/viewer-mention-popover-apple-hig.spec.md · specs/viewer-mention-caret-fix.spec.md
+ * 实测证据：docs/evidence/viewer-mention-caret-qa.json
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -135,4 +135,44 @@ test('E2E: 真实 Chromium 下输入框 @ 引用自动适配、增删同步、�
   );
   assert.equal(s.fullscreenEscapeIsolation.afterFpMentionEscape.mentionOpen, false, 'Escape 后联想浮层必须关闭');
   assert.equal(s.fullscreenEscapeIsolation.afterFpMentionEscape.fullscreenOpen, true, 'Escape 不得误关外层全屏预览');
+
+  // 11. 真实 MediaViewerComposer（无打点标注）与全屏预览底部选中 @ 及末尾空格后光标稳定性回归 (#1740)
+  const cc = s.composerCaret;
+  assert.ok(cc, '必须返回 composerCaret 真实输入面板测量结果');
+
+  const assertCaretAfterPill = (label, state) => {
+    assert.ok(state, `${label}: 必须返回光标测量对象`);
+    assert.equal(state.focused, true, `${label}: 编辑器必须保持聚焦`);
+    assert.equal(state.inEditor, true, `${label}: 选区必须位于编辑器内`);
+    assert.equal(state.collapsed, true, `${label}: 选区必须折叠为光标`);
+    assert.equal(state.popoverOpen, false, `${label}: 选中后联想浮层必须关闭`);
+    assert.equal(state.startNode, '#text(" ")', `${label}: 光标必须落在尾随空格文本节点内而非父容器缝隙`);
+    assert.equal(state.startOffset, 1, `${label}: 光标必须位于尾随空格末尾`);
+    assert.equal(state.hasEmptyTextChild, false, `${label}: 不得残留空 split 文本子节点`);
+    assert.ok(state.clientRectsCount >= 1, `${label}: 光标必须具备非空客户端矩形`);
+    assert.ok(
+      typeof state.caretLeft === 'number' && typeof state.lastTokenRight === 'number' && state.caretLeft >= state.lastTokenRight,
+      `${label}: 光标水平位置必须位于胶囊右侧（caretLeft=${state.caretLeft}, lastTokenRight=${state.lastTokenRight}）`,
+    );
+  };
+
+  assertCaretAfterPill('clickSelect.afterSelect', cc.clickSelectAndType.afterSelect);
+  assert.equal(cc.clickSelectAndType.afterSelect.textContent, '图片 1 ', '点击选中后必须保留胶囊后空格');
+  assert.equal(cc.clickSelectAndType.afterType.textContent, '图片 1 穿着白裙子', '点击选中后继续输入必须落在胶囊后');
+  assert.match(cc.clickSelectAndType.afterType.rawText, /\] 穿着白裙子$/, '点击选中后底层文本必须保留空格与后续文字');
+
+  assertCaretAfterPill('textThenAtEnter.afterSelect', cc.textThenAtEnter.afterSelect);
+  assert.equal(cc.textThenAtEnter.afterSelect.textContent, '请把图片 1 ', '正文后回车选中必须保留前文与尾随空格');
+  assert.equal(cc.textThenAtEnter.afterType.textContent, '请把图片 1 换成红色', '正文后回车选中继续输入不得跳回句首');
+
+  assert.equal(cc.trailingSpace.afterSpace.textContent, 'hello ', '纯文本末尾敲空格不得被裁剪');
+  assert.equal(cc.trailingSpace.afterSpace.startOffset, 6, '纯文本末尾敲空格后光标必须留在末尾');
+  assert.equal(cc.trailingSpace.afterWorld.textContent, 'hello world', '末尾空格后继续输入必须保持顺序');
+
+  assert.equal(cc.atomicBackspace.afterFirstBackspace.tokenCount, 1, '首次 Backspace 仅删尾随空格，胶囊保留');
+  assert.equal(cc.atomicBackspace.afterSecondBackspace.tokenCount, 0, '第二次 Backspace 原子删除整枚胶囊');
+
+  assertCaretAfterPill('fullscreenPreview.afterSelect', cc.fullscreenPreview.afterSelect);
+  assert.equal(cc.fullscreenPreview.afterSelect.textContent, '图片 1 ', '全屏预览选中 @ 后必须保留尾随空格');
+  assert.equal(cc.fullscreenPreview.afterType.textContent, '图片 1 加柔光', '全屏预览选中后继续输入必须落在胶囊后');
 });
