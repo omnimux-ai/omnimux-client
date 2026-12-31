@@ -1,4 +1,4 @@
-// Generated from @omnimux/client-shared; source-sha256: 905f9d40ac5461a7a01bdc03b1d139d6a6a65b0457b343136825a366ecc75c01
+// Generated from @omnimux/client-shared; source-sha256: 24560d493593ac8b1d1aaa552d3a4631b22922e876b2c41a2a55ce7ba5c0fa17
 
 // src/model-contracts/parameter-policy.js
 var CORE_CURATED_MEDIA_PARAMS = Object.freeze({
@@ -953,7 +953,9 @@ function formatChannelGroupDisplayLabel(label, modelContext) {
       if (!source) continue;
       addCandidate(fullPrefixes, source);
       const tokens = source.split(/\s+/).filter(Boolean);
-      if (tokens.length >= 3) addCandidate(partialPrefixes, `${tokens[0]} ${tokens[1]}`);
+      for (let len = tokens.length - 1; len >= 2; len -= 1) {
+        addCandidate(partialPrefixes, tokens.slice(0, len).join(" "));
+      }
       if (tokens.length >= 2 && /[a-z]/i.test(tokens[0]) && tokens[0].length >= 2) {
         addCandidate(partialPrefixes, tokens[0]);
       }
@@ -968,6 +970,8 @@ function formatChannelGroupDisplayLabel(label, modelContext) {
     ].sort((a, b) => b.text.length - a.text.length);
     for (const candidate of candidates) {
       const escaped = candidate.text.split(/\s+/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
+      const exactOrParenRe = new RegExp(`^${escaped}(?:$|[\uFF08(])`, "i");
+      if (exactOrParenRe.test(compact)) break;
       const pattern = new RegExp(`^${escaped}(?:\\s*[\xB7\u30FB]\\s*|\\s+)(.+)$`, "i");
       const match = compact.match(pattern);
       if (!match) continue;

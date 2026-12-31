@@ -102,7 +102,7 @@ describe('Canvas ConfigPanel ChannelGroups', () => {
       seedance25Groups.map((g) => g.id),
       ['seedance-2-5-720p', 'seedance-2-5-480p', 'seedance-2-5-720p-pro', 'seedance-2-5-480p-pro'],
     );
-    assert.deepEqual(seedance25Groups.map((g) => g.label), ['标准版', '经济版', '旗舰版', '优选版']);
+    assert.deepEqual(seedance25Groups.map((g) => g.label), ['标准版', '经济版', '旗舰版', '全能版']);
     assert.equal(findDefaultChannelGroup(seedance25Groups)?.id, 'seedance-2-5-720p');
 
     // gpt-image-2.5 发布标准/经济两条线路（nanobanana-economy 已下架；表达式计费无逐项可比数字）。
@@ -312,7 +312,7 @@ describe('Canvas ConfigPanel ChannelGroups', () => {
     assert.deepEqual(resolveLineConstraints('gpt-image-2.5', undefined, imageLinesWithoutDefault), {});
     assert.deepEqual(resolveLineConstraints('gpt-image-2.5', { allowedGroups: ['economy'] }, imageLines), {});
     assert.deepEqual(resolveLineConstraints('gpt-image-2.5', { allowedGroups: ['nope'] }, imageLines), {});
-    // 视频现售线路按档位固定清晰度：480p 经济/优选版、720p 标准/旗舰版；默认档为 seedance-2-5-720p。
+    // 视频现售线路按档位固定清晰度：480p 经济/全能版、720p 标准/旗舰版；默认档为 seedance-2-5-720p。
     const videoLines = directory('seedance-2-5');
     const videoLinesWithoutDefault = videoLines.map(({ default: _default, ...group }) => group);
     assert.deepEqual(resolveLineConstraints('seedance-2-5', { group: 'seedance-2-5-480p' }, videoLines),

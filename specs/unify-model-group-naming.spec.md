@@ -93,6 +93,14 @@
   - 原断言：正则 `/formatChannelGroupLabel\(group\.label\)/` 仅匹配单参数调用。
   - 修改理由：`ModelCascadeMenu.tsx` 需向 `formatChannelGroupLabel` 传入第二参数 `modelContext` 以剥离冗余模型前缀。
   - 新期望证据：正则更新为 `/formatChannelGroupLabel\(group\.label(?:,\s*modelContext)?\)/`，保留名称与元数据分行结构断言，同时兼容双参数调用。
+- `plugins/plugins/omnimux/src/catalog/serving/channel-groups.test.js` :: `keeps price and resolution constraints for the bundled seedance-2-5 lines`
+  - 原断言：`seedance-2-5-480p-pro` 静态兜底标签断言为 `'优选版'`。
+  - 修改理由：全量清理静态兜底与离线快照旧档位名，将 `seedance-2-5-480p-pro` 统一对齐线上档位体系为 `'全能版'`。
+  - 新期望证据：断言 `seedance-2-5-480p-pro` 标签为 `'全能版'`，并新增离线快照全量 `groups.usable` 无括号/中点/斜杠/旧后缀断言。
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/channelGroups.test.mjs` :: `resolves exactly the lines the hub directory publishes for a model`
+  - 原断言：`seedance25Groups` 第四项标签断言为 `'优选版'`。
+  - 修改理由：与中枢静态兜底和离线快照统一为 `'全能版'`，保持跨插件逐字一致。
+  - 新期望证据：断言 `seedance25Groups.map((g) => g.label)` 为 `['标准版', '经济版', '旗舰版', '全能版']`。
 
 ## 回归验证
 
@@ -103,3 +111,11 @@
 - 属性用例：`plugins/packages/client-shared/test/model-contracts.test.mjs`
 - 撤回后失败：在内存临时恢复 `plugins/packages/client-shared/src/model-contracts.js` 至修复前提交 `3ff32fcbd`，运行 `node --test plugins/packages/client-shared/test/model-contracts.test.mjs`，用例 `normalizes gateway channel group display labels across models and edge cases` 报 `AssertionError [ERR_ASSERTION]: actual: '视频·高速档', expected: '高速档'`。
 - 恢复后通过：恢复修复代码后重跑同一命令，结果 `tests 10, pass 10, fail 0`（退出码 0）。
+
+### 多词子型号共享父级前缀剥离与括号防回落
+
+- 输入范围：`GPT Image 2.6 Flare`、`GPT Image 2.6 Sunburst`（含仅传 `modelId` 场景）复用 `GPT Image 2.6 经济版`，5 词虚构子型号 `Seedance 2.6 Pro Max` 复用 `Seedance 2.6 720p 全能版`，以及 `H3 视频（高速）` 与 `H3 视频` 边界写法。
+- 性质：共享归一化函数 `formatChannelGroupDisplayLabel` 按词数从长到短尝试全部父级多词前缀（`tokens.length - 1` 至 `2`），并在长前缀精确命中或紧跟括号时中止匹配，阻止回落到短前缀造成残缺文案。
+- 属性用例：`plugins/packages/client-shared/test/model-contracts.test.mjs`
+- 撤回后失败：在工作树临时恢复 `plugins/packages/client-shared/src/model-contracts.js` 至 `origin/main`（`5a28f66e9`），运行 `node --test plugins/packages/client-shared/test/model-contracts.test.mjs`，结果 `tests 8, pass 7, fail 1`，报 `AssertionError [ERR_ASSERTION]: actual: 'GPT Image 2.6 经济版', expected: '经济版'`。
+- 恢复后通过：恢复修复代码后重跑同一命令（基于本次提交），结果 `tests 8, pass 8, fail 0`（退出码 0）。

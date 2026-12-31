@@ -130,7 +130,7 @@ describe('OmniMux Model Channel Groups & Routing Strategies', () => {
       assert.deepEqual(groups.filter((group) => group.default === true).map((group) => group.wireGroup), [model.defaultGroup])
       const pricedLines = [
         [line480p, '经济版', '480p', 0.16912, 6.76],
-        ['seedance-2-5-480p-pro', '优选版', '480p', 0.28125, 11.25],
+        ['seedance-2-5-480p-pro', '全能版', '480p', 0.28125, 11.25],
         [line720p, '标准版', '720p', 0.17014, 6.81],
         ['seedance-2-5-720p-pro', '旗舰版', '720p', 0.28166, 11.27],
       ]
@@ -147,6 +147,38 @@ describe('OmniMux Model Channel Groups & Routing Strategies', () => {
       }
       assert.equal(groups.some((group) => group.wireGroup === 'seedance-2-5-task-pro'), false)
       assert.equal(groups.some((group) => group.wireGroup === 'seedance-cheap'), false)
+      for (const [key, rawLabel] of Object.entries(snapshot.groups?.usable || {})) {
+        assert.doesNotMatch(rawLabel, /[()（）·・/]/, `bundled usable label ${key} has forbidden punctuation: ${rawLabel}`)
+        assert.doesNotMatch(rawLabel, /[档池]$/, `bundled usable label ${key} has legacy suffix: ${rawLabel}`)
+      }
+    })
+
+    it('strips shared parent prefixes for 4-word sub-variants sharing an eco group', () => {
+      const makeSnap = (modelId, displayName) => ({
+        groups: {
+          usable: { default: '标准版', 'gpt-image-2.6-eco': 'GPT Image 2.6 经济版' },
+          ratio: { default: 1, 'gpt-image-2.6-eco': 0.65 },
+        },
+        models: [
+          {
+            id: modelId,
+            displayName,
+            enableGroups: ['default', 'gpt-image-2.6-eco'],
+            groupOrder: ['default', 'gpt-image-2.6-eco'],
+            defaultGroup: 'default',
+            billing: { mode: 'per_task', unitPriceUsd: 0.05 },
+          },
+        ],
+      })
+      for (const [modelId, displayName] of [
+        ['gpt-image-2.6-flare', 'GPT Image 2.6 Flare'],
+        ['gpt-image-2.6-sunburst', 'GPT Image 2.6 Sunburst'],
+      ]) {
+        const groups = getModelChannelGroups(modelId, makeSnap(modelId, displayName))
+        const eco = groups.find((g) => g.wireGroup === 'gpt-image-2.6-eco')
+        assert.equal(eco?.label, '经济版')
+        assert.equal(eco?.fullLabel, 'GPT Image 2.6 经济版')
+      }
     })
 
     it('returns empty array for models without defined groups', () => {

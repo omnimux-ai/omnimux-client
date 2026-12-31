@@ -95,7 +95,7 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
     },
     {
       "id": "seedance-2-5-480p-pro",
-      "label": "优选版",
+      "label": "全能版",
       "badge": "480p",
       "constraints": { "parameters": { "resolution": { "fixed": "480p" } } }
     },
@@ -116,7 +116,7 @@ export const MODEL_CHANNEL_GROUPS = Object.freeze({
     {
       "id": "standard",
       "label": "标准版",
-      "badge": "基础清晰度 / 异步出图",
+      "badge": "基础异步出图",
       "wireGroup": "default",
       "constraints": {
         "parameters": {
