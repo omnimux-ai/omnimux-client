@@ -106,6 +106,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client';
 import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 import { FullscreenImagePreview } from './plugins/omnimux-viewer/src/media-viewer/FullscreenImagePreview.jsx';
+import { MediaViewerComposer } from './plugins/omnimux-viewer/src/media-viewer/MediaViewerComposer.jsx';
 import { MediaSlotGroup } from './plugins/omnimux-viewer/src/media-viewer/MediaSlotGroup.jsx';
 import { SlotPromptEditor } from './plugins/omnimux-viewer/src/media-viewer/SlotPromptEditor.jsx';
 import {
@@ -200,6 +201,8 @@ function App() {
   const [vidItems, setVidItems] = useState([]);
   const [audItems, setAudItems] = useState([]);
   const [prompt, setPrompt] = useState('');
+  const [qaMode, setQaMode] = useState('standalone');
+  const [composerNonce, setComposerNonce] = useState(0);
   const promptRef = useRef('');
   promptRef.current = prompt;
 
@@ -261,6 +264,27 @@ function App() {
           sessionId: 'sess-at',
         });
       },
+      closeFullscreen: () => {
+        store.closeFullscreenPreview();
+      },
+      showComposer: () => {
+        store.closeFullscreenPreview();
+        setQaMode('composer');
+        setComposerNonce((n) => n + 1);
+      },
+      seedComposerTwoImages: () => {
+        const root = document.querySelector('.qa-real-composer .omx-mv-composer-root');
+        if (!root) return false;
+        const bin = atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) bytes.set([bin.charCodeAt(i)], i);
+        const dt = new DataTransfer();
+        dt.items.add(new File([bytes], 'ce98c9ff18bd269dbb91f19e0081447c.png', { type: 'image/png' }));
+        dt.items.add(new File([bytes], 'image.png', { type: 'image/png' }));
+        const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+        root.dispatchEvent(ev);
+        return true;
+      },
     };
     window.__qaReady = true;
   }, [handleSubmit]);
@@ -268,36 +292,47 @@ function App() {
   return (
     <div className="qa-wrap">
       <div className="qa-label">图像生成输入框 @ 引用自动适配</div>
-      <div className="omx-mv-composer-root qa-composer">
-        <div className="omx-mv-prompt-row">
-          <div className="omx-slot-row">
-            <MediaSlotGroup slot={IMG_SLOT} items={imgItems} onChange={setImgItems} />
-            <MediaSlotGroup slot={VID_SLOT} items={vidItems} onChange={setVidItems} />
-            <MediaSlotGroup slot={AUD_SLOT} items={audItems} onChange={setAudItems} />
+      {qaMode === 'composer' ? (
+        <div className="qa-real-composer">
+          <MediaViewerComposer
+            key={composerNonce}
+            initialMode="image"
+            onDirectSubmit={(payload) => window.__submissions.push(payload)}
+            t={(k) => k}
+          />
+        </div>
+      ) : (
+        <div className="omx-mv-composer-root qa-composer">
+          <div className="omx-mv-prompt-row">
+            <div className="omx-slot-row">
+              <MediaSlotGroup slot={IMG_SLOT} items={imgItems} onChange={setImgItems} />
+              <MediaSlotGroup slot={VID_SLOT} items={vidItems} onChange={setVidItems} />
+              <MediaSlotGroup slot={AUD_SLOT} items={audItems} onChange={setAudItems} />
+            </div>
+            <div className="omx-mv-prompt-box">
+              <SlotPromptEditor
+                className="omx-mv-prompt-textarea"
+                value={prompt}
+                onChange={(val) => { promptRef.current = val; setPrompt(val); }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleSubmit();
+                  }
+                }}
+                placeholder="描述要生成或修改的画面内容"
+                slotReferences={slotReferences}
+              />
+            </div>
           </div>
-          <div className="omx-mv-prompt-box">
-            <SlotPromptEditor
-              className="omx-mv-prompt-textarea"
-              value={prompt}
-              onChange={(val) => { promptRef.current = val; setPrompt(val); }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSubmit();
-                }
-              }}
-              placeholder="描述要生成或修改的画面内容"
-              slotReferences={slotReferences}
-            />
+          <div className="omx-mv-toolbar-bar">
+            <div className="omx-mv-toolbar-left" />
+            <div className="omx-mv-toolbar-right">
+              <button type="button" className="omx-send-cta-btn" aria-label="生成" onClick={handleSubmit} disabled={!prompt.trim()}>↑</button>
+            </div>
           </div>
         </div>
-        <div className="omx-mv-toolbar-bar">
-          <div className="omx-mv-toolbar-left" />
-          <div className="omx-mv-toolbar-right">
-            <button type="button" className="omx-send-cta-btn" aria-label="生成" onClick={handleSubmit} disabled={!prompt.trim()}>↑</button>
-          </div>
-        </div>
-      </div>
+      )}
       <FullscreenImagePreview t={(k) => k} />
     </div>
   );
@@ -758,16 +793,169 @@ export async function runPromptAtRefBrowserQa({ screenshotDir = null, evidencePa
       fullscreenOpen: Boolean(document.querySelector('.omx-fp-overlay')),
     })`);
 
+    const inspectCaret = (selector) => evaluate(`(() => {
+      const ed = document.querySelector(${JSON.stringify(selector)});
+      if (!ed) return null;
+      const sel = window.getSelection();
+      const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+      const clientRects = range ? Array.from(range.getClientRects()).map((r) => ({
+        left: Math.round(r.left),
+        top: Math.round(r.top),
+        width: Math.round(r.width),
+        height: Math.round(r.height),
+      })) : [];
+      const firstRect = clientRects.at(0) || null;
+      const tokens = Array.from(ed.querySelectorAll('.omx-prompt-token')).map((t) => {
+        const b = t.getBoundingClientRect();
+        return {
+          raw: t.getAttribute('data-raw') || '',
+          label: t.querySelector('.omx-prompt-token__label')?.textContent || '',
+          left: Math.round(b.left),
+          right: Math.round(b.right),
+        };
+      });
+      const children = Array.from(ed.childNodes).map((n) => (
+        n.nodeType === 3 ? '#text(' + JSON.stringify(n.nodeValue) + ')' : '<' + n.tagName + '>'
+      ));
+      let rawText = '';
+      for (const n of Array.from(ed.childNodes)) {
+        if (n.nodeType === 3) rawText += n.nodeValue || '';
+        else if (n.nodeType === 1 && n.classList.contains('omx-prompt-token')) rawText += n.getAttribute('data-raw') || '';
+        else if (n.nodeType === 1 && n.tagName === 'BR') rawText += '\\n';
+      }
+      const lastToken = tokens.at(-1) || null;
+      return {
+        focused: document.activeElement === ed,
+        inEditor: Boolean(range && ed.contains(range.startContainer)),
+        startNode: range
+          ? (range.startContainer.nodeType === 3
+            ? '#text(' + JSON.stringify(range.startContainer.nodeValue) + ')'
+            : range.startContainer.tagName)
+          : null,
+        startOffset: range ? range.startOffset : null,
+        collapsed: range ? range.collapsed : null,
+        clientRectsCount: clientRects.length,
+        caretLeft: firstRect ? firstRect.left : null,
+        lastTokenRight: lastToken ? lastToken.right : null,
+        tokenCount: tokens.length,
+        hasEmptyTextChild: Array.from(ed.childNodes).some((n) => n.nodeType === 3 && !(n.nodeValue || '').length),
+        children,
+        textContent: ed.textContent || '',
+        rawText,
+        popoverOpen: Boolean(document.querySelector('.omx-mv-mention-popover')),
+      };
+    })()`);
+
+    const clickElement = async (selector) => {
+      const point = await evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })()`);
+      if (!point) throw new Error(`Element not found for click: ${selector}`);
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 });
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 });
+      await wait(120);
+    };
+
+    // 9b. Fullscreen preview composer caret check (pinnedPreviewAsset active)
+    const fpEditorSel = '.omx-fp-overlay .omx-fp-composer-dock .omx-mv-prompt-textarea';
+    await waitFor(evaluate, 'document.querySelectorAll(".omx-fp-overlay .omx-slot-card").length >= 1', 'fullscreen pinned slot ready');
+    await clickElement(fpEditorSel);
+    // Clear the literal '@' left behind by Step 9's Escape check before selecting a candidate.
+    await pressKey(send, 'Backspace', 'Backspace', 8);
+    await wait(80);
+    await send('Input.insertText', { text: '@' });
+    await waitFor(evaluate, 'document.querySelector(".omx-mv-mention-popover [role=\\"option\\"]")', 'fullscreen mention option ready');
+    await clickElement('.omx-mv-mention-popover [role="option"]');
+    await wait(180);
+    const fullscreenAfterSelect = await inspectCaret(fpEditorSel);
+    await send('Input.insertText', { text: '加柔光' });
+    await wait(140);
+    const fullscreenAfterType = await inspectCaret(fpEditorSel);
+
+    // 10. Real MediaViewerComposer (no saved annotations, 2 seeded images) caret regression
+    const resetRealComposer = async () => {
+      await evaluate('window.__qaApi.showComposer()');
+      await waitFor(evaluate, 'document.querySelector(".qa-real-composer .omx-mv-prompt-textarea")', 'real composer ready');
+      await wait(240);
+      await evaluate('window.__qaApi.seedComposerTwoImages()');
+      await waitFor(evaluate, 'document.querySelectorAll(".qa-real-composer .omx-slot-card").length >= 2', 'real composer two slots ready');
+      await wait(160);
+    };
+    const composerEdSel = '.qa-real-composer .omx-mv-prompt-textarea';
+
+    // 10a. Empty -> @ -> click option 0 -> type 穿着白裙子
+    await resetRealComposer();
+    await clickElement(composerEdSel);
+    await send('Input.insertText', { text: '@' });
+    await waitFor(evaluate, 'document.querySelector(".omx-mv-mention-popover [role=\\"option\\"]")', 'composer mention option ready');
+    await clickElement('.omx-mv-mention-popover [role="option"]');
+    await wait(200);
+    const clickAfterSelect = await inspectCaret(composerEdSel);
+    const caretAfterClickShot = await capturePng(send, screenshotDir, 'viewer-mention-caret-after-click.png');
+    await send('Input.insertText', { text: '穿着白裙子' });
+    await wait(160);
+    const clickAfterType = await inspectCaret(composerEdSel);
+    const caretAfterTypeShot = await capturePng(send, screenshotDir, 'viewer-mention-caret-after-type.png');
+
+    // 10b. Existing text "请把@" -> Enter -> type 换成红色
+    await resetRealComposer();
+    await clickElement(composerEdSel);
+    await send('Input.insertText', { text: '请把@' });
+    await waitFor(evaluate, 'document.querySelector(".omx-mv-mention-popover [role=\\"option\\"]")', 'composer text+@ option ready');
+    await pressKey(send, 'Enter', 'Enter', 13, '\r');
+    await wait(200);
+    const textAtAfterSelect = await inspectCaret(composerEdSel);
+    await send('Input.insertText', { text: '换成红色' });
+    await wait(160);
+    const textAtAfterType = await inspectCaret(composerEdSel);
+
+    // 10c. Plain text trailing space -> type next word
+    await resetRealComposer();
+    await clickElement(composerEdSel);
+    await send('Input.insertText', { text: 'hello' });
+    await pressKey(send, ' ', 'Space', 32, ' ');
+    await wait(160);
+    const trailingAfterSpace = await inspectCaret(composerEdSel);
+    await send('Input.insertText', { text: 'world' });
+    await wait(160);
+    const trailingAfterWorld = await inspectCaret(composerEdSel);
+
+    // 10d. Atomic Backspace after @ selection in real MediaViewerComposer
+    await resetRealComposer();
+    await clickElement(composerEdSel);
+    await send('Input.insertText', { text: '@' });
+    await waitFor(evaluate, 'document.querySelector(".omx-mv-mention-popover [role=\\"option\\"]")', 'composer backspace option ready');
+    await clickElement('.omx-mv-mention-popover [role="option"]');
+    await wait(160);
+    await pressKey(send, 'Backspace', 'Backspace', 8);
+    await wait(140);
+    const afterFirstBackspace = await inspectCaret(composerEdSel);
+    await pressKey(send, 'Backspace', 'Backspace', 8);
+    await wait(140);
+    const afterSecondBackspace = await inspectCaret(composerEdSel);
+
     const report = {
-      task: 'viewer-mention-popover-apple-hig',
-      issue: '#1727',
+      task: 'viewer-mention-caret-fix',
+      issue: '#1740',
       verifiedAt: new Date().toISOString(),
       environment: 'headless-chromium',
       themeSource: built.themeSource,
       themeFiles: built.themeFiles,
       themesTested: ['dark', 'light'],
       narrowViewportTested: '390x640',
-      screenshots: [pillsDarkShot, popoverDarkShot, popoverLightShot, hashDarkShot, narrowShot, narrowPopoverShot].filter(Boolean),
+      screenshots: [
+        pillsDarkShot,
+        popoverDarkShot,
+        popoverLightShot,
+        hashDarkShot,
+        narrowShot,
+        narrowPopoverShot,
+        caretAfterClickShot,
+        caretAfterTypeShot,
+      ].filter(Boolean),
       scenarios: {
         pasteOneImage,
         afterAddImg2,
@@ -797,6 +985,28 @@ export async function runPromptAtRefBrowserQa({ screenshotDir = null, evidencePa
           fpPopZ,
           fpOverlayZ,
           afterFpMentionEscape,
+        },
+        composerCaret: {
+          clickSelectAndType: {
+            afterSelect: clickAfterSelect,
+            afterType: clickAfterType,
+          },
+          textThenAtEnter: {
+            afterSelect: textAtAfterSelect,
+            afterType: textAtAfterType,
+          },
+          trailingSpace: {
+            afterSpace: trailingAfterSpace,
+            afterWorld: trailingAfterWorld,
+          },
+          atomicBackspace: {
+            afterFirstBackspace,
+            afterSecondBackspace,
+          },
+          fullscreenPreview: {
+            afterSelect: fullscreenAfterSelect,
+            afterType: fullscreenAfterType,
+          },
         },
       },
       untestedItems: ['Electron live desktop Dev window manual typing after merge sync'],

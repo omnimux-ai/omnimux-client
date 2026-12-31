@@ -31,9 +31,9 @@
 ### G3 — 跨插件桌面界面设计系统统一、浮层不透底且双语文案无缺陷
 
 - **Metric:** 未定义宿主 Token 引用数、浮层防透底阻断数、UI01 至 UI12 规范阻断与存量告警数、双语词典与零中点校验通过率
-- **Baseline:** `verify-dsw-tokens` 扫描 19 个插件与共享包（453 个上游 Token）未定义引用 0；`guard-no-transparent-popover` 扫描 2713 个源文件 0 阻断（`#1730` 修复 `@` 浮层，`#1736` 修复提示词库预览弹窗）；`scan-ui-gates` 扫描 749 个视图源文件 0 阻断、0 告警（`#1736` 清理 `omnimux-influencer` 2 处 UI08 空占位页头样式）；`i18n-lint` 扫描 59 份词典、15 份清单、28 组中英对 100% 通过（measured 2026-12-31, commit `65526c6a6` 基础上修复 `#1736`）
+- **Baseline:** `verify-dsw-tokens` 扫描 19 个插件与共享包（453 个上游 Token）未定义引用 0；`guard-no-transparent-popover` 扫描 2714 个源文件检出 0 处阻断违规（原 `20b995d86` 记录的 2 处回退已清零：`plugins/plugins/omnimux-viewer/src/media-viewer/styles.js:1332` 由 #1730 修复，`plugins/plugins/omnimux-viewer/src/media-viewer/prompt-library-styles.js:367` 由 #1738 清零），`test:popover` 33/33 通过；`scan-ui-gates` 扫描 749 个视图源文件 0 阻断、0 告警（#1736 清理 `omnimux-influencer` 2 处 UI08 空占位页头样式）；`i18n-lint` 扫描 59 份词典、15 份清单、28 组中英对 100% 通过（measured 2026-12-31, base `e30d6d0df` 基础上修复 `#1736`）
 - **Target:** 长期标准（Standard）：阻断违规与 `scan-ui-gates` 存量告警持续维持 0，双语校验持续维持 100%
-- **Guardrail:** `verify-dsw-tokens` 未定义引用始终为 0，`guard-no-transparent-popover` 始终为 0 阻断，`i18n-lint` 始终 100% 通过且零中点字符
+- **Guardrail:** `verify-dsw-tokens` 未定义引用始终为 0，`guard-no-transparent-popover` 始终维持 0 阻断，`i18n-lint` 始终 100% 通过且零中点字符
 - **Method:** `corepack pnpm --dir plugins run verify:dsw-tokens && corepack pnpm --dir plugins run guard:popover && corepack pnpm --dir plugins run test:ui && corepack pnpm --dir plugins run lint:i18n`
 
 ### G4 — 桌面发布与更新链路零特权可演练、防篡改且元数据一致
@@ -81,7 +81,7 @@
 ### 虚拟角色与品牌 IP 工坊（omnimux-influencer） → serves G5
 
 - **Metric:** 测试文件覆盖数、写路由双面 `legacy-ratchet` 清零数、UI08 存量告警数，以及云端角色任务成功率
-- **Baseline:** 单测 10/10 通过但全模块仅 4 个测试文件（全仓最薄，于 2026-12-31 `ca6406c6a` 实测）；未审计 `legacy-ratchet` 写路由 2 条；UI08 页头告警已清零（0 处，`#1736` 移除空占位私有页头类，measured 2026-12-31, commit `65526c6a6` 基础上修复 `#1736`）；确证 SC1+SC2 静默吞错 0 处（measured 2026-12-31, commit `20b995d86`）；真实云端角色生成与动作迁移成功率当前无法测量（缺线上脱敏任务统计）
+- **Baseline:** 单测 10/10 通过但全模块仅 4 个测试文件（全仓最薄，于 2026-12-31 `ca6406c6a` 实测）；未审计 `legacy-ratchet` 写路由 2 条；UI08 页头告警已清零（0 处，#1736 移除空占位私有页头类，measured 2026-12-31, base `e30d6d0df` 基础上修复 `#1736`）；确证 SC1+SC2 静默吞错 0 处（measured 2026-12-31, commit `20b995d86`）；真实云端角色生成与动作迁移成功率当前无法测量（缺线上脱敏任务统计）
 - **Target:** 维持 UI08 告警 0 处；在 2027-02-28 前清零剩余 2 条未审计写路由，并将核心 10 工具与安全边界测试文件补齐至不少于 15 个；待脱敏统计接入后实现云端生成成功率不低于 90%
 - **Guardrail:** 动作迁移视频不得自动写入角色核心资产库，上传路径严格校验魔数与非软链边界
 - **Method:** `corepack pnpm --filter omnimux-influencer test && corepack pnpm --dir plugins run test:ui && corepack pnpm --dir plugins run verify:tools`
@@ -153,7 +153,7 @@
 ### 设计系统、媒体查看器与组件收敛（omnimux-viewer 与 dsh-ui-kit） → serves G3
 
 - **Metric:** `guard-no-transparent-popover` 阻断违规数、`scan-ui-gates` 存量告警数、未定义宿主 Token 引用数，以及全格式预览打开成功率
-- **Baseline:** `omnimux-viewer` 86 个测试文件、确证 SC1+SC2 静默吞错 9 处；`guard-no-transparent-popover` 0 阻断（`#1730` 与 `#1736` 已分别修复 `@` 浮层与提示词库预览弹窗）；`scan-ui-gates` 0 阻断、0 告警（`#1736` 已清理 `omnimux-influencer` 2 处 UI08 空占位页头样式），未定义 Token 0 处（measured 2026-12-31, commit `65526c6a6` 基础上修复 `#1736`）；真实用户跨格式预览成功率当前无法测量（缺线上脱敏统计）
+- **Baseline:** `omnimux-viewer` 87 个测试文件、确证 SC1+SC2 静默吞错 9 处（measured 2026-12-31, commit `20b995d86`）；`guard-no-transparent-popover` 扫描 2714 个源文件检出 0 处阻断违规（原 `prompt-library-styles.js:367` 与 `styles.js:1332` 2 处回退已全部清零），`test:popover` 33/33 通过；`scan-ui-gates` 0 阻断、0 告警（#1736 已清理 `omnimux-influencer` 2 处 UI08 空占位页头样式），未定义 Token 0 处（measured 2026-12-31, base `e30d6d0df` 基础上修复 `#1736`）；真实用户跨格式预览成功率当前无法测量（缺线上脱敏统计）
 - **Target:** 长期标准（Standard）：维持 `guard-no-transparent-popover` 与 `scan-ui-gates` 双双 0 阻断 0 告警，并补齐真实跨格式预览成功率脱敏统计
 - **Guardrail:** `verify-dsw-tokens` 维持 0 未定义引用，浮层在亮暗主题下均保持不透明背景
 - **Method:** `corepack pnpm --dir plugins run test:ui && corepack pnpm --dir plugins run verify:dsw-tokens && corepack pnpm --dir plugins run guard:popover`
@@ -171,6 +171,6 @@
 - 2026-12-30 — 跨插件历史直接源码导入清零达标：0/0（覆盖 6880 个插件源文件，目标为 0）。
 - 2026-12-31 — 核心门禁变异探针路径解析修复达标：5/5 击杀、0 存活、0 报错（目标为 5/5 击杀且 0 报错，原基线 4/5 击杀、1 报错，#1691）。
 - 2026-12-31 — `omnimux-products` HTTP 写路由双面对齐清零达标：8/8 完成工具映射或显式 `ui-only` 豁免（`legacy-ratchet` 0/0，#1681）。
-- 2026-12-31 — `guard-no-transparent-popover` 阻断违规清零达标：扫描 2713 个源文件 0 阻断（`#1730` 修复 `@` 浮层，`#1736` 修复提示词库预览弹窗 `.omx-pl-modal-dialog`）。
-- 2026-12-31 — `scan-ui-gates` UI08 存量告警清零达标：扫描 749 个客户端视图源文件 0 阻断、0 告警（`#1736` 移除 `omnimux-influencer` 空占位私有页头样式类）。
 - 2026-12-31 — G1 插件工具 Layer 5 自动化度量全覆盖达标：15/15 插件动态纳入度量（补齐 `omnimux-bots` 33 项与 `omnimux-browser` 27 项工具及 7 个提示词段，0 静态存根、0 未纳入告警，`omni-agent` 冷启动维持不超过 12000 字符，#1721）。
+- 2026-12-31 — G3 浮层防透底阻断回退清零达标：`guard-no-transparent-popover` 0/2713 阻断违规、`test:popover` 33/33 通过（原基线 2 处回退中 `styles.js:1332` 已由 #1730 修复，`prompt-library-styles.js:367` 已替换为不透明 `var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base))`）。
+- 2026-12-31 — G3 `scan-ui-gates` UI08 存量告警清零达标：扫描 749 个客户端视图源文件 0 阻断、0 告警（#1736 移除 `omnimux-influencer` 空占位私有页头样式类，保持标准 `.omx-stage-sticky` 滚动契约与全高云端视图）。

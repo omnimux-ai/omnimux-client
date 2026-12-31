@@ -46,6 +46,8 @@ export const ALLOWED_LABELS = Object.freeze([
   '优选版',
   '标准版',
   '经济版',
+  '高速版',
+  '全能版',
   '极速版',
   '高清版',
   '长片版',

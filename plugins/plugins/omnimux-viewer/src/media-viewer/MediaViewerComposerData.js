@@ -7,6 +7,7 @@
 import { getCanonicalBrandName, isValidBrandId } from 'dsh-ui-kit/model-brands';
 import {
   formatBillingLabel,
+  formatChannelGroupDisplayLabel,
   formatImageBackgroundLabel,
   formatImageQualityLabel,
   formatOutputFormatLabel,
@@ -201,6 +202,14 @@ export function parseCatalogToCascade(rawList = [], kind) {
     const brandEntry = brandMap.get(fam);
     const channels = (item.channelGroups || []).map((ch) => {
       const sanitizedPricing = sanitizeGenerationPricing(ch.pricing) ?? null;
+      const rawName = ch.label || ch.id;
+      const displayName = formatChannelGroupDisplayLabel(rawName, {
+        modelId: item.id,
+        modelName: item.label || item.id,
+      });
+      const fullName = (typeof ch.fullLabel === 'string' && ch.fullLabel.trim() && ch.fullLabel.trim() !== displayName)
+        ? ch.fullLabel.trim()
+        : (rawName !== displayName ? rawName : '');
       return {
         id: ch.id,
         wireGroup: ch.wireGroup,
@@ -210,7 +219,8 @@ export function parseCatalogToCascade(rawList = [], kind) {
         ...(ch.defaultOperationId ? { defaultOperationId: ch.defaultOperationId } : {}),
         ...(ch.effectiveVersion !== undefined ? { effectiveVersion: ch.effectiveVersion } : {}),
         ...(Array.isArray(ch.effectiveOperations) ? { effectiveOperations: ch.effectiveOperations } : {}),
-        name: ch.label || ch.id,
+        name: displayName,
+        ...(fullName ? { fullName } : {}),
         pricing: sanitizedPricing,
         price: formatPriceLabel(sanitizedPricing ?? ch.pricing, { emptyLabel: '按量计费' }),
         points: (() => {

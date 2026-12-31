@@ -1,4 +1,4 @@
-<!-- reviewed-through: 7212de759849976e2a5996d56aecb9cde9dc5119 (2026-12-29) -->
+<!-- reviewed-through: d1a01886cffba38b5035da89ea2d2618f00f2894 (2026-12-31) -->
 # Lessons from merged work
 
 改动源码或评审 PR 前先读本页活跃条目。本页只留可公开的工程反模式与正反例，**严禁写入密钥、内部地址、本机绝对路径或未公开信息**。
@@ -28,10 +28,6 @@
   - #312 关联 #310 并随合入闭环，#308 为纯文档复盘记录了明确豁免。
 
 ### 契约与运行时边界
-
-- **跨插件受管媒体一律经 Hub `mediaResolver` 与领域只读 seam 鉴权读取，禁止消费侧放行裸路径或仅凭后缀校验**（`seen 2` · 最近 `2026-12-29`）
-  - 为什么：跨插件直接放行目录路径会绕过登记鉴权与内容摘要校验，漏查祖先/根目录软链或魔数也会引入逃逸与伪装载荷风险。
-  - 正例：#1396（灵感/资产/视频受管媒体统一与 `clip_look_media` 边界）、#1404（会话用户本地媒体祖先非软链与魔数校验）、#1414（商品库 `product-media` 注册 `mediaResolver` 与冻结只读 `productsLibrary.resolveManagedMedia`，错误不泄露宿主机路径）。
 
 - **工具与模型目录改动必须用变异快照、越界入参与真实跨插件句柄验证，禁止只靠内置静态快照或极简合法入参判绿**（`seen 2` · 最近 `2026-12-29`）
   - 为什么：静态快照掩盖下架旧模型与新协议别名缺失，极简 `integer: 1` 或 `enum[0]` 掩盖条件必填与无范围报错，单插件 mock 掩盖上下游受管媒体交接拒读。
@@ -83,3 +79,4 @@
 | 异步交接带作用域与代际取消、重启恢复及主线程无同步 I/O（`seen 3`） | [AGENTS.md / 硬约束](AGENTS.md#硬约束)（#129 / #144 / #162 / #177 / #182 / #863–#936 / #996） |
 | 安全边界纵深防护与运行时前置护栏（`seen 3`） | [plugin-security-boundaries.md](plugins/docs/contracts/plugin-security-boundaries.md) · [runtime-guard.js](plugins/plugins/omnimux/src/tools/runtime-guard.js) · [verify-gate-mutations.mjs](plugins/scripts/verify-gate-mutations.mjs)（#1109 / #1114 / #1337 / #1377） |
 | 脚本与物化夹具复现单仓布局及最低运行时（`seen 3`） | `worktree-primary-cleanliness` · `worktree-delivery` · `host-runtime-layout` 门禁（#272 / #578 / #582 / #586 / #1148 / #1150） |
+| 跨插件受管媒体经 Hub `mediaResolver` 鉴权与规范相对地址收口（`seen 3`） | [plugins/plugins/omnimux/AGENTS.md](plugins/plugins/omnimux/AGENTS.md)（#1396 / #1404 / #1414 / #1729 / PR #1732） |

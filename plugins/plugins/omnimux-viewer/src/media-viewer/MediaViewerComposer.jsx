@@ -20,6 +20,7 @@ import {
   makeBucketKey,
   operationsOf,
   rejectionOf,
+  resolveAnnotationPromptSync,
   resolveDesktopFilePath,
   slotPlan,
   groupLockOf,
@@ -36,6 +37,8 @@ import {
 import { SlotPromptEditor } from './SlotPromptEditor.jsx';
 
 export { makeBucketKey, cleanAnnotationPrefix, isAllowedReferenceUrl };
+
+const EMPTY_ANNOTATIONS = Object.freeze([]);
 
 const VIDEO_MODE_IDS = {
   文生视频: 'text_to_video',
@@ -126,11 +129,11 @@ export function MediaViewerComposer({
   const activeItemMime = pinnedPreviewAsset?.mime || activeItem?.mime;
   const activeItemLocalPath = pinnedPreviewAsset?.localPath || activeItem?.localPath;
   const activeItemMarkBadge = pinnedPreviewAsset?.markBadge;
-  const mediaAnnotations = storeState.annotationsByMediaId?.[activeItemId] || [];
-  const savedAnnotations = useMemo(
-    () => mediaAnnotations.filter((a) => a.status === 'saved'),
-    [mediaAnnotations]
-  );
+  const mediaAnnotations = storeState.annotationsByMediaId?.[activeItemId] ?? EMPTY_ANNOTATIONS;
+  const savedAnnotations = useMemo(() => {
+    const saved = mediaAnnotations.filter((a) => a.status === 'saved');
+    return saved.length > 0 ? saved : EMPTY_ANNOTATIONS;
+  }, [mediaAnnotations]);
 
   // 提示词输入框默认空。聊天里的提示词块点「使用提示词生成」后填入一次，不自动发送。
   const handedOff = useSyncExternalStore(subscribeComposerPrefill, peekComposerPrefill, () => null);
@@ -220,6 +223,7 @@ export function MediaViewerComposer({
   const submittingRef = useRef(false);
   const currentDraftRef = useRef(prompt);
   currentDraftRef.current = prompt;
+  const prevAnnotationPrefixRef = useRef('');
   const isSwitchingRef = useRef(false);
   const config = useMediaGenerationConfig({ initialMode });
   const { mode, setMode, closePopovers, model, channel, videoGenMode, setVideoGenMode, setImageOperationId } = config;
@@ -605,16 +609,6 @@ export function MediaViewerComposer({
           });
         }
       }
-
-      if (savedAnnotations.length > 0) {
-        // 2. 输入框自动同步「标记 1：...；标记 2：...」，保留用户补充描述
-        const prefix = savedAnnotations.map((a) => `标记 ${a.index}：${a.text}`).join('；');
-        const suffix = userPromptSuffixRef.current;
-        const fullText = suffix ? `${prefix}；${suffix}` : prefix;
-        setPrompt(fullText);
-      } else {
-        setPrompt(userPromptSuffixRef.current || '');
-      }
     } else {
       // 清空打点且无全屏固定图时，原图退槽，输入框打点前缀精准清除
       const currentList = (bucketsRef.current || {})[key] || [];
@@ -633,7 +627,22 @@ export function MediaViewerComposer({
           return { ...prev, [key]: filtered };
         });
       }
-      setPrompt(userPromptSuffixRef.current || '');
+    }
+
+    const nextAnnotationPrefix = shouldPinAsset && savedAnnotations.length > 0
+      ? savedAnnotations.map((a) => `标记 ${a.index}：${a.text}`).join('；')
+      : '';
+    const prevAnnotationPrefix = prevAnnotationPrefixRef.current;
+    prevAnnotationPrefixRef.current = nextAnnotationPrefix;
+    const syncedPrompt = resolveAnnotationPromptSync({
+      nextAnnotationPrefix,
+      prevAnnotationPrefix,
+      currentDraft: currentDraftRef.current,
+      userPromptSuffix: userPromptSuffixRef.current,
+    });
+    if (syncedPrompt !== null && syncedPrompt !== currentDraftRef.current) {
+      currentDraftRef.current = syncedPrompt;
+      setPrompt(syncedPrompt);
     }
   }, [savedAnnotations, pinnedPreviewAsset, isFullscreenPreview, activeItemId, activeItemTitle, activeItemUrl, activeItemMime, activeItemLocalPath, activeItemMarkBadge, mode, model?.id, slots, bucketKey]);
 
@@ -1174,6 +1183,7 @@ export function MediaViewerComposer({
 
   const handlePromptChange = useCallback((nextValue) => {
     const val = typeof nextValue === 'string' ? nextValue : (nextValue?.target?.value ?? '');
+    currentDraftRef.current = val;
     setPrompt(val);
     const suffix = cleanAnnotationPrefix(val, savedAnnotations);
     setUserPromptSuffix(suffix);

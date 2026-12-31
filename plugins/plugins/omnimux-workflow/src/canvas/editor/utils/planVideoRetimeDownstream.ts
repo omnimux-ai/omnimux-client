@@ -2,7 +2,10 @@
  * Pure downstream node planner for the video node `变速慢放` (`video-retime`) tool.
  */
 
-import type { VideoRetimeDraft } from '../../../shared/videoTools/videoRetimeContract.ts';
+import {
+  DEFAULT_VIDEO_RETIME_DRAFT,
+  type VideoRetimeDraft,
+} from '../../../shared/videoTools/videoRetimeContract.ts';
 import {
   VIDEO_DOWNSTREAM_NODE_WIDTH,
   buildDerivedGroupPatch,
@@ -81,6 +84,85 @@ export interface VideoRetimeSettlementPlan {
 
 function hasDrawableEdge(edges: readonly DownstreamEdge[], source: string, target: string): boolean {
   return edges.some((edge) => edge.source === source && edge.target === target);
+}
+
+export interface PlanVideoRetimeDraftInput {
+  videoNodeId: string;
+  videoPosition: { x: number; y: number };
+  videoNodeWidth: number;
+  parentGroupId?: string;
+  label?: string;
+  sourceBaseLabel?: string;
+  sourceVideoPath: string;
+  sourceDurationSeconds?: number;
+  sourceFps?: number;
+  aspectWidth?: number;
+  aspectHeight?: number;
+  draft?: VideoRetimeDraft;
+  currentNodes: readonly DownstreamGraphNode[];
+  createNodeId?: () => string;
+}
+
+export function planVideoRetimeDraft(
+  input: PlanVideoRetimeDraftInput,
+): VideoRetimeProvisionPlan {
+  const draft = input.draft ? { ...input.draft } : { ...DEFAULT_VIDEO_RETIME_DRAFT };
+  const nodeLabel = sanitizeVideoToolLabel(input.label) || '变速视频';
+  const newNodeId =
+    input.createNodeId?.() ?? `node_retime_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const slotHeight = estimateDownstreamHeight(
+    input.videoNodeWidth || VIDEO_DOWNSTREAM_NODE_WIDTH,
+    input.aspectWidth,
+    input.aspectHeight,
+    220,
+  );
+  const position = findNextDownstreamSlot({
+    sourceNodeId: input.videoNodeId,
+    sourcePosition: input.videoPosition,
+    sourceNodeWidth: input.videoNodeWidth,
+    parentGroupId: input.parentGroupId,
+    slotHeight,
+    currentNodes: input.currentNodes,
+  });
+
+  const newNode: DownstreamCreatedNode = {
+    id: newNodeId,
+    type: 'material',
+    position,
+    selected: true,
+    ...(input.parentGroupId ? { parentId: input.parentGroupId, extent: 'parent' as const } : {}),
+    data: {
+      label: nodeLabel,
+      materialType: 'video',
+      nodeKind: 'import',
+      tool: 'import',
+      selectedTool: 'import',
+      status: 'empty',
+      executionStatus: 'idle',
+      origin: VIDEO_RETIME_ORIGIN,
+      sourceVideoNodeId: input.videoNodeId,
+      sourceVideoPath: input.sourceVideoPath,
+      ...(input.sourceBaseLabel ? { sourceVideoLabel: input.sourceBaseLabel } : {}),
+      ...(input.sourceDurationSeconds !== undefined ? { sourceVideoDuration: input.sourceDurationSeconds } : {}),
+      ...(input.sourceFps !== undefined ? { sourceVideoFps: input.sourceFps } : {}),
+      ...(input.aspectWidth && input.aspectHeight
+        ? { sourceVideoDimensions: { width: input.aspectWidth, height: input.aspectHeight } }
+        : {}),
+      retimeDraft: draft,
+      retimeManualMode: false,
+      params: {},
+    },
+  };
+
+  const parentPatch = buildDerivedGroupPatch(input.currentNodes, input.parentGroupId, [newNode]);
+
+  return {
+    mode: 'create',
+    targetNodeId: newNodeId,
+    addNodes: [newNode],
+    addEdges: [buildLineageEdge(input.videoNodeId, newNodeId)],
+    nodePatches: parentPatch ? [parentPatch] : [],
+  };
 }
 
 export function planVideoRetimeProvisioning(

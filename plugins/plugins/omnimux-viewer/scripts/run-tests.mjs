@@ -12,7 +12,6 @@ const requiredBrowserRegressions = [
   'src/media-viewer/slot-remove-anchor.e2e.test.js',
   'src/media-viewer/slot-card-preview.e2e.test.js',
   'src/media-viewer/prompt-at-ref.e2e.test.js',
-  'src/media-viewer/prompt-library-modal-opacity.e2e.test.js',
 ];
 
 const result = spawnSync(process.execPath, ['--test', ...unitFiles, ...hostTests, ...requiredBrowserRegressions], { stdio: 'inherit' });

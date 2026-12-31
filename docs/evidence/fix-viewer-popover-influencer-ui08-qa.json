@@ -1,46 +1,27 @@
 {
   "issue": 1736,
-  "feature": "fix-viewer-popover-and-influencer-ui08",
+  "feature": "fix-influencer-ui08",
+  "deduplicationNote": "The omnimux-viewer prompt preview modal opacity fix originally tracked in #1736 already merged to main via #1738 (f7851aa8d). Browser opacity checks below were retained as extra visual verification against non-darwin tokens; this PR delivers the remaining omnimux-influencer UI08 cleanup and GOALS.md baseline update.",
   "environment": {
     "mode": "worktree-ego-browser",
+    "baseMain": "e30d6d0df",
     "platformAttr": null,
     "simulatedSpecificMenuTokens": {
       "light": "rgba(252, 253, 254, 0.7)",
       "dark": "rgba(48, 49, 54, 0.64)"
     },
     "components": [
-      "omnimux-viewer/PromptPreviewModal + PROMPT_LIBRARY_CSS + dsh-ui-kit",
-      "omnimux-influencer/InfluencerStage + STYLES"
+      "omnimux-influencer/InfluencerStage + STYLES",
+      "omnimux-viewer/PromptPreviewModal + PROMPT_LIBRARY_CSS + dsh-ui-kit (merged via #1738)"
     ],
     "realModelRequest": false,
     "note": "Rendered against a striped red/green backdrop to visually expose any alpha bleed under non-darwin tokens (no html[data-platform=darwin]). Raw PNG screenshots kept outside Git."
   },
   "checks": [
     {
-      "name": "automated-regression-and-gates",
+      "name": "automated-regression-and-gates-merged-main",
       "pass": true,
-      "evidence": "omnimux-viewer test=420 pass / 0 fail / 2 skipped (requiredBrowserRegressions includes prompt-library-modal-opacity.e2e.test.js); omnimux-influencer test=10/10 pass; guard:popover=0 fatal (2713 files); scan-ui-gates=0 fatal / 0 warn (749 files); verify-dsw-tokens=0 undefined; verify-stage-scroll=7/7 ok; verify-stages=7/7 ok; i18n-lint=100% ok"
-    },
-    {
-      "name": "viewer-prompt-preview-modal-dark-1280x800",
-      "viewport": "1280x800",
-      "theme": "dark",
-      "pass": true,
-      "evidence": "backgroundColor=rgb(44, 44, 46) (alpha=1), backdropFilter=none, specificMenuVar=rgba(48, 49, 54, 0.64), platformAttr=null, size=1040x680, overflowX=false (1280/1280), visually verified zero stripe bleed"
-    },
-    {
-      "name": "viewer-prompt-preview-modal-light-1280x800",
-      "viewport": "1280x800",
-      "theme": "light",
-      "pass": true,
-      "evidence": "backgroundColor=rgb(245, 247, 250) (alpha=1), backdropFilter=none, specificMenuVar=rgba(252, 253, 254, 0.7), platformAttr=null, size=1040x680, overflowX=false (1280/1280), visually verified zero stripe bleed"
-    },
-    {
-      "name": "viewer-prompt-preview-modal-narrow-390x844",
-      "viewport": "390x844",
-      "theme": "dark",
-      "pass": true,
-      "evidence": "backgroundColor=rgb(44, 44, 46) (alpha=1), backdropFilter=none, specificMenuVar=rgba(48, 49, 54, 0.64), platformAttr=null, size=366x820, overflowX=false (390/390), visually verified stacked layout with zero stripe bleed"
+      "evidence": "omnimux-influencer build+test=10/10 pass; scan-ui-gates=0 fatal / 0 warn (749 files); guard:popover=0 fatal (2714 files); verify-dsw-tokens=0 undefined (19 packages, 453 upstream tokens); verify-stage-scroll=7/7 ok; verify-stages=7/7 ok; i18n-lint=100% ok (59 locales, 15 manifests, 28 zh/en pairs)"
     },
     {
       "name": "influencer-stage-dark-1280x800",
@@ -62,6 +43,27 @@
       "theme": "light",
       "pass": true,
       "evidence": "stickyFound=true, stickyHidden=true, stickyHeight=0, stickyChildren=0, legacyHeaderFound=false, bodyTop=0, bodyHeight=844/844, overflowX=false, visually verified full-height clean layout"
+    },
+    {
+      "name": "viewer-prompt-preview-modal-dark-1280x800-pre-dedup",
+      "viewport": "1280x800",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "backgroundColor=rgb(44, 44, 46) (alpha=1), backdropFilter=none, specificMenuVar=rgba(48, 49, 54, 0.64), platformAttr=null, size=1040x680, overflowX=false (1280/1280), visually verified zero stripe bleed"
+    },
+    {
+      "name": "viewer-prompt-preview-modal-light-1280x800-pre-dedup",
+      "viewport": "1280x800",
+      "theme": "light",
+      "pass": true,
+      "evidence": "backgroundColor=rgb(245, 247, 250) (alpha=1), backdropFilter=none, specificMenuVar=rgba(252, 253, 254, 0.7), platformAttr=null, size=1040x680, overflowX=false (1280/1280), visually verified zero stripe bleed"
+    },
+    {
+      "name": "viewer-prompt-preview-modal-narrow-390x844-pre-dedup",
+      "viewport": "390x844",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "backgroundColor=rgb(44, 44, 46) (alpha=1), backdropFilter=none, specificMenuVar=rgba(48, 49, 54, 0.64), platformAttr=null, size=366x820, overflowX=false (390/390), visually verified stacked layout with zero stripe bleed"
     }
   ],
   "notVerified": [

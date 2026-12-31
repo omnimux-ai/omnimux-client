@@ -8,6 +8,7 @@ import { runVideoRetime } from '../../bridge/apiClient.ts';
 import { useCanvasStore } from '../../store/canvasStore';
 import { toast } from '../../ui';
 import {
+  DEFAULT_VIDEO_RETIME_DRAFT,
   buildVideoRetimeNodeLabel,
   normalizeVideoRetimeDraft,
   validateVideoRetimeDraft,
@@ -20,9 +21,20 @@ import {
 } from '../utils/derivedTaskActivity.ts';
 import {
   VIDEO_RETIME_ORIGIN,
+  planVideoRetimeDraft,
   planVideoRetimeProvisioning,
   planVideoRetimeSettlement,
 } from '../utils/planVideoRetimeDownstream.ts';
+
+function readRetimeErrorKey(reason: string): string {
+  return ({
+    invalid_speed: 'videoRetime.err.invalidSpeed',
+    noop: 'videoRetime.err.noop',
+    too_short: 'videoRetime.err.tooShort',
+    too_long: 'videoRetime.err.tooLong',
+    too_many_frames: 'videoRetime.err.tooManyFrames',
+  } as Record<string, string>)[reason] ?? 'videoRetime.toast.invalidParams';
+}
 
 export interface UseVideoRetimeActionInput {
   nodeId: string;
@@ -69,6 +81,71 @@ export function useVideoRetimeAction(input: UseVideoRetimeActionInput) {
     t,
   } = input;
 
+  const spawnRetimeDraft = useCallback((): boolean => {
+    const workspaceId = getWorkspaceId() ?? '';
+    if (!workspaceId) {
+      toast.error(t('videoRetime.noWorkspace'));
+      return false;
+    }
+    const videoPath = realPath || relativePath || mediaUrl || previewUrl || '';
+    if (!videoPath) {
+      toast.error(t('videoRetime.noVideo'));
+      return false;
+    }
+    const store = useCanvasStore.getState();
+    const sourceNode = store.nodes.find((n) => n.id === nodeId);
+    const sourceData = sourceNode?.data as Record<string, unknown> | undefined;
+    const rawFps = typeof sourceData?.fps === 'number' && Number.isFinite(sourceData.fps) && sourceData.fps > 0
+      ? sourceData.fps
+      : undefined;
+    const baseLabel = typeof sourceData?.label === 'string' && sourceData.label.trim()
+      ? sourceData.label.trim()
+      : label;
+    const draft = { ...DEFAULT_VIDEO_RETIME_DRAFT };
+    const nodeLabel = buildVideoRetimeNodeLabel(baseLabel, draft.speed, t('videoRetime.nodeSuffix'));
+    const plan = planVideoRetimeDraft({
+      videoNodeId: nodeId,
+      videoPosition: sourceNode?.position ?? { x: 0, y: 0 },
+      videoNodeWidth: nodeWidth,
+      parentGroupId: sourceNode?.parentId,
+      label: nodeLabel,
+      sourceBaseLabel: baseLabel,
+      sourceVideoPath: videoPath,
+      sourceDurationSeconds,
+      sourceFps: rawFps,
+      aspectWidth,
+      aspectHeight,
+      draft,
+      currentNodes: store.nodes as any,
+    });
+    const applied = applyCanvasInputMutation({
+      ...(plan.addNodes.length ? { addNodes: plan.addNodes as any } : {}),
+      ...(plan.addEdges.length ? { addEdges: plan.addEdges as any } : {}),
+      ...(plan.nodePatches.length ? { nodePatches: plan.nodePatches as any } : {}),
+    });
+    if (applied && applied.status !== 'allowed') {
+      toast.error(t('videoRetime.toast.failed'));
+      return false;
+    }
+    onSelectTarget(plan.targetNodeId);
+    return true;
+  }, [
+    applyCanvasInputMutation,
+    aspectHeight,
+    aspectWidth,
+    getWorkspaceId,
+    label,
+    mediaUrl,
+    nodeId,
+    nodeWidth,
+    onSelectTarget,
+    previewUrl,
+    realPath,
+    relativePath,
+    sourceDurationSeconds,
+    t,
+  ]);
+
   const runRetime = useCallback(async (rawDraft: VideoRetimeDraft): Promise<boolean> => {
     const validated = validateVideoRetimeDraft(rawDraft, sourceDurationSeconds);
     if (!validated.ok) {
@@ -111,11 +188,15 @@ export function useVideoRetimeAction(input: UseVideoRetimeActionInput) {
     const targetId = provision.targetNodeId;
     registerDerivedTask(VIDEO_RETIME_ORIGIN, targetId);
     try {
-      applyCanvasInputMutation({
+      const applied = applyCanvasInputMutation({
         ...(provision.addNodes.length ? { addNodes: provision.addNodes as any } : {}),
         ...(provision.addEdges.length ? { addEdges: provision.addEdges as any } : {}),
         ...(provision.nodePatches.length ? { nodePatches: provision.nodePatches as any } : {}),
       });
+      if (applied && applied.status !== 'allowed') {
+        toast.error(t('videoRetime.toast.failed'));
+        return false;
+      }
       onSelectTarget(targetId);
 
       const result = await runVideoRetime(workspaceId, {
@@ -179,12 +260,17 @@ export function useVideoRetimeAction(input: UseVideoRetimeActionInput) {
       return;
     }
     const store = useCanvasStore.getState();
+    const liveSelfData = store.nodes.find((n) => n.id === nodeId)?.data as Record<string, unknown> | undefined;
     const resolvedSourceId =
-      sourceVideoNodeId || store.edges.find((e) => e.target === nodeId)?.source || '';
+      (typeof liveSelfData?.sourceVideoNodeId === 'string' && liveSelfData.sourceVideoNodeId)
+      || sourceVideoNodeId
+      || store.edges.find((e) => e.target === nodeId)?.source
+      || '';
     const sourceNode = resolvedSourceId ? store.nodes.find((n) => n.id === resolvedSourceId) : undefined;
     const sourceData = sourceNode?.data as Record<string, unknown> | undefined;
     const resolvedVideoPath =
-      sourceVideoPath
+      (typeof liveSelfData?.sourceVideoPath === 'string' && liveSelfData.sourceVideoPath)
+      || sourceVideoPath
       || (typeof sourceData?.realPath === 'string' ? sourceData.realPath : '')
       || (typeof sourceData?.relativePath === 'string' ? sourceData.relativePath : '')
       || (typeof sourceData?.mediaUrl === 'string' ? sourceData.mediaUrl : '')
@@ -193,12 +279,32 @@ export function useVideoRetimeAction(input: UseVideoRetimeActionInput) {
       toast.error(t('videoRetime.noVideo'));
       return;
     }
-    const draft = normalizeVideoRetimeDraft(savedDraft);
-    const nodeLabel = label || t('videoRetime.title');
+    const rawDraft = (liveSelfData?.retimeDraft && typeof liveSelfData.retimeDraft === 'object')
+      ? (liveSelfData.retimeDraft as Partial<VideoRetimeDraft>)
+      : savedDraft;
     const retryDuration =
-      retrySourceDurationSeconds
+      (typeof liveSelfData?.sourceVideoDuration === 'number' ? liveSelfData.sourceVideoDuration : undefined)
+      ?? retrySourceDurationSeconds
       ?? (typeof sourceData?.duration === 'number' ? sourceData.duration : undefined)
       ?? sourceDurationSeconds;
+    const retryFps =
+      (typeof liveSelfData?.sourceVideoFps === 'number' && liveSelfData.sourceVideoFps > 0 ? liveSelfData.sourceVideoFps : undefined)
+      ?? (typeof sourceData?.fps === 'number' && sourceData.fps > 0 ? sourceData.fps : undefined);
+    const validated = validateVideoRetimeDraft(rawDraft ?? normalizeVideoRetimeDraft(undefined), retryDuration, retryFps);
+    if (!validated.ok) {
+      toast.error(t(readRetimeErrorKey(validated.reason)));
+      return;
+    }
+    const draft = validated.draft;
+    const sourceBaseLabel =
+      (typeof liveSelfData?.sourceVideoLabel === 'string' && liveSelfData.sourceVideoLabel.trim())
+      || (typeof sourceData?.label === 'string' && sourceData.label.trim())
+      || undefined;
+    const nodeLabel = sourceBaseLabel
+      ? buildVideoRetimeNodeLabel(sourceBaseLabel, draft.speed, t('videoRetime.nodeSuffix'))
+      : (typeof liveSelfData?.label === 'string' && liveSelfData.label.trim())
+        || label
+        || buildVideoRetimeNodeLabel(undefined, draft.speed, t('videoRetime.nodeSuffix'));
     const provision = planVideoRetimeProvisioning({
       videoNodeId: resolvedSourceId,
       videoPosition: sourceNode?.position ?? { x: 0, y: 0 },
@@ -217,10 +323,14 @@ export function useVideoRetimeAction(input: UseVideoRetimeActionInput) {
 
     registerDerivedTask(VIDEO_RETIME_ORIGIN, nodeId);
     try {
-      applyCanvasInputMutation({
+      const applied = applyCanvasInputMutation({
         ...(provision.addEdges.length ? { addEdges: provision.addEdges as any } : {}),
         nodePatches: provision.nodePatches as any,
       });
+      if (applied && applied.status !== 'allowed') {
+        toast.error(t('videoRetime.toast.failed'));
+        return;
+      }
       const result = await runVideoRetime(workspaceId, {
         nodeId: resolvedSourceId || nodeId,
         videoPath: resolvedVideoPath,
@@ -269,5 +379,5 @@ export function useVideoRetimeAction(input: UseVideoRetimeActionInput) {
     t,
   ]);
 
-  return useMemo(() => ({ runRetime, retryRetime }), [runRetime, retryRetime]);
+  return useMemo(() => ({ spawnRetimeDraft, runRetime, retryRetime }), [spawnRetimeDraft, runRetime, retryRetime]);
 }

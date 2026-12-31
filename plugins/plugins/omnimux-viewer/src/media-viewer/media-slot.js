@@ -68,13 +68,14 @@ export function makeBucketKey(mode, modelId, slotKey) {
 }
 
 /**
- * 精简前缀清洗纯函数：剥离打点前缀及残缺片段
+ * 精简前缀清洗纯函数：剥离打点前缀及残缺片段，保留用户输入末尾空白。
  * @param {string} val
  * @param {Array<{ index: number, text: string }>} [savedAnnotations]
  * @returns {string}
  */
 export function cleanAnnotationPrefix(val, savedAnnotations = []) {
-  if (!savedAnnotations || savedAnnotations.length === 0) return val.trim();
+  if (typeof val !== 'string') return '';
+  if (!savedAnnotations || savedAnnotations.length === 0) return val;
   const prefix = savedAnnotations.map((a) => `标记 ${a.index}：${a.text}`).join('；');
   let rawSuffix = '';
   if (val.startsWith(prefix)) {
@@ -98,9 +99,30 @@ export function cleanAnnotationPrefix(val, savedAnnotations = []) {
     temp = temp.replace(/^[^\S\r\n]*标记\s*\d+\s*[：:]\s*/, '');
     rawSuffix = temp;
   }
-  return rawSuffix
-    .replace(/^(?:[；;\s]|标记\s*\d+\s*[：:])+/g, '')
-    .trim();
+  return rawSuffix.replace(/^(?:[；;\s]|标记\s*\d+\s*[：:])+/g, '');
+}
+
+/**
+ * 决定打点标注同步是否需要回写输入框文本；无变化时返回 null，避免无故覆盖正在编辑的草稿与光标。
+ */
+export function resolveAnnotationPromptSync({
+  nextAnnotationPrefix = '',
+  prevAnnotationPrefix = '',
+  currentDraft = '',
+  userPromptSuffix = '',
+}) {
+  if (nextAnnotationPrefix) {
+    const suffix = typeof userPromptSuffix === 'string' ? userPromptSuffix : '';
+    const fullText = suffix ? `${nextAnnotationPrefix}；${suffix}` : nextAnnotationPrefix;
+    if (nextAnnotationPrefix !== prevAnnotationPrefix || !String(currentDraft ?? '').startsWith(nextAnnotationPrefix)) {
+      return fullText;
+    }
+    return null;
+  }
+  if (prevAnnotationPrefix) {
+    return typeof userPromptSuffix === 'string' ? userPromptSuffix : '';
+  }
+  return null;
 }
 
 const IMAGE_MODE_ORDER = [...IMAGE_REFERENCE_OP_IDS, ...IMAGE_EDIT_OP_IDS, 'text_to_image'];

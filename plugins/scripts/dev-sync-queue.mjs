@@ -12,13 +12,12 @@
  *   already covered by `.materialize-source.json`, they exit 0 without another
  *   build or restart. Dead Leaders are automatically reclaimed.
  */
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   closeSync,
   constants,
   fstatSync,
-  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -26,7 +25,6 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  unlinkSync,
   writeSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
@@ -38,6 +36,7 @@ import {
   isProcessAlive,
 } from './dev-upgrade-lock.mjs'
 import {
+  DEFAULT_PYTHON_BIN,
   RUNTIME_LEASE_ENV_VAR,
   acquireDevRuntimeLeaseAsync,
   resolveActiveDevProfileDir,
@@ -63,8 +62,8 @@ const DEFAULT_PLUGINS = Object.freeze([
 ])
 const DEFAULT_DEBOUNCE_MS = 8_000
 const DEFAULT_WAIT_MS = 900_000
+const DEFAULT_QUEUE_LOCK_TIMEOUT_MS = 15_000
 const MAX_QUEUE_BYTES = 512 * 1024
-const MAX_QUEUE_LOCK_BYTES = 1024
 const MAX_RETAINED_FINISHED = 200
 const FINISHED_TTL_MS = 24 * 60 * 60 * 1000
 const WAIT_LOG_INTERVAL_MS = 30_000
@@ -75,6 +74,7 @@ const STRIPPED_SYNC_ENV_VARS = Object.freeze([
   'OMNIMUX_ALLOW_UNMERGED_MATERIALIZE',
   'OMNIMUX_SYNC_FORCE',
   'OMNIMUX_SYNC_ISOLATED_ACTIVE',
+  'OMNIMUX_LOCK_WAIT_SECONDS',
 ])
 const UNSAFE_OR_INVALID_REASONS = new Set([
   'unsafe-lease',
@@ -115,15 +115,6 @@ function ensureSafeControlDir(controlDir) {
   }
 }
 
-function unlinkIfExists(path) {
-  try {
-    unlinkSync(path)
-    return true
-  } catch (error) {
-    return error?.code === 'ENOENT'
-  }
-}
-
 function canonicalPath(candidate) {
   let current = resolve(candidate)
   const suffix = []
@@ -155,128 +146,103 @@ function parseStrictNonNegNumber(raw) {
   return value
 }
 
-function readQueueLockFile(lockPath) {
-  let fd
-  try {
-    fd = openSync(lockPath, constants.O_RDONLY | constants.O_NOFOLLOW)
-  } catch (error) {
-    if (error?.code === 'ENOENT') return { missing: true }
-    throw new Error(`无法安全读取同步队列锁: ${lockPath}`)
-  }
-  try {
-    const info = fstatSync(fd)
-    if (!info.isFile() || info.size > MAX_QUEUE_LOCK_BYTES) {
-      throw new Error(`同步队列锁文件状态不安全或超限: ${lockPath}`)
-    }
-    const buf = Buffer.alloc(MAX_QUEUE_LOCK_BYTES + 1)
-    let offset = 0
-    while (offset < buf.length) {
-      const read = readSync(fd, buf, offset, buf.length - offset, null)
-      if (read === 0) break
-      offset += read
-    }
-    if (offset > MAX_QUEUE_LOCK_BYTES) {
-      throw new Error(`同步队列锁超出大小上限: ${lockPath}`)
-    }
-    let parsed
-    try {
-      parsed = JSON.parse(buf.subarray(0, offset).toString('utf8'))
-    } catch {
-      throw new Error(`同步队列锁 JSON 解析失败: ${lockPath}`)
-    }
-    if (
-      !parsed
-      || typeof parsed !== 'object'
-      || Array.isArray(parsed)
-      || !Number.isSafeInteger(parsed.pid)
-      || parsed.pid <= 0
-      || typeof parsed.token !== 'string'
-      || parsed.token.length === 0
-    ) {
-      throw new Error(`同步队列锁字段无效: ${lockPath}`)
-    }
-    return { valid: true, lock: parsed }
-  } finally {
-    closeSync(fd)
-  }
-}
-
-async function withQueueFileLock(devHome, fn, sleep = defaultAsyncSleep, isAlive = isProcessAlive) {
+async function withQueueFileLock(devHome, fn, timeoutMs = DEFAULT_QUEUE_LOCK_TIMEOUT_MS, pythonBin = DEFAULT_PYTHON_BIN) {
   const controlDir = devUpgradeControlDir(devHome)
   ensureSafeControlDir(controlDir)
   const lockPath = devSyncQueueLockPath(devHome)
-  const deadline = Date.now() + 15_000
-  const token = randomUUID()
-  const tmpPath = `${lockPath}.${process.pid}-${token.slice(0, 8)}.tmp`
-
-  const fd = openSync(
-    tmpPath,
-    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-    0o600,
+  const probe = lstatOptional(lockPath)
+  if (probe.exists && (probe.error || !probe.stat || probe.stat.isSymbolicLink() || !probe.stat.isFile())) {
+    throw new Error(`同步队列锁文件状态不安全: ${lockPath}`)
+  }
+  const clampedMs = Math.max(0, Number.isFinite(timeoutMs) ? timeoutMs : DEFAULT_QUEUE_LOCK_TIMEOUT_MS)
+  const waitSec = (clampedMs / 1000).toFixed(6).replace(/\.?0+$/u, '') || '0'
+  const child = spawn(
+    pythonBin,
+    [PROFILE_LOCK_SCRIPT, 'flock-hold', '--wait', waitSec, lockPath],
+    { stdio: ['pipe', 'pipe', 'pipe'] },
   )
-  try {
-    writeSync(fd, `${JSON.stringify({ pid: process.pid, token, at: Date.now() })}\n`)
-  } finally {
-    closeSync(fd)
+  child.stdin.on('error', () => {
+    // Ignore async EPIPE if lock holder exited before stdin ended.
+  })
+  let stderrText = ''
+  child.stderr.on('data', (chunk) => {
+    if (stderrText.length < 1024) stderrText += chunk.toString('utf8')
+  })
+  const closePromise = new Promise((resolveClose) => {
+    child.once('close', (code, signal) => resolveClose({ code, signal }))
+    child.once('error', (error) => resolveClose({ code: -1, signal: null, error }))
+  })
+  const stopChild = async () => {
+    try {
+      child.stdin.end()
+    } catch (stdinError) {
+      if (stdinError && stdinError.code !== 'EPIPE') {
+        // Best-effort shutdown when lock holder already exited.
+      }
+    }
+    const waitClose = (ms) => new Promise((resolveDone) => {
+      const timer = setTimeout(() => resolveDone(false), ms)
+      closePromise.then(() => { clearTimeout(timer); resolveDone(true) })
+    })
+    if (await waitClose(2_000)) return
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        child.kill('SIGTERM')
+      } catch (killError) {
+        if (killError?.code !== 'ESRCH') throw killError
+      }
+    }
+    if (await waitClose(1_000)) return
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        child.kill('SIGKILL')
+      } catch (killError) {
+        if (killError?.code !== 'ESRCH') throw killError
+      }
+    }
+    await closePromise
   }
 
-  let acquired = false
+  let startupTimer
   try {
-    for (;;) {
-      try {
-        linkSync(tmpPath, lockPath)
-        acquired = true
-        break
-      } catch (error) {
-        if (error?.code !== 'EEXIST') throw error
+    await new Promise((resolveLocked, rejectLocked) => {
+      let stdoutBuf = ''
+      let settled = false
+      const finish = (ok, err) => {
+        if (settled) return
+        settled = true
+        clearTimeout(startupTimer)
+        if (ok) resolveLocked()
+        else rejectLocked(err)
       }
-      const existing = readQueueLockFile(lockPath)
-      if (existing.missing) continue
-      if (!isAlive(existing.lock.pid)) {
-        // Dead PID only: rename aside and confirm token before discarding.
-        const graveyard = `${lockPath}.reclaim-${process.pid}-${randomUUID().slice(0, 8)}`
-        try {
-          renameSync(lockPath, graveyard)
-        } catch (renameError) {
-          if (renameError?.code === 'ENOENT') continue
-          throw renameError
+      startupTimer = setTimeout(() => {
+        finish(false, new Error(`获取同步队列锁超时: ${lockPath}`))
+      }, Math.max(5_000, clampedMs + 5_000))
+      child.stdout.on('data', (chunk) => {
+        if (stdoutBuf.length < 4096) stdoutBuf += chunk.toString('utf8')
+        if (stdoutBuf.includes('LOCKED')) finish(true)
+      })
+      child.once('error', (error) => {
+        finish(false, new Error(`同步队列锁启动失败: ${error?.message || String(error)}`))
+      })
+      child.once('close', (code) => {
+        const trimmedErr = stderrText.trim()
+        if (code === 11 && trimmedErr === 'BUSY') {
+          finish(false, new Error(`获取同步队列锁超时: ${lockPath}`))
+        } else {
+          finish(false, new Error(`同步队列锁失败 (exit=${String(code)}): ${trimmedErr.slice(0, 240)}`))
         }
-        const moved = readQueueLockFile(graveyard)
-        if (moved.valid && moved.lock.token === existing.lock.token) {
-          unlinkIfExists(graveyard)
-          continue
-        }
-        try {
-          linkSync(graveyard, lockPath)
-        } catch (restoreError) {
-          if (restoreError?.code !== 'EEXIST') throw restoreError
-        }
-        unlinkIfExists(graveyard)
-        continue
-      }
-      if (Date.now() >= deadline) {
-        throw new Error(`获取同步队列锁超时: ${lockPath}`)
-      }
-      await sleep(25)
-    }
-  } finally {
-    unlinkIfExists(tmpPath)
+      })
+    })
+  } catch (startupError) {
+    await stopChild()
+    throw startupError
   }
 
   try {
     return await fn()
   } finally {
-    if (acquired) {
-      let current = null
-      try {
-        current = readQueueLockFile(lockPath)
-      } catch (error) {
-        if (error) current = null
-      }
-      if (current?.valid && current.lock.pid === process.pid && current.lock.token === token) {
-        unlinkIfExists(lockPath)
-      }
-    }
+    await stopChild()
   }
 }
 
@@ -380,7 +346,7 @@ function defaultCheckSyncCoverage({ targetSha, plugins, fullScope, devHome, repo
       fullScope: Boolean(fullScope),
     }],
   }
-  const res = spawnSync('python3', [PROFILE_LOCK_SCRIPT, 'check-sync-source'], {
+  const res = spawnSync(DEFAULT_PYTHON_BIN, [PROFILE_LOCK_SCRIPT, 'check-sync-source'], {
     input: JSON.stringify(payload),
     encoding: 'utf8',
     timeout: 10_000,
@@ -403,9 +369,11 @@ export function buildIsolatedSyncInvocation({ plugins = [], fullScope = true, fo
   for (const key of STRIPPED_SYNC_ENV_VARS) {
     delete childEnv[key]
   }
-  const waitSec = String(Math.max(1, Math.ceil((waitMs || DEFAULT_WAIT_MS) / 1000)))
+  const effectiveWaitMs = Number.isFinite(waitMs) && waitMs >= 0 ? waitMs : DEFAULT_WAIT_MS
   const isDefaultDev = canonicalPath(targetHome) === canonicalPath(defaultDevHomeDir(childEnv))
-  const args = [SYNC_SCRIPT, '--isolated', '--wait', waitSec]
+  const args = effectiveWaitMs === 0
+    ? [SYNC_SCRIPT, '--isolated', '--no-wait']
+    : [SYNC_SCRIPT, '--isolated', '--wait', String(Math.max(1, Math.ceil(effectiveWaitMs / 1000)))]
   if (isDefaultDev) {
     args.push('--dev')
     if (inheritedLeaseId) childEnv[RUNTIME_LEASE_ENV_VAR] = inheritedLeaseId
@@ -434,8 +402,16 @@ function defaultRunIsolatedSync(opts) {
 }
 
 function defaultRunConditionalRestart({ plugins, force, inheritedLeaseId, devHome, env, waitMs }) {
+  const targetHome = devHome ?? defaultDevHomeDir(env)
+  if (canonicalPath(targetHome) !== canonicalPath(defaultDevHomeDir(env))) {
+    return {
+      ok: true,
+      status: 'skipped-custom-home',
+      detail: '自定义 --home 不触发全局 OmniMux Dev 重启',
+    }
+  }
   const res = restartDesktopApp('dev', {
-    devHome,
+    devHome: targetHome,
     env,
     plugins,
     force,
@@ -481,6 +457,9 @@ export async function runCoalescedDevSync(options = {}) {
   const noRestart = Boolean(options.noRestart)
   const debounceMs = Number.isFinite(options.debounceMs) && options.debounceMs >= 0 ? options.debounceMs : DEFAULT_DEBOUNCE_MS
   const waitMs = Number.isFinite(options.waitMs) && options.waitMs >= 0 ? options.waitMs : DEFAULT_WAIT_MS
+  const queueLockTimeoutMs = Number.isFinite(options.queueLockTimeoutMs) && options.queueLockTimeoutMs >= 0
+    ? options.queueLockTimeoutMs
+    : DEFAULT_QUEUE_LOCK_TIMEOUT_MS
   const pollMs = Number.isFinite(options.pollMs) && options.pollMs > 0 ? options.pollMs : 250
   const sleep = options.sleep ?? defaultAsyncSleep
   const now = options.now ?? Date.now
@@ -512,7 +491,7 @@ export async function runCoalescedDevSync(options = {}) {
     const state = readQueueState(devHome)
     state.entries.push(entry)
     writeQueueState(devHome, state, now())
-  }, sleep, isAlive)
+  }, queueLockTimeoutMs)
 
   const markCancelled = async (reason) => {
     await withQueueFileLock(devHome, async () => {
@@ -523,7 +502,7 @@ export async function runCoalescedDevSync(options = {}) {
       mine.error = reason
       mine.finishedAt = new Date(now()).toISOString()
       writeQueueState(devHome, state, now())
-    }, sleep, isAlive)
+    }, queueLockTimeoutMs)
   }
 
   const deadline = now() + waitMs
@@ -545,7 +524,7 @@ export async function runCoalescedDevSync(options = {}) {
       if (mutated) writeQueueState(devHome, state, now())
       const mine = state.entries.find((item) => item.id === requestId)
       return mine ? { ...mine } : null
-    }, sleep, isAlive)
+    }, queueLockTimeoutMs)
 
     if (!selfState) {
       return { ok: false, role: 'unknown', error: 'queue-entry-missing' }
@@ -609,16 +588,14 @@ export async function runCoalescedDevSync(options = {}) {
           }
           writeQueueState(devHome, state, now())
           return claimedList
-        }, sleep, isAlive)
+        }, queueLockTimeoutMs)
 
         if (claimed.length === 0) {
           continue
         }
 
         const batchFullScope = claimed.some((item) => item.fullScope)
-        const mergedPlugins = batchFullScope
-          ? []
-          : [...new Set(claimed.flatMap((item) => item.plugins || []))].sort()
+        let mergedPlugins = []
         const batchForce = claimed.some((item) => item.force)
         const batchNeedsRestart = claimed.some((item) => !item.noRestart)
 
@@ -629,6 +606,9 @@ export async function runCoalescedDevSync(options = {}) {
         let syncAction = 'materialized'
 
         try {
+          mergedPlugins = batchFullScope
+            ? []
+            : normalizePlugins(claimed.flatMap((item) => item.plugins || []))
           batchSha = await resolveTargetSha({ repoRoot, devHome })
           const alreadyCovered = !batchForce
             ? checkSyncCoverage({
@@ -693,7 +673,7 @@ export async function runCoalescedDevSync(options = {}) {
             item.finishedAt = finishedAt
           }
           writeQueueState(devHome, state, now())
-        }, sleep, isAlive)
+        }, queueLockTimeoutMs)
 
         if (batchError) {
           return {
