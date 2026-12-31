@@ -876,6 +876,62 @@ test('popover scroll anchoring keeps in-viewport triggers open and closes scroll
   }
 })
 
+test('Phase 2 BotAgentPicker renders Pi, Muse, and ZCode in rail order with SVG marks and Pi self-managed permission hint', async t => {
+  const { doc, React, root, mod, flush } = mountDom(t)
+  const tr = makeTranslator(mod.zh)
+  const phase2Agents = {
+    builtIn: [
+      { id: 'local-codex-cli', route: 'local-codex-cli', name: 'Codex CLI', kind: 'codex', available: true, signedIn: true, railOrder: 2, permissionModes: ['read-only', 'ask', 'workspace-write', 'danger-full-access'] },
+      { id: 'local-pi', route: 'local-pi', name: 'Pi', kind: 'pi', available: true, signedIn: true, railOrder: 7, permissionModes: [] },
+      { id: 'local-muse', route: 'local-muse', name: 'Muse', kind: 'muse', available: true, signedIn: true, railOrder: 25, permissionModes: ['read-only', 'ask', 'workspace-write', 'review', 'danger-full-access'] },
+      { id: 'local-zcode', route: 'local-zcode', name: 'ZCode', kind: 'zcode', available: true, signedIn: true, railOrder: 28, permissionModes: ['read-only', 'ask', 'workspace-write', 'danger-full-access'] },
+    ],
+    custom: [],
+    profiles: [],
+  }
+
+  await React.act(async () => {
+    root.render(React.createElement(mod.BotFormModal, {
+      open: true,
+      mode: 'create',
+      hasAnyBot: true,
+      bots: [],
+      rooms: [],
+      workspaces: [{ value: 'ws-1', label: 'Core App' }],
+      sections: [],
+      localAgents: phase2Agents,
+      readCatalogs: async () => ({
+        ...SAMPLE_CATALOGS,
+        models: SAMPLE_CATALOGS.models.filter(m => !m.ref.startsWith('local-')),
+      }),
+      readLocalAgents: async () => phase2Agents,
+      t: tr,
+      onClose: () => {},
+      onSaved: () => {},
+      run: async () => ({}),
+    }))
+  })
+  await flush()
+
+  await React.act(async () => { doc.querySelector('.omx-agent-picker-trigger').click() })
+  await flush()
+
+  const tabs = [...doc.body.querySelectorAll('.omx-agent-picker-rail-tab')]
+  const names = tabs.map(el => el.getAttribute('aria-label'))
+  assert.deepEqual(names, ['云端模型', 'Codex CLI', 'Pi', 'Muse', 'ZCode'])
+
+  for (const label of ['Pi', 'Muse', 'ZCode']) {
+    const tab = tabs.find(el => el.getAttribute('aria-label') === label)
+    assert.ok(tab.querySelector('svg.omx-agent-brand-svg'), `${label} must render dedicated SVG icon`)
+    assert.equal(tab.querySelector('.omx-agent-brand-mono'), null, `${label} must not fall back to text monogram`)
+  }
+
+  const piTab = tabs.find(el => el.getAttribute('aria-label') === 'Pi')
+  await React.act(async () => { piTab.click() })
+  await flush()
+  assert.equal(doc.body.querySelector('.omx-agent-picker-no-approvals')?.textContent?.trim(), mod.zh.agentManagedPermission)
+})
+
 test('real Chromium: template-applied BotFormModal fits above the fold at 1366x786 and 1280x720 without clipping meta bar or footer', async t => {
   const { doc, React, root, mod, flush } = mountDom(t)
   const tr = makeTranslator(mod.zh)
@@ -1100,12 +1156,12 @@ test('real Chromium: template-applied BotFormModal fits above the fold at 1366x7
   )
 })
 
-test('AgentBrandIcon renders cohesive monochrome SVG marks for cloud and all 29 built-in engines with profile badge and custom fallback', async t => {
+test('AgentBrandIcon renders cohesive monochrome SVG marks for cloud and all 32 built-in engines with profile badge and custom fallback', async t => {
   const { doc, React, root, mod } = mountDom(t)
   const expectedIds = ['cloud', ...Object.keys(ENGINES)]
   const markIds = new Set(mod.AGENT_BRAND_MARK_IDS)
 
-  assert.equal(expectedIds.length, 30, 'expected cloud + 29 built-in engines')
+  assert.equal(expectedIds.length, 33, 'expected cloud + 32 built-in engines')
   for (const id of expectedIds) {
     assert.equal(markIds.has(id), true, `missing AGENT_BRAND_MARK_IDS entry for ${id}`)
   }
