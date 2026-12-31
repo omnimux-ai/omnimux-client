@@ -57,3 +57,37 @@
 - 推翻条件：任一 slot 共存测试失败、`composer-compact.test.js` / `composer-bottom-spacing.e2e.test.js` 失败、浮层或 Token 门禁红灯，或真实浏览器亮/暗/390px 检查出现透底、溢出或输入区遮挡。
 - 最小实验：先落盘后端增量模块与前端组件并跑通 `omnimux` 构建与单测，再在真实 Chromium（`ego-browser`）用构建产物验证暗色、Codex 升级解锁、Antigravity 登录菜单、Codex/Claude 切换确认、亮色与 390px 窄屏。
 - 原创与许可证声明：新增模块、样式、文案、测试与结构化验收记录均为本仓原创编写（AGPL-3.0），未复制第三方源码或视觉资产。
+
+## 回归验证
+
+### 宿主 DocumentPortal 组件直调导致 Hook 崩溃
+
+- 输入范围：返回带 `useState` 与 `useLayoutEffect` 内部 Hook 的 `useDocumentPortal()` 工厂，并反复打开与关闭登录方式菜单与切换弹层。
+- 性质：始终以 JSX `<HostPortal>{children}</HostPortal>` 挂载 portal 组件，开关切换不触发 Rules of Hooks 错误，同时覆盖 `available=false` 隐藏、短屏翻转、右键忽略与局部刷新去重。
+- 属性用例：`plugins/plugins/omnimux/src/client/composer-switcher/composer-switcher.test.js`
+- 撤回后失败：在 `plugins/plugins/omnimux/src/client/composer-switcher/ComposerAuthChip.jsx` 临时撤回为 `HostPortal({ children: menuNode })` 后运行 `node --test src/client/composer-switcher/composer-switcher.test.js`，退出码 1，断言报错 `Error: Rendered more hooks than during the previous render.`。
+- 恢复后通过：恢复 JSX 挂载后同一命令全部通过，退出码为 0。
+
+### BYOK 凭据字段错位与异步并发/OAuth 生命周期
+
+- 输入范围：真实 `/omnimux/byok/config` 载荷 `{ providers: [{ provider: 'google' | 'openai', configured: true }] }`、慢/快竞态 `load()`、并行 `busyActions` 与 OAuth `start -> updated -> submit -> authorized/failed/cancel` 事件序列。
+- 性质：按 `provider` 字段识别已配置/已检测状态，过期 `load()` 不覆盖新结果，并行动作互不串扰，OAuth 授权页仅自动打开一次并在终态正确收口。
+- 属性用例：`plugins/plugins/omnimux/src/client/composer-switcher/catalog.test.js`
+- 撤回后失败：在 `plugins/plugins/omnimux/src/client/composer-switcher/catalog.js` 临时撤回 `entry?.provider` 读取后运行 `node --test src/client/composer-switcher/catalog.test.js`，退出码 1，断言报错 `AssertionError [ERR_ASSERTION]: '' !== '已检测'`。
+- 恢复后通过：恢复 `entry?.provider || entry?.providerId || entry?.id` 后同一命令全部通过，退出码为 0。
+
+### ADC 目录误判、BYOK Google 注入与 pending 误锁模型
+
+- 输入范围：`GOOGLE_APPLICATION_CREDENTIALS` 指向可读目录、`credentials.describe('OMNIMUX_MEDIA_KEY_GOOGLE')` 返回已配置、`modelsSource: 'pending'` 以及 `credentialStored && cliOwned && !routeConfigured` 场景。
+- 性质：目录不被误判为 ADC 文件，`gemini-api-key` 正确反映凭据存在性，pending 缓存期不误锁模型，未配置路由时保留 `row.models` 放行语义。
+- 属性用例：`plugins/plugins/omnimux/src/agents/cli-model-requirements.test.js`
+- 撤回后失败：在 `plugins/plugins/omnimux/src/agents/antigravity-auth-probe.js` 临时撤回 `stat.isFile()` 校验后运行 `node --test src/agents/cli-model-requirements.test.js`，退出码 1，断言报错 `AssertionError [ERR_ASSERTION]: true !== false`。
+- 恢复后通过：恢复 `stat.isFile()` 校验后同一命令全部通过，退出码为 0。
+
+### Bots 本地模型会话下底部登录方式 dock 泄漏
+
+- 输入范围：同一 `[data-composer-seat]` 内挂载 `[data-omx-bot-local-model="true"]` 与 `[data-omx-composer-auth-chip="true"]` 的真实 Chromium DOM。
+- 性质：存在 Bots 本地模型胶囊时底部 `[data-composer-dock]` 保持 `display: none`，常规主聊天会话仍正常显示登录方式入口。
+- 属性用例：`plugins/plugins/omnimux/src/client/composer-switcher/composer-switcher.e2e.test.js`
+- 撤回后失败：在 `plugins/plugins/omnimux/src/client/styles.js` 临时撤回 `:not(:has([data-omx-bot-local-model="true"]))` 限定后运行 `node --test src/client/composer-switcher/composer-switcher.e2e.test.js`，退出码 1，断言报错 `AssertionError [ERR_ASSERTION]: 'flex' !== 'none'`。
+- 恢复后通过：恢复限定选择器后同一命令全部通过，退出码为 0。
