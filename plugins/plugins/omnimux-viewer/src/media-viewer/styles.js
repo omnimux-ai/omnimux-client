@@ -2733,6 +2733,7 @@ button.omx-slot-add:hover,
   height: 190px;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
 }
 
 .omx-ref-picker-upload-card {
@@ -2787,6 +2788,7 @@ button.omx-slot-add:hover,
   cursor: pointer;
   border-radius: 8px;
   overflow: hidden;
+  contain: layout style paint;
   transition: transform 0.15s ease, opacity 0.15s ease;
 }
 
@@ -2809,6 +2811,7 @@ button.omx-slot-add:hover,
   height: 90px;
   border-radius: 6px;
   overflow: hidden;
+  contain: layout paint style;
   background: var(--dsw-alias-bg-layer-2);
   border: 1px solid var(--dsw-alias-border-l1);
   box-sizing: border-box;
@@ -2866,6 +2869,16 @@ button.omx-slot-add:hover,
   align-items: center;
   justify-content: center;
   color: var(--dsw-alias-label-secondary);
+}
+
+.omx-ref-picker-thumb-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-tertiary);
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 

@@ -6,8 +6,8 @@
  */
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { lstat, realpath } from 'node:fs/promises'
-import { isAbsolute, resolve } from 'node:path'
+import { lstat, realpath, stat } from 'node:fs/promises'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { createDraftMediaRegistry } from './draft-media.js'
 import { LinkImportError, importProductFromUrl } from './link-importer.js'
 import { PRODUCT_KINDS, listViewOf, ProductsError } from './library.js'
@@ -22,9 +22,14 @@ import { moveProductToTrash } from './trash.js'
 import { normalizeImportUrl } from './page-source-fetcher.js'
 import { mediaDirOf } from './paths.js'
 import {
+  buildPreviewEtag,
+  createMediaThumbnailCache,
   hostRequestRejection,
   HttpBodyError,
+  isPreviewNotModified,
+  isThumbnailableImageMime,
   parseByteRange,
+  parseThumbWidth,
   readJsonBody as hostKitReadJsonBody,
   sendJson as hostKitSendJson,
 } from '../lib/host-kit.js'
@@ -92,13 +97,15 @@ function pipePreviewStream(res, absolutePath, range = undefined) {
 }
 
 /**
- * Read-only media stream with HTTP Range (206 / 416) and HEAD support. Never writes user files.
+ * Read-only media stream with ETag/304, HTTP Range (206 / 416), and HEAD support. Never writes user files.
  * @param {import('node:http').ServerResponse} res
  * @param {number} status
- * @param {{ absolutePath: string, mime: string, size?: number }} stream
+ * @param {{ absolutePath: string, mime: string, size?: number, mtimeMs?: number, etag?: string, cacheControl?: string }} stream
  * @param {{ method?: string, headers?: Record<string, string | string[] | undefined> }} [req]
  */
 export function sendPreview(res, status, stream, req = undefined) {
+  const etag = buildPreviewEtag(stream)
+  const cacheControl = stream.cacheControl || 'private, max-age=300'
   const baseHeaders = {
     'Content-Type': stream.mime,
     'X-Content-Type-Options': 'nosniff',
@@ -107,7 +114,18 @@ export function sendPreview(res, status, stream, req = undefined) {
     ...(stream.mime.split(';')[0].trim().toLowerCase() === 'image/svg+xml'
       ? { 'Content-Disposition': 'attachment' }
       : {}),
-    'Cache-Control': 'private, max-age=30',
+    'Cache-Control': cacheControl,
+    ...(etag ? { ETag: etag } : {}),
+  }
+  if (status === 200 && etag && isPreviewNotModified(req, etag)) {
+    res.writeHead(304, {
+      ETag: etag,
+      'Cache-Control': cacheControl,
+      'X-Content-Type-Options': 'nosniff',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+    })
+    res.end()
+    return
   }
   const size = Number.isFinite(stream.size) && stream.size >= 0 ? Number(stream.size) : null
   const isHead = String(req?.method || '').toUpperCase() === 'HEAD'
@@ -470,6 +488,51 @@ export function createProductsDispatcher(deps) {
   const importFromUrl = deps.importFromUrl ?? importProductFromUrl
   const mediaDir = deps.mediaDir ?? mediaDirOf(deps.paths)
   const trustedRoot = deps.paths?.trustedRoot
+  const thumbCacheRoot = deps.paths?.dir || (mediaDir ? dirname(mediaDir) : '')
+  const thumbCache = deps.thumbCache ?? (thumbCacheRoot
+    ? createMediaThumbnailCache({ cacheDir: join(thumbCacheRoot, '.thumb-cache') })
+    : null)
+
+  async function maybeThumbnailStream(stream, url, signal, thumbCacheControl) {
+    if (signal?.aborted) return null
+    const width = parseThumbWidth(url.searchParams.get('w'))
+    if (width && thumbCache && isThumbnailableImageMime(stream.mime)) {
+      let size = Number.isFinite(stream.size) ? Number(stream.size) : NaN
+      let mtimeMs = Number.isFinite(stream.mtimeMs) ? Number(stream.mtimeMs) : NaN
+      if (!Number.isFinite(size) || !Number.isFinite(mtimeMs)) {
+        try {
+          const info = await stat(stream.absolutePath)
+          if (info.isFile()) {
+            size = Number(info.size) || 0
+            mtimeMs = Number(info.mtimeMs) || 0
+          }
+        } catch (err) {
+          console.warn('[omnimux-products] thumbnail stat failed:', err instanceof Error ? err.message : String(err))
+        }
+      }
+      if (signal?.aborted) return null
+      const thumb = await thumbCache.getThumbnail({
+        sourcePath: stream.absolutePath,
+        mime: stream.mime,
+        size,
+        mtimeMs,
+        width,
+        signal,
+      })
+      if (signal?.aborted) return null
+      if (thumb) {
+        return {
+          absolutePath: thumb.absolutePath,
+          mime: thumb.mime,
+          size: thumb.size,
+          mtimeMs: thumb.mtimeMs,
+          etag: thumb.etag,
+          ...(thumbCacheControl ? { cacheControl: thumbCacheControl } : {}),
+        }
+      }
+    }
+    return stream
+  }
   // 草稿媒体只读通路：导入写盘后登记 id → 路径，创建态就能看截图。
   const drafts = deps.draftMedia ?? createDraftMediaRegistry({
     mediaDir,
@@ -1005,8 +1068,14 @@ export function createProductsDispatcher(deps) {
 
       if ((method === 'GET' || method === 'HEAD') && parsed.kind === 'media-item') {
         const subPath = url.searchParams.get('path') || ''
-        const stream = library.resolvePreview(parsed.id, parsed.mediaId, subPath)
-        return { status: 200, stream }
+        const resolved = library.resolvePreview(parsed.id, parsed.mediaId, subPath)
+        const width = parseThumbWidth(url.searchParams.get('w'))
+        if (width) {
+          const stream = await maybeThumbnailStream(resolved, url, req.signal, 'private, max-age=86400')
+          if (stream === null || req.signal?.aborted) return { status: 499, aborted: true }
+          return { status: 200, stream }
+        }
+        return { status: 200, stream: resolved }
       }
 
       if (method === 'GET' && parsed.kind === 'draft-media-files') {
@@ -1034,17 +1103,29 @@ export function createProductsDispatcher(deps) {
        */
       if ((method === 'GET' || method === 'HEAD') && parsed.kind === 'draft-media') {
         const subPath = url.searchParams.get('path') || ''
-        const stream = drafts.resolvePreview(parsed.id, subPath)
-        if (!stream) throw new ProductsError('draft-media-not-found', 'draft media not found')
-        return { status: 200, stream }
+        const resolved = drafts.resolvePreview(parsed.id, subPath)
+        if (!resolved) throw new ProductsError('draft-media-not-found', 'draft media not found')
+        const width = parseThumbWidth(url.searchParams.get('w'))
+        if (width) {
+          const stream = await maybeThumbnailStream(resolved, url, req.signal, 'private, max-age=86400')
+          if (stream === null || req.signal?.aborted) return { status: 499, aborted: true }
+          return { status: 200, stream }
+        }
+        return { status: 200, stream: resolved }
       }
 
       if ((method === 'GET' || method === 'HEAD') && parsed.kind === 'item') {
         const preview = url.searchParams.get('preview')
         if (preview) {
           const subPath = url.searchParams.get('path') || ''
-          const stream = library.resolvePreview(parsed.id, preview, subPath)
-          return { status: 200, stream }
+          const resolved = library.resolvePreview(parsed.id, preview, subPath)
+          const width = parseThumbWidth(url.searchParams.get('w'))
+          if (width) {
+            const stream = await maybeThumbnailStream(resolved, url, req.signal, 'private, max-age=86400')
+            if (stream === null || req.signal?.aborted) return { status: 499, aborted: true }
+            return { status: 200, stream }
+          }
+          return { status: 200, stream: resolved }
         }
         // Editing must retain persisted references even when files or linked assets are unavailable.
         const product = url.searchParams.get('view') === 'edit'

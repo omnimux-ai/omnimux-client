@@ -12,15 +12,67 @@ import {
 } from './media-slot.js';
 import { CREATIVE_USAGES, assetForSlot, mapArtifactAsset, mapCloudAsset, mapLocalAsset, mapProductAsset, withCatalogVariant } from './picker-asset-mime.js';
 import {
+  REFERENCE_CACHE_UNCHANGED,
   ensureReferenceTab,
+  getReferenceTabMeta,
+  isReferenceThumbLoaded,
+  markReferenceThumbLoaded,
   peekReferenceTab,
+  setReferenceTabMeta,
   subscribeReferenceAssets,
 } from './reference-asset-cache.js';
+import { toPickerThumbUrl } from './picker-thumb-url.js';
 
 
 /** 首次加载骨架卡数量：铺满两行可视格 */
 const SKELETON_COUNT = 8;
+const INITIAL_RENDER_BATCH = 24;
+const RENDER_BATCH_STEP = 24;
+const EAGER_THUMB_COUNT = 12;
+const SCROLL_LOAD_THRESHOLD_PX = 220;
+const MAX_CONCURRENT_VIDEO_LOADS = 2;
 const VARIANT_LABELS = { front: '正面', back: '背面', side: '侧面', left: '左侧', right: '右侧' };
+
+function createVideoLoadLimiter(maxConcurrent = MAX_CONCURRENT_VIDEO_LOADS) {
+  let active = 0;
+  const waiters = [];
+  const releaseNext = () => {
+    while (active < maxConcurrent && waiters.length > 0) {
+      const grant = waiters.shift();
+      if (grant) grant();
+    }
+  };
+  return {
+    acquire(onGrant) {
+      let released = false;
+      let granted = false;
+      let cancelled = false;
+      const grant = () => {
+        if (cancelled || granted) return;
+        granted = true;
+        active += 1;
+        onGrant();
+      };
+      if (active < maxConcurrent) {
+        grant();
+      } else {
+        waiters.push(grant);
+      }
+      return () => {
+        if (released) return;
+        released = true;
+        cancelled = true;
+        if (granted) {
+          active = Math.max(0, active - 1);
+          releaseNext();
+        } else {
+          const idx = waiters.indexOf(grant);
+          if (idx >= 0) waiters.splice(idx, 1);
+        }
+      };
+    },
+  };
+}
 
 async function fetchCloudReferences(query = '', signal) {
   const search = new URLSearchParams({
@@ -53,13 +105,81 @@ function isAssetCompatibleWithSlot(asset, slot) {
 
 /**
  * 素材缩略图：图片与封面图走 img，无封面的视频走 video 首帧预览；
- * 加载完成前保留骨架底色，加载完成后约 200ms 淡入。
+ * 加载完成前保留骨架底色，已解码 URL 重开时直接显示免闪烁。
  */
-function ReferenceAssetThumb({ url, square, mediaType = 'image', hasImageCover = true }) {
-  const [loadedUrl, setLoadedUrl] = useState('');
-  const loaded = loadedUrl === url;
+const ReferenceAssetThumb = React.memo(function ReferenceAssetThumb({
+  url,
+  square,
+  mediaType = 'image',
+  hasImageCover = true,
+  active = true,
+  eager = false,
+  videoLimiter = null,
+}) {
+  const [loadedUrl, setLoadedUrl] = useState(() => (isReferenceThumbLoaded(url) ? url : ''));
+  const [failedUrl, setFailedUrl] = useState('');
+  const [videoPermitUrl, setVideoPermitUrl] = useState('');
+  const imgRef = useRef(null);
+  const videoRef = useRef(null);
+  const videoReleaseRef = useRef(null);
+
   const showVideoElement = mediaType === 'video' && !hasImageCover;
   const showAudioFallback = mediaType === 'audio' && !hasImageCover;
+  const isCached = isReferenceThumbLoaded(url);
+  const loaded = Boolean(url) && (loadedUrl === url || isCached);
+  const failed = Boolean(url) && failedUrl === url;
+
+  useEffect(() => {
+    if (!active || !url || showVideoElement || showAudioFallback) return;
+    if (isReferenceThumbLoaded(url)) {
+      if (loadedUrl !== url) setLoadedUrl(url);
+      return;
+    }
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      markReferenceThumbLoaded(url);
+      setLoadedUrl(url);
+    }
+  }, [active, url, showVideoElement, showAudioFallback, loadedUrl]);
+
+  useEffect(() => {
+    if (!showVideoElement || !active || !url) {
+      if (videoReleaseRef.current) {
+        videoReleaseRef.current();
+        videoReleaseRef.current = null;
+      }
+      return undefined;
+    }
+    if (!videoLimiter) {
+      setVideoPermitUrl(url);
+      return undefined;
+    }
+    const release = videoLimiter.acquire(() => {
+      setVideoPermitUrl(url);
+    });
+    videoReleaseRef.current = release;
+    return () => {
+      release();
+      if (videoReleaseRef.current === release) videoReleaseRef.current = null;
+    };
+  }, [showVideoElement, active, url, videoLimiter]);
+
+  const releaseVideoSlot = useCallback(() => {
+    if (videoReleaseRef.current) {
+      videoReleaseRef.current();
+      videoReleaseRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!showVideoElement || videoPermitUrl !== url) return;
+    const video = videoRef.current;
+    if (video && video.readyState >= 2) {
+      markReferenceThumbLoaded(url);
+      setLoadedUrl(url);
+      releaseVideoSlot();
+    }
+  }, [showVideoElement, videoPermitUrl, url, releaseVideoSlot]);
 
   return (
     <div className={`omx-ref-picker-asset-thumb ${square ? 'is-ratio-square' : 'is-ratio-natural'}`}>
@@ -71,34 +191,122 @@ function ReferenceAssetThumb({ url, square, mediaType = 'image', hasImageCover =
             <circle cx="18" cy="16" r="3" />
           </svg>
         </span>
+      ) : failed ? (
+        <span className="omx-ref-picker-thumb-fallback" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <circle cx="8.5" cy="8.5" r="1.5" />
+            <path d="m21 15-5-5L5 21" />
+          </svg>
+        </span>
       ) : showVideoElement ? (
-        <video
-          src={url}
-          muted
-          playsInline
-          preload="metadata"
-          ref={(video) => {
-            if (video && video.readyState >= 2 && !loaded) setLoadedUrl(url);
-          }}
-          className={loaded ? 'is-loaded' : ''}
-          onLoadedData={() => setLoadedUrl(url)}
-        />
-      ) : url ? (
+        active && url && videoPermitUrl === url ? (
+          <video
+            ref={videoRef}
+            src={url}
+            muted
+            playsInline
+            preload="metadata"
+            className={loaded ? 'is-loaded' : ''}
+            onLoadedData={() => {
+              markReferenceThumbLoaded(url);
+              setLoadedUrl(url);
+              releaseVideoSlot();
+            }}
+            onError={() => {
+              setFailedUrl(url);
+              releaseVideoSlot();
+            }}
+          />
+        ) : null
+      ) : active && url ? (
         <img
+          ref={imgRef}
           src={url}
           alt=""
           loading="lazy"
           decoding="async"
-          ref={(img) => {
-            if (img && img.complete && !loaded) setLoadedUrl(url);
-          }}
+          fetchPriority={eager ? 'high' : 'low'}
           className={loaded ? 'is-loaded' : ''}
-          onLoad={() => setLoadedUrl(url)}
+          onLoad={() => {
+            markReferenceThumbLoaded(url);
+            setLoadedUrl(url);
+          }}
+          onError={() => setFailedUrl(url)}
         />
       ) : null}
     </div>
   );
-}
+});
+
+const ReferenceAssetCard = React.memo(function ReferenceAssetCard({
+  entry,
+  square,
+  selectedOrder,
+  canMultiSelect,
+  eager,
+  observerRegistry,
+  videoLimiter,
+  onSelect: handlePresetSelect,
+}) {
+  const cardRef = useRef(null);
+  const [inView, setInView] = useState(() => eager || typeof IntersectionObserver !== 'function');
+  const shouldLoad = eager || inView;
+
+  useEffect(() => {
+    if (shouldLoad) return undefined;
+    const node = cardRef.current;
+    if (!node || !observerRegistry) return undefined;
+    return observerRegistry.observe(node, () => {
+      setInView(true);
+    });
+  }, [shouldLoad, observerRegistry]);
+
+  const { asset, compatible, previewAsset, thumbUrl } = entry;
+  const isSelected = Number.isFinite(selectedOrder);
+
+  return (
+    <div
+      ref={cardRef}
+      className={`omx-ref-picker-asset-card${isSelected ? ' is-selected' : ''}${compatible ? '' : ' is-incompatible'}`}
+      role="button"
+      tabIndex={0}
+      aria-label={asset.title}
+      title={asset.title}
+      onClick={() => handlePresetSelect(asset)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          handlePresetSelect(asset);
+        }
+      }}
+    >
+      <ReferenceAssetThumb
+        url={thumbUrl}
+        square={square}
+        mediaType={previewAsset.type || asset.type}
+        hasImageCover={previewAsset.hasImageCover ?? true}
+        active={shouldLoad}
+        eager={eager}
+        videoLimiter={videoLimiter}
+      />
+      {canMultiSelect ? (
+        <button // exempt-ui01: 卡片右上角多选勾选圆点
+          type="button"
+          className={`omx-ref-picker-check-btn${isSelected ? ' is-checked' : ''}`}
+          aria-label={isSelected ? '取消选择' : '加入多选'}
+          aria-pressed={isSelected}
+          onClick={(e) => {
+            e.stopPropagation();
+            void handlePresetSelect(asset, true);
+          }}
+        >
+          {isSelected ? selectedOrder : ''}
+        </button>
+      ) : null}
+    </div>
+  );
+});
 
 /**
  * 图 3「选择参考面板」
@@ -128,6 +336,7 @@ export function ReferencePickerPopover({
   }, []);
   const [multiMode, setMultiMode] = useState(false);
   const [selectedEntries, setSelectedEntries] = useState([]);
+  const [renderLimit, setRenderLimit] = useState(INITIAL_RENDER_BATCH);
   const [, setCacheTick] = useState(0);
   const fileInputRef = useRef(null);
   const panelRef = useRef(null);
@@ -137,8 +346,34 @@ export function ReferencePickerPopover({
   const selectingRef = useRef(false);
   const selectedEntriesRef = useRef([]);
   const uploadGenerationRef = useRef(0);
+  const handlePresetSelectRef = useRef(null);
+  const onCardSelect = useCallback((asset, forMulti = false) => {
+    void handlePresetSelectRef.current?.(asset, forMulti);
+  }, []);
   const activeContextRef = useRef({ open, slotKey: targetSlot?.key || '' });
   activeContextRef.current = { open, slotKey: targetSlot?.key || '' };
+  const videoLimiterRef = useRef(null);
+  if (!videoLimiterRef.current) videoLimiterRef.current = createVideoLoadLimiter(MAX_CONCURRENT_VIDEO_LOADS);
+  const observerCallbacksRef = useRef(new Map());
+  const observerInstanceRef = useRef(null);
+  const observerRootRef = useRef(null);
+  const observerRegistryRef = useRef(null);
+  if (!observerRegistryRef.current) {
+    observerRegistryRef.current = {
+      observe(node, callback) {
+        if (!node || typeof IntersectionObserver !== 'function') {
+          callback();
+          return () => {};
+        }
+        observerCallbacksRef.current.set(node, callback);
+        observerInstanceRef.current?.observe(node);
+        return () => {
+          observerCallbacksRef.current.delete(node);
+          observerInstanceRef.current?.unobserve(node);
+        };
+      },
+    };
+  }
 
   const setSelectedEntriesSynced = (next) => {
     selectedEntriesRef.current = next;
@@ -203,16 +438,59 @@ export function ReferencePickerPopover({
 
   // 切换 Tab 时网格滚动位置回到顶部；同一 Tab 的静默刷新不重置滚动
   useEffect(() => {
+    setRenderLimit(INITIAL_RENDER_BATCH);
     if (gridRef.current) gridRef.current.scrollTop = 0;
-  }, [activeTab]);
+  }, [open, activeTab, cloudQuery]);
 
-  // 动态加载对应分类的资产库真实数据
+  useEffect(() => {
+    if (!open || typeof IntersectionObserver !== 'function') return undefined;
+    const root = gridRef.current;
+    if (!root) return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const callback = observerCallbacksRef.current.get(entry.target);
+          if (callback) {
+            observerCallbacksRef.current.delete(entry.target);
+            observer.unobserve(entry.target);
+            callback();
+          }
+        }
+      },
+      { root, rootMargin: '90px 0px', threshold: 0.01 },
+    );
+    observerInstanceRef.current = observer;
+    observerRootRef.current = root;
+    for (const node of observerCallbacksRef.current.keys()) {
+      observer.observe(node);
+    }
+    return () => {
+      observer.disconnect();
+      if (observerInstanceRef.current === observer) {
+        observerInstanceRef.current = null;
+        observerRootRef.current = null;
+      }
+    };
+  }, [open, activeTab]);
+
+  // 动态加载对应分类的资产库真实数据（带版本号增量校验，未变更直接短路）
   const fetchTabAssets = async (tab) => {
+    const meta = getReferenceTabMeta(tab);
+    const hasCached = peekReferenceTab(tab).items !== null;
     try {
       if (tab === 'local') {
-        const res = await fetch('/omnimux/assets/state');
+        const useRevs = hasCached && Number.isFinite(meta?.lrev) && Number.isFinite(meta?.arev);
+        const url = useRevs
+          ? `/omnimux/assets/state?lrev=${encodeURIComponent(meta.lrev)}&arev=${encodeURIComponent(meta.arev)}`
+          : '/omnimux/assets/state';
+        const res = await fetch(url);
         if (res.ok) {
           const data = await res.json();
+          if (useRevs && data.unchanged === true) return REFERENCE_CACHE_UNCHANGED;
+          if (Number.isFinite(data.lrev) && Number.isFinite(data.arev)) {
+            setReferenceTabMeta('local', { lrev: data.lrev, arev: data.arev });
+          }
           const items = (data.assets || []).map(mapLocalAsset).filter((item) => item.url);
           return items;
         }
@@ -220,18 +498,34 @@ export function ReferencePickerPopover({
       }
       if (tab === 'cloud') return await fetchCloudReferences();
       if (tab === 'product') {
-        const res = await fetch('/omnimux/products/state');
+        const usePrev = hasCached && Number.isFinite(meta?.prev);
+        const url = usePrev
+          ? `/omnimux/products/state?prev=${encodeURIComponent(meta.prev)}`
+          : '/omnimux/products/state';
+        const res = await fetch(url);
         if (res.ok) {
           const data = await res.json();
+          if (usePrev && data.unchanged === true) return REFERENCE_CACHE_UNCHANGED;
+          if (Number.isFinite(data.revision)) {
+            setReferenceTabMeta('product', { prev: data.revision });
+          }
           const items = (data.products || []).map(mapProductAsset).filter((item) => item.url);
           return items;
         }
         return null;
       }
       if (tab === 'generations') {
-        const res = await fetch('/omnimux/assets/artifacts');
+        const useRevs = hasCached && Number.isFinite(meta?.arev) && Number.isFinite(meta?.lrev);
+        const url = useRevs
+          ? `/omnimux/assets/artifacts?arev=${encodeURIComponent(meta.arev)}&lrev=${encodeURIComponent(meta.lrev)}`
+          : '/omnimux/assets/artifacts';
+        const res = await fetch(url);
         if (res.ok) {
           const data = await res.json();
+          if (useRevs && data.unchanged === true) return REFERENCE_CACHE_UNCHANGED;
+          if (Number.isFinite(data.arev) && Number.isFinite(data.lrev)) {
+            setReferenceTabMeta('generations', { arev: data.arev, lrev: data.lrev });
+          }
           const items = (data.artifacts || []).map(mapArtifactAsset).filter((item) => item.url);
           return items;
         }
@@ -273,18 +567,35 @@ export function ReferencePickerPopover({
   const currentList = hasItems ? tabSnapshot.items : [];
   const showOnlyMineToggle = activeTab === 'product';
   const rawList = showOnlyMineToggle && onlyMine ? currentList.filter((item) => item.isMine ?? true) : currentList;
-  const displayList = useMemo(() => {
-    if (!targetSlot || rawList.length <= 1) return rawList;
+  const displayEntries = useMemo(() => {
+    if (!open || rawList.length === 0) return [];
+    const targetType = targetSlot?.type;
     const compatible = [];
     const incompatible = [];
-    for (const item of rawList) {
-      if (isAssetCompatibleWithSlot(item, targetSlot)) compatible.push(item);
-      else incompatible.push(item);
+    for (const asset of rawList) {
+      const isCompatible = targetSlot ? isAssetCompatibleWithSlot(asset, targetSlot) : true;
+      const previewAsset = assetForSlot(asset, targetType);
+      const rawThumbUrl = previewAsset.thumbUrl || (previewAsset.catalogRef && previewAsset.type === 'image' ? undefined : previewAsset.url);
+      const mediaType = previewAsset.type || asset.type;
+      const hasImageCover = previewAsset.hasImageCover ?? true;
+      const entry = {
+        asset,
+        selectionKey: `${activeTab}:${asset.id}`,
+        compatible: isCompatible,
+        previewAsset,
+        thumbUrl: toPickerThumbUrl(rawThumbUrl, { mediaType, hasImageCover }),
+      };
+      if (isCompatible) compatible.push(entry);
+      else incompatible.push(entry);
     }
-    return incompatible.length > 0 && compatible.length > 0 ? [...compatible, ...incompatible] : rawList;
-  }, [rawList, targetSlot]);
+    return [...compatible, ...incompatible];
+  }, [open, rawList, targetSlot, activeTab]);
+  const visibleEntries = useMemo(
+    () => (displayEntries.length > renderLimit ? displayEntries.slice(0, renderLimit) : displayEntries),
+    [displayEntries, renderLimit],
+  );
   const isSquareRatio = activeTab === 'local' || activeTab === 'generations';
-  const contractSummary = useMemo(() => formatSlotFormatSummary(targetSlot), [targetSlot]);
+  const contractSummary = useMemo(() => (open ? formatSlotFormatSummary(targetSlot) : { formatsText: '', formatsTitle: '', sizeText: '', durationText: '' }), [open, targetSlot]);
   const selectedIndexByKey = useMemo(() => {
     const map = new Map();
     selectedEntries.forEach((entry, idx) => {
@@ -292,6 +603,14 @@ export function ReferencePickerPopover({
     });
     return map;
   }, [selectedEntries]);
+
+  const handleGridScroll = useCallback((event) => {
+    const el = event.currentTarget;
+    if (!el || renderLimit >= displayEntries.length) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < SCROLL_LOAD_THRESHOLD_PX) {
+      setRenderLimit((prev) => Math.min(displayEntries.length, prev + RENDER_BATCH_STEP));
+    }
+  }, [renderLimit, displayEntries.length]);
 
   if (!open) return null;
 
@@ -557,6 +876,7 @@ export function ReferencePickerPopover({
       selectingRef.current = false;
     }
   };
+  handlePresetSelectRef.current = handlePresetSelect;
 
   return (
     <div className="omx-ref-picker-popover" ref={panelRef} role="dialog" aria-label="选择参考素材" tabIndex={-1}>
@@ -572,6 +892,7 @@ export function ReferencePickerPopover({
               className={`omx-ref-picker-tab${activeTab === tab.id ? ' is-active' : ''}`}
               onClick={() => {
                 setActiveTab(tab.id);
+                setRenderLimit(INITIAL_RENDER_BATCH);
                 setVariantAsset(null);
               }}
             >
@@ -664,7 +985,7 @@ export function ReferencePickerPopover({
           </button>
         ) : null}
 
-        <div className="omx-ref-picker-grid" ref={gridRef}>
+        <div className="omx-ref-picker-grid" ref={gridRef} onScroll={handleGridScroll}>
           {/* 首次加载且无缓存：骨架卡铺满两行可视格 */}
           {showSkeleton
             ? Array.from({ length: SKELETON_COUNT }, (_, i) => (
@@ -685,53 +1006,21 @@ export function ReferencePickerPopover({
                   </button>
                 </div>
               )
-              : displayList.map((asset) => {
-                  const selectionKey = `${activeTab}:${asset.id}`;
-                  const selectedOrder = selectedIndexByKey.get(selectionKey);
-                  const isSelected = Number.isFinite(selectedOrder);
-                  const compatible = isAssetCompatibleWithSlot(asset, targetSlot);
-                  const previewAsset = assetForSlot(asset, targetSlot?.type);
-                  return (
-                    <div
-                      key={asset.id}
-                      className={`omx-ref-picker-asset-card${isSelected ? ' is-selected' : ''}${compatible ? '' : ' is-incompatible'}`}
-                      role="button"
-                      tabIndex={0}
-                      aria-label={asset.title}
-                      title={asset.title}
-                      onClick={() => handlePresetSelect(asset)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          handlePresetSelect(asset);
-                        }
-                      }}
-                    >
-                      <ReferenceAssetThumb
-                        url={previewAsset.thumbUrl || (previewAsset.catalogRef && previewAsset.type === 'image' ? undefined : previewAsset.url)}
-                        square={isSquareRatio}
-                        mediaType={previewAsset.type || asset.type}
-                        hasImageCover={previewAsset.hasImageCover ?? true}
-                      />
-                      {canMultiSelect ? (
-                        <button // exempt-ui01: 卡片右上角多选勾选圆点
-                          type="button"
-                          className={`omx-ref-picker-check-btn${isSelected ? ' is-checked' : ''}`}
-                          aria-label={isSelected ? '取消选择' : '加入多选'}
-                          aria-pressed={isSelected}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handlePresetSelect(asset, true);
-                          }}
-                        >
-                          {isSelected ? selectedOrder : ''}
-                        </button>
-                      ) : null}
-                    </div>
-                  );
-                })}
+              : visibleEntries.map((entry, idx) => (
+                  <ReferenceAssetCard
+                    key={entry.selectionKey}
+                    entry={entry}
+                    square={isSquareRatio}
+                    selectedOrder={selectedIndexByKey.get(entry.selectionKey)}
+                    canMultiSelect={canMultiSelect}
+                    eager={idx < EAGER_THUMB_COUNT}
+                    observerRegistry={observerRegistryRef.current}
+                    videoLimiter={videoLimiterRef.current}
+                    onSelect={onCardSelect}
+                  />
+                ))}
 
-          {!showSkeleton && !isError && displayList.length === 0 && (
+          {!showSkeleton && !isError && displayEntries.length === 0 && (
             <div className="omx-ref-picker-empty-tip">
               {activeTab === 'local' ? '暂无本地素材，点击左侧上传' : '暂无可用素材'}
             </div>

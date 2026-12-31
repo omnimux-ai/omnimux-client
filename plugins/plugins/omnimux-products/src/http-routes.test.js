@@ -1981,4 +1981,107 @@ describe('ProductsDispatcher multi-format staging, asset-ref routes, range & tex
     assert.equal(existsSync(dirMed.real_path), false)
     assert.equal(existsSync(assetFile), true)
   })
+
+  it('serves downscaled ?w= thumbnails and ETag/304 on product preview routes', async () => {
+    const prodRoot = join(root, 'prod-thumb-store')
+    const mediaDir = join(prodRoot, 'media')
+    mkdirSync(mediaDir, { recursive: true })
+    const imgPath = join(mediaDir, 'cover.png')
+    const origBytes = Buffer.alloc(65_000, 0x33)
+    writeFileSync(imgPath, origBytes)
+    const fakeThumbPath = join(prodRoot, 'thumb.webp')
+    const thumbBytes = Buffer.from('RIFF....WEBPVP8 prod')
+    writeFileSync(fakeThumbPath, thumbBytes)
+
+    const library = createLibraryStore({
+      paths: { dir: prodRoot, libraryFile: join(prodRoot, 'library.json'), mediaDir },
+    })
+    const created = library.add({ name: 'Thumb Product', media: [{ real_path: imgPath, original_name: 'cover.png' }] })
+    const mediaId = created.media.at(0).id
+
+    let thumbCalls = 0
+    const dispatcher = createProductsDispatcher({
+      library,
+      paths: { dir: prodRoot, mediaDir },
+      thumbCache: {
+        async getThumbnail(req) {
+          thumbCalls += 1
+          return {
+            absolutePath: fakeThumbPath,
+            mime: 'image/webp',
+            size: thumbBytes.length,
+            mtimeMs: 1700000000000,
+            etag: `"prod-w${req.width}"`,
+            cached: false,
+          }
+        },
+      },
+    })
+
+    const orig = await dispatcher.dispatch({ method: 'GET', url: `/omnimux/products/${created.id}?preview=${mediaId}` })
+    assert.equal(orig.status, 200)
+    assert.equal(orig.stream.size, origBytes.length)
+    assert.equal(thumbCalls, 0)
+
+    const callPreview = async (stream, reqHeaders = {}) => {
+      let status = 0
+      let headers = {}
+      const chunks = []
+      const res = new PassThrough()
+      res.writeHead = (s, h) => { status = s; headers = h }
+      res.on('data', (c) => chunks.push(c))
+      const done = new Promise((r) => res.once('finish', r))
+      sendPreview(res, 200, stream, { method: 'GET', headers: reqHeaders })
+      await done
+      return { status, headers, body: Buffer.concat(chunks) }
+    }
+
+    const origResp = await callPreview(orig.stream)
+    assert.equal(origResp.status, 200)
+    assert.ok(origResp.headers.ETag)
+    assert.equal(origResp.headers['Cache-Control'], 'private, max-age=300')
+    const orig304 = await callPreview(orig.stream, { 'if-none-match': origResp.headers.ETag })
+    assert.equal(orig304.status, 304)
+    assert.equal(orig304.body.length, 0)
+
+    const thumb = await dispatcher.dispatch({ method: 'GET', url: `/omnimux/products/${created.id}?preview=${mediaId}&w=320` })
+    assert.equal(thumb.status, 200)
+    assert.equal(thumbCalls, 1)
+    assert.equal(thumb.stream.mime, 'image/webp')
+    const thumbResp = await callPreview(thumb.stream)
+    assert.equal(thumbResp.status, 200)
+    assert.equal(thumbResp.headers['Cache-Control'], 'private, max-age=86400')
+    assert.equal(thumbResp.headers.ETag, '"prod-w384"')
+    assert.equal(thumbResp.body.length, thumbBytes.length)
+    const thumb304 = await callPreview(thumb.stream, { 'if-none-match': '"prod-w384"' })
+    assert.equal(thumb304.status, 304)
+    assert.equal(thumb304.body.length, 0)
+
+    // Client abort must return 499 aborted instead of streaming the full original.
+    const abortedCtrl = new AbortController()
+    abortedCtrl.abort()
+    const abortedRes = await dispatcher.dispatch({
+      method: 'GET',
+      url: `/omnimux/products/${created.id}?preview=${mediaId}&w=320`,
+      signal: abortedCtrl.signal,
+    })
+    assert.equal(abortedRes.status, 499)
+    assert.equal(abortedRes.aborted, true)
+    assert.equal(abortedRes.stream, undefined)
+
+    // Encode failure fallback keeps default 300s cache, never 86400s.
+    const failDispatcher = createProductsDispatcher({
+      library,
+      paths: { dir: prodRoot, mediaDir },
+      thumbCache: { async getThumbnail() { return null } },
+    })
+    const fallback = await failDispatcher.dispatch({
+      method: 'GET',
+      url: `/omnimux/products/${created.id}?preview=${mediaId}&w=320`,
+    })
+    assert.equal(fallback.status, 200)
+    const fallbackResp = await callPreview(fallback.stream)
+    assert.equal(fallbackResp.headers['Cache-Control'], 'private, max-age=300')
+    assert.equal(fallbackResp.body.length, origBytes.length)
+  })
 })

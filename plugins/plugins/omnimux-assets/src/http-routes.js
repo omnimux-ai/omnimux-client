@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { createImportSources } from './import-sources.js'
 import { spawn } from 'node:child_process'
 import { createReadStream, realpathSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { basename, join, resolve, sep } from 'node:path'
 import { statStatus, scanDir, scanFile } from './scanner.js'
 import { AssetsError } from './mappings.js'
@@ -16,9 +17,15 @@ import { createArtifactPromoter } from './artifact-promotion.js'
 import { createTextVersionStore } from './text-versions.js'
 import { moveLocalAssetToTrash } from './trash.js'
 import {
+  THUMB_MIN_SOURCE_BYTES,
+  buildPreviewEtag,
+  createMediaThumbnailCache,
   hostRequestRejection,
   HttpBodyError,
+  isPreviewNotModified,
+  isThumbnailableImageMime,
   parseByteRange,
+  parseThumbWidth,
   readJsonBody as hostKitReadJsonBody,
   sendJson as hostKitSendJson,
 } from '../lib/host-kit.js'
@@ -179,14 +186,16 @@ function pipePreviewFile(res, absolutePath, range = undefined) {
 }
 
 /**
- * Read-only media stream with optional single-range (206) and HEAD support. Never writes user files.
+ * Read-only media stream with optional ETag/304, single-range (206), and HEAD support. Never writes user files.
  * @param {import('node:http').ServerResponse} res
  * @param {number} status
- * @param {{ absolutePath: string, mime: string, size?: number, cacheControl?: string }} stream
+ * @param {{ absolutePath: string, mime: string, size?: number, mtimeMs?: number, etag?: string, cacheControl?: string }} stream
  * @param {{ method?: string, headers?: Record<string, string | string[] | undefined> }} [req]
  */
 export function sendPreview(res, status, stream, req = undefined) {
   const baseMime = String(stream.mime || '').split(';')[0].trim().toLowerCase()
+  const etag = buildPreviewEtag(stream)
+  const cacheControl = stream.cacheControl || 'private, max-age=300'
   const baseHeaders = {
     'Content-Type': stream.mime,
     'X-Content-Type-Options': 'nosniff',
@@ -195,8 +204,29 @@ export function sendPreview(res, status, stream, req = undefined) {
       ? { 'Content-Security-Policy': "sandbox; default-src 'none'" }
       : baseMime === 'image/svg+xml'
         ? { 'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" } : {}),
-    'Cache-Control': stream.cacheControl || 'private, max-age=30',
+    'Cache-Control': cacheControl,
+    ...(etag ? { ETag: etag } : {}),
     ...(stream.headers ?? {}),
+  }
+  if (status === 200 && etag && isPreviewNotModified(req, etag)) {
+    res.writeHead(304, {
+      ETag: etag,
+      'Cache-Control': cacheControl,
+      'X-Content-Type-Options': 'nosniff',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+    })
+    res.end()
+    return
+  }
+  if (status === 304) {
+    res.writeHead(304, {
+      ...(etag ? { ETag: etag } : {}),
+      'Cache-Control': cacheControl,
+      'X-Content-Type-Options': 'nosniff',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+    })
+    res.end()
+    return
   }
   const size = Number.isFinite(stream.size) && stream.size >= 0 ? Number(stream.size) : null
   const isHead = String(req?.method || '').toUpperCase() === 'HEAD'
@@ -463,6 +493,51 @@ export function createAssetsDispatcher(deps) {
   const sources = deps.importSources ?? createImportSources({ getService: deps.getService, paths: paths ?? library?.paths })
   const picker = deps.picker ?? nativePickerFromSeam(deps.getService)
   const promoter = deps.promoter ?? createArtifactPromoter({ artifacts, library, paths, onAssetChanged })
+  const thumbCacheRoot = paths?.dir ?? library?.paths?.dir ?? ''
+  const thumbCache = deps.thumbCache ?? (thumbCacheRoot
+    ? createMediaThumbnailCache({ cacheDir: join(thumbCacheRoot, '.thumb-cache') })
+    : null)
+
+  async function maybeThumbnailStream(stream, url, signal, thumbCacheControl, thumbEtag) {
+    if (signal?.aborted) return null
+    const width = parseThumbWidth(url.searchParams.get('w'))
+    if (width && thumbCache && isThumbnailableImageMime(stream.mime)) {
+      let size = Number.isFinite(stream.size) ? Number(stream.size) : NaN
+      let mtimeMs = Number.isFinite(stream.mtimeMs) ? Number(stream.mtimeMs) : NaN
+      if (!Number.isFinite(size) || !Number.isFinite(mtimeMs)) {
+        try {
+          const info = await stat(stream.absolutePath)
+          if (info.isFile()) {
+            size = Number(info.size) || 0
+            mtimeMs = Number(info.mtimeMs) || 0
+          }
+        } catch (err) {
+          console.warn('[omnimux-assets] thumbnail stat failed:', err instanceof Error ? err.message : String(err))
+        }
+      }
+      if (signal?.aborted) return null
+      const thumb = await thumbCache.getThumbnail({
+        sourcePath: stream.absolutePath,
+        mime: stream.mime,
+        size,
+        mtimeMs,
+        width,
+        signal,
+      })
+      if (signal?.aborted) return null
+      if (thumb) {
+        return {
+          absolutePath: thumb.absolutePath,
+          mime: thumb.mime,
+          size: thumb.size,
+          mtimeMs: thumb.mtimeMs,
+          etag: thumbEtag || thumb.etag,
+          ...(thumbCacheControl ? { cacheControl: thumbCacheControl } : {}),
+        }
+      }
+    }
+    return stream
+  }
 
   function assertCatalogVersion(version) {
     if (version && String(cloud.getManifest().version ?? '') !== version) {
@@ -1057,6 +1132,14 @@ export function createAssetsDispatcher(deps) {
         const fileId = url.searchParams.get('file') || ''
         const subPath = url.searchParams.get('path') || ''
         const preview = library.resolvePreview(id, fileId, subPath)
+        const width = parseThumbWidth(url.searchParams.get('w'))
+        if (width) {
+          const stream = await maybeThumbnailStream(preview, url, req.signal, 'private, max-age=86400')
+          if (stream === null || req.signal?.aborted) {
+            return { status: 499, aborted: true }
+          }
+          return { status: 200, stream }
+        }
         return { status: 200, stream: preview }
       }
 
@@ -1401,14 +1484,54 @@ export function createAssetsDispatcher(deps) {
         const artifact = artifacts.get(id)
         if (!artifact) throw new AssetsError('artifact-not-found', 'artifact not found')
         const absPath = paths?.dir ? resolve(paths.dir, artifact.content_ref) : ''
-        return {
-          status: 200,
-          stream: {
-            absolutePath: absPath,
-            mime: artifact.mime,
-            size: artifact.size,
-          },
+        const width = parseThumbWidth(url.searchParams.get('w'))
+        const contentTag = createHash('sha256').update(String(artifact.content_ref)).digest('hex').slice(0, 24)
+        const origEtag = `"art-${contentTag}"`
+        const wantsThumb = Boolean(
+          width
+          && isThumbnailableImageMime(artifact.mime)
+          && !(Number.isFinite(artifact.size) && artifact.size <= THUMB_MIN_SOURCE_BYTES),
+        )
+        const baseStream = {
+          absolutePath: absPath,
+          mime: artifact.mime,
+          size: artifact.size,
+          etag: origEtag,
+          cacheControl: 'private, max-age=31536000, immutable',
         }
+        if (!wantsThumb) {
+          if (isPreviewNotModified(req, origEtag)) {
+            return { status: 304, stream: baseStream }
+          }
+          return { status: 200, stream: baseStream }
+        }
+        const thumbEtag = `"art-${contentTag}-w${width}"`
+        if (isPreviewNotModified(req, thumbEtag)) {
+          return {
+            status: 304,
+            stream: {
+              ...baseStream,
+              etag: thumbEtag,
+              cacheControl: 'private, max-age=31536000, immutable',
+            },
+          }
+        }
+        const fallbackStream = {
+          ...baseStream,
+          etag: origEtag,
+          cacheControl: 'private, max-age=300',
+        }
+        const stream = await maybeThumbnailStream(
+          fallbackStream,
+          url,
+          req.signal,
+          'private, max-age=31536000, immutable',
+          thumbEtag,
+        )
+        if (stream === null || req.signal?.aborted) {
+          return { status: 499, aborted: true }
+        }
+        return { status: 200, stream }
       }
 
       return { status: 404, body: { error: 'not-found', message: 'unknown route' } }
@@ -1481,6 +1604,10 @@ export function registerAssetsRoutes(webServer, dispatcher, deps = {}) {
         const result = await (() => dispatcher.dispatch({
           method,
           url: reqUrl,
+          headers: {
+            ...(header(req, 'if-none-match') ? { 'if-none-match': header(req, 'if-none-match') } : {}),
+            ...(header(req, 'range') ? { range: header(req, 'range') } : {}),
+          },
           origin: header(req, 'origin'),
           referer: header(req, 'referer'),
           secFetchSite: header(req, 'sec-fetch-site'),
@@ -1499,7 +1626,8 @@ export function registerAssetsRoutes(webServer, dispatcher, deps = {}) {
           req.off?.('aborted', onAborted)
           res.off?.('close', onClose)
         }))()
-        if (result.aborted && (res.destroyed || res.writableEnded)) return
+        if (res.writableEnded || res.destroyed) return
+        if (result.aborted) return
         if (ndjsonStarted) {
           if (result.status >= 200 && result.status < 300) {
             writeNdjsonLine({ type: 'done', ...(result.body && typeof result.body === 'object' ? result.body : {}) })

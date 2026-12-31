@@ -103,6 +103,63 @@ export function parseByteRange(rangeHeader, totalSize, opts = {}) {
 }
 
 /**
+ * Derive a deterministic ETag for a preview media response stream.
+ * Explicit `stream.etag` wins; otherwise combines byte size and mtimeMs.
+ *
+ * @param {{ etag?: string, size?: number, mtimeMs?: number } | null | undefined} stream
+ * @returns {string | null}
+ */
+export function buildPreviewEtag(stream) {
+  if (typeof stream?.etag === 'string' && stream.etag.trim() !== '') {
+    return stream.etag.trim()
+  }
+  if (Number.isFinite(stream?.size) && Number.isFinite(stream?.mtimeMs)) {
+    const sizePart = Math.max(0, Math.floor(Number(stream.size))).toString(36)
+    const mtimePart = Math.max(0, Math.floor(Number(stream.mtimeMs))).toString(36)
+    return `W/"${sizePart}-${mtimePart}"`
+  }
+  return null
+}
+
+function normalizeEtagValue(raw) {
+  const trimmed = String(raw ?? '').trim()
+  if (trimmed === '') return ''
+  return trimmed.startsWith('W/') ? trimmed.slice(2).trim() : trimmed
+}
+
+/**
+ * Check whether an incoming GET/HEAD preview request matches the current ETag
+ * and may answer `304 Not Modified`. Range requests never short-circuit to 304.
+ *
+ * @param {{ method?: string, headers?: Record<string, string | string[] | undefined> } | null | undefined} req
+ * @param {string | null | undefined} etag
+ * @returns {boolean}
+ */
+export function isPreviewNotModified(req, etag) {
+  if (typeof etag !== 'string' || etag.trim() === '') return false
+  const method = String(req?.method || 'GET').toUpperCase()
+  if (method !== 'GET' && method !== 'HEAD') return false
+  const headers = req?.headers
+  if (!headers || typeof headers !== 'object') return false
+  const rawRange = headers.range
+  if (rawRange !== undefined && String(Array.isArray(rawRange) ? rawRange[0] : rawRange).trim() !== '') {
+    return false
+  }
+  const rawMatch = headers['if-none-match']
+  if (rawMatch === undefined) return false
+  const candidate = Array.isArray(rawMatch) ? rawMatch.join(',') : String(rawMatch)
+  if (candidate.trim() === '') return false
+  const expected = normalizeEtagValue(etag)
+  if (!expected) return false
+  for (const part of candidate.split(',')) {
+    const token = part.trim()
+    if (token === '*') return true
+    if (normalizeEtagValue(token) === expected) return true
+  }
+  return false
+}
+
+/**
  * Write a JSON response with optional secret redaction guard, headers, 204 body omission, and Content-Length.
  *
  * @param {import('node:http').ServerResponse | { writeHead: Function, end: Function }} res
