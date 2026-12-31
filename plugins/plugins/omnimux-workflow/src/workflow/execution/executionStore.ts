@@ -151,6 +151,19 @@ export function loadDagState(
   );
 }
 
+/** Compare two execution records by recency: positive when `a` is newer than `b`. */
+export function compareExecutionRecency(
+  a: { createdAt: string; completedAt: number | null; startedAt: number | null },
+  b: { createdAt: string; completedAt: number | null; startedAt: number | null },
+): number {
+  if (a.createdAt !== b.createdAt) {
+    return a.createdAt > b.createdAt ? 1 : -1;
+  }
+  const completedDiff = (a.completedAt ?? 0) - (b.completedAt ?? 0);
+  if (completedDiff !== 0) return completedDiff;
+  return (a.startedAt ?? 0) - (b.startedAt ?? 0);
+}
+
 /** All execution ids that have a record on disk (newest first). */
 export function listPersistedExecutionIds(executionsDir: string): string[] {
   if (!existsSync(executionsDir)) return [];
@@ -162,6 +175,38 @@ export function listPersistedExecutionIds(executionsDir: string): string[] {
   }
   ids.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
   return ids.map((row) => row.id);
+}
+
+/**
+ * Scan persisted records once and return the newest record touching each
+ * requested node id inside `workspaceId`.
+ */
+export function findLatestNodeOutcomesOnDisk(
+  executionsDir: string,
+  workspaceId: string,
+  nodeIds: readonly string[],
+  skipExecutionIds?: ReadonlySet<string>,
+): Record<string, PersistedExecutionRecord> {
+  if (!workspaceId || nodeIds.length === 0 || !existsSync(executionsDir)) return {};
+  const targets = new Set(nodeIds);
+  const latestByNode = new Map<string, PersistedExecutionRecord>();
+
+  for (const entry of readdirSync(executionsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    if (skipExecutionIds?.has(entry.name)) continue;
+    const record = loadExecutionRecord(executionsDir, entry.name);
+    if (!record || record.workspaceId !== workspaceId) continue;
+    for (const nodeId of targets) {
+      const touchesNode = Object.hasOwn(record.nodeStates, nodeId)
+        || record.nodes.some((node) => node.id === nodeId);
+      if (!touchesNode) continue;
+      const previous = latestByNode.get(nodeId);
+      if (!previous || compareExecutionRecency(record, previous) > 0) {
+        latestByNode.set(nodeId, record);
+      }
+    }
+  }
+  return Object.fromEntries(latestByNode);
 }
 
 export function removeExecution(executionsDir: string, executionId: string): void {

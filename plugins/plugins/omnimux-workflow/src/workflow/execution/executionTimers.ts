@@ -1,4 +1,6 @@
-import { ExecutionStatus } from './ExecutionContext';
+import { ExecutionStatus, NodeStatus } from './ExecutionContext';
+import type { ExecutionNodeOutput } from '../../shared/executionOutcomePatch.ts';
+import type { NodeOutcomeWriteback } from './executionCanvasWriteback.ts';
 import { type DagState } from './ExecutionScheduler';
 import {
   buildExecutionRecord,
@@ -108,6 +110,7 @@ export function setupExecutionListeners(
   executionsDir: string,
   entry: ExecutionEntry,
   retire?: () => void,
+  onNodeOutcome?: (entry: ExecutionEntry, outcomes: NodeOutcomeWriteback[]) => void,
 ): void {
   const { context } = entry;
 
@@ -161,6 +164,63 @@ export function setupExecutionListeners(
     () => context.events.off('execution_error', onTerminal),
     () => context.events.off('execution_cancelled', onTerminal),
   );
+
+  // Register writeback AFTER persistRecord so execution.json lands on disk
+  // before the canvas snapshot advertises the terminal outcome.
+  if (onNodeOutcome) {
+    const onNodeCompleteWriteback = (payload: { nodeId: string; output: unknown }): void => {
+      onNodeOutcome(entry, [{
+        nodeId: payload.nodeId,
+        status: 'completed',
+        output: (payload.output ?? {}) as ExecutionNodeOutput,
+      }]);
+    };
+    const onNodeErrorWriteback = (payload: { nodeId: string; error: string }): void => {
+      onNodeOutcome(entry, [{
+        nodeId: payload.nodeId,
+        status: 'error',
+        error: payload.error || '节点执行失败',
+      }]);
+    };
+    const onExecutionErrorWriteback = (payload: { error: string }): void => {
+      const batch: NodeOutcomeWriteback[] = [];
+      for (const [nodeId, state] of context.nodeStates) {
+        if (state.status === NodeStatus.ERROR) {
+          batch.push({
+            nodeId,
+            status: 'error',
+            error: state.error || payload.error || '节点执行失败',
+          });
+        }
+      }
+      if (batch.length > 0) onNodeOutcome(entry, batch);
+    };
+    const onExecutionCancelledWriteback = (): void => {
+      const batch: NodeOutcomeWriteback[] = [];
+      for (const [nodeId, state] of context.nodeStates) {
+        if (state.status === NodeStatus.SKIPPED) {
+          batch.push({
+            nodeId,
+            status: 'skipped',
+            onlyIfInFlight: true,
+          });
+        }
+      }
+      if (batch.length > 0) onNodeOutcome(entry, batch);
+    };
+
+    context.events.on('node_complete', onNodeCompleteWriteback);
+    context.events.on('node_error', onNodeErrorWriteback);
+    context.events.on('execution_error', onExecutionErrorWriteback);
+    context.events.on('execution_cancelled', onExecutionCancelledWriteback);
+
+    entry.disposers.push(
+      () => context.events.off('node_complete', onNodeCompleteWriteback),
+      () => context.events.off('node_error', onNodeErrorWriteback),
+      () => context.events.off('execution_error', onExecutionErrorWriteback),
+      () => context.events.off('execution_cancelled', onExecutionCancelledWriteback),
+    );
+  }
 }
 
 /** Why an entry is being torn down; decides the terminal state it records. */

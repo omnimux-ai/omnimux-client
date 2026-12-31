@@ -50,8 +50,9 @@ export interface ExecutionManagerDeps {
   resolveProjectFile?: (workspaceId: string, relativePath: string) => string;
   executionsDir: string;
   gateway: GenerationGateway;
-  /** Workspace lookup used by capability executors that validate workspace existence. */
-  workspaceStore?: Pick<import('../workspace/WorkspaceStore').WorkspaceStore, 'get'>;
+  /** Workspace store used by capability executors and authoritative terminal writeback. */
+  workspaceStore?: Pick<import('../workspace/WorkspaceStore').WorkspaceStore, 'get'>
+    & Partial<Pick<import('../workspace/WorkspaceStore').WorkspaceStore, 'save'>>;
   /** Neutral host seams for capability executors (video extraction, speech, ...). */
   getSeam?: (name: string) => unknown;
   fetcher?: typeof fetch;
@@ -129,6 +130,18 @@ export interface ExecutionSnapshot {
   mediaAssets: Record<string, unknown>;
   breakpoints: string[];
   request?: ExecutionRequestMeta;
+}
+
+export interface NodeLatestExecutionOutcome {
+  executionId: string;
+  executionStatus: ExecutionStatusValue;
+  nodeStatus: import('./ExecutionContext').NodeStatusValue;
+  createdAt: string;
+  startedAt: number | null;
+  completedAt: number | null;
+  error: string | null;
+  errorDetail?: GenerationErrorDetail;
+  output?: unknown;
 }
 
 export interface ControlResult {

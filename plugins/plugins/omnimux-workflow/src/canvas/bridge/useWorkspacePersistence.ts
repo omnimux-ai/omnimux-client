@@ -39,7 +39,7 @@ import {
 } from './persistPolicy';
 import { decideRemoteVersionAdvance, type GraphReconcileDecision } from './persistConflict';
 import { sanitizeEdges, sanitizeNodes, signatureOf } from './persistSanitize';
-import { planClipWriteRebase, rebaseClipWrite } from './rebaseClipWrite';
+import { planHostWriteRebase, rebaseHostWrite, type HostWriteRebase } from './rebaseExecutionWrite';
 
 const AUTOSAVE_DEBOUNCE_MS = 1000;
 const SAVED_BADGE_MS = 2500;
@@ -124,7 +124,7 @@ function confirmedSnapshot(snapshot: CanvasWorkspaceSnapshot): SavedGraphState {
   };
 }
 
-function installClipGraph(graph: GraphCapture, plan: NonNullable<ReturnType<typeof planClipWriteRebase>>) {
+function installClipGraph(graph: GraphCapture, plan: HostWriteRebase) {
   const history = useCanvasStore.getState().rebaseHistory?.(plan.replayHistory);
   useCanvasStore.setState({ ...graph, ...history });
 }
@@ -272,7 +272,7 @@ export function useWorkspacePersistence(
     const base = lastSavedRef.current.graph;
     const mode = keepLocal ? 'keep-local' : undefined;
     const plan = keepLocal || decision === 'conflict' || decision === 'reload'
-      ? planClipWriteRebase(base, snapshot, ws.id, mode) : undefined;
+      ? planHostWriteRebase(base, snapshot, ws.id, mode) : undefined;
     const rebased = plan?.apply(current);
     if (plan && rebased) {
       rememberSaved(saved);
@@ -354,13 +354,13 @@ export function useWorkspacePersistence(
       } else if (!keepLocal) {
         const writesAfterCapture = clipWrites.filter(({ remote }) => remote.version > capturedSaved.version);
         for (const write of writesAfterCapture) {
-          const plan = planClipWriteRebase(write.base, write.remote, ws.id, write.mode);
+          const plan = planHostWriteRebase(write.base, write.remote, ws.id, write.mode);
           const merged = plan?.apply(graph);
           if (!merged) return conflict();
           graph = merged;
         }
         if (!writesAfterCapture.length && saved.version !== capturedSaved.version) {
-          graph = rebaseClipWrite(capturedSaved.graph, saved.graph, capture, ws.id) ?? capture;
+          graph = rebaseHostWrite(capturedSaved.graph, saved.graph, capture, ws.id) ?? capture;
         }
       }
       const decide = (next: GraphCapture, persistCause: PersistCause) => decidePersist({
@@ -446,7 +446,7 @@ export function useWorkspacePersistence(
             cause = inferPersistCause(graph.nodes.length);
           } else {
             const base = saved.graph;
-            const plan = planClipWriteRebase(base, remote, ws.id);
+            const plan = planHostWriteRebase(base, remote, ws.id);
             if (!plan) return conflict();
             if (mode !== 'flush') {
               // The failed autosave no longer owns a live graph. Pass the Host

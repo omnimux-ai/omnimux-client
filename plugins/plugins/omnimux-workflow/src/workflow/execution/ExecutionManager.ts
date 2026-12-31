@@ -9,9 +9,20 @@
  * executions after a host restart (fromPersistedState + continue).
  */
 
-import { ExecutionContext } from './ExecutionContext';
+import { ExecutionContext, ExecutionStatus, NodeStatus } from './ExecutionContext';
 import { ExecutionScheduler } from './ExecutionScheduler';
-import { loadExecutionRecord, listPersistedExecutionIds, buildExecutionRecord, type PersistedExecutionRecord } from './executionStore';
+import {
+  compareExecutionRecency,
+  findLatestNodeOutcomesOnDisk,
+  loadExecutionRecord,
+  listPersistedExecutionIds,
+  buildExecutionRecord,
+  type PersistedExecutionRecord,
+} from './executionStore';
+import {
+  persistExecutionNodeOutcomesToWorkspace,
+  type NodeOutcomeWriteback,
+} from './executionCanvasWriteback';
 import { readUpstreamTaskRef } from './upstreamTask.ts';
 import { lacksPriorProjectDigest, matchesWithPreviousNodePrompt } from './executionIdentity.ts';
 import { resolveExecutorKey } from './nodeExecutors.ts';
@@ -31,6 +42,7 @@ import {
   type CreateExecutionOptions,
   type ExecutionSummary,
   type ExecutionSnapshot,
+  type NodeLatestExecutionOutcome,
   type ControlResult,
   type ExecutionEventLogEntry,
   type ExecutionEntry,
@@ -59,6 +71,7 @@ export {
   type CreateExecutionOptions,
   type ExecutionSummary,
   type ExecutionSnapshot,
+  type NodeLatestExecutionOutcome,
   type ControlResult,
   type ExecutionEventLogEntry,
   EXECUTION_TIMEOUT_MS,
@@ -167,6 +180,7 @@ function setupAndRunExecution(
   executionsDir: string,
   entries: Map<string, ExecutionEntry>,
   entry: ExecutionEntry,
+  onNodeOutcome?: (target: ExecutionEntry, outcomes: NodeOutcomeWriteback[]) => void,
 ): void {
   entries.set(entry.context.id, entry);
   // #1382: an upstream task reference is written the moment it exists instead of
@@ -174,7 +188,7 @@ function setupAndRunExecution(
   // of a task the hub is already running.
   entry.context.onPersistRequested = () => persistRecord(executionsDir, entry);
   persistRecord(executionsDir, entry);
-  setupExecutionListeners(executionsDir, entry, () => retireEntry(entries, entry));
+  setupExecutionListeners(executionsDir, entry, () => retireEntry(entries, entry), onNodeOutcome);
   startTimeout(entry, () => cleanupExecution(entries, entry.context.id, 'timed-out'));
   continueExecutionLoop(entry, { isRecovery: false });
 }
@@ -254,6 +268,7 @@ function createExecutionInstance(
   deps: ExecutionManagerDeps,
   entries: Map<string, ExecutionEntry>,
   opts: CreateExecutionOptions,
+  onNodeOutcome?: (target: ExecutionEntry, outcomes: NodeOutcomeWriteback[]) => void,
 ): ExecutionEntry {
   const runSnapshots = new Map<string, RunSnapshot>();
   const nodes = opts.nodes.map(node => {
@@ -321,8 +336,116 @@ function createExecutionInstance(
     maxParallel: entry.maxParallel,
   });
 
-  setupAndRunExecution(deps.executionsDir, entries, entry);
+  setupAndRunExecution(deps.executionsDir, entries, entry, onNodeOutcome);
   return entry;
+}
+
+const MAX_NODE_OUTCOME_QUERY = 64;
+
+type OutcomeCandidate = {
+  id: string;
+  status: ExecutionSnapshot['status'];
+  createdAt: string;
+  startedAt: number | null;
+  completedAt: number | null;
+  error: string | null;
+  errorDetail?: ExecutionSnapshot['errorDetail'];
+  nodeStates: Record<string, import('./ExecutionContext').NodeStateSnapshot>;
+  nodeOutputs: Record<string, unknown>;
+};
+
+function buildNodeLatestOutcome(
+  record: OutcomeCandidate,
+  nodeId: string,
+): NodeLatestExecutionOutcome {
+  const nodeState = Object.hasOwn(record.nodeStates, nodeId)
+    ? record.nodeStates[nodeId]
+    : undefined;
+  const fallbackNodeStatus = record.status === ExecutionStatus.ERROR
+    ? NodeStatus.ERROR
+    : record.status === ExecutionStatus.CANCELLED
+      ? NodeStatus.SKIPPED
+      : NodeStatus.PENDING;
+  const nodeStatus = nodeState?.status ?? fallbackNodeStatus;
+  const error = nodeState?.error ?? (nodeStatus === NodeStatus.ERROR ? record.error : null);
+  const errorDetail = nodeState?.errorDetail ?? (nodeStatus === NodeStatus.ERROR ? record.errorDetail : undefined);
+  const output = nodeStatus === NodeStatus.COMPLETED && Object.hasOwn(record.nodeOutputs, nodeId)
+    ? record.nodeOutputs[nodeId]
+    : undefined;
+  return {
+    executionId: record.id,
+    executionStatus: record.status as NodeLatestExecutionOutcome['executionStatus'],
+    nodeStatus,
+    createdAt: record.createdAt,
+    startedAt: nodeState?.startedAt ?? record.startedAt,
+    completedAt: nodeState?.completedAt ?? record.completedAt,
+    error,
+    ...(errorDetail ? { errorDetail } : {}),
+    ...(output !== undefined ? { output } : {}),
+  };
+}
+
+function resolveLatestNodeOutcomesForWorkspace(
+  executionsDir: string,
+  entries: Map<string, ExecutionEntry>,
+  workspaceId: string,
+  rawNodeIds: readonly string[],
+): Record<string, NodeLatestExecutionOutcome> {
+  const requestedIds: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of rawNodeIds) {
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    requestedIds.push(trimmed);
+    if (requestedIds.length >= MAX_NODE_OUTCOME_QUERY) break;
+  }
+  if (!workspaceId || requestedIds.length === 0) return {};
+
+  const latestByNode = new Map<string, OutcomeCandidate>();
+  for (const entry of entries.values()) {
+    if (entry.context.workflowId !== workspaceId) continue;
+    const json = entry.context.toJSON();
+    const candidate: OutcomeCandidate = {
+      id: json.id,
+      status: json.status,
+      createdAt: entry.createdAt,
+      startedAt: json.startedAt,
+      completedAt: json.completedAt,
+      error: json.error,
+      ...(json.errorDetail ? { errorDetail: json.errorDetail } : {}),
+      nodeStates: json.nodeStates,
+      nodeOutputs: json.nodeOutputs,
+    };
+    for (const nodeId of requestedIds) {
+      const touchesNode = Object.hasOwn(json.nodeStates, nodeId)
+        || entry.nodes.some((node) => node.id === nodeId);
+      if (!touchesNode) continue;
+      const previous = latestByNode.get(nodeId);
+      if (!previous || compareExecutionRecency(candidate, previous) > 0) {
+        latestByNode.set(nodeId, candidate);
+      }
+    }
+  }
+
+  const diskRecords = findLatestNodeOutcomesOnDisk(
+    executionsDir,
+    workspaceId,
+    requestedIds,
+    new Set(entries.keys()),
+  );
+  for (const [nodeId, record] of Object.entries(diskRecords)) {
+    const previous = latestByNode.get(nodeId);
+    if (!previous || compareExecutionRecency(record, previous) > 0) {
+      latestByNode.set(nodeId, record);
+    }
+  }
+
+  const outcomes: Record<string, NodeLatestExecutionOutcome> = {};
+  for (const [nodeId, record] of latestByNode) {
+    outcomes[nodeId] = buildNodeLatestOutcome(record, nodeId);
+  }
+  return outcomes;
 }
 
 function listExecutionSummaries(
@@ -395,8 +518,18 @@ export function createExecutionManager(deps: ExecutionManagerDeps) {
     }));
   }
 
+  const onNodeOutcome = deps.workspaceStore?.save
+    ? (entry: ExecutionEntry, outcomes: NodeOutcomeWriteback[]) => {
+        persistExecutionNodeOutcomesToWorkspace(
+          { workspaceStore: deps.workspaceStore, executionsDir, entries },
+          entry,
+          outcomes,
+        );
+      }
+    : undefined;
+
   const handleEntrySetup = (entry: ExecutionEntry): void => {
-    setupExecutionListeners(executionsDir, entry, () => retireEntry(entries, entry));
+    setupExecutionListeners(executionsDir, entry, () => retireEntry(entries, entry), onNodeOutcome);
     startTimeout(entry, () => cleanupExecution(entries, entry.context.id, 'timed-out'));
   };
 
@@ -419,10 +552,12 @@ export function createExecutionManager(deps: ExecutionManagerDeps) {
   };
 
   return {
-    createExecution: (opts: CreateExecutionOptions) => createExecutionInstance(deps, entries, opts),
+    createExecution: (opts: CreateExecutionOptions) => createExecutionInstance(deps, entries, opts, onNodeOutcome),
     findRecoverableTasks: (opts: CreateExecutionOptions) => findRecoverableTasks(deps, entries, opts, opts.recoveryTasks).tasks,
     getEntry: (executionId: string) => lookupEntryById(entries, executionId),
     listExecutions: (workspaceId?: string) => listExecutionSummaries(entries, workspaceId),
+    resolveLatestNodeOutcomes: (workspaceId: string, nodeIds: readonly string[]) =>
+      resolveLatestNodeOutcomesForWorkspace(executionsDir, entries, workspaceId, nodeIds),
     getSnapshot: (executionId: string) => readExecutionSnapshot(executionsDir, entries, executionId),
     pauseExecution: (executionId: string) => pauseExecution(entries, executionId),
     resumeExecution: (executionId: string) => resumeExecution(controlDeps, executionId),

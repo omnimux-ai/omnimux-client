@@ -104,7 +104,30 @@ export function createExecutionRoutes(opts: {
     if (executionsMatch) {
       const workspaceId = executionsMatch[1] ?? '';
       if (method === 'GET') {
-        return { status: 200, body: { executions: executionManager.listExecutions(workspaceId) } };
+        const parsedUrl = new URL(req.url || path, 'http://localhost');
+        const rawNodeIds = parsedUrl.searchParams.get('nodeIds');
+        const nodeIds: string[] = [];
+        if (rawNodeIds) {
+          const seen = new Set<string>();
+          for (const part of rawNodeIds.split(',')) {
+            const trimmed = part.trim();
+            if (!trimmed || seen.has(trimmed)) continue;
+            seen.add(trimmed);
+            nodeIds.push(trimmed);
+            if (nodeIds.length >= 64) break;
+          }
+        }
+        const executions = executionManager.listExecutions(workspaceId);
+        if (nodeIds.length > 0 && typeof executionManager.resolveLatestNodeOutcomes === 'function') {
+          return {
+            status: 200,
+            body: {
+              executions,
+              nodeOutcomes: executionManager.resolveLatestNodeOutcomes(workspaceId, nodeIds),
+            },
+          };
+        }
+        return { status: 200, body: { executions } };
       }
       if (method === 'POST') {
         const problem = jsonBodyProblem(req.body);
