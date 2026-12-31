@@ -20,6 +20,7 @@ import {
   withDevRuntimeLeaseAsync,
 } from './dev-runtime-lease.mjs'
 import { devSyncQueueLockPath, runCoalescedDevSync } from './dev-sync-queue.mjs'
+import { devUpgradeLockPath, inspectDevUpgradeLock, isProcessAlive } from './dev-upgrade-lock.mjs'
 import { restartDevApp } from './reload-dev-app.mjs'
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url))
@@ -1153,6 +1154,157 @@ test('concurrent flock-hold creation on a brand-new lock file never hits APFS O_
         assert.equal(r.code, 0, `round ${round} flock-hold failed: ${r.stderr}`)
       }
     }
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('upgrade-lock rejects oversized POSIX PIDs across Python and JS without crashing or reporting alive', () => {
+  const ctx = makeScratch()
+  try {
+    const py = resolveDefaultPythonBin()
+    const profileDir = join(ctx.devHome, 'profiles', 'omnimux')
+    const lockPath = devUpgradeLockPath(ctx.devHome)
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(dirname(lockPath), { recursive: true })
+
+    assert.equal(isProcessAlive(2147483648), false)
+    assert.equal(isProcessAlive(1000000000000000), false)
+
+    for (const pidLiteral of ['2147483648', '1000000000000000000000000000000']) {
+      writeFileSync(
+        lockPath,
+        `{"id":"u1","pid":${pidLiteral},"operation":"Dev profile upgrade","createdAt":"2026-12-31T08:00:00.000Z"}`,
+      )
+      const jsStatus = inspectDevUpgradeLock({ devHome: ctx.devHome })
+      assert.equal(jsStatus.busy, true)
+      assert.equal(jsStatus.reason, 'invalid-lock', pidLiteral)
+
+      const pyRes = spawnSync(py, [profileLockScript, 'lock', profileDir, '--', 'true'], {
+        encoding: 'utf8',
+        timeout: 5000,
+      })
+      assert.equal(pyRes.status, 3, pyRes.stderr)
+      assert.doesNotMatch(pyRes.stderr, /Traceback|OverflowError/)
+      assert.match(pyRes.stderr, /record values are invalid/)
+    }
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('withProfileLocks rejects FIFO and symlink .materialize.lock files without blocking', () => {
+  const ctx = makeScratch()
+  try {
+    const py = resolveDefaultPythonBin()
+    const profileDir = join(ctx.devHome, 'profiles', 'omnimux')
+    mkdirSync(profileDir, { recursive: true })
+    const matLock = join(profileDir, '.materialize.lock')
+
+    const mkfifo = spawnSync(py, ['-c', 'import os,sys; os.mkfifo(sys.argv[1])', matLock], { encoding: 'utf8' })
+    assert.equal(mkfifo.status, 0, mkfifo.stderr)
+    const fifoRes = spawnSync(py, [profileLockScript, 'lock', profileDir, '--', 'true'], {
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+    assert.equal(fifoRes.status, 3, fifoRes.stderr)
+    assert.match(fifoRes.stderr, /unsafe or symlink/)
+
+    rmSync(matLock)
+    const decoy = join(ctx.root, 'decoy.lock')
+    writeFileSync(decoy, '')
+    symlinkSync(decoy, matLock)
+    const symRes = spawnSync(py, [profileLockScript, 'lock', profileDir, '--', 'true'], {
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+    assert.equal(symRes.status, 3, symRes.stderr)
+    assert.match(symRes.stderr, /unsafe or symlink|symlink|Too many levels/i)
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('strict_json rejects deeply nested JSON cleanly while allowing brackets inside strings', () => {
+  const ctx = makeScratch()
+  try {
+    const py = resolveDefaultPythonBin()
+    const leasePath = devRuntimeLeasePath(ctx.devHome)
+    const claimPath = devRuntimeClaimPath(ctx.devHome)
+    const profileDir = join(ctx.devHome, 'profiles', 'omnimux')
+    const upgradeLockPath = devUpgradeLockPath(ctx.devHome)
+    mkdirSync(dirname(leasePath), { recursive: true })
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(dirname(upgradeLockPath), { recursive: true })
+
+    const deepJson = `${'['.repeat(100)}${']'.repeat(100)}`
+    const statOf = (p) => spawnSync(py, ['-c', 'import os,sys; s=os.stat(sys.argv[1]); print(s.st_dev, s.st_ino)', p], { encoding: 'utf8' }).stdout.trim().split(' ')
+
+    writeFileSync(leasePath, deepJson)
+    const [dev, ino] = statOf(leasePath)
+    const reclaimRes = spawnSync(py, [
+      profileLockScript,
+      'reclaim-stale-lease',
+      claimPath,
+      leasePath,
+      'target-lease',
+      dev,
+      ino,
+      String(Date.parse('2026-12-31T08:00:00Z')),
+    ], { input: deepJson, encoding: 'utf8', timeout: 5000 })
+    assert.equal(reclaimRes.status, 3, reclaimRes.stderr)
+    assert.doesNotMatch(reclaimRes.stderr, /Traceback|RecursionError/)
+    assert.match(reclaimRes.stderr, /nesting depth/)
+
+    const validReplacement = JSON.stringify({
+      schemaVersion: 1,
+      leaseId: 'new-lease-id',
+      owner: 'new-owner',
+      operation: 'sync',
+      pid: process.pid,
+      acquiredAt: '2026-12-31T08:00:00.000Z',
+      expiresAt: '2099-12-31T00:00:00.000Z',
+    })
+    const reclaimBadExisting = spawnSync(py, [
+      profileLockScript,
+      'reclaim-stale-lease',
+      claimPath,
+      leasePath,
+      'target-lease',
+      dev,
+      ino,
+      String(Date.parse('2026-12-31T08:00:00Z')),
+    ], { input: validReplacement, encoding: 'utf8', timeout: 5000 })
+    assert.equal(reclaimBadExisting.status, 0, reclaimBadExisting.stderr)
+    assert.equal(JSON.parse(reclaimBadExisting.stdout.trim()).status, 'invalid-lease')
+    assert.equal(readFileSync(leasePath, 'utf8'), deepJson)
+
+    const releaseRes = spawnSync(py, [profileLockScript, 'release-lease', claimPath, leasePath, 'target-lease'], {
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+    assert.equal(releaseRes.status, 0, releaseRes.stderr)
+    assert.equal(JSON.parse(releaseRes.stdout.trim()).status, 'noop')
+    assert.doesNotMatch(releaseRes.stderr, /Traceback|RecursionError/)
+
+    writeFileSync(upgradeLockPath, deepJson)
+    const upgradeRes = spawnSync(py, [profileLockScript, 'lock', profileDir, '--', 'true'], {
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+    assert.equal(upgradeRes.status, 3, upgradeRes.stderr)
+    assert.doesNotMatch(upgradeRes.stderr, /Traceback|RecursionError/)
+    assert.match(upgradeRes.stderr, /nesting depth/)
+
+    const okJsonPath = join(ctx.root, 'brackets-in-string.json')
+    writeFileSync(okJsonPath, JSON.stringify({ msg: `${'['.repeat(100)}${']'.repeat(100)}` }))
+    const okRes = spawnSync(py, [profileLockScript, 'json'], {
+      input: JSON.stringify({ path: okJsonPath }),
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+    assert.equal(okRes.status, 0, okRes.stderr)
+    assert.equal(JSON.parse(okRes.stdout).msg.length, 200)
   } finally {
     ctx.cleanup()
   }
