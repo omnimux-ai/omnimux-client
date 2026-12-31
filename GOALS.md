@@ -7,7 +7,7 @@
 ### G5 — 社交营销内容自动化周有效触达（唯一北极星核心指标）
 
 - **Metric:** 周自动化触达内容数（经工作流画布、批量套拍配方、多 Bot 协同或垂类业务流水线产出，无需人工救火送达目标社媒平台 `published` 或 `saved_to_platform_draft` 且带终态回执与留证的独立营销内容条数，覆盖短视频、图文与动态；国内外统一支持当前 10 大平台并随稳定持续扩展），配套衡量免救火一次送达率与 7 日自动化复跑率
-- **Baseline:** 线上真实数据当前无法测量（measured 2026-12-31, commit `20b995d86`）：依据 [PRIVACY.md](PRIVACY.md) 本地优先策略，线上尚未建立脱敏生产与发布终态计数上报；本地代理基线为 `omnimux-social` 10 平台发布适配器（1 个内置自动养号脚本 `tiktok-warmup.js`，53 条存量未审计写路由，单测 460/460 通过）与 `omnimux-bots`（89 个测试文件，32 个工具未纳入预算，单测 1056/1056 通过），两者在 [plugin-tiers.json](app/config/plugin-tiers.json) 中仍处于默认关闭的 `beta` 档（注：460/460 与 1056/1056 单测系 2026-12-31 于同日 `ca6406c6a` 实测）
+- **Baseline:** 线上真实数据当前无法测量（measured 2026-12-31, commit `20b995d86`）：依据 [PRIVACY.md](PRIVACY.md) 本地优先策略，线上尚未建立脱敏生产与发布终态计数上报；本地代理基线为 `omnimux-social` 10 平台发布适配器（1 个内置自动养号脚本 `tiktok-warmup.js`，53 条存量未审计写路由，单测 460/460 通过）与 `omnimux-bots`（94 个测试文件，含 `src/vendor/` 5 个，32 个工具未纳入预算，单测 1056/1056 通过），两者在 [plugin-tiers.json](app/config/plugin-tiers.json) 中仍处于默认关闭的 `beta` 档（注：460/460 与 1056/1056 单测系 2026-12-31 于同日 `ca6406c6a` 实测）
 - **Target:** 阶段一（2027-01-31 前）在 [PRIVACY.md](PRIVACY.md) 边界内上线支持一键关闭或显式同意的脱敏漏斗计数并产出首份连续 14 天真实基线，同时补齐门槛推进 `omnimux-social` 与 `omnimux-bots` 晋级 `preview`；阶段二（2027-03-31 前，待首份真实基线校准后锁定）实现活跃自动化工作台周均有效触达内容不少于 5 条、免救火一次送达率不低于 90%、7 日复跑率不低于 35%
 - **Guardrail:** 因工具侧失误（撞出口、指纹或时区漂移、冷启动锁误放行）导致的账号风控熔断始终为 0；发布落入 `uncertain` 存疑态比例低于 2%；脱敏计数严禁采集正文、媒体、账号名、提示词与本地路径
 - **Method:** 线上脱敏漏斗统计（待 2027-01-31 前在 `omnimux-analytics` 与发布终态补齐）；本地就绪度代理校验 `node app/scripts/plugin-tiers.mjs --check && corepack pnpm --dir plugins run verify:tools && corepack pnpm --filter omnimux-social test && corepack pnpm --filter omnimux-bots test`
@@ -57,15 +57,15 @@
 ### 多 Bot 团队协同与后台任务编排（omnimux-bots） → serves G5
 
 - **Metric:** 单元测试通过率、Layer 5 工具预算纳入覆盖率、确证 SC1+SC2 静默吞错数，以及真实多 Bot 委派与群聊任务一次完成率
-- **Baseline:** 单测 1056/1056 通过（89 个测试文件，于 2026-12-31 `ca6406c6a` 实测）；32 个工具在 Layer 5 预算中跳过未纳入度量；确证 SC1+SC2 静默吞错 89 处（SC1 68 处、SC2 21 处，全仓第二高）、疑似 SC3 170 处；当前仍为默认关闭的 `beta` 档（measured 2026-12-31, commit `20b995d86`）；真实用户多 Bot 协作完成率与沉默超时占比当前无法测量（缺线上脱敏终态事件）
-- **Target:** 在 2027-02-28 前将 32 个工具 100% 纳入 Layer 5 预算自动度量，确证 SC1+SC2 静默吞错压降不少于 50%（89 处降至不超过 45 处），达到 `preview` 准入标准；待脱敏统计上线后实现真实委派一次完成率不低于 90%
+- **Baseline:** 单测 1056/1056 通过（94 个测试文件，含 `src/vendor/` 5 个，于 2026-12-31 `ca6406c6a` 实测）；32 个工具在 Layer 5 预算中跳过未纳入度量；确证 SC1+SC2 静默吞错 89 处（SC1 68 处、SC2 21 处，全仓第二高）、疑似 SC3 170 处；当前仍为默认关闭的 `beta` 档（measured 2026-12-31, commit `20b995d86`）；真实用户多 Bot 协作完成率与沉默超时占比当前无法测量（缺线上脱敏终态事件）
+- **Target:** 在 2027-02-28 前将 32 个工具 100% 纳入 Layer 5 预算自动度量，确证 SC1+SC2 静默吞错压降不少于 50%（89 处降至不超过 44 处），达到 `preview` 准入标准；待脱敏统计上线后实现真实委派一次完成率不低于 90%
 - **Guardrail:** 重启核对严守只读查证不重发副作用，结单守卫与私密目录隔离零破坏，未确认停止不得误释放写锁
 - **Method:** `corepack pnpm --filter omnimux-bots test && corepack pnpm --dir plugins run test:agent-tools -- --all --budget && corepack pnpm --dir plugins run verify:silent-catch`
 
 ### 无限工作流画布（omnimux-workflow） → serves G5
 
 - **Metric:** 200 节点 Host 全链路调度耗时、150 节点真实浏览器交互帧率与掉帧率、确证 SC1+SC2 静默吞错数，以及真实多模态节点执行成功率
-- **Baseline:** 200 节点 380 边零延迟基准实测：拓扑分层 1.30ms、纯引擎 103ms、原子保存 39.23ms、创建执行 1635ms、Host 全链路（创建至完成事件）11208ms（17.8 节点每秒，事件持久化与回放日志为主瓶颈）；720 个测试文件；确证 SC1+SC2 静默吞错 79 处、疑似 SC3 270 处（measured 2026-12-31, commit `20b995d86`）；已有真 Chrome 156 节点压测记录（`docs/evidence/canvas-pan-perf/perf-summary.json`, 2026-12-13）为 59.7 至 60.0 FPS、掉帧不超过 0.6%；真实多模态模型节点执行成功率与画布转发布转化率当前无法测量（缺线上脱敏终态事件）
+- **Baseline:** 200 节点 380 边零延迟基准实测：拓扑分层 1.30ms、纯引擎 103ms、原子保存 39.23ms、创建执行 1635ms、Host 全链路（创建至完成事件）11208ms（17.8 节点每秒，事件持久化与回放日志为主瓶颈）；720 个测试文件；确证 SC1+SC2 静默吞错 79 处、疑似 SC3 270 处（measured 2026-12-31, commit `20b995d86`）；已有真 Chrome 156 节点压测终态记录（`docs/evidence/canvas-pan-perf/perf-summary.json` `phases.t3`, 2026-12-13）为 59.7 至 60.0 FPS、掉帧不超过 0.6%；真实多模态模型节点执行成功率与画布转发布转化率当前无法测量（缺线上脱敏终态事件）
 - **Target:** 在 2027-03-31 前将 200 节点 Host 全链路调度耗时压降至 3 秒以内，150 节点压测维持掉帧率低于 1%，确证 SC1+SC2 静默吞错降至不超过 40 处
 - **Guardrail:** 会话画布保持单页隔离与软占用，后台离屏排队不得抢占用户前台焦点，模型参数校验与实时网关快照保持零漂移
 - **Method:** `node plugins/plugins/omnimux-workflow/scripts/perf-baseline.mjs && corepack pnpm --dir plugins run verify:model-contracts && corepack pnpm --dir plugins run verify:silent-catch`（浏览器渲染压测：`node plugins/plugins/omnimux-workflow/scripts/canvas-perf-bench.mjs`）
