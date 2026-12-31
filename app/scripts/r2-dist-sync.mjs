@@ -296,6 +296,7 @@ export async function planRolloutUpdate({
   urgency,
   candidateArtifacts,
   liveManifest: providedLiveManifest,
+  now = new Date(),
 }) {
   if (!version) throw new Error('--version is required for rollout')
   const resolvedChannel = channel ?? channelForVersion(version)
@@ -316,6 +317,9 @@ export async function planRolloutUpdate({
     ...(liveManifest.manifest.rollout ?? {}),
     percentage: verdict.afterPercentage,
     salt: liveManifest.manifest.rollout?.salt ?? `${version}-${resolvedChannel}`,
+    ...(verdict.changed
+      ? { stageUpdatedAt: (now instanceof Date ? now : new Date(now)).toISOString() }
+      : {}),
   }
   if (urgency !== undefined) {
     if (urgency !== 'normal' && urgency !== 'critical') {
@@ -376,6 +380,36 @@ function resolveSnapshotFiles(snapshotDir, channel) {
 /** Immutable R2 prefix holding archived channel manifests for cloud `stop-bleed`. */
 export function snapshotKeyPrefix(channel, version) {
   return `api/desktop/snapshots/${channel}/v${version}`
+}
+
+/** R2 object key storing automated rollout halt state per channel. */
+export function rolloutStateKey(channel) {
+  return `api/desktop/rollout-state/${channel}.json`
+}
+
+/** Build the persisted rollout-state JSON payload read by `r2-auto-rollout.mjs`. */
+export function buildRolloutStatePayload({
+  channel,
+  halted,
+  version,
+  rolledBackFrom,
+  rolledBackTo,
+  reason,
+  now = new Date(),
+}) {
+  if (channel !== 'stable' && channel !== 'beta' && channel !== 'next') {
+    throw new Error(`invalid channel ${JSON.stringify(channel)}; expected stable, beta, or next`)
+  }
+  return {
+    schemaVersion: 1,
+    channel,
+    halted: Boolean(halted),
+    ...(version ? { version } : {}),
+    ...(rolledBackFrom ? { rolledBackFrom } : {}),
+    ...(rolledBackTo ? { rolledBackTo } : {}),
+    ...(reason ? { reason } : {}),
+    updatedAt: (now instanceof Date ? now : new Date(now)).toISOString(),
+  }
 }
 
 /**
@@ -884,7 +918,24 @@ async function main() {
         publicKey,
         requireSignature: args.includes('--require-signature'),
       })
+      const stateKey = rolloutStateKey(channel)
+      const statePayload = buildRolloutStatePayload({
+        channel,
+        halted: true,
+        rolledBackFrom: plan.expectedLiveVersion,
+        rolledBackTo: plan.targetVersion,
+        reason: plan.reason,
+      })
       if (!isDryRun) {
+        // Persist the halt marker first so partial upload failures leave auto-rollout fail-closed.
+        const stateStageDir = mkdtempSync(join(tmpdir(), 'omnimux-r2-rollout-state-'))
+        try {
+          const statePath = join(stateStageDir, `${channel}.json`)
+          writeFileSync(statePath, `${JSON.stringify(statePayload, null, 2)}\n`)
+          await uploadObjectToR2(token, stateKey, statePath, 3, uploadOpts)
+        } finally {
+          rmSync(stateStageDir, { recursive: true, force: true })
+        }
         // Upload .sig before .json so polling clients never observe a rolled-back manifest paired with a stale signature.
         if (plan.files.sig) await uploadObjectToR2(token, `api/desktop/v2/${channel}.json.sig`, plan.files.sig, 3, uploadOpts)
         await uploadObjectToR2(token, `api/desktop/v2/${channel}.json`, plan.files.v2, 3, uploadOpts)
@@ -892,6 +943,8 @@ async function main() {
       }
       const output = {
         ...plan,
+        stateKey,
+        rolloutState: statePayload,
         snapshotSource: explicitSnapshotDir ? 'local' : 'remote',
         dryRun: isDryRun,
       }
@@ -1377,6 +1430,25 @@ async function main() {
         continue
       }
       await uploadObjectToR2(token, item.key, item.file)
+    }
+
+    if (!isPartial) {
+      // Clear any previous stop-bleed halt once a strictly newer forward-fix release is live.
+      const stateKey = rolloutStateKey(targetChannel)
+      const statePayload = buildRolloutStatePayload({
+        channel: targetChannel,
+        halted: false,
+        version,
+      })
+      const stateStageDir = mkdtempSync(join(tmpdir(), 'omnimux-r2-rollout-state-'))
+      try {
+        const statePath = join(stateStageDir, `${targetChannel}.json`)
+        writeFileSync(statePath, `${JSON.stringify(statePayload, null, 2)}\n`)
+        await uploadObjectToR2(token, stateKey, statePath, 3, uploadOpts)
+      } finally {
+        rmSync(stateStageDir, { recursive: true, force: true })
+      }
+      console.log(`  • 自动灰度状态已复位: ${stateKey} (halted=false, version=${version})`)
     }
 
     console.log(`\n🎉 全部产物同步完成！`)

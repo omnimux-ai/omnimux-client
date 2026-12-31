@@ -243,6 +243,7 @@ test('cf-purge-cache includes all releases/latest/* aliases uploaded and verifie
   const betaUrls = releaseUrls('2.0.45', 'https://dl.omnimux.ai', { channel: 'beta' })
   assert.ok(betaUrls.includes('https://dl.omnimux.ai/api/desktop/v2/beta.json'))
   assert.ok(betaUrls.includes('https://dl.omnimux.ai/api/desktop/v2/beta.json.sig'))
+  assert.ok(betaUrls.includes('https://dl.omnimux.ai/api/desktop/rollout-state/beta.json'))
   assert.ok(betaUrls.includes('https://dl.omnimux.ai/api/desktop/version-beta.json'))
   assert.ok(betaUrls.includes('https://dl.omnimux.ai/api/desktop/snapshots/beta/v2.0.45/beta.json'))
   assert.ok(betaUrls.includes('https://dl.omnimux.ai/api/desktop/snapshots/beta/v2.0.45/beta.json.sig'))
@@ -253,6 +254,7 @@ test('cf-purge-cache includes all releases/latest/* aliases uploaded and verifie
 
   const stableUrls = releaseUrls('2.0.45', 'https://dl.omnimux.ai', { channel: 'stable' })
   assert.ok(stableUrls.includes('https://dl.omnimux.ai/releases/latest/OmniMux-arm64.dmg'))
+  assert.ok(stableUrls.includes('https://dl.omnimux.ai/api/desktop/rollout-state/stable.json'))
   assert.ok(stableUrls.includes('https://dl.omnimux.ai/plugins/dsh-index.json'))
   assert.ok(stableUrls.includes('https://dl.omnimux.ai/api/desktop/snapshots/stable/v2.0.45/stable.json'))
   assert.equal(stableUrls.some(url => url.includes('/beta.json')), false)
