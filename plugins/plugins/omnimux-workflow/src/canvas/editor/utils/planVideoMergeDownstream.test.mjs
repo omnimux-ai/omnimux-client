@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   VIDEO_MERGE_ORIGIN,
+  planVideoMergeDraft,
   planVideoMergeProvisioning,
   planVideoMergeSettlement,
 } from './planVideoMergeDownstream.ts';
@@ -96,4 +97,31 @@ test('planVideoMergeSettlement populates completed result or clears stale output
   assert.equal(err.nodePatches[0].data.status, 'failed');
   assert.equal(err.nodePatches[0].data.executionError, 'boom');
   assert.equal(err.nodePatches[0].data.realPath, undefined);
+});
+
+test('planVideoMergeDraft creates empty idle draft node with multi-source lineage edges and workspaceId', () => {
+  const nodes = [
+    { id: 'grp_1', type: 'group', position: { x: 0, y: 0 }, width: 500, height: 600, data: {} },
+    { id: 'v1', type: 'material', parentId: 'grp_1', position: { x: 40, y: 60 }, data: { materialType: 'video' } },
+    { id: 'v2', type: 'material', parentId: 'grp_1', position: { x: 40, y: 340 }, data: { materialType: 'video' } },
+  ];
+  const plan = planVideoMergeDraft({
+    sourceVideoNodeIds: ['v1', 'v2'],
+    sourceVideoPaths: ['/a.mp4', '/b.mp4'],
+    workspaceId: 'ws_1',
+    parentGroupId: 'grp_1',
+    label: '拼接视频 (2)',
+    currentNodes: nodes,
+    createNodeId: () => 'merge_draft_1',
+  });
+  assert.equal(plan.mode, 'create');
+  assert.equal(plan.targetNodeId, 'merge_draft_1');
+  const created = plan.addNodes[0];
+  assert.equal(created.data.origin, VIDEO_MERGE_ORIGIN);
+  assert.equal(created.data.__workspaceId, 'ws_1');
+  assert.equal(created.data.nodeKind, 'import');
+  assert.equal(created.data.status, 'empty');
+  assert.equal(created.data.executionStatus, 'idle');
+  assert.deepEqual(plan.addEdges.map((e) => e.source), ['v1', 'v2']);
+  assert.equal(plan.nodePatches.length, 1);
 });

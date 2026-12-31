@@ -76,9 +76,7 @@ import {
   type MultiSelectFanInTargetKind,
 } from './utils/planMultiSelectActions.ts';
 import { isDerivedTargetStillActive } from './utils/derivedTaskActivity.ts';
-import type { VideoMergeClipSummary } from '../../shared/videoTools/videoMergeContract.ts';
 import { useVideoMergeAction } from './hooks/useVideoMergeAction';
-import { VideoMergeModal } from './components/VideoTools/VideoMergeModal';
 import type { VideoCompareClipSummary } from '../../shared/videoTools/videoCompareContract.ts';
 import { useVideoCompareAction } from './hooks/useVideoCompareAction';
 import { VideoCompareModal } from './components/VideoTools/VideoCompareModal';
@@ -444,9 +442,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     [selectedRegularNodes, nodes],
   );
 
-  const [mergeModalClips, setMergeModalClips] = useState<VideoMergeClipSummary[] | null>(null);
-  const mergeModalWorkspaceIdRef = useRef<string | null>(null);
-
   const compareVideosPlan = useMemo(
     () =>
       planQuickCompareVideos(
@@ -484,8 +479,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   const lipSyncModalWorkspaceIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    setMergeModalClips(null);
-    mergeModalWorkspaceIdRef.current = null;
     setCompareModalClips(null);
     compareModalWorkspaceIdRef.current = null;
     setSlideshowModalState(null);
@@ -585,9 +578,8 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       toast.warning(t('multiSelect.toast.needTwoReadyVideos'));
       return;
     }
-    mergeModalWorkspaceIdRef.current = workspaceIdRef.current;
-    setMergeModalClips(plan.readyClips);
-  }, [hiddenNodeIds, t]);
+    videoMergeAction.spawnMergeDraft(plan.readyClips);
+  }, [hiddenNodeIds, t, videoMergeAction]);
 
   const handleOpenLipSyncModal = useCallback(() => {
     const liveState = useCanvasStore.getState();
@@ -2206,22 +2198,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
             : ''}
         </p>
       </CustomModal>
-
-      <VideoMergeModal
-        open={mergeModalClips !== null}
-        clips={mergeModalClips ?? []}
-        onConfirm={(orderedClips, draft) => {
-          const openedWs = mergeModalWorkspaceIdRef.current;
-          setMergeModalClips(null);
-          mergeModalWorkspaceIdRef.current = null;
-          if (!openedWs || openedWs !== workspaceIdRef.current) return;
-          void videoMergeAction.runMergeVideos(orderedClips, draft);
-        }}
-        onClose={() => {
-          setMergeModalClips(null);
-          mergeModalWorkspaceIdRef.current = null;
-        }}
-      />
 
       <VideoCompareModal
         open={compareModalClips !== null}

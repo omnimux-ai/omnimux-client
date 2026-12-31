@@ -1,0 +1,42 @@
+{
+  "slug": "video-merge-node-panel",
+  "issue": 1749,
+  "tool": "video-merge",
+  "paradigm": "A",
+  "viewportStates": [
+    {
+      "name": "dark-default",
+      "theme": "dark",
+      "viewport": "820x740@2x",
+      "nativeSelects": 0,
+      "overflowX": false,
+      "visuallyInspected": true
+    },
+    {
+      "name": "dark-invalid",
+      "theme": "dark",
+      "viewport": "820x740@2x",
+      "alertVisible": true,
+      "submitDisabled": true,
+      "visuallyInspected": true
+    },
+    {
+      "name": "light-default",
+      "theme": "light",
+      "viewport": "820x740@2x",
+      "overflowX": false,
+      "distinctTrackAndActive": true,
+      "visuallyInspected": true
+    },
+    {
+      "name": "narrow-390",
+      "theme": "dark",
+      "viewport": "390x844@2x",
+      "overflowX": false,
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "visuallyInspected": true
+    }
+  ],
+  "notes": "VideoMergeConfigPanel replaces VideoMergeModal with multi-source video_merge draft node, reorder/remove with edge detach, auto/copy segmented toggle using distinct light-mode track/active tokens, keepAudio switch, and accent-hover submit button; screenshots verified outside git."
+}
