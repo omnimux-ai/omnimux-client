@@ -124,10 +124,20 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
   const keepEditingRef = useRef(null)
   const discardDialogRef = useRef(null)
   const discardReturnFocusRef = useRef(null)
+  const [pendingOverwrite, setPendingOverwrite] = useState(null)
+  const [overwriting, setOverwriting] = useState(false)
+  const overwritingRef = useRef(false)
+  const cancelOverwriteRef = useRef(null)
+  const overwriteDialogRef = useRef(null)
+  const overwriteReturnFocusRef = useRef(null)
   useEffect(() => {
     if (!confirmCloseDrawer) return
     keepEditingRef.current?.focus()
   }, [confirmCloseDrawer])
+  useEffect(() => {
+    if (!pendingOverwrite) return
+    cancelOverwriteRef.current?.focus()
+  }, [pendingOverwrite])
   const [draft, setDraft] = useState(() => reconcileCreationDraft(item, item.creation_draft || createEmptyCreationDraft(item)))
   const savedDraftRef = useRef(draft)
   const currentDraftRef = useRef(draft)
@@ -335,11 +345,25 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
     if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus()
     setConfirmCloseDrawer(false)
   }
+  const dismissOverwriteConfirm = () => {
+    if (overwritingRef.current) return
+    const savedFocus = overwriteReturnFocusRef.current
+    overwriteReturnFocusRef.current = null
+    const hostDialog = root.current?.closest('dialog')
+    const drawerRoot = hostDialog?.querySelector('.omnimux-post-creation-drawer')
+      || (typeof document !== 'undefined' ? document.querySelector('.omnimux-post-creation-drawer') : null)
+    const focusTarget = savedFocus && savedFocus.isConnected && !savedFocus.disabled && drawerRoot?.contains(savedFocus)
+      ? savedFocus
+      : drawerRoot?.querySelector('button:not([disabled]), textarea:not([disabled]), input:not([disabled])')
+    setPendingOverwrite(null)
+    if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus()
+  }
   const requestCloseDrawer = () => {
-    if (savingRef.current) return
+    if (savingRef.current || overwritingRef.current) return
     if (draftDirty) {
-      discardReturnFocusRef.current = typeof document !== 'undefined' && document.activeElement instanceof HTMLElement && document.activeElement !== document.body
-        ? document.activeElement
+      const activeEl = typeof document !== 'undefined' ? document.activeElement : null
+      discardReturnFocusRef.current = activeEl && activeEl !== document.body && typeof activeEl.focus === 'function'
+        ? activeEl
         : null
       setConfirmCloseDrawer(true)
     } else {
@@ -357,12 +381,15 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
     setDraftError('')
     setSaved(false)
     setConfirmCloseDrawer(false)
+    setPendingOverwrite(null)
+    setOverwriting(false)
+    overwritingRef.current = false
   }, [postIdentity])
   useEffect(() => {
     if (!image && !drawer) return
     const cancel = (event) => {
-      if (event.key === 'Tab' && confirmCloseDrawer) {
-        const dialogNode = discardDialogRef.current
+      if (event.key === 'Tab' && (pendingOverwrite || confirmCloseDrawer)) {
+        const dialogNode = pendingOverwrite ? overwriteDialogRef.current : discardDialogRef.current
         const btns = dialogNode ? [...dialogNode.querySelectorAll('button:not([disabled])')] : []
         if (btns.length > 0) {
           event.preventDefault()
@@ -386,16 +413,17 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
       event.preventDefault()
       event.stopImmediatePropagation()
       if (image) setImage(null)
+      else if (pendingOverwrite) dismissOverwriteConfirm()
       else if (confirmCloseDrawer) dismissDiscardConfirm()
       else requestCloseDrawer()
     }
     window.addEventListener('keydown', cancel, true)
     return () => window.removeEventListener('keydown', cancel, true)
-  }, [image, drawer, draftDirty, confirmCloseDrawer])
+  }, [image, drawer, draftDirty, confirmCloseDrawer, pendingOverwrite])
   const container = () => root.current?.closest('dialog') || root.current?.closest('.omnimux-inspiration-modal-container') || (typeof document !== 'undefined' ? document.body : root.current)
-  const changeDraft = (next) => { if (savingRef.current) return; setDraft(current => reconcileCreationDraft(item, current, next)); setDraftDirty(true); setSaved(false); setDraftError('') }
+  const changeDraft = (next) => { if (savingRef.current || overwritingRef.current) return; setDraft(current => reconcileCreationDraft(item, current, next)); setDraftDirty(true); setSaved(false); setDraftError('') }
   const toggleReference = (reference) => {
-    if (savingRef.current) return
+    if (savingRef.current || overwritingRef.current) return
     const exists = hasReference(reference)
     const next = exists ? selected.filter(entry => refKey(entry) !== refKey(reference)) : [...selected, reference]
     const clips = (draft.clips || []).filter(clip => next.some(entry => entry.kind === 'media' && entry.media_index === clip.media_index))
@@ -595,12 +623,16 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
   }, [draft, draftDirty])
   const clipError = (draft.clips || []).some(clip => clip.start_seconds === '' || clip.end_seconds === '' || !Number.isFinite(Number(clip.start_seconds)) || !Number.isFinite(Number(clip.end_seconds)) || Number(clip.start_seconds) < 0 || Number(clip.end_seconds) <= Number(clip.start_seconds) || (dimensions[clip.media_index]?.duration && Number(clip.end_seconds) > dimensions[clip.media_index].duration))
   const save = async (prepare = false) => {
-    if (savingRef.current || !selected.length) return
+    if (savingRef.current || overwritingRef.current || !selected.length) return
     if (clipError) { setDraftError(copy('clipInvalid')); return }
     if (manualStale) { setDraftError(copy('manualChanged')); return }
     const originItem = currentItemRef.current
     const validation = validateCreationDraft(originItem, currentDraftRef.current)
     if (!validation.ok) { setDraftError(validation.error); return }
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null
+    const triggerEl = activeEl && activeEl !== document.body && typeof activeEl.focus === 'function'
+      ? activeEl
+      : null
     savingRef.current = true
     setSavingAction(prepare ? 'chat' : 'draft'); setDraftError('')
     let promotedRow = null
@@ -657,8 +689,18 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
       if (prepare) {
         const reference = persisted?.creation_reference
         if (!reference) { setDraftError(copy('prepareFailed')); return }
-        const result = await onReplicate?.({ ...persisted, creation_reference: reference })
+        const preparedRow = { ...persisted, creation_reference: reference }
+        const result = await onReplicate?.(preparedRow, { handleDraftProtected: true })
         if (isStale(originItem)) return
+        if (result?.draftProtected === true) {
+          const hostDialog = root.current?.closest('dialog')
+          const drawerRoot = hostDialog?.querySelector('.omnimux-post-creation-drawer')
+            || (typeof document !== 'undefined' ? document.querySelector('.omnimux-post-creation-drawer') : null)
+          const fallbackBtn = drawerRoot?.querySelector('.omnimux-post-draft-actions button:last-of-type')
+          overwriteReturnFocusRef.current = (triggerEl && drawerRoot?.contains(triggerEl) ? triggerEl : null) || fallbackBtn || null
+          setPendingOverwrite({ row: preparedRow, originItem })
+          return
+        }
         if (result?.ok !== true) { setDraftError(result?.error || copy('prepareFailed')); return }
         setDrawer(false)
         onClose?.()
@@ -672,6 +714,33 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
         setDraftError(error.message || copy('saveFailed'))
       }
     } finally { savingRef.current = false; if (mountedRef.current) setSavingAction('') }
+  }
+  const confirmOverwriteDraft = async () => {
+    if (!pendingOverwrite || overwritingRef.current) return
+    const { row: preparedRow, originItem } = pendingOverwrite
+    overwritingRef.current = true
+    setOverwriting(true)
+    setDraftError('')
+    try {
+      const result = await onReplicate?.(preparedRow, { overwrite: true })
+      if (isStale(originItem)) return
+      setPendingOverwrite(null)
+      if (result?.ok !== true) {
+        setDraftError(result?.error || copy('prepareFailed'))
+        return
+      }
+      setDrawer(false)
+      onClose?.()
+    } catch (error) {
+      console.warn('[omnimux-inspiration] draft overwrite failed:', error)
+      if (!isStale(originItem)) {
+        setPendingOverwrite(null)
+        setDraftError(error?.message || copy('prepareFailed'))
+      }
+    } finally {
+      overwritingRef.current = false
+      if (mountedRef.current) setOverwriting(false)
+    }
   }
 
   const isSidebar = mode === 'sidebar'
@@ -804,6 +873,33 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
         <p className="omnimux-post-help">{copy('noAutoSend')}</p>
       </div>
     </Drawer>
+    {pendingOverwrite ? createPortalSafe(
+      <div
+        className="omnimux-post-discard-backdrop"
+        role="presentation"
+        onClick={(event) => {
+          if (event.target === event.currentTarget && !overwritingRef.current) dismissOverwriteConfirm()
+        }}
+      >
+        <div
+          ref={overwriteDialogRef}
+          className="omnimux-post-discard-dialog"
+          role="alertdialog"
+          aria-modal="true"
+          data-dialog="draft-overwrite"
+          aria-labelledby="omnimux-post-overwrite-title"
+          aria-describedby="omnimux-post-overwrite-desc"
+        >
+          <h3 id="omnimux-post-overwrite-title" className="omnimux-post-discard-title">{t('post.draftOverwriteTitle')}</h3>
+          <p id="omnimux-post-overwrite-desc" className="omnimux-post-discard-message">{t('post.draftOverwriteMessage')}</p>
+          <div className="omnimux-post-discard-actions">
+            <Button ref={cancelOverwriteRef} variant="outline" disabled={overwriting} onClick={dismissOverwriteConfirm}>{t('post.draftOverwriteCancel')}</Button>
+            <Button variant="danger" loading={overwriting} disabled={overwriting} onClick={confirmOverwriteDraft}>{overwriting ? t('post.draftOverwriting') : t('post.draftOverwriteConfirm')}</Button>
+          </div>
+        </div>
+      </div>,
+      container,
+    ) : null}
     {confirmCloseDrawer ? createPortalSafe(
       <div
         className="omnimux-post-discard-backdrop"

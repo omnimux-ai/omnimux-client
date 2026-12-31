@@ -54,6 +54,8 @@ export interface DesktopPreferences {
   updateMode: DesktopUpdateMode
   /** Days to wait before offering a non-mandatory release (`0` by default); stored apart, see desktop-preferences.ts. */
   updateDelayDays: number
+  /** De-identified usage and North Star automation funnel analytics (`true` by default); stored apart, see desktop-preferences.ts. */
+  usageAnalytics: boolean
 }
 
 export const DEFAULT_PREFERENCES: Readonly<DesktopPreferences> = Object.freeze({
@@ -61,7 +63,7 @@ export const DEFAULT_PREFERENCES: Readonly<DesktopPreferences> = Object.freeze({
   browserAccess: false, networkExposure: 'loopback', port: defaultDesktopWebPort(), lanPort: 0, logLevel: 'info', developerLogging: false,
   sidebarFooterCompat: true, sidebarFooterBalanced: true, notifications: true, turnCompleted: true, turnFailed: true, jobCompleted: false, jobFailed: false,
   scheduleCompleted: true, scheduleFailed: true, hostStartupTimeout: DEFAULT_HOST_STARTUP_TIMEOUT, appIcon: 'default', updateChannel: 'stable',
-  updateMode: 'notify', updateDelayDays: 0,
+  updateMode: 'notify', updateDelayDays: 0, usageAnalytics: true,
 })
 
 /** Fixed startup defaults matching Beta's disposable Safe Mode settings. */
@@ -69,7 +71,7 @@ export const SAFE_MODE_PREFERENCES: Readonly<DesktopPreferences> = Object.freeze
   ...DEFAULT_PREFERENCES, macosMaterial: 'off', windowsMaterial: 'off', linuxMaterial: 'off',
   browserAccess: false, networkExposure: 'loopback', port: 0, lanPort: 0, logLevel: 'info', developerLogging: false,
   sidebarFooterCompat: true, sidebarFooterBalanced: true, notifications: false, turnCompleted: false, turnFailed: false, jobCompleted: false, jobFailed: false,
-  scheduleCompleted: false, scheduleFailed: false, hostStartupTimeout: DEFAULT_HOST_STARTUP_TIMEOUT, updateMode: 'off', updateDelayDays: 0,
+  scheduleCompleted: false, scheduleFailed: false, hostStartupTimeout: DEFAULT_HOST_STARTUP_TIMEOUT, updateMode: 'off', updateDelayDays: 0, usageAnalytics: false,
 })
 
 /** A failure report being written, saved to `file`, or not written. */

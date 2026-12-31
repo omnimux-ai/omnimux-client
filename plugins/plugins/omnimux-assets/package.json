@@ -1,6 +1,6 @@
 {
   "name": "omnimux-assets",
-  "version": "0.2.10",
+  "version": "0.2.12",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/omnimux-ai/omnimux-client.git",
@@ -18,6 +18,7 @@
     "src",
     "lib/client.js",
     "lib/client.stage.js",
+    "lib/client.quick-prompts.js",
     "lib/host-kit.js",
     "cloud-catalog",
     "scripts/build-client.mjs",
@@ -33,7 +34,7 @@
     "build": "node scripts/build-client.mjs",
     "build:cloud-catalog": "node scripts/build-cloud-assets-catalog.mjs",
     "prepare": "npm run build",
-    "test": "node --test $(ls src/*.test.js | grep -v cloud-catalog-build.test.js) src/asset-hub/*.test.js src/client/*.test.js tests/e2e/*.spec.js",
+    "test": "node --test $(ls src/*.test.js | grep -v cloud-catalog-build.test.js) src/asset-hub/*.test.js src/quick-prompts/*.test.js src/client/*.test.js tests/e2e/*.spec.js",
     "prepublishOnly": "node ../../scripts/verify-publish-source.mjs ."
   },
   "dsh": {
@@ -57,7 +58,7 @@
     "@codemirror/state": "^6.7.1",
     "@codemirror/view": "^6.43.9",
     "@lezer/highlight": "^1.2.3",
-    "dsh-ui-kit": "^0.1.6",
+    "dsh-ui-kit": "^0.1.7",
     "omnimux-products": "^0.1.2"
   },
   "peerDependencies": {

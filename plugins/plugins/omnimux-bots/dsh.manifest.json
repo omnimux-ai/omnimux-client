@@ -122,6 +122,27 @@
         "requiresAuth": true
       },
       {
+        "name": "omnimux_bot_workspace_skills",
+        "summary": "枚举工作区技能或查看指定 Bot 已绑定的生效技能与断链、循环、无效元数据诊断",
+        "category": "bot",
+        "isWriteOperation": false,
+        "requiresAuth": true
+      },
+      {
+        "name": "omnimux_bot_env",
+        "summary": "列出、查看、校验或（仅主 Bot）保存与删除共享非敏感运行环境配置和声明式探针",
+        "category": "bot",
+        "isWriteOperation": true,
+        "requiresAuth": true
+      },
+      {
+        "name": "omnimux_bot_team",
+        "summary": "仅主 Bot 可用原子创建完整团队，支持查看三态就绪度（已创建、环境就绪、流程验证）与记录验证证据",
+        "category": "bot",
+        "isWriteOperation": true,
+        "requiresAuth": true
+      },
+      {
         "name": "omnimux_bot_group_create",
         "summary": "仅主 Bot 可用：新建 2 至 12 名非隐私成员的群聊并设置管理员、回复策略与目录",
         "category": "bot",
@@ -179,7 +200,7 @@
       },
       {
         "name": "omnimux_bot_group_goal",
-        "summary": "查看或推进群聊分阶段目标生命周期（起草、启动、修订、指派、验收、返工与完成等）",
+        "summary": "查看或自报群聊分阶段目标任务（含交付物与阻塞项），并供主 Bot 与群管理员推进目标生命周期",
         "category": "bot",
         "isWriteOperation": true,
         "requiresAuth": true
@@ -210,6 +231,13 @@
         "summary": "将本地 CLI 智能体的待审批命令或写入请求桥接至用户审批卡片并返回允许或拒绝决议",
         "category": "bot",
         "isWriteOperation": true,
+        "requiresAuth": true
+      },
+      {
+        "name": "omnimux_bot_workspace_search",
+        "summary": "在受控工作区内异步检索文件路径或正文，覆盖 .agents/.venv/.dsh 等隐藏目录与有效符号链接并拦截受保护目录",
+        "category": "bot",
+        "isWriteOperation": false,
         "requiresAuth": true
       }
     ],

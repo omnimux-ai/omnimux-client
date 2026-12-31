@@ -1,7 +1,7 @@
 {
   "id": "omnimux-inspiration",
   "name": "omnimux-inspiration",
-  "version": "0.1.9",
+  "version": "0.1.11",
   "tier": "tier-1-app",
   "entrypoint": "src/index.js",
   "status": "active",
@@ -66,6 +66,7 @@
     ],
     "seamsProvided": [],
     "seamsConsumed": [
+      "assetTrash",
       "reader",
       "headlessSkill",
       "hubEvents",

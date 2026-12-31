@@ -14,7 +14,11 @@ import {
   type DownstreamGraphNode,
   type DownstreamNodePatch,
 } from './videoToolDownstreamPlanner.ts';
-import type { CleanRegionBox, SubtitleRemoveMode } from '../../../workflow/videoCleanRegion/schema.ts';
+import type {
+  CleanRegionBox,
+  SubtitleCleanMethod,
+  SubtitleRemoveMode,
+} from '../../../workflow/videoCleanRegion/schema.ts';
 
 export const VIDEO_REMOVE_SUBTITLE_ORIGIN = 'video_remove_subtitle';
 
@@ -29,6 +33,7 @@ export interface VideoCleanRegionOutputData {
   sizeBytes?: number;
   mimeType?: string;
   mode: SubtitleRemoveMode;
+  method?: SubtitleCleanMethod;
   regionCount: number;
   keepAudio: boolean;
   title?: string;
@@ -40,6 +45,7 @@ export interface PlanVideoCleanRegionProvisioningInput {
   videoNodeWidth: number;
   parentGroupId?: string;
   mode: SubtitleRemoveMode;
+  method?: SubtitleCleanMethod;
   regions?: CleanRegionBox[];
   keepAudio: boolean;
   label?: string;
@@ -142,6 +148,7 @@ export function planVideoCleanRegionProvisioning(
               ...(input.sourceVideoPath ? { sourceVideoPath: input.sourceVideoPath } : {}),
               ...(input.sourceDurationSeconds !== undefined ? { duration: input.sourceDurationSeconds } : {}),
               subtitleRemoveMode: input.mode,
+              ...(input.method ? { subtitleRemoveMethod: input.method } : {}),
               ...(input.regions ? { subtitleRemoveRegions: input.regions } : { subtitleRemoveRegions: undefined }),
               subtitleRemoveKeepAudio: input.keepAudio,
             },
@@ -190,6 +197,7 @@ export function planVideoCleanRegionProvisioning(
       ...(input.sourceVideoPath ? { sourceVideoPath: input.sourceVideoPath } : {}),
       ...(input.sourceDurationSeconds !== undefined ? { duration: input.sourceDurationSeconds } : {}),
       subtitleRemoveMode: input.mode,
+      ...(input.method ? { subtitleRemoveMethod: input.method } : {}),
       ...(input.regions ? { subtitleRemoveRegions: input.regions } : {}),
       subtitleRemoveKeepAudio: input.keepAudio,
       params: {},
@@ -263,6 +271,7 @@ export function planVideoCleanRegionSettlement(
           probeStatus: undefined,
           ...(input.durationSeconds !== undefined ? { duration: input.durationSeconds } : {}),
           subtitleRemoveMode: r.mode,
+          ...(r.method ? { subtitleRemoveMethod: r.method } : {}),
           subtitleRemoveKeepAudio: r.keepAudio,
           ...(rel
             ? {

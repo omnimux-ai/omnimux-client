@@ -25,9 +25,12 @@ import {
   computeGridSliceRects,
   planGridSplitDownstream,
 } from '../../../../shared/imageTools/gridSplitPlanner.ts';
+import type { ResolvedImageUpscaleModel } from '../../../../shared/imageTools/imageUpscaleContract.ts';
+import { planImageUpscaleNode } from '../../../../shared/imageTools/planImageUpscaleDownstream.ts';
 import { normalizedCropToPixels, type CropRect } from '../../../../shared/imageTools/cropMath.ts';
 import type { AnnotationItem } from '../../../../shared/imageTools/annotateModel.ts';
 import type { ImageWatermarkBox, ImageWatermarkMethod } from '../../../../shared/imageTools/imageWatermarkContract.ts';
+import type { PresetNodeMeta } from '../../../../shared/imageTools/presetWorkflows.ts';
 import {
   compositeAnnotationsToBlob,
   cropImageToBlob,
@@ -216,7 +219,11 @@ export function spawnCloudImageEditNode(input: {
   prompt: string;
   label: string;
   aspectRatio?: string;
+  preferredAspectRatio?: string;
   resolution?: string;
+  nodeWidth?: number;
+  nodeHeight?: number;
+  presetMeta?: PresetNodeMeta;
   origin: string;
   autoRun: boolean;
   onError?: (message: string) => void;
@@ -226,14 +233,20 @@ export function spawnCloudImageEditNode(input: {
   if (!source) return null;
 
   const sourceWidth = Number((source.data as Record<string, unknown> | undefined)?.nodeWidth) || IMAGE_TOOL_DEFAULT_WIDTH;
+  const targetWidth = typeof input.nodeWidth === 'number' && Number.isFinite(input.nodeWidth) && input.nodeWidth > 0
+    ? Math.round(input.nodeWidth)
+    : IMAGE_TOOL_DEFAULT_WIDTH;
+  const targetHeight = typeof input.nodeHeight === 'number' && Number.isFinite(input.nodeHeight) && input.nodeHeight > 0
+    ? Math.round(input.nodeHeight)
+    : IMAGE_TOOL_DEFAULT_WIDTH;
   const targetNodeId = `node_imgedit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const position = findNextDownstreamSlot({
     sourceNodeId: input.sourceNodeId,
     sourcePosition: source.position ?? { x: 0, y: 0 },
     sourceNodeWidth: sourceWidth,
     parentGroupId: source.parentId,
-    estimatedHeight: IMAGE_TOOL_DEFAULT_WIDTH,
-    nodeWidth: IMAGE_TOOL_DEFAULT_WIDTH,
+    estimatedHeight: targetHeight,
+    nodeWidth: targetWidth,
     currentNodes: store.nodes as unknown as ImageToolGraphNode[],
   });
 
@@ -260,8 +273,10 @@ export function spawnCloudImageEditNode(input: {
       status: 'empty',
       origin: input.origin,
       sourceImageNodeId: input.sourceNodeId,
-      nodeWidth: IMAGE_TOOL_DEFAULT_WIDTH,
-      nodeHeight: IMAGE_TOOL_DEFAULT_WIDTH,
+      nodeWidth: targetWidth,
+      nodeHeight: targetHeight,
+      ...(input.preferredAspectRatio ? { preferredAspectRatio: input.preferredAspectRatio } : {}),
+      ...(input.presetMeta ? { presetMeta: input.presetMeta } : {}),
       params,
     },
   };
@@ -316,6 +331,14 @@ export async function runLocalGridSplitTool(input: {
   baseLabel: string;
   rows: number;
   cols: number;
+  selectedIndices?: readonly number[];
+  createGroup?: boolean;
+  groupTitle?: string;
+  upscale?: {
+    model: ResolvedImageUpscaleModel;
+    validatedParams: Readonly<Record<string, string>>;
+    labelSuffix: string;
+  };
   getCurrentWorkspaceId?: () => string | null;
   onError: (message: string) => void;
 }): Promise<string[]> {
@@ -335,6 +358,9 @@ export async function runLocalGridSplitTool(input: {
     sourceNodeWidth: sourceWidth,
     parentGroupId: source.parentId,
     baseLabel: input.baseLabel,
+    groupTitle: input.groupTitle,
+    createGroup: input.createGroup,
+    selectedIndices: input.selectedIndices,
     imageWidth: Math.max(input.cols, Math.round(estimatedWidth)),
     imageHeight: Math.max(input.rows, Math.round(estimatedHeight)),
     rows: input.rows,
@@ -343,6 +369,7 @@ export async function runLocalGridSplitTool(input: {
     workspaceId: input.workspaceId,
     currentNodes: store.nodes as unknown as ImageToolGraphNode[],
   });
+  if (plan.tiles.length === 0) return [];
 
   // Provision placeholder task cards immediately before asynchronous slicing begins.
   store.applyCanvasInputMutation(
@@ -443,6 +470,48 @@ export async function runLocalGridSplitTool(input: {
         });
         useCanvasStore.getState().applyCanvasInputMutation({ nodePatches: patches as never[] });
         succeededIds.push(tile.nodeId);
+        if (input.upscale) {
+          try {
+            const liveStore = useCanvasStore.getState();
+            const tileNode = liveStore.nodes.find((n) => n.id === tile.nodeId);
+            if (tileNode) {
+              const tilePos = tileNode.position ?? { x: 0, y: 0 };
+              const upPlan = planImageUpscaleNode({
+                sourceImageNodeId: tile.nodeId,
+                sourcePosition: tilePos,
+                sourceNodeWidth: plan.tileWidth,
+                parentGroupId: tileNode.parentId,
+                label: `${tile.label} ${input.upscale.labelSuffix}`,
+                model: input.upscale.model,
+                validatedParams: input.upscale.validatedParams,
+                aspectWidth: item.width,
+                aspectHeight: item.height,
+                currentNodes: liveStore.nodes as unknown as ImageToolGraphNode[],
+              });
+              const upNodes = upPlan.addNodes.map((n) => ({
+                ...n,
+                selected: false,
+                data: { ...(n.data ?? {}), __workspaceId: input.workspaceId },
+              }));
+              const upGroupPatches = computeGroupExpansionPatches(
+                liveStore.nodes,
+                tileNode.parentId,
+                upNodes,
+              );
+              const upApplied = liveStore.applyCanvasInputMutation({
+                addNodes: upNodes as never[],
+                addEdges: upPlan.addEdges as never[],
+                nodePatches: upGroupPatches as never[],
+              });
+              if (upApplied.status !== 'allowed') {
+                input.onError('Upscale node creation skipped');
+              }
+            }
+          } catch (upErr) {
+            const upMsg = upErr instanceof Error && upErr.message ? upErr.message : 'Upscale node creation failed';
+            input.onError(upMsg);
+          }
+        }
       } catch (error) {
         if (controller.signal.aborted || isAbortError(error) || !isImageTaskTargetLive(input.workspaceId, tile.nodeId, input.getCurrentWorkspaceId)) {
           continue;

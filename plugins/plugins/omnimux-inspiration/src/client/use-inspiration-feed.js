@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toContentPlatformId } from 'dsh-ui-kit/social-platforms'
+import { resolveInitialTabId } from 'dsh-ui-kit/tab-order'
 import { getLocalInspiration, invalidateInspirationCache, whenAuthReady } from './api.js'
 import { CONTENT_LANDING_TABS, LANDED_PIN_MS, tabAfterContentImport, withLandedItem } from './import-landing.js'
 import { createImportPoller } from './import-poller.js'
@@ -40,11 +41,19 @@ export {
 function useReplicateToChat() {
   const [replicateBusy, setReplicateBusy] = useState(null)
   const [ctaStatus, setCtaStatus] = useState(null)
+  const [pendingOverwrite, setPendingOverwrite] = useState(null)
+  const [overwriting, setOverwriting] = useState(false)
   const ctaStatusTimer = useRef(null)
   const replicateBusyRef = useRef(null)
+  const pendingOverwriteRef = useRef(null)
+  const overwritingRef = useRef(false)
+  const mountedRef = useRef(true)
+  pendingOverwriteRef.current = pendingOverwrite
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
       if (ctaStatusTimer.current) clearTimeout(ctaStatusTimer.current)
     }
   }, [])
@@ -57,32 +66,82 @@ function useReplicateToChat() {
     }
   }, [])
 
-  const handleReplicate = useCallback((row) => {
+  const handleReplicate = useCallback((row, options = {}) => {
     if (replicateBusyRef.current) return Promise.resolve({ ok: false, error: 'busy' })
     const ticket = row.id
+    const overwrite = options?.overwrite === true
+    const callerHandlesConflict = options?.handleDraftProtected === true
     replicateBusyRef.current = ticket
     setReplicateBusy(ticket)
 
     const onStatus = createReplicateStatusHandler(flashCtaStatus, setCtaStatus)
-    const execOpts = { onStatus }
-    return oneClickReplicate(row, execOpts).finally(() => {
+    const execOpts = {
+      onStatus,
+      ...(overwrite ? { overwrite: true } : { handleDraftProtected: true }),
+    }
+    return oneClickReplicate(row, execOpts).then((result) => {
+      if (result?.draftProtected === true && !callerHandlesConflict && !overwrite && mountedRef.current) {
+        setPendingOverwrite({ kind: 'replicate', row })
+      }
+      return result
+    }).finally(() => {
       resetReplicateBusy(replicateBusyRef, setReplicateBusy, ticket)
     })
   }, [flashCtaStatus])
 
-  const handleSaveRecipe = useCallback((row) => {
+  const handleSaveRecipe = useCallback((row, options = {}) => {
     if (replicateBusyRef.current) return Promise.resolve({ ok: false, error: 'busy' })
     const ticket = row.id
+    const overwrite = options?.overwrite === true
     replicateBusyRef.current = ticket
     setReplicateBusy(ticket)
 
     const onStatus = withoutReplicatingStatus(createReplicateStatusHandler(flashCtaStatus, setCtaStatus))
-    return saveRecipeToChat(row, { onStatus }).finally(() => {
+    return saveRecipeToChat(row, {
+      onStatus,
+      ...(overwrite ? { overwrite: true } : { handleDraftProtected: true }),
+    }).then((result) => {
+      if (result?.draftProtected === true && !overwrite && mountedRef.current) {
+        setPendingOverwrite({ kind: 'recipe', row })
+      }
+      return result
+    }).finally(() => {
       resetReplicateBusy(replicateBusyRef, setReplicateBusy, ticket)
     })
   }, [flashCtaStatus])
 
-  return { replicateBusy, ctaStatus, handleReplicate, handleSaveRecipe }
+  const cancelOverwrite = useCallback(() => {
+    if (overwritingRef.current) return
+    setPendingOverwrite(null)
+  }, [])
+
+  const confirmOverwrite = useCallback(async () => {
+    const pending = pendingOverwriteRef.current
+    if (!pending || overwritingRef.current) return
+    overwritingRef.current = true
+    setOverwriting(true)
+    try {
+      const action = pending.kind === 'recipe' ? handleSaveRecipe : handleReplicate
+      await action(pending.row, { overwrite: true })
+    } finally {
+      overwritingRef.current = false
+      if (mountedRef.current) {
+        setOverwriting(false)
+        setPendingOverwrite(null)
+      }
+    }
+  }, [handleReplicate, handleSaveRecipe])
+
+  return {
+    replicateBusy,
+    ctaStatus,
+    handleReplicate,
+    handleSaveRecipe,
+    pendingOverwrite,
+    overwriting,
+    confirmOverwrite,
+    cancelOverwrite,
+  }
 }
 
 function useFeedSelection(options) {
@@ -204,9 +263,12 @@ export function resolveDateRange(dateKey, nowMs = Date.now()) {
  * stops issuing requests for it and leaves every other branch untouched.
  */
 export const INSPIRATION_TABS = ['public', 'local', 'rivals']
+export const INSPIRATION_TAB_ORDER_STORAGE_KEY = 'omnimux-inspiration:tab-order'
 
 function useInspirationFilters() {
-  const [tab, setTabState] = useState('public')
+  const [tab, setTabState] = useState(() =>
+    resolveInitialTabId(INSPIRATION_TAB_ORDER_STORAGE_KEY, INSPIRATION_TABS, 'public'),
+  )
   const [q, setQ] = useState('')
   const [platform, setPlatform] = useState('')
   const [type, setType] = useState('')

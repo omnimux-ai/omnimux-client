@@ -8,8 +8,15 @@ import {
 } from './picker-model.js'
 
 describe('picker-model categories', () => {
-  it('keeps the six asset categories', () => {
-    assert.deepEqual([...ASSET_CATEGORIES], ['character', 'scene', 'style', 'prop', 'knowledge', 'custom'])
+  it('lists all 12 cloud-aligned asset categories plus knowledge (提示词)', () => {
+    assert.deepEqual(
+      [...ASSET_CATEGORIES],
+      [
+        'character', 'scene', 'prop', 'material', 'style', 'audio',
+        'costume', 'pose', 'accessory', 'furniture', 'animal', 'lighting',
+        'knowledge',
+      ],
+    )
   })
 })
 

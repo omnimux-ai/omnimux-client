@@ -14,6 +14,7 @@ import {
   type VideoSceneSplitSegment,
 } from '../../../shared/videoTools/videoSceneSplitContract.ts';
 import {
+  isDerivedTargetStillActive,
   isDerivedTaskActive,
   registerDerivedTask,
   releaseDerivedTask,
@@ -21,6 +22,7 @@ import {
 import {
   VIDEO_SCENE_SPLIT_ORIGIN,
   planVideoSceneSplitBatchSettlement,
+  planVideoSceneSplitDraft,
   planVideoSceneSplitProvisioning,
   type SceneSplitSavedSegment,
 } from '../utils/planVideoSceneSplitDownstream.ts';
@@ -40,10 +42,25 @@ export interface UseVideoSceneSplitActionInput {
   aspectWidth?: number;
   aspectHeight?: number;
   getWorkspaceId: () => string | null;
+  getLiveWorkspaceId?: () => string | null;
   isTargetActive: (workspaceId: string, nodeId: string) => boolean;
   applyCanvasInputMutation: ReturnType<typeof useCanvasStore.getState>['applyCanvasInputMutation'];
   onSelectTarget: (targetNodeId: string) => void;
   t: (key: string) => string;
+}
+
+function readPositiveNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function readSceneSplitErrorKey(reason: string): string {
+  return reason === 'too_many_clips'
+    ? 'videoSceneSplit.err.tooManyClips'
+    : reason === 'source_too_long'
+      ? 'videoSceneSplit.err.sourceTooLong'
+      : reason === 'invalid_segment'
+        ? 'videoSceneSplit.err.invalidSegment'
+        : 'videoSceneSplit.err.emptySelection';
 }
 
 export function useVideoSceneSplitAction(input: UseVideoSceneSplitActionInput) {
@@ -62,11 +79,271 @@ export function useVideoSceneSplitAction(input: UseVideoSceneSplitActionInput) {
     aspectWidth,
     aspectHeight,
     getWorkspaceId,
+    getLiveWorkspaceId,
     isTargetActive,
     applyCanvasInputMutation,
     onSelectTarget,
     t,
   } = input;
+
+  const spawnSceneSplitDraft = useCallback((): boolean => {
+    const workspaceId = getWorkspaceId() ?? '';
+    if (!workspaceId) {
+      toast.error(t('videoSceneSplit.noWorkspace'));
+      return false;
+    }
+    const store = useCanvasStore.getState();
+    const sourceNode = store.nodes.find((n) => n.id === nodeId);
+    if (!sourceNode) {
+      toast.error(t('videoSceneSplit.noVideo'));
+      return false;
+    }
+    const sourceData = sourceNode.data as Record<string, unknown> | undefined;
+    const localVideoPath =
+      pickLocalVideoPath(sourceData)
+      || pickLocalVideoPath({ realPath, relativePath, mediaUrl, previewUrl });
+    if (!localVideoPath) {
+      toast.error(t('videoSceneSplit.noVideo'));
+      return false;
+    }
+    const baseLabel =
+      (typeof sourceData?.label === 'string' && sourceData.label.trim())
+      || (typeof label === 'string' && label.trim())
+      || undefined;
+    const liveDuration = readPositiveNumber(sourceData?.duration) ?? readPositiveNumber(sourceDurationSeconds);
+    const liveDims = (sourceData?.dimensions && typeof sourceData.dimensions === 'object')
+      ? (sourceData.dimensions as { width?: unknown; height?: unknown })
+      : undefined;
+    const liveWidth = readPositiveNumber(liveDims?.width) ?? readPositiveNumber(aspectWidth);
+    const liveHeight = readPositiveNumber(liveDims?.height) ?? readPositiveNumber(aspectHeight);
+    const draftLabel = baseLabel ? `${baseLabel} ${t('videoSceneSplit.title')}` : t('videoSceneSplit.title');
+    const provision = planVideoSceneSplitDraft({
+      videoNodeId: nodeId,
+      videoPosition: sourceNode.position ?? { x: 0, y: 0 },
+      videoNodeWidth: readPositiveNumber(sourceData?.nodeWidth) ?? nodeWidth,
+      parentGroupId: sourceNode.parentId,
+      workspaceId,
+      label: draftLabel,
+      sourceBaseLabel: baseLabel,
+      sourceVideoPath: localVideoPath,
+      sourceDurationSeconds: liveDuration,
+      aspectWidth: liveWidth,
+      aspectHeight: liveHeight,
+      currentNodes: store.nodes as any,
+    });
+    const targetId = provision.targetNodeIds[0];
+    if (provision.mode !== 'create' || !targetId) return false;
+
+    const applied = applyCanvasInputMutation(
+      {
+        addNodes: provision.addNodes as any,
+        addEdges: provision.addEdges as any,
+        ...(provision.nodePatches.length ? { nodePatches: provision.nodePatches as any } : {}),
+      },
+      { undoStep: true },
+    );
+    if (applied && applied.status !== 'allowed') {
+      toast.error(t('videoSceneSplit.toast.failed'));
+      return false;
+    }
+    onSelectTarget(targetId);
+    return true;
+  }, [
+    applyCanvasInputMutation,
+    aspectHeight,
+    aspectWidth,
+    getWorkspaceId,
+    label,
+    mediaUrl,
+    nodeId,
+    nodeWidth,
+    onSelectTarget,
+    previewUrl,
+    realPath,
+    relativePath,
+    sourceDurationSeconds,
+    t,
+  ]);
+
+  const executeSceneSplitFromDraft = useCallback(async (): Promise<boolean> => {
+    const workspaceId = getWorkspaceId() ?? '';
+    if (!workspaceId) {
+      toast.error(t('videoSceneSplit.noWorkspace'));
+      return false;
+    }
+    const store = useCanvasStore.getState();
+    const draftNode = store.nodes.find((n) => n.id === nodeId);
+    const draftData = draftNode?.data as Record<string, unknown> | undefined;
+    if (!draftNode || !draftData) return false;
+
+    const resolvedSourceId =
+      (typeof draftData.sourceVideoNodeId === 'string' && draftData.sourceVideoNodeId)
+      || sourceVideoNodeId
+      || store.edges.find((e) => e.target === nodeId)?.source
+      || '';
+    const sourceNode = resolvedSourceId ? store.nodes.find((n) => n.id === resolvedSourceId) : undefined;
+    const sourceData = sourceNode?.data as Record<string, unknown> | undefined;
+    const localVideoPath =
+      pickLocalVideoPath(sourceData)
+      || pickLocalVideoPath({ realPath: typeof draftData.sourceVideoPath === 'string' ? draftData.sourceVideoPath : sourceVideoPath });
+    if (!localVideoPath) {
+      toast.error(t('videoSceneSplit.noVideo'));
+      return false;
+    }
+
+    const rawSegments = Array.isArray(draftData.sceneSplitSelectedSegments)
+      ? (draftData.sceneSplitSelectedSegments as VideoSceneSplitSegment[])
+      : [];
+    const durationLimit =
+      readPositiveNumber(draftData.sourceVideoDuration)
+      ?? readPositiveNumber(sourceData?.duration);
+    const check = validateSceneSplitSelection(rawSegments, durationLimit);
+    if (!check.ok) {
+      toast.error(t(readSceneSplitErrorKey(check.reason)));
+      return false;
+    }
+    const keepAudio = draftData.sceneSplitKeepAudio !== false;
+    const baseLabel =
+      (typeof draftData.sourceVideoLabel === 'string' && draftData.sourceVideoLabel.trim())
+      || (typeof sourceData?.label === 'string' && sourceData.label.trim())
+      || undefined;
+    const dims = (draftData.sourceVideoDimensions && typeof draftData.sourceVideoDimensions === 'object')
+      ? (draftData.sourceVideoDimensions as { width?: unknown; height?: unknown })
+      : (sourceData?.dimensions && typeof sourceData.dimensions === 'object')
+        ? (sourceData.dimensions as { width?: unknown; height?: unknown })
+        : undefined;
+    const nodesWithoutDraft = store.nodes.filter((n) => n.id !== nodeId);
+    const edgesWithoutDraft = store.edges.filter((e) => e.source !== nodeId && e.target !== nodeId);
+
+    const provision = planVideoSceneSplitProvisioning({
+      videoNodeId: sourceNode ? resolvedSourceId : '',
+      videoPosition: sourceNode?.position ?? draftNode.position ?? { x: 0, y: 0 },
+      videoNodeWidth: readPositiveNumber(sourceData?.nodeWidth) ?? nodeWidth,
+      parentGroupId: sourceNode?.parentId ?? draftNode.parentId,
+      baseLabel,
+      shotPrefix: t('videoSceneSplit.shotPrefix'),
+      runningMessage: t('videoSceneSplit.running'),
+      sourceVideoPath: localVideoPath,
+      segments: rawSegments.map((s) => ({
+        index: s.index,
+        startSeconds: s.startSeconds,
+        endSeconds: s.endSeconds,
+      })),
+      keepAudio,
+      aspectWidth: readPositiveNumber(dims?.width) ?? readPositiveNumber(aspectWidth),
+      aspectHeight: readPositiveNumber(dims?.height) ?? readPositiveNumber(aspectHeight),
+      currentNodes: nodesWithoutDraft as any,
+      currentEdges: edgesWithoutDraft as any,
+      isNodeActive: (id) => isDerivedTaskActive(VIDEO_SCENE_SPLIT_ORIGIN, id),
+    });
+    if (provision.mode !== 'create' || provision.targetNodeIds.length === 0) return false;
+
+    const targetIds = provision.targetNodeIds;
+    const addNodesWithWs = provision.addNodes.map((n) => ({
+      ...n,
+      data: { ...(n.data ?? {}), __workspaceId: workspaceId },
+    }));
+    const detachEdgeIds = store.edges.filter((e) => e.source === nodeId || e.target === nodeId).map((e) => e.id);
+    for (const id of targetIds) registerDerivedTask(VIDEO_SCENE_SPLIT_ORIGIN, id);
+    try {
+      const applied = applyCanvasInputMutation(
+        {
+          removeNodeIds: [nodeId],
+          ...(detachEdgeIds.length ? { removeEdgeIds: detachEdgeIds } : {}),
+          addNodes: addNodesWithWs as any,
+          addEdges: provision.addEdges as any,
+          ...(provision.nodePatches.length ? { nodePatches: provision.nodePatches as any } : {}),
+        },
+        { undoStep: true },
+      );
+      if (applied && applied.status !== 'allowed') {
+        toast.error(t('videoSceneSplit.toast.failed'));
+        return false;
+      }
+      onSelectTarget(targetIds[0]!);
+
+      const res = await executeVideoSceneSplit(workspaceId, {
+        nodeId: resolvedSourceId || nodeId,
+        videoPath: localVideoPath,
+        segments: rawSegments.map((s) => ({
+          index: s.index,
+          startSeconds: s.startSeconds,
+          endSeconds: s.endSeconds,
+        })),
+        keepAudio,
+      });
+
+      const isClipStillActive = (clipId: string) => isDerivedTargetStillActive({
+        workspaceId,
+        targetNodeId: clipId,
+        currentWorkspaceId: (getLiveWorkspaceId ?? getWorkspaceId)() ?? null,
+        currentNodes: useCanvasStore.getState().nodes as Array<{ id: string; data?: Record<string, unknown> }>,
+      });
+
+      if (!res.ok || !res.body?.data?.segments) {
+        const errKey = resolveSceneSplitErrorKey(res.body?.error);
+        const message = errKey ? t(errKey) : t('videoSceneSplit.toast.failed');
+        const patches = planVideoSceneSplitBatchSettlement({
+          targetNodeIds: targetIds,
+          error: message,
+          fallbackError: t('videoSceneSplit.toast.failed'),
+          isNodeStillActive: isClipStillActive,
+        });
+        if (patches.length) {
+          applyCanvasInputMutation({ nodePatches: patches as any });
+          toast.error(message);
+        }
+        return true;
+      }
+
+      const patches = planVideoSceneSplitBatchSettlement({
+        targetNodeIds: targetIds,
+        clips: res.body.data.segments,
+        fallbackError: t('videoSceneSplit.toast.failed'),
+        isNodeStillActive: isClipStillActive,
+      });
+      if (patches.length) {
+        applyCanvasInputMutation({ nodePatches: patches as any });
+        if (res.body.data.segments.length < targetIds.length) {
+          toast.error(t('videoSceneSplit.toast.failed'));
+        }
+      }
+      return true;
+    } catch {
+      const message = t('videoSceneSplit.toast.failed');
+      const isClipStillActive = (clipId: string) => isDerivedTargetStillActive({
+        workspaceId,
+        targetNodeId: clipId,
+        currentWorkspaceId: (getLiveWorkspaceId ?? getWorkspaceId)() ?? null,
+        currentNodes: useCanvasStore.getState().nodes as Array<{ id: string; data?: Record<string, unknown> }>,
+      });
+      const patches = planVideoSceneSplitBatchSettlement({
+        targetNodeIds: targetIds,
+        error: message,
+        fallbackError: message,
+        isNodeStillActive: isClipStillActive,
+      });
+      if (patches.length) {
+        applyCanvasInputMutation({ nodePatches: patches as any });
+        toast.error(message);
+      }
+      return true;
+    } finally {
+      for (const id of targetIds) releaseDerivedTask(VIDEO_SCENE_SPLIT_ORIGIN, id);
+    }
+  }, [
+    applyCanvasInputMutation,
+    aspectHeight,
+    aspectWidth,
+    getLiveWorkspaceId,
+    getWorkspaceId,
+    nodeId,
+    nodeWidth,
+    onSelectTarget,
+    sourceVideoNodeId,
+    sourceVideoPath,
+    t,
+  ]);
 
   const runSceneSplit = useCallback(async (
     selectedSegments: readonly VideoSceneSplitSegment[],
@@ -302,5 +579,8 @@ export function useVideoSceneSplitAction(input: UseVideoSceneSplitActionInput) {
     t,
   ]);
 
-  return useMemo(() => ({ runSceneSplit, retrySceneSplitShot }), [runSceneSplit, retrySceneSplitShot]);
+  return useMemo(
+    () => ({ spawnSceneSplitDraft, executeSceneSplitFromDraft, runSceneSplit, retrySceneSplitShot }),
+    [executeSceneSplitFromDraft, retrySceneSplitShot, runSceneSplit, spawnSceneSplitDraft],
+  );
 }

@@ -1,0 +1,409 @@
+{
+  "task": "viewer-slot-remove-anchor",
+  "issue": "#1626",
+  "verifiedAt": "2026-12-30T13:05:02.303Z",
+  "environment": "headless-chromium",
+  "themeSource": "fallback-exact-tokens",
+  "themeFiles": [
+    "FALLBACK_HOST_THEME_CSS"
+  ],
+  "themesTested": [
+    "dark",
+    "light"
+  ],
+  "narrowViewportTested": "390x700",
+  "screenshots": [
+    "slot-remove-qa-dark.png",
+    "slot-remove-qa-light.png",
+    "slot-remove-qa-narrow.png"
+  ],
+  "scenarios": {
+    "darkStrip": {
+      "cardCount": 2,
+      "rowRect": {
+        "left": 127,
+        "top": 52,
+        "right": 377,
+        "bottom": 128,
+        "width": 250,
+        "height": 76
+      },
+      "cardRect": {
+        "left": 133,
+        "top": 62,
+        "right": 173,
+        "bottom": 118,
+        "width": 40,
+        "height": 56
+      },
+      "btnRect": {
+        "left": 162,
+        "top": 57,
+        "right": 178,
+        "bottom": 73,
+        "width": 16,
+        "height": 16
+      },
+      "nextRect": {
+        "left": 181,
+        "top": 62,
+        "right": 221,
+        "bottom": 118,
+        "width": 40,
+        "height": 56
+      },
+      "badgeRect": null,
+      "btnStyle": {
+        "width": "16px",
+        "height": "16px",
+        "borderRadius": "50%",
+        "cornerShape": "superellipse(1)",
+        "supportsCornerShape": true,
+        "backgroundColor": "rgb(249, 250, 251)",
+        "color": "rgb(53, 54, 56)",
+        "borderColor": "rgb(35, 35, 36)",
+        "opacity": "1",
+        "pointerEvents": "auto",
+        "backdropFilter": "none",
+        "transform": "matrix(1, 0, 0, 1, 0, 0)"
+      },
+      "cardStyle": {
+        "overflow": "visible",
+        "zIndex": 20
+      },
+      "mediaStyle": {
+        "overflow": "hidden",
+        "borderRadius": "7px"
+      },
+      "addZIndex": 8,
+      "checks": {
+        "straddlesTopRight": true,
+        "horizontalOverlapPx": 11,
+        "notClippedByRow": true,
+        "noOverlapNextCard": true,
+        "badgeOverlapPx": null
+      }
+    },
+    "darkRemoveHover": {
+      "backgroundColor": "rgb(242, 90, 90)",
+      "color": "rgb(255, 255, 255)",
+      "transform": "matrix(1.06, 0, 0, 1.06, 0, 0)",
+      "btnRect": {
+        "left": 161.52,
+        "top": 56.52,
+        "right": 178.48,
+        "bottom": 73.48,
+        "width": 16.96,
+        "height": 16.96
+      }
+    },
+    "reducedMotionHoverTransform": "matrix(1, 0, 0, 1, 0, 0)",
+    "darkBadgeRest": {
+      "straddlesTopRight": true,
+      "horizontalOverlapPx": 9.8,
+      "notClippedByRow": true,
+      "noOverlapNextCard": true,
+      "badgeOverlapPx": {
+        "x": 8.8,
+        "y": 5.8
+      }
+    },
+    "darkBadgeHover": {
+      "cardCount": 2,
+      "rowRect": {
+        "left": 127,
+        "top": 185,
+        "right": 247,
+        "bottom": 261,
+        "width": 120,
+        "height": 76
+      },
+      "cardRect": {
+        "left": 133,
+        "top": 195,
+        "right": 173,
+        "bottom": 251,
+        "width": 40,
+        "height": 56
+      },
+      "btnRect": {
+        "left": 162,
+        "top": 190,
+        "right": 178,
+        "bottom": 206,
+        "width": 16,
+        "height": 16
+      },
+      "nextRect": {
+        "left": 191,
+        "top": 195,
+        "right": 231,
+        "bottom": 251,
+        "width": 40,
+        "height": 56
+      },
+      "badgeRect": {
+        "left": 137,
+        "top": 199,
+        "right": 172,
+        "bottom": 224.59,
+        "width": 35,
+        "height": 25.59
+      },
+      "btnStyle": {
+        "width": "16px",
+        "height": "16px",
+        "borderRadius": "50%",
+        "cornerShape": "superellipse(1)",
+        "supportsCornerShape": true,
+        "backgroundColor": "rgb(249, 250, 251)",
+        "color": "rgb(53, 54, 56)",
+        "borderColor": "rgb(35, 35, 36)",
+        "opacity": "1",
+        "pointerEvents": "auto",
+        "backdropFilter": "none",
+        "transform": "matrix(1, 0, 0, 1, 0, 0)"
+      },
+      "cardStyle": {
+        "overflow": "visible",
+        "zIndex": 20
+      },
+      "mediaStyle": {
+        "overflow": "hidden",
+        "borderRadius": "7px"
+      },
+      "addZIndex": null,
+      "checks": {
+        "straddlesTopRight": true,
+        "horizontalOverlapPx": 11,
+        "notClippedByRow": true,
+        "noOverlapNextCard": true,
+        "badgeOverlapPx": {
+          "x": 10,
+          "y": 7
+        }
+      }
+    },
+    "darkMax1Rest": {
+      "straddlesTopRight": true,
+      "horizontalOverlapPx": 9.8,
+      "notClippedByRow": true,
+      "noOverlapNextCard": true,
+      "badgeOverlapPx": null
+    },
+    "darkPiled": {
+      "cardCount": 3,
+      "rowRect": {
+        "left": 127,
+        "top": 318,
+        "right": 325,
+        "bottom": 394,
+        "width": 198,
+        "height": 76
+      },
+      "cardRect": {
+        "left": 181,
+        "top": 328,
+        "right": 221,
+        "bottom": 384,
+        "width": 40,
+        "height": 56
+      },
+      "btnRect": {
+        "left": 210,
+        "top": 323,
+        "right": 226,
+        "bottom": 339,
+        "width": 16,
+        "height": 16
+      },
+      "nextRect": {
+        "left": 229,
+        "top": 328,
+        "right": 269,
+        "bottom": 384,
+        "width": 40,
+        "height": 56
+      },
+      "badgeRect": null,
+      "btnStyle": {
+        "width": "16px",
+        "height": "16px",
+        "borderRadius": "50%",
+        "cornerShape": "superellipse(1)",
+        "supportsCornerShape": true,
+        "backgroundColor": "rgb(249, 250, 251)",
+        "color": "rgb(53, 54, 56)",
+        "borderColor": "rgb(35, 35, 36)",
+        "opacity": "1",
+        "pointerEvents": "auto",
+        "backdropFilter": "none",
+        "transform": "matrix(1, 0, 0, 1, 0, 0)"
+      },
+      "cardStyle": {
+        "overflow": "visible",
+        "zIndex": 20
+      },
+      "mediaStyle": {
+        "overflow": "hidden",
+        "borderRadius": "7px"
+      },
+      "addZIndex": 8,
+      "checks": {
+        "straddlesTopRight": true,
+        "horizontalOverlapPx": 11,
+        "notClippedByRow": true,
+        "noOverlapNextCard": true,
+        "badgeOverlapPx": null
+      }
+    },
+    "stripAfterClickCount": 1,
+    "stripAfterClick": {
+      "count": 1,
+      "remainingMatchesCard1": true,
+      "firstSrcDigestLen": 1143,
+      "expectedRemainingSrcDigestLen": 1143
+    },
+    "lightStrip": {
+      "cardCount": 2,
+      "rowRect": {
+        "left": 127,
+        "top": 52,
+        "right": 377,
+        "bottom": 128,
+        "width": 250,
+        "height": 76
+      },
+      "cardRect": {
+        "left": 133,
+        "top": 62,
+        "right": 173,
+        "bottom": 118,
+        "width": 40,
+        "height": 56
+      },
+      "btnRect": {
+        "left": 162,
+        "top": 57,
+        "right": 178,
+        "bottom": 73,
+        "width": 16,
+        "height": 16
+      },
+      "nextRect": {
+        "left": 181,
+        "top": 62,
+        "right": 221,
+        "bottom": 118,
+        "width": 40,
+        "height": 56
+      },
+      "badgeRect": null,
+      "btnStyle": {
+        "width": "16px",
+        "height": "16px",
+        "borderRadius": "50%",
+        "cornerShape": "superellipse(1)",
+        "supportsCornerShape": true,
+        "backgroundColor": "rgb(97, 102, 107)",
+        "color": "rgb(255, 255, 255)",
+        "borderColor": "rgb(255, 255, 255)",
+        "opacity": "1",
+        "pointerEvents": "auto",
+        "backdropFilter": "none",
+        "transform": "matrix(1, 0, 0, 1, 0, 0)"
+      },
+      "cardStyle": {
+        "overflow": "visible",
+        "zIndex": 20
+      },
+      "mediaStyle": {
+        "overflow": "hidden",
+        "borderRadius": "7px"
+      },
+      "addZIndex": 8,
+      "checks": {
+        "straddlesTopRight": true,
+        "horizontalOverlapPx": 11,
+        "notClippedByRow": true,
+        "noOverlapNextCard": true,
+        "badgeOverlapPx": null
+      }
+    },
+    "lightRemoveHover": {
+      "backgroundColor": "rgb(236, 19, 19)",
+      "color": "rgb(255, 255, 255)",
+      "transform": "matrix(1.06, 0, 0, 1.06, 0, 0)",
+      "btnRect": {
+        "left": 161.52,
+        "top": 56.52,
+        "right": 178.48,
+        "bottom": 73.48,
+        "width": 16.96,
+        "height": 16.96
+      }
+    },
+    "narrowMax1": {
+      "cardCount": 2,
+      "rowRect": {
+        "left": 27,
+        "top": 252,
+        "right": 147,
+        "bottom": 328,
+        "width": 120,
+        "height": 76
+      },
+      "cardRect": {
+        "left": 91,
+        "top": 262,
+        "right": 131,
+        "bottom": 318,
+        "width": 40,
+        "height": 56
+      },
+      "btnRect": {
+        "left": 120,
+        "top": 257,
+        "right": 136,
+        "bottom": 273,
+        "width": 16,
+        "height": 16
+      },
+      "nextRect": null,
+      "badgeRect": null,
+      "btnStyle": {
+        "width": "16px",
+        "height": "16px",
+        "borderRadius": "50%",
+        "cornerShape": "superellipse(1)",
+        "supportsCornerShape": true,
+        "backgroundColor": "rgb(249, 250, 251)",
+        "color": "rgb(53, 54, 56)",
+        "borderColor": "rgb(35, 35, 36)",
+        "opacity": "1",
+        "pointerEvents": "auto",
+        "backdropFilter": "none",
+        "transform": "matrix(1, 0, 0, 1, 0, 0)"
+      },
+      "cardStyle": {
+        "overflow": "visible",
+        "zIndex": 20
+      },
+      "mediaStyle": {
+        "overflow": "hidden",
+        "borderRadius": "7px"
+      },
+      "addZIndex": null,
+      "checks": {
+        "straddlesTopRight": true,
+        "horizontalOverlapPx": 11,
+        "notClippedByRow": true,
+        "noOverlapNextCard": true,
+        "badgeOverlapPx": null
+      }
+    }
+  },
+  "untestedItems": [
+    "Electron live desktop Dev window post-merge sync pending"
+  ]
+}

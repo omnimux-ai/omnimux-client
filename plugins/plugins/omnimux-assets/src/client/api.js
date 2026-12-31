@@ -99,6 +99,25 @@ export function deleteAsset(id) {
   return assetsRequest('/omnimux/assets/library/delete', { method: 'POST', body: { id } })
 }
 
+export function listAssetCategories() {
+  return assetsRequest('/omnimux/assets/categories')
+}
+
+/** @param {string} name */
+export function createAssetCategory(name) {
+  return assetsRequest('/omnimux/assets/categories', { method: 'POST', body: { action: 'create', name } })
+}
+
+/** @param {string} id @param {string} name */
+export function renameAssetCategory(id, name) {
+  return assetsRequest('/omnimux/assets/categories', { method: 'POST', body: { action: 'rename', id, name } })
+}
+
+/** @param {string} id */
+export function deleteAssetCategory(id) {
+  return assetsRequest('/omnimux/assets/categories', { method: 'POST', body: { action: 'delete', id, confirm: true } })
+}
+
 /**
  * @param {string} path
  * @param {string} name
@@ -552,4 +571,63 @@ export function cloudShareLocal(id, options = {}, requestOpts = {}) {
     body: { id, ...options },
     signal: requestOpts.signal,
   })
+}
+
+// ---------------------------------------------------------------------------
+// Hub unified local Asset Trash (/omnimux/trash/*)
+// ---------------------------------------------------------------------------
+
+/** @param {{ kind?: string, q?: string }} [filter] */
+export function listTrash(filter = {}) {
+  const params = new URLSearchParams()
+  if (filter.kind && filter.kind !== 'all') params.set('kind', filter.kind)
+  if (filter.q && filter.q.trim()) params.set('q', filter.q.trim())
+  const suffix = params.size ? `?${params}` : ''
+  return assetsRequest(`/omnimux/trash${suffix}`, { cache: 'no-cache' })
+}
+
+export function getTrashSettings() {
+  return assetsRequest('/omnimux/trash/settings', { cache: 'no-cache' })
+}
+
+/** @param {number} retentionDays */
+export function updateTrashSettings(retentionDays) {
+  return assetsRequest('/omnimux/trash/settings', {
+    method: 'PUT',
+    body: { retentionDays },
+  })
+}
+
+/** @param {string} id */
+export function restoreTrashItem(id) {
+  return assetsRequest(`/omnimux/trash/${encodeURIComponent(id)}/restore`, {
+    method: 'POST',
+  })
+}
+
+/** @param {string} id */
+export function ackRestoreTrashItem(id) {
+  return assetsRequest(`/omnimux/trash/${encodeURIComponent(id)}/ack-restore`, {
+    method: 'POST',
+  })
+}
+
+/** @param {string} id */
+export function purgeTrashItem(id) {
+  return assetsRequest(`/omnimux/trash/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+}
+
+/** @param {string} [kind] */
+export function emptyTrash(kind) {
+  return assetsRequest('/omnimux/trash/empty', {
+    method: 'POST',
+    body: kind && kind !== 'all' ? { kind } : {},
+  })
+}
+
+/** @param {string} id */
+export function trashPreviewUrl(id) {
+  return `/omnimux/trash/${encodeURIComponent(id)}/preview`
 }

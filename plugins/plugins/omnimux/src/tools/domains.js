@@ -6,7 +6,7 @@
  * deterministic helpers for domain resolution, trigger mapping, and prompt catalog formatting.
  */
 
-import { isCanvasClipActive } from '../workbench/contract.js'
+import { isCanvasClipActive, isEmptyOrLoadingCanvasShell } from '../workbench/contract.js'
 import { extractVirtualReferences } from '../workbench/reference-navigation.js'
 import { classifyVirtualReference, extractLocalMediaAtReferences } from '../workbench/virtual-ref-parser.js'
 
@@ -65,6 +65,7 @@ export const MANAGED_DOMAIN_RULES = Object.freeze({
       'products_search',
       'products_get',
       'products_read_media',
+      'products_import_from_link',
       'products_create',
       'products_update',
       'products_delete',
@@ -80,6 +81,8 @@ export const MANAGED_DOMAIN_RULES = Object.freeze({
       'assets_update',
       'assets_delete',
       'assets_upload',
+      'assets_manage_categories',
+      'assets_quick_prompts',
     ]),
   }),
   inspiration: Object.freeze({
@@ -104,6 +107,7 @@ export const MANAGED_DOMAIN_RULES = Object.freeze({
       'workflow_node_update',
       'workflow_node_remove',
       'workflow_director',
+      'workflow_templates',
       'canvas_write_table_node',
       'canvas_get_table_node',
     ]),
@@ -171,6 +175,7 @@ export const MANAGED_DOMAIN_RULES = Object.freeze({
     exact: Object.freeze([
       'analytics_query_metrics',
       'analytics_get_summary',
+      'analytics_get_local_funnel',
     ]),
   }),
   browser: Object.freeze({
@@ -251,7 +256,7 @@ export const MANAGED_DOMAIN_RULES = Object.freeze({
 
 /** @type {Readonly<Record<string, string>>} */
 export const DOMAIN_CATALOG_SUMMARIES = Object.freeze({
-  products: 'Product catalog CRUD & specs (`products_*`)',
+  products: 'Product catalog CRUD, URL auto-import & screenshots (`products_*`)',
   assets: 'Reusable characters, scenes, voices & media assets (`assets_*`)',
   inspiration: 'Viral references, rival accounts, creative templates & marketing presets (`inspiration_*`, `omnimux_inspiration_*`)',
   workflow: 'Visual Canvas DAG, nodes, execution & 3D Director (`workflow_*`, `canvas_*_table_node`)',
@@ -293,7 +298,7 @@ const EXACT_SKILL_DOMAIN_MAP = Object.freeze({
   'clip-craft': Object.freeze(['clip', 'media_gen']),
   'clip-export': Object.freeze(['clip', 'media_gen']),
   'clip-motion-code': Object.freeze(['clip']),
-  'clip-recreate': Object.freeze(['clip', 'media_gen', 'workflow', 'assets']),
+  'clip-recreate': Object.freeze(['clip', 'media_gen', 'assets', 'products', 'inspiration']),
   'content-strategy': Object.freeze(['products', 'inspiration', 'social_data', 'analytics', 'tiktok_selection']),
   'create-selling-video': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen']),
   'dynamic-poster': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'media_gen']),
@@ -324,6 +329,7 @@ const EXACT_SKILL_DOMAIN_MAP = Object.freeze({
   'omnimux-transcript-intelligence': Object.freeze(['inspiration', 'media_gen', 'social_data']),
   'omnimux-trend-discovery': Object.freeze(['inspiration', 'social_data', 'analytics', 'tiktok_selection']),
   'products-brand-strategy': Object.freeze(['products', 'assets']),
+  'products-digital-basics': Object.freeze(['products']),
   'products-physical-import': Object.freeze(['products']),
   'replicate-carousel': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen']),
   'replicate-viral-video': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen']),
@@ -334,6 +340,7 @@ const EXACT_SKILL_DOMAIN_MAP = Object.freeze({
   'shoppable-carousel': Object.freeze(['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen']),
   'social-caption': Object.freeze(['products', 'social_data', 'publish_accounts', 'analytics']),
   'social-card': Object.freeze(['products', 'assets', 'workflow', 'media_gen']),
+  'talking-head-video': Object.freeze(['assets', 'workflow', 'clip', 'media_gen']),
   'tiktok-growth': Object.freeze(['social_data', 'analytics', 'publish_accounts']),
   'tiktok-selection-risk-audit': Object.freeze(['tiktok_selection', 'products']),
   'tiktok-selection-video-script': Object.freeze(['tiktok_selection', 'products', 'workflow', 'media_gen']),
@@ -410,6 +417,7 @@ export function resolveDomainsForTabId(tabId, envelope) {
   if (typeof tabId !== 'string' || !tabId) return []
   const normalized = tabId.trim()
   if (normalized === 'omnimux-workflow:canvas') {
+    if (envelope && isEmptyOrLoadingCanvasShell(envelope)) return []
     const out = ['workflow', 'media_gen', 'assets', 'products']
     if (envelope && isCanvasClipActive(envelope)) out.push('clip')
     return out
@@ -422,15 +430,16 @@ export function resolveDomainsForTabId(tabId, envelope) {
  * Map attached virtual references (all OmniMux dialects plus explicit `@/abs/path`
  * local media references) to the lazy tool domains needed to inspect and act on them.
  * @param {unknown} text
+ * @param {{ categories?: Array<{ id?: string, name?: string, zh?: string }> }} [options]
  * @returns {OmniMuxToolDomain[]}
  */
-export function resolveDomainsForVirtualReferences(text) {
-  const refs = extractVirtualReferences(text)
+export function resolveDomainsForVirtualReferences(text, options = {}) {
+  const refs = extractVirtualReferences(text, options)
   const localMediaRefs = extractLocalMediaAtReferences(text)
   if (refs.length === 0 && localMediaRefs.length === 0) return []
   const out = new Set()
   for (const ref of refs) {
-    const classified = classifyVirtualReference(ref)
+    const classified = classifyVirtualReference(ref, options)
     if (classified.kind === 'inspiration') {
       out.add('inspiration')
       out.add('media_gen')
@@ -440,6 +449,8 @@ export function resolveDomainsForVirtualReferences(text) {
     } else if (classified.kind === 'product') {
       out.add('products')
       out.add('media_gen')
+    } else if (classified.kind === 'template') {
+      out.add('inspiration')
     }
   }
   if (localMediaRefs.length > 0) {
@@ -485,7 +496,7 @@ export function extractDomainsFromDeclaredTools(declaredTools) {
 }
 
 const RENDERED_DOMAIN_CATALOG = [
-  'Domain tools start unloaded. Call `omnimux_activate_tools` for domains below; `workbench_open_tab` and `skill` also auto-activate with an activation notice. Ready next step, kept for session:',
+  'Call `omnimux_catalog_search` on Turn 1 for built-in catalogs. Domain tools start unloaded; use `omnimux_activate_tools` below (`workbench_open_tab`/`skill` auto-activate with an activation notice):',
   ...LAZY_OMNI_AGENT_DOMAINS.map((domain) => `- \`${domain}\`: ${DOMAIN_CATALOG_SUMMARIES[domain]}`),
 ].join('\n')
 

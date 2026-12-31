@@ -15,8 +15,16 @@ export const ASSET_PROTOCOL_PREFIX = 'asset://'
 export const VALID_SCOPES = Object.freeze([
   'character',
   'scene',
-  'style',
   'prop',
+  'material',
+  'style',
+  'audio',
+  'costume',
+  'pose',
+  'accessory',
+  'furniture',
+  'animal',
+  'lighting',
   'knowledge',
   'custom',
   'artifact',
@@ -25,6 +33,7 @@ export const VALID_SCOPES = Object.freeze([
 ])
 
 const SCOPE_SET = new Set(VALID_SCOPES)
+const CUSTOM_CATEGORY_SCOPE_RE = /^cat_[a-z0-9]{4,32}$/
 
 /**
  * Check whether a string is a virtual asset URI.
@@ -122,7 +131,7 @@ export function resolveAssetUri(uriOrPath, opts = {}) {
   const slashIdx = body.indexOf('/')
   const rawScope = (slashIdx === -1 ? body : body.slice(0, slashIdx)).trim().toLowerCase()
   const rawSubpath = slashIdx === -1 ? '' : body.slice(slashIdx + 1)
-  if (!rawScope || !SCOPE_SET.has(rawScope)) {
+  if (!rawScope || (!SCOPE_SET.has(rawScope) && !CUSTOM_CATEGORY_SCOPE_RE.test(rawScope))) {
     throw new AssetsError('path-denied', `unsupported asset URI scope: ${rawScope || '(empty)'}`)
   }
   if (rawSubpath) {

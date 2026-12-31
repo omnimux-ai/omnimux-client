@@ -84,7 +84,7 @@ export const STYLES = `
 }
 .omnimux-social-content {
   container-type: inline-size;
-  padding: 14px 20px 28px;
+  padding: 16px 20px 28px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1383,7 +1383,7 @@ export const STYLES = `
   padding: 6px 12px;
   border-radius: 999px;
   border: 1px solid var(--dsw-alias-brand-primary);
-  background: var(--dsw-menu-surface-fill);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
   font-weight: 500;
@@ -1513,7 +1513,7 @@ export const STYLES = `
   padding: 0;
   border-radius: var(--dsw-radius-sm);
   border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-menu-surface-fill);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   color: var(--dsw-alias-label-primary);
   display: inline-flex;
   align-items: center;
@@ -2628,8 +2628,19 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
     padding: 6px 12px 10px;
   }
 }
+.omnimux-social-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
 .omnimux-social-tab-panel[data-active="false"] {
   display: none;
+}
+@media (max-width: 820px) {
+  .omnimux-social-tab-panel {
+    gap: 12px;
+  }
 }
 .omnimux-social-banner {
   display: flex;
@@ -3802,7 +3813,7 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   width: min(360px, calc(100vw - 32px));
   max-height: 420px;
   overflow-y: auto;
-  background: var(--dsw-menu-surface-fill);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-lg);
   box-shadow: var(--dsw-elevation-prominent);
@@ -4159,7 +4170,7 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   border-radius: 999px;
   padding: 6px 10px;
   gap: 4px;
-  background: var(--dsw-menu-surface-fill);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   border-color: var(--dsw-alias-border-l2);
 }
 .omnimux-social-device-info {
@@ -4676,7 +4687,7 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   min-width: 248px;
   padding: 14px;
   border-radius: var(--dsw-radius-lg);
-  background: var(--dsw-menu-surface-fill, var(--dsw-alias-bg-layer-1));
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   border: 1px solid var(--dsw-alias-border-l2);
   box-shadow: var(--dsw-elevation-prominent);
   z-index: 40;
@@ -5613,7 +5624,6 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   gap: 10px;
   flex-wrap: wrap;
   padding: 10px 12px;
-  margin-bottom: 10px;
   border-radius: 10px;
   border: 1px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-layer-2);

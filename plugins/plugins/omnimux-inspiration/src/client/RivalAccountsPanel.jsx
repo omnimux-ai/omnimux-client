@@ -187,12 +187,14 @@ export function RivalAccountsPanel(props) {
    * `account_id=undefined` media request — exactly the bug this handler exists
    * instead of.
    */
-  const handleInspirationReplicate = useCallback(async (row) => {
+  const handleInspirationReplicate = useCallback(async (row, options = {}) => {
     const ticket = String(row?.id ?? '')
     if (!ticket || busyId) return { ok: false, error: 'busy' }
     setBusyId(ticket)
     try {
       return await oneClickReplicate(row, {
+        ...(options?.overwrite === true ? { overwrite: true } : {}),
+        ...(options?.handleDraftProtected === true ? { handleDraftProtected: true } : {}),
         onStatus: (key) => {
           setPanelNotice(key ? { key } : null)
         },

@@ -638,6 +638,112 @@ export class ScriptedGateway {
       return
     }
 
+    if (method === 'GET' && pathname === '/inspiration-catalog/manifest.json') {
+      sendJson(res, 200, {
+        version: 1,
+        generatedAt: '2026-01-01T00:00:00.000Z',
+        pageSize: 48,
+        total: 2,
+        zones: [
+          {
+            id: 'gpt-image-2.5',
+            label: 'GPT Image 2.5',
+            mediaType: 'image',
+            count: 1,
+            pages: 1,
+            styles: ['cinematic-realistic'],
+            subjects: ['product-marketing'],
+            categories: ['product'],
+          },
+          {
+            id: 'seedance-2.5',
+            label: 'Seedance 2.5',
+            mediaType: 'video',
+            count: 1,
+            pages: 1,
+            styles: ['cyberpunk-scifi'],
+            subjects: ['cityscape-urban'],
+            categories: ['cityscape'],
+          },
+        ],
+      })
+      return
+    }
+
+    if (method === 'GET' && pathname === '/inspiration-catalog/gpt-image-2.5/page-0001.json') {
+      const sampleUrl = `${this.baseUrl}/inspiration-catalog/assets/sample.png`
+      sendJson(res, 200, {
+        zone: 'gpt-image-2.5',
+        page: 1,
+        pageSize: 48,
+        total: 1,
+        totalPages: 1,
+        items: [
+          {
+            id: 'e2e-img-1',
+            modelKey: 'gpt-image-2.5',
+            modelLabel: 'GPT Image 2.5',
+            mediaType: 'image',
+            title: 'Golden Prompt Image',
+            titleEn: 'Golden Prompt Image',
+            description: 'Scripted image prompt fixture',
+            descriptionEn: 'Scripted image prompt fixture',
+            prompt: 'A minimalist glass bottle on warm stone lighting',
+            category: 'product',
+            styles: ['cinematic-realistic'],
+            tags: ['product-marketing'],
+            previewImageUrl: sampleUrl,
+            posterUrl: sampleUrl,
+            aspectRatio: '4:5',
+            sourceUrl: `${this.baseUrl}/inspiration`,
+          },
+        ],
+      })
+      return
+    }
+
+    if (method === 'GET' && pathname === '/inspiration-catalog/seedance-2.5/page-0001.json') {
+      const sampleUrl = `${this.baseUrl}/inspiration-catalog/assets/sample.png`
+      sendJson(res, 200, {
+        zone: 'seedance-2.5',
+        page: 1,
+        pageSize: 48,
+        total: 1,
+        totalPages: 1,
+        items: [
+          {
+            id: 'e2e-vid-1',
+            modelKey: 'seedance-2.5',
+            modelLabel: 'Seedance 2.5',
+            mediaType: 'video',
+            title: 'Golden Prompt Video',
+            titleEn: 'Golden Prompt Video',
+            description: 'Scripted video prompt fixture',
+            descriptionEn: 'Scripted video prompt fixture',
+            prompt: 'Slow dolly across a sunlit botanical studio',
+            category: 'cityscape',
+            styles: ['cyberpunk-scifi'],
+            tags: ['cityscape-urban'],
+            previewImageUrl: sampleUrl,
+            posterUrl: sampleUrl,
+            aspectRatio: '16:9',
+            sourceUrl: `${this.baseUrl}/inspiration`,
+          },
+        ],
+      })
+      return
+    }
+
+    if (method === 'GET' && pathname === '/inspiration-catalog/assets/sample.png') {
+      const png = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        'base64',
+      )
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': String(png.byteLength) })
+      res.end(png)
+      return
+    }
+
     if (method === 'GET' && pathname === '/device') {
       const code = parsedUrl.searchParams.get('user_code') ?? ''
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })

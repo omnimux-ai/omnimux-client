@@ -16,7 +16,7 @@ const { outputFiles } = await build({
       builder.onLoad({ filter: /.*/, namespace: 'test-react' }, (args) => {
         if (args.path === 'react') return { contents: 'export const useMemo = fn => fn();' };
         if (args.path === 'lucide-react') return { contents: 'export const FileText = "FileText"; export const X = "X";' };
-        return { contents: 'export const jsx = (type, props) => ({type, props}); export const jsxs = jsx;' };
+        return { contents: 'export const Fragment = "Fragment"; export const jsx = (type, props) => ({type, props}); export const jsxs = jsx;' };
       });
       builder.onResolve({
         filter: /ui\/index\.ts$|CfgPopoverShell\.tsx$|CfgSegment\.tsx$|AspectCardGrid\.tsx$|DurationGrid\.tsx$|SegmentControls\.tsx$/,
@@ -77,14 +77,15 @@ const baseParams = {
   hasSoundSupport: true,
 };
 
-function render(params = {}) {
+function render(params = {}, extraProps = {}) {
   const changes = [];
   const tree = VideoParamPopover({
     triggerRef: { current: null },
     isOpen: true,
     onClose() {},
     params: { ...baseParams, ...params },
-    schema: {},
+    schema: extraProps.schema ?? {},
+    estimatedCost: extraProps.estimatedCost,
     onParamChange: (...args) => changes.push(args),
   });
   const nodes = [];
@@ -166,4 +167,36 @@ test('webpage_to_video keeps its plain link input and never renders the document
   assert.equal(view.byTestId('wf-file-url-document'), undefined);
   const urlInput = view.nodes.find((node) => node.type === 'input' && node.props?.type === 'url');
   assert.equal(urlInput?.props?.value, 'https://example.com/article');
+});
+
+test('video duration popover renders CustomSlider with limits, omits reference auto-align button, and renders live cost footer', () => {
+  const durationSchema = { duration: { range: { min: 4, max: 30, step: 1 }, defaultValue: 4 } };
+  const refOp = { ...documentOperation, id: 'video_multi_ref', label: '全能参考', slots: [] };
+
+  const active = render(
+    { operation: 'video_multi_ref', operationLabel: '全能参考', effectiveOperations: [refOp], duration: 4 },
+    {
+      schema: durationSchema,
+      estimatedCost: { mode: 'exact', points: 12, text: '12' },
+    },
+  );
+  assert.equal(active.byTestId('wf-video-duration-align-btn'), undefined);
+  const slider = active.nodes.find((node) => node.type === 'CustomSlider');
+  assert.ok(slider);
+  assert.equal(slider.props.showLimits, true);
+  assert.equal(slider.props.value, 4);
+  slider.props.onChange(15);
+  assert.deepEqual(active.changes, [['duration', 15]]);
+  const costRow = active.byTestId('wf-video-cost-estimate');
+  assert.ok(costRow);
+  assert.equal(textOf(costRow), '预估消耗≈12 积分');
+
+  const autoRate = render(
+    { operation: 'video_multi_ref', operationLabel: '全能参考', effectiveOperations: [refOp], duration: -1 },
+    {
+      schema: { duration: { range: { min: 4, max: 30, step: 1 }, defaultValue: 5, allowAuto: true } },
+      estimatedCost: { mode: 'rate', points: 4, text: '4', suffix: '/5秒' },
+    },
+  );
+  assert.equal(textOf(autoRate.byTestId('wf-video-cost-estimate')), '预估消耗≈4 积分/5秒');
 });

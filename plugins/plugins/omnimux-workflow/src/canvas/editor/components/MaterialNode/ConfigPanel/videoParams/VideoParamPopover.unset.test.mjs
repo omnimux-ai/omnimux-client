@@ -12,7 +12,7 @@ const { outputFiles } = await build({
       ? 'export const useMemo = fn => fn();'
       : args.path === 'lucide-react'
         ? 'export const FileText = "FileText"; export const X = "X";'
-        : 'export const jsx = (type, props) => ({type, props}); export const jsxs = jsx;' }));
+        : 'export const Fragment = "Fragment"; export const jsx = (type, props) => ({type, props}); export const jsxs = jsx;' }));
     builder.onResolve({ filter: /ui\/index\.ts$|CfgPopoverShell\.tsx$|CfgSegment\.tsx$|AspectCardGrid\.tsx$|DurationGrid\.tsx$|SegmentControls\.tsx$/ }, args => ({ path: args.path, namespace: 'test-controls' }));
     builder.onLoad({ filter: /.*/, namespace: 'test-controls' }, () => ({ contents:
       ['CustomSelect', 'CustomSlider', 'CfgPopoverShell', 'CfgSegment', 'AspectCardGrid', 'DurationGrid', 'BooleanSwitchSegment', 'OperationSegment', 'ResolutionSegment', 'SoundSwitchSegment'].map(name => `export const ${name} = '${name}';`).join('\n') }));
@@ -28,7 +28,11 @@ function render(schema, values = {}) {
   function visit(node) {
     if (Array.isArray(node)) return node.forEach(visit);
     if (!node || typeof node !== 'object') return;
-    nodes.push(node); visit(node.props?.children);
+    nodes.push(node);
+    visit(node.props?.label);
+    visit(node.props?.headerExtra);
+    visit(node.props?.subHeader);
+    visit(node.props?.children);
   }
   visit(tree);
   return { nodes, changes, get: type => nodes.find(node => node.type === type) };
@@ -41,10 +45,10 @@ for (const field of ['outputFormat', 'referenceTaskType', 'generationType']) {
 }
 test('unset range duration is not selected and offers an explicit minimum confirmation', () => {
   const view = render({duration: {range: {min: 4, max: 12}}});
-  assert.ok(view.nodes.some(n => n.props?.children === '4s'));
   const slider = view.get('CustomSlider');
   assert.ok(slider, 'range must immediately render a draggable slider defaulted to minimum');
   assert.equal(slider.props.value, 4);
+  assert.equal(slider.props.unit, 's');
   assert.equal(slider.props.min, 4);
   assert.equal(slider.props.max, 12);
   assert.equal(view.nodes.some(n => n.type === 'button' && String(n.props?.children ?? '').includes('设为')), false);
@@ -71,6 +75,7 @@ test('unset auto-capable duration has neither mode selected before explicit choi
 });
 test('explicit duration still drives the range control', () => {
   const view = render({duration: {range: {min: 4, max: 12}}}, {duration: 8});
-  assert.equal(view.get('CustomSlider').props.value, 8);
-  assert.ok(view.nodes.some(n => n.props?.children === '8s'));
+  const slider = view.get('CustomSlider');
+  assert.equal(slider.props.value, 8);
+  assert.equal(slider.props.unit, 's');
 });

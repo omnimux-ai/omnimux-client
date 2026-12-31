@@ -25,7 +25,8 @@ export const bindingArgs = {
   workspaceId: { ...string(131), description: 'Canvas workspace ID (1-131).' },
   nodeId: { ...string(256), description: 'Canvas node ID (1-256).' },
 }
-export const viewArgs = { view: choices('summary', 'tracks', 'clips', 'full'), trackId: string(256), clipId: string(256),
+export const viewArgs = { view: choices('summary', 'tracks', 'clips', 'layers', 'full'), trackId: string(256), clipId: string(256),
+  atSec: { ...seconds, description: 'Exact sec for layers/clips (exclusive of fromSec/toSec).' },
   fromSec: { ...seconds, description: '>=0.' }, toSec: { ...seconds, description: '>=fromSec.' },
   draftId: { ...string(128), description: 'Shadow draft ID (1-128).' } }
 export const draftArgs = objectParams({
@@ -125,12 +126,12 @@ export const EDIT_FIELDS = {
   remove_track: { trackId },
   set_track_state: { trackId, muted: boolean, solo: boolean, locked: boolean, hidden: boolean, visible: boolean, gainDb: { type: 'number', minimum: -60, maximum: 12 }, name: string(256) },
   import_media: { ...mediaSourceFields, mediaId: string(256), name: string(256),
-    mediaType: choices('video', 'audio', 'image'), trackId: string(256), placeOnTimeline: boolean, append: boolean, ...timing },
+    mediaType: choices('video', 'audio', 'image'), trackId: string(256), placeOnTimeline: boolean, append: boolean, overwrite: boolean, ...timing },
   relink_media: { mediaId: required(string(256)), source: required(objectParams(mediaSourceFields)), allowVersionUpdate: boolean },
-  add_clip: { trackId, mediaId: required(string(256)), clipId: string(256), append: boolean, ...timing },
-  trim_clip: { clipId, ...timing },
+  add_clip: { trackId, mediaId: required(string(256)), clipId: string(256), append: boolean, overwrite: boolean, ...timing },
+  trim_clip: { clipId, overwrite: boolean, ...timing },
   split_clip: { clipId, atSec: required(seconds) },
-  move_clip: { clipId, trackId: string(256), startSec: required(seconds) },
+  move_clip: { clipId, trackId: string(256), startSec: required(seconds), overwrite: boolean },
   remove_clip: { clipId, ripple: boolean },
   remove_range: { ...range, trackId: string(256), ripple: boolean },
   cut_silences: { trackId: string(256), minSilenceSec: seconds, silences: arrayOf(objectParams(range), 250) },
@@ -168,7 +169,7 @@ export const EDIT_FIELDS = {
   reverse_clip: { clipId, reversed: boolean },
   detach_audio: { clipId, targetTrackId: string(256), audioClipId: string(256) },
   duplicate_clip: { clipId, targetTrackId: string(256), startSec: seconds, newClipId: string(256) },
-  add_solid: { color: string(80), startSec: seconds, durationSec: positive, endSec: positive, opacity: { ...seconds, maximum: 1 }, trackId: string(256), clipId: string(256), name: string(120) },
+  add_solid: { color: string(80), startSec: seconds, durationSec: positive, endSec: positive, opacity: { ...seconds, maximum: 1 }, trackId: string(256), clipId: string(256), name: string(120), overwrite: boolean },
   set_sequence: {
     aspectPreset: choices('16:9', '9:16', '1:1', '4:5', '21:9'),
     width: { type: 'integer', minimum: 16, maximum: 7680 },
@@ -178,7 +179,7 @@ export const EDIT_FIELDS = {
     backgroundColor: string(80),
   },
   set_in_out: { inSec: seconds, outSec: positive, clear: boolean },
-  add_text: { clipId: string(256), trackId: string(256), kind: choices('subtitle', 'title'), ...textFields, content: required(textFields.content) },
+  add_text: { clipId: string(256), trackId: string(256), kind: choices('subtitle', 'title'), overwrite: boolean, ...textFields, content: required(textFields.content) },
   set_text: { clipId, ...textFields },
   set_subtitle_style: { clipId, ...textFields, ...captionExtendedStyleFields, style: objectParams(captionStyleFields) },
   add_transition: { clipId, clipBId: string(256), transitionId: string(256), transition: string(80), edge: choices('in', 'out'), durationSec: positive },
@@ -361,6 +362,53 @@ function summarizeOneOfBranch(option) {
   return option.type ?? 'valid value'
 }
 
+const MOTION_DENIED_KEY_RE = /^(?:approved|trusted|expressions?|sourcecode|script|code|shader|motioncompositions|motioninstances)$/i
+
+function hintForUnsupportedField(key, allowedKeys, opType) {
+  const has = (k) => allowedKeys.includes(k)
+  if (key === 'index' && has('position')) return 'use "position" instead'
+  if (['inPointSec', 'inSec', 'inPoint', 'startPointSec'].includes(key) && has('sourceInSec')) return 'use "sourceInSec" instead'
+  if (['outPointSec', 'outSec', 'outPoint', 'endPointSec'].includes(key) && has('sourceOutSec')) return 'use "sourceOutSec" instead'
+  if (['startTime', 'startTimeSec', 'startMs', 'atTime'].includes(key)) {
+    if (has('startSec')) return 'use "startSec" instead'
+    if (has('atSec')) return 'use "atSec" instead'
+    if (has('timeSec')) return 'use "timeSec" instead'
+  }
+  if (['duration', 'lengthSec'].includes(key) && has('durationSec')) return 'use "durationSec" instead'
+  if (key === 'text' && has('content')) return 'use "content" instead'
+  if ((key === 'x' || key === 'y') && has('position') && !has('x')) return 'use "position": { "x": ..., "y": ... } instead'
+  if (key === 'transform' && opType === 'set_transform') {
+    return 'pass transform fields flat on the operation (x, y, position, scale, scaleX, scaleY, rotation, opacity, fitMode, crop) instead of nesting under "transform"'
+  }
+  if (opType === 'relink_media' && ['path', 'sourceUrl', 'canvasNodeId', 'libraryAssetId', 'inspirationId', 'productId', 'motionClipId', 'fileId', 'projectAssetId', 'workspaceId'].includes(key)) {
+    return 'nest media source fields inside "source": { ... }'
+  }
+  if (opType === 'move_clip' && key === 'toSec') return 'use "startSec" instead'
+  if (opType === 'move_clip' && key === 'toTrackId') return 'use "trackId" instead'
+  if (['rate', 'playbackRate'].includes(key) && has('speed')) return 'use "speed" instead'
+  if (key === 'gain') {
+    if (has('gainDb')) return 'use "gainDb" instead'
+    if (has('volume')) return 'use "volume" instead'
+  }
+  if (key === 'id') {
+    if (has('clipId')) return 'use "clipId" instead'
+    if (has('trackId')) return 'use "trackId" instead'
+    if (has('mediaId')) return 'use "mediaId" instead'
+    if (has('markerId')) return 'use "markerId" instead'
+  }
+  return ''
+}
+
+function formatUnsupportedKeys(unsupportedKeys, allowedKeys, opType) {
+  const formatted = unsupportedKeys.map((key) => {
+    const hint = hintForUnsupportedField(key, allowedKeys, opType)
+    return hint ? `"${key}" (${hint})` : `"${key}"`
+  })
+  return unsupportedKeys.length === 1
+    ? `contains an unsupported field ${formatted[0]}`
+    : `contains unsupported fields: ${formatted.join(', ')}`
+}
+
 export function validateValue(value, schema, field) {
   if (schema.oneOf) {
     const operationSchemas = schema.oneOf.filter((option) => option.properties?.type?.enum)
@@ -384,18 +432,55 @@ export function validateValue(value, schema, field) {
   } else if (schema.type === 'object') {
     if (value && typeof value === 'object' && !Array.isArray(value)) {
       const props = schema.properties && typeof schema.properties === 'object' ? schema.properties : null
-      for (const key of schema.required ?? []) {
-        if (!Object.hasOwn(value, key) || value[key] === undefined) throw ClipDomainError.invalidJson(`${field}.${key} is required.`)
-      }
-      for (const [key, child] of Object.entries(value)) {
-        if (!props || !Object.hasOwn(props, key)) {
-          if (schema.additionalProperties === true) continue
-          if (/^(?:approved|trusted|expressions?|sourcecode|script|code|shader|motioncompositions|motioninstances)$/i.test(key.replace(/[_-]/g, ''))) {
-            throw new ClipDomainError('motion-expression-denied', 'Motion code and approval fields are unavailable in Clip tools.')
+      const allowedKeys = props ? Object.keys(props) : []
+      const opType = props?.type?.enum?.length === 1 ? props.type.enum[0] : null
+      const requiredKeys = Array.isArray(schema.required) ? schema.required : []
+      const entries = Object.entries(value)
+      const unsupportedKeys = []
+      if (schema.additionalProperties !== true) {
+        for (const [key] of entries) {
+          if (!props || !Object.hasOwn(props, key)) {
+            if (MOTION_DENIED_KEY_RE.test(key.replace(/[_-]/g, ''))) {
+              throw new ClipDomainError('motion-expression-denied', 'Motion code and approval fields are unavailable in Clip tools.')
+            }
+            unsupportedKeys.push(key)
           }
-          throw ClipDomainError.invalidJson(`${field} contains an unsupported field "${key}".`)
         }
-        if (child !== undefined) validateValue(child, props[key], `${field}.${key}`)
+      }
+      const missingRequired = requiredKeys.filter((key) => !Object.hasOwn(value, key) || value[key] === undefined)
+      if (missingRequired.length > 0 || unsupportedKeys.length > 0) {
+        const allowedSuffix = allowedKeys.length > 0 ? ` Allowed fields: ${allowedKeys.join(', ')}.` : ''
+        if (!opType) {
+          if (missingRequired.length === 1 && unsupportedKeys.length === 0) {
+            throw ClipDomainError.invalidJson(`${field}.${missingRequired[0]} is required.`)
+          }
+          if (missingRequired.length === 0 && unsupportedKeys.length > 0) {
+            throw ClipDomainError.invalidJson(`${field} ${formatUnsupportedKeys(unsupportedKeys, allowedKeys, null)}.${allowedSuffix}`)
+          }
+          const parts = []
+          if (missingRequired.length === 1) parts.push(`${field}.${missingRequired[0]} is required`)
+          else if (missingRequired.length > 1) parts.push(`missing required fields: ${missingRequired.join(', ')}`)
+          if (unsupportedKeys.length > 0) parts.push(formatUnsupportedKeys(unsupportedKeys, allowedKeys, null))
+          throw ClipDomainError.invalidJson(`${field}: ${parts.join('; ')}.${allowedSuffix}`)
+        }
+        const parts = []
+        if (missingRequired.length === 1) parts.push(`${field}.${missingRequired[0]} is required`)
+        else if (missingRequired.length > 1) parts.push(`missing required fields: ${missingRequired.join(', ')}`)
+        if (unsupportedKeys.length > 0) parts.push(formatUnsupportedKeys(unsupportedKeys, allowedKeys, opType))
+        const requiredSuffix = requiredKeys.length > 0 ? ` Required: ${requiredKeys.join(', ')}.` : ''
+        throw ClipDomainError.invalidJson(`${field} (${opType}): ${parts.join('; ')}.${requiredSuffix}${allowedSuffix}`)
+      }
+      for (const [key, child] of entries) {
+        if (!props || !Object.hasOwn(props, key)) continue
+        if (child === undefined) continue
+        try {
+          validateValue(child, props[key], `${field}.${key}`)
+        } catch (error) {
+          if (opType && error instanceof ClipDomainError && error.code === 'invalid-json' && !error.message.includes(`(${opType})`)) {
+            throw new ClipDomainError('invalid-json', `${field} (${opType}): ${error.message}`, error.details)
+          }
+          throw error
+        }
       }
       return
     }
@@ -404,6 +489,30 @@ export function validateValue(value, schema, field) {
     const minItems = schema.minItems ?? 0
     const maxItems = schema.maxItems ?? Infinity
     if (Array.isArray(value) && value.length >= minItems && value.length <= maxItems) {
+      const isOpArray = Boolean(schema.items?.oneOf?.some((option) => option.properties?.type?.enum))
+      if (isOpArray) {
+        const errors = []
+        let firstError = null
+        value.forEach((item, index) => {
+          try {
+            validateValue(item, schema.items, `${field}[${index}]`)
+          } catch (error) {
+            if (error instanceof ClipDomainError && error.code === 'invalid-json') {
+              if (!firstError) firstError = error
+              errors.push(error.message)
+              return
+            }
+            throw error
+          }
+        })
+        if (errors.length === 1 && firstError) throw firstError
+        if (errors.length > 1) {
+          const shown = errors.slice(0, 5).map((msg) => `- ${msg}`).join('\n')
+          const tail = errors.length > 5 ? `\n- ... (${errors.length - 5} more)` : ''
+          throw new ClipDomainError('invalid-json', `Found ${errors.length} invalid operations in ${field}:\n${shown}${tail}`, { errors: errors.slice(0, 20) })
+        }
+        return
+      }
       value.forEach((item, index) => validateValue(item, schema.items, `${field}[${index}]`))
       return
     }

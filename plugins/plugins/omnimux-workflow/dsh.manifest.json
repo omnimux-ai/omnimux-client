@@ -1,7 +1,7 @@
 {
   "id": "omnimux-workflow",
   "name": "omnimux-workflow",
-  "version": "1.0.0-rc.11",
+  "version": "1.0.0-rc.13",
   "tier": "tier-1-app",
   "entrypoint": "dist/index.js",
   "status": "active",
@@ -32,7 +32,7 @@
       },
       {
         "name": "workflow_page",
-        "summary": "按会话独立查询、切换、新建或重命名项目创作页",
+        "summary": "按会话独立查询、切换、新建、重命名或删除项目创作页（删除移入垃圾箱）",
         "category": "canvas",
         "isWriteOperation": true,
         "requiresAuth": false
@@ -101,6 +101,13 @@
         "requiresAuth": false
       },
       {
+        "name": "workflow_templates",
+        "summary": "检索、读取、实例化、保存或删除 10 套内置画布预设与用户保存模板（删除需 confirm=true）",
+        "category": "canvas",
+        "isWriteOperation": true,
+        "requiresAuth": false
+      },
+      {
         "name": "canvas_write_table_node",
         "summary": "创建表格节点或全量覆写已有表格的内容",
         "category": "canvas",
@@ -128,6 +135,7 @@
     "seamsConsumed": [
       "agents",
       "assetLibrary",
+      "assetTrash",
       "audioGenerate",
       "connection",
       "headlessSkill",

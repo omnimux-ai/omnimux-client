@@ -1,3 +1,4 @@
+import type React from 'react';
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Compass,
@@ -5,6 +6,7 @@ import {
   Eraser,
   Expand,
   Grid3x3,
+  Layers,
   LayoutGrid,
   Maximize2,
   Mic,
@@ -52,15 +54,28 @@ import {
 import { compositeAnnotationsToBlob, cropImageToBlob, rotateImage90Blob } from './imageCanvasProcessor.ts';
 import { runLocalDerivedImageTool, runLocalGridSplitTool, runLocalWatermarkRemoveTool, spawnCloudImageEditNode } from './derivedImageNodeRunner.ts';
 import { runGuidedCloudImageEdit } from './guideImageEditRunner.ts';
+import {
+  createInitialImageUpscaleDraft,
+  listImageUpscaleModels,
+  validateImageUpscaleSelection,
+} from '../../../../shared/imageTools/imageUpscaleContract.ts';
+import {
+  createInitialImageCutoutDraft,
+  listImageCutoutModels,
+  validateImageCutoutSelection,
+} from '../../../../shared/imageTools/imageCutoutContract.ts';
+import {
+  createInitialLipSyncDraft,
+  listLipSyncModels,
+  validateLipSyncSelection,
+} from '../../../../shared/videoTools/lipSyncContract.ts';
 import { planImageUpscaleNode } from '../../../../shared/imageTools/planImageUpscaleDownstream.ts';
 import { planImageCutoutNode } from '../../../../shared/imageTools/planImageCutoutDownstream.ts';
 import { buildParentGroupExpansionPatch } from '../../utils/planVideoExtractionDownstream.ts';
-import type { ImageUpscaleSubmitPayload } from './ImageUpscaleModal';
-import type { ImageCutoutSubmitPayload } from './ImageCutoutModal';
 import type { ImageWatermarkSubmitPayload } from './ImageWatermarkRemoveOverlay';
-import type { VideoLipSyncSubmitPayload } from '../VideoTools/VideoLipSyncModal';
+import type { LayerSeparationSubmitPayload } from './ImageLayerSeparationOverlay';
+import { runLayerSeparationTool } from './layerSeparationNodeRunner.ts';
 import { commitLipSyncNode } from '../../utils/commitLipSyncNode.ts';
-import type { LipSyncCanvasCandidate } from '../../../../shared/videoTools/lipSyncContract.ts';
 import type { MaskEditorSubmitPayload } from './ImageMaskEditorOverlay';
 import type { ElementEditSubmitPayload } from './ElementEditOverlay';
 import type { OutpaintSubmitPayload } from './OutpaintOverlay';
@@ -71,7 +86,11 @@ import {
 } from '../../utils/derivedTaskActivity.ts';
 import { runImageReversePromptTool } from './reversePromptNodeRunner.ts';
 import { GridSplitPicker } from './GridSplitMenu.tsx';
+import type { GridSplitConfirmPayload } from './ImageGridSplitOverlay';
 import type { ImageToolsOverlayHostProps } from './ImageToolsOverlayHost';
+import { isInlineImageToolMode } from '../../../../shared/imageTools/inlineCarrier.ts';
+import { DEFAULT_ORIGIN_PANEL_SHELL_WIDTH } from '../MaterialNode/ConfigPanel/originPanelRegistry';
+import { findCanvasNodeElement, type RevealToolTarget } from '../../utils/runToolViewportPan.ts';
 
 export interface UseImageNodeToolsInput {
   nodeId: string;
@@ -85,6 +104,14 @@ export interface UseImageNodeToolsInput {
   onReplace: () => void;
   saveFileAction: FloatingPillAction;
   chatAction: FloatingPillAction;
+  onRevealNodeForTool?: (target: RevealToolTarget) => void;
+}
+
+export interface ImageInlineHostSlots {
+  topBarContent?: React.ReactNode;
+  overlayContent?: React.ReactNode;
+  bottomPanelContent?: React.ReactNode;
+  bottomPanelWidth?: number;
 }
 
 export interface UseImageNodeToolsResult {
@@ -94,6 +121,7 @@ export interface UseImageNodeToolsResult {
   savePins: (nextIds: ImageToolId[]) => void;
   closeMode: () => void;
   overlayProps: ImageToolsOverlayHostProps;
+  inlineHostSlots: ImageInlineHostSlots;
 }
 
 export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeToolsResult {
@@ -109,27 +137,129 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     onReplace,
     saveFileAction,
     chatAction,
+    onRevealNodeForTool,
   } = input;
 
   const t = useT();
   const [mode, setMode] = useState<ImageToolMode>('idle');
+  const [gridSplitSpec, setGridSplitSpec] = useState<{ rows: number; cols: number } | null>(null);
   const [pinnedIds, setPinnedIds] = useState<ImageToolId[]>(() => loadPinnedToolIds());
   const workspaceIdRef = useRef<string | null>(workspaceId);
   workspaceIdRef.current = workspaceId;
+  const onRevealNodeForToolRef = useRef(onRevealNodeForTool);
+  onRevealNodeForToolRef.current = onRevealNodeForTool;
+  const pendingRevealRaf1Ref = useRef<number | null>(null);
+  const pendingRevealRaf2Ref = useRef<number | null>(null);
+
+  const cancelPendingReveal = useCallback(() => {
+    if (typeof cancelAnimationFrame !== 'function') return;
+    if (pendingRevealRaf1Ref.current !== null) {
+      cancelAnimationFrame(pendingRevealRaf1Ref.current);
+      pendingRevealRaf1Ref.current = null;
+    }
+    if (pendingRevealRaf2Ref.current !== null) {
+      cancelAnimationFrame(pendingRevealRaf2Ref.current);
+      pendingRevealRaf2Ref.current = null;
+    }
+  }, []);
+
+  const scheduleReveal = useCallback((target: RevealToolTarget) => {
+    if (!onRevealNodeForToolRef.current || typeof requestAnimationFrame !== 'function') return;
+    cancelPendingReveal();
+    pendingRevealRaf1Ref.current = requestAnimationFrame(() => {
+      pendingRevealRaf1Ref.current = null;
+      pendingRevealRaf2Ref.current = requestAnimationFrame(() => {
+        pendingRevealRaf2Ref.current = null;
+        onRevealNodeForToolRef.current?.(target);
+      });
+    });
+  }, [cancelPendingReveal]);
 
   const getCurrentWorkspaceId = useCallback(() => workspaceIdRef.current, []);
 
   useEffect(() => {
     return () => {
       workspaceIdRef.current = null;
+      cancelPendingReveal();
     };
-  }, []);
+  }, [cancelPendingReveal]);
+
+  useEffect(() => {
+    if (!isInlineImageToolMode(mode)) return undefined;
+    if (typeof document === 'undefined' || typeof requestAnimationFrame !== 'function') return undefined;
+    let cancelled = false;
+    let raf1: number | null = null;
+    let raf2: number | null = null;
+    let observer: ResizeObserver | null = null;
+    let panelEl: HTMLElement | null = null;
+    let primaryPointerDown = false;
+    let lastHeight = 0;
+
+    const onPanelPointerDown = (event: PointerEvent) => {
+      if (event.button === 0) primaryPointerDown = true;
+    };
+    const onWindowPointerEnd = () => {
+      if (primaryPointerDown) {
+        primaryPointerDown = false;
+        if (panelEl) {
+          lastHeight = panelEl.getBoundingClientRect().height;
+        }
+      }
+    };
+
+    raf1 = requestAnimationFrame(() => {
+      raf1 = null;
+      if (cancelled) return;
+      raf2 = requestAnimationFrame(() => {
+        raf2 = null;
+        if (cancelled) return;
+        onRevealNodeForToolRef.current?.({ nodeId, carrier: 'inline', imageMode: mode });
+        if (typeof ResizeObserver === 'undefined') return;
+        panelEl = findCanvasNodeElement(nodeId)?.querySelector<HTMLElement>('[data-image-inline-bottom-panel]') ?? null;
+        if (!panelEl) return;
+        lastHeight = panelEl.getBoundingClientRect().height;
+        panelEl.addEventListener('pointerdown', onPanelPointerDown);
+        window.addEventListener('pointerup', onWindowPointerEnd, { capture: true });
+        window.addEventListener('pointercancel', onWindowPointerEnd, { capture: true });
+        window.addEventListener('blur', onWindowPointerEnd);
+        observer = new ResizeObserver(() => {
+          if (cancelled || !panelEl) return;
+          const nextHeight = panelEl.getBoundingClientRect().height;
+          if (nextHeight < lastHeight) {
+            lastHeight = nextHeight;
+            return;
+          }
+          if (nextHeight - lastHeight > 24 && !primaryPointerDown) {
+            lastHeight = nextHeight;
+            onRevealNodeForToolRef.current?.({ nodeId, carrier: 'inline', imageMode: mode });
+          }
+        });
+        observer.observe(panelEl);
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      if (typeof cancelAnimationFrame === 'function') {
+        if (raf1 !== null) cancelAnimationFrame(raf1);
+        if (raf2 !== null) cancelAnimationFrame(raf2);
+      }
+      if (observer) observer.disconnect();
+      if (panelEl) panelEl.removeEventListener('pointerdown', onPanelPointerDown);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pointerup', onWindowPointerEnd, { capture: true });
+        window.removeEventListener('pointercancel', onWindowPointerEnd, { capture: true });
+        window.removeEventListener('blur', onWindowPointerEnd);
+      }
+    };
+  }, [mode, nodeId]);
   const reversingRef = useRef(false);
   const relightingRef = useRef(false);
   const emotioningRef = useRef(false);
   const maskSubmittingRef = useRef(false);
   const elementSubmittingRef = useRef(false);
   const outpaintingRef = useRef(false);
+  const layerSeparatingRef = useRef(false);
 
   useEffect(() => {
     if (mode !== 'relight') relightingRef.current = false;
@@ -141,6 +271,9 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       setMode('idle');
     } else if (mode === 'crop' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
+    } else if (mode === 'grid_split' && (!previewUrl || isOffline || isGenerating)) {
+      setMode('idle');
+      setGridSplitSpec(null);
     } else if (mode === 'annotate' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     } else if (mode === 'multi_angle' && (!previewUrl || isOffline || isGenerating)) {
@@ -155,13 +288,9 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       setMode('idle');
     } else if (mode === 'outpaint' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
-    } else if (mode === 'hd_upscale' && (!previewUrl || isOffline || isGenerating)) {
-      setMode('idle');
-    } else if (mode === 'remove_background' && (!previewUrl || isOffline || isGenerating)) {
-      setMode('idle');
     } else if (mode === 'remove_watermark' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
-    } else if (mode === 'lip_sync' && (!previewUrl || isOffline || isGenerating)) {
+    } else if (mode === 'layer_separation' && (!previewUrl || isOffline || isGenerating)) {
       setMode('idle');
     }
   }, [isGenerating, isOffline, mode, previewUrl]);
@@ -181,7 +310,10 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     setPinnedIds(saved);
   }, []);
 
-  const closeMode = useCallback(() => setMode('idle'), []);
+  const closeMode = useCallback(() => {
+    setMode('idle');
+    setGridSplitSpec(null);
+  }, []);
 
   const canOperateImage = materialType === 'image' && Boolean(previewUrl) && !isOffline && !isGenerating;
 
@@ -211,13 +343,39 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       toast.error(t('imgTool.error.noWorkspace'));
       return;
     }
+    setGridSplitSpec({ rows, cols });
+    setMode('grid_split');
+  }, [canOperateImage, previewUrl, t, workspaceId]);
+
+  const handleConfirmGridSplit = useCallback((payload: GridSplitConfirmPayload) => {
+    if (!canOperateImage || !previewUrl) return;
+    if (!workspaceId) {
+      toast.error(t('imgTool.error.noWorkspace'));
+      return;
+    }
+    if (payload.selectedIndices.length === 0) return;
+    setMode('idle');
+    setGridSplitSpec(null);
+    const baseLabel = label || t('imgTool.gridSplit.tileBase');
     void runLocalGridSplitTool({
       sourceNodeId: nodeId,
       workspaceId,
       imageUrl: previewUrl,
-      baseLabel: label || t('imgTool.gridSplit.tileBase'),
-      rows,
-      cols,
+      baseLabel,
+      rows: payload.rows,
+      cols: payload.cols,
+      selectedIndices: payload.selectedIndices,
+      createGroup: payload.createGroup,
+      groupTitle: label ? `${label} ${t('imgTool.gridSplit.groupTitle')}` : t('imgTool.gridSplit.groupTitle'),
+      ...(payload.upscale
+        ? {
+          upscale: {
+            model: payload.upscale.model,
+            validatedParams: payload.upscale.validatedParams,
+            labelSuffix: t('imgTool.hdUpscale.suffix'),
+          },
+        }
+        : {}),
       getCurrentWorkspaceId,
       onError: (msg) => toast.error(msg || t('imgTool.gridSplit.failed')),
     });
@@ -280,16 +438,27 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     }
     const cfg = resolvePresetLaunchConfig(preset, model);
     const presetLabel = t(preset.labelKey as 'imgTool.preset.multiCamera9');
-    spawnCloudImageEditNode({
+    const createdId = spawnCloudImageEditNode({
       sourceNodeId: nodeId,
       model,
       prompt: cfg.prompt,
       label: label ? `${label} ${presetLabel}` : presetLabel,
       aspectRatio: cfg.aspectRatio,
+      preferredAspectRatio: cfg.preferredAspectRatio,
+      nodeWidth: cfg.nodeWidth,
+      nodeHeight: cfg.nodeHeight,
+      presetMeta: cfg.presetMeta,
       origin: cfg.origin,
       autoRun: false,
     });
-  }, [canOperateImage, label, nodeId, previewUrl, t]);
+    if (createdId) {
+      scheduleReveal({
+        nodeId: createdId,
+        carrier: 'downstream',
+        panelWidthPx: DEFAULT_ORIGIN_PANEL_SHELL_WIDTH,
+      });
+    }
+  }, [canOperateImage, label, nodeId, previewUrl, scheduleReveal, t]);
 
   const nineGridSubItems = useMemo<FloatingPillMenuItem[]>(
     () => listPresetWorkflowsByGroup('nine_grid').map((preset) => ({
@@ -547,119 +716,123 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     (message: string) => toast.error(message || t('imgTool.outpaint.failed')),
     [t],
   );
-  const handleSubmitHdUpscale = useCallback(
-    (payload: ImageUpscaleSubmitPayload) => {
-      if (!canOperateImage || !previewUrl) return;
-      if (!workspaceId) {
-        toast.error(t('imgTool.error.noWorkspace'));
-        return;
-      }
-      const store = useCanvasStore.getState();
-      const source = store.nodes.find((n) => n.id === nodeId);
-      if (!source) {
-        toast.error(t('imgTool.hdUpscale.createFailed'));
-        return;
-      }
-      const sourceData = (source.data as Record<string, unknown> | undefined) ?? {};
-      const dims = sourceData.dimensions as { width?: number; height?: number } | undefined;
-      const sourceWidth = Number(sourceData.nodeWidth) || 350;
-      const resultLabel = label
-        ? `${label} ${t('imgTool.hdUpscale.suffix')}`
-        : t('imgTool.hdUpscale.title');
-      const plan = planImageUpscaleNode({
-        sourceImageNodeId: nodeId,
-        sourcePosition: source.position ?? { x: 0, y: 0 },
-        sourceNodeWidth: sourceWidth,
-        parentGroupId: source.parentId,
-        label: resultLabel,
-        model: payload.model,
-        validatedParams: payload.validatedParams,
-        aspectWidth: dims?.width,
-        aspectHeight: dims?.height,
-        currentNodes: store.nodes as never[],
-      });
-      const nodesWithWs = plan.addNodes.map((n) => ({
-        ...n,
-        data: { ...(n.data ?? {}), __workspaceId: workspaceId },
-      }));
-      const groupPatch = source.parentId
-        ? buildParentGroupExpansionPatch(store.nodes as never[], source.parentId, nodesWithWs as never[], [])
-        : null;
-      const applied = store.applyCanvasInputMutation(
-        {
-          addNodes: nodesWithWs as never[],
-          addEdges: plan.addEdges as never[],
-          nodePatches: groupPatch ? [groupPatch as never] : [],
-        },
-        { undoStep: true },
-      );
-      if (applied.status !== 'allowed') {
-        toast.error(t('imgTool.hdUpscale.createFailed'));
-        return;
-      }
-      store.setNodes((nodes) => nodes.map((n) => ({ ...n, selected: n.id === plan.targetNodeId })));
-      store.setSelectedElement('node', plan.targetNodeId);
-      setMode('idle');
-    },
-    [canOperateImage, label, nodeId, previewUrl, t, workspaceId],
-  );
-  const handleSubmitRemoveBackground = useCallback(
-    (payload: ImageCutoutSubmitPayload) => {
-      if (!canOperateImage || !previewUrl) return;
-      if (!workspaceId) {
-        toast.error(t('imgTool.error.noWorkspace'));
-        return;
-      }
-      const store = useCanvasStore.getState();
-      const source = store.nodes.find((n) => n.id === nodeId);
-      if (!source) {
-        toast.error(t('imgTool.cutout.createFailed'));
-        return;
-      }
-      const sourceData = (source.data as Record<string, unknown> | undefined) ?? {};
-      const dims = sourceData.dimensions as { width?: number; height?: number } | undefined;
-      const sourceWidth = Number(sourceData.nodeWidth) || 350;
-      const resultLabel = label
-        ? `${label} ${t('imgTool.cutout.suffix')}`
-        : t('imgTool.cutout.title');
-      const plan = planImageCutoutNode({
-        sourceImageNodeId: nodeId,
-        sourcePosition: source.position ?? { x: 0, y: 0 },
-        sourceNodeWidth: sourceWidth,
-        parentGroupId: source.parentId,
-        label: resultLabel,
-        model: payload.model,
-        validatedParams: payload.validatedParams,
-        subjectHint: payload.subjectHint,
-        aspectWidth: dims?.width,
-        aspectHeight: dims?.height,
-        currentNodes: store.nodes as never[],
-      });
-      const nodesWithWs = plan.addNodes.map((n) => ({
-        ...n,
-        data: { ...(n.data ?? {}), __workspaceId: workspaceId },
-      }));
-      const groupPatch = source.parentId
-        ? buildParentGroupExpansionPatch(store.nodes as never[], source.parentId, nodesWithWs as never[], [])
-        : null;
-      const applied = store.applyCanvasInputMutation(
-        {
-          addNodes: nodesWithWs as never[],
-          addEdges: plan.addEdges as never[],
-          nodePatches: groupPatch ? [groupPatch as never] : [],
-        },
-        { undoStep: true },
-      );
-      if (applied.status !== 'allowed') {
-        toast.error(t('imgTool.cutout.createFailed'));
-        return;
-      }
-      store.setNodes((nodes) => nodes.map((n) => ({ ...n, selected: n.id === plan.targetNodeId })));
-      store.setSelectedElement('node', plan.targetNodeId);
-      setMode('idle');
-    },
-    [canOperateImage, label, nodeId, previewUrl, t, workspaceId],
-  );
+  const handleCreateHdUpscale = useCallback(() => {
+    if (!canOperateImage || !previewUrl) return;
+    if (!workspaceId) {
+      toast.error(t('imgTool.error.noWorkspace'));
+      return;
+    }
+    const store = useCanvasStore.getState();
+    const source = store.nodes.find((n) => n.id === nodeId);
+    if (!source) {
+      toast.error(t('imgTool.hdUpscale.createFailed'));
+      return;
+    }
+    const models = listImageUpscaleModels(store.catalogRuntime);
+    const model = models[0] ?? null;
+    const validation = model ? validateImageUpscaleSelection(model, createInitialImageUpscaleDraft(model)) : null;
+    const validatedParams = validation?.ok ? validation.params : {};
+    const sourceData = (source.data as Record<string, unknown> | undefined) ?? {};
+    const dims = sourceData.dimensions as { width?: number; height?: number } | undefined;
+    const sourceWidth = Number(sourceData.nodeWidth) || 350;
+    const resultLabel = label
+      ? `${label} ${t('imgTool.hdUpscale.suffix')}`
+      : t('imgTool.hdUpscale.title');
+    const plan = planImageUpscaleNode({
+      sourceImageNodeId: nodeId,
+      sourcePosition: source.position ?? { x: 0, y: 0 },
+      sourceNodeWidth: sourceWidth,
+      parentGroupId: source.parentId,
+      label: resultLabel,
+      model,
+      validatedParams,
+      aspectWidth: dims?.width,
+      aspectHeight: dims?.height,
+      currentNodes: store.nodes as never[],
+    });
+    const nodesWithWs = plan.addNodes.map((n) => ({
+      ...n,
+      data: { ...(n.data ?? {}), __workspaceId: workspaceId },
+    }));
+    const groupPatch = source.parentId
+      ? buildParentGroupExpansionPatch(store.nodes as never[], source.parentId, nodesWithWs as never[], [])
+      : null;
+    const applied = store.applyCanvasInputMutation(
+      {
+        addNodes: nodesWithWs as never[],
+        addEdges: plan.addEdges as never[],
+        nodePatches: groupPatch ? [groupPatch as never] : [],
+      },
+      { undoStep: true },
+    );
+    if (applied.status !== 'allowed') {
+      toast.error(t('imgTool.hdUpscale.createFailed'));
+      return;
+    }
+    store.setNodes((nodes) => nodes.map((n) => ({ ...n, selected: n.id === plan.targetNodeId })));
+    store.setSelectedElement('node', plan.targetNodeId);
+    setMode('idle');
+    scheduleReveal({ nodeId: plan.targetNodeId, carrier: 'downstream', panelWidthPx: 420 });
+  }, [canOperateImage, label, nodeId, previewUrl, scheduleReveal, t, workspaceId]);
+  const handleCreateRemoveBackground = useCallback(() => {
+    if (!canOperateImage || !previewUrl) return;
+    if (!workspaceId) {
+      toast.error(t('imgTool.error.noWorkspace'));
+      return;
+    }
+    const store = useCanvasStore.getState();
+    const source = store.nodes.find((n) => n.id === nodeId);
+    if (!source) {
+      toast.error(t('imgTool.cutout.createFailed'));
+      return;
+    }
+    const models = listImageCutoutModels(store.catalogRuntime);
+    const model = models[0] ?? null;
+    const validation = model ? validateImageCutoutSelection(model, createInitialImageCutoutDraft(model)) : null;
+    const validatedParams = validation?.ok ? validation.params : {};
+    const sourceData = (source.data as Record<string, unknown> | undefined) ?? {};
+    const dims = sourceData.dimensions as { width?: number; height?: number } | undefined;
+    const sourceWidth = Number(sourceData.nodeWidth) || 350;
+    const resultLabel = label
+      ? `${label} ${t('imgTool.cutout.suffix')}`
+      : t('imgTool.cutout.title');
+    const plan = planImageCutoutNode({
+      sourceImageNodeId: nodeId,
+      sourcePosition: source.position ?? { x: 0, y: 0 },
+      sourceNodeWidth: sourceWidth,
+      parentGroupId: source.parentId,
+      label: resultLabel,
+      model,
+      validatedParams,
+      subjectHint: '',
+      aspectWidth: dims?.width,
+      aspectHeight: dims?.height,
+      currentNodes: store.nodes as never[],
+    });
+    const nodesWithWs = plan.addNodes.map((n) => ({
+      ...n,
+      data: { ...(n.data ?? {}), __workspaceId: workspaceId },
+    }));
+    const groupPatch = source.parentId
+      ? buildParentGroupExpansionPatch(store.nodes as never[], source.parentId, nodesWithWs as never[], [])
+      : null;
+    const applied = store.applyCanvasInputMutation(
+      {
+        addNodes: nodesWithWs as never[],
+        addEdges: plan.addEdges as never[],
+        nodePatches: groupPatch ? [groupPatch as never] : [],
+      },
+      { undoStep: true },
+    );
+    if (applied.status !== 'allowed') {
+      toast.error(t('imgTool.cutout.createFailed'));
+      return;
+    }
+    store.setNodes((nodes) => nodes.map((n) => ({ ...n, selected: n.id === plan.targetNodeId })));
+    store.setSelectedElement('node', plan.targetNodeId);
+    setMode('idle');
+    scheduleReveal({ nodeId: plan.targetNodeId, carrier: 'downstream', panelWidthPx: 420 });
+  }, [canOperateImage, label, nodeId, previewUrl, scheduleReveal, t, workspaceId]);
   const handleSubmitRemoveWatermark = useCallback(
     (payload: ImageWatermarkSubmitPayload) => {
       if (!canOperateImage || !previewUrl) return;
@@ -691,35 +864,96 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     },
     [canOperateImage, getCurrentWorkspaceId, label, nodeId, previewUrl, t, workspaceId],
   );
-  const handleSubmitLipSync = useCallback(
-    (payload: VideoLipSyncSubmitPayload) => {
+  const handleSubmitLayerSeparation = useCallback(
+    (payload: LayerSeparationSubmitPayload) => {
       if (!canOperateImage || !previewUrl) return;
-      if (getCurrentWorkspaceId && workspaceId && getCurrentWorkspaceId() !== workspaceId) {
+      if (layerSeparatingRef.current) {
+        toast.error(t('imgTool.layerSep.busy'));
         return;
       }
-      const resultLabel = label
-        ? `${label} ${t('videoLipSync.nodeLabel')}`
-        : t('videoLipSync.nodeLabel');
-      const ok = commitLipSyncNode({
+      if (!workspaceId) {
+        toast.error(t('imgTool.error.noWorkspace'));
+        return;
+      }
+      layerSeparatingRef.current = true;
+      setMode('idle');
+      const sourceNode = useCanvasStore.getState().nodes.find((n) => n.id === nodeId);
+      const sourceData = (sourceNode?.data as Record<string, unknown> | undefined) ?? {};
+      const resolvedImagePath =
+        (typeof sourceData.relativePath === 'string' && sourceData.relativePath)
+        || (typeof sourceData.mediaUrl === 'string' && sourceData.mediaUrl)
+        || (typeof sourceData.realPath === 'string' && sourceData.realPath)
+        || previewUrl;
+      const groupTitle = label
+        ? `${label} ${t('imgTool.layerSep.groupTitle')}`
+        : t('imgTool.layerSep.groupTitle');
+      void runLayerSeparationTool({
+        sourceNodeId: nodeId,
         workspaceId,
-        imageNodeId: payload.imageNodeId ?? nodeId,
-        audioNodeId: payload.audioNodeId,
-        label: resultLabel,
+        imagePath: resolvedImagePath,
+        sourceLabel: label,
+        groupTitle,
+        layerLabelPrefix: t('imgTool.layerSep.layerPrefix'),
         model: payload.model,
-        validatedParams: payload.validatedParams,
-        noWorkspaceMessage: t('videoLipSync.noWorkspace'),
-        createFailedMessage: t('videoLipSync.createFailed'),
+        resolution: payload.resolution,
+        prompt: payload.prompt,
+        boxes: payload.boxes,
+        fallbackError: t('imgTool.layerSep.failed'),
+        createFailedError: t('imgTool.layerSep.createFailed'),
+        partialFailedMessage: (count) => t('imgTool.layerSep.partialFailed').replace('{count}', String(count)),
+        getCurrentWorkspaceId,
+        onError: (msg) => toast.error(msg || t('imgTool.layerSep.failed')),
+      }).finally(() => {
+        layerSeparatingRef.current = false;
       });
-      if (ok) setMode('idle');
     },
     [canOperateImage, getCurrentWorkspaceId, label, nodeId, previewUrl, t, workspaceId],
   );
+  const handleCreateLipSync = useCallback(() => {
+    if (!canOperateImage || !previewUrl) return;
+    if (getCurrentWorkspaceId && workspaceId && getCurrentWorkspaceId() !== workspaceId) {
+      return;
+    }
+    const models = listLipSyncModels(useCanvasStore.getState().catalogRuntime);
+    const model = models[0] ?? null;
+    const validation = model ? validateLipSyncSelection(model, createInitialLipSyncDraft(model)) : null;
+    const validatedParams = validation?.ok ? validation.params : {};
+    const resultLabel = label
+      ? `${label} ${t('videoLipSync.nodeLabel')}`
+      : t('videoLipSync.nodeLabel');
+    const ok = commitLipSyncNode({
+      workspaceId,
+      imageNodeId: nodeId,
+      label: resultLabel,
+      model,
+      validatedParams,
+      noWorkspaceMessage: t('videoLipSync.noWorkspace'),
+      createFailedMessage: t('videoLipSync.createFailed'),
+      onCreated: (createdId) => {
+        scheduleReveal({ nodeId: createdId, carrier: 'downstream', panelWidthPx: 480 });
+      },
+    });
+    if (ok) setMode('idle');
+  }, [canOperateImage, getCurrentWorkspaceId, label, nodeId, previewUrl, scheduleReveal, t, workspaceId]);
   const buildPrimaryAction = useCallback(
     (id: ImageToolId): FloatingPillAction | null => {
       if (isGenerating) return null;
       const meta = getImageToolMeta(id);
       if (!meta) return null;
       if (meta.importOnly && kind !== 'import') return null;
+      if (id === 'layer_separation') {
+        return {
+          key: 'image-layer-separation',
+          label: t('imgTool.layerSep.title'),
+          icon: Layers,
+          section: 'primary',
+          title: t('imgTool.layerSep.title'),
+          onClick: (event) => {
+            event.stopPropagation();
+            setMode('layer_separation');
+          },
+        };
+      }
       if (id === 'hd_upscale') {
         return {
           key: 'image-hd-upscale',
@@ -729,7 +963,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           title: t('imgTool.hdUpscale.title'),
           onClick: (event) => {
             event.stopPropagation();
-            setMode('hd_upscale');
+            handleCreateHdUpscale();
           },
         };
       }
@@ -742,7 +976,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           title: t('imgTool.cutout.title'),
           onClick: (event) => {
             event.stopPropagation();
-            setMode('remove_background');
+            handleCreateRemoveBackground();
           },
         };
       }
@@ -768,7 +1002,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           title: t('imgTool.lipSync.title'),
           onClick: (event) => {
             event.stopPropagation();
-            setMode('lip_sync');
+            handleCreateLipSync();
           },
         };
       }
@@ -934,7 +1168,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       }
       return null;
     },
-    [gridSplitMenuItems, handleLaunchPreset, handleReversePrompt, isGenerating, kind, nineGridSubItems, onReplace, panoramaPreset, portraitSubItems, t],
+    [gridSplitMenuItems, handleCreateHdUpscale, handleCreateLipSync, handleCreateRemoveBackground, handleLaunchPreset, handleReversePrompt, isGenerating, kind, nineGridSubItems, onReplace, panoramaPreset, portraitSubItems, t],
   );
 
   const pillActions = useMemo<FloatingPillAction[]>(() => {
@@ -950,12 +1184,20 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     const moreItems: FloatingPillMenuItem[] = [];
     for (const meta of listMoreMenuImageTools(pinnedIds)) {
       if (meta.importOnly && kind !== 'import') continue;
+      if (meta.id === 'layer_separation') {
+        moreItems.push({
+          key: 'image-layer-separation',
+          label: t('imgTool.layerSep.title'),
+          icon: Layers,
+          onClick: () => setMode('layer_separation'),
+        });
+      }
       if (meta.id === 'hd_upscale') {
         moreItems.push({
           key: 'image-hd-upscale',
           label: t('imgTool.hdUpscale.title'),
           icon: Maximize2,
-          onClick: () => setMode('hd_upscale'),
+          onClick: () => handleCreateHdUpscale(),
         });
       }
       if (meta.id === 'remove_background') {
@@ -963,7 +1205,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           key: 'image-remove-background',
           label: t('imgTool.cutout.title'),
           icon: Scissors,
-          onClick: () => setMode('remove_background'),
+          onClick: () => handleCreateRemoveBackground(),
         });
       }
       if (meta.id === 'remove_watermark') {
@@ -979,7 +1221,7 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
           key: 'image-lip-sync',
           label: t('imgTool.lipSync.title'),
           icon: Mic,
-          onClick: () => setMode('lip_sync'),
+          onClick: () => handleCreateLipSync(),
         });
       }
       if (meta.id === 'element_edit') {
@@ -1155,6 +1397,9 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     buildPrimaryAction,
     canOperateImage,
     chatAction,
+    handleCreateHdUpscale,
+    handleCreateLipSync,
+    handleCreateRemoveBackground,
     handleGridSplit,
     handleLaunchPreset,
     handleReversePrompt,
@@ -1173,46 +1418,31 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     t,
   ]);
 
-  const overlayProps = useMemo<ImageToolsOverlayHostProps>(() => {
-    let lockedImage: LipSyncCanvasCandidate | undefined;
-    if (mode === 'lip_sync') {
-      const sourceNode = useCanvasStore.getState().nodes.find((n) => n.id === nodeId);
-      const dims = (sourceNode?.data as { dimensions?: { width?: unknown; height?: unknown } } | undefined)?.dimensions;
-      lockedImage = {
-        nodeId,
-        materialType: 'image',
-        label: label || nodeId,
-        ...(previewUrl ? { previewUrl } : {}),
-        ...(typeof dims?.width === 'number' && Number.isFinite(dims.width) && dims.width > 0 ? { width: dims.width } : {}),
-        ...(typeof dims?.height === 'number' && Number.isFinite(dims.height) && dims.height > 0 ? { height: dims.height } : {}),
-      };
-    }
-    return {
-      mode,
-      pinnedIds,
-      workspaceId,
-      lockedImage,
-      previewUrl,
-      label,
-      onSavePins: savePins,
-      onApplyCrop: handleApplyCrop,
-      onSaveAnnotate: handleSaveAnnotate,
-      onSubmitMultiAngle: handleSubmitMultiAngle,
-      onSubmitRelight: handleSubmitRelight,
-      onSubmitEmotion: handleSubmitEmotion,
-      onSubmitMask: handleSubmitMask,
-      onMaskError: handleMaskError,
-      onSubmitElementEdit: handleSubmitElementEdit,
-      onElementEditError: handleElementEditError,
-      onSubmitOutpaint: handleSubmitOutpaint,
-      onOutpaintError: handleOutpaintError,
-      onSubmitHdUpscale: handleSubmitHdUpscale,
-      onSubmitRemoveBackground: handleSubmitRemoveBackground,
-      onSubmitRemoveWatermark: handleSubmitRemoveWatermark,
-      onSubmitLipSync: handleSubmitLipSync,
-      onClose: closeMode,
-    };
-  }, [closeMode, handleApplyCrop, handleElementEditError, handleMaskError, handleOutpaintError, handleSaveAnnotate, handleSubmitElementEdit, handleSubmitEmotion, handleSubmitHdUpscale, handleSubmitLipSync, handleSubmitMask, handleSubmitMultiAngle, handleSubmitOutpaint, handleSubmitRelight, handleSubmitRemoveBackground, handleSubmitRemoveWatermark, label, mode, nodeId, pinnedIds, previewUrl, savePins, workspaceId]);
+  const overlayProps = useMemo<ImageToolsOverlayHostProps>(() => ({
+    mode,
+    pinnedIds,
+    previewUrl,
+    label,
+    onSavePins: savePins,
+    onApplyCrop: handleApplyCrop,
+    onSaveAnnotate: handleSaveAnnotate,
+    gridSplitSpec,
+    onConfirmGridSplit: handleConfirmGridSplit,
+    onSubmitMultiAngle: handleSubmitMultiAngle,
+    onSubmitRelight: handleSubmitRelight,
+    onSubmitEmotion: handleSubmitEmotion,
+    onSubmitMask: handleSubmitMask,
+    onMaskError: handleMaskError,
+    onSubmitElementEdit: handleSubmitElementEdit,
+    onElementEditError: handleElementEditError,
+    onSubmitOutpaint: handleSubmitOutpaint,
+    onOutpaintError: handleOutpaintError,
+    onSubmitRemoveWatermark: handleSubmitRemoveWatermark,
+    onSubmitLayerSeparation: handleSubmitLayerSeparation,
+    onClose: closeMode,
+  }), [closeMode, gridSplitSpec, handleApplyCrop, handleConfirmGridSplit, handleElementEditError, handleMaskError, handleOutpaintError, handleSaveAnnotate, handleSubmitElementEdit, handleSubmitEmotion, handleSubmitLayerSeparation, handleSubmitMask, handleSubmitMultiAngle, handleSubmitOutpaint, handleSubmitRelight, handleSubmitRemoveWatermark, label, mode, pinnedIds, previewUrl, savePins]);
+
+  const inlineHostSlots = useMemo<ImageInlineHostSlots>(() => ({}), []);
 
   return {
     mode,
@@ -1221,5 +1451,6 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
     savePins,
     closeMode,
     overlayProps,
+    inlineHostSlots,
   };
 }

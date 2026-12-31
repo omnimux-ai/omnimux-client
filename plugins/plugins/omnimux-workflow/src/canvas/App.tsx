@@ -56,6 +56,8 @@ export interface CanvasAppProps {
   focusGroupId?: string;
   /** 画布内切页/新建页后的通知，由宿主刷新工作区上下文。 */
   onActivePageChange?: (workspaceId: string) => void;
+  /** 画布图就绪状态与节点计数摘要，用于向工作台信封同步 empty/loading/populated。 */
+  onGraphSummaryChange?: (summary: { workspaceId: string; nodeCount: number; ready: boolean }) => void;
   clipNavigation?: CanvasClipBinding;
   onClipNavigationHandled?: (request: CanvasClipBinding) => void;
   clipMediaFocus?: CanvasClipBinding & { requestId: string };
@@ -64,7 +66,7 @@ export interface CanvasAppProps {
 }
 
 const App: React.FC<CanvasAppProps> = ({
-  locale, sessionId, workspaceId: propWorkspaceId, focusGroupId, onActivePageChange, clipNavigation, onClipNavigationHandled,
+  locale, sessionId, workspaceId: propWorkspaceId, focusGroupId, onActivePageChange, onGraphSummaryChange, clipNavigation, onClipNavigationHandled,
   clipMediaFocus, existingWorkspaceOnly, registerMediaReturnCanvas,
 }) => {
   const [currentWorkspaceId, setCurrentWorkspaceId] = useState(propWorkspaceId);
@@ -118,6 +120,16 @@ const App: React.FC<CanvasAppProps> = ({
   clipScope.current = { workspace, currentWorkspaceId, clipNavigation, sessionId };
   const handledClipNavigation = useRef<CanvasClipBinding | undefined>(undefined);
   const readyWorkspaceId = workspace?.id;
+  const nodeCount = useCanvasStore((state) => state.nodes.length);
+
+  useEffect(() => {
+    if (!onGraphSummaryChange) return;
+    if (boot.phase === 'ready' && readyWorkspaceId) {
+      onGraphSummaryChange({ workspaceId: readyWorkspaceId, nodeCount, ready: true });
+    } else if (currentWorkspaceId) {
+      onGraphSummaryChange({ workspaceId: currentWorkspaceId, nodeCount: 0, ready: false });
+    }
+  }, [boot.phase, readyWorkspaceId, currentWorkspaceId, nodeCount, onGraphSummaryChange]);
 
   useEffect(() => {
     if (!readyWorkspaceId) return;

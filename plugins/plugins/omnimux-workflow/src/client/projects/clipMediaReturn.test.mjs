@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { JSDOM } from 'jsdom'
 import { collectStudioReturnOutputs, selectedStudioReturnRows } from '../../shared/clip/clipMediaOutputs.ts'
 import { CANVAS_TAB_ID } from './projectCanvas.js'
 import { createClipMediaReturn, readClipMediaReturn } from './clipMediaReturn.js'
@@ -57,7 +58,7 @@ function setup({ opened = false, nativeTabs, workspaceExists, afterOpen } = {}) 
     notify()
   }
   const openCanvasId = () => inventory.find(row => row.sessionId === sessionId && row.kind === CANVAS_TAB_ID)?.tabId
-  return { manager, opens, context, closeTab, openCanvasId, listeners }
+  return { manager, opens, context, closeTab, openCanvasId, listeners, sidebarRight }
 }
 
 async function assertStudioTarget(t, opened, page) {
@@ -314,4 +315,95 @@ test('Studio offers only completed same-workspace media and refuses a changed se
   assert.deepEqual(selected, [{ id: `${binding.workspaceId}:selected:0`, type: 'audio', name: 'Generated audio', url, version: digestA }])
   const next = collectStudioReturnOutputs([generation('selected', { mediaUrl: pinned(binding.workspaceId, digestB) })], binding.workspaceId)
   assert.equal(selectedStudioReturnRows(next, rows), undefined)
+})
+
+test('clipMediaReturn focuses an existing canvas tab instead of calling openTab again', async () => {
+  const h = setup({ opened: true })
+  const focused = []
+  h.sidebarRight.focus = (tabId, options) => { focused.push({ tabId, options }) }
+  const handle = await h.manager.prepare(request())
+  assert.ok(handle)
+  assert.equal(await handle.activate(), true)
+  assert.equal(h.opens.length, 0)
+  assert.deepEqual(focused, [{ tabId: CANVAS_TAB_ID, options: { reveal: true } }])
+  h.manager.dispose()
+})
+
+test('clipMediaReturn syncs pageId and canvasWorkspaceId metadata when reusing a mounted canvas via focus', async () => {
+  const previousWindow = globalThis.window
+  const updates = []
+  globalThis.window = {
+    __omnimuxWorkbench: {
+      updateTab(tabId, patch) { updates.push({ tabId, patch }) },
+    },
+  }
+  const h = setup({ opened: true })
+  const focused = []
+  h.sidebarRight.focus = (tabId, options) => { focused.push({ tabId, options }) }
+  h.manager.registerSeat(sessionId, CANVAS_TAB_ID, {
+    read: () => ({
+      tab: { id: CANVAS_TAB_ID, meta: { pageId: 'other-page', canvasWorkspaceId: 'ws_other', canvasSessionId: sessionId } },
+      workspaceId: recentPage.canvasWorkspaceId,
+      adapter: {},
+    }),
+  })
+  try {
+    const handle = await h.manager.prepare(request())
+    assert.ok(handle)
+    assert.equal(await handle.activate(), true)
+    assert.equal(h.opens.length, 0)
+    assert.deepEqual(focused, [{ tabId: CANVAS_TAB_ID, options: { reveal: true } }])
+    assert.equal(updates.length, 1)
+    assert.equal(updates[0].tabId, CANVAS_TAB_ID)
+    assert.equal(updates[0].patch.meta.pageId, recentPage.id)
+    assert.equal(updates[0].patch.meta.canvasWorkspaceId, recentPage.canvasWorkspaceId)
+  } finally {
+    h.manager.dispose()
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+  }
+})
+
+test('clipMediaReturn refreshes stale canvasSessionId and leaves collapsed dock closed for floating canvas', async () => {
+  const previousWindow = globalThis.window
+  const updates = []
+  let toggleCalls = 0
+  // Exercise FloatLayer DOM structure ([data-dockkit-float] wrapping [data-sidebar-right-tab]) scoped by session.
+  const dom = new JSDOM(`
+    <div data-sidebar-right-session="${sessionId}">
+      <div data-dockkit-float="pane-float">
+        <div data-sidebar-right-tab="${CANVAS_TAB_ID}"></div>
+      </div>
+    </div>
+  `)
+  assert.equal(dom.window.document.querySelectorAll('[data-dockkit-float] [data-dockkit-content]').length, 0)
+  globalThis.window = {
+    document: dom.window.document,
+    __omnimuxWorkbench: {
+      updateTab(tabId, patch) { updates.push({ tabId, patch }) },
+    },
+  }
+  const h = setup({ opened: true })
+  h.sidebarRight.isExpanded = () => false
+  h.sidebarRight.toggleExpanded = () => { toggleCalls += 1 }
+  h.sidebarRight.focus = () => {}
+  h.manager.registerSeat(sessionId, CANVAS_TAB_ID, {
+    read: () => ({
+      tab: { id: CANVAS_TAB_ID, meta: { pageId: recentPage.id, canvasWorkspaceId: recentPage.canvasWorkspaceId, canvasSessionId: 'stale-session' } },
+      workspaceId: recentPage.canvasWorkspaceId,
+      adapter: {},
+    }),
+  })
+  try {
+    const handle = await h.manager.prepare(request())
+    assert.ok(handle)
+    assert.equal(await handle.activate(), true)
+    assert.equal(toggleCalls, 0)
+    assert.equal(updates.length, 1)
+    assert.equal(updates[0].patch.meta.canvasSessionId, sessionId)
+  } finally {
+    h.manager.dispose()
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+  }
 })

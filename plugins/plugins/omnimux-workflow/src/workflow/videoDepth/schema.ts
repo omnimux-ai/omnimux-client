@@ -4,13 +4,28 @@ function invalid(message: string): never {
   throw new VideoDepthError('invalid-request', message, 400);
 }
 
+export const VIDEO_DEPTH_MODES = ['fast', 'quality'] as const;
+export type VideoDepthMode = (typeof VIDEO_DEPTH_MODES)[number];
+
 export interface VideoDepthRequest {
   nodeId: string;
   videoPath: string;
   title?: string;
+  mode?: VideoDepthMode;
+  invert?: boolean;
+  sideBySide?: boolean;
 }
 
-export function parseVideoDepthRequest(raw: unknown): Required<VideoDepthRequest> {
+export interface ParsedVideoDepthRequest {
+  nodeId: string;
+  videoPath: string;
+  title: string;
+  mode?: VideoDepthMode;
+  invert?: boolean;
+  sideBySide?: boolean;
+}
+
+export function parseVideoDepthRequest(raw: unknown): ParsedVideoDepthRequest {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     invalid('请求体必须是 JSON 对象');
   }
@@ -31,10 +46,37 @@ export function parseVideoDepthRequest(raw: unknown): Required<VideoDepthRequest
     if (trimmed) title = trimmed;
   }
 
+  let mode: VideoDepthMode | undefined;
+  if (body.mode !== undefined) {
+    if (body.mode !== 'fast' && body.mode !== 'quality') {
+      invalid('mode 必须是 fast 或 quality');
+    }
+    mode = body.mode;
+  }
+
+  let invert: boolean | undefined;
+  if (body.invert !== undefined) {
+    if (typeof body.invert !== 'boolean') {
+      invalid('invert 必须是布尔值');
+    }
+    invert = body.invert;
+  }
+
+  let sideBySide: boolean | undefined;
+  if (body.sideBySide !== undefined) {
+    if (typeof body.sideBySide !== 'boolean') {
+      invalid('sideBySide 必须是布尔值');
+    }
+    sideBySide = body.sideBySide;
+  }
+
   return {
     nodeId: body.nodeId.trim(),
     videoPath: body.videoPath.trim(),
     title,
+    ...(mode ? { mode } : {}),
+    ...(invert !== undefined ? { invert } : {}),
+    ...(sideBySide !== undefined ? { sideBySide } : {}),
   };
 }
 
@@ -48,6 +90,9 @@ export interface VideoDepthResult {
   assetId?: string;
   sizeBytes?: number;
   mimeType?: string;
+  mode?: VideoDepthMode;
+  invert?: boolean;
+  sideBySide?: boolean;
   title: string;
 }
 

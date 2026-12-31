@@ -89,7 +89,9 @@ export function installSandboxFakeClis(sandbox: GoldenSandbox): {
     fakeBinDir,
     fakeAcpBin,
     env: {
-      PATH: `${fakeBinDir}:${process.env.PATH ?? ''}`,
+      PATH: process.platform === 'win32'
+        ? `${fakeBinDir};${process.env.PATH ?? ''}`
+        : [fakeBinDir, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':'),
       OMNIMUX_BOTS_LOCAL_CLI_DIRS: fakeBinDir,
     },
   }
@@ -253,6 +255,12 @@ export async function setupBotsM6TeamForGolden(
   gateway: ScriptedGateway,
 ): Promise<{ session: BotsFlowSession; mainBotId: string }> {
   let session = initialSession
+  gateway.addChatRule({
+    id: 'm6-first-run-kickoff',
+    match: req => req.lastUserText.includes('[First-run kickoff]'),
+    chunks: ['你好，请问今天要先处理什么？'],
+    finishReason: 'stop',
+  })
   await session.dismissPreviewNoticeIfPresent()
   await completeByokOpenAiOnboarding(session.page, gateway)
   await session.dismissPreviewNoticeIfPresent(500)
@@ -272,7 +280,7 @@ export async function setupBotsM6TeamForGolden(
 
   const onboardCard = session.page.locator('.omx-bot-onboard-card')
   await onboardCard.waitFor({ state: 'visible', timeout: 15_000 })
-  await onboardCard.locator('button', { hasText: /^(?:创建默认主 Bot|Create default Main Bot)$/u }).first().click()
+  await onboardCard.locator('button', { hasText: /^(?:创建主 Bot|New main bot)$/u }).first().click()
   const mainBotRow = session.page.locator('.omx-bots-tree .omx-bot-session').first()
   await mainBotRow.waitFor({ state: 'visible', timeout: 20_000 })
 

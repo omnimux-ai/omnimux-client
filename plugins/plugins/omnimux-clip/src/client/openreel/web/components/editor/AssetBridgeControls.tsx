@@ -1,10 +1,11 @@
 import { useRef, type RefObject } from "react";
-import { Button, IconButton } from "dsh-ui-kit";
+import { Button } from "dsh-ui-kit";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@openreel/ui";
 import { useEditorPortalRoot } from "@openreel/ui/lib/portal-root";
-import { ChevronDown, File, FolderOpen, RefreshCw, Sparkles } from "@/icons/lucide-compat";
+import { ChevronDown, File, FolderOpen, RefreshCw, Sparkles, Upload } from "@/icons/lucide-compat";
 import { MediaLibraryIcon } from "@/icons/media-library";
 import { useClipT } from "../../../../i18n/index.js";
+import { ClipTooltip } from "../../../../theme/ClipTooltip.jsx";
 import type { BridgeImportProgress } from "./useBridgedMediaImport";
 
 interface BridgeActions {
@@ -27,15 +28,19 @@ export function MediaImportActions({ trigger, onLocal, onRecord, ...bridge }: Br
   return (
     <>
       <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
-          <Button
-            ref={trigger}
-            aria-label={t("Import media")}
-            data-media-action="import"
-            size="sm"
-            trailingIcon={<ChevronDown size={12} />}
-          >{t("Import")}</Button>
-        </DropdownMenuTrigger>
+        <ClipTooltip label={t("Import media")} side="bottom" wrapTrigger>
+          <DropdownMenuTrigger asChild>
+            <Button
+              ref={trigger}
+              aria-label={t("Import media")}
+              data-media-action="import"
+              data-tooltip={t("Import media")}
+              size="sm"
+              leadingIcon={<Upload size={14} aria-hidden="true" />}
+              trailingIcon={<ChevronDown size={12} aria-hidden="true" />}
+            ><span className="clip-media-import-label">{t("Import")}</span></Button>
+          </DropdownMenuTrigger>
+        </ClipTooltip>
         <DropdownMenuContent
           className="clip-media-import-menu"
           align="end"
@@ -64,9 +69,18 @@ export function MediaImportActions({ trigger, onLocal, onRecord, ...bridge }: Br
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      <IconButton size="sm" variant="secondary" data-media-action="record" aria-label={t("Record")} onClick={onRecord}>
-        <MediaLibraryIcon name="record" />
-      </IconButton>
+      <ClipTooltip label={t("Record")} side="bottom">
+        <Button
+          size="sm"
+          variant="secondary"
+          data-media-action="record"
+          data-tooltip={t("Record")}
+          aria-label={t("Record")}
+          onClick={onRecord}
+        >
+          <MediaLibraryIcon name="record" />
+        </Button>
+      </ClipTooltip>
     </>
   );
 }

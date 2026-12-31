@@ -727,7 +727,12 @@ export async function executeOmnimuxMedia(capability, input) {
       assertGuardOutput(guardPlan, result, { capability })
     }
 
-    const url = result.outputs.find((item) => item.type === capability)?.url
+    const urls = [...new Set(
+      result.outputs
+        .filter((item) => item.type === capability && typeof item.url === 'string' && item.url.trim())
+        .map((item) => item.url.trim()),
+    )]
+    const url = urls[0]
     const submittedId = result.taskId ?? null
     if (url) {
       updateMediaTaskRecord(pendingTaskRecord.taskRef, {
@@ -773,7 +778,7 @@ export async function executeOmnimuxMedia(capability, input) {
         sizeBytes: 0,
       },
     })
-    return { mode: 'live', taskId: submittedId, url, dest: input.dest, taskRef: pendingTaskRecord.taskRef }
+    return { mode: 'live', taskId: submittedId, url, urls, dest: input.dest, taskRef: pendingTaskRecord.taskRef }
   } catch (submitError) {
     // 提交链路任何失败都要把占位记录标为 failed：否则账本永远停在 submitting，
     // 前端刷新续传时会误判为“已中断”（#3011）

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Button } from 'dsh-ui-kit/button'
 import { IconStopFillRegular, IconUsersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { BotAvatar } from './avatar-art.jsx'
+import { containsNode } from './a11y-helpers.js'
 import { activeSpeakersForRoom, roomForComposerSession } from './store.js'
 
 export const ROOM_MEMBER_TRIGGER_NAME = 'omnimux-bots-members'
@@ -200,13 +201,13 @@ function inspectEditableBeforeCaret(editable) {
   const sel = doc?.defaultView?.getSelection?.() ?? (typeof window !== 'undefined' ? window.getSelection?.() : null)
   if (!doc || !sel || sel.rangeCount === 0) return null
   const range = sel.getRangeAt(0)
-  if (!range?.startContainer || !editable.contains(range.startContainer)) return null
+  if (!range?.startContainer || !containsNode(editable, range.startContainer)) return null
 
   const { startContainer, startOffset } = range
   const block = startContainer.nodeType === 1
     ? startContainer.closest?.('p, div, li')
     : startContainer.parentElement?.closest?.('p, div, li')
-  const lineScope = block && editable.contains(block) ? block : editable
+  const lineScope = block && containsNode(editable, block) ? block : editable
   const charBefore = findPrecedingLeafChar(startContainer, startOffset, lineScope)
 
   let lineText = ''

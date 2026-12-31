@@ -443,6 +443,7 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
         {viewState === 'subject-library' && (
           <SubjectLibraryView
             subjects={subjectLibrary.subjects}
+            categories={subjectLibrary.categories}
             error={subjectLibrary.error}
             onBack={() => setViewState('normal')}
             onSelectFile={handleSelectSubjectFile}

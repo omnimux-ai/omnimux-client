@@ -144,6 +144,9 @@ describe('omnimux-social Wave 1 UI Audit P0/P1 pure & contract regressions', () 
       false,
       'banners, notices, toasts, and pills must not use oversaturated secondary hover fills',
     )
+    assert.equal(/--dsw-menu-surface-fill|--dsw-specific-menu/.test(STYLES), false, 'L2 surfaces must not use bare translucent menu tokens')
+    assert.match(STYLES, /\.omnimux-social-activity-popover\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2,\s*var\(--dsw-alias-bg-base\)\)/s)
+    assert.match(STYLES, /\.omnimux-social-expiry-popover\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2,\s*var\(--dsw-alias-bg-base\)\)/s)
 
     const svgChartSrc = readFileSync(resolve(here, './analytics/SvgChart.jsx'), 'utf8')
     assert.ok(svgChartSrc.includes('resolveChartPlatformColor'))

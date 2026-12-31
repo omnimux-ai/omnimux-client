@@ -36,6 +36,7 @@ import {
   createWorkflowDisconnectTool,
   createWorkflowExecutionControlTool,
 } from './agentControlTools.ts';
+import { createWorkflowTemplatesTool } from './templateTools.ts';
 import {
   type AgentSeatContext,
   type AgentToolSpec,
@@ -58,7 +59,7 @@ const WORKFLOW_PROMPT = `This workspace may mount the OmniMux workflow canvas (o
 Workspace targeting (CRITICAL):
 1. Project folders own the list of creation pages; each session independently binds its own creation page.
 2. When workspace_id is omitted, tools target this session's Host-bound creation page (falling back to session-scoped ui_context, then project default).
-3. Use workflow_page (list / current / switch / create / rename) to inspect or change this session's creation page without disturbing other sessions. Check otherSessionIds to avoid editing the same page another active session is working on unless intentional.
+3. Use workflow_page (list / current / switch / create / rename / delete) to inspect or change this session's creation page without disturbing other sessions; delete requires confirm=true and moves the page to Trash (last page cannot be deleted). Check otherSessionIds to avoid editing the same page another active session is working on unless intentional.
 4. An explicit workspace_id in the user request overrides the bound page (validated against the current project).
 5. Do NOT call workflow_list merely to rediscover the current canvas. Never invent node/edge ids — read workflow_snapshot (include_nodes=true) before editing an existing graph.
 
@@ -66,6 +67,7 @@ Reading: workflow_snapshot returns the workspace graph and can list the publishe
 Editing: workflow_create makes a new empty canvas; workflow_node_add adds a material node (returns its id; for text, content sets manual text while prompt sets model generation; for image/video/audio, source imports local path/URL/assetId/fileId with nodeKind="import"); workflow_node_update patches label/prompt/content/tool/params/position, or sets set_media/relink on media nodes; workflow_node_remove deletes nodes (edges cascade); workflow_connect / workflow_disconnect wire and unwire edges. Write tools fail with a structured error (invalid-args / no-current-workspace / node-not-found / mutation-rejected with reasonCode like cycle or type_contract) — fix the arguments and retry, do not work around the validation. After each edit the response carries the new workspace version; the open canvas refreshes itself within a few seconds.
 To change the start image in an ordered reference slot, read workflow_snapshot with include_nodes=true. In workflow_node_update, send patch.swap_reference_images alone with the slot name, the current start image edge as first_edge_id, and the image to move to the start as second_edge_id. Refresh the snapshot on input_changed before deciding whether to swap.
 Control: workflow_execution_control pauses / resumes / cancels a live execution by executionId (from workflow_run).
+Templates: use workflow_templates (list / get / instantiate / save / delete) to search the 10 built-in DAG presets and user-saved canvas templates or instantiate one directly onto a canvas; delete requires confirm=true.
 When the user mentions a canvas, a workflow, nodes, or asks to run/analyze/modify their graph, use these tools instead of guessing. Executions stream live progress on the canvas (SSE, pause/resume/cancel available there). Generation goes through the OmniMux hub seams when available (mock gateway offline) — never invent results: report what the tools return, including per-node errors like [omnimux:<code>].`;
 
 /**
@@ -93,6 +95,7 @@ export function registerWorkflowAgentSeats(
       createWorkflowConnectTool(deps),
       createWorkflowDisconnectTool(deps),
       createWorkflowExecutionControlTool(deps),
+      createWorkflowTemplatesTool(deps),
       createCanvasWriteTableNodeTool(deps),
       createCanvasGetTableNodeTool(deps),
       ...(deps.directorHost ? createDirectorTools({ ...deps, host: deps.directorHost, operations: deps.directorOperations }) : []),

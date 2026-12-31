@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Badge, Button, IconButton, IconCloseOutline16, InputField, Tabs, createPortalSafe } from 'dsh-ui-kit/controls'
-import { focusFirstFocusable, isImeComposing, trapDialogFocus } from './a11y-helpers.js'
+import { containsNode, focusFirstFocusable, isImeComposing, trapDialogFocus } from './a11y-helpers.js'
 import { errorKey } from './commands.jsx'
 import { pauseReasonLabelKey, resolveApprovalReason } from './store.js'
 
@@ -212,7 +212,7 @@ export function AttentionInbox({
     }
     const onPointerDown = event => {
       const target = event?.target
-      if (popoverRef.current?.contains(target) || triggerRef?.current?.contains(target)) return
+      if (containsNode(popoverRef.current, target) || containsNode(triggerRef?.current, target)) return
       onClose?.()
     }
     document.addEventListener('keydown', onKeyDown, true)

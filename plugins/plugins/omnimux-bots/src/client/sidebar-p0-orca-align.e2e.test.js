@@ -419,42 +419,52 @@ test('P0 Orca alignment: collapse-all, options menu keyboard navigation & focus 
   if (!doc.querySelector('.omx-bot-options-menu')) {
     await React.act(async () => { doc.querySelector('[data-omx-options-toggle="true"]').click() })
   }
+  // Cross-section drop keeps active sort (Orca rule: no Manual switch toast for filing).
   const srcLine = doc.querySelector('button[data-bot-id="b-idle"]').closest('.omx-bot-line')
-  const dstWrap = doc.querySelector('.omx-bot-row-wrap[data-bot-id="b-wait"]')
-  const dt = makeDragDataTransfer()
-  const makeDrag = (type, init = {}) => {
+  const dstCrossWrap = doc.querySelector('.omx-bot-row-wrap[data-bot-id="b-wait"]')
+  const dtCross = makeDragDataTransfer()
+  const makeDrag = (type, dt, init = {}) => {
     const ev = new dom.window.Event(type, { bubbles: true, cancelable: true })
     ev.dataTransfer = dt
     ev.clientY = init.clientY ?? 0
     return ev
   }
   await React.act(async () => {
-    srcLine.dispatchEvent(makeDrag('dragstart'))
-    dstWrap.dispatchEvent(makeDrag('dragover', { clientY: 0 }))
-    dstWrap.dispatchEvent(makeDrag('drop', { clientY: 0 }))
-    srcLine.dispatchEvent(makeDrag('dragend'))
+    srcLine.dispatchEvent(makeDrag('dragstart', dtCross))
+    dstCrossWrap.dispatchEvent(makeDrag('dragover', dtCross, { clientY: 0 }))
+    dstCrossWrap.dispatchEvent(makeDrag('drop', dtCross, { clientY: 0 }))
+    srcLine.dispatchEvent(makeDrag('dragend', dtCross))
   })
   assert.ok(calls.some(c => c.action === 'setFlags' && c.botId === 'b-idle' && c.sectionId === 'sec-b'), 'cross-section drop must move bot to sec-b')
+  assert.equal(doc.querySelector('.omx-bot-toast'), null, 'cross-section filing must keep active sort without manual toast')
+
+  // Same-container positional drop inside sec-a switches to Manual and Undo restores Smart while preserving filter toggles.
+  const dstSameWrap = doc.querySelector('.omx-bot-row-wrap[data-bot-id="b-main"]')
+  const dtSame = makeDragDataTransfer()
+  await React.act(async () => {
+    srcLine.dispatchEvent(makeDrag('dragstart', dtSame))
+    dstSameWrap.dispatchEvent(makeDrag('dragover', dtSame, { clientY: 0 }))
+    dstSameWrap.dispatchEvent(makeDrag('drop', dtSame, { clientY: 0 }))
+    srcLine.dispatchEvent(makeDrag('dragend', dtSame))
+  })
   assert.match(doc.querySelector('.omx-bot-toast')?.textContent ?? '', /已切换为手动排序/)
 
-  // Toggle hideIdleTasks while toast is visible, then undo in the same act batch: must preserve hideIdleTasks AND roll back sectionId to sec-a
-  let hideTasksAgain
-  let undoBtn
   await React.act(async () => {
-    hideTasksAgain = [...doc.querySelectorAll('.omx-bot-options-menu [role="menuitemcheckbox"]')].find(el => el.textContent.includes('隐藏已结束任务'))
+    const hideTasksAgain = [...doc.querySelectorAll('.omx-bot-options-menu [role="menuitemcheckbox"]')].find(el => el.textContent.includes('隐藏已结束任务'))
     assert.ok(hideTasksAgain)
     hideTasksAgain.click()
-    undoBtn = doc.querySelector('.omx-bot-toast-action')
+    const undoBtn = doc.querySelector('.omx-bot-toast-action')
     assert.ok(undoBtn)
     undoBtn.click()
     for (let i = 0; i < 6; i += 1) await Promise.resolve()
   })
-  assert.ok(calls.some(c => c.action === 'setFlags' && c.botId === 'b-idle' && c.sectionId === 'sec-a'), 'Undo must restore previous sectionId even with stale closure')
+  const smartRadioAfterUndo = [...doc.querySelectorAll('.omx-bot-options-menu [role="menuitemradio"]')].find(el => el.textContent.includes('活跃状态优先'))
+  assert.equal(smartRadioAfterUndo?.getAttribute('aria-checked'), 'true', 'Undo must restore previous Smart sort mode')
   const hideTasksAfterUndo = [...doc.querySelectorAll('.omx-bot-options-menu [role="menuitemcheckbox"]')].find(el => el.textContent.includes('隐藏已结束任务'))
   assert.equal(hideTasksAfterUndo?.getAttribute('aria-checked'), 'true', 'Undo must preserve filter toggles changed after drop')
 })
 
-test('P0 Orca alignment: idle-only filter-empty card restores rows and in-flight cross-section drop Undo waits for move settlement', async t => {
+test('P0 Orca alignment: idle-only filter-empty card restores rows and Orca cross-folder vs folder-among-loose sort boundaries', async t => {
   const { dom, React, root, mod } = mountSidebar(t)
   const doc = dom.window.document
   const tr = makeTranslator(mod.zh)
@@ -494,7 +504,9 @@ test('P0 Orca alignment: idle-only filter-empty card restores rows and in-flight
     }))
   })
 
-  await React.act(async () => { doc.querySelector('[data-omx-options-toggle="true"]').click() })
+  if (!doc.querySelector('.omx-bot-options-menu')) {
+    await React.act(async () => { doc.querySelector('[data-omx-options-toggle="true"]').click() })
+  }
   const hideIdleBtn = [...doc.querySelectorAll('.omx-bot-options-menu [role="menuitemcheckbox"]')].find(el => el.textContent.includes('隐藏空闲 Bot'))
   assert.ok(hideIdleBtn)
   await React.act(async () => { hideIdleBtn.click() })
@@ -507,14 +519,14 @@ test('P0 Orca alignment: idle-only filter-empty card restores rows and in-flight
   assert.equal(doc.querySelector('.omx-bot-filter-empty'), null)
   assert.equal(doc.querySelectorAll('button[data-row-kind="bot"]').length, 2)
 
-  // 2. In-flight cross-section drop: clicking Undo before drop IPC resolves must still dispatch rollback setFlags
+  // 2. Orca sort boundaries: cross-folder filing keeps Smart sort; placing an unpinned folder among loose entries switches to Manual with Undo
   const calls = []
-  let resolveDropMove
-  const inFlightSnap = {
+  const boundarySnap = {
     phase: 'ready',
     bots: [
       { id: 'b-src', name: '源 Bot', role: '助手', color: 'blue', sectionId: 'sec-a', sessionId: 's-src', tasks: [] },
       { id: 'b-dst', name: '目标 Bot', role: '助手', color: 'green', sectionId: 'sec-b', sessionId: 's-dst', tasks: [] },
+      { id: 'b-loose', name: '游离 Bot', role: '助手', color: 'orange', sessionId: 's-loose', tasks: [] },
     ],
     mainBotIds: [],
     sections: [
@@ -530,6 +542,7 @@ test('P0 Orca alignment: idle-only filter-empty card restores rows and in-flight
     botActivity: {
       'b-src': { lastActivityAt: 10 },
       'b-dst': { lastActivityAt: 100, runningTaskCount: 1 },
+      'b-loose': { lastActivityAt: 50 },
     },
   }
   await React.act(async () => {
@@ -537,16 +550,13 @@ test('P0 Orca alignment: idle-only filter-empty card restores rows and in-flight
       t: tr,
       wide: true,
       expandSidebar() {},
-      useBots: fn => fn(inFlightSnap),
+      useBots: fn => fn(boundarySnap),
       useSessions: fn => fn({ ids: [], byId: {} }),
       useWorkspaces: fn => fn({ items: [{ workspaceId: 'ws-1', title: 'Workspace' }] }),
       useSessionStatus: fn => fn(new Map()),
-      run: payload => {
+      run: async payload => {
         calls.push(payload)
-        if (payload.action === 'setFlags' && payload.sectionId === 'sec-b') {
-          return new Promise(resolve => { resolveDropMove = () => resolve({ ok: true }) })
-        }
-        return Promise.resolve({ ok: true })
+        return { ok: true }
       },
       refresh() {},
       openSession() {},
@@ -556,91 +566,44 @@ test('P0 Orca alignment: idle-only filter-empty card restores rows and in-flight
     }))
   })
 
-  const srcLine = doc.querySelector('button[data-bot-id="b-src"]').closest('.omx-bot-line')
-  const dstWrap = doc.querySelector('.omx-bot-row-wrap[data-bot-id="b-dst"]')
-  const dt = makeDragDataTransfer()
-  const makeDrag = (type, init = {}) => {
+  const makeDrag = (type, dt, init = {}) => {
     const ev = new dom.window.Event(type, { bubbles: true, cancelable: true })
     ev.dataTransfer = dt
     ev.clientY = init.clientY ?? 0
     return ev
   }
-  await React.act(async () => {
-    srcLine.dispatchEvent(makeDrag('dragstart'))
-    dstWrap.dispatchEvent(makeDrag('dragover', { clientY: 0 }))
-    dstWrap.dispatchEvent(makeDrag('drop', { clientY: 0 }))
-    srcLine.dispatchEvent(makeDrag('dragend'))
-  })
-  assert.equal(typeof resolveDropMove, 'function', 'initial drop setFlags request must be in flight')
-  await React.act(async () => {
-    const undoBtn = doc.querySelector('.omx-bot-toast-action')
-    assert.ok(undoBtn)
-    undoBtn.click()
-    for (let i = 0; i < 4; i += 1) await Promise.resolve()
-  })
-  assert.deepEqual(
-    calls.filter(c => c.action === 'setFlags' && c.botId === 'b-src').map(c => c.sectionId),
-    ['sec-b'],
-    'Undo rollback must not fire before the in-flight forward move settles',
-  )
-  await React.act(async () => {
-    resolveDropMove()
-    for (let i = 0; i < 6; i += 1) await Promise.resolve()
-  })
-  assert.deepEqual(
-    calls.filter(c => c.action === 'setFlags' && c.botId === 'b-src').map(c => c.sectionId),
-    ['sec-b', 'sec-a'],
-    'Undo rollback setFlags must fire exactly once after in-flight drop succeeds',
-  )
 
-  // 3. Rejected forward cross-section drop: Undo must NOT dispatch a rollback setFlags
-  const failedCalls = []
+  const srcLine = doc.querySelector('button[data-bot-id="b-src"]').closest('.omx-bot-line')
+  const dstFolder = doc.querySelector('[data-bot-folder="sec-b"]')
+  const dtFile = makeDragDataTransfer()
   await React.act(async () => {
-    root.render(React.createElement(mod.BotTree, {
-      t: tr,
-      wide: true,
-      expandSidebar() {},
-      useBots: fn => fn(inFlightSnap),
-      useSessions: fn => fn({ ids: [], byId: {} }),
-      useWorkspaces: fn => fn({ items: [{ workspaceId: 'ws-1', title: 'Workspace' }] }),
-      useSessionStatus: fn => fn(new Map()),
-      run: async payload => {
-        failedCalls.push(payload)
-        const err = new Error('conflict')
-        err.code = 'conflict'
-        throw err
-      },
-      refresh() {},
-      openSession() {},
-      openRoom() {},
-      createGroup: async () => ({}),
-      updateGroup: async (roomId, patch) => ({ id: roomId, ...patch }),
-    }))
+    srcLine.dispatchEvent(makeDrag('dragstart', dtFile))
+    dstFolder.dispatchEvent(makeDrag('dragover', dtFile, { clientY: 0 }))
+    dstFolder.dispatchEvent(makeDrag('drop', dtFile, { clientY: 0 }))
+    srcLine.dispatchEvent(makeDrag('dragend', dtFile))
   })
-  const srcLineFail = doc.querySelector('button[data-bot-id="b-src"]').closest('.omx-bot-line')
-  const dstWrapFail = doc.querySelector('.omx-bot-row-wrap[data-bot-id="b-dst"]')
-  const dtFail = makeDragDataTransfer()
-  const makeDragFail = (type, init = {}) => {
-    const ev = new dom.window.Event(type, { bubbles: true, cancelable: true })
-    ev.dataTransfer = dtFail
-    ev.clientY = init.clientY ?? 0
-    return ev
-  }
+  assert.deepEqual(calls.filter(c => c.action === 'setFlags' && c.botId === 'b-src').map(c => c.sectionId), ['sec-b'])
+  assert.equal(doc.querySelector('.omx-bot-toast'), null, 'filing into another folder must not switch sort to Manual')
+
+  // Placing an unpinned folder beside a loose unpinned bot switches to Manual and Undo restores Smart sort.
+  const secAHead = doc.querySelector('[data-bot-folder="sec-a"] .omx-bot-section-head')
+  const looseWrap = doc.querySelector('.omx-bot-row-wrap[data-bot-id="b-loose"]')
+  const dtFolder = makeDragDataTransfer()
   await React.act(async () => {
-    srcLineFail.dispatchEvent(makeDragFail('dragstart'))
-    dstWrapFail.dispatchEvent(makeDragFail('dragover', { clientY: 0 }))
-    dstWrapFail.dispatchEvent(makeDragFail('drop', { clientY: 0 }))
-    srcLineFail.dispatchEvent(makeDragFail('dragend'))
+    secAHead.dispatchEvent(makeDrag('dragstart', dtFolder))
+    looseWrap.dispatchEvent(makeDrag('dragover', dtFolder, { clientY: 0 }))
+    looseWrap.dispatchEvent(makeDrag('drop', dtFolder, { clientY: 0 }))
+    secAHead.dispatchEvent(makeDrag('dragend', dtFolder))
   })
+  assert.match(doc.querySelector('.omx-bot-toast')?.textContent ?? '', /已切换为手动排序/)
   await React.act(async () => {
     const undoBtn = doc.querySelector('.omx-bot-toast-action')
     assert.ok(undoBtn)
     undoBtn.click()
-    for (let i = 0; i < 6; i += 1) await Promise.resolve()
   })
-  assert.deepEqual(
-    failedCalls.filter(c => c.action === 'setFlags' && c.botId === 'b-src').map(c => c.sectionId),
-    ['sec-b'],
-    'Undo must not dispatch rollback when forward move failed',
-  )
+  if (!doc.querySelector('.omx-bot-options-menu')) {
+    await React.act(async () => { doc.querySelector('[data-omx-options-toggle="true"]').click() })
+  }
+  const smartRadio = [...doc.querySelectorAll('.omx-bot-options-menu [role="menuitemradio"]')].find(el => el.textContent.includes('活跃状态优先'))
+  assert.equal(smartRadio?.getAttribute('aria-checked'), 'true', 'Undo after folder-among-loose drop must restore Smart sort')
 })

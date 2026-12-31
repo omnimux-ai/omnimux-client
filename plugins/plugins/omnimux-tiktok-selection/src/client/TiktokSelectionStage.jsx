@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Badge, Button, PageHeader, Tabs } from 'dsh-ui-kit'
+import { resolveInitialTabId } from 'dsh-ui-kit/tab-order'
 import { api } from './api.js'
 import { AutomationRiskPanel } from './AutomationRiskPanel.jsx'
 import { DiscoveryPanel } from './DiscoveryPanel.jsx'
@@ -9,6 +10,8 @@ import { injectTiktokSelectionStyles } from './styles.js'
 import { ThreeGatePanel } from './ThreeGatePanel.jsx'
 
 const ACTIVE_JOB_STATUSES = new Set(['queued', 'running'])
+const TTSEL_TAB_ORDER_STORAGE_KEY = 'omnimux-tiktok-selection:tab-order'
+const TTSEL_PRIMARY_TAB_IDS = ['discovery', 'gate', 'library', 'assets', 'automation', 'risk']
 
 function isJobActive(job) {
   return Boolean(job && ACTIVE_JOB_STATUSES.has(job.status))
@@ -57,8 +60,11 @@ export function TiktokSelectionStage({ t, visible = true }) {
     injectTiktokSelectionStyles()
   }, [])
 
-  const [activeTab, setActiveTab] = useState('discovery')
-  const [mountedTabs, setMountedTabs] = useState(() => new Set(['discovery']))
+  const [initialTab] = useState(() =>
+    resolveInitialTabId(TTSEL_TAB_ORDER_STORAGE_KEY, TTSEL_PRIMARY_TAB_IDS, 'discovery'),
+  )
+  const [activeTab, setActiveTab] = useState(initialTab)
+  const [mountedTabs, setMountedTabs] = useState(() => new Set([initialTab]))
   const [overview, setOverview] = useState(null)
   const [refreshing, setRefreshing] = useState(false)
   const [libraryToken, setLibraryToken] = useState(0)
@@ -70,8 +76,7 @@ export function TiktokSelectionStage({ t, visible = true }) {
   const mountedRef = useRef(true)
   const jobsPollInFlightRef = useRef(false)
   const wasJobsActiveRef = useRef(false)
-  // Keep-alive: once opened, stay mounted and hide in place instead of
-  // unmounting, so panel state (filters, task progress) survives tab switches.
+  // Native tabs default to keepMounted: false; server-side jobs continue and reload on remount.
   const [everOpened, setEverOpened] = useState(visible)
   useEffect(() => {
     if (visible) setEverOpened(true)
@@ -276,7 +281,13 @@ export function TiktokSelectionStage({ t, visible = true }) {
         />
 
         <div className="omnimux-ttsel-tabs-wrap omx-stage-sticky">
-          <Tabs items={tabItems} activeId={activeTab} onChange={handleTabChange} />
+          <Tabs
+            items={tabItems}
+            activeId={activeTab}
+            onChange={handleTabChange}
+            reorderable
+            orderStorageKey={TTSEL_TAB_ORDER_STORAGE_KEY}
+          />
         </div>
 
         <div className="omnimux-ttsel-content">

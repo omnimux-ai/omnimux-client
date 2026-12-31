@@ -173,6 +173,7 @@ export function installLocalAgents(rt, opts = {}) {
   const probeCache = new Map()    // route -> { version, signedIn, models, probedAt }
   const modelCatalogs = new Map() // route -> { models, updatedAt }
   const bgRefreshControllers = new Set()
+  const activeProbeEngines = new Set()
   let registeredRoutes = new Set()
   let registrationHandle
   let lastScan = null
@@ -655,7 +656,8 @@ export function installLocalAgents(rt, opts = {}) {
     return p
   }
 
-  async function freshList(route, { cwd } = {}) {
+  async function freshList(route, { cwd, signal } = {}) {
+    if (disposed || signal?.aborted) return { route, models: [] }
     if (!route || !isKnownLocalRoute(route)) {
       throw new BotError('local-agent/not-found', `Unknown local CLI route "${route}".`)
     }
@@ -678,9 +680,14 @@ export function installLocalAgents(rt, opts = {}) {
         isProbe: true,
         ...(opts.spawnChild ? { spawnChild: opts.spawnChild } : {}),
       })
+      activeProbeEngines.add(eng)
+      const onAbort = () => eng.dispose()
+      signal?.addEventListener('abort', onAbort, { once: true })
       try {
-        models = await eng.listModels(extraEnv)
+        models = await eng.listModels(extraEnv, { signal })
       } finally {
+        signal?.removeEventListener('abort', onAbort)
+        activeProbeEngines.delete(eng)
         eng.dispose()
       }
     } else if (meta.spec.kind === 'pi') {
@@ -688,9 +695,14 @@ export function installLocalAgents(rt, opts = {}) {
         isProbe: true,
         ...(opts.spawnChild ? { spawnChild: opts.spawnChild } : {}),
       })
+      activeProbeEngines.add(eng)
+      const onAbort = () => eng.dispose()
+      signal?.addEventListener('abort', onAbort, { once: true })
       try {
         models = await eng.listModels(extraEnv)
       } finally {
+        signal?.removeEventListener('abort', onAbort)
+        activeProbeEngines.delete(eng)
         eng.dispose()
       }
     } else if (meta.spec.kind === 'muse') {
@@ -698,9 +710,14 @@ export function installLocalAgents(rt, opts = {}) {
         isProbe: true,
         ...(opts.spawnChild ? { spawnChild: opts.spawnChild } : {}),
       })
+      activeProbeEngines.add(eng)
+      const onAbort = () => eng.dispose()
+      signal?.addEventListener('abort', onAbort, { once: true })
       try {
         models = await eng.listModels(extraEnv)
       } finally {
+        signal?.removeEventListener('abort', onAbort)
+        activeProbeEngines.delete(eng)
         eng.dispose()
       }
     } else if (meta.spec.kind === 'zcode') {
@@ -708,9 +725,14 @@ export function installLocalAgents(rt, opts = {}) {
         isProbe: true,
         ...(opts.spawnChild ? { spawnChild: opts.spawnChild } : {}),
       })
+      activeProbeEngines.add(eng)
+      const onAbort = () => eng.dispose()
+      signal?.addEventListener('abort', onAbort, { once: true })
       try {
         models = await eng.listModels(extraEnv, cwd)
       } finally {
+        signal?.removeEventListener('abort', onAbort)
+        activeProbeEngines.delete(eng)
         eng.dispose()
       }
     } else {
@@ -718,13 +740,18 @@ export function installLocalAgents(rt, opts = {}) {
         isProbe: true,
         ...(opts.spawnChild ? { spawnChild: opts.spawnChild } : {}),
       })
+      activeProbeEngines.add(eng)
+      const onAbort = () => eng.dispose()
+      signal?.addEventListener('abort', onAbort, { once: true })
       try {
-        models = await eng.probeModels(cwd ?? rt.workDirOf?.({}) ?? process.cwd(), extraEnv)
+        models = await eng.probeModels(cwd ?? rt.workDirOf?.({}) ?? process.cwd(), extraEnv, { signal })
       } finally {
+        signal?.removeEventListener('abort', onAbort)
+        activeProbeEngines.delete(eng)
         eng.dispose()
       }
     }
-    if (disposed) return { route, models }
+    if (disposed || signal?.aborted) return { route, models: [] }
     if (models.length > 0) {
       const cleanModels = sanitizeCachedModels(models)
       const list = cleanModels.length > 0 ? cleanModels : models
@@ -769,7 +796,7 @@ export function installLocalAgents(rt, opts = {}) {
     void mapBounded(candidateRoutes, PROBE_CONCURRENCY, async (route) => {
       if (disposed || controller.signal.aborted) return
       try {
-        await freshList(route)
+        await freshList(route, { signal: controller.signal })
       } catch (err) {
         debug(`background model probe skipped for ${route}`, err)
       }
@@ -1102,6 +1129,10 @@ export function installLocalAgents(rt, opts = {}) {
         try { ctrl.abort() } catch (err) { debug('bgRefreshControllers abort skipped', err) }
       }
       bgRefreshControllers.clear()
+      for (const eng of [...activeProbeEngines]) {
+        try { eng.dispose?.() } catch (err) { debug('activeProbeEngines dispose skipped', err) }
+      }
+      activeProbeEngines.clear()
       try { unbindLlmWatch?.() } catch (err) { debug('unbindLlmWatch skipped', err) }
       try { unregisterTool?.() } catch (err) { debug('unregisterTool skipped', err) }
       try { registrationHandle?.() } catch (err) { debug('registrationHandle skipped', err) }

@@ -6,7 +6,7 @@ import {
   CLOUD_ASSET_CATEGORIES,
   CLOUD_ASSET_PAGE_SIZE,
   collectLibraryTagPills,
-  fetchAssetLibrary,
+  fetchAssetLibraryWithCategories,
   fetchCloudAssetLibrary,
   projectCloudMediaItems,
   projectLibraryMediaItems,
@@ -49,7 +49,7 @@ export function PublishAssetLibraryModal({
   alreadyKeys = [],
   onClose,
   onConfirmItems,
-  fetchAssets = fetchAssetLibrary,
+  fetchAssets = fetchAssetLibraryWithCategories,
   fetchCloudAssets = fetchCloudAssetLibrary,
   t,
 }) {
@@ -62,6 +62,7 @@ export function PublishAssetLibraryModal({
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('')
 
   const [localAssets, setLocalAssets] = useState([])
+  const [localCategories, setLocalCategories] = useState([])
   const [cloudRows, setCloudRows] = useState([])
   const [cloudVersion, setCloudVersion] = useState('')
   const [catalogRetry, setCatalogRetry] = useState(0)
@@ -120,14 +121,20 @@ export function PublishAssetLibraryModal({
     setLoading(true)
     Promise.resolve()
       .then(() => fetchAssets())
-      .then((rows) => {
-        if (requestRevRef.current === rev) {
-          setLocalAssets(Array.isArray(rows) ? rows : [])
+      .then((res) => {
+        if (requestRevRef.current !== rev) return
+        if (Array.isArray(res)) {
+          setLocalAssets(res)
+          setLocalCategories([])
+        } else {
+          setLocalAssets(Array.isArray(res?.assets) ? res.assets : [])
+          setLocalCategories(Array.isArray(res?.categories) ? res.categories : [])
         }
       })
       .catch((err) => {
         if (requestRevRef.current === rev) {
           setLocalAssets([])
+          setLocalCategories([])
           setLoadError(err instanceof Error ? err.message : String(err))
         }
       })
@@ -283,16 +290,34 @@ export function PublishAssetLibraryModal({
       })
   }, [open, libraryScope, loading, loadingMore, cloudRows.length, cloudTotal, cloudVersion, fetchCloudAssets, mediaKind, activeTab, activePill, debouncedSearchQuery])
 
-  const categoryLabels = useMemo(() => ({
-    all: t('pubAssetCatAll'),
-    character: t('pubAssetCatCharacter'),
-    scene: t('pubAssetCatScene'),
-    style: libraryScope === 'cloud' ? t('pubAssetCatCloudStyle') : t('pubAssetCatStyle'),
-    prop: t('pubAssetCatProp'),
-    material: t('pubAssetCatMaterial'),
-    knowledge: t('pubAssetCatKnowledge'),
-    custom: t('pubAssetCatCustom'),
-  }), [t, libraryScope])
+  const categoryLabels = useMemo(() => {
+    const base = {
+      all: t('pubAssetCatAll'),
+      character: t('pubAssetCatCharacter'),
+      scene: t('pubAssetCatScene'),
+      prop: t('pubAssetCatProp'),
+      material: t('pubAssetCatMaterial'),
+      style: libraryScope === 'cloud' ? t('pubAssetCatCloudStyle') : t('pubAssetCatStyle'),
+      audio: t('pubAssetCatAudio'),
+      costume: t('pubAssetCatCostume'),
+      pose: t('pubAssetCatPose'),
+      accessory: t('pubAssetCatAccessory'),
+      furniture: t('pubAssetCatFurniture'),
+      animal: t('pubAssetCatAnimal'),
+      lighting: t('pubAssetCatLighting'),
+      knowledge: t('pubAssetCatKnowledge'),
+      custom: t('pubAssetCatCustom'),
+    }
+    const isEn = t('pubAssetCatAll') === 'All'
+    for (const cat of localCategories) {
+      if (cat?.id && cat.kind === 'custom') {
+        base[cat.id] = cat.name || cat.zh || cat.id
+      } else if (cat?.id && !Object.hasOwn(base, cat.id)) {
+        base[cat.id] = isEn ? (cat.en || cat.zh || cat.id) : (cat.zh || cat.en || cat.id)
+      }
+    }
+    return base
+  }, [t, libraryScope, localCategories])
 
   const cloudSubLabels = useMemo(() => buildCloudSubLabelMap(t), [t])
 
@@ -303,14 +328,17 @@ export function PublishAssetLibraryModal({
         : CLOUD_ASSET_CATEGORIES
       return [
         { id: 'all', label: categoryLabels.all },
-        ...catIds.map((id) => ({ id, label: categoryLabels[id] || id })),
+        ...catIds.map((id) => ({ id, label: (Object.hasOwn(categoryLabels, id) && categoryLabels[id]) || id })),
       ]
     }
+    const localIds = localCategories.length > 0
+      ? localCategories.map((c) => c.id).filter(Boolean)
+      : ASSET_LIBRARY_CATEGORIES
     return [
       { id: 'all', label: categoryLabels.all },
-      ...ASSET_LIBRARY_CATEGORIES.map((id) => ({ id, label: categoryLabels[id] })),
+      ...localIds.map((id) => ({ id, label: (Object.hasOwn(categoryLabels, id) && categoryLabels[id]) || id })),
     ]
-  }, [libraryScope, cloudFacets.categories, categoryLabels])
+  }, [libraryScope, cloudFacets.categories, localCategories, categoryLabels])
 
   const pills = useMemo(() => {
     if (libraryScope === 'cloud') {

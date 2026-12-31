@@ -55,13 +55,7 @@ export const CLIP_CSS = `
 .omnimux-clip-stage .omnimux-clip-export-recipe:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary) !important;
 }
-.omnimux-clip-stage .omnimux-clip-ai-edit-content,
-.omnimux-clip-stage .omnimux-clip-export-recipe-content {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-.omnimux-clip-stage .omnimux-clip-ai-edit-content svg {
+.omnimux-clip-stage .omnimux-clip-ai-edit svg {
   color: var(--dsw-alias-brand-primary);
 }
 .omnimux-clip-stage .workspace-topbar .workspace-project {
@@ -99,7 +93,11 @@ export const CLIP_CSS = `
     min-width: 30px;
     min-height: 30px;
     padding: 0;
+    gap: 0;
+    justify-content: center;
   }
+  .omnimux-clip-stage .omnimux-clip-ai-edit > span:has(.omnimux-clip-ai-edit-label),
+  .omnimux-clip-stage .omnimux-clip-export-recipe > span:has(.omnimux-clip-export-recipe-label),
   .omnimux-clip-stage .omnimux-clip-ai-edit-label,
   .omnimux-clip-stage .omnimux-clip-export-recipe-label {
     display: none;

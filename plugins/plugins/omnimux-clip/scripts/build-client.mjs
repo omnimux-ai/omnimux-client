@@ -388,6 +388,41 @@ mkdirSync(dirname(headlessEditOutFile), { recursive: true })
 writeFileSync(headlessEditOutFile, headlessEditCode)
 console.log(`wrote ${headlessEditOutFile} (${Buffer.byteLength(headlessEditCode)} bytes)`)
 
+const headlessSnapshotOutFile = join(root, 'lib', 'openreel-headless-snapshot.js')
+
+const headlessSnapshotResult = await esbuild.build({
+  absWorkingDir: root,
+  entryPoints: ['src/live/openreel-headless-snapshot-entry.ts'],
+  bundle: true,
+  platform: 'browser',
+  format: 'iife',
+  target: 'es2022',
+  write: false,
+  minify: true,
+  legalComments: 'none',
+  logLevel: 'info',
+  sourcemap: false,
+  loader: {
+    ...assetLoaders,
+  },
+  plugins: [
+    openreelAliasPlugin,
+    stubPlugin(/\/decode-worker$/, 'export function createDecodeWorkerUrl() { return ""; }'),
+    stubPlugin(/\?(?:worker&url|clip-worker|url)$/, 'export default "";'),
+  ],
+  nodePaths: [
+    join(root, 'node_modules'),
+    join(root, '../../node_modules'),
+  ],
+})
+
+const headlessSnapshotCode = headlessSnapshotResult.outputFiles[0]?.text
+if (!headlessSnapshotCode) throw new Error('esbuild produced no headless snapshot output')
+
+mkdirSync(dirname(headlessSnapshotOutFile), { recursive: true })
+writeFileSync(headlessSnapshotOutFile, headlessSnapshotCode)
+console.log(`wrote ${headlessSnapshotOutFile} (${Buffer.byteLength(headlessSnapshotCode)} bytes)`)
+
 console.log(`wrote ${outFile} (${Buffer.byteLength(wrapped)} bytes)`)
 
 await writePluginHostKitBundle(root, { fallbackEsbuild: esbuild })

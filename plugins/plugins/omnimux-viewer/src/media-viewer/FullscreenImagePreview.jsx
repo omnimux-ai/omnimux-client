@@ -19,7 +19,7 @@ import {
 } from './annotation-canvas.js';
 import { sendNotesToChat } from './send-notes-to-chat.js';
 import { submitDirectMediaGeneration } from './direct-submit.js';
-import { formatDisplayTitle, getSafeDownloadUrl, getSafeExternalUrl } from './fullscreen-utils.js';
+import { formatDisplayTitle, formatMediaDuration, getSafeDownloadUrl, getSafeExternalUrl } from './fullscreen-utils.js';
 import { canRetryGeneration, resumePendingGenerations, runGenerationTask } from './generation-runner.js';
 
 const ZOOM_PRESETS = Object.freeze([
@@ -33,25 +33,75 @@ const ZOOM_PRESETS = Object.freeze([
 function isEditableElement(target) {
   if (!target) return false;
   const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable);
+  return tag === 'INPUT'
+    || tag === 'TEXTAREA'
+    || tag === 'SELECT'
+    || Boolean(target.isContentEditable)
+    || target.getAttribute?.('contenteditable') === 'true'
+    || Boolean(target.closest?.('[contenteditable="true"]'));
 }
 
-function FullscreenImagePreviewDialog({ t }) {
+const MEDIA_KIND_ICONS = {
+  image: (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="3" width="18" height="18" rx="3" />
+      <circle cx="8.5" cy="8.5" r="1.5" />
+      <path d="m21 15-5-5L5 21" />
+    </svg>
+  ),
+  video: (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2.5" y="6" width="13" height="12" rx="2.5" />
+      <polygon points="15.5 10 21.5 7 21.5 17 15.5 14" />
+    </svg>
+  ),
+  audio: (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" />
+    </svg>
+  ),
+};
+
+const AUDIO_HERO_ICON = (
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" />
+  </svg>
+);
+
+function FullscreenImagePreviewDialog({ t, controlledPreview = null, onClose = null }) {
   const store = getGlobalMediaViewerStore();
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  const fp = state.fullscreenPreview || { open: false, items: [], activeId: null, source: '', sessionId: null };
+  const isControlled = Boolean(controlledPreview);
+  const [controlledActiveId, setControlledActiveId] = useState(controlledPreview?.activeId || null);
+  const [nestedSlotPreview, setNestedSlotPreview] = useState(null);
+
+  const fp = isControlled
+    ? {
+        open: Boolean(controlledPreview?.items?.length),
+        items: Array.isArray(controlledPreview?.items) ? controlledPreview.items : [],
+        activeId: controlledActiveId || controlledPreview?.activeId || null,
+        source: controlledPreview?.source || 'composer-slot',
+        sessionId: controlledPreview?.sessionId || null,
+      }
+    : (state.fullscreenPreview || { open: false, items: [], activeId: null, source: '', sessionId: null });
   const items = Array.isArray(fp.items) ? fp.items : [];
   const activeItem = items.find((item) => item.id === fp.activeId) || items[0] || null;
   const activeItemId = activeItem?.id || null;
+  const isSlotPreview = fp.source === 'composer-slot';
 
   const restoreFocusRef = useRef(null);
   const closeBtnRef = useRef(null);
   const stageRef = useRef(null);
   const imageRef = useRef(null);
   const videoRef = useRef(null);
+  const audioRef = useRef(null);
   const canvasRef = useRef(null);
   const overlayRef = useRef(null);
   const isVideo = activeItem?.type === 'video';
+  const isAudio = activeItem?.type === 'audio';
+  const isImage = !isVideo && !isAudio;
+  const allowZoom = isImage || (!isSlotPreview && isVideo);
+  const showBottomEditing = !isSlotPreview && !isAudio;
   const activeMediaRef = isVideo ? videoRef : imageRef;
   const zoomWrapRef = useRef(null);
   const pointerDraggedRef = useRef(false);
@@ -81,6 +131,7 @@ function FullscreenImagePreviewDialog({ t }) {
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [videoCurrentTime, setVideoCurrentTime] = useState(0);
   const [videoDuration, setVideoDuration] = useState(0);
+  const [audioDuration, setAudioDuration] = useState(0);
   const [videoNoteDraft, setVideoNoteDraft] = useState('');
   const [freezeError, setFreezeError] = useState('');
   const [sendFeedback, setSendFeedback] = useState(null); // { kind: 'ok' | 'warn' | 'error', text: string }
@@ -89,12 +140,42 @@ function FullscreenImagePreviewDialog({ t }) {
   toolModeRef.current = toolMode;
 
   useEffect(() => {
+    if (!isControlled) return;
+    const nextList = Array.isArray(controlledPreview?.items) ? controlledPreview.items : [];
+    const requested = controlledPreview?.activeId || null;
+    if (requested && nextList.some((item) => item.id === requested)) {
+      setControlledActiveId(requested);
+    } else {
+      setControlledActiveId(nextList[0]?.id || null);
+    }
+  }, [isControlled, controlledPreview?.activeId, controlledPreview?.items]);
+
+  useEffect(() => {
+    if (isControlled) return;
+    if (!fp.open) setNestedSlotPreview(null);
+  }, [isControlled, fp.open]);
+
+  useEffect(() => {
+    if (isControlled) return;
+    setNestedSlotPreview(null);
+  }, [isControlled, activeItemId]);
+
+  const selectActiveId = useCallback((id) => {
+    if (!id) return;
+    if (isControlled) {
+      setControlledActiveId(id);
+    } else {
+      store.setFullscreenActiveId(id);
+    }
+  }, [isControlled, store]);
+
+  useEffect(() => {
     mountedRef.current = true;
-    resumePendingGenerations({ store });
+    if (!isControlled) resumePendingGenerations({ store });
     return () => {
       mountedRef.current = false;
     };
-  }, [store]);
+  }, [isControlled, store]);
 
   const tr = useCallback((key, fallback) => {
     const val = typeof t === 'function' ? t(key) : '';
@@ -106,24 +187,24 @@ function FullscreenImagePreviewDialog({ t }) {
     [strokesById, activeItemId],
   );
 
-  const annotations = activeItemId ? store.getAnnotations(activeItemId) : [];
+  const annotations = !isSlotPreview && !isAudio && activeItemId ? store.getAnnotations(activeItemId) : [];
   const savedAnnotations = useMemo(
     () => annotations.filter((a) => a.status === 'saved'),
     [annotations],
   );
   const videoFrameNotes = useMemo(
-    () => (activeItemId && isVideo && typeof store.getVideoFrameNotes === 'function'
+    () => (activeItemId && isVideo && !isSlotPreview && typeof store.getVideoFrameNotes === 'function'
       ? store.getVideoFrameNotes(activeItemId)
       : []),
-    [activeItemId, isVideo, store, state.videoFrameNotesById],
+    [activeItemId, isVideo, isSlotPreview, store, state.videoFrameNotesById],
   );
 
   useEffect(() => {
     if (!fp.open) return;
-    resumePendingGenerations({ store });
+    if (!isControlled) resumePendingGenerations({ store });
     injectMediaViewerStyles();
     injectFullscreenPreviewStyles();
-  }, [fp.open, store]);
+  }, [fp.open, isControlled, store]);
 
   // 打开时记录当前焦点并聚焦关闭按钮，关闭时恢复原焦点
   useEffect(() => {
@@ -155,13 +236,28 @@ function FullscreenImagePreviewDialog({ t }) {
     setStageMediaError(false);
     setOpenPinId(null);
     setDraftText('');
+    setToolMode('view');
+    setZoomMenuOpen(false);
+    setZoomScale(1);
+    setZoomMode('fit');
+    setPanOffset({ x: 0, y: 0 });
     setVideoPlaying(false);
     setVideoCurrentTime(0);
     setVideoDuration(Number(activeItem?.durationSec) || 0);
+    setAudioDuration(Number(activeItem?.durationSec) || 0);
     setVideoNoteDraft('');
     setFreezeError('');
     setSendFeedback(null);
   }, [activeItemId, activeItem?.url, activeItem?.durationSec]);
+
+  useEffect(() => {
+    if (!allowZoom) {
+      setZoomMenuOpen(false);
+      setZoomScale(1);
+      setZoomMode('fit');
+      setPanOffset({ x: 0, y: 0 });
+    }
+  }, [allowZoom]);
 
   const pauseVideoIfPlaying = useCallback(() => {
     const vid = videoRef.current;
@@ -174,11 +270,44 @@ function FullscreenImagePreviewDialog({ t }) {
     setVideoPlaying(false);
   }, []);
 
+  const pauseAudioIfPlaying = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    try {
+      if (!audio.paused) audio.pause();
+    } catch (err) {
+      console.debug('[FullscreenPreview] audio pause skipped:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    const vid = videoRef.current;
+    const audio = audioRef.current;
+    return () => {
+      try {
+        if (vid && !vid.paused) vid.pause();
+      } catch (err) {
+        console.debug('[FullscreenPreview] video pause skipped:', err);
+      }
+      try {
+        if (audio && !audio.paused) audio.pause();
+      } catch (err) {
+        console.debug('[FullscreenPreview] audio pause skipped:', err);
+      }
+      setVideoPlaying(false);
+    };
+  }, [activeItemId, activeItem?.url, stageRetryTick]);
+
   const handleClose = useCallback(() => {
     pauseVideoIfPlaying();
+    pauseAudioIfPlaying();
+    if (isControlled) {
+      onClose?.();
+      return;
+    }
     store.setAnnotating(false);
     store.closeFullscreenPreview();
-  }, [pauseVideoIfPlaying, store]);
+  }, [pauseVideoIfPlaying, pauseAudioIfPlaying, isControlled, onClose, store]);
 
   const setModeExclusive = useCallback((nextMode) => {
     const resolved = toolMode === nextMode ? 'view' : nextMode;
@@ -213,16 +342,16 @@ function FullscreenImagePreviewDialog({ t }) {
     setZoomMode('fit');
     setZoomScale(1);
     setPanOffset({ x: 0, y: 0 });
-    store.setZoom(100);
-  }, [store]);
+    if (!isControlled) store.setZoom(100);
+  }, [isControlled, store]);
 
   const handleSelectZoom = useCallback((preset) => {
     setZoomMode(preset.id);
     setZoomScale(preset.scale);
     if (preset.id === 'fit') setPanOffset({ x: 0, y: 0 });
-    store.setZoom(Math.round(preset.scale * 100));
+    if (!isControlled) store.setZoom(Math.round(preset.scale * 100));
     setZoomMenuOpen(false);
-  }, [store]);
+  }, [isControlled, store]);
 
   // 缩放菜单点击外部关闭
   useEffect(() => {
@@ -240,8 +369,9 @@ function FullscreenImagePreviewDialog({ t }) {
   useEffect(() => {
     if (!fp.open) return undefined;
     const onKeyDown = (event) => {
+      if (nestedSlotPreview) return;
       if (event.defaultPrevented) return;
-      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z' && toolMode === 'annotate') {
+      if (!isSlotPreview && !isAudio && (event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z' && toolMode === 'annotate') {
         if (!isEditableElement(event.target)) {
           event.preventDefault();
           handleUndoStroke();
@@ -249,10 +379,10 @@ function FullscreenImagePreviewDialog({ t }) {
         return;
       }
       if (event.key === 'Escape') {
-        if (overlayRef.current?.querySelector('.omx-fp-composer-dock [role="dialog"], .omx-fp-composer-dock [role="menu"]')) {
+        if (!isSlotPreview && overlayRef.current?.querySelector('.omx-fp-composer-dock [role="dialog"], .omx-fp-composer-dock [role="menu"]')) {
           return;
         }
-        const hasDraft = annotations.some((a) => a.status === 'draft');
+        const hasDraft = !isSlotPreview && !isAudio && annotations.some((a) => a.status === 'draft');
         event.preventDefault();
         event.stopPropagation();
         if (hasDraft && activeItemId) {
@@ -260,11 +390,11 @@ function FullscreenImagePreviewDialog({ t }) {
           setDraftText('');
           return;
         }
-        if (openPinId) {
+        if (!isSlotPreview && openPinId) {
           setOpenPinId(null);
           return;
         }
-        if (toolMode !== 'view') {
+        if (!isSlotPreview && toolMode !== 'view') {
           setToolMode('view');
           store.setAnnotating(false);
           return;
@@ -287,16 +417,17 @@ function FullscreenImagePreviewDialog({ t }) {
         const nextIdx = idx < 0 ? 0 : (idx + delta + items.length) % items.length;
         if (nextIdx !== idx) {
           event.preventDefault();
-          store.setFullscreenActiveId(items[nextIdx].id);
+          selectActiveId(items[nextIdx].id);
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [fp.open, toolMode, zoomMenuOpen, openPinId, annotations, activeItemId, items, store, handleClose, handleUndoStroke]);
+  }, [fp.open, nestedSlotPreview, isSlotPreview, isAudio, toolMode, zoomMenuOpen, openPinId, annotations, activeItemId, items, store, selectActiveId, handleClose, handleUndoStroke]);
 
   // 同步重绘 Canvas 标注层
   const redrawCanvas = useCallback(() => {
+    if (isSlotPreview || isAudio) return;
     const canvas = canvasRef.current;
     const mediaEl = activeMediaRef.current;
     if (!canvas || !mediaEl) return;
@@ -315,7 +446,7 @@ function FullscreenImagePreviewDialog({ t }) {
     ctx.clearRect(0, 0, rect.width, rect.height);
     const all = activeStroke ? [...currentStrokes, activeStroke] : currentStrokes;
     renderStrokesToContext(ctx, rect.width, rect.height, all);
-  }, [activeMediaRef, currentStrokes, activeStroke]);
+  }, [isSlotPreview, isAudio, activeMediaRef, currentStrokes, activeStroke]);
 
   useLayoutEffect(() => {
     redrawCanvas();
@@ -323,11 +454,11 @@ function FullscreenImagePreviewDialog({ t }) {
 
   useEffect(() => {
     const mediaEl = activeMediaRef.current;
-    if (!fp.open || typeof ResizeObserver === 'undefined' || !mediaEl) return undefined;
+    if (!fp.open || isSlotPreview || isAudio || typeof ResizeObserver === 'undefined' || !mediaEl) return undefined;
     const observer = new ResizeObserver(() => redrawCanvas());
     observer.observe(mediaEl);
     return () => observer.disconnect();
-  }, [fp.open, activeMediaRef, activeItemId, activeItem?.status, activeItem?.url, isVideo, redrawCanvas]);
+  }, [fp.open, isSlotPreview, isAudio, activeMediaRef, activeItemId, activeItem?.status, activeItem?.url, isVideo, redrawCanvas]);
 
   useEffect(() => {
     const onMouseUp = () => setIsDragging(false);
@@ -337,14 +468,14 @@ function FullscreenImagePreviewDialog({ t }) {
 
   // 计算当前绑定到输入框 Slot 1 的参考图（有画笔标注时实时尝试合成；跨域降级为原图 + 归一化坐标提示）
   const compositeResult = useMemo(() => {
-    if (isVideo || !fp.open || !activeItem?.url || activeItem.status !== 'completed' || currentStrokes.length === 0) {
+    if (isSlotPreview || isAudio || isVideo || !fp.open || !activeItem?.url || activeItem.status !== 'completed' || currentStrokes.length === 0) {
       return { dataUrl: null, mime: null, fallbackHint: '', tainted: false };
     }
     return compositeAnnotatedImage(imageRef.current, currentStrokes);
-  }, [isVideo, fp.open, activeItem?.url, activeItem?.status, currentStrokes, canvasRevision]);
+  }, [isSlotPreview, isAudio, isVideo, fp.open, activeItem?.url, activeItem?.status, currentStrokes, canvasRevision]);
 
   const pinnedPreviewAsset = useMemo(() => {
-    if (!activeItem?.url || activeItem.status === 'generating' || activeItem.status === 'failed') {
+    if (isSlotPreview || isAudio || !activeItem?.url || activeItem.status === 'generating' || activeItem.status === 'failed') {
       return null;
     }
     if (compositeResult.dataUrl) {
@@ -364,9 +495,10 @@ function FullscreenImagePreviewDialog({ t }) {
       ...(activeItem.localPath ? { localPath: activeItem.localPath } : {}),
       markBadge: undefined,
     };
-  }, [activeItem, compositeResult, canvasRevision, currentStrokes.length]);
+  }, [isSlotPreview, isAudio, activeItem, compositeResult, canvasRevision, currentStrokes.length]);
 
   const handleStageWheel = useCallback((event) => {
+    if (!allowZoom) return;
     if (event.target.closest?.('.omx-fp-rail')) return;
     event.preventDefault();
     const factor = event.ctrlKey ? 0.04 : 0.0015;
@@ -374,10 +506,10 @@ function FullscreenImagePreviewDialog({ t }) {
     setZoomScale((prev) => {
       const next = Math.min(Math.max(prev * (1 + delta), 0.25), 5);
       setZoomMode('custom');
-      store.setZoom(Math.round(next * 100));
+      if (!isControlled) store.setZoom(Math.round(next * 100));
       return next;
     });
-  }, [store]);
+  }, [allowZoom, isControlled, store]);
 
   useEffect(() => {
     if (!fp.open) return undefined;
@@ -389,12 +521,12 @@ function FullscreenImagePreviewDialog({ t }) {
 
   const handleStageMouseDown = useCallback((event) => {
     pointerDraggedRef.current = false;
-    if (event.button !== 0 || toolMode !== 'view') return;
+    if (!allowZoom || event.button !== 0 || toolMode !== 'view') return;
     if (event.target.closest?.('.omx-fp-rail, .omx-fp-pin, .omx-fp-comment-popover, button')) return;
     if (zoomScale <= 1.02) return;
     setIsDragging(true);
     dragStartRef.current = { x: event.clientX - panOffset.x, y: event.clientY - panOffset.y };
-  }, [toolMode, zoomScale, panOffset]);
+  }, [allowZoom, toolMode, zoomScale, panOffset]);
 
   const handleStageMouseMove = useCallback((event) => {
     if (!isDragging) return;
@@ -417,15 +549,15 @@ function FullscreenImagePreviewDialog({ t }) {
   }, [toolMode, handleClose]);
 
   const handleImageDoubleClick = useCallback(() => {
-    if (toolMode !== 'view') return;
+    if (!allowZoom || toolMode !== 'view') return;
     if (Math.abs(zoomScale - 1) < 0.08) {
       setZoomScale(1.5);
       setZoomMode('150');
-      store.setZoom(150);
+      if (!isControlled) store.setZoom(150);
     } else {
       handleResetZoom();
     }
-  }, [toolMode, zoomScale, store, handleResetZoom]);
+  }, [allowZoom, toolMode, zoomScale, isControlled, store, handleResetZoom]);
 
   const handleImageClick = useCallback((event) => {
     if (toolMode !== 'comment' || !activeItemId) return;
@@ -501,11 +633,12 @@ function FullscreenImagePreviewDialog({ t }) {
   const handleDownload = useCallback(() => {
     const safeUrl = getSafeDownloadUrl(activeItem?.url);
     if (!safeUrl) return;
+    const fallbackName = isAudio ? 'audio-export.mp3' : (isVideo ? 'video-export.mp4' : 'image-export.png');
     const anchor = document.createElement('a');
     anchor.href = safeUrl;
-    anchor.download = formatDisplayTitle(activeItem?.title, 'image-export.png');
+    anchor.download = formatDisplayTitle(activeItem?.title, fallbackName);
     anchor.click();
-  }, [activeItem]);
+  }, [activeItem, isAudio, isVideo]);
 
   const handleOpenInMediaTab = useCallback(() => {
     if (activeItem?.url && activeItem.status !== 'generating' && activeItem.status !== 'failed') {
@@ -693,7 +826,21 @@ function FullscreenImagePreviewDialog({ t }) {
   const hasRail = items.length > 1;
   const activeSafeUrl = getSafeExternalUrl(activeItem?.url);
   const activeDownloadUrl = getSafeDownloadUrl(activeItem?.url);
-  const displayTitle = formatDisplayTitle(activeItem?.title, isVideo ? tr('title.video', '视频') : tr('title.image', '图片'));
+  const displayTitle = formatDisplayTitle(
+    activeItem?.title,
+    isAudio ? tr('title.audio', '音频') : (isVideo ? tr('title.video', '视频') : tr('title.image', '图片')),
+  );
+  const dialogAriaLabel = isAudio
+    ? tr('mediaViewer.fullscreen.audioDialog', '全屏音频预览')
+    : (isVideo
+      ? (isSlotPreview ? tr('mediaViewer.fullscreen.videoPreviewDialog', '全屏视频预览') : tr('mediaViewer.fullscreen.videoDialog', '全屏视频批注预览'))
+      : tr('mediaViewer.fullscreen.dialog', '全屏图片预览'));
+  const downloadLabel = isAudio
+    ? tr('mediaViewer.fullscreen.downloadAudio', '下载音频')
+    : (isVideo
+      ? tr('mediaViewer.fullscreen.downloadVideo', '下载视频')
+      : tr('mediaViewer.fullscreen.download', '下载原图'));
+  const effectiveAudioDuration = formatMediaDuration(audioDuration || activeItem?.durationSec);
   const effectiveSrc = stageRetryTick > 0 && activeItem?.url && !activeItem.url.startsWith('blob:') && !activeItem.url.startsWith('data:')
     ? `${activeItem.url}${activeItem.url.includes('?') ? '&' : '?'}r=${stageRetryTick}`
     : activeItem?.url;
@@ -709,59 +856,59 @@ function FullscreenImagePreviewDialog({ t }) {
     ? `${tr('mediaViewer.fullscreen.sendToChat', '回传到对话')} (${videoFrameNotes.length} 帧)`
     : tr('mediaViewer.fullscreen.sendToChat', '回传到对话');
 
-  return createPortal(
+  const overlayNode = (
     <div
       ref={overlayRef}
-      className="omx-fp-overlay"
+      className={`omx-fp-overlay${isControlled ? ' omx-fp-overlay--nested' : ''}`}
       role="dialog"
       aria-modal="true"
-      aria-label={isVideo ? tr('mediaViewer.fullscreen.videoDialog', '全屏视频批注预览') : tr('mediaViewer.fullscreen.dialog', '全屏图片预览')}
+      aria-label={dialogAriaLabel}
       data-tool-mode={toolMode}
       data-source={fp.source || 'viewer'}
+      data-preview-only={isSlotPreview ? 'true' : 'false'}
+      data-media-type={isAudio ? 'audio' : (isVideo ? 'video' : 'image')}
     >
       <header className="omx-fp-topbar">
         <div className="omx-fp-title-group">
           <div className="omx-fp-doc-pill" title={displayTitle}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="3" y="3" width="18" height="18" rx="3" />
-              <circle cx="8.5" cy="8.5" r="1.5" />
-              <path d="m21 15-5-5L5 21" />
-            </svg>
+            {isAudio ? MEDIA_KIND_ICONS.audio : (isVideo ? MEDIA_KIND_ICONS.video : MEDIA_KIND_ICONS.image)}
             <span className="omx-fp-doc-name">{displayTitle}</span>
           </div>
         </div>
 
         <div className="omx-fp-top-actions">
-          <div className="omx-fp-zoom-wrap" ref={zoomWrapRef}>
-            <button // exempt-ui01: 全屏预览顶部胶囊缩放下拉触发器
-              type="button"
-              className="omx-fp-pill-btn"
-              aria-haspopup="menu"
-              aria-expanded={zoomMenuOpen}
-              aria-label={tr('mediaViewer.fullscreen.zoom', '缩放比例')}
-              onClick={() => setZoomMenuOpen((prev) => !prev)}
-            >
-              <span>{zoomLabel}</span>
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="m6 9 6 6 6-6" />
-              </svg>
-            </button>
-            {zoomMenuOpen ? (
-              <div className="omx-fp-zoom-menu" role="menu">
-                {ZOOM_PRESETS.map((preset) => (
-                  <button // exempt-ui01: 缩放菜单选项
-                    key={preset.id}
-                    type="button"
-                    role="menuitem"
-                    className={`omx-fp-zoom-item${zoomMode === preset.id ? ' is-active' : ''}`}
-                    onClick={() => handleSelectZoom(preset)}
-                  >
-                    {preset.id === 'fit' ? tr('mediaViewer.fullscreen.fitWindow', '适应窗口') : preset.label}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
+          {allowZoom ? (
+            <div className="omx-fp-zoom-wrap" ref={zoomWrapRef}>
+              <button // exempt-ui01: 全屏预览顶部胶囊缩放下拉触发器
+                type="button"
+                className="omx-fp-pill-btn"
+                aria-haspopup="menu"
+                aria-expanded={zoomMenuOpen}
+                aria-label={tr('mediaViewer.fullscreen.zoom', '缩放比例')}
+                onClick={() => setZoomMenuOpen((prev) => !prev)}
+              >
+                <span>{zoomLabel}</span>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </button>
+              {zoomMenuOpen ? (
+                <div className="omx-fp-zoom-menu" role="menu">
+                  {ZOOM_PRESETS.map((preset) => (
+                    <button // exempt-ui01: 缩放菜单选项
+                      key={preset.id}
+                      type="button"
+                      role="menuitem"
+                      className={`omx-fp-zoom-item${zoomMode === preset.id ? ' is-active' : ''}`}
+                      onClick={() => handleSelectZoom(preset)}
+                    >
+                      {preset.id === 'fit' ? tr('mediaViewer.fullscreen.fitWindow', '适应窗口') : preset.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
           <button // exempt-ui01: 全屏预览打开原图胶囊按钮
             type="button"
@@ -782,8 +929,8 @@ function FullscreenImagePreviewDialog({ t }) {
             type="button"
             className="omx-fp-icon-btn"
             disabled={!activeDownloadUrl}
-            title={tr('mediaViewer.fullscreen.download', '下载原图')}
-            aria-label={tr('mediaViewer.fullscreen.download', '下载原图')}
+            title={downloadLabel}
+            aria-label={downloadLabel}
             onClick={handleDownload}
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -793,18 +940,20 @@ function FullscreenImagePreviewDialog({ t }) {
             </svg>
           </button>
 
-          <button // exempt-ui01: 在图像生成面板打开图标按钮
-            type="button"
-            className="omx-fp-icon-btn"
-            title={tr('mediaViewer.fullscreen.openInTab', '在图像生成面板打开')}
-            aria-label={tr('mediaViewer.fullscreen.openInTab', '在图像生成面板打开')}
-            onClick={handleOpenInMediaTab}
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="3" y="3" width="18" height="18" rx="3" />
-              <path d="M15 3v18" />
-            </svg>
-          </button>
+          {!isSlotPreview && !isAudio ? (
+            <button // exempt-ui01: 在图像生成面板打开图标按钮
+              type="button"
+              className="omx-fp-icon-btn"
+              title={tr('mediaViewer.fullscreen.openInTab', '在图像生成面板打开')}
+              aria-label={tr('mediaViewer.fullscreen.openInTab', '在图像生成面板打开')}
+              onClick={handleOpenInMediaTab}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="3" />
+                <path d="M15 3v18" />
+              </svg>
+            </button>
+          ) : null}
 
           <button // exempt-ui01: 全屏预览关闭按钮
             ref={closeBtnRef}
@@ -844,7 +993,7 @@ function FullscreenImagePreviewDialog({ t }) {
                     aria-selected={selected}
                     aria-label={item.title || '生成中'}
                     className={`omx-fp-thumb${selected ? ' is-active' : ''}`}
-                    onClick={(e) => { e.stopPropagation(); store.setFullscreenActiveId(item.id); }}
+                    onClick={(e) => { e.stopPropagation(); selectActiveId(item.id); }}
                   >
                     <GeneratingStateCard />
                   </button>
@@ -859,23 +1008,45 @@ function FullscreenImagePreviewDialog({ t }) {
                     aria-selected={selected}
                     aria-label={item.failure?.reason || '生成失败'}
                     className={`omx-fp-thumb omx-fp-thumb--failed${selected ? ' is-active' : ''}`}
-                    onClick={(e) => { e.stopPropagation(); store.setFullscreenActiveId(item.id); }}
+                    onClick={(e) => { e.stopPropagation(); selectActiveId(item.id); }}
                   >
                     失败
                   </button>
                 );
               }
+              const thumbIsAudio = item.type === 'audio';
+              const thumbIsVideo = item.type === 'video';
+              const thumbAriaLabel = item.title || (thumbIsAudio ? '切换音频' : (thumbIsVideo ? '切换视频' : '切换图片'));
               return (
-                <button // exempt-ui01: 缩略图条图片切换按钮
+                <button // exempt-ui01: 缩略图条媒体切换按钮
                   key={item.id}
                   type="button"
                   role="tab"
                   aria-selected={selected}
-                  aria-label={item.title || '切换图片'}
+                  aria-label={thumbAriaLabel}
                   className={`omx-fp-thumb${selected ? ' is-active' : ''}`}
-                  onClick={(e) => { e.stopPropagation(); store.setFullscreenActiveId(item.id); }}
+                  onClick={(e) => { e.stopPropagation(); selectActiveId(item.id); }}
                 >
-                  <img src={item.url} alt={item.title || '缩略图'} />
+                  {thumbIsAudio ? (
+                    <span className="omx-fp-thumb-audio" aria-hidden="true">
+                      {MEDIA_KIND_ICONS.audio}
+                    </span>
+                  ) : thumbIsVideo ? (
+                    <>
+                      {item.posterUrl ? (
+                        <img src={item.posterUrl} alt={item.title || '视频缩略图'} />
+                      ) : (
+                        <video className="omx-fp-thumb-video" src={item.url} muted playsInline preload="metadata" />
+                      )}
+                      <span className="omx-fp-thumb-kind" aria-hidden="true">
+                        <svg width="8" height="8" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                          <polygon points="3,1.5 10.5,6 3,10.5" />
+                        </svg>
+                      </span>
+                    </>
+                  ) : (
+                    <img src={item.url} alt={item.title || '缩略图'} />
+                  )}
                 </button>
               );
             })}
@@ -884,10 +1055,10 @@ function FullscreenImagePreviewDialog({ t }) {
 
         <div
           className="omx-fp-media-shell"
-          style={{
+          style={allowZoom ? {
             transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoomScale})`,
             cursor: isDragging ? 'grabbing' : (toolMode === 'view' && zoomScale > 1.02 ? 'grab' : 'default'),
-          }}
+          } : undefined}
         >
           {activeItem?.status === 'generating' ? (
             <div className="omx-fp-generating-card">
@@ -921,329 +1092,373 @@ function FullscreenImagePreviewDialog({ t }) {
                 {tr('mediaViewer.fullscreen.reload', '重新加载')}
               </button>
             </div>
+          ) : isAudio ? (
+            <div className="omx-fp-audio-card" onClick={(e) => e.stopPropagation()}>
+              <span className="omx-fp-audio-icon" aria-hidden="true">
+                {AUDIO_HERO_ICON}
+              </span>
+              <p className="omx-fp-audio-title" title={displayTitle}>{displayTitle}</p>
+              {effectiveAudioDuration ? (
+                <p className="omx-fp-audio-meta">{effectiveAudioDuration}</p>
+              ) : null}
+              <audio
+                key={`${activeItemId}-${stageRetryTick}`}
+                ref={audioRef}
+                className="omx-fp-audio"
+                src={effectiveSrc}
+                controls
+                preload="metadata"
+                aria-label={displayTitle}
+                onLoadedMetadata={(e) => {
+                  const dur = e.currentTarget.duration;
+                  if (Number.isFinite(dur) && dur > 0) setAudioDuration(dur);
+                }}
+                onError={() => setStageMediaError(true)}
+              />
+            </div>
           ) : (
             <div className="omx-fp-image-frame">
               {isVideo ? (
                 <video
                   key={`${activeItemId}-${stageRetryTick}`}
                   ref={videoRef}
-                  className={`omx-fp-video${toolMode === 'comment' ? ' is-commenting' : ''}`}
+                  className={`omx-fp-video${!isSlotPreview && toolMode === 'comment' ? ' is-commenting' : ''}`}
                   src={effectiveSrc}
                   poster={activeItem.posterUrl || undefined}
-                  crossOrigin={isExternalHttpUrl ? 'anonymous' : undefined}
+                  crossOrigin={!isSlotPreview && isExternalHttpUrl ? 'anonymous' : undefined}
+                  controls={isSlotPreview}
                   preload="metadata"
                   playsInline
                   onLoadedMetadata={(e) => {
                     const dur = e.currentTarget.duration;
                     if (Number.isFinite(dur) && dur > 0) setVideoDuration(dur);
-                    redrawCanvas();
+                    if (!isSlotPreview) redrawCanvas();
                   }}
                   onTimeUpdate={(e) => setVideoCurrentTime(e.currentTarget.currentTime)}
                   onPlay={() => setVideoPlaying(true)}
                   onPause={() => setVideoPlaying(false)}
                   onEnded={() => setVideoPlaying(false)}
                   onError={() => setStageMediaError(true)}
-                  onClick={handleImageClick}
+                  onClick={isSlotPreview ? undefined : handleImageClick}
                 />
               ) : (
                 <img
                   key={`${activeItemId}-${stageRetryTick}`}
                   ref={imageRef}
-                  className={`omx-fp-image${toolMode === 'comment' ? ' is-commenting' : ''}`}
+                  className={`omx-fp-image${!isSlotPreview && toolMode === 'comment' ? ' is-commenting' : ''}`}
                   src={effectiveSrc}
                   alt={activeItem.title || tr('title.image', '图片')}
-                  onLoad={redrawCanvas}
+                  onLoad={isSlotPreview ? undefined : redrawCanvas}
                   onError={() => setStageMediaError(true)}
                   onDoubleClick={handleImageDoubleClick}
-                  onClick={handleImageClick}
+                  onClick={isSlotPreview ? undefined : handleImageClick}
                 />
               )}
-              <canvas
-                ref={canvasRef}
-                className={`omx-fp-canvas${toolMode === 'annotate' ? ' is-drawing' : ''}`}
-                onPointerDown={handleCanvasPointerDown}
-                onPointerMove={handleCanvasPointerMove}
-                onPointerUp={handleCanvasPointerUp}
-                onPointerCancel={handleCanvasPointerUp}
-              />
+              {!isSlotPreview ? (
+                <>
+                  <canvas
+                    ref={canvasRef}
+                    className={`omx-fp-canvas${toolMode === 'annotate' ? ' is-drawing' : ''}`}
+                    onPointerDown={handleCanvasPointerDown}
+                    onPointerMove={handleCanvasPointerMove}
+                    onPointerUp={handleCanvasPointerUp}
+                    onPointerCancel={handleCanvasPointerUp}
+                  />
 
-              {annotations.map((ann) => {
-                if (ann.status === 'draft') {
-                  const nearRight = ann.xPercent > 65;
-                  return (
-                    <div
-                      key={ann.id}
-                      className="omx-fp-comment-popover"
-                      style={{
-                        left: `${ann.xPercent}%`,
-                        top: `${ann.yPercent}%`,
-                        transform: nearRight ? 'translate(-85%, -115%)' : 'translate(-15%, -115%)',
-                      }}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <span className="omx-fp-comment-badge">{ann.index}</span>
-                      <input
-                        className="omx-fp-comment-input"
-                        autoFocus
-                        placeholder={tr('mediaViewer.fullscreen.commentPlaceholder', '添加评论')}
-                        value={draftText}
-                        onChange={(e) => setDraftText(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            store.commitAnnotation(activeItemId, ann.id, draftText);
-                            setDraftText('');
-                          } else if (e.key === 'Escape') {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            store.cancelDraftAnnotation(activeItemId, ann.id);
-                            setDraftText('');
-                          }
-                        }}
-                      />
-                      {draftText.trim() ? (
-                        <button // exempt-ui01: 提交评论图标按钮
-                          type="button"
-                          className="omx-fp-comment-submit"
-                          aria-label={tr('mediaViewer.fullscreen.commitComment', '保存评论')}
-                          onClick={() => {
-                            store.commitAnnotation(activeItemId, ann.id, draftText);
-                            setDraftText('');
+                  {annotations.map((ann) => {
+                    if (ann.status === 'draft') {
+                      const nearRight = ann.xPercent > 65;
+                      return (
+                        <div
+                          key={ann.id}
+                          className="omx-fp-comment-popover"
+                          style={{
+                            left: `${ann.xPercent}%`,
+                            top: `${ann.yPercent}%`,
+                            transform: nearRight ? 'translate(-85%, -115%)' : 'translate(-15%, -115%)',
                           }}
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M12 19V5" />
-                            <path d="m5 12 7-7 7 7" />
-                          </svg>
-                        </button>
-                      ) : null}
-                    </div>
-                  );
-                }
+                          <span className="omx-fp-comment-badge">{ann.index}</span>
+                          <input
+                            className="omx-fp-comment-input"
+                            autoFocus
+                            placeholder={tr('mediaViewer.fullscreen.commentPlaceholder', '添加评论')}
+                            value={draftText}
+                            onChange={(e) => setDraftText(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                store.commitAnnotation(activeItemId, ann.id, draftText);
+                                setDraftText('');
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                store.cancelDraftAnnotation(activeItemId, ann.id);
+                                setDraftText('');
+                              }
+                            }}
+                          />
+                          {draftText.trim() ? (
+                            <button // exempt-ui01: 提交评论图标按钮
+                              type="button"
+                              className="omx-fp-comment-submit"
+                              aria-label={tr('mediaViewer.fullscreen.commitComment', '保存评论')}
+                              onClick={() => {
+                                store.commitAnnotation(activeItemId, ann.id, draftText);
+                                setDraftText('');
+                              }}
+                            >
+                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M12 19V5" />
+                                <path d="m5 12 7-7 7 7" />
+                              </svg>
+                            </button>
+                          ) : null}
+                        </div>
+                      );
+                    }
 
-                const isOpen = openPinId === ann.id;
-                return (
-                  <div
-                    key={ann.id}
-                    style={{ position: 'absolute', left: `${ann.xPercent}%`, top: `${ann.yPercent}%` }}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <button // exempt-ui01: 已保存评论标点按钮
-                      type="button"
-                      className="omx-fp-pin"
-                      aria-label={`标记 ${ann.index}: ${ann.text}`}
-                      title={`标记 ${ann.index}: ${ann.text}`}
-                      onClick={() => setOpenPinId((prev) => (prev === ann.id ? null : ann.id))}
-                    >
-                      {ann.index}
-                    </button>
-                    {isOpen ? (
-                      <div className="omx-fp-pin-menu" role="tooltip">
-                        <span className="omx-fp-pin-text">{ann.text}</span>
-                        <button // exempt-ui01: 删除单条评论按钮
+                    const isOpen = openPinId === ann.id;
+                    return (
+                      <div
+                        key={ann.id}
+                        style={{ position: 'absolute', left: `${ann.xPercent}%`, top: `${ann.yPercent}%` }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button // exempt-ui01: 已保存评论标点按钮
                           type="button"
-                          className="omx-fp-pin-delete"
-                          onClick={() => {
-                            store.removeAnnotation(activeItemId, ann.id);
-                            setOpenPinId(null);
-                          }}
+                          className="omx-fp-pin"
+                          aria-label={`标记 ${ann.index}: ${ann.text}`}
+                          title={`标记 ${ann.index}: ${ann.text}`}
+                          onClick={() => setOpenPinId((prev) => (prev === ann.id ? null : ann.id))}
                         >
-                          删除
+                          {ann.index}
                         </button>
+                        {isOpen ? (
+                          <div className="omx-fp-pin-menu" role="tooltip">
+                            <span className="omx-fp-pin-text">{ann.text}</span>
+                            <button // exempt-ui01: 删除单条评论按钮
+                              type="button"
+                              className="omx-fp-pin-delete"
+                              onClick={() => {
+                                store.removeAnnotation(activeItemId, ann.id);
+                                setOpenPinId(null);
+                              }}
+                            >
+                              删除
+                            </button>
+                          </div>
+                        ) : null}
                       </div>
-                    ) : null}
-                  </div>
-                );
-              })}
+                    );
+                  })}
+                </>
+              ) : null}
             </div>
           )}
         </div>
       </div>
 
-      <div className="omx-fp-bottom">
-        <div className="omx-fp-tool-pill" role="toolbar" aria-label={tr('mediaViewer.fullscreen.toolbar', '图片编辑工具')}>
-          <button // exempt-ui01: 图下标注模式切换按钮
-            type="button"
-            className={`omx-fp-tool-btn${toolMode === 'annotate' ? ' is-active' : ''}`}
-            aria-pressed={toolMode === 'annotate'}
-            disabled={!isCompletedImage}
-            onClick={() => setModeExclusive('annotate')}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M12 20h9" />
-              <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-            </svg>
-            <span>{tr('mediaViewer.fullscreen.annotate', '标注')}</span>
-          </button>
+      {showBottomEditing ? (
+        <div className="omx-fp-bottom">
+          <div className="omx-fp-tool-pill" role="toolbar" aria-label={tr('mediaViewer.fullscreen.toolbar', '图片编辑工具')}>
+            <button // exempt-ui01: 图下标注模式切换按钮
+              type="button"
+              className={`omx-fp-tool-btn${toolMode === 'annotate' ? ' is-active' : ''}`}
+              aria-pressed={toolMode === 'annotate'}
+              disabled={!isCompletedImage}
+              onClick={() => setModeExclusive('annotate')}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+              </svg>
+              <span>{tr('mediaViewer.fullscreen.annotate', '标注')}</span>
+            </button>
 
-          {savedAnnotations.length > 0 ? (
-            <>
-              <button // exempt-ui01: 继续添加评论按钮
+            {savedAnnotations.length > 0 ? (
+              <>
+                <button // exempt-ui01: 继续添加评论按钮
+                  type="button"
+                  className={`omx-fp-tool-btn${toolMode === 'comment' ? ' is-active' : ''}`}
+                  aria-pressed={toolMode === 'comment'}
+                  disabled={!isCompletedImage}
+                  onClick={() => setModeExclusive('comment')}
+                >
+                  <span>{`已标记 ${savedAnnotations.length} 处`}</span>
+                </button>
+                <button // exempt-ui01: 清空全部评论按钮
+                  type="button"
+                  className="omx-fp-tool-btn"
+                  aria-label={tr('mediaViewer.fullscreen.clearComments', '清空评论')}
+                  title={tr('mediaViewer.fullscreen.clearComments', '清空评论')}
+                  onClick={() => {
+                    if (activeItemId) store.clearAnnotations(activeItemId);
+                    setOpenPinId(null);
+                  }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M18 6 6 18" />
+                    <path d="m6 6 12 12" />
+                  </svg>
+                </button>
+              </>
+            ) : (
+              <button // exempt-ui01: 图下添加评论切换按钮
                 type="button"
                 className={`omx-fp-tool-btn${toolMode === 'comment' ? ' is-active' : ''}`}
                 aria-pressed={toolMode === 'comment'}
                 disabled={!isCompletedImage}
                 onClick={() => setModeExclusive('comment')}
               >
-                <span>{`已标记 ${savedAnnotations.length} 处`}</span>
-              </button>
-              <button // exempt-ui01: 清空全部评论按钮
-                type="button"
-                className="omx-fp-tool-btn"
-                aria-label={tr('mediaViewer.fullscreen.clearComments', '清空评论')}
-                title={tr('mediaViewer.fullscreen.clearComments', '清空评论')}
-                onClick={() => {
-                  if (activeItemId) store.clearAnnotations(activeItemId);
-                  setOpenPinId(null);
-                }}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M18 6 6 18" />
-                  <path d="m6 6 12 12" />
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
                 </svg>
+                <span>{tr('mediaViewer.fullscreen.addComment', '添加评论')}</span>
               </button>
-            </>
-          ) : (
-            <button // exempt-ui01: 图下添加评论切换按钮
-              type="button"
-              className={`omx-fp-tool-btn${toolMode === 'comment' ? ' is-active' : ''}`}
-              aria-pressed={toolMode === 'comment'}
-              disabled={!isCompletedImage}
-              onClick={() => setModeExclusive('comment')}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-              </svg>
-              <span>{tr('mediaViewer.fullscreen.addComment', '添加评论')}</span>
-            </button>
-          )}
+            )}
 
-          {toolMode === 'annotate' ? (
-            <>
-              <span className="omx-fp-tool-divider" aria-hidden="true" />
-              <button // exempt-ui01: 自由画笔工具按钮
-                type="button"
-                className={`omx-fp-tool-btn${drawKind === 'freehand' ? ' is-active' : ''}`}
-                aria-pressed={drawKind === 'freehand'}
-                onClick={() => setDrawKind('freehand')}
-              >
-                {tr('mediaViewer.fullscreen.brush', '画笔')}
-              </button>
-              <button // exempt-ui01: 框选矩形工具按钮
-                type="button"
-                className={`omx-fp-tool-btn${drawKind === 'rect' ? ' is-active' : ''}`}
-                aria-pressed={drawKind === 'rect'}
-                onClick={() => setDrawKind('rect')}
-              >
-                {tr('mediaViewer.fullscreen.rect', '框选')}
-              </button>
-              {ANNOTATION_COLORS.map((swatch) => (
-                <button // exempt-ui01: 画笔颜色选择圆点
-                  key={swatch.id}
+            {toolMode === 'annotate' ? (
+              <>
+                <span className="omx-fp-tool-divider" aria-hidden="true" />
+                <button // exempt-ui01: 自由画笔工具按钮
                   type="button"
-                  className={`omx-fp-swatch${brushColor === swatch.value ? ' is-active' : ''}`}
-                  style={{ '--fp-swatch-color': `var(${swatch.cssVar})` }}
-                  aria-label={`${swatch.label}色画笔`}
-                  aria-pressed={brushColor === swatch.value}
-                  onClick={() => setBrushColor(swatch.value)}
-                />
-              ))}
-              <button // exempt-ui01: 撤销上一笔按钮
-                type="button"
-                className="omx-fp-tool-btn"
-                disabled={currentStrokes.length === 0}
-                onClick={handleUndoStroke}
-              >
-                {tr('mediaViewer.fullscreen.undo', '撤销')}
-              </button>
-              <button // exempt-ui01: 清空全部涂鸦按钮
-                type="button"
-                className="omx-fp-tool-btn"
-                disabled={currentStrokes.length === 0}
-                onClick={handleClearStrokes}
-              >
-                {tr('mediaViewer.fullscreen.clear', '清空')}
-              </button>
-            </>
-          ) : null}
+                  className={`omx-fp-tool-btn${drawKind === 'freehand' ? ' is-active' : ''}`}
+                  aria-pressed={drawKind === 'freehand'}
+                  onClick={() => setDrawKind('freehand')}
+                >
+                  {tr('mediaViewer.fullscreen.brush', '画笔')}
+                </button>
+                <button // exempt-ui01: 框选矩形工具按钮
+                  type="button"
+                  className={`omx-fp-tool-btn${drawKind === 'rect' ? ' is-active' : ''}`}
+                  aria-pressed={drawKind === 'rect'}
+                  onClick={() => setDrawKind('rect')}
+                >
+                  {tr('mediaViewer.fullscreen.rect', '框选')}
+                </button>
+                {ANNOTATION_COLORS.map((swatch) => (
+                  <button // exempt-ui01: 画笔颜色选择圆点
+                    key={swatch.id}
+                    type="button"
+                    className={`omx-fp-swatch${brushColor === swatch.value ? ' is-active' : ''}`}
+                    style={{ '--fp-swatch-color': `var(${swatch.cssVar})` }}
+                    aria-label={`${swatch.label}色画笔`}
+                    aria-pressed={brushColor === swatch.value}
+                    onClick={() => setBrushColor(swatch.value)}
+                  />
+                ))}
+                <button // exempt-ui01: 撤销上一笔按钮
+                  type="button"
+                  className="omx-fp-tool-btn"
+                  disabled={currentStrokes.length === 0}
+                  onClick={handleUndoStroke}
+                >
+                  {tr('mediaViewer.fullscreen.undo', '撤销')}
+                </button>
+                <button // exempt-ui01: 清空全部涂鸦按钮
+                  type="button"
+                  className="omx-fp-tool-btn"
+                  disabled={currentStrokes.length === 0}
+                  onClick={handleClearStrokes}
+                >
+                  {tr('mediaViewer.fullscreen.clear', '清空')}
+                </button>
+              </>
+            ) : null}
 
-          {viewModified ? (
-            <>
-              <span className="omx-fp-tool-divider" aria-hidden="true" />
-              <button // exempt-ui01: 还原视角按钮
-                type="button"
-                className="omx-fp-tool-btn"
-                onClick={handleResetZoom}
-              >
-                {tr('mediaViewer.fullscreen.resetView', '还原视角')}
-              </button>
-            </>
-          ) : null}
+            {viewModified ? (
+              <>
+                <span className="omx-fp-tool-divider" aria-hidden="true" />
+                <button // exempt-ui01: 还原视角按钮
+                  type="button"
+                  className="omx-fp-tool-btn"
+                  onClick={handleResetZoom}
+                >
+                  {tr('mediaViewer.fullscreen.resetView', '还原视角')}
+                </button>
+              </>
+            ) : null}
 
-          {hasSendablePayload ? (
-            <>
-              <span className="omx-fp-tool-divider" aria-hidden="true" />
-              <button // exempt-ui01: 批注回传主对话按钮
-                type="button"
-                className="omx-fp-pill-btn"
-                disabled={sendingToChat}
-                onClick={() => { void handleSendToChat(); }}
-              >
-                {sendBtnLabel}
-              </button>
-            </>
-          ) : null}
-        </div>
-
-        {sendFeedback ? (
-          <div
-            role={sendFeedback.kind === 'error' ? 'alert' : 'status'}
-            className={`omx-fp-send-status--${sendFeedback.kind}`}
-          >
-            {sendFeedback.text}
+            {hasSendablePayload ? (
+              <>
+                <span className="omx-fp-tool-divider" aria-hidden="true" />
+                <button // exempt-ui01: 批注回传主对话按钮
+                  type="button"
+                  className="omx-fp-pill-btn"
+                  disabled={sendingToChat}
+                  onClick={() => { void handleSendToChat(); }}
+                >
+                  {sendBtnLabel}
+                </button>
+              </>
+            ) : null}
           </div>
-        ) : null}
 
-        {isVideo && isCompletedImage ? (
-          <VideoFrameTimelineBar
-            playing={videoPlaying}
-            currentTime={videoCurrentTime}
-            duration={videoDuration}
-            frameNotes={videoFrameNotes}
-            noteDraft={videoNoteDraft}
-            onNoteDraftChange={setVideoNoteDraft}
-            onTogglePlay={handleTogglePlay}
-            onSeek={handleSeekVideo}
-            onFreezeFrame={handleFreezeCurrentFrame}
-            onJumpToNote={(note) => {
-              pauseVideoIfPlaying();
-              handleSeekVideo(note.timestampSec);
-            }}
-            onRemoveNote={(noteId) => {
-              if (activeItemId && typeof store.removeVideoFrameNote === 'function') {
-                store.removeVideoFrameNote(activeItemId, noteId);
-              }
-            }}
-            disabled={!isCompletedImage}
-            maxFrames={MAX_VIDEO_FRAME_NOTES}
-            freezeError={freezeError}
-          />
-        ) : (
-          <div className="omx-fp-composer-dock">
-            <MediaViewerComposer
-              variant="fullscreen-preview"
-              pinnedPreviewAsset={pinnedPreviewAsset}
-              activeMediaIdOverride={activeItemId}
-              extraPromptHint={compositeResult.dataUrl ? '' : compositeResult.fallbackHint}
-              onDirectSubmit={handleDirectSubmit}
-              disabled={false}
-              t={t}
+          {sendFeedback ? (
+            <div
+              role={sendFeedback.kind === 'error' ? 'alert' : 'status'}
+              className={`omx-fp-send-status--${sendFeedback.kind}`}
+            >
+              {sendFeedback.text}
+            </div>
+          ) : null}
+
+          {isVideo && isCompletedImage ? (
+            <VideoFrameTimelineBar
+              playing={videoPlaying}
+              currentTime={videoCurrentTime}
+              duration={videoDuration}
+              frameNotes={videoFrameNotes}
+              noteDraft={videoNoteDraft}
+              onNoteDraftChange={setVideoNoteDraft}
+              onTogglePlay={handleTogglePlay}
+              onSeek={handleSeekVideo}
+              onFreezeFrame={handleFreezeCurrentFrame}
+              onJumpToNote={(note) => {
+                pauseVideoIfPlaying();
+                handleSeekVideo(note.timestampSec);
+              }}
+              onRemoveNote={(noteId) => {
+                if (activeItemId && typeof store.removeVideoFrameNote === 'function') {
+                  store.removeVideoFrameNote(activeItemId, noteId);
+                }
+              }}
+              disabled={!isCompletedImage}
+              maxFrames={MAX_VIDEO_FRAME_NOTES}
+              freezeError={freezeError}
             />
-          </div>
-        )}
-      </div>
-    </div>,
-    document.body,
+          ) : (
+            <div className="omx-fp-composer-dock">
+              <MediaViewerComposer
+                variant="fullscreen-preview"
+                pinnedPreviewAsset={pinnedPreviewAsset}
+                activeMediaIdOverride={activeItemId}
+                extraPromptHint={compositeResult.dataUrl ? '' : compositeResult.fallbackHint}
+                onDirectSubmit={handleDirectSubmit}
+                onPreviewSlotItems={!isControlled ? setNestedSlotPreview : undefined}
+                disabled={false}
+                t={t}
+              />
+            </div>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+
+  return (
+    <>
+      {createPortal(overlayNode, document.body)}
+      {!isControlled && nestedSlotPreview ? (
+        <FullscreenImagePreviewDialog
+          t={t}
+          controlledPreview={nestedSlotPreview}
+          onClose={() => setNestedSlotPreview(null)}
+        />
+      ) : null}
+    </>
   );
 }
 

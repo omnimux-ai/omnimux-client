@@ -8,5 +8,12 @@ const hostTests = readdirSync('tests')
   .filter((file) => file.endsWith('.test.ts'))
   .map((file) => `tests/${file}`);
 
-const result = spawnSync(process.execPath, ['--test', ...unitFiles, ...hostTests], { stdio: 'inherit' });
+const requiredBrowserRegressions = [
+  'src/media-viewer/slot-remove-anchor.e2e.test.js',
+  'src/media-viewer/slot-card-preview.e2e.test.js',
+  'src/media-viewer/prompt-at-ref.e2e.test.js',
+  'src/media-viewer/ref-picker-smooth-loading.e2e.test.js',
+];
+
+const result = spawnSync(process.execPath, ['--test', ...unitFiles, ...hostTests, ...requiredBrowserRegressions], { stdio: 'inherit' });
 process.exit(result.status ?? 1);

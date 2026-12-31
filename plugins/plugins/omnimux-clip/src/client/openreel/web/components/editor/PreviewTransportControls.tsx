@@ -5,6 +5,7 @@ import { useUIStore } from "../../stores/ui-store";
 import { stepEditingFrame } from "./editing-frame-rate";
 import { markPreviewRange } from "./preview/preview-range-actions";
 import { useClipT } from "../../../../i18n/index.js";
+import { ClipTooltip } from "../../../../theme/ClipTooltip.jsx";
 
 // Original paths from the authored Editor shell, inside shared shadcn buttons.
 const paths = {
@@ -45,16 +46,37 @@ export function PreviewTransportControls({ duration, frameRate, playing, lockedR
     state.scrollToPlayhead();
   };
   const step = (direction: -1 | 1) => seek(stepEditingFrame(useTimelineStore.getState().playheadPosition, direction, frameRate));
+  const markInTip = t("Mark In at playhead (I)");
+  const startTip = t("Go to start (Home)");
+  const prevTip = t("Previous frame");
+  const playTip = lockedReason ?? t(playing ? "Pause (Space)" : "Play (Space)");
+  const nextTip = t("Next frame");
+  const endTip = t("Go to end (End)");
+  const markOutTip = t("Mark Out at playhead (O)");
   return <div data-preview-playback className="flex items-center">
-    <Button type="button" variant="ghost" size="icon" data-clip-pro-only="true" aria-label={t("Mark in")} title={t("Mark In at playhead (I)")} disabled={disabled} onClick={() => { if (!blocked()) markPreviewRange("in", duration, frameRate); }}><PreviewTransportIcon name="in"/></Button>
-    <Button type="button" variant="ghost" size="icon" aria-label={t("Go to start")} title={t("Go to start (Home)")} disabled={disabled} onClick={() => seek(0)}><PreviewTransportIcon name="start"/></Button>
-    <Button type="button" variant="ghost" size="icon" data-clip-pro-only="true" aria-label={t("Previous frame")} disabled={disabled} onClick={() => step(-1)}><PreviewTransportIcon name="previous"/></Button>
-    <Button type="button" variant="ghost" size="icon" data-preview-main-play data-play-state={playing ? "playing" : "paused"} aria-label={lockedReason ?? (playing ? t("Pause") : t("Play"))}
-      disabled={disabled} onClick={() => { if (!blocked()) onTogglePlayback(); }}>
-      {lockedReason ? <LoaderCircle className="animate-spin"/> : playing ? <Pause fill="currentColor"/> : <PreviewTransportIcon name="play" size={15}/>}
-    </Button>
-    <Button type="button" variant="ghost" size="icon" data-clip-pro-only="true" aria-label={t("Next frame")} disabled={disabled} onClick={() => step(1)}><PreviewTransportIcon name="next"/></Button>
-    <Button type="button" variant="ghost" size="icon" aria-label={t("Go to end")} title={t("Go to end (End)")} disabled={disabled} onClick={() => seek(duration)}><PreviewTransportIcon name="end"/></Button>
-    <Button type="button" variant="ghost" size="icon" data-clip-pro-only="true" aria-label={t("Mark out")} title={t("Mark Out at playhead (O)")} disabled={disabled} onClick={() => { if (!blocked()) markPreviewRange("out", duration, frameRate); }}><PreviewTransportIcon name="out"/></Button>
+    <ClipTooltip label={markInTip} side="top" disabled={disabled} proOnly>
+      <Button type="button" variant="ghost" size="icon" data-clip-pro-only="true" aria-label={t("Mark in")} data-tooltip={markInTip} disabled={disabled} onClick={() => { if (!blocked()) markPreviewRange("in", duration, frameRate); }}><PreviewTransportIcon name="in"/></Button>
+    </ClipTooltip>
+    <ClipTooltip label={startTip} side="top" disabled={disabled}>
+      <Button type="button" variant="ghost" size="icon" aria-label={t("Go to start")} data-tooltip={startTip} disabled={disabled} onClick={() => seek(0)}><PreviewTransportIcon name="start"/></Button>
+    </ClipTooltip>
+    <ClipTooltip label={prevTip} side="top" disabled={disabled} proOnly>
+      <Button type="button" variant="ghost" size="icon" data-clip-pro-only="true" aria-label={prevTip} data-tooltip={prevTip} disabled={disabled} onClick={() => step(-1)}><PreviewTransportIcon name="previous"/></Button>
+    </ClipTooltip>
+    <ClipTooltip label={playTip} side="top" disabled={disabled}>
+      <Button type="button" variant="ghost" size="icon" data-preview-main-play data-play-state={playing ? "playing" : "paused"} aria-label={lockedReason ?? (playing ? t("Pause") : t("Play"))} data-tooltip={playTip}
+        disabled={disabled} onClick={() => { if (!blocked()) onTogglePlayback(); }}>
+        {lockedReason ? <LoaderCircle className="animate-spin"/> : playing ? <Pause fill="currentColor"/> : <PreviewTransportIcon name="play" size={15}/>}
+      </Button>
+    </ClipTooltip>
+    <ClipTooltip label={nextTip} side="top" disabled={disabled} proOnly>
+      <Button type="button" variant="ghost" size="icon" data-clip-pro-only="true" aria-label={nextTip} data-tooltip={nextTip} disabled={disabled} onClick={() => step(1)}><PreviewTransportIcon name="next"/></Button>
+    </ClipTooltip>
+    <ClipTooltip label={endTip} side="top" disabled={disabled}>
+      <Button type="button" variant="ghost" size="icon" aria-label={t("Go to end")} data-tooltip={endTip} disabled={disabled} onClick={() => seek(duration)}><PreviewTransportIcon name="end"/></Button>
+    </ClipTooltip>
+    <ClipTooltip label={markOutTip} side="top" disabled={disabled} proOnly>
+      <Button type="button" variant="ghost" size="icon" data-clip-pro-only="true" aria-label={t("Mark out")} data-tooltip={markOutTip} disabled={disabled} onClick={() => { if (!blocked()) markPreviewRange("out", duration, frameRate); }}><PreviewTransportIcon name="out"/></Button>
+    </ClipTooltip>
   </div>;
 }

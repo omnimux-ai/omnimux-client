@@ -248,6 +248,9 @@ export function indexSessionEventEntries(entries) {
         operation: typeof args.operation === 'string' ? args.operation.trim() : '',
         aspectRatio: typeof args.aspectRatio === 'string' ? args.aspectRatio.trim() : '',
         resolution: typeof args.resolution === 'string' ? args.resolution.trim() : '',
+        quality: typeof args.quality === 'string' ? args.quality.trim() : '',
+        background: typeof args.background === 'string' ? args.background.trim() : '',
+        outputFormat: typeof (args.outputFormat ?? args.output_format) === 'string' ? String(args.outputFormat ?? args.output_format).trim() : '',
         duration: args.duration !== undefined && args.duration !== null && args.duration !== '' ? args.duration : undefined,
         sound: typeof args.sound === 'boolean' ? args.sound : undefined,
         references: normalizeReferenceEntries(args),
@@ -325,6 +328,9 @@ export function resolveMediaLineage(item, sessionIndex) {
       operation: '',
       aspectRatio: '',
       resolution: '',
+      quality: '',
+      background: '',
+      outputFormat: '',
       duration: undefined,
       sound: undefined,
       references: [],
@@ -376,6 +382,9 @@ export function resolveMediaLineage(item, sessionIndex) {
   // Only expose aspectRatio when backed by an actual request/tool/lineage record (not store's implicit 1:1 default).
   const aspectRatio = String(explicitLineage.aspectRatio || matched?.aspectRatio || req.aspectRatio || '').trim();
   const resolution = String(explicitLineage.resolution || matched?.resolution || req.resolution || '').trim();
+  const quality = String(explicitLineage.quality || matched?.quality || req.quality || '').trim();
+  const background = String(explicitLineage.background || matched?.background || req.background || '').trim();
+  const outputFormat = String(explicitLineage.outputFormat || matched?.outputFormat || req.outputFormat || '').trim();
   const duration = explicitLineage.duration ?? matched?.duration ?? req.duration ?? (item.duration || undefined);
   const sound = explicitLineage.sound ?? matched?.sound ?? req.sound;
 
@@ -392,6 +401,9 @@ export function resolveMediaLineage(item, sessionIndex) {
     operation,
     aspectRatio,
     resolution,
+    quality,
+    background,
+    outputFormat,
     duration,
     sound,
     references,

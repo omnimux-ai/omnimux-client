@@ -55,8 +55,10 @@ describe('Local library category row', () => {
     assert.equal(en['chip.all'], 'All')
   })
 
-  it('appends one chip per asset type, rendering only label without count', () => {
-    assert.match(localNav, /ASSET_TYPE_KEYS\.map\(\(key\) => \(\{ key, label: t\(`type\.\$\{key\}`\) \}\)\)/)
+  it('appends one chip per synced category plus + 自定义, rendering only label without count', () => {
+    assert.match(localNav, /resolvedCategories\.map\(\(cat\) => \(\{/)
+    assert.match(localNav, /resolveCategoryLabel\(cat\.id, resolvedCategories, t\)/)
+    assert.match(localNav, /data-omnimux-add-custom-category="true"/)
     assert.match(localNav, /\{row\.label\}/)
     assert.doesNotMatch(localNav, /omnimux-assets-cloud-count/)
   })
@@ -124,5 +126,13 @@ describe('Cloud preview save wiring - official voice preview (Issue #3058)', () 
     assert.match(stageJsx, /permitsCloudAction\(previewCloudAsset, 'save'\)/)
     // 不传可用保存回调：onSaveToLocal 对 preview-only 为 undefined
     assert.match(stageJsx, /onSaveToLocal=\{previewCloudAsset && permitsCloudAction\(previewCloudAsset, 'save'\) \? savePreviewItem : undefined\}/)
+  })
+})
+
+describe('Assets primary tab order persistence and deep-link precedence', () => {
+  it('enables reorderable tabs with storage key while keeping product deep links ahead of saved order', () => {
+    assert.match(stageJsx, /const ASSETS_TAB_ORDER_STORAGE_KEY = 'omnimux-assets:tab-order'/)
+    assert.match(stageJsx, /<Tabs[\s\S]*?reorderable[\s\S]*?orderStorageKey=\{ASSETS_TAB_ORDER_STORAGE_KEY\}/)
+    assert.match(stageJsx, /requested === 'product'\s*\?\s*'product'\s*:\s*resolveInitialTabId\(ASSETS_TAB_ORDER_STORAGE_KEY, ASSETS_PRIMARY_TAB_IDS, 'local'\)/)
   })
 })

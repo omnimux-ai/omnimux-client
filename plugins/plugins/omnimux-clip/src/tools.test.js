@@ -349,7 +349,7 @@ describe('clip_* tools', () => {
     writeFileSync(nativePath, nativeJson)
     writeFileSync(legacyPath, legacy)
     const live = [
-      ['clip_view', { action: 'seek', toSec: 1.25 }], ['clip_snapshot', { times: [0, 1.25] }],
+      ['clip_view', { action: 'seek', toSec: 1.25 }],
       ['clip_export', { confirm: true, resolution: '1080p', fps: 30 }],
     ]
     const saved = ['clip_get', 'clip_diagnostics']
@@ -358,9 +358,10 @@ describe('clip_* tools', () => {
       await rejectsCode(ctx.execute(name, { projectId: 'ghost' }), 'not-found')
       await rejectsCode(ctx.execute(name, { projectId: '../wrong' }), 'invalid-id')
     }
-    for (const [name, args] of live) {
+    for (const [name, args] of [...live, ['clip_snapshot', { times: [0, 1.25] }]]) {
       await rejectsCode(ctx.execute(name, { ...args, projectId: '../wrong' }), 'invalid-id')
     }
+    await rejectsCode(ctx.execute('clip_snapshot', { times: [0, 1.25] }), 'EDITOR_OFFLINE')
     for (const projectId of ['demo', nativeId]) {
       for (const name of saved) {
         assert.equal((await ctx.execute(name, { projectId })).projectId, projectId)
@@ -371,6 +372,7 @@ describe('clip_* tools', () => {
       }
     }
     const hidden = ctx.connect('hidden')
+    await rejectsCode(ctx.execute('clip_snapshot', { times: [0, 1.25] }), 'EDITOR_NOT_VISIBLE')
     for (const [name, args] of live) {
       await rejectsCode(ctx.execute(name, { ...args, projectId: 'demo' }), 'EDITOR_NOT_VISIBLE')
     }

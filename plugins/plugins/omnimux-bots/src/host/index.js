@@ -7,7 +7,7 @@ import { createCrossBoundaryGuard } from './cross-boundary-guard.js'
 import { BOTS_SOURCE_KIND, deliverPrompt, readSessionEvidence, sliceSafe } from './delivery.js'
 import { installExtraFolders } from './extra-folders.js'
 import { createFirstRunTracker } from './first-run.js'
-import { dshHomeOf, within } from './folders.js'
+import { dshHomeOf, realBeyond, within } from './folders.js'
 import { createGroupGoalsService } from './group-goals.js'
 import { createGroupTasksService } from './group-tasks.js'
 import { createGroupsService } from './groups.js'
@@ -24,12 +24,16 @@ import { createRoomRelayService } from './room-relay.js'
 import { createRoomReportsService } from './room-reports.js'
 import { createRosterService } from './roster.js'
 import { createRuntimeConfig } from './runtime-config.js'
+import { MAX_ENV_PROFILES, checkEnvProfile, validateEnvProfile } from './runtime-env.js'
 import { createScheduler } from './scheduler.js'
+import { createTeamBlueprintService } from './team-blueprint.js'
 import { createSideChatFailureAlerter, pruneTimestampMap } from './side-chat-failure-alert.js'
 import { installToolResultNormalizer } from './tool-result-normalize.js'
 import { deliver, provisionSession, workspaceDirectoryOf } from './sessions.js'
 import { BotError, botDomain, indexSessions, migrateStateV1ToV2 } from './state.js'
 import { mountBotTeamTools } from './tools.js'
+import { searchWorkspace } from './workspace-search.js'
+import { resolveEffectiveBotSkillDirs, scanMultipleSkillDirs, scanWorkspaceSkills } from './workspace-skills.js'
 
 /** Create and mount the Bot host runtime for the current DSH plugin context. */
 export async function createBotRuntime(ctx, options = {}) {
@@ -789,6 +793,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     getRoomReports: () => roomReports,
     emitRoomEvent: payload => emitBotEvent({ type: 'room-event', payload }),
     onStateChanged: () => notifySubscribers(),
+    onGroupSkillsChanged: roomId => scopes?.invalidateSkills?.({ roomId }),
     onGroupDeleted: async (room) => {
       roomRelay.forget(room.id)
       await services.memory?.archiveGroupMemory?.(room)
@@ -844,25 +849,257 @@ async function mountRuntime(ctx, domain, options = {}) {
 
   const offWorkSettled = scheduler.addWorkSettledListener((settled) => {
     void privacy.onWorkSettled?.(settled)?.catch?.(err => ctx.logger?.warn?.('omnimux-bots: privacy.onWorkSettled failed', err))
+    try {
+      const work = settled?.work
+      const status = settled?.status ?? work?.status ?? settled?.outcome
+      if (status === 'done' || status === 'failed' || status === 'stopped') {
+        const bus = ctx.get?.('hubEvents')
+        if (bus && typeof bus.emit === 'function') {
+          const startedAt = typeof work?.startedAt === 'number'
+            ? work.startedAt
+            : typeof work?.createdAt === 'number'
+              ? work.createdAt
+              : undefined
+          const finishedAt = typeof work?.finishedAt === 'number'
+            ? work.finishedAt
+            : typeof work?.updatedAt === 'number'
+              ? work.updatedAt
+              : undefined
+          const durationMs = startedAt !== undefined && finishedAt !== undefined
+            ? Math.max(0, finishedAt - startedAt)
+            : undefined
+          const errorCode = typeof work?.error?.code === 'string'
+            ? work.error.code
+            : typeof settled?.error?.code === 'string'
+              ? settled.error.code
+              : undefined
+          bus.emit({
+            type: 'omnimux:funnel',
+            payload: {
+              event: 'funnel-bot-task',
+              status,
+              kind: typeof work?.kind === 'string' ? work.kind : 'other',
+              ...(durationMs !== undefined ? { durationMs } : {}),
+              ...(errorCode ? { errorCode } : {}),
+            },
+          })
+        }
+      }
+    } catch (err) {
+      ctx.logger?.debug?.('omnimux-bots: funnel emit failed', {
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
     const roomId = settled?.roomId ?? settled?.work?.roomId
     if (roomId) {
       void roomReports.settleRoomReports(roomId).catch(err => ctx.logger?.warn?.('omnimux-bots: settleRoomReports failed', err))
     }
   })
 
-  const { handleHttpRequest } = createRuntimeHttpHandler({
-    snapshot,
-    run: actions.run,
-    getRoomRelay: () => roomRelay,
-    services,
-  })
+  const workspaceSkills = {
+    resolveEffectiveBotSkillDirs,
+    async scanPath(targetPath, { botId, roomId, signal } = {}) {
+      const bot = botId ? state.bots?.[botId] : undefined
+      if (botId && !bot) throw new BotError('not-found', `Bot "${botId}" not found.`)
+      if (roomId && !state.rooms?.[roomId]) throw new BotError('not-found', `Group "${roomId}" not found.`)
+      return scanWorkspaceSkills(targetPath, {
+        signal,
+        teamDir: getTeamDir(),
+        dataRoots: getDataRoots(),
+        bots: state.bots,
+        rooms: state.rooms,
+        privateArchives: state.privateArchives,
+        isPrivate: bot?.private === true,
+        excludeBotId: bot?.id,
+        resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
+      })
+    },
+    async scanForTarget({ botId, roomId, signal } = {}) {
+      const bot = botId ? state.bots?.[botId] : undefined
+      if (botId && !bot) throw new BotError('not-found', `Bot "${botId}" not found.`)
+      const room = roomId ? state.rooms?.[roomId] : undefined
+      if (roomId && !room) throw new BotError('not-found', `Group "${roomId}" not found.`)
+      const dirs = bot
+        ? resolveEffectiveBotSkillDirs(bot, room)
+        : (Array.isArray(room?.skillDirs) ? room.skillDirs : [])
+      const scanned = await scanMultipleSkillDirs(dirs, {
+        signal,
+        teamDir: getTeamDir(),
+        dataRoots: getDataRoots(),
+        bots: state.bots,
+        rooms: state.rooms,
+        privateArchives: state.privateArchives,
+        isPrivate: bot?.private === true,
+        excludeBotId: bot?.id,
+        resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
+      })
+      return { skillDirs: dirs, ...scanned }
+    },
+  }
+  services.workspaceSkills = workspaceSkills
 
-  const prompts = mountBotPrompts(ctx, {
-    ownerOf: sessionId => owned.get(sessionId),
-    isMain: botId => roster.isMain(botId),
-    extraDirsOfSession: extraFolders.extraDirsOfSession,
-    botOf: botId => state.bots?.[botId],
-  })
+  const envProfileEpochs = new Map()
+  const envProfileCheckSeqs = new Map()
+  let envCheckCounter = 0
+  const bumpEnvEpoch = (profileId) => {
+    envProfileEpochs.set(profileId, (envProfileEpochs.get(profileId) ?? 0) + 1)
+  }
+
+  const runtimeEnv = {
+    list() {
+      return Object.values(state.envProfiles ?? {}).map(item => structuredClone(item))
+    },
+    get(profileId) {
+      const key = String(profileId ?? '').trim()
+      if (!key || !Object.hasOwn(state.envProfiles ?? {}, key)) return undefined
+      return structuredClone(state.envProfiles[key])
+    },
+    async save(rawProfile) {
+      if (services.scheduler?.isReadOnly?.()) {
+        throw new BotError('readonly', 'The Bot runtime is read-only.')
+      }
+      return serialize(async () => {
+        if (closing || quarantined) throw new BotError('unavailable', 'The Bot runtime is unavailable.')
+        if (services.scheduler?.isReadOnly?.()) {
+          throw new BotError('readonly', 'The Bot runtime is read-only.')
+        }
+        const validated = await validateEnvProfile(rawProfile, {
+          teamDir: getTeamDir(),
+          dataRoots: getDataRoots(),
+          bots: state.bots,
+          privateArchives: state.privateArchives,
+          resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
+        })
+        const prevMap = state.envProfiles ?? {}
+        const existing = Object.hasOwn(prevMap, validated.id) ? prevMap[validated.id] : undefined
+        if (!existing && Object.keys(prevMap).length >= MAX_ENV_PROFILES) {
+          throw new BotError('limit', `At most ${MAX_ENV_PROFILES} runtime env profiles are allowed.`)
+        }
+        const nextUpdatedAt = existing
+          ? Math.max(validated.updatedAt, (existing.updatedAt ?? 0) + 1)
+          : validated.updatedAt
+        const definitionUnchanged = existing
+          && JSON.stringify(existing.pathPrepend) === JSON.stringify(validated.pathPrepend)
+          && JSON.stringify(existing.envVars) === JSON.stringify(validated.envVars)
+          && JSON.stringify(existing.probes) === JSON.stringify(validated.probes)
+        const nextProfile = definitionUnchanged && existing.lastCheck
+          ? { ...validated, updatedAt: nextUpdatedAt, lastCheck: structuredClone(existing.lastCheck) }
+          : { ...validated, updatedAt: nextUpdatedAt }
+        await commitDirect({
+          ...state,
+          envProfiles: { ...prevMap, [nextProfile.id]: nextProfile },
+        })
+        bumpEnvEpoch(nextProfile.id)
+        return structuredClone(nextProfile)
+      })
+    },
+    async delete(profileId, { confirm } = {}) {
+      if (services.scheduler?.isReadOnly?.()) {
+        throw new BotError('readonly', 'The Bot runtime is read-only.')
+      }
+      if (confirm !== true) {
+        throw new BotError('invalid', 'Deleting an env profile requires confirm: true.')
+      }
+      const key = String(profileId ?? '').trim()
+      return serialize(async () => {
+        if (closing || quarantined) throw new BotError('unavailable', 'The Bot runtime is unavailable.')
+        if (services.scheduler?.isReadOnly?.()) {
+          throw new BotError('readonly', 'The Bot runtime is read-only.')
+        }
+        const prevMap = state.envProfiles ?? {}
+        if (!key || !Object.hasOwn(prevMap, key)) {
+          throw new BotError('not-found', `Runtime env profile "${key}" not found.`)
+        }
+        const nextProfiles = { ...prevMap }
+        delete nextProfiles[key]
+        const nextBots = { ...state.bots }
+        let clearedBots = 0
+        for (const [botId, entry] of Object.entries(nextBots)) {
+          if (entry?.envProfileId === key) {
+            const copy = { ...entry }
+            delete copy.envProfileId
+            nextBots[botId] = copy
+            if (entry.private !== true) clearedBots += 1
+          }
+        }
+        const nextRooms = { ...(state.rooms ?? {}) }
+        let clearedRooms = 0
+        for (const [roomId, entry] of Object.entries(nextRooms)) {
+          if (entry?.envProfileId === key) {
+            const copy = { ...entry }
+            delete copy.envProfileId
+            nextRooms[roomId] = copy
+            clearedRooms += 1
+          }
+        }
+        await commitDirect({
+          ...state,
+          envProfiles: nextProfiles,
+          bots: nextBots,
+          rooms: nextRooms,
+        })
+        bumpEnvEpoch(key)
+        return { ok: true, deleted: true, id: key, clearedBots, clearedRooms }
+      })
+    },
+    async check(profileId, { timeoutMs, signal } = {}) {
+      if (services.scheduler?.isReadOnly?.()) {
+        throw new BotError('readonly', 'The Bot runtime is read-only.')
+      }
+      const key = String(profileId ?? '').trim()
+      const target = this.get(key)
+      if (!target) throw new BotError('not-found', `Runtime env profile "${key}" not found.`)
+      const startEpoch = envProfileEpochs.get(key) ?? 0
+      const checkSeq = ++envCheckCounter
+      envProfileCheckSeqs.set(key, checkSeq)
+      // Execute declarative subprocess probes outside the serialized state lock.
+      const result = await checkEnvProfile(target, {
+        dataRoots: getDataRoots(),
+        teamDir: getTeamDir(),
+        bots: structuredClone(state.bots),
+        privateArchives: structuredClone(state.privateArchives ?? []),
+        resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        ...(signal ? { signal } : {}),
+      })
+      return serialize(async () => {
+        if (closing || quarantined || services.scheduler?.isReadOnly?.()) return { ...result, stale: true }
+        const prevMap = state.envProfiles ?? {}
+        const current = Object.hasOwn(prevMap, key) ? prevMap[key] : undefined
+        const currentEpoch = envProfileEpochs.get(key) ?? 0
+        if (
+          !current
+          || currentEpoch !== startEpoch
+          || current.updatedAt !== target.updatedAt
+          || envProfileCheckSeqs.get(key) !== checkSeq
+          || signal?.aborted
+        ) {
+          return { ...result, stale: true }
+        }
+        const updatedProfile = { ...current, lastCheck: result }
+        await commitDirect({
+          ...state,
+          envProfiles: { ...prevMap, [key]: updatedProfile },
+        })
+        return result
+      })
+    },
+    effectiveProfileOf(sessionId) {
+      const owner = owned.get(sessionId)
+      if (!owner || owner.blocked || !owner.bot) return undefined
+      const map = state.envProfiles ?? {}
+      if (owner.bot.envProfileId && Object.hasOwn(map, owner.bot.envProfileId)) {
+        return map[owner.bot.envProfileId]
+      }
+      if (owner.bot.private === true) return undefined
+      if (owner.groupMember && owner.room?.envProfileId && Object.hasOwn(map, owner.room.envProfileId)) {
+        return map[owner.room.envProfileId]
+      }
+      return undefined
+    },
+  }
+  services.runtimeEnv = runtimeEnv
+
   const serializedRoster = Object.freeze({
     ...roster,
     createBot: (input, opts) => serialize(() => roster.createBot(input, opts)),
@@ -888,11 +1125,116 @@ async function mountRuntime(ctx, domain, options = {}) {
     reorderSections: ids => serialize(() => roster.reorderSections(ids)),
     setFlags: (botId, input) => serialize(() => roster.setFlags(botId, input)),
   })
+
+  const teamBlueprint = createTeamBlueprintService({
+    ctx,
+    getState: () => state,
+    commitState: commitDirect,
+    withStateLock: serialize,
+    roster: serializedRoster,
+    groups,
+    extraFolders,
+    runtimeConfig,
+    runtimeEnv,
+    workspaceSkills,
+    scheduler,
+    deliverMessage: ({ sessionId, requestId, text, source }) => source
+      ? deliverPrompt(ctx, { sessionId, requestId, text, mode: 'queue', source, flush: true })
+      : deliver(ctx, { sessionId, requestId, text, recover: false, timeoutMs: null }),
+    getTeamDir,
+    getDataRoots,
+    warn: (msg, err) => ctx.logger?.warn?.(msg, err),
+  })
+  services.teamBlueprint = teamBlueprint
+
+  const workspaceSearch = Object.freeze({
+    async search(params = {}, { actorBot, room, signal } = {}) {
+      const isPrivateActor = actorBot?.private === true
+      const excludeBotId = isPrivateActor ? actorBot.id : undefined
+      const containWithinRoot = isPrivateActor
+        ? (actorBot.workDir ? await realBeyond(actorBot.workDir) : undefined)
+        : undefined
+      if (isPrivateActor && !containWithinRoot) {
+        throw new BotError('forbidden', 'Private Bot has no dedicated working directory to search.')
+      }
+      let rootPath = typeof params.path === 'string' && params.path.trim()
+        ? params.path.trim()
+        : (typeof params.rootPath === 'string' && params.rootPath.trim() ? params.rootPath.trim() : '')
+      if (!actorBot && (params.botId || params.roomId)) {
+        if (params.botId) {
+          if (!Object.hasOwn(state.bots ?? {}, params.botId)) {
+            throw new BotError('not-found', `Bot "${params.botId}" not found.`)
+          }
+          const targetBot = state.bots[params.botId]
+          if (targetBot?.private === true) {
+            throw new BotError('forbidden', 'Access to private Bot directory refused.')
+          }
+          if (!rootPath) {
+            rootPath = targetBot?.workDir
+              ?? (targetBot?.workspaceId ? workspaceDirectoryOf(ctx, targetBot.workspaceId) : undefined)
+              ?? getTeamDir()
+          }
+        } else if (params.roomId) {
+          if (!Object.hasOwn(state.rooms ?? {}, params.roomId)) {
+            throw new BotError('not-found', `Group "${params.roomId}" not found.`)
+          }
+          const targetRoom = state.rooms[params.roomId]
+          if (!rootPath) {
+            rootPath = targetRoom?.workDir ?? getTeamDir()
+          }
+        }
+      }
+      if (!rootPath && actorBot) {
+        rootPath = isPrivateActor
+          ? containWithinRoot
+          : (actorBot.workDir
+            ?? (actorBot.workspaceId ? workspaceDirectoryOf(ctx, actorBot.workspaceId) : undefined)
+            ?? room?.workDir
+            ?? getTeamDir())
+      }
+      if (!rootPath) {
+        throw new BotError('invalid', 'path is required to search workspace files.')
+      }
+      return searchWorkspace(
+        { ...params, rootPath },
+        {
+          dataRoots: getDataRoots(),
+          teamDir: getTeamDir(),
+          bots: structuredClone(state.bots),
+          privateArchives: structuredClone(state.privateArchives ?? []),
+          excludeBotId,
+          containWithinRoot,
+          resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
+          signal,
+        },
+      )
+    },
+  })
+  services.workspaceSearch = workspaceSearch
+
+  const { handleHttpRequest } = createRuntimeHttpHandler({
+    snapshot,
+    run: actions.run,
+    getRoomRelay: () => roomRelay,
+    services,
+  })
+
+  const prompts = mountBotPrompts(ctx, {
+    ownerOf: sessionId => owned.get(sessionId),
+    isMain: botId => roster.isMain(botId),
+    extraDirsOfSession: extraFolders.extraDirsOfSession,
+    botOf: botId => state.bots?.[botId],
+    effectiveEnvProfileOf: sid => runtimeEnv.effectiveProfileOf(sid),
+  })
   const teamTools = mountBotTeamTools(ctx, {
     getState: () => state,
     ownerOf: sessionId => owned.get(sessionId),
     roster: serializedRoster,
     runtimeConfig,
+    runtimeEnv,
+    teamBlueprint,
+    workspaceSearch,
+    scheduler,
     extraFolders,
     getTeamDir,
     getDataRoots,
@@ -905,6 +1247,24 @@ async function mountRuntime(ctx, domain, options = {}) {
     useGlobalPrompts: prompts.globalRegistered,
     extraFolders,
     botOf: botId => state.bots?.[botId],
+    getState: () => state,
+    getTeamDir,
+    getDataRoots,
+    resolveWorkspacePath: id => workspaceDirectoryOf(ctx, id),
+  })
+  const offBotSkillUpdate = roster.onBotUpdate((nextBot, prevBot) => {
+    const prevSkills = JSON.stringify(prevBot?.skillDirs ?? [])
+    const nextSkills = JSON.stringify(nextBot?.skillDirs ?? [])
+    const prevExtras = JSON.stringify(prevBot?.extraDirs ?? [])
+    const nextExtras = JSON.stringify(nextBot?.extraDirs ?? [])
+    const privacyChanged = prevBot?.private !== nextBot?.private
+    const dirChanged = prevBot?.workDir !== nextBot?.workDir || prevExtras !== nextExtras
+    if (privacyChanged || (dirChanged && (nextBot?.private === true || prevBot?.private === true))) {
+      // Privacy or private-folder boundary changes can invalidate overlapping caches across other Bots.
+      scopes.invalidateSkills?.()
+    } else if (prevSkills !== nextSkills || prevBot?.workDir !== nextBot?.workDir) {
+      scopes.invalidateSkills?.({ botId: nextBot.id })
+    }
   })
 
   // D2 Cold Crash Recovery on startup (writer window only).
@@ -951,6 +1311,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     close() {
       if (disposal) return disposal
       closing = true
+      localAgents?.dispose?.()
       if (toolNotifyTimer !== undefined) {
         clearTimeout(toolNotifyTimer)
         toolNotifyTimer = undefined
@@ -962,6 +1323,7 @@ async function mountRuntime(ctx, domain, options = {}) {
         snapshotRuntime.dispose()
         offWorkSettled()
         offToolResultNorm?.()
+        offBotSkillUpdate?.()
         scopes.close()
         teamTools.close()
         memory.close()

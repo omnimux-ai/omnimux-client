@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { registerHubEventStream } from '../events/stream.js'
 import { mountWebSocketHmr } from '../hmr/host.js'
-import { registerDirectMediaAssetRoutes, registerDirectMediaRoutes } from '../media/direct-http.js'
+import { createScopedDirectMediaResolver, registerDirectMediaAssetRoutes, registerDirectMediaRoutes } from '../media/direct-http.js'
 import { executeOmnimuxImage } from '../media/image.js'
 import { executeOmnimuxVideo } from '../media/video.js'
 import { registerSessionFailureRoutes } from '../session/failure-http.js'
@@ -11,6 +11,7 @@ import { readScenarioSettings } from '../settings/runtime-mode.js'
 import { registerCreativeBriefRoutes } from '../tools/creative-brief-http.js'
 import { registerWorkbenchHttpRoutes } from '../workbench/http-routes.js'
 import { registerInteractiveConfirmRoutes } from '../tools/interactive-confirm-http.js'
+import { registerAssetTrashRoutes } from '../trash/http-routes.js'
 import { registerBotRoutes } from './bot-http.js'
 import { mountHubHttp } from './http.js'
 import { hubHomeDir } from './paths.js'
@@ -63,8 +64,10 @@ export function mountHostInjectedRoutes(ctx, deps) {
     mailbox,
     creativeBrief,
     interactiveConfirm,
+    assetTrash,
     httpDeps,
     ffmpegResolver,
+    mediaResolver,
     sessionModelPreference,
     sessionFailureTracker,
     sessionRewind,
@@ -119,6 +122,12 @@ export function mountHostInjectedRoutes(ctx, deps) {
         getConnection: () => ctx.get?.('connection'),
       }), 'omnimux: interactive confirm HTTP')
     }
+    if (assetTrash) {
+      httpCtx.effect(() => registerAssetTrashRoutes(server, {
+        assetTrash,
+        getConnection: () => ctx.get?.('connection'),
+      }), 'omnimux: asset trash HTTP')
+    }
 
     if (sessionFailureTracker) {
       httpCtx.effect(() => registerSessionFailureRoutes(server, {
@@ -138,11 +147,15 @@ export function mountHostInjectedRoutes(ctx, deps) {
       readScenarioSettings(ctx.get?.('settings')),
       { referenceStorage: readReferenceStorageConfig() },
     )
+    const directMediaResolver = createScopedDirectMediaResolver(
+      () => mediaResolver ?? ctx.get?.('mediaResolver'),
+    )
     httpCtx.effect(() => registerDirectMediaRoutes(server, {
       executeImage: (req) => executeOmnimuxImage({
         ...req,
         media: hub.media,
         store,
+        mediaResolver: directMediaResolver,
         credentials: httpDeps.getCredentials?.() ?? ctx.get?.('credentials'),
         resolveOfficialApiKey: httpDeps.resolveOfficialApiKey,
         runtimeSettings: readRuntimeSettings(),
@@ -151,6 +164,7 @@ export function mountHostInjectedRoutes(ctx, deps) {
         ...req,
         media: hub.media,
         store,
+        mediaResolver: directMediaResolver,
         credentials: httpDeps.getCredentials?.() ?? ctx.get?.('credentials'),
         resolveOfficialApiKey: httpDeps.resolveOfficialApiKey,
         ffmpegResolver,

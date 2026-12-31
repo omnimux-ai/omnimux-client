@@ -50,6 +50,15 @@ import {
 import { resolveExecutionPlan } from '../plugins/omnimux/src/media/execution-plan.js';
 import { DEFAULT_TEXT } from '../plugins/omnimux/src/text/catalog.js';
 import { resolveTextToolModelIds } from '../plugins/omnimux/src/text/mount.js';
+import {
+  CORE_CURATED_MEDIA_PARAMS,
+  KNOWN_DEFERRED_ADVANCED_PARAMS,
+  getAspectRatioCssBox,
+} from '../packages/client-shared/src/model-contracts.js';
+import { projectMediaParameterDomains } from '../packages/generation-capabilities/src/index.js';
+import { estimateChannelMediaCost } from '../packages/client-shared/src/model-contracts.js';
+import { resolveEffectiveImageParams } from '../plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/imageParams/imageParamAdapter.ts';
+import { resolveEffectiveVideoParams } from '../plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/videoParams/videoParamAdapter.ts';
 
 /** The canvas channel module: it may format and classify, never re-declare a line or a price. */
 export const CANVAS_CHANNEL_MODULE = 'plugins/omnimux-workflow/src/shared/validation/channelGroups.ts';
@@ -191,6 +200,225 @@ export function formatCrossPluginImpactNotice(changedFiles) {
     '│       -> Verify end-to-end canvas submission (resolveCanvasSubmission)       │',
     '└─────────────────────────────────────────────────────────────────────────────┘',
   ].join('\n');
+}
+
+/** Check all image/video parameter keys against curated & deferred registries and verify dual-surface parity. */
+export function verifyMediaParameterClassificationAndParity({ hubCatalog, directSubmitSource, issues }) {
+  const issue = (code, message, modelId) => issues.push({
+    level: 'error',
+    code: `cross_plugin_${code}`,
+    message,
+    ...(modelId ? { modelId } : {}),
+  });
+
+  let classifiedKeysChecked = 0;
+  let dualSurfaceParityChecked = 0;
+
+  const allowedByKind = {
+    image: new Set([...CORE_CURATED_MEDIA_PARAMS.image, ...KNOWN_DEFERRED_ADVANCED_PARAMS.image]),
+    video: new Set([...CORE_CURATED_MEDIA_PARAMS.video, ...KNOWN_DEFERRED_ADVANCED_PARAMS.video]),
+  };
+
+  const inspectKeys = (modelId, kind, sourceLabel, parameters) => {
+    if (!parameters || typeof parameters !== 'object') return;
+    const allowed = allowedByKind[kind];
+    for (const key of Object.keys(parameters)) {
+      classifiedKeysChecked++;
+      if (!allowed.has(key)) {
+        issue(
+          'unclassified_media_parameter',
+          `Unclassified ${kind} parameter "${key}" declared on "${modelId}" (${sourceLabel}). ` +
+          `Either promote "${key}" to CORE_CURATED_MEDIA_PARAMS.${kind} (wiring Canvas, Media Viewer, and direct-submit.js) ` +
+          `or explicitly register it in KNOWN_DEFERRED_ADVANCED_PARAMS.${kind}.`,
+          modelId,
+        );
+      }
+    }
+  };
+
+  const checkCatalog = (catalog, label) => {
+    for (const kind of ['image', 'video']) {
+      for (const row of catalog?.[kind] ?? []) {
+        inspectKeys(row.id, kind, `${label}:${kind}.parameters`, row.parameters);
+        for (const op of row.operations ?? []) {
+          inspectKeys(row.id, kind, `${label}:${kind}.operations.${op.id}.parameters`, op.parameters);
+        }
+        for (const group of row.channelGroups ?? []) {
+          for (const op of group.effectiveOperations ?? []) {
+            inspectKeys(row.id, kind, `${label}:${kind}.channelGroups.${group.id}.effectiveOperations.${op.id}.parameters`, op.parameters);
+          }
+        }
+      }
+    }
+  };
+
+  if (hubCatalog) {
+    checkCatalog(hubCatalog, 'hub');
+  }
+
+  // Verify direct-submit.js forwards every curated parameter for image and video.
+  if (typeof directSubmitSource === 'string') {
+    const fieldPatterns = {
+      aspectRatio: /aspectRatio\s*:\s*params\??\.aspectRatio/,
+      resolution: /resolution\s*:\s*params\??\.resolution/,
+      quality: /quality\s*:\s*params\??\.quality/,
+      background: /background\s*:\s*params\??\.background/,
+      outputFormat: /outputFormat\s*:\s*params\??\.outputFormat/,
+      duration: /duration\s*:\s*params\??\.duration/,
+      sound: /sound\s*:\s*params\??\.hasSound/,
+    };
+    const allCurated = [...new Set([...CORE_CURATED_MEDIA_PARAMS.image, ...CORE_CURATED_MEDIA_PARAMS.video])];
+    for (const paramKey of allCurated) {
+      const pattern = fieldPatterns[paramKey];
+      const ok = pattern ? pattern.test(directSubmitSource) : directSubmitSource.includes(paramKey);
+      if (!ok) {
+        issue(
+          'direct_submit_missing_param',
+          `omnimux-viewer direct-submit.js must forward curated parameter "${paramKey}".`,
+        );
+      }
+    }
+  }
+
+  // Dual-surface synthetic parity probe (Canvas adapter vs shared projection kernel used by Media Viewer).
+  const syntheticImageModel = {
+    id: 'parity-image-1',
+    label: 'Parity Image',
+    parameters: {
+      aspectRatio: { options: [{ value: '2:3', label: '2:3' }, { value: '3:2', label: '3:2' }, { value: 'adaptive', label: '自适应' }], defaultValue: 'adaptive' },
+      resolution: { options: [{ value: '1K', label: '1K' }, { value: '2K', label: '2K' }, { value: '4K', label: '4K' }], defaultValue: '2K', caseInsensitive: true },
+      quality: { options: [{ value: 'low', label: 'low' }, { value: 'medium', label: 'medium' }, { value: 'high', label: 'high' }], defaultValue: 'medium' },
+      background: { options: [{ value: 'opaque', label: 'opaque' }, { value: 'transparent', label: 'transparent' }], defaultValue: 'opaque' },
+      outputFormat: { options: [{ value: 'png', label: 'png' }, { value: 'webp', label: 'webp' }], defaultValue: 'png' },
+    },
+    operations: [{ id: 'text_to_image', label: '文生图', listed: true, output: { type: 'image' }, inputs: [] }],
+    channelGroups: [
+      {
+        id: 'standard',
+        label: '标准版',
+        default: true,
+        enabled: true,
+        constraints: { parameters: { resolution: { fixed: '1K' }, quality: { supported: false } } },
+        pricing: {
+          quoteKind: 'tiered',
+          tiers: [
+            { when: { resolution: '1K' }, unitUsd: 0.02, points: 0.2 },
+            { when: { resolution: '4K' }, unitUsd: 0.12, points: 1.2 },
+          ],
+        },
+      },
+      {
+        id: 'pro',
+        label: '专业版',
+        enabled: true,
+        pricing: {
+          quoteKind: 'tiered',
+          tiers: [
+            { when: { resolution: '1K', quality: 'low' }, unitUsd: 0.02, points: 0.2 },
+            { when: { resolution: '4K', quality: 'high' }, unitUsd: 0.2, points: 2 },
+          ],
+        },
+      },
+    ],
+  };
+
+  const imgCatalog = { models: [syntheticImageModel], image: [syntheticImageModel], video: [], text: [], audio: [] };
+  const canvasImgStd = resolveEffectiveImageParams({
+    params: { model: 'parity-image-1', routing: { allowedGroups: ['standard'] } },
+    schema: syntheticImageModel.parameters,
+    modelItem: syntheticImageModel,
+    catalog: imgCatalog,
+  });
+  const viewerImgStd = projectMediaParameterDomains({
+    kind: 'image',
+    model: { raw: syntheticImageModel },
+    channel: syntheticImageModel.channelGroups[0],
+  });
+  dualSurfaceParityChecked++;
+  if (
+    canvasImgStd.resolution !== viewerImgStd.resolution.defaultValue
+    || viewerImgStd.resolution.readOnly !== true
+    || canvasImgStd.quality !== undefined
+    || viewerImgStd.quality.options.length !== 0
+    || canvasImgStd.aspectRatio !== viewerImgStd.aspectRatio.defaultValue
+  ) {
+    issue('dual_surface_image_parity_mismatch', 'Canvas and Media Viewer diverged on constrained image parameter projection.', 'parity-image-1');
+  }
+
+  for (const ratio of ['2:3', '3:2', 'adaptive']) {
+    const box = getAspectRatioCssBox(ratio, 20);
+    if (box.width < 6 || box.height < 6) {
+      issue('aspect_ratio_box_collapsed', `Aspect ratio "${ratio}" produced collapsed box ${JSON.stringify(box)}.`, 'parity-image-1');
+    }
+  }
+
+  const proLow = estimateChannelMediaCost({ pricing: syntheticImageModel.channelGroups[1].pricing, kind: 'image', count: 1, dimensions: { resolution: '1K', quality: 'low' } });
+  const proHigh = estimateChannelMediaCost({ pricing: syntheticImageModel.channelGroups[1].pricing, kind: 'image', count: 2, dimensions: { resolution: '4K', quality: 'high' } });
+  if (proLow?.points !== 0.2 || proHigh?.points !== 4) {
+    issue('tiered_cost_estimate_mismatch', `Tiered image cost estimate failed parity: low=${JSON.stringify(proLow)}, high=${JSON.stringify(proHigh)}.`, 'parity-image-1');
+  }
+
+  const syntheticVideoModel = {
+    id: 'parity-video-1',
+    label: 'Parity Video',
+    effectiveVideoVersion: '2026-12',
+    parameters: {},
+    operations: [{ id: 'text_to_video', label: '文生视频', listed: true, output: { type: 'video' }, inputs: [] }],
+    channelGroups: [
+      {
+        id: 'fixed-silent',
+        label: '固定无声线',
+        default: true,
+        enabled: true,
+        effectiveVersion: '2026-12',
+        effectiveOperations: [
+          {
+            id: 'text_to_video',
+            label: '文生视频',
+            listed: true,
+            output: { type: 'video' },
+            inputs: [],
+            parameters: {
+              aspectRatio: { options: [{ value: '2:3', label: '2:3' }, { value: 'adaptive', label: '自适应' }], defaultValue: 'adaptive' },
+              resolution: { options: [{ value: '720p', label: '720p' }], defaultValue: '720p' },
+              duration: { range: { min: 4, max: 12, step: 1 }, defaultValue: 4 },
+            },
+          },
+        ],
+        pricing: { quoteKind: 'linear', quoteUnit: 'second', billingMode: 'per_second', effectiveUnitPriceUsd: 0.08, pointsEstimate: 4 },
+      },
+    ],
+  };
+  const vidCatalog = { models: [syntheticVideoModel], video: [syntheticVideoModel], image: [], text: [], audio: [] };
+  const canvasVid = resolveEffectiveVideoParams({
+    params: { model: 'parity-video-1', operation: 'text_to_video', routing: { channelGroupId: 'fixed-silent', allowedGroups: ['fixed-silent'] } },
+    schema: syntheticVideoModel.parameters,
+    modelItem: syntheticVideoModel,
+    catalog: vidCatalog,
+    effectiveVideoGroup: syntheticVideoModel.channelGroups[0],
+  });
+  const viewerVid = projectMediaParameterDomains({
+    kind: 'video',
+    model: { raw: syntheticVideoModel },
+    channel: syntheticVideoModel.channelGroups[0],
+    operationId: 'text_to_video',
+  });
+  dualSurfaceParityChecked++;
+  if (
+    canvasVid.resolution !== viewerVid.resolution.defaultValue
+    || viewerVid.resolution.readOnly !== true
+    || canvasVid.hasSoundSupport !== viewerVid.sound.supported
+    || viewerVid.sound.supported !== false
+    || canvasVid.aspectRatio !== viewerVid.aspectRatio.defaultValue
+  ) {
+    issue('dual_surface_video_parity_mismatch', 'Canvas and Media Viewer diverged on grouped video parameter projection.', 'parity-video-1');
+  }
+  const vidCost = estimateChannelMediaCost({ pricing: syntheticVideoModel.channelGroups[0].pricing, kind: 'video', duration: 10 });
+  if (vidCost?.points !== 8) {
+    issue('per_second_cost_estimate_mismatch', `Per-second video cost estimate failed parity: ${JSON.stringify(vidCost)}.`, 'parity-video-1');
+  }
+
+  return { classifiedKeysChecked, dualSurfaceParityChecked };
 }
 
 /**
@@ -724,11 +952,43 @@ export function verifyCrossPluginModelAlignment(options = {}) {
     }
   }
 
-  // 6. Diff-Aware Notice
+  // 6. Media Parameter Classification & Dual-Surface Parity Check
+  let classifiedKeysChecked = 0;
+  let dualSurfaceParityChecked = 0;
+  try {
+    const activeHubCatalog = options.hubCatalog ?? buildModelCatalog({
+      env: {},
+      snapshot: options.snapshot ?? resolveReadOnlySnapshot().snapshot,
+    });
+    const directSubmitPath = join(root, 'plugins/omnimux-viewer/src/media-viewer/direct-submit.js');
+    const directSubmitSource = options.directSubmitSource ?? (existsSync(directSubmitPath) ? readFileSync(directSubmitPath, 'utf8') : undefined);
+    const paramCheck = verifyMediaParameterClassificationAndParity({
+      hubCatalog: activeHubCatalog,
+      directSubmitSource,
+      issues,
+    });
+    classifiedKeysChecked = paramCheck.classifiedKeysChecked;
+    dualSurfaceParityChecked = paramCheck.dualSurfaceParityChecked;
+  } catch (err) {
+    issue('media_param_parity_check_failed', err.message);
+  }
+
+  // 7. Diff-Aware Notice
   const changedFiles = options.changedFiles ?? detectGitModelChanges();
   const notice = changedFiles.length > 0 ? formatCrossPluginImpactNotice(changedFiles) : null;
 
-  return finish(issues, notice, { whitelistModelsChecked, defaultModelsChecked, sttDefaultsChecked, aspectRatiosChecked, channelGroupsChecked, capabilityModelsChecked, templateModelsChecked, dynamicDefaultsChecked });
+  return finish(issues, notice, {
+    whitelistModelsChecked,
+    defaultModelsChecked,
+    sttDefaultsChecked,
+    aspectRatiosChecked,
+    channelGroupsChecked,
+    capabilityModelsChecked,
+    templateModelsChecked,
+    dynamicDefaultsChecked,
+    classifiedKeysChecked,
+    dualSurfaceParityChecked,
+  });
 }
 
 function finish(issues, notice, alignment) {

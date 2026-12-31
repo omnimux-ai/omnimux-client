@@ -154,6 +154,15 @@ export interface FormatPriceLabelOptions {
   readonly emptyLabel?: string;
 }
 
+export interface ChannelGroupDisplayLabelContext {
+  readonly modelId?: string | null;
+  readonly modelName?: string | null;
+}
+
+export declare function formatChannelGroupDisplayLabel(
+  label?: string | null,
+  modelContext?: ChannelGroupDisplayLabelContext,
+): string;
 export declare function formatOptionLabel(name: string, value: unknown): string;
 export declare function formatPriceChip(rate?: number | null): string;
 export declare function formatPriceLabel(
@@ -162,3 +171,76 @@ export declare function formatPriceLabel(
 ): string;
 export declare function formatBillingLabel(billingMode?: string | null): string;
 export declare function formatPointsLabel(pointsEstimate?: number | null): string;
+
+export declare const CORE_CURATED_MEDIA_PARAMS: Readonly<{
+  readonly image: readonly string[];
+  readonly video: readonly string[];
+}>;
+export declare const KNOWN_DEFERRED_ADVANCED_PARAMS: Readonly<{
+  readonly image: readonly string[];
+  readonly video: readonly string[];
+}>;
+export declare const IMAGE_QUALITY_POPOVER_LABELS: Readonly<Record<string, string>>;
+export declare const IMAGE_QUALITY_SUMMARY_LABELS: Readonly<Record<string, string>>;
+export declare const IMAGE_BACKGROUND_LABELS: Readonly<Record<string, string>>;
+export declare function formatImageQualityLabel(
+  value: string,
+  rawLabel?: string,
+  mode?: 'popover' | 'summary',
+): string;
+export declare function formatImageBackgroundLabel(value: string, rawLabel?: string): string;
+export declare function formatOutputFormatLabel(value: unknown): string;
+
+export interface SharedAspectRatioGeometry {
+  readonly ratio: string;
+  readonly label: string;
+  readonly width: number;
+  readonly height: number;
+  readonly rectWidth: number;
+  readonly rectHeight: number;
+  readonly x: number;
+  readonly y: number;
+  readonly rx: number;
+  readonly ry: number;
+  readonly strokeWidth: number;
+  readonly strokeDasharray?: string;
+  readonly isDashed: boolean;
+  readonly viewBox: string;
+}
+
+export declare const DEFAULT_ASPECT_RATIO_GEOMETRY: SharedAspectRatioGeometry;
+export declare const ASPECT_RATIO_GEOMETRIES: Readonly<Record<string, SharedAspectRatioGeometry>>;
+export declare const SUPPORTED_ASPECT_RATIOS: readonly string[];
+export declare function getAspectRatioGeometry(ratio: string): SharedAspectRatioGeometry;
+export declare function getAspectRatioCssBox(
+  ratio: string,
+  boxSize?: number,
+): { width: number; height: number; isDashed: boolean };
+
+export declare const USD_TO_POINTS_RATE: number;
+export declare const POINTS_REFERENCE_SECONDS: number;
+export interface EstimatedMediaCost {
+  readonly mode: 'exact' | 'range' | 'rate' | 'note';
+  readonly points?: number;
+  readonly min?: number;
+  readonly max?: number;
+  readonly text: string;
+  readonly suffix?: string;
+}
+export declare function formatEstimatedPoints(points: number): string;
+export declare function estimateChannelMediaCost(input?: {
+  readonly pricing?: FormatPriceLabelPricing & {
+    readonly quoteKind?: QuoteKind;
+    readonly quoteUnit?: string;
+    readonly billingMode?: string;
+    readonly effectiveUnitPriceUsd?: number | null;
+    readonly tiers?: readonly GenerationErrorPricingTier[];
+  } | null;
+  readonly points?: number | null;
+  readonly kind?: 'image' | 'video';
+  readonly count?: number | string | null;
+  readonly duration?: number | string | null;
+  readonly dimensions?: Readonly<Record<string, unknown>>;
+}): EstimatedMediaCost | null;
+
+export declare function formatCompactVideoDuration(durationSec?: number | null): string | null;

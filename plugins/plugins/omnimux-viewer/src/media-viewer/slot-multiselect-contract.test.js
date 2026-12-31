@@ -49,9 +49,10 @@ before(async () => {
       {
         name: 'same-react',
         setup(builder) {
-          builder.onResolve({ filter: /^react$/ }, () => ({ path: require.resolve('react'), external: true }));
+          builder.onResolve({ filter: /^react(?:\/jsx-runtime)?$/ }, (args) => ({ path: require.resolve(args.path), external: true }));
+          builder.onResolve({ filter: /^react-dom(?:\/|$)/ }, (args) => ({ path: require.resolve(args.path), external: true }));
           builder.onResolve({ filter: /^dsh-ui-kit$/ }, () => ({ path: 'dsh-ui-kit', namespace: 'ui-stub' }));
-          builder.onLoad({ filter: /.*/, namespace: 'ui-stub' }, () => ({ contents: 'export const ConfirmModal = () => null; export const GenWaveCard = () => null; export const Button = () => null; export const CopyButton = () => null; export const Tabs = () => null; export const EmptyState = () => null; export const IconButton = () => null; export const IconCloseOutline16 = () => null; export const IconDownloadOutline16 = () => null; export const IconRightUpOutline14 = () => null; export const SearchField = () => null;', loader: 'js' }));
+          builder.onLoad({ filter: /.*/, namespace: 'ui-stub' }, () => ({ contents: 'export const ConfirmModal = () => null; export const GenWaveCard = () => null; export const Button = () => null; export const CopyButton = () => null; export const Tabs = () => null; export const EmptyState = () => null; export const IconButton = () => null; export const IconCloseOutline16 = () => null; export const IconDownloadOutline16 = () => null; export const IconRightUpOutline14 = () => null; export const IconChevronLeftOutline14 = () => null; export const SearchField = () => null; export const DropdownSelect = () => null;', loader: 'js' }));
         },
       },
     ],
@@ -458,9 +459,9 @@ describe('视频模式模型契约、视频缩略图与桌面多选导入 (#476)
       assert.equal(cardSrcs.length, 3);
       assert.ok(cardSrcs.every((src) => src.startsWith('/omnimux-workflow/api/local-file?path=')));
 
-      const textarea = document.querySelector('textarea');
+      const textarea = document.querySelector('.omx-mv-prompt-textarea');
       await act(async () => {
-        Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set.call(textarea, '生成动作衔接镜头');
+        textarea.textContent = '生成动作衔接镜头';
         textarea.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
       });
       await act(async () => document.querySelector('.omx-send-cta-btn')?.click());
@@ -623,9 +624,9 @@ describe('视频模式模型契约、视频缩略图与桌面多选导入 (#476)
       await uploadLocalFiles([bigDesktopFile]);
       assert.equal(document.querySelector('.omx-slot-card img')?.getAttribute('src'), '/omnimux-workflow/api/local-file?path=%2Fsynthetic%2Fdesktop%2Fhero-8mb.png');
 
-      const textarea = document.querySelector('textarea');
+      const textarea = document.querySelector('.omx-mv-prompt-textarea');
       await act(async () => {
-        Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set.call(textarea, '生成海报');
+        textarea.textContent = '生成海报';
         textarea.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
       });
       await act(async () => document.querySelector('.omx-send-cta-btn')?.click());

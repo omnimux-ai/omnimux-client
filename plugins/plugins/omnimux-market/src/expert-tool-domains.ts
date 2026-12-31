@@ -73,6 +73,7 @@ export const MANAGED_DOMAIN_RULES: Readonly<Record<ExpertToolDomain, ManagedDoma
       'products_search',
       'products_get',
       'products_read_media',
+      'products_import_from_link',
       'products_create',
       'products_update',
       'products_delete',
@@ -88,6 +89,8 @@ export const MANAGED_DOMAIN_RULES: Readonly<Record<ExpertToolDomain, ManagedDoma
       'assets_update',
       'assets_delete',
       'assets_upload',
+      'assets_manage_categories',
+      'assets_quick_prompts',
     ]),
   }),
   inspiration: Object.freeze({
@@ -112,6 +115,7 @@ export const MANAGED_DOMAIN_RULES: Readonly<Record<ExpertToolDomain, ManagedDoma
       'workflow_node_update',
       'workflow_node_remove',
       'workflow_director',
+      'workflow_templates',
       'canvas_write_table_node',
       'canvas_get_table_node',
     ]),
@@ -179,6 +183,7 @@ export const MANAGED_DOMAIN_RULES: Readonly<Record<ExpertToolDomain, ManagedDoma
     exact: Object.freeze([
       'analytics_query_metrics',
       'analytics_get_summary',
+      'analytics_get_local_funnel',
     ]),
   }),
   browser: Object.freeze({

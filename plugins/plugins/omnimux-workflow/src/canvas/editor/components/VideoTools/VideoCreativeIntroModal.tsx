@@ -518,7 +518,7 @@ export const VideoCreativeIntroModal: React.FC<VideoCreativeIntroModalProps> = (
                     {formatIntroTimestamp(timeSeconds)}
                   </span>
                 </div>
-                <div className="wf-video-intro-quick-frames">
+                <div className="wf-video-intro-quick-stops">
                   {quickFrameStops.map((stop) => {
                     const targetSec = Number((liveDuration * stop.ratio).toFixed(1));
                     const active = activeQuickFrameId === stop.id;

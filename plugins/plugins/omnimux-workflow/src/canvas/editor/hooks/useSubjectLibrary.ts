@@ -4,12 +4,14 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { createAssetsLibraryClient } from '../../bridge/assetsLibraryClient.ts';
+import type { LibraryCategoryView } from '../../bridge/assetsLibraryMapper.ts';
 import type { SubjectPack } from '../components/assets/types.ts';
 
 const client = createAssetsLibraryClient();
 
 export interface UseSubjectLibraryResult {
   subjects: SubjectPack[];
+  categories: LibraryCategoryView[];
   loading: boolean;
   error: string | null;
   refresh: (filter?: { type?: string; q?: string }) => Promise<void>;
@@ -21,6 +23,7 @@ export interface UseSubjectLibraryResult {
 
 export function useSubjectLibrary(enabled: boolean): UseSubjectLibraryResult {
   const [subjects, setSubjects] = useState<SubjectPack[]>([]);
+  const [categories, setCategories] = useState<LibraryCategoryView[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,6 +39,9 @@ export function useSubjectLibrary(enabled: boolean): UseSubjectLibraryResult {
       }
       setError(null);
       setSubjects(result.subjects);
+      if (Array.isArray(result.categories) && result.categories.length > 0) {
+        setCategories(result.categories);
+      }
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
@@ -62,5 +68,5 @@ export function useSubjectLibrary(enabled: boolean): UseSubjectLibraryResult {
     return result.subject;
   }, []);
 
-  return { subjects, loading, error, refresh, createSubject };
+  return { subjects, categories, loading, error, refresh, createSubject };
 }

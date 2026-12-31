@@ -580,6 +580,7 @@ export function createRecipeBatchService({
   recipeStore,
   getProductsLibrary,
   getMediaResolver,
+  getHubEvents,
   now = () => Date.now(),
   onItemStep,
 }) {
@@ -587,7 +588,37 @@ export function createRecipeBatchService({
   const persistFile = join(paths.dir, RECIPE_BATCHES_FILE)
   const activeWorkers = new Map()
   const canceledIds = new Set()
+  const emittedBatchIds = new Set()
   let disposed = false
+
+  function emitBatchFunnelIfTerminal(batch) {
+    if (typeof getHubEvents !== 'function') return
+    if (!['done', 'partial', 'failed', 'canceled'].includes(batch.status)) return
+    if (emittedBatchIds.has(batch.batchId)) return
+    emittedBatchIds.add(batch.batchId)
+    try {
+      const bus = getHubEvents()
+      if (!bus || typeof bus.emit !== 'function') return
+      const counts = summarizeCounts(batch.items)
+      const firstErrorCode = batch.items.find((item) => item.errorCode)?.errorCode
+      const durationMs = typeof batch.createdAt === 'number' ? Math.max(0, now() - batch.createdAt) : undefined
+      bus.emit({
+        type: 'omnimux:funnel',
+        payload: {
+          event: 'funnel-clip-export',
+          mode: 'recipe_batch',
+          status: batch.status,
+          itemCount: counts.total,
+          succeededCount: counts.done,
+          failedCount: counts.failed,
+          ...(durationMs !== undefined ? { durationMs } : {}),
+          ...(firstErrorCode ? { errorCode: firstErrorCode } : {}),
+        },
+      })
+    } catch (error) {
+      console.debug('[omnimux-clip] recipe batch funnel emit failed:', error instanceof Error ? error.message : String(error))
+    }
+  }
 
   function writeAtomicJson(data) {
     atomicWriteJsonSync(persistFile, data, {
@@ -769,6 +800,7 @@ export function createRecipeBatchService({
       batch.updatedAt = now()
       saveState()
     }
+    emitBatchFunnelIfTerminal(batch)
   }
 
   function startWorker(batchId) {
@@ -885,6 +917,7 @@ export function createRecipeBatchService({
     batch.status = computeBatchStatus(batch.items)
     batch.updatedAt = ts
     saveState()
+    emitBatchFunnelIfTerminal(batch)
     return toPublicBatch(batch)
   }
 
@@ -929,6 +962,7 @@ export function createRecipeBatchService({
       delete item.warnings
     }
     canceledIds.delete(batchId)
+    emittedBatchIds.delete(batchId)
     batch.status = computeBatchStatus(batch.items)
     batch.updatedAt = ts
     saveState()

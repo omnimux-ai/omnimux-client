@@ -64,7 +64,8 @@ describe('fullscreen image preview contracts', () => {
     assert.match(FULLSCREEN_PREVIEW_CSS, /\.omx-fp-overlay\s*\{[^}]*position:\s*fixed;[^}]*z-index:\s*2147482500;/s);
     assert.match(FULLSCREEN_PREVIEW_CSS, /\.omx-fp-overlay\s*\{[^}]*-webkit-app-region:\s*no-drag;/s);
     assert.doesNotMatch(FULLSCREEN_PREVIEW_CSS, /backdrop-filter/);
-    assert.match(FULLSCREEN_PREVIEW_CSS, /\.omx-fp-zoom-menu\s*\{[^}]*background:\s*var\(--dsw-specific-menu/s);
+    assert.doesNotMatch(FULLSCREEN_PREVIEW_CSS, /--dsw-specific-menu|--dsw-menu-surface-fill/);
+    assert.match(FULLSCREEN_PREVIEW_CSS, /\.omx-fp-zoom-menu\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2,\s*var\(--dsw-alias-bg-base\)\)/s);
     assert.match(FULLSCREEN_PREVIEW_CSS, /padding-left:\s*84px;/);
   });
 

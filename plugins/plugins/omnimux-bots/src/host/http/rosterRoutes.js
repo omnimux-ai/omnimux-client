@@ -2,9 +2,26 @@ import { NOT_HANDLED, decodePathParam } from './params.js'
 import { buildBotProfileProjection } from '../bot-readback.js'
 import { BotError } from '../state.js'
 
-export async function handleRosterGet({ cleanSubpath, query, snapshot, services }) {
-  const { runtimeConfig, roster } = services
+export async function handleRosterGet({ cleanSubpath, query, snapshot, signal, services }) {
+  const { runtimeConfig, roster, workspaceSkills, runtimeEnv } = services
   if (cleanSubpath === 'state') return snapshot()
+  if (cleanSubpath === 'env-profiles') {
+    if (!runtimeEnv) throw new BotError('unavailable', 'Runtime environment service is unavailable.')
+    return { envProfiles: runtimeEnv.list() }
+  }
+  const envGetMatch = /^env-profiles\/([^/]+)$/.exec(cleanSubpath)
+  if (envGetMatch) {
+    if (!runtimeEnv) throw new BotError('unavailable', 'Runtime environment service is unavailable.')
+    const profile = runtimeEnv.get(decodePathParam(envGetMatch[1]))
+    if (!profile) throw new BotError('not-found', 'Runtime environment profile not found.')
+    return { envProfile: profile }
+  }
+  if (cleanSubpath === 'skills') {
+    if (!workspaceSkills) throw new BotError('unavailable', 'Workspace skill discovery service is unavailable.')
+    const botId = typeof query?.botId === 'string' && query.botId.trim() ? query.botId.trim() : undefined
+    const roomId = typeof query?.roomId === 'string' && query.roomId.trim() ? query.roomId.trim() : undefined
+    return workspaceSkills.scanForTarget({ botId, roomId, signal })
+  }
   const botGetMatch = /^bots\/([^/]+)$/.exec(cleanSubpath)
   if (botGetMatch) {
     const rawRef = decodePathParam(botGetMatch[1])
@@ -57,7 +74,42 @@ export async function handleRosterGet({ cleanSubpath, query, snapshot, services 
   return NOT_HANDLED
 }
 
-export async function handleRosterWrite({ method, cleanSubpath, body, requestId, signal, run }) {
+export async function handleRosterWrite({ method, cleanSubpath, body, requestId, signal, run, services }) {
+  if (method === 'POST' && cleanSubpath === 'env-profiles') {
+    if (!services?.runtimeEnv) throw new BotError('unavailable', 'Runtime environment service is unavailable.')
+    return { envProfile: await services.runtimeEnv.save(body) }
+  }
+  const envCheckMatch = /^env-profiles\/([^/]+)\/check$/.exec(cleanSubpath)
+  if (envCheckMatch && method === 'POST') {
+    if (!services?.runtimeEnv) throw new BotError('unavailable', 'Runtime environment service is unavailable.')
+    return services.runtimeEnv.check(decodePathParam(envCheckMatch[1]), { signal })
+  }
+  const envDelMatch = /^env-profiles\/([^/]+)$/.exec(cleanSubpath)
+  if (envDelMatch && method === 'DELETE') {
+    if (!services?.runtimeEnv) throw new BotError('unavailable', 'Runtime environment service is unavailable.')
+    if (body?.confirm !== true) {
+      return {
+        ok: false,
+        error: 'confirmation-required',
+        message: 'Deleting an env profile clears its bindings on Bots and groups. Pass confirm: true to proceed.',
+      }
+    }
+    return services.runtimeEnv.delete(decodePathParam(envDelMatch[1]), { confirm: true })
+  }
+  if (method === 'POST' && cleanSubpath === 'skills/scan') {
+    const workspaceSkills = services?.workspaceSkills
+    if (!workspaceSkills) throw new BotError('unavailable', 'Workspace skill discovery service is unavailable.')
+    const targetPath = typeof body?.path === 'string' ? body.path.trim() : ''
+    if (!targetPath) throw new BotError('invalid', 'path is required to scan workspace skills.')
+    const botId = typeof body?.botId === 'string' && body.botId.trim() ? body.botId.trim() : undefined
+    const roomId = typeof body?.roomId === 'string' && body.roomId.trim() ? body.roomId.trim() : undefined
+    return workspaceSkills.scanPath(targetPath, { botId, roomId, signal })
+  }
+  if (method === 'POST' && cleanSubpath === 'workspace/search') {
+    const workspaceSearch = services?.workspaceSearch
+    if (!workspaceSearch) throw new BotError('unavailable', 'Workspace search service is unavailable.')
+    return workspaceSearch.search(body ?? {}, { signal })
+  }
   if (method === 'POST' && cleanSubpath === 'actions') {
     return run(body, signal)
   }

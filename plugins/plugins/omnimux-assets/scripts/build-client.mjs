@@ -7,6 +7,7 @@ import { writePluginHostKitBundle } from '../../../packages/host-kit/scripts/bun
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const outFile = join(root, 'lib', 'client.js')
 const stageOutFile = join(root, 'lib', 'client.stage.js')
+const quickPromptsOutFile = join(root, 'lib', 'client.quick-prompts.js')
 const external = [
   'react',
   'react/jsx-runtime',
@@ -20,7 +21,7 @@ const external = [
   '@deepseek-ai/dsh-client-ui-primitives',
 ]
 
-const [shellRes, stageRes] = await Promise.all([
+const [shellRes, stageRes, quickPromptsRes] = await Promise.all([
   esbuild.build({
     absWorkingDir: root,
     entryPoints: ['src/client/index.js'],
@@ -48,11 +49,25 @@ const [shellRes, stageRes] = await Promise.all([
     logLevel: 'info',
     external,
   }),
+  esbuild.build({
+    absWorkingDir: root,
+    entryPoints: ['src/client/quick-prompts-chunk.js'],
+    bundle: true,
+    minify: true,
+    legalComments: 'none',
+    format: 'cjs',
+    platform: 'browser',
+    jsx: 'automatic',
+    write: false,
+    logLevel: 'info',
+    external,
+  }),
 ])
 
 const shellCode = shellRes.outputFiles[0]?.text
 const stageCode = stageRes.outputFiles[0]?.text
-if (!shellCode || !stageCode) throw new Error('esbuild produced no output')
+const quickPromptsCode = quickPromptsRes.outputFiles[0]?.text
+if (!shellCode || !stageCode || !quickPromptsCode) throw new Error('esbuild produced no output')
 
 const wrapped = `window.__ModuleLoader__.load({
   id: "omnimux-assets",
@@ -79,10 +94,22 @@ ${stageCode}
   }
 });
 `
+const quickPromptsWrapped = `window.__ModuleLoader__.load({
+  id: "omnimux-assets",
+  chunk: "client.quick-prompts.js",
+  factory: (require) => {
+    var module = { exports: {} };
+    var exports = module.exports;
+${quickPromptsCode}
+    return module.exports;
+  }
+});
+`
 
 mkdirSync(dirname(outFile), { recursive: true })
 writeFileSync(outFile, wrapped)
 writeFileSync(stageOutFile, stageWrapped)
+writeFileSync(quickPromptsOutFile, quickPromptsWrapped)
 
 await writePluginHostKitBundle(root, { fallbackEsbuild: esbuild })
-console.log(`wrote ${outFile} (${Buffer.byteLength(wrapped)} bytes) + client.stage.js (${Buffer.byteLength(stageWrapped)} bytes)`)
+console.log(`wrote ${outFile} (${Buffer.byteLength(wrapped)} bytes) + client.stage.js (${Buffer.byteLength(stageWrapped)} bytes) + client.quick-prompts.js (${Buffer.byteLength(quickPromptsWrapped)} bytes)`)

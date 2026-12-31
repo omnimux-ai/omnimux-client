@@ -28,6 +28,7 @@ import type {
   ExecutionSnapshotDto,
   GenerationErrorDetail,
   NodeExecutionApiStatus,
+  NodeLatestExecutionOutcomeDto,
 } from '../../shared/api';
 import { normalizeGenerationErrorDetail } from '../../shared/validation/generationErrorDetail.ts';
 import type { RunSnapshotProof } from '../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';
@@ -52,10 +53,15 @@ import {
   progressClearPatch,
 } from '../editor/components/intermediateFrame.ts';
 import {
-  extractProjectFileRevisionDigest,
-  normalizeSafeRelPath,
-  normalizeSha256,
-} from '../../shared/localMedia.ts';
+  buildExecutionNodeOutputPatch,
+  buildNodeCompletedPatch,
+  buildNodeFailedPatch,
+  buildNodeSkippedPatch,
+  executionIdFromTaskId,
+  type ExecutionNodeOutput,
+} from '../../shared/executionOutcomePatch.ts';
+
+export type { ExecutionNodeOutput };
 
 const TERMINAL_STATUSES = new Set<ExecutionUiStatus>(['completed', 'error', 'cancelled']);
 
@@ -106,69 +112,14 @@ interface SseEventData {
   };
 }
 
-export interface ExecutionNodeOutput {
-  mediaAssets?: Array<{
-    type: 'image' | 'video' | 'audio';
-    url: string;
-    relativePath?: string;
-    relPath?: string;
-    sha256?: string;
-    assetId?: string;
-    mimeType?: string;
-    sizeBytes?: number;
-    durationSec?: number;
-  }>;
-  text?: string;
-  relativePath?: string;
-  relPath?: string;
-  sha256?: string;
-  assetId?: string;
-  simulated?: boolean;
-}
-
 /** Apply transport output to node.data and recompute dependent contracts. */
 export function applyExecutionNodeOutput(
   nodeId: string,
   output: ExecutionNodeOutput,
   basePatch: Record<string, unknown> = {},
 ): void {
-  const patch: Record<string, unknown> = { ...basePatch };
-  patch.simulated = output.simulated === true ? true : undefined;
-  if (typeof output.text === 'string') patch.generatedContent = output.text;
-  const first = output.mediaAssets?.[0];
-  if (output.mediaAssets && output.mediaAssets.length > 0 && first) {
-    patch.mediaAssets = output.mediaAssets;
-    if (first.url) {
-      patch.mediaUrl = first.url;
-      // A new video output must not inherit a poster from the previous output.
-      if (first.type === 'video') {
-        patch.thumbnailUrl = undefined;
-        patch.outputThumbnailUrl = undefined;
-        patch.coverUrl = undefined;
-      }
-    }
-    const relativePath = normalizeSafeRelPath(
-      output.relativePath ?? output.relPath ?? first.relativePath ?? first.relPath,
-    );
-    const sha256 = normalizeSha256(
-      output.sha256 ?? first.sha256 ?? extractProjectFileRevisionDigest(first.url),
-    );
-    const assetId = output.assetId || first.assetId;
-    patch.relativePath = relativePath;
-    patch.relPath = relativePath;
-    patch.sha256 = sha256;
-    patch.assetId = assetId || undefined;
-    patch.realPath = undefined;
-    patch.real_path = undefined;
-    patch.fileMissing = undefined;
-    patch.fileCorrupted = undefined;
-    patch.isOffline = undefined;
-    patch.probeStatus = undefined;
-    if (first.mimeType) patch.mimeType = first.mimeType;
-    if (first.sizeBytes !== undefined) patch.sizeBytes = first.sizeBytes;
-    if (first.durationSec !== undefined) patch.durationSec = first.durationSec;
-  }
-  writeNodeData(nodeId, patch, Boolean(first));
+  const { patch, hasPrimaryAsset } = buildExecutionNodeOutputPatch(output, basePatch);
+  writeNodeData(nodeId, patch, hasPrimaryAsset);
 }
 
 /**
@@ -234,6 +185,7 @@ export function settleInFlightNodes(
   status: 'skipped' | 'error' | 'completed',
   error?: string,
   executionId?: string,
+  excludeNodeIds?: ReadonlySet<string>,
 ): string[] {
   const exec = useExecutionStore.getState();
   const ownedByOtherLiveRun = (nodeId: string): boolean =>
@@ -246,7 +198,9 @@ export function settleInFlightNodes(
 
   const nodeIds = new Set<string>();
   for (const [nodeId, nodeStatus] of Object.entries(exec.nodeStatuses)) {
-    if (IN_FLIGHT_STATUSES.has(nodeStatus) && !ownedByOtherLiveRun(nodeId)) nodeIds.add(nodeId);
+    if (IN_FLIGHT_STATUSES.has(nodeStatus) && !ownedByOtherLiveRun(nodeId) && !excludeNodeIds?.has(nodeId)) {
+      nodeIds.add(nodeId);
+    }
   }
   for (const node of useCanvasStore.getState().nodes) {
     const executionStatus = (node.data as { executionStatus?: NodeExecutionApiStatus }).executionStatus;
@@ -254,6 +208,7 @@ export function settleInFlightNodes(
       executionStatus !== undefined
       && IN_FLIGHT_STATUSES.has(executionStatus)
       && !ownedByOtherLiveRun(node.id)
+      && !excludeNodeIds?.has(node.id)
     ) {
       nodeIds.add(node.id);
     }
@@ -384,6 +339,7 @@ export function dispatchExecutionEvent(
         executionStatus: 'running',
         executionError: undefined,
         executionErrorDetail: undefined,
+        lastExecutionId: executionId,
         // 重跑同一节点时先抹掉上一轮的进度与中间帧，避免旧帧挂在新一轮上。
         ...progressClearPatch(),
       });
@@ -431,13 +387,8 @@ export function dispatchExecutionEvent(
       // Result backfill also marks the workspace dirty and triggers autosave.
       // progressClearPatch 与最终产物同一次写入：中间帧地址在同一 patch 里被清空，
       // 因此最终产物落定后不可能被中间帧覆盖。
-      applyExecutionNodeOutput(data.nodeId, data.output ?? {}, {
-        executionStatus: 'completed',
-        executionError: undefined,
-        executionErrorDetail: undefined,
-        taskId: 'exec-' + executionId,
-        ...progressClearPatch(),
-      });
+      const completed = buildNodeCompletedPatch(executionId, data.output ?? {});
+      writeNodeData(data.nodeId, completed.patch, completed.hasPrimaryAsset);
       break;
     }
     case 'node_error': {
@@ -452,12 +403,10 @@ export function dispatchExecutionEvent(
         progress: { ...progress, running: Math.max(0, progress.running - 1) },
       });
       const errorDetail = normalizeGenerationErrorDetail(data.errorDetail);
-      writeNodeData(data.nodeId, {
-        executionStatus: 'error',
-        executionError: data.error ?? t('error.nodeExecutionFailed'),
-        executionErrorDetail: errorDetail,
-        ...progressClearPatch(),
-      });
+      writeNodeData(
+        data.nodeId,
+        buildNodeFailedPatch(executionId, data.error ?? t('error.nodeExecutionFailed'), { errorDetail }),
+      );
       break;
     }
     case 'node_skipped': {
@@ -554,6 +503,231 @@ export interface ExecutionController {
     /** Single-node submit: start the create request without waiting for the save barrier. */
     immediate?: boolean;
   }) => Promise<NodeSubmissionResult>;
+}
+
+function buildOutcomeFromSnapshot(
+  snapshot: ExecutionSnapshotDto,
+  nodeId: string,
+): NodeLatestExecutionOutcomeDto | null {
+  const nodeState = Object.hasOwn(snapshot.nodeStates ?? {}, nodeId)
+    ? snapshot.nodeStates[nodeId]
+    : undefined;
+  if (!nodeState) {
+    if (snapshot.status === 'error') {
+      return {
+        executionId: snapshot.id,
+        executionStatus: snapshot.status,
+        nodeStatus: 'error',
+        createdAt: snapshot.createdAt,
+        startedAt: snapshot.startedAt,
+        completedAt: snapshot.completedAt,
+        error: snapshot.error,
+        ...(snapshot.errorDetail ? { errorDetail: snapshot.errorDetail } : {}),
+      };
+    }
+    if (snapshot.status === 'cancelled') {
+      return {
+        executionId: snapshot.id,
+        executionStatus: snapshot.status,
+        nodeStatus: 'skipped',
+        createdAt: snapshot.createdAt,
+        startedAt: snapshot.startedAt,
+        completedAt: snapshot.completedAt,
+        error: null,
+      };
+    }
+    return null;
+  }
+  const output = nodeState.status === 'completed' && Object.hasOwn(snapshot.nodeOutputs ?? {}, nodeId)
+    ? (snapshot.nodeOutputs[nodeId] as ExecutionNodeOutput | undefined)
+    : undefined;
+  return {
+    executionId: snapshot.id,
+    executionStatus: snapshot.status,
+    nodeStatus: nodeState.status,
+    createdAt: snapshot.createdAt,
+    startedAt: nodeState.startedAt,
+    completedAt: nodeState.completedAt,
+    error: nodeState.error,
+    ...(nodeState.errorDetail ? { errorDetail: nodeState.errorDetail } : {}),
+    ...(output !== undefined ? { output } : {}),
+  };
+}
+
+function applyResolvedNodeOutcome(
+  nodeId: string,
+  outcome: NodeLatestExecutionOutcomeDto,
+): void {
+  if (outcome.nodeStatus === 'completed') {
+    const completed = buildNodeCompletedPatch(outcome.executionId, outcome.output ?? {});
+    writeNodeData(nodeId, completed.patch, completed.hasPrimaryAsset);
+    return;
+  }
+  if (outcome.nodeStatus === 'error') {
+    const errorDetail = normalizeGenerationErrorDetail(outcome.errorDetail);
+    writeNodeData(
+      nodeId,
+      buildNodeFailedPatch(outcome.executionId, outcome.error ?? t('error.nodeExecutionFailed'), { errorDetail }),
+    );
+    return;
+  }
+  writeNodeData(nodeId, buildNodeSkippedPatch(outcome.executionId));
+}
+
+function collectLiveOwnedNodeIds(): Set<string> {
+  const owned = new Set<string>();
+  for (const run of useExecutionStore.getState().runs) {
+    if (!isLiveExecutionStatus(run.status)) continue;
+    for (const [nodeId, status] of Object.entries(run.nodeStatuses)) {
+      if (IN_FLIGHT_STATUSES.has(status)) owned.add(nodeId);
+    }
+  }
+  return owned;
+}
+
+export type ReloadSnapshotLookup =
+  | { kind: 'found'; snapshot: ExecutionSnapshotDto }
+  | { kind: 'not-found' }
+  | { kind: 'unavailable' };
+
+/**
+ * Reconcile in-flight nodes that are not owned by any live run after a reload
+ * or reopen. Prefers the node's own `lastExecutionId` when present (never
+ * pulling an unrelated older run if that id is gone); only settles an explicit
+ * `lastExecutionId` to `skipped` on a confirmed 404 (`not-found`), preserving
+ * in-flight state on transient lookup failures and for nodes matched to a live
+ * run whose `nodeStates` has not yet listed the node.
+ */
+export async function reconcileReloadNodeOutcomes(opts: {
+  workspaceId: string;
+  nodeOutcomes?: Record<string, NodeLatestExecutionOutcomeDto>;
+  allLiveHydrated: boolean;
+  startInFlight: () => boolean;
+  isCancelled: () => boolean;
+  fetchSnapshot: (executionId: string) => Promise<ReloadSnapshotLookup>;
+  hydrateLiveSnapshot: (snapshot: ExecutionSnapshotDto) => void;
+}): Promise<void> {
+  if (opts.isCancelled() || opts.startInFlight()) return;
+  const liveOwned = collectLiveOwnedNodeIds();
+  const protectedNodeIds = new Set<string>(liveOwned);
+  const candidates = useCanvasStore.getState().nodes.filter((node) => {
+    const data = node.data as { executionStatus?: NodeExecutionApiStatus };
+    return data.executionStatus !== undefined
+      && IN_FLIGHT_STATUSES.has(data.executionStatus)
+      && !liveOwned.has(node.id);
+  });
+
+  if (candidates.length > 0) {
+    const snapshotCache = new Map<string, ReloadSnapshotLookup>();
+    const loadSnapshot = async (executionId: string): Promise<ReloadSnapshotLookup> => {
+      const cached = snapshotCache.get(executionId);
+      if (cached) return cached;
+      let loaded: ReloadSnapshotLookup;
+      try {
+        loaded = await opts.fetchSnapshot(executionId);
+      } catch (error) {
+        console.debug?.('[useExecutionController] reload snapshot fetch failed:', error instanceof Error ? error.message : String(error));
+        loaded = { kind: 'unavailable' };
+      }
+      snapshotCache.set(executionId, loaded);
+      return loaded;
+    };
+
+    for (const node of candidates) {
+      if (opts.isCancelled() || opts.startInFlight()) return;
+      const latestOwned = collectLiveOwnedNodeIds();
+      if (latestOwned.has(node.id)) {
+        protectedNodeIds.add(node.id);
+        continue;
+      }
+      const liveNode = useCanvasStore.getState().nodes.find((c) => c.id === node.id);
+      if (!liveNode) continue;
+      const data = liveNode.data as {
+        executionStatus?: NodeExecutionApiStatus;
+        lastExecutionId?: unknown;
+        taskId?: unknown;
+      };
+      if (data.executionStatus === undefined || !IN_FLIGHT_STATUSES.has(data.executionStatus)) continue;
+
+      const explicitExecId = typeof data.lastExecutionId === 'string' && data.lastExecutionId
+        ? data.lastExecutionId
+        : undefined;
+      const hint = opts.nodeOutcomes && Object.hasOwn(opts.nodeOutcomes, node.id)
+        ? opts.nodeOutcomes[node.id]
+        : undefined;
+
+      if (explicitExecId) {
+        let outcome: NodeLatestExecutionOutcomeDto | null = null;
+        let confirmedNotFound = false;
+        if (hint && hint.executionId === explicitExecId) {
+          outcome = hint;
+        } else {
+          const lookup = await loadSnapshot(explicitExecId);
+          if (opts.isCancelled() || opts.startInFlight()) return;
+          if (lookup.kind === 'unavailable') {
+            // Keep in-flight state on transient errors; never overwrite a live run to skipped.
+            protectedNodeIds.add(node.id);
+            continue;
+          }
+          if (lookup.kind === 'not-found') {
+            confirmedNotFound = true;
+          } else {
+            if (isLiveExecutionStatus(lookup.snapshot.status)) {
+              protectedNodeIds.add(node.id);
+              opts.hydrateLiveSnapshot(lookup.snapshot);
+              continue;
+            }
+            outcome = buildOutcomeFromSnapshot(lookup.snapshot, node.id);
+          }
+        }
+        if (outcome) {
+          if (isLiveExecutionStatus(outcome.executionStatus)) {
+            protectedNodeIds.add(node.id);
+            const lookup = await loadSnapshot(outcome.executionId);
+            if (opts.isCancelled() || opts.startInFlight()) return;
+            if (lookup.kind === 'found') {
+              opts.hydrateLiveSnapshot(lookup.snapshot);
+            }
+            continue;
+          }
+          if (outcome.nodeStatus === 'completed' || outcome.nodeStatus === 'error' || outcome.nodeStatus === 'skipped') {
+            applyResolvedNodeOutcome(node.id, outcome);
+            continue;
+          }
+        }
+        if (confirmedNotFound && opts.allLiveHydrated) {
+          writeNodeData(node.id, buildNodeSkippedPatch(explicitExecId));
+        } else if (!confirmedNotFound) {
+          writeNodeData(node.id, buildNodeSkippedPatch(explicitExecId));
+        } else {
+          protectedNodeIds.add(node.id);
+        }
+        continue;
+      }
+
+      if (hint && executionIdFromTaskId(data.taskId) !== hint.executionId) {
+        if (isLiveExecutionStatus(hint.executionStatus)) {
+          protectedNodeIds.add(node.id);
+          const lookup = await loadSnapshot(hint.executionId);
+          if (opts.isCancelled() || opts.startInFlight()) return;
+          if (lookup.kind === 'found') {
+            opts.hydrateLiveSnapshot(lookup.snapshot);
+          }
+          continue;
+        }
+        if (hint.nodeStatus === 'completed' || hint.nodeStatus === 'error' || hint.nodeStatus === 'skipped') {
+          applyResolvedNodeOutcome(node.id, hint);
+          continue;
+        }
+      }
+    }
+  }
+
+  if (opts.isCancelled() || !opts.allLiveHydrated) return;
+  if (opts.startInFlight()) return;
+  if (shouldConvergeInFlightOnReload(false) || collectLiveOwnedNodeIds().size > 0) {
+    settleInFlightNodes('skipped', undefined, undefined, protectedNodeIds);
+  }
 }
 
 export function useExecutionController(
@@ -683,24 +857,29 @@ export function useExecutionController(
         error: state.error ?? undefined,
         durationMs: hostDurationMs,
       });
-      const patch: Record<string, unknown> = { executionStatus: state.status };
-      if (state.status === 'error' && state.error) {
-        patch.executionError = state.error;
-        patch.executionErrorDetail = normalizeGenerationErrorDetail(state.errorDetail);
-      } else {
-        patch.executionErrorDetail = undefined;
+      if (state.status === 'completed') {
+        const output = (snapshot.nodeOutputs?.[nodeId] ?? {}) as ExecutionNodeOutput;
+        const completed = buildNodeCompletedPatch(snapshot.id, output);
+        writeNodeData(nodeId, completed.patch, completed.hasPrimaryAsset);
+        continue;
       }
-      // 终态快照回填：实时进度与中间帧地址是瞬态数据，快照里本就不含，回填时
-      // 必须清掉——否则重新订阅后终态节点会挂着上一轮的中间帧。
-      if (state.status === 'completed' || state.status === 'error' || state.status === 'skipped') {
-        Object.assign(patch, progressClearPatch());
+      if (state.status === 'error') {
+        const errorDetail = normalizeGenerationErrorDetail(state.errorDetail);
+        writeNodeData(
+          nodeId,
+          buildNodeFailedPatch(snapshot.id, state.error ?? t('error.nodeExecutionFailed'), { errorDetail }),
+        );
+        continue;
       }
-      const output = snapshot.nodeOutputs?.[nodeId] as ExecutionNodeOutput | undefined;
-      if (output) {
-        applyExecutionNodeOutput(nodeId, output, patch);
-      } else {
-        writeNodeData(nodeId, patch);
+      if (state.status === 'skipped') {
+        writeNodeData(nodeId, buildNodeSkippedPatch(snapshot.id));
+        continue;
       }
+      writeNodeData(nodeId, {
+        executionStatus: state.status,
+        executionErrorDetail: undefined,
+        lastExecutionId: snapshot.id,
+      });
     }
   }, []);
 
@@ -777,6 +956,7 @@ export function useExecutionController(
             executionStatus: 'pending',
             executionError: undefined,
             executionErrorDetail: undefined,
+            lastExecutionId: result.body.execution.id,
           });
         }
         subscribe(result.body.execution.id);
@@ -799,49 +979,81 @@ export function useExecutionController(
     [subscribe],
   );
 
-  /** Island reload: restore every execution still live in this workspace. */
+  const resetScope = useCallback(() => {
+    generationRef.current += 1;
+    closeStream();
+    runMetaRef.current.clear();
+    startingRef.current.clear();
+    useExecutionStore.getState().resetExecution();
+  }, [closeStream]);
+
+  /** Island reload: restore every live run and backfill terminal outcomes for orphaned in-flight nodes. */
   useEffect(() => {
     if (!workspaceId) return;
     let cancelled = false;
     const runsAtRestoreStart = new Map(useExecutionStore.getState().runs.map((run) => [run.executionId, run]));
     (async () => {
       try {
-        const list = await listExecutions(workspaceId);
+        const inFlightNodeIds = useCanvasStore.getState().nodes
+          .filter((node) => {
+            const status = (node.data as { executionStatus?: NodeExecutionApiStatus }).executionStatus;
+            return status !== undefined && IN_FLIGHT_STATUSES.has(status);
+          })
+          .map((node) => node.id);
+        const list = await listExecutions(
+          workspaceId,
+          inFlightNodeIds.length > 0 ? { nodeIds: inFlightNodeIds } : undefined,
+        );
         if (cancelled || !list.ok) return;
         const live = (list.body.executions ?? []).filter((row) => isLiveExecutionStatus(row.status));
-        if (live.length === 0) {
-          // No live run for this workspace: the in-flight markers autosaved with
-          // the canvas document belong to a run that ended while this island was
-          // away, and nothing will ever correct them over SSE — converge them
-          // here instead. A start that raced the list call stays untouched; see
-          // `shouldConvergeInFlightOnReload` for the exact condition.
-          if (shouldConvergeInFlightOnReload(startingRef.current.size > 0)) settleInFlightNodes('skipped');
-          return;
+        let allLiveHydrated = true;
+        if (live.length > 0) {
+          // Independent, idempotent GETs: restore them together so the canvas
+          // does not wait one round trip per live run.
+          const snapshots = await Promise.all(live.map(async (row) => ({
+            row,
+            snapshot: await getExecution(workspaceId, row.id),
+          })));
+          if (cancelled) return;
+          // The host lists newest first. Hydrate runs carried across a remount,
+          // but leave runs registered or updated by this mount's stream alone.
+          for (const { row, snapshot } of snapshots) {
+            if (!snapshot.ok || !snapshot.body.execution) {
+              allLiveHydrated = false;
+              continue;
+            }
+            const current = useExecutionStore.getState().runs.find((run) => run.executionId === row.id);
+            if (current !== runsAtRestoreStart.get(row.id)) continue;
+            applySnapshot(snapshot.body.execution);
+            if (isLiveExecutionStatus(snapshot.body.execution.status)) subscribe(row.id);
+          }
         }
-        // Independent, idempotent GETs: restore them together so the canvas
-        // does not wait one round trip per live run.
-        const snapshots = await Promise.all(live.map(async (row) => ({
-          row,
-          snapshot: await getExecution(workspaceId, row.id),
-        })));
-        if (cancelled) return;
-        // The host lists newest first. Hydrate runs carried across a remount,
-        // but leave runs registered or updated by this mount's stream alone.
-        for (const { row, snapshot } of snapshots) {
-          if (!snapshot.ok || !snapshot.body.execution) continue;
-          const current = useExecutionStore.getState().runs.find((run) => run.executionId === row.id);
-          if (current !== runsAtRestoreStart.get(row.id)) continue;
-          applySnapshot(snapshot.body.execution);
-          if (isLiveExecutionStatus(snapshot.body.execution.status)) subscribe(row.id);
-        }
+        await reconcileReloadNodeOutcomes({
+          workspaceId,
+          nodeOutcomes: list.body.nodeOutcomes,
+          allLiveHydrated,
+          startInFlight: () => startingRef.current.size > 0,
+          isCancelled: () => cancelled,
+          fetchSnapshot: async (executionId) => {
+            const res = await getExecution(workspaceId, executionId);
+            if (res.ok && res.body.execution) return { kind: 'found', snapshot: res.body.execution };
+            if (res.status === 404) return { kind: 'not-found' };
+            return { kind: 'unavailable' };
+          },
+          hydrateLiveSnapshot: (snapshot) => {
+            applySnapshot(snapshot);
+            if (isLiveExecutionStatus(snapshot.status)) subscribe(snapshot.id);
+          },
+        });
       } catch {
         // Offline / no backend: stay idle.
       }
     })();
     return () => {
       cancelled = true;
+      resetScope();
     };
-  }, [workspaceId, applySnapshot, subscribe]);
+  }, [workspaceId, applySnapshot, subscribe, resetScope]);
 
   // Single-node execution bridge for MaterialNode (in-place generation).
   useEffect(() => {
@@ -856,9 +1068,6 @@ export function useExecutionController(
       useExecutionStore.getState().setStartNodeExecution(null);
     };
   }, [startExecution]);
-
-  // Unmount: close every stream (executions keep running host-side).
-  useEffect(() => () => closeStream(), [closeStream]);
 
   return { startExecution };
 }

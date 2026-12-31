@@ -204,7 +204,7 @@ test('registerNativeWorkbenchTab registers exact kind, omnimux-tab implId, body/
     assert.equal(types[0].id, 'omnimux-tab:omnimux-workflow:app')
     assert.equal(types[0].kind, 'omnimux-workflow:app')
     assert.equal(types[0].multiple, true)
-    assert.equal(types[0].keepMounted, true)
+    assert.equal(types[0].keepMounted, false)
     assert.equal(types[0].priority, 'extension')
     assert.equal(types[0].title(), 'AI 应用')
 
@@ -294,4 +294,104 @@ test('registerNativeWorkbenchTab registers and disposes dedupeKey on __omnimuxWo
     clearNativeTabDedupeKeysForTests()
     globalThis.window = prevWin
   }
+})
+
+test('registerNativeWorkbenchTab defaults keepMounted to false, honors explicit true, and preserves overlay across unmount/remount until signal aborts', () => {
+  const prevWin = globalThis.window
+  const overlay = createNativeTabOverlayStore()
+  const controller = new AbortController()
+  globalThis.window = {
+    __omnimuxWorkbench: {
+      getTabOverlay: (id) => overlay.get(id),
+      subscribeTabOverlay: (fn) => overlay.subscribe(fn),
+    },
+  }
+  try {
+    const { ctx, types, slots } = createMockCtx({ active: 'zh' })
+    registerNativeWorkbenchTab(ctx, {
+      id: 'omnimux-test:default',
+      title: 'Default',
+      component: (props) => React.createElement('div', null, `${props.tab.title}:${props.tab.meta?.projectId}`),
+    })
+    registerNativeWorkbenchTab(ctx, {
+      id: 'omnimux-test:explicit-false',
+      title: 'Explicit False',
+      keepMounted: false,
+      component: () => null,
+    })
+    registerNativeWorkbenchTab(ctx, {
+      id: 'omnimux-test:explicit-true',
+      title: 'Explicit True',
+      keepMounted: true,
+      component: () => null,
+    })
+
+    assert.equal(types[0].keepMounted, false)
+    assert.equal(types[1].keepMounted, false)
+    assert.equal(types[2].keepMounted, true)
+
+    overlay.syncFromNavigation('tab-persist-1', { revision: 1, params: { meta: { projectId: 'p-1' } } }, controller.signal)
+    overlay.updateTab('tab-persist-1', { title: 'Saved Title', meta: { projectId: 'p-2' } })
+
+    const bodySlot = slots.find((s) => s.opts.name === 'sidebar.right.pane.tab' && s.opts.key === 'omnimux-tab:omnimux-test:default')
+    const useTabInfo = () => ({
+      tab: {
+        id: 'tab-persist-1',
+        kind: 'omnimux-test:default',
+        title: 'Fallback',
+        visible: true,
+        navigation: { revision: 1, params: { meta: { projectId: 'p-1' } } },
+        signal: controller.signal,
+      },
+    })
+
+    // Simulate unmount + remount without aborting tab.signal: overlay must persist.
+    const firstHtml = renderToStaticMarkup(React.createElement(bodySlot.component, { sessionId: 's-1', useTabInfo }))
+    const remountHtml = renderToStaticMarkup(React.createElement(bodySlot.component, { sessionId: 's-1', useTabInfo }))
+    assert.match(firstHtml, /Saved Title:p-2/)
+    assert.match(remountHtml, /Saved Title:p-2/)
+
+    // Aborting tab.signal clears overlay state.
+    controller.abort()
+    assert.equal(overlay.get('tab-persist-1'), undefined)
+  } finally {
+    globalThis.window = prevWin
+  }
+})
+
+test('createNativeTabOverlayStore increments metaRevision only when meta changes', () => {
+  const store = createNativeTabOverlayStore()
+  const ac = new AbortController()
+  assert.equal(store.getMetaRevision('tab-1'), 0)
+  assert.equal(store.syncFromNavigation('tab-1', { revision: 0, params: { title: 'A', meta: { clip: { projectId: 'proj-a' } } } }, ac.signal), true)
+  const m1 = store.getMetaRevision('tab-1')
+  assert.ok(m1 > 0)
+
+  // Unchanged updateTab and title-only updates must not bump metaRevision.
+  assert.equal(store.updateTab('tab-1', { title: 'A' }), false)
+  assert.equal(store.getMetaRevision('tab-1'), m1)
+  assert.equal(store.updateTab('tab-1', { title: 'A Renamed' }), true)
+  assert.equal(store.getMetaRevision('tab-1'), m1)
+
+  // Meta update bumps metaRevision even when navigation.revision stays 0 and projectId repeats.
+  assert.equal(store.updateTab('tab-1', { title: 'A Renamed', meta: { clip: { mode: 'standalone', projectId: 'proj-a' } } }), true)
+  const m2 = store.getMetaRevision('tab-1')
+  assert.ok(m2 > m1)
+
+  assert.equal(store.syncFromNavigation('tab-1', { revision: 1, params: { title: 'B', meta: { clip: { projectId: 'proj-b' } } } }, ac.signal), true)
+  const m3 = store.getMetaRevision('tab-1')
+  assert.ok(m3 > m2)
+
+  // Aborting clears metaRevision cleanly.
+  ac.abort()
+  assert.equal(store.getMetaRevision('tab-1'), 0)
+
+  // Pre-synced updateTab followed by initial syncFromNavigation(rev=0) does not double-bump metaRevision.
+  const ac2 = new AbortController()
+  assert.equal(store.updateTab('tab-2', { title: 'Init', meta: { clip: { projectId: 'proj-c' } } }), true)
+  const preRev = store.getMetaRevision('tab-2')
+  assert.ok(preRev > 0)
+  assert.equal(store.syncFromNavigation('tab-2', { revision: 0, params: { title: 'Init', meta: { clip: { projectId: 'proj-c' } } } }, ac2.signal), true)
+  assert.equal(store.getMetaRevision('tab-2'), preRev)
+  ac2.abort()
 })

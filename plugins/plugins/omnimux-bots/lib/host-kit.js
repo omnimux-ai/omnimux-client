@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: 054a9479ac2602d1509e264bc80483a82552e90b9e32a2167c355f93ce474dce
+// Generated from @omnimux/host-kit; source-sha256: 7cbfc0e2db55b62c116d466f52ac810f1b91adc6af6346af6b8589e79d8f561d
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -296,7 +296,7 @@ function sleepSync(ms) {
 }
 function sleepAsync(ms) {
   if (!(ms > 0)) return Promise.resolve();
-  return new Promise((resolve2) => setTimeout(resolve2, ms));
+  return new Promise((resolve3) => setTimeout(resolve3, ms));
 }
 function makeTempPath(filePath) {
   const dir = dirname(filePath);
@@ -619,6 +619,45 @@ function parseByteRange(rangeHeader, totalSize, opts = {}) {
     return { invalid: true };
   }
   return { start, end: Math.min(rawEnd, totalSize - 1) };
+}
+function buildPreviewEtag(stream) {
+  if (typeof stream?.etag === "string" && stream.etag.trim() !== "") {
+    return stream.etag.trim();
+  }
+  if (Number.isFinite(stream?.size) && Number.isFinite(stream?.mtimeMs)) {
+    const sizePart = Math.max(0, Math.floor(Number(stream.size))).toString(36);
+    const mtimePart = Math.max(0, Math.floor(Number(stream.mtimeMs))).toString(36);
+    return `W/"${sizePart}-${mtimePart}"`;
+  }
+  return null;
+}
+function normalizeEtagValue(raw) {
+  const trimmed = String(raw ?? "").trim();
+  if (trimmed === "") return "";
+  return trimmed.startsWith("W/") ? trimmed.slice(2).trim() : trimmed;
+}
+function isPreviewNotModified(req, etag) {
+  if (typeof etag !== "string" || etag.trim() === "") return false;
+  const method = String(req?.method || "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD") return false;
+  const headers = req?.headers;
+  if (!headers || typeof headers !== "object") return false;
+  const rawRange = headers.range;
+  if (rawRange !== void 0 && String(Array.isArray(rawRange) ? rawRange[0] : rawRange).trim() !== "") {
+    return false;
+  }
+  const rawMatch = headers["if-none-match"];
+  if (rawMatch === void 0) return false;
+  const candidate = Array.isArray(rawMatch) ? rawMatch.join(",") : String(rawMatch);
+  if (candidate.trim() === "") return false;
+  const expected = normalizeEtagValue(etag);
+  if (!expected) return false;
+  for (const part of candidate.split(",")) {
+    const token = part.trim();
+    if (token === "*") return true;
+    if (normalizeEtagValue(token) === expected) return true;
+  }
+  return false;
 }
 function sendJson(res, status, body, opts = {}) {
   const omitBodyOn204 = opts.omitBodyOn204 === true;
@@ -1290,8 +1329,8 @@ function defaultCreateError(code, message) {
   return error;
 }
 function defaultSleep(ms) {
-  return new Promise((resolve2) => {
-    const timer = setTimeout(resolve2, ms);
+  return new Promise((resolve3) => {
+    const timer = setTimeout(resolve3, ms);
     if (typeof timer.unref === "function") timer.unref();
   });
 }
@@ -1553,8 +1592,8 @@ function createLoopbackCdpClient(wsOrUrl, opts = {}) {
         return Promise.reject(makeError("closed", "CDP WebSocket is already closed"));
       }
       if (opened || ws.readyState === 1) return Promise.resolve();
-      return new Promise((resolve2, reject) => {
-        const waiter = { resolve: resolve2, reject, timer: null };
+      return new Promise((resolve3, reject) => {
+        const waiter = { resolve: resolve3, reject, timer: null };
         openWaiters.add(waiter);
         if (timeoutMs > 0) {
           waiter.timer = setTimeout(() => {
@@ -1574,14 +1613,14 @@ function createLoopbackCdpClient(wsOrUrl, opts = {}) {
       }
       const id = nextId++;
       const message = { id, method, params, ...sessionId ? { sessionId } : {} };
-      return new Promise((resolve2, reject) => {
+      return new Promise((resolve3, reject) => {
         const effectiveTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Number(timeoutMs) : 0;
         const timer = effectiveTimeout > 0 ? setTimeout(() => {
           pending.delete(id);
           reject(makeError("timeout", `CDP command ${method} timed out after ${effectiveTimeout}ms`, { method, timeoutMs: effectiveTimeout }));
         }, effectiveTimeout) : null;
         if (timer && typeof timer.unref === "function") timer.unref();
-        pending.set(id, { method, resolve: resolve2, reject, timer });
+        pending.set(id, { method, resolve: resolve3, reject, timer });
         try {
           ws.send(JSON.stringify(message));
         } catch (err) {
@@ -2176,9 +2215,840 @@ function createManagedMediaDirProvider(options) {
     }
   };
 }
+
+// src/catalog-search.js
+var BILINGUAL_SYNONYM_GROUPS = Object.freeze([
+  Object.freeze(["\u53E3\u64AD", "\u5E26\u8D27", "\u79CD\u8349", "\u6D4B\u8BC4", "\u8BC4\u6D4B", "\u771F\u5B9E\u79CD\u8349", "ugc", "review", "testimonial", "unboxing", "\u5F00\u7BB1", "\u63A8\u8350"]),
+  Object.freeze(["\u94A9\u5B50", "\u5F00\u5934", "\u5F00\u573A", "\u9EC4\u91D1\u524D3\u79D2", "\u524D3\u79D2", "\u5438\u775B", "hook", "intro", "opening", "scroll-stopper", "reveal", "\u53CD\u8F6C"]),
+  Object.freeze(["\u7F8E\u5986", "\u62A4\u80A4", "\u53E3\u7EA2", "\u5F69\u5986", "\u62A4\u80A4\u54C1", "\u9762\u819C", "\u7CBE\u534E", "beauty", "skincare", "cosmetic", "makeup", "lipstick", "serum"]),
+  Object.freeze(["\u7A7F\u642D", "\u8BD5\u7A7F", "\u670D\u88C5", "\u670D\u9970", "\u6A21\u7279", "\u65F6\u5C1A", "fashion", "try-on", "outfit", "clothing", "apparel", "garment", "hoodie"]),
+  Object.freeze(["\u8F6F\u4EF6", "\u5E94\u7528", "\u6F14\u793A", "\u5F55\u5C4F", "\u754C\u9762", "saas", "app", "software", "demo", "ui", "screen", "dashboard"]),
+  Object.freeze(["\u7279\u6548", "\u5927\u7247", "\u89C6\u6548", "\u7535\u5F71\u611F", "\u7535\u5F71", "3d", "vfx", "cinematic", "cgi", "billboard", "\u5E7F\u544A\u724C", "\u7279\u6548\u5927\u7247"]),
+  Object.freeze(["\u6297\u6454", "\u9632\u6454", "\u8010\u7528", "\u786C\u6838", "\u66B4\u529B\u6D4B\u8BD5", "\u6781\u9650\u6D4B\u8BD5", "\u8DCC\u843D", "\u6454\u843D", "durability", "drop", "crash", "tough", "impact"]),
+  Object.freeze(["\u5FAE\u8DDD", "\u7279\u5199", "\u7EC6\u8282", "\u8D28\u611F", "asmr", "macro", "close-up", "closeup", "texture", "detail"]),
+  Object.freeze(["\u8D5B\u535A\u670B\u514B", "\u9713\u8679", "\u672A\u6765\u611F", "\u79D1\u5E7B", "cyberpunk", "neon", "futuristic", "sci-fi"]),
+  Object.freeze(["\u5361\u901A", "\u52A8\u6F2B", "\u4E8C\u6B21\u5143", "\u77E2\u91CF", "\u624B\u7ED8", "\u6F2B\u753B", "cartoon", "anime", "vector", "2d", "illustration", "comic"]),
+  Object.freeze(["\u5496\u5561", "\u996E\u54C1", "\u7F8E\u98DF", "\u98DF\u54C1", "\u96F6\u98DF", "\u62B9\u8336", "coffee", "drink", "beverage", "food", "matcha", "cafe", "kitchen"]),
+  Object.freeze(["\u5BA0\u7269", "\u732B", "\u72D7", "pet", "cat", "dog", "puppy", "kitten"]),
+  Object.freeze(["\u5065\u8EAB", "\u8FD0\u52A8", "\u6237\u5916", "fitness", "workout", "gym", "sport", "outdoor"]),
+  Object.freeze(["\u4E3B\u64AD", "\u4EBA\u7269", "\u89D2\u8272", "\u8FBE\u4EBA", "\u7F51\u7EA2", "\u5973\u751F", "\u5973\u6027", "\u7537\u751F", "\u7537\u6027", "character", "influencer", "host", "avatar", "female", "male", "woman", "man"]),
+  Object.freeze(["\u573A\u666F", "\u80CC\u666F", "\u5BA4\u5185", "\u5BA2\u5385", "\u6444\u5F71\u68DA", "\u6D77\u8FB9", "\u8857\u5934", "scene", "background", "studio", "indoor", "street", "beach", "room"]),
+  Object.freeze(["\u914D\u97F3", "\u65C1\u767D", "\u97F3\u4E50", "\u97F3\u6548", "\u80CC\u666F\u97F3\u4E50", "bgm", "audio", "music", "voice", "voiceover", "sound"]),
+  Object.freeze(["\u7EFF\u5E55", "\u62A0\u50CF", "\u7D20\u6750", "\u8D34\u7EB8", "\u8F6C\u573A", "green-screen", "greenscreen", "chroma", "overlay", "transition", "material"]),
+  Object.freeze(["\u591A\u5DF4\u80FA", "\u9AD8\u9971\u548C", "\u6781\u7B80", "\u9AD8\u7EA7\u611F", "\u590D\u53E4", "\u80F6\u7247", "dopamine", "minimalist", "luxury", "vintage", "retro", "film"]),
+  Object.freeze(["\u75DB\u70B9", "\u89E3\u51B3\u65B9\u6848", "\u5BF9\u6BD4", "\u524D\u540E\u5BF9\u6BD4", "\u524D\u540E\u53CD\u5DEE", "before", "after", "problem", "solution", "comparison", "transformation"]),
+  Object.freeze(["\u91C7\u8BBF", "\u8857\u91C7", "\u8857\u5934\u91C7\u8BBF", "\u8BBF\u8C08", "interview", "street interview", "vox-pop", "podcast"])
+]);
+var CJK_RE = /[\u4e00-\u9fff]/;
+var HAS_CJK_RE = /[\u4e00-\u9fff]+/g;
+var ASCII_TOKEN_RE = /[a-z0-9]+(?:-[a-z0-9]+)*/g;
+var PUNCT_STRIP_RE = /[^\p{L}\p{N}\s-]+/gu;
+var WHITESPACE_RE = /\s+/g;
+var SOFT_STOP_TERMS = /* @__PURE__ */ new Set([
+  "\u7684",
+  "\u4E86",
+  "\u548C",
+  "\u4E0E",
+  "\u6216",
+  "\u7528",
+  "\u505A",
+  "\u6761",
+  "\u4E2A",
+  "\u6B3E",
+  "\u7C7B",
+  "\u98CE",
+  "\u8981",
+  "\u60F3",
+  "\u7ED9",
+  "\u627E",
+  "\u5728",
+  "\u5230",
+  "\u4E00\u4E2A",
+  "\u4E00\u6761",
+  "\u4E00\u6B3E",
+  "\u5E2E\u6211",
+  "\u505A\u4E00\u6761",
+  "\u505A\u4E00\u4E2A",
+  "\u505A\u4E2A",
+  "\u751F\u6210",
+  "\u5236\u4F5C",
+  "\u521B\u5EFA",
+  "\u89C6\u9891",
+  "\u77ED\u89C6\u9891",
+  "\u56FE\u7247",
+  "\u6D77\u62A5",
+  "\u6A21\u677F",
+  "\u811A\u672C",
+  "\u98CE\u683C",
+  "\u753B\u9762",
+  "\u5C55\u793A",
+  "\u6548\u679C",
+  "\u4EA7\u54C1",
+  "\u5546\u54C1",
+  "video",
+  "videos",
+  "short",
+  "shorts",
+  "image",
+  "images",
+  "poster",
+  "template",
+  "templates",
+  "script",
+  "style",
+  "styles",
+  "the",
+  "for",
+  "and",
+  "with"
+]);
+var CJK_SPLIT_RE = /[的和与或用做条个款类风要想给找在到]+/;
+var NORMALIZED_GROUPS = BILINGUAL_SYNONYM_GROUPS.map(
+  (group) => group.map((entry) => normalizeSearchText(entry)).filter(Boolean)
+);
+var SYNONYM_INDEX = /* @__PURE__ */ new Map();
+var SYNONYM_CLUSTERS = /* @__PURE__ */ new Map();
+NORMALIZED_GROUPS.forEach((group, clusterId) => {
+  for (const term of group) {
+    let bucket = SYNONYM_INDEX.get(term);
+    if (!bucket) {
+      bucket = /* @__PURE__ */ new Set();
+      SYNONYM_INDEX.set(term, bucket);
+    }
+    let clusters = SYNONYM_CLUSTERS.get(term);
+    if (!clusters) {
+      clusters = /* @__PURE__ */ new Set();
+      SYNONYM_CLUSTERS.set(term, clusters);
+    }
+    clusters.add(clusterId);
+    for (const peer of group) {
+      if (peer !== term) bucket.add(peer);
+    }
+  }
+});
+var CJK_LEXICON_TERMS = [...SYNONYM_INDEX.keys()].filter((term) => CJK_RE.test(term) && !/[0-9]/.test(term) && term.length >= 2).sort((a, b) => b.length - a.length);
+var MIXED_LEXICON_TERMS = [...SYNONYM_INDEX.keys()].filter((term) => CJK_RE.test(term) && /[0-9]/.test(term)).sort((a, b) => b.length - a.length);
+var SHORT_ASCII_PREFIX_CACHE = /* @__PURE__ */ new Map();
+var SHORT_ASCII_EXACT_CACHE = /* @__PURE__ */ new Map();
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function isShortAsciiTerm(term) {
+  return !CJK_RE.test(term) && term.length <= 3 && /^[a-z0-9-]+$/.test(term);
+}
+function matchesTermInText(text, term, { allowShortSubstring = false, exactWord = false } = {}) {
+  if (!text || !term) return false;
+  if (allowShortSubstring && term.length <= 2 && !CJK_RE.test(term)) {
+    return text.includes(term);
+  }
+  if (isShortAsciiTerm(term)) {
+    const cache = exactWord ? SHORT_ASCII_EXACT_CACHE : SHORT_ASCII_PREFIX_CACHE;
+    let re = cache.get(term);
+    if (!re) {
+      re = exactWord ? new RegExp(`(?<![a-z0-9])${escapeRegex(term)}(?![a-z0-9])`) : new RegExp(`(?<![a-z0-9])${escapeRegex(term)}`);
+      cache.set(term, re);
+    }
+    return re.test(text);
+  }
+  return text.includes(term);
+}
+function normalizeSearchText(input) {
+  if (input == null) return "";
+  return String(input).normalize("NFKC").toLowerCase().replace(PUNCT_STRIP_RE, " ").replace(WHITESPACE_RE, " ").trim();
+}
+function extractCjkLexiconMatches(chunk) {
+  const found = [];
+  for (const term of CJK_LEXICON_TERMS) {
+    if (chunk.includes(term)) found.push(term);
+  }
+  return found;
+}
+function maskLexiconSpans(chunk, lexTerms) {
+  if (!lexTerms || lexTerms.length === 0) return [chunk];
+  let masked = chunk;
+  for (const term of lexTerms) {
+    if (!term || !masked.includes(term)) continue;
+    masked = masked.split(term).join(" ");
+  }
+  return masked.split(/\s+/).filter(Boolean);
+}
+function extractCjkBigrams(chunk) {
+  const grams = [];
+  if (chunk.length < 3) return grams;
+  for (let i = 0; i <= chunk.length - 2; i += 1) {
+    const gram = chunk.slice(i, i + 2);
+    if (!SOFT_STOP_TERMS.has(gram)) grams.push(gram);
+  }
+  return grams;
+}
+function uniqueStrings(values) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const value of values) {
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value);
+  }
+  return out;
+}
+function tokenizeBilingualQuery(query) {
+  const raw = typeof query === "string" ? query : String(query ?? "");
+  const normalized = normalizeSearchText(raw);
+  if (!normalized) {
+    return {
+      raw,
+      normalized: "",
+      primaryTerms: [],
+      expandedGroups: []
+    };
+  }
+  const candidates = [];
+  let maskedNormalized = normalized;
+  const mixedMatches = [];
+  for (const term of MIXED_LEXICON_TERMS) {
+    if (maskedNormalized.includes(term)) {
+      mixedMatches.push(term);
+      candidates.push({ term, isBigram: false, isStop: SOFT_STOP_TERMS.has(term) });
+      maskedNormalized = maskedNormalized.split(term).join(" ");
+    }
+  }
+  const isSingleCharQuery = normalized.length === 1;
+  for (const match of maskedNormalized.matchAll(ASCII_TOKEN_RE)) {
+    const token = match[0];
+    if (!token) continue;
+    if (token.length === 1 && !/^[0-9]$/.test(token) && !isSingleCharQuery) continue;
+    candidates.push({ term: token, isBigram: false, isStop: SOFT_STOP_TERMS.has(token) });
+  }
+  for (const match of maskedNormalized.matchAll(HAS_CJK_RE)) {
+    const run = match[0];
+    if (!run) continue;
+    const lexMatches = extractCjkLexiconMatches(run);
+    for (const term of lexMatches) {
+      candidates.push({ term, isBigram: false, isStop: SOFT_STOP_TERMS.has(term) });
+    }
+    const uncoveredChunks = maskLexiconSpans(run, lexMatches);
+    for (const chunk of uncoveredChunks) {
+      const parts = chunk.split(CJK_SPLIT_RE).filter(Boolean);
+      for (const seg of parts) {
+        if (seg.length <= 6 && seg.length >= 2) {
+          candidates.push({ term: seg, isBigram: false, isStop: SOFT_STOP_TERMS.has(seg) });
+        }
+        if (seg.length >= 3) {
+          for (const gram of extractCjkBigrams(seg)) {
+            if (!lexMatches.includes(gram)) {
+              candidates.push({ term: gram, isBigram: true, isStop: SOFT_STOP_TERMS.has(gram) });
+            }
+          }
+        } else if (seg.length === 1 && lexMatches.length === 0 && mixedMatches.length === 0 && uncoveredChunks.length === 1 && parts.length === 1) {
+          candidates.push({ term: seg, isBigram: false, isStop: false });
+        }
+      }
+    }
+  }
+  const deduped = /* @__PURE__ */ new Map();
+  for (const item of candidates) {
+    const existing = deduped.get(item.term);
+    if (!existing || existing.isBigram && !item.isBigram) {
+      deduped.set(item.term, item);
+    }
+  }
+  const allEntries = [...deduped.values()];
+  const hasContentTerms = allEntries.some((entry) => !entry.isStop && !entry.isBigram);
+  const effectiveEntries = hasContentTerms ? allEntries.filter((entry) => !entry.isStop) : allEntries;
+  const lexiconMatched = effectiveEntries.filter((e) => !e.isBigram && SYNONYM_INDEX.has(e.term)).map((e) => e.term);
+  const finalEntries = effectiveEntries.filter((entry) => {
+    if (!entry.isBigram) return true;
+    if (lexiconMatched.some((lex) => lex.includes(entry.term))) return false;
+    return true;
+  });
+  const expandedGroups = finalEntries.map((entry) => {
+    const synSet = SYNONYM_INDEX.get(entry.term);
+    const synonyms = synSet ? uniqueStrings([...synSet]) : [];
+    return {
+      term: entry.term,
+      synonyms,
+      isBigram: entry.isBigram
+    };
+  });
+  return {
+    raw,
+    normalized,
+    primaryTerms: finalEntries.map((entry) => entry.term),
+    expandedGroups
+  };
+}
+function scoreCatalogItem(fields, parsedOrRaw) {
+  const parsed = typeof parsedOrRaw === "string" ? tokenizeBilingualQuery(parsedOrRaw) : parsedOrRaw;
+  if (!parsed || !parsed.normalized) {
+    return { score: 0, matchedTerms: [] };
+  }
+  const normalizedFields = [];
+  for (const field of Array.isArray(fields) ? fields : []) {
+    const text = normalizeSearchText(field?.text);
+    if (!text) continue;
+    const weight = Number.isFinite(field?.weight) && field.weight > 0 ? field.weight : 1;
+    normalizedFields.push({ text, weight });
+  }
+  if (normalizedFields.length === 0) {
+    return { score: 0, matchedTerms: [] };
+  }
+  let score = 0;
+  const matchedTerms = [];
+  const shortDirectAscii = parsed.normalized.length <= 2 && !CJK_RE.test(parsed.normalized);
+  let maxPhraseBonus = 0;
+  for (const field of normalizedFields) {
+    if (matchesTermInText(field.text, parsed.normalized, { allowShortSubstring: shortDirectAscii })) {
+      const bonus = 12 * field.weight;
+      if (bonus > maxPhraseBonus) maxPhraseBonus = bonus;
+    }
+  }
+  if (maxPhraseBonus > 0) {
+    score += maxPhraseBonus;
+  }
+  let matchedGroupCount = 0;
+  let matchedPrimaryCount = 0;
+  let totalPrimaryCount = 0;
+  let matchedLexiconGroup = false;
+  const seenMatchedClusters = /* @__PURE__ */ new Set();
+  const usedSynonymClusters = /* @__PURE__ */ new Set();
+  for (const group of parsed.expandedGroups) {
+    if (!group.isBigram) totalPrimaryCount += 1;
+    const termWeight = group.isBigram ? 0.45 : 1;
+    const clusterIds = SYNONYM_CLUSTERS.get(group.term);
+    let bestGroupScore = 0;
+    let matchedDirect = false;
+    let matchedLabel = "";
+    for (const field of normalizedFields) {
+      if (matchesTermInText(field.text, group.term, { allowShortSubstring: shortDirectAscii })) {
+        const directScore = 4 * field.weight * termWeight;
+        if (directScore > bestGroupScore) {
+          bestGroupScore = directScore;
+          matchedDirect = true;
+          matchedLabel = group.term;
+        }
+      } else if (group.synonyms.length > 0) {
+        for (const syn of group.synonyms) {
+          if (matchesTermInText(field.text, syn, { exactWord: true })) {
+            const synScore = 2.2 * field.weight * termWeight;
+            if (synScore > bestGroupScore) {
+              bestGroupScore = synScore;
+              matchedDirect = false;
+              matchedLabel = group.term;
+            }
+            break;
+          }
+        }
+      }
+    }
+    if (bestGroupScore > 0) {
+      if (!matchedDirect && clusterIds) {
+        const alreadyUsed = [...clusterIds].every((cid) => usedSynonymClusters.has(cid));
+        if (alreadyUsed) {
+          continue;
+        }
+        for (const cid of clusterIds) usedSynonymClusters.add(cid);
+      }
+      score += bestGroupScore;
+      if (!seenMatchedClusters.has(matchedLabel)) {
+        seenMatchedClusters.add(matchedLabel);
+        matchedTerms.push(matchedLabel);
+      }
+      if (!group.isBigram) {
+        matchedPrimaryCount += 1;
+        matchedGroupCount += 1;
+        if (group.synonyms.length > 0) matchedLexiconGroup = true;
+      } else if (matchedDirect) {
+        matchedGroupCount += 1;
+      }
+    }
+  }
+  if (matchedGroupCount >= 2) {
+    score += matchedGroupCount * 3.5;
+  }
+  if (totalPrimaryCount > 0 && matchedPrimaryCount === totalPrimaryCount && (totalPrimaryCount >= 2 || matchedLexiconGroup)) {
+    score += 6;
+  }
+  return {
+    score: Math.round(score * 100) / 100,
+    matchedTerms
+  };
+}
+function rankCatalogItems(items, query, options) {
+  const list = Array.isArray(items) ? items : [];
+  const getFields = options?.getFields;
+  const extraScore = typeof options?.extraScore === "function" ? options.extraScore : null;
+  const tieBreaker = typeof options?.tieBreaker === "function" ? options.tieBreaker : null;
+  const minScore = Number.isFinite(options?.minScore) ? options.minScore : 1;
+  const rawTrimmed = typeof query === "string" ? query.trim() : String(query ?? "").trim();
+  if (!rawTrimmed) {
+    const out = list.map((item) => ({ item, score: 0, matchedTerms: [] }));
+    if (tieBreaker) out.sort((a, b) => tieBreaker(a.item, b.item));
+    return out;
+  }
+  const parsed = tokenizeBilingualQuery(rawTrimmed);
+  if (!parsed.normalized) {
+    return [];
+  }
+  const scored = [];
+  for (let idx = 0; idx < list.length; idx += 1) {
+    const item = list[idx];
+    const fields = typeof getFields === "function" ? getFields(item) : [];
+    const base = scoreCatalogItem(fields, parsed);
+    const bonus = extraScore ? Number(extraScore(item, parsed)) || 0 : 0;
+    const totalScore = Math.round((base.score + bonus) * 100) / 100;
+    if (totalScore >= minScore) {
+      scored.push({ item, score: totalScore, matchedTerms: base.matchedTerms, idx });
+    }
+  }
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    if (tieBreaker) {
+      const tb = tieBreaker(a.item, b.item);
+      if (tb !== 0) return tb;
+    }
+    return a.idx - b.idx;
+  });
+  return scored.map(({ item, score, matchedTerms }) => ({ item, score, matchedTerms }));
+}
+function buildFacetCounts(items, extractors) {
+  const list = Array.isArray(items) ? items : [];
+  const result = {};
+  for (const [key, extractor] of Object.entries(extractors || {})) {
+    if (typeof extractor !== "function") continue;
+    const counts = /* @__PURE__ */ new Map();
+    for (const item of list) {
+      const extracted = extractor(item);
+      const values = Array.isArray(extracted) ? extracted : [extracted];
+      const seenPerItem = /* @__PURE__ */ new Set();
+      for (const rawVal of values) {
+        const val = typeof rawVal === "string" ? rawVal.trim() : "";
+        if (!val || seenPerItem.has(val)) continue;
+        seenPerItem.add(val);
+        counts.set(val, (counts.get(val) || 0) + 1);
+      }
+    }
+    result[key] = [...counts.entries()].map(([id, count]) => ({ id, count })).sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
+  }
+  return result;
+}
+
+// src/media-thumbnail.js
+import { execFile } from "node:child_process";
+import { createHash as createHash2, randomBytes } from "node:crypto";
+import { mkdir as mkdir2, readdir as readdir2, rename, rm as rm2, stat as stat3, utimes } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname as dirname2, join as join6, resolve as resolve2 } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+var execFileAsync = promisify(execFile);
+var THUMB_WIDTH_BUCKETS = Object.freeze([160, 256, 384, 512, 768]);
+var THUMB_MIN_SOURCE_BYTES = 40 * 1024;
+var THUMB_MAX_REQUEST_WIDTH = 4096;
+var THUMB_MAX_INPUT_PIXELS = 64 * 1024 * 1024;
+var THUMB_WEBP_QUALITY = 78;
+var THUMB_JPEG_QUALITY = "78";
+var SIPS_TIMEOUT_MS = 1e4;
+var TOUCH_INTERVAL_MS = 60 * 60 * 1e3;
+var PRUNE_MIN_INTERVAL_MS = 30 * 1e3;
+var PRUNE_EVERY_WRITES = 32;
+var TMP_ORPHAN_MAX_AGE_MS = 10 * 60 * 1e3;
+var CACHE_KEY_VERSION = "v1";
+var THUMBNAILABLE_IMAGE_MIMES = /* @__PURE__ */ new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/avif",
+  "image/tiff",
+  "image/bmp",
+  "image/heic",
+  "image/heif"
+]);
+var CACHE_FILE_EXT_RE = /\.(webp|jpg)$/i;
+function moduleDirOf() {
+  try {
+    return dirname2(fileURLToPath(import.meta.url));
+  } catch {
+    return process.cwd();
+  }
+}
+function parseThumbWidth(raw) {
+  if (raw === null || raw === void 0) return null;
+  const text = String(raw).trim();
+  if (!/^\d+$/.test(text)) return null;
+  const parsed = Number(text);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0 || parsed > THUMB_MAX_REQUEST_WIDTH) return null;
+  const clamped = Math.min(768, Math.max(160, parsed));
+  for (const bucket of THUMB_WIDTH_BUCKETS) {
+    if (bucket >= clamped) return bucket;
+  }
+  return 768;
+}
+function isThumbnailableImageMime(mime) {
+  if (typeof mime !== "string" || mime.trim() === "") return false;
+  const base = mime.split(";")[0].trim().toLowerCase();
+  return THUMBNAILABLE_IMAGE_MIMES.has(base);
+}
+function buildSharpPackageName() {
+  return ["sh", "arp"].join("");
+}
+var sharpLookupDone = false;
+var cachedSharp = null;
+function defaultLoadSharp() {
+  if (sharpLookupDone) return cachedSharp;
+  sharpLookupDone = true;
+  const pkgName = buildSharpPackageName();
+  const moduleDir = moduleDirOf();
+  const candidates = [
+    process.cwd(),
+    moduleDir,
+    resolve2(moduleDir, ".."),
+    resolve2(moduleDir, "..", ".."),
+    resolve2(moduleDir, "..", "omnimux"),
+    resolve2(moduleDir, "..", "..", "omnimux")
+  ];
+  const resourcesPath = typeof process.resourcesPath === "string" ? process.resourcesPath : "";
+  if (resourcesPath) {
+    candidates.push(
+      resourcesPath,
+      join6(resourcesPath, "app.asar"),
+      join6(resourcesPath, "app.asar.unpacked")
+    );
+  }
+  const req = createRequire(import.meta.url);
+  for (const root of candidates) {
+    try {
+      const resolved = req.resolve(pkgName, { paths: [root] });
+      const mod = req(resolved);
+      const fn = mod && typeof mod === "object" && "default" in mod ? mod.default : mod;
+      if (typeof fn === "function") {
+        cachedSharp = fn;
+        return cachedSharp;
+      }
+    } catch {
+    }
+  }
+  return null;
+}
+async function defaultRunSips({ sourcePath, outputPath, width }) {
+  if (process.platform !== "darwin") return false;
+  await execFileAsync(
+    "/usr/bin/sips",
+    ["-Z", String(width), "-s", "format", "jpeg", "-s", "formatOptions", THUMB_JPEG_QUALITY, sourcePath, "--out", outputPath],
+    { timeout: SIPS_TIMEOUT_MS, maxBuffer: 2 * 1024 * 1024 }
+  );
+  const info = await stat3(outputPath);
+  return info.isFile() && info.size > 0;
+}
+function makeCacheKey(sourcePath, size, mtimeMs, width) {
+  const safeSize = Number.isFinite(size) ? Math.floor(Number(size)) : 0;
+  const safeMtime = Number.isFinite(mtimeMs) ? Math.floor(Number(mtimeMs)) : 0;
+  return createHash2("sha256").update(`${sourcePath}\0${safeSize}\0${safeMtime}\0w${width}\0${CACHE_KEY_VERSION}`).digest("hex").slice(0, 32);
+}
+function errMessage(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+function createMediaThumbnailCache(opts = {}) {
+  const cacheDir = typeof opts.cacheDir === "string" && opts.cacheDir.trim() !== "" ? opts.cacheDir.trim() : "";
+  const maxEntries = Number.isFinite(opts.maxEntries) && opts.maxEntries > 0 ? Math.floor(opts.maxEntries) : 512;
+  const maxBytes = Number.isFinite(opts.maxBytes) && opts.maxBytes > 0 ? Math.floor(opts.maxBytes) : 128 * 1024 * 1024;
+  const maxConcurrency = Number.isFinite(opts.maxConcurrency) && opts.maxConcurrency > 0 ? Math.floor(opts.maxConcurrency) : 4;
+  const minSourceBytes = Number.isFinite(opts.minSourceBytes) && opts.minSourceBytes >= 0 ? Math.floor(opts.minSourceBytes) : THUMB_MIN_SOURCE_BYTES;
+  const resolveSharp = typeof opts.loadSharp === "function" ? opts.loadSharp : defaultLoadSharp;
+  const runSips = typeof opts.runSips === "function" ? opts.runSips : defaultRunSips;
+  const warn = typeof opts.onWarn === "function" ? opts.onWarn : (message, err) => {
+    console.warn("[media-thumbnail]", message, errMessage(err));
+  };
+  const inFlight = /* @__PURE__ */ new Map();
+  const queue = [];
+  let activeCount = 0;
+  let cacheDirReady = false;
+  let writesSincePrune = 0;
+  let lastPruneAt = 0;
+  let pruneInFlight = null;
+  async function ensureCacheDir() {
+    if (cacheDirReady) return;
+    await mkdir2(cacheDir, { recursive: true, mode: 448 });
+    cacheDirReady = true;
+  }
+  function drainQueue() {
+    while (activeCount < maxConcurrency && queue.length > 0) {
+      const task = queue.shift();
+      if (!task) continue;
+      task.cleanup?.();
+      activeCount += 1;
+      task.run();
+    }
+  }
+  function runWithSlot(fn, flight) {
+    return new Promise((resolveTask) => {
+      const finish = () => {
+        activeCount = Math.max(0, activeCount - 1);
+        drainQueue();
+      };
+      const start = () => {
+        flight.started = true;
+        flight.cancelQueued = null;
+        Promise.resolve().then(fn).then(resolveTask, (err) => {
+          warn("thumbnail worker failed:", err);
+          resolveTask(null);
+        }).finally(finish);
+      };
+      if (activeCount < maxConcurrency) {
+        activeCount += 1;
+        start();
+        return;
+      }
+      const entry = {
+        run: start,
+        abort: () => {
+          const idx = queue.indexOf(entry);
+          if (idx >= 0) queue.splice(idx, 1);
+          flight.cancelQueued = null;
+          resolveTask(null);
+        },
+        cleanup: void 0
+      };
+      flight.cancelQueued = () => entry.abort();
+      queue.push(entry);
+    });
+  }
+  function waitForCaller(flight, signal) {
+    return new Promise((resolveCaller) => {
+      const caller = { aborted: false };
+      flight.callers.add(caller);
+      let settled = false;
+      const settle = (value) => {
+        if (settled) return;
+        settled = true;
+        flight.callers.delete(caller);
+        if (signal && typeof signal.removeEventListener === "function") {
+          signal.removeEventListener("abort", onAbort);
+        }
+        resolveCaller(value);
+      };
+      const onAbort = () => {
+        caller.aborted = true;
+        settle(null);
+        if (!flight.started && flight.callers.size === 0 && typeof flight.cancelQueued === "function") {
+          flight.cancelQueued();
+        }
+      };
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      if (signal && typeof signal.addEventListener === "function") {
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      flight.promise.then(
+        (result) => settle(result),
+        (err) => {
+          warn("thumbnail caller wait failed:", err);
+          settle(null);
+        }
+      );
+    });
+  }
+  async function pruneCacheUnlocked() {
+    let names;
+    try {
+      names = await readdir2(cacheDir);
+    } catch (err) {
+      if (err?.code !== "ENOENT") warn("cache prune readdir failed:", err);
+      return;
+    }
+    const entries = [];
+    let totalBytes = 0;
+    for (const name of names) {
+      const fullPath = join6(cacheDir, name);
+      if (name.startsWith(".tmp-")) {
+        try {
+          const info = await stat3(fullPath);
+          if (info.isFile() && Date.now() - (Number(info.mtimeMs) || 0) > TMP_ORPHAN_MAX_AGE_MS) {
+            await rm2(fullPath, { force: true }).catch((err) => {
+              if (err?.code !== "ENOENT") warn("cache orphan tmp rm failed:", err);
+            });
+          }
+        } catch (err) {
+          if (err?.code !== "ENOENT") warn("cache orphan tmp stat failed:", err);
+        }
+        continue;
+      }
+      if (!CACHE_FILE_EXT_RE.test(name)) continue;
+      try {
+        const info = await stat3(fullPath);
+        if (!info.isFile()) continue;
+        entries.push({ path: fullPath, size: Number(info.size) || 0, mtimeMs: Number(info.mtimeMs) || 0 });
+        totalBytes += Number(info.size) || 0;
+      } catch (err) {
+        if (err?.code !== "ENOENT") warn("cache prune stat failed:", err);
+      }
+    }
+    if (entries.length <= maxEntries && totalBytes <= maxBytes) return;
+    entries.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    let remainingCount = entries.length;
+    for (const entry of entries) {
+      if (remainingCount <= maxEntries && totalBytes <= maxBytes) break;
+      await rm2(entry.path, { force: true }).catch((err) => {
+        warn("cache prune rm failed:", err);
+      });
+      remainingCount -= 1;
+      totalBytes -= entry.size;
+    }
+  }
+  function maybeSchedulePrune() {
+    writesSincePrune += 1;
+    const now = Date.now();
+    if (pruneInFlight) return;
+    if (writesSincePrune < PRUNE_EVERY_WRITES && now - lastPruneAt < PRUNE_MIN_INTERVAL_MS) return;
+    writesSincePrune = 0;
+    lastPruneAt = now;
+    pruneInFlight = pruneCacheUnlocked().finally(() => {
+      pruneInFlight = null;
+    });
+  }
+  async function touchIfStale(filePath, mtimeMs) {
+    if (Date.now() - mtimeMs <= TOUCH_INTERVAL_MS) return;
+    const now = /* @__PURE__ */ new Date();
+    await utimes(filePath, now, now).catch((err) => {
+      if (err?.code !== "ENOENT") warn("cache touch failed:", err);
+    });
+  }
+  async function probeCached(key) {
+    const candidates = [
+      { path: join6(cacheDir, `${key}.webp`), mime: "image/webp" },
+      { path: join6(cacheDir, `${key}.jpg`), mime: "image/jpeg" }
+    ];
+    for (const candidate of candidates) {
+      try {
+        const info = await stat3(candidate.path);
+        if (info.isFile() && info.size > 0) {
+          const mtimeMs = Number(info.mtimeMs) || 0;
+          void touchIfStale(candidate.path, mtimeMs);
+          return {
+            absolutePath: candidate.path,
+            mime: candidate.mime,
+            size: Number(info.size) || 0,
+            mtimeMs,
+            etag: `"${key}"`,
+            cached: true
+          };
+        }
+      } catch (err) {
+        if (err?.code !== "ENOENT") warn("cache probe failed:", err);
+      }
+    }
+    return null;
+  }
+  async function encodeThumbnail({ sourcePath, sourceSize, width, key }) {
+    await ensureCacheDir();
+    const nonce = `${process.pid}-${Date.now()}-${randomBytes(4).toString("hex")}`;
+    const sharpFn = await Promise.resolve(resolveSharp());
+    if (typeof sharpFn === "function") {
+      const tmpPath2 = join6(cacheDir, `.tmp-${nonce}.webp`);
+      const destPath2 = join6(cacheDir, `${key}.webp`);
+      try {
+        await sharpFn(sourcePath, { limitInputPixels: THUMB_MAX_INPUT_PIXELS, failOn: "none" }).rotate().resize({ width, height: width, fit: "inside", withoutEnlargement: true }).webp({ quality: THUMB_WEBP_QUALITY, effort: 2 }).toFile(tmpPath2);
+        const outInfo = await stat3(tmpPath2);
+        const outSize = Number(outInfo.size) || 0;
+        if (!outInfo.isFile() || outSize === 0 || Number.isFinite(sourceSize) && sourceSize > 0 && outSize >= sourceSize) {
+          await rm2(tmpPath2, { force: true }).catch((cleanupErr) => {
+            if (cleanupErr?.code !== "ENOENT") warn("tmp cleanup failed:", cleanupErr);
+          });
+          return null;
+        }
+        await rename(tmpPath2, destPath2);
+        maybeSchedulePrune();
+        return {
+          absolutePath: destPath2,
+          mime: "image/webp",
+          size: outSize,
+          mtimeMs: Number(outInfo.mtimeMs) || Date.now(),
+          etag: `"${key}"`,
+          cached: false
+        };
+      } catch (err) {
+        await rm2(tmpPath2, { force: true }).catch((cleanupErr) => {
+          if (cleanupErr?.code !== "ENOENT") warn("tmp cleanup failed:", cleanupErr);
+        });
+        warn("sharp encode failed:", err);
+        return null;
+      }
+    }
+    if (process.platform !== "darwin" && opts.runSips === void 0) return null;
+    const tmpPath = join6(cacheDir, `.tmp-${nonce}.jpg`);
+    const destPath = join6(cacheDir, `${key}.jpg`);
+    try {
+      const ok = await runSips({ sourcePath, outputPath: tmpPath, width });
+      if (!ok) {
+        await rm2(tmpPath, { force: true }).catch((cleanupErr) => {
+          if (cleanupErr?.code !== "ENOENT") warn("tmp cleanup failed:", cleanupErr);
+        });
+        return null;
+      }
+      const outInfo = await stat3(tmpPath);
+      const outSize = Number(outInfo.size) || 0;
+      if (!outInfo.isFile() || outSize === 0 || Number.isFinite(sourceSize) && sourceSize > 0 && outSize >= sourceSize) {
+        await rm2(tmpPath, { force: true }).catch((cleanupErr) => {
+          if (cleanupErr?.code !== "ENOENT") warn("tmp cleanup failed:", cleanupErr);
+        });
+        return null;
+      }
+      await rename(tmpPath, destPath);
+      maybeSchedulePrune();
+      return {
+        absolutePath: destPath,
+        mime: "image/jpeg",
+        size: outSize,
+        mtimeMs: Number(outInfo.mtimeMs) || Date.now(),
+        etag: `"${key}"`,
+        cached: false
+      };
+    } catch (err) {
+      await rm2(tmpPath, { force: true }).catch((cleanupErr) => {
+        if (cleanupErr?.code !== "ENOENT") warn("tmp cleanup failed:", cleanupErr);
+      });
+      warn("sips encode failed:", err);
+      return null;
+    }
+  }
+  async function getThumbnail(req) {
+    if (!cacheDir || !req || typeof req.sourcePath !== "string" || req.sourcePath === "") return null;
+    if (!isThumbnailableImageMime(req.mime)) return null;
+    const width = Number(req.width);
+    if (!Number.isFinite(width) || width <= 0) return null;
+    const sourceSize = Number.isFinite(req.size) ? Number(req.size) : NaN;
+    if (Number.isFinite(sourceSize) && sourceSize <= minSourceBytes) return null;
+    if (req.signal?.aborted) return null;
+    const key = makeCacheKey(req.sourcePath, sourceSize, req.mtimeMs, width);
+    const cached = await probeCached(key);
+    if (cached) return cached;
+    if (req.signal?.aborted) return null;
+    const existing = inFlight.get(key);
+    if (existing) return waitForCaller(existing, req.signal);
+    const flight = {
+      promise: Promise.resolve(null),
+      callers: /* @__PURE__ */ new Set(),
+      cancelQueued: null,
+      started: false
+    };
+    const work = runWithSlot(async () => {
+      const hitAfterWait = await probeCached(key);
+      if (hitAfterWait) return hitAfterWait;
+      return encodeThumbnail({ sourcePath: req.sourcePath, sourceSize, width, key });
+    }, flight).finally(() => {
+      if (inFlight.get(key) === flight) inFlight.delete(key);
+    });
+    flight.promise = work;
+    inFlight.set(key, flight);
+    return waitForCaller(flight, req.signal);
+  }
+  return { getThumbnail };
+}
 export {
   ALLOWED_MANAGED_MEDIA_MIME_BY_EXT,
   ALLOWED_PUBLIC_PORTS,
+  BILINGUAL_SYNONYM_GROUPS,
   BLOCKED_HOSTNAMES,
   BLOCKED_HOST_SUFFIXES,
   BUNDLED_SKILL_RANK,
@@ -2191,6 +3061,8 @@ export {
   MAC_CHROME_BINARIES,
   REDIRECT_STATUSES,
   REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES,
+  THUMB_MIN_SOURCE_BYTES,
+  THUMB_WIDTH_BUCKETS,
   TIKTOK_SHOP_CDN_SUFFIXES,
   WINDOWS_CHROME_RELATIVE,
   assertLoopbackWsUrl,
@@ -2198,11 +3070,14 @@ export {
   atomicWriteFileSync,
   atomicWriteJson,
   atomicWriteJsonSync,
+  buildFacetCounts,
   buildHeadlessChromeArgs,
+  buildPreviewEtag,
   candidateChromePaths,
   createDomainGatedPromptText,
   createLoopbackCdpClient,
   createManagedMediaDirProvider,
+  createMediaThumbnailCache,
   createPinnedLookup,
   expandIpv6Words,
   extractTikTokShopProductId,
@@ -2216,15 +3091,18 @@ export {
   isBlockedIpv4Bytes,
   isBlockedIpv6,
   isLosslessJson,
+  isPreviewNotModified,
   isPrivateHostname,
   isReviewedSocialMediaCdnHost,
   isSyntheticProxyIpv4,
+  isThumbnailableImageMime,
   isTikTokShopCdnHost,
   isTikTokShopProductUrl,
   loadBundledSkills,
   locateChromeBrowser,
   locateChromeBrowserAsync,
   normalizeHostname,
+  normalizeSearchText,
   objectParams,
   parseByteRange,
   parseDevToolsActivePort,
@@ -2232,6 +3110,8 @@ export {
   parseInvocationPolicy,
   parseNumericIpv4,
   parseSkillFrontmatter,
+  parseThumbWidth,
+  rankCatalogItems,
   readDevToolsActivePort,
   readJsonBody,
   readRawBody,
@@ -2242,7 +3122,9 @@ export {
   resolvePhysicalDir,
   resolvePublicHost,
   sanitizeLosslessJson,
+  scoreCatalogItem,
   sendJson,
   sniffManagedMediaMime,
+  tokenizeBilingualQuery,
   waitForDevToolsActivePort
 };

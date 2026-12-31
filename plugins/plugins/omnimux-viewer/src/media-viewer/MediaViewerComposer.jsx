@@ -20,6 +20,7 @@ import {
   makeBucketKey,
   operationsOf,
   rejectionOf,
+  resolveAnnotationPromptSync,
   resolveDesktopFilePath,
   slotPlan,
   groupLockOf,
@@ -27,8 +28,17 @@ import {
   visibleSlots,
 } from './media-slot.js';
 import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
+import { buildSlotPreviewPayload } from './slot-preview.js';
+import {
+  buildSlotReferenceCandidates,
+  compileSlotPromptForSubmit,
+  syncPromptRefsOnSlotChange,
+} from './prompt-token-compiler.js';
+import { SlotPromptEditor } from './SlotPromptEditor.jsx';
 
 export { makeBucketKey, cleanAnnotationPrefix, isAllowedReferenceUrl };
+
+const EMPTY_ANNOTATIONS = Object.freeze([]);
 
 const VIDEO_MODE_IDS = {
   文生视频: 'text_to_video',
@@ -101,6 +111,7 @@ export function MediaViewerComposer({
   pinnedPreviewAsset = null,
   activeMediaIdOverride = null,
   extraPromptHint = '',
+  onPreviewSlotItems = null,
   t,
 }) {
   const isFullscreenPreview = variant === 'fullscreen-preview';
@@ -118,11 +129,11 @@ export function MediaViewerComposer({
   const activeItemMime = pinnedPreviewAsset?.mime || activeItem?.mime;
   const activeItemLocalPath = pinnedPreviewAsset?.localPath || activeItem?.localPath;
   const activeItemMarkBadge = pinnedPreviewAsset?.markBadge;
-  const mediaAnnotations = storeState.annotationsByMediaId?.[activeItemId] || [];
-  const savedAnnotations = useMemo(
-    () => mediaAnnotations.filter((a) => a.status === 'saved'),
-    [mediaAnnotations]
-  );
+  const mediaAnnotations = storeState.annotationsByMediaId?.[activeItemId] ?? EMPTY_ANNOTATIONS;
+  const savedAnnotations = useMemo(() => {
+    const saved = mediaAnnotations.filter((a) => a.status === 'saved');
+    return saved.length > 0 ? saved : EMPTY_ANNOTATIONS;
+  }, [mediaAnnotations]);
 
   // 提示词输入框默认空。聊天里的提示词块点「使用提示词生成」后填入一次，不自动发送。
   const handedOff = useSyncExternalStore(subscribeComposerPrefill, peekComposerPrefill, () => null);
@@ -131,12 +142,64 @@ export function MediaViewerComposer({
   const userPromptSuffixRef = useRef(userPromptSuffix);
   userPromptSuffixRef.current = userPromptSuffix;
   const [buckets, setBuckets] = useState({});
+  const [measuredVideoDurations, setMeasuredVideoDurations] = useState({});
   const bucketsRef = useRef(buckets);
   bucketsRef.current = buckets;
+  const handleVideoDurationResolved = useCallback((itemId, durationSec, itemUrl = '') => {
+    if (!itemId || !Number.isFinite(durationSec) || durationSec <= 0) return;
+    const durationKey = `${itemId}\0${itemUrl || ''}`;
+    setMeasuredVideoDurations((prev) => (prev[durationKey] === durationSec ? prev : { ...prev, [durationKey]: durationSec }));
+    setBuckets((prev) => {
+      let changed = false;
+      const next = {};
+      for (const [key, list] of Object.entries(prev)) {
+        if (!Array.isArray(list)) {
+          next[key] = list;
+          continue;
+        }
+        let listChanged = false;
+        const updated = list.map((entry) => {
+          if (entry && entry.id === itemId && (!itemUrl || entry.url === itemUrl) && (entry.durationSec === undefined || entry.durationSec === null)) {
+            listChanged = true;
+            changed = true;
+            return { ...entry, durationSec };
+          }
+          return entry;
+        });
+        next[key] = listChanged ? updated : list;
+      }
+      if (!changed) return prev;
+      return next;
+    });
+  }, []);
 
-  // 只释放本组件创建的本地上传 blob。画布当前图和其他槽位共用的 URL 不在这里销毁。
+  const unmountCleanupRef = useRef({ isFullscreenPreview, hasCustomPreviewHandler: false, store });
+  unmountCleanupRef.current = {
+    isFullscreenPreview,
+    hasCustomPreviewHandler: typeof onPreviewSlotItems === 'function',
+    store,
+  };
+
+  // 只释放本组件创建的本地上传 blob；卸载时仅关闭本实例打开的槽位预览。
   useEffect(() => {
     return () => {
+      const cleanupMeta = unmountCleanupRef.current;
+      if (!cleanupMeta.isFullscreenPreview && !cleanupMeta.hasCustomPreviewHandler) {
+        const fp = cleanupMeta.store.getSnapshot?.()?.fullscreenPreview;
+        if (fp?.open && fp?.source === 'composer-slot') {
+          const ownedUrls = new Set();
+          Object.values(bucketsRef.current || {}).forEach((items) => {
+            if (!Array.isArray(items)) return;
+            items.forEach((item) => {
+              if (item?.url) ownedUrls.add(item.url);
+            });
+          });
+          const ownsPreview = Array.isArray(fp.items) && fp.items.some((item) => ownedUrls.has(item?.url));
+          if (ownsPreview) {
+            cleanupMeta.store.closeFullscreenPreview();
+          }
+        }
+      }
       const seen = new Set();
       Object.values(bucketsRef.current).forEach((items) => {
         if (!Array.isArray(items)) return;
@@ -160,9 +223,12 @@ export function MediaViewerComposer({
   const submittingRef = useRef(false);
   const currentDraftRef = useRef(prompt);
   currentDraftRef.current = prompt;
+  const prevAnnotationPrefixRef = useRef('');
   const isSwitchingRef = useRef(false);
   const config = useMediaGenerationConfig({ initialMode });
-  const { mode, setMode, closePopovers, model, videoGenMode, setVideoGenMode } = config;
+  const { mode, setMode, closePopovers, model, channel, videoGenMode, setVideoGenMode, setImageOperationId } = config;
+  const channelRef = useRef(channel);
+  channelRef.current = channel;
   const paramsRef = useRef(config.params);
   paramsRef.current = config.params;
 
@@ -183,17 +249,46 @@ export function MediaViewerComposer({
   }, [handedOff, setMode, closePopovers]);
 
   const consumedPrefillTokenRef = useRef(null);
+  const pendingFocusLengthRef = useRef(null);
+  const [prefillFocusNonce, setPrefillFocusNonce] = useState(0);
   useEffect(() => {
     if (!externalPrefill?.prompt || !externalPrefill?.token) return;
     if (consumedPrefillTokenRef.current === externalPrefill.token) return;
     consumedPrefillTokenRef.current = externalPrefill.token;
+    const targetKind = externalPrefill.kind === 'video' ? 'video' : 'image';
     setPrompt(externalPrefill.prompt);
     setUserPromptSuffix(externalPrefill.prompt);
     userPromptSuffixRef.current = externalPrefill.prompt;
-    setMode(externalPrefill.kind === 'video' ? 'video' : 'image');
+    if (externalPrefill.modelKey) {
+      config.selectPreferredModel?.(targetKind, externalPrefill.modelKey);
+    }
+    setMode(targetKind);
     closePopovers();
+    pendingFocusLengthRef.current = externalPrefill.prompt.length;
+    setPrefillFocusNonce((n) => n + 1);
     onExternalPrefillConsumed?.(externalPrefill.token);
-  }, [externalPrefill, setMode, closePopovers, onExternalPrefillConsumed]);
+  }, [externalPrefill, setMode, config.selectPreferredModel, closePopovers, onExternalPrefillConsumed]);
+
+  useEffect(() => {
+    const len = pendingFocusLengthRef.current;
+    if (len === null || prompt.length < len) return;
+    pendingFocusLengthRef.current = null;
+    if (typeof promptRef.current?.focus === 'function') {
+      promptRef.current.focus();
+      if (typeof promptRef.current.setSelectionRange === 'function') {
+        promptRef.current.setSelectionRange(len, len);
+      } else if (typeof document !== 'undefined' && typeof window !== 'undefined' && window.getSelection && document.createRange) {
+        const range = document.createRange();
+        range.selectNodeContents(promptRef.current);
+        range.collapse(false);
+        const sel = window.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      }
+    }
+  }, [prompt, prefillFocusNonce]);
 
   useEffect(() => {
     if (!notice) return undefined;
@@ -204,9 +299,9 @@ export function MediaViewerComposer({
   const videoModeId = VIDEO_MODE_IDS[videoGenMode] ?? 'text_to_video';
   const videoChoices = useMemo(() => (
     VIDEO_MODE_OPTIONS.filter((option) => (
-      operationsOf(model, 'video').some((operation) => operation.id === option.id)
+      operationsOf(model, 'video', channel).some((operation) => operation.id === option.id)
     ))
-  ), [model]);
+  ), [model, channel]);
 
   // 图像素材签名：推导必须且只能随素材增减触发，
   // 把生成方式标签列入依赖会让推导结果被标签状态回弹（缺陷回归）。
@@ -228,13 +323,19 @@ export function MediaViewerComposer({
     const scopedImageBuckets = Object.fromEntries(
       Object.entries(bucketsRef.current || {}).filter(([key]) => key.startsWith(prefix))
     );
-    return deriveAdaptiveOperation(model, 'image', scopedImageBuckets)?.id ?? 'text_to_image';
-  }, [mode, videoModeId, model, imageBucketsDependencyKey]);
+    return deriveAdaptiveOperation(model, 'image', scopedImageBuckets, '', channel)?.id ?? 'text_to_image';
+  }, [mode, videoModeId, model, channel, imageBucketsDependencyKey]);
+
+  useEffect(() => {
+    if (mode === 'image' && typeof setImageOperationId === 'function') {
+      setImageOperationId(currentOperationId);
+    }
+  }, [mode, currentOperationId, setImageOperationId]);
 
   const slotOperationId = mode === 'video' ? currentOperationId : undefined;
   const slots = useMemo(
-    () => slotPlan(model, mode, slotOperationId),
-    [model, mode, slotOperationId]
+    () => slotPlan(model, mode, slotOperationId, channel),
+    [model, mode, slotOperationId, channel]
   );
 
   useEffect(() => {
@@ -253,7 +354,7 @@ export function MediaViewerComposer({
   }, [mode, videoChoices, videoModeId, setVideoGenMode]);
 
   const opModeTabs = useMemo(() => {
-    const modelOps = operationsOf(model, mode);
+    const modelOps = operationsOf(model, mode, channel);
     if (!modelOps || modelOps.length === 0) return [];
 
     if (mode === 'video') {
@@ -308,7 +409,7 @@ export function MediaViewerComposer({
 
     // 图像模式已取消手选生成方式：生成方式由实际放入的素材数量自动推导，不再渲染页签行。
     return [];
-  }, [model, mode, videoModeId, setVideoGenMode]);
+  }, [model, mode, channel, videoModeId, setVideoGenMode]);
 
   const bucketKey = useCallback(
     (slot) => makeBucketKey(mode, model?.id, slot?.key),
@@ -317,8 +418,8 @@ export function MediaViewerComposer({
 
   // 契约组合规则（inputGroups）：组内必需素材未放入时，组外卡槽不可单独添加。
   const slotOperation = useMemo(
-    () => activeOperation(model, mode, slotOperationId),
-    [model, mode, slotOperationId]
+    () => activeOperation(model, mode, slotOperationId, channel),
+    [model, mode, slotOperationId, channel]
   );
   const resolvedTargetSlot = useMemo(() => {
     if (!targetSlot) return null;
@@ -339,6 +440,53 @@ export function MediaViewerComposer({
   const handleClosePicker = useCallback(() => {
     setPickerOpen(false);
   }, []);
+
+  const shownSlots = useMemo(
+    () => visibleSlots(slots, slotOperation, (member) => (buckets || {})[bucketKey(member)] || []),
+    [slots, slotOperation, buckets, bucketKey],
+  );
+
+  const slotContextKey = `${mode}:${model?.id ?? ''}:${mode === 'video' ? (videoModeId || '') : ''}`;
+  const prevSlotContextRef = useRef(slotContextKey);
+  const slotReferences = useMemo(
+    () => buildSlotReferenceCandidates({ shownSlots, buckets, bucketKey }),
+    [shownSlots, buckets, bucketKey],
+  );
+  const prevSlotReferencesRef = useRef(slotReferences);
+  useEffect(() => {
+    const prevRefs = prevSlotReferencesRef.current;
+    prevSlotReferencesRef.current = slotReferences;
+    const contextChanged = prevSlotContextRef.current !== slotContextKey;
+    prevSlotContextRef.current = slotContextKey;
+    if (prevRefs === slotReferences) return;
+    const synced = syncPromptRefsOnSlotChange(currentDraftRef.current, prevRefs, slotReferences, { contextChanged });
+    if (synced !== currentDraftRef.current) {
+      currentDraftRef.current = synced;
+      setPrompt(synced);
+      const nextSuffix = cleanAnnotationPrefix(synced, savedAnnotations);
+      setUserPromptSuffix(nextSuffix);
+      userPromptSuffixRef.current = nextSuffix;
+    }
+  }, [slotReferences, slotContextKey, savedAnnotations]);
+
+  const handlePreviewSlotItem = useCallback((item, slot, index) => {
+    const payload = buildSlotPreviewPayload({
+      shownSlots,
+      buckets: bucketsRef.current,
+      bucketKey,
+      targetSlot: slot,
+      targetItem: item,
+      targetIndex: index,
+    });
+    if (!payload) return;
+    closePopovers();
+    setPickerOpen(false);
+    if (typeof onPreviewSlotItems === 'function') {
+      onPreviewSlotItems(payload);
+    } else {
+      store.openFullscreenPreview(payload);
+    }
+  }, [shownSlots, bucketKey, closePopovers, onPreviewSlotItems, store]);
 
   // 方案 C 双轨打点自适应与全屏预览原图绑定机制
   useEffect(() => {
@@ -461,16 +609,6 @@ export function MediaViewerComposer({
           });
         }
       }
-
-      if (savedAnnotations.length > 0) {
-        // 2. 输入框自动同步「标记 1：...；标记 2：...」，保留用户补充描述
-        const prefix = savedAnnotations.map((a) => `标记 ${a.index}：${a.text}`).join('；');
-        const suffix = userPromptSuffixRef.current;
-        const fullText = suffix ? `${prefix}；${suffix}` : prefix;
-        setPrompt(fullText);
-      } else {
-        setPrompt(userPromptSuffixRef.current || '');
-      }
     } else {
       // 清空打点且无全屏固定图时，原图退槽，输入框打点前缀精准清除
       const currentList = (bucketsRef.current || {})[key] || [];
@@ -489,13 +627,28 @@ export function MediaViewerComposer({
           return { ...prev, [key]: filtered };
         });
       }
-      setPrompt(userPromptSuffixRef.current || '');
+    }
+
+    const nextAnnotationPrefix = shouldPinAsset && savedAnnotations.length > 0
+      ? savedAnnotations.map((a) => `标记 ${a.index}：${a.text}`).join('；')
+      : '';
+    const prevAnnotationPrefix = prevAnnotationPrefixRef.current;
+    prevAnnotationPrefixRef.current = nextAnnotationPrefix;
+    const syncedPrompt = resolveAnnotationPromptSync({
+      nextAnnotationPrefix,
+      prevAnnotationPrefix,
+      currentDraft: currentDraftRef.current,
+      userPromptSuffix: userPromptSuffixRef.current,
+    });
+    if (syncedPrompt !== null && syncedPrompt !== currentDraftRef.current) {
+      currentDraftRef.current = syncedPrompt;
+      setPrompt(syncedPrompt);
     }
   }, [savedAnnotations, pinnedPreviewAsset, isFullscreenPreview, activeItemId, activeItemTitle, activeItemUrl, activeItemMime, activeItemLocalPath, activeItemMarkBadge, mode, model?.id, slots, bucketKey]);
 
   const videoSlots = useMemo(() => {
     if (mode !== 'video' || !model) return [];
-    const ops = operationsOf(model, 'video');
+    const ops = operationsOf(model, 'video', channel);
     const list = [...(slots || [])];
     const seen = new Set(list.map((s) => s.key));
     for (const op of ops) {
@@ -526,7 +679,7 @@ export function MediaViewerComposer({
       }
     }
     return list;
-  }, [mode, model, slots]);
+  }, [mode, model, channel, slots]);
 
   // 提取用于视频模式推导的稳定依赖键（避免无关状态变动触发）
   const videoBucketsDependencyKey = useMemo(() => {
@@ -555,7 +708,7 @@ export function MediaViewerComposer({
     const scopedVideoBuckets = Object.fromEntries(
       Object.entries(bucketsRef.current).filter(([k]) => k.startsWith(prefix))
     );
-    const adaptiveOp = deriveAdaptiveOperation(model, 'video', scopedVideoBuckets, videoModeId);
+    const adaptiveOp = deriveAdaptiveOperation(model, 'video', scopedVideoBuckets, videoModeId, channelRef.current);
     if (adaptiveOp) {
       const matchOpt = VIDEO_MODE_OPTIONS.find((opt) => opt.id === adaptiveOp.id);
       if (matchOpt && matchOpt.label !== videoGenMode) {
@@ -606,7 +759,7 @@ export function MediaViewerComposer({
         }
 
         if (firstImg && sourceImgSlotKey) {
-          const firstFrameSlotPlan = slotPlan(model, 'video', 'first_frame');
+          const firstFrameSlotPlan = slotPlan(model, 'video', 'first_frame', channelRef.current);
           const firstFrameSlot = firstFrameSlotPlan.find((s) => s.role === 'first_frame') || firstFrameSlotPlan[0];
           if (firstFrameSlot) {
             const vKey = makeBucketKey('video', model?.id, firstFrameSlot.key);
@@ -641,7 +794,7 @@ export function MediaViewerComposer({
         setMode('video');
       } else {
         // 视频 -> 图像：即时推导视频槽，寻找首帧素材迁移为图像素材
-        const currentVideoSlots = slotPlan(model, 'video', videoModeId);
+        const currentVideoSlots = slotPlan(model, 'video', videoModeId, channelRef.current);
         const firstFrameSlot = currentVideoSlots.find((s) => s.role === 'first_frame');
         const srcVideoKey = firstFrameSlot ? makeBucketKey('video', model?.id, firstFrameSlot.key) : null;
         const firstFrameItems = srcVideoKey
@@ -697,6 +850,19 @@ export function MediaViewerComposer({
     targetSlotRef.current = slot;
     setPickerOpen(true);
   }, [closePopovers]);
+
+  const handleOpenAddAssetFromMention = useCallback(() => {
+    const unlocked = shownSlots.find((slot) => {
+      if (slotLockReason(slot, bucketsRef.current)) return false;
+      const room = slot.max == null ? Infinity : slot.max;
+      return (bucketsRef.current[bucketKey(slot)] || []).length < room;
+    });
+    if (unlocked) {
+      handleOpenPicker(unlocked);
+    } else {
+      setNotice('当前参考素材区已满或已锁定');
+    }
+  }, [shownSlots, slotLockReason, bucketKey, handleOpenPicker, setNotice]);
 
   const validateAssetForSlot = useCallback((asset, activeSlot, currentList, lock) => {
     const exactMime = inferMimeType(asset);
@@ -895,9 +1061,10 @@ export function MediaViewerComposer({
       if (lock) return lock;
       const room = slot.max == null ? Infinity : slot.max;
       if (list.length >= room) return 'full';
-      const needsDuration = slot.durationMax != null && (slot.type === 'video' || slot.type === 'audio');
-      const duration = needsDuration ? await readDuration(file) : null;
-      if (needsDuration && !Number.isFinite(duration)) return '这个文件读不出来';
+      const requiresDuration = slot.durationMax != null && (slot.type === 'video' || slot.type === 'audio');
+      const shouldProbeDuration = slot.type === 'video' || requiresDuration;
+      const duration = shouldProbeDuration ? await readDuration(file) : null;
+      if (requiresDuration && !Number.isFinite(duration)) return '这个文件读不出来';
       const reason = rejectionOf(file, slot, duration, { existing: list });
       if (reason) return reason;
       const fileMime = inferMimeType({ file, name: file.name }) || file.type || '';
@@ -1014,10 +1181,13 @@ export function MediaViewerComposer({
     return () => observer.disconnect();
   }, [prompt]);
 
-  const handlePromptChange = useCallback((e) => {
-    const val = e.target.value;
+  const handlePromptChange = useCallback((nextValue) => {
+    const val = typeof nextValue === 'string' ? nextValue : (nextValue?.target?.value ?? '');
+    currentDraftRef.current = val;
     setPrompt(val);
-    setUserPromptSuffix(cleanAnnotationPrefix(val, savedAnnotations));
+    const suffix = cleanAnnotationPrefix(val, savedAnnotations);
+    setUserPromptSuffix(suffix);
+    userPromptSuffixRef.current = suffix;
   }, [savedAnnotations]);
 
   const handleSend = useCallback(() => {
@@ -1034,21 +1204,21 @@ export function MediaViewerComposer({
     const scopedBuckets = Object.fromEntries(
       Object.entries(bucketsRef.current).filter(([key]) => key.startsWith(scopedPrefix))
     );
-    let activeOp = activeOperation(model, mode, currentOperationId) || deriveAdaptiveOperation(model, mode, scopedBuckets);
+    let activeOp = activeOperation(model, mode, currentOperationId, config.channel) || deriveAdaptiveOperation(model, mode, scopedBuckets, '', config.channel);
 
     // 参考页签空素材 = 文生视频（同上游接口按参数区分）：
     // 停留在 multi_ref 且无素材时回退 text_to_video，而非按参考拦空请求。
     if (mode === 'video' && currentOperationId === 'video_multi_ref') {
       const hasAnyMaterial = Object.values(scopedBuckets).some((val) => Array.isArray(val) && val.length > 0);
       if (!hasAnyMaterial) {
-        const textOp = (operationsOf(model, 'video') || []).find((op) => op.id === 'text_to_video');
+        const textOp = (operationsOf(model, 'video', config.channel) || []).find((op) => op.id === 'text_to_video');
         if (textOp) activeOp = textOp;
       }
     }
 
     // 首尾帧模式允许单首帧常驻，但提交时若仅首帧或仅尾帧，需按实际素材降级为合法操作（Issue #3045）
     if (mode === 'video' && (currentOperationId === 'first_last_frame' || activeOp?.id === 'first_last_frame')) {
-      const videoOps = operationsOf(model, 'video') || [];
+      const videoOps = operationsOf(model, 'video', config.channel) || [];
       const hasFirst = Object.entries(scopedBuckets).some(([k, v]) => {
         const slotKey = extractSlotKeyFromBucketKey(k).toLowerCase();
         return (slotKey.includes('first_frame') || slotKey.includes('firstframe')) && Array.isArray(v) && v.length > 0;
@@ -1071,7 +1241,7 @@ export function MediaViewerComposer({
 
     // 视频：文生视频是纯文本操作，素材不随请求发出（保持既有语义）。
     const isVideoTextOnly = mode === 'video' && activeOp?.id === 'text_to_video';
-    const submitSlots = slotPlan(model, mode, activeOp?.id);
+    const submitSlots = slotPlan(model, mode, activeOp?.id, config.channel);
     const opInputs = activeOp?.inputs || [];
 
     // 图像模式：契约里没有任何接受媒体输入的操作时，已放入的素材不可能被消费，
@@ -1167,9 +1337,22 @@ export function MediaViewerComposer({
       return;
     }
 
-    // 组装方位 Prompt 与 annotations 数组
+    // 组装方位 Prompt 与 annotations 数组（与提交素材序号保持一致编译 @ 引用）
+    const submitSlotReferences = isVideoTextOnly ? [] : buildSlotReferenceCandidates({
+      shownSlots: submitSlots.filter((slot) => {
+        if (!slot.guidedOnly) return true;
+        return opInputs.some((input) => (
+          input && input.type !== 'text' && input.role !== 'prompt'
+          && ((input.slot && input.slot === slot.slot)
+            || (input.role && input.role === slot.role && input.type === slot.type))
+        ));
+      }),
+      buckets,
+      bucketKey,
+    });
+    const compiledBasePrompt = compileSlotPromptForSubmit(trimmed, submitSlotReferences);
     // 保留人类可读说明与结构化区域重绘语法
-    let synthesizedPrompt = trimmed;
+    let synthesizedPrompt = compiledBasePrompt;
     if (savedAnnotations.length > 0) {
       const formattedAnnotations = savedAnnotations.map((a) => {
         const safeText = (a.text || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -1177,7 +1360,7 @@ export function MediaViewerComposer({
         const y = Number.isFinite(a.yPercent) ? a.yPercent.toFixed(1) : '0.0';
         return `[区域重绘 标记${a.index}: 坐标(x: ${x}%, y: ${y}%) 要求: "${safeText}"]`;
       }).join(' ');
-      synthesizedPrompt = `${trimmed} ${formattedAnnotations}`;
+      synthesizedPrompt = `${compiledBasePrompt} ${formattedAnnotations}`;
     }
     if (extraPromptHint) {
       synthesizedPrompt = `${synthesizedPrompt} ${extraPromptHint}`;
@@ -1230,7 +1413,7 @@ export function MediaViewerComposer({
     mode,
     model,
     videoModeId,
-    config.channel?.id,
+    config.channel,
     config.catalogStatus,
     config.catalogError,
     currentOperationId,
@@ -1244,11 +1427,25 @@ export function MediaViewerComposer({
     }
   }, [handleSend]);
 
-  // 生成前成本提示：只消费中枢目录已有的 pointsEstimate（按次/按张），视频按秒/分辨率计费时不按 batch=1 误报。
+  // 生成前成本提示：消费共享维度/时长计价器，随所选清晰度、质量、声音、张数与时长实时联动。
   const estimatedPoints = estimateMediaPoints({
-    points: mode === 'image' && config.catalogLive?.image ? config.channel?.points : null,
-    count: config.params?.batch,
+    pricing: config.catalogLive?.[mode] ? config.channel?.pricing : null,
+    points: config.catalogLive?.[mode] ? config.channel?.points : null,
+    kind: mode,
+    count: mode === 'image' ? config.params?.batch : 1,
+    duration: mode === 'video' ? config.params?.duration : undefined,
+    dimensions: {
+      ...(config.params?.resolution ? { resolution: config.params.resolution } : {}),
+      ...(config.params?.quality ? { quality: config.params.quality } : {}),
+      ...(config.params?.aspectRatio ? { aspectRatio: config.params.aspectRatio } : {}),
+      ...(typeof config.params?.hasSound === 'boolean' ? { sound: String(config.params.hasSound) } : {}),
+    },
   });
+  const estimatedPointsText = estimatedPoints
+    ? (estimatedPoints.mode === 'note'
+        ? estimatedPoints.text
+        : `${flowAlignmentText(t, 'mediaViewer.cost.estimated')} ≈${estimatedPoints.text} ${flowAlignmentText(t, 'mediaViewer.cost.unit')}${estimatedPoints.suffix || ''}`)
+    : '';
 
   return (
     <div className={`omx-mv-composer-outer${isFullscreenPreview ? ' omx-mv-composer-outer--fullscreen' : ''}`}>
@@ -1341,7 +1538,7 @@ export function MediaViewerComposer({
             slots.some((s) => (buckets[bucketKey(s)] ?? []).length > 0)
           ) ? (
             <div className="omx-slot-row">
-              {visibleSlots(slots, slotOperation, (member) => (buckets || {})[bucketKey(member)] || []).map((slot, index, shown) => {
+              {shownSlots.map((slot, index, shown) => {
                 const slotItems = buckets[bucketKey(slot)] ?? [];
                 const prevSlot = shown[index - 1];
                 const nextSlot = shown[index + 1];
@@ -1385,6 +1582,8 @@ export function MediaViewerComposer({
                   }}
                   onReject={setNotice}
                   onOpenReferencePicker={handleOpenPicker}
+                  onVideoDurationResolved={handleVideoDurationResolved}
+                  onPreviewItem={handlePreviewSlotItem}
                   lockReason={slotLockReason(slot, buckets)}
                     />
                     {showFrameSwap ? (
@@ -1403,7 +1602,7 @@ export function MediaViewerComposer({
             </div>
           ) : null}
           <div className="omx-mv-prompt-box" ref={promptBoxRef}>
-            <textarea // exempt-ui01: 专用多模态提示词输入框
+            <SlotPromptEditor // exempt-ui01: 专用多模态提示词原子胶囊编辑器
               ref={promptRef}
               className="omx-mv-prompt-textarea"
               value={prompt}
@@ -1414,8 +1613,9 @@ export function MediaViewerComposer({
                 : (mode === 'image'
                   ? '描述要生成或修改的画面内容'
                   : '描述要生成的视频画面与动作节奏')}
-              rows={2}
               disabled={disabled}
+              slotReferences={slotReferences}
+              onOpenAddAsset={shownSlots.length > 0 ? handleOpenAddAssetFromMention : undefined}
             />
           </div>
         </div>
@@ -1423,7 +1623,11 @@ export function MediaViewerComposer({
         {/* 3. 底部操作工具栏 (单行流不折行：移除内部模式切换与生成方式，仅保留模型与纯参数展示 ──► 发送) */}
         <div className="omx-mv-toolbar-bar">
           <div className="omx-mv-toolbar-left">
-            <MediaConfigControls config={config} showModeSwitch={false} showOpMode={false} />
+            <MediaConfigControls
+              config={config}
+              showModeSwitch={false}
+              showOpMode={false}
+            />
           </div>
 
           <div className="omx-mv-toolbar-right">
@@ -1431,9 +1635,9 @@ export function MediaViewerComposer({
               <span
                 className="omx-mv-cost"
                 title={flowAlignmentText(t, 'mediaViewer.cost.hint')}
-                aria-label={`${flowAlignmentText(t, 'mediaViewer.cost.estimated')} ≈${estimatedPoints.text} ${flowAlignmentText(t, 'mediaViewer.cost.unit')}`}
+                aria-label={estimatedPointsText}
               >
-                {flowAlignmentText(t, 'mediaViewer.cost.estimated')} ≈{estimatedPoints.text} {flowAlignmentText(t, 'mediaViewer.cost.unit')}
+                {estimatedPointsText}
               </span>
             ) : null}
             <button // exempt-ui01: 纯黑白主发送按钮

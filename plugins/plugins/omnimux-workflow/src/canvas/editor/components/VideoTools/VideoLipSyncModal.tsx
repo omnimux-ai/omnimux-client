@@ -6,6 +6,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { DurationControl } from 'dsh-ui-kit/duration-control';
 import { AlertCircle, X } from 'lucide-react';
 import type { ResolvedCloudVideoModel } from '../../../../shared/videoTools/cloudVideoToolCatalog.ts';
 import {
@@ -506,21 +507,50 @@ export const VideoLipSyncModal: React.FC<VideoLipSyncModalProps> = ({
                           </button>
                         );
                       })}
-                      <input
-                        id="wf-vlipsync-duration"
-                        type="number"
-                        className="wf-vlipsync-input"
-                        data-testid="wf-vlipsync-duration-input"
-                        min={schema.durationRange!.min}
-                        max={schema.durationRange!.max}
-                        step={schema.durationRange!.step ?? (schema.durationRange!.integer ? 1 : 'any')}
-                        value={draft.duration ?? ''}
-                        onChange={(e) => {
-                          setDurationTouched(true);
-                          setDraft((prev) => ({ ...prev, duration: e.target.value }));
-                        }}
-                        onKeyDown={handleKeyDownStop}
-                      />
+                      {typeof schema.durationRange!.min === 'number'
+                        && typeof schema.durationRange!.max === 'number'
+                        && Number.isFinite(schema.durationRange!.min)
+                        && Number.isFinite(schema.durationRange!.max)
+                        && schema.durationRange!.max > schema.durationRange!.min
+                        && ((typeof schema.durationRange!.step === 'number' && Number.isFinite(schema.durationRange!.step) && schema.durationRange!.step > 0)
+                          || schema.durationRange!.integer === true) ? (
+                          <DurationControl
+                            layout="inline"
+                            inputId="wf-vlipsync-duration"
+                            inputTestId="wf-vlipsync-duration-input"
+                            min={schema.durationRange!.min}
+                            max={schema.durationRange!.max}
+                            step={schema.durationRange!.step ?? 1}
+                            value={
+                              draft.duration !== undefined && draft.duration !== '' && Number.isFinite(Number(draft.duration))
+                                ? Number(draft.duration)
+                                : schema.durationRange!.min
+                            }
+                            unit="s"
+                            showLimits
+                            ariaLabel={t('videoLipSync.durationLabel')}
+                            onChange={(next) => {
+                              setDurationTouched(true);
+                              setDraft((prev) => ({ ...prev, duration: String(next) }));
+                            }}
+                          />
+                        ) : (
+                          <input
+                            id="wf-vlipsync-duration"
+                            type="number"
+                            className="wf-vlipsync-input"
+                            data-testid="wf-vlipsync-duration-input"
+                            min={schema.durationRange!.min}
+                            max={schema.durationRange!.max}
+                            step={schema.durationRange!.step ?? (schema.durationRange!.integer ? 1 : 'any')}
+                            value={draft.duration ?? ''}
+                            onChange={(e) => {
+                              setDurationTouched(true);
+                              setDraft((prev) => ({ ...prev, duration: e.target.value }));
+                            }}
+                            onKeyDown={handleKeyDownStop}
+                          />
+                        )}
                     </div>
                   )}
                   {schema.durationRange && (

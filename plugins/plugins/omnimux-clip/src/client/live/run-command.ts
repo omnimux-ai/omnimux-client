@@ -150,7 +150,11 @@ export async function runNativeCommand(command: Command, run: Execution) {
   }
   if (operation === 'clip_snapshot') {
     const { captureNativeFrames } = await import('./native-view')
-    const { frames } = await captureNativeFrames(args, run)
+    const { frames } = await captureNativeFrames(args, {
+      assertCurrent: run.assertCurrent,
+      revision: run.revision(),
+      revisionEpoch: command.revisionEpoch ?? 0,
+    })
     if (frames.some(frame => frame.png.size > MAX_FRAME_BYTES) || frames.reduce((bytes, frame) => bytes + frame.png.size, 0) > MAX_CAPTURE_BYTES) {
       throw new LiveClipError('PREVIEW_NOT_READY', 'This capture exceeds the preview size limit. Capture fewer frames.')
     }

@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, sym
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
-import { createLibraryStore } from './library.js'
+import { createLibraryStore, isValidDynamicCategoryId } from './library.js'
+import { resolveAssetsPaths } from './paths.js'
 import { createMappingStore } from './mappings.js'
 import { AssetsError } from './mappings.js'
 import { DISK_HEADROOM_BYTES, copyIntoVault } from './ingest.js'
@@ -518,5 +519,100 @@ describe('LibraryStore resolvePreview for audio, video, and unsupported files', 
       () => store.resolvePreview(docAsset.id, docAsset.files[0].id, ''),
       /preview only supports image, video, and audio/,
     )
+  })
+})
+
+describe('LibraryStore cloud-aligned and custom categories', () => {
+  it('exposes 12 built-in cloud categories plus 提示词 offline and respects live gateway order', () => {
+    const offline = makeStore()
+    const offlineCats = offline.listCategories()
+    assert.deepEqual(
+      offlineCats.map((c) => c.id),
+      ['character', 'scene', 'prop', 'material', 'style', 'audio', 'costume', 'pose', 'accessory', 'furniture', 'animal', 'lighting', 'knowledge'],
+    )
+    assert.equal(offlineCats.find((c) => c.id === 'material')?.zh, '特效素材')
+    assert.equal(offlineCats.find((c) => c.id === 'style')?.zh, '风格')
+    assert.equal(offlineCats.find((c) => c.id === 'knowledge')?.zh, '提示词')
+
+    const synced = createLibraryStore({
+      paths: resolveAssetsPaths({ homeDir: join(root, 'gw') }),
+      getCloudCategories: () => ({
+        source: 'gateway',
+        categories: [
+          { id: 'lighting', zh: '灯光', en: 'Lighting' },
+          { id: 'vehicle', zh: '载具', en: 'Vehicles' },
+          { id: 'material', zh: '素材', en: 'Materials' },
+        ],
+      }),
+    })
+    const syncedCats = synced.listCategories()
+    assert.deepEqual(syncedCats.map((c) => c.id), ['lighting', 'vehicle', 'material', 'knowledge'])
+    assert.equal(syncedCats.find((c) => c.id === 'material')?.zh, '特效素材')
+    assert.equal(syncedCats.find((c) => c.id === 'vehicle')?.zh, '载具')
+  })
+
+  it('preserves dynamic cloud and custom category types during offline hydration', async () => {
+    const dir = join(root, 'offline-hydrate')
+    const paths = resolveAssetsPaths({ homeDir: dir })
+    const online = createLibraryStore({
+      paths,
+      getCloudCategories: () => ({
+        source: 'gateway',
+        categories: [{ id: 'vehicle', zh: '载具', en: 'Vehicles' }],
+      }),
+    })
+    const custom = online.addCustomCategory('品牌主视觉')
+    const cloudAsset = await online.add({ name: '赛博摩托', type: 'vehicle' })
+    const customAsset = await online.add({ name: '主海报', type: custom.id })
+    const promptAsset = await online.add({ name: '开场口播', type: 'knowledge' })
+    assert.equal(cloudAsset.cite, '@载具/赛博摩托')
+    assert.equal(customAsset.cite, '@品牌主视觉/主海报')
+    assert.equal(promptAsset.cite, '@提示词/开场口播')
+
+    const reloaded = createLibraryStore({ paths, getCloudCategories: () => null })
+    assert.equal(reloaded.getView(cloudAsset.id)?.type, 'vehicle')
+    assert.equal(reloaded.getView(customAsset.id)?.type, custom.id)
+    assert.equal(reloaded.getView(promptAsset.id)?.cite, '@提示词/开场口播')
+    assert.deepEqual(reloaded.list({ type: 'vehicle' }).map((a) => a.id), [cloudAsset.id])
+    assert.deepEqual(reloaded.list({ type: 'cat_deleted01' }), [])
+    const editedOffline = await reloaded.update(cloudAsset.id, { name: '赛博摩托Pro', type: 'vehicle', description: '离线编辑' })
+    assert.equal(editedOffline.type, 'vehicle')
+    assert.equal(editedOffline.name, '赛博摩托Pro')
+    assert.equal(isValidDynamicCategoryId('constructor'), false)
+    assert.equal(isValidDynamicCategoryId('prototype'), false)
+    assert.equal(isValidDynamicCategoryId('__proto__'), false)
+  })
+
+  it('creates, renames, enforces uniqueness/limits, and deletes custom categories without losing assets', async () => {
+    const store = makeStore()
+    const created = store.addCustomCategory('客户A')
+    assert.match(created.id, /^cat_[a-z0-9]{4,32}$/)
+    assert.throws(() => store.addCustomCategory('客户a'), (err) => err?.code === 'category-name-conflict')
+    assert.throws(() => store.addCustomCategory('全部'), (err) => err?.code === 'category-name-conflict')
+    assert.throws(() => store.addCustomCategory('产品'), (err) => err?.code === 'category-name-conflict')
+    assert.throws(() => store.addCustomCategory('inspiration'), (err) => err?.code === 'category-name-conflict')
+    assert.throws(() => store.addCustomCategory('风格包'), (err) => err?.code === 'category-name-conflict')
+    assert.throws(() => store.addCustomCategory('bad/name'), (err) => err?.code === 'category-name-invalid')
+
+    const asset = await store.add({ name: '主形象', type: created.id })
+    assert.equal(asset.cite, '@客户A/主形象')
+
+    const renamed = store.renameCustomCategory(created.id, '品牌B')
+    assert.equal(renamed.name, '品牌B')
+    assert.equal(store.getView(asset.id)?.cite, '@品牌B/主形象')
+
+    const removed = store.removeCustomCategory(created.id)
+    assert.deepEqual(removed, { id: created.id, reassignedCount: 1 })
+    assert.equal(store.getView(asset.id)?.type, 'custom')
+    assert.equal(store.getView(asset.id)?.cite, '@未分类/主形象')
+    assert.throws(() => store.removeCustomCategory(created.id), (err) => err?.code === 'category-not-found')
+  })
+
+  it('rejects creating more than 50 custom categories', () => {
+    const store = makeStore()
+    for (let i = 0; i < 50; i += 1) {
+      store.addCustomCategory(`分组${i}`)
+    }
+    assert.throws(() => store.addCustomCategory('超出限制'), (err) => err?.code === 'category-limit-reached')
   })
 })

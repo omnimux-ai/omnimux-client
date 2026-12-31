@@ -43,8 +43,39 @@ function resolveCloudflareToken() {
   throw new Error('未找到 Cloudflare API Token。请设置 CLOUDFLARE_API_TOKEN 环境变量或通过 wrangler 登录。')
 }
 
+const DEFAULT_CLOUDFLARE_API_BASE_URL = 'https://api.cloudflare.com/client/v4'
+
+/**
+ * Allow overriding the Cloudflare API origin strictly with loopback HTTP servers
+ * for offline subprocess verification; reject all other origins so bearer tokens
+ * cannot be redirected to untrusted hosts.
+ */
+export function resolveCloudflareApiBaseUrl(rawOverride = process.env.CLOUDFLARE_API_BASE_URL) {
+  const trimmed = typeof rawOverride === 'string' ? rawOverride.trim() : ''
+  if (!trimmed) return DEFAULT_CLOUDFLARE_API_BASE_URL
+  let parsed
+  try {
+    parsed = new URL(trimmed)
+  } catch (cause) {
+    throw new Error(`CLOUDFLARE_API_BASE_URL is not a valid URL: ${trimmed}`, { cause })
+  }
+  const isOfficial = parsed.protocol === 'https:' && parsed.hostname === 'api.cloudflare.com'
+  const isLoopback = parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')
+  if (!isOfficial && !isLoopback) {
+    throw new Error('CLOUDFLARE_API_BASE_URL must target https://api.cloudflare.com or loopback http://127.0.0.1 / http://localhost')
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error('CLOUDFLARE_API_BASE_URL must not include credentials, query parameters, or fragments')
+  }
+  const normalizedPath = parsed.pathname.replace(/\/+$/u, '')
+  if (normalizedPath !== '/client/v4') {
+    throw new Error('CLOUDFLARE_API_BASE_URL pathname must be /client/v4')
+  }
+  return `${parsed.origin}${normalizedPath}`
+}
+
 async function cloudflare(token, path, init) {
-  const response = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
+  const response = await fetch(`${resolveCloudflareApiBaseUrl()}${path}`, {
     ...init,
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(init?.headers || {}) },
   })
@@ -67,13 +98,31 @@ async function resolveZoneId(token) {
   return String(zone.id)
 }
 
-/** 发布产物在 CDN 上的全部键：latest 别名 + 版本目录 + v1/v2 元数据与签名。 */
-export function releaseUrls(version, baseUrl = CDN_BASE_URL) {
+const VALID_PURGE_CHANNELS = new Set(['stable', 'beta', 'next'])
+
+function normalizeChannel(channel) {
+  if (channel === undefined || channel === '') return undefined
+  if (!VALID_PURGE_CHANNELS.has(channel)) {
+    throw new Error(`invalid channel ${JSON.stringify(channel)}; expected stable, beta, or next`)
+  }
+  return channel
+}
+
+function snapshotPathsForChannel(channel, version) {
+  if (!version) return []
+  const prefix = `api/desktop/snapshots/${channel}/v${version}`
+  return [
+    `${prefix}/${channel}.json`,
+    `${prefix}/${channel}.json.sig`,
+    `${prefix}/version-${channel}.json`,
+  ]
+}
+
+/** 发布产物在 CDN 上的全部键：支持按渠道裁剪，避免 beta/next 误清 stable 与 latest 别名。 */
+export function releaseUrls(version, baseUrl = CDN_BASE_URL, options = {}) {
   const origin = baseUrl.replace(/\/$/u, '')
-  // Purge all `releases/latest/*` aliases written and verified by `r2-dist-sync.mjs`:
-  //   macOS   — arm64, x64, and legacy mac/universal/DSH-Desktop aliases
-  //   Windows — x64 Setup and legacy Setup/DSH-Desktop aliases
-  const paths = [
+  const channel = normalizeChannel(options?.channel)
+  const latestPaths = [
     'releases/latest/OmniMux-arm64.dmg',
     'releases/latest/OmniMux-x64.dmg',
     'releases/latest/OmniMux-mac.dmg',
@@ -82,17 +131,44 @@ export function releaseUrls(version, baseUrl = CDN_BASE_URL) {
     'releases/latest/OmniMux-Setup.exe',
     'releases/latest/OmniMux-x64-Setup.exe',
     'releases/latest/DSH-Desktop-Setup.exe',
-    'api/desktop/version-stable.json',
-    'api/desktop/version-beta.json',
-    'api/desktop/version-next.json',
-    'api/desktop/v2/stable.json',
-    'api/desktop/v2/stable.json.sig',
-    'api/desktop/v2/beta.json',
-    'api/desktop/v2/beta.json.sig',
-    'api/desktop/v2/next.json',
-    'api/desktop/v2/next.json.sig',
-    'plugins/dsh-index.json',
   ]
+  const paths = []
+  if (channel === undefined) {
+    paths.push(
+      ...latestPaths,
+      'api/desktop/version-stable.json',
+      'api/desktop/version-beta.json',
+      'api/desktop/version-next.json',
+      'api/desktop/v2/stable.json',
+      'api/desktop/v2/stable.json.sig',
+      'api/desktop/v2/beta.json',
+      'api/desktop/v2/beta.json.sig',
+      'api/desktop/v2/next.json',
+      'api/desktop/v2/next.json.sig',
+      'api/desktop/rollout-state/stable.json',
+      'api/desktop/rollout-state/beta.json',
+      'api/desktop/rollout-state/next.json',
+      'plugins/dsh-index.json',
+    )
+  } else if (channel === 'stable') {
+    paths.push(
+      ...latestPaths,
+      'api/desktop/version-stable.json',
+      'api/desktop/v2/stable.json',
+      'api/desktop/v2/stable.json.sig',
+      'api/desktop/rollout-state/stable.json',
+      'plugins/dsh-index.json',
+      ...snapshotPathsForChannel('stable', version),
+    )
+  } else {
+    paths.push(
+      `api/desktop/version-${channel}.json`,
+      `api/desktop/v2/${channel}.json`,
+      `api/desktop/v2/${channel}.json.sig`,
+      `api/desktop/rollout-state/${channel}.json`,
+      ...snapshotPathsForChannel(channel, version),
+    )
+  }
   if (version) {
     paths.push(
       `releases/v${version}/OmniMux-${version}-arm64.dmg`,
@@ -118,7 +194,15 @@ async function main() {
   const args = process.argv.slice(2)
   const versionIndex = args.indexOf('--version')
   const version = versionIndex === -1 ? undefined : args[versionIndex + 1]
-  if (versionIndex !== -1 && !version) throw new Error('--version 需要一个版本号，例如 --version 2.0.22')
+  if (versionIndex !== -1 && (!version || version.startsWith('--'))) {
+    throw new Error('--version 需要一个版本号，例如 --version 2.0.22')
+  }
+  const channelIndex = args.indexOf('--channel')
+  const rawChannel = channelIndex === -1 ? undefined : args[channelIndex + 1]
+  if (channelIndex !== -1 && (!rawChannel || rawChannel.startsWith('--'))) {
+    throw new Error('--channel 需要指定 stable、beta 或 next')
+  }
+  const channel = normalizeChannel(rawChannel)
 
   const token = resolveCloudflareToken()
   const zoneId = await resolveZoneId(token)
@@ -129,9 +213,10 @@ async function main() {
     return
   }
 
-  const urls = releaseUrls(version)
+  const urls = releaseUrls(version, CDN_BASE_URL, { channel })
   await purge(token, zoneId, urls)
-  console.log(`✓ CDN 缓存已清理（${CDN_BASE_URL}，${String(urls.length)} 个 URL）`)
+  const scopeLabel = channel ? `，渠道 ${channel}` : ''
+  console.log(`✓ CDN 缓存已清理（${CDN_BASE_URL}${scopeLabel}，${String(urls.length)} 个 URL）`)
 }
 
 const invokedPath = process.argv[1]

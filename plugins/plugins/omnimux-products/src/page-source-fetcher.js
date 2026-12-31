@@ -1,8 +1,14 @@
 import { importDiagnosticCode } from './errors.js'
 import { isAllowedPublicPort, isPrivateHost } from './public-host.js'
-import { cleanText, extractMarkdownImages, isNoiseImageUrl, parseHtmlDocument } from './link-html-parser.js'
+import { cleanText, cleanTitle, extractMarkdownImages, isNoiseImageUrl, parseHtmlDocument } from './link-html-parser.js'
 
 export const DEFAULT_TIMEOUT_MS = 12000
+export const HUB_READER_TIMEOUT_MS = 5000
+export const HUB_READER_GRACE_MS = 80
+export const LOCAL_HTML_MIN_TEXT_CHARS = 200
+export const LOCAL_FALLBACK_GRACE_MS = 2000
+
+const CHALLENGE_SHELL_RE = /\b(?:enable javascript|just a moment|attention required|checking your browser|access denied|verify you are human|robot check|cloudflare)\b/i
 
 export const LINK_IMPORT_FAILURE_REASONS = Object.freeze({
   INVALID_URL: 'invalid-url',
@@ -405,23 +411,134 @@ async function raceWithSignal(promise, signal, onAbortValue) {
 }
 
 /**
- * Ask the hub to read the page (OmniMux Jina Reader, markdown out). A missing
- * seam or a failed read is not an error here: the caller still has its own GET.
+ * Determine whether a locally fetched HTML document already contains enough
+ * meaningful content to skip waiting on the slower cloud reader.
  *
- * @param {{ hub: Record<string, unknown> | null, url: string, signal?: AbortSignal }} input
+ * @param {import('./link-html-parser.js').ParsedPage | null | undefined} page
+ * @returns {boolean}
+ */
+export function hasSufficientLocalHtml(page) {
+  if (!page || typeof page !== 'object') return false
+  const meta = page.meta && typeof page.meta === 'object' ? page.meta : {}
+  const titleCandidate = page.title || meta['og:title']?.[0] || meta['twitter:title']?.[0] || ''
+  const title = cleanTitle(titleCandidate)
+  if (!title.name) return false
+  const text = typeof page.text === 'string' ? page.text.trim() : ''
+  const description = String(
+    meta['og:description']?.[0] || meta.description?.[0] || meta['twitter:description']?.[0] || '',
+  ).trim()
+  if (text.length < 400 && CHALLENGE_SHELL_RE.test(`${page.title || ''} ${text}`)) {
+    return false
+  }
+  if (text.length >= LOCAL_HTML_MIN_TEXT_CHARS) return true
+  const hasStructured = Array.isArray(page.nodes) && page.nodes.length > 0
+  const hasBullets = Array.isArray(page.bullets) && page.bullets.length > 0
+  if (hasStructured && (text.length >= 40 || description.length >= 25 || hasBullets)) return true
+  if (description.length >= 30 && (hasBullets || text.length >= 80)) return true
+  return false
+}
+
+/**
+ * Link a child AbortController to an optional parent signal and return a cleanup.
+ * @param {AbortSignal | undefined} parentSignal
+ * @returns {{ controller: AbortController, cleanup: () => void }}
+ */
+function createLinkedController(parentSignal) {
+  const controller = new AbortController()
+  const onParentAbort = () => {
+    if (!controller.signal.aborted) controller.abort(parentSignal?.reason)
+  }
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      controller.abort(parentSignal.reason)
+    } else {
+      parentSignal.addEventListener?.('abort', onParentAbort, { once: true })
+    }
+  }
+  return {
+    controller,
+    cleanup: () => {
+      parentSignal?.removeEventListener?.('abort', onParentAbort)
+    },
+  }
+}
+
+/**
+ * Wait at most `ms` for `promise` to resolve; if the grace window expires first,
+ * invoke `onExpire` and return `fallback`. Late rejections are observed and logged.
+ *
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {number} ms
+ * @param {T} fallback
+ * @param {() => void} [onExpire]
+ * @returns {Promise<T>}
+ */
+async function waitWithGrace(promise, ms, fallback, onExpire) {
+  const pending = Promise.resolve(promise)
+  if (!Number.isFinite(ms) || ms <= 0) {
+    pending.catch((error) => {
+      console.debug('[omnimux-products] late raced read ignored:', summarizeHubReadError(error))
+    })
+    onExpire?.()
+    return fallback
+  }
+  let expired = false
+  let timer = null
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      expired = true
+      onExpire?.()
+      resolve(fallback)
+    }, ms)
+    timer.unref?.()
+  })
+  pending.catch((error) => {
+    if (expired) {
+      console.debug('[omnimux-products] late raced read ignored:', summarizeHubReadError(error))
+    }
+  })
+  try {
+    return await Promise.race([pending, timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * Ask the hub to read the page (OmniMux Jina Reader, markdown out). A missing
+ * seam, timeout, or failed read is not an error here: the caller still has its
+ * own GET. A local timeout guards against older hubs or stubs that ignore `timeoutMs`.
+ *
+ * @param {{ hub: Record<string, unknown> | null, url: string, signal?: AbortSignal, timeoutMs?: number }} input
  * @returns {Promise<{ page: { pageContent: string, title: string } | null, errorCode: string | null }>}
  */
 async function readViaHub(input) {
   if (input.signal?.aborted || !input.hub || typeof input.hub.pageFetch !== 'function') {
     return { page: null, errorCode: null }
   }
+  const timeoutMs = Number.isFinite(input.timeoutMs) && Number(input.timeoutMs) > 0
+    ? Number(input.timeoutMs)
+    : HUB_READER_TIMEOUT_MS
+  const { controller, cleanup } = createLinkedController(input.signal)
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort(new Error(`hub.pageFetch timed out after ${timeoutMs}ms`))
+  }, timeoutMs)
+  timer.unref?.()
   try {
     const answer = await raceWithSignal(
-      input.signal ? input.hub.pageFetch(input.url, { signal: input.signal }) : input.hub.pageFetch(input.url),
-      input.signal,
+      input.hub.pageFetch(input.url, { signal: controller.signal, timeoutMs }),
+      controller.signal,
       null,
     )
-    if (input.signal?.aborted || !answer) return { page: null, errorCode: null }
+    if (input.signal?.aborted) return { page: null, errorCode: null }
+    if (timedOut) {
+      console.warn('[omnimux-products] hub.pageFetch timed out:', `timeoutMs=${timeoutMs}`)
+      return { page: null, errorCode: 'omnimux-timeout' }
+    }
+    if (!answer) return { page: null, errorCode: null }
     const row = answer && typeof answer === 'object' ? /** @type {Record<string, unknown>} */ (answer) : {}
     const pageContent = typeof row.pageContent === 'string' ? row.pageContent.trim() : ''
     if (!pageContent) return { page: null, errorCode: null }
@@ -431,8 +548,15 @@ async function readViaHub(input) {
     }
   } catch (error) {
     if (input.signal?.aborted) return { page: null, errorCode: null }
+    if (timedOut) {
+      console.warn('[omnimux-products] hub.pageFetch timed out:', `timeoutMs=${timeoutMs}`)
+      return { page: null, errorCode: 'omnimux-timeout' }
+    }
     console.warn('[omnimux-products] hub.pageFetch failed:', summarizeHubReadError(error))
     return { page: null, errorCode: importDiagnosticCode(error) ?? 'hub-read-error' }
+  } finally {
+    clearTimeout(timer)
+    cleanup()
   }
 }
 
@@ -490,52 +614,192 @@ function chooseCombinedFailureReason(fetchReason, hubErrorCode) {
 }
 
 /**
- * Read one page both ways at once: the hub returns clean Markdown for the model,
- * the guarded GET keeps structured extraction exact. Either read may fail alone;
- * the draft is assembled from whatever came back.
+ * Merge local parsed HTML with Hub markdown fallback when local HTML was a thin
+ * shell (for example an SPA skeleton) that lacked body copy or images.
  *
- * @param {{ url: string, fetcher: typeof fetch | null, timeoutMs: number, hub: Record<string, unknown> | null, signal?: AbortSignal }} input
+ * @param {import('./link-html-parser.js').ParsedPage} page
+ * @param {{ pageContent: string, title: string } | null} hubPage
+ * @returns {import('./link-html-parser.js').ParsedPage}
+ */
+function mergeThinPageWithHub(page, hubPage) {
+  if (!hubPage) return page
+  const mdPage = pageFromMarkdown(hubPage)
+  const localOk = hasSufficientLocalHtml(page)
+  return {
+    ...page,
+    title: localOk ? (page.title || mdPage.title) : (mdPage.title || page.title),
+    images: page.images.length > 0 ? page.images : mdPage.images,
+    text: page.text.length >= LOCAL_HTML_MIN_TEXT_CHARS ? page.text : (mdPage.text || page.text),
+  }
+}
+
+/**
+ * Throw the classified failure when neither local fetch nor the Hub reader
+ * produced usable page content.
+ *
+ * @param {unknown} fetchErr
+ * @param {string | null} hubErrorCode
+ * @returns {never}
+ */
+function throwCombinedFailure(fetchErr, hubErrorCode) {
+  if (fetchErr instanceof LinkImportError) {
+    const reason = fetchErr.code === 'invalid-url' || fetchErr.code === 'link-import-empty'
+      ? fetchErr.reason
+      : chooseCombinedFailureReason(fetchErr.reason, hubErrorCode)
+    throw new LinkImportError(fetchErr.code, fetchErr.message, reason)
+  }
+  if (fetchErr) throw fetchErr
+  throw new LinkImportError(
+    'link-import-failed',
+    'the page could not be read',
+    chooseCombinedFailureReason(null, hubErrorCode),
+  )
+}
+
+/**
+ * Read one page local-first with bounded cloud reader fallback: both the
+ * guarded GET and the Hub reader start together, but a rich local HTML page
+ * proceeds after a short grace window without blocking on a slow cloud reader.
+ * Thin SPA shells and challenge pages still await the bounded Hub reader.
+ *
+ * @param {{
+ *   url: string,
+ *   fetcher: typeof fetch | null,
+ *   timeoutMs: number,
+ *   hub: Record<string, unknown> | null,
+ *   signal?: AbortSignal,
+ *   readerTimeoutMs?: number,
+ *   hubGraceMs?: number,
+ *   localGraceMs?: number,
+ * }} input
  * @returns {Promise<{ page: import('./link-html-parser.js').ParsedPage, markdown: string, title: string, finalUrl: string }>}
  * @throws {LinkImportError} neither read produced a page
  */
 export async function readPageSource(input) {
   throwIfAborted(input.signal)
   const url = normalizeImportUrl(input.url)
-  const [hubSettled, fetchSettled] = await Promise.allSettled([
-    readViaHub({ hub: input.hub, url, signal: input.signal }),
-    readPageDocument({ ...input, url }),
-  ])
-  throwIfAborted(input.signal)
-  const hubResult = hubSettled.status === 'fulfilled' ? hubSettled.value : { page: null, errorCode: null }
-  const hubPage = hubResult.page
-  const fetched = fetchSettled.status === 'fulfilled' ? fetchSettled.value : null
+  const readerTimeoutMs = Number.isFinite(input.readerTimeoutMs) && Number(input.readerTimeoutMs) > 0
+    ? Number(input.readerTimeoutMs)
+    : HUB_READER_TIMEOUT_MS
+  const hubGraceMs = Number.isFinite(input.hubGraceMs) && Number(input.hubGraceMs) >= 0
+    ? Number(input.hubGraceMs)
+    : HUB_READER_GRACE_MS
+  const localGraceMs = Number.isFinite(input.localGraceMs) && Number(input.localGraceMs) >= 0
+    ? Number(input.localGraceMs)
+    : LOCAL_FALLBACK_GRACE_MS
 
-  if (fetched) {
-    const page = parseHtmlDocument(fetched.html, url)
-    return {
-      page,
-      markdown: hubPage?.pageContent ?? '',
-      title: hubPage?.title || page.title,
-      finalUrl: fetched.finalUrl,
-    }
-  }
-  if (hubPage) {
-    const page = pageFromMarkdown(hubPage)
-    return { page, markdown: hubPage.pageContent, title: hubPage.title || page.title, finalUrl: url }
-  }
-  if (fetchSettled.status === 'rejected') {
-    const fetchErr = fetchSettled.reason
-    if (fetchErr instanceof LinkImportError) {
-      const reason = fetchErr.code === 'invalid-url' || fetchErr.code === 'link-import-empty'
-        ? fetchErr.reason
-        : chooseCombinedFailureReason(fetchErr.reason, hubResult.errorCode)
-      throw new LinkImportError(fetchErr.code, fetchErr.message, reason)
-    }
-    throw fetchErr
-  }
-  throw new LinkImportError(
-    'link-import-failed',
-    'the page could not be read',
-    chooseCombinedFailureReason(null, hubResult.errorCode),
+  const hubLink = createLinkedController(input.signal)
+  const fetchLink = createLinkedController(input.signal)
+  const hasHubReader = Boolean(input.hub && typeof input.hub.pageFetch === 'function')
+
+  const hubPromise = readViaHub({
+    hub: input.hub,
+    url,
+    signal: hubLink.controller.signal,
+    timeoutMs: readerTimeoutMs,
+  })
+  const fetchPromise = readPageDocument({ ...input, url, signal: fetchLink.controller.signal })
+
+  const hubWrapped = hubPromise.then(
+    (value) => ({ source: 'hub', ok: true, value }),
+    (reason) => ({ source: 'hub', ok: false, reason }),
   )
+  const fetchWrapped = fetchPromise.then(
+    (value) => ({ source: 'fetch', ok: true, value }),
+    (reason) => ({ source: 'fetch', ok: false, reason }),
+  )
+
+  try {
+    const first = hasHubReader
+      ? await Promise.race([fetchWrapped, hubWrapped])
+      : await fetchWrapped
+    throwIfAborted(input.signal)
+
+    if (first.source === 'fetch') {
+      if (first.ok) {
+        const fetched = first.value
+        const page = parseHtmlDocument(fetched.html, url)
+        if (!hasHubReader) {
+          return { page, markdown: '', title: page.title, finalUrl: fetched.finalUrl }
+        }
+        if (hasSufficientLocalHtml(page)) {
+          const hubResult = await waitWithGrace(
+            hubPromise,
+            hubGraceMs,
+            { page: null, errorCode: null },
+            () => { hubLink.controller.abort(new Error('local html sufficient')) },
+          )
+          throwIfAborted(input.signal)
+          const hubPage = hubResult?.page ?? null
+          return {
+            page,
+            markdown: hubPage?.pageContent ?? '',
+            title: hubPage?.title || page.title,
+            finalUrl: fetched.finalUrl,
+          }
+        }
+        const hubResult = await hubPromise
+        throwIfAborted(input.signal)
+        const hubPage = hubResult?.page ?? null
+        const merged = mergeThinPageWithHub(page, hubPage)
+        return {
+          page: merged,
+          markdown: hubPage?.pageContent ?? '',
+          title: hubPage?.title || merged.title,
+          finalUrl: fetched.finalUrl,
+        }
+      }
+
+      // Branch B: local GET failed first — wait for bounded Hub reader.
+      const hubResult = await hubPromise
+      throwIfAborted(input.signal)
+      const hubPage = hubResult?.page ?? null
+      if (hubPage) {
+        const page = pageFromMarkdown(hubPage)
+        return { page, markdown: hubPage.pageContent, title: hubPage.title || page.title, finalUrl: url }
+      }
+      throwCombinedFailure(first.reason, hubResult?.errorCode ?? null)
+    }
+
+    // Hub settled first.
+    const hubResult = first.ok ? first.value : { page: null, errorCode: null }
+    const hubPage = hubResult?.page ?? null
+    if (hubPage) {
+      // Branch C: allow a bounded window for direct GET to supply exact JSON-LD/meta/images.
+      const fetchResult = await waitWithGrace(
+        fetchWrapped,
+        localGraceMs,
+        { source: 'fetch', ok: false, reason: null },
+        () => { fetchLink.controller.abort(new Error('hub markdown ready before local html')) },
+      )
+      throwIfAborted(input.signal)
+      if (fetchResult?.ok && fetchResult.value) {
+        const fetched = fetchResult.value
+        const page = mergeThinPageWithHub(parseHtmlDocument(fetched.html, url), hubPage)
+        return {
+          page,
+          markdown: hubPage.pageContent,
+          title: hubPage.title || page.title,
+          finalUrl: fetched.finalUrl,
+        }
+      }
+      const page = pageFromMarkdown(hubPage)
+      return { page, markdown: hubPage.pageContent, title: hubPage.title || page.title, finalUrl: url }
+    }
+
+    // Branch D: Hub returned null — await local GET to completion.
+    const fetchResult = await fetchWrapped
+    throwIfAborted(input.signal)
+    if (fetchResult.ok && fetchResult.value) {
+      const fetched = fetchResult.value
+      const page = parseHtmlDocument(fetched.html, url)
+      return { page, markdown: '', title: page.title, finalUrl: fetched.finalUrl }
+    }
+    throwCombinedFailure(fetchResult.reason, hubResult?.errorCode ?? null)
+  } finally {
+    hubLink.controller.abort()
+    fetchLink.controller.abort()
+    hubLink.cleanup()
+    fetchLink.cleanup()
+  }
 }

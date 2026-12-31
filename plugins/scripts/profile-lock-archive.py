@@ -19,6 +19,10 @@ import time
 import unicodedata
 
 SHA_40_RE = re.compile(r"^[0-9a-f]{40}$")
+WAIT_SECONDS_RE = re.compile(r"\A(?:\d+(?:\.\d+)?|\.\d+)\Z", re.ASCII)
+MAX_POSIX_PID = 2_147_483_647
+LEASE_KEYS = ("acquiredAt", "expiresAt", "leaseId", "operation", "owner", "pid", "schemaVersion")
+LEASE_OPERATIONS = frozenset(("sync", "restart", "cdp-verify", "unlock"))
 SYNC_SOURCE_FILENAME = ".materialize-source.json"
 MAX_SYNC_SOURCE_BYTES = 256 * 1024
 WAIT_LOG_INTERVAL_SECONDS = 30.0
@@ -29,10 +33,10 @@ class ActiveUpgradeLockError(ValueError):
 
 
 def _parse_wait_seconds(raw: str) -> float:
-    try:
-        value = float(raw)
-    except ValueError as error:
-        raise ValueError(f"invalid --wait seconds: {raw}") from error
+    text = str(raw)
+    if not WAIT_SECONDS_RE.match(text):
+        raise ValueError(f"invalid --wait seconds: {raw}")
+    value = float(text)
     if not math.isfinite(value) or value < 0:
         raise ValueError(f"invalid --wait seconds: {raw}")
     return value
@@ -429,9 +433,34 @@ def _record_sync_source(request: dict) -> dict:
 LIMITS = {"compressed": 128 << 20, "decoded": 544 << 20,
           "payload": 512 << 20, "file": 128 << 20,
           "members": 10000, "path": 1024, "depth": 32, "json": 1 << 20}
+MAX_JSON_DEPTH = 64
 
 
-def strict_json(raw: bytes) -> object:
+def _check_json_depth(text: str, max_depth: int = MAX_JSON_DEPTH) -> None:
+    depth = 0
+    in_string = False
+    escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch in "{[":
+            depth += 1
+            if depth > max_depth:
+                raise ValueError(f"JSON nesting depth exceeds {max_depth}")
+        elif ch in "}]":
+            if depth > 0:
+                depth -= 1
+
+
+def strict_json(raw: bytes, max_depth: int = MAX_JSON_DEPTH) -> object:
     """Decode unambiguous UTF-8 JSON, including nested objects."""
     def pairs(items):
         result = {}
@@ -444,8 +473,14 @@ def strict_json(raw: bytes) -> object:
     def constant(value):
         raise ValueError("non-finite JSON value")
 
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=pairs,
-                      parse_constant=constant)
+    text = raw.decode("utf-8")
+    if text.count("{") + text.count("[") > max_depth:
+        _check_json_depth(text, max_depth)
+    try:
+        return json.loads(text, object_pairs_hook=pairs,
+                          parse_constant=constant)
+    except RecursionError as error:
+        raise ValueError("JSON nesting too deep") from error
 
 
 def safe_path(path: str, missing: bool = False) -> pathlib.Path:
@@ -1106,7 +1141,7 @@ class ArchiveGuard:
             not isinstance(record["id"], str) or not record["id"]
             or not isinstance(record["operation"], str) or not record["operation"]
             or not isinstance(record["createdAt"], str) or not record["createdAt"]
-            or type(record["pid"]) is not int or record["pid"] <= 0
+            or type(record["pid"]) is not int or record["pid"] <= 0 or record["pid"] > MAX_POSIX_PID
         ):
             raise ValueError(f"Dev upgrade lock record values are invalid: {lock_path}")
 
@@ -1115,6 +1150,8 @@ class ArchiveGuard:
             os.kill(pid, 0)
         except ProcessLookupError:
             return
+        except OverflowError as error:
+            raise ValueError(f"Dev upgrade lock PID out of range: {lock_path}") from error
         except PermissionError:
             pass
         raise ActiveUpgradeLockError(
@@ -1181,24 +1218,9 @@ class ArchiveGuard:
                     lock = root / ".materialize.lock"
                     if str(root) in inherited:
                         fd = int(inherited[str(root)])
-                        current = os.fstat(fd)
-                        expected = lock.lstat()
-                        if (current.st_dev, current.st_ino) != (expected.st_dev, expected.st_ino):
-                            raise ValueError("inherited lock inode mismatch")
-                        # A separate open must conflict: an unlocked forged FD is not authority.
-                        probe = os.open(lock, os.O_RDWR | os.O_NOFOLLOW)
-                        try:
-                            try:
-                                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                            except BlockingIOError:
-                                pass
-                            else:
-                                raise ValueError("inherited FD does not hold lock")
-                        finally:
-                            os.close(probe)
-                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        _verify_inherited_lock(root, fd)
                     else:
-                        fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+                        fd = _open_persistent_flock_file(str(lock))
                         newly_opened.append(fd)
                         try:
                             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1247,11 +1269,440 @@ class ArchiveGuard:
             return subprocess.call(command, env=env, pass_fds=tuple(locks.values()))
 
 
+def _open_parent_dir_fd(parent: pathlib.Path) -> int:
+    """Open (creating if absent) a non-symlink parent directory as dir_fd."""
+    if not os.path.lexists(parent):
+        parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
+
+
+def _open_persistent_flock_file(lock_file: str) -> int:
+    """Open or create a persistent non-symlink lock file anchored via dir_fd."""
+    path = pathlib.Path(lock_file)
+    parent_fd = _open_parent_dir_fd(path.parent)
+    try:
+        return _open_dir_persistent_flock(parent_fd, path.name, str(path))
+    finally:
+        os.close(parent_fd)
+
+
+def _verify_inherited_lock(root: pathlib.Path, fd: int) -> None:
+    """Verify an inherited .materialize.lock FD via dir_fd-anchored probe, closing probe-stage TOCTOU."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    nonblock = getattr(os, "O_NONBLOCK", 0)
+    parent_fd = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | nofollow)
+    try:
+        current = os.fstat(fd)
+        expected = os.lstat(".materialize.lock", dir_fd=parent_fd)
+        if stat.S_ISLNK(expected.st_mode) or not stat.S_ISREG(expected.st_mode) or not stat.S_ISREG(current.st_mode):
+            raise ValueError("inherited lock file is unsafe or symlink")
+        if (current.st_dev, current.st_ino) != (expected.st_dev, expected.st_ino):
+            raise ValueError("inherited lock inode mismatch")
+        # A separate open must conflict: an unlocked forged FD is not authority.
+        probe = os.open(".materialize.lock", os.O_RDWR | nofollow | nonblock, dir_fd=parent_fd)
+        try:
+            probe_info = os.fstat(probe)
+            if not stat.S_ISREG(probe_info.st_mode):
+                raise ValueError("inherited lock probe file is unsafe")
+            if (probe_info.st_dev, probe_info.st_ino) != (current.st_dev, current.st_ino):
+                raise ValueError("inherited lock changed during probe")
+            try:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                raise ValueError("inherited FD does not hold lock")
+        finally:
+            os.close(probe)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        os.close(parent_fd)
+
+
+def _open_dir_persistent_flock(parent_fd: int, name: str, label: str) -> int:
+    try:
+        existing_info = os.lstat(name, dir_fd=parent_fd)
+    except FileNotFoundError:
+        existing_info = None
+    if existing_info is not None and (stat.S_ISLNK(existing_info.st_mode) or not stat.S_ISREG(existing_info.st_mode)):
+        raise ValueError(f"lock file is unsafe or symlink: {label}")
+    # Use O_CREAT|O_EXCL then fallback to avoid macOS APFS O_CREAT|O_NOFOLLOW ENOENT race.
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    nonblock = getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(
+            name,
+            os.O_RDWR | os.O_CREAT | os.O_EXCL | nofollow,
+            0o600,
+            dir_fd=parent_fd,
+        )
+    except FileExistsError:
+        fd = os.open(name, os.O_RDWR | nofollow | nonblock, dir_fd=parent_fd)
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode):
+            raise ValueError(f"lock file changed while opening: {label}")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _parse_utc_iso_ms(raw: object) -> float | None:
+    if not isinstance(raw, str) or "T" not in raw:
+        return None
+    try:
+        dt = datetime.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return None
+    try:
+        ms = dt.timestamp() * 1000.0
+    except (OverflowError, OSError, ValueError):
+        return None
+    if not math.isfinite(ms):
+        return None
+    return ms
+
+
+def _validate_lease_record(parsed: object) -> tuple[bool, float | None, str | None]:
+    if not isinstance(parsed, dict):
+        return False, None, "lease JSON root must be an object"
+    if tuple(sorted(parsed.keys())) != LEASE_KEYS:
+        return False, None, "lease JSON keys do not match contract"
+    schema = parsed.get("schemaVersion")
+    if type(schema) is not int or schema != 1:
+        return False, None, "lease schemaVersion invalid"
+    lease_id = parsed.get("leaseId")
+    if not isinstance(lease_id, str) or not lease_id:
+        return False, None, "lease leaseId invalid"
+    owner = parsed.get("owner")
+    if not isinstance(owner, str) or not owner:
+        return False, None, "lease owner invalid"
+    operation = parsed.get("operation")
+    if not isinstance(operation, str) or operation not in LEASE_OPERATIONS:
+        return False, None, "lease operation invalid"
+    pid = parsed.get("pid")
+    if type(pid) is not int or pid <= 0 or pid > MAX_POSIX_PID:
+        return False, None, "lease pid invalid"
+    if _parse_utc_iso_ms(parsed.get("acquiredAt")) is None:
+        return False, None, "lease acquiredAt invalid"
+    expires_ms = _parse_utc_iso_ms(parsed.get("expiresAt"))
+    if expires_ms is None:
+        return False, None, "lease expiresAt invalid"
+    return True, expires_ms, None
+
+
+def _parse_flock_hold_args(args: list[str]) -> tuple[float, str]:
+    wait_seconds = 0.0
+    positional: list[str] = []
+    idx = 0
+    while idx < len(args):
+        token = args[idx]
+        if token == "--non-blocking":
+            wait_seconds = 0.0
+            idx += 1
+            continue
+        if token == "--wait":
+            if idx + 1 >= len(args):
+                raise ValueError("--wait requires a non-negative decimal number")
+            wait_seconds = _parse_wait_seconds(args[idx + 1])
+            idx += 2
+            continue
+        if token.startswith("--wait="):
+            wait_seconds = _parse_wait_seconds(token.split("=", 1)[1])
+            idx += 1
+            continue
+        positional.append(token)
+        idx += 1
+    if len(positional) != 1 or not positional[0]:
+        raise ValueError("flock-hold requires exactly one lock file path")
+    return wait_seconds, positional[0]
+
+
+def _pid_is_alive(pid: object) -> bool:
+    if type(pid) is not int or pid <= 0 or pid > MAX_POSIX_PID:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except (ProcessLookupError, OverflowError):
+        return False
+    except PermissionError:
+        return True
+
+
+def _reclaim_stale_lease(
+    claim_lock_path: str,
+    lease_path: str,
+    expected_lease_id: str,
+    expected_dev: int,
+    expected_ino: int,
+    now_ms: float,
+    replacement_bytes: bytes,
+) -> dict[str, str]:
+    """Serialize stale lease reclamation under a persistent kernel flock(2) file."""
+    if not math.isfinite(now_ms):
+        raise ValueError("now_ms must be finite")
+    if not replacement_bytes or len(replacement_bytes) > 8192:
+        raise ValueError("replacement lease payload must be 1..8192 bytes")
+    try:
+        replacement_parsed = strict_json(replacement_bytes)
+    except (UnicodeDecodeError, ValueError) as error:
+        raise ValueError(f"replacement lease payload invalid: {error}") from error
+    rep_ok, _, rep_err = _validate_lease_record(replacement_parsed)
+    if not rep_ok:
+        raise ValueError(f"replacement lease record invalid: {rep_err}")
+
+    claim_obj = pathlib.Path(claim_lock_path)
+    lease_obj = pathlib.Path(lease_path)
+    if claim_obj.parent != lease_obj.parent:
+        raise ValueError("claim lock and lease file must share parent directory")
+
+    parent_fd = _open_parent_dir_fd(claim_obj.parent)
+    try:
+        claim_fd = _open_dir_persistent_flock(parent_fd, claim_obj.name, claim_lock_path)
+        try:
+            try:
+                fcntl.flock(claim_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return {"status": "contention"}
+            try:
+                read_fd = os.open(
+                    lease_obj.name,
+                    os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+                    dir_fd=parent_fd,
+                )
+            except FileNotFoundError:
+                return {"status": "contention"}
+            except OSError as error:
+                return {"status": "unsafe-lease", "detail": str(error)}
+            try:
+                info = os.fstat(read_fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 8192:
+                    return {"status": "unsafe-lease", "detail": f"lease file unsafe or oversized: {lease_path}"}
+                if info.st_dev != expected_dev or info.st_ino != expected_ino:
+                    return {"status": "contention"}
+                chunks: list[bytes] = []
+                total = 0
+                while total <= 8192:
+                    chunk = os.read(read_fd, 8193 - total)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    total += len(chunk)
+                if total > 8192:
+                    return {"status": "unsafe-lease", "detail": f"lease file exceeded size limit: {lease_path}"}
+                raw_bytes = b"".join(chunks)
+            finally:
+                os.close(read_fd)
+
+            try:
+                parsed = strict_json(raw_bytes)
+            except (UnicodeDecodeError, ValueError):
+                return {"status": "invalid-lease", "detail": f"lease JSON parse failed: {lease_path}"}
+            valid, expires_ms, invalid_reason = _validate_lease_record(parsed)
+            if not valid or expires_ms is None:
+                return {"status": "invalid-lease", "detail": f"{invalid_reason}: {lease_path}"}
+            if parsed["leaseId"] != expected_lease_id:
+                return {"status": "contention"}
+
+            alive = _pid_is_alive(parsed["pid"])
+            expired = expires_ms <= now_ms
+            if alive and not expired:
+                return {"status": "contention"}
+
+            tmp_name = f".{lease_obj.name}.{os.getpid()}.{time.time_ns()}.tmp"
+            new_fd = os.open(
+                tmp_name,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+                dir_fd=parent_fd,
+            )
+            try:
+                view = memoryview(replacement_bytes)
+                written = 0
+                while written < len(view):
+                    written += os.write(new_fd, view[written:])
+                os.fsync(new_fd)
+            except BaseException:
+                os.close(new_fd)
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(tmp_name, dir_fd=parent_fd)
+                raise
+            os.close(new_fd)
+            try:
+                os.replace(tmp_name, lease_obj.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+            except BaseException:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(tmp_name, dir_fd=parent_fd)
+                raise
+            with contextlib.suppress(OSError):
+                os.fsync(parent_fd)
+            return {"status": "reclaimed"}
+        finally:
+            with contextlib.suppress(OSError):
+                fcntl.flock(claim_fd, fcntl.LOCK_UN)
+            os.close(claim_fd)
+    finally:
+        os.close(parent_fd)
+
+
+def _release_lease(claim_lock_path: str, lease_path: str, expected_lease_id: str) -> dict[str, str]:
+    """Serialize lease release under the same persistent kernel flock(2) file as reclaim."""
+    claim_obj = pathlib.Path(claim_lock_path)
+    lease_obj = pathlib.Path(lease_path)
+    if claim_obj.parent != lease_obj.parent:
+        raise ValueError("claim lock and lease file must share parent directory")
+    if not expected_lease_id:
+        raise ValueError("expected leaseId must be non-empty")
+    parent_fd = _open_parent_dir_fd(claim_obj.parent)
+    try:
+        claim_fd = _open_dir_persistent_flock(parent_fd, claim_obj.name, claim_lock_path)
+        try:
+            deadline = time.monotonic() + 5.0
+            while True:
+                try:
+                    fcntl.flock(claim_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return {"status": "busy"}
+                    time.sleep(min(0.01, remaining))
+            try:
+                read_fd = os.open(
+                    lease_obj.name,
+                    os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+                    dir_fd=parent_fd,
+                )
+            except FileNotFoundError:
+                return {"status": "noop"}
+            try:
+                info = os.fstat(read_fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 8192:
+                    return {"status": "noop"}
+                chunks: list[bytes] = []
+                total = 0
+                while total <= 8192:
+                    chunk = os.read(read_fd, 8193 - total)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    total += len(chunk)
+                if total > 8192:
+                    return {"status": "noop"}
+                parsed = strict_json(b"".join(chunks))
+            except (UnicodeDecodeError, ValueError, OSError):
+                return {"status": "noop"}
+            finally:
+                os.close(read_fd)
+            if not isinstance(parsed, dict) or parsed.get("leaseId") != expected_lease_id:
+                return {"status": "noop"}
+            try:
+                os.unlink(lease_obj.name, dir_fd=parent_fd)
+            except FileNotFoundError:
+                return {"status": "noop"}
+            with contextlib.suppress(OSError):
+                os.fsync(parent_fd)
+            return {"status": "released"}
+        finally:
+            with contextlib.suppress(OSError):
+                fcntl.flock(claim_fd, fcntl.LOCK_UN)
+            os.close(claim_fd)
+    finally:
+        os.close(parent_fd)
+
+
 def main() -> int:
     """CLI entry for cooperative profile locks, anchored file ops, strict JSON, and archives."""
     if sys.version_info < (3, 12):
         raise ValueError("Python >=3.12 required")
     action = sys.argv[1]
+    if action == "flock-hold":
+        wait_seconds, lock_file = _parse_flock_hold_args(sys.argv[2:])
+        fd = _open_persistent_flock_file(lock_file)
+        deadline = time.monotonic() + wait_seconds
+        try:
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    remaining = deadline - time.monotonic()
+                    if wait_seconds <= 0 or remaining <= 0:
+                        print("BUSY", file=sys.stderr, flush=True)
+                        return 11
+                    time.sleep(min(0.025, remaining))
+            print("LOCKED", flush=True)
+            sys.stdin.read()
+            return 0
+        finally:
+            with contextlib.suppress(OSError):
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+    if action == "release-lease":
+        if len(sys.argv) != 5:
+            raise ValueError("release-lease requires 3 arguments")
+        claim_lock_path, lease_path, expected_lease_id = sys.argv[2:5]
+        result = _release_lease(claim_lock_path, lease_path, expected_lease_id)
+        print(json.dumps(result))
+        return 0
+    if action == "reclaim-stale-lease":
+        if len(sys.argv) != 8:
+            raise ValueError("reclaim-stale-lease requires 6 arguments")
+        claim_lock_path, lease_path, expected_lease_id, expected_dev_s, expected_ino_s, now_ms_s = sys.argv[2:8]
+        replacement_bytes = sys.stdin.buffer.read(8193)
+        result = _reclaim_stale_lease(
+            claim_lock_path=claim_lock_path,
+            lease_path=lease_path,
+            expected_lease_id=expected_lease_id,
+            expected_dev=int(expected_dev_s),
+            expected_ino=int(expected_ino_s),
+            now_ms=float(now_ms_s),
+            replacement_bytes=replacement_bytes,
+        )
+        print(json.dumps(result))
+        return 0
+    if action == "probe-locks":
+        raw_profiles = sys.argv[2:]
+        for raw_profile in raw_profiles:
+            try:
+                raw_info = os.lstat(raw_profile)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(raw_info.st_mode) or not stat.S_ISDIR(raw_info.st_mode):
+                raise ValueError(f"profile directory is unsafe or symlink: {raw_profile}")
+            resolved = os.path.realpath(raw_profile)
+            lock_path = pathlib.Path(resolved) / ".materialize.lock"
+            try:
+                info = os.lstat(lock_path)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+                raise ValueError(f"materialize lock is unsafe or symlink: {lock_path}")
+            fd = os.open(lock_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            try:
+                opened = os.fstat(fd)
+                if not stat.S_ISREG(opened.st_mode):
+                    raise ValueError(f"materialize lock changed during probe: {lock_path}")
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    print(json.dumps({
+                        "busy": True,
+                        "reason": "materialize-lock-active",
+                        "lockPath": str(lock_path),
+                        "detail": f"共享 Dev 正在执行同步事务（锁文件 {lock_path}）",
+                    }))
+                    return 0
+                else:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+        print(json.dumps({"busy": False}))
+        return 0
     if action == "check-locks":
         wait_seconds, raw_profiles = _parse_lock_cli_args(sys.argv[2:])
         inherited = json.loads(os.environ.get("OMNIMUX_PROFILE_LOCKS", "{}"))
@@ -1262,21 +1713,7 @@ def main() -> int:
         for profile in profiles:
             root = safe_path(profile)
             fd = int(inherited[profile])
-            info = os.fstat(fd)
-            lock = (root / ".materialize.lock").lstat()
-            if (info.st_dev, info.st_ino) != (lock.st_dev, lock.st_ino):
-                raise ValueError("inherited lock inode mismatch")
-            probe = os.open(root / ".materialize.lock", os.O_RDWR | os.O_NOFOLLOW)
-            try:
-                try:
-                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    pass
-                else:
-                    raise ValueError("inherited FD does not hold lock")
-            finally:
-                os.close(probe)
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _verify_inherited_lock(root, fd)
         return 0
     if action == "lock":
         split = sys.argv.index("--")

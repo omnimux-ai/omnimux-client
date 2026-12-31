@@ -307,9 +307,10 @@ test('Wave 1: sidebar right-click context menu on Bot/Group/Section, cascading s
   assert.deepEqual(calls.at(-1), { action: 'setFlags', botId: 'bot-dev', sectionId: 'sec-b' })
   assert.equal(h.doc.body.querySelector('.omx-bot-context-menu'), null)
 
-  // Reopen Bot menu: Pin
+  // Reopen Bot menu: Pin (moves bot-dev into top Pinned section, so re-query its live DOM line afterward)
+  const getDevLine = () => h.container.querySelector('[data-bot-id="bot-dev"] .omx-bot-line')
   await h.act(async () => {
-    devLine.dispatchEvent(new h.dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }))
+    getDevLine().dispatchEvent(new h.dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }))
   })
   await h.flush()
   await h.act(async () => {
@@ -320,7 +321,7 @@ test('Wave 1: sidebar right-click context menu on Bot/Group/Section, cascading s
 
   // Set main & Stop run & Copy ID
   await h.act(async () => {
-    devLine.dispatchEvent(new h.dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }))
+    getDevLine().dispatchEvent(new h.dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }))
   })
   await h.flush()
   await h.act(async () => {
@@ -330,7 +331,7 @@ test('Wave 1: sidebar right-click context menu on Bot/Group/Section, cascading s
   assert.deepEqual(calls.at(-1), { action: 'setMain', botId: 'bot-dev', main: true })
 
   await h.act(async () => {
-    devLine.dispatchEvent(new h.dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }))
+    getDevLine().dispatchEvent(new h.dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }))
   })
   await h.flush()
   await h.act(async () => {
@@ -340,7 +341,7 @@ test('Wave 1: sidebar right-click context menu on Bot/Group/Section, cascading s
   assert.deepEqual(calls.at(-1), { action: 'stopBot', botId: 'bot-dev' })
 
   await h.act(async () => {
-    devLine.dispatchEvent(new h.dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }))
+    getDevLine().dispatchEvent(new h.dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }))
   })
   await h.flush()
   await h.act(async () => {
@@ -353,7 +354,7 @@ test('Wave 1: sidebar right-click context menu on Bot/Group/Section, cascading s
   // Delete Bot opens ConfirmModal without calling deleteBot immediately
   const beforeDeleteCount = calls.filter(c => c.action === 'deleteBot').length
   await h.act(async () => {
-    devLine.dispatchEvent(new h.dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }))
+    getDevLine().dispatchEvent(new h.dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }))
   })
   await h.flush()
   await h.act(async () => {
@@ -426,7 +427,7 @@ test('Wave 1: sidebar right-click context menu on Bot/Group/Section, cascading s
   })
   await h.flush()
   await h.act(async () => {
-    ;[...h.doc.body.querySelectorAll('.omx-bot-context-menu [role="menuitem"]')].find(el => el.textContent.includes('下移分组')).click()
+    ;[...h.doc.body.querySelectorAll('.omx-bot-context-menu [role="menuitem"]')].find(el => el.textContent.trim() === '下移').click()
   })
   await h.flush()
   assert.deepEqual(calls.at(-1), { action: 'reorderSections', ids: ['sec-b', 'sec-a'] })
@@ -436,16 +437,29 @@ test('Wave 1: sidebar right-click context menu on Bot/Group/Section, cascading s
   })
   await h.flush()
   await h.act(async () => {
-    ;[...h.doc.body.querySelectorAll('.omx-bot-context-menu [role="menuitem"]')].find(el => el.textContent.includes('在此新建 Bot')).click()
+    ;[...h.doc.body.querySelectorAll('.omx-bot-context-menu [role="menuitem"]')].find(el => el.textContent.trim() === '新建 Bot').click()
   })
   await h.flush()
   const createDialog = h.doc.body.querySelector('[role="dialog"]')
   assert.ok(createDialog)
-  assert.match(createDialog.textContent, /核心组/, 'BotFormModal should open advanced section and preselect defaultSectionId')
+  assert.equal(createDialog.querySelector('.omx-bot-advanced-toggle'), null, 'create mode must omit More options toggle')
+  assert.equal(createDialog.querySelector('.omx-bot-advanced-panel'), null, 'create mode must omit More options panel')
+  const createNameInput = createDialog.querySelector('input[placeholder="输入 Bot 名称"]')
+  assert.ok(createNameInput)
   await h.act(async () => {
-    ;[...createDialog.querySelectorAll('button')].find(el => el.textContent.trim() === '取消')?.click()
+    const prev = createNameInput.value
+    createNameInput.value = '核心助手'
+    createNameInput._valueTracker?.setValue(prev)
+    createNameInput.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
   })
   await h.flush()
+  await h.act(async () => {
+    createDialog.querySelector('button[type="submit"]').click()
+  })
+  await h.flush()
+  assert.equal(calls.at(-1)?.action, 'createBot')
+  assert.equal(calls.at(-1)?.name, '核心助手')
+  assert.equal(calls.at(-1)?.sectionId, 'sec-a', 'folder-triggered create must still preserve defaultSectionId silently')
 
   // Sole main bot: removeMainBot must be disabled
   const leadLine = h.container.querySelector('[data-bot-id="bot-lead"] .omx-bot-line')
@@ -581,16 +595,14 @@ test('Wave 1: drag-and-drop moves bots/groups/sections, Alt+Arrow reorders secti
   })
   await h.flush()
 
-  // Collapsed section pile: up to 3 unique avatars + "+1" overflow (4 unique bots - 3 shown = 1) + waitingApproval dot
+  // Collapsed folder card keeps 54px two-line count subtitle and pending approval badge (no legacy avatar pile).
   const secA = h.container.querySelector('[data-section-id="sec-a"]')
-  const pile = secA.querySelector('.omx-bot-section-pile')
-  assert.ok(pile)
-  assert.equal(pile.querySelectorAll('.omx-bot-section-pile-item').length, 3)
-  assert.equal(pile.querySelector('.omx-bot-section-pile-more')?.textContent?.trim(), '+1')
-  assert.equal(secA.querySelector('.omx-bot-status-dot')?.getAttribute('data-state'), 'waitingApproval')
+  const secAToggle = secA.querySelector('.omx-bot-folder-toggle')
+  assert.ok(secAToggle)
+  assert.match(secA.querySelector('.omx-bot-row-sub')?.textContent ?? '', /项/)
+  assert.equal(secA.querySelector('[data-section-urgent="sec-a"]')?.textContent?.trim(), '1')
 
   // Alt+ArrowDown on sec-a reorders sections
-  const secAToggle = secA.querySelector('.omx-bot-section-toggle')
   await h.act(async () => {
     h.dispatchKey(secAToggle, 'ArrowDown', { altKey: true })
   })
@@ -615,12 +627,17 @@ test('Wave 1: drag-and-drop moves bots/groups/sections, Alt+Arrow reorders secti
   await h.flush()
   assert.deepEqual(calls.at(-1), { action: 'setFlags', botId: 'bot-qa', sectionId: 'sec-b' })
 
-  // Drag room-1 onto ungrouped scroll container -> saveSection remove from sec-a
-  const ungrouped = h.container.querySelector('.omx-bots-scroll')
+  // Expand sec-a and drag room-1 onto temporary bottom no-folder tray -> saveSection remove from sec-a
+  await h.act(async () => { secAToggle.click() })
+  await h.flush()
+  const roomLine = h.container.querySelector('[data-room-id="room-1"] .omx-group-line')
+  assert.ok(roomLine)
   const dt2 = createDragDataTransfer()
-  dt2.setData('application/x-omnimux-sidebar', JSON.stringify({ kind: 'group', id: 'room-1', sectionId: 'sec-a' }))
-  await h.act(async () => { ungrouped.dispatchEvent(makeDragEvent('dragover', dt2)) })
-  await h.act(async () => { ungrouped.dispatchEvent(makeDragEvent('drop', dt2)) })
+  await h.act(async () => { roomLine.dispatchEvent(makeDragEvent('dragstart', dt2)) })
+  const noFolderTray = h.container.querySelector('[data-bot-no-folder="true"]')
+  assert.ok(noFolderTray)
+  await h.act(async () => { noFolderTray.dispatchEvent(makeDragEvent('dragover', dt2)) })
+  await h.act(async () => { noFolderTray.dispatchEvent(makeDragEvent('drop', dt2)) })
   await h.flush()
   assert.deepEqual(calls.at(-1), { action: 'saveSection', id: 'sec-a', remove: ['room-1'] })
 
@@ -956,8 +973,8 @@ test('Wave 1: styles.css and locales enforce DESIGN.md v3.0 material, corner-sha
     '.omx-waiting-popover',
   ]
   for (const sel of popoverSelectors) {
-    const re = new RegExp(`${sel.replace('.', '\\.')}\\s*\\{[^}]*background:\\s*var\\(--dsw-specific-menu,\\s*var\\(--dsw-alias-bg-layer-2\\)\\)`, 's')
-    assert.match(css, re, `${sel} must use --dsw-specific-menu with --dsw-alias-bg-layer-2 fallback`)
+    const re = new RegExp(`${sel.replace('.', '\\.')}\\s*\\{[^}]*background:\\s*var\\(--dsw-alias-bg-layer-2,\\s*var\\(--dsw-alias-bg-base\\)\\)`, 's')
+    assert.match(css, re, `${sel} must use opaque --dsw-alias-bg-layer-2 with --dsw-alias-bg-base fallback`)
   }
   assert.match(
     css,

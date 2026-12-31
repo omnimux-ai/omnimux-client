@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Badge, Button, DropdownSelect, IconButton, InputField, ModalDialog } from 'dsh-ui-kit'
-import { ChevronDownIcon, ChevronRightIcon, CloseIcon, FileIcon, FolderIcon } from './icons.jsx'
+import { ChevronDownIcon, ChevronRightIcon, CloseIcon, FileIcon, FolderIcon, PlusIcon } from './icons.jsx'
 import { clampUtf16Safe } from './format.js'
+import { ASSET_TYPE_KEYS, DEFAULT_LOCAL_CATEGORIES, resolveCategoryLabel } from './local-categories.js'
 
-export const ASSET_TYPE_KEYS = ['character', 'scene', 'style', 'prop', 'knowledge', 'custom']
+export { ASSET_TYPE_KEYS }
 const ASSET_NAME_MAX = 40
 
 /**
@@ -12,21 +13,44 @@ const ASSET_NAME_MAX = 40
  *   t: (key: string) => string,
  *   busy: boolean,
  *   presetType?: string,
+ *   categories?: any[],
+ *   onCreateCategory?: (name: string) => Promise<{ ok: boolean, category?: any, error?: string }>,
  *   error?: string,
  *   onCancel: () => void,
  *   onPick: (kind: 'file' | 'directory') => Promise<string[]>,
  *   onSubmit: (payload: { name: string, type: string, description: string, tags: string[], files: { real_path: string }[] }) => void,
  * }} props
  */
-export function AddAssetDialog({ t, busy, presetType = 'character', error, onCancel, onPick, onSubmit }) {
+export function AddAssetDialog({ t, busy, presetType = 'character', categories, onCreateCategory, error, onCancel, onPick, onSubmit }) {
   const nameRef = useRef(null)
+  const [extraCategories, setExtraCategories] = useState([])
+  const categoryList = useMemo(() => {
+    const base = Array.isArray(categories) && categories.length > 0 ? categories : DEFAULT_LOCAL_CATEGORIES
+    if (extraCategories.length === 0) return base
+    const seen = new Set(base.map((row) => row?.id))
+    const merged = [...base]
+    for (const row of extraCategories) {
+      if (row?.id && !seen.has(row.id)) {
+        seen.add(row.id)
+        merged.push(row)
+      }
+    }
+    return merged
+  }, [categories, extraCategories])
+  const validPreset = categoryList.some((row) => row?.id === presetType) || presetType === 'custom'
+    ? presetType
+    : (categoryList[0]?.id || 'character')
   const [name, setName] = useState('')
-  const [type, setType] = useState(ASSET_TYPE_KEYS.includes(presetType) ? presetType : 'character')
+  const [type, setType] = useState(validPreset)
   const [description, setDescription] = useState('')
   const [tagsOpen, setTagsOpen] = useState(false)
   const [tagDraft, setTagDraft] = useState('')
   const [tags, setTags] = useState([])
   const [files, setFiles] = useState([])
+  const [addingCat, setAddingCat] = useState(false)
+  const [catDraft, setCatDraft] = useState('')
+  const [catBusy, setCatBusy] = useState(false)
+  const [catError, setCatError] = useState('')
 
   useEffect(() => {
     nameRef.current?.focus()
@@ -83,7 +107,35 @@ export function AddAssetDialog({ t, busy, presetType = 'character', error, onCan
     }
   }
   const canSubmit = name.trim() !== '' && !busy
-  const typeOptions = ASSET_TYPE_KEYS.map((key) => ({ value: key, label: t(`type.${key}`) }))
+  const typeOptions = useMemo(() => {
+    const opts = categoryList.map((row) => ({
+      value: row.id,
+      label: resolveCategoryLabel(row.id, categoryList, t),
+    }))
+    if (type === 'custom' && !opts.some((o) => o.value === 'custom')) {
+      opts.push({ value: 'custom', label: t('type.custom') })
+    }
+    return opts
+  }, [categoryList, t, type])
+
+  const submitInlineCategory = async () => {
+    if (!onCreateCategory || catBusy) return
+    setCatBusy(true)
+    setCatError('')
+    try {
+      const res = await onCreateCategory(catDraft)
+      if (!res?.ok || !res?.category?.id) {
+        setCatError(res?.error || t('customCategory.errorInvalid'))
+        return
+      }
+      setExtraCategories((prev) => (prev.some((row) => row?.id === res.category.id) ? prev : [...prev, res.category]))
+      setType(res.category.id)
+      setCatDraft('')
+      setAddingCat(false)
+    } finally {
+      setCatBusy(false)
+    }
+  }
 
   return (
     <ModalDialog
@@ -136,6 +188,21 @@ export function AddAssetDialog({ t, busy, presetType = 'character', error, onCan
             disabled={busy}
             onChange={setType}
           />
+          {onCreateCategory ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="omnimux-assets-inline-cat-btn"
+              leadingIcon={<PlusIcon size={12} />}
+              disabled={busy || catBusy}
+              onClick={() => {
+                setCatError('')
+                setAddingCat((prev) => !prev)
+              }}
+            >
+              {t('local.nav.addCustom')}
+            </Button>
+          ) : null}
           <span className="omnimux-assets-type-sep" aria-hidden="true" />
           <InputField
             className="omnimux-assets-desc-field"
@@ -145,6 +212,38 @@ export function AddAssetDialog({ t, busy, presetType = 'character', error, onCan
             onChange={(event) => { setDescription(event.target.value) }}
           />
         </div>
+        {addingCat && onCreateCategory ? (
+          <div className="omnimux-assets-inline-cat-row">
+            <InputField
+              value={catDraft}
+              placeholder={t('customCategory.namePlaceholder')}
+              disabled={catBusy}
+              onChange={(event) => { setCatDraft(event.target.value) }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  void submitInlineCategory()
+                }
+              }}
+            />
+            <Button variant="primary" size="sm" loading={catBusy} onClick={() => { void submitInlineCategory() }}>
+              {t('customCategory.createConfirm')}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={catBusy}
+              onClick={() => {
+                setAddingCat(false)
+                setCatDraft('')
+                setCatError('')
+              }}
+            >
+              {t('customCategory.cancel')}
+            </Button>
+            {catError ? <p className="omnimux-assets-error">{catError}</p> : null}
+          </div>
+        ) : null}
         <div
           className="omnimux-assets-drop"
           onDragOver={(event) => { event.preventDefault() }}

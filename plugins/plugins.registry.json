@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-30T04:23:49.801Z",
+  "updatedAt": "2026-12-31T02:05:48.697Z",
   "topology": {
     "tiers": [
       {
@@ -24,15 +24,15 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 239,
-      "totalSeams": 20
+      "totalTools": 247,
+      "totalSeams": 21
     }
   },
   "plugins": [
     {
       "id": "omnimux",
       "name": "omnimux",
-      "version": "0.1.18",
+      "version": "0.1.20",
       "tier": "tier-0-hub",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -427,6 +427,13 @@
             "requiresAuth": false
           },
           {
+            "name": "omnimux_catalog_search",
+            "summary": "跨创意模板、营销预设、资产库与灵感库的一站式双语检索与详情直读",
+            "category": "catalog",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
             "name": "workbench_get_active_view",
             "summary": "读取当前右侧工作台激活标签、视图与选中实体",
             "category": "workbench",
@@ -495,6 +502,10 @@
           {
             "name": "omnimuxToolDomains",
             "interfaceDoc": "ctx.get('omnimuxToolDomains').isDomainActive(scope, domain) / .isManagedOmniAgent(scope) / .getActivatedDomains(scope)"
+          },
+          {
+            "name": "assetTrash",
+            "interfaceDoc": "ctx.get('assetTrash').registerRestorer(kind, handler) / .moveToTrash(input) / .list(filter?) / .getSettings() / .updateSettings(patch) / .restore(id) / .purge(id) / .empty(filter?) / .sweepExpired(nowMs?)"
           }
         ],
         "seamsConsumed": [],
@@ -509,7 +520,8 @@
           }
         ],
         "storageDomains": [
-          "$DSH_HOME/omnimux/"
+          "$DSH_HOME/omnimux/",
+          "$DSH_HOME/omnimux/trash/"
         ]
       },
       "skills": [],
@@ -522,7 +534,7 @@
     {
       "id": "omnimux-assets",
       "name": "omnimux-assets",
-      "version": "0.2.10",
+      "version": "0.2.12",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -593,12 +605,19 @@
             "category": "library",
             "isWriteOperation": true,
             "requiresAuth": false
+          },
+          {
+            "name": "assets_manage_categories",
+            "summary": "列出资产库分类或增删改用户自定义分类（删除仅重归未分类）",
+            "category": "library",
+            "isWriteOperation": true,
+            "requiresAuth": false
           }
         ],
         "seamsProvided": [
           {
             "name": "assetLibrary",
-            "interfaceDoc": "ctx.get('assetLibrary').getAsset(id) / .listAssets(filter) / .resolveLocalVideo(ref) / .resolveCloudMedia(id, which, variant, revision) / .readTextFile(...) / .writeTextFile(...) / .ingestDownloadedImage(input) / .saveTypedAsset(input) / .attachFiles(input) / .findBySource(source, opts)"
+            "interfaceDoc": "ctx.get('assetLibrary').getAsset(id) / .listAssets(filter) / .listCategories() / .listCustomCategories() / .listFileEntries(assetId, fileId, subPath) / .resolveEntryPath(assetId, fileId, subPath) / .resolvePreview(assetId, fileId, subPath) / .resolveLocalVideo(ref) / .resolveCloudMedia(id, which, variant, revision) / .readTextFile(...) / .writeTextFile(...) / .ingestDownloadedImage(input) / .saveTypedAsset(input) / .attachFiles(input) / .findBySource(source, opts)"
           },
           {
             "name": "assetImportSources",
@@ -606,6 +625,7 @@
           }
         ],
         "seamsConsumed": [
+          "assetTrash",
           "identity"
         ],
         "slots": [
@@ -764,6 +784,27 @@
             "requiresAuth": true
           },
           {
+            "name": "omnimux_bot_workspace_skills",
+            "summary": "枚举工作区技能或查看指定 Bot 已绑定的生效技能与断链、循环、无效元数据诊断",
+            "category": "bot",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_env",
+            "summary": "列出、查看、校验或（仅主 Bot）保存与删除共享非敏感运行环境配置和声明式探针",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_team",
+            "summary": "仅主 Bot 可用原子创建完整团队，支持查看三态就绪度（已创建、环境就绪、流程验证）与记录验证证据",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
             "name": "omnimux_bot_group_create",
             "summary": "仅主 Bot 可用：新建 2 至 12 名非隐私成员的群聊并设置管理员、回复策略与目录",
             "category": "bot",
@@ -821,7 +862,7 @@
           },
           {
             "name": "omnimux_bot_group_goal",
-            "summary": "查看或推进群聊分阶段目标生命周期（起草、启动、修订、指派、验收、返工与完成等）",
+            "summary": "查看或自报群聊分阶段目标任务（含交付物与阻塞项），并供主 Bot 与群管理员推进目标生命周期",
             "category": "bot",
             "isWriteOperation": true,
             "requiresAuth": true
@@ -852,6 +893,13 @@
             "summary": "将本地 CLI 智能体的待审批命令或写入请求桥接至用户审批卡片并返回允许或拒绝决议",
             "category": "bot",
             "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_workspace_search",
+            "summary": "在受控工作区内异步检索文件路径或正文，覆盖 .agents/.venv/.dsh 等隐藏目录与有效符号链接并拦截受保护目录",
+            "category": "bot",
+            "isWriteOperation": false,
             "requiresAuth": true
           }
         ],
@@ -1125,7 +1173,7 @@
     {
       "id": "omnimux-clip",
       "name": "omnimux-clip",
-      "version": "0.1.10",
+      "version": "0.1.12",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -1439,7 +1487,7 @@
     {
       "id": "omnimux-inspiration",
       "name": "omnimux-inspiration",
-      "version": "0.1.9",
+      "version": "0.1.11",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -1504,6 +1552,7 @@
         ],
         "seamsProvided": [],
         "seamsConsumed": [
+          "assetTrash",
           "reader",
           "headlessSkill",
           "hubEvents",
@@ -1556,7 +1605,7 @@
     {
       "id": "omnimux-market",
       "name": "omnimux-market",
-      "version": "0.2.13-omni.12",
+      "version": "0.2.13-omni.14",
       "tier": "tier-1-app",
       "entrypoint": "lib/host.js",
       "status": "active",
@@ -1827,7 +1876,7 @@
     {
       "id": "omnimux-products",
       "name": "omnimux-products",
-      "version": "0.1.10",
+      "version": "0.1.12",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -1885,6 +1934,13 @@
             "requiresAuth": false
           },
           {
+            "name": "products_import_from_link",
+            "summary": "解析落地页链接提取卖点、品牌战略与双端首屏/商品图（默认草稿，支持建档/更新/失败重试）",
+            "category": "ecommerce",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
             "name": "products_delete",
             "summary": "删除指定商品记录（破坏性操作需 confirm=true，不删除磁盘原文件）",
             "category": "ecommerce",
@@ -1899,6 +1955,8 @@
           }
         ],
         "seamsConsumed": [
+          "assetLibrary",
+          "assetTrash",
           "headlessSkill",
           "mediaResolver",
           "pageFetch",
@@ -1911,6 +1969,7 @@
       },
       "skills": [
         "skills/products-brand-strategy/SKILL.md",
+        "skills/products-digital-basics/SKILL.md",
         "skills/products-physical-import/SKILL.md"
       ],
       "dependencies": {
@@ -1921,6 +1980,11 @@
       },
       "skillMetadata": {
         "products-brand-strategy": {
+          "origin": "first-party",
+          "license": "SEE LICENSE IN LICENSE",
+          "owner": "omnimux-products"
+        },
+        "products-digital-basics": {
           "origin": "first-party",
           "license": "SEE LICENSE IN LICENSE",
           "owner": "omnimux-products"
@@ -2341,7 +2405,7 @@
     {
       "id": "omnimux-workflow",
       "name": "omnimux-workflow",
-      "version": "1.0.0-rc.11",
+      "version": "1.0.0-rc.13",
       "tier": "tier-1-app",
       "entrypoint": "dist/index.js",
       "status": "active",
@@ -2372,7 +2436,7 @@
           },
           {
             "name": "workflow_page",
-            "summary": "按会话独立查询、切换、新建或重命名项目创作页",
+            "summary": "按会话独立查询、切换、新建、重命名或删除项目创作页（删除移入垃圾箱）",
             "category": "canvas",
             "isWriteOperation": true,
             "requiresAuth": false
@@ -2441,6 +2505,13 @@
             "requiresAuth": false
           },
           {
+            "name": "workflow_templates",
+            "summary": "检索、读取、实例化、保存或删除 10 套内置画布预设与用户保存模板（删除需 confirm=true）",
+            "category": "canvas",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
             "name": "canvas_write_table_node",
             "summary": "创建表格节点或全量覆写已有表格的内容",
             "category": "canvas",
@@ -2468,6 +2539,7 @@
         "seamsConsumed": [
           "agents",
           "assetLibrary",
+          "assetTrash",
           "audioGenerate",
           "connection",
           "headlessSkill",
@@ -2550,7 +2622,7 @@
     {
       "id": "omnimux-analytics",
       "name": "omnimux-analytics",
-      "version": "0.2.8",
+      "version": "0.2.9",
       "tier": "tier-2-vertical",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -2597,7 +2669,7 @@
     {
       "id": "omnimux-video",
       "name": "omnimux-video",
-      "version": "0.1.9",
+      "version": "0.1.11",
       "tier": "tier-2-vertical",
       "entrypoint": "src/index.js",
       "status": "active",

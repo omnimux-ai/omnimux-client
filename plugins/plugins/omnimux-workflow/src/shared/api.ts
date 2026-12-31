@@ -150,6 +150,9 @@ export const WORKFLOW_API_ROUTES = {
   /** POST: remove boxed watermarks or text on a local image via video_clean_region. */
   cleanImageRegion: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/clean-image-region`,
+  /** POST: decompose an image node into transparent layers via imageGenerate. */
+  layerSeparation: (workspaceId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/layer-separation`,
   /** POST: prepare multilingual dubbing (extract/separate audio, transcribe, translate). */
   videoDubPrepare: (workspaceId: string) =>
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/dub-video/prepare`,
@@ -474,6 +477,7 @@ export interface CatalogChannelGroupPricingDto {
 export interface CatalogChannelGroupDto {
   id: string;
   label: string;
+  fullLabel?: string;
   badge?: string;
   /** Gateway group appended as `model@wireGroup`; falls back to `id`. */
   wireGroup?: string;
@@ -715,6 +719,19 @@ export interface ExecutionSummaryDto {
   createdAt: string;
   progress: { total: number; completed: number; percentage: number };
   request?: ExecutionRequestMeta;
+}
+
+/** Per-node latest execution outcome returned when `GET /executions?nodeIds=...` is requested. */
+export interface NodeLatestExecutionOutcomeDto {
+  executionId: string;
+  executionStatus: ExecutionApiStatus;
+  nodeStatus: NodeExecutionApiStatus;
+  createdAt: string;
+  startedAt: number | null;
+  completedAt: number | null;
+  error: string | null;
+  errorDetail?: GenerationErrorDetail;
+  output?: import('./executionOutcomePatch.ts').ExecutionNodeOutput;
 }
 
 /** Operation entry surfaced inside structured generation error metadata. */

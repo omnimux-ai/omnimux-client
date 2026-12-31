@@ -142,7 +142,7 @@ it('collects a complete production closure from the installed application for th
 
 it.each([
   { buildChannel: undefined, hostChannel: 'production', alphaEntries: [] },
-  { buildChannel: 'package-dev', hostChannel: 'development', alphaEntries: ['analytics'] },
+  { buildChannel: 'package-dev', hostChannel: 'development', alphaEntries: [] },
 ])('keeps the Host and More menu on the same channel for $hostChannel', async ({ buildChannel, hostChannel, alphaEntries }) => {
   const { root, desktop } = workspace()
   const hubSource = fileURLToPath(new URL('../../../plugins/plugins/omnimux/', import.meta.url))

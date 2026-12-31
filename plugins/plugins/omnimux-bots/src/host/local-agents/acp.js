@@ -379,6 +379,7 @@ class AcpWorker {
   }
 
   async ensurePeer(cwd, extraEnv = {}) {
+    if (this.retired) throw openingClosed(this.spec.name)
     if (this.peer && this.child && this.child.exitCode === null) {
       await this.initPromise
       return this.peer
@@ -387,11 +388,13 @@ class AcpWorker {
     const env = this.isProbe
       ? probeEnv({ ...(this.spec.env ?? {}), ...extraEnv })
       : cleanEnv({ ...(this.spec.env ?? {}), ...extraEnv })
+    const useProbeGroup = this.isProbe && process.platform !== 'win32'
     const launch = launchOf(this.executable, baseArgs)
     const child = this.spawnChild(launch.file, launch.args, {
       ...(cwd ? { cwd } : {}),
       env,
       stdio: ['pipe', 'pipe', 'pipe'],
+      detached: useProbeGroup,
       windowsHide: true,
       ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     })
@@ -403,6 +406,10 @@ class AcpWorker {
         resolveSpawn()
       })
     })
+    if (this.retired) {
+      terminateChild(child, { processGroup: useProbeGroup, forceKillAfterMs: this.isProbe ? 1_000 : 5_000 })
+      throw openingClosed(this.spec.name)
+    }
     const peer = new JsonRpcPeer((msg) => {
       if (child.stdin && !child.stdin.destroyed) {
         child.stdin.write(`${JSON.stringify(msg)}\n`)
@@ -873,36 +880,48 @@ class AcpWorker {
     return sess
   }
 
-  async probeModels(cwd, extraEnv = {}) {
-    const epoch = ++this.writeEpoch
-    let listModels = []
-    if (Array.isArray(this.spec.modelsArgs)) {
-      const res = await runProbeCommand(this.executable, this.spec.modelsArgs, {
-        env: probeEnv({ ...(this.spec.env ?? {}), ...extraEnv }),
-        timeoutMs: 5_000,
-      }).catch(err => {
-        debug('models probe skipped', err)
-        return { ok: false, stdout: '' }
-      })
-      if (res?.ok) listModels = parseModelListing(res.stdout)
+  async probeModels(cwd, extraEnv = {}, { signal } = {}) {
+    if (this.retired || signal?.aborted) return []
+    const onAbort = () => this.dispose()
+    signal?.addEventListener('abort', onAbort, { once: true })
+    try {
+      const epoch = ++this.writeEpoch
+      let listModels = []
+      if (Array.isArray(this.spec.modelsArgs)) {
+        const res = await runProbeCommand(this.executable, this.spec.modelsArgs, {
+          env: probeEnv({ ...(this.spec.env ?? {}), ...extraEnv }),
+          timeoutMs: 5_000,
+          signal,
+        }).catch(err => {
+          debug('models probe skipped', err)
+          return { ok: false, stdout: '' }
+        })
+        if (res?.ok) listModels = parseModelListing(res.stdout)
+      }
+      if (this.retired || signal?.aborted) return []
+      const peer = await this.ensurePeer(cwd, extraEnv)
+      const opened = await peer.request('session/new', { cwd: cwd ?? process.cwd(), mcpServers: [] }, { timeout: START_TIMEOUT_MS })
+      if (opened?.sessionId && this.caps.close) {
+        await peer.request('session/close', { sessionId: opened.sessionId }, { timeout: CONTROL_TIMEOUT_MS }).catch(() => {})
+      }
+      const merged = normalizeAcpModels(opened?.configOptions, opened?.models, listModels)
+      if (this.writeEpoch === epoch && merged.length > 0) {
+        this.catalog.models = merged
+        this.catalog.updatedAt = Date.now()
+      }
+      return this.catalog.models
+    } finally {
+      signal?.removeEventListener('abort', onAbort)
     }
-    const peer = await this.ensurePeer(cwd, extraEnv)
-    const opened = await peer.request('session/new', { cwd: cwd ?? process.cwd(), mcpServers: [] }, { timeout: START_TIMEOUT_MS })
-    if (opened?.sessionId && this.caps.close) {
-      await peer.request('session/close', { sessionId: opened.sessionId }, { timeout: CONTROL_TIMEOUT_MS }).catch(() => {})
-    }
-    const merged = normalizeAcpModels(opened?.configOptions, opened?.models, listModels)
-    if (this.writeEpoch === epoch && merged.length > 0) {
-      this.catalog.models = merged
-      this.catalog.updatedAt = Date.now()
-    }
-    return this.catalog.models
   }
 
   dispose() {
     this.retired = true
     if (this.child) {
-      terminateChild(this.child)
+      terminateChild(this.child, {
+        processGroup: this.isProbe && process.platform !== 'win32',
+        forceKillAfterMs: this.isProbe ? 1_000 : 5_000,
+      })
       this.child = undefined
     }
     this.peer?.close()
@@ -920,6 +939,7 @@ export class AcpEngine {
     this.sharedCatalog = { models: [], updatedAt: 0, hasModelConfig: false }
     this.workers = new Map()
     this.dedicatedWorkers = new Set()
+    this.probeWorkers = new Set()
     this.primary = undefined
     this.retired = false
   }
@@ -1046,14 +1066,17 @@ export class AcpEngine {
     }
   }
 
-  async probeModels(cwd, extraEnv = {}) {
+  async probeModels(cwd, extraEnv = {}, { signal } = {}) {
+    if (this.retired || signal?.aborted) return []
     if (this.primary && this.primary.child?.exitCode === null) {
-      return this.primary.probeModels(cwd, extraEnv)
+      return this.primary.probeModels(cwd, extraEnv, { signal })
     }
     const probeWorker = this.workerFor(cwd, true)
+    this.probeWorkers.add(probeWorker)
     try {
-      return await probeWorker.probeModels(cwd, extraEnv)
+      return await probeWorker.probeModels(cwd, extraEnv, { signal })
     } finally {
+      this.probeWorkers.delete(probeWorker)
       probeWorker.dispose()
     }
   }
@@ -1066,5 +1089,7 @@ export class AcpEngine {
     this.workers.clear()
     for (const w of this.dedicatedWorkers) w.dispose()
     this.dedicatedWorkers.clear()
+    for (const w of [...this.probeWorkers]) w.dispose()
+    this.probeWorkers.clear()
   }
 }

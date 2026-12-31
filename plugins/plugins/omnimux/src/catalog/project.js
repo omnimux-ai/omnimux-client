@@ -438,6 +438,7 @@ export function projectChannelGroups(modelId, snapshot, model) {
     return {
       id: group.id,
       label: group.label,
+      ...(typeof group.fullLabel === 'string' && group.fullLabel ? { fullLabel: group.fullLabel } : {}),
       ...(typeof group.badge === 'string' ? { badge: group.badge } : {}),
       wireGroup: group.wireGroup || group.id,
       ...(pricing ? { pricing } : {}),

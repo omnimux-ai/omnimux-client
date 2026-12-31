@@ -1710,4 +1710,378 @@ describe('ProductsDispatcher & registerProductsRoutes URL import cancellation', 
       console.warn = prevWarn
     }
   })
+
+  it('streams NDJSON stage, patch (with draft-media immediately readable), and done lines over HTTP', async () => {
+    const mediaDir = join(root, 'ndjson-media')
+    mkdirSync(mediaDir, { recursive: true })
+    const shotFile = join(mediaDir, 'site-demo-desktop-1.png')
+    writeFileSync(shotFile, Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'))
+
+    const draftMedia = createDraftMediaRegistry({ mediaDir })
+    const { dispatcher } = makeDispatcher({
+      mediaDir,
+      draftMedia,
+      importFromUrl: async ({ onStage, onPatch }) => {
+        onStage?.('fetching')
+        onPatch?.({ name: 'Demo App', kind: 'digital', link: 'https://demo.example.com' }, 'heuristic')
+        await new Promise((r) => setTimeout(r, 15))
+        onPatch?.({
+          media: [{ id: 'med_stream1', real_path: shotFile, original_name: 'site-demo-desktop-1.png' }],
+          cover_media_id: 'med_stream1',
+        }, 'media')
+        assert.equal(draftMedia.size(), 1)
+        onStage?.('analyzing-strategy')
+        await new Promise((r) => setTimeout(r, 15))
+        return {
+          name: 'Demo App Refined',
+          kind: 'digital',
+          link: 'https://demo.example.com',
+          media: [{ id: 'med_stream1', real_path: shotFile, original_name: 'site-demo-desktop-1.png' }],
+          cover_media_id: 'med_stream1',
+          analysis: { mode: 'model', model: 'demo-model', reason: null },
+        }
+      },
+    })
+
+    let mountedRoute = null
+    const dispose = registerProductsRoutes(
+      { register: (route) => { mountedRoute = route; return () => {} } },
+      dispatcher,
+      { getConnection: () => ({ requestRejection: () => undefined }) },
+    )
+    const server = createServer((req, res) => { void mountedRoute.handler(req, res, undefined) })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = server.address().port
+
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/omnimux/products/import-from-link`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/x-ndjson, application/json',
+        },
+        body: JSON.stringify({ url: 'https://demo.example.com', kind: 'digital' }),
+      })
+      assert.equal(res.status, 200)
+      assert.match(String(res.headers.get('content-type')), /application\/x-ndjson/)
+      const lines = (await res.text()).trim().split('\n').map((line) => JSON.parse(line))
+      assert.deepEqual(
+        lines.map((row) => (row.type === 'patch' ? `patch:${row.phase}` : row.type)),
+        ['stage', 'patch:heuristic', 'patch:media', 'stage', 'done'],
+      )
+      assert.equal(lines[4].data.name, 'Demo App Refined')
+
+      // Non-NDJSON callers still receive plain JSON.
+      const jsonRes = await fetch(`http://127.0.0.1:${port}/omnimux/products/import-from-link`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url: 'https://demo.example.com', kind: 'digital' }),
+      })
+      assert.equal(jsonRes.status, 200)
+      assert.match(String(jsonRes.headers.get('content-type')), /application\/json/)
+      const jsonBody = await jsonRes.json()
+      assert.equal(jsonBody.success, true)
+      assert.equal(jsonBody.data.name, 'Demo App Refined')
+    } finally {
+      dispose()
+      await new Promise((resolve) => server.close(() => resolve()))
+    }
+  })
+
+  it('emits a safe terminal error frame when a done NDJSON line is withheld by SECRET_PATTERN', async () => {
+    const paths = { libraryFile: join(root, 'lib-redact.json'), mediaDir: join(root, 'media-redact') }
+    const library = createLibraryStore({ paths })
+    const dispatcher = createProductsDispatcher({
+      library,
+      paths,
+      importFromUrl: async ({ onStage }) => {
+        onStage?.('fetching')
+        return {
+          name: 'OAuth Docs',
+          kind: 'digital',
+          selling_points: 'Explains how access_token works in OAuth 2.0 flows',
+          link: 'https://oauth.example.com',
+          media: [],
+          cover_media_id: null,
+          analysis: { mode: 'heuristic', model: null, reason: null },
+        }
+      },
+    })
+    let mountedRoute = null
+    const dispose = registerProductsRoutes(
+      { register: (route) => { mountedRoute = route; return () => {} } },
+      dispatcher,
+      { getConnection: () => ({ requestRejection: () => undefined }) },
+    )
+    const server = createServer((req, res) => { void mountedRoute.handler(req, res, undefined) })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = server.address().port
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/omnimux/products/import-from-link`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/x-ndjson, application/json',
+        },
+        body: JSON.stringify({ url: 'https://oauth.example.com', kind: 'digital' }),
+      })
+      assert.equal(res.status, 200)
+      const lines = (await res.text()).trim().split('\n').map((line) => JSON.parse(line))
+      assert.equal(lines.length, 2)
+      assert.equal(lines[0].type, 'stage')
+      assert.deepEqual(lines[1], {
+        type: 'error',
+        status: 500,
+        error: 'internal',
+        message: 'response withheld',
+      })
+    } finally {
+      dispose()
+      await new Promise((resolve) => server.close(() => resolve()))
+    }
+  })
+})
+
+describe('ProductsDispatcher multi-format staging, asset-ref routes, range & text previews', () => {
+  it('stages folder/audio/text, rejects svg/.env, mixes managed + asset-ref without copying refs, serves files/text/Range/HEAD, and keeps asset on delete', async () => {
+    const mediaDir = join(root, 'store', 'media')
+    mkdirSync(mediaDir, { recursive: true })
+    const packDir = join(root, 'local-pack')
+    mkdirSync(packDir, { recursive: true })
+    const wavBytes = Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00', 'latin1')
+    const wavFile = join(packDir, 'voice.wav')
+    const noteFile = join(packDir, 'notes.md')
+    const svgFile = join(root, 'bad.svg')
+    const envFile = join(root, '.env')
+    writeFileSync(wavFile, wavBytes)
+    writeFileSync(noteFile, '# product brief')
+    writeFileSync(svgFile, '<svg></svg>')
+    writeFileSync(envFile, 'SECRET=1')
+
+    const assetFile = join(root, 'asset-copy.wav')
+    writeFileSync(assetFile, wavBytes)
+    const assets = new Map([
+      ['ast_keep', {
+        id: 'ast_keep',
+        name: '音频资产',
+        type: 'custom',
+        cite: '@自定义/音频资产',
+        files: [{ id: 'fil_a1', original_name: 'asset-copy.wav', real_path: assetFile, kind: 'audio', size: wavBytes.length }],
+      }],
+    ])
+    const assetLib = {
+      getAsset: (id) => assets.get(id) ?? null,
+      resolveEntryPath: (assetId, fileId) => {
+        const a = assets.get(assetId)
+        const f = a?.files?.find((row) => row.id === fileId)
+        if (!f) throw Object.assign(new Error('missing'), { code: 'path-not-found' })
+        return { absolutePath: f.real_path, isDirectory: false }
+      },
+      resolvePreview: (assetId, fileId) => {
+        const resolved = assetLib.resolveEntryPath(assetId, fileId)
+        return { absolutePath: resolved.absolutePath, mime: 'audio/wav', size: wavBytes.length }
+      },
+      listFileEntries: () => ({ entries: [] }),
+      readTextFile: async () => ({ content: '', name: '', size: 0 }),
+    }
+    const library = createLibraryStore({
+      paths: { libraryFile: join(root, 'store', 'library.json') },
+      getAssetLibrary: () => assetLib,
+    })
+    const dispatcher = createProductsDispatcher({ library, paths: { libraryFile: join(root, 'store', 'library.json'), mediaDir } })
+
+    // Reject .svg and .env during stage.
+    for (const [badPath, code] of [[svgFile, 'unsupported-media-type'], [envFile, 'path-denied']]) {
+      const rej = await dispatcher.dispatch({
+        ...post('/omnimux/products/media/stage', { paths: [badPath] }),
+        takeSelectedFiles: async (paths) => paths.map((p) => ({ path: p })),
+      })
+      assert.equal(rej.body.error, code, badPath)
+    }
+
+    // Stage folder, audio, text.
+    const staged = await dispatcher.dispatch({
+      ...post('/omnimux/products/media/stage', { paths: [packDir, wavFile, noteFile] }),
+      takeSelectedFiles: async (paths) => paths.map((p) => ({ path: p })),
+    })
+    assert.equal(staged.status, 200)
+    assert.equal(staged.body.media.length, 3)
+    const stagedDir = staged.body.media[0]
+    assert.equal(stagedDir.kind, 'directory')
+    assert.equal(stagedDir.is_dir, true)
+
+    // Create mixing staged managed items and asset-ref (no OS picker grant needed for asset-ref).
+    const managedBefore = readdirSync(mediaDir).length
+    const created = await dispatcher.dispatch(post('/omnimux/products', {
+      name: '混合素材商品',
+      media: [
+        ...staged.body.media,
+        { source: 'asset-ref', asset_ref: { asset_id: 'ast_keep' } },
+      ],
+    }))
+    assert.equal(created.status, 200)
+    assert.equal(readdirSync(mediaDir).length, managedBefore)
+    const product = created.body.product
+    assert.equal(product.linked_asset_count, 1)
+
+    const dirMed = product.media.find((m) => m.is_dir)
+    const textMed = product.media.find((m) => m.kind === 'text')
+    const audioMed = product.media.find((m) => m.kind === 'audio' && m.source === 'managed')
+    const refMed = product.media.find((m) => m.source === 'asset-ref')
+
+    // List folder entries and fetch text preview.
+    const filesRes = await dispatcher.dispatch({ method: 'GET', url: `/omnimux/products/${product.id}/media/${dirMed.id}/files` })
+    assert.equal(filesRes.status, 200)
+    assert.equal(filesRes.body.entries.length, 2)
+
+    const textRes = await dispatcher.dispatch({ method: 'GET', url: `/omnimux/products/${product.id}/media/${textMed.id}/text` })
+    assert.equal(textRes.status, 200)
+    assert.equal(textRes.text, '# product brief')
+
+    // Verify sendPreview Range 206, invalid 416, and HEAD zero body + sandbox CSP.
+    const audioPreview = await dispatcher.dispatch({ method: 'GET', url: `/omnimux/products/${product.id}/media/${audioMed.id}` })
+    assert.equal(audioPreview.status, 200)
+    assert.equal(audioPreview.stream.mime, 'audio/wav')
+
+    const callSendPreview = async (method, rangeHeader) => {
+      let status = 0
+      let headers = {}
+      const chunks = []
+      const res = new PassThrough()
+      res.writeHead = (s, h) => { status = s; headers = h }
+      res.on('data', (c) => chunks.push(c))
+      const done = new Promise((r) => res.once('finish', r))
+      sendPreview(res, 200, audioPreview.stream, { method, headers: rangeHeader ? { range: rangeHeader } : {} })
+      await done
+      return { status, headers, body: Buffer.concat(chunks) }
+    }
+    const partial = await callSendPreview('GET', 'bytes=0-3')
+    assert.equal(partial.status, 206)
+    assert.deepEqual(partial.body, wavBytes.subarray(0, 4))
+    assert.equal(partial.headers['Content-Security-Policy'], "sandbox; default-src 'none'")
+    assert.equal(partial.headers['X-Content-Type-Options'], 'nosniff')
+
+    const invalid = await callSendPreview('GET', 'bytes=999-1000')
+    assert.equal(invalid.status, 416)
+
+    const head = await callSendPreview('HEAD', 'bytes=0-3')
+    assert.equal(head.status, 206)
+    assert.equal(head.body.length, 0)
+
+    // Missing asset retained on GET ?view=edit.
+    assets.delete('ast_keep')
+    const editRes = await dispatcher.dispatch({ method: 'GET', url: `/omnimux/products/${product.id}?view=edit` })
+    assert.equal(editRes.status, 200)
+    const editRef = editRes.body.product.media.find((m) => m.id === refMed.id)
+    assert.equal(editRef.status, 'missing')
+
+    // DELETE cleans managed copies/dirs while leaving Asset Library file intact.
+    const deleted = await dispatcher.dispatch(del(`/omnimux/products/${product.id}`))
+    assert.equal(deleted.status, 200)
+    assert.equal(existsSync(dirMed.real_path), false)
+    assert.equal(existsSync(assetFile), true)
+  })
+
+  it('serves downscaled ?w= thumbnails and ETag/304 on product preview routes', async () => {
+    const prodRoot = join(root, 'prod-thumb-store')
+    const mediaDir = join(prodRoot, 'media')
+    mkdirSync(mediaDir, { recursive: true })
+    const imgPath = join(mediaDir, 'cover.png')
+    const origBytes = Buffer.alloc(65_000, 0x33)
+    writeFileSync(imgPath, origBytes)
+    const fakeThumbPath = join(prodRoot, 'thumb.webp')
+    const thumbBytes = Buffer.from('RIFF....WEBPVP8 prod')
+    writeFileSync(fakeThumbPath, thumbBytes)
+
+    const library = createLibraryStore({
+      paths: { dir: prodRoot, libraryFile: join(prodRoot, 'library.json'), mediaDir },
+    })
+    const created = library.add({ name: 'Thumb Product', media: [{ real_path: imgPath, original_name: 'cover.png' }] })
+    const mediaId = created.media.at(0).id
+
+    let thumbCalls = 0
+    const dispatcher = createProductsDispatcher({
+      library,
+      paths: { dir: prodRoot, mediaDir },
+      thumbCache: {
+        async getThumbnail(req) {
+          thumbCalls += 1
+          return {
+            absolutePath: fakeThumbPath,
+            mime: 'image/webp',
+            size: thumbBytes.length,
+            mtimeMs: 1700000000000,
+            etag: `"prod-w${req.width}"`,
+            cached: false,
+          }
+        },
+      },
+    })
+
+    const orig = await dispatcher.dispatch({ method: 'GET', url: `/omnimux/products/${created.id}?preview=${mediaId}` })
+    assert.equal(orig.status, 200)
+    assert.equal(orig.stream.size, origBytes.length)
+    assert.equal(thumbCalls, 0)
+
+    const callPreview = async (stream, reqHeaders = {}) => {
+      let status = 0
+      let headers = {}
+      const chunks = []
+      const res = new PassThrough()
+      res.writeHead = (s, h) => { status = s; headers = h }
+      res.on('data', (c) => chunks.push(c))
+      const done = new Promise((r) => res.once('finish', r))
+      sendPreview(res, 200, stream, { method: 'GET', headers: reqHeaders })
+      await done
+      return { status, headers, body: Buffer.concat(chunks) }
+    }
+
+    const origResp = await callPreview(orig.stream)
+    assert.equal(origResp.status, 200)
+    assert.ok(origResp.headers.ETag)
+    assert.equal(origResp.headers['Cache-Control'], 'private, max-age=300')
+    const orig304 = await callPreview(orig.stream, { 'if-none-match': origResp.headers.ETag })
+    assert.equal(orig304.status, 304)
+    assert.equal(orig304.body.length, 0)
+
+    const thumb = await dispatcher.dispatch({ method: 'GET', url: `/omnimux/products/${created.id}?preview=${mediaId}&w=320` })
+    assert.equal(thumb.status, 200)
+    assert.equal(thumbCalls, 1)
+    assert.equal(thumb.stream.mime, 'image/webp')
+    const thumbResp = await callPreview(thumb.stream)
+    assert.equal(thumbResp.status, 200)
+    assert.equal(thumbResp.headers['Cache-Control'], 'private, max-age=86400')
+    assert.equal(thumbResp.headers.ETag, '"prod-w384"')
+    assert.equal(thumbResp.body.length, thumbBytes.length)
+    const thumb304 = await callPreview(thumb.stream, { 'if-none-match': '"prod-w384"' })
+    assert.equal(thumb304.status, 304)
+    assert.equal(thumb304.body.length, 0)
+
+    // Client abort must return 499 aborted instead of streaming the full original.
+    const abortedCtrl = new AbortController()
+    abortedCtrl.abort()
+    const abortedRes = await dispatcher.dispatch({
+      method: 'GET',
+      url: `/omnimux/products/${created.id}?preview=${mediaId}&w=320`,
+      signal: abortedCtrl.signal,
+    })
+    assert.equal(abortedRes.status, 499)
+    assert.equal(abortedRes.aborted, true)
+    assert.equal(abortedRes.stream, undefined)
+
+    // Encode failure fallback keeps default 300s cache, never 86400s.
+    const failDispatcher = createProductsDispatcher({
+      library,
+      paths: { dir: prodRoot, mediaDir },
+      thumbCache: { async getThumbnail() { return null } },
+    })
+    const fallback = await failDispatcher.dispatch({
+      method: 'GET',
+      url: `/omnimux/products/${created.id}?preview=${mediaId}&w=320`,
+    })
+    assert.equal(fallback.status, 200)
+    const fallbackResp = await callPreview(fallback.stream)
+    assert.equal(fallbackResp.headers['Cache-Control'], 'private, max-age=300')
+    assert.equal(fallbackResp.body.length, origBytes.length)
+  })
 })

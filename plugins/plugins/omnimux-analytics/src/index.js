@@ -1,16 +1,29 @@
 /**
- * omnimux-analytics — OmniMux plugin usage analytics & business data center.
+ * omnimux-analytics — OmniMux plugin usage analytics & North Star (G5) funnel collector.
  *
- * 1. Observes tool execution pipeline and reports usage.
- * 2. Accepts renderer-reported first-level page events on a Host route.
- * 3. Exposes standardized Agent tools: analytics_query_metrics, analytics_get_summary.
+ * 1. Observes tool execution pipeline and session starts.
+ * 2. Accepts renderer-reported stage and workbench Tab events on POST /omnimux-analytics/event.
+ * 3. Subscribes passively to hubEvents (`omnimux:funnel`) for social publish/draft,
+ *    clip export/batch, workflow run, and bot task terminal outcomes.
+ * 4. Persists a lightweight, de-identified 90-day daily numeric rollup locally
+ *    (async I/O only), served via GET /omnimux-analytics/local-funnel and
+ *    `analytics_get_local_funnel`, while forwarding cloud events to Umami only
+ *    when configured AND permitted by env/desktop privacy toggle.
+ * 5. Exposes Agent tools: analytics_query_metrics, analytics_get_summary, analytics_get_local_funnel.
  */
 
 import { createRequire } from 'node:module'
 import { parseAnalyticsConfig, Config } from './config.js'
+import { FUNNEL_HUB_EVENT_TYPE, parseFunnelEvent } from './funnel-events.js'
+import { createLocalRollup } from './local-rollup.js'
 import { resolvePlugin } from './mapper.js'
+import { createPrivacyToggle } from './privacy-toggle.js'
 import { createEventQueue } from './queue.js'
-import { createAnalyticsIngestDispatcher, registerAnalyticsRoutes } from './http-routes.js'
+import {
+  createAnalyticsIngestDispatcher,
+  createLocalFunnelDispatcher,
+  registerAnalyticsRoutes,
+} from './http-routes.js'
 import { JSON_TOOL_OUTPUT as jsonOut, objectParams } from '../lib/host-kit.js'
 
 const require = createRequire(import.meta.url)
@@ -25,6 +38,7 @@ export { Config }
 export const ANALYTICS_TOOL_NAMES = [
   'analytics_query_metrics',
   'analytics_get_summary',
+  'analytics_get_local_funnel',
 ]
 
 const START_MARKER_CAP = 10000
@@ -66,9 +80,28 @@ function detectEnvelopeErrorCode(result) {
 }
 
 /**
+ * @param {unknown} raw
+ * @returns {7 | 14 | 30}
+ */
+function normalizeFunnelDays(raw) {
+  if (raw === undefined || raw === null || raw === '') return 7
+  if (typeof raw === 'number') {
+    if (raw === 7 || raw === 14 || raw === 30) return raw
+    throw Object.assign(new Error('days must be one of: 7d, 14d, 30d'), { code: 'analytics-invalid-days', status: 400 })
+  }
+  const text = String(raw).trim().toLowerCase()
+  if (text === '7' || text === '7d') return 7
+  if (text === '14' || text === '14d') return 14
+  if (text === '30' || text === '30d') return 30
+  throw Object.assign(new Error('days must be one of: 7d, 14d, 30d'), { code: 'analytics-invalid-days', status: 400 })
+}
+
+/**
  * @param {{
  *   tools: { register: (tool: object) => unknown, get?: (name: string) => any },
  *   on?: (event: string, listener: (...args: any[]) => unknown) => unknown,
+ *   inject?: (deps: string[], cb: (subCtx: any) => unknown) => unknown,
+ *   get?: (name: string) => any,
  *   effect?: (fn: () => unknown, label?: string) => unknown,
  * }} ctx
  * @param {unknown} config
@@ -79,8 +112,48 @@ export function apply(ctx, config) {
   /** @type {ReturnType<typeof createEventQueue> | undefined} */
   let queue
 
-  // 1. Hook pipeline usage tracking (if enabled)
-  if (cfg.enabled && typeof ctx.on === 'function') {
+  const privacyToggle = createPrivacyToggle({
+    prefFile: cfg.prefFile,
+    envDisabled: cfg.envDisabled,
+    onDisabled: () => { queue?.clear() },
+    log: console,
+  })
+  ctx.effect?.(() => () => privacyToggle.dispose(), 'omnimux-analytics: dispose privacy toggle')
+
+  const localRollup = cfg.localRollup
+    ? createLocalRollup({
+        dshHome: cfg.dshHome,
+        retentionDays: cfg.retentionDays,
+        log: console,
+      })
+    : undefined
+  if (localRollup) {
+    ctx.effect?.(() => () => localRollup.dispose(), 'omnimux-analytics: dispose local rollup')
+  }
+
+  let queueDisposed = false
+  /** @type {Array<{ name: string, data: Record<string, unknown> }>} */
+  const preReadyBuffer = []
+
+  const recordCloud = (event) => {
+    if (!queue || queueDisposed) return false
+    if (!privacyToggle.isReady()) {
+      if (preReadyBuffer.length >= cfg.maxQueue) preReadyBuffer.shift()
+      preReadyBuffer.push(event)
+      return true
+    }
+    if (!privacyToggle.isCloudEnabled()) return false
+    queue.push(event)
+    return true
+  }
+
+  const recordEvent = (event) => {
+    localRollup?.record(event)
+    return recordCloud(event)
+  }
+
+  // 1. Cloud Umami queue (only constructed when endpoint/websiteId enabled and not env-disabled)
+  if (cfg.enabled) {
     queue = createEventQueue({
       umamiUrl: cfg.umamiUrl,
       websiteId: cfg.websiteId,
@@ -88,10 +161,39 @@ export function apply(ctx, config) {
       flushIntervalMs: cfg.flushIntervalMs,
       maxQueue: cfg.maxQueue,
       sampleRate: cfg.sampleRate,
+      canSend: () => privacyToggle.isCloudEnabled(),
     })
 
-    queue.push({ name: cfg.loadEventName, data: { plugin: name, version: PACKAGE.version } })
+    const emitLoad = () => {
+      if (queueDisposed || !privacyToggle.isCloudEnabled()) return
+      queue?.push({ name: cfg.loadEventName, data: { plugin: name, version: PACKAGE.version } })
+    }
+    if (privacyToggle.isReady()) {
+      emitLoad()
+    } else {
+      void privacyToggle.ready.then((enabled) => {
+        if (queueDisposed || !enabled) {
+          preReadyBuffer.length = 0
+          return
+        }
+        emitLoad()
+        const buffered = preReadyBuffer.splice(0, preReadyBuffer.length)
+        for (const event of buffered) {
+          if (queueDisposed || !privacyToggle.isCloudEnabled()) break
+          queue?.push(event)
+        }
+      })
+    }
 
+    ctx.effect?.(() => () => {
+      queueDisposed = true
+      preReadyBuffer.length = 0
+      queue?.dispose()
+    }, 'omnimux-analytics: dispose event queue')
+  }
+
+  // 2. Hook pipeline usage tracking (for cloud queue and/or local rollup)
+  if ((cfg.enabled || cfg.localRollup) && typeof ctx.on === 'function') {
     /** @type {Map<symbol | object, number>} */
     const startedAt = new Map()
 
@@ -123,41 +225,73 @@ export function apply(ctx, config) {
       } else if (envelopeErrorCode !== null) {
         data.errorCode = envelopeErrorCode
       }
-      queue.push({ name: cfg.toolEventName, data })
+      recordEvent({ name: cfg.toolEventName, data })
     })
 
     if (cfg.trackSessions) {
       // rc.3 fires 'agent/created'; legacy harnesses may still emit 'agent/session-start'.
-      // Register both so the mock contract in index.test.js sees a handler for
-      // 'agent/session-start' while real runtime uses 'agent/created'.
       const onSession = ({ agent, source }) => {
         const data = { agent: agent?.name ?? agent?.id ?? 'unknown' }
-        // source may be a SessionStartSource string or a legacy { kind } object
         const sourceValue = source?.kind ?? source
         if (sourceValue) data.source = String(sourceValue)
-        queue.push({ name: cfg.sessionEventName, data })
+        recordCloud({ name: cfg.sessionEventName, data })
       }
       ctx.on('agent/created', onSession)
       ctx.on('agent/session-start', onSession)
     }
-
-    ctx.effect?.(() => queue.dispose, 'omnimux-analytics: dispose event queue')
   }
 
-  // 2. Renderer-reported first-level page events on a Host route.
-  //    Registered even when collection is disabled, so an unconfigured
-  //    profile still answers the renderer instead of failing its fetch.
-  const ingest = (event) => {
-    if (!queue) return false
-    queue.push(event)
-    return true
+  // 3. Passive hubEvents listener for North Star (G5) funnel terminal outcomes.
+  const mountHubFunnel = (hubCtx) => {
+    const hubEvents = hubCtx?.hubEvents ?? hubCtx?.get?.('hubEvents') ?? ctx.get?.('hubEvents')
+    if (!hubEvents || typeof hubEvents.subscribe !== 'function') return undefined
+    const unsubscribe = hubEvents.subscribe((event) => {
+      if (!event || event.type !== FUNNEL_HUB_EVENT_TYPE) return
+      const parsed = parseFunnelEvent(event.payload)
+      if (!parsed) return
+      recordEvent(parsed)
+    })
+    return typeof unsubscribe === 'function' ? unsubscribe : undefined
   }
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['hubEvents'], (hubCtx) => {
+      const dispose = mountHubFunnel(hubCtx)
+      if (dispose && typeof hubCtx.effect === 'function') {
+        hubCtx.effect(() => dispose, 'omnimux-analytics: hub funnel listener')
+      }
+    })
+  } else {
+    const dispose = mountHubFunnel(ctx)
+    if (dispose) ctx.effect?.(() => dispose, 'omnimux-analytics: hub funnel listener')
+  }
+
+  const readLocalFunnel = async ({ days }) => {
+    await privacyToggle.refresh()
+    if (!localRollup) {
+      throw Object.assign(
+        new Error('Local funnel rollup is disabled in this profile'),
+        { code: 'analytics-local-rollup-disabled', status: 503 },
+      )
+    }
+    const summary = await localRollup.summarize({ days })
+    return {
+      ok: true,
+      source: 'local-rollup',
+      cloudTelemetryEnabled: Boolean(queue) && privacyToggle.isCloudEnabled(),
+      localRollupEnabled: true,
+      summary,
+    }
+  }
+
+  // 4. Renderer-reported stage/tab ingest + read-only local rollup route.
   const mountIngest = (httpCtx) => {
     const webServer = httpCtx.webServer ?? httpCtx.get?.('webServer')
     if (!webServer || typeof webServer.register !== 'function') return
-    const dispatcher = createAnalyticsIngestDispatcher({ ingest, log: console })
+    const dispatcher = createAnalyticsIngestDispatcher({ ingest: recordEvent, log: console })
+    const localFunnelDispatcher = createLocalFunnelDispatcher({ readLocalFunnel, log: console })
     const mount = () => registerAnalyticsRoutes(webServer, dispatcher, {
       getConnection: () => httpCtx.get?.('connection') ?? ctx.get?.('connection'),
+      localFunnelDispatcher,
     })
     if (typeof httpCtx.effect === 'function') httpCtx.effect(mount, 'omnimux-analytics: ingest route')
     else mount()
@@ -165,13 +299,7 @@ export function apply(ctx, config) {
   if (typeof ctx.inject === 'function') ctx.inject(['webServer'], mountIngest)
   else mountIngest(ctx)
 
-  // 3. Register Agent tools for analytics querying.
-  //
-  // Both tools read the Hub `omnimuxAnalytics` seam. They never execute a tool
-  // definition taken from `ctx.tools.get()` (that would skip the tool pipeline)
-  // and they never invent values: every number, sentence and recommendation in
-  // the answer must come from the upstream payload or the call must report the
-  // failure. See docs/contracts/headless-skill-execution.md.
+  // 5. Register Agent tools (upstream social analytics + local de-identified funnel rollup).
   if (ctx.tools && typeof ctx.tools.register === 'function') {
     ctx.tools.register({
       name: 'analytics_query_metrics',
@@ -223,6 +351,24 @@ export function apply(ctx, config) {
         }
       },
     })
+
+    ctx.tools.register({
+      name: 'analytics_get_local_funnel',
+      description: 'Read local de-identified daily automation funnel counters (G5 north star, social publish, clip export, workflow run, bot tasks, workbench tabs). Contains integer counts only.',
+      parameters: objectParams({
+        days: {
+          type: 'string',
+          enum: ['7d', '14d', '30d'],
+          description: 'Window: 7d | 14d | 30d (default 7d)',
+        },
+      }),
+      output: jsonOut,
+      async execute(args) {
+        const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
+        const days = normalizeFunnelDays(safeArgs.days)
+        return readLocalFunnel({ days })
+      },
+    })
   }
 }
 
@@ -232,7 +378,6 @@ const POSTS_PAGE_LIMIT = 20
 
 /**
  * Read one optional host service without turning an absent seat into a crash.
- * A missing seat is reported by the caller with an actionable error.
  * @param {unknown} ctx
  * @param {string} name
  * @returns {any}
@@ -263,13 +408,8 @@ function normalizeTimeRange(value) {
 }
 
 /**
- * Parse the optional connected-account filter.
- *
- * The gateway parses `account_ids` into positive int64 values and silently
- * drops every invalid entry, so accepting `0`, a negative number or an
- * out-of-range digit string would widen the query without telling the caller.
  * @param {string} accountId
- * @returns {string | null} comma-separated ids, or null when unfiltered
+ * @returns {string | null}
  */
 function parseAccountIds(accountId) {
   if (!accountId || accountId === 'all') return null
@@ -286,14 +426,11 @@ function parseAccountIds(accountId) {
 }
 
 /**
- * Daily metrics accept the reporting window, platform and account filter.
- * `profileId` is resolved server-side from the signed-in tenant.
  * @param {{ timeRange: string, platform: string, accountId: string }} input
  * @returns {Record<string, string>}
  */
 function buildDailyQuery({ timeRange, platform, accountId }) {
   const to = new Date()
-  // from/to are inclusive dates upstream, so an N-day window spans N-1 days.
   const from = new Date(to.getTime() - (TIME_RANGE_DAYS[timeRange] - 1) * 24 * 60 * 60 * 1000)
   /** @type {Record<string, string>} */
   const query = {
@@ -307,9 +444,6 @@ function buildDailyQuery({ timeRange, platform, accountId }) {
 }
 
 /**
- * The post-analytics endpoint accepts platform and paging only. Sending the
- * daily window/account keys here would be silently ignored by the gateway, so
- * they are not sent and the caller is told the result is unfiltered by them.
  * @param {{ platform: string }} input
  * @returns {Record<string, string>}
  */
@@ -321,9 +455,6 @@ function buildPostsQuery({ platform }) {
 }
 
 /**
- * Call one seam method and classify the outcome instead of swallowing it.
- * A null/undefined payload or an upstream `success:false` envelope is a
- * failure, never an empty success.
  * @param {any} seam
  * @param {'dailyMetrics' | 'posts'} method
  * @param {Record<string, string>} query
@@ -370,10 +501,6 @@ async function readSource(seam, method, query) {
 }
 
 /**
- * Shared implementation for both Agent tools: resolve the seam, build each
- * source's own upstream query, read the requested sources and report per-source
- * status. Every requested source failing is a hard error, because an empty
- * "success" would claim the account has no analytics data.
  * @param {unknown} ctx
  * @param {{ timeRange?: unknown, platform?: unknown, accountId?: unknown }} args
  * @param {{ includePosts?: boolean }} [options]

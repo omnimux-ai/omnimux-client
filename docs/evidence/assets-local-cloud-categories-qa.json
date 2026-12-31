@@ -1,0 +1,53 @@
+{
+  "task": "assets-local-cloud-categories",
+  "issue": 1698,
+  "verifiedAt": "2026-12-30T19:45:00Z",
+  "harness": "isolated node http server backed by createAssetsDispatcher + createLibraryStore + esbuild bundle of AssetsStage and AssetPicker in ego-browser",
+  "viewports": [
+    { "width": 1280, "height": 800, "theme": "dark", "overflowX": false, "hasMiddleDot": false },
+    { "width": 1280, "height": 800, "theme": "light", "overflowX": false, "hasMiddleDot": false },
+    { "width": 580, "height": 800, "theme": "light", "overflowX": false },
+    { "width": 390, "height": 800, "theme": "dark", "overflowX": false, "hasMiddleDot": false }
+  ],
+  "checks": {
+    "localCategoryBarMatchesCloud": {
+      "passed": true,
+      "chips": ["全部", "角色", "场景", "道具", "特效素材", "风格", "声音", "服饰", "姿势", "配饰", "家具", "动物", "灯光", "提示词", "自定义", "垃圾箱"],
+      "dividerPresent": true
+    },
+    "cloudCategoryBarMatchesLocal": {
+      "passed": true,
+      "chips": ["全部", "角色", "场景", "道具", "特效素材", "风格", "声音", "服饰", "姿势", "配饰", "家具", "动物", "灯光"]
+    },
+    "customCategoryLifecycle": {
+      "passed": true,
+      "createdChipVisible": true,
+      "addDialogPreselectedAndInlineCreateVisible": true,
+      "createdAssetCite": "@品牌主视觉/主海报",
+      "menuBackgroundOpaque": "rgb(44, 44, 46)",
+      "menuItems": ["重命名", "删除分类"],
+      "renamedAssetCite": "@核心素材/主海报",
+      "afterDeleteAssetPreserved": true,
+      "afterDeleteAssetType": "custom",
+      "afterDeleteAssetCite": "@未分类/主海报"
+    },
+    "cloudSaveJumpPreservesCategory": {
+      "passed": true,
+      "sourceCategory": "material",
+      "toastText": "已收藏「金色箔片」到本地「特效素材」查看",
+      "jumpedLocalChip": "特效素材",
+      "highlighted": true
+    },
+    "composerAssetPickerParity": {
+      "passed": true,
+      "tabs": ["全部", "角色", "场景", "道具", "特效素材", "风格", "声音", "服饰", "姿势", "配饰", "家具", "动物", "灯光", "提示词", "品牌主视觉"],
+      "overflowX": "auto",
+      "bodyOverflowX": false
+    }
+  },
+  "summary": {
+    "totalChecks": 5,
+    "passed": 5,
+    "failed": 0
+  }
+}

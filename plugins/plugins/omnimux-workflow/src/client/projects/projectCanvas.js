@@ -5,12 +5,38 @@
  * - 新建会话：不碰 Files 种子，右侧栏保持宿主默认。
  * - 新建/打开项目：关掉官方 details，打开原生画布 tab，并对齐会话焦点。
  */
-import { forgetOpenAppTab, openAppTabIdFor } from './appLibrary.js'
+import { forgetOpenAppTab, openAppTabIdFor, registerOpenAppTab, rememberOpenAppManifest } from './appLibrary.js'
 
 export const CANVAS_TAB_ID = 'omnimux-workflow:canvas'
 export const APP_TAB_ID = 'omnimux-workflow:app'
 /** 原生 `sidebarRight.openTab` 去重与内容标识用的画布路径。 */
 export const CANVAS_SENTINEL_PATH = 'omnimux-workflow:canvas'
+
+const FLOAT_TAB_SELECTOR = '[data-dockkit-host="float"] [data-dockkit-content], [data-dockkit-float][data-dockkit-content], [data-dockkit-float] [data-sidebar-right-tab]'
+
+/**
+ * Check whether `tabId` is currently rendered inside a DSH floating pane for `sessionId`.
+ * Matches both TabLayout and FloatLayer DOM structures, scoped to `[data-sidebar-right-session]`.
+ */
+export function isTabRenderedInFloat(tabId, sessionId, doc = resolveHostWindow()?.document) {
+  if (!tabId || !doc || typeof doc.querySelectorAll !== 'function') return false
+  try {
+    for (const node of doc.querySelectorAll(FLOAT_TAB_SELECTOR)) {
+      const contentId = node?.dataset?.dockkitContent || node?.getAttribute?.('data-dockkit-content')
+      const sidebarTabId = node?.dataset?.sidebarRightTab || node?.getAttribute?.('data-sidebar-right-tab')
+      if (contentId !== tabId && sidebarTabId !== tabId) continue
+      if (sessionId) {
+        const ownerEl = typeof node.closest === 'function' ? node.closest('[data-sidebar-right-session]') : null
+        const ownerSession = ownerEl?.dataset?.sidebarRightSession || ownerEl?.getAttribute?.('data-sidebar-right-session')
+        if (ownerSession && ownerSession !== sessionId) continue
+      }
+      return true
+    }
+  } catch (error) {
+    console.debug('[omnimux-workflow] float tab probe failed', tabId, error)
+  }
+  return false
+}
 /** 会话对齐超时后的补位监听：一次点击只认最新目标（sessionId → watcher）。 */
 const PENDING_ALIGNMENTS = new Map()
 
@@ -356,6 +382,21 @@ export function enterFullscreenWhenBlankConversation(win = resolveHostWindow()) 
   }
 }
 
+function findAnyOpenAppTabId(sidebarRight, sessionId) {
+  const active = safeCall(sidebarRight, 'active')
+  const openTabs = sessionId ? readOpenTabsList(sidebarRight, sessionId) : null
+  if (active?.kind === APP_TAB_ID && active.id) {
+    if (!openTabs || openTabs.some((row) => row.tabId === active.id)) return active.id
+  }
+  if (!sessionId || !openTabs) return ''
+  for (const row of openTabs) {
+    if (row?.kind !== APP_TAB_ID || !row.tabId) continue
+    if (row.sessionId && row.sessionId !== sessionId) continue
+    return row.tabId
+  }
+  return ''
+}
+
 function findOpenAppTabId(sidebarRight, appId, win = resolveHostWindow()) {
   if (!appId) return ''
   const mountedId = mountedSessionOf({ sidebarRight }).sessionId
@@ -401,10 +442,16 @@ export function openAppTab(manifest = {}, opts = {}) {
   const title = manifest?.metadata?.name || opts?.title || 'AI 应用'
   if (!sidebarRight || typeof sidebarRight.openTab !== 'function') return false
   const win = resolveHostWindow()
-  const existingTabId = findOpenAppTabId(sidebarRight, appId, win)
+  if (appId && manifest?.appId) rememberOpenAppManifest(appId, manifest)
+  const mountedId = mountedSessionOf({ sidebarRight }).sessionId
+  const targetSessionId = mountedId || opts?.scope?.sessionId || ''
+  const existingTabId = findAnyOpenAppTabId(sidebarRight, targetSessionId) || findOpenAppTabId(sidebarRight, appId, win)
   if (existingTabId) {
     if (typeof sidebarRight.focus === 'function') sidebarRight.focus(existingTabId)
-    expandIfCollapsed(sidebarRight)
+    if (!isTabRenderedInFloat(existingTabId, mountedId, win?.document)) {
+      expandIfCollapsed(sidebarRight)
+    }
+    if (appId) registerOpenAppTab(existingTabId, appId)
     win?.__omnimuxWorkbench?.updateTab?.(existingTabId, { title, meta: { appId } })
     announceAppOpen(appId, title, manifest, existingTabId)
     enterFullscreenWhenBlankConversation()
@@ -423,9 +470,12 @@ export function openAppTab(manifest = {}, opts = {}) {
   const active = safeCall(sidebarRight, 'active')
   const openedTabId = active?.kind === APP_TAB_ID && active.id ? active.id : undefined
   if (openedTabId) {
+    if (appId) registerOpenAppTab(openedTabId, appId)
     win?.__omnimuxWorkbench?.updateTab?.(openedTabId, { title, meta: { appId } })
   }
-  expandIfCollapsed(sidebarRight)
+  if (!openedTabId || !isTabRenderedInFloat(openedTabId, mountedId, win?.document)) {
+    expandIfCollapsed(sidebarRight)
+  }
   announceAppOpen(appId, title, manifest, openedTabId)
   enterFullscreenWhenBlankConversation()
   return true
@@ -552,25 +602,47 @@ export async function activateProjectCanvas(ctx, opts = {}) {
     ...(scope ? { scope } : {}),
   }
 
-  const findCanvasTabId = () => {
-    const active = safeCall(sidebarRight, 'active')
-    if (active?.id && active?.kind === CANVAS_TAB_ID) return active.id
+  const findExistingCanvasTabId = () => {
     const openTabs = readOpenTabsList(sidebarRight, sessionId || mountedSessionOf({ sidebarRight }).sessionId)
     return openTabs?.find((row) => row.kind === CANVAS_TAB_ID)?.tabId
   }
 
-  const commit = () => {
+  const findCanvasTabId = () => {
+    const active = safeCall(sidebarRight, 'active')
+    if (active?.id && active?.kind === CANVAS_TAB_ID) return active.id
+    return findExistingCanvasTabId()
+  }
+
+  const openOrFocusCanvasTab = () => {
+    const existingTabId = findExistingCanvasTabId()
+    if (existingTabId && typeof sidebarRight.focus === 'function') {
+      try {
+        sidebarRight.focus(existingTabId, { reveal: true })
+        return {
+          ok: true,
+          tabId: existingTabId,
+          reused: true,
+          floating: isTabRenderedInFloat(existingTabId, sessionId || mountedSessionOf({ sidebarRight }).sessionId),
+        }
+      } catch (error) {
+        return { ok: false, error }
+      }
+    }
+    return openCanvasTab(sidebarRight, CANVAS_TAB_ID, params)
+  }
+
+  const commit = (preferredTabId, { floating = false } = {}) => {
     const nextMeta = {}
     if (focusGroupId) nextMeta.focusGroupId = focusGroupId
     if (scopedCanvasWorkspaceId) nextMeta.canvasWorkspaceId = scopedCanvasWorkspaceId
     if (scopedCanvasWorkspaceId && canvasSessionId) nextMeta.canvasSessionId = canvasSessionId
     if (pageId) nextMeta.pageId = pageId
     const win = resolveHostWindow()
-    const tabId = findCanvasTabId()
+    const tabId = preferredTabId || findCanvasTabId()
     if (tabId && Object.keys(nextMeta).length > 0) {
       win?.__omnimuxWorkbench?.updateTab?.(tabId, { meta: nextMeta })
     }
-    expandIfCollapsed(sidebarRight)
+    if (!floating) expandIfCollapsed(sidebarRight)
     const workbench = win?.__omnimuxWorkbench
     if (workbench) {
       try { workbench.setConversationCollapsed?.(false, { sessionId }) } catch { /* ignore */ }
@@ -579,7 +651,7 @@ export async function activateProjectCanvas(ctx, opts = {}) {
   }
 
   const openAndCommit = async () => {
-    let attempt = openCanvasTab(sidebarRight, CANVAS_TAB_ID, params)
+    let attempt = openOrFocusCanvasTab()
     if (!attempt.ok && sessionId) {
       const msg = attempt.error instanceof Error ? attempt.error.message : String(attempt.error ?? '')
       if (/no session surface is mounted/i.test(msg)) {
@@ -593,14 +665,14 @@ export async function activateProjectCanvas(ctx, opts = {}) {
         } else {
           seated = await waitForMountedSession({ sidebarRight }, sessionId, seatTimeoutMs)
         }
-        if (seated) attempt = openCanvasTab(sidebarRight, CANVAS_TAB_ID, params)
+        if (seated) attempt = openOrFocusCanvasTab()
       }
     }
     if (!attempt.ok) {
       console.warn('[omnimux-workflow] canvas tab open refused', attempt.error)
       return false
     }
-    commit()
+    commit(attempt.tabId, { floating: attempt.floating === true })
     return true
   }
 
@@ -616,12 +688,12 @@ export async function activateProjectCanvas(ctx, opts = {}) {
     return openAndCommit()
   }
   return watchCanvasForegroundAlignment(sidebarRight, sessionId, () => {
-    const retried = openCanvasTab(sidebarRight, CANVAS_TAB_ID, params)
+    const retried = openOrFocusCanvasTab()
     if (!retried.ok) {
       console.warn('[omnimux-workflow] canvas tab re-open refused', retried.error)
       return
     }
-    commit()
+    commit(retried.tabId, { floating: retried.floating === true })
   })
 }
 

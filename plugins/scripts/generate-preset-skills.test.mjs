@@ -17,7 +17,7 @@ afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-test('generate-preset-skills: repo outputs stay byte-exact with preset-shelf.json and expose 39 aligned skills', () => {
+test('generate-preset-skills: repo outputs stay byte-exact with preset-shelf.json and expose 40 aligned skills', () => {
   const shelf = JSON.parse(readFileSync(SHELF_PATH, 'utf8'))
   const catalog = JSON.parse(readFileSync(CATALOG_PATH, 'utf8'))
   const presetMap = JSON.parse(readFileSync(PRESET_SKILLS_PATH, 'utf8'))
@@ -28,7 +28,7 @@ test('generate-preset-skills: repo outputs stay byte-exact with preset-shelf.jso
   assert.equal(actualOmni, serializeJson(omniDoc), 'presets/omni-agent/skills.json must match generated output')
   assert.equal(actualPresetMap, serializeJson(expectedMap), 'catalog/preset-skills.json must match generated output')
 
-  assert.equal(omniDoc.skills.length, 39)
+  assert.equal(omniDoc.skills.length, 40)
   const omniSlugs = omniDoc.skills.map((s) => s.slug)
   const mapOmniSlugs = expectedMap['omni-agent'].skills.map((s) => s.slug)
   const mapTkSlugs = expectedMap['tiktok-agent'].skills.map((s) => s.slug)

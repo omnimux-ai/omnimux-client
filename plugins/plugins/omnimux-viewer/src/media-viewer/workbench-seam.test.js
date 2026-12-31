@@ -34,6 +34,7 @@ before(async () => {
       name: 'test-externals',
       setup(build) {
         build.onResolve({ filter: /^react$/ }, () => ({ path: require.resolve('react'), external: true }));
+        build.onResolve({ filter: /^react-dom(?:\/|$)/ }, (args) => ({ path: require.resolve(args.path), external: true }));
         build.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: require.resolve('react/jsx-runtime'), external: true }));
         build.onResolve({ filter: /^dsh-ui-kit$/ }, () => ({ path: 'dsh-ui-kit', namespace: 'ui-stub' }));
         build.onLoad({ filter: /.*/, namespace: 'ui-stub' }, () => ({
@@ -43,6 +44,8 @@ before(async () => {
             'export const GenWaveCard = () => null;',
             'export const ConfirmModal = () => null;',
             'export const SearchField = () => null;',
+            'export const DropdownSelect = () => null;',
+            'export const IconChevronLeftOutline14 = () => null;',
             'export const Tabs = () => null;',
             'export const EmptyState = () => null;',
             'export const IconButton = (props) => props.children || null;',

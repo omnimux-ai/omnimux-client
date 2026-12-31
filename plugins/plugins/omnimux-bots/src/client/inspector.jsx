@@ -10,7 +10,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { BOT_NAME_MAX, BOT_ROLE_MAX, DEFAULT_BOT_COLORS, EFFORT_LEVELS, MAX_EXTRA_DIRS } from '../protocol.js'
 import { encodeAvatarShape, randomAvatarDna } from '../avatar.js'
-import { isImeComposing } from './a11y-helpers.js'
+import { isImeComposing, resolveBotColorLabel } from './a11y-helpers.js'
 import { BotAvatar } from './avatar-art.jsx'
 import { buildModelOptions } from './model-options.js'
 import { ApprovalRejectEditor } from './AttentionInbox.jsx'
@@ -19,6 +19,7 @@ import {
 } from './commands.jsx'
 import { MemoryPanel } from './MemoryPanel.jsx'
 import { PermissionPicker } from './PermissionPicker.jsx'
+import { EnvProbeReadout } from './RuntimeEnvsPanel.jsx'
 import { TeamSettingsDialog } from './TeamSettingsDialog.jsx'
 import {
   approvalsForChat, askStateLabelKey, cancelCauseLabelKey,
@@ -46,7 +47,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const { tab } = useTabInfo()
   const sessionId = tab.navigation.params?.sessionId
   const snapshot = useBots(state => state)
-  const { bots = [], mainBotIds = [], sections = [], rooms = [], privateArchives = [], localAgents, waiting = {} } = snapshot
+  const { bots = [], mainBotIds = [], sections = [], rooms = [], privateArchives = [], envProfiles = [], localAgents, waiting = {} } = snapshot
   const match = ownSession(bots, sessionId)
   const statuses = useSessionStatus(state => state)
   const status = statuses?.get?.(sessionId)
@@ -74,6 +75,10 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const [roleDraft, setRoleDraft] = useState('')
   const [workDirDraft, setWorkDirDraft] = useState('')
   const [extraDirInput, setExtraDirInput] = useState('')
+  const [skillDirInput, setSkillDirInput] = useState('')
+  const [skillScanState, setSkillScanState] = useState({ status: 'idle', skills: [], warnings: [], error: '' })
+  const [envCheckBusy, setEnvCheckBusy] = useState(false)
+  const [envCheckError, setEnvCheckError] = useState('')
   const [showAllNeedsYou, setShowAllNeedsYou] = useState(false)
   const [showAllRunning, setShowAllRunning] = useState(false)
   const [lastBotSyncStamp, setLastBotSyncStamp] = useState('')
@@ -85,11 +90,14 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const mountedRef = useRef(true)
   const scopeKeyRef = useRef(scopeKey)
   const scopeVersionRef = useRef(0)
+  const envCheckSeqRef = useRef(0)
   const taskInFlightRef = useRef(null)
   const skipBlurCommitRef = useRef(null)
   const extraDirsRef = useRef([])
+  const skillDirsRef = useRef([])
   const rejectTriggerRefs = useRef(new Map())
   extraDirsRef.current = Array.isArray(match?.bot?.extraDirs) ? match.bot.extraDirs : []
+  skillDirsRef.current = Array.isArray(match?.bot?.skillDirs) ? match.bot.skillDirs : []
   const lastBotModelRef = useRef(match?.bot?.model)
   if (lastBotModelRef.current !== match?.bot?.model) {
     lastBotModelRef.current = match?.bot?.model
@@ -99,6 +107,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   if (scopeKeyRef.current !== scopeKey) {
     scopeKeyRef.current = scopeKey
     scopeVersionRef.current += 1
+    envCheckSeqRef.current += 1
     taskInFlightRef.current = null
   }
 
@@ -125,8 +134,21 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     setStagedModelSwitch(null)
     setPendingPrivate(undefined)
     setExtraDirInput('')
+    setSkillDirInput('')
+    setSkillScanState({ status: 'idle', skills: [], warnings: [], error: '' })
+    setEnvCheckBusy(false)
+    setEnvCheckError('')
     setShowAllNeedsYou(false)
     setShowAllRunning(false)
+  }
+
+  const [lastSkillDirsSig, setLastSkillDirsSig] = useState('')
+  const botSkillDirsSig = match ? `${match.bot.id}:${JSON.stringify(match.bot.skillDirs ?? [])}` : ''
+  if (match && lastSkillDirsSig !== botSkillDirsSig) {
+    setLastSkillDirsSig(botSkillDirsSig)
+    if (skillScanState.status !== 'idle') {
+      setSkillScanState({ status: 'idle', skills: [], warnings: [], error: '' })
+    }
   }
 
   const botSyncStamp = match ? `${match.bot.id}:${match.bot.name ?? ''}:${match.bot.role ?? ''}:${match.bot.workDir ?? ''}` : ''
@@ -437,7 +459,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
               void submit({ action: 'updateBot', botId: bot.id, avatar: { shape: encodeAvatarShape(randomAvatarDna()) } })
             }}
           >
-            <BotAvatar bot={bot} size={36} />
+            <BotAvatar bot={bot} size={36} state={liveDotState} />
             <span className="omx-bot-header-status-dot" data-state={liveDotState} aria-hidden="true" />
           </Button>
           <div className="omx-bot-inspector-title-wrap">
@@ -1110,6 +1132,84 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
           void submit({ action: 'updateBot', botId: bot.id, extraDirs: nextDirs })
         }
 
+        const currentSkillDirs = Array.isArray(bot.skillDirs) ? bot.skillDirs : []
+        const skillDirsDisabled = busy || readOnly
+        const canScanSkills = typeof botsClient?.readSkills === 'function'
+
+        const addSkillDirValue = (rawPath, baseDirs = skillDirsRef.current) => {
+          if (skillDirsDisabled) return
+          const clean = String(rawPath ?? '').trim()
+          const latest = Array.isArray(baseDirs) ? baseDirs : []
+          if (!clean || latest.includes(clean) || latest.length >= MAX_EXTRA_DIRS) return
+          const nextDirs = [...latest, clean]
+          skillDirsRef.current = nextDirs
+          setSkillDirInput('')
+          void submit({ action: 'updateBot', botId: bot.id, skillDirs: nextDirs })
+        }
+
+        const envProfileOptions = [
+          { value: '', label: t('envProfileNone') },
+          ...(Array.isArray(envProfiles) ? envProfiles : []).map(item => ({ value: item.id, label: `${item.name} (${item.id})` })),
+        ]
+        if (bot.envProfileId && !envProfileOptions.some(item => item.value === bot.envProfileId)) {
+          envProfileOptions.push({ value: bot.envProfileId, label: bot.envProfileId })
+        }
+        const boundEnvProfile = (Array.isArray(envProfiles) ? envProfiles : []).find(item => item.id === bot.envProfileId)
+        const canCheckEnv = Boolean(bot.envProfileId && typeof botsClient?.checkEnvProfile === 'function')
+        const runEnvCheck = () => {
+          if (!canCheckEnv || envCheckBusy) return
+          const targetScopeKey = scopeKeyRef.current
+          const targetScopeVersion = scopeVersionRef.current
+          const checkSeq = ++envCheckSeqRef.current
+          setEnvCheckBusy(true)
+          setEnvCheckError('')
+          void Promise.resolve(botsClient.checkEnvProfile(bot.envProfileId))
+            .catch(err => {
+              if (
+                !mountedRef.current
+                || scopeKeyRef.current !== targetScopeKey
+                || scopeVersionRef.current !== targetScopeVersion
+                || envCheckSeqRef.current !== checkSeq
+              ) return
+              setEnvCheckError(t(errorKey(err?.code ?? 'internal')))
+            })
+            .finally(() => {
+              if (
+                !mountedRef.current
+                || scopeKeyRef.current !== targetScopeKey
+                || scopeVersionRef.current !== targetScopeVersion
+                || envCheckSeqRef.current !== checkSeq
+              ) return
+              setEnvCheckBusy(false)
+            })
+        }
+
+        const runSkillScan = () => {
+          if (!canScanSkills || skillScanState.status === 'loading') return
+          const targetScopeKey = scopeKeyRef.current
+          const targetScopeVersion = scopeVersionRef.current
+          setSkillScanState(prev => ({ ...prev, status: 'loading', error: '' }))
+          void Promise.resolve(botsClient.readSkills({ botId: bot.id }))
+            .then(result => {
+              if (!mountedRef.current || scopeKeyRef.current !== targetScopeKey || scopeVersionRef.current !== targetScopeVersion) return
+              setSkillScanState({
+                status: 'ready',
+                skills: Array.isArray(result?.skills) ? result.skills : [],
+                warnings: Array.isArray(result?.warnings) ? result.warnings : [],
+                error: '',
+              })
+            })
+            .catch(err => {
+              if (!mountedRef.current || scopeKeyRef.current !== targetScopeKey || scopeVersionRef.current !== targetScopeVersion) return
+              setSkillScanState({
+                status: 'error',
+                skills: [],
+                warnings: [],
+                error: String(err?.message ?? err?.code ?? 'error'),
+              })
+            })
+        }
+
         return (
           <>
             <InsetGroup title={t('settingsGroupIdentity')}>
@@ -1165,7 +1265,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
                 <div className="omx-bot-field">
                   <span className="omx-bot-field-label">{t('avatar')}</span>
                   <div className="omx-avatar-picker-head">
-                    <BotAvatar bot={bot} size={40} className="omx-avatar-preview" label={t('avatar')} />
+                    <BotAvatar bot={bot} size={40} className="omx-avatar-preview" label={t('avatar')} state={liveDotState} interactive />
                     <Button
                       size="sm"
                       variant="outline"
@@ -1179,23 +1279,30 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
               </div>
               <div className="omx-inset-row omx-inset-row-stack" data-inset-row="true">
                 <div className="omx-bot-field">
-                  <span className="omx-bot-field-label">{t('color')}</span>
+                  <div className="omx-bot-section-color-head">
+                    <span className="omx-bot-field-label">{t('color')}</span>
+                    <span className="omx-bot-section-color-value">{resolveBotColorLabel(bot.color || 'green', t)}</span>
+                  </div>
                   <div className="omx-bot-swatches" role="group" aria-label={t('color')}>
-                    {DEFAULT_BOT_COLORS.map(swatch => (
-                      <Button
-                        key={swatch}
-                        size="xs"
-                        variant="ghost"
-                        className="omx-bot-swatch"
-                        data-color={swatch}
-                        aria-label={t('colorLabel', { color: swatch })}
-                        aria-pressed={(bot.color || 'green') === swatch}
-                        disabled={busy || readOnly}
-                        onClick={() => {
-                          void submit({ action: 'updateBot', botId: bot.id, color: swatch })
-                        }}
-                      />
-                    ))}
+                    {DEFAULT_BOT_COLORS.map(swatch => {
+                      const swatchName = resolveBotColorLabel(swatch, t)
+                      return (
+                        <Button
+                          key={swatch}
+                          size="xs"
+                          variant="ghost"
+                          className="omx-bot-swatch"
+                          data-color={swatch}
+                          aria-label={t('colorLabel', { color: swatchName })}
+                          title={swatchName}
+                          aria-pressed={(bot.color || 'green') === swatch}
+                          disabled={busy || readOnly}
+                          onClick={() => {
+                            void submit({ action: 'updateBot', botId: bot.id, color: swatch })
+                          }}
+                        />
+                      )
+                    })}
                   </div>
                 </div>
               </div>
@@ -1488,6 +1595,184 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
                   )}
                 </div>
               </div>
+              <div className="omx-inset-row omx-inset-row-stack" data-inset-row="true">
+                <div className="omx-bot-field">
+                  <div className="omx-bot-skill-head">
+                    <span className="omx-bot-field-label">{t('skillDirs')}</span>
+                    {canScanSkills && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={skillScanState.status === 'loading'}
+                        onClick={runSkillScan}
+                      >
+                        {skillScanState.status === 'loading' ? t('skillDirsScanning') : t('skillDirsScan')}
+                      </Button>
+                    )}
+                  </div>
+                  {isPrivate && <span className="omx-bot-caption">{t('skillDirsPrivateHint')}</span>}
+                  {currentSkillDirs.length === 0 ? (
+                    <span className="omx-bot-caption">{t('skillDirsEmpty')}</span>
+                  ) : (
+                    <div className="omx-bot-dir-list">
+                      {currentSkillDirs.map(dir => (
+                        <div key={dir} className="omx-bot-dir-chip">
+                          <span className="omx-bot-dir-path" title={dir}>{dir}</span>
+                          <IconButton
+                            size="xs"
+                            variant="ghost"
+                            aria-label={t('skillDirsRemove', { path: dir })}
+                            disabled={skillDirsDisabled}
+                            onClick={() => {
+                              const nextDirs = skillDirsRef.current.filter(item => item !== dir)
+                              skillDirsRef.current = nextDirs
+                              void submit({ action: 'updateBot', botId: bot.id, skillDirs: nextDirs })
+                            }}
+                          >
+                            <IconCloseOutline16 size={12} />
+                          </IconButton>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="omx-bot-dir-add">
+                    <div className="omx-bot-dir-input">
+                      <InputField
+                        aria-label={t('skillDirs')}
+                        placeholder={t('skillDirsPlaceholder')}
+                        value={skillDirInput}
+                        disabled={skillDirsDisabled || currentSkillDirs.length >= MAX_EXTRA_DIRS}
+                        onChange={event => setSkillDirInput(event.target.value)}
+                        onKeyDown={event => {
+                          if (!isImeComposing(event) && event.key === 'Enter') {
+                            event.preventDefault()
+                            addSkillDirValue(skillDirInput)
+                          }
+                        }}
+                      />
+                    </div>
+                    {hasDesktopFilePicker() && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={skillDirsDisabled || currentSkillDirs.length >= MAX_EXTRA_DIRS}
+                        onClick={() => {
+                          const targetScopeKey = scopeKeyRef.current
+                          const targetBotId = bot.id
+                          void requestFilePicker(
+                            { kind: 'directory', multiple: false, prompt: t('skillDirs') },
+                            async () => ({ ok: false, status: 503, body: { path: null } }),
+                          ).then(res => {
+                            if (!mountedRef.current || scopeKeyRef.current !== targetScopeKey) return
+                            if (res?.ok && res.body?.path && targetBotId === bot.id) addSkillDirValue(res.body.path)
+                          }).catch(err => {
+                            console.debug?.('omnimux-bots: inspector skill folder picker skipped', err?.code ?? err?.message)
+                          })
+                        }}
+                      >
+                        {t('browseFolder')}
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={skillDirsDisabled || !skillDirInput.trim() || currentSkillDirs.length >= MAX_EXTRA_DIRS}
+                      onClick={() => addSkillDirValue(skillDirInput)}
+                    >
+                      {t('skillDirsAdd')}
+                    </Button>
+                  </div>
+                  <span className="omx-bot-caption">{t('skillDirsHint', { max: MAX_EXTRA_DIRS })}</span>
+                  {skillScanState.status === 'error' && (
+                    <div className="omx-bot-skill-error" role="alert">
+                      {t('skillDirsScanError', { error: skillScanState.error })}
+                    </div>
+                  )}
+                  {skillScanState.status === 'ready' && (
+                    <div className="omx-bot-skill-results">
+                      <span className="omx-bot-caption">
+                        {skillScanState.skills.length > 0
+                          ? t('skillDirsScanDone', { count: skillScanState.skills.length })
+                          : t('skillDirsScanEmpty')}
+                      </span>
+                      {skillScanState.warnings.length > 0 && (
+                        <div className="omx-bot-skill-warnings" role="status">
+                          <strong>{t('skillDirsWarnings', { count: skillScanState.warnings.length })}</strong>
+                          {skillScanState.warnings.map((warn, idx) => (
+                            <span key={`${warn.kind}-${idx}`}>{warn.message}</span>
+                          ))}
+                        </div>
+                      )}
+                      {skillScanState.skills.length > 0 && (
+                        <div className="omx-bot-dir-list">
+                          {skillScanState.skills.map(skill => (
+                            <div key={skill.path || skill.name} className="omx-bot-skill-item">
+                              <div className="omx-bot-skill-item-head">
+                                <span className="omx-bot-skill-name">{skill.name}</span>
+                                <Badge size="sm" variant={skill.symlinked ? 'warning' : 'neutral'}>
+                                  {skill.symlinked ? `${skill.source} / ${t('skillDirsSymlinkBadge')}` : skill.source}
+                                </Badge>
+                              </div>
+                              <span className="omx-bot-caption">{skill.description}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="omx-inset-row omx-inset-row-stack" data-inset-row="true">
+                <div className="omx-bot-field">
+                  <div className="omx-bot-skill-head">
+                    <span className="omx-bot-field-label">{t('envProfileField')}</span>
+                    <div className="omx-task-actions">
+                      {canCheckEnv && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          loading={envCheckBusy}
+                          disabled={readOnly || envCheckBusy}
+                          onClick={runEnvCheck}
+                        >
+                          {envCheckBusy ? t('envProfileChecking') : t('envProfileCheck')}
+                        </Button>
+                      )}
+                      {botsClient && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => {
+                            setTeamSettingsTab('runtime-envs')
+                            setTeamSettingsOpen(true)
+                          }}
+                        >
+                          {t('envProfilesTab')}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  <DropdownSelect
+                    aria-label={t('envProfileField')}
+                    value={bot.envProfileId ?? ''}
+                    options={envProfileOptions}
+                    disabled={busy || readOnly}
+                    onChange={next => {
+                      envCheckSeqRef.current += 1
+                      setEnvCheckBusy(false)
+                      setEnvCheckError('')
+                      void submit({ action: 'updateBot', botId: bot.id, envProfileId: next || null })
+                    }}
+                  />
+                  {envCheckError && <div className="omx-bot-skill-error" role="alert">{envCheckError}</div>}
+                  {boundEnvProfile && <EnvProbeReadout lastCheck={boundEnvProfile.lastCheck} t={t} />}
+                </div>
+              </div>
             </InsetGroup>
           </>
         )
@@ -1623,6 +1908,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
       initialTab={teamSettingsTab}
       onClose={() => setTeamSettingsOpen(false)}
       privateArchives={privateArchives}
+      envProfiles={envProfiles}
       bots={bots}
       prefs={snapshot.prefs}
       botsClient={botsClient}

@@ -44,7 +44,7 @@ body {
   --dsw-alias-bg-layer-1: rgb(255, 255, 255);
   --dsw-alias-bg-layer-2: rgb(245, 247, 250);
   --dsw-alias-bg-layer-3: rgb(235, 238, 242);
-  --dsw-specific-menu: rgb(255, 255, 255);
+  --dsw-specific-menu: rgba(252, 253, 254, 0.7);
   --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.45);
   --dsw-alias-bg-mask-3: rgba(0, 0, 0, 0.48);
   --dsw-alias-bg-mask-photo: rgba(0, 0, 0, 0.88);
@@ -72,7 +72,7 @@ body[data-ds-dark-theme] {
   --dsw-alias-bg-layer-1: rgb(35, 35, 36);
   --dsw-alias-bg-layer-2: rgb(44, 44, 46);
   --dsw-alias-bg-layer-3: rgb(53, 54, 56);
-  --dsw-specific-menu: rgb(46, 47, 51);
+  --dsw-specific-menu: rgba(48, 49, 54, 0.64);
   --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.72);
   --dsw-alias-bg-mask-3: rgba(0, 0, 0, 0.48);
   --dsw-alias-bg-mask-photo: rgba(0, 0, 0, 0.88);
@@ -242,6 +242,7 @@ window.__fpReady = true;
     format: 'iife',
     outfile: bundleOut,
     alias: {
+      'dsh-ui-kit/duration-control': join(pluginsRoot, 'packages/dsh-ui-kit/lib/duration-control.js'),
       'dsh-ui-kit/model-brands': join(pluginsRoot, 'packages/dsh-ui-kit/src/model-brands.js'),
       'dsh-ui-kit': join(pluginsRoot, 'packages/dsh-ui-kit/lib/index.js'),
     },
@@ -478,8 +479,33 @@ test('E2E: 全屏顶层预览命中、标注合成、打点评论与就地编辑
     // 2. 打开缩放下拉菜单验证非透底且处于顶层
     await evalJson('document.querySelector(".omx-fp-zoom-wrap button").click()');
     await waitFor('document.querySelector(".omx-fp-zoom-menu")', 'zoom dropdown menu');
-    const menuBg = await evalJson(`getComputedStyle(document.querySelector('.omx-fp-zoom-menu')).backdropFilter`);
-    assert.equal(menuBg, 'none', 'Zoom dropdown menu must not use backdrop-filter');
+    const menuSurface = await evalJson(`(() => {
+      const read = sel => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const cs = getComputedStyle(el);
+        return { bg: cs.backgroundColor, backdrop: cs.backdropFilter || 'none' };
+      };
+      return {
+        zoom: read('.omx-fp-zoom-menu'),
+        docPill: read('.omx-fp-doc-pill'),
+        toolPill: read('.omx-fp-tool-pill'),
+      };
+    })()`);
+    const parseAlpha = (bg) => {
+      const s = String(bg || '').trim().toLowerCase();
+      if (!s || s === 'transparent') return 0;
+      const legacy = s.match(/^rgba?\([^(),]+,[^(),]+,[^(),]+,\s*([^(),]+)\)$/);
+      if (legacy) return Number.parseFloat(legacy[1]);
+      const modern = s.match(/^(?:rgba?|color)\([\s\S]*\/\s*([^\s)]+)\s*\)$/);
+      if (modern) return Number.parseFloat(modern[1]);
+      return 1;
+    };
+    for (const [label, info] of Object.entries(menuSurface)) {
+      assert.ok(info, `${label} surface must exist`);
+      assert.equal(info.backdrop, 'none', `${label} must not use backdrop-filter`);
+      assert.equal(parseAlpha(info.bg), 1, `${label} must stay opaque, got ${info.bg}`);
+    }
     if (SHOTS_DIR) {
       mkdirSync(SHOTS_DIR, { recursive: true });
       const shot = await send('Page.captureScreenshot', { format: 'png' });
@@ -516,7 +542,7 @@ test('E2E: 全屏顶层预览命中、标注合成、打点评论与就地编辑
     })()`);
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter' });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter' });
-    await waitFor('document.querySelector(".omx-fp-pin") && document.querySelector(".omx-mv-prompt-textarea").value.includes("标记 1：衣领改白色")', 'saved pin and synced prompt');
+    await waitFor('document.querySelector(".omx-fp-pin") && document.querySelector(".omx-mv-prompt-textarea").textContent.includes("标记 1：衣领改白色")', 'saved pin and synced prompt');
     if (SHOTS_DIR) {
       mkdirSync(SHOTS_DIR, { recursive: true });
       const { writeFileSync } = await import('node:fs');
@@ -539,8 +565,7 @@ test('E2E: 全屏顶层预览命中、标注合成、打点评论与就地编辑
     // 5. 提交编辑并验证 mock 请求携带参考图且生成后切到新版本并同步 mediaList
     await evalJson(`(() => {
       const ta = document.querySelector('.omx-mv-prompt-textarea');
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-      setter.call(ta, '把背景换成暖灰色影棚');
+      ta.textContent = '把背景换成暖灰色影棚';
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
     await waitFor('!document.querySelector(".omx-send-cta-btn").disabled', 'send button enabled');

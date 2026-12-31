@@ -313,7 +313,19 @@ test('BotTree 1:1 header, collapsible search, expanded 主聊天 exclusive highl
   assert.match(hoverCard.textContent, /26 天前/)
   assert.equal(hoverCard.textContent.includes('·'), false)
 
-  // Moving from SessionRow to sibling end-controls inside .omx-bot-line keeps card open.
+  // Moving from SessionRow to sibling end-controls inside .omx-bot-line keeps card open;
+  // only the expand/collapse chevron remains (no inline add-task button).
+  const endControls = [...doc.querySelectorAll('div[data-row-kind="bot"] > .omx-bot-line > .omx-bot-row-end-controls')]
+  assert.ok(endControls.length >= 1)
+  for (const controls of endControls) {
+    const buttons = [...controls.querySelectorAll('button')]
+    assert.equal(buttons.length, 1, 'Bot row end controls should only keep the fold chevron')
+    assert.equal(buttons[0].classList.contains('omx-bot-fold-btn'), true)
+  }
+  assert.equal(doc.querySelectorAll('.omx-bot-line .omx-bot-add-task-btn, .omx-bot-line button[aria-label="新建任务"], .omx-bot-line button[aria-label="New task"]').length, 0)
+  const sidebarCss = readFileSync(new URL('./styles.css', import.meta.url), 'utf8')
+  assert.match(sidebarCss, /\.omx-bot-line:hover > \.omx-bot-session\[data-row-kind='bot'\] \.omx-bot-row-body[\s\S]*?transparent 30px, currentColor 50px/)
+  assert.equal(sidebarCss.includes('transparent 58px'), false)
   const endBtn = leadLine.querySelector('.omx-bot-row-end-controls button')
   await React.act(async () => {
     triggerPointer(leadLine, 'pointerout', { relatedTarget: endBtn })
@@ -347,7 +359,7 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
       { id: 'b-lead', name: '社媒运营负责人', role: '运营统筹', color: 'cyan', sectionId: 'sec-test', sessionId: 's-lead', tasks: [] },
       { id: 'b-test', name: '测试专员', color: 'orange', sectionId: 'sec-test', sessionId: 's-test', tasks: [] },
       { id: 'b-res', name: '社媒研究员', role: '研究复盘', color: 'green', sessionId: 's-res', tasks: [] },
-      { id: 'b-copy', name: '内容创作专家', role: '内容创作', color: 'red', sessionId: 's-copy', tasks: [] },
+      { id: 'b-copy', name: '内容创作专家', role: '内容创作', color: 'red', sessionId: 's-copy', pinned: true, tasks: [] },
       { id: 'b-vis', name: '视觉制作专家', role: '视觉制作', color: 'blue', sectionId: 'sec-plain', sessionId: 's-vis', tasks: [] },
     ],
     mainBotIds: ['b-lead'],
@@ -501,7 +513,9 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
         const headerLabel = sidebar.querySelector('.omx-bot-group .omx-bot-row-name')
         const leadParent = sidebar.querySelector('button.omx-bot-session[data-bot-id="b-lead"]')
         const leadTile = leadParent.querySelector('.omx-bot-avatar-tile')
-        const leadHome = sidebar.querySelector('button[data-sub-kind="home"]')
+        const looseTile = sidebar.querySelector('button.omx-bot-session[data-bot-id="b-res"] .omx-bot-avatar-tile')
+        const pinnedBtn = sidebar.querySelector('button.omx-bot-session[data-bot-id="b-copy"]')
+        const leadHome = leadParent.closest('.omx-bot-row-wrap').querySelector('button[data-sub-kind="home"]')
         const leadTime = leadParent.querySelector('.omx-bot-row-time')
         const homeTime = leadHome.querySelector('.omx-bot-row-time')
         const subEl = leadParent.querySelector('.omx-bot-row-sub')
@@ -535,10 +549,15 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
         const secTestCs = getComputedStyle(secTest)
         const secPlainCs = getComputedStyle(secPlain)
         const secCollapsedCs = getComputedStyle(secCollapsed)
-        const secTestDotCs = getComputedStyle(secTest.querySelector('.omx-bot-section-dot'))
+        const secTestTileEl = secTest.querySelector('.omx-bot-folder-icon-tile[data-color="blue"]')
+        const secTestTileCs = getComputedStyle(secTestTileEl)
         return {
           overflowX: tree.scrollWidth > tree.clientWidth + 0.5,
-          avatarHeaderLeftDelta: Math.abs(leadTile.getBoundingClientRect().left - headerLabel.getBoundingClientRect().left),
+          avatarHeaderLeftDelta: Math.abs(looseTile.getBoundingClientRect().left - headerLabel.getBoundingClientRect().left),
+          folderHeaderLeftDelta: Math.abs(secTestTileEl.getBoundingClientRect().left - headerLabel.getBoundingClientRect().left),
+          memberIndentDelta: leadTile.getBoundingClientRect().left - secTestTileEl.getBoundingClientRect().left,
+          pinnedBgAlpha: parseColor(getComputedStyle(pinnedBtn).backgroundColor)?.a ?? -1,
+          hasUngroupedLabel: Boolean(sidebar.querySelector('.omx-bot-ungrouped-label')),
           timeRightDelta: Math.abs(leadTime.getBoundingClientRect().right - homeTime.getBoundingClientRect().right),
           leadTimeOpacity: Number(getComputedStyle(leadTime).opacity),
           nameWidths,
@@ -563,8 +582,8 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
           secTestPadX: [parseFloat(secTestCs.paddingLeft), parseFloat(secTestCs.paddingRight)],
           secPlainPadX: [parseFloat(secPlainCs.paddingLeft), parseFloat(secPlainCs.paddingRight)],
           secCollapsedPadX: [parseFloat(secCollapsedCs.paddingLeft), parseFloat(secCollapsedCs.paddingRight)],
-          secTestDotBgRaw: secTestDotCs.backgroundColor,
-          secTestDotBg: parseColor(secTestDotCs.backgroundColor),
+          secTestTileBgRaw: secTestTileCs.backgroundColor,
+          secTestTileBg: parseColor(secTestTileCs.backgroundColor),
         }
       }
       return {
@@ -579,6 +598,10 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
   for (const [label, m] of Object.entries(res)) {
     assert.equal(m.overflowX, false, `${label}: horizontal overflow`)
     assert.ok(m.avatarHeaderLeftDelta <= 1.5, `${label}: avatar/header left delta ${m.avatarHeaderLeftDelta}`)
+    assert.ok(m.folderHeaderLeftDelta <= 1.5, `${label}: folder/header left delta ${m.folderHeaderLeftDelta}`)
+    assert.ok(m.memberIndentDelta >= 10.5 && m.memberIndentDelta <= 13.5, `${label}: folder member indent ${m.memberIndentDelta}px outside 12px`)
+    assert.equal(m.pinnedBgAlpha, 0, `${label}: pinned row resting background must be transparent`)
+    assert.equal(m.hasUngroupedLabel, false, `${label}: must not render permanent ungrouped label`)
     assert.ok(m.timeRightDelta <= 1.5, `${label}: parent/child timestamp right delta ${m.timeRightDelta}`)
     assert.equal(m.leadTimeOpacity, 1, `${label}: expanded active Bot timestamp must stay visible at rest`)
     assert.ok(m.minFont >= 12, `${label}: min font ${m.minFont} < 12px`)
@@ -602,7 +625,7 @@ test('real Chromium: 1:1 sidebar layout aligns names, header, timestamps, light 
     assert.deepEqual(m.secTestPadX, [0, 0], `${label}: colored section must not add horizontal inset padding`)
     assert.deepEqual(m.secPlainPadX, [0, 0], `${label}: plain section must not add horizontal inset padding`)
     assert.deepEqual(m.secCollapsedPadX, [0, 0], `${label}: collapsed section must not add horizontal inset padding`)
-    assert.ok(m.secTestDotBg !== null && m.secTestDotBg.a > 0, `${label}: colored section dot must remain visible (got "${m.secTestDotBgRaw}")`)
+    assert.ok(m.secTestTileBg !== null && m.secTestTileBg.a > 0, `${label}: colored folder icon tile must remain visible (got "${m.secTestTileBgRaw}")`)
     for (const item of m.nameWidths) {
       if (item.text.length >= 5) {
         assert.ok(item.availableW >= 72, `${label}: long name "${item.text}" available width ${item.availableW}px < 72px`)

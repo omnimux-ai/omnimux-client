@@ -9,6 +9,7 @@ import { removeVideoSubtitle } from '../../bridge/apiClient.ts';
 import {
   MAX_CLEAN_REGIONS,
   type CleanRegionBox,
+  type SubtitleCleanMethod,
   type SubtitleRemoveMode,
 } from '../../../workflow/videoCleanRegion/schema.ts';
 import type { CleanRegionDraftItem } from '../components/VideoTools/VideoSubtitleRemoveOverlay';
@@ -36,6 +37,7 @@ export interface UseVideoCleanRegionActionInput {
   relativePath?: string;
   sourceDurationSeconds?: number;
   savedMode?: SubtitleRemoveMode;
+  savedMethod?: SubtitleCleanMethod;
   savedRegions?: CleanRegionBox[];
   savedKeepAudio?: boolean;
   sourceVideoNodeId?: string;
@@ -61,6 +63,7 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
     relativePath,
     sourceDurationSeconds,
     savedMode,
+    savedMethod,
     savedRegions,
     savedKeepAudio,
     sourceVideoNodeId,
@@ -81,6 +84,7 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
     index: number;
   }>({ stack: [[]], index: 0 });
   const [keepAudio, setKeepAudio] = useState(true);
+  const [method, setMethod] = useState<SubtitleCleanMethod>('auto');
   const [liveDims, setLiveDims] = useState<{ width: number; height: number } | null>(() => {
     const el = videoRef?.current;
     if (el && el.videoWidth >= 2 && el.videoHeight >= 2) {
@@ -177,10 +181,16 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
   const resetDraft = useCallback(() => {
     setHistoryState({ stack: [[]], index: 0 });
     setKeepAudio(true);
+    setMethod('auto');
   }, []);
 
   const runClean = useCallback(
-    async (mode: SubtitleRemoveMode, boxList: CleanRegionBox[], audioFlag: boolean) => {
+    async (
+      mode: SubtitleRemoveMode,
+      boxList: CleanRegionBox[],
+      audioFlag: boolean,
+      cleanMethod: SubtitleCleanMethod = 'auto',
+    ) => {
       const workspaceId = getWorkspaceId() ?? '';
       if (!workspaceId) {
         toast.error(t('removeSubtitle.noWorkspace'));
@@ -203,6 +213,7 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
         videoNodeWidth: nodeWidth,
         parentGroupId: videoNode?.parentId,
         mode,
+        method: cleanMethod,
         ...(mode === 'box' ? { regions: boxList } : {}),
         keepAudio: audioFlag,
         label: nodeLabel,
@@ -241,7 +252,7 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
           videoPath,
           mode,
           ...(mode === 'box' ? { regions: boxList } : {}),
-          method: 'auto',
+          method: cleanMethod,
           keepAudio: audioFlag,
           ...(sourceDurationSeconds !== undefined && sourceDurationSeconds >= 0.01
             ? { durationSeconds: sourceDurationSeconds }
@@ -324,6 +335,8 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
       return;
     }
     const mode: SubtitleRemoveMode = savedMode === 'box' ? 'box' : 'auto';
+    const cleanMethod: SubtitleCleanMethod =
+      savedMethod === 'delogo' || savedMethod === 'blur' ? savedMethod : 'auto';
     const audioFlag = typeof savedKeepAudio === 'boolean' ? savedKeepAudio : true;
     const nodeLabel = label || (mode === 'auto' ? t('removeSubtitle.autoTitle') : t('removeSubtitle.boxTitle'));
     const provision = planVideoCleanRegionProvisioning({
@@ -331,6 +344,7 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
       videoPosition: sourceNode?.position ?? { x: 0, y: 0 },
       videoNodeWidth: nodeWidth,
       mode,
+      method: cleanMethod,
       ...(mode === 'box' && savedRegions ? { regions: savedRegions } : {}),
       keepAudio: audioFlag,
       label: nodeLabel,
@@ -355,7 +369,7 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
         videoPath: resolvedVideoPath,
         mode,
         ...(mode === 'box' && savedRegions ? { regions: savedRegions } : {}),
-        method: 'auto',
+        method: cleanMethod,
         keepAudio: audioFlag,
         ...(sourceDurationSeconds !== undefined && sourceDurationSeconds >= 0.01
           ? { durationSeconds: sourceDurationSeconds }
@@ -396,6 +410,7 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
     nodeId,
     nodeWidth,
     savedKeepAudio,
+    savedMethod,
     savedMode,
     savedRegions,
     sourceDurationSeconds,
@@ -412,6 +427,8 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
       canRedo,
       keepAudio,
       setKeepAudio,
+      method,
+      setMethod,
       resolvedSourceWidth,
       resolvedSourceHeight,
       syncLiveDims,
@@ -431,6 +448,7 @@ export function useVideoCleanRegionAction(input: UseVideoCleanRegionActionInput)
       canUndo,
       clearRegions,
       keepAudio,
+      method,
       moveRegion,
       redo,
       regionItems,

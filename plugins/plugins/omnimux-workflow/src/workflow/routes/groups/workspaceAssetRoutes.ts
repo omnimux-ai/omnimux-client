@@ -3,6 +3,7 @@ import type { WorkspaceStore } from '../../workspace/WorkspaceStore.ts';
 import type { ProjectAssetsStore } from '../../workspace/ProjectAssetsStore.ts';
 import type { ProjectStore } from '../../../projects/ProjectStore.ts';
 import type { SessionPageStore } from '../../../projects/SessionPageStore.ts';
+import type { AssetTrashLike } from '../../trash.ts';
 import type { GenerationGateway } from '../../seam/gateway.ts';
 import type { ExecutionManager } from '../../execution/ExecutionManager.ts';
 import type { TemplateStore } from '../../templates/TemplateStore.ts';
@@ -23,6 +24,7 @@ export interface WorkspaceAssetRouteGroupDeps {
   projectStore: ProjectStore;
   sessionPageStore?: SessionPageStore;
   emitHubEvent?: (event: { type: string; payload: Record<string, unknown> }) => void;
+  getAssetTrash?: () => AssetTrashLike | undefined;
   assetsStore: ProjectAssetsStore;
   mediaDir: string;
   gateway: GenerationGateway;
@@ -54,6 +56,7 @@ export function createWorkspaceAssetRouteGroup(deps: WorkspaceAssetRouteGroupDep
   const workspaceRoutes = createWorkspaceRoutes(deps.store, deps.projectStore, {
     sessionPageStore: deps.sessionPageStore,
     emitHubEvent: deps.emitHubEvent,
+    getAssetTrash: deps.getAssetTrash,
   });
   const projectAssetsRoutes = createProjectAssetsRoutes(
     deps.assetsStore,

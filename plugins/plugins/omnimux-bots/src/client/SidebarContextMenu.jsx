@@ -1,27 +1,39 @@
 /**
- * Right-click context menu for Bots, Groups, and Sections in the sidebar.
+ * Right-click and options context menu for Bots, Groups, and Folders in the sidebar.
  * Copyright (C) OmniMux contributors — Licensed under AGPL-3.0-or-later.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button, IconCheckOutline16, createPortalSafe } from 'dsh-ui-kit/controls'
-import { IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
-import { focusFirstFocusable, stepMenuFocus } from './a11y-helpers.js'
+import { IconChevronRightOutlineRegular, IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { containsNode, focusFirstFocusable, stepMenuFocus } from './a11y-helpers.js'
 import { SECTION_COLORS } from '../protocol.js'
-
-const SECTION_COLOR_KEYS = Object.freeze({
-  blue: 'colorBlue',
-  orange: 'colorOrange',
-  green: 'colorGreen',
-  violet: 'colorViolet',
-  rose: 'colorRose',
-})
+import {
+  ArrowDownGlyph,
+  ArrowUpGlyph,
+  FolderInputGlyph,
+  FolderMinusGlyph,
+  FolderPlusGlyph,
+  PinGlyph,
+  PinOffGlyph,
+  SECTION_COLOR_KEYS,
+} from './BotFolderCard.jsx'
 
 const SECTION_COLOR_OPTIONS = Object.freeze([
   { id: '', key: 'colorNone' },
   ...SECTION_COLORS.map(id => ({ id, key: SECTION_COLOR_KEYS[id] ?? id })),
 ])
 
-function clampMenuPosition(x, y, width = 244, height = 280) {
+function PinMoveShortcut({ dir }) {
+  const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '')
+  return (
+    <span className="omx-bot-ctx-kbd" aria-hidden="true">
+      <span>{isMac ? '⌥' : 'Alt+'}</span>
+      {dir < 0 ? <ArrowUpGlyph size={10} /> : <ArrowDownGlyph size={10} />}
+    </span>
+  )
+}
+
+function clampMenuPosition(x, y, width = 244, height = 300) {
   const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280
   const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800
   const safeW = Math.min(width, Math.max(160, vw - 16))
@@ -32,7 +44,7 @@ function clampMenuPosition(x, y, width = 244, height = 280) {
   }
 }
 
-function computeSubmenuPosition(anchorEl, subWidth = 244, subHeight = 220) {
+function computeSubmenuPosition(anchorEl, subWidth = 224, subHeight = 240) {
   const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280
   const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800
   const rect = anchorEl?.getBoundingClientRect?.()
@@ -48,8 +60,9 @@ function computeSubmenuPosition(anchorEl, subWidth = 244, subHeight = 220) {
 }
 
 /**
- * Keyboard-navigable macOS-style portaled context menu with cascading section move submenu
- * and inline section color palette.
+ * Keyboard-navigable macOS-style portaled context menu aligned with Orca ordering,
+ * cascading folder move submenu (New folder / conditional Remove from folder / folder list),
+ * and inline folder color palette.
  */
 export function SidebarContextMenu({
   menu,
@@ -62,9 +75,11 @@ export function SidebarContextMenu({
   onRenameBot,
   onRenameGroup,
   onHideBots,
-  onTogglePin,
+  onTogglePinEntry,
+  onShiftPin,
   onMoveBotToSection,
   onMoveGroupToSection,
+  onNewSectionWithEntry,
   onNewTask,
   onToggleMain,
   onStopBot,
@@ -73,6 +88,7 @@ export function SidebarContextMenu({
   onDeleteGroup,
   onRenameSection,
   onNewBotInSection,
+  onAddMembersToSection,
   onChangeSectionColor,
   onMoveSection,
   onDeleteSection,
@@ -98,7 +114,7 @@ export function SidebarContextMenu({
       menu.x,
       menu.y,
       rect?.width > 0 ? rect.width : 244,
-      rect?.height > 0 ? rect.height : 280,
+      rect?.height > 0 ? rect.height : 300,
     ))
   }, [menu?.kind, menu?.id, menu?.x, menu?.y, sections.length])
 
@@ -107,8 +123,8 @@ export function SidebarContextMenu({
     const rect = submenuRef.current?.getBoundingClientRect?.()
     setSubPos(computeSubmenuPosition(
       moveTriggerRef.current,
-      rect?.width > 0 ? rect.width : 244,
-      rect?.height > 0 ? rect.height : 220,
+      rect?.width > 0 ? rect.width : 224,
+      rect?.height > 0 ? rect.height : 240,
     ))
   }, [submenuOpen, sections.length])
 
@@ -136,7 +152,7 @@ export function SidebarContextMenu({
     }
     const onPointerDown = event => {
       const target = event?.target
-      if (menuRef.current?.contains(target) || submenuRef.current?.contains(target)) return
+      if (containsNode(menuRef.current, target) || containsNode(submenuRef.current, target)) return
       onClose?.()
     }
     const onResize = () => onClose?.()
@@ -202,6 +218,18 @@ export function SidebarContextMenu({
   const currentSectionId = menu.kind === 'bot'
     ? (menu.bot?.sectionId ?? '')
     : (menu.kind === 'group' ? (menu.room?.sectionId ?? '') : '')
+  const entryKey = menu.entryKey ?? (
+    menu.kind === 'bot' && menu.bot
+      ? `bot:${menu.bot.id}`
+      : (menu.kind === 'group' && menu.room
+        ? `group:${menu.room.id}`
+        : (menu.kind === 'section' && menu.section ? `section:${menu.section.id}` : ''))
+  )
+  const isPinned = Boolean(menu.isPinned)
+  const pinIndex = Number.isInteger(menu.pinIndex) ? menu.pinIndex : -1
+  const pinCount = Number.isInteger(menu.pinCount) ? menu.pinCount : 0
+  const unpinnedFolderIndex = Number.isInteger(menu.unpinnedFolderIndex) ? menu.unpinnedFolderIndex : (menu.sectionIndex ?? -1)
+  const unpinnedFolderCount = Number.isInteger(menu.unpinnedFolderCount) ? menu.unpinnedFolderCount : sortedSections.length
 
   const showSubmenu = !readOnly && submenuOpen && (menu.kind === 'bot' || menu.kind === 'group')
 
@@ -212,6 +240,69 @@ export function SidebarContextMenu({
       : menu.kind === 'botsSection'
         ? t('sidebarTitle')
         : (menu.section?.name || t('createSection'))
+
+  const renderPinItems = (onHoverAway) => (
+    <>
+      <Button
+        size="sm"
+        variant="ghost"
+        role="menuitem"
+        className="omx-bot-ctx-item"
+        disabled={readOnly}
+        onMouseEnter={onHoverAway}
+        onClick={() => {
+          onTogglePinEntry?.(entryKey)
+          closeAndRestore(false)
+        }}
+      >
+        <span className="omx-bot-ctx-item-label">
+          {isPinned ? <PinOffGlyph size={14} /> : <PinGlyph size={14} />}
+          <span>{t(isPinned ? 'unpinBot' : 'pinBot')}</span>
+        </span>
+      </Button>
+
+      {isPinned && pinIndex !== -1 && (
+        <>
+          <Button
+            size="sm"
+            variant="ghost"
+            role="menuitem"
+            className="omx-bot-ctx-item"
+            disabled={readOnly || pinIndex <= 0}
+            onMouseEnter={onHoverAway}
+            onClick={() => {
+              onShiftPin?.(entryKey, -1)
+              closeAndRestore(false)
+            }}
+          >
+            <span className="omx-bot-ctx-item-label">
+              <ArrowUpGlyph size={13} />
+              <span>{t('moveItemUp')}</span>
+            </span>
+            <PinMoveShortcut dir={-1} />
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            role="menuitem"
+            className="omx-bot-ctx-item"
+            disabled={readOnly || pinIndex >= pinCount - 1}
+            onMouseEnter={onHoverAway}
+            onClick={() => {
+              onShiftPin?.(entryKey, 1)
+              closeAndRestore(false)
+            }}
+          >
+            <span className="omx-bot-ctx-item-label">
+              <ArrowDownGlyph size={13} />
+              <span>{t('moveItemDown')}</span>
+            </span>
+            <PinMoveShortcut dir={1} />
+          </Button>
+        </>
+      )}
+    </>
+  )
 
   return createPortalSafe(
     <>
@@ -256,20 +347,7 @@ export function SidebarContextMenu({
               <span className="omx-bot-ctx-kbd">F2</span>
             </Button>
 
-            <Button
-              size="sm"
-              variant="ghost"
-              role="menuitem"
-              className="omx-bot-ctx-item"
-              disabled={readOnly}
-              onMouseEnter={() => setSubmenuOpen(false)}
-              onClick={() => {
-                onTogglePin?.(menu.bot)
-                closeAndRestore(true)
-              }}
-            >
-              <span>{t(menu.bot.pinned ? 'unpinBot' : 'pinBot')}</span>
-            </Button>
+            {renderPinItems(() => setSubmenuOpen(false))}
 
             <Button
               ref={moveTriggerRef}
@@ -292,7 +370,10 @@ export function SidebarContextMenu({
                 setSubmenuOpen(prev => !prev)
               }}
             >
-              <span>{t('moveToSection')}</span>
+              <span className="omx-bot-ctx-item-label">
+                <FolderInputGlyph size={14} />
+                <span>{t('moveToSection')}</span>
+              </span>
               <IconChevronRightOutlineRegular size={12} aria-hidden="true" />
             </Button>
 
@@ -345,6 +426,7 @@ export function SidebarContextMenu({
               </Button>
             )}
 
+            <div className="omx-bot-ctx-sep" role="separator" />
             <Button
               size="sm"
               variant="ghost"
@@ -395,6 +477,8 @@ export function SidebarContextMenu({
               <span className="omx-bot-ctx-kbd">F2</span>
             </Button>
 
+            {renderPinItems(() => setSubmenuOpen(false))}
+
             <Button
               ref={moveTriggerRef}
               size="sm"
@@ -416,10 +500,14 @@ export function SidebarContextMenu({
                 setSubmenuOpen(prev => !prev)
               }}
             >
-              <span>{t('moveToSection')}</span>
+              <span className="omx-bot-ctx-item-label">
+                <FolderInputGlyph size={14} />
+                <span>{t('moveToSection')}</span>
+              </span>
               <IconChevronRightOutlineRegular size={12} aria-hidden="true" />
             </Button>
 
+            <div className="omx-bot-ctx-sep" role="separator" />
             <Button
               size="sm"
               variant="ghost"
@@ -461,12 +549,14 @@ export function SidebarContextMenu({
               className="omx-bot-ctx-item"
               disabled={readOnly}
               onClick={() => {
-                onRenameSection?.(menu.section)
+                onTogglePinEntry?.(entryKey)
                 closeAndRestore(false)
               }}
             >
-              <span>{t('renameSection')}</span>
-              <span className="omx-bot-ctx-kbd">F2</span>
+              <span className="omx-bot-ctx-item-label">
+                {isPinned ? <PinOffGlyph size={14} /> : <PinGlyph size={14} />}
+                <span>{t(isPinned ? 'unpinBot' : 'pinBot')}</span>
+              </span>
             </Button>
 
             <Button
@@ -480,7 +570,27 @@ export function SidebarContextMenu({
                 closeAndRestore(false)
               }}
             >
-              <span>{t('newBotInSection')}</span>
+              <span className="omx-bot-ctx-item-label">
+                <IconPlusOutlineRegular size={14} />
+                <span>{t('newBotShort')}</span>
+              </span>
+            </Button>
+
+            <Button
+              size="sm"
+              variant="ghost"
+              role="menuitem"
+              className="omx-bot-ctx-item"
+              disabled={readOnly}
+              onClick={() => {
+                onAddMembersToSection?.(menu.section)
+                closeAndRestore(false)
+              }}
+            >
+              <span className="omx-bot-ctx-item-label">
+                <FolderPlusGlyph size={14} />
+                <span>{t('addEntriesToSection')}</span>
+              </span>
             </Button>
 
             <div className="omx-bot-ctx-colors" role="group" aria-label={t('sectionColor')}>
@@ -510,13 +620,34 @@ export function SidebarContextMenu({
               variant="ghost"
               role="menuitem"
               className="omx-bot-ctx-item"
-              disabled={readOnly || menu.sectionIndex <= 0}
+              disabled={readOnly}
               onClick={() => {
-                onMoveSection?.(menu.section.id, -1)
-                closeAndRestore(true)
+                onRenameSection?.(menu.section)
+                closeAndRestore(false)
               }}
             >
-              <span>{t('moveSectionUp')}</span>
+              <span>{t('renameSection')}</span>
+              <span className="omx-bot-ctx-kbd">F2</span>
+            </Button>
+
+            <div className="omx-bot-ctx-sep" role="separator" />
+            <Button
+              size="sm"
+              variant="ghost"
+              role="menuitem"
+              className="omx-bot-ctx-item"
+              disabled={readOnly || (isPinned ? pinIndex <= 0 : unpinnedFolderIndex <= 0)}
+              onClick={() => {
+                if (isPinned) onShiftPin?.(entryKey, -1)
+                else onMoveSection?.(menu.section.id, -1)
+                closeAndRestore(false)
+              }}
+            >
+              <span className="omx-bot-ctx-item-label">
+                <ArrowUpGlyph size={13} />
+                <span>{t('moveItemUp')}</span>
+              </span>
+              {isPinned && <PinMoveShortcut dir={-1} />}
             </Button>
 
             <Button
@@ -524,13 +655,18 @@ export function SidebarContextMenu({
               variant="ghost"
               role="menuitem"
               className="omx-bot-ctx-item"
-              disabled={readOnly || menu.sectionIndex >= sortedSections.length - 1}
+              disabled={readOnly || (isPinned ? (pinIndex === -1 || pinIndex >= pinCount - 1) : (unpinnedFolderIndex === -1 || unpinnedFolderIndex >= unpinnedFolderCount - 1))}
               onClick={() => {
-                onMoveSection?.(menu.section.id, 1)
-                closeAndRestore(true)
+                if (isPinned) onShiftPin?.(entryKey, 1)
+                else onMoveSection?.(menu.section.id, 1)
+                closeAndRestore(false)
               }}
             >
-              <span>{t('moveSectionDown')}</span>
+              <span className="omx-bot-ctx-item-label">
+                <ArrowDownGlyph size={13} />
+                <span>{t('moveItemDown')}</span>
+              </span>
+              {isPinned && <PinMoveShortcut dir={1} />}
             </Button>
 
             <div className="omx-bot-ctx-sep" role="separator" />
@@ -560,6 +696,43 @@ export function SidebarContextMenu({
           style={subStyle}
           onKeyDown={handleSubmenuKeyDown}
         >
+          <Button
+            size="sm"
+            variant="ghost"
+            role="menuitem"
+            className="omx-bot-ctx-item"
+            disabled={readOnly}
+            onClick={() => {
+              const targetId = menu.kind === 'bot' ? menu.bot?.id : menu.room?.id
+              onNewSectionWithEntry?.(targetId)
+              closeAndRestore(false)
+            }}
+          >
+            <span className="omx-bot-ctx-item-label">
+              <FolderPlusGlyph size={14} />
+              <span>{t('createSection')}</span>
+            </span>
+          </Button>
+          {currentSectionId !== '' && (
+            <Button
+              size="sm"
+              variant="ghost"
+              role="menuitem"
+              className="omx-bot-ctx-item"
+              disabled={readOnly}
+              onClick={() => {
+                if (menu.kind === 'bot') onMoveBotToSection?.(menu.bot, null)
+                else onMoveGroupToSection?.(menu.room, null)
+                closeAndRestore(true)
+              }}
+            >
+              <span className="omx-bot-ctx-item-label">
+                <FolderMinusGlyph size={14} />
+                <span>{t('removeFromSection')}</span>
+              </span>
+            </Button>
+          )}
+          {sortedSections.length > 0 && <div className="omx-bot-ctx-sep" role="separator" />}
           {sortedSections.map(sec => {
             const checked = currentSectionId === sec.id
             return (
@@ -570,7 +743,7 @@ export function SidebarContextMenu({
                 role="menuitemcheckbox"
                 aria-checked={checked}
                 className="omx-bot-ctx-item"
-                disabled={readOnly}
+                disabled={readOnly || checked}
                 onClick={() => {
                   if (menu.kind === 'bot') onMoveBotToSection?.(menu.bot, sec.id)
                   else onMoveGroupToSection?.(menu.room, sec.id)
@@ -585,23 +758,6 @@ export function SidebarContextMenu({
               </Button>
             )
           })}
-          {sortedSections.length > 0 && <div className="omx-bot-ctx-sep" role="separator" />}
-          <Button
-            size="sm"
-            variant="ghost"
-            role="menuitemcheckbox"
-            aria-checked={currentSectionId === ''}
-            className="omx-bot-ctx-item"
-            disabled={readOnly}
-            onClick={() => {
-              if (menu.kind === 'bot') onMoveBotToSection?.(menu.bot, null)
-              else onMoveGroupToSection?.(menu.room, null)
-              closeAndRestore(true)
-            }}
-          >
-            <span>{t('ungrouped')}</span>
-            {currentSectionId === '' && <IconCheckOutline16 size={13} aria-hidden="true" />}
-          </Button>
         </div>
       )}
     </>,

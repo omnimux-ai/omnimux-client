@@ -18,7 +18,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { inspectDevUpgradeLock, waitForDevUpgradeLock } from '../../plugins/scripts/dev-upgrade-lock.mjs'
+import { restartDesktopApp } from '../../plugins/scripts/app-restart.mjs'
 
 const forkRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // `app/scripts` → two levels up is the repository root; the plugin workspace lives in `<repo>/plugins`.
@@ -99,6 +99,8 @@ function restartApp(args = []) {
   const target = args[0] && !args[0].startsWith('-') ? args[0] : 'prod'
   const extra = args[0] && !args[0].startsWith('-') ? args.slice(1) : args
   let waitSeconds = 0
+  let force = false
+  let plugins = []
   if (process.env.OMNIMUX_LOCK_WAIT_SECONDS) {
     const envWait = parseWaitSeconds(process.env.OMNIMUX_LOCK_WAIT_SECONDS)
     if (envWait === null) die(`OMNIMUX_LOCK_WAIT_SECONDS 无效: ${process.env.OMNIMUX_LOCK_WAIT_SECONDS}`)
@@ -108,6 +110,15 @@ function restartApp(args = []) {
     const token = extra[i]
     if (token === '--no-wait') {
       waitSeconds = 0
+    } else if (token === '--force') {
+      force = true
+    } else if (token === '--plugins') {
+      const next = extra[i + 1]
+      if (!next || next.startsWith('-')) die('--plugins 缺少逗号分隔的插件列表')
+      plugins = next.split(',').map((item) => item.trim()).filter(Boolean)
+      i += 1
+    } else if (token.startsWith('--plugins=')) {
+      plugins = token.slice('--plugins='.length).split(',').map((item) => item.trim()).filter(Boolean)
     } else if (token === '--wait') {
       const next = extra[i + 1]
       if (next !== undefined && !next.startsWith('-')) {
@@ -134,29 +145,24 @@ function restartApp(args = []) {
   if (target === 'dev') {
     const pollMsRaw = Number(process.env.OMNIMUX_LOCK_POLL_MS || '1000')
     const pollMs = Number.isFinite(pollMsRaw) && pollMsRaw > 0 ? Math.max(10, Math.min(pollMsRaw, 5000)) : 1000
-    const upgradeLock = waitSeconds > 0
-      ? waitForDevUpgradeLock({
-        waitMs: waitSeconds * 1000,
-        pollMs,
-        onWait: (busy, remaining) => {
-          process.stderr.write(`⏳ 等待共享 Dev 锁释放（剩余上限 ${Math.ceil(remaining / 1000)}s）：${busy.detail}\n`)
-        },
-      })
-      : inspectDevUpgradeLock()
-    if (upgradeLock.busy) {
-      die(`共享 Dev 正在执行升级事务，禁止重启 Dev：${upgradeLock.detail}`)
+    const result = restartDesktopApp('dev', {
+      waitLockMs: waitSeconds * 1000,
+      waitLockPollMs: pollMs,
+      force,
+      plugins,
+    })
+    if (!result.ok) {
+      die(`重启 OmniMux Dev 失败 (${result.status})：${result.detail || '未知原因'}`)
     }
-    const devApp = '/Applications/OmniMux Dev.app'
-    const devProcess = `^${devApp.replaceAll('.', '[.]')}/Contents/MacOS/OmniMux([[:space:]]|$)`
-    spawnSync('pkill', ['-f', devProcess], { stdio: 'ignore' })
-    spawnSync('sleep', ['1'], { stdio: 'ignore' })
-    const cleanEnv = { ...process.env }
-    for (const key of ['DSH_HOME', 'DSH_PROFILE', 'DSH_PROFILE_DIR', 'DSH_SESSION_ID', 'DSH_SHELL', 'DSH_WEB_URL', 'DSH_DESKTOP_NEXT_HOME', 'ELECTRON_RUN_AS_NODE']) {
-      delete cleanEnv[key]
+    if (result.status === 'up-to-date') {
+      process.stdout.write(`✓ OmniMux Dev 指纹已最新，跳过重启 (PID ${result.pid})\n`)
+    } else if (result.status === 'reloaded') {
+      process.stdout.write(`✓ OmniMux Dev 仅前端变更，已无损刷新页面 (PID ${result.pid})\n`)
+    } else if (result.status === 'launched') {
+      process.stdout.write(`✓ 已启动 OmniMux Dev 开发版 (PID ${result.pid})\n`)
+    } else {
+      process.stdout.write(`✓ 已优雅重启 OmniMux Dev 开发版 (PID ${result.pid})\n`)
     }
-    const open = spawnSync('open', ['-a', devApp], { stdio: 'inherit', env: cleanEnv })
-    if (open.status !== 0) die(`无法打开 ${devApp}（确认已打包或安装开发版）`)
-    process.stdout.write('✓ 已请求重启 OmniMux Dev 开发版\n')
     return
   }
 
@@ -175,10 +181,12 @@ function printHelp() {
 插件源: ${pluginsRoot}
 
 命令:
-  sync [插件...] [--isolated] [--wait [秒]] [--no-wait] [--force] [--prod] [--skip-build]
+  sync [插件...] [--isolated] [--coalesce] [--wait [秒]] [--no-wait] [--force] [--prod] [--skip-build]
                                   build + 物化进 profile（默认进 ~/.omnimux-dev 开发版，--prod 进生产）
-  restart [prod|dev] [--wait [秒]] [--no-wait]
-                                  手动重启 /Applications/OmniMux.app 或 OmniMux Dev
+  sync-dev [插件...] [--force] [--no-restart] [--debounce-ms <ms>] [--wait [秒]]
+                                  通过防抖合并队列同步共享 Dev 并按指纹条件刷新或重启
+  restart [prod|dev] [--wait [秒]] [--no-wait] [--force] [--plugins <csv>]
+                                  Dev 默认按指纹条件重启（无变化跳过、仅前端刷新、宿主改才优雅重启）
   doctor                          三层环境合规自检
   profile rebuild --target dev --app <frozen-candidate.app>
                                   从冻结候选 App 全量重建 Dev Profile 依赖图
@@ -187,6 +195,7 @@ function printHelp() {
   profile recover-dev|accept-dev --recovery-dir <nas-batch-dir>
                                   恢复同批次 Dev，或在运行验收后确认切换
   path                            打印产品树 / 插件路径
+  release <subcmd> [options]      Agent 本地发布控制面（status/preflight/register/qualify/plan-promote/plan-rollout/plan-stop-bleed/execute-plan）
   prod-reset（yarn omnimux:prod-reset）
                                   清空本机正式版安装（用户场景复测）；默认 dry-run，加 --yes 执行
   dev-reset（yarn omnimux:dev-reset）
@@ -209,9 +218,32 @@ if (!cmd || cmd === '-h' || cmd === '--help') {
 }
 
 switch (cmd) {
-  case 'sync':
+  case 'sync': {
+    if (rest.includes('--coalesce')) {
+      requireProduct()
+      const forwarded = rest.filter((token) => token !== '--coalesce' && token !== '--isolated')
+      const queueScript = join(productRoot, 'scripts/dev-sync-queue.mjs')
+      const result = spawnSync(process.execPath, [queueScript, ...forwarded], {
+        cwd: repoRoot,
+        env: process.env,
+        stdio: 'inherit',
+      })
+      process.exit(result.status === null ? 1 : result.status)
+    }
     runBash('scripts/sync-to-app.sh', rest)
     break
+  }
+  case 'sync-dev': {
+    requireProduct()
+    const queueScript = join(productRoot, 'scripts/dev-sync-queue.mjs')
+    const result = spawnSync(process.execPath, [queueScript, ...rest], {
+      cwd: repoRoot,
+      env: process.env,
+      stdio: 'inherit',
+    })
+    process.exit(result.status === null ? 1 : result.status)
+    break
+  }
   case 'doctor':
     runBash('scripts/dev-doctor.sh', rest)
     break
@@ -225,6 +257,12 @@ switch (cmd) {
     requireProduct()
     process.stdout.write(`product: ${productRoot}\nplugins: ${pluginsRoot}\nfork:    ${forkRoot}\n`)
     break
+  case 'release': {
+    const script = join(forkRoot, 'scripts/release-ctl.mjs')
+    const result = spawnSync(process.execPath, [script, ...rest], { cwd: repoRoot, env: process.env, stdio: 'inherit' })
+    process.exit(result.status === null ? 1 : result.status)
+    break
+  }
   case 'dev-reset': {
     const script = join(forkRoot, 'scripts/omnimux-dev-reset.sh')
     const result = spawnSync('bash', [script, ...rest], { cwd: forkRoot, env: process.env, stdio: 'inherit' })

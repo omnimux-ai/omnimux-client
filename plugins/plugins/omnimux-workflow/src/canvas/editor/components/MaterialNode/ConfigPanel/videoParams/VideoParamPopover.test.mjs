@@ -305,3 +305,14 @@ test('高级参数区块彻底不渲染（用户决策下架无效开关）', ()
     'VideoParamPopover 不得展示高级参数标题',
   );
 });
+
+test('VideoParamPopover 复用共享 DurationControl 且不渲染参考自动对齐按钮', () => {
+  assert.doesNotMatch(popoverSrc, /data-testid="wf-video-duration-align-btn"/);
+  assert.doesNotMatch(popoverSrc, /wf-video-param-popover__duration-align-btn/);
+  assert.doesNotMatch(popoverSrc, /referenceDurationAlignment/);
+  assert.match(popoverSrc, /<CustomSlider[\s\S]*showLimits/);
+  assert.match(popoverSrc, /data-testid="wf-video-cost-estimate"/);
+  assert.match(popoverSrc, /wf-video-param-popover__cost-row/);
+  assert.equal(videoCssBlock.includes('.wf-video-param-popover__duration-align-btn'), false);
+  assert.ok(videoCssBlock.includes('.wf-video-param-popover__cost-row'));
+});

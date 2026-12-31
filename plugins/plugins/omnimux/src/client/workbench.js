@@ -94,6 +94,16 @@ import {
   resetSidebarActivationForTests,
   uninstallSidebarActivation,
 } from './workbench/sidebar-activation.js'
+import {
+  getPreviewSlotTabId,
+  getReplaceablePreviewTabId,
+  isPreviewTabPinned,
+  pinPreviewTab,
+  resetPreviewSlotForTests,
+  subscribePreviewSlot,
+  togglePreviewTabPin,
+  unpinPreviewTab,
+} from './workbench/preview-slot.js'
 
 export const WORKBENCH_GLOBAL_KEY = '__omnimuxWorkbench'
 const nativeTabOverlayStore = createNativeTabOverlayStore()
@@ -168,6 +178,7 @@ function createApi() {
     closePanel: closeWorkbenchPanel,
     updateTab: (tabId, patch) => nativeTabOverlayStore.updateTab(tabId, patch),
     getTabOverlay: (tabId) => nativeTabOverlayStore.get(tabId),
+    getTabMetaRevision: (tabId) => nativeTabOverlayStore.getMetaRevision?.(tabId) ?? 0,
     subscribeTabOverlay: (listener) => nativeTabOverlayStore.subscribe(listener),
     registerTabDedupeKey: registerNativeTabDedupeKey,
     getTabDedupeKey: getNativeTabDedupeKey,
@@ -177,6 +188,13 @@ function createApi() {
       notifyWorkbenchChange()
     },
     queueBackgroundOpen: (entry) => queueNativeBackgroundOpen(entry),
+    isPreviewTabPinned,
+    pinPreviewTab,
+    unpinPreviewTab,
+    togglePreviewTabPin,
+    getPreviewSlotTabId,
+    getReplaceablePreviewTabId,
+    subscribePreviewSlot,
     isOpen: isWorkbenchOpen,
     isActive: isWorkbenchActive,
     getActiveTab: () => activeNativeTab()?.kind ?? null,
@@ -264,6 +282,7 @@ export function resetWorkbenchForTests(target = hostWindow()) {
   resetWorkbenchGeometryMemory()
   resetConversationCollapseForTests()
   resetWorkbenchContextContributors()
+  resetPreviewSlotForTests()
   nativeTabOverlayStore.clear()
   clearNativeTabDedupeKeysForTests()
   if (target && Object.prototype.hasOwnProperty.call(target, WORKBENCH_GLOBAL_KEY)) {

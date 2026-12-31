@@ -1,0 +1,62 @@
+{
+  "task": "analytics-north-star-funnel",
+  "issue": 1762,
+  "date": "2026-12-31",
+  "scope": "Promote omnimux-analytics to infrastructure tier (hidden from market), align empty plugin-lifecycle registry, add downgrade-safe desktop usageAnalytics toggle (desktop-preferences-extra.json), add closed-whitelist workbench tab tracking and passive hubEvents omnimux:funnel listeners across omnimux-social, omnimux-clip, omnimux-workflow, and omnimux-bots, add 90-day async local daily numeric rollup with paired GET /omnimux-analytics/local-funnel and analytics_get_local_funnel, and update privacy policies (v2.1) and GOALS.md.",
+  "verification": {
+    "buildAll": {
+      "status": "pass",
+      "pluginsBuilt": 15
+    },
+    "pluginLoad": {
+      "verifyPluginLoad": "15/15 pass"
+    },
+    "unitTests": {
+      "omnimuxAnalytics": "95/95 pass (including startup privacy race, prototype-key guard, funnel-social-resolution separation, 503 mapping, tab-tracker kind-only & dispose flush)",
+      "omnimuxWorkflowConvergence": "12/12 pass",
+      "omnimuxClipFunnelAndBatch": "7/7 pass",
+      "omnimuxBotsHostIndex": "134/134 pass",
+      "omnimuxSocial": "461/463 pass under concurrent load, 2/2 flaky files rerun 6/6 pass; orchestrator suite rerun pass with funnel-social-resolution assertion",
+      "pluginTiers": "10/10 pass",
+      "syncReleasePolicyAndTargets": "45/45 pass",
+      "syncRetiredPrune": "3/3 pass",
+      "gateGuardAndRetireE2e": "8/8 pass",
+      "appNextCompat": "13/13 pass (including protected-bundles-compat bundle and row guards for omnimux-analytics)",
+      "desktopAppVitest": "6/6 files, 45/45 pass; golden fix follow-up: profiles/desktop-state/profiles-override 3/3 files, 127/127 pass (revert-and-restore proof verified for omnimux before omnimux-analytics)",
+      "desktopTypecheck": "pass",
+      "desktopGoldenPolicy": "pass (verify-desktop-golden-policy: OK)"
+    },
+    "liveContractProbe": {
+      "status": "CONTRACT OK",
+      "endpoint": "https://analytics.omnimux.ai/api/send",
+      "note": "Tested with nonexistent UUID (zero data persisted); current payload accepted shape and legacy payload rejected."
+    },
+    "gates": {
+      "verifyTools": "pass (249/249)",
+      "testAgentToolsBudget": "pass (249/249, 28/28 confirm guards, baseline updated for lazy analytics_get_local_funnel, omni-agent cold-start unchanged 11327 chars)",
+      "checkBoundaries": "pass (0 violations)",
+      "verifySilentCatchDiff": "pass (0 new SC1/SC2)",
+      "verifyBilingualDocs": "pass (21 records, 42 documents)",
+      "testUi": "pass (750 files, 0 violations)",
+      "guardPopover": "pass (2717 files, 0 blockers)",
+      "lintI18n": "pass (59 locale files, 15 manifests, 28 parity pairs)",
+      "workspaceCheck": "pass (desktop-patch-audit 12/12)",
+      "elementalStrict": "pass"
+    },
+    "htmlDemoVisualQa": {
+      "tool": "ego-browser",
+      "harness": "standalone HTML demo (native Electron Settings modal not booted)",
+      "status": "pass",
+      "viewports": [
+        "1280x800 dark (toggle on->off->on verified, overflowX=false)",
+        "1280x800 light (darkAttr=false, overflowX=false)",
+        "390x844 narrow (overflowX=false)"
+      ],
+      "screenshots": "stored outside Git in conversation scratch directory"
+    },
+    "unverifiedBoundaries": [
+      "14-day live production baseline requires post-release deployment with injected Umami websiteId",
+      "Native Electron Settings modal not booted directly; verified via standalone HTML demo plus Vitest unit tests"
+    ]
+  }
+}

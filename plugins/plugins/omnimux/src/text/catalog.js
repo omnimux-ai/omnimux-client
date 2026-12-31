@@ -1,10 +1,12 @@
 import { isModelEnabled } from '../gate/guard.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { usableSnapshotModels } from '../catalog/cloud/view.js'
+import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
 import { getHealthyContractIndex, projectChatRows } from '../catalog/project.js'
 import {
   parseModelAndGroup,
   resolveChannelPlan,
+  resolveSnapshotDefaultGroup,
   ROUTING_STRATEGIES,
 } from '../catalog/serving/channel-groups.js'
 import { normalizeTextReferences } from './references.js'
@@ -141,7 +143,10 @@ export function resolveTextRoute(request, text, env = process.env, gate, extraRo
   }
   const requested = typeof request.model === 'string' ? request.model.trim() : ''
   const { modelId: baseModelId, group: inlineGroup } = parseModelAndGroup(requested)
-  const resolvedSnapshot = snapshot ?? request?.snapshot
+  const explicitSnapshot = snapshot ?? request?.snapshot
+  const resolvedSnapshot = explicitSnapshot !== undefined
+    ? explicitSnapshot
+    : resolveCurrentSnapshot().snapshot
   const gatewayIds = resolvedSnapshot ? new Set(usableSnapshotModels(resolvedSnapshot).keys()) : null
   const defaultPool = gatewayIds && gatewayIds.size > 0
     ? enabled.filter((item) => gatewayIds.has(item.id))
@@ -180,11 +185,16 @@ export function resolveTextRoute(request, text, env = process.env, gate, extraRo
     const detail = plan.unresolvedGroups.length > 0 ? plan.unresolvedGroups.join(', ') : 'no enabled channel group'
     throw new OmnimuxError('unknown-group', `所选渠道分组不可用于 ${row.id}（${detail}）`)
   }
+  // Honor the gateway snapshot's published default group for calls without explicit
+  // routing intent so models sold outside `default` do not fall into the key's default group.
+  const defaultGroup = !hasRoutingIntent
+    ? resolveSnapshotDefaultGroup(row.id, resolvedSnapshot)
+    : undefined
 
   return {
     providerId: text.defaultProvider,
     modelId: row.id,
-    group,
+    group: group ?? defaultGroup,
     strategy: hasRoutingIntent ? (explicitStrategy ? request.strategy : 'auto') : undefined,
     candidates: plan.candidates,
     unresolvedGroups: plan.unresolvedGroups,

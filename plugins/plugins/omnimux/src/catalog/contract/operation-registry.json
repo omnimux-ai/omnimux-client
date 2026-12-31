@@ -78,6 +78,14 @@
       "promptPolicy": "none"
     },
     {
+      "id": "layer_decomposition",
+      "label": "图层分离",
+      "labelEn": "Layer decomposition",
+      "group": "image",
+      "defaultOutputType": "image",
+      "promptPolicy": "optional"
+    },
+    {
       "id": "text_to_video",
       "label": "文生视频",
       "labelEn": "Text to video",

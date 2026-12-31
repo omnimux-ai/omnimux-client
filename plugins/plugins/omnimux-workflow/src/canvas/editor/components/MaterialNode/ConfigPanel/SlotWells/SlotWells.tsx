@@ -31,6 +31,7 @@ import {
   type SlotDropDescriptor,
 } from './slotDragPolicy.ts';
 import type { SlotPickRequest, SlotWellsProps } from './types.ts';
+import { formatCompactVideoDuration } from '../../../../../../../lib/model-contracts.js';
 
 const isPromptReferenceSlot = (spec: SlotSpec): boolean => isPromptInput(spec) || Boolean(spec.composition);
 
@@ -40,15 +41,6 @@ function isNamedAssetTile(model: WellModel): boolean {
   const { occupant, upstream } = model;
   if (!occupant || !upstream || upstream.availability !== 'ready' || !upstream.hasMedia) return false;
   return isTextLikeMaterial(upstream.materialType) || upstream.materialType === 'audio';
-}
-
-function formatSlotVideoDuration(durationSec: number | undefined): string | null {
-  if (typeof durationSec !== 'number' || !Number.isFinite(durationSec) || durationSec <= 0) return null;
-  if (durationSec < 60) return `${Number(durationSec.toFixed(1))}s`;
-  const rounded = Math.round(durationSec);
-  const minutes = Math.floor(rounded / 60);
-  const seconds = rounded % 60;
-  return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
 /** labelKey 未入典时回退到 slot 原名，绝不渲染裸 key。 */
@@ -74,8 +66,15 @@ interface WellModel {
   onUseAsStart?: () => void;
 }
 
-function WellThumb({ model }: { model: WellModel }) {
+function WellThumb({
+  model,
+  onVideoDurationMeasured,
+}: {
+  model: WellModel;
+  onVideoDurationMeasured?: (nodeId: string, url: string, durationSec: number) => void;
+}) {
   const { upstream } = model;
+  const [measuredDuration, setMeasuredDuration] = useState<{ url: string; duration: number } | null>(null);
 
   if (!model.occupant) {
     return (
@@ -109,10 +108,27 @@ function WellThumb({ model }: { model: WellModel }) {
     );
   }
   if (upstream.url && upstream.materialType === 'video') {
-    const durationText = formatSlotVideoDuration(upstream.durationSec);
+    const videoUrl = upstream.url;
+    const effectiveDuration = upstream.durationSec ?? (measuredDuration?.url === videoUrl ? measuredDuration.duration : undefined);
+    const durationText = formatCompactVideoDuration(effectiveDuration);
     return (
       <span className="wf-slot-well__video-box">
-        <video className="wf-slot-well__media" src={upstream.url} muted playsInline preload="metadata" draggable={false} />
+        <video
+          className="wf-slot-well__media"
+          src={videoUrl}
+          muted
+          playsInline
+          preload="metadata"
+          draggable={false}
+          onLoadedMetadata={(event) => {
+            const rawDuration = event.currentTarget?.duration;
+            if (!Number.isFinite(rawDuration) || rawDuration <= 0) return;
+            if (upstream.durationSec === undefined || upstream.durationSec === null) {
+              setMeasuredDuration({ url: videoUrl, duration: rawDuration });
+              onVideoDurationMeasured?.(upstream.nodeId, videoUrl, rawDuration);
+            }
+          }}
+        />
         <span className="wf-slot-well__play-badge" aria-hidden="true">
           <Play size={10} fill="currentColor" className="wf-slot-well__overlay-icon" aria-hidden="true" />
         </span>
@@ -634,7 +650,7 @@ const SlotWells: React.FC<SlotWellsProps> = (props) => {
           }
         }}
       >
-        <WellThumb model={model} />
+        <WellThumb model={model} onVideoDurationMeasured={props.onVideoDurationMeasured} />
         {ordinalNumber !== undefined
           ? <span className="wf-slot-well__ordinal" data-slot-ordinal={ordinalNumber} aria-hidden="true">{ordinalNumber}</span>
           : null}

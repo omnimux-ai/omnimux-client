@@ -102,7 +102,7 @@ describe('Canvas ConfigPanel ChannelGroups', () => {
       seedance25Groups.map((g) => g.id),
       ['seedance-2-5-720p', 'seedance-2-5-480p', 'seedance-2-5-720p-pro', 'seedance-2-5-480p-pro'],
     );
-    assert.deepEqual(seedance25Groups.map((g) => g.label), ['标准版', '经济版', '旗舰版', '优选版']);
+    assert.deepEqual(seedance25Groups.map((g) => g.label), ['标准版', '经济版', '旗舰版', '全能版']);
     assert.equal(findDefaultChannelGroup(seedance25Groups)?.id, 'seedance-2-5-720p');
 
     // gpt-image-2.5 发布标准/经济两条线路（nanobanana-economy 已下架；表达式计费无逐项可比数字）。
@@ -201,6 +201,14 @@ describe('Canvas ConfigPanel ChannelGroups', () => {
     assert.equal(formatChannelGroupLabel('H3 文生创意（纯文字描述生成视频；480p/768p，最长 15 秒）'), 'H3 文生创意');
     assert.equal(formatChannelGroupLabel('H3 数字人口播（人像图 + 口播音频，自动对口型；480p/768p，最长 15 秒）'), 'H3 数字人口播');
     assert.equal(formatChannelGroupLabel('Claude Max（仅限CC）'), 'Claude Max（仅限CC）');
+    assert.equal(
+      formatChannelGroupLabel('GPT Image 2.6 经济版', { modelId: 'gpt-image-2.6', modelName: 'GPT Image 2.6' }),
+      '经济版',
+    );
+    assert.equal(
+      formatChannelGroupLabel('Seedance 2.5 720p 全能版', { modelId: 'seedance-2-5', modelName: 'Seedance 2.5' }),
+      '720p 全能版',
+    );
     assert.equal(formatChannelGroupLabel(''), '');
   });
 
@@ -304,7 +312,7 @@ describe('Canvas ConfigPanel ChannelGroups', () => {
     assert.deepEqual(resolveLineConstraints('gpt-image-2.5', undefined, imageLinesWithoutDefault), {});
     assert.deepEqual(resolveLineConstraints('gpt-image-2.5', { allowedGroups: ['economy'] }, imageLines), {});
     assert.deepEqual(resolveLineConstraints('gpt-image-2.5', { allowedGroups: ['nope'] }, imageLines), {});
-    // 视频现售线路按档位固定清晰度：480p 经济/优选版、720p 标准/旗舰版；默认档为 seedance-2-5-720p。
+    // 视频现售线路按档位固定清晰度：480p 经济/全能版、720p 标准/旗舰版；默认档为 seedance-2-5-720p。
     const videoLines = directory('seedance-2-5');
     const videoLinesWithoutDefault = videoLines.map(({ default: _default, ...group }) => group);
     assert.deepEqual(resolveLineConstraints('seedance-2-5', { group: 'seedance-2-5-480p' }, videoLines),

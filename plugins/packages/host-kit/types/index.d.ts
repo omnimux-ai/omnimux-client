@@ -215,6 +215,15 @@ export function parseByteRange(
   opts?: { strict?: boolean },
 ): ByteRange | ByteRangeInvalid | null
 
+export function buildPreviewEtag(
+  stream: { etag?: string; size?: number; mtimeMs?: number } | null | undefined,
+): string | null
+
+export function isPreviewNotModified(
+  req: { method?: string; headers?: Record<string, string | string[] | undefined> } | null | undefined,
+  etag: string | null | undefined,
+): boolean
+
 export function sendJson(res: unknown, status: number, body: unknown, opts?: SendJsonOptions): boolean
 export function readRawBody(req: unknown, opts?: ReadBodyOptions): Promise<Buffer>
 export function readJsonBody(req: unknown, opts?: ReadJsonBodyOptions): Promise<unknown>
@@ -422,3 +431,95 @@ export interface ManagedMediaDirProvider {
 
 export function sniffManagedMediaMime(head: Buffer, fileName: string): string | null
 export function createManagedMediaDirProvider(options: ManagedMediaDirProviderOptions): ManagedMediaDirProvider
+
+export const BILINGUAL_SYNONYM_GROUPS: readonly (readonly string[])[]
+
+export interface CatalogSearchExpandedGroup {
+  term: string
+  synonyms: string[]
+  isBigram: boolean
+}
+
+export interface ParsedBilingualQuery {
+  raw: string
+  normalized: string
+  primaryTerms: string[]
+  expandedGroups: CatalogSearchExpandedGroup[]
+}
+
+export interface CatalogSearchField {
+  text?: unknown
+  weight?: number
+}
+
+export interface CatalogSearchScore {
+  score: number
+  matchedTerms: string[]
+}
+
+export interface RankedCatalogEntry<T> {
+  item: T
+  score: number
+  matchedTerms: string[]
+}
+
+export interface RankCatalogItemsOptions<T> {
+  getFields: (item: T) => CatalogSearchField[]
+  extraScore?: (item: T, parsed: ParsedBilingualQuery) => number
+  tieBreaker?: (a: T, b: T) => number
+  minScore?: number
+}
+
+export interface FacetCountEntry {
+  id: string
+  count: number
+}
+
+export function normalizeSearchText(input: unknown): string
+export function tokenizeBilingualQuery(query: unknown): ParsedBilingualQuery
+export function scoreCatalogItem(fields: CatalogSearchField[], parsedOrRaw: ParsedBilingualQuery | string): CatalogSearchScore
+export function rankCatalogItems<T>(items: readonly T[], query: unknown, options: RankCatalogItemsOptions<T>): Array<RankedCatalogEntry<T>>
+export function buildFacetCounts<T>(
+  items: readonly T[],
+  extractors: Record<string, (item: T) => string | string[] | null | undefined>,
+): Record<string, FacetCountEntry[]>
+
+export declare const THUMB_WIDTH_BUCKETS: readonly number[]
+export declare const THUMB_MIN_SOURCE_BYTES: number
+
+export interface MediaThumbnailResult {
+  absolutePath: string
+  mime: string
+  size: number
+  mtimeMs: number
+  etag: string
+  cached: boolean
+}
+
+export interface MediaThumbnailCacheOptions {
+  cacheDir?: string
+  maxEntries?: number
+  maxBytes?: number
+  maxConcurrency?: number
+  minSourceBytes?: number
+  loadSharp?: () => unknown
+  runSips?: (args: { sourcePath: string; outputPath: string; width: number }) => Promise<boolean>
+  onWarn?: (message: string, err?: unknown) => void
+}
+
+export interface MediaThumbnailRequest {
+  sourcePath: string
+  mime: string
+  size?: number
+  mtimeMs?: number
+  width: number
+  signal?: AbortSignal
+}
+
+export interface MediaThumbnailCache {
+  getThumbnail: (req: MediaThumbnailRequest) => Promise<MediaThumbnailResult | null>
+}
+
+export function parseThumbWidth(raw: unknown): number | null
+export function isThumbnailableImageMime(mime: unknown): boolean
+export function createMediaThumbnailCache(opts?: MediaThumbnailCacheOptions): MediaThumbnailCache

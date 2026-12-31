@@ -30,13 +30,17 @@ test('buildGatePlan covers every fast pre-push gate and references existing scri
   for (const required of [
     'git-diff-check',
     'workspace-check',
+    'desktop-version-sync',
+    'release-guards',
     'test-standard-declarations',
     'fix-regression-test',
     'decision-research',
     'silent-catch-diff',
+    'canvas-no-native-select-diff',
     'tracked-media-diff',
     'doc-lint',
     'plugin-agent-tools',
+    'agent-tools-schema-lint',
     'agents-and-governance',
   ]) {
     assert.ok(ids.includes(required), `missing required gate: ${required}`)

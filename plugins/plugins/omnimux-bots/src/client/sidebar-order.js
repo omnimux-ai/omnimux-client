@@ -105,6 +105,10 @@ export function writeBotsHidden(win, hidden) {
 
 export function sidebarEntryKey(entry) {
   if (!entry) return ''
+  if (entry.kind === 'section' || entry.kind === 'folder') {
+    const secId = entry.section?.id ?? entry.id
+    return secId ? `section:${secId}` : ''
+  }
   return entry.kind === 'group' ? `group:${entry.room.id}` : `bot:${entry.bot.id}`
 }
 
@@ -155,26 +159,30 @@ export function reorderEntryKeys(currentVisibleKeys = [], savedManualOrder = [],
 
 /**
  * Filter and sort unified sidebar entries according to active sidebar view preferences.
- * Never hides group chats or the currently selected Bot when `hideIdleBots` is enabled.
+ * Never hides group chats, the currently selected Bot, or individually pinned Bots when `hideIdleBots` is enabled.
  */
 export function arrangeSidebarEntries({
   entries = [],
   view = DEFAULT_SIDEBAR_VIEW,
   manualOrder = [],
+  pinnedKeys = [],
   getEntryMeta = () => ({}),
 } = {}) {
   const normalized = normalizeSidebarView(view)
+  const pinnedSet = pinnedKeys instanceof Set ? pinnedKeys : new Set(Array.isArray(pinnedKeys) ? pinnedKeys : [])
   const kept = []
   let hiddenByFilterCount = 0
 
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index]
     const meta = getEntryMeta(entry) || {}
+    const entryKey = sidebarEntryKey(entry)
     if (
       normalized.hideIdleBots
       && entry.kind === 'bot'
       && (meta.liveStatus ?? 'idle') === 'idle'
       && !meta.isSelected
+      && !pinnedSet.has(entryKey)
     ) {
       hiddenByFilterCount += 1
       continue
@@ -250,22 +258,20 @@ export function filterVisibleTasks(tasks = [], {
 
 /**
  * Order entries inside a single unified `Bots` bucket (custom section or ungrouped):
- * Main Bot(s) first, then pinned Bots, then group chats, then remaining Bots, preserving order within each tier.
+ * Main Bot(s) first, then group chats, then remaining Bots, preserving order within each tier.
+ * Top-level pinned placement is handled uniformly by `arrangePinnedSidebarRows`.
  * @param {{ bots?: Array<object>, rooms?: Array<object>, mainBotIds?: Array<string> }} [input]
  * @returns {Array<{ kind: 'bot', bot: object, isMain: boolean } | { kind: 'group', room: object }>}
  */
 export function orderUnifiedSidebarEntries({ bots = [], rooms = [], mainBotIds = [] } = {}) {
   const mainSet = new Set(Array.isArray(mainBotIds) ? mainBotIds : [])
   const mainBots = []
-  const pinnedBots = []
   const otherBots = []
 
   for (const bot of Array.isArray(bots) ? bots : []) {
     if (!bot) continue
     if (mainSet.has(bot.id)) {
       mainBots.push({ kind: 'bot', bot, isMain: true })
-    } else if (bot.pinned === true) {
-      pinnedBots.push({ kind: 'bot', bot, isMain: false })
     } else {
       otherBots.push({ kind: 'bot', bot, isMain: false })
     }
@@ -277,7 +283,7 @@ export function orderUnifiedSidebarEntries({ bots = [], rooms = [], mainBotIds =
     groupEntries.push({ kind: 'group', room })
   }
 
-  return [...mainBots, ...pinnedBots, ...groupEntries, ...otherBots]
+  return [...mainBots, ...groupEntries, ...otherBots]
 }
 
 /**

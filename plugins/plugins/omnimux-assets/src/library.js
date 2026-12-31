@@ -7,14 +7,14 @@
  */
 import { createHash } from 'node:crypto'
 import { accessSync, chmodSync, constants, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { bucketOf, extOf, previewMimeOf, scanDir, scanFile, statStatus } from './scanner.js'
 import { AssetsError, newRecordId } from './mappings.js'
 import { formatAssetUri, isAssetUri, parseAssetUri, toAssetUri } from './protocol.js'
 import { assertSafeIngestSource, copyIntoVault, copyIntoVaultSync, isInsideDir, resolveVaultRelPath } from './ingest.js'
 import { clampUtf16Safe } from './utf16.js'
-import { atomicWriteFile, atomicWriteFileSync } from '../lib/host-kit.js'
+import { atomicWriteFile, atomicWriteFileSync, rankCatalogItems } from '../lib/host-kit.js'
 import {
   TEXT_FILE_MAX_BYTES,
   isEditableTextExt,
@@ -25,22 +25,106 @@ import {
 
 const DEFAULT_FS = { accessSync, chmodSync, constants, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync }
 
-export const ASSET_TYPES = Object.freeze(['character', 'scene', 'style', 'prop', 'knowledge', 'custom'])
+export const BUILT_IN_CLOUD_CATEGORIES = Object.freeze([
+  Object.freeze({ id: 'character', zh: '角色', en: 'Characters' }),
+  Object.freeze({ id: 'scene', zh: '场景', en: 'Scenes' }),
+  Object.freeze({ id: 'prop', zh: '道具', en: 'Props' }),
+  Object.freeze({ id: 'material', zh: '特效素材', en: 'Elements' }),
+  Object.freeze({ id: 'style', zh: '风格', en: 'Styles' }),
+  Object.freeze({ id: 'audio', zh: '声音', en: 'Audio' }),
+  Object.freeze({ id: 'costume', zh: '服饰', en: 'Outfits' }),
+  Object.freeze({ id: 'pose', zh: '姿势', en: 'Poses' }),
+  Object.freeze({ id: 'accessory', zh: '配饰', en: 'Accessories' }),
+  Object.freeze({ id: 'furniture', zh: '家具', en: 'Furniture' }),
+  Object.freeze({ id: 'animal', zh: '动物', en: 'Animals' }),
+  Object.freeze({ id: 'lighting', zh: '灯光', en: 'Lighting' }),
+])
+
+/**
+ * Display label overrides applied when merging live gateway cloud categories so
+ * local and cloud tabs keep exact wording parity even before gateway strings update.
+ */
+const CLOUD_CATEGORY_LABEL_OVERRIDES = Object.freeze({
+  material: Object.freeze({ zh: '特效素材', en: 'Elements' }),
+  style: Object.freeze({ zh: '风格', en: 'Styles' }),
+})
+
+export const BUILT_IN_LOCAL_EXTENSION_CATEGORIES = Object.freeze([
+  Object.freeze({ id: 'knowledge', zh: '提示词', en: 'Prompts' }),
+])
+
+export const RESERVED_CATEGORY_IDS = Object.freeze(new Set([
+  'all', '__trash__', 'artifact', 'workspace', 'tmp',
+  'constructor', 'prototype', '__proto__', 'tostring', 'valueof', 'hasownproperty',
+]))
+export const RESERVED_CATEGORY_NAMES = Object.freeze(new Set([
+  '全部', 'all', '垃圾箱', 'trash', '自定义', 'custom', '未分类', 'uncategorized',
+  'inspiration', 'product', 'products', '产品', 'asset', 'assets', 'materials',
+  '素材', '风格包', '知识包',
+]))
+
+export const CUSTOM_CATEGORY_ID_RE = /^cat_[a-z0-9]{4,32}$/
+export const DYNAMIC_CATEGORY_ID_RE = /^[a-z][a-z0-9_-]{0,63}$/
+export const CUSTOM_CATEGORY_NAME_MAX = 20
+export const CUSTOM_CATEGORY_MAX_COUNT = 50
+const CUSTOM_CATEGORY_FORBIDDEN = /[/\\\u0000-\u001f\u007f·]/
+
+export const ASSET_TYPES = Object.freeze([
+  ...BUILT_IN_CLOUD_CATEGORIES.map((category) => category.id),
+  'knowledge',
+  'custom',
+])
 
 /** Citation prefix in @类型/名称. Chinese labels are the product surface. */
 export const TYPE_CITE = Object.freeze({
   character: '角色',
   scene: '场景',
-  style: '风格包',
   prop: '道具',
-  knowledge: '知识包',
-  custom: '自定义',
+  material: '特效素材',
+  style: '风格',
+  audio: '声音',
+  costume: '服饰',
+  pose: '姿势',
+  accessory: '配饰',
+  furniture: '家具',
+  animal: '动物',
+  lighting: '灯光',
+  knowledge: '提示词',
+  custom: '未分类',
 })
 
 const TYPE_SET = new Set(ASSET_TYPES)
+const BUILT_IN_CLOUD_MAP = new Map(BUILT_IN_CLOUD_CATEGORIES.map((entry) => [entry.id, entry]))
 export const NAME_MAX = 40
 const DESCRIPTION_MAX = 4000
 const HANDLE_FORBIDDEN = /[/\u0000-\u001f]/
+
+/**
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isValidDynamicCategoryId(value) {
+  const id = str(value).trim()
+  return Boolean(id) && DYNAMIC_CATEGORY_ID_RE.test(id) && !RESERVED_CATEGORY_IDS.has(id)
+}
+
+/**
+ * @param {unknown} rawName
+ * @returns {string}
+ */
+export function normalizeCustomCategoryName(rawName) {
+  const trimmed = str(rawName).trim()
+  if (!trimmed) {
+    throw new AssetsError('category-name-invalid', 'category name is required')
+  }
+  if (Array.from(trimmed).length > CUSTOM_CATEGORY_NAME_MAX) {
+    throw new AssetsError('category-name-invalid', `category name must be at most ${CUSTOM_CATEGORY_NAME_MAX} characters`)
+  }
+  if (CUSTOM_CATEGORY_FORBIDDEN.test(trimmed)) {
+    throw new AssetsError('category-name-invalid', 'category name cannot contain slashes, control characters, or middle dots')
+  }
+  return trimmed
+}
 
 /**
  * Derive a valid asset display name within `NAME_MAX` without failing on long prompts or slashes.
@@ -82,14 +166,16 @@ function atomicWrite(fs, file, text) {
 }
 
 /**
- * Unselected type falls into custom (not a seventh creative kind).
+ * Unselected type falls into custom (displayed as 未分类).
+ * Accepts built-in types and any optional caller-supplied extra IDs (synced cloud / custom categories).
  * @param {unknown} type
+ * @param {Set<string>} [allowedExtra]
  */
-export function normalizeType(type) {
+export function normalizeType(type, allowedExtra) {
   const raw = str(type).trim()
   if (raw === '') return 'custom'
-  if (!TYPE_SET.has(raw)) throw new AssetsError('type-invalid', `unknown asset type; expected one of: ${ASSET_TYPES.join(', ')}`)
-  return raw
+  if (TYPE_SET.has(raw) || (allowedExtra instanceof Set && allowedExtra.has(raw))) return raw
+  throw new AssetsError('type-invalid', `unknown asset type; expected one of: ${ASSET_TYPES.join(', ')}`)
 }
 
 /**
@@ -204,7 +290,7 @@ function fileView(absPath, fs, file = {}) {
  * @param {{ statSync: typeof statSync }} fs
  * @param {string | undefined} vaultRoot
  */
-function viewOf(asset, fs, vaultRoot) {
+function viewOf(asset, fs, vaultRoot, citeLabelResolver = typeCiteLabel) {
   const visibleFiles = []
   for (const file of asset.files) {
     const abs = absoluteOf(file, vaultRoot)
@@ -220,6 +306,7 @@ function viewOf(asset, fs, vaultRoot) {
     ?? visibleFiles.find((row) => row.kind === 'image')
     ?? visibleFiles[0]
     ?? null
+  const label = typeof citeLabelResolver === 'function' ? citeLabelResolver(asset.type) : typeCiteLabel(asset.type)
   return {
     ...asset,
     uri: formatAssetUri(asset.type, asset.handle || asset.id),
@@ -227,7 +314,7 @@ function viewOf(asset, fs, vaultRoot) {
     cover_file_id: cover ? cover.id : null,
     cover: cover,
     missing_file_count: asset.files.length - visibleFiles.length,
-    cite: citeOf(asset.name, asset.type),
+    cite: `@${label}/${asset.name}`,
   }
 }
 
@@ -301,31 +388,66 @@ export function createLibraryStore(opts = {}) {
   const filesDir = paths.filesDir || (vaultRoot ? join(vaultRoot, 'data', 'files') : '')
   const textVersionsDir = paths.textVersionsDir || (vaultRoot ? join(vaultRoot, 'data', 'text-versions') : '')
   const onRemoveAsset = typeof opts.onRemoveAsset === 'function' ? opts.onRemoveAsset : null
+  const getCloudCategories = typeof opts.getCloudCategories === 'function' ? opts.getCloudCategories : null
+
+  function hydrateCustomCategories(rawList) {
+    if (!Array.isArray(rawList)) return []
+    const out = []
+    const seenIds = new Set()
+    const seenNames = new Set()
+    for (const row of rawList) {
+      if (!row || typeof row !== 'object') continue
+      const id = str(row.id).trim()
+      const name = str(row.name).trim()
+      if (!CUSTOM_CATEGORY_ID_RE.test(id) || seenIds.has(id)) continue
+      if (!name || Array.from(name).length > CUSTOM_CATEGORY_NAME_MAX || CUSTOM_CATEGORY_FORBIDDEN.test(name)) continue
+      const nameKey = name.toLowerCase()
+      if (RESERVED_CATEGORY_NAMES.has(nameKey) || seenNames.has(nameKey)) continue
+      seenIds.add(id)
+      seenNames.add(nameKey)
+      out.push({
+        id,
+        name,
+        created_at: str(row.created_at) || new Date().toISOString(),
+      })
+    }
+    return out
+  }
 
   function loadState() {
     try {
       const raw = JSON.parse(fs.readFileSync(paths.libraryFile, 'utf8'))
       if (raw && typeof raw === 'object' && Array.isArray(raw.assets)) {
+        const customCategories = hydrateCustomCategories(raw.custom_categories)
+        const customIds = new Set(customCategories.map((entry) => entry.id))
         const assets = raw.assets.filter((row) => row && typeof row === 'object' && typeof row.id === 'string' && typeof row.name === 'string')
         return {
           schema: 2,
           revision: Number(raw.revision) || 0,
           migrated_mappings: Boolean(raw.migrated_mappings),
-          assets: assets.map(hydrateAsset),
+          custom_categories: customCategories,
+          assets: assets.map((row) => hydrateAsset(row, customIds)),
         }
       }
     } catch {
       // fall through
     }
-    return { schema: 2, revision: 0, migrated_mappings: false, assets: [] }
+    return { schema: 2, revision: 0, migrated_mappings: false, custom_categories: [], assets: [] }
   }
 
   /**
+   * Preserve built-in types, known user custom categories, and syntactically valid
+   * dynamic cloud category IDs so offline restarts before gateway cache loads never
+   * coerce synced assets back to `custom`.
    * @param {any} row
+   * @param {Set<string>} [customIds]
    */
-  function hydrateAsset(row) {
+  function hydrateAsset(row, customIds = new Set()) {
     const name = str(row.name)
-    const type = TYPE_SET.has(row.type) ? row.type : 'custom'
+    const rawType = str(row.type).trim()
+    const type = (TYPE_SET.has(rawType) || customIds.has(rawType) || isValidDynamicCategoryId(rawType))
+      ? rawType
+      : 'custom'
     const files = Array.isArray(row.files)
       ? row.files.filter((file) => file && (typeof file.relative_path === 'string' || typeof file.real_path === 'string')).map((file) => {
           const relative = str(file.relative_path)
@@ -355,6 +477,191 @@ export function createLibraryStore(opts = {}) {
 
   let state = loadState()
 
+  function resolveCloudCategories() {
+    let snapshot = null
+    if (getCloudCategories) {
+      snapshot = getCloudCategories()
+    }
+    const rawList = Array.isArray(snapshot?.categories) ? snapshot.categories : []
+    const isGateway = snapshot?.source === 'gateway' && rawList.length > 0
+    const seen = new Set()
+    const out = []
+
+    const pushCloudEntry = (raw) => {
+      const id = str(raw?.id).trim()
+      if (!isValidDynamicCategoryId(id) || id === 'knowledge' || id === 'custom' || seen.has(id)) return
+      seen.add(id)
+      const override = CLOUD_CATEGORY_LABEL_OVERRIDES[id]
+      const builtin = BUILT_IN_CLOUD_MAP.get(id)
+      const zh = override?.zh || str(raw?.zh).trim() || builtin?.zh || id
+      const en = override?.en || str(raw?.en).trim() || builtin?.en || zh
+      out.push({ id, zh, en, kind: 'cloud' })
+    }
+
+    if (isGateway) {
+      for (const entry of rawList) pushCloudEntry(entry)
+    } else {
+      for (const entry of rawList) pushCloudEntry(entry)
+      for (const builtin of BUILT_IN_CLOUD_CATEGORIES) {
+        if (!seen.has(builtin.id)) {
+          seen.add(builtin.id)
+          out.push({ id: builtin.id, zh: builtin.zh, en: builtin.en, kind: 'cloud' })
+        }
+      }
+    }
+    return out
+  }
+
+  function listCategories() {
+    const cloudCats = resolveCloudCategories()
+    const builtinExt = BUILT_IN_LOCAL_EXTENSION_CATEGORIES.map((entry) => ({
+      id: entry.id,
+      zh: entry.zh,
+      en: entry.en,
+      kind: 'builtin',
+    }))
+    const customCats = state.custom_categories.map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      zh: entry.name,
+      en: entry.name,
+      kind: 'custom',
+      created_at: entry.created_at,
+    }))
+    return [...cloudCats, ...builtinExt, ...customCats]
+  }
+
+  function listCustomCategories() {
+    return state.custom_categories.map((entry) => ({ ...entry }))
+  }
+
+  function knownTypeSet() {
+    const ids = new Set(ASSET_TYPES)
+    for (const cat of listCategories()) ids.add(cat.id)
+    return ids
+  }
+
+  function isKnownType(type) {
+    const raw = str(type).trim()
+    if (!raw) return false
+    return knownTypeSet().has(raw)
+  }
+
+  function citeLabelOf(type) {
+    const id = str(type).trim()
+    const custom = state.custom_categories.find((entry) => entry.id === id)
+    if (custom) return custom.name
+    if (Object.hasOwn(TYPE_CITE, id)) return TYPE_CITE[id]
+    const cloudMatch = resolveCloudCategories().find((entry) => entry.id === id)
+    if (cloudMatch?.zh) return cloudMatch.zh
+    return TYPE_CITE.custom
+  }
+
+  function normalizeStoreType(type, allowDynamic = false) {
+    const raw = str(type).trim()
+    if (raw === '') return 'custom'
+    const allowed = knownTypeSet()
+    if (allowed.has(raw) || (allowDynamic && isValidDynamicCategoryId(raw))) return raw
+    throw new AssetsError('type-invalid', `unknown asset type; expected one of: ${[...allowed].join(', ')}`)
+  }
+
+  function assertUniqueCategoryName(name, excludeId = '') {
+    const key = name.toLowerCase()
+    if (RESERVED_CATEGORY_NAMES.has(key)) {
+      throw new AssetsError('category-name-conflict', `category name "${name}" is reserved`)
+    }
+    for (const cat of listCategories()) {
+      if (excludeId && cat.id === excludeId) continue
+      const candidates = [cat.name, cat.zh, cat.en].filter((val) => typeof val === 'string' && val.trim() !== '')
+      if (candidates.some((val) => val.trim().toLowerCase() === key)) {
+        throw new AssetsError('category-name-conflict', `category "${name}" already exists`)
+      }
+    }
+    for (const [id, label] of Object.entries(TYPE_CITE)) {
+      if (excludeId && id === excludeId) continue
+      if (label.toLowerCase() === key) {
+        throw new AssetsError('category-name-conflict', `category "${name}" already exists`)
+      }
+    }
+  }
+
+  function addCustomCategory(rawName) {
+    const name = normalizeCustomCategoryName(rawName)
+    if (state.custom_categories.length >= CUSTOM_CATEGORY_MAX_COUNT) {
+      throw new AssetsError('category-limit-reached', `at most ${CUSTOM_CATEGORY_MAX_COUNT} custom categories are allowed`)
+    }
+    assertUniqueCategoryName(name)
+    const entry = {
+      id: newRecordId('cat'),
+      name,
+      created_at: new Date().toISOString(),
+    }
+    state.custom_categories.push(entry)
+    state.revision += 1
+    try {
+      persist()
+    } catch (error) {
+      state.custom_categories.pop()
+      state.revision -= 1
+      throw error
+    }
+    return { ...entry }
+  }
+
+  function renameCustomCategory(id, rawName) {
+    const targetId = str(id).trim()
+    const target = state.custom_categories.find((entry) => entry.id === targetId)
+    if (!target) {
+      throw new AssetsError('category-not-found', `custom category ${targetId || '(empty)'} not found`)
+    }
+    const name = normalizeCustomCategoryName(rawName)
+    assertUniqueCategoryName(name, targetId)
+    if (target.name === name) return { ...target }
+    const previousName = target.name
+    target.name = name
+    state.revision += 1
+    try {
+      persist()
+    } catch (error) {
+      target.name = previousName
+      state.revision -= 1
+      throw error
+    }
+    return { ...target }
+  }
+
+  function removeCustomCategory(id) {
+    const targetId = str(id).trim()
+    const index = state.custom_categories.findIndex((entry) => entry.id === targetId)
+    if (index < 0) {
+      throw new AssetsError('category-not-found', `custom category ${targetId || '(empty)'} not found`)
+    }
+    const removed = state.custom_categories[index]
+    const updatedAssets = []
+    const now = new Date().toISOString()
+    for (const asset of state.assets) {
+      if (asset.type === targetId) {
+        updatedAssets.push({ asset, prevType: asset.type, prevUpdatedAt: asset.updated_at })
+        asset.type = 'custom'
+        asset.updated_at = now
+      }
+    }
+    state.custom_categories.splice(index, 1)
+    state.revision += 1
+    try {
+      persist()
+    } catch (error) {
+      state.custom_categories.splice(index, 0, removed)
+      for (const item of updatedAssets) {
+        item.asset.type = item.prevType
+        item.asset.updated_at = item.prevUpdatedAt
+      }
+      state.revision -= 1
+      throw error
+    }
+    return { id: targetId, reassignedCount: updatedAssets.length }
+  }
+
   /**
    * @param {{ id: string, relative_path?: string, real_path?: string, original_name?: string }} file
    */
@@ -374,6 +681,7 @@ export function createLibraryStore(opts = {}) {
       schema: 2,
       revision: state.revision,
       migrated_mappings: state.migrated_mappings,
+      custom_categories: state.custom_categories,
       assets: state.assets.map((asset) => ({
         ...asset,
         files: asset.files.map(persistableFile),
@@ -541,7 +849,7 @@ export function createLibraryStore(opts = {}) {
     if (!found) throw new AssetsError('asset-not-found', 'asset not found')
     const sources = normalizeFiles(incoming, fs, { requireExisting: false })
     // 无受管目录时与 materializeIncomingFiles 同样降级：不复制、不改账本。
-    if (sources.length === 0 || !filesDir || !vaultRoot) return viewOf(found, fs, vaultRoot)
+    if (sources.length === 0 || !filesDir || !vaultRoot) return viewOf(found, fs, vaultRoot, citeLabelOf)
     const target=targetFileId?found.files.find(file=>file.id===targetFileId):null
     const destDir=target?absoluteOf(target,vaultRoot):managedDirOf(found.id)
     if(targetFileId){
@@ -573,7 +881,7 @@ export function createLibraryStore(opts = {}) {
         original_name: file.original_name || copied.name,
       })
     }
-    if (appended.length === 0) return viewOf(found, fs, vaultRoot)
+    if (appended.length === 0) return viewOf(found, fs, vaultRoot, citeLabelOf)
     const previousFiles = found.files
     const previousUpdatedAt = found.updated_at
     found.files = target ? previousFiles : [...previousFiles, ...appended]
@@ -590,7 +898,7 @@ export function createLibraryStore(opts = {}) {
       state.revision -= 1
       throw error
     }
-    return viewOf(found, fs, vaultRoot)
+    return viewOf(found, fs, vaultRoot, citeLabelOf)
   }
 
   function recycleManagedDir(assetId) {
@@ -651,14 +959,22 @@ export function createLibraryStore(opts = {}) {
 
   function list(filter = {}) {
     const type = str(filter.type).trim()
-    const query = str(filter.query).trim().toLowerCase()
-    let rows = state.assets.map((asset) => viewOf(materializeAssetSync(asset), fs, vaultRoot))
-    if (type && TYPE_SET.has(type)) rows = rows.filter((row) => row.type === type)
+    const query = str(filter.query).trim()
+    let rows = state.assets.map((asset) => viewOf(materializeAssetSync(asset), fs, vaultRoot, citeLabelOf))
+    if (type && type !== 'all') rows = rows.filter((row) => row.type === type)
     if (query) {
-      rows = rows.filter((row) => {
-        const hay = `${row.name}\n${row.handle}\n${row.description}\n${row.tags.join('\n')}`.toLowerCase()
-        return hay.includes(query)
-      })
+      rows = rankCatalogItems(rows, query, {
+        getFields: (row) => [
+          { text: row.name, weight: 6 },
+          { text: row.handle, weight: 5 },
+          { text: row.tags.join(' '), weight: 4 },
+          { text: row.description, weight: 2.5 },
+          { text: row.type, weight: 1.5 },
+          { text: citeLabelOf(row.type), weight: 1.5 },
+        ],
+        tieBreaker: (a, b) => String(b.updated_at).localeCompare(String(a.updated_at)),
+      }).map((entry) => entry.item)
+      return rows
     }
     rows.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
     return rows
@@ -714,7 +1030,7 @@ export function createLibraryStore(opts = {}) {
     }
     for (const { asset } of candidates) {
       if (!Array.isArray(asset.files) || asset.files.length === 0) continue
-      const view = viewOf(materializeAssetSync(asset), fs, vaultRoot)
+      const view = viewOf(materializeAssetSync(asset), fs, vaultRoot, citeLabelOf)
       if (view.files.length > 0) {
         return { ...asset, files: asset.files.map((file) => ({ ...file })) }
       }
@@ -729,7 +1045,7 @@ export function createLibraryStore(opts = {}) {
     const found = get(idOrHandle)
     if (!found) return null
     const live = state.assets.find((asset) => asset.id === found.id)
-    return viewOf(materializeAssetSync(live || found), fs, vaultRoot)
+    return viewOf(materializeAssetSync(live || found), fs, vaultRoot, citeLabelOf)
   }
 
   /** @type {Set<string>} */
@@ -737,7 +1053,7 @@ export function createLibraryStore(opts = {}) {
 
   /**
    * @param {{ name: unknown, type?: unknown, description?: unknown, tags?: unknown, files?: unknown, source?: string }} input
-   * @param {{ requireExisting?: boolean, requireFiles?: boolean, verifiedFds?: Map<string, number>, prepareFiles?: Function }} [addOpts]
+   * @param {{ requireExisting?: boolean, requireFiles?: boolean, verifiedFds?: Map<string, number>, prepareFiles?: Function, allowDynamicType?: boolean }} [addOpts]
    */
   async function add(input, addOpts = {}) {
     const name = normalizeName(input?.name)
@@ -745,7 +1061,7 @@ export function createLibraryStore(opts = {}) {
     if (state.assets.some((asset) => asset.handle === handle) || pendingHandles.has(handle)) {
       throw new AssetsError('name-conflict', 'an asset with this name already exists')
     }
-    const type = normalizeType(input?.type)
+    const type = normalizeStoreType(input?.type, addOpts.allowDynamicType === true)
     const description = normalizeDescription(input?.description)
     const tags = normalizeTags(input?.tags)
     pendingHandles.add(handle)
@@ -788,7 +1104,7 @@ export function createLibraryStore(opts = {}) {
         recycleManagedDir(asset.id)
         throw error
       }
-      return viewOf(asset, fs, vaultRoot)
+      return viewOf(asset, fs, vaultRoot, citeLabelOf)
     } finally {
       pendingHandles.delete(handle)
     }
@@ -813,7 +1129,7 @@ export function createLibraryStore(opts = {}) {
       changes.handle = handle
     }
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'type')) {
-      changes.type = normalizeType(patch.type)
+      changes.type = str(patch.type).trim() === current.type ? current.type : normalizeStoreType(patch.type)
     }
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'description')) {
       changes.description = normalizeDescription(patch.description)
@@ -836,7 +1152,7 @@ export function createLibraryStore(opts = {}) {
     Object.assign(current, changes)
     state.revision += 1
     persist()
-    return viewOf(current, fs, vaultRoot)
+    return viewOf(current, fs, vaultRoot, citeLabelOf)
   }
 
   /**
@@ -959,7 +1275,7 @@ export function createLibraryStore(opts = {}) {
     if (!info.isFile()) throw new AssetsError('path-not-dir', 'preview target is not a file')
     const mime = previewMimeOf(basename(absolutePath.replace(/\/+$/, '')))
     if (!mime) throw new AssetsError('path-unsupported', 'preview only supports image, video, and audio')
-    return { absolutePath, mime, size: Number(info.size) || 0 }
+    return { absolutePath, mime, size: Number(info.size) || 0, mtimeMs: Number(info.mtimeMs) || 0 }
   }
 
   /**
@@ -1225,13 +1541,116 @@ export function createLibraryStore(opts = {}) {
         size: bytes.length,
         mtime: new Date(Number(updatedInfo.mtimeMs) || Date.now()).toISOString(),
         lrev: state.revision,
-        asset: viewOf(target.stored, fs, vaultRoot),
+        asset: viewOf(target.stored, fs, vaultRoot, citeLabelOf),
       }
     })
   }
 
+  function getRaw(idOrHandle) {
+    const key = str(idOrHandle)
+    const found = state.assets.find((asset) => asset.id === key || asset.handle === key)
+    return found ? structuredClone(found) : null
+  }
+
+  function restoreRecord(record) {
+    if (!record || typeof record !== 'object' || typeof record.id !== 'string' || !record.id.trim()) {
+      throw new AssetsError('invalid-record', 'invalid asset record for restore')
+    }
+    const existingById = state.assets.find((asset) => asset.id === record.id)
+    if (existingById) return viewOf(existingById, fs, vaultRoot, citeLabelOf)
+    const cloned = structuredClone(record)
+    const baseHandle = str(cloned.handle || cloned.name).trim() || cloned.id
+    let candidateHandle = baseHandle
+    let suffix = 2
+    while (state.assets.some((asset) => asset.type === cloned.type && asset.handle === candidateHandle)) {
+      candidateHandle = `${baseHandle} (${suffix})`
+      suffix += 1
+    }
+    cloned.handle = candidateHandle
+    cloned.updated_at = new Date().toISOString()
+    if (!Array.isArray(cloned.files)) cloned.files = []
+    state.assets.push(cloned)
+    state.revision += 1
+    persist()
+    return viewOf(cloned, fs, vaultRoot, citeLabelOf)
+  }
+
+  function bumpRevision() {
+    state.revision += 1
+    persist()
+    return state.revision
+  }
+
+  /**
+   * Create a managed empty folder asset directly inside the vault so callers
+   * (such as Quick Prompts) can persist standalone `.md` text files inside it.
+   * Always keeps the target strictly inside `data/files/<assetId>/`.
+   * @param {{ name: unknown, type?: unknown, description?: unknown, tags?: unknown, source?: string, folderName?: string }} input
+   */
+  async function createManagedFolderAsset(input) {
+    const baseName = normalizeName(input?.name)
+    let uniqueName = baseName
+    let suffix = 2
+    while (state.assets.some((asset) => asset.handle === handleOf(uniqueName)) || pendingHandles.has(handleOf(uniqueName))) {
+      const tail = ` (${suffix})`
+      const stem = clampUtf16Safe(baseName, Math.max(1, NAME_MAX - tail.length)).trim()
+      uniqueName = `${stem}${tail}`
+      suffix += 1
+    }
+    const handle = handleOf(uniqueName)
+    const type = normalizeStoreType(input?.type ?? 'knowledge')
+    const description = normalizeDescription(input?.description)
+    const tags = normalizeTags(input?.tags)
+    const rawFolder = str(input?.folderName || uniqueName).replace(/[/\\:*?"<>|\u0000-\u001f\u007f]/g, ' ').replace(/\.{2,}/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '').trim()
+    const folderName = clampUtf16Safe(rawFolder || 'prompts', NAME_MAX).trim() || 'prompts'
+    pendingHandles.add(handle)
+    try {
+      const assetId = newRecordId('ast')
+      const fileId = newRecordId('fil')
+      const managedDir = managedDirOf(assetId)
+      if (!filesDir || !vaultRoot || !managedDir || !isInsideDir(managedDir, vaultRoot)) {
+        throw new AssetsError('path-denied', 'managed vault directory is unavailable')
+      }
+      const folderAbs = resolve(managedDir, folderName)
+      if (!isInsideDir(folderAbs, managedDir)) {
+        throw new AssetsError('path-denied', 'folder name escapes managed asset root')
+      }
+      await mkdir(folderAbs, { recursive: true, mode: 0o700 })
+      const relativePath = relative(resolve(vaultRoot), folderAbs).replace(/\\/g, '/')
+      const now = new Date().toISOString()
+      const asset = {
+        id: assetId,
+        name: uniqueName,
+        handle,
+        type,
+        description,
+        tags,
+        files: [{ id: fileId, relative_path: relativePath, original_name: folderName }],
+        cover_file_id: fileId,
+        source: str(input?.source) || 'manual',
+        created_at: now,
+        updated_at: now,
+      }
+      state.assets.push(asset)
+      state.revision += 1
+      try {
+        persist()
+      } catch (error) {
+        const index = state.assets.indexOf(asset)
+        if (index >= 0) state.assets.splice(index, 1)
+        state.revision -= 1
+        recycleManagedDir(assetId)
+        throw error
+      }
+      return viewOf(asset, fs, vaultRoot, citeLabelOf)
+    } finally {
+      pendingHandles.delete(handle)
+    }
+  }
+
   return {
-    list, get, getView, findBySource, add, appendFiles, update, remove, migrateMappings, revision,
+    list, get, getRaw, getView, findBySource, add, appendFiles, update, remove, restoreRecord, migrateMappings, revision, bumpRevision, createManagedFolderAsset,
+    listCategories, listCustomCategories, isKnownType, addCustomCategory, renameCustomCategory, removeCustomCategory,
     listFileEntries, resolvePreview, resolveEntryPath, resolveTextTarget, readTextFile, writeTextFile,
     paths: { dir: vaultRoot, filesDir, textVersionsDir, trustedRoot },
   }

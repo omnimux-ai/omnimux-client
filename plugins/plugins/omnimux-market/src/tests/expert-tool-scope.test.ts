@@ -396,6 +396,7 @@ test('closes all 59 previously unmanaged bots/influencer/browser/clip tools whil
     ['clip_look_media', 'clip'],
     ['clip_note_media', 'clip'],
     ['clip_analyze', 'clip'],
+    ['products_import_from_link', 'products'],
   ]
   for (const [toolName, expectedDomain] of newClassifications) {
     assert.equal(resolveManagedToolDomain(toolName), expectedDomain)
@@ -418,6 +419,7 @@ test('closes all 59 previously unmanaged bots/influencer/browser/clip tools whil
 
   const INTENTIONALLY_UNMANAGED_HUB_UTILITIES = new Set([
     'omnimux_activate_tools',
+    'omnimux_catalog_search',
     'omnimux_models_list',
     'omnimux_page_fetch',
     'omnimux_text_complete',

@@ -308,26 +308,23 @@ async function assertNoMiddleDotsInContainers(page: Page, scopeSelector: string)
 }
 
 async function verifyFirstBotPrivacyBlocked(page: Page): Promise<void> {
-  const onboardCard = page.locator('.omx-bot-onboard-card')
-  await onboardCard.waitFor({ state: 'visible', timeout: 15_000 })
-  const customCreateBtn = onboardCard.locator('button', { hasText: /^(?:自定义创建|Custom create)$/u })
-  await customCreateBtn.click()
+  const mainBotRow = page.locator('.omx-bots-tree .omx-bot-session', { hasText: /(?:主助理|Coordinator)/u }).first()
+  await mainBotRow.waitFor({ state: 'visible', timeout: 20_000 })
+  await mainBotRow.click()
+  const inspector = await ensureBotInspectorOpen(page, /(?:主助理|Coordinator)/u)
+  await inspector.locator('button[aria-label="编辑 Bot"], button[aria-label="Edit bot"]').click()
 
   const modal = page.locator('[role="dialog"]').last()
   await modal.waitFor({ state: 'visible', timeout: 10_000 })
-  const advToggle = modal.locator('.omx-bot-advanced-toggle').first()
-  if ((await advToggle.count()) > 0 && (await advToggle.getAttribute('aria-expanded')) !== 'true') {
-    await advToggle.click()
-  }
   const privacySwitch = modal.locator('[role="switch"][aria-label="隐私模式"], [role="switch"][aria-label="Private mode"]').first()
   await privacySwitch.waitFor({ state: 'visible', timeout: 10_000 })
-  assert.equal(await privacySwitch.isDisabled(), true, 'First-Bot private switch must be disabled')
-  assert.equal(await privacySwitch.getAttribute('aria-checked'), 'false', 'First-Bot private switch must be unchecked')
+  assert.equal(await privacySwitch.isDisabled(), true, 'Main Bot private switch must be disabled in edit modal')
+  assert.equal(await privacySwitch.getAttribute('aria-checked'), 'false', 'Main Bot private switch must be unchecked')
   const modalText = (await modal.innerText()).trim()
   assert.match(
     modalText,
-    /(?:首个创建的 Bot 会自动成为 Main Bot，不能设为隐私模式|The first Bot automatically becomes a Main Bot and cannot be private)/u,
-    `Expected privacyFirstBotBlocked hint in modal, got: ${modalText}`,
+    /(?:Main Bot 不可设为隐私 Bot，请先取消主 Bot 身份|Main Bots cannot be private\. Demote this Bot first)/u,
+    `Expected privacyMainBlocked hint in edit modal, got: ${modalText}`,
   )
   await page.keyboard.press('Escape')
   await modal.waitFor({ state: 'hidden', timeout: 10_000 })
@@ -348,6 +345,12 @@ export async function setupBotsM5TeamForGolden(
   gateway: ScriptedGateway,
 ): Promise<{ session: BotsFlowSession; mainBotId: string }> {
   let session = initialSession
+  gateway.addChatRule({
+    id: 'm5-first-run-kickoff',
+    match: req => getTurnPromptText(req).includes('[First-run kickoff]'),
+    chunks: ['你好，请问今天要先处理什么？'],
+    finishReason: 'stop',
+  })
   gateway.addChatRule({
     id: 'm5-setup-planner-seed',
     match: req => getTurnPromptText(req).includes('M5_SEED_PLANNER_TURN'),
@@ -373,14 +376,23 @@ export async function setupBotsM5TeamForGolden(
   await ensureWorkspaceComposer(session.page)
   await session.page.locator('[data-composer-card] [contenteditable="true"]').first().waitFor({ state: 'visible', timeout: 25_000 })
 
-  // Verify first-Bot privacyFirstBotBlocked disabled switch before creating the default Main Bot.
-  await verifyFirstBotPrivacyBlocked(session.page)
-
+  // Verify Create Bot omits More options drawer before creating the default Main Bot,
+  // then verify Main Bot privacy switch stays blocked post-creation in Edit Bot modal.
   const onboardCard = session.page.locator('.omx-bot-onboard-card')
-  const createDefaultMainBtn = onboardCard.locator('button', { hasText: /^(?:创建默认主 Bot|Create default Main Bot)$/u })
+  await onboardCard.waitFor({ state: 'visible', timeout: 15_000 })
+  await onboardCard.locator('button', { hasText: /^(?:自定义|Custom)$/u }).click()
+  const initialCreateModal = session.page.locator('[role="dialog"]').last()
+  await initialCreateModal.waitFor({ state: 'visible', timeout: 10_000 })
+  assert.equal(await initialCreateModal.locator('.omx-bot-advanced-toggle').count(), 0, 'Create Bot must omit More options toggle')
+  assert.equal(await initialCreateModal.locator('.omx-bot-advanced-panel').count(), 0, 'Create Bot must omit More options panel')
+  await session.page.keyboard.press('Escape')
+  await initialCreateModal.waitFor({ state: 'hidden', timeout: 10_000 })
+
+  const createDefaultMainBtn = onboardCard.locator('button', { hasText: /^(?:创建主 Bot|New main bot)$/u })
   await createDefaultMainBtn.click()
   const mainBotRow = session.page.locator('.omx-bots-tree .omx-bot-session', { hasText: /(?:主助理|Coordinator)/u }).first()
   await mainBotRow.waitFor({ state: 'visible', timeout: 20_000 })
+  await verifyFirstBotPrivacyBlocked(session.page)
 
   const plannerDir = join(session.sandbox.tmpDir, 'm5-planner-workdir')
   const extraDir = join(session.sandbox.tmpDir, 'm5-planner-extra')
@@ -551,31 +563,49 @@ export async function runBotsM5ParityFlow(
   const toggleBotInitial = setupSnap.bots.find(b => b.name === 'M5可隔离')!
   const companionBot = setupSnap.bots.find(b => b.name === 'M5随行助理')!
 
-  // ── Step 1: HTTP-only Private Bot Creation via BotFormModal & BotInspector Disclosure ──
+  // ── Step 1: Minimal Create Bot then post-creation Private Bot configuration in Edit Bot ──
   await openBotsCreateMenuItem(session.page, 'bot')
   const createModal = session.page.locator('[role="dialog"]').last()
   await createModal.waitFor({ state: 'visible', timeout: 10_000 })
+  assert.equal(await createModal.locator('.omx-bot-advanced-toggle').count(), 0, 'Create Bot must omit More options toggle')
+  assert.equal(await createModal.locator('.omx-bot-advanced-panel').count(), 0, 'Create Bot must omit More options panel')
 
-  const advToggle = createModal.locator('.omx-bot-advanced-toggle').first()
-  if ((await advToggle.count()) > 0 && (await advToggle.getAttribute('aria-expanded')) !== 'true') {
-    await advToggle.click()
-  }
+  await createModal.locator('input[placeholder="输入 Bot 名称"], input[placeholder="Enter bot name"]').first().fill('隐私专员')
+  const projectPill = createModal.locator('.omx-project-pill-dashed').first()
+  await projectPill.click()
+  const projectPop = session.page.locator('.omx-project-popover[role="dialog"]').last()
+  await projectPop.waitFor({ state: 'visible', timeout: 10_000 })
+  await projectPop.locator('button', { hasText: /^(?:自定义目录…|Custom directory…)$/u }).click()
+  await projectPop.locator('input[placeholder="输入本地目录绝对路径"], input[placeholder="Enter an absolute folder path"]').first().fill(privWorkDir)
+  await projectPop.locator('button', { hasText: /^(?:使用目录|Use folder)$/u }).click()
+  await projectPop.waitFor({ state: 'hidden', timeout: 5_000 })
+  await createModal.locator('button[type="submit"]').first().click()
+  await createModal.waitFor({ state: 'hidden', timeout: 15_000 })
 
-  const modalPrivacySwitch = createModal.locator('[role="switch"][aria-label="隐私模式"], [role="switch"][aria-label="Private mode"]').first()
+  await waitForM5Snapshot(
+    session.page,
+    s => s.bots.some(b => b.name === '隐私专员'),
+    '隐私专员 created cleanly before enabling privacy mode post-creation',
+  )
+
+  await clickBotRow(session.page, /^隐私专员/u)
+  const privSetupInspector = await ensureBotInspectorOpen(session.page, '隐私专员')
+  await privSetupInspector.locator('button[aria-label="编辑 Bot"], button[aria-label="Edit bot"]').click()
+  const editModal = session.page.locator('[role="dialog"]').last()
+  await editModal.waitFor({ state: 'visible', timeout: 10_000 })
+
+  const modalPrivacySwitch = editModal.locator('[role="switch"][aria-label="隐私模式"], [role="switch"][aria-label="Private mode"]').first()
   await modalPrivacySwitch.click()
   assert.equal(await modalPrivacySwitch.getAttribute('aria-checked'), 'true', 'Private mode switch should toggle ON')
 
-  const modalMainSwitch = createModal.locator('[role="switch"][aria-label="设为团队主 Bot"], [role="switch"][aria-label="Set as Main Bot"]').first()
+  const modalMainSwitch = editModal.locator('[role="switch"][aria-label="设为团队主 Bot"], [role="switch"][aria-label="Set as Main Bot"]').first()
   assert.equal(await modalMainSwitch.isDisabled(), true, 'Main Bot switch must be disabled in private mode')
   assert.equal(await modalMainSwitch.getAttribute('aria-checked'), 'false')
 
-  const projectTrigger = createModal.locator('.omx-project-pill-dashed').first()
-  assert.equal(await projectTrigger.isVisible(), true, 'Project link pill should stay visible for dedicated private folder selection')
-
-  const extraDirInput = createModal.locator('input[aria-label="附加可读目录"], input[aria-label="Extra directories"]').first()
+  const extraDirInput = editModal.locator('input[aria-label="附加可读目录"], input[aria-label="Extra directories"]').first()
   assert.equal(await extraDirInput.isDisabled(), true, 'extraDirs input must be disabled in private mode')
 
-  const agentTrigger = createModal.locator('button[aria-label="智能体"], button[aria-label="Agent"]').first()
+  const agentTrigger = editModal.locator('button[aria-label="智能体"], button[aria-label="Agent"]').first()
   await agentTrigger.click()
   const agentPopover = session.page.locator('.omx-agent-picker-popover[role="dialog"]').last()
   await agentPopover.waitFor({ state: 'visible', timeout: 10_000 })
@@ -583,15 +613,16 @@ export async function runBotsM5ParityFlow(
   await session.page.keyboard.press('Escape')
   await agentPopover.waitFor({ state: 'hidden', timeout: 5_000 })
 
-  const submitBtn = createModal.locator('button[type="submit"]').first()
-  await createModal.locator('input[placeholder="输入 Bot 名称"], input[placeholder="Enter bot name"]').first().fill('隐私专员')
-  await createModal.locator('input[placeholder="例如 主编、编导"], input[placeholder="e.g. Lead, Editor"]').first().fill('合规')
-  assert.equal(await submitBtn.isDisabled(), true, 'Submit must remain disabled when private Bot workDir is empty')
+  await editModal.locator('input[placeholder="例如 主编、编导"], input[placeholder="e.g. Lead, Editor"]').first().fill('合规')
+  const editWorkDirInput = editModal.locator('input[placeholder="输入本地目录绝对路径"], input[placeholder="Enter an absolute folder path"]').first()
+  const submitBtn = editModal.locator('button[type="submit"]').first()
+  await editWorkDirInput.fill('')
+  assert.equal(await submitBtn.isDisabled(), true, 'Save must remain disabled when private Bot workDir is empty')
 
-  await createModal.locator('input[placeholder="输入本地目录绝对路径"], input[placeholder="Enter an absolute folder path"]').first().fill(privWorkDir)
-  assert.equal(await submitBtn.isEnabled(), true, 'Submit should enable once dedicated private workDir is entered')
+  await editWorkDirInput.fill(privWorkDir)
+  assert.equal(await submitBtn.isEnabled(), true, 'Save should enable once dedicated private workDir is entered')
   await submitBtn.click()
-  await createModal.waitFor({ state: 'hidden', timeout: 15_000 })
+  await editModal.waitFor({ state: 'hidden', timeout: 15_000 })
 
   const afterPrivCreateSnap = await waitForM5Snapshot(
     session.page,
@@ -616,8 +647,8 @@ export async function runBotsM5ParityFlow(
   await recordStep(
     'AC-9',
     'http-private-bot-create-and-disclosure',
-    'Create private Bot 隐私专员 via BotFormModal and inspect BotTree/BotInspector privacy disclosures',
-    'BotFormModal disabled Main/workspace/extraDirs/danger-full-access, required dedicated workDir, and BotInspector shows Private badge + extraDirs disabled',
+    'Create Bot 隐私专员 without More options, then enable privacy mode in Edit Bot and inspect BotTree/BotInspector privacy disclosures',
+    'Create Bot omitted More options; Edit Bot disabled Main/extraDirs/danger-full-access, required dedicated workDir, and BotInspector shows Private badge + extraDirs disabled',
   )
 
   // ── Step 2: GroupFormModal Excludes Private Bots + BotInspector Blockers + AI 27-Tool Guard ──

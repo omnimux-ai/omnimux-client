@@ -163,8 +163,11 @@ export const CLIP_STATUS_BY_CODE = {
   'export-loudness-no-audio': 422,
   'export-loudness-silent': 422,
   'export-loudness-failed': 500,
+  'export-verification-failed': 422,
   'invalid-export-media': 415,
   'snapshot-save-failed': 500,
+  'snapshot-chrome-missing': 503,
+  'snapshot-render-failed': 500,
   'motion-expression-denied': 403,
   'ui-unavailable': 409,
   timeline_gap: 400,
@@ -204,6 +207,9 @@ export const CLIP_STATUS_BY_CODE = {
   'media-metadata-unavailable': 422,
   'media-inspection-failed': 422,
   'ffmpeg-missing': 503,
+  'proxy-transcode-failed': 500,
+  'proxy-transcode-timeout': 504,
+  'proxy-not-cached': 404,
   'note-invalid': 400,
   'note-not-found': 404,
   'audio-analysis-failed': 422,
@@ -239,10 +245,19 @@ export function clipErrorStatus(error) {
 export const isClipRevision = (value) => Number.isSafeInteger(value) && value >= 0
 export const isClipToken = (value) => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,160}$/.test(value)
 
+function scrubClipText(value, maxLength) {
+  if (typeof value !== 'string') return ''
+  return value
+    .replace(/\b(?:https?|file|blob|data|javascript):[^\s"'<>]+/giu, '[redacted]')
+    .replace(/(^|[\s"'(<:=])(?:[a-z]:[/\\]|~?\/(?!\s)|\\\\)[^\r\n"'<>)]+/giu, '$1[redacted]')
+    .replace(/[\x00-\x1f\x7f-\x9f<>]/gu, ' ')
+    .trim()
+    .slice(0, maxLength)
+}
+
 export function safeClipLabel(value, fallback = '') {
   if (typeof value !== 'string') return fallback
-  return value.replace(/(?:[A-Za-z]:\\|(?:file|https?):\/\/|(?:^|\s)\/)[^\s)]+/gi, ' [redacted]')
-    .replace(/[\x00-\x1f\x7f-\x9f<>]/g, ' ').trim().slice(0, 160) || fallback
+  return scrubClipText(value, 160) || fallback
 }
 
 export function clipErrorValue(error) {
@@ -271,7 +286,7 @@ function safeDetails(value) {
   // Recipe validation reports: bounded plain strings only.
   for (const key of ['errors', 'warnings']) {
     if (Array.isArray(value[key])) {
-      safe[key] = value[key].slice(0, 20).filter((item) => typeof item === 'string').map((item) => item.slice(0, 300))
+      safe[key] = value[key].slice(0, 20).filter((item) => typeof item === 'string').map((item) => scrubClipText(item, 300)).filter(Boolean)
     }
   }
   if (Array.isArray(value.candidates)) {

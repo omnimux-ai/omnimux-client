@@ -110,11 +110,19 @@ export function validateMediaHandle(raw) {
     if (!isRefId(raw.libraryAssetId) || !isRefId(raw.fileId)) {
       throw new MediaResolverError('invalid-media-handle', 'library-file handle requires valid libraryAssetId and fileId.')
     }
+    let subPath
+    if (raw.subPath !== undefined) {
+      if (!isSafeRelativePosixPath(raw.subPath)) {
+        throw new MediaResolverError('invalid-media-handle', 'library-file subPath must be a safe relative POSIX path.')
+      }
+      subPath = raw.subPath
+    }
     return {
       v: 1,
       scope: 'library-file',
       libraryAssetId: raw.libraryAssetId,
       fileId: raw.fileId,
+      ...(subPath !== undefined ? { subPath } : {}),
       ...(sha256 ? { sha256 } : {}),
     }
   }
@@ -275,7 +283,12 @@ export function createMediaResolver() {
       return { ok: false, reason: 'invalid-ref', message: 'media reference must be a non-empty string' }
     }
     const raw = rawRefOrPath.trim()
-    const classified = classifyVirtualReference(raw, { homeDir: homedir() })
+    const assetProvider = providers.get('library-file')
+    const categories = typeof assetProvider?.listCategories === 'function' ? assetProvider.listCategories() : []
+    const classified = classifyVirtualReference(raw, {
+      homeDir: homedir(),
+      ...(Array.isArray(categories) && categories.length > 0 ? { categories } : {}),
+    })
 
     function normalizeProviderResult(scope, res) {
       if (!res?.ok) return res

@@ -50,11 +50,19 @@ export interface ExecutionManagerDeps {
   resolveProjectFile?: (workspaceId: string, relativePath: string) => string;
   executionsDir: string;
   gateway: GenerationGateway;
-  /** Workspace lookup used by capability executors that validate workspace existence. */
-  workspaceStore?: Pick<import('../workspace/WorkspaceStore').WorkspaceStore, 'get'>;
+  /** Workspace store used by capability executors and authoritative terminal writeback. */
+  workspaceStore?: Pick<import('../workspace/WorkspaceStore').WorkspaceStore, 'get'>
+    & Partial<Pick<import('../workspace/WorkspaceStore').WorkspaceStore, 'save'>>;
   /** Neutral host seams for capability executors (video extraction, speech, ...). */
   getSeam?: (name: string) => unknown;
   fetcher?: typeof fetch;
+  /** Optional passive telemetry callback invoked at most once when an execution reaches a terminal status. */
+  onExecutionTerminal?: (info: {
+    entry: ExecutionEntry;
+    status: 'completed' | 'failed' | 'cancelled';
+    durationMs?: number;
+    errorCode?: string;
+  }) => void;
   /** Plugin media root (absolute). */
   mediaDir: string;
   persistGenerated?: (input: {
@@ -131,6 +139,18 @@ export interface ExecutionSnapshot {
   request?: ExecutionRequestMeta;
 }
 
+export interface NodeLatestExecutionOutcome {
+  executionId: string;
+  executionStatus: ExecutionStatusValue;
+  nodeStatus: import('./ExecutionContext').NodeStatusValue;
+  createdAt: string;
+  startedAt: number | null;
+  completedAt: number | null;
+  error: string | null;
+  errorDetail?: GenerationErrorDetail;
+  output?: unknown;
+}
+
 export interface ControlResult {
   ok: boolean;
   message?: string;
@@ -191,6 +211,8 @@ export interface ExecutionEntry {
   isRecovered: boolean;
   /** Replay buffer for late SSE subscribers (create-then-subscribe race). */
   eventLog: ExecutionEventLogEntry[];
+  /** Guard ensuring passive terminal funnel callbacks fire at most once per entry. */
+  funnelEmitted?: boolean;
   /** Event-listener disposers (detached on dispose so a dying loop cannot
    *  clobber the persisted record of a recovered run). */
   disposers: Array<() => void>;

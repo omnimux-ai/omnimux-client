@@ -16,6 +16,8 @@ import {
   hostDocument,
   hostWindow,
   isNativeTabRegistered,
+  isSessionSingletonKind,
+  isTabInFloat,
   listNativeOpenTabs,
   mountedSessionId,
   navigateToWorkbenchSession,
@@ -281,26 +283,33 @@ async function waitForFullscreenEnterControl(doc, maxWaitMs, isStillCurrent) {
  *   timeoutMs?: number, preserveLayout?: boolean, reveal?: boolean, focus?: string }} [opts]
  * @returns {Promise<boolean>}
  */
-async function openNativeTabWithSeatRetry(sidebarRight, kind, params, { timeoutMs = 4000, canRetry = () => true } = {}) {
+async function runNativeActionWithSeatRetry(action, { timeoutMs = 4000, canRetry = () => true, label = 'openTab' } = {}) {
   const deadline = Date.now() + Math.max(0, timeoutMs)
   while (true) {
     try {
-      sidebarRight.openTab(kind, params ? { params } : undefined)
+      action()
       return true
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error ?? '')
       if (!SEAT_UNMOUNTED_RE.test(message)) {
-        console.warn('[omnimux-workbench] native openTab failed', error)
+        console.warn(`[omnimux-workbench] native ${label} failed`, error)
         return false
       }
       if (Date.now() >= deadline || !canRetry()) {
-        console.warn('[omnimux-workbench] native openTab timed out waiting for mounted session surface', error)
+        console.warn(`[omnimux-workbench] native ${label} timed out waiting for mounted session surface`, error)
         return false
       }
       await waitMs(50)
       if (!canRetry()) return false
     }
   }
+}
+
+async function openNativeTabWithSeatRetry(sidebarRight, kind, params, options = {}) {
+  return runNativeActionWithSeatRetry(
+    () => { sidebarRight.openTab(kind, params ? { params } : undefined) },
+    { ...options, label: 'openTab' },
+  )
 }
 
 function resolveFallbackDedupeKey(tab) {
@@ -318,9 +327,22 @@ function findExistingNativeTabForDedupe({ sidebarRight, sidebarRightTabs, sessio
     || (typeof wb?.getTabDedupeKey === 'function' ? wb.getTabDedupeKey(tabId) : undefined)
   const definition = typeof sidebarRightTabs?.get === 'function' ? sidebarRightTabs.get(tabId) : undefined
   const isMultiple = definition?.multiple === true || typeof dedupeKeyFn === 'function'
-  if (!isMultiple) return undefined
   const openTabs = listNativeOpenTabs(sessionId, sidebarRight)
   if (!Array.isArray(openTabs) || openTabs.length === 0) return undefined
+  if (!isMultiple) {
+    if (!isSessionSingletonKind(tabId, sidebarRightTabs)) return undefined
+    let activeTab = null
+    try {
+      activeTab = typeof sidebarRight.active === 'function' ? sidebarRight.active() : null
+    } catch (error) {
+      console.debug('[omnimux-workbench] sidebarRight.active read failed during singleton lookup', error)
+    }
+    if (activeTab?.id && activeTab?.kind === tabId && openTabs.some((entry) => entry?.kind === tabId && entry.tabId === activeTab.id)) {
+      return activeTab.id
+    }
+    const existing = openTabs.find((entry) => entry?.kind === tabId && entry.tabId)
+    return existing?.tabId
+  }
   const computeKey = (tab) => {
     if (typeof dedupeKeyFn === 'function') {
       try {
@@ -442,8 +464,19 @@ async function openNativeWorkbenchTab({ opts, tabId, forcedFocus, reqSeq, sessio
       win,
     })
     let focusedTabId = matchedTabId
+    let reusedFloating = false
     if (matchedTabId) {
-      sidebarRight.focus(matchedTabId)
+      const focused = await runNativeActionWithSeatRetry(
+        () => { sidebarRight.focus(matchedTabId, { reveal: opts.reveal !== false }) },
+        {
+          timeoutMs,
+          canRetry: () => getWorkbenchSidebarRight() === sidebarRight && contextMatches(expectedAfterReady),
+          label: 'focus',
+        },
+      )
+      if (!focused) return false
+      if (getWorkbenchSidebarRight() !== sidebarRight || !contextMatches(expectedAfterReady)) return false
+      reusedFloating = isTabInFloat(matchedTabId, sessionId)
     } else {
       const opened = await openNativeTabWithSeatRetry(sidebarRight, tabId, Object.keys(params).length > 0 ? params : undefined, {
         timeoutMs,
@@ -476,6 +509,7 @@ async function openNativeWorkbenchTab({ opts, tabId, forcedFocus, reqSeq, sessio
     releaseCurrentProductStage()
 
     if (opts.reveal !== false
+      && !reusedFloating
       && typeof sidebarRight.isExpanded === 'function'
       && !sidebarRight.isExpanded()
       && typeof sidebarRight.toggleExpanded === 'function') {

@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { BUNDLED_SKILL_RANK, loadBundledSkills, registerBundledSkills } from '../lib/host-kit.js'
 
 export const PRODUCTS_BRAND_STRATEGY_SKILL = 'products-brand-strategy'
+export const PRODUCTS_DIGITAL_BASICS_SKILL = 'products-digital-basics'
 export const PRODUCTS_PHYSICAL_IMPORT_SKILL = 'products-physical-import'
 export const PRODUCTS_SKILL_PROVIDER_NAME = 'omnimux-products'
 export const PRODUCTS_SKILL_RANK = BUNDLED_SKILL_RANK
@@ -12,6 +13,7 @@ const skillsRoot = join(here, '..', 'skills')
 
 const BUNDLED_SKILL_NAMES = Object.freeze([
   PRODUCTS_BRAND_STRATEGY_SKILL,
+  PRODUCTS_DIGITAL_BASICS_SKILL,
   PRODUCTS_PHYSICAL_IMPORT_SKILL,
 ])
 

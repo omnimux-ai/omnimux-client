@@ -1,4 +1,6 @@
-import { ExecutionStatus } from './ExecutionContext';
+import { ExecutionStatus, NodeStatus } from './ExecutionContext';
+import type { ExecutionNodeOutput } from '../../shared/executionOutcomePatch.ts';
+import type { NodeOutcomeWriteback } from './executionCanvasWriteback.ts';
 import { type DagState } from './ExecutionScheduler';
 import {
   buildExecutionRecord,
@@ -104,10 +106,19 @@ function appendReplayEvent(
  *   {@link startTerminalRetention}). Optional: a caller that owns no table
  *   simply leaves finished entries where they are.
  */
+export interface TerminalExecutionInfo {
+  entry: ExecutionEntry;
+  status: 'completed' | 'failed' | 'cancelled';
+  durationMs?: number;
+  errorCode?: string;
+}
+
 export function setupExecutionListeners(
   executionsDir: string,
   entry: ExecutionEntry,
   retire?: () => void,
+  onNodeOutcome?: (entry: ExecutionEntry, outcomes: NodeOutcomeWriteback[]) => void,
+  onExecutionTerminal?: (info: TerminalExecutionInfo) => void,
 ): void {
   const { context } = entry;
 
@@ -129,6 +140,33 @@ export function setupExecutionListeners(
     stopTimeoutTimer(entry);
     if (retire) startTerminalRetention(entry, retire);
     persistRecord(executionsDir, entry);
+    if (onExecutionTerminal && !entry.funnelEmitted) {
+      const mapped = context.status === ExecutionStatus.COMPLETED
+        ? 'completed'
+        : context.status === ExecutionStatus.ERROR
+          ? 'failed'
+          : context.status === ExecutionStatus.CANCELLED
+            ? 'cancelled'
+            : null;
+      if (mapped) {
+        entry.funnelEmitted = true;
+        const durationMs = context.startedAt !== null && context.completedAt !== null
+          ? Math.max(0, context.completedAt - context.startedAt)
+          : undefined;
+        const errorCode = mapped === 'failed'
+          ? (context.errorDetail?.code
+            || (context.error === EXECUTION_TIMEOUT_MESSAGE ? 'execution_timeout' : 'execution_error'))
+          : undefined;
+        try {
+          onExecutionTerminal({ entry, status: mapped, durationMs, errorCode });
+        } catch (error) {
+          logger.debug('onExecutionTerminal callback threw', {
+            executionId: context.id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    }
   };
 
   // Include the triggering event in the same snapshot as its state change.
@@ -161,6 +199,63 @@ export function setupExecutionListeners(
     () => context.events.off('execution_error', onTerminal),
     () => context.events.off('execution_cancelled', onTerminal),
   );
+
+  // Register writeback AFTER persistRecord so execution.json lands on disk
+  // before the canvas snapshot advertises the terminal outcome.
+  if (onNodeOutcome) {
+    const onNodeCompleteWriteback = (payload: { nodeId: string; output: unknown }): void => {
+      onNodeOutcome(entry, [{
+        nodeId: payload.nodeId,
+        status: 'completed',
+        output: (payload.output ?? {}) as ExecutionNodeOutput,
+      }]);
+    };
+    const onNodeErrorWriteback = (payload: { nodeId: string; error: string }): void => {
+      onNodeOutcome(entry, [{
+        nodeId: payload.nodeId,
+        status: 'error',
+        error: payload.error || '节点执行失败',
+      }]);
+    };
+    const onExecutionErrorWriteback = (payload: { error: string }): void => {
+      const batch: NodeOutcomeWriteback[] = [];
+      for (const [nodeId, state] of context.nodeStates) {
+        if (state.status === NodeStatus.ERROR) {
+          batch.push({
+            nodeId,
+            status: 'error',
+            error: state.error || payload.error || '节点执行失败',
+          });
+        }
+      }
+      if (batch.length > 0) onNodeOutcome(entry, batch);
+    };
+    const onExecutionCancelledWriteback = (): void => {
+      const batch: NodeOutcomeWriteback[] = [];
+      for (const [nodeId, state] of context.nodeStates) {
+        if (state.status === NodeStatus.SKIPPED) {
+          batch.push({
+            nodeId,
+            status: 'skipped',
+            onlyIfInFlight: true,
+          });
+        }
+      }
+      if (batch.length > 0) onNodeOutcome(entry, batch);
+    };
+
+    context.events.on('node_complete', onNodeCompleteWriteback);
+    context.events.on('node_error', onNodeErrorWriteback);
+    context.events.on('execution_error', onExecutionErrorWriteback);
+    context.events.on('execution_cancelled', onExecutionCancelledWriteback);
+
+    entry.disposers.push(
+      () => context.events.off('node_complete', onNodeCompleteWriteback),
+      () => context.events.off('node_error', onNodeErrorWriteback),
+      () => context.events.off('execution_error', onExecutionErrorWriteback),
+      () => context.events.off('execution_cancelled', onExecutionCancelledWriteback),
+    );
+  }
 }
 
 /** Why an entry is being torn down; decides the terminal state it records. */

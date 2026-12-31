@@ -15,6 +15,7 @@ const bundle = await build({
     import { useResourcePicker } from './useResourcePicker.ts';
     import { useProjectAssets } from './useProjectAssets.ts';
     import { useDocumentHydration } from './useDocumentHydration.ts';
+    export { readNodeInputSource } from '../../../shared/graph/nodeInputSource.ts';
     export { AssetsDrawer } from '../components/AssetsDrawer.tsx';
     export { default as LocalUploadPane } from '../components/ResourcePickerModal/LocalUploadPane.tsx';
     export function HookHost({ workspaceId }) {
@@ -537,4 +538,133 @@ test('drawer native canvas import drops A response and inserts only B selection'
   assert.equal(inserted[0].relative_path, 'assets/imported/B.png');
   assert.equal(inserted[0].workspaceId, 'B');
   assert.equal(f.toasts.length, 0);
+});
+
+test('named canvas video selection allows missing or unprobeable duration on uncapped slots and enforces it on capped slots', async t => {
+  const f = setup(t);
+  const { state } = f.win.fixture;
+  const videoSlot = 'reference_videos';
+  const refOp = 'video_multi_ref';
+  const model = 'test-ref-video';
+  const sourcePath = '/fixtures/clip.mp4';
+  const sourceNode = {
+    id: 'src-video',
+    type: 'material',
+    position: { x: 0, y: 0 },
+    data: {
+      materialType: 'video',
+      nodeKind: 'import',
+      mediaUrl: 'https://fixtures.invalid/clip.mp4',
+      realPath: sourcePath,
+      mimeType: 'video/mp4',
+      sizeBytes: 64,
+    },
+  };
+  const target = {
+    ...state.nodes[0],
+    data: {
+      materialType: 'video',
+      nodeKind: 'generate',
+      autoOperationId: null,
+      params: { model, operation: refOp },
+    },
+  };
+  state.nodes = [target, sourceNode];
+  const outputId = f.api.readNodeInputSource(sourceNode).outputId;
+  assert.ok(outputId);
+
+  const origCreateElement = f.win.document.createElement;
+  let probeDuration = 8.4;
+  const setSlot = extraSpec => {
+    state.catalogRuntime = {
+      models: [{
+        id: model,
+        operations: [{
+          id: refOp,
+          listed: true,
+          output: { type: 'video' },
+          inputs: [{
+            slot: videoSlot,
+            type: 'video',
+            role: 'reference',
+            source: 'upstream_output',
+            min: 0,
+            max: 2,
+            allowedMimes: ['video/mp4'],
+            ...extraSpec,
+          }],
+        }],
+      }],
+    };
+  };
+  f.win.fixture.probe = async () => ({
+    ok: true,
+    body: { items: [{ path: sourcePath, exists: true, mime: 'video/mp4', size: 64, revision: 'v1' }] },
+  });
+
+  const payload = {
+    selectedCanvasNodeIds: ['src-video'],
+    selections: [{ sourceNodeId: 'src-video', outputId }],
+    localFiles: [],
+    chosenOperationId: refOp,
+  };
+
+  await f.hooks('A');
+  f.win.document.createElement = tag => {
+    if (String(tag).toLowerCase() !== 'video') {
+      throw new Error(`Unexpected element in video duration probe test: ${tag}`);
+    }
+    const el = {
+      preload: '',
+      onloadedmetadata: null,
+      onerror: null,
+      removeAttribute() {},
+      load() {},
+      get duration() { return probeDuration; },
+      set src(_value) {
+        queueMicrotask(() => {
+          if (probeDuration === null) el.onerror?.();
+          else el.onloadedmetadata?.();
+        });
+      },
+    };
+    return el;
+  };
+  try {
+    // Uncapped video slot + missing stored duration + probe succeeds (8.4s) -> allowed
+    setSlot({});
+    probeDuration = 8.4;
+    await f.flush(() => f.win.currentPicker.openPicker('canvas', {
+      slot: videoSlot, slotRole: 'reference', operationId: refOp, acceptedTypes: ['video'], max: 2,
+    }));
+    let result;
+    await f.flush(() => { result = f.win.currentPicker.commit(payload); });
+    assert.equal(await result, true);
+    assert.equal(f.writes.length, 1);
+    assert.equal(f.toasts.length, 0);
+
+    // Uncapped video slot + missing stored duration + probe returns null -> allowed
+    probeDuration = null;
+    await f.flush(() => f.win.currentPicker.openPicker('canvas', {
+      slot: videoSlot, slotRole: 'reference', operationId: refOp, acceptedTypes: ['video'], max: 2,
+    }));
+    await f.flush(() => { result = f.win.currentPicker.commit(payload); });
+    assert.equal(await result, true);
+    assert.equal(f.writes.length, 2);
+    assert.equal(f.toasts.length, 0);
+
+    // Capped video slot + stored duration 8.4 + probe fails (null) -> rejected with input_unavailable
+    setSlot({ maxDurationSec: 10 });
+    sourceNode.data.durationSec = 8.4;
+    probeDuration = null;
+    await f.flush(() => f.win.currentPicker.openPicker('canvas', {
+      slot: videoSlot, slotRole: 'reference', operationId: refOp, acceptedTypes: ['video'], max: 2,
+    }));
+    await f.flush(() => { result = f.win.currentPicker.commit(payload); });
+    assert.equal(await result, false);
+    assert.equal(f.writes.length, 2);
+    assert.equal(f.toasts.at(-1).message, 'input.reason.unavailable');
+  } finally {
+    f.win.document.createElement = origCreateElement;
+  }
 });

@@ -13,6 +13,7 @@ import { SOURCE_KIND } from '../vendor/context-messages.js'
 import { nameProblem } from '../vendor/mentions.js'
 import { foregroundAddress, isActiveTask, ownChatSessions, retiredTaskSessionIds } from '../vendor/threads.js'
 import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir, realBeyond, unquote } from './folders.js'
+import { cleanSkillDirs } from './workspace-skills.js'
 import { BotError, findBot } from './state.js'
 import { workspaceDirectoryOf } from './sessions.js'
 
@@ -154,6 +155,16 @@ export function createRosterService(ctx, {
     return clean
   }
 
+  function resolveEnvProfileInput(state, raw) {
+    if (raw === undefined) return undefined
+    if (raw === null || String(raw).trim() === '') return null
+    const clean = String(raw).trim()
+    if (!state?.envProfiles || !Object.hasOwn(state.envProfiles, clean)) {
+      throw new BotError('not-found', `Unknown runtime env profile "${clean}".`)
+    }
+    return clean
+  }
+
   function resolveSectionInput(state, { section, sectionId }, { allowCreate = true } = {}) {
     if (section === undefined && sectionId === undefined) return undefined
     const raw = section !== undefined ? section : sectionId
@@ -171,7 +182,7 @@ export function createRosterService(ctx, {
     return created.id
   }
 
-  async function validateCandidateDirs({ workDir, extraDirs, isPrivate, excludeBotId }) {
+  async function validateCandidateDirs({ workDir, extraDirs, skillDirs, isPrivate, excludeBotId }) {
     const state = getState()
     const teamDir = getTeamDir?.()
     const dataRoots = getDataRoots?.()
@@ -210,7 +221,21 @@ export function createRosterService(ctx, {
         })
       }
     }
-    return { cleanedWorkDir, cleanedExtras }
+    let cleanedSkillDirs
+    if (skillDirs !== undefined) {
+      cleanedSkillDirs = await cleanSkillDirs(skillDirs, {
+        teamDir,
+        dataRoots,
+        bots: state.bots,
+        rooms: state.rooms,
+        privateArchives: state.privateArchives,
+        isPrivate,
+        excludeBotId,
+        resolveWorkspacePath,
+        requireExists: false,
+      })
+    }
+    return { cleanedWorkDir, cleanedExtras, cleanedSkillDirs }
   }
 
   function assertNotPrivateClone(botOrRef) {
@@ -288,9 +313,10 @@ export function createRosterService(ctx, {
         ? await runtimeConfig.resolveEffort(modelRef, input.effort)
         : undefined
 
-      const { cleanedWorkDir, cleanedExtras } = await validateCandidateDirs({
+      const { cleanedWorkDir, cleanedExtras, cleanedSkillDirs } = await validateCandidateDirs({
         workDir: input.workDir,
         extraDirs: createOnLocal ? undefined : input.extraDirs,
+        skillDirs: input.skillDirs,
         isPrivate,
       })
       const workspaceDir = input.workspaceId
@@ -322,6 +348,7 @@ export function createRosterService(ctx, {
         })
       }
 
+      const resolvedEnvProfileId = resolveEnvProfileInput(getState(), input.envProfileId)
       const botId = mintId('bot')
       const sessionId = mintId('session-bot')
       const sessionCwd = finalWorkDir ?? (!isPrivate && input.workspaceId === undefined ? getTeamDir?.() : undefined)
@@ -350,6 +377,8 @@ export function createRosterService(ctx, {
         || permission !== undefined
         || finalWorkDir !== undefined
         || cleanedExtras !== undefined
+        || cleanedSkillDirs !== undefined
+        || input.envProfileId !== undefined
         || input.section !== undefined
         || input.sectionId !== undefined
         || isPrivate
@@ -380,6 +409,8 @@ export function createRosterService(ctx, {
         ...(effectivePresetId ? { agentPreset: effectivePresetId } : {}),
         ...(permission ? { permission } : {}),
         ...(cleanedExtras && cleanedExtras.length > 0 ? { extraDirs: cleanedExtras } : {}),
+        ...(cleanedSkillDirs && cleanedSkillDirs.length > 0 ? { skillDirs: cleanedSkillDirs } : {}),
+        ...(resolvedEnvProfileId ? { envProfileId: resolvedEnvProfileId } : {}),
         ...(isPrivate ? { private: true } : {}),
         ...(input.createdBy !== undefined ? { createdBy: input.createdBy } : {}),
         ...(hasV2Metadata ? { createdAt: Date.now() } : {}),
@@ -404,6 +435,9 @@ export function createRosterService(ctx, {
 
       // Re-read state immediately before committing after all async awaits
       const state = getState()
+      if (resolvedEnvProfileId && (!state.envProfiles || !Object.hasOwn(state.envProfiles, resolvedEnvProfileId))) {
+        throw new BotError('not-found', `Unknown runtime env profile "${resolvedEnvProfileId}".`)
+      }
       if (findBotByName(cleanName)) {
         throw new BotError('conflict', `A Bot named "${cleanName}" already exists.`)
       }
@@ -635,9 +669,10 @@ export function createRosterService(ctx, {
       const effectiveExtraDirs = nextIsLocal
         ? undefined
         : (input.extraDirs !== undefined ? input.extraDirs : target.extraDirs)
-      const { cleanedWorkDir, cleanedExtras } = await validateCandidateDirs({
+      const { cleanedWorkDir, cleanedExtras, cleanedSkillDirs } = await validateCandidateDirs({
         workDir: effectiveWorkDir,
         extraDirs: effectiveExtraDirs,
+        skillDirs: input.skillDirs,
         isPrivate: nextPrivate,
         excludeBotId: target.id,
       })
@@ -849,6 +884,10 @@ export function createRosterService(ctx, {
         if (!cleanedExtras || cleanedExtras.length === 0) delete updatedBot.extraDirs
         else updatedBot.extraDirs = cleanedExtras
       }
+      if (input.skillDirs !== undefined) {
+        if (!cleanedSkillDirs || cleanedSkillDirs.length === 0) delete updatedBot.skillDirs
+        else updatedBot.skillDirs = cleanedSkillDirs
+      }
 
       const nextSections = structuredClone(latestState.sections ?? [])
       const nextSelections = { ...(latestState.sessionModelSelections ?? {}) }
@@ -859,6 +898,11 @@ export function createRosterService(ctx, {
         Object.assign(nextSelections, modelResult.selections)
       }
       const workingState = { ...latestState, sections: nextSections, sessionModelSelections: nextSelections }
+      if (input.envProfileId !== undefined) {
+        const nextEnvId = resolveEnvProfileInput(latestState, input.envProfileId)
+        if (nextEnvId === null || nextEnvId === undefined) delete updatedBot.envProfileId
+        else updatedBot.envProfileId = nextEnvId
+      }
       if (input.section !== undefined || input.sectionId !== undefined) {
         const secId = resolveSectionInput(workingState, { section: input.section, sectionId: input.sectionId })
         if (secId === null || secId === undefined) delete updatedBot.sectionId

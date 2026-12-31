@@ -174,12 +174,16 @@ const ChannelRow: React.FC<{
   disabled?: boolean;
   onSelect: () => void;
   modelOperations?: readonly OperationContractDto[];
-}> = ({ group, checked, disabled = false, onSelect, modelOperations }) => {
+  modelContext?: { modelId?: string; modelName?: string };
+}> = ({ group, checked, disabled = false, onSelect, modelOperations, modelContext }) => {
   const isAvailable = isChannelGroupAvailable(group);
   const isRowDisabled = disabled || !isAvailable;
   const isByok = isByokGroup(group);
-  const displayLabel = formatChannelGroupLabel(group.label);
-  const fullLabel = group.label && group.label !== displayLabel ? group.label : undefined;
+  const displayLabel = formatChannelGroupLabel(group.label, modelContext);
+  const rawFullLabel = typeof group.fullLabel === 'string' && group.fullLabel.trim()
+    ? group.fullLabel.trim()
+    : group.label;
+  const fullLabel = rawFullLabel && rawFullLabel !== displayLabel ? rawFullLabel : undefined;
   const mediaCapabilities = resolveGroupMediaCapabilities(group, modelOperations);
   // 价格芯片只在目录真的给了可比数字时出现：表达式/token 计费的线路照实显示目录的说明文字。
   const priceChip = !isByok && typeof group.pricing?.pointsEstimate === 'number'
@@ -341,7 +345,8 @@ const CascadeChannelColumn: React.FC<{
   runtimeSettings?: RuntimeByokChannelSettings | null;
   fallbackState?: ChannelFallbackState | null;
   modelOperations?: readonly OperationContractDto[];
-}> = ({ channelGroups, checkedIds, preview = false, onSelect, runtimeSettings, fallbackState, modelOperations }) => {
+  modelContext?: { modelId?: string; modelName?: string };
+}> = ({ channelGroups, checkedIds, preview = false, onSelect, runtimeSettings, fallbackState, modelOperations, modelContext }) => {
   const handleSelectGroup = (groupId: string) => {
     onSelect?.(groupId);
   };
@@ -387,6 +392,7 @@ const CascadeChannelColumn: React.FC<{
                     disabled={preview}
                     onSelect={() => handleSelectGroup(group.id)}
                     modelOperations={modelOperations}
+                    modelContext={modelContext}
                   />
                 ))}
               </div>
@@ -411,6 +417,7 @@ const CascadeChannelColumn: React.FC<{
                       disabled={preview}
                       onSelect={() => handleSelectGroup(group.id)}
                       modelOperations={modelOperations}
+                      modelContext={modelContext}
                     />
                   ))}
                 </div>
@@ -747,6 +754,7 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
               runtimeSettings={runtimeSettings}
               fallbackState={fallbackState}
               modelOperations={item.operations}
+              modelContext={{ modelId: item.id, modelName: item.label }}
             />
           </div>
         );
@@ -804,10 +812,15 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
   const { modelId: triggerModelId } = parseModelAndGroup(activeModelId);
   const activeOption = options.find((item) => item.id === activeModelId);
   const managedModelLabel = isManagedActiveModel ? activeOption?.label : undefined;
-  const managedGroupLabelFull = isManagedActiveModel ? activeGroup?.label : undefined;
+  const managedGroupLabelFull = isManagedActiveModel
+    ? (activeGroup?.fullLabel || activeGroup?.label)
+    : undefined;
   const needsLineSelection = lineSelectionRequired
     || (activeChannelGroups.length > 0 && !activeGroup && !findDefaultChannelGroup(activeChannelGroups));
-  const managedGroupLabel = formatChannelGroupLabel(managedGroupLabelFull);
+  const managedGroupLabel = formatChannelGroupLabel(managedGroupLabelFull, {
+    modelId: triggerModelId,
+    modelName: activeOption?.label,
+  });
   const triggerDisplayText = needsLineSelection
     ? `${managedModelLabel ?? triggerModelId} / 待重新选择`
     : managedModelLabel
@@ -935,6 +948,10 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
                   runtimeSettings={runtimeSettings}
                   fallbackState={fallbackState}
                   modelOperations={channelModelOperations}
+                  modelContext={{
+                    modelId: channelModelId,
+                    modelName: options.find((item) => item.id === channelModelId)?.label,
+                  }}
                 />
               </div>
             ) : null}

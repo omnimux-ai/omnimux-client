@@ -120,7 +120,7 @@ test('rejects invalid minSupportedVersion, urgency, or rolloutPercentage includi
     () => buildManifestV2(dir, { version: '2.0.26', channel: 'stable', minSupportedVersion: '2.0.27' }),
     /cannot be newer/,
   )
-  for (const bad of ['', '   ', 'abc', -1, 101, 12.5]) {
+  for (const bad of ['', '   ', '01', 'abc', -1, 101, 12.5]) {
     assert.throws(
       () => buildManifestV2(dir, { version: '2.0.26', channel: 'stable', rolloutPercentage: bad }),
       /rolloutPercentage must be an integer/,
@@ -239,4 +239,72 @@ test('cf-purge-cache includes all releases/latest/* aliases uploaded and verifie
     assert.ok(urls.includes(alias), `missing releases/latest alias from purge list: ${alias}`)
   }
   assert.equal(new Set(urls).size, urls.length, 'purge URL list must not contain duplicates')
+
+  const betaUrls = releaseUrls('2.0.45', 'https://dl.omnimux.ai', { channel: 'beta' })
+  assert.ok(betaUrls.includes('https://dl.omnimux.ai/api/desktop/v2/beta.json'))
+  assert.ok(betaUrls.includes('https://dl.omnimux.ai/api/desktop/v2/beta.json.sig'))
+  assert.ok(betaUrls.includes('https://dl.omnimux.ai/api/desktop/rollout-state/beta.json'))
+  assert.ok(betaUrls.includes('https://dl.omnimux.ai/api/desktop/version-beta.json'))
+  assert.ok(betaUrls.includes('https://dl.omnimux.ai/api/desktop/snapshots/beta/v2.0.45/beta.json'))
+  assert.ok(betaUrls.includes('https://dl.omnimux.ai/api/desktop/snapshots/beta/v2.0.45/beta.json.sig'))
+  assert.ok(betaUrls.includes('https://dl.omnimux.ai/releases/v2.0.45/OmniMux-2.0.45-arm64.dmg'))
+  assert.equal(betaUrls.some(url => url.includes('/releases/latest/')), false)
+  assert.equal(betaUrls.includes('https://dl.omnimux.ai/plugins/dsh-index.json'), false)
+  assert.equal(betaUrls.some(url => url.includes('/stable.json') || url.includes('/version-stable.json')), false)
+
+  const stableUrls = releaseUrls('2.0.45', 'https://dl.omnimux.ai', { channel: 'stable' })
+  assert.ok(stableUrls.includes('https://dl.omnimux.ai/releases/latest/OmniMux-arm64.dmg'))
+  assert.ok(stableUrls.includes('https://dl.omnimux.ai/api/desktop/rollout-state/stable.json'))
+  assert.ok(stableUrls.includes('https://dl.omnimux.ai/plugins/dsh-index.json'))
+  assert.ok(stableUrls.includes('https://dl.omnimux.ai/api/desktop/snapshots/stable/v2.0.45/stable.json'))
+  assert.equal(stableUrls.some(url => url.includes('/beta.json')), false)
+  assert.throws(() => releaseUrls('2.0.45', 'https://dl.omnimux.ai', { channel: 'nightly' }), /invalid channel/)
+})
+
+test('CLI promotes plain x.y.z artifacts to --channel beta with JSON output and rejects prerelease on stable', () => {
+  const dir = fixture({
+    'OmniMux-2.0.45-arm64.dmg': 'arm64 bytes',
+    'OmniMux-2.0.45-x64.dmg': 'x64 bytes',
+    'OmniMux-2.0.45-x64-Setup.exe': 'windows bytes',
+  })
+  const pair = generateEd25519KeyPair()
+  const betaRes = spawnSync(process.execPath, [
+    script,
+    '--version', '2.0.45',
+    '--channel', 'beta',
+    '--dir', dir,
+    '--require-platforms', 'mac-arm64,mac-x64,windows',
+    '--rollout-percentage', '100',
+    '--key-id', 'k1',
+    '--require-signature',
+    '--json',
+  ], {
+    encoding: 'utf8',
+    env: { ...process.env, OMNIMUX_UPDATE_SIGNING_PRIVATE_KEY: pair.privateKeyBase64 },
+  })
+  assert.equal(betaRes.status, 0, betaRes.stderr)
+  const summary = JSON.parse(betaRes.stdout)
+  assert.equal(summary.ok, true)
+  assert.equal(summary.version, '2.0.45')
+  assert.equal(summary.channel, 'beta')
+  assert.equal(summary.signed, true)
+  assert.equal(existsSync(join(dir, 'api', 'desktop', 'version-beta.json')), true)
+  assert.equal(existsSync(join(dir, 'api', 'desktop', 'v2', 'beta.json')), true)
+  assert.equal(existsSync(join(dir, 'api', 'desktop', 'v2', 'beta.json.sig')), true)
+  assert.equal(existsSync(join(dir, 'api', 'desktop', 'version-stable.json')), false)
+  const betaV2 = JSON.parse(readFileSync(join(dir, 'api', 'desktop', 'v2', 'beta.json'), 'utf8'))
+  assert.equal(betaV2.channel, 'beta')
+  assert.equal(betaV2.rollout.salt, '2.0.45-beta')
+  assert.equal(betaV2.artifacts['darwin-arm64'].url, 'https://dl.omnimux.ai/releases/v2.0.45/OmniMux-2.0.45-arm64.dmg')
+
+  const badDir = fixture({
+    'OmniMux-2.0.45-beta.1-arm64.dmg': 'arm64 bytes',
+    'OmniMux-2.0.45-beta.1-x64.dmg': 'x64 bytes',
+    'OmniMux-2.0.45-beta.1-x64-Setup.exe': 'windows bytes',
+  })
+  const rejected = spawnSync(process.execPath, [
+    script, '--version', '2.0.45-beta.1', '--channel', 'stable', '--dir', badDir,
+  ], { encoding: 'utf8' })
+  assert.equal(rejected.status, 1)
+  assert.match(rejected.stderr, /prerelease suffix/)
 })

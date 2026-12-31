@@ -25,6 +25,7 @@ import { isImeComposing } from './a11y-helpers.js'
 import { BotAvatar } from './avatar-art.jsx'
 import { BotAgentPicker } from './BotAgentPicker.jsx'
 import { BotAvatarPopover } from './BotAvatarPopover.jsx'
+import { FolderLayersGlyph, FolderPlusGlyph, SECTION_COLOR_KEYS } from './BotFolderCard.jsx'
 import { BotProjectPopover } from './BotProjectPopover.jsx'
 import { BotTemplatesDialog } from './BotTemplatesDialog.jsx'
 import { PermissionPicker } from './PermissionPicker.jsx'
@@ -184,10 +185,9 @@ export function BotFormModal({
   const presetField = useId()
   const sectionField = useId()
   const instructionsField = useId()
-  const briefField = useId()
 
   const normalizedWorkspaces = useMemo(() => normalizeWorkspaces(workspaces), [workspaces])
-  const [isPrivate, setIsPrivate] = useState(Boolean(bot?.private))
+  const [isPrivate, setIsPrivate] = useState(Boolean(isEdit && bot?.private))
 
   const initialWorkspace = !isEdit
     ? ''
@@ -223,10 +223,7 @@ export function BotFormModal({
   const [sectionChoice, setSectionChoice] = useState(isEdit ? (bot.sectionId ?? '') : (defaultSectionId ?? ''))
   const [newSectionName, setNewSectionName] = useState('')
   const [main, setMain] = useState(isEdit ? Boolean(isMain) : !hasAnyBot)
-  const [brief, setBrief] = useState('')
-  const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(
-    isEdit || (!isEdit && Boolean(defaultSectionId)),
-  ))
+  const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(isEdit))
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const nameInputRef = useRef(null)
   const canPickNativeFolder = hasDesktopFilePicker()
@@ -339,7 +336,6 @@ export function BotFormModal({
     [nameTaken, trimmedName, bots],
   )
 
-  const isFirstCreate = !isEdit && !hasAnyBot && bots.length === 0
   const inGroup = isEdit && Boolean(bot?.id) && rooms.some(r => Array.isArray(r.members) && r.members.includes(bot.id))
   const editPrivateBlocker = isEdit && !isPrivate
     ? (main || isMain
@@ -350,10 +346,8 @@ export function BotFormModal({
                 ? t('privacyExtraDirsBlocked')
                 : (workDir.trim() === '' ? t('privacyWorkDirRequired') : undefined))))
     : undefined
-  const privateSwitchDisabled = busy || isFirstCreate || Boolean(editPrivateBlocker)
-  const privateSwitchHint = isFirstCreate
-    ? t('privacyFirstBotBlocked')
-    : (editPrivateBlocker ?? t('privacyBoundaryHint'))
+  const privateSwitchDisabled = busy || Boolean(editPrivateBlocker)
+  const privateSwitchHint = editPrivateBlocker ?? t('privacyBoundaryHint')
 
   const lastPropTemplateIdRef = useRef(!isEdit && initialTemplate ? initialTemplate.id : null)
   useEffect(() => {
@@ -402,10 +396,10 @@ export function BotFormModal({
   }
 
   const hasCustomDir = workDir.trim() !== ''
-  const customDirMode = !isEdit && (isPrivate || workspaceChoice === '__custom__' || (!workspaceChoice && hasCustomDir))
-  const hasDirForCreate = isPrivate ? hasCustomDir : true
+  const customDirMode = !isEdit && (workspaceChoice === '__custom__' || (!workspaceChoice && hasCustomDir))
+  const hasDirForCreate = true
   const hasDirForEdit = isPrivate ? hasCustomDir : true
-  const validSection = sectionChoice !== '__new__' || newSectionName.trim() !== ''
+  const validSection = !isEdit || sectionChoice !== '__new__' || newSectionName.trim() !== ''
   const canSave = trimmedName !== '' && !nameTaken && (isEdit ? hasDirForEdit : hasDirForCreate) && validSection
   const soleMainLocked = isEdit && isMain && !hasOtherMain
   const mainSwitchDisabled = busy || isPrivate || soleMainLocked
@@ -413,21 +407,14 @@ export function BotFormModal({
   const close = () => { if (!busy) onClose() }
 
   function handlePrivateToggle(next) {
-    if (next && (isFirstCreate || editPrivateBlocker)) return
+    if (!isEdit || (next && editPrivateBlocker)) return
     setIsPrivate(next)
     if (next) {
       setMain(false)
-      if (!isEdit) {
-        setWorkspaceChoice('__custom__')
-        setExtraDirs([])
-        setExtraDirInput('')
-      }
       const selectedOpt = (catalogs.permissions?.options ?? []).find(opt => opt?.value === permission)
       if (isNeverPermissionPreset(selectedOpt ?? permission)) {
         setPermission('')
       }
-    } else if (!isEdit && workspaceChoice === '__custom__' && !workDir.trim()) {
-      setWorkspaceChoice('')
     }
   }
 
@@ -477,11 +464,7 @@ export function BotFormModal({
       : { sectionId: sectionChoice || null }
 
     if (!isEdit) {
-      const selectedOpt = (catalogs.permissions?.options ?? []).find(opt => opt?.value === permission)
-      const safePermission = permission && !(isPrivate && isNeverPermissionPreset(selectedOpt ?? permission))
-        ? permission
-        : ''
-      const locationPayload = isPrivate || customDirMode
+      const locationPayload = customDirMode
         ? { workDir: workDir.trim() }
         : (workspaceChoice && workspaceChoice !== '__custom__'
             ? { workspaceId: workspaceChoice }
@@ -496,14 +479,10 @@ export function BotFormModal({
         avatar: { shape: encodeAvatarShape(avatarDna) },
         ...(model ? { model } : {}),
         ...(model && !hideEffort && effort ? { effort } : {}),
-        ...(!isLocalModel && agentPreset ? { agentPreset } : {}),
-        ...(safePermission ? { permission: safePermission } : {}),
-        ...(!isPrivate && !isLocalModel && extraDirs.length > 0 ? { extraDirs } : {}),
-        ...(sectionChoice === '__new__' ? { section: newSectionName.trim() } : (sectionChoice ? { sectionId: sectionChoice } : {})),
-        ...(!isPrivate && main ? { main: true } : {}),
-        ...(isPrivate ? { private: true } : {}),
-        ...(brief.trim() ? { brief: brief.trim() } : {}),
-        firstRun: brief.trim() === '',
+        ...(permission ? { permission } : {}),
+        ...(sectionChoice ? { sectionId: sectionChoice } : {}),
+        ...(main ? { main: true } : {}),
+        firstRun: true,
         ...(selectedTemplate ? { templateId: selectedTemplate.id } : {}),
         ...(readOnlyStart ? { readOnlyStart: true } : {}),
       }
@@ -564,6 +543,7 @@ export function BotFormModal({
       open={open}
       size="md"
       className="omx-bot-form-dialog omx-bot-form-converged"
+      contentClassName="omx-bot-form-body"
       title={t(isEdit ? 'editBot' : 'createBot')}
       onClose={close}
       closeLabel={t('close')}
@@ -699,7 +679,7 @@ export function BotFormModal({
             models={catalogs.models}
             localAgents={localAgentsState}
             permissionsCatalog={catalogs.permissions}
-            isPrivate={isPrivate}
+            isPrivate={isEdit && isPrivate}
             loadingCatalogs={loadingCatalogs}
             disabled={busy}
             onChange={handleAgentChange}
@@ -724,7 +704,7 @@ export function BotFormModal({
           </div>
         )}
 
-        {isPrivate && isLocalModel && (
+        {isEdit && isPrivate && isLocalModel && (
           <p className="omx-local-cli-disclosure" role="note">{t('privateLocalCliDisclosure')}</p>
         )}
 
@@ -733,7 +713,7 @@ export function BotFormModal({
             workspaceId={workspaceChoice === '__custom__' ? '' : workspaceChoice}
             workDir={workDir}
             workspaces={normalizedWorkspaces}
-            isPrivate={isPrivate}
+            isPrivate={isEdit && isPrivate}
             disabled={busy}
             onSelectStandalone={() => {
               setWorkspaceChoice('')
@@ -750,20 +730,22 @@ export function BotFormModal({
             t={t}
           />
 
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            className="omx-bot-advanced-toggle"
-            leadingIcon={advancedOpen ? <IconChevronDownOutlineRegular size={12} /> : <IconChevronRightOutlineRegular size={12} />}
-            aria-expanded={advancedOpen}
-            onClick={() => setAdvancedOpen(v => !v)}
-          >
-            {t('moreOptions')}
-          </Button>
+          {isEdit && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              className="omx-bot-advanced-toggle"
+              leadingIcon={advancedOpen ? <IconChevronDownOutlineRegular size={12} /> : <IconChevronRightOutlineRegular size={12} />}
+              aria-expanded={advancedOpen}
+              onClick={() => setAdvancedOpen(v => !v)}
+            >
+              {t('moreOptions')}
+            </Button>
+          )}
         </div>
 
-        {isPrivate && (
+        {isEdit && isPrivate && (
           <div className="omx-bot-field">
             <div className="omx-bot-dir-add">
               <div className="omx-bot-dir-input">
@@ -798,7 +780,7 @@ export function BotFormModal({
           </div>
         )}
 
-        <div className="omx-bot-advanced-panel" hidden={!advancedOpen}>
+        {isEdit && <div className="omx-bot-advanced-panel" hidden={!advancedOpen}>
           <InputField
             label={t('role')}
             placeholder={t('rolePlaceholder')}
@@ -824,21 +806,6 @@ export function BotFormModal({
               disabled={mainSwitchDisabled}
             />
           </div>
-
-          {!isEdit && !selectedTemplate && (
-            <div className="omx-bot-switch-row omx-bot-readonly-start-row">
-              <div className="omx-bot-switch-meta">
-                <span className="omx-bot-switch-title">{t('readOnlyStartTitle')}</span>
-                <span className="omx-bot-switch-hint">{t('readOnlyStartHint')}</span>
-              </div>
-              <Switch
-                checked={readOnlyStart}
-                onChange={handleReadOnlyStartToggle}
-                label={t('readOnlyStartTitle')}
-                disabled={busy}
-              />
-            </div>
-          )}
 
           <div className="omx-bot-switch-row">
             <div className="omx-bot-switch-meta">
@@ -939,19 +906,7 @@ export function BotFormModal({
               </Button>
             </div>
           </div>
-
-          {!isEdit && <div className="omx-bot-field">
-            <label className="omx-bot-field-label" htmlFor={briefField}>{t('briefCreate')}</label>
-            <textarea
-              id={briefField}
-              value={brief}
-              maxLength={16000}
-              placeholder={t('briefCreatePlaceholder')}
-              disabled={busy}
-              onChange={event => setBrief(event.target.value)}
-            />
-          </div>}
-        </div>
+        </div>}
 
         <ModalInlineError t={t} code={error} details={errorDetails} dismiss={dismissError} />
       </form>
@@ -960,7 +915,6 @@ export function BotFormModal({
     {templatesOpen && (
       <BotTemplatesDialog
         open={templatesOpen}
-        existingBots={bots}
         lang={activeLang}
         t={t}
         onSelectTemplate={applyChosenTemplate}
@@ -993,19 +947,22 @@ export function DeleteBotConfirmModal({ open, bot, run, t, onClose, onDeleted })
   )
 }
 
-export function SectionFormModal({ open = true, mode = 'create', section, run, t, onClose, onSaved }) {
+export function SectionFormModal({ open = true, mode = 'create', section, initialItems = [], run, t, onClose, onSaved }) {
   const isRename = mode === 'rename' && Boolean(section)
   const formId = useId()
   const [name, setName] = useState(isRename ? (section.name ?? '') : '')
-  const [color, setColor] = useState(isRename ? (section.color ?? 'blue') : 'blue')
+  const [color, setColor] = useState(isRename ? (section.color ?? '') : '')
   const { busy, error, errorDetails, dismissError, submit } = useBotCommand(run)
   const canSave = name.trim() !== ''
   const close = () => { if (!busy) onClose() }
+  const activeColorLabel = color ? t(SECTION_COLOR_KEYS[color] ?? color) : t('colorNone')
 
   return <ModalDialog
     open={open}
     size="sm"
+    className="omx-bot-section-dialog"
     title={t(isRename ? 'renameSection' : 'createSection')}
+    titleIcon={isRename ? <FolderLayersGlyph size={16} /> : <FolderPlusGlyph size={16} />}
     onClose={close}
     closeLabel={t('close')}
     footer={<div className="omx-bot-form-actions">
@@ -1018,16 +975,21 @@ export function SectionFormModal({ open = true, mode = 'create', section, run, t
     <form id={formId} className="omx-bot-form" onSubmit={event => {
       event.preventDefault()
       if (!canSave) return
-      void submit({
+      const payload = {
         action: 'saveSection',
         ...(isRename ? { id: section.id } : {}),
         name: name.trim(),
-        color,
-      }, result => onSaved?.(result))
+        color: color || null,
+      }
+      if (!isRename && Array.isArray(initialItems) && initialItems.length > 0) {
+        payload.items = initialItems
+      }
+      void submit(payload, result => onSaved?.(result))
     }}>
       <InputField
         label={t('sectionName')}
         placeholder={t('sectionNamePlaceholder')}
+        data-modal-autofocus=""
         required
         maxLength={SECTION_NAME_MAX}
         value={name}
@@ -1035,23 +997,118 @@ export function SectionFormModal({ open = true, mode = 'create', section, run, t
         onChange={event => setName(event.target.value)}
       />
       <div className="omx-bot-field">
-        <span className="omx-bot-field-label">{t('color')}</span>
+        <div className="omx-bot-section-color-head">
+          <span className="omx-bot-field-label">{t('color')}</span>
+          <span className="omx-bot-section-color-value">{activeColorLabel}</span>
+        </div>
         <div className="omx-bot-swatches" role="group" aria-label={t('color')}>
-          {SECTION_COLORS.map(swatch => (
-            <Button
-              key={swatch}
-              size="xs"
-              variant="ghost"
-              className="omx-bot-swatch"
-              data-color={swatch}
-              aria-label={t('colorLabel', { color: swatch })}
-              aria-pressed={color === swatch}
-              disabled={busy}
-              onClick={() => setColor(swatch)}
-            />
-          ))}
+          {['', ...SECTION_COLORS].map(swatch => {
+            const swatchLabel = swatch ? t(SECTION_COLOR_KEYS[swatch] ?? swatch) : t('colorNone')
+            return (
+              <Button
+                key={swatch || 'none'}
+                size="xs"
+                variant="ghost"
+                className="omx-bot-swatch"
+                data-color={swatch || 'none'}
+                aria-label={swatchLabel}
+                title={swatchLabel}
+                aria-pressed={color === swatch}
+                disabled={busy}
+                onClick={() => setColor(swatch)}
+              />
+            )
+          })}
         </div>
       </div>
+      <ModalInlineError t={t} code={error} details={errorDetails} dismiss={dismissError} />
+    </form>
+  </ModalDialog>
+}
+
+export function SectionMembersModal({ open = true, section, bots = [], rooms = [], run, t, onClose, onSaved }) {
+  const formId = useId()
+  const candidates = useMemo(() => {
+    const visibleBots = (Array.isArray(bots) ? bots : [])
+      .filter(bot => bot?.id && bot.sessionId && !bot.hidden)
+      .map(bot => ({ kind: 'bot', id: bot.id, name: bot.name, sectionId: bot.sectionId ?? null }))
+    const visibleRooms = (Array.isArray(rooms) ? rooms : [])
+      .filter(room => room?.id)
+      .map(room => ({ kind: 'group', id: room.id, name: room.name, sectionId: room.sectionId ?? null }))
+    return [...visibleBots, ...visibleRooms]
+  }, [bots, rooms])
+
+  const [baselineIds, setBaselineIds] = useState(() => (
+    new Set(candidates.filter(item => item.sectionId === section?.id).map(item => item.id))
+  ))
+  const [selectedIds, setSelectedIds] = useState(() => new Set(baselineIds))
+  const { busy, error, errorDetails, dismissError, submit } = useBotCommand(run)
+  const close = () => { if (!busy) onClose?.() }
+
+  useEffect(() => {
+    if (!open || !section?.id) return
+    const nextBaseline = new Set(candidates.filter(item => item.sectionId === section.id).map(item => item.id))
+    setBaselineIds(nextBaseline)
+    setSelectedIds(new Set(nextBaseline))
+  }, [open, section?.id])
+
+  if (!section) return null
+
+  const toggleItem = itemId => {
+    setSelectedIds(prev => {
+      const next = new Set(prev)
+      if (next.has(itemId)) next.delete(itemId)
+      else next.add(itemId)
+      return next
+    })
+  }
+
+  return <ModalDialog
+    open={open}
+    size="sm"
+    title={t('sectionMembersTitle', { name: section.name })}
+    onClose={close}
+    closeLabel={t('close')}
+    footer={<div className="omx-bot-form-actions">
+      <Button variant="outline" disabled={busy} onClick={close}>{t('cancel')}</Button>
+      <Button type="submit" form={formId} variant="primary" loading={busy}>{t('save')}</Button>
+    </div>}
+  >
+    <form id={formId} className="omx-bot-form" onSubmit={event => {
+      event.preventDefault()
+      const add = [...selectedIds].filter(id => !baselineIds.has(id))
+      const remove = [...baselineIds].filter(id => !selectedIds.has(id))
+      if (add.length === 0 && remove.length === 0) {
+        onSaved?.()
+        return
+      }
+      void submit({
+        action: 'saveSection',
+        id: section.id,
+        ...(add.length > 0 ? { add } : {}),
+        ...(remove.length > 0 ? { remove } : {}),
+      }, result => onSaved?.(result))
+    }}>
+      {candidates.length === 0 ? (
+        <p className="omx-bot-caption">{t('sectionMembersEmpty')}</p>
+      ) : (
+        <div className="omx-bot-members-list">
+          {candidates.map(item => (
+            <label key={`${item.kind}:${item.id}`} className="omx-bot-member-check-row">
+              <input
+                type="checkbox"
+                checked={selectedIds.has(item.id)}
+                disabled={busy}
+                onChange={() => toggleItem(item.id)}
+              />
+              <span className="omx-bot-row-name">{item.name}</span>
+              {item.kind === 'group' && (
+                <Badge size="sm" variant="neutral">{t('toolScopeGroup')}</Badge>
+              )}
+            </label>
+          ))}
+        </div>
+      )}
       <ModalInlineError t={t} code={error} details={errorDetails} dismiss={dismissError} />
     </form>
   </ModalDialog>

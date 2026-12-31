@@ -8,7 +8,7 @@ export function mountPresetsTools(ctx) {
   ctx.tools?.register({
     name: 'omnimux_marketing_presets_search',
     description:
-      '检索与查询官方营销广告预设（包含 96 款广告格式、75 款黄金前3秒开场亮点 Hook、20 款视觉风格），获取预设中英文名称、所属分类与完整的影视级提示词指导规范，供营销脚本策划、分镜拆解与爆款视频复刻使用。',
+      '检索与查询官方营销广告预设（104 款广告格式、84 款黄金前3秒开场亮点 Hook、34 款视觉风格，共 222 款），支持双语同义词并获取中英文名称、分类与提示词规范。',
     parameters: {
       type: 'object',
       properties: {
@@ -16,7 +16,7 @@ export function mountPresetsTools(ctx) {
           type: 'string',
           enum: ['all', 'format', 'hook', 'style'],
           description:
-            "查询的预设维度：'format'（广告视频结构/格式，96款）、'hook'（黄金前3秒开场亮点，75款）、'style'（画面视觉风格与光影，20款）、'all'（全部维度），缺省为 'all'。",
+            "查询的预设维度：'format'（广告格式，104款）、'hook'（开场亮点，84款）、'style'（视觉风格，34款）、'all'（全部 222 款），缺省为 'all'。",
         },
         category: {
           type: 'string',
@@ -38,8 +38,19 @@ export function mountPresetsTools(ctx) {
     output: JSON_TOOL_OUTPUT,
     execute: async (args = {}) => {
       try {
+        const safeArgs = args && typeof args === 'object' ? args : {}
+        if (safeArgs.limit !== undefined && (!Number.isInteger(safeArgs.limit) || safeArgs.limit < 1 || safeArgs.limit > 50)) {
+          return {
+            ok: false,
+            error: 'invalid-limit',
+            retryable: true,
+            remediation: 'Pass an integer limit between 1 and 50.',
+            total: 0,
+            items: [],
+          }
+        }
         const { queryMarketingPresets } = await import('./tools.js')
-        const result = queryMarketingPresets(args || {})
+        const result = queryMarketingPresets(safeArgs)
         return {
           ok: true,
           ...result,

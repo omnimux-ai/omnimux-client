@@ -145,6 +145,9 @@ function resolveEffectiveTitle(descriptorTitle, params, overlay, tab, fallback) 
 export function createNativeTabOverlayStore() {
   /** @type {Map<string, { title?: string, meta?: Record<string, unknown>, navigationRevision: number }>} */
   const entries = new Map()
+  /** @type {Map<string, number>} */
+  const metaRevisions = new Map()
+  let nextMetaRevision = 0
   /** @type {Map<string, { signal: AbortSignal, handler: () => void }>} */
   const abortBindings = new Map()
   /** @type {Set<string>} */
@@ -184,6 +187,7 @@ export function createNativeTabOverlayStore() {
 
   const remove = (tabId) => {
     detachAbort(tabId)
+    metaRevisions.delete(tabId)
     if (!entries.delete(tabId)) return false
     emit()
     return true
@@ -213,6 +217,11 @@ export function createNativeTabOverlayStore() {
     get(tabId) {
       if (typeof tabId !== 'string' || !tabId) return undefined
       return entries.get(tabId)
+    },
+
+    getMetaRevision(tabId) {
+      if (typeof tabId !== 'string' || !tabId) return 0
+      return metaRevisions.get(tabId) ?? 0
     },
 
     subscribe(listener) {
@@ -253,6 +262,9 @@ export function createNativeTabOverlayStore() {
             : { ...params.meta }
         }
       }
+      if (isPlainObject(params?.meta) && !(preSyncedMutation && metaRevisions.has(tabId))) {
+        metaRevisions.set(tabId, ++nextMetaRevision)
+      }
       entries.set(tabId, next)
       emit()
       return true
@@ -275,6 +287,7 @@ export function createNativeTabOverlayStore() {
         next.meta = isPlainObject(prev?.meta)
           ? { ...prev.meta, ...patch.meta }
           : { ...patch.meta }
+        metaRevisions.set(tabId, ++nextMetaRevision)
         changed = true
       }
       if (!changed) return false
@@ -288,6 +301,7 @@ export function createNativeTabOverlayStore() {
     clear() {
       for (const tabId of [...abortBindings.keys()]) detachAbort(tabId)
       abortedIds.clear()
+      metaRevisions.clear()
       if (entries.size === 0) return
       entries.clear()
       emit()
@@ -359,7 +373,7 @@ function buildTabIcon(icon) {
  *   single?: boolean,
  *   multiple?: boolean,
  *   dedupeKey?: (tab: { id?: string, meta?: Record<string, unknown> }) => string | undefined,
- *   keepMounted?: boolean,
+ *   keepMounted?: boolean, // defaults to false; opt in only when unmounting hidden tabs cannot safely recover active work (e.g. interactive video export)
  *   guide?: readonly object[],
  *   component: Function,
  * }} descriptor
@@ -497,7 +511,7 @@ export function registerNativeWorkbenchTab(ctx, descriptor) {
     id: implId,
     kind,
     multiple: descriptor.multiple === true || descriptor.single === false,
-    keepMounted: descriptor.keepMounted !== false,
+    keepMounted: descriptor.keepMounted === true,
     priority: 'extension',
     title: () => resolveNativeTabTitle(descriptor.title, undefined, kind),
     ...(Array.isArray(descriptor.guide) ? { guide: descriptor.guide } : {}),

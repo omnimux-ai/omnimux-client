@@ -178,4 +178,36 @@ describe('workspace-link-intercept', () => {
       dom.window.close()
     }
   })
+
+  it('passes replaceTab when an unpinned preview slot exists and omits it when absent/pinned', () => {
+    const dom = new JSDOM('<!doctype html><html><body><a id="ok" href="./docs/next.md">next</a></body></html>', {
+      url: 'http://127.0.0.1:43120/',
+    })
+    const doc = dom.window.document
+    const calls = []
+    let replaceable = 'preview-slot-1'
+    const dispose = installWorkspaceLinkIntercept(doc, {
+      selfOrigin: 'http://127.0.0.1:43120',
+      getSidebarRight: () => ({
+        openResource: (address, opts) => calls.push({ address, opts }),
+      }),
+      getSessionId: () => 'sess-1',
+      getReplaceablePreviewTabId: () => replaceable,
+    })
+    try {
+      const click = () => doc.getElementById('ok').dispatchEvent(
+        new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }),
+      )
+      click()
+      replaceable = undefined
+      click()
+      assert.deepEqual(calls, [
+        { address: 'dsh-resource://file/session/sess-1/docs/next.md', opts: { replaceTab: 'preview-slot-1' } },
+        { address: 'dsh-resource://file/session/sess-1/docs/next.md', opts: undefined },
+      ])
+    } finally {
+      dispose()
+      dom.window.close()
+    }
+  })
 })

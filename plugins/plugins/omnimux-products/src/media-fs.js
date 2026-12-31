@@ -295,13 +295,15 @@ export async function captureOwnedMediaTarget(filePath, opts = {}) {
     })
     const canonicalTarget = join(verified.dirReal, basename(filePath))
     const st = await lstat(canonicalTarget)
-    if (st.isSymbolicLink() || !st.isFile() || st.dev == null || st.ino == null) {
+    const allowDir = opts.allowDirectory === true
+    if (st.isSymbolicLink() || (!st.isFile() && !(allowDir && st.isDirectory())) || st.dev == null || st.ino == null) {
       return null
     }
     return {
       real_path: canonicalTarget,
       dev: st.dev,
       ino: st.ino,
+      isDirectory: st.isDirectory(),
       dirPath: targetDir,
       dirIdentity: { dev: verified.dev, ino: verified.ino },
       trustedRoot: opts.trustedRoot,
@@ -319,7 +321,7 @@ export async function captureOwnedMediaTarget(filePath, opts = {}) {
  * verifying directory containment/FD identity first and checking `(dev, ino)`
  * immediately before `unlink(canonicalTarget)` is the tightest pure-Node boundary.
  *
- * @param {{ real_path?: string, dev?: number | bigint, ino?: number | bigint, dirPath?: string, dirIdentity?: { dev: number | bigint, ino: number | bigint }, trustedRoot?: string }} entry
+ * @param {{ real_path?: string, dev?: number | bigint, ino?: number | bigint, isDirectory?: boolean, dirPath?: string, dirIdentity?: { dev: number | bigint, ino: number | bigint }, trustedRoot?: string }} entry
  * @returns {Promise<boolean>}
  */
 export async function removeOwnedMediaFile(entry) {
@@ -348,6 +350,13 @@ export async function removeOwnedMediaFile(entry) {
       return false
     }
     const fileStat = await lstat(canonicalTarget)
+    if (entry.isDirectory === true) {
+      if (fileStat.isSymbolicLink() || !fileStat.isDirectory() || fileStat.dev !== entry.dev || fileStat.ino !== entry.ino) {
+        return false
+      }
+      await rm(canonicalTarget, { recursive: true, force: false })
+      return true
+    }
     if (fileStat.isSymbolicLink() || !fileStat.isFile() || fileStat.dev !== entry.dev || fileStat.ino !== entry.ino) {
       return false
     }

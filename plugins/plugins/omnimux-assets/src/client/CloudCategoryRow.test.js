@@ -92,6 +92,33 @@ describe('Cloud category row layout and refresh shuffle cache contract', () => {
     }
   })
 
+  it('contains zh/en labels and descriptions for the 6 newly synced cloud categories', () => {
+    assert.equal(zh['cloud.category.costume'], '服饰')
+    assert.equal(en['cloud.category.costume'], 'Outfits')
+    assert.equal(typeof zh['cloud.categoryDesc.costume'], 'string')
+    assert.equal(typeof en['cloud.categoryDesc.costume'], 'string')
+    assert.equal(zh['cloud.category.pose'], '姿势')
+    assert.equal(en['cloud.category.pose'], 'Poses')
+    assert.equal(typeof zh['cloud.categoryDesc.pose'], 'string')
+    assert.equal(typeof en['cloud.categoryDesc.pose'], 'string')
+    assert.equal(zh['cloud.category.accessory'], '配饰')
+    assert.equal(en['cloud.category.accessory'], 'Accessories')
+    assert.equal(typeof zh['cloud.categoryDesc.accessory'], 'string')
+    assert.equal(typeof en['cloud.categoryDesc.accessory'], 'string')
+    assert.equal(zh['cloud.category.furniture'], '家具')
+    assert.equal(en['cloud.category.furniture'], 'Furniture')
+    assert.equal(typeof zh['cloud.categoryDesc.furniture'], 'string')
+    assert.equal(typeof en['cloud.categoryDesc.furniture'], 'string')
+    assert.equal(zh['cloud.category.animal'], '动物')
+    assert.equal(en['cloud.category.animal'], 'Animals')
+    assert.equal(typeof zh['cloud.categoryDesc.animal'], 'string')
+    assert.equal(typeof en['cloud.categoryDesc.animal'], 'string')
+    assert.equal(zh['cloud.category.lighting'], '灯光')
+    assert.equal(en['cloud.category.lighting'], 'Lighting')
+    assert.equal(typeof zh['cloud.categoryDesc.lighting'], 'string')
+    assert.equal(typeof en['cloud.categoryDesc.lighting'], 'string')
+  })
+
   it('styles single row layout strictly using design tokens without raw hex or rgba literals', () => {
     assert.match(ASSETS_CSS, /\.omnimux-assets-cloud-rows-scroll/)
     assert.match(ASSETS_CSS, /\.omnimux-assets-cloud-row-cards/)

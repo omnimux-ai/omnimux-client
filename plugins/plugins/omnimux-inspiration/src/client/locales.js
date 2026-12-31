@@ -122,6 +122,11 @@ export const zh = {
   'post.draftUnsavedMessage': '当前创作草稿尚未保存，关闭后修改将丢失。',
   'post.draftDiscard': '放弃修改',
   'post.draftKeepEditing': '继续编辑',
+  'post.draftOverwriteTitle': '覆盖新会话中的未发送草稿？',
+  'post.draftOverwriteMessage': '目标新会话已有未发送的草稿或附件，继续将覆盖原有内容并清空已有附件。',
+  'post.draftOverwriteConfirm': '覆盖',
+  'post.draftOverwriting': '正在覆盖…',
+  'post.draftOverwriteCancel': '取消',
 
   'nav': '灵感社区',
   'title': '灵感社区',
@@ -615,6 +620,11 @@ export const en = {
   'post.draftUnsavedMessage': 'Unsaved edits in your creation draft will be lost if you close now.',
   'post.draftDiscard': 'Discard',
   'post.draftKeepEditing': 'Keep editing',
+  'post.draftOverwriteTitle': 'Overwrite unsent draft?',
+  'post.draftOverwriteMessage': 'The target new session already has an unsent draft or attachments. Continuing will replace the draft and clear existing attachments.',
+  'post.draftOverwriteConfirm': 'Overwrite',
+  'post.draftOverwriting': 'Overwriting…',
+  'post.draftOverwriteCancel': 'Cancel',
 
   'nav': 'Inspiration',
   'title': 'Inspiration',

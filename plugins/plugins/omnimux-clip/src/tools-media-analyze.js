@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { ClipDomainError } from './errors.js'
-import { generateMediaContactSheet } from './media/contactSheet.js'
-import { indexMediaFile, indexProjectMedia, searchProjectMedia, validateMediaIndexOptions } from './media/mediaIndex.js'
+import { generateMediaContactSheet, validateContactSheetOptions } from './media/contactSheet.js'
+import { compactMediaIndexSummary, indexMediaFile, indexProjectMedia, searchProjectMedia, validateMediaIndexOptions } from './media/mediaIndex.js'
 import { compactNoteProjection } from './media/mediaNotes.js'
 import { resolveAuthorizedMediaDigest, resolveAuthorizedMediaFile } from './media/resolveToolMedia.js'
 import { assertProjectId, assertSha256 } from './paths.js'
@@ -19,9 +19,26 @@ export const LOOK_MEDIA_OUTPUT = {
     const framesLine = Array.isArray(value.frames) && value.frames.length
       ? value.frames.map((frame) => `#${frame.index} ${frame.timeSec}s`).join(', ')
       : ''
-    const noteLine = value.visualNote?.summary ? `Visual note: ${value.visualNote.summary}` : ''
+    const noteLine = value.visualNote?.summary
+      ? [
+          `Visual note: ${value.visualNote.summary}`,
+          Array.isArray(value.visualNote.tags) && value.visualNote.tags.length ? `[${value.visualNote.tags.join(', ')}]` : '',
+          Number.isInteger(value.visualNote.shotCount) && value.visualNote.shotCount > 0 ? `(${value.visualNote.shotCount} shots)` : '',
+        ].filter(Boolean).join(' ')
+      : ''
+    const indexLine = value.mediaIndex
+      ? [
+          `Index: ${value.mediaIndex.sceneCutCount ?? 0} cuts`,
+          Array.isArray(value.mediaIndex.sceneCuts) && value.mediaIndex.sceneCuts.length
+            ? `(${value.mediaIndex.sceneCuts.slice(0, 8).join(', ')}s${value.mediaIndex.sceneCuts.length > 8 || value.mediaIndex.sceneCutsTruncated ? ', ...' : ''})`
+            : '',
+          Array.isArray(value.mediaIndex.visualTags) && value.mediaIndex.visualTags.length
+            ? `tags=${value.mediaIndex.visualTags.slice(0, 8).join(',')}`
+            : '',
+        ].filter(Boolean).join(' ')
+      : ''
     const linkLine = sheet.path ? `[Contact sheet JPEG](<${sheet.path}>)` : ''
-    const summary = [head, framesLine, noteLine, linkLine].filter(Boolean).join('\n')
+    const summary = [head, framesLine, noteLine, indexLine, linkLine].filter(Boolean).join('\n')
     return [{ type: 'text', text: summary }, ...(value.attachment ? [{ type: 'image', attachment: value.attachment }] : [])]
   },
 }
@@ -30,6 +47,25 @@ export const LOOK_MEDIA_OUTPUT = {
  * Create handlers for media contact-sheet inspection (`clip_look_media`), SHA-256 visual notes
  * (`clip_note_media`), and timeline/media analysis (`clip_analyze`).
  */
+const SUPPORTED_ANALYZE_PARAMS_BY_MODE = {
+  media_index: 'projectId (whole project, optional limit 1-25) or a media selector (mediaId, path, sourceUrl, inspirationId, mediaKey, productId, productMediaId, libraryAssetId, fileId, canvasNodeId, outputIndex, projectAssetId, workspaceId, motionClipId), sceneThreshold, maxSceneCuts, force',
+  plan: 'projectId (required), style, targetDurationSec, aspectRatio, beats, maxClips, targetLufs',
+  improve: 'projectId (required), targetLufs, maxStaticShotSec, minPauseSec, keepPauseSec, focus',
+  search: 'projectId (required), query (required), limit',
+  transcript: 'projectId, windowInstanceId, captionTrackId, minPauseSec, keepPauseSec, fillerPhrases, query',
+  beats: 'projectId, windowInstanceId, clipId, mediaId, minBpm, maxBpm, sensitivity, subdivision, snapToDownbeats, limit',
+  highlights: 'projectId, windowInstanceId, clipId, mediaId, captionTrackId, targetClipCount, minClipDurationSec, maxClipDurationSec',
+}
+
+function rejectUnsupportedAnalyzeParam(mode, baseMessage, extraHint = '') {
+  const supported = Object.hasOwn(SUPPORTED_ANALYZE_PARAMS_BY_MODE, mode)
+    ? SUPPORTED_ANALYZE_PARAMS_BY_MODE[mode]
+    : ''
+  const hint = extraHint ? ` ${extraHint}` : ''
+  const suffix = supported ? ` Supported parameters for mode="${mode}": ${supported}.` : ''
+  throw ClipDomainError.invalidJson(`${baseMessage}${hint}${suffix}`)
+}
+
 export function createMediaAnalyzeHandlers({
   store,
   notesStore,
@@ -69,9 +105,15 @@ export function createMediaAnalyzeHandlers({
   }
 
   async function executeLookMedia(args, exec) {
-    if (args.fromSec !== undefined && args.toSec !== undefined && args.toSec <= args.fromSec) {
-      throw ClipDomainError.invalidJson('toSec must be greater than fromSec.')
-    }
+    validateContactSheetOptions({
+      times: args.times,
+      fromSec: args.fromSec,
+      toSec: args.toSec,
+      count: args.count,
+      columns: args.columns,
+      tileWidth: args.tileWidth,
+      timestamps: args.timestamps,
+    })
     const session = sessionOf(exec)
     const sessionId = session?.id
     const cwd = session?.header?.cwd
@@ -96,6 +138,7 @@ export function createMediaAnalyzeHandlers({
         sha256: resolved.sha256,
         mimeType: resolved.mimeType,
         displayName: resolved.displayName,
+        times: args.times,
         fromSec: args.fromSec,
         toSec: args.toSec,
         count: args.count,
@@ -107,12 +150,15 @@ export function createMediaAnalyzeHandlers({
         runChild: mediaFfmpeg?.runChild,
       })
       const note = await notesStore.get(resolved.sha256)
-      const visualNote = compactNoteProjection(note)
+      const visualNote = compactNoteProjection(note, { includeShots: true })
+      const cachedIndex = indexStore?.get ? await indexStore.get(resolved.sha256) : null
+      const mediaIndex = compactMediaIndexSummary(cachedIndex)
       return withContactSheetAttachment({
         ...sheet,
         ...(resolved.projectId ? { projectId: resolved.projectId } : {}),
         ...(resolved.mediaId ? { mediaId: resolved.mediaId } : {}),
         ...(visualNote ? { visualNote } : {}),
+        ...(mediaIndex ? { mediaIndex } : {}),
       })
     } finally {
       await resolved.cleanup()
@@ -179,7 +225,7 @@ export function createMediaAnalyzeHandlers({
 
     if (args.mode === 'media_index') {
       for (const key of ['captionTrackId', 'minPauseSec', 'keepPauseSec', 'fillerPhrases', 'query', 'clipId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId', ...plannerOnlyKeys]) {
-        if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in media_index analysis mode.`)
+        if (args[key] !== undefined) rejectUnsupportedAnalyzeParam('media_index', `${key} is not supported in media_index analysis mode.`)
       }
       validateMediaIndexOptions({
         sceneThreshold: args.sceneThreshold,
@@ -274,11 +320,14 @@ export function createMediaAnalyzeHandlers({
       }
     }
     for (const key of mediaIndexOnlyKeys) {
-      if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is only supported in media_index analysis mode.`)
+      if (args[key] !== undefined) rejectUnsupportedAnalyzeParam(args.mode, `${key} is only supported in media_index analysis mode.`, 'Use mode="media_index" to index individual assets.')
     }
     if (args.mode === 'plan') {
       for (const key of ['captionTrackId', 'minPauseSec', 'keepPauseSec', 'fillerPhrases', 'query', 'clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId', 'maxStaticShotSec', 'focus']) {
-        if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in plan analysis mode.`)
+        if (args[key] !== undefined) {
+          const hint = key === 'mediaId' ? 'Use mode="media_index" to inspect individual assets, or pass projectId alone to mode="plan".' : ''
+          rejectUnsupportedAnalyzeParam('plan', `${key} is not supported in plan analysis mode.`, hint)
+        }
       }
       if (!args.projectId) throw ClipDomainError.invalidJson('projectId is required in plan analysis mode.')
       const loaded = loadAuthorizedProject(args.projectId, exec)
@@ -296,7 +345,10 @@ export function createMediaAnalyzeHandlers({
     }
     if (args.mode === 'improve') {
       for (const key of ['captionTrackId', 'fillerPhrases', 'query', 'clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId', 'style', 'targetDurationSec', 'aspectRatio', 'beats', 'maxClips']) {
-        if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in improve analysis mode.`)
+        if (args[key] !== undefined) {
+          const hint = key === 'mediaId' ? 'Use mode="media_index" to inspect individual assets, or pass projectId alone to mode="improve".' : ''
+          rejectUnsupportedAnalyzeParam('improve', `${key} is not supported in improve analysis mode.`, hint)
+        }
       }
       if (!args.projectId) throw ClipDomainError.invalidJson('projectId is required in improve analysis mode.')
       const loaded = loadAuthorizedProject(args.projectId, exec)
@@ -313,11 +365,11 @@ export function createMediaAnalyzeHandlers({
       })
     }
     for (const key of plannerOnlyKeys) {
-      if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is only supported in plan/improve analysis modes.`)
+      if (args[key] !== undefined) rejectUnsupportedAnalyzeParam(args.mode, `${key} is only supported in plan/improve analysis modes.`)
     }
     if (args.mode === 'search') {
       for (const key of ['captionTrackId', 'minPauseSec', 'keepPauseSec', 'fillerPhrases', 'clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId']) {
-        if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in search analysis mode.`)
+        if (args[key] !== undefined) rejectUnsupportedAnalyzeParam('search', `${key} is not supported in search analysis mode.`)
       }
       if (!args.projectId) throw ClipDomainError.invalidJson('projectId is required in search analysis mode.')
       if (args.query === undefined || !String(args.query).trim()) {
@@ -340,7 +392,7 @@ export function createMediaAnalyzeHandlers({
     }
     if (args.mode === 'transcript') {
       for (const key of ['clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec']) {
-        if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in transcript analysis mode.`)
+        if (args[key] !== undefined) rejectUnsupportedAnalyzeParam('transcript', `${key} is not supported in transcript analysis mode.`)
       }
       targetFor(args)
       const result = await live('clip_analyze', 15_000, args, exec, { savedFallback: true, validateResult: validateAnalyze })
@@ -356,11 +408,11 @@ export function createMediaAnalyzeHandlers({
       }
     }
     for (const key of ['minPauseSec', 'keepPauseSec', 'fillerPhrases', 'query']) {
-      if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is only supported in transcript analysis mode.`)
+      if (args[key] !== undefined) rejectUnsupportedAnalyzeParam(args.mode, `${key} is only supported in transcript analysis mode.`)
     }
     if (args.mode === 'beats') {
       for (const key of ['captionTrackId', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec']) {
-        if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in beats analysis mode.`)
+        if (args[key] !== undefined) rejectUnsupportedAnalyzeParam('beats', `${key} is not supported in beats analysis mode.`)
       }
       if (args.minBpm !== undefined && args.maxBpm !== undefined && args.maxBpm < args.minBpm) {
         throw ClipDomainError.invalidJson('maxBpm must be at least minBpm.')
@@ -370,7 +422,7 @@ export function createMediaAnalyzeHandlers({
       }
     } else {
       for (const key of ['minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit']) {
-        if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in highlights analysis mode.`)
+        if (args[key] !== undefined) rejectUnsupportedAnalyzeParam('highlights', `${key} is not supported in highlights analysis mode.`)
       }
       if (args.minClipDurationSec !== undefined && args.maxClipDurationSec !== undefined && args.maxClipDurationSec < args.minClipDurationSec) {
         throw ClipDomainError.invalidJson('maxClipDurationSec must be at least minClipDurationSec.')

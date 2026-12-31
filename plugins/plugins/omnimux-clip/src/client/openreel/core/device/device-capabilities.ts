@@ -411,7 +411,7 @@ export function formatDeviceSummary(profile: DeviceProfile, t = formatMessage): 
 
   parts.push(t("{0} cores", [profile.cpu.cores]));
 
-  return parts.join(" · ");
+  return parts.join(" ");
 }
 
 export type WorkerKind = "decode";

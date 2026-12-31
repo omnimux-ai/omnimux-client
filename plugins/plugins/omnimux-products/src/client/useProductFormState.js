@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { emptyBrandStrategy, isDigitalProduct, normalizeBrandStrategy } from '../brand-strategy.js'
+import { assetRefKeyOf, isCoverEligibleMedia } from '../media-types.js'
 
 /* ------------------------------------------------------------------ 指纹常量 */
 
@@ -157,12 +158,15 @@ function safeStrategy(strategy) {
 }
 
 /**
- * 单条媒体的 canonical 片段：id 优先，路径与文件名兜底。
- * @param {{ id?: string, real_path?: string, original_name?: string } | null | undefined} row
+ * 单条媒体的 canonical 片段：id、来源、路径、关联索引与文件名。
+ * @param {Record<string, any> | null | undefined} row
  */
 function mediaPrintOf(row) {
   if (!row || typeof row !== 'object') return ''
-  return `${str(row.id)}|${str(row.real_path)}|${str(row.original_name)}`
+  const isRef = row.source === 'asset-ref' && row.asset_ref
+  const source = isRef ? 'asset-ref' : 'managed'
+  const refKey = isRef ? assetRefKeyOf(row.asset_ref) : ''
+  return `${str(row.id)}|${source}|${refKey}|${str(row.real_path)}|${str(row.original_name)}`
 }
 
 /**
@@ -358,9 +362,23 @@ export function mergeImportedMedia(current, incoming) {
   if (extra.length === 0) return list
   const ids = new Set(list.map((file) => file?.id).filter(Boolean))
   const paths = new Set(list.map((file) => file?.real_path).filter(Boolean))
+  const refKeys = new Set(
+    list
+      .filter((file) => file?.source === 'asset-ref' && file?.asset_ref)
+      .map((file) => assetRefKeyOf(file.asset_ref))
+      .filter(Boolean),
+  )
   const appended = []
   for (const file of extra) {
-    if (!file || !file.real_path) continue
+    if (!file || typeof file !== 'object') continue
+    if (file.source === 'asset-ref' && file.asset_ref) {
+      const refKey = assetRefKeyOf(file.asset_ref)
+      if (!refKey || refKeys.has(refKey)) continue
+      refKeys.add(refKey)
+      appended.push(file)
+      continue
+    }
+    if (!file.real_path) continue
     if (file.id && ids.has(file.id)) continue
     if (paths.has(file.real_path)) continue
     if (file.id) ids.add(file.id)
@@ -371,25 +389,63 @@ export function mergeImportedMedia(current, incoming) {
 }
 
 /**
+ * Decide whether a progressive auto-fill patch may write to a form field.
+ * Preserves any non-empty value the user typed or modified since the last patch.
+ *
+ * @param {unknown} currentValue
+ * @param {unknown} previousAutoFilledValue
+ * @returns {boolean}
+ */
+export function shouldApplyProgressiveField(currentValue, previousAutoFilledValue) {
+  const current = typeof currentValue === 'string' ? currentValue.trim() : ''
+  if (!current) return true
+  const previous = typeof previousAutoFilledValue === 'string' ? previousAutoFilledValue.trim() : ''
+  return current === previous
+}
+
+/**
  * Apply the media half of an import: merge, then take the cover only when it is
  * still free and actually reachable in the merged list.
  *
  * @param {{ media?: Array<object>, coverId?: string | null, setMedia?: Function, setCoverId?: Function }} mediaState
  * @param {Record<string, unknown> | null | undefined} data
+ * @param {{ current?: { media?: Array<object>, coverId?: string | null } } | null} [liveMediaRef]
  */
-function applyImportedMedia(mediaState, data) {
-  const incoming = importedMediaOf(data)
+function applyImportedMedia(mediaState, data, liveMediaRef = null, tracker = null) {
+  const rawIncoming = importedMediaOf(data)
+  if (rawIncoming.length === 0) return
+  const seenKeys = tracker?.seenMediaKeys instanceof Set ? tracker.seenMediaKeys : null
+  const incoming = seenKeys
+    ? rawIncoming.filter((file) => {
+        const key = file.id || file.real_path
+        return Boolean(key) && !seenKeys.has(key)
+      })
+    : rawIncoming
   if (incoming.length === 0) return
-  const merged = mergeImportedMedia(mediaState.media, incoming)
-  if (typeof mediaState.setMedia === 'function') mediaState.setMedia(merged)
+  if (seenKeys) {
+    for (const file of incoming) {
+      const key = file.id || file.real_path
+      if (key) seenKeys.add(key)
+    }
+  }
+  const baseMedia = Array.isArray(liveMediaRef?.current?.media) ? liveMediaRef.current.media : mediaState.media
+  const merged = mergeImportedMedia(baseMedia, incoming)
+  if (liveMediaRef?.current) liveMediaRef.current = { ...liveMediaRef.current, media: merged }
+  if (typeof mediaState.setMedia === 'function') {
+    mediaState.setMedia((current) => mergeImportedMedia(current, incoming))
+  }
+  if (tracker?.appliedCoverInSeq) return
   // 实物导入的商品图没有单独的封面字段：第一张入库图就是封面。数字导入带
   // `cover_media_id`（桌面首屏），优先用它。
   const wanted = importedCoverIdOf(data) ?? (incoming.find((file) => file.id)?.id ?? null)
   if (!wanted) return
   // "Take it if free": a cover the user picked by hand always wins.
-  if (mediaState.coverId) return
+  const currentCover = liveMediaRef?.current ? liveMediaRef.current.coverId : mediaState.coverId
+  if (currentCover) return
   // Reachability guard — same rule the library applies when it writes a cover.
   if (!merged.some((file) => file.id === wanted)) return
+  if (liveMediaRef?.current) liveMediaRef.current = { ...liveMediaRef.current, coverId: wanted }
+  if (tracker) tracker.appliedCoverInSeq = true
   if (typeof mediaState.setCoverId === 'function') mediaState.setCoverId(wanted)
 }
 
@@ -400,11 +456,25 @@ export function buildPayload(params) {
     kind,
     link,
     categories,
-    media: media.map((row) => ({
-      id: row.id,
-      real_path: row.real_path,
-      original_name: row.original_name,
-    })),
+    media: media.map((row) => {
+      if (row?.source === 'asset-ref' && row?.asset_ref) {
+        return {
+          ...(row.id ? { id: row.id } : {}),
+          source: 'asset-ref',
+          asset_ref: {
+            asset_id: row.asset_ref.asset_id,
+            ...(row.asset_ref.file_id ? { file_id: row.asset_ref.file_id } : {}),
+            ...(row.asset_ref.sub_path ? { sub_path: row.asset_ref.sub_path } : {}),
+          },
+          original_name: row.original_name,
+        }
+      }
+      return {
+        id: row.id,
+        real_path: row.real_path,
+        original_name: row.original_name,
+      }
+    }),
     cover_media_id: coverId,
   }
   if (physical) {
@@ -461,14 +531,39 @@ export function useMediaAndTags(initial, options = {}) {
       onStageError?.('')
       const staged = res.body.media.filter((item) => item && typeof item.real_path === 'string')
       setMedia((current) => mergeImportedMedia(current, staged))
-      if (staged[0]?.id) {
-        setCoverId((prev) => prev || staged[0].id)
+      const firstImage = staged.find((item) => isCoverEligibleMedia(item))
+      if (firstImage?.id) {
+        setCoverId((prev) => prev || firstImage.id)
       }
     } catch (err) {
       onStageError?.(err instanceof Error ? err.message : String(err))
     }
   }
+  const handleLinkAssets = (entries) => {
+    const incoming = Array.isArray(entries) ? entries.filter((entry) => entry && entry.asset_ref?.asset_id) : []
+    if (incoming.length === 0) return
+    const normalized = incoming.map((entry) => ({
+      source: 'asset-ref',
+      status: 'linked',
+      asset_ref: {
+        asset_id: entry.asset_ref.asset_id,
+        ...(entry.asset_ref.file_id ? { file_id: entry.asset_ref.file_id } : {}),
+        ...(entry.asset_ref.sub_path ? { sub_path: entry.asset_ref.sub_path } : {}),
+        ...(entry.asset_ref.resolved_file_id ? { resolved_file_id: entry.asset_ref.resolved_file_id } : {}),
+        ...(entry.asset_ref.asset_name ? { asset_name: entry.asset_ref.asset_name } : {}),
+        ...(entry.asset_ref.asset_type ? { asset_type: entry.asset_ref.asset_type } : {}),
+        ...(entry.asset_ref.asset_cite ? { asset_cite: entry.asset_ref.asset_cite } : {}),
+      },
+      original_name: entry.original_name || entry.asset_ref.asset_name || entry.asset_ref.asset_id,
+      kind: entry.kind || 'other',
+      is_dir: Boolean(entry.is_dir || entry.kind === 'directory'),
+      size: Number.isFinite(Number(entry.size)) ? Number(entry.size) : null,
+      ...(Number.isFinite(Number(entry.entries_count)) ? { entries_count: Number(entry.entries_count) } : {}),
+    }))
+    setMedia((current) => mergeImportedMedia(current, normalized))
+  }
   const handleSetCover = (file, index) => {
+    if (!isCoverEligibleMedia(file)) return
     setCoverId(file.id || null)
     if (file.id) return
     setMedia((current) => {
@@ -495,6 +590,7 @@ export function useMediaAndTags(initial, options = {}) {
     handleAddTag,
     handleRemoveTag,
     handleAddPaths,
+    handleLinkAssets,
     handleSetCover,
     handleRemoveMedia,
   }
@@ -582,7 +678,18 @@ export function useProductBaseFields(initial, pinnedKind) {
   }
 }
 
-export function bundleFormReturn(base, mediaState, strategyState, busy) {
+export function bundleFormReturn(base, mediaState, strategyState, busy, refs = {}) {
+  const liveFieldsRef = refs.liveFieldsRef ?? null
+  const liveMediaRef = refs.liveMediaRef ?? null
+  const progressiveTrackerRef = refs.progressiveTrackerRef ?? {
+    current: {
+      importSeq: null,
+      autoFilled: {},
+      userEditedStrategyInSeq: false,
+      seenMediaKeys: new Set(),
+      appliedCoverInSeq: false,
+    },
+  }
   const canSubmit = base.fields.name.trim() !== '' && !busy
   const payload = () => buildPayload({
     name: base.fields.name,
@@ -605,6 +712,18 @@ export function bundleFormReturn(base, mediaState, strategyState, busy) {
       strategyTouched: strategyState.strategyTouched,
     },
   })
+
+  const setterByField = {
+    name: base.setters?.setName,
+    selling: base.setters?.setSelling,
+    audience: base.setters?.setAudience,
+    brand: base.setters?.setBrand,
+    features: base.setters?.setFeatures,
+    price: base.setters?.setPrice,
+    sku: base.setters?.setSku,
+    promotion: base.setters?.setPromotion,
+    link: base.setters?.setLink,
+  }
 
   return {
     state: {
@@ -629,42 +748,72 @@ export function bundleFormReturn(base, mediaState, strategyState, busy) {
        * filled when the analysis answered, empty when it did not — is visible
        * on arrival.
        *
-       * Imported media append to the media list, and the first imported row
-       * becomes the cover only when the user has not picked one already:
-       * product images for a physical listing, the desktop first screen for a
-       * digital one.
+       * When `options.progressive` is true, tracks values written during the
+       * active `options.importSeq` so later patches never overwrite fields the
+       * user edited mid-stream.
+       *
+       * @param {Record<string, unknown>} data
+       * @param {{ progressive?: boolean, importSeq?: number, phase?: string }} [options]
        */
-      applyImportedData: (data) => {
+      applyImportedData: (data, options = undefined) => {
         const patch = importedPatchOf(data)
-        if (patch.name) base.setters.setName(patch.name)
-        if (patch.selling) base.setters.setSelling(patch.selling)
-        if (patch.audience) base.setters.setAudience(patch.audience)
-        if (patch.brand) base.setters.setBrand(patch.brand)
-        if (patch.features) base.setters.setFeatures(patch.features)
-        if (patch.price) base.setters.setPrice(patch.price)
-        if (patch.sku) base.setters.setSku(patch.sku)
-        if (patch.promotion) base.setters.setPromotion(patch.promotion)
-        if (patch.link) base.setters.setLink(patch.link)
+        const progressive = options?.progressive === true
+        const tracker = progressiveTrackerRef.current
+        const isFirstProgressivePatch = progressive && options?.importSeq !== tracker.importSeq
+        if (progressive && isFirstProgressivePatch) {
+          tracker.importSeq = options?.importSeq ?? null
+          tracker.autoFilled = {}
+          tracker.userEditedStrategyInSeq = false
+          tracker.seenMediaKeys = new Set()
+          tracker.appliedCoverInSeq = false
+        }
+
+        const currentFields = liveFieldsRef?.current ?? base.fields
+        const nextLiveFields = { ...currentFields }
+        for (const key of Object.keys(setterByField)) {
+          const nextValue = patch[key]
+          if (!nextValue) continue
+          const setter = setterByField[key]
+          if (typeof setter !== 'function') continue
+          if (progressive && !isFirstProgressivePatch) {
+            if (!shouldApplyProgressiveField(currentFields[key], tracker.autoFilled[key])) {
+              continue
+            }
+          }
+          setter(nextValue)
+          nextLiveFields[key] = nextValue
+          if (progressive) tracker.autoFilled[key] = nextValue
+        }
+        if (liveFieldsRef) liveFieldsRef.current = nextLiveFields
+
         if (patch.categories.length > 0) {
           mediaState.setCategories((current) => patch.categories.reduce(
             (list, tag) => appendCategoryTag(list, tag),
             current,
           ))
         }
-        applyImportedMedia(mediaState, data)
+        applyImportedMedia(mediaState, data, liveMediaRef, progressive ? tracker : null)
         const strategy = importedStrategyOf(data)
         if (importedKindOf(data) === 'digital' || strategy) {
           base.setters.setKind('digital')
           strategyState.setStrategyOpen(true)
           strategyState.setStrategyTouched(true)
         }
-        if (strategy) strategyState.setStrategy(strategy)
+        if (strategy && (!progressive || !tracker.userEditedStrategyInSeq)) {
+          strategyState.setStrategy(strategy)
+        }
       },
       openStrategy: strategyState.openStrategy,
-      patchStrategy: strategyState.patchStrategy,
+      patchStrategy: (mutator) => {
+        if (progressiveTrackerRef.current.importSeq !== null) {
+          progressiveTrackerRef.current.userEditedStrategyInSeq = true
+        }
+        return strategyState.patchStrategy(mutator)
+      },
       handleAddTag: mediaState.handleAddTag,
       handleRemoveTag: mediaState.handleRemoveTag,
       handleAddPaths: mediaState.handleAddPaths,
+      handleLinkAssets: mediaState.handleLinkAssets,
       handleSetCover: mediaState.handleSetCover,
       handleRemoveMedia: mediaState.handleRemoveMedia,
     },
@@ -690,6 +839,17 @@ export function useProductFormState(initial, busy, kind, options = {}) {
   const base = useProductBaseFields(initial, pinnedKind)
   const mediaState = useMediaAndTags(initial, options)
   const strategyState = useStrategyState(initial, pinnedKind)
+  const liveFieldsRef = useRef(base.fields)
+  liveFieldsRef.current = base.fields
+  const liveMediaRef = useRef({ media: mediaState.media, coverId: mediaState.coverId })
+  liveMediaRef.current = { media: mediaState.media, coverId: mediaState.coverId }
+  const progressiveTrackerRef = useRef({
+    importSeq: null,
+    autoFilled: {},
+    userEditedStrategyInSeq: false,
+    seenMediaKeys: new Set(),
+    appliedCoverInSeq: false,
+  })
 
   const baselineKey = `${String(initial?.id ?? 'new')}:${String(initial?.updated_at ?? '')}`
   const [baselinePrint, setBaselinePrint] = useState(
@@ -703,6 +863,26 @@ export function useProductFormState(initial, busy, kind, options = {}) {
    */
   const applySnapshot = useCallback((data) => {
     const snapshot = formSnapshotOf(data, pinnedKind)
+    progressiveTrackerRef.current = {
+      importSeq: null,
+      autoFilled: {},
+      userEditedStrategyInSeq: false,
+      seenMediaKeys: new Set(),
+      appliedCoverInSeq: false,
+    }
+    liveFieldsRef.current = {
+      name: snapshot.name,
+      kind: pinnedKind ?? snapshot.kind,
+      selling: snapshot.selling,
+      audience: snapshot.audience,
+      brand: snapshot.brand,
+      features: snapshot.features,
+      price: snapshot.price,
+      sku: snapshot.sku,
+      promotion: snapshot.promotion,
+      link: snapshot.link,
+    }
+    liveMediaRef.current = { media: snapshot.media, coverId: snapshot.coverId }
     base.resetBaseFields(snapshot)
     mediaState.setCategories(snapshot.categories)
     mediaState.setMedia(snapshot.media)
@@ -719,7 +899,11 @@ export function useProductFormState(initial, busy, kind, options = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed reset
   }, [baselineKey, applySnapshot])
 
-  const bundle = bundleFormReturn(base, mediaState, strategyState, busy)
+  const bundle = bundleFormReturn(base, mediaState, strategyState, busy, {
+    liveFieldsRef,
+    liveMediaRef,
+    progressiveTrackerRef,
+  })
   const currentFingerprint = computeProductFingerprint(bundle.state)
 
   return {

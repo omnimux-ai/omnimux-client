@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Button, DropdownSelect } from 'dsh-ui-kit'
 import { useHostLocale } from './useHostLocale.js'
 import OpenReelApp from './openreel/web/App.tsx'
@@ -7,6 +7,7 @@ import { resetOpenReelRouter } from './openreel/web/hooks/use-router.ts'
 import { ClipEditorActions, EditorOpening, EditorSyncNotice, useEditorInert, useEditorSeat } from './live/EditorSeat.jsx'
 import { injectClipStyles } from './styles.js'
 import { useClipUiMode } from './simple-mode/uiModeStore.js'
+import { useHostNonFullscreenSplit } from './useHostNonFullscreenSplit.js'
 import { ClipErrorBoundary } from './ClipStage.jsx'
 import './openreel/web/index.css'
 import './theme/dsw-map.css'
@@ -251,6 +252,17 @@ function StudioCreateForm({ t, runtime, sessionId, onCreated, onWelcome, onSelec
   )
 }
 
+const NOOP_OVERLAY_SUBSCRIBE = () => () => {}
+
+function useTabOverlayMetaRevision(tabId) {
+  const wb = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
+  const subscribe = typeof wb?.subscribeTabOverlay === 'function' ? wb.subscribeTabOverlay : NOOP_OVERLAY_SUBSCRIBE
+  const getSnapshot = () => (tabId && typeof wb?.getTabMetaRevision === 'function'
+    ? (wb.getTabMetaRevision(tabId) ?? 0)
+    : 0)
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
+
 export function OpenReelStudioTab({ t, scope, tab, sessionId: propSessionId, locale, runtime, visible = true }) {
   useHostLocale(locale)
   useEffect(() => {
@@ -260,17 +272,22 @@ export function OpenReelStudioTab({ t, scope, tab, sessionId: propSessionId, loc
   const root = useRef(null)
   const [showWelcome, setShowWelcome] = useState(false)
   const clip = tab?.meta?.clip
+  const overlayMetaRev = useTabOverlayMetaRevision(tab?.id)
   const matchesSession = Boolean(!clip?.sessionId || (sessionId && clip.sessionId === sessionId))
+  const fallbackRequestKey = clip?.projectId
+    ? (overlayMetaRev > 0 ? `${clip.projectId}#${overlayMetaRev}` : clip.projectId)
+    : undefined
   const view = useEditorSeat(runtime, {
     mode: 'standalone', root, sessionId, tabInstanceId: tab?.id,
     isVisible: () => visible && root.current?.isConnected && root.current.dataset.visible === 'true',
     studioRequest: clip?.mode === 'standalone' && matchesSession ? {
-      projectId: clip.projectId, key: clip.requestId ?? clip.projectId, mediaReturn: clip.mediaReturn,
+      projectId: clip.projectId, key: clip.requestId ?? fallbackRequestKey, mediaReturn: clip.mediaReturn,
     } : undefined,
   })
 
   const editorRootRef = useEditorInert(view.resolving)
   const { mode: uiMode } = useClipUiMode()
+  const nonFullscreenSplit = useHostNonFullscreenSplit()
   const editing = view.phase === 'editing'
   const welcome = view.phase === 'welcome'
   const active = visible && (editing || welcome && showWelcome)
@@ -286,6 +303,7 @@ export function OpenReelStudioTab({ t, scope, tab, sessionId: propSessionId, loc
   return (
     <div className="openreel-studio-root omnimux-clip-studio-entry" aria-hidden={!visible || undefined} ref={root}
       data-visible={visible ? 'true' : 'false'} data-clip-mode="standalone" data-clip-ui-mode={uiMode}
+      data-clip-non-fullscreen={nonFullscreenSplit ? 'true' : undefined}
       data-clip-editing={editing ? 'true' : 'false'} data-clip-project-id={view.projectId}
       data-clip-session-id={sessionId}>
       <div className="openreel-studio-hostbar">

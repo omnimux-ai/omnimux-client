@@ -509,3 +509,478 @@ test('assets_search browses cloud-only material/hook videos without query or loc
   assert.equal(brokenRes.cloud_total, 0)
   assert.ok(brokenRes.cloud_error && brokenRes.cloud_error.length > 0)
 })
+
+test('assets_search supplements cloud assets when local matches < limit, supports Chinese bilingual search, auto-facets on empty, and exposes assetLibrary.searchAssets', async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'assets-supplement-test-'))
+  const catalogDir = makeTempCatalog(tmp)
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  t.after(() => {
+    if (prevHome !== undefined) process.env.DSH_HOME = prevHome
+    else delete process.env.DSH_HOME
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const registered = new Map()
+  const provided = new Map()
+  apply({
+    tools: { register: (tool) => registered.set(tool.name, tool) },
+    provide: (name, api) => provided.set(name, api),
+    systemPrompt: { section() {} },
+  }, { catalogDir })
+
+  const createTool = registered.get('assets_create')
+  const searchTool = registered.get('assets_search')
+  const assetLibrary = provided.get('assetLibrary')
+  assert.equal(typeof assetLibrary?.searchAssets, 'function')
+
+  // Seed 1 local asset matching 'cyberpunk'
+  await createTool.execute({
+    name: 'Local Cyberpunk Hero',
+    type: 'character',
+    description: 'local neon hero character',
+    tags: ['cyberpunk'],
+  })
+
+  // 1 local match < limit 10 must STILL supplement with bundled cloud assets
+  const supplemented = await searchTool.execute({ query: '赛博朋克', limit: 10 })
+  assert.equal(supplemented.assets.length, 1)
+  assert.ok(supplemented.cloud_assets?.length > 0, 'should supplement cloud assets when local < limit')
+  assert.ok(supplemented.cloud_total > 0)
+
+  // Seam returns equivalent structure
+  const viaSeam = await assetLibrary.searchAssets({ query: '赛博朋克', limit: 5 })
+  assert.equal(viaSeam.assets.length, 1)
+  assert.ok(viaSeam.cloud_assets?.length > 0)
+
+  // Explicit include_cloud: false skips cloud even when local matches < limit
+  const localOnly = await searchTool.execute({ query: '赛博朋克', limit: 10, include_cloud: false })
+  assert.equal(localOnly.assets.length, 1)
+  assert.equal(localOnly.cloud_assets, undefined)
+  assert.equal(localOnly.cloud_total, undefined)
+
+  // Zero-hit query auto-populates cloud_facets
+  const zeroHit = await searchTool.execute({ query: 'zzzz-no-such-asset-token-98765' })
+  assert.deepEqual(zeroHit.assets, [])
+  assert.equal(zeroHit.cloud_total, 0)
+  assert.ok(zeroHit.cloud_facets?.categories?.length > 0)
+})
+
+function collectNonLosslessJsonPaths(value, path = '$', seen = new Set(), issues = []) {
+  if (value === undefined) {
+    issues.push(`${path}: undefined`)
+    return issues
+  }
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return issues
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) issues.push(`${path}: ${String(value)}`)
+    else if (Object.is(value, -0)) issues.push(`${path}: -0`)
+    return issues
+  }
+  if (typeof value === 'bigint' || typeof value === 'function' || typeof value === 'symbol') {
+    issues.push(`${path}: ${typeof value}`)
+    return issues
+  }
+  if (typeof value !== 'object') {
+    issues.push(`${path}: unsupported`)
+    return issues
+  }
+  if (seen.has(value)) {
+    issues.push(`${path}: circular`)
+    return issues
+  }
+  seen.add(value)
+  if (Array.isArray(value)) {
+    let idx = 0
+    for (const item of value) {
+      collectNonLosslessJsonPaths(item, `${path}[${idx}]`, seen, issues)
+      idx += 1
+    }
+  } else {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) {
+      issues.push(`${path}: non-plain-object`)
+    }
+    for (const [key, val] of Object.entries(value)) {
+      if (val === undefined) {
+        issues.push(`${path}.${key}: undefined-property`)
+      } else {
+        collectNonLosslessJsonPaths(val, `${path}.${key}`, seen, issues)
+      }
+    }
+  }
+  seen.delete(value)
+  return issues
+}
+
+function assertLosslessJson(value, label) {
+  const issues = collectNonLosslessJsonPaths(value)
+  assert.deepEqual(issues, [], `${label} must be lossless JSON, found: ${issues.join(', ')}`)
+}
+
+test('assets_search returns lossless JSON when gateway snapshot items omit aliases and default_variant', async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'assets-lossless-gateway-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  t.after(() => {
+    if (prevHome !== undefined) process.env.DSH_HOME = prevHome
+    else delete process.env.DSH_HOME
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const origin = 'https://gateway.example'
+  const assetsDir = join(tmp, 'omnimux', 'assets')
+  mkdirSync(assetsDir, { recursive: true })
+  writeFileSync(
+    join(assetsDir, 'public-catalog.json'),
+    JSON.stringify({
+      origin,
+      etag: '"scene-v1"',
+      data: {
+        version: 'a'.repeat(64),
+        collections: [],
+        categories: [
+          {
+            id: 'scene',
+            zh: '场景',
+            en: 'Scene',
+            sub_categories: [{ id: 'city', zh: '城市街景', en: 'City' }],
+          },
+        ],
+        items: [
+          {
+            id: 'scene-no-optional',
+            revision: 'r1',
+            category: 'scene',
+            sub_category: 'city',
+            sub_categories: ['city'],
+            title_zh: '雨夜街景',
+            media_type: 'image',
+            media_url: 'https://cdn.example/scene/rainy-street.webp',
+            variants: [],
+            usages: ['preview', 'scene'],
+            surfaces: ['desktop'],
+          },
+        ],
+      },
+    }),
+  )
+
+  const registered = new Map()
+  apply({
+    tools: { register: (tool) => registered.set(tool.name, tool) },
+    systemPrompt: { section() {} },
+  }, { catalogGatewayUrl: origin })
+
+  const searchTool = registered.get('assets_search')
+  const res = await searchTool.execute({
+    include_cloud: true,
+    include_facets: true,
+    limit: 1,
+    query: '',
+    type: 'scene',
+  })
+
+  assertLosslessJson(res, 'assets_search gateway response')
+  assert.equal(res.cloud_assets.length, 1)
+  const firstItem = res.cloud_assets.at(0)
+  assert.equal(firstItem.id, 'scene-no-optional')
+  assert.equal(Object.hasOwn(firstItem, 'aliases'), false)
+  assert.equal(Object.hasOwn(firstItem, 'default_variant'), false)
+  assert.equal(res.cloud_total, 1)
+})
+
+test('all 8 omnimux-assets tools sanitize tool outputs to lossless JSON', async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'assets-lossless-all-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  const catalogDir = makeTempCatalog(tmp)
+  t.after(() => {
+    if (prevHome !== undefined) process.env.DSH_HOME = prevHome
+    else delete process.env.DSH_HOME
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const registered = new Map()
+  apply({
+    tools: { register: (tool) => registered.set(tool.name, tool) },
+    systemPrompt: { section() {} },
+  }, { catalogDir })
+
+  const sourceFile = join(tmp, 'sample.txt')
+  writeFileSync(sourceFile, 'synthetic lossless asset sample')
+
+  const createRes = await registered.get('assets_create').execute({
+    name: '无损校验',
+    type: 'scene',
+    description: '用于验证全量工具返回可无损序列化',
+    tags: ['test'],
+  })
+  assertLosslessJson(createRes, 'assets_create')
+  const assetId = createRes.asset.id
+
+  assertLosslessJson(await registered.get('assets_get').execute({ id: assetId }), 'assets_get')
+  assertLosslessJson(await registered.get('assets_list').execute({ scope: 'assets' }), 'assets_list assets')
+  assertLosslessJson(await registered.get('assets_list').execute({ scope: 'mappings' }), 'assets_list mappings')
+  assertLosslessJson(await registered.get('assets_list').execute({ scope: 'artifacts' }), 'assets_list artifacts')
+  assertLosslessJson(
+    await registered.get('assets_search').execute({ include_cloud: true, include_facets: true, limit: 2, query: '', type: 'scene' }),
+    'assets_search',
+  )
+  assertLosslessJson(
+    await registered.get('assets_update').execute({ id: assetId, description: '已更新描述' }),
+    'assets_update',
+  )
+  const uploadRes = await registered.get('assets_upload').execute({
+    path: sourceFile,
+    title: '上传样本',
+    agent: 'test-agent',
+  })
+  assertLosslessJson(uploadRes, 'assets_upload')
+  assertLosslessJson(
+    await registered.get('assets_create').execute({ artifact_id: uploadRes.artifact.id, type: 'knowledge' }),
+    'assets_create artifact promotion',
+  )
+  assertLosslessJson(
+    await registered.get('assets_delete').execute({ id: assetId, confirm: true }),
+    'assets_delete',
+  )
+
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const isPng = String(url).includes('.png')
+    return {
+      ok: true,
+      headers: { get: () => (isPng ? 'image/png' : 'audio/wav') },
+      arrayBuffer: async () => new TextEncoder().encode(isPng ? 'mock-png' : 'mock-wav').buffer,
+    }
+  }
+  try {
+    const saveRes = await registered.get('assets_cloud_save').execute({ id: 'character-fantasy-genrex-2908f54b4d8c' })
+    assertLosslessJson(saveRes, 'assets_cloud_save')
+    assert.equal(saveRes.ok, true)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+
+  const matrix = [
+    { aliases: undefined, default_variant: undefined },
+    { aliases: ['legacy-a'], default_variant: undefined },
+    { aliases: undefined, default_variant: 'main' },
+    { aliases: ['legacy-b'], default_variant: 'main' },
+  ]
+  for (const [idx, variant] of matrix.entries()) {
+    const caseDir = join(tmp, `matrix-${idx}`)
+    const caseAssetsDir = join(caseDir, 'omnimux', 'assets')
+    mkdirSync(caseAssetsDir, { recursive: true })
+    const item = {
+      id: `item-${idx}`,
+      revision: 'r1',
+      category: 'scene',
+      sub_category: 'city',
+      sub_categories: ['city'],
+      title_zh: `矩阵场景 ${idx}`,
+      media_type: 'image',
+      media_url: `https://cdn.example/scene/matrix-${idx}.webp`,
+      variants: variant.default_variant ? [{ key: variant.default_variant, url: `https://cdn.example/scene/matrix-${idx}.webp`, format: 'webp' }] : [],
+      usages: ['preview', 'scene'],
+      surfaces: ['desktop'],
+      ...(variant.aliases !== undefined ? { aliases: variant.aliases } : {}),
+      ...(variant.default_variant !== undefined ? { default_variant: variant.default_variant } : {}),
+    }
+    writeFileSync(join(caseAssetsDir, 'public-catalog.json'), JSON.stringify({
+      origin: 'https://gateway.example',
+      etag: `"m-${idx}"`,
+      data: {
+        version: 'b'.repeat(64),
+        collections: [],
+        categories: [{ id: 'scene', zh: '场景', en: 'Scene', sub_categories: [{ id: 'city', zh: '城市', en: 'City' }] }],
+        items: [item],
+      },
+    }))
+    process.env.DSH_HOME = caseDir
+    const caseTools = new Map()
+    apply({
+      tools: { register: (tool) => caseTools.set(tool.name, tool) },
+      systemPrompt: { section() {} },
+    }, { catalogGatewayUrl: 'https://gateway.example' })
+    const searchRes = await caseTools.get('assets_search').execute({ include_cloud: true, type: 'scene', query: '' })
+    assertLosslessJson(searchRes, `assets_search matrix-${idx}`)
+    const first = searchRes.cloud_assets.at(0)
+    assert.equal(Object.hasOwn(first, 'aliases'), variant.aliases !== undefined, `matrix-${idx} aliases own-property`)
+    assert.equal(Object.hasOwn(first, 'default_variant'), variant.default_variant !== undefined, `matrix-${idx} default_variant own-property`)
+  }
+})
+
+test('assets_manage_categories supports list/create/rename/delete with confirm guard and new category search/create', async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'omnimux-assets-tool-cats-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const registered = new Map()
+  apply({
+    tools: { register: (tool) => registered.set(tool.name, tool) },
+    systemPrompt: { section() {} },
+  })
+  const manage = registered.get('assets_manage_categories')
+  assert.ok(manage, 'assets_manage_categories must be registered')
+
+  const list0 = await manage.execute({ action: 'list' })
+  assert.equal(list0.categories.some((c) => c.id === 'costume' && c.zh === '服饰'), true)
+  assert.equal(list0.categories.some((c) => c.id === 'knowledge' && c.zh === '提示词'), true)
+
+  const created = await manage.execute({ action: 'create', name: '客户组' })
+  assert.equal(created.ok, true)
+  const catId = created.category.id
+
+  const costumeAsset = await registered.get('assets_create').execute({ name: '风衣造型', type: 'costume' })
+  assert.equal(costumeAsset.asset.type, 'costume')
+  assert.equal(costumeAsset.asset.cite, '@服饰/风衣造型')
+
+  const customAsset = await registered.get('assets_create').execute({ name: 'Logo规范', type: catId })
+  assert.equal(customAsset.asset.type, catId)
+  assert.equal(customAsset.asset.cite, '@客户组/Logo规范')
+
+  const foundCostume = await registered.get('assets_search').execute({ type: 'costume', query: '风衣', include_cloud: false })
+  assert.equal(foundCostume.assets.length, 1)
+
+  const foundCustom = await registered.get('assets_search').execute({ type: catId, query: 'Logo', include_cloud: false })
+  assert.equal(foundCustom.assets.length, 1)
+
+  const renamed = await manage.execute({ action: 'rename', id: catId, name: 'VIP客户' })
+  assert.equal(renamed.ok, true)
+  assert.equal(renamed.category.name, 'VIP客户')
+
+  await assert.rejects(
+    () => manage.execute({ action: 'delete', id: catId }),
+    (err) => err?.code === 'confirmation-required',
+  )
+
+  const deleted = await manage.execute({ action: 'delete', id: catId, confirm: true })
+  assert.equal(deleted.ok, true)
+  assert.equal(deleted.reassignedCount, 1)
+
+  const fetched = await registered.get('assets_get').execute({ id: customAsset.asset.id })
+  assert.equal(fetched.asset.type, 'custom')
+  assert.equal(fetched.asset.cite, '@未分类/Logo规范')
+
+  const missingCatSearch = await registered.get('assets_search').execute({ type: 'cat_deleted01', include_cloud: false })
+  assert.deepEqual(missingCatSearch.assets, [])
+
+  const offlineDir = join(tmp, 'offline-vehicle')
+  const offlineAssetsDir = join(offlineDir, 'omnimux', 'assets')
+  mkdirSync(offlineAssetsDir, { recursive: true })
+  writeFileSync(join(offlineAssetsDir, 'library.json'), JSON.stringify({
+    schema: 2,
+    revision: 1,
+    migrated_mappings: true,
+    custom_categories: [],
+    assets: [{
+      id: 'ast_veh01',
+      name: '赛博摩托',
+      handle: '赛博摩托',
+      type: 'vehicle',
+      description: '离线动态云端分类回归',
+      tags: [],
+      files: [],
+      cover_file_id: null,
+      source: 'cloud:veh-1',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    }],
+  }))
+  process.env.DSH_HOME = offlineDir
+  const offlineTools = new Map()
+  apply({
+    tools: { register: (tool) => offlineTools.set(tool.name, tool) },
+    systemPrompt: { section() {} },
+  })
+  const offlineVehicle = await offlineTools.get('assets_search').execute({ type: 'vehicle', include_cloud: false })
+  assert.deepEqual(offlineVehicle.assets.map((a) => a.id), ['ast_veh01'])
+})
+
+test('assets_quick_prompts supports full CRUD, import/export, lossless JSON, and confirm guards', async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'omnimux-assets-tool-qp-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const registered = new Map()
+  apply({
+    tools: { register: (tool) => registered.set(tool.name, tool) },
+    systemPrompt: { section() {} },
+  })
+  const qp = registered.get('assets_quick_prompts')
+  assert.ok(qp, 'assets_quick_prompts must be registered')
+
+  const list0 = await qp.execute({ action: 'list' })
+  assertLosslessJson(list0, 'assets_quick_prompts list')
+  assert.equal(list0.total, 4)
+  assert.equal(typeof list0.items[0].preview, 'string')
+  assert.equal('content' in list0.items[0], false, 'list defaults to compact summaries')
+
+  const created = await qp.execute({
+    action: 'upsert',
+    title: '工具创建项',
+    group: '研发',
+    pinned: true,
+    content: '检查 access_token 和 sk-test123 的脱敏逻辑。',
+  })
+  assertLosslessJson(created, 'assets_quick_prompts upsert')
+  const id = created.item.id
+
+  const fetched = await qp.execute({ action: 'get', id })
+  assertLosslessJson(fetched, 'assets_quick_prompts get')
+  assert.equal(fetched.item.content, '检查 access_token 和 sk-test123 的脱敏逻辑。')
+
+  const toggled = await qp.execute({ action: 'toggle_pin', id, pinned: false })
+  assert.equal(toggled.item.pinned, false)
+
+  const moved = await qp.execute({ action: 'move', id, direction: 'up' })
+  assert.equal(moved.ok, true)
+
+  const uiRes = await qp.execute({ action: 'set_ui', collapsed: true })
+  assert.equal(uiRes.ui.collapsed, true)
+
+  const exported = await qp.execute({ action: 'export' })
+  assertLosslessJson(exported, 'assets_quick_prompts export')
+  assert.equal(exported.items.length, 5)
+
+  await assert.rejects(
+    () => qp.execute({ action: 'delete', id }),
+    (err) => err?.code === 'confirmation-required',
+  )
+  await assert.rejects(
+    () => qp.execute({ action: 'import', mode: 'replace', data: [] }),
+    (err) => err?.code === 'confirmation-required',
+  )
+
+  const merged = await qp.execute({
+    action: 'import',
+    mode: 'merge',
+    data: [{ id: 'tool-imp-1', title: '合并项', group: '写作', pinned: false, content: '润色文字。' }],
+  })
+  assert.equal(merged.imported, 1)
+  assert.equal(merged.total, 6)
+
+  const deleted = await qp.execute({ action: 'delete', id, confirm: true })
+  assert.equal(deleted.deleted, true)
+  assert.equal(deleted.total, 5)
+
+  const replaced = await qp.execute({
+    action: 'import',
+    mode: 'replace',
+    confirm: true,
+    data: [{ id: 'only-one', title: '唯一项', group: '通用', pinned: true, content: '保留内容。' }],
+  })
+  assert.equal(replaced.total, 1)
+})

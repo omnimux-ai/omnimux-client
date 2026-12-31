@@ -1,5 +1,7 @@
 import React, { useRef, useState } from 'react';
+import { formatCompactVideoDuration } from '@omnimux/client-shared/model-contracts';
 import { MAX_INLINE_IMAGE_BYTES, acceptForSlot, inferMimeType, orderAfterRemoval, rejectionOf, resolveDesktopFilePath } from './media-slot.js';
+import { getSafePreviewMediaUrl } from './fullscreen-utils.js';
 
 /**
  * 一套素材卡槽。图片、视频、音频共用这一个组件，只换图标和能接收的文件。
@@ -50,6 +52,10 @@ function pileShift(index, count) {
   return '6px';
 }
 
+function videoDurationKey(item) {
+  return `${item?.id ?? ''}\0${item?.url ?? ''}`;
+}
+
 export function readDuration(file) {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
@@ -80,10 +86,13 @@ export function MediaSlotGroup({
   onReject,
   disabled = false,
   onOpenReferencePicker,
+  onPreviewItem,
   lockReason = '',
   framePair = null,
+  onVideoDurationResolved,
 }) {
   const [open, setOpen] = useState(false);
+  const [measuredDurations, setMeasuredDurations] = useState({});
   const inputRef = useRef(null);
   const count = items.length;
   const piled = count >= PILE_AT;
@@ -109,7 +118,8 @@ export function MediaSlotGroup({
         onReject?.(`最多添加 ${room} 个`);
         break;
       }
-      const duration = slot.durationMax != null && (slot.type === 'video' || slot.type === 'audio')
+      const shouldProbeDuration = slot.type === 'video' || (slot.durationMax != null && slot.type === 'audio');
+      const duration = shouldProbeDuration
         ? await readDuration(file)
         : null;
       if (slot.durationMax != null && !Number.isFinite(duration)) {
@@ -164,25 +174,75 @@ export function MediaSlotGroup({
           const shown = expanded || index >= count - PILE_AT;
           const shift = expanded ? `${index * STEP}px` : pileShift(index, count);
           const badgeText = item.markBadge || item.badge || null;
+          const canPreview = typeof onPreviewItem === 'function'
+            && Boolean(getSafePreviewMediaUrl(item?.url));
+          const fallbackKindLabel = slot.type === 'video' ? '视频' : slot.type === 'audio' ? '音频' : '图片';
+          const previewTitle = item.name || item.title || fallbackKindLabel;
+          const previewLabel = `预览 ${previewTitle}`;
+          const activateCard = () => {
+            if (!canPreview) return;
+            if (piled && !expanded) {
+              setOpen(true);
+              return;
+            }
+            onPreviewItem(item, slot, index);
+          };
           return (
             <div
               key={item.id}
               className={`omx-slot-card is-depth-${Math.min(count - 1 - index, 2)}${shown ? '' : ' is-hidden'}`}
               style={{ '--slot-shift': shift, '--slot-z': index + 1 }}
             >
-              {/* 支持已填入卡片角标渲染（标记 N / 首帧 / 尾帧） */}
-              {badgeText ? (
-                <span className="omx-slot-badge-mark">{badgeText}</span>
-              ) : null}
+              <span
+                className={`omx-slot-card-media${canPreview ? ' is-previewable' : ''}`}
+                role={canPreview ? 'button' : undefined}
+                tabIndex={canPreview ? (shown ? 0 : -1) : undefined}
+                aria-label={canPreview ? previewLabel : undefined}
+                title={canPreview ? previewTitle : undefined}
+                onClick={canPreview ? () => activateCard() : undefined}
+                onKeyDown={canPreview ? (event) => {
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    activateCard();
+                  }
+                } : undefined}
+              >
+                {/* 支持已填入卡片角标渲染（标记 N / 首帧 / 尾帧） */}
+                {badgeText ? (
+                  <span className="omx-slot-badge-mark">{badgeText}</span>
+                ) : null}
 
-              {slot.type === 'audio' ? (
-                <span className="omx-slot-audio">{ICONS.audio}</span>
-              ) : slot.type === 'video' ? (
-                <video src={item.url} muted playsInline preload="metadata" />
-              ) : (
-                <img src={item.url} alt="" />
-              )}
-              <button // exempt-ui01: 卡槽内的移除是 18px 叠层按钮，套不进 32px 的通用按钮
+                {slot.type === 'audio' ? (
+                  <span className="omx-slot-audio">{ICONS.audio}</span>
+                ) : slot.type === 'video' ? (
+                  <>
+                    <video
+                      src={item.url}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      onLoadedMetadata={(event) => {
+                        const rawDur = event.currentTarget?.duration;
+                        if (!Number.isFinite(rawDur) || rawDur <= 0) return;
+                        if (item.durationSec === undefined || item.durationSec === null) {
+                          const key = videoDurationKey(item);
+                          setMeasuredDurations((prev) => (prev[key] === rawDur ? prev : { ...prev, [key]: rawDur }));
+                          onVideoDurationResolved?.(item.id, rawDur, item.url);
+                        }
+                      }}
+                    />
+                    {(() => {
+                      const resolved = item.durationSec ?? item.duration ?? item.metadata?.durationSec ?? item.metadata?.duration ?? measuredDurations[videoDurationKey(item)];
+                      const durationLabel = formatCompactVideoDuration(resolved);
+                      return durationLabel ? <span className="omx-slot-duration">{durationLabel}</span> : null;
+                    })()}
+                  </>
+                ) : (
+                  <img src={item.url} alt="" />
+                )}
+              </span>
+              <button // exempt-ui01: 卡槽内的移除是 16px 叠层按钮，套不进 32px 的通用按钮
                 type="button"
                 className="omx-slot-remove"
                 aria-label="移除"
@@ -191,8 +251,8 @@ export function MediaSlotGroup({
                   removeAt(index);
                 }}
               >
-                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                  <path d="M2 2l6 6M8 2 2 8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                <svg width="8" height="8" viewBox="0 0 10 10" aria-hidden="true">
+                  <path d="M2 2l6 6M8 2 2 8" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" />
                 </svg>
               </button>
             </div>

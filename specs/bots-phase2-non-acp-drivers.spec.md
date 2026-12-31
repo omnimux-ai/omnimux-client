@@ -79,7 +79,7 @@
 ### 用例 3：取消后清理滞留等待器与尾部事件不污染下一轮对话
 
 - 输入范围：Pi、Muse 与 ZCode 在取消响应阶段先发出一条尾部文本增量再发出取消终态事件，紧接着在同一会话发起正常对话回合与 `compact()`。
-- 性质：`EventQueue.nextWithSignal` 取消时移除等待器，驱动抑制本地取消期间的尾部增量与 `ABORTED` 终态，取消后立即发起的新回合返回干净回复且 `compact()` 成功。
+- 性质：`adapter.js` 的 `raceNextWithAbort` 在取消时从 `queue.waiters` 移除等待器并在 `cancel()` 后清空 `queue.events`，保持 `src/vendor/local-agents/jsonrpc.js` 零改动；驱动抑制本地取消期间的尾部增量与 `ABORTED` 终态，取消后立即发起的新回合返回干净回复且 `compact()` 成功。
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/local-agents/phase2-drivers.test.js`
 - 撤回后失败：在修复前运行该用例，Pi、Muse、ZCode 取消后的下一回合均被缓冲的 `ABORTED` 污染，断言报错 `AssertionError: 'error' !== 'stop'`。
-- 恢复后通过：为 `EventQueue` 增加可取消等待与清空能力，并在 `adapter.js` 与 `pi.js`、`muse.js`、`zcode.js` 同步取消确认与旧回合屏蔽后，三家驱动取消后紧跟的回合与压缩断言全部通过。
+- 恢复后通过：在 `adapter.js`（`raceNextWithAbort` 与 `queue.events.length = 0`）以及 `pi.js`、`muse.js`、`zcode.js` 同步取消确认与旧回合屏蔽后，三家驱动取消后紧跟的回合与压缩断言全部通过。

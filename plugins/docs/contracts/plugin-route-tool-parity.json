@@ -1,0 +1,526 @@
+{
+  "version": 1,
+  "description": "Plugin HTTP write/action route to Agent Tool or explicit UI-Only parity registry. Enforced by plugins/scripts/verify-plugin-agent-tools.mjs (Dimension B). New legacy-ratchet entries are rejected in diff mode.",
+  "plugins": {
+    "omnimux": {
+      "POST /omnimux/accounts": {
+        "kind": "tool",
+        "tools": [
+          "omnimux_accounts_connect"
+        ]
+      },
+      "POST /omnimux/analytics/sync": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /omnimux/analytics/sync-external-posts": {
+        "kind": "tool",
+        "tools": [
+          "omnimux_analytics_sync_external"
+        ]
+      },
+      "POST /omnimux/apps/refresh": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /omnimux/auth/desktop-embed-ticket": {
+        "kind": "ui-only",
+        "reason": "桌面壳内嵌页面换取一次性本地鉴权票据，不暴露给对话工具"
+      },
+      "POST /omnimux/auth/login": {
+        "kind": "ui-only",
+        "reason": "人工账号登录授权流程，禁止由智能体代替触发"
+      },
+      "POST /omnimux/auth/logout": {
+        "kind": "ui-only",
+        "reason": "人工退出登录会话操作，仅由用户界面触发"
+      },
+      "POST /omnimux/auth/model-key": {
+        "kind": "ui-only",
+        "reason": "用户界面切换选中已存在的官方账号模型密钥，不暴露给智能体工具"
+      },
+      "POST /omnimux/auth/poll": {
+        "kind": "ui-only",
+        "reason": "登录授权期间的前端轮询状态接口，不暴露给智能体工具"
+      },
+      "POST /omnimux/inspiration": {
+        "kind": "tool",
+        "tools": [
+          "omnimux_inspiration_create"
+        ]
+      },
+      "POST /omnimux/plugins": {
+        "kind": "legacy-ratchet",
+        "reason": "与 omnimux-market 的 plugin_install 分属独立实现与参数契约，待统一收敛或补齐中枢侧工具契约"
+      }
+    },
+    "omnimux-assets": {
+      "POST /omnimux/assets/categories": {
+        "kind": "tool",
+        "tools": [
+          "assets_manage_categories"
+        ]
+      },
+      "POST /omnimux/assets/cloud/save": {
+        "kind": "tool",
+        "tools": [
+          "assets_cloud_save"
+        ]
+      },
+      "POST /omnimux/assets/cloud/share-local": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /omnimux/assets/library": {
+        "kind": "tool",
+        "tools": [
+          "assets_create"
+        ]
+      },
+      "POST /omnimux/assets/library/delete": {
+        "kind": "tool",
+        "tools": [
+          "assets_delete"
+        ]
+      },
+      "POST /omnimux/assets/library/reveal": {
+        "kind": "ui-only",
+        "reason": "在操作系统文件管理器中定位显示本地文件，纯桌面交互"
+      },
+      "POST /omnimux/assets/library/text": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /omnimux/assets/library/text/versions": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /omnimux/assets/library/text/versions/delete": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /omnimux/assets/library/text/versions/revert": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /omnimux/assets/library/update": {
+        "kind": "tool",
+        "tools": [
+          "assets_update"
+        ]
+      },
+      "POST /omnimux/assets/mappings": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /omnimux/assets/mappings/delete": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /omnimux/assets/mappings/rename": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /omnimux/assets/mappings/rescan": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /omnimux/assets/quick-prompts": {
+        "kind": "tool",
+        "tools": [
+          "assets_quick_prompts"
+        ]
+      },
+      "POST /omnimux/assets/pick": {
+        "kind": "ui-only",
+        "reason": "调用原生系统文件或文件夹选择弹窗，仅服务桌面交互"
+      }
+    },
+    "omnimux-clip": {
+      "POST /exports/reserve": {
+        "kind": "tool",
+        "tools": [
+          "clip_export"
+        ]
+      },
+      "POST /media/contact-sheet": {
+        "kind": "tool",
+        "tools": [
+          "clip_look_media"
+        ]
+      },
+      "POST /media/index": {
+        "kind": "tool",
+        "tools": [
+          "clip_analyze"
+        ]
+      },
+      "POST /media/notes/resolve": {
+        "kind": "tool",
+        "tools": [
+          "clip_note_media"
+        ]
+      },
+      "POST /media/proxy": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /motion-clips/render": {
+        "kind": "tool",
+        "tools": [
+          "clip_motion_clip"
+        ]
+      }
+    },
+    "omnimux-influencer": {
+      "POST /omnimux/influencer/assets/sync-cloud": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /omnimux/influencer/chat-handoff": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      }
+    },
+    "omnimux-products": {
+      "DELETE kind:item": {
+        "kind": "tool",
+        "tools": [
+          "products_delete"
+        ]
+      },
+      "POST kind:collection": {
+        "kind": "tool",
+        "tools": [
+          "products_create"
+        ]
+      },
+      "POST kind:import-from-link": {
+        "kind": "tool",
+        "tools": [
+          "products_import_from_link"
+        ]
+      },
+      "POST kind:import-jobs": {
+        "kind": "tool",
+        "tools": [
+          "products_import_from_link"
+        ]
+      },
+      "POST kind:media-stage": {
+        "kind": "ui-only",
+        "reason": "浏览器拖拽或选择本地文件后的保存前草稿暂存与缩略图预览登记"
+      },
+      "POST kind:pick": {
+        "kind": "ui-only",
+        "reason": "调用原生系统文件或文件夹选择弹窗，仅服务桌面交互"
+      },
+      "POST kind:retry-import": {
+        "kind": "tool",
+        "tools": [
+          "products_import_from_link"
+        ]
+      },
+      "PUT kind:item": {
+        "kind": "tool",
+        "tools": [
+          "products_update"
+        ]
+      }
+    },
+    "omnimux-social": {
+      "POST /accounts": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /accounts/batch": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /accounts/consistency": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /accounts/login/start": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /analytics/compare": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /analytics/sync": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /automation/plans/conflicts": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /blocklists": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /data/collect-post": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /data/collect-profile": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /devices": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /devices/batch": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /devices/probe": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /extensions": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /farms": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /notifications/config": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /notifications/test": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /profiles": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /profiles/batch": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /profiles/manage": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /profiles/preview": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /progress/clear": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /proxies": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /proxies/check": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /proxies/delete": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /proxies/import": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /proxies/parse": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /proxies/sniff": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /publish/emergency-pause": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /publish/media/stage": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /publish/media/upload": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /publish/now": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /publish/records": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /publish/records/clear": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /publish/resume-paused": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /publish/schedule": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /risk/align-locale": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /risk/clear-lock": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /risk/exit-ip-lock": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /risk/override": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /risk/preset": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /risk/probe": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /risk/stage": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /runtime": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /runtime/paths": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /runtime/sessions/release": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /team/login": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /team/signup": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /team/sync": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /team/unlock": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /warmup/clear": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /warmup/start": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /warmup/stop": {
+        "kind": "legacy-ratchet",
+        "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      }
+    },
+    "omnimux-tiktok-selection": {
+      "POST /assets/generate": {
+        "kind": "tool",
+        "tools": [
+          "tiktok_selection_generate_assets"
+        ]
+      },
+      "POST /discovery/detail": {
+        "kind": "tool",
+        "tools": [
+          "tiktok_selection_get_product_detail"
+        ]
+      },
+      "POST /discovery/import": {
+        "kind": "tool",
+        "tools": [
+          "tiktok_selection_import_snapshot"
+        ]
+      },
+      "POST /discovery/rank": {
+        "kind": "tool",
+        "tools": [
+          "tiktok_selection_query_rank"
+        ]
+      },
+      "POST /discovery/search": {
+        "kind": "tool",
+        "tools": [
+          "tiktok_selection_search_products"
+        ]
+      },
+      "POST /gate/dry-run": {
+        "kind": "tool",
+        "tools": [
+          "tiktok_selection_gate_dry_run"
+        ]
+      },
+      "POST /library/ingest": {
+        "kind": "tool",
+        "tools": [
+          "tiktok_selection_ingest_products"
+        ]
+      },
+      "POST /library/remove": {
+        "kind": "tool",
+        "tools": [
+          "tiktok_selection_remove_products"
+        ]
+      },
+      "POST /library/status": {
+        "kind": "tool",
+        "tools": [
+          "tiktok_selection_update_status"
+        ]
+      },
+      "POST /risk-words": {
+        "kind": "tool",
+        "tools": [
+          "tiktok_selection_manage_risk_words"
+        ]
+      },
+      "POST /schedules": {
+        "kind": "tool",
+        "tools": [
+          "tiktok_selection_manage_schedule"
+        ]
+      },
+      "POST /settings": {
+        "kind": "tool",
+        "tools": [
+          "tiktok_selection_manage_settings"
+        ]
+      },
+      "POST /tasks": {
+        "kind": "tool",
+        "tools": [
+          "tiktok_selection_create_task"
+        ]
+      }
+    }
+  }
+}

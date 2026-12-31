@@ -49,6 +49,7 @@ function makeLoaderEntries() {
   const includeParent = { tree: { ctx: { baseUrl: undefined, fiber: { entry: { id: 'include' } } } } }
   return [
     { id: 'include:omnimux', disabled: false, options: { id: 'omnimux', name: 'omnimux' }, parent: includeParent, fiber: { state: 2 } },
+    { id: 'include:omnimux-analytics', disabled: false, options: { id: 'omnimux-analytics', name: 'omnimux-analytics' }, parent: includeParent, fiber: { state: 2 } },
     { id: 'include:omnimux-workflow', disabled: false, options: { id: 'omnimux-workflow', name: 'omnimux-workflow' }, parent: includeParent, fiber: { state: 2 } },
   ]
 }
@@ -70,6 +71,7 @@ async function withManager(dependencies, run) {
             '@deepseek-ai/dsh-base',
             '@deepseek-ai/dsh-web-app',
             'omnimux',
+            'omnimux-analytics',
             'omnimux-workflow',
           ],
         },
@@ -137,7 +139,7 @@ test('dsh-desktop-next: dsh.protectedBundles stays aligned with plugin-tiers.jso
     // must guard core base plugin entries while keeping shipped business plugin rows addressable.
     const plugins = await manager.listPlugins()
     const pluginById = new Map(plugins.map(row => [row.entryId, row]))
-    for (const protectedEntryId of ['include:omnimux']) {
+    for (const protectedEntryId of ['include:omnimux', 'include:omnimux-analytics']) {
       const row = pluginById.get(protectedEntryId)
       assert.ok(row, `listPlugins() must include ${protectedEntryId}`)
       assert.equal(row.readOnlyReason, 'management-required', `${protectedEntryId} row must be Host-protected`)
@@ -251,7 +253,7 @@ test('dsh-desktop-next: Dev omnimux:sync profile dependencies keep core bundles 
     assert.equal(removeWorkflow.application, 'failed')
     assert.equal(removeWorkflow.error?.code, 'not-removable')
 
-    for (const protectedEntryId of ['include:omnimux']) {
+    for (const protectedEntryId of ['include:omnimux', 'include:omnimux-analytics']) {
       const disableRow = await manager.setPluginEnabled(protectedEntryId, false)
       assert.equal(disableRow.application, 'failed')
       assert.equal(disableRow.error?.code, 'management-required')

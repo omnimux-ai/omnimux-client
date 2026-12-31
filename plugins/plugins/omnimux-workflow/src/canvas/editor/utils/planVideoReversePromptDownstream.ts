@@ -12,6 +12,7 @@ import {
   type DownstreamGraphNode,
   type DownstreamNodePatch,
 } from './videoToolDownstreamPlanner.ts';
+import type { VideoReversePromptIdentityMode } from '../../../shared/videoTools/reversePromptContract.ts';
 
 export const VIDEO_REVERSE_PROMPT_ORIGIN = 'video_reverse_prompt';
 const REVERSE_PROMPT_SLOT_HEIGHT = 220;
@@ -24,6 +25,8 @@ export interface PlanVideoReversePromptProvisioningInput {
   label?: string;
   runningMessage?: string;
   sourceVideoPath?: string;
+  identityMode?: VideoReversePromptIdentityMode;
+  productOrPropSwap?: string;
   existingNodeId?: string;
   currentNodes: readonly DownstreamGraphNode[];
   currentEdges: readonly DownstreamEdge[];
@@ -62,6 +65,72 @@ export function buildReversePromptNodeLabel(
 
 function hasDrawableEdge(edges: readonly DownstreamEdge[], source: string, target: string): boolean {
   return edges.some((edge) => edge.source === source && edge.target === target);
+}
+
+export interface PlanVideoReversePromptDraftInput {
+  videoNodeId: string;
+  videoPosition: { x: number; y: number };
+  videoNodeWidth: number;
+  parentGroupId?: string;
+  label?: string;
+  sourceVideoPath?: string;
+  identityMode?: VideoReversePromptIdentityMode;
+  productOrPropSwap?: string;
+  currentNodes: readonly DownstreamGraphNode[];
+  createNodeId?: () => string;
+}
+
+/**
+ * 新建下游「提示词反推」待反推文本草稿节点（Paradigm A）。
+ * 节点创建时为 empty + idle，由挂载在 ConfigPanelShell 的 VideoReversePromptConfigPanel 调整参数并触发执行。
+ */
+export function planVideoReversePromptDraft(
+  input: PlanVideoReversePromptDraftInput,
+): VideoReversePromptProvisionPlan {
+  const nodeLabel = sanitizeVideoToolLabel(input.label) || '反推提示词';
+  const newNodeId =
+    input.createNodeId?.() ?? `node_vrev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const position = findNextDownstreamSlot({
+    sourceNodeId: input.videoNodeId,
+    sourcePosition: input.videoPosition,
+    sourceNodeWidth: input.videoNodeWidth,
+    parentGroupId: input.parentGroupId,
+    slotHeight: REVERSE_PROMPT_SLOT_HEIGHT,
+    currentNodes: input.currentNodes,
+  });
+
+  const newNode: DownstreamCreatedNode = {
+    id: newNodeId,
+    type: 'material',
+    position,
+    selected: true,
+    ...(input.parentGroupId ? { parentId: input.parentGroupId, extent: 'parent' as const } : {}),
+    data: {
+      label: nodeLabel,
+      materialType: 'text',
+      nodeKind: 'import',
+      tool: 'text-editor',
+      selectedTool: 'text-editor',
+      status: 'empty',
+      executionStatus: 'idle',
+      content: '',
+      origin: VIDEO_REVERSE_PROMPT_ORIGIN,
+      sourceVideoNodeId: input.videoNodeId,
+      ...(input.sourceVideoPath ? { sourceVideoPath: input.sourceVideoPath } : {}),
+      reversePromptIdentityMode: input.identityMode ?? 'character_lock',
+      ...(input.productOrPropSwap ? { reversePromptProductSwap: input.productOrPropSwap } : {}),
+      params: {},
+    },
+  };
+
+  const parentPatch = buildDerivedGroupPatch(input.currentNodes, input.parentGroupId, [newNode]);
+  return {
+    mode: 'create',
+    targetNodeId: newNodeId,
+    addNodes: [newNode],
+    addEdges: [buildLineageEdge(input.videoNodeId, newNodeId)],
+    nodePatches: parentPatch ? [parentPatch] : [],
+  };
 }
 
 export function planVideoReversePromptProvisioning(
@@ -109,6 +178,8 @@ export function planVideoReversePromptProvisioning(
               origin: VIDEO_REVERSE_PROMPT_ORIGIN,
               sourceVideoNodeId: input.videoNodeId,
               ...(input.sourceVideoPath ? { sourceVideoPath: input.sourceVideoPath } : {}),
+              ...(input.identityMode ? { reversePromptIdentityMode: input.identityMode } : {}),
+              ...(input.productOrPropSwap ? { reversePromptProductSwap: input.productOrPropSwap } : {}),
             },
           },
         ],
@@ -148,6 +219,8 @@ export function planVideoReversePromptProvisioning(
       origin: VIDEO_REVERSE_PROMPT_ORIGIN,
       sourceVideoNodeId: input.videoNodeId,
       ...(input.sourceVideoPath ? { sourceVideoPath: input.sourceVideoPath } : {}),
+      ...(input.identityMode ? { reversePromptIdentityMode: input.identityMode } : {}),
+      ...(input.productOrPropSwap ? { reversePromptProductSwap: input.productOrPropSwap } : {}),
       params: {},
     },
   };

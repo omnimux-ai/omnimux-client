@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { OmnimuxError } from '../errors/omnimux-error.js'
-import { READER_GROUP, resolveReaderBaseUrl } from './client.js'
+import { READER_GROUP, READER_UNAVAILABLE_MESSAGE, resolveReaderBaseUrl } from './client.js'
 import { clipPageContent, fetchPage, normalizePageUrl } from './fetch.js'
 
 describe('normalizePageUrl', () => {
@@ -251,7 +251,10 @@ describe('fetchPage', () => {
       (error) => error instanceof OmnimuxError
         && error.code === 'CHANNEL_UNAVAILABLE'
         && error.status === 503
-        && error.retryable === true,
+        && error.retryable === true
+        && error.message === READER_UNAVAILABLE_MESSAGE
+        && !error.message.includes('模型')
+        && !error.message.includes('换一个'),
     )
   })
 
@@ -269,6 +272,50 @@ describe('fetchPage', () => {
         && error.status === 503
         && error.message === 'upstream gateway timeout',
     )
+  })
+})
+
+describe('fetchPage timeout and abort', () => {
+  it('throws omnimux-aborted immediately when signal is pre-aborted without invoking fetcher', async () => {
+    let called = false
+    const controller = new AbortController()
+    controller.abort()
+    await assert.rejects(
+      () => fetchPage(
+        {
+          env: { OMNIMUX_API_KEY: 'sk-test' },
+          fetcher: async () => {
+            called = true
+            return new Response('should not run', { status: 200 })
+          },
+        },
+        { url: 'https://example.com' },
+        { signal: controller.signal },
+      ),
+      (error) => error instanceof OmnimuxError && error.code === 'omnimux-aborted',
+    )
+    assert.equal(called, false)
+  })
+
+  it('aborts hanging reader requests with retryable omnimux-timeout', async () => {
+    let sawSignal = null
+    await assert.rejects(
+      () => fetchPage(
+        {
+          env: { OMNIMUX_API_KEY: 'sk-test' },
+          fetcher: (_url, init) => new Promise((_resolve, reject) => {
+            sawSignal = init?.signal ?? null
+            init?.signal?.addEventListener?.('abort', () => {
+              reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }))
+            }, { once: true })
+          }),
+        },
+        { url: 'https://example.com' },
+        { timeoutMs: 40 },
+      ),
+      (error) => error instanceof OmnimuxError && error.code === 'omnimux-timeout' && error.retryable === true,
+    )
+    assert.equal(sawSignal?.aborted, true)
   })
 })
 

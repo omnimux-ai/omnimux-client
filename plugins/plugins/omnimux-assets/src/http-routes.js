@@ -9,15 +9,23 @@ import { createHash } from 'node:crypto'
 import { createImportSources } from './import-sources.js'
 import { spawn } from 'node:child_process'
 import { createReadStream, realpathSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { basename, join, resolve, sep } from 'node:path'
 import { statStatus, scanDir, scanFile } from './scanner.js'
 import { AssetsError } from './mappings.js'
 import { createArtifactPromoter } from './artifact-promotion.js'
 import { createTextVersionStore } from './text-versions.js'
+import { moveLocalAssetToTrash } from './trash.js'
 import {
+  THUMB_MIN_SOURCE_BYTES,
+  buildPreviewEtag,
+  createMediaThumbnailCache,
   hostRequestRejection,
   HttpBodyError,
+  isPreviewNotModified,
+  isThumbnailableImageMime,
   parseByteRange,
+  parseThumbWidth,
   readJsonBody as hostKitReadJsonBody,
   sendJson as hostKitSendJson,
 } from '../lib/host-kit.js'
@@ -58,6 +66,14 @@ const STATUS_BY_CODE = {
   'catalog-version-conflict': 409,
   'remote-fetch-failed': 502,
   'name-conflict': 409,
+  'category-name-invalid': 400,
+  'category-name-conflict': 409,
+  'category-not-found': 404,
+  'category-limit-reached': 400,
+  'confirmation-required': 400,
+  'prompt-invalid': 400,
+  'prompt-not-found': 404,
+  'prompt-limit-reached': 400,
   'file-conflict': 409,
   'type-invalid': 400,
   'name-invalid': 400,
@@ -170,14 +186,16 @@ function pipePreviewFile(res, absolutePath, range = undefined) {
 }
 
 /**
- * Read-only media stream with optional single-range (206) and HEAD support. Never writes user files.
+ * Read-only media stream with optional ETag/304, single-range (206), and HEAD support. Never writes user files.
  * @param {import('node:http').ServerResponse} res
  * @param {number} status
- * @param {{ absolutePath: string, mime: string, size?: number, cacheControl?: string }} stream
+ * @param {{ absolutePath: string, mime: string, size?: number, mtimeMs?: number, etag?: string, cacheControl?: string }} stream
  * @param {{ method?: string, headers?: Record<string, string | string[] | undefined> }} [req]
  */
 export function sendPreview(res, status, stream, req = undefined) {
   const baseMime = String(stream.mime || '').split(';')[0].trim().toLowerCase()
+  const etag = buildPreviewEtag(stream)
+  const cacheControl = stream.cacheControl || 'private, max-age=300'
   const baseHeaders = {
     'Content-Type': stream.mime,
     'X-Content-Type-Options': 'nosniff',
@@ -186,8 +204,29 @@ export function sendPreview(res, status, stream, req = undefined) {
       ? { 'Content-Security-Policy': "sandbox; default-src 'none'" }
       : baseMime === 'image/svg+xml'
         ? { 'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" } : {}),
-    'Cache-Control': stream.cacheControl || 'private, max-age=30',
+    'Cache-Control': cacheControl,
+    ...(etag ? { ETag: etag } : {}),
     ...(stream.headers ?? {}),
+  }
+  if (status === 200 && etag && isPreviewNotModified(req, etag)) {
+    res.writeHead(304, {
+      ETag: etag,
+      'Cache-Control': cacheControl,
+      'X-Content-Type-Options': 'nosniff',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+    })
+    res.end()
+    return
+  }
+  if (status === 304) {
+    res.writeHead(304, {
+      ...(etag ? { ETag: etag } : {}),
+      'Cache-Control': cacheControl,
+      'X-Content-Type-Options': 'nosniff',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+    })
+    res.end()
+    return
   }
   const size = Number.isFinite(stream.size) && stream.size >= 0 ? Number(stream.size) : null
   const isHead = String(req?.method || '').toUpperCase() === 'HEAD'
@@ -241,6 +280,27 @@ export function sendJson(res, status, body, headers = {}) {
     headers,
     secretGuard: serializedJsonContainsSecret,
   })
+}
+
+/**
+ * Send JSON without running the secret-prefix prose regex on user-authored
+ * prompt content (which legitimately references identifiers like `access_token`
+ * or `sk-`). Callers still pass through Host auth and loopback write guards.
+ * @param {import('node:http').ServerResponse} res
+ * @param {number} status
+ * @param {unknown} body
+ * @param {Record<string, string>} [headers]
+ */
+function sendRawJson(res, status, body, headers = {}) {
+  const payload = Buffer.from(JSON.stringify(body), 'utf8')
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': String(payload.length),
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+    ...headers,
+  })
+  res.end(payload)
 }
 
 /**
@@ -426,13 +486,58 @@ function isPickerCode(error) {
  * }} deps
  */
 export function createAssetsDispatcher(deps) {
-  const { mappings, artifacts, library, cloud, paths } = deps
+  const { mappings, artifacts, library, cloud, paths, quickPrompts } = deps
   const textVersions = deps.textVersions
     ?? ((paths || library?.paths?.dir) ? createTextVersionStore({ paths: paths ?? library.paths }) : null)
   const onAssetChanged = typeof deps.onAssetChanged === 'function' ? deps.onAssetChanged : null
   const sources = deps.importSources ?? createImportSources({ getService: deps.getService, paths: paths ?? library?.paths })
   const picker = deps.picker ?? nativePickerFromSeam(deps.getService)
   const promoter = deps.promoter ?? createArtifactPromoter({ artifacts, library, paths, onAssetChanged })
+  const thumbCacheRoot = paths?.dir ?? library?.paths?.dir ?? ''
+  const thumbCache = deps.thumbCache ?? (thumbCacheRoot
+    ? createMediaThumbnailCache({ cacheDir: join(thumbCacheRoot, '.thumb-cache') })
+    : null)
+
+  async function maybeThumbnailStream(stream, url, signal, thumbCacheControl, thumbEtag) {
+    if (signal?.aborted) return null
+    const width = parseThumbWidth(url.searchParams.get('w'))
+    if (width && thumbCache && isThumbnailableImageMime(stream.mime)) {
+      let size = Number.isFinite(stream.size) ? Number(stream.size) : NaN
+      let mtimeMs = Number.isFinite(stream.mtimeMs) ? Number(stream.mtimeMs) : NaN
+      if (!Number.isFinite(size) || !Number.isFinite(mtimeMs)) {
+        try {
+          const info = await stat(stream.absolutePath)
+          if (info.isFile()) {
+            size = Number(info.size) || 0
+            mtimeMs = Number(info.mtimeMs) || 0
+          }
+        } catch (err) {
+          console.warn('[omnimux-assets] thumbnail stat failed:', err instanceof Error ? err.message : String(err))
+        }
+      }
+      if (signal?.aborted) return null
+      const thumb = await thumbCache.getThumbnail({
+        sourcePath: stream.absolutePath,
+        mime: stream.mime,
+        size,
+        mtimeMs,
+        width,
+        signal,
+      })
+      if (signal?.aborted) return null
+      if (thumb) {
+        return {
+          absolutePath: thumb.absolutePath,
+          mime: thumb.mime,
+          size: thumb.size,
+          mtimeMs: thumb.mtimeMs,
+          etag: thumbEtag || thumb.etag,
+          ...(thumbCacheControl ? { cacheControl: thumbCacheControl } : {}),
+        }
+      }
+    }
+    return stream
+  }
 
   function assertCatalogVersion(version) {
     if (version && String(cloud.getManifest().version ?? '') !== version) {
@@ -610,6 +715,8 @@ export function createAssetsDispatcher(deps) {
         arev: currentA,
         unchanged: false,
         assets: library ? library.list() : [],
+        categories: library?.listCategories ? library.listCategories() : [],
+        custom_categories: library?.listCustomCategories ? library.listCustomCategories() : [],
         mappings: mappings.list(),
       },
     }
@@ -867,11 +974,142 @@ export function createAssetsDispatcher(deps) {
         return await cloudSaveRoute(req)
       }
 
+      // ---- quick prompts ------------------------------------------------
+      if (quickPrompts && method === 'GET' && path === '/omnimux/assets/quick-prompts') {
+        if (url.searchParams.get('format') === 'export') {
+          const exported = await quickPrompts.exportData()
+          return {
+            status: 200,
+            rawJson: exported,
+            headers: {
+              'Content-Disposition': 'attachment; filename="omnimux-quick-prompts.json"',
+            },
+          }
+        }
+        const data = await quickPrompts.load()
+        return { status: 200, rawJson: data }
+      }
+
+      if (quickPrompts && method === 'POST' && path === '/omnimux/assets/quick-prompts') {
+        const problem = jsonBodyProblem(req)
+        if (problem) return problem
+        const body = /** @type {Record<string, any>} */ (req.body)
+        const action = String(body.action ?? '').trim()
+        if (action === 'upsert') {
+          const res = await quickPrompts.upsertItem({
+            id: body.id,
+            title: body.title,
+            group: body.group,
+            pinned: body.pinned,
+            content: body.content,
+          })
+          return { status: 200, rawJson: { ok: true, ...res } }
+        }
+        if (action === 'delete') {
+          if (body.confirm !== true) {
+            throw new AssetsError('confirmation-required', 'deleting a quick prompt requires confirm=true')
+          }
+          const res = await quickPrompts.deleteItem(body.id)
+          return { status: 200, rawJson: { ok: true, ...res } }
+        }
+        if (action === 'toggle_pin') {
+          const res = await quickPrompts.togglePin(body.id, body.pinned)
+          return { status: 200, rawJson: { ok: true, ...res } }
+        }
+        if (action === 'move') {
+          const res = await quickPrompts.moveItem(body.id, body.direction)
+          return { status: 200, rawJson: { ok: true, ...res } }
+        }
+        if (action === 'set_ui') {
+          const res = await quickPrompts.setUiState({ collapsed: body.collapsed })
+          return { status: 200, rawJson: { ok: true, ...res } }
+        }
+        if (action === 'import') {
+          const mode = body.mode === 'replace' ? 'replace' : 'merge'
+          if (mode === 'replace' && body.confirm !== true) {
+            throw new AssetsError('confirmation-required', 'replace import requires confirm=true')
+          }
+          const res = await quickPrompts.importData(body.data, { mode })
+          return { status: 200, rawJson: res }
+        }
+        throw new AssetsError('invalid-json', 'action must be upsert, delete, toggle_pin, move, set_ui, or import')
+      }
+
       // ---- local library ------------------------------------------------
+      if (library && method === 'GET' && path === '/omnimux/assets/categories') {
+        return {
+          status: 200,
+          body: {
+            lrev: library.revision(),
+            categories: library.listCategories(),
+            custom_categories: library.listCustomCategories(),
+          },
+        }
+      }
+
+      if (library && method === 'POST' && path === '/omnimux/assets/categories') {
+        const problem = jsonBodyProblem(req)
+        if (problem) return problem
+        const body = /** @type {{ action?: string, id?: string, name?: string, confirm?: boolean }} */ (req.body)
+        const action = String(body.action ?? '').trim()
+        if (action === 'create') {
+          const category = library.addCustomCategory(body.name)
+          if (onAssetChanged) onAssetChanged('update', { id: category.id, type: category.id })
+          return {
+            status: 200,
+            body: {
+              category,
+              categories: library.listCategories(),
+              custom_categories: library.listCustomCategories(),
+              lrev: library.revision(),
+            },
+          }
+        }
+        if (action === 'rename') {
+          const category = library.renameCustomCategory(body.id, body.name)
+          if (onAssetChanged) onAssetChanged('update', { id: category.id, type: category.id })
+          return {
+            status: 200,
+            body: {
+              category,
+              categories: library.listCategories(),
+              custom_categories: library.listCustomCategories(),
+              lrev: library.revision(),
+            },
+          }
+        }
+        if (action === 'delete') {
+          if (body.confirm !== true) {
+            throw new AssetsError('confirmation-required', 'deleting a custom category requires confirm=true')
+          }
+          const deleted = library.removeCustomCategory(body.id)
+          if (onAssetChanged) onAssetChanged('update', { id: deleted.id, type: 'custom' })
+          return {
+            status: 200,
+            body: {
+              id: deleted.id,
+              reassignedCount: deleted.reassignedCount,
+              categories: library.listCategories(),
+              custom_categories: library.listCustomCategories(),
+              lrev: library.revision(),
+            },
+          }
+        }
+        throw new AssetsError('invalid-json', 'action must be create, rename, or delete')
+      }
+
       if (library && method === 'GET' && path === '/omnimux/assets/library') {
         const type = url.searchParams.get('type') || ''
         const query = url.searchParams.get('q') || ''
-        return { status: 200, body: { lrev: library.revision(), assets: library.list({ type, query }) } }
+        return {
+          status: 200,
+          body: {
+            lrev: library.revision(),
+            assets: library.list({ type, query }),
+            categories: library.listCategories ? library.listCategories() : [],
+            custom_categories: library.listCustomCategories ? library.listCustomCategories() : [],
+          },
+        }
       }
 
       if (library && method === 'GET' && path === '/omnimux/assets/library/detail') {
@@ -894,6 +1132,14 @@ export function createAssetsDispatcher(deps) {
         const fileId = url.searchParams.get('file') || ''
         const subPath = url.searchParams.get('path') || ''
         const preview = library.resolvePreview(id, fileId, subPath)
+        const width = parseThumbWidth(url.searchParams.get('w'))
+        if (width) {
+          const stream = await maybeThumbnailStream(preview, url, req.signal, 'private, max-age=86400')
+          if (stream === null || req.signal?.aborted) {
+            return { status: 499, aborted: true }
+          }
+          return { status: 200, stream }
+        }
         return { status: 200, stream: preview }
       }
 
@@ -1107,14 +1353,20 @@ export function createAssetsDispatcher(deps) {
         const body = /** @type {{ id?: string }} */ (req.body)
         const removedId = String(body.id ?? '')
         const existing = library.get?.(removedId)
-        library.remove(removedId)
-        promoter.notifyAssetDeleted(removedId)
+        const { raw, trashedId } = await moveLocalAssetToTrash({
+          assetTrash: deps.getService?.('assetTrash'),
+          library,
+          paths: paths ?? library?.paths,
+          id: removedId,
+        })
+        library.remove(raw.id)
+        promoter.notifyAssetDeleted(raw.id)
         if (existing && onAssetChanged) {
-          onAssetChanged('delete', { id: existing.id || removedId, type: existing.type || 'custom' })
+          onAssetChanged('delete', { id: existing.id || raw.id, type: existing.type || 'custom' })
         } else if (onAssetChanged) {
-          onAssetChanged('delete', { id: removedId, type: 'custom' })
+          onAssetChanged('delete', { id: raw.id, type: raw.type || 'custom' })
         }
-        return { status: 200, body: { lrev: library.revision() } }
+        return { status: 200, body: { lrev: library.revision(), trashedId } }
       }
 
       if (method === 'POST' && path === '/omnimux/assets/mappings') {
@@ -1232,14 +1484,54 @@ export function createAssetsDispatcher(deps) {
         const artifact = artifacts.get(id)
         if (!artifact) throw new AssetsError('artifact-not-found', 'artifact not found')
         const absPath = paths?.dir ? resolve(paths.dir, artifact.content_ref) : ''
-        return {
-          status: 200,
-          stream: {
-            absolutePath: absPath,
-            mime: artifact.mime,
-            size: artifact.size,
-          },
+        const width = parseThumbWidth(url.searchParams.get('w'))
+        const contentTag = createHash('sha256').update(String(artifact.content_ref)).digest('hex').slice(0, 24)
+        const origEtag = `"art-${contentTag}"`
+        const wantsThumb = Boolean(
+          width
+          && isThumbnailableImageMime(artifact.mime)
+          && !(Number.isFinite(artifact.size) && artifact.size <= THUMB_MIN_SOURCE_BYTES),
+        )
+        const baseStream = {
+          absolutePath: absPath,
+          mime: artifact.mime,
+          size: artifact.size,
+          etag: origEtag,
+          cacheControl: 'private, max-age=31536000, immutable',
         }
+        if (!wantsThumb) {
+          if (isPreviewNotModified(req, origEtag)) {
+            return { status: 304, stream: baseStream }
+          }
+          return { status: 200, stream: baseStream }
+        }
+        const thumbEtag = `"art-${contentTag}-w${width}"`
+        if (isPreviewNotModified(req, thumbEtag)) {
+          return {
+            status: 304,
+            stream: {
+              ...baseStream,
+              etag: thumbEtag,
+              cacheControl: 'private, max-age=31536000, immutable',
+            },
+          }
+        }
+        const fallbackStream = {
+          ...baseStream,
+          etag: origEtag,
+          cacheControl: 'private, max-age=300',
+        }
+        const stream = await maybeThumbnailStream(
+          fallbackStream,
+          url,
+          req.signal,
+          'private, max-age=31536000, immutable',
+          thumbEtag,
+        )
+        if (stream === null || req.signal?.aborted) {
+          return { status: 499, aborted: true }
+        }
+        return { status: 200, stream }
       }
 
       return { status: 404, body: { error: 'not-found', message: 'unknown route' } }
@@ -1312,6 +1604,10 @@ export function registerAssetsRoutes(webServer, dispatcher, deps = {}) {
         const result = await (() => dispatcher.dispatch({
           method,
           url: reqUrl,
+          headers: {
+            ...(header(req, 'if-none-match') ? { 'if-none-match': header(req, 'if-none-match') } : {}),
+            ...(header(req, 'range') ? { range: header(req, 'range') } : {}),
+          },
           origin: header(req, 'origin'),
           referer: header(req, 'referer'),
           secFetchSite: header(req, 'sec-fetch-site'),
@@ -1330,7 +1626,8 @@ export function registerAssetsRoutes(webServer, dispatcher, deps = {}) {
           req.off?.('aborted', onAborted)
           res.off?.('close', onClose)
         }))()
-        if (result.aborted && (res.destroyed || res.writableEnded)) return
+        if (res.writableEnded || res.destroyed) return
+        if (result.aborted) return
         if (ndjsonStarted) {
           if (result.status >= 200 && result.status < 300) {
             writeNdjsonLine({ type: 'done', ...(result.body && typeof result.body === 'object' ? result.body : {}) })
@@ -1355,6 +1652,10 @@ export function registerAssetsRoutes(webServer, dispatcher, deps = {}) {
         }
         if (typeof result.text === 'string') {
           sendText(res, result.status, result.text, result.headers)
+          return
+        }
+        if (Object.hasOwn(result, 'rawJson')) {
+          sendRawJson(res, result.status, result.rawJson, result.headers)
           return
         }
         sendJson(res, result.status, result.body, result.headers)

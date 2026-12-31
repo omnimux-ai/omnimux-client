@@ -1,0 +1,67 @@
+{
+  "issue": 1657,
+  "feature": "product-link-import-perf",
+  "environment": {
+    "mode": "worktree-ego-browser-and-live-readonly-fetch",
+    "plugins": [
+      "omnimux",
+      "omnimux-products"
+    ],
+    "realBackend": "real registerProductsRoutes + createProductsDispatcher + importProductFromUrl + createDraftMediaRegistry + ProductFormPage + dsh-ui-kit",
+    "realModelRequest": false,
+    "realCloudReaderRequest": false,
+    "note": "Browser QA bundled ProductFormPage with dsh-ui-kit and a minimal Modal/Tooltip/Menu shim for host ui-primitives against an ephemeral localhost server wired to real NDJSON streaming routes and draft-media serving. Live read-only benchmark fetched https://shuangziyun.cn/ directly with a simulated 8000ms hanging hub.pageFetch stub."
+  },
+  "benchmarks": {
+    "targetUrl": "https://shuangziyun.cn/",
+    "simulatedHangingHubReaderMs": 8000,
+    "localFirstImportMs": 398,
+    "hubSignalAborted": true,
+    "hubAbortAtMs": 386,
+    "heuristicPatchAtMs": 397,
+    "concurrentImagesTested": 6,
+    "concurrentImagesDownloaded": 6,
+    "concurrentImagesBytes": 801412,
+    "concurrentImagesMs": 351,
+    "baselineSerialImagesMs": 1770
+  },
+  "checks": [
+    {
+      "name": "dark-midstream-progressive-fill",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "nameValue populated from heuristic patch while cancel button remained visible, statusText='正在整理基础信息…', overflowX=false (1440/1440), visually verified"
+    },
+    {
+      "name": "dark-done-media-before-done-and-edit-protection",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "manual mid-stream name edit survived completion; sellingPresent=true, audiencePresent=true, strategyPresent=true, stages=['正在整理基础信息…','基础信息已填充，正在补充品牌战略…'], mediaBeforeDone=true, imgCount=6, brokenImgCount=0, statusText='', overflowX=false (1440/1440), visually verified"
+    },
+    {
+      "name": "light-done-theme-check",
+      "viewport": "1440x900",
+      "theme": "light",
+      "pass": true,
+      "evidence": "theme=light, brokenImgCount=0, overflowX=false (1440/1440), visually verified"
+    },
+    {
+      "name": "narrow-390px-cancel-flow",
+      "viewport": "390x844",
+      "theme": "light",
+      "pass": true,
+      "evidence": "narrowLoading overflowX=false (390/390), clicking cancel removed cancel button and cleared statusText='', narrowCancelled overflowX=false (390/390), visually verified"
+    },
+    {
+      "name": "targeted-and-plugin-unit-suites",
+      "pass": true,
+      "evidence": "8 targeted unit test files passed 255/255; omnimux-products full suite passed cleanly after bundleFormReturn optional-chaining fix; omnimux E2E passed 124/124 and re-run of 2 contended suites (nav-rail, routing-boundary) passed 43/43"
+    }
+  ],
+  "notVerified": [
+    "Live cloud Jina Reader (omnimux_page_fetch) requests under real gateway credentials were not executed; timeout/abort propagation was verified via unit tests and a simulated hanging stub.",
+    "Live LLM API calls for products-digital-basics, products-physical-import, and products-brand-strategy under real keys were not executed; schema, reasoning effort ('minimal' vs 'inherit'), and streaming order were verified via deterministic seams."
+  ]
+}

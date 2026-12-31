@@ -6,7 +6,7 @@ import { describe, it } from 'node:test'
 import { apply } from './index.js'
 import { createLibraryStore } from './library.js'
 import { resolveAssetsPaths } from './paths.js'
-import { resolveAssetLocalVideo } from './resolve-local-video.js'
+import { resolveAssetLocalVideo, resolveAssetManagedMedia } from './resolve-local-video.js'
 
 async function setupAssetFixture() {
   const root = mkdtempSync(join(tmpdir(), 'omnimux-assets-resolve-'))
@@ -134,6 +134,39 @@ describe('resolveAssetLocalVideo', () => {
     } finally {
       if (prevHome === undefined) delete process.env.DSH_HOME
       else process.env.DSH_HOME = prevHome
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('resolves new category citations, custom category citations, and legacy aliases', async () => {
+    const { root, paths, library, srcDir } = await setupAssetFixture()
+    try {
+      const img = join(srcDir, 'look.png')
+      writeFileSync(img, Buffer.from('\x89PNG\r\n\x1a\nlook'))
+      const customCat = library.addCustomCategory('品牌组')
+      const promptAsset = await library.add({ name: '口播脚本', type: 'knowledge', files: [img] })
+      const styleAsset = await library.add({ name: '复古胶片', type: 'style', files: [img] })
+      const costumeAsset = await library.add({ name: '风衣造型', type: 'costume', files: [img] })
+      const customAsset = await library.add({ name: '主视觉', type: customCat.id, files: [img] })
+      const materialAsset = await library.add({ name: '粒子光斑', type: 'material', files: [img] })
+      const uncatAsset = await library.add({ name: '临时贴图', type: 'custom', files: [img] })
+
+      for (const [ref, expectedId] of [
+        ['@提示词/口播脚本', promptAsset.id],
+        ['@知识包/口播脚本', promptAsset.id],
+        ['@风格/复古胶片', styleAsset.id],
+        ['@风格包/复古胶片', styleAsset.id],
+        ['@服饰/风衣造型', costumeAsset.id],
+        ['@品牌组/主视觉', customAsset.id],
+        ['@素材/粒子光斑', materialAsset.id],
+        ['@未分类/临时贴图', uncatAsset.id],
+        ['@自定义/临时贴图', uncatAsset.id],
+      ]) {
+        const res = resolveAssetManagedMedia({ library, paths }, ref)
+        assert.equal(res.ok, true, ref)
+        assert.equal(res.libraryAssetId, expectedId, ref)
+      }
+    } finally {
       rmSync(root, { recursive: true, force: true })
     }
   })

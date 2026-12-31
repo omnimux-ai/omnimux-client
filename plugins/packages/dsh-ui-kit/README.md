@@ -113,6 +113,13 @@ import { Tabs } from 'dsh-ui-kit'
 | `onChange` | `(id: string) => void` | **必填** | 切换选中项回调 |
 | `variant` | `'underline' \| 'pill'` | `'underline'` | 风格变体（下划线或胶囊滑块） |
 | `size` | `'default' \| 'sm'` | `'default'` | 高度规格（`pill`: 32px / 28px；`underline`: 44px / 36px） |
+| `reorderable` | `boolean` | `false` | 开启后支持长按约 250ms 拖拽排序与 `Alt + ←/→` 键盘调序（默认关闭） |
+| `orderStorageKey` | `string` | `undefined` | 持久化排序的 `localStorage` 键名（配合 `dsh-ui-kit/tab-order` 的 `resolveInitialTabId` 在重开页面时默认落首位） |
+| `order` | `readonly string[]` | `undefined` | 受控顺序 ID 数组（优先级高于本地存储） |
+| `onReorder` | `(orderedIds: string[]) => void` | `undefined` | 顺序变化后的回调 |
+| `dragHoldMs` | `number` | `250` | 进入拖拽态的长按阈值（毫秒） |
+
+纯函数子路径 `dsh-ui-kit/tab-order` 零依赖导出 `TAB_ORDER_CHANGE_EVENT`、`normalizeTabOrder`、`applyTabOrder`、`reorderTabIds`、`readTabOrder`、`writeTabOrder`、`resolveInitialTabId`、`computeDragReorderLayout` 与 `resolveDragTargetIndex`。
 
 ---
 
@@ -454,3 +461,37 @@ import { Switch } from 'dsh-ui-kit'
 | `onChange` | `(checked: boolean) => void` | — | 点击后触发目标布尔状态 |
 | `size` | `'default' \| 'sm'` | `'default'` | 尺寸（`36×20` / `32×18`） |
 | `disabled` | `boolean` | `false` | 禁用态（`opacity: 0.45`） |
+
+---
+
+### 16. 时长调节器（`DurationControl`）
+
+共享滑块 + 精密数值步进器组件，支持 `stacked`（标题行右侧放置步进器）和 `inline`（轨道右侧并排放置步进器）两种布局。导出至根入口 `dsh-ui-kit`、`dsh-ui-kit/controls` 以及零宿主 primitives 依赖的瘦子路径 `dsh-ui-kit/duration-control`（可直接内联至独立 React 岛与轻量分包）。
+
+```tsx
+import { DurationControl } from 'dsh-ui-kit/duration-control'
+
+<DurationControl
+  label="时长"
+  value={duration}
+  min={4}
+  max={30}
+  step={1}
+  unit="s"
+  showLimits
+  onChange={setDuration}
+/>
+```
+
+| Prop | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `value` | `number` | **必填** | 当前受控数值 |
+| `min` / `max` | `number` | **必填** | 可选区间上下限 |
+| `step` | `number` | `1` | 步进粒度（兼容小数如 `0.5`） |
+| `onChange` | `(value: number) => void` | **必填** | 拖拽、步进或编辑有效数值时触发 |
+| `layout` | `'stacked' \| 'inline'` | `'stacked'` | 标题堆叠或同行并排布局 |
+| `unit` | `string` | `'s'` | 单位后缀 |
+| `showLimits` | `boolean` | `false` | 是否显示轨道下方最小/最大刻度 |
+| `muted` / `mutedDisplayText` | `boolean` / `string` | `false` / — | 弱化轨道态（用于外层处于模型自带「自动」时长模式时，拖拽或步进可直接退出） |
+| `label` / `headerExtra` / `subHeader` | `ReactNode` | — | 可选标题、标题旁附加操作及轨道前分段栏 |
+| `invalid` / `disabled` | `boolean` | `false` | 错误态或禁用态 |

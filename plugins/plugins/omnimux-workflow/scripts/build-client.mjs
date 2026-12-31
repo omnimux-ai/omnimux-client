@@ -40,6 +40,8 @@ const sharedOptions = {
   legalComments: 'none',
   logLevel: 'info',
   alias: {
+    'dsh-ui-kit/duration-control': join(dirname(kitDir), 'duration-control.js'),
+    'dsh-ui-kit/tab-order': join(dirname(kitDir), '../src/tabs/tab-order.js'),
     'dsh-ui-kit': kitDir,
     'dsh-ui-kit/native-file-picker': join(dirname(kitDir), '../src/native-file-picker.js'),
     'dsh-ui-kit/sidebar-entry': join(dirname(kitDir), 'sidebar-entry.js'),

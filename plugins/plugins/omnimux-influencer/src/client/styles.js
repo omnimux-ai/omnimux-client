@@ -35,15 +35,6 @@ export const STYLES = `
   display: none !important;
   pointer-events: none;
 }
-.omnimux-influencer-stage-header {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.omnimux-influencer-stage-header:empty {
-  display: none;
-}
 .omnimux-influencer-stage-body {
   flex: 1 1 auto;
   min-height: 0;

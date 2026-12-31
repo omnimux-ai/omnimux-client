@@ -5,7 +5,9 @@ import { readBoundedBody } from '../media/read-bounded-body.js'
 
 export const READER_MODEL = 'jina-reader-v1'
 export const READER_GROUP = 'data-reader'
+export const READER_UNAVAILABLE_MESSAGE = '网页抓取服务当前暂无可用线路，请稍后重试或改用其他网页读取方式。'
 export const DEFAULT_READER_BASE = 'https://api.omnimux.ai/v1'
+export const DEFAULT_READER_TIMEOUT_MS = 15_000
 const MAX_READER_RESPONSE_BYTES = 2 * 1024 * 1024
 const USER_AGENT = 'OmniMuxHub/0.1.2 (omnimux_page_fetch; +https://omnimux.ai)'
 
@@ -26,37 +28,84 @@ export function resolveReaderBaseUrl(raw) {
  * @param {{
  *   fetcher?: typeof fetch,
  *   env?: Record<string, string | undefined>,
+ *   timeoutMs?: number,
  *   credentials?: { resolve?: (ref: string) => Promise<{ value?: unknown } | undefined> },
  *   resolveApiKey?: (options?: { env?: Record<string, string | undefined>, baseUrl?: string }) => Promise<string | undefined> | string | undefined,
  * }} deps
  * @param {{ url: string }} args
+ * @param {{ signal?: AbortSignal, timeoutMs?: number }} [exec]
  * @returns {Promise<string>}
  */
-export async function postReader(deps, args) {
+export async function postReader(deps, args, exec = {}) {
+  const callerSignal = exec?.signal
+  if (callerSignal?.aborted) {
+    throw new OmnimuxError('omnimux-aborted', 'reader request aborted')
+  }
+  const timeoutMs = Number.isFinite(exec?.timeoutMs) && Number(exec.timeoutMs) > 0
+    ? Number(exec.timeoutMs)
+    : (Number.isFinite(deps?.timeoutMs) && Number(deps.timeoutMs) > 0
+        ? Number(deps.timeoutMs)
+        : DEFAULT_READER_TIMEOUT_MS)
+
   const env = deps.env ?? process.env
   const base = resolveReaderBaseUrl(env.OMNIMUX_BASE_URL)
   const resolved = typeof deps.resolveApiKey === 'function'
     ? await deps.resolveApiKey({ env, baseUrl: base })
     : await resolveExplicitOfficialApiKey({ env, credentials: deps.credentials })
+  if (callerSignal?.aborted) {
+    throw new OmnimuxError('omnimux-aborted', 'reader request aborted')
+  }
   const key = String(resolved || '').trim()
   if (!key) {
     throw new OmnimuxError('omnimux-unconfigured', 'set OMNIMUX_API_KEY or OMNIMUX_TOKEN')
   }
 
-  const fetcher = deps.fetcher ?? fetch
-  const response = await fetcher(`${base}/reader`, {
-    method: 'POST',
-    headers: {
-      accept: 'text/plain, application/json',
-      'content-type': 'application/json',
-      authorization: `Bearer ${key}`,
-      'user-agent': USER_AGENT,
-      'X-Omnimux-Group': READER_GROUP,
-    },
-    body: JSON.stringify({ model: READER_MODEL, url: args.url }),
-  })
+  const controller = new AbortController()
+  let timedOut = false
+  const onParentAbort = () => {
+    controller.abort(callerSignal.reason)
+  }
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      throw new OmnimuxError('omnimux-aborted', 'reader request aborted')
+    }
+    callerSignal.addEventListener?.('abort', onParentAbort, { once: true })
+  }
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort(new OmnimuxError('omnimux-timeout', `reader request timed out after ${timeoutMs}ms`, { retryable: true }))
+  }, timeoutMs)
+  timer.unref?.()
 
-  const raw = await readBodyText(response)
+  const fetcher = deps.fetcher ?? fetch
+  let response
+  let raw
+  try {
+    response = await fetcher(`${base}/reader`, {
+      method: 'POST',
+      headers: {
+        accept: 'text/plain, application/json',
+        'content-type': 'application/json',
+        authorization: `Bearer ${key}`,
+        'user-agent': USER_AGENT,
+        'X-Omnimux-Group': READER_GROUP,
+      },
+      body: JSON.stringify({ model: READER_MODEL, url: args.url }),
+      signal: controller.signal,
+    })
+    raw = await readBodyText(response)
+  } catch (error) {
+    if (timedOut) {
+      throw new OmnimuxError('omnimux-timeout', `reader request timed out after ${timeoutMs}ms`, { retryable: true })
+    }
+    if (callerSignal?.aborted || error?.name === 'AbortError' || error?.code === 'ABORT_ERR') {
+      throw new OmnimuxError('omnimux-aborted', 'reader request aborted')
+    }
+    throw error
+  } finally {
+    clearTimeout(timer)
+    callerSignal?.removeEventListener?.('abort', onParentAbort)
+  }
   if (!response.ok) {
     const json = tryJson(raw)
     const detail = pickErrorMessage(json) || pickPlainErrorText(raw)
@@ -66,7 +115,10 @@ export async function postReader(deps, args) {
       message: detail,
     })
     if (classified.kind === 'needs-omnimux' || classified.kind === 'quota-exceeded' || classified.kind === 'channel-unavailable') {
-      throw new OmnimuxError(classified.code, classified.message, {
+      const message = classified.kind === 'channel-unavailable'
+        ? READER_UNAVAILABLE_MESSAGE
+        : classified.message
+      throw new OmnimuxError(classified.code, message, {
         status: response.status,
         retryable: classified.retryable,
       })

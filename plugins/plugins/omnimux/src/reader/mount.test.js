@@ -4,6 +4,7 @@ import { parseGateConfig } from '../gate/config.js'
 import { apply } from '../index.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { objectParams, JSON_TOOL_OUTPUT, rethrow } from '../tools/schema.js'
+import { READER_UNAVAILABLE_MESSAGE } from './client.js'
 import { mountReader } from './mount.js'
 
 describe('mountReader', () => {
@@ -89,6 +90,7 @@ describe('mountReader', () => {
         body: { error: { message: '当前分组 data-reader 下模型 jina-reader-v1 无可用渠道 (distributor)' } },
         expectedCode: 'CHANNEL_UNAVAILABLE',
         expectedRetryable: true,
+        expectedMessage: READER_UNAVAILABLE_MESSAGE,
       },
     ]
 
@@ -120,6 +122,38 @@ describe('mountReader', () => {
       )
       assert.equal(seenGroup, 'data-reader')
     }
+  })
+
+  it('forwards exec signal and timeoutMs through the pageFetch seam', async () => {
+    const provided = new Map()
+    let seenSignal = null
+    const controller = new AbortController()
+    mountReader(
+      {
+        tools: { register() {} },
+        provide(name, value) { provided.set(name, value) },
+      },
+      {
+        hub: { official: { mount: true }, gate: parseGateConfig(undefined) },
+        env: { OMNIMUX_API_KEY: 'sk-test' },
+        fetcher: (_url, init) => new Promise((_resolve, reject) => {
+          seenSignal = init?.signal ?? null
+          init?.signal?.addEventListener?.('abort', () => {
+            reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }))
+          }, { once: true })
+        }),
+        objectParams,
+        jsonOut: JSON_TOOL_OUTPUT,
+        rethrow,
+      },
+    )
+    const seam = provided.get('pageFetch')
+    assert.equal(typeof seam?.fetch, 'function')
+    await assert.rejects(
+      () => seam.fetch({ url: 'https://example.com' }, { signal: controller.signal, timeoutMs: 35 }),
+      (error) => error instanceof OmnimuxError && error.code === 'omnimux-timeout',
+    )
+    assert.equal(seenSignal?.aborted, true)
   })
 })
 

@@ -5,6 +5,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { DurationControl } from 'dsh-ui-kit/duration-control';
 import { AlertCircle, ArrowDown, ArrowUp, Trash2, X } from 'lucide-react';
 import {
   DEFAULT_IMAGE_SLIDESHOW_DRAFT,
@@ -310,16 +311,17 @@ export const ImageSlideshowModal: React.FC<ImageSlideshowModalProps> = ({
                   </button>
                 ))}
               </div>
-              <input
-                type="number"
-                data-testid="wf-vslideshow-dur-input"
-                className="wf-vslideshow-input"
-                min="0.5"
-                max="30"
-                step="0.5"
-                aria-label={t('imageSlideshow.durationLabel')}
-                value={durInput}
-                onChange={(event) => setDurInput(event.target.value)}
+              <DurationControl
+                layout="inline"
+                min={0.5}
+                max={30}
+                step={0.5}
+                value={Number.isFinite(parsedDur) ? parsedDur : DEFAULT_IMAGE_SLIDESHOW_DRAFT.durationPerImage}
+                unit="s"
+                showLimits
+                inputTestId="wf-vslideshow-dur-input"
+                ariaLabel={t('imageSlideshow.durationLabel')}
+                onChange={(next) => setDurInput(String(next))}
               />
             </div>
           </div>

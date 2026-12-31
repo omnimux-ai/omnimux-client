@@ -643,5 +643,50 @@
       { "type": "activate", "domains": ["publish_accounts"] },
       { "type": "call", "tool": "omnimux_accounts_disconnect", "args": { "id": "acc_eval_demo", "provider": "tiktok_direct", "confirm": false }, "expectRefused": true }
     ]
+  },
+  {
+    "id": "imp_empty_canvas_direct_clip",
+    "category": "implicit-trigger",
+    "description": "Empty default canvas shell stays neutral so direct Clip task activates clip without workflow",
+    "prompt": "我在空白画布页直接上传了录屏，帮我新建剪辑工程去停顿加字幕。",
+    "initialTab": "omnimux-workflow:canvas",
+    "initialCanvasState": "empty",
+    "initialCanvasNodeCount": 0,
+    "expectedDomains": ["clip"],
+    "forbiddenDomains": ["workflow"],
+    "expectedTool": "clip_create",
+    "expectedArgs": { "name": "录屏快剪" },
+    "trajectory": [
+      { "type": "activate", "domains": ["clip"] },
+      { "type": "call", "tool": "clip_create", "args": { "name": "录屏快剪" } }
+    ]
+  },
+  {
+    "id": "imp_skill_clip_recreate",
+    "category": "implicit-trigger",
+    "description": "Loading clip-recreate unlocks clip, media_gen, assets, products, inspiration without workflow",
+    "prompt": "用剪辑复刻技能按配方查看已有模板和商品信息。",
+    "loadedSkill": "clip-recreate",
+    "expectedDomains": ["clip", "media_gen", "assets", "products", "inspiration"],
+    "forbiddenDomains": ["workflow"],
+    "expectedTool": "clip_templates",
+    "expectedArgs": { "kind": "graphic" },
+    "trajectory": [
+      { "type": "call", "tool": "clip_templates", "args": { "kind": "graphic" } }
+    ]
+  },
+  {
+    "id": "imp_skill_clip_motion_code",
+    "category": "implicit-trigger",
+    "description": "Loading clip-motion-code unlocks clip without detouring through workflow",
+    "prompt": "用代码动效技能先列出已有动效镜头。",
+    "loadedSkill": "clip-motion-code",
+    "expectedDomains": ["clip"],
+    "forbiddenDomains": ["workflow"],
+    "expectedTool": "clip_motion_clip",
+    "expectedArgs": { "action": "list" },
+    "trajectory": [
+      { "type": "call", "tool": "clip_motion_clip", "args": { "action": "list" } }
+    ]
   }
 ]

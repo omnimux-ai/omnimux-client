@@ -1,3 +1,5 @@
+const TOOL_SOURCE_DEFINITIONS = Symbol.for('omnimux.toolSource.definitions')
+
 /**
  * Include Bot tools through a source that evaluates access for the querying
  * Agent. Role, task, and room changes are visible on the next lookup without
@@ -6,10 +8,14 @@
 export function registerBotTool(tools, definition, when) {
   if (typeof tools.include === 'function') {
     const admitted = agent => agent !== undefined && when({ agent })
-    return tools.include({
+    const source = {
       get: (name, agent) => name === definition.name && admitted(agent) ? definition : undefined,
       getAll: agent => admitted(agent) ? [definition] : [],
+    }
+    Object.defineProperty(source, TOOL_SOURCE_DEFINITIONS, {
+      value: Object.freeze([definition]),
     })
+    return tools.include(source)
   }
 
   // Older host adapters and isolated test contexts still accept the explicit

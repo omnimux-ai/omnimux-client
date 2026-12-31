@@ -146,10 +146,33 @@ export interface ConfigPanelProps {
   onOpenResourcePicker?: (requestOrMode?: SlotPickRequest | 'add' | 'replace', targetSlotIndex?: number) => void;
   /** 唤起节点风格库选择弹窗。 */
   onOpenStyleLibrary?: () => void;
+  /** 触发注册表派生任务面板对应的节点级动作/重试逻辑。 */
+  onTriggerDerivedAction?: () => void;
+  /** 可选视频预览元素引用，供片段重拍等注册表面板读取时长并同步预览。 */
+  videoRef?: React.RefObject<HTMLVideoElement | null>;
+  /** 可选视频预览跳转回调，供注册表面板的时间轴拖动联动。 */
+  onSeekPreview?: (seconds: number) => void;
 }
 
+import {
+  estimateChannelMediaCost,
+} from '../../../../../../lib/model-contracts.js';
 import { getModelVisuals } from './modelVisuals';
 import { ImportConfigPanelImpl, type ImportConfigPanelProps } from './ImportConfigPanel';
+import { resolveOriginConfigPanel, resolveConfigPanelShellWidth } from './originPanelRegistry';
+import '../../VideoTools/VideoUpscaleConfigPanel';
+import '../../VideoTools/VideoDepthConfigPanel';
+import '../../VideoTools/VideoRetimeConfigPanel';
+import '../../VideoTools/VideoSceneSplitConfigPanel';
+import '../../VideoTools/VideoCompareOriginPanel';
+import '../../VideoTools/VideoMergeConfigPanel';
+import './specialPanels/registerImageSpecialPanels';
+import '../../VideoTools/VideoReversePromptConfigPanel';
+import '../../VideoTools/VideoElementReplaceOriginPanel';
+import '../../VideoTools/VideoReshootOriginPanel';
+import { PresetSkillChipBar, readPresetNodeMeta } from './PresetSkillChipBar';
+
+export { resolveConfigPanelShellWidth };
 
 const ImportConfigPanel: React.FC<ImportConfigPanelProps> = (props) => <ImportConfigPanelImpl {...props} />;
 
@@ -170,6 +193,12 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
   const params = (nodeData.params && typeof nodeData.params === 'object') ? nodeData.params : {};
 
   const [isExpanded, setIsExpanded] = useState(false);
+  const [measuredUpstreamDurations, setMeasuredUpstreamDurations] = useState<Record<string, number>>({});
+  const handleVideoDurationMeasured = useCallback((sourceNodeId: string, url: string, durationSec: number) => {
+    if (!sourceNodeId || !Number.isFinite(durationSec) || durationSec <= 0) return;
+    const key = `${sourceNodeId}\0${url ?? ''}`;
+    setMeasuredUpstreamDurations((prev) => (prev[key] === durationSec ? prev : { ...prev, [key]: durationSec }));
+  }, []);
   const [videoPopoverOpen, setVideoPopoverOpen] = useState(false);
   const videoTriggerRef = useRef<HTMLDivElement | null>(null);
   const [imagePopoverOpen, setImagePopoverOpen] = useState(false);
@@ -681,6 +710,24 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
         : null,
     [materialType, params, schema, modelItem, activeCatalog, lineConstraints, opsState, assignment, consumedFingerprint.prompt, nodeData.autoOperationId, managedVideo, opsCatalog],
   );
+
+  const videoEstimatedCost = useMemo(() => {
+    if (materialType !== 'video' || !videoEffectiveParams || visualParametersUnavailable) return null;
+    const selectedGroup = managedVideo?.group ?? (() => {
+      const groups = directoryChannelGroups(activeCatalog, modelValue);
+      return findSelectedChannelGroup(groups, params.routing, null, true) ?? findDefaultChannelGroup(groups);
+    })();
+    if (!selectedGroup || !selectedGroup.pricing || isByokGroup(selectedGroup)) return null;
+    return estimateChannelMediaCost({
+      pricing: selectedGroup.pricing,
+      kind: 'video',
+      duration: videoEffectiveParams.duration,
+      dimensions: {
+        ...(videoEffectiveParams.resolution ? { resolution: videoEffectiveParams.resolution } : {}),
+        ...(typeof videoEffectiveParams.sound === 'boolean' ? { sound: String(videoEffectiveParams.sound) } : {}),
+      },
+    });
+  }, [materialType, videoEffectiveParams, visualParametersUnavailable, managedVideo?.group, activeCatalog, modelValue, params.routing]);
 
   // Issue #27: a JSON document's duration becomes the effective video duration
   // when the selected model declares that parameter. The ref prevents a user's
@@ -1787,11 +1834,27 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
                   onClearOccupant={handleClearOccupant}
                   onInsertToken={handleInsertToken}
                   mediaSlotOrdinals={mediaSlotOrdinals}
+                  onVideoDurationMeasured={handleVideoDurationMeasured}
                 />
               )}
             </div>
           ) : null}
         </div>
+
+        {(() => {
+          const presetMeta = readPresetNodeMeta(nodeData);
+          if (!presetMeta) return null;
+          const actualAspectRatio = imageEffectiveParams?.aspectRatio
+            ?? (typeof nodeData.params?.aspectRatio === 'string' ? nodeData.params.aspectRatio : undefined);
+          return (
+            <PresetSkillChipBar
+              presetMeta={presetMeta}
+              actualAspectRatio={actualAspectRatio}
+              execBusy={execBusy}
+              onUpdateNodeData={onUpdateNodeData}
+            />
+          );
+        })()}
 
         <PromptTokenEditor
           ref={promptEditorRef}
@@ -1959,6 +2022,7 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
           isOpen={videoPopoverOpen}
           onClose={() => setVideoPopoverOpen(false)}
           onParamChange={(key, value) => updateParam(key as string, value)}
+          estimatedCost={videoEstimatedCost}
         />
       )}
 
@@ -2049,10 +2113,26 @@ export class ConfigPanelErrorBoundary extends React.Component<
 }
 
 const ConfigPanel: React.FC<ConfigPanelProps> = (props) => {
+  const originPanel = resolveOriginConfigPanel(props.nodeData.origin);
   const kind = resolveNodeKind(props.nodeData);
   return (
     <ConfigPanelErrorBoundary nodeId={props.nodeId}>
-      {kind === 'import' ? (
+      {originPanel ? (
+        <originPanel.component
+          nodeId={props.nodeId}
+          nodeData={props.nodeData}
+          catalog={props.catalog ?? getCachedCatalog()}
+          onUpdateNodeData={props.onUpdateNodeData}
+          onGenerate={props.onGenerate}
+          execBusy={props.execBusy}
+          isSubmitting={props.isSubmitting}
+          runtimeSettings={props.runtimeSettings}
+          onOpenResourcePicker={props.onOpenResourcePicker}
+          onTriggerDerivedAction={props.onTriggerDerivedAction}
+          videoRef={props.videoRef}
+          onSeekPreview={props.onSeekPreview}
+        />
+      ) : kind === 'import' ? (
         <ImportConfigPanel
           nodeData={props.nodeData}
           execBusy={props.execBusy}

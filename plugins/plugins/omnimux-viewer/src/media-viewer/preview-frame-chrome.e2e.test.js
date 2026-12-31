@@ -159,6 +159,7 @@ window.__viewerReady = true;
     format: 'iife',
     outfile: bundleOut,
     alias: {
+      'dsh-ui-kit/duration-control': join(pluginsRoot, 'packages/dsh-ui-kit/lib/duration-control.js'),
       'dsh-ui-kit/model-brands': join(pluginsRoot, 'packages/dsh-ui-kit/src/model-brands.js'),
       'dsh-ui-kit': join(pluginsRoot, 'packages/dsh-ui-kit/lib/index.js'),
     },
@@ -403,8 +404,7 @@ test('E2E: 图像生成右侧预览图零黑边、无外围浅灰光晕、12px�
   await evaluate(`window.__viewerStore.setActiveId('portrait-1')`);
   const multilineDark = await evaluate(`(async () => {
     const ta = document.querySelector('.omx-mv-prompt-textarea');
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-    setter.call(ta, '第1行\\n第2行\\n第3行\\n第4行\\n第5行\\n第6行');
+    ta.textContent = '第1行\\n第2行\\n第3行\\n第4行\\n第5行\\n第6行';
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 150));
     return await ${measureExpr};
@@ -416,8 +416,7 @@ test('E2E: 图像生成右侧预览图零黑边、无外围浅灰光晕、12px�
   // 3. 浅色主题
   await evaluate(`(async () => {
     const ta = document.querySelector('.omx-mv-prompt-textarea');
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-    setter.call(ta, '');
+    ta.textContent = '';
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     document.body.removeAttribute('data-ds-dark-theme');
   })()`);

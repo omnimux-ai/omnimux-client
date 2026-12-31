@@ -159,6 +159,7 @@ export interface VideoCleanRegionResult {
   mimeType: 'video/mp4';
   sizeBytes: number;
   mode: SubtitleRemoveMode;
+  method?: SubtitleCleanMethod;
   regionCount: number;
   keepAudio: boolean;
   title: string;

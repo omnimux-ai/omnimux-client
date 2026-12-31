@@ -269,3 +269,135 @@ it('a recovery attempt preserves edits made after its original prompt write', as
   consumeSessionPrefill(getPendingSessionPrefill(), { sessionId: 's', draft: 'own prompt plus my edits', inputActions: { setDraft() { throw new Error('must not overwrite') } } })
   assert.deepEqual(await retry, { ok: false, error: 'draft-protected' }); assert.equal(attached, false)
 })
+
+describe('overwrite mode and phase guard', () => {
+  it('clears existing attachments before attaching and replaces the draft when overwrite is true', async () => {
+    const order = []
+    let draft = '旧草稿'
+    const completion = queueSessionPrefill({
+      targetSessionId: 's-overwrite',
+      prompt: '新草稿',
+      overwrite: true,
+      attach() {
+        order.push('attach')
+        return { ok: true }
+      },
+    })
+    assert.equal(consumeSessionPrefill(getPendingSessionPrefill(), {
+      sessionId: 's-overwrite',
+      draft,
+      phase: 'plain',
+      protected: true,
+      attachmentIds: ['old-1'],
+      clearAttachments() { order.push('clear') },
+      inputActions: {
+        setDraft(next) {
+          order.push(`setDraft:${next}`)
+          draft = next
+        },
+      },
+    }), 'consumed')
+    assert.deepEqual(await completion, { ok: true, via: 'input-actions' })
+    assert.deepEqual(order, ['clear', 'attach', 'setDraft:新草稿'])
+    assert.equal(draft, '新草稿')
+  })
+
+  it('falls back to inputActions.removeAttachment when clearAttachments is absent', async () => {
+    const removed = []
+    const completion = queueSessionPrefill({
+      targetSessionId: 's-fallback',
+      prompt: '新草稿',
+      overwrite: true,
+      attach: () => ({ ok: true }),
+    })
+    assert.equal(consumeSessionPrefill(getPendingSessionPrefill(), {
+      sessionId: 's-fallback',
+      draft: '旧草稿',
+      phase: 'plain',
+      protected: true,
+      attachmentIds: ['att-a', 'att-b'],
+      inputActions: {
+        removeAttachment(id) { removed.push(id) },
+        setDraft() {},
+      },
+    }), 'consumed')
+    assert.deepEqual(await completion, { ok: true, via: 'input-actions' })
+    assert.deepEqual(removed, ['att-a', 'att-b'])
+  })
+
+  it('completes immediately when overwrite targets an identical plain draft under requireReadback', async () => {
+    let cleared = 0
+    let wroteDraft = 0
+    let draftWrittenHook = 0
+    const completion = queueSessionPrefill({
+      targetSessionId: 's-same',
+      prompt: '相同文本',
+      overwrite: true,
+      requireReadback: true,
+      timeoutMs: 20,
+      onDraftWritten() { draftWrittenHook += 1 },
+      attach: () => ({ ok: true }),
+    })
+    assert.equal(consumeSessionPrefill(getPendingSessionPrefill(), {
+      sessionId: 's-same',
+      draft: '相同文本',
+      phase: 'plain',
+      protected: true,
+      hasOccurrences: false,
+      clearAttachments() { cleared += 1 },
+      inputActions: { setDraft() { wroteDraft += 1 } },
+    }), 'consumed')
+    assert.deepEqual(await completion, { ok: true, via: 'input-actions' })
+    assert.equal(cleared, 1)
+    assert.equal(wroteDraft, 1)
+    assert.equal(draftWrittenHook, 1)
+  })
+
+  it('refuses non-plain composer phases with composer-busy and never clears or overwrites', async () => {
+    for (const phase of ['adjudicating', 'claimed', 'submitting', 'sending']) {
+      let cleared = 0
+      let attached = 0
+      let writes = 0
+      const completion = queueSessionPrefill({
+        targetSessionId: `s-${phase}`,
+        prompt: '新草稿',
+        overwrite: true,
+        attach() { attached += 1; return { ok: true } },
+      })
+      assert.equal(consumeSessionPrefill(getPendingSessionPrefill(), {
+        sessionId: `s-${phase}`,
+        draft: '旧草稿',
+        phase,
+        protected: true,
+        clearAttachments() { cleared += 1 },
+        inputActions: { setDraft() { writes += 1 } },
+      }), 'rejected')
+      assert.deepEqual(await completion, { ok: false, error: 'composer-busy' })
+      assert.equal(cleared, 0)
+      assert.equal(attached, 0)
+      assert.equal(writes, 0)
+    }
+  })
+
+  it('aborts cleanly before attach and setDraft when clearAttachments throws', async () => {
+    let attached = 0
+    let writes = 0
+    const completion = queueSessionPrefill({
+      targetSessionId: 's-clear-fail',
+      prompt: '新草稿',
+      overwrite: true,
+      attach() { attached += 1; return { ok: true } },
+    })
+    assert.equal(consumeSessionPrefill(getPendingSessionPrefill(), {
+      sessionId: 's-clear-fail',
+      draft: '旧草稿',
+      phase: 'plain',
+      protected: true,
+      clearAttachments() { throw new Error('clear boom') },
+      inputActions: { setDraft() { writes += 1 } },
+    }), 'rejected')
+    assert.deepEqual(await completion, { ok: false, error: 'composer-rejected' })
+    assert.equal(attached, 0)
+    assert.equal(writes, 0)
+  })
+})

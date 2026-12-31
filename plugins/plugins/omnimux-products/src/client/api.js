@@ -144,26 +144,108 @@ export function retryImportJob(productId) {
 
 /**
  * Read a landing page into a product draft. Writes nothing to the library —
- * the dialog stays the only writer.
+ * the dialog stays the only writer. When `onStage` or `onPatch` is supplied,
+ * requests `application/x-ndjson` for progressive updates while falling back
+ * cleanly to plain JSON responses.
  * @param {string} url
  * @param {'physical' | 'digital'} [kind]
- * @param {{ signal?: AbortSignal }} [opts]
+ * @param {{
+ *   signal?: AbortSignal,
+ *   onStage?: (stage: string) => void,
+ *   onPatch?: (data: Record<string, unknown>, phase?: string) => void,
+ * }} [opts]
  */
-export function importFromLink(url, kind, opts = {}) {
-  return productsRequest('/omnimux/products/import-from-link', {
+export async function importFromLink(url, kind, opts = {}) {
+  const onStage = typeof opts?.onStage === 'function' ? opts.onStage : null
+  const onPatch = typeof opts?.onPatch === 'function' ? opts.onPatch : null
+  const body = kind === 'digital' || kind === 'physical' ? { url, kind } : { url }
+  if (!onStage && !onPatch) {
+    return productsRequest('/omnimux/products/import-from-link', {
+      method: 'POST',
+      body,
+      signal: opts?.signal,
+    })
+  }
+  const response = await fetch('/omnimux/products/import-from-link', {
     method: 'POST',
-    body: kind === 'digital' || kind === 'physical' ? { url, kind } : { url },
-    signal: opts?.signal,
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/x-ndjson, application/json',
+    },
+    body: JSON.stringify(body),
+    ...(opts?.signal ? { signal: opts.signal } : {}),
   })
+  const contentType = String(response.headers?.get?.('content-type') || '').toLowerCase()
+  if (contentType.includes('application/x-ndjson') && response.body && typeof response.body.getReader === 'function') {
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let finalResult = null
+    const handleLine = (rawLine) => {
+      const trimmed = rawLine.trim()
+      if (!trimmed) return
+      let event
+      try {
+        event = JSON.parse(trimmed)
+      } catch (err) {
+        console.debug('[omnimux-products] skipped malformed import NDJSON line:', err instanceof Error ? err.message : String(err))
+        return
+      }
+      if (event?.type === 'stage' && typeof event.stage === 'string') {
+        onStage?.(event.stage)
+      } else if (event?.type === 'patch' && event.data && typeof event.data === 'object') {
+        onPatch?.(event.data, typeof event.phase === 'string' ? event.phase : undefined)
+      } else if (event?.type === 'done') {
+        finalResult = {
+          ok: true,
+          status: 200,
+          body: { success: event.success !== false, data: event.data },
+        }
+      } else if (event?.type === 'error') {
+        finalResult = {
+          ok: false,
+          status: Number(event.status) || 500,
+          body: event,
+        }
+      }
+    }
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() ?? ''
+        for (const line of lines) handleLine(line)
+      }
+      buffer += decoder.decode()
+      if (buffer.trim()) handleLine(buffer)
+    } finally {
+      reader.releaseLock()
+    }
+    if (finalResult) return finalResult
+    const eofStatus = response.status >= 200 && response.status < 300 ? 502 : (response.status || 502)
+    return { ok: false, status: eofStatus, body: { error: 'link-import-failed', message: 'import stream ended unexpectedly' } }
+  }
+  let json = {}
+  try {
+    json = await response.json()
+  } catch (err) {
+    console.debug('[omnimux-products] import response JSON parse failed:', err instanceof Error ? err.message : String(err))
+    json = { error: `HTTP ${String(response.status)}` }
+  }
+  return { ok: response.ok, status: response.status, body: json }
 }
 
 /**
- * Optional image preview (read-only stream). Card fallback is the first glyph.
+ * Optional image/video/audio preview (read-only stream). Card fallback is the first glyph.
  * @param {string} productId
  * @param {string} mediaId
+ * @param {string} [subPath]
  */
-export function previewUrl(productId, mediaId) {
+export function previewUrl(productId, mediaId, subPath = '') {
   const query = new URLSearchParams({ preview: mediaId })
+  if (subPath) query.set('path', subPath)
   return `/omnimux/products/${encodeURIComponent(productId)}?${query}`
 }
 
@@ -171,17 +253,110 @@ export function previewUrl(productId, mediaId) {
  * 草稿媒体只读预览：创建态下媒体已经写盘并带 id，但产品记录还不存在，
  * 走不了 `previewUrl`。这里只传 id，服务端按登记表解析绝对路径并做归属校验。
  * @param {string} mediaId
+ * @param {string} [subPath]
  */
-export function draftPreviewUrl(mediaId) {
-  return `/omnimux/products/draft-media/${encodeURIComponent(mediaId)}`
+export function draftPreviewUrl(mediaId, subPath = '') {
+  const base = `/omnimux/products/draft-media/${encodeURIComponent(mediaId)}`
+  if (!subPath) return base
+  const query = new URLSearchParams({ path: subPath })
+  return `${base}?${query}`
 }
 
 /**
- * 一个媒体行在两种形态下各自的预览地址。
- * @param {{ productId?: string | null, mediaId?: string | null }} params
+ * Read-only list of local asset library items (same-origin HTTP; zero cross-plugin package import).
+ */
+export function fetchAssetLibrary() {
+  return productsRequest('/omnimux/assets/library')
+}
+
+/**
+ * One-layer read-only listing of a linked asset file/folder entry.
+ * @param {string} assetId
+ * @param {string} fileId
+ * @param {string} [subPath]
+ */
+export function listAssetLibraryFiles(assetId, fileId, subPath = '') {
+  const query = new URLSearchParams({ id: assetId, file: fileId })
+  if (subPath !== '') query.set('path', subPath)
+  return productsRequest(`/omnimux/assets/library/files?${query}`)
+}
+
+/**
+ * Read-only preview stream URL for a linked asset library media file.
+ * @param {string} assetId
+ * @param {string} fileId
+ * @param {string} [subPath]
+ */
+export function assetLibraryPreviewUrl(assetId, fileId, subPath = '') {
+  const query = new URLSearchParams({ id: assetId, file: fileId })
+  if (subPath !== '') query.set('path', subPath)
+  return `/omnimux/assets/library/preview?${query}`
+}
+
+/**
+ * Read-only UTF-8 text fetch for a linked asset library text file.
+ * @param {string} assetId
+ * @param {string} fileId
+ * @param {string} [subPath]
+ */
+export async function readAssetLibraryText(assetId, fileId, subPath = '') {
+  const query = new URLSearchParams({ id: assetId, file: fileId })
+  if (subPath !== '') query.set('path', subPath)
+  const response = await fetch(`/omnimux/assets/library/text?${query}`, { method: 'GET' })
+  if (!response.ok) {
+    let body = {}
+    try { body = await response.json() } catch { body = { error: `HTTP ${String(response.status)}` } }
+    return { ok: false, status: response.status, text: '', body }
+  }
+  return { ok: true, status: response.status, text: await response.text(), body: null }
+}
+
+/**
+ * One-layer directory listing for a product managed folder or linked asset folder.
+ * @param {{ productId?: string | null, mediaId: string, subPath?: string }} params
+ */
+export function listProductMediaFiles({ productId, mediaId, subPath = '' }) {
+  const query = new URLSearchParams()
+  if (subPath !== '') query.set('path', subPath)
+  const suffix = query.toString() ? `?${query}` : ''
+  const base = productId
+    ? `/omnimux/products/${encodeURIComponent(productId)}/media/${encodeURIComponent(mediaId)}/files`
+    : `/omnimux/products/draft-media/${encodeURIComponent(mediaId)}/files`
+  return productsRequest(`${base}${suffix}`)
+}
+
+/**
+ * Read-only UTF-8 text fetch for a product managed text file or folder child.
+ * @param {{ productId?: string | null, mediaId: string, subPath?: string }} params
+ */
+export async function readProductMediaText({ productId, mediaId, subPath = '' }) {
+  const query = new URLSearchParams()
+  if (subPath !== '') query.set('path', subPath)
+  const suffix = query.toString() ? `?${query}` : ''
+  const base = productId
+    ? `/omnimux/products/${encodeURIComponent(productId)}/media/${encodeURIComponent(mediaId)}/text`
+    : `/omnimux/products/draft-media/${encodeURIComponent(mediaId)}/text`
+  const response = await fetch(`${base}${suffix}`, { method: 'GET' })
+  if (!response.ok) {
+    let body = {}
+    try { body = await response.json() } catch { body = { error: `HTTP ${String(response.status)}` } }
+    return { ok: false, status: response.status, text: '', body }
+  }
+  return { ok: true, status: response.status, text: await response.text(), body: null }
+}
+
+/**
+ * 一个媒体行在新建态、编辑态、资产库关联态各自的预览地址。
+ * @param {{ productId?: string | null, mediaId?: string | null, subPath?: string, file?: any }} params
  * @returns {string}
  */
-export function mediaPreviewUrl({ productId, mediaId }) {
+export function mediaPreviewUrl({ productId, mediaId, subPath = '', file }) {
+  if (file?.source === 'asset-ref' && file?.asset_ref?.asset_id && !productId) {
+    const fileId = file.asset_ref.file_id || file.asset_ref.resolved_file_id
+    if (!fileId) return ''
+    const combinedSub = [file.asset_ref.sub_path, subPath].filter(Boolean).join('/')
+    return assetLibraryPreviewUrl(file.asset_ref.asset_id, fileId, combinedSub)
+  }
   if (!mediaId) return ''
-  return productId ? previewUrl(productId, mediaId) : draftPreviewUrl(mediaId)
+  return productId ? previewUrl(productId, mediaId, subPath) : draftPreviewUrl(mediaId, subPath)
 }

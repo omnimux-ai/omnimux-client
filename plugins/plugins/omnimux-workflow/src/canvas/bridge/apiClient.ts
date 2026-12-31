@@ -30,6 +30,7 @@ import type {
   CreateExecutionResponse,
   ExecutionSnapshotDto,
   ExecutionSummaryDto,
+  NodeLatestExecutionOutcomeDto,
   SaveWorkspaceTablePayload,
   StartExecutionPayload,
   WorkspaceTableResponse,
@@ -204,8 +205,20 @@ export function createExecution(
 
 export function listExecutions(
   workspaceId: string,
-): Promise<ApiResult<{ executions: ExecutionSummaryDto[] }>> {
-  return request<{ executions: ExecutionSummaryDto[] }>(WORKFLOW_API_ROUTES.executions(encodeURIComponent(workspaceId)));
+  opts?: { nodeIds?: readonly string[] },
+): Promise<ApiResult<{
+  executions: ExecutionSummaryDto[];
+  nodeOutcomes?: Record<string, NodeLatestExecutionOutcomeDto>;
+}>> {
+  const base = WORKFLOW_API_ROUTES.executions(encodeURIComponent(workspaceId));
+  const cleaned = opts?.nodeIds?.map((id) => id.trim()).filter(Boolean) ?? [];
+  const url = cleaned.length > 0
+    ? `${base}?nodeIds=${encodeURIComponent(cleaned.join(','))}`
+    : base;
+  return request<{
+    executions: ExecutionSummaryDto[];
+    nodeOutcomes?: Record<string, NodeLatestExecutionOutcomeDto>;
+  }>(url);
 }
 
 export function getExecution(
@@ -397,7 +410,7 @@ export function extractAudioFromVideo(
 /** 视频节点：转成本地 Depth Anything 黑白深度图视频并派生下游视频节点 */
 export function convertVideoToDepth(
   workspaceId: string,
-  payload: { nodeId: string; videoPath: string; title?: string },
+  payload: import('../../workflow/videoDepth/schema.ts').VideoDepthRequest,
 ): Promise<ApiResult<import('../../workflow/videoDepth/schema.ts').VideoDepthResponse>> {
   return request<import('../../workflow/videoDepth/schema.ts').VideoDepthResponse>(
     WORKFLOW_API_ROUTES.videoDepth(encodeURIComponent(workspaceId)),
@@ -579,6 +592,18 @@ export function cleanImageRegion(
   );
 }
 
+/** 图片节点：图层分离（调用 live imageGenerate layer_decomposition 并逐层容错落盘） */
+export function separateImageLayers(
+  workspaceId: string,
+  payload: import('../../workflow/layerSeparation/schema.ts').LayerSeparationRequest,
+  signal?: AbortSignal,
+): Promise<ApiResult<import('../../workflow/layerSeparation/schema.ts').LayerSeparationResponse>> {
+  return request<import('../../workflow/layerSeparation/schema.ts').LayerSeparationResponse>(
+    WORKFLOW_API_ROUTES.layerSeparation(encodeURIComponent(workspaceId)),
+    { method: 'POST', body: payload, ...(signal ? { signal } : {}) },
+  );
+}
+
 export interface ProjectPageDto {
   id: string;
   title: string;
@@ -639,4 +664,28 @@ export function renameProjectPage(
     WORKFLOW_API_ROUTES.workspaceProjectPageItem(encodeURIComponent(workspaceId), encodeURIComponent(pageId)),
     { method: 'PATCH', body: { title } },
   );
+}
+
+export function deleteProjectPage(
+  workspaceId: string,
+  pageId: string,
+  sessionId?: string,
+): Promise<ApiResult<{
+  ok: boolean;
+  trashedId?: string | null;
+  project?: { pages?: ProjectPageDto[]; activePageId?: string };
+  nextPage?: ProjectPageDto | null;
+  nextWorkspaceId?: string | null;
+}>> {
+  const sid = typeof sessionId === 'string' && sessionId.trim() && sessionId.trim() !== 'default'
+    ? `?sessionId=${encodeURIComponent(sessionId.trim())}`
+    : '';
+  return request(
+    `${WORKFLOW_API_ROUTES.workspaceProjectPageItem(encodeURIComponent(workspaceId), encodeURIComponent(pageId))}${sid}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function fetchTrashSettings(): Promise<ApiResult<{ settings: { retentionDays: number } }>> {
+  return request<{ settings: { retentionDays: number } }>('/omnimux/trash/settings');
 }

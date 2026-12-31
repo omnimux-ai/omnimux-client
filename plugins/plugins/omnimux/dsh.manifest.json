@@ -1,7 +1,7 @@
 {
   "id": "omnimux",
   "name": "omnimux",
-  "version": "0.1.18",
+  "version": "0.1.20",
   "tier": "tier-0-hub",
   "entrypoint": "src/index.js",
   "status": "active",
@@ -396,6 +396,13 @@
         "requiresAuth": false
       },
       {
+        "name": "omnimux_catalog_search",
+        "summary": "跨创意模板、营销预设、资产库与灵感库的一站式双语检索与详情直读",
+        "category": "catalog",
+        "isWriteOperation": false,
+        "requiresAuth": false
+      },
+      {
         "name": "workbench_get_active_view",
         "summary": "读取当前右侧工作台激活标签、视图与选中实体",
         "category": "workbench",
@@ -464,6 +471,10 @@
       {
         "name": "omnimuxToolDomains",
         "interfaceDoc": "ctx.get('omnimuxToolDomains').isDomainActive(scope, domain) / .isManagedOmniAgent(scope) / .getActivatedDomains(scope)"
+      },
+      {
+        "name": "assetTrash",
+        "interfaceDoc": "ctx.get('assetTrash').registerRestorer(kind, handler) / .moveToTrash(input) / .list(filter?) / .getSettings() / .updateSettings(patch) / .restore(id) / .purge(id) / .empty(filter?) / .sweepExpired(nowMs?)"
       }
     ],
     "seamsConsumed": [],
@@ -478,7 +489,8 @@
       }
     ],
     "storageDomains": [
-      "$DSH_HOME/omnimux/"
+      "$DSH_HOME/omnimux/",
+      "$DSH_HOME/omnimux/trash/"
     ]
   },
   "skills": [],

@@ -296,6 +296,7 @@ function sanitizePricingTiers(raw) {
     if (whenRow) {
       for (const [k, v] of Object.entries(whenRow)) {
         if (typeof v === 'string' && v.trim()) when[k] = v.trim()
+        else if (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) when[k] = v
       }
     }
     const tier = readTrimmedText(rec.tier)
@@ -532,6 +533,90 @@ export function extractGenerationErrorRecord(raw, options) {
 }
 
 /**
+ * Normalize a gateway channel group label for single-model pickers:
+ * - strip trailing long parenthetical explanations (preserve short qualifiers <= 5 chars like `仅限CC`)
+ * - strip the current model name (full match) or a leading model/family prefix followed by CJK/resolution text
+ * Never returns an empty string for non-empty input.
+ *
+ * @param {string | null | undefined} label
+ * @param {{ modelId?: string | null, modelName?: string | null }} [modelContext]
+ * @returns {string}
+ */
+export function formatChannelGroupDisplayLabel(label, modelContext) {
+  const raw = typeof label === 'string' ? label.trim() : ''
+  if (!raw) return ''
+
+  let compact = raw
+  let previous = ''
+  while (compact !== previous) {
+    previous = compact
+    compact = compact.replace(/\s*[（(]([^（）()]*)[）)]\s*$/u, (whole, inner) => {
+      if (inner.trim().length <= 5) return whole
+      return ''
+    }).trim()
+  }
+  if (!compact) return raw
+
+  if (modelContext && typeof modelContext === 'object') {
+    const fullPrefixes = []
+    const partialPrefixes = []
+    const addCandidate = (target, value) => {
+      const cleaned = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : ''
+      if (cleaned && !target.includes(cleaned)) target.push(cleaned)
+    }
+
+    const rawName = typeof modelContext.modelName === 'string' ? modelContext.modelName.trim() : ''
+    const rawId = typeof modelContext.modelId === 'string' ? modelContext.modelId.trim() : ''
+    const idSpaced = rawId.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
+    const idDotted = idSpaced.replace(/(?<=\d)\s+(?=\d)/g, '.')
+
+    for (const source of [rawName, idSpaced, idDotted]) {
+      if (!source) continue
+      addCandidate(fullPrefixes, source)
+      const tokens = source.split(/\s+/).filter(Boolean)
+      for (let len = tokens.length - 1; len >= 2; len -= 1) {
+        addCandidate(partialPrefixes, tokens.slice(0, len).join(' '))
+      }
+      if (tokens.length >= 2 && /[a-z]/i.test(tokens[0]) && tokens[0].length >= 2) {
+        addCandidate(partialPrefixes, tokens[0])
+      }
+    }
+    if (/\bh3\b/i.test(`${rawName} ${idSpaced}`)) {
+      addCandidate(partialPrefixes, 'H3 视频')
+      addCandidate(partialPrefixes, 'H3')
+    }
+
+    const candidates = [
+      ...fullPrefixes.map((text) => ({ text, allowAnyRemainder: true })),
+      ...partialPrefixes.map((text) => ({ text, allowAnyRemainder: false })),
+    ].sort((a, b) => b.text.length - a.text.length)
+
+    for (const candidate of candidates) {
+      const escaped = candidate.text
+        .split(/\s+/)
+        .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+        .join('\\s+')
+      const exactOrParenRe = new RegExp(`^${escaped}(?:$|[（(])`, 'i')
+      if (exactOrParenRe.test(compact)) break
+      const pattern = new RegExp(`^${escaped}(?:\\s*[·・]\\s*|\\s+)(.+)$`, 'i')
+      const match = compact.match(pattern)
+      if (!match) continue
+      const remainder = match[1].trim()
+      if (!remainder || /^[（()）、，,;；·・/\-]/.test(remainder)) break
+      if (candidate.allowAnyRemainder || /^(?:\d+[pPkK]\b|[\u4e00-\u9fff])/.test(remainder)) {
+        compact = remainder
+        break
+      }
+      // Avoid falling through to a shorter sibling prefix when the longer prefix already matched cleanly
+      // (e.g. prevent "H3 视频 Pro" from falling through to "H3" -> "视频 Pro").
+      break
+    }
+  }
+
+  return compact || raw
+}
+
+/**
  * Format contract option display label uniformly across Hub, Workflow, and Viewer.
  * @param {string} name
  * @param {unknown} value
@@ -615,3 +700,33 @@ export function formatPointsLabel(pointsEstimate) {
     ? `≈${pointsEstimate} 积分`
     : '当前参数不支持报价'
 }
+
+export {
+  CORE_CURATED_MEDIA_PARAMS,
+  KNOWN_DEFERRED_ADVANCED_PARAMS,
+  IMAGE_QUALITY_POPOVER_LABELS,
+  IMAGE_QUALITY_SUMMARY_LABELS,
+  IMAGE_BACKGROUND_LABELS,
+  formatImageQualityLabel,
+  formatImageBackgroundLabel,
+  formatOutputFormatLabel,
+} from './model-contracts/parameter-policy.js'
+
+export {
+  DEFAULT_ASPECT_RATIO_GEOMETRY,
+  ASPECT_RATIO_GEOMETRIES,
+  SUPPORTED_ASPECT_RATIOS,
+  getAspectRatioGeometry,
+  getAspectRatioCssBox,
+} from './model-contracts/aspect-geometry.js'
+
+export {
+  USD_TO_POINTS_RATE,
+  POINTS_REFERENCE_SECONDS,
+  formatEstimatedPoints,
+  estimateChannelMediaCost,
+} from './model-contracts/pricing-estimate.js'
+
+export {
+  formatCompactVideoDuration,
+} from './model-contracts/reference-duration.js'

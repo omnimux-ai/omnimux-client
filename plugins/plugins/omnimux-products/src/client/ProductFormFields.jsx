@@ -15,6 +15,8 @@ import { importErrorKeyOf } from './api.js'
 import { LinkIcon } from './icons.jsx'
 import { TextareaField } from './ProductFormSections.jsx'
 import { CoverDropzone, MediaList } from './ProductMediaSection.jsx'
+import { ProductAssetLinkModal } from './ProductAssetLinkModal.jsx'
+import { ProductMaterialPreviewModal } from './ProductMaterialPreviewModal.jsx'
 import { ScreenshotPreview } from './ScreenshotPreview.jsx'
 import { StrategyFields } from './ProductStrategyFields.jsx'
 
@@ -156,13 +158,21 @@ export function ProductCommerceFields(props) {
   )
 }
 
+const IMPORT_STAGE_KEYS = Object.freeze({
+  fetching: 'add.urlImport.stageFetching',
+  extracting: 'add.urlImport.stageExtracting',
+  capturing: 'add.urlImport.stageCapturing',
+  'downloading-media': 'add.urlImport.stageDownloadingMedia',
+  'analyzing-strategy': 'add.urlImport.stageStrategy',
+})
+
 /**
  * Minimal link bar: paste a landing page, press Enter, fields fill in.
  * Failures stay inline and never block manual entry. `kind` rides along so the
  * server can take the physical route (product images, no browser) or the
  * digital one (two viewports, brand strategy).
  *
- * @param {{ t: (key: string) => string, kind: 'physical' | 'digital', onImported: (data: object) => void }} props
+ * @param {{ t: (key: string) => string, kind: 'physical' | 'digital', onImported: (data: object, options?: object) => void }} props
  */
 export function UrlImportBar(props) {
   const { t, kind, onImported } = props
@@ -197,10 +207,23 @@ export function UrlImportBar(props) {
     abortRef.current = controller
     const seq = seqRef.current + 1
     seqRef.current = seq
+    let receivedPatch = false
     setPhase('loading')
     setMessage(t('add.urlImport.loading'))
     try {
-      const result = await importFromLink(value, kind, { signal: controller.signal })
+      const result = await importFromLink(value, kind, {
+        signal: controller.signal,
+        onStage: (stage) => {
+          if (seqRef.current !== seq || controller.signal.aborted) return
+          const key = Object.hasOwn(IMPORT_STAGE_KEYS, stage) ? IMPORT_STAGE_KEYS[stage] : 'add.urlImport.loading'
+          setMessage(t(key))
+        },
+        onPatch: (patchData, patchPhase) => {
+          if (seqRef.current !== seq || controller.signal.aborted) return
+          receivedPatch = true
+          onImported(patchData, { progressive: true, importSeq: seq, phase: patchPhase })
+        },
+      })
       if (seqRef.current !== seq || controller.signal.aborted) return
       const data = result.ok ? result.body?.data : null
       if (!data || typeof data !== 'object') {
@@ -208,7 +231,7 @@ export function UrlImportBar(props) {
         setMessage(t(importErrorKeyOf(result.body)))
         return
       }
-      onImported(data)
+      onImported(data, receivedPatch ? { progressive: true, importSeq: seq, phase: 'final' } : undefined)
       setPhase('success')
       setMessage(data.analysis?.mode === 'heuristic' ? t('add.urlImport.degraded') : '')
     } catch {
@@ -273,9 +296,28 @@ export function UrlImportBar(props) {
   )
 }
 
-/** 素材区：拖拽/选择入口 + 已选素材列表。分类标签是独立分区，不在这里重复渲染。 */
+/** 素材区：拖拽/选择入口 + 已选素材列表 + 关联资产库与预览弹窗。分类标签是独立分区，不在这里重复渲染。 */
 export function MediaSection(props) {
-  const { t, state, actions, mediaActions, onPick, previewOf } = props
+  const { t, state, actions, mediaActions, onPick, previewOf, productId = '' } = props
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [previewFile, setPreviewFile] = useState(null)
+
+  const handleOpenPicker = () => {
+    setPickerOpen(true)
+  }
+
+  const handleClosePicker = () => {
+    setPickerOpen(false)
+  }
+
+  const handleConfirmAssets = (entries) => {
+    actions.handleLinkAssets?.(entries)
+  }
+
+  const mergedMediaActions = {
+    ...mediaActions,
+    onPreview: (file) => { setPreviewFile(file) },
+  }
 
   return (
     <>
@@ -283,6 +325,7 @@ export function MediaSection(props) {
         t={t}
         onAddPaths={actions.handleAddPaths}
         onPick={onPick}
+        onOpenAssetPicker={handleOpenPicker}
       />
 
       {state.media.length > 0 ? (
@@ -291,9 +334,25 @@ export function MediaSection(props) {
           media={state.media}
           coverId={state.coverId}
           previewOf={previewOf}
-          actions={mediaActions}
+          actions={mergedMediaActions}
         />
       ) : null}
+
+      <ProductAssetLinkModal
+        open={pickerOpen}
+        t={t}
+        existingMedia={state.media}
+        onClose={handleClosePicker}
+        onConfirm={handleConfirmAssets}
+      />
+
+      <ProductMaterialPreviewModal
+        open={Boolean(previewFile)}
+        t={t}
+        file={previewFile}
+        productId={productId}
+        onClose={() => { setPreviewFile(null) }}
+      />
     </>
   )
 }

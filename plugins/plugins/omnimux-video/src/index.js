@@ -15,7 +15,7 @@ export const inject = ['tools']
 export { Config }
 
 const PROCESS_DESCRIPTION =
-  'Local ffmpeg/audio ops (24 slugs; input holds fields; dest optional if destKind=none). Inputs: abs path, http(s), @inspiration/@asset/@product.'
+  'Local ffmpeg/audio ops (24 slugs; input holds fields; dest optional only for read-only ops). Inputs: abs path, http(s), @inspiration/@asset/@product.'
 
 const MATTING_DESCRIPTION = 'Portrait (MODNet) or chroma-key (FFmpeg) matting; extra opts via video_process.'
 
@@ -332,7 +332,7 @@ export function apply(ctx, config = {}) {
         description:
           'media_metadata:{mediaUrl,mediaKind?}. video_trim:{videoUrl,startSeconds?,durationSeconds?|endSeconds?,keepAudio?,precise?}. video_crop:{videoUrl,x,y,width,height,normalized?,keepAudio?}. ' +
           'video_merge:{videoUrls[],keepAudio?}. video_split:{videoUrl,segments[]}. ' +
-          'audio_extract:{videoUrl,outputFormat?,startSeconds?,durationSeconds?}. audio_prepare:{audioUrl,outputFormat?,sampleRate?,channels?}. ' +
+          'audio_extract:{videoUrl,outputFormat?:mp3|m4a|wav,startSeconds?,durationSeconds?}. audio_prepare:{audioUrl,outputFormat?:mp3|m4a|wav,sampleRate?,channels?}. ' +
           'audio_analyze:{mediaUrl,cuts?,sampleRate?,maxSeconds?,aigcDeclared?,platformMusicTag?}. audio_stems:{mediaUrl,modelPath?,threads?}. ' +
           'video_thumbnail_extract:{videoUrl,timeSeconds?,mode?,originalResolution?,exactTime?,width?,height?,maxEdge?,fit?}. ' +
           'video_inline_analysis_prepare:{videoUrl,maxRequestBytes?,preserveTimeline?,keepAudio?}. ' +
@@ -352,7 +352,7 @@ export function apply(ctx, config = {}) {
       },
       dest: {
         type: 'string',
-        description: 'Output file/dir (omit when destKind=none).',
+        description: 'Output file path (single-file ops) or output dir (video_split/unit_split/scene_detect/survey/drive_prep/audio_stems). Omit only for media_metadata, audio_analyze, video_forensics, or video_scene_detect when extractFrames=false and extractShotFrames!=true.',
       },
     }, { additionalProperties: false }),
     output: jsonOut,

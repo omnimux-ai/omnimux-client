@@ -298,6 +298,7 @@ export function apply(ctx, config = {}) {
     onPublishedAccount: ({ accountId }) => analyticsService.schedulePostPublishRefresh({ accountId }),
     notifier,
     getScheduler: () => publishScheduler,
+    getHubEvents: () => ctx.get?.('hubEvents'),
     logger: ctx.logger,
   })
   publishScheduler = config.publishScheduler ?? createPublishScheduler({

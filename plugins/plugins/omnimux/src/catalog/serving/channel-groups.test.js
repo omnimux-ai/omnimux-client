@@ -130,7 +130,7 @@ describe('OmniMux Model Channel Groups & Routing Strategies', () => {
       assert.deepEqual(groups.filter((group) => group.default === true).map((group) => group.wireGroup), [model.defaultGroup])
       const pricedLines = [
         [line480p, '经济版', '480p', 0.16912, 6.76],
-        ['seedance-2-5-480p-pro', '优选版', '480p', 0.28125, 11.25],
+        ['seedance-2-5-480p-pro', '全能版', '480p', 0.28125, 11.25],
         [line720p, '标准版', '720p', 0.17014, 6.81],
         ['seedance-2-5-720p-pro', '旗舰版', '720p', 0.28166, 11.27],
       ]
@@ -147,6 +147,38 @@ describe('OmniMux Model Channel Groups & Routing Strategies', () => {
       }
       assert.equal(groups.some((group) => group.wireGroup === 'seedance-2-5-task-pro'), false)
       assert.equal(groups.some((group) => group.wireGroup === 'seedance-cheap'), false)
+      for (const [key, rawLabel] of Object.entries(snapshot.groups?.usable || {})) {
+        assert.doesNotMatch(rawLabel, /[()（）·・/]/, `bundled usable label ${key} has forbidden punctuation: ${rawLabel}`)
+        assert.doesNotMatch(rawLabel, /[档池]$/, `bundled usable label ${key} has legacy suffix: ${rawLabel}`)
+      }
+    })
+
+    it('strips shared parent prefixes for 4-word sub-variants sharing an eco group', () => {
+      const makeSnap = (modelId, displayName) => ({
+        groups: {
+          usable: { default: '标准版', 'gpt-image-2.6-eco': 'GPT Image 2.6 经济版' },
+          ratio: { default: 1, 'gpt-image-2.6-eco': 0.65 },
+        },
+        models: [
+          {
+            id: modelId,
+            displayName,
+            enableGroups: ['default', 'gpt-image-2.6-eco'],
+            groupOrder: ['default', 'gpt-image-2.6-eco'],
+            defaultGroup: 'default',
+            billing: { mode: 'per_task', unitPriceUsd: 0.05 },
+          },
+        ],
+      })
+      for (const [modelId, displayName] of [
+        ['gpt-image-2.6-flare', 'GPT Image 2.6 Flare'],
+        ['gpt-image-2.6-sunburst', 'GPT Image 2.6 Sunburst'],
+      ]) {
+        const groups = getModelChannelGroups(modelId, makeSnap(modelId, displayName))
+        const eco = groups.find((g) => g.wireGroup === 'gpt-image-2.6-eco')
+        assert.equal(eco?.label, '经济版')
+        assert.equal(eco?.fullLabel, 'GPT Image 2.6 经济版')
+      }
     })
 
     it('returns empty array for models without defined groups', () => {
@@ -1132,6 +1164,84 @@ describe('OmniMux Model Channel Groups & Routing Strategies', () => {
       })
       assert.deepEqual(blockedPlan.candidates, [])
       assert.deepEqual(blockedPlan.unresolvedGroups, ['byok-fal'])
+    })
+  })
+
+  describe('unified single-model channel label projection', () => {
+    it('projects muse-image and muse-video directly from gateway pool label without local overrides', () => {
+      assert.equal(MODEL_CHANNEL_GROUPS['muse-image'], undefined)
+      assert.equal(MODEL_CHANNEL_GROUPS['muse-video'], undefined)
+      const { snapshot } = normalizePricingPayload({
+        data: [
+          { model_name: 'muse-image', enable_groups: ['pool'] },
+          { model_name: 'muse-video', enable_groups: ['pool'] },
+        ],
+        usable_group: { pool: '畅享版' },
+        group_ratio: { pool: 0.285714 },
+      })
+      for (const modelId of ['muse-image', 'muse-video']) {
+        const [group] = getModelChannelGroups(modelId, snapshot)
+        assert.equal(group.id, 'pool')
+        assert.equal(group.wireGroup, 'pool')
+        assert.equal(group.label, '畅享版')
+        assert.equal(group.badge, undefined)
+      }
+    })
+
+    it('strips model prefixes and preserves fullLabel on gateway-published tiers', () => {
+      const { snapshot } = normalizePricingPayload({
+        data: [
+          {
+            model_name: 'gpt-image-2.6',
+            enable_groups: ['default', 'gpt-image-2.6-eco'],
+            group_order: ['default', 'gpt-image-2.6-eco'],
+            default_group: 'default',
+          },
+          {
+            model_name: 'seedance-2-5',
+            enable_groups: ['seedance-2-5-720p-plus'],
+          },
+          {
+            model_name: 'wan-3.0',
+            enable_groups: ['wan-3.0-720p-eco', 'wan-3.0-prime'],
+          },
+          {
+            model_name: 'minimax-h3-video',
+            enable_groups: ['minimax-h3-video-digital-human'],
+          },
+        ],
+        usable_group: {
+          default: '标准版',
+          'gpt-image-2.6-eco': 'GPT Image 2.6 经济版',
+          'seedance-2-5-720p-plus': 'Seedance 2.5 720p 全能版',
+          'wan-3.0-720p-eco': 'Wan 3.0 720p 经济版',
+          'wan-3.0-prime': 'Wan 3.0 旗舰版',
+          'minimax-h3-video-digital-human': 'MiniMax H3 Video 数字人口播',
+        },
+        group_ratio: {
+          default: 1,
+          'gpt-image-2.6-eco': 0.65,
+          'seedance-2-5-720p-plus': 0.266544,
+          'wan-3.0-720p-eco': 0.714288,
+          'wan-3.0-prime': 1.5,
+          'minimax-h3-video-digital-human': 1,
+        },
+      })
+      const gptGroups = getModelChannelGroups('gpt-image-2.6', snapshot)
+      assert.deepEqual(gptGroups.map((g) => g.label), ['标准版', '经济版'])
+      assert.equal(gptGroups[0].fullLabel, undefined)
+      assert.equal(gptGroups[1].fullLabel, 'GPT Image 2.6 经济版')
+
+      const seedanceGroups = getModelChannelGroups('seedance-2-5', snapshot)
+      assert.deepEqual(seedanceGroups.map((g) => g.label), ['720p 全能版'])
+      assert.equal(seedanceGroups[0].fullLabel, 'Seedance 2.5 720p 全能版')
+
+      const wanGroups = getModelChannelGroups('wan-3.0', snapshot)
+      assert.deepEqual(wanGroups.map((g) => g.label), ['720p 经济版', '旗舰版'])
+      assert.equal(wanGroups[0].fullLabel, 'Wan 3.0 720p 经济版')
+
+      const h3Groups = getModelChannelGroups('minimax-h3-video', snapshot)
+      assert.deepEqual(h3Groups.map((g) => g.label), ['数字人口播'])
     })
   })
 })

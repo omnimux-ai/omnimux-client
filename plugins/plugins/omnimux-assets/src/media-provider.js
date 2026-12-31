@@ -175,7 +175,7 @@ export function createLibraryMediaProvider({ library, artifacts, paths }) {
     } else {
       let resolved
       try {
-        resolved = library.resolveEntryPath(handle.libraryAssetId, handle.fileId)
+        resolved = library.resolveEntryPath(handle.libraryAssetId, handle.fileId, handle.subPath || '')
       } catch (error) {
         const status = classifyLibraryError(error)
         if (status) return { status, error }
@@ -212,6 +212,7 @@ export function createLibraryMediaProvider({ library, artifacts, paths }) {
       scope: 'library-file',
       libraryAssetId: handle.libraryAssetId,
       fileId: handle.fileId,
+      ...(handle.subPath ? { subPath: handle.subPath } : {}),
       sha256: integrity.digest,
     }
     if (handle.sha256 && handle.sha256 !== integrity.digest) {
@@ -246,6 +247,10 @@ export function createLibraryMediaProvider({ library, artifacts, paths }) {
         }
       }
       return { status: target.status, exists: false }
+    },
+
+    listCategories() {
+      return typeof library?.listCategories === 'function' ? library.listCategories() : []
     },
 
     async resolveRef(rawRef) {

@@ -7,6 +7,7 @@ import { isCanvasClipBinding } from './client/clip-events.js'
 import { ClipDomainError, isClipRevision, isClipToken } from './errors.js'
 import { postProcessExportMp4, validateExportRangeRequest, validateExportReframeOptions } from './media/exportPostProcess.js'
 import { validateLoudnessOptions } from './media/loudness.js'
+import { verifyExportMp4 } from './media/verifyExport.js'
 import { assertProjectId } from './paths.js'
 
 const UPLOAD_TTL_MS = 30 * 60 * 1_000
@@ -185,7 +186,7 @@ function serializeProjectWrite(key, write) {
  * dispatch. Keep its one-time uploadToken in the targeted claim response.
  * Only the authenticated raw-upload handler may supply tempPath.
  */
-export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
+export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg, getFfmpegResolver, getHubEvents }) {
   const jobsDir = join(resolve(paths.exportsDir), 'jobs')
   mkdirSync(jobsDir, { recursive: true, mode: 0o700 })
   const root = realpathSync(jobsDir)
@@ -197,6 +198,30 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
   const failedPath = (id) => join(root, `${id}.failed.json`)
   const cancelledPath = (id) => join(root, `${id}.cancelled.json`)
   const canvasPath = (id) => join(versionDir(id), 'canvas.json')
+  const uploadStartedAt = new Map()
+  const emittedExportJobIds = new Set()
+
+  function emitExportFunnel(exportJobId, { status, durationMs, errorCode }) {
+    if (typeof getHubEvents !== 'function') return
+    if (emittedExportJobIds.has(exportJobId)) return
+    emittedExportJobIds.add(exportJobId)
+    try {
+      const bus = getHubEvents()
+      if (!bus || typeof bus.emit !== 'function') return
+      bus.emit({
+        type: 'omnimux:funnel',
+        payload: {
+          event: 'funnel-clip-export',
+          mode: 'single',
+          status,
+          ...(durationMs !== undefined ? { durationMs: Math.max(0, Math.round(durationMs)) } : {}),
+          ...(errorCode ? { errorCode } : {}),
+        },
+      })
+    } catch (error) {
+      console.debug('[omnimux-clip] export funnel emit failed:', error instanceof Error ? error.message : String(error))
+    }
+  }
 
   function requireJob(id) {
     const exportJobId = normalizeJobId(id)
@@ -352,6 +377,13 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
       status: 'canvas-failed', error: { code: 'canvas-commit-failed', message: 'The MP4 was saved. Retry the canvas commit using the same export job.' },
     }
     writeJson(canvasPath(exportJobId), persisted)
+    const startedMs = uploadStartedAt.get(exportJobId)
+    const durationMs = startedMs !== undefined ? Date.now() - startedMs : undefined
+    if (persisted.status === 'committed') {
+      emitExportFunnel(exportJobId, { status: 'done', durationMs })
+    } else if (persisted.status === 'canvas-failed') {
+      emitExportFunnel(exportJobId, { status: 'failed', durationMs, errorCode: persisted.error?.code })
+    }
     // Reclaim the duplicate staging MP4 only after the project artifact exists on disk
     // and the canvas graph commit receipt has been durably persisted.
     if (persisted.status === 'committed' && persisted.artifactCommitted === true
@@ -363,7 +395,7 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
     return receipt(job)
   }
 
-  function persistFile(job, source, stat, media, sha256, postResult) {
+  function persistFile(job, source, stat, media, sha256, postResult, verification) {
     const { exportJobId, projectId } = job
     // This check and the durable rename form the cancellation boundary. No
     // asynchronous work may be added between them and the canvas commit call.
@@ -383,6 +415,7 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
         ...(postResult?.loudness ? { loudness: postResult.loudness } : {}),
         ...(postResult?.reframe ? { reframe: postResult.reframe } : {}),
         ...(job.rangeRequest ? { range: job.rangeRequest } : {}),
+        ...(verification ? { verification } : {}),
         ...media,
       }
       writeJson(join(stage, 'file.json'), { bytes: stat.size, output, superseded })
@@ -416,6 +449,7 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
     const current = receipt(job)
     if (current.status !== 'awaiting-upload') return current
     writeJson(cancelledPath(job.exportJobId), { cancelled: true })
+    emitExportFunnel(job.exportJobId, { status: 'canceled' })
     return receipt(job)
   }
 
@@ -437,6 +471,8 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
     const source = sourcePath(tmpDir, tempPath)
     const pendingKey = versionDir(job.exportJobId)
     uploadsInFlight.add(pendingKey)
+    const startedMs = Date.now()
+    uploadStartedAt.set(job.exportJobId, startedMs)
     try {
       const file = await open(source, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
       let stat
@@ -446,7 +482,7 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
         stat = await file.stat()
         if (!stat.isFile()) throw invalidMp4()
         media = await probeMp4(file, stat.size)
-        if (!job.loudness) sha256 = await hashOpenFile(file, stat.size)
+        if (!job.reframe && !job.loudness) sha256 = await hashOpenFile(file, stat.size)
       } finally {
         await file.close()
       }
@@ -476,10 +512,40 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
           }
           finalSource = processedTemp
         }
+        assertNotCancelled(job)
+        const expectedDimensions = postResult?.width > 0 && postResult?.height > 0
+          ? { width: postResult.width, height: postResult.height }
+          : {}
+        const verification = await verifyExportMp4({
+          filePath: finalSource,
+          expected: { audio: job.loudness ? 'required' : 'optional', ...expectedDimensions },
+          expectedSha256: sha256,
+          fileStat: stat,
+          containerVerified: true,
+          totalTimeoutMs: 90_000,
+          bin: mediaFfmpeg?.bin,
+          runChild: mediaFfmpeg?.runChild,
+          ffmpegResolver: mediaFfmpeg?.ffmpegResolver ?? getFfmpegResolver?.(),
+        })
+        assertNotCancelled(job)
+        if (verification.status === 'failed') {
+          const failedChecks = verification.checks.filter((check) => check.status === 'failed')
+          const failedNames = failedChecks.map((check) => check.name)
+          const failedSummaries = failedChecks.map((check) => `${check.name}: ${check.details}`)
+          throw new ClipDomainError(
+            'export-verification-failed',
+            `Exported MP4 failed technical decode verification (${failedNames.join(', ')}).`,
+            { errors: failedSummaries },
+          )
+        }
         return await serializeProjectWrite(join(root, projectId), async () => {
-          persistFile(job, finalSource, stat, media, sha256, postResult)
+          persistFile(job, finalSource, stat, media, sha256, postResult, verification)
           if (processedTemp) rmSync(source, { force: true })
-          return commitCanvas(job)
+          const out = await commitCanvas(job)
+          if (!job.binding && out.status === 'file-saved') {
+            emitExportFunnel(job.exportJobId, { status: 'done', durationMs: Date.now() - startedMs })
+          }
+          return out
         })
       } finally {
         if (processedTemp) rmSync(processedTemp, { force: true })
@@ -489,14 +555,23 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
       if (error instanceof ClipDomainError && (
         error.code === 'invalid-export-media'
         || error.code === 'export-ffmpeg-missing'
+        || error.code === 'export-verification-failed'
         || error.code.startsWith('export-loudness-')
         || error.code.startsWith('export-reframe-')
         || error.code.startsWith('export-range-')
       )) {
-        writeJson(failedPath(job.exportJobId), { code: error.code, message: error.message })
+        writeJson(failedPath(job.exportJobId), {
+          code: error.code,
+          message: error.message,
+          ...(error.code === 'export-verification-failed' && Array.isArray(error.details?.errors)
+            ? { errors: error.details.errors }
+            : {}),
+        })
+        emitExportFunnel(job.exportJobId, { status: 'failed', durationMs: Date.now() - startedMs, errorCode: error.code })
       }
       throw error
     } finally {
+      uploadStartedAt.delete(job.exportJobId)
       uploadsInFlight.delete(pendingKey)
     }
   }
@@ -505,11 +580,32 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
     return receipt(requireJob(exportJobId))
   }
 
+  async function verify(exportJobId, { expected, signal, totalTimeoutMs } = {}) {
+    const job = requireJob(exportJobId)
+    const current = receipt(job)
+    if (!current.fileSaved || !current.output?.videoPath) {
+      throw ClipDomainError.notFound('Export job has no saved MP4 to verify.')
+    }
+    return verifyExportMp4({
+      filePath: current.output.videoPath,
+      expected: {
+        audio: job.loudness ? 'required' : 'optional',
+        ...expected,
+      },
+      expectedSha256: current.output.sha256,
+      signal,
+      ...(totalTimeoutMs !== undefined ? { totalTimeoutMs } : {}),
+      bin: mediaFfmpeg?.bin,
+      runChild: mediaFfmpeg?.runChild,
+      ffmpegResolver: mediaFfmpeg?.ffmpegResolver ?? getFfmpegResolver?.(),
+    })
+  }
+
   /** A trusted retry uses the persisted MP4 and never needs an upload proof. */
   function retryCanvas(exportJobId) {
     const job = requireJob(exportJobId)
     return serializeProjectWrite(join(root, job.projectId), () => commitCanvas(job))
   }
 
-  return { begin, authorizeUpload, verifyUploadProof: requireUploadProof, upload, cancel, get, retryCanvas }
+  return { begin, authorizeUpload, verifyUploadProof: requireUploadProof, upload, cancel, get, verify, retryCanvas }
 }

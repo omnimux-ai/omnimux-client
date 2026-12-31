@@ -1,0 +1,72 @@
+{
+  "issue": 1646,
+  "feature": "feat-product-asset-link-and-formats",
+  "environment": {
+    "mode": "isolated-web-qa",
+    "realAssetsDispatcher": true,
+    "realProductsDispatcher": true,
+    "realMediaResolver": true,
+    "realModelRequest": false,
+    "note": "Verified compiled ProductFormPage and Asset Library/Product HTTP routes against an isolated temporary DSH_HOME with real local image, audio, text, and nested folder fixtures plus a standalone host Modal.module.css shim for centered overlay geometry. Real model/gateway calls are not applicable for local storage and UI reference linking."
+  },
+  "checks": [
+    {
+      "name": "dropzone-three-actions-and-mixed-materials-dark",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "buttons=[选择文件,选择文件夹,关联资产库]; icon.png cover row shows straight left rule + 当前封面; folder/audio/text/image/linked rows display distinct icons and metadata; hasMiddot=false; overflowX=false"
+    },
+    {
+      "name": "missing-asset-warning-badge-no-duplication",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "missingBadgeText=原资产已移除, missingMetaText=null, cover and preview buttons suppressed on broken link while unlink remains available"
+    },
+    {
+      "name": "asset-picker-modal-opaque-search-height-and-drill",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "modalBg=rgb(31, 34, 41), backdropFilter=none, modalCenterDeltaX=0, modalCenterDeltaY=0, searchHeight=32, searchWidth=590; category filter chip 场景 filters to 极简棚拍; folder drill-down into 品牌素材包 lists sub, brief.md (已关联), and voice.wav"
+    },
+    {
+      "name": "escape-key-closes-modal-without-leaving-form",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "Pressing Escape inside open ProductAssetLinkModal dismissed only the modal dialog and kept ProductFormPage mounted"
+    },
+    {
+      "name": "material-preview-modal-folder-to-text",
+      "viewport": "1440x900",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "Opening 本地素材包 preview drilled into nested script.md and streamed UTF-8 Markdown content from the real HTTP text route"
+    },
+    {
+      "name": "save-zero-copy-live-tracking-and-delete-safety",
+      "pass": true,
+      "evidence": "Saving after linking 极简棚拍 yielded ok=true, mediaCount=7, linkedCount=4, managedCountBeforeLink=4, managedCountNow=4 (zero file copies). Renaming source asset updated row cite live to @角色/林晓-实时更新 on reload. Deleting product confirmed productGone=true while linxiaoStillExists=true, studioStillExists=true, studioFileExists=true"
+    },
+    {
+      "name": "light-theme-parity",
+      "viewport": "1440x900",
+      "theme": "light",
+      "pass": true,
+      "evidence": "Visually verified readable badges, straight cover stripe, amber warning border, and live-updated cite @角色/林晓-实时更新 in light mode"
+    },
+    {
+      "name": "narrow-390px-single-line-rows",
+      "viewport": "390x844",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "scrollWidth=390, innerWidth=390, overflowX=false; all 8 material rows rendered cleanly at height=54 with overflow=false"
+    }
+  ],
+  "notVerified": [
+    "Real model/gateway calls are not exercised by this local storage and UI feature.",
+    "Electron desktop shell native OS file picker and live Dev sync remain tracked for post-merge Dev verification."
+  ]
+}

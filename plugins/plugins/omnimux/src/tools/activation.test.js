@@ -37,6 +37,7 @@ const MARKET_DOMAINS_LIB = join(PLUGINS_ROOT, 'omnimux-market', 'lib', 'expert-t
 
 const INTENTIONALLY_UNMANAGED_HUB_UTILITIES = new Set([
   'omnimux_activate_tools',
+  'omnimux_catalog_search',
   'omnimux_models_list',
   'omnimux_page_fetch',
   'omnimux_text_complete',
@@ -346,6 +347,7 @@ describe('OmniMux Tool Domain Taxonomy & Pure Helpers', () => {
   it('computes denied tools only for inactive lazy domains while preserving core, bots, viewer, workbench, and third-party tools', () => {
     const universe = [
       'omnimux_activate_tools',
+      'omnimux_catalog_search',
       'workbench_get_active_view',
       'workbench_open_tab',
       'display_file',
@@ -423,11 +425,13 @@ describe('OmniMux Tool Domain Taxonomy & Pure Helpers', () => {
       'inspiration',
     ])
     assert.deepEqual(resolveDomainsForVirtualReferences('Review @"/Users/demo/clip 01.mp4"'), ['media_gen'])
+    assert.deepEqual(resolveDomainsForVirtualReferences('Use @materials/templates/tpl-123.tpl'), ['inspiration'])
     assert.deepEqual(resolveDomainsForVirtualReferences('plain text without unified refs'), [])
 
     assert.deepEqual(resolveDomainsForSkill('  Clip-Craft '), ['clip', 'media_gen'])
     assert.deepEqual(resolveDomainsForSkill('app-social-video'), ['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen', 'social_data', 'analytics'])
     assert.deepEqual(resolveDomainsForSkill('narrative-film-director'), ['assets', 'workflow', 'clip', 'media_gen'])
+    assert.deepEqual(resolveDomainsForSkill('talking-head-video'), ['assets', 'workflow', 'clip', 'media_gen'])
     assert.deepEqual(resolveDomainsForSkill('global-ad-localizer'), ['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen', 'social_data'])
     assert.deepEqual(resolveDomainsForSkill('ugc-ad-en'), ['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen'])
     assert.deepEqual(resolveDomainsForSkill('viral-slideshow-v2'), ['products', 'assets', 'inspiration', 'workflow', 'clip', 'media_gen'])
@@ -992,5 +996,143 @@ describe('OmniMux Tool Activation Coordinator', () => {
     dispose()
     assert.equal(services.has('omnimuxToolDomains'), false)
     h.disposeAll()
+  })
+
+  it('keeps workflow domain unactivated on empty or loading default canvas shell, unlocks on populated/selection/portal/explicit tab, and strips workflow from clip-recreate', () => {
+    assert.deepEqual(resolveDomainsForSkill('clip-recreate'), ['clip', 'media_gen', 'assets', 'products', 'inspiration'])
+    assert.deepEqual(resolveDomainsForTabId('omnimux-workflow:canvas'), ['workflow', 'media_gen', 'assets', 'products'])
+    assert.deepEqual(
+      resolveDomainsForTabId('omnimux-workflow:canvas', {
+        surface: { tabId: 'omnimux-workflow:canvas', panelOpen: true },
+        view: { kind: 'canvas', extra: { workspaceId: 'ws_empty', canvasState: 'empty', canvasNodeCount: 0 } },
+        selection: [],
+      }),
+      [],
+    )
+    assert.deepEqual(
+      resolveDomainsForTabId('omnimux-workflow:canvas', {
+        surface: { tabId: 'omnimux-workflow:canvas', panelOpen: true },
+        view: { kind: 'canvas', extra: { workspaceId: 'ws_loading', canvasState: 'loading' } },
+        selection: [],
+      }),
+      [],
+    )
+    assert.deepEqual(
+      resolveDomainsForTabId('omnimux-workflow:canvas', {
+        surface: { tabId: 'omnimux-workflow:canvas', panelOpen: true },
+        view: { kind: 'canvas', extra: { workspaceId: 'ws_empty_sel', canvasState: 'empty', canvasNodeCount: 0 } },
+        selection: [{ id: 'node_1' }],
+      }),
+      ['workflow', 'media_gen', 'assets', 'products'],
+    )
+    assert.deepEqual(
+      resolveDomainsForTabId('omnimux-workflow:canvas', {
+        surface: { tabId: 'omnimux-workflow:canvas', panelOpen: true },
+        view: {
+          kind: 'canvas',
+          extra: {
+            workspaceId: 'ws_portal',
+            canvasState: 'empty',
+            canvasNodeCount: 0,
+            clip: { mode: 'canvas', workspaceId: 'ws_portal', nodeId: 'n_clip', projectId: 'proj_1' },
+          },
+        },
+        selection: [],
+      }),
+      ['workflow', 'media_gen', 'assets', 'products', 'clip'],
+    )
+
+    const h = createCoordinatorHostHarness({
+      initialTools: [
+        'omnimux_activate_tools',
+        'workbench_open_tab',
+        'workflow_create',
+        'workflow_list',
+        'omnimux_image_submit',
+        'assets_list',
+        'products_list',
+        'clip_list',
+        'clip_edit',
+        'inspiration_search',
+      ],
+    })
+    const dispose = mountToolActivationCoordinator(h.ctx, { mailbox: h.mailbox })
+
+    // Seed with empty default canvas shell before agent creation
+    h.mailbox.updateViewport({
+      schemaVersion: 1,
+      ok: true,
+      capturedAt: Date.now(),
+      sessionId: 'ses_empty_canvas',
+      surface: { tabId: 'omnimux-workflow:canvas', panelOpen: true },
+      view: { kind: 'canvas', extra: { workspaceId: 'ws_empty', canvasState: 'loading' } },
+      selection: [],
+    })
+    const agent = h.createAgent({ sessionId: 'ses_empty_canvas', presetId: 'omni-agent' })
+    assert.equal(agent.visibleToolNames().includes('workflow_create'), false)
+    assert.equal(agent.visibleToolNames().includes('assets_list'), false)
+    assert.equal(agent.visibleToolNames().includes('clip_edit'), false)
+
+    // Transition loading -> empty stays neutral
+    h.mailbox.updateViewport({
+      schemaVersion: 1,
+      ok: true,
+      capturedAt: Date.now(),
+      sessionId: 'ses_empty_canvas',
+      surface: { tabId: 'omnimux-workflow:canvas', panelOpen: true },
+      view: { kind: 'canvas', extra: { workspaceId: 'ws_empty', canvasState: 'empty', canvasNodeCount: 0 } },
+      selection: [],
+    })
+    assert.equal(agent.visibleToolNames().includes('workflow_create'), false)
+
+    // Loading clip-recreate unlocks clip/media_gen/assets/products/inspiration without leaking workflow
+    h.emit('tools/result', { agent, name: 'skill', arguments: { name: 'clip-recreate' } }, { isError: false, value: {} })
+    assert.equal(agent.visibleToolNames().includes('clip_edit'), true)
+    assert.equal(agent.visibleToolNames().includes('inspiration_search'), true)
+    assert.equal(agent.visibleToolNames().includes('products_list'), true)
+    assert.equal(agent.visibleToolNames().includes('workflow_create'), false)
+
+    // Transition empty -> populated immediately unlocks workflow
+    h.mailbox.updateViewport({
+      schemaVersion: 1,
+      ok: true,
+      capturedAt: Date.now(),
+      sessionId: 'ses_empty_canvas',
+      surface: { tabId: 'omnimux-workflow:canvas', panelOpen: true },
+      view: { kind: 'canvas', extra: { workspaceId: 'ws_empty', canvasState: 'populated', canvasNodeCount: 1 } },
+      selection: [],
+    })
+    assert.equal(agent.visibleToolNames().includes('workflow_create'), true)
+
+    // Separate agent: explicit workbench_open_tab still unlocks workflow even without envelope
+    const agentExplicit = h.createAgent({ sessionId: 'ses_explicit_canvas', presetId: 'omni-agent' })
+    h.emit(
+      'tools/result',
+      { agent: agentExplicit, name: 'workbench_open_tab', arguments: { tabId: 'omnimux-workflow:canvas' } },
+      { isError: false, value: { applied: true, code: 'opened' } },
+    )
+    assert.equal(agentExplicit.visibleToolNames().includes('workflow_create'), true)
+
+    // Legacy canvas envelope omitting canvasState/canvasNodeCount stays backward compatible
+    h.mailbox.updateViewport({
+      schemaVersion: 1,
+      ok: true,
+      capturedAt: Date.now(),
+      sessionId: 'ses_legacy_canvas',
+      surface: { tabId: 'omnimux-workflow:canvas', panelOpen: true },
+      view: { kind: 'canvas', extra: { workspaceId: 'ws_legacy' } },
+      selection: [],
+    })
+    const agentLegacy = h.createAgent({ sessionId: 'ses_legacy_canvas', presetId: 'omni-agent' })
+    assert.equal(agentLegacy.visibleToolNames().includes('workflow_create'), true)
+
+    dispose()
+    h.disposeAll()
+  })
+
+  it('hides products_import_from_link at omni-agent cold start and unlocks it on products domain activation', () => {
+    const universe = ['workbench_get_active_view', 'products_list', 'products_import_from_link', 'clip_edit']
+    assert.deepEqual(computeOmniAgentDeniedTools(universe, []), ['clip_edit', 'products_import_from_link', 'products_list'])
+    assert.deepEqual(computeOmniAgentDeniedTools(universe, ['products']), ['clip_edit'])
   })
 })

@@ -1,6 +1,6 @@
 {
   "name": "dsh-desktop-next",
-  "version": "2.0.44",
+  "version": "2.0.46",
   "private": true,
   "description": "Experimental upstream-inspired DSH Desktop with Profiles, recovery, remote control and Community Market",
   "desktopName": "dsh-desktop-next.desktop",
@@ -384,7 +384,8 @@
       ]
     ],
     "protectedBundles": [
-      "omnimux"
+      "omnimux",
+      "omnimux-analytics"
     ]
   },
   "build": {
@@ -568,6 +569,7 @@
       "**/node_modules/@deepseek-ai/dsh-agent-preset/**/*",
       "**/node_modules/@deepseek-ai/dsh-skill-badge/**/*",
       "**/node_modules/omnimux-*/skills/**/*",
+      "**/node_modules/omnimux-video/scripts/**/*",
       "**/node_modules/pnpm/**/*",
       "${env.DSH_NEXT_PAYLOAD_DIR}/scripts/node-bin/**/*",
       "${env.DSH_NEXT_PAYLOAD_DIR}/assets/**/*",

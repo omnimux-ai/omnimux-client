@@ -3,6 +3,8 @@ import { describe, it } from 'node:test'
 import { mountHeadlessSkill } from '../../omnimux/src/headless/mount.js'
 import {
   ANALYSIS_MODES,
+  MAX_TOKENS_DIGITAL_BASICS,
+  analyzeDigitalBasics,
   analyzeLandingPage,
   composePageContent,
   isDigitalLandingPage,
@@ -12,12 +14,14 @@ import {
 } from './ai-analysis.js'
 import {
   BRAND_STRATEGY_OUTPUT_SCHEMA,
+  DIGITAL_BASICS_OUTPUT_SCHEMA,
   PHYSICAL_IMPORT_OUTPUT_SCHEMA,
 } from './analysis-schema.js'
 import { normalizeBrandStrategy } from './brand-strategy.js'
 import { parseHtmlDocument } from './link-importer.js'
 import {
   PRODUCTS_BRAND_STRATEGY_SKILL,
+  PRODUCTS_DIGITAL_BASICS_SKILL,
   PRODUCTS_PHYSICAL_IMPORT_SKILL,
 } from './products-skills.js'
 
@@ -1020,5 +1024,64 @@ describe('ai-analysis · one import through Hub headlessSkill', () => {
     const r2 = await p2
     assert.equal(r2.mode, ANALYSIS_MODES.MODEL)
     assert.equal(r2.fields.name, 'MiniMax 开放平台')
+  })
+
+  it('requests reasoning minimal for physical import and digital basics while keeping inherit for brand strategy', async () => {
+    const calls = []
+    const hub = {
+      headlessSkill: {
+        run: async (request) => {
+          calls.push(request)
+          if (request.skillName === PRODUCTS_PHYSICAL_IMPORT_SKILL) {
+            return { data: PHYSICAL_PAYLOAD, model: 'fast-model' }
+          }
+          if (request.skillName === PRODUCTS_DIGITAL_BASICS_SKILL) {
+            return {
+              data: {
+                name: '星镜拍',
+                brand: '星镜拍',
+                selling_points: '一张基准照生成统一光影成片',
+                target_audience: '女性创作者',
+                categories: ['视频创作', 'AI 应用'],
+              },
+              model: 'fast-model',
+            }
+          }
+          return { data: BRAND_PAYLOAD, model: 'strategy-model' }
+        },
+      },
+    }
+
+    const physical = await analyzeLandingPage({
+      hub,
+      kind: 'physical',
+      url: PHYSICAL_URL,
+      page: page({ title: 'Aurora Mug', text: 'Double-wall ceramic mug' }),
+    })
+    assert.equal(physical.mode, ANALYSIS_MODES.MODEL)
+    assert.equal(calls[0].reasoning, 'minimal')
+
+    const basics = await analyzeDigitalBasics({
+      hub,
+      url: DIGITAL_URL,
+      page: page({ title: '星镜拍', text: '一张基准照生成统一光影成片' }),
+    })
+    assert.equal(basics.mode, ANALYSIS_MODES.MODEL)
+    assert.equal(basics.fields.name, '星镜拍')
+    assert.equal(basics.fields.brand, '星镜拍')
+    assert.equal(calls[1].skillName, PRODUCTS_DIGITAL_BASICS_SKILL)
+    assert.equal(calls[1].reasoning, 'minimal')
+    assert.equal(calls[1].maxTokens, MAX_TOKENS_DIGITAL_BASICS)
+    assert.deepEqual(calls[1].outputSchema, DIGITAL_BASICS_OUTPUT_SCHEMA)
+
+    const digital = await analyzeLandingPage({
+      hub,
+      kind: 'digital',
+      url: DIGITAL_URL,
+      page: page({ title: 'MiniMax 开放平台', text: '一站式多模态模型服务' }),
+    })
+    assert.equal(digital.mode, ANALYSIS_MODES.MODEL)
+    assert.equal(calls[2].skillName, PRODUCTS_BRAND_STRATEGY_SKILL)
+    assert.equal(calls[2].reasoning, undefined)
   })
 })

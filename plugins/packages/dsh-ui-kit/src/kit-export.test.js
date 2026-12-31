@@ -16,6 +16,8 @@ const pickerPrimitivesJsPath = join(root, 'lib/picker-primitives.js')
 const pickerPrimitivesDtsPath = join(root, 'lib/picker-primitives.d.ts')
 const actionCardLibJsPath = join(root, 'lib/action-card.js')
 const actionCardLibDtsPath = join(root, 'lib/action-card.d.ts')
+const durationLibJsPath = join(root, 'lib/duration-control.js')
+const durationLibDtsPath = join(root, 'lib/duration-control.d.ts')
 const srcIndexPath = join(root, 'src/index.ts')
 
 const EXPECTED_PICKER_EXPORTS = [
@@ -126,6 +128,16 @@ const EXPECTED_EXPORTS = [
   "MATERIAL_TOKENS_CSS",
   "MATERIAL_VARS",
   "ChecklistActionCardBody",
+  "DurationControl",
+  "TAB_ORDER_CHANGE_EVENT",
+  "applyTabOrder",
+  "computeDragReorderLayout",
+  "normalizeTabOrder",
+  "readTabOrder",
+  "reorderTabIds",
+  "resolveDragTargetIndex",
+  "resolveInitialTabId",
+  "writeTabOrder",
 ]
 
 function extractEsmExports(code) {
@@ -217,6 +229,31 @@ describe('dsh-ui-kit export contract', () => {
     const exportedSymbols = new Set(extractEsmExports(code))
     assert.ok(exportedSymbols.has('ChecklistActionCardBody'), 'Missing ChecklistActionCardBody in lib/action-card.js')
     assert.ok(dts.includes('ChecklistActionCardBody'), 'lib/action-card.d.ts must declare ChecklistActionCardBody')
+  })
+
+  it('verifies that lib/duration-control.js is primitives-free and exports DurationControl', () => {
+    assert.ok(existsSync(durationLibJsPath), 'lib/duration-control.js must exist (run pnpm build first)')
+    assert.ok(existsSync(durationLibDtsPath), 'lib/duration-control.d.ts must exist (run pnpm build first)')
+    const code = readFileSync(durationLibJsPath, 'utf8')
+    const dts = readFileSync(durationLibDtsPath, 'utf8')
+    const exportedSymbols = new Set(extractEsmExports(code))
+    assert.ok(exportedSymbols.has('DurationControl'), 'Missing DurationControl in lib/duration-control.js')
+    assert.ok(dts.includes('DurationControl'), 'lib/duration-control.d.ts must declare DurationControl')
+    const importSpecs = [...code.matchAll(/^(?:import|export)\s+(?:[^'"]*\s+from\s+)?["']([^"']+)["']/gm)].map((m) => m[1])
+    assert.deepEqual(
+      importSpecs.filter((s) => s !== 'react' && s !== 'react/jsx-runtime'),
+      [],
+      `duration-control must not import host primitives or extra runtime deps, got: ${importSpecs.join(', ')}`,
+    )
+  })
+
+  it('verifies that src/tabs/tab-order.js and .d.ts exist and are zero-dependency', () => {
+    const tabOrderJsPath = join(root, 'src/tabs/tab-order.js')
+    const tabOrderDtsPath = join(root, 'src/tabs/tab-order.d.ts')
+    assert.ok(existsSync(tabOrderJsPath), 'src/tabs/tab-order.js must exist')
+    assert.ok(existsSync(tabOrderDtsPath), 'src/tabs/tab-order.d.ts must exist')
+    const code = readFileSync(tabOrderJsPath, 'utf8')
+    assert.doesNotMatch(code, /^\s*import\s+/m, 'tab-order.js must remain zero-dependency')
   })
 
   it('verifies that no raw hex/rgb/rgba colors exist in src/**/*.module.css or src/**/*.tsx', () => {

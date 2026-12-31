@@ -7,6 +7,7 @@ import { getCanonicalItemKey, isSameSocialContent, normalizeUrl } from './url-no
 import { moveToTrash } from './trash.js'
 import { calculateRecommendationScore } from './recommendation-engine.js'
 import { createCollectionStore, collectionView, pruneCollectionMembers, validateCollections } from './local-collections.js'
+import { rankCatalogItems } from '../lib/host-kit.js'
 
 export class InspirationError extends Error {
   /**
@@ -231,22 +232,29 @@ function localInspirationViews(items, collections) {
 /** Apply the same predicates to loose rows and collection members.
  * @param {LocalInspirationRecord[]} source
  * @param {Record<string, any>} query
- * @returns {LocalInspirationRecord[]}
+ * @returns {{ items: LocalInspirationRecord[], scoreMap: WeakMap<LocalInspirationRecord, number> | null }}
  */
-function filterRows(source, query) {
+function filterAndScoreRows(source, query) {
   let items = source
-  if (query.q && typeof query.q === 'string') {
-    const needle = query.q.toLowerCase().trim()
-    items = items.filter((row) => {
-      const t = (row.title || '').toLowerCase()
-      const c = (row.content || '').toLowerCase()
-      const u = (row.source_url || '').toLowerCase()
-      const dec = typeof row.deconstruction === 'string'
-        ? row.deconstruction.toLowerCase()
-        : JSON.stringify(row.deconstruction || {}).toLowerCase()
-      const tags = Array.isArray(row.tags) ? row.tags.join(' ').toLowerCase() : ''
-      return t.includes(needle) || c.includes(needle) || u.includes(needle) || dec.includes(needle) || tags.includes(needle)
+  /** @type {WeakMap<LocalInspirationRecord, number> | null} */
+  let scoreMap = null
+  if (query.q && typeof query.q === 'string' && query.q.trim()) {
+    const ranked = rankCatalogItems(items, query.q, {
+      getFields: (row) => [
+        { text: row.title || '', weight: 6 },
+        { text: Array.isArray(row.tags) ? row.tags.join(' ') : '', weight: 4.5 },
+        { text: row.category || '', weight: 3 },
+        { text: row.content || '', weight: 2.5 },
+        { text: typeof row.deconstruction === 'string' ? row.deconstruction : JSON.stringify(row.deconstruction || {}), weight: 2 },
+        { text: row.source_url || '', weight: 1.5 },
+      ],
     })
+    scoreMap = new WeakMap()
+    items = []
+    for (const entry of ranked) {
+      scoreMap.set(entry.item, entry.score)
+      items.push(entry.item)
+    }
   }
 
   if (query.type) {
@@ -336,7 +344,12 @@ function filterRows(source, query) {
     }
   }
 
-  return items
+  return { items, scoreMap }
+}
+
+/** @param {LocalInspirationRecord[]} source @param {Record<string, any>} query */
+function filterRows(source, query) {
+  return filterAndScoreRows(source, query).items
 }
 
 /** @param {{ paths?: ReturnType<typeof resolveInspirationPaths>, recycleFile?: (path: string) => Promise<unknown>, collectionUndoTtlMs?: number }} [opts] */
@@ -605,7 +618,8 @@ export function createLocalStore(opts = {}) {
     list(query = {}) {
       const library = readLibrary()
       const allItems = library.items
-      let items = filterRows(allItems, query)
+      const { items: filteredItems, scoreMap: relevanceMap } = filterAndScoreRows(allItems, query)
+      let items = filteredItems
       let collection = null
       if (query.collection_id) {
         collection = library.collections.find((entry) => entry.id === query.collection_id)
@@ -631,7 +645,8 @@ export function createLocalStore(opts = {}) {
         items = items.filter((item) => !grouped.has(item.id))
       }
 
-      const sortMode = query.sort || 'new'
+      const explicitSort = typeof query.sort === 'string' && query.sort.trim() !== ''
+      const sortMode = explicitSort ? query.sort : 'new'
       let scoreMap = null
       if (sortMode === 'hot' || sortMode === 'recommend') {
         scoreMap = new Map()
@@ -643,6 +658,11 @@ export function createLocalStore(opts = {}) {
       }
 
       if (!collection) items.sort((a, b) => {
+        if (!explicitSort && relevanceMap) {
+          const relA = relevanceMap.get(a) ?? 0
+          const relB = relevanceMap.get(b) ?? 0
+          if (relB !== relA) return relB - relA
+        }
         if (sortMode === 'fav') {
           if (Boolean(b.is_favorite) !== Boolean(a.is_favorite)) {
             return b.is_favorite ? 1 : -1
@@ -657,6 +677,11 @@ export function createLocalStore(opts = {}) {
           const viewsA = rowViews(a)
           const viewsB = rowViews(b)
           if (viewsB !== viewsA) return viewsB - viewsA
+        }
+        if (explicitSort && relevanceMap) {
+          const relA = relevanceMap.get(a) ?? 0
+          const relB = relevanceMap.get(b) ?? 0
+          if (relB !== relA) return relB - relA
         }
         const timeA = new Date(a.created_at || 0).getTime()
         const timeB = new Date(b.created_at || 0).getTime()
@@ -863,22 +888,25 @@ export function createLocalStore(opts = {}) {
      * `await moveToTrash()` sequence did.
      * @param {string} id
      */
-    async delete(id) {
+    async delete(id, opts = {}) {
       const items = readAll()
       const index = items.findIndex((item) => item.id === id)
       if (index === -1) throw new InspirationError('not-found', `inspiration ${id} not found`, 404)
       const [removed] = items.splice(index, 1)
       writeAll(items)
-      queueTrash(localMediaPaths(removed.local_paths))
-      await this.settled()
+      if (!opts?.skipSystemTrash) {
+        queueTrash(localMediaPaths(removed.local_paths))
+        await this.settled()
+      }
       return removed
     },
 
     /**
      * Batch delete multiple items and move all their local media files to trash.
      * @param {string[]} ids
+     * @param {{ skipSystemTrash?: boolean }} [opts]
      */
-    async deleteBatch(ids) {
+    async deleteBatch(ids, opts = {}) {
       if (!Array.isArray(ids) || ids.length === 0) return { deleted: [], count: 0 }
       const idSet = new Set(ids)
       const items = readAll()
@@ -894,9 +922,28 @@ export function createLocalStore(opts = {}) {
       }
 
       writeAll(remaining)
-      queueTrash(removed.flatMap((item) => localMediaPaths(item.local_paths)))
-      await this.settled()
+      if (!opts?.skipSystemTrash) {
+        queueTrash(removed.flatMap((item) => localMediaPaths(item.local_paths)))
+        await this.settled()
+      }
       return { deleted: removed.map((it) => it.id), count: removed.length }
+    },
+
+    /**
+     * Restore a previously trashed inspiration record (idempotent by id).
+     * @param {LocalInspirationRecord} record
+     */
+    restoreItem(record) {
+      if (!record || typeof record !== 'object' || typeof record.id !== 'string' || !record.id.trim()) {
+        throw new InspirationError('invalid-record', 'invalid inspiration record for restore', 400)
+      }
+      const library = readLibrary()
+      const existing = library.items.find((item) => item.id === record.id)
+      if (existing) return localInspirationViews([existing], library.collections)[0]
+      const restored = { ...structuredClone(record), updated_at: new Date().toISOString() }
+      library.items.push(restored)
+      writeLibrary(library)
+      return localInspirationViews([restored], library.collections)[0]
     },
 
     tags() {

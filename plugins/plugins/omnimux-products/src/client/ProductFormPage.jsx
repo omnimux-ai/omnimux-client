@@ -95,12 +95,13 @@ export function ProductFormPage(props) {
   const productId = mode === 'edit' ? String(initial?.id ?? '') : ''
   const previewOf = useCallback(
     (file) => {
-      if (!file || !file.id) return ''
+      if (!file) return ''
       const isPersisted =
         Boolean(productId) &&
+        Boolean(file.id) &&
         Array.isArray(initial?.media) &&
         initial.media.some((item) => item && item.id === file.id)
-      return mediaPreviewUrl({ productId: isPersisted ? productId : null, mediaId: file.id })
+      return mediaPreviewUrl({ productId: isPersisted ? productId : null, mediaId: file.id, file })
     },
     [productId, initial],
   )
@@ -137,10 +138,12 @@ export function ProductFormPage(props) {
     return result === true
   }
 
-  // Esc 走取消路径；确认框打开时不抢键盘（键盘交给 Modal 原语处理）。
+  // Esc 走取消路径；任一模态弹窗（未保存确认框、资产库选择、素材预览、大图灯箱）打开时不抢键盘。
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (event.key !== 'Escape' || pendingLeave) return
+      if (event.defaultPrevented) return
+      if (typeof document !== 'undefined' && document.querySelector?.('[role="dialog"]')) return
       event.preventDefault()
       if (isDirty) {
         setPendingLeave(true)
@@ -194,6 +197,7 @@ export function ProductFormPage(props) {
     error: serverError || stageError,
     onPick,
     previewOf,
+    productId,
     nameRef,
   }
 

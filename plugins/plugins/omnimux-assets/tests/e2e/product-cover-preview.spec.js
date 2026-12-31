@@ -18,10 +18,10 @@ test('资产中心产品库商品微卡封面图预览路径规范与图片渲�
     'previewUrl 必须使用标准 ?preview= 查询参数对齐商品服务后端契约'
   )
 
-  // 2. 验证严禁出现旧式导致 404 的 /products/{id}/media/{id} 路径
+  // 2. 验证严禁出现旧式导致 404 的 /products/{id}/media/{id} 预览路径（排除已注册的 /files 与 /text 子路由）
   assert.doesNotMatch(
     apiJs,
-    /\/omnimux\/products\/\$\{encodeURIComponent\(productId\)\}\/media\/\$\{encodeURIComponent\(mediaId\)\}/,
+    /\/omnimux\/products\/\$\{encodeURIComponent\(productId\)\}\/media\/\$\{encodeURIComponent\(mediaId\)\}(?!\/(?:files|text))/,
     '严禁使用未注册的 /media/{mediaId} 子路径'
   )
 

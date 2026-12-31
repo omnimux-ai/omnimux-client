@@ -1,7 +1,7 @@
 {
   "id": "omnimux-assets",
   "name": "omnimux-assets",
-  "version": "0.2.10",
+  "version": "0.2.12",
   "tier": "tier-1-app",
   "entrypoint": "src/index.js",
   "status": "active",
@@ -72,12 +72,26 @@
         "category": "library",
         "isWriteOperation": true,
         "requiresAuth": false
+      },
+      {
+        "name": "assets_manage_categories",
+        "summary": "列出资产库分类或增删改用户自定义分类（删除仅重归未分类）",
+        "category": "library",
+        "isWriteOperation": true,
+        "requiresAuth": false
+      },
+      {
+        "name": "assets_quick_prompts",
+        "summary": "管理常用提示词（本地提示词分类下的独立 .md 文件）与导入导出",
+        "category": "library",
+        "isWriteOperation": true,
+        "requiresAuth": false
       }
     ],
     "seamsProvided": [
       {
         "name": "assetLibrary",
-        "interfaceDoc": "ctx.get('assetLibrary').getAsset(id) / .listAssets(filter) / .resolveLocalVideo(ref) / .resolveCloudMedia(id, which, variant, revision) / .readTextFile(...) / .writeTextFile(...) / .ingestDownloadedImage(input) / .saveTypedAsset(input) / .attachFiles(input) / .findBySource(source, opts)"
+        "interfaceDoc": "ctx.get('assetLibrary').getAsset(id) / .listAssets(filter) / .listCategories() / .listCustomCategories() / .listFileEntries(assetId, fileId, subPath) / .resolveEntryPath(assetId, fileId, subPath) / .resolvePreview(assetId, fileId, subPath) / .resolveLocalVideo(ref) / .resolveCloudMedia(id, which, variant, revision) / .readTextFile(...) / .writeTextFile(...) / .ingestDownloadedImage(input) / .saveTypedAsset(input) / .attachFiles(input) / .findBySource(source, opts)"
       },
       {
         "name": "assetImportSources",
@@ -85,6 +99,7 @@
       }
     ],
     "seamsConsumed": [
+      "assetTrash",
       "identity"
     ],
     "slots": [
@@ -101,6 +116,16 @@
         "target": "sidebarRightTabs",
         "tabId": "ASSET_HUB_TAB_ID",
         "componentPath": "src/asset-hub/AssetHubPanel.jsx"
+      },
+      {
+        "target": "conversation.input.dock",
+        "id": "omnimux-quick-prompts-bar",
+        "componentPath": "src/client/quick-prompts/QuickPromptsFloatRow.jsx"
+      },
+      {
+        "target": "conversation.input.right",
+        "id": "omnimux-quick-prompts-trigger",
+        "componentPath": "src/client/quick-prompts/QuickPromptsTrigger.jsx"
       }
     ],
     "storageDomains": [

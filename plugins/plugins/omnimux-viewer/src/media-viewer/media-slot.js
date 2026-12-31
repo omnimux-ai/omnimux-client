@@ -68,13 +68,14 @@ export function makeBucketKey(mode, modelId, slotKey) {
 }
 
 /**
- * 精简前缀清洗纯函数：剥离打点前缀及残缺片段
+ * 精简前缀清洗纯函数：剥离打点前缀及残缺片段，保留用户输入末尾空白。
  * @param {string} val
  * @param {Array<{ index: number, text: string }>} [savedAnnotations]
  * @returns {string}
  */
 export function cleanAnnotationPrefix(val, savedAnnotations = []) {
-  if (!savedAnnotations || savedAnnotations.length === 0) return val.trim();
+  if (typeof val !== 'string') return '';
+  if (!savedAnnotations || savedAnnotations.length === 0) return val;
   const prefix = savedAnnotations.map((a) => `标记 ${a.index}：${a.text}`).join('；');
   let rawSuffix = '';
   if (val.startsWith(prefix)) {
@@ -98,9 +99,30 @@ export function cleanAnnotationPrefix(val, savedAnnotations = []) {
     temp = temp.replace(/^[^\S\r\n]*标记\s*\d+\s*[：:]\s*/, '');
     rawSuffix = temp;
   }
-  return rawSuffix
-    .replace(/^(?:[；;\s]|标记\s*\d+\s*[：:])+/g, '')
-    .trim();
+  return rawSuffix.replace(/^(?:[；;\s]|标记\s*\d+\s*[：:])+/g, '');
+}
+
+/**
+ * 决定打点标注同步是否需要回写输入框文本；无变化时返回 null，避免无故覆盖正在编辑的草稿与光标。
+ */
+export function resolveAnnotationPromptSync({
+  nextAnnotationPrefix = '',
+  prevAnnotationPrefix = '',
+  currentDraft = '',
+  userPromptSuffix = '',
+}) {
+  if (nextAnnotationPrefix) {
+    const suffix = typeof userPromptSuffix === 'string' ? userPromptSuffix : '';
+    const fullText = suffix ? `${nextAnnotationPrefix}；${suffix}` : nextAnnotationPrefix;
+    if (nextAnnotationPrefix !== prevAnnotationPrefix || !String(currentDraft ?? '').startsWith(nextAnnotationPrefix)) {
+      return fullText;
+    }
+    return null;
+  }
+  if (prevAnnotationPrefix) {
+    return typeof userPromptSuffix === 'string' ? userPromptSuffix : '';
+  }
+  return null;
 }
 
 const IMAGE_MODE_ORDER = [...IMAGE_REFERENCE_OP_IDS, ...IMAGE_EDIT_OP_IDS, 'text_to_image'];
@@ -164,9 +186,25 @@ function firstNumber(...values) {
   return values.find((value) => Number.isFinite(value)) ?? null;
 }
 
-/** 模型原始记录上、输出类型匹配的操作。 */
-export function operationsOf(model, kind) {
+/** 模型或当前线路上、输出类型匹配的操作。 */
+export function operationsOf(model, kind, channel) {
   if (!model) return [];
+  if (kind === 'video' && Array.isArray(channel?.effectiveOperations) && channel.effectiveOperations.length > 0) {
+    const byId = new Map();
+    for (const op of channel.effectiveOperations) {
+      if (!op || typeof op !== 'object' || op.listed === false) continue;
+      if (op.output?.type && op.output.type !== 'video') continue;
+      const existing = byId.get(op.id);
+      if (!existing) {
+        byId.set(op.id, op);
+        continue;
+      }
+      const existingMax = (existing.inputs || []).reduce((acc, inp) => acc + (Number.isFinite(inp?.max) ? inp.max : 0), 0);
+      const nextMax = (op.inputs || []).reduce((acc, inp) => acc + (Number.isFinite(inp?.max) ? inp.max : 0), 0);
+      if (nextMax > existingMax) byId.set(op.id, op);
+    }
+    if (byId.size > 0) return [...byId.values()];
+  }
   const raw = model?.raw ?? model;
   const direct = (raw?.operations ?? model?.operations ?? []).filter(
     (operation) => !operation?.output?.type || operation.output.type === kind
@@ -182,8 +220,8 @@ export function operationsOf(model, kind) {
  * @param {object | Array} [buckets]
  * @returns {object | null}
  */
-export function deriveAdaptiveOperation(model, kind, buckets = {}, hintOpId = '') {
-  const operations = operationsOf(model, kind);
+export function deriveAdaptiveOperation(model, kind, buckets = {}, hintOpId = '', channel) {
+  const operations = operationsOf(model, kind, channel);
   if (operations.length === 0) return null;
 
   let allItems = [];
@@ -285,8 +323,8 @@ export function deriveAdaptiveOperation(model, kind, buckets = {}, hintOpId = ''
  * 当前该用哪个操作。
  * 图像优先用带参考图的操作；视频用调用方选中的模式，选中的不存在就用第一个。
  */
-export function activeOperation(model, kind, selectedId) {
-  const operations = operationsOf(model, kind);
+export function activeOperation(model, kind, selectedId, channel) {
+  const operations = operationsOf(model, kind, channel);
   if (operations.length === 0) return null;
   if (selectedId) {
     const selected = operations.find((operation) => operation.id === selectedId);
@@ -305,11 +343,11 @@ export function activeOperation(model, kind, selectedId) {
  * 为图像模式纯文生图常驻提供 1 个 1:1 虚线空卡槽，为视频模式提供首尾帧引导槽。
  * @returns {Array<{ key: string, slot: string, type: 'image'|'video'|'audio', role: string, max: number|null, durationMax: number|null, label: string }>}
  */
-export function slotPlan(model, kind, selectedOperationId) {
-  const operations = operationsOf(model, kind);
+export function slotPlan(model, kind, selectedOperationId, channel) {
+  const operations = operationsOf(model, kind, channel);
   if (operations.length === 0) return [];
 
-  const operation = activeOperation(model, kind, selectedOperationId);
+  const operation = activeOperation(model, kind, selectedOperationId, channel);
   const groups = slotGroups(operation);
 
   if (kind === 'image') {
@@ -681,6 +719,39 @@ export function resolveDesktopFilePath(file) {
   return '';
 }
 
+const LEGACY_MANAGED_PATHNAMES = new Set([
+  '/omnimux/api/media/file',
+  '/omnimux-viewer/asset',
+  '/omnimux-workflow/api/local-file',
+  '/api/local-file',
+  '/omnimux/assets/library/preview',
+]);
+const LEGACY_MANAGED_ORIGIN_RE = /^(?:dsh-app:\/\/app|https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?)(?=\/)/i;
+
+/**
+ * 剥离历史遗留的桌面端（dsh-app://app）或本机回环 origin，
+ * 仅作用于已知站内受管路由白名单，其余地址原样返回。
+ * @param {unknown} url
+ */
+export function stripLegacyManagedOrigin(url) {
+  if (typeof url !== 'string') return url;
+  const trimmed = url.trim();
+  if (!trimmed || !LEGACY_MANAGED_ORIGIN_RE.test(trimmed)) return url;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.username || parsed.password) return url;
+    const isDesktopApp = parsed.protocol === 'dsh-app:' && parsed.hostname.toLowerCase() === 'app' && !parsed.port;
+    const isLoopback = (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+      && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname.toLowerCase());
+    if ((isDesktopApp || isLoopback) && LEGACY_MANAGED_PATHNAMES.has(parsed.pathname)) {
+      return `${parsed.pathname}${parsed.search}`;
+    }
+  } catch (err) {
+    console.debug?.('[media-slot] stripLegacyManagedOrigin skipped malformed URL:', err?.message || err);
+  }
+  return url;
+}
+
 /**
  * 权威单一真源 URL 白名单判定函数：
  * 可提交地址只含同源相对路径 /（排除 //）、公网 https://、不超过 5MB 的光栅图 data URL。
@@ -707,7 +778,9 @@ export function isAllowedReferenceUrl(url) {
         return false;
       }
       return true;
-    } catch {}
+    } catch (err) {
+      console.debug?.('[media-slot] isAllowedReferenceUrl skipped malformed URL:', err?.message || err);
+    }
     return false;
   }
   if (trimmed.startsWith('blob:')) return false;
@@ -747,15 +820,12 @@ export function serializeReferenceAssets(assets, activeOperation) {
     .map((item) => {
       const normalizeReferenceUrl = (value) => {
         if (typeof value !== 'string') return undefined;
-        const trimmed = value.trim();
-        if (isAllowedReferenceUrl(trimmed) && !trimmed.startsWith('blob:')) return trimmed;
+        const normalized = stripLegacyManagedOrigin(value).trim();
+        if (isAllowedReferenceUrl(normalized) && !normalized.startsWith('blob:')) return normalized;
         return undefined;
       };
-      const rawUrl = normalizeReferenceUrl(item.url) || normalizeReferenceUrl(item.path);
-      // 站内相对路径（以 / 开头且非 //）自动补全当前 window.location.origin，确保后端与外部探针可正确通过 HTTP 读取
-      const validUrl = (rawUrl && rawUrl.startsWith('/') && !rawUrl.startsWith('//') && typeof window !== 'undefined' && window.location?.origin)
-        ? `${window.location.origin}${rawUrl}`
-        : rawUrl;
+      // 站内受管路径一律保持规范相对路径，避免桌面端拼接 dsh-app://app 或开发端写死旧回环端口。
+      const validUrl = normalizeReferenceUrl(item.url) || normalizeReferenceUrl(item.path);
       const validAssetId = item.assetId != null && String(item.assetId).trim() !== ''
         ? String(item.assetId)
         : undefined;

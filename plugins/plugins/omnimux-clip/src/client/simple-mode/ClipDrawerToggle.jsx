@@ -1,5 +1,6 @@
-import { IconButton } from 'dsh-ui-kit'
+import { Button } from 'dsh-ui-kit'
 import { useClipT } from '../i18n/index.js'
+import { ClipTooltip } from '../theme/ClipTooltip.jsx'
 import { toggleClipDrawer, useClipUiMode } from './uiModeStore.js'
 
 function SidebarToggleGlyph() {
@@ -24,22 +25,26 @@ function SidebarToggleGlyph() {
 export function ClipDrawerToggle() {
   const t = useClipT()
   const { drawerOpen } = useClipUiMode()
+  const label = t(drawerOpen ? 'Hide library sidebar' : 'Show library sidebar')
 
   return (
-    <IconButton
-      type="button"
-      size="sm"
-      variant="ghost"
-      staticScale
-      className="clip-drawer-toggle"
-      data-clip-simple-only="true"
-      data-testid="clip-drawer-toggle"
-      aria-label={t('Toggle library sidebar')}
-      title={t('Toggle library sidebar')}
-      aria-pressed={drawerOpen}
-      onClick={() => toggleClipDrawer()}
-    >
-      <SidebarToggleGlyph />
-    </IconButton>
+    <ClipTooltip label={label} side="bottom">
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        shape="pill"
+        staticScale
+        className="clip-drawer-toggle"
+        data-clip-simple-only="true"
+        data-testid="clip-drawer-toggle"
+        aria-label={label}
+        data-tooltip={label}
+        aria-pressed={drawerOpen}
+        onClick={() => toggleClipDrawer()}
+      >
+        <SidebarToggleGlyph />
+      </Button>
+    </ClipTooltip>
   )
 }

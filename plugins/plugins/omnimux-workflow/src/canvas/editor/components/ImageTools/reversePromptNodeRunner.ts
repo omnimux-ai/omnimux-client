@@ -9,7 +9,8 @@ import {
 import { formatReversePromptNodeText } from '../../../../shared/imageTools/reversePromptContract.ts';
 import type { ImageToolGraphNode } from '../../../../shared/imageTools/types.ts';
 
-const REVERSE_PROMPT_ORIGIN = 'image_reverse_prompt';
+export const IMAGE_REVERSE_PROMPT_ORIGIN = 'image_reverse_prompt';
+const REVERSE_PROMPT_ORIGIN = IMAGE_REVERSE_PROMPT_ORIGIN;
 const TEXT_NODE_DEFAULT_WIDTH = 350;
 const TEXT_NODE_DEFAULT_HEIGHT = 220;
 

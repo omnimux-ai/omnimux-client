@@ -291,6 +291,8 @@ export async function computeAsyncVideoFingerprint(input: {
   nodeId: string;
   mediaPathOrUrl: string;
   model: string;
+  identityMode?: string;
+  productOrPropSwap?: string;
 }): Promise<string> {
   let fileStat: { size: number; mtimeMs: number } | null = null;
   if (!/^https?:\/\//i.test(input.mediaPathOrUrl)) {
@@ -308,6 +310,8 @@ export async function computeAsyncVideoFingerprint(input: {
         mediaPathOrUrl: input.mediaPathOrUrl,
         fileStat,
         model: input.model,
+        ...(input.identityMode ? { identityMode: input.identityMode } : {}),
+        ...(input.productOrPropSwap ? { productOrPropSwap: input.productOrPropSwap } : {}),
       }),
     )
     .digest('hex');
@@ -363,6 +367,8 @@ export function createVideoReversePromptService(deps: VideoReversePromptServiceD
       nodeId: input.nodeId,
       mediaPathOrUrl: absVideoPath,
       model: analyzeModel.modelId,
+      identityMode: input.identityMode,
+      productOrPropSwap: input.productOrPropSwap,
     });
 
     const verifyFingerprint = async () => {
@@ -373,6 +379,8 @@ export function createVideoReversePromptService(deps: VideoReversePromptServiceD
         nodeId: input.nodeId,
         mediaPathOrUrl: absVideoPath,
         model: latestModel.modelId,
+        identityMode: input.identityMode,
+        productOrPropSwap: input.productOrPropSwap,
       })) === inputFingerprint;
     };
 
@@ -381,7 +389,12 @@ export function createVideoReversePromptService(deps: VideoReversePromptServiceD
     try {
       const res = await headlessSkill.run({
         skillName: WORKFLOW_VIDEO_DECONSTRUCT_SKILL,
-        input: buildVideoReversePromptInput({ title: input.title, locale: input.locale }),
+        input: buildVideoReversePromptInput({
+          title: input.title,
+          locale: input.locale,
+          identityMode: input.identityMode,
+          productOrPropSwap: input.productOrPropSwap,
+        }),
         references: [{ type: 'video', pathOrUrl: absVideoPath }],
         outputSchema: VIDEO_REVERSE_PROMPT_SCHEMA,
         modality: 'video',

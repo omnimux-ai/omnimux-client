@@ -261,6 +261,14 @@ jobs:
           fi
           node scripts/verify-silent-catch.mjs --diff --base "$silent_catch_base" --head "$QA_HEAD"
 
+      - name: Canvas native <select> zero-net-increase gate
+        run: |
+          canvas_select_base="$QA_BASE"
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            canvas_select_base="${QA_HEAD}^1"
+          fi
+          node scripts/verify-canvas-no-native-select.mjs --diff --base "$canvas_select_base" --head "$QA_HEAD"
+
       - name: Tracked media zero-net-increase gate
         run: |
           media_base="$QA_BASE"
@@ -293,6 +301,7 @@ jobs:
         run: |
           node --test ../app/scripts/verify-desktop-acceptance.test.mjs
           node --test ../scripts/prepush-check.test.mjs
+          node --test scripts/verify-canvas-no-native-select.test.mjs
           node --test scripts/pr-wait.test.mjs
           node --test ../scripts/ci-scope.test.mjs
           node --test scripts/quality-gate-plan.test.mjs
@@ -340,6 +349,11 @@ jobs:
 
       - name: Agent tool context budget ratchet
         run: node scripts/test-agent-tools.mjs --budget
+
+      - name: Agent tool contract, mutated-catalog, boundary & cross-plugin media gates
+        run: |
+          node --test scripts/test-agent-tools.test.mjs
+          node --test tests/integration/cross-plugin-media-matrix.test.mjs
 
       # verify-plugin-load 在真实 Cordis 内加载每个插件（声明的 inject 由兄弟桩纤维提供），
       # 替代原静态 verify-dsh-contracts。插件单测见 plugin-tests 矩阵。

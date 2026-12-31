@@ -3176,7 +3176,19 @@ export function openCoordinationDb({
         for (const call of outgoing) {
           const child = stmt.getWork.get(call.child_work_id)
           if (child && !TERMINAL_WORK_STATUSES.has(child.status)) {
-            const childRes = stopWork(child.work_id, { reason, by, cascadeChildren: true, notifyParents: false })
+            const childMeta = (resultMeta?.stopCause || resultMeta?.stopReason)
+              ? {
+                  ...(resultMeta.stopCause ? { stopCause: resultMeta.stopCause } : {}),
+                  ...(resultMeta.stopReason ? { stopReason: resultMeta.stopReason } : {}),
+                }
+              : undefined
+            const childRes = stopWork(child.work_id, {
+              reason,
+              by,
+              cascadeChildren: true,
+              notifyParents: false,
+              ...(childMeta ? { resultMeta: childMeta } : {}),
+            })
             if (childRes.settled) stoppedChildren.push(child.work_id, ...childRes.stoppedChildren)
           }
         }
@@ -3189,7 +3201,14 @@ export function openCoordinationDb({
         ...(resultMeta !== undefined ? { resultMeta } : {}),
         notifyParents,
         ...(suppressParentBotId !== undefined ? { suppressParentBotId } : {}),
-        error: { code: 'work/stopped', message: reason, ...(by ? { by } : {}) },
+        error: {
+          code: 'work/stopped',
+          message: reason,
+          ...(by ? { by } : {}),
+          ...(resultMeta?.stopCause ? { stopCause: resultMeta.stopCause } : {}),
+          ...(resultMeta?.stopReason ? { stopReason: resultMeta.stopReason } : {}),
+          ...(resultMeta?.partialPreview ? { partialPreview: resultMeta.partialPreview } : {}),
+        },
       })
       return { ...res, stoppedChildren }
     })
@@ -4047,6 +4066,24 @@ export function openCoordinationDb({
     ensureOpen()
     return mapWork(stmt.getWorkByRef.get(workRef))
   }
+  function getReadyEntry(workId) {
+    ensureOpen()
+    return mapReady(stmt.getReady.get(workId))
+  }
+  function findWorkspaceWriteConflict(workspaceDir, excludeWorkId = '') {
+    ensureOpen()
+    const canonical = canonicalizeWorkspaceDir(workspaceDir)
+    if (!canonical) return undefined
+    const hit = stmt.hasWorkspaceWriteConflict.get(canonical, excludeWorkId)
+    return hit ? mapWork(stmt.getWork.get(hit.work_id)) : undefined
+  }
+  function getSessionHold(sessionId, excludeWorkId = '') {
+    ensureOpen()
+    if (!sessionId) return undefined
+    const hit = stmt.sessionHolds.all(sessionId)
+      .find(row => row.work_id !== excludeWorkId && requiresDeliveryProof(row.pause_reason))
+    return hit ? mapWork(stmt.getWork.get(hit.work_id)) : undefined
+  }
   function getWorkByApiRunId(apiRunId) {
     ensureOpen()
     return mapWork(stmt.getWorkByApiRun.get(apiRunId))
@@ -4071,7 +4108,7 @@ export function openCoordinationDb({
     ensureOpen()
     return stmt.listInterruptedWorks.all().map(mapWork)
   }
-  function listWorks({ botId, kind, status, statuses, roomId, rootWorkId, activeOnly = false, limit = 200 } = {}) {
+  function listWorks({ botId, kind, status, statuses, roomId, rootWorkId, activeOnly = false, order = 'desc', limit = 200 } = {}) {
     ensureOpen()
     const where = []
     const args = []
@@ -4085,7 +4122,10 @@ export function openCoordinationDb({
     if (activeOnly) where.push("status NOT IN ('done', 'failed', 'stopped')")
     if (roomId !== undefined) { where.push('room_id = ?'); args.push(roomId) }
     if (rootWorkId !== undefined) { where.push('root_work_id = ?'); args.push(rootWorkId) }
-    const sql = `SELECT * FROM works${where.length > 0 ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY updated_at DESC, work_id ASC LIMIT ?`
+    const orderSql = order === 'asc'
+      ? 'ORDER BY created_at ASC, work_id ASC'
+      : 'ORDER BY updated_at DESC, work_id ASC'
+    const sql = `SELECT * FROM works${where.length > 0 ? ` WHERE ${where.join(' AND ')}` : ''} ${orderSql} LIMIT ?`
     args.push(limit)
     return db.prepare(sql).all(...args).map(mapWork)
   }
@@ -4213,6 +4253,9 @@ export function openCoordinationDb({
     importLegacyState,
     getWork,
     getWorkByRef,
+    getReadyEntry,
+    findWorkspaceWriteConflict,
+    getSessionHold,
     getWorkByApiRunId,
     getWorkByApiIdempotencyKey,
     getForegroundWork,

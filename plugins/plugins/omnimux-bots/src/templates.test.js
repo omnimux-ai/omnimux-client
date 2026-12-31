@@ -31,6 +31,9 @@ const NEW_LOCALE_KEYS = [
   'templatesFirstChatLabel',
   'templatesReadOnlyNotice',
   'templatesUseThis',
+  'templatesQuickUse',
+  'templatesInChatLabel',
+  'templatesSummaryLabel',
   'templatesBackToList',
   'createFromTemplateBanner',
   'browseTemplates',
@@ -40,16 +43,11 @@ const NEW_LOCALE_KEYS = [
   'readOnlyStartTitle',
   'readOnlyStartHint',
   'duplicateBotNameHint',
-  'firstRunBootTitle',
-  'firstRunStatusPreparing',
-  'firstRunStatusFailed',
   'firstRunStepCreate',
   'firstRunStepSession',
   'firstRunStepKickoff',
   'firstRunKickoffFailedDefault',
   'firstRunRetryKickoff',
-  'firstRunActiveHint',
-  'firstRunDismissHint',
 ]
 
 test('all 8 Bot templates have unique valid schemas, DNA codes, colors, and zero middle dots', () => {

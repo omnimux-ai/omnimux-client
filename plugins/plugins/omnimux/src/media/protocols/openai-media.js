@@ -16,6 +16,7 @@ import {
   isAutodlTaskPath,
   AUTODL_POLL_PATH,
   pickMediaUrl,
+  pickMediaUrls,
   pickTaskFailureReason,
   pickTaskId,
   pickTaskStatus,
@@ -458,15 +459,15 @@ export function createOpenAiMediaRuntime(options) {
     endpoints: { [capability]: endpoint },
     async normalize(raw, context) {
       const wait = context.metadata?.wait !== false
-      const immediate = pickMediaUrl(raw)
-      if (immediate) {
+      const immediateUrls = pickMediaUrls(raw)
+      if (immediateUrls.length > 0) {
         return {
           status: 'completed',
           providerId: context.provider.id,
           modelId: context.model.id,
           capability,
           taskId: pickTaskId(raw),
-          outputs: [{ type: capability, url: immediate }],
+          outputs: immediateUrls.map((url) => ({ type: capability, url })),
           raw,
         }
       }
@@ -498,8 +499,8 @@ export function createOpenAiMediaRuntime(options) {
         // user, so it opts into the detail read that names the cause.
         resolveFailureReason: true,
       })
-      const url = pickMediaUrl(done)
-      if (!url) {
+      const urls = pickMediaUrls(done)
+      if (urls.length === 0) {
         throw new OmnimuxError('omnimux-invalid-response', `task ${taskId} completed without a ${capability} url`)
       }
       return {
@@ -508,7 +509,7 @@ export function createOpenAiMediaRuntime(options) {
         modelId: context.model.id,
         capability,
         taskId,
-        outputs: [{ type: capability, url }],
+        outputs: urls.map((url) => ({ type: capability, url })),
         raw: done,
       }
     },

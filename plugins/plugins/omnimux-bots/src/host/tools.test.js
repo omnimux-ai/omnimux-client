@@ -171,14 +171,18 @@ test('5 M1 tools enforce when gating, execute double-checks, approval requests, 
 
   // Verify `when` gating across Main Bot, Member Bot, and Project session
   assert.deepEqual(toolNamesFor(projectAgent), [])
-  assert.deepEqual(toolNamesFor(memberAgent), ['omnimux_bot_list', 'omnimux_bot_list_models', 'omnimux_bot_update'])
+  assert.deepEqual(toolNamesFor(memberAgent), ['omnimux_bot_env', 'omnimux_bot_list', 'omnimux_bot_list_models', 'omnimux_bot_team', 'omnimux_bot_update', 'omnimux_bot_workspace_search', 'omnimux_bot_workspace_skills'])
   assert.deepEqual(toolNamesFor(mainAgent), [
     'omnimux_bot_create',
     'omnimux_bot_delete_section',
+    'omnimux_bot_env',
     'omnimux_bot_list',
     'omnimux_bot_list_models',
     'omnimux_bot_stop',
+    'omnimux_bot_team',
     'omnimux_bot_update',
+    'omnimux_bot_workspace_search',
+    'omnimux_bot_workspace_skills',
   ])
 
   const byName = new Map(toolsMount.definitions.map(d => [d.name, d]))
@@ -271,7 +275,7 @@ test('5 M1 tools enforce when gating, execute double-checks, approval requests, 
   assert.equal(helperBot.workDir, customMain.workDir)
 })
 
-test('all 29 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots', async t => {
+test('all 33 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots', async t => {
   const rootDir = mkdtempSync(join(tmpdir(), 'omx-tools-all-'))
   t.after(() => rmSync(rootDir, { recursive: true, force: true }))
   const dshHome = join(rootDir, 'dsh')
@@ -400,7 +404,7 @@ test('all 29 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
   })
 
   const defs = registered.map(r => r.def)
-  assert.equal(defs.length, 29)
+  assert.equal(defs.length, 33)
   const manifestPath = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dsh.manifest.json')
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
   const manifestNames = manifest.capabilities.tools.map(entry => entry.name).sort()
@@ -416,6 +420,8 @@ test('all 29 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
     ['omnimux_bot_group_read', { group: 'g1' }],
     ['omnimux_bot_read_own_chat', {}],
     ['omnimux_bot_recall', {}],
+    ['omnimux_bot_workspace_skills', {}],
+    ['omnimux_bot_workspace_search', { query: 'test' }],
   ]
   for (const [name, sampleArgs] of alwaysReadOnly) {
     assert.equal(byName.get(name)?.isConcurrencySafe?.(sampleArgs), true, `${name} must declare isConcurrencySafe() === true`)
@@ -426,15 +432,26 @@ test('all 29 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
   assert.equal(byName.get('omnimux_bot_group_todo')?.isConcurrencySafe?.({ action: 'add' }), false)
   assert.equal(byName.get('omnimux_bot_group_goal')?.isConcurrencySafe?.({ action: 'show' }), true)
   assert.equal(byName.get('omnimux_bot_group_goal')?.isConcurrencySafe?.({ action: 'start' }), false)
+  assert.equal(byName.get('omnimux_bot_env')?.isConcurrencySafe?.({ action: 'list' }), true)
+  assert.equal(byName.get('omnimux_bot_env')?.isConcurrencySafe?.({ action: 'get' }), true)
+  assert.equal(byName.get('omnimux_bot_env')?.isConcurrencySafe?.({ action: 'check' }), false)
+  assert.equal(byName.get('omnimux_bot_env')?.isConcurrencySafe?.({ action: 'save' }), false)
+  assert.equal(byName.get('omnimux_bot_env')?.isConcurrencySafe?.({ action: 'delete' }), false)
+  assert.equal(byName.get('omnimux_bot_team')?.isConcurrencySafe?.({ action: 'readiness' }), true)
+  assert.equal(byName.get('omnimux_bot_team')?.isConcurrencySafe?.({ action: 'readiness', run_probes: true }), false)
+  assert.equal(byName.get('omnimux_bot_team')?.isConcurrencySafe?.({ action: 'create' }), false)
+  assert.equal(byName.get('omnimux_bot_team')?.isConcurrencySafe?.({ action: 'record_verification' }), false)
   assert.equal(byName.get('omnimux_bot_delete_section')?.isConcurrencySafe, undefined)
   assert.equal(byName.get('omnimux_bot_update')?.isConcurrencySafe, undefined)
 
-  // Every mutating tool outside the 7 read-only tools and 3 action-gated read verbs must never return true
+  // Every mutating tool outside the 9 read-only tools and 5 action-gated read verbs must never return true
   const readOnlySet = new Set(alwaysReadOnly.map(([name]) => name))
   const actionGatedReadVerbs = new Map([
     ['omnimux_bot_group_task', { action: 'open' }],
     ['omnimux_bot_group_todo', { action: 'add' }],
     ['omnimux_bot_group_goal', { action: 'start' }],
+    ['omnimux_bot_env', { action: 'save' }],
+    ['omnimux_bot_team', { action: 'create' }],
   ])
   const sampleMutatingArgs = new Map([
     ['omnimux_bot_remember', { text: 'fact' }],
@@ -481,7 +498,7 @@ test('all 29 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
   assert.deepEqual(findDuplicatePairs(annotated), [])
 })
 
-test('all 28 omnimux_bot_* tools enforce exact when-gating across Project, Member, Group Member, Group Admin, Main Bot, and Local CLI', async t => {
+test('all 33 omnimux_bot_* tools enforce exact when-gating across Project, Member, Group Member, Group Admin, Main Bot, and Local CLI', async t => {
   const rootDir = mkdtempSync(join(tmpdir(), 'omx-tools-when-'))
   t.after(() => rmSync(rootDir, { recursive: true, force: true }))
   const dshHome = join(rootDir, 'dsh')
@@ -590,6 +607,7 @@ test('all 28 omnimux_bot_* tools enforce exact when-gating across Project, Membe
   assert.ok(alphaToolsBefore.includes('omnimux_bot_remember'))
   assert.ok(alphaToolsBefore.includes('omnimux_bot_forget'))
   assert.ok(alphaToolsBefore.includes('omnimux_bot_recall'))
+  assert.ok(alphaToolsBefore.includes('omnimux_bot_workspace_skills'))
 
   // 3. Main Bot foreground (0 groups) sees ONLY omnimux_bot_group_create among group_* tools
   const mainToolsBefore = toolNamesFor(mainAgent)

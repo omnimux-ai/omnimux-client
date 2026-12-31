@@ -117,6 +117,18 @@ export type { PageHeaderProps, PageHeaderSurface, PageHeaderTabItem } from "./st
 
 export { Tabs } from "./tabs/Tabs.tsx";
 export type { TabsProps, TabsVariant } from "./tabs/Tabs.tsx";
+export {
+  TAB_ORDER_CHANGE_EVENT,
+  applyTabOrder,
+  computeDragReorderLayout,
+  normalizeTabOrder,
+  readTabOrder,
+  reorderTabIds,
+  resolveDragTargetIndex,
+  resolveInitialTabId,
+  writeTabOrder,
+} from "./tabs/tab-order.js";
+export type { DragReorderLayout, TabRectSnapshot } from "./tabs/tab-order.js";
 
 export { StatBar } from "./stat/StatBar.tsx";
 export type { StatBarProps, StatItem } from "./stat/StatBar.tsx";
@@ -198,3 +210,15 @@ export type {
   ChecklistActionCardSecondaryAction,
   ChecklistActionCardStatusTone,
 } from "./action-card/ChecklistActionCardBody.tsx";
+
+export { DurationControl } from "./duration-control/DurationControl.tsx";
+export type { DurationControlLayout, DurationControlProps } from "./duration-control/DurationControl.tsx";
+export {
+  clampAndSnapDuration,
+  durationPercent,
+  formatDurationNumber,
+  getStepPrecision,
+  parseDurationInput,
+  roundToPrecision,
+  stepDurationValue,
+} from "./duration-control/duration-math.ts";

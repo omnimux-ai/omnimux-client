@@ -1277,7 +1277,7 @@ describe('MediaViewerComposer Component Contract', () => {
       '必须提取 scopedVideoBuckets 过滤当前作用域下的 buckets'
     );
     assert.ok(
-      composerSrc.includes("const adaptiveOp = deriveAdaptiveOperation(model, 'video', scopedVideoBuckets, videoModeId);"),
+      composerSrc.includes("const adaptiveOp = deriveAdaptiveOperation(model, 'video', scopedVideoBuckets, videoModeId, channelRef.current);"),
       '必须将 scopedVideoBuckets 与当前页签提示传入 deriveAdaptiveOperation 进行精准推导'
     );
   });
@@ -1751,8 +1751,8 @@ describe('MediaViewerComposer Component Contract', () => {
 
       it('项 4: MediaViewerComposer.jsx videoSlots 依赖数组移除未使用的 bucketKey', () => {
         assert.ok(
-          composerSrc.includes('}, [mode, model, slots]);'),
-          'videoSlots useMemo 必须移除未使用的 bucketKey 依赖'
+          composerSrc.includes('}, [mode, model, channel, slots]);'),
+          'videoSlots useMemo 必须包含 channel 并移除未使用的 bucketKey 依赖'
         );
       });
 
@@ -2162,5 +2162,59 @@ describe('Wan brand grouping for happywan', () => {
     ]);
     assert.equal(fallbackBrand.brandId, 'wan');
     assert.equal(fallbackBrand.brandName, 'Wan');
+  });
+});
+
+describe('Unified single-model version labels and 2-row layout', () => {
+  it('strips model prefixes, preserves fullName tooltip text, and keeps Muse pool clean', () => {
+    const cascade = parseCatalogToCascade([
+      {
+        id: 'gpt-image-2.6',
+        label: 'GPT Image 2.6',
+        family: 'openai',
+        channelGroups: [
+          {
+            id: 'default',
+            label: '标准版（主流高品质专线）',
+            default: true,
+            pricing: { pointsRange: { min: 0.11, max: 0.52 }, billingMode: 'per_task', discountRate: 1 },
+          },
+          {
+            id: 'gpt-image-2.6-eco',
+            label: 'GPT Image 2.6 经济版',
+            pricing: { pointsRange: { min: 0.07, max: 0.34 }, billingMode: 'per_task', discountRate: 0.7 },
+          },
+        ],
+      },
+      {
+        id: 'muse-image',
+        label: 'Muse Image',
+        family: 'muse',
+        channelGroups: [
+          {
+            id: 'pool',
+            label: '畅享版',
+            default: true,
+            pricing: { pointsEstimate: 0.01, billingMode: 'per_task', discountRate: 0.3 },
+          },
+        ],
+      },
+    ]);
+
+    const gpt = cascade.flatMap((b) => b.models).find((m) => m.id === 'gpt-image-2.6');
+    assert.ok(gpt);
+    assert.deepEqual(gpt.channels.map((c) => c.name), ['标准版', '经济版']);
+    assert.equal(gpt.channels[0].fullName, '标准版（主流高品质专线）');
+    assert.equal(gpt.channels[1].fullName, 'GPT Image 2.6 经济版');
+
+    const muse = cascade.flatMap((b) => b.models).find((m) => m.id === 'muse-image');
+    assert.ok(muse);
+    assert.equal(muse.channels[0].name, '畅享版');
+    assert.equal(muse.channels[0].tag, '');
+
+    assert.match(MEDIA_VIEWER_CSS, /\.omx-version-row\s*\{[\s\S]*?gap:\s*8px/);
+    assert.match(MEDIA_VIEWER_CSS, /\.omx-version-row\s*>\s*svg\s*\{[\s\S]*?flex-shrink:\s*0/);
+    assert.match(MEDIA_VIEWER_CSS, /\.omx-version-info\s*\{[\s\S]*?flex-direction:\s*column/);
+    assert.match(MEDIA_VIEWER_CSS, /\.omx-version-meta\s*\{[\s\S]*?flex-wrap:\s*wrap/);
   });
 });

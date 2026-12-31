@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { ACTIVE_TASK_STATUSES, taskAddress } from '../vendor/threads.js'
+import { describeGoalPendingConfirmation } from '../vendor/goals-reducer.js'
 import { sliceSafe } from './delivery.js'
 
 const REPORT_WORK_PREFIX = 'room-report:'
@@ -470,6 +471,7 @@ export function createRoomReportsService({
       return
     }
     let text
+    let pendingUserConfirmation
     if (deleted) {
       text = `Group "${room.name}" was deleted before it finished.`
     } else if (neverStarted || report.neverStarted === true) {
@@ -498,23 +500,32 @@ export function createRoomReportsService({
         .filter(row => rowKind(row) === undefined && typeof row.text === 'string' && row.text.trim() !== '')
         .map(row => `${rowWho(row)}: ${row.text}`)
       const repliedNames = new Set(rows.filter(row => rowKind(row) === undefined).map(rowWho))
-      const stoppedNames = [...new Set(rows.filter(row => rowKind(row) === 'stopped').map(rowWho).filter(Boolean))]
+      const stoppedRows = rows.filter(row => rowKind(row) === 'stopped')
+      const stoppedNames = [...new Set(stoppedRows.map(rowWho).filter(Boolean))]
       const passed = [...new Set(report.passed ?? [])].filter(name => !repliedNames.has(name) && !stoppedNames.includes(name))
       const failedRows = rows.filter(row => rowKind(row) === 'failed')
       const failedNames = [...new Set([...(report.failed ?? []), ...failedRows.map(rowWho).filter(Boolean)])]
       const goal = !Array.isArray(report.ids)
         ? (room.goal ?? (room.pastGoals ?? []).findLast(past => (past?.endedAt ?? 0) >= report.at))
         : undefined
+      const goalPending = goal ? describeGoalPendingConfirmation(goal) : { required: false, status: 'none' }
+      const isCompleteForReport = goal?.status === 'complete' && (goal.endedAt ?? 0) >= report.at
+      const isPassedAwaitingClose = goal?.status === 'active' && goalPending.required === true
+      if (isCompleteForReport || isPassedAwaitingClose) {
+        pendingUserConfirmation = goalPending
+      }
       const goalLine = !goal ? ''
-        : goal.status === 'complete' && (goal.endedAt ?? 0) >= report.at
-          ? `Goal "${goal.title}" completed.\nSummary: ${goal.summary}\nEvidence: ${goal.evidence}`
+        : isCompleteForReport
+          ? `Goal "${goal.title}" completed.\nSummary: ${goal.summary}\nEvidence: ${goal.evidence}\nPending user confirmation: ${goalPending.guidance}`
           : goal.status === 'stopped' && (goal.endedAt ?? 0) >= report.at
             ? `Goal "${goal.title}" was stopped${goal.reason ? `: ${goal.reason}` : ''}.`
             : goal.status === 'paused'
               ? `Goal "${goal.title}" is paused; waiting for the user in "${room.name}".`
-              : goal.status === 'drafting' || (goal.status === 'active' && goal.idle === true)
-                ? `Goal "${goal.title}" is waiting for input from the user in "${room.name}".`
-                : ''
+              : isPassedAwaitingClose
+                ? `Goal "${goal.title}": every stage passed.${goal.idle === true ? ` Waiting for input from the user in "${room.name}".` : ''}\nPending user confirmation: ${goalPending.guidance}`
+                : goal.status === 'drafting' || (goal.status === 'active' && goal.idle === true)
+                  ? `Goal "${goal.title}" is waiting for input from the user in "${room.name}".`
+                  : ''
       const unverified = handle?.listWorks({ roomId: room.id, kind: 'room_work', status: 'needs_verification', limit: -1 })
         .some(w => w.pauseReason === 'room_delivery_unknown' && (!report.ids || report.ids.includes(w.botId)))
       const pausedLine = unverified
@@ -523,10 +534,21 @@ export function createRoomReportsService({
         ? `Paused in "${room.name}": members made no measurable progress; waiting for the user there.`
         : ''
       const goalStopped = goal?.status === 'stopped' && (goal.endedAt ?? 0) >= report.at
+      const stoppedDetails = stoppedRows
+        .filter(row => row.stopCause || row.stopReason || row.partialPreview)
+        .map(row => {
+          const parts = [
+            row.stopCause ? `cause=${row.stopCause}` : '',
+            row.stopReason ? `reason=${row.stopReason}` : '',
+            row.partialPreview ? `partial=${JSON.stringify(row.partialPreview)}` : '',
+          ].filter(Boolean)
+          return `- ${rowWho(row)}: ${parts.join(', ')}`
+        })
+      const stoppedGuidance = 'Do not treat stopped work as [PASS] or blindly redispatch without inspecting cause and partial output.'
       const stoppedLine = report.stopped === true && !goalStopped
-        ? `Work in "${room.name}" was stopped before finishing.`
+        ? [`Work in "${room.name}" was stopped before finishing.`, ...stoppedDetails, stoppedGuidance].join('\n')
         : report.stopped !== true && stoppedNames.length > 0
-          ? `Stopped before finishing: ${stoppedNames.join(', ')}.`
+          ? [`Stopped before finishing: ${stoppedNames.join(', ')}.`, ...stoppedDetails, stoppedGuidance].join('\n')
           : ''
       const failedLine = failedNames.length > 0
         ? `Could not answer due to model failure: ${failedNames.join(', ')}.`
@@ -565,6 +587,7 @@ export function createRoomReportsService({
       renderedText,
       ...(long?.files ? { files: long.files } : {}),
       ...(long?.length !== undefined ? { length: long.length } : {}),
+      ...(pendingUserConfirmation ? { pendingUserConfirmation } : {}),
       source: { replyTo: report.id },
     }
     const settled = handle.settleWork({

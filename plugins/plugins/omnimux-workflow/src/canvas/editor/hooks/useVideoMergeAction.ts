@@ -8,7 +8,9 @@ import { runVideoMerge } from '../../bridge/apiClient.ts';
 import { useCanvasStore } from '../../store/canvasStore';
 import { toast } from '../../ui';
 import {
+  DEFAULT_VIDEO_MERGE_DRAFT,
   VIDEO_MERGE_MAX_CLIPS,
+  VIDEO_MERGE_MIN_CLIPS,
   buildVideoMergeNodeLabel,
   normalizeVideoMergeDraft,
   validateVideoMergeRequestDraft,
@@ -22,6 +24,7 @@ import {
 } from '../utils/derivedTaskActivity.ts';
 import {
   VIDEO_MERGE_ORIGIN,
+  planVideoMergeDraft,
   planVideoMergeProvisioning,
   planVideoMergeSettlement,
 } from '../utils/planVideoMergeDownstream.ts';
@@ -40,6 +43,14 @@ export interface UseVideoMergeActionInput {
 }
 
 const REMOTE_OR_PROTOCOL_REL_RE = /^(?:[a-zA-Z][a-zA-Z0-9+.-]+:|\/\/)/;
+
+function isLiveSourceNodeReady(data: Record<string, unknown>): boolean {
+  const status = typeof data.status === 'string' ? data.status : '';
+  const execStatus = typeof data.executionStatus === 'string' ? data.executionStatus : '';
+  if (data.isMissing === true || status === 'offline' || status === 'generating' || status === 'failed') return false;
+  if (execStatus === 'running' || execStatus === 'error') return false;
+  return true;
+}
 
 function readLocalNodeVideoPath(data?: Record<string, unknown>): string {
   if (!data) return '';
@@ -85,6 +96,74 @@ export function useVideoMergeAction(input: UseVideoMergeActionInput) {
     onSelectTarget,
     t,
   } = input;
+
+  const spawnMergeDraft = useCallback((orderedClips: readonly VideoMergeClipSummary[]): boolean => {
+    if (orderedClips.length < VIDEO_MERGE_MIN_CLIPS) {
+      toast.error(t('videoMerge.err.tooFewClips'));
+      return false;
+    }
+    if (orderedClips.length > VIDEO_MERGE_MAX_CLIPS) {
+      toast.error(t('videoMerge.err.tooManyClips'));
+      return false;
+    }
+    const workspaceId = getWorkspaceId() ?? '';
+    if (!workspaceId) {
+      toast.error(t('videoMerge.noWorkspace'));
+      return false;
+    }
+    const store = useCanvasStore.getState();
+    const ids = orderedClips.map((c) => c.nodeId);
+    const paths = orderedClips.map((c) => c.videoPath);
+    const commonParentGroupId = resolveCommonParentGroupId(store.nodes, ids);
+    const nodeLabel = buildVideoMergeNodeLabel(orderedClips.length, t('videoMerge.nodeBaseLabel'));
+    const firstClip = orderedClips[0];
+    const provision = planVideoMergeDraft({
+      sourceVideoNodeIds: ids,
+      sourceVideoPaths: paths,
+      workspaceId,
+      parentGroupId: commonParentGroupId,
+      draft: { ...DEFAULT_VIDEO_MERGE_DRAFT },
+      label: nodeLabel,
+      aspectWidth: firstClip?.width,
+      aspectHeight: firstClip?.height,
+      currentNodes: store.nodes as any,
+    });
+    const targetId = provision.targetNodeId;
+    const mergedPatchesById = new Map<string, Record<string, unknown>>();
+    for (const patch of provision.nodePatches) {
+      mergedPatchesById.set(patch.nodeId, { ...patch });
+    }
+    for (const node of store.nodes) {
+      if (!node.selected || node.id === targetId) continue;
+      const existing = mergedPatchesById.get(node.id);
+      if (existing) {
+        existing.node = {
+          ...((existing.node as Record<string, unknown> | undefined) ?? {}),
+          selected: false,
+        };
+      } else {
+        mergedPatchesById.set(node.id, {
+          nodeId: node.id,
+          data: {},
+          node: { selected: false },
+        });
+      }
+    }
+    const applied = applyCanvasInputMutation(
+      {
+        addNodes: provision.addNodes as any,
+        addEdges: provision.addEdges as any,
+        ...(mergedPatchesById.size ? { nodePatches: Array.from(mergedPatchesById.values()) as any } : {}),
+      },
+      { undoStep: true },
+    );
+    if (applied && applied.status !== 'allowed') {
+      toast.error(t('videoMerge.toast.failed'));
+      return false;
+    }
+    onSelectTarget?.(targetId);
+    return true;
+  }, [applyCanvasInputMutation, getWorkspaceId, onSelectTarget, t]);
 
   const runMergeVideos = useCallback(async (
     orderedClips: readonly VideoMergeClipSummary[],
@@ -213,19 +292,37 @@ export function useVideoMergeAction(input: UseVideoMergeActionInput) {
       return;
     }
     const store = useCanvasStore.getState();
+    const liveSelfData = store.nodes.find((n) => n.id === nodeId)?.data as Record<string, unknown> | undefined;
     const edgeSources = store.edges.filter((e) => e.target === nodeId).map((e) => e.source);
-    const ids = (sourceVideoNodeIds && sourceVideoNodeIds.length > 0) ? [...sourceVideoNodeIds] : edgeSources;
-    const savedPaths = sourceVideoPaths ?? [];
+    const liveIds = Array.isArray(liveSelfData?.sourceVideoNodeIds)
+      ? (liveSelfData.sourceVideoNodeIds as string[])
+      : sourceVideoNodeIds;
+    const ids = (liveIds && liveIds.length > 0) ? [...liveIds] : edgeSources;
+    const savedPaths = Array.isArray(liveSelfData?.sourceVideoPaths)
+      ? (liveSelfData.sourceVideoPaths as string[])
+      : (sourceVideoPaths ?? []);
     const clips: Array<{ nodeId: string; videoPath: string }> = [];
+    const clipDurations: Array<number | undefined> = [];
     for (let i = 0; i < Math.max(ids.length, savedPaths.length); i += 1) {
       const srcId = ids[i] ?? '';
       const srcNode = srcId ? store.nodes.find((n) => n.id === srcId) : undefined;
-      const latestPath = readLocalNodeVideoPath(srcNode?.data as Record<string, unknown> | undefined);
+      if (srcNode) {
+        const srcData = (srcNode.data ?? {}) as Record<string, unknown>;
+        const latestPath = isLiveSourceNodeReady(srcData) ? readLocalNodeVideoPath(srcData) : '';
+        if (!latestPath) {
+          toast.error(t('videoMerge.toast.needTwoSources'));
+          return;
+        }
+        clips.push({ nodeId: srcId || `clip_${i + 1}`, videoPath: latestPath });
+        const dur = srcData.duration;
+        clipDurations.push(typeof dur === 'number' && Number.isFinite(dur) && dur > 0 ? dur : undefined);
+        continue;
+      }
       const rawFallback = typeof savedPaths[i] === 'string' ? savedPaths[i]!.trim() : '';
       const fallbackPath = rawFallback && !REMOTE_OR_PROTOCOL_REL_RE.test(rawFallback) ? rawFallback : '';
-      const videoPath = latestPath || fallbackPath;
-      if (!videoPath) continue;
-      clips.push({ nodeId: srcId || `clip_${i + 1}`, videoPath });
+      if (!fallbackPath) continue;
+      clips.push({ nodeId: srcId || `clip_${i + 1}`, videoPath: fallbackPath });
+      clipDurations.push(undefined);
     }
     if (clips.length < 2) {
       toast.error(t('videoMerge.toast.needTwoSources'));
@@ -235,8 +332,30 @@ export function useVideoMergeAction(input: UseVideoMergeActionInput) {
       toast.error(t('videoMerge.err.tooManyClips'));
       return;
     }
-    const draft = normalizeVideoMergeDraft(savedDraft);
-    const nodeLabel = label || buildVideoMergeNodeLabel(clips.length, t('videoMerge.nodeBaseLabel'));
+    const rawDraft = (liveSelfData?.mergeDraft && typeof liveSelfData.mergeDraft === 'object')
+      ? (liveSelfData.mergeDraft as Partial<VideoMergeDraft>)
+      : savedDraft;
+    const normalizedDraft = normalizeVideoMergeDraft(rawDraft);
+    const knownTotalDuration = clipDurations.every((d): d is number => d !== undefined)
+      ? clipDurations.reduce((sum, d) => sum + d, 0)
+      : undefined;
+    const validated = validateVideoMergeRequestDraft(clips.length, normalizedDraft, knownTotalDuration);
+    if (!validated.ok) {
+      const errKey =
+        validated.reason === 'too_few_clips'
+          ? 'videoMerge.err.tooFewClips'
+          : validated.reason === 'too_many_clips'
+            ? 'videoMerge.err.tooManyClips'
+            : validated.reason === 'invalid_mode'
+              ? 'videoMerge.err.invalidMode'
+              : normalizedDraft.mode === 'copy'
+                ? 'videoMerge.err.tooLongCopy'
+                : 'videoMerge.err.tooLongAuto';
+      toast.error(t(errKey));
+      return;
+    }
+    const draft = validated.draft;
+    const nodeLabel = buildVideoMergeNodeLabel(clips.length, t('videoMerge.nodeBaseLabel'));
     const provision = planVideoMergeProvisioning({
       sourceVideoNodeIds: clips.map((c) => c.nodeId),
       sourceVideoPaths: clips.map((c) => c.videoPath),
@@ -252,10 +371,14 @@ export function useVideoMergeAction(input: UseVideoMergeActionInput) {
 
     registerDerivedTask(VIDEO_MERGE_ORIGIN, nodeId);
     try {
-      applyCanvasInputMutation({
+      const applied = applyCanvasInputMutation({
         ...(provision.addEdges.length ? { addEdges: provision.addEdges as any } : {}),
         nodePatches: provision.nodePatches as any,
       });
+      if (applied && applied.status !== 'allowed') {
+        toast.error(t('videoMerge.toast.failed'));
+        return;
+      }
       const result = await runVideoMerge(workspaceId, {
         clips,
         mode: draft.mode,
@@ -287,7 +410,7 @@ export function useVideoMergeAction(input: UseVideoMergeActionInput) {
     } finally {
       releaseDerivedTask(VIDEO_MERGE_ORIGIN, nodeId);
     }
-  }, [applyCanvasInputMutation, getWorkspaceId, isTargetActive, label, nodeId, savedDraft, sourceVideoNodeIds, sourceVideoPaths, t]);
+  }, [applyCanvasInputMutation, getWorkspaceId, isTargetActive, nodeId, savedDraft, sourceVideoNodeIds, sourceVideoPaths, t]);
 
-  return useMemo(() => ({ runMergeVideos, retryMergeVideos }), [runMergeVideos, retryMergeVideos]);
+  return useMemo(() => ({ spawnMergeDraft, runMergeVideos, retryMergeVideos }), [spawnMergeDraft, runMergeVideos, retryMergeVideos]);
 }

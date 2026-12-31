@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { MAX_EXTRA_DIRS } from '../protocol.js'
 import { parseReplies } from '../vendor/group-replies.js'
 import { mentionSpans } from '../vendor/mentions.js'
+import { sliceSafe } from './delivery.js'
 import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir } from './folders.js'
 import { ROOM_LOG_CACHE_MAX } from './ledger.js'
 import { canonicalDir } from './scheduler.js'
@@ -246,6 +247,43 @@ export function errorTextOf(err, fallback = 'Turn failed') {
     if (typeof err.code === 'string' && err.code) return err.code
   }
   return err ? String(err) : fallback
+}
+
+export const STOP_REASON_MAX = 200
+export const PARTIAL_PREVIEW_MAX = 300
+
+export function sanitizeSingleLine(raw, maxLen) {
+  if (typeof raw !== 'string') return ''
+  const cleaned = raw.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!cleaned) return ''
+  return cleaned.length > maxLen ? `${sliceSafe(cleaned, maxLen - 3)}...` : cleaned
+}
+
+export function classifyGroupStop({ stoppedByRequest = false, stoppedByJob = false, error } = {}) {
+  const fullReason = errorTextOf(error, '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim()
+  const lower = fullReason.toLowerCase()
+  let stopCause = 'unknown'
+  if (stoppedByJob) {
+    stopCause = 'timeout'
+  } else if (stoppedByRequest) {
+    stopCause = 'user'
+  } else if (lower.includes('timed out') || lower.includes('timeout')) {
+    stopCause = 'timeout'
+  } else if (lower.includes('user stopped') || lower.includes('group member stopped')) {
+    stopCause = 'user'
+  } else if (lower.includes('discarded from inbox')) {
+    stopCause = 'inbox_discarded'
+  } else if (lower.includes('cancel') || lower.includes('abort') || lower.includes('upstream')) {
+    stopCause = 'upstream_cancelled'
+  }
+  const stopReason = sanitizeSingleLine(fullReason, STOP_REASON_MAX) || (
+    stopCause === 'timeout' ? 'Timed out waiting for completion'
+      : stopCause === 'inbox_discarded' ? 'Discarded from inbox'
+        : stopCause === 'user' ? 'Stopped by request'
+          : stopCause === 'upstream_cancelled' ? 'Cancelled upstream'
+            : 'Stopped before finishing'
+  )
+  return { stopCause, stopReason }
 }
 
 export function normalizeRoomFiles(rawFiles) {

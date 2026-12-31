@@ -20,8 +20,12 @@ import { flattenProjectAssets } from '../editor/hooks/flattenProjectAssets.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-test('6. mapLibraryAssetToSubject 六类 + 未知 → custom', () => {
-  const types = ['character', 'scene', 'style', 'prop', 'knowledge', 'custom'];
+test('6. mapLibraryAssetToSubject 全分类对齐云端 + 自定义分类 + 未知 → custom', () => {
+  const types = [
+    'character', 'scene', 'prop', 'material', 'style', 'audio',
+    'costume', 'pose', 'accessory', 'furniture', 'animal', 'lighting',
+    'knowledge', 'custom',
+  ];
   for (const type of types) {
     assert.equal(normalizeLibraryType(type), type);
     const subject = mapLibraryAssetToSubject({
@@ -40,12 +44,21 @@ test('6. mapLibraryAssetToSubject 六类 + 未知 → custom', () => {
     assert.equal(subject.avatar, libraryPreviewUrl(`ast_${type}`, `fil_${type}`));
     assert.match(subject.avatar, /^\/omnimux\/assets\/library\/preview\?id=/);
   }
+  assert.equal(normalizeLibraryType('cat_brand12'), 'cat_brand12');
+  const customCategories = [{ id: 'cat_brand12', name: '品牌主视觉', kind: 'custom' }];
+  const customSubject = mapLibraryAssetToSubject(
+    { id: 'ast_c1', name: 'KV', type: 'cat_brand12' },
+    customCategories,
+  );
+  assert.equal(customSubject.type, 'cat_brand12');
+  assert.equal(customSubject.tags[0], '品牌主视觉');
+
   assert.equal(normalizeLibraryType('mecha'), 'custom');
   assert.equal(normalizeLibraryType('lora'), 'custom');
   assert.equal(normalizeLibraryType(undefined), 'custom');
   const unknown = mapLibraryAssetToSubject({ id: 'ast_x', name: '未知', type: 'mecha' });
   assert.equal(unknown.type, 'custom');
-  assert.equal(unknown.tags[0], '自定义');
+  assert.equal(unknown.tags[0], '未分类');
   assert.equal(unknown.files, undefined);
 
   const withPath = mapLibraryAssetToSubject({
@@ -61,11 +74,17 @@ test('6. mapLibraryAssetToSubject 六类 + 未知 → custom', () => {
 
   assert.deepEqual(
     SUBJECT_CATEGORY_TABS.map((tab) => tab.id),
-    ['all', 'character', 'scene', 'style', 'prop', 'knowledge', 'custom'],
+    [
+      'all', 'character', 'scene', 'prop', 'material', 'style', 'audio',
+      'costume', 'pose', 'accessory', 'furniture', 'animal', 'lighting', 'knowledge',
+    ],
   );
   assert.deepEqual(
     SUBJECT_CATEGORY_TABS.map((tab) => tab.label),
-    ['全部', '角色', '场景', '风格包', '道具', '知识包', '自定义'],
+    [
+      '全部', '角色', '场景', '道具', '特效素材', '风格', '声音',
+      '服饰', '姿势', '配饰', '家具', '动物', '灯光', '提示词',
+    ],
   );
 });
 

@@ -2,3 +2,4 @@ lib/client.js
 lib/client.*.js
 lib/openreel-templates.js
 lib/openreel-headless-edit.js
+lib/openreel-headless-snapshot.js

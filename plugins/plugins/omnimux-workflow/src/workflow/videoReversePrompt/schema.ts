@@ -1,3 +1,8 @@
+import {
+  normalizeVideoReversePromptIdentityMode,
+  sanitizeReversePromptProductSwap,
+  type VideoReversePromptIdentityMode,
+} from '../../shared/videoTools/reversePromptContract.ts';
 import { VideoReversePromptError } from './errors.ts';
 
 function invalid(message: string): never {
@@ -32,6 +37,8 @@ export interface ReversePromptVideoRequest {
   videoPath: string;
   title?: string;
   locale?: string;
+  identityMode?: VideoReversePromptIdentityMode;
+  productOrPropSwap?: string;
 }
 
 export interface ParsedReversePromptVideoRequest {
@@ -39,6 +46,8 @@ export interface ParsedReversePromptVideoRequest {
   videoPath: string;
   title: string;
   locale: 'zh' | 'en';
+  identityMode?: VideoReversePromptIdentityMode;
+  productOrPropSwap?: string;
 }
 
 export interface ReversePromptVideoResult {
@@ -89,11 +98,31 @@ export function parseReversePromptVideoRequest(raw: unknown): ParsedReversePromp
     if (cleaned) title = cleaned;
   }
 
+  let identityMode: VideoReversePromptIdentityMode | undefined;
+  if (body.identityMode !== undefined) {
+    const normalized = normalizeVideoReversePromptIdentityMode(body.identityMode);
+    if (!normalized) {
+      invalid('identityMode 必须是 character_lock、describe_anonymous 或 structure_only（兼容 A/B/C）');
+    }
+    identityMode = normalized;
+  }
+
+  let productOrPropSwap: string | undefined;
+  if (body.productOrPropSwap !== undefined) {
+    if (typeof body.productOrPropSwap !== 'string') {
+      invalid('productOrPropSwap 必须是字符串');
+    }
+    const cleaned = sanitizeReversePromptProductSwap(body.productOrPropSwap);
+    if (cleaned) productOrPropSwap = cleaned;
+  }
+
   const locale: 'zh' | 'en' = body.locale === 'en' ? 'en' : 'zh';
   return {
     nodeId: body.nodeId.trim(),
     videoPath,
     title,
     locale,
+    ...(identityMode ? { identityMode } : {}),
+    ...(productOrPropSwap ? { productOrPropSwap } : {}),
   };
 }

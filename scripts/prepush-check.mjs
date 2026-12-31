@@ -74,6 +74,30 @@ export function buildGatePlan({ base = 'origin/main', head = 'HEAD', strictResea
       hint: 'Fix workspace metadata errors (remove retired root bundle.lock.json, refresh dsh-version.json via `node scripts/dsh-version.mjs`, or fix desktop plugin link specs).',
     },
     {
+      id: 'desktop-version-sync',
+      cwd: 'app',
+      command: process.execPath,
+      args: ['scripts/verify-version.mjs'],
+      hint: 'Keep app/package.json and app/dsh-desktop-next/package.json versions synchronized.',
+    },
+    {
+      id: 'release-guards',
+      cwd: 'app',
+      command: process.execPath,
+      args: [
+        '--test',
+        'scripts/plugin-tiers.test.mjs',
+        'scripts/r2-publish-plan.test.mjs',
+        'scripts/verify-version-advance.test.mjs',
+        'scripts/verify-version.test.mjs',
+        'scripts/build-release-metadata.test.mjs',
+        'scripts/sign-release-manifest.test.mjs',
+        'scripts/release-loopback-drill.test.mjs',
+        'scripts/release-ctl.test.mjs',
+      ],
+      hint: 'Fix failing release, tier, update-guard, loopback-drill, or release-ctl tests under app/scripts/.',
+    },
+    {
       id: 'test-standard-declarations',
       cwd: 'plugins',
       command: process.execPath,
@@ -102,6 +126,13 @@ export function buildGatePlan({ base = 'origin/main', head = 'HEAD', strictResea
       hint: 'Handle or explicitly justify any newly added empty/comment-only catch blocks.',
     },
     {
+      id: 'canvas-no-native-select-diff',
+      cwd: 'plugins',
+      command: process.execPath,
+      args: ['scripts/verify-canvas-no-native-select.mjs', '--diff', '--base', base, '--head', head],
+      hint: 'Replace newly added native <select> in omnimux-workflow/src/canvas/ with CustomSelect from src/canvas/ui (DESIGN.md).',
+    },
+    {
       id: 'tracked-media-diff',
       cwd: 'plugins',
       command: process.execPath,
@@ -121,6 +152,13 @@ export function buildGatePlan({ base = 'origin/main', head = 'HEAD', strictResea
       command: process.execPath,
       args: ['scripts/verify-plugin-agent-tools.mjs', '--base', base, '--head', head],
       hint: 'Keep tool registrations aligned with plugins/docs/contracts/plugin-agent-tools-inventory.md.',
+    },
+    {
+      id: 'agent-tools-schema-lint',
+      cwd: 'plugins',
+      command: process.execPath,
+      args: ['--test', 'scripts/agent-tools-suite/schema-lint.test.mjs'],
+      hint: 'Fix JSON Schema / enum contract lint failures in plugins/scripts/agent-tools-suite/schema-lint.test.mjs.',
     },
     ...STATIC_REPO_GATES.map(scriptPath => ({
       id: `static:${scriptPath.replace(/^scripts\/|\.mjs$/g, '')}`,

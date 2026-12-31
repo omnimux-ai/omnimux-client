@@ -39,6 +39,14 @@ superseded_by: null
    - **L2 (Standard Tool)**：辅助查询、多维搜索、状态拉取、统计聚合、配置探查。必须暴露 Tool。
    - **L3 (Diagnostic Tool)**：高级探针、流媒体元数据查询、内部运行诊断。按需暴露 Tool。
    - **UI-Only (Exempted)**：纯前端视口平移缩放、弹窗开闭、光标聚焦、本地高亮。**严禁暴露 Tool**，防止上下文膨胀。
+5. **HTTP 业务写路由与工具对齐台账 (`plugin-route-tool-parity.json`)**：
+   [路由与工具对齐台账](plugin-route-tool-parity.json)由 `scripts/verify-plugin-agent-tools.mjs`（`pnpm verify:tools` Dimension B）静态核验：所有插件业务写/动作 HTTP 路由必须映射到已注册 `Implemented` 工具，或显式登记为 `ui-only`（附 ≥10 字符豁免理由）。存量未审计路由暂列 `legacy-ratchet` 逐步清零，差异模式（`--base`/`--head`）严禁新增任何 `legacy-ratchet` 或未映射路由。
+6. **按需领域加载与防工具膨胀铁律**：
+   基于 DSH 原生 `agent.ctx.tools.restrict({ deny })` 与中枢 15 个惰性垂直域（`omnimux_activate_tools`），所有垂直插件工具必须同时遵守：
+   - **强制入惰性域**：同步登记进 `plugins/omnimux/src/tools/domains.js` 与 `plugins/omnimux-market/src/expert-tool-domains.ts`，禁止漏配退化为首轮常驻工具（由 `verify:tools` 强制校验）。
+   - **动作聚合**：同类操作按参数模式收口进同一工具，严禁「一按钮一工具」；单工具定义序列化上限 `2000` 字符（由 `pnpm test:agent-tools -- --budget` 守护）。
+   - **渐进式披露**：列表/搜索工具仅返回紧凑摘要（禁止每行倾倒嵌套大对象或完整图库），完整结构由 `*_get` 返回。
+   - **结构化自愈报错**：复杂嵌套字段在描述中只给精炼合法键名骨架，遇到未知键或越界参数抛出可读错误并提示合法范围，严禁静默丢弃字段。
 
 ---
 
@@ -47,9 +55,9 @@ superseded_by: null
 | 统计指标 | 数值 | 说明 |
 |---|---|---|
 | **活跃插件总数** | 15 个 | 当前工作区包含 `ctx.tools` 工具注册的活跃产品插件与中枢 |
-| **已注册 Agent 工具总数** | 238 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
-| **中枢与核心域插件** | 5 个 | `omnimux` (58 tools), `omnimux-bots` (29 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (13 tools), `omnimux-clip` (18 tools) |
-| **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-social` (15), `omnimux-inspiration` (12), `omnimux-influencer` (10), `omnimux-assets` (8), `omnimux-products` (7), `omnimux-video` (5), `omnimux-analytics` (2), `omnimux-viewer` (1) |
+| **已注册 Agent 工具总数** | 249 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
+| **中枢与核心域插件** | 5 个 | `omnimux` (59 tools), `omnimux-bots` (33 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (15 tools), `omnimux-clip` (18 tools) |
+| **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-social` (15), `omnimux-inspiration` (12), `omnimux-influencer` (10), `omnimux-assets` (10), `omnimux-products` (8), `omnimux-video` (5), `omnimux-analytics` (3), `omnimux-viewer` (1) |
 
 ---
 
@@ -117,6 +125,7 @@ superseded_by: null
 | 检索官方营销广告格式、黄金前3秒钩子与视觉风格预设 | 营销预设目录查询 | `omnimux_marketing_presets_search` | L2 | `Implemented` | 否 |
 | 检索全量短视频创意灵感模板（分类、平台与关键词过滤） | 创意模板目录搜索 | `omnimux_creative_templates_search` | L2 | `Implemented` | 否 |
 | 获取指定短视频创意模板的完整提示词、分镜结构与工作流 | 创意模板详情查看 | `omnimux_creative_template_get` | L2 | `Implemented` | 否 |
+| 跨创意模板、营销预设、本地与公共资产及灵感库的统一双语只读检索与模板/预设详情直读 | 首轮常驻统一素材发现入口 | `omnimux_catalog_search` | L1 | `Implemented` | 否 |
 | 抓取网页并解析 Markdown | 灵感/知识库采集 | `omnimux_page_fetch` | L2 | `Implemented` | 否 |
 | 统一多模型文本与结构化生成 | 文本节点与大模型中继 | `omnimux_text_complete` | L2 | `Implemented` | 否 |
 | TypeSafe Jev 结构化决策与量化评估 | 智能体决策路由器与评估门禁 | `omnimux_jev_decision` | L2 | `Implemented` | 否 |
@@ -128,9 +137,9 @@ superseded_by: null
 ---
 
 ### 3.2 `omnimux-assets`（创作资产库）
-- **功能域**：角色、场景、风格包、道具、知识包、自定义 6 大类资产与产物管理。
+- **功能域**：与云端目录动态对齐的 12 类内置分类（角色、场景、道具、特效素材、风格、声音、服饰、姿势、配饰、家具、动物、灯光）、提示词（内部 ID `knowledge`）及用户自定义分类（`cat_*`）与产物管理；`assetLibrary` Seam 向产品库等只读消费方提供 `listCategories` / `listCustomCategories` / `listFileEntries` / `resolveEntryPath` / `resolvePreview` 查询接口。
 - **存储**：`$DSH_HOME/omnimux/assets/data/files/<id>/`。
-- **状态**：已实装 8 个工具（查询、检索、云端导入、上传与增改删齐备）。
+- **状态**：已实装 10 个工具（查询、检索、云端导入、上传、增改删、分类管理与常用提示词齐备）。
 - **公共素材同源**：Host HTTP、`assets_search`、`assets_cloud_save` 与社媒使用的 `assetLibrary.resolveCloudMedia` 读取同一 Gateway 快照。托管素材的保存或分享由网关校验固定修订和变体。画布新增风格前按目录详情核验当前修订和用途。离线目录读取最近成功缓存，本地副本沿用本地资产库。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
@@ -143,25 +152,30 @@ superseded_by: null
 | 结构化创建新资产实体（含按 `artifact_id` 幂等设资产与冲突后缀） | 新增资产模态框 / 生成物「设为资产」 | `assets_create` | L1 | `Implemented` | 否 |
 | 更新资产元数据、标签与描述 | 资产编辑模态框 | `assets_update` | L1 | `Implemented` | 否 |
 | 删除指定资产及其关联物料 | 资产卡片删除确认弹窗 | `assets_delete` | L1 | `Implemented` | 是 (`confirm: true`) |
+| 列出本地全部分类或增删改用户自定义分类（删除仅重归未分类） | 本地分类栏「+ 自定义」 / `GET/POST /omnimux/assets/categories` | `assets_manage_categories` | L1 | `Implemented` | 是 (`delete` 时 `confirm: true`) |
+| 常用提示词增删改、置顶、排序、悬浮开关与 JSON 导入导出（按分类存为本地「提示词」独立 `.md` 文件） | 对话输入框置顶条与 `Alt+P` 命令浮层 / `GET/POST /omnimux/assets/quick-prompts` | `assets_quick_prompts` | L1 | `Implemented` | 是 (`delete` 与 `replace` 导入时 `confirm: true`) |
 | 受管文本文档在线编辑与历史版本快照 | 文本编辑器大弹窗（`/library/text*`） | — | UI-Only | `UI-Only` | 豁免 (受管副本交互编辑；Agent 经 `assets_get` 获取受管路径读写) |
 | 资产网格视图切换 (Grid/List) | 顶部视图切换按钮 | — | UI-Only | `UI-Only` | 豁免 (前端纯排版状态) |
 
 ---
 
 ### 3.3 `omnimux-products`（产品库）
-- **功能域**：要卖的货（商品名称、卖点、目标受众、品牌策略、主图引用）。
+- **功能域**：要卖的货（商品名称、卖点、目标受众、品牌策略、主图引用、多格式素材与链接自动解析）。`media[]` 支持受管本地文件/文件夹（文本、图片、视频、音频与文档）及资产库关联索引（`source: "asset-ref"`，`asset_ref: { asset_id, file_id?, sub_path? }`，零复制，读取时实时追踪源资产状态；源资产被移除或服务不可用时显式标注 `missing` / `unavailable` 并写入脱敏 `missing_media` 诊断）。
 - **存储**：`$DSH_HOME/omnimux/products/library.json`。
-- **状态**：已实装 7 个工具（查询、读取媒体与增改删齐备）。
+- **状态**：已实装 8 个工具（列表/搜索紧凑摘要与 `kind`/`status` 筛选、详情与断链 `missing_media` 诊断、读取媒体、链接解析/建档/更新/重试与增改删齐备）。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 列表查询全部产品 | 一级 Stage 商品列表 | `products_list` | L1 | `Implemented` | 否 |
-| 条件搜索商品 | 顶部搜索过滤栏 | `products_search` | L1 | `Implemented` | 否 |
-| 获取单项商品详情与策略参数 | 商品详情面板 | `products_get` | L1 | `Implemented` | 否 |
-| 读取商品绑定的主图/媒体流 | 媒体预览抽屉 | `products_read_media` | L2 | `Implemented` | 否 |
-| 创建新商品与带货策略 | 新增商品弹窗 | `products_create` | L1 | `Implemented` | 否 |
-| 更新商品信息与营销卖点 | 编辑商品弹窗 | `products_update` | L1 | `Implemented` | 否 |
-| 删除指定商品条目 | 商品卡片删除按钮 | `products_delete` | L1 | `Implemented` | 是 (`confirm: true`) |
+| 列表查询产品（可选 `query`/`kind`/`status`，返回紧凑战略摘要） | 一级 Stage 商品列表 / `GET /omnimux/products/state` | `products_list` | L1 | `Implemented` | 否 |
+| 条件搜索商品（可选 `kind`/`status`，返回紧凑战略摘要） | 顶部搜索过滤栏 | `products_search` | L1 | `Implemented` | 否 |
+| 获取单项商品详情、完整品牌战略与脱敏断链媒体诊断（支持 `@产品/{name}`） | 商品详情面板 | `products_get` | L1 | `Implemented` | 否 |
+| 读取商品绑定的主图/媒体流（支持 `@产品/{name}`） | 媒体预览抽屉 | `products_read_media` | L2 | `Implemented` | 否 |
+| 解析落地页链接提取卖点、品牌战略与双端首屏/商品图（默认 `draft`，支持 `create`/`update` 与 `id` 重试失败导入） | 表单「自动填充」 / `POST /omnimux/products/import-from-link` / `POST /omnimux/products/import-jobs` / `POST /omnimux/products/:id/retry-import` | `products_import_from_link` | L1 | `Implemented` | 否 |
+| 创建新商品与带货策略（拒绝未知 `brand_strategy` 模块键） | 新增商品表单 / `POST /omnimux/products` | `products_create` | L1 | `Implemented` | 否 |
+| 更新商品信息、局部合并品牌战略、增量增删素材与独立换封面（支持 `@产品/{name}`） | 编辑商品表单 / `PUT /omnimux/products/:id` | `products_update` | L1 | `Implemented` | 否 |
+| 删除指定商品条目（移入回收站并清理托管副本，不删外部原文件） | 商品卡片删除按钮 / `DELETE /omnimux/products/:id` | `products_delete` | L1 | `Implemented` | 是 (`confirm: true`) |
+| 原生系统文件/文件夹选择弹窗 | 选择文件按钮 / `POST /omnimux/products/pick` | — | UI-Only | `UI-Only` | 豁免 (原生桌面选择器交互) |
+| 拖拽/选择本地文件后的草稿暂存与预览流 | 表单素材暂存 / `POST /omnimux/products/media/stage` / `GET /omnimux/products/draft-media/:id` | — | UI-Only | `UI-Only` | 豁免 (保存前浏览器预览暂存) |
 | 商品多选状态维护 | 表格 Checkbox | — | UI-Only | `UI-Only` | 豁免 (前端纯交互状态) |
 
 ---
@@ -197,7 +211,7 @@ superseded_by: null
 ### 3.6 `omnimux-workflow`（工作流无限画布）
 - **功能域**：React Flow DAG 画布编排、物料节点 CRUD、连线规则校验、异步执行与 TableNode 数据表。
 - **存储**：`$DSH_HOME/omnimux/workflow/` 保存未绑定画布、执行记录和全局状态。绑定画布的权威快照位于默认项目库或已登记的外部项目目录。项目内的分镜表可以引用 Host 全局媒体目录中的抽帧图片。
-- **工具注册**：Host 注册 13 个工具，参数与行为以[注册源码](../../plugins/omnimux-workflow/src/workflow/agent/agentTools.ts)为准。
+- **工具注册**：Host 注册 15 个工具，参数与行为以[注册源码](../../plugins/omnimux-workflow/src/workflow/agent/agentTools.ts)为准。
 - **视频模式**：画布与 Agent 共用[画布生成契约](canvas-generation.md)。界面按目录中的 `modeKind` 显示名称，`workflow_run` 和节点参数使用原 operation ID。已接入分组能力的节点按有效组合查组、方式、参数和槽位。生产范围以实际验收为准。
 - **生成输入**：节点提交与 `workflow_run` 共用[当前方式和线路的素材分配](canvas-generation.md#选择和素材)，按当次分配的素材、角色和顺序执行。Agent 通过 `workflow_node_update` 修改提示词，通过 `workflow_connect` 和 `workflow_disconnect` 调整供给边。
 - 画布剪辑使用下节的 `clip_*` 工具。Workflow 的 Host 服务按工作区、节点和工程核对绑定，用同一画布版本提交草稿指针、成片引用或下游节点和连线。[画布剪辑契约](clip-live-control.md#mp4-与画布提交)
@@ -205,7 +219,7 @@ superseded_by: null
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
 | 项目会话列出当前项目的创作页画布并标注当前会话绑定与其他会话软占用（`otherSessionIds` / `otherSessionCount`），有项目库和工作目录但未匹配项目时按会话查找，否则列出全部工作区。工具可用 `include_executions` 附带 Host 全局最近 5 条执行概览，不按当前项目过滤 | `GET /omnimux-workflow/api/workspaces` 列出全部工作区，不含执行记录 | `workflow_list` | L1 | `Implemented` | 否 |
-| 按会话独立管理项目创作页（`list` / `current` / `switch` / `create` / `rename`），暴露软占用信息（`otherSessionIds` / `otherSessionCount`），仅写入宿主会话绑定并在后台静默排队开画布，不覆写项目共享默认页 | `GET/PUT /omnimux-workflow/api/sessions/:sessionId/canvas-page`、`GET/POST /omnimux-workflow/api/workspaces/:id/project-pages`、`PATCH /omnimux-workflow/api/workspaces/:id/project-pages/:pageId` | `workflow_page` | L1 | `Implemented` | 否 |
+| 按会话独立管理项目创作页（`list` / `current` / `switch` / `create` / `rename` / `delete`），暴露软占用信息（`otherSessionIds` / `otherSessionCount`），仅写入宿主会话绑定并在后台静默排队开画布，不覆写项目共享默认页；`delete` 需 `confirm=true`、移入统一垃圾箱并禁止删除最后一页 | `GET/PUT /omnimux-workflow/api/sessions/:sessionId/canvas-page`、`GET/POST /omnimux-workflow/api/workspaces/:id/project-pages`、`PATCH/DELETE /omnimux-workflow/api/workspaces/:id/project-pages/:pageId` | `workflow_page` | L1 | `Implemented` | 否 |
 | 执行工作区或指定节点，使用与界面相同的[线路检查](canvas-generation.md#执行和恢复)。已受理任务按原标识恢复。用 `execution_id` 查询或等待已有执行；支持传入 `max_parallel`（1 到 16 整数，默认随工作区默认 4）覆盖单次运行并行度，以及 `dry_run`、`max_points`、`allow_unknown_cost` 做生前子图预算估算与拦截；就绪拒绝、终态失败与 `nodes[]` 摘要携带可选结构化 `errorDetail`（含 `model`/`group`/`operation`/`supportedOperations`/`suggestedGroups`/`pricing`） | 顶部「运行」及节点生成按钮 / `POST /workspaces/:id/executions` | `workflow_run` | L1 | `Implemented` | 否 |
 | 获取画布快照。用 `node_id` 查询指定节点及其分组生成选项；用 `include_diagnostics: true` 执行零 LLM 确定性图诊断 | 画布加载与节点配置 | `workflow_snapshot` | L1 | `Implemented` | 否 |
 | 创建新工作区与画布；支持可选 `max_parallel`（1 到 16 整数，默认 4）、`bind`（默认仅绑定当前会话）与 `open_canvas` | 新建工作区按钮 | `workflow_create` | L1 | `Implemented` | 否 |
@@ -221,6 +235,7 @@ superseded_by: null
 | 创建表格节点或全量覆写已有表格 | 表格节点全屏编辑器 | `canvas_write_table_node` | L2 | `Implemented` | 否 |
 | 读取 TableNode 数据表格内容 | 表格节点渲染面板 | `canvas_get_table_node` | L2 | `Implemented` | 否 |
 | 创建、读取、保存导演场景，打开导演台或显式导出构图图和白膜视频。用状态查询读取浏览器执行回执 | 画布导演节点与 3D 导演台 | `workflow_director` | L2 | `Implemented` | 否 |
+| 检索、读取、实例化、保存或删除 10 套内置画布 DAG 预设与用户保存模板（`list` / `get` / `instantiate` / `save` / `delete`）；删除用户模板需 `confirm=true`，禁止删除内置预设 | 模板库面板与 `/omnimux-workflow/api/templates*` | `workflow_templates` | L1 | `Implemented` | 是（仅 `delete`） |
 | 画布鼠标平移 (Pan) 与缩放 (Zoom) | 视口控制器 | — | UI-Only | `UI-Only` | 豁免 (前端物理坐标) |
 | 多选节点框选框 (Selection Box) | 鼠标拉框选择 | — | UI-Only | `UI-Only` | 豁免 (瞬态交互) |
 
@@ -239,21 +254,21 @@ superseded_by: null
 | 新建复刻配方，或凭 etag 更新已有配方 | `POST /omnimux-clip/api/recipes` / `PUT /omnimux-clip/api/recipes/:assetId` | `clip_recipe_save` | L1 | `Implemented` | 否（乐观锁 etag，不覆盖冲突） |
 | 从剪辑工程时间轴反向抽取并保存复刻配方 | 顶栏「存为配方」 / `POST /omnimux-clip/api/projects/:id/export-recipe` | `clip_recipe_export` | L1 | `Implemented` | 否（乐观锁 etag，支持 `dryRun` 预览） |
 | 按同一复刻配方与多个商品顺序创建并管理批量套拍队列 | 资产库「批量套拍」 / `/omnimux-clip/api/recipe-batches*` | `clip_recipe_batch` | L1 | `Implemented` | 否（最多 20 个商品，支持取消与重试） |
-| 为未上轨或工程素材生成带时间戳的 JPEG 网格拼图与缓存视觉笔记（支持 `inspirationId`、`productId`、`@inspiration/<id>`、`@asset/<id>`、`@product/<id>` 等受管引用，标明 `count` 1–12 等范围） | `POST /omnimux-clip/api/media/contact-sheet` | `clip_look_media` | L2 | `Implemented` | 否（经 Host 媒体鉴权边界读取并输出 JPEG 拼图） |
+| 为未上轨或工程素材生成带时间戳的 JPEG 网格拼图（支持精确 `times[]` 1–12 秒或 `fromSec`/`toSec` 区间，与 `count` 互斥）并回显 `visualNote.shots` 与已缓存 `mediaIndex` 摘要（支持 `inspirationId`、`productId`、`@inspiration/<id>`、`@asset/<id>`、`@product/<id>` 等受管引用） | `POST /omnimux-clip/api/media/contact-sheet` | `clip_look_media` | L2 | `Implemented` | 否（经 Host 媒体鉴权边界读取并输出 JPEG 拼图） |
 | 按 SHA-256 内容摘要持久化保存、读取、检索或删除素材视觉笔记 | `/omnimux-clip/api/media/notes*` | `clip_note_media` | L1 | `Implemented` | 否（严格按内容摘要隔离，文件改写自动失效） |
 | 在断网无头沙箱渲染 L2 代码动效镜头并管理热替换版本（`assets[]` 支持 `libraryAssetId`、`projectAssetId`、`productId`、`inspirationId`、`canvasNodeId`、`ref` 句柄或虚拟引用） | `/omnimux-clip/api/motion-clips*` | `clip_motion_clip` | L1 | `Implemented` | 否（`expectedVersion` 乐观锁防覆盖；沙箱断网与配额受控） |
 | 分析工程台本（分句/停顿/口癖/关键词）、实时音频节拍与高光、SHA-256 单素材及整项目索引（`media_index`）、中英同义词跨模态检索（`search`）、确定性粗剪规划（`plan`）与时间轴自检优化方案（`improve`） | `GET /omnimux-clip/api/projects/:id/transcript` / `POST /omnimux-clip/api/media/index` / `POST /omnimux-clip/api/projects/:id/media/index-all` / `GET /omnimux-clip/api/projects/:id/search` / `POST /omnimux-clip/api/projects/:id/plan` / `POST /omnimux-clip/api/projects/:id/improve` / 编辑器本地分析 | `clip_analyze` | L2 | `Implemented` | 否 |
 | 创建保存的独立原生空工程并绑定当前会话 `ownerSessionId` | 新建工程 / Host 工程 Store | `clip_create` | L1 | `Implemented` | 否 |
-| 优先读可见原生投影，亦可按工程 ID 查档或传 `draftId` 预览开放中影子草稿 | 编辑器原生快照 / `GET /omnimux-clip/api/projects/:id` | `clip_get` | L1 | `Implemented` | 否 |
-| 诊断保存版本的黑场、重叠、素材缺失（含 Host 恢复归因）和越界 | Host 工程 Store / `POST /omnimux-clip/api/projects/:id/media/reconcile` | `clip_diagnostics` | L2 | `Implemented` | 否 |
-| 原子执行一批原生剪辑或通过 `draft`（`stage`/`inspect`/`commit`/`discard`）在影子草稿多轮暂存并在 `commit` 时按净差分压缩为单步撤销或自动跳过无变更写入（含 `import_media` / `relink_media`、调色与风格 `set_grade`、定格 `freeze_frame`、倒放 `reverse_clip`、音画分离 `detach_audio`、复制 `duplicate_clip`、纯色图层 `add_solid`、序列规格/出入点 `set_sequence` / `set_in_out`、轨道独奏与电平推子 `set_track_state`、淡入淡出与语音增强 `set_volume`、变速曲线 `set_speed_ramp`、裁剪构图与推镜变换 `set_transform`、图形与包装模板、关键帧/文字动画、词级动态字幕、台本气口裁切、标记点、音频闪避与节拍卡点），无活跃租约且已存盘时支持经 OpenReel 核心 `ActionExecutor` 无头直装 | OpenReel 原生时间轴 / 实时命令 / 无头 `projectStore` / `GET /omnimux-clip/api/media-transfer/:token` | `clip_edit` | L1 | `Implemented` | 删除非空轨或清空时间轴需 `confirmDestructive: true`；版本漂移重连需 `allowVersionUpdate: true` |
+| 优先读可见原生投影（含 `trackOrder: "index-0-top"`、非音频轨 `zIndex` 与片段 `coordinateSpace`），亦可按工程 ID 查档、传 `atSec` / `view: "layers"` 按前到后顺序查活跃图层，或传 `draftId` 预览开放中影子草稿（Host 无头草稿跨重启保 24h，实时内存草稿保 2h，可选透出 `expiresAt`） | 编辑器原生快照 / `GET /omnimux-clip/api/projects/:id` | `clip_get` | L1 | `Implemented` | 否 |
+| 诊断保存版本的黑场、重叠、素材缺失（含 Host 恢复归因、`mediaName`/`affectedClipIds`、可执行 `relinkGuidance`、顶层 `relinkSummary` 与 `unimportedUpstreams`）和越界 | Host 工程 Store / `POST /omnimux-clip/api/projects/:id/media/reconcile` | `clip_diagnostics` | L2 | `Implemented` | 否 |
+| 原子执行一批原生剪辑或通过 `draft`（`stage`/`inspect`/`commit`/`discard`）在影子草稿多轮暂存（Host 无头草稿异步原子落盘 `0o600` 跨重启保 24h、单工程上限 8 份，实时内存草稿保 2h，摘要透出可选 `expiresAt`）并在 `commit` 时按净差分压缩为单步撤销或自动跳过无变更写入（`add_track` 回传 `index`/`zIndex`；放置/移动/裁切/文字/纯色层默认防重叠报错并列出冲突片段，显式传 `overwrite: true` 时受控覆写并返回 `overwritten` 回执；`set_transform`/`add_text`/`add_solid` 回传 `coordinateSpace`；含 `import_media` / `relink_media`、调色与风格 `set_grade`、定格 `freeze_frame`、倒放 `reverse_clip`、音画分离 `detach_audio`、复制 `duplicate_clip`、纯色图层 `add_solid`、序列规格/出入点 `set_sequence` / `set_in_out`、轨道独奏与电平推子 `set_track_state`、淡入淡出与语音增强 `set_volume`、变速曲线 `set_speed_ramp`、裁剪构图与推镜变换 `set_transform`、图形与包装模板、关键帧/文字动画、词级动态字幕、台本气口裁切、标记点、音频闪避与节拍卡点），无活跃租约且已存盘时支持经 OpenReel 核心 `ActionExecutor` 无头直装 | OpenReel 原生时间轴 / 实时命令 / 无头 `projectStore` / `GET /omnimux-clip/api/media-transfer/:token` | `clip_edit` | L1 | `Implemented` | 删除非空轨或清空时间轴需 `confirmDestructive: true`；版本漂移重连需 `allowVersionUpdate: true` |
 | 打开明确指定的工程；前台命中则等待可见租约并返回 `status: "opened"`，目标会话在后台或传 `presentation: "background"` 时静默排队并返回 `status: "queued"` | 画布 Portal 或独立 Tab / `POST /omnimux-clip/api/live/consume-pending-opens` | `clip_open` | L1 | `Implemented` | 用户要求打开时调用 |
 | 控制播放头、播放和选段 | 编辑器播放控制 / 实时命令 | `clip_view` | L1 | `Implemented` | 否 |
-| 从预览读取并保存最多六帧真实合成 PNG（可选 `autoOpen: true` 自动打开未开启工程，默认 `false`） | 编辑器预览 / 实时命令 | `clip_snapshot` | L2 | `Implemented` | 否 |
-| 导出版本化 MP4（可选 `autoOpen: true` 自动打开未开启工程，默认 `false`；可选无损多画幅智能裁切 `aspectShape` + `reframe`、`rangeOnly` / `fromSec` / `toSec` 区间导出，以及 `loudnessTargetLufs` / `truePeakLimitDbtp` 做 Host 两遍 FFmpeg 响度标准化），分别回报成片落盘与画布提交 | WebCodecs / Host 流式上传 / Host FFmpeg 裁切与两遍 `loudnorm` / Workflow 版本提交 | `clip_export` | L1 | `Implemented` | 用户明确要求导出并传 `confirm: true` |
+| 从预览读取并保存最多六帧真实合成 PNG（可见编辑器优先；无可见窗口时支持经隔离无头 Chromium + OpenReel `VideoEngine` 渲染已保存 `projectId` 与影子草稿 `draftId`；可选 `autoOpen: true` 自动打开未开启工程，默认 `false`） | 编辑器预览 / 无头 Chromium `VideoEngine` / 实时命令 | `clip_snapshot` | L2 | `Implemented` | 否 |
+| 导出版本化 MP4（可选 `autoOpen: true` 自动打开未开启工程，默认 `false`；可选无损多画幅智能裁切 `aspectShape` + `reframe`、`rangeOnly` / `fromSec` / `toSec` 区间导出，以及 `loudnessTargetLufs` / `truePeakLimitDbtp` 做 Host 两遍 FFmpeg 响度标准化；落盘前自动执行 Host 异步无头技术解码核验，于 `output.verification` 区分技术结果与人工 `remainingChecks`，坏片以 `export-verification-failed` 阻断，FFmpeg 缺失标为 `blocked`），分别回报成片落盘与画布提交 | WebCodecs / Host 流式上传 / Host FFmpeg 裁切、两遍 `loudnorm` 与解码核验 / Workflow 版本提交 | `clip_export` | L1 | `Implemented` | 用户明确要求导出并传 `confirm: true` |
 | 播放指针拖拽 (Scrubbing) | 播放控制器 | — | UI-Only | `UI-Only` | 豁免（手工拖动） |
 
-查询和操作都保持当前画布工作面，显式导航用 `clip_open`。未物化节点报告 `project-not-materialized`。按 `AMBIGUOUS_TARGET` 的候选定位，可用 `windowInstanceId` 消歧。同窗保活画布的候选标记 `visible: false`。无认证窗口报告 `EDITOR_OFFLINE`，入口不可见或预览尚未就绪按实际状态返回 `EDITOR_NOT_VISIBLE` 或 `PREVIEW_NOT_READY`。当其他会话的前台窗口持有目标工程的活租约时，无头 `clip_edit` 拒绝写盘并返回 `EDITOR_LEASE_ACTIVE`。`clip_open` 命中非当前活跃会话或传 `presentation: "background"` 时不抢焦点，返回 `{ status: "queued", visible: false }` 并由客户端在切入目标会话时恢复。实时 `clip_get` 提供 `revision` 和 `revisionEpoch`，供同目标的 `clip_edit` 或指定版本的 `clip_export` 作为 `baseRevision` 和 `baseRevisionEpoch`。世代变更后，旧规划返回 `REVISION_CONFLICT`，可用原 `requestId` 查已执行请求。`autoOpen` 进入目标工程时，客户端会等待进行中的租约登记，复核目标后才领取命令。画布手工导出和 `clip_export` 共用 Host 的导出世代和任务号，文件落盘与画布回写各有独立状态。[错误与工具参数](clip-live-control.md#租约命令与失败)
+只读剪辑查询与画布绑定合成节点保持当前画布工作面；独立工程无头 `clip_edit` 实际落盘后按受控自动跟随切至 `omnimux-clip:studio`（携带 `mode: "standalone"`，画布绑定返回 `mode: "canvas"`），显式导航用 `clip_open`。未物化节点报告 `project-not-materialized`。按 `AMBIGUOUS_TARGET` 的候选定位，可用 `windowInstanceId` 消歧。同窗保活画布的候选标记 `visible: false`。无认证窗口报告 `EDITOR_OFFLINE`，入口不可见或预览尚未就绪按实际状态返回 `EDITOR_NOT_VISIBLE` 或 `PREVIEW_NOT_READY`。当其他会话的前台窗口持有目标工程的活租约时，无头 `clip_edit` 拒绝写盘并返回 `EDITOR_LEASE_ACTIVE`。`clip_open` 命中非当前活跃会话或传 `presentation: "background"` 时不抢焦点，返回 `{ status: "queued", visible: false }` 并由客户端在切入目标会话时恢复。实时 `clip_get` 提供 `revision` 和 `revisionEpoch`，供同目标的 `clip_edit` 或指定版本的 `clip_export` 作为 `baseRevision` 和 `baseRevisionEpoch`。世代变更后，旧规划返回 `REVISION_CONFLICT`，可用原 `requestId` 查已执行请求。`autoOpen` 进入目标工程时，客户端会等待进行中的租约登记，复核目标后才领取命令。画布手工导出和 `clip_export` 共用 Host 的导出世代和任务号，文件落盘与画布回写各有独立状态。[错误与工具参数](clip-live-control.md#租约命令与失败)
 
 十八个工具的 schema 使用 DSH Host 支持的子集。`clip_get` 的 `revision` 和 `revisionEpoch` 是必填整数，实时读取另返回可选字符串 `windowInstanceId`。实时工具在执行时校验领域范围和窗口身份。[工具入参与编辑行为](clip-live-control.md#工具入参与编辑行为)
 
@@ -291,12 +306,13 @@ superseded_by: null
 
 ### 3.10 `omnimux-analytics`（遥测与上游分析）
 
-客户端注册语言包和页面追踪器。Host 通过 `POST /omnimux-analytics/event` 接收页面事件，以下两个工具通过中枢 `omnimuxAnalytics` 服务读取上游数据。社媒运营的本地看板与 `social_analytics` 使用社媒服务，见 3.20 节。
+客户端注册历史舞台与工作台页签追踪器。Host 通过 `POST /omnimux-analytics/event` 接收页面与页签事件，通过 `GET /omnimux-analytics/local-funnel` 返回本机去标识化按日漏斗汇总；前两个工具通过中枢 `omnimuxAnalytics` 服务读取上游数据，第三个工具读取本机汇总。社媒运营的本地看板与 `social_analytics` 使用社媒服务，见 3.20 节。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
 | 读取日指标与帖子。帖子按平台分页，时间窗和账号仅用于日指标 | 中枢服务 `dailyMetrics` 和 `posts` | `analytics_query_metrics` | L2 | `Implemented` | 否 |
 | 返回数据源可用性和上游载荷。传入 `includeTopPosts: false` 时只查日指标 | 同上，可省略 `posts` | `analytics_get_summary` | L2 | `Implemented` | 否 |
+| 读取本机 90 天去标识化按日自动化漏斗整型计数汇总（G5 北极星指标） | `GET /omnimux-analytics/local-funnel` | `analytics_get_local_funnel` | L1 | `Implemented` | 否 |
 
 中枢服务缺失时返回 `needs-hub`（503）。部分来源出错时保留成功数据和 `errors`，并设置 `partial: true`。请求的来源全部失败时抛出 502 错误。
 
@@ -308,7 +324,7 @@ superseded_by: null
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 执行 FFmpeg 基础转码、切片、画面裁切、多镜像素切分、重定时（含本地静图推拉与运动曲线 DTW）、并排对比/像素差评分/慢放揭秘、自适应切点与 11 类转场检测、确定性画面取证、分层 `VIDEO.md` 视觉调研、叠加层清除、动作驱动分段/严格拼接、纯 JS 音频取证、可选 ONNX 音轨分离及本地人像/绿幕抠像（共 24 项子能力；只读子能力可省略 `dest`） | 内部处理引擎 | `video_process` | L1 | `Implemented` | 否 |
+| 执行 FFmpeg 基础转码、切片、画面裁切、多镜像素切分、重定时（含本地静图推拉与运动曲线 DTW）、并排对比/像素差评分/慢放揭秘、自适应切点与 11 类转场检测（`extractFrames: false` 且未开启 `extractShotFrames` 时可省略 `dest`）、确定性画面取证、分层 `VIDEO.md` 视觉调研、叠加层清除、动作驱动分段/严格拼接、纯 JS 音频取证与 `mp3`/`m4a`/`wav` 提取重编码、可选 ONNX 音轨分离及本地人像/绿幕抠像（共 24 项子能力；只读子能力可省略 `dest`） | 内部处理引擎 | `video_process` | L1 | `Implemented` | 否 |
 | 提取视频关键帧并生成深度图序列 | 深度预估管线 | `video_depth` | L2 | `Implemented` | 否 |
 | 本地人像（MODNet ONNX）与绿幕色度（FFmpeg）智能抠像，支持透明/绿幕/纯色/虚化/遮罩输出 | 视频节点「智能抠像」 / `/api/workspaces/:id/video-matting` | `video_matting` | L2 | `Implemented` | 否 |
 | 分析视频场景、镜头运镜与色彩，支持可选融合 `video_forensics` 与 `audio_analyze` 确定性取证及反幻觉封顶；透传 `sessionId` 供中枢按优先级解析模型 | AI 视频分析服务 | `video_analyze` | L2 | `Implemented` | 否 |
@@ -386,34 +402,38 @@ superseded_by: null
 | 主对话或群成员会话可发起或分叉当前 Bot 的后台任务（≤60% 上下文且同目录自动分叉，支持额外 `workdir` 审批），完成后向核验过的目标回报。群成员退出或原目标失效时保留任务结果，不改投私聊 | Bots → 新建后台任务 / `POST /omnimux/bots` (`createTask`) | `omnimux_bot_start_task` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 主对话或群成员会话向本 Bot 在当前对话中的后台任务继续投递（支持 `mode`：`queue` 排队 / `steer` 插话 / `interrupt` 仅打断当前回合再转向并保留运行中作业与收件箱），保留活跃子进程。普通委派先保存修订，调度器在原轮结束且允许继续时投递。相同请求重试核对原修订，其他后台任务核对原生会话回执 | 后台任务面板 → 继续发送 / `POST /omnimux/bots/tasks/:taskId/send`（可选 `requestId`、`mode`） | `omnimux_bot_task_send` | L1 | `Implemented` | 否 |
 | 主对话或群成员会话可停止本 Bot 在当前对话中的后台任务，清理待决审批与子进程并唤醒等待父任务 | 后台任务面板 → 停止任务 / `POST /omnimux/bots/tasks/:taskId/stop` | `omnimux_bot_task_stop` | L1 | `Implemented` | 否 |
-| 主对话或群成员会话可列出本 Bot 在当前对话中的任务 ID、标题、状态与开始时间 | 后台任务列表 / `GET /omnimux/bots/tasks` | `omnimux_bot_task_list` | L2 | `Implemented` | 否 |
+| 主对话或群成员会话可列出本 Bot 在当前对话中的任务 ID、标题、状态、开始时间，以及协调库中的活跃委派阶段、阻塞原因与超时等待告警（无委派时保持原输出，按会话与隐私作用域过滤） | 后台任务列表 / `GET /omnimux/bots/tasks` | `omnimux_bot_task_list` | L2 | `Implemented` | 否 |
 | 主对话或群成员会话可分页读取本 Bot 在当前对话中的后台任务最新回复或持久化报告 | 后台任务详情 → 读取报告 / `GET /omnimux/bots/tasks/:taskId/report` | `omnimux_bot_task_read` | L2 | `Implemented` | 否 |
 | 向非隐私 Bot 委派任务并拒绝环路。Bot 私聊与后台任务调用须显式传入 `deliver_to`（`me` 或 `user`），群聊省略该参数并固定按群内返回处理。返回调用方时登记等待，忙时独立后台会话绑定完成再投递。普通委派区分排队、已接收、持久化未确认、待核验和终态，同一 `request_id` 重试返回原回执。空闲时按原投递补记漏收的终态和嵌套报告。工具效果不明时保留待核验及新修订，向普通调用方发送去重提醒。群内委派的 15 秒等待上限包含成员排队时间，超时返回 `working` | 调度视图 → 1v1 委派 / `coordination.sqlite` | `omnimux_bot_delegate` | L1 | `Implemented` | 否 |
 | 受托方向发起方反问时先登记等待，保留原投递直至回合结束。工具结果不明时即使已有答复也要先核验。独立后台委派只允许绑定后的任务会话反问 | 调度视图 → 等待追问 / `coordination.sqlite` | `omnimux_bot_ask_back` | L1 | `Implemented` | 否 |
 | 保存协作任务的反问答复，按目标工单实际状态返回执行中、排队、待核验、失败或仍在等待等反馈 | 调度视图 → 回复追问 / `coordination.sqlite` | `omnimux_bot_answer_work` | L1 | `Implemented` | 否 |
 | 取消正在执行或等待中的协作委派链并在必要时通知等待方 | 调度视图 → 取消协作 / `POST /omnimux/bots/works/:workId/cancel` | `omnimux_bot_cancel_work` | L1 | `Implemented` | 否 |
 | 向团队成员投递零唤醒静默便签（仅在目标下次真实唤醒首步附带） | 调度视图 → 静默便签 / `coordination.sqlite` | `omnimux_bot_note` | L1 | `Implemented` | 否 |
-| 列出团队全部 Bot（隐私 Bot 对他人脱敏占位）、实时状态、分组与可见群聊；指定 `bot` 时返回完整配置、所属群聊与未截断岗位指令 | Bots 列表 / `GET /omnimux/bots/state`、`GET /omnimux/bots/bots/:id` | `omnimux_bot_list` | L2 | `Implemented` | 否 |
-| 仅主 Bot 可用：创建新 Bot（名称、角色、指令、可选模型/思考强度、剪影头像编码、目录与开场简报；省略头像时自动生成）并返回已生效配置摘要 | 新建 Bot / `POST /omnimux/bots/bots` | `omnimux_bot_create` | L1 | `Implemented` | 否 (外部目录走审批) |
-| 修改自身或（主 Bot）非隐私 Bot 的名称、角色、颜色、剪影头像、指令、模型、思考强度与目录并返回已生效配置摘要 | Bot 设置与编辑 / `PATCH /omnimux/bots/bots/:id` | `omnimux_bot_update` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 列出团队全部 Bot（隐私 Bot 对他人脱敏占位）、实时状态、分组、可见群聊与活跃委派摘要；指定 `bot` 时返回完整配置、所属群聊与未截断岗位指令；指定 `work` 时按编号或单号查询委派阶段与排队阻塞（对隐私或不存在工单统一拒绝） | Bots 列表 / `GET /omnimux/bots/state`、`GET /omnimux/bots/bots/:id` | `omnimux_bot_list` | L2 | `Implemented` | 否 |
+| 仅主 Bot 可用：创建新 Bot（名称、角色、指令、可选模型/思考强度、剪影头像编码、目录、技能目录与开场简报；省略头像时自动生成）并返回已生效配置摘要 | 新建 Bot / `POST /omnimux/bots/bots` | `omnimux_bot_create` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 修改自身或（主 Bot）非隐私 Bot 的名称、角色、颜色、剪影头像、指令、模型、思考强度、目录与技能来源目录并返回已生效配置摘要 | Bot 设置与编辑 / `PATCH /omnimux/bots/bots/:id` | `omnimux_bot_update` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 仅主 Bot 可用：立即中止目标非隐私 Bot 的运行回合或后台任务并静默记录原因 | 停止 Bot / `POST /omnimux/bots/bots/:id/stop` | `omnimux_bot_stop` | L1 | `Implemented` | 否 |
 | 查询可用于 Bot 的模型清单（含本地 CLI 引擎与思考强度档位） | 模型选择器 / `GET /omnimux/bots/models` | `omnimux_bot_list_models` | L2 | `Implemented` | 否 |
 | 仅主 Bot 可用：按精确 ID 删除一个空白侧栏分组（不移动或删除条目） | 侧栏分组清理 | `omnimux_bot_delete_section` | L1 | `Implemented` | 否 (仅删除空分组，不移动或删除条目) |
-| 仅主 Bot 可用：新建 2 至 12 名非隐私成员群聊，配置管理员、回复模式、公告与工作目录并返回完整成员名映射与配置回执 | 新建群聊 / `POST /omnimux/bots/groups` | `omnimux_bot_group_create` | L1 | `Implemented` | 否 (外部目录走审批) |
-| 主 Bot 或群管理员可用：修改群聊名称、成员、管理员、回复策略与公告（目录与分组仅主 Bot 可改）并返回完整成员名映射与配置回执 | 群聊设置 / `PATCH /omnimux/bots/groups/:id` | `omnimux_bot_group_update` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 枚举指定工作区或查看 Bot 已绑定生效技能及断链、循环符号链接、无效元数据告警（工具侧附带声明式能力预检 `requires_tools`/`requires_models`/`requires_env_profile` 与需审批/付费提示的候选替代；隐私 Bot 对他人拦截） | 检查器技能来源 / `GET /omnimux/bots/skills`、`POST /omnimux/bots/skills/scan`（HTTP 仅扫描诊断） | `omnimux_bot_workspace_skills` | L2 | `Implemented` | 否 |
+| 列出、查看、校验或（仅主 Bot）保存与删除共享非敏感运行环境配置和声明式探针（删除需二次确认并清理 Bot/群绑定） | 团队设置「运行环境」 / `GET/POST /omnimux/bots/env-profiles`、`DELETE /omnimux/bots/env-profiles/:id`、`POST /omnimux/bots/env-profiles/:id/check` | `omnimux_bot_env` | L1 | `Implemented` | 条件 (`action=delete` 需 `confirm: true`) |
+| 原子创建完整 Bot 团队（主 Bot，预检与前置目录审批、失败仅回滚新建实体），查看三态就绪度（含技能声明式能力预检与 `pendingUserConfirmation`）或记录业务验证证据 | 群聊抽屉「团队就绪状态」 / `POST /omnimux/bots/teams`、`GET /omnimux/bots/teams/:id/readiness`、`POST /omnimux/bots/teams/:id/readiness/check`、`POST /omnimux/bots/teams/:id/readiness/verify` | `omnimux_bot_team` | L1 | `Implemented` | 否 |
+| 在受控工作区内异步检索文件路径或正文（覆盖 `.agents`/`.venv`/`.dsh` 等非噪声隐藏目录与有效符号链接，带环检测与逐项隐私拦截） | `POST /omnimux/bots/workspace/search` | `omnimux_bot_workspace_search` | L2 | `Implemented` | 否 |
+| 仅主 Bot 可用：新建 2 至 12 名非隐私成员群聊，配置管理员、回复模式、公告、工作目录与共享技能目录并返回完整成员名映射与配置回执 | 新建群聊 / `POST /omnimux/bots/groups` | `omnimux_bot_group_create` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 主 Bot 或群管理员可用：修改群聊名称、成员、管理员、回复策略与公告（目录、技能目录与分组仅主 Bot 可改）并返回完整成员名映射与配置回执 | 群聊设置 / `PATCH /omnimux/bots/groups/:id` | `omnimux_bot_group_update` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 仅主 Bot 可用：永久删除群聊并清理账本记录与进行中的成员回合 | 删除群聊确认框 / `DELETE /omnimux/bots/groups/:id` | `omnimux_bot_group_delete` | L1 | `Implemented` | 是 (`confirm: true`) |
 | 向群聊投递请求、邀请或只读通知，可传 `request_id` 复查同一次发送。请求模式可附 `report_back` 取得群结算回执 | 群聊输入框 / `POST /omnimux/bots/groups/:id/post`（可选 `requestId`） | `omnimux_bot_group_post` | L1 | `Implemented` | 否 |
 | 按消息序号、向上翻页游标或关键词查询群聊账本历史消息 | 群聊记录与检索 / `GET /omnimux/bots/groups/:id/rows` | `omnimux_bot_group_read` | L2 | `Implemented` | 否 |
 | 跨回合分页或按关键词检索当前 Bot 私有 1v1 对话或可见群聊历史 | Bot 历史检索 | `omnimux_bot_read_own_chat` | L2 | `Implemented` | 否 |
 | 仅群成员会话内可用：维护群聊任务看板（`open`、`update`、`complete`、`cancel`、`show`） | 群任务看板 / `POST /omnimux/bots/groups/:id/tasks` | `omnimux_bot_group_task` | L1 | `Implemented` | 否 |
 | 查看或维护群聊共享待办清单（`list`、`add`、`check`、`remove`、`clear`，上限 100 项） | 群待办清单 / `POST /omnimux/bots/groups/:id/todos` | `omnimux_bot_group_todo` | L1 | `Implemented` | 否 |
-| 查看（全可见 Bot）或推进（主 Bot 与群管理员）群聊分阶段目标生命周期（11 个动作） | 群目标面板 / `POST /omnimux/bots/groups/:id/goal` | `omnimux_bot_group_goal` | L1 | `Implemented` | 否 |
+| 查看（含归属、交付物、阻塞项、`assigned_to_me`，完成或全阶段通过时附带 `pendingUserConfirmation` 与交接引导）、成员自报本人任务（`report`）或推进（主 Bot 与群管理员）群聊分阶段目标生命周期（12 个动作，区分 `session-scope-mismatch` / `forbidden` / `not-found`） | 群目标面板 / `POST /omnimux/bots/groups/:id/goal` | `omnimux_bot_group_goal` | L1 | `Implemented` | 否 |
 | 在自有、群聊或团队长期记忆中新增或替换一条事实（支持主题、`until` 与置顶） | 记忆面板 / `POST /omnimux/bots/memory/add`、`POST /omnimux/bots/memory/edit` | `omnimux_bot_remember` | L1 | `Implemented` | 否 |
 | 从自有、群聊或团队长期记忆移除一条错误或过期条目并记录变更日志 | 记忆面板 / `POST /omnimux/bots/memory/forget` | `omnimux_bot_forget` | L1 | `Implemented` | 否 |
 | 检索自有、群聊与团队长期记忆或读取指定主题与索引 | 记忆面板 / `GET /omnimux/bots/memory` | `omnimux_bot_recall` | L2 | `Implemented` | 否 |
 | 将本地 CLI 智能体的待审批操作桥接至用户审批弹窗并回传允许或拒绝决议 | 审批卡片 / 本地 CLI MCP 审批桥 | `omnimux_bot_approve_cli_action` | L1 | `Implemented` | 是 (按动作一次性审批) |
 
-工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，涵盖 M1 团队配置、M3 多 Bot 群聊、M4 长期记忆与 M6 本地 CLI 审批桥四阶段全量工具（共 29 项，均声明 `output: { schema, render }`）。DSH 0.4.0-rc.1 通过 `ctx.tools.include` 提供按会话动态筛选的工具源，`get` 与 `getAll` 按当前角色和会话范围判断主对话、群聊与本地 CLI 工具的可见性。缺少作用域时不提供 Bot 工具，执行时再次校验权限，成员隐私开关与引擎切换仅允许用户经 HTTP 修改，群聊删除必须提供 `confirm: true`。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
+工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，涵盖 M1 团队配置、M3 多 Bot 群聊、M4 长期记忆、M6 本地 CLI 审批桥、跨工作区技能发现、共享运行环境配置、声明式团队蓝图与三态就绪检测以及受控工作区文件与内容检索全量工具（共 33 项，均声明 `output: { schema, render }`）。DSH 0.4.0-rc.1 通过 `ctx.tools.include` 提供按会话动态筛选的工具源，`get` 与 `getAll` 按当前角色和会话范围判断主对话、群聊与本地 CLI 工具的可见性。缺少作用域时不提供 Bot 工具，执行时再次校验权限，成员隐私开关与引擎切换仅允许用户经 HTTP 修改，群聊删除必须提供 `confirm: true`。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
 
 - 群聊发送的工具、HTTP 与原生入口共用持久化和成员投递服务。HTTP 发送与工具使用各自的请求标识，同一调用方在同一群内用同一标识重复提交一致的内容时查回原序号。原生入口按群、原会话和消息标识逐条核对拆批投递，已入账的用户消息只补缺失回显。未确认的原批次保留待核验。新标识的引用即使同文也单独核对，已舍弃的引用标识不用于恢复内容。原生失败恢复使用 `POST /omnimux/bots/groups/:id/relay-retry` 和原生发送记录的 `id`。该路由仅恢复当前群内的原始发送或补回显，不能替其他来源创建新消息。
 - `omnimux_bot_group_post` 和 HTTP 新投递遇到正在停止的收件人时返回冲突，不消耗新请求标识。停止完成后可重试。单成员停止保留其他成员的正常投递。停止前发起的旧核验不能重新唤醒该成员。有序群帖停止时解除对旧会话读取、挂载和图片能力查询的等待。若宿主仍在挂载某位已停止成员的会话，新帖中该成员的邀请保留为待核验，其他成员可继续回复。挂载完成后可单独继续该邀请。若挂载由权限设置等其他入口发起，停止后再次准备成员会话时，对冷读取和挂载的等待受群回复宽限期限制，默认 15 秒。

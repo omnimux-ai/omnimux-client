@@ -13,6 +13,8 @@ import {
   findDefaultChannelGroup,
   findSelectedChannelGroup,
   formatBillingLabel,
+  formatChannelGroupDisplayLabel,
+  formatCompactVideoDuration,
   formatOptionLabel,
   formatPointsLabel,
   formatPriceChip,
@@ -184,6 +186,45 @@ describe('@omnimux/client-shared/model-contracts', () => {
     assert.equal(extractGenerationErrorRecord({ code: 'ADAPTER_FAILED' }), undefined)
   })
 
+  it('normalizes gateway channel group display labels across models and edge cases', () => {
+    assert.equal(formatChannelGroupDisplayLabel('标准版（主流高品质专线）'), '标准版')
+    assert.equal(formatChannelGroupDisplayLabel('畅享版（自建账号池 / 随心用）'), '畅享版')
+    assert.equal(formatChannelGroupDisplayLabel('Claude Max（仅限CC）', { modelId: 'claude-opus-5-6', modelName: 'Claude Opus 5.6' }), 'Claude Max（仅限CC）')
+    assert.equal(formatChannelGroupDisplayLabel('GPT Image 2.6 经济版', { modelId: 'gpt-image-2.6', modelName: 'GPT Image 2.6' }), '经济版')
+    assert.equal(formatChannelGroupDisplayLabel('GPT Image 2.6 经济版', { modelId: 'gpt-image-2.6-sunburst', modelName: 'GPT Image 2.6 Sunburst' }), '经济版')
+    assert.equal(formatChannelGroupDisplayLabel('GPT Image 2.6 经济版', { modelId: 'gpt-image-2.6-flare', modelName: 'GPT Image 2.6 Flare' }), '经济版')
+    assert.equal(formatChannelGroupDisplayLabel('GPT Image 2.6 经济版', { modelId: 'gpt-image-2.6-sunburst' }), '经济版')
+    assert.equal(formatChannelGroupDisplayLabel('Seedance 2.6 720p 全能版', { modelId: 'seedance-2-6-pro-max', modelName: 'Seedance 2.6 Pro Max' }), '720p 全能版')
+    assert.equal(formatChannelGroupDisplayLabel('GPT Image 2.6 经济档', { modelId: 'gpt-image-2.6', modelName: 'GPT Image 2.6' }), '经济档')
+    assert.equal(formatChannelGroupDisplayLabel('Seedance 2.5 720p 全能版', { modelId: 'seedance-2-5', modelName: 'Seedance 2.5' }), '720p 全能版')
+    assert.equal(formatChannelGroupDisplayLabel('Seedance 2.5 Flash 480p 经济版', { modelId: 'seedance-2-5-flash', modelName: 'Seedance 2.5 Flash' }), '480p 经济版')
+    assert.equal(formatChannelGroupDisplayLabel('Wan 3.0 Prime 档', { modelId: 'wan-3.0', modelName: 'Wan 3.0' }), 'Prime 档')
+    assert.equal(formatChannelGroupDisplayLabel('MiniMax H3 Video 数字人口播', { modelId: 'minimax-h3-video', modelName: 'MiniMax H3 Video' }), '数字人口播')
+    assert.equal(formatChannelGroupDisplayLabel('H3 数字人口播', { modelId: 'minimax-h3-video', modelName: 'MiniMax H3 Video' }), '数字人口播')
+    assert.equal(formatChannelGroupDisplayLabel('H3 视频 高速档', { modelId: 'minimax-h3-video', modelName: 'MiniMax H3 Video' }), '高速档')
+    assert.equal(formatChannelGroupDisplayLabel('H3 视频·高速档', { modelId: 'minimax-h3-video', modelName: 'MiniMax H3 Video' }), '高速档')
+    assert.equal(formatChannelGroupDisplayLabel('H3 视频 · 高速档', { modelId: 'minimax-h3-video', modelName: 'MiniMax H3 Video' }), '高速档')
+    assert.equal(formatChannelGroupDisplayLabel('H3 视频 ・ 高速档', { modelId: 'minimax-h3-video', modelName: 'MiniMax H3 Video' }), '高速档')
+    assert.equal(formatChannelGroupDisplayLabel('H3 视频·升级画质档', { modelId: 'minimax-h3-video', modelName: 'MiniMax H3 Video' }), '升级画质档')
+    assert.equal(formatChannelGroupDisplayLabel('H3 视频 · Pro', { modelId: 'minimax-h3-video', modelName: 'MiniMax H3 Video' }), 'H3 视频 · Pro')
+    assert.equal(formatChannelGroupDisplayLabel('H3 视频 - 高速档', { modelId: 'minimax-h3-video', modelName: 'MiniMax H3 Video' }), 'H3 视频 - 高速档')
+    assert.equal(formatChannelGroupDisplayLabel('H3 视频 Pro', { modelId: 'minimax-h3-video', modelName: 'MiniMax H3 Video' }), 'H3 视频 Pro')
+    assert.equal(formatChannelGroupDisplayLabel('H3 视频（高速）', { modelId: 'minimax-h3-video', modelName: 'MiniMax H3 Video' }), 'H3 视频（高速）')
+    assert.equal(formatChannelGroupDisplayLabel('H3 视频', { modelId: 'minimax-h3-video', modelName: 'MiniMax H3 Video' }), 'H3 视频')
+    assert.equal(formatChannelGroupDisplayLabel('Seedance 2.5 · 720p 全能版', { modelId: 'seedance-2-5' }), '720p 全能版')
+    assert.equal(formatChannelGroupDisplayLabel('Seedance 2.5 480p 经济档（¥0.92/秒）', { modelId: 'seedance-2-5' }), '480p 经济档')
+    assert.equal(formatChannelGroupDisplayLabel('Seedance 2.5 720p 全能版', { modelId: 'seedance-2-5' }), '720p 全能版')
+    assert.equal(formatChannelGroupDisplayLabel('Muse Video 2.0 经济版', { modelId: 'muse-video-2-0' }), '经济版')
+    assert.equal(formatChannelGroupDisplayLabel('GPT 经济版', { modelId: 'gpt-6.3-astra', modelName: 'GPT 6.3 Astra' }), '经济版')
+    assert.equal(formatChannelGroupDisplayLabel('Claude 标准版', { modelId: 'claude-sonnet-5-6', modelName: 'Claude Sonnet 5.6' }), '标准版')
+    assert.equal(formatChannelGroupDisplayLabel('Gemini 4 标准版', { modelId: 'gemini-4-carbon', modelName: 'Gemini 4 Carbon' }), '标准版')
+    assert.equal(formatChannelGroupDisplayLabel('DeepSeek 经济档', { modelId: 'deepseek-flash', modelName: 'DeepSeek Flash' }), '经济档')
+    assert.equal(formatChannelGroupDisplayLabel('我的 fal.ai', { modelId: 'gpt-image-2.6', modelName: 'GPT Image 2.6' }), '我的 fal.ai')
+    assert.equal(formatChannelGroupDisplayLabel('GPT Image 2.6', { modelId: 'gpt-image-2.6', modelName: 'GPT Image 2.6' }), 'GPT Image 2.6')
+    assert.equal(formatChannelGroupDisplayLabel(''), '')
+    assert.equal(formatChannelGroupDisplayLabel(null), '')
+  })
+
   it('formats option labels and catalog price/billing labels consistently', () => {
     assert.equal(formatOptionLabel('aspectRatio', 'auto'), '自适应')
     assert.equal(formatOptionLabel('aspectRatio', 'adaptive'), '自适应')
@@ -213,5 +254,19 @@ describe('@omnimux/client-shared/model-contracts', () => {
 
     assert.equal(formatPointsLabel(4.86), '≈4.86 积分')
     assert.equal(formatPointsLabel(null), '当前参数不支持报价')
+  })
+
+  it('formats compact video durations without placeholders', () => {
+    assert.equal(formatCompactVideoDuration(null), null)
+    assert.equal(formatCompactVideoDuration(undefined), null)
+    assert.equal(formatCompactVideoDuration(0), null)
+    assert.equal(formatCompactVideoDuration(-3), null)
+    assert.equal(formatCompactVideoDuration(Number.NaN), null)
+    assert.equal(formatCompactVideoDuration(12.02), '12s')
+    assert.equal(formatCompactVideoDuration(8.4), '8.4s')
+    assert.equal(formatCompactVideoDuration(65), '1:05')
+    assert.equal(formatCompactVideoDuration(120), '2:00')
+    assert.equal(formatCompactVideoDuration(14.02), '14s')
+    assert.equal(formatCompactVideoDuration(0.04), '1s')
   })
 })

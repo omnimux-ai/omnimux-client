@@ -243,7 +243,6 @@ function raceNextWithAbort(queue, signal) {
       queue.waiters.push(waiter)
     })
   }
-  if (signal.aborted) return Promise.resolve({ aborted: true, value: undefined })
   return new Promise((resolve, reject) => {
     let settled = false
     const onAbort = () => {

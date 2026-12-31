@@ -4,7 +4,7 @@ import { OmnimuxError } from './errors.js'
 import { downloadMediaFile } from './job.js'
 import { pollOpenAiMediaTask, withRoutingGroup } from './protocols/openai-media.js'
 import { resolveMediaAuth, resolveMediaRoute } from './route.js'
-import { pickMediaUrl, taskPathFor } from './vendors/omnimux.js'
+import { pickMediaUrls, taskPathFor } from './vendors/omnimux.js'
 import { assertGuardOutput } from '../catalog/contract/submit-guard/index.js'
 import { recordMediaCollectionFailure, updateMediaTaskRecord } from './task-store.js'
 import { appendMediaTaskLog } from './task-log.js'
@@ -157,7 +157,8 @@ export async function finishMediaTask(capability, route, input) {
     ...(input.requestTimeoutMs !== undefined ? { requestTimeoutMs: input.requestTimeoutMs } : {}),
     ...(input.sleep !== undefined ? { sleep: input.sleep } : {}),
   })
-  const url = pickMediaUrl(done)
+  const urls = pickMediaUrls(done)
+  const url = urls[0]
   if (!url) {
     throw new OmnimuxError('omnimux-invalid-response', `task ${input.taskId} completed without a ${capability} url`)
   }
@@ -166,7 +167,7 @@ export async function finishMediaTask(capability, route, input) {
   // download layer below validates the response MIME before it writes bytes.
   assertGuardOutput(
     { operation: { output: { type: capability } } },
-    { mode: 'live', outputs: [{ type: capability, url }] },
+    { mode: 'live', outputs: urls.map((item) => ({ type: capability, url: item })) },
     { capability },
   )
   await downloadMediaFile({
@@ -178,7 +179,7 @@ export async function finishMediaTask(capability, route, input) {
     fetcher: input.fetcher,
     signal: input.signal,
   })
-  return { mode: 'live', taskId: input.taskId, url }
+  return { mode: 'live', taskId: input.taskId, url, ...(urls.length > 1 ? { urls } : {}) }
 }
 
 /**

@@ -6,10 +6,17 @@
 export const ASSET_CATEGORIES = Object.freeze([
   'character',
   'scene',
-  'style',
   'prop',
+  'material',
+  'style',
+  'audio',
+  'costume',
+  'pose',
+  'accessory',
+  'furniture',
+  'animal',
+  'lighting',
   'knowledge',
-  'custom',
 ])
 
 /**

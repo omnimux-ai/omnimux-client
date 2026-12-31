@@ -3,7 +3,13 @@
  * reveal slow-motion comparison (`video_compare`).
  */
 
-import type { VideoCompareDraft } from '../../../shared/videoTools/videoCompareContract.ts';
+import {
+  DEFAULT_VIDEO_COMPARE_DUAL_DRAFT,
+  buildDefaultRevealSlowmoDraft,
+  type VideoCompareDraft,
+  type VideoCompareDualDraft,
+  type VideoCompareSlowmoDraft,
+} from '../../../shared/videoTools/videoCompareContract.ts';
 import { calculateGroupBounds } from './nodeVisualMath.ts';
 import { withAbsolutePositions } from './planMultiSelectDragConnect.ts';
 import {
@@ -95,6 +101,181 @@ function dedupeIds(ids: readonly string[]): string[] {
     out.push(id);
   }
   return out;
+}
+
+export interface PlanVideoCompareDualDraftInput {
+  sourceVideoNodeIds: readonly string[];
+  sourceVideoPaths: readonly string[];
+  workspaceId?: string;
+  parentGroupId?: string;
+  label?: string;
+  aspectWidth?: number;
+  aspectHeight?: number;
+  draft?: VideoCompareDualDraft;
+  currentNodes: readonly DownstreamGraphNode[];
+  createNodeId?: () => string;
+}
+
+export function planVideoCompareDualDraft(
+  input: PlanVideoCompareDualDraftInput,
+): VideoCompareProvisionPlan {
+  const uniqueSourceIds = dedupeIds(input.sourceVideoNodeIds);
+  const newNodeId =
+    input.createNodeId?.() ?? `node_compare_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const sourceNodes = uniqueSourceIds
+    .map((id) => input.currentNodes.find((n) => n.id === id))
+    .filter((n): n is DownstreamGraphNode => Boolean(n));
+  const positionedSources = input.parentGroupId
+    ? sourceNodes
+    : withAbsolutePositions(sourceNodes as any, input.currentNodes as any);
+  const bounds = positionedSources.length > 0
+    ? calculateGroupBounds(positionedSources as any, 0, { includeHeaderOffset: false })
+    : { x: 0, y: 0, width: VIDEO_DOWNSTREAM_NODE_WIDTH, height: 220 };
+  const slotHeight = estimateDownstreamHeight(
+    VIDEO_DOWNSTREAM_NODE_WIDTH,
+    input.aspectWidth,
+    input.aspectHeight,
+    220,
+  );
+  const position = findNextDownstreamSlot({
+    sourceNodeId: uniqueSourceIds[0] ?? '',
+    sourcePosition: { x: bounds.x, y: bounds.y },
+    sourceNodeWidth: bounds.width,
+    parentGroupId: input.parentGroupId,
+    slotHeight,
+    currentNodes: input.currentNodes,
+  });
+  const nodeLabel = sanitizeVideoToolLabel(input.label) || '分屏对比';
+  const draft: VideoCompareDualDraft = input.draft
+    ? { ...input.draft }
+    : { ...DEFAULT_VIDEO_COMPARE_DUAL_DRAFT };
+
+  const newNode: DownstreamCreatedNode = {
+    id: newNodeId,
+    type: 'material',
+    position,
+    selected: true,
+    ...(input.parentGroupId ? { parentId: input.parentGroupId, extent: 'parent' as const } : {}),
+    data: {
+      label: nodeLabel,
+      materialType: 'video',
+      nodeKind: 'import',
+      tool: 'import',
+      selectedTool: 'import',
+      status: 'empty',
+      executionStatus: 'idle',
+      origin: VIDEO_COMPARE_ORIGIN,
+      compareMode: 'compare',
+      ...(input.workspaceId ? { __workspaceId: input.workspaceId } : {}),
+      sourceVideoNodeIds: [...input.sourceVideoNodeIds],
+      sourceVideoPaths: [...input.sourceVideoPaths],
+      compareDraft: draft,
+      params: {},
+    },
+  };
+
+  const parentPatch = buildDerivedGroupPatch(input.currentNodes, input.parentGroupId, [newNode]);
+  const addEdges = uniqueSourceIds
+    .filter((srcId) => input.currentNodes.some((n) => n.id === srcId))
+    .map((srcId) => buildLineageEdge(srcId, newNodeId));
+
+  return {
+    mode: 'create',
+    targetNodeId: newNodeId,
+    addNodes: [newNode],
+    addEdges,
+    nodePatches: parentPatch ? [parentPatch] : [],
+  };
+}
+
+export interface PlanVideoSlowmoCompareDraftInput {
+  videoNodeId: string;
+  videoPosition: { x: number; y: number };
+  videoNodeWidth: number;
+  sourceVideoPath: string;
+  sourceVideoDuration?: number;
+  sourceBaseLabel?: string;
+  workspaceId?: string;
+  parentGroupId?: string;
+  label?: string;
+  aspectWidth?: number;
+  aspectHeight?: number;
+  draft?: VideoCompareSlowmoDraft;
+  currentNodes: readonly DownstreamGraphNode[];
+  createNodeId?: () => string;
+}
+
+export function planVideoSlowmoCompareDraft(
+  input: PlanVideoSlowmoCompareDraftInput,
+): VideoCompareProvisionPlan {
+  const newNodeId =
+    input.createNodeId?.() ?? `node_compare_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const validDuration =
+    typeof input.sourceVideoDuration === 'number'
+    && Number.isFinite(input.sourceVideoDuration)
+    && input.sourceVideoDuration > 0
+      ? input.sourceVideoDuration
+      : undefined;
+  const draft = input.draft
+    ? { ...input.draft }
+    : buildDefaultRevealSlowmoDraft(validDuration);
+  const slotHeight = estimateDownstreamHeight(
+    VIDEO_DOWNSTREAM_NODE_WIDTH,
+    input.aspectWidth,
+    input.aspectHeight,
+    220,
+  );
+  const position = findNextDownstreamSlot({
+    sourceNodeId: input.videoNodeId,
+    sourcePosition: input.videoPosition,
+    sourceNodeWidth: input.videoNodeWidth,
+    parentGroupId: input.parentGroupId,
+    slotHeight,
+    currentNodes: input.currentNodes,
+  });
+  const nodeLabel = sanitizeVideoToolLabel(input.label) || '慢放对比';
+
+  const newNode: DownstreamCreatedNode = {
+    id: newNodeId,
+    type: 'material',
+    position,
+    selected: true,
+    ...(input.parentGroupId ? { parentId: input.parentGroupId, extent: 'parent' as const } : {}),
+    data: {
+      label: nodeLabel,
+      materialType: 'video',
+      nodeKind: 'import',
+      tool: 'import',
+      selectedTool: 'import',
+      status: 'empty',
+      executionStatus: 'idle',
+      origin: VIDEO_COMPARE_ORIGIN,
+      compareMode: 'reveal_slowmo',
+      ...(input.workspaceId ? { __workspaceId: input.workspaceId } : {}),
+      sourceVideoNodeIds: [input.videoNodeId],
+      sourceVideoPaths: [input.sourceVideoPath],
+      ...(input.sourceBaseLabel ? { sourceVideoLabel: input.sourceBaseLabel } : {}),
+      ...(validDuration !== undefined ? { sourceVideoDuration: validDuration } : {}),
+      ...(input.aspectWidth && input.aspectHeight
+        ? { sourceVideoDimensions: { width: input.aspectWidth, height: input.aspectHeight } }
+        : {}),
+      compareDraft: draft,
+      params: {},
+    },
+  };
+
+  const parentPatch = buildDerivedGroupPatch(input.currentNodes, input.parentGroupId, [newNode]);
+  const addEdges = input.currentNodes.some((n) => n.id === input.videoNodeId)
+    ? [buildLineageEdge(input.videoNodeId, newNodeId)]
+    : [];
+
+  return {
+    mode: 'create',
+    targetNodeId: newNodeId,
+    addNodes: [newNode],
+    addEdges,
+    nodePatches: parentPatch ? [parentPatch] : [],
+  };
 }
 
 export function planVideoCompareProvisioning(

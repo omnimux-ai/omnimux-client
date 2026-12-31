@@ -2,7 +2,9 @@
   "$schema": "./plugin-tiers.schema.json",
   "note": "单一真源：任何插件档位判断都必须读这里，不要在别处再抄一份清单。改档位只改这个文件。",
   "tiers": {
-    "infrastructure": [],
+    "infrastructure": [
+      "omnimux-analytics"
+    ],
     "preview": [
       "omnimux",
       "omnimux-assets",
@@ -16,7 +18,6 @@
       "omnimux-workflow"
     ],
     "beta": [
-      "omnimux-analytics",
       "omnimux-bots",
       "omnimux-influencer",
       "omnimux-social",

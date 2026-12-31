@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Badge, Button, PageHeader, Tabs } from 'dsh-ui-kit'
+import { resolveInitialTabId } from 'dsh-ui-kit/tab-order'
 import { AccountsMatrixTab } from './AccountsMatrixTab.jsx'
 import { ActivityCenterPopover } from './ActivityCenterPopover.jsx'
 import { AnalyticsTab } from './analytics/AnalyticsTab.jsx'
@@ -88,18 +89,23 @@ function resolveHeaderBadge(overview, t, bootstrapping) {
   return <Badge variant="neutral">{t('statusStopped')}</Badge>
 }
 
+const SOCIAL_TAB_ORDER_STORAGE_KEY = 'omnimux-social:tab-order'
+const SOCIAL_PRIMARY_TAB_IDS = ['publish', 'analytics', 'accounts', 'automation']
+
 export function SocialStage({ t, visible = true }) {
   useEffect(() => {
     injectSocialStyles()
   }, [])
 
-  const [activeTab, setActiveTab] = useState('publish')
+  const [activeTab, setActiveTab] = useState(() =>
+    resolveInitialTabId(SOCIAL_TAB_ORDER_STORAGE_KEY, SOCIAL_PRIMARY_TAB_IDS, 'publish'),
+  )
   const [accountsSubTab, setAccountsSubTab] = useState('all')
   const [envDrawerOpen, setEnvDrawerOpen] = useState(false)
   const [publishSubTabRequest, setPublishSubTabRequest] = useState(null)
   const [surgingCount, setSurgingCount] = useState(0)
   const [everOpened, setEverOpened] = useState(visible)
-  const [publishMounted, setPublishMounted] = useState(true)
+  const [publishMounted, setPublishMounted] = useState(() => activeTab === 'publish')
   const [deviceScreenState, setDeviceScreenState] = useState(null)
 
   if (activeTab === 'publish' && !publishMounted) {
@@ -291,7 +297,13 @@ export function SocialStage({ t, visible = true }) {
         />
 
         <div className="omnimux-social-tabs-wrap omx-stage-sticky">
-          <Tabs items={tabItems} activeId={activeTab} onChange={setActiveTab} />
+          <Tabs
+            items={tabItems}
+            activeId={activeTab}
+            onChange={setActiveTab}
+            reorderable
+            orderStorageKey={SOCIAL_TAB_ORDER_STORAGE_KEY}
+          />
         </div>
 
         <div className="omnimux-social-content" data-active-tab={activeTab}>

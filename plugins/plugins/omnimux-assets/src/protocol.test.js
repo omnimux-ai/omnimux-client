@@ -74,6 +74,18 @@ describe('virtual asset protocol (asset://)', () => {
     assert.equal(toAssetUri('/other/dir/photo.png', { scope: 'prop' }), 'asset://prop/photo.png')
   })
 
+  it('accepts all 12 cloud category scopes, knowledge, custom, and cat_* custom scopes', () => {
+    const home = '/fake/dsh_home'
+    for (const scope of [
+      'character', 'scene', 'prop', 'material', 'style', 'audio',
+      'costume', 'pose', 'accessory', 'furniture', 'animal', 'lighting',
+      'knowledge', 'custom', 'cat_ab12cd34',
+    ]) {
+      const resolved = resolveAssetUri(`asset://${scope}/sample.png`, { homeDir: home })
+      assert.equal(resolved, join(home, 'omnimux', 'assets', scope, 'sample.png'), scope)
+    }
+  })
+
   it('rejects invalid scopes, control chars, absolute subpaths, and traversal', () => {
     const home = '/fake/dsh_home'
     for (const uri of [

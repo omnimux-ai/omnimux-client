@@ -285,6 +285,40 @@ if [ "$ISOLATED_REQUESTED" -eq 1 ]; then
   if node -e 'const v = Number(process.argv[1]); process.exit(Number.isFinite(v) && v > 0 ? 0 : 1)' "$LOCK_WAIT_SECONDS" 2>/dev/null; then
     ISO_LOCK_WAIT_ARGS=(--wait "$LOCK_WAIT_SECONDS")
   fi
+  if [ -f "$SCRIPT_ROOT/dev-runtime-lease.mjs" ]; then
+    _iso_is_dev_home() {
+      node - "$1" "$HOME/.omnimux-dev" <<'EOF'
+const fs = require('node:fs')
+const path = require('node:path')
+function canonical(candidate) {
+  const suffix = []
+  for (;;) {
+    try { return path.resolve(fs.realpathSync.native(candidate), ...suffix) }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      const parent = path.dirname(candidate)
+      if (parent === candidate) throw error
+      suffix.unshift(path.basename(candidate))
+      candidate = parent
+    }
+  }
+}
+const [target, devHome] = process.argv.slice(2)
+process.exit(canonical(target) === canonical(devHome) ? 0 : 1)
+EOF
+    }
+    for _home in "${ISO_TARGET_HOMES[@]-}"; do
+      if _iso_is_dev_home "$_home"; then
+        if [ -n "${OMNIMUX_DEV_RUNTIME_LEASE_ID:-}" ] && node "$SCRIPT_ROOT/dev-runtime-lease.mjs" --verify-inherited "$OMNIMUX_DEV_RUNTIME_LEASE_ID" --home "$HOME/.omnimux-dev" >/dev/null 2>&1; then
+          break
+        fi
+        if [ "${#ISO_LOCK_WAIT_ARGS[@]}" -gt 0 ]; then
+          exec env -u OMNIMUX_DEV_RUNTIME_LEASE_ID OMNIMUX_LOCK_WAIT_SECONDS="$LOCK_WAIT_SECONDS" node "$SCRIPT_ROOT/dev-runtime-lease.mjs" --exec --operation sync --owner sync-to-app-isolated --home "$HOME/.omnimux-dev" --wait "$LOCK_WAIT_SECONDS" -- bash "$0" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
+        fi
+        exec env -u OMNIMUX_DEV_RUNTIME_LEASE_ID -u OMNIMUX_LOCK_WAIT_SECONDS node "$SCRIPT_ROOT/dev-runtime-lease.mjs" --exec --operation sync --owner sync-to-app-isolated --home "$HOME/.omnimux-dev" --no-wait -- bash "$0" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
+      fi
+    done
+  fi
   if [ "${#ISO_TARGET_PROFILES[@]}" -gt 0 ] && [ -f "$SCRIPT_ROOT/profile-lock-archive.py" ]; then
     _iso_lock_status=0
     python3 "$SCRIPT_ROOT/profile-lock-archive.py" check-locks ${ISO_LOCK_WAIT_ARGS[@]+"${ISO_LOCK_WAIT_ARGS[@]}"} "${ISO_TARGET_PROFILES[@]}" || _iso_lock_status=$?
@@ -383,14 +417,16 @@ if ! alpha_plugins_output="$(node "$SCRIPT_ROOT/plugin-lifecycle.mjs" list-alpha
   echo "❌ 无法读取 Alpha 插件生命周期注册表，拒绝物化。" >&2
   exit 1
 fi
-[ -n "$alpha_plugins_output" ] || { echo "❌ Alpha 插件生命周期注册表为空，拒绝物化。" >&2; exit 1; }
 ALPHA_PLUGINS_LABEL="${alpha_plugins_output//$'\n'/ }"
-while IFS= read -r plugin_name; do
-  [ -n "$plugin_name" ] && ALPHA_PLUGINS+=("$plugin_name")
-done <<< "$alpha_plugins_output"
+if [ -n "$alpha_plugins_output" ]; then
+  while IFS= read -r plugin_name; do
+    [ -n "$plugin_name" ] && ALPHA_PLUGINS+=("$plugin_name")
+  done <<< "$alpha_plugins_output"
+fi
 
 is_alpha_plugin() {
   local candidate="$1"
+  [ "${#ALPHA_PLUGINS[@]}" -eq 0 ] && return 1
   for alpha_plugin in "${ALPHA_PLUGINS[@]}"; do
     [ "$candidate" = "$alpha_plugin" ] && return 0
   done
@@ -575,6 +611,40 @@ done
 LOCK_WAIT_ARGS=()
 if node -e 'const v = Number(process.argv[1]); process.exit(Number.isFinite(v) && v > 0 ? 0 : 1)' "$LOCK_WAIT_SECONDS" 2>/dev/null; then
   LOCK_WAIT_ARGS=(--wait "$LOCK_WAIT_SECONDS")
+fi
+if [ -f "$SCRIPT_ROOT/dev-runtime-lease.mjs" ]; then
+  _sync_is_dev_home() {
+    node - "$1" "$HOME/.omnimux-dev" <<'EOF'
+const fs = require('node:fs')
+const path = require('node:path')
+function canonical(candidate) {
+  const suffix = []
+  for (;;) {
+    try { return path.resolve(fs.realpathSync.native(candidate), ...suffix) }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      const parent = path.dirname(candidate)
+      if (parent === candidate) throw error
+      suffix.unshift(path.basename(candidate))
+      candidate = parent
+    }
+  }
+}
+const [target, devHome] = process.argv.slice(2)
+process.exit(canonical(target) === canonical(devHome) ? 0 : 1)
+EOF
+  }
+  for _home in "${TARGET_HOMES[@]-}"; do
+    if _sync_is_dev_home "$_home"; then
+      if [ -n "${OMNIMUX_DEV_RUNTIME_LEASE_ID:-}" ] && node "$SCRIPT_ROOT/dev-runtime-lease.mjs" --verify-inherited "$OMNIMUX_DEV_RUNTIME_LEASE_ID" --home "$HOME/.omnimux-dev" >/dev/null 2>&1; then
+        break
+      fi
+      if [ "${#LOCK_WAIT_ARGS[@]}" -gt 0 ]; then
+        exec env -u OMNIMUX_DEV_RUNTIME_LEASE_ID OMNIMUX_LOCK_WAIT_SECONDS="$LOCK_WAIT_SECONDS" node "$SCRIPT_ROOT/dev-runtime-lease.mjs" --exec --operation sync --owner sync-to-app --home "$HOME/.omnimux-dev" --wait "$LOCK_WAIT_SECONDS" -- bash "$0" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
+      fi
+      exec env -u OMNIMUX_DEV_RUNTIME_LEASE_ID -u OMNIMUX_LOCK_WAIT_SECONDS node "$SCRIPT_ROOT/dev-runtime-lease.mjs" --exec --operation sync --owner sync-to-app --home "$HOME/.omnimux-dev" --no-wait -- bash "$0" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
+    fi
+  done
 fi
 if [ "${#TARGET_PROFILES[@]}" -gt 0 ]; then
   lock_status=0
@@ -767,6 +837,8 @@ if (!rel || rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(r
     echo "❌ 权威 dsh-ui-kit 不完整：需要 package.json 与 lib/index.js。" >&2
     return 1
   fi
+  # Refresh key file timestamps because rsync -a preserves older source mtimes.
+  touch "$temporary/package.json" "$temporary/lib/index.js"
 
   if [ -e "$managed_kit" ] || [ -L "$managed_kit" ]; then
     backup="$parent/.dsh-ui-kit.previous.$$"
@@ -1161,7 +1233,7 @@ cat <<EOF
 
 ✓ 已完成物化到目标 Profile（零副作用，未重启任何进程）。
   【同步目标】: ${TARGET_HOMES[*]}
-  【发布策略】: Dev 保留 Alpha；正式版自动剔除 Alpha (${ALPHA_PLUGINS_LABEL})
+  【发布策略】: Dev 保留 Alpha；正式版自动剔除 Alpha (${ALPHA_PLUGINS_LABEL:-无})
 EOF
 if [ "$HAS_PRODUCTION_TARGET" -eq 0 ]; then
   cat <<'EOF'

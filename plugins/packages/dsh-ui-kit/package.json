@@ -1,6 +1,6 @@
 {
   "name": "dsh-ui-kit",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/omnimux-ai/omnimux-client.git",
@@ -63,6 +63,10 @@
       "types": "./src/masonry-layout.d.ts",
       "default": "./src/masonry-layout.js"
     },
+    "./tab-order": {
+      "types": "./src/tabs/tab-order.d.ts",
+      "default": "./src/tabs/tab-order.js"
+    },
     "./sidebar-entry": {
       "types": "./lib/sidebar-entry.d.ts",
       "import": "./lib/sidebar-entry.js",
@@ -88,6 +92,11 @@
       "import": "./lib/action-card.js",
       "default": "./lib/action-card.js"
     },
+    "./duration-control": {
+      "types": "./lib/duration-control.d.ts",
+      "import": "./lib/duration-control.js",
+      "default": "./lib/duration-control.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -103,7 +112,8 @@
     "./lib/tokens.js",
     "./lib/button.js",
     "./lib/controls.js",
-    "./lib/action-card.js"
+    "./lib/action-card.js",
+    "./lib/duration-control.js"
   ],
   "engines": {
     "node": ">=22.19.0"

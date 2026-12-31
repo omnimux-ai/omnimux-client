@@ -283,12 +283,15 @@ export async function oneClickReplicate(row, io = {}) {
     }
     const recoveryKey = prepared ? `${row.id}:${row.creation_reference.id}` : null
     const ownDraft = prepared ? recoverableDrafts.get(recoveryKey) : null
+    const overwrite = io.overwrite === true
+    const handleDraftProtected = io.handleDraftProtected === true
     let prefilled
     try {
       prefilled = await prefill({
         targetSessionId: sessionId,
         prompt,
         attach: batch ? batch.attach : attachInspiration,
+        ...(overwrite ? { overwrite: true } : {}),
         ...(prepared ? {
           requireReadback: true,
           resumeOwnPrompt: ownDraft?.sessionId === sessionId && ownDraft?.prompt === prompt,
@@ -312,8 +315,12 @@ export async function oneClickReplicate(row, io = {}) {
           : prefilled?.error === 'attach-failed'
             ? 'attachFailed'
             : 'sendManual'
-      onStatus(`card.cta.${error}`)
       const message = { draftProtected: '目标会话已有草稿，请先处理后重试', attachFull: '会话附件已满，请移除部分附件后重试', attachFailed: '参考文件未能完整带入，请重试', sendManual: '草稿未能完整带入，请重试' }[error]
+      if (error === 'draftProtected' && handleDraftProtected && !overwrite) {
+        onStatus(null)
+        return { ok: false, error: prepared ? message : error, draftProtected: true }
+      }
+      onStatus(`card.cta.${error}`)
       return { ok: false, error: prepared ? message : error }
     }
 

@@ -99,7 +99,7 @@ DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botI
 
 ## 新建 Bot 弹窗收敛与三栏智能体选择器
 
-新建 Bot 弹窗收敛为极简主面板（顶部淡色渐变带、64px 圆角方形头像与颜色编辑浮层、大号名称输入与重名建议、5 行职责输入框、全宽智能体触发器、虚线 `+ 关联到项目` 胶囊与默认折叠的 `更多选项`），底部 `模板` 入口直接复用场景模板库（`BotTemplatesDialog.jsx` + `src/templates.js`，保留首轮引导 `firstRun` 与默认只读起步开关）并提供支持 `⌘↵`/`Ctrl↵`（含 IME 组合守卫）的 `创建` 主按钮。三栏智能体选择器集中承载 `聊天默认`、全局跨智能体搜索与刷新、左轨品牌图标栏、懒探测模型列表（含加载/待登录/未安装/失败重试状态）、推理强度列及按智能体能力过滤的嵌套权限栏；独立运行的新建 Bot 默认落入团队目录（`workDir: null`），隐私 Bot 仍强制要求独立目录并禁用共享工作区、主 Bot 身份与 `danger-full-access`。详见 [新建 Bot 弹窗收敛规格](../../../specs/bots-create-modal-1to1-align.spec.md)。
+新建 Bot 弹窗收敛为极简主面板（顶部淡色渐变带、64px 圆角方形头像与颜色编辑浮层、大号名称输入与重名建议、5 行职责输入框、全宽智能体触发器与虚线 `+ 关联到项目` 胶囊），不再在创建入口展示 `更多选项` 表单；角色短标、主 Bot 身份、隐私模式、智能体预设、所属分组与附加可读目录统一在创建后通过 Bot 设置面板或编辑弹窗配置（从分组菜单触发新建仍自动带上目标分组）。底部 `模板` 入口直接复用场景模板库（`BotTemplatesDialog.jsx` + `src/templates.js`，保留首轮引导 `firstRun` 与套用模板后的默认只读起步开关）并提供支持 `⌘↵`/`Ctrl↵`（含 IME 组合守卫）的 `创建` 主按钮。三栏智能体选择器集中承载 `聊天默认`、全局跨智能体搜索与刷新、左轨品牌图标栏、懒探测模型列表（含加载/待登录/未安装/失败重试状态）、推理强度列及按智能体能力过滤的嵌套权限栏；独立运行的新建 Bot 默认落入团队目录（`workDir: null`），隐私 Bot 仍强制要求独立目录并禁用共享工作区、主 Bot 身份与 `danger-full-access`。详见 [新建 Bot 弹窗收敛规格](../../../specs/bots-create-modal-1to1-align.spec.md)。
 
 ## DS Bot v0.4.15 同步增强
 
@@ -157,5 +157,21 @@ corepack pnpm --filter omnimux-bots build
 corepack pnpm --filter omnimux-bots test
 node ui-demo/bots-projects/build.mjs --verify-vendor
 ```
+
+## 工作区技能发现与绑定
+
+`omnimux-bots` 支持为 Bot 与群聊绑定最多 8 个 `skillDirs`（跨工作区或技能根目录），并新增第 30 项只读工具 `omnimux_bot_workspace_skills` 与 HTTP 入口 `GET /omnimux/bots/skills`、`POST /omnimux/bots/skills/scan`。运行时经 `agent.ctx.get('skills')?.registerProvider` 在单个 Agent 作用域内热注册与失效刷新（不修改 DSH 宿主源码，不写入磁盘副本），自动扫描 `.dsh/skills`、`.agents/skills` 与 `.claude/skills`，并显式报告断链、循环符号链接、无效元数据与受保护目录告警。详见 [工作区技能绑定规格](../../../specs/bots-workspace-skills.spec.md)。
+
+## 共享运行环境配置与可执行探针
+
+`omnimux-bots` 支持定义可复用的非敏感 `envProfiles`（`pathPrepend`、`envVars` 与声明式 `binary`/`python_module`/`path_exists` 探针），并绑定至 Bot 或群聊。新增第 31 项工具 `omnimux_bot_env`（`list`/`get`/`save`/`delete`/`check`）、HTTP 路由 `/omnimux/bots/env-profiles*` 以及团队设置「运行环境」页签。探针通过 `execFile`（`shell: false`、5 秒超时、输出脱敏）在状态锁外执行并区分断链、无执行权限、坏包装脚本与缺失模块；凭据类键名、保留前缀与密钥形态值会被拒绝落盘，删除需 `confirm: true` 并清理绑定；激活的环境摘要通过动态 `systemPrompt.context`（`interpolate: false`）注入会话。详见 [共享运行环境规格](../../../specs/bots-runtime-env-probes.spec.md)。
+
+## 声明式团队蓝图与三态就绪检测
+
+`omnimux-bots` 新增第 32 项工具 `omnimux_bot_team`（`create`/`readiness`/`record_verification`）与 HTTP 路由 `/omnimux/bots/teams*`，支持在全量预检与前置目录审批后创建分组、新成员 Bot 与群聊（部分失败仅回滚本次新建实体，成员 `brief` 在团队提交后发送），并区分「团队已创建」「环境已就绪」与「流程已验证」三个独立状态（不虚构未校验的环境，仅显式记录验证证据可将流程态置为已验证）。群聊抽屉顶部提供三态就绪条、重新检测与验证记录录入。详见 [团队蓝图与三态就绪规格](../../../specs/bots-team-blueprint-readiness.spec.md)。
+
+## 受控工作区文件与内容检索
+
+`omnimux-bots` 新增第 33 项只读工具 `omnimux_bot_workspace_search` 与 HTTP 入口 `POST /omnimux/bots/workspace/search`，采用纯异步 Node 遍历（零同步文件 I/O、零 shell 调用）和噪声目录黑名单（`.git`、`.jj`、`.svn`、`.hg`、`node_modules`、`.cache`、`.next`、`.nuxt`、`.pnpm-store`），默认覆盖 `.agents`、`.dsh`、`.venv`、`.config` 等隐藏目录与有效符号链接（附带 `symlinked` 与 `resolvedPath` 标注），具备祖先环检测、硬上限截断、二进制 NUL 跳过及根目录与逐项 `realpath` 隐私隔离（静默跳过受保护子项与软链，零路径泄露）。详见 [受控工作区检索规格](../../../specs/bots-workspace-file-search.spec.md)。
 
 [实施规格与验收项](../../../specs/bots-projects-demo.spec.md) | [M6 本地 CLI 规格](../../../specs/bots-m6-local-cli.spec.md) | [DS Bot v0.4.15 同步规格](../../../specs/bots-ds-bot-v0.4.15-sync.spec.md)

@@ -6,17 +6,30 @@
  */
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { lstat, realpath } from 'node:fs/promises'
-import { isAbsolute, resolve } from 'node:path'
+import { lstat, realpath, stat } from 'node:fs/promises'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { createDraftMediaRegistry } from './draft-media.js'
 import { LinkImportError, importProductFromUrl } from './link-importer.js'
 import { PRODUCT_KINDS, listViewOf, ProductsError } from './library.js'
-import { cleanupRemovedManagedMedia, copyProductMediaList, ingestLocalMediaFile, isManagedMediaPath } from './local-media-ingest.js'
+import {
+  cleanupRemovedManagedMedia,
+  copyProductMediaList,
+  ingestLocalMediaEntry,
+  isAssetRefItem,
+  isManagedMediaPath,
+} from './local-media-ingest.js'
+import { moveProductToTrash } from './trash.js'
 import { normalizeImportUrl } from './page-source-fetcher.js'
 import { mediaDirOf } from './paths.js'
 import {
+  buildPreviewEtag,
+  createMediaThumbnailCache,
   hostRequestRejection,
   HttpBodyError,
+  isPreviewNotModified,
+  isThumbnailableImageMime,
+  parseByteRange,
+  parseThumbWidth,
   readJsonBody as hostKitReadJsonBody,
   sendJson as hostKitSendJson,
 } from '../lib/host-kit.js'
@@ -55,37 +68,125 @@ const STATUS_BY_CODE = {
   'picker-unavailable': 503,
   'product-not-found': 404,
   'draft-media-not-found': 404,
+  'asset-library-unavailable': 503,
+  'asset-not-found': 404,
+  'asset-file-not-found': 404,
+  'file-not-text': 400,
+  'file-too-large': 413,
+  'path-not-dir': 400,
+  'folder-too-large': 413,
   'name-conflict': 409,
   'not-local': 403,
 }
 
-/**
- * Read-only media stream. Never writes user files.
- * @param {import('node:http').ServerResponse} res
- * @param {number} status
- * @param {{ absolutePath: string, mime: string, size?: number }} stream
- */
-export function sendPreview(res, status, stream) {
-  res.writeHead(status, {
-    'Content-Type': stream.mime,
-    'X-Content-Type-Options': 'nosniff',
-    'Cross-Origin-Resource-Policy': 'same-origin',
-    ...(stream.mime.split(';')[0].trim().toLowerCase() === 'image/svg+xml'
-      ? {
-          'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
-          'Content-Disposition': 'attachment',
-        }
-      : {}),
-    ...(Number.isFinite(stream.size) ? { 'Content-Length': String(stream.size) } : {}),
-    'Cache-Control': 'private, max-age=30',
-  })
-  createReadStream(stream.absolutePath).on('error', () => {
+function pipePreviewStream(res, absolutePath, range = undefined) {
+  const fileStream = range
+    ? createReadStream(absolutePath, { start: range.start, end: range.end })
+    : createReadStream(absolutePath)
+  fileStream.on('error', () => {
     if (!res.headersSent) {
       sendJson(res, 500, { error: 'internal', message: 'preview stream failed' })
       return
     }
     res.destroy()
-  }).pipe(res)
+  })
+  res.on?.('close', () => {
+    if (!res.writableEnded) fileStream.destroy()
+  })
+  fileStream.pipe(res)
+}
+
+/**
+ * Read-only media stream with ETag/304, HTTP Range (206 / 416), and HEAD support. Never writes user files.
+ * @param {import('node:http').ServerResponse} res
+ * @param {number} status
+ * @param {{ absolutePath: string, mime: string, size?: number, mtimeMs?: number, etag?: string, cacheControl?: string }} stream
+ * @param {{ method?: string, headers?: Record<string, string | string[] | undefined> }} [req]
+ */
+export function sendPreview(res, status, stream, req = undefined) {
+  const etag = buildPreviewEtag(stream)
+  const cacheControl = stream.cacheControl || 'private, max-age=300'
+  const baseHeaders = {
+    'Content-Type': stream.mime,
+    'X-Content-Type-Options': 'nosniff',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Content-Security-Policy': "sandbox; default-src 'none'",
+    ...(stream.mime.split(';')[0].trim().toLowerCase() === 'image/svg+xml'
+      ? { 'Content-Disposition': 'attachment' }
+      : {}),
+    'Cache-Control': cacheControl,
+    ...(etag ? { ETag: etag } : {}),
+  }
+  if (status === 200 && etag && isPreviewNotModified(req, etag)) {
+    res.writeHead(304, {
+      ETag: etag,
+      'Cache-Control': cacheControl,
+      'X-Content-Type-Options': 'nosniff',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+    })
+    res.end()
+    return
+  }
+  const size = Number.isFinite(stream.size) && stream.size >= 0 ? Number(stream.size) : null
+  const isHead = String(req?.method || '').toUpperCase() === 'HEAD'
+
+  if (status === 200 && size !== null) {
+    const range = parseByteRange(header(req, 'range'), size)
+    if (range && 'invalid' in range) {
+      res.writeHead(416, {
+        ...baseHeaders,
+        'Accept-Ranges': 'bytes',
+        'Content-Range': `bytes */${size}`,
+      })
+      res.end()
+      return
+    }
+    if (range) {
+      res.writeHead(206, {
+        ...baseHeaders,
+        'Accept-Ranges': 'bytes',
+        'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
+        'Content-Length': String(range.end - range.start + 1),
+      })
+      if (isHead) {
+        res.end()
+        return
+      }
+      pipePreviewStream(res, stream.absolutePath, range)
+      return
+    }
+  }
+
+  res.writeHead(status, {
+    ...baseHeaders,
+    ...(size !== null ? { 'Accept-Ranges': 'bytes', 'Content-Length': String(size) } : {}),
+  })
+  if (isHead || size === 0) {
+    res.end()
+    return
+  }
+  pipePreviewStream(res, stream.absolutePath)
+}
+
+/**
+ * Send raw UTF-8 text preview safely (sandbox CSP, nosniff, no-store).
+ * @param {import('node:http').ServerResponse} res
+ * @param {number} status
+ * @param {string} text
+ * @param {Record<string, string>} [headers]
+ */
+export function sendText(res, status, text, headers = {}) {
+  const payload = Buffer.from(String(text ?? ''), 'utf8')
+  res.writeHead(status, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Content-Length': String(payload.length),
+    'X-Content-Type-Options': 'nosniff',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Content-Security-Policy': "sandbox; default-src 'none'",
+    'Cache-Control': 'no-store',
+    ...headers,
+  })
+  res.end(payload)
 }
 
 /**
@@ -267,7 +368,7 @@ export function createHubSeams(ctx, deps) {
 
     /**
      * @param {string} url
-     * @param {{ signal?: AbortSignal }} [exec]
+     * @param {{ signal?: AbortSignal, timeoutMs?: number }} [exec]
      * @returns {Promise<unknown>}
      */
     async pageFetch(url, exec) {
@@ -308,8 +409,20 @@ function parseProductPath(pathname) {
   const rest = pathname.slice(`${PREFIX}/`.length)
   const retryImport = rest.match(/^([^/]+)\/retry-import$/)
   if (retryImport) return { kind: 'retry-import', id: decodeURIComponent(retryImport[1]) }
+  const draftFiles = rest.match(/^draft-media\/([^/]+)\/files$/)
+  if (draftFiles) return { kind: 'draft-media-files', id: decodeURIComponent(draftFiles[1]) }
+  const draftText = rest.match(/^draft-media\/([^/]+)\/text$/)
+  if (draftText) return { kind: 'draft-media-text', id: decodeURIComponent(draftText[1]) }
   const draft = rest.match(/^draft-media\/(.+)$/)
   if (draft) return { kind: 'draft-media', id: decodeURIComponent(draft[1]) }
+  const mediaItemFiles = rest.match(/^([^/]+)\/media\/([^/]+)\/files$/)
+  if (mediaItemFiles) {
+    return { kind: 'media-item-files', id: decodeURIComponent(mediaItemFiles[1]), mediaId: decodeURIComponent(mediaItemFiles[2]) }
+  }
+  const mediaItemText = rest.match(/^([^/]+)\/media\/([^/]+)\/text$/)
+  if (mediaItemText) {
+    return { kind: 'media-item-text', id: decodeURIComponent(mediaItemText[1]), mediaId: decodeURIComponent(mediaItemText[2]) }
+  }
   const mediaItem = rest.match(/^([^/]+)\/media\/([^/]+)$/)
   if (mediaItem) {
     return { kind: 'media-item', id: decodeURIComponent(mediaItem[1]), mediaId: decodeURIComponent(mediaItem[2]) }
@@ -375,6 +488,51 @@ export function createProductsDispatcher(deps) {
   const importFromUrl = deps.importFromUrl ?? importProductFromUrl
   const mediaDir = deps.mediaDir ?? mediaDirOf(deps.paths)
   const trustedRoot = deps.paths?.trustedRoot
+  const thumbCacheRoot = deps.paths?.dir || (mediaDir ? dirname(mediaDir) : '')
+  const thumbCache = deps.thumbCache ?? (thumbCacheRoot
+    ? createMediaThumbnailCache({ cacheDir: join(thumbCacheRoot, '.thumb-cache') })
+    : null)
+
+  async function maybeThumbnailStream(stream, url, signal, thumbCacheControl) {
+    if (signal?.aborted) return null
+    const width = parseThumbWidth(url.searchParams.get('w'))
+    if (width && thumbCache && isThumbnailableImageMime(stream.mime)) {
+      let size = Number.isFinite(stream.size) ? Number(stream.size) : NaN
+      let mtimeMs = Number.isFinite(stream.mtimeMs) ? Number(stream.mtimeMs) : NaN
+      if (!Number.isFinite(size) || !Number.isFinite(mtimeMs)) {
+        try {
+          const info = await stat(stream.absolutePath)
+          if (info.isFile()) {
+            size = Number(info.size) || 0
+            mtimeMs = Number(info.mtimeMs) || 0
+          }
+        } catch (err) {
+          console.warn('[omnimux-products] thumbnail stat failed:', err instanceof Error ? err.message : String(err))
+        }
+      }
+      if (signal?.aborted) return null
+      const thumb = await thumbCache.getThumbnail({
+        sourcePath: stream.absolutePath,
+        mime: stream.mime,
+        size,
+        mtimeMs,
+        width,
+        signal,
+      })
+      if (signal?.aborted) return null
+      if (thumb) {
+        return {
+          absolutePath: thumb.absolutePath,
+          mime: thumb.mime,
+          size: thumb.size,
+          mtimeMs: thumb.mtimeMs,
+          etag: thumb.etag,
+          ...(thumbCacheControl ? { cacheControl: thumbCacheControl } : {}),
+        }
+      }
+    }
+    return stream
+  }
   // 草稿媒体只读通路：导入写盘后登记 id → 路径，创建态就能看截图。
   const drafts = deps.draftMedia ?? createDraftMediaRegistry({
     mediaDir,
@@ -567,6 +725,7 @@ export function createProductsDispatcher(deps) {
     const missing = []
     const externalPaths = []
     for (const item of rawMedia) {
+      if (isAssetRefItem(item)) continue
       const rawPath = typeof item === 'string'
         ? item.trim()
         : (typeof item?.real_path === 'string'
@@ -691,7 +850,7 @@ export function createProductsDispatcher(deps) {
           for (const raw of rawPaths) {
             const resolvedPath = resolve(raw)
             const grant = approved.get(resolvedPath)
-            const item = await ingestLocalMediaFile(resolvedPath, {
+            const item = await ingestLocalMediaEntry(resolvedPath, {
               mediaDir,
               trustedRoot,
               expectedIdentity: grant && grant.dev != null && grant.ino != null
@@ -712,7 +871,15 @@ export function createProductsDispatcher(deps) {
         return {
           status: 200,
           body: {
-            media: staged.map(({ id, real_path, original_name }) => ({ id, real_path, original_name })),
+            media: staged.map(({ id, real_path, original_name, kind, is_dir, size, entries_count }) => ({
+              id,
+              real_path,
+              original_name,
+              kind,
+              is_dir: Boolean(is_dir),
+              size: Number.isFinite(size) ? size : null,
+              ...(Number.isFinite(entries_count) ? { entries_count } : {}),
+            })),
           },
         }
       }
@@ -812,6 +979,7 @@ export function createProductsDispatcher(deps) {
         if (req.signal?.aborted) {
           throw new LinkImportError('link-import-aborted', 'product link import aborted')
         }
+        const onImportEvent = typeof req.onImportEvent === 'function' ? req.onImportEvent : null
         const data = await importFromUrl({
           url: body.url,
           kind: body.kind === 'digital' ? 'digital' : 'physical',
@@ -819,6 +987,18 @@ export function createProductsDispatcher(deps) {
           language: typeof body.language === 'string' ? body.language : undefined,
           hub,
           signal: req.signal,
+          ...(onImportEvent
+            ? {
+                onStage: (stage) => {
+                  if (!req.signal?.aborted) onImportEvent({ type: 'stage', stage })
+                },
+                onPatch: (patchData, phase) => {
+                  if (req.signal?.aborted) return
+                  drafts.register(patchData?.media)
+                  onImportEvent({ type: 'patch', phase, data: patchData })
+                },
+              }
+            : {}),
         })
         if (req.signal?.aborted) {
           throw new LinkImportError('link-import-aborted', 'product link import aborted')
@@ -868,31 +1048,88 @@ export function createProductsDispatcher(deps) {
         return { status: 200, body: { product, media: product.media } }
       }
 
-      if (method === 'GET' && parsed.kind === 'media-item') {
-        const stream = library.resolvePreview(parsed.id, parsed.mediaId)
-        return { status: 200, stream }
+      if (method === 'GET' && parsed.kind === 'media-item-files') {
+        const subPath = url.searchParams.get('path') || ''
+        return { status: 200, body: library.listMediaEntries(parsed.id, parsed.mediaId, subPath) }
+      }
+
+      if (method === 'GET' && parsed.kind === 'media-item-text') {
+        const subPath = url.searchParams.get('path') || ''
+        const doc = await library.readMediaText(parsed.id, parsed.mediaId, subPath)
+        return {
+          status: 200,
+          text: doc.content,
+          headers: {
+            'X-Product-Text-Name': encodeURIComponent(String(doc.name || '')),
+            'X-Product-Text-Size': String(doc.size ?? 0),
+          },
+        }
+      }
+
+      if ((method === 'GET' || method === 'HEAD') && parsed.kind === 'media-item') {
+        const subPath = url.searchParams.get('path') || ''
+        const resolved = library.resolvePreview(parsed.id, parsed.mediaId, subPath)
+        const width = parseThumbWidth(url.searchParams.get('w'))
+        if (width) {
+          const stream = await maybeThumbnailStream(resolved, url, req.signal, 'private, max-age=86400')
+          if (stream === null || req.signal?.aborted) return { status: 499, aborted: true }
+          return { status: 200, stream }
+        }
+        return { status: 200, stream: resolved }
+      }
+
+      if (method === 'GET' && parsed.kind === 'draft-media-files') {
+        const subPath = url.searchParams.get('path') || ''
+        return { status: 200, body: drafts.listEntries(parsed.id, subPath) }
+      }
+
+      if (method === 'GET' && parsed.kind === 'draft-media-text') {
+        const subPath = url.searchParams.get('path') || ''
+        const doc = await drafts.readText(parsed.id, subPath)
+        return {
+          status: 200,
+          text: doc.content,
+          headers: {
+            'X-Product-Text-Name': encodeURIComponent(String(doc.name || '')),
+            'X-Product-Text-Size': String(doc.size ?? 0),
+          },
+        }
       }
 
       /**
-       * GET /omnimux/products/draft-media/{mediaId}
+       * GET/HEAD /omnimux/products/draft-media/{mediaId}?path=<subPath>
        * 只读，无副作用。创建态下产品记录还不存在，走不了 `?preview=`；
        * 这里按登记表解析路径，并且只放行本插件媒体目录内的文件。
        */
-      if (method === 'GET' && parsed.kind === 'draft-media') {
-        const stream = drafts.resolvePreview(parsed.id)
-        if (!stream) throw new ProductsError('draft-media-not-found', 'draft media not found')
-        return { status: 200, stream }
-      }
-
-      if (method === 'GET' && parsed.kind === 'item') {
-        const preview = url.searchParams.get('preview')
-        if (preview) {
-          const stream = library.resolvePreview(parsed.id, preview)
+      if ((method === 'GET' || method === 'HEAD') && parsed.kind === 'draft-media') {
+        const subPath = url.searchParams.get('path') || ''
+        const resolved = drafts.resolvePreview(parsed.id, subPath)
+        if (!resolved) throw new ProductsError('draft-media-not-found', 'draft media not found')
+        const width = parseThumbWidth(url.searchParams.get('w'))
+        if (width) {
+          const stream = await maybeThumbnailStream(resolved, url, req.signal, 'private, max-age=86400')
+          if (stream === null || req.signal?.aborted) return { status: 499, aborted: true }
           return { status: 200, stream }
         }
-        // Editing must retain persisted references even when files are currently unavailable.
+        return { status: 200, stream: resolved }
+      }
+
+      if ((method === 'GET' || method === 'HEAD') && parsed.kind === 'item') {
+        const preview = url.searchParams.get('preview')
+        if (preview) {
+          const subPath = url.searchParams.get('path') || ''
+          const resolved = library.resolvePreview(parsed.id, preview, subPath)
+          const width = parseThumbWidth(url.searchParams.get('w'))
+          if (width) {
+            const stream = await maybeThumbnailStream(resolved, url, req.signal, 'private, max-age=86400')
+            if (stream === null || req.signal?.aborted) return { status: 499, aborted: true }
+            return { status: 200, stream }
+          }
+          return { status: 200, stream: resolved }
+        }
+        // Editing must retain persisted references even when files or linked assets are unavailable.
         const product = url.searchParams.get('view') === 'edit'
-          ? library.get(parsed.id)
+          ? (typeof library.getForEdit === 'function' ? library.getForEdit(parsed.id) : library.get(parsed.id))
           : library.getView(parsed.id)
         if (!product) throw new ProductsError('product-not-found', 'product not found')
         return { status: 200, body: { product } }
@@ -928,12 +1165,17 @@ export function createProductsDispatcher(deps) {
           active.abort()
           activeImports.delete(parsed.id)
         }
-        const existing = library.get(parsed.id)
-        library.remove(parsed.id)
-        if (existing?.media?.length) {
-          await cleanupRemovedManagedMedia(existing.media, { mediaDir, trustedRoot })
+        const { raw, trashedId } = await moveProductToTrash({
+          assetTrash: deps.getService?.('assetTrash'),
+          library,
+          paths: deps.paths ?? { mediaDir },
+          id: parsed.id,
+        })
+        library.remove(raw.id)
+        if (raw?.media?.length) {
+          await cleanupRemovedManagedMedia(raw.media, { mediaDir, trustedRoot })
         }
-        return { status: 200, body: { revision: library.revision() } }
+        return { status: 200, body: { revision: library.revision(), trashedId } }
       }
 
       return { status: 404, body: { error: 'not-found', message: 'unknown route' } }
@@ -983,10 +1225,39 @@ export function registerProductsRoutes(webServer, dispatcher, deps = {}) {
           return
         }
         const method = (req.method || 'GET').toUpperCase()
+        const reqUrl = req.url || `${PREFIX}/state`
+        const pathname = new URL(reqUrl, 'http://127.0.0.1').pathname
+        const wantsNdjson = method === 'POST'
+          && pathname === `${PREFIX}/import-from-link`
+          && String(header(req, 'accept') || '').includes('application/x-ndjson')
+        let ndjsonStarted = false
+        const writeNdjsonLine = (payload, { terminal = false } = {}) => {
+          if (res.writableEnded || res.destroyed) return
+          let line = JSON.stringify(payload)
+          if (SECRET_PATTERN.test(line)) {
+            console.warn('[omnimux-products] dropped NDJSON line matching secret pattern')
+            if (!terminal) return
+            line = JSON.stringify({
+              type: 'error',
+              status: 500,
+              error: 'internal',
+              message: 'response withheld',
+            })
+          }
+          if (!ndjsonStarted) {
+            ndjsonStarted = true
+            res.writeHead(200, {
+              'Content-Type': 'application/x-ndjson; charset=utf-8',
+              'X-Content-Type-Options': 'nosniff',
+              'Cache-Control': 'no-store',
+            })
+          }
+          res.write(`${line}\n`)
+        }
         const body = method === 'POST' || method === 'PUT' ? await readJsonBody(req) : undefined
         const result = await dispatcher.dispatch({
           method,
-          url: req.url || `${PREFIX}/state`,
+          url: reqUrl,
           origin: header(req, 'origin'),
           referer: header(req, 'referer'),
           secFetchSite: header(req, 'sec-fetch-site'),
@@ -999,10 +1270,24 @@ export function registerProductsRoutes(webServer, dispatcher, deps = {}) {
           takeSelectedFiles: (paths) => webServer.takeSelectedFiles?.(req, paths),
           body,
           signal: abortController.signal,
+          onImportEvent: wantsNdjson ? writeNdjsonLine : undefined,
         })
         if (res.writableEnded || res.destroyed) return
+        if (ndjsonStarted) {
+          if (result.status >= 200 && result.status < 300) {
+            writeNdjsonLine({ type: 'done', ...(result.body && typeof result.body === 'object' ? result.body : {}) }, { terminal: true })
+          } else {
+            writeNdjsonLine({ type: 'error', status: result.status, ...(result.body && typeof result.body === 'object' ? result.body : {}) }, { terminal: true })
+          }
+          if (!res.writableEnded && !res.destroyed) res.end()
+          return
+        }
         if (result.stream) {
-          sendPreview(res, result.status, result.stream)
+          sendPreview(res, result.status, result.stream, req)
+          return
+        }
+        if (typeof result.text === 'string') {
+          sendText(res, result.status, result.text, result.headers)
           return
         }
         sendJson(res, result.status, result.body)

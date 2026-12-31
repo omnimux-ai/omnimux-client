@@ -1,6 +1,6 @@
 {
   "name": "omnimux-clip",
-  "version": "0.1.10",
+  "version": "0.1.12",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/omnimux-ai/omnimux-client.git",
@@ -21,6 +21,7 @@
     "lib/host-kit.js",
     "lib/openreel-templates.js",
     "lib/openreel-headless-edit.js",
+    "lib/openreel-headless-snapshot.js",
     "scripts/build-client.mjs",
     "scripts/scope-openreel-css.mjs",
     "tailwind.openreel.config.js",
@@ -36,8 +37,9 @@
   "scripts": {
     "build": "node scripts/build-client.mjs",
     "prepare": "npm run build",
-    "test": "node --test src/*.test.js src/live/*.test.js src/http/*.test.js src/recipes/*.test.js src/motion/sceneValidator.test.js src/motion/sandboxServer.test.js src/motion/ffmpegPipe.test.js src/motion/service.test.js src/media/*.test.js src/timeline/*.test.js src/client/*.test.js ../../tests/integration/clip-media-recovery.test.mjs ../../tests/integration/clip-media-unification.test.mjs ../../tests/integration/clip-mixed-export.test.mjs ../../tests/integration/clip-composer-context.test.mjs ../../tests/integration/clip-recipe-assets.test.mjs ../../tests/integration/clip-recipe-batch.test.mjs ../../tests/integration/clip-motion-relink.test.mjs",
+    "test": "node --test src/*.test.js src/live/*.test.js src/http/*.test.js src/recipes/*.test.js src/motion/sceneValidator.test.js src/motion/sandboxServer.test.js src/motion/ffmpegPipe.test.js src/motion/service.test.js src/media/*.test.js src/timeline/*.test.js src/client/*.test.js ../../tests/integration/clip-media-recovery.test.mjs ../../tests/integration/clip-media-unification.test.mjs ../../tests/integration/clip-mixed-export.test.mjs ../../tests/integration/clip-composer-context.test.mjs ../../tests/integration/clip-recipe-assets.test.mjs ../../tests/integration/clip-recipe-batch.test.mjs ../../tests/integration/clip-motion-relink.test.mjs ../../tests/integration/clip-uninit-media-dirs.test.mjs",
     "test:motion:live": "node --test src/motion/headlessRenderer.live.test.js",
+    "test:snapshot:live": "node --test src/live/live/headlessSnapshot.live.test.js",
     "test:media:live": "node --test src/media/live/*.live.test.js",
     "prepack": "node scripts/build-client.mjs",
     "prepublishOnly": "node ../../scripts/verify-publish-source.mjs ."
@@ -82,13 +84,13 @@
     "brotli-dec-wasm": "2.3.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "dsh-ui-kit": "^0.1.6",
+    "dsh-ui-kit": "^0.1.7",
     "framer-motion": "^12.0.0",
     "gsap": "^3.14.2",
     "idb-keyval": "^6.2.2",
     "immer": "^11.0.1",
     "lucide-react": "^0.555.0",
-    "mediabunny": "^1.25.3",
+    "mediabunny": "^1.66.8",
     "motion": "^12.0.0",
     "polygon-clipping": "0.15.7",
     "react-syntax-highlighter": "^16.1.0",

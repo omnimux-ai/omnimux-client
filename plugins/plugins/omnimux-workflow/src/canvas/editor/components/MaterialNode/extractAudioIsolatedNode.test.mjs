@@ -31,7 +31,7 @@ test('MaterialNode 提取音频先建节点契约：调用 planAudioExtractProvi
 
   const handleExtractAudioIdx = nodeSrc.indexOf('const handleExtractAudio = useCallback');
   assert.ok(handleExtractAudioIdx > 0);
-  const handleExtractAudioEnd = nodeSrc.indexOf('const handleDepthVideo = useCallback', handleExtractAudioIdx);
+  const handleExtractAudioEnd = nodeSrc.indexOf('const handleSpawnDepthVideoDraft = useCallback', handleExtractAudioIdx);
   assert.ok(handleExtractAudioEnd > handleExtractAudioIdx);
   const handleExtractAudioCode = nodeSrc.slice(handleExtractAudioIdx, handleExtractAudioEnd);
 

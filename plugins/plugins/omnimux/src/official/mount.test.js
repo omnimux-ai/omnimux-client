@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { isLosslessJson } from '../../lib/host-kit.js'
 import { parseGateConfig } from '../gate/config.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { mountOfficial } from './mount.js'
@@ -396,4 +397,76 @@ it('enforces capability gate, allowPublicTweet switch, and caller AbortSignal ac
     () => xCapture.registeredTools.omnimux_youtube_search.execute({ query: 'ai' }, { signal: controller.signal }),
     { name: 'AbortError' },
   )
+})
+
+it('omnimux_x_tweet always returns lossless JSON across public embed shapes and non-lossless cloud payloads', async () => {
+  const publicPayloads = [
+    {
+      id_str: '300001',
+      mediaDetails: [{ type: 'photo', media_url_https: 'https://pbs.twimg.com/p.jpg' }],
+    },
+    {
+      id_str: '300002',
+      text: 'plain post',
+    },
+    {
+      id_str: '300003',
+      text: '',
+      article: { title: 'Partial Article' },
+    },
+    {
+      id_str: '300004',
+      text: 'video without valid duration',
+      mediaDetails: [{
+        type: 'video',
+        media_url_https: 'https://pbs.twimg.com/t.jpg',
+        video_info: {
+          duration_millis: 'invalid',
+          variants: [{ content_type: 'video/mp4', url: 'https://video.twimg.com/v.mp4' }],
+        },
+      }],
+    },
+  ]
+
+  for (const payload of publicPayloads) {
+    const capture = registerCapture()
+    capture.deps.fetcher = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => payload,
+    })
+    mountOfficial(capture.ctx, capture.deps)
+    const result = await capture.registeredTools.omnimux_x_tweet.execute({
+      url: `https://x.com/sample/status/${payload.id_str}`,
+    })
+    assert.equal(isLosslessJson(result), true, `public payload ${payload.id_str} must be lossless JSON`)
+    assert.equal(Object.hasOwn(result.data, 'duration'), false, `public payload ${payload.id_str} must omit duration`)
+  }
+
+  const cloudCapture = registerCapture()
+  cloudCapture.deps.env = { OMNIMUX_API_KEY: 'tok', OMNIMUX_INSPIRATION_SOCIAL_FALLBACK: 'off' }
+  cloudCapture.deps.fetcher = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      code: 200,
+      data: {
+        id_str: '300005',
+        text: 'cloud tweet',
+        duration: undefined,
+        score: Number.NaN,
+        views: Number.POSITIVE_INFINITY,
+        delta: -0,
+      },
+    }),
+  })
+  mountOfficial(cloudCapture.ctx, cloudCapture.deps)
+  const cloudResult = await cloudCapture.registeredTools.omnimux_x_tweet.execute({
+    url: 'https://x.com/sample/status/300005',
+  })
+  assert.equal(isLosslessJson(cloudResult), true, 'cloud fallback payload must be lossless JSON')
+  assert.equal(Object.hasOwn(cloudResult.data, 'duration'), false)
+  assert.equal(cloudResult.data.score, null)
+  assert.equal(cloudResult.data.views, null)
+  assert.equal(Object.is(cloudResult.data.delta, 0), true)
 })

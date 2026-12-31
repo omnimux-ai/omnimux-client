@@ -1,5 +1,5 @@
 /**
- * useVideoElementReplaceAction — connects `VideoElementReplaceModal` to live
+ * useVideoElementReplaceAction — connects `VideoElementReplaceConfigPanel` to live
  * CapabilityCatalog models, canvas image candidates, and the pure multi-edge planner.
  */
 
@@ -12,10 +12,14 @@ import {
   selectAttachableReferenceImageIds,
   type ElementReplaceMode,
 } from '../../../shared/videoTools/elementReplaceContract.ts';
-import { getLocale } from '../../i18n';
+import { getLocale } from '../../i18n/index.ts';
 import { useCanvasStore } from '../../store/canvasStore';
 import { toast } from '../../ui';
-import { planVideoElementReplaceNode } from '../utils/planVideoElementReplaceDownstream.ts';
+import {
+  planVideoElementReplaceDraft,
+  planVideoElementReplaceNode,
+} from '../utils/planVideoElementReplaceDownstream.ts';
+import { buildLineageEdge } from '../utils/videoToolDownstreamPlanner.ts';
 
 export interface UseVideoElementReplaceActionInput {
   open: boolean;
@@ -147,5 +151,109 @@ export function useVideoElementReplaceAction(input: UseVideoElementReplaceAction
     ],
   );
 
-  return { models, candidates, runElementReplace };
+  const spawnElementReplaceDraft = useCallback((): boolean => {
+    const workspaceId = getLiveWorkspaceId() ?? '';
+    if (!workspaceId) {
+      toast.error(t('videoElRep.noWorkspace'));
+      return false;
+    }
+    const store = useCanvasStore.getState();
+    const sourceNode = store.nodes.find((n) => n.id === nodeId);
+    if (!sourceNode) {
+      toast.error(t('videoElRep.createFailed'));
+      return false;
+    }
+    const suffix = t('videoElRep.replaceSuffix');
+    const nodeLabel = label ? `${label} ${suffix}` : suffix;
+    const plan = planVideoElementReplaceDraft({
+      mode: 'element_replace',
+      sourceVideoNodeId: nodeId,
+      sourcePosition: sourceNode.position ?? { x: 0, y: 0 },
+      sourceNodeWidth: nodeWidth,
+      parentGroupId: sourceNode.parentId,
+      label: nodeLabel,
+      model: models.element_replace,
+      aspectWidth,
+      aspectHeight,
+      currentNodes: store.nodes as any,
+    });
+    const nodesWithWs = plan.addNodes.map((n) => ({
+      ...n,
+      data: { ...n.data, __workspaceId: workspaceId },
+    }));
+    const applied = applyCanvasInputMutation(
+      { addNodes: nodesWithWs as any, addEdges: plan.addEdges as any, nodePatches: plan.nodePatches as any },
+      { undoStep: true },
+    );
+    if (applied.status !== 'allowed') {
+      toast.error(t('videoElRep.createFailed'));
+      return false;
+    }
+    onSelectTarget(plan.targetNodeId);
+    return true;
+  }, [
+    applyCanvasInputMutation,
+    aspectHeight,
+    aspectWidth,
+    getLiveWorkspaceId,
+    label,
+    models.element_replace,
+    nodeId,
+    nodeWidth,
+    onSelectTarget,
+    t,
+  ]);
+
+  const syncReferenceImageEdges = useCallback(
+    (
+      targetNodeId: string,
+      nextImageIds: string[],
+      extraDataPatch?: Record<string, unknown>,
+    ): boolean => {
+      const store = useCanvasStore.getState();
+      const targetNode = store.nodes.find((n) => n.id === targetNodeId);
+      if (!targetNode) return false;
+      const targetData = (targetNode.data ?? {}) as Record<string, unknown>;
+      const sourceVideoNodeId =
+        typeof targetData.sourceVideoNodeId === 'string' ? targetData.sourceVideoNodeId : '';
+      const prevIds = Array.isArray(targetData.referenceImageNodeIds)
+        ? targetData.referenceImageNodeIds.filter((item): item is string => typeof item === 'string')
+        : [];
+      const uniqueNext = [...new Set(nextImageIds.filter((item) => item && item !== sourceVideoNodeId))];
+      const nextSet = new Set(uniqueNext);
+      const prevSet = new Set(prevIds);
+
+      const addEdges = uniqueNext
+        .filter((imgId) => !store.edges.some((e) => e.source === imgId && e.target === targetNodeId))
+        .map((imgId) => buildLineageEdge(imgId, targetNodeId));
+      const removeEdgeIds = store.edges
+        .filter((e) => e.target === targetNodeId && e.source !== sourceVideoNodeId && prevSet.has(e.source) && !nextSet.has(e.source))
+        .map((e) => e.id);
+
+      const applied = applyCanvasInputMutation(
+        {
+          ...(addEdges.length > 0 ? { addEdges: addEdges as any } : {}),
+          ...(removeEdgeIds.length > 0 ? { removeEdgeIds } : {}),
+          nodePatches: [
+            {
+              nodeId: targetNodeId,
+              data: {
+                ...(extraDataPatch ?? {}),
+                referenceImageNodeIds: uniqueNext,
+              },
+            },
+          ],
+        },
+        { undoStep: false },
+      );
+      if (applied.status !== 'allowed') {
+        toast.error(t('videoElRep.createFailed'));
+        return false;
+      }
+      return true;
+    },
+    [applyCanvasInputMutation, t],
+  );
+
+  return { models, candidates, runElementReplace, spawnElementReplaceDraft, syncReferenceImageEdges };
 }

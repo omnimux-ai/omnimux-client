@@ -1,4 +1,4 @@
-<!-- reviewed-through: 7212de759849976e2a5996d56aecb9cde9dc5119 (2026-12-29) -->
+<!-- reviewed-through: d1a01886cffba38b5035da89ea2d2618f00f2894 (2026-12-31) -->
 # Lessons from merged work
 
 改动源码或评审 PR 前先读本页活跃条目。本页只留可公开的工程反模式与正反例，**严禁写入密钥、内部地址、本机绝对路径或未公开信息**。
@@ -29,10 +29,6 @@
 
 ### 契约与运行时边界
 
-- **跨插件受管媒体一律经 Hub `mediaResolver` 与领域只读 seam 鉴权读取，禁止消费侧放行裸路径或仅凭后缀校验**（`seen 2` · 最近 `2026-12-29`）
-  - 为什么：跨插件直接放行目录路径会绕过登记鉴权与内容摘要校验，漏查祖先/根目录软链或魔数也会引入逃逸与伪装载荷风险。
-  - 正例：#1396（灵感/资产/视频受管媒体统一与 `clip_look_media` 边界）、#1404（会话用户本地媒体祖先非软链与魔数校验）、#1414（商品库 `product-media` 注册 `mediaResolver` 与冻结只读 `productsLibrary.resolveManagedMedia`，错误不泄露宿主机路径）。
-
 - **工具与模型目录改动必须用变异快照、越界入参与真实跨插件句柄验证，禁止只靠内置静态快照或极简合法入参判绿**（`seen 2` · 最近 `2026-12-29`）
   - 为什么：静态快照掩盖下架旧模型与新协议别名缺失，极简 `integer: 1` 或 `enum[0]` 掩盖条件必填与无范围报错，单插件 mock 掩盖上下游受管媒体交接拒读。
   - 反例：#1453 之前，`omnimux_text_complete` 暴露已下架模型且 Contract v2 缺 `vision_chat` 别名；历史视频拆解会话中，`clip_look_media` 越界仅报笼统 `invalid-json` 且下游拒读上游原片路径。
@@ -54,6 +50,10 @@
   - 为什么：用裸 HTTP Server 加放行假桩会完全绕过 `dsh-client-connection` 跨站拦截和 `SameSite=Strict` Cookie 边界，且漏测纯桌面端用户外部浏览器未登录场景；在插件层硬编码测试协议名会破坏产品基线。
   - 反例：历史配对用例 `authorizeHost: () => undefined` 未拦住上游鉴权收紧后的跨站 `403` 与纯桌面 `401`；`tests/e2e/` 写死 macOS Chromium 路径且被默认 CI 排除。
   - 正例：#1451（真 `WebServer` + `ClientConnection` 集成测进入默认 CI + 真浏览器配对 E2E + 桌面审批悬浮卡）、#1458（只读自动置前与动态协议读取，零基线白名单）。
+
+- **超时竞态与外部浏览器目标必须闭环取消与归属校验，禁止无观察 `Promise.race`、泄漏新建标签页或用入参推断归属**（`seen 1`，最近 `2026-12-30`）
+  - 为什么：`Promise.race` 超时后未给底层 Promise 挂拒绝处理或 `AbortSignal` 写盘守卫，会触发 `unhandledRejection` 并在退避后继续并发写库；新建 CDP 空白页若在 attach 失败时不关闭会随重试持续泄漏，用配置项冒充实际归属还会误操作用户标签页，重试循环不透传剩余壁钟预算会放大实际超时耗时。
+  - 正例：#1505 / PR #1525（`rival-refresh.js` 与 `rival-accounts-service.js` 透传 `AbortSignal`、拦截延迟拒绝并在写盘前校验中止态；`pibrowse-pages.js` 透传剩余 `attachTimeoutMs`，`cdp-session.js` 在 attach 失败调用 `Target.closeTarget` 清理孤立页并以 `ownsBlankTaskTarget` 导出实际归属 `blankTaskTarget`，`resident-session-pool.js` 据此校验归属）。
 
 ### 打包与基线
 
@@ -79,3 +79,4 @@
 | 异步交接带作用域与代际取消、重启恢复及主线程无同步 I/O（`seen 3`） | [AGENTS.md / 硬约束](AGENTS.md#硬约束)（#129 / #144 / #162 / #177 / #182 / #863–#936 / #996） |
 | 安全边界纵深防护与运行时前置护栏（`seen 3`） | [plugin-security-boundaries.md](plugins/docs/contracts/plugin-security-boundaries.md) · [runtime-guard.js](plugins/plugins/omnimux/src/tools/runtime-guard.js) · [verify-gate-mutations.mjs](plugins/scripts/verify-gate-mutations.mjs)（#1109 / #1114 / #1337 / #1377） |
 | 脚本与物化夹具复现单仓布局及最低运行时（`seen 3`） | `worktree-primary-cleanliness` · `worktree-delivery` · `host-runtime-layout` 门禁（#272 / #578 / #582 / #586 / #1148 / #1150） |
+| 跨插件受管媒体经 Hub `mediaResolver` 鉴权与规范相对地址收口（`seen 3`） | [plugins/plugins/omnimux/AGENTS.md](plugins/plugins/omnimux/AGENTS.md)（#1396 / #1404 / #1414 / #1729 / PR #1732） |

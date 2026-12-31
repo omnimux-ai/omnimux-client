@@ -15,8 +15,8 @@ import {
   workerDockPillGlyph,
 } from './worker-dock-helpers.js'
 import { ApprovalRejectEditor } from './AttentionInbox.jsx'
-import { FirstRunBootCard } from './FirstRunBootCard.jsx'
-import { focusFirstFocusable, isImeComposing, trapDialogFocus } from './a11y-helpers.js'
+import { FirstRunBootCard, shouldShowFirstRunBoot } from './FirstRunBootCard.jsx'
+import { containsNode, focusFirstFocusable, isImeComposing, trapDialogFocus } from './a11y-helpers.js'
 import { TaskReportModal, errorKey } from './commands.jsx'
 import {
   approvalsForChat,
@@ -287,7 +287,7 @@ function useGestureHold(items, getId, active = true, scopeKey = '') {
     onPointerCancel: () => { flagsRef.current.pointer = false; updateHolding() },
     onFocusCapture: () => { flagsRef.current.focus = true; updateHolding() },
     onBlurCapture: event => {
-      if (!event.currentTarget?.contains?.(event.relatedTarget)) {
+      if (!containsNode(event.currentTarget, event.relatedTarget)) {
         flagsRef.current.focus = false
         updateHolding()
       }
@@ -385,7 +385,7 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
     const onPointerDown = event => {
       if (reportTask) return
       const target = event.target
-      if (popoverRef.current?.contains(target) || triggerRef.current?.contains(target)) return
+      if (containsNode(popoverRef.current, target) || containsNode(triggerRef.current, target)) return
       setPopoverOpen(false)
     }
     window.addEventListener('resize', updatePos)
@@ -989,7 +989,7 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
       const doc = dockPopoverRef.current?.ownerDocument ?? document
       const active = doc?.activeElement
       if (event.key === 'Tab') {
-        if (openerModeRef.current === 'press' || openerModeRef.current === 'key' || dockPopoverRef.current?.contains(active)) {
+        if (openerModeRef.current === 'press' || openerModeRef.current === 'key' || containsNode(dockPopoverRef.current, active)) {
           trapDialogFocus(dockPopoverRef.current, event)
         }
         return
@@ -1008,7 +1008,7 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
       event.stopPropagation()
       const activeOutsideFocused = Boolean(
         active
-        && !dockPopoverRef.current?.contains(active)
+        && !containsNode(dockPopoverRef.current, active)
         && active !== pillRef.current
         && active !== doc?.body
         && active !== doc?.documentElement,
@@ -1022,7 +1022,7 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
     }
     const onPointerDown = event => {
       const target = event.target
-      if (dockPopoverRef.current?.contains(target) || pillRef.current?.contains(target)) return
+      if (containsNode(dockPopoverRef.current, target) || containsNode(pillRef.current, target)) return
       clearHoverTimers()
       setOpener(null)
       setOpenSteerTaskId(null)
@@ -1061,11 +1061,21 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
     return undefined
   }, [dockOpen, hasWorkerDock, openSteerTaskId, displayedTasks.length, displayedWorks.length, rejectingId, approvalIdx, pausedIdx])
 
-  const showFirstRunCard = Boolean(match?.bot && !match.task && match.bot.firstRun === true)
+  const showFirstRunCard = Boolean(
+    match?.bot
+    && !match.task
+    && shouldShowFirstRunBoot(match.bot, snapshot.botActivity?.[match.bot.id], sessionStatus),
+  )
   if (!match || !snapshot) return null
   if (!showFirstRunCard && !hasWorkerDock && paused.length === 0 && approvals.length === 0) return null
 
   const readOnly = snapshot.readOnly === true
+  const attachedFirstRunOnly = showFirstRunCard
+    && !hasWorkerDock
+    && approvals.length === 0
+    && paused.length === 0
+    && !readOnly
+    && !actionError
   const botNameById = new Map(bots.map(b => [b.id, b.name]))
   const activeLang = typeof document !== 'undefined' ? document.documentElement?.lang : ''
   const runningCount = activeTasks.length + activeWorks.length
@@ -1131,7 +1141,11 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
     }
   }
 
-  return <section className="omx-task-dock" aria-label={t('taskDockLabel')}>
+  return <section
+    className="omx-task-dock"
+    aria-label={t('taskDockLabel')}
+    data-attached-only={attachedFirstRunOnly ? 'true' : undefined}
+  >
     {showFirstRunCard && (
       <FirstRunBootCard
         bot={match.bot}
@@ -1140,7 +1154,6 @@ export function TaskActionDock({ t, sessionId, useBots, useSessionStatus, hooks,
         readOnly={readOnly}
         botsClient={botsClient}
         t={t}
-        lang={activeLang}
       />
     )}
     {readOnly && <p className="omx-bot-caption">{t('readOnlyWindowHint')}</p>}

@@ -1,7 +1,7 @@
 import { isCanvasClipBinding, isClipProjectId, sameClipBinding } from '../../shared/clip/clipEvents.ts'
 import { WORKFLOW_API_ROUTES } from '../../shared/api.ts'
 import { workflowRequest } from '../api.js'
-import { CANVAS_SENTINEL_PATH, CANVAS_TAB_ID } from './projectCanvas.js'
+import { CANVAS_SENTINEL_PATH, CANVAS_TAB_ID, isTabRenderedInFloat } from './projectCanvas.js'
 
 const transferKey = (sessionId, workspaceId) => `${sessionId}\u0000${workspaceId}`
 
@@ -150,16 +150,29 @@ export function createClipMediaReturn({ workspaceContext, getSidebarRight, getSi
           const params = { title: current.tab?.title || t('details.canvasTab'), path: CANVAS_SENTINEL_PATH, meta, scope: targetScope }
           try {
             const reconcileTab = beginTransfer(transfer, current)
-            await current.sidebarRight.openTab(CANVAS_TAB_ID, { params })
-            if (typeof current.sidebarRight.isExpanded === 'function'
+            const existingCanvasId = current.tab?.id
+              || readCanvasTabs(transfer.sessionId, current.sidebarRight.openTabs)?.[0]?.id
+            let reusedFloating = false
+            if (existingCanvasId && typeof current.sidebarRight.focus === 'function') {
+              current.sidebarRight.focus(existingCanvasId, { reveal: true })
+              reusedFloating = isTabRenderedInFloat(existingCanvasId, transfer.sessionId)
+            } else {
+              await current.sidebarRight.openTab(CANVAS_TAB_ID, { params })
+            }
+            if (!reusedFloating
+              && typeof current.sidebarRight.isExpanded === 'function'
               && !current.sidebarRight.isExpanded()
               && typeof current.sidebarRight.toggleExpanded === 'function') {
               current.sidebarRight.toggleExpanded()
             }
             if (reconcileTab() && isBound(transfer)) {
-              const targetTabId = current.tab?.id
+              const targetTabId = existingCanvasId
                 || readCanvasTabs(transfer.sessionId, current.sidebarRight.openTabs)?.[0]?.id
-              if (targetTabId && !current.canvas?.adapter && current.tab?.meta?.pageId !== transfer.pageId) {
+              const needsMetaSync = !current.canvas?.adapter
+                || current.tab?.meta?.pageId !== transfer.pageId
+                || current.tab?.meta?.canvasWorkspaceId !== workspaceId
+                || current.tab?.meta?.canvasSessionId !== transfer.sessionId
+              if (targetTabId && needsMetaSync) {
                 const wb = typeof globalThis !== 'undefined' && globalThis.window ? globalThis.window.__omnimuxWorkbench : undefined
                 wb?.updateTab?.(targetTabId, { meta })
               }

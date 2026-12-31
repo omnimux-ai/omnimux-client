@@ -9,6 +9,8 @@ import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { zh, en } from './locales.js'
 import { STYLES } from './styles.js'
+import { inspectUICode } from '../../../../scripts/guard-ui-rules.mjs'
+import { verifyStageScrollContract } from '../../../../scripts/verify-stage-scroll-contract.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const pkgRoot = join(here, '..', '..')
@@ -292,6 +294,23 @@ describe('omnimux-influencer thin stage contracts & desktop WebContentsView host
       }
       assert.ok(STYLES.includes('.omx-stage-sticky'))
       assert.ok(STYLES.includes('.omx-stage-scroll'))
+      assert.equal(STYLES.includes('.omnimux-influencer-stage-header'), false, 'must not define private stage header class')
+      const stickyEl = host.querySelector('.omx-stage-sticky')
+      assert.equal(stickyEl.hidden, true, 'empty sticky contract anchor must stay hidden with zero layout height')
+      assert.equal(stickyEl.classList.contains('omnimux-influencer-stage-header'), false)
+      assert.equal(stickyEl.childNodes.length, 0)
+
+      const stylesSrc = readFileSync(resolve(here, './styles.js'), 'utf8')
+      const stageSrc = readFileSync(resolve(here, './InfluencerStage.jsx'), 'utf8')
+      const ui08Hits = [
+        ...inspectUICode(stylesSrc, resolve(here, './styles.js'), 0, { includeWarnings: true }),
+        ...inspectUICode(stageSrc, resolve(here, './InfluencerStage.jsx'), 0, { includeWarnings: true }),
+      ].filter((v) => v.ruleCode === 'UI08')
+      assert.equal(ui08Hits.length, 0, `expected zero UI08 warnings, got: ${ui08Hits.map((v) => v.message).join('; ')}`)
+
+      const scrollCheck = verifyStageScrollContract(resolve(here, '../../../..'))
+      const influencerProblems = scrollCheck.problems.filter((p) => p.includes('omnimux-influencer'))
+      assert.deepEqual(influencerProblems, [], `scroll contract failed for omnimux-influencer: ${influencerProblems.join('; ')}`)
       await act(async () => { root.unmount() })
     } finally {
       host.remove()

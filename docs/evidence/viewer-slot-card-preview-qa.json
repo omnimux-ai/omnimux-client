@@ -1,0 +1,196 @@
+{
+  "task": "viewer-slot-card-preview",
+  "issue": "#1650",
+  "verifiedAt": "2026-12-30T14:53:56.312Z",
+  "environment": "headless-chromium",
+  "themeSource": "fallback-exact-tokens",
+  "themeFiles": [
+    "FALLBACK_HOST_THEME_CSS"
+  ],
+  "themesTested": [
+    "dark",
+    "light"
+  ],
+  "narrowViewportTested": "390x740",
+  "screenshots": [
+    "slot-preview-qa-image-dark.png",
+    "slot-preview-qa-video-dark.png",
+    "slot-preview-qa-audio-dark.png",
+    "slot-preview-qa-audio-light.png",
+    "slot-preview-qa-narrow.png"
+  ],
+  "scenarios": {
+    "imageDark": {
+      "source": "composer-slot",
+      "previewOnly": "true",
+      "mediaType": "image",
+      "ariaLabel": "全屏图片预览",
+      "zIndex": 2147482500,
+      "backdropFilter": "none",
+      "hasZoomBtn": true,
+      "hasBottomDock": false,
+      "hasOpenInTabBtn": false,
+      "hasCanvas": false,
+      "title": "人物设定.png",
+      "overflowX": false,
+      "railCount": 3,
+      "railHasAudioThumb": true,
+      "railHasVideoThumb": true,
+      "railHasImageThumb": true,
+      "image": {
+        "complete": true,
+        "naturalWidth": 640,
+        "rectWidth": 640,
+        "rectHeight": 440
+      },
+      "video": null,
+      "audio": null
+    },
+    "videoDark": {
+      "source": "composer-slot",
+      "previewOnly": "true",
+      "mediaType": "video",
+      "ariaLabel": "全屏视频预览",
+      "zIndex": 2147482500,
+      "backdropFilter": "none",
+      "hasZoomBtn": false,
+      "hasBottomDock": false,
+      "hasOpenInTabBtn": false,
+      "hasCanvas": false,
+      "title": "镜头样片.webm",
+      "overflowX": false,
+      "railCount": 3,
+      "railHasAudioThumb": true,
+      "railHasVideoThumb": true,
+      "railHasImageThumb": true,
+      "image": null,
+      "video": {
+        "controls": true,
+        "readyState": 4,
+        "videoWidth": 320,
+        "duration": 0.36
+      },
+      "audio": null
+    },
+    "audioDark": {
+      "source": "composer-slot",
+      "previewOnly": "true",
+      "mediaType": "audio",
+      "ariaLabel": "全屏音频预览",
+      "zIndex": 2147482500,
+      "backdropFilter": "none",
+      "hasZoomBtn": false,
+      "hasBottomDock": false,
+      "hasOpenInTabBtn": false,
+      "hasCanvas": false,
+      "title": "口播配音.wav",
+      "overflowX": false,
+      "railCount": 3,
+      "railHasAudioThumb": true,
+      "railHasVideoThumb": true,
+      "railHasImageThumb": true,
+      "image": null,
+      "video": null,
+      "audio": {
+        "controls": true,
+        "readyState": 4,
+        "duration": 2,
+        "titleText": "口播配音.wav",
+        "metaText": "00:02",
+        "iconCornerShape": "superellipse(1)",
+        "iconBorderRadius": "50%",
+        "supportsCornerShape": true
+      }
+    },
+    "audioLight": {
+      "source": "composer-slot",
+      "previewOnly": "true",
+      "mediaType": "audio",
+      "ariaLabel": "全屏音频预览",
+      "zIndex": 2147482500,
+      "backdropFilter": "none",
+      "hasZoomBtn": false,
+      "hasBottomDock": false,
+      "hasOpenInTabBtn": false,
+      "hasCanvas": false,
+      "title": "口播配音.wav",
+      "overflowX": false,
+      "railCount": 3,
+      "railHasAudioThumb": true,
+      "railHasVideoThumb": true,
+      "railHasImageThumb": true,
+      "image": null,
+      "video": null,
+      "audio": {
+        "controls": true,
+        "readyState": 4,
+        "duration": 2,
+        "titleText": "口播配音.wav",
+        "metaText": "00:02",
+        "iconCornerShape": "superellipse(1)",
+        "iconBorderRadius": "50%",
+        "supportsCornerShape": true
+      }
+    },
+    "narrowImage": {
+      "source": "composer-slot",
+      "previewOnly": "true",
+      "mediaType": "image",
+      "ariaLabel": "全屏图片预览",
+      "zIndex": 2147482500,
+      "backdropFilter": "none",
+      "hasZoomBtn": true,
+      "hasBottomDock": false,
+      "hasOpenInTabBtn": false,
+      "hasCanvas": false,
+      "title": "人物设定.png",
+      "overflowX": false,
+      "railCount": 3,
+      "railHasAudioThumb": true,
+      "railHasVideoThumb": true,
+      "railHasImageThumb": true,
+      "image": {
+        "complete": true,
+        "naturalWidth": 640,
+        "rectWidth": 366,
+        "rectHeight": 251.6
+      },
+      "video": null,
+      "audio": null
+    },
+    "focusRestoredToCard": true,
+    "piledCollapsedClick": {
+      "expanded": true,
+      "overlayOpen": false
+    },
+    "nestedState": {
+      "overlayCount": 2,
+      "outerZIndex": 2147482500,
+      "innerZIndex": 2147482600,
+      "innerSource": "composer-slot",
+      "innerPreviewOnly": "true",
+      "outerTitle": "外层编辑原图.png"
+    },
+    "afterNestedEscape": {
+      "overlayCount": 1,
+      "nestedOpen": false,
+      "outerOpen": true,
+      "outerTitle": "外层编辑原图.png",
+      "outerDraft": "保留我的修改草稿"
+    },
+    "removeIsolation": {
+      "beforeRemoveCount": 3,
+      "afterRemoveClick": {
+        "count": 2,
+        "overlayOpen": false
+      },
+      "afterRemoveEnter": {
+        "count": 1,
+        "overlayOpen": false
+      }
+    }
+  },
+  "untestedItems": [
+    "Electron live desktop Dev window manual click after merge sync"
+  ]
+}

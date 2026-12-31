@@ -201,6 +201,8 @@ export class ZcodeEngine {
         }
         s.turnId = undefined
         s.turnActive = false
+        s.pendingCancel = false
+        s.settleCancel?.()
         s.queue.push({ type: 'closed' })
       }
       this.sessions.clear()

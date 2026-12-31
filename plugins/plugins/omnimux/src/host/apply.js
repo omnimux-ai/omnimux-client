@@ -38,14 +38,18 @@ import { createAccountAvatarStore } from '../official/account-avatar.js'
 import { createAccountMetaStore } from '../official/account-meta.js'
 import { createHubOfficialClient } from '../official/client.js'
 import { mountOfficial } from '../official/mount.js'
+import { mountCatalogSearchTool } from '../catalog-search/register.js'
 import { mountPresetsTools } from '../presets/register.js'
 import { mountReader } from '../reader/mount.js'
 import { mountSessionModelInjector } from '../session/context-injector.js'
 import { mountCacheTelemetry } from '../session/cache-telemetry.js'
+import { mountCatalogTelemetry } from '../session/catalog-telemetry.js'
 import { mountSessionFailureTracker } from '../session/failure-context.js'
+import { createAssetTrashService, TRASH_SWEEP_INTERVAL_MS } from '../trash/store.js'
 import { mountRewindCheckpoints } from '../session/rewind-checkpoints.js'
 import { createSessionRewindService } from '../session/rewind-service.js'
 import { mountTaskAnchor } from '../session/task-anchor.js'
+import { mountTemplatePrebinding } from '../session/template-prebinding.js'
 import { mountToolErrorLog } from '../session/tool-error-log.js'
 import { createSessionModelPreference } from '../session/model-preference.js'
 import { mountTemplatesTools } from '../templates/register.js'
@@ -354,24 +358,26 @@ export function apply(ctx, config = {}) {
     getAgents: () => ctx.get?.('agents'),
     logger: ctx.logger,
   })
-  mountHostInjectedRoutes(ctx, {
-    hub,
-    store,
-    hubEvents,
-    mailbox,
-    creativeBrief,
-    interactiveConfirm,
-    httpDeps,
-    ffmpegResolver,
-    sessionModelPreference,
-    sessionFailureTracker,
-    sessionRewind,
-    readReferenceStorageConfig,
-  })
-
-  const legacySettings = modelSync.start()
-  if (legacySettings) httpDeps.settings = legacySettings
-
+  const assetTrash = createAssetTrashService({ home: homeDir, hubEvents })
+  let trashSweepTimer = null
+  const kickTrashSweep = () => {
+    void assetTrash.sweepExpired().catch((error) => {
+      ctx.logger?.warn?.('omnimux: asset trash sweep failed', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+    })
+  }
+  if (typeof ctx.effect === 'function') {
+    kickTrashSweep()
+    trashSweepTimer = setInterval(kickTrashSweep, TRASH_SWEEP_INTERVAL_MS)
+    trashSweepTimer.unref?.()
+    ctx.effect(() => () => {
+      if (trashSweepTimer) {
+        clearInterval(trashSweepTimer)
+        trashSweepTimer = null
+      }
+    }, 'omnimux: asset trash sweep')
+  }
   const mediaResolver = createMediaResolver()
   const registerHubGenProvider = () => mediaResolver.registerProvider(createManagedMediaDirProvider({
     scope: 'hub-generation',
@@ -383,6 +389,26 @@ export function apply(ctx, config = {}) {
   } else {
     registerHubGenProvider()
   }
+
+  mountHostInjectedRoutes(ctx, {
+    hub,
+    store,
+    hubEvents,
+    mailbox,
+    creativeBrief,
+    interactiveConfirm,
+    assetTrash,
+    httpDeps,
+    ffmpegResolver,
+    mediaResolver,
+    sessionModelPreference,
+    sessionFailureTracker,
+    sessionRewind,
+    readReferenceStorageConfig,
+  })
+
+  const legacySettings = modelSync.start()
+  if (legacySettings) httpDeps.settings = legacySettings
 
   const jsonOut = JSON_TOOL_OUTPUT
   const mediaDeps = {
@@ -457,6 +483,7 @@ export function apply(ctx, config = {}) {
   })
   mountPresetsTools(ctx)
   mountTemplatesTools(ctx)
+  mountCatalogSearchTool(ctx)
   mountRetiredPresetRedirect(ctx)
   void reclaimLegacyManagedPluginSkills(hubHomeDir(), { logger: ctx.logger }).catch((error) => {
     ctx.logger?.warn?.('omnimux: legacy managed skill reclaim failed', {
@@ -470,9 +497,11 @@ export function apply(ctx, config = {}) {
   })
   mountWorkbenchContextInjector(ctx, { mailbox, hubEvents })
   mountSessionModelInjector(ctx, { preference: sessionModelPreference })
+  const templatePrebinding = mountTemplatePrebinding(ctx, { mailbox })
   mountTaskAnchor(ctx, { sessionModelPreference })
   mountToolErrorLog(ctx)
   mountCacheTelemetry(ctx)
+  mountCatalogTelemetry(ctx, { hasPreboundTemplate: templatePrebinding.hasPrebound })
   if (typeof ctx.on === 'function') mountCommentInjector(ctx)
   mountContractsPrompt(ctx)
   ctx.reflect?.provide?.('omnimuxBotLlmBridge', createBotLlmBridge(ctx, { listCatalog }))
@@ -487,6 +516,8 @@ export function apply(ctx, config = {}) {
     ctx.provide('mediaResolver', mediaResolver)
     // Optional checkpoint registry for domain plugins participating in session rewind.
     ctx.provide('rewindCheckpoints', rewindCheckpoints)
+    // Unified local asset trash registry for creative asset deletions and auto-purge.
+    ctx.provide('assetTrash', assetTrash)
   }
   mountCatalogModelsTool(ctx, { listCatalog, gate: hub.gate, jsonOut })
   mountToolActivationCoordinator(ctx, { mailbox, jsonOut })

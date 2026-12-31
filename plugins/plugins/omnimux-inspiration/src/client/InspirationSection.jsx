@@ -28,7 +28,7 @@ import { buildCategoryFilterOptions, buildPlatformFilterOptions, formatPlatformN
 import { CheckIcon, PlusIcon } from './icons.jsx'
 import { revealLandedCard, withLandedItem } from './import-landing.js'
 import { injectInspirationStyles } from './styles.js'
-import { useInspirationFeed } from './use-inspiration-feed.js'
+import { INSPIRATION_TAB_ORDER_STORAGE_KEY, useInspirationFeed } from './use-inspiration-feed.js'
 import { useRivalFeed } from './use-rival-feed.js'
 import { fetchRivalAccounts, removeRivalAccount, requestRivalPluginRefresh } from './rival-api.js'
 import { openExternalUrl } from './open-url.js'
@@ -167,6 +167,10 @@ export function InspirationSection({ t, active }) {
     handleReplicate,
     handleRetryImport,
     handleSaveRecipe,
+    pendingOverwrite,
+    overwriting,
+    confirmOverwrite,
+    cancelOverwrite,
     toggleSelect,
     selectAllLocal,
     clearSelection,
@@ -767,6 +771,8 @@ export function InspirationSection({ t, active }) {
         filters={
           <Tabs
             variant="underline"
+            reorderable
+            orderStorageKey={INSPIRATION_TAB_ORDER_STORAGE_KEY}
             items={[
               { id: 'public', label: t('tab.public') },
               { id: 'local', label: t('tab.local') },
@@ -1309,6 +1315,19 @@ export function InspirationSection({ t, active }) {
       />
       <InspirationCollectionDialog intent={libraryCollections.intent} t={t} onClose={libraryCollections.close}
         onConfirm={libraryCollections.confirm} busy={libraryCollections.busy} error={libraryCollections.error} />
+      {pendingOverwrite ? (
+        <ConfirmModal
+          open
+          onClose={cancelOverwrite}
+          title={t('post.draftOverwriteTitle')}
+          message={t('post.draftOverwriteMessage')}
+          confirmLabel={overwriting ? t('post.draftOverwriting') : t('post.draftOverwriteConfirm')}
+          cancelLabel={t('post.draftOverwriteCancel')}
+          confirmVariant="danger"
+          confirmLoading={overwriting}
+          onConfirm={confirmOverwrite}
+        />
+      ) : null}
 
       {/* 导入成功的气泡：浮在内容之上，不占内容区高度。 */}
       {toast ? (

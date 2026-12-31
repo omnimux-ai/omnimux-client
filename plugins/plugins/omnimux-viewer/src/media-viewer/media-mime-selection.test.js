@@ -68,9 +68,9 @@ async function withProduction({ kind = 'image', assets = [], limits = {} }, run)
     await act(async () => { mounted.render(React.createElement(production.MediaViewerComposer, { initialMode: kind === 'image' ? 'image' : 'video', onDirectSubmit: value => submissions.push(value) })); });
     const click = async selector => { const target = document.querySelector(selector); assert.ok(target, selector); await act(async () => target.click()); };
     const setPrompt = async value => {
-      const target = document.querySelector('textarea'); assert.ok(target);
-      await act(async () => { Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set.call(target, value); target.dispatchEvent(new dom.window.Event('input', { bubbles: true })); });
-      assert.equal(target.value, value);
+      const target = document.querySelector('.omx-mv-prompt-textarea'); assert.ok(target);
+      await act(async () => { target.textContent = value; target.dispatchEvent(new dom.window.Event('input', { bubbles: true })); });
+      assert.equal(target.textContent, value);
     };
     const open = async () => {
       await click('.omx-slot-btn');
@@ -82,7 +82,7 @@ async function withProduction({ kind = 'image', assets = [], limits = {} }, run)
       const target = [...document.querySelectorAll('.omx-ref-picker-asset-card')].find(value => value.getAttribute('aria-label') === asset.title); assert.ok(target, id);
       await act(async () => target.click());
     };
-    const snapshot = () => ({ prompt: document.querySelector('textarea').value, items: [...document.querySelectorAll('.omx-slot-card')].map(value => ({ url: value.querySelector('img,video')?.getAttribute('src') || null, html: value.outerHTML })) });
+    const snapshot = () => ({ prompt: document.querySelector('.omx-mv-prompt-textarea').textContent, items: [...document.querySelectorAll('.omx-slot-card')].map(value => ({ url: value.querySelector('img,video')?.getAttribute('src') || null, html: value.outerHTML })) });
     const uploadNative = async file => {
       const create = Object.getOwnPropertyDescriptor(URL, 'createObjectURL'), revoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
       const revoked = [];
@@ -110,24 +110,59 @@ async function withProduction({ kind = 'image', assets = [], limits = {} }, run)
   }
 }
 
-for (const kind of ['image', 'video', 'audio']) {
-  test(`#3278 production picker rejects unknown ${kind} without changing the draft or existing item`, async () => {
-    const mime = kind === 'image' ? 'image/png' : kind === 'video' ? 'video/mp4' : 'audio/mpeg';
-    const known = { id: 'known', title: '明确格式', name: '明确格式', type: kind, mime, url: 'https://synthetic.example.test/known' };
-    const unknown = { id: 'unknown', title: '未知格式', name: '未知格式', type: kind, url: 'https://synthetic.example.test/opaque' };
-    await withProduction({ kind, assets: [known, unknown] }, async ({ open, select, snapshot, setPrompt }) => {
-      const draft = '角色说明与补充要求';
-      await setPrompt(draft); await open(); await select('known');
-      assert.equal(document.querySelector('.omx-ref-picker-popover'), null);
-      assert.equal(snapshot().items.length, 1);
-      await open(); const previous = snapshot(); await select('unknown');
-      assert.equal(document.querySelector('[role="status"]').textContent, '当前素材格式不明，请换用带格式信息的文件');
-      assert.deepEqual(snapshot(), previous);
-      assert.ok(document.querySelector('.omx-ref-picker-popover'), 'Rejected selection must keep the picker open');
-      await select('known'); assert.equal(snapshot().items.length, 2); assert.equal(snapshot().prompt, draft);
-    });
+test('#3278 production picker rejects unknown image without changing the draft or existing item', async () => {
+  const kind = 'image';
+  const mime = kind === 'image' ? 'image/png' : kind === 'video' ? 'video/mp4' : 'audio/mpeg';
+  const known = { id: 'known', title: '明确格式', name: '明确格式', type: kind, mime, url: 'https://synthetic.example.test/known' };
+  const unknown = { id: 'unknown', title: '未知格式', name: '未知格式', type: kind, url: 'https://synthetic.example.test/opaque' };
+  await withProduction({ kind, assets: [known, unknown] }, async ({ open, select, snapshot, setPrompt }) => {
+    const draft = '角色说明与补充要求';
+    await setPrompt(draft); await open(); await select('known');
+    assert.equal(document.querySelector('.omx-ref-picker-popover'), null);
+    assert.equal(snapshot().items.length, 1);
+    await open(); const previous = snapshot(); await select('unknown');
+    assert.equal(document.querySelector('[role="status"]').textContent, '当前素材格式不明，请换用带格式信息的文件');
+    assert.deepEqual(snapshot(), previous);
+    assert.ok(document.querySelector('.omx-ref-picker-popover'), 'Rejected selection must keep the picker open');
+    await select('known'); assert.equal(snapshot().items.length, 2); assert.equal(snapshot().prompt, draft);
   });
-}
+});
+
+test('#3278 production picker rejects unknown video without changing the draft or existing item', async () => {
+  const kind = 'video';
+  const mime = kind === 'image' ? 'image/png' : kind === 'video' ? 'video/mp4' : 'audio/mpeg';
+  const known = { id: 'known', title: '明确格式', name: '明确格式', type: kind, mime, url: 'https://synthetic.example.test/known' };
+  const unknown = { id: 'unknown', title: '未知格式', name: '未知格式', type: kind, url: 'https://synthetic.example.test/opaque' };
+  await withProduction({ kind, assets: [known, unknown] }, async ({ open, select, snapshot, setPrompt }) => {
+    const draft = '角色说明与补充要求';
+    await setPrompt(draft); await open(); await select('known');
+    assert.equal(document.querySelector('.omx-ref-picker-popover'), null);
+    assert.equal(snapshot().items.length, 1);
+    await open(); const previous = snapshot(); await select('unknown');
+    assert.equal(document.querySelector('[role="status"]').textContent, '当前素材格式不明，请换用带格式信息的文件');
+    assert.deepEqual(snapshot(), previous);
+    assert.ok(document.querySelector('.omx-ref-picker-popover'), 'Rejected selection must keep the picker open');
+    await select('known'); assert.equal(snapshot().items.length, 2); assert.equal(snapshot().prompt, draft);
+  });
+});
+
+test('#3278 production picker rejects unknown audio without changing the draft or existing item', async () => {
+  const kind = 'audio';
+  const mime = kind === 'image' ? 'image/png' : kind === 'video' ? 'video/mp4' : 'audio/mpeg';
+  const known = { id: 'known', title: '明确格式', name: '明确格式', type: kind, mime, url: 'https://synthetic.example.test/known' };
+  const unknown = { id: 'unknown', title: '未知格式', name: '未知格式', type: kind, url: 'https://synthetic.example.test/opaque' };
+  await withProduction({ kind, assets: [known, unknown] }, async ({ open, select, snapshot, setPrompt }) => {
+    const draft = '角色说明与补充要求';
+    await setPrompt(draft); await open(); await select('known');
+    assert.equal(document.querySelector('.omx-ref-picker-popover'), null);
+    assert.equal(snapshot().items.length, 1);
+    await open(); const previous = snapshot(); await select('unknown');
+    assert.equal(document.querySelector('[role="status"]').textContent, '当前素材格式不明，请换用带格式信息的文件');
+    assert.deepEqual(snapshot(), previous);
+    assert.ok(document.querySelector('.omx-ref-picker-popover'), 'Rejected selection must keep the picker open');
+    await select('known'); assert.equal(snapshot().items.length, 2); assert.equal(snapshot().prompt, draft);
+  });
+});
 
 test('#3278 production picker does not borrow the target image slot for missing or generic type', async () => {
   const assets = [

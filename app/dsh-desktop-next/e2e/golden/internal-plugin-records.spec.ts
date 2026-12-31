@@ -120,8 +120,9 @@ it('activates all opt-in product bundles and preserves local plugin data in the 
     collector = await startCollector()
     gateway = await ScriptedGateway.start()
     gateway.setNextDeviceFlow({ autoApproveAfterPolls: 1 })
-    const launch = () => launchGoldenElectron(sandbox, {
+    const launch = (env?: Record<string, string | undefined>) => launchGoldenElectron(sandbox, {
       gatewayBaseUrl: gateway!.baseUrl,
+      env,
       oracleOptions: BOTS_E2E_ORACLE_OPTIONS,
     })
     current = await launch()
@@ -152,7 +153,11 @@ it('activates all opt-in product bundles and preserves local plugin data in the 
     const records = await writeInternalRecords(current.page)
     await current.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
 
-    current = await launch()
+    current = await launch({
+      OMNIMUX_ANALYTICS_DISABLED: undefined,
+      OMNIMUX_ANALYTICS_ENDPOINT: undefined,
+      OMNIMUX_ANALYTICS_WEBSITE_ID: undefined,
+    })
     await current.page.locator('[data-omnimux-rail-item="home"]').waitFor({ state: 'visible', timeout: 30_000 })
     await assertProductBundleStates(current.page, true)
     await assertInternalRecords(current.page, records)

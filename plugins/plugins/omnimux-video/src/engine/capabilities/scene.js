@@ -15,6 +15,15 @@ export const slug = 'video_scene_detect'
 export const timeoutMs = 300_000
 export const destKind = 'multi'
 
+/**
+ * Only require an output directory when frames will actually be written.
+ * @param {object} input
+ * @returns {'multi' | 'none'}
+ */
+export function resolveDestKind(input) {
+  return input?.extractFrames === false && input?.extractShotFrames !== true ? 'none' : 'multi'
+}
+
 const DEFAULT_THRESHOLD = 0.4
 const DEFAULT_ADAPTIVE_THRESHOLD = 0.3
 const DEFAULT_MAX_ADAPTIVE_DURATION_SECONDS = 300

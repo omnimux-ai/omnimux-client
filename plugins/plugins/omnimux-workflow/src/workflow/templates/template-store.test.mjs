@@ -61,6 +61,20 @@ test('TemplateStore: 保存、读取、列表与删除模板生命周期', () =>
     assert.equal(deleted, true);
     assert.equal(store.get(created.id), null);
     assert.equal(store.list().length, 0);
+
+    // 路径遍历 ID 必须拒绝
+    assert.equal(store.get('../secret'), null);
+    assert.equal(store.get('sub/id'), null);
+    assert.equal(store.delete('../secret'), false);
+    assert.throws(() => store.save({
+      id: '../escape',
+      name: 'bad',
+      nodes: [
+        { id: 'n1', type: 'material', position: { x: 0, y: 0 }, data: {} },
+        { id: 'n2', type: 'material', position: { x: 100, y: 0 }, data: {} },
+      ],
+      edges: [],
+    }), /invalid template id/);
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }

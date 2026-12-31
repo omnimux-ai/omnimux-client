@@ -1064,6 +1064,7 @@ if (ownsInstance) {
       platform: process.platform,
       systemVersion: () => process.getSystemVersion(),
       environment: process.env,
+      isEnabled: () => runtime.preferences.usageAnalytics !== false,
       request: (url, init) => net.fetch(url, init),
       record: input => runtime.diagnostics.record(input),
     })

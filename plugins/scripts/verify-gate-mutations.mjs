@@ -19,8 +19,30 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '../..')
 
-function absUrl(relPath) {
-  return pathToFileURL(resolve(REPO_ROOT, relPath)).href
+const RELATIVE_IMPORT_SCANNER_RE =
+  /\/\/[^\n]*|\/\*[\s\S]*?\*\/|`(?:\\.|[^`\\])*`|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|((?<![./$_\w])(?:from\s*|import\s*|import\s*\(\s*))(['"])(\.\.?\/[^'"\r\n]+)\2/g
+
+/**
+ * Rewrite relative ESM specifiers against the original target file's directory
+ * so isolated temp copies resolve sibling and parent modules without manual lists.
+ */
+export function rewriteRelativeImports(
+  sourceText,
+  { targetPath, rewriteImports = [], rootDir = REPO_ROOT },
+) {
+  let content = sourceText
+  for (const [fromRel, repoRel] of rewriteImports || []) {
+    const replacementHref = pathToFileURL(resolve(rootDir, repoRel)).href
+    content = content
+      .replaceAll(`'${fromRel}'`, `'${replacementHref}'`)
+      .replaceAll(`"${fromRel}"`, `"${replacementHref}"`)
+  }
+  const targetDir = dirname(targetPath)
+  return content.replace(RELATIVE_IMPORT_SCANNER_RE, (match, prefix, quote, spec) => {
+    if (!prefix) return match
+    const resolvedHref = pathToFileURL(resolve(targetDir, spec)).href
+    return `${prefix}${quote}${resolvedHref}${quote}`
+  })
 }
 
 export const DEFAULT_MUTANTS = [
@@ -41,11 +63,7 @@ export const DEFAULT_MUTANTS = [
     target: 'plugins/scripts/agent-tools-suite/security-guard.mjs',
     find: "'delete',",
     replace: '/* mutant: delete removed */',
-    rewriteImports: [
-      ['../verify-plugin-agent-tools.mjs', 'plugins/scripts/verify-plugin-agent-tools.mjs'],
-      ['./execution-guard.mjs', 'plugins/scripts/agent-tools-suite/execution-guard.mjs'],
-      ['./mock-context.mjs', 'plugins/scripts/agent-tools-suite/mock-context.mjs'],
-    ],
+    rewriteImports: [],
     async probe(modulePath) {
       const mod = await import(`${pathToFileURL(modulePath).href}?t=${Date.now()}-${Math.random()}`)
       return mod.isDestructiveTool('products_delete') === true
@@ -85,10 +103,7 @@ export const DEFAULT_MUTANTS = [
     target: 'plugins/plugins/omnimux/src/tools/runtime-guard.js',
     find: "'.ssh',",
     replace: '/* mutant: .ssh removed */',
-    rewriteImports: [
-      ['../media/cost-guard.js', 'plugins/plugins/omnimux/src/media/cost-guard.js'],
-      ['../media/collect.js', 'plugins/plugins/omnimux/src/media/collect.js'],
-    ],
+    rewriteImports: [],
     async probe(modulePath) {
       const mod = await import(`${pathToFileURL(modulePath).href}?t=${Date.now()}-${Math.random()}`)
       const synthHome = '/tmp/gate-mutation-home'
@@ -105,12 +120,8 @@ export const DEFAULT_MUTANTS = [
   },
 ]
 
-function materializeVariant(sourceText, rewriteImports, outPath) {
-  let content = sourceText
-  for (const [fromRel, repoRel] of rewriteImports || []) {
-    content = content.replaceAll(`'${fromRel}'`, `'${absUrl(repoRel)}'`).replaceAll(`"${fromRel}"`, `"${absUrl(repoRel)}"`)
-  }
-  writeFileSync(outPath, content, 'utf8')
+function materializeVariant(sourceText, options, outPath) {
+  writeFileSync(outPath, rewriteRelativeImports(sourceText, options), 'utf8')
 }
 
 export async function runMutationSuite(mutants = DEFAULT_MUTANTS, { rootDir = REPO_ROOT } = {}) {
@@ -133,7 +144,8 @@ export async function runMutationSuite(mutants = DEFAULT_MUTANTS, { rootDir = RE
       const baselinePath = join(tempDir, `baseline${ext}`)
       const mutatedPath = join(tempDir, `mutated${ext}`)
 
-      materializeVariant(original, mutant.rewriteImports, baselinePath)
+      const rewriteOptions = { targetPath, rewriteImports: mutant.rewriteImports, rootDir }
+      materializeVariant(original, rewriteOptions, baselinePath)
       const baselineOk = await mutant.probe(baselinePath, tempDir)
       if (!baselineOk) {
         errors += 1
@@ -142,7 +154,7 @@ export async function runMutationSuite(mutants = DEFAULT_MUTANTS, { rootDir = RE
       }
 
       const mutated = original.replace(mutant.find, mutant.replace)
-      materializeVariant(mutated, mutant.rewriteImports, mutatedPath)
+      materializeVariant(mutated, rewriteOptions, mutatedPath)
       const mutantStillPasses = await mutant.probe(mutatedPath, tempDir)
       if (mutantStillPasses) {
         survived += 1
