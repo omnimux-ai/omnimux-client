@@ -55,7 +55,7 @@ superseded_by: null
 | 统计指标 | 数值 | 说明 |
 |---|---|---|
 | **活跃插件总数** | 15 个 | 当前工作区包含 `ctx.tools` 工具注册的活跃产品插件与中枢 |
-| **已注册 Agent 工具总数** | 247 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
+| **已注册 Agent 工具总数** | 248 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
 | **中枢与核心域插件** | 5 个 | `omnimux` (59 tools), `omnimux-bots` (33 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (15 tools), `omnimux-clip` (18 tools) |
 | **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-social` (15), `omnimux-inspiration` (12), `omnimux-influencer` (10), `omnimux-assets` (10), `omnimux-products` (8), `omnimux-video` (5), `omnimux-analytics` (2), `omnimux-viewer` (1) |
 

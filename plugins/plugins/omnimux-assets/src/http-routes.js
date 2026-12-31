@@ -931,6 +931,9 @@ export function createAssetsDispatcher(deps) {
           return { status: 200, rawJson: { ok: true, ...res } }
         }
         if (action === 'delete') {
+          if (body.confirm !== true) {
+            throw new AssetsError('confirmation-required', 'deleting a quick prompt requires confirm=true')
+          }
           const res = await quickPrompts.deleteItem(body.id)
           return { status: 200, rawJson: { ok: true, ...res } }
         }
@@ -947,9 +950,11 @@ export function createAssetsDispatcher(deps) {
           return { status: 200, rawJson: { ok: true, ...res } }
         }
         if (action === 'import') {
-          const res = await quickPrompts.importData(body.data, {
-            mode: body.mode === 'replace' ? 'replace' : 'merge',
-          })
+          const mode = body.mode === 'replace' ? 'replace' : 'merge'
+          if (mode === 'replace' && body.confirm !== true) {
+            throw new AssetsError('confirmation-required', 'replace import requires confirm=true')
+          }
+          const res = await quickPrompts.importData(body.data, { mode })
           return { status: 200, rawJson: res }
         }
         throw new AssetsError('invalid-json', 'action must be upsert, delete, toggle_pin, move, set_ui, or import')

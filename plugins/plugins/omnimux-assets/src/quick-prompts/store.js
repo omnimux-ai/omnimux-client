@@ -129,14 +129,20 @@ export function normalizePromptInput(raw, fallbackIndex = 0) {
   const input = /** @type {Record<string, unknown>} */ (raw)
   const title = sanitizeText(input.title, MAX_TITLE_LEN, { singleLine: true })
   const content = sanitizeText(input.content, MAX_CONTENT_LEN, { singleLine: false })
-  if (!title || !content.trim() || content.includes('\0')) return null
+  if (!title || !content.trim() || title.includes('\0') || content.includes('\0')) return null
   const rawId = typeof input.id === 'string' ? input.id.trim() : ''
   const id = rawId && PROMPT_ID_RE.test(rawId)
     ? rawId
     : `qp-${randomUUID().slice(0, 8)}-${fallbackIndex}`
-  const group = sanitizeText(input.group || '通用', MAX_GROUP_LEN, { singleLine: true }) || '通用'
+  const groupRaw = sanitizeText(input.group || '通用', MAX_GROUP_LEN, { singleLine: true }) || '通用'
+  if (groupRaw.includes('\0')) return null
+  const group = groupRaw
   const pinned = input.pinned === true
   return { id, title, group, pinned, content }
+}
+
+function emptyGroupsMap() {
+  return Object.create(null)
 }
 
 function emptyMeta() {
@@ -145,7 +151,7 @@ function emptyMeta() {
     revision: 0,
     seeded: false,
     ui: { collapsed: false },
-    groups: {},
+    groups: emptyGroupsMap(),
     items: [],
   }
 }
@@ -219,9 +225,15 @@ export function createQuickPromptsStore(deps) {
           revision: Number.isFinite(Number(parsed.revision)) ? Number(parsed.revision) : 0,
           seeded: parsed.seeded === true,
           ui: { collapsed: parsed?.ui?.collapsed === true },
-          groups: parsed.groups && typeof parsed.groups === 'object' && !Array.isArray(parsed.groups)
-            ? { ...parsed.groups }
-            : {},
+          groups: (() => {
+            const safeGroups = emptyGroupsMap()
+            if (parsed.groups && typeof parsed.groups === 'object' && !Array.isArray(parsed.groups)) {
+              for (const [k, v] of Object.entries(parsed.groups)) {
+                safeGroups[k] = v
+              }
+            }
+            return safeGroups
+          })(),
           items: Array.isArray(parsed.items)
             ? parsed.items.filter((row) => row && typeof row === 'object' && typeof row.id === 'string' && typeof row.fileName === 'string')
                 .map((row) => ({
@@ -269,7 +281,7 @@ export function createQuickPromptsStore(deps) {
    */
   async function resolveSafePromptPath(folderAbs, fileName) {
     const cleanName = basename(String(fileName || '').trim())
-    if (!cleanName || cleanName !== fileName || cleanName === '.' || cleanName === '..' || /[/\\\u0000-\u001f]/.test(cleanName)) {
+    if (!cleanName || cleanName !== fileName || cleanName === '.' || cleanName === '..' || /[/\\\u0000-\u001f\u007f]/.test(cleanName)) {
       throw new AssetsError('path-denied', 'prompt file name escapes category folder')
     }
     const candidate = resolve(folderAbs, cleanName)
@@ -495,7 +507,14 @@ export function createQuickPromptsStore(deps) {
       if (!String(asset.source || '').startsWith(GROUP_SOURCE_PREFIX)) continue
       const folder = resolveGroupFolder(asset)
       if (!folder) continue
-      const rawGroup = decodeURIComponent(String(asset.source).slice(GROUP_SOURCE_PREFIX.length))
+      const rawGroupEncoded = String(asset.source).slice(GROUP_SOURCE_PREFIX.length)
+      let rawGroup
+      try {
+        rawGroup = decodeURIComponent(rawGroupEncoded)
+      } catch (error) {
+        console.warn('[omnimux-assets:quick-prompts] skipping malformed group source:', asset.source, error instanceof Error ? error.message : String(error))
+        continue
+      }
       const groupName = sanitizeText(rawGroup || '通用', MAX_GROUP_LEN, { singleLine: true }) || '通用'
       if (!meta.groups[groupName]) {
         meta.groups[groupName] = {
@@ -519,7 +538,13 @@ export function createQuickPromptsStore(deps) {
         if (!SUPPORTED_EXTS.has(ext)) continue
         if (seenNames.has(dirent.name.toLowerCase())) continue
         if (nextItems.length >= MAX_ITEMS) break
-        const targetPath = await resolveSafePromptPath(folder.folderAbs, dirent.name)
+        let targetPath
+        try {
+          targetPath = await resolveSafePromptPath(folder.folderAbs, dirent.name)
+        } catch (error) {
+          console.warn('[omnimux-assets:quick-prompts] skipping unsafe manual prompt file:', dirent.name, error instanceof Error ? error.message : String(error))
+          continue
+        }
         let content
         try {
           content = await readFile(targetPath, 'utf8')
@@ -601,15 +626,20 @@ export function createQuickPromptsStore(deps) {
       const nextPath = await resolveSafePromptPath(targetFolder.folderAbs, fileName)
       await atomicWriteFile(nextPath, normalized.content, { mode: 0o600, fsync: false })
 
-      if (prevRecord && (prevRecord.group !== normalized.group || prevRecord.fileName !== fileName)) {
+      const sameCaseInsensitivePath = prevRecord
+        && prevRecord.group === normalized.group
+        && prevRecord.fileName.toLowerCase() === fileName.toLowerCase()
+      if (prevRecord && !sameCaseInsensitivePath && (prevRecord.group !== normalized.group || prevRecord.fileName !== fileName)) {
         const oldView = prevRecord.assetId ? library.getView(prevRecord.assetId) : null
         const oldFolder = resolveGroupFolder(oldView)
         if (oldFolder) {
           const oldPath = await resolveSafePromptPath(oldFolder.folderAbs, prevRecord.fileName)
-          try {
-            await unlink(oldPath)
-          } catch (error) {
-            if (error?.code !== 'ENOENT') throw error
+          if (oldPath.toLowerCase() !== nextPath.toLowerCase()) {
+            try {
+              await unlink(oldPath)
+            } catch (error) {
+              if (error?.code !== 'ENOENT') throw error
+            }
           }
         }
       }
@@ -833,7 +863,8 @@ export function createQuickPromptsStore(deps) {
           if (prev.group === incoming.group) used.delete(prev.fileName.toLowerCase())
           const fileName = sanitizePromptFileName(incoming.title, prev.id, used)
           trackUsed(incoming.group, fileName)
-          if (prev.group !== incoming.group || prev.fileName !== fileName) {
+          const sameCaseInsensitive = prev.group === incoming.group && prev.fileName.toLowerCase() === fileName.toLowerCase()
+          if (!sameCaseInsensitive && (prev.group !== incoming.group || prev.fileName !== fileName)) {
             const oldView = prev.assetId ? library.getView(prev.assetId) : null
             const oldFolder = resolveGroupFolder(oldView)
             if (oldFolder) {
@@ -882,26 +913,28 @@ export function createQuickPromptsStore(deps) {
         }
       }
 
+      const keepPathsLower = new Set()
+      for (const job of writeJobs) {
+        const resolvedJobPath = await resolveSafePromptPath(job.folderAbs, job.fileName)
+        keepPathsLower.add(resolvedJobPath.toLowerCase())
+      }
       if (mode === 'replace') {
-        const keepPaths = new Set()
-        for (const job of writeJobs) {
-          keepPaths.add(await resolveSafePromptPath(job.folderAbs, job.fileName))
-        }
         for (const prev of prevItems) {
           const oldView = prev.assetId ? library.getView(prev.assetId) : null
           const oldFolder = resolveGroupFolder(oldView)
           if (!oldFolder) continue
           const oldPath = await resolveSafePromptPath(oldFolder.folderAbs, prev.fileName)
-          if (!keepPaths.has(oldPath)) stalePaths.push(oldPath)
+          if (!keepPathsLower.has(oldPath.toLowerCase())) stalePaths.push(oldPath)
         }
       }
+      const uniqueStalePaths = [...new Set(stalePaths)].filter((p) => !keepPathsLower.has(p.toLowerCase()))
 
       await runWithConcurrency(writeJobs, IMPORT_CONCURRENCY, async (job) => {
         const targetPath = await resolveSafePromptPath(job.folderAbs, job.fileName)
         await atomicWriteFile(targetPath, job.content, { mode: 0o600, fsync: false })
       })
 
-      await runWithConcurrency([...new Set(stalePaths)], IMPORT_CONCURRENCY, async (oldPath) => {
+      await runWithConcurrency(uniqueStalePaths, IMPORT_CONCURRENCY, async (oldPath) => {
         try {
           await unlink(oldPath)
         } catch (error) {

@@ -3045,6 +3045,28 @@ describe('quick prompts HTTP routes', () => {
     assert.equal(imported.status, 200)
     assert.equal(imported.rawJson.imported, 1)
 
+    const deleteRefused = await dispatcher.dispatch(post('/omnimux/assets/quick-prompts', {
+      action: 'delete',
+      id: createdId,
+    }))
+    assert.equal(deleteRefused.status, 400)
+    assert.equal(deleteRefused.body.error, 'confirmation-required')
+
+    const replaceRefused = await dispatcher.dispatch(post('/omnimux/assets/quick-prompts', {
+      action: 'import',
+      mode: 'replace',
+      data: [{ id: 'http-rep-1', title: '覆盖校验', group: '文档', pinned: false, content: '拒绝无确认覆盖。' }],
+    }))
+    assert.equal(replaceRefused.status, 400)
+    assert.equal(replaceRefused.body.error, 'confirmation-required')
+
+    const deleteAllowed = await dispatcher.dispatch(post('/omnimux/assets/quick-prompts', {
+      action: 'delete',
+      id: createdId,
+      confirm: true,
+    }))
+    assert.equal(deleteAllowed.status, 200)
+
     const crossSite = await dispatcher.dispatch({
       method: 'POST',
       url: '/omnimux/assets/quick-prompts',

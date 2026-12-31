@@ -52,6 +52,7 @@ export function createQuickPromptsClientStore(deps = {}) {
   let snapshot = INITIAL_SNAPSHOT
   const listeners = new Set()
   let inFlightLoad = null
+  let pendingForceLoad = false
   let lastFetchAt = 0
   let globalListenersMounted = false
   let globalCleanup = null
@@ -86,13 +87,13 @@ export function createQuickPromptsClientStore(deps = {}) {
     globalListenersMounted = true
     const cleanups = []
     const onHubEvent = (event) => {
-      if (event?.type === 'omnimux:assets:changed') {
+      if (!event || !event.type || event.type === 'omnimux:assets:changed') {
         void load({ force: true })
       }
     }
     const hubEvents = window.__omnimuxHubEvents
     if (hubEvents && typeof hubEvents.subscribe === 'function') {
-      const unsub = hubEvents.subscribe(onHubEvent)
+      const unsub = hubEvents.subscribe('omnimux:assets:changed', onHubEvent)
       if (typeof unsub === 'function') cleanups.push(unsub)
     }
     const onWindowWake = () => {
@@ -114,7 +115,10 @@ export function createQuickPromptsClientStore(deps = {}) {
   }
 
   async function load({ force = false } = {}) {
-    if (inFlightLoad) return inFlightLoad
+    if (inFlightLoad) {
+      if (force) pendingForceLoad = true
+      return inFlightLoad
+    }
     if (snapshot.loaded && !force) return snapshot
     lastFetchAt = Date.now()
     if (!snapshot.loaded) update({ loading: true, error: '' })
@@ -134,6 +138,10 @@ export function createQuickPromptsClientStore(deps = {}) {
         return null
       } finally {
         inFlightLoad = null
+        if (pendingForceLoad) {
+          pendingForceLoad = false
+          void load({ force: true })
+        }
       }
     })()
     return inFlightLoad
@@ -164,7 +172,13 @@ export function createQuickPromptsClientStore(deps = {}) {
   }
 
   async function runMutation(promise) {
-    const res = await promise
+    let res
+    try {
+      res = await promise
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return { ok: false, error: message, body: null }
+    }
     if (!res?.ok) {
       const message = String(res?.body?.message || res?.body?.error || `HTTP ${String(res?.status || 500)}`)
       return { ok: false, error: message, body: res?.body }
@@ -199,6 +213,7 @@ export function createQuickPromptsClientStore(deps = {}) {
       listeners.clear()
       snapshot = INITIAL_SNAPSHOT
       inFlightLoad = null
+      pendingForceLoad = false
     },
   }
 }

@@ -699,7 +699,22 @@ export function QuickPromptsPopover({
               }
             }}
           >
-            {visibleRows.length === 0 ? (
+            {!state.loaded && state.loading ? (
+              <div className="omx-qp-empty" role="status">
+                {tr('quickPrompts.loading', '正在加载常用提示词…')}
+              </div>
+            ) : state.error && state.items.length === 0 ? (
+              <div className="omx-qp-error-state" role="alert">
+                <span>{`${tr('quickPrompts.loadFailed', '加载常用提示词失败')}：${state.error}`}</span>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  onClick={() => { void store.load({ force: true }) }}
+                >
+                  {tr('quickPrompts.retry', '重试')}
+                </Button>
+              </div>
+            ) : visibleRows.length === 0 ? (
               <div className="omx-qp-empty">
                 {searchQuery.trim()
                   ? tr('quickPrompts.emptySearch', '没有匹配的提示词')
@@ -752,7 +767,9 @@ export function QuickPromptsPopover({
                           title={item.pinned ? tr('quickPrompts.unpin', '取消置顶') : tr('quickPrompts.pin', '置顶优先显示')}
                           onClick={(e) => {
                             e.stopPropagation()
-                            void store.togglePin(item.id)
+                            void store.togglePin(item.id).then((res) => {
+                              if (!res.ok) showNotice(res.error || tr('quickPrompts.actionFailed', '操作失败'))
+                            })
                           }}
                         >
                           <StarIcon size={13} filled={item.pinned} />
@@ -768,7 +785,9 @@ export function QuickPromptsPopover({
                               title={tr('quickPrompts.moveUp', '上移')}
                               onClick={(e) => {
                                 e.stopPropagation()
-                                void store.move(item.id, 'up')
+                                void store.move(item.id, 'up').then((res) => {
+                                  if (!res.ok) showNotice(res.error || tr('quickPrompts.actionFailed', '操作失败'))
+                                })
                               }}
                             >
                               <ArrowUpIcon size={13} />
@@ -782,7 +801,9 @@ export function QuickPromptsPopover({
                               title={tr('quickPrompts.moveDown', '下移')}
                               onClick={(e) => {
                                 e.stopPropagation()
-                                void store.move(item.id, 'down')
+                                void store.move(item.id, 'down').then((res) => {
+                                  if (!res.ok) showNotice(res.error || tr('quickPrompts.actionFailed', '操作失败'))
+                                })
                               }}
                             >
                               <ArrowDownIcon size={13} />
@@ -839,7 +860,9 @@ export function QuickPromptsPopover({
                 data-omx-qp-float-toggle="true"
                 checked={!state.ui?.collapsed}
                 onChange={(e) => {
-                  void store.setUi({ collapsed: !e.target.checked })
+                  void store.setUi({ collapsed: !e.target.checked }).then((res) => {
+                    if (!res.ok) showNotice(res.error || tr('quickPrompts.actionFailed', '操作失败'))
+                  })
                 }}
               />
               <span>{tr('quickPrompts.showFloatRow', '输入框上方悬浮显示置顶项')}</span>

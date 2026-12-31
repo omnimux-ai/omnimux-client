@@ -30,7 +30,7 @@ export function upsertQuickPrompt(input) {
 export function deleteQuickPrompt(id) {
   return assetsRequest(ENDPOINT, {
     method: 'POST',
-    body: { action: 'delete', id },
+    body: { action: 'delete', id, confirm: true },
   })
 }
 
@@ -63,11 +63,13 @@ export function setQuickPromptsUi(patch) {
 }
 
 export function importQuickPrompts(data, mode = 'merge') {
+  const normalizedMode = mode === 'replace' ? 'replace' : 'merge'
   return assetsRequest(ENDPOINT, {
     method: 'POST',
     body: {
       action: 'import',
-      mode: mode === 'replace' ? 'replace' : 'merge',
+      mode: normalizedMode,
+      ...(normalizedMode === 'replace' ? { confirm: true } : {}),
       data,
     },
   })

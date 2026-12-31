@@ -293,12 +293,10 @@ export const QUICK_PROMPTS_CSS = `
   gap: 2px;
 }
 .omx-qp-row:hover .omx-qp-row-actions,
-.omx-qp-row[data-hovered="true"] .omx-qp-row-actions,
 .omx-qp-row[data-confirming="true"] .omx-qp-row-actions {
   display: inline-flex;
 }
 .omx-qp-row:hover .omx-qp-row-kbd,
-.omx-qp-row[data-hovered="true"] .omx-qp-row-kbd,
 .omx-qp-row[data-confirming="true"] .omx-qp-row-kbd {
   display: none;
 }
@@ -358,6 +356,16 @@ export const QUICK_PROMPTS_CSS = `
   text-align: center;
   font-size: 12px;
   color: var(--dsw-alias-label-secondary);
+}
+.omx-qp-error-state {
+  padding: 24px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--dsw-alias-state-error-primary);
 }
 .omx-qp-more-btn {
   width: 100%;

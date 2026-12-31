@@ -540,6 +540,10 @@ export const zh = {
   'quickPrompts.exported': '已导出 JSON',
   'quickPrompts.readFileFailed': '读取文件失败',
   'quickPrompts.importFailed': '导入失败',
+  'quickPrompts.loading': '正在加载常用提示词…',
+  'quickPrompts.loadFailed': '加载常用提示词失败',
+  'quickPrompts.retry': '重试',
+  'quickPrompts.actionFailed': '操作失败',
 }
 
 export const en = {
@@ -1084,6 +1088,10 @@ export const en = {
   'quickPrompts.exported': 'Exported JSON',
   'quickPrompts.readFileFailed': 'Failed to read file',
   'quickPrompts.importFailed': 'Failed to import JSON',
+  'quickPrompts.loading': 'Loading quick prompts…',
+  'quickPrompts.loadFailed': 'Failed to load quick prompts',
+  'quickPrompts.retry': 'Retry',
+  'quickPrompts.actionFailed': 'Action failed',
 }
 
 export const NS = 'omnimux-assets'

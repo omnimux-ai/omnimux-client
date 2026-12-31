@@ -184,3 +184,47 @@ test('sanitizes hostile titles and group names to prevent vault traversal', asyn
   assert.equal(existsSync(join(paths.dir, '../outside')), false)
   assert.ok(readdirSync(paths.dir).includes('quick-prompts.json'))
 })
+
+test('preserves files on merge rename+reuse and case-only renames, and survives hostile group/source inputs', async (t) => {
+  const { store, library } = createFixture(t)
+  await store.load()
+
+  // P1 #2: merge rename + reuse old filename in the same batch must keep the new item's file
+  const alpha = await store.upsertItem({ title: 'Alpha', group: 'G1', pinned: false, content: 'old alpha' })
+  const merged = await store.importData([
+    { id: alpha.item.id, title: 'Beta', group: 'G1', pinned: false, content: 'renamed beta' },
+    { id: 'qp-new-alpha', title: 'Alpha', group: 'G1', pinned: false, content: 'brand new alpha' },
+  ], { mode: 'merge' })
+  assert.equal(merged.imported, 1)
+  assert.equal(merged.updated, 1)
+  const afterMerge = await store.load()
+  assert.equal(afterMerge.items.some((x) => x.id === alpha.item.id && x.title === 'Beta'), true)
+  assert.equal(afterMerge.items.some((x) => x.id === 'qp-new-alpha' && x.content === 'brand new alpha'), true)
+
+  // P1 #3: case-only rename on case-insensitive FS (macOS APFS / Windows NTFS) must not unlink the newly written inode
+  const lower = await store.upsertItem({ title: 'api', group: 'CaseG', pinned: false, content: 'lower body' })
+  await store.upsertItem({ id: lower.item.id, title: 'API', group: 'CaseG', pinned: false, content: 'UPPER BODY' })
+  const afterCaseRename = await store.load()
+  const caseItem = afterCaseRename.items.find((x) => x.id === lower.item.id)
+  assert.ok(caseItem)
+  assert.equal(caseItem.content, 'UPPER BODY')
+
+  // P2 #8: __proto__ group name, NUL bytes in title/group, and malformed source URI
+  const protoRes = await store.upsertItem({ title: 'ProtoCheck', group: '__proto__', pinned: false, content: 'proto safe' })
+  const afterProto = await store.load()
+  assert.equal(afterProto.items.some((x) => x.id === protoRes.item.id && x.group === '__proto__'), true)
+
+  await assert.rejects(() => store.upsertItem({ title: 'bad\0title', group: 'G1', content: 'x' }))
+  await assert.rejects(() => store.upsertItem({ title: 'ok', group: 'bad\0group', content: 'x' }))
+
+  await library.createManagedFolderAsset({
+    name: '坏编码提示词',
+    type: 'knowledge',
+    description: 'bad percent source',
+    tags: ['quick-prompts'],
+    source: 'quick-prompts:group:%E0%A4%A',
+    folderName: 'bad-percent',
+  })
+  const afterBadSource = await store.load()
+  assert.equal(afterBadSource.items.some((x) => x.id === 'qp-new-alpha'), true)
+})

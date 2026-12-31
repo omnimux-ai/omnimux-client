@@ -81,7 +81,7 @@ function makeLazyQuickPromptsComponent(exportName) {
       loadQuickPromptsChunk()
         .then((loaded) => { if (!cancelled) setMod(loaded) })
         .catch((error) => {
-          console.debug?.('[omnimux-assets:quick-prompts] lazy chunk load failed:', error instanceof Error ? error.message : String(error))
+          console.warn?.('[omnimux-assets:quick-prompts] lazy chunk load failed:', error instanceof Error ? error.message : String(error))
         })
       return () => { cancelled = true }
     }, [mod])

@@ -268,15 +268,20 @@ test('Quick Prompts end-to-end client flow against real store and dispatcher', a
   const exportedBlobs = []
   const downloadedNames = []
   const revokedUrls = []
-  const hubListeners = new Set()
+  const hubListeners = new Map()
 
+  // Strict 2-arg contract matching `plugins/omnimux/src/client/events-client.js`
   win.__omnimuxHubEvents = {
-    subscribe(fn) {
-      hubListeners.add(fn)
-      return () => hubListeners.delete(fn)
+    subscribe(type, cb) {
+      if (typeof cb !== 'function') throw new TypeError('event subscriber must be a function')
+      if (!hubListeners.has(type)) hubListeners.set(type, new Set())
+      hubListeners.get(type).add(cb)
+      return () => hubListeners.get(type)?.delete(cb)
     },
     emit(evt) {
-      for (const fn of hubListeners) fn(evt)
+      const listeners = hubListeners.get(evt?.type)
+      if (!listeners) return
+      for (const cb of listeners) cb(evt)
     },
   }
 
@@ -592,6 +597,16 @@ test('Quick Prompts end-to-end client flow against real store and dispatcher', a
     }, { label: 'external sync' })
     const previews = [...getPop().querySelectorAll('.omx-qp-row-preview')].map((el) => el.textContent.trim())
     assert.deepEqual(previews, ['资产库外部更新正文'])
+
+    // 7. Mutation network rejection is caught cleanly and surfaced via notice (no unhandled rejection)
+    const realFetch = globalThis.fetch
+    globalThis.fetch = async () => { throw new Error('offline-test') }
+    await act(async () => {
+      getPop().querySelector('[data-omx-qp-float-toggle="true"]').click()
+    })
+    await waitForActCondition(act, () => getPop().textContent.includes('offline-test'), { label: 'mutation failure notice' })
+    assert.match(getPop().textContent, /offline-test/)
+    globalThis.fetch = realFetch
   } finally {
     await act(async () => {
       rootHandle.unmount()
@@ -603,5 +618,63 @@ test('Quick Prompts end-to-end client flow against real store and dispatcher', a
     win.HTMLAnchorElement.prototype.click = originalAnchorClick
     dom.window.close()
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('QuickPromptsPopover renders recoverable error alert and retries on load failure', async () => {
+  const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', {
+    url: 'http://127.0.0.1/',
+    pretendToBeVisual: true,
+  })
+  const win = installDomGlobals(dom)
+  const originalFetch = globalThis.fetch
+  let failLoad = true
+  globalThis.fetch = async () => {
+    if (failLoad) throw new Error('network-down')
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        version: 1,
+        rev: 1,
+        ui: { collapsed: false },
+        items: [{ id: 'qp-r1', title: '恢复后条目', group: '通用', pinned: true, content: '已恢复内容' }],
+      }),
+    }
+  }
+  const React = pluginRequire('react')
+  const { act } = React
+  const { createRoot } = pluginRequire('react-dom/client')
+  const mod = await bundleEntry(`
+    export { QuickPromptsTrigger } from './quick-prompts/QuickPromptsTrigger.jsx'
+    export { resetGlobalQuickPromptsStore } from './quick-prompts/store.js'
+    export { zh } from './locales.js'
+  `)
+  const t = (key) => (Object.prototype.hasOwnProperty.call(mod.zh, key) ? mod.zh[key] : key)
+  const rootHandle = createRoot(win.document.getElementById('root'))
+  const getPop = () => win.document.querySelector('[data-omx-qp-popover="true"]')
+  try {
+    await act(async () => {
+      rootHandle.render(React.createElement(mod.QuickPromptsTrigger, { sessionId: 's-err', t }))
+    })
+    await act(async () => {
+      win.document.querySelector('[data-omx-qp-trigger="true"]').click()
+    })
+    await waitForActCondition(act, () => Boolean(getPop()?.querySelector('[role="alert"]')), { label: 'error alert' })
+    assert.match(getPop().querySelector('[role="alert"]').textContent, /network-down/)
+    failLoad = false
+    await act(async () => {
+      const retryBtn = [...getPop().querySelectorAll('button')].find((b) => b.textContent.trim() === '重试')
+      retryBtn.click()
+    })
+    await waitForActCondition(act, () => getPop()?.textContent.includes('恢复后条目'), { label: 'recovered row' })
+    assert.equal(getPop().querySelector('[role="alert"]'), null)
+  } finally {
+    await act(async () => {
+      rootHandle.unmount()
+    })
+    mod.resetGlobalQuickPromptsStore()
+    globalThis.fetch = originalFetch
+    dom.window.close()
   }
 })

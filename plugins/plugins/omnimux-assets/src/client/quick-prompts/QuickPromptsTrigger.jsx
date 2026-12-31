@@ -63,7 +63,7 @@ export function QuickPromptsTrigger(props) {
       if (!btn || !btn.isConnected) return
       if (typeof btn.getClientRects === 'function' && btn.getClientRects().length === 0) return
       event.preventDefault()
-      event.stopPropagation()
+      event.stopImmediatePropagation()
       handleToggle()
     }
     document.addEventListener('keydown', onKeyDown, true)
