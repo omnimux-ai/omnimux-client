@@ -244,10 +244,23 @@ describe('growth review receipts across windows', () => {
 
       const fallbackPending = mailbox.sendRpc({ requestId: 'canvas-fb', sessionId: 's1', tabId: 'omnimux-workflow:canvas' })
       mailbox.handleRpcAck({ requestId: 'canvas-fb', tabId: canvasRequest.tabId, ok: true, applied: false, code: 'window-hidden', background: true })
+      mailbox.handleRpcAck({ requestId: 'canvas-fb', tabId: canvasRequest.tabId, ok: true, applied: false, code: 'panel-collapsed', background: true })
       const fallback = await fallbackPending
       assert.equal(fallback.applied, false)
-      assert.equal(fallback.code, 'window-hidden')
+      assert.equal(fallback.code, 'panel-collapsed')
       assert.equal('background' in fallback, false)
+
+      // Foreground failure must not be overwritten by a sibling background-session ack.
+      const failurePending = mailbox.sendRpc({ requestId: 'canvas-fail', sessionId: 's1', tabId: 'omnimux-workflow:canvas' })
+      mailbox.handleRpcAck({ requestId: 'canvas-fail', tabId: canvasRequest.tabId, ok: true, applied: false, code: 'open-failed' })
+      mailbox.handleRpcAck({ requestId: 'canvas-fail', tabId: canvasRequest.tabId, ok: true, applied: false, code: 'background-session' })
+      const failure = await failurePending
+      assert.equal(failure.code, 'open-failed')
+
+      // auto: true RPC must settle immediately without waiting for other windows.
+      const autoPending = mailbox.sendRpc({ requestId: 'canvas-auto', sessionId: 's1', tabId: 'omnimux-workflow:canvas', auto: true })
+      mailbox.handleRpcAck({ requestId: 'canvas-auto', tabId: canvasRequest.tabId, ok: true, applied: false, code: 'panel-collapsed' })
+      assert.equal((await autoPending).code, 'panel-collapsed')
     } finally {
       w1.dispose()
       w2.dispose()

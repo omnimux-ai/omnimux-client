@@ -164,11 +164,16 @@ export function createWorkbenchMailbox(options = {}) {
     if (pending.review || pending.preferForeground) {
       const { background, ...receipt } = ackBody
       if (background === true || receipt.code === 'queued' || receipt.code === 'no-workbench') {
-        if (!pending.fallback || receipt.applied) pending.fallback = receipt
+        const shouldReplace = !pending.fallback
+          || receipt.applied
+          || (pending.fallback.code === 'window-hidden' && receipt.code === 'panel-collapsed')
+        if (shouldReplace) pending.fallback = receipt
         return { ok: true }
       }
       if (!receipt.ok || !receipt.applied || !['opened', 'already-active'].includes(receipt.code)) {
-        pending.foregroundFailure = receipt
+        if (!pending.foregroundFailure || receipt.code !== 'background-session') {
+          pending.foregroundFailure = receipt
+        }
         return { ok: true }
       }
     }
@@ -186,11 +191,12 @@ export function createWorkbenchMailbox(options = {}) {
     const requestId = rpcPayload.requestId
     const { preferForeground: preferForegroundFlag, ...wirePayload } = rpcPayload
     const multiWindow = (hubEvents?.getAllWindows?.()?.length ?? 0) > 1
+    const isAuto = rpcPayload.auto === true
     return new Promise((resolve) => {
       const pending = {
         resolve,
         review: isSocialAnalyticsView(rpcPayload.tabId, rpcPayload.view),
-        preferForeground: Boolean(preferForegroundFlag || multiWindow),
+        preferForeground: !isAuto && Boolean(preferForegroundFlag || multiWindow),
       }
       pending.timer = setTimeout(() => {
         pendingRpcs.delete(requestId)

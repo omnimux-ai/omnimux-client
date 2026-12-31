@@ -213,7 +213,7 @@ export function mountWorkbenchTools(ctx, deps) {
       const hasFilterChange = Boolean(view?.filterType && view.filterType !== matchedContext?.view?.filterType)
 
       // The workbench heartbeat can lag behind a manual switch inside Social Ops.
-      if (surface && surface.tabId === tabId && !socialAnalytics && !isWorkspaceSwitch && !hasHighlights && !hasFilterChange) {
+      if (viewportFresh && surface?.panelOpen === true && surface.tabId === tabId && !socialAnalytics && !isWorkspaceSwitch && !hasHighlights && !hasFilterChange) {
         return { ok: true, applied: true, code: 'already-active' }
       }
 
@@ -249,7 +249,7 @@ export function mountWorkbenchTools(ctx, deps) {
         previousTabId: surface?.tabId,
         undoToken: newUndoToken,
         sessionId,
-        ...(hasLiveOpenPanel && surface?.panelOpen === false ? { preferForeground: true } : {}),
+        ...(hasLiveOpenPanel && surface?.panelOpen === false && !expandedEmptySidebar ? { preferForeground: true } : {}),
       }
 
       const ack = await mailbox.sendRpc(rpcPayload)
@@ -260,7 +260,7 @@ export function mountWorkbenchTools(ctx, deps) {
         }
       }
 
-      if (ack?.ok && ack?.applied === false && !ack.message) {
+      if (ack?.ok && ack?.applied === false) {
         if (ack.code === 'panel-collapsed') {
           return {
             ...ack,

@@ -478,6 +478,16 @@ it('checks other live windows, stale viewports, and expanded empty sidebars befo
   }, scope)
   assert.equal(inspRes.applied, true)
   assert.equal(inspRes.code, 'opened')
+  assert.equal('preferForeground' in opened[0], false)
+
+  // Requesting the same tabId carried by a hidden/collapsed sibling must NOT short-circuit as already-active.
+  const sameTabRes = await openTool.execute({
+    tabId: 'omnimux-assets:library',
+    reason: '在可见窗口中切换到素材库',
+  }, scope)
+  assert.equal(sameTabRes.applied, true)
+  assert.equal(sameTabRes.code, 'opened')
+  assert.equal(opened.length, 2)
 
   const canvasRes = await openTool.execute({
     tabId: 'omnimux-workflow:canvas',
@@ -487,7 +497,7 @@ it('checks other live windows, stale viewports, and expanded empty sidebars befo
   }, scope)
   assert.equal(canvasRes.applied, true)
   assert.equal(canvasRes.code, 'opened')
-  assert.equal(opened.length, 2)
+  assert.equal(opened.length, 3)
 
   // Closing the only open window restores the collapsed-panel refusal with actionable message.
   visibleWindow.dispose()
@@ -504,15 +514,20 @@ it('checks other live windows, stale viewports, and expanded empty sidebars befo
   assert.match(collapsed.message, /创作画布/)
   assert.match(collapsed.message, /展开右侧栏|手动打开/)
 
-  // Expanded empty rightbar (reason: no-workbench) must not be blocked as collapsed.
-  mailbox.updateViewport({
+  // Expanded empty rightbar (reason: no-workbench) registered on live window must not be blocked as collapsed.
+  const emptyWin = bus.attachWindow({ send: () => true, isAuthenticated: () => true })
+  const emptyEnvelope = {
     schemaVersion: 1,
     ok: true,
     capturedAt: Date.now(),
     reason: 'no-workbench',
     sessionId: 'empty-sidebar-session',
     surface: { tabId: null, panelOpen: false },
-  })
+  }
+  assert.equal(await bus.updateWindowViewport({ headers: { 'x-omnimux-window-proof': emptyWin.proof } }, emptyEnvelope, sid => sid === 'empty-sidebar-session'), true)
+  mailbox.updateViewport(emptyEnvelope)
+  assert.equal(mailbox.hasOpenPanel('empty-sidebar-session'), true)
+  emptyWin.dispose()
   const emptyRes = await openTool.execute({
     tabId: 'omnimux-inspiration:library',
     reason: '在已展开但无标签的右栏打开灵感社区',
@@ -520,13 +535,13 @@ it('checks other live windows, stale viewports, and expanded empty sidebars befo
   assert.equal(emptyRes.applied, true)
   assert.equal(emptyRes.code, 'opened')
 
-  // Stale panelOpen=false viewport must not short-circuit on Host before asking live clients.
+  // Stale panelOpen=false viewport carrying the SAME tabId must not short-circuit as already-active or collapsed.
   mailbox.updateViewport({
     schemaVersion: 1,
     ok: true,
     capturedAt: Date.now() - 4000,
     sessionId: 'stale-session',
-    surface: { tabId: 'omnimux-assets:library', panelOpen: false },
+    surface: { tabId: 'omnimux-workflow:canvas', panelOpen: false },
   })
   const staleRes = await openTool.execute({
     tabId: 'omnimux-workflow:canvas',
@@ -536,12 +551,19 @@ it('checks other live windows, stale viewports, and expanded empty sidebars befo
   assert.equal(staleRes.code, 'opened')
 })
 
-it('enriches client-reported panel-collapsed and window-hidden acks with retryable=false and message', async () => {
+it('enriches client-reported panel-collapsed and window-hidden acks with retryable=false and message (including socialAnalytics)', async () => {
   const { tools, ctx } = captureTools()
   const bus = createHubEventBus()
   const mailbox = createWorkbenchMailbox({ hubEvents: bus })
   let replyCode = 'panel-collapsed'
-  mailbox.sendRpc = async (payload) => ({ ok: true, applied: false, code: replyCode, requestId: payload.requestId })
+  let replyMessage = undefined
+  mailbox.sendRpc = async (payload) => ({
+    ok: true,
+    applied: false,
+    code: replyCode,
+    requestId: payload.requestId,
+    ...(replyMessage ? { message: replyMessage } : {}),
+  })
   mountWorkbenchTools(ctx, { mailbox })
   const openTool = tools.get('workbench_open_tab')
 
@@ -562,4 +584,15 @@ it('enriches client-reported panel-collapsed and window-hidden acks with retryab
   assert.equal(hidden.retryable, false)
   assert.match(hidden.message, /创作画布/)
   assert.match(hidden.message, /后台隐藏/)
+
+  replyCode = 'panel-collapsed'
+  replyMessage = '未能确认已打开增长复盘。请确认社媒运营已启用，并尝试从社媒运营手动打开。'
+  const socialCollapsed = await openTool.execute({
+    tabId: 'omnimux-social:workbench',
+    view: { pageId: 'analytics' },
+    reason: '打开增长复盘',
+  })
+  assert.equal(socialCollapsed.code, 'panel-collapsed')
+  assert.equal(socialCollapsed.retryable, false)
+  assert.match(socialCollapsed.message, /展开右侧栏|手动打开/)
 })
