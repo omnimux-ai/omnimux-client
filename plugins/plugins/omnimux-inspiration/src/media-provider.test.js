@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
@@ -316,5 +316,152 @@ describe('omnimux-inspiration inspiration-media provider and managed media resol
     assert.equal(brokenResolved.ok, false)
     assert.equal(brokenResolved.reason, 'path-denied')
     assert.equal(brokenResolved.message.includes(home), false)
+  })
+
+  it('returns not-managed for outside paths and fails closed for inside paths, virtual refs, and symlink loops when mediaDir is unconfigured, non-directory, or unreadable', async () => {
+    const { home, paths, store, rivalStore } = makeWorkspace()
+    const videoPath = join(paths.videosDir, 'video_unavail.mp4')
+    writeFileSync(videoPath, Buffer.concat([
+      Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00]),
+      Buffer.from('inspiration-unavail-check'),
+    ]))
+    store.add({
+      id: 'insp_unavail',
+      title: 'Unavailable Root Check',
+      type: 'video',
+      local_paths: { video: videoPath },
+    })
+    const outsideFile = join(home, 'external-outside.mp4')
+    writeFileSync(outsideFile, Buffer.from('external'))
+
+    // Root path itself must fail closed with path-denied (not not-managed).
+    const normalSelf = resolveInspirationManagedMedia({ store, paths, rivalStore, rivalPaths: {} }, paths.mediaDir)
+    assert.equal(normalSelf.ok, false)
+    assert.equal(normalSelf.reason, 'path-denied')
+    assert.equal(normalSelf.message, 'inspiration media path must point to a file')
+    const missingRoot = join(home, 'missing-insp-root')
+    const missingSelf = resolveInspirationManagedMedia({ store, paths: { mediaDir: missingRoot }, rivalStore, rivalPaths: {} }, missingRoot)
+    assert.equal(missingSelf.ok, false)
+    assert.equal(missingSelf.reason, 'path-denied')
+    assert.equal(missingSelf.message, 'inspiration media path must point to a file')
+    const symSelfRoot = join(home, 'sym-self-root')
+    symlinkSync(paths.mediaDir, symSelfRoot)
+    const symSelf = resolveInspirationManagedMedia({ store, paths: { mediaDir: symSelfRoot }, rivalStore, rivalPaths: {} }, symSelfRoot)
+    assert.equal(symSelf.ok, false)
+    assert.equal(symSelf.reason, 'path-denied')
+    assert.equal(symSelf.message, 'symlinked inspiration media root is not allowed')
+
+    // Unconfigured mediaDir (both paths and rivalPaths empty): outside returns not-managed; @inspiration ref fails closed.
+    const unconfiguredRaw = resolveInspirationManagedMedia({ store, paths: {}, rivalStore, rivalPaths: {} }, outsideFile)
+    assert.equal(unconfiguredRaw.ok, false)
+    assert.equal(unconfiguredRaw.reason, 'not-managed')
+    assert.equal(unconfiguredRaw.message.includes(home), false)
+
+    const unconfiguredRef = resolveInspirationManagedMedia({ store, paths: {}, rivalStore, rivalPaths: {} }, '@inspiration/insp_unavail')
+    assert.equal(unconfiguredRef.ok, false)
+    assert.equal(unconfiguredRef.reason, 'path-denied')
+
+    // Non-directory ancestor (ENOTDIR): outside returns not-managed; inside/self raw path, ref, and provider stat/open fail closed.
+    const fileAncestor = join(home, 'file-parent')
+    writeFileSync(fileAncestor, 'not-a-directory')
+    const notDirRoot = join(fileAncestor, 'media')
+
+    const notDirOutside = resolveInspirationManagedMedia({ store, paths: { mediaDir: notDirRoot }, rivalStore, rivalPaths: {} }, outsideFile)
+    assert.equal(notDirOutside.ok, false)
+    assert.equal(notDirOutside.reason, 'not-managed')
+    assert.equal(notDirOutside.message.includes(home), false)
+
+    const notDirInside = resolveInspirationManagedMedia({ store, paths: { mediaDir: notDirRoot }, rivalStore, rivalPaths: {} }, join(notDirRoot, 'item.mp4'))
+    assert.equal(notDirInside.ok, false)
+    assert.equal(notDirInside.reason, 'path-denied')
+    assert.equal(notDirInside.message, 'inspiration media directory unavailable')
+    assert.equal(notDirInside.message.includes(home), false)
+
+    const notDirSelf = resolveInspirationManagedMedia({ store, paths: { mediaDir: notDirRoot }, rivalStore, rivalPaths: {} }, notDirRoot)
+    assert.equal(notDirSelf.ok, false)
+    assert.equal(notDirSelf.reason, 'path-denied')
+    assert.equal(notDirSelf.message, 'inspiration media directory unavailable')
+
+    const notDirRef = resolveInspirationManagedMedia({ store, paths: { mediaDir: notDirRoot }, rivalStore, rivalPaths: {} }, '@inspiration/insp_unavail')
+    assert.equal(notDirRef.ok, false)
+    assert.equal(notDirRef.reason, 'path-denied')
+
+    const handle = { v: 1, scope: 'inspiration-media', inspirationId: 'insp_unavail', mediaKey: 'video' }
+    const notDirProvider = createInspirationMediaProvider({ store, paths: { mediaDir: notDirRoot }, rivalStore, rivalPaths: {} })
+    assert.equal((await notDirProvider.stat(handle)).status, 'access_denied')
+    await assert.rejects(() => notDirProvider.open(handle), (err) => err.code === 'access-denied')
+
+    // Regular file as root itself: outside returns not-managed; inside/self fails closed.
+    const fileRoot = join(home, 'media-as-file')
+    writeFileSync(fileRoot, 'file-not-dir')
+
+    const fileRootOutside = resolveInspirationManagedMedia({ store, paths: { mediaDir: fileRoot }, rivalStore, rivalPaths: {} }, outsideFile)
+    assert.equal(fileRootOutside.ok, false)
+    assert.equal(fileRootOutside.reason, 'not-managed')
+    assert.equal(fileRootOutside.message.includes(home), false)
+
+    const fileRootInside = resolveInspirationManagedMedia({ store, paths: { mediaDir: fileRoot }, rivalStore, rivalPaths: {} }, join(fileRoot, 'item.mp4'))
+    assert.equal(fileRootInside.ok, false)
+    assert.equal(fileRootInside.reason, 'path-denied')
+    assert.equal(fileRootInside.message, 'inspiration media directory unavailable')
+    assert.equal(fileRootInside.message.includes(home), false)
+
+    const fileRootSelf = resolveInspirationManagedMedia({ store, paths: { mediaDir: fileRoot }, rivalStore, rivalPaths: {} }, fileRoot)
+    assert.equal(fileRootSelf.ok, false)
+    assert.equal(fileRootSelf.reason, 'path-denied')
+    assert.equal(fileRootSelf.message, 'inspiration media directory unavailable')
+
+    // Permission-denied parent (EACCES): outside returns not-managed; inside/self and provider stat/open fail closed.
+    const lockedParent = join(home, 'locked-parent')
+    const lockedRoot = join(lockedParent, 'media')
+    mkdirSync(lockedRoot, { recursive: true })
+    const isPosixNonRoot = process.platform !== 'win32' && process.getuid?.() !== 0
+    if (isPosixNonRoot) {
+      chmodSync(lockedParent, 0o000)
+      try {
+        const lockedOutside = resolveInspirationManagedMedia({ store, paths: { mediaDir: lockedRoot }, rivalStore, rivalPaths: {} }, outsideFile)
+        assert.equal(lockedOutside.ok, false)
+        assert.equal(lockedOutside.reason, 'not-managed')
+        assert.equal(lockedOutside.message.includes(home), false)
+
+        const lockedInside = resolveInspirationManagedMedia({ store, paths: { mediaDir: lockedRoot }, rivalStore, rivalPaths: {} }, join(lockedRoot, 'item.mp4'))
+        assert.equal(lockedInside.ok, false)
+        assert.equal(lockedInside.reason, 'path-denied')
+        assert.equal(lockedInside.message, 'inspiration media directory unavailable')
+        assert.equal(lockedInside.message.includes(home), false)
+
+        const lockedSelf = resolveInspirationManagedMedia({ store, paths: { mediaDir: lockedRoot }, rivalStore, rivalPaths: {} }, lockedRoot)
+        assert.equal(lockedSelf.ok, false)
+        assert.equal(lockedSelf.reason, 'path-denied')
+        assert.equal(lockedSelf.message, 'inspiration media directory unavailable')
+
+        const lockedProvider = createInspirationMediaProvider({ store, paths: { mediaDir: lockedRoot }, rivalStore, rivalPaths: {} })
+        assert.equal((await lockedProvider.stat(handle)).status, 'access_denied')
+        await assert.rejects(() => lockedProvider.open(handle), (err) => err.code === 'access-denied')
+      } finally {
+        chmodSync(lockedParent, 0o700)
+      }
+    }
+
+    // Symlink loop (ELOOP) and non-OS symlink pointing to a regular file must still fail closed.
+    const loopA = join(home, 'loop-a')
+    const loopB = join(home, 'loop-b')
+    symlinkSync(loopB, loopA)
+    symlinkSync(loopA, loopB)
+    const loopResolved = resolveInspirationManagedMedia({ store, paths: { mediaDir: loopA }, rivalStore, rivalPaths: {} }, outsideFile)
+    assert.equal(loopResolved.ok, false)
+    assert.equal(loopResolved.reason, 'path-denied')
+    assert.equal(loopResolved.message.includes(home), false)
+
+    const loopProvider = createInspirationMediaProvider({ store, paths: { mediaDir: loopA }, rivalStore, rivalPaths: {} })
+    assert.equal((await loopProvider.stat(handle)).status, 'access_denied')
+    await assert.rejects(() => loopProvider.open(handle), (err) => err.code === 'access-denied')
+
+    const symToFile = join(home, 'sym-to-file')
+    symlinkSync(fileAncestor, symToFile)
+    const symToFileResolved = resolveInspirationManagedMedia({ store, paths: { mediaDir: join(symToFile, 'media') }, rivalStore, rivalPaths: {} }, outsideFile)
+    assert.equal(symToFileResolved.ok, false)
+    assert.equal(symToFileResolved.reason, 'path-denied')
+    assert.equal(symToFileResolved.message.includes(home), false)
   })
 })
