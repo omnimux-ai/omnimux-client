@@ -9,14 +9,16 @@ export const RECONNECT_DELAY_MS = 3000
 // Leave time to post the receipt before the Host mailbox's two-second timeout.
 const SOCIAL_VIEW_TIMEOUT_MS = 1500
 
+function readSocialAnalyticsView(wb, sessionId) {
+  if (globalThis.document?.visibilityState === 'hidden') return false
+  const context = wb.getUiContext?.()
+  if (sessionId && context?.sessionId !== sessionId) return context?.sessionId ? false : undefined
+  if (context?.surface?.panelOpen && isSocialAnalyticsView(context.surface.tabId, context.view)) return true
+  return undefined
+}
+
 function confirmSocialAnalyticsView(wb, sessionId, deadline, signal) {
-  const readConfirmation = () => {
-    if (globalThis.document?.visibilityState === 'hidden') return false
-    const context = wb.getUiContext?.()
-    if (sessionId && context?.sessionId !== sessionId) return context?.sessionId ? false : undefined
-    if (context?.surface?.panelOpen && isSocialAnalyticsView(context.surface.tabId, context.view)) return true
-    return undefined
-  }
+  const readConfirmation = () => readSocialAnalyticsView(wb, sessionId)
   if (signal.aborted || Date.now() >= deadline) return false
   const initial = readConfirmation()
   if (initial !== undefined) return initial
@@ -65,6 +67,7 @@ export function createEventsClient(options = {}) {
   let detachSocketListeners = null
   let running = false
   let generation = 0
+  let reviewConnection = new AbortController()
   let watchdogTimer = null
   let heartbeatTimer = null
   let reconnectTimer = null
@@ -122,6 +125,10 @@ export function createEventsClient(options = {}) {
     const { requestId, tabId, path, view, meta, highlightIds, sessionId: rawSessionId, auto } = payload
     const wb = getWorkbench()
     const socialAnalytics = isSocialAnalyticsView(tabId, view)
+    const reviewSignal = reviewConnection.signal
+    const now = Date.now()
+    const deadline = Math.min(now + SOCIAL_VIEW_TIMEOUT_MS, payload.expiresAt ?? Infinity)
+    if (socialAnalytics && now >= deadline) return
     const navigationMeta = socialAnalytics ? { ...meta, socialPageRequestId: requestId } : meta
     let applied = false
     let code = 'no-workbench'
@@ -140,12 +147,11 @@ export function createEventsClient(options = {}) {
     const reviewSession = targetSessionId ?? activeSessionId
     const panelCollapsed = () => wb?.getUiContext?.()?.surface?.panelOpen === false
     const collapsedReview = socialAnalytics && !isBackgroundSession && panelCollapsed()
-    const deadline = Date.now() + SOCIAL_VIEW_TIMEOUT_MS
     const isReviewForeground = () => !isBackgroundSession && globalThis.document?.visibilityState !== 'hidden'
       && readSession() === reviewSession && !panelCollapsed()
     const reviewOptions = socialAnalytics ? {
-      timeoutMs: SOCIAL_VIEW_TIMEOUT_MS,
-      shouldContinue: () => generation === requestGeneration && Date.now() < deadline
+      timeoutMs: deadline - now,
+      shouldContinue: () => !reviewSignal.aborted && Date.now() < deadline
         && (isBackgroundSession
           ? globalThis.document?.visibilityState !== 'hidden' && readSession() === activeSessionId
           : isReviewForeground()),
@@ -172,6 +178,9 @@ export function createEventsClient(options = {}) {
             }))
             code = applied ? 'queued' : 'open-failed'
           }
+        } else if (socialAnalytics && !highlightIds?.length && readSocialAnalyticsView(wb, reviewSession)) {
+          applied = true
+          code = 'already-active'
         } else if (auto === true && tabId === 'omnimux-clip:studio' && isCanvasClipActive(wb.getUiContext?.())) {
           // The Portal can open between the last viewport heartbeat and this RPC.
           code = 'canvas-clip-active'
@@ -191,15 +200,9 @@ export function createEventsClient(options = {}) {
             preserveLayout: true,
           }))
           code = applied ? 'opened' : 'open-failed'
-          if (applied && socialAnalytics && generation === requestGeneration) {
-            const controller = new AbortController()
-            requests.add(controller)
-            try {
-              applied = await confirmSocialAnalyticsView(wb, targetSessionId ?? activeSessionId, deadline, controller.signal)
-              if (!applied) code = 'view-not-confirmed'
-            } finally {
-              requests.delete(controller)
-            }
+          if (applied && socialAnalytics) {
+            applied = await confirmSocialAnalyticsView(wb, reviewSession, deadline, reviewSignal)
+            if (!applied) code = 'view-not-confirmed'
           }
         }
       } catch (error) {
@@ -208,9 +211,9 @@ export function createEventsClient(options = {}) {
         code = 'error'
       }
     }
-    if (!fetchImpl || !requestId || generation !== requestGeneration) return
+    if (!fetchImpl || !requestId || generation !== requestGeneration || (socialAnalytics && reviewSignal.aborted)) return
     const background = socialAnalytics && !isReviewForeground()
-    if (background && code === 'opened') {
+    if (background && (code === 'opened' || code === 'already-active')) {
       applied = false
       code = 'view-not-confirmed'
     }
@@ -348,9 +351,15 @@ export function createEventsClient(options = {}) {
     }, RECONNECT_DELAY_MS)
   }
 
+  function cancelReviewNavigation() {
+    reviewConnection.abort()
+    reviewConnection = new AbortController()
+  }
+
   function releaseSocket(current) {
     if (socket !== current) return
     socket = null
+    cancelReviewNavigation()
     healthy = false
     windowIdentity = null
     cancelViewportRequests()
@@ -429,6 +438,7 @@ export function createEventsClient(options = {}) {
     clearTimeout(reconnectTimer)
     watchdogTimer = heartbeatTimer = reconnectTimer = null
     if (socket) releaseSocket(socket)
+    else cancelReviewNavigation()
     cancelViewportRequests()
     windowIdentity = null
     for (const controller of requests) controller.abort()

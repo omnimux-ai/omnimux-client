@@ -169,11 +169,14 @@ describe('growth review receipts across windows', () => {
     const deliveries = []
     const receipts = []
     let showReview
+    let pageId = 'publish'
     for (const sessionId of ['other', 'foreground']) {
       const wb = {
         getCurrentSessionId: () => sessionId,
-        open: () => sessionId === 'other' ? true : new Promise(resolve => { showReview = () => resolve(true) }),
-        getUiContext: () => ({ sessionId, surface: { tabId, panelOpen: true }, view: request.view }),
+        open: () => sessionId === 'other' ? true : new Promise(resolve => {
+          showReview = () => { pageId = 'analytics'; resolve(true) }
+        }),
+        getUiContext: () => ({ sessionId, surface: { tabId, panelOpen: true }, view: { pageId } }),
       }
       const client = createEventsClient({
         getWorkbench: () => wb,

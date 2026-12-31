@@ -22,6 +22,10 @@ function verifyImageInput({ raw, input, label, errors }) {
       || (raw.max != null && raw.max !== max)) {
     errors.push(`[IMAGE_SLOT_LIMITS] ${label} 的图片槽 ${raw.slot} 未保留网关必填和数量限制，min=${input.min}，max=${max}`);
   }
+  if ((raw.maxSizeMb != null && raw.maxSizeMb !== input.maxSizeMb)
+      || ((raw.maxSizeMb != null || raw.maxSizeExclusive != null) && Boolean(raw.maxSizeExclusive) !== Boolean(input.maxSizeExclusive))) {
+    errors.push(`[IMAGE_SIZE_MISMATCH] ${label} 的图片槽 ${raw.slot} 未保留网关声明的文件大小上限或边界`);
+  }
   const declaredMimes = new Set(array(raw.allowedMimes).map(toMime).filter(Boolean));
   if (declaredMimes.size > 0) {
     const projectedMimes = new Set(array(input.allowedMimes).map(toMime).filter(Boolean));

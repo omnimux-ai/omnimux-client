@@ -229,7 +229,7 @@ export function mountWorkbenchTools(ctx, deps) {
       const ack = await mailbox.sendRpc(rpcPayload)
 
       if (ack?.ok && ack?.applied) {
-        if (!undoToken) {
+        if (!undoToken && !(socialAnalytics && ack.code === 'already-active')) {
           sessionSwitchCounts.set(sessionId, switchCount + 1)
         }
       }

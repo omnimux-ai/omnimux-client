@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createEventsClient, installHubEventsGlobal } from './events-client.js'
+import { createWorkbenchMailbox } from '../workbench/mailbox.js'
+import { createHubEventBus } from '../events/hub-event-bus.js'
 
 describe('EventsClient', () => {
   it('dispatches RPC and sends ack', async () => {
@@ -515,4 +517,60 @@ it('does not navigate a hidden window even when that window has the requested se
   assert.deepEqual(opens, [])
   assert.equal(acks[1].code, 'panel-collapsed')
   assert.equal(acks[1].background, true)
+})
+
+it('does not replay a growth review after the mailbox deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 })
+  const hubEvents = createHubEventBus()
+  const mailbox = createWorkbenchMailbox({ hubEvents, rpcTimeoutMs: 120 })
+  const cursor = hubEvents.emit({ type: 'omnimux:assets:changed' }).id
+  const request = { requestId: 'delayed', tabId: 'omnimux-social:workbench', view: { pageId: 'analytics' } }
+  const result = mailbox.sendRpc(request)
+  t.mock.timers.tick(121)
+  assert.equal((await result).code, 'rpc-timeout')
+  const [event] = hubEvents.getEventsSince(cursor)
+  assert.equal(event.payload.requestId, request.requestId)
+  const opens = []
+  const acks = []
+  const client = createEventsClient({
+    getWorkbench: () => ({ open: async options => { opens.push(options); return true } }),
+    fetch: async (_url, { body }) => { acks.push(JSON.parse(body)); return { ok: true } },
+  })
+  t.after(() => client.disconnect())
+  await client.notifyMessageForTests(event)
+  assert.deepEqual(opens, [])
+  assert.deepEqual(acks, [])
+})
+
+it('socket close cancels both pending native retries and growth review confirmation', async (t) => {
+  const { Socket, instances } = sockets()
+  const listeners = new Set()
+  const opens = []
+  const acks = []
+  const tabId = 'omnimux-social:workbench'
+  const client = createEventsClient({
+    WebSocket: Socket, streamUrl: 'ws://localhost/omnimux/events/stream',
+    getWorkbench: () => ({
+      getUiContext: () => ({ sessionId: 'current', surface: { tabId, panelOpen: true }, view: { pageId: 'publish' } }),
+      open: async options => { opens.push(options); return true },
+      subscribe: callback => { listeners.add(callback); return () => listeners.delete(callback) },
+    }),
+    fetch: async (url, { body }) => {
+      if (url.endsWith('/rpc/ack')) acks.push(JSON.parse(body))
+      return { ok: true }
+    },
+  })
+  t.after(() => client.disconnect())
+  client.connect()
+  instances[0].open()
+  instances[0].emit({ type: 'omnimux:workbench:rpc',
+    payload: { requestId: 'lost', tabId, view: { pageId: 'analytics' } } })
+  await flush()
+  assert.equal(listeners.size, 1)
+  assert.equal(opens[0].shouldContinue(), true)
+  instances[0].close()
+  await flush()
+  assert.equal(opens[0].shouldContinue(), false)
+  assert.equal(listeners.size, 0)
+  assert.deepEqual(acks, [])
 })

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { mountWorkbenchTools, WORKBENCH_VIEWPORT_PROMPT_SECTION, MAX_TAB_SWITCHES_PER_SESSION } from './tools.js'
 import { createHubEventBus } from '../events/hub-event-bus.js'
+import { createEventsClient } from '../client/events-client.js'
 import { createWorkbenchMailbox } from './mailbox.js'
 import { JSON_TOOL_OUTPUT } from '../tools/schema.js'
 import { createTestToolContext } from '../test-support/tool-context.js'
@@ -334,4 +335,37 @@ it('checks other live windows for the same review session before reporting a col
   windows[0].dispose()
   assert.equal((await open()).code, 'panel-collapsed')
   assert.equal(requests.length, 1)
+})
+
+it('reconfirming a visible growth review leaves the full quota for actual switches', async (t) => {
+  const { tools, ctx } = captureTools()
+  const bus = createHubEventBus()
+  const mailbox = createWorkbenchMailbox({ hubEvents: bus })
+  const sessionId = 'review-quota'
+  const tabId = 'omnimux-social:workbench'
+  let pageId = 'analytics'
+  let switches = 0
+  const client = createEventsClient({
+    getWorkbench: () => ({
+      getCurrentSessionId: () => sessionId,
+      getUiContext: () => ({ sessionId, surface: { tabId, panelOpen: true }, view: { pageId } }),
+      open: async () => { switches++; pageId = 'analytics'; return true },
+    }),
+    fetch: async (_url, { body }) => mailbox.handleRpcAck(JSON.parse(body)),
+  })
+  const unsubscribe = bus.subscribe(event => client.notifyMessageForTests(event))
+  t.after(() => { unsubscribe(); client.disconnect() })
+  mountWorkbenchTools(ctx, { mailbox })
+  const open = () => tools.get('workbench_open_tab').execute({
+    tabId, reason: '查看复盘', view: { pageId: 'analytics' },
+  }, { agent: { session: { id: sessionId } } })
+  for (let i = 0; i < MAX_TAB_SWITCHES_PER_SESSION; i++) assert.equal((await open()).code, 'already-active')
+  assert.equal(switches, 0)
+  for (let i = 0; i < MAX_TAB_SWITCHES_PER_SESSION; i++) {
+    pageId = 'publish'
+    assert.equal((await open()).code, 'opened')
+  }
+  pageId = 'publish'
+  assert.equal((await open()).code, 'quota-exceeded')
+  assert.equal(switches, MAX_TAB_SWITCHES_PER_SESSION)
 })

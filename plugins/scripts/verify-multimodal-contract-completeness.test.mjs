@@ -286,3 +286,29 @@ test('verifyMultimodalContracts: 没有限定格式的图片槽也必须容纳�
   assert.equal(result.ok, false);
   assert.ok(result.errors.some((message) => message.includes('[CANVAS_IMAGE_SLOT_UNUSABLE]')));
 });
+
+test('verifyMultimodalContracts: 即使操作和布局一致也不能丢失网关的文件大小限制', () => {
+  const snapshot = bundledSnapshot();
+  const { id } = fixtureModel(snapshot);
+  const model = snapshot.models.find((row) => row.id === id);
+  const image = model.contract.operations.find((op) => op.id === 'chat').inputs.find((input) => input.type === 'image');
+  Object.assign(image, { maxSizeMb: 7, maxSizeExclusive: true });
+  assert.equal(verifyMultimodalContracts({ snapshot }).ok, true);
+  for (const change of [{ maxSizeMb: 1 }, { maxSizeMb: undefined }, { maxSizeExclusive: false }]) {
+    const result = verifyMultimodalContracts({
+      snapshot,
+      readCatalog: (getSeam) => {
+        const canvas = readCanvasCatalog(getSeam);
+        return {
+          ...canvas,
+          models: canvas.models.map((row) => editOperation(row, id, (op) => ({
+            ...op,
+            inputs: op.inputs.map((input) => input.slot === image.slot ? { ...input, ...change } : input),
+          }))),
+        };
+      },
+    });
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.some((message) => message.includes('[IMAGE_SIZE_MISMATCH]') && message.includes(id)));
+  }
+});

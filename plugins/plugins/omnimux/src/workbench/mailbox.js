@@ -122,7 +122,7 @@ export function createWorkbenchMailbox(options = {}) {
         if (!pending.fallback || receipt.applied) pending.fallback = receipt
         return { ok: true }
       }
-      if (!receipt.ok || !receipt.applied || receipt.code !== 'opened') {
+      if (!receipt.ok || !receipt.applied || !['opened', 'already-active'].includes(receipt.code)) {
         pending.foregroundFailure = receipt
         return { ok: true }
       }
@@ -153,7 +153,8 @@ export function createWorkbenchMailbox(options = {}) {
 
       hubEvents.emit({
         type: 'omnimux:workbench:rpc',
-        payload: rpcPayload,
+        // The event replay window outlives a navigation request. Reconnection must not renew it.
+        payload: pending.review ? { ...rpcPayload, expiresAt: Date.now() + rpcTimeoutMs } : rpcPayload,
       })
     })
   }
