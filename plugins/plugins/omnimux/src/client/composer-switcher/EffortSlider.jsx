@@ -110,7 +110,7 @@ export function EffortSlider({
         onKeyDown={onKeyDown}
       >
         {hasChoices ? (
-          <span className="omx-cs-effort-fill" style={{ '--omx-cs-effort-fill': fillPercent }} aria-hidden="true" />
+          <span className="omx-cs-effort-fill" style={{ '--omnimux-cs-effort-fill': fillPercent }} aria-hidden="true" />
         ) : null}
         <span className="omx-cs-effort-dots" aria-hidden="true">
           {Array.from({ length: dotCount }).map((_, idx) => {
@@ -119,7 +119,7 @@ export function EffortSlider({
           })}
         </span>
         {hasChoices ? (
-          <span className="omx-cs-effort-thumb" style={{ '--omx-cs-effort-thumb': thumbLeft }} aria-hidden="true" />
+          <span className="omx-cs-effort-thumb" style={{ '--omnimux-cs-effort-thumb': thumbLeft }} aria-hidden="true" />
         ) : null}
       </div>
     </div>

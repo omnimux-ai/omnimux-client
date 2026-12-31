@@ -14,7 +14,7 @@ export function SwitcherBrandIcon({ id, size = 18, name = '' }) {
       <span
         className="omx-cs-brand"
         data-omx-cs-brand={id}
-        style={{ '--omx-cs-icon-size': `${size}px` }}
+        style={{ '--omnimux-cs-icon-size': `${size}px` }}
         aria-hidden="true"
       >
         <AgentBrandIcon id={id} name={name || id} />

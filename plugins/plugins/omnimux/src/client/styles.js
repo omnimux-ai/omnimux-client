@@ -3943,8 +3943,8 @@ body[data-ds-dark-theme] .omx-agent-brand-image.is-light { display: none; }
   cursor: default;
 }
 .omx-cs-brand {
-  width: var(--omx-cs-icon-size, 18px);
-  height: var(--omx-cs-icon-size, 18px);
+  width: var(--omnimux-cs-icon-size, 18px);
+  height: var(--omnimux-cs-icon-size, 18px);
 }
 .omx-cs-brand,
 .omx-cs-icon {
@@ -4063,6 +4063,7 @@ html[data-omnimux-composer-density='icon'] .omx-cs-name {
   justify-content: center;
   width: 26px;
   height: 26px;
+  padding: 0;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -4408,7 +4409,7 @@ html[data-omnimux-composer-density='icon'] .omx-cs-name {
   left: 0;
   top: 0;
   bottom: 0;
-  width: var(--omx-cs-effort-fill, 0px);
+  width: var(--omnimux-cs-effort-fill, 0px);
   border-radius: 9999px;
   background: var(--dsw-alias-label-primary);
   pointer-events: none;
@@ -4433,7 +4434,7 @@ html[data-omnimux-composer-density='icon'] .omx-cs-name {
 .omx-cs-effort-thumb {
   position: absolute;
   top: 50%;
-  left: var(--omx-cs-effort-thumb, 12px);
+  left: var(--omnimux-cs-effort-thumb, 12px);
   width: 18px;
   height: 18px;
   border-radius: 9999px;
