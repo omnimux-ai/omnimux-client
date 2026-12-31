@@ -155,6 +155,42 @@ describe('mountReader', () => {
     )
     assert.equal(seenSignal?.aborted, true)
   })
+
+  it('propagates web_fetch fallback guidance and remediation on CHANNEL_UNAVAILABLE through omnimux_page_fetch', async () => {
+    let pageFetchTool = null
+    mountReader(
+      { tools: { register(tool) { pageFetchTool = tool } } },
+      {
+        hub: { official: { mount: true }, gate: parseGateConfig(undefined) },
+        env: { OMNIMUX_API_KEY: 'sk-test' },
+        fetcher: async () => Response.json({
+          error: {
+            message: '当前分组 data-reader 下模型 jina-reader-v1 无可用渠道 (distributor)',
+            type: 'new_api_error',
+          },
+        }, { status: 503 }),
+        objectParams,
+        jsonOut: JSON_TOOL_OUTPUT,
+        rethrow,
+      },
+    )
+    assert.equal(pageFetchTool?.name, 'omnimux_page_fetch')
+    await assert.rejects(
+      () => pageFetchTool.execute({ url: 'https://example.com' }),
+      (error) => {
+        assert.ok(error instanceof OmnimuxError)
+        assert.equal(error.code, 'CHANNEL_UNAVAILABLE')
+        assert.equal(error.status, 503)
+        assert.equal(error.retryable, true)
+        assert.equal(error.message.includes('web_fetch'), true)
+        assert.equal(error.message.includes('模型'), false)
+        assert.equal(typeof error.remediation, 'string')
+        assert.equal(error.remediation.includes('web_fetch'), true)
+        assert.equal(error.nextAction, 'web_fetch')
+        return true
+      },
+    )
+  })
 })
 
 describe('apply registers reader with official tools', () => {
