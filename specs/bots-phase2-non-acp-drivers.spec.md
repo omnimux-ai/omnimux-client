@@ -83,3 +83,10 @@
 - 属性用例：`plugins/plugins/omnimux-bots/src/host/local-agents/phase2-drivers.test.js`
 - 撤回后失败：在修复前运行该用例，Pi、Muse、ZCode 取消后的下一回合均被缓冲的 `ABORTED` 污染，断言报错 `AssertionError: 'error' !== 'stop'`。
 - 恢复后通过：在 `adapter.js`（`raceNextWithAbort` 与 `queue.events.length = 0`）以及 `pi.js`、`muse.js`、`zcode.js` 同步取消确认与旧回合屏蔽后，三家驱动取消后紧跟的回合与压缩断言全部通过。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-bots/src/client/create-bot-1to1-align.e2e.test.js` :: `AgentBrandIcon renders cohesive monochrome SVG marks for cloud and all 29 built-in engines with profile badge and custom fallback`
+  - 原断言：`expectedIds.length === 30`（cloud + 29 个内置引擎）
+  - 变更理由：第二阶段新增 Pi、Muse、ZCode 三个专有协议本地 CLI 驱动，内置引擎数量从 29 增至 32，同步将用例名与数量断言收紧为 33（cloud + 32 个内置引擎），保留全部单色 SVG、profile 角标与自定义缩写回退检查。
+  - 新期望证据：`create-bot-1to1-align.e2e.test.js` 对应新用例校验 `expectedIds.length === 33`，并在全量 1064/1064 单测中通过全部 33 枚图标检查。
