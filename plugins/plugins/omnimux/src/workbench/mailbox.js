@@ -103,6 +103,11 @@ export function createWorkbenchMailbox(options = {}) {
     }
   }
 
+  function hasOpenPanel(sessionId) {
+    // The shared viewport may be the last heartbeat from a hidden sibling.
+    return hubEvents?.getWindows?.(sessionId).some(window => window.getViewport()?.surface?.panelOpen === true) ?? false
+  }
+
   function handleRpcAck(ackBody) {
     const val = validateRpcAck(ackBody)
     if (!val.valid) return { ok: false, error: val.error }
@@ -158,6 +163,7 @@ export function createWorkbenchMailbox(options = {}) {
     updateViewport,
     onViewportUpdate,
     getActiveView,
+    hasOpenPanel,
     handleRpcAck,
     sendRpc,
     clearPending,

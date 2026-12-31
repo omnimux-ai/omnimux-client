@@ -180,7 +180,7 @@ export function mountWorkbenchTools(ctx, deps) {
         : null
       const surface = matchedContext?.surface
 
-      if (surface && surface.panelOpen === false) {
+      if (surface?.panelOpen === false && !(socialAnalytics && mailbox.hasOpenPanel?.(matchedContext.sessionId))) {
         return { ok: true, applied: false, code: 'panel-collapsed' }
       }
 

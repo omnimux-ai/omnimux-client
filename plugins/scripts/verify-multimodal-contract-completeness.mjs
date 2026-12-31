@@ -133,6 +133,7 @@ export function verifyMultimodalContracts({
       const allowed = new Set(array(slot.allowedMimes).map(toMime).filter(Boolean));
       if (slot.min !== input.min || slot.max !== input.max || allowed.size !== formats.size
           || !(remainingSlotCapacity(layout, slot, 0, 0) >= Math.max(1, input.min))
+          || !acceptsFeedAsset(slot, { type: 'image', sizeBytes: 1 })
           || [...formats].some((mimeType) => !allowed.has(mimeType) || !acceptsFeedAsset(slot, { type: 'image', mimeType, sizeBytes: 1 }))) {
         errors.push(`[CANVAS_IMAGE_SLOT_UNUSABLE] ${label} 的空画布图片槽 ${input.slot} 未保留操作的数量或可接收格式`);
       }

@@ -475,7 +475,7 @@ describe('event connection lifecycle', () => {
   })
 })
 
-it('queues growth review in a hidden window even when that window has the requested session', async (t) => {
+it('does not navigate a hidden window even when that window has the requested session', async (t) => {
   const previous = globalThis.document
   globalThis.document = { visibilityState: 'hidden' }
   t.after(() => {
@@ -484,6 +484,7 @@ it('queues growth review in a hidden window even when that window has the reques
   })
   const tabId = 'omnimux-social:workbench'
   const sessionId = 'selected-but-hidden'
+  let panelOpen = true
   const view = { pageId: 'analytics' }
   const acks = []
   const opens = []
@@ -491,7 +492,7 @@ it('queues growth review in a hidden window even when that window has the reques
     fetch: async (_url, { body }) => { acks.push(JSON.parse(body)); return { ok: true } },
     getWorkbench: () => ({
       getCurrentSessionId: () => sessionId,
-      getUiContext: () => ({ sessionId, surface: { tabId, panelOpen: true }, view }),
+      getUiContext: () => ({ sessionId, surface: { tabId, panelOpen }, view }),
       open: async request => { opens.push(request); return true },
     }),
   })
@@ -500,7 +501,17 @@ it('queues growth review in a hidden window even when that window has the reques
     type: 'omnimux:workbench:rpc',
     payload: { requestId: 'hidden-review', sessionId, tabId, view },
   })
-  assert.equal(acks[0].code, 'queued')
+  assert.deepEqual(opens, [])
+  assert.equal(acks[0].applied, false)
+  assert.equal(acks[0].code, 'window-hidden')
   assert.equal(acks[0].background, true)
-  assert.equal(opens[0].reveal, false)
+  globalThis.document.visibilityState = 'visible'
+  panelOpen = false
+  await client.notifyMessageForTests({
+    type: 'omnimux:workbench:rpc',
+    payload: { requestId: 'collapsed-review', sessionId, tabId, view },
+  })
+  assert.deepEqual(opens, [])
+  assert.equal(acks[1].code, 'panel-collapsed')
+  assert.equal(acks[1].background, true)
 })

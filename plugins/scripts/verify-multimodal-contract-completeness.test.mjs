@@ -265,3 +265,24 @@ test('verifyMultimodalContracts: 单槽容量为正也不能绕过图片总容�
   assert.equal(result.ok, false);
   assert.ok(result.errors.some((message) => message.includes('[CANVAS_IMAGE_SLOT_UNUSABLE]') && message.includes(id)));
 });
+
+test('verifyMultimodalContracts: 没有限定格式的图片槽也必须容纳非空文件', () => {
+  const snapshot = bundledSnapshot();
+  const { id } = fixtureModel(snapshot);
+  const model = snapshot.models.find((row) => row.id === id);
+  for (const op of model.contract.operations) {
+    for (const input of op.inputs) if (input.type === 'image') delete input.allowedMimes;
+  }
+  assert.equal(verifyMultimodalContracts({ snapshot }).ok, true);
+  const result = verifyMultimodalContracts({
+    snapshot,
+    deriveLayout: (canvas, modelId, operationId) => {
+      const layout = deriveSlotLayout(canvas, modelId, operationId);
+      const slots = layout.slots.map((slot) => slot.type === 'image' && !slot.allowedMimes?.length
+        ? { ...slot, maxSizeMb: 0 } : slot);
+      return { ...layout, slots };
+    },
+  });
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((message) => message.includes('[CANVAS_IMAGE_SLOT_UNUSABLE]')));
+});

@@ -129,14 +129,18 @@ export function createEventsClient(options = {}) {
       ? rawSessionId.trim()
       : undefined
     const activeSessionId = wb?.getCurrentSessionId?.() || wb?.getUiContext?.()?.sessionId
-    const hiddenReview = () => socialAnalytics && globalThis.document?.visibilityState === 'hidden'
-    const isBackgroundSession = hiddenReview() || Boolean(
+    const hiddenReview = socialAnalytics && globalThis.document?.visibilityState === 'hidden'
+    const isBackgroundSession = Boolean(
       targetSessionId
       && activeSessionId
       && activeSessionId !== 'default'
       && targetSessionId !== activeSessionId,
     )
-    if (wb && typeof wb.open === 'function') {
+    const collapsedReview = socialAnalytics && !isBackgroundSession && wb?.getUiContext?.()?.surface?.panelOpen === false
+    // A mounted session can still be focused by open({ reveal: false }). Hidden windows must not navigate.
+    if (hiddenReview || collapsedReview) {
+      code = hiddenReview ? 'window-hidden' : 'panel-collapsed'
+    } else if (wb && typeof wb.open === 'function') {
       try {
         if (isBackgroundSession) {
           if (auto === true) {
@@ -196,11 +200,12 @@ export function createEventsClient(options = {}) {
     const message = socialAnalytics && !applied
       ? '未能确认已打开增长复盘。请确认社媒运营已启用，并尝试从社媒运营手动打开。'
       : undefined
+    const background = socialAnalytics && (isBackgroundSession || collapsedReview || globalThis.document?.visibilityState === 'hidden')
     try {
       await postJson(rpcAckUrl, {
         requestId, ok: true, applied, code, tabId,
         ...(message ? { message } : {}),
-        ...(socialAnalytics && (isBackgroundSession || hiddenReview()) ? { background: true } : {}),
+        ...(background ? { background: true } : {}),
       })
     } catch (error) {
       if (generation === requestGeneration) console.error('[EventsClient] RPC ack failed:', error)

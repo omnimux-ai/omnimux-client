@@ -130,7 +130,7 @@ superseded_by: null
 | 统一多模型文本与结构化生成 | 文本节点与大模型中继 | `omnimux_text_complete` | L2 | `Implemented` | 否 |
 | TypeSafe Jev 结构化决策与量化评估 | 智能体决策路由器与评估门禁 | `omnimux_jev_decision` | L2 | `Implemented` | 否 |
 | 读取当前会话对应的右侧工作台 Tab、视图和选中项 | 右侧工作台视口（按会话隔离） | `workbench_get_active_view` | L2 | `Implemented` | 否 |
-| 打开或切换当前会话右侧工作台 Tab。增长复盘入口为 `tabId: omnimux-social:workbench`，`view.pageId: analytics`。前台回执确认对应会话实际显示该子页，后台回执仅表示排队。多窗口同时响应时优先返回目标会话的前台结果，仅有后台回执时等到请求期限再返回。 | 左栏 / Tab 条 / 对话内「打开」 | `workbench_open_tab` | L1 | `Implemented` | 否（受工作台设置、配额及撤销约束） |
+| 打开或切换当前会话右侧工作台 Tab。增长复盘入口为 `tabId: omnimux-social:workbench`，`view.pageId: analytics`。前台回执确认对应会话实际显示该子页，可见窗口中的其他会话仅排队，隐藏窗口不切页并报告未应用。多窗口优先返回目标会话的前台结果，仅有后台回执时等到请求期限再返回。 | 左栏 / Tab 条 / 对话内「打开」 | `workbench_open_tab` | L1 | `Implemented` | 否（受工作台设置、配额及撤销约束） |
 | 发起带视觉参考预览与商品/资产/本地素材挂载的创作提问确认卡 | 对话底部提问确认卡 / `POST /omnimux/creative-briefs/:id/resolve` | `omnimux_ask_creative_brief` | L1 | `Implemented` | 否 |
 | 按需激活指定 OmniMux 领域工具组，保持基础对话精简 | 中枢 `omni-agent` 动态域协调器 | `omnimux_activate_tools` | L1 | `Implemented` | 否 |
 

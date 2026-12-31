@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { mountWorkbenchTools, WORKBENCH_VIEWPORT_PROMPT_SECTION, MAX_TAB_SWITCHES_PER_SESSION } from './tools.js'
+import { WINDOW_PROOF_HEADER } from '../events/windows.js'
 import { createHubEventBus } from '../events/hub-event-bus.js'
 import { createWorkbenchMailbox } from './mailbox.js'
 import { JSON_TOOL_OUTPUT } from '../tools/schema.js'
@@ -302,4 +303,36 @@ describe('Workbench Tools', () => {
     assert.equal(sent[0].sessionId, 'sess-a')
     assert.equal(sent[0].view.extra.workspaceId, 'ws_a2')
   })
+})
+
+it('checks other live windows for the same review session before reporting a collapsed panel', async (t) => {
+  const { tools, ctx } = captureTools()
+  const bus = createHubEventBus()
+  const mailbox = createWorkbenchMailbox({ hubEvents: bus })
+  const sessionId = 'shared-social'
+  const tabId = 'omnimux-social:workbench'
+  const envelope = { schemaVersion: 1, ok: true, capturedAt: Date.now(), sessionId }
+  const windows = []
+  for (const panelOpen of [true, false]) {
+    const handle = bus.attachWindow({ send: () => true, isAuthenticated: () => true })
+    windows.push(handle)
+    t.after(() => handle.dispose())
+    const viewport = { ...envelope, surface: { tabId, panelOpen } }
+    const req = { headers: { [WINDOW_PROOF_HEADER]: handle.proof } }
+    assert.equal(await bus.updateWindowViewport(req, viewport, sid => sid === sessionId), true)
+    assert.ok(mailbox.updateViewport(viewport).ok)
+  }
+  const requests = []
+  bus.subscribe(({ payload }) => {
+    requests.push(payload)
+    mailbox.handleRpcAck({ requestId: payload.requestId, applied: true, ok: true, code: 'opened' })
+  })
+  mountWorkbenchTools(ctx, { mailbox })
+  const open = () => tools.get('workbench_open_tab').execute({
+    tabId, reason: '查看复盘', view: { pageId: 'analytics' },
+  }, { agent: { session: { id: sessionId } } })
+  assert.equal((await open()).code, 'opened')
+  windows[0].dispose()
+  assert.equal((await open()).code, 'panel-collapsed')
+  assert.equal(requests.length, 1)
 })
