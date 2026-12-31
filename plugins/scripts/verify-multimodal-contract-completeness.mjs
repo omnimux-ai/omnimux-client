@@ -8,8 +8,8 @@ import { array, toMime } from '../plugins/omnimux/src/catalog/gateway-inputs.js'
 import { buildModelCatalog } from '../plugins/omnimux/src/catalog/list.js';
 import { readCanvasCatalog } from '../plugins/omnimux-workflow/src/workflow/seam/canvasCatalog.ts';
 import { deriveSlotLayout, resolveSlotOperation } from '../plugins/omnimux-workflow/src/shared/graph/feedSlot/index.ts';
-import { acceptsFeedAsset } from '../plugins/omnimux-workflow/src/shared/graph/feedSlot/autoFillSlots.ts';
-import { buildUpstreamFingerprint } from '../plugins/omnimux-workflow/src/shared/validation/compatKernel.ts';
+import { acceptsFeedAsset, remainingSlotCapacity } from '../plugins/omnimux-workflow/src/shared/graph/feedSlot/autoFillSlots.ts';
+import { buildUpstreamFingerprint, isSelectableCatalogRow } from '../plugins/omnimux-workflow/src/shared/validation/compatKernel.ts';
 
 function imageInputs(op) {
   return array(op.inputs).filter((input) => input?.type === 'image');
@@ -82,6 +82,8 @@ export function verifyMultimodalContracts({
   }
 
   const hub = buildModelCatalog({ env: {}, snapshot });
+  // Unverified models may have complete contracts but are deliberately disabled in the picker.
+  const selectable = new Set(hub.text.filter((row) => isSelectableCatalogRow(hub, row.id, 'text')).map((row) => row.id));
   const canvas = readCatalog((name) => name === 'modelCatalog' ? { list: () => hub } : undefined);
   const unavailable = new Set(hub.gateway.adapterUnsupported);
   const canvasRows = new Set(canvas.text.map((row) => row.id));
@@ -96,6 +98,9 @@ export function verifyMultimodalContracts({
     if (!canvasRows.has(id)) {
       errors.push(`[CANVAS_MODEL_MISSING] 画布模型目录缺少网关声明的图文文本模型 ${id}`);
       continue;
+    }
+    if (isSelectableCatalogRow(canvas, id, 'text') !== selectable.has(id)) {
+      errors.push(`[CANVAS_SELECTION_MISMATCH] ${id} 的画布可选状态与中枢目录不一致`);
     }
     const operationId = resolveSlotOperation(canvas, id, undefined, 'text', empty);
     const operation = array(models.get(id)?.operations).find((op) => op.id === operationId && op.listed === true);
@@ -127,6 +132,7 @@ export function verifyMultimodalContracts({
       const formats = new Set(array(input.allowedMimes).map(toMime).filter(Boolean));
       const allowed = new Set(array(slot.allowedMimes).map(toMime).filter(Boolean));
       if (slot.min !== input.min || slot.max !== input.max || allowed.size !== formats.size
+          || !(remainingSlotCapacity(layout, slot, 0, 0) >= Math.max(1, input.min))
           || [...formats].some((mimeType) => !allowed.has(mimeType) || !acceptsFeedAsset(slot, { type: 'image', mimeType, sizeBytes: 1 }))) {
         errors.push(`[CANVAS_IMAGE_SLOT_UNUSABLE] ${label} 的空画布图片槽 ${input.slot} 未保留操作的数量或可接收格式`);
       }

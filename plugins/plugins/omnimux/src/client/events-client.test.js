@@ -474,3 +474,33 @@ describe('event connection lifecycle', () => {
     assert.equal(posts, 0)
   })
 })
+
+it('queues growth review in a hidden window even when that window has the requested session', async (t) => {
+  const previous = globalThis.document
+  globalThis.document = { visibilityState: 'hidden' }
+  t.after(() => {
+    if (previous === undefined) delete globalThis.document
+    else globalThis.document = previous
+  })
+  const tabId = 'omnimux-social:workbench'
+  const sessionId = 'selected-but-hidden'
+  const view = { pageId: 'analytics' }
+  const acks = []
+  const opens = []
+  const client = createEventsClient({
+    fetch: async (_url, { body }) => { acks.push(JSON.parse(body)); return { ok: true } },
+    getWorkbench: () => ({
+      getCurrentSessionId: () => sessionId,
+      getUiContext: () => ({ sessionId, surface: { tabId, panelOpen: true }, view }),
+      open: async request => { opens.push(request); return true },
+    }),
+  })
+  t.after(() => client.disconnect())
+  await client.notifyMessageForTests({
+    type: 'omnimux:workbench:rpc',
+    payload: { requestId: 'hidden-review', sessionId, tabId, view },
+  })
+  assert.equal(acks[0].code, 'queued')
+  assert.equal(acks[0].background, true)
+  assert.equal(opens[0].reveal, false)
+})

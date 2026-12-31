@@ -238,3 +238,30 @@ test('verifyMultimodalContracts: 实际布局必须能接收声明的图片，�
     assert.ok(result.errors.some((message) => message.includes('[CANVAS_IMAGE_SLOT_UNUSABLE]') && message.includes(id)));
   }
 });
+
+test('verifyMultimodalContracts: 中枢可选模型不可在画布被禁选，未验证模型保留独立契约检查', () => {
+  const snapshot = bundledSnapshot();
+  const result = verifyMultimodalContracts({
+    snapshot,
+    readCatalog: (getSeam) => {
+      const canvas = readCanvasCatalog(getSeam);
+      return { ...canvas, text: canvas.text.map((row) => ({ ...row, selectable: false })) };
+    },
+  });
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((message) => message.includes('[CANVAS_SELECTION_MISMATCH]')));
+});
+
+test('verifyMultimodalContracts: 单槽容量为正也不能绕过图片总容量为零的限制', () => {
+  const snapshot = bundledSnapshot();
+  const { id } = fixtureModel(snapshot);
+  const result = verifyMultimodalContracts({
+    snapshot,
+    deriveLayout: (canvas, modelId, operationId) => {
+      const layout = deriveSlotLayout(canvas, modelId, operationId);
+      return modelId === id ? { ...layout, inputMaxByType: { ...layout.inputMaxByType, image: 0 } } : layout;
+    },
+  });
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((message) => message.includes('[CANVAS_IMAGE_SLOT_UNUSABLE]') && message.includes(id)));
+});

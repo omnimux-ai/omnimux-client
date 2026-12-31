@@ -11,6 +11,7 @@ const SOCIAL_VIEW_TIMEOUT_MS = 1500
 
 function confirmSocialAnalyticsView(wb, sessionId, deadline, signal) {
   const readConfirmation = () => {
+    if (globalThis.document?.visibilityState === 'hidden') return false
     const context = wb.getUiContext?.()
     if (sessionId && context?.sessionId !== sessionId) return context?.sessionId ? false : undefined
     if (context?.surface?.panelOpen && isSocialAnalyticsView(context.surface.tabId, context.view)) return true
@@ -128,7 +129,8 @@ export function createEventsClient(options = {}) {
       ? rawSessionId.trim()
       : undefined
     const activeSessionId = wb?.getCurrentSessionId?.() || wb?.getUiContext?.()?.sessionId
-    const isBackgroundSession = Boolean(
+    const hiddenReview = () => socialAnalytics && globalThis.document?.visibilityState === 'hidden'
+    const isBackgroundSession = hiddenReview() || Boolean(
       targetSessionId
       && activeSessionId
       && activeSessionId !== 'default'
@@ -198,7 +200,7 @@ export function createEventsClient(options = {}) {
       await postJson(rpcAckUrl, {
         requestId, ok: true, applied, code, tabId,
         ...(message ? { message } : {}),
-        ...(socialAnalytics && isBackgroundSession ? { background: true } : {}),
+        ...(socialAnalytics && (isBackgroundSession || hiddenReview()) ? { background: true } : {}),
       })
     } catch (error) {
       if (generation === requestGeneration) console.error('[EventsClient] RPC ack failed:', error)
