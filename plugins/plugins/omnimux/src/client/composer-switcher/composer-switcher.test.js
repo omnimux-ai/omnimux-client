@@ -352,8 +352,8 @@ test('hook-bearing useDocumentPortal toggles safely, AuthChip honors available=f
           agentId: 'codex',
           status: 'awaiting_user',
           cancellable: true,
-          notice: { url: 'https://example.test/oauth', userCode: 'ZX99-11', message: 'Authorize in browser' },
-          pendingPrompt: { promptId: 'prompt-1', kind: 'text', message: 'Paste code' },
+          notice: { url: 'https://example.test/oauth', code: 'ZX99-11', message: 'Authorize in browser' },
+          pendingPrompt: { promptId: 'prompt-1', kind: 'secret', message: 'Paste code' },
         }
       }
       if (url === '/omnimux/agents/oauth/cancel') return { ok: true, cancelled: true }
@@ -494,6 +494,10 @@ test('hook-bearing useDocumentPortal toggles safely, AuthChip honors available=f
   await act(async () => { authMenu.querySelector('[data-auth-method="subscription"]').click() })
   assert.ok(dom.window.document.querySelector('[data-omx-cs-auth-oauth="codex"]'))
   assert.match(dom.window.document.querySelector('[data-omx-cs-auth-oauth="codex"]').textContent, /ZX99-11/)
+  assert.equal(
+    dom.window.document.querySelector('[data-omx-cs-auth-oauth="codex"] input')?.getAttribute('type'),
+    'password',
+  )
   await act(async () => {
     const cancelBtn = dom.window.document.querySelector('[data-omx-cs-auth-oauth="codex"] .omx-cs-btn-ghost')
     cancelBtn.click()

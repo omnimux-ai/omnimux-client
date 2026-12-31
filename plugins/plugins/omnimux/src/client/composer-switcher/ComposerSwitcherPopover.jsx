@@ -392,15 +392,16 @@ export function ComposerSwitcherPopover({
               {oauthAttempt.notice?.message
                 || tr('composerSwitcher.oauth.waiting', undefined, '请在浏览器中完成授权，等待回调…')}
             </div>
-            {oauthAttempt.notice?.userCode ? (
+            {oauthAttempt.notice?.code ? (
               <div className="omx-cs-oauth-code" data-omx-cs-oauth-code="true">
-                {tr('composerSwitcher.oauth.userCode', { code: oauthAttempt.notice.userCode }, `设备码：${oauthAttempt.notice.userCode}`)}
+                {tr('composerSwitcher.oauth.userCode', { code: oauthAttempt.notice.code }, `设备码：${oauthAttempt.notice.code}`)}
               </div>
             ) : null}
             {prompt ? (
               <div className="omx-cs-oauth-prompt">
                 <input
-                  type="text"
+                  type={prompt.kind === 'secret' ? 'password' : 'text'}
+                  autoComplete="off"
                   className="omx-cs-oauth-input"
                   value={oauthInput}
                   placeholder={prompt.placeholder || tr('composerSwitcher.oauth.submitPlaceholder', undefined, '粘贴授权码或回调内容')}

@@ -289,8 +289,8 @@ test('store drives OAuth URL dedupe, hub events, submit, and cancel lifecycle cl
           agentId: 'codex',
           status: 'awaiting_user',
           cancellable: true,
-          notice: { url: 'https://example.test/auth', userCode: 'ABCD-1234', message: 'Enter code' },
-          pendingPrompt: { promptId: 'p-1', kind: 'text', message: 'Callback' },
+          notice: { url: 'https://example.test/auth', code: 'ABCD-1234', message: 'Enter code' },
+          pendingPrompt: { promptId: 'p-1', kind: 'secret', message: 'Callback' },
         }
       }
       if (url === '/omnimux/agents/oauth/submit') {
@@ -311,7 +311,7 @@ test('store drives OAuth URL dedupe, hub events, submit, and cancel lifecycle cl
   let refreshed = 0
   await store.startAgentOAuth('codex', 'browser', { scope: 'authChip', onCatalogRefresh: () => { refreshed++ } })
   assert.deepEqual(opened, ['https://example.test/auth'])
-  assert.equal(store.getSnapshot().oauthByAgent.codex?.notice?.userCode, 'ABCD-1234')
+  assert.equal(store.getSnapshot().oauthByAgent.codex?.notice?.code, 'ABCD-1234')
 
   // Duplicate event with same URL does not re-open browser tab
   hubHandlers.get('omnimux:agent-oauth:updated')?.({
@@ -319,8 +319,8 @@ test('store drives OAuth URL dedupe, hub events, submit, and cancel lifecycle cl
       attemptId: 'att-1',
       agentId: 'codex',
       status: 'awaiting_user',
-      notice: { url: 'https://example.test/auth', userCode: 'ABCD-1234' },
-      pendingPrompt: { promptId: 'p-1', kind: 'text', message: 'Callback' },
+      notice: { url: 'https://example.test/auth', code: 'ABCD-1234' },
+      pendingPrompt: { promptId: 'p-1', kind: 'secret', message: 'Callback' },
     },
   })
   assert.equal(opened.length, 1)
@@ -346,6 +346,67 @@ test('store drives OAuth URL dedupe, hub events, submit, and cancel lifecycle cl
   await store.cancelAgentOAuth('codex', { scope: 'popover' })
   assert.equal(store.getSnapshot().oauthByAgent.codex, undefined)
 
+  unsub()
+  store.dispose()
+})
+
+test('store ignores stale in-flight OAuth status polls after cancel or supersede and binds late hub facade', async () => {
+  const eventTarget = new EventTarget()
+  const hubHandlers = new Map()
+  let attemptSeq = 0
+  let resolvePollA = null
+  const store = createComposerSwitcherStore({
+    eventTarget,
+    openUrl: () => {},
+    pollIntervalMs: 25,
+    fetchApi: async (url) => {
+      if (url === '/omnimux/agents/oauth/start') {
+        attemptSeq++
+        return {
+          ok: true,
+          attemptId: attemptSeq === 1 ? 'att-A' : 'att-B',
+          agentId: 'codex',
+          status: 'awaiting_user',
+          cancellable: true,
+          notice: { message: attemptSeq === 1 ? 'First' : 'Second', code: attemptSeq === 1 ? 'AAA' : 'BBB' },
+        }
+      }
+      if (url.includes('attemptId=att-A')) {
+        return new Promise((resolve) => { resolvePollA = resolve })
+      }
+      if (url === '/omnimux/agents/oauth/cancel') return { ok: true, cancelled: true }
+      if (url.startsWith('/omnimux/agents?')) return { agents: [], updatingIds: [] }
+      if (url === '/omnimux/byok/config') return { providers: [] }
+      return { ok: true }
+    },
+  })
+
+  // First subscribe before __omnimuxHubEvents is installed (simulates late connection inject).
+  const unsub = store.subscribe(() => {})
+  eventTarget.__omnimuxHubEvents = {
+    subscribe(type, cb) {
+      hubHandlers.set(type, cb)
+      return () => hubHandlers.delete(type)
+    },
+  }
+
+  await store.startAgentOAuth('codex', 'browser', { scope: 'popover' })
+  assert.equal(hubHandlers.has('omnimux:agent-oauth:updated'), true, 'late hub facade must bind on startAgentOAuth')
+
+  await new Promise((r) => setTimeout(r, 45))
+  assert.equal(typeof resolvePollA, 'function', 'poll for att-A should be in flight')
+
+  // Supersede att-A with att-B while att-A poll is still pending.
+  await store.startAgentOAuth('codex', 'browser', { scope: 'popover' })
+  assert.equal(store.getSnapshot().oauthByAgent.codex?.attemptId, 'att-B')
+
+  // Late poll settlement for att-A must be ignored and must not overwrite att-B.
+  resolvePollA({ attempt: { attemptId: 'att-A', agentId: 'codex', status: 'failed', error: 'stale-error' } })
+  await new Promise((r) => setTimeout(r, 15))
+  assert.equal(store.getSnapshot().oauthByAgent.codex?.attemptId, 'att-B')
+  assert.equal(store.getSnapshot().errorsByScope.popover, '')
+
+  await store.cancelAgentOAuth('codex', { scope: 'popover' })
   unsub()
   store.dispose()
 })

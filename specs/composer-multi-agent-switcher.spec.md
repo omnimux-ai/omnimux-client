@@ -91,3 +91,19 @@
 - 属性用例：`plugins/plugins/omnimux/src/client/composer-switcher/composer-switcher.e2e.test.js`
 - 撤回后失败：在 `plugins/plugins/omnimux/src/client/styles.js` 临时撤回 `:not(:has([data-omx-bot-local-model="true"]))` 限定后运行 `node --test src/client/composer-switcher/composer-switcher.e2e.test.js`，退出码 1，断言报错 `AssertionError [ERR_ASSERTION]: 'flex' !== 'none'`。
 - 恢复后通过：恢复限定选择器后同一命令全部通过，退出码为 0。
+
+### OAuth 设备码字段与宿主契约对齐及 secret 输入掩码
+
+- 输入范围：符合 `oauth-session.js` 真实结构的 `{ notice: { url, code: 'ZX99-11', message }, pendingPrompt: { promptId, kind: 'secret', message } }` 载荷。
+- 性质：切换弹层与底部登录方式菜单均读取 `notice.code` 渲染设备码，并对 `pendingPrompt.kind === 'secret'` 使用 `type="password"` 与 `autoComplete="off"`。
+- 属性用例：`plugins/plugins/omnimux/src/client/composer-switcher/composer-switcher.test.js`
+- 撤回后失败：在 `plugins/plugins/omnimux/src/client/composer-switcher/ComposerAuthChip.jsx` 临时撤回为 `oauthAttempt.notice?.userCode` 后运行 `node --test src/client/composer-switcher/composer-switcher.test.js`，退出码 1，断言报错 `AssertionError [ERR_ASSERTION]: The input did not match the regular expression /ZX99-11/. Input: 'Authorize in browser提交打开授权页取消授权'`。
+- 恢复后通过：恢复 `oauthAttempt.notice?.code` 后同一命令全部通过，退出码为 0。
+
+### OAuth 轮询在取消/覆盖/销毁后的过期回包竞态与延迟 Hub 绑定
+
+- 输入范围：订阅时 `__omnimuxHubEvents` 尚未挂载、先启动 `att-A` 触发轮询挂起、再覆盖启动 `att-B` 后才返回 `att-A` 失败响应。
+- 性质：延迟挂载的 `__omnimuxHubEvents` 在 `startAgentOAuth` / `load` / `subscribe` 时补绑；已被取消、覆盖或销毁的旧 `attemptId` 轮询回包不得覆盖或清除新尝试状态。
+- 属性用例：`plugins/plugins/omnimux/src/client/composer-switcher/catalog.test.js`
+- 撤回后失败：在 `plugins/plugins/omnimux/src/client/composer-switcher/store.js` 临时将 `isStale` 撤回为 `() => false` 后运行 `node --test src/client/composer-switcher/catalog.test.js`，退出码 1，断言报错 `AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: undefined !== 'att-B'`。
+- 恢复后通过：恢复 `disposed` + `timer` + `attemptId` 守卫后同一命令全部通过，退出码为 0。

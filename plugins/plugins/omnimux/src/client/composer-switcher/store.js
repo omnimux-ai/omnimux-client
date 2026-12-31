@@ -63,6 +63,8 @@ export function createComposerSwitcherStore({
   let loadGeneration = 0
   const refreshGenByAgent = new Map()
   let eventBound = false
+  let disposed = false
+  let boundHub = null
   let unsubOAuthEvent = null
 
   const openedUrls = new Set()
@@ -128,20 +130,22 @@ export function createComposerSwitcherStore({
   }
 
   function ensureOAuthPoll(agentId, attemptId) {
-    if (!agentId || !attemptId) return
+    if (disposed || !agentId || !attemptId) return
     const existing = oauthPollTimers.get(agentId)
     if (existing !== undefined && state.oauthByAgent[agentId]?.attemptId === attemptId) return
     stopOAuthPoll(agentId)
     const timer = setInterval(() => {
-      if (oauthPollInFlight.has(agentId)) return
+      if (disposed || oauthPollInFlight.has(agentId)) return
       const current = state.oauthByAgent[agentId]
       if (!current || current.attemptId !== attemptId || !ACTIVE_OAUTH_STATUSES.has(current.status)) {
         stopOAuthPoll(agentId)
         return
       }
       oauthPollInFlight.add(agentId)
+      const isStale = () => disposed || oauthPollTimers.get(agentId) !== timer || state.oauthByAgent[agentId]?.attemptId !== attemptId
       fetchApi(`/omnimux/agents/oauth/status?attemptId=${encodeURIComponent(attemptId)}`)
         .then((data) => {
+          if (isStale()) return
           oauthPollInFlight.delete(agentId)
           oauthPollFailures.delete(agentId)
           const next = unwrapOAuthAttempt(data)
@@ -153,6 +157,7 @@ export function createComposerSwitcherStore({
           void applyOAuthAttempt(next)
         })
         .catch((error) => {
+          if (isStale()) return
           oauthPollInFlight.delete(agentId)
           const failures = (oauthPollFailures.get(agentId) || 0) + 1
           oauthPollFailures.set(agentId, failures)
@@ -249,28 +254,38 @@ export function createComposerSwitcherStore({
     if (attempt?.agentId) void applyOAuthAttempt(attempt)
   }
 
-  function bindEvents() {
-    if (eventBound || !eventTarget) return
-    if (typeof eventTarget.addEventListener === 'function') {
-      eventTarget.addEventListener(CATALOG_UPDATED_EVENT, onCatalogUpdated)
-    }
+  function ensureHubBinding() {
+    if (disposed || !eventTarget) return
     const hub = eventTarget.__omnimuxHubEvents
-    if (typeof hub?.subscribe === 'function') {
+    if (hub && typeof hub.subscribe === 'function' && hub !== boundHub) {
+      if (typeof unsubOAuthEvent === 'function') {
+        unsubOAuthEvent()
+        unsubOAuthEvent = null
+      }
       unsubOAuthEvent = hub.subscribe(OAUTH_UPDATED_EVENT, onOAuthUpdated)
+      boundHub = hub
     }
-    eventBound = true
+  }
+
+  function bindEvents() {
+    if (!eventTarget) return
+    if (!eventBound && typeof eventTarget.addEventListener === 'function') {
+      eventTarget.addEventListener(CATALOG_UPDATED_EVENT, onCatalogUpdated)
+      eventBound = true
+    }
+    ensureHubBinding()
   }
 
   function unbindEvents() {
-    if (!eventBound) return
-    if (typeof eventTarget?.removeEventListener === 'function') {
+    if (eventBound && typeof eventTarget?.removeEventListener === 'function') {
       eventTarget.removeEventListener(CATALOG_UPDATED_EVENT, onCatalogUpdated)
     }
+    eventBound = false
     if (typeof unsubOAuthEvent === 'function') {
       unsubOAuthEvent()
       unsubOAuthEvent = null
     }
-    eventBound = false
+    boundHub = null
   }
 
   function mergeAdoptedOAuth(agents) {
@@ -294,6 +309,7 @@ export function createComposerSwitcherStore({
   }
 
   async function load({ force = false, cachedOnly = false } = {}) {
+    ensureHubBinding()
     if (!force && state.status === 'ready' && state.lastLoadedAt > 0) return state
     if (inflightLoad && !force) return inflightLoad
 
@@ -432,6 +448,7 @@ export function createComposerSwitcherStore({
   }
 
   async function startAgentOAuth(agentId, mode, { scope = 'popover', onCatalogRefresh } = {}) {
+    ensureHubBinding()
     return runAction(`oauth:${agentId}`, async () => {
       const res = await fetchApi('/omnimux/agents/oauth/start', {
         method: 'POST',
@@ -584,6 +601,7 @@ export function createComposerSwitcherStore({
     subscribe(fn) {
       listeners.add(fn)
       if (listeners.size === 1) bindEvents()
+      else ensureHubBinding()
       return () => {
         listeners.delete(fn)
         if (listeners.size === 0) unbindEvents()
@@ -603,6 +621,7 @@ export function createComposerSwitcherStore({
     stageSwitch,
     clearStaged,
     resetForTests() {
+      disposed = false
       stopAllOAuthPolls()
       loadGeneration += 1
       refreshGenByAgent.clear()
@@ -611,6 +630,7 @@ export function createComposerSwitcherStore({
       emit()
     },
     dispose() {
+      disposed = true
       stopAllOAuthPolls()
       unbindEvents()
       listeners.clear()
