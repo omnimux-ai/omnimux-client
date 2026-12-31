@@ -18,6 +18,12 @@ import {
   slottedRefSearchAliases,
 } from './prompt-ref-format.js';
 import {
+  computePopoverPlacement,
+  isOpaqueHashFilename,
+  resolveCandidateRoleLabel,
+  resolveCandidateSecondaryText,
+} from './mention-popover-helpers.js';
+import {
   buildSlotReferenceCandidates,
   compileSlotPromptForSubmit,
   filterSlotMentionCandidates,
@@ -191,13 +197,49 @@ describe('viewer prompt @ reference auto-adaptation (#1672)', () => {
     assert.equal(composerSrc.includes('输入 @ 引用'), false);
     assert.equal(composerSrc.includes('使用 @ 指定参考图或参考视频'), false);
     assert.match(editorSrc, /clipboardData\?\.files/);
-    const popRuleStart = stylesSrc.indexOf('.omx-mention-popover {');
+    assert.doesNotMatch(popoverSrc, /omx-mention-/);
+    assert.doesNotMatch(editorSrc, /\.omx-mention-popover/);
+    const popRuleStart = stylesSrc.indexOf('.omx-mv-mention-popover {');
     assert.notEqual(popRuleStart, -1);
     const popRuleEnd = stylesSrc.indexOf('}', popRuleStart);
     const popRule = stylesSrc.slice(popRuleStart, popRuleEnd);
     assert.doesNotMatch(popRule, /backdrop-filter/);
+    assert.doesNotMatch(popRule, /--dsw-specific-menu/);
+    assert.doesNotMatch(popRule, /--dsw-menu-surface-fill/);
     assert.match(popRule, /z-index:\s*2147482650/);
-    assert.match(popRule, /--dsw-specific-menu/);
+    assert.match(popRule, /--dsw-alias-bg-layer-2/);
+    assert.match(popRule, /display:\s*flex/);
+  });
+
+  it('isolates mention popover helpers for placement, hash suppression, and anti-echo roles', () => {
+    const topPlace = computePopoverPlacement({ x: 900, y: 500, bottom: 522 }, { width: 1000, height: 700 });
+    assert.equal(topPlace.placement, 'top');
+    assert.equal(topPlace.top, null);
+    assert.equal(topPlace.bottom, 208);
+    assert.equal(topPlace.left, 708);
+
+    const bottomPlace = computePopoverPlacement({ x: 40, y: 60, bottom: 82 }, { width: 390, height: 700 });
+    assert.equal(bottomPlace.placement, 'bottom');
+    assert.equal(bottomPlace.bottom, null);
+    assert.equal(bottomPlace.top, 90);
+    assert.equal(bottomPlace.width, 280);
+
+    assert.equal(isOpaqueHashFilename('ce98c9ff18bd269dbb91f19e0081447c.png'), true);
+    assert.equal(isOpaqueHashFilename('550e8400-e29b-41d4-a716-446655440000.jpg'), true);
+    assert.equal(isOpaqueHashFilename('image.png'), false);
+    assert.equal(isOpaqueHashFilename('portrait-studio.png'), false);
+
+    const hashItem = { label: 'ce98c9ff18bd269dbb91f19e0081447c.png', materialType: 'image', roleLabel: '参考图' };
+    assert.equal(resolveCandidateSecondaryText(hashItem, '图片 1', ''), '');
+    assert.equal(resolveCandidateSecondaryText(hashItem, '图片 1', 'ce98'), 'ce98c9ff18bd269dbb91f19e0081447c.png');
+    assert.equal(resolveCandidateSecondaryText({ label: 'image.png' }, '图片 2', ''), 'image.png');
+    assert.equal(resolveCandidateSecondaryText({ label: '图片 1' }, '图片 1', ''), '');
+
+    assert.equal(resolveCandidateRoleLabel({ materialType: 'image', roleLabel: '参考图' }), '');
+    assert.equal(resolveCandidateRoleLabel({ materialType: 'image', roleLabel: '图片' }), '');
+    assert.equal(resolveCandidateRoleLabel({ materialType: 'image', roleLabel: '首帧' }), '首帧');
+    assert.equal(resolveCandidateRoleLabel({ materialType: 'video', roleLabel: '参考视频' }), '参考视频');
+    assert.equal(resolveCandidateRoleLabel({ materialType: 'audio', roleLabel: '配音' }), '配音');
   });
 
   it('rebinds migrated itemId across mode/model switch and degrades non-migrated refs instead of deleting', () => {
