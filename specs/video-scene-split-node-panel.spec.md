@@ -27,3 +27,21 @@
 
 - `VideoSceneSplitConfigPanel.test.mjs`、`planVideoSceneSplitDownstream.test.mjs` 及画布回归套件全绿，`prepush:check` 通过。
 - 暗色检测列表态、暗色报错态、亮色默认态、390px 窄屏四态真实浏览器截图目检通过。
+
+## 回归验证
+
+### 草稿卸载后回填丢失
+
+- 输入范围：拆分请求飞行期间草稿节点卸载并清空局部工作区引用，画布级实时工作区保持不变或切换为另一工作区。
+- 性质：工作区未变时仍应完成扇出视频片段的回填结算；工作区已切换时应丢弃陈旧回填与错误提示。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/hooks/useVideoSceneSplitAction.test.mjs`
+- 撤回后失败：运行 `node --test plugins/plugins/omnimux-workflow/src/canvas/editor/hooks/useVideoSceneSplitAction.test.mjs`，回填被错误丢弃导致 `mutations.length` 断言失败（实际 `1 !== 2`）。
+- 恢复后通过：同一命令和输入全部通过，退出码为 0（1/1 pass）。
+
+### 缺失源节点悬空连线
+
+- 输入范围：拆分创建模式下传入的源视频节点编号已不存在于当前画布节点列表。
+- 性质：计划器不应为已删除的源节点生成悬空血缘连线。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/utils/planVideoSceneSplitDownstream.test.mjs`
+- 撤回后失败：运行 `node --test plugins/plugins/omnimux-workflow/src/canvas/editor/utils/planVideoSceneSplitDownstream.test.mjs`，`planVideoSceneSplitProvisioning omits dangling lineage edges when source node is missing in create mode` 断言失败（实际 `1 !== 0`）。
+- 恢复后通过：同一命令和输入全部通过，退出码为 0（4/4 pass）。
