@@ -697,6 +697,15 @@ body[data-ds-dark-theme] .wf-canvas-toolbar__item--primary-add:hover {
   .wf-canvas-header__button,
   .wf-canvas-root .react-flow__handle,
   .wf-canvas-toolbar,
+  .wf-canvas-root:not(.wf-canvas-root--comfy-fullscreen)
+    .wf-canvas-editor:has(
+      [data-image-inline-top-bar],
+      [data-image-inline-bottom-panel],
+      [data-image-inline-overlay],
+      [data-video-inline-bar],
+      [data-video-inline-overlay]
+    )
+    .wf-canvas-toolbar,
   .wf-canvas-toolbar__item,
   .wf-canvas-toolbar__mode-caret,
   .wf-canvas-toolbar__mode-option {

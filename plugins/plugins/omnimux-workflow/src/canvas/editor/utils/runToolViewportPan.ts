@@ -6,6 +6,7 @@
 
 import type { ImageToolMode } from '../../../shared/imageTools/types.ts';
 import {
+  DEFAULT_HEADER_CLEARANCE_PX,
   DEFAULT_SAFE_BOTTOM_DOCK_PX,
   DEFAULT_SAFE_BOTTOM_INLINE_PX,
   estimateInlineImageToolVerticalAllowances,
@@ -111,14 +112,24 @@ export function panViewportForTool(opts: {
           bottomPx: DEFAULT_DOWNSTREAM_BOTTOM_ALLOWANCE_PX,
         };
 
+  const hasMeasuredTop = Boolean(topBarRect);
   const hasMeasuredBottom = Boolean(bottomPanelRect || videoBarRect || configPanelRect);
-  const topAllowancePx = Math.max(
-    measuredTopAllowance,
-    target.topAllowancePx ?? fallbackInline.topPx,
-  );
-  const bottomAllowancePx = hasMeasuredBottom
-    ? Math.max(measuredBottomAllowance, target.bottomAllowancePx ?? 0)
-    : Math.max(measuredBottomAllowance, target.bottomAllowancePx ?? fallbackInline.bottomPx);
+  const topAllowancePx =
+    target.carrier === 'inline'
+      ? hasMeasuredTop
+        ? Math.max(measuredTopAllowance, target.topAllowancePx ?? 0)
+        : hasMeasuredBottom
+          ? Math.max(measuredTopAllowance, target.topAllowancePx ?? DEFAULT_HEADER_CLEARANCE_PX)
+          : Math.max(measuredTopAllowance, target.topAllowancePx ?? fallbackInline.topPx)
+      : Math.max(measuredTopAllowance, target.topAllowancePx ?? fallbackInline.topPx);
+  const bottomAllowancePx =
+    target.carrier === 'inline'
+      ? hasMeasuredBottom || hasMeasuredTop
+        ? Math.max(measuredBottomAllowance, target.bottomAllowancePx ?? 0)
+        : Math.max(measuredBottomAllowance, target.bottomAllowancePx ?? fallbackInline.bottomPx)
+      : hasMeasuredBottom
+        ? Math.max(measuredBottomAllowance, target.bottomAllowancePx ?? 0)
+        : Math.max(measuredBottomAllowance, target.bottomAllowancePx ?? fallbackInline.bottomPx);
 
   const panelWidthPx = Math.max(
     target.panelWidthPx ?? 0,

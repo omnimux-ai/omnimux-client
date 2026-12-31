@@ -9,6 +9,7 @@ import type { ImageToolMode } from '../../../shared/imageTools/types.ts';
 
 export const DEFAULT_TOOL_PAN_DURATION = 260;
 export const DEFAULT_SAFE_TOP_PX = 76;
+export const DEFAULT_HEADER_CLEARANCE_PX = 32;
 export const DEFAULT_SAFE_BOTTOM_INLINE_PX = 24;
 export const DEFAULT_SAFE_BOTTOM_DOCK_PX = 92;
 export const DEFAULT_SAFE_HORIZONTAL_PX = 16;
@@ -132,19 +133,21 @@ export function estimateInlineImageToolVerticalAllowances(
   mode: ImageToolMode | undefined,
 ): ToolVerticalAllowances {
   switch (mode) {
+    case 'multi_angle':
+    case 'relight':
+      return { topPx: DEFAULT_HEADER_CLEARANCE_PX, bottomPx: 260 };
+    case 'grid_split':
+      return { topPx: DEFAULT_HEADER_CLEARANCE_PX, bottomPx: 84 };
     case 'crop':
     case 'annotate':
-    case 'grid_split':
     case 'remove_watermark':
-      return { topPx: 84, bottomPx: 84 };
+      return { topPx: 84, bottomPx: 0 };
     case 'emotion':
       return { topPx: 84, bottomPx: 300 };
     case 'element_edit':
     case 'erase':
     case 'inpaint':
     case 'outpaint':
-    case 'multi_angle':
-    case 'relight':
     case 'layer_separation':
       return { topPx: 84, bottomPx: 260 };
     default:

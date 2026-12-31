@@ -138,7 +138,7 @@ import {
   useImageNodeTools,
 } from '../ImageTools';
 import { isMigratedInlineImageToolMode } from '../../../../shared/imageTools/inlineCarrier.ts';
-import { resolveConfigPanelShellWidth } from './ConfigPanel/originPanelRegistry';
+import { DEFAULT_ORIGIN_PANEL_SHELL_WIDTH, resolveConfigPanelShellWidth } from './ConfigPanel/originPanelRegistry';
 import { retryLocalDerivedImageNode } from '../ImageTools/derivedImageNodeRunner.ts';
 import { NodeCornerMarkers } from './StatusMask/NodeCornerMarkers';
 import { MaterialNodeHandles } from './NodeHandles/MaterialNodeHandles';
@@ -344,27 +344,30 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       setViewport,
     });
   }, [getViewport, setViewport]);
-  const revPromptRevealRaf1Ref = useRef<number | null>(null);
-  const revPromptRevealRaf2Ref = useRef<number | null>(null);
+  const downstreamRevealRaf1Ref = useRef<number | null>(null);
+  const downstreamRevealRaf2Ref = useRef<number | null>(null);
   useEffect(() => () => {
     if (typeof cancelAnimationFrame !== 'function') return;
-    if (revPromptRevealRaf1Ref.current !== null) cancelAnimationFrame(revPromptRevealRaf1Ref.current);
-    if (revPromptRevealRaf2Ref.current !== null) cancelAnimationFrame(revPromptRevealRaf2Ref.current);
+    if (downstreamRevealRaf1Ref.current !== null) cancelAnimationFrame(downstreamRevealRaf1Ref.current);
+    if (downstreamRevealRaf2Ref.current !== null) cancelAnimationFrame(downstreamRevealRaf2Ref.current);
   }, []);
-  const handleReversePromptNodeCreated = useCallback((targetNodeId: string) => {
+  const scheduleDownstreamReveal = useCallback((targetNodeId: string, panelWidthPx: number) => {
     if (typeof requestAnimationFrame !== 'function') return;
     if (typeof cancelAnimationFrame === 'function') {
-      if (revPromptRevealRaf1Ref.current !== null) cancelAnimationFrame(revPromptRevealRaf1Ref.current);
-      if (revPromptRevealRaf2Ref.current !== null) cancelAnimationFrame(revPromptRevealRaf2Ref.current);
+      if (downstreamRevealRaf1Ref.current !== null) cancelAnimationFrame(downstreamRevealRaf1Ref.current);
+      if (downstreamRevealRaf2Ref.current !== null) cancelAnimationFrame(downstreamRevealRaf2Ref.current);
     }
-    revPromptRevealRaf1Ref.current = requestAnimationFrame(() => {
-      revPromptRevealRaf1Ref.current = null;
-      revPromptRevealRaf2Ref.current = requestAnimationFrame(() => {
-        revPromptRevealRaf2Ref.current = null;
-        handleRevealNodeForTool({ nodeId: targetNodeId, carrier: 'downstream', panelWidthPx: 570 });
+    downstreamRevealRaf1Ref.current = requestAnimationFrame(() => {
+      downstreamRevealRaf1Ref.current = null;
+      downstreamRevealRaf2Ref.current = requestAnimationFrame(() => {
+        downstreamRevealRaf2Ref.current = null;
+        handleRevealNodeForTool({ nodeId: targetNodeId, carrier: 'downstream', panelWidthPx });
       });
     });
   }, [handleRevealNodeForTool]);
+  const handleReversePromptNodeCreated = useCallback((targetNodeId: string) => {
+    scheduleDownstreamReveal(targetNodeId, DEFAULT_ORIGIN_PANEL_SHELL_WIDTH);
+  }, [scheduleDownstreamReveal]);
 
   useEffect(() => {
     if (!activeVideoInlineTool) return undefined;
@@ -3860,6 +3863,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
               validatedParams: payload.validatedParams,
               noWorkspaceMessage: t('videoLipSync.noWorkspace'),
               createFailedMessage: t('videoLipSync.createFailed'),
+              onCreated: (createdId) => scheduleDownstreamReveal(createdId, 480),
             });
             if (ok) setAudioLipSyncOpen(false);
           }}

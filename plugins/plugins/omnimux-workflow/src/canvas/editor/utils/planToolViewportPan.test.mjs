@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  DEFAULT_HEADER_CLEARANCE_PX,
   DEFAULT_MIN_FIT_ZOOM,
   DEFAULT_SAFE_BOTTOM_DOCK_PX,
   DEFAULT_SAFE_BOTTOM_INLINE_PX,
@@ -36,7 +37,7 @@ test('planToolViewportPan: already-visible stack is a no-op', () => {
   assert.deepEqual(plan, { pan: false });
 });
 
-test('planToolViewportPan: overflowing bottom panel performs minimal upward pan', () => {
+test('planToolViewportPan: overflowing tall inline stack zooms out slightly while anchoring screen center X', () => {
   const plan = planToolViewportPan({
     nodeBounds: { x: 400, y: 200, width: 350, height: 350 },
     viewport: { x: 0, y: 0, zoom: 1 },
@@ -216,52 +217,62 @@ test('resolveAbsoluteNodeBounds: accumulates parentId chain and guards cycles', 
 });
 
 test('estimateInlineImageToolVerticalAllowances covers inline vs non-inline modes', () => {
-  const inlineModes = [
-    'crop',
-    'annotate',
-    'grid_split',
-    'remove_watermark',
+  const topAndBottomModes = [
+    'emotion',
     'element_edit',
     'erase',
     'inpaint',
     'outpaint',
-    'multi_angle',
-    'relight',
-    'emotion',
     'layer_separation',
   ];
-  for (const mode of inlineModes) {
+  for (const mode of topAndBottomModes) {
     const a = estimateInlineImageToolVerticalAllowances(mode);
-    assert.ok(a.topPx > 0 && a.bottomPx > 0, `expected positive allowances for ${mode}`);
+    assert.equal(a.topPx, 84, `expected 84px top allowance for ${mode}`);
+    assert.ok(a.bottomPx > 0, `expected positive bottom allowance for ${mode}`);
+  }
+  for (const mode of ['multi_angle', 'relight', 'grid_split']) {
+    const a = estimateInlineImageToolVerticalAllowances(mode);
+    assert.equal(a.topPx, DEFAULT_HEADER_CLEARANCE_PX, `expected header clearance only for ${mode}`);
+    assert.ok(a.bottomPx > 0, `expected positive bottom allowance for ${mode}`);
+  }
+  for (const mode of ['crop', 'annotate', 'remove_watermark']) {
+    const a = estimateInlineImageToolVerticalAllowances(mode);
+    assert.equal(a.topPx, 84, `expected 84px top allowance for ${mode}`);
+    assert.equal(a.bottomPx, 0, `expected zero bottom fallback for top-only ${mode}`);
   }
   assert.deepEqual(estimateInlineImageToolVerticalAllowances('idle'), { topPx: 0, bottomPx: 0 });
   assert.deepEqual(estimateInlineImageToolVerticalAllowances('customize'), { topPx: 0, bottomPx: 0 });
   assert.deepEqual(estimateInlineImageToolVerticalAllowances('lightbox'), { topPx: 0, bottomPx: 0 });
 });
 
-test('panViewportForTool respects measured inline panel bounds and prefers-reduced-motion', () => {
+function withMockDom(mock, fn) {
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
-  const rect = (left, top, width, height) => ({
-    left,
-    top,
-    right: left + width,
-    bottom: top + height,
-    width,
-    height,
-  });
+  globalThis.document = mock.document;
+  globalThis.window = mock.window;
+  try {
+    fn();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+}
 
-  const bottomPanel = {
-    getBoundingClientRect: () => rect(340, 560, 480, 220),
-  };
-  const topBar = {
-    getBoundingClientRect: () => rect(460, 140, 240, 44),
-  };
-  const editorEl = {
-    getBoundingClientRect: () => rect(0, 0, 1280, 720),
-  };
+const makeRect = (left, top, width, height) => ({
+  left,
+  top,
+  right: left + width,
+  bottom: top + height,
+  width,
+  height,
+});
+
+test('panViewportForTool respects measured inline panel bounds, exact math, and prefers-reduced-motion', () => {
+  const bottomPanel = { getBoundingClientRect: () => makeRect(340, 560, 480, 220) };
+  const topBar = { getBoundingClientRect: () => makeRect(460, 140, 240, 44) };
+  const editorEl = { getBoundingClientRect: () => makeRect(0, 0, 1280, 720) };
   const nodeEl = {
-    getBoundingClientRect: () => rect(405, 200, 350, 350),
+    getBoundingClientRect: () => makeRect(405, 200, 350, 350),
     closest: (sel) => (sel === '.wf-canvas-editor' ? editorEl : null),
     querySelector: (sel) => {
       if (sel === '[data-image-inline-top-bar]') return topBar;
@@ -270,33 +281,197 @@ test('panViewportForTool respects measured inline panel bounds and prefers-reduc
     },
   };
 
-  globalThis.document = {
-    querySelector: (sel) => {
-      if (sel.includes('[data-id="n1"]')) return nodeEl;
-      if (sel === '.wf-canvas-editor') return editorEl;
-      return null;
+  withMockDom(
+    {
+      document: {
+        querySelector: (sel) => {
+          if (sel.includes('[data-id="n1"]')) return nodeEl;
+          if (sel === '.wf-canvas-editor') return editorEl;
+          return null;
+        },
+      },
+      window: { matchMedia: (q) => ({ matches: q.includes('prefers-reduced-motion') }) },
     },
-  };
-  globalThis.window = {
-    matchMedia: (q) => ({ matches: q.includes('prefers-reduced-motion') }),
+    () => {
+      const calls = [];
+      const didPan = panViewportForTool({
+        target: { nodeId: 'n1', carrier: 'inline', imageMode: 'layer_separation' },
+        nodes: [{ id: 'n1', position: { x: 405, y: 200 }, data: { nodeWidth: 350, nodeHeight: 350 } }],
+        getViewport: () => ({ x: 0, y: 0, zoom: 1 }),
+        setViewport: (vp, opts) => calls.push({ vp, opts }),
+      });
+      // measuredTop = 200 - 140 = 60, measuredBottom = 780 - 550 = 230, availH = 620 -> zoom = 330/350
+      const expectedZoom = 330 / 350;
+      const expectedY = DEFAULT_SAFE_TOP_PX + 60 - 200 * expectedZoom;
+      assert.equal(didPan, true);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].opts.duration, 0);
+      assert.ok(Math.abs(calls[0].vp.zoom - expectedZoom) < 0.0001);
+      assert.ok(Math.abs(calls[0].vp.y - expectedY) < 0.001);
+    },
+  );
+});
+
+test('panViewportForTool gates absent top-bar in emotion step 2 to 32px header clearance and top-only crop to 0 bottom', () => {
+  const editorEl = { getBoundingClientRect: () => makeRect(0, 0, 1280, 720) };
+  const emotionPanel = { getBoundingClientRect: () => makeRect(300, 562, 528, 300) };
+  const emotionNodeEl = {
+    getBoundingClientRect: () => makeRect(400, 150, 350, 400),
+    closest: () => editorEl,
+    querySelector: (sel) => (sel === '[data-image-inline-bottom-panel]' ? emotionPanel : null),
   };
 
-  try {
-    const calls = [];
-    const didPan = panViewportForTool({
-      target: { nodeId: 'n1', carrier: 'inline', imageMode: 'layer_separation' },
-      nodes: [{ id: 'n1', position: { x: 405, y: 200 }, data: { nodeWidth: 350, nodeHeight: 350 } }],
-      getViewport: () => ({ x: 0, y: 0, zoom: 1 }),
-      setViewport: (vp, opts) => calls.push({ vp, opts }),
-    });
-    assert.equal(didPan, true);
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].opts.duration, 0);
-    assert.ok(calls[0].vp.y < 0);
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
+  withMockDom(
+    {
+      document: {
+        querySelector: (sel) => (sel.includes('[data-id="n-emo"]') ? emotionNodeEl : editorEl),
+      },
+      window: { matchMedia: () => ({ matches: false }) },
+    },
+    () => {
+      const calls = [];
+      const didPan = panViewportForTool({
+        target: { nodeId: 'n-emo', carrier: 'inline', imageMode: 'emotion' },
+        nodes: [{ id: 'n-emo', position: { x: 400, y: 150 }, data: { nodeWidth: 350, nodeHeight: 400 } }],
+        getViewport: () => ({ x: 0, y: 0, zoom: 1 }),
+        setViewport: (vp, opts) => calls.push({ vp, opts }),
+      });
+      // No top bar -> topAllowance = 32, bottomAllowance = 862 - 550 = 312, zoom = (620 - 32 - 312) / 400 = 0.69
+      assert.equal(didPan, true);
+      assert.ok(Math.abs(calls[0].vp.zoom - 0.69) < 0.0001);
+      const bottomScreen = 550 * calls[0].vp.zoom + calls[0].vp.y + 312;
+      assert.ok(Math.abs(bottomScreen - (720 - DEFAULT_SAFE_BOTTOM_INLINE_PX)) < 1);
+    },
+  );
+
+  const cropTopBar = { getBoundingClientRect: () => makeRect(455, 76, 240, 44) };
+  const cropNodeEl = {
+    getBoundingClientRect: () => makeRect(400, 120, 350, 520),
+    closest: () => editorEl,
+    querySelector: (sel) => (sel === '[data-image-inline-top-bar]' ? cropTopBar : null),
+  };
+  withMockDom(
+    {
+      document: {
+        querySelector: (sel) => (sel.includes('[data-id="n-crop"]') ? cropNodeEl : editorEl),
+      },
+      window: { matchMedia: () => ({ matches: false }) },
+    },
+    () => {
+      const didPan = panViewportForTool({
+        target: { nodeId: 'n-crop', carrier: 'inline', imageMode: 'crop' },
+        nodes: [{ id: 'n-crop', position: { x: 400, y: 120 }, data: { nodeWidth: 350, nodeHeight: 520 } }],
+        getViewport: () => ({ x: 0, y: 0, zoom: 1 }),
+        setViewport: () => { throw new Error('should not pan when top-only crop fits'); },
+      });
+      assert.equal(didPan, false);
+    },
+  );
+});
+
+test('panViewportForTool handles containerRect offset, zoom != 1, normal-flow video bar, downstream panel, and missing nodeEl', () => {
+  // 1. Non-zero containerRect + zoom = 0.8
+  const offsetEditor = { getBoundingClientRect: () => makeRect(120, 60, 1000, 600) };
+  const offsetBottomPanel = { getBoundingClientRect: () => makeRect(320, 492, 480, 200) };
+  const offsetNodeEl = {
+    getBoundingClientRect: () => makeRect(290, 240, 280, 240),
+    closest: () => offsetEditor,
+    querySelector: (sel) => (sel === '[data-image-inline-bottom-panel]' ? offsetBottomPanel : null),
+  };
+  withMockDom(
+    {
+      document: {
+        querySelector: (sel) => (sel.includes('[data-id="n-zoom"]') ? offsetNodeEl : offsetEditor),
+      },
+      window: { matchMedia: () => ({ matches: false }) },
+    },
+    () => {
+      const calls = [];
+      const didPan = panViewportForTool({
+        target: { nodeId: 'n-zoom', carrier: 'inline', imageMode: 'relight' },
+        nodes: [{ id: 'n-zoom', position: { x: 200, y: 200 }, data: { nodeWidth: 350, nodeHeight: 300 } }],
+        getViewport: () => ({ x: 10, y: 20, zoom: 0.8 }),
+        setViewport: (vp, opts) => calls.push({ vp, opts }),
+      });
+      assert.equal(didPan, true);
+      assert.equal(calls[0].vp.zoom, 0.8);
+      assert.equal(calls[0].vp.y, -36);
+    },
+  );
+
+  // 2. Normal-flow video inline bar produces identical pan with or without updated measured.height
+  const plainEditor = { getBoundingClientRect: () => makeRect(0, 0, 1280, 720) };
+  const videoBar = { getBoundingClientRect: () => makeRect(400, 638, 350, 88) };
+  const videoNodeEl = {
+    getBoundingClientRect: () => makeRect(400, 430, 350, 296),
+    closest: () => plainEditor,
+    querySelector: (sel) => (sel === '[data-video-inline-bar]' ? videoBar : null),
+  };
+  const results = [];
+  for (const node of [
+    { id: 'n-vid', position: { x: 400, y: 430 }, data: { nodeWidth: 350, nodeHeight: 200 } },
+    { id: 'n-vid', position: { x: 400, y: 430 }, measured: { width: 350, height: 296 }, data: { nodeWidth: 350, nodeHeight: 200 } },
+  ]) {
+    withMockDom(
+      {
+        document: { querySelector: (sel) => (sel.includes('[data-id="n-vid"]') ? videoNodeEl : plainEditor) },
+        window: { matchMedia: () => ({ matches: false }) },
+      },
+      () => {
+        panViewportForTool({
+          target: { nodeId: 'n-vid', carrier: 'inline' },
+          nodes: [node],
+          getViewport: () => ({ x: 0, y: 0, zoom: 1 }),
+          setViewport: (vp) => results.push(vp.y),
+        });
+      },
+    );
   }
+  assert.deepEqual(results, [-30, -30]);
+
+  // 3. Downstream ConfigPanelShell uses safeBottomPx = 92; missing nodeEl falls back cleanly
+  const configPanel = { getBoundingClientRect: () => makeRect(365, 562, 420, 140) };
+  const downstreamNodeEl = {
+    getBoundingClientRect: () => makeRect(400, 250, 350, 300),
+    closest: () => plainEditor,
+    querySelector: (sel) => (sel === '.wf-panel-shell' ? configPanel : null),
+  };
+  withMockDom(
+    {
+      document: { querySelector: (sel) => (sel.includes('[data-id="n-down"]') ? downstreamNodeEl : plainEditor) },
+      window: { matchMedia: () => ({ matches: false }) },
+    },
+    () => {
+      const calls = [];
+      panViewportForTool({
+        target: { nodeId: 'n-down', carrier: 'downstream', panelWidthPx: 420 },
+        nodes: [{ id: 'n-down', position: { x: 400, y: 250 }, data: { nodeWidth: 350, nodeHeight: 300 } }],
+        getViewport: () => ({ x: 0, y: 0, zoom: 1 }),
+        setViewport: (vp) => calls.push(vp),
+      });
+      // bottom = 702 vs safeBottomEdge = 720 - 92 = 628 -> dy = -74
+      assert.equal(calls[0].y, -74);
+    },
+  );
+
+  withMockDom(
+    {
+      document: { querySelector: (sel) => (sel === '.wf-canvas-editor' ? plainEditor : null) },
+      window: { matchMedia: () => ({ matches: false }) },
+    },
+    () => {
+      const calls = [];
+      const didPan = panViewportForTool({
+        target: { nodeId: 'n-offscreen', carrier: 'downstream', panelWidthPx: 600 },
+        nodes: [{ id: 'n-offscreen', position: { x: 400, y: 250 }, data: { nodeWidth: 350, nodeHeight: 300 } }],
+        getViewport: () => ({ x: 0, y: 0, zoom: 1 }),
+        setViewport: (vp) => calls.push(vp),
+      });
+      // Fallback bottomAllowance = 180 -> bottom = 550 + 180 = 730 vs 628 -> dy = -102
+      assert.equal(didPan, true);
+      assert.equal(calls[0].y, -102);
+    },
+  );
 });
 
 test('workbench-theme.css yields .wf-canvas-toolbar below active inline tools without affecting comfy fullscreen', () => {
@@ -327,7 +502,12 @@ test('workbench-theme.css yields .wf-canvas-toolbar below active inline tools wi
   const reducedMotionBlocks = [...themeCss.matchAll(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\n\}/g)].map((m) => m[0]);
   assert.ok(reducedMotionBlocks.length > 0, 'missing prefers-reduced-motion block');
   assert.ok(
-    reducedMotionBlocks.some((block) => /\.wf-canvas-toolbar,/.test(block) && /transition:\s*none;/.test(block)),
-    'expected prefers-reduced-motion block to disable transitions on .wf-canvas-toolbar',
+    reducedMotionBlocks.some(
+      (block) =>
+        /\.wf-canvas-toolbar,/.test(block)
+        && /\.wf-canvas-root:not\(\.wf-canvas-root--comfy-fullscreen\)/.test(block)
+        && /transition:\s*none;/.test(block),
+    ),
+    'expected prefers-reduced-motion block to disable transitions on both base and yielded .wf-canvas-toolbar',
   );
 });

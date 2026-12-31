@@ -89,6 +89,7 @@ import { GridSplitPicker } from './GridSplitMenu.tsx';
 import type { GridSplitConfirmPayload } from './ImageGridSplitOverlay';
 import type { ImageToolsOverlayHostProps } from './ImageToolsOverlayHost';
 import { isInlineImageToolMode } from '../../../../shared/imageTools/inlineCarrier.ts';
+import { DEFAULT_ORIGIN_PANEL_SHELL_WIDTH } from '../MaterialNode/ConfigPanel/originPanelRegistry';
 import { findCanvasNodeElement, type RevealToolTarget } from '../../utils/runToolViewportPan.ts';
 
 export interface UseImageNodeToolsInput {
@@ -198,7 +199,12 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       if (event.button === 0) primaryPointerDown = true;
     };
     const onWindowPointerEnd = () => {
-      primaryPointerDown = false;
+      if (primaryPointerDown) {
+        primaryPointerDown = false;
+        if (panelEl) {
+          lastHeight = panelEl.getBoundingClientRect().height;
+        }
+      }
     };
 
     raf1 = requestAnimationFrame(() => {
@@ -213,8 +219,9 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
         if (!panelEl) return;
         lastHeight = panelEl.getBoundingClientRect().height;
         panelEl.addEventListener('pointerdown', onPanelPointerDown);
-        window.addEventListener('pointerup', onWindowPointerEnd);
-        window.addEventListener('pointercancel', onWindowPointerEnd);
+        window.addEventListener('pointerup', onWindowPointerEnd, { capture: true });
+        window.addEventListener('pointercancel', onWindowPointerEnd, { capture: true });
+        window.addEventListener('blur', onWindowPointerEnd);
         observer = new ResizeObserver(() => {
           if (cancelled || !panelEl) return;
           const nextHeight = panelEl.getBoundingClientRect().height;
@@ -240,8 +247,9 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       if (observer) observer.disconnect();
       if (panelEl) panelEl.removeEventListener('pointerdown', onPanelPointerDown);
       if (typeof window !== 'undefined') {
-        window.removeEventListener('pointerup', onWindowPointerEnd);
-        window.removeEventListener('pointercancel', onWindowPointerEnd);
+        window.removeEventListener('pointerup', onWindowPointerEnd, { capture: true });
+        window.removeEventListener('pointercancel', onWindowPointerEnd, { capture: true });
+        window.removeEventListener('blur', onWindowPointerEnd);
       }
     };
   }, [mode, nodeId]);
@@ -444,7 +452,11 @@ export function useImageNodeTools(input: UseImageNodeToolsInput): UseImageNodeTo
       autoRun: false,
     });
     if (createdId) {
-      scheduleReveal({ nodeId: createdId, carrier: 'downstream', panelWidthPx: 570 });
+      scheduleReveal({
+        nodeId: createdId,
+        carrier: 'downstream',
+        panelWidthPx: DEFAULT_ORIGIN_PANEL_SHELL_WIDTH,
+      });
     }
   }, [canOperateImage, label, nodeId, previewUrl, scheduleReveal, t]);
 
