@@ -149,9 +149,9 @@ export function QuickPromptsPopover({
     const idealLeft = btnRect.right - popWidth + 24
     const left = Math.max(12, Math.min(idealLeft, window.innerWidth - popWidth - 12))
     const bottomOffset = Math.max(12, window.innerHeight - topAnchor + 8)
-    pop.style.setProperty('--omx-qp-width', `${Math.round(popWidth)}px`)
-    pop.style.setProperty('--omx-qp-left', `${Math.round(left)}px`)
-    pop.style.setProperty('--omx-qp-bottom', `${Math.round(bottomOffset)}px`)
+    pop.style.setProperty('--omnimux-qp-width', `${Math.round(popWidth)}px`)
+    pop.style.setProperty('--omnimux-qp-left', `${Math.round(left)}px`)
+    pop.style.setProperty('--omnimux-qp-bottom', `${Math.round(bottomOffset)}px`)
   }, [triggerRef])
 
   useEffect(() => {

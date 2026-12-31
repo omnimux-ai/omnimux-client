@@ -107,9 +107,9 @@ export const QUICK_PROMPTS_CSS = `
 /* ── L2 实体不透明命令浮层（严禁 backdrop-filter） ── */
 .omx-qp-popover {
   position: fixed;
-  left: var(--omx-qp-left, 12px);
-  bottom: var(--omx-qp-bottom, 88px);
-  width: var(--omx-qp-width, 500px);
+  left: var(--omnimux-qp-left, 12px);
+  bottom: var(--omnimux-qp-bottom, 88px);
+  width: var(--omnimux-qp-width, 500px);
   max-width: calc(100vw - 24px);
   max-height: min(560px, calc(100vh - 110px));
   box-sizing: border-box;
