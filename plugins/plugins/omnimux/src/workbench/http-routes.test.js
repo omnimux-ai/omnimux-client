@@ -68,23 +68,25 @@ it('only a live window queried for the review can confirm visibility via HTTP', 
   const hubEvents = createHubEventBus()
   const mailbox = createWorkbenchMailbox({ hubEvents, rpcTimeoutMs: 150 })
   let acknowledge
+  let canVerify = true
   t.after(registerWorkbenchHttpRoutes({
     register(route) {
       if (route.path === '/omnimux/workbench/rpc/ack') acknowledge = route.handler
       return () => {}
     },
-  }, { hubEvents, mailbox, getConnection: () => ({ requestRejection: () => undefined }) }))
+  }, { hubEvents, mailbox, verifySession: async id => canVerify && id === 'current-review',
+    getConnection: () => ({ requestRejection: () => undefined }) }))
   const sessionId = 'current-review'
   let requestId
   const attach = () => hubEvents.attachWindow({
     isAuthenticated: () => true,
     send(event) { requestId = event.payload.requestId; return true },
   })
-  const register = async sender => {
+  const register = async (sender, displayed = sessionId) => {
     const req = { headers: { 'x-omnimux-window-proof': sender.proof } }
-    const snapshot = { schemaVersion: 1, ok: true, sessionId, capturedAt: Date.now(),
+    const snapshot = { schemaVersion: 1, ok: true, sessionId: displayed, capturedAt: Date.now(),
       surface: { tabId: 'omnimux-social:workbench', panelOpen: true }, view: { pageId: 'publish' } }
-    assert.ok(await hubEvents.updateWindowViewport(req, snapshot, id => id === sessionId))
+    assert.ok(await hubEvents.updateWindowViewport(req, snapshot, id => id === displayed))
   }
   const reply = async (sender, capturedAt = Date.now()) => {
     const body = { requestId, sessionId, capturedAt, ok: true, applied: true, code: 'already-active' }
@@ -116,5 +118,17 @@ it('only a live window queried for the review can confirm visibility via HTTP', 
   const confirmed = mailbox.isReviewVisible(sessionId)
   await reply(live)
   assert.equal(await confirmed, true)
+  await register(live, 'previous-session')
+  const switched = mailbox.isReviewVisible(sessionId)
+  await reply(live, Date.now() + 1)
+  assert.equal(await switched, true, 'the previous heartbeat cannot veto a newer, verified session')
+  canVerify = false
+  const unavailable = mailbox.isReviewVisible(sessionId)
+  await reply(live, Date.now() + 1)
+  assert.equal(await unavailable, false, 'a session change still needs verification')
+  canVerify = true
+  const left = mailbox.isReviewVisible(sessionId)
+  await reply(live, Date.now() - 1000)
+  assert.equal(await left, false, 'a newer heartbeat in another session supersedes the receipt')
   mailbox.clearPending()
 })

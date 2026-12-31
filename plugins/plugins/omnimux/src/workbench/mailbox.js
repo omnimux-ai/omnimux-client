@@ -132,24 +132,30 @@ export function createWorkbenchMailbox(options = {}) {
     })
   }
 
-  function handleRpcAck(ackBody, sender) {
+  async function confirmVisibleReview(pending, ack, sender, verifySession) {
+    if (!pending.windows.has(sender) || !sender.isAlive() || !ack.ok || !ack.applied ||
+        ack.code !== 'already-active' || ack.sessionId !== pending.visibleSession ||
+        !Number.isFinite(ack.capturedAt)) return { ok: true }
+
+    // The first receipt after a session change can precede its heartbeat.
+    // Verify the new session and only let a newer viewport contradict that receipt.
+    if (sender.getViewport()?.sessionId !== ack.sessionId && !await verifySession?.(ack.sessionId)) return { ok: true }
+    if (!sender.isAlive() || Date.now() >= pending.expiresAt || pendingRpcs.get(ack.requestId) !== pending) return { ok: true }
+    const current = sender.getViewport()
+    if (current && current.capturedAt > ack.capturedAt && (current.sessionId !== ack.sessionId ||
+        !current.surface?.panelOpen || !isSocialAnalyticsView(current.surface.tabId, current.view))) return { ok: true }
+    pending.resolve(true)
+    return { ok: true }
+  }
+
+  function handleRpcAck(ackBody, sender, verifySession) {
     const val = validateRpcAck(ackBody)
     if (!val.valid) return { ok: false, error: val.error }
     const pending = pendingRpcs.get(ackBody.requestId)
     if (!pending) {
       return { ok: false, error: 'unknown-request-id' }
     }
-    if (pending.visibleSession) {
-      // Other visible windows may still reply until this short query expires.
-      if (!pending.windows.has(sender) || !sender.isAlive() || Date.now() >= pending.expiresAt) return { ok: true }
-      const current = sender.getViewport()
-      if (!Number.isFinite(ackBody.capturedAt) || current?.sessionId !== pending.visibleSession) return { ok: true }
-      if (current.capturedAt > ackBody.capturedAt && (!current.surface?.panelOpen ||
-          !isSocialAnalyticsView(current.surface.tabId, current.view))) return { ok: true }
-      if (ackBody.ok && ackBody.applied && ackBody.code === 'already-active'
-          && ackBody.sessionId === pending.visibleSession) pending.resolve(true)
-      return { ok: true }
-    }
+    if (pending.visibleSession) return confirmVisibleReview(pending, ackBody, sender, verifySession)
     // Only a rendered review can finish a broadcast early. A second window may still be mounting.
     if (pending.review) {
       const { background, ...receipt } = ackBody
