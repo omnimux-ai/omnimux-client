@@ -57,3 +57,29 @@
 - 推翻条件：若 `assets_quick_prompts` 触发工具预算门禁失败、若 500 条批量导入耗时不可接受或破坏 `library.json` 一致性、或若原生 `conversation.input.dock` / `conversation.input.right` 挂载破坏既有输入框宽度或密度单测。
 - 最小实验：先通过 `store.test.js` 验证首次种子建档、增改移删双向同步、500 条批量导入导出及路径逃逸拦截，再通过 `ego-browser` 实测深浅双主题、`390px` 窄屏、JSON 导入导出与资产库文件联动。
 - 原创与许可证声明：全部实现均为本仓原创代码，未复制第三方源码或视觉资产。
+
+## 回归验证
+
+### 事件总线双参数订阅与错误恢复
+
+- 输入范围：携带真实双参数 `subscribe(type, cb)` 契约的 `window.__omnimuxHubEvents` 事件总线，以及首次加载抛出 `network-down` 与变更请求抛出 `offline-test` 的场景。
+- 性质：客户端须以 `subscribe('omnimux:assets:changed', cb)` 订阅事件，并在加载失败时渲染可重试的 `role="alert"` 错误态、在变更失败时捕获异常并展示错误提示。
+- 属性用例：`plugins/plugins/omnimux-assets/src/client/quick-prompts.e2e.test.js`
+- 撤回后失败：在基线提交 `692d053ef` 上以真实 `installHubEventsGlobal` 双参数契约调用 `subscribe(onHubEvent)` 会抛出 `TypeError: event subscriber must be a function`，且 `QuickPromptsPopover` 未渲染 `state.error` 导致加载失败显示空列表。
+- 恢复后通过：在当前修复提交上运行 `node --test --test-force-exit plugins/plugins/omnimux-assets/src/client/quick-prompts.e2e.test.js`，4 项全部通过（退出码 0）。
+
+### 合并导入重名复用、大小写重命名与异常分组防护
+
+- 输入范围：合并导入时同批将旧条目 `Alpha` 改名为 `Beta` 并新增另一条 `Alpha`；macOS APFS 大小写不敏感目录将 `api` 改名为 `API`；分组名为 `__proto__`、标题或分组含 NUL 字节，以及存在畸形百分比编码的 `source` 资产。
+- 性质：合并导入与大小写重命名不得误删刚写入的 `.md` 文件，`__proto__` 分组须安全持久化，NUL 字节输入须被拒绝，畸形 `source` 不得阻断其余提示词加载。
+- 属性用例：`plugins/plugins/omnimux-assets/src/quick-prompts/store.test.js`
+- 撤回后失败：在基线提交 `692d053ef` 上复现，合并导入重名复用后重载丢失 `qp-new-alpha`（`load total: 5` 对比 `import total: 6`），大小写重命名后重载 `still exists: false`，`__proto__` 分组未写入索引键。
+- 恢复后通过：在当前修复提交上运行 `node --test plugins/plugins/omnimux-assets/src/quick-prompts/store.test.js`，6 项全部通过（退出码 0）。
+
+### HTTP 删除与覆盖导入确认守卫
+
+- 输入范围：向 `POST /omnimux/assets/quick-prompts` 发送缺省 `confirm` 的 `action: 'delete'` 与 `action: 'import', mode: 'replace'` 请求，以及携带 `confirm: true` 的删除请求。
+- 性质：缺少 `confirm: true` 时必须拒绝并返回 400 `confirmation-required`，携带 `confirm: true` 时正常执行。
+- 属性用例：`plugins/plugins/omnimux-assets/src/http-routes.test.js`
+- 撤回后失败：在基线提交 `692d053ef` 上 `http-routes.js` 的 `delete` 与 `replace` 分支未校验 `body.confirm`，缺省确认仍直接执行写入。
+- 恢复后通过：在当前修复提交上运行 `node --test plugins/plugins/omnimux-assets/src/http-routes.test.js`，含 `confirmation-required` 拒止与放行断言在内全部通过（退出码 0）。
