@@ -393,7 +393,7 @@ export function InfluencerStage({ t, visible = true }) {
       hidden: !visible,
       style: visible ? undefined : { display: 'none' },
     },
-    createElement('div', { className: 'omx-stage-sticky omnimux-influencer-stage-header' }),
+    createElement('div', { className: 'omx-stage-sticky', hidden: true }),
     createElement(
       'div',
       {
