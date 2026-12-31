@@ -49,7 +49,7 @@ description: 基于爆款参考视频或创作意图执行五维深度解构、1
 
 ## 4. 五阶段标准复刻闭环
 
-1. **参考解构与取证建档**：先调 `video_process`（`video_forensics` / `audio_analyze` / 按需 `video_survey` 与 `audio_stems`）获取确定性取证，再结合 `video_analyze`（可传 `forensics` 与 `audio_analysis` 融合防幻觉）与 `references/01-deconstruct-and-brief.md`、`references/06-forensics-review-and-memory.md` 完成 11 类判定、复用镜 `sameClipAs`、`overlayAnchors` 与 `swaps`/`adapt` 核查；先查 `replication_memory.mjs lookup` 确认历史用户纠偏与偏好。
+1. **参考解构与取证建档**：先调 `video_process`（`video_forensics` / `audio_analyze` / 按需 `video_survey` 与 `audio_stems`，后两者须传顶层 `dest` 输出目录）获取确定性取证，再结合 `video_analyze`（可传 `forensics` 与 `audio_analysis` 融合防幻觉）与 `references/01-deconstruct-and-brief.md`、`references/06-forensics-review-and-memory.md` 完成 11 类判定、复用镜 `sameClipAs`、`overlayAnchors` 与 `swaps`/`adapt` 核查；先查 `replication_memory.mjs lookup` 确认历史用户纠偏与偏好。
 2. **计划落盘与生前门禁**：按 `schemas/video-replication-plan.schema.json` 落盘 `<work_dir>/video-replication-plan.json`（含 `targetModel`、可选 `forensicsRef`/`audioPlan`/`swaps`/`adapt`/`sameClipAs`/`imageReviewDecision`/`transitionIn`/`stillMotionParams` 与 `generationUnits`），执行预检脚本直至退出码为 `0`：
    ```bash
    node <skill_dir>/scripts/validate_video_replication_plan.mjs --plan <work_dir>/video-replication-plan.json

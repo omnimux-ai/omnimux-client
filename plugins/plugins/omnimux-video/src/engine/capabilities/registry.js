@@ -24,7 +24,8 @@ import * as audioMix from './audio-mix.js'
 
 /**
  * Slug registry: every capability module exposes
- * `{ slug, timeoutMs, destKind, validate, execute }`.
+ * `{ slug, timeoutMs, destKind, validate, execute }` and optionally
+ * `{ resolveDestKind, missingDestHint }`.
  */
 export const CAPABILITIES = {
   media_metadata: probe,

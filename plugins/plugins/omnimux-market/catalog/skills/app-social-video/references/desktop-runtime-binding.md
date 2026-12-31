@@ -34,7 +34,7 @@
 - **账号内只读采集（按需授权）**：仅在用户明确授权且需受限页面样本时，先调 `omnimux_activate_tools` 激活 `social_ops` 域，再调 `social_data_collect`。
 - **内置模板与钩子预设**：`omnimux_creative_templates_search`（`category: "apps-software"`）、`omnimux_creative_template_get`、`omnimux_marketing_presets_search`（`dimension: "hook"` / `"format"`）。
 - **逐秒拆解**：
-  1. `video_process`（`capability: "media_metadata"` / `"video_scene_detect"` / `"video_thumbnail_extract"`）测量画幅、总时长、真实转场切点与首中尾帧；
+  1. `video_process`（`capability: "media_metadata"` / `"video_scene_detect"` / `"video_thumbnail_extract"`；`video_scene_detect` 仅要切点传 `extractFrames: false`，抽帧须传顶层 `dest` 目录，`video_thumbnail_extract` 须传顶层 `dest` 文件路径）测量画幅、总时长、真实转场切点与首中尾帧；
   2. `video_analyze` 拆解前 3 秒画面、结果揭示秒数、文案节奏与收尾 CTA；
   3. 有口播样本调用 `omnimux_speech_to_text` 获取口播句式与时长；需复用镜头运动时调 `video_reverse_prompt`。
 

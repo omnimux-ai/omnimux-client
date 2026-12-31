@@ -24,21 +24,27 @@ export {
  * Ensure the destination is ready for the capability's destKind.
  * single → parent dir exists; multi → the directory exists; none → no-op.
  * @param {string} dest @param {'single'|'multi'|'none'} kind
+ * @param {string} [capability] @param {{ hint?: string }} [options]
  */
-export async function prepDest(dest, kind, capability = '') {
+export async function prepDest(dest, kind, capability = '', options = {}) {
   if (kind === 'none') return
-  if (!String(dest || '').trim()) {
+  if (typeof dest !== 'string' || !dest.trim()) {
+    const hintSuffix = typeof options?.hint === 'string' && options.hint.trim()
+      ? ` (${options.hint.trim()})`
+      : ''
     if (kind === 'single') {
       throw new VideoError(
         'video-invalid-input',
-        capability ? `dest (output file path) is required for ${capability}` : 'dest is required for single capabilities',
+        capability
+          ? `dest (output file path) is required in top-level "dest" for ${capability}${hintSuffix}`
+          : `dest (output file path) is required for single capabilities${hintSuffix}`,
       )
     }
     throw new VideoError(
       'video-invalid-input',
       capability
-        ? `dest (output directory path) is required for ${capability} (multi-output capability)`
-        : 'dest is required for multi capabilities',
+        ? `dest (output directory path) is required in top-level "dest" for ${capability} (multi-output capability)${hintSuffix}`
+        : `dest (output directory path) is required for multi capabilities${hintSuffix}`,
     )
   }
   if (kind === 'single') await mkdir(dirname(dest), { recursive: true })
@@ -80,7 +86,7 @@ export async function executeVideoProcess({ capability, input, dest, signal, bin
     throw new VideoError('video-canceled', 'video process canceled')
   }
   const effectiveDestKind = typeof cap.resolveDestKind === 'function' ? cap.resolveDestKind(input) : cap.destKind
-  await prepDest(dest, effectiveDestKind, cap.slug)
+  await prepDest(dest, effectiveDestKind, cap.slug, { hint: cap.missingDestHint })
 
   const tmpDir = await mkdtemp(join(tmpdir(), 'omnimux-video-'))
   /** @type {Set<string>} files written this request (cleaned on failure) */

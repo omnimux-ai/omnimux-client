@@ -352,7 +352,7 @@ export function apply(ctx, config = {}) {
       },
       dest: {
         type: 'string',
-        description: 'Output file path (single-file ops) or output dir (video_split/unit_split/scene_detect/survey/drive_prep/audio_stems). Omit only for media_metadata, audio_analyze, video_forensics, or video_scene_detect when extractFrames=false and extractShotFrames!=true.',
+        description: 'Output file (single) or dir (video_split/video_unit_split/video_scene_detect/video_survey/video_drive_prep/audio_stems). Required except media_metadata, audio_analyze, video_forensics, or video_scene_detect(extractFrames=false,extractShotFrames!=true).',
       },
     }, { additionalProperties: false }),
     output: jsonOut,

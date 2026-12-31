@@ -14,6 +14,7 @@ import { classifyTransitionSpan, detectContentCropBox } from '../forensics-math.
 export const slug = 'video_scene_detect'
 export const timeoutMs = 300_000
 export const destKind = 'multi'
+export const missingDestHint = 'or set input.extractFrames=false (with extractShotFrames omitted/false) for read-only detection'
 
 /**
  * Only require an output directory when frames will actually be written.

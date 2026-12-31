@@ -18,7 +18,7 @@ description: "UGC 广告逐镜复刻专家。打通「三轮确认门控 -> 统�
 ## 第一轮门控：参考拆解与目标对齐
 
 1. **提取视听结构与真实切点**：
-   - 先调 `video_process`（`media_metadata`、`video_forensics`、`audio_analyze` 与 `video_scene_detect`；混音人声可靠性低时按需调 `audio_stems` 分轨）取得确定性取证，再传入 `video_analyze` 做五维拆解与防幻觉融合（转码视频禁用噪声推断、单镜头 AI 必附反方证据）；
+   - 先调 `video_process`（`media_metadata`、`video_forensics`、`audio_analyze` 与 `video_scene_detect`，仅要切点传 `extractFrames: false`，抽帧须传顶层 `dest` 目录；混音人声可靠性低时按需调 `audio_stems` 分轨并传顶层 `dest` 目录）取得确定性取证，再传入 `video_analyze` 做五维拆解与防幻觉融合（转码视频禁用噪声推断、单镜头 AI 必附反方证据）；
    - 对含口播的视频调 `omnimux_speech_to_text` 提取逐词脚本、语速与停连结构。
 2. **输出分镜、素材边界与动作适配表**：
    - 明确列出每镜时间码、底层制作方式、景别、类别（`Talking Head 出镜口播` / `Silent B-roll 产品空镜` / `动作驱动` / `静图推拉`）与卖点映射；
