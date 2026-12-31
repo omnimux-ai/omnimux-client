@@ -221,3 +221,20 @@ test('verifyMultimodalContracts: 模型仍声明支持图片时，操作丢失�
   assert.equal(result.ok, false, '总表与可执行操作不一致时必须失败');
   assert.ok(result.errors.some((message) => message.includes('[GATEWAY_IMAGE_INPUT_MISSING]') && message.includes(id)));
 });
+
+test('verifyMultimodalContracts: 实际布局必须能接收声明的图片，数量限制不能漂移', () => {
+  const snapshot = bundledSnapshot();
+  const { id } = fixtureModel(snapshot);
+  for (const patch of [{ allowedMimes: ['video/mp4'] }, { min: 2, max: 1 }]) {
+    const result = verifyMultimodalContracts({
+      snapshot,
+      deriveLayout: (canvas, modelId, operationId) => {
+        const layout = deriveSlotLayout(canvas, modelId, operationId);
+        if (modelId !== id) return layout;
+        return { ...layout, slots: layout.slots.map((slot) => slot.type === 'image' ? { ...slot, ...patch } : slot) };
+      },
+    });
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.some((message) => message.includes('[CANVAS_IMAGE_SLOT_UNUSABLE]') && message.includes(id)));
+  }
+});

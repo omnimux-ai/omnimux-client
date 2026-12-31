@@ -117,6 +117,7 @@ describe('EventsClient', () => {
     assert.deepEqual([acks[1].applied, acks[1].code], [false, 'view-not-confirmed'])
     await send('review-queued', 'background-session')
     assert.deepEqual([acks[2].applied, acks[2].code], [true, 'queued'])
+    assert.equal(acks[2].background, true)
     assert.equal(opened[2].reveal, false)
     assert.equal(opened[2].sessionId, 'background-session')
     assert.equal(opened[2].meta?.socialPageRequestId, 'review-queued')

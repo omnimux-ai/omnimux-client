@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createWorkbenchMailbox } from './mailbox.js'
+import { createEventsClient } from '../client/events-client.js'
 import { createHubEventBus } from '../events/hub-event-bus.js'
 
 describe('WorkbenchMailbox', () => {
@@ -155,5 +156,61 @@ describe('WorkbenchMailbox', () => {
       surface: { tabId: 'omnimux-assets:library', panelOpen: true },
     })
     assert.deepEqual(seen, ['omnimux-clip:studio'])
+  })
+})
+
+describe('growth review receipts across windows', () => {
+  const tabId = 'omnimux-social:workbench'
+  const request = { requestId: 'review', sessionId: 'foreground', tabId, view: { pageId: 'analytics' } }
+
+  it('prefers the rendered review over an earlier queue receipt from another window', async (t) => {
+    const bus = createHubEventBus()
+    const mailbox = createWorkbenchMailbox({ hubEvents: bus })
+    const deliveries = []
+    const receipts = []
+    let showReview
+    for (const sessionId of ['other', 'foreground']) {
+      const wb = {
+        getCurrentSessionId: () => sessionId,
+        open: () => sessionId === 'other' ? true : new Promise(resolve => { showReview = () => resolve(true) }),
+        getUiContext: () => ({ sessionId, surface: { tabId, panelOpen: true }, view: request.view }),
+      }
+      const client = createEventsClient({
+        getWorkbench: () => wb,
+        fetch: async (_url, { body }) => {
+          const ack = JSON.parse(body)
+          const result = mailbox.handleRpcAck(ack)
+          receipts.push([ack.code, result.ok])
+          return result
+        },
+      })
+      const unsubscribe = bus.subscribe(event => deliveries.push(client.notifyMessageForTests(event)))
+      t.after(() => { unsubscribe(); client.disconnect() })
+    }
+    const response = mailbox.sendRpc(request)
+    await deliveries[0]
+    assert.deepEqual(receipts, [['queued', true]])
+    showReview()
+    await deliveries[1]
+    assert.equal((await response).code, 'opened')
+    assert.deepEqual(receipts, [['queued', true], ['opened', true]])
+  })
+
+  it('keeps the queue receipt at the deadline only if no foreground response arrived', async () => {
+    const mailbox = createWorkbenchMailbox({ hubEvents: createHubEventBus(), rpcTimeoutMs: 30 })
+    const queued = { requestId: request.requestId, tabId, ok: true, applied: true, code: 'queued' }
+    const fallback = mailbox.sendRpc(request)
+    assert.ok(mailbox.handleRpcAck(queued).ok)
+    assert.deepEqual(await fallback, queued)
+    const foreground = mailbox.sendRpc(request)
+    const opened = { ...queued, code: 'opened' }
+    mailbox.handleRpcAck({ ...queued, background: true, applied: false, code: 'open-failed' })
+    mailbox.handleRpcAck(opened)
+    assert.deepEqual(await foreground, opened)
+    const blocked = mailbox.sendRpc(request)
+    mailbox.handleRpcAck(queued)
+    const rejected = { ...queued, applied: false, code: 'view-not-confirmed' }
+    mailbox.handleRpcAck(rejected)
+    assert.deepEqual(await blocked, rejected)
   })
 })

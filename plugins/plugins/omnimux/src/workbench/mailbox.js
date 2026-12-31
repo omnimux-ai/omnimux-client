@@ -6,7 +6,7 @@
  * cannot overwrite each other's active workbench state.
  */
 
-import { isViewportStale, validateEnvelope, validateRpcAck } from './contract.js'
+import { isSocialAnalyticsView, isViewportStale, validateEnvelope, validateRpcAck } from './contract.js'
 
 export const RPC_TIMEOUT_MS = 2000
 
@@ -18,7 +18,7 @@ export function createWorkbenchMailbox(options = {}) {
   const viewportsBySession = new Map()
   /** Most recently updated session (fallback when caller omits sessionId). */
   let lastSessionId = null
-  const pendingRpcs = new Map() // requestId -> { resolve, timer }
+  const pendingRpcs = new Map()
   /** @type {Set<(envelope: object) => void>} */
   const viewportListeners = new Set()
 
@@ -110,6 +110,12 @@ export function createWorkbenchMailbox(options = {}) {
     if (!pending) {
       return { ok: false, error: 'unknown-request-id' }
     }
+    // Broadcast reaches every window. A queue receipt cannot confirm or veto the target window's view.
+    if (pending.review && (ackBody.background === true || ackBody.code === 'queued' || ackBody.code === 'no-workbench')) {
+      const { background, ...receipt } = ackBody
+      if (!pending.fallback || receipt.applied) pending.fallback = receipt
+      return { ok: true }
+    }
     clearTimeout(pending.timer)
     pendingRpcs.delete(ackBody.requestId)
     pending.resolve(ackBody)
@@ -122,16 +128,17 @@ export function createWorkbenchMailbox(options = {}) {
     }
     const requestId = rpcPayload.requestId
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
+      const pending = { resolve, review: isSocialAnalyticsView(rpcPayload.tabId, rpcPayload.view) }
+      pending.timer = setTimeout(() => {
         pendingRpcs.delete(requestId)
-        resolve({
+        resolve(pending.fallback ?? {
           ok: true,
           applied: false,
           code: 'rpc-timeout',
         })
       }, rpcTimeoutMs)
 
-      pendingRpcs.set(requestId, { resolve, timer })
+      pendingRpcs.set(requestId, pending)
 
       hubEvents.emit({
         type: 'omnimux:workbench:rpc',

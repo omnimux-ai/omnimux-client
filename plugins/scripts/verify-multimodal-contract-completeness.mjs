@@ -8,6 +8,7 @@ import { array, toMime } from '../plugins/omnimux/src/catalog/gateway-inputs.js'
 import { buildModelCatalog } from '../plugins/omnimux/src/catalog/list.js';
 import { readCanvasCatalog } from '../plugins/omnimux-workflow/src/workflow/seam/canvasCatalog.ts';
 import { deriveSlotLayout, resolveSlotOperation } from '../plugins/omnimux-workflow/src/shared/graph/feedSlot/index.ts';
+import { acceptsFeedAsset } from '../plugins/omnimux-workflow/src/shared/graph/feedSlot/autoFillSlots.ts';
 import { buildUpstreamFingerprint } from '../plugins/omnimux-workflow/src/shared/validation/compatKernel.ts';
 
 function imageInputs(op) {
@@ -121,6 +122,13 @@ export function verifyMultimodalContracts({
       const slot = layout.slots.find((item) => item.slot === input.slot && item.type === 'image' && item.role === role);
       if (!slot || (slot.max !== null && !(slot.max > 0))) {
         errors.push(`[CANVAS_IMAGE_SLOT_MISSING] ${label} 的空画布未提供可用图片槽 ${input.slot}`);
+        continue;
+      }
+      const formats = new Set(array(input.allowedMimes).map(toMime).filter(Boolean));
+      const allowed = new Set(array(slot.allowedMimes).map(toMime).filter(Boolean));
+      if (slot.min !== input.min || slot.max !== input.max || allowed.size !== formats.size
+          || [...formats].some((mimeType) => !allowed.has(mimeType) || !acceptsFeedAsset(slot, { type: 'image', mimeType, sizeBytes: 1 }))) {
+        errors.push(`[CANVAS_IMAGE_SLOT_UNUSABLE] ${label} 的空画布图片槽 ${input.slot} 未保留操作的数量或可接收格式`);
       }
     }
     verifyPrompt({ declaration, operation, label, errors });

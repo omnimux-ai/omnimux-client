@@ -195,7 +195,11 @@ export function createEventsClient(options = {}) {
       ? '未能确认已打开增长复盘。请确认社媒运营已启用，并尝试从社媒运营手动打开。'
       : undefined
     try {
-      await postJson(rpcAckUrl, { requestId, ok: true, applied, code, tabId, ...(message ? { message } : {}) })
+      await postJson(rpcAckUrl, {
+        requestId, ok: true, applied, code, tabId,
+        ...(message ? { message } : {}),
+        ...(socialAnalytics && isBackgroundSession ? { background: true } : {}),
+      })
     } catch (error) {
       if (generation === requestGeneration) console.error('[EventsClient] RPC ack failed:', error)
     }
