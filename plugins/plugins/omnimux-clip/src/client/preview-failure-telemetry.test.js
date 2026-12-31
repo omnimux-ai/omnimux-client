@@ -11,49 +11,83 @@ import {
 } from './preview/preview-failure-telemetry.js'
 
 const clientDir = dirname(fileURLToPath(import.meta.url))
-// Must match app/dsh-desktop-next/src/main/windows.ts CLIENT_REPORTED suppression pattern.
-const DESKTOP_CLIENT_REPORTED_RE = /^(?:slot entry crashed in '|slot factory occurrence crashed in '|Uncaught )/u
+const windowsTsPath = join(clientDir, '..', '..', '..', '..', '..', 'app', 'dsh-desktop-next', 'src', 'main', 'windows.ts')
+
+function loadDesktopClientReportedRegex() {
+  const src = readFileSync(windowsTsPath, 'utf8')
+  const match = /const CLIENT_REPORTED = (\/.+\/[a-z]*)/u.exec(src)
+  assert.ok(match, 'expected CLIENT_REPORTED regex in desktop windows.ts')
+  const lastSlash = match[1].lastIndexOf('/')
+  return new RegExp(match[1].slice(1, lastSlash), match[1].slice(lastSlash + 1))
+}
 
 describe('preview-failure-telemetry', () => {
-  it('formats a structured renderer error that bypasses desktop CLIENT_REPORTED suppression and leaks no paths or filenames', () => {
-    const msg = formatPreviewFailureLog({
-      failureKind: 'missing-frame-fallback',
-      reasonCode: 'decode-returned-null',
-      playheadSec: 2.346,
-      hasReason: false,
+  it('formats a structured renderer error bypassing desktop CLIENT_REPORTED and leaks no paths, spaces, UNC, URLs, or filenames', () => {
+    const clientReportedRe = loadDesktopClientReportedRegex()
+    const samples = [
+      'Failed loading /home/demo/My Secret Video.mp4 from https://example.com/private?token=abc',
+      'C:\\Users\\Demo\\My Videos\\secret.mp4 seek failed',
+      'Open /opt/private/file.mov failed',
+      'Failed: \\\\server\\share\\secret.mp4',
+      'File "secret-client-deck.mp4" could not be decoded (InvalidStateError)',
+    ]
+
+    for (const rawErr of samples) {
+      const msg = formatPreviewFailureLog({
+        failureKind: 'missing-frame-fallback',
+        reasonCode: 'decode-returned-null',
+        playheadSec: 2.346,
+        hasReason: false,
+        context: {
+          activeVisualClips: 4,
+          activeVideoClips: 2,
+          missingBlobClips: 0,
+          codecs: ['H264', 'avc1.640032', 'prores', 'vp9', 'av1'],
+        },
+        pausedError: rawErr,
+      })
+
+      assert.match(msg, /^\[omnimux-clip\] preview unavailable: missing-frame-fallback \(decode-returned-null\) /)
+      assert.equal(clientReportedRe.test(msg), false)
+      assert.doesNotMatch(msg, /My Secret|secret|file\.mov|example\.com|token=abc|server|share|\/home\/|\/opt\/|C:\\/i)
+
+      const jsonPart = msg.slice(msg.indexOf('{'))
+      assert.ok(jsonPart.length <= 220, `expected JSON payload <= 220 chars, got ${jsonPart.length}`)
+      const detail = JSON.parse(jsonPart)
+      assert.equal(detail.playheadSec, 2.35)
+      assert.equal(detail.activeVisualClips, 4)
+      assert.equal(detail.activeVideoClips, 2)
+      assert.equal(detail.missingBlobClips, 0)
+      assert.equal(detail.hasReason, false)
+      assert.deepEqual(detail.codecs, ['h264', 'avc1.640032', 'prores', 'vp9'])
+      assert.ok(typeof detail.error === 'string' && detail.error.length > 0)
+    }
+
+    // Verify worst-case JSON cap with 4 max-length codec tags and long error keyword.
+    const cappedMsg = formatPreviewFailureLog({
+      failureKind: 'render-error',
+      reasonCode: 'paused-frame-error',
+      playheadSec: 12345.67,
+      hasReason: true,
       context: {
-        activeVisualClips: 4,
-        activeVideoClips: 2,
-        missingBlobClips: 0,
-        codecs: ['H264', 'avc1.640032', 'prores', 'vp9', 'av1'],
+        activeVisualClips: 99,
+        activeVideoClips: 99,
+        missingBlobClips: 12,
+        codecs: ['a'.repeat(30), 'b'.repeat(30), 'c'.repeat(30), 'd'.repeat(30)],
       },
-      pausedError: 'Failed loading /home/demo/secret-project/clip.mp4 from https://example.com/private?token=abc',
+      pausedError: 'FrameDecodeTimeoutError seek timed out while decoding',
     })
-
-    assert.match(msg, /^\[omnimux-clip\] preview unavailable: missing-frame-fallback \(decode-returned-null\) /)
-    assert.equal(DESKTOP_CLIENT_REPORTED_RE.test(msg), false)
-    assert.doesNotMatch(msg, /secret-project|clip\.mp4|example\.com|token=abc/)
-
-    const jsonPart = msg.slice(msg.indexOf('{'))
-    assert.ok(jsonPart.length <= 220, `expected JSON payload <= 220 chars, got ${jsonPart.length}`)
-    const detail = JSON.parse(jsonPart)
-    assert.equal(detail.playheadSec, 2.35)
-    assert.equal(detail.activeVisualClips, 4)
-    assert.equal(detail.activeVideoClips, 2)
-    assert.equal(detail.missingBlobClips, 0)
-    assert.equal(detail.hasReason, false)
-    assert.deepEqual(detail.codecs, ['h264', 'avc1.640032', 'prores', 'vp9'])
-    assert.match(detail.error, /<path>/)
-    assert.match(detail.error, /<url>/)
+    const cappedJson = cappedMsg.slice(cappedMsg.indexOf('{'))
+    assert.ok(cappedJson.length <= 220, `expected capped JSON <= 220 chars, got ${cappedJson.length}`)
   })
 
-  it('deduplicates repeated reports within cooldown, allows distinct playhead buckets, and re-emits after cooldown', () => {
+  it('deduplicates repeated reports within cooldown, allows distinct playhead buckets, prunes expired entries, and supports reset', () => {
     let clock = 1000
     const emitted = []
     const reporter = createPreviewFailureReporter({
       cooldownMs: 5000,
       windowMs: 60000,
-      maxPerWindow: 10,
+      maxPerWindow: 200,
       now: () => clock,
       log: (msg) => emitted.push(msg),
     })
@@ -76,6 +110,16 @@ describe('preview-failure-telemetry', () => {
     clock += 5000
     assert.equal(reporter.report(base).emitted, true)
     assert.equal(emitted.length, 3)
+
+    // Trigger map pruning (> 64 entries) then verify reset immediately clears cooldown.
+    for (let i = 0; i < 70; i += 1) {
+      reporter.report({ ...base, playheadSec: i + 10 })
+    }
+    clock += 5000
+    assert.equal(reporter.report({ ...base, playheadSec: 85 }).emitted, true)
+    assert.equal(reporter.report({ ...base, playheadSec: 85 }).emitted, false)
+    reporter.reset()
+    assert.equal(reporter.report({ ...base, playheadSec: 85 }).emitted, true)
   })
 
   it('enforces sliding-window burst cap and recovers after window expiry', () => {
@@ -117,10 +161,10 @@ describe('preview-failure-telemetry', () => {
     assert.equal(emitted.length, 4)
   })
 
-  it('classifies all 4 reason codes and skips hidden tracks without leaking filenames', () => {
+  it('classifies all 4 reason codes accurately and ignores hidden or legacy graphics track hints', () => {
     assert.equal(classifyPreviewFailureReason({ explainedReason: 'ProRes unsupported', missingBlobClips: 1, pausedError: 'err' }), 'undecodable-codec')
-    assert.equal(classifyPreviewFailureReason({ missingBlobClips: 1, pausedError: 'err' }), 'media-blob-missing')
-    assert.equal(classifyPreviewFailureReason({ missingBlobClips: 0, pausedError: 'boom' }), 'paused-frame-error')
+    assert.equal(classifyPreviewFailureReason({ missingBlobClips: 1, pausedError: 'err' }), 'paused-frame-error')
+    assert.equal(classifyPreviewFailureReason({ missingBlobClips: 1 }), 'media-blob-missing')
     assert.equal(classifyPreviewFailureReason({ missingBlobClips: 0 }), 'decode-returned-null')
 
     const videoBlobA = new Blob(['a'], { type: 'video/mp4' })
@@ -137,7 +181,7 @@ describe('preview-failure-telemetry', () => {
         { hidden: false, type: 'video', clips: [{ mediaId: 'v1', startTime: 0, duration: 5 }] },
         { hidden: true, type: 'video', clips: [{ mediaId: 'v2', startTime: 0, duration: 5 }] },
         { hidden: false, type: 'video', clips: [{ mediaId: 'img1', startTime: 0, duration: 5 }] },
-        { hidden: false, type: 'audio', clips: [{ mediaId: 'aud1', startTime: 0, duration: 5 }] },
+        { hidden: false, type: 'graphics', clips: [{ mediaId: 'aud1', startTime: 0, duration: 5 }] },
       ],
       1.0,
       (id) => mediaMap.get(id),

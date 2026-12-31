@@ -25,16 +25,28 @@ function sanitizeToken(raw, fallback) {
   return cleaned || fallback
 }
 
-function sanitizeErrorText(raw) {
+const KNOWN_ERROR_CLASS_RE = /\b(AbortError|NotSupportedError|InvalidStateError|SecurityError|NetworkError|EncodingError|QuotaExceededError|TypeError|RangeError|SyntaxError|ReferenceError|TimeoutError|FrameDecodeTimeoutError|DOMException|Error)\b/i
+
+function sanitizeErrorSummary(raw) {
   if (!raw) return null
-  let text = String(raw).replace(/\s+/g, ' ').trim()
+  const text = String(raw).replace(/\s+/g, ' ').trim()
   if (!text) return null
-  // Drop absolute filesystem paths and URLs so local usernames or queries never leave the renderer.
-  text = text.replace(/(?:file:\/\/\/|[a-zA-Z]:\\|\/(?:Users|home|tmp|var|private|Volumes)\/)[^\s"'`,;)\]]+/g, '<path>')
-  text = text.replace(/https?:\/\/[^\s"'`,;)\]]+/gi, '<url>')
-  text = text.replace(/[^\x20-\x7e]+/g, ' ').replace(/\s+/g, ' ').trim()
-  if (!text) return null
-  return text.length > MAX_ERROR_CHARS ? text.slice(0, MAX_ERROR_CHARS) : text
+  // Emit only classified error keywords/codes so arbitrary paths, URLs, or filenames can never leak.
+  const tags = []
+  const classMatch = KNOWN_ERROR_CLASS_RE.exec(text)
+  if (classMatch) tags.push(classMatch[1])
+  if (/metadata/i.test(text)) tags.push('metadata-failed')
+  else if (/seek/i.test(text)) tags.push('seek-failed')
+  else if (/decode|decod/i.test(text)) tags.push('decode-failed')
+  else if (/timeout|timed out/i.test(text)) tags.push('timeout')
+  else if (/cancel|abort/i.test(text)) tags.push('cancelled')
+  else if (/not usable/i.test(text)) tags.push('frame-not-usable')
+  else if (/missing|not found/i.test(text)) tags.push('missing')
+  else if (/network|fetch/i.test(text)) tags.push('network-failed')
+  else if (/could not update preview/i.test(text)) tags.push('update-failed')
+  if (tags.length === 0) return 'unclassified-error'
+  const summary = [...new Set(tags)].join(':')
+  return summary.length > MAX_ERROR_CHARS ? summary.slice(0, MAX_ERROR_CHARS) : summary
 }
 
 function roundSec(value) {
@@ -66,12 +78,11 @@ export function collectActivePreviewFailureContext(tracks, playheadSec, getMedia
         const type = media?.type
         const isVideo = type === 'video'
         const isImage = type === 'image'
-        const isGraphics = type === 'graphics' || type === 'solid' || track.type === 'graphics'
-        if (!isVideo && !isImage && !isGraphics) continue
+        if (!isVideo && !isImage) continue
 
         activeVisualClips += 1
         if (isVideo) activeVideoClips += 1
-        if ((isVideo || isImage) && !media?.blob) missingBlobClips += 1
+        if (!media?.blob) missingBlobClips += 1
 
         if (isVideo && media?.blob && !blobs.includes(media.blob)) {
           blobs.push(media.blob)
@@ -98,8 +109,8 @@ export function collectActivePreviewFailureContext(tracks, playheadSec, getMedia
 
 export function classifyPreviewFailureReason({ pausedError, explainedReason, missingBlobClips } = {}) {
   if (explainedReason) return 'undecodable-codec'
-  if (Number(missingBlobClips) > 0) return 'media-blob-missing'
   if (pausedError) return 'paused-frame-error'
+  if (Number(missingBlobClips) > 0) return 'media-blob-missing'
   return 'decode-returned-null'
 }
 
@@ -124,7 +135,7 @@ export function formatPreviewFailureLog({
     codecs,
     hasReason: Boolean(hasReason),
   }
-  const safeError = sanitizeErrorText(pausedError)
+  const safeError = sanitizeErrorSummary(pausedError)
   if (safeError) detail.error = safeError
 
   let json = JSON.stringify(detail)
@@ -181,10 +192,15 @@ export function createPreviewFailureReporter({
         return { emitted: false, reason: 'rate-limited', reasonCode, key }
       }
 
-      // Prune expired cooldown entries to keep the map bounded over long sessions.
+      // Prune expired cooldown entries (and cap map size under long cooldowns) over long sessions.
       if (lastByKey.size > 64) {
         for (const [k, at] of lastByKey.entries()) {
           if (currentMs - at >= cooldownMs) lastByKey.delete(k)
+        }
+        while (lastByKey.size > 128) {
+          const oldest = lastByKey.keys().next().value
+          if (oldest === undefined) break
+          lastByKey.delete(oldest)
         }
       }
 

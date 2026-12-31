@@ -3976,6 +3976,7 @@ export const Preview: React.FC = () => {
       const desktop = window.openreel?.platform === "desktop";
       let explainedReason: string | null = null;
       for (const blob of failureContext.blobs) {
+        if (cancelled) return;
         const message = await explainUndecodableVideo(blob, desktop);
         if (message) {
           explainedReason = message;
