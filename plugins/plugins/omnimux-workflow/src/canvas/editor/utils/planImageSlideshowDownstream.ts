@@ -3,7 +3,10 @@
  * with optional looping background music (`slideshow_export`).
  */
 
-import type { ImageSlideshowDraft } from '../../../shared/videoTools/imageSlideshowContract.ts';
+import {
+  DEFAULT_IMAGE_SLIDESHOW_DRAFT,
+  type ImageSlideshowDraft,
+} from '../../../shared/videoTools/imageSlideshowContract.ts';
 import { calculateGroupBounds } from './nodeVisualMath.ts';
 import { withAbsolutePositions } from './planMultiSelectDragConnect.ts';
 import {
@@ -95,6 +98,96 @@ function dedupeIds(ids: readonly string[]): string[] {
     out.push(id);
   }
   return out;
+}
+
+export interface PlanImageSlideshowDraftInput {
+  sourceImageNodeIds: readonly string[];
+  sourceImagePaths: readonly string[];
+  sourceAudioNodeId?: string;
+  sourceAudioPath?: string;
+  workspaceId?: string;
+  parentGroupId?: string;
+  draft?: ImageSlideshowDraft;
+  label?: string;
+  aspectWidth?: number;
+  aspectHeight?: number;
+  currentNodes: readonly DownstreamGraphNode[];
+  createNodeId?: () => string;
+}
+
+export function planImageSlideshowDraft(
+  input: PlanImageSlideshowDraftInput,
+): ImageSlideshowProvisionPlan {
+  const nodeLabel = sanitizeVideoToolLabel(input.label) || '多图合视频';
+  const uniqueImageIds = dedupeIds(input.sourceImageNodeIds);
+  const allSourceIds = dedupeIds([
+    ...input.sourceImageNodeIds,
+    ...(input.sourceAudioNodeId ? [input.sourceAudioNodeId] : []),
+  ]);
+  const newNodeId =
+    input.createNodeId?.() ?? `node_slideshow_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const anchorNodes = uniqueImageIds
+    .map((id) => input.currentNodes.find((n) => n.id === id))
+    .filter((n): n is DownstreamGraphNode => Boolean(n));
+  const positionedSources = input.parentGroupId
+    ? anchorNodes
+    : withAbsolutePositions(anchorNodes as any, input.currentNodes as any);
+  const bounds = positionedSources.length > 0
+    ? calculateGroupBounds(positionedSources as any, 0, { includeHeaderOffset: false })
+    : { x: 0, y: 0, width: VIDEO_DOWNSTREAM_NODE_WIDTH, height: 220 };
+  const slotHeight = estimateDownstreamHeight(
+    VIDEO_DOWNSTREAM_NODE_WIDTH,
+    input.aspectWidth,
+    input.aspectHeight,
+    220,
+  );
+  const position = findNextDownstreamSlot({
+    sourceNodeId: uniqueImageIds[0] ?? '',
+    sourcePosition: { x: bounds.x, y: bounds.y },
+    sourceNodeWidth: bounds.width,
+    parentGroupId: input.parentGroupId,
+    slotHeight,
+    currentNodes: input.currentNodes,
+  });
+  const draft = input.draft ? { ...input.draft } : { ...DEFAULT_IMAGE_SLIDESHOW_DRAFT };
+
+  const newNode: DownstreamCreatedNode = {
+    id: newNodeId,
+    type: 'material',
+    position,
+    selected: true,
+    ...(input.parentGroupId ? { parentId: input.parentGroupId, extent: 'parent' as const } : {}),
+    data: {
+      label: nodeLabel,
+      materialType: 'video',
+      nodeKind: 'import',
+      tool: 'import',
+      selectedTool: 'import',
+      status: 'empty',
+      executionStatus: 'idle',
+      origin: IMAGE_SLIDESHOW_ORIGIN,
+      ...(input.workspaceId ? { __workspaceId: input.workspaceId } : {}),
+      sourceImageNodeIds: [...input.sourceImageNodeIds],
+      sourceImagePaths: [...input.sourceImagePaths],
+      ...(input.sourceAudioNodeId ? { sourceAudioNodeId: input.sourceAudioNodeId } : {}),
+      ...(input.sourceAudioPath ? { sourceAudioPath: input.sourceAudioPath } : {}),
+      slideshowDraft: draft,
+      params: {},
+    },
+  };
+
+  const parentPatch = buildDerivedGroupPatch(input.currentNodes, input.parentGroupId, [newNode]);
+  const addEdges = allSourceIds
+    .filter((srcId) => input.currentNodes.some((n) => n.id === srcId))
+    .map((srcId) => buildLineageEdge(srcId, newNodeId));
+
+  return {
+    mode: 'create',
+    targetNodeId: newNodeId,
+    addNodes: [newNode],
+    addEdges,
+    nodePatches: parentPatch ? [parentPatch] : [],
+  };
 }
 
 export function planImageSlideshowProvisioning(

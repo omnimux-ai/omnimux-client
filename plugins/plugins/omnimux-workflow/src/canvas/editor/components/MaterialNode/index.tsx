@@ -757,6 +757,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     || nodeData.origin === VIDEO_SCENE_SPLIT_DRAFT_ORIGIN
     || nodeData.origin === VIDEO_COMPARE_ORIGIN
     || nodeData.origin === VIDEO_MERGE_ORIGIN
+    || nodeData.origin === IMAGE_SLIDESHOW_ORIGIN
   );
   const canAcceptDrop = !isDepthConfigNode && (kind === 'import' || isEmptyImageNode || isEmptyMediaNode);
 

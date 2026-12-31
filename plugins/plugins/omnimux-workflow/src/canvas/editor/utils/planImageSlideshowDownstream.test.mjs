@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   IMAGE_SLIDESHOW_ORIGIN,
+  planImageSlideshowDraft,
   planImageSlideshowProvisioning,
   planImageSlideshowSettlement,
   resolveSlideshowRetrySourcePath,
@@ -151,4 +152,32 @@ test('resolveSlideshowRetrySourcePath enforces live readiness, priority remote c
     resolveSlideshowRetrySourcePath({ pathKeys: keys, savedFallbackPath: 'https://cdn.example.com/saved.png' }),
     { ok: false, reason: 'remote_source' },
   );
+});
+
+test('planImageSlideshowDraft creates empty idle draft node with workspaceId and guarded lineage edges', () => {
+  const i1 = { id: 'i1', type: 'material', parentId: 'grp_1', position: { x: 40, y: 80 }, data: { materialType: 'image' } };
+  const i2 = { id: 'i2', type: 'material', parentId: 'grp_1', position: { x: 40, y: 360 }, data: { materialType: 'image' } };
+  const au = { id: 'a1', type: 'material', parentId: 'grp_1', position: { x: 40, y: 640 }, data: { materialType: 'audio' } };
+  const grp = { id: 'grp_1', type: 'group', position: { x: 0, y: 0 }, width: 420, height: 800, data: {} };
+
+  const plan = planImageSlideshowDraft({
+    sourceImageNodeIds: ['i1', 'i2', 'ghost'],
+    sourceImagePaths: ['/ws/1.png', '/ws/2.png', '/ws/g.png'],
+    sourceAudioNodeId: 'a1',
+    sourceAudioPath: '/ws/bgm.wav',
+    workspaceId: 'ws_demo',
+    parentGroupId: 'grp_1',
+    label: '多图合视频 3图',
+    currentNodes: [grp, i1, i2, au],
+    createNodeId: () => 'ss_draft_1',
+  });
+
+  assert.equal(plan.mode, 'create');
+  assert.equal(plan.targetNodeId, 'ss_draft_1');
+  assert.equal(plan.addNodes[0].parentId, 'grp_1');
+  assert.equal(plan.addNodes[0].data.status, 'empty');
+  assert.equal(plan.addNodes[0].data.executionStatus, 'idle');
+  assert.equal(plan.addNodes[0].data.origin, IMAGE_SLIDESHOW_ORIGIN);
+  assert.equal(plan.addNodes[0].data.__workspaceId, 'ws_demo');
+  assert.deepEqual(plan.addEdges.map((e) => e.source), ['i1', 'i2', 'a1']);
 });
