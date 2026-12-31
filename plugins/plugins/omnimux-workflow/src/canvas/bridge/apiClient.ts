@@ -30,6 +30,7 @@ import type {
   CreateExecutionResponse,
   ExecutionSnapshotDto,
   ExecutionSummaryDto,
+  NodeLatestExecutionOutcomeDto,
   SaveWorkspaceTablePayload,
   StartExecutionPayload,
   WorkspaceTableResponse,
@@ -204,8 +205,20 @@ export function createExecution(
 
 export function listExecutions(
   workspaceId: string,
-): Promise<ApiResult<{ executions: ExecutionSummaryDto[] }>> {
-  return request<{ executions: ExecutionSummaryDto[] }>(WORKFLOW_API_ROUTES.executions(encodeURIComponent(workspaceId)));
+  opts?: { nodeIds?: readonly string[] },
+): Promise<ApiResult<{
+  executions: ExecutionSummaryDto[];
+  nodeOutcomes?: Record<string, NodeLatestExecutionOutcomeDto>;
+}>> {
+  const base = WORKFLOW_API_ROUTES.executions(encodeURIComponent(workspaceId));
+  const cleaned = opts?.nodeIds?.map((id) => id.trim()).filter(Boolean) ?? [];
+  const url = cleaned.length > 0
+    ? `${base}?nodeIds=${encodeURIComponent(cleaned.join(','))}`
+    : base;
+  return request<{
+    executions: ExecutionSummaryDto[];
+    nodeOutcomes?: Record<string, NodeLatestExecutionOutcomeDto>;
+  }>(url);
 }
 
 export function getExecution(

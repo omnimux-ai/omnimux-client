@@ -721,6 +721,19 @@ export interface ExecutionSummaryDto {
   request?: ExecutionRequestMeta;
 }
 
+/** Per-node latest execution outcome returned when `GET /executions?nodeIds=...` is requested. */
+export interface NodeLatestExecutionOutcomeDto {
+  executionId: string;
+  executionStatus: ExecutionApiStatus;
+  nodeStatus: NodeExecutionApiStatus;
+  createdAt: string;
+  startedAt: number | null;
+  completedAt: number | null;
+  error: string | null;
+  errorDetail?: GenerationErrorDetail;
+  output?: import('./executionOutcomePatch.ts').ExecutionNodeOutput;
+}
+
 /** Operation entry surfaced inside structured generation error metadata. */
 export interface GenerationErrorOperationDto {
   id: string;
