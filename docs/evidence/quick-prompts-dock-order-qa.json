@@ -1,8 +1,8 @@
 {
   "task": "quick-prompts-dock-order",
   "issue": 1712,
-  "verifiedAt": "2026-12-31T12:11:15.222Z",
-  "harness": "isolated loopback server mounting real apply(ctx) dock registration, QuickPromptsFloatRow, QuickPromptsTrigger, QuickPromptsPopover, and QUICK_PROMPTS_CSS alongside upstream TodoPanel, GoalBar, QueueDock, HeroWorkspaceRow, and composer card layout rules in ego-browser",
+  "verifiedAt": "2026-12-31T12:32:31.258Z",
+  "harness": "isolated loopback server mounting real apply(ctx) dock registration, QuickPromptsFloatRow, QuickPromptsTrigger, QuickPromptsPopover, and QUICK_PROMPTS_CSS alongside upstream TodoPanel, GoalBar, QueueDock, HeroWorkspaceRow, and composer card layout rules in ego-browser (hero harness uses gap 8px; quick-prompts.e2e.test.js layoutProbe checks stricter gap 6px)",
   "viewports": [
     {
       "width": 1280,

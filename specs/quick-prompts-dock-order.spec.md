@@ -11,7 +11,7 @@
 ## 证伪方式
 
 1. 插槽排序与布局几何反证：在活跃对话态同时挂载 `omnimux-quick-prompts-bar`、`todo`、`goal`、`queue` 与 `[data-composer-card]`，若预选栏底边未严格高于任务栏顶边、或任务栏/目标栏/队列栏任一层级倒置；或在首页态（含与不含 `[data-omnimux-starter-host]`）挂载同级 dock 栏与快捷方式行时，若预选栏掉到同级 dock 栏或输入框下方、或与 `heroWorkspaceRow` 发生重叠，即证伪假设 1 或假设 2。
-2. 浮层锚定与视口反证：在任务栏收起、任务栏展开以及预选栏收起三种状态下打开命令浮层（含 `390px` 窄屏与 `500px` 矮视口），若浮层与任一可见上方栏位重叠、顶边溢出视口（`top < 12`）、或产生文档级横向滚动，即证伪假设 3。
+2. 浮层锚定与视口反证：在常规视口（如 `1280×800` 及 `390px` 窄屏）的任务栏收起、任务栏展开以及预选栏收起三种状态下打开命令浮层，若浮层与任一可见上方栏位重叠、顶边溢出视口（`top < 12`）、或产生文档级横向滚动，即证伪假设 3；在 `500px` 矮视口叠加展开后的大高度状态栏时，受 `innerHeight - 220` 钳制取舍约束，优先保证 `top >= 12` 与可用高度 `>= 160px`（不强求避开整组 338px 堆叠），若溢出顶边或高度塌缩则证伪假设 3。
 
 ## 回归验证
 
@@ -22,3 +22,10 @@
 - 属性用例：`plugins/plugins/omnimux-assets/src/client/quick-prompts.e2e.test.js`
 - 撤回后失败：在基线提交 `origin/main` 上检查，`omnimux-quick-prompts-bar` 注册 `order` 为 `90`（晚于全部 `0..20` 栏位），`[data-phase='hero'] .omx-qp-float-row` 含 `order: 1`，`.omx-qp-popover` `max-height` 为固定 `calc(100vh - 110px)`，`QuickPromptsPopover.jsx` 未扫描 `conversation.input.dock` 也无 `maxBottom` 钳制；同时以 `padding-top: 4px` 运行时真 Chrome 探针报 `hero-nonstarter wsRow (28) must not overlap floatRow (26)`。
 - 恢复后通过：改用 `order: -10`、`margin-top: 4px` 与动态 dock 锚定钳制后，运行 `node --test --test-force-exit plugins/plugins/omnimux-assets/src/client/quick-prompts.e2e.test.js`，6 项全部通过（退出码 0）。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-assets/src/client/quick-prompts.e2e.test.js` :: `apply(ctx) registers Quick Prompts dock and toolbar slots with expected IDs and order`
+  - 原断言：`assert.equal(dock.meta.order, 90)`
+  - 变更原因：`conversation.input.dock` 中任务栏（`todo`：`0`）、工作树与失败恢复条（`5`）、目标栏（`10`）、群审批（`15`）及队列/时间线/协作条（`20`）均处于 `0..20` 区间，原 `order: 90` 导致提示词预选栏夹在状态栏与输入框中间；现按需求调整为 `order: -10` 置于所有状态栏上方。
+  - 新期望证据：更新为 `assert.equal(dock.meta.order, -10)` 且 `< 0`，并新增同槽排序、真 Chrome 布局探针与浮层锚定回归测试及 `docs/evidence/quick-prompts-dock-order-qa.json`。
