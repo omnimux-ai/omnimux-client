@@ -3,7 +3,9 @@ import { Readable } from 'node:stream'
 import { describe, it } from 'node:test'
 import {
   HttpBodyError,
+  buildPreviewEtag,
   hostRequestRejection,
+  isPreviewNotModified,
   parseByteRange,
   readJsonBody,
   readRawBody,
@@ -69,6 +71,22 @@ describe('@omnimux/host-kit http', () => {
     assert.equal(parseByteRange('items=0-4', 10), null)
     assert.deepEqual(parseByteRange('items=0-4', 10, { strict: true }), { invalid: true })
     assert.deepEqual(parseByteRange('bytes=10-12', 10), { invalid: true })
+  })
+
+  it('builds preview ETags and evaluates If-None-Match conditional requests', () => {
+    assert.equal(buildPreviewEtag({ etag: ' "custom" ', size: 10, mtimeMs: 20 }), '"custom"')
+    const generated = buildPreviewEtag({ size: 4096, mtimeMs: 1700000000000 })
+    assert.match(generated || '', /^W\/"[0-9a-z]+-[0-9a-z]+"$/)
+    assert.equal(buildPreviewEtag({ size: 4096 }), null)
+
+    assert.equal(isPreviewNotModified({ method: 'GET', headers: { 'if-none-match': generated } }, generated), true)
+    assert.equal(isPreviewNotModified({ method: 'HEAD', headers: { 'if-none-match': '"other", ' + generated } }, generated), true)
+    assert.equal(isPreviewNotModified({ method: 'GET', headers: { 'if-none-match': generated.slice(2) } }, generated), true)
+    assert.equal(isPreviewNotModified({ method: 'GET', headers: { 'if-none-match': '*' } }, generated), true)
+    assert.equal(isPreviewNotModified({ method: 'GET', headers: { 'if-none-match': '"mismatch"' } }, generated), false)
+    assert.equal(isPreviewNotModified({ method: 'GET', headers: { 'if-none-match': generated, range: 'bytes=0-10' } }, generated), false)
+    assert.equal(isPreviewNotModified({ method: 'POST', headers: { 'if-none-match': generated } }, generated), false)
+    assert.equal(isPreviewNotModified({ method: 'GET', headers: { 'if-none-match': '*' } }, null), false)
   })
 
   it('sends JSON with optional secret guard, contentLength, and 204 empty body', () => {

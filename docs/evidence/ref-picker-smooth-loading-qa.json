@@ -1,0 +1,78 @@
+{
+  "task": "ref-picker-smooth-loading",
+  "issue": "#1744",
+  "verifiedAt": "2026-12-31T08:52:00.000Z",
+  "environment": "ego-browser-chromium",
+  "themesTested": [
+    "dark",
+    "light"
+  ],
+  "narrowViewportTested": "390x640",
+  "screenshots": [
+    "picker-dark-desktop.png",
+    "picker-scrolled-dark.png",
+    "picker-light-desktop.png",
+    "picker-narrow-light.png"
+  ],
+  "metrics": {
+    "assetCount": 60,
+    "avgOrigBytes": 2976049,
+    "avgThumbBytes": 5685,
+    "savingsPct": 99.8,
+    "initialThumbReqCount": 24,
+    "initialThumbTypes": [
+      "image/webp"
+    ],
+    "initialThumbAvgMs": 29.7,
+    "initialStateReq": {
+      "url": "/omnimux/assets/state",
+      "status": 200,
+      "ms": 8.7
+    }
+  },
+  "scenarios": {
+    "initialDom": {
+      "cardCount": 24,
+      "mountedImgCount": 24,
+      "loadedImgCount": 24,
+      "brokenCount": 0,
+      "scrollHeight": 390,
+      "clientHeight": 190,
+      "overflowX": false,
+      "firstImgUsesThumbParam": true
+    },
+    "scrollExpansion": {
+      "step1Cards": 48,
+      "step1MountedImgs": 36,
+      "step2Cards": 60,
+      "step2MountedImgs": 60,
+      "finalLoadedImgs": 60,
+      "brokenCount": 0
+    },
+    "reopenIncrementalSwr": {
+      "loadedImgsImmediately": 24,
+      "mountedImgs": 24,
+      "requests": [
+        {
+          "url": "/omnimux/assets/state?lrev=60&arev=0",
+          "status": 200,
+          "bytes": 47,
+          "ms": 0.1
+        }
+      ],
+      "duplicateImageDownloads": 0
+    },
+    "selectFullResOriginal": {
+      "selectedUrlHasThumbParam": false,
+      "matchesOriginalPreviewRoute": true
+    },
+    "narrowViewport390x640": {
+      "docOverflowX": false,
+      "popoverWidth": 350,
+      "gridOverflowX": false
+    }
+  },
+  "unverified": [
+    "Real desktop Dev app CDP acceptance pending post-merge sync"
+  ]
+}

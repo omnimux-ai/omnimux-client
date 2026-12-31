@@ -42,7 +42,9 @@ export {
 
 export {
   HttpBodyError,
+  buildPreviewEtag,
   hostRequestRejection,
+  isPreviewNotModified,
   parseByteRange,
   readJsonBody,
   readRawBody,
@@ -104,3 +106,11 @@ export {
   scoreCatalogItem,
   tokenizeBilingualQuery,
 } from './catalog-search.js'
+
+export {
+  THUMB_MIN_SOURCE_BYTES,
+  THUMB_WIDTH_BUCKETS,
+  createMediaThumbnailCache,
+  isThumbnailableImageMime,
+  parseThumbWidth,
+} from './media-thumbnail.js'

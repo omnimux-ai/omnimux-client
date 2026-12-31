@@ -1461,7 +1461,7 @@ export function createLibraryStore(opts = {}) {
     }
     const mime = previewMimeOf(basename(targetPath.replace(/\/+$/, '')))
     if (!mime) throw new ProductsError('path-unsupported', 'preview only supports image, video, and audio')
-    return { absolutePath: targetPath, mime, size: Number(info.size) || 0 }
+    return { absolutePath: targetPath, mime, size: Number(info.size) || 0, mtimeMs: Number(info.mtimeMs) || 0 }
   }
 
   /**

@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: 5ccd9da7994d5e52ec5c81c0781e12a9578cff4f899a2fd300022837ce3ac39c
+// Generated from @omnimux/host-kit; source-sha256: f1b63e6e007caa8e2a70bcfb9d4c0c323d669c233370dbed615ab904dd5dd425
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -296,7 +296,7 @@ function sleepSync(ms) {
 }
 function sleepAsync(ms) {
   if (!(ms > 0)) return Promise.resolve();
-  return new Promise((resolve2) => setTimeout(resolve2, ms));
+  return new Promise((resolve3) => setTimeout(resolve3, ms));
 }
 function makeTempPath(filePath) {
   const dir = dirname(filePath);
@@ -619,6 +619,45 @@ function parseByteRange(rangeHeader, totalSize, opts = {}) {
     return { invalid: true };
   }
   return { start, end: Math.min(rawEnd, totalSize - 1) };
+}
+function buildPreviewEtag(stream) {
+  if (typeof stream?.etag === "string" && stream.etag.trim() !== "") {
+    return stream.etag.trim();
+  }
+  if (Number.isFinite(stream?.size) && Number.isFinite(stream?.mtimeMs)) {
+    const sizePart = Math.max(0, Math.floor(Number(stream.size))).toString(36);
+    const mtimePart = Math.max(0, Math.floor(Number(stream.mtimeMs))).toString(36);
+    return `W/"${sizePart}-${mtimePart}"`;
+  }
+  return null;
+}
+function normalizeEtagValue(raw) {
+  const trimmed = String(raw ?? "").trim();
+  if (trimmed === "") return "";
+  return trimmed.startsWith("W/") ? trimmed.slice(2).trim() : trimmed;
+}
+function isPreviewNotModified(req, etag) {
+  if (typeof etag !== "string" || etag.trim() === "") return false;
+  const method = String(req?.method || "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD") return false;
+  const headers = req?.headers;
+  if (!headers || typeof headers !== "object") return false;
+  const rawRange = headers.range;
+  if (rawRange !== void 0 && String(Array.isArray(rawRange) ? rawRange[0] : rawRange).trim() !== "") {
+    return false;
+  }
+  const rawMatch = headers["if-none-match"];
+  if (rawMatch === void 0) return false;
+  const candidate = Array.isArray(rawMatch) ? rawMatch.join(",") : String(rawMatch);
+  if (candidate.trim() === "") return false;
+  const expected = normalizeEtagValue(etag);
+  if (!expected) return false;
+  for (const part of candidate.split(",")) {
+    const token = part.trim();
+    if (token === "*") return true;
+    if (normalizeEtagValue(token) === expected) return true;
+  }
+  return false;
 }
 function sendJson(res, status, body, opts = {}) {
   const omitBodyOn204 = opts.omitBodyOn204 === true;
@@ -1290,8 +1329,8 @@ function defaultCreateError(code, message) {
   return error;
 }
 function defaultSleep(ms) {
-  return new Promise((resolve2) => {
-    const timer = setTimeout(resolve2, ms);
+  return new Promise((resolve3) => {
+    const timer = setTimeout(resolve3, ms);
     if (typeof timer.unref === "function") timer.unref();
   });
 }
@@ -1553,8 +1592,8 @@ function createLoopbackCdpClient(wsOrUrl, opts = {}) {
         return Promise.reject(makeError("closed", "CDP WebSocket is already closed"));
       }
       if (opened || ws.readyState === 1) return Promise.resolve();
-      return new Promise((resolve2, reject) => {
-        const waiter = { resolve: resolve2, reject, timer: null };
+      return new Promise((resolve3, reject) => {
+        const waiter = { resolve: resolve3, reject, timer: null };
         openWaiters.add(waiter);
         if (timeoutMs > 0) {
           waiter.timer = setTimeout(() => {
@@ -1574,14 +1613,14 @@ function createLoopbackCdpClient(wsOrUrl, opts = {}) {
       }
       const id = nextId++;
       const message = { id, method, params, ...sessionId ? { sessionId } : {} };
-      return new Promise((resolve2, reject) => {
+      return new Promise((resolve3, reject) => {
         const effectiveTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Number(timeoutMs) : 0;
         const timer = effectiveTimeout > 0 ? setTimeout(() => {
           pending.delete(id);
           reject(makeError("timeout", `CDP command ${method} timed out after ${effectiveTimeout}ms`, { method, timeoutMs: effectiveTimeout }));
         }, effectiveTimeout) : null;
         if (timer && typeof timer.unref === "function") timer.unref();
-        pending.set(id, { method, resolve: resolve2, reject, timer });
+        pending.set(id, { method, resolve: resolve3, reject, timer });
         try {
           ws.send(JSON.stringify(message));
         } catch (err) {
@@ -2592,6 +2631,405 @@ function buildFacetCounts(items, extractors) {
   }
   return result;
 }
+
+// src/media-thumbnail.js
+import { execFile } from "node:child_process";
+import { createHash as createHash2, randomBytes } from "node:crypto";
+import { mkdir as mkdir2, readdir as readdir2, rename, rm as rm2, stat as stat3, utimes } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname as dirname2, join as join6, resolve as resolve2 } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+var execFileAsync = promisify(execFile);
+var THUMB_WIDTH_BUCKETS = Object.freeze([160, 256, 384, 512, 768]);
+var THUMB_MIN_SOURCE_BYTES = 40 * 1024;
+var THUMB_MAX_REQUEST_WIDTH = 4096;
+var THUMB_MAX_INPUT_PIXELS = 64 * 1024 * 1024;
+var THUMB_WEBP_QUALITY = 78;
+var THUMB_JPEG_QUALITY = "78";
+var SIPS_TIMEOUT_MS = 1e4;
+var TOUCH_INTERVAL_MS = 60 * 60 * 1e3;
+var PRUNE_MIN_INTERVAL_MS = 30 * 1e3;
+var PRUNE_EVERY_WRITES = 32;
+var CACHE_KEY_VERSION = "v1";
+var THUMBNAILABLE_IMAGE_MIMES = /* @__PURE__ */ new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/avif",
+  "image/tiff",
+  "image/bmp",
+  "image/heic",
+  "image/heif"
+]);
+var CACHE_FILE_EXT_RE = /\.(webp|jpg)$/i;
+function moduleDirOf() {
+  try {
+    return dirname2(fileURLToPath(import.meta.url));
+  } catch {
+    return process.cwd();
+  }
+}
+function parseThumbWidth(raw) {
+  if (raw === null || raw === void 0) return null;
+  const text = String(raw).trim();
+  if (!/^\d+$/.test(text)) return null;
+  const parsed = Number(text);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0 || parsed > THUMB_MAX_REQUEST_WIDTH) return null;
+  const clamped = Math.min(768, Math.max(160, parsed));
+  for (const bucket of THUMB_WIDTH_BUCKETS) {
+    if (bucket >= clamped) return bucket;
+  }
+  return 768;
+}
+function isThumbnailableImageMime(mime) {
+  if (typeof mime !== "string" || mime.trim() === "") return false;
+  const base = mime.split(";")[0].trim().toLowerCase();
+  return THUMBNAILABLE_IMAGE_MIMES.has(base);
+}
+function buildSharpPackageName() {
+  return ["sh", "arp"].join("");
+}
+var sharpLookupDone = false;
+var cachedSharp = null;
+function defaultLoadSharp() {
+  if (sharpLookupDone) return cachedSharp;
+  sharpLookupDone = true;
+  const pkgName = buildSharpPackageName();
+  const moduleDir = moduleDirOf();
+  const candidates = [
+    process.cwd(),
+    moduleDir,
+    resolve2(moduleDir, ".."),
+    resolve2(moduleDir, "..", ".."),
+    resolve2(moduleDir, "..", "omnimux"),
+    resolve2(moduleDir, "..", "..", "omnimux")
+  ];
+  const resourcesPath = typeof process.resourcesPath === "string" ? process.resourcesPath : "";
+  if (resourcesPath) {
+    candidates.push(
+      resourcesPath,
+      join6(resourcesPath, "app.asar"),
+      join6(resourcesPath, "app.asar.unpacked")
+    );
+  }
+  const req = createRequire(import.meta.url);
+  for (const root of candidates) {
+    try {
+      const resolved = req.resolve(pkgName, { paths: [root] });
+      const mod = req(resolved);
+      const fn = mod && typeof mod === "object" && "default" in mod ? mod.default : mod;
+      if (typeof fn === "function") {
+        cachedSharp = fn;
+        return cachedSharp;
+      }
+    } catch {
+    }
+  }
+  return null;
+}
+async function defaultRunSips({ sourcePath, outputPath, width }) {
+  if (process.platform !== "darwin") return false;
+  await execFileAsync(
+    "/usr/bin/sips",
+    ["-Z", String(width), "-s", "format", "jpeg", "-s", "formatOptions", THUMB_JPEG_QUALITY, sourcePath, "--out", outputPath],
+    { timeout: SIPS_TIMEOUT_MS, maxBuffer: 2 * 1024 * 1024 }
+  );
+  const info = await stat3(outputPath);
+  return info.isFile() && info.size > 0;
+}
+function makeCacheKey(sourcePath, size, mtimeMs, width) {
+  const safeSize = Number.isFinite(size) ? Math.floor(Number(size)) : 0;
+  const safeMtime = Number.isFinite(mtimeMs) ? Math.floor(Number(mtimeMs)) : 0;
+  return createHash2("sha256").update(`${sourcePath}\0${safeSize}\0${safeMtime}\0w${width}\0${CACHE_KEY_VERSION}`).digest("hex").slice(0, 32);
+}
+function errMessage(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+function createMediaThumbnailCache(opts = {}) {
+  const cacheDir = typeof opts.cacheDir === "string" && opts.cacheDir.trim() !== "" ? opts.cacheDir.trim() : "";
+  const maxEntries = Number.isFinite(opts.maxEntries) && opts.maxEntries > 0 ? Math.floor(opts.maxEntries) : 512;
+  const maxBytes = Number.isFinite(opts.maxBytes) && opts.maxBytes > 0 ? Math.floor(opts.maxBytes) : 128 * 1024 * 1024;
+  const maxConcurrency = Number.isFinite(opts.maxConcurrency) && opts.maxConcurrency > 0 ? Math.floor(opts.maxConcurrency) : 4;
+  const minSourceBytes = Number.isFinite(opts.minSourceBytes) && opts.minSourceBytes >= 0 ? Math.floor(opts.minSourceBytes) : THUMB_MIN_SOURCE_BYTES;
+  const resolveSharp = typeof opts.loadSharp === "function" ? opts.loadSharp : defaultLoadSharp;
+  const runSips = typeof opts.runSips === "function" ? opts.runSips : defaultRunSips;
+  const warn = typeof opts.onWarn === "function" ? opts.onWarn : (message, err) => {
+    console.warn("[media-thumbnail]", message, errMessage(err));
+  };
+  const inFlight = /* @__PURE__ */ new Map();
+  const queue = [];
+  let activeCount = 0;
+  let cacheDirReady = false;
+  let writesSincePrune = 0;
+  let lastPruneAt = 0;
+  let pruneInFlight = null;
+  async function ensureCacheDir() {
+    if (cacheDirReady) return;
+    await mkdir2(cacheDir, { recursive: true, mode: 448 });
+    cacheDirReady = true;
+  }
+  function drainQueue() {
+    while (activeCount < maxConcurrency && queue.length > 0) {
+      const task = queue.shift();
+      if (!task) continue;
+      task.cleanup?.();
+      activeCount += 1;
+      task.run();
+    }
+  }
+  function runWithSlot(fn, flight) {
+    return new Promise((resolveTask) => {
+      const finish = () => {
+        activeCount = Math.max(0, activeCount - 1);
+        drainQueue();
+      };
+      const start = () => {
+        flight.started = true;
+        flight.cancelQueued = null;
+        Promise.resolve().then(fn).then(resolveTask, (err) => {
+          warn("thumbnail worker failed:", err);
+          resolveTask(null);
+        }).finally(finish);
+      };
+      if (activeCount < maxConcurrency) {
+        activeCount += 1;
+        start();
+        return;
+      }
+      const entry = {
+        run: start,
+        abort: () => {
+          const idx = queue.indexOf(entry);
+          if (idx >= 0) queue.splice(idx, 1);
+          flight.cancelQueued = null;
+          resolveTask(null);
+        },
+        cleanup: void 0
+      };
+      flight.cancelQueued = () => entry.abort();
+      queue.push(entry);
+    });
+  }
+  function waitForCaller(flight, signal) {
+    return new Promise((resolveCaller) => {
+      const caller = { aborted: false };
+      flight.callers.add(caller);
+      let settled = false;
+      const settle = (value) => {
+        if (settled) return;
+        settled = true;
+        flight.callers.delete(caller);
+        if (signal && typeof signal.removeEventListener === "function") {
+          signal.removeEventListener("abort", onAbort);
+        }
+        resolveCaller(value);
+      };
+      const onAbort = () => {
+        caller.aborted = true;
+        settle(null);
+        if (!flight.started && flight.callers.size === 0 && typeof flight.cancelQueued === "function") {
+          flight.cancelQueued();
+        }
+      };
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      if (signal && typeof signal.addEventListener === "function") {
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      flight.promise.then(
+        (result) => settle(result),
+        (err) => {
+          warn("thumbnail caller wait failed:", err);
+          settle(null);
+        }
+      );
+    });
+  }
+  async function pruneCacheUnlocked() {
+    let names;
+    try {
+      names = await readdir2(cacheDir);
+    } catch (err) {
+      if (err?.code !== "ENOENT") warn("cache prune readdir failed:", err);
+      return;
+    }
+    const entries = [];
+    let totalBytes = 0;
+    for (const name of names) {
+      if (!CACHE_FILE_EXT_RE.test(name) || name.startsWith(".tmp-")) continue;
+      const fullPath = join6(cacheDir, name);
+      try {
+        const info = await stat3(fullPath);
+        if (!info.isFile()) continue;
+        entries.push({ path: fullPath, size: Number(info.size) || 0, mtimeMs: Number(info.mtimeMs) || 0 });
+        totalBytes += Number(info.size) || 0;
+      } catch (err) {
+        if (err?.code !== "ENOENT") warn("cache prune stat failed:", err);
+      }
+    }
+    if (entries.length <= maxEntries && totalBytes <= maxBytes) return;
+    entries.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    let remainingCount = entries.length;
+    for (const entry of entries) {
+      if (remainingCount <= maxEntries && totalBytes <= maxBytes) break;
+      await rm2(entry.path, { force: true }).catch((err) => {
+        warn("cache prune rm failed:", err);
+      });
+      remainingCount -= 1;
+      totalBytes -= entry.size;
+    }
+  }
+  function maybeSchedulePrune() {
+    writesSincePrune += 1;
+    const now = Date.now();
+    if (pruneInFlight) return;
+    if (writesSincePrune < PRUNE_EVERY_WRITES && now - lastPruneAt < PRUNE_MIN_INTERVAL_MS) return;
+    writesSincePrune = 0;
+    lastPruneAt = now;
+    pruneInFlight = pruneCacheUnlocked().finally(() => {
+      pruneInFlight = null;
+    });
+  }
+  async function touchIfStale(filePath, mtimeMs) {
+    if (Date.now() - mtimeMs <= TOUCH_INTERVAL_MS) return;
+    const now = /* @__PURE__ */ new Date();
+    await utimes(filePath, now, now).catch((err) => {
+      if (err?.code !== "ENOENT") warn("cache touch failed:", err);
+    });
+  }
+  async function probeCached(key) {
+    const candidates = [
+      { path: join6(cacheDir, `${key}.webp`), mime: "image/webp" },
+      { path: join6(cacheDir, `${key}.jpg`), mime: "image/jpeg" }
+    ];
+    for (const candidate of candidates) {
+      try {
+        const info = await stat3(candidate.path);
+        if (info.isFile() && info.size > 0) {
+          const mtimeMs = Number(info.mtimeMs) || 0;
+          void touchIfStale(candidate.path, mtimeMs);
+          return {
+            absolutePath: candidate.path,
+            mime: candidate.mime,
+            size: Number(info.size) || 0,
+            mtimeMs,
+            etag: `"${key}"`,
+            cached: true
+          };
+        }
+      } catch (err) {
+        if (err?.code !== "ENOENT") warn("cache probe failed:", err);
+      }
+    }
+    return null;
+  }
+  async function encodeThumbnail({ sourcePath, sourceSize, width, key }) {
+    await ensureCacheDir();
+    const nonce = `${process.pid}-${Date.now()}-${randomBytes(4).toString("hex")}`;
+    const sharpFn = await Promise.resolve(resolveSharp());
+    if (typeof sharpFn === "function") {
+      const tmpPath2 = join6(cacheDir, `.tmp-${nonce}.webp`);
+      const destPath2 = join6(cacheDir, `${key}.webp`);
+      try {
+        await sharpFn(sourcePath, { limitInputPixels: THUMB_MAX_INPUT_PIXELS, failOn: "none" }).rotate().resize({ width, height: width, fit: "inside", withoutEnlargement: true }).webp({ quality: THUMB_WEBP_QUALITY, effort: 2 }).toFile(tmpPath2);
+        const outInfo = await stat3(tmpPath2);
+        const outSize = Number(outInfo.size) || 0;
+        if (!outInfo.isFile() || outSize === 0 || Number.isFinite(sourceSize) && sourceSize > 0 && outSize >= sourceSize) {
+          await rm2(tmpPath2, { force: true }).catch((cleanupErr) => {
+            if (cleanupErr?.code !== "ENOENT") warn("tmp cleanup failed:", cleanupErr);
+          });
+          return null;
+        }
+        await rename(tmpPath2, destPath2);
+        maybeSchedulePrune();
+        return {
+          absolutePath: destPath2,
+          mime: "image/webp",
+          size: outSize,
+          mtimeMs: Number(outInfo.mtimeMs) || Date.now(),
+          etag: `"${key}"`,
+          cached: false
+        };
+      } catch (err) {
+        await rm2(tmpPath2, { force: true }).catch((cleanupErr) => {
+          if (cleanupErr?.code !== "ENOENT") warn("tmp cleanup failed:", cleanupErr);
+        });
+        warn("sharp encode failed:", err);
+        return null;
+      }
+    }
+    if (process.platform !== "darwin" && opts.runSips === void 0) return null;
+    const tmpPath = join6(cacheDir, `.tmp-${nonce}.jpg`);
+    const destPath = join6(cacheDir, `${key}.jpg`);
+    try {
+      const ok = await runSips({ sourcePath, outputPath: tmpPath, width });
+      if (!ok) {
+        await rm2(tmpPath, { force: true }).catch((cleanupErr) => {
+          if (cleanupErr?.code !== "ENOENT") warn("tmp cleanup failed:", cleanupErr);
+        });
+        return null;
+      }
+      const outInfo = await stat3(tmpPath);
+      const outSize = Number(outInfo.size) || 0;
+      if (!outInfo.isFile() || outSize === 0 || Number.isFinite(sourceSize) && sourceSize > 0 && outSize >= sourceSize) {
+        await rm2(tmpPath, { force: true }).catch((cleanupErr) => {
+          if (cleanupErr?.code !== "ENOENT") warn("tmp cleanup failed:", cleanupErr);
+        });
+        return null;
+      }
+      await rename(tmpPath, destPath);
+      maybeSchedulePrune();
+      return {
+        absolutePath: destPath,
+        mime: "image/jpeg",
+        size: outSize,
+        mtimeMs: Number(outInfo.mtimeMs) || Date.now(),
+        etag: `"${key}"`,
+        cached: false
+      };
+    } catch (err) {
+      await rm2(tmpPath, { force: true }).catch((cleanupErr) => {
+        if (cleanupErr?.code !== "ENOENT") warn("tmp cleanup failed:", cleanupErr);
+      });
+      warn("sips encode failed:", err);
+      return null;
+    }
+  }
+  async function getThumbnail(req) {
+    if (!cacheDir || !req || typeof req.sourcePath !== "string" || req.sourcePath === "") return null;
+    if (!isThumbnailableImageMime(req.mime)) return null;
+    const width = Number(req.width);
+    if (!Number.isFinite(width) || width <= 0) return null;
+    const sourceSize = Number.isFinite(req.size) ? Number(req.size) : NaN;
+    if (Number.isFinite(sourceSize) && sourceSize <= minSourceBytes) return null;
+    if (req.signal?.aborted) return null;
+    const key = makeCacheKey(req.sourcePath, sourceSize, req.mtimeMs, width);
+    const cached = await probeCached(key);
+    if (cached) return cached;
+    const existing = inFlight.get(key);
+    if (existing) return waitForCaller(existing, req.signal);
+    const flight = {
+      promise: Promise.resolve(null),
+      callers: /* @__PURE__ */ new Set(),
+      cancelQueued: null,
+      started: false
+    };
+    const work = runWithSlot(async () => {
+      const hitAfterWait = await probeCached(key);
+      if (hitAfterWait) return hitAfterWait;
+      return encodeThumbnail({ sourcePath: req.sourcePath, sourceSize, width, key });
+    }, flight).finally(() => {
+      if (inFlight.get(key) === flight) inFlight.delete(key);
+    });
+    flight.promise = work;
+    inFlight.set(key, flight);
+    return waitForCaller(flight, req.signal);
+  }
+  return { getThumbnail };
+}
 export {
   ALLOWED_MANAGED_MEDIA_MIME_BY_EXT,
   ALLOWED_PUBLIC_PORTS,
@@ -2608,6 +3046,8 @@ export {
   MAC_CHROME_BINARIES,
   REDIRECT_STATUSES,
   REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES,
+  THUMB_MIN_SOURCE_BYTES,
+  THUMB_WIDTH_BUCKETS,
   TIKTOK_SHOP_CDN_SUFFIXES,
   WINDOWS_CHROME_RELATIVE,
   assertLoopbackWsUrl,
@@ -2617,10 +3057,12 @@ export {
   atomicWriteJsonSync,
   buildFacetCounts,
   buildHeadlessChromeArgs,
+  buildPreviewEtag,
   candidateChromePaths,
   createDomainGatedPromptText,
   createLoopbackCdpClient,
   createManagedMediaDirProvider,
+  createMediaThumbnailCache,
   createPinnedLookup,
   expandIpv6Words,
   extractTikTokShopProductId,
@@ -2634,9 +3076,11 @@ export {
   isBlockedIpv4Bytes,
   isBlockedIpv6,
   isLosslessJson,
+  isPreviewNotModified,
   isPrivateHostname,
   isReviewedSocialMediaCdnHost,
   isSyntheticProxyIpv4,
+  isThumbnailableImageMime,
   isTikTokShopCdnHost,
   isTikTokShopProductUrl,
   loadBundledSkills,
@@ -2651,6 +3095,7 @@ export {
   parseInvocationPolicy,
   parseNumericIpv4,
   parseSkillFrontmatter,
+  parseThumbWidth,
   rankCatalogItems,
   readDevToolsActivePort,
   readJsonBody,

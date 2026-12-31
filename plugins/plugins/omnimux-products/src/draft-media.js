@@ -144,7 +144,7 @@ export function createDraftMediaRegistry(opts = {}) {
     if (!st.isFile()) return null
     const mime = previewMimeOf(target)
     if (!mime) return null
-    return { absolutePath: displayPath, mime, size: Number(st.size) || 0 }
+    return { absolutePath: displayPath, mime, size: Number(st.size) || 0, mtimeMs: Number(st.mtimeMs) || 0 }
   }
 
   /**

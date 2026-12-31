@@ -7,9 +7,14 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import {
+  REFERENCE_CACHE_UNCHANGED,
   ensureReferenceTab,
+  getReferenceTabMeta,
+  isReferenceThumbLoaded,
+  markReferenceThumbLoaded,
   peekReferenceTab,
   resetReferenceAssetCache,
+  setReferenceTabMeta,
   subscribeReferenceAssets,
 } from './reference-asset-cache.js';
 
@@ -114,5 +119,32 @@ describe('reference-asset-cache：模块级 Tab 缓存 (#3012)', () => {
     await cloudP;
     await flush();
     assert.equal(peekReferenceTab('cloud').status, 'ready');
+  });
+
+  it('supports REFERENCE_CACHE_UNCHANGED without notifying and tracks tab meta', async () => {
+    setReferenceTabMeta('local', { lrev: 3, arev: 7 });
+    assert.deepEqual(getReferenceTabMeta('local'), { lrev: 3, arev: 7 });
+    await ensureReferenceTab('local', async () => items('u', 2));
+
+    let seenMeta = null;
+    let notified = 0;
+    subscribeReferenceAssets(() => { notified += 1; });
+    await ensureReferenceTab('local', async (_tab, ctx) => {
+      seenMeta = ctx.meta;
+      return REFERENCE_CACHE_UNCHANGED;
+    });
+    await flush();
+    assert.deepEqual(seenMeta, { lrev: 3, arev: 7 });
+    assert.equal(notified, 0);
+    assert.equal(peekReferenceTab('local').status, 'ready');
+    assert.equal(peekReferenceTab('local').items.length, 2);
+  });
+
+  it('tracks decoded thumbnail URLs with reset clearing them', () => {
+    assert.equal(isReferenceThumbLoaded('/omnimux/assets/library/preview?id=1&file=a&w=320'), false);
+    markReferenceThumbLoaded('/omnimux/assets/library/preview?id=1&file=a&w=320');
+    assert.equal(isReferenceThumbLoaded('/omnimux/assets/library/preview?id=1&file=a&w=320'), true);
+    resetReferenceAssetCache();
+    assert.equal(isReferenceThumbLoaded('/omnimux/assets/library/preview?id=1&file=a&w=320'), false);
   });
 });

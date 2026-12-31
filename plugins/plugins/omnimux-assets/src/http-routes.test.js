@@ -3075,4 +3075,108 @@ describe('quick prompts HTTP routes', () => {
     })
     assert.equal(crossSite.status, 403)
   })
+
+  it('serves downscaled ?w= thumbnails with ETag/304 on library and artifact previews while keeping originals and SVGs untouched', async () => {
+    const storeDir = join(root, 'thumb-store')
+    const mappings = createMappingStore({
+      paths: { mappingsFile: join(storeDir, 'mappings.json'), scansDir: join(storeDir, 'scans') },
+    })
+    const artifacts = createArtifactStore({
+      paths: { artifactsFile: join(storeDir, 'artifacts.json'), artifactsDir: join(storeDir, 'artifacts') },
+    })
+    const library = createLibraryStore({
+      paths: { dir: storeDir, libraryFile: join(storeDir, 'library.json'), filesDir: join(storeDir, 'data', 'files') },
+    })
+
+    const pngSrc = join(root, 'hero.png')
+    const originalPng = Buffer.alloc(60_000, 0x42)
+    writeFileSync(pngSrc, originalPng)
+    const asset = await library.add({ name: 'Thumb Hero', files: [{ real_path: pngSrc }] })
+    const fileId = asset.files.at(0).id
+
+    const svgSrc = join(root, 'vector.svg')
+    const svgBody = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>'.repeat(1200)
+    writeFileSync(svgSrc, svgBody)
+    const svgAsset = await library.add({ name: 'Thumb SVG', files: [{ real_path: svgSrc }] })
+    const svgFileId = svgAsset.files.at(0).id
+
+    const artSrc = join(root, 'generated.png')
+    writeFileSync(artSrc, Buffer.alloc(70_000, 0x55))
+    const artifact = artifacts.report(artSrc, { agent: 'image-gen' }, 'Gen Image')
+
+    let thumbCalls = 0
+    const fakeThumbPath = join(root, 'cached-thumb.webp')
+    const fakeThumbBytes = Buffer.from('RIFF....WEBPVP8 fake')
+    writeFileSync(fakeThumbPath, fakeThumbBytes)
+    const fakeThumbCache = {
+      async getThumbnail(req) {
+        if (req.mime === 'image/svg+xml') throw new Error('SVG must never be thumbnailed')
+        thumbCalls += 1
+        return {
+          absolutePath: fakeThumbPath,
+          mime: 'image/webp',
+          size: fakeThumbBytes.length,
+          mtimeMs: 1700000000000,
+          etag: `"thumb-w${req.width}"`,
+          cached: false,
+        }
+      },
+    }
+
+    const dispatcher = createAssetsDispatcher({
+      mappings,
+      library,
+      artifacts,
+      paths: { dir: storeDir },
+      thumbCache: fakeThumbCache,
+    })
+    const { port, close } = await openRegisteredRoutes(dispatcher)
+    try {
+      const base = `http://127.0.0.1:${port}`
+      const libOrigUrl = `${base}/omnimux/assets/library/preview?id=${asset.id}&file=${fileId}`
+      const libThumbUrl = `${libOrigUrl}&w=320`
+      const artThumbUrl = `${base}/omnimux/assets/artifacts/preview?id=${artifact.id}&w=320`
+      const svgThumbUrl = `${base}/omnimux/assets/library/preview?id=${svgAsset.id}&file=${svgFileId}&w=320`
+
+      const origRes = await fetch(libOrigUrl)
+      assert.equal(origRes.status, 200)
+      assert.equal(Buffer.from(await origRes.arrayBuffer()).length, originalPng.length)
+      const origEtag = origRes.headers.get('etag')
+      assert.ok(origEtag)
+      assert.equal(origRes.headers.get('cache-control'), 'private, max-age=300')
+      const orig304 = await fetch(libOrigUrl, { headers: { 'If-None-Match': origEtag } })
+      assert.equal(orig304.status, 304)
+      assert.equal(thumbCalls, 0)
+
+      const thumbRes = await fetch(libThumbUrl)
+      assert.equal(thumbRes.status, 200)
+      assert.equal(thumbRes.headers.get('content-type'), 'image/webp')
+      assert.equal(thumbRes.headers.get('cache-control'), 'private, max-age=86400')
+      assert.equal(Buffer.from(await thumbRes.arrayBuffer()).length, fakeThumbBytes.length)
+      const thumbEtag = thumbRes.headers.get('etag')
+      assert.equal(thumbEtag, '"thumb-w384"')
+      const thumb304 = await fetch(libThumbUrl, { headers: { 'If-None-Match': thumbEtag } })
+      assert.equal(thumb304.status, 304)
+
+      const artRes = await fetch(artThumbUrl)
+      assert.equal(artRes.status, 200)
+      assert.equal(artRes.headers.get('content-type'), 'image/webp')
+      assert.equal(artRes.headers.get('cache-control'), 'private, max-age=31536000, immutable')
+      const artEtag = artRes.headers.get('etag')
+      assert.match(artEtag || '', /^"art-[a-f0-9]{24}-w384"$/)
+      await artRes.arrayBuffer()
+      const callsBeforeArt304 = thumbCalls
+      const art304 = await fetch(artThumbUrl, { headers: { 'If-None-Match': artEtag } })
+      assert.equal(art304.status, 304)
+      assert.equal(thumbCalls, callsBeforeArt304, 'artifact 304 must short-circuit before thumbnail cache lookup')
+
+      const svgRes = await fetch(svgThumbUrl)
+      assert.equal(svgRes.status, 200)
+      assert.equal(svgRes.headers.get('content-type'), 'image/svg+xml')
+      await svgRes.arrayBuffer()
+      assert.equal(thumbCalls, callsBeforeArt304, 'SVG must never invoke thumbnail cache')
+    } finally {
+      await close()
+    }
+  })
 })
