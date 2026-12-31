@@ -149,7 +149,6 @@ import {
 import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeModal';
 import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
 import { VideoMattingBar } from '../VideoTools/VideoMattingBar';
-import { VideoRetimeModal } from '../VideoTools/VideoRetimeModal';
 import { VideoSlowmoCompareModal } from '../VideoTools/VideoSlowmoCompareModal';
 import { VideoSceneSplitModal } from '../VideoTools/VideoSceneSplitModal';
 import { VideoDubbingModal } from '../VideoTools/VideoDubbingModal';
@@ -302,7 +301,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [styleModalOpen, setStyleModalOpen] = useState(false);
   const [videoCustomizeOpen, setVideoCustomizeOpen] = useState(false);
   const [videoCreativeIntroOpen, setVideoCreativeIntroOpen] = useState(false);
-  const [videoRetimeOpen, setVideoRetimeOpen] = useState(false);
   const [slowmoCompareOpen, setSlowmoCompareOpen] = useState(false);
   const [videoSceneSplitOpen, setVideoSceneSplitOpen] = useState(false);
   const [videoDubbingOpen, setVideoDubbingOpen] = useState(false);
@@ -757,8 +755,11 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     [applyCanvasInputMutation, id, resolvedWorkspaceId, t],
   );
 
-  // 拖拽文件进入：导入素材节点与空状态生图节点均接受本地文件（排除深度视频待生成草稿节点）
-  const isDepthConfigNode = materialType === 'video' && nodeData.origin === VIDEO_DEPTH_ORIGIN;
+  // 拖拽文件进入：导入素材节点与空状态生图节点均接受本地文件（排除本地派生视频待生成草稿节点）
+  const isDepthConfigNode = materialType === 'video' && (
+    nodeData.origin === VIDEO_DEPTH_ORIGIN
+    || nodeData.origin === VIDEO_RETIME_ORIGIN
+  );
   const canAcceptDrop = !isDepthConfigNode && (kind === 'import' || isEmptyImageNode || isEmptyMediaNode);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -2112,7 +2113,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     onHdUpscale: () => { videoUpscaleAction.spawnUpscaleDraft(); },
     onSmartMatting: () => setActiveVideoInlineTool((prev) => (prev?.kind === 'matting' ? null : { kind: 'matting' })),
     onMultilingualDub: () => setVideoDubbingOpen(true),
-    onVideoRetime: () => setVideoRetimeOpen(true),
+    onVideoRetime: () => { videoRetimeAction.spawnRetimeDraft(); },
     onVideoSceneSplit: () => setVideoSceneSplitOpen(true),
     onVideoTranscribe: (format) => { void videoTranscribeAction.runTranscribe(format); },
     onVideoCompareSlowmo: () => {
@@ -3768,22 +3769,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
             videoModel={videoCreativeIntroAction.videoModel}
             onConfirm={videoCreativeIntroAction.runCreativeIntro}
             onClose={() => setVideoCreativeIntroOpen(false)}
-          />
-          <VideoRetimeModal
-            open={videoRetimeOpen}
-            label={label}
-            durationSeconds={
-              typeof (nodeData as Record<string, unknown>).duration === 'number'
-                ? ((nodeData as Record<string, unknown>).duration as number)
-                : undefined
-            }
-            width={nodeData.dimensions?.width}
-            height={nodeData.dimensions?.height}
-            onConfirm={(draft) => {
-              setVideoRetimeOpen(false);
-              void videoRetimeAction.runRetime(draft);
-            }}
-            onClose={() => setVideoRetimeOpen(false)}
           />
           <VideoSlowmoCompareModal
             open={slowmoCompareOpen}
