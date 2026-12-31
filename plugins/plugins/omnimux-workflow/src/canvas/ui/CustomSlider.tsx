@@ -1,9 +1,14 @@
 /**
- * CustomSlider — Native Dark-Glass Range Slider.
- * Replaces antd `Slider` with a sleek, minimalist component.
+ * CustomSlider — Thin adapter over shared `dsh-ui-kit/duration-control`.
+ * Preserves the workflow canvas `CustomSliderProps` API while unifying
+ * numeric stepper controls and enhanced drag interactions across surfaces.
  */
 
-import React, { useCallback } from 'react';
+import React from 'react';
+import {
+  DurationControl,
+  type DurationControlLayout,
+} from 'dsh-ui-kit/duration-control';
 
 export interface CustomSliderProps {
   value: number;
@@ -14,6 +19,18 @@ export interface CustomSliderProps {
   disabled?: boolean;
   style?: React.CSSProperties;
   className?: string;
+  label?: React.ReactNode;
+  headerExtra?: React.ReactNode;
+  subHeader?: React.ReactNode;
+  layout?: DurationControlLayout;
+  unit?: string;
+  showLimits?: boolean;
+  ariaLabel?: string;
+  inputId?: string;
+  inputTestId?: string;
+  muted?: boolean;
+  mutedDisplayText?: string;
+  invalid?: boolean;
 }
 
 export const CustomSlider: React.FC<CustomSliderProps> = ({
@@ -25,32 +42,42 @@ export const CustomSlider: React.FC<CustomSliderProps> = ({
   disabled = false,
   style,
   className = '',
+  label,
+  headerExtra,
+  subHeader,
+  layout = 'stacked',
+  unit = 's',
+  showLimits = false,
+  ariaLabel,
+  inputId,
+  inputTestId,
+  muted = false,
+  mutedDisplayText,
+  invalid = false,
 }) => {
-  const percentage = Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100));
-
-  const handleChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      onChange(Number(e.target.value));
-    },
-    [onChange],
-  );
-
   return (
-    <div className={`wf-custom-slider ${className}`} style={style}>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        disabled={disabled}
-        onChange={handleChange}
-        className="wf-custom-slider__input"
-        style={{
-          background: `linear-gradient(to right, var(--dsw-alias-brand-primary) 0%, var(--dsw-alias-brand-primary) ${percentage}%, var(--dsw-alias-bg-layer-3) ${percentage}%, var(--dsw-alias-bg-layer-3) 100%)`,
-        }}
-      />
-    </div>
+    <DurationControl
+      value={value}
+      min={min}
+      max={max}
+      step={step}
+      onChange={onChange}
+      disabled={disabled}
+      style={style}
+      className={`wf-custom-slider ${className}`.trim()}
+      label={label}
+      headerExtra={headerExtra}
+      subHeader={subHeader}
+      layout={layout}
+      unit={unit}
+      showLimits={showLimits}
+      ariaLabel={ariaLabel}
+      inputId={inputId}
+      inputTestId={inputTestId}
+      muted={muted}
+      mutedDisplayText={mutedDisplayText}
+      invalid={invalid}
+    />
   );
 };
 

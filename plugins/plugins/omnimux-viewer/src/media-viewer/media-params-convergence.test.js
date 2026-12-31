@@ -110,7 +110,7 @@ test('viewer renders image quality/background/outputFormat, readonly 720p groupe
       {
         name: 'shared-react',
         setup(b) {
-          b.onResolve({ filter: /^react$/ }, () => ({ path: require.resolve('react'), external: true }));
+          b.onResolve({ filter: /^react(?:\/jsx-runtime)?$/ }, (args) => ({ path: require.resolve(args.path), external: true }));
         },
       },
     ],
@@ -402,7 +402,7 @@ test('sound-tiered video pricing survives parseCatalogToCascade -> estimateMedia
       {
         name: 'shared-react',
         setup(b) {
-          b.onResolve({ filter: /^react$/ }, () => ({ path: require.resolve('react'), external: true }));
+          b.onResolve({ filter: /^react(?:\/jsx-runtime)?$/ }, (args) => ({ path: require.resolve(args.path), external: true }));
         },
       },
     ],

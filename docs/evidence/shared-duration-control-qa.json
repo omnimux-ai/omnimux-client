@@ -1,0 +1,30 @@
+{
+  "task": "shared-duration-control",
+  "issue": 1720,
+  "verifiedAt": "2026-12-31T02:39:00Z",
+  "environment": "ego-browser isolated TaskSpace mounting real built dsh-ui-kit/lib/duration-control.js and omnimux-viewer MEDIA_VIEWER_CSS",
+  "demoVerification": {
+    "artifact": "standalone interactive HTML prototype (stored outside repository)",
+    "findingsFixed": [
+      "Prevented floating drag bubble from overlapping stacked stepper header",
+      "Centered numeric value and unit dynamically across 1-digit to 3-digit values",
+      "Top-aligned inline auto toggle, slider track, and stepper along one 28px axis"
+    ]
+  },
+  "builtBundleChecks": {
+    "themes": ["dark", "light"],
+    "viewports": ["1280x820", "390x844"],
+    "cases": [
+      "Reference video auto-align button count is 0 across all surfaces while slot duration badges (5s, 8s) and real-time cost estimates remain visible",
+      "Stacked composer control stepper increments duration and updates cost estimate (5s -> 7s -> 30s, ≈6.30 points)",
+      "Drag to max (30s) shows live L2 bubble with data-dragging=true, overlapsStepper=false (4px clearance: bubbleTop=216, stepperBottom=212), clipsCardRight=false",
+      "Drag to min (4s) on canvas card in light theme at 390px shows clipsCardLeft=false and overflowX=false",
+      "Decimal 0.5s stepping (2s -> 2.5s) works on inline ImageSlideshow scenario",
+      "Muted native auto state exits cleanly to numeric mode (16s, aria-pressed=false) upon stepper click"
+    ]
+  },
+  "unverified": [
+    "Live Electron desktop Dev shell CDP walkthrough (to run after merge and plugin sync)",
+    "Live model generation calls (not triggered; UI control refactor only)"
+  ]
+}
