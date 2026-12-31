@@ -22,8 +22,9 @@
       "syncRetiredPrune": "3/3 pass",
       "gateGuardAndRetireE2e": "8/8 pass",
       "appNextCompat": "13/13 pass (including protected-bundles-compat bundle and row guards for omnimux-analytics)",
-      "desktopAppVitest": "6/6 files, 45/45 pass",
-      "desktopTypecheck": "pass"
+      "desktopAppVitest": "6/6 files, 45/45 pass; golden fix follow-up: profiles/desktop-state/profiles-override 3/3 files, 127/127 pass (revert-and-restore proof verified for omnimux before omnimux-analytics)",
+      "desktopTypecheck": "pass",
+      "desktopGoldenPolicy": "pass (verify-desktop-golden-policy: OK)"
     },
     "liveContractProbe": {
       "status": "CONTRACT OK",

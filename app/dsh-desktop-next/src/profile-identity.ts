@@ -18,8 +18,8 @@ export const OMNIMUX_INFRASTRUCTURE_BUNDLES: readonly string[] = [
 ]
 
 export const OMNIMUX_PRODUCT_BUNDLES: readonly string[] = [
-  ...OMNIMUX_INFRASTRUCTURE_BUNDLES,
   ...TIERS.tiers.preview,
+  ...OMNIMUX_INFRASTRUCTURE_BUNDLES,
 ]
 
 /** All OmniMux product bundles physically shipped inside `app.asar` (preinstalled + opt-in beta). */

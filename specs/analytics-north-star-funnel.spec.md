@@ -149,3 +149,11 @@
 - 性质：人工核验单走 `funnel-social-resolution`，不得计入 `totalPublishAttempts` 或 `automatedDeliveries`；受保护包在 `setBundleEnabled` 与 `setPluginEnabled` 上均被 `management-required` 阻断。
 - 原回归：`app/scripts/protected-bundles-compat.test.mjs`
 - 覆盖边界：原回归校验 `dsh.protectedBundles` 与包级/行级保护逻辑，需搭配 `plugins/plugins/omnimux-analytics/src/local-rollup.test.js` 与 `plugins/plugins/omnimux-social/src/publish/orchestrator.test.js` 验证防重算语义；真实宿主跨进程并发写入与长周期线上 14 天样本需发版后观测。
+
+### 基础设施包排序与旧版配置升级顺序保持
+
+- 输入范围：升级包含 `omnimux`、`omnimux-assets`、`omnimux-workflow`、已退役包及 `omnimux-analytics` 的旧版配置清单。
+- 性质：`OMNIMUX_PRODUCT_BUNDLES` 须将 `preview`（以 `omnimux` 为首）置于 `infrastructure`（`omnimux-analytics`）之前，确保退役旧包后保留原有顺序且不触发额外重排备份。
+- 属性用例：`app/dsh-desktop-next/tests/profiles.spec.ts`
+- 撤回后失败：仅在 `app/dsh-desktop-next/src/profile-identity.ts` 将 `OMNIMUX_INFRASTRUCTURE_BUNDLES` 临时移回 `TIERS.tiers.preview` 之前，运行 `corepack yarn workspace dsh-desktop-next vitest run tests/profiles.spec.ts -t "keeps omnimux ahead of infrastructure bundles"` 失败（`AssertionError: expected 3 to be less than 2`）。
+- 恢复后通过：恢复为 `TIERS.tiers.preview` 在前、`OMNIMUX_INFRASTRUCTURE_BUNDLES` 在后，`tests/profiles.spec.ts`、`tests/desktop-state.spec.ts`、`tests/omnimux-updater/profiles-override.spec.ts` 共 3 个文件 127 项测试全部通过（退出码 0）。
