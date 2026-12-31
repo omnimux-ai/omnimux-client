@@ -103,9 +103,16 @@ export function readTabOrder(storageKey, storage) {
     const raw = store.getItem(storageKey)
     if (!raw) return null
     const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed) || parsed.length === 0) return null
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      console.debug?.('[dsh-ui-kit/tab-order] readTabOrder ignored empty or non-array value', storageKey)
+      return null
+    }
     const valid = parsed.filter((id) => typeof id === 'string' && id.length > 0)
-    return valid.length > 0 ? valid : null
+    if (valid.length === 0) {
+      console.debug?.('[dsh-ui-kit/tab-order] readTabOrder ignored invalid entries', storageKey)
+      return null
+    }
+    return valid
   } catch (err) {
     console.debug?.('[dsh-ui-kit/tab-order] readTabOrder failed', storageKey, err)
     return null
@@ -161,7 +168,10 @@ export function resolveInitialTabId(storageKey, defaultIds, fallbackId, storage)
   if (!saved || defaults.length === 0) return defaultFallback
   const allowed = new Set(defaults)
   const hasValidSaved = saved.some((id) => allowed.has(id))
-  if (!hasValidSaved) return defaultFallback
+  if (!hasValidSaved) {
+    console.debug?.('[dsh-ui-kit/tab-order] resolveInitialTabId ignored stale-only order', storageKey)
+    return defaultFallback
+  }
   return normalizeTabOrder(saved, defaults)[0] ?? defaultFallback
 }
 

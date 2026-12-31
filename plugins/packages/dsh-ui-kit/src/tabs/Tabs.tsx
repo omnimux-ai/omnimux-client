@@ -123,7 +123,7 @@ export const Tabs = forwardRef<HTMLDivElement, TabsProps>(function Tabs(
       }
     }
     const handleStorage = (event: StorageEvent) => {
-      if (event.key === orderStorageKey) {
+      if (event.key === null || event.key === orderStorageKey) {
         setStoredOrder(readTabOrder(orderStorageKey))
       }
     }
@@ -289,6 +289,10 @@ export const Tabs = forwardRef<HTMLDivElement, TabsProps>(function Tabs(
   }, [])
 
   const clearDragVisuals = useCallback(() => {
+    if (settleTimerRef.current !== null) {
+      clearTimeout(settleTimerRef.current)
+      settleTimerRef.current = null
+    }
     for (const el of buttonRefs.current.values()) {
       el.style.transform = ''
       el.style.transition = ''
@@ -303,6 +307,7 @@ export const Tabs = forwardRef<HTMLDivElement, TabsProps>(function Tabs(
   }, [])
 
   const detachWindowListenersRef = useRef<() => void>(() => {})
+  const detachPendingReleaseRef = useRef<() => void>(() => {})
 
   const releaseCapture = useCallback((gesture: DragGestureState) => {
     const target = gesture.capturedTarget
@@ -319,6 +324,7 @@ export const Tabs = forwardRef<HTMLDivElement, TabsProps>(function Tabs(
 
   const clearClickSuppression = useCallback(() => {
     suppressClickRef.current = false
+    detachPendingReleaseRef.current()
     if (suppressTimerRef.current !== null) {
       clearTimeout(suppressTimerRef.current)
       suppressTimerRef.current = null
@@ -334,7 +340,26 @@ export const Tabs = forwardRef<HTMLDivElement, TabsProps>(function Tabs(
     }, 60)
   }, [])
 
-  const cancelGesture = useCallback(() => {
+  const suppressUntilPointerRelease = useCallback((pointerId: number) => {
+    clearClickSuppression()
+    suppressClickRef.current = true
+    if (typeof window === 'undefined') return
+    const onRelease = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return
+      detachPendingReleaseRef.current()
+      scheduleClickSuppression()
+    }
+    const cleanup = () => {
+      window.removeEventListener('pointerup', onRelease, true)
+      window.removeEventListener('pointercancel', onRelease, true)
+      detachPendingReleaseRef.current = () => {}
+    }
+    detachPendingReleaseRef.current = cleanup
+    window.addEventListener('pointerup', onRelease, true)
+    window.addEventListener('pointercancel', onRelease, true)
+  }, [clearClickSuppression, scheduleClickSuppression])
+
+  const cancelGesture = useCallback((options?: { suppressClick?: boolean; waitForRelease?: boolean }) => {
     const gesture = gestureRef.current
     if (!gesture) return
     gestureRef.current = null
@@ -346,10 +371,14 @@ export const Tabs = forwardRef<HTMLDivElement, TabsProps>(function Tabs(
     releaseCapture(gesture)
     clearDragVisuals()
     if (gesture.active) {
-      scheduleClickSuppression()
+      const shouldSuppress = options?.suppressClick !== false
+      if (shouldSuppress) {
+        if (options?.waitForRelease) suppressUntilPointerRelease(gesture.pointerId)
+        else scheduleClickSuppression()
+      }
       measureIndicator()
     }
-  }, [clearDragVisuals, measureIndicator, releaseCapture, scheduleClickSuppression])
+  }, [clearDragVisuals, measureIndicator, releaseCapture, scheduleClickSuppression, suppressUntilPointerRelease])
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined
@@ -454,7 +483,8 @@ export const Tabs = forwardRef<HTMLDivElement, TabsProps>(function Tabs(
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape' && gestureRef.current) {
         event.preventDefault()
-        cancelGesture()
+        event.stopPropagation()
+        cancelGesture({ waitForRelease: true })
       }
     }
 
@@ -466,11 +496,12 @@ export const Tabs = forwardRef<HTMLDivElement, TabsProps>(function Tabs(
       if (gestureRef.current?.active) event.preventDefault()
     }
 
+    const handleCancelEvent = () => cancelGesture()
     const detach = () => {
       window.removeEventListener('pointermove', handlePointerMove)
       window.removeEventListener('pointerup', handlePointerUp)
-      window.removeEventListener('pointercancel', cancelGesture)
-      window.removeEventListener('blur', cancelGesture)
+      window.removeEventListener('pointercancel', handleCancelEvent)
+      window.removeEventListener('blur', handleCancelEvent)
       window.removeEventListener('keydown', handleKeyDown, true)
       window.removeEventListener('dragstart', blockNative, true)
       window.removeEventListener('contextmenu', blockNative, true)
@@ -484,8 +515,8 @@ export const Tabs = forwardRef<HTMLDivElement, TabsProps>(function Tabs(
     const attach = () => {
       window.addEventListener('pointermove', handlePointerMove, { passive: false })
       window.addEventListener('pointerup', handlePointerUp)
-      window.addEventListener('pointercancel', cancelGesture)
-      window.addEventListener('blur', cancelGesture)
+      window.addEventListener('pointercancel', handleCancelEvent)
+      window.addEventListener('blur', handleCancelEvent)
       window.addEventListener('keydown', handleKeyDown, true)
       window.addEventListener('dragstart', blockNative, true)
       window.addEventListener('contextmenu', blockNative, true)
@@ -496,18 +527,15 @@ export const Tabs = forwardRef<HTMLDivElement, TabsProps>(function Tabs(
     attachWindowListenersRef.current = attach
 
     return () => {
+      cancelGesture({ suppressClick: false })
       detach()
-      if (suppressTimerRef.current !== null) {
-        clearTimeout(suppressTimerRef.current)
-        suppressTimerRef.current = null
-      }
+      clearClickSuppression()
       if (settleTimerRef.current !== null) {
         clearTimeout(settleTimerRef.current)
         settleTimerRef.current = null
       }
-      cancelGesture()
     }
-  }, [cancelGesture, clearDragVisuals, commitOrder, measureIndicator, measureIndicatorAt, releaseCapture, scheduleClickSuppression])
+  }, [cancelGesture, clearClickSuppression, clearDragVisuals, commitOrder, measureIndicator, measureIndicatorAt, releaseCapture, scheduleClickSuppression])
 
   const attachWindowListenersRef = useRef<() => void>(() => {})
 
@@ -611,6 +639,7 @@ export const Tabs = forwardRef<HTMLDivElement, TabsProps>(function Tabs(
     : (enabledItems[0]?.id ?? '')
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentId: string) => {
+    if (event.defaultPrevented || event.key === 'Escape') return
     clearClickSuppression()
     if (reorderable && event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
       const idx = orderedIds.indexOf(currentId)

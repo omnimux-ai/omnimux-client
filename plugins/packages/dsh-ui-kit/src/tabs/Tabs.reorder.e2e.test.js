@@ -373,24 +373,23 @@ describe('dsh-ui-kit Tabs long-press drag-to-reorder (e2e)', () => {
       st = await readState('#insp-tabs')
       assert.equal(st.active, 'local')
 
-      // 6. Escape mid-drag cancels cleanly and post-Escape release does not switch active tab
+      // 6. Escape mid-drag cancels cleanly and delayed (>60ms) release on the same inactive tab does not switch active tab
       const savedBeforeEsc = st.saved
       const fromFirst = st.rects[0]
-      const toLast = st.rects[2]
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: fromFirst.cx, y: fromFirst.cy, button: 'none', buttons: 0 })
       await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: fromFirst.cx, y: fromFirst.cy, button: 'left', buttons: 1, clickCount: 1 })
       await wait(330)
-      await mouseMove(send, toLast.cx, fromFirst.cy, fromFirst.cx, fromFirst.cy, 8)
+      await mouseMove(send, fromFirst.cx + 12, fromFirst.cy, fromFirst.cx, fromFirst.cy, 4)
       await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
       await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
-      await wait(60)
-      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: toLast.cx, y: fromFirst.cy, button: 'left', buttons: 0, clickCount: 1 })
+      await wait(140)
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: fromFirst.cx, y: fromFirst.cy, button: 'left', buttons: 0, clickCount: 1 })
       await wait(120)
 
       st = await readState('#insp-tabs')
       assert.equal(st.dragging, null)
       assert.deepEqual(st.order, ['rivals', 'local', 'public'])
-      assert.equal(st.active, 'local')
+      assert.equal(st.active, 'local', 'delayed release on original inactive tab after Escape must not switch active tab')
       assert.equal(st.saved, savedBeforeEsc)
 
       // 7. Alt + ArrowRight reorders focused tab ('rivals' -> index 1) and persists
@@ -431,9 +430,16 @@ describe('dsh-ui-kit Tabs long-press drag-to-reorder (e2e)', () => {
       assert.equal(narrow.barHeight, 48)
     } finally {
       try { ws.close() } catch {}
-      try { proc.kill('SIGTERM') } catch {}
+      try {
+        if (proc.exitCode === null) {
+          const exited = new Promise((res) => proc.once('exit', res))
+          proc.kill('SIGTERM')
+          await Promise.race([exited, wait(1500)])
+          if (proc.exitCode === null) proc.kill('SIGKILL')
+        }
+      } catch {}
       await new Promise((r) => server.close(r))
-      rmSync(profileDir, { recursive: true, force: true })
+      rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })
 })

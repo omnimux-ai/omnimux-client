@@ -2707,9 +2707,16 @@ function readTabOrder(storageKey, storage) {
 		const raw = store.getItem(storageKey);
 		if (!raw) return null;
 		const parsed = JSON.parse(raw);
-		if (!Array.isArray(parsed) || parsed.length === 0) return null;
+		if (!Array.isArray(parsed) || parsed.length === 0) {
+			console.debug?.("[dsh-ui-kit/tab-order] readTabOrder ignored empty or non-array value", storageKey);
+			return null;
+		}
 		const valid = parsed.filter((id) => typeof id === "string" && id.length > 0);
-		return valid.length > 0 ? valid : null;
+		if (valid.length === 0) {
+			console.debug?.("[dsh-ui-kit/tab-order] readTabOrder ignored invalid entries", storageKey);
+			return null;
+		}
+		return valid;
 	} catch (err) {
 		console.debug?.("[dsh-ui-kit/tab-order] readTabOrder failed", storageKey, err);
 		return null;
@@ -2759,7 +2766,10 @@ function resolveInitialTabId(storageKey, defaultIds, fallbackId, storage) {
 	const saved = readTabOrder(storageKey, storage);
 	if (!saved || defaults.length === 0) return defaultFallback;
 	const allowed = new Set(defaults);
-	if (!saved.some((id) => allowed.has(id))) return defaultFallback;
+	if (!saved.some((id) => allowed.has(id))) {
+		console.debug?.("[dsh-ui-kit/tab-order] resolveInitialTabId ignored stale-only order", storageKey);
+		return defaultFallback;
+	}
 	return normalizeTabOrder(saved, defaults)[0] ?? defaultFallback;
 }
 /**
@@ -2883,7 +2893,7 @@ const Tabs = forwardRef(function Tabs({ items, activeId, onChange, size = "defau
 			if (detail?.storageKey === orderStorageKey && Array.isArray(detail.orderIds)) setStoredOrder(detail.orderIds);
 		};
 		const handleStorage = (event) => {
-			if (event.key === orderStorageKey) setStoredOrder(readTabOrder(orderStorageKey));
+			if (event.key === null || event.key === orderStorageKey) setStoredOrder(readTabOrder(orderStorageKey));
 		};
 		window.addEventListener(TAB_ORDER_CHANGE_EVENT, handleCustomChange);
 		window.addEventListener("storage", handleStorage);
@@ -3025,6 +3035,10 @@ const Tabs = forwardRef(function Tabs({ items, activeId, onChange, size = "defau
 		onReorderRef.current?.(nextIds);
 	}, []);
 	const clearDragVisuals = useCallback(() => {
+		if (settleTimerRef.current !== null) {
+			clearTimeout(settleTimerRef.current);
+			settleTimerRef.current = null;
+		}
 		for (const el of buttonRefs.current.values()) {
 			el.style.transform = "";
 			el.style.transition = "";
@@ -3038,6 +3052,7 @@ const Tabs = forwardRef(function Tabs({ items, activeId, onChange, size = "defau
 		}
 	}, []);
 	const detachWindowListenersRef = useRef(() => {});
+	const detachPendingReleaseRef = useRef(() => {});
 	const releaseCapture = useCallback((gesture) => {
 		const target = gesture.capturedTarget;
 		if (!target) return;
@@ -3048,6 +3063,7 @@ const Tabs = forwardRef(function Tabs({ items, activeId, onChange, size = "defau
 	}, []);
 	const clearClickSuppression = useCallback(() => {
 		suppressClickRef.current = false;
+		detachPendingReleaseRef.current();
 		if (suppressTimerRef.current !== null) {
 			clearTimeout(suppressTimerRef.current);
 			suppressTimerRef.current = null;
@@ -3061,7 +3077,25 @@ const Tabs = forwardRef(function Tabs({ items, activeId, onChange, size = "defau
 			suppressClickRef.current = false;
 		}, 60);
 	}, []);
-	const cancelGesture = useCallback(() => {
+	const suppressUntilPointerRelease = useCallback((pointerId) => {
+		clearClickSuppression();
+		suppressClickRef.current = true;
+		if (typeof window === "undefined") return;
+		const onRelease = (event) => {
+			if (event.pointerId !== pointerId) return;
+			detachPendingReleaseRef.current();
+			scheduleClickSuppression();
+		};
+		const cleanup = () => {
+			window.removeEventListener("pointerup", onRelease, true);
+			window.removeEventListener("pointercancel", onRelease, true);
+			detachPendingReleaseRef.current = () => {};
+		};
+		detachPendingReleaseRef.current = cleanup;
+		window.addEventListener("pointerup", onRelease, true);
+		window.addEventListener("pointercancel", onRelease, true);
+	}, [clearClickSuppression, scheduleClickSuppression]);
+	const cancelGesture = useCallback((options) => {
 		const gesture = gestureRef.current;
 		if (!gesture) return;
 		gestureRef.current = null;
@@ -3073,14 +3107,18 @@ const Tabs = forwardRef(function Tabs({ items, activeId, onChange, size = "defau
 		releaseCapture(gesture);
 		clearDragVisuals();
 		if (gesture.active) {
-			scheduleClickSuppression();
+			if (options?.suppressClick !== false) {
+				if (options?.waitForRelease) suppressUntilPointerRelease(gesture.pointerId);
+				else scheduleClickSuppression();
+			}
 			measureIndicator();
 		}
 	}, [
 		clearDragVisuals,
 		measureIndicator,
 		releaseCapture,
-		scheduleClickSuppression
+		scheduleClickSuppression,
+		suppressUntilPointerRelease
 	]);
 	useEffect(() => {
 		if (typeof window === "undefined") return void 0;
@@ -3165,7 +3203,8 @@ const Tabs = forwardRef(function Tabs({ items, activeId, onChange, size = "defau
 		const handleKeyDown = (event) => {
 			if (event.key === "Escape" && gestureRef.current) {
 				event.preventDefault();
-				cancelGesture();
+				event.stopPropagation();
+				cancelGesture({ waitForRelease: true });
 			}
 		};
 		const handleVisibilityChange = () => {
@@ -3174,11 +3213,12 @@ const Tabs = forwardRef(function Tabs({ items, activeId, onChange, size = "defau
 		const blockNative = (event) => {
 			if (gestureRef.current?.active) event.preventDefault();
 		};
+		const handleCancelEvent = () => cancelGesture();
 		const detach = () => {
 			window.removeEventListener("pointermove", handlePointerMove);
 			window.removeEventListener("pointerup", handlePointerUp);
-			window.removeEventListener("pointercancel", cancelGesture);
-			window.removeEventListener("blur", cancelGesture);
+			window.removeEventListener("pointercancel", handleCancelEvent);
+			window.removeEventListener("blur", handleCancelEvent);
 			window.removeEventListener("keydown", handleKeyDown, true);
 			window.removeEventListener("dragstart", blockNative, true);
 			window.removeEventListener("contextmenu", blockNative, true);
@@ -3190,8 +3230,8 @@ const Tabs = forwardRef(function Tabs({ items, activeId, onChange, size = "defau
 		const attach = () => {
 			window.addEventListener("pointermove", handlePointerMove, { passive: false });
 			window.addEventListener("pointerup", handlePointerUp);
-			window.addEventListener("pointercancel", cancelGesture);
-			window.addEventListener("blur", cancelGesture);
+			window.addEventListener("pointercancel", handleCancelEvent);
+			window.addEventListener("blur", handleCancelEvent);
 			window.addEventListener("keydown", handleKeyDown, true);
 			window.addEventListener("dragstart", blockNative, true);
 			window.addEventListener("contextmenu", blockNative, true);
@@ -3199,19 +3239,17 @@ const Tabs = forwardRef(function Tabs({ items, activeId, onChange, size = "defau
 		};
 		attachWindowListenersRef.current = attach;
 		return () => {
+			cancelGesture({ suppressClick: false });
 			detach();
-			if (suppressTimerRef.current !== null) {
-				clearTimeout(suppressTimerRef.current);
-				suppressTimerRef.current = null;
-			}
+			clearClickSuppression();
 			if (settleTimerRef.current !== null) {
 				clearTimeout(settleTimerRef.current);
 				settleTimerRef.current = null;
 			}
-			cancelGesture();
 		};
 	}, [
 		cancelGesture,
+		clearClickSuppression,
 		clearDragVisuals,
 		commitOrder,
 		measureIndicator,
@@ -3308,6 +3346,7 @@ const Tabs = forwardRef(function Tabs({ items, activeId, onChange, size = "defau
 	const enabledItems = orderedItems.filter((item) => !item.disabled);
 	const focusableTabId = enabledItems.some((item) => item.id === activeId) ? activeId : enabledItems[0]?.id ?? "";
 	const handleTabKeyDown = (event, currentId) => {
+		if (event.defaultPrevented || event.key === "Escape") return;
 		clearClickSuppression();
 		if (reorderable && event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
 			const idx = orderedIds.indexOf(currentId);

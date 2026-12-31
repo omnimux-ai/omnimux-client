@@ -892,13 +892,12 @@ export function AssetsStage(props) {
    * 会通过工作台 `view`/`meta` 带 `filterType: 'product'`，必须在这里落地，
    * 否则请求只是死载荷——Tab 打开了却停在默认「本地」页。
    */
-  const requestedSourceTab = (() => {
+  const [sourceTab, setSourceTab] = useState(() => {
     const requested = tab?.meta?.filterType ?? tab?.view?.filterType
     return requested === 'product'
       ? 'product'
       : resolveInitialTabId(ASSETS_TAB_ORDER_STORAGE_KEY, ASSETS_PRIMARY_TAB_IDS, 'local')
-  })()
-  const [sourceTab, setSourceTab] = useState(requestedSourceTab)
+  })
   useEffect(() => {
     if (sourceTab !== 'local') {
       feed.clearSelection?.()
