@@ -4,7 +4,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, ArrowUp, Clock3 } from 'lucide-react';
+import { AlertCircle, ArrowUp, Clock } from 'lucide-react';
 import {
   VIDEO_COMPARE_FRAME_HOLD_PRESETS,
   VIDEO_COMPARE_FREEZE_PRESETS,
@@ -158,7 +158,7 @@ export const VideoSlowmoCompareConfigPanel: React.FC<VideoSlowmoCompareConfigPan
     >
       <div className="wf-vslowmo-panel__head">
         <div className="wf-vslowmo-panel__title-group">
-          <Clock3 size={14} aria-hidden="true" />
+          <Clock size={14} aria-hidden="true" />
           <span className="wf-vslowmo-panel__title">{t('videoCompare.slowmoTitle')}</span>
         </div>
         {summary && (

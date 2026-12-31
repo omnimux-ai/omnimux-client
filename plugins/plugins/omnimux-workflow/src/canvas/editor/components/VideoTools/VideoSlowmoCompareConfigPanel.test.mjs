@@ -70,7 +70,7 @@ async function loadPanel(locale = 'zh') {
           build.onResolve({ filter: /\/i18n(\/index\.ts)?$/ }, () => ({ path: 'i18n', namespace: 'stub' }));
           build.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => {
             if (args.path === 'lucide') {
-              return { contents: 'export const AlertCircle=()=>null;export const ArrowUp=()=>null;export const Clock3=()=>null;', loader: 'js' };
+              return { contents: 'export const AlertCircle=()=>null;export const ArrowUp=()=>null;export const Clock=()=>null;', loader: 'js' };
             }
             return { contents: `const D = ${JSON.stringify(dict)}; export const useT = () => (k) => D[k] ?? k;`, loader: 'js' };
           });
