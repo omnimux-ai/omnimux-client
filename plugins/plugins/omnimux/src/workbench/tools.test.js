@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { mountWorkbenchTools, WORKBENCH_VIEWPORT_PROMPT_SECTION, MAX_TAB_SWITCHES_PER_SESSION } from './tools.js'
-import { WINDOW_PROOF_HEADER } from '../events/windows.js'
 import { createHubEventBus } from '../events/hub-event-bus.js'
 import { createWorkbenchMailbox } from './mailbox.js'
 import { JSON_TOOL_OUTPUT } from '../tools/schema.js'
@@ -318,7 +317,7 @@ it('checks other live windows for the same review session before reporting a col
     windows.push(handle)
     t.after(() => handle.dispose())
     const viewport = { ...envelope, surface: { tabId, panelOpen } }
-    const req = { headers: { [WINDOW_PROOF_HEADER]: handle.proof } }
+    const req = { headers: { 'x-omnimux-window-proof': handle.proof } }
     assert.equal(await bus.updateWindowViewport(req, viewport, sid => sid === sessionId), true)
     assert.ok(mailbox.updateViewport(viewport).ok)
   }
