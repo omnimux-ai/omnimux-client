@@ -1,0 +1,54 @@
+{
+  "task": "fix-social-subtab-spacing",
+  "verifiedAt": "2026-12-31T09:13:00Z",
+  "baseCommit": "190a541e010b651161de8899ce565e7b21fb71f6",
+  "stylesUnchangedSinceVisualPass": true,
+  "harness": "isolated ego-browser session rendering real omnimux-social styles.js, dsh-ui-kit Tabs/PageHeader/Button CSS modules, and DESIGN.md light/dark host tokens",
+  "viewports": [
+    {
+      "width": 1280,
+      "height": 800,
+      "theme": "dark",
+      "overflowX": false,
+      "calendar": { "topGap": 16, "subbarToNextGap": 16, "inactiveDisplay": "none", "inactiveHeight": 0 },
+      "compose": { "topGap": 16, "subbarToNextGap": 16, "inactiveDisplay": "none", "inactiveHeight": 0 },
+      "records": { "topGap": 16, "subbarToNextGap": 16, "filterToBannerGap": 16, "bannerToListGap": 16, "listToPaginationGap": 16, "inactiveDisplay": "none", "inactiveHeight": 0 }
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "theme": "light",
+      "overflowX": false,
+      "calendar": { "topGap": 16, "subbarToNextGap": 16, "inactiveDisplay": "none", "inactiveHeight": 0 },
+      "compose": { "topGap": 16, "subbarToNextGap": 16, "inactiveDisplay": "none", "inactiveHeight": 0 },
+      "records": { "topGap": 16, "subbarToNextGap": 16, "filterToBannerGap": 16, "bannerToListGap": 16, "listToPaginationGap": 16, "inactiveDisplay": "none", "inactiveHeight": 0 }
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "overflowX": false,
+      "calendar": { "topGap": 12, "subbarToNextGap": 12, "inactiveDisplay": "none", "inactiveHeight": 0 },
+      "compose": { "topGap": 12, "subbarToNextGap": 12, "inactiveDisplay": "none", "inactiveHeight": 0 },
+      "records": { "topGap": 12, "subbarToNextGap": 12, "filterToBannerGap": 12, "bannerToListGap": 12, "listToPaginationGap": 12, "inactiveDisplay": "none", "inactiveHeight": 0 }
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "overflowX": false,
+      "calendar": { "topGap": 12, "subbarToNextGap": 12, "inactiveDisplay": "none", "inactiveHeight": 0 },
+      "compose": { "topGap": 12, "subbarToNextGap": 12, "inactiveDisplay": "none", "inactiveHeight": 0 },
+      "records": { "topGap": 12, "subbarToNextGap": 12, "filterToBannerGap": 12, "bannerToListGap": 12, "listToPaginationGap": 12, "inactiveDisplay": "none", "inactiveHeight": 0 }
+    }
+  ],
+  "notes": [
+    "First browser pass caught @media (max-width: 820px) .omnimux-social-tab-panel { gap: 12px } being placed before the base 16px rule; moved the media query below the base rule and re-verified 12px gaps on 390px.",
+    "Not tested against live backend API or packaged Electron desktop Dev runtime yet; visual evidence covers isolated rendered HTML with real plugin stylesheet and dsh-ui-kit CSS modules."
+  ],
+  "summary": {
+    "totalChecks": 12,
+    "passed": 12,
+    "failed": 0
+  }
+}

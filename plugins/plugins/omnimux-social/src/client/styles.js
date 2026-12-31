@@ -84,7 +84,7 @@ export const STYLES = `
 }
 .omnimux-social-content {
   container-type: inline-size;
-  padding: 14px 20px 28px;
+  padding: 16px 20px 28px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -2628,8 +2628,19 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
     padding: 6px 12px 10px;
   }
 }
+.omnimux-social-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
 .omnimux-social-tab-panel[data-active="false"] {
   display: none;
+}
+@media (max-width: 820px) {
+  .omnimux-social-tab-panel {
+    gap: 12px;
+  }
 }
 .omnimux-social-banner {
   display: flex;
@@ -5613,7 +5624,6 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   gap: 10px;
   flex-wrap: wrap;
   padding: 10px 12px;
-  margin-bottom: 10px;
   border-radius: 10px;
   border: 1px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-layer-2);
