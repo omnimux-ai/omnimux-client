@@ -246,6 +246,18 @@ export function createEventsClient(options = {}) {
       }
       return
     }
+    if (event.type === 'omnimux:workbench:review-visible') {
+      const { requestId, expiresAt } = event.payload
+      if (!windowIdentity || !fetchImpl || !requestId || !(Date.now() < expiresAt)) return
+      const wb = getWorkbench()
+      const sessionId = wb?.getCurrentSessionId?.() || wb?.getUiContext?.()?.sessionId
+      if (!sessionId || !readSocialAnalyticsView(wb, sessionId)) return
+      const signal = reviewConnection.signal
+      return postJson(rpcAckUrl, { requestId, sessionId, ok: true, applied: true, code: 'already-active' })
+        .catch(error => {
+          if (!signal.aborted) console.error('[EventsClient] review visibility acknowledgement failed:', error)
+        })
+    }
     if (event.type === 'omnimux:viewport:refresh') {
       if (windowIdentity && /^[0-9a-f-]{36}$/.test(event.payload.requestId)) return pushViewport(event.payload.requestId)
       return

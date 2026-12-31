@@ -109,63 +109,49 @@ export function createWindowRegistry({ now = Date.now } = {}) {
         .filter(window => window.isAlive())
     },
     async refreshViewports(sessionId, signal) {
-      const { complete, viewports } = await probeSession(sessionId, signal)
-      return complete ? viewports : []
-    },
-    // Presence needs one authenticated reply. Never use this to choose a target for an action.
-    async hasFreshViewport(sessionId, matches, signal) {
-      const { viewports } = await probeSession(sessionId, signal)
-      return viewports.some(matches)
-    },
-  }
+      if (!sessionId || sessionId === 'default' || signal?.aborted) return []
+      // A session switch can precede its first HTTP viewport. Query each live
+      // socket privately and learn its current session from the authenticated
+      // reply. The notification carries no session or viewport data.
+      const records = [...connections.values()].filter(({ window }) => window.isAlive())
+      if (!records.length) return []
 
-  async function probeSession(sessionId, signal) {
-    if (!sessionId || sessionId === 'default' || signal?.aborted) return { complete: false, viewports: [] }
-    // A session switch can precede its first HTTP viewport. Query each live
-    // socket privately and learn its current session from the authenticated
-    // reply. The notification carries no session or viewport data.
-    const records = [...connections.values()].filter(({ window }) => window.isAlive())
-    if (!records.length) return { complete: false, viewports: [] }
-
-    const deadline = Promise.withResolvers()
-    const stop = () => deadline.resolve(null)
-    const timer = setTimeout(stop, FRESH_VIEWPORT_TIMEOUT_MS)
-    signal?.addEventListener?.('abort', stop, { once: true })
-    const pending = []
-    try {
-      for (const { window, requestRefresh } of records) {
-        const initialSessionId = window.getViewport()?.sessionId
-        const request = requestRefresh(sessionId)
-        pending.push({ window, initialSessionId, request, answered: false })
-      }
-      const allSettled = Promise.all(pending.map(async probe => {
-        probe.answered = await probe.request.promise
-      }))
-      await Promise.race([allSettled, deadline.promise])
-      if (signal?.aborted) return { complete: false, viewports: [] }
-
-      const viewports = []
-      let complete = true
-      for (const { window, initialSessionId, answered } of pending) {
-        if (!window.isAlive()) continue
-        const current = window.getViewport()
-        if (!answered) {
-          // An unanswered socket can block uniqueness when it was unbound or
-          // tied to this session, including a verified heartbeat during this probe.
-          if (!initialSessionId || initialSessionId === sessionId || current?.sessionId === sessionId) complete = false
-          continue
+      const deadline = Promise.withResolvers()
+      const stop = () => deadline.resolve(null)
+      const timer = setTimeout(stop, FRESH_VIEWPORT_TIMEOUT_MS)
+      signal?.addEventListener?.('abort', stop, { once: true })
+      const pending = []
+      try {
+        for (const { window, requestRefresh } of records) {
+          const initialSessionId = window.getViewport()?.sessionId
+          const request = requestRefresh(sessionId)
+          pending.push({ window, initialSessionId, request, answered: false })
         }
-        if (!current) {
-          complete = false
-          continue
+        const allSettled = Promise.all(pending.map(async probe => {
+          probe.answered = await probe.request.promise
+        }))
+        await Promise.race([allSettled, deadline.promise])
+        if (signal?.aborted) return []
+
+        const viewports = []
+        for (const { window, initialSessionId, answered } of pending) {
+          if (!window.isAlive()) continue
+          const current = window.getViewport()
+          if (!answered) {
+            // An unanswered socket can block uniqueness when it was unbound or
+            // tied to this session, including a verified heartbeat during this probe.
+            if (!initialSessionId || initialSessionId === sessionId || current?.sessionId === sessionId) return []
+            continue
+          }
+          if (!current) return []
+          if (current.sessionId === sessionId) viewports.push(current)
         }
-        if (current.sessionId === sessionId) viewports.push(current)
+        return viewports
+      } finally {
+        clearTimeout(timer)
+        signal?.removeEventListener?.('abort', stop)
+        for (const { request } of pending) request.cancel()
       }
-      return { complete, viewports }
-    } finally {
-      clearTimeout(timer)
-      signal?.removeEventListener?.('abort', stop)
-      for (const { request } of pending) request.cancel()
-    }
+    },
   }
 }

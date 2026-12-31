@@ -6,6 +6,7 @@
  * cannot overwrite each other's active workbench state.
  */
 
+import { randomUUID } from 'node:crypto'
 import { isSocialAnalyticsView, isViewportStale, validateEnvelope, validateRpcAck } from './contract.js'
 
 export const RPC_TIMEOUT_MS = 2000
@@ -108,9 +109,27 @@ export function createWorkbenchMailbox(options = {}) {
     return hubEvents?.getWindows?.(sessionId).some(window => window.getViewport()?.surface?.panelOpen === true) ?? false
   }
 
+  // A turn refresh consumes the Clip snapshot. Ask only for a visible review receipt,
+  // directly on live connections so this read cannot be replayed as a navigation.
   function isReviewVisible(sessionId, signal) {
-    return hubEvents?.hasFreshViewport?.(sessionId, ({ surface, view }) =>
-      surface?.panelOpen && isSocialAnalyticsView(surface.tabId, view), signal) ?? false
+    if (!sessionId || sessionId === 'default' || signal?.aborted) return false
+    const windows = hubEvents?.getAllWindows?.() ?? []
+    if (!windows.length) return false
+    const requestId = randomUUID()
+    const timeout = Math.min(rpcTimeoutMs, 600)
+    const expiresAt = Date.now() + timeout
+    return new Promise(resolve => {
+      const finish = () => {
+        signal?.removeEventListener('abort', finish)
+        clearTimeout(timer)
+        pendingRpcs.delete(requestId)
+        resolve(false)
+      }
+      const timer = setTimeout(finish, timeout)
+      signal?.addEventListener('abort', finish, { once: true })
+      pendingRpcs.set(requestId, { timer, finish, visibleSession: sessionId, resolve })
+      for (const window of windows) window.send('omnimux:workbench:review-visible', { requestId, expiresAt })
+    })
   }
 
   function handleRpcAck(ackBody) {
@@ -119,6 +138,12 @@ export function createWorkbenchMailbox(options = {}) {
     const pending = pendingRpcs.get(ackBody.requestId)
     if (!pending) {
       return { ok: false, error: 'unknown-request-id' }
+    }
+    if (pending.visibleSession) {
+      // Other visible windows may still reply until this short query expires.
+      if (ackBody.ok && ackBody.applied && ackBody.code === 'already-active'
+          && ackBody.sessionId === pending.visibleSession) pending.resolve(true)
+      return { ok: true }
     }
     // Only a rendered review can finish a broadcast early. A second window may still be mounting.
     if (pending.review) {
@@ -166,6 +191,10 @@ export function createWorkbenchMailbox(options = {}) {
 
   function clearPending() {
     for (const [, item] of pendingRpcs.entries()) {
+      if (item.visibleSession) {
+        item.finish()
+        continue
+      }
       clearTimeout(item.timer)
       if (item.review) item.resolve({ ok: true, applied: false, code: 'rpc-cancelled' })
     }

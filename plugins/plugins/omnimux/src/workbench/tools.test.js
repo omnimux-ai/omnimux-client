@@ -370,17 +370,42 @@ it('reconfirming a visible growth review leaves the full quota for actual switch
   let extraOpens = 0
   const stop = bus.subscribe(event => { if (event.type === 'omnimux:workbench:rpc') extraOpens++ })
   t.after(stop)
-  const handle = bus.attachWindow({
-    isAuthenticated: () => true,
-    send: ({ type, payload }) => {
-      if (type !== 'omnimux:viewport:refresh') return false
-      const req = { headers: { 'x-omnimux-window-proof': handle.proof } }
-      const response = { ...cached, view: { pageId }, refreshId: payload.requestId, capturedAt: Date.now() }
-      void bus.updateWindowViewport(req, response, id => id === sessionId)
-      return true
-    },
-  })
-  t.after(() => handle.dispose())
+  let frozen = true
+  let turnRefreshes = 0
+  async function connectWindow(readContext, consumeClipTurnFreeze) {
+    const peer = createEventsClient({
+      getWorkbench: () => ({ getUiContext: readContext, consumeClipTurnFreeze }),
+      fetch: async (url, { body }) => {
+        if (url.endsWith('/rpc/ack')) return mailbox.handleRpcAck(JSON.parse(body))
+        const req = { headers: { 'x-omnimux-window-proof': handle.proof } }
+        return { ok: await bus.updateWindowViewport(req, JSON.parse(body), () => true) }
+      },
+    })
+    const handle = bus.attachWindow({
+      isAuthenticated: () => true,
+      send: event => {
+        if (event.type === 'omnimux:viewport:refresh') turnRefreshes++
+        void peer.notifyMessageForTests(event)
+        return true
+      },
+    })
+    t.after(() => { handle.dispose(); peer.disconnect() })
+    await peer.notifyMessageForTests({ type: 'omnimux:window-ready', payload: handle })
+    return handle
+  }
+  const handle = await connectWindow(() => ({ ...cached, view: { pageId } }))
+  const clip = await connectWindow(() => ({
+    ...cached, sessionId: 'other-clip', surface: { tabId: 'omnimux-clip:studio', panelOpen: true },
+    view: { playhead: frozen ? 2 : 9 },
+  }), () => { frozen = false })
+  assert.equal((await open()).code, 'already-active')
+  assert.equal(frozen, true, 'the review check cannot consume another session’s frozen Clip turn')
+  assert.equal(turnRefreshes, 0)
+  const clipViews = await bus.refreshViewports('other-clip')
+  assert.equal(clipViews[0].view.playhead, 2)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(frozen, false, 'a normal turn still consumes the freeze')
+  clip.dispose()
   assert.equal((await open()).code, 'already-active')
   const silent = bus.attachWindow({ isAuthenticated: () => true, send: () => true })
   t.after(() => silent.dispose())
@@ -392,6 +417,9 @@ it('reconfirming a visible growth review leaves the full quota for actual switch
   assert.equal((await open()).code, 'quota-exceeded', 'a stale analytics heartbeat must not confirm the page')
   handle.dispose()
   assert.equal((await open()).code, 'quota-exceeded')
+  const unrelated = await connectWindow(() => ({ ...cached, sessionId: 'different-review' }))
+  assert.equal((await open()).code, 'quota-exceeded', 'a different visible review cannot stand in for the target')
+  unrelated.dispose()
   assert.equal(extraOpens, 0)
   assert.equal(switches, MAX_TAB_SWITCHES_PER_SESSION)
 })
