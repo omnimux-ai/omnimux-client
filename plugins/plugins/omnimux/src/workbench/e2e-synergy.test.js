@@ -6,8 +6,6 @@ import { mountWorkbenchTools } from './tools.js'
 import { mountWorkbenchContextInjector } from './context-injector.js'
 import { JSON_TOOL_OUTPUT } from '../tools/schema.js'
 import { createEventsClient } from '../client/events-client.js'
-import { formatCompactContextBlock } from '../client/workbench/context.js'
-import { attachComposerEnvelope } from '../client/composer-envelope.js'
 
 describe('Agent-Workbench Synergy End-to-End Closed Loop', () => {
   it('verifies full cycle: context capture -> tool execution -> RPC bridge -> event invalidation', async () => {
@@ -44,7 +42,6 @@ describe('Agent-Workbench Synergy End-to-End Closed Loop', () => {
         view: { filterType: 'character' },
         selection: [{ id: 'ast_101', name: '测试角色' }],
       }),
-      formatCompactContextBlock,
     }
 
     const eventsClient = createEventsClient({
@@ -69,31 +66,23 @@ describe('Agent-Workbench Synergy End-to-End Closed Loop', () => {
       eventsClient.notifyMessageForTests(ev)
     })
 
-    // Step A: User is in assets library, user types in composer -> text is kept completely intact without <ui_context>
-    const fakeTextarea = { value: '请帮我生成一张正面照', dispatchEvent: () => {} }
-    const attached = attachComposerEnvelope(
-      fakeTextarea,
-      fakeWorkbench.getUiContext,
-      fakeWorkbench.formatCompactContextBlock,
-    )
-    assert.equal(attached, false)
-    assert.equal(fakeTextarea.value, '请帮我生成一张正面照')
-
-    // Step B: Client reports viewport heartbeat to Host & Host injects context natively
     mailbox.updateViewport(fakeWorkbench.getUiContext())
     const activeView = mailbox.getActiveView()
     assert.equal(activeView.ok, true)
     assert.equal(activeView.stale, false)
     assert.equal(activeView.uiContext.surface.tabId, 'omnimux-assets:library')
 
-    // Trigger native DSH agent/pre-step hook
+    const text = '请帮我生成一张正面照'
+    const message = { role: 'user', content: [{ type: 'text', text }] }
     const preStepHandler = listeners.get('agent/pre-step')
     assert.ok(typeof preStepHandler === 'function')
     const agentDecision = await preStepHandler(
       { agent: { session: { id: 'test-session' } }, turn: 1, step: 1, signal: {} },
-      async () => ({ kind: 'enter', messages: [{ role: 'user', content: [{ type: 'text', text: '请帮我生成一张正面照' }] }] }),
+      async () => ({ kind: 'enter', messages: [message] }),
     )
     assert.equal(agentDecision.messages.length, 2)
+    assert.deepEqual(agentDecision.messages[0], { role: 'user', content: [{ type: 'text', text }] })
+    assert.equal(message.content[0].text, text)
     const injected = agentDecision.messages[1]
     assert.equal(injected.source.kind, 'omnimux-workbench')
     assert.equal(injected.source.plugin, 'omnimux-workbench')
