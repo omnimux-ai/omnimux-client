@@ -754,5 +754,63 @@ describe('research video routing and fallback in fetchSocialData', () => {
         && error.message.includes('HTTP 405')
         && error.message.includes('x-search'),
     )
+
+    // Substring digits containing "405" must still append "(HTTP 405)"
+    await assert.rejects(
+      () => fetchSocialData({
+        withSk: async () => {
+          throw new OmnimuxError('omnimux-request-failed', 'request id 14059 Method Not Allowed', { status: 405 })
+        },
+      }, { platform: 'x', capability: 'search', query: 'sample query' }),
+      (error) => error instanceof OmnimuxError
+        && error.status === 405
+        && error.retryable === false
+        && error.message.includes('14059')
+        && error.message.includes('(HTTP 405)'),
+    )
+
+    // HTTP 405 must NOT trigger silent withPat research-video fallback on video/post/tweet capabilities
+    for (const sibling of [
+      { platform: 'tiktok', capability: 'video', url: 'https://www.tiktok.com/@sample/video/7555186216296008990' },
+      { platform: 'instagram', capability: 'post', url: 'https://www.instagram.com/reel/C1234567890/' },
+      { platform: 'x', capability: 'tweet', url: 'https://x.com/sample/status/1234567890123456789' },
+    ]) {
+      let patCalled = false
+      await assert.rejects(
+        () => fetchSocialData({
+          siteBaseUrl: 'https://site.example',
+          withSk: async () => {
+            throw new OmnimuxError('omnimux-request-failed', 'Method Not Allowed (HTTP 405)', { status: 405, retryable: false })
+          },
+          withPat: async () => {
+            patCalled = true
+            return { success: true, data: {} }
+          },
+        }, sibling, { allowPublicTweet: false }),
+        (error) => error instanceof OmnimuxError && error.status === 405 && error.retryable === false,
+      )
+      assert.equal(patCalled, false, `${sibling.platform}/${sibling.capability} HTTP 405 must not fall back to withPat`)
+    }
+
+    // HTTP 200 envelope with code 405 must never tell callers to retry ("请稍后重试")
+    assert.throws(
+      () => pickSocialPayload({ code: 405, error: { message: 'Method Not Allowed' } }),
+      (error) => error instanceof OmnimuxError
+        && error.status === 405
+        && error.retryable === false
+        && error.message.includes('HTTP 405')
+        && !error.message.includes('请稍后重试'),
+    )
+    await assert.rejects(
+      () => fetchSocialData({
+        withSk: async () => ({ code: 405, error: { message: 'Method Not Allowed' } }),
+      }, { platform: 'x', capability: 'search', query: 'sample query' }),
+      (error) => error instanceof OmnimuxError
+        && error.status === 405
+        && error.retryable === false
+        && error.message.includes('HTTP 405')
+        && error.message.includes('x-search')
+        && !error.message.includes('请稍后重试'),
+    )
   })
 })

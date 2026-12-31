@@ -96,7 +96,7 @@ export function createOfficialClient(deps) {
       const rawMessage = pickErrorMessage(json)
       if (response.status === 405) {
         const baseMessage = rawMessage || 'Method Not Allowed'
-        const message = baseMessage.includes('405') ? baseMessage : `${baseMessage} (HTTP 405)`
+        const message = /\bHTTP\s+405\b/i.test(baseMessage) ? baseMessage : `${baseMessage} (HTTP 405)`
         throw new OmnimuxError('omnimux-request-failed', message, {
           status: 405,
           retryable: false,
@@ -263,8 +263,12 @@ function pickErrorMessage(json) {
     if (!errVal || Array.isArray(errVal)) continue
     if (typeof errVal === 'object') {
       const errObj = /** @type {Record<string, unknown>} */ (errVal)
-      const nested = errObj.message || errObj.code || errObj.type
-      if (nested) return String(nested)
+      for (const candidate of [errObj.message, errObj.code, errObj.type]) {
+        if (candidate == null || typeof candidate === 'object') continue
+        const trimmed = String(candidate).trim()
+        if (trimmed) return trimmed
+      }
+      if (Object.keys(errObj).length > 0) return JSON.stringify(errObj)
       continue
     }
     const text = String(errVal).trim()

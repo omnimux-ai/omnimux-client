@@ -302,5 +302,48 @@ describe('official client', () => {
         && error.status === 422
         && error.message === 'missing keyword parameter',
     )
+
+    // Substring digits containing "405" must still append "(HTTP 405)"
+    const digitClient = createOfficialClient({
+      siteBaseUrl: 'https://site.example',
+      apiBaseUrl: 'https://api.example',
+      resolveApiKey: () => 'fixture-key',
+      resolveAccess: async () => ({ token: '' }),
+      fetcher: async () => ({
+        ok: false,
+        status: 405,
+        json: async () => ({ message: 'request id 14059 Method Not Allowed' }),
+      }),
+    })
+    await assert.rejects(
+      () => digitClient.withSk('/v1/chat/completions', { method: 'POST', body: { model: 'x-search' } }),
+      (error) => error instanceof OmnimuxError
+        && error.status === 405
+        && error.retryable === false
+        && error.message.includes('HTTP 405')
+        && error.message.includes('14059'),
+    )
+
+    // pickErrorMessage skips arrays, whitespace-only/object nested fields, and keeps plain-object fallback
+    const edgeCases = [
+      { body: { error: { message: '   ', code: 'real_code' } }, expected: 'real_code' },
+      { body: { error: { message: { nested: true }, type: 'bad_req' } }, expected: 'bad_req' },
+      { body: { detail: [{ msg: 'ignored' }], message: 'fallback message' }, expected: 'fallback message' },
+      { body: { detail: [], error: 'from error' }, expected: 'from error' },
+      { body: { error: { extra_flag: 1 } }, expected: '{"extra_flag":1}' },
+    ]
+    for (const edge of edgeCases) {
+      const edgeClient = createOfficialClient({
+        siteBaseUrl: 'https://site.example',
+        apiBaseUrl: 'https://api.example',
+        resolveApiKey: () => 'fixture-key',
+        resolveAccess: async () => ({ token: '' }),
+        fetcher: async () => ({ ok: false, status: 400, json: async () => edge.body }),
+      })
+      await assert.rejects(
+        () => edgeClient.withSk('/v1/chat/completions', { method: 'POST', body: {} }),
+        (error) => error instanceof OmnimuxError && error.message === edge.expected,
+      )
+    }
   })
 })

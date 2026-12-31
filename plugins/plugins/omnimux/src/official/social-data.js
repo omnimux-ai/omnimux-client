@@ -524,7 +524,7 @@ export async function fetchSocialData(client, args, options = {}) {
       const rawMsg = typeof error?.message === 'string' && error.message.trim()
         ? error.message.trim()
         : 'Method Not Allowed'
-      const msgBase = rawMsg.includes('405') ? rawMsg : `${rawMsg} (HTTP 405)`
+      const msgBase = /\bHTTP\s+405\b/i.test(rawMsg) ? rawMsg : `${rawMsg} (HTTP 405)`
       normalizedErr = new OmnimuxError(error.code || 'omnimux-request-failed', `${msgBase}: ${remediation}`, {
         status: 405,
         retryable: false,
@@ -532,6 +532,7 @@ export async function fetchSocialData(client, args, options = {}) {
       })
     }
     const canFallbackToResearch = RETRY_WITH_RESEARCH_CODES.has(normalizedErr?.code)
+      && normalizedErr?.retryable !== false
       && (platform === 'tiktok' || platform === 'instagram' || platform === 'x')
       && (capability === 'video' || capability === 'post' || capability === 'tweet')
       && isPublicHttpTarget(cleanUrl)
@@ -573,6 +574,12 @@ export function pickSocialPayload(raw) {
       throw new OmnimuxError(failure.code, SOCIAL_DATA_CHANNEL_UNAVAILABLE_MESSAGE, {
         status: failure.status || 503,
         retryable: true,
+      })
+    }
+    if (failure.kind === 'other' && failure.status === 405) {
+      throw new OmnimuxError(failure.code, 'Method Not Allowed (HTTP 405)', {
+        status: 405,
+        retryable: false,
       })
     }
     throw new OmnimuxError(failure.code,
