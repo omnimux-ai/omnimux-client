@@ -251,6 +251,18 @@ test('E2E: PromptPreviewModal stays 100% opaque with zero overflow across dark, 
     const { send } = chrome;
     await send('Page.enable');
     await send('Runtime.enable');
+    const pageErrors = [];
+    chrome.ws.addEventListener('message', (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.method === 'Runtime.exceptionThrown') {
+          const d = msg.params?.exceptionDetails;
+          pageErrors.push(d?.exception?.description || d?.text || 'exceptionThrown');
+        } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
+          pageErrors.push((msg.params.args || []).map((a) => a.value ?? a.description ?? '').join(' '));
+        }
+      } catch {}
+    });
 
     const scenarios = [
       { label: 'dark-1280x800', dark: true, width: 1280, height: 800, expectedBg: 'rgb(44, 44, 46)', shot: 'pl-modal-dark.png' },
@@ -259,14 +271,33 @@ test('E2E: PromptPreviewModal stays 100% opaque with zero overflow across dark, 
     ];
 
     for (const sc of scenarios) {
+      pageErrors.length = 0;
       await send('Emulation.setDeviceMetricsOverride', {
         width: sc.width,
         height: sc.height,
         deviceScaleFactor: 2,
         mobile: false,
       });
-      await send('Page.navigate', { url });
-      await new Promise((r) => setTimeout(r, 250));
+      await send('Page.navigate', { url: `${url}?sc=${encodeURIComponent(sc.label)}` });
+      const deadline = Date.now() + 10000;
+      let ready = false;
+      while (Date.now() < deadline) {
+        try {
+          const check = await send('Runtime.evaluate', {
+            expression: `Boolean(location.search === '?sc=${encodeURIComponent(sc.label)}' && window.__plReady && document.querySelector('.omx-pl-modal-dialog'))`,
+            returnByValue: true,
+          });
+          if (check.result?.value) {
+            ready = true;
+            break;
+          }
+        } catch {}
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      assert.ok(
+        ready,
+        `${sc.label}: 等待 .omx-pl-modal-dialog 渲染超时${pageErrors.length ? ` (page errors: ${pageErrors.join(' | ')})` : ''}`,
+      );
       const res = await send('Runtime.evaluate', {
         expression: `(() => {
           document.documentElement.removeAttribute('data-platform');
