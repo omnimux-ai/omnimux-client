@@ -386,9 +386,23 @@ test('Quick Prompts end-to-end client flow against real store and dispatcher', a
       await flushMicrotasks()
     })
 
-    // 1. Seeded pinned chips & insert via inputActions
-    await waitForActCondition(act, () => getChips().length === 4, { label: 'seeded chips' })
+    // 1. Default hidden float bar & unchecked toggle, then opt in to show seeded pinned chips & insert via inputActions
+    await act(async () => {
+      win.document.querySelector('[data-omx-qp-trigger="true"]').click()
+    })
+    await waitForActCondition(act, () => Boolean(getPop()?.querySelector('[data-omx-qp-float-toggle="true"]')), { label: 'popover open for default toggle check' })
+    assert.equal(win.document.querySelector('[data-omx-qp-float-row="true"]'), null)
+    assert.equal(getPop().querySelector('[data-omx-qp-float-toggle="true"]').checked, false)
+    await act(async () => {
+      getPop().querySelector('[data-omx-qp-float-toggle="true"]').click()
+    })
+    await waitForActCondition(act, () => getChips().length === 4, { label: 'seeded chips after opt-in' })
+    assert.equal(getPop().querySelector('[data-omx-qp-float-toggle="true"]').checked, true)
     assert.deepEqual(getChips(), ['先分析别改代码', '代码审查', '精简总结', '定位报错'])
+    await act(async () => {
+      win.document.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    await waitForActCondition(act, () => getPop() === null, { label: 'close popover after opt-in' })
     await act(async () => {
       win.document.querySelector('[data-omx-qp-float-row="true"] .omx-qp-chip').click()
       await flushMicrotasks()

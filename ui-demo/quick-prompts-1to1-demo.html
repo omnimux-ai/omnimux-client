@@ -1538,7 +1538,7 @@
 
       let state = {
         version: 1,
-        ui: { collapsed: false },
+        ui: { collapsed: true },
         items: cloneItems(DEFAULT_ITEMS),
       };
 
@@ -2590,7 +2590,7 @@
         }
       });
       document.getElementById('btn-reset').addEventListener('click', () => {
-        state = { version: 1, ui: { collapsed: false }, items: cloneItems(DEFAULT_ITEMS) };
+        state = { version: 1, ui: { collapsed: true }, items: cloneItems(DEFAULT_ITEMS) };
         activeGroup = '全部';
         searchQuery = '';
         activeIndex = 0;

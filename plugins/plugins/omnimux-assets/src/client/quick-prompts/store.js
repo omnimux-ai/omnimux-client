@@ -21,7 +21,7 @@ const INITIAL_SNAPSHOT = Object.freeze({
   loading: false,
   error: '',
   rev: 0,
-  ui: Object.freeze({ collapsed: false }),
+  ui: Object.freeze({ collapsed: true }),
   items: Object.freeze([]),
   openSessionId: null,
   captureSpan: null,
@@ -32,7 +32,7 @@ function normalizePayload(raw) {
   const items = Array.isArray(raw.items) ? raw.items : []
   return {
     rev: Number.isFinite(Number(raw.rev)) ? Number(raw.rev) : 0,
-    ui: { collapsed: raw?.ui?.collapsed === true },
+    ui: { collapsed: raw?.ui?.collapsed !== false },
     items,
   }
 }

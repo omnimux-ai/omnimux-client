@@ -1,0 +1,77 @@
+{
+  "task": "quick-prompts-default-collapsed",
+  "issue": 1712,
+  "verifiedAt": "2026-12-31T13:48:08.862Z",
+  "harness": "isolated loopback server mounting real apply(ctx), QuickPromptsFloatRow, QuickPromptsTrigger, QuickPromptsPopover, and createQuickPromptsStore/createAssetsDispatcher in ego-browser",
+  "viewports": [
+    {
+      "width": 1280,
+      "height": 800,
+      "theme": "dark",
+      "overflowX": false
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "theme": "light",
+      "overflowX": false
+    },
+    {
+      "width": 390,
+      "height": 800,
+      "theme": "dark",
+      "overflowX": false
+    }
+  ],
+  "checks": {
+    "initialHiddenOnFreshLoad": {
+      "passed": true,
+      "overflowX": false,
+      "hasFloatRow": false,
+      "hasTodo": true
+    },
+    "popoverCheckboxDefaultUncheckedDark": {
+      "passed": true,
+      "checked": false,
+      "popBottom": 618,
+      "todoTop": 626,
+      "popBg": "rgb(44, 44, 46)",
+      "popBackdrop": "none"
+    },
+    "popoverCheckboxDefaultUncheckedLight": {
+      "passed": true,
+      "overflowX": false,
+      "checked": false,
+      "popBg": "rgb(247, 247, 248)"
+    },
+    "narrowViewport390Unchecked": {
+      "passed": true,
+      "overflowX": false,
+      "checked": false,
+      "left": 12,
+      "right": 378
+    },
+    "toggleOnShowsAboveTaskBar": {
+      "passed": true,
+      "checked": true,
+      "chipCount": 4,
+      "floatBottom": 620,
+      "todoTop": 626
+    },
+    "optInPersistsAcrossReload": {
+      "passed": true,
+      "hasFloatRow": true,
+      "chipCount": 4
+    },
+    "demoDefaultUncheckedAndHidden": {
+      "passed": true,
+      "floatHidden": "true",
+      "demoCheckboxChecked": false
+    }
+  },
+  "summary": {
+    "totalChecks": 7,
+    "passed": 7,
+    "failed": 0
+  }
+}

@@ -25,7 +25,7 @@ test('seeds 4 default prompts as standalone .md files under local knowledge cate
   const { library, store, paths } = createFixture(t)
   const initial = await store.load()
   assert.equal(initial.items.length, DEFAULT_SEED_ITEMS.length)
-  assert.equal(initial.ui.collapsed, false)
+  assert.equal(initial.ui.collapsed, true)
 
   const knowledgeAssets = library.list({ type: 'knowledge' })
   assert.ok(knowledgeAssets.length >= 3, 'expected category folder assets for 通用 / 研发 / 排查')
@@ -84,6 +84,12 @@ test('supports upsert, title rename, cross-category move, empty folder pruning, 
   assert.equal(movedIdx, movedUp.data.items.length - 2)
   const uiRes = await store.setUiState({ collapsed: true })
   assert.equal(uiRes.data.ui.collapsed, true)
+  const uiExpanded = await store.setUiState({ collapsed: false })
+  assert.equal(uiExpanded.data.ui.collapsed, false)
+  assert.equal((await store.load()).ui.collapsed, false)
+  const uiCollapsedAgain = await store.setUiState({ collapsed: true })
+  assert.equal(uiCollapsedAgain.data.ui.collapsed, true)
+  assert.equal((await store.load()).ui.collapsed, true)
 
   // Delete removes .md and prunes empty category asset
   const delRes = await store.deleteItem(moved.item.id)
@@ -227,4 +233,22 @@ test('preserves files on merge rename+reuse and case-only renames, and survives 
   })
   const afterBadSource = await store.load()
   assert.equal(afterBadSource.items.some((x) => x.id === 'qp-new-alpha'), true)
+})
+
+test('missing ui.collapsed in persisted index defaults to true while explicit false is preserved', async (t) => {
+  const { paths, library, store } = createFixture(t)
+  await store.load()
+
+  // Missing ui.collapsed -> defaults to true
+  const raw = JSON.parse(readFileSync(paths.quickPromptsFile, 'utf8'))
+  const withoutCollapsed = { ...raw, ui: {} }
+  writeFileSync(paths.quickPromptsFile, `${JSON.stringify(withoutCollapsed, null, 2)}\n`, 'utf8')
+  const storeMissing = createQuickPromptsStore({ library, paths })
+  assert.equal((await storeMissing.load()).ui.collapsed, true)
+
+  // Explicit false -> preserved
+  const withExplicitFalse = { ...raw, ui: { collapsed: false } }
+  writeFileSync(paths.quickPromptsFile, `${JSON.stringify(withExplicitFalse, null, 2)}\n`, 'utf8')
+  const storeExplicit = createQuickPromptsStore({ library, paths })
+  assert.equal((await storeExplicit.load()).ui.collapsed, false)
 })
