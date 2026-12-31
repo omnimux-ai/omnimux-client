@@ -99,3 +99,10 @@ Tracking Issue: [#1795](https://github.com/omnimux-ai/omnimux-client/issues/1795
 - 属性用例：`plugins/plugins/omnimux/src/client/guide-more-menu.test.js`
 - 撤回后失败：运行 `node --test plugins/plugins/omnimux/src/client/guide-more-menu.test.js`，内存暂存撤回 `guide-unpinned` 分支的 `if (channel === 'production' && alpha) continue` 后，「正式渠道过滤 Alpha 插件，开发渠道保留并标记 Alpha」失败（`actual: [ 'omnimux-avatar:studio', 'omnimux-clip:studio' ]`），退出码 `1`。
 - 恢复后通过：恢复源码后同一命令全部通过（9/9），退出码 `0`。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux/src/client/sidebar-panel-chrome.test.js` :: `「更多」菜单去透明：覆盖该实例的材质变量并禁用毛玻璃`
+  - 原断言：`PANEL_CHROME_CSS.includes(\`${MORE_MENU_SELECTOR} {\`)`。
+  - 变更理由：评审 P2-4 要求在左侧固定轨 CSS 规则末尾追加 `:not(:has([data-omnimux-guide-more-item]))` 作为宿主未来移除 `data-match-anchor-width` 与 `data-anchor-align="end"` 时的退化兜底，同时保持 `MORE_MENU_SELECTOR` 常量本身简洁以兼容 JSDOM 查询。
+  - 新期望证据：断言 `PANEL_CHROME_CSS.includes(\`${MORE_MENU_SELECTOR}:not(:has([${GUIDE_MORE_ITEM_ATTR}])) {\`)` 与 `html[data-omnimux-nav-rail-active="1"] ${MORE_MENU_SELECTOR}:not(:has([${GUIDE_MORE_ITEM_ATTR}])) {`，并由 `guide-more-menu.e2e.test.js` 在真实 Chromium 中验证移除对齐/宽度属性后右侧栏菜单仍保持右侧锚定（`degradedLeft > 600`）。
