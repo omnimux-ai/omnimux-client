@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import { afterEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { resolveTarget, runLiveQa } from './live-qa.mjs'
-import { captureStageContract, captureStageContracts, selectStages, STAGE_CONTENT, STAGE_STATUS } from './live-stage-contracts.mjs'
+import { captureStageContract, captureStageContracts, selectStages, STAGE_CONTENT, STAGE_STATUS, verifyGuideMoreToolsReachability } from './live-stage-contracts.mjs'
 import { assertStageState, readStageState, runStageProbe, PROBE_ASSERTIONS, STAGE_ASSERTIONS } from './live-stage-probe.mjs'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
@@ -67,6 +67,21 @@ test('stage selection and actual runtime discovery reject empty or unknown targe
   assert.equal(market.rank, 4.1)
   assert.equal(market.selector, '[data-omnimux-market-entry]')
   assert.equal(market.tabId, 'omnimux-market:plaza')
+  const reachability = await verifyGuideMoreToolsReachability(repo, targets)
+  assert.ok(reachability.checkedTabCount >= targets.length)
+  assert.ok(reachability.devCount >= targets.length)
+  assert.ok(reachability.prodCount >= 1 && reachability.prodCount <= reachability.devCount)
+  await assert.rejects(
+    verifyGuideMoreToolsReachability(repo, targets.map((t) => ({ ...t, registeredTabs: [] }))),
+    /registered right-sidebar tabs/,
+  )
+  await assert.rejects(
+    verifyGuideMoreToolsReachability(
+      repo,
+      targets.map((t) => (t.stage === 'market' ? { ...t, registeredTabs: [] } : t)),
+    ),
+    /Stage market tab omnimux-market:plaza missing/,
+  )
 })
 
 const target = { stage: 'assets', selector: '[data-omnimux-assets-entry]', tabId: 'omnimux-assets:library' }

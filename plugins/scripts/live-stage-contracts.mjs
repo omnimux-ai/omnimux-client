@@ -29,6 +29,26 @@ export function selectStages(stage) {
   return stage === 'all' ? Object.keys(STAGE_CONTENT) : [stage]
 }
 
+function snapshotRegisteredTabs(nativeTabs) {
+  return Array.from(nativeTabs.values()).map((def) => {
+    let title = def.title
+    if (typeof title === 'function') {
+      try {
+        title = title('')
+      } catch {
+        title = def.kind || def.id
+      }
+    }
+    return {
+      kind: def.kind || def.id,
+      title: typeof title === 'string' && title.trim() ? title.trim() : (def.kind || def.id),
+      priority: def.priority,
+      ...(Array.isArray(def.patterns) ? { patterns: [...def.patterns] } : {}),
+      ...(Array.isArray(def.guide) ? { guide: [...def.guide] } : {}),
+    }
+  })
+}
+
 /** Execute the production client entry against controlled Host and kit seats.
  * No retired stage-store wrapper participates in this check.
  */
@@ -299,6 +319,7 @@ export async function captureStageContract(root, stage) {
       await settle()
       assert.ok(api.isActive(tabId), 'Market must restore session A')
       assert.equal(sidebarRight.active()?.kind, tabId, 'Market must restore the official current Tab in session A')
+      const registeredTabs = snapshotRegisteredTabs(nativeTabs)
       for (const dispose of disposers.splice(0).reverse()) dispose()
       assert.equal(sidebarRows.length, 0, 'Market must dispose its coordinator registration')
       assert.equal(win.document.querySelectorAll(`[${datasetKey}]`).length, 0)
@@ -312,6 +333,7 @@ export async function captureStageContract(root, stage) {
         stage, plugin, selector: `[${datasetKey}]`, tabId, content: STAGE_CONTENT[stage],
         ...STAGE_STATUS[stage], allowedStatusTexts, adapter: 'sidebar-coordinator', rank,
         defaultFocus: 'gui', activationModel: 'official-right-tab-with-session-precedence',
+        registeredTabs,
       }
     }
     const hostStyles = [...win.document.head.querySelectorAll('style')]
@@ -409,10 +431,12 @@ export async function captureStageContract(root, stage) {
     await settle()
     assert.equal(adapter.getSnapshot(), false)
     assert.equal(notifications, afterUnsubscribe, `${plugin}: listener survived unsubscribe`)
+    const registeredTabs = snapshotRegisteredTabs(nativeTabs)
     return {
       stage, plugin, selector: `[${datasetKey}]`, tabId, content: STAGE_CONTENT[stage],
       ...STAGE_STATUS[stage], adapter: 'six-methods-and-disposer', defaultFocus: 'gui',
       activationModel: 'official-right-tab-with-session-precedence',
+      registeredTabs,
     }
   } finally {
     for (const dispose of disposers.reverse()) dispose()
@@ -425,4 +449,115 @@ export async function captureStageContracts(root, stages = Object.keys(STAGE_CON
   const targets = []
   for (const stage of stages) targets.push(await captureStageContract(root, stage))
   return targets
+}
+
+/**
+ * Verify that published extension workbench tabs remain reachable in the
+ * right-sidebar Guide "More Tools" menu (development & production channels),
+ * and that production Alpha gating blocks both `guide-unpinned` and `extension-tab`.
+ */
+export async function verifyGuideMoreToolsReachability(root, targets) {
+  assert.ok(Array.isArray(targets) && targets.length > 0, 'Zero stage targets for More Tools reachability check')
+  const defsByKind = new Map()
+  for (const target of targets) {
+    for (const def of target.registeredTabs ?? []) {
+      const kind = typeof def?.kind === 'string' ? def.kind.trim() : ''
+      if (kind && !defsByKind.has(kind)) defsByKind.set(kind, def)
+    }
+  }
+  const allDefs = Array.from(defsByKind.values())
+  assert.ok(
+    allDefs.length >= targets.length,
+    `Expected at least ${targets.length} registered right-sidebar tabs, got ${allDefs.length}`,
+  )
+
+  const hubRequire = createRequire(join(root, 'plugins/omnimux/package.json'))
+  const { build } = hubRequire('esbuild')
+  const loadModule = async (entry) => {
+    const out = await build({
+      absWorkingDir: root,
+      entryPoints: [entry],
+      bundle: true,
+      packages: 'external',
+      platform: 'browser',
+      format: 'cjs',
+      jsx: 'automatic',
+      write: false,
+      logLevel: 'silent',
+    })
+    const mod = { exports: {} }
+    new Function('module', 'exports', 'require', out.outputFiles[0].text)(mod, mod.exports, hubRequire)
+    return mod.exports
+  }
+
+  const { resolveGuideMoreTools } = await loadModule('plugins/omnimux/src/client/guide-more-menu.jsx')
+  const { isAlphaEntry } = await loadModule('plugins/omnimux/src/client/sidebar-explore-registry.js')
+  const isAlphaKind = (kind) => {
+    const prefix = kind.includes(':') ? kind.split(':')[0] : kind
+    return Boolean(isAlphaEntry(prefix) || isAlphaEntry(kind))
+  }
+  const qualifiesAsExtension = (def) => (
+    Boolean(def?.kind)
+    && def.kind !== 'guide'
+    && !(Array.isArray(def.patterns) && def.patterns.length > 0)
+    && (def.priority ?? 'extension') === 'extension'
+    && !(Array.isArray(def.guide) && def.guide.length > 0)
+  )
+
+  const expectedExtensionKinds = allDefs.filter(qualifiesAsExtension).map((def) => def.kind)
+  assert.ok(
+    expectedExtensionKinds.length >= targets.length,
+    `Expected at least ${targets.length} qualifying extension tabs, got ${expectedExtensionKinds.length}`,
+  )
+  for (const target of targets) {
+    assert.ok(defsByKind.has(target.tabId), `Stage ${target.stage} tab ${target.tabId} missing from captured registeredTabs`)
+  }
+
+  const devItems = resolveGuideMoreTools({
+    entries: [],
+    sidebarRightTabs: { entries: () => allDefs },
+    exploreItems: [],
+    channel: 'development',
+  })
+  const devKinds = new Set(devItems.map((item) => item.kind))
+  const missingDev = expectedExtensionKinds.filter((kind) => !devKinds.has(kind))
+  assert.deepEqual(missingDev, [], `Extension tab(s) missing from development More Tools menu: ${missingDev.join(', ')}`)
+
+  assert.equal(
+    isAlphaKind('omnimux-market:plaza'),
+    false,
+    'omnimux-market:plaza must remain non-Alpha so production reachability cannot collapse to empty',
+  )
+  const nonAlphaExpectedKinds = expectedExtensionKinds.filter((kind) => !isAlphaKind(kind))
+  assert.ok(
+    nonAlphaExpectedKinds.length > 0,
+    'Expected at least one non-Alpha extension tab for production More Tools reachability check',
+  )
+
+  const prodItems = resolveGuideMoreTools({
+    entries: [{ id: 'omnimux-avatar:studio:main', label: 'Avatar Alpha', pinned: false }],
+    sidebarRightTabs: {
+      entries: () => [
+        ...allDefs,
+        { kind: 'omnimux-avatar:studio', title: 'Avatar Studio', priority: 'extension' },
+      ],
+    },
+    exploreItems: [],
+    channel: 'production',
+  })
+  assert.ok(prodItems.length > 0, 'Production More Tools menu must remain non-empty')
+  const prodKinds = new Set(prodItems.map((item) => item.kind))
+  assert.equal(
+    prodItems.some((item) => item.kind.startsWith('omnimux-avatar') || isAlphaKind(item.kind)),
+    false,
+    'Alpha plugin leaked into production More Tools menu (including truncated namespaced kind)',
+  )
+  const missingProd = nonAlphaExpectedKinds.filter((kind) => !prodKinds.has(kind))
+  assert.deepEqual(missingProd, [], `Non-Alpha extension tab(s) missing from production More Tools menu: ${missingProd.join(', ')}`)
+
+  return {
+    checkedTabCount: expectedExtensionKinds.length,
+    devCount: devItems.length,
+    prodCount: prodItems.length,
+  }
 }

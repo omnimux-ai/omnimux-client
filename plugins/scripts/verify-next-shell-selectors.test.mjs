@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { auditDirectory, auditSource } from './verify-next-shell-selectors.mjs'
+import { auditDirectory, auditSource, collectSharedSidebarClasses } from './verify-next-shell-selectors.mjs'
 
 describe('verify-next-shell-selectors static dual-shell parity gate', () => {
   it('flags bare .dshDesktopRightbarSurface CSS rule missing Next shell twin (reproduces 236px black void bug)', () => {
@@ -120,5 +120,174 @@ export function isMac(doc) {
     const { filesScanned, violations } = auditDirectory()
     assert.ok(filesScanned > 10, `expected >10 client files scanned, got ${filesScanned}`)
     assert.deepEqual(violations, [])
+  })
+
+  it('collectSharedSidebarClasses includes colliding DSH sidebar classes', () => {
+    const shared = collectSharedSidebarClasses()
+    assert.ok(shared.includes('moreMenu'))
+    assert.ok(shared.includes('moreAnchor'))
+    assert.ok(shared.includes('iconButton'))
+    assert.ok(shared.includes('session'))
+  })
+
+  it('flags bare CSS [class*="moreMenu"] and unscoped comma branches, allowing discriminated or exempted rules', () => {
+    const bare = `
+export const CSS = \`
+[data-menu-material="translucent"][class*="moreMenu"] {
+  left: 60px;
+}
+\`
+`
+    const bareViolations = auditSource(bare, 'sample.js')
+    assert.equal(bareViolations.length, 1)
+    assert.equal(bareViolations[0].rule, 'css-cross-region-selector-unscoped')
+
+    const partialComma = `
+export const CSS = \`
+[data-menu-material="translucent"][class*="moreMenu"]:is([data-match-anchor-width], [data-anchor-align="end"]),
+[data-menu-material="translucent"][class*="moreMenu"] {
+  border: 1px solid red;
+}
+\`
+`
+    const commaViolations = auditSource(partialComma, 'sample.js')
+    assert.equal(commaViolations.length, 1)
+    assert.equal(commaViolations[0].rule, 'css-cross-region-selector-unscoped')
+
+    const good = `
+export const CSS = \`
+[data-menu-material="translucent"][class*="moreMenu"]:not([data-match-anchor-width]):not([data-anchor-align="end"]):not(:has([\${GUIDE_MORE_ITEM_ATTR}])) {
+  --dsw-menu-backdrop-filter: none;
+}
+[data-menu-material="translucent"][class*="moreMenu"]:is([data-match-anchor-width], [data-anchor-align="end"]),
+[data-menu-material="translucent"][class*="moreMenu"]:has([\${GUIDE_MORE_ITEM_ATTR}]) {
+  --dsw-menu-backdrop-filter: none;
+}
+\`
+`
+    assert.deepEqual(auditSource(good, 'sample.js'), [])
+
+    const exempt = `
+export const CSS = \`
+/* cross-region-intentional: applies shared reset to both sidebars */
+[class*="moreMenu"] { box-sizing: border-box; }
+\`
+`
+    assert.deepEqual(auditSource(exempt, 'sample.js'), [])
+  })
+
+  it('flags unscoped JS portaled moreMenu selectors and in-tree moreAnchor DOM queries (including tracked constants)', () => {
+    const barePortaled = `export const BAD_MENU = '[data-menu-material="translucent"][class*="moreMenu"]'\n`
+    const portaledViolations = auditSource(barePortaled, 'sample.js')
+    assert.equal(portaledViolations.length, 1)
+    assert.equal(portaledViolations[0].rule, 'js-cross-region-portaled-selector-unscoped')
+
+    const bareAnchorQuery = `export function f(doc) { return doc.querySelector('[class*="moreAnchor"]') }\n`
+    const anchorViolations = auditSource(bareAnchorQuery, 'sample.js')
+    assert.equal(anchorViolations.length, 1)
+    assert.equal(anchorViolations[0].rule, 'js-cross-region-selector-unscoped')
+
+    const trackedConstQuery = `
+const A = '[class*="moreAnchor"]'
+export function f(doc) {
+  return doc.querySelector(A)
+}
+`
+    const trackedViolations = auditSource(trackedConstQuery, 'sample.js')
+    assert.equal(trackedViolations.length, 1)
+    assert.equal(trackedViolations[0].rule, 'js-cross-region-selector-unscoped')
+
+    const scopedJs = `
+const MORE_ANCHOR_SELECTOR = '[class*="moreAnchor"]'
+export function f(doc) {
+  return doc.querySelector(\`\${SIDEBAR_SCOPE} \${MORE_ANCHOR_SELECTOR}\`)
+    ?? Array.from(doc.querySelectorAll(MORE_ANCHOR_SELECTOR)).find((el) => !el.closest('[data-sidebar-right-guide]'))
+}
+`
+    const exemptJs = `
+export function f(doc) {
+  // cross-region-intentional: enumerates anchors across both sidebars
+  return doc.querySelectorAll('[class*="moreAnchor"]')
+}
+`
+    assert.deepEqual(auditSource(scopedJs, 'sample.js'), [])
+    assert.deepEqual(auditSource(exemptJs, 'sample.js'), [])
+  })
+
+  it('prevents sliding-window discriminator bleed across sibling expressions and unrelated lines', () => {
+    const siblingFallback = `
+const MORE_ANCHOR_SELECTOR = '[class*="moreAnchor"]'
+export function f(doc) {
+  return doc.querySelector(MORE_ANCHOR_SELECTOR)
+    ?? Array.from(doc.querySelectorAll(MORE_ANCHOR_SELECTOR)).find((el) => !el.closest('[data-sidebar-right-guide]'))
+}
+`
+    assert.deepEqual(
+      auditSource(siblingFallback, 'sample.js').map((v) => v.rule),
+      ['js-cross-region-selector-unscoped'],
+    )
+
+    const adjacentPortaled = `
+export const RIGHT_MENU = '[class*="moreMenu"][data-match-anchor-width]'
+export const BAD_LEFT_MENU = '[data-menu-material="translucent"][class*="moreMenu"]'
+`
+    assert.deepEqual(
+      auditSource(adjacentPortaled, 'sample.js').map((v) => v.rule),
+      ['js-cross-region-portaled-selector-unscoped'],
+    )
+
+    const helperNameBleed = `
+export function f(doc) {
+  const m = doc.querySelector('[class*="moreMenu"]')
+  return isRightbarGuideMoreMenu(m)
+}
+`
+    assert.deepEqual(
+      auditSource(helperNameBleed, 'sample.js').map((v) => v.rule),
+      ['js-cross-region-portaled-selector-unscoped'],
+    )
+
+    const unrelatedSidebarCol = `
+export function f(doc) {
+  const el = doc.querySelector('[class*="moreAnchor"]')
+  const label = 'sidebarCol'
+  return [el, label]
+}
+`
+    assert.deepEqual(
+      auditSource(unrelatedSidebarCol, 'sample.js').map((v) => v.rule),
+      ['js-cross-region-selector-unscoped'],
+    )
+  })
+
+  it('catches multi-line queries, camelCase constants, escaped quotes, JS-in-template, and attribute variants without short-name false positives', () => {
+    const multilineLiteral = `export function f(doc) {\n  return doc.querySelector(\n    '[class*="moreAnchor"]'\n  )\n}\n`
+    assert.equal(auditSource(multilineLiteral, 'sample.js').length, 1)
+
+    const multilineConst = `const MORE_ANCHOR = '[class*="moreAnchor"]'\nexport function f(doc) {\n  return doc.querySelector(\n    MORE_ANCHOR\n  )\n}\n`
+    assert.equal(auditSource(multilineConst, 'sample.js').length, 1)
+
+    const camelConst = `const moreAnchorSel = '[class*="moreAnchor"]'\nexport function f(doc) { return doc.querySelector(moreAnchorSel) }\n`
+    assert.equal(auditSource(camelConst, 'sample.js').length, 1)
+
+    const escapedConst = `const MORE_ANCHOR = "[class*=\\"moreAnchor\\"]"\nexport function f(doc) { return doc.querySelector(MORE_ANCHOR) }\n`
+    assert.equal(auditSource(escapedConst, 'sample.js').length, 1)
+
+    const jsObjTemplate = `export function f(doc) { return \`\${{ a: 1 }} [class*="moreMenu"]\` }\n`
+    assert.equal(auditSource(jsObjTemplate, 'sample.js').length, 1)
+
+    const jsCodeTemplate = `export function code() { return \`const x = { a: 1 }; document.querySelector('[class*="moreAnchor"]')\` }\n`
+    assert.equal(auditSource(jsCodeTemplate, 'sample.js').length, 1)
+
+    for (const css of [
+      `export const CSS = \`[class*=moreMenu] { left: 0; }\``,
+      `export const CSS = \`[class*="moreMenu__"] { left: 0; }\``,
+      `export const CSS = \`[class*="moreMenu" ] { left: 0; }\``,
+    ]) {
+      assert.equal(auditSource(css, 'sample.js').length, 1, `expected violation for ${css}`)
+    }
+
+    const shortConstLiteral = `const A = '[class*="moreAnchor"]'\nexport function f(doc) { return doc.querySelector('[data-x="A"]') }\n`
+    assert.deepEqual(auditSource(shortConstLiteral, 'sample.js'), [])
   })
 })

@@ -55,6 +55,11 @@
   - 为什么：`Promise.race` 超时后未给底层 Promise 挂拒绝处理或 `AbortSignal` 写盘守卫，会触发 `unhandledRejection` 并在退避后继续并发写库；新建 CDP 空白页若在 attach 失败时不关闭会随重试持续泄漏，用配置项冒充实际归属还会误操作用户标签页，重试循环不透传剩余壁钟预算会放大实际超时耗时。
   - 正例：#1505 / PR #1525（`rival-refresh.js` 与 `rival-accounts-service.js` 透传 `AbortSignal`、拦截延迟拒绝并在写盘前校验中止态；`pibrowse-pages.js` 透传剩余 `attachTimeoutMs`，`cdp-session.js` 在 attach 失败调用 `Target.closeTarget` 清理孤立页并以 `ownsBlankTaskTarget` 导出实际归属 `blankTaskTarget`，`resident-session-pool.js` 据此校验归属）。
 
+- **宿主 DOM/Slot 扩展与 UI 入口退役必须做跨区碰撞隔离、真实包装 DOM 还原与兄弟入口可达核对**（`seen 1`，最近 `2026-12-31`）
+  - 为什么：官方 DSH 左右侧栏等兄弟包共享同名 CSS Module 类名（如 `moreMenu`/`moreAnchor`/`iconButton`/`session`），全局子串选择器或 `document.body` 观察器会误伤兄弟区域浮层；`list` slot 运行时外包 `[data-slot-item]`、引导项 ID 含多层冒号，简化假桩会漏测真实行为；退役旧侧栏插件若只验左侧入口会遗漏右侧引导页「更多工具」等兄弟入口。
+  - 反例：#1226 退役 `dsh-better-sidebar` 后未校验右侧栏「更多工具」致下拉菜单缺少插件；`MORE_MENU_SELECTOR` 全局命中 `GuideMoreMenu` 把右侧菜单拉到左侧轨；初版修复漏包 `[data-slot-item]` 致分隔线恒隐、用 `indexOf(':')` 截断带冒号 `kind`、且未对 `guide-unpinned` 同步做正式渠道 Alpha 门控。
+  - 正例：#1795 / PR #1796（按区域属性与 `data-omnimux-guide-more-item` 双保险隔离左右菜单 + 兄弟触发器排除 + `[data-slot-item]` 真实包装 E2E + `resolveGuideEntryKind` 最长前缀解析 + 双分支 Alpha 门控）。
+
 ### 打包与基线
 
 - **打包与恢复归档必须用真实物理产物树验证，防 `.asar` 虚拟视图、稀疏文件与误裁 `node_modules`**（`seen 2` · 最近 `2026-11-20`）
