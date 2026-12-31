@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-30T19:12:02.858Z",
+  "updatedAt": "2026-12-31T02:05:48.697Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 245,
+      "totalTools": 247,
       "totalSeams": 21
     }
   },
@@ -32,7 +32,7 @@
     {
       "id": "omnimux",
       "name": "omnimux",
-      "version": "0.1.19",
+      "version": "0.1.20",
       "tier": "tier-0-hub",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -534,7 +534,7 @@
     {
       "id": "omnimux-assets",
       "name": "omnimux-assets",
-      "version": "0.2.11",
+      "version": "0.2.12",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -605,12 +605,19 @@
             "category": "library",
             "isWriteOperation": true,
             "requiresAuth": false
+          },
+          {
+            "name": "assets_manage_categories",
+            "summary": "列出资产库分类或增删改用户自定义分类（删除仅重归未分类）",
+            "category": "library",
+            "isWriteOperation": true,
+            "requiresAuth": false
           }
         ],
         "seamsProvided": [
           {
             "name": "assetLibrary",
-            "interfaceDoc": "ctx.get('assetLibrary').getAsset(id) / .listAssets(filter) / .listFileEntries(assetId, fileId, subPath) / .resolveEntryPath(assetId, fileId, subPath) / .resolvePreview(assetId, fileId, subPath) / .resolveLocalVideo(ref) / .resolveCloudMedia(id, which, variant, revision) / .readTextFile(...) / .writeTextFile(...) / .ingestDownloadedImage(input) / .saveTypedAsset(input) / .attachFiles(input) / .findBySource(source, opts)"
+            "interfaceDoc": "ctx.get('assetLibrary').getAsset(id) / .listAssets(filter) / .listCategories() / .listCustomCategories() / .listFileEntries(assetId, fileId, subPath) / .resolveEntryPath(assetId, fileId, subPath) / .resolvePreview(assetId, fileId, subPath) / .resolveLocalVideo(ref) / .resolveCloudMedia(id, which, variant, revision) / .readTextFile(...) / .writeTextFile(...) / .ingestDownloadedImage(input) / .saveTypedAsset(input) / .attachFiles(input) / .findBySource(source, opts)"
           },
           {
             "name": "assetImportSources",
@@ -1166,7 +1173,7 @@
     {
       "id": "omnimux-clip",
       "name": "omnimux-clip",
-      "version": "0.1.11",
+      "version": "0.1.12",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -1480,7 +1487,7 @@
     {
       "id": "omnimux-inspiration",
       "name": "omnimux-inspiration",
-      "version": "0.1.10",
+      "version": "0.1.11",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -1598,7 +1605,7 @@
     {
       "id": "omnimux-market",
       "name": "omnimux-market",
-      "version": "0.2.13-omni.13",
+      "version": "0.2.13-omni.14",
       "tier": "tier-1-app",
       "entrypoint": "lib/host.js",
       "status": "active",
@@ -1869,7 +1876,7 @@
     {
       "id": "omnimux-products",
       "name": "omnimux-products",
-      "version": "0.1.11",
+      "version": "0.1.12",
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
@@ -2398,7 +2405,7 @@
     {
       "id": "omnimux-workflow",
       "name": "omnimux-workflow",
-      "version": "1.0.0-rc.12",
+      "version": "1.0.0-rc.13",
       "tier": "tier-1-app",
       "entrypoint": "dist/index.js",
       "status": "active",
@@ -2493,6 +2500,13 @@
           {
             "name": "workflow_director",
             "summary": "创建/读取/保存 3D 导演场景，打开导演台并显式导出构图图或白膜视频；场景以项目主机为唯一权威",
+            "category": "canvas",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "workflow_templates",
+            "summary": "检索、读取、实例化、保存或删除 10 套内置画布预设与用户保存模板（删除需 confirm=true）",
             "category": "canvas",
             "isWriteOperation": true,
             "requiresAuth": false
@@ -2655,7 +2669,7 @@
     {
       "id": "omnimux-video",
       "name": "omnimux-video",
-      "version": "0.1.10",
+      "version": "0.1.11",
       "tier": "tier-2-vertical",
       "entrypoint": "src/index.js",
       "status": "active",
