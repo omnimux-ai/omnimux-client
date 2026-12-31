@@ -150,7 +150,6 @@ import { VideoToolbarCustomizeModal } from '../VideoTools/VideoToolbarCustomizeM
 import { VideoCreativeIntroModal } from '../VideoTools/VideoCreativeIntroModal';
 import { VideoMattingBar } from '../VideoTools/VideoMattingBar';
 import { VideoDubbingModal } from '../VideoTools/VideoDubbingModal';
-import { VideoLipSyncModal } from '../VideoTools/VideoLipSyncModal';
 import { AudioTranslateModal } from '../AudioTools/AudioTranslateModal';
 import { useAudioNodeTools } from '../AudioTools/useAudioNodeTools';
 import { retryAudioStemNode } from '../AudioTools/audioStemsRunner.ts';
@@ -158,7 +157,7 @@ import { retryAudioTranslateNode } from '../AudioTools/audioTranslateRunner.ts';
 import { AUDIO_SEPARATE_STEMS_ORIGIN } from '../../utils/planAudioStemsDownstream.ts';
 import { AUDIO_TRANSLATE_ORIGIN } from '../../utils/planAudioTranslateDownstream.ts';
 import { getLocale } from '../../../i18n';
-import { listCanvasLipSyncCandidates, toLipSyncCandidate } from '../../../../shared/videoTools/lipSyncContract.ts';
+import { createInitialLipSyncDraft, listLipSyncModels, toLipSyncCandidate, validateLipSyncSelection } from '../../../../shared/videoTools/lipSyncContract.ts';
 import { commitLipSyncNode } from '../../utils/commitLipSyncNode.ts';
 import { VideoPreviewModal } from '../VideoTools/VideoPreviewModal';
 import { VideoTrimBar } from '../VideoTools/VideoTrimBar';
@@ -299,19 +298,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   const [videoCustomizeOpen, setVideoCustomizeOpen] = useState(false);
   const [videoCreativeIntroOpen, setVideoCreativeIntroOpen] = useState(false);
   const [videoDubbingOpen, setVideoDubbingOpen] = useState(false);
-  const [audioLipSyncOpen, setAudioLipSyncOpen] = useState(false);
-  const nodesForAudioLipSync = useCanvasStore((s) => (materialType === 'audio' && audioLipSyncOpen ? s.nodes : null));
-  const audioLipSyncImageCandidates = useMemo(
-    () => (nodesForAudioLipSync ? listCanvasLipSyncCandidates(nodesForAudioLipSync as never[], 'image') : []),
-    [nodesForAudioLipSync],
-  );
-  const lockedAudioLipSyncCandidate = useMemo(() => {
-    if (materialType !== 'audio' || !audioLipSyncOpen) return null;
-    return (
-      toLipSyncCandidate({ id, type: 'material', data: nodeData as unknown as Record<string, unknown> }, 'audio')
-      ?? { nodeId: id, materialType: 'audio' as const, label: label || id }
-    );
-  }, [audioLipSyncOpen, id, label, materialType, nodeData]);
   const [videoPreviewOpen, setVideoPreviewOpen] = useState(false);
   const [activeVideoInlineTool, setActiveVideoInlineTool] = useState<ActiveVideoInlineTool>(null);
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null);
@@ -544,11 +530,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     executionStatus === 'running' ||
     executionStatus === 'pending' ||
     status === 'generating';
-  useEffect(() => {
-    if (audioLipSyncOpen && (effectiveOffline || isGenerating || materialType !== 'audio')) {
-      setAudioLipSyncOpen(false);
-    }
-  }, [audioLipSyncOpen, effectiveOffline, isGenerating, materialType]);
   const isEmptyMediaNode = isEmptyMediaGenerateNode({
     materialType,
     nodeKind: kind,
@@ -1578,8 +1559,29 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     );
 
   const handleOpenAudioLipSync = useCallback(() => {
-    setAudioLipSyncOpen(true);
-  }, []);
+    if (materialType !== 'audio' || effectiveOffline || isGenerating) return;
+    if (resolvedWorkspaceId && resolvedWorkspaceIdRef.current !== resolvedWorkspaceId) {
+      return;
+    }
+    const models = listLipSyncModels(useCanvasStore.getState().catalogRuntime);
+    const model = models[0] ?? null;
+    const audioDuration = toLipSyncCandidate(
+      { id, type: 'material', data: nodeData as unknown as Record<string, unknown> },
+      'audio',
+    )?.durationSeconds;
+    const validation = model ? validateLipSyncSelection(model, createInitialLipSyncDraft(model, audioDuration)) : null;
+    const validatedParams = validation?.ok ? validation.params : {};
+    commitLipSyncNode({
+      workspaceId: resolvedWorkspaceId,
+      audioNodeId: id,
+      label: label ? `${label} ${t('videoLipSync.nodeLabel')}` : t('videoLipSync.nodeLabel'),
+      model,
+      validatedParams,
+      noWorkspaceMessage: t('videoLipSync.noWorkspace'),
+      createFailedMessage: t('videoLipSync.createFailed'),
+      onCreated: (createdId) => scheduleDownstreamReveal(createdId, 480),
+    });
+  }, [effectiveOffline, id, isGenerating, label, materialType, nodeData, resolvedWorkspaceId, scheduleDownstreamReveal, t]);
 
   const audioTools = useAudioNodeTools({
     nodeId: id,
@@ -3787,29 +3789,6 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
           open
           onConfirm={audioTools.confirmTranslate}
           onClose={audioTools.closeTranslateModal}
-        />
-      )}
-      {materialType === 'audio' && audioLipSyncOpen && (
-        <VideoLipSyncModal
-          open
-          workspaceId={resolvedWorkspaceId}
-          lockedAudio={lockedAudioLipSyncCandidate}
-          imageCandidates={audioLipSyncImageCandidates}
-          onSubmit={(payload) => {
-            const ok = commitLipSyncNode({
-              workspaceId: resolvedWorkspaceId,
-              imageNodeId: payload.imageNodeId,
-              audioNodeId: payload.audioNodeId ?? id,
-              label: label ? `${label} ${t('videoLipSync.nodeLabel')}` : t('videoLipSync.nodeLabel'),
-              model: payload.model,
-              validatedParams: payload.validatedParams,
-              noWorkspaceMessage: t('videoLipSync.noWorkspace'),
-              createFailedMessage: t('videoLipSync.createFailed'),
-              onCreated: (createdId) => scheduleDownstreamReveal(createdId, 480),
-            });
-            if (ok) setAudioLipSyncOpen(false);
-          }}
-          onClose={() => setAudioLipSyncOpen(false)}
         />
       )}
     </div>

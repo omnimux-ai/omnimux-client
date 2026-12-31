@@ -2,13 +2,14 @@
  * LipSyncConfigPanel — dedicated ConfigPanelShell panel for downstream
  * `video_lip_sync` video cards (width 480px).
  *
- * Displays bound image reference `[1]`, provides a live audio candidate picker
- * (and optional upload/resource picker trigger) that wires graph edges and
- * `slotBindings`, and gates Generate strictly on bound image + audio + live
- * `digital_human` video model.
+ * Displays symmetric image `[1]` and audio candidate pickers backed by
+ * `CustomSelect` (plus optional upload/resource picker triggers) that wire
+ * graph edges and `slotBindings`, and gates Generate strictly on bound image
+ * + audio + live `digital_human` video model.
  */
 
 import React, { useCallback, useId, useMemo } from 'react';
+import { DurationControl } from 'dsh-ui-kit/duration-control';
 import { ArrowUp, Mic, Upload } from 'lucide-react';
 import type { CapabilityCatalog } from '../../../../../../shared/api';
 import type { SlotBindings } from '../../../../../../shared/graph/feedSlot/types.ts';
@@ -23,11 +24,13 @@ import {
   suggestLipSyncDuration,
   validateLipSyncSelection,
   type LipSyncDraft,
+  type LipSyncValidationResult,
 } from '../../../../../../shared/videoTools/lipSyncContract.ts';
 import { managedVideoLinePricingFingerprint } from '../../../../../../shared/validation/managedVideoExecution.ts';
 import { useT } from '../../../../../i18n';
 import { useCanvasStore } from '../../../../../store/canvasStore';
 import { toast } from '../../../../../ui';
+import { CustomSelect } from '../../../../../ui/CustomSelect';
 import { stopToolbarNativeEvent } from '../../../toolbarPointerGuard';
 import type { OriginConfigPanelProps } from '../originPanelRegistry';
 
@@ -45,6 +48,26 @@ function readDraft(params: Record<string, unknown>): LipSyncDraft {
         ? { duration: String(params.duration) }
         : {}),
   };
+}
+
+function formatLipSyncError(
+  result: Exclude<LipSyncValidationResult, { ok: true }>,
+  t: (key: string) => string,
+): string {
+  switch (result.reason) {
+    case 'no_model':
+      return t('videoLipSync.unavailable');
+    case 'not_integer':
+      return t('videoLipSync.errInteger');
+    case 'out_of_range':
+      return t('videoLipSync.errRange')
+        .replace('{min}', String(result.min ?? '-'))
+        .replace('{max}', String(result.max ?? '-'));
+    case 'invalid_number':
+      return t('videoLipSync.errNumber');
+    default:
+      return t('videoLipSync.invalidParams');
+  }
 }
 
 function buildCanonicalRouting(
@@ -108,6 +131,7 @@ export const LipSyncConfigPanel: React.FC<OriginConfigPanelProps> = ({
   const t = useT();
   const idPrefix = useId();
   const modelSelectId = `${idPrefix}-model`;
+  const imageSelectId = `${idPrefix}-image`;
   const audioSelectId = `${idPrefix}-audio`;
   const durationInputId = `${idPrefix}-duration`;
   const controlsDisabled = execBusy || isSubmitting;
@@ -189,6 +213,31 @@ export const LipSyncConfigPanel: React.FC<OriginConfigPanelProps> = ({
     [activeModel, draft],
   );
 
+  const imageOptions = useMemo(() => [
+    { value: '', label: t('videoLipSync.unboundOption') },
+    ...imageCandidates.map((cand) => ({
+      value: cand.nodeId,
+      label: cand.width && cand.height
+        ? `${cand.label} (${Math.round(cand.width)}×${Math.round(cand.height)})`
+        : cand.label,
+    })),
+  ], [imageCandidates, t]);
+
+  const audioOptions = useMemo(() => [
+    { value: '', label: t('imgTool.lipSync.pickAudio') },
+    ...audioCandidates.map((cand) => ({
+      value: cand.nodeId,
+      label: cand.durationSeconds !== undefined
+        ? `${cand.label} (${cand.durationSeconds.toFixed(1)}s)`
+        : cand.label,
+    })),
+  ], [audioCandidates, t]);
+
+  const modelOptions = useMemo(() => models.map((m) => ({
+    value: m.modelId,
+    label: m.label,
+  })), [models]);
+
   const handleSelectModel = useCallback(
     (modelId: string) => {
       const nextModel = models.find((m) => m.modelId === modelId) ?? null;
@@ -236,6 +285,99 @@ export const LipSyncConfigPanel: React.FC<OriginConfigPanelProps> = ({
     onUpdateNodeData({ params: nextParams });
     return true;
   }, [activeModel, catalog, draft, nodeId, onUpdateNodeData, params, storedModelId, t]);
+
+  const handlePickImage = useCallback(
+    (nextImageNodeId: string) => {
+      const store = useCanvasStore.getState();
+      const freshEdges = store.edges;
+      const freshNode = store.nodes.find((n) => n.id === nodeId);
+      const freshNodeData = (freshNode?.data && typeof freshNode.data === 'object'
+        ? (freshNode.data as Record<string, unknown>)
+        : (nodeData as Record<string, unknown>));
+      const freshBindingsSource = (freshNodeData.slotBindings && typeof freshNodeData.slotBindings === 'object'
+        ? (freshNodeData.slotBindings as SlotBindings)
+        : slotBindings);
+      const prevBindings: SlotBindings = { ...freshBindingsSource };
+      const existingImageBindings = prevBindings[slots.imageSlot.slot] ?? [];
+      const removeEdgeIds = existingImageBindings
+        .map((item) => item.edgeId)
+        .filter((eid) => typeof eid === 'string' && freshEdges.some((e) => e.id === eid));
+
+      if (!nextImageNodeId) {
+        delete prevBindings[slots.imageSlot.slot];
+        const applied = store.applyCanvasInputMutation(
+          {
+            removeEdgeIds,
+            nodePatches: [{
+              nodeId,
+              data: {
+                slotBindings: prevBindings,
+                sourceImageNodeId: undefined,
+              },
+            }],
+          },
+          { undoStep: true },
+        );
+        if (applied.status !== 'allowed') {
+          toast.error(t('videoLipSync.createFailed'));
+        }
+        return;
+      }
+
+      const existingEdge = freshEdges.find(
+        (e) => e.source === nextImageNodeId && e.target === nodeId,
+      );
+      const edgeId = existingEdge?.id ?? `edge_${nextImageNodeId}_${nodeId}_img_${Date.now()}`;
+      const nextBindings: SlotBindings = {
+        ...prevBindings,
+        [slots.imageSlot.slot]: [
+          {
+            edgeId,
+            sourceNodeId: nextImageNodeId,
+            use: 'active',
+            role: slots.imageSlot.role,
+            pinned: true,
+            ordinal: 0,
+          },
+        ],
+      };
+
+      const freshParams = (freshNodeData.params && typeof freshNodeData.params === 'object'
+        ? (freshNodeData.params as Record<string, unknown>)
+        : params);
+      const nextParams = activeModel && !storedModelId
+        ? buildParams(freshParams, activeModel, catalog, draft)
+        : freshParams;
+
+      const applied = store.applyCanvasInputMutation(
+        {
+          removeEdgeIds: removeEdgeIds.filter((eid) => eid !== edgeId),
+          addEdges: existingEdge
+            ? []
+            : [{
+              id: edgeId,
+              source: nextImageNodeId,
+              target: nodeId,
+              sourceHandle: 'out',
+              targetHandle: 'in',
+            } as never],
+          nodePatches: [{
+            nodeId,
+            data: {
+              slotBindings: nextBindings,
+              sourceImageNodeId: nextImageNodeId,
+              params: nextParams,
+            },
+          }],
+        },
+        { undoStep: true },
+      );
+      if (applied.status !== 'allowed') {
+        toast.error(t('videoLipSync.createFailed'));
+      }
+    },
+    [activeModel, catalog, draft, nodeData, nodeId, params, slotBindings, slots.imageSlot.role, slots.imageSlot.slot, storedModelId, t],
+  );
 
   const handlePickAudio = useCallback(
     (nextAudioNodeId: string) => {
@@ -350,6 +492,17 @@ export const LipSyncConfigPanel: React.FC<OriginConfigPanelProps> = ({
       ? t('imgTool.lipSync.imageMissingHint')
       : '';
 
+  const hasFiniteDurationRange = Boolean(
+    schema.durationRange
+    && typeof schema.durationRange.min === 'number'
+    && typeof schema.durationRange.max === 'number'
+    && Number.isFinite(schema.durationRange.min)
+    && Number.isFinite(schema.durationRange.max)
+    && schema.durationRange.max > schema.durationRange.min
+    && ((typeof schema.durationRange.step === 'number' && Number.isFinite(schema.durationRange.step) && schema.durationRange.step > 0)
+      || schema.durationRange.integer === true),
+  );
+
   return (
     <div
       className="wf-imgtool-special-panel wf-imgtool-lipsync-panel nodrag nowheel nopan"
@@ -371,19 +524,54 @@ export const LipSyncConfigPanel: React.FC<OriginConfigPanelProps> = ({
       <div className="wf-imgtool-lipsync-slots">
         <div className="wf-imgtool-lipsync-slot" data-lipsync-image-slot="true">
           <div className="wf-imgtool-lipsync-slot__head">
-            <span>{t('videoLipSync.imageSlotLabel')}</span>
-            <span className="wf-imgtool-lipsync-slot__index">[1]</span>
+            <label htmlFor={imageSelectId}>{t('videoLipSync.imageSlotLabel')}</label>
+            <div className="wf-imgtool-lipsync-media">
+              <span className="wf-imgtool-lipsync-slot__index">[1]</span>
+              {onOpenResourcePicker && (
+                <button
+                  type="button"
+                  className="wf-imgtool-lipsync-upload-btn"
+                  aria-label={t('videoLipSync.imageSlotLabel')}
+                  title={t('videoLipSync.imageSlotLabel')}
+                  disabled={controlsDisabled || !activeModel}
+                  data-lipsync-upload-image="true"
+                  onClick={() => {
+                    if (!ensureModelPersisted()) return;
+                    onOpenResourcePicker({
+                      targetSlot: slots.imageSlot.slot,
+                      operationId: 'digital_human',
+                      slotRole: slots.imageSlot.role,
+                      acceptedTypes: ['image'],
+                      max: 1,
+                      ...(boundImageBinding?.edgeId ? { replaceEdgeId: boundImageBinding.edgeId } : {}),
+                    });
+                  }}
+                >
+                  <Upload size={11} aria-hidden="true" />
+                </button>
+              )}
+            </div>
           </div>
-          {boundImage ? (
+          {boundImage && (
             <div className="wf-imgtool-lipsync-media">
               {boundImage.previewUrl && (
                 <img src={boundImage.previewUrl} alt={boundImage.label} className="wf-imgtool-lipsync-thumb" />
               )}
               <span className="wf-imgtool-lipsync-name">{boundImage.label}</span>
             </div>
-          ) : (
-            <span className="wf-imgtool-lipsync-empty">{t('imgTool.lipSync.imageMissingHint')}</span>
           )}
+          <CustomSelect
+            id={imageSelectId}
+            variant="standard"
+            className="wf-imgtool-special-select"
+            ariaLabel={t('videoLipSync.imageSlotLabel')}
+            value={boundImage?.nodeId ?? ''}
+            options={imageOptions}
+            disabled={controlsDisabled}
+            placeholder={t('videoLipSync.unboundOption')}
+            triggerProps={{ 'data-lipsync-image-select': 'true' }}
+            onChange={(nextVal) => handlePickImage(String(nextVal))}
+          />
         </div>
 
         <div className="wf-imgtool-lipsync-slot" data-lipsync-audio-slot="true">
@@ -412,23 +600,18 @@ export const LipSyncConfigPanel: React.FC<OriginConfigPanelProps> = ({
               </button>
             )}
           </div>
-          <select
+          <CustomSelect
             id={audioSelectId}
+            variant="standard"
             className="wf-imgtool-special-select"
-            data-lipsync-audio-select="true"
+            ariaLabel={t('videoLipSync.audioSlotLabel')}
             value={boundAudio?.nodeId ?? ''}
+            options={audioOptions}
             disabled={controlsDisabled}
-            onChange={(e) => handlePickAudio(e.target.value)}
-          >
-            <option value="">{t('imgTool.lipSync.pickAudio')}</option>
-            {audioCandidates.map((cand) => (
-              <option key={cand.nodeId} value={cand.nodeId}>
-                {cand.durationSeconds !== undefined
-                  ? `${cand.label} (${cand.durationSeconds.toFixed(1)}s)`
-                  : cand.label}
-              </option>
-            ))}
-          </select>
+            placeholder={t('imgTool.lipSync.pickAudio')}
+            triggerProps={{ 'data-lipsync-audio-select': 'true' }}
+            onChange={(nextVal) => handlePickAudio(String(nextVal))}
+          />
         </div>
       </div>
 
@@ -447,23 +630,18 @@ export const LipSyncConfigPanel: React.FC<OriginConfigPanelProps> = ({
                 {activeModel.label}
               </div>
             ) : (
-              <select
+              <CustomSelect
                 id={modelSelectId}
+                variant="standard"
                 className="wf-imgtool-special-select"
-                data-lipsync-model-select="true"
+                ariaLabel={t('videoLipSync.modelLabel')}
                 value={activeModel?.modelId ?? ''}
+                options={modelOptions}
                 disabled={controlsDisabled}
-                onChange={(e) => handleSelectModel(e.target.value)}
-              >
-                {!activeModel && (
-                  <option value="" disabled>
-                    {t('imgTool.common.selectModel')}
-                  </option>
-                )}
-                {models.map((m) => (
-                  <option key={m.modelId} value={m.modelId}>{m.label}</option>
-                ))}
-              </select>
+                placeholder={t('imgTool.common.selectModel')}
+                triggerProps={{ 'data-lipsync-model-select': 'true' }}
+                onChange={(nextVal) => handleSelectModel(String(nextVal))}
+              />
             )}
           </div>
 
@@ -533,6 +711,25 @@ export const LipSyncConfigPanel: React.FC<OriginConfigPanelProps> = ({
                     </button>
                   ))}
                 </div>
+              ) : hasFiniteDurationRange ? (
+                <DurationControl
+                  layout="inline"
+                  inputId={durationInputId}
+                  inputTestId="wf-lipsync-duration-input"
+                  min={schema.durationRange!.min!}
+                  max={schema.durationRange!.max!}
+                  step={schema.durationRange!.step ?? 1}
+                  disabled={controlsDisabled}
+                  value={
+                    draft.duration !== undefined && draft.duration !== '' && Number.isFinite(Number(draft.duration))
+                      ? Number(draft.duration)
+                      : schema.durationRange!.min!
+                  }
+                  unit="s"
+                  showLimits
+                  ariaLabel={t('videoLipSync.durationLabel')}
+                  onChange={(next) => patchDraft({ duration: String(next) }, { markDurationEdited: true })}
+                />
               ) : (
                 <input
                   id={durationInputId}
@@ -552,7 +749,7 @@ export const LipSyncConfigPanel: React.FC<OriginConfigPanelProps> = ({
 
           {activeModel && !validation.ok && (
             <div className="wf-imgtool-upscale-banner" role="alert" data-lipsync-error="true">
-              {t('videoLipSync.invalidParams')}
+              {formatLipSyncError(validation, t)}
             </div>
           )}
         </div>

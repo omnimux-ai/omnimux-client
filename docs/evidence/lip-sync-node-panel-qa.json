@@ -1,0 +1,51 @@
+{
+  "slug": "lip-sync-node-panel",
+  "issue": 1752,
+  "tool": "lip-sync",
+  "paradigm": "A",
+  "viewportStates": [
+    {
+      "name": "dark-collapsed",
+      "theme": "dark",
+      "viewport": "820x700@2x",
+      "nativeSelects": 0,
+      "overflowX": false,
+      "triggerHeight": 32,
+      "triggerRadius": "12px",
+      "triggerFontSize": "13px",
+      "triggerFontWeight": "500",
+      "triggerTextAlign": "left",
+      "visuallyInspected": true
+    },
+    {
+      "name": "dark-expanded",
+      "theme": "dark",
+      "viewport": "820x700@2x",
+      "popoverBg": "rgb(35, 35, 36)",
+      "popoverOptions": 3,
+      "popoverClipped": false,
+      "visuallyInspected": true
+    },
+    {
+      "name": "light-expanded",
+      "theme": "light",
+      "viewport": "820x700@2x",
+      "popoverBg": "rgb(240, 241, 244)",
+      "popoverOptions": 3,
+      "popoverClipped": false,
+      "visuallyInspected": true
+    },
+    {
+      "name": "narrow-390-expanded",
+      "theme": "dark",
+      "viewport": "390x844@2x",
+      "overflowX": false,
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "popoverRight": 303,
+      "popoverClipped": false,
+      "visuallyInspected": true
+    }
+  ],
+  "notes": "LipSyncConfigPanel uses direct-imported CustomSelect for image, audio, and model selectors plus DurationControl for finite ranges; screenshots verified outside git."
+}
