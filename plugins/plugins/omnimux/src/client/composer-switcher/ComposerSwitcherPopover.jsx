@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { Button } from 'dsh-ui-kit'
 import { formatAgentError } from '../agent-runtime-api.js'
 import { openAuthUrl } from '../use-omnimux-auth.js'
 import {
@@ -416,8 +417,10 @@ export function ComposerSwitcherPopover({
                     }
                   }}
                 />
-                <button
-                  type="button"
+                <Button
+                  variant="primary"
+                  size="xs"
+                  staticScale
                   className="omx-cs-btn omx-cs-btn-primary"
                   disabled={!oauthInput.trim() || Boolean(busyActions[`oauth-submit:${tab.id}`])}
                   onClick={() => {
@@ -427,35 +430,41 @@ export function ComposerSwitcherPopover({
                   }}
                 >
                   {tr('composerSwitcher.oauth.submit', undefined, '提交')}
-                </button>
+                </Button>
               </div>
             ) : null}
             <div className="omx-cs-oauth-actions">
               {oauthAttempt.notice?.url ? (
-                <button
-                  type="button"
+                <Button
+                  variant="primary"
+                  size="xs"
+                  staticScale
                   className="omx-cs-btn omx-cs-btn-primary"
                   onClick={() => openAuthUrl(oauthAttempt.notice.url)}
                 >
                   {tr('composerSwitcher.oauth.openUrl', undefined, '打开授权页')}
-                </button>
+                </Button>
               ) : null}
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="xs"
+                staticScale
                 className="omx-cs-btn"
                 onClick={() => { dismiss(false); openHostSettings() }}
               >
                 {tr('composerSwitcher.oauth.openSettings', undefined, '在设置中继续')}
-              </button>
+              </Button>
               {oauthAttempt.cancellable !== false ? (
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  staticScale
                   className="omx-cs-btn omx-cs-btn-ghost"
                   disabled={Boolean(busyActions[`oauth-cancel:${tab.id}`])}
                   onClick={() => void store.cancelAgentOAuth(tab.id, { scope: 'popover' })}
                 >
                   {tr('composerSwitcher.oauth.cancel', undefined, '取消授权')}
-                </button>
+                </Button>
               ) : null}
             </div>
           </div>
@@ -477,8 +486,10 @@ export function ComposerSwitcherPopover({
         </div>
         <div className="omx-cs-setup-actions">
           {importable ? (
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              size="xs"
+              staticScale
               className="omx-cs-btn omx-cs-btn-primary"
               disabled={Boolean(busyActions[`import:${tab.id}`])}
               onClick={() => void store.importAgentAuth(tab.id, { scope: 'popover', onCatalogRefresh: refreshCatalog })}
@@ -486,53 +497,63 @@ export function ComposerSwitcherPopover({
               {busyActions[`import:${tab.id}`]
                 ? tr('composerSwitcher.action.working', undefined, '处理中…')
                 : tr('composerSwitcher.action.importLocal', undefined, '导入本地凭据')}
-            </button>
+            </Button>
           ) : null}
           {oauthMethods.length > 0 ? (
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="xs"
+              staticScale
               className="omx-cs-btn"
               disabled={Boolean(busyActions[`oauth:${tab.id}`])}
               onClick={() => void store.startAgentOAuth(tab.id, oauthMethods[0], { scope: 'popover', onCatalogRefresh: refreshCatalog })}
             >
               {tr('composerSwitcher.action.oauthSignIn', undefined, '订阅登录')}
-            </button>
+            </Button>
           ) : null}
           {installed && loginSupported ? (
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="xs"
+              staticScale
               className="omx-cs-btn"
               disabled={Boolean(busyActions[`login:${tab.id}`])}
               onClick={() => void store.launchAgentLogin(tab.id, { scope: 'popover' })}
             >
               {tr('composerSwitcher.action.terminalLogin', undefined, '终端登录')}
-            </button>
+            </Button>
           ) : null}
           {installed && authState === 'signed-in' && defaultModel ? (
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              size="xs"
+              staticScale
               className="omx-cs-btn omx-cs-btn-primary"
               disabled={Boolean(busyActions[`connect:${tab.id}`])}
               onClick={() => void store.connectAgent(tab.id, defaultModel, { scope: 'popover', onCatalogRefresh: refreshCatalog })}
             >
               {tr('composerSwitcher.action.enableNow', undefined, '立即启用')}
-            </button>
+            </Button>
           ) : null}
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="xs"
+            staticScale
             className="omx-cs-btn"
             disabled={activeTabBusy}
             onClick={handleRefresh}
           >
             {tr('composerSwitcher.action.refresh', undefined, '刷新状态')}
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="ghost"
+            size="xs"
+            staticScale
             className="omx-cs-btn omx-cs-btn-ghost"
             onClick={() => { dismiss(false); openHostSettings() }}
           >
             {tr('composerSwitcher.action.openSettings', undefined, '打开设置')}
-          </button>
+          </Button>
         </div>
       </div>
     )
@@ -573,15 +594,17 @@ export function ComposerSwitcherPopover({
           onChange={(event) => { setQuery(event.target.value); setHighlightedIdx(0) }}
           onKeyDown={onSearchKeyDown}
         />
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="xs"
+          staticScale
           className="omx-cs-icon-btn"
           aria-label={tr('composerSwitcher.action.refresh', undefined, '刷新')}
           disabled={activeTabBusy}
           onClick={handleRefresh}
         >
           <RefreshIcon size={14} spinning={extState.status === 'loading' || Boolean(activeTab && busyActions[`models:${activeTab.id}`])} />
-        </button>
+        </Button>
       </div>
 
       <div className="omx-cs-body">
@@ -589,7 +612,7 @@ export function ComposerSwitcherPopover({
           {tabs.map((tab, idx) => {
             const active = !filtered.searching && tab.id === activeTab?.id
             return (
-              <button
+              <button // exempt-ui01: 左侧 46px 智能体图标轨 Tab 控件
                 key={tab.id}
                 type="button"
                 role="tab"
@@ -635,22 +658,26 @@ export function ComposerSwitcherPopover({
                 </div>
               ) : null}
               <div className="omx-cs-staged-actions">
-                <button
-                  type="button"
+                <Button
+                  variant="primary"
+                  size="xs"
+                  staticScale
                   className="omx-cs-btn omx-cs-btn-primary"
                   disabled={isBusyAny}
                   onClick={() => void confirmStagedSwitch()}
                 >
                   {tr('composerSwitcher.staged.confirm', undefined, '立即切换')}
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  staticScale
                   className="omx-cs-btn"
                   disabled={isBusyAny}
                   onClick={() => store.clearStaged(sessionId)}
                 >
                   {tr('composerSwitcher.staged.cancel', undefined, '取消')}
-                </button>
+                </Button>
               </div>
             </div>
           ) : null}
@@ -668,8 +695,10 @@ export function ComposerSwitcherPopover({
                     : `需要 Claude Code ${activeTab.cliUpdatePrompt.requiredVersion}+`,
                 )}
               </span>
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="xs"
+                staticScale
                 className="omx-cs-update-btn"
                 disabled={isUpdatingTab(activeTab.id)}
                 onClick={() => void store.runAgentUpdate(activeTab.id, { scope: 'popover', onCatalogRefresh: refreshCatalog })}
@@ -677,7 +706,7 @@ export function ComposerSwitcherPopover({
                 {isUpdatingTab(activeTab.id)
                   ? tr('composerSwitcher.update.updating', undefined, '更新中…')
                   : tr('composerSwitcher.update.action', undefined, '更新')}
-              </button>
+              </Button>
             </div>
           ) : null}
 
@@ -688,9 +717,9 @@ export function ComposerSwitcherPopover({
           {errorText ? (
             <div className="omx-cs-error" role="alert">
               <span className="omx-cs-error-text">{errorText}</span>
-              <button type="button" className="omx-cs-retry-btn" onClick={handleRefresh}>
+              <Button variant="secondary" size="xs" staticScale className="omx-cs-retry-btn" onClick={handleRefresh}>
                 {tr('composerSwitcher.action.retry', undefined, '重试')}
-              </button>
+              </Button>
             </div>
           ) : null}
 
@@ -715,7 +744,7 @@ export function ComposerSwitcherPopover({
                 const isSelected = dirState.current?.provider === model.provider && dirState.current?.model === model.id
                 const isHighlighted = filtered.searching && idx === highlightedIdx
                 return (
-                  <button
+                  <button // exempt-ui01: 模型列表选项行（role="option"）
                     key={`${model.provider}:${model.id}`}
                     id={filtered.searching ? `omx-cs-opt-${idx}` : undefined}
                     type="button"

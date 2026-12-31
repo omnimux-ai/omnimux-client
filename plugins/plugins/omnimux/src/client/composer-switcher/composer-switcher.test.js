@@ -40,12 +40,21 @@ async function loadBundledComponents() {
     format: 'cjs',
     platform: 'browser',
     jsx: 'automatic',
-    external: ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom', 'react-dom/client'],
+    external: ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom', 'react-dom/client', 'dsh-ui-kit'],
   })
   const mod = { exports: {} }
   const code = result.outputFiles[0].text
+  const dshStub = {
+    Button: React.forwardRef(function ButtonStub(
+      { children, variant: _variant, size: _size, shape: _shape, loading, staticScale: _staticScale, leadingIcon: _leadingIcon, trailingIcon: _trailingIcon, type = 'button', disabled, ...rest },
+      ref,
+    ) {
+      return React.createElement('button', { ref, type, disabled: Boolean(disabled || loading), ...rest }, children)
+    }),
+  }
+  const customReq = (id) => (id === 'dsh-ui-kit' ? dshStub : req(id))
   const run = new Function('require', 'module', 'exports', code)
-  run(req, mod, mod.exports)
+  run(customReq, mod, mod.exports)
   return { mod: mod.exports, cleanup: () => {} }
 }
 

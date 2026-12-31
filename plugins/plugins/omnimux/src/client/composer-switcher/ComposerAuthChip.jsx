@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { Button } from 'dsh-ui-kit'
 import { formatAgentError } from '../agent-runtime-api.js'
 import { openAuthUrl } from '../use-omnimux-auth.js'
 import { resolveAuthChipModel } from './catalog.js'
@@ -229,7 +230,7 @@ export function ComposerAuthChip({
       <div className="omx-cs-auth-header">{chip.title}</div>
       <div className="omx-cs-auth-list">
         {chip.methods.map((method) => (
-          <button
+          <button // exempt-ui01: 登录方式菜单项（role="menuitemradio"）
             key={method.id}
             type="button"
             role="menuitemradio"
@@ -285,8 +286,10 @@ export function ComposerAuthChip({
                       }
                     }}
                   />
-                  <button
-                    type="button"
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    staticScale
                     className="omx-cs-btn omx-cs-btn-primary"
                     disabled={!oauthInput.trim() || Boolean(busyActions[`oauth-submit:${chip.agentId}`])}
                     onClick={() => {
@@ -296,28 +299,32 @@ export function ComposerAuthChip({
                     }}
                   >
                     {tr('composerSwitcher.oauth.submit', undefined, '提交')}
-                  </button>
+                  </Button>
                 </div>
               ) : null}
               <div className="omx-cs-oauth-actions">
                 {oauthAttempt.notice?.url ? (
-                  <button
-                    type="button"
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    staticScale
                     className="omx-cs-btn omx-cs-btn-primary"
                     onClick={() => openAuthUrl(oauthAttempt.notice.url)}
                   >
                     {tr('composerSwitcher.oauth.openUrl', undefined, '打开授权页')}
-                  </button>
+                  </Button>
                 ) : null}
                 {oauthAttempt.cancellable !== false ? (
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    staticScale
                     className="omx-cs-btn omx-cs-btn-ghost"
                     disabled={Boolean(busyActions[`oauth-cancel:${chip.agentId}`])}
                     onClick={() => void store.cancelAgentOAuth(chip.agentId, { scope: 'authChip' })}
                   >
                     {tr('composerSwitcher.oauth.cancel', undefined, '取消授权')}
-                  </button>
+                  </Button>
                 ) : null}
               </div>
             </div>
@@ -326,7 +333,7 @@ export function ComposerAuthChip({
       ) : null}
       <div className="omx-cs-auth-divider" />
       <div className="omx-cs-auth-runtime">{chip.runtimeLabel}</div>
-      <button
+      <button // exempt-ui01: 登录方式菜单设置跳转项（role="menuitem"）
         type="button"
         role="menuitem"
         className="omx-cs-auth-settings"
@@ -340,7 +347,7 @@ export function ComposerAuthChip({
 
   return (
     <div className="omx-cs-auth-dock" data-omx-composer-auth-chip="true">
-      <button
+      <button // exempt-ui01: 输入框底部登录方式入口触发胶囊
         ref={triggerRef}
         type="button"
         className="omx-cs-auth-trigger"

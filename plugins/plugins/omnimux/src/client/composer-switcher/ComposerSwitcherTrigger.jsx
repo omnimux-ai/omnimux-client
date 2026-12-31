@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Button } from 'dsh-ui-kit'
 import { getCachedPickersChunk, loadPickersChunk } from '../lazy-pickers-loader.js'
 import { buildAgentTabs, findSelectedModel, formatEffortLabel, tabForProvider } from './catalog.js'
 import { ChevronDownIcon, SwitcherBrandIcon } from './icons.jsx'
@@ -86,7 +87,7 @@ export function ComposerSwitcherTrigger({
 
   return (
     <div className="omx-cs-root" data-omx-composer-switcher-root="true">
-      <button
+      <button // exempt-ui01: 输入框模型槽位触发胶囊（隔离旧版样式覆盖）
         ref={triggerRef}
         type="button"
         className="omx-cs-trigger"
@@ -131,8 +132,10 @@ export function ComposerSwitcherTrigger({
       {open && !PopoverComp && chunkError ? (
         <div className="omx-cs-chunk-error" role="alert">
           <span>{tr('composerSwitcher.error.loadPanel', undefined, '面板加载失败')}</span>
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="xs"
+            staticScale
             className="omx-cs-retry-btn"
             onClick={() => {
               setChunkError(false)
@@ -142,7 +145,7 @@ export function ComposerSwitcherTrigger({
             }}
           >
             {tr('composerSwitcher.action.retry', undefined, '重试')}
-          </button>
+          </Button>
         </div>
       ) : null}
     </div>
