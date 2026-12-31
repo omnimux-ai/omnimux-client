@@ -312,7 +312,7 @@ superseded_by: null
 |---|---|---|---|---|---|
 | 读取日指标与帖子。帖子按平台分页，时间窗和账号仅用于日指标 | 中枢服务 `dailyMetrics` 和 `posts` | `analytics_query_metrics` | L2 | `Implemented` | 否 |
 | 返回数据源可用性和上游载荷。传入 `includeTopPosts: false` 时只查日指标 | 同上，可省略 `posts` | `analytics_get_summary` | L2 | `Implemented` | 否 |
-| 读取本机 90 天去标识化按日自动化漏斗整型计数汇总（G5 北极星指标） | `GET /omnimux-analytics/local-funnel` | `analytics_get_local_funnel` | L1 | `Implemented` | 否 |
+| 读取本机最近 7、14 或 30 天的去标识化按日自动化漏斗整型计数汇总，默认 7 天（G5 北极星指标） | `GET /omnimux-analytics/local-funnel` | `analytics_get_local_funnel` | L1 | `Implemented` | 否 |
 
 中枢服务缺失时返回 `needs-hub`（503）。部分来源出错时保留成功数据和 `errors`，并设置 `partial: true`。请求的来源全部失败时抛出 502 错误。
 

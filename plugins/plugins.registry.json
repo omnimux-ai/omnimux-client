@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-31T10:08:14.216Z",
+  "updatedAt": "2026-12-31T12:08:28.106Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 248,
+      "totalTools": 249,
       "totalSeams": 21
     }
   },
@@ -2666,6 +2666,13 @@
             "category": "analytics",
             "isWriteOperation": false,
             "requiresAuth": true
+          },
+          {
+            "name": "analytics_get_local_funnel",
+            "summary": "读取本机去标识化的按日自动化漏斗整型计数汇总（G5 北极星指标）",
+            "category": "analytics",
+            "isWriteOperation": false,
+            "requiresAuth": false
           }
         ],
         "seamsProvided": [],
