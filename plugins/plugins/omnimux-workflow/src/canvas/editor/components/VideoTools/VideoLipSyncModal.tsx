@@ -511,14 +511,16 @@ export const VideoLipSyncModal: React.FC<VideoLipSyncModalProps> = ({
                         && typeof schema.durationRange!.max === 'number'
                         && Number.isFinite(schema.durationRange!.min)
                         && Number.isFinite(schema.durationRange!.max)
-                        && schema.durationRange!.max > schema.durationRange!.min ? (
+                        && schema.durationRange!.max > schema.durationRange!.min
+                        && ((typeof schema.durationRange!.step === 'number' && Number.isFinite(schema.durationRange!.step) && schema.durationRange!.step > 0)
+                          || schema.durationRange!.integer === true) ? (
                           <DurationControl
                             layout="inline"
                             inputId="wf-vlipsync-duration"
                             inputTestId="wf-vlipsync-duration-input"
                             min={schema.durationRange!.min}
                             max={schema.durationRange!.max}
-                            step={schema.durationRange!.step ?? (schema.durationRange!.integer ? 1 : 0.5)}
+                            step={schema.durationRange!.step ?? 1}
                             value={
                               draft.duration !== undefined && draft.duration !== '' && Number.isFinite(Number(draft.duration))
                                 ? Number(draft.duration)

@@ -326,6 +326,7 @@
 }
 
 .numberInputMuted {
+  max-width: none;
   font-weight: 500;
   color: var(--dsw-alias-label-secondary);
 }

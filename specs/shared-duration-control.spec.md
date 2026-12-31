@@ -49,3 +49,60 @@
 - 推翻条件：若 `omnimux-viewer` 打包纯净性、`omnimux-workflow/lib/canvas.js` 独立岛或 `omnimux-inspiration` 分包无法干净内联 `dsh-ui-kit/duration-control`，或真浏览器验证发现无法解决的拖拽/气泡裁切/主题对比度冲突，则停下重新评估拆分方案。
 - 最小实验：先在独立可交互 HTML 演示中用真实 `DESIGN.md` v3.0 亮暗 Token 验证 4 类典型场景的拖拽、端点气泡定位、长按步进与键盘输入，再实施 `dsh-ui-kit/duration-control` 并运行全量受影响单测与构建。
 - 原创与许可证声明：本组件及样式为本仓原创实现，未复制第三方源码或视觉资产。
+
+## 旧标准变更
+
+以下测试断言因 #1720 明确移除参考视频「自动 (Xs)」一键对齐按钮并将 7 处时长滑块与数字框统一迁移至共享 `dsh-ui-kit/duration-control` 而同步调整，未削弱视频卡槽时长角标、按秒实时积分预估或模型原生 `allowAuto`（`-1`）校验：
+
+- `plugins/packages/client-shared/test/model-contracts.test.mjs` :: `applies consistent rounding tolerance between duration badges and continuous alignment targets`
+  - 原断言：校验 `resolveReferenceDurationAlignment` 在舍入容差内的对齐目标值。
+  - 变更理由：按 #1720 移除 `resolveReferenceDurationAlignment` 函数与参考视频自动对齐功能。
+  - 新期望证据：保留 `formatCompactVideoDuration` 时长角标格式化校验，`@omnimux/client-shared` 76/76 单测通过。
+- `plugins/packages/client-shared/test/model-contracts.test.mjs` :: `resolves explicit reference duration alignment across range, discrete, combined limit, and excluded ops`
+  - 原断言：校验连续/离散/联合上限及排除操作下的参考视频时长自动对齐计算。
+  - 变更理由：按 #1720 移除 `resolveReferenceDurationAlignment` 导出与调用链。
+  - 新期望证据：`verify:model-contracts` 与 `@omnimux/client-shared` 76/76 单测通过。
+- `plugins/plugins/omnimux-inspiration/src/explore/component.test.js` :: `url to video modal renders carousel and submits video ad prompt`
+  - 原断言：通过旧类名 `.omnimux-u2v-slider` 查询链接转视频弹窗滑块。
+  - 变更理由：迁移至 `DurationControl` 并移除 `session-guide/styles.js` 中废弃的 `.omnimux-u2v-slider*` 样式与死类名。
+  - 新期望证据：改为断言 `[data-dsh-duration-control="true"] input[type="range"]`、`data-muted`、`自动` 占位文案及拖拽退出自动模式，`src/explore/component.test.js` 10/10 通过。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/flow-alignment.dom.test.js` :: `视频模式渲染参考时长角标与一键对齐按钮并同步更新按秒预估消耗`
+  - 原断言：断言 `.omx-duration-align-btn` 存在并可点击对齐参考视频时长。
+  - 变更理由：按 #1720 移除参考视频一键对齐按钮，保留时长角标与实时积分预估。
+  - 新期望证据：改为负向断言不存在 `.omx-duration-align-btn` 并验证卡槽时长角标与按秒积分同步更新，`omnimux-viewer` 单测 414/416（0 失败）通过。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/media-config-controls.e2e.test.js` :: `Step 7: 视频时长滑块刻度两端对齐（4s/15s 不得堆叠左侧）`
+  - 原断言：校验旧私有类 `.omx-duration-limits` 的两端对齐 CSS 规则。
+  - 变更理由：迁移至共享 `DurationControl`，其刻度容器样式由 `DurationControl.module.css` 的 `.limits` 统一提供。
+  - 新期望证据：改为断言 `DurationControl` 导入与 `DurationControl.module.css` `.limits` 的 `justify-content: space-between` 规则，且真实构建产物浏览器 QA 验证无溢出，`media-config-controls.e2e.test.js` 与 `video-ref-duration-cost.e2e.test.js` 10/10 通过。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/video-ref-duration-cost.e2e.test.js` :: `aligns 14.02s within rounding tolerance, keeps align button non-stretching, and enforces URL-keyed fallback parity`
+  - 原断言：验证参考对齐按钮对 `14.02s` 的容差对齐及按钮不拉伸样式。
+  - 变更理由：按 #1720 移除参考视频对齐按钮与相关样式。
+  - 新期望证据：负向断言无 `.omx-duration-align-btn` / `[data-testid="omx-duration-align-btn"]`，并验证角标显示与手动调整后实时积分更新，10/10 E2E 通过。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/video-ref-duration-cost.e2e.test.js` :: `disables alignment when combined duration ceiling is exceeded and preserves active hover specificity in CSS`
+  - 原断言：验证联合时长上限超出时对齐按钮禁用态与 hover 特异性。
+  - 变更理由：按 #1720 移除参考视频对齐按钮与对应 CSS。
+  - 新期望证据：保留联合时长契约校验与手动 `DurationControl` 拖拽/步进边界钳制，`video-ref-duration-cost.e2e.test.js` 与 `dsh-ui-kit` 178/178 单测通过。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/video-ref-duration-cost.e2e.test.js` :: `displays durations without placeholders, aligns explicitly on click, scales cost across duration/resolution/auto, and respects combined limit`
+  - 原断言：验证点击对齐按钮更新时长。
+  - 变更理由：按 #1720 恢复手动调整，不再提供点击对齐按钮。
+  - 新期望证据：保留无占位时长角标、手动调整跨时长/分辨率/原生自动模式的实时积分预估断言，10/10 E2E 通过。
+- `plugins/plugins/omnimux-viewer/src/media-viewer/video-ref-duration-cost.e2e.test.js` :: `video reference duration badge, alignment, and live cost e2e`
+  - 原断言：suite 名称与用例聚焦对齐按钮交互。
+  - 变更理由：按 #1720 移除参考视频对齐按钮，仅保留角标、手动 `DurationControl` 与实时预估。
+  - 新期望证据：更新后的视频参考时长角标与实时费用端到端套件 10/10 通过。
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/videoParams/VideoParamPopover.document.test.mjs` :: `reference duration alignment button clicks target duration, reflects active/disabled states, and renders live cost footer`
+  - 原断言：断言 `wf-video-duration-align-btn` 点击与禁用/激活态。
+  - 变更理由：按 #1720 移除画布视频参数面板中的参考时长对齐按钮。
+  - 新期望证据：负向断言 `wf-video-duration-align-btn` 不存在，并验证 `CustomSlider`（封装 `DurationControl`）渲染限值与底部实时费用行，测试通过。
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/videoParams/VideoParamPopover.test.mjs` :: `VideoParamPopover 支持参考视频时长一键对齐按钮与底部预估消耗行且不带裸色`
+  - 原断言：断言 `VideoParamPopover.tsx` 包含 `wf-video-duration-align-btn` 与 `referenceDurationAlignment`。
+  - 变更理由：按 #1720 移除参考视频一键对齐按钮与对应 prop。
+  - 新期望证据：改为负向断言不含 `wf-video-duration-align-btn` 与 `referenceDurationAlignment`，保留底部预估消耗行与零裸色断言，测试通过。
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/videoParams/VideoParamPopover.unset.test.mjs` :: `explicit duration still drives the range control`
+  - 原断言：断言弹窗中另行渲染静态文本节点 `8s`。
+  - 变更理由：迁移至 `CustomSlider` / `DurationControl` 后，当前时长与单位 `s` 已内建于步进器输入框中，不再重复渲染静态 `8s` 标题文本。
+  - 新期望证据：改为断言 `CustomSlider` 的 `value === 8` 且 `unit === 's'`，同时遍历 `label`/`headerExtra`/`subHeader` 校验 `CfgSegment`，`VideoParamPopover.unset.test.mjs` 7/7 通过。
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/videoParams/VideoParamPopover.unset.test.mjs` :: `unset range duration is not selected and offers an explicit minimum confirmation`
+  - 原断言：断言弹窗中另行渲染静态文本节点 `4s`。
+  - 变更理由：迁移至 `CustomSlider` / `DurationControl` 后，最小值与单位 `s` 由 `CustomSlider` 统一渲染，不再重复输出静态 `4s` 节点。
+  - 新期望证据：改为断言 `CustomSlider` 的 `value === 4`、`unit === 's'`、`min === 4`、`max === 12` 及 `onChange` 联动，`VideoParamPopover.unset.test.mjs` 7/7 通过。

@@ -66,9 +66,10 @@ export function durationPercent(value: number, min: number, max: number): number
 }
 
 /** Format a numeric duration value without trailing floating-point artifacts. */
-export function formatDurationNumber(value: number, step = 1): string {
+export function formatDurationNumber(value: number, step = 1, min = 0): string {
   if (!Number.isFinite(value)) return "";
-  const precision = getStepPrecision(step);
+  const safeMin = Number.isFinite(min) ? min : 0;
+  const precision = Math.max(getStepPrecision(step), getStepPrecision(safeMin));
   const rounded = roundToPrecision(value, precision);
   return precision > 0 && !Number.isInteger(rounded) ? rounded.toFixed(precision) : String(rounded);
 }

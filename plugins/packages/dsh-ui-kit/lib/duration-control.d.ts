@@ -65,7 +65,7 @@ declare function stepDurationValue(current: number, deltaSteps: number, min: num
 /** Project `value` onto `[0, 1]` relative to `[min, max]`. Returns `0` when `min >= max`. */
 declare function durationPercent(value: number, min: number, max: number): number;
 /** Format a numeric duration value without trailing floating-point artifacts. */
-declare function formatDurationNumber(value: number, step?: number): string;
+declare function formatDurationNumber(value: number, step?: number, min?: number): string;
 /** Parse a raw decimal input string into a finite number, or `null` when empty/invalid. */
 declare function parseDurationInput(raw: string): number | null;
 export { DurationControl, type DurationControlLayout, type DurationControlProps, clampAndSnapDuration, durationPercent, formatDurationNumber, getStepPrecision, parseDurationInput, roundToPrecision, stepDurationValue };

@@ -273,7 +273,6 @@ ${targetAudience.trim() ? `目标受众：${targetAudience.trim()}\n` : ''}${key
               value={isAutoDuration ? 15 : duration}
               muted={isAutoDuration}
               mutedDisplayText={isAutoDuration ? t('guide.url-to-video.duration.auto') : undefined}
-              sliderClassName="omnimux-u2v-slider"
               unit="s"
               showLimits
               ariaLabel={t('guide.url-to-video.duration.label')}

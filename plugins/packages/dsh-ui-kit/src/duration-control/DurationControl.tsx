@@ -103,10 +103,12 @@ export function DurationControl({
   style,
 }: DurationControlProps) {
   const safeStep = Number.isFinite(step) && step > 0 ? step : 1;
-  const safeValue = Number.isFinite(value) ? value : min;
-  const clampedValue = clampAndSnapDuration(safeValue, min, max, safeStep);
-  const pct = durationPercent(clampedValue, min, max);
-  const formattedValue = formatDurationNumber(clampedValue, safeStep);
+  const safeMin = Number.isFinite(min) ? min : 0;
+  const safeMax = Number.isFinite(max) ? Math.max(safeMin, max) : safeMin;
+  const safeValue = Number.isFinite(value) ? value : safeMin;
+  const clampedValue = clampAndSnapDuration(safeValue, safeMin, safeMax, safeStep);
+  const pct = durationPercent(clampedValue, safeMin, safeMax);
+  const formattedValue = formatDurationNumber(clampedValue, safeStep, safeMin);
   const effectiveAriaLabel = ariaLabel ?? (typeof label === "string" ? label : "时长");
 
   const [dragging, setDragging] = useState(false);
@@ -118,13 +120,18 @@ export function DurationControl({
   latestValueRef.current = clampedValue;
 
   const draftRef = useRef(formattedValue);
+  const draftDirtyRef = useRef(false);
   const cancelCommitRef = useRef(false);
 
   const holdDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdIntervalTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const holdDirRef = useRef<-1 | 1 | null>(null);
+  const holdWindowCleanupRef = useRef<(() => void) | null>(null);
+  const clearPointerStepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const focusRafRef = useRef<number | null>(null);
   const pointerSteppedRef = useRef(false);
 
-  const stopHold = useCallback(() => {
+  const clearHoldTimers = useCallback(() => {
     if (holdDelayTimerRef.current !== null) {
       clearTimeout(holdDelayTimerRef.current);
       holdDelayTimerRef.current = null;
@@ -135,11 +142,39 @@ export function DurationControl({
     }
   }, []);
 
-  useEffect(() => stopHold, [stopHold]);
+  const stopHold = useCallback(() => {
+    clearHoldTimers();
+    if (holdWindowCleanupRef.current !== null) {
+      holdWindowCleanupRef.current();
+      holdWindowCleanupRef.current = null;
+    }
+    holdDirRef.current = null;
+  }, [clearHoldTimers]);
+
+  const cancelFocusRaf = useCallback(() => {
+    if (focusRafRef.current !== null) {
+      if (typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(focusRafRef.current);
+      }
+      focusRafRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopHold();
+      cancelFocusRaf();
+      if (clearPointerStepTimerRef.current !== null) {
+        clearTimeout(clearPointerStepTimerRef.current);
+        clearPointerStepTimerRef.current = null;
+      }
+    };
+  }, [cancelFocusRaf, stopHold]);
 
   useEffect(() => {
     if (!inputFocused) {
       draftRef.current = formattedValue;
+      draftDirtyRef.current = false;
       setDraft(formattedValue);
     }
   }, [formattedValue, inputFocused]);
@@ -158,20 +193,51 @@ export function DurationControl({
   const emitStep = useCallback(
     (deltaSteps: number) => {
       if (disabled) return;
-      const next = stepDurationValue(latestValueRef.current, deltaSteps, min, max, safeStep);
+      const next = stepDurationValue(latestValueRef.current, deltaSteps, safeMin, safeMax, safeStep);
       latestValueRef.current = next;
       onChange(next);
     },
-    [disabled, max, min, onChange, safeStep],
+    [disabled, onChange, safeMax, safeMin, safeStep],
   );
+
+  const minusDisabled = disabled || (!muted && clampedValue <= safeMin);
+  const plusDisabled = disabled || (!muted && clampedValue >= safeMax);
+
+  useEffect(() => {
+    if (disabled || (holdDirRef.current === -1 && minusDisabled) || (holdDirRef.current === 1 && plusDisabled)) {
+      stopHold();
+      pointerSteppedRef.current = false;
+    }
+  }, [disabled, minusDisabled, plusDisabled, stopHold]);
 
   const startHold = useCallback(
     (dir: -1 | 1) => (event: ReactPointerEvent<HTMLButtonElement>) => {
       event.stopPropagation();
       if (disabled || event.button !== 0) return;
+      if (clearPointerStepTimerRef.current !== null) {
+        clearTimeout(clearPointerStepTimerRef.current);
+        clearPointerStepTimerRef.current = null;
+      }
       pointerSteppedRef.current = true;
       emitStep(dir);
       stopHold();
+      holdDirRef.current = dir;
+      const handleWindowEnd = () => {
+        stopHold();
+        if (clearPointerStepTimerRef.current !== null) {
+          clearTimeout(clearPointerStepTimerRef.current);
+        }
+        clearPointerStepTimerRef.current = setTimeout(() => {
+          pointerSteppedRef.current = false;
+          clearPointerStepTimerRef.current = null;
+        }, 0);
+      };
+      window.addEventListener("pointerup", handleWindowEnd);
+      window.addEventListener("pointercancel", handleWindowEnd);
+      holdWindowCleanupRef.current = () => {
+        window.removeEventListener("pointerup", handleWindowEnd);
+        window.removeEventListener("pointercancel", handleWindowEnd);
+      };
       holdDelayTimerRef.current = setTimeout(() => {
         holdIntervalTimerRef.current = setInterval(() => {
           emitStep(dir);
@@ -185,6 +251,10 @@ export function DurationControl({
     (dir: -1 | 1) => () => {
       if (pointerSteppedRef.current) {
         pointerSteppedRef.current = false;
+        if (clearPointerStepTimerRef.current !== null) {
+          clearTimeout(clearPointerStepTimerRef.current);
+          clearPointerStepTimerRef.current = null;
+        }
         return;
       }
       emitStep(dir);
@@ -195,7 +265,7 @@ export function DurationControl({
   const handleRangePointerDown = useCallback(
     (event: ReactPointerEvent<HTMLInputElement>) => {
       event.stopPropagation();
-      if (disabled) return;
+      if (disabled || event.button !== 0) return;
       setDragging(true);
     },
     [disabled],
@@ -204,11 +274,11 @@ export function DurationControl({
   const handleRangeChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
       if (disabled) return;
-      const next = clampAndSnapDuration(Number(event.target.value), min, max, safeStep);
+      const next = clampAndSnapDuration(Number(event.target.value), safeMin, safeMax, safeStep);
       latestValueRef.current = next;
       onChange(next);
     },
-    [disabled, max, min, onChange, safeStep],
+    [disabled, onChange, safeMax, safeMin, safeStep],
   );
 
   const handleRangeKeyDown = useCallback(
@@ -242,43 +312,50 @@ export function DurationControl({
     (event: FocusEvent<HTMLInputElement>) => {
       if (disabled) return;
       cancelCommitRef.current = false;
+      draftDirtyRef.current = false;
       setInputFocused(true);
       draftRef.current = formattedValue;
       setDraft(formattedValue);
       const target = event.currentTarget;
-      requestAnimationFrame(() => {
+      cancelFocusRaf();
+      focusRafRef.current = requestAnimationFrame(() => {
+        focusRafRef.current = null;
         target.select();
       });
     },
-    [disabled, formattedValue],
+    [cancelFocusRaf, disabled, formattedValue],
   );
 
   const handleInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
       cancelCommitRef.current = false;
+      draftDirtyRef.current = true;
       const nextRaw = event.target.value;
       draftRef.current = nextRaw;
       setDraft(nextRaw);
       const parsed = parseDurationInput(nextRaw);
-      if (parsed !== null && parsed >= min && parsed <= max) {
-        const snapped = clampAndSnapDuration(parsed, min, max, safeStep);
+      if (parsed !== null && parsed >= safeMin && parsed <= safeMax) {
+        const snapped = clampAndSnapDuration(parsed, safeMin, safeMax, safeStep);
         latestValueRef.current = snapped;
         onChange(snapped);
       }
     },
-    [max, min, onChange, safeStep],
+    [onChange, safeMax, safeMin, safeStep],
   );
 
   const commitDraft = useCallback(() => {
-    if (cancelCommitRef.current) {
+    cancelFocusRaf();
+    if (cancelCommitRef.current || !draftDirtyRef.current) {
       cancelCommitRef.current = false;
+      draftDirtyRef.current = false;
       setInputFocused(false);
       return;
     }
+    draftDirtyRef.current = false;
     const parsed = parseDurationInput(draftRef.current);
     if (parsed !== null) {
-      const snapped = clampAndSnapDuration(parsed, min, max, safeStep);
-      const nextStr = formatDurationNumber(snapped, safeStep);
+      const snapped = clampAndSnapDuration(parsed, safeMin, safeMax, safeStep);
+      const nextStr = formatDurationNumber(snapped, safeStep, safeMin);
       latestValueRef.current = snapped;
       draftRef.current = nextStr;
       setDraft(nextStr);
@@ -288,7 +365,7 @@ export function DurationControl({
       setDraft(formattedValue);
     }
     setInputFocused(false);
-  }, [formattedValue, max, min, onChange, safeStep]);
+  }, [cancelFocusRaf, formattedValue, onChange, safeMax, safeMin, safeStep]);
 
   const handleInputKeyDown = useCallback(
     (event: KeyboardEvent<HTMLInputElement>) => {
@@ -300,7 +377,9 @@ export function DurationControl({
         event.currentTarget.blur();
       } else if (event.key === "Escape") {
         event.preventDefault();
+        cancelFocusRaf();
         cancelCommitRef.current = true;
+        draftDirtyRef.current = false;
         draftRef.current = formattedValue;
         setDraft(formattedValue);
         setInputFocused(false);
@@ -308,18 +387,18 @@ export function DurationControl({
       } else if (event.key === "ArrowUp") {
         event.preventDefault();
         emitStep(event.shiftKey ? 5 : 1);
-        const nextStr = formatDurationNumber(latestValueRef.current, safeStep);
+        const nextStr = formatDurationNumber(latestValueRef.current, safeStep, safeMin);
         draftRef.current = nextStr;
         setDraft(nextStr);
       } else if (event.key === "ArrowDown") {
         event.preventDefault();
         emitStep(event.shiftKey ? -5 : -1);
-        const nextStr = formatDurationNumber(latestValueRef.current, safeStep);
+        const nextStr = formatDurationNumber(latestValueRef.current, safeStep, safeMin);
         draftRef.current = nextStr;
         setDraft(nextStr);
       }
     },
-    [commitDraft, emitStep, formattedValue, safeStep],
+    [cancelFocusRaf, commitDraft, emitStep, formattedValue, safeMin, safeStep],
   );
 
   const showMutedPlaceholder = muted && !inputFocused && Boolean(mutedDisplayText);
@@ -327,9 +406,6 @@ export function DurationControl({
   const inputWidthCh = showMutedPlaceholder
     ? Math.max(3, displayedText.length * 1.9)
     : Math.max(1.2, displayedText.length * 1.05);
-
-  const minusDisabled = disabled || (!muted && clampedValue <= min);
-  const plusDisabled = disabled || (!muted && clampedValue >= max);
 
   const rootStyle: CSSProperties = {
     ...style,
@@ -350,9 +426,9 @@ export function DurationControl({
         aria-label={`减少${effectiveAriaLabel}`}
         disabled={minusDisabled}
         onPointerDown={startHold(-1)}
-        onPointerUp={stopHold}
-        onPointerLeave={stopHold}
-        onPointerCancel={stopHold}
+        onPointerUp={clearHoldTimers}
+        onPointerLeave={clearHoldTimers}
+        onPointerCancel={clearHoldTimers}
         onBlur={stopHold}
         onClick={handleStepClick(-1)}
       >
@@ -393,9 +469,9 @@ export function DurationControl({
         aria-label={`增加${effectiveAriaLabel}`}
         disabled={plusDisabled}
         onPointerDown={startHold(1)}
-        onPointerUp={stopHold}
-        onPointerLeave={stopHold}
-        onPointerCancel={stopHold}
+        onPointerUp={clearHoldTimers}
+        onPointerLeave={clearHoldTimers}
+        onPointerCancel={clearHoldTimers}
         onBlur={stopHold}
         onClick={handleStepClick(1)}
       >
@@ -419,8 +495,8 @@ export function DurationControl({
         <div className={cssClass(css.thumb, "thumb")} aria-hidden="true" />
         <input
           type="range"
-          min={min}
-          max={max}
+          min={safeMin}
+          max={safeMax}
           step={safeStep}
           value={clampedValue}
           disabled={disabled}
@@ -436,11 +512,11 @@ export function DurationControl({
       {showLimits ? (
         <div className={cssClass(css.limits, "limits")} aria-hidden="true">
           <span>
-            {formatDurationNumber(min, safeStep)}
+            {formatDurationNumber(safeMin, safeStep, safeMin)}
             {unit}
           </span>
           <span>
-            {formatDurationNumber(max, safeStep)}
+            {formatDurationNumber(safeMax, safeStep, safeMin)}
             {unit}
           </span>
         </div>

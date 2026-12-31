@@ -2185,8 +2185,7 @@ export function AppTab(props) {
                         const min = durSpec?.range?.min ?? prop.minimum
                         const max = durSpec?.range?.max ?? prop.maximum
                         const step = durSpec?.range?.step ?? (prop.type === 'integer' ? 1 : 'any')
-                        if (isDur && typeof min === 'number' && typeof max === 'number' && Number.isFinite(min) && Number.isFinite(max) && max > min) {
-                          const numericStep = typeof step === 'number' && Number.isFinite(step) && step > 0 ? step : 1
+                        if (isDur && typeof min === 'number' && typeof max === 'number' && Number.isFinite(min) && Number.isFinite(max) && max > min && typeof step === 'number' && Number.isFinite(step) && step > 0) {
                           const numericVal = typeof val === 'number' && Number.isFinite(val)
                             ? val
                             : (val !== '' && val !== undefined && val !== null && Number.isFinite(Number(val)) ? Number(val) : min)
@@ -2196,7 +2195,7 @@ export function AppTab(props) {
                               value={numericVal}
                               min={min}
                               max={max}
-                              step={numericStep}
+                              step={step}
                               unit="s"
                               showLimits
                               invalid={Boolean(error)}
