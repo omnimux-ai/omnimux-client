@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   buildFacetCounts,
+  getBilingualFallbackQuery,
   normalizeSearchText,
   rankCatalogItems,
   scoreCatalogItem,
@@ -161,4 +162,84 @@ test('buildFacetCounts deduplicates per item and sorts by count desc then id asc
     { id: 'a', count: 1 },
     { id: 'c', count: 1 },
   ])
+})
+
+test('narrow Chinese e-commerce synonyms match English items and enforce 4+ char ASCII word boundaries', () => {
+  const catalog = [
+    { id: 'skincare', title: 'Daily Skincare Serum Routine' },
+    { id: 'sneakers', title: 'Pro Running Sneakers Promo' },
+    { id: 'candle', title: 'Scented Soy Candles Lifestyle' },
+    { id: 'interior', title: 'Minimalist Living Room Interior' },
+    { id: 'macro', title: 'Tabletop Still Life Macro Shot' },
+    { id: 'poster', title: 'Flash Sale Promotional Poster' },
+    { id: 'earbuds', title: 'Wireless Earbuds Unboxing' },
+    { id: 'kitchen', title: 'Modern Kitchen Appliance Demo' },
+    { id: 'cat-food', title: 'Healthy Cat Food UGC Review' },
+    { id: 'beverage', title: 'Iced Fruit Beverage Commercial' },
+    { id: 'coat', title: 'Autumn Trench Coat Lookbook' },
+    { id: 'noise-wearing', title: 'Wearing During Spring Sale' },
+    { id: 'noise-wheel', title: 'Spinning Prize Wheel' },
+    { id: 'noise-fluorescent', title: 'Fluorescent Iridescent Glow' },
+    { id: 'noise-floral', title: 'Floral Coral Bouquet' },
+    { id: 'noise-watch', title: 'Home Watch Party Product Placement' },
+    { id: 'real-ring', title: 'Minimal Gold Ring Close-up' },
+    { id: 'real-heel', title: 'High Heel Editorial Walk' },
+    { id: 'real-oral', title: 'Oral Care Toothbrush Ad' },
+    { id: 'real-watch', title: 'Luxury Wristwatch Showcase' },
+  ]
+  const searchIds = (q) => rankCatalogItems(catalog, q, { getFields: (it) => [{ text: it.title, weight: 6 }] }).map((r) => r.item.id)
+
+  for (const [query, expectedId] of [
+    ['玻尿酸', 'skincare'],
+    ['跑鞋', 'sneakers'],
+    ['蜡烛', 'candle'],
+    ['香薰蜡烛', 'candle'],
+    ['茶室', 'interior'],
+    ['静物', 'macro'],
+    ['大促主图海报', 'poster'],
+    ['降噪蓝牙耳机', 'earbuds'],
+    ['榨汁杯', 'kitchen'],
+    ['猫粮', 'cat-food'],
+    ['气泡果茶', 'beverage'],
+    ['风衣', 'coat'],
+  ]) {
+    assert.ok(searchIds(query).includes(expectedId), `expected ${query} to match ${expectedId}, got ${JSON.stringify(searchIds(query))}`)
+  }
+
+  // 4+ char ASCII synonym expansions allow simple plurals while blocking substring false positives
+  const ringHits = searchIds('戒指')
+  assert.ok(ringHits.includes('real-ring'))
+  assert.equal(ringHits.includes('noise-wearing'), false)
+
+  const heelHits = searchIds('高跟鞋')
+  assert.ok(heelHits.includes('real-heel'))
+  assert.equal(heelHits.includes('noise-wheel'), false)
+
+  const scentHits = searchIds('香薰')
+  assert.ok(scentHits.includes('candle'))
+  assert.equal(scentHits.includes('noise-fluorescent'), false)
+
+  const oralHits = searchIds('口腔')
+  assert.ok(oralHits.includes('real-oral'))
+  assert.equal(oralHits.includes('noise-floral'), false)
+
+  const watchHits = searchIds('手表')
+  assert.ok(watchHits.includes('real-watch'))
+  assert.equal(watchHits.includes('noise-watch'), false)
+
+  // '海报' stays intact in multi-term poster/promo queries
+  assert.ok(tokenizeBilingualQuery('跑鞋大促主图海报').primaryTerms.includes('海报'))
+})
+
+test('getBilingualFallbackQuery returns canonical English peer only for CJK-only queries', () => {
+  assert.equal(getBilingualFallbackQuery('玻尿酸'), 'skincare')
+  assert.equal(getBilingualFallbackQuery('跑鞋'), 'sneaker')
+  assert.equal(getBilingualFallbackQuery('蜡烛'), 'candle')
+  assert.equal(getBilingualFallbackQuery('茶室'), 'interior')
+  assert.equal(getBilingualFallbackQuery('静物'), 'macro')
+  assert.equal(getBilingualFallbackQuery('15s玻尿酸'), 'skincare')
+  assert.equal(getBilingualFallbackQuery('skincare serum'), '')
+  assert.equal(getBilingualFallbackQuery('玻尿酸 skincare'), '')
+  assert.equal(getBilingualFallbackQuery('!!!'), '')
+  assert.equal(getBilingualFallbackQuery(''), '')
 })

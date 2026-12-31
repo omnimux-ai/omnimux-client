@@ -101,6 +101,7 @@ export {
 export {
   BILINGUAL_SYNONYM_GROUPS,
   buildFacetCounts,
+  getBilingualFallbackQuery,
   normalizeSearchText,
   rankCatalogItems,
   scoreCatalogItem,

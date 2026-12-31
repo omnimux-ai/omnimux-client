@@ -258,4 +258,62 @@ describe('inspiration tools registration', () => {
       rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it('inspiration_search retries cloud once with bilingual English fallback on zero hits and skips on hit or abort', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'insp-tools-fallback-'))
+    const prevHome = process.env.DSH_HOME
+    process.env.DSH_HOME = tmp
+    try {
+      const seenQueries = []
+      let mode = 'fallback'
+      const provided = new Map()
+      apply({
+        tools: { register: () => {} },
+        provide: (name, api) => { provided.set(name, api) },
+        get: (name) => {
+          if (name === 'inspirationCatalog') {
+            return {
+              listItems: async (params) => {
+                seenQueries.push(params.q)
+                if (mode === 'hit') {
+                  return { total: 1, items: [{ id: 1, title: 'Direct Hit', type: 'video', source_platform: 'tiktok' }] }
+                }
+                if (params.q === '玻尿酸') return { total: 0, items: [] }
+                if (params.q === 'skincare') {
+                  return { total: 2, items: [{ id: 2, title: 'Skincare Fallback Hit', type: 'video', source_platform: 'tiktok' }] }
+                }
+                return { total: 0, items: [] }
+              },
+            }
+          }
+          return undefined
+        },
+      })
+
+      const inspLib = provided.get('inspirationLibrary')
+      const fallbackRes = await inspLib.searchInspirations({ query: '玻尿酸', include_cloud: true }, { timeoutMs: 2000 })
+      assert.deepEqual(seenQueries, ['玻尿酸', 'skincare'])
+      assert.equal(fallbackRes.cloud_status, 'ok')
+      assert.equal(fallbackRes.cloud_items.length, 1)
+      assert.equal(fallbackRes.cloud_items[0].title, 'Skincare Fallback Hit')
+
+      seenQueries.length = 0
+      mode = 'hit'
+      const hitRes = await inspLib.searchInspirations({ query: '玻尿酸', include_cloud: true }, { timeoutMs: 2000 })
+      assert.deepEqual(seenQueries, ['玻尿酸'])
+      assert.equal(hitRes.cloud_items.length, 1)
+
+      seenQueries.length = 0
+      mode = 'fallback'
+      const ac = new AbortController()
+      ac.abort()
+      const abortRes = await inspLib.searchInspirations({ query: '玻尿酸', include_cloud: true }, { signal: ac.signal, timeoutMs: 2000 })
+      assert.deepEqual(seenQueries, [])
+      assert.equal(abortRes.cloud_status, 'aborted')
+    } finally {
+      if (prevHome === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = prevHome
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

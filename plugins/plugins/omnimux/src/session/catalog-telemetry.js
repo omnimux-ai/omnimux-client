@@ -70,8 +70,18 @@ function parseEnvelopeMeta(result, logger = null) {
         hitCount = parsed.total_hits
       } else if (typeof parsed.total === 'number' && Number.isFinite(parsed.total)) {
         hitCount = parsed.total
-      } else if (Array.isArray(parsed.items)) {
-        hitCount = parsed.items.length
+      } else {
+        const localCount = Array.isArray(parsed.items)
+          ? parsed.items.length
+          : (Array.isArray(parsed.assets) ? parsed.assets.length : null)
+        const cloudCount = typeof parsed.cloud_total === 'number' && Number.isFinite(parsed.cloud_total)
+          ? parsed.cloud_total
+          : (Array.isArray(parsed.cloud_items)
+              ? parsed.cloud_items.length
+              : (Array.isArray(parsed.cloud_assets) ? parsed.cloud_assets.length : null))
+        if (localCount !== null || cloudCount !== null) {
+          hitCount = (localCount ?? 0) + (cloudCount ?? 0)
+        }
       }
       return {
         ok: typeof parsed.ok === 'boolean' ? parsed.ok : !(result?.isError || Boolean(parsed.error)),

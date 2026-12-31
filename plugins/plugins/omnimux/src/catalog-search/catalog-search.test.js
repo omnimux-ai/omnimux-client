@@ -423,3 +423,86 @@ test('searchUnifiedCatalog exposes sanitized visual previews that resolve cleanl
     coordinator.disposeAll()
   }
 })
+
+test('real bundled catalog recall for narrow Chinese e-commerce terms and false-positive boundary guards', async () => {
+  const emptyCtx = { get: () => undefined }
+  for (const term of ['玻尿酸', '跑鞋', '蜡烛', '香薰蜡烛', '茶室', '静物', '大促海报', '降噪耳机', '榨汁杯']) {
+    const res = await searchUnifiedCatalog(emptyCtx, { query: term, scopes: ['templates', 'presets'], limit: 10 })
+    assert.equal(res.ok, true, `${term} should succeed`)
+    assert.ok(res.total_hits > 0, `expected ${term} to match bundled templates or presets, got 0`)
+  }
+
+  // Negative boundary guard against real bundled catalog items
+  const ringRes = await searchUnifiedCatalog(emptyCtx, { query: '戒指', scopes: ['templates'], limit: 15 })
+  assert.equal(ringRes.ok, true)
+  for (const item of ringRes.buckets.templates.items) {
+    assert.equal(/\b(wearing|during|spring)\b/i.test(item.titleEn || '') && !/\b(ring|jewelry|jewellery|necklace|bracelet|earring|bag|sunglasses|glasses|eyewear|accessory|accessories)\b/i.test(`${item.titleEn || ''} ${item.promptSummary || ''}`), false, `unexpected ring hit: ${item.id} ${item.titleEn}`)
+  }
+
+  const heelRes = await searchUnifiedCatalog(emptyCtx, { query: '高跟鞋', scopes: ['templates'], limit: 15 })
+  assert.equal(heelRes.ok, true)
+  for (const item of heelRes.buckets.templates.items) {
+    assert.equal(/\bwheel\b/i.test(item.titleEn || '') && !/\b(heel|shoe|sneaker|footwear|running|boot|sandal|loafer)\b/i.test(`${item.titleEn || ''} ${item.promptSummary || ''}`), false, `unexpected heel hit: ${item.id} ${item.titleEn}`)
+  }
+
+  // queryInspirationCatalogFallback retries once with canonical English peer on zero hits
+  const fallbackQueries = []
+  const fallbackCtx = {
+    get(name) {
+      if (name === 'inspirationCatalog') {
+        return {
+          listItems: async (params) => {
+            fallbackQueries.push(params.q)
+            if (params.q === '玻尿酸') return { total: 0, items: [] }
+            if (params.q === 'skincare') return { total: 2, items: [{ id: 'c1', title: 'Skincare Serum Viral' }] }
+            return { total: 0, items: [] }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+  const fbRes = await searchUnifiedCatalog(fallbackCtx, { query: '玻尿酸', scopes: ['inspirations'] }, { timeoutMs: 2000 })
+  assert.deepEqual(fallbackQueries, ['玻尿酸', 'skincare'])
+  assert.equal(fbRes.buckets.inspirations.items.length, 1)
+  assert.equal(fbRes.buckets.inspirations.total, 2)
+
+  // No retry when primary query already returns items
+  const directQueries = []
+  const directCtx = {
+    get(name) {
+      if (name === 'inspirationCatalog') {
+        return {
+          listItems: async (params) => {
+            directQueries.push(params.q)
+            return { total: 1, items: [{ id: 'c2', title: 'Hit on first try' }] }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+  await searchUnifiedCatalog(directCtx, { query: '玻尿酸', scopes: ['inspirations'] }, { timeoutMs: 2000 })
+  assert.deepEqual(directQueries, ['玻尿酸'])
+
+  // No retry when signal is pre-aborted
+  const abortedQueries = []
+  const ac = new AbortController()
+  ac.abort()
+  const abortedCtx = {
+    get(name) {
+      if (name === 'inspirationCatalog') {
+        return {
+          listItems: async (params) => {
+            abortedQueries.push(params.q)
+            return { total: 0, items: [] }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+  const abortedOut = await searchUnifiedCatalog(abortedCtx, { query: '玻尿酸', scopes: ['inspirations'] }, { signal: ac.signal, timeoutMs: 2000 })
+  assert.deepEqual(abortedQueries, [])
+  assert.equal(abortedOut.buckets.inspirations.cloud_status, 'aborted')
+})

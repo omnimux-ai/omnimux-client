@@ -145,3 +145,42 @@ test('mountCatalogTelemetry subscribes to tools/result and cleans up on session/
   tel.dispose()
   assert.equal(handlers.size, 0)
 })
+
+test('catalog telemetry counts cloud hits for inspiration_search and assets_search envelopes', () => {
+  const events = []
+  const tel = createCatalogTelemetry({ emit: (name, payload) => events.push({ name, payload }) })
+
+  // inspiration_search: 0 local + 12 cloud => hitCount 12, zeroHit false
+  const inspCloud = tel.recordToolResult('sess-cloud-1', 'inspiration_search', {
+    content: [{ type: 'text', text: JSON.stringify({ count: 0, items: [], cloud_items: [{ id: '1' }], cloud_total: 12 }) }],
+  })
+  assert.equal(inspCloud?.hitCount, 12)
+  assert.equal(inspCloud?.zeroHit, false)
+
+  // inspiration_search: 0 local + 0 cloud => hitCount 0, zeroHit true
+  const inspZero = tel.recordToolResult('sess-cloud-1', 'inspiration_search', {
+    content: [{ type: 'text', text: JSON.stringify({ count: 0, items: [], cloud_items: [], cloud_total: 0 }) }],
+  })
+  assert.equal(inspZero?.hitCount, 0)
+  assert.equal(inspZero?.zeroHit, true)
+
+  // assets_search: 0 local + 20 cloud => hitCount 20, zeroHit false
+  const assetCloud = tel.recordToolResult('sess-cloud-1', 'assets_search', {
+    content: [{ type: 'text', text: JSON.stringify({ assets: [], cloud_assets: [{ id: 'a1' }], cloud_total: 20 }) }],
+  })
+  assert.equal(assetCloud?.hitCount, 20)
+  assert.equal(assetCloud?.zeroHit, false)
+
+  // assets_search: 0 local + cloud_assets array without cloud_total => hitCount 2, zeroHit false
+  const assetArr = tel.recordToolResult('sess-cloud-1', 'assets_search', {
+    content: [{ type: 'text', text: JSON.stringify({ assets: [], cloud_assets: [{ id: 'a1' }, { id: 'a2' }] }) }],
+  })
+  assert.equal(assetArr?.hitCount, 2)
+  assert.equal(assetArr?.zeroHit, false)
+
+  const snap = tel.getSessionStats('sess-cloud-1')
+  assert.equal(snap.searchCalls, 4)
+  assert.equal(snap.zeroHitCalls, 1)
+  assert.equal(snap.zeroHitRate, 0.25)
+  assert.equal(events.length, 4)
+})

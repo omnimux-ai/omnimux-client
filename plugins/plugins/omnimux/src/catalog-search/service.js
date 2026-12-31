@@ -11,7 +11,7 @@
  * agents avoid an extra domain-activation round trip before adapting a match.
  */
 
-import { sanitizeLosslessJson } from '../../lib/host-kit.js'
+import { getBilingualFallbackQuery, sanitizeLosslessJson } from '../../lib/host-kit.js'
 import { sanitizePreviewUrl } from '../tools/creative-brief.js'
 
 export const CATALOG_SCOPES = Object.freeze(['templates', 'presets', 'assets', 'inspirations'])
@@ -211,6 +211,39 @@ async function queryInspirationCatalogFallback(catalog, query, category, limit, 
     timer.unref?.()
   }
   let onRaceAbort = null
+  const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : 0
+  const raceWithAbort = async (task) => {
+    if (timeoutMs <= 0 && !signal) return task
+    if (controller.signal.aborted) {
+      throw controller.signal.reason || new Error('cloud inspiration search aborted')
+    }
+    const observed = Promise.resolve(task)
+    observed.then(undefined, (err) => {
+      if (controller.signal.aborted) {
+        console.debug?.('[omnimux] cloud inspiration promise settled after abort/timeout:', err instanceof Error ? err.message : String(err))
+      }
+    })
+    try {
+      return await Promise.race([
+        observed,
+        new Promise((_, reject) => {
+          onRaceAbort = () => {
+            reject(controller.signal.reason || new Error('cloud inspiration search aborted'))
+          }
+          if (controller.signal.aborted) {
+            onRaceAbort()
+            return
+          }
+          controller.signal.addEventListener('abort', onRaceAbort, { once: true })
+        }),
+      ])
+    } finally {
+      if (onRaceAbort) {
+        controller.signal.removeEventListener('abort', onRaceAbort)
+        onRaceAbort = null
+      }
+    }
+  }
   try {
     if (controller.signal.aborted) {
       return {
@@ -225,28 +258,23 @@ async function queryInspirationCatalogFallback(catalog, query, category, limit, 
         items: [],
       }
     }
-    const task = catalog.listItems({
+    const baseQuery = {
       q: query || undefined,
       category: category || undefined,
       page: 1,
       page_size: limit,
-    }, { signal: controller.signal })
-    const res = timeoutMs > 0 || signal
-      ? await Promise.race([
-          task,
-          new Promise((_, reject) => {
-            onRaceAbort = () => {
-              reject(controller.signal.reason || new Error('cloud inspiration search aborted'))
-            }
-            if (controller.signal.aborted) {
-              onRaceAbort()
-              return
-            }
-            controller.signal.addEventListener('abort', onRaceAbort, { once: true })
-          }),
-        ])
-      : await task
-    const rows = Array.isArray(res?.items) ? res.items : []
+    }
+    let res = await raceWithAbort(catalog.listItems(baseQuery, { signal: controller.signal }))
+    let rows = Array.isArray(res?.items) ? res.items : []
+    const trimmedQuery = typeof query === 'string' ? query.trim() : ''
+    const hasRemainingBudget = deadline === 0 || deadline - Date.now() > 300
+    if (rows.length === 0 && trimmedQuery && !controller.signal.aborted && hasRemainingBudget) {
+      const fallbackQ = getBilingualFallbackQuery(trimmedQuery)
+      if (fallbackQ && fallbackQ !== trimmedQuery.toLowerCase()) {
+        res = await raceWithAbort(catalog.listItems({ ...baseQuery, q: fallbackQ }, { signal: controller.signal }))
+        rows = Array.isArray(res?.items) ? res.items : []
+      }
+    }
     const items = rows.slice(0, limit).map((row) => {
       const rawId = row?.id != null ? String(row.id).trim() : ''
       return summarizeInspirationCloud({

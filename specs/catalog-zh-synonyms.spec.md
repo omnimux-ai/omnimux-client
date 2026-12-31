@@ -1,0 +1,114 @@
+# 细分中文电商同义词映射、英文词边界保护与云端回退遥测修复
+
+## 背景与目标
+
+在 `OmniMux Dev 2.0.45` 的 10 条中文电商真实对话端到端实测中，发现以下检索与观测缺口：
+1. 窄词中文电商查询在内置模板/预设库出现零命中（`玻尿酸`、`跑鞋`、`蜡烛`、`茶室`、`静物`），且 `海报`/`poster` 被软停用词丢弃，导致多轮换词重试与耗时增加。
+2. 扩充 4 字符及以上英文同义词后，纯子串匹配会引入误撞风险（如 `ring` 误中 `wearing`/`during`/`spring`、`heel` 误中 `wheel`、`scent` 误中 `fluorescent`/`iridescent`、`oral` 误中 `floral`/`coral`）。
+3. 云端灵感检索（`searchInspirations` 与 `queryInspirationCatalogFallback`）在纯中文窄词首查返回 0 条时未尝试规范英文词单次回退。
+4. `catalog-telemetry` 的 `parseEnvelopeMeta` 仅读取 `total_hits`/`total`/`items.length`，把仅云端命中的 `inspiration_search` 与 `assets_search` 误计为零命中或漏计。
+
+关联工单：#1775。
+
+## 假设
+
+1. 在 `@omnimux/host-kit` 的单一真源 `BILINGUAL_SYNONYM_GROUPS` 中补齐鞋靴、香氛蜡烛、大促海报、3C 数码（剔除歧义动词 `watch`）、家居厨电、箱包配饰、个护口腔与母婴词簇，并移除 `SOFT_STOP_TERMS` 中的 `海报`/`poster`，可在不改动底层数据结构的前提下消除 `玻尿酸`、`跑鞋`、`蜡烛`、`茶室`、`静物` 等细分中文词在随包模板、预设及云端资产库中的零命中。
+2. 对所有英文同义词扩展（含 4 字符及以上）统一施加词边界及简单复数匹配（`(?<![a-z0-9])<term>(?:s|es)?(?![a-z0-9])`），可保留 `sneaker->sneakers`、`candle->candles` 等正常复数召回，同时拦截 `ring->wearing/during/spring`、`heel->wheel`、`scent->fluorescent/iridescent`、`oral->floral/coral` 等子串误撞。
+3. 在 `searchInspirations` 与 `queryInspirationCatalogFallback` 中仅当云端首查返回 0 条、未中止且剩余壁钟预算大于 `300ms` 时复用 `getBilingualFallbackQuery` 单次重试规范英文词，并在 `catalog-telemetry` 中合并本地与云端命中数，可在不增加正常命中请求成本的前提下消除云端中文窄词漏召回与假零命中遥测。
+
+## 证伪方式
+
+1. 若出现以下任一结果即证伪上述假设：
+   - `玻尿酸`、`跑鞋`、`蜡烛`、`香薰蜡烛`、`茶室`、`静物`、`大促海报`、`降噪耳机`、`榨汁杯` 在真实随包模板/预设库仍返回 0 条，或 `玻尿酸`/`茶室`/`静物`/`降噪耳机` 在随包云端资产库仍返回 0 条；
+   - `戒指` 误中 `wearing`/`during`/`spring`、`高跟鞋` 误中 `wheel`、`香薰` 误中 `fluorescent`/`iridescent`、`口腔` 误中 `floral`/`coral` 或 `手表` 误中 `watch party`；
+   - 云端灵感首查已有命中或信号预中止时仍发出二次回退请求，或遥测把 `cloud_total > 0` 记为 `zeroHit: true`；
+   - 13 份 `lib/host-kit.js` 摘要不一致或 `verify:tools` / `prepush:check` 阻断。
+2. 验证命令：
+   - `corepack pnpm --dir plugins run verify:host-kit`
+   - `node --test plugins/packages/host-kit/test/catalog-search.test.mjs plugins/plugins/omnimux/src/catalog-search/catalog-search.test.js plugins/plugins/omnimux/src/session/catalog-telemetry.test.js plugins/plugins/omnimux-inspiration/src/tools.test.js plugins/plugins/omnimux-assets/src/tools.test.js`
+   - `corepack pnpm --dir plugins run verify:tools`
+   - `corepack pnpm prepush:check`
+
+## 开源对标与方案决策
+
+- 决策级别：L2-Heavy
+- 决策类型：contract
+- 决策边界：通过 `@omnimux/host-kit` 单一真源新增无破坏导出 `getBilingualFallbackQuery(query)` 并强化查询期双语同义词扩展与英文词边界守卫，消除细分中文电商窄词零命中并修正云端灵感回退与零隐私遥测计数；不引入新运行时依赖或向量数据库。
+
+### 对标 1：Open Design
+
+- 来源：nexu-io/open-design
+- 固定版本：aab2390249f4ec90277dee0da01fb5d39ab9d695
+- 证据引用：packages/contracts/src/plugins/deliverable-skills.ts、apps/daemon/src/prompts/directions.ts、apps/daemon/src/design-systems/index.ts（本地固定提交源码核验）
+- 证据等级：source-read
+- 许可证核验：Apache-2.0（仅借鉴轻量目录发现、查询与详情分离以及遥测闭环架构思路，未复制任何代码或模板资产）
+- 借鉴点：维持单一轻量检索入口与查询期匹配，结合零隐私遥测观测真实命中与零命中分布，按实测零命中样本精准迭代检索词典。
+- 不采用及原因：Open Design 在自由对话中依赖 UI 预选注入而未提供跨语言统一搜索工具，不适合 OmniMux 6,900+ 混合中英文电商模板与资产库的自由检索场景。
+- 反面样本或已知限制：纯靠手工列举枚举或无搜索入口会在多品类电商自由提问下遗漏长尾素材。
+
+### 对标 2：Apache Lucene SynonymGraphFilter
+
+- 来源：apache/lucene（Apache Lucene Analysis 官方文档）
+- 固定版本：Lucene SynonymGraphFilter（2026-12-31 核查官方文档）
+- 证据引用：https://lucene.apache.org/core/9_10_0/analysis/common/org/apache/lucene/analysis/synonym/SynonymGraphFilter.html
+- 证据等级：official-doc
+- 许可证核验：Apache-2.0（仅借鉴查询期同义词扩展与词边界隔离原则，未引入 JVM 依赖或复制源码）
+- 借鉴点：优先在查询期执行同义词扩展，并严格尊重词边界，避免把扩展词作为裸子串注入物理索引而破坏精确匹配与短语边界。
+- 不采用及原因：本仓插件随客户端本地轻量化分发且必须保持零外部依赖（`lib/host-kit.js` 自包含构建），不引入完整搜索引擎或索引期扁平化管线。
+- 反面样本或已知限制：文档明确指出索引期扁平化同义词图（`FlattenGraphFilter`）容易造成短语边界过匹配或漏匹配；因此本方案坚持查询期扩展并对 4+ 字符英文同义词加词边界正则保护。
+
+### 备选方案与权衡
+
+| 方案 | 核心收益 | 代价与风险 | 反例与失效边界 | 结论 |
+| --- | --- | --- | --- | --- |
+| 方案 A（基于现状最小改动：仅扩充词表，不加英文词边界也不导出回退 helper） | 改动行数最少 | 新增 `ring`/`heel`/`scent`/`oral` 子串误撞显著增多；云端灵感对纯中文窄词仍持续零命中 | 查询 `戒指` 命中含 `wearing`/`during` 的无关视频，`玻尿酸` 云端灵感返回 0 条 | 放弃 |
+| 方案 B（引入本地 embedding / 向量库依赖） | 语义泛化能力更强 | 增加客户端包体积、模型下载与跨平台兼容成本，违反轻量化零依赖原则 | 离线或受限网络环境无法下载向量模型，且小词库易过度召回无关素材 | 放弃 |
+| 方案 C（推荐方案：查询期扩充电商词簇 + 英文同义词全长度词边界 + `getBilingualFallbackQuery` 单次回退 + 遥测合并云端计数） | 零新依赖、13 插件同源生效、精准消除已观测零命中且拦截误撞 | 仍需维护领域同义词表，极冷门新造词需后续按遥测补录 | 未收录的生僻品牌词或新造网络词仍会依赖模型换词或云端回退 | 采用 |
+
+### 证伪条件与最小验证
+
+- 推翻条件：若在真实随包模板/预设/云端资产库上出现细分中文词仍零命中、英文词边界造成显著误撞或漏召回，或单次回退在云端接口触发超时放大，则回退并调整词簇/策略。
+- 最小实验：先以 `git show origin/main:...` 验证旧实现 8/8 失败且遥测误报 `zeroHit: true`，再落地本提交并跑通 37/37 单测与真实随包库断言，合入后同步 Dev 对 `T1`、`T7`、`T9` 做真实对话前后对比复测。
+- 原创与许可证声明：全部实现为本仓原创纯 JavaScript 逻辑，无第三方代码或资产复制。
+
+## 回归验证
+
+### 共享双语检索引擎细分中文同义词与英文词边界保护
+
+- 输入范围：中文电商细分词（`玻尿酸`、`跑鞋`、`蜡烛`、`香薰蜡烛`、`茶室`、`静物`、`大促主图海报`、`降噪蓝牙耳机`、`榨汁杯`、`猫粮`、`气泡果茶`、`风衣`）与易误撞英文同义词（`戒指`/`ring`、`高跟鞋`/`heel`、`香薰`/`scent`、`口腔`/`oral`、`手表`/`wristwatch`），以及 `getBilingualFallbackQuery` 输入（纯中文、混合数字中文、纯英文、中英混合、标点与空串）。
+- 性质：细分中文词通过同义词簇命中目标英文条目，4 字符及以上英文同义词仅按词边界及简单复数（`(?:s|es)?`）匹配而不误撞 `wearing`/`wheel`/`fluorescent`/`floral`/`watch party`，`海报` 在多词查询中保留；`getBilingualFallbackQuery` 仅对纯中文词返回规范英文回退词。
+- 属性用例：`plugins/packages/host-kit/test/catalog-search.test.mjs`
+- 撤回后失败：使用 `git show origin/main:plugins/packages/host-kit/src/catalog-search.js` 实跑同一组输入断言时，8/8 中文细分词未命中目标项（`玻尿酸->skincare`、`跑鞋->sneakers`、`蜡烛->candle`、`茶室->interior`、`静物->macro`、`大促主图海报->poster`、`降噪蓝牙耳机->earbuds`、`榨汁杯->kitchen`），且 `tokenizeBilingualQuery('跑鞋大促主图海报').primaryTerms.includes('海报')` 为 `false`、`getBilingualFallbackQuery` 不存在。
+- 恢复后通过：应用本提交改动后运行 `node --test plugins/packages/host-kit/test/catalog-search.test.mjs`，7/7 用例全部通过。
+
+### 统一目录检索真实库召回与云端灵感零命中回退
+
+- 输入范围：真实随包 402 模板与 222 预设库的 `玻尿酸`、`跑鞋`、`蜡烛`、`香薰蜡烛`、`茶室`、`静物`、`大促海报`、`降噪耳机`、`榨汁杯` 查询，`戒指`/`高跟鞋` 负例边界检查，以及 `inspirationCatalog` 云端零命中/首查命中/预中止场景。
+- 性质：上述细分词全部返回 `total_hits > 0`；负例不召回无关 `wearing`/`during`/`spring`/`wheel` 模板；云端灵感回退仅在首查 0 条、未中止且剩余壁钟预算充足时重试 1 次规范英文词。
+- 属性用例：`plugins/plugins/omnimux/src/catalog-search/catalog-search.test.js`
+- 撤回后失败：修复前 `origin/main` 缺少新增同义词与 `queryInspirationCatalogFallback` 单次回退分支，实测 10 条端到端对话中 `玻尿酸`、`跑鞋`、`蜡烛`、`茶室`、`静物` 均出现零命中。
+- 恢复后通过：应用本提交并重打 13 份 `lib/host-kit.js` 后运行 `node --test plugins/plugins/omnimux/src/catalog-search/catalog-search.test.js`，5/5 用例全部通过。
+
+### 目录发现遥测云端命中计数修复
+
+- 输入范围：`inspiration_search`（0 本地 + `cloud_total: 12`、0 本地 + 0 云端）与 `assets_search`（0 本地 + `cloud_total: 20`、0 本地 + 仅 `cloud_assets` 数组）响应信封。
+- 性质：遥测按本地与云端合并计算 `hitCount` 与 `zeroHit`，仅在本地与云端同时为 0 时记为 `zeroHit: true`。
+- 属性用例：`plugins/plugins/omnimux/src/session/catalog-telemetry.test.js`
+- 撤回后失败：使用 `git show origin/main:plugins/plugins/omnimux/src/session/catalog-telemetry.js` 实跑同一组输入，`inspiration_search`（`cloud_total: 12`）被误记为 `hitCount: 0` 且 `zeroHit: true`，`assets_search`（`cloud_total: 20`）返回 `hitCount: null`。
+- 恢复后通过：应用本提交后运行 `node --test plugins/plugins/omnimux/src/session/catalog-telemetry.test.js`，3/3 用例全部通过。
+
+### 灵感工具云端零命中双语回退
+
+- 输入范围：`searchInspirations` 在云端返回空数组（`玻尿酸`）、首查直接命中及 `AbortController` 预中止信号下的调用。
+- 性质：仅在云端首查 0 条、未中止且剩余时间预算大于 `300ms` 时重试 1 次 `skincare`，首查命中与预中止不触发二次调用。
+- 属性用例：`plugins/plugins/omnimux-inspiration/src/tools.test.js`
+- 撤回后失败：修复前 `searchInspirations` 不含 `getBilingualFallbackQuery` 单次回退逻辑，云端对 `玻尿酸` 返回空数组后直接返回 0 条结果。
+- 恢复后通过：应用本提交后运行 `node --test plugins/plugins/omnimux-inspiration/src/tools.test.js`，5/5 用例全部通过。
+
+### 资产工具随包云端库细分中文词召回
+
+- 输入范围：随包真实云端资产目录（`manifest.json` + `index.json`）上的 `玻尿酸`、`茶室`、`静物`、`降噪耳机` 查询。
+- 性质：四项查询均返回 `cloud_total > 0` 且 `cloud_assets` 非空。
+- 属性用例：`plugins/plugins/omnimux-assets/src/tools.test.js`
+- 撤回后失败：修复前 `origin/main` 共享双语词典不含上述四词映射，8/8 基准断言均未命中目标英文项。
+- 恢复后通过：应用本提交后运行 `node --test plugins/plugins/omnimux-assets/src/tools.test.js`，12 项通过（1 项可选宿主环境跳过，0 失败）。
