@@ -108,6 +108,10 @@ async function fixture(t, { priorExport = false, brokenOutputLine = false, unbou
   let beforeWrite;
   let afterWrite;
   window.fetch = async (url, options) => {
+    // This suite exercises the legacy PUT 409 CAS recovery and Keep local fallback contract.
+    if (options.method === 'PATCH') {
+      return Response.json({ error: 'method_not_allowed' }, { status: 405 });
+    }
     const body = options.body && JSON.parse(options.body);
     const path = new URL(url, window.location.origin).pathname;
     const writing = options.method === 'PUT';

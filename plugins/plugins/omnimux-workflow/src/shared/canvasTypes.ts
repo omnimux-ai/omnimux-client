@@ -107,6 +107,67 @@ export interface VersionConflictError extends ApiError {
   current: number;
 }
 
+export type WorkspaceHistoryReason = 'before_merge' | 'before_restore';
+
+export interface WorkspaceHistorySummary {
+  id: string;
+  workspaceId: string;
+  version: number;
+  reason: WorkspaceHistoryReason;
+  createdAt: string;
+  nodeCount: number;
+  edgeCount: number;
+  overlapNodeIds?: string[];
+}
+
+export interface WorkspacePatchPayload {
+  /** Last server version observed by the caller when computing this delta. */
+  baseVersion: number;
+  /** Optional caller-stable idempotency key for safe retries. */
+  operationId?: string;
+  /** Optional logical writer identifier emitted in workspace SSE updates. */
+  actor?: string;
+  name?: string;
+  settings?: Partial<CanvasSettings>;
+  upsertNodes?: SerializedCanvasNode[];
+  deleteNodeIds?: string[];
+  upsertEdges?: SerializedCanvasEdge[];
+  deleteEdgeIds?: string[];
+  /** Per-entity expected snapshots captured at baseVersion for 3-way merge. */
+  expectedNodes?: Record<string, SerializedCanvasNode>;
+  expectedEdges?: Record<string, SerializedCanvasEdge>;
+  expectedName?: string;
+  expectedSettings?: Partial<CanvasSettings>;
+  /** Force a pre-merge history snapshot even if this delta itself is disjoint. */
+  forceHistorySnapshot?: boolean;
+}
+
+export interface WorkspacePatchResult {
+  workspace: CanvasWorkspaceSnapshot;
+  serverAdvanced: boolean;
+  overlapped: boolean;
+  overlapNodeIds: string[];
+  snapshotCaptured: boolean;
+  historySnapshot?: WorkspaceHistorySummary;
+  replayed?: boolean;
+}
+
+export interface WorkspaceHistoryRestoreResult {
+  workspace: CanvasWorkspaceSnapshot;
+  restoredFromSnapshotId: string;
+  backupSnapshot: WorkspaceHistorySummary;
+}
+
+export interface WorkspaceEventPayload {
+  workspaceId: string;
+  version: number;
+  updatedAt: string;
+  actor?: string;
+  changedNodeIds?: string[];
+  changedEdgeIds?: string[];
+  operationId?: string;
+}
+
 export const DEFAULT_MAX_PARALLEL = 4;
 export const MIN_MAX_PARALLEL = 1;
 export const MAX_MAX_PARALLEL = 16;

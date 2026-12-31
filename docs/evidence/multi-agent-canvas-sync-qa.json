@@ -1,0 +1,75 @@
+{
+  "issue": 1778,
+  "feature": "multi-agent-canvas-sync-p0",
+  "strategy": "Strategy A (keep local visible edit, capture recoverable before_merge snapshot, dismissible notice with one-click restore)",
+  "bundle": "plugins/plugins/omnimux-workflow/lib/canvas.js",
+  "scenarios": [
+    {
+      "id": "A_disjoint_sse_merge",
+      "theme": "dark",
+      "viewport": "1280x800@2x",
+      "actions": [
+        "Open workspace seeded with 2 connected text nodes (node_a, node_b)",
+        "Execute workflow_graph_mutate adding 2 connected nodes via ref_id and operation_id",
+        "Wait for live SSE update without reloading page",
+        "Edit node_a text in the real canvas textarea and wait for debounced PATCH"
+      ],
+      "observed": {
+        "agentMutateOk": true,
+        "workspaceVersionAfterPatch": 3,
+        "domNodeCount": 4,
+        "edgeCount": 2,
+        "nodeAContentPersisted": true,
+        "conflictBannerPresent": false
+      },
+      "result": "pass"
+    },
+    {
+      "id": "B_same_field_overlap_and_restore",
+      "theme": "dark",
+      "viewport": "1280x800@2x",
+      "actions": [
+        "Edit node_b text in canvas textarea and concurrently apply agent PATCH on node_b content",
+        "Wait for debounced PATCH and verify merge_overlap_saved notice",
+        "Click wf-canvas-merge-overlap-restore button and inspect server + UI state"
+      ],
+      "observed": {
+        "agentOverlapVersion": 4,
+        "mergedVersion": 5,
+        "localEditKeptBeforeRestore": true,
+        "noticePresent": true,
+        "restoreButtonPresent": true,
+        "conflictBannerPresent": false,
+        "historyReasonBeforeRestore": "before_merge",
+        "restoredVersion": 6,
+        "uiAndDiskRevertedToPreMergeAgentContent": true,
+        "noticeDismissedAfterRestore": true,
+        "historyCountAfterRestore": 2
+      },
+      "result": "pass"
+    },
+    {
+      "id": "C_light_narrow_viewport_notice",
+      "theme": "light",
+      "viewport": "390x844@2x",
+      "actions": [
+        "Switch theme to light and resize viewport to 390x844",
+        "Trigger same-field overlap on node_b to show merge_overlap_saved notice",
+        "Measure viewport overflow and notice/button bounding rects"
+      ],
+      "observed": {
+        "noticePresent": true,
+        "noHorizontalOverflow": true,
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "noticeRect": { "left": 12, "right": 378, "top": 64, "bottom": 152, "width": 366, "height": 88 },
+        "restoreRect": { "left": 55, "right": 159, "top": 117, "bottom": 143, "width": 104, "height": 26 },
+        "noticeWithinViewport": true,
+        "restoreWithinViewport": true,
+        "conflictBannerPresent": false,
+        "knownLayoutNote": "At extreme 390px width, the pre-existing CanvasNoticeHost top offset (64px) partially overlaps the wrapped top zoom bar; desktop width has no overlap."
+      },
+      "result": "pass"
+    }
+  ]
+}

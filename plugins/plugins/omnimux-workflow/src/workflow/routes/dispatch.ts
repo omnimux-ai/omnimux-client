@@ -84,7 +84,15 @@ export type DispatchResult =
   | { status: number; body?: unknown }
   | { status: number; body?: unknown; rawJson: Buffer; etag?: string; cacheControl?: string }
   | { status: number; file: string; name?: string; canonical?: boolean; mediaDigest?: string }
-  | { status: number; sse: { context: ExecutionContext; eventLog: ExecutionEventLogEntry[] } };
+  | { status: number; sse: { context: ExecutionContext; eventLog: ExecutionEventLogEntry[] } }
+  | {
+    status: number;
+    workspaceSse: {
+      workspaceId: string;
+      currentVersion: number;
+      events: import('../workspace/WorkspaceEventBus.ts').WorkspaceEventBus;
+    };
+  };
 
 export type RouteTry = (
   method: string,

@@ -40,6 +40,13 @@ export const WORKFLOW_API_ROUTES = {
     `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${workspaceId}/tables/${tableId}`,
   /** GET: lightweight { id, version } — external-edit polling (PR3). */
   workspaceVersion: (id: string) => `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${id}/version`,
+  /** GET: real-time workspace update SSE stream (text/event-stream). */
+  workspaceEvents: (id: string) => `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${id}/events`,
+  /** GET: recoverable pre-merge / pre-restore history snapshots for a workspace. */
+  workspaceHistory: (id: string) => `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${id}/history`,
+  /** POST: restore one history snapshot by advancing workspace version monotonically. */
+  workspaceHistoryRestore: (id: string, snapshotId: string) =>
+    `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${id}/history/${snapshotId}/restore`,
   /** GET/PUT: project-private assets.json (independent rev, never canvas.version). */
   workspaceAssets: (id: string) => `${WORKFLOW_ROUTE_PREFIX}/api/workspaces/${id}/assets`,
   /** POST: create a logical folder record in assets.json. */
