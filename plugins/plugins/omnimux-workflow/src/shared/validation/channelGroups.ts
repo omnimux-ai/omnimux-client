@@ -219,7 +219,7 @@ export function rowChannelGroups(
  */
 export function formatChannelGroupLabel(
   label?: string | null,
-  modelContext?: { modelId?: string | null; modelName?: string | null; brandName?: string | null; family?: string | null },
+  modelContext?: { modelId?: string | null; modelName?: string | null },
 ): string {
   return formatChannelGroupDisplayLabel(label, modelContext);
 }

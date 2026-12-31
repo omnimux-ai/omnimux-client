@@ -1,4 +1,4 @@
-// Generated from @omnimux/client-shared; source-sha256: f2c61ad8eeec87156183183ac73af378903edabe062784fe3498cb96eccdb361
+// Generated from @omnimux/client-shared; source-sha256: a192c76f61867b0b08ed89c791a54032e1dd647f9e46edd3652fdb8230031dc2
 
 // src/model-contracts/parameter-policy.js
 var CORE_CURATED_MEDIA_PARAMS = Object.freeze({
@@ -1055,17 +1055,11 @@ function formatChannelGroupDisplayLabel(label, modelContext) {
     const rawName = typeof modelContext.modelName === "string" ? modelContext.modelName.trim() : "";
     const rawId = typeof modelContext.modelId === "string" ? modelContext.modelId.trim() : "";
     const idSpaced = rawId.replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
-    if (rawName) {
-      addCandidate(fullPrefixes, rawName);
-      const tokens = rawName.split(/\s+/).filter(Boolean);
-      if (tokens.length >= 3) addCandidate(partialPrefixes, `${tokens[0]} ${tokens[1]}`);
-      if (tokens.length >= 2 && /[a-z]/i.test(tokens[0]) && tokens[0].length >= 2) {
-        addCandidate(partialPrefixes, tokens[0]);
-      }
-    }
-    if (idSpaced) {
-      addCandidate(fullPrefixes, idSpaced);
-      const tokens = idSpaced.split(/\s+/).filter(Boolean);
+    const idDotted = idSpaced.replace(/(?<=\d)\s+(?=\d)/g, ".");
+    for (const source of [rawName, idSpaced, idDotted]) {
+      if (!source) continue;
+      addCandidate(fullPrefixes, source);
+      const tokens = source.split(/\s+/).filter(Boolean);
       if (tokens.length >= 3) addCandidate(partialPrefixes, `${tokens[0]} ${tokens[1]}`);
       if (tokens.length >= 2 && /[a-z]/i.test(tokens[0]) && tokens[0].length >= 2) {
         addCandidate(partialPrefixes, tokens[0]);
@@ -1081,7 +1075,7 @@ function formatChannelGroupDisplayLabel(label, modelContext) {
     ].sort((a, b) => b.text.length - a.text.length);
     for (const candidate of candidates) {
       const escaped = candidate.text.split(/\s+/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
-      const pattern = new RegExp(`^${escaped}\\s+(.+)$`, "i");
+      const pattern = new RegExp(`^${escaped}(?:\\s+|\\s*[\xB7\u30FB]\\s*)(.+)$`, "i");
       const match = compact.match(pattern);
       if (!match) continue;
       const remainder = match[1].trim();
@@ -1090,6 +1084,7 @@ function formatChannelGroupDisplayLabel(label, modelContext) {
         compact = remainder;
         break;
       }
+      break;
     }
   }
   return compact || raw;

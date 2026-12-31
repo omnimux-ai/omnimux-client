@@ -1818,6 +1818,7 @@ button.omx-slot-add:hover,
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 9px 10px;
   border-radius: 10px;
   cursor: pointer;
@@ -1826,6 +1827,10 @@ button.omx-slot-add:hover,
   transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
               border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
   box-sizing: border-box;
+}
+
+.omx-version-row > svg {
+  flex-shrink: 0;
 }
 
 .omx-version-row:hover {

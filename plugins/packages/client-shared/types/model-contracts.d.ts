@@ -157,8 +157,6 @@ export interface FormatPriceLabelOptions {
 export interface ChannelGroupDisplayLabelContext {
   readonly modelId?: string | null;
   readonly modelName?: string | null;
-  readonly brandName?: string | null;
-  readonly family?: string | null;
 }
 
 export declare function formatChannelGroupDisplayLabel(

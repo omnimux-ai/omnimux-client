@@ -631,34 +631,39 @@ export function MediaModelCascade({ config, open, onToggle, onPicked }) {
             onMouseEnter={() => aimRef.current?.cancel('model')}
           >
             <div className="omx-version-title">选择版本</div>
-            {(hoveredModel?.channels || []).map((c) => (
-              <button // exempt-ui01: 模型版本选择按钮
-                type="button"
-                aria-pressed={channel?.id === c.id}
-                key={c.id}
-                className={`omx-version-row ${channel?.id === c.id ? 'is-active' : ''}`}
-                onClick={() => {
-                  pickChannel(hoveredBrand, hoveredModel, c);
-                  onToggle();
-                }}
-              >
-                <div className="omx-version-info">
-                  <div
-                    className="omx-version-name"
-                    title={c.fullName || undefined}
-                    aria-label={c.fullName || undefined}
-                  >{c.name}</div>
-                  <div className="omx-version-meta">
-                    <span className="omx-version-pts">{c.price}</span>
-                    {c.ratio && <span className="omx-version-badge">{c.ratio}</span>}
-                    {c.discount && <span className="omx-version-badge">{c.discount}</span>}
-                    {c.billing ? <span className="omx-version-tag">{c.billing}</span> : null}
-                    {c.tag ? <span className="omx-version-tag">{c.tag}</span> : null}
+            {(hoveredModel?.channels || []).map((c) => {
+              const accessibleLabel = c.fullName
+                ? [c.fullName, c.price, c.ratio, c.discount, c.billing, c.tag].filter(Boolean).join('，')
+                : undefined;
+              return (
+                <button // exempt-ui01: 模型版本选择按钮
+                  type="button"
+                  aria-pressed={channel?.id === c.id}
+                  aria-label={accessibleLabel}
+                  key={c.id}
+                  className={`omx-version-row ${channel?.id === c.id ? 'is-active' : ''}`}
+                  onClick={() => {
+                    pickChannel(hoveredBrand, hoveredModel, c);
+                    onToggle();
+                  }}
+                >
+                  <div className="omx-version-info">
+                    <div
+                      className="omx-version-name"
+                      title={c.fullName || undefined}
+                    >{c.name}</div>
+                    <div className="omx-version-meta">
+                      <span className="omx-version-pts">{c.price}</span>
+                      {c.ratio && <span className="omx-version-badge">{c.ratio}</span>}
+                      {c.discount && <span className="omx-version-badge">{c.discount}</span>}
+                      {c.billing ? <span className="omx-version-tag">{c.billing}</span> : null}
+                      {c.tag ? <span className="omx-version-tag">{c.tag}</span> : null}
+                    </div>
                   </div>
-                </div>
-                {channel?.id === c.id && <CheckIcon size={15} stroke="var(--dsw-alias-label-primary)" />}
-              </button>
-            ))}
+                  {channel?.id === c.id && <CheckIcon size={15} stroke="var(--dsw-alias-label-primary)" />}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

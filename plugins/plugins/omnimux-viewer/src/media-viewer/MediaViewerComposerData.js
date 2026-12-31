@@ -206,8 +206,6 @@ export function parseCatalogToCascade(rawList = [], kind) {
       const displayName = formatChannelGroupDisplayLabel(rawName, {
         modelId: item.id,
         modelName: item.label || item.id,
-        brandName,
-        family: item.family,
       });
       const fullName = (typeof ch.fullLabel === 'string' && ch.fullLabel.trim() && ch.fullLabel.trim() !== displayName)
         ? ch.fullLabel.trim()

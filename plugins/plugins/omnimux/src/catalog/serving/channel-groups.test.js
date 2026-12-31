@@ -1200,6 +1200,10 @@ describe('OmniMux Model Channel Groups & Routing Strategies', () => {
       assert.equal(gptGroups[0].fullLabel, undefined)
       assert.equal(gptGroups[1].fullLabel, 'GPT Image 2.6 经济版')
 
+      const seedanceGroups = getModelChannelGroups('seedance-2-5', snapshot)
+      assert.deepEqual(seedanceGroups.map((g) => g.label), ['720p 全能版'])
+      assert.equal(seedanceGroups[0].fullLabel, 'Seedance 2.5 720p 全能版')
+
       const wanGroups = getModelChannelGroups('wan-3.0', snapshot)
       assert.deepEqual(wanGroups.map((g) => g.label), ['720p 经济版', '旗舰版'])
       assert.equal(wanGroups[0].fullLabel, 'Wan 3.0 720p 经济版')

@@ -812,7 +812,9 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
   const { modelId: triggerModelId } = parseModelAndGroup(activeModelId);
   const activeOption = options.find((item) => item.id === activeModelId);
   const managedModelLabel = isManagedActiveModel ? activeOption?.label : undefined;
-  const managedGroupLabelFull = isManagedActiveModel ? activeGroup?.label : undefined;
+  const managedGroupLabelFull = isManagedActiveModel
+    ? (activeGroup?.fullLabel || activeGroup?.label)
+    : undefined;
   const needsLineSelection = lineSelectionRequired
     || (activeChannelGroups.length > 0 && !activeGroup && !findDefaultChannelGroup(activeChannelGroups));
   const managedGroupLabel = formatChannelGroupLabel(managedGroupLabelFull, {

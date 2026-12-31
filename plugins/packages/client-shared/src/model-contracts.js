@@ -539,7 +539,7 @@ export function extractGenerationErrorRecord(raw, options) {
  * Never returns an empty string for non-empty input.
  *
  * @param {string | null | undefined} label
- * @param {{ modelId?: string | null, modelName?: string | null, brandName?: string | null, family?: string | null }} [modelContext]
+ * @param {{ modelId?: string | null, modelName?: string | null }} [modelContext]
  * @returns {string}
  */
 export function formatChannelGroupDisplayLabel(label, modelContext) {
@@ -568,18 +568,12 @@ export function formatChannelGroupDisplayLabel(label, modelContext) {
     const rawName = typeof modelContext.modelName === 'string' ? modelContext.modelName.trim() : ''
     const rawId = typeof modelContext.modelId === 'string' ? modelContext.modelId.trim() : ''
     const idSpaced = rawId.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
+    const idDotted = idSpaced.replace(/(?<=\d)\s+(?=\d)/g, '.')
 
-    if (rawName) {
-      addCandidate(fullPrefixes, rawName)
-      const tokens = rawName.split(/\s+/).filter(Boolean)
-      if (tokens.length >= 3) addCandidate(partialPrefixes, `${tokens[0]} ${tokens[1]}`)
-      if (tokens.length >= 2 && /[a-z]/i.test(tokens[0]) && tokens[0].length >= 2) {
-        addCandidate(partialPrefixes, tokens[0])
-      }
-    }
-    if (idSpaced) {
-      addCandidate(fullPrefixes, idSpaced)
-      const tokens = idSpaced.split(/\s+/).filter(Boolean)
+    for (const source of [rawName, idSpaced, idDotted]) {
+      if (!source) continue
+      addCandidate(fullPrefixes, source)
+      const tokens = source.split(/\s+/).filter(Boolean)
       if (tokens.length >= 3) addCandidate(partialPrefixes, `${tokens[0]} ${tokens[1]}`)
       if (tokens.length >= 2 && /[a-z]/i.test(tokens[0]) && tokens[0].length >= 2) {
         addCandidate(partialPrefixes, tokens[0])
@@ -600,7 +594,7 @@ export function formatChannelGroupDisplayLabel(label, modelContext) {
         .split(/\s+/)
         .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
         .join('\\s+')
-      const pattern = new RegExp(`^${escaped}\\s+(.+)$`, 'i')
+      const pattern = new RegExp(`^${escaped}(?:\\s+|\\s*[·・]\\s*)(.+)$`, 'i')
       const match = compact.match(pattern)
       if (!match) continue
       const remainder = match[1].trim()
@@ -609,6 +603,9 @@ export function formatChannelGroupDisplayLabel(label, modelContext) {
         compact = remainder
         break
       }
+      // Avoid falling through to a shorter sibling prefix when the longer prefix already matched cleanly
+      // (e.g. prevent "H3 视频 Pro" from falling through to "H3" -> "视频 Pro").
+      break
     }
   }
 

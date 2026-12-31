@@ -2212,6 +2212,8 @@ describe('Unified single-model version labels and 2-row layout', () => {
     assert.equal(muse.channels[0].name, '畅享版');
     assert.equal(muse.channels[0].tag, '');
 
+    assert.match(MEDIA_VIEWER_CSS, /\.omx-version-row\s*\{[\s\S]*?gap:\s*8px/);
+    assert.match(MEDIA_VIEWER_CSS, /\.omx-version-row\s*>\s*svg\s*\{[\s\S]*?flex-shrink:\s*0/);
     assert.match(MEDIA_VIEWER_CSS, /\.omx-version-info\s*\{[\s\S]*?flex-direction:\s*column/);
     assert.match(MEDIA_VIEWER_CSS, /\.omx-version-meta\s*\{[\s\S]*?flex-wrap:\s*wrap/);
   });
