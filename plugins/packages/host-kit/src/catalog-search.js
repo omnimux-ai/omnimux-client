@@ -45,7 +45,7 @@ export const BILINGUAL_SYNONYM_GROUPS = Object.freeze([
 
   // Home, kitchen appliances, drinkware & furnishings
   Object.freeze(['家电', '小家电', '厨电', '榨汁杯', '榨汁机', '破壁机', '咖啡机', '空气炸锅', '电饭煲', '吹风机', '吸尘器', '扫地机', '加湿器', '空气净化器', '厨具', 'kitchen', 'appliance', 'blender', 'juicer']),
-  Object.freeze(['台灯', '灯具', '沙发', '床品', '家具', 'furniture', 'lamp', 'sofa', 'bed']),
+  Object.freeze(['台灯', '灯具', '沙发', '家具', 'furniture', 'lamp', 'sofa']),
   Object.freeze(['保温杯', '水杯', '杯子', '瓶子', 'cup', 'mug', 'bottle']),
 
   // Pets, fitness, outdoor, auto & baby
@@ -55,9 +55,16 @@ export const BILINGUAL_SYNONYM_GROUPS = Object.freeze([
   Object.freeze(['汽车', '车载', 'car', 'automotive']),
   Object.freeze(['母婴', '宝宝', '婴儿', '儿童', '童装', '纸尿裤', '奶瓶', '玩具', 'baby', 'kids', 'toddler', 'mom', 'maternity', 'toy']),
 
-  // Scenes & aesthetics (focused so 茶室/zen never pulls unrelated bathroom/street scenes)
+  // Scenes & rooms (kept separate per room so bedroom/kitchen/living room do not match every category="scene" row)
   Object.freeze(['茶室', '茶席', '茶叶', '茶具', '绿茶', '红茶', '乌龙茶', '禅意', '中式', '东方', 'tea', 'zen', 'teahouse']),
-  Object.freeze(['场景', '背景', '室内', '客厅', '卧室', '浴室', '卫生间', '书房', '阳台', '露台', '餐厅', '咖啡馆', '摄影棚', '海边', '街头', '居家', '家居', '家装', 'scene', 'background', 'studio', 'indoor', 'interior', 'living room', 'bedroom', 'bathroom', 'cafe', 'street', 'beach', 'terrace', 'balcony']),
+  Object.freeze(['客厅', '起居室', 'living room']),
+  Object.freeze(['卧室', '床品', 'bedroom', 'bed']),
+  Object.freeze(['浴室', '卫生间', 'bathroom']),
+  Object.freeze(['阳台', '露台', 'terrace', 'balcony']),
+  Object.freeze(['咖啡馆', '餐厅', 'cafe']),
+  Object.freeze(['海边', 'beach']),
+  Object.freeze(['街头', 'street']),
+  Object.freeze(['场景', '背景', '室内', '摄影棚', '居家', '家居', '家装', 'scene', 'background', 'studio', 'indoor', 'interior']),
   Object.freeze(['主播', '人物', '角色', '达人', '网红', '女生', '女性', '男生', '男性', 'character', 'influencer', 'host', 'avatar', 'female', 'male', 'woman', 'man']),
   Object.freeze(['配音', '旁白', '音乐', '音效', '背景音乐', 'bgm', 'audio', 'music', 'voice', 'voiceover', 'sound']),
   Object.freeze(['绿幕', '抠像', '素材', '贴纸', '转场', 'green-screen', 'greenscreen', 'chroma', 'overlay', 'transition', 'material']),

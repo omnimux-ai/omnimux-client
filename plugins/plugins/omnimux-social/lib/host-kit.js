@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: b8dbe89e43fd8d1e8c990b7e396391e63d7245f03a63b1bc3183048ee1f882fe
+// Generated from @omnimux/host-kit; source-sha256: fcde1b6919c5c152d5e535471f648ca2bfdd5e65ef04e666d50952224f815b30
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -2251,7 +2251,7 @@ var BILINGUAL_SYNONYM_GROUPS = Object.freeze([
   Object.freeze(["\u7F8E\u98DF", "\u98DF\u54C1", "\u96F6\u98DF", "\u725B\u5976", "\u9178\u5976", "\u5DE7\u514B\u529B", "\u751C\u54C1", "\u86CB\u7CD5", "\u70D8\u7119", "\u8FA3\u5473", "fruit", "food", "milk", "snack", "chocolate", "cake", "spicy"]),
   // Home, kitchen appliances, drinkware & furnishings
   Object.freeze(["\u5BB6\u7535", "\u5C0F\u5BB6\u7535", "\u53A8\u7535", "\u69A8\u6C41\u676F", "\u69A8\u6C41\u673A", "\u7834\u58C1\u673A", "\u5496\u5561\u673A", "\u7A7A\u6C14\u70B8\u9505", "\u7535\u996D\u7172", "\u5439\u98CE\u673A", "\u5438\u5C18\u5668", "\u626B\u5730\u673A", "\u52A0\u6E7F\u5668", "\u7A7A\u6C14\u51C0\u5316\u5668", "\u53A8\u5177", "kitchen", "appliance", "blender", "juicer"]),
-  Object.freeze(["\u53F0\u706F", "\u706F\u5177", "\u6C99\u53D1", "\u5E8A\u54C1", "\u5BB6\u5177", "furniture", "lamp", "sofa", "bed"]),
+  Object.freeze(["\u53F0\u706F", "\u706F\u5177", "\u6C99\u53D1", "\u5BB6\u5177", "furniture", "lamp", "sofa"]),
   Object.freeze(["\u4FDD\u6E29\u676F", "\u6C34\u676F", "\u676F\u5B50", "\u74F6\u5B50", "cup", "mug", "bottle"]),
   // Pets, fitness, outdoor, auto & baby
   Object.freeze(["\u5BA0\u7269", "\u732B", "\u72D7", "\u732B\u54AA", "\u72D7\u72D7", "\u732B\u7CAE", "\u72D7\u7CAE", "\u5BA0\u7CAE", "\u732B\u7802", "\u5BA0\u7269\u7528\u54C1", "pet", "cat", "dog", "puppy", "kitten"]),
@@ -2259,9 +2259,16 @@ var BILINGUAL_SYNONYM_GROUPS = Object.freeze([
   Object.freeze(["\u6237\u5916", "\u9732\u8425", "\u767B\u5C71", "\u65C5\u884C", "\u51FA\u6E38", "outdoor", "camping", "travel"]),
   Object.freeze(["\u6C7D\u8F66", "\u8F66\u8F7D", "car", "automotive"]),
   Object.freeze(["\u6BCD\u5A74", "\u5B9D\u5B9D", "\u5A74\u513F", "\u513F\u7AE5", "\u7AE5\u88C5", "\u7EB8\u5C3F\u88E4", "\u5976\u74F6", "\u73A9\u5177", "baby", "kids", "toddler", "mom", "maternity", "toy"]),
-  // Scenes & aesthetics (focused so 茶室/zen never pulls unrelated bathroom/street scenes)
+  // Scenes & rooms (kept separate per room so bedroom/kitchen/living room do not match every category="scene" row)
   Object.freeze(["\u8336\u5BA4", "\u8336\u5E2D", "\u8336\u53F6", "\u8336\u5177", "\u7EFF\u8336", "\u7EA2\u8336", "\u4E4C\u9F99\u8336", "\u7985\u610F", "\u4E2D\u5F0F", "\u4E1C\u65B9", "tea", "zen", "teahouse"]),
-  Object.freeze(["\u573A\u666F", "\u80CC\u666F", "\u5BA4\u5185", "\u5BA2\u5385", "\u5367\u5BA4", "\u6D74\u5BA4", "\u536B\u751F\u95F4", "\u4E66\u623F", "\u9633\u53F0", "\u9732\u53F0", "\u9910\u5385", "\u5496\u5561\u9986", "\u6444\u5F71\u68DA", "\u6D77\u8FB9", "\u8857\u5934", "\u5C45\u5BB6", "\u5BB6\u5C45", "\u5BB6\u88C5", "scene", "background", "studio", "indoor", "interior", "living room", "bedroom", "bathroom", "cafe", "street", "beach", "terrace", "balcony"]),
+  Object.freeze(["\u5BA2\u5385", "\u8D77\u5C45\u5BA4", "living room"]),
+  Object.freeze(["\u5367\u5BA4", "\u5E8A\u54C1", "bedroom", "bed"]),
+  Object.freeze(["\u6D74\u5BA4", "\u536B\u751F\u95F4", "bathroom"]),
+  Object.freeze(["\u9633\u53F0", "\u9732\u53F0", "terrace", "balcony"]),
+  Object.freeze(["\u5496\u5561\u9986", "\u9910\u5385", "cafe"]),
+  Object.freeze(["\u6D77\u8FB9", "beach"]),
+  Object.freeze(["\u8857\u5934", "street"]),
+  Object.freeze(["\u573A\u666F", "\u80CC\u666F", "\u5BA4\u5185", "\u6444\u5F71\u68DA", "\u5C45\u5BB6", "\u5BB6\u5C45", "\u5BB6\u88C5", "scene", "background", "studio", "indoor", "interior"]),
   Object.freeze(["\u4E3B\u64AD", "\u4EBA\u7269", "\u89D2\u8272", "\u8FBE\u4EBA", "\u7F51\u7EA2", "\u5973\u751F", "\u5973\u6027", "\u7537\u751F", "\u7537\u6027", "character", "influencer", "host", "avatar", "female", "male", "woman", "man"]),
   Object.freeze(["\u914D\u97F3", "\u65C1\u767D", "\u97F3\u4E50", "\u97F3\u6548", "\u80CC\u666F\u97F3\u4E50", "bgm", "audio", "music", "voice", "voiceover", "sound"]),
   Object.freeze(["\u7EFF\u5E55", "\u62A0\u50CF", "\u7D20\u6750", "\u8D34\u7EB8", "\u8F6C\u573A", "green-screen", "greenscreen", "chroma", "overlay", "transition", "material"]),
