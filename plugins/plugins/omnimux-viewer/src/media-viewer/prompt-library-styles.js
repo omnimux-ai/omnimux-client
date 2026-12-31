@@ -371,7 +371,7 @@ export const PROMPT_LIBRARY_CSS = `
   overflow: hidden;
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(320px, 410px);
-  background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2));
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   border: 1px solid var(--dsw-alias-border-l2);
   box-shadow: var(--dsw-elevation-panel);
   box-sizing: border-box;
