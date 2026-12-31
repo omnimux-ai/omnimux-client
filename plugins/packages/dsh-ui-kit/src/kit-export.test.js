@@ -129,6 +129,15 @@ const EXPECTED_EXPORTS = [
   "MATERIAL_VARS",
   "ChecklistActionCardBody",
   "DurationControl",
+  "TAB_ORDER_CHANGE_EVENT",
+  "applyTabOrder",
+  "computeDragReorderLayout",
+  "normalizeTabOrder",
+  "readTabOrder",
+  "reorderTabIds",
+  "resolveDragTargetIndex",
+  "resolveInitialTabId",
+  "writeTabOrder",
 ]
 
 function extractEsmExports(code) {
@@ -236,6 +245,15 @@ describe('dsh-ui-kit export contract', () => {
       [],
       `duration-control must not import host primitives or extra runtime deps, got: ${importSpecs.join(', ')}`,
     )
+  })
+
+  it('verifies that src/tabs/tab-order.js and .d.ts exist and are zero-dependency', () => {
+    const tabOrderJsPath = join(root, 'src/tabs/tab-order.js')
+    const tabOrderDtsPath = join(root, 'src/tabs/tab-order.d.ts')
+    assert.ok(existsSync(tabOrderJsPath), 'src/tabs/tab-order.js must exist')
+    assert.ok(existsSync(tabOrderDtsPath), 'src/tabs/tab-order.d.ts must exist')
+    const code = readFileSync(tabOrderJsPath, 'utf8')
+    assert.doesNotMatch(code, /^\s*import\s+/m, 'tab-order.js must remain zero-dependency')
   })
 
   it('verifies that no raw hex/rgb/rgba colors exist in src/**/*.module.css or src/**/*.tsx', () => {

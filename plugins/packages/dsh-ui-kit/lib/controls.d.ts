@@ -192,8 +192,34 @@ interface TabsProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onChange'> {
   size?: 'default' | 'sm';
   variant?: TabsVariant;
   className?: string;
+  reorderable?: boolean;
+  orderStorageKey?: string;
+  order?: readonly string[];
+  onReorder?: (orderedIds: string[]) => void;
+  dragHoldMs?: number;
 }
 declare const Tabs: import("react").ForwardRefExoticComponent<TabsProps & import("react").RefAttributes<HTMLDivElement>>;
+interface TabRectSnapshot {
+  left: number;
+  width: number;
+}
+interface DragReorderLayout {
+  order: number[];
+  slots: number[];
+  shifts: number[];
+  targetLeft: number;
+}
+declare const TAB_ORDER_CHANGE_EVENT: 'omnimux:tab-order-change';
+declare function normalizeTabOrder(savedIds: readonly string[] | null | undefined, itemIds: readonly string[]): string[];
+declare function applyTabOrder<T extends {
+  id: string;
+}>(items: readonly T[], orderIds: readonly string[] | null | undefined): T[];
+declare function reorderTabIds(ids: readonly string[], fromIndex: number, toIndex: number): string[];
+declare function readTabOrder(storageKey: string | undefined, storage?: Pick<Storage, 'getItem'> | null): string[] | null;
+declare function writeTabOrder(storageKey: string | undefined, orderIds: readonly string[], storage?: Pick<Storage, 'setItem'> | null): boolean;
+declare function resolveInitialTabId(storageKey: string | undefined, defaultIds: readonly string[], fallbackId?: string, storage?: Pick<Storage, 'getItem'> | null): string;
+declare function computeDragReorderLayout(rects: readonly TabRectSnapshot[], fromIndex: number, overIndex: number, gap?: number): DragReorderLayout;
+declare function resolveDragTargetIndex(rects: readonly TabRectSnapshot[], fromIndex: number, currentOverIndex: number, dragDx: number, gap?: number): number;
 type DurationControlLayout = "stacked" | "inline";
 interface DurationControlProps {
   /** Current controlled duration value. */
@@ -254,5 +280,5 @@ declare function resolvePortalContainer(container?: PortalContainer): HTMLElemen
  * Safely renders React children into a DOM portal with SSR protection.
  */
 declare function createPortalSafe(children: ReactNode, container?: PortalContainer, key?: string | null): ReactPortal | null;
-export { Badge, type BadgeProps, type BadgeShape, type BadgeSize, type BadgeVariant, Button, type ButtonProps, type ButtonShape, type ButtonSize, type ButtonVariant, type CompatIconProps, ConfirmModal, type ConfirmModalProps, CopyButton, type CopyButtonProps, type CopyState, type DialogSize, Divider, type DividerProps, type DropdownOption, DropdownSelect, type DropdownSelectProps, DurationControl, type DurationControlLayout, type DurationControlProps, EmptyState, type EmptyStateProps, IconButton, type IconButtonProps, IconCheckOutline16, IconCloseOutline16, IconEditOutline16, IconLoadingOutline16, IconPlusOutline16, IconRefreshOutline14, IconRightUpOutline14, IconTrashOutline16, InputField, type InputFieldProps, ModalDialog, type ModalDialogProps, type PortalContainer, SearchField, type SearchFieldHandle, type SearchFieldProps, Tabs, type TabsProps, type TabsVariant, createPortalSafe, resolvePortalContainer };
+export { Badge, type BadgeProps, type BadgeShape, type BadgeSize, type BadgeVariant, Button, type ButtonProps, type ButtonShape, type ButtonSize, type ButtonVariant, type CompatIconProps, ConfirmModal, type ConfirmModalProps, CopyButton, type CopyButtonProps, type CopyState, type DialogSize, Divider, type DividerProps, type DragReorderLayout, type DropdownOption, DropdownSelect, type DropdownSelectProps, DurationControl, type DurationControlLayout, type DurationControlProps, EmptyState, type EmptyStateProps, IconButton, type IconButtonProps, IconCheckOutline16, IconCloseOutline16, IconEditOutline16, IconLoadingOutline16, IconPlusOutline16, IconRefreshOutline14, IconRightUpOutline14, IconTrashOutline16, InputField, type InputFieldProps, ModalDialog, type ModalDialogProps, type PortalContainer, SearchField, type SearchFieldHandle, type SearchFieldProps, TAB_ORDER_CHANGE_EVENT, type TabRectSnapshot, Tabs, type TabsProps, type TabsVariant, applyTabOrder, computeDragReorderLayout, createPortalSafe, normalizeTabOrder, readTabOrder, reorderTabIds, resolveDragTargetIndex, resolveInitialTabId, resolvePortalContainer, writeTabOrder };
 //# sourceMappingURL=controls.d.ts.map

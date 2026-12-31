@@ -23,6 +23,7 @@ import {
 } from './feed-helpers.js'
 import { en, zh } from './locales.js'
 import {
+  INSPIRATION_TAB_ORDER_STORAGE_KEY,
   resolveDateRange,
   resolveDurationRange,
   resolveViewsRange,
@@ -1298,5 +1299,50 @@ describe('executeFeedLoad invalidated cache ordering', () => {
       globalThis.fetch = previousFetch
       invalidateInspirationCache()
     }
+  })
+})
+
+describe('useInspirationFeed persisted tab order default', () => {
+  it('defaults to the first saved tab on mount and falls back to public when storage is empty', async () => {
+    const runMount = async (storedOrder) => {
+      const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
+      if (storedOrder !== null) {
+        dom.window.localStorage.setItem(INSPIRATION_TAB_ORDER_STORAGE_KEY, JSON.stringify(storedOrder))
+      }
+      const previous = {
+        window: globalThis.window,
+        document: globalThis.document,
+        localStorage: globalThis.localStorage,
+        fetch: globalThis.fetch,
+        IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT,
+      }
+      dom.window.__omnimuxAuth = { ensureLogin: () => {} }
+      Object.assign(globalThis, {
+        window: dom.window,
+        document: dom.window.document,
+        localStorage: dom.window.localStorage,
+        IS_REACT_ACT_ENVIRONMENT: true,
+      })
+      invalidateInspirationCache()
+      globalThis.fetch = async () => jsonResponse(200, { data: { items: [], total: 0 } })
+      let feed
+      function Harness() {
+        feed = useInspirationFeed({ active: true })
+        return null
+      }
+      const root = createRoot(dom.window.document.getElementById('root'))
+      try {
+        await act(async () => root.render(React.createElement(Harness)))
+        return feed.tab
+      } finally {
+        await act(async () => root.unmount())
+        invalidateInspirationCache()
+        dom.window.close()
+        Object.assign(globalThis, previous)
+      }
+    }
+
+    assert.equal(await runMount(null), 'public')
+    assert.equal(await runMount(['local', 'public', 'rivals']), 'local')
   })
 })

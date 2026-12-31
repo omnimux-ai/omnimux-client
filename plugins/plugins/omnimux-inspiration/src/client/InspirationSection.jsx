@@ -28,7 +28,7 @@ import { buildCategoryFilterOptions, buildPlatformFilterOptions, formatPlatformN
 import { CheckIcon, PlusIcon } from './icons.jsx'
 import { revealLandedCard, withLandedItem } from './import-landing.js'
 import { injectInspirationStyles } from './styles.js'
-import { useInspirationFeed } from './use-inspiration-feed.js'
+import { INSPIRATION_TAB_ORDER_STORAGE_KEY, useInspirationFeed } from './use-inspiration-feed.js'
 import { useRivalFeed } from './use-rival-feed.js'
 import { fetchRivalAccounts, removeRivalAccount, requestRivalPluginRefresh } from './rival-api.js'
 import { openExternalUrl } from './open-url.js'
@@ -771,6 +771,8 @@ export function InspirationSection({ t, active }) {
         filters={
           <Tabs
             variant="underline"
+            reorderable
+            orderStorageKey={INSPIRATION_TAB_ORDER_STORAGE_KEY}
             items={[
               { id: 'public', label: t('tab.public') },
               { id: 'local', label: t('tab.local') },

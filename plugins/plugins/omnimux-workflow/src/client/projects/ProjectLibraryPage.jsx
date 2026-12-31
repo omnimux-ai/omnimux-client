@@ -9,6 +9,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, ConfirmModal, DropdownSelect, FilterBar, IconPlusOutline16, ModalDialog, PageHeader, SearchField, Tabs } from 'dsh-ui-kit'
+import { resolveInitialTabId } from 'dsh-ui-kit/tab-order'
 import { Info } from 'lucide-react'
 import { Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
@@ -52,6 +53,8 @@ import {
 } from './appLibrary.js'
 
 export const WORKFLOW_LIBRARY_TAB_ID = 'omnimux-workflow:library'
+const WORKFLOW_LIBRARY_TAB_ORDER_STORAGE_KEY = 'omnimux-workflow:library-tab-order'
+const WORKFLOW_LIBRARY_TAB_IDS = ['local', 'apps']
 
 const COVER_BATCH_SIZE = 24
 const SKELETON_CARD_COUNT = 12
@@ -190,7 +193,9 @@ export function ProjectLibraryPage(props) {
   const [pendingDeletePage, setPendingDeletePage] = useState(null)
   const [pendingAppDelete, setPendingAppDelete] = useState(null)
   const [promptModal, setPromptModal] = useState(null)
-  const [libraryTab, setLibraryTab] = useState('local')
+  const [libraryTab, setLibraryTab] = useState(() =>
+    resolveInitialTabId(WORKFLOW_LIBRARY_TAB_ORDER_STORAGE_KEY, WORKFLOW_LIBRARY_TAB_IDS, 'local'),
+  )
   // 「AI应用」分类的数据源：浏览器 localStorage 中的已发布应用清单。
   const [apps, setApps] = useState([])
   const [appsError, setAppsError] = useState('')
@@ -948,6 +953,8 @@ export function ProjectLibraryPage(props) {
             filters={(
               <Tabs
                 variant="underline"
+                reorderable
+                orderStorageKey={WORKFLOW_LIBRARY_TAB_ORDER_STORAGE_KEY}
                 items={[
                   { id: 'local', label: t('projects.localTab') || '本地项目' },
                   { id: 'apps', label: t('workflow.tab.aiApps') || 'AI应用' },

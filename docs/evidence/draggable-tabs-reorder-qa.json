@@ -1,0 +1,46 @@
+{
+  "task": "draggable-tabs-reorder",
+  "issue": 1746,
+  "component": "Tabs (dsh-ui-kit) + 5 primary stages",
+  "date": "2026-12-31",
+  "browserVerification": {
+    "tool": "ego-browser",
+    "bundle": "built dsh-ui-kit/lib/index.js + src/tabs/tab-order.js",
+    "themesChecked": ["dark", "light"],
+    "narrowViewportPx": 390,
+    "statesChecked": [
+      "short-click-switches-without-drag",
+      "drift-over-6px-aborts-hold",
+      "dark-mode-long-press-drag-in-48px-filterbar",
+      "light-mode-long-press-drag-module-platform-pill",
+      "active-tab-drag-tracks-indicator",
+      "inactive-tab-drag-shifts-active-indicator-and-suppresses-click",
+      "subsequent-click-switches-after-drop",
+      "escape-cancel-restores-order-and-suppresses-release-click",
+      "alt-arrow-keyboard-reorder-persists",
+      "reload-lands-on-saved-first-tab",
+      "non-reorderable-tabs-ignore-long-press",
+      "narrow-390-no-horizontal-overflow-and-48px-bar"
+    ],
+    "assertions": {
+      "shortClickActive": "local",
+      "driftCancelMidDragging": null,
+      "darkFilterBarHeightPx": 48,
+      "darkLeftClipOverflowPx": -4.2,
+      "activeDragIndicatorTransition": "4px -> 109px -> 78px",
+      "activeDragFlag": true,
+      "inactiveDragTrailingClickSuppressed": true,
+      "nextClickAfterDrop": "rivals",
+      "escapeCancelPreservedOrderActiveAndStorage": true,
+      "altArrowReorderPersisted": true,
+      "reloadOpenedSavedFirstTab": true,
+      "fixedTabsIgnoredDrag": true,
+      "narrow390OverflowX": false,
+      "narrow390BarHeightPx": 48,
+      "middotAbsent": true
+    }
+  },
+  "untested": [
+    "Live Electron host window dragging region (-webkit-app-region) coexistence on macOS Dev build (covered by CSS no-drag declaration and post-merge Dev sync check)."
+  ]
+}

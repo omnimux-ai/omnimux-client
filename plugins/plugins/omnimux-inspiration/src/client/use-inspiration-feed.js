@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toContentPlatformId } from 'dsh-ui-kit/social-platforms'
+import { resolveInitialTabId } from 'dsh-ui-kit/tab-order'
 import { getLocalInspiration, invalidateInspirationCache, whenAuthReady } from './api.js'
 import { CONTENT_LANDING_TABS, LANDED_PIN_MS, tabAfterContentImport, withLandedItem } from './import-landing.js'
 import { createImportPoller } from './import-poller.js'
@@ -262,9 +263,12 @@ export function resolveDateRange(dateKey, nowMs = Date.now()) {
  * stops issuing requests for it and leaves every other branch untouched.
  */
 export const INSPIRATION_TABS = ['public', 'local', 'rivals']
+export const INSPIRATION_TAB_ORDER_STORAGE_KEY = 'omnimux-inspiration:tab-order'
 
 function useInspirationFilters() {
-  const [tab, setTabState] = useState('public')
+  const [tab, setTabState] = useState(() =>
+    resolveInitialTabId(INSPIRATION_TAB_ORDER_STORAGE_KEY, INSPIRATION_TABS, 'public'),
+  )
   const [q, setQ] = useState('')
   const [platform, setPlatform] = useState('')
   const [type, setType] = useState('')

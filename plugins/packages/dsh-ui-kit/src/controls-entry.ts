@@ -39,6 +39,18 @@ export type { SearchFieldHandle, SearchFieldProps } from "./search/SearchField.t
 
 export { Tabs } from "./tabs/Tabs.tsx";
 export type { TabsProps, TabsVariant } from "./tabs/Tabs.tsx";
+export {
+  TAB_ORDER_CHANGE_EVENT,
+  applyTabOrder,
+  computeDragReorderLayout,
+  normalizeTabOrder,
+  readTabOrder,
+  reorderTabIds,
+  resolveDragTargetIndex,
+  resolveInitialTabId,
+  writeTabOrder,
+} from "./tabs/tab-order.js";
+export type { DragReorderLayout, TabRectSnapshot } from "./tabs/tab-order.js";
 
 export { DurationControl } from "./duration-control/DurationControl.tsx";
 export type { DurationControlLayout, DurationControlProps } from "./duration-control/DurationControl.tsx";
