@@ -1287,7 +1287,7 @@ def _open_persistent_flock_file(lock_file: str) -> int:
 
 
 def _verify_inherited_lock(root: pathlib.Path, fd: int) -> None:
-    """Verify an inherited .materialize.lock FD via dir_fd-anchored probe without TOCTOU."""
+    """Verify an inherited .materialize.lock FD via dir_fd-anchored probe, closing probe-stage TOCTOU."""
     nofollow = getattr(os, "O_NOFOLLOW", 0)
     nonblock = getattr(os, "O_NONBLOCK", 0)
     parent_fd = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | nofollow)
