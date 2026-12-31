@@ -267,6 +267,13 @@ describe('ImageSlideshowConfigPanel', () => {
     assert.doesNotMatch(slice, /transition:\s*all\b/i);
     assert.equal(slice.includes('·'), false);
     assert.match(slice, /\.wf-custom-select-trigger\.wf-vslideshow-panel__select/);
+    assert.match(slice, /\.wf-custom-select-trigger\.wf-vslideshow-panel__select:hover:not\(:disabled\)/);
+    assert.match(slice, /\.wf-custom-select-trigger\.wf-vslideshow-panel__select\.wf-custom-select-trigger--open/);
+    assert.match(slice, /\.wf-custom-select-trigger\.wf-vslideshow-panel__select:focus-visible/);
+    assert.match(slice, /\.wf-custom-select-trigger\.wf-vslideshow-panel__select:disabled/);
+    assert.match(slice, /background:\s*var\(--dsw-alias-card-fill/);
+    assert.match(slice, /border:\s*1px solid var\(--dsw-alias-border-l2\)/);
+    assert.doesNotMatch(slice, /--wb-/);
 
     const keys = Object.keys(zhDict).filter((k) => k.startsWith('imageSlideshow.') || k.startsWith('group.float.slideshow') || k === 'multiSelect.toast.needTwoReadyImages');
     assert.ok(keys.length >= 30);

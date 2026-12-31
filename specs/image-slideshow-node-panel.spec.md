@@ -23,5 +23,15 @@
 
 ## 验收口径
 
-- `ImageSlideshowConfigPanel.test.mjs`、`planImageSlideshowDownstream.test.mjs`、`verify-canvas-no-native-select.mjs` 及画布回归套件全绿，`prepush:check` 通过。
+- `ImageSlideshowConfigPanel.test.mjs`、`useImageSlideshowAction.test.mjs`、`planImageSlideshowDownstream.test.mjs`、`verify-canvas-no-native-select.mjs` 及画布回归套件全绿，`prepush:check` 通过。
 - 暗色收起态、暗色展开下拉态、亮色展开下拉态、390px 窄屏展开下拉态四态真实浏览器截图目检通过。
+
+## 回归验证
+
+### 背景音乐下拉触发器缺失语义色与焦点环覆写
+
+- 输入范围：`videoTools.css` 中 `ImageSlideshowConfigPanel` 的 `.wf-custom-select-trigger.wf-vslideshow-panel__select` 触发器五态样式（基础/悬停/打开/键盘聚焦/禁用）。
+- 性质：触发器必须显式使用 `--dsw-alias-*` 语义令牌并定义 `:hover:not(:disabled)`、`.wf-custom-select-trigger--open`、`:focus-visible` 与 `:disabled` 覆写，不得回退到旧 `--wb-*` 全局规则或裸 `rgba` 悬停色；同时 `runSlideshow` 写入变更须校验 `applied.status === 'allowed'`。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/components/VideoTools/ImageSlideshowConfigPanel.test.mjs`
+- 撤回后失败：临时移除 `.wf-custom-select-trigger.wf-vslideshow-panel__select:focus-visible` 规则后运行 `node --test plugins/plugins/omnimux-workflow/src/canvas/editor/components/VideoTools/ImageSlideshowConfigPanel.test.mjs`，正则断言 `/\.wf-custom-select-trigger\.wf-vslideshow-panel__select:focus-visible/` 失败。
+- 恢复后通过：同一命令和输入全部通过，退出码为 0（15/15 pass）。

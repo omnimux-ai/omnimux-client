@@ -267,11 +267,16 @@ export function useImageSlideshowAction(input: UseImageSlideshowActionInput) {
 
     registerDerivedTask(IMAGE_SLIDESHOW_ORIGIN, targetId);
     try {
-      applyCanvasInputMutation({
+      const applied = applyCanvasInputMutation({
         ...(provision.addNodes.length ? { addNodes: provision.addNodes as any } : {}),
         ...(provision.addEdges.length ? { addEdges: provision.addEdges as any } : {}),
         ...(mergedPatchesById.size ? { nodePatches: Array.from(mergedPatchesById.values()) as any } : {}),
       });
+      if (applied && applied.status !== 'allowed') {
+        releaseDerivedTask(IMAGE_SLIDESHOW_ORIGIN, targetId);
+        toast.error(t('imageSlideshow.toast.failed'));
+        return false;
+      }
       onSelectTarget?.(targetId);
     } catch (error) {
       releaseDerivedTask(IMAGE_SLIDESHOW_ORIGIN, targetId);
