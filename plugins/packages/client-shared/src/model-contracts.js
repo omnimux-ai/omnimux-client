@@ -574,7 +574,9 @@ export function formatChannelGroupDisplayLabel(label, modelContext) {
       if (!source) continue
       addCandidate(fullPrefixes, source)
       const tokens = source.split(/\s+/).filter(Boolean)
-      if (tokens.length >= 3) addCandidate(partialPrefixes, `${tokens[0]} ${tokens[1]}`)
+      for (let len = tokens.length - 1; len >= 2; len -= 1) {
+        addCandidate(partialPrefixes, tokens.slice(0, len).join(' '))
+      }
       if (tokens.length >= 2 && /[a-z]/i.test(tokens[0]) && tokens[0].length >= 2) {
         addCandidate(partialPrefixes, tokens[0])
       }
@@ -594,6 +596,8 @@ export function formatChannelGroupDisplayLabel(label, modelContext) {
         .split(/\s+/)
         .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
         .join('\\s+')
+      const exactOrParenRe = new RegExp(`^${escaped}(?:$|[（(])`, 'i')
+      if (exactOrParenRe.test(compact)) break
       const pattern = new RegExp(`^${escaped}(?:\\s*[·・]\\s*|\\s+)(.+)$`, 'i')
       const match = compact.match(pattern)
       if (!match) continue
