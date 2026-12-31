@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { createPortal } from 'react-dom'
 import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import { Button, ConfirmModal, EmptyState, FilterBar, IconButton, InputField, ModalDialog, PageHeader, SearchField, Tabs } from 'dsh-ui-kit'
+import { resolveInitialTabId } from 'dsh-ui-kit/tab-order'
 import { ChatIcon, DotsIcon, GridIcon, ListIcon, PlusIcon } from './icons.jsx'
 import { AddAssetDialog } from './AddAssetDialog.jsx'
 import { DEFAULT_LOCAL_CATEGORIES, mergeLocalCategories, resolveCategoryLabel } from './local-categories.js'
@@ -33,6 +34,8 @@ import { GenerationsCategoryNav, GenerationsView } from './GenerationsView.jsx'
 import { TrashView } from './TrashView.jsx'
 
 const TRASH_FILTER_KEY = '__trash__'
+const ASSETS_TAB_ORDER_STORAGE_KEY = 'omnimux-assets:tab-order'
+const ASSETS_PRIMARY_TAB_IDS = ['local', 'cloud', 'product', 'generations']
 
 const TAB_ID = 'omnimux-assets:library'
 export const CLOUD_ASSETS_ORIGIN = 'https://assets.omnimux.ai'
@@ -352,6 +355,8 @@ function AssetsFilterBar(props) {
       filters={
         <Tabs
           variant="underline"
+          reorderable
+          orderStorageKey={ASSETS_TAB_ORDER_STORAGE_KEY}
           items={[
             { id: 'local', label: t('source.local') },
             { id: 'cloud', label: t('source.cloud') },
@@ -889,7 +894,9 @@ export function AssetsStage(props) {
    */
   const requestedSourceTab = (() => {
     const requested = tab?.meta?.filterType ?? tab?.view?.filterType
-    return requested === 'product' ? 'product' : 'local'
+    return requested === 'product'
+      ? 'product'
+      : resolveInitialTabId(ASSETS_TAB_ORDER_STORAGE_KEY, ASSETS_PRIMARY_TAB_IDS, 'local')
   })()
   const [sourceTab, setSourceTab] = useState(requestedSourceTab)
   useEffect(() => {

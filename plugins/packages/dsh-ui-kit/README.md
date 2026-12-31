@@ -113,6 +113,13 @@ import { Tabs } from 'dsh-ui-kit'
 | `onChange` | `(id: string) => void` | **必填** | 切换选中项回调 |
 | `variant` | `'underline' \| 'pill'` | `'underline'` | 风格变体（下划线或胶囊滑块） |
 | `size` | `'default' \| 'sm'` | `'default'` | 高度规格（`pill`: 32px / 28px；`underline`: 44px / 36px） |
+| `reorderable` | `boolean` | `false` | 开启后支持长按约 250ms 拖拽排序与 `Alt + ←/→` 键盘调序（默认关闭） |
+| `orderStorageKey` | `string` | `undefined` | 持久化排序的 `localStorage` 键名（配合 `dsh-ui-kit/tab-order` 的 `resolveInitialTabId` 在重开页面时默认落首位） |
+| `order` | `readonly string[]` | `undefined` | 受控顺序 ID 数组（优先级高于本地存储） |
+| `onReorder` | `(orderedIds: string[]) => void` | `undefined` | 顺序变化后的回调 |
+| `dragHoldMs` | `number` | `250` | 进入拖拽态的长按阈值（毫秒） |
+
+纯函数子路径 `dsh-ui-kit/tab-order` 零依赖导出 `TAB_ORDER_CHANGE_EVENT`、`normalizeTabOrder`、`applyTabOrder`、`reorderTabIds`、`readTabOrder`、`writeTabOrder`、`resolveInitialTabId`、`computeDragReorderLayout` 与 `resolveDragTargetIndex`。
 
 ---
 

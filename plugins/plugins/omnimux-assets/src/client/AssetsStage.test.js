@@ -128,3 +128,11 @@ describe('Cloud preview save wiring - official voice preview (Issue #3058)', () 
     assert.match(stageJsx, /onSaveToLocal=\{previewCloudAsset && permitsCloudAction\(previewCloudAsset, 'save'\) \? savePreviewItem : undefined\}/)
   })
 })
+
+describe('Assets primary tab order persistence and deep-link precedence', () => {
+  it('enables reorderable tabs with storage key while keeping product deep links ahead of saved order', () => {
+    assert.match(stageJsx, /const ASSETS_TAB_ORDER_STORAGE_KEY = 'omnimux-assets:tab-order'/)
+    assert.match(stageJsx, /<Tabs[\s\S]*?reorderable[\s\S]*?orderStorageKey=\{ASSETS_TAB_ORDER_STORAGE_KEY\}/)
+    assert.match(stageJsx, /requested === 'product'\s*\?\s*'product'\s*:\s*resolveInitialTabId\(ASSETS_TAB_ORDER_STORAGE_KEY, ASSETS_PRIMARY_TAB_IDS, 'local'\)/)
+  })
+})

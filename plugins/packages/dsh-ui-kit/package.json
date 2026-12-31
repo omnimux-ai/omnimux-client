@@ -63,6 +63,10 @@
       "types": "./src/masonry-layout.d.ts",
       "default": "./src/masonry-layout.js"
     },
+    "./tab-order": {
+      "types": "./src/tabs/tab-order.d.ts",
+      "default": "./src/tabs/tab-order.js"
+    },
     "./sidebar-entry": {
       "types": "./lib/sidebar-entry.d.ts",
       "import": "./lib/sidebar-entry.js",

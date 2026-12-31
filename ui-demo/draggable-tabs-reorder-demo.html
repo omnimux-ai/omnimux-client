@@ -1,0 +1,898 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OmniMux 一级标签栏长按拖拽排序演示</title>
+  <style>
+    :root {
+      --bg-base: #151517;
+      --card-fill: #212123;
+      --module-platform: #353638;
+      --bg-layer-2: #2c2c2e;
+      --bg-layer-3: #353638;
+      --label-primary: #f9fafb;
+      --label-secondary: #cfd3d6;
+      --label-tertiary: #adb2b8;
+      --border-l1: rgba(255, 255, 255, 0.06);
+      --border-l2: rgba(255, 255, 255, 0.12);
+      --interactive-hover: rgba(255, 255, 255, 0.08);
+      --accent-solid: #b0b2ff;
+      --accent-on-solid: #0b0d12;
+      --accent-container: rgba(176, 178, 255, 0.17);
+      --accent-on-container: #ceceff;
+      --accent-ring: rgba(176, 178, 255, 0.62);
+      --elevation-stroke: 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+      --elevation-soft: 0 4px 12px rgba(0, 0, 0, 0.36);
+      --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+      --ease-spatial: cubic-bezier(0.32, 0.72, 0, 1);
+      --ease-spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 19.3%, 1.044 21.8%, 1.048 24.5%, 1.038 27.9%, 1.011 36.1%, 0.998 44.6%, 1.001 58.6%, 1);
+    }
+
+    body[data-theme="light"] {
+      --bg-base: #ffffff;
+      --card-fill: #fafafa;
+      --module-platform: #f5f6f7;
+      --bg-layer-2: #ffffff;
+      --bg-layer-3: #ffffff;
+      --label-primary: #0f1115;
+      --label-secondary: #61666b;
+      --label-tertiary: #81858c;
+      --border-l1: rgba(0, 0, 0, 0.04);
+      --border-l2: rgba(0, 0, 0, 0.1);
+      --interactive-hover: rgba(38, 49, 72, 0.06);
+      --accent-solid: #4f46e5;
+      --accent-on-solid: #ffffff;
+      --accent-container: rgba(79, 70, 229, 0.11);
+      --accent-on-container: #4338ca;
+      --accent-ring: rgba(79, 70, 229, 0.75);
+      --elevation-stroke: 0 0 0 0.5px rgba(0, 0, 0, 0.1);
+      --elevation-soft: 0 4px 14px rgba(15, 17, 21, 0.1);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--bg-base);
+      color: var(--label-primary);
+      padding: 20px;
+      transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+    }
+
+    .demo-shell {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .demo-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      background: var(--card-fill);
+      border-radius: 16px;
+      box-shadow: var(--elevation-stroke);
+    }
+
+    .demo-controls-title {
+      font-size: 14px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .demo-controls-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .ctrl-btn {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 9999px;
+      border: none;
+      background: var(--module-platform);
+      color: var(--label-primary);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      box-shadow: var(--elevation-stroke);
+      transition: transform 90ms var(--ease-out), background-color 90ms var(--ease-out);
+    }
+
+    .ctrl-btn:hover { background: var(--interactive-hover); }
+    .ctrl-btn:active { transform: scale(0.96); }
+    .ctrl-btn.is-primary {
+      background: var(--accent-solid);
+      color: var(--accent-on-solid);
+      box-shadow: none;
+    }
+
+    .stage-preview {
+      width: 100%;
+      background: var(--bg-base);
+      border-radius: 20px;
+      box-shadow: var(--elevation-stroke);
+      padding: 16px 20px 24px;
+      transition: max-width 200ms var(--ease-spatial);
+      margin: 0 auto;
+    }
+
+    .stage-preview.is-narrow {
+      max-width: 390px;
+      padding: 12px 12px 20px;
+    }
+
+    .stage-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 44px;
+      margin-bottom: 8px;
+    }
+
+    .stage-title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+      line-height: 28px;
+      letter-spacing: -0.015em;
+    }
+
+    .stage-meta {
+      font-size: 12px;
+      color: var(--label-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .section-card {
+      background: var(--card-fill);
+      border-radius: 16px;
+      padding: 14px 16px 18px;
+      margin-top: 14px;
+      box-shadow: var(--elevation-stroke);
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+
+    .section-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--label-secondary);
+    }
+
+    /* Mimic Toolbar.module.css exact 48px max-height + overflow: hidden */
+    .filter-bar {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: center;
+      gap: 12px;
+      height: 48px;
+      min-height: 44px;
+      max-height: 48px;
+      overflow: hidden;
+      padding: 0 4px;
+      border-bottom: 1px solid var(--border-l1);
+    }
+
+    .filter-bar-left {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+      display: flex;
+      align-items: center;
+      height: 100%;
+    }
+
+    .filter-bar-left::-webkit-scrollbar { display: none; }
+
+    .filter-bar-search {
+      flex: 0 0 180px;
+      height: 32px;
+      border-radius: 12px;
+      background: var(--module-platform);
+      color: var(--label-tertiary);
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      padding: 0 12px;
+    }
+
+    .stage-preview.is-narrow .filter-bar-search { display: none; }
+
+    /* Shared Tabs styling */
+    .tabs {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      flex-shrink: 0;
+      user-select: none;
+      touch-action: pan-y;
+    }
+
+    .tabs.underline {
+      --underline-tab-pad-x: 4px;
+      gap: 24px;
+      height: 44px;
+      margin-inline: 0;
+    }
+
+    .tabs.underline.sm {
+      height: 36px;
+      gap: 16px;
+    }
+
+    .tabs.pill {
+      gap: 2px;
+      padding: 2px;
+      height: 32px;
+      background: var(--module-platform);
+      box-shadow: var(--elevation-stroke);
+      border-radius: 9999px;
+    }
+
+    .tabs .indicator {
+      position: absolute;
+      pointer-events: none;
+      opacity: 0;
+    }
+
+    .tabs.underline .indicator {
+      bottom: 0;
+      left: 0;
+      height: 2px;
+      border-radius: 1px;
+      background: var(--accent-solid);
+      width: var(--ind-w, 0px);
+      transform: translate3d(var(--ind-x, 0px), 0, 0);
+    }
+
+    .tabs.pill .indicator {
+      top: 2px;
+      left: 0;
+      height: calc(100% - 4px);
+      border-radius: 9999px;
+      background: var(--bg-layer-3);
+      box-shadow: var(--elevation-soft);
+      width: var(--ind-w, 0px);
+      transform: translate3d(var(--ind-x, 0px), 0, 0);
+      z-index: 0;
+    }
+
+    .tabs[data-indicator="ready"] .indicator {
+      opacity: 1;
+      transition:
+        transform 320ms var(--ease-spring),
+        width 320ms var(--ease-spring);
+    }
+
+    .tabs[data-dragging-active="true"] .indicator {
+      transition: none !important;
+    }
+
+    .tab-item {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border: none;
+      background: transparent;
+      color: var(--label-secondary);
+      font: inherit;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      padding: 0;
+      z-index: 1;
+      transition: color 90ms var(--ease-out), transform 200ms var(--ease-spatial);
+    }
+
+    .tabs.underline .tab-item {
+      height: 100%;
+      padding: 0 var(--underline-tab-pad-x);
+      font-size: 14px;
+      line-height: 20px;
+    }
+
+    .tabs.underline.sm .tab-item {
+      font-size: 13px;
+      line-height: 18px;
+    }
+
+    .tabs.pill .tab-item {
+      height: 28px;
+      padding: 0 12px;
+      font-size: 13px;
+      line-height: 18px;
+      border-radius: 9999px;
+    }
+
+    .tab-item:hover { color: var(--label-primary); }
+    .tab-item.active { color: var(--label-primary); font-weight: 600; }
+
+    .tab-item:focus-visible {
+      outline: 2px solid var(--accent-ring);
+      outline-offset: 2px;
+    }
+
+    .tab-item::before {
+      content: "";
+      position: absolute;
+      inset-block: 6px;
+      inset-inline: -6px;
+      border-radius: 9999px;
+      background: transparent;
+      pointer-events: none;
+      z-index: -1;
+      transition: background-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out), opacity 140ms var(--ease-out);
+    }
+
+    .tabs.underline.sm .tab-item::before {
+      inset-block: 4px;
+      inset-inline: -5px;
+    }
+
+    .tabs.pill .tab-item::before {
+      inset: 0;
+    }
+
+    .tab-item[data-drag-pending="true"] {
+      transform: scale(0.96);
+    }
+
+    .tabs[data-dragging="true"] {
+      cursor: grabbing;
+    }
+
+    .tabs[data-dragging="true"] .tab-item {
+      cursor: grabbing;
+    }
+
+    .tab-item[data-drag-item="true"] {
+      z-index: 3;
+      color: var(--label-primary);
+      transition: none;
+    }
+
+    .tabs.underline .tab-item[data-drag-item="true"]::before {
+      background: var(--module-platform);
+      box-shadow: var(--elevation-stroke), var(--elevation-soft);
+    }
+
+    .tabs.pill .tab-item[data-drag-item="true"]::before {
+      background: var(--bg-layer-3);
+      box-shadow: var(--elevation-stroke), var(--elevation-soft);
+    }
+
+    .panel-preview {
+      margin-top: 12px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--module-platform);
+      font-size: 13px;
+      color: var(--label-secondary);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .panel-preview strong { color: var(--label-primary); font-weight: 600; }
+
+    .status-log {
+      font-family: "SF Mono", "JetBrains Mono", Menlo, monospace;
+      font-size: 12px;
+      color: var(--label-secondary);
+      background: var(--card-fill);
+      border-radius: 12px;
+      padding: 10px 14px;
+      box-shadow: var(--elevation-stroke);
+    }
+  </style>
+</head>
+<body data-theme="dark">
+  <div class="demo-shell">
+    <div class="demo-controls">
+      <h1 class="demo-controls-title">一级标签栏长按拖拽排序交互演示</h1>
+      <div class="demo-controls-group">
+        <button class="ctrl-btn" id="btn-theme" type="button">切换浅色</button>
+        <button class="ctrl-btn" id="btn-width" type="button">切换 390px 窄屏</button>
+        <button class="ctrl-btn is-primary" id="btn-reopen" type="button">模拟重新打开页面</button>
+        <button class="ctrl-btn" id="btn-reset" type="button">恢复默认顺序</button>
+      </div>
+    </div>
+
+    <div class="stage-preview" id="stage-preview">
+      <div class="stage-header">
+        <h2 class="stage-title">灵感社区</h2>
+        <span class="stage-meta" id="order-readout">当前顺序</span>
+      </div>
+
+      <div class="section-card">
+        <div class="section-head">
+          <span class="section-title">主页面一级标签栏（长按约 250ms 后左右拖拽，或 Alt+方向键）</span>
+        </div>
+        <div class="filter-bar">
+          <div class="filter-bar-left">
+            <div class="tabs underline" role="tablist" id="tabs-inspiration"></div>
+          </div>
+          <div class="filter-bar-search">搜索灵感</div>
+        </div>
+        <div class="panel-preview" id="panel-inspiration"></div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-head">
+          <span class="section-title">资产库一级标签栏（不等宽标签迟滞防抖验证）</span>
+        </div>
+        <div class="filter-bar">
+          <div class="filter-bar-left">
+            <div class="tabs underline" role="tablist" id="tabs-assets"></div>
+          </div>
+          <div class="filter-bar-search">搜索资产</div>
+        </div>
+        <div class="panel-preview" id="panel-assets"></div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-head">
+          <span class="section-title">Pill 变体可排序（样式兼容校验）</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
+          <div class="tabs pill" role="tablist" id="tabs-pill"></div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-head">
+          <span class="section-title">二级固定标签栏（未开启 reorderable，长按不拖拽）</span>
+        </div>
+        <div class="filter-bar">
+          <div class="filter-bar-left">
+            <div class="tabs underline sm" role="tablist" id="tabs-fixed"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="status-log" id="status-log">就绪：按住任意主页面标签约 250ms 进入拖拽态，短按正常切换。</div>
+  </div>
+
+  <script>
+    const HOLD_MS = 250
+    const TOLERANCE_PX = 6
+
+    function normalizeOrder(saved, defaults) {
+      const allowed = new Set(defaults)
+      const out = []
+      const seen = new Set()
+      if (Array.isArray(saved)) {
+        for (const id of saved) {
+          if (allowed.has(id) && !seen.has(id)) {
+            seen.add(id)
+            out.push(id)
+          }
+        }
+      }
+      for (const id of defaults) {
+        if (!seen.has(id)) out.push(id)
+      }
+      return out
+    }
+
+    function moveItem(arr, from, to) {
+      if (from === to || from < 0 || to < 0 || from >= arr.length || to >= arr.length) return arr.slice()
+      const next = arr.slice()
+      const [item] = next.splice(from, 1)
+      next.splice(to, 0, item)
+      return next
+    }
+
+    function computeLayout(rects, fromIndex, overIndex, gap) {
+      const order = moveItem(rects.map((_, i) => i), fromIndex, overIndex)
+      let cursor = rects[0].left
+      const slots = new Array(rects.length)
+      const shifts = new Array(rects.length).fill(0)
+      for (const idx of order) {
+        slots[idx] = cursor
+        shifts[idx] = cursor - rects[idx].left
+        cursor += rects[idx].width + gap
+      }
+      return { order, slots, shifts, targetLeft: slots[fromIndex] }
+    }
+
+    function resolveTarget(rects, fromIndex, overIndex, dx, gap) {
+      let next = overIndex
+      const dragged = rects[fromIndex]
+      const dragLeft = dragged.left + dx
+      const dragRight = dragLeft + dragged.width
+      while (next < rects.length - 1) {
+        const lay = computeLayout(rects, fromIndex, next, gap)
+        const neighborIdx = lay.order[next + 1]
+        const center = lay.slots[neighborIdx] + rects[neighborIdx].width / 2
+        if (dragRight > center) next += 1
+        else break
+      }
+      if (next === overIndex) {
+        while (next > 0) {
+          const lay = computeLayout(rects, fromIndex, next, gap)
+          const neighborIdx = lay.order[next - 1]
+          const center = lay.slots[neighborIdx] + rects[neighborIdx].width / 2
+          if (dragLeft < center) next -= 1
+          else break
+        }
+      }
+      return next
+    }
+
+    function readOrder(key, defaults) {
+      try {
+        const raw = localStorage.getItem(key)
+        if (!raw) return defaults.slice()
+        const parsed = JSON.parse(raw)
+        return normalizeOrder(parsed, defaults)
+      } catch {
+        return defaults.slice()
+      }
+    }
+
+    function writeOrder(key, ids) {
+      try {
+        localStorage.setItem(key, JSON.stringify(ids))
+      } catch {}
+    }
+
+    const logEl = document.getElementById('status-log')
+    const log = (msg) => { logEl.textContent = msg }
+
+    function createTabsController({ container, panel, items, storageKey, reorderable, isPill = false, onUpdate }) {
+      const defaults = items.map(i => i.id)
+      const itemMap = new Map(items.map(i => [i.id, i]))
+      let order = storageKey ? readOrder(storageKey, defaults) : defaults.slice()
+      let activeId = order[0]
+      let suppressClick = false
+      let buttons = new Map()
+      const indicator = document.createElement('span')
+      indicator.className = 'indicator'
+
+      function measureIndicator(overrideX, overrideW) {
+        const btn = buttons.get(activeId)
+        if (!btn) return
+        const padX = isPill ? 0 : 4
+        const x = overrideX !== undefined ? overrideX : btn.offsetLeft + padX
+        const w = overrideW !== undefined ? overrideW : Math.max(0, btn.offsetWidth - padX * 2)
+        container.style.setProperty('--ind-x', `${x}px`)
+        container.style.setProperty('--ind-w', `${w}px`)
+        container.setAttribute('data-indicator', 'ready')
+      }
+
+      function render() {
+        container.innerHTML = ''
+        container.appendChild(indicator)
+        buttons = new Map()
+        for (const id of order) {
+          const item = itemMap.get(id)
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.role = 'tab'
+          btn.dataset.id = id
+          btn.className = 'tab-item' + (id === activeId ? ' active' : '')
+          btn.setAttribute('aria-selected', String(id === activeId))
+          btn.textContent = item.label
+          btn.addEventListener('click', () => {
+            if (suppressClick) {
+              suppressClick = false
+              return
+            }
+            if (activeId !== id) {
+              activeId = id
+              render()
+              log(`切换标签：${item.label}`)
+            }
+          })
+          btn.addEventListener('keydown', (e) => {
+            if (!reorderable) return
+            if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+              e.preventDefault()
+              const idx = order.indexOf(id)
+              const next = e.key === 'ArrowLeft' ? idx - 1 : idx + 1
+              if (next >= 0 && next < order.length) {
+                order = moveItem(order, idx, next)
+                if (storageKey) writeOrder(storageKey, order)
+                render()
+                buttons.get(id)?.focus()
+                log(`键盘调序：${order.map(k => itemMap.get(k).label).join(' / ')}`)
+                onUpdate?.(order)
+              }
+            }
+          })
+          if (reorderable) {
+            btn.addEventListener('pointerdown', (e) => startPointer(e, id, btn))
+          }
+          buttons.set(id, btn)
+          container.appendChild(btn)
+        }
+        requestAnimationFrame(() => measureIndicator())
+        if (panel) {
+          const cur = itemMap.get(activeId)
+          panel.innerHTML = `<span>当前激活：<strong>${cur.label}</strong></span><span>顺序：${order.map(k => itemMap.get(k).label).join(' / ')}</span>`
+        }
+        onUpdate?.(order)
+      }
+
+      let gesture = null
+
+      function clearTransforms() {
+        for (const el of buttons.values()) {
+          el.style.transform = ''
+          el.style.transition = ''
+          el.removeAttribute('data-drag-pending')
+          el.removeAttribute('data-drag-item')
+        }
+        container.removeAttribute('data-dragging')
+        container.removeAttribute('data-dragging-active')
+      }
+
+      function cancelGesture(reason) {
+        if (!gesture) return
+        if (gesture.timer) clearTimeout(gesture.timer)
+        window.removeEventListener('pointermove', onMove)
+        window.removeEventListener('pointerup', onUp)
+        window.removeEventListener('pointercancel', onCancel)
+        window.removeEventListener('keydown', onKey)
+        window.removeEventListener('blur', onBlur)
+        clearTransforms()
+        measureIndicator()
+        if (reason) log(reason)
+        gesture = null
+      }
+
+      function onMove(e) {
+        if (!gesture || e.pointerId !== gesture.pointerId) return
+        const dxRaw = e.clientX - gesture.startX
+        const dyRaw = e.clientY - gesture.startY
+        if (!gesture.active) {
+          if (Math.hypot(dxRaw, dyRaw) > TOLERANCE_PX) {
+            cancelGesture('位移超过 6px，已取消长按拖拽')
+          }
+          return
+        }
+        e.preventDefault()
+        const dx = Math.max(gesture.minDx, Math.min(gesture.maxDx, dxRaw))
+        const nextOver = resolveTarget(gesture.rects, gesture.fromIndex, gesture.overIndex, dx, gesture.gap)
+        gesture.overIndex = nextOver
+        const layout = computeLayout(gesture.rects, gesture.fromIndex, nextOver, gesture.gap)
+        gesture.currentDx = dx
+        gesture.lastTargetLeft = layout.targetLeft
+        gesture.orderIds.forEach((id, i) => {
+          const el = buttons.get(id)
+          if (!el) return
+          if (i === gesture.fromIndex) {
+            el.style.transform = `translate3d(${dx}px, 0, 0) scale(1.03)`
+          } else {
+            el.style.transform = `translate3d(${layout.shifts[i]}px, 0, 0)`
+          }
+        })
+        const activeIdx = gesture.orderIds.indexOf(activeId)
+        if (activeIdx !== -1) {
+          const padX = isPill ? 0 : 4
+          const activeLeft = activeIdx === gesture.fromIndex
+            ? gesture.rects[activeIdx].left + dx
+            : gesture.rects[activeIdx].left + layout.shifts[activeIdx]
+          measureIndicator(activeLeft + padX, Math.max(0, gesture.rects[activeIdx].width - padX * 2))
+        }
+      }
+
+      function onUp(e) {
+        if (!gesture || e.pointerId !== gesture.pointerId) return
+        const g = gesture
+        if (g.timer) clearTimeout(g.timer)
+        window.removeEventListener('pointermove', onMove)
+        window.removeEventListener('pointerup', onUp)
+        window.removeEventListener('pointercancel', onCancel)
+        window.removeEventListener('keydown', onKey)
+        window.removeEventListener('blur', onBlur)
+        gesture = null
+        if (!g.active) {
+          buttons.get(g.id)?.removeAttribute('data-drag-pending')
+          return
+        }
+        suppressClick = true
+        setTimeout(() => { suppressClick = false }, 0)
+        const settleOffset = g.rects[g.fromIndex].left + g.currentDx - g.lastTargetLeft
+        const changed = g.overIndex !== g.fromIndex
+        const nextOrder = moveItem(g.orderIds, g.fromIndex, g.overIndex)
+        clearTransforms()
+        if (changed) {
+          order = nextOrder
+          if (storageKey) writeOrder(storageKey, order)
+          log(`已调整顺序并保存：${order.map(k => itemMap.get(k).label).join(' / ')}`)
+        } else {
+          log('顺序未变化')
+        }
+        render()
+        const dropped = buttons.get(g.id)
+        if (dropped && Math.abs(settleOffset) > 0.5) {
+          dropped.style.transition = 'none'
+          dropped.style.transform = `translate3d(${settleOffset}px, 0, 0) scale(1.03)`
+          dropped.getBoundingClientRect()
+          dropped.style.transition = 'transform 180ms cubic-bezier(0.32, 0.72, 0, 1)'
+          dropped.style.transform = ''
+          setTimeout(() => { dropped.style.transition = '' }, 200)
+        }
+      }
+
+      function onCancel() { cancelGesture('拖拽已中断，恢复原顺序') }
+      function onBlur() { cancelGesture('窗口失焦，恢复原顺序') }
+      function onKey(e) {
+        if (e.key === 'Escape') cancelGesture('按 Escape 取消拖拽，恢复原顺序')
+      }
+
+      function startPointer(e, id, btn) {
+        if (e.button !== 0 || gesture) return
+        const fromIndex = order.indexOf(id)
+        if (fromIndex === -1) return
+        btn.setAttribute('data-drag-pending', 'true')
+        const g = {
+          pointerId: e.pointerId,
+          id,
+          fromIndex,
+          overIndex: fromIndex,
+          orderIds: order.slice(),
+          startX: e.clientX,
+          startY: e.clientY,
+          currentDx: 0,
+          lastTargetLeft: 0,
+          active: false,
+          rects: [],
+          gap: 0,
+          minDx: 0,
+          maxDx: 0,
+          timer: null,
+        }
+        gesture = g
+        g.timer = setTimeout(() => {
+          if (gesture !== g) return
+          g.timer = null
+          g.active = true
+          g.rects = g.orderIds.map(k => {
+            const el = buttons.get(k)
+            return { left: el.offsetLeft, width: el.offsetWidth }
+          })
+          g.gap = g.rects.length > 1
+            ? Math.max(0, g.rects[1].left - (g.rects[0].left + g.rects[0].width))
+            : 0
+          const firstLeft = g.rects[0].left
+          const last = g.rects[g.rects.length - 1]
+          const lastRight = last.left + last.width
+          g.minDx = firstLeft - g.rects[g.fromIndex].left
+          g.maxDx = lastRight - (g.rects[g.fromIndex].left + g.rects[g.fromIndex].width)
+          g.lastTargetLeft = g.rects[g.fromIndex].left
+          btn.removeAttribute('data-drag-pending')
+          btn.setAttribute('data-drag-item', 'true')
+          container.setAttribute('data-dragging', 'true')
+          if (g.id === activeId) container.setAttribute('data-dragging-active', 'true')
+          log(`进入拖拽态：${itemMap.get(id).label}`)
+        }, HOLD_MS)
+        window.addEventListener('pointermove', onMove, { passive: false })
+        window.addEventListener('pointerup', onUp)
+        window.addEventListener('pointercancel', onCancel)
+        window.addEventListener('keydown', onKey)
+        window.addEventListener('blur', onBlur)
+      }
+
+      render()
+      return {
+        reopen() {
+          order = storageKey ? readOrder(storageKey, defaults) : defaults.slice()
+          activeId = order[0]
+          render()
+        },
+        reset() {
+          if (storageKey) localStorage.removeItem(storageKey)
+          order = defaults.slice()
+          activeId = order[0]
+          render()
+        },
+      }
+    }
+
+    const readout = document.getElementById('order-readout')
+    const insp = createTabsController({
+      container: document.getElementById('tabs-inspiration'),
+      panel: document.getElementById('panel-inspiration'),
+      storageKey: 'demo:omnimux-inspiration:tab-order',
+      reorderable: true,
+      items: [
+        { id: 'public', label: '爆款趋势' },
+        { id: 'local', label: '灵感库' },
+        { id: 'rivals', label: '账号监控' },
+      ],
+      onUpdate: (ord) => {
+        const names = { public: '爆款趋势', local: '灵感库', rivals: '账号监控' }
+        readout.textContent = `当前顺序：${ord.map(id => names[id]).join(' / ')}`
+      },
+    })
+
+    const assets = createTabsController({
+      container: document.getElementById('tabs-assets'),
+      panel: document.getElementById('panel-assets'),
+      storageKey: 'demo:omnimux-assets:tab-order',
+      reorderable: true,
+      items: [
+        { id: 'local', label: '本地' },
+        { id: 'cloud', label: '云端' },
+        { id: 'product', label: '产品库' },
+        { id: 'generations', label: 'AI 生成' },
+      ],
+    })
+
+    const pill = createTabsController({
+      container: document.getElementById('tabs-pill'),
+      storageKey: 'demo:pill:tab-order',
+      reorderable: true,
+      isPill: true,
+      items: [
+        { id: 'all', label: '全部' },
+        { id: 'video', label: '视频' },
+        { id: 'image', label: '图片' },
+      ],
+    })
+
+    createTabsController({
+      container: document.getElementById('tabs-fixed'),
+      reorderable: false,
+      items: [
+        { id: 'all', label: '全部账号' },
+        { id: 'devices', label: '设备' },
+        { id: 'risk', label: '风控' },
+      ],
+    })
+
+    document.getElementById('btn-theme').addEventListener('click', (e) => {
+      const next = document.body.dataset.theme === 'dark' ? 'light' : 'dark'
+      document.body.dataset.theme = next
+      e.currentTarget.textContent = next === 'dark' ? '切换浅色' : '切换深色'
+    })
+
+    document.getElementById('btn-width').addEventListener('click', (e) => {
+      const stage = document.getElementById('stage-preview')
+      const narrow = stage.classList.toggle('is-narrow')
+      e.currentTarget.textContent = narrow ? '切回桌面宽屏' : '切换 390px 窄屏'
+    })
+
+    document.getElementById('btn-reopen').addEventListener('click', () => {
+      insp.reopen()
+      assets.reopen()
+      pill.reopen()
+      log('已模拟重新打开页面：默认选中当前保存顺序的第一项')
+    })
+
+    document.getElementById('btn-reset').addEventListener('click', () => {
+      insp.reset()
+      assets.reset()
+      pill.reset()
+      log('已恢复默认顺序')
+    })
+  </script>
+</body>
+</html>
