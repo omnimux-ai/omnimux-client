@@ -67,7 +67,8 @@ function isConfirmRefusalResult(res) {
     try {
       payload = JSON.parse(trimmed);
     } catch (err) {
-      return err ? false : false;
+      if (err instanceof SyntaxError) return false;
+      throw err;
     }
   }
   if (!payload || typeof payload !== 'object' || payload.ok !== false) return false;

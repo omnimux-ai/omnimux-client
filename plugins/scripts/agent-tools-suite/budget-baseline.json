@@ -2,7 +2,7 @@
   "version": 1,
   "unit": "chars",
   "updated": "2026-12-31",
-  "reason": "Add dynamic measurement coverage for omnimux-bots and omnimux-browser",
+  "reason": "Add dynamic measurement coverage for omnimux-bots and omnimux-browser; sync 3 pre-existing origin/main drifts (omnimux-assets, omnimux-workflow, template-prebinding)",
   "pluginToolChars": {
     "omnimux": 41104,
     "omnimux-analytics": 995,

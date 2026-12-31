@@ -21,7 +21,7 @@
   - `omni-agent` 冷启动提示词总字符不超过 12000，且 `omnimux-bots` 与 `omnimux-browser` 冷启动增量均为 0。
   - Layer 1 静态契约、Layer 2 隔离执行、Layer 3 离线路由冒烟、Layer 4 确认守卫全部 100% 通过。
 - **撤回与恢复**：`mock-context.mjs` 的 `tools.include()` 返回幂等 disposer，调用后工具从 `get`/`has`/`list`/`getAll` 中移除；`mountBrowserFixture` 通过 `ctx.effect` 注册清理函数并在启动或握手失败路径主动关闭 WebSocket 与回环 HTTP 服务，避免句柄泄漏。
-- **兄弟路径排查**：核对全部 15 个插件与 `ctx.tools.include` / `ctx.get('systemPrompt')` 的所有调用方，确认仅有 `omnimux-bots` 通过 `registerBotTool` 使用 `tools.include`，仅有 `omnimux-browser` 与 `omnimux-inspiration` 通过 `ctx.get('systemPrompt')` 读取提示词服务；无其他插件处于未度量状态。
+- **兄弟路径排查**：核对全部 15 个插件与 `ctx.tools.include` / `ctx.get('systemPrompt')` 的所有调用方，确认仅有 `omnimux-bots` 通过 `registerBotTool` 使用 `tools.include`，`omnimux-browser` 与 `omnimux-inspiration` 直接通过 `ctx.get('systemPrompt')` 读取提示词服务（`omnimux-bots` 的 `agent-scopes.js:64` 仅在全局 `systemPrompt` 缺失时回退读取 `agent.ctx.get('systemPrompt')`）；无其他插件处于未度量状态。
 
 ## 免调研声明
 

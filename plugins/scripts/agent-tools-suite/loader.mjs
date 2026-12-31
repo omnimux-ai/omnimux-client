@@ -3,6 +3,7 @@
  * @description 全局工具动态加载器：从各插件中扫描并收集全量 DSH Agent 工具
  */
 
+import { randomBytes } from 'node:crypto';
 import { readdirSync, existsSync, readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -16,7 +17,6 @@ const ISOLATED_ENV_DELETE = ['OMNIMUX_API_KEY', 'OMNIMUX_TOKEN', 'OMNIMUX_ACCESS
 const CLIP_PLUGIN = 'omnimux-clip';
 const BOTS_PLUGIN = 'omnimux-bots';
 const BROWSER_PLUGIN = 'omnimux-browser';
-const BROWSER_PROBE_TOKEN = 'suite-probe-token-0123456789abcdef';
 const MIN_BOTS_TOOLS = 33;
 const MIN_BROWSER_TOOLS = 27;
 export const BOTS_FIXTURE = Object.freeze({
@@ -188,6 +188,7 @@ async function mountBrowserFixture(pluginDir, ctx) {
   let ws;
   let closed = false;
   const streamAbort = new AbortController();
+  const probeToken = randomBytes(24).toString('hex');
   const closeFixture = () => {
     if (closed) return;
     closed = true;
@@ -196,6 +197,7 @@ async function mountBrowserFixture(pluginDir, ctx) {
       ws.close();
     }
     if (server.listening) {
+      server.closeAllConnections?.();
       server.close();
     }
   };
@@ -258,7 +260,7 @@ async function mountBrowserFixture(pluginDir, ctx) {
       throw new Error('omnimux-browser entry does not export apply');
     }
     await mod.apply(ctx, {
-      token: BROWSER_PROBE_TOKEN,
+      token: probeToken,
       toolTimeoutMs: 500,
       snapshotMaxChars: 32_000,
       maxInteractiveItems: 60,
@@ -270,16 +272,23 @@ async function mountBrowserFixture(pluginDir, ctx) {
     }
     ws = new globalThis.WebSocket(`ws://127.0.0.1:${port}/ext/bridge`);
     await new Promise((resolveReady, rejectReady) => {
-      const timer = setTimeout(() => rejectReady(new Error('omnimux-browser fixture hello.ok timed out')), 2000);
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        rejectReady(new Error('omnimux-browser fixture hello.ok timed out'));
+      }, 2000);
       timer.unref?.();
       const settle = (fn, value) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
         fn(value);
       };
       ws.addEventListener('open', () => {
         ws.send(JSON.stringify({
           t: 'hello',
-          token: BROWSER_PROBE_TOKEN,
+          token: probeToken,
           caps: {
             textOnly: true,
             snapshotMaxChars: 12_000,
@@ -290,7 +299,13 @@ async function mountBrowserFixture(pluginDir, ctx) {
         }));
       });
       ws.addEventListener('message', (event) => {
-        const msg = JSON.parse(String(event.data));
+        let msg;
+        try {
+          msg = JSON.parse(String(event.data));
+        } catch (err) {
+          settle(rejectReady, new Error(`omnimux-browser fixture received malformed frame: ${String(err?.message || err)}`));
+          return;
+        }
         if (msg.t === 'hello.ok') {
           settle(resolveReady, msg);
         } else if (msg.t === 'tool.call') {
@@ -304,6 +319,9 @@ async function mountBrowserFixture(pluginDir, ctx) {
           ws.send(JSON.stringify({ t: 'pong' }));
         }
       });
+      ws.addEventListener('close', () => {
+        settle(rejectReady, new Error('omnimux-browser fixture WebSocket closed before hello.ok'));
+      }, { once: true });
       ws.addEventListener('error', (err) => {
         settle(rejectReady, new Error(String(err?.message || 'omnimux-browser fixture WebSocket error')));
       });
