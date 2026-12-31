@@ -84,6 +84,14 @@
 - 撤回后失败：在修复前运行该用例，Pi、Muse、ZCode 取消后的下一回合均被缓冲的 `ABORTED` 污染，断言报错 `AssertionError: 'error' !== 'stop'`。
 - 恢复后通过：在 `adapter.js`（`raceNextWithAbort` 与 `queue.events.length = 0`）以及 `pi.js`、`muse.js`、`zcode.js` 同步取消确认与旧回合屏蔽后，三家驱动取消后紧跟的回合与压缩断言全部通过。
 
+### 用例 4：Pi 模型探测在中断或卸载时终止子进程
+
+- 输入范围：`PiEngine.listModels()` 已发出 `get_available_models` 请求且远端 CLI 持续挂起无响应时，调用 `eng.dispose()`（对应 `index.js` 中 `signal` 中止或插件卸载清理 `activeProbeEngines`）。
+- 性质：`listModels()` 必须在超时（15 秒）前立即以中止错误退出，且挂起的探测子进程被关闭输入并终止，不滞留为孤儿进程。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/local-agents/phase2-drivers.test.js`
+- 撤回后失败：在修复前运行该用例，`PiEngine.dispose()` 仅遍历空的 `this.sessions`，断言报错 `AssertionError [ERR_ASSERTION]: PiEngine.listModels() must settle promptly after dispose() (true !== undefined)`。
+- 恢复后通过：在 `PiEngine` 中维护 `this.probeCleanups` 登记探测中断回调（中止等待中的 spawn 与 `pending` 请求并终止子进程）、在 `finally` 移除并在 `dispose()` 执行后，中止结算与子进程退出断言全部通过。
+
 ## 旧标准变更
 
 - `plugins/plugins/omnimux-bots/src/client/create-bot-1to1-align.e2e.test.js` :: `AgentBrandIcon renders cohesive monochrome SVG marks for cloud and all 29 built-in engines with profile badge and custom fallback`

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { probeSignIn, scanBuiltInEngines } from './discover.js'
 import { ENGINES, KINDS, signedInFor } from './engines.js'
 import { installLocalAgents } from './index.js'
+import { PiEngine } from './pi.js'
 import { INITIAL_STATE } from '../state.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -908,4 +909,79 @@ test('Phase 2 regression: Pi read-only enforced via sandboxPolicy and rt.readOnl
   }))
   clearTimeout(staleTimer)
   assert.equal(approvalAttempts.length, 2, 'Muse approval/decide must stop after 1 retry on repeated stale errors')
+})
+
+test('Phase 2 regression: PiEngine.dispose() aborts in-flight listModels() and terminates probe child', async (t) => {
+  const ws = makeWorkspace(t)
+  const hangScript = join(ws.binDir, 'pi-hang.mjs')
+  writeFileSync(
+    hangScript,
+    [
+      'process.stdin.setEncoding("utf8")',
+      'let buf = ""',
+      'process.stdin.on("data", (chunk) => {',
+      '  buf += chunk',
+      '  if (buf.includes("get_available_models")) process.stderr.write("PROBE_READY\\n")',
+      '})',
+      'setInterval(() => {}, 10_000)',
+      '',
+    ].join('\n'),
+    'utf8',
+  )
+  const hangBin = join(ws.binDir, 'pi-hang')
+  writeFileSync(hangBin, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(hangScript)} "$@"\n`, { mode: 0o755 })
+  chmodSync(hangBin, 0o755)
+
+  let probeChild = null
+  let markReady = null
+  const ready = new Promise((resolve) => { markReady = resolve })
+  const eng = new PiEngine({ id: 'local-pi', name: 'Pi Probe', args: [] }, hangBin, {
+    isProbe: true,
+    spawnChild(file, args, opts) {
+      const child = spawn(file, args, opts)
+      probeChild = child
+      child.stderr?.setEncoding('utf8')
+      child.stderr?.on('data', (chunk) => {
+        if (String(chunk).includes('PROBE_READY')) markReady?.()
+      })
+      return child
+    },
+  })
+  t.after(() => {
+    eng.dispose()
+    if (probeChild && probeChild.exitCode === null && probeChild.signalCode === null) {
+      try { probeChild.kill('SIGKILL') } catch { /* already gone */ }
+    }
+  })
+
+  const settled = eng.listModels({}).then(
+    () => ({ ok: true }),
+    err => ({ ok: false, message: err?.message ?? String(err) }),
+  )
+  await Promise.race([
+    ready,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('probe did not become ready')), 2_000).unref?.()),
+  ])
+  assert.ok(probeChild && probeChild.exitCode === null && probeChild.signalCode === null, 'Pi probe child must be running before dispose')
+
+  eng.dispose()
+  const outcome = await Promise.race([
+    settled,
+    new Promise(resolve => setTimeout(() => resolve({ timeout: true }), 800).unref?.()),
+  ])
+  assert.equal(outcome.timeout, undefined, 'PiEngine.listModels() must settle promptly after dispose()')
+  assert.equal(outcome.ok, false)
+  assert.match(outcome.message, /abort/i)
+
+  const exited = probeChild.exitCode !== null || probeChild.signalCode !== null
+    ? true
+    : await new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(probeChild.exitCode !== null || probeChild.signalCode !== null), 1_000)
+        timer.unref?.()
+        probeChild.once('close', () => {
+          clearTimeout(timer)
+          resolve(true)
+        })
+      })
+  assert.equal(exited, true, 'Pi probe child must exit after dispose()')
 })

@@ -123,6 +123,7 @@ export class PiEngine {
     this.spawnChild = deps.spawnChild ?? spawn
     this.isProbe = deps.isProbe === true
     this.sessions = new Set()
+    this.probeCleanups = new Set()
   }
 
   async listModels(extraEnv = {}) {
@@ -146,6 +147,23 @@ export class PiEngine {
       }
       pending.clear()
     }
+    let aborted = false
+    let rejectSpawnWaiter = null
+    const cleanupProbe = () => {
+      aborted = true
+      const err = new Error('Pi model probe aborted')
+      if (rejectSpawnWaiter) {
+        const rejectFn = rejectSpawnWaiter
+        rejectSpawnWaiter = null
+        rejectFn(err)
+      }
+      rejectAll(err)
+      if (!exited) {
+        try { child.stdin?.end() } catch (err2) { debug('pi probe stdin end skipped', err2) }
+        terminateChild(child)
+      }
+    }
+    this.probeCleanups.add(cleanupProbe)
 
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', chunk => { stderrBuf = (stderrBuf + chunk).slice(-4096) })
@@ -168,12 +186,26 @@ export class PiEngine {
 
     try {
       await new Promise((resolveSpawn, rejectSpawn) => {
-        child.once('error', rejectSpawn)
-        child.once('spawn', () => {
-          child.removeListener('error', rejectSpawn)
+        if (aborted) { rejectSpawn(new Error('Pi model probe aborted')); return }
+        const onError = (err) => {
+          rejectSpawnWaiter = null
+          rejectSpawn(err)
+        }
+        const onSpawn = () => {
+          rejectSpawnWaiter = null
+          child.removeListener('error', onError)
           resolveSpawn()
-        })
+        }
+        rejectSpawnWaiter = (err) => {
+          child.removeListener('error', onError)
+          child.removeListener('spawn', onSpawn)
+          child.once('error', () => {})
+          rejectSpawn(err)
+        }
+        child.once('error', onError)
+        child.once('spawn', onSpawn)
       })
+      if (aborted) throw new Error('Pi model probe aborted')
       const resp = await new Promise((resolveResp, rejectResp) => {
         const reqId = 'pi-probe-models-1'
         const timer = setTimeout(() => {
@@ -189,6 +221,7 @@ export class PiEngine {
       }
       return mapPiModels(resp?.data?.models)
     } finally {
+      this.probeCleanups.delete(cleanupProbe)
       if (!exited) {
         try { child.stdin?.end() } catch (err) { debug('pi probe stdin end skipped', err) }
         terminateChild(child)
@@ -624,6 +657,8 @@ export class PiEngine {
   }
 
   dispose() {
+    for (const cleanup of [...this.probeCleanups]) cleanup()
+    this.probeCleanups.clear()
     for (const s of [...this.sessions]) s.close()
   }
 }
