@@ -82,6 +82,7 @@ export const MANAGED_DOMAIN_RULES = Object.freeze({
       'assets_delete',
       'assets_upload',
       'assets_manage_categories',
+      'assets_quick_prompts',
     ]),
   }),
   inspiration: Object.freeze({

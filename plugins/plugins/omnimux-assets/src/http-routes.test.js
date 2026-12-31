@@ -12,6 +12,7 @@ import { copyIntoVault, copyIntoVaultSync, uniqueName } from './ingest.js'
 import { createArtifactStore } from './artifacts.js'
 import { createCloudCatalog } from './cloud-catalog.js'
 import { createLibraryStore } from './library.js'
+import { createQuickPromptsStore } from './quick-prompts/store.js'
 import { createMappingStore } from './mappings.js'
 
 let root
@@ -2953,5 +2954,103 @@ describe('custom category HTTP routes', () => {
     const afterLib = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/assets/library' })
     assert.equal(afterLib.body.assets[0].type, 'custom')
     assert.equal(afterLib.body.assets[0].cite, '@未分类/封面图')
+  })
+})
+
+describe('quick prompts HTTP routes', () => {
+  let root
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'omnimux-assets-qp-http-'))
+  })
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('serves GET/POST /omnimux/assets/quick-prompts, allows coding prose, and supports import/export', async () => {
+    const paths = {
+      dir: root,
+      libraryFile: join(root, 'library.json'),
+      quickPromptsFile: join(root, 'quick-prompts.json'),
+      mappingsFile: join(root, 'mappings.json'),
+      artifactsFile: join(root, 'artifacts.json'),
+      scansDir: join(root, 'scans'),
+      artifactsDir: join(root, 'artifacts'),
+      filesDir: join(root, 'data', 'files'),
+      textVersionsDir: join(root, 'data', 'text-versions'),
+    }
+    const mappings = createMappingStore({ paths })
+    const artifacts = createArtifactStore({ paths })
+    const library = createLibraryStore({ paths })
+    const quickPrompts = createQuickPromptsStore({ library, paths })
+    const dispatcher = createAssetsDispatcher({ mappings, artifacts, library, quickPrompts, paths })
+
+    // Register via real webServer route wrapper to verify sendRawJson bypasses false secret-prefix blocks
+    let registeredRoute = null
+    registerAssetsRoutes({
+      register: (route) => { registeredRoute = route; return () => {} },
+    }, dispatcher, { getConnection: () => ({ authorizeHost: () => undefined }) })
+    assert.ok(registeredRoute)
+
+    const initial = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/assets/quick-prompts' })
+    assert.equal(initial.status, 200)
+    assert.equal(initial.rawJson.items.length, 4)
+
+    const codingPrompt = await dispatcher.dispatch(post('/omnimux/assets/quick-prompts', {
+      action: 'upsert',
+      title: '密钥审查',
+      group: '研发',
+      pinned: true,
+      content: '排查代码中是否泄露 access_token 或 sk-example123。',
+    }))
+    assert.equal(codingPrompt.status, 200)
+    const createdId = codingPrompt.rawJson.item.id
+
+    // Call through HTTP handler directly (sendRawJson must emit 200, not 500 secret block)
+    const chunks = []
+    let statusCode = 0
+    const mockRes = {
+      headersSent: false,
+      writableEnded: false,
+      destroyed: false,
+      on() {},
+      off() {},
+      writeHead(code) { statusCode = code; this.headersSent = true },
+      end(buf) { if (buf) chunks.push(buf); this.writableEnded = true },
+    }
+    await registeredRoute.handler({
+      method: 'GET',
+      url: '/omnimux/assets/quick-prompts',
+      headers: { host: '127.0.0.1:8080' },
+      socket: {},
+      on() {},
+      off() {},
+    }, mockRes, {})
+    assert.equal(statusCode, 200)
+    const parsedHttp = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    assert.equal(parsedHttp.items.some((x) => x.id === createdId && x.content.includes('access_token')), true)
+
+    const exported = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/assets/quick-prompts?format=export' })
+    assert.equal(exported.status, 200)
+    assert.equal(exported.rawJson.version, 1)
+    assert.equal(exported.rawJson.items.length, 5)
+    assert.match(exported.headers['Content-Disposition'], /omnimux-quick-prompts\.json/)
+
+    const imported = await dispatcher.dispatch(post('/omnimux/assets/quick-prompts', {
+      action: 'import',
+      mode: 'merge',
+      data: [{ id: 'http-imp-1', title: '接口导入', group: '文档', pinned: false, content: '整理接口文档。' }],
+    }))
+    assert.equal(imported.status, 200)
+    assert.equal(imported.rawJson.imported, 1)
+
+    const crossSite = await dispatcher.dispatch({
+      method: 'POST',
+      url: '/omnimux/assets/quick-prompts',
+      secFetchSite: 'cross-site',
+      body: { action: 'set_ui', collapsed: true },
+    })
+    assert.equal(crossSite.status, 403)
   })
 })

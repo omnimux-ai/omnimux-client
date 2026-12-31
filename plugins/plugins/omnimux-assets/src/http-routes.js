@@ -64,6 +64,9 @@ const STATUS_BY_CODE = {
   'category-not-found': 404,
   'category-limit-reached': 400,
   'confirmation-required': 400,
+  'prompt-invalid': 400,
+  'prompt-not-found': 404,
+  'prompt-limit-reached': 400,
   'file-conflict': 409,
   'type-invalid': 400,
   'name-invalid': 400,
@@ -250,6 +253,27 @@ export function sendJson(res, status, body, headers = {}) {
 }
 
 /**
+ * Send JSON without running the secret-prefix prose regex on user-authored
+ * prompt content (which legitimately references identifiers like `access_token`
+ * or `sk-`). Callers still pass through Host auth and loopback write guards.
+ * @param {import('node:http').ServerResponse} res
+ * @param {number} status
+ * @param {unknown} body
+ * @param {Record<string, string>} [headers]
+ */
+function sendRawJson(res, status, body, headers = {}) {
+  const payload = Buffer.from(JSON.stringify(body), 'utf8')
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': String(payload.length),
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+    ...headers,
+  })
+  res.end(payload)
+}
+
+/**
  * Send raw UTF-8 text (used for managed document bodies and snapshot bodies so
  * technical prose mentioning words like `access_token` is never falsely blocked
  * by JSON response guards).
@@ -432,7 +456,7 @@ function isPickerCode(error) {
  * }} deps
  */
 export function createAssetsDispatcher(deps) {
-  const { mappings, artifacts, library, cloud, paths } = deps
+  const { mappings, artifacts, library, cloud, paths, quickPrompts } = deps
   const textVersions = deps.textVersions
     ?? ((paths || library?.paths?.dir) ? createTextVersionStore({ paths: paths ?? library.paths }) : null)
   const onAssetChanged = typeof deps.onAssetChanged === 'function' ? deps.onAssetChanged : null
@@ -873,6 +897,62 @@ export function createAssetsDispatcher(deps) {
 
       if (method === 'POST' && path === '/omnimux/assets/cloud/save') {
         return await cloudSaveRoute(req)
+      }
+
+      // ---- quick prompts ------------------------------------------------
+      if (quickPrompts && method === 'GET' && path === '/omnimux/assets/quick-prompts') {
+        if (url.searchParams.get('format') === 'export') {
+          const exported = await quickPrompts.exportData()
+          return {
+            status: 200,
+            rawJson: exported,
+            headers: {
+              'Content-Disposition': 'attachment; filename="omnimux-quick-prompts.json"',
+            },
+          }
+        }
+        const data = await quickPrompts.load()
+        return { status: 200, rawJson: data }
+      }
+
+      if (quickPrompts && method === 'POST' && path === '/omnimux/assets/quick-prompts') {
+        const problem = jsonBodyProblem(req)
+        if (problem) return problem
+        const body = /** @type {Record<string, any>} */ (req.body)
+        const action = String(body.action ?? '').trim()
+        if (action === 'upsert') {
+          const res = await quickPrompts.upsertItem({
+            id: body.id,
+            title: body.title,
+            group: body.group,
+            pinned: body.pinned,
+            content: body.content,
+          })
+          return { status: 200, rawJson: { ok: true, ...res } }
+        }
+        if (action === 'delete') {
+          const res = await quickPrompts.deleteItem(body.id)
+          return { status: 200, rawJson: { ok: true, ...res } }
+        }
+        if (action === 'toggle_pin') {
+          const res = await quickPrompts.togglePin(body.id, body.pinned)
+          return { status: 200, rawJson: { ok: true, ...res } }
+        }
+        if (action === 'move') {
+          const res = await quickPrompts.moveItem(body.id, body.direction)
+          return { status: 200, rawJson: { ok: true, ...res } }
+        }
+        if (action === 'set_ui') {
+          const res = await quickPrompts.setUiState({ collapsed: body.collapsed })
+          return { status: 200, rawJson: { ok: true, ...res } }
+        }
+        if (action === 'import') {
+          const res = await quickPrompts.importData(body.data, {
+            mode: body.mode === 'replace' ? 'replace' : 'merge',
+          })
+          return { status: 200, rawJson: res }
+        }
+        throw new AssetsError('invalid-json', 'action must be upsert, delete, toggle_pin, move, set_ui, or import')
       }
 
       // ---- local library ------------------------------------------------
@@ -1439,6 +1519,10 @@ export function registerAssetsRoutes(webServer, dispatcher, deps = {}) {
         }
         if (typeof result.text === 'string') {
           sendText(res, result.status, result.text, result.headers)
+          return
+        }
+        if (Object.hasOwn(result, 'rawJson')) {
+          sendRawJson(res, result.status, result.rawJson, result.headers)
           return
         }
         sendJson(res, result.status, result.body, result.headers)

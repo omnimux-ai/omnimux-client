@@ -125,6 +125,12 @@
         "kind": "legacy-ratchet",
         "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
       },
+      "POST /omnimux/assets/quick-prompts": {
+        "kind": "tool",
+        "tools": [
+          "assets_quick_prompts"
+        ]
+      },
       "POST /omnimux/assets/pick": {
         "kind": "ui-only",
         "reason": "调用原生系统文件或文件夹选择弹窗，仅服务桌面交互"
