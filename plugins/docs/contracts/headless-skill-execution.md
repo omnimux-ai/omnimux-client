@@ -113,7 +113,7 @@ interface HeadlessSkillRunResult<T = Record<string, unknown>> {
 - `headless-skill-schema-invalid`：初始输出与自动修复重试均未通过 JSON Schema 校验
 - `headless-skill-stale-input`：任务完成时 `verifyFingerprint()` 返回 `false`，拒绝写入陈旧结果
 - `headless-skill-cancelled`：任务被 `cancel(jobId)` 或调用方 `AbortSignal` 取消
-- `headless-skill-timeout`：超过单次任务时间上限
+- `headless-skill-timeout`：超过单次任务时间上限（缺省按模态分档：`text`/`image` 为 `120000ms`，`video` 为 `300000ms`，且未显式指定 `timeoutMs`/`defaultTimeoutMs` 时 `video` 的 `resolving-skill` + `preparing-media` 阶段独立使用 `180000ms` 预算，不挤占推理预算；显式传入 `timeoutMs` 或 `defaultTimeoutMs` 时仍作为全阶段总上限）；报错携带 `stage`、`modality`、`timeoutMs` 与可选 `model`（位于 `details` 与消息正文）及可操作建议
 - `headless-skill-transport-exceeded`：本地图片或压缩后的视频仍超过内联传输容量，拒绝提交不完整素材
 - `headless-skill-transport-unavailable`：本地超大视频需通过 `videoProcess` 能力（`video_inline_analysis_prepare`）准备完整视频，但接缝不可用
 - `needs-provider` / `needs-omnimux`：沿用 Hub 原生渠道与登录前置错误码，禁止包装为 500 或静默吞错

@@ -675,3 +675,445 @@ describe('prepareHeadlessTransport and Hub video preparation', () => {
     assert.equal(untouched.reasoningEffort, 'off')
   })
 })
+
+describe('headlessSkill timeout budgets and stage diagnostics', () => {
+  const dirs = []
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  function tempVideoFile(size, name = 'clip.mp4') {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'headless-timeout-')))
+    dirs.push(dir)
+    const file = join(dir, name)
+    writeFileSync(file, 'video')
+    truncateSync(file, size)
+    return file
+  }
+
+  async function flushMicrotasks(rounds = 12) {
+    for (let i = 0; i < rounds; i += 1) {
+      await Promise.resolve()
+    }
+  }
+
+  function createDeferred() {
+    let resolve
+    let reject
+    const promise = new Promise((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  it('gives video jobs a 300s default budget past the legacy 120s cap and reports stage/model/remediation on timeout', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    t.after(() => t.mock.timers.reset())
+
+    let callCount = 0
+    let activeSignal
+    const firstStarted = createDeferred()
+    const firstRelease = createDeferred()
+    const secondStarted = createDeferred()
+
+    const env = createMockEnv({
+      skills: { 'video-analyze': { name: 'video-analyze', content: 'Return JSON matching schema.' } },
+      onExecute: async (req) => {
+        callCount += 1
+        activeSignal = req.signal
+        if (callCount === 1) {
+          firstStarted.resolve()
+          await firstRelease.promise
+          return {
+            mode: 'live',
+            model: 'gemini-4-carbon',
+            text: JSON.stringify({ hook: 'late ok', structure: 's', shots: [] }),
+          }
+        }
+        secondStarted.resolve()
+        return new Promise((_resolve, reject) => {
+          req.signal.addEventListener('abort', () => reject(req.signal.reason), { once: true })
+        })
+      },
+    })
+
+    const api = mountHeadlessSkill(env.ctx)
+
+    // 1. Completing at 125s must succeed for modality: 'video' (previously aborted at 120s).
+    const okRun = api.run({
+      skillName: 'video-analyze',
+      input: 'Analyze 30s reference clip',
+      references: [{ type: 'video', pathOrUrl: 'data:video/mp4;base64,AAAA' }],
+      outputSchema: BREAKDOWN_SCHEMA,
+      modality: 'video',
+      model: 'gemini-4-carbon',
+    })
+    await firstStarted.promise
+    t.mock.timers.tick(125_000)
+    await flushMicrotasks()
+    assert.equal(activeSignal.aborted, false, 'video job must not abort at 120s')
+    firstRelease.resolve()
+    const okResult = await okRun
+    assert.equal(okResult.mode, 'live')
+    assert.equal(okResult.data.hook, 'late ok')
+
+    // 2. Hanging to 300s must fail with headless-skill-timeout carrying stage, model, and remediation.
+    const slowRun = api.run({
+      skillName: 'video-analyze',
+      input: 'Analyze slow reference clip',
+      references: [{ type: 'video', pathOrUrl: 'data:video/mp4;base64,AAAA' }],
+      outputSchema: BREAKDOWN_SCHEMA,
+      modality: 'video',
+      model: 'gemini-4-carbon',
+    })
+    await secondStarted.promise
+    t.mock.timers.tick(299_999)
+    await flushMicrotasks()
+    assert.equal(activeSignal.aborted, false, 'video job must stay alive until 300s')
+    t.mock.timers.tick(1)
+    await assert.rejects(
+      () => slowRun,
+      (err) => {
+        assert.ok(err instanceof OmnimuxError)
+        assert.equal(err.code, 'headless-skill-timeout')
+        assert.equal(err.details?.skillName, 'video-analyze')
+        assert.equal(err.details?.modality, 'video')
+        assert.equal(err.details?.stage, 'executing')
+        assert.equal(err.details?.model, 'gemini-4-carbon')
+        assert.equal(err.details?.timeoutMs, 300_000)
+        assert.match(err.message, /300000ms/)
+        assert.match(err.message, /during executing/)
+        assert.match(err.message, /gemini-4-carbon/)
+        assert.match(err.message, /video_forensics or video_survey/)
+        assert.doesNotMatch(err.message, /video_forensics\//)
+        return true
+      },
+    )
+  })
+
+  it('keeps the 120s default budget for text and image modalities', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    t.after(() => t.mock.timers.reset())
+
+    for (const modality of ['text', 'image']) {
+      const started = createDeferred()
+      let seenSignal
+      const env = createMockEnv({
+        skills: { 'quick-skill': { name: 'quick-skill', content: 'Return JSON.' } },
+        onExecute: async (req) => {
+          seenSignal = req.signal
+          started.resolve()
+          return new Promise((_resolve, reject) => {
+            req.signal.addEventListener('abort', () => reject(req.signal.reason), { once: true })
+          })
+        },
+      })
+      const api = mountHeadlessSkill(env.ctx)
+      const pending = api.run({
+        skillName: 'quick-skill',
+        input: `timeout check ${modality}`,
+        modality,
+        outputSchema: BREAKDOWN_SCHEMA,
+      })
+      await started.promise
+      t.mock.timers.tick(119_999)
+      await flushMicrotasks()
+      assert.equal(seenSignal.aborted, false, `${modality} must stay alive until 120s`)
+      t.mock.timers.tick(1)
+      await assert.rejects(
+        () => pending,
+        (err) => err instanceof OmnimuxError
+          && err.code === 'headless-skill-timeout'
+          && err.details?.modality === modality
+          && err.details?.stage === 'executing'
+          && err.details?.timeoutMs === 120_000,
+      )
+    }
+  })
+
+  it('isolates default video media preparation from the 300s inference budget and cleans up on prep timeout', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    t.after(() => t.mock.timers.reset())
+
+    const source = tempVideoFile(98_376_196)
+    let preparedDest = ''
+    const prep1Started = createDeferred()
+    const prep1Done = createDeferred()
+    const exec1Started = createDeferred()
+    const exec1Done = createDeferred()
+    let exec1Signal
+
+    const env = createMockEnv({
+      skills: { 'video-analyze': { name: 'video-analyze', content: 'Return JSON.' } },
+      onExecute: async (req) => {
+        exec1Signal = req.signal
+        exec1Started.resolve()
+        await exec1Done.promise
+        return {
+          mode: 'live',
+          model: 'gemini-4-carbon',
+          text: JSON.stringify({ hook: 'prep isolated', structure: 's', shots: [] }),
+        }
+      },
+    })
+
+    const api = mountHeadlessSkill(env.ctx, {
+      videoProcess: {
+        async execute(req) {
+          preparedDest = req.dest
+          writeFileSync(preparedDest, 'partial mp4')
+          prep1Started.resolve()
+          await prep1Done.promise
+          return { mode: 'live', files: [{ path: preparedDest, kind: 'video', meta: { preserveTimeline: true, keepAudio: true } }] }
+        },
+      },
+    })
+
+    const run = api.run({
+      skillName: 'video-analyze',
+      input: 'Analyze large clip',
+      references: [{ type: 'video', pathOrUrl: source }],
+      outputSchema: BREAKDOWN_SCHEMA,
+      modality: 'video',
+      model: 'gemini-4-carbon',
+    })
+    await prep1Started.promise
+    // 100s in media prep must not consume the 300s LLM execution budget.
+    t.mock.timers.tick(100_000)
+    await flushMicrotasks()
+    prep1Done.resolve()
+    await exec1Started.promise
+    t.mock.timers.tick(299_999)
+    await flushMicrotasks()
+    assert.equal(exec1Signal.aborted, false, 'execution must keep full 300s budget after 100s prep')
+    exec1Done.resolve()
+    const res = await run
+    assert.equal(res.data.hook, 'prep isolated')
+    assert.equal(existsSync(preparedDest), false)
+
+    // Hanging media prep must stay alive at 179_999ms, time out at 180s during preparing-media, and clean up temp file.
+    let prep2Dest = ''
+    let prep2Signal
+    const prep2Started = createDeferred()
+    const apiPrepTimeout = mountHeadlessSkill(env.ctx, {
+      videoProcess: {
+        async execute(req) {
+          prep2Dest = req.dest
+          prep2Signal = req.signal
+          writeFileSync(prep2Dest, 'stalled mp4')
+          prep2Started.resolve()
+          return new Promise((_resolve, reject) => {
+            req.signal.addEventListener('abort', () => reject(req.signal.reason), { once: true })
+          })
+        },
+      },
+    })
+    const stalledPrep = apiPrepTimeout.run({
+      skillName: 'video-analyze',
+      input: 'Analyze stalled clip',
+      references: [{ type: 'video', pathOrUrl: source }],
+      outputSchema: BREAKDOWN_SCHEMA,
+      modality: 'video',
+      model: 'gemini-4-carbon',
+    })
+    await prep2Started.promise
+    t.mock.timers.tick(179_999)
+    await flushMicrotasks()
+    assert.equal(prep2Signal.aborted, false, 'media prep must stay alive until 180s')
+    t.mock.timers.tick(1)
+    await assert.rejects(
+      () => stalledPrep,
+      (err) => err instanceof OmnimuxError
+        && err.code === 'headless-skill-timeout'
+        && err.details?.stage === 'preparing-media'
+        && err.details?.model === undefined
+        && err.details?.timeoutMs === 180_000
+        && /during preparing-media/.test(err.message)
+        && !/\(model:/.test(err.message),
+    )
+    assert.equal(existsSync(prep2Dest), false, 'timed-out media prep must remove temporary file')
+  })
+
+  it('honors explicit request.timeoutMs as a total cap and reports repairing-schema stage timeouts, plus deps.defaultTimeoutMs', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    t.after(() => t.mock.timers.reset())
+
+    const source = tempVideoFile(98_376_196)
+    const repairStarted = createDeferred()
+    let callIdx = 0
+    const env = createMockEnv({
+      skills: { 'video-analyze': { name: 'video-analyze', content: 'Return JSON.' } },
+      onExecute: async (req) => {
+        callIdx += 1
+        if (callIdx === 1) {
+          return { mode: 'live', model: 'gemini-4-carbon', text: 'not valid json' }
+        }
+        repairStarted.resolve()
+        return new Promise((_resolve, reject) => {
+          req.signal.addEventListener('abort', () => reject(req.signal.reason), { once: true })
+        })
+      },
+    })
+
+    const prepCapStarted = createDeferred()
+    const prepCapDone = createDeferred()
+    const api = mountHeadlessSkill(env.ctx, {
+      videoProcess: {
+        async execute(req) {
+          writeFileSync(req.dest, 'prepared mp4')
+          prepCapStarted.resolve()
+          await prepCapDone.promise
+          return { mode: 'live', files: [{ path: req.dest, kind: 'video', meta: { preserveTimeline: true, keepAudio: true } }] }
+        },
+      },
+    })
+
+    // Explicit timeoutMs: 500ms applies across prep (200ms) + initial + repair (remaining 300ms).
+    const repairRun = api.run({
+      skillName: 'video-analyze',
+      input: 'Repair timeout check',
+      references: [{ type: 'video', pathOrUrl: source }],
+      outputSchema: BREAKDOWN_SCHEMA,
+      modality: 'video',
+      timeoutMs: 500,
+    })
+    await prepCapStarted.promise
+    t.mock.timers.tick(200)
+    await flushMicrotasks()
+    prepCapDone.resolve()
+    await repairStarted.promise
+    t.mock.timers.tick(299)
+    await flushMicrotasks()
+    t.mock.timers.tick(1)
+    await assert.rejects(
+      () => repairRun,
+      (err) => err instanceof OmnimuxError
+        && err.code === 'headless-skill-timeout'
+        && err.details?.stage === 'repairing-schema'
+        && err.details?.model === 'gemini-4-carbon'
+        && err.details?.timeoutMs === 500
+        && /during repairing-schema/.test(err.message),
+    )
+
+    // Explicit deps.defaultTimeoutMs still overrides modality default.
+    const prepOverrideStarted = createDeferred()
+    const apiOverride = mountHeadlessSkill(env.ctx, {
+      defaultTimeoutMs: 1_500,
+      videoProcess: {
+        async execute(req) {
+          prepOverrideStarted.resolve()
+          return new Promise((_resolve, reject) => {
+            req.signal.addEventListener('abort', () => reject(req.signal.reason), { once: true })
+          })
+        },
+      },
+    })
+    const overrideRun = apiOverride.run({
+      skillName: 'video-analyze',
+      input: 'Mount default timeout override',
+      references: [{ type: 'video', pathOrUrl: source }],
+      outputSchema: BREAKDOWN_SCHEMA,
+      modality: 'video',
+    })
+    await prepOverrideStarted.promise
+    t.mock.timers.tick(1_500)
+    await assert.rejects(
+      () => overrideRun,
+      (err) => err instanceof OmnimuxError
+        && err.code === 'headless-skill-timeout'
+        && err.details?.stage === 'preparing-media'
+        && err.details?.timeoutMs === 1_500,
+    )
+  })
+
+  it('fails at resolving-skill when prepTimed expires on empty refs and preserves cancellation over timeout', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    t.after(() => t.mock.timers.reset())
+
+    // 1. skills.get ignoring abort past 180s with empty refs must NOT reset to a fresh 300s exec timer.
+    const skillStarted = createDeferred()
+    const skillRelease = createDeferred()
+    let execCalled = false
+    const slowSkillEnv = {
+      provide() {},
+      get(name) {
+        if (name === 'skills') {
+          return {
+            async get() {
+              skillStarted.resolve()
+              await skillRelease.promise
+              return { name: 'video-analyze', content: 'Return JSON.' }
+            },
+          }
+        }
+        if (name === 'textComplete') {
+          return {
+            async execute() {
+              execCalled = true
+              return { mode: 'live', model: 'gemini-4-carbon', text: JSON.stringify({ hook: 'h', structure: 's', shots: [] }) }
+            },
+          }
+        }
+        return undefined
+      },
+      effect() {},
+    }
+    const slowSkillApi = mountHeadlessSkill(slowSkillEnv)
+    const expiredSkillRun = slowSkillApi.run({
+      skillName: 'video-analyze',
+      input: 'Slow skill lookup',
+      modality: 'video',
+      model: 'gemini-4-carbon',
+      outputSchema: BREAKDOWN_SCHEMA,
+    })
+    await skillStarted.promise
+    t.mock.timers.tick(180_000)
+    await flushMicrotasks()
+    skillRelease.resolve()
+    await assert.rejects(
+      () => expiredSkillRun,
+      (err) => err instanceof OmnimuxError
+        && err.code === 'headless-skill-timeout'
+        && err.details?.stage === 'resolving-skill'
+        && err.details?.model === undefined
+        && err.details?.timeoutMs === 180_000
+        && /skill registration/.test(err.message),
+    )
+    assert.equal(execCalled, false, 'expired resolving-skill timer must not start textComplete')
+
+    // 2. Parent abort before timeoutMs must stay headless-skill-cancelled even if downstream ignores abort past timeoutMs.
+    const cancelStarted = createDeferred()
+    const cancelRelease = createDeferred()
+    const cancelController = new AbortController()
+    const cancelEnv = createMockEnv({
+      skills: { 'quick-skill': { name: 'quick-skill', content: 'Return JSON.' } },
+      onExecute: async () => {
+        cancelStarted.resolve()
+        await cancelRelease.promise
+        return { mode: 'live', model: 'gemini-4-carbon', text: JSON.stringify({ hook: 'h', structure: 's', shots: [] }) }
+      },
+    })
+    const cancelApi = mountHeadlessSkill(cancelEnv.ctx)
+    const cancelledRun = cancelApi.run({
+      skillName: 'quick-skill',
+      input: 'Abort race check',
+      modality: 'text',
+      timeoutMs: 500,
+      signal: cancelController.signal,
+      outputSchema: BREAKDOWN_SCHEMA,
+    })
+    await cancelStarted.promise
+    cancelController.abort()
+    t.mock.timers.tick(1_000)
+    await flushMicrotasks()
+    cancelRelease.resolve()
+    await assert.rejects(
+      () => cancelledRun,
+      (err) => err instanceof OmnimuxError && err.code === 'headless-skill-cancelled',
+    )
+    const cancelledJob = cancelApi.listJobs().at(0)
+    assert.equal(cancelledJob.status, 'cancelled')
+    assert.equal(cancelledJob.errorCode, 'headless-skill-cancelled')
+  })
+})
