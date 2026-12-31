@@ -170,6 +170,10 @@ import { DecoderRefusals, admitDecoder, decoderLimitActive, noticeAfterFailedPro
 import { proxiesOn, queueProxies, setProxiesOn } from "../../services/proxy-ingest";
 import { PreviewPlaybackMenu } from "../../../../preview/PreviewPlaybackMenu.jsx";
 import { DecoderLimitNotice } from "../../../../preview/DecoderLimitNotice.jsx";
+import {
+  collectActivePreviewFailureContext,
+  createPreviewFailureReporter,
+} from "../../../../preview/preview-failure-telemetry.js";
 import { getHostProxyStatus, probeHostProxyCapabilities } from "../../../../live/host-proxy.js";
 import { captureNativeVideoFrame, decodeFrameWithWebCodecs } from "./preview/video-frame";
 import { cacheProjectPreview } from "../../services/project-preview-cache";
@@ -3952,6 +3956,10 @@ export const Preview: React.FC = () => {
 
   // A failed frame on a codec the browser cannot decode gets an explanation instead of a bare "unavailable".
   const [previewFailureReason, setPreviewFailureReason] = useState<string | null>(null);
+  const previewFailureReporterRef = useRef<ReturnType<typeof createPreviewFailureReporter> | null>(null);
+  if (!previewFailureReporterRef.current) {
+    previewFailureReporterRef.current = createPreviewFailureReporter();
+  }
   useEffect(() => {
     if (!previewFrameFailed) {
       setPreviewFailureReason(null);
@@ -3959,28 +3967,38 @@ export const Preview: React.FC = () => {
     }
     let cancelled = false;
     const at = useTimelineStore.getState().playheadPosition;
-    const blobs: Blob[] = [];
-    for (const track of project.timeline.tracks) {
-      for (const clip of track.clips) {
-        if (at < clip.startTime || at >= clip.startTime + clip.duration) continue;
-        const media = getMediaItem(clip.mediaId);
-        if (media?.type === "video" && media.blob && !blobs.includes(media.blob)) blobs.push(media.blob);
-      }
-    }
+    const failureContext = collectActivePreviewFailureContext(
+      project.timeline.tracks,
+      at,
+      getMediaItem,
+    );
     void (async () => {
       const desktop = window.openreel?.platform === "desktop";
-      for (const blob of blobs) {
+      let explainedReason: string | null = null;
+      for (const blob of failureContext.blobs) {
+        if (cancelled) return;
         const message = await explainUndecodableVideo(blob, desktop);
         if (message) {
+          explainedReason = message;
           if (!cancelled) setPreviewFailureReason(message);
-          return;
+          break;
         }
+      }
+      if (!cancelled) {
+        previewFailureReporterRef.current?.report({
+          projectId: project.id,
+          playheadSec: at,
+          failureKind: pausedFrameState.error ? "render-error" : "missing-frame-fallback",
+          pausedError: pausedFrameState.error,
+          explainedReason,
+          context: failureContext,
+        });
       }
     })();
     return () => {
       cancelled = true
     };
-  }, [previewFrameFailed, playheadPosition, getMediaItem, project]);
+  }, [previewFrameFailed, playheadPosition, getMediaItem, project, pausedFrameState.error]);
 
   // Check if we can use native video element playback (much faster, hardware-accelerated)
   const canUseNativeVideoPlayback = useCallback(
