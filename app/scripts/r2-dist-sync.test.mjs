@@ -682,10 +682,22 @@ test('live subprocess upload beta, rollout, stop-bleed, and cf-purge-cache work 
     const uploadedStableSig = JSON.parse(mock.objects.get('api/desktop/v2/stable.json.sig').body.toString('utf8'))
     const uploadedStableObj = JSON.parse(uploadedStableRaw.toString('utf8'))
     assert.equal(uploadedStableObj.rollout.percentage, 30)
+    assert.ok(typeof uploadedStableObj.rollout.stageUpdatedAt === 'string' && !Number.isNaN(Date.parse(uploadedStableObj.rollout.stageUpdatedAt)))
+    assert.equal(uploadedStableObj.publishedAt, '2026-12-30T00:00:00.000Z')
     assert.equal(uploadedStableObj.minSupportedVersion, '2.0.40')
     assert.equal(uploadedStableObj.urgency, 'critical')
     assert.equal(uploadedStableSig.keyId, 'k2')
     assert.equal(verifyManifestBytes(uploadedStableRaw, uploadedStableSig, { k2: pair.publicKeyBase64 }).ok, true)
+
+    // 2b. Idempotent same-percentage rollout leaves stageUpdatedAt unchanged.
+    const beforeStageUpdatedAt = uploadedStableObj.rollout.stageUpdatedAt
+    const sameRollRes = await runNodeScript(script, [
+      'rollout', '--version', '2.0.45', '--channel', 'stable',
+      '--rollout-percentage', '30', '--dry-run', '--json',
+    ], baseEnv)
+    assert.equal(sameRollRes.status, 0, sameRollRes.stdout + sameRollRes.stderr)
+    assert.equal(JSON.parse(sameRollRes.stdout).changed, false)
+    assert.equal(JSON.parse(mock.objects.get('api/desktop/v2/stable.json').body.toString('utf8')).rollout.stageUpdatedAt, beforeStageUpdatedAt)
 
     // 3. Live stop-bleed (2.0.45 -> 2.0.44) with byte-exact snapshot restoration.
     mock.uploadLog.length = 0
@@ -723,10 +735,16 @@ test('live subprocess upload beta, rollout, stop-bleed, and cf-purge-cache work 
     ], baseEnv)
     assert.equal(stopRes.status, 0, stopRes.stdout + stopRes.stderr)
     assert.deepEqual(mock.uploadLog.map(item => item.key), [
+      'api/desktop/rollout-state/stable.json',
       'api/desktop/v2/stable.json.sig',
       'api/desktop/v2/stable.json',
       'api/desktop/version-stable.json',
     ])
+    const haltedState = JSON.parse(mock.objects.get('api/desktop/rollout-state/stable.json').body.toString('utf8'))
+    assert.equal(haltedState.halted, true)
+    assert.equal(haltedState.channel, 'stable')
+    assert.equal(haltedState.rolledBackFrom, '2.0.45')
+    assert.equal(haltedState.rolledBackTo, '2.0.44')
     assert.equal(mock.objects.get('api/desktop/v2/stable.json').body.toString('utf8'), oldV2Raw)
     assert.equal(mock.objects.get('api/desktop/v2/stable.json.sig').body.toString('utf8'), oldSigRaw)
     assert.equal(mock.objects.get('api/desktop/version-stable.json').body.toString('utf8'), oldV1Raw)
@@ -767,6 +785,7 @@ test('live subprocess upload beta, rollout, stop-bleed, and cf-purge-cache work 
       for (const fileUrl of batch.files) betaPurged.push(fileUrl)
     }
     assert.ok(betaPurged.includes(`${mock.baseUrl}/api/desktop/v2/beta.json`))
+    assert.ok(betaPurged.includes(`${mock.baseUrl}/api/desktop/rollout-state/beta.json`))
     assert.ok(betaPurged.includes(`${mock.baseUrl}/api/desktop/snapshots/beta/v2.0.45/beta.json`))
     assert.equal(betaPurged.some(item => item.includes('/releases/latest/')), false)
     assert.equal(betaPurged.includes(`${mock.baseUrl}/plugins/dsh-index.json`), false)
@@ -785,6 +804,9 @@ test('live subprocess upload beta, rollout, stop-bleed, and cf-purge-cache work 
     assert.ok(purgedUrls.includes(`${mock.baseUrl}/releases/latest/OmniMux-arm64.dmg`))
     assert.ok(purgedUrls.includes(`${mock.baseUrl}/api/desktop/v2/stable.json`))
     assert.ok(purgedUrls.includes(`${mock.baseUrl}/api/desktop/v2/stable.json.sig`))
+    assert.ok(purgedUrls.includes(`${mock.baseUrl}/api/desktop/rollout-state/stable.json`))
+    assert.ok(purgedUrls.includes(`${mock.baseUrl}/api/desktop/rollout-state/beta.json`))
+    assert.ok(purgedUrls.includes(`${mock.baseUrl}/api/desktop/rollout-state/next.json`))
     assert.ok(purgedUrls.includes(`${mock.baseUrl}/api/desktop/v2/beta.json`))
     assert.ok(purgedUrls.includes(`${mock.baseUrl}/api/desktop/v2/beta.json.sig`))
     assert.ok(purgedUrls.includes(`${mock.baseUrl}/api/desktop/v2/next.json`))
