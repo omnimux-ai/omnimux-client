@@ -1,0 +1,65 @@
+{
+  "issue": 1779,
+  "feature": "rival-accounts-platform-collapse",
+  "environment": {
+    "mode": "worktree-ego-browser",
+    "plugin": "omnimux-inspiration",
+    "bundle": "real RivalAccountColumn + real rival-styles.js + real dsh-ui-kit",
+    "syntheticAccounts": 15,
+    "platforms": {
+      "x": 7,
+      "tiktok": 6,
+      "xiaohongshu": 2
+    },
+    "realModelRequest": false,
+    "note": "Tested against an ephemeral localhost HTTP server serving synthetic account fixtures (Alex Rivera, Mina Chen, etc.) across dark/light themes, 248px regular width, 200px compact column width, and 390px narrow viewport."
+  },
+  "checks": [
+    {
+      "name": "initial-expanded-and-counts",
+      "viewport": "1280x860",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "titles=['X','TikTok','小红书'], counts=['7','6','2'], allCount='15', rows=15, collapseAllLabel='全部折叠', collapseAllState='false', visually verified"
+    },
+    {
+      "name": "single-platform-collapse-menu-close-selected-indicator",
+      "viewport": "1280x860",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "Collapsing X left 8 rows with aria-expanded='false' and localStorage=['x']. Opening TikTok row menu then collapsing TikTok closed the menu (menuOpen=false), left 2 rows, applied .has-selected (inset 2px brand bar), and aligned group count right edge with All count (countRightDelta=0)."
+    },
+    {
+      "name": "reload-persistence",
+      "viewport": "1280x860",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "Reloading restored collapsed=['x','tiktok'] and rows=2 from localStorage key omnimux-inspiration:rival-collapsed-platforms."
+    },
+    {
+      "name": "collapse-all-and-expand-all",
+      "viewport": "1280x860",
+      "theme": "dark",
+      "pass": true,
+      "evidence": "Collapse all yielded rows=0, aria-label='全部展开', data-collapsed-all='true', stored=['x','tiktok','xiaohongshu']. Expand all restored rows=15, aria-label='全部折叠', and removed the storage key (null)."
+    },
+    {
+      "name": "light-theme-and-responsive-widths",
+      "viewport": "1280x860, 700x844 (200px column), 390x844",
+      "theme": "light",
+      "pass": true,
+      "evidence": "Light theme partial collapse rendered cleanly with visible selected bar; 390px had docOverflow=false (aside 356/356); 700px container triggered 200px compact column with aside 198/198 and no wrapping or overflow. Visually verified."
+    },
+    {
+      "name": "english-locale-labels",
+      "viewport": "700x844",
+      "theme": "light",
+      "pass": true,
+      "evidence": "collapseAll='Collapse all', xToggle='Expand X', xhsToggle='Collapse Xiaohongshu'."
+    }
+  ],
+  "notVerified": [
+    "Full live desktop Electron Dev shell runtime with real cloud-collected rival accounts was not executed in this worktree browser pass (scheduled for post-merge Dev sync verification).",
+    "On the dark collapsed-all screenshot, the chevron rotation transition (140ms) on the last group was still mid-animation at capture time; final settled rotation is asserted in the headless Chromium E2E test."
+  ]
+}

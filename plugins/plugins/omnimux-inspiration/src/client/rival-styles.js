@@ -999,9 +999,21 @@ export const RIVAL_CSS = `
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   padding: 0 2px 2px;
   min-width: 0;
+}
+.omnimux-rival-accounts-collapse-all {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+}
+.omnimux-rival-accounts-collapse-all:hover:not(:disabled) {
+  color: var(--dsw-alias-label-primary);
 }
 .omnimux-rival-accounts-title {
   flex: 0 1 auto;
@@ -1043,6 +1055,7 @@ export const RIVAL_CSS = `
 }
 .omnimux-rival-accounts-all-count {
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-tertiary);
 }
 .omnimux-rival-account-group {
@@ -1051,13 +1064,77 @@ export const RIVAL_CSS = `
   gap: 2px;
   margin-top: 6px;
 }
-.omnimux-rival-account-group-title {
-  margin: 0 0 2px;
+.omnimux-rival-account-group.is-collapsed {
+  gap: 0;
+}
+.omnimux-rival-account-group-heading {
+  margin: 0;
+  display: flex;
+}
+.omnimux-rival-account-group-toggle {
+  width: 100%;
+  height: 26px;
+  min-height: 26px;
   padding: 0 8px;
+  border: 0;
+  gap: 6px;
+  justify-content: flex-start;
+  border-radius: 6px;
+  color: var(--dsw-alias-label-tertiary);
+  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+              color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+.omnimux-rival-account-group-toggle > .label {
+  display: contents;
+}
+.omnimux-rival-account-group-toggle:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+}
+.omnimux-rival-account-group-toggle:focus-visible {
+  outline-offset: -2px;
+}
+.omnimux-rival-account-group-toggle.has-selected {
+  background: var(--dsw-alias-interactive-bg-hover);
+  box-shadow: inset 2px 0 0 var(--dsw-alias-brand-primary, var(--dsw-alias-label-primary));
+  color: var(--dsw-alias-label-primary);
+}
+.omnimux-rival-account-group-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  transform: rotate(0deg);
+  transition: transform var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+.omnimux-rival-account-group-chevron.is-collapsed {
+  transform: rotate(-90deg);
+}
+.omnimux-rival-account-group-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12px;
   font-weight: 500;
   letter-spacing: .04em;
+  color: inherit;
+}
+.omnimux-rival-account-group-count {
+  margin-left: auto;
+  flex: none;
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-tertiary);
+}
+.omnimux-rival-account-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .omnimux-rival-menu {
   position: fixed;
@@ -1448,6 +1525,8 @@ export const RIVAL_CSS = `
   .omnimux-rival-filter-row,
   .omnimux-rival-filter-more,
   .omnimux-rival-filter-jump,
+  .omnimux-rival-account-group-toggle,
+  .omnimux-rival-account-group-chevron,
   .omnimux-rival-card,
   .omnimux-rival-card-media,
   .omnimux-rival-timeline-item,
