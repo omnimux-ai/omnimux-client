@@ -12,6 +12,17 @@
  */
 import { spawnSync } from 'node:child_process';
 
+export const DESKTOP_LAUNCH_SANITIZED_VARS = Object.freeze([
+  'DSH_HOME',
+  'DSH_PROFILE',
+  'DSH_PROFILE_DIR',
+  'DSH_SESSION_ID',
+  'DSH_SHELL',
+  'DSH_WEB_URL',
+  'DSH_DESKTOP_NEXT_HOME',
+  'ELECTRON_RUN_AS_NODE',
+]);
+
 /**
  * GUI launch environment: copy the current environment and drop
  * `ELECTRON_RUN_AS_NODE`. Other variables (PATH, DSH_* …) stay untouched, and
@@ -22,6 +33,20 @@ import { spawnSync } from 'node:child_process';
 export function devLaunchEnv(env = process.env) {
   const next = { ...env };
   delete next.ELECTRON_RUN_AS_NODE;
+  return next;
+}
+
+/**
+ * Full desktop restart launch environment: strips `DSH_*` data-directory and
+ * session overrides alongside `ELECTRON_RUN_AS_NODE` without mutating input.
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {NodeJS.ProcessEnv}
+ */
+export function sanitizedDesktopLaunchEnv(env = process.env) {
+  const next = { ...env };
+  for (const key of DESKTOP_LAUNCH_SANITIZED_VARS) {
+    delete next[key];
+  }
   return next;
 }
 

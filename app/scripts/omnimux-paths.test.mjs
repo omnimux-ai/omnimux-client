@@ -437,11 +437,15 @@ test('omnimux.mjs restart dev blocks active/unsafe/invalid upgrade locks while a
           const homeDir = join(scratch, 'home')
           mkdirSync(fakeBin, { recursive: true })
           mkdirSync(homeDir, { recursive: true })
-          for (const cmd of ['pkill', 'sleep', 'open']) {
+          for (const cmd of ['pkill', 'sleep', 'open', 'osascript']) {
             const bin = join(fakeBin, cmd)
             writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' '${cmd}' "$@" >> "$OMNIMUX_LOCK_TRACE"\n`)
             chmodSync(bin, 0o700)
           }
+          writeFileSync(join(fakeBin, 'pgrep'), '#!/bin/sh\nif [ -f "$OMNIMUX_LOCK_TRACE" ]; then echo 4242; exit 0; fi\nexit 1\n')
+          chmodSync(join(fakeBin, 'pgrep'), 0o700)
+          writeFileSync(join(fakeBin, 'ps'), '#!/bin/sh\nif [ "$2" = "4242" ]; then echo "/Applications/OmniMux Dev.app/Contents/MacOS/OmniMux"; exit 0; fi\nexit 1\n')
+          chmodSync(join(fakeBin, 'ps'), 0o700)
 
           if (mode === 'active') {
             writeUpgradeControlLock(homeDir, {
@@ -492,6 +496,7 @@ test('omnimux.mjs restart dev blocks active/unsafe/invalid upgrade locks while a
           if (mode === 'dead-pid' || mode === 'active-json-only') {
             assert.equal(devRes.status, 0, `${mode}: ${devRes.stderr}`)
             assert.equal(existsSync(traceFile), true)
+            assert.equal(readFileSync(traceFile, 'utf8').includes('pkill'), false, `${mode}: restart dev must not call pkill`)
           } else {
             assert.equal(devRes.status, 1, `${mode} should fail: ${devRes.stdout}`)
             assert.match(devRes.stderr, /升级|operation\.lock/u)
@@ -565,11 +570,15 @@ test('real acquireDesktopDataOperationLock interoperates end-to-end with dev-upg
     mkdirSync(profileDir, { recursive: true })
     mkdirSync(fakeBin, { recursive: true })
     writeFileSync(join(profileDir, 'cordis.patch.yml'), '- id: omnimux\n  config: {}\n')
-    for (const cmd of ['pkill', 'sleep', 'open']) {
+    for (const cmd of ['pkill', 'sleep', 'open', 'osascript']) {
       const bin = join(fakeBin, cmd)
       writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' '${cmd}' "$@" >> "$OMNIMUX_LOCK_TRACE"\n`)
       chmodSync(bin, 0o700)
     }
+    writeFileSync(join(fakeBin, 'pgrep'), '#!/bin/sh\nexit 1\n')
+    chmodSync(join(fakeBin, 'pgrep'), 0o700)
+    writeFileSync(join(fakeBin, 'ps'), '#!/bin/sh\nexit 1\n')
+    chmodSync(join(fakeBin, 'ps'), 0o700)
 
     const lease = acquireDesktopDataOperationLock(userDataDir, 'Dev profile upgrade')
     try {
@@ -603,6 +612,11 @@ test('real acquireDesktopDataOperationLock interoperates end-to-end with dev-upg
     }
 
     assert.equal(inspectDevUpgradeLock({ devHome }).busy, false)
+    // Simulate launch confirmation after fake `open` writes to trace file.
+    writeFileSync(join(fakeBin, 'pgrep'), '#!/bin/sh\nif [ -f "$OMNIMUX_LOCK_TRACE" ]; then echo 4242; exit 0; fi\nexit 1\n')
+    chmodSync(join(fakeBin, 'pgrep'), 0o700)
+    writeFileSync(join(fakeBin, 'ps'), '#!/bin/sh\nif [ "$2" = "4242" ]; then echo "/Applications/OmniMux Dev.app/Contents/MacOS/OmniMux"; exit 0; fi\nexit 1\n')
+    chmodSync(join(fakeBin, 'ps'), 0o700)
     const envAfter = { ...cleanEnv(), HOME: homeDir, PATH: `${fakeBin}:${dirname(process.execPath)}:/usr/bin:/bin`, OMNIMUX_LOCK_TRACE: traceFile }
     delete envAfter.DSH_AGENT_SESSION
     delete envAfter.AGENT_ROLE
@@ -613,6 +627,9 @@ test('real acquireDesktopDataOperationLock interoperates end-to-end with dev-upg
       encoding: 'utf8',
     })
     assert.equal(allowedRestart.status, 0, allowedRestart.stderr)
+    const traceText = readFileSync(traceFile, 'utf8')
+    assert.equal(traceText.includes('pkill'), false, 'restart dev must never call pkill')
+    assert.equal(traceText.includes('open\n-a\nOmniMux Dev'), true, 'restart dev should launch via open')
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }

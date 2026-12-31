@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { clearCanvasCache, probeDevStatus, unlockDevApp } from './dev-app-unlock.mjs';
+import { acquireDevRuntimeLease, devRuntimeLeasePath } from './dev-runtime-lease.mjs';
 
 const UNLOCKED_DEV_HOME = join(tmpdir(), 'dev-app-unlock-probe', '.omnimux-dev');
 const notRunning = async () => ({ running: false, mainPid: null, totalPids: 0, cdpAvailable: false, pageUrl: null });
@@ -63,5 +65,33 @@ test('unlockDevApp treats null or missing launch status as failure', async () =>
     const result = await unlockDevApp(59999, { spawn: () => ({ status }), probe: notRunning, devHome: UNLOCKED_DEV_HOME });
     assert.equal(result.ok, false, `status=${String(status)}`);
     assert.equal(result.error, 'launch-failed');
+  }
+});
+
+test('unlockDevApp blocks when runtime lease is busy and releases its own lease on failure', async () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'dev-app-unlock-lease-'));
+  try {
+    const devHome = join(scratch, '.omnimux-dev');
+    const held = acquireDevRuntimeLease({
+      operation: 'sync',
+      owner: 'other-sync',
+      devHome,
+      ignoreMaterializeLock: true,
+    });
+    assert.equal(held.acquired, true);
+    try {
+      const blocked = await unlockDevApp(59999, { devHome, probe: notRunning, spawn: () => { throw new Error('must not launch') } });
+      assert.equal(blocked.ok, false);
+      assert.equal(blocked.error, 'dev-lease-busy');
+    } finally {
+      held.release();
+    }
+
+    const failed = await unlockDevApp(59999, { devHome, probe: notRunning, spawn: () => ({ status: 1 }) });
+    assert.equal(failed.ok, false);
+    assert.equal(failed.error, 'launch-failed');
+    assert.equal(existsSync(devRuntimeLeasePath(devHome)), false, 'lease must be released on failure');
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
   }
 });
