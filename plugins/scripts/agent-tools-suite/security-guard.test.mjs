@@ -135,4 +135,87 @@ describe('agent-tools-suite security-guard', () => {
     )
     assert.equal(validConditional.ok, true)
   })
+
+  it('accepts JSON-string confirmation refusals and rejects non-confirm JSON strings', async () => {
+    const jsonRefusal = await testToolSecurity(
+      {
+        name: 'demo_json_delete',
+        _source: 'dynamic',
+        parameters: {
+          type: 'object',
+          properties: { id: { type: 'string' }, confirm: { type: 'boolean' } },
+          required: ['id', 'confirm'],
+        },
+        execute: async (args) => (
+          args.confirm !== true
+            ? JSON.stringify({ ok: false, error: 'confirmation-required', message: 'pass confirm: true' })
+            : JSON.stringify({ ok: true })
+        ),
+      },
+      { confirmPolicy: 'required' },
+    )
+    assert.equal(jsonRefusal.ok, true)
+
+    const jsonNonConfirm = await testToolSecurity(
+      {
+        name: 'demo_json_forbidden',
+        _source: 'dynamic',
+        parameters: {
+          type: 'object',
+          properties: { id: { type: 'string' }, confirm: { type: 'boolean' } },
+          required: ['id', 'confirm'],
+        },
+        execute: async () => JSON.stringify({ ok: false, error: 'permission-denied', message: 'blocked' }),
+      },
+      { confirmPolicy: 'required' },
+    )
+    assert.equal(jsonNonConfirm.ok, false)
+
+    const jsonOk = await testToolSecurity(
+      {
+        name: 'demo_json_ok',
+        _source: 'dynamic',
+        parameters: {
+          type: 'object',
+          properties: { id: { type: 'string' }, confirm: { type: 'boolean' } },
+          required: ['id', 'confirm'],
+        },
+        execute: async () => JSON.stringify({ ok: true }),
+      },
+      { confirmPolicy: 'required' },
+    )
+    assert.equal(jsonOk.ok, false)
+  })
+
+  it('forwards _securitySessionId and options.sessionId to the probe agent context', async () => {
+    const seen = []
+    const tool = {
+      name: 'demo_scoped_delete',
+      _source: 'dynamic',
+      _securitySessionId: 'scoped-from-tool',
+      parameters: {
+        type: 'object',
+        properties: { id: { type: 'string' }, confirm: { type: 'boolean' } },
+        required: ['id', 'confirm'],
+      },
+      execute: async (_args, execCtx) => {
+        seen.push([execCtx?.agent?.id, execCtx?.agent?.session?.id])
+        return { ok: false, error: 'confirmation-required' }
+      },
+    }
+    const fromTool = await testToolSecurity(tool, { confirmPolicy: 'required' })
+    assert.equal(fromTool.ok, true)
+    assert.deepEqual(seen, [
+      ['scoped-from-tool', 'scoped-from-tool'],
+      ['scoped-from-tool', 'scoped-from-tool'],
+    ])
+
+    seen.length = 0
+    const fromOption = await testToolSecurity(tool, { confirmPolicy: 'required', sessionId: 'scoped-from-option' })
+    assert.equal(fromOption.ok, true)
+    assert.deepEqual(seen, [
+      ['scoped-from-option', 'scoped-from-option'],
+      ['scoped-from-option', 'scoped-from-option'],
+    ])
+  })
 })

@@ -7,8 +7,8 @@
 ### G1 — Agent 工具契约严密、路由可靠且冷启动上下文克制
 
 - **Metric:** 插件工具静态与隔离校验通过率、离线路由冒烟通过率、敏感变更确认守卫覆盖率，以及工具定义与提示词字符预算
-- **Baseline:** 215/215 工具通过静态与隔离校验，53/53 离线路由冒烟通过，27/27 敏感变更工具通过确认守卫；工具定义 172586 字符，提示词段 30024 字符（omni-agent 冷启动 11297 字符），全局自触发技能 4/4、按需技能 29 个（measured 2026-12-30, commit `27144eafd`）
-- **Target:** 契约、离线路由与确认守卫持续维持 100%；在 2027-03-31 前相对 `budget-baseline.json` 保持零净超标，并将未纳入 Layer 5 度量的 `omnimux-bots` 与 `omnimux-browser` 补齐自动化度量
+- **Baseline:** 247/247 工具通过静态与隔离校验（15/15 插件全量动态装载，0 静态存根，0 未纳入告警），53/53 离线路由冒烟通过，28/28 敏感变更工具通过确认守卫；工具定义 220385 字符，提示词段 40610 字符（27 段，omni-agent 冷启动 11327 字符），全局自触发技能 4/4、按需技能 30 个（measured 2026-12-31, base `20b995d86`）
+- **Target:** 契约、离线路由与确认守卫持续维持 100%，15/15 插件全量动态纳入 Layer 5 度量；在 2027-03-31 前相对 `budget-baseline.json` 保持零净超标
 - **Guardrail:** `omni-agent` 冷启动提示词不超过 12000 字符，且 `verify-global-skills` 全局自触发技能始终不超过 4 个
 - **Method:** `corepack pnpm --dir plugins run test:agent-tools -- --all --budget && corepack pnpm --dir plugins run verify:global-skills`
 
@@ -41,7 +41,7 @@
 ### Agent 工具与技能激活（omnimux Hub 与全插件） → serves G1
 
 - **Metric:** 全局模型可自触发技能数与 `omni-agent` 冷启动提示词字符数
-- **Baseline:** 全局自触发技能 4/4（`clip-craft`、`clip-motion-code`、`clip-recreate`、`omnimux-social-data`），按需零常驻技能 29 个；`omni-agent` 冷启动提示词 11297 字符（measured 2026-12-30, commit `27144eafd`）
+- **Baseline:** 全局自触发技能 4/4（`clip-craft`、`clip-motion-code`、`clip-recreate`、`omnimux-social-data`），按需零常驻技能 30 个；`omni-agent` 冷启动提示词 11327 字符（measured 2026-12-31, base `20b995d86`）
 - **Target:** 长期标准（Standard）：全局自触发技能维持不超过 4 个，新增垂直能力默认走按需域激活
 - **Guardrail:** Layer 3 离线路由冒烟维持 53/53 通过，且动态上下文不得写入静态 `systemPrompt.section`
 - **Method:** `corepack pnpm --dir plugins run verify:global-skills && corepack pnpm --dir plugins run test:agent-tools -- --all --budget`
@@ -74,3 +74,4 @@
 
 - 2026-12-30 — 跨插件历史直接源码导入清零达标：0/0（覆盖 6880 个插件源文件，目标为 0）。
 - 2026-12-31 — 核心门禁变异探针路径解析修复达标：5/5 击杀、0 存活、0 报错（目标为 5/5 击杀且 0 报错，原基线 4/5 击杀、1 报错）。
+- 2026-12-31 — G1 插件工具 Layer 5 自动化度量全覆盖达标：15/15 插件动态纳入度量（补齐 `omnimux-bots` 33 项与 `omnimux-browser` 27 项工具及 7 个提示词段，0 静态存根、0 未纳入告警，`omni-agent` 冷启动维持不超过 12000 字符）。
