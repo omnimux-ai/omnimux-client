@@ -271,11 +271,10 @@ export function createPublishOrchestrator(deps) {
       bus?.emit?.({
         type: 'omnimux:funnel',
         payload: {
-          event: 'funnel-social-publish',
+          event: 'funnel-social-resolution',
           platform: record.platform || 'other',
           publishAction: record.publishAction || 'publish',
-          status: nextStatus,
-          reasonCode: resolution,
+          resolution,
           trigger: task?.scheduledAt ? 'schedule' : caller === 'ui' ? 'manual' : caller === 'agent' ? 'agent' : 'unknown',
         },
       })

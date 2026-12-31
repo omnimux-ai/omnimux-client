@@ -38,7 +38,7 @@ const BOTS_PLUGIN_ID = 'omnimux-bots'
 const FIXTURE_ALPHA_ID = 'omnimux-alpha-fixture'
 const FIXTURE_ALPHA_IDS = [FIXTURE_ALPHA_ID]
 const FIXTURE_ALPHA_REGISTRY = JSON.stringify({
-  [FIXTURE_ALPHA_ID]: { stage: 'alpha', toolPrefixes: ['omnimux_alpha_fixture_'] },
+  'omnimux-alpha-fixture': { stage: 'alpha', toolPrefixes: ['omnimux_alpha_fixture_'] },
 }, null, 2) + '\n'
 const allPlugins = [...new Set([...syncStablePluginIds(), BOTS_PLUGIN_ID, ...FIXTURE_ALPHA_IDS])]
 
@@ -280,8 +280,9 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
     assert.equal(result.status, 0, result.stderr || result.stdout)
     assertPluginAbsent(cleanHome, '.omnimux-dev', BOTS_PLUGIN_ID)
     const manifest = readManifest(cleanHome, '.omnimux-dev')
+    const depMap = new Map(Object.entries(manifest.dependencies))
     for (const name of [...FIXTURE_ALPHA_IDS, ...devOnlySet]) {
-      assert.equal(manifest.dependencies[name], `file:.materialize-snapshots/plugins/${name}`)
+      assert.equal(depMap.get(name), `file:.materialize-snapshots/plugins/${name}`)
       assert.ok(manifest.dsh.profile.bundles.includes(name))
       assert.ok(existsSync(join(profileDir(cleanHome, '.omnimux-dev'), '.materialize-snapshots/plugins', name)))
       assert.ok(existsSync(join(profileDir(cleanHome, '.omnimux-dev'), 'node_modules', name)))
@@ -340,8 +341,9 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
     const profile = profileDir(fixtureRoot, '.omnimux')
     const manifest = readManifest(fixtureRoot, '.omnimux')
     const virtualEntries = readdirSync(join(profile, 'node_modules/.pnpm'))
+    const prodDepMap = new Map(Object.entries(manifest.dependencies))
     for (const name of FIXTURE_ALPHA_IDS) {
-      assert.equal(manifest.dependencies[name], undefined)
+      assert.equal(prodDepMap.get(name), undefined)
       assert.equal(manifest.dsh.profile.bundles.includes(name), false)
       assert.equal(existsSync(join(profile, '.materialize-snapshots/plugins', name)), false)
       assert.equal(existsSync(join(profile, 'node_modules', name)), false)
@@ -389,10 +391,10 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
     const result = run(fixtureRoot, ['--all', FIXTURE_ALPHA_ID])
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
     const devManifest = readManifest(fixtureRoot, '.omnimux-dev')
-    assert.ok(devManifest.dependencies[FIXTURE_ALPHA_ID])
+    assert.ok(devManifest.dependencies['omnimux-alpha-fixture'])
     assert.ok(devManifest.dsh.profile.bundles.includes(FIXTURE_ALPHA_ID))
     const prodManifest = readManifest(fixtureRoot, '.omnimux')
-    assert.equal(prodManifest.dependencies[FIXTURE_ALPHA_ID], undefined)
+    assert.equal(prodManifest.dependencies['omnimux-alpha-fixture'], undefined)
     assert.equal(readChannel(fixtureRoot, '.omnimux'), 'production')
     assert.equal(readChannel(fixtureRoot, '.omnimux-dev'), 'development')
     assert.doesNotMatch(result.stdout, /\.dsh\/profiles\/omnimux/)
@@ -425,8 +427,9 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
         assert.equal(result.status, 0, `${entrypoint}/${alias}: ${result.stderr || result.stdout}`)
         assert.equal(readChannel(home, '.omnimux'), 'production')
         const manifest = readManifest(home, '.omnimux')
+        const aliasDepMap = new Map(Object.entries(manifest.dependencies))
         for (const name of FIXTURE_ALPHA_IDS) {
-          assert.equal(manifest.dependencies[name], undefined)
+          assert.equal(aliasDepMap.get(name), undefined)
           assert.equal(manifest.dsh.profile.bundles.includes(name), false)
           assert.equal(existsSync(join(profileDir(home, '.omnimux'), 'node_modules', name)), false)
         }

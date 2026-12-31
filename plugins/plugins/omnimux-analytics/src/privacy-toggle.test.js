@@ -63,3 +63,21 @@ test('missing preference file defaults to enabled', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('remains disabled until initial async preference read completes (no startup race)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'omnimux-privacy-race-'))
+  try {
+    const prefFile = join(dir, 'desktop-preferences-extra.json')
+    await writeFile(prefFile, JSON.stringify({ usageAnalytics: false }))
+    const toggle = createPrivacyToggle({ prefFile })
+    assert.equal(toggle.isReady(), false)
+    assert.equal(toggle.isCloudEnabled(), false)
+    const enabled = await toggle.ready
+    assert.equal(toggle.isReady(), true)
+    assert.equal(enabled, false)
+    assert.equal(toggle.isCloudEnabled(), false)
+    toggle.dispose()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

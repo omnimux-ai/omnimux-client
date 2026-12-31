@@ -29,6 +29,21 @@ const STAGE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u
 
 const ALLOWED_STAGE_KEYS = new Set(['name', 'stage', 'dwellMs'])
 const ALLOWED_TAB_KEYS = new Set(['name', 'tabId', 'dwellMs'])
+const RESERVED_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+  'toString',
+  'valueOf',
+  'hasOwnProperty',
+  'isPrototypeOf',
+  'propertyIsEnumerable',
+  'toLocaleString',
+  '__defineGetter__',
+  '__defineSetter__',
+  '__lookupGetter__',
+  '__lookupSetter__',
+])
 
 /**
  * @typedef {{ name: string, data: { stage?: string, tabId?: string, dwellMs?: number } }} StageEvent
@@ -39,6 +54,7 @@ function isValidIdentifier(value) {
     && value.length > 0
     && value.length <= MAX_STAGE_ID_LENGTH
     && STAGE_ID_PATTERN.test(value)
+    && !RESERVED_KEYS.has(value)
 }
 
 function parseDwellMs(rawValue) {

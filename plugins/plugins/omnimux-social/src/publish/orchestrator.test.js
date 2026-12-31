@@ -544,6 +544,32 @@ describe('PublishOrchestrator, MediaStore, and TikTokAdapter safety gates', () =
       assert.ok(!JSON.stringify(emitted[0]).includes(forbidden), `unexpected PII leak: ${forbidden}`)
     }
 
+    // Resolution emits funnel-social-resolution (separate from automated attempts).
+    const resRec = await recordsStore.create({
+      platform: 'tiktok',
+      title: 'Uncertain Resolution Check',
+      accounts: [{ id: acc.id, platform: 'tiktok', handle: acc.handle }],
+    })
+    await recordsStore.updateTask(resRec.id, resRec.tasks[0].id, { status: 'uncertain', ambiguousAfterSubmit: true })
+    await orchestrator.resolveUncertain({
+      recordId: resRec.id,
+      taskId: resRec.tasks[0].id,
+      resolution: 'confirmed_published',
+      confirm: true,
+      caller: 'ui',
+    })
+    assert.equal(emitted.length, 2)
+    assert.deepEqual(emitted[1], {
+      type: 'omnimux:funnel',
+      payload: {
+        event: 'funnel-social-resolution',
+        platform: 'tiktok',
+        publishAction: 'publish',
+        resolution: 'confirmed_published',
+        trigger: 'manual',
+      },
+    })
+
     // Throwing hubEvents must never break publish or resolveUncertain.
     const uncertainRec = await recordsStore.create({
       platform: 'tiktok',

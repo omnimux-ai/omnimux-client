@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { apply, ANALYTICS_TOOL_NAMES } from './index.js'
 
 /**
@@ -207,9 +210,6 @@ test('omnimux-analytics tolerates a seam that only exposes one capability', asyn
 })
 
 test('analytics_get_local_funnel returns local daily numeric summary without requiring cloud config', async () => {
-  const { mkdtemp, rm } = await import('node:fs/promises')
-  const { tmpdir } = await import('node:os')
-  const { join } = await import('node:path')
   const home = await mkdtemp(join(tmpdir(), 'omnimux-analytics-tool-'))
   try {
     const subscribers = []

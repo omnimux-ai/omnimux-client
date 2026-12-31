@@ -12,7 +12,7 @@ OmniMux 产品插件用量与北极星漏斗埋点（[基础设施档位 `infras
 - `agent/session-start` — 上报会话启动：`agent` / `source`；
 - 插件加载时上报一次 `plugin-load`（含插件版本）；
 - `POST /omnimux-analytics/event` — 渲染层上报**首层页面与工作台标签页使用**：渲染半边同时订阅 `window.__omnimuxStage`（`stage-open` / `stage-close`）与 `window.__omnimuxWorkbench`（`tab-open` / `tab-close`），上报页面或标签页标识与停留时长 `dwellMs`。队列由宿主持有，渲染层不接触站点编号；
-- `hubEvents`（`omnimux:funnel`）— 被动监听四大自动化业务终态（`funnel-social-publish`、`funnel-clip-export`、`funnel-workflow-run`、`funnel-bot-task`），经封闭白名单清洗后仅保留枚举、有限整数与机器错误码；
+- `hubEvents`（`omnimux:funnel`）— 被动监听四大自动化业务终态（`funnel-social-publish`、`funnel-clip-export`、`funnel-workflow-run`、`funnel-bot-task`）以及存疑态人工核验结果（`funnel-social-resolution`，单独计数且不混入自动化一次送达率），经封闭白名单清洗后仅保留枚举、有限整数与机器错误码；
 - 本机 90 天轻量按日整数汇总 — 异步原子写入 `${DSH_HOME}/omnimux-analytics/daily-funnel-rollup.json`（只保存整数计数与日期桶，不含任何内容或隐私字段），通过配对的 `GET /omnimux-analytics/local-funnel?days=7|14|30` 与 Agent 工具 `analytics_get_local_funnel` 读取；
 - 隐私开关同步 — 通过环境变量 `OMNIMUX_ANALYTICS_PREF_FILE` 异步监听桌面偏好文件（`desktop-preferences-extra.json` 中的 `usageAnalytics`，默认开启），在 **设置 → 通用 → 隐私与统计** 关闭后会立即停止云端发送并清空待发队列；`OMNIMUX_ANALYTICS_DISABLED=1`（或 `true`）作为硬开关强制禁用云端发送。
 
@@ -133,7 +133,7 @@ Umami 后台（`https://analytics.omnimux.ai`）→ 选择为该插件建的 Sit
 - `plugin-load`：插件装载次数 / 版本分布（可发现旧版本仍在跑）；
 - `stage-open` / `stage-close`：旧舞台型一级页面使用（`data.stage` 是页面标识，`stage-close` 另带 `data.dwellMs` 停留时长）；
 - `tab-open` / `tab-close`：工作台标签页使用（`data.tabId` 是白名单标签页标识，`tab-close` 另带 `data.dwellMs` 停留时长）；
-- `funnel-social-publish` / `funnel-clip-export` / `funnel-workflow-run` / `funnel-bot-task`：北极星（G5）四大自动化终态计数与错误码。
+- `funnel-social-publish` / `funnel-clip-export` / `funnel-workflow-run` / `funnel-bot-task`：北极星（G5）四大自动化终态计数与错误码（`funnel-social-resolution` 单独记录存疑态人工核验结果，不计入自动化一次送达率）。
 
 按 `data.plugin` 过滤即可对比各插件的使用情况；按 `data.stage` 或 `data.tabId` 过滤即可看各功能页面的打开次数与停留时长。
 

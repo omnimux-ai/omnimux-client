@@ -5,6 +5,7 @@ import { bucketNodeCount, FUNNEL_EVENT_NAMES, parseFunnelEvent } from './funnel-
 test('parses all four funnel event types and strips adversarial PII fields', () => {
   assert.deepEqual(FUNNEL_EVENT_NAMES, [
     'funnel-social-publish',
+    'funnel-social-resolution',
     'funnel-clip-export',
     'funnel-workflow-run',
     'funnel-bot-task',
@@ -127,6 +128,25 @@ test('drops malformed machine codes, unknown statuses, and non-objects', () => {
       trigger: 'unknown',
     },
   })
+  const resolution = parseFunnelEvent({
+    event: 'funnel-social-resolution',
+    platform: 'tiktok',
+    publishAction: 'publish',
+    resolution: 'confirmed_published',
+    trigger: 'manual',
+    reason: 'PRIVATE HUMAN NOTE',
+  })
+  assert.deepEqual(resolution, {
+    name: 'funnel-social-resolution',
+    data: {
+      platform: 'tiktok',
+      publishAction: 'publish',
+      resolution: 'confirmed_published',
+      trigger: 'manual',
+    },
+  })
+
+  assert.equal(parseFunnelEvent({ event: 'funnel-social-resolution', resolution: 'bogus' }), undefined)
 })
 
 test('bucketNodeCount maps raw node counts into coarse privacy buckets', () => {

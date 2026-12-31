@@ -11,6 +11,7 @@ export const FUNNEL_HUB_EVENT_TYPE = 'omnimux:funnel'
 
 export const FUNNEL_EVENT_NAMES = Object.freeze([
   'funnel-social-publish',
+  'funnel-social-resolution',
   'funnel-clip-export',
   'funnel-workflow-run',
   'funnel-bot-task',
@@ -34,6 +35,7 @@ const SOCIAL_PLATFORMS = new Set([
   'other',
 ])
 const SOCIAL_ACTIONS = new Set(['publish', 'platform_draft'])
+const SOCIAL_RESOLUTIONS = new Set(['confirmed_published', 'confirmed_not_published'])
 const SOCIAL_STATUSES = new Set([
   'published',
   'saved_to_platform_draft',
@@ -117,6 +119,19 @@ export function parseFunnelEvent(rawPayload) {
     if (reasonCode) data.reasonCode = reasonCode
     const durationMs = pickDurationMs(raw.durationMs)
     if (durationMs !== undefined) data.durationMs = durationMs
+    return { name: eventName, data }
+  }
+
+  if (eventName === 'funnel-social-resolution') {
+    const resolution = typeof raw.resolution === 'string' ? raw.resolution.trim().toLowerCase() : ''
+    if (!SOCIAL_RESOLUTIONS.has(resolution)) return undefined
+    /** @type {Record<string, string | number>} */
+    const data = {
+      platform: pickEnum(raw.platform, SOCIAL_PLATFORMS, 'other'),
+      publishAction: pickEnum(raw.publishAction, SOCIAL_ACTIONS, 'publish'),
+      resolution,
+      trigger: pickEnum(raw.trigger, SOCIAL_TRIGGERS, 'unknown'),
+    }
     return { name: eventName, data }
   }
 

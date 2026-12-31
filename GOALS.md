@@ -129,7 +129,7 @@
 ### 无头遥测与可观测底座（omnimux-analytics） → serves G5
 
 - **Metric:** 单元测试通过率，以及对工作台 Tab 曝光、内容生产终态与社媒发布终态的脱敏事件覆盖率
-- **Baseline:** `omnimux-analytics` 已晋级 `infrastructure` 常驻预装（市场隐藏），新增桌面一键关闭开关（`desktop-preferences-extra.json` 的 `usageAnalytics`，默认开启）与 `OMNIMUX_ANALYTICS_DISABLED=1` 硬开关，已覆盖旧舞台页（`stage-open` / `stage-close`）、工作台标签页（`tab-open` / `tab-close`）与四大自动化终态（`funnel-social-publish`、`funnel-clip-export`、`funnel-workflow-run`、`funnel-bot-task`），并提供本机 90 天按日整数汇总与 `analytics_get_local_funnel` 工具，单测 89/89 通过（measured 2026-12-31, base `40c930992`）；线上连续 14 天真实基线须待发版并注入收集端站点编号后采集
+- **Baseline:** `omnimux-analytics` 已晋级 `infrastructure` 常驻预装（市场隐藏），新增桌面一键关闭开关（`desktop-preferences-extra.json` 的 `usageAnalytics`，默认开启）与 `OMNIMUX_ANALYTICS_DISABLED=1` 硬开关，已覆盖旧舞台页（`stage-open` / `stage-close`）、工作台标签页（`tab-open` / `tab-close`）与四大自动化终态（`funnel-social-publish`、`funnel-clip-export`、`funnel-workflow-run`、`funnel-bot-task`），并提供本机 90 天按日整数汇总与 `analytics_get_local_funnel` 工具，单测 95/95 通过（measured 2026-12-31, base `40c930992`）；线上连续 14 天真实基线须待发版并注入收集端站点编号后采集
 - **Target:** 在 2027-01-31 前于 [PRIVACY.md](PRIVACY.md) 边界内扩展工作台 Tab 曝光与核心自动化漏斗（生产、导出、发布/存草稿终态错误码）脱敏计数，提供明确授权或一键关闭机制并产出首份连续 14 天真实基线
 - **Guardrail:** 永不采集输入参数、提示词、错误原文、媒体内容、账号名与本地路径；遥测异常零影响工具执行与主业务管线
 - **Method:** `corepack pnpm --filter omnimux-analytics test`

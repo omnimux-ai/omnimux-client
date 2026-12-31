@@ -26,19 +26,45 @@ export function createPrivacyToggle(options = {}) {
   const log = options.log ?? console
 
   let prefEnabled = true
+  let loaded = envDisabled || !prefFile
   let disposed = false
   /** @type {import('node:fs').FSWatcher | null} */
   let watcher = null
   /** @type {Promise<void> | null} */
   let inFlight = null
 
-  const isCloudEnabled = () => !envDisabled && prefEnabled
+  const isCloudEnabled = () => !envDisabled && loaded && prefEnabled
+  const isReady = () => loaded
 
   function applyValue(nextEnabled) {
     const wasEnabled = isCloudEnabled()
     prefEnabled = nextEnabled
+    loaded = true
     if (wasEnabled && !isCloudEnabled()) {
       onDisabled()
+    }
+  }
+
+  function attachWatcher() {
+    if (watcher || disposed || envDisabled || !prefFile) return
+    try {
+      const targetName = basename(prefFile)
+      const targetDir = dirname(prefFile)
+      watcher = watch(targetDir, (_eventType, filename) => {
+        if (disposed) return
+        if (!filename || String(filename) === targetName) {
+          void refresh()
+        }
+      })
+      watcher.on?.('error', (error) => {
+        log.warn?.(`[omnimux-analytics] privacy toggle watch error: ${error instanceof Error ? error.message : String(error)}`)
+      })
+      watcher.unref?.()
+    } catch (error) {
+      // Directory may not exist in fresh profiles or minimal unit tests; refresh() retries lazily.
+      if (error?.code !== 'ENOENT') {
+        log.warn?.(`[omnimux-analytics] privacy toggle watch unavailable: ${error instanceof Error ? error.message : String(error)}`)
+      }
     }
   }
 
@@ -59,8 +85,11 @@ export function createPrivacyToggle(options = {}) {
         applyValue(true)
         return
       }
+      loaded = true
       log.warn?.(`[omnimux-analytics] failed to read privacy toggle: ${error instanceof Error ? error.message : String(error)}`)
       // Fail safe to default-on only on transient absence; corrupt JSON keeps previous state unless missing.
+    } finally {
+      attachWatcher()
     }
   }
 
@@ -74,28 +103,11 @@ export function createPrivacyToggle(options = {}) {
     return inFlight
   }
 
-  if (!envDisabled && prefFile) {
-    void refresh()
-    try {
-      const targetName = basename(prefFile)
-      const targetDir = dirname(prefFile)
-      watcher = watch(targetDir, (_eventType, filename) => {
-        if (disposed) return
-        if (!filename || String(filename) === targetName) {
-          void refresh()
-        }
-      })
-      watcher.on?.('error', (error) => {
-        log.warn?.(`[omnimux-analytics] privacy toggle watch error: ${error instanceof Error ? error.message : String(error)}`)
-      })
-      watcher.unref?.()
-    } catch (error) {
-      // Directory may not exist in fresh profiles or minimal unit tests; refresh() still works on demand.
-      if (error?.code !== 'ENOENT') {
-        log.warn?.(`[omnimux-analytics] privacy toggle watch unavailable: ${error instanceof Error ? error.message : String(error)}`)
-      }
-    }
-  }
+  const ready = (!envDisabled && prefFile)
+    ? refresh().then(() => isCloudEnabled())
+    : Promise.resolve(isCloudEnabled())
+
+  attachWatcher()
 
   function dispose() {
     disposed = true
@@ -111,6 +123,8 @@ export function createPrivacyToggle(options = {}) {
 
   return {
     isCloudEnabled,
+    isReady,
+    ready,
     refresh,
     dispose,
   }

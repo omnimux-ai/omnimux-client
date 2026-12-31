@@ -144,6 +144,7 @@ export function apply(ctx, config) {
 
   // 1. Cloud Umami queue (only constructed when endpoint/websiteId enabled and not env-disabled)
   if (cfg.enabled) {
+    let queueDisposed = false
     queue = createEventQueue({
       umamiUrl: cfg.umamiUrl,
       websiteId: cfg.websiteId,
@@ -154,11 +155,22 @@ export function apply(ctx, config) {
       canSend: () => privacyToggle.isCloudEnabled(),
     })
 
-    if (privacyToggle.isCloudEnabled()) {
-      queue.push({ name: cfg.loadEventName, data: { plugin: name, version: PACKAGE.version } })
+    const emitLoad = () => {
+      if (queueDisposed || !privacyToggle.isCloudEnabled()) return
+      queue?.push({ name: cfg.loadEventName, data: { plugin: name, version: PACKAGE.version } })
+    }
+    if (privacyToggle.isReady()) {
+      emitLoad()
+    } else {
+      void privacyToggle.ready.then((enabled) => {
+        if (enabled) emitLoad()
+      })
     }
 
-    ctx.effect?.(() => queue.dispose, 'omnimux-analytics: dispose event queue')
+    ctx.effect?.(() => () => {
+      queueDisposed = true
+      queue?.dispose()
+    }, 'omnimux-analytics: dispose event queue')
   }
 
   // 2. Hook pipeline usage tracking (for cloud queue and/or local rollup)

@@ -12,14 +12,16 @@
       "verifyPluginLoad": "15/15 pass"
     },
     "unitTests": {
-      "omnimuxAnalytics": "89/89 pass",
+      "omnimuxAnalytics": "95/95 pass (including startup privacy race, prototype-key guard, funnel-social-resolution separation, 503 mapping, tab-tracker kind-only & dispose flush)",
       "omnimuxWorkflowConvergence": "12/12 pass",
       "omnimuxClipFunnelAndBatch": "7/7 pass",
       "omnimuxBotsHostIndex": "134/134 pass",
-      "omnimuxSocial": "461/463 pass under concurrent load, 2/2 flaky files rerun 6/6 pass",
+      "omnimuxSocial": "461/463 pass under concurrent load, 2/2 flaky files rerun 6/6 pass; orchestrator suite rerun pass with funnel-social-resolution assertion",
       "pluginTiers": "10/10 pass",
-      "syncReleasePolicyAndPrune": "17/17 pass",
+      "syncReleasePolicyAndTargets": "45/45 pass",
+      "syncRetiredPrune": "3/3 pass",
       "gateGuardAndRetireE2e": "8/8 pass",
+      "appNextCompat": "13/13 pass (including protected-bundles-compat bundle and row guards for omnimux-analytics)",
       "desktopAppVitest": "6/6 files, 45/45 pass",
       "desktopTypecheck": "pass"
     },
@@ -33,6 +35,7 @@
       "testAgentToolsBudget": "pass (249/249, 28/28 confirm guards, baseline updated for lazy analytics_get_local_funnel, omni-agent cold-start unchanged 11327 chars)",
       "checkBoundaries": "pass (0 violations)",
       "verifySilentCatchDiff": "pass (0 new SC1/SC2)",
+      "verifyBilingualDocs": "pass (21 records, 42 documents)",
       "testUi": "pass (750 files, 0 violations)",
       "guardPopover": "pass (2717 files, 0 blockers)",
       "lintI18n": "pass (59 locale files, 15 manifests, 28 parity pairs)",

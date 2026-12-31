@@ -92,3 +92,32 @@ test('prunes entries older than retentionDays and filters summarize window', asy
     await rm(home, { recursive: true, force: true })
   }
 })
+
+test('blocks prototype-key mutations and excludes manual uncertain resolution from automated north star metrics', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'omnimux-rollup-proto-'))
+  try {
+    const rollup = createLocalRollup({ dshHome: home, flushDelayMs: 0 })
+    const now = new Date('2026-12-31T10:00:00.000Z')
+    rollup.record({ name: 'tab-open', data: { tabId: 'toString' } }, now)
+    rollup.record({ name: 'tab-open', data: { tabId: 'constructor' } }, now)
+    rollup.record({ name: 'stage-open', data: { stage: 'valueOf' } }, now)
+    assert.equal(Object.prototype.toString.opens, undefined)
+    assert.equal(Object.opens, undefined)
+    assert.equal(Object.prototype.valueOf.opens, undefined)
+
+    rollup.record({ name: 'funnel-social-publish', data: { status: 'uncertain', platform: 'tiktok', publishAction: 'publish', trigger: 'agent' } }, now)
+    rollup.record({ name: 'funnel-social-resolution', data: { resolution: 'confirmed_published', platform: 'tiktok', publishAction: 'publish', trigger: 'manual' } }, now)
+
+    const summary = await rollup.summarize({ days: 7, now })
+    assert.equal(summary.northStar.totalPublishAttempts, 1)
+    assert.equal(summary.northStar.automatedDeliveries, 0)
+    assert.equal(summary.northStar.uncertainCount, 1)
+    assert.equal(summary.northStar.uncertainRate, 1)
+    assert.equal(summary.northStar.firstPassDeliveryRate, 0)
+    assert.equal(summary.socialResolution.confirmed_published, 1)
+    await rollup.flush()
+    rollup.dispose()
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})

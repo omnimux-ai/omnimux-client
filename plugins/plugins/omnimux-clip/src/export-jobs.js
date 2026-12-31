@@ -199,9 +199,12 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg, getFfmpe
   const cancelledPath = (id) => join(root, `${id}.cancelled.json`)
   const canvasPath = (id) => join(versionDir(id), 'canvas.json')
   const uploadStartedAt = new Map()
+  const emittedExportJobIds = new Set()
 
-  function emitExportFunnel({ status, durationMs, errorCode }) {
+  function emitExportFunnel(exportJobId, { status, durationMs, errorCode }) {
     if (typeof getHubEvents !== 'function') return
+    if (emittedExportJobIds.has(exportJobId)) return
+    emittedExportJobIds.add(exportJobId)
     try {
       const bus = getHubEvents()
       if (!bus || typeof bus.emit !== 'function') return
@@ -377,9 +380,9 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg, getFfmpe
     const startedMs = uploadStartedAt.get(exportJobId)
     const durationMs = startedMs !== undefined ? Date.now() - startedMs : undefined
     if (persisted.status === 'committed') {
-      emitExportFunnel({ status: 'done', durationMs })
+      emitExportFunnel(exportJobId, { status: 'done', durationMs })
     } else if (persisted.status === 'canvas-failed') {
-      emitExportFunnel({ status: 'failed', durationMs, errorCode: persisted.error?.code })
+      emitExportFunnel(exportJobId, { status: 'failed', durationMs, errorCode: persisted.error?.code })
     }
     // Reclaim the duplicate staging MP4 only after the project artifact exists on disk
     // and the canvas graph commit receipt has been durably persisted.
@@ -446,7 +449,7 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg, getFfmpe
     const current = receipt(job)
     if (current.status !== 'awaiting-upload') return current
     writeJson(cancelledPath(job.exportJobId), { cancelled: true })
-    emitExportFunnel({ status: 'canceled' })
+    emitExportFunnel(job.exportJobId, { status: 'canceled' })
     return receipt(job)
   }
 
@@ -540,7 +543,7 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg, getFfmpe
           if (processedTemp) rmSync(source, { force: true })
           const out = await commitCanvas(job)
           if (!job.binding && out.status === 'file-saved') {
-            emitExportFunnel({ status: 'done', durationMs: Date.now() - startedMs })
+            emitExportFunnel(job.exportJobId, { status: 'done', durationMs: Date.now() - startedMs })
           }
           return out
         })
@@ -564,7 +567,7 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg, getFfmpe
             ? { errors: error.details.errors }
             : {}),
         })
-        emitExportFunnel({ status: 'failed', durationMs: Date.now() - startedMs, errorCode: error.code })
+        emitExportFunnel(job.exportJobId, { status: 'failed', durationMs: Date.now() - startedMs, errorCode: error.code })
       }
       throw error
     } finally {

@@ -190,3 +190,22 @@ test('GET /omnimux-analytics/local-funnel validates days and returns rollup summ
     await new Promise((resolve) => { server.close(resolve) })
   }
 })
+
+test('GET /omnimux-analytics/local-funnel preserves 503 status when rollup is disabled', async () => {
+  const dispatcher = createLocalFunnelDispatcher({
+    readLocalFunnel: async () => {
+      throw Object.assign(new Error('disabled'), { status: 503, code: 'analytics-local-rollup-disabled' })
+    },
+    log: { warn: () => {} },
+  })
+  const server = createServer((req, res) => { void dispatcher(req, res) })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = /** @type {{ port: number }} */ (server.address())
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}${ANALYTICS_LOCAL_FUNNEL_PATH}`)
+    assert.equal(res.status, 503)
+    assert.deepEqual(await res.json(), { error: 'analytics-local-rollup-disabled' })
+  } finally {
+    await new Promise((resolve) => { server.close(resolve) })
+  }
+})

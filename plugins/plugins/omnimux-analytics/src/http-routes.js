@@ -112,6 +112,10 @@ export function createLocalFunnelDispatcher(deps) {
       const payload = await readLocalFunnel({ days })
       sendJson(res, 200, payload)
     } catch (error) {
+      if (error && typeof error === 'object' && error.status === 503) {
+        sendJson(res, 503, { error: typeof error.code === 'string' ? error.code : 'local-funnel-unavailable' })
+        return
+      }
       log.warn?.(`[omnimux-analytics] local funnel read failed: ${error instanceof Error ? error.message : String(error)}`)
       sendJson(res, 500, { error: 'internal' })
     }

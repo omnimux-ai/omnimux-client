@@ -23,27 +23,47 @@ const SOCIAL_ATTEMPT_STATUSES = new Set([
   'needs_human_auth',
   'uncertain',
 ])
+const RESERVED_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+  'toString',
+  'valueOf',
+  'hasOwnProperty',
+  'isPrototypeOf',
+  'propertyIsEnumerable',
+  'toLocaleString',
+  '__defineGetter__',
+  '__defineSetter__',
+  '__lookupGetter__',
+  '__lookupSetter__',
+])
 
 function toDateKey(date) {
   return (date instanceof Date ? date : new Date(date)).toISOString().slice(0, 10)
 }
 
+function emptyMap() {
+  return Object.create(null)
+}
+
 function emptyDay() {
   return {
-    socialPublish: { byStatus: {}, byPlatform: {}, byAction: {}, byTrigger: {} },
-    clipExport: { single: {}, recipeBatch: {}, batchItemsTotal: 0, batchItemsSucceeded: 0, batchItemsFailed: 0 },
-    workflowRun: { byStatus: {}, byBucket: {}, byTrigger: {} },
-    botTask: { byStatus: {}, byKind: {} },
-    tabs: {},
-    stages: {},
-    toolCalls: { total: 0, errors: 0, byPlugin: {} },
+    socialPublish: { byStatus: emptyMap(), byPlatform: emptyMap(), byAction: emptyMap(), byTrigger: emptyMap() },
+    socialResolution: emptyMap(),
+    clipExport: { single: emptyMap(), recipeBatch: emptyMap(), batchItemsTotal: 0, batchItemsSucceeded: 0, batchItemsFailed: 0 },
+    workflowRun: { byStatus: emptyMap(), byBucket: emptyMap(), byTrigger: emptyMap() },
+    botTask: { byStatus: emptyMap(), byKind: emptyMap() },
+    tabs: emptyMap(),
+    stages: emptyMap(),
+    toolCalls: { total: 0, errors: 0, byPlugin: emptyMap() },
   }
 }
 
 function inc(map, key, amount = 1) {
   if (!key || typeof key !== 'string' || !Number.isFinite(amount) || amount === 0) return
-  if (key === '__proto__' || key === 'constructor' || key === 'prototype') return
-  map[key] = (typeof map[key] === 'number' ? map[key] : 0) + amount
+  if (RESERVED_KEYS.has(key)) return
+  map[key] = (Object.hasOwn(map, key) && typeof map[key] === 'number' ? map[key] : 0) + amount
 }
 
 function mergeCounts(target, source) {
@@ -53,6 +73,22 @@ function mergeCounts(target, source) {
   }
 }
 
+function mergeDwellMap(target, source) {
+  if (!source || typeof source !== 'object') return
+  for (const [id, entry] of Object.entries(source)) {
+    if (RESERVED_KEYS.has(id) || !entry || typeof entry !== 'object') continue
+    const cur = Object.hasOwn(target, id) ? target[id] : (target[id] = { opens: 0, dwellMs: 0 })
+    const opens = Number(entry.opens)
+    const dwellMs = Number(entry.dwellMs)
+    if (Number.isFinite(opens) && opens > 0) cur.opens += Math.floor(opens)
+    if (Number.isFinite(dwellMs) && dwellMs > 0) cur.dwellMs += Math.floor(dwellMs)
+  }
+}
+
+function safeCount(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0
+}
+
 function normalizeDay(raw) {
   const day = emptyDay()
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return day
@@ -60,12 +96,13 @@ function normalizeDay(raw) {
   mergeCounts(day.socialPublish.byPlatform, raw.socialPublish?.byPlatform)
   mergeCounts(day.socialPublish.byAction, raw.socialPublish?.byAction)
   mergeCounts(day.socialPublish.byTrigger, raw.socialPublish?.byTrigger)
+  mergeCounts(day.socialResolution, raw.socialResolution)
 
   mergeCounts(day.clipExport.single, raw.clipExport?.single)
   mergeCounts(day.clipExport.recipeBatch, raw.clipExport?.recipeBatch)
-  if (typeof raw.clipExport?.batchItemsTotal === 'number') day.clipExport.batchItemsTotal = Math.max(0, Math.floor(raw.clipExport.batchItemsTotal))
-  if (typeof raw.clipExport?.batchItemsSucceeded === 'number') day.clipExport.batchItemsSucceeded = Math.max(0, Math.floor(raw.clipExport.batchItemsSucceeded))
-  if (typeof raw.clipExport?.batchItemsFailed === 'number') day.clipExport.batchItemsFailed = Math.max(0, Math.floor(raw.clipExport.batchItemsFailed))
+  day.clipExport.batchItemsTotal = safeCount(raw.clipExport?.batchItemsTotal)
+  day.clipExport.batchItemsSucceeded = safeCount(raw.clipExport?.batchItemsSucceeded)
+  day.clipExport.batchItemsFailed = safeCount(raw.clipExport?.batchItemsFailed)
 
   mergeCounts(day.workflowRun.byStatus, raw.workflowRun?.byStatus)
   mergeCounts(day.workflowRun.byBucket, raw.workflowRun?.byBucket)
@@ -74,29 +111,11 @@ function normalizeDay(raw) {
   mergeCounts(day.botTask.byStatus, raw.botTask?.byStatus)
   mergeCounts(day.botTask.byKind, raw.botTask?.byKind)
 
-  if (raw.tabs && typeof raw.tabs === 'object') {
-    for (const [id, entry] of Object.entries(raw.tabs)) {
-      if (id === '__proto__' || id === 'constructor' || id === 'prototype') continue
-      if (!entry || typeof entry !== 'object') continue
-      day.tabs[id] = {
-        opens: Math.max(0, Math.floor(Number(entry.opens) || 0)),
-        dwellMs: Math.max(0, Math.floor(Number(entry.dwellMs) || 0)),
-      }
-    }
-  }
-  if (raw.stages && typeof raw.stages === 'object') {
-    for (const [id, entry] of Object.entries(raw.stages)) {
-      if (id === '__proto__' || id === 'constructor' || id === 'prototype') continue
-      if (!entry || typeof entry !== 'object') continue
-      day.stages[id] = {
-        opens: Math.max(0, Math.floor(Number(entry.opens) || 0)),
-        dwellMs: Math.max(0, Math.floor(Number(entry.dwellMs) || 0)),
-      }
-    }
-  }
+  mergeDwellMap(day.tabs, raw.tabs)
+  mergeDwellMap(day.stages, raw.stages)
 
-  day.toolCalls.total = Math.max(0, Math.floor(Number(raw.toolCalls?.total) || 0))
-  day.toolCalls.errors = Math.max(0, Math.floor(Number(raw.toolCalls?.errors) || 0))
+  day.toolCalls.total = safeCount(raw.toolCalls?.total)
+  day.toolCalls.errors = safeCount(raw.toolCalls?.errors)
   mergeCounts(day.toolCalls.byPlugin, raw.toolCalls?.byPlugin)
   return day
 }
@@ -164,6 +183,7 @@ export function createLocalRollup(options = {}) {
                 mergeCounts(existing.socialPublish.byPlatform, diskDay.socialPublish.byPlatform)
                 mergeCounts(existing.socialPublish.byAction, diskDay.socialPublish.byAction)
                 mergeCounts(existing.socialPublish.byTrigger, diskDay.socialPublish.byTrigger)
+                mergeCounts(existing.socialResolution, diskDay.socialResolution)
                 mergeCounts(existing.clipExport.single, diskDay.clipExport.single)
                 mergeCounts(existing.clipExport.recipeBatch, diskDay.clipExport.recipeBatch)
                 existing.clipExport.batchItemsTotal += diskDay.clipExport.batchItemsTotal
@@ -174,16 +194,8 @@ export function createLocalRollup(options = {}) {
                 mergeCounts(existing.workflowRun.byTrigger, diskDay.workflowRun.byTrigger)
                 mergeCounts(existing.botTask.byStatus, diskDay.botTask.byStatus)
                 mergeCounts(existing.botTask.byKind, diskDay.botTask.byKind)
-                for (const [id, entry] of Object.entries(diskDay.tabs)) {
-                  const cur = existing.tabs[id] ?? (existing.tabs[id] = { opens: 0, dwellMs: 0 })
-                  cur.opens += entry.opens
-                  cur.dwellMs += entry.dwellMs
-                }
-                for (const [id, entry] of Object.entries(diskDay.stages)) {
-                  const cur = existing.stages[id] ?? (existing.stages[id] = { opens: 0, dwellMs: 0 })
-                  cur.opens += entry.opens
-                  cur.dwellMs += entry.dwellMs
-                }
+                mergeDwellMap(existing.tabs, diskDay.tabs)
+                mergeDwellMap(existing.stages, diskDay.stages)
                 existing.toolCalls.total += diskDay.toolCalls.total
                 existing.toolCalls.errors += diskDay.toolCalls.errors
                 mergeCounts(existing.toolCalls.byPlugin, diskDay.toolCalls.byPlugin)
@@ -270,13 +282,15 @@ export function createLocalRollup(options = {}) {
       inc(day.socialPublish.byPlatform, String(data.platform ?? 'other'))
       inc(day.socialPublish.byAction, String(data.publishAction ?? 'publish'))
       inc(day.socialPublish.byTrigger, String(data.trigger ?? 'unknown'))
+    } else if (event.name === 'funnel-social-resolution') {
+      inc(day.socialResolution, String(data.resolution ?? ''))
     } else if (event.name === 'funnel-clip-export') {
       const bucket = data.mode === 'recipe_batch' ? day.clipExport.recipeBatch : day.clipExport.single
       inc(bucket, String(data.status ?? ''))
       if (data.mode === 'recipe_batch') {
-        if (typeof data.itemCount === 'number') day.clipExport.batchItemsTotal += Math.max(0, Math.floor(data.itemCount))
-        if (typeof data.succeededCount === 'number') day.clipExport.batchItemsSucceeded += Math.max(0, Math.floor(data.succeededCount))
-        if (typeof data.failedCount === 'number') day.clipExport.batchItemsFailed += Math.max(0, Math.floor(data.failedCount))
+        if (typeof data.itemCount === 'number' && Number.isFinite(data.itemCount)) day.clipExport.batchItemsTotal += Math.max(0, Math.floor(data.itemCount))
+        if (typeof data.succeededCount === 'number' && Number.isFinite(data.succeededCount)) day.clipExport.batchItemsSucceeded += Math.max(0, Math.floor(data.succeededCount))
+        if (typeof data.failedCount === 'number' && Number.isFinite(data.failedCount)) day.clipExport.batchItemsFailed += Math.max(0, Math.floor(data.failedCount))
       }
     } else if (event.name === 'funnel-workflow-run') {
       inc(day.workflowRun.byStatus, String(data.status ?? ''))
@@ -286,18 +300,22 @@ export function createLocalRollup(options = {}) {
       inc(day.botTask.byStatus, String(data.status ?? ''))
       inc(day.botTask.byKind, String(data.kind ?? 'other'))
     } else if (event.name === 'tab-open' && typeof data.tabId === 'string') {
-      const entry = day.tabs[data.tabId] ?? (day.tabs[data.tabId] = { opens: 0, dwellMs: 0 })
+      if (RESERVED_KEYS.has(data.tabId)) return
+      const entry = Object.hasOwn(day.tabs, data.tabId) ? day.tabs[data.tabId] : (day.tabs[data.tabId] = { opens: 0, dwellMs: 0 })
       entry.opens += 1
     } else if (event.name === 'tab-close' && typeof data.tabId === 'string') {
-      const entry = day.tabs[data.tabId] ?? (day.tabs[data.tabId] = { opens: 0, dwellMs: 0 })
+      if (RESERVED_KEYS.has(data.tabId)) return
+      const entry = Object.hasOwn(day.tabs, data.tabId) ? day.tabs[data.tabId] : (day.tabs[data.tabId] = { opens: 0, dwellMs: 0 })
       if (typeof data.dwellMs === 'number' && Number.isFinite(data.dwellMs) && data.dwellMs > 0) {
         entry.dwellMs += Math.round(data.dwellMs)
       }
     } else if (event.name === 'stage-open' && typeof data.stage === 'string') {
-      const entry = day.stages[data.stage] ?? (day.stages[data.stage] = { opens: 0, dwellMs: 0 })
+      if (RESERVED_KEYS.has(data.stage)) return
+      const entry = Object.hasOwn(day.stages, data.stage) ? day.stages[data.stage] : (day.stages[data.stage] = { opens: 0, dwellMs: 0 })
       entry.opens += 1
     } else if (event.name === 'stage-close' && typeof data.stage === 'string') {
-      const entry = day.stages[data.stage] ?? (day.stages[data.stage] = { opens: 0, dwellMs: 0 })
+      if (RESERVED_KEYS.has(data.stage)) return
+      const entry = Object.hasOwn(day.stages, data.stage) ? day.stages[data.stage] : (day.stages[data.stage] = { opens: 0, dwellMs: 0 })
       if (typeof data.dwellMs === 'number' && Number.isFinite(data.dwellMs) && data.dwellMs > 0) {
         entry.dwellMs += Math.round(data.dwellMs)
       }
@@ -332,6 +350,7 @@ export function createLocalRollup(options = {}) {
       mergeCounts(merged.socialPublish.byPlatform, day.socialPublish.byPlatform)
       mergeCounts(merged.socialPublish.byAction, day.socialPublish.byAction)
       mergeCounts(merged.socialPublish.byTrigger, day.socialPublish.byTrigger)
+      mergeCounts(merged.socialResolution, day.socialResolution)
       mergeCounts(merged.clipExport.single, day.clipExport.single)
       mergeCounts(merged.clipExport.recipeBatch, day.clipExport.recipeBatch)
       merged.clipExport.batchItemsTotal += day.clipExport.batchItemsTotal
@@ -342,16 +361,8 @@ export function createLocalRollup(options = {}) {
       mergeCounts(merged.workflowRun.byTrigger, day.workflowRun.byTrigger)
       mergeCounts(merged.botTask.byStatus, day.botTask.byStatus)
       mergeCounts(merged.botTask.byKind, day.botTask.byKind)
-      for (const [id, entry] of Object.entries(day.tabs)) {
-        const cur = merged.tabs[id] ?? (merged.tabs[id] = { opens: 0, dwellMs: 0 })
-        cur.opens += entry.opens
-        cur.dwellMs += entry.dwellMs
-      }
-      for (const [id, entry] of Object.entries(day.stages)) {
-        const cur = merged.stages[id] ?? (merged.stages[id] = { opens: 0, dwellMs: 0 })
-        cur.opens += entry.opens
-        cur.dwellMs += entry.dwellMs
-      }
+      mergeDwellMap(merged.tabs, day.tabs)
+      mergeDwellMap(merged.stages, day.stages)
       merged.toolCalls.total += day.toolCalls.total
       merged.toolCalls.errors += day.toolCalls.errors
       mergeCounts(merged.toolCalls.byPlugin, day.toolCalls.byPlugin)
@@ -386,6 +397,7 @@ export function createLocalRollup(options = {}) {
           : null,
       },
       socialPublish: merged.socialPublish,
+      socialResolution: merged.socialResolution,
       clipExport: merged.clipExport,
       workflowRun: merged.workflowRun,
       botTask: merged.botTask,

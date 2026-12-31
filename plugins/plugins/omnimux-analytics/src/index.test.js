@@ -1,5 +1,8 @@
 import { test, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { apply, name as pluginName, Config } from './index.js'
 
 /**
@@ -239,6 +242,28 @@ test('hubEvents omnimux:funnel events are validated, stripped of extra fields, a
     status: 'published',
     trigger: 'agent',
   })
+})
+
+test('persisted usageAnalytics: false suppresses plugin-load and early events before async read resolves', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'omnimux-analytics-startup-off-'))
+  try {
+    const prefFile = join(dir, 'desktop-preferences-extra.json')
+    await writeFile(prefFile, JSON.stringify({ usageAnalytics: false }))
+    const handlers = {}
+    const effects = []
+    apply(makeCtx(handlers, effects), {
+      websiteId: 'w-1',
+      flushIntervalMs: 0,
+      prefFile,
+      localRollup: false,
+    })
+    handlers['agent/session-start']({ agent: { name: 'early' }, source: 'manual' })
+    await tick(60)
+    assert.equal(captured.length, 0)
+    for (const [fn] of effects) fn()()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 test('non-throwing structured failure envelopes record isError and errorCode without leaking messages or arguments', async () => {

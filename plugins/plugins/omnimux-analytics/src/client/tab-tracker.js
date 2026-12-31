@@ -35,7 +35,7 @@ function readActiveTabId(api) {
   if (!snapshot || snapshot.panelOpen !== true) return ''
   const active = snapshot.activeTab
   if (!active || typeof active !== 'object') return ''
-  return sanitizeTabId(active.kind) || sanitizeTabId(active.id)
+  return sanitizeTabId(active.kind)
 }
 
 /** @param {TabPayload} payload */
@@ -130,6 +130,8 @@ export function installWorkbenchTabTracker(options = {}) {
   scheduleAttach()
 
   return () => {
+    if (disposed) return
+    emitClose()
     disposed = true
     if (retryTimer) {
       clearTimeout(retryTimer)

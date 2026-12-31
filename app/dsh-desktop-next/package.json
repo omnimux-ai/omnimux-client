@@ -384,7 +384,8 @@
       ]
     ],
     "protectedBundles": [
-      "omnimux"
+      "omnimux",
+      "omnimux-analytics"
     ]
   },
   "build": {

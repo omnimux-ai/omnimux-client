@@ -60,6 +60,13 @@ test('accepts workbench tab open and close events', () => {
   assert.equal(parseStageEvent({ name: 'tab-open', tabId: 'omnimux-assets', title: 'secret' }), undefined)
 })
 
+test('rejects reserved prototype property names as stage or tab ids', () => {
+  for (const key of ['toString', 'constructor', 'valueOf', 'hasOwnProperty', 'prototype']) {
+    assert.equal(parseStageEvent({ name: 'stage-open', stage: key }), undefined, `stage=${key}`)
+    assert.equal(parseStageEvent({ name: 'tab-open', tabId: key }), undefined, `tabId=${key}`)
+  }
+})
+
 test('rejects non-object input', () => {
   for (const value of [null, undefined, 'stage-open', 7, []]) {
     assert.equal(parseStageEvent(value), undefined, `value=${String(value)}`)

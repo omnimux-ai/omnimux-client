@@ -74,5 +74,34 @@ test('retries boundedly when __omnimuxWorkbench mounts after client apply', asyn
   await new Promise((resolve) => setTimeout(resolve, 30))
   dispose()
 
-  assert.deepEqual(events, [{ name: 'tab-open', tabId: 'omnimux-inspiration' }])
+  assert.equal(events.length, 2)
+  assert.deepEqual(events[0], { name: 'tab-open', tabId: 'omnimux-inspiration' })
+  assert.equal(events[1].name, 'tab-close')
+  assert.equal(events[1].tabId, 'omnimux-inspiration')
+  assert.equal(typeof events[1].dwellMs, 'number')
+})
+
+test('ignores active.id fallback without active.kind and flushes tab-close on dispose', () => {
+  let clock = 100
+  const events = []
+  let snapshot = { panelOpen: true, activeTab: { id: 'dynamic-instance-123' } }
+  const subscribers = new Set()
+  const target = makeTarget()
+  target.__omnimuxWorkbench = {
+    getSnapshot: () => snapshot,
+    subscribe: (fn) => { subscribers.add(fn); return () => subscribers.delete(fn) },
+  }
+  const emit = () => { for (const fn of subscribers) fn() }
+
+  const dispose = installWorkbenchTabTracker({ target, now: () => clock, send: (p) => events.push(p) })
+  assert.deepEqual(events, [])
+
+  snapshot = { panelOpen: true, activeTab: { kind: 'omnimux-clip', id: 'inst-9' } }
+  emit()
+  clock = 900
+  dispose()
+  assert.deepEqual(events, [
+    { name: 'tab-open', tabId: 'omnimux-clip' },
+    { name: 'tab-close', tabId: 'omnimux-clip', dwellMs: 800 },
+  ])
 })

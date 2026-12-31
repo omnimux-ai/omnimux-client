@@ -3327,7 +3327,7 @@ test('work settlement emits de-identified funnel-bot-task over hubEvents and sur
   const emitted = []
   let shouldThrow = false
   const model = fixture()
-  const origGet = model.ctx.get.bind(model.ctx)
+  const origGet = model.ctx.get
   model.ctx.get = (name) => {
     if (name === 'hubEvents') {
       return {

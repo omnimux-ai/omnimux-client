@@ -67,3 +67,71 @@
 - 推翻条件：若出现任何非白名单字段泄漏进上报报文或本机汇总、关闭开关后仍发起网络请求、旧版降级读偏好异常触发恢复模式，或 `omnimux-analytics` 移入 `infrastructure` 破坏打包/升级/发布策略测试，即推翻当前实现并回退调整。
 - 最小实验：先通过可交互 HTML 演示完成桌面设置隐私开关的暗色、亮色与 390px 窄屏视觉核验；再以对抗性 PII 载荷单测、开关热切换单测、本地按日汇总与 90 天裁剪单测、业务终态发射单测以及 `contract-probe.mjs` 线上结构探针完成闭环验证。
 - 原创与许可证声明：本方案全部实现均为本仓原创代码，未复制 Umami、Zed 或 VS Code 的源码、文案或视觉资产。
+
+## 旧标准变更
+
+以下既有测试断言因 `omnimux-analytics` 晋级 `infrastructure`、新增本机 90 天按日汇总路由与异步隐私开关而按新契约更新：
+
+- `app/scripts/plugin-tiers.test.mjs` :: `reads the shipped config with the expected tiers`
+  原断言期望 `tiers.infrastructure` 仅含 `omnimux`、`tiers.beta` 含 `omnimux-analytics`；因本 PR 将 `omnimux-analytics` 晋级 `infrastructure`（常驻预装且市场隐藏），新断言期望 `tiers.infrastructure` 含 `omnimux` 与 `omnimux-analytics`、`tiers.beta` 为剩余 4 项，且与 `dsh.protectedBundles` 严格一致。
+- `plugins/plugins/omnimux-analytics/src/index.test.js` :: `registers pipeline listeners and reports a tool call without arguments`
+  原断言期望 `effects.length === 1`；因新增隐私开关与本机按日汇总两个可释放生命周期句柄，新断言期望 `effects.length === 3`。
+- `plugins/plugins/omnimux-analytics/src/index.test.js` :: `unconfigured apply is a safe no-op (soft-disable)`
+  原断言在未传配置时要求不注册任何监听；因默认启用本机轻量按日汇总（仍不发云端事件），更新为 `localRollup: false` 且无 `websiteId` 时不注册管线监听、仅保留隐私开关销毁句柄（`omnimux-analytics: dispose privacy toggle`），并另增云端静默与启动期 `usageAnalytics: false` 拦截断言。
+- `plugins/plugins/omnimux-analytics/src/index.test.js` :: `effect label is clear and disposal is idempotent`
+  原断言仅检查首条 effect 标签为 `omnimux-analytics: dispose event queue`；因新增隐私开关与本机汇总 effect，新断言逐项核对全部三条标签并验证事件队列销毁幂等。
+- `plugins/plugins/omnimux-analytics/src/ingest-integration.test.js` :: `a page event reaches the collection request with the site id and dwell time`
+  原断言仅注册 `/omnimux-analytics/event` 一条路由；因配对新增只读本机汇总路由 `/omnimux-analytics/local-funnel`，新断言要求两条路由均已注册且均受鉴权保护。
+- `plugins/plugins/omnimux-analytics/src/queue.test.js` :: `dispose stops timers and accepts nothing further`
+  原断言允许销毁时保留 1 条未发送队列项（`queue.pending() === 1`）；因隐私关停与销毁现立即调用 `clear()` 清空待发队列，新断言要求 `queue.pending() === 0`（更严格隐私保障）。
+- `plugins/plugins/omnimux/src/gate/guard.test.js` :: `production release disables Alpha tools before user gate overrides while allowing promoted beta tools`
+  原用例假定 `omnimux-analytics` 位于 Alpha 注册表；因 `plugin-lifecycle.json` 与 `tiers.alpha: []` 对齐清空且 `omnimux-analytics` 晋级 `infrastructure`，新断言校验其放行语义与空注册表行为（合成 Alpha 工具仍在生产被拦截）。
+- `plugins/plugins/omnimux/tests/e2e/retire-legacy-social-plugins.e2e.test.js` :: `E2E: production release gate continues blocking hub omnimux_accounts_* / omnimux_publish_* and alpha analytics tools while allowing beta social tools`
+  原用例假定 `omnimux-analytics` 工具在生产环境被 Alpha 门禁拦截；因 `omnimux-analytics` 已晋级 `infrastructure`，新断言验证中枢 `omnimux_accounts_*` 与 `omnimux_publish_*` 仍被阻断，而 `infrastructure` 的 `analytics` 与 `beta` 的 `social` 工具按现行档位放行。
+- `plugins/scripts/sync-targets.test.mjs` :: `adapts Desktop Next profiles/desktop and desktop-next.json production sync cleanly`
+  原断言期望 `--prod --skip-build` 剔除 `omnimux-analytics`；因 `omnimux-analytics` 已晋级 `infrastructure` 常驻预装，新断言验证其在生产通道保留预装，而 `omnimux-bots` 与 `omnimux-social` 仍默认不预装（Alpha 剔除语义由 `sync-release-policy.test.mjs` 以合成夹具持续覆盖）。
+- `app/scripts/protected-bundles-compat.test.mjs` :: `dsh-desktop-next: dsh.protectedBundles stays aligned with plugin-tiers.json and guards both bundles and plugin rows on fresh install`
+  原夹具仅在 `dsh.profile.bundles` 与 `makeLoaderEntries` 中放置 `omnimux`；因 `omnimux-analytics` 晋级 `infrastructure` 并同步加入 `dsh.protectedBundles`，补入 `omnimux-analytics` 到夹具与受保护行校验循环（同步验证 `setBundleEnabled` 与 `setPluginEnabled` 均被 `management-required` 阻断）。
+- `plugins/scripts/sync-release-policy.test.mjs` :: `uses the lifecycle registry as the exact Alpha plugin and tool-prefix source`
+  原断言期望真实 `plugin-lifecycle.json` 包含 `omnimux-analytics`；因 `omnimux-analytics` 晋级 `infrastructure` 且 `tiers.alpha: []`，改名为 `keeps the real lifecycle registry empty in sync with plugin-tiers alpha: []` 断言真实注册表与空 Alpha 档位严格对齐。
+- `plugins/scripts/sync-release-policy.test.mjs` :: `leaves Bots absent during default Dev sync and keeps the other Alpha plugins`
+  原断言以真实 `alphaPluginIds`（原 `omnimux-analytics`）构造临时仓；改以合成 `FIXTURE_ALPHA_IDS` 夹具继续完整校验 Dev 同步保留 Alpha 的语义。
+- `plugins/scripts/sync-release-policy.test.mjs` :: `filters Alpha remnants from Prod and keeps opt-in Beta plugins off by default unless explicitly requested`
+  原断言以真实 `alphaPluginIds` 验证生产剔除 Alpha；改以合成 `FIXTURE_ALPHA_IDS` 夹具继续完整校验生产剔除 Alpha 且可选 Beta 默认不预装的语义。
+- `plugins/scripts/sync-release-policy.test.mjs` :: `keeps Alpha in non-production profiles during a mixed-target sync and excludes retired ~/.dsh`
+  原断言以真实 `omnimux-analytics` 验证混合同步；改以合成 `omnimux-alpha-fixture` 验证 Dev 保留 Alpha、Prod 剔除 Alpha 且排除已退役 `~/.dsh`。
+- `plugins/scripts/sync-release-policy.test.mjs` :: `applies production policy to equivalent paths through both sync entrypoints`
+  原断言以真实 `omnimux-analytics` 验证等价路径；改以合成 `omnimux-alpha-fixture` 继续覆盖两条同步入口的等价路径生产剔除校验。
+
+## 回归验证
+
+### 启动期隐私开关竞态
+
+- 输入范围：`desktop-preferences-extra.json` 已持久化 `usageAnalytics: false` 且未设置 `OMNIMUX_ANALYTICS_DISABLED` 时立即执行初始化。
+- 性质：在异步偏好文件首次读取完成前，`isReady()` 与 `isCloudEnabled()` 必须为 `false`，不得早发 `plugin-load` 或任何早期云端事件。
+- 属性用例：`plugins/plugins/omnimux-analytics/src/privacy-toggle.test.js`
+- 撤回后失败：仅将 `loaded` 初值改回 `true` 后运行 `node --test plugins/plugins/omnimux-analytics/src/privacy-toggle.test.js`，`remains disabled until initial async preference read completes (no startup race)` 断言失败（退出码 1）。
+- 恢复后通过：恢复 `let loaded = envDisabled || !prefFile` 后同一命令全部通过（退出码 0）。
+
+### 渲染层原型键拦截与防污染
+
+- 输入范围：`stage-open` 与 `tab-open` 携带保留原型键名（`toString`、`constructor`、`valueOf`、`hasOwnProperty`、`prototype`）。
+- 性质：白名单解析器必须拒绝所有保留原型键名，不得索引或修改 `Object.prototype`。
+- 属性用例：`plugins/plugins/omnimux-analytics/src/stage-events.test.js`
+- 撤回后失败：仅移除 `!RESERVED_KEYS.has(value)` 后运行 `node --test plugins/plugins/omnimux-analytics/src/stage-events.test.js`，`rejects reserved prototype property names as stage or tab ids` 断言失败（退出码 1）。
+- 恢复后通过：恢复 `!RESERVED_KEYS.has(value)` 后同一命令全部通过（退出码 0）。
+
+### 本机汇总禁用态 503 映射
+
+- 输入范围：`GET /omnimux-analytics/local-funnel` 底层返回 `{ status: 503, code: 'analytics-local-rollup-disabled' }`。
+- 性质：HTTP 分发器须原样保留 503 状态码与机器错误码，不得吞为 500 `internal`。
+- 属性用例：`plugins/plugins/omnimux-analytics/src/http-routes.test.js`
+- 撤回后失败：仅关闭 `error.status === 503` 分支后运行 `node --test plugins/plugins/omnimux-analytics/src/http-routes.test.js`，`GET /omnimux-analytics/local-funnel preserves 503 status when rollup is disabled` 断言失败（退出码 1）。
+- 恢复后通过：恢复该分支后同一命令全部通过（退出码 0）。
+
+### 存疑人工核验防重算与受保护包对齐
+
+- 输入范围：社媒发布任务先落 `uncertain` 再由人工执行 `resolveUncertain('confirmed_published')`；同时桌面端 `dsh.protectedBundles` 涵盖 `tiers.infrastructure` 全量包。
+- 性质：人工核验单走 `funnel-social-resolution`，不得计入 `totalPublishAttempts` 或 `automatedDeliveries`；受保护包在 `setBundleEnabled` 与 `setPluginEnabled` 上均被 `management-required` 阻断。
+- 原回归：`app/scripts/protected-bundles-compat.test.mjs`
+- 覆盖边界：原回归校验 `dsh.protectedBundles` 与包级/行级保护逻辑，需搭配 `plugins/plugins/omnimux-analytics/src/local-rollup.test.js` 与 `plugins/plugins/omnimux-social/src/publish/orchestrator.test.js` 验证防重算语义；真实宿主跨进程并发写入与长周期线上 14 天样本需发版后观测。
