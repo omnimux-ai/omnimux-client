@@ -197,19 +197,20 @@ export function AnalyticsChartsSection({
             integerOnly
             formatValue={formatCompactNumber}
             emptyLabel={t('anaFollowerEmptyNote')}
+            allZeroLabel={t('anaEmptyMetricZero').replace('{metric}', t('anaColFollowers'))}
           />
         </div>
       ) : (
-        <div className="omnimux-social-card omnimux-social-card-compact" data-follower-state={followerDays === 1 ? 'day1' : 'empty'}>
+        <div className="omnimux-social-card omnimux-social-card-compact" data-follower-state={followerDays >= 2 ? 'no-overlap' : followerDays === 1 ? 'day1' : 'empty'}>
           <div className="omnimux-social-card-head">
             <span className="omnimux-social-row">
               <h2 className="omnimux-social-card-title">{t('anaFollowerTitle')}</h2>
               <span className="omnimux-social-muted-tag">
-                {followerDays === 1 ? t('anaDay1Tag') : t('anaFollowerPendingTag')}
+                {followerDays >= 2 ? t('anaFollowerNoOverlapTag') : followerDays === 1 ? t('anaDay1Tag') : t('anaFollowerPendingTag')}
               </span>
             </span>
             <span className="omnimux-social-subline">
-              {followerDays === 1 ? t('anaFollowerDay1Note') : t('anaFollowerEmptyNote')}
+              {followerDays >= 2 ? t('anaFollowerNoOverlapNote') : followerDays === 1 ? t('anaFollowerDay1Note') : t('anaFollowerEmptyNote')}
             </span>
           </div>
         </div>

@@ -100,5 +100,5 @@
       "visuallyInspected": true
     }
   ],
-  "notes": "Verified compiled AnalyticsTab with STYLES and DESIGN.md v3.0 light/dark CSS tokens in ego-browser. Fixed visual defects found on review: SVG linearGradient stop-color inheritance (.omnimux-social-analytics-svg-stop), heatmap legend top spacing (8px), widow wrapping in anaWindowEmptyDesc, and penultimate X-axis label crowding guard (shouldShowXLabel). Screenshots inspected outside git."
+  "notes": "Verified compiled AnalyticsTab with STYLES and DESIGN.md v3.0 light/dark CSS tokens in ego-browser. Fixed defects found during visual QA and independent review: SVG linearGradient stop-color inheritance and custom single-series platform tint, reserved chart meta row preventing hover layout shift, heatmap legend top spacing (8px), widow wrapping in anaWindowEmptyDesc, penultimate X-axis label crowding guard, keyboard focus readout, honest all-zero followers and Day-2+ no-overlap copy, sparse direct-label clamping, and narrow 3-bar geometry fit. Screenshots inspected outside git."
 }

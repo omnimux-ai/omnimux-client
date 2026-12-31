@@ -63,6 +63,12 @@ describe('Analytics chart-math helpers (sparse & empty scaling)', () => {
     const tenBars = computeBarGeometry(10, 40, 400)
     assert.equal(tenBars.positions.length, 10)
     assert.ok(tenBars.barW >= 8 && tenBars.barW <= 34)
+
+    const narrowThree = computeBarGeometry(3, 68, 96)
+    assert.equal(narrowThree.positions.length, 3)
+    const lastRightEdge = narrowThree.positions[2] + narrowThree.barW
+    assert.ok(lastRightEdge <= 68 + 96, `narrow 3-bar chart must fit within plotW (${lastRightEdge} > 164)`)
+    assert.ok(narrowThree.positions[0] >= 68)
   })
 
   it('classifies chart data states honestly into empty, all-zero, single, sparse, and normal', () => {

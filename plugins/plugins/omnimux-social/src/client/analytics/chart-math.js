@@ -51,7 +51,7 @@ export function computeNiceScale(rawMax, { isPercent = false, integerOnly = fals
 }
 
 /**
- * Format a ratio tick (e.g. 0.025 -> "2.5%", 15 -> "1500%", 120 -> "12K%").
+ * Format a ratio tick (e.g. 0.025 -> "2.5%", 15 -> "1500%", 120 -> "12.0K%").
  */
 export function formatPercentTick(ratio) {
   const pct = Number(ratio) * 100
@@ -96,11 +96,15 @@ export function computeBarGeometry(count, padLeft, plotW) {
   if (safeCount === 0) return { barW: 0, positions: [] }
 
   if (safeCount <= 3) {
-    const barW = Math.max(24, Math.min(44, Math.floor(safeW / 8)))
-    const gap = Math.min(48, Math.max(16, Math.floor(safeW * 0.14)))
-    const totalW = safeCount * barW + (safeCount - 1) * gap
+    const gap = Math.min(48, Math.max(8, Math.floor(safeW * 0.12)))
+    const maxBarForFit = Math.max(8, Math.floor((safeW - gap * (safeCount - 1)) / safeCount))
+    const barW = Math.max(8, Math.min(44, Math.floor(safeW / 8), maxBarForFit))
+    const effectiveGap = safeCount > 1
+      ? Math.max(4, Math.min(gap, Math.floor((safeW - safeCount * barW) / (safeCount - 1))))
+      : 0
+    const totalW = safeCount * barW + (safeCount - 1) * effectiveGap
     const startX = padLeft + Math.max(0, (safeW - totalW) / 2)
-    const positions = Array.from({ length: safeCount }, (_, i) => startX + i * (barW + gap))
+    const positions = Array.from({ length: safeCount }, (_, i) => startX + i * (barW + effectiveGap))
     return { barW, positions }
   }
 

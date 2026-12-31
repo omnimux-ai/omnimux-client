@@ -45,7 +45,7 @@ export function AnalyticsKpiGrid({ kpi = {}, t }) {
             </span>
           ) : (
             <span className="omnimux-social-muted-tag">
-              {snapshotDays === 1 ? t('anaDay1Tag') : t('anaFollowerPendingTag')}
+              {snapshotDays >= 2 ? t('anaFollowerNoOverlapTag') : snapshotDays === 1 ? t('anaDay1Tag') : t('anaFollowerPendingTag')}
             </span>
           )}
         </div>

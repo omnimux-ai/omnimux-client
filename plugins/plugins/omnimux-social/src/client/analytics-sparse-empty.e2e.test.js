@@ -173,6 +173,12 @@ describe('Analytics sparse & empty UI E2E', () => {
       assert.equal(mount.querySelectorAll('.omnimux-social-hbar-list').length, 1)
       assert.ok(mount.textContent.includes(dictZh.anaEmptyNoLikes))
 
+      const barSvg = mount.querySelector('svg[data-chart-kind="simple-bar"]')
+      assert.ok(barSvg)
+      const barTicks = [...barSvg.querySelectorAll('.omnimux-social-analytics-svg-axis')].map((el) => el.textContent)
+      assert.deepEqual(barTicks, ['0', '1', '2', '11-30'])
+      assert.equal(barSvg.querySelector('.omnimux-social-analytics-svg-value')?.textContent, '2')
+
       assert.equal(mount.querySelectorAll('.omnimux-social-analytics-hm-cell').length, 0)
       assert.ok(mount.querySelector('[data-chart-empty="heatmap"]'))
 
@@ -200,6 +206,76 @@ describe('Analytics sparse & empty UI E2E', () => {
       assert.equal(mount.querySelectorAll('.omnimux-social-analytics-hm-cell').length, 0)
       assert.ok(mount.textContent.includes(dictZh.anaEmptyNoPlatforms))
       assert.equal(mount.querySelectorAll('.omnimux-social-analytics-kpi-val[data-empty="true"]').length, 3)
+      assert.ok([...mount.querySelectorAll('[data-window-empty="true"] button')].some((b) => b.textContent.includes(dictZh.anaSwitchTo90d)))
+
+      // Multi-point single-series LineAreaChart always reserves readout row & updates on keyboard focus
+      const multiDash = {
+        ...singleHighErDash,
+        basicCharts: {
+          postsPerPlatform: [
+            { platform: 'tiktok', label: 'TikTok', value: 3 },
+            { platform: 'youtube', label: 'YouTube', value: 1 },
+          ],
+          likesPerPlatform: [],
+          postsOverTime: {
+            grain: 'week',
+            buckets: [
+              { key: '2026-11-23', label: '11-23', posts: 2, views: 100, likes: 0, comments: 0, shares: 0, collects: 0, er: 0.04 },
+              { key: '2026-11-30', label: '11-30', posts: 2, views: 200, likes: 0, comments: 0, shares: 0, collects: 0, er: 0.08 },
+            ],
+          },
+        },
+        engagementOverTime: {
+          grain: 'week',
+          buckets: [
+            { key: '2026-11-23', label: '11-23', posts: 2, views: 100, likes: 0, comments: 0, shares: 0, collects: 0, er: 0.04 },
+            { key: '2026-11-30', label: '11-30', posts: 2, views: 200, likes: 0, comments: 0, shares: 0, collects: 0, er: 0.08 },
+          ],
+        },
+        heatmap: {
+          cells: emptyCells.map((c, idx) => (idx === 14 ? { ...c, count: 2, engagement: 50, score: 25, level: 4 } : c)),
+          topSlots: [{ day: 0, hour: 14, count: 2, score: 25 }],
+          maxScore: 25,
+        },
+        followerEvolution: {
+          daysCount: 2,
+          hasTrend: true,
+          dates: ['2026-11-29', '2026-11-30'],
+          series: [{ platform: 'youtube', label: 'YouTube', values: [0, 0] }],
+        },
+      }
+      currentDash = multiDash
+      React.act(() => { tabs[0].click() })
+      React.act(() => { analyticsTabBtn.click() })
+      await t.waitFor(() => assert.ok(mount.querySelector('[data-chart-readout="line"]')))
+      assert.deepEqual([...mount.querySelectorAll('.omnimux-social-hbar-share')].map((el) => el.textContent), ['75%', '25%'])
+      assert.ok(mount.querySelector('[data-heatmap-sparse="true"]'))
+      assert.ok(mount.textContent.includes(dictZh.anaEmptyMetricZero.replace('{metric}', dictZh.anaColFollowers)))
+      const customStop = mount.querySelector('svg[data-chart-kind="line-area"] stop')
+      assert.equal(customStop?.getAttribute('stop-color'), null)
+      const hitRect = mount.querySelector('svg[data-chart-kind="line-area"] rect[tabindex="0"]')
+      assert.ok(hitRect)
+      await React.act(async () => {
+        hitRect.dispatchEvent(new dom.window.FocusEvent('focusin', { bubbles: true }))
+        hitRect.dispatchEvent(new dom.window.FocusEvent('focus', { bubbles: false }))
+      })
+      assert.ok(mount.querySelector('[data-chart-readout="line"]')?.textContent.includes('11-23'))
+
+      currentDash = {
+        ...windowEmptyDash,
+        followerEvolution: { daysCount: 2, hasTrend: false, dates: ['2026-11-29', '2026-11-30'], series: [] },
+        kpi: { ...windowEmptyDash.kpi, followerDiff: { value: null, snapshotDays: 2 } },
+      }
+      React.act(() => { tabs[0].click() })
+      React.act(() => { analyticsTabBtn.click() })
+      await t.waitFor(() => assert.equal(mount.querySelector('[data-follower-state]')?.getAttribute('data-follower-state'), 'no-overlap'))
+      assert.ok(mount.textContent.includes(dictZh.anaFollowerNoOverlapNote))
+      assert.equal(mount.textContent.includes(dictZh.anaFollowerPendingTag), false)
+
+      currentDash = windowEmptyDash
+      React.act(() => { tabs[0].click() })
+      React.act(() => { analyticsTabBtn.click() })
+      await t.waitFor(() => assert.ok(mount.querySelector('[data-window-empty="true"]')))
 
       const searchInput = mount.querySelector('input[type="search"], input[placeholder*="搜索"]')
       assert.ok(searchInput)

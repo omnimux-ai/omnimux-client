@@ -204,7 +204,7 @@ export function SimpleBarChart({
   const plotH = height - padTop - padBottom
   const { barW, positions } = computeBarGeometry(safe.length, padLeft, plotW)
   const labelEvery = computeLabelStep(safe.length, plotW, 64)
-  const showDirectValues = safe.length <= 5
+  const showDirectValues = safe.length <= 4
   const activeBucket = activeIdx != null && safe[activeIdx] ? safe[activeIdx] : null
   const activeVal = activeIdx != null ? values[activeIdx] : null
 
@@ -247,7 +247,12 @@ export function SimpleBarChart({
             <g
               key={bucket.key || idx}
               data-bar-idx={idx}
+              tabIndex={0}
+              role="listitem"
+              aria-label={`${bucket.label || bucket.key}: ${formatValue(val)}`}
               onMouseEnter={() => setActiveIdx(idx)}
+              onFocus={() => setActiveIdx(idx)}
+              onBlur={() => setActiveIdx(null)}
             >
               <rect
                 x={x - 6}
@@ -375,7 +380,7 @@ export function LineAreaChart({
       className="omnimux-social-analytics-chart-wrap"
       onMouseLeave={() => setActiveIdx(null)}
     >
-      {(safeSeries.length > 1 || (!isSingle && activeItems.length > 0)) && (
+      {(safeSeries.length > 1 || !isSingle) && (
         <div className="omnimux-social-chart-meta-row">
           {safeSeries.length > 1 ? (
             <div className="omnimux-social-analytics-legend">
@@ -410,8 +415,18 @@ export function LineAreaChart({
         {isSingleSeries && !isSingle && (
           <defs>
             <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopOpacity="0.22" className="omnimux-social-analytics-svg-stop" />
-              <stop offset="100%" stopOpacity="0" className="omnimux-social-analytics-svg-stop" />
+              <stop
+                offset="0%"
+                stopColor={safeSeries[0]?.color || undefined}
+                stopOpacity="0.22"
+                className={safeSeries[0]?.color ? undefined : 'omnimux-social-analytics-svg-stop'}
+              />
+              <stop
+                offset="100%"
+                stopColor={safeSeries[0]?.color || undefined}
+                stopOpacity="0"
+                className={safeSeries[0]?.color ? undefined : 'omnimux-social-analytics-svg-stop'}
+              />
             </linearGradient>
           </defs>
         )}
@@ -457,7 +472,6 @@ export function LineAreaChart({
                 <path
                   d={areaD}
                   fill={`url(#${gradientId})`}
-                  className="omnimux-social-analytics-svg-area"
                 />
               )}
               {points.length >= 2 && (
@@ -478,10 +492,12 @@ export function LineAreaChart({
                 const pillW = Math.max(52, Math.ceil(valueLabel.length * 7.8 + 16))
                 const pillX = Math.max(padLeft, Math.min(width - padRight - pillW, pt.x - pillW / 2))
                 const pillY = pt.y - 34 < 4 ? pt.y + 16 : pt.y - 34
-                const showSparseLabel = isSingleSeries && !singlePt && points.length <= 5
+                const showSparseLabel = isSingleSeries && !singlePt && points.length <= 4
+                const halfLabelW = Math.ceil(valueLabel.length * 3.8)
+                const sparseLabelX = Math.max(padLeft + halfLabelW, Math.min(width - padRight - halfLabelW, pt.x))
                 return (
                   <g key={`${s.key || s.label}:${pt.idx}`}>
-                    {singlePt && (
+                    {singlePt && isSingleSeries && (
                       <>
                         <line
                           x1={pt.x}
@@ -503,7 +519,7 @@ export function LineAreaChart({
                     <circle
                       cx={pt.x}
                       cy={pt.y}
-                      r={singlePt ? 5 : isActive ? 5 : 3.5}
+                      r={singlePt && isSingleSeries ? 5 : isActive ? 5 : 3.5}
                       fill={strokeAttr}
                       className={strokeAttr ? 'omnimux-social-analytics-svg-dot-custom' : 'omnimux-social-analytics-svg-dot'}
                     >
@@ -531,7 +547,7 @@ export function LineAreaChart({
                     )}
                     {showSparseLabel && (
                       <text
-                        x={pt.x}
+                        x={sparseLabelX}
                         y={Math.max(14, pt.y - 10)}
                         textAnchor="middle"
                         className="omnimux-social-analytics-svg-value"
@@ -546,7 +562,7 @@ export function LineAreaChart({
           )
         })}
 
-        {!isSingle && labels.map((_, idx) => {
+        {!isSingle && labels.map((lbl, idx) => {
           const sliceW = count <= 1 ? plotW : plotW / count
           const cx = xForIndex(idx)
           return (
@@ -557,7 +573,11 @@ export function LineAreaChart({
               width={sliceW}
               height={plotH}
               fill="transparent"
+              tabIndex={0}
+              aria-label={String(lbl || '')}
               onMouseEnter={() => setActiveIdx(idx)}
+              onFocus={() => setActiveIdx(idx)}
+              onBlur={() => setActiveIdx(null)}
             />
           )
         })}

@@ -795,9 +795,6 @@ export const STYLES = `
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.omnimux-social-analytics-svg-area {
-  color: var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
-}
 .omnimux-social-analytics-svg-stop {
   stop-color: var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
 }
