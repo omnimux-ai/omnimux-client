@@ -6050,7 +6050,10 @@
   .wf-video-dub-tab,
   .wf-video-dub-switch,
   .wf-video-dub-switch__thumb,
-  .wf-video-dub-btn {
+  .wf-video-dub-btn,
+  .wf-vcompare-panel__swap-btn,
+  .wf-vcompare-panel__seg-btn,
+  .wf-vcompare-panel__submit {
     transition: none;
   }
 

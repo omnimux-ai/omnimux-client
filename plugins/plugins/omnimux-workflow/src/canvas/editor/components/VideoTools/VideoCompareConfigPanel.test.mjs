@@ -42,6 +42,12 @@ function installDom() {
   return dom;
 }
 
+function setInputValue(input, value) {
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+  setter.call(input, value);
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+}
+
 async function loadPanel(locale = 'zh') {
   const dict = locale === 'en' ? enDict : zhDict;
   const entry = join(here, 'VideoCompareConfigPanel.tsx');
@@ -149,6 +155,58 @@ describe('VideoCompareConfigPanel', () => {
     assert.equal(globalThis.__lastCompareNodeData.compareDraft.durationMode, 'longest');
     assert.equal(globalThis.__lastCompareNodeData.compareDraft.audioSource, 'none');
     assert.equal(globalThis.__lastCompareNodeData.compareDraft.showLabels, false);
+  });
+
+  it('preserves empty and trailing-space corner labels while editing, disables controls when busy, and renders need_two_clips alert', async () => {
+    dom = installDom();
+    const Panel = await loadPanel('en');
+    globalThis.__mockCompareNodes = [
+      { id: 'va', data: { label: 'a.mp4', duration: 6 } },
+      { id: 'vb', data: { label: 'b.mp4', duration: 5 } },
+    ];
+
+    function Harness({ busy = false, sourceVideoNodeIds = ['va', 'vb'], sourceVideoPaths = ['/ws/a.mp4', '/ws/b.mp4'] }) {
+      const [nd, setNd] = React.useState({
+        materialType: 'video',
+        origin: 'video_compare',
+        compareMode: 'compare',
+        sourceVideoNodeIds,
+        sourceVideoPaths,
+        compareDraft: {
+          mode: 'compare',
+          layout: 'side_by_side',
+          audioSource: 'original',
+          durationMode: 'shortest',
+          showLabels: true,
+          originalLabel: 'Original',
+          remakeLabel: 'Remake',
+        },
+      });
+      return React.createElement(Panel, {
+        nodeData: { ...nd, sourceVideoNodeIds, sourceVideoPaths },
+        busy,
+        onUpdateNodeData: (patch) => setNd((prev) => ({ ...prev, ...patch })),
+        onRun: () => {},
+      });
+    }
+
+    root = createRoot(document.getElementById('root'));
+    await act(async () => { root.render(React.createElement(Harness)); });
+
+    const labelA = document.querySelector('[data-testid="wf-vcompare-label-a"]');
+    await act(async () => { setInputValue(labelA, ''); });
+    assert.equal(labelA.value, '', 'clearing label must not snap back to fallback A');
+    await act(async () => { setInputValue(labelA, 'Take '); });
+    assert.equal(labelA.value, 'Take ', 'trailing space must be preserved while typing');
+    await act(async () => { setInputValue(labelA, 'Take 1'); });
+    assert.equal(labelA.value, 'Take 1');
+
+    await act(async () => { root.render(React.createElement(Harness, { busy: true })); });
+    for (const el of document.querySelectorAll('button, input')) assert.equal(el.disabled, true);
+
+    await act(async () => { root.render(React.createElement(Harness, { busy: false, sourceVideoNodeIds: ['va'], sourceVideoPaths: ['/ws/a.mp4'] })); });
+    assert.equal(document.querySelector('[data-testid="wf-vcompare-confirm-btn"]').disabled, true);
+    assert.ok(Boolean(document.querySelector('[data-testid="wf-vcompare-alert"]')));
   });
 
   it('retires VideoCompareModal, keeps CSS tokens semantic without bare hex/rgba/middots/select, and maintains i18n parity', () => {

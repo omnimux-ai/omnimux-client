@@ -51,8 +51,15 @@ function formatClipSub(clip?: ResolvedCompareClip): string {
 function readDualDraft(dataRecord: Record<string, unknown>, fallbackA: string, fallbackB: string): VideoCompareDualDraft {
   const raw = dataRecord.compareDraft;
   if (raw && typeof raw === 'object' && (raw as { mode?: unknown }).mode !== 'reveal_slowmo') {
-    const normalized = normalizeVideoCompareDraft(raw as Partial<VideoCompareDualDraft>);
-    if (normalized.mode === 'compare') return normalized;
+    const rawRec = raw as Partial<VideoCompareDualDraft>;
+    const normalized = normalizeVideoCompareDraft(rawRec);
+    if (normalized.mode === 'compare') {
+      return {
+        ...normalized,
+        originalLabel: typeof rawRec.originalLabel === 'string' ? rawRec.originalLabel : fallbackA,
+        remakeLabel: typeof rawRec.remakeLabel === 'string' ? rawRec.remakeLabel : fallbackB,
+      };
+    }
   }
   return {
     ...DEFAULT_VIDEO_COMPARE_DUAL_DRAFT,

@@ -21,5 +21,15 @@
 
 ## 验收口径
 
-- `VideoCompareConfigPanel.test.mjs`、`VideoSlowmoCompareConfigPanel.test.mjs`、`planVideoCompareDownstream.test.mjs`、`tests/group-operation-compat.e2e.test.mjs` 全绿，`prepush:check` 通过。
+- `VideoCompareConfigPanel.test.mjs`、`VideoSlowmoCompareConfigPanel.test.mjs`、`planVideoCompareDownstream.test.mjs`、`useVideoCompareAction.test.mjs`、`tests/group-operation-compat.e2e.test.mjs` 全绿，`prepush:check` 通过。
 - 暗色默认左右分屏、暗色上下分屏、亮色默认、390px 窄屏四态真实浏览器截图目检通过。
+
+## 回归验证
+
+### 角标文字编辑时被即时裁剪与兜底回填
+
+- 输入范围：双视频分屏对比配置面板的 `A 角标文字` 输入框，依次输入空字符串 `''`、含尾空格字符串 `'Take '` 与多词标签 `'Take 1'`。
+- 性质：编辑态应原样保留空值与尾空格，仅在提交校验阶段归一化与兜底；同时覆盖 `busy` 禁用态与缺片段告警态，以及 `useVideoCompareAction` 双视频重试在实时源节点异常时拒绝回退旧路径。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/components/VideoTools/VideoCompareConfigPanel.test.mjs`
+- 撤回后失败：临时撤回 `readDualDraft` 的原始角标保留逻辑后运行 `node --test plugins/plugins/omnimux-workflow/src/canvas/editor/components/VideoTools/VideoCompareConfigPanel.test.mjs`，断言 `clearing label must not snap back to fallback A` 失败（actual `'A'`, expected `''`）。
+- 恢复后通过：同一命令和输入全部通过，退出码为 0（14/14 pass）。
