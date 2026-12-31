@@ -180,3 +180,9 @@ it.each(['network', 'http'])('logs %s failures without leaking request data or b
   await later.analytics.reportReady()
   expect(JSON.parse(later.request.mock.calls[0]![1].body as string).payload.data.is_first_launch).toBe(false)
 })
+
+it('suppresses launch reporting when the live user preference toggle is disabled', async () => {
+  const optedOut = launch({ isEnabled: () => false })
+  await optedOut.analytics.reportReady()
+  expect(optedOut.request).not.toHaveBeenCalled()
+})

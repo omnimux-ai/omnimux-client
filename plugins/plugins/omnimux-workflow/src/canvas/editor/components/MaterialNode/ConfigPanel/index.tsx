@@ -164,6 +164,8 @@ import '../../VideoTools/VideoUpscaleConfigPanel';
 import '../../VideoTools/VideoDepthConfigPanel';
 import '../../VideoTools/VideoRetimeConfigPanel';
 import '../../VideoTools/VideoSceneSplitConfigPanel';
+import '../../VideoTools/VideoCompareOriginPanel';
+import '../../VideoTools/VideoMergeConfigPanel';
 import './specialPanels/registerImageSpecialPanels';
 import '../../VideoTools/VideoReversePromptConfigPanel';
 import '../../VideoTools/VideoElementReplaceOriginPanel';

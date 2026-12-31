@@ -1,24 +1,21 @@
 /**
- * Host-side ingest route for renderer-reported page events.
- *
- * The renderer owns no analytics configuration and never talks to Umami
- * directly: it posts to this route, and the Host validates, smooths, and
- * forwards through the same queue that carries tool-call events. A closed
- * path (not `/omnimux/analytics`) keeps the hub's own dashboard prefix
- * untouched — this plugin must not shadow it.
+ * Host-side HTTP routes owned by omnimux-analytics:
+ * - POST /omnimux-analytics/event        (renderer stage/tab events, closed whitelist)
+ * - GET  /omnimux-analytics/local-funnel (de-identified local daily rollup summary)
  */
 
 import { hostRequestRejection, HttpBodyError, readRawBody, sendJson } from '../lib/host-kit.js'
-import { MAX_STAGE_ID_LENGTH, MAX_DWELL_MS, parseStageEvent } from './stage-events.js'
+import { MAX_STAGE_ID_LENGTH, MAX_DWELL_MS, RENDERER_EVENT_NAMES, parseStageEvent } from './stage-events.js'
 
-/** Exact route path owned by this plugin. */
+/** Exact ingest route path owned by this plugin. */
 export const ANALYTICS_INGEST_PATH = '/omnimux-analytics/event'
+
+/** Exact read-only local rollup summary route owned by this plugin. */
+export const ANALYTICS_LOCAL_FUNNEL_PATH = '/omnimux-analytics/local-funnel'
 
 /**
  * Largest accepted request body.
- *
- * This is a denial-of-service bound for any local caller, not a semantic
- * constraint: a whitelisted page event is ~130 bytes, far below the cap.
+ * A whitelisted page/tab event is ~130 bytes, far below this DoS bound.
  */
 export const MAX_INGEST_BODY_BYTES = 4 * 1024
 
@@ -64,7 +61,7 @@ export function createAnalyticsIngestDispatcher(deps) {
       if (event === undefined) {
         sendJson(res, 400, {
           error: 'invalid-event',
-          allowedNames: ['stage-open', 'stage-close'],
+          allowedNames: RENDERER_EVENT_NAMES,
           maxStageIdLength: MAX_STAGE_ID_LENGTH,
           maxDwellMs: MAX_DWELL_MS,
         })
@@ -82,23 +79,88 @@ export function createAnalyticsIngestDispatcher(deps) {
 }
 
 /**
- * @param {{ register: (route: { kind: string, path: string, handler: Function }) => () => void }} webServer
+ * @param {{
+ *   readLocalFunnel?: (params: { days: number }) => Promise<Record<string, unknown>>,
+ *   log?: { warn?: (...args: unknown[]) => void },
+ * }} deps
+ */
+export function createLocalFunnelDispatcher(deps) {
+  const readLocalFunnel = deps.readLocalFunnel
+  const log = deps.log ?? console
+
+  return async function handleLocalFunnel(req, res) {
+    const method = (req.method || 'GET').toUpperCase()
+    if (method !== 'GET') {
+      sendJson(res, 405, { error: 'method-not-allowed' })
+      return
+    }
+    if (typeof readLocalFunnel !== 'function') {
+      sendJson(res, 503, { error: 'local-funnel-unavailable' })
+      return
+    }
+    try {
+      const url = new URL(req.url || ANALYTICS_LOCAL_FUNNEL_PATH, 'http://127.0.0.1')
+      const rawDays = url.searchParams.get('days')
+      let days = 7
+      if (rawDays !== null && rawDays !== '') {
+        if (rawDays !== '7' && rawDays !== '14' && rawDays !== '30') {
+          sendJson(res, 400, { error: 'invalid-days', allowedDays: [7, 14, 30] })
+          return
+        }
+        days = Number(rawDays)
+      }
+      const payload = await readLocalFunnel({ days })
+      sendJson(res, 200, payload)
+    } catch (error) {
+      if (error && typeof error === 'object' && error.status === 503) {
+        sendJson(res, 503, { error: typeof error.code === 'string' ? error.code : 'local-funnel-unavailable' })
+        return
+      }
+      log.warn?.(`[omnimux-analytics] local funnel read failed: ${error instanceof Error ? error.message : String(error)}`)
+      sendJson(res, 500, { error: 'internal' })
+    }
+  }
+}
+
+/**
+ * @param {{ register: (route: { kind: string, path: string, auth?: string, handler: Function }) => () => void }} webServer
  * @param {(req: any, res: any) => Promise<void>} dispatcher
- * @param {{ getConnection?: () => { requestRejection?: Function } | undefined }} [deps]
+ * @param {{
+ *   getConnection?: () => { requestRejection?: Function } | undefined,
+ *   localFunnelDispatcher?: (req: any, res: any) => Promise<void>,
+ * }} [deps]
  * @returns {() => void}
  */
 export function registerAnalyticsRoutes(webServer, dispatcher, deps = {}) {
-  return webServer.register({
+  const disposers = []
+  const guard = (next) => (req, res, peer) => {
+    const rejection = hostRequestRejection(req, deps.getConnection, peer)
+    if (rejection !== undefined) {
+      sendJson(res, rejection, { error: 'request-denied' })
+      return
+    }
+    return next(req, res)
+  }
+
+  disposers.push(webServer.register({
     kind: 'exact',
     path: ANALYTICS_INGEST_PATH,
     auth: 'required',
-    handler(req, res, peer) {
-      const rejection = hostRequestRejection(req, deps.getConnection, peer)
-      if (rejection !== undefined) {
-        sendJson(res, rejection, { error: 'request-denied' })
-        return
-      }
-      return dispatcher(req, res)
-    },
-  })
+    handler: guard(dispatcher),
+  }))
+
+  if (typeof deps.localFunnelDispatcher === 'function') {
+    disposers.push(webServer.register({
+      kind: 'exact',
+      path: ANALYTICS_LOCAL_FUNNEL_PATH,
+      auth: 'required',
+      handler: guard(deps.localFunnelDispatcher),
+    }))
+  }
+
+  return () => {
+    for (const dispose of disposers) {
+      if (typeof dispose === 'function') dispose()
+    }
+  }
 }

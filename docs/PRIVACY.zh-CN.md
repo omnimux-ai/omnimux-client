@@ -2,8 +2,8 @@
 
 [English](../PRIVACY.md)
 
-- **版本：** 2.0
-- **生效及最近更新日期：** 2026 年 11 月 29 日
+- **版本：** 2.1
+- **生效及最近更新日期：** 2026 年 12 月 31 日
 
 OmniMux 是一个本地优先的开源 AI 内容电商桌面工作台。本政策说明 OmniMux 官方客户端分发版本及 OmniMux 官方在线服务会处理哪些信息、为什么处理、信息会发送给谁，以及你可以如何作出选择。
 
@@ -111,7 +111,7 @@ GET https://dl.omnimux.ai/api/desktop/v2/<channel>.json.sig
 
 ### 5.5 可选桌面统计与上游遥测
 
-- **可选 OmniMux 桌面统计：** 仅当启动环境中同时配置了 `OMNIMUX_ANALYTICS_ENDPOINT` 与 `OMNIMUX_ANALYTICS_WEBSITE_ID` 时，OmniMux 桌面端才会使用本地伪匿名安装 UUID 向配置的 Umami 站点发送启动事件（`desktop_app_launch`：首次启动标记、应用版本、操作系统及版本）。在启动环境中设置 `OMNIMUX_ANALYTICS_DISABLED=1`（或 `true`）即可全部关闭。
+- **可选 OmniMux 桌面统计与脱敏漏斗计数：** OmniMux 默认收集脱敏的使用与自动化漏斗计数（工作台标签页打开/关闭与停留时长、工具名/结果/耗时/机器错误码，以及社媒发布或存草稿、剪辑导出与批量套拍、工作流运行、多 Bot 任务的终态计数），用于评估产品稳定性。云端上报仅在配置了统计站点编号且开关开启时发送至 Umami 收集端。本机同时保存一份轻量级 90 天按日整数汇总文件（`~/.omnimux/omnimux-analytics/daily-funnel-rollup.json`），绝不记录提示词、输出内容、错误信息原文、文案、媒体、标题、账号名、工作区标识或本地路径。你可以在 **设置 → 通用 → 隐私与统计** 中一键关闭云端使用统计（立即停止发送并清空待发队列），或通过环境变量 `OMNIMUX_ANALYTICS_DISABLED=1`（或 `true`）强制关闭。
 - **可选上游 DSH 遥测：** 上游 DeepSeek Harness 会话遥测保持默认 `FEEDBACK_ONLY` 模式——日常使用不会上传会话内容，仅在你主动提交会话反馈时才会将该会话日志发送至上游配置的遥测端点；设置 `DSH_TELEMETRY_DISABLED=1` 可完全关闭。上游桌面产品分析（`product-analytics` 与 `desktop-product-telemetry`）已在启动时关闭；上游 DeepSeek API 会话日志上传（`session-log-deepseek` / `dsh_session_log`，对应 **设置 → 通用 →「在使用官方模型 API 时上传 Session Log」**）默认关闭，仅在你主动开启后上传。
 
 ---

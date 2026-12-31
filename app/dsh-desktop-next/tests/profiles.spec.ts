@@ -1210,6 +1210,44 @@ it('orders core DSH bundles before OmniMux bundles so omni-agent is declared and
   expect((rows.find(row => row.id === 'agent-preset-registry')?.config as { default?: string } | undefined)?.default).toBe('omni-agent')
 })
 
+it('keeps omnimux ahead of infrastructure bundles and preserves legacy profile bundle order on upgrade', () => {
+  expect(WEB_BUNDLES.indexOf('omnimux')).toBeGreaterThan(WEB_BUNDLES.indexOf('@deepseek-ai/dsh-web-app'))
+  expect(WEB_BUNDLES.indexOf('omnimux')).toBeLessThan(WEB_BUNDLES.indexOf('omnimux-analytics'))
+
+  const manager = profiles()
+  const dir = join(manager.home, 'profiles', 'omnimux')
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, 'package.json')
+  const retired = ['dsh-better-sidebar', 'omnimux-accounts', 'omnimux-publish']
+  const expected = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'omnimux', 'omnimux-assets', 'omnimux-workflow', 'omnimux-analytics']
+  writeFileSync(file, JSON.stringify({
+    name: 'dsh-profile-omnimux',
+    private: true,
+    dependencies: Object.fromEntries(retired.map(bundle => [bundle, `file:.materialize-snapshots/plugins/${bundle}`])),
+    dsh: {
+      profile: {
+        bundles: [
+          '@deepseek-ai/dsh-base',
+          '@deepseek-ai/dsh-web-app',
+          'omnimux',
+          'omnimux-assets',
+          'omnimux-workflow',
+          ...retired,
+          'omnimux-analytics',
+        ],
+      },
+    },
+  }, null, 2) + '\n')
+
+  manager.ensure('omnimux')
+
+  const migrated = JSON.parse(readFileSync(file, 'utf8'))
+  expect(migrated.dsh.profile.bundles).toEqual(expected)
+  expect(migrated.dependencies).toEqual({})
+  const backupDirs = existsSync(join(manager.home, 'recovery')) ? readdirSync(join(manager.home, 'recovery')) : []
+  expect(backupDirs.some(entry => entry.includes('before-bundle-order'))).toBe(false)
+})
+
 it('retires unshipped optional official bundles from upgraded profiles unless profile-installed', () => {
   const manager = profiles()
   const dir = manager.ensure('desktop')

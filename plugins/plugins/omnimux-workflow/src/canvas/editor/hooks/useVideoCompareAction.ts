@@ -8,6 +8,8 @@ import { runVideoCompare } from '../../bridge/apiClient.ts';
 import { useCanvasStore } from '../../store/canvasStore';
 import { toast } from '../../ui';
 import {
+  DEFAULT_VIDEO_COMPARE_DUAL_DRAFT,
+  buildDefaultRevealSlowmoDraft,
   buildVideoCompareNodeLabel,
   normalizeVideoCompareDraft,
   validateVideoCompareDualDraft,
@@ -24,8 +26,10 @@ import {
 } from '../utils/derivedTaskActivity.ts';
 import {
   VIDEO_COMPARE_ORIGIN,
+  planVideoCompareDualDraft,
   planVideoCompareProvisioning,
   planVideoCompareSettlement,
+  planVideoSlowmoCompareDraft,
 } from '../utils/planVideoCompareDownstream.ts';
 
 export interface UseVideoCompareActionInput {
@@ -96,6 +100,18 @@ function mapSlowmoValidationKey(reason: string): string {
   return 'videoCompare.err.invalidParams';
 }
 
+function readPositiveNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function isLiveSourceNodeReady(data: Record<string, unknown>): boolean {
+  const status = typeof data.status === 'string' ? data.status : '';
+  const execStatus = typeof data.executionStatus === 'string' ? data.executionStatus : '';
+  if (data.isMissing === true || status === 'offline' || status === 'generating' || status === 'failed') return false;
+  if (execStatus === 'running' || execStatus === 'error') return false;
+  return true;
+}
+
 export function useVideoCompareAction(input: UseVideoCompareActionInput) {
   const {
     nodeId,
@@ -159,6 +175,76 @@ export function useVideoCompareAction(input: UseVideoCompareActionInput) {
       releaseDerivedTask(VIDEO_COMPARE_ORIGIN, targetId);
     }
   }, [applyCanvasInputMutation, isTargetActive, t]);
+
+  const spawnCompareDualDraft = useCallback((orderedClips: readonly VideoCompareClipSummary[]): boolean => {
+    if (orderedClips.length !== 2 || !orderedClips[0] || !orderedClips[1]) {
+      toast.error(t('videoCompare.err.needTwoClips'));
+      return false;
+    }
+    const workspaceId = getWorkspaceId() ?? '';
+    if (!workspaceId) {
+      toast.error(t('videoCompare.noWorkspace'));
+      return false;
+    }
+    const [original, remake] = orderedClips;
+    const store = useCanvasStore.getState();
+    const ids = [original.nodeId, remake.nodeId];
+    const paths = [original.videoPath, remake.videoPath];
+    const commonParentGroupId = resolveCommonParentGroupId(store.nodes, ids);
+    const draft: VideoCompareDualDraft = {
+      ...DEFAULT_VIDEO_COMPARE_DUAL_DRAFT,
+      originalLabel: t('videoCompare.defaultLabelA'),
+      remakeLabel: t('videoCompare.defaultLabelB'),
+    };
+    const layoutText = t('videoCompare.layout.sideBySide');
+    const nodeLabel = buildVideoCompareNodeLabel(draft, t('videoCompare.nodeBaseDual'), layoutText);
+    const provision = planVideoCompareDualDraft({
+      sourceVideoNodeIds: ids,
+      sourceVideoPaths: paths,
+      workspaceId,
+      parentGroupId: commonParentGroupId,
+      draft,
+      label: nodeLabel,
+      aspectWidth: readPositiveNumber(original.width),
+      aspectHeight: readPositiveNumber(original.height),
+      currentNodes: store.nodes as any,
+    });
+    const targetId = provision.targetNodeId;
+    const mergedPatchesById = new Map<string, Record<string, unknown>>();
+    for (const patch of provision.nodePatches) {
+      mergedPatchesById.set(patch.nodeId, { ...patch });
+    }
+    for (const node of store.nodes) {
+      if (!node.selected || node.id === targetId) continue;
+      const existing = mergedPatchesById.get(node.id);
+      if (existing) {
+        existing.node = {
+          ...((existing.node as Record<string, unknown> | undefined) ?? {}),
+          selected: false,
+        };
+      } else {
+        mergedPatchesById.set(node.id, {
+          nodeId: node.id,
+          data: {},
+          node: { selected: false },
+        });
+      }
+    }
+    const applied = applyCanvasInputMutation(
+      {
+        addNodes: provision.addNodes as any,
+        addEdges: provision.addEdges as any,
+        ...(mergedPatchesById.size ? { nodePatches: Array.from(mergedPatchesById.values()) as any } : {}),
+      },
+      { undoStep: true },
+    );
+    if (applied && applied.status !== 'allowed') {
+      toast.error(t('videoCompare.toast.failed'));
+      return false;
+    }
+    onSelectTarget?.(targetId);
+    return true;
+  }, [applyCanvasInputMutation, getWorkspaceId, onSelectTarget, t]);
 
   const runCompareVideos = useCallback(async (
     orderedClips: readonly VideoCompareClipSummary[],
@@ -256,6 +342,82 @@ export function useVideoCompareAction(input: UseVideoCompareActionInput) {
     return true;
   }, [applyCanvasInputMutation, executeAndSettle, getWorkspaceId, onSelectTarget, t]);
 
+  const spawnRevealSlowmoDraft = useCallback((): boolean => {
+    if (!nodeId) return false;
+    const workspaceId = getWorkspaceId() ?? '';
+    if (!workspaceId) {
+      toast.error(t('videoCompare.noWorkspace'));
+      return false;
+    }
+    const store = useCanvasStore.getState();
+    const selfNode = store.nodes.find((n) => n.id === nodeId);
+    if (!selfNode) {
+      toast.warning(t('videoCompare.noLocalVideo'));
+      return false;
+    }
+    const selfData = selfNode.data as Record<string, unknown> | undefined;
+    const videoPath = readLocalNodeVideoPath(selfData) || resolveSelfLocalPath();
+    if (!videoPath) {
+      toast.warning(t('videoCompare.noLocalVideo'));
+      return false;
+    }
+    const liveDuration = readPositiveNumber(selfData?.duration) ?? readPositiveNumber(sourceDurationSeconds);
+    const dimsObj = (selfData?.dimensions && typeof selfData.dimensions === 'object')
+      ? (selfData.dimensions as { width?: unknown; height?: unknown })
+      : undefined;
+    const liveWidth = readPositiveNumber(dimsObj?.width) ?? readPositiveNumber(aspectWidth);
+    const liveHeight = readPositiveNumber(dimsObj?.height) ?? readPositiveNumber(aspectHeight);
+    const baseLabel =
+      (typeof selfData?.label === 'string' && selfData.label.trim())
+      || (typeof label === 'string' && label.trim())
+      || undefined;
+    const draft = buildDefaultRevealSlowmoDraft(liveDuration);
+    const nodeLabel = buildVideoCompareNodeLabel(
+      draft,
+      `${baseLabel || t('videoCompare.sourceFallback')} ${t('videoCompare.nodeSuffixSlowmo')}`,
+    );
+    const provision = planVideoSlowmoCompareDraft({
+      videoNodeId: nodeId,
+      videoPosition: selfNode.position ?? { x: 0, y: 0 },
+      videoNodeWidth: readPositiveNumber(selfData?.nodeWidth) ?? 320,
+      sourceVideoPath: videoPath,
+      sourceVideoDuration: liveDuration,
+      sourceBaseLabel: baseLabel,
+      workspaceId,
+      parentGroupId: typeof selfNode.parentId === 'string' && selfNode.parentId ? selfNode.parentId : undefined,
+      label: nodeLabel,
+      aspectWidth: liveWidth,
+      aspectHeight: liveHeight,
+      draft,
+      currentNodes: store.nodes as any,
+    });
+    const applied = applyCanvasInputMutation(
+      {
+        addNodes: provision.addNodes as any,
+        addEdges: provision.addEdges as any,
+        ...(provision.nodePatches.length ? { nodePatches: provision.nodePatches as any } : {}),
+      },
+      { undoStep: true },
+    );
+    if (applied && applied.status !== 'allowed') {
+      toast.error(t('videoCompare.toast.failed'));
+      return false;
+    }
+    onSelectTarget?.(provision.targetNodeId);
+    return true;
+  }, [
+    applyCanvasInputMutation,
+    aspectHeight,
+    aspectWidth,
+    getWorkspaceId,
+    label,
+    nodeId,
+    onSelectTarget,
+    resolveSelfLocalPath,
+    sourceDurationSeconds,
+    t,
+  ]);
+
   const runRevealSlowmo = useCallback(async (rawDraft: VideoCompareSlowmoDraft): Promise<boolean> => {
     if (!nodeId) return false;
     const videoPath = resolveSelfLocalPath();
@@ -348,23 +510,41 @@ export function useVideoCompareAction(input: UseVideoCompareActionInput) {
       return;
     }
     const store = useCanvasStore.getState();
+    const liveSelfData = store.nodes.find((n) => n.id === nodeId)?.data as Record<string, unknown> | undefined;
     const edgeSources = store.edges.filter((e) => e.target === nodeId).map((e) => e.source);
-    const ids = (sourceVideoNodeIds && sourceVideoNodeIds.length > 0) ? [...sourceVideoNodeIds] : edgeSources;
-    const savedPaths = sourceVideoPaths ?? [];
-    const draft = normalizeVideoCompareDraft(savedDraft as any, retrySourceDurationSeconds);
+    const liveSourceIds = Array.isArray(liveSelfData?.sourceVideoNodeIds)
+      ? (liveSelfData.sourceVideoNodeIds as string[])
+      : sourceVideoNodeIds;
+    const ids = (liveSourceIds && liveSourceIds.length > 0) ? [...liveSourceIds] : edgeSources;
+    const savedPaths = Array.isArray(liveSelfData?.sourceVideoPaths)
+      ? (liveSelfData.sourceVideoPaths as string[])
+      : (sourceVideoPaths ?? []);
+    const primarySrcId = ids[0] ?? '';
+    const primarySrcData = primarySrcId
+      ? (store.nodes.find((n) => n.id === primarySrcId)?.data as Record<string, unknown> | undefined)
+      : undefined;
+    const liveSourceDuration =
+      readPositiveNumber(primarySrcData?.duration)
+      ?? readPositiveNumber(liveSelfData?.sourceVideoDuration)
+      ?? readPositiveNumber(retrySourceDurationSeconds);
+    const liveRawDraft = (liveSelfData?.compareDraft && typeof liveSelfData.compareDraft === 'object')
+      ? (liveSelfData.compareDraft as Partial<VideoCompareDualDraft> | Partial<VideoCompareSlowmoDraft>)
+      : savedDraft;
+    const draft = normalizeVideoCompareDraft(liveRawDraft as any, liveSourceDuration);
 
-    const resolveClip = (idx: number) => {
+    const resolveClip = (idx: number): { nodeId: string; videoPath: string; durationSeconds?: number } | null => {
       const srcId = ids[idx] ?? '';
       const srcNode = srcId ? store.nodes.find((n) => n.id === srcId) : undefined;
-      const srcData = srcNode?.data as Record<string, unknown> | undefined;
-      const latestPath = readLocalNodeVideoPath(srcData);
-      if (latestPath) return { nodeId: srcId || `src_${idx + 1}`, videoPath: latestPath };
-      if (srcData) {
-        const hasRemoteUrl = ['realPath', 'relativePath', 'mediaUrl', 'previewUrl'].some((key) => {
-          const val = srcData[key];
-          return typeof val === 'string' && REMOTE_OR_PROTOCOL_REL_RE.test(val.trim());
-        });
-        if (hasRemoteUrl) return null;
+      if (srcNode) {
+        const srcData = (srcNode.data ?? {}) as Record<string, unknown>;
+        if (!isLiveSourceNodeReady(srcData)) return null;
+        const latestPath = readLocalNodeVideoPath(srcData);
+        if (!latestPath) return null;
+        return {
+          nodeId: srcId || `src_${idx + 1}`,
+          videoPath: latestPath,
+          durationSeconds: readPositiveNumber(srcData.duration),
+        };
       }
       const rawFallback = typeof savedPaths[idx] === 'string' ? savedPaths[idx]!.trim() : '';
       const fallbackPath = rawFallback && !REMOTE_OR_PROTOCOL_REL_RE.test(rawFallback) ? rawFallback : '';
@@ -378,14 +558,25 @@ export function useVideoCompareAction(input: UseVideoCompareActionInput) {
         toast.error(t('videoCompare.err.needTwoClips'));
         return;
       }
-      const layoutText = draft.layout === 'top_bottom'
+      const dualCheck = validateVideoCompareDualDraft(
+        2,
+        draft,
+        original.durationSeconds,
+        remake.durationSeconds,
+      );
+      if (!dualCheck.ok) {
+        toast.error(t(mapDualValidationKey(dualCheck.reason)));
+        return;
+      }
+      const validDual = dualCheck.draft;
+      const layoutText = validDual.layout === 'top_bottom'
         ? t('videoCompare.layout.topBottom')
         : t('videoCompare.layout.sideBySide');
-      const nodeLabel = label || buildVideoCompareNodeLabel(draft, t('videoCompare.nodeBaseDual'), layoutText);
+      const nodeLabel = buildVideoCompareNodeLabel(validDual, t('videoCompare.nodeBaseDual'), layoutText);
       const provision = planVideoCompareProvisioning({
         sourceVideoNodeIds: [original.nodeId, remake.nodeId],
         sourceVideoPaths: [original.videoPath, remake.videoPath],
-        draft,
+        draft: validDual,
         label: nodeLabel,
         runningMessage: t('videoCompare.running'),
         existingNodeId: nodeId,
@@ -396,24 +587,29 @@ export function useVideoCompareAction(input: UseVideoCompareActionInput) {
       if (provision.mode !== 'update') return;
       registerDerivedTask(VIDEO_COMPARE_ORIGIN, nodeId);
       try {
-        applyCanvasInputMutation({
+        const applied = applyCanvasInputMutation({
           ...(provision.addEdges.length ? { addEdges: provision.addEdges as any } : {}),
           nodePatches: provision.nodePatches as any,
         });
+        if (applied && applied.status !== 'allowed') {
+          releaseDerivedTask(VIDEO_COMPARE_ORIGIN, nodeId);
+          toast.error(t('videoCompare.toast.failed'));
+          return;
+        }
       } catch (error) {
         releaseDerivedTask(VIDEO_COMPARE_ORIGIN, nodeId);
         throw error;
       }
       await executeAndSettle(workspaceId, nodeId, nodeLabel, {
         mode: 'compare',
-        original,
-        remake,
-        layout: draft.layout,
-        audioSource: draft.audioSource,
-        durationMode: draft.durationMode,
-        showLabels: draft.showLabels,
-        originalLabel: draft.originalLabel,
-        remakeLabel: draft.remakeLabel,
+        original: { nodeId: original.nodeId, videoPath: original.videoPath },
+        remake: { nodeId: remake.nodeId, videoPath: remake.videoPath },
+        layout: validDual.layout,
+        audioSource: validDual.audioSource,
+        durationMode: validDual.durationMode,
+        showLabels: validDual.showLabels,
+        originalLabel: validDual.originalLabel,
+        remakeLabel: validDual.remakeLabel,
         title: nodeLabel,
       });
       return;
@@ -424,12 +620,27 @@ export function useVideoCompareAction(input: UseVideoCompareActionInput) {
       toast.error(t('videoCompare.noLocalVideo'));
       return;
     }
-    const nodeLabel = label || buildVideoCompareNodeLabel(draft, t('videoCompare.nodeSuffixSlowmo'));
+    const slowmoCheck = validateVideoCompareSlowmoDraft(draft, liveSourceDuration);
+    if (!slowmoCheck.ok) {
+      toast.error(t(mapSlowmoValidationKey(slowmoCheck.reason)));
+      return;
+    }
+    const validSlowmoDraft = slowmoCheck.draft;
+    const baseLabel =
+      (typeof liveSelfData?.sourceVideoLabel === 'string' && liveSelfData.sourceVideoLabel.trim())
+      || undefined;
+    const nodeLabel =
+      (typeof liveSelfData?.label === 'string' && liveSelfData.label.trim())
+      || label
+      || buildVideoCompareNodeLabel(
+        validSlowmoDraft,
+        baseLabel ? `${baseLabel} ${t('videoCompare.nodeSuffixSlowmo')}` : t('videoCompare.nodeSuffixSlowmo'),
+      );
     const provision = planVideoCompareProvisioning({
       sourceVideoNodeIds: [original.nodeId],
       sourceVideoPaths: [original.videoPath],
-      sourceVideoDuration: retrySourceDurationSeconds,
-      draft,
+      sourceVideoDuration: liveSourceDuration,
+      draft: validSlowmoDraft,
       label: nodeLabel,
       runningMessage: t('videoCompare.runningSlowmo'),
       existingNodeId: nodeId,
@@ -440,10 +651,15 @@ export function useVideoCompareAction(input: UseVideoCompareActionInput) {
     if (provision.mode !== 'update') return;
     registerDerivedTask(VIDEO_COMPARE_ORIGIN, nodeId);
     try {
-      applyCanvasInputMutation({
+      const applied = applyCanvasInputMutation({
         ...(provision.addEdges.length ? { addEdges: provision.addEdges as any } : {}),
         nodePatches: provision.nodePatches as any,
       });
+      if (applied && applied.status !== 'allowed') {
+        releaseDerivedTask(VIDEO_COMPARE_ORIGIN, nodeId);
+        toast.error(t('videoCompare.toast.failed'));
+        return;
+      }
     } catch (error) {
       releaseDerivedTask(VIDEO_COMPARE_ORIGIN, nodeId);
       throw error;
@@ -451,15 +667,15 @@ export function useVideoCompareAction(input: UseVideoCompareActionInput) {
     await executeAndSettle(workspaceId, nodeId, nodeLabel, {
       mode: 'reveal_slowmo',
       original,
-      revealStartSeconds: draft.revealStartSeconds,
-      revealEndSeconds: draft.revealEndSeconds,
-      leadInSeconds: draft.leadInSeconds,
-      reactionSeconds: draft.reactionSeconds,
-      frameHoldSeconds: draft.frameHoldSeconds,
-      freezeSeconds: draft.freezeSeconds,
-      zoomFactor: draft.zoomFactor,
-      focusX: draft.focusX,
-      focusY: draft.focusY,
+      revealStartSeconds: validSlowmoDraft.revealStartSeconds,
+      revealEndSeconds: validSlowmoDraft.revealEndSeconds,
+      leadInSeconds: validSlowmoDraft.leadInSeconds,
+      reactionSeconds: validSlowmoDraft.reactionSeconds,
+      frameHoldSeconds: validSlowmoDraft.frameHoldSeconds,
+      freezeSeconds: validSlowmoDraft.freezeSeconds,
+      zoomFactor: validSlowmoDraft.zoomFactor,
+      focusX: validSlowmoDraft.focusX,
+      focusY: validSlowmoDraft.focusY,
       title: nodeLabel,
     });
   }, [
@@ -477,8 +693,10 @@ export function useVideoCompareAction(input: UseVideoCompareActionInput) {
 
   return useMemo(() => ({
     resolveSelfLocalPath,
+    spawnCompareDualDraft,
+    spawnRevealSlowmoDraft,
     runCompareVideos,
     runRevealSlowmo,
     retryCompareVideo,
-  }), [resolveSelfLocalPath, retryCompareVideo, runCompareVideos, runRevealSlowmo]);
+  }), [resolveSelfLocalPath, retryCompareVideo, runCompareVideos, runRevealSlowmo, spawnCompareDualDraft, spawnRevealSlowmoDraft]);
 }

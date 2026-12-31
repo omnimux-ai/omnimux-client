@@ -87,7 +87,7 @@ test('E2E: retired legacy social plugins have zero active entries while omnimux-
   assert.equal(registeredRoutes.includes('prefix:/omnimux/analytics'), true, 'Hub /omnimux/analytics must stay mounted for omnimux-analytics')
 })
 
-test('E2E: production release gate continues blocking hub omnimux_accounts_* / omnimux_publish_* and alpha analytics tools while allowing beta social tools', async (t) => {
+test('E2E: production release gate continues blocking hub omnimux_accounts_* / omnimux_publish_* while allowing promoted infrastructure analytics and beta social tools', async (t) => {
   const fixture = mkdtempSync(join(repoRoot, '.tmp-prod-gate-'))
   t.after(() => rmSync(fixture, { recursive: true, force: true }))
   mkdirSync(join(fixture, 'src/gate'), { recursive: true })
@@ -99,10 +99,10 @@ test('E2E: production release gate continues blocking hub omnimux_accounts_* / o
   copyFileSync(join(hubRoot, 'src/plugin-lifecycle.json'), join(fixture, 'src/plugin-lifecycle.json'))
   writeFileSync(join(fixture, 'src/release-channel.json'), '{"channel":"production"}\n')
   const prodGuard = await import(pathToFileURL(join(fixture, 'src/gate/guard.js')).href)
-  const allowAllGate = { enabled: true, tools: { omnimux_accounts_list: true, omnimux_publish_create: true, omnimux_analytics_query: true, social_runtime_status: true } }
+  const allowAllGate = { enabled: true, tools: { omnimux_accounts_list: true, omnimux_publish_create: true, analytics_query_metrics: true, social_runtime_status: true } }
   assert.equal(prodGuard.isToolEnabled(allowAllGate, 'omnimux_accounts_list'), false)
   assert.equal(prodGuard.isToolEnabled(allowAllGate, 'omnimux_publish_create'), false)
-  assert.equal(prodGuard.isToolEnabled(allowAllGate, 'omnimux_analytics_query'), false)
+  assert.equal(prodGuard.isToolEnabled(allowAllGate, 'analytics_query_metrics'), true)
   assert.equal(prodGuard.isToolEnabled(allowAllGate, 'social_runtime_status'), true)
   assert.equal(prodGuard.isToolEnabled(allowAllGate, 'omnimux_social_data'), true)
 })

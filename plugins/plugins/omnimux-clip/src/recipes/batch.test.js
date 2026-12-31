@@ -408,4 +408,43 @@ describe('recipe batch assembly & sequential service (#514)', () => {
     assert.ok(built.warnings.some((w) => w.includes('outPoint 限制为 2.2s')))
     assert.ok(built.warnings.some((w) => w.includes('cover 模式下约裁切')))
   })
+
+  it('emits funnel-clip-export once per terminal batch and survives throwing hubEvents', async (t) => {
+    const { paths, store, recipeStore, getProductsLibrary } = createTempHarness(t)
+    const saved = await runRecipeSave(recipeStore, { name: '漏斗测试配方', recipe: sampleRecipe() })
+    const emitted = []
+    let throwOnEmit = false
+    const svc = createRecipeBatchService({
+      paths,
+      store,
+      recipeStore,
+      getProductsLibrary,
+      getHubEvents: () => ({
+        emit(event) {
+          if (throwOnEmit) throw new Error('telemetry down')
+          emitted.push(event)
+        },
+      }),
+    })
+    t.after(() => svc.dispose())
+
+    const created = await svc.create({ recipeAssetId: saved.assetId, productIds: ['prd_alpha', 'prd_textonly'] })
+    const finished = await svc.waitForIdle(created.batchId)
+    assert.equal(finished.status, 'done')
+    assert.equal(emitted.length, 1)
+    assert.equal(emitted[0].type, 'omnimux:funnel')
+    assert.equal(emitted[0].payload.event, 'funnel-clip-export')
+    assert.equal(emitted[0].payload.mode, 'recipe_batch')
+    assert.equal(emitted[0].payload.status, 'done')
+    assert.equal(emitted[0].payload.itemCount, 2)
+    assert.equal(emitted[0].payload.succeededCount, 2)
+    assert.equal(emitted[0].payload.failedCount, 0)
+    assert.ok(!JSON.stringify(emitted[0]).includes('prd_alpha'))
+    assert.ok(!JSON.stringify(emitted[0]).includes('漏斗测试配方'))
+
+    throwOnEmit = true
+    const partialBatch = await svc.create({ recipeAssetId: saved.assetId, productIds: ['prd_alpha', 'prd_missing'] })
+    const partialDone = await svc.waitForIdle(partialBatch.batchId)
+    assert.equal(partialDone.status, 'partial')
+  })
 })

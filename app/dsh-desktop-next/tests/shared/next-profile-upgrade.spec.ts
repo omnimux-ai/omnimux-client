@@ -225,7 +225,8 @@ describe('Desktop Next upgrade-dev layout & graph preparation', () => {
       expect(stagedManifest.dsh.desktopNextOnboarding).toEqual({ version: 1, outcome: 'skipped' })
       expect(stagedManifest.dsh.profile.bundles).toContain('omnimux-clip')
       expect(stagedManifest.dsh.profile.bundles).not.toContain('omnimux-studio')
-      expect(stagedManifest.dsh.profile.bundles.includes('omnimux-analytics')).toBe(betaEnabled)
+      // omnimux-analytics is now an infrastructure bundle and always preinstalled.
+      expect(stagedManifest.dsh.profile.bundles).toContain('omnimux-analytics')
       expect(existsSync(join(graph.candidateDir, '.materialize-snapshots', 'plugins', 'dsh-ui-kit', 'lib', 'index.js'))).toBe(true)
       const workspacePolicy = readFileSync(join(graph.candidateDir, 'pnpm-workspace.yaml'), 'utf8')
       expect(workspacePolicy).toBe(NEXT_PROFILE_PNPM_WORKSPACE)

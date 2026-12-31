@@ -183,6 +183,7 @@ export const MANAGED_DOMAIN_RULES: Readonly<Record<ExpertToolDomain, ManagedDoma
     exact: Object.freeze([
       'analytics_query_metrics',
       'analytics_get_summary',
+      'analytics_get_local_funnel',
     ]),
   }),
   browser: Object.freeze({

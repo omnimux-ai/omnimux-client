@@ -106,11 +106,19 @@ function appendReplayEvent(
  *   {@link startTerminalRetention}). Optional: a caller that owns no table
  *   simply leaves finished entries where they are.
  */
+export interface TerminalExecutionInfo {
+  entry: ExecutionEntry;
+  status: 'completed' | 'failed' | 'cancelled';
+  durationMs?: number;
+  errorCode?: string;
+}
+
 export function setupExecutionListeners(
   executionsDir: string,
   entry: ExecutionEntry,
   retire?: () => void,
   onNodeOutcome?: (entry: ExecutionEntry, outcomes: NodeOutcomeWriteback[]) => void,
+  onExecutionTerminal?: (info: TerminalExecutionInfo) => void,
 ): void {
   const { context } = entry;
 
@@ -132,6 +140,33 @@ export function setupExecutionListeners(
     stopTimeoutTimer(entry);
     if (retire) startTerminalRetention(entry, retire);
     persistRecord(executionsDir, entry);
+    if (onExecutionTerminal && !entry.funnelEmitted) {
+      const mapped = context.status === ExecutionStatus.COMPLETED
+        ? 'completed'
+        : context.status === ExecutionStatus.ERROR
+          ? 'failed'
+          : context.status === ExecutionStatus.CANCELLED
+            ? 'cancelled'
+            : null;
+      if (mapped) {
+        entry.funnelEmitted = true;
+        const durationMs = context.startedAt !== null && context.completedAt !== null
+          ? Math.max(0, context.completedAt - context.startedAt)
+          : undefined;
+        const errorCode = mapped === 'failed'
+          ? (context.errorDetail?.code
+            || (context.error === EXECUTION_TIMEOUT_MESSAGE ? 'execution_timeout' : 'execution_error'))
+          : undefined;
+        try {
+          onExecutionTerminal({ entry, status: mapped, durationMs, errorCode });
+        } catch (error) {
+          logger.debug('onExecutionTerminal callback threw', {
+            executionId: context.id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    }
   };
 
   // Include the triggering event in the same snapshot as its state change.

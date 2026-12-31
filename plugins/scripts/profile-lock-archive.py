@@ -433,9 +433,34 @@ def _record_sync_source(request: dict) -> dict:
 LIMITS = {"compressed": 128 << 20, "decoded": 544 << 20,
           "payload": 512 << 20, "file": 128 << 20,
           "members": 10000, "path": 1024, "depth": 32, "json": 1 << 20}
+MAX_JSON_DEPTH = 64
 
 
-def strict_json(raw: bytes) -> object:
+def _check_json_depth(text: str, max_depth: int = MAX_JSON_DEPTH) -> None:
+    depth = 0
+    in_string = False
+    escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch in "{[":
+            depth += 1
+            if depth > max_depth:
+                raise ValueError(f"JSON nesting depth exceeds {max_depth}")
+        elif ch in "}]":
+            if depth > 0:
+                depth -= 1
+
+
+def strict_json(raw: bytes, max_depth: int = MAX_JSON_DEPTH) -> object:
     """Decode unambiguous UTF-8 JSON, including nested objects."""
     def pairs(items):
         result = {}
@@ -448,8 +473,14 @@ def strict_json(raw: bytes) -> object:
     def constant(value):
         raise ValueError("non-finite JSON value")
 
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=pairs,
-                      parse_constant=constant)
+    text = raw.decode("utf-8")
+    if text.count("{") + text.count("[") > max_depth:
+        _check_json_depth(text, max_depth)
+    try:
+        return json.loads(text, object_pairs_hook=pairs,
+                          parse_constant=constant)
+    except RecursionError as error:
+        raise ValueError("JSON nesting too deep") from error
 
 
 def safe_path(path: str, missing: bool = False) -> pathlib.Path:
@@ -1110,7 +1141,7 @@ class ArchiveGuard:
             not isinstance(record["id"], str) or not record["id"]
             or not isinstance(record["operation"], str) or not record["operation"]
             or not isinstance(record["createdAt"], str) or not record["createdAt"]
-            or type(record["pid"]) is not int or record["pid"] <= 0
+            or type(record["pid"]) is not int or record["pid"] <= 0 or record["pid"] > MAX_POSIX_PID
         ):
             raise ValueError(f"Dev upgrade lock record values are invalid: {lock_path}")
 
@@ -1119,6 +1150,8 @@ class ArchiveGuard:
             os.kill(pid, 0)
         except ProcessLookupError:
             return
+        except OverflowError as error:
+            raise ValueError(f"Dev upgrade lock PID out of range: {lock_path}") from error
         except PermissionError:
             pass
         raise ActiveUpgradeLockError(
@@ -1185,29 +1218,9 @@ class ArchiveGuard:
                     lock = root / ".materialize.lock"
                     if str(root) in inherited:
                         fd = int(inherited[str(root)])
-                        current = os.fstat(fd)
-                        expected = lock.lstat()
-                        if (current.st_dev, current.st_ino) != (expected.st_dev, expected.st_ino):
-                            raise ValueError("inherited lock inode mismatch")
-                        # A separate open must conflict: an unlocked forged FD is not authority.
-                        probe = os.open(lock, os.O_RDWR | os.O_NOFOLLOW)
-                        try:
-                            try:
-                                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                            except BlockingIOError:
-                                pass
-                            else:
-                                raise ValueError("inherited FD does not hold lock")
-                        finally:
-                            os.close(probe)
-                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        _verify_inherited_lock(root, fd)
                     else:
-                        # Use O_CREAT|O_EXCL then fallback to avoid macOS APFS O_CREAT|O_NOFOLLOW ENOENT race.
-                        nofollow = getattr(os, "O_NOFOLLOW", 0)
-                        try:
-                            fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
-                        except FileExistsError:
-                            fd = os.open(lock, os.O_RDWR | nofollow)
+                        fd = _open_persistent_flock_file(str(lock))
                         newly_opened.append(fd)
                         try:
                             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1273,6 +1286,39 @@ def _open_persistent_flock_file(lock_file: str) -> int:
         os.close(parent_fd)
 
 
+def _verify_inherited_lock(root: pathlib.Path, fd: int) -> None:
+    """Verify an inherited .materialize.lock FD via dir_fd-anchored probe, closing probe-stage TOCTOU."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    nonblock = getattr(os, "O_NONBLOCK", 0)
+    parent_fd = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | nofollow)
+    try:
+        current = os.fstat(fd)
+        expected = os.lstat(".materialize.lock", dir_fd=parent_fd)
+        if stat.S_ISLNK(expected.st_mode) or not stat.S_ISREG(expected.st_mode) or not stat.S_ISREG(current.st_mode):
+            raise ValueError("inherited lock file is unsafe or symlink")
+        if (current.st_dev, current.st_ino) != (expected.st_dev, expected.st_ino):
+            raise ValueError("inherited lock inode mismatch")
+        # A separate open must conflict: an unlocked forged FD is not authority.
+        probe = os.open(".materialize.lock", os.O_RDWR | nofollow | nonblock, dir_fd=parent_fd)
+        try:
+            probe_info = os.fstat(probe)
+            if not stat.S_ISREG(probe_info.st_mode):
+                raise ValueError("inherited lock probe file is unsafe")
+            if (probe_info.st_dev, probe_info.st_ino) != (current.st_dev, current.st_ino):
+                raise ValueError("inherited lock changed during probe")
+            try:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                raise ValueError("inherited FD does not hold lock")
+        finally:
+            os.close(probe)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        os.close(parent_fd)
+
+
 def _open_dir_persistent_flock(parent_fd: int, name: str, label: str) -> int:
     try:
         existing_info = os.lstat(name, dir_fd=parent_fd)
@@ -1282,6 +1328,7 @@ def _open_dir_persistent_flock(parent_fd: int, name: str, label: str) -> int:
         raise ValueError(f"lock file is unsafe or symlink: {label}")
     # Use O_CREAT|O_EXCL then fallback to avoid macOS APFS O_CREAT|O_NOFOLLOW ENOENT race.
     nofollow = getattr(os, "O_NOFOLLOW", 0)
+    nonblock = getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(
             name,
@@ -1290,7 +1337,7 @@ def _open_dir_persistent_flock(parent_fd: int, name: str, label: str) -> int:
             dir_fd=parent_fd,
         )
     except FileExistsError:
-        fd = os.open(name, os.O_RDWR | nofollow, dir_fd=parent_fd)
+        fd = os.open(name, os.O_RDWR | nofollow | nonblock, dir_fd=parent_fd)
     try:
         opened = os.fstat(fd)
         if not stat.S_ISREG(opened.st_mode):
@@ -1666,21 +1713,7 @@ def main() -> int:
         for profile in profiles:
             root = safe_path(profile)
             fd = int(inherited[profile])
-            info = os.fstat(fd)
-            lock = (root / ".materialize.lock").lstat()
-            if (info.st_dev, info.st_ino) != (lock.st_dev, lock.st_ino):
-                raise ValueError("inherited lock inode mismatch")
-            probe = os.open(root / ".materialize.lock", os.O_RDWR | os.O_NOFOLLOW)
-            try:
-                try:
-                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    pass
-                else:
-                    raise ValueError("inherited FD does not hold lock")
-            finally:
-                os.close(probe)
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _verify_inherited_lock(root, fd)
         return 0
     if action == "lock":
         split = sys.argv.index("--")

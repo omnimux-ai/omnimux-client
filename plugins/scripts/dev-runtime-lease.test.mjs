@@ -20,6 +20,7 @@ import {
   withDevRuntimeLeaseAsync,
 } from './dev-runtime-lease.mjs'
 import { devSyncQueueLockPath, runCoalescedDevSync } from './dev-sync-queue.mjs'
+import { devUpgradeLockPath, inspectDevUpgradeLock, isProcessAlive } from './dev-upgrade-lock.mjs'
 import { restartDevApp } from './reload-dev-app.mjs'
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url))
@@ -1153,6 +1154,325 @@ test('concurrent flock-hold creation on a brand-new lock file never hits APFS O_
         assert.equal(r.code, 0, `round ${round} flock-hold failed: ${r.stderr}`)
       }
     }
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('upgrade-lock rejects oversized POSIX PIDs across Python and JS without crashing or reporting alive', () => {
+  const ctx = makeScratch()
+  try {
+    const py = resolveDefaultPythonBin()
+    const profileDir = join(ctx.devHome, 'profiles', 'omnimux')
+    const lockPath = devUpgradeLockPath(ctx.devHome)
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(dirname(lockPath), { recursive: true })
+
+    assert.equal(isProcessAlive(2147483648), false)
+    assert.equal(isProcessAlive(1000000000000000), false)
+
+    for (const pidLiteral of ['2147483648', '1000000000000000000000000000000']) {
+      writeFileSync(
+        lockPath,
+        `{"id":"u1","pid":${pidLiteral},"operation":"Dev profile upgrade","createdAt":"2026-12-31T08:00:00.000Z"}`,
+      )
+      const jsStatus = inspectDevUpgradeLock({ devHome: ctx.devHome })
+      assert.equal(jsStatus.busy, true)
+      assert.equal(jsStatus.reason, 'invalid-lock', pidLiteral)
+
+      const pyRes = spawnSync(py, [profileLockScript, 'lock', profileDir, '--', 'true'], {
+        encoding: 'utf8',
+        timeout: 5000,
+      })
+      assert.equal(pyRes.status, 3, pyRes.stderr)
+      assert.doesNotMatch(pyRes.stderr, /Traceback|OverflowError/)
+      assert.match(pyRes.stderr, /record values are invalid/)
+    }
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('withProfileLocks rejects FIFO and symlink .materialize.lock files without blocking', () => {
+  const ctx = makeScratch()
+  try {
+    const py = resolveDefaultPythonBin()
+    const profileDir = join(ctx.devHome, 'profiles', 'omnimux')
+    mkdirSync(profileDir, { recursive: true })
+    const matLock = join(profileDir, '.materialize.lock')
+
+    const mkfifo = spawnSync(py, ['-c', 'import os,sys; os.mkfifo(sys.argv[1])', matLock], { encoding: 'utf8' })
+    assert.equal(mkfifo.status, 0, mkfifo.stderr)
+    const fifoRes = spawnSync(py, [profileLockScript, 'lock', profileDir, '--', 'true'], {
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+    assert.equal(fifoRes.status, 3, fifoRes.stderr)
+    assert.match(fifoRes.stderr, /unsafe or symlink/)
+
+    rmSync(matLock)
+    const decoy = join(ctx.root, 'decoy.lock')
+    writeFileSync(decoy, '')
+    symlinkSync(decoy, matLock)
+    const symRes = spawnSync(py, [profileLockScript, 'lock', profileDir, '--', 'true'], {
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+    assert.equal(symRes.status, 3, symRes.stderr)
+    assert.match(symRes.stderr, /unsafe or symlink|symlink|Too many levels/i)
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('strict_json rejects deeply nested JSON cleanly while allowing brackets inside strings', () => {
+  const ctx = makeScratch()
+  try {
+    const py = resolveDefaultPythonBin()
+    const leasePath = devRuntimeLeasePath(ctx.devHome)
+    const claimPath = devRuntimeClaimPath(ctx.devHome)
+    const profileDir = join(ctx.devHome, 'profiles', 'omnimux')
+    const upgradeLockPath = devUpgradeLockPath(ctx.devHome)
+    mkdirSync(dirname(leasePath), { recursive: true })
+    mkdirSync(profileDir, { recursive: true })
+    mkdirSync(dirname(upgradeLockPath), { recursive: true })
+
+    const deepJson = `${'['.repeat(100)}${']'.repeat(100)}`
+    const statOf = (p) => spawnSync(py, ['-c', 'import os,sys; s=os.stat(sys.argv[1]); print(s.st_dev, s.st_ino)', p], { encoding: 'utf8' }).stdout.trim().split(' ')
+
+    writeFileSync(leasePath, deepJson)
+    const [dev, ino] = statOf(leasePath)
+    const reclaimRes = spawnSync(py, [
+      profileLockScript,
+      'reclaim-stale-lease',
+      claimPath,
+      leasePath,
+      'target-lease',
+      dev,
+      ino,
+      String(Date.parse('2026-12-31T08:00:00Z')),
+    ], { input: deepJson, encoding: 'utf8', timeout: 5000 })
+    assert.equal(reclaimRes.status, 3, reclaimRes.stderr)
+    assert.doesNotMatch(reclaimRes.stderr, /Traceback|RecursionError/)
+    assert.match(reclaimRes.stderr, /nesting depth/)
+
+    const validReplacement = JSON.stringify({
+      schemaVersion: 1,
+      leaseId: 'new-lease-id',
+      owner: 'new-owner',
+      operation: 'sync',
+      pid: process.pid,
+      acquiredAt: '2026-12-31T08:00:00.000Z',
+      expiresAt: '2099-12-31T00:00:00.000Z',
+    })
+    const reclaimBadExisting = spawnSync(py, [
+      profileLockScript,
+      'reclaim-stale-lease',
+      claimPath,
+      leasePath,
+      'target-lease',
+      dev,
+      ino,
+      String(Date.parse('2026-12-31T08:00:00Z')),
+    ], { input: validReplacement, encoding: 'utf8', timeout: 5000 })
+    assert.equal(reclaimBadExisting.status, 0, reclaimBadExisting.stderr)
+    assert.equal(JSON.parse(reclaimBadExisting.stdout.trim()).status, 'invalid-lease')
+    assert.equal(readFileSync(leasePath, 'utf8'), deepJson)
+
+    const releaseRes = spawnSync(py, [profileLockScript, 'release-lease', claimPath, leasePath, 'target-lease'], {
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+    assert.equal(releaseRes.status, 0, releaseRes.stderr)
+    assert.equal(JSON.parse(releaseRes.stdout.trim()).status, 'noop')
+    assert.doesNotMatch(releaseRes.stderr, /Traceback|RecursionError/)
+
+    writeFileSync(upgradeLockPath, deepJson)
+    const upgradeRes = spawnSync(py, [profileLockScript, 'lock', profileDir, '--', 'true'], {
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+    assert.equal(upgradeRes.status, 3, upgradeRes.stderr)
+    assert.doesNotMatch(upgradeRes.stderr, /Traceback|RecursionError/)
+    assert.match(upgradeRes.stderr, /nesting depth/)
+
+    const okJsonPath = join(ctx.root, 'brackets-in-string.json')
+    writeFileSync(okJsonPath, JSON.stringify({ msg: `${'['.repeat(100)}${']'.repeat(100)}` }))
+    const okRes = spawnSync(py, [profileLockScript, 'json'], {
+      input: JSON.stringify({ path: okJsonPath }),
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+    assert.equal(okRes.status, 0, okRes.stderr)
+    assert.equal(JSON.parse(okRes.stdout).msg.length, 200)
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('inherited lock probe enforces dir_fd TOCTOU checks, rejects FIFO/symlink, and uses O_NONBLOCK fallback', () => {
+  const ctx = makeScratch()
+  try {
+    const py = resolveDefaultPythonBin()
+    const profileDir = join(ctx.devHome, 'profiles', 'omnimux')
+    mkdirSync(profileDir, { recursive: true })
+    const pyCode = [
+      'import fcntl, importlib.util, json, os, pathlib, stat, subprocess, sys, types',
+      'sys.dont_write_bytecode = True',
+      'script, profile_dir = sys.argv[1], sys.argv[2]',
+      'real_profile = os.path.realpath(profile_dir)',
+      'lock_path = os.path.join(real_profile, ".materialize.lock")',
+      'fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)',
+      'fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)',
+      'os.set_inheritable(fd, True)',
+      'env = dict(os.environ, OMNIMUX_PROFILE_LOCKS=json.dumps({real_profile: fd}))',
+      'def run_check():',
+      '    r1 = subprocess.run([sys.executable, script, "check-locks", profile_dir], env=env, pass_fds=(fd,), text=True, capture_output=True, timeout=5)',
+      '    r2 = subprocess.run([sys.executable, script, "lock", profile_dir, "--", "true"], env=env, pass_fds=(fd,), text=True, capture_output=True, timeout=5)',
+      '    return r1, r2',
+      'r1, r2 = run_check()',
+      'assert r1.returncode == 0, r1.stderr',
+      'assert r2.returncode == 0, r2.stderr',
+      'os.unlink(lock_path)',
+      'os.mkfifo(lock_path)',
+      'r1, r2 = run_check()',
+      'assert r1.returncode == 3 and "unsafe or symlink" in r1.stderr, r1.stderr',
+      'assert r2.returncode == 3 and "unsafe or symlink" in r2.stderr, r2.stderr',
+      'os.unlink(lock_path)',
+      'decoy = os.path.join(os.path.dirname(real_profile), "decoy.lock")',
+      'open(decoy, "w").close()',
+      'os.symlink(decoy, lock_path)',
+      'r1, r2 = run_check()',
+      'assert r1.returncode == 3 and "unsafe or symlink" in r1.stderr, r1.stderr',
+      'assert r2.returncode == 3 and "unsafe or symlink" in r2.stderr, r2.stderr',
+      'os.unlink(lock_path)',
+      'swapped_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)',
+      'os.close(swapped_fd)',
+      'r1, r2 = run_check()',
+      'assert r1.returncode == 3 and "inode mismatch" in r1.stderr, r1.stderr',
+      'assert r2.returncode == 3 and "inode mismatch" in r2.stderr, r2.stderr',
+      'os.close(fd)',
+      'spec = importlib.util.spec_from_file_location("pla", script)',
+      'mod = importlib.util.module_from_spec(spec)',
+      'spec.loader.exec_module(mod)',
+      'real_open = os.open',
+      'real_fstat = os.fstat',
+      'lock_fd = real_open(lock_path, os.O_RDWR | os.O_NOFOLLOW)',
+      'fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)',
+      'did_swap = False',
+      'def swap_open(path, flags, *args, **kwargs):',
+      '    global did_swap',
+      '    if path == ".materialize.lock" and kwargs.get("dir_fd") is not None and not did_swap:',
+      '        if hasattr(os, "O_NONBLOCK"):',
+      '            assert flags & os.O_NONBLOCK, f"missing probe O_NONBLOCK in {flags}"',
+      '        did_swap = True',
+      '        os.unlink(lock_path)',
+      '        nfd = real_open(lock_path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)',
+      '        os.close(nfd)',
+      '    return real_open(path, flags, *args, **kwargs)',
+      'mod.os.open = swap_open',
+      'try:',
+      '    try:',
+      '        mod._verify_inherited_lock(pathlib.Path(real_profile), lock_fd)',
+      '        raise AssertionError("expected TOCTOU ValueError")',
+      '    except ValueError as err:',
+      '        assert "changed during probe" in str(err), str(err)',
+      'finally:',
+      '    mod.os.open = real_open',
+      '    os.close(lock_fd)',
+      'lock_fd2 = real_open(lock_path, os.O_RDWR | os.O_NOFOLLOW)',
+      'fcntl.flock(lock_fd2, fcntl.LOCK_EX | fcntl.LOCK_NB)',
+      'fstat_calls = 0',
+      'def fake_fstat(target_fd):',
+      '    global fstat_calls',
+      '    fstat_calls += 1',
+      '    info = real_fstat(target_fd)',
+      '    if fstat_calls == 2:',
+      '        return types.SimpleNamespace(st_mode=stat.S_IFIFO | 0o600, st_dev=info.st_dev, st_ino=info.st_ino)',
+      '    return info',
+      'mod.os.fstat = fake_fstat',
+      'try:',
+      '    try:',
+      '        mod._verify_inherited_lock(pathlib.Path(real_profile), lock_fd2)',
+      '        raise AssertionError("expected non-regular probe ValueError")',
+      '    except ValueError as err:',
+      '        assert "probe file is unsafe" in str(err), str(err)',
+      'finally:',
+      '    mod.os.fstat = real_fstat',
+      '    os.close(lock_fd2)',
+      'unlocked_fd = real_open(lock_path, os.O_RDWR | os.O_NOFOLLOW)',
+      'try:',
+      '    try:',
+      '        mod._verify_inherited_lock(pathlib.Path(real_profile), unlocked_fd)',
+      '        raise AssertionError("expected unlocked forged FD ValueError")',
+      '    except ValueError as err:',
+      '        assert "inherited FD does not hold lock" in str(err), str(err)',
+      'finally:',
+      '    os.close(unlocked_fd)',
+      'fallback_flags = []',
+      'def rec_open(path, flags, *args, **kwargs):',
+      '    if path == ".materialize.lock" and not (flags & os.O_EXCL):',
+      '        fallback_flags.append(flags)',
+      '    return real_open(path, flags, *args, **kwargs)',
+      'pfd = real_open(real_profile, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)',
+      'mod.os.open = rec_open',
+      'try:',
+      '    rfd = mod._open_dir_persistent_flock(pfd, ".materialize.lock", lock_path)',
+      '    os.close(rfd)',
+      'finally:',
+      '    mod.os.open = real_open',
+      '    os.close(pfd)',
+      'assert len(fallback_flags) == 1, fallback_flags',
+      'if hasattr(os, "O_NONBLOCK"):',
+      '    assert fallback_flags[0] & os.O_NONBLOCK, f"missing O_NONBLOCK in {fallback_flags[0]}"',
+      'print("OK")',
+    ].join('\n')
+    const res = spawnSync(py, ['-c', pyCode, profileLockScript, profileDir], {
+      encoding: 'utf8',
+      timeout: 15_000,
+    })
+    assert.equal(res.status, 0, res.stderr)
+    assert.equal(res.stdout.trim(), 'OK')
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('strict_json depth guard handles escaped backslashes, escaped quotes, and exact 64/65 boundary', () => {
+  const ctx = makeScratch()
+  try {
+    const py = resolveDefaultPythonBin()
+    const runJson = (raw) => {
+      const target = join(ctx.root, 'payload.json')
+      writeFileSync(target, raw)
+      return spawnSync(py, [profileLockScript, 'json'], {
+        input: JSON.stringify({ path: target }),
+        encoding: 'utf8',
+        timeout: 5000,
+      })
+    }
+
+    const escapedBackslashDeep = `{"a":"\\\\","b":${'['.repeat(64)}${']'.repeat(64)}}`
+    const bsRes = runJson(escapedBackslashDeep)
+    assert.equal(bsRes.status, 3, bsRes.stderr)
+    assert.match(bsRes.stderr, /nesting depth/)
+
+    const escapedBackslashOk64 = `{"a":"\\\\","b":${'['.repeat(63)}${']'.repeat(63)}}`
+    const bsOkRes = runJson(escapedBackslashOk64)
+    assert.equal(bsOkRes.status, 0, bsOkRes.stderr)
+
+    const escapedQuoteBrackets = `{"a":"\\"${'['.repeat(100)}${']'.repeat(100)}"}`
+    const qRes = runJson(escapedQuoteBrackets)
+    assert.equal(qRes.status, 0, qRes.stderr)
+
+    const depth64 = `${'['.repeat(64)}${']'.repeat(64)}`
+    const d64Res = runJson(depth64)
+    assert.equal(d64Res.status, 0, d64Res.stderr)
+
+    const depth65 = `${'['.repeat(65)}${']'.repeat(65)}`
+    const d65Res = runJson(depth65)
+    assert.equal(d65Res.status, 3, d65Res.stderr)
+    assert.match(d65Res.stderr, /nesting depth/)
   } finally {
     ctx.cleanup()
   }

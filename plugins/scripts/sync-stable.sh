@@ -56,14 +56,17 @@ if ! alpha_plugins_output="$(node "$SCRIPT_ROOT/plugin-lifecycle.mjs" list-alpha
   echo "✗ 无法读取 Alpha 插件生命周期注册表，拒绝物化。" >&2
   exit 1
 fi
-[ -n "$alpha_plugins_output" ] || { echo "✗ Alpha 插件生命周期注册表为空，拒绝物化。" >&2; exit 1; }
 ALPHA_PLUGINS_LABEL="${alpha_plugins_output//$'\n'/ }"
-while IFS= read -r plugin_name; do
-  [ -n "$plugin_name" ] && ALPHA_PLUGINS+=("$plugin_name")
-done <<< "$alpha_plugins_output"
+[ -n "$ALPHA_PLUGINS_LABEL" ] || ALPHA_PLUGINS_LABEL="无"
+if [ -n "$alpha_plugins_output" ]; then
+  while IFS= read -r plugin_name; do
+    [ -n "$plugin_name" ] && ALPHA_PLUGINS+=("$plugin_name")
+  done <<< "$alpha_plugins_output"
+fi
 
 is_alpha_plugin() {
   local candidate="$1"
+  [ "${#ALPHA_PLUGINS[@]}" -eq 0 ] && return 1
   for alpha_plugin in "${ALPHA_PLUGINS[@]}"; do
     [ "$candidate" = "$alpha_plugin" ] && return 0
   done
@@ -637,7 +640,7 @@ EOF
   fi
 
   # 依赖声明统一回 profile 外的受管 file: 源；声明了 dsh.bundle 的插件幂等写入加载名单。
-  alpha_plugins_csv=$(IFS=,; printf '%s' "${ALPHA_PLUGINS[*]}")
+  alpha_plugins_csv=$(IFS=,; printf '%s' "${ALPHA_PLUGINS[*]+${ALPHA_PLUGINS[*]}}")
   node - "$PROFILE" "$MANAGED_SOURCE_ROOT" "$syncs_all_plugins" "$MANAGES_KIT" "$managed_plugins_csv" "$RELEASE_CHANNEL" "$alpha_plugins_csv" "$ROOT" <<'EOF'
 const fs = require('fs')
 const path = require('path')

@@ -162,6 +162,15 @@ function NextGeneralOptions({ adapter, state, language }: { adapter: NextSetting
         onChange={closeToTray => { void savePreference({ closeToTray }) }}
       />
     </section>
+    <section className="dshDesktopSettingsGroup" data-next-usage-analytics=""><h3>{t('隐私与统计', 'Privacy & analytics')}</h3>
+      <DesktopSettingsToggleRow
+        label={t('发送匿名使用与自动化漏斗统计', 'Send anonymous usage and automation funnel metrics')}
+        description={t('仅统计工作台页签与自动化流程终态计数（耗时、状态与错误码），不采集提示词、正文、媒体、账号名或本地路径。关闭后立即生效，本机按日数字汇总仅留本地。', 'Counts de-identified workbench tab usage and automation terminal outcomes (timing, status, and error codes) only. Never collects prompts, text, media, account names, or local paths. Changes apply immediately; the daily numeric rollup stays local.')}
+        checked={state.preferences.usageAnalytics !== false}
+        disabled={state.safeMode}
+        onChange={usageAnalytics => { void savePreference({ usageAnalytics }) }}
+      />
+    </section>
     {adapter.bridge.permissions && <DesktopPermissionsSection service={adapter.bridge.permissions} language={language} />}
     <section className="dshDesktopSettingsGroup" aria-label={t('设置向导', 'Setup wizard')} data-next-setup-wizard="">
       <div className="dshDesktopSettingsUpdateRow">

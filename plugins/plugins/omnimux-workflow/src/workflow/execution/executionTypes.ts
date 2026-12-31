@@ -56,6 +56,13 @@ export interface ExecutionManagerDeps {
   /** Neutral host seams for capability executors (video extraction, speech, ...). */
   getSeam?: (name: string) => unknown;
   fetcher?: typeof fetch;
+  /** Optional passive telemetry callback invoked at most once when an execution reaches a terminal status. */
+  onExecutionTerminal?: (info: {
+    entry: ExecutionEntry;
+    status: 'completed' | 'failed' | 'cancelled';
+    durationMs?: number;
+    errorCode?: string;
+  }) => void;
   /** Plugin media root (absolute). */
   mediaDir: string;
   persistGenerated?: (input: {
@@ -204,6 +211,8 @@ export interface ExecutionEntry {
   isRecovered: boolean;
   /** Replay buffer for late SSE subscribers (create-then-subscribe race). */
   eventLog: ExecutionEventLogEntry[];
+  /** Guard ensuring passive terminal funnel callbacks fire at most once per entry. */
+  funnelEmitted?: boolean;
   /** Event-listener disposers (detached on dispose so a dying loop cannot
    *  clobber the persisted record of a recovered run). */
   disposers: Array<() => void>;

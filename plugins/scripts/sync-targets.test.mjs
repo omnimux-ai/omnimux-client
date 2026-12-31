@@ -1394,11 +1394,11 @@ describe('OmniMux Profile Target Selection Matrix', () => {
       assert.notEqual(drifted.status, 0)
       assert.match(drifted.stderr, /dsh-ui-kit 漂移/)
 
-      // 3. Full --prod sync restores kit, enforces production channel, strips Alpha, keeps Beta off.
+      // 3. Full --prod sync restores kit, enforces production channel, keeps infrastructure preinstalled, keeps Beta off.
       const full = runNext(['--prod', '--skip-build'])
       assert.equal(full.status, 0, full.stdout + full.stderr)
       const fullManifest = JSON.parse(readFileSync(join(desktopProfile, 'package.json'), 'utf8'))
-      assert.equal(fullManifest.dependencies['omnimux-analytics'], undefined)
+      assert.ok(fullManifest.dependencies['omnimux-analytics'], 'promoted infrastructure omnimux-analytics stays preinstalled on --prod')
       assert.equal(fullManifest.dependencies['omnimux-bots'], undefined)
       assert.equal(fullManifest.dependencies['omnimux-social'], undefined)
       assert.equal(JSON.parse(readFileSync(join(desktopProfile, '.materialize-snapshots', 'plugins', 'omnimux', 'src', 'release-channel.json'), 'utf8')).channel, 'production')
@@ -1417,8 +1417,8 @@ describe('OmniMux Profile Target Selection Matrix', () => {
       const customRun = runNext(['--prod', '--skip-build', 'omnimux-analytics'])
       assert.equal(customRun.status, 0, customRun.stdout + customRun.stderr)
       const customManifest = JSON.parse(readFileSync(join(customProfile, 'package.json'), 'utf8'))
-      assert.equal(customManifest.dependencies['omnimux-analytics'], undefined)
-      assert.equal(existsSync(join(customProfile, '.materialize-snapshots', 'plugins', 'omnimux-analytics')), false)
+      assert.ok(customManifest.dependencies['omnimux-analytics'], 'promoted infrastructure omnimux-analytics installs in production channel')
+      assert.equal(existsSync(join(customProfile, '.materialize-snapshots', 'plugins', 'omnimux-analytics')), true)
 
       // 5. Missing package.json fails with actionable Chinese message rather than raw ENOENT (both non-kit and kit-dependent).
       const emptyProfile = join(nextHome, '.omnimux', 'profiles', 'empty_01')

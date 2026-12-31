@@ -39,6 +39,7 @@ import {
   NEXT_PACKAGE,
   LEGACY_OMNIMUX_PROFILE,
   OMNIMUX_BUNDLED_PRODUCT_BUNDLES,
+  OMNIMUX_INFRASTRUCTURE_BUNDLES,
   OMNIMUX_PRODUCT_BUNDLES,
   OMNIMUX_RETIRED_BUNDLES,
   OMNIMUX_WITHHELD_BUNDLES,
@@ -50,6 +51,7 @@ export {
   NEXT_PACKAGE,
   LEGACY_OMNIMUX_PROFILE,
   OMNIMUX_BUNDLED_PRODUCT_BUNDLES,
+  OMNIMUX_INFRASTRUCTURE_BUNDLES,
   OMNIMUX_PRODUCT_BUNDLES,
   OMNIMUX_WITHHELD_BUNDLES,
   WEB_BUNDLES,
@@ -197,8 +199,18 @@ export class NextProfiles {
     this.migrateHomePermissionDefault()
     this.migratePermissionDefault(name)
     this.retireUpstreamBundles(name, installAnchor)
+    this.ensureInfrastructureBundles(name)
     this.migrateBundleOrder(name)
     return dir
+  }
+  /** Add newly promoted infrastructure bundles (e.g. headless telemetry) to upgraded profiles idempotently. */
+  private ensureInfrastructureBundles(name: string): void {
+    const manifest = this.manifest(name)
+    const missing = OMNIMUX_INFRASTRUCTURE_BUNDLES.filter(bundle => !manifest.dsh.profile.bundles.includes(bundle))
+    if (missing.length === 0) return
+    new NextRecovery(this).backup(name, 'before-infrastructure-bundles')
+    manifest.dsh.profile.bundles = [...manifest.dsh.profile.bundles, ...missing]
+    atomicJson(join(this.directory(name), 'package.json'), manifest)
   }
   /** Put the upstream core bundles before product bundles so product patches apply over their rows. */
   private migrateBundleOrder(name: string): void {

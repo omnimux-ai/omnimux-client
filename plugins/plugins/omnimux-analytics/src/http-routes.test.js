@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import {
   ANALYTICS_INGEST_PATH,
+  ANALYTICS_LOCAL_FUNNEL_PATH,
   createAnalyticsIngestDispatcher,
+  createLocalFunnelDispatcher,
   registerAnalyticsRoutes,
 } from './http-routes.js'
 
@@ -152,4 +154,58 @@ test('registerAnalyticsRoutes enforces connection.requestRejection fail-closed (
   await routeMissing.handler({ method: 'POST', url: ANALYTICS_INGEST_PATH, headers: {} }, res503)
   assert.equal(res503.status, 503)
   assert.equal(dispatched, 0)
+})
+
+test('GET /omnimux-analytics/local-funnel validates days and returns rollup summary', async () => {
+  const seenDays = []
+  const dispatcher = createLocalFunnelDispatcher({
+    readLocalFunnel: async ({ days }) => {
+      seenDays.push(days)
+      return { days, northStar: { automatedDeliveries: 3 } }
+    },
+    log: { warn: () => {} },
+  })
+  const server = createServer((req, res) => { void dispatcher(req, res) })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = /** @type {{ port: number }} */ (server.address())
+  const baseUrl = `http://127.0.0.1:${port}${ANALYTICS_LOCAL_FUNNEL_PATH}`
+  try {
+    const okDefault = await fetch(baseUrl)
+    assert.equal(okDefault.status, 200)
+    assert.deepEqual(await okDefault.json(), { days: 7, northStar: { automatedDeliveries: 3 } })
+
+    const ok14 = await fetch(`${baseUrl}?days=14`)
+    assert.equal(ok14.status, 200)
+    assert.deepEqual(await ok14.json(), { days: 14, northStar: { automatedDeliveries: 3 } })
+
+    const badDays = await fetch(`${baseUrl}?days=99`)
+    assert.equal(badDays.status, 400)
+    assert.equal((await badDays.json()).error, 'invalid-days')
+
+    const wrongMethod = await fetch(baseUrl, { method: 'POST' })
+    assert.equal(wrongMethod.status, 405)
+
+    assert.deepEqual(seenDays, [7, 14])
+  } finally {
+    await new Promise((resolve) => { server.close(resolve) })
+  }
+})
+
+test('GET /omnimux-analytics/local-funnel preserves 503 status when rollup is disabled', async () => {
+  const dispatcher = createLocalFunnelDispatcher({
+    readLocalFunnel: async () => {
+      throw Object.assign(new Error('disabled'), { status: 503, code: 'analytics-local-rollup-disabled' })
+    },
+    log: { warn: () => {} },
+  })
+  const server = createServer((req, res) => { void dispatcher(req, res) })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = /** @type {{ port: number }} */ (server.address())
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}${ANALYTICS_LOCAL_FUNNEL_PATH}`)
+    assert.equal(res.status, 503)
+    assert.deepEqual(await res.json(), { error: 'analytics-local-rollup-disabled' })
+  } finally {
+    await new Promise((resolve) => { server.close(resolve) })
+  }
 })

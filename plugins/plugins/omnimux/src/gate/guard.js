@@ -2,8 +2,11 @@ import { OmnimuxError } from '../errors/omnimux-error.js'
 import lifecycle from '../plugin-lifecycle.json' with { type: 'json' }
 import release from '../release-channel.json' with { type: 'json' }
 
+if (!lifecycle || typeof lifecycle !== 'object' || Array.isArray(lifecycle)) {
+  throw new Error('omnimux: invalid plugin lifecycle registry')
+}
 const lifecycleEntries = Object.entries(lifecycle)
-if (lifecycleEntries.length === 0 || lifecycleEntries.some(([pluginId, entry]) => (
+if (lifecycleEntries.some(([pluginId, entry]) => (
   !pluginId || entry?.stage !== 'alpha' || !Array.isArray(entry.toolPrefixes) ||
   entry.toolPrefixes.some(prefix => typeof prefix !== 'string' || prefix.length === 0)
 ))) {

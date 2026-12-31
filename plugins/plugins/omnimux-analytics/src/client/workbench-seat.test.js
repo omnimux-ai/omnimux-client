@@ -9,6 +9,7 @@ test('client keeps the legacy tab ID and tracks stage changes without mounting a
   assert.deepEqual(inject, [])
   const source = readFileSync(new URL('./index.js', import.meta.url), 'utf8')
   assert.match(source, /installStageTracker\(\{\s*target:\s*window\s*\}\)/)
+  assert.match(source, /installWorkbenchTabTracker\(\{\s*target:\s*window\s*\}\)/)
   assert.doesNotMatch(source, /locale\.register\s*\(/)
   assert.doesNotMatch(source, /mountSidebarEntry\s*\(/)
   assert.doesNotMatch(source, /registerAnalyticsTab\s*\(/)
