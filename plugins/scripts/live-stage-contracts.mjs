@@ -510,11 +510,7 @@ export async function verifyGuideMoreToolsReachability(root, targets) {
     `Expected at least ${targets.length} qualifying extension tabs, got ${expectedExtensionKinds.length}`,
   )
   for (const target of targets) {
-    const def = defsByKind.get(target.tabId)
-    assert.ok(def, `Stage ${target.stage} tab ${target.tabId} missing from captured registeredTabs`)
-    if (qualifiesAsExtension(def)) {
-      assert.ok(expectedExtensionKinds.includes(target.tabId), `Stage ${target.stage} tab ${target.tabId} excluded from More Tools`)
-    }
+    assert.ok(defsByKind.has(target.tabId), `Stage ${target.stage} tab ${target.tabId} missing from captured registeredTabs`)
   }
 
   const devItems = resolveGuideMoreTools({
@@ -527,6 +523,17 @@ export async function verifyGuideMoreToolsReachability(root, targets) {
   const missingDev = expectedExtensionKinds.filter((kind) => !devKinds.has(kind))
   assert.deepEqual(missingDev, [], `Extension tab(s) missing from development More Tools menu: ${missingDev.join(', ')}`)
 
+  assert.equal(
+    isAlphaKind('omnimux-market:plaza'),
+    false,
+    'omnimux-market:plaza must remain non-Alpha so production reachability cannot collapse to empty',
+  )
+  const nonAlphaExpectedKinds = expectedExtensionKinds.filter((kind) => !isAlphaKind(kind))
+  assert.ok(
+    nonAlphaExpectedKinds.length > 0,
+    'Expected at least one non-Alpha extension tab for production More Tools reachability check',
+  )
+
   const prodItems = resolveGuideMoreTools({
     entries: [{ id: 'omnimux-avatar:studio:main', label: 'Avatar Alpha', pinned: false }],
     sidebarRightTabs: {
@@ -538,11 +545,14 @@ export async function verifyGuideMoreToolsReachability(root, targets) {
     exploreItems: [],
     channel: 'production',
   })
+  assert.ok(prodItems.length > 0, 'Production More Tools menu must remain non-empty')
   const prodKinds = new Set(prodItems.map((item) => item.kind))
-  assert.equal(prodKinds.has('omnimux-avatar:studio'), false, 'Alpha plugin leaked into production More Tools menu')
-  const missingProd = expectedExtensionKinds
-    .filter((kind) => !isAlphaKind(kind))
-    .filter((kind) => !prodKinds.has(kind))
+  assert.equal(
+    prodItems.some((item) => item.kind.startsWith('omnimux-avatar') || isAlphaKind(item.kind)),
+    false,
+    'Alpha plugin leaked into production More Tools menu (including truncated namespaced kind)',
+  )
+  const missingProd = nonAlphaExpectedKinds.filter((kind) => !prodKinds.has(kind))
   assert.deepEqual(missingProd, [], `Non-Alpha extension tab(s) missing from production More Tools menu: ${missingProd.join(', ')}`)
 
   return {

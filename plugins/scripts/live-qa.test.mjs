@@ -70,9 +70,17 @@ test('stage selection and actual runtime discovery reject empty or unknown targe
   const reachability = await verifyGuideMoreToolsReachability(repo, targets)
   assert.ok(reachability.checkedTabCount >= targets.length)
   assert.ok(reachability.devCount >= targets.length)
+  assert.ok(reachability.prodCount >= 1 && reachability.prodCount <= reachability.devCount)
   await assert.rejects(
     verifyGuideMoreToolsReachability(repo, targets.map((t) => ({ ...t, registeredTabs: [] }))),
     /registered right-sidebar tabs/,
+  )
+  await assert.rejects(
+    verifyGuideMoreToolsReachability(
+      repo,
+      targets.map((t) => (t.stage === 'market' ? { ...t, registeredTabs: [] } : t)),
+    ),
+    /Stage market tab omnimux-market:plaza missing/,
   )
 })
 

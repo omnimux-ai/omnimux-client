@@ -27,11 +27,21 @@ export const BASE_CROSS_REGION_SIDEBAR_CLASSES = Object.freeze([
 ])
 
 const PORTALED_CROSS_REGION_CLASSES = new Set(['moreMenu'])
-const PORTALED_DISCRIMINATOR_RE = /data-match-anchor-width|data-anchor-align|data-omnimux-guide-more-item|GUIDE_MORE_ITEM_ATTR|data-sidebar-right-|isRightbarGuideMoreMenu|isLeftSidebarMoreMenu/
+const PORTALED_DISCRIMINATOR_RE = /data-match-anchor-width|data-anchor-align|data-omnimux-guide-more-item|GUIDE_MORE_ITEM_ATTR|data-sidebar-right-/
 const IN_TREE_DISCRIMINATOR_RE = /data-pane\s*=\s*["']sidebar["']|sidebarCol|panelList|SIDEBAR_SCOPE|SIDEBAR_COLUMN_SELECTOR|data-sidebar-right-|data-rightbar-col|rightbarCol|data-omnimux-nav-rail|NAV_RAIL_SELECTOR|data-match-anchor-width|data-anchor-align|data-omnimux-guide-more-item|GUIDE_MORE_ITEM_ATTR/
 
 function escapeRegExp(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function buildClassAttrRe(cls) {
+  return new RegExp(`\\[class\\*=\\s*(?:\\\\?["'])?\\s*${escapeRegExp(cls)}(?:(?=[_\\-\\s"'\\\\\\]])|$)`)
+}
+
+function stripCssCommentsAndStrings(source) {
+  return source.replace(/\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'/g, (tok) => (
+    tok.replace(/[^\n]/g, ' ')
+  ))
 }
 
 function collectCssModuleClasses(dir, out = new Set()) {
@@ -41,7 +51,7 @@ function collectCssModuleClasses(dir, out = new Set()) {
     if (entry.isDirectory()) {
       collectCssModuleClasses(full, out)
     } else if (entry.isFile() && entry.name.endsWith('.module.css')) {
-      const content = readFileSync(full, 'utf8')
+      const content = stripCssCommentsAndStrings(readFileSync(full, 'utf8'))
       for (const match of content.matchAll(/\.([a-zA-Z][a-zA-Z0-9_-]{3,})\b/g)) {
         out.add(match[1])
       }
@@ -232,6 +242,17 @@ function scanTemplateLiteral(source, openIndex) {
   return { start, end: i, nextIndex: i }
 }
 
+function looksLikeCssTemplate(body) {
+  const stripped = body.replace(/\$\{[^}]*\}/g, (m) => m.replace(/[^\n]/g, '_'))
+  if (!/\{[^{}]*:[^}]*\}/.test(stripped)) return false
+  if (/\.dshDesktop|data-dsh-desktop-platform/.test(stripped)) return true
+  if (/\b(?:querySelector(?:All)?|document\.|const\s+\w+\s*=|let\s+\w+\s*=|return\s+)\b|=>/.test(stripped)) {
+    return false
+  }
+  return /\[class\*=/.test(stripped)
+    && /(?:^|[\n;{}])\s*(?:\/\*[\s\S]*?\*\/|\s)*(?:[.#:\[*@]|(?:html|body)(?![\w-]))[^{};]*\{[^{}]*:[^}]*\}/.test(stripped)
+}
+
 /**
  * Strip JS line/block comments outside string and template literals while
  * preserving exact character offsets and newlines, and collect CSS template ranges.
@@ -266,7 +287,7 @@ function scanJsSource(source) {
     if (ch === '`') {
       const tpl = scanTemplateLiteral(source, i)
       const body = source.slice(tpl.start, tpl.end)
-      if (/\{[^{}]*:[^}]*\}/.test(body) && (/\.dshDesktop|data-dsh-desktop-platform/.test(body) || /\[class\*=/.test(body))) {
+      if (looksLikeCssTemplate(body)) {
         cssRanges.push({ start: tpl.start, end: tpl.end, body })
         // Blank CSS template body in JS code view so JS audit doesn't double-report CSS rules.
         codeChars += source.slice(i, tpl.nextIndex).replace(/[^\n]/g, ' ')
@@ -348,8 +369,7 @@ function auditCssBlock(cssBody, baseOffset, fullSource, filePath, violations, sh
     if (!rawClean || !rawClean.includes('[class*=')) continue
     for (const branch of splitTopLevelCommas(rawClean)) {
       for (const cls of sharedSidebarClasses) {
-        const clsRe = new RegExp(`\\[class\\*=\\s*["']${escapeRegExp(cls)}["']\\]`)
-        if (!clsRe.test(branch)) continue
+        if (!buildClassAttrRe(cls).test(branch)) continue
         const discriminatorRe = PORTALED_CROSS_REGION_CLASSES.has(cls)
           ? PORTALED_DISCRIMINATOR_RE
           : IN_TREE_DISCRIMINATOR_RE
@@ -366,100 +386,263 @@ function auditCssBlock(cssBody, baseOffset, fullSource, filePath, violations, sh
   }
 }
 
+function findMatchingDelimiter(source, openIndex, openChar, closeChar) {
+  let depth = 0
+  let i = openIndex
+  while (i < source.length) {
+    const ch = source[i]
+    if (ch === '\'' || ch === '"') {
+      i = skipQuotedString(source, i)
+      continue
+    }
+    if (ch === '`') {
+      i = scanTemplateLiteral(source, i).nextIndex
+      continue
+    }
+    if (ch === openChar) depth += 1
+    else if (ch === closeChar) {
+      depth -= 1
+      if (depth === 0) return i
+    }
+    i += 1
+  }
+  return source.length
+}
+
+/**
+ * Strip static text inside string/template literals while keeping `${...}` expressions
+ * so identifier checks (e.g. short tracked selector constants) do not match literal text.
+ */
+function stripStaticLiteralText(source) {
+  let out = ''
+  let i = 0
+  while (i < source.length) {
+    const ch = source[i]
+    if (ch === '\'' || ch === '"') {
+      const end = skipQuotedString(source, i)
+      out += source.slice(i, end).replace(/[^\n]/g, ' ')
+      i = end
+      continue
+    }
+    if (ch === '`') {
+      const tpl = scanTemplateLiteral(source, i)
+      const body = source.slice(tpl.start, tpl.end)
+      let j = 0
+      out += ' '
+      while (j < body.length) {
+        if (body[j] === '\\') {
+          out += '  '
+          j += 2
+          continue
+        }
+        if (body[j] === '$' && body[j + 1] === '{') {
+          const closeBrace = findMatchingDelimiter(body, j + 1, '{', '}')
+          out += `  ${stripStaticLiteralText(body.slice(j + 2, closeBrace))} `
+          j = closeBrace + 1
+          continue
+        }
+        out += body[j] === '\n' ? '\n' : ' '
+        j += 1
+      }
+      out += ' '
+      i = tpl.nextIndex
+      continue
+    }
+    out += ch
+    i += 1
+  }
+  return out
+}
+
+function collectStringLiteralsWithOffsets(source) {
+  const literals = []
+  let i = 0
+  while (i < source.length) {
+    const ch = source[i]
+    if (ch === '\'' || ch === '"') {
+      const end = skipQuotedString(source, i)
+      literals.push({ start: i, end, text: source.slice(i + 1, Math.max(i + 1, end - 1)) })
+      i = end
+      continue
+    }
+    if (ch === '`') {
+      const tpl = scanTemplateLiteral(source, i)
+      literals.push({ start: i, end: tpl.nextIndex, text: source.slice(tpl.start, tpl.end) })
+      i = tpl.nextIndex
+      continue
+    }
+    i += 1
+  }
+  return literals
+}
+
+function extractImmediateFilterContext(codeWithoutComments, callStart, callClose) {
+  const chunks = []
+  // Case 1: immediate chained `.find(...)` (optionally wrapped once by `Array.from(...)`).
+  let cursor = callClose + 1
+  while (cursor < codeWithoutComments.length && /\s/.test(codeWithoutComments[cursor])) cursor += 1
+  if (codeWithoutComments[cursor] === ')') {
+    cursor += 1
+    while (cursor < codeWithoutComments.length && /\s/.test(codeWithoutComments[cursor])) cursor += 1
+  }
+  if (codeWithoutComments.startsWith('.find(', cursor)) {
+    const findOpen = cursor + 5
+    const findClose = findMatchingDelimiter(codeWithoutComments, findOpen, '(', ')')
+    chunks.push(codeWithoutComments.slice(findOpen + 1, findClose))
+  }
+
+  // Case 2: assigned to a local variable (`const candidates = ...querySelectorAll(...)`)
+  // immediately followed by a `for (const ... of candidates) { ... }` filter loop.
+  const lineStart = codeWithoutComments.lastIndexOf('\n', callStart - 1) + 1
+  const prefix = codeWithoutComments.slice(lineStart, callStart)
+  const assignMatch = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=[^;]*$/.exec(prefix)
+  if (assignMatch) {
+    const varName = assignMatch[1]
+    const stmtEnd = codeWithoutComments.indexOf('\n', callClose)
+    if (stmtEnd !== -1) {
+      let nextPos = stmtEnd + 1
+      while (nextPos < codeWithoutComments.length && /[ \t\r\n]/.test(codeWithoutComments[nextPos])) nextPos += 1
+      const forHeader = /^for\s*\(/.exec(codeWithoutComments.slice(nextPos))
+      if (forHeader) {
+        const forOpen = codeWithoutComments.indexOf('(', nextPos)
+        const forClose = findMatchingDelimiter(codeWithoutComments, forOpen, '(', ')')
+        const headerText = codeWithoutComments.slice(forOpen + 1, forClose)
+        if (new RegExp(`\\bof\\s+${escapeRegExp(varName)}\\b`).test(headerText)) {
+          let bodyStart = forClose + 1
+          while (bodyStart < codeWithoutComments.length && /\s/.test(codeWithoutComments[bodyStart])) bodyStart += 1
+          if (codeWithoutComments[bodyStart] === '{') {
+            const bodyClose = findMatchingDelimiter(codeWithoutComments, bodyStart, '{', '}')
+            chunks.push(codeWithoutComments.slice(bodyStart + 1, bodyClose))
+          } else {
+            const nextNl = codeWithoutComments.indexOf('\n', bodyStart)
+            chunks.push(codeWithoutComments.slice(bodyStart, nextNl === -1 ? codeWithoutComments.length : nextNl))
+          }
+        }
+      }
+    }
+  }
+  return chunks.join('\n')
+}
+
+function isCrossRegionExempt(origLines, lineNum) {
+  const idx = lineNum - 1
+  const exemptWindow = origLines.slice(Math.max(0, idx - 2), idx + 1).join('\n')
+  return CROSS_REGION_EXEMPT_RE.test(exemptWindow)
+}
+
 function auditJsQueries(originalSource, codeWithoutComments, filePath, violations, sharedSidebarClasses) {
   const origLines = originalSource.split('\n')
   const codeLines = codeWithoutComments.split('\n')
 
-  const trackedInTreeConsts = new Map()
+  // Legacy desktop shell twin rules (unchanged semantics).
+  for (let idx = 0; idx < codeLines.length; idx += 1) {
+    const codeLine = codeLines[idx]
+    if (!codeLine.trim()) continue
+    if (!/\.dshDesktop|data-dsh-desktop-platform/.test(codeLine)) continue
+    const exemptWindow = origLines.slice(Math.max(0, idx - 2), idx + 1).join('\n')
+    if (EXEMPT_RE.test(exemptWindow)) continue
+    const windowText = codeLines.slice(Math.max(0, idx - 3), Math.min(codeLines.length, idx + 4)).join('\n')
+    if (!/(?:querySelector(?:All)?|matches|closest|getAttribute|hasAttribute)\s*\(|(?:SELECTOR|SELECTORS)\s*=|['"`][^'"`]*(?:\.dshDesktop|data-dsh-desktop-platform)/.test(windowText)) {
+      continue
+    }
+    for (const rule of JS_QUERY_TWIN_RULES) {
+      if (!rule.legacyRe.test(codeLine)) continue
+      if (rule.nextRe.test(windowText)) continue
+      violations.push({
+        file: filePath,
+        line: idx + 1,
+        rule: rule.name,
+        selector: origLines[idx].trim().slice(0, 180),
+        hint: rule.hint,
+      })
+    }
+  }
+
   const inTreeClasses = sharedSidebarClasses.filter((cls) => !PORTALED_CROSS_REGION_CLASSES.has(cls))
   const portaledClasses = sharedSidebarClasses.filter((cls) => PORTALED_CROSS_REGION_CLASSES.has(cls))
-  for (const line of codeLines) {
-    const m = /(?:export\s+)?(?:const|let|var)\s+([A-Z][A-Z0-9_]*)\s*=\s*(['"`])([\s\S]*?)\2/.exec(line)
-    if (!m) continue
-    const [, constName, , literal] = m
+
+  // Track string constants referencing in-tree shared sidebar classes (any valid JS identifier, escaped quotes supported).
+  const trackedInTreeConsts = new Map()
+  const constRe = /(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(['"`])((?:\\.|(?!\2)[\s\S])*)\2/g
+  let constMatch
+  while ((constMatch = constRe.exec(codeWithoutComments))) {
+    const [, constName, , literal] = constMatch
     for (const cls of inTreeClasses) {
-      const clsRe = new RegExp(`\\[class\\*=\\s*["']${escapeRegExp(cls)}["']\\]`)
-      if (clsRe.test(literal)) {
+      if (buildClassAttrRe(cls).test(literal)) {
         trackedInTreeConsts.set(constName, cls)
         break
       }
     }
   }
 
-  for (let idx = 0; idx < codeLines.length; idx += 1) {
-    const codeLine = codeLines[idx]
-    if (!codeLine.trim()) continue
-
-    // Check exemption on current or two preceding original lines (handles multi-line querySelector calls)
-    const exemptWindow = origLines.slice(Math.max(0, idx - 2), idx + 1).join('\n')
-
-    // Fast pre-filter: legacy desktop shell tokens in active code
-    if (/\.dshDesktop|data-dsh-desktop-platform/.test(codeLine) && !EXEMPT_RE.test(exemptWindow)) {
-      // Surrounding statement window (supports multi-line querySelector(\n '.dshDesktopFrame'\n) and selector arrays)
-      const windowText = codeLines.slice(Math.max(0, idx - 3), Math.min(codeLines.length, idx + 4)).join('\n')
-      if (/(?:querySelector(?:All)?|matches|closest|getAttribute|hasAttribute)\s*\(|(?:SELECTOR|SELECTORS)\s*=|['"`][^'"`]*(?:\.dshDesktop|data-dsh-desktop-platform)/.test(windowText)) {
-        for (const rule of JS_QUERY_TWIN_RULES) {
-          if (!rule.legacyRe.test(codeLine)) continue
-          if (rule.nextRe.test(windowText)) continue
-          violations.push({
-            file: filePath,
-            line: idx + 1,
-            rule: rule.name,
-            selector: origLines[idx].trim().slice(0, 180),
-            hint: rule.hint,
-          })
-        }
-      }
-    }
-
-    if (CROSS_REGION_EXEMPT_RE.test(exemptWindow)) continue
-
-    // Portaled shared classes (e.g. moreMenu): flag selector constants, arrays, and DOM queries without discriminator
+  // Portaled shared classes (e.g. moreMenu): inspect each literal itself so nearby unrelated lines cannot bleed in.
+  for (const lit of collectStringLiteralsWithOffsets(codeWithoutComments)) {
     for (const cls of portaledClasses) {
-      const clsRe = new RegExp(`\\[class\\*=\\s*(?:["']|\\\\["'])${escapeRegExp(cls)}(?:["']|\\\\["'])\\]`)
-      if (!clsRe.test(codeLine)) continue
-      const windowText = codeLines.slice(Math.max(0, idx - 3), Math.min(codeLines.length, idx + 5)).join('\n')
-      if (PORTALED_DISCRIMINATOR_RE.test(windowText)) continue
+      if (!buildClassAttrRe(cls).test(lit.text)) continue
+      const lineNum = lineNumberAt(originalSource, lit.start)
+      if (isCrossRegionExempt(origLines, lineNum)) continue
+      if (PORTALED_DISCRIMINATOR_RE.test(lit.text)) continue
       violations.push({
         file: filePath,
-        line: idx + 1,
+        line: lineNum,
         rule: 'js-cross-region-portaled-selector-unscoped',
-        selector: origLines[idx].trim().slice(0, 180),
+        selector: (origLines[lineNum - 1] || '').trim().slice(0, 180),
         hint: `Portaled class "${cls}" collides between DSH ui-sidebar and ui-sidebar-right; add a discriminator (data-match-anchor-width / data-anchor-align / data-omnimux-guide-more-item) or // cross-region-intentional: <reason>`,
       })
     }
+  }
 
-    // In-tree shared classes (e.g. moreAnchor, iconButton, session): flag DOM query sites lacking region scope/exclusion
-    if (/(?:querySelector(?:All)?|matches|closest)\s*\(/.test(codeLine)) {
-      let matchedCls = null
-      for (const cls of inTreeClasses) {
-        const clsRe = new RegExp(`\\[class\\*=\\s*(?:["']|\\\\["'])${escapeRegExp(cls)}(?:["']|\\\\["'])\\]`)
-        if (clsRe.test(codeLine)) {
+  // In-tree shared classes (e.g. moreAnchor, iconButton, session): inspect each balanced DOM query call
+  // plus only its immediate `.find(...)` or `for (... of candidates)` filter body.
+  const domCallRe = /\b(?:querySelector(?:All)?|matches|closest)\s*(?:\?\.)?\s*\(/g
+  let callMatch
+  while ((callMatch = domCallRe.exec(codeWithoutComments))) {
+    const callStart = callMatch.index
+    const openParen = callStart + callMatch[0].length - 1
+    const closeParen = findMatchingDelimiter(codeWithoutComments, openParen, '(', ')')
+    const argSource = codeWithoutComments.slice(openParen + 1, closeParen)
+    const lineNum = lineNumberAt(originalSource, callStart)
+    if (isCrossRegionExempt(origLines, lineNum)) continue
+
+    let matchedCls = null
+    for (const cls of inTreeClasses) {
+      if (buildClassAttrRe(cls).test(argSource)) {
+        matchedCls = cls
+        break
+      }
+    }
+    if (!matchedCls && trackedInTreeConsts.size > 0) {
+      const argCodeOnly = stripStaticLiteralText(argSource)
+      for (const [constName, cls] of trackedInTreeConsts.entries()) {
+        if (new RegExp(`\\b${escapeRegExp(constName)}\\b`).test(argCodeOnly)) {
           matchedCls = cls
           break
         }
       }
-      if (!matchedCls) {
-        for (const [constName, cls] of trackedInTreeConsts.entries()) {
-          if (new RegExp(`\\b${escapeRegExp(constName)}\\b`).test(codeLine)) {
-            matchedCls = cls
-            break
-          }
-        }
-      }
-      if (matchedCls) {
-        const windowText = codeLines.slice(Math.max(0, idx - 2), Math.min(codeLines.length, idx + 5)).join('\n')
-        if (!IN_TREE_DISCRIMINATOR_RE.test(windowText)) {
-          violations.push({
-            file: filePath,
-            line: idx + 1,
-            rule: 'js-cross-region-selector-unscoped',
-            selector: origLines[idx].trim().slice(0, 180),
-            hint: `Class "${matchedCls}" collides between DSH ui-sidebar and ui-sidebar-right; scope DOM lookup to its region or exclude sibling containers (or add // cross-region-intentional: <reason>)`,
-          })
-        }
-      }
     }
+    if (!matchedCls) continue
+
+    const immediateFilter = extractImmediateFilterContext(codeWithoutComments, callStart, closeParen)
+    if (immediateFilter && IN_TREE_DISCRIMINATOR_RE.test(immediateFilter)) continue
+
+    const argLiterals = collectStringLiteralsWithOffsets(argSource)
+    if (argLiterals.length === 1) {
+      const branches = splitTopLevelCommas(argLiterals[0].text)
+      const allBranchesScoped = branches.every((branch) => (
+        !buildClassAttrRe(matchedCls).test(branch) || IN_TREE_DISCRIMINATOR_RE.test(branch)
+      ))
+      if (allBranchesScoped && IN_TREE_DISCRIMINATOR_RE.test(argSource)) continue
+    } else if (IN_TREE_DISCRIMINATOR_RE.test(argSource)) {
+      continue
+    }
+
+    violations.push({
+      file: filePath,
+      line: lineNum,
+      rule: 'js-cross-region-selector-unscoped',
+      selector: (origLines[lineNum - 1] || '').trim().slice(0, 180),
+      hint: `Class "${matchedCls}" collides between DSH ui-sidebar and ui-sidebar-right; scope DOM lookup to its region or exclude sibling containers (or add // cross-region-intentional: <reason>)`,
+    })
   }
 }
 

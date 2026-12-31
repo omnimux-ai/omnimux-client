@@ -213,4 +213,81 @@ export function f(doc) {
     assert.deepEqual(auditSource(scopedJs, 'sample.js'), [])
     assert.deepEqual(auditSource(exemptJs, 'sample.js'), [])
   })
+
+  it('prevents sliding-window discriminator bleed across sibling expressions and unrelated lines', () => {
+    const siblingFallback = `
+const MORE_ANCHOR_SELECTOR = '[class*="moreAnchor"]'
+export function f(doc) {
+  return doc.querySelector(MORE_ANCHOR_SELECTOR)
+    ?? Array.from(doc.querySelectorAll(MORE_ANCHOR_SELECTOR)).find((el) => !el.closest('[data-sidebar-right-guide]'))
+}
+`
+    assert.deepEqual(
+      auditSource(siblingFallback, 'sample.js').map((v) => v.rule),
+      ['js-cross-region-selector-unscoped'],
+    )
+
+    const adjacentPortaled = `
+export const RIGHT_MENU = '[class*="moreMenu"][data-match-anchor-width]'
+export const BAD_LEFT_MENU = '[data-menu-material="translucent"][class*="moreMenu"]'
+`
+    assert.deepEqual(
+      auditSource(adjacentPortaled, 'sample.js').map((v) => v.rule),
+      ['js-cross-region-portaled-selector-unscoped'],
+    )
+
+    const helperNameBleed = `
+export function f(doc) {
+  const m = doc.querySelector('[class*="moreMenu"]')
+  return isRightbarGuideMoreMenu(m)
+}
+`
+    assert.deepEqual(
+      auditSource(helperNameBleed, 'sample.js').map((v) => v.rule),
+      ['js-cross-region-portaled-selector-unscoped'],
+    )
+
+    const unrelatedSidebarCol = `
+export function f(doc) {
+  const el = doc.querySelector('[class*="moreAnchor"]')
+  const label = 'sidebarCol'
+  return [el, label]
+}
+`
+    assert.deepEqual(
+      auditSource(unrelatedSidebarCol, 'sample.js').map((v) => v.rule),
+      ['js-cross-region-selector-unscoped'],
+    )
+  })
+
+  it('catches multi-line queries, camelCase constants, escaped quotes, JS-in-template, and attribute variants without short-name false positives', () => {
+    const multilineLiteral = `export function f(doc) {\n  return doc.querySelector(\n    '[class*="moreAnchor"]'\n  )\n}\n`
+    assert.equal(auditSource(multilineLiteral, 'sample.js').length, 1)
+
+    const multilineConst = `const MORE_ANCHOR = '[class*="moreAnchor"]'\nexport function f(doc) {\n  return doc.querySelector(\n    MORE_ANCHOR\n  )\n}\n`
+    assert.equal(auditSource(multilineConst, 'sample.js').length, 1)
+
+    const camelConst = `const moreAnchorSel = '[class*="moreAnchor"]'\nexport function f(doc) { return doc.querySelector(moreAnchorSel) }\n`
+    assert.equal(auditSource(camelConst, 'sample.js').length, 1)
+
+    const escapedConst = `const MORE_ANCHOR = "[class*=\\"moreAnchor\\"]"\nexport function f(doc) { return doc.querySelector(MORE_ANCHOR) }\n`
+    assert.equal(auditSource(escapedConst, 'sample.js').length, 1)
+
+    const jsObjTemplate = `export function f(doc) { return \`\${{ a: 1 }} [class*="moreMenu"]\` }\n`
+    assert.equal(auditSource(jsObjTemplate, 'sample.js').length, 1)
+
+    const jsCodeTemplate = `export function code() { return \`const x = { a: 1 }; document.querySelector('[class*="moreAnchor"]')\` }\n`
+    assert.equal(auditSource(jsCodeTemplate, 'sample.js').length, 1)
+
+    for (const css of [
+      `export const CSS = \`[class*=moreMenu] { left: 0; }\``,
+      `export const CSS = \`[class*="moreMenu__"] { left: 0; }\``,
+      `export const CSS = \`[class*="moreMenu" ] { left: 0; }\``,
+    ]) {
+      assert.equal(auditSource(css, 'sample.js').length, 1, `expected violation for ${css}`)
+    }
+
+    const shortConstLiteral = `const A = '[class*="moreAnchor"]'\nexport function f(doc) { return doc.querySelector('[data-x="A"]') }\n`
+    assert.deepEqual(auditSource(shortConstLiteral, 'sample.js'), [])
+  })
 })
