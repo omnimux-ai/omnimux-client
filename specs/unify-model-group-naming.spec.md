@@ -82,3 +82,24 @@
 - `corepack pnpm --dir plugins --filter omnimux-workflow test`
 - `corepack pnpm prepush:check`
 - 真实浏览器视觉验证：`ui-demo/model-group-naming-demo.html` 与渲染后的版本选择器（亮/暗主题 + 390px 窄屏）
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-viewer/src/media-viewer/media-params-convergence.test.js` :: `sound-tiered video pricing survives parseCatalogToCascade -> estimateMediaPoints and multi-variant switching never snaps back`
+  - 原断言：直接读取单行 `.omx-version-row` 下首个 `.omx-version-tag` 文本并断言等于 `'官方原生专线 / 按秒计费'`。
+  - 修改理由：版本行改为两行结构并按 `积分 → 倍率/折扣 → 计费方式 → 附加短标` 固定顺序渲染后，首个 `.omx-version-tag` 变为计费方式 `'按秒计费'`，附加短标位于第二位。
+  - 新期望证据：断言 `.omx-version-info` 子节点依次为 `.omx-version-name` 与 `.omx-version-meta`，且 `.omx-version-meta` 内三项类名依次为 `['omx-version-pts', 'omx-version-tag', 'omx-version-tag']`，文本分别为 `'按秒计费'` 与 `'官方原生专线 / 按秒计费'`（覆盖范围比原断言更严）。
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/components/MaterialNode/ConfigPanel/modelCascadeMenu.test.mjs` :: `channel rows keep name and metadata on separate lines`
+  - 原断言：正则 `/formatChannelGroupLabel\(group\.label\)/` 仅匹配单参数调用。
+  - 修改理由：`ModelCascadeMenu.tsx` 需向 `formatChannelGroupLabel` 传入第二参数 `modelContext` 以剥离冗余模型前缀。
+  - 新期望证据：正则更新为 `/formatChannelGroupLabel\(group\.label(?:,\s*modelContext)?\)/`，保留名称与元数据分行结构断言，同时兼容双参数调用。
+
+## 回归验证
+
+### 中点分隔符与小数版本号模型前缀剥离
+
+- 输入范围：来自内置快照与网关格式的全量 `(modelId, modelName, groupLabel)` 组合，含 `H3 视频·高速档`、`H3 视频·升级画质档`、`H3 视频 Pro`、`Seedance 2.5 480p 经济档（¥0.92/秒）` 及 `Muse Video 2.0 经济版`。
+- 性质：共享归一化函数 `formatChannelGroupDisplayLabel` 必须剥离前缀后的空格或中点分隔符（禁止落回更短前缀残留 `视频·` 或 `视频 Pro`），并支持连字符小数版本号模型 ID（`seedance-2-5` → `Seedance 2.5`）在缺少 `displayName` 时仍准确剥离前缀。
+- 属性用例：`plugins/packages/client-shared/test/model-contracts.test.mjs`
+- 撤回后失败：在内存临时恢复 `plugins/packages/client-shared/src/model-contracts.js` 至修复前提交 `3ff32fcbd`，运行 `node --test plugins/packages/client-shared/test/model-contracts.test.mjs`，用例 `normalizes gateway channel group display labels across models and edge cases` 报 `AssertionError [ERR_ASSERTION]: actual: '视频·高速档', expected: '高速档'`。
+- 恢复后通过：恢复修复代码后重跑同一命令，结果 `tests 10, pass 10, fail 0`（退出码 0）。
