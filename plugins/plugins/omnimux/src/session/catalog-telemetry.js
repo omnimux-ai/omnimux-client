@@ -67,19 +67,24 @@ function parseEnvelopeMeta(result, logger = null) {
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
       let hitCount = null
       if (typeof parsed.total_hits === 'number' && Number.isFinite(parsed.total_hits)) {
-        hitCount = parsed.total_hits
-      } else if (typeof parsed.total === 'number' && Number.isFinite(parsed.total)) {
-        hitCount = parsed.total
+        hitCount = Math.max(0, parsed.total_hits)
       } else {
         const localCount = Array.isArray(parsed.items)
           ? parsed.items.length
           : (Array.isArray(parsed.assets) ? parsed.assets.length : null)
         const cloudCount = typeof parsed.cloud_total === 'number' && Number.isFinite(parsed.cloud_total)
-          ? parsed.cloud_total
+          ? Math.max(0, parsed.cloud_total)
           : (Array.isArray(parsed.cloud_items)
               ? parsed.cloud_items.length
               : (Array.isArray(parsed.cloud_assets) ? parsed.cloud_assets.length : null))
-        if (localCount !== null || cloudCount !== null) {
+        const totalField = typeof parsed.total === 'number' && Number.isFinite(parsed.total)
+          ? Math.max(0, parsed.total)
+          : null
+        if (totalField !== null && cloudCount === null) {
+          hitCount = totalField
+        } else if (totalField !== null && cloudCount !== null) {
+          hitCount = Math.max(totalField, (localCount ?? 0) + cloudCount)
+        } else if (localCount !== null || cloudCount !== null) {
           hitCount = (localCount ?? 0) + (cloudCount ?? 0)
         }
       }
@@ -88,6 +93,7 @@ function parseEnvelopeMeta(result, logger = null) {
         mode: typeof parsed.mode === 'string' ? parsed.mode : '',
         action: typeof parsed.action === 'string' ? parsed.action : '',
         status: typeof parsed.status === 'string' ? parsed.status : '',
+        cloudStatus: typeof parsed.cloud_status === 'string' ? parsed.cloud_status : '',
         hitCount,
       }
     } catch (err) {
@@ -128,7 +134,9 @@ function classifyToolOutcome(toolName, meta, isError) {
   }
   if (DISCOVERY_SEARCH_TOOLS.has(toolName)) {
     if (failed) return { kind: 'other' }
-    return { kind: 'search', hitCount: meta?.hitCount ?? null }
+    const cloudFailed = ['timeout', 'error', 'aborted', 'auth-required'].includes(meta?.cloudStatus)
+    const hitCount = cloudFailed && meta?.hitCount === 0 ? null : (meta?.hitCount ?? null)
+    return { kind: 'search', hitCount }
   }
   return { kind: 'other' }
 }

@@ -593,7 +593,6 @@ export function apply(ctx) {
         }, timeoutMs)
         timer.unref?.()
       }
-      let onRaceAbort = null
       const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : 0
       const raceWithAbort = async (task) => {
         if (timeoutMs <= 0 && !exec?.signal) return task
@@ -606,24 +605,24 @@ export function apply(ctx) {
             console.debug?.('[omnimux-inspiration] cloud inspiration promise settled after abort/timeout:', err instanceof Error ? err.message : String(err))
           }
         })
+        let localOnAbort = null
         try {
           return await Promise.race([
             observed,
             new Promise((_, reject) => {
-              onRaceAbort = () => {
+              localOnAbort = () => {
                 reject(controller.signal.reason || createAbortError('cloud inspiration search aborted'))
               }
               if (controller.signal.aborted) {
-                onRaceAbort()
+                localOnAbort()
                 return
               }
-              controller.signal.addEventListener('abort', onRaceAbort, { once: true })
+              controller.signal.addEventListener('abort', localOnAbort, { once: true })
             }),
           ])
         } finally {
-          if (onRaceAbort) {
-            controller.signal.removeEventListener('abort', onRaceAbort)
-            onRaceAbort = null
+          if (localOnAbort) {
+            controller.signal.removeEventListener('abort', localOnAbort)
           }
         }
       }
@@ -726,7 +725,6 @@ export function apply(ctx) {
           extraCloud.cloud_total = 0
         }
       } finally {
-        if (onRaceAbort) controller.signal.removeEventListener('abort', onRaceAbort)
         if (timer) clearTimeout(timer)
         if (exec?.signal) exec.signal.removeEventListener?.('abort', onOuterAbort)
       }

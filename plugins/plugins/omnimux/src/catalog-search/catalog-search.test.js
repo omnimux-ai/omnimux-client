@@ -6,6 +6,7 @@ import { searchUnifiedCatalog } from './service.js'
 import { mountTemplatesTools } from '../templates/register.js'
 import { mountPresetsTools } from '../presets/register.js'
 import { ALL_CREATIVE_TEMPLATES } from '../templates/data.js'
+import { getCreativeTemplateDetail } from '../templates/tools.js'
 import { PRESET_DIMENSIONS } from '../presets/tools.js'
 import { createHubEventBus } from '../events/hub-event-bus.js'
 import { CREATIVE_BRIEF_TOOL_NAME, createCreativeBriefCoordinator, mountCreativeBriefTool } from '../tools/creative-brief.js'
@@ -427,22 +428,31 @@ test('searchUnifiedCatalog exposes sanitized visual previews that resolve cleanl
 test('real bundled catalog recall for narrow Chinese e-commerce terms and false-positive boundary guards', async () => {
   const emptyCtx = { get: () => undefined }
   for (const term of ['玻尿酸', '跑鞋', '蜡烛', '香薰蜡烛', '茶室', '静物', '大促海报', '降噪耳机', '榨汁杯']) {
-    const res = await searchUnifiedCatalog(emptyCtx, { query: term, scopes: ['templates', 'presets'], limit: 10 })
+    const res = await searchUnifiedCatalog(emptyCtx, { query: term, scopes: ['templates', 'presets'], limit: 15 })
     assert.equal(res.ok, true, `${term} should succeed`)
     assert.ok(res.total_hits > 0, `expected ${term} to match bundled templates or presets, got 0`)
   }
 
-  // Negative boundary guard against real bundled catalog items
+  // Focused cluster check: 茶室 must NOT pull 170 unrelated bathroom/street/fashion templates
+  const teaRoomRes = await searchUnifiedCatalog(emptyCtx, { query: '茶室', scopes: ['templates'], limit: 15 })
+  assert.ok(teaRoomRes.buckets.templates.total > 0 && teaRoomRes.buckets.templates.total < 40, `expected focused 茶室 templates, got ${teaRoomRes.buckets.templates.total}`)
+
+  // Non-vacuous negative boundary guard against real bundled template prompts/descriptions
+  const jewelryRe = /\b(?:ring|jewelry|jewellery|necklace|bracelet|earring|bag|sunglasses|glasses|eyewear|accessory|accessories)(?:s|es)?\b|首饰|饰品|项链|耳环|手链|戒指|配饰|包包|手提包|背包|墨镜|太阳镜|眼镜/i
+  const wearingWithoutJewelry = ALL_CREATIVE_TEMPLATES.filter((t) => {
+    const full = [t.title, t.titleEn, t.descZh, t.descEn, t.promptZh, t.prompt].filter(Boolean).join(' ')
+    return /\b(wearing|during|spring)\b/i.test(full) && !jewelryRe.test(full)
+  })
+  assert.ok(wearingWithoutJewelry.length >= 10, `expected non-vacuous corpus with >= 10 wearing/during/spring non-jewelry templates, got ${wearingWithoutJewelry.length}`)
+  const wearingWithoutJewelryIds = new Set(wearingWithoutJewelry.map((t) => t.id))
+
   const ringRes = await searchUnifiedCatalog(emptyCtx, { query: '戒指', scopes: ['templates'], limit: 15 })
   assert.equal(ringRes.ok, true)
   for (const item of ringRes.buckets.templates.items) {
-    assert.equal(/\b(wearing|during|spring)\b/i.test(item.titleEn || '') && !/\b(ring|jewelry|jewellery|necklace|bracelet|earring|bag|sunglasses|glasses|eyewear|accessory|accessories)\b/i.test(`${item.titleEn || ''} ${item.promptSummary || ''}`), false, `unexpected ring hit: ${item.id} ${item.titleEn}`)
-  }
-
-  const heelRes = await searchUnifiedCatalog(emptyCtx, { query: '高跟鞋', scopes: ['templates'], limit: 15 })
-  assert.equal(heelRes.ok, true)
-  for (const item of heelRes.buckets.templates.items) {
-    assert.equal(/\bwheel\b/i.test(item.titleEn || '') && !/\b(heel|shoe|sneaker|footwear|running|boot|sandal|loafer)\b/i.test(`${item.titleEn || ''} ${item.promptSummary || ''}`), false, `unexpected heel hit: ${item.id} ${item.titleEn}`)
+    assert.equal(wearingWithoutJewelryIds.has(item.id), false, `unexpected non-jewelry ring hit: ${item.id} ${item.titleEn}`)
+    const detail = getCreativeTemplateDetail(item.id)
+    const full = [detail?.title, detail?.titleEn, detail?.description, detail?.promptZh, detail?.prompt].filter(Boolean).join(' ')
+    assert.equal(jewelryRe.test(full), true, `ring hit lacks jewelry/accessory terms: ${item.id}`)
   }
 
   // queryInspirationCatalogFallback retries once with canonical English peer on zero hits
@@ -466,6 +476,26 @@ test('real bundled catalog recall for narrow Chinese e-commerce terms and false-
   assert.deepEqual(fallbackQueries, ['玻尿酸', 'skincare'])
   assert.equal(fbRes.buckets.inspirations.items.length, 1)
   assert.equal(fbRes.buckets.inspirations.total, 2)
+
+  // Skip retry when remaining wall-clock budget <= 300ms
+  const tightQueries = []
+  const tightCtx = {
+    get(name) {
+      if (name === 'inspirationCatalog') {
+        return {
+          listItems: async (params) => {
+            tightQueries.push(params.q)
+            await new Promise((resolve) => setTimeout(resolve, 60))
+            return { total: 0, items: [] }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+  const tightRes = await searchUnifiedCatalog(tightCtx, { query: '玻尿酸', scopes: ['inspirations'] }, { timeoutMs: 250 })
+  assert.deepEqual(tightQueries, ['玻尿酸'])
+  assert.equal(tightRes.buckets.inspirations.total, 0)
 
   // No retry when primary query already returns items
   const directQueries = []

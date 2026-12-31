@@ -183,4 +183,25 @@ test('catalog telemetry counts cloud hits for inspiration_search and assets_sear
   assert.equal(snap.zeroHitCalls, 1)
   assert.equal(snap.zeroHitRate, 0.25)
   assert.equal(events.length, 4)
+
+  // Cloud timeout with 0 hits must NOT inflate zeroHitCalls
+  const timedOut = tel.recordToolResult('sess-cloud-2', 'inspiration_search', {
+    content: [{ type: 'text', text: JSON.stringify({ count: 0, items: [], cloud_status: 'timeout', cloud_total: 0 }) }],
+  })
+  assert.equal(timedOut?.hitCount, undefined)
+  assert.equal(timedOut?.zeroHit, undefined)
+  assert.equal(tel.getSessionStats('sess-cloud-2')?.zeroHitCalls, 0)
+
+  // Negative cloud_total clamps to 0 and total:0 does not shadow cloud_total:12
+  const negClamped = tel.recordToolResult('sess-cloud-2', 'assets_search', {
+    content: [{ type: 'text', text: JSON.stringify({ assets: [], cloud_total: -3 }) }],
+  })
+  assert.equal(negClamped?.hitCount, 0)
+  assert.equal(negClamped?.zeroHit, true)
+
+  const unshadowed = tel.recordToolResult('sess-cloud-2', 'inspiration_search', {
+    content: [{ type: 'text', text: JSON.stringify({ total: 0, items: [], cloud_total: 12 }) }],
+  })
+  assert.equal(unshadowed?.hitCount, 12)
+  assert.equal(unshadowed?.zeroHit, false)
 })

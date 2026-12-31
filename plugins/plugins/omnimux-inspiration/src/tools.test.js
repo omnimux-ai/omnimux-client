@@ -310,6 +310,50 @@ describe('inspiration tools registration', () => {
       const abortRes = await inspLib.searchInspirations({ query: '玻尿酸', include_cloud: true }, { signal: ac.signal, timeoutMs: 2000 })
       assert.deepEqual(seenQueries, [])
       assert.equal(abortRes.cloud_status, 'aborted')
+
+      // Skip retry when remaining wall-clock budget <= 300ms
+      const tightQueries = []
+      const tightProvided = new Map()
+      apply({
+        tools: { register: () => {} },
+        provide: (name, api) => { tightProvided.set(name, api) },
+        get: (name) => {
+          if (name === 'inspirationCatalog') {
+            return {
+              listItems: async (params) => {
+                tightQueries.push(params.q)
+                await new Promise((resolve) => setTimeout(resolve, 60))
+                return { total: 0, items: [] }
+              },
+            }
+          }
+          return undefined
+        },
+      })
+      const tightRes = await tightProvided.get('inspirationLibrary').searchInspirations({ query: '玻尿酸', include_cloud: true }, { timeoutMs: 250 })
+      assert.deepEqual(tightQueries, ['玻尿酸'])
+      assert.equal(tightRes.cloud_status, 'ok')
+
+      // Late rejection after timeout must be observed cleanly (no unhandledRejection)
+      const lateProvided = new Map()
+      apply({
+        tools: { register: () => {} },
+        provide: (name, api) => { lateProvided.set(name, api) },
+        get: (name) => {
+          if (name === 'inspirationCatalog') {
+            return {
+              listItems: async () => {
+                await new Promise((resolve) => setTimeout(resolve, 80))
+                throw new Error('late failure after timeout')
+              },
+            }
+          }
+          return undefined
+        },
+      })
+      const lateRes = await lateProvided.get('inspirationLibrary').searchInspirations({ query: '玻尿酸', include_cloud: true }, { timeoutMs: 20 })
+      assert.equal(lateRes.cloud_status, 'timeout')
+      await new Promise((resolve) => setTimeout(resolve, 100))
     } finally {
       if (prevHome === undefined) delete process.env.DSH_HOME
       else process.env.DSH_HOME = prevHome

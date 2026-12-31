@@ -6,35 +6,134 @@
 
 /** @type {readonly (readonly string[])[]} */
 export const BILINGUAL_SYNONYM_GROUPS = Object.freeze([
+  // Content formats & hooks
   Object.freeze(['口播', '带货', '种草', '测评', '评测', '实测', '真实种草', 'ugc', 'review', 'testimonial', 'unboxing', '开箱', '推荐']),
-  Object.freeze(['钩子', '开头', '开场', '黄金前3秒', '前3秒', '吸睛', '痛点反转', '反差', 'hook', 'intro', 'opening', 'scroll-stopper', 'reveal', '反转']),
-  Object.freeze(['美妆', '护肤', '口红', '彩妆', '护肤品', '面膜', '精华', '精华液', '玻尿酸', '敏感肌', '洁面', '洗面奶', '慕斯', '面霜', '乳液', '防晒', '防晒霜', '粉底', '粉底液', '气垫', '眼影', '腮红', '眉笔', '卸妆', '爽肤水', '水乳', '补水', '保湿', '修护', '抗老', '美白', '素颜霜', '护手霜', 'skincare', 'beauty', 'cosmetic', 'makeup', 'lipstick', 'serum', 'cream', 'lotion', 'cleanser', 'moisturizer', 'sunscreen', 'hyaluronic', 'mask', 'foundation', 'toner']),
-  Object.freeze(['穿搭', '试穿', '服装', '服饰', '女装', '男装', '模特', '时尚', '换装', '变装', '风衣', '外套', '大衣', '夹克', '连衣裙', '裙子', '卫衣', '毛衣', '针织衫', '衬衫', '牛仔裤', '裤子', '内衣', '泳衣', 'fashion', 'try-on', 'outfit', 'clothing', 'apparel', 'garment', 'hoodie', 'dress', 'coat', 'trench', 'jacket', 'shirt', 'sweater', 'jeans', 'pants', 'skirt', 'lookbook']),
-  Object.freeze(['跑鞋', '球鞋', '运动鞋', '鞋', '鞋靴', '帆布鞋', '板鞋', '高跟鞋', '靴子', '凉鞋', '拖鞋', '碳板', 'sneaker', 'shoe', 'footwear', 'running', 'heel', 'boot', 'sandal', 'loafer']),
-  Object.freeze(['香薰', '蜡烛', '香薰蜡烛', '香氛', '香水', '精油', '扩香', '无火香薰', 'candle', 'fragrance', 'perfume', 'scent', 'scented', 'aroma', 'aromatherapy', 'incense']),
+  Object.freeze(['钩子', '开头', '开场', '黄金前3秒', '前3秒', '吸睛', '痛点反转', 'hook', 'intro', 'opening', 'scroll-stopper', 'reveal', '反转']),
+  Object.freeze(['痛点', '解决方案', '对比', '前后对比', '前后反差', '反差', 'before', 'after', 'problem', 'solution', 'comparison', 'transformation']),
+  Object.freeze(['采访', '街采', '街头采访', '访谈', 'interview', 'street interview', 'vox-pop', 'podcast']),
   Object.freeze(['软件', '应用', '演示', '录屏', '界面', 'saas', 'app', 'software', 'demo', 'ui', 'screen', 'dashboard']),
   Object.freeze(['特效', '大片', '视效', '电影感', '电影', '3d', 'vfx', 'cinematic', 'cgi', 'billboard', '广告牌', '特效大片']),
   Object.freeze(['抗摔', '防摔', '耐用', '硬核', '暴力测试', '极限测试', '跌落', '摔落', 'durability', 'durable', 'drop', 'crash', 'tough', 'impact']),
-  Object.freeze(['微距', '特写', '细节', '质感', '静物', '静物摄影', '棚拍', '桌面', '摆拍', '产品特写', 'macro', 'close-up', 'closeup', 'asmr', 'texture', 'detail', 'still life', 'tabletop', 'product shot']),
-  Object.freeze(['赛博朋克', '霓虹', '未来感', '科幻', 'cyberpunk', 'neon', 'futuristic', 'sci-fi']),
-  Object.freeze(['卡通', '动漫', '二次元', '矢量', '手绘', '漫画', 'cartoon', 'anime', 'vector', '2d', 'illustration', 'comic']),
-  Object.freeze(['咖啡', '饮品', '饮料', '美食', '食品', '零食', '抹茶', '果茶', '奶茶', '茶饮', '茶叶', '茶具', '绿茶', '红茶', '乌龙茶', '气泡', '气泡水', '汽水', '果汁', '冰饮', '冰块', '牛奶', '酸奶', '巧克力', '甜品', '蛋糕', '烘焙', '辣味', 'drink', 'beverage', 'coffee', 'food', 'tea', 'matcha', 'cafe', 'kitchen', 'juice', 'soda', 'sparkling', 'ice', 'fruit', 'milk', 'snack', 'chocolate', 'cake', 'spicy', 'wine']),
+  Object.freeze(['微距', '特写', '细节', '质感', 'macro', 'close-up', 'closeup', 'asmr', 'texture', 'detail']),
+  Object.freeze(['静物', '静物摄影', '棚拍', '桌面', '摆拍', '产品特写', 'still life', 'tabletop', 'product shot']),
+
+  // Beauty & personal care
+  Object.freeze(['美妆', '护肤', '口红', '彩妆', '护肤品', '面膜', '精华', '精华液', '玻尿酸', '敏感肌', '洁面', '洗面奶', '慕斯', '面霜', '乳液', '防晒', '防晒霜', '粉底', '粉底液', '气垫', '眼影', '腮红', '眉笔', '卸妆', '爽肤水', '水乳', '补水', '保湿', '修护', '抗老', '美白', '素颜霜', '护手霜', 'skincare', 'beauty', 'cosmetic', 'makeup', 'lipstick', 'serum', 'cream', 'lotion', 'cleanser', 'moisturizer', 'sunscreen', 'hyaluronic', 'mask', 'foundation', 'toner']),
+  Object.freeze(['口腔', '牙刷', '电动牙刷', '牙膏', '冲牙器', '漱口水', 'dental', 'oral', 'toothbrush']),
+  Object.freeze(['护发', '洗发水', '护发素', '沐浴露', '身体乳', '个护', '美容仪', '按摩仪', 'hair', 'shampoo', 'conditioner', 'body wash', 'personal care', 'massage']),
+
+  // Fragrance & candle (separated so 蜡烛/香薰 fallback to candle while 香水/香氛 fallback to perfume)
+  Object.freeze(['蜡烛', '香薰蜡烛', '香薰', 'candle', 'scented', 'aromatherapy', 'incense']),
+  Object.freeze(['香水', '香氛', '精油', '扩香', '无火香薰', 'perfume', 'fragrance', 'scent', 'aroma']),
+
+  // Fashion, footwear & accessories
+  Object.freeze(['穿搭', '试穿', '服装', '服饰', '女装', '男装', '模特', '时尚', '换装', '变装', '风衣', '外套', '大衣', '夹克', '连衣裙', '裙子', '卫衣', '毛衣', '针织衫', '衬衫', '牛仔裤', '裤子', '内衣', '泳衣', 'fashion', 'try-on', 'outfit', 'clothing', 'apparel', 'garment', 'hoodie', 'dress', 'coat', 'trench', 'jacket', 'shirt', 'sweater', 'jeans', 'pants', 'skirt', 'lookbook']),
+  Object.freeze(['跑鞋', '球鞋', '运动鞋', '鞋', '鞋靴', '帆布鞋', '板鞋', '高跟鞋', '靴子', '凉鞋', '拖鞋', '碳板', 'sneaker', 'shoe', 'footwear', 'running', 'heel', 'boot', 'sandal', 'loafer']),
+  Object.freeze(['包包', '手提包', '单肩包', '斜挎包', '背包', '双肩包', '钱包', '箱包', '行李箱', 'bag', 'handbag', 'backpack', 'luggage']),
+  Object.freeze(['墨镜', '太阳镜', '眼镜', 'sunglasses', 'eyewear', 'glasses']),
+  Object.freeze(['首饰', '饰品', '项链', '耳环', '手链', '戒指', '配饰', 'jewelry', 'necklace', 'earring', 'bracelet', 'ring', 'accessory']),
+
+  // 3C digital, watches & gaming (deliberately omit bare verb "watch")
+  Object.freeze(['耳机', '蓝牙耳机', '降噪', '音箱', '音响', 'headphone', 'earbud', 'earphone', 'speaker']),
+  Object.freeze(['数码', '手机', '手机壳', '电脑', '笔记本', '平板', '相机', '键盘', '鼠标', '充电宝', '充电器', 'phone', 'smartphone', 'laptop', 'tablet', 'camera', 'keyboard', 'charger', 'tech', 'gadget', 'electronics']),
+  Object.freeze(['手表', '智能手表', '腕表', 'smartwatch', 'wristwatch', 'timepiece']),
+  Object.freeze(['游戏', '电竞', 'gaming', 'game']),
+
+  // Food, beverage & tea
+  Object.freeze(['饮品', '饮料', '果茶', '奶茶', '茶饮', '气泡', '气泡水', '汽水', '果汁', '冰饮', '冰块', '咖啡', '抹茶', 'drink', 'beverage', 'coffee', 'matcha', 'juice', 'soda', 'sparkling', 'ice', 'wine']),
+  Object.freeze(['美食', '食品', '零食', '牛奶', '酸奶', '巧克力', '甜品', '蛋糕', '烘焙', '辣味', 'fruit', 'food', 'milk', 'snack', 'chocolate', 'cake', 'spicy']),
+
+  // Home, kitchen appliances, drinkware & furnishings
+  Object.freeze(['家电', '小家电', '厨电', '榨汁杯', '榨汁机', '破壁机', '咖啡机', '空气炸锅', '电饭煲', '吹风机', '吸尘器', '扫地机', '加湿器', '空气净化器', '厨具', 'kitchen', 'appliance', 'blender', 'juicer']),
+  Object.freeze(['台灯', '灯具', '沙发', '床品', '家具', 'furniture', 'lamp', 'sofa', 'bed']),
+  Object.freeze(['保温杯', '水杯', '杯子', '瓶子', 'cup', 'mug', 'bottle']),
+
+  // Pets, fitness, outdoor, auto & baby
   Object.freeze(['宠物', '猫', '狗', '猫咪', '狗狗', '猫粮', '狗粮', '宠粮', '猫砂', '宠物用品', 'pet', 'cat', 'dog', 'puppy', 'kitten']),
-  Object.freeze(['健身', '运动', '户外', '露营', '瑜伽', '跑步', '骑行', '登山', '旅行', '出游', '汽车', '车载', 'fitness', 'workout', 'gym', 'sport', 'outdoor', 'camping', 'yoga', 'running', 'travel', 'car', 'automotive']),
+  Object.freeze(['健身', '运动', '瑜伽', '跑步', '骑行', 'fitness', 'workout', 'gym', 'sport', 'yoga']),
+  Object.freeze(['户外', '露营', '登山', '旅行', '出游', 'outdoor', 'camping', 'travel']),
+  Object.freeze(['汽车', '车载', 'car', 'automotive']),
+  Object.freeze(['母婴', '宝宝', '婴儿', '儿童', '童装', '纸尿裤', '奶瓶', '玩具', 'baby', 'kids', 'toddler', 'mom', 'maternity', 'toy']),
+
+  // Scenes & aesthetics (focused so 茶室/zen never pulls unrelated bathroom/street scenes)
+  Object.freeze(['茶室', '茶席', '茶叶', '茶具', '绿茶', '红茶', '乌龙茶', '禅意', '中式', '东方', 'tea', 'zen', 'teahouse']),
+  Object.freeze(['场景', '背景', '室内', '客厅', '卧室', '浴室', '卫生间', '书房', '阳台', '露台', '餐厅', '咖啡馆', '摄影棚', '海边', '街头', '居家', '家居', '家装', 'scene', 'background', 'studio', 'indoor', 'interior', 'living room', 'bedroom', 'bathroom', 'cafe', 'street', 'beach', 'terrace', 'balcony']),
   Object.freeze(['主播', '人物', '角色', '达人', '网红', '女生', '女性', '男生', '男性', 'character', 'influencer', 'host', 'avatar', 'female', 'male', 'woman', 'man']),
-  Object.freeze(['场景', '背景', '室内', '客厅', '卧室', '厨房', '浴室', '卫生间', '书房', '茶室', '茶席', '阳台', '露台', '餐厅', '咖啡馆', '摄影棚', '海边', '街头', '居家', '家居', '家装', '中式', '禅意', '东方', 'interior', 'room', 'scene', 'background', 'studio', 'indoor', 'home', 'living', 'living room', 'bedroom', 'bathroom', 'kitchen', 'street', 'beach', 'cafe', 'zen', 'cozy', 'warm', 'balcony', 'terrace']),
   Object.freeze(['配音', '旁白', '音乐', '音效', '背景音乐', 'bgm', 'audio', 'music', 'voice', 'voiceover', 'sound']),
   Object.freeze(['绿幕', '抠像', '素材', '贴纸', '转场', 'green-screen', 'greenscreen', 'chroma', 'overlay', 'transition', 'material']),
-  Object.freeze(['多巴胺', '高饱和', '极简', '高级感', '轻奢', '奢华', '复古', '胶片', '法式', '日系', '国风', '清凉', '清爽', '夏日', '秋季', '冬季', 'luxury', 'minimalist', 'minimal', 'dopamine', 'vintage', 'retro', 'film', 'aesthetic', 'summer', 'autumn', 'winter', 'fresh', 'cool']),
-  Object.freeze(['痛点', '解决方案', '对比', '前后对比', '前后反差', '反差', 'before', 'after', 'problem', 'solution', 'comparison', 'transformation']),
-  Object.freeze(['采访', '街采', '街头采访', '访谈', 'interview', 'street interview', 'vox-pop', 'podcast']),
-  Object.freeze(['大促', '促销', '折扣', '限时折扣', '秒杀', '满减', '优惠', '特惠', '主图', '海报', '封面', '轮播', '图文', '种草图文', '双11', '双十一', '618', '黑五', '礼盒', '送礼', '节日', 'promo', 'promotion', 'promotional', 'sale', 'flash sale', 'discount', 'poster', 'banner', 'carousel', 'deal', 'gift', 'holiday']),
-  // Deliberately omit bare verb "watch" so watch/look/party copy does not pollute timepiece recall.
-  Object.freeze(['耳机', '蓝牙耳机', '降噪', '音箱', '音响', '数码', '手机', '手机壳', '电脑', '笔记本', '平板', '相机', '键盘', '鼠标', '充电宝', '充电器', '手表', '智能手表', '腕表', '游戏', '电竞', 'headphone', 'earbud', 'earphone', 'speaker', 'phone', 'smartphone', 'laptop', 'tablet', 'camera', 'keyboard', 'charger', 'smartwatch', 'wristwatch', 'timepiece', 'gaming', 'tech', 'gadget', 'electronics']),
-  Object.freeze(['家电', '小家电', '厨电', '榨汁杯', '榨汁机', '破壁机', '咖啡机', '空气炸锅', '电饭煲', '吹风机', '吸尘器', '扫地机', '加湿器', '空气净化器', '台灯', '灯具', '沙发', '床品', '家具', '厨具', '保温杯', '水杯', '杯子', '瓶子', 'kitchen', 'appliance', 'blender', 'juicer', 'lamp', 'furniture', 'sofa', 'bed', 'bottle', 'cup', 'mug']),
-  Object.freeze(['包包', '手提包', '单肩包', '斜挎包', '背包', '双肩包', '钱包', '箱包', '行李箱', '墨镜', '太阳镜', '眼镜', '首饰', '饰品', '项链', '耳环', '手链', '戒指', '配饰', 'bag', 'handbag', 'backpack', 'luggage', 'sunglasses', 'eyewear', 'glasses', 'jewelry', 'necklace', 'earring', 'bracelet', 'ring', 'accessory', 'accessories']),
-  Object.freeze(['口腔', '牙刷', '电动牙刷', '牙膏', '冲牙器', '漱口水', '护发', '洗发水', '护发素', '沐浴露', '身体乳', '个护', '按摩仪', '美容仪', 'dental', 'oral', 'toothbrush', 'shampoo', 'conditioner', 'hair', 'body wash', 'personal care', 'massage']),
-  Object.freeze(['母婴', '宝宝', '婴儿', '儿童', '童装', '纸尿裤', '奶瓶', '玩具', 'baby', 'kids', 'toddler', 'mom', 'maternity', 'toy']),
+  Object.freeze(['赛博朋克', '霓虹', '未来感', '科幻', 'cyberpunk', 'neon', 'futuristic', 'sci-fi']),
+  Object.freeze(['卡通', '动漫', '二次元', '矢量', '手绘', '漫画', 'cartoon', 'anime', 'vector', '2d', 'illustration', 'comic']),
+  Object.freeze(['多巴胺', '高饱和', '极简', '高级感', '轻奢', '奢华', '复古', '胶片', '法式', '日系', '国风', '清凉', '清爽', '夏日', '秋季', '冬季', 'dopamine', 'minimalist', 'minimal', 'luxury', 'vintage', 'retro', 'film', 'aesthetic', 'summer', 'autumn', 'winter', 'fresh', 'cool']),
+
+  // Promo, poster & campaign (pure alphabetic English peers after Chinese; explicit fallback map avoids '618')
+  Object.freeze(['大促', '促销', '折扣', '限时折扣', '秒杀', '满减', '优惠', '特惠', '双11', '双十一', '618', '黑五', 'promo', 'promotion', 'promotional', 'sale', 'flash sale', 'discount', 'deal']),
+  Object.freeze(['主图', '海报', '封面', '轮播', '图文', '种草图文', 'poster', 'banner', 'carousel']),
+  Object.freeze(['礼盒', '送礼', '节日', 'gift', 'holiday']),
+])
+
+/** Explicit umbrella fallbacks for terms whose best cloud query differs from cluster order. */
+const FALLBACK_TERM_MAP = new Map([
+  ['大促', 'promo'],
+  ['促销', 'promo'],
+  ['折扣', 'discount'],
+  ['限时折扣', 'sale'],
+  ['秒杀', 'flash sale'],
+  ['满减', 'promo'],
+  ['优惠', 'promo'],
+  ['特惠', 'promo'],
+  ['双11', 'sale'],
+  ['双十一', 'sale'],
+  ['618', 'sale'],
+  ['黑五', 'sale'],
+  ['海报', 'poster'],
+  ['主图', 'poster'],
+  ['封面', 'poster'],
+  ['轮播', 'carousel'],
+  ['图文', 'carousel'],
+  ['礼盒', 'gift'],
+  ['送礼', 'gift'],
+  ['节日', 'holiday'],
+  ['香水', 'perfume'],
+  ['香氛', 'fragrance'],
+  ['蜡烛', 'candle'],
+  ['香薰蜡烛', 'candle'],
+  ['香薰', 'candle'],
+  ['玻尿酸', 'skincare'],
+  ['跑鞋', 'sneaker'],
+  ['茶室', 'tea'],
+  ['静物', 'still life'],
+  ['手表', 'wristwatch'],
+  ['智能手表', 'smartwatch'],
+  ['腕表', 'wristwatch'],
+  ['手机壳', 'phone'],
+  ['相机', 'camera'],
+  ['键盘', 'keyboard'],
+  ['电竞', 'gaming'],
+  ['音箱', 'speaker'],
+  ['音响', 'speaker'],
+  ['台灯', 'lamp'],
+  ['沙发', 'sofa'],
+  ['床品', 'bed'],
+  ['瓶子', 'bottle'],
+  ['杯子', 'cup'],
+  ['保温杯', 'mug'],
+  ['洗发水', 'shampoo'],
+  ['沐浴露', 'body wash'],
+  ['牙刷', 'toothbrush'],
+  ['口腔', 'dental'],
+  ['汽车', 'car'],
+  ['车载', 'car'],
+  ['墨镜', 'sunglasses'],
+  ['戒指', 'jewelry'],
+  ['项链', 'necklace'],
+  ['海边', 'beach'],
+  ['客厅', 'living room'],
+  ['卧室', 'bedroom'],
+  ['浴室', 'bathroom'],
+  ['多巴胺', 'dopamine'],
+  ['冬季', 'winter'],
+  ['夏日', 'summer'],
+  ['秋季', 'autumn'],
 ])
 
 const CJK_RE = /[\u4e00-\u9fff]/
@@ -113,7 +212,7 @@ function matchesTermInText(text, term, { allowShortSubstring = false, exactWord 
     return text.includes(term)
   }
   if (exactWord && isAsciiSynonymTerm(term)) {
-    if (term.length <= 3) {
+    if (term.length < 3 || !/^[a-z]+(?:[ -][a-z]+)*$/.test(term)) {
       let re = SHORT_ASCII_EXACT_CACHE.get(term)
       if (!re) {
         re = new RegExp(`(?<![a-z0-9])${escapeRegex(term)}(?![a-z0-9])`)
@@ -123,8 +222,8 @@ function matchesTermInText(text, term, { allowShortSubstring = false, exactWord 
     }
     let re = ASCII_SYNONYM_EXACT_CACHE.get(term)
     if (!re) {
-      // Guard 4+ char ASCII synonym expansions against substring hits (e.g. ring->wearing,
-      // heel->wheel, scent->fluorescent, oral->floral) while allowing simple plural suffixes.
+      // Guard 3+ char alphabetic ASCII synonym expansions against substring hits (e.g. cat->catch,
+      // man->many, ring->wearing, heel->wheel, scent->fluorescent, oral->floral) while allowing simple plurals.
       re = new RegExp(`(?<![a-z0-9])${escapeRegex(term)}(?:s|es)?(?![a-z0-9])`)
       ASCII_SYNONYM_EXACT_CACHE.set(term, re)
     }
@@ -315,11 +414,16 @@ export function tokenizeBilingualQuery(query) {
   }
 }
 
+const PURE_UNIT_TOKEN_RE = /^\d+(?:s|ms|min|h|m|cm|mm|kg|g|ml|l)$/i
+const ALPHABETIC_FALLBACK_RE = /^[a-z][a-z -]*$/
+const EXPLICIT_ASCII_KEYWORD_RE = /^(?=.*[a-z])[a-z0-9][a-z0-9-]*$/
+
 /**
- * Return a single canonical English umbrella query for a Chinese-only query
- * so remote cloud endpoints that lack local synonym tables can retry once on zero hits.
- * Returns `''` when the query is blank, non-CJK, already includes an ASCII keyword,
- * or has no synonym cluster with an ASCII peer of length >= 3.
+ * Return a single canonical English umbrella query for a Chinese query (ignoring
+ * pure numeric duration/unit prefixes such as `15s`) so remote cloud endpoints
+ * without local synonym tables can retry once on zero hits.
+ * Returns `''` when blank, non-CJK, carrying an explicit ASCII/model keyword
+ * (e.g. `skincare`, `iphone15`, `spf50`, `3d`), or unmatched.
  * @param {unknown} query
  * @returns {string}
  */
@@ -328,12 +432,21 @@ export function getBilingualFallbackQuery(query) {
   if (!normalized || !CJK_RE.test(normalized)) return ''
   const parsed = tokenizeBilingualQuery(normalized)
   const hasExplicitAsciiKeyword = parsed.primaryTerms.some(
-    (term) => !CJK_RE.test(term) && /^[a-z][a-z-]{1,}$/.test(term) && !SOFT_STOP_TERMS.has(term),
+    (term) => !CJK_RE.test(term)
+      && term.length >= 2
+      && EXPLICIT_ASCII_KEYWORD_RE.test(term)
+      && !PURE_UNIT_TOKEN_RE.test(term)
+      && !SOFT_STOP_TERMS.has(term),
   )
   if (hasExplicitAsciiKeyword) return ''
   for (const group of parsed.expandedGroups) {
+    if (group.isBigram) continue
+    const explicit = FALLBACK_TERM_MAP.get(group.term)
+    if (explicit) return explicit
+  }
+  for (const group of parsed.expandedGroups) {
     if (group.isBigram || !Array.isArray(group.synonyms)) continue
-    const asciiPeer = group.synonyms.find((syn) => !CJK_RE.test(syn) && syn.length >= 3)
+    const asciiPeer = group.synonyms.find((syn) => !CJK_RE.test(syn) && syn.length >= 3 && ALPHABETIC_FALLBACK_RE.test(syn))
     if (asciiPeer) return asciiPeer
   }
   return ''

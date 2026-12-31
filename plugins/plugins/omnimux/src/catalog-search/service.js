@@ -210,7 +210,6 @@ async function queryInspirationCatalogFallback(catalog, query, category, limit, 
     }, timeoutMs)
     timer.unref?.()
   }
-  let onRaceAbort = null
   const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : 0
   const raceWithAbort = async (task) => {
     if (timeoutMs <= 0 && !signal) return task
@@ -223,24 +222,24 @@ async function queryInspirationCatalogFallback(catalog, query, category, limit, 
         console.debug?.('[omnimux] cloud inspiration promise settled after abort/timeout:', err instanceof Error ? err.message : String(err))
       }
     })
+    let localOnAbort = null
     try {
       return await Promise.race([
         observed,
         new Promise((_, reject) => {
-          onRaceAbort = () => {
+          localOnAbort = () => {
             reject(controller.signal.reason || new Error('cloud inspiration search aborted'))
           }
           if (controller.signal.aborted) {
-            onRaceAbort()
+            localOnAbort()
             return
           }
-          controller.signal.addEventListener('abort', onRaceAbort, { once: true })
+          controller.signal.addEventListener('abort', localOnAbort, { once: true })
         }),
       ])
     } finally {
-      if (onRaceAbort) {
-        controller.signal.removeEventListener('abort', onRaceAbort)
-        onRaceAbort = null
+      if (localOnAbort) {
+        controller.signal.removeEventListener('abort', localOnAbort)
       }
     }
   }
@@ -314,7 +313,6 @@ async function queryInspirationCatalogFallback(catalog, query, category, limit, 
       items: [],
     }
   } finally {
-    if (onRaceAbort) controller.signal.removeEventListener('abort', onRaceAbort)
     if (timer) clearTimeout(timer)
     if (signal) signal.removeEventListener?.('abort', onOuterAbort)
   }

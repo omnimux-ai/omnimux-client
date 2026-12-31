@@ -1004,7 +1004,7 @@ test('assets_search matches narrow Chinese e-commerce synonyms against shipped c
   }, { catalogDir })
 
   const searchTool = registered.get('assets_search')
-  for (const term of ['玻尿酸', '茶室', '静物', '降噪耳机']) {
+  for (const term of ['玻尿酸', '茶室', '客厅', '降噪耳机']) {
     const res = await searchTool.execute({ query: term, limit: 5, include_cloud: true })
     assert.ok(res.cloud_total > 0, `expected shipped cloud assets to match ${term}, got cloud_total=${res.cloud_total}`)
     assert.ok(res.cloud_assets?.length > 0, `expected non-empty cloud_assets for ${term}`)

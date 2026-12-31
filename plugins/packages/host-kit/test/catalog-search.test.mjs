@@ -169,7 +169,8 @@ test('narrow Chinese e-commerce synonyms match English items and enforce 4+ char
     { id: 'skincare', title: 'Daily Skincare Serum Routine' },
     { id: 'sneakers', title: 'Pro Running Sneakers Promo' },
     { id: 'candle', title: 'Scented Soy Candles Lifestyle' },
-    { id: 'interior', title: 'Minimalist Living Room Interior' },
+    { id: 'tea-room', title: 'Zen Tea Room Interior' },
+    { id: 'bathroom', title: 'Modern Bathroom Interior' },
     { id: 'macro', title: 'Tabletop Still Life Macro Shot' },
     { id: 'poster', title: 'Flash Sale Promotional Poster' },
     { id: 'earbuds', title: 'Wireless Earbuds Unboxing' },
@@ -194,7 +195,7 @@ test('narrow Chinese e-commerce synonyms match English items and enforce 4+ char
     ['跑鞋', 'sneakers'],
     ['蜡烛', 'candle'],
     ['香薰蜡烛', 'candle'],
-    ['茶室', 'interior'],
+    ['茶室', 'tea-room'],
     ['静物', 'macro'],
     ['大促主图海报', 'poster'],
     ['降噪蓝牙耳机', 'earbuds'],
@@ -227,19 +228,67 @@ test('narrow Chinese e-commerce synonyms match English items and enforce 4+ char
   assert.ok(watchHits.includes('real-watch'))
   assert.equal(watchHits.includes('noise-watch'), false)
 
+  // '茶室' stays focused on tea/zen items and does not pull bathroom interiors
+  assert.equal(searchIds('茶室').includes('bathroom'), false)
+
   // '海报' stays intact in multi-term poster/promo queries
   assert.ok(tokenizeBilingualQuery('跑鞋大促主图海报').primaryTerms.includes('海报'))
+
+  // 3-char alphabetic ASCII synonyms allow simple plurals while blocking substring false positives
+  const pluralItems = [
+    { id: 'pets', title: 'Cute Pets Routine' },
+    { id: 'cats', title: 'Two Cats Playing' },
+    { id: 'dogs', title: 'Happy Dogs Running' },
+    { id: 'cups', title: 'Ceramic Cups Set' },
+    { id: 'mugs', title: 'Insulated Mugs Demo' },
+    { id: 'bags', title: 'Leather Bags Haul' },
+    { id: 'catch', title: 'Eye-Catching Product Catch' },
+    { id: 'catalogue', title: 'Catalogue Showcase' },
+    { id: 'many', title: 'One Product Many Moments' },
+  ]
+  const pluralIds = (q) => rankCatalogItems(pluralItems, q, { getFields: (it) => [{ text: it.title, weight: 6 }] }).map((r) => r.item.id)
+  assert.ok(pluralIds('宠物').includes('pets'))
+  assert.ok(pluralIds('猫').includes('cats'))
+  assert.ok(pluralIds('狗').includes('dogs'))
+  assert.ok(pluralIds('杯子').includes('cups'))
+  assert.ok(pluralIds('保温杯').includes('mugs'))
+  assert.ok(pluralIds('包包').includes('bags'))
+  assert.equal(pluralIds('宠物').includes('catch'), false)
+  assert.equal(pluralIds('宠物').includes('catalogue'), false)
+  assert.equal(pluralIds('男生').includes('many'), false)
 })
 
-test('getBilingualFallbackQuery returns canonical English peer only for CJK-only queries', () => {
+test('getBilingualFallbackQuery returns focused alphabetic English peers and preserves explicit alphanumeric tokens', () => {
   assert.equal(getBilingualFallbackQuery('玻尿酸'), 'skincare')
   assert.equal(getBilingualFallbackQuery('跑鞋'), 'sneaker')
   assert.equal(getBilingualFallbackQuery('蜡烛'), 'candle')
-  assert.equal(getBilingualFallbackQuery('茶室'), 'interior')
-  assert.equal(getBilingualFallbackQuery('静物'), 'macro')
+  assert.equal(getBilingualFallbackQuery('香水'), 'perfume')
+  assert.equal(getBilingualFallbackQuery('茶室'), 'tea')
+  assert.equal(getBilingualFallbackQuery('静物'), 'still life')
+  assert.equal(getBilingualFallbackQuery('大促'), 'promo')
+  assert.equal(getBilingualFallbackQuery('海报'), 'poster')
+  assert.equal(getBilingualFallbackQuery('双11'), 'sale')
+  assert.equal(getBilingualFallbackQuery('礼盒'), 'gift')
+  assert.equal(getBilingualFallbackQuery('手表'), 'wristwatch')
+  assert.equal(getBilingualFallbackQuery('手机壳'), 'phone')
+  assert.equal(getBilingualFallbackQuery('相机'), 'camera')
+  assert.equal(getBilingualFallbackQuery('键盘'), 'keyboard')
+  assert.equal(getBilingualFallbackQuery('台灯'), 'lamp')
+  assert.equal(getBilingualFallbackQuery('洗发水'), 'shampoo')
+  assert.equal(getBilingualFallbackQuery('汽车'), 'car')
+  assert.equal(getBilingualFallbackQuery('墨镜'), 'sunglasses')
+  assert.equal(getBilingualFallbackQuery('戒指'), 'jewelry')
+  assert.equal(getBilingualFallbackQuery('海边'), 'beach')
+  assert.equal(getBilingualFallbackQuery('多巴胺'), 'dopamine')
+  assert.equal(getBilingualFallbackQuery('冬季'), 'winter')
   assert.equal(getBilingualFallbackQuery('15s玻尿酸'), 'skincare')
   assert.equal(getBilingualFallbackQuery('skincare serum'), '')
   assert.equal(getBilingualFallbackQuery('玻尿酸 skincare'), '')
+  assert.equal(getBilingualFallbackQuery('3C耳机'), '')
+  assert.equal(getBilingualFallbackQuery('iPhone15 手机壳'), '')
+  assert.equal(getBilingualFallbackQuery('PS5 耳机'), '')
+  assert.equal(getBilingualFallbackQuery('SPF50 防晒'), '')
+  assert.equal(getBilingualFallbackQuery('3D 蜡烛'), '')
   assert.equal(getBilingualFallbackQuery('!!!'), '')
   assert.equal(getBilingualFallbackQuery(''), '')
 })
