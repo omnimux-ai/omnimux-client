@@ -243,9 +243,20 @@ async function mouseClick(send, x, y) {
 async function evaluate(send, expr) {
   const res = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })
   if (res.exceptionDetails) {
-    throw new Error(`Page eval failed: ${res.exceptionDetails.text}`)
+    const detail = res.exceptionDetails.exception?.description || res.exceptionDetails.text
+    throw new Error(`Page eval failed: ${detail}`)
   }
   return res.result?.value
+}
+
+async function waitForSelector(send, selector, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const found = await evaluate(send, `Boolean(document.querySelector(${JSON.stringify(selector)}))`)
+    if (found) return
+    await wait(50)
+  }
+  throw new Error(`Timed out waiting for selector: ${selector}`)
 }
 
 describe('dsh-ui-kit Tabs long-press drag-to-reorder (e2e)', () => {
@@ -300,7 +311,8 @@ describe('dsh-ui-kit Tabs long-press drag-to-reorder (e2e)', () => {
     try {
       await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
       await send('Page.navigate', { url })
-      await wait(300)
+      await waitForSelector(send, '#insp-tabs [role="tab"]')
+      await wait(120)
 
       // 1. Short click switches active tab without dragging
       let st = await readState('#insp-tabs')
@@ -416,7 +428,8 @@ describe('dsh-ui-kit Tabs long-press drag-to-reorder (e2e)', () => {
 
       // 9. Reload opens saved first tab ('local')
       await send('Page.navigate', { url })
-      await wait(300)
+      await waitForSelector(send, '#insp-tabs [role="tab"]')
+      await wait(120)
       st = await readState('#insp-tabs')
       assert.deepEqual(st.order, ['local', 'rivals', 'public'])
       assert.equal(st.active, 'local')

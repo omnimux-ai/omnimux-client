@@ -29,6 +29,7 @@ test('灵感社区打开时默认停在爆款趋势，栏目只有三项', () =>
   assert.equal(bar.querySelector('[data-tab="public"]').getAttribute('aria-pressed'), 'true')
   assert.equal(bar.querySelector('[data-tab="all"]'), null)
   assert.match(section, /id: 'public'[\s\S]*id: 'local'[\s\S]*id: 'rivals'/)
+  assert.match(section, /<Tabs[\s\S]*?reorderable[\s\S]*?orderStorageKey=\{INSPIRATION_TAB_ORDER_STORAGE_KEY\}/)
   assert.doesNotMatch(section, /id: 'all'/)
-  assert.match(feed, /useState\('public'\)/)
+  assert.match(feed, /resolveInitialTabId\(INSPIRATION_TAB_ORDER_STORAGE_KEY,\s*INSPIRATION_TABS,\s*'public'\)/)
 })

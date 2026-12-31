@@ -18,7 +18,7 @@
 
 - 触发方式：仅主按键、非禁用项且 `reorderable && items.length > 1` 时生效。长按 `dragHoldMs`（默认 `250ms`）且位移不超过 `6px` 后进入拖拽态；短按正常切换标签；长按等待期间漂移超过 `6px` 立即取消以保护滑动与滚动。
 - 拖拽视觉：`underline` 变体浮起胶囊使用 `--dsw-alias-bg-module-platform` 配 `--dsw-elevation-stroke` 与 `--dsw-elevation-soft`，通过 `inset-block: 6px`（`.sm` 为 `4px`）且零纵向抬升保持在 `44px/48px` 工具栏内不裁切；`pill` 变体使用 `--dsw-alias-bg-layer-3` 配同款阴影与圆角。拖拽期间采用合成层 `translate3d` 驱动被拖项与邻项平滑让位，指示线（`--ind-x`/`--ind-w`）同步跟随激活项。
-- 结束与取消：松手落位后抑制紧随的尾部 `click`，下一次正常点击恢复切换；落位时执行 `180ms` 平滑归位（`prefers-reduced-motion: reduce` 下跳过）。`Escape`、`pointercancel`、`blur` 或 `visibilitychange` 立即取消并恢复拖前顺序，不写存储也不触发 `onReorder`。
+- 结束与取消：松手落位后抑制紧随的尾部 `click`（松手后 `60ms` 兜底复位并在 `onClick` 或下次 `pointerdown` 立即清除），下一次正常点击恢复切换；落位时执行 `180ms` 平滑归位（`prefers-reduced-motion: reduce` 下跳过）。`Escape`、`pointercancel`、`blur` 或 `visibilitychange` 立即取消并恢复拖前顺序，不写存储也不触发 `onReorder`；其中 `Escape` 取消会阻断事件继续冒泡到按钮 `onKeyDown`，并保持点击抑制直到对应的 `pointerup`/`pointercancel` 触发后再走上述复位窗口。
 - 键盘操作：焦点在可排序标签上按 `Alt + ArrowLeft` / `Alt + ArrowRight` 即可前后换位，并同步持久化与焦点保持；常规方向键、`Home`/`End` 导航行为不变。
 - 持久化与重开默认：拖拽或键盘调序后写入 `localStorage`（并广播 `omnimux:tab-order-change` 事件保持同页多处同步）；下次打开主页面默认选中当前保存顺序的首个有效标签。存储损坏、只含已失效 ID 或读取抛错时安全回退默认顺序并打印 debug 日志，不静默吞错。
 - 9 态与跨环境验收：覆盖 Default、Hover、Focus-Visible、Active/Pending、Dragging、Disabled、Light/Dark 双主题及 `390px` 窄屏无横向/纵向裁切，并验证非排序标签栏不受长按影响。
@@ -72,7 +72,22 @@
 - 最小实验：先编写覆盖亮/暗主题与 `390px` 窄屏、模拟重新打开落首位的独立可交互 HTML 演示并在 `ego-browser` 实测拖拽与裁切边界；随后在 `dsh-ui-kit` 中编译并通过 `tab-order.test.js`、`Tabs.reorder.e2e.test.js` 与 5 个插件定向回归。
 - 原创与许可证声明：本实现全部为原创代码，未复制 `dnd-kit` 或 `motion` 源代码、文案或视觉资产。
 
+## 回归验证
+
+### 按 Escape 取消拖拽后延迟松手误切换非激活标签
+
+- 输入范围：在真实 Chromium 中长按非激活标签（`rivals`）250ms 进入拖拽态并移动 `12px`，按 `Escape` 取消拖拽后等待 `140ms`（大于 `60ms` 兜底窗口），随后在原标签按钮中心松开鼠标。
+- 性质：取消拖拽后无论间隔多久松开原按压按钮，都不应改写 `order`、本地存储或触发误切 `activeId`（保持 `'local'`）。
+- 属性用例：`plugins/packages/dsh-ui-kit/src/tabs/Tabs.reorder.e2e.test.js`
+- 撤回后失败：在内存中将 `Tabs.tsx` 撤回为 `cancelGesture()` 固定 `60ms` 定时器并移除 `Escape` 的 `stopPropagation()` 与 `handleTabKeyDown` 早退后重建并运行 `node --test plugins/packages/dsh-ui-kit/src/tabs/Tabs.reorder.e2e.test.js`，退出码 `1`，断言失败：`delayed release on original inactive tab after Escape must not switch active tab ('rivals' !== 'local')`。
+- 恢复后通过：恢复 `Tabs.tsx` 并重建后重跑 `node --test plugins/packages/dsh-ui-kit/src/tabs/Tabs.reorder.e2e.test.js`，全部断言通过（退出码 `0`）。
+
 ## 旧标准变更
+
+- `plugins/plugins/omnimux-inspiration/src/client/inspiration-community-tabs.e2e.test.js` :: `灵感社区打开时默认停在爆款趋势，栏目只有三项`
+  - 原断言：匹配 `useState('public')`。
+  - 变更理由：按工单 #1746 产品决策，灵感社区一级标签栏开启 `reorderable` 并使用 `resolveInitialTabId(INSPIRATION_TAB_ORDER_STORAGE_KEY, INSPIRATION_TABS, 'public')` 在未定制时仍默认停在 `'public'`、定制排序后重开默认进入首位标签。
+  - 新期望证据：更新后的正则直接校验 `resolveInitialTabId(..., 'public')` 回退以及 `reorderable` / `orderStorageKey` 接线，并已随 `inspiration-community-tabs.e2e.test.js` 与 `use-inspiration-feed.test.js` 全绿通过。
 
 - `plugins/plugins/omnimux-workflow/src/client/projects/local-tab-placeholder.test.mjs` :: `ProjectLibraryPage mounts a pressed 本地项目 FilterBar tab`
   - 原断言：匹配 `useState('local')` 与不带 `reorderable` 的 `<Tabs ... variant="underline"`。
