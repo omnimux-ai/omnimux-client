@@ -2,6 +2,8 @@
 /**
  * Zero-credential Fake Muse CLI (`muse serve` MSP JSON-RPC 2.0) fixture.
  */
+import { existsSync, writeFileSync } from 'node:fs'
+
 const rawArgs = process.argv.slice(2)
 if (rawArgs.includes('--version')) {
   process.stdout.write('1.4.30-fake-muse\n')
@@ -62,6 +64,7 @@ const sessions = new Map()
 let sessSeq = 1
 let turnSeq = 1
 let staleRetrySent = false
+let approvalAttemptCount = 0
 let lineBuf = ''
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (chunk) => {
@@ -115,6 +118,12 @@ async function handleLine(line) {
   }
 
   if (method === 'session/start') {
+    const failOnceFile = process.env.FAKE_MUSE_FAIL_OPEN_FILE
+    if (failOnceFile && !existsSync(failOnceFile)) {
+      writeFileSync(failOnceFile, 'failed')
+      replyError(id, -32000, 'temporary muse session start failure')
+      return
+    }
     const sid = `muse-sess-${sessSeq++}`
     const st = {
       id: sid,
@@ -171,6 +180,12 @@ async function handleLine(line) {
 
   if (method === 'approval/decide') {
     const st = sessions.get(params.sessionId)
+    approvalAttemptCount += 1
+    process.stderr.write(`MUSE_APPROVAL_ATTEMPT:${approvalAttemptCount}\n`)
+    if (process.env.FAKE_MUSE_STALE_APPROVAL_ALWAYS === '1') {
+      replyError(id, -32010, 'approval requirement stale', { currentRequirementId: { sourceIndex: approvalAttemptCount + 1 } })
+      return
+    }
     if (process.env.FAKE_MUSE_STALE_APPROVAL_ONCE === '1' && !staleRetrySent) {
       staleRetrySent = true
       replyError(id, -32010, 'approval requirement stale', { currentRequirementId: { sourceIndex: 2 } })
@@ -200,6 +215,7 @@ async function handleLine(line) {
 
   if (method === 'turn/cancel') {
     reply(id, { ok: true })
+    notify('item/delta', { sessionId: params.sessionId, itemId: `stale-${params.turnId}`, field: 'text', delta: 'STALE_MUSE_DELTA' })
     notify('turn/completed', { sessionId: params.sessionId, turnId: params.turnId, terminal: 'cancelled' })
     return
   }

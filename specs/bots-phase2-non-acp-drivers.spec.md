@@ -57,3 +57,29 @@
 - 推翻条件：任一伪 CLI 集成测试在流式去重、MCP 往返与令牌清理、只读 fail-closed、权限去重/重试或临时目录隔离上失败；或既有 985 条测试、`build:all`、`verify:decision-research`、`prepush:check` 任一红灯。
 - 最小实验：先实现 3 个原生驱动与对应伪 CLI 夹具，运行 `phase2-drivers.test.js` 验证全部真实子进程 + `LoopbackMcp` 链路，再跑客户端选择器断言、全量测试与 `prepush:check`。
 - 原创与许可证声明：新增 `pi.js`、`muse.js`、`zcode.js`、`fixtures/fake-{pi,muse,zcode}.mjs`、`phase2-drivers.test.js`、3 枚品牌 SVG 图标与本规格文档均为本仓原创编写（AGPL-3.0）。
+
+## 回归验证
+
+### 用例 1：每会话引擎在 `open()` 非会话丢失失败时清理子进程
+
+- 输入范围：Muse 与 ZCode 在 `session/start` 或 `session/create` 返回临时 `-32000` 错误（非 `LOCAL_AGENT_SESSION_LOST`）后，同一会话立即发起重试回合。
+- 性质：失败的每会话子进程必须退出且不滞留为孤儿进程，`adapter.js` 清理 `live.ownedEngine` 后重试回合可以正常拉起新进程并完成回复。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/local-agents/phase2-drivers.test.js`
+- 撤回后失败：在修复前运行该用例，Muse 失败子进程未退出，断言报错 `AssertionError: failed Muse open() child must exit (false !== true)`。
+- 恢复后通过：修复 `adapter.js` 失败分支（`!live.handle` 时执行 `closeLiveSession(live)`）以及 `muse.js`、`zcode.js` 的 `open()`/`ensurePeer()`/`listModels()` 异常回收后，重试回合与子进程退出断言全部通过。
+
+### 用例 2：Pi 在 `sandboxPolicy` 或 `rt.readOnly()` 下强制只读
+
+- 输入范围：`bot.permission` 未配置或为默认值，仅由 `sandboxPolicy.resolve()` 返回 `{ mode: 'read-only' }` 或 `rt.readOnly()` 返回 `'plan'` 的 Pi 会话。
+- 性质：Pi 无交互审批通道，必须在这两种只读来源下同样以 `--tools read,grep,find,ls --no-mcp` 启动且不注入回环 MCP 服务。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/local-agents/phase2-drivers.test.js`
+- 撤回后失败：在修复前运行该用例，Pi 未传入只读工具白名单参数，断言报错 `AssertionError: null !== 'read,grep,find,ls'`。
+- 恢复后通过：修复 `adapter.js` 在 `isReadOnlySession?.(sessionId)` 为真时优先取 `'read-only'` 后，两种来源的只读参数与无 MCP 断言全部通过。
+
+### 用例 3：取消后清理滞留等待器与尾部事件不污染下一轮对话
+
+- 输入范围：Pi、Muse 与 ZCode 在取消响应阶段先发出一条尾部文本增量再发出取消终态事件，紧接着在同一会话发起正常对话回合与 `compact()`。
+- 性质：`EventQueue.nextWithSignal` 取消时移除等待器，驱动抑制本地取消期间的尾部增量与 `ABORTED` 终态，取消后立即发起的新回合返回干净回复且 `compact()` 成功。
+- 属性用例：`plugins/plugins/omnimux-bots/src/host/local-agents/phase2-drivers.test.js`
+- 撤回后失败：在修复前运行该用例，Pi、Muse、ZCode 取消后的下一回合均被缓冲的 `ABORTED` 污染，断言报错 `AssertionError: 'error' !== 'stop'`。
+- 恢复后通过：为 `EventQueue` 增加可取消等待与清空能力，并在 `adapter.js` 与 `pi.js`、`muse.js`、`zcode.js` 同步取消确认与旧回合屏蔽后，三家驱动取消后紧跟的回合与压缩断言全部通过。

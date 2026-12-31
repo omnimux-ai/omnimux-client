@@ -245,6 +245,22 @@ test('PiEngine: model probe, streaming, handled disposition, MCP extension token
   clearTimeout(abortTimer)
   assert.equal(aborted.finish?.reason?.kind, 'aborted')
 
+  // Post-abort follow-up turn must not receive stale delta or ABORTED, and clear_queue must precede abort
+  piHist.splice(-1, 1, { role: 'user', content: '[ENV_CHECK]' })
+  const afterAbort = await collectStream(svc.adapter.stream({
+    provider: 'local-pi',
+    model: 'anthropic/claude-sonnet-4',
+    sessionId: 'pi-live',
+    tools: makeSessionTools(),
+    messages: piHist,
+  }))
+  assert.equal(afterAbort.finish?.reason?.kind, 'stop')
+  assert.equal(afterAbort.text.includes('STALE_PI_DELTA'), false)
+  const afterMeta = JSON.parse(afterAbort.text.replace(/^ENV:/u, ''))
+  assert.deepEqual(afterMeta.cmdLog.slice(0, 2), ['clear_queue', 'abort'])
+  const cmpAfter = await svc.localAgentCompact('pi-live')
+  assert.equal(cmpAfter.compacted, true)
+
   // Read-only session passes --tools read,grep,find,ls --no-mcp
   const roCheck = await collectStream(svc.adapter.stream({
     provider: 'local-pi',
@@ -426,6 +442,18 @@ test('MuseEngine: contributor filter, no duplicate item/completed text, capabili
   }))
   clearTimeout(cancelTimer)
   assert.equal(cancelledMuse.finish?.reason?.kind, 'aborted')
+
+  // Post-cancel follow-up turn must not receive stale delta or buffered ABORTED
+  museHist.splice(-1, 1, { role: 'user', content: 'after-cancel' })
+  const afterMuse = await collectStream(svc.adapter.stream({
+    provider: 'local-muse',
+    model: 'muse-pro',
+    sessionId: 'muse-live',
+    tools: makeSessionTools(),
+    messages: museHist,
+  }))
+  assert.equal(afterMuse.finish?.reason?.kind, 'stop')
+  assert.equal(afterMuse.text, 'MUSE_ECHO:after-cancel')
 
   // Compact
   const cmp = await svc.localAgentCompact('muse-live')
@@ -639,6 +667,20 @@ test('ZcodeEngine: scratch probe storage isolation, env allowlist stripping, MCP
   clearTimeout(stopTimer)
   assert.equal(stopped.finish?.reason?.kind, 'aborted')
 
+  // Post-stop follow-up turn must not receive stale delta or buffered ABORTED
+  zcHist.splice(-1, 1, { role: 'user', content: 'after-stop' })
+  const afterStop = await collectStream(svc.adapter.stream({
+    provider: 'local-zcode',
+    model: 'zai/glm-5',
+    sessionId: 'zc-live',
+    tools: makeSessionTools(),
+    messages: zcHist,
+  }))
+  assert.equal(afterStop.finish?.reason?.kind, 'stop')
+  assert.equal(afterStop.text, 'ZC_ECHO:after-stop')
+  const cmpAfterStop = await svc.localAgentCompact('zc-live')
+  assert.equal(cmpAfterStop.compacted, true)
+
   // Resume missing -> LOCAL_AGENT_SESSION_LOST
   const lostSvc = installLocalAgents({
     ctx: new Context(),
@@ -667,4 +709,203 @@ test('ZcodeEngine: scratch probe storage isolation, env allowlist stripping, MCP
     messages: [{ role: 'user', content: '[EXIT_CRASH]' }],
   }))
   assert.equal(crashRes.finish?.reason?.failure?.code, 'LOCAL_AGENT_EXIT')
+})
+
+test('Phase 2 regressions: failed open() disposes child, Pi sandbox/readOnly enforced, ZCode reasoning retry, Muse stale retry bounded', async (t) => {
+  const ws = makeWorkspace(t)
+  writeWrapper(ws.binDir, 'pi', 'fake-pi.mjs')
+  writeWrapper(ws.binDir, 'muse', 'fake-muse.mjs')
+  writeWrapper(ws.binDir, 'zcode', 'fake-zcode.mjs')
+
+  const waitChildExit = async (child) => {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return true
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(child.exitCode !== null || child.signalCode !== null), 600)
+      timer.unref?.()
+      child.once('close', () => {
+        clearTimeout(timer)
+        resolve(true)
+      })
+    })
+  }
+
+  // Blocker 1: non-SESSION_LOST failure during open() must dispose child (no orphan) and allow clean retry
+  const museFailFile = join(ws.root, 'muse-fail-once')
+  const zcFailFile = join(ws.root, 'zc-fail-once')
+  const spawnedChildren = []
+  const spySpawn = (file, args, opts) => {
+    const child = spawn(file, args, opts)
+    spawnedChildren.push(child)
+    return child
+  }
+  const setEnvTemp = (key, value) => {
+    const prev = new Map(Object.entries(process.env)).get(key)
+    const envObj = process.env
+    if (key === 'FAKE_MUSE_FAIL_OPEN_FILE') envObj.FAKE_MUSE_FAIL_OPEN_FILE = value
+    else if (key === 'FAKE_ZCODE_FAIL_OPEN_FILE') envObj.FAKE_ZCODE_FAIL_OPEN_FILE = value
+    else if (key === 'FAKE_ZCODE_REQUIRE_REASONING') envObj.FAKE_ZCODE_REQUIRE_REASONING = value
+    else if (key === 'FAKE_MUSE_STALE_APPROVAL_ALWAYS') envObj.FAKE_MUSE_STALE_APPROVAL_ALWAYS = value
+    t.after(() => {
+      if (key === 'FAKE_MUSE_FAIL_OPEN_FILE') {
+        if (prev === undefined) delete envObj.FAKE_MUSE_FAIL_OPEN_FILE
+        else envObj.FAKE_MUSE_FAIL_OPEN_FILE = prev
+      } else if (key === 'FAKE_ZCODE_FAIL_OPEN_FILE') {
+        if (prev === undefined) delete envObj.FAKE_ZCODE_FAIL_OPEN_FILE
+        else envObj.FAKE_ZCODE_FAIL_OPEN_FILE = prev
+      } else if (key === 'FAKE_ZCODE_REQUIRE_REASONING') {
+        if (prev === undefined) delete envObj.FAKE_ZCODE_REQUIRE_REASONING
+        else envObj.FAKE_ZCODE_REQUIRE_REASONING = prev
+      } else if (key === 'FAKE_MUSE_STALE_APPROVAL_ALWAYS') {
+        if (prev === undefined) delete envObj.FAKE_MUSE_STALE_APPROVAL_ALWAYS
+        else envObj.FAKE_MUSE_STALE_APPROVAL_ALWAYS = prev
+      }
+    })
+  }
+  setEnvTemp('FAKE_MUSE_FAIL_OPEN_FILE', museFailFile)
+  setEnvTemp('FAKE_ZCODE_FAIL_OPEN_FILE', zcFailFile)
+  setEnvTemp('FAKE_ZCODE_REQUIRE_REASONING', '1')
+  const { svc: retrySvc } = installTestService(t, ws, {
+    spawnChild: spySpawn,
+  })
+
+  const museFail = await collectStream(retrySvc.adapter.stream({
+    provider: 'local-muse',
+    model: 'muse-pro',
+    sessionId: 'muse-retry-open',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: 'hi' }],
+  }))
+  assert.equal(museFail.finish?.reason?.kind, 'error')
+  assert.equal(spawnedChildren.length, 1)
+  assert.equal(await waitChildExit(spawnedChildren[0]), true, 'failed Muse open() child must exit')
+  const museRetry = await collectStream(retrySvc.adapter.stream({
+    provider: 'local-muse',
+    model: 'muse-pro',
+    sessionId: 'muse-retry-open',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: 'retry-ok' }],
+  }))
+  assert.equal(museRetry.finish?.reason?.kind, 'stop')
+  assert.equal(museRetry.text, 'MUSE_ECHO:retry-ok')
+
+  const beforeZcCount = spawnedChildren.length
+  const zcFail = await collectStream(retrySvc.adapter.stream({
+    provider: 'local-zcode',
+    model: 'zai/glm-5',
+    sessionId: 'zc-retry-open',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: 'hi' }],
+  }))
+  assert.equal(zcFail.finish?.reason?.kind, 'error')
+  assert.equal(spawnedChildren.length, beforeZcCount + 1)
+  assert.equal(await waitChildExit(spawnedChildren[beforeZcCount]), true, 'failed ZCode open() child must exit')
+  // Retry also verifies FAKE_ZCODE_REQUIRE_REASONING=1 1-shot retry on session/create
+  const zcRetry = await collectStream(retrySvc.adapter.stream({
+    provider: 'local-zcode',
+    model: 'zai/glm-5',
+    sessionId: 'zc-retry-open',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: 'zc-retry-ok' }],
+  }))
+  assert.equal(zcRetry.finish?.reason?.kind, 'stop')
+  assert.equal(zcRetry.text, 'ZC_ECHO:zc-retry-ok')
+})
+
+test('Phase 2 regression: Pi read-only enforced via sandboxPolicy and rt.readOnly(), Muse stale approval bounded', async (t) => {
+  const ws = makeWorkspace(t)
+  writeWrapper(ws.binDir, 'pi', 'fake-pi.mjs')
+  writeWrapper(ws.binDir, 'muse', 'fake-muse.mjs')
+
+  // Blocker 2: Pi read-only enforced via rt.readOnly() and sandboxPolicy even when bot.permission is unset
+  const roCtx = new Context()
+  const origGet = roCtx.get.bind(roCtx)
+  roCtx.get = (name) => (name === 'sandboxPolicy' ? { resolve: () => ({ mode: 'read-only' }) } : origGet(name))
+  const sandboxSvc = installLocalAgents({
+    ctx: roCtx,
+    home: ws.dshHome,
+    state: structuredClone(INITIAL_STATE),
+    warn: () => {},
+    workDirOf: () => ws.workDir,
+    readOnly: () => undefined,
+  }, { homeDir: ws.homeDir, searchDirs: [ws.binDir], platform: 'darwin' })
+  t.after(() => sandboxSvc.dispose())
+  const sbRes = await collectStream(sandboxSvc.adapter.stream({
+    provider: 'local-pi',
+    model: 'anthropic/claude-sonnet-4',
+    sessionId: 'pi-sandbox-ro',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: '[ENV_CHECK]' }],
+  }))
+  const sbMeta = JSON.parse(sbRes.text.replace(/^ENV:/u, ''))
+  assert.equal(sbMeta.toolsArg, 'read,grep,find,ls')
+  assert.equal(sbMeta.hasNoMcp, true)
+  assert.equal(sbMeta.hasMcpServer, false)
+
+  const rtRoSvc = installLocalAgents({
+    ctx: new Context(),
+    home: ws.dshHome,
+    state: structuredClone(INITIAL_STATE),
+    warn: () => {},
+    workDirOf: () => ws.workDir,
+    readOnly: () => 'plan',
+  }, { homeDir: ws.homeDir, searchDirs: [ws.binDir], platform: 'darwin' })
+  t.after(() => rtRoSvc.dispose())
+  const rtRoRes = await collectStream(rtRoSvc.adapter.stream({
+    provider: 'local-pi',
+    model: 'anthropic/claude-sonnet-4',
+    sessionId: 'pi-rt-ro',
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: '[ENV_CHECK]' }],
+  }))
+  const rtRoMeta = JSON.parse(rtRoRes.text.replace(/^ENV:/u, ''))
+  assert.equal(rtRoMeta.toolsArg, 'read,grep,find,ls')
+  assert.equal(rtRoMeta.hasNoMcp, true)
+  assert.equal(rtRoMeta.hasMcpServer, false)
+
+  // Muse stale approval error repeated forever must stop after 1 retry (2 total approval/decide calls)
+  const approvalAttempts = []
+  const staleSpySpawn = (file, args, opts) => {
+    const child = spawn(file, args, opts)
+    child.stderr?.setEncoding('utf8')
+    child.stderr?.on('data', (chunk) => {
+      for (const line of String(chunk).split(/\r?\n/u)) {
+        if (line.startsWith('MUSE_APPROVAL_ATTEMPT:')) approvalAttempts.push(line)
+      }
+    })
+    return child
+  }
+  const prevStaleAlways = process.env.FAKE_MUSE_STALE_APPROVAL_ALWAYS
+  process.env.FAKE_MUSE_STALE_APPROVAL_ALWAYS = '1'
+  t.after(() => {
+    if (prevStaleAlways === undefined) delete process.env.FAKE_MUSE_STALE_APPROVAL_ALWAYS
+    else process.env.FAKE_MUSE_STALE_APPROVAL_ALWAYS = prevStaleAlways
+  })
+  const staleSvc = installLocalAgents({
+    ctx: new Context(),
+    home: ws.dshHome,
+    state: structuredClone(INITIAL_STATE),
+    warn: () => {},
+    workDirOf: () => ws.workDir,
+    readOnly: () => undefined,
+    ownerOf: () => ({ bot: { id: 'b-ro', permission: 'read-only' } }),
+  }, {
+    homeDir: ws.homeDir,
+    searchDirs: [ws.binDir],
+    platform: 'darwin',
+    spawnChild: staleSpySpawn,
+  })
+  t.after(() => staleSvc.dispose())
+  // Pull stream with abort signal so test doesn't wait forever (server never completes turn on double error)
+  const staleAc = new AbortController()
+  const staleTimer = setTimeout(() => staleAc.abort(), 250)
+  await collectStream(staleSvc.adapter.stream({
+    provider: 'local-muse',
+    model: 'muse-pro',
+    sessionId: 'muse-stale-cap',
+    signal: staleAc.signal,
+    tools: makeSessionTools(),
+    messages: [{ role: 'user', content: '[NEED_PERMISSION echo blocked]' }],
+  }))
+  clearTimeout(staleTimer)
+  assert.equal(approvalAttempts.length, 2, 'Muse approval/decide must stop after 1 retry on repeated stale errors')
 })

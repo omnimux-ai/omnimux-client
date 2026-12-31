@@ -222,6 +222,28 @@ function strictAllowDecision(text) {
 function raceNextWithAbort(queue, signal) {
   if (!signal) return queue.next().then(value => ({ aborted: false, value }))
   if (signal.aborted) return Promise.resolve({ aborted: true, value: undefined })
+  if (Array.isArray(queue?.events) && Array.isArray(queue?.waiters)) {
+    if (queue.events.length > 0) return Promise.resolve({ aborted: false, value: queue.events.shift() })
+    return new Promise((resolve) => {
+      let settled = false
+      const waiter = (value) => {
+        if (settled) return
+        settled = true
+        signal.removeEventListener('abort', onAbort)
+        resolve({ aborted: false, value })
+      }
+      const onAbort = () => {
+        if (settled) return
+        settled = true
+        const idx = queue.waiters.indexOf(waiter)
+        if (idx !== -1) queue.waiters.splice(idx, 1)
+        resolve({ aborted: true, value: undefined })
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      queue.waiters.push(waiter)
+    })
+  }
+  if (signal.aborted) return Promise.resolve({ aborted: true, value: undefined })
   return new Promise((resolve, reject) => {
     let settled = false
     const onAbort = () => {
@@ -572,6 +594,7 @@ export function createLocalAgentAdapter(deps = {}) {
         gateLoopbackCalls(live, 'Turn aborted.')
         approvalDecisions.delete(live.dshSessionId)
         try { await live.handle?.cancel?.() } catch (err) { debug('cancel on abort failed', err) }
+        if (Array.isArray(live.handle?.queue?.events)) live.handle.queue.events.length = 0
         settlePendingWaitersFailClosed(live, 'Turn aborted.')
         rollbackIfPreAnswer()
         live.scheduleIdle?.()
@@ -1034,7 +1057,7 @@ export function createLocalAgentAdapter(deps = {}) {
           const prevPending = [...live.pendingContext]
           rollbackSnapshot = { sentCount: prevSentCount, promptHash: prevPromptHash, pendingContext: prevPending }
 
-          const mode = resolveModeForSession?.(sessionId) ?? 'workspace-write'
+          const mode = isReadOnlySession?.(sessionId) ? 'read-only' : (resolveModeForSession?.(sessionId) ?? 'workspace-write')
           const extraEnv = extraEnvForMeta(meta)
           const firstOpen = !live.handle
 
@@ -1245,7 +1268,7 @@ export function createLocalAgentAdapter(deps = {}) {
         }
         live.turnInFlight = false
         const failure = normalizeFailure(err, signInCmd)
-        if (failure.code === 'LOCAL_AGENT_SESSION_LOST') closeLiveSession(live)
+        if (failure.code === 'LOCAL_AGENT_SESSION_LOST' || !live.handle) closeLiveSession(live)
         const kind = failure.code === 'ABORTED' ? 'aborted' : 'error'
         yield { type: 'finish', reason: { kind, failure } }
       }

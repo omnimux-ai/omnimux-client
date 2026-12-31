@@ -2,6 +2,8 @@
 /**
  * Zero-credential Fake ZCode CLI (`zcode app-server --stdio`) fixture.
  */
+import { existsSync, writeFileSync } from 'node:fs'
+
 const rawArgs = process.argv.slice(2)
 if (rawArgs.includes('--version')) {
   process.stdout.write('4.2.1-fake-zcode\n')
@@ -105,6 +107,12 @@ async function handleLine(line) {
   if (!method || id === undefined) return
 
   if (method === 'session/create') {
+    const failOnceFile = process.env.FAKE_ZCODE_FAIL_OPEN_FILE
+    if (failOnceFile && !existsSync(failOnceFile)) {
+      writeFileSync(failOnceFile, 'failed')
+      replyError(id, -32000, 'temporary zcode session create failure')
+      return
+    }
     if (process.env.FAKE_ZCODE_REQUIRE_REASONING === '1' && params.model && !params.thoughtLevel) {
       replyError(id, -32602, 'reasoning level is required for selected model')
       return
@@ -191,6 +199,7 @@ async function handleLine(line) {
     const st = sessions.get(sid)
     if (params.type === 'stop') {
       reply(id, { ok: true })
+      notify('session/event', { sessionId: sid, event: { type: 'model.streaming', payload: { kind: 'text_delta', delta: 'STALE_ZC_DELTA' } } })
       notify('session/event', { sessionId: sid, event: { type: 'turn.completed', payload: { resultType: 'cancelled' } } })
       return
     }

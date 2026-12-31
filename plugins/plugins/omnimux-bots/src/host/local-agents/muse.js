@@ -79,8 +79,8 @@ function approvalModeFor(mode) {
 
 function mapApprovalChoiceKind(choice) {
   const kind = String(choice?.kind ?? choice?.decision ?? choice?.choiceId ?? '').toLowerCase()
-  if (kind.includes('allow_always') || kind.includes('always') || kind.includes('session')) return 'allow_always'
   if (kind.includes('deny') || kind.includes('reject') || kind.includes('decline') || kind.includes('cancel')) return 'reject_once'
+  if (kind.includes('allow_always') || kind.includes('always') || kind.includes('session')) return 'allow_always'
   if (kind.includes('allow') || kind.includes('approve') || kind.includes('accept')) return 'allow_once'
   return 'other'
 }
@@ -154,6 +154,8 @@ export class MuseEngine {
         }
         s.turnId = undefined
         s.turnActive = false
+        s.pendingCancel = false
+        s.settleCancel?.()
         s.queue.push({ type: 'closed' })
       }
       this.sessions.clear()
@@ -174,7 +176,12 @@ export class MuseEngine {
       this.grantedCapabilities = new Set(Array.isArray(res?.grantedCapabilities) ? res.grantedCapabilities : [])
       peer.notify('initialized', {})
     })()
-    await this.initPromise
+    try {
+      await this.initPromise
+    } catch (err) {
+      this.dispose()
+      throw err
+    }
     return peer
   }
 
@@ -191,7 +198,7 @@ export class MuseEngine {
     } catch (err) {
       const freshReqId = err?.data?.currentRequirementId
       const isStale = err?.code === MSP_STALE_APPROVAL_CODE || Boolean(freshReqId)
-      if (isStale && freshReqId !== undefined) {
+      if (isStale && freshReqId !== undefined && freshReqId !== null) {
         await send(freshReqId)
         return
       }
@@ -211,6 +218,7 @@ export class MuseEngine {
         s.turnActive = true
         if (s.cancelWhenStarted) {
           s.cancelWhenStarted = false
+          s.pendingCancel = true
           void this.interruptTurn(s.id, tid)
         }
       }
@@ -218,6 +226,7 @@ export class MuseEngine {
     }
 
     if (method === 'item/delta') {
+      if (s.pendingCancel) return
       const itemId = typeof params.itemId === 'string' ? params.itemId : ''
       const field = typeof params.field === 'string' ? params.field : ''
       const delta = typeof params.delta === 'string' ? params.delta : ''
@@ -236,6 +245,12 @@ export class MuseEngine {
       const item = params.item
       if (!item || typeof item !== 'object') return
       const itemId = typeof item.itemId === 'string' ? item.itemId : ''
+      if (item.kind === 'compaction' && method === 'item/completed') {
+        if (s.compacting) s.sawCompactionEvent = true
+        s.queue.push({ type: 'compaction' })
+        return
+      }
+      if (s.pendingCancel) return
       if (item.kind === 'agentMessage' && method === 'item/completed') {
         if (itemId && s.streamedTextIds.has(itemId)) return
         if (typeof item.text === 'string' && item.text !== '') {
@@ -265,13 +280,11 @@ export class MuseEngine {
         }
         return
       }
-      if (item.kind === 'compaction' && method === 'item/completed') {
-        s.queue.push({ type: 'compaction' })
-      }
       return
     }
 
     if (method === 'session/contextUsage') {
+      if (s.pendingCancel) return
       const usedTokens = typeof params.usedTokens === 'number' ? params.usedTokens : null
       if (usedTokens === null) return
       const windowTokens = typeof params.windowTokens === 'number' && params.windowTokens > 0
@@ -292,9 +305,6 @@ export class MuseEngine {
       const reqRef = params.currentRequirementId
       const srcIdx = typeof reqRef?.sourceIndex === 'number' ? reqRef.sourceIndex : 0
       if (!approvalId) return
-      const dedupeKey = `${approvalId}:${srcIdx}`
-      if (s.openApprovals.has(dedupeKey)) return
-      s.openApprovals.add(dedupeKey)
       const choices = Array.isArray(params.availableChoices) ? params.availableChoices : []
       const options = choices
         .filter(c => c && typeof c.choiceId === 'string')
@@ -303,6 +313,17 @@ export class MuseEngine {
           kind: mapApprovalChoiceKind(c),
           name: typeof c.label === 'string' && c.label ? c.label : c.choiceId,
         }))
+      if (s.pendingCancel) {
+        const denyId = options.find(o => o.kind === 'reject_once')?.optionId
+        if (denyId) {
+          void this.submitApprovalDecision(s.id, approvalId, reqRef, denyId)
+            .catch(err => debug('muse auto-deny on cancel failed', err))
+        }
+        return
+      }
+      const dedupeKey = `${approvalId}:${srcIdx}`
+      if (s.openApprovals.has(dedupeKey)) return
+      s.openApprovals.add(dedupeKey)
       let replied = false
       s.queue.push({
         type: 'permission',
@@ -350,9 +371,20 @@ export class MuseEngine {
     }
 
     if (method === 'turn/completed') {
+      const evTurnId = typeof params.turnId === 'string' ? params.turnId : undefined
+      if (evTurnId && s.cancelledTurnIds.has(evTurnId)) {
+        s.cancelledTurnIds.delete(evTurnId)
+        return
+      }
+      s.streamedTextIds.clear()
+      s.streamedReasoningIds.clear()
+      const wasLocalCancel = s.pendingCancel
       s.turnId = undefined
       s.turnActive = false
       s.pendingCancel = false
+      s.cancelWhenStarted = false
+      s.settleCancel()
+      if (wasLocalCancel) return
       if (params.terminal === 'failed') {
         s.queue.push({ type: 'error', message: params.error?.message ?? params.reason ?? 'Muse turn failed' })
       } else if (params.terminal === 'cancelled') {
@@ -367,18 +399,23 @@ export class MuseEngine {
     if (!this.peer || !turnId) return
     try {
       await this.peer.request('turn/interrupt', { sessionId, turnId }, { timeout: CONTROL_TIMEOUT_MS })
-    } catch {
+    } catch (err) {
+      const unsupported = err?.code === -32601 || /method not found|not supported|unknown method/i.test(String(err?.message ?? ''))
+      if (!unsupported || !this.peer) {
+        debug('muse turn/interrupt failed without fallback', err)
+        return
+      }
       try {
         await this.peer.request('turn/cancel', { sessionId, turnId }, { timeout: CONTROL_TIMEOUT_MS })
-      } catch (err) {
-        debug('muse turn/cancel fallback failed', err)
+      } catch (cancelErr) {
+        debug('muse turn/cancel fallback failed', cancelErr)
       }
     }
   }
 
   async listModels(extraEnv = {}) {
-    const peer = await this.ensurePeer(extraEnv)
     try {
+      const peer = await this.ensurePeer(extraEnv)
       const reply = await peer.request('model/list', {}, { timeout: INIT_TIMEOUT_MS })
       const models = mapMuseModels(reply?.models)
       for (const m of models) {
@@ -401,142 +438,203 @@ export class MuseEngine {
     mcp,
     extraEnv,
   } = {}) {
-    const peer = await this.ensurePeer(extraEnv)
-    const approvalMode = approvalModeFor(mode)
-    const config = {}
-    if (typeof instructions === 'string' && instructions.trim() !== '') {
-      config.developerPrompt = instructions.trim()
-    }
-    if (mcp?.url && mcp?.token && this.grantedCapabilities.has('sessionMcp')) {
-      config.mcpServers = {
-        [MCP_SERVER_NAME]: {
-          transport: 'streamableHttp',
-          url: mcp.url,
-          headers: { Authorization: `Bearer ${mcp.token}` },
-          mode: 'optional',
-        },
+    try {
+      const peer = await this.ensurePeer(extraEnv)
+      const approvalMode = approvalModeFor(mode)
+      const config = {}
+      if (typeof instructions === 'string' && instructions.trim() !== '') {
+        config.developerPrompt = instructions.trim()
       }
-    }
-    const hasConfig = Object.keys(config).length > 0
+      if (mcp?.url && mcp?.token && this.grantedCapabilities.has('sessionMcp')) {
+        config.mcpServers = {
+          [MCP_SERVER_NAME]: {
+            transport: 'streamableHttp',
+            url: mcp.url,
+            headers: { Authorization: `Bearer ${mcp.token}` },
+            mode: 'optional',
+          },
+        }
+      }
+      const hasConfig = Object.keys(config).length > 0
 
-    let reply
-    let resumed = false
-    if (resumeId) {
-      try {
-        reply = await peer.request('session/resume', {
-          sessionId: resumeId,
-          excludeItems: true,
+      let reply
+      let resumed = false
+      if (resumeId) {
+        try {
+          reply = await peer.request('session/resume', {
+            sessionId: resumeId,
+            excludeItems: true,
+            ...(hasConfig ? { config } : {}),
+          }, { timeout: START_TIMEOUT_MS })
+          resumed = true
+        } catch (err) {
+          if (resumeOnly || !isNotFoundError(err)) {
+            if (isNotFoundError(err)) {
+              throw Object.assign(new Error(err?.message || 'Muse session could not resume'), { code: 'LOCAL_AGENT_SESSION_LOST' })
+            }
+            throw err
+          }
+        }
+      }
+      if (!reply) {
+        reply = await peer.request('session/start', {
+          workspaceRoot: cwd,
+          approvalMode,
           ...(hasConfig ? { config } : {}),
         }, { timeout: START_TIMEOUT_MS })
-        resumed = true
-      } catch (err) {
-        if (resumeOnly || !isNotFoundError(err)) {
-          if (isNotFoundError(err)) {
-            throw Object.assign(new Error(err?.message || 'Muse session could not resume'), { code: 'LOCAL_AGENT_SESSION_LOST' })
-          }
-          throw err
-        }
       }
-    }
-    if (!reply) {
-      reply = await peer.request('session/start', {
-        workspaceRoot: cwd,
-        approvalMode,
-        ...(hasConfig ? { config } : {}),
-      }, { timeout: START_TIMEOUT_MS })
-    }
 
-    const sessionId = reply?.session?.sessionId ?? reply?.sessionId
-    if (!sessionId) {
-      throw Object.assign(new Error('Muse returned no session ID'), { code: 'LOCAL_AGENT_ERROR' })
-    }
+      const sessionId = reply?.session?.sessionId ?? reply?.sessionId
+      if (!sessionId) {
+        throw Object.assign(new Error('Muse returned no session ID'), { code: 'LOCAL_AGENT_ERROR' })
+      }
 
-    if (model && model !== 'default') {
-      this.lastModelId = model
-      await peer.request('session/setModel', {
-        sessionId,
-        model: { modelId: model },
-      }, { timeout: CONTROL_TIMEOUT_MS }).catch(err => debug('muse setModel skipped', err))
-    }
-    if (effort) {
-      await peer.request('session/setReasoningEffort', {
-        sessionId,
-        reasoningEffort: effort,
-      }, { timeout: CONTROL_TIMEOUT_MS }).catch(err => debug('muse setReasoningEffort skipped', err))
-    }
-
-    const queue = new EventQueue()
-    const handle = {
-      id: sessionId,
-      cwd,
-      resumed,
-      dead: false,
-      closed: false,
-      turnId: undefined,
-      turnActive: false,
-      pendingCancel: false,
-      cancelWhenStarted: false,
-      streamedTextIds: new Set(),
-      streamedReasoningIds: new Set(),
-      openApprovals: new Set(),
-      queue,
-      send: async (inputParts, { effort: turnEffort, onBeforeSend } = {}) => {
-        if (handle.closed || handle.dead || !this.peer) {
-          throw Object.assign(new Error(`${this.spec.name} session closed`), { code: 'LOCAL_AGENT_EXIT' })
-        }
-        handle.turnActive = true
-        handle.pendingCancel = false
-        onBeforeSend?.()
-        const res = await this.peer.request('turn/start', {
+      if (model && model !== 'default') {
+        this.lastModelId = model
+        await peer.request('session/setModel', {
           sessionId,
-          input: inputParts,
-          ifBusy: 'queue',
-          ...(turnEffort ? { reasoningEffort: turnEffort } : {}),
-        }, { timeout: START_TIMEOUT_MS })
-        const tid = res?.turnId ?? res?.turn?.turnId
-        if (tid) handle.turnId = tid
-        return res
-      },
-      steer: async (inputParts, { effort: turnEffort } = {}) => {
-        if (!this.peer || !handle.turnId) {
-          throw new Error('Muse turn is not active')
-        }
-        return this.peer.request('turn/steer', {
+          model: { modelId: model },
+        }, { timeout: CONTROL_TIMEOUT_MS }).catch(err => debug('muse setModel skipped', err))
+      }
+      if (effort) {
+        await peer.request('session/setReasoningEffort', {
           sessionId,
-          expectedTurnId: handle.turnId,
-          input: inputParts,
-          ...(turnEffort ? { reasoningEffort: turnEffort } : {}),
-        }, { timeout: CONTROL_TIMEOUT_MS })
-      },
-      compact: async () => {
-        if (!this.peer || handle.closed) {
-          throw Object.assign(new Error(`${this.spec.name} session closed`), { code: 'LOCAL_AGENT_EXIT' })
+          reasoningEffort: effort,
+        }, { timeout: CONTROL_TIMEOUT_MS }).catch(err => debug('muse setReasoningEffort skipped', err))
+      }
+
+      const queue = new EventQueue()
+      const cancelResolvers = []
+      const settleCancel = () => {
+        if (cancelResolvers.length === 0) return
+        const list = cancelResolvers.splice(0)
+        for (const fn of list) fn()
+      }
+      const waitCancelSettled = (timeoutMs = 1500) => new Promise((resolveWait) => {
+        let done = false
+        const finish = () => {
+          if (done) return
+          done = true
+          clearTimeout(timer)
+          const idx = cancelResolvers.indexOf(finish)
+          if (idx !== -1) cancelResolvers.splice(idx, 1)
+          resolveWait()
         }
-        await this.peer.request('session/compact', { sessionId }, { timeout: 60_000 })
-        queue.push({ type: 'compaction' })
-        queue.push({ type: 'done' })
-      },
-      cancel: async () => {
-        handle.pendingCancel = true
-        if (!handle.turnId) {
-          handle.cancelWhenStarted = true
-          return
-        }
-        await this.interruptTurn(sessionId, handle.turnId)
-      },
-      close: () => {
-        if (handle.closed) return
-        handle.closed = true
-        handle.dead = true
-        handle.turnId = undefined
-        handle.turnActive = false
-        handle.pendingCancel = false
-        this.sessions.delete(sessionId)
-        this.dispose()
-      },
+        const timer = setTimeout(finish, timeoutMs)
+        timer.unref?.()
+        cancelResolvers.push(finish)
+      })
+      const handle = {
+        id: sessionId,
+        cwd,
+        resumed,
+        dead: false,
+        closed: false,
+        turnId: undefined,
+        turnActive: false,
+        pendingCancel: false,
+        cancelWhenStarted: false,
+        compacting: false,
+        sawCompactionEvent: false,
+        cancelledTurnIds: new Set(),
+        streamedTextIds: new Set(),
+        streamedReasoningIds: new Set(),
+        openApprovals: new Set(),
+        settleCancel,
+        queue,
+        send: async (inputParts, { effort: turnEffort, onBeforeSend } = {}) => {
+          if (handle.closed || handle.dead || !this.peer) {
+            throw Object.assign(new Error(`${this.spec.name} session closed`), { code: 'LOCAL_AGENT_EXIT' })
+          }
+          handle.turnActive = true
+          handle.pendingCancel = false
+          handle.cancelWhenStarted = false
+          onBeforeSend?.()
+          let res
+          try {
+            res = await this.peer.request('turn/start', {
+              sessionId,
+              input: inputParts,
+              ifBusy: 'queue',
+              ...(turnEffort ? { reasoningEffort: turnEffort } : {}),
+            }, { timeout: START_TIMEOUT_MS })
+          } catch (err) {
+            handle.turnActive = false
+            throw err
+          }
+          const tid = res?.turnId ?? res?.turn?.turnId
+          if (tid) handle.turnId = tid
+          return res
+        },
+        steer: async (inputParts, { effort: turnEffort } = {}) => {
+          if (!this.peer || !handle.turnId) {
+            throw new Error('Muse turn is not active')
+          }
+          return this.peer.request('turn/steer', {
+            sessionId,
+            expectedTurnId: handle.turnId,
+            input: inputParts,
+            ...(turnEffort ? { reasoningEffort: turnEffort } : {}),
+          }, { timeout: CONTROL_TIMEOUT_MS })
+        },
+        compact: async () => {
+          if (!this.peer || handle.closed) {
+            throw Object.assign(new Error(`${this.spec.name} session closed`), { code: 'LOCAL_AGENT_EXIT' })
+          }
+          handle.compacting = true
+          handle.sawCompactionEvent = false
+          try {
+            await this.peer.request('session/compact', { sessionId }, { timeout: 60_000 })
+            if (!handle.sawCompactionEvent) queue.push({ type: 'compaction' })
+            queue.push({ type: 'done' })
+          } finally {
+            handle.compacting = false
+            handle.sawCompactionEvent = false
+          }
+        },
+        cancel: async () => {
+          handle.pendingCancel = true
+          if (!handle.turnId) {
+            handle.cancelWhenStarted = true
+            return
+          }
+          const tid = handle.turnId
+          const settled = waitCancelSettled(1500)
+          await this.interruptTurn(sessionId, tid)
+          await settled
+          if (handle.pendingCancel) {
+            if (tid) {
+              handle.cancelledTurnIds.add(tid)
+              if (handle.cancelledTurnIds.size > 32) {
+                const oldest = handle.cancelledTurnIds.values().next().value
+                handle.cancelledTurnIds.delete(oldest)
+              }
+            }
+            handle.pendingCancel = false
+            handle.turnActive = false
+            handle.turnId = undefined
+            settleCancel()
+          }
+        },
+        close: () => {
+          if (handle.closed) return
+          handle.closed = true
+          handle.dead = true
+          handle.turnId = undefined
+          handle.turnActive = false
+          handle.pendingCancel = false
+          handle.cancelWhenStarted = false
+          settleCancel()
+          this.sessions.delete(sessionId)
+          this.dispose()
+        },
+      }
+      this.sessions.set(sessionId, handle)
+      return handle
+    } catch (err) {
+      this.dispose()
+      throw err
     }
-    this.sessions.set(sessionId, handle)
-    return handle
   }
 
   hasPendingCancel(handle) {
@@ -549,7 +647,12 @@ export class MuseEngine {
       s.closed = true
       s.turnId = undefined
       s.turnActive = false
+      s.pendingCancel = false
+      s.cancelWhenStarted = false
+      s.settleCancel?.()
     }
+    this.initPromise = undefined
+    this.grantedCapabilities = new Set()
     if (this.child) {
       terminateChild(this.child)
       this.child = undefined

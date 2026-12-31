@@ -37,7 +37,12 @@ function debug(msg, err) {
 }
 
 function buildZcodeEnv(specEnv = {}, extraEnv = {}, isProbe = false) {
-  const overlay = { ...(specEnv ?? {}) }
+  const overlay = {}
+  for (const [key, value] of Object.entries(specEnv ?? {})) {
+    const upper = key.toUpperCase()
+    if (upper.startsWith('ZCODE_') && !ZCODE_SAFE_ENV_KEYS.has(upper)) continue
+    overlay[key] = value
+  }
   for (const key of new Set([...Object.keys(process.env), ...Object.keys(extraEnv ?? {})])) {
     const upper = key.toUpperCase()
     if (upper.startsWith('ZCODE_') && !ZCODE_SAFE_ENV_KEYS.has(upper)) {
@@ -126,8 +131,8 @@ function parseZcodeModels(settings) {
 
 function mapPermissionOptionKind(opt) {
   const hint = String(opt?.kind ?? opt?.response?.decision ?? opt?.id ?? '').toLowerCase()
-  if (hint.includes('allow_always') || hint.includes('always') || hint.includes('session') || hint.includes('project')) return 'allow_always'
   if (hint.includes('deny') || hint.includes('reject') || hint.includes('decline')) return 'reject_once'
+  if (hint.includes('allow_always') || hint.includes('always') || hint.includes('session') || hint.includes('project')) return 'allow_always'
   if (hint.includes('allow') || hint.includes('accept')) return 'allow_once'
   return 'other'
 }
@@ -234,8 +239,11 @@ export class ZcodeEngine {
 
     const sid = typeof params.sessionId === 'string' ? params.sessionId : undefined
     const s = sid ? this.sessions.get(sid) : (this.sessions.size === 1 ? [...this.sessions.values()][0] : undefined)
-    if (!s || s.mode === 'read-only') {
-      return { decision: 'deny', reason: s?.mode === 'read-only' ? 'Read-only session' : 'Session unavailable' }
+    if (!s || s.mode === 'read-only' || s.pendingCancel) {
+      const reason = s?.mode === 'read-only'
+        ? 'Read-only session'
+        : (s?.pendingCancel ? 'Turn cancelled' : 'Session unavailable')
+      return { decision: 'deny', reason }
     }
 
     const requestId = typeof params.requestId === 'string' && params.requestId.trim() !== ''
@@ -302,6 +310,7 @@ export class ZcodeEngine {
     if (!s) return
 
     if (method === 'session/stateUpdated' || method === 'state.updated') {
+      if (s.pendingCancel) return
       const snap = params.snapshot ?? params.patch ?? params
       const ctxUsage = snap?.runtime?.contextUsage
       const size = Number(ctxUsage?.size)
@@ -323,6 +332,7 @@ export class ZcodeEngine {
       return
     }
     if (type === 'model.streaming') {
+      if (s.pendingCancel) return
       const kind = payload.kind
       if (kind === 'text_delta' && typeof payload.delta === 'string' && payload.delta !== '') {
         s.queue.push({ type: 'text', text: payload.delta })
@@ -344,6 +354,7 @@ export class ZcodeEngine {
       return
     }
     if (type === 'message.upserted' && payload.compactBoundary) {
+      if (s.compacting) s.sawCompactionEvent = true
       s.queue.push({ type: 'compaction' })
       return
     }
@@ -353,6 +364,7 @@ export class ZcodeEngine {
       return
     }
     if (type === 'session.updated') {
+      if (s.pendingCancel) return
       const windowSize = Number(payload.contextWindow)
       const usage = payload.usage && typeof payload.usage === 'object' ? payload.usage : null
       if (Number.isFinite(windowSize) && windowSize > 0 && usage) {
@@ -379,9 +391,17 @@ export class ZcodeEngine {
       return
     }
     if (type === 'turn.completed') {
+      const evTurnId = payload.turnId ?? event.turnId
+      if (evTurnId && s.cancelledTurnIds.has(evTurnId)) {
+        s.cancelledTurnIds.delete(evTurnId)
+        return
+      }
+      const wasLocalCancel = s.pendingCancel
       s.turnId = undefined
       s.turnActive = false
       s.pendingCancel = false
+      s.settleCancel()
+      if (wasLocalCancel) return
       if (payload.resultType === 'cancelled') {
         s.queue.push({ type: 'error', code: 'ABORTED', message: 'Turn cancelled.' })
       } else {
@@ -390,9 +410,17 @@ export class ZcodeEngine {
       return
     }
     if (type === 'turn.failed') {
+      const evTurnId = payload.turnId ?? event.turnId
+      if (evTurnId && s.cancelledTurnIds.has(evTurnId)) {
+        s.cancelledTurnIds.delete(evTurnId)
+        return
+      }
+      const wasLocalCancel = s.pendingCancel
       s.turnId = undefined
       s.turnActive = false
       s.pendingCancel = false
+      s.settleCancel()
+      if (wasLocalCancel) return
       const msg = payload.error?.message ?? payload.message ?? payload.reason ?? 'ZCode turn failed'
       s.queue.push({ type: 'error', message: String(msg) })
     }
@@ -400,9 +428,9 @@ export class ZcodeEngine {
 
   async listModels(extraEnv = {}, cwd) {
     const scratchDir = mkdtempSync(join(tmpdir(), 'omb-zcode-probe-'))
-    chmodSync(scratchDir, 0o700)
     const probeCwd = cwd || scratchDir
     try {
+      chmodSync(scratchDir, 0o700)
       const peer = await this.ensurePeer({
         ...(extraEnv ?? {}),
         ZCODE_STORAGE_DIR: scratchDir,
@@ -430,159 +458,218 @@ export class ZcodeEngine {
     mcp,
     extraEnv,
   } = {}) {
-    const peer = await this.ensurePeer(extraEnv)
-    const isReadOnly = mode === 'read-only'
-    const zcodeMode = zcodeModeFor(mode)
-    const workspace = { workspaceKey: `local:${cwd}`, workspacePath: cwd }
-    const modelRef = model && model !== 'default' ? parseZcodeModelRef(model) : null
-    const mcpServers = mcp?.url && mcp?.token
-      ? [{
-          type: 'http',
-          name: MCP_SERVER_NAME,
-          url: mcp.url,
-          headers: [{ name: 'Authorization', value: `Bearer ${mcp.token}` }],
-          alwaysLoad: true,
-        }]
-      : undefined
+    try {
+      const peer = await this.ensurePeer(extraEnv)
+      const isReadOnly = mode === 'read-only'
+      const zcodeMode = zcodeModeFor(mode)
+      const workspace = { workspaceKey: `local:${cwd}`, workspacePath: cwd }
+      const modelRef = model && model !== 'default' ? parseZcodeModelRef(model) : null
+      const mcpServers = mcp?.url && mcp?.token
+        ? [{
+            type: 'http',
+            name: MCP_SERVER_NAME,
+            url: mcp.url,
+            headers: [{ name: 'Authorization', value: `Bearer ${mcp.token}` }],
+            alwaysLoad: true,
+          }]
+        : undefined
 
-    let snapshot
-    let resumed = false
-    if (resumeId) {
-      try {
-        snapshot = await peer.request('session/resume', {
-          sessionId: resumeId,
+      let snapshot
+      let resumed = false
+      if (resumeId) {
+        try {
+          snapshot = await peer.request('session/resume', {
+            sessionId: resumeId,
+            workspace,
+            ...(effort ? { thoughtLevel: effort } : {}),
+            ...(mcpServers ? { mcpServers } : {}),
+          }, { timeout: START_TIMEOUT_MS })
+          resumed = true
+        } catch (err) {
+          if (resumeOnly || !isNotFoundError(err)) {
+            if (isNotFoundError(err)) {
+              throw Object.assign(new Error(err?.message || 'ZCode session could not resume'), { code: 'LOCAL_AGENT_SESSION_LOST' })
+            }
+            throw err
+          }
+        }
+      }
+      if (!snapshot) {
+        const basePayload = {
           workspace,
+          persistence: 'deferred',
           ...(effort ? { thoughtLevel: effort } : {}),
           ...(mcpServers ? { mcpServers } : {}),
-        }, { timeout: START_TIMEOUT_MS })
-        resumed = true
-      } catch (err) {
-        if (resumeOnly || !isNotFoundError(err)) {
-          if (isNotFoundError(err)) {
-            throw Object.assign(new Error(err?.message || 'ZCode session could not resume'), { code: 'LOCAL_AGENT_SESSION_LOST' })
+        }
+        try {
+          snapshot = await peer.request('session/create', {
+            ...basePayload,
+            ...(modelRef ? { model: modelRef } : {}),
+          }, { timeout: START_TIMEOUT_MS })
+        } catch (err) {
+          if (modelRef && !effort && /reasoning level is required/i.test(String(err?.message ?? ''))) {
+            snapshot = await peer.request('session/create', basePayload, { timeout: START_TIMEOUT_MS })
+          } else {
+            throw err
           }
-          throw err
         }
       }
-    }
-    if (!snapshot) {
-      const basePayload = {
-        workspace,
-        persistence: 'deferred',
-        ...(effort ? { thoughtLevel: effort } : {}),
-        ...(mcpServers ? { mcpServers } : {}),
+
+      const sessionId = snapshot?.session?.id ?? snapshot?.session?.sessionId ?? snapshot?.sessionId
+      if (!sessionId) {
+        throw Object.assign(new Error('ZCode returned no session ID'), { code: 'LOCAL_AGENT_ERROR' })
       }
+
       try {
-        snapshot = await peer.request('session/create', {
-          ...basePayload,
-          ...(modelRef ? { model: modelRef } : {}),
-        }, { timeout: START_TIMEOUT_MS })
+        await peer.request('session/setMode', { sessionId, mode: zcodeMode }, { timeout: CONTROL_TIMEOUT_MS })
       } catch (err) {
-        if (modelRef && !effort && /reasoning level is required/i.test(String(err?.message ?? ''))) {
-          snapshot = await peer.request('session/create', basePayload, { timeout: START_TIMEOUT_MS })
-        } else {
-          throw err
-        }
+        if (err?.code !== -32601) debug('zcode session/setMode skipped', err)
       }
-    }
 
-    const sessionId = snapshot?.session?.id ?? snapshot?.session?.sessionId ?? snapshot?.sessionId
-    if (!sessionId) {
-      throw Object.assign(new Error('ZCode returned no session ID'), { code: 'LOCAL_AGENT_ERROR' })
-    }
-
-    try {
-      await peer.request('session/setMode', { sessionId, mode: zcodeMode }, { timeout: CONTROL_TIMEOUT_MS })
+      const queue = new EventQueue()
+      const cancelResolvers = []
+      const settleCancel = () => {
+        if (cancelResolvers.length === 0) return
+        const list = cancelResolvers.splice(0)
+        for (const fn of list) fn()
+      }
+      const waitCancelSettled = (timeoutMs = 1500) => new Promise((resolveWait) => {
+        let done = false
+        const finish = () => {
+          if (done) return
+          done = true
+          clearTimeout(timer)
+          const idx = cancelResolvers.indexOf(finish)
+          if (idx !== -1) cancelResolvers.splice(idx, 1)
+          resolveWait()
+        }
+        const timer = setTimeout(finish, timeoutMs)
+        timer.unref?.()
+        cancelResolvers.push(finish)
+      })
+      const handle = {
+        id: sessionId,
+        cwd,
+        mode,
+        resumed,
+        dead: false,
+        closed: false,
+        turnId: undefined,
+        turnActive: false,
+        pendingCancel: false,
+        compacting: false,
+        sawCompactionEvent: false,
+        cancelledTurnIds: new Set(),
+        settleCancel,
+        queue,
+        send: async (text, images = [], { model: turnModel, effort: turnEffort, onBeforeSend } = {}) => {
+          if (handle.closed || handle.dead || !this.peer) {
+            throw Object.assign(new Error(`${this.spec.name} session closed`), { code: 'LOCAL_AGENT_EXIT' })
+          }
+          const effectiveRef = turnModel && turnModel !== 'default' ? parseZcodeModelRef(turnModel) : modelRef
+          const effectiveEffort = turnEffort || effort
+          const attachments = Array.isArray(images)
+            ? images.map(img => ({
+                type: 'image',
+                mimeType: img.mimeType || 'image/png',
+                data: img.data,
+              }))
+            : []
+          handle.turnActive = true
+          handle.pendingCancel = false
+          onBeforeSend?.()
+          try {
+            return await this.peer.request('v4/command', {
+              workspace,
+              commandId: randomUUID(),
+              clientId: 'omnimux-bots',
+              sessionId,
+              type: 'sendText',
+              issuedAt: Date.now(),
+              payload: {
+                text: String(text ?? ''),
+                ...(attachments.length > 0 ? { attachments } : {}),
+                mode: zcodeMode,
+                planEnabled: isReadOnly,
+                ...(effectiveRef ? { model: effectiveRef } : {}),
+                ...(effectiveEffort ? { thoughtLevel: effectiveEffort } : {}),
+              },
+            }, { timeout: START_TIMEOUT_MS })
+          } catch (err) {
+            handle.turnActive = false
+            throw err
+          }
+        },
+        compact: async () => {
+          if (!this.peer || handle.closed) {
+            throw Object.assign(new Error(`${this.spec.name} session closed`), { code: 'LOCAL_AGENT_EXIT' })
+          }
+          handle.compacting = true
+          handle.sawCompactionEvent = false
+          try {
+            await this.peer.request('session/compact', { sessionId }, { timeout: 60_000 })
+            if (!handle.sawCompactionEvent) queue.push({ type: 'compaction' })
+            queue.push({ type: 'done' })
+          } finally {
+            handle.compacting = false
+            handle.sawCompactionEvent = false
+          }
+        },
+        cancel: async () => {
+          handle.pendingCancel = true
+          this.settleAllPermissionsDeny('Turn cancelled')
+          if (!this.peer) return
+          const tid = handle.turnId
+          const settled = handle.turnActive ? waitCancelSettled(1500) : undefined
+          await Promise.allSettled([
+            this.peer.request('session/stop', { sessionId }, { timeout: 10_000 }),
+            this.peer.request('v4/command', {
+              workspace,
+              commandId: randomUUID(),
+              clientId: 'omnimux-bots',
+              sessionId,
+              type: 'stop',
+              issuedAt: Date.now(),
+              payload: {},
+            }, { timeout: 10_000 }),
+          ])
+          if (settled) await settled
+          if (handle.pendingCancel) {
+            if (tid) {
+              handle.cancelledTurnIds.add(tid)
+              if (handle.cancelledTurnIds.size > 32) {
+                const oldest = handle.cancelledTurnIds.values().next().value
+                handle.cancelledTurnIds.delete(oldest)
+              }
+            }
+            handle.pendingCancel = false
+            handle.turnActive = false
+            handle.turnId = undefined
+            settleCancel()
+          }
+        },
+        close: () => {
+          if (handle.closed) return
+          handle.closed = true
+          handle.dead = true
+          handle.turnId = undefined
+          handle.turnActive = false
+          handle.pendingCancel = false
+          settleCancel()
+          this.settleAllPermissionsDeny('Session closed')
+          if (this.peer) {
+            void this.peer.request('session/close', { sessionId }, { timeout: 2_000 }).catch(err => debug('zcode session/close skipped', err))
+          }
+          this.sessions.delete(sessionId)
+          this.dispose()
+        },
+      }
+      this.sessions.set(sessionId, handle)
+      return handle
     } catch (err) {
-      if (err?.code !== -32601) debug('zcode session/setMode skipped', err)
+      this.dispose()
+      throw err
     }
-
-    const queue = new EventQueue()
-    const handle = {
-      id: sessionId,
-      cwd,
-      mode,
-      resumed,
-      dead: false,
-      closed: false,
-      turnId: undefined,
-      turnActive: false,
-      pendingCancel: false,
-      queue,
-      send: async (text, images = [], { model: turnModel, effort: turnEffort, onBeforeSend } = {}) => {
-        if (handle.closed || handle.dead || !this.peer) {
-          throw Object.assign(new Error(`${this.spec.name} session closed`), { code: 'LOCAL_AGENT_EXIT' })
-        }
-        const effectiveRef = turnModel && turnModel !== 'default' ? parseZcodeModelRef(turnModel) : modelRef
-        const effectiveEffort = turnEffort || effort
-        const attachments = Array.isArray(images)
-          ? images.map(img => ({
-              type: 'image',
-              mimeType: img.mimeType || 'image/png',
-              data: img.data,
-            }))
-          : []
-        handle.turnActive = true
-        handle.pendingCancel = false
-        onBeforeSend?.()
-        return this.peer.request('v4/command', {
-          workspace,
-          commandId: randomUUID(),
-          clientId: 'omnimux-bots',
-          sessionId,
-          type: 'sendText',
-          issuedAt: Date.now(),
-          payload: {
-            text: String(text ?? ''),
-            ...(attachments.length > 0 ? { attachments } : {}),
-            mode: zcodeMode,
-            planEnabled: isReadOnly,
-            ...(effectiveRef ? { model: effectiveRef } : {}),
-            ...(effectiveEffort ? { thoughtLevel: effectiveEffort } : {}),
-          },
-        }, { timeout: START_TIMEOUT_MS })
-      },
-      compact: async () => {
-        if (!this.peer || handle.closed) {
-          throw Object.assign(new Error(`${this.spec.name} session closed`), { code: 'LOCAL_AGENT_EXIT' })
-        }
-        await this.peer.request('session/compact', { sessionId }, { timeout: 60_000 })
-        queue.push({ type: 'compaction' })
-        queue.push({ type: 'done' })
-      },
-      cancel: async () => {
-        handle.pendingCancel = true
-        if (!this.peer) return
-        await Promise.allSettled([
-          this.peer.request('session/stop', { sessionId }, { timeout: 10_000 }),
-          this.peer.request('v4/command', {
-            workspace,
-            commandId: randomUUID(),
-            clientId: 'omnimux-bots',
-            sessionId,
-            type: 'stop',
-            issuedAt: Date.now(),
-            payload: {},
-          }, { timeout: 10_000 }),
-        ])
-      },
-      close: () => {
-        if (handle.closed) return
-        handle.closed = true
-        handle.dead = true
-        handle.turnId = undefined
-        handle.turnActive = false
-        handle.pendingCancel = false
-        this.settleAllPermissionsDeny('Session closed')
-        if (this.peer) {
-          void this.peer.request('session/close', { sessionId }, { timeout: 2_000 }).catch(err => debug('zcode session/close skipped', err))
-        }
-        this.sessions.delete(sessionId)
-        this.dispose()
-      },
-    }
-    this.sessions.set(sessionId, handle)
-    return handle
   }
 
   hasPendingCancel(handle) {
@@ -596,6 +683,8 @@ export class ZcodeEngine {
       s.closed = true
       s.turnId = undefined
       s.turnActive = false
+      s.pendingCancel = false
+      s.settleCancel?.()
     }
     if (this.child) {
       terminateChild(this.child)

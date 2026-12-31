@@ -104,6 +104,7 @@ process.stdin.on('data', (chunk) => {
 process.stdin.on('end', () => process.exit(0))
 
 let aborting = false
+const cmdLog = []
 
 async function handleLine(line) {
   let msg
@@ -163,13 +164,16 @@ async function handleLine(line) {
   }
 
   if (cmd === 'clear_queue') {
+    cmdLog.push('clear_queue')
     emit({ id, type: 'response', command: cmd, success: true, data: { steering: [], followUp: [] } })
     return
   }
 
   if (cmd === 'abort') {
+    cmdLog.push('abort')
     aborting = true
     emit({ id, type: 'response', command: cmd, success: true })
+    emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'STALE_PI_DELTA' } })
     emit({ type: 'agent_settled', aborted: true })
     return
   }
@@ -215,6 +219,7 @@ async function handleLine(line) {
         model: activeModel,
         effort: activeEffort,
         sysHasMarker: sysText.includes('PI_SYS_MARKER'),
+        cmdLog: [...cmdLog],
       })
       emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: `ENV:${payload}` } })
       emit({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: `ENV:${payload}` }], usage: { input: 20, output: 10 } } })

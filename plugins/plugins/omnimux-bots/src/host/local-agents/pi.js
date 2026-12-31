@@ -240,40 +240,70 @@ export class PiEngine {
       return tempDir
     }
 
-    if (typeof system === 'string' && system.trim() !== '') {
-      const promptPath = join(ensureTempDir(), 'system-prompt.txt')
-      writeFileSync(promptPath, system, { flag: 'wx', mode: 0o600 })
-      args.push('--append-system-prompt', promptPath)
-    }
-
+    let child
     const envOverlay = { ...(this.spec.env ?? {}), ...(extraEnv ?? {}) }
-    if (mcp?.url && mcp?.token && !isReadOnly) {
-      const extPath = join(ensureTempDir(), 'omb-pi-mcp.mjs')
-      writeFileSync(extPath, buildPiMcpExtensionSource(), { flag: 'wx', mode: 0o600 })
-      args.push('--extension', extPath)
-      envOverlay[PI_MCP_ENV] = JSON.stringify({
-        [MCP_SERVER_NAME]: {
-          url: mcp.url,
-          headers: { Authorization: `Bearer ${mcp.token}` },
-        },
-      })
-    }
+    try {
+      if (typeof system === 'string' && system.trim() !== '') {
+        const promptPath = join(ensureTempDir(), 'system-prompt.txt')
+        writeFileSync(promptPath, system, { flag: 'wx', mode: 0o600 })
+        args.push('--append-system-prompt', promptPath)
+      }
 
-    const env = this.isProbe ? probeEnv(envOverlay) : cleanEnv(envOverlay)
-    const launch = launchOf(this.executable, args)
-    const child = this.spawnChild(launch.file, launch.args, {
-      cwd,
-      env,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-      ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
-    })
+      if (mcp?.url && mcp?.token && !isReadOnly) {
+        const extPath = join(ensureTempDir(), 'omb-pi-mcp.mjs')
+        writeFileSync(extPath, buildPiMcpExtensionSource(), { flag: 'wx', mode: 0o600 })
+        args.push('--extension', extPath)
+        envOverlay[PI_MCP_ENV] = JSON.stringify({
+          [MCP_SERVER_NAME]: {
+            url: mcp.url,
+            headers: { Authorization: `Bearer ${mcp.token}` },
+          },
+        })
+      } else {
+        envOverlay[PI_MCP_ENV] = undefined
+      }
+
+      const env = this.isProbe ? probeEnv(envOverlay) : cleanEnv(envOverlay)
+      const launch = launchOf(this.executable, args)
+      child = this.spawnChild(launch.file, launch.args, {
+        cwd,
+        env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+        ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+      })
+    } catch (err) {
+      cleanupTempDir()
+      throw err
+    }
 
     const onProcessExit = () => cleanupTempDir()
     process.once('exit', onProcessExit)
 
     let reqSeq = 1
     const pending = new Map()
+    const cancelResolvers = []
+    let compacting = false
+    let sawCompactionEvent = false
+    const settleCancel = () => {
+      if (cancelResolvers.length === 0) return
+      const list = cancelResolvers.splice(0)
+      for (const fn of list) fn()
+    }
+    const waitCancelSettled = (timeoutMs = 1500) => new Promise((resolveWait) => {
+      let done = false
+      const finish = () => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        const idx = cancelResolvers.indexOf(finish)
+        if (idx !== -1) cancelResolvers.splice(idx, 1)
+        resolveWait()
+      }
+      const timer = setTimeout(finish, timeoutMs)
+      timer.unref?.()
+      cancelResolvers.push(finish)
+    })
     const rejectPending = (err) => {
       for (const entry of pending.values()) {
         clearTimeout(entry.timer)
@@ -323,8 +353,8 @@ export class PiEngine {
         }
         if (turnEffort && turnEffort !== handle.currentEffort) {
           try {
-            await handle.sendCommand({ type: 'set_thinking_level', level: turnEffort }, { timeoutMs: CONTROL_TIMEOUT_MS })
-            handle.currentEffort = turnEffort
+            const effResp = await handle.sendCommand({ type: 'set_thinking_level', level: turnEffort }, { timeoutMs: CONTROL_TIMEOUT_MS })
+            if (effResp?.success !== false) handle.currentEffort = turnEffort
           } catch (err) {
             debug('pi set_thinking_level skipped on turn', err)
           }
@@ -347,7 +377,13 @@ export class PiEngine {
               }
             : {}),
         }
-        const resp = await handle.sendCommand(payload, { timeoutMs: INIT_TIMEOUT_MS })
+        let resp
+        try {
+          resp = await handle.sendCommand(payload, { timeoutMs: INIT_TIMEOUT_MS })
+        } catch (err) {
+          handle.turnActive = false
+          throw err
+        }
         if (resp?.success === false) {
           handle.turnActive = false
           queue.push({ type: 'error', message: resp.error || 'Pi prompt rejected' })
@@ -373,25 +409,40 @@ export class PiEngine {
           : {}),
       }),
       compact: async () => {
-        const resp = await handle.sendCommand({ type: 'compact' }, { timeoutMs: 60_000 })
-        if (resp?.success === false) {
-          queue.push({ type: 'error', message: resp.error || 'Pi compaction failed' })
+        compacting = true
+        sawCompactionEvent = false
+        try {
+          const resp = await handle.sendCommand({ type: 'compact' }, { timeoutMs: 60_000 })
+          if (resp?.success === false) {
+            queue.push({ type: 'error', message: resp.error || 'Pi compaction failed' })
+            return resp
+          }
+          if (!sawCompactionEvent) queue.push({ type: 'compaction' })
+          queue.push({ type: 'done' })
           return resp
+        } finally {
+          compacting = false
+          sawCompactionEvent = false
         }
-        queue.push({ type: 'compaction' })
-        queue.push({ type: 'done' })
-        return resp
       },
       cancel: async () => {
         handle.pendingCancel = true
+        const settled = handle.turnActive ? waitCancelSettled(1500) : undefined
         await handle.sendCommand({ type: 'clear_queue' }, { timeoutMs: 5_000 }).catch(err => debug('pi clear_queue skipped', err))
         await handle.sendCommand({ type: 'abort' }, { timeoutMs: 10_000 }).catch(err => debug('pi abort skipped', err))
+        if (settled) await settled
+        if (handle.pendingCancel) {
+          handle.pendingCancel = false
+          handle.turnActive = false
+          settleCancel()
+        }
       },
       close: () => {
         if (handle.closed) return
         handle.closed = true
         handle.turnActive = false
         handle.pendingCancel = false
+        settleCancel()
         process.removeListener('exit', onProcessExit)
         cleanupTempDir()
         rejectPending(Object.assign(new Error(`${this.spec.name} session closed`), { code: 'LOCAL_AGENT_EXIT' }))
@@ -409,7 +460,7 @@ export class PiEngine {
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', (chunk) => {
       handle.stderr = (handle.stderr + chunk).slice(-8192)
-      if (/session.*not found|no such file|ENOENT/i.test(handle.stderr) && resumeId) {
+      if (/session.*not found|no such file|ENOENT/i.test(handle.stderr) && !handle.id && resumeId) {
         handle.resumeMissing = true
       }
     })
@@ -431,11 +482,13 @@ export class PiEngine {
       }
 
       if (msg.type === 'message_start' && msg.message?.role === 'assistant') {
+        if (handle.pendingCancel) return
         streamedAssistantText = false
         return
       }
 
       if (msg.type === 'message_update') {
+        if (handle.pendingCancel) return
         const inner = msg.assistantMessageEvent
         if (inner?.type === 'text_delta' && typeof inner.delta === 'string' && inner.delta !== '') {
           streamedAssistantText = true
@@ -447,6 +500,7 @@ export class PiEngine {
       }
 
       if (msg.type === 'message_end' && msg.message?.role === 'assistant') {
+        if (handle.pendingCancel) return
         const usage = mapPiUsage(msg.message.usage)
         if (usage) queue.push({ type: 'usage', usage })
         if (!streamedAssistantText) {
@@ -462,6 +516,7 @@ export class PiEngine {
       }
 
       if (msg.type === 'tool_execution_start') {
+        if (handle.pendingCancel) return
         const toolName = String(msg.toolName ?? 'tool')
         if (isMetaToolCall(toolName)) {
           queue.push({ type: 'status', text: `Discovering tool ${toolName}` })
@@ -472,15 +527,21 @@ export class PiEngine {
       }
 
       if (msg.type === 'compaction_end' && !msg.aborted && !msg.errorMessage) {
+        if (compacting) sawCompactionEvent = true
         queue.push({ type: 'compaction' })
         return
       }
 
       if (msg.type === 'agent_settled') {
         handle.turnActive = false
-        const wasCancelled = handle.pendingCancel || msg.aborted === true
+        const wasLocalCancel = handle.pendingCancel
         handle.pendingCancel = false
-        if (wasCancelled) {
+        settleCancel()
+        if (wasLocalCancel) {
+          lastAssistantError = undefined
+          return
+        }
+        if (msg.aborted === true) {
           queue.push({ type: 'error', code: 'ABORTED', message: 'Turn aborted.' })
         } else if (lastAssistantError) {
           const errText = lastAssistantError
@@ -498,6 +559,7 @@ export class PiEngine {
       handle.closed = true
       handle.turnActive = false
       handle.pendingCancel = false
+      settleCancel()
       process.removeListener('exit', onProcessExit)
       cleanupTempDir()
       this.sessions.delete(handle)
