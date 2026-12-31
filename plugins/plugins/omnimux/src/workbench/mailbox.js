@@ -106,7 +106,10 @@ export function createWorkbenchMailbox(options = {}) {
 
   function hasOpenPanel(sessionId) {
     // The shared viewport may be the last heartbeat from a hidden sibling.
-    return hubEvents?.getWindows?.(sessionId).some(window => window.getViewport()?.surface?.panelOpen === true) ?? false
+    return hubEvents?.getWindows?.(sessionId).some((window) => {
+      const viewport = window.getViewport()
+      return viewport?.surface?.panelOpen === true || viewport?.reason === 'no-workbench'
+    }) ?? false
   }
 
   // A turn refresh consumes the Clip snapshot. Ask only for a visible review receipt,
@@ -156,21 +159,28 @@ export function createWorkbenchMailbox(options = {}) {
       return { ok: false, error: 'unknown-request-id' }
     }
     if (pending.visibleSession) return confirmVisibleReview(pending, ackBody, sender, verifySession)
-    // Only a rendered review can finish a broadcast early. A second window may still be mounting.
-    if (pending.review) {
+    // Only a rendered review or foreground confirmation can finish a broadcast early.
+    // A second window may still be mounting or visible while a hidden sibling reports background/collapsed.
+    if (pending.review || pending.preferForeground) {
       const { background, ...receipt } = ackBody
       if (background === true || receipt.code === 'queued' || receipt.code === 'no-workbench') {
-        if (!pending.fallback || receipt.applied) pending.fallback = receipt
+        const shouldReplace = !pending.fallback
+          || receipt.applied
+          || (pending.fallback.code === 'window-hidden' && receipt.code === 'panel-collapsed')
+        if (shouldReplace) pending.fallback = receipt
         return { ok: true }
       }
       if (!receipt.ok || !receipt.applied || !['opened', 'already-active'].includes(receipt.code)) {
-        pending.foregroundFailure = receipt
+        if (!pending.foregroundFailure || receipt.code !== 'background-session') {
+          pending.foregroundFailure = receipt
+        }
         return { ok: true }
       }
     }
     clearTimeout(pending.timer)
     pendingRpcs.delete(ackBody.requestId)
-    pending.resolve(ackBody)
+    const { background: _ignoredBackground, ...cleanAck } = ackBody
+    pending.resolve(cleanAck)
     return { ok: true }
   }
 
@@ -179,8 +189,15 @@ export function createWorkbenchMailbox(options = {}) {
       return Promise.resolve({ ok: true, applied: false, code: 'no-client' })
     }
     const requestId = rpcPayload.requestId
+    const { preferForeground: preferForegroundFlag, ...wirePayload } = rpcPayload
+    const multiWindow = (hubEvents?.getAllWindows?.()?.length ?? 0) > 1
+    const isAuto = rpcPayload.auto === true
     return new Promise((resolve) => {
-      const pending = { resolve, review: isSocialAnalyticsView(rpcPayload.tabId, rpcPayload.view) }
+      const pending = {
+        resolve,
+        review: isSocialAnalyticsView(rpcPayload.tabId, rpcPayload.view),
+        preferForeground: !isAuto && Boolean(preferForegroundFlag || multiWindow),
+      }
       pending.timer = setTimeout(() => {
         pendingRpcs.delete(requestId)
         resolve(pending.foregroundFailure ?? pending.fallback ?? {
@@ -195,7 +212,7 @@ export function createWorkbenchMailbox(options = {}) {
       hubEvents.emit({
         type: 'omnimux:workbench:rpc',
         // The event replay window outlives a navigation request. Reconnection must not renew it.
-        payload: pending.review ? { ...rpcPayload, expiresAt: Date.now() + rpcTimeoutMs } : rpcPayload,
+        payload: pending.review ? { ...wirePayload, expiresAt: Date.now() + rpcTimeoutMs } : wirePayload,
       })
     })
   }
@@ -207,7 +224,7 @@ export function createWorkbenchMailbox(options = {}) {
         continue
       }
       clearTimeout(item.timer)
-      if (item.review) item.resolve({ ok: true, applied: false, code: 'rpc-cancelled' })
+      if (item.review || item.preferForeground) item.resolve({ ok: true, applied: false, code: 'rpc-cancelled' })
     }
     pendingRpcs.clear()
   }

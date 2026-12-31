@@ -137,7 +137,6 @@ export function createEventsClient(options = {}) {
       : undefined
     const readSession = () => wb?.getCurrentSessionId?.() || wb?.getUiContext?.()?.sessionId
     const activeSessionId = readSession()
-    const hiddenReview = socialAnalytics && globalThis.document?.visibilityState === 'hidden'
     const isBackgroundSession = Boolean(
       targetSessionId
       && activeSessionId
@@ -145,20 +144,25 @@ export function createEventsClient(options = {}) {
       && targetSessionId !== activeSessionId,
     )
     const reviewSession = targetSessionId ?? activeSessionId
-    const panelCollapsed = () => wb?.getUiContext?.()?.surface?.panelOpen === false
-    const collapsedReview = socialAnalytics && !isBackgroundSession && panelCollapsed()
-    const isReviewForeground = () => !isBackgroundSession && globalThis.document?.visibilityState !== 'hidden'
+    const isHidden = () => globalThis.document?.visibilityState === 'hidden'
+    const panelCollapsed = () => {
+      const uiContext = wb?.getUiContext?.()
+      return uiContext?.surface?.panelOpen === false && uiContext?.reason !== 'no-workbench'
+    }
+    const hiddenTarget = auto !== true && isHidden()
+    const collapsedTarget = auto !== true && !isBackgroundSession && panelCollapsed()
+    const isReviewForeground = () => !isBackgroundSession && !isHidden()
       && readSession() === reviewSession && !panelCollapsed()
     const reviewOptions = socialAnalytics ? {
       timeoutMs: deadline - now,
       shouldContinue: () => !reviewSignal.aborted && Date.now() < deadline
         && (isBackgroundSession
-          ? globalThis.document?.visibilityState !== 'hidden' && readSession() === activeSessionId
+          ? !isHidden() && readSession() === activeSessionId
           : isReviewForeground()),
     } : {}
-    // A mounted session can still be focused by open({ reveal: false }). Hidden windows must not navigate.
-    if (hiddenReview || collapsedReview) {
-      code = hiddenReview ? 'window-hidden' : 'panel-collapsed'
+    // A mounted session can still be focused by open({ reveal: false }). Hidden or collapsed windows must not navigate.
+    if (hiddenTarget || collapsedTarget) {
+      code = hiddenTarget ? 'window-hidden' : 'panel-collapsed'
     } else if (wb && typeof wb.open === 'function') {
       try {
         if (isBackgroundSession) {
@@ -212,7 +216,7 @@ export function createEventsClient(options = {}) {
       }
     }
     if (!fetchImpl || !requestId || generation !== requestGeneration || (socialAnalytics && reviewSignal.aborted)) return
-    const background = socialAnalytics && !isReviewForeground()
+    const background = (socialAnalytics && !isReviewForeground()) || (!socialAnalytics && (hiddenTarget || collapsedTarget))
     if (background && (code === 'opened' || code === 'already-active')) {
       applied = false
       code = 'view-not-confirmed'
@@ -306,7 +310,7 @@ export function createEventsClient(options = {}) {
     let envelope = sourceEnvelope
     if (!envelope?.sessionId || envelope.sessionId === 'default') return null
     if (globalThis.document?.visibilityState === 'hidden') {
-      envelope = { ...envelope, surface: { ...envelope.surface, panelOpen: false }, view: null, selection: [] }
+      envelope = { ...envelope, reason: 'panel-collapsed', surface: { ...envelope.surface, panelOpen: false }, view: null, selection: [] }
     }
     // A refresh may finish ahead of an older heartbeat, including one captured
     // in the same millisecond. Keep their capture order explicit for the Host.
