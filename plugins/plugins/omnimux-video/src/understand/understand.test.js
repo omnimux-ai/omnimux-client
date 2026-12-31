@@ -118,7 +118,7 @@ describe('video_analyze', () => {
     const dir = mkdtempSync(join(tmpdir(), 'omnimux-video-timeout-'))
     try {
       const video = tinyMp4(dir)
-      const timeoutMessage = 'Headless skill "video-analyze" timed out after 300000ms during executing (model: gemini-4-carbon). Try a faster model, shorter clip, or video_forensics/video_survey.'
+      const timeoutMessage = 'Headless skill "video-analyze" timed out after 300000ms during executing (model: gemini-4-carbon). Try a faster model, shorter clip, or video_forensics or video_survey.'
       await assert.rejects(
         () => executeVideoAnalyze({
           video,

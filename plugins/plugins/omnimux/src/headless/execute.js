@@ -30,14 +30,18 @@ export function resolveDefaultTimeoutMs(modality) {
 }
 
 function createTimeoutError({ skillName, modality, stage, timeoutMs, model }) {
-  const modelSuffix = model ? ` (model: ${model})` : ''
+  const showModel = Boolean(model) && (stage === 'executing' || stage === 'repairing-schema')
+  const modelSuffix = showModel ? ` (model: ${model})` : ''
   let hint
-  if (stage === 'preparing-media') {
+  if (stage === 'resolving-skill') {
+    hint = 'Retry or check skill registration.'
+  } else if (stage === 'preparing-media') {
     hint = 'Trim the clip or check FFmpeg speed.'
   } else if (stage === 'repairing-schema') {
     hint = 'Retry or switch to a faster model.'
-  } else if (modality === 'video') {
-    hint = 'Try a faster model, shorter clip, or video_forensics/video_survey.'
+  } else if (modality === 'video' && stage === 'executing') {
+    // Avoid "/" so downstream path redactors (e.g. videoAnalyzeFailure.ts) keep tool names intact.
+    hint = 'Try a faster model, shorter clip, or video_forensics or video_survey.'
   } else {
     hint = 'Retry or switch to a faster model.'
   }
@@ -50,7 +54,7 @@ function createTimeoutError({ skillName, modality, stage, timeoutMs, model }) {
         modality,
         stage,
         timeoutMs,
-        ...(model ? { model } : {}),
+        ...(showModel ? { model } : {}),
       },
     },
   )
@@ -86,27 +90,36 @@ function normalizeMaxRepair(value) {
 function createTimedSignal(parentSignal, timeoutMs) {
   const controller = new AbortController()
   let timedOut = false
-  const onParentAbort = () => {
-    controller.abort(parentSignal.reason)
-  }
-  if (parentSignal) {
-    if (parentSignal.aborted) {
-      controller.abort(parentSignal.reason)
-    } else {
-      parentSignal.addEventListener('abort', onParentAbort, { once: true })
+  let timer = null
+  const clearTimer = () => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
     }
   }
-  const timer = setTimeout(() => {
-    timedOut = true
-    controller.abort(new OmnimuxError('headless-skill-timeout', `Headless skill timed out after ${timeoutMs}ms`))
-  }, timeoutMs)
-  timer.unref?.()
+  const onParentAbort = () => {
+    clearTimer()
+    controller.abort(parentSignal.reason)
+  }
+  if (parentSignal?.aborted) {
+    controller.abort(parentSignal.reason)
+  } else {
+    if (parentSignal) {
+      parentSignal.addEventListener('abort', onParentAbort, { once: true })
+    }
+    timer = setTimeout(() => {
+      timer = null
+      timedOut = true
+      controller.abort(new OmnimuxError('headless-skill-timeout', `Headless skill timed out after ${timeoutMs}ms`))
+    }, timeoutMs)
+    timer.unref?.()
+  }
 
   return {
     signal: controller.signal,
     didTimeout: () => timedOut,
     cleanup: () => {
-      clearTimeout(timer)
+      clearTimer()
       parentSignal?.removeEventListener('abort', onParentAbort)
     },
   }
@@ -220,11 +233,27 @@ export async function executeHeadlessSkill(deps, request) {
         )
 
         if (prepTimed) {
+          // A seam that ignores abort (or early transport return for empty/URL refs)
+          // must not reset an expired or cancelled prep timer into a fresh 300s run.
+          if (prepTimed.didTimeout()) {
+            throw makeTimeoutError()
+          }
+          if (signal?.aborted) {
+            throw signal.reason instanceof OmnimuxError
+              ? signal.reason
+              : new OmnimuxError('headless-skill-cancelled', 'Task cancelled before execution')
+          }
           prepTimed.cleanup()
           prepTimed = null
           execTimed = createTimedSignal(signal, timeoutMs)
           activeTimed = execTimed
           activeTimeoutMs = timeoutMs
+        }
+
+        const recordModel = (candidate) => {
+          if (typeof candidate === 'string' && candidate.trim()) {
+            resolvedModel = candidate.trim()
+          }
         }
 
         currentStage = 'executing'
@@ -241,10 +270,10 @@ export async function executeHeadlessSkill(deps, request) {
           ...(request.reasoning !== undefined ? { reasoning: request.reasoning } : {}),
           maxTokens,
           signal: activeTimed.signal,
-        }, activeTimed, makeTimeoutError)
+        }, activeTimed, makeTimeoutError, recordModel, signal)
 
         const modelUsed = typeof initial?.model === 'string' ? initial.model : (request.model || '')
-        if (modelUsed) resolvedModel = modelUsed
+        recordModel(modelUsed)
         /** Effective level of the call whose text was accepted. */
         let reasoningEffort = typeof initial?.reasoningEffort === 'string' ? initial.reasoningEffort : null
         currentStage = 'validating'
@@ -279,7 +308,7 @@ export async function executeHeadlessSkill(deps, request) {
             reasoning: 'minimal',
             maxTokens,
             signal: activeTimed.signal,
-          }, activeTimed, makeTimeoutError)
+          }, activeTimed, makeTimeoutError, recordModel, signal)
           rawText = typeof fixed?.text === 'string' ? fixed.text : ''
           validation = parseAndValidate(rawText, request.outputSchema)
           repaired = validation.ok
@@ -289,6 +318,7 @@ export async function executeHeadlessSkill(deps, request) {
             reasoningEffort = typeof fixed?.reasoningEffort === 'string' ? fixed.reasoningEffort : null
             update({ reasoningEffort })
           }
+          currentStage = 'validating'
         }
 
         if (!validation.ok) {
@@ -336,8 +366,14 @@ export async function executeHeadlessSkill(deps, request) {
   )
 }
 
-async function runCompletion(textComplete, req, timed, makeTimeoutError) {
+async function runCompletion(textComplete, req, timed, makeTimeoutError, recordModel, parentSignal) {
   const response = await textComplete.execute(req)
+  recordModel?.(response?.model)
+  if (parentSignal?.aborted) {
+    throw parentSignal.reason instanceof OmnimuxError
+      ? parentSignal.reason
+      : new OmnimuxError('headless-skill-cancelled', 'Task cancelled')
+  }
   if (timed.didTimeout()) {
     throw makeTimeoutError()
   }

@@ -16,9 +16,10 @@
 - 方案：
   1. 在 `plugins/plugins/omnimux/src/headless/execute.js` 新增 `DEFAULT_VIDEO_TIMEOUT_MS = 300_000`（对齐 `video_forensics` / `video_survey` / `video_scene_detect` 与 Node 默认 `headersTimeout`）与 `DEFAULT_MEDIA_PREP_TIMEOUT_MS = 180_000`，以及 `resolveDefaultTimeoutMs(modality)`：`text`/`image` 保持 `120_000ms`，`video` 提升至 `300_000ms`。
   2. 未显式传入 `request.timeoutMs` 且未配置 `deps.defaultTimeoutMs` 时，`video` 任务的 `resolving-skill` + `preparing-media` 阶段使用独立 `180_000ms` 计时器，结束后立即清理并切换为 `300_000ms` 推理计时器，避免大视频压缩挤占推理预算；显式传入 `request.timeoutMs` 或 `deps.defaultTimeoutMs` 时保持单计时器覆盖全阶段。
-  3. 实时追踪 `currentStage` 与 `resolvedModel`（初值取 `request.model`，初始调用返回后更新为 `initial.model`），通过统一 `createTimeoutError` 构造 `headless-skill-timeout`（`details` 含 `skillName`、`modality`、`stage`、`timeoutMs` 与可选 `model`，消息正文 ≤ 200 字符兼容下游 `videoAnalyzeFailure.ts` 截断上限，并给出对应阶段的可执行建议；视频执行超时提示切换更快模型、缩短片段或改用确定性 `video_forensics/video_survey`）。
-  4. `runCompletion` 超时兜底复用 `makeTimeoutError()`，消除裸 `'Headless skill timed out'` 文案；`finally` 保证清理临时媒体与两个计时器，无泄漏。
-  5. 同步更新 `plugins/docs/contracts/headless-skill-execution.md`；在 `plugins/plugins/omnimux-video/src/understand/understand.test.js` 补充 `executeVideoAnalyze` 透传 `headless-skill-timeout`（`code`、`upstreamCode`、阶段/模型/建议消息）的契约测试。
+  3. 实时追踪 `currentStage` 与 `resolvedModel`（初值取 `request.model`，初始或修复调用返回后经 `recordModel` 按 `.trim()` 更新），通过统一 `createTimeoutError` 构造 `headless-skill-timeout`（`details` 含 `skillName`、`modality`、`stage`、`timeoutMs` 与仅在 `executing`/`repairing-schema` 阶段附带的可选 `model`；常规 skill/model 名称下消息正文短于 `videoAnalyzeFailure.ts` 的 200 字符摘要上限，`details` 始终保留完整字段；提示文本避免使用 `/` 以免被下游路径脱敏正则替换为 `<path>`）。
+  4. `createTimedSignal` 在 `parentSignal` 已中止时不启动定时器，并在 `onParentAbort` 内立即 `clearTimeout` 以消除取消与超时的竞态；`prepTimed` 到期或父信号中止后不再切换并启动新的 `300_000ms` 推理计时器。
+  5. `runCompletion` 超时兜底复用 `makeTimeoutError()` 并先记录 `response?.model`，消除裸 `'Headless skill timed out'` 文案，并在父信号已中止时优先抛出 `headless-skill-cancelled` 防止下游忽略中止信号时误判成功；`finally` 保证清理临时媒体与两个计时器，无泄漏；修复轮完成后将 `currentStage` 恢复为 `validating`。
+  6. 同步更新 `plugins/docs/contracts/headless-skill-execution.md`；在 `plugins/plugins/omnimux-video/src/understand/understand.test.js` 与 `plugins/plugins/omnimux-workflow/src/workflow/videoAnalyzeFailure.test.mjs` 补充契约与脱敏回归测试。
 
 ## 证伪方式
 
@@ -33,5 +34,5 @@
 - 性质：缺省条件下 `video` 不在 `120s` 被误杀、独立媒体准备不挤占 `300s` 推理预算、`text`/`image` 保持 `120s` 上限、显式 `timeoutMs`/`defaultTimeoutMs` 仍严格生效，且所有超时均以 `headless-skill-timeout` 返回准确的 `details`（`skillName`、`modality`、`stage`、`timeoutMs`、可选 `model`）、可执行建议并清理临时媒体文件。
 - 属性用例：`plugins/plugins/omnimux/src/headless/headless.test.js`
 - 撤回后失败：在修复前基线 `5a144ebd0135ea56863ef9483176273a49fb0156` 上运行 `node --test plugins/plugins/omnimux/src/headless/headless.test.js`，退出码 `1`（16 通过 / 4 失败）：4 条新增用例全部命中业务断言失败（`video job must not abort at 120s: true !== false`、`text`/`image` 超时缺 `details.stage`、`execution must still have budget after 100s prep + 250s exec: true !== false`、`repairing-schema` 超时缺 `details.stage`）。
-- 恢复后通过：应用 `plugins/plugins/omnimux/src/headless/execute.js` 修复后重跑同一命令，全部 20/20 通过，退出码 `0`；叠加 `transport.test.js`、`understand.test.js`、`hub-errors.test.mjs`、`headless.test.js`（video）、`understand-phase3c.test.js` 与 `videoAnalyzeFailure.test.mjs` 共 73/73 通过，退出码 `0`。
+- 恢复后通过：应用 `plugins/plugins/omnimux/src/headless/execute.js` 修复及独立评审 6 项修正后重跑全部 5 条 `headlessSkill timeout budgets and stage diagnostics` 用例（21/21 通过）及 `transport.test.js`、`understand.test.js`、`hub-errors.test.mjs`、`headless.test.js`（video）、`understand-phase3c.test.js`、`default-group-routing.test.js`、`videoAnalyzeFailure.test.mjs` 均通过，退出码 `0`。
 - 兄弟路径排查：已检索全仓 `headlessSkill.run(` 全部生产调用点，所有视频模态消费者（`omnimux-video` 的 `analyze.js` 与 `reverse.js`、`omnimux-workflow` 的 `videoDeconstruct`/`videoStoryboard`/`videoReversePrompt`/`videoBreakdown`、`omnimux-inspiration` 的 `scoped-analysis.js`）均未显式传入 `timeoutMs`，修复下沉到 Hub `headless/execute.js` 后全部自动生效且保持 `text`/`image` 原契约不变；`omnimux-video/src/understand/hub-errors.js` 已原生保留 `code`、`upstreamCode` 与完整 `message`，`omnimux-workflow/src/workflow/videoAnalyzeFailure.ts` 已透传 `upstream.code` 与 200 字符脱敏摘要。

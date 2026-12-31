@@ -144,7 +144,12 @@ test('videoAnalyzeFailure: Hub headlessSkill 标准错误码映射到可读中�
   assert.equal(schemaInvalid.code, 'analyze-failed');
   assert.match(schemaInvalid.message, /结构化校验/);
 
-  const timeout = describeVideoAnalyzeFailure(Object.assign(new Error('timed out'), { code: 'headless-skill-timeout' }));
+  const timeout = describeVideoAnalyzeFailure(Object.assign(
+    new Error('Headless skill "video-analyze" timed out after 300000ms during executing (model: gemini-4-carbon). Try a faster model, shorter clip, or video_forensics or video_survey.'),
+    { code: 'headless-skill-timeout' },
+  ));
+  assert.match(timeout.upstream.detail, /video_forensics or video_survey/);
+  assert.doesNotMatch(timeout.upstream.detail, /<path>/);
   assert.equal(timeout.code, 'analyze-failed');
   assert.match(timeout.message, /超时/);
 
