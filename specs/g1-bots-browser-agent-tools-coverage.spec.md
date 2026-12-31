@@ -14,14 +14,29 @@
 
 ## 回归验证
 
-- **输入范围**：覆盖工作区全部 15 个插件（重点新增 `omnimux-bots` 的 33 项动态工具与 6 段提示词、`omnimux-browser` 的 27 项动态工具与 1 段提示词）；`security-guard` 覆盖对象与 JSON 字符串格式的 `confirm: false` 与省略 `confirm` 拒止回执、非确认拒止错误以及作用域会话 ID 透传；`omnimux-browser` 缺失构建产物时按 `入口产物不存在` fail-closed 报错。
-- **不变量**：
-  - `surfaces.plugins` 无 `loadError`，`measuredPlugins` 长度 15，`staticTools === 0`。
-  - `omnimux-bots` 作用域工具源的 `getAll(undefined)` 仍返回空数组，未授权非 Bot 会话调用 `omnimux_bot_group_delete` 仍被拒绝。
-  - `omni-agent` 冷启动提示词总字符不超过 12000，且 `omnimux-bots` 与 `omnimux-browser` 冷启动增量均为 0。
-  - Layer 1 静态契约、Layer 2 隔离执行、Layer 3 离线路由冒烟、Layer 4 确认守卫全部 100% 通过。
-- **撤回与恢复**：`mock-context.mjs` 的 `tools.include()` 返回幂等 disposer，调用后工具从 `get`/`has`/`list`/`getAll` 中移除；`mountBrowserFixture` 通过 `ctx.effect` 注册清理函数并在启动或握手失败路径主动关闭 WebSocket 与回环 HTTP 服务，避免句柄泄漏。
-- **兄弟路径排查**：核对全部 15 个插件与 `ctx.tools.include` / `ctx.get('systemPrompt')` 的所有调用方，确认仅有 `omnimux-bots` 通过 `registerBotTool` 使用 `tools.include`，`omnimux-browser` 与 `omnimux-inspiration` 直接通过 `ctx.get('systemPrompt')` 读取提示词服务（`omnimux-bots` 的 `agent-scopes.js:64` 仅在全局 `systemPrompt` 缺失时回退读取 `agent.ctx.get('systemPrompt')`）；无其他插件处于未度量状态。
+### 浏览器离线探针令牌动态生成与夹具收尾
+
+- 输入范围：`mountBrowserFixture` 在隔离测试环境中启动回环 HTTP 服务并建立 WebSocket 握手，同时覆盖 `auto-qa-gate.mjs` 凭据扫描与 `omnimux-browser` 全部 27 项工具的 Layer 1 至 Layer 5 执行。
+- 性质：每次挂载均以 `randomBytes(24).toString('hex')` 生成一次性临时令牌（不硬编码凭据字面量），异常帧经 `try/catch` 安全拒绝且握手期间关闭立即失败，收尾调用 `closeAllConnections` 并维持 `promptChars > 0` 在线态。
+- 属性用例：`plugins/scripts/test-agent-tools.test.mjs`
+- 撤回后失败：在内存暂存并临时改回固定探针令牌字面量后运行 `node plugins/scripts/auto-qa-gate.mjs plugins --diff --base origin/main --json`，退出码为 1，`dimensions.security.errors` 精确报告 `loader.mjs` 命中「检测到疑似硬编码敏感凭据。」。
+- 恢复后通过：恢复 `randomBytes(24).toString('hex')` 实现后重跑同一门禁命令退出码为 0（`pass: true`，扫描 6 个文件 0 错误）；重跑 `node --test plugins/scripts/test-agent-tools.test.mjs plugins/scripts/agent-tools-suite/security-guard.test.mjs` 26/26 通过。
+
+### JSON 字符串确认拒止与作用域会话 ID 校验
+
+- 输入范围：`testToolSecurity` 接收 `confirmPolicy: 'required'` 的破坏性工具，分别传入 JSON 字符串形式的 `confirmation-required` 拒止回执、非确认类错误回执、`{ ok: true }`、畸形 JSON 字符串，以及携带 `_securitySessionId` / `options.sessionId` 的工具样本。
+- 性质：仅当对象或可解析 JSON 对象满足 `ok === false` 且 `error`/`message` 命中 `confirm` 时放行确认守卫校验；畸形 JSON（`SyntaxError`）按未拒绝判失败、非 `SyntaxError` 异常原样抛出；作用域会话 ID 完整透传至探测上下文的 `agent.id` 与 `agent.session.id`。
+- 属性用例：`plugins/scripts/agent-tools-suite/security-guard.test.mjs`
+- 撤回后失败：在内存暂存并临时屏蔽 `isConfirmRefusalResult` 的字符串解析分支后运行 `node --test plugins/scripts/agent-tools-suite/security-guard.test.mjs`，退出码为 1，4 通过 1 失败，`accepts JSON-string confirmation refusals and rejects non-confirm JSON strings` 报 `AssertionError: Expected values to be strictly equal: actual: false, expected: true`。
+- 恢复后通过：恢复原文件后重跑同一命令，退出码为 0，5/5 通过。
+
+## 不变量与兄弟路径排查
+
+- `surfaces.plugins` 无 `loadError`，`measuredPlugins` 长度 15，`staticTools === 0`。
+- `omnimux-bots` 作用域工具源的 `getAll(undefined)` 仍返回空数组，未授权非 Bot 会话调用 `omnimux_bot_group_delete` 仍被拒绝。
+- `omni-agent` 冷启动提示词总字符不超过 12000，且 `omnimux-bots` 与 `omnimux-browser` 冷启动增量均为 0。
+- `mock-context.mjs` 的 `tools.include()` 返回幂等 disposer，调用后工具从 `get`/`has`/`list`/`getAll` 中移除；`mountBrowserFixture` 通过 `ctx.effect` 注册清理函数并在失败路径主动关闭 WebSocket 与回环 HTTP 服务。
+- 核对全部 15 个插件与 `ctx.tools.include` / `ctx.get('systemPrompt')` 的所有调用方，确认仅有 `omnimux-bots` 通过 `registerBotTool` 使用 `tools.include`，`omnimux-browser` 与 `omnimux-inspiration` 直接通过 `ctx.get('systemPrompt')` 读取提示词服务（`omnimux-bots` 的 `agent-scopes.js:64` 仅在全局 `systemPrompt` 缺失时回退读取 `agent.ctx.get('systemPrompt')`）；无其他插件处于未度量状态。
 
 ## 免调研声明
 
