@@ -158,6 +158,13 @@ export const STYLES = `
   color: var(--dsw-alias-label-secondary);
   white-space: nowrap;
 }
+.omnimux-social-status-dot[data-icon-only="true"] {
+  justify-content: center;
+  padding: 5px;
+  margin: -5px;
+  border-radius: 999px;
+  -webkit-app-region: no-drag;
+}
 .omnimux-social-dot {
   width: 7px;
   height: 7px;
