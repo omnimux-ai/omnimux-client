@@ -223,4 +223,113 @@ describe('official research-video adapter', () => {
       }
     }
   })
+
+  it('maps channel-unavailable failures from withPat and 200 envelopes to dedicated research-video copy while preserving quota and generic errors', async () => {
+    const dedicatedMessage = '社媒视频解析通道暂不可用，请稍后重试'
+    const makeClient = (status, body) => createOfficialClient({
+      siteBaseUrl: 'https://site.example',
+      apiBaseUrl: 'https://api.example',
+      resolveApiKey: () => '',
+      resolveAccess: async () => ({ token: 'pat-tok', userId: 42 }),
+      fetcher: async () => Response.json(body, { status }),
+    })
+
+    const channelCases = [
+      {
+        label: 'withPat 503 distributor',
+        status: 503,
+        expectedStatus: 503,
+        body: { error: { message: '当前分组 auto 下模型 research-video 无可用渠道 (distributor)' } },
+      },
+      {
+        label: 'withPat 502 vendor balance',
+        status: 502,
+        expectedStatus: 502,
+        body: { error: { type: 'apimart_error', message: '[token_id=12345] insufficient balance' } },
+      },
+      {
+        label: 'HTTP 200 distributor envelope',
+        status: 200,
+        expectedStatus: 503,
+        body: { success: false, error: { message: '当前分组 auto 下模型 research-video 无可用渠道 (distributor)' } },
+      },
+      {
+        label: 'HTTP 200 vendor balance envelope',
+        status: 200,
+        expectedStatus: 503,
+        body: { success: false, error: { type: 'apimart_error', message: '[token_id=12345] insufficient balance' } },
+      },
+    ]
+
+    for (const tc of channelCases) {
+      const client = makeClient(tc.status, tc.body)
+      await assert.rejects(
+        () => fetchResearchVideo(client, {
+          platform: 'xiaohongshu',
+          url: 'https://www.xiaohongshu.com/explore/sample123',
+        }),
+        (err) => {
+          assert.ok(err instanceof OmnimuxError, `${tc.label}: expected OmnimuxError`)
+          assert.equal(err.code, 'CHANNEL_UNAVAILABLE', tc.label)
+          assert.equal(err.status, tc.expectedStatus, tc.label)
+          assert.equal(err.retryable, true, tc.label)
+          assert.equal(err.message, dedicatedMessage, tc.label)
+          assert.equal(err.message.includes('模型'), false, tc.label)
+          assert.equal(err.message.includes('换一个'), false, tc.label)
+          return true
+        },
+      )
+    }
+
+    const quotaEnvelopeClient = makeClient(200, {
+      success: false,
+      error: { code: 'insufficient_user_quota', message: '预扣费额度失败' },
+    })
+    await assert.rejects(
+      () => fetchResearchVideo(quotaEnvelopeClient, {
+        platform: 'douyin',
+        url: 'https://www.douyin.com/video/7000000000000000001',
+      }),
+      (err) => {
+        assert.ok(err instanceof OmnimuxError)
+        assert.equal(err.code, 'quota-exceeded')
+        assert.notEqual(err.message, dedicatedMessage)
+        return true
+      },
+    )
+
+    const genericEnvelopeClient = makeClient(200, {
+      success: false,
+      error: { message: 'video unavailable for region' },
+    })
+    await assert.rejects(
+      () => fetchResearchVideo(genericEnvelopeClient, {
+        platform: 'douyin',
+        url: 'https://www.douyin.com/video/7000000000000000001',
+      }),
+      (err) => {
+        assert.ok(err instanceof OmnimuxError)
+        assert.equal(err.code, 'omnimux-request-failed')
+        assert.equal(err.message, '请求失败。')
+        assert.notEqual(err.message, dedicatedMessage)
+        return true
+      },
+    )
+
+    const userQuota402Client = makeClient(402, {
+      error: { type: 'new_api_error', message: 'insufficient balance' },
+    })
+    await assert.rejects(
+      () => fetchResearchVideo(userQuota402Client, {
+        platform: 'bilibili',
+        url: 'https://www.bilibili.com/video/BV1xx411c7mD',
+      }),
+      (err) => {
+        assert.ok(err instanceof OmnimuxError)
+        assert.equal(err.code, 'quota-exceeded')
+        assert.equal(err.status, 402)
+        return true
+      },
+    )
+  })
 })

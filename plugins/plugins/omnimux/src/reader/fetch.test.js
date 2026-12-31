@@ -273,6 +273,88 @@ describe('fetchPage', () => {
         && error.message === 'upstream gateway timeout',
     )
   })
+
+  it('guides callers to web_fetch with self-healing metadata on channel-unavailable responses', async () => {
+    const channelCases = [
+      {
+        label: '503 distributor JSON',
+        status: 503,
+        makeResponse: () => Response.json({
+          error: {
+            message: '当前分组 data-reader 下对于模型 jina-reader-v1 无可用渠道 (distributor)',
+            type: 'new_api_error',
+          },
+        }, { status: 503 }),
+      },
+      {
+        label: '402 upstream vendor balance JSON',
+        status: 402,
+        makeResponse: () => Response.json({
+          error: {
+            type: 'apimart_error',
+            message: '[token_id=12345] insufficient balance',
+          },
+        }, { status: 402 }),
+      },
+      {
+        label: '503 plain text distributor message',
+        status: 503,
+        makeResponse: () => new Response('当前分组 data-reader 下模型 jina-reader-v1 无可用渠道 (distributor)', {
+          status: 503,
+          headers: { 'content-type': 'text/plain' },
+        }),
+      },
+    ]
+
+    for (const tc of channelCases) {
+      await assert.rejects(
+        () => fetchPage(
+          {
+            env: { OMNIMUX_API_KEY: 'sk-test' },
+            fetcher: async () => tc.makeResponse(),
+          },
+          { url: 'https://example.com' },
+        ),
+        (error) => {
+          assert.ok(error instanceof OmnimuxError, `${tc.label}: expected OmnimuxError`)
+          assert.equal(error.code, 'CHANNEL_UNAVAILABLE', tc.label)
+          assert.equal(error.status, tc.status, tc.label)
+          assert.equal(error.retryable, true, tc.label)
+          assert.equal(error.message, READER_UNAVAILABLE_MESSAGE, tc.label)
+          assert.equal(error.message.includes('web_fetch'), true, `${tc.label}: message must guide callers to web_fetch`)
+          assert.equal(error.message.includes('模型'), false, tc.label)
+          assert.equal(error.message.includes('换一个'), false, tc.label)
+          assert.equal(typeof error.remediation, 'string', `${tc.label}: remediation must be attached`)
+          assert.equal(error.remediation.includes('web_fetch'), true, `${tc.label}: remediation must name web_fetch`)
+          assert.equal(error.nextAction, 'web_fetch', tc.label)
+          return true
+        },
+      )
+    }
+
+    const nonChannelCases = [
+      { status: 401, code: 'needs-omnimux', body: { error: { message: 'Invalid token' } } },
+      { status: 402, code: 'quota-exceeded', body: { error: { type: 'new_api_error', message: 'insufficient balance' } } },
+      { status: 503, code: 'omnimux-request-failed', body: { error: { message: 'upstream gateway timeout' } } },
+    ]
+    for (const tc of nonChannelCases) {
+      await assert.rejects(
+        () => fetchPage(
+          {
+            env: { OMNIMUX_API_KEY: 'sk-test' },
+            fetcher: async () => Response.json(tc.body, { status: tc.status }),
+          },
+          { url: 'https://example.com' },
+        ),
+        (error) => {
+          assert.ok(error instanceof OmnimuxError)
+          assert.equal(error.code, tc.code)
+          assert.notEqual(error.nextAction, 'web_fetch')
+          return true
+        },
+      )
+    }
+  })
 })
 
 describe('fetchPage timeout and abort', () => {

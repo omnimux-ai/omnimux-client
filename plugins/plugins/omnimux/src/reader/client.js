@@ -5,7 +5,8 @@ import { readBoundedBody } from '../media/read-bounded-body.js'
 
 export const READER_MODEL = 'jina-reader-v1'
 export const READER_GROUP = 'data-reader'
-export const READER_UNAVAILABLE_MESSAGE = '网页抓取服务当前暂无可用线路，请稍后重试或改用其他网页读取方式。'
+export const READER_UNAVAILABLE_MESSAGE = '网页抓取服务当前暂无可用线路，请稍后重试或改用内置 web_fetch 读取公开网页，勿改用 bash 或脚本绕行。'
+export const READER_UNAVAILABLE_REMEDIATION = 'Use the built-in web_fetch tool for public static pages instead of bash/curl/python scripts, or retry omnimux_page_fetch later.'
 export const DEFAULT_READER_BASE = 'https://api.omnimux.ai/v1'
 export const DEFAULT_READER_TIMEOUT_MS = 15_000
 const MAX_READER_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -115,12 +116,19 @@ export async function postReader(deps, args, exec = {}) {
       message: detail,
     })
     if (classified.kind === 'needs-omnimux' || classified.kind === 'quota-exceeded' || classified.kind === 'channel-unavailable') {
-      const message = classified.kind === 'channel-unavailable'
+      const isChannelUnavailable = classified.kind === 'channel-unavailable'
+      const message = isChannelUnavailable
         ? READER_UNAVAILABLE_MESSAGE
         : classified.message
       throw new OmnimuxError(classified.code, message, {
         status: response.status,
         retryable: classified.retryable,
+        ...(isChannelUnavailable
+          ? {
+              remediation: READER_UNAVAILABLE_REMEDIATION,
+              nextAction: 'web_fetch',
+            }
+          : {}),
       })
     }
     if (response.status === 403) {
