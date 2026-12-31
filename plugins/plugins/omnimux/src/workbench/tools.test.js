@@ -365,7 +365,27 @@ it('reconfirming a visible growth review leaves the full quota for actual switch
     pageId = 'publish'
     assert.equal((await open()).code, 'opened')
   }
+  const cached = { schemaVersion: 1, ok: true, sessionId, capturedAt: Date.now(), surface: { tabId, panelOpen: true }, view: { pageId } }
+  mailbox.updateViewport(cached)
+  let extraOpens = 0
+  const stop = bus.subscribe(event => { if (event.type === 'omnimux:workbench:rpc') extraOpens++ })
+  t.after(stop)
+  const handle = bus.attachWindow({
+    isAuthenticated: () => true,
+    send: ({ type, payload }) => {
+      if (type !== 'omnimux:viewport:refresh') return false
+      const req = { headers: { 'x-omnimux-window-proof': handle.proof } }
+      const response = { ...cached, view: { pageId }, refreshId: payload.requestId, capturedAt: Date.now() }
+      void bus.updateWindowViewport(req, response, id => id === sessionId)
+      return true
+    },
+  })
+  t.after(() => handle.dispose())
+  assert.equal((await open()).code, 'already-active')
   pageId = 'publish'
+  assert.equal((await open()).code, 'quota-exceeded', 'a stale analytics heartbeat must not confirm the page')
+  handle.dispose()
   assert.equal((await open()).code, 'quota-exceeded')
+  assert.equal(extraOpens, 0)
   assert.equal(switches, MAX_TAB_SWITCHES_PER_SESSION)
 })

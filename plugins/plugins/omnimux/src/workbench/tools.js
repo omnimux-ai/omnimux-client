@@ -199,6 +199,10 @@ export function mountWorkbenchTools(ctx, deps) {
       const sessionId = execSessionId || matchedContext?.sessionId || 'default'
       const switchCount = sessionSwitchCounts.get(sessionId) || 0
       if (!undoToken && switchCount >= MAX_TAB_SWITCHES_PER_SESSION) {
+        // A fresh viewport can confirm an existing page without dispatching another navigation.
+        if (socialAnalytics && !hasHighlights && await mailbox.isReviewVisible?.(sessionId, exec?.signal)) {
+          return { ok: true, applied: true, code: 'already-active' }
+        }
         // Issue #2104：配额是「本会话累计」，同一会话内重试必然再失败，
         // 因此不假装重试，改为给人话 + 可执行动作。
         return {

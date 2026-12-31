@@ -10,6 +10,7 @@ import { readCanvasCatalog } from '../plugins/omnimux-workflow/src/workflow/seam
 import { deriveSlotLayout, resolveSlotOperation } from '../plugins/omnimux-workflow/src/shared/graph/feedSlot/index.ts';
 import { acceptsFeedAsset, remainingSlotCapacity } from '../plugins/omnimux-workflow/src/shared/graph/feedSlot/autoFillSlots.ts';
 import { buildUpstreamFingerprint, isSelectableCatalogRow } from '../plugins/omnimux-workflow/src/shared/validation/compatKernel.ts';
+import { lineInputMaxByType } from '../plugins/omnimux-workflow/src/shared/validation/lineConstraints.ts';
 
 function imageInputs(op) {
   return array(op.inputs).filter((input) => input?.type === 'image');
@@ -116,6 +117,7 @@ export function verifyMultimodalContracts({
 
     const label = `${id}/${operationId}`;
     const layout = deriveLayout(canvas, id, operationId);
+    const lineMax = lineInputMaxByType(hub.models.find((row) => row.id === id))?.image ?? Infinity;
     checkedModelIds.push(id);
     if (layout.preset === 'none' || !layout.addButton) {
       errors.push(`[CANVAS_SLOTS_COLLAPSED] ${label} 的空画布缺少素材布局或添加按钮`);
@@ -139,10 +141,11 @@ export function verifyMultimodalContracts({
       const limitBytes = input.maxSizeMb * 1024 * 1024;
       const lastAllowedByte = input.maxSizeExclusive ? Math.ceil(limitBytes) - 1 : Math.floor(limitBytes);
       const sizeBytes = Number.isFinite(limitBytes) ? Math.min(1024, lastAllowedByte) : 1024;
+      const capacity = remainingSlotCapacity(layout, slot, 0, 0);
       if (slot.min !== input.min || slot.max !== input.max || allowed.size !== formats.size
           || slot.maxSizeMb !== input.maxSizeMb || Boolean(slot.maxSizeExclusive) !== Boolean(input.maxSizeExclusive)
           || sizeBytes < 1
-          || !(remainingSlotCapacity(layout, slot, 0, 0) >= Math.max(1, input.min))
+          || capacity < Math.max(1, input.min) || capacity !== Math.min(input.max ?? Infinity, lineMax)
           || !acceptsFeedAsset(slot, { type: 'image', sizeBytes })
           || [...formats].some((mimeType) => !allowed.has(mimeType) || !acceptsFeedAsset(slot, { type: 'image', mimeType, sizeBytes }))) {
         errors.push(`[CANVAS_IMAGE_SLOT_UNUSABLE] ${label} 的空画布图片槽 ${input.slot} 未保留操作的数量、文件大小或可接收格式`);

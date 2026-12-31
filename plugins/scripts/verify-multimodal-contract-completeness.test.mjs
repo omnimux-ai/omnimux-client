@@ -312,3 +312,22 @@ test('verifyMultimodalContracts: 即使操作和布局一致也不能丢失网�
     assert.ok(result.errors.some((message) => message.includes('[IMAGE_SIZE_MISMATCH]') && message.includes(id)));
   }
 });
+
+test('verifyMultimodalContracts: 正数的整行容量也不能擅自缩小多图上限', () => {
+  const snapshot = bundledSnapshot();
+  const changed = new Set();
+  const result = verifyMultimodalContracts({
+    snapshot,
+    deriveLayout: (canvas, modelId, operationId) => {
+      const layout = deriveSlotLayout(canvas, modelId, operationId);
+      if (!layout.slots.some((slot) => slot.type === 'image' && slot.max > 1)
+          || (layout.inputMaxByType?.image ?? Infinity) <= 1) return layout;
+      changed.add(modelId);
+      return { ...layout, inputMaxByType: { ...layout.inputMaxByType, image: 1 } };
+    },
+  });
+  assert.ok(changed.size > 0);
+  for (const id of changed) {
+    assert.ok(result.errors.some((message) => message.includes('[CANVAS_IMAGE_SLOT_UNUSABLE]') && message.includes(id)));
+  }
+});

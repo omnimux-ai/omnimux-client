@@ -108,6 +108,12 @@ export function createWorkbenchMailbox(options = {}) {
     return hubEvents?.getWindows?.(sessionId).some(window => window.getViewport()?.surface?.panelOpen === true) ?? false
   }
 
+  async function isReviewVisible(sessionId, signal) {
+    const fresh = await hubEvents?.refreshViewports?.(sessionId, signal)
+    return fresh?.some(({ surface, view }) =>
+      surface?.panelOpen && isSocialAnalyticsView(surface.tabId, view)) ?? false
+  }
+
   function handleRpcAck(ackBody) {
     const val = validateRpcAck(ackBody)
     if (!val.valid) return { ok: false, error: val.error }
@@ -172,6 +178,7 @@ export function createWorkbenchMailbox(options = {}) {
     onViewportUpdate,
     getActiveView,
     hasOpenPanel,
+    isReviewVisible,
     handleRpcAck,
     sendRpc,
     clearPending,
