@@ -117,12 +117,17 @@ export function SocialStage({ t, visible = true, tab, scope }) {
   const [focusedAccountId, setFocusedAccountId] = useState(null)
   const [pendingAddAccountDevice, setPendingAddAccountDevice] = useState(null)
 
-  // A fresh request may reuse the current tab. Its metadata must not override later manual clicks.
-  useEffect(() => {
-    if (analyticsRequestId) setActiveTab('analytics')
-  }, [analyticsRequestId])
-
   const tabInstanceId = tab?.id
+  useEffect(() => {
+    if (!analyticsRequestId) return
+    setActiveTab('analytics')
+    // The native tab outlives its body. Consume only this request so a remount cannot replay it.
+    const workbench = window.__omnimuxWorkbench
+    if (tabInstanceId && workbench?.getTabOverlay?.(tabInstanceId)?.meta?.socialPageRequestId === analyticsRequestId) {
+      workbench.updateTab(tabInstanceId, { meta: { socialPageRequestId: null } })
+    }
+  }, [analyticsRequestId, tabInstanceId])
+
   const sessionId = scope?.sessionId
   useEffect(() => {
     const workbench = window.__omnimuxWorkbench

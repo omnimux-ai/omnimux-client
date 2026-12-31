@@ -91,3 +91,11 @@
 - 恢复后通过：工具与事件 27 项、社媒组件 19 项通过。保留后台排队、历史标题及遥测识别，不新增 HTTP 路由。
 
 同一组导航回归另由 `plugins/plugins/omnimux/src/client/events-client.test.js` 和 `plugins/plugins/omnimux-social/src/client/ui-simplify.test.js` 检查渲染回执与手动切换。未收到显式复盘请求时，初始页仍由用户保存的社媒标签顺序决定。
+
+### 已消费的复盘请求在页签重新挂载时重放
+
+- 输入范围：首次请求、手动选择排期、同一原生页签卸载后重新挂载、新请求。
+- 性质：同一请求仅生效一次，清除时不能覆盖较新的请求和无关字段。
+- 属性用例：`plugins/plugins/omnimux-social/src/client/ui-simplify.test.js`
+- 撤回后失败：使用原生页签元数据存储重挂同一页签，实际进入复盘，预期为排期。
+- 恢复后通过：按请求标识清除已消费字段，重挂保持默认排期，再次显式请求仍切回复盘。

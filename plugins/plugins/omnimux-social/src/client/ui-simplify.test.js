@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
+import { createNativeTabOverlayStore } from '@omnimux/client-shared/native-workbench-tab'
 import { buildAnalyticsDashboard } from '../analytics/aggregator.js'
 import { en, zh } from './locales.js'
 import { STYLES } from './styles.js'
@@ -1002,8 +1003,11 @@ it('opens the growth review on a native navigation request and leaves manual pag
   const instanceId = 'social-tab-instance'
   const sessionId = 'social-session'
   const contributors = new Map()
+  const overlays = createNativeTabOverlayStore()
   globalThis.fetch = createMockFetch({ accounts: [], records: [] })
   window.__omnimuxWorkbench = {
+    getTabOverlay: overlays.get,
+    updateTab: overlays.updateTab,
     getActiveSurface: () => ({ instanceId, sessionId, panelOpen: true }),
     registerContextContributor(kind, contribute) {
       contributors.set(kind, contribute)
@@ -1020,8 +1024,9 @@ it('opens the growth review on a native navigation request and leaves manual pag
     globalThis.fetch = previousFetch
     window.__omnimuxWorkbench = previousWorkbench
   })
-  const render = (socialPageRequestId) => act(async () => {
-    const meta = socialPageRequestId ? { pageId: 'analytics', socialPageRequestId } : undefined
+  const render = (revision, socialPageRequestId) => act(async () => {
+    overlays.syncFromNavigation(instanceId, { revision, params: { meta: { pageId: 'analytics', socialPageRequestId } } })
+    const meta = overlays.get(instanceId).meta
     root.render(h(SocialStage, { t: tZh, visible: true, tab: { id: instanceId, meta }, scope: { sessionId } }))
   })
   const expectPage = (pageId, label) => {
@@ -1030,17 +1035,22 @@ it('opens the growth review on a native navigation request and leaves manual pag
     assert.equal(contributors.get('omnimux-social:workbench')?.()?.view?.pageId, pageId)
   }
 
-  await render('first-review-request')
+  await render(1, 'first-review-request')
   await flushUi()
   expectPage('analytics', zh.tabAnalytics)
   assert.ok(host.querySelector('.omnimux-social-analytics-wrap'))
 
   const schedule = [...host.querySelectorAll('[role="tab"]')].find(tab => tab.textContent.trim() === zh.tabPublish)
   await act(async () => schedule.click())
-  await render('first-review-request')
+  await render(1, 'first-review-request')
   expectPage('publish', zh.tabPublish)
 
-  await render('second-review-request')
+  await act(async () => root.render(null))
+  await render(1, 'first-review-request')
+  await flushUi()
+  expectPage('publish', zh.tabPublish)
+
+  await render(2, 'second-review-request')
   await flushUi()
   expectPage('analytics', zh.tabAnalytics)
 })
