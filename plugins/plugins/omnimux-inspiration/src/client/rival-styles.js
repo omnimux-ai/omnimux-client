@@ -1071,7 +1071,7 @@ export const RIVAL_CSS = `
   margin: 0;
   display: flex;
 }
-.omnimux-rival-account-group-toggle {
+.omnimux-rival-accounts .omnimux-rival-account-group-toggle {
   width: 100%;
   height: 26px;
   min-height: 26px;
@@ -1084,17 +1084,15 @@ export const RIVAL_CSS = `
   transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
               color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
-.omnimux-rival-account-group-toggle > .label {
-  display: contents;
-}
-.omnimux-rival-account-group-toggle:hover:not(:disabled) {
+.omnimux-rival-accounts .omnimux-rival-account-group-toggle:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-secondary);
 }
-.omnimux-rival-account-group-toggle:focus-visible {
+.omnimux-rival-accounts .omnimux-rival-account-group-toggle:focus-visible {
   outline-offset: -2px;
 }
-.omnimux-rival-account-group-toggle.has-selected {
+.omnimux-rival-accounts .omnimux-rival-account-group-toggle.has-selected,
+.omnimux-rival-accounts .omnimux-rival-account-group-toggle.has-selected:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover);
   box-shadow: inset 2px 0 0 var(--dsw-alias-brand-primary, var(--dsw-alias-label-primary));
   color: var(--dsw-alias-label-primary);

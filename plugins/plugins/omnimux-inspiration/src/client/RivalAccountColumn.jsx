@@ -56,6 +56,8 @@ export function RivalAccountColumn(props) {
   const [menu, setMenu] = useState(null)
   const [confirm, setConfirm] = useState(null)
   const [collapsedPlatforms, setCollapsedPlatforms] = useState(() => readCollapsedPlatforms())
+  const collapsedRef = useRef(collapsedPlatforms)
+  collapsedRef.current = collapsedPlatforms
   const asideRef = useRef(null)
 
   // Sticky offset/max-height follow the real Stage scrollport (#3448).
@@ -170,20 +172,18 @@ export function RivalAccountColumn(props) {
   const allCollapsedLabel = t(allCollapsed ? 'rivalAccounts.column.expandAll' : 'rivalAccounts.column.collapseAll')
 
   const togglePlatform = (groupKey) => {
-    setCollapsedPlatforms((previous) => {
-      const next = togglePlatformCollapsed(previous, groupKey)
-      writeCollapsedPlatforms(next)
-      return next
-    })
+    const next = togglePlatformCollapsed(collapsedRef.current, groupKey)
+    collapsedRef.current = next
+    setCollapsedPlatforms(next)
+    writeCollapsedPlatforms(next)
     setMenu(null)
   }
 
   const toggleAllPlatforms = () => {
-    setCollapsedPlatforms((previous) => {
-      const next = toggleAllPlatformsCollapsed(previous, groupKeys)
-      writeCollapsedPlatforms(next)
-      return next
-    })
+    const next = toggleAllPlatformsCollapsed(collapsedRef.current, groupKeys)
+    collapsedRef.current = next
+    setCollapsedPlatforms(next)
+    writeCollapsedPlatforms(next)
     setMenu(null)
   }
 

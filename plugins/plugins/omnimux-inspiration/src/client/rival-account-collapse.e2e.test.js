@@ -213,6 +213,25 @@ function buildProbeHtml(widthPx) {
           rows: getRows(),
         }
 
+        // Hidden platform preservation: when filtering to TikTok only, expand-all must not clear X/xiaohongshu
+        window.__setAccounts(window.__allAccounts.filter((a) => a.platform === 'tiktok'))
+        await flush()
+        getCollapseAll().click() // collapse tiktok (only visible group)
+        await flush()
+        getCollapseAll().click() // expand tiktok (must keep x & xiaohongshu collapsed)
+        await flush()
+        const storedAfterFilteredExpand = window.__memStore[storageKey] || null
+        window.__setAccounts(window.__allAccounts)
+        await flush()
+        const afterRestoreAllAccounts = [...document.querySelectorAll('.omnimux-rival-account-group[data-collapsed="true"]')].map((el) => el.getAttribute('data-platform'))
+
+        // Empty state: collapse-all button hides when no account groups are visible
+        window.__setAccounts([])
+        await flush()
+        const collapseAllWhenEmpty = Boolean(getCollapseAll())
+        window.__setAccounts(window.__allAccounts)
+        await flush()
+
         // Light theme overflow check
         document.documentElement.setAttribute('data-theme', 'light')
         await flush()
@@ -239,6 +258,9 @@ function buildProbeHtml(widthPx) {
           afterCollapseAll,
           afterExpandAll,
           afterRemount,
+          storedAfterFilteredExpand,
+          afterRestoreAllAccounts,
+          collapseAllWhenEmpty,
           lightOverflow,
           geometry: {
             collapseAllWidth: Math.round(collapseAllRect.width),
@@ -281,15 +303,16 @@ async function runChromeProbe(viewportWidth) {
       injectRivalStyles()
       const t = (key) => zh[key] ?? key
       const accounts = ${JSON.stringify(ACCOUNTS)}
-      const allIds = accounts.map((a) => a.id)
+      window.__allAccounts = accounts
       const host = document.getElementById('stage-root')
       let root = createRoot(host)
-      const mount = () => {
+      const mount = (list = accounts) => {
+        const allIds = list.map((a) => a.id)
         root.render(
           <div className="omnimux-rival-layout">
             <RivalAccountColumn
               t={t}
-              accounts={accounts}
+              accounts={list}
               selection={{ mode: 'subset', ids: ['t1'] }}
               allIds={allIds}
               onSelect={() => {}}
@@ -303,12 +326,13 @@ async function runChromeProbe(viewportWidth) {
           </div>
         )
       }
+      window.__setAccounts = (list) => mount(list)
       window.__remount = () => {
         root.unmount()
         root = createRoot(host)
-        mount()
+        mount(accounts)
       }
-      mount()
+      mount(accounts)
     `)
     const outfile = join(dir, 'stage.js')
     await esbuild.build({
@@ -340,7 +364,7 @@ async function runChromeProbe(viewportWidth) {
     ], { encoding: 'utf8', timeout: 120_000 })
     const stdout = out.stdout ?? ''
     const match = /<title>RESULT:(.*?)<\/title>/s.exec(stdout)
-    assert.ok(match, `probe did not return result: ${stdout.slice(0, 400)}`)
+    assert.ok(match, `probe did not return result (status=${out.status}, error=${out.error || 'none'}): stdout=${stdout.slice(0, 400)} stderr=${String(out.stderr || '').slice(0, 400)}`)
     const result = JSON.parse(match[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'))
     assert.equal(result.error, undefined, `probe threw error: ${result.error}`)
     return result
@@ -396,6 +420,9 @@ if (HAS_CHROME) {
 
     assert.deepEqual(desktop.afterRemount.collapsedPlatforms, ['x', 'xiaohongshu'])
     assert.equal(desktop.afterRemount.rows, 6)
+    assert.equal(desktop.storedAfterFilteredExpand, JSON.stringify(['x', 'xiaohongshu']))
+    assert.deepEqual(desktop.afterRestoreAllAccounts, ['x', 'xiaohongshu'])
+    assert.equal(desktop.collapseAllWhenEmpty, false)
 
     assert.equal(desktop.initial.darkOverflow.colWidth, 248)
     assert.equal(desktop.initial.darkOverflow.scrollWidth, desktop.initial.darkOverflow.clientWidth)

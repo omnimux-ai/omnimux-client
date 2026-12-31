@@ -45,6 +45,16 @@ describe('rival-collapse helpers', () => {
     const empty = createMemoryStorage()
     assert.deepEqual([...readCollapsedPlatforms(empty)], [])
 
+    const nonArrayObject = createMemoryStorage({
+      [RIVAL_COLLAPSED_STORAGE_KEY]: JSON.stringify({ x: true }),
+    })
+    assert.deepEqual([...readCollapsedPlatforms(nonArrayObject)], [])
+
+    const nonArrayNull = createMemoryStorage({
+      [RIVAL_COLLAPSED_STORAGE_KEY]: 'null',
+    })
+    assert.deepEqual([...readCollapsedPlatforms(nonArrayNull)], [])
+
     const corrupt = createMemoryStorage({
       [RIVAL_COLLAPSED_STORAGE_KEY]: '{not-json',
     })
