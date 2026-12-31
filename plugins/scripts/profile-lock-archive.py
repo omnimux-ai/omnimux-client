@@ -1218,24 +1218,7 @@ class ArchiveGuard:
                     lock = root / ".materialize.lock"
                     if str(root) in inherited:
                         fd = int(inherited[str(root)])
-                        current = os.fstat(fd)
-                        expected = lock.lstat()
-                        if stat.S_ISLNK(expected.st_mode) or not stat.S_ISREG(expected.st_mode) or not stat.S_ISREG(current.st_mode):
-                            raise ValueError("inherited lock file is unsafe or symlink")
-                        if (current.st_dev, current.st_ino) != (expected.st_dev, expected.st_ino):
-                            raise ValueError("inherited lock inode mismatch")
-                        # A separate open must conflict: an unlocked forged FD is not authority.
-                        probe = os.open(lock, os.O_RDWR | os.O_NOFOLLOW)
-                        try:
-                            try:
-                                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                            except BlockingIOError:
-                                pass
-                            else:
-                                raise ValueError("inherited FD does not hold lock")
-                        finally:
-                            os.close(probe)
-                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        _verify_inherited_lock(root, fd)
                     else:
                         fd = _open_persistent_flock_file(str(lock))
                         newly_opened.append(fd)
@@ -1303,6 +1286,39 @@ def _open_persistent_flock_file(lock_file: str) -> int:
         os.close(parent_fd)
 
 
+def _verify_inherited_lock(root: pathlib.Path, fd: int) -> None:
+    """Verify an inherited .materialize.lock FD via dir_fd-anchored probe without TOCTOU."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    nonblock = getattr(os, "O_NONBLOCK", 0)
+    parent_fd = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | nofollow)
+    try:
+        current = os.fstat(fd)
+        expected = os.lstat(".materialize.lock", dir_fd=parent_fd)
+        if stat.S_ISLNK(expected.st_mode) or not stat.S_ISREG(expected.st_mode) or not stat.S_ISREG(current.st_mode):
+            raise ValueError("inherited lock file is unsafe or symlink")
+        if (current.st_dev, current.st_ino) != (expected.st_dev, expected.st_ino):
+            raise ValueError("inherited lock inode mismatch")
+        # A separate open must conflict: an unlocked forged FD is not authority.
+        probe = os.open(".materialize.lock", os.O_RDWR | nofollow | nonblock, dir_fd=parent_fd)
+        try:
+            probe_info = os.fstat(probe)
+            if not stat.S_ISREG(probe_info.st_mode):
+                raise ValueError("inherited lock probe file is unsafe")
+            if (probe_info.st_dev, probe_info.st_ino) != (current.st_dev, current.st_ino):
+                raise ValueError("inherited lock changed during probe")
+            try:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                raise ValueError("inherited FD does not hold lock")
+        finally:
+            os.close(probe)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        os.close(parent_fd)
+
+
 def _open_dir_persistent_flock(parent_fd: int, name: str, label: str) -> int:
     try:
         existing_info = os.lstat(name, dir_fd=parent_fd)
@@ -1312,6 +1328,7 @@ def _open_dir_persistent_flock(parent_fd: int, name: str, label: str) -> int:
         raise ValueError(f"lock file is unsafe or symlink: {label}")
     # Use O_CREAT|O_EXCL then fallback to avoid macOS APFS O_CREAT|O_NOFOLLOW ENOENT race.
     nofollow = getattr(os, "O_NOFOLLOW", 0)
+    nonblock = getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(
             name,
@@ -1320,7 +1337,7 @@ def _open_dir_persistent_flock(parent_fd: int, name: str, label: str) -> int:
             dir_fd=parent_fd,
         )
     except FileExistsError:
-        fd = os.open(name, os.O_RDWR | nofollow, dir_fd=parent_fd)
+        fd = os.open(name, os.O_RDWR | nofollow | nonblock, dir_fd=parent_fd)
     try:
         opened = os.fstat(fd)
         if not stat.S_ISREG(opened.st_mode):
@@ -1696,23 +1713,7 @@ def main() -> int:
         for profile in profiles:
             root = safe_path(profile)
             fd = int(inherited[profile])
-            info = os.fstat(fd)
-            lock = (root / ".materialize.lock").lstat()
-            if stat.S_ISLNK(lock.st_mode) or not stat.S_ISREG(lock.st_mode) or not stat.S_ISREG(info.st_mode):
-                raise ValueError("inherited lock file is unsafe or symlink")
-            if (info.st_dev, info.st_ino) != (lock.st_dev, lock.st_ino):
-                raise ValueError("inherited lock inode mismatch")
-            probe = os.open(root / ".materialize.lock", os.O_RDWR | os.O_NOFOLLOW)
-            try:
-                try:
-                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    pass
-                else:
-                    raise ValueError("inherited FD does not hold lock")
-            finally:
-                os.close(probe)
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _verify_inherited_lock(root, fd)
         return 0
     if action == "lock":
         split = sys.argv.index("--")
