@@ -380,7 +380,7 @@ export function LineAreaChart({
       .join('  ')
     return lbl ? `${lbl}  ${valsText}` : valsText
   }
-  const singleStopStyle = safeSeries[0]?.color ? { '--omx-stop-color': safeSeries[0].color } : undefined
+  const singleStopStyle = safeSeries[0]?.color ? { '--omnimux-social-stop-color': safeSeries[0].color } : undefined
 
   return (
     <div

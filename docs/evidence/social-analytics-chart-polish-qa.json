@@ -29,5 +29,5 @@
       "visuallyInspected": true
     }
   ],
-  "notes": "Verified compiled AnalyticsTab with --omx-stop-color CSS custom property on SVG linearGradient stops for both YouTube hex and TikTok var(--...) tokens across dark and light themes, SVG group/graphics-symbol a11y roles with zero nested listitem roles, and date+value hit-rect aria-labels. Screenshots inspected outside git."
+  "notes": "Verified compiled AnalyticsTab with --omnimux-social-stop-color CSS custom property on SVG linearGradient stops for both YouTube hex and TikTok var(--...) tokens across dark and light themes, SVG group/graphics-symbol a11y roles with zero nested listitem roles, and date+value hit-rect aria-labels. Screenshots inspected outside git."
 }

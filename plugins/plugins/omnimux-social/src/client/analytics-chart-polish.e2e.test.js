@@ -121,7 +121,7 @@ describe('Analytics chart polish E2E (gradient CSS var, follower copy, SVG a11y)
     assert.ok(en.anaFollowerNoOverlapNote.includes('start and end day'))
   })
 
-  it('uses --omx-stop-color on SVG gradient stops for YouTube hex and TikTok CSS token, fixes bar/line ARIA semantics', async (t) => {
+  it('uses --omnimux-social-stop-color on SVG gradient stops for YouTube hex and TikTok CSS token, fixes bar/line ARIA semantics', async (t) => {
     let currentDash = makeDashboard('youtube', 'YouTube', [10, 20])
     const dom = new JSDOM('<!doctype html><html><body><div id="mount"></div></body></html>', {
       url: 'http://127.0.0.1/',
@@ -171,13 +171,13 @@ describe('Analytics chart polish E2E (gradient CSS var, follower copy, SVG a11y)
       await React.act(async () => { analyticsTabBtn.click() })
       await t.waitFor(() => assert.equal(mount.querySelectorAll('svg[data-chart-kind="line-area"]').length, 2))
 
-      // YouTube follower chart (second line-area SVG): hex color via --omx-stop-color, no stop-color attr
+      // YouTube follower chart (second line-area SVG): hex color via --omnimux-social-stop-color, no stop-color attr
       const ytCharts = [...mount.querySelectorAll('svg[data-chart-kind="line-area"]')]
       const ytFollowerSvg = ytCharts[1]
       const ytStop = ytFollowerSvg.querySelector('stop.omnimux-social-analytics-svg-stop')
       assert.ok(ytStop)
       assert.equal(ytStop.getAttribute('stop-color'), null)
-      assert.equal(ytStop.style.getPropertyValue('--omx-stop-color'), '#FF0000')
+      assert.equal(ytStop.style.getPropertyValue('--omnimux-social-stop-color'), '#FF0000')
       assert.equal(ytCharts[0].getAttribute('role'), 'group')
       assert.equal(ytFollowerSvg.getAttribute('role'), 'group')
 
@@ -200,7 +200,7 @@ describe('Analytics chart polish E2E (gradient CSS var, follower copy, SVG a11y)
       assert.equal(firstBar?.getAttribute('role'), 'graphics-symbol')
       assert.equal(firstBar?.getAttribute('aria-label'), '11-23: 2')
 
-      // TikTok follower chart: CSS var token passed through --omx-stop-color, no presentation attr
+      // TikTok follower chart: CSS var token passed through --omnimux-social-stop-color, no presentation attr
       currentDash = makeDashboard('tiktok', 'TikTok', [80, 96])
       React.act(() => { tabs[0].click() })
       React.act(() => { analyticsTabBtn.click() })
@@ -212,7 +212,7 @@ describe('Analytics chart polish E2E (gradient CSS var, follower copy, SVG a11y)
       const ttFollowerStop = mount.querySelectorAll('svg[data-chart-kind="line-area"]')[1].querySelector('stop.omnimux-social-analytics-svg-stop')
       assert.ok(ttFollowerStop)
       assert.equal(ttFollowerStop.getAttribute('stop-color'), null)
-      assert.equal(ttFollowerStop.style.getPropertyValue('--omx-stop-color'), 'var(--omnimux-accent-solid, var(--dsw-alias-brand-primary))')
+      assert.equal(ttFollowerStop.style.getPropertyValue('--omnimux-social-stop-color'), 'var(--omnimux-accent-solid, var(--dsw-alias-brand-primary))')
 
       React.act(() => { root.unmount() })
     } finally {
