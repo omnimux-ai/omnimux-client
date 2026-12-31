@@ -15,7 +15,7 @@
 ### G1 — Agent 工具契约严密、路由可靠且冷启动上下文克制
 
 - **Metric:** 插件工具静态与隔离校验通过率、离线确定性路由回放通过率、敏感变更确认守卫覆盖率、真实模型多轮轨迹一次通过率，以及工具定义与提示词字符预算
-- **Baseline:** 247/247 工具通过静态与隔离校验（15/15 插件全量动态装载，0 静态存根，0 未纳入告警），53/53 离线确定性路由回放通过，28/28 敏感变更工具通过确认守卫，源码与契约已登记 247/247 个工具（`legacy-ratchet` 写路由 68 条）；工具定义 220385 字符，提示词段 40610 字符（27 段，`omni-agent` 冷启动 11327 字符），全局自触发技能 4/4、按需零常驻技能 30 个；66 个 Skill 校验 0 错误、3 条中点风格提醒（measured 2026-12-31, base `20b995d86`）；真实大模型多轮路由准确率当前无法测量（离线 53/53 非实网模型评测，尚未定期执行 `eval:agent-tools:live`）
+- **Baseline:** 248/248 工具通过静态与隔离校验（15/15 插件全量动态装载，0 静态存根，0 未纳入告警），53/53 离线确定性路由回放通过，28/28 敏感变更工具通过确认守卫，源码与契约已登记 248/248 个工具（`legacy-ratchet` 写路由 68 条）；工具定义 221777 字符，提示词段 40610 字符（27 段，`omni-agent` 冷启动 11327 字符），全局自触发技能 4/4、按需零常驻技能 30 个；66 个 Skill 校验 0 错误、3 条中点风格提醒（measured 2026-12-31, base `6c789c4f3`）；真实大模型多轮路由准确率当前无法测量（离线 53/53 非实网模型评测，尚未定期执行 `eval:agent-tools:live`）
 - **Target:** 契约、离线回放与确认守卫持续维持 100%，15/15 插件全量动态纳入 Layer 5 度量；在 2027-02-28 前清零 3 条 Skill 中点提醒并跑通首次周度实网 `eval:agent-tools:live` 基线（目标多轮一次通过率不低于 90%）；在 2027-03-31 前相对 `budget-baseline.json` 保持零净超标
 - **Guardrail:** `omni-agent` 冷启动提示词不超过 12000 字符，且 `verify-global-skills` 全局自触发技能始终不超过 4 个
 - **Method:** `corepack pnpm --dir plugins run test:agent-tools -- --all --budget && corepack pnpm --dir plugins run verify:global-skills && corepack pnpm --dir plugins run verify:skill-quality && corepack pnpm --dir plugins run verify:tools`（实网模型评测按授权执行 `corepack pnpm --dir plugins run eval:agent-tools:live`）
