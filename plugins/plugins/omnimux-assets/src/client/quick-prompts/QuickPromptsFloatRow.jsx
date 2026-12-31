@@ -5,8 +5,8 @@ import { getGlobalQuickPromptsStore } from './store.js'
 import { acquireQuickPromptsStyles } from './styles.js'
 
 /**
- * Single-row floating pinned prompt chips mounted directly above the composer
- * via `conversation.input.dock`.
+ * Single-row floating pinned prompt chips mounted at the top of
+ * `conversation.input.dock` (order -10), above task, goal, queue, and other dock bars.
  */
 export function QuickPromptsFloatRow(props) {
   const { inputActions, store: storeProp, t } = props || {}

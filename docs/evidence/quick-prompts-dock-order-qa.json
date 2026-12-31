@@ -1,0 +1,134 @@
+{
+  "task": "quick-prompts-dock-order",
+  "issue": 1712,
+  "verifiedAt": "2026-12-31T12:32:31.258Z",
+  "harness": "isolated loopback server mounting real apply(ctx) dock registration, QuickPromptsFloatRow, QuickPromptsTrigger, QuickPromptsPopover, and QUICK_PROMPTS_CSS alongside upstream TodoPanel, GoalBar, QueueDock, HeroWorkspaceRow, and composer card layout rules in ego-browser (hero harness uses gap 8px; quick-prompts.e2e.test.js layoutProbe checks stricter gap 6px)",
+  "viewports": [
+    {
+      "width": 1280,
+      "height": 800,
+      "theme": "dark",
+      "overflowX": false
+    },
+    {
+      "width": 1280,
+      "height": 800,
+      "theme": "light",
+      "overflowX": false
+    },
+    {
+      "width": 1280,
+      "height": 500,
+      "theme": "dark",
+      "overflowX": false
+    },
+    {
+      "width": 390,
+      "height": 800,
+      "theme": "dark",
+      "overflowX": false
+    }
+  ],
+  "checks": {
+    "activeStackOrderDark": {
+      "passed": true,
+      "slotOrder": [
+        {
+          "id": "omnimux-quick-prompts-bar",
+          "order": -10
+        },
+        {
+          "id": "todo",
+          "order": 0
+        },
+        {
+          "id": "goal",
+          "order": 10
+        },
+        {
+          "id": "queue",
+          "order": 20
+        }
+      ],
+      "floatRowBottom": 544,
+      "todoTop": 550,
+      "todoBottom": 588,
+      "goalTop": 594,
+      "goalBottom": 630,
+      "queueTop": 636,
+      "queueBottom": 673,
+      "cardTop": 670
+    },
+    "activeStackOrderLight": {
+      "passed": true,
+      "floatRowBottom": 544,
+      "todoTop": 550,
+      "queueBottom": 673,
+      "cardTop": 670
+    },
+    "expandedTodoAndPopover": {
+      "passed": true,
+      "floatRowTop": 408,
+      "todoHeight": 148,
+      "popoverTop": 16,
+      "popoverBottom": 400,
+      "popoverBackground": "rgb(44, 44, 46)",
+      "popoverBackdropFilter": "none"
+    },
+    "collapsedFloatRowPopoverAnchor": {
+      "passed": true,
+      "todoTop": 440,
+      "popoverTop": 37,
+      "popoverBottom": 432
+    },
+    "shortViewportHeightClamp": {
+      "passed": true,
+      "viewportHeight": 500,
+      "floatRowTop": 162,
+      "popoverTop": 16,
+      "popoverBottom": 220,
+      "popoverHeight": 204
+    },
+    "heroPhaseWithoutStarterHost": {
+      "passed": true,
+      "workspaceRowBottom": 591,
+      "floatRowTop": 595,
+      "floatRowBottom": 621,
+      "todoTop": 629,
+      "todoBottom": 667,
+      "cardTop": 675,
+      "cardBottom": 785,
+      "shortcutsTop": 797
+    },
+    "heroPhaseWithStarterHost": {
+      "passed": true,
+      "workspaceRowBottom": 591,
+      "floatRowTop": 595,
+      "floatRowBottom": 621,
+      "todoTop": 629,
+      "cardTop": 675,
+      "shortcutsTop": 797
+    },
+    "narrowViewport390": {
+      "passed": true,
+      "overflowX": false,
+      "popoverLeft": 12,
+      "popoverRight": 378,
+      "popoverWidth": 366,
+      "floatRowBottom": 544,
+      "todoTop": 550
+    },
+    "interactiveDemoHtml": {
+      "passed": true,
+      "floatRowBottom": 633,
+      "todoTop": 639,
+      "todoBottom": 672,
+      "cardTop": 678
+    }
+  },
+  "summary": {
+    "totalChecks": 9,
+    "passed": 9,
+    "failed": 0
+  }
+}

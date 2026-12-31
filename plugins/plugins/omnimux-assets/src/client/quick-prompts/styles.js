@@ -19,7 +19,7 @@ export const QUICK_PROMPTS_CSS = `
     calc(100% - 2 * var(--dsh-composer-side-clearance, 16px))
   );
   margin: 0 auto;
-  padding: 0 4px 5px;
+  padding: 0 4px 2px;
   overflow-x: auto;
   scrollbar-width: none;
   user-select: none;
@@ -32,7 +32,7 @@ export const QUICK_PROMPTS_CSS = `
   display: none !important;
 }
 [data-phase='hero'] .omx-qp-float-row {
-  order: 1;
+  margin-top: 4px;
 }
 
 .omx-qp-chip {
@@ -111,7 +111,7 @@ export const QUICK_PROMPTS_CSS = `
   bottom: var(--omnimux-qp-bottom, 88px);
   width: var(--omnimux-qp-width, 500px);
   max-width: calc(100vw - 24px);
-  max-height: min(560px, calc(100vh - 110px));
+  max-height: min(560px, calc(100vh - var(--omnimux-qp-bottom, 88px) - 16px));
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
