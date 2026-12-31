@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
@@ -193,5 +193,113 @@ describe('omnimux-assets library-file media provider', () => {
     const brokenResolved = resolveAssetManagedMedia({ library, paths: { ...paths, dir: brokenRoot } }, outsideFile)
     assert.equal(brokenResolved.ok, false)
     assert.equal(brokenResolved.reason, 'path-denied')
+  })
+
+  it('returns not-managed for outside paths and fails closed for inside paths, virtual refs, and symlink loops when vault dir is unconfigured, non-directory, or unreadable', async () => {
+    const { dir, library } = makeWorkspace()
+    const videoSrc = join(dir, 'asset-src.mp4')
+    writeFileSync(videoSrc, Buffer.from('asset-source-bytes'))
+    const asset = await library.add({
+      name: 'Unavailable Vault Check',
+      type: 'scene',
+      files: [{ real_path: videoSrc, original_name: 'asset-src.mp4' }],
+    })
+    const outsideFile = join(dir, 'external-outside.mp4')
+    writeFileSync(outsideFile, Buffer.from('external-video'))
+
+    // Unconfigured vault dir: outside raw path returns not-managed.
+    const unconfiguredCheck = verifyContainedVaultFile(outsideFile, '')
+    assert.equal(unconfiguredCheck.ok, false)
+    assert.equal(unconfiguredCheck.reason, 'not-managed')
+    assert.equal(unconfiguredCheck.message.includes(dir), false)
+
+    const unconfiguredRaw = resolveAssetManagedMedia({ library, paths: {} }, outsideFile)
+    assert.equal(unconfiguredRaw.ok, false)
+    assert.equal(unconfiguredRaw.reason, 'not-managed')
+    assert.equal(unconfiguredRaw.message.includes(dir), false)
+
+    // Non-directory ancestor (ENOTDIR): outside returns not-managed; inside and @asset ref fail closed.
+    const fileAncestor = join(dir, 'file-parent')
+    writeFileSync(fileAncestor, 'not-a-directory')
+    const notDirRoot = join(fileAncestor, 'assets')
+
+    const notDirOutside = verifyContainedVaultFile(outsideFile, notDirRoot)
+    assert.equal(notDirOutside.ok, false)
+    assert.equal(notDirOutside.reason, 'not-managed')
+    assert.equal(notDirOutside.message.includes(dir), false)
+
+    const notDirResolved = resolveAssetManagedMedia({ library, paths: { dir: notDirRoot } }, outsideFile)
+    assert.equal(notDirResolved.ok, false)
+    assert.equal(notDirResolved.reason, 'not-managed')
+    assert.equal(notDirResolved.message.includes(dir), false)
+
+    const notDirInside = verifyContainedVaultFile(join(notDirRoot, 'item.mp4'), notDirRoot)
+    assert.equal(notDirInside.ok, false)
+    assert.equal(notDirInside.reason, 'path-denied')
+    assert.equal(notDirInside.message, 'asset vault directory unavailable')
+    assert.equal(notDirInside.message.includes(dir), false)
+
+    const notDirRef = resolveAssetManagedMedia({ library, paths: { dir: notDirRoot } }, `@asset/${asset.id}`)
+    assert.equal(notDirRef.ok, false)
+    assert.equal(notDirRef.reason, 'path-denied')
+
+    // Regular file as root itself: outside returns not-managed; inside fails closed.
+    const fileRoot = join(dir, 'vault-as-file')
+    writeFileSync(fileRoot, 'file-not-dir')
+
+    const fileRootOutside = verifyContainedVaultFile(outsideFile, fileRoot)
+    assert.equal(fileRootOutside.ok, false)
+    assert.equal(fileRootOutside.reason, 'not-managed')
+    assert.equal(fileRootOutside.message.includes(dir), false)
+
+    const fileRootInside = verifyContainedVaultFile(join(fileRoot, 'item.mp4'), fileRoot)
+    assert.equal(fileRootInside.ok, false)
+    assert.equal(fileRootInside.reason, 'path-denied')
+    assert.equal(fileRootInside.message, 'asset vault directory unavailable')
+    assert.equal(fileRootInside.message.includes(dir), false)
+
+    // Permission-denied parent (EACCES): outside returns not-managed; inside fails closed.
+    const lockedParent = join(dir, 'locked-parent')
+    const lockedRoot = join(lockedParent, 'assets')
+    mkdirSync(lockedRoot, { recursive: true })
+    chmodSync(lockedParent, 0o000)
+    try {
+      if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+        const lockedOutside = verifyContainedVaultFile(outsideFile, lockedRoot)
+        assert.equal(lockedOutside.ok, false)
+        assert.equal(lockedOutside.reason, 'not-managed')
+        assert.equal(lockedOutside.message.includes(dir), false)
+
+        const lockedResolved = resolveAssetManagedMedia({ library, paths: { dir: lockedRoot } }, outsideFile)
+        assert.equal(lockedResolved.ok, false)
+        assert.equal(lockedResolved.reason, 'not-managed')
+        assert.equal(lockedResolved.message.includes(dir), false)
+
+        const lockedInside = verifyContainedVaultFile(join(lockedRoot, 'item.mp4'), lockedRoot)
+        assert.equal(lockedInside.ok, false)
+        assert.equal(lockedInside.reason, 'path-denied')
+        assert.equal(lockedInside.message, 'asset vault directory unavailable')
+        assert.equal(lockedInside.message.includes(dir), false)
+      }
+    } finally {
+      chmodSync(lockedParent, 0o700)
+    }
+
+    // Symlink loop (ELOOP) and non-OS symlink pointing to a regular file must still fail closed.
+    const loopA = join(dir, 'loop-a')
+    const loopB = join(dir, 'loop-b')
+    symlinkSync(loopB, loopA)
+    symlinkSync(loopA, loopB)
+    const loopCheck = verifyContainedVaultFile(outsideFile, loopA)
+    assert.equal(loopCheck.ok, false)
+    assert.equal(loopCheck.reason, 'path-denied')
+    assert.equal(loopCheck.message.includes(dir), false)
+
+    const symToFile = join(dir, 'sym-to-file')
+    symlinkSync(fileAncestor, symToFile)
+    const symToFileCheck = verifyContainedVaultFile(outsideFile, join(symToFile, 'assets'))
+    assert.equal(symToFileCheck.ok, false)
+    assert.equal(symToFileCheck.reason, 'path-denied')
+    assert.equal(symToFileCheck.message.includes(dir), false)
   })
 })

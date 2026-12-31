@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -98,4 +98,103 @@ test('uninitialized managed media dirs do not poison mediaResolver or block user
     ),
     (err) => err.code === 'path-denied' && !err.message.includes(home),
   )
+})
+
+test('unavailable or unconfigured provider roots do not poison mediaResolver while symlink loops still deny access', async (t) => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'clip-unavail-hub-')))
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'clip-unavail-cwd-')))
+  const external = realpathSync(mkdtempSync(join(tmpdir(), 'clip-unavail-ext-')))
+  const lockedParent = join(home, 'locked-assets-parent')
+  t.after(() => {
+    try {
+      chmodSync(lockedParent, 0o700)
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+    }
+    rmSync(home, { recursive: true, force: true })
+    rmSync(cwd, { recursive: true, force: true })
+    rmSync(external, { recursive: true, force: true })
+  })
+
+  const extImg = join(external, 'user-ref.png')
+  writeFileSync(extImg, PNG)
+  const unmentionedImg = join(external, 'unmentioned.png')
+  writeFileSync(unmentionedImg, PNG)
+
+  const fileAncestor = join(home, 'file-parent')
+  writeFileSync(fileAncestor, 'not-a-directory')
+  const prodNotDirPaths = { mediaDir: join(fileAncestor, 'products-media') }
+
+  const lockedAssetsDir = join(lockedParent, 'assets')
+  mkdirSync(lockedAssetsDir, { recursive: true })
+  const prodPaths = resolveProductsPaths({ homeDir: home })
+  const inspPaths = resolveInspirationPaths({ homeDir: home })
+  const rivalPaths = resolveRivalPaths({ paths: inspPaths })
+  const assetsPaths = resolveAssetsPaths({ homeDir: home })
+
+  const isPosixNonRoot = process.platform !== 'win32' && process.getuid?.() !== 0
+  if (isPosixNonRoot) {
+    chmodSync(lockedParent, 0o000)
+  }
+
+  try {
+    const resolver = createMediaResolver()
+    resolver.registerProvider(createProductMediaProvider({
+      library: createProductsLibraryStore({ paths: prodPaths }),
+      paths: prodNotDirPaths,
+    }))
+    resolver.registerProvider(createInspirationMediaProvider({
+      store: createInspirationLocalStore({ paths: inspPaths }),
+      paths: {},
+      rivalStore: createRivalAccountsStore({ paths: rivalPaths }),
+      rivalPaths: {},
+    }))
+    resolver.registerProvider(createLibraryMediaProvider({
+      library: createAssetsLibraryStore({ paths: assetsPaths }),
+      paths: isPosixNonRoot ? { dir: lockedAssetsDir } : { dir: join(fileAncestor, 'assets') },
+    }))
+
+    const fakeSession = {
+      deriveMessages: () => [{ role: 'user', source: { kind: 'user' }, content: `Use ${extImg}` }],
+    }
+    const fakeStore = {
+      load: () => ({ project: { mediaLibrary: { items: [] } } }),
+    }
+
+    const out = await resolveAuthorizedMediaDigest(
+      { path: extImg },
+      { store: fakeStore, cwd, sessionId: 's1', session: fakeSession, getMediaResolver: () => resolver },
+    )
+    assert.equal(out.displayName, 'user-ref.png')
+    assert.match(out.sha256, /^[a-f0-9]{64}$/)
+
+    await assert.rejects(
+      () => resolveAuthorizedMediaDigest(
+        { path: unmentionedImg },
+        { store: fakeStore, cwd, sessionId: 's1', session: fakeSession, getMediaResolver: () => resolver },
+      ),
+      (err) => err.code === 'path-denied' && !err.message.includes(external) && !err.message.includes(home),
+    )
+
+    const loopA = join(home, 'loop-a')
+    const loopB = join(home, 'loop-b')
+    symlinkSync(loopB, loopA)
+    symlinkSync(loopA, loopB)
+    const loopResolver = createMediaResolver()
+    loopResolver.registerProvider(createProductMediaProvider({
+      library: createProductsLibraryStore({ paths: prodPaths }),
+      paths: { mediaDir: loopA },
+    }))
+    await assert.rejects(
+      () => resolveAuthorizedMediaDigest(
+        { path: extImg },
+        { store: fakeStore, cwd, sessionId: 's1', session: fakeSession, getMediaResolver: () => loopResolver },
+      ),
+      (err) => err.code === 'path-denied' && !err.message.includes(home),
+    )
+  } finally {
+    if (isPosixNonRoot) {
+      chmodSync(lockedParent, 0o700)
+    }
+  }
 })

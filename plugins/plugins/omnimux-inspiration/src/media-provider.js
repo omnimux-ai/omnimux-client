@@ -22,7 +22,7 @@ function isOutside(rel) {
   return !rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
 }
 
-function hasOsOnlySymlinkRoot(configuredRoot) {
+function inspectRootSegments(configuredRoot) {
   const { root } = parsePath(configuredRoot)
   const parts = configuredRoot.slice(root.length).split(sep).filter(Boolean)
   let current = root
@@ -33,52 +33,72 @@ function hasOsOnlySymlinkRoot(configuredRoot) {
       if (process.platform === 'darwin' && i === 0 && current !== configuredRoot && DARWIN_OS_ROOT_SYMLINKS.has(current)) {
         if (realpathSync(current) === DARWIN_OS_ROOT_SYMLINKS.get(current)) continue
       }
-      return false
+      return { ok: false, reason: 'symlink' }
     }
-    if (!st.isDirectory()) return false
+    if (!st.isDirectory()) return { ok: false, reason: 'not-directory' }
   }
-  return true
+  return { ok: true }
 }
 
-function inspectUninitializedRoot(configuredRoot) {
+function inspectUnavailableRoot(configuredRoot, rootErrorCode) {
   const { root } = parsePath(configuredRoot)
   const parts = configuredRoot.slice(root.length).split(sep).filter(Boolean)
   let current = root
   let existingPrefix = root
-  let missingStart = parts.length
+  let canonicalPrefix = root
+  let stopIndex = parts.length
+  let stopKind = rootErrorCode === 'ENOENT' ? 'missing' : 'unavailable'
   for (let i = 0; i < parts.length; i += 1) {
     current = join(current, parts[i])
     let st
     try {
       st = lstatSync(current)
     } catch (error) {
-      if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
-        missingStart = i
+      const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+      if (code === 'ENOENT') {
+        stopIndex = i
+        stopKind = 'missing'
         break
       }
-      return { ok: false }
+      if (code === 'EACCES' || code === 'EPERM' || code === 'ENOTDIR') {
+        stopIndex = i
+        stopKind = 'unavailable'
+        break
+      }
+      return { ok: false, reason: 'unavailable' }
     }
     if (st.isSymbolicLink()) {
       if (process.platform === 'darwin' && i === 0 && current !== configuredRoot && DARWIN_OS_ROOT_SYMLINKS.has(current)) {
-        if (realpathSync(current) === DARWIN_OS_ROOT_SYMLINKS.get(current)) {
+        const target = realpathSync(current)
+        if (target === DARWIN_OS_ROOT_SYMLINKS.get(current)) {
           existingPrefix = current
+          canonicalPrefix = target
           continue
         }
       }
-      return { ok: false }
+      return { ok: false, reason: 'symlink' }
     }
-    if (!st.isDirectory()) return { ok: false }
+    if (!st.isDirectory()) {
+      stopIndex = i
+      stopKind = 'not-directory'
+      break
+    }
     existingPrefix = current
+    canonicalPrefix = join(canonicalPrefix, parts[i])
   }
+  let realExisting = canonicalPrefix
   try {
-    const realExisting = realpathSync(existingPrefix)
-    const canonicalRoot = missingStart < parts.length
-      ? join(realExisting, ...parts.slice(missingStart))
-      : realExisting
-    return { ok: true, canonicalRoot }
-  } catch {
-    return { ok: false }
+    realExisting = realpathSync(existingPrefix)
+  } catch (error) {
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+    if (code !== 'EACCES' && code !== 'EPERM') {
+      return { ok: false, reason: 'unavailable' }
+    }
   }
+  const canonicalRoot = stopIndex < parts.length
+    ? join(realExisting, ...parts.slice(stopIndex))
+    : realExisting
+  return { ok: true, kind: stopKind, canonicalRoot }
 }
 
 const BLOCK_BYTES = 256 * 1024
@@ -157,38 +177,43 @@ function sniffUnsupportedActiveContent(head) {
 }
 
 function verifyContainedMediaFile(candidate, mediaDir) {
-  if (typeof mediaDir !== 'string' || !mediaDir.trim()) {
-    return { ok: false, reason: 'path-denied', message: 'inspiration media directory is not configured' }
-  }
   if (typeof candidate !== 'string' || !candidate.trim() || CONTROL_CHAR_RE.test(candidate) || !isAbsolute(candidate)) {
     return { ok: false, reason: 'path-denied', message: 'inspiration media path must be an absolute path' }
+  }
+  if (typeof mediaDir !== 'string' || !mediaDir.trim()) {
+    return { ok: false, reason: 'not-managed', message: 'inspiration media directory is not configured' }
   }
 
   const configuredRoot = resolve(mediaDir)
   const normalizedCandidate = resolve(candidate)
   let realRoot
   try {
-    realRoot = realpathSync(mediaDir)
+    realRoot = realpathSync(configuredRoot)
   } catch (error) {
-    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
-      const uninit = inspectUninitializedRoot(configuredRoot)
-      if (!uninit.ok) {
+    const errorCode = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+    const inspected = inspectUnavailableRoot(configuredRoot, errorCode)
+    if (!inspected.ok) {
+      if (inspected.reason === 'symlink') {
         return { ok: false, reason: 'path-denied', message: 'symlinked inspiration media root is not allowed' }
       }
-      let relMissing = relative(configuredRoot, normalizedCandidate)
-      if (isOutside(relMissing)) {
-        relMissing = relative(uninit.canonicalRoot, normalizedCandidate)
-      }
-      if (isOutside(relMissing)) {
-        return { ok: false, reason: 'not-managed', message: 'inspiration media path is outside managed media directory' }
-      }
-      const missingParts = relMissing.split(sep).filter(Boolean)
+      console.warn('[omnimux-inspiration] media directory unavailable:', errorCode ?? 'unknown')
+      return { ok: false, reason: 'path-denied', message: 'inspiration media directory unavailable' }
+    }
+    let relUnavailable = relative(configuredRoot, normalizedCandidate)
+    if (isOutside(relUnavailable)) {
+      relUnavailable = relative(inspected.canonicalRoot, normalizedCandidate)
+    }
+    if (isOutside(relUnavailable)) {
+      return { ok: false, reason: 'not-managed', message: 'inspiration media path is outside managed media directory' }
+    }
+    if (inspected.kind === 'missing') {
+      const missingParts = relUnavailable.split(sep).filter(Boolean)
       if (missingParts.length === 0) {
         return { ok: false, reason: 'path-denied', message: 'inspiration media path must point to a file' }
       }
       return { ok: false, reason: 'no-local-media', message: 'inspiration media file was not found' }
     }
-    console.warn('[omnimux-inspiration] media directory unavailable:', error?.code ?? error?.message ?? error)
+    console.warn('[omnimux-inspiration] media directory unavailable:', errorCode ?? 'unknown')
     return { ok: false, reason: 'path-denied', message: 'inspiration media directory unavailable' }
   }
 
@@ -206,7 +231,11 @@ function verifyContainedMediaFile(candidate, mediaDir) {
   }
 
   try {
-    if (!hasOsOnlySymlinkRoot(configuredRoot)) {
+    const rootCheck = inspectRootSegments(configuredRoot)
+    if (!rootCheck.ok) {
+      if (rootCheck.reason === 'not-directory') {
+        return { ok: false, reason: 'path-denied', message: 'inspiration media directory unavailable' }
+      }
       return { ok: false, reason: 'path-denied', message: 'symlinked inspiration media root is not allowed' }
     }
     let current = realRoot
@@ -583,7 +612,12 @@ export function resolveInspirationManagedMedia(deps, rawRefOrPath) {
     }
 
     const verified = verifyContainedMediaFile(candidate, mediaDir)
-    if (!verified.ok) return verified
+    if (!verified.ok) {
+      if (verified.reason === 'not-managed') {
+        return { ok: false, reason: 'path-denied', message: verified.message }
+      }
+      return verified
+    }
     if (!Object.hasOwn(ALLOWED_MEDIA_MIME_BY_EXT, extOf(verified.path))) {
       return { ok: false, reason: 'unsupported-media', message: 'inspiration media file format is unsupported' }
     }
