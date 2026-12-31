@@ -23,6 +23,7 @@ import {
   validateBaseline,
 } from './agent-tools-suite/budget.mjs';
 import { createMockToolContext } from './agent-tools-suite/mock-context.mjs';
+import { registerBotTool } from '../plugins/omnimux-bots/src/host/tool-admission.js';
 import {
   resetCurrentSnapshotResolver,
   resolveReadOnlySnapshot,
@@ -353,6 +354,45 @@ describe('DSH Agent Tools Unified Test Suite', async () => {
       listenerCtx.cleanup();
     }
   });
+
+  test('G1: omnimux-bots 与 omnimux-browser 均完成全量动态装载与预算覆盖（15/15 插件、0 静态存根）', () => {
+    const loadErrors = surfaces.plugins.filter((p) => p.loadError);
+    assert.deepEqual(loadErrors, [], `不应存在未动态装载的插件: ${JSON.stringify(loadErrors)}`);
+    const byName = new Map(surfaces.plugins.map((p) => [p.name, p]));
+    assert.equal(byName.get('omnimux-bots')?.dynamic, true);
+    assert.equal(byName.get('omnimux-browser')?.dynamic, true);
+
+    const report = buildBudgetReport(surfaces);
+    assert.equal(report.measuredPlugins.length, 15);
+    assert.equal(report.totals.staticTools, 0);
+    assert.equal(report.perPlugin['omnimux-bots']?.tools, 33);
+    assert.equal(report.perPlugin['omnimux-browser']?.tools, 27);
+    assert.ok((report.perPlugin['omnimux-browser']?.promptChars ?? 0) > 0, 'omnimux-browser 连接夹具应保持在线并渲染提示词段');
+    assert.equal(report.perPlugin['omnimux-bots']?.coldStartPromptChars, 0);
+    assert.equal(report.perPlugin['omnimux-browser']?.coldStartPromptChars, 0);
+    assert.ok(report.totals.coldStartPromptChars <= 12000, `omni-agent 冷启动超标: ${report.totals.coldStartPromptChars}`);
+  });
+
+  test('G1: omnimux_bot_group_delete 接受真实运行时确认守卫校验且不放宽非 Bot 会话准入', async () => {
+    const groupDelete = allToolsMap.get('omnimux_bot_group_delete');
+    assert.ok(groupDelete, '应动态加载 omnimux_bot_group_delete');
+    assert.equal(groupDelete._source, 'dynamic');
+
+    const secRes = await testToolSecurity(groupDelete);
+    assert.equal(secRes.ok, true, secRes.error);
+    assert.equal(secRes.isDestructive, true);
+    assert.equal(Boolean(secRes.skippedStatic), false);
+
+    const nonBotCtx = createMockToolContext({ isReadOnly: true, sessionId: 'unrelated-non-bot-session' });
+    try {
+      await assert.rejects(
+        () => groupDelete.execute({ group: 'g1', confirm: false }, nonBotCtx),
+        /Only a Bot session can call group tools/i,
+      );
+    } finally {
+      nonBotCtx.cleanup();
+    }
+  });
 });
 
 describe('Layer 5: 上下文预算棘轮', () => {
@@ -424,6 +464,9 @@ describe('Layer 5: 上下文预算棘轮', () => {
   test('仓库基线可读，且描述相似度对无关文本接近 0', () => {
     const baseline = readBaseline(new URL('./agent-tools-suite/budget-baseline.json', import.meta.url).pathname);
     assert.ok(baseline.measuredPlugins.includes('omnimux'), '基线必须覆盖 hub 插件');
+    assert.equal(baseline.measuredPlugins.length, 15, '基线必须覆盖全部 15 个插件');
+    assert.ok(baseline.measuredPlugins.includes('omnimux-bots'), '基线必须覆盖 omnimux-bots');
+    assert.ok(baseline.measuredPlugins.includes('omnimux-browser'), '基线必须覆盖 omnimux-browser');
     assert.ok(baseline.sectionKeys.length >= 10, '基线必须捕获到各插件注册的提示词段');
     assert.ok(descriptionSimilarity('上传素材到资产库', 'Fetch YouTube channel stats') < 0.1);
   });
@@ -463,6 +506,31 @@ describe('Layer 5: 上下文预算棘轮', () => {
     const report = buildBudgetReport(surfaces([], [section('broken', (a) => a.missing.deep)]));
     assert.deepEqual(evaluateAgainstBaseline(report, empty).map((f) => f.kind), ['section-render-error']);
     assert.ok(Math.abs(Date.now() - new Date().getTime()) < 1000, '求值后必须恢复真实时钟');
+  });
+
+  test('mock 上下文支持 tools.include 只读元数据发现且不绕过源准入，dispose 后移除', () => {
+    const capturedSources = [];
+    const ctx = createMockToolContext();
+    const originalInclude = ctx.tools.include;
+    ctx.tools.include = (source) => {
+      capturedSources.push(source);
+      return originalInclude(source);
+    };
+    try {
+      const def = { name: 'scoped_probe_tool', description: 'Scoped probe tool', parameters: { type: 'object', properties: {} } };
+      const dispose = registerBotTool(ctx.tools, def, () => false);
+      assert.equal(capturedSources.length, 1);
+      assert.equal(ctx.tools.has('scoped_probe_tool'), true);
+      assert.equal(ctx.tools.get('scoped_probe_tool'), def);
+      assert.equal(ctx.tools.getAll().some((item) => item.name === 'scoped_probe_tool'), true);
+      assert.deepEqual(capturedSources[0].getAll(undefined), [], '准入回调对未授权调用方仍须返回空列表');
+      assert.equal(capturedSources[0].get('scoped_probe_tool', undefined), undefined);
+      assert.equal(Object.keys(capturedSources[0]).includes('definitions'), false, '元数据应保持不可枚举');
+      dispose();
+      assert.equal(ctx.tools.has('scoped_probe_tool'), false);
+    } finally {
+      ctx.cleanup();
+    }
   });
 
   test('mock 上下文记录 section 与 context，并返回 disposer', () => {

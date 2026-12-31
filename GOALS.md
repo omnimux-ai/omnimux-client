@@ -7,7 +7,7 @@
 ### G5 — 社交营销内容自动化周有效触达（唯一北极星核心指标）
 
 - **Metric:** 周自动化触达内容数（经工作流画布、批量套拍配方、多 Bot 协同或垂类业务流水线产出，无需人工救火送达目标社媒平台 `published` 或 `saved_to_platform_draft` 且带终态回执与留证的独立营销内容条数，覆盖短视频、图文与动态；国内外统一支持当前 10 大平台并随稳定持续扩展），配套衡量免救火一次送达率与 7 日自动化复跑率
-- **Baseline:** 线上真实数据当前无法测量（measured 2026-12-31, commit `20b995d86`）：依据 [PRIVACY.md](PRIVACY.md) 本地优先策略，线上尚未建立脱敏生产与发布终态计数上报；本地代理基线为 `omnimux-social` 10 平台发布适配器（1 个内置自动养号脚本 `tiktok-warmup.js`，53 条存量未审计写路由，单测 460/460 通过）与 `omnimux-bots`（94 个测试文件，含 `src/vendor/` 5 个，32 个工具未纳入预算，单测 1056/1056 通过），两者在 [plugin-tiers.json](app/config/plugin-tiers.json) 中仍处于默认关闭的 `beta` 档（注：460/460 与 1056/1056 单测系 2026-12-31 于同日 `ca6406c6a` 实测）
+- **Baseline:** 线上真实数据当前无法测量（measured 2026-12-31, commit `20b995d86`）：依据 [PRIVACY.md](PRIVACY.md) 本地优先策略，线上尚未建立脱敏生产与发布终态计数上报；本地代理基线为 `omnimux-social` 10 平台发布适配器（1 个内置自动养号脚本 `tiktok-warmup.js`，53 条存量未审计写路由，单测 460/460 通过）与 `omnimux-bots`（94 个测试文件，含 `src/vendor/` 5 个，33/33 个工具已纳入 Layer 5 预算，单测 1056/1056 通过），两者在 [plugin-tiers.json](app/config/plugin-tiers.json) 中仍处于默认关闭的 `beta` 档（注：460/460 与 1056/1056 单测系 2026-12-31 于同日 `ca6406c6a` 实测）
 - **Target:** 阶段一（2027-01-31 前）在 [PRIVACY.md](PRIVACY.md) 边界内上线支持一键关闭或显式同意的脱敏漏斗计数并产出首份连续 14 天真实基线，同时补齐门槛推进 `omnimux-social` 与 `omnimux-bots` 晋级 `preview`；阶段二（2027-03-31 前，待首份真实基线校准后锁定）实现活跃自动化工作台周均有效触达内容不少于 5 条、免救火一次送达率不低于 90%、7 日复跑率不低于 35%
 - **Guardrail:** 因工具侧失误（撞出口、指纹或时区漂移、冷启动锁误放行）导致的账号风控熔断始终为 0；发布落入 `uncertain` 存疑态比例低于 2%；脱敏计数严禁采集正文、媒体、账号名、提示词与本地路径
 - **Method:** 线上脱敏漏斗统计（待 2027-01-31 前在 `omnimux-analytics` 与发布终态补齐）；本地就绪度代理校验 `node app/scripts/plugin-tiers.mjs --check && corepack pnpm --dir plugins run verify:tools && corepack pnpm --filter omnimux-social test && corepack pnpm --filter omnimux-bots test`
@@ -15,8 +15,8 @@
 ### G1 — Agent 工具契约严密、路由可靠且冷启动上下文克制
 
 - **Metric:** 插件工具静态与隔离校验通过率、离线确定性路由回放通过率、敏感变更确认守卫覆盖率、真实模型多轮轨迹一次通过率，以及工具定义与提示词字符预算
-- **Baseline:** 219/219 工具通过静态与隔离校验，53/53 离线确定性路由回放通过，27/27 敏感变更工具通过确认守卫，源码与契约已登记 247/247 个工具（`legacy-ratchet` 写路由 68 条）；工具定义 174746 字符，提示词段 30966 字符（`omni-agent` 冷启动 11327 字符），全局自触发技能 4/4、按需零常驻技能 30 个；66 个 Skill 校验 0 错误、3 条中点风格提醒（measured 2026-12-31, commit `20b995d86`）；真实大模型多轮路由准确率当前无法测量（离线 53/53 非实网模型评测，尚未定期执行 `eval:agent-tools:live`）
-- **Target:** 契约、离线回放与确认守卫持续维持 100%；在 2027-02-28 前清零 3 条 Skill 中点提醒并跑通首次周度实网 `eval:agent-tools:live` 基线（目标多轮一次通过率不低于 90%）；在 2027-03-31 前相对 `budget-baseline.json` 保持零净超标，并将未纳入 Layer 5 度量的 `omnimux-bots` 与 `omnimux-browser` 补齐自动化度量
+- **Baseline:** 248/248 工具通过静态与隔离校验（15/15 插件全量动态装载，0 静态存根，0 未纳入告警），53/53 离线确定性路由回放通过，28/28 敏感变更工具通过确认守卫，源码与契约已登记 248/248 个工具（`legacy-ratchet` 写路由 68 条）；工具定义 221777 字符，提示词段 40610 字符（27 段，`omni-agent` 冷启动 11327 字符），全局自触发技能 4/4、按需零常驻技能 30 个；66 个 Skill 校验 0 错误、3 条中点风格提醒（measured 2026-12-31, base `6c789c4f3`）；真实大模型多轮路由准确率当前无法测量（离线 53/53 非实网模型评测，尚未定期执行 `eval:agent-tools:live`）
+- **Target:** 契约、离线回放与确认守卫持续维持 100%，15/15 插件全量动态纳入 Layer 5 度量；在 2027-02-28 前清零 3 条 Skill 中点提醒并跑通首次周度实网 `eval:agent-tools:live` 基线（目标多轮一次通过率不低于 90%）；在 2027-03-31 前相对 `budget-baseline.json` 保持零净超标
 - **Guardrail:** `omni-agent` 冷启动提示词不超过 12000 字符，且 `verify-global-skills` 全局自触发技能始终不超过 4 个
 - **Method:** `corepack pnpm --dir plugins run test:agent-tools -- --all --budget && corepack pnpm --dir plugins run verify:global-skills && corepack pnpm --dir plugins run verify:skill-quality && corepack pnpm --dir plugins run verify:tools`（实网模型评测按授权执行 `corepack pnpm --dir plugins run eval:agent-tools:live`）
 
@@ -57,8 +57,8 @@
 ### 多 Bot 团队协同与后台任务编排（omnimux-bots） → serves G5
 
 - **Metric:** 单元测试通过率、Layer 5 工具预算纳入覆盖率、确证 SC1+SC2 静默吞错数，以及真实多 Bot 委派与群聊任务一次完成率
-- **Baseline:** 单测 1056/1056 通过（94 个测试文件，含 `src/vendor/` 5 个，于 2026-12-31 `ca6406c6a` 实测）；32 个工具在 Layer 5 预算中跳过未纳入度量；确证 SC1+SC2 静默吞错 89 处（SC1 68 处、SC2 21 处，全仓第二高）、疑似 SC3 170 处；当前仍为默认关闭的 `beta` 档（measured 2026-12-31, commit `20b995d86`）；真实用户多 Bot 协作完成率与沉默超时占比当前无法测量（缺线上脱敏终态事件）
-- **Target:** 在 2027-02-28 前将 32 个工具 100% 纳入 Layer 5 预算自动度量，确证 SC1+SC2 静默吞错压降不少于 50%（89 处降至不超过 44 处），达到 `preview` 准入标准；待脱敏统计上线后实现真实委派一次完成率不低于 90%
+- **Baseline:** 单测 1056/1056 通过（94 个测试文件，含 `src/vendor/` 5 个，于 2026-12-31 `ca6406c6a` 实测）；33/33 个工具与 6 段提示词已 100% 纳入 Layer 5 预算自动度量（工具定义 26031 字符、提示词段 7092 字符，`omni-agent` 冷启动增量 0）；确证 SC1+SC2 静默吞错 89 处（SC1 68 处、SC2 21 处，全仓第二高）、疑似 SC3 170 处；当前仍为默认关闭的 `beta` 档（measured 2026-12-31, base `20b995d86`）；真实用户多 Bot 协作完成率与沉默超时占比当前无法测量（缺线上脱敏终态事件）
+- **Target:** 在 2027-02-28 前维持 33/33 工具 Layer 5 预算 100% 覆盖，确证 SC1+SC2 静默吞错压降不少于 50%（89 处降至不超过 44 处），达到 `preview` 准入标准；待脱敏统计上线后实现真实委派一次完成率不低于 90%
 - **Guardrail:** 重启核对严守只读查证不重发副作用，结单守卫与私密目录隔离零破坏，未确认停止不得误释放写锁
 - **Method:** `corepack pnpm --filter omnimux-bots test && corepack pnpm --dir plugins run test:agent-tools -- --all --budget && corepack pnpm --dir plugins run verify:silent-catch`
 
@@ -89,8 +89,8 @@
 ### 灵感监测与浏览器伴侣（omnimux-inspiration 与 omnimux-browser） → serves G5
 
 - **Metric:** Layer 5 工具预算覆盖率、6 平台只读采集离线夹具与真浏览器配对 E2E 通过率、确证 SC1+SC2 静默吞错数，以及真实跨平台采集与扩展配对成功率
-- **Baseline:** `omnimux-inspiration` 209 个测试文件、确证 SC1+SC2 静默吞错 36 处；`omnimux-browser` 244 个测试文件、确证 SC1+SC2 静默吞错 5 处，但在 Layer 5 工具预算中当前跳过未纳入度量（measured 2026-12-31, commit `20b995d86`）；真实 6 平台外部采集成功率与 Chrome 扩展首次配对成功率当前无法测量（缺线上脱敏统计）
-- **Target:** 在 2027-03-31 前将 `omnimux-browser` 纳入 Layer 5 自动预算度量，6 平台只读采集夹具与真浏览器配对回归持续保持 100% 通过，`omnimux-inspiration` 确证 SC1+SC2 静默吞错压降至不超过 20 处
+- **Baseline:** `omnimux-inspiration` 209 个测试文件、确证 SC1+SC2 静默吞错 36 处；`omnimux-browser` 244 个测试文件、确证 SC1+SC2 静默吞错 5 处，且 27/27 个工具与 1 段提示词已 100% 纳入 Layer 5 预算自动度量（工具定义 19608 字符、提示词段 2552 字符，`omni-agent` 冷启动增量 0）（measured 2026-12-31, base `20b995d86`）；真实 6 平台外部采集成功率与 Chrome 扩展首次配对成功率当前无法测量（缺线上脱敏统计）
+- **Target:** 维持 `omnimux-browser` Layer 5 自动预算度量 100% 覆盖，6 平台只读采集夹具与真浏览器配对回归持续保持 100% 通过，`omnimux-inspiration` 确证 SC1+SC2 静默吞错压降至不超过 20 处
 - **Guardrail:** 跨站鉴权与未登录外部浏览器阻断不得放宽，超时取消禁止泄漏孤儿标签页
 - **Method:** `corepack pnpm --filter omnimux-inspiration test && corepack pnpm --filter omnimux-browser test && corepack pnpm --dir plugins run test:agent-tools -- --all --budget`
 
@@ -171,3 +171,4 @@
 - 2026-12-30 — 跨插件历史直接源码导入清零达标：0/0（覆盖 6880 个插件源文件，目标为 0）。
 - 2026-12-31 — 核心门禁变异探针路径解析修复达标：5/5 击杀、0 存活、0 报错（目标为 5/5 击杀且 0 报错，原基线 4/5 击杀、1 报错，#1691）。
 - 2026-12-31 — `omnimux-products` HTTP 写路由双面对齐清零达标：8/8 完成工具映射或显式 `ui-only` 豁免（`legacy-ratchet` 0/0，#1681）。
+- 2026-12-31 — G1 插件工具 Layer 5 自动化度量全覆盖达标：15/15 插件动态纳入度量（补齐 `omnimux-bots` 33 项与 `omnimux-browser` 27 项工具及 7 个提示词段，0 静态存根、0 未纳入告警，`omni-agent` 冷启动维持不超过 12000 字符，#1721）。
