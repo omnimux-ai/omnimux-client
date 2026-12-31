@@ -40,6 +40,9 @@ const shared = {
   loader: {
     '.css': 'text',
   },
+  alias: {
+    'dsh-ui-kit/duration-control': join(repoRoot, 'packages/dsh-ui-kit/lib/duration-control.js'),
+  },
 }
 
 const result = await esbuild.build({

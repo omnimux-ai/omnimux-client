@@ -1,0 +1,55 @@
+{
+  "task": "shot-card-fixed-size",
+  "issue": 1716,
+  "component": "ScreenshotPreview",
+  "date": "2026-12-31",
+  "browserVerification": {
+    "tool": "ego-browser",
+    "bundle": "ProductFormPage + dsh-ui-kit + ScreenshotPreview + styles.js wired to createProductsDispatcher + registerProductsRoutes",
+    "themesChecked": ["dark", "light"],
+    "desktopViewportWidthPx": 1728,
+    "narrowViewportPx": 390,
+    "statesChecked": [
+      "dark-desktop-both-shots-fixed-4-3",
+      "dark-desktop-click-mobile-switch-cover",
+      "light-desktop-both-shots-fixed-4-3",
+      "narrow-390-no-horizontal-overflow",
+      "demo-missing-shot-equal-height"
+    ],
+    "measurements": {
+      "desktopCardPx": { "w": 254, "h": 251, "coverRatio": 1.333 },
+      "desktopImages": {
+        "desktop": { "natural": [1440, 900], "rendered": [236, 147.5], "imgRatio": 1.6, "natRatio": 1.6, "objectFit": "contain", "insideStage": true },
+        "mobile": { "natural": [780, 1688], "rendered": [79.9, 173], "imgRatio": 0.462, "natRatio": 0.462, "objectFit": "contain", "insideStage": true }
+      },
+      "afterClickCoverSwitch": {
+        "card0Px": { "w": 254, "h": 251 },
+        "card1Px": { "w": 254, "h": 251 },
+        "heightShiftPx": 0,
+        "selectedMovedToMobile": true
+      },
+      "lightOverflow": false,
+      "narrow390": {
+        "innerWidth": 390,
+        "docScrollWidth": 390,
+        "scrollerOverflow": false,
+        "card0Px": { "w": 350, "h": 323, "coverRatio": 1.333 },
+        "card1Px": { "w": 350, "h": 323, "coverRatio": 1.333 }
+      },
+      "demoMissingCellHeightMatch": { "presentCellH": 272, "missingCellH": 272 }
+    },
+    "assertions": {
+      "cardWidthParity": true,
+      "cardHeightParity": true,
+      "coverAspect4x3": true,
+      "proportionalContainScaling": true,
+      "zeroImageCropOrOverflow": true,
+      "coverSwitchZeroHeightShift": true,
+      "desktopOverflow": false,
+      "narrow390Overflow": false
+    }
+  },
+  "untested": [
+    "Full Electron desktop app live capture against an external landing page URL (QA server served real-proportion 1440x900 and 780x1688 PNGs via draft-media route)."
+  ]
+}

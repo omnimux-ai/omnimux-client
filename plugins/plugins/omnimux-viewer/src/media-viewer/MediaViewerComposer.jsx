@@ -5,7 +5,6 @@ import { ReferencePickerPopover } from './ReferencePickerPopover.jsx';
 import { peekComposerPrefill, subscribeComposerPrefill } from '@omnimux/client-shared/composer-prefill';
 import { claimPrefillWhenVisible, isElementShown } from './prefill-claim.js';
 import { clampPromptTextareaHeight } from './prompt-textarea-height.js';
-import { resolveReferenceDurationAlignment } from '@omnimux/client-shared/model-contracts';
 import { estimateMediaPoints } from './media-cost.js';
 import { flowAlignmentText } from './flow-alignment-copy.js';
 import {
@@ -1418,49 +1417,6 @@ export function MediaViewerComposer({
     }
   }, [handleSend]);
 
-  const referenceVideoDurations = useMemo(() => {
-    if (mode !== 'video') return [];
-    const list = [];
-    for (const slot of slots) {
-      if (slot?.type !== 'video') continue;
-      const items = buckets[bucketKey(slot)] ?? [];
-      for (const item of items) {
-        if (!item) continue;
-        const rawDur = item.durationSec ?? item.duration ?? item.metadata?.durationSec ?? item.metadata?.duration ?? measuredVideoDurations[`${item.id}\0${item.url || ''}`];
-        if (typeof rawDur === 'number' && Number.isFinite(rawDur) && rawDur > 0) {
-          list.push(rawDur);
-        }
-      }
-    }
-    return list;
-  }, [mode, slots, buckets, bucketKey, measuredVideoDurations]);
-
-  const combinedOutputMaxDurationSec = useMemo(() => {
-    const inputs = Array.isArray(slotOperation?.inputs) ? slotOperation.inputs : [];
-    const limits = inputs
-      .filter((input) => input && input.type === 'video' && Number.isFinite(input.combinedOutputMaxDurationSec))
-      .map((input) => input.combinedOutputMaxDurationSec);
-    return limits.length > 0 ? Math.min(...limits) : undefined;
-  }, [slotOperation]);
-
-  const referenceDurationAlignment = useMemo(() => {
-    if (mode !== 'video') return null;
-    const dur = config.videoOptions?.duration;
-    if (!dur) return null;
-    const hasDiscrete = Array.isArray(dur.options);
-    return resolveReferenceDurationAlignment({
-      referenceDurations: referenceVideoDurations,
-      durationSchema: {
-        range: hasDiscrete ? undefined : { min: dur.min, max: dur.max, step: dur.step },
-        options: hasDiscrete ? dur.options : undefined,
-        allowAuto: dur.allowAuto,
-      },
-      combinedOutputMaxDurationSec,
-      operationId: currentOperationId,
-      currentDuration: config.duration,
-    });
-  }, [mode, config.videoOptions?.duration, config.duration, referenceVideoDurations, combinedOutputMaxDurationSec, currentOperationId]);
-
   // 生成前成本提示：消费共享维度/时长计价器，随所选清晰度、质量、声音、张数与时长实时联动。
   const estimatedPoints = estimateMediaPoints({
     pricing: config.catalogLive?.[mode] ? config.channel?.pricing : null,
@@ -1661,7 +1617,6 @@ export function MediaViewerComposer({
               config={config}
               showModeSwitch={false}
               showOpMode={false}
-              referenceDurationAlignment={referenceDurationAlignment}
             />
           </div>
 

@@ -39,7 +39,7 @@ export { peekComposerPrefill, resetComposerPrefill } from '@omnimux/client-share
     plugins: [{
       name: 'same-react',
       setup(builder) {
-        builder.onResolve({ filter: /^react$/ }, () => ({ path: 'react', external: true }));
+        builder.onResolve({ filter: /^react(?:\/jsx-runtime)?$/ }, (args) => ({ path: args.path, external: true }));
         builder.onResolve({ filter: /^react-dom(?:\/|$)/ }, (args) => ({ path: args.path, external: true }));
         builder.onResolve({ filter: /^dsh-ui-kit$/ }, () => ({ path: 'dsh-ui-kit', namespace: 'kit-stub' }));
         builder.onLoad({ filter: /.*/, namespace: 'kit-stub' }, () => ({
@@ -488,16 +488,6 @@ test('视频模式渲染参考时长角标与一键对齐按钮并同步更新�
         config,
         showModeSwitch: false,
         showOpMode: false,
-        referenceDurationAlignment: {
-          available: true,
-          disabled: false,
-          targetDuration: 15,
-          maxRefDurationSec: 14.2,
-          clamped: false,
-          clampedBy: null,
-          label: '自动 (15s)',
-          alreadyAligned: config.duration === 15,
-        },
       }),
       React.createElement('output', { id: 'align-dur' }, String(config.duration ?? '')),
     );
@@ -512,12 +502,13 @@ test('视频模式渲染参考时长角标与一键对齐按钮并同步更新�
       ['8.4s', '14.2s'],
     );
     await act(async () => { document.getElementById('paramSummaryTriggerBtn').click(); });
-    const btn = document.querySelector('.omx-duration-align-btn');
-    assert.ok(btn);
-    assert.equal(btn.textContent, '自动 (15s)');
-    await act(async () => { btn.click(); });
-    assert.equal(document.getElementById('align-dur').textContent, '15');
-    assert.equal(btn.getAttribute('aria-pressed'), 'true');
+    assert.equal(document.querySelector('.omx-duration-align-btn'), null);
+    const control = document.querySelector('[data-dsh-duration-control="true"]');
+    assert.ok(control);
+    const plusBtn = control.querySelector('button[aria-label="增加时长"]');
+    assert.ok(plusBtn);
+    await act(async () => { plusBtn.click(); });
+    assert.equal(document.getElementById('align-dur').textContent, '5');
   } finally {
     await act(async () => { root.unmount(); });
     dom.window.close();

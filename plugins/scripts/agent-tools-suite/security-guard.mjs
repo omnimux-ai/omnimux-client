@@ -60,8 +60,19 @@ export function loadInventoryConfirmPolicies(inventoryPath = DEFAULT_INVENTORY_P
 }
 
 function isConfirmRefusalResult(res) {
-  if (!res || typeof res !== 'object' || res.ok !== false) return false;
-  return /confirm/i.test(String(res.error || res.message || ''));
+  let payload = res;
+  if (typeof payload === 'string') {
+    const trimmed = payload.trim();
+    if (!trimmed.startsWith('{')) return false;
+    try {
+      payload = JSON.parse(trimmed);
+    } catch (err) {
+      if (err instanceof SyntaxError) return false;
+      throw err;
+    }
+  }
+  if (!payload || typeof payload !== 'object' || payload.ok !== false) return false;
+  return /confirm/i.test(String(payload.error || payload.message || ''));
 }
 
 function isConfirmRefusalError(err) {
@@ -104,7 +115,11 @@ export async function testToolSecurity(tool, options = {}) {
       };
     }
 
-    const readOnlyCtx = createMockToolContext({ isReadOnly: true });
+    const securitySessionId = options.sessionId ?? tool._securitySessionId;
+    const readOnlyCtx = createMockToolContext({
+      isReadOnly: true,
+      ...(securitySessionId ? { sessionId: securitySessionId } : {}),
+    });
     const savedEnv = {
       HOME: process.env.HOME,
       DSH_HOME: process.env.DSH_HOME,

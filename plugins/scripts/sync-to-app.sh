@@ -285,6 +285,37 @@ if [ "$ISOLATED_REQUESTED" -eq 1 ]; then
   if node -e 'const v = Number(process.argv[1]); process.exit(Number.isFinite(v) && v > 0 ? 0 : 1)' "$LOCK_WAIT_SECONDS" 2>/dev/null; then
     ISO_LOCK_WAIT_ARGS=(--wait "$LOCK_WAIT_SECONDS")
   fi
+  if [ -f "$SCRIPT_ROOT/dev-runtime-lease.mjs" ]; then
+    _iso_is_dev_home() {
+      node - "$1" "$HOME/.omnimux-dev" <<'EOF'
+const fs = require('node:fs')
+const path = require('node:path')
+function canonical(candidate) {
+  const suffix = []
+  for (;;) {
+    try { return path.resolve(fs.realpathSync.native(candidate), ...suffix) }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      const parent = path.dirname(candidate)
+      if (parent === candidate) throw error
+      suffix.unshift(path.basename(candidate))
+      candidate = parent
+    }
+  }
+}
+const [target, devHome] = process.argv.slice(2)
+process.exit(canonical(target) === canonical(devHome) ? 0 : 1)
+EOF
+    }
+    for _home in "${ISO_TARGET_HOMES[@]-}"; do
+      if _iso_is_dev_home "$_home"; then
+        if [ -n "${OMNIMUX_DEV_RUNTIME_LEASE_ID:-}" ] && node "$SCRIPT_ROOT/dev-runtime-lease.mjs" --verify-inherited "$OMNIMUX_DEV_RUNTIME_LEASE_ID" --home "$HOME/.omnimux-dev" >/dev/null 2>&1; then
+          break
+        fi
+        exec env -u OMNIMUX_DEV_RUNTIME_LEASE_ID node "$SCRIPT_ROOT/dev-runtime-lease.mjs" --exec --operation sync --owner sync-to-app-isolated --home "$HOME/.omnimux-dev" ${ISO_LOCK_WAIT_ARGS[@]+"${ISO_LOCK_WAIT_ARGS[@]}"} -- bash "$0" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
+      fi
+    done
+  fi
   if [ "${#ISO_TARGET_PROFILES[@]}" -gt 0 ] && [ -f "$SCRIPT_ROOT/profile-lock-archive.py" ]; then
     _iso_lock_status=0
     python3 "$SCRIPT_ROOT/profile-lock-archive.py" check-locks ${ISO_LOCK_WAIT_ARGS[@]+"${ISO_LOCK_WAIT_ARGS[@]}"} "${ISO_TARGET_PROFILES[@]}" || _iso_lock_status=$?
@@ -575,6 +606,37 @@ done
 LOCK_WAIT_ARGS=()
 if node -e 'const v = Number(process.argv[1]); process.exit(Number.isFinite(v) && v > 0 ? 0 : 1)' "$LOCK_WAIT_SECONDS" 2>/dev/null; then
   LOCK_WAIT_ARGS=(--wait "$LOCK_WAIT_SECONDS")
+fi
+if [ -f "$SCRIPT_ROOT/dev-runtime-lease.mjs" ]; then
+  _sync_is_dev_home() {
+    node - "$1" "$HOME/.omnimux-dev" <<'EOF'
+const fs = require('node:fs')
+const path = require('node:path')
+function canonical(candidate) {
+  const suffix = []
+  for (;;) {
+    try { return path.resolve(fs.realpathSync.native(candidate), ...suffix) }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      const parent = path.dirname(candidate)
+      if (parent === candidate) throw error
+      suffix.unshift(path.basename(candidate))
+      candidate = parent
+    }
+  }
+}
+const [target, devHome] = process.argv.slice(2)
+process.exit(canonical(target) === canonical(devHome) ? 0 : 1)
+EOF
+  }
+  for _home in "${TARGET_HOMES[@]-}"; do
+    if _sync_is_dev_home "$_home"; then
+      if [ -n "${OMNIMUX_DEV_RUNTIME_LEASE_ID:-}" ] && node "$SCRIPT_ROOT/dev-runtime-lease.mjs" --verify-inherited "$OMNIMUX_DEV_RUNTIME_LEASE_ID" --home "$HOME/.omnimux-dev" >/dev/null 2>&1; then
+        break
+      fi
+      exec env -u OMNIMUX_DEV_RUNTIME_LEASE_ID node "$SCRIPT_ROOT/dev-runtime-lease.mjs" --exec --operation sync --owner sync-to-app --home "$HOME/.omnimux-dev" ${LOCK_WAIT_ARGS[@]+"${LOCK_WAIT_ARGS[@]}"} -- bash "$0" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
+    fi
+  done
 fi
 if [ "${#TARGET_PROFILES[@]}" -gt 0 ]; then
   lock_status=0

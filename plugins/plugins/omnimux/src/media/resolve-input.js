@@ -4,6 +4,26 @@ import { unwrapLocalFileAtRef } from '../workbench/virtual-ref-parser.js'
 import { unwrapLocalAssetUrl } from './source-loader.js'
 
 const REF_PREFIX_RE = /^(?:@|asset:|rival:|\/omnimux-workflow\/|\/omnimux\/api\/media\/file\?|\/omnimux\/assets\/library\/preview)/i
+const MANAGED_RELATIVE_PREFIX_RE = /^(?:\/omnimux-workflow\/|\/omnimux\/api\/media\/file\?|\/omnimux\/assets\/library\/preview)/i
+const LOOPBACK_ORIGIN_PREFIX_RE = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?=\/)/i
+
+function normalizeManagedRefCandidate(raw) {
+  const trimmed = typeof raw === 'string' ? raw.trim() : ''
+  if (!trimmed) return trimmed
+  if (LOOPBACK_ORIGIN_PREFIX_RE.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed)
+      const host = parsed.hostname.toLowerCase()
+      if (!parsed.username && !parsed.password && ['localhost', '127.0.0.1', '[::1]'].includes(host)) {
+        const rel = `${parsed.pathname}${parsed.search}`
+        if (MANAGED_RELATIVE_PREFIX_RE.test(rel)) return rel
+      }
+    } catch (err) {
+      console.debug?.('[resolve-input] normalizeManagedRefCandidate skipped malformed URL:', err?.message || err)
+    }
+  }
+  return trimmed
+}
 
 /**
  * Resolve a Hub media/audio/text tool input through `mediaResolver.resolveReference`
@@ -17,7 +37,7 @@ const REF_PREFIX_RE = /^(?:@|asset:|rival:|\/omnimux-workflow\/|\/omnimux\/api\/
 export async function resolveHubMediaInput(rawInput, deps = {}) {
   if (typeof rawInput !== 'string') return rawInput
   const unwrapped = unwrapLocalAssetUrl(rawInput)
-  const trimmed = typeof unwrapped === 'string' ? unwrapped.trim() : ''
+  const trimmed = typeof unwrapped === 'string' ? normalizeManagedRefCandidate(unwrapped) : ''
   if (!trimmed || !REF_PREFIX_RE.test(trimmed)) return unwrapped
 
   const resolver = deps.mediaResolver
@@ -34,7 +54,13 @@ export async function resolveHubMediaInput(rawInput, deps = {}) {
 
   const localPath = unwrapLocalFileAtRef(trimmed, { homeDir: homedir() })
   if (localPath !== null) return localPath
-  if (trimmed.startsWith('@') || trimmed.startsWith('asset:') || trimmed.startsWith('rival:')) {
+  const lower = trimmed.toLowerCase()
+  if (
+    lower.startsWith('@')
+    || lower.startsWith('asset:')
+    || lower.startsWith('rival:')
+    || lower.startsWith('/omnimux/api/media/file?')
+  ) {
     throw new OmnimuxError('omnimux-invalid-request', `media reference requires mediaResolver: ${trimmed}`)
   }
   return trimmed
@@ -63,11 +89,29 @@ export async function resolveHubMediaFields(input, deps = {}) {
   if (Array.isArray(next.references)) {
     const resolvedRefs = []
     for (const row of next.references) {
-      if (row && typeof row === 'object' && typeof row.pathOrUrl === 'string' && row.pathOrUrl.trim()) {
-        resolvedRefs.push({
-          ...row,
-          pathOrUrl: await resolveHubMediaInput(row.pathOrUrl, deps),
-        })
+      if (row && typeof row === 'object') {
+        const hasPathOrUrl = typeof row.pathOrUrl === 'string' && row.pathOrUrl.trim()
+        const hasUrl = typeof row.url === 'string' && row.url.trim()
+        if (hasPathOrUrl) {
+          const resolvedPathOrUrl = await resolveHubMediaInput(row.pathOrUrl, deps)
+          const nextRow = {
+            ...row,
+            pathOrUrl: resolvedPathOrUrl,
+          }
+          if (hasUrl) {
+            nextRow.url = row.url.trim() === row.pathOrUrl.trim()
+              ? resolvedPathOrUrl
+              : await resolveHubMediaInput(row.url, deps)
+          }
+          resolvedRefs.push(nextRow)
+        } else if (hasUrl) {
+          resolvedRefs.push({
+            ...row,
+            url: await resolveHubMediaInput(row.url, deps),
+          })
+        } else {
+          resolvedRefs.push(row)
+        }
       } else {
         resolvedRefs.push(row)
       }

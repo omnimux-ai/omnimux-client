@@ -149,6 +149,7 @@ test('ReversePromptActionsBar copies prompt and spawns linked downstream image n
   });
 
   const bubbled = [];
+  const createdIds = [];
   await act(async () => {
     activeRoot.render(React.createElement(
       'div',
@@ -163,6 +164,7 @@ test('ReversePromptActionsBar copies prompt and spawns linked downstream image n
         promptText: 'Studio portrait, soft rim lighting',
         sourceLabel: 'Portrait Prompt',
         workspaceId: 'ws-1',
+        onNodeCreated: (id) => createdIds.push(id),
       }),
     ));
   });
@@ -199,6 +201,7 @@ test('ReversePromptActionsBar copies prompt and spawns linked downstream image n
   assert.equal(spawned.data.inputBindingVersion, 1);
   assert.equal(spawned.data.__workspaceId, 'ws-1');
   assert.equal(spawned.selected, true);
+  assert.deepEqual(createdIds, [spawned.id]);
   assert.equal(state.edges.length, 1);
   assert.equal(state.edges[0].source, 'txt-rev-1');
   assert.equal(state.edges[0].target, spawned.id);
@@ -273,11 +276,13 @@ test('ReversePromptActionsBar guards rejected/missing clipboard writes, unmount 
   sharedDom.window.navigator.clipboard.writeText = async () => { throw new Error('denied'); };
   try {
     activeRoot = getCreateRoot()(rootEl);
+    const blockedCreatedIds = [];
     useCanvasStore.setState({ nodes: [], edges: [], catalogRuntime: null });
     await act(async () => {
       activeRoot.render(React.createElement(ReversePromptActionsBar, {
         sourceNodeId: 'missing-node',
         promptText: 'Denied copy',
+        onNodeCreated: (id) => blockedCreatedIds.push(id),
       }));
     });
     await act(async () => {
@@ -289,6 +294,7 @@ test('ReversePromptActionsBar guards rejected/missing clipboard writes, unmount 
       rootEl.querySelector('[data-reverse-prompt-continue="true"]').click();
     });
     assert.equal(useCanvasStore.getState().nodes.length, 0);
+    assert.deepEqual(blockedCreatedIds, []);
   } finally {
     canvasNoticeService.clear();
     sharedDom.window.navigator.clipboard.writeText = savedWrite;

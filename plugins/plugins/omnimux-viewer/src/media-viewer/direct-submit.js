@@ -3,7 +3,7 @@
  * 供 MediaViewerTab 与全屏预览编辑器 FullscreenImagePreview 共用同一提交管线。
  */
 
-import { serializeReferenceAssets, isAllowedReferenceUrl } from './media-slot.js';
+import { serializeReferenceAssets, isAllowedReferenceUrl, stripLegacyManagedOrigin } from './media-slot.js';
 import { runGenerationTask } from './generation-runner.js';
 import { describeGenerationFailure } from './generation-failure.js';
 
@@ -146,7 +146,8 @@ export async function materializeAssetFile(asset, options = {}) {
     }
   }
 
-  const urlStr = String(asset.url || asset.path || '');
+  const rawUrlStr = String(asset.url || asset.path || '');
+  const urlStr = stripLegacyManagedOrigin(rawUrlStr).trim();
 
   // ViewerCard 持久化附件与聊天原生图片附件常产生无 `.file` 的 blob: URL，提交前经 fetch → Data URL 物化
   if (isImage && urlStr.startsWith('blob:')) {
@@ -189,12 +190,17 @@ export async function materializeAssetFile(asset, options = {}) {
     }
   }
 
+  const isBackendStreamUrl = urlStr.startsWith('/omnimux-workflow/api/local-file?')
+    || urlStr.startsWith('/api/local-file?')
+    || urlStr.startsWith('/omnimux-viewer/asset?')
+    || urlStr.startsWith('/omnimux/api/media/file?');
+  if (isBackendStreamUrl && urlStr !== rawUrlStr.trim()) {
+    return { ...asset, url: urlStr, path: urlStr };
+  }
+
   const isLocalOriginUrl = urlStr.startsWith('/')
     || (typeof window !== 'undefined' && urlStr.startsWith(window.location?.origin || 'http://127.0.0.1:45120'))
     || urlStr.includes('/omnimux/assets/library/preview');
-  const isBackendStreamUrl = urlStr.startsWith('/omnimux-workflow/api/local-file?')
-    || urlStr.startsWith('/api/local-file?')
-    || urlStr.startsWith('/omnimux-viewer/asset?');
 
   if (isImage && isLocalOriginUrl && !isBackendStreamUrl && !urlStr.startsWith('data:') && !urlStr.startsWith('blob:')) {
     try {

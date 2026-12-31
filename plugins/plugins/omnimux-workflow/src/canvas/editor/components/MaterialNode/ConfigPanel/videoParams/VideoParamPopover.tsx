@@ -29,7 +29,6 @@ import {
 } from './SegmentControls.tsx';
 import type {
   EstimatedMediaCost,
-  ReferenceDurationAlignment,
 } from '@omnimux/client-shared/model-contracts';
 import type { EffectiveVideoParams, VideoNodeParams } from './types.ts';
 
@@ -49,8 +48,6 @@ export interface VideoParamPopoverProps {
   onClose: () => void;
   /** 参数变更回调：key 与 value 强类型关联 */
   onParamChange: <K extends keyof VideoNodeParams>(key: K, value: VideoNodeParams[K]) => void;
-  /** 基于当前消费参考视频时长计算的显式对齐建议（纯展示与点击写入，不静默覆写） */
-  referenceDurationAlignment?: ReferenceDurationAlignment | null;
   /** 基于目录报价推导的实时预估消耗（无明确价格/BYOK/词元计费时传 null） */
   estimatedCost?: EstimatedMediaCost | null;
 }
@@ -66,7 +63,6 @@ export function VideoParamPopover({
   isOpen,
   onClose,
   onParamChange,
-  referenceDurationAlignment = null,
   estimatedCost = null,
 }: VideoParamPopoverProps): ReactElement | null {
   const resolutionOptions = schema.resolution?.options ?? [];
@@ -202,85 +198,76 @@ export function VideoParamPopover({
 
         {popoverKeys.has('duration') && (
           <section className="wf-video-param-popover__section" data-testid="wf-video-duration-section">
-            <div className="wf-video-param-popover__section-heading">
-              <div className="wf-video-param-popover__duration-heading-left">
-                <h4 className="wf-video-param-popover__section-title">时长</h4>
-                {referenceDurationAlignment?.available ? (
-                  <button
-                    type="button"
-                    data-testid="wf-video-duration-align-btn"
-                    disabled={Boolean(referenceDurationAlignment.disabled)}
-                    aria-pressed={Boolean(referenceDurationAlignment.alreadyAligned)}
-                    title={referenceDurationAlignment.message
-                      || (referenceDurationAlignment.clamped
-                        ? (referenceDurationAlignment.clampedBy === 'combined_limit'
-                          ? '已按模型联合时长上限夹紧'
-                          : '已按模型最大时长夹紧')
-                        : '对齐当前最长参考视频时长')}
-                    className={[
-                      'wf-video-param-popover__duration-align-btn',
-                      referenceDurationAlignment.alreadyAligned ? 'wf-video-param-popover__duration-align-btn--active' : '',
-                    ].filter(Boolean).join(' ')}
-                    onClick={() => {
-                      if (!referenceDurationAlignment.disabled && referenceDurationAlignment.targetDuration != null) {
-                        onParamChange('duration', referenceDurationAlignment.targetDuration);
-                      }
-                    }}
-                  >
-                    {referenceDurationAlignment.label}
-                  </button>
-                ) : null}
-              </div>
-              <span className="wf-video-param-popover__value">{durationDisplayValue}</span>
-            </div>
-
-            {hasAutoDurationSupport ? (
-              <div className="wf-video-param-popover__duration-mode-row">
-                <CfgSegment
-                  options={[
-                    { value: 'custom', label: '自定义' },
-                    { value: 'auto', label: '自动' },
-                  ]}
-                  value={isAutoDuration ? 'auto' : effectiveCustomDuration === undefined ? '' : 'custom'}
-                  onChange={(mode) => {
-                    if (mode === 'auto') {
-                      onParamChange('duration', -1);
-                    } else {
-                      onParamChange('duration', effectiveCustomDuration ?? durationRange.min);
-                    }
-                  }}
-                  ariaLabel="时长模式"
-                  className="wf-video-seg"
-                />
-              </div>
-            ) : null}
-
             {!isAutoDuration && effectiveCustomDuration !== undefined && schema.duration?.range ? (
-              <div className="wf-video-param-popover__duration-slider-container">
-                <div className="wf-video-param-popover__range-row">
-                  <CustomSlider
-                    className="wf-video-param-popover__slider"
-                    min={durationRange.min}
-                    max={durationRange.max}
-                    step={durationRange.step}
-                    value={effectiveCustomDuration}
-                    onChange={(value) => onParamChange('duration', value)}
-                  />
-                </div>
-                <div className="wf-video-param-popover__range-labels">
-                  <span className="wf-video-param-popover__range-min">{durationRange.min}s</span>
-                  <span className="wf-video-param-popover__range-max">{durationRange.max}s</span>
-                </div>
-              </div>
-            ) : null}
-
-            {durationOptions.length > 0 && !schema.duration?.range ? (
-              <DurationGrid
-                value={isAutoDuration ? -1 : effectiveCustomDuration ?? Number.NaN}
-                options={durationOptions}
-                onChange={(v) => onParamChange('duration', v)}
+              <CustomSlider
+                className="wf-video-param-popover__slider"
+                label={<h4 className="wf-video-param-popover__section-title">时长</h4>}
+                subHeader={hasAutoDurationSupport ? (
+                  <div className="wf-video-param-popover__duration-mode-row">
+                    <CfgSegment
+                      options={[
+                        { value: 'custom', label: '自定义' },
+                        { value: 'auto', label: '自动' },
+                      ]}
+                      value="custom"
+                      onChange={(mode) => {
+                        if (mode === 'auto') {
+                          onParamChange('duration', -1);
+                        } else {
+                          onParamChange('duration', effectiveCustomDuration ?? durationRange.min);
+                        }
+                      }}
+                      ariaLabel="时长模式"
+                      className="wf-video-seg"
+                    />
+                  </div>
+                ) : undefined}
+                min={durationRange.min}
+                max={durationRange.max}
+                step={durationRange.step}
+                value={effectiveCustomDuration}
+                unit="s"
+                showLimits
+                ariaLabel="时长"
+                onChange={(value) => onParamChange('duration', value)}
               />
-            ) : null}
+            ) : (
+              <>
+                <div className="wf-video-param-popover__section-heading">
+                  <h4 className="wf-video-param-popover__section-title">时长</h4>
+                  <span className="wf-video-param-popover__value">{durationDisplayValue}</span>
+                </div>
+
+                {hasAutoDurationSupport ? (
+                  <div className="wf-video-param-popover__duration-mode-row">
+                    <CfgSegment
+                      options={[
+                        { value: 'custom', label: '自定义' },
+                        { value: 'auto', label: '自动' },
+                      ]}
+                      value={isAutoDuration ? 'auto' : effectiveCustomDuration === undefined ? '' : 'custom'}
+                      onChange={(mode) => {
+                        if (mode === 'auto') {
+                          onParamChange('duration', -1);
+                        } else {
+                          onParamChange('duration', effectiveCustomDuration ?? durationRange.min);
+                        }
+                      }}
+                      ariaLabel="时长模式"
+                      className="wf-video-seg"
+                    />
+                  </div>
+                ) : null}
+
+                {durationOptions.length > 0 && !schema.duration?.range ? (
+                  <DurationGrid
+                    value={isAutoDuration ? -1 : effectiveCustomDuration ?? Number.NaN}
+                    options={durationOptions}
+                    onChange={(v) => onParamChange('duration', v)}
+                  />
+                ) : null}
+              </>
+            )}
           </section>
         )}
 

@@ -151,6 +151,15 @@ export default defineConfig([
   },
   {
     ...sharedConfig,
+    name: "dsh-ui-kit-duration-control",
+    entry: {
+      "duration-control": "src/duration-control-entry.ts",
+    },
+    outDir: "lib",
+    clean: false,
+  },
+  {
+    ...sharedConfig,
     name: "dsh-ui-kit-slim-entries",
     entry: {
       tokens: "src/tokens-entry.ts",

@@ -7,7 +7,7 @@
  */
 import { createHash } from 'node:crypto'
 import { accessSync, chmodSync, constants, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { bucketOf, extOf, previewMimeOf, scanDir, scanFile, statStatus } from './scanner.js'
 import { AssetsError, newRecordId } from './mappings.js'
@@ -1575,8 +1575,81 @@ export function createLibraryStore(opts = {}) {
     return viewOf(cloned, fs, vaultRoot, citeLabelOf)
   }
 
+  function bumpRevision() {
+    state.revision += 1
+    persist()
+    return state.revision
+  }
+
+  /**
+   * Create a managed empty folder asset directly inside the vault so callers
+   * (such as Quick Prompts) can persist standalone `.md` text files inside it.
+   * Always keeps the target strictly inside `data/files/<assetId>/`.
+   * @param {{ name: unknown, type?: unknown, description?: unknown, tags?: unknown, source?: string, folderName?: string }} input
+   */
+  async function createManagedFolderAsset(input) {
+    const baseName = normalizeName(input?.name)
+    let uniqueName = baseName
+    let suffix = 2
+    while (state.assets.some((asset) => asset.handle === handleOf(uniqueName)) || pendingHandles.has(handleOf(uniqueName))) {
+      const tail = ` (${suffix})`
+      const stem = clampUtf16Safe(baseName, Math.max(1, NAME_MAX - tail.length)).trim()
+      uniqueName = `${stem}${tail}`
+      suffix += 1
+    }
+    const handle = handleOf(uniqueName)
+    const type = normalizeStoreType(input?.type ?? 'knowledge')
+    const description = normalizeDescription(input?.description)
+    const tags = normalizeTags(input?.tags)
+    const rawFolder = str(input?.folderName || uniqueName).replace(/[/\\:*?"<>|\u0000-\u001f\u007f]/g, ' ').replace(/\.{2,}/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '').trim()
+    const folderName = clampUtf16Safe(rawFolder || 'prompts', NAME_MAX).trim() || 'prompts'
+    pendingHandles.add(handle)
+    try {
+      const assetId = newRecordId('ast')
+      const fileId = newRecordId('fil')
+      const managedDir = managedDirOf(assetId)
+      if (!filesDir || !vaultRoot || !managedDir || !isInsideDir(managedDir, vaultRoot)) {
+        throw new AssetsError('path-denied', 'managed vault directory is unavailable')
+      }
+      const folderAbs = resolve(managedDir, folderName)
+      if (!isInsideDir(folderAbs, managedDir)) {
+        throw new AssetsError('path-denied', 'folder name escapes managed asset root')
+      }
+      await mkdir(folderAbs, { recursive: true, mode: 0o700 })
+      const relativePath = relative(resolve(vaultRoot), folderAbs).replace(/\\/g, '/')
+      const now = new Date().toISOString()
+      const asset = {
+        id: assetId,
+        name: uniqueName,
+        handle,
+        type,
+        description,
+        tags,
+        files: [{ id: fileId, relative_path: relativePath, original_name: folderName }],
+        cover_file_id: fileId,
+        source: str(input?.source) || 'manual',
+        created_at: now,
+        updated_at: now,
+      }
+      state.assets.push(asset)
+      state.revision += 1
+      try {
+        persist()
+      } catch (error) {
+        const index = state.assets.indexOf(asset)
+        if (index >= 0) state.assets.splice(index, 1)
+        state.revision -= 1
+        recycleManagedDir(assetId)
+        throw error
+      }
+      return viewOf(asset, fs, vaultRoot, citeLabelOf)
+    } finally {
+      pendingHandles.delete(handle)
+    }
+  }
+
   return {
-    list, get, getRaw, getView, findBySource, add, appendFiles, update, remove, restoreRecord, migrateMappings, revision,
+    list, get, getRaw, getView, findBySource, add, appendFiles, update, remove, restoreRecord, migrateMappings, revision, bumpRevision, createManagedFolderAsset,
     listCategories, listCustomCategories, isKnownType, addCustomCategory, renameCustomCategory, removeCustomCategory,
     listFileEntries, resolvePreview, resolveEntryPath, resolveTextTarget, readTextFile, writeTextFile,
     paths: { dir: vaultRoot, filesDir, textVersionsDir, trustedRoot },

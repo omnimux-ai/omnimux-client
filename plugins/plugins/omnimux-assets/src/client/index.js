@@ -57,6 +57,42 @@ function makeLazyComponent(exportName) {
 const LazyAssetsStage = makeLazyComponent('AssetsStage')
 const LazyAssetHubPanel = makeLazyComponent('AssetHubPanel')
 
+let cachedQuickPromptsPromise = null
+let cachedQuickPromptsModule = null
+function loadQuickPromptsChunk() {
+  if (cachedQuickPromptsModule) return Promise.resolve(cachedQuickPromptsModule)
+  if (!cachedQuickPromptsPromise) {
+    const loader = typeof __dshLoadChunk === 'function' ? __dshLoadChunk : null
+    if (!loader) return Promise.reject(new Error('omnimux-assets: lazy chunk loader unavailable'))
+    cachedQuickPromptsPromise = Promise.resolve()
+      .then(() => loader('./client.quick-prompts.js'))
+      .then((mod) => { cachedQuickPromptsModule = mod; return mod })
+      .catch((err) => { cachedQuickPromptsPromise = null; throw err })
+  }
+  return cachedQuickPromptsPromise
+}
+
+function makeLazyQuickPromptsComponent(exportName) {
+  return function LazyQuickPromptsView(props) {
+    const [mod, setMod] = useState(() => cachedQuickPromptsModule)
+    useEffect(() => {
+      if (mod) return undefined
+      let cancelled = false
+      loadQuickPromptsChunk()
+        .then((loaded) => { if (!cancelled) setMod(loaded) })
+        .catch((error) => {
+          console.warn?.('[omnimux-assets:quick-prompts] lazy chunk load failed:', error instanceof Error ? error.message : String(error))
+        })
+      return () => { cancelled = true }
+    }, [mod])
+    const Comp = mod?.[exportName]
+    return Comp ? createElement(Comp, props) : null
+  }
+}
+
+const LazyQuickPromptsFloatRow = makeLazyQuickPromptsComponent('QuickPromptsFloatRow')
+const LazyQuickPromptsTrigger = makeLazyQuickPromptsComponent('QuickPromptsTrigger')
+
 function LazyProductImportActionCard(props) {
   const [state, setState] = useState(() => ({ mod: cachedStageModule, error: null }))
   useEffect(() => {
@@ -112,6 +148,20 @@ export function apply(ctx) {
   const productT = ctx.locale.bind(PRODUCTS_NS)
 
   ctx.effect(() => mountSidebarEntry(null, t, ctx.locale), 'omnimux-assets: sidebar entry')
+  ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock',
+    id: 'omnimux-quick-prompts-bar',
+    order: 90,
+    locale: NS,
+    inject: (sessionId) => ({ sessionId, t }),
+  }, LazyQuickPromptsFloatRow)), 'omnimux-assets: quick prompts float bar')
+  ctx.effect(() => ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+    name: 'conversation.input.right',
+    id: 'omnimux-quick-prompts-trigger',
+    order: 15,
+    locale: NS,
+    inject: (sessionId) => ({ sessionId, t }),
+  }, LazyQuickPromptsTrigger)), 'omnimux-assets: quick prompts trigger')
 
   const registerAssetsTab = (sidebarRightTabs) => {
     if (!sidebarRightTabs || typeof sidebarRightTabs.register !== 'function') return () => {}

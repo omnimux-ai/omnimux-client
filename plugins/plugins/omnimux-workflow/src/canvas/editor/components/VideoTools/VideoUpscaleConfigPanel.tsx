@@ -31,6 +31,7 @@ import {
   buildCanonicalUpscaleRouting,
 } from '../../utils/planVideoUpscaleDownstream.ts';
 import { stopToolbarNativeEvent } from '../toolbarPointerGuard';
+import { CustomSelect } from '../../../ui/CustomSelect';
 
 export interface VideoUpscaleConfigPanelProps {
   nodeData: MaterialNodeData;
@@ -217,25 +218,19 @@ export const VideoUpscaleConfigPanel: React.FC<VideoUpscaleConfigPanelProps> = (
             <label htmlFor={modelSelectId} className="wf-video-upscale-panel__label">
               {t('videoUpscale.modelLabel')}
             </label>
-            <select
+            <CustomSelect<string>
               id={modelSelectId}
+              ariaLabel={t('videoUpscale.modelLabel')}
+              variant="standard"
               className="wf-video-upscale-panel__select"
-              data-video-upscale-model-select="true"
+              triggerProps={{ 'data-video-upscale-model-select': 'true' }}
               value={activeModel?.modelId ?? ''}
+              placeholder={t('videoUpscale.selectModelPlaceholder')}
               disabled={controlsDisabled}
-              onChange={(e) => handleSelectModel(e.target.value)}
-            >
-              {!activeModel && (
-                <option value="" disabled>
-                  {t('videoUpscale.selectModelPlaceholder')}
-                </option>
-              )}
-              {models.map((m) => (
-                <option key={m.modelId} value={m.modelId}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
+              popupMatchSelectWidth
+              options={models.map((m) => ({ value: m.modelId, label: m.label }))}
+              onChange={handleSelectModel}
+            />
           </div>
 
           {isStaleModel && (

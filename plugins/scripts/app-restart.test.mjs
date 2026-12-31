@@ -3,7 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { DESKTOP_APPS, inspectMainPids, listMainPids, restartDesktopApp } from './app-restart.mjs';
+import { DESKTOP_APPS, evaluateDevRestartNeed, inspectMainPids, listMainPids, restartDesktopApp } from './app-restart.mjs';
+import { acquireDevRuntimeLease } from './dev-runtime-lease.mjs';
+import { sanitizedDesktopLaunchEnv } from './dev-launch-env.mjs';
 
 const UNLOCKED_DEV_HOME = join(tmpdir(), 'app-restart-unlocked-probe', '.omnimux-dev');
 
@@ -260,6 +262,7 @@ test('app-restart does not report shared-instance when only GUI main and its hos
     waitMs: 0,
     launchWaitMs: 0,
     devHome: UNLOCKED_DEV_HOME,
+    force: true,
   });
   assert.equal(result.ok, true);
   assert.equal(result.status, 'restarted');
@@ -373,6 +376,8 @@ test('app-restart waits for active upgrade lock when waitLockMs is set and fails
     launchWaitMs: 0,
     waitLockMs: 5000,
     waitLockPollMs: 100,
+    devHome: UNLOCKED_DEV_HOME,
+    inspectMaterializeLock: () => ({ busy: false }),
     inspectUpgradeLock: () => {
       checks += 1;
       return checks < 3
@@ -381,7 +386,8 @@ test('app-restart waits for active upgrade lock when waitLockMs is set and fails
     },
   });
   assert.deepEqual(waited, { ok: true, status: 'launched', pid: '900' });
-  assert.equal(checks, 3);
+  // 2 busy checks + 1 clear check to acquire runtime lease + 1 post-acquire TOCTOU re-check.
+  assert.equal(checks, 4);
   assert.ok(nowOffset >= 200);
 
   let unsafeChecks = 0;
@@ -391,6 +397,8 @@ test('app-restart waits for active upgrade lock when waitLockMs is set and fails
     launch: fake.launch,
     waitLockMs: 5000,
     waitLockPollMs: 100,
+    devHome: UNLOCKED_DEV_HOME,
+    inspectMaterializeLock: () => ({ busy: false }),
     inspectUpgradeLock: () => {
       unsafeChecks += 1;
       return { busy: true, reason: 'unsafe-lock', detail: 'symlink lock' };
@@ -399,4 +407,268 @@ test('app-restart waits for active upgrade lock when waitLockMs is set and fails
   assert.equal(unsafe.ok, false);
   assert.equal(unsafe.status, 'dev-upgrade-in-progress');
   assert.equal(unsafeChecks, 1);
+});
+
+test('evaluateDevRestartNeed skips when up-to-date, reloads on client-only drift, and restarts on host drift', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'app-restart-eval-'));
+  try {
+    const devHome = join(scratch, '.omnimux-dev');
+    const profileDir = join(devHome, 'profiles', 'omnimux');
+    const profilePlugins = join(profileDir, 'node_modules');
+    mkdirSync(profilePlugins, { recursive: true });
+    writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
+      dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } },
+      dependencies: { omnimux: '0.1.0', 'omnimux-assets': '0.1.0' },
+    }));
+
+    const startEpoch = 1_700_000_000;
+    const manifest = {
+      status: 'ready',
+      hostPhase: 'ready',
+      pid: 4242,
+      profile: 'omnimux',
+      processStartEpochSec: startEpoch,
+      plugins: [
+        { name: 'omnimux', version: '0.1.0', entrySha256: 'host-a', clientSha256: 'client-a', mtimeSec: startEpoch - 10 },
+        { name: 'omnimux-assets', version: '0.1.0', entrySha256: 'host-b', clientSha256: 'client-b', mtimeSec: startEpoch - 10 },
+      ],
+    };
+    const diskByName = new Map([
+      ['omnimux', { name: 'omnimux', version: '0.1.0', entrySha256: 'host-a', clientSha256: 'client-a', mtimeSec: startEpoch - 10, hostMtimeSec: startEpoch - 10 }],
+      ['omnimux-assets', { name: 'omnimux-assets', version: '0.1.0', entrySha256: 'host-b', clientSha256: 'client-b', mtimeSec: startEpoch - 10, hostMtimeSec: startEpoch - 10 }],
+    ]);
+    const readHealthManifest = () => ({ status: 'ok', manifest });
+    const inspectPlugin = (name) => diskByName.get(name) ?? null;
+    const verifyHealthProcess = () => ({ alive: true });
+    const readProfilePlugins = () => ({ ok: true, missing: false, names: ['omnimux', 'omnimux-assets'] });
+    const baseOpts = {
+      devHome,
+      profilePlugins,
+      mainPid: 4242,
+      readHealthManifest,
+      inspectPlugin,
+      verifyHealthProcess,
+      readProfilePlugins,
+    };
+
+    assert.deepEqual(
+      evaluateDevRestartNeed(baseOpts),
+      { action: 'skip', reason: 'up-to-date', hostChanged: [], clientChanged: [] },
+    );
+
+    // Client-only drift with hostMtimeSec <= processStartEpochSec downgrades to reload-client.
+    diskByName.set('omnimux-assets', {
+      name: 'omnimux-assets',
+      version: '0.1.0',
+      entrySha256: 'host-b',
+      clientSha256: 'client-b-new',
+      mtimeSec: startEpoch + 20,
+      hostMtimeSec: startEpoch - 10,
+    });
+    assert.deepEqual(
+      evaluateDevRestartNeed(baseOpts),
+      { action: 'reload-client', reason: 'client-only-changed', hostChanged: [], clientChanged: ['omnimux-assets'] },
+    );
+
+    // Multi-file host edit (entrySha256 unchanged, hostMtimeSec > processStartEpochSec) forces restart.
+    diskByName.set('omnimux-assets', {
+      name: 'omnimux-assets',
+      version: '0.1.0',
+      entrySha256: 'host-b',
+      clientSha256: 'client-b',
+      mtimeSec: startEpoch + 30,
+      hostMtimeSec: startEpoch + 30,
+    });
+    assert.deepEqual(
+      evaluateDevRestartNeed(baseOpts),
+      { action: 'restart', reason: 'host-changed', hostChanged: ['omnimux-assets'], clientChanged: [] },
+    );
+
+    // Version mismatch forces restart.
+    diskByName.set('omnimux-assets', {
+      name: 'omnimux-assets',
+      version: '0.2.0',
+      entrySha256: 'host-b',
+      clientSha256: 'client-b',
+      mtimeSec: startEpoch - 10,
+      hostMtimeSec: startEpoch - 10,
+    });
+    assert.deepEqual(
+      evaluateDevRestartNeed(baseOpts),
+      { action: 'restart', reason: 'host-changed', hostChanged: ['omnimux-assets'], clientChanged: [] },
+    );
+
+    // Null/missing entrySha256 fails closed to restart.
+    diskByName.set('omnimux-assets', {
+      name: 'omnimux-assets',
+      version: '0.1.0',
+      entrySha256: null,
+      clientSha256: 'client-b',
+      mtimeSec: startEpoch - 10,
+      hostMtimeSec: startEpoch - 10,
+    });
+    assert.deepEqual(
+      evaluateDevRestartNeed(baseOpts),
+      { action: 'restart', reason: 'host-changed', hostChanged: ['omnimux-assets'], clientChanged: [] },
+    );
+
+    // Restore clean disk state, then verify host entry change, new disk plugin, and failed liveness.
+    diskByName.set('omnimux-assets', {
+      name: 'omnimux-assets',
+      version: '0.1.0',
+      entrySha256: 'host-b',
+      clientSha256: 'client-b',
+      mtimeSec: startEpoch - 10,
+      hostMtimeSec: startEpoch - 10,
+    });
+    assert.deepEqual(
+      evaluateDevRestartNeed({
+        ...baseOpts,
+        readProfilePlugins: () => ({ ok: true, missing: false, names: ['omnimux', 'omnimux-assets', 'omnimux-new'] }),
+      }),
+      { action: 'restart', reason: 'host-changed', hostChanged: ['omnimux-new'], clientChanged: [] },
+    );
+
+    assert.deepEqual(
+      evaluateDevRestartNeed({ ...baseOpts, verifyHealthProcess: () => ({ alive: false }) }),
+      { action: 'restart', reason: 'health-unconfirmed', hostChanged: [], clientChanged: [] },
+    );
+
+    assert.deepEqual(
+      evaluateDevRestartNeed({ ...baseOpts, mainPid: 9999 }),
+      { action: 'restart', reason: 'health-unconfirmed', hostChanged: [], clientChanged: [] },
+    );
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test('sanitizedDesktopLaunchEnv strips DSH_* overrides and ELECTRON_RUN_AS_NODE without mutating input', () => {
+  const source = {
+    PATH: '/usr/bin:/bin',
+    DSH_HOME: '/wrong',
+    DSH_PROFILE: 'prod',
+    DSH_PROFILE_DIR: '/wrong',
+    DSH_SESSION_ID: 's1',
+    DSH_SHELL: '1',
+    DSH_WEB_URL: 'http://127.0.0.1:1',
+    DSH_DESKTOP_NEXT_HOME: '/wrong',
+    ELECTRON_RUN_AS_NODE: '1',
+  };
+  const clean = sanitizedDesktopLaunchEnv(source);
+  assert.equal(clean.PATH, '/usr/bin:/bin');
+  assert.equal(clean.DSH_HOME, undefined);
+  assert.equal(clean.DSH_PROFILE, undefined);
+  assert.equal(clean.DSH_PROFILE_DIR, undefined);
+  assert.equal(clean.DSH_SESSION_ID, undefined);
+  assert.equal(clean.DSH_SHELL, undefined);
+  assert.equal(clean.DSH_WEB_URL, undefined);
+  assert.equal(clean.DSH_DESKTOP_NEXT_HOME, undefined);
+  assert.equal(clean.ELECTRON_RUN_AS_NODE, undefined);
+  assert.equal(source.DSH_DESKTOP_NEXT_HOME, '/wrong');
+  assert.equal(source.ELECTRON_RUN_AS_NODE, '1');
+});
+
+test('restartDesktopApp enforces conditional restart, client reload fallback, --force, and runtime lease exclusion', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'app-restart-lease-'));
+  try {
+    const devHome = join(scratch, '.omnimux-dev');
+
+    // 1. up-to-date skips osascript and open.
+    const skipFake = probe({ pids: ['4242'] });
+    const skipRes = restartDesktopApp('dev', {
+      run: skipFake.run,
+      sleep: skipFake.sleep,
+      launch: skipFake.launch,
+      devHome,
+      evaluateRestartNeed: () => ({ action: 'skip', reason: 'up-to-date', hostChanged: [], clientChanged: [] }),
+    });
+    assert.equal(skipRes.ok, true);
+    assert.equal(skipRes.status, 'up-to-date');
+    assert.deepEqual(skipFake.osascriptCalls(), []);
+
+    // 2. client-only drift reloads without quitting when reload succeeds.
+    const reloadFake = probe({ pids: ['4242'] });
+    let reloadInvoked = 0;
+    const reloadRes = restartDesktopApp('dev', {
+      run: reloadFake.run,
+      sleep: reloadFake.sleep,
+      launch: reloadFake.launch,
+      devHome,
+      evaluateRestartNeed: () => ({ action: 'reload-client', reason: 'client-only-changed', hostChanged: [], clientChanged: ['omnimux'] }),
+      reloadClient: () => { reloadInvoked += 1; return { reloaded: true }; },
+    });
+    assert.equal(reloadRes.ok, true);
+    assert.equal(reloadRes.status, 'reloaded');
+    assert.equal(reloadInvoked, 1);
+    assert.deepEqual(reloadFake.osascriptCalls(), []);
+
+    // 3. client-only drift falls back to graceful restart when reload is unavailable.
+    const fallbackFake = probe({ pids: ['4242'] });
+    const fallbackRes = restartDesktopApp('dev', {
+      run: fallbackFake.run,
+      sleep: fallbackFake.sleep,
+      launch: fallbackFake.launch,
+      waitMs: 0,
+      launchWaitMs: 0,
+      devHome,
+      evaluateRestartNeed: () => ({ action: 'reload-client', reason: 'client-only-changed', hostChanged: [], clientChanged: ['omnimux'] }),
+      reloadClient: () => ({ reloaded: false, reason: 'cdp-reload-unavailable' }),
+    });
+    assert.equal(fallbackRes.ok, true);
+    assert.equal(fallbackRes.status, 'restarted');
+    assert.equal(fallbackFake.osascriptCalls().length, 1);
+
+    // 4. force bypasses skip decision.
+    const forceFake = probe({ pids: ['4242'] });
+    const forceRes = restartDesktopApp('dev', {
+      run: forceFake.run,
+      sleep: forceFake.sleep,
+      launch: forceFake.launch,
+      waitMs: 0,
+      launchWaitMs: 0,
+      devHome,
+      force: true,
+      evaluateRestartNeed: () => { throw new Error('force must bypass evaluateRestartNeed'); },
+    });
+    assert.equal(forceRes.ok, true);
+    assert.equal(forceRes.status, 'restarted');
+
+    // 5. active runtime lease blocks restart, and inherited lease allows re-entrancy.
+    const held = acquireDevRuntimeLease({
+      operation: 'cdp-verify',
+      owner: 'other-bot',
+      devHome,
+      ignoreMaterializeLock: true,
+    });
+    assert.equal(held.acquired, true);
+    try {
+      const blockedFake = probe({ pids: ['4242'] });
+      const blockedRes = restartDesktopApp('dev', {
+        run: blockedFake.run,
+        sleep: blockedFake.sleep,
+        launch: blockedFake.launch,
+        devHome,
+      });
+      assert.equal(blockedRes.ok, false);
+      assert.equal(blockedRes.status, 'dev-lease-busy');
+      assert.deepEqual(blockedFake.calls, []);
+
+      const inheritedFake = probe({ pids: ['4242'] });
+      const inheritedRes = restartDesktopApp('dev', {
+        run: inheritedFake.run,
+        sleep: inheritedFake.sleep,
+        launch: inheritedFake.launch,
+        devHome,
+        inheritedLeaseId: held.lease.leaseId,
+        evaluateRestartNeed: () => ({ action: 'skip', reason: 'up-to-date', hostChanged: [], clientChanged: [] }),
+      });
+      assert.equal(inheritedRes.ok, true);
+      assert.equal(inheritedRes.status, 'up-to-date');
+    } finally {
+      held.release();
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });

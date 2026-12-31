@@ -1,0 +1,315 @@
+{
+  "task": "viewer-mention-popover-apple-hig",
+  "issue": "#1727",
+  "verifiedAt": "2026-12-31T03:10:10.490Z",
+  "environment": "headless-chromium",
+  "themeSource": "fallback-exact-tokens",
+  "themeFiles": [
+    "FALLBACK_HOST_THEME_CSS"
+  ],
+  "themesTested": [
+    "dark",
+    "light"
+  ],
+  "narrowViewportTested": "390x640",
+  "screenshots": [
+    "prompt-at-ref-qa-pills-dark.png",
+    "prompt-at-ref-qa-popover-dark.png",
+    "prompt-at-ref-qa-popover-light.png",
+    "prompt-at-ref-qa-hash-dark.png",
+    "prompt-at-ref-qa-narrow.png",
+    "prompt-at-ref-qa-narrow-popover.png"
+  ],
+  "scenarios": {
+    "pasteOneImage": {
+      "text": "以 图片 1 为底，融合 @Image2，保留【构图】",
+      "tokenCount": 1,
+      "tokens": [
+        {
+          "kind": "slot-ref",
+          "label": "图片 1",
+          "materialType": "image",
+          "hasImgThumb": true,
+          "hasIcon": false
+        }
+      ],
+      "overflowX": false
+    },
+    "afterAddImg2": {
+      "text": "以 图片 1 为底，融合 图片 2，保留【构图】",
+      "tokenCount": 2,
+      "tokens": [
+        {
+          "kind": "slot-ref",
+          "label": "图片 1",
+          "materialType": "image",
+          "hasImgThumb": true,
+          "hasIcon": false
+        },
+        {
+          "kind": "slot-ref",
+          "label": "图片 2",
+          "materialType": "image",
+          "hasImgThumb": true,
+          "hasIcon": false
+        }
+      ],
+      "overflowX": false
+    },
+    "afterRemoveImg2": {
+      "text": "以 图片 1 为底，融合 @Image2，保留【构图】",
+      "tokenCount": 1,
+      "tokens": [
+        {
+          "kind": "slot-ref",
+          "label": "图片 1",
+          "materialType": "image",
+          "hasImgThumb": true,
+          "hasIcon": false
+        }
+      ],
+      "overflowX": false
+    },
+    "mixedPills": {
+      "text": "参考 图片 1，动作 视频 2，配音 音频 3，保留【分节标题】与 @Image9。",
+      "tokenCount": 3,
+      "tokens": [
+        {
+          "kind": "slot-ref",
+          "label": "图片 1",
+          "materialType": "image",
+          "hasImgThumb": true,
+          "hasIcon": false
+        },
+        {
+          "kind": "slot-ref",
+          "label": "视频 2",
+          "materialType": "video",
+          "hasImgThumb": true,
+          "hasIcon": false
+        },
+        {
+          "kind": "slot-ref",
+          "label": "音频 3",
+          "materialType": "audio",
+          "hasImgThumb": false,
+          "hasIcon": true
+        }
+      ],
+      "overflowX": false
+    },
+    "pillsDarkMentionOpen": false,
+    "submittedMixed": {
+      "raw": "参考 @素材1，动作 @Video1，配音 @音频1，保留【分节标题】与 @Image9。",
+      "prompt": "参考 图片 1，动作 视频 2，配音 音频 3，保留【分节标题】与 @Image9。"
+    },
+    "emailPopoverOpen": false,
+    "popoverDark": {
+      "zIndex": 2147482650,
+      "backdropFilter": "none",
+      "backgroundColor": "rgb(44, 44, 46)",
+      "backgroundAlpha": 1,
+      "opacity": 1,
+      "display": "flex",
+      "placement": "top",
+      "gapPx": 8,
+      "optionCount": 3,
+      "optionHeights": [
+        44,
+        44,
+        44
+      ],
+      "metaTexts": [
+        "氛围场景.png",
+        "运镜参考.mp4",
+        "口播配音.wav"
+      ],
+      "roleLabels": [
+        "",
+        "参考视频",
+        "配音"
+      ],
+      "thumbWidth": 32,
+      "thumbHeight": 32,
+      "hasMiddleDot": false,
+      "ariaLinked": true,
+      "activeOptionId": "omx-mv-mention-listbox-_r_0_-opt-0",
+      "overflowX": false
+    },
+    "popoverLight": {
+      "zIndex": 2147482650,
+      "backdropFilter": "none",
+      "backgroundColor": "rgb(245, 247, 250)",
+      "backgroundAlpha": 1,
+      "opacity": 1,
+      "display": "flex",
+      "placement": "top",
+      "gapPx": 8,
+      "optionCount": 3,
+      "optionHeights": [
+        44,
+        44,
+        44
+      ],
+      "metaTexts": [
+        "氛围场景.png",
+        "运镜参考.mp4",
+        "口播配音.wav"
+      ],
+      "roleLabels": [
+        "",
+        "参考视频",
+        "配音"
+      ],
+      "thumbWidth": 32,
+      "thumbHeight": 32,
+      "hasMiddleDot": false,
+      "ariaLinked": true,
+      "activeOptionId": "omx-mv-mention-listbox-_r_0_-opt-0",
+      "overflowX": false
+    },
+    "homeEndNavigation": {
+      "initial": "omx-mv-mention-listbox-_r_0_-opt-0",
+      "afterEnd": "omx-mv-mention-listbox-_r_0_-opt-2",
+      "afterHome": "omx-mv-mention-listbox-_r_0_-opt-0"
+    },
+    "hashFilenameSuppression": {
+      "atRest": {
+        "zIndex": 2147482650,
+        "backdropFilter": "none",
+        "backgroundColor": "rgb(44, 44, 46)",
+        "backgroundAlpha": 1,
+        "opacity": 1,
+        "display": "flex",
+        "placement": "top",
+        "gapPx": 8,
+        "optionCount": 2,
+        "optionHeights": [
+          44,
+          44
+        ],
+        "metaTexts": [
+          "",
+          "image.png"
+        ],
+        "roleLabels": [
+          "",
+          ""
+        ],
+        "thumbWidth": 32,
+        "thumbHeight": 32,
+        "hasMiddleDot": false,
+        "ariaLinked": true,
+        "activeOptionId": "omx-mv-mention-listbox-_r_0_-opt-0",
+        "overflowX": false
+      },
+      "onSearch": {
+        "zIndex": 2147482650,
+        "backdropFilter": "none",
+        "backgroundColor": "rgb(44, 44, 46)",
+        "backgroundAlpha": 1,
+        "opacity": 1,
+        "display": "flex",
+        "placement": "top",
+        "gapPx": 8,
+        "optionCount": 1,
+        "optionHeights": [
+          44
+        ],
+        "metaTexts": [
+          "ce98c9ff18bd269dbb91f19e0081447c.png"
+        ],
+        "roleLabels": [
+          ""
+        ],
+        "thumbWidth": 32,
+        "thumbHeight": 32,
+        "hasMiddleDot": false,
+        "ariaLinked": true,
+        "activeOptionId": "omx-mv-mention-listbox-_r_0_-opt-0",
+        "overflowX": false
+      }
+    },
+    "filteredCount": 1,
+    "submissionsBeforeSelect": 1,
+    "afterMentionSelect": {
+      "popoverOpen": false,
+      "submissionsLen": 1,
+      "tokenCount": 1,
+      "lastTokenLabel": "视频 2",
+      "rawPrompt": "user@image1.com @ref[video_ref_ref_vid-1:1:运镜参考.mp4] "
+    },
+    "afterAtomicBackspace": 0,
+    "narrowState": {
+      "text": "参考 图片 1，动作 视频 2，配音 音频 3。",
+      "tokenCount": 3,
+      "tokens": [
+        {
+          "kind": "slot-ref",
+          "label": "图片 1",
+          "materialType": "image",
+          "hasImgThumb": true,
+          "hasIcon": false
+        },
+        {
+          "kind": "slot-ref",
+          "label": "视频 2",
+          "materialType": "video",
+          "hasImgThumb": true,
+          "hasIcon": false
+        },
+        {
+          "kind": "slot-ref",
+          "label": "音频 3",
+          "materialType": "audio",
+          "hasImgThumb": false,
+          "hasIcon": true
+        }
+      ],
+      "overflowX": false
+    },
+    "narrowPopover": {
+      "zIndex": 2147482650,
+      "backdropFilter": "none",
+      "backgroundColor": "rgb(44, 44, 46)",
+      "backgroundAlpha": 1,
+      "opacity": 1,
+      "display": "flex",
+      "placement": "top",
+      "gapPx": 8,
+      "optionCount": 3,
+      "optionHeights": [
+        44,
+        44,
+        44
+      ],
+      "metaTexts": [
+        "氛围场景.png",
+        "运镜参考.mp4",
+        "口播配音.wav"
+      ],
+      "roleLabels": [
+        "",
+        "参考视频",
+        "配音"
+      ],
+      "thumbWidth": 32,
+      "thumbHeight": 32,
+      "hasMiddleDot": false,
+      "ariaLinked": true,
+      "activeOptionId": "omx-mv-mention-listbox-_r_0_-opt-0",
+      "overflowX": false
+    },
+    "fullscreenEscapeIsolation": {
+      "fpPopZ": 2147482650,
+      "fpOverlayZ": 2147482500,
+      "afterFpMentionEscape": {
+        "mentionOpen": false,
+        "fullscreenOpen": true
+      }
+    }
+  },
+  "untestedItems": [
+    "Electron live desktop Dev window manual typing after merge sync"
+  ]
+}

@@ -1,0 +1,1145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>图像生成 @ 菜单交互演示</title>
+  <style>
+    :root {
+      --dsw-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+      --dsw-alias-bg-base: #ffffff;
+      --dsw-alias-card-fill: #fafafa;
+      --dsw-alias-bg-module-platform: #f5f6f7;
+      --dsw-alias-bg-layer-1: #ffffff;
+      --dsw-alias-bg-layer-2: #ffffff;
+      --dsw-alias-bg-layer-3: #f2f4f7;
+      --dsw-alias-label-primary: #0f1115;
+      --dsw-alias-label-secondary: #4e545f;
+      --dsw-alias-label-tertiary: #606772;
+      --dsw-alias-border-l1: rgba(0, 0, 0, 0.06);
+      --dsw-alias-border-l2: rgba(0, 0, 0, 0.12);
+      --dsw-alias-border-l3: rgba(0, 0, 0, 0.18);
+      --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+      --dsw-alias-interactive-bg-active: rgba(38, 49, 72, 0.10);
+      --dsw-alias-button-primary-fill: #0f1115;
+      --dsw-alias-label-primary-foreground: #ffffff;
+      --dsw-radius-sm: 8px;
+      --dsw-radius-md: 12px;
+      --dsw-radius-lg: 16px;
+      --dsw-elevation-stroke: 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+      --dsw-elevation-prominent: var(--dsw-elevation-stroke), 0 8px 24px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.06);
+      --dsw-shadow-lv3: 0 0 1px 0 rgba(0, 0, 0, 0.2), 0 4px 12px 0 rgba(0, 0, 0, 0.06), 0 14px 36px 0 rgba(0, 0, 0, 0.12);
+
+      --omnimux-accent-solid: #4f46e5;
+      --omnimux-accent-hover: #4338ca;
+      --omnimux-accent-on-solid: #ffffff;
+      --omnimux-accent-container: rgba(79, 70, 229, 0.11);
+      --omnimux-accent-on-container: #4338ca;
+      --omnimux-accent-ring: rgba(79, 70, 229, 0.75);
+
+      --omnimux-motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+      --omnimux-motion-dur-press: 90ms;
+      --omnimux-motion-dur-fast: 140ms;
+      --omnimux-motion-press-scale: 0.96;
+      --omnimux-motion-press-scale-subtle: 0.985;
+    }
+
+    body[data-ds-dark-theme],
+    html[data-theme="dark"] body {
+      --dsw-alias-bg-base: #151517;
+      --dsw-alias-card-fill: #212123;
+      --dsw-alias-bg-module-platform: #353638;
+      --dsw-alias-bg-layer-1: #232324;
+      --dsw-alias-bg-layer-2: #2c2c2e;
+      --dsw-alias-bg-layer-3: #353638;
+      --dsw-alias-label-primary: #f9fafb;
+      --dsw-alias-label-secondary: #cfd3d6;
+      --dsw-alias-label-tertiary: #adb2b8;
+      --dsw-alias-border-l1: rgba(255, 255, 255, 0.08);
+      --dsw-alias-border-l2: rgba(255, 255, 255, 0.14);
+      --dsw-alias-border-l3: rgba(255, 255, 255, 0.20);
+      --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+      --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+      --dsw-alias-button-primary-fill: #f9fafb;
+      --dsw-alias-label-primary-foreground: #0f1115;
+      --dsw-elevation-stroke: 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+      --dsw-elevation-prominent: var(--dsw-elevation-stroke), 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.24);
+      --dsw-shadow-lv3: 0 0 1px 0 rgba(255, 255, 255, 0.12), 0 14px 36px 0 rgba(0, 0, 0, 0.52);
+
+      --omnimux-accent-solid: #b0b2ff;
+      --omnimux-accent-hover: #c4c5ff;
+      --omnimux-accent-on-solid: #0b0d12;
+      --omnimux-accent-container: rgba(176, 178, 255, 0.17);
+      --omnimux-accent-on-container: #ceceff;
+      --omnimux-accent-ring: rgba(176, 178, 255, 0.62);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+      font-family: var(--dsw-font-family);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .demo-shell {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px 16px 32px;
+      gap: 16px;
+    }
+
+    .demo-controls {
+      width: 100%;
+      max-width: 860px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 16px;
+      background: var(--dsw-alias-card-fill);
+      border: 1px solid var(--dsw-alias-border-l2);
+    }
+
+    .demo-controls__group {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .demo-controls__spacer {
+      flex: 1 1 auto;
+    }
+
+    .demo-ctrl-btn {
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 9999px;
+      corner-shape: round;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out),
+                  color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out),
+                  transform var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out);
+    }
+
+    .demo-ctrl-btn:hover {
+      background: var(--dsw-alias-interactive-bg-hover);
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .demo-ctrl-btn:active {
+      transform: scale(var(--omnimux-motion-press-scale));
+    }
+
+    .demo-ctrl-btn.is-active {
+      background: var(--omnimux-accent-container);
+      color: var(--omnimux-accent-on-container);
+    }
+
+    .demo-ctrl-btn:focus-visible {
+      outline: 2px solid var(--omnimux-accent-ring);
+      outline-offset: 2px;
+    }
+
+    .stage-frame {
+      position: relative;
+      width: 100%;
+      max-width: 860px;
+      min-height: 540px;
+      border-radius: 20px;
+      background: var(--dsw-alias-card-fill);
+      border: 1px solid var(--dsw-alias-border-l2);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 20px;
+      gap: 20px;
+      overflow: hidden;
+    }
+
+    .stage-frame.is-bottom-mode {
+      justify-content: flex-start;
+    }
+
+    .preview-canvas {
+      width: 100%;
+      max-width: 560px;
+      height: 360px;
+      margin: 0 auto;
+      border-radius: 16px;
+      overflow: hidden;
+      background: var(--dsw-alias-bg-module-platform);
+      border: 1px solid var(--dsw-alias-border-l1);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .stage-frame.is-bottom-mode .preview-canvas {
+      order: 2;
+      height: 220px;
+    }
+
+    .preview-canvas img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .composer-outer {
+      display: flex;
+      align-items: flex-end;
+      gap: 10px;
+      width: 100%;
+      position: relative;
+    }
+
+    .stage-frame.is-bottom-mode .composer-outer {
+      order: 1;
+    }
+
+    .mode-rail {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 14px;
+      background: var(--dsw-alias-bg-layer-1);
+      border: 1px solid var(--dsw-alias-border-l2);
+      flex-shrink: 0;
+    }
+
+    .mode-rail-btn {
+      width: 44px;
+      height: 44px;
+      border: none;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--dsw-alias-label-secondary);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .mode-rail-btn.is-active {
+      background: var(--dsw-alias-bg-module-platform);
+      color: var(--dsw-alias-label-primary);
+    }
+
+    .composer-card {
+      flex: 1 1 auto;
+      min-width: 0;
+      background: var(--dsw-alias-bg-layer-1);
+      border: 1px solid var(--omnimux-accent-ring);
+      border-radius: 16px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      position: relative;
+    }
+
+    .composer-top {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .slot-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .slot-card {
+      width: 40px;
+      height: 56px;
+      border-radius: 8px;
+      overflow: hidden;
+      position: relative;
+      flex-shrink: 0;
+      background: var(--dsw-alias-bg-module-platform);
+    }
+
+    .slot-card::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2);
+      pointer-events: none;
+    }
+
+    .slot-card img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 20%;
+      display: block;
+    }
+
+    .slot-add {
+      width: 40px;
+      height: 56px;
+      border-radius: 8px;
+      border: 1px dashed var(--dsw-alias-border-l3);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .prompt-input-wrap {
+      flex: 1 1 auto;
+      min-width: 0;
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      padding-top: 2px;
+    }
+
+    .prompt-input {
+      width: 100%;
+      min-height: 44px;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--dsw-alias-label-primary);
+      font-family: inherit;
+      font-size: 14px;
+      line-height: 22px;
+      padding: 0;
+    }
+
+    .composer-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .composer-chips {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .capsule-pill {
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 9999px;
+      corner-shape: round;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      font-size: 13px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+
+    .composer-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-left: auto;
+    }
+
+    .cost-label {
+      font-size: 12px;
+      color: var(--dsw-alias-label-secondary);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .send-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      corner-shape: round;
+      border: none;
+      background: var(--dsw-alias-button-primary-fill);
+      color: var(--dsw-alias-label-primary-foreground);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    /* ============ Target Component: .omx-mv-mention-popover ============ */
+    @keyframes omx-mv-mention-in-top {
+      from {
+        opacity: 0;
+        transform: translateY(4px) scale(0.97);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    @keyframes omx-mv-mention-in-bottom {
+      from {
+        opacity: 0;
+        transform: translateY(-4px) scale(0.97);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    .omx-mv-mention-popover {
+      position: fixed;
+      z-index: 2147482650;
+      box-sizing: border-box;
+      left: var(--omx-mv-mention-left, 12px);
+      top: var(--omx-mv-mention-top, auto);
+      bottom: var(--omx-mv-mention-bottom, auto);
+      width: var(--omx-mv-mention-width, 280px);
+      max-width: calc(100vw - 24px);
+      max-height: var(--omx-mv-mention-max-height, 320px);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
+      color: var(--dsw-alias-label-primary);
+      border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: var(--dsw-radius-lg, 16px);
+      box-shadow: var(--dsw-shadow-lv3, var(--dsw-elevation-prominent));
+      padding: 6px;
+    }
+
+    .omx-mv-mention-popover[data-placement="top"] {
+      transform-origin: bottom left;
+      animation: omx-mv-mention-in-top var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out) both;
+    }
+
+    .omx-mv-mention-popover[data-placement="bottom"] {
+      transform-origin: top left;
+      animation: omx-mv-mention-in-bottom var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out) both;
+    }
+
+    .omx-mv-mention-popover__header {
+      flex: 0 0 auto;
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 500;
+      color: var(--dsw-alias-label-secondary);
+      padding: 4px 8px 6px;
+      user-select: none;
+    }
+
+    .omx-mv-mention-popover__list {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .omx-mv-mention-popover__empty {
+      font-size: 13px;
+      line-height: 18px;
+      color: var(--dsw-alias-label-secondary);
+      padding: 12px;
+      text-align: center;
+    }
+
+    .omx-mv-mention-popover__empty-block {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 8px 12px;
+    }
+
+    .omx-mv-mention-popover__action {
+      height: 32px;
+      padding: 0 14px;
+      border-radius: 9999px;
+      corner-shape: round;
+      border: none;
+      background: var(--dsw-alias-bg-module-platform);
+      color: var(--dsw-alias-label-primary);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out),
+                  transform var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out);
+    }
+
+    .omx-mv-mention-popover__action:hover {
+      background: var(--dsw-alias-interactive-bg-active);
+    }
+
+    .omx-mv-mention-popover__action:active {
+      transform: scale(var(--omnimux-motion-press-scale));
+    }
+
+    .omx-mv-mention-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      min-width: 0;
+      min-height: 44px;
+      padding: 4px 8px 4px 4px;
+      border: none;
+      background: transparent;
+      border-radius: 10px;
+      color: var(--dsw-alias-label-primary);
+      font-family: inherit;
+      cursor: pointer;
+      text-align: left;
+      box-sizing: border-box;
+      flex-shrink: 0;
+      transition: background-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out),
+                  color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out),
+                  transform var(--omnimux-motion-dur-press) var(--omnimux-motion-ease-out);
+    }
+
+    .omx-mv-mention-item--highlighted {
+      background: var(--omnimux-accent-container);
+      color: var(--omnimux-accent-on-container);
+    }
+
+    .omx-mv-mention-item:active {
+      transform: scale(var(--omnimux-motion-press-scale-subtle));
+    }
+
+    .omx-mv-mention-item:focus-visible {
+      outline: 2px solid var(--omnimux-accent-ring);
+      outline-offset: -2px;
+    }
+
+    .omx-mv-mention-item__thumb-wrap {
+      position: relative;
+      width: 32px;
+      height: 32px;
+      border-radius: 6px;
+      overflow: hidden;
+      flex-shrink: 0;
+      background: var(--dsw-alias-bg-module-platform);
+    }
+
+    .omx-mv-mention-item__thumb-wrap::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l1);
+    }
+
+    .omx-mv-mention-item__thumb {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 20%;
+      display: block;
+    }
+
+    .omx-mv-mention-item__icon-box {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 32px;
+      height: 32px;
+      border-radius: 6px;
+      background: var(--dsw-alias-bg-module-platform);
+      color: var(--dsw-alias-label-secondary);
+      flex-shrink: 0;
+    }
+
+    .omx-mv-mention-item__text {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      flex: 1 1 auto;
+      gap: 1px;
+    }
+
+    .omx-mv-mention-item__name {
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .omx-mv-mention-item__meta {
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--dsw-alias-label-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .omx-mv-mention-item__match {
+      background: transparent;
+      color: var(--omnimux-accent-on-container);
+      font-weight: 600;
+    }
+
+    .omx-mv-mention-item__role {
+      font-size: 12px;
+      line-height: 16px;
+      color: var(--dsw-alias-label-secondary);
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+
+    .omx-mv-mention-item__kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      color: var(--omnimux-accent-on-container);
+      opacity: 0;
+      transition: opacity var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+    }
+
+    .omx-mv-mention-item--highlighted .omx-mv-mention-item__kbd {
+      opacity: 0.78;
+    }
+
+    .omx-mv-mention-item--highlighted .omx-mv-mention-item__meta,
+    .omx-mv-mention-item--highlighted .omx-mv-mention-item__role {
+      color: var(--omnimux-accent-on-container);
+      opacity: 0.86;
+    }
+
+    .query-input {
+      height: 32px;
+      width: 128px;
+      padding: 0 12px;
+      border-radius: 12px;
+      border: 1px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-primary);
+      font-family: inherit;
+      font-size: 13px;
+    }
+
+    @media (max-width: 600px) {
+      .demo-shell {
+        padding: 12px 12px 24px;
+      }
+      .stage-frame {
+        padding: 14px;
+        min-height: 500px;
+      }
+      .preview-canvas {
+        height: 240px;
+      }
+      .mode-rail {
+        display: none;
+      }
+      .composer-top {
+        flex-direction: column;
+      }
+      .query-input {
+        width: 112px;
+        font-size: 16px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .omx-mv-mention-popover,
+      .omx-mv-mention-item,
+      .omx-mv-mention-item__kbd,
+      .omx-mv-mention-popover__action,
+      .demo-ctrl-btn {
+        animation: none !important;
+        transition: none !important;
+      }
+    }
+  </style>
+</head>
+<body data-ds-dark-theme="true">
+  <main class="demo-shell">
+    <nav class="demo-controls" aria-label="交互场景控制">
+      <div class="demo-controls__group" role="group" aria-label="列表状态">
+        <button type="button" class="demo-ctrl-btn is-active" data-scene="default">双图默认</button>
+        <button type="button" class="demo-ctrl-btn" data-scene="mixed">多模态混排</button>
+        <button type="button" class="demo-ctrl-btn" data-scene="empty">空态</button>
+        <button type="button" class="demo-ctrl-btn" data-scene="nomatch">无匹配</button>
+      </div>
+      <div class="demo-controls__spacer"></div>
+      <div class="demo-controls__group" role="group" aria-label="显示设置">
+        <input id="query-box" type="text" class="query-input" placeholder="筛选关键词" aria-label="筛选关键词" />
+        <button type="button" class="demo-ctrl-btn" id="placement-toggle">向下展开</button>
+        <button type="button" class="demo-ctrl-btn" id="theme-toggle">浅色主题</button>
+      </div>
+    </nav>
+
+    <section class="stage-frame" id="stage-frame" aria-label="图像生成工作区">
+      <div class="preview-canvas">
+        <img id="canvas-image" alt="白色陶瓷马克杯棚拍参考图" />
+      </div>
+
+      <div class="composer-outer">
+        <div class="mode-rail" role="tablist" aria-label="生成类型切换">
+          <button type="button" role="tab" aria-selected="true" class="mode-rail-btn is-active">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <circle cx="8.5" cy="8.5" r="1.5" />
+              <polyline points="21 15 16 10 5 21" />
+            </svg>
+            <span>图像</span>
+          </button>
+          <button type="button" role="tab" aria-selected="false" class="mode-rail-btn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="23 7 16 12 23 17 23 7" />
+              <rect x="1" y="5" width="15" height="14" rx="2" />
+            </svg>
+            <span>视频</span>
+          </button>
+        </div>
+
+        <div class="composer-card">
+          <div class="composer-top">
+            <div class="slot-row" id="slot-row"></div>
+            <div class="prompt-input-wrap">
+              <div
+                id="prompt-anchor"
+                class="prompt-input"
+                contenteditable="true"
+                role="textbox"
+                aria-multiline="true"
+                aria-label="提示词输入框"
+                aria-controls="omx-mv-mention-listbox"
+                aria-expanded="true"
+              >@</div>
+            </div>
+          </div>
+
+          <div class="composer-toolbar">
+            <div class="composer-chips">
+              <span class="capsule-pill">GPT Image 2.6</span>
+              <span class="capsule-pill">自适应 1K 自动 PNG 1</span>
+            </div>
+            <div class="composer-right">
+              <span class="cost-label">预估消耗 ≈0.11 积分</span>
+              <button type="button" class="send-btn" aria-label="生成">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="12" y1="19" x2="12" y2="5" />
+                  <polyline points="5 12 12 5 19 12" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div
+    id="omx-mv-mention-listbox"
+    class="omx-mv-mention-popover"
+    role="listbox"
+    aria-label="当前参考素材"
+    data-placement="top"
+  >
+    <div class="omx-mv-mention-popover__header">当前参考素材</div>
+    <div class="omx-mv-mention-popover__list" id="mention-list"></div>
+  </div>
+
+  <script>
+    function makePortraitDataUrl(bgTop, bgBottom, hair, accent) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+        <defs>
+          <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="${bgTop}" />
+            <stop offset="100%" stop-color="${bgBottom}" />
+          </linearGradient>
+        </defs>
+        <rect width="96" height="96" fill="url(#g)" />
+        <path d="M18 96 C20 68 76 68 78 96 Z" fill="${accent}" />
+        <ellipse cx="48" cy="40" rx="22" ry="26" fill="${hair}" />
+        <ellipse cx="48" cy="44" rx="16" ry="20" fill="#f3d6c4" />
+        <path d="M30 40 C32 20 64 20 66 40 C58 30 38 30 30 40 Z" fill="${hair}" />
+      </svg>`;
+      return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    }
+
+    function makeMugDataUrl() {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420">
+        <rect width="640" height="420" fill="#efeff1" />
+        <rect y="286" width="640" height="134" fill="#e2e3e6" />
+        <ellipse cx="300" cy="306" rx="118" ry="18" fill="rgba(0,0,0,0.08)" />
+        <path d="M388 138 C456 138 456 262 384 262" fill="none" stroke="#f7f5f0" stroke-width="26" stroke-linecap="round" />
+        <path d="M388 148 C442 148 442 252 384 252" fill="none" stroke="#d9d6cf" stroke-width="2" />
+        <rect x="206" y="102" width="188" height="202" rx="18" fill="#f7f5f0" />
+        <rect x="206" y="102" width="44" height="202" rx="18" fill="#ebe7df" />
+        <ellipse cx="300" cy="108" rx="94" ry="14" fill="#e5e1d8" />
+        <ellipse cx="300" cy="108" rx="82" ry="9" fill="#d3cfc6" />
+      </svg>`;
+      return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    }
+
+    const IMG_1 = makePortraitDataUrl("#e6e1dc", "#cbc3bc", "#2d2524", "#ffffff");
+    const IMG_2 = makePortraitDataUrl("#dbe0e8", "#bfc6d2", "#262328", "#2d323a");
+    document.getElementById("canvas-image").src = makeMugDataUrl();
+
+    const HASH_RE = /^(?:[0-9a-f]{24,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\.[a-z0-9]{2,5})?$/i;
+    const GENERIC_ROLE_SET = new Set(["图片", "视频", "音频", "参考图", "参考图片", "参考素材", "参考"]);
+
+    const SCENES = {
+      default: [
+        { id: "1", type: "image", slotIndex: 0, label: "ce98c9ff18bd269dbb91f19e0081447c.png", roleLabel: "参考图", thumb: IMG_1 },
+        { id: "2", type: "image", slotIndex: 1, label: "image.png", roleLabel: "参考图", thumb: IMG_2 },
+      ],
+      mixed: [
+        { id: "1", type: "image", slotIndex: 0, label: "portrait-studio-a.png", roleLabel: "首帧", thumb: IMG_1 },
+        { id: "2", type: "image", slotIndex: 1, label: "ce98c9ff18bd269dbb91f19e0081447c.png", roleLabel: "尾帧", thumb: IMG_2 },
+        { id: "3", type: "video", slotIndex: 2, label: "camera-orbit-move.mp4", roleLabel: "参考视频", thumb: "" },
+        { id: "4", type: "audio", slotIndex: 3, label: "voiceover-take2.wav", roleLabel: "配音", thumb: "" },
+      ],
+      empty: [],
+      nomatch: [
+        { id: "1", type: "image", slotIndex: 0, label: "ce98c9ff18bd269dbb91f19e0081447c.png", roleLabel: "参考图", thumb: IMG_1 },
+      ],
+    };
+
+    let state = {
+      scene: "default",
+      query: "",
+      placement: "top",
+      activeIndex: 0,
+      dark: true,
+    };
+
+    function mediaNoun(type) {
+      if (type === "video") return "视频";
+      if (type === "audio") return "音频";
+      return "图片";
+    }
+
+    function primaryLabel(item) {
+      return `${mediaNoun(item.type)} ${item.slotIndex + 1}`;
+    }
+
+    function secondaryText(item, query) {
+      const primary = primaryLabel(item);
+      if (!item.label || item.label === primary) return "";
+      if (HASH_RE.test(item.label.trim())) {
+        if (query && item.label.toLowerCase().includes(query.toLowerCase())) return item.label;
+        return "";
+      }
+      return item.label;
+    }
+
+    function roleText(item) {
+      const role = (item.roleLabel || "").trim();
+      if (!role || role === mediaNoun(item.type) || GENERIC_ROLE_SET.has(role)) return "";
+      return role;
+    }
+
+    function iconSvg(type) {
+      if (type === "video") {
+        return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="14" height="14" rx="2"/><path d="m16 10 6-3v10l-6-3z"/></svg>`;
+      }
+      if (type === "audio") {
+        return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg>`;
+      }
+      return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>`;
+    }
+
+    const RETURN_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg>`;
+
+    function highlightHtml(text, query) {
+      const span = document.createElement("span");
+      const q = query.trim();
+      if (!q) {
+        span.textContent = text;
+        return span;
+      }
+      const idx = text.toLowerCase().indexOf(q.toLowerCase());
+      if (idx < 0) {
+        span.textContent = text;
+        return span;
+      }
+      span.append(document.createTextNode(text.slice(0, idx)));
+      const mark = document.createElement("mark");
+      mark.className = "omx-mv-mention-item__match";
+      mark.textContent = text.slice(idx, idx + q.length);
+      span.append(mark, document.createTextNode(text.slice(idx + q.length)));
+      return span;
+    }
+
+    function positionPopover() {
+      const anchor = document.getElementById("prompt-anchor");
+      const pop = document.getElementById("omx-mv-mention-listbox");
+      const rect = anchor.getBoundingClientRect();
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 720;
+      const width = Math.min(280, Math.max(200, vw - 24));
+      const left = Math.max(12, Math.min(rect.left, vw - width - 12));
+      const lineTop = rect.top;
+      const lineBottom = Math.min(rect.bottom, rect.top + 24);
+      pop.dataset.placement = state.placement;
+      pop.style.setProperty("--omx-mv-mention-left", `${Math.round(left)}px`);
+      pop.style.setProperty("--omx-mv-mention-width", `${Math.round(width)}px`);
+      if (state.placement === "top") {
+        pop.style.setProperty("--omx-mv-mention-top", "auto");
+        pop.style.setProperty("--omx-mv-mention-bottom", `${Math.round(Math.max(12, vh - lineTop + 8))}px`);
+        pop.style.setProperty("--omx-mv-mention-max-height", `${Math.round(Math.min(320, Math.max(140, lineTop - 16)))}px`);
+      } else {
+        pop.style.setProperty("--omx-mv-mention-top", `${Math.round(Math.max(12, lineBottom + 8))}px`);
+        pop.style.setProperty("--omx-mv-mention-bottom", "auto");
+        pop.style.setProperty("--omx-mv-mention-max-height", `${Math.round(Math.min(320, Math.max(140, vh - lineBottom - 16)))}px`);
+      }
+    }
+
+    function render() {
+      const stage = document.getElementById("stage-frame");
+      stage.classList.toggle("is-bottom-mode", state.placement === "bottom");
+
+      const allItems = SCENES[state.scene] || [];
+      const slotRow = document.getElementById("slot-row");
+      slotRow.innerHTML = "";
+      for (const item of allItems.slice(0, 2)) {
+        if (item.thumb) {
+          const card = document.createElement("div");
+          card.className = "slot-card";
+          const img = document.createElement("img");
+          img.src = item.thumb;
+          img.alt = primaryLabel(item);
+          card.appendChild(img);
+          slotRow.appendChild(card);
+        }
+      }
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "slot-add";
+      addBtn.setAttribute("aria-label", "添加参考素材");
+      addBtn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>`;
+      slotRow.appendChild(addBtn);
+
+      const q = (state.scene === "nomatch" ? "zzz" : state.query).trim();
+      const filtered = q
+        ? allItems.filter((item) => {
+            const name = primaryLabel(item).toLowerCase();
+            return name.includes(q.toLowerCase()) || item.label.toLowerCase().includes(q.toLowerCase()) || (item.roleLabel || "").includes(q);
+          })
+        : allItems;
+
+      if (state.activeIndex >= filtered.length) state.activeIndex = 0;
+
+      const list = document.getElementById("mention-list");
+      list.innerHTML = "";
+
+      if (allItems.length === 0 && !q) {
+        const block = document.createElement("div");
+        block.className = "omx-mv-mention-popover__empty-block";
+        const msg = document.createElement("div");
+        msg.className = "omx-mv-mention-popover__empty";
+        msg.textContent = "暂无参考素材";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "omx-mv-mention-popover__action";
+        btn.textContent = "添加素材";
+        btn.addEventListener("click", () => {
+          state.scene = "default";
+          syncButtons();
+          render();
+        });
+        block.append(msg, btn);
+        list.appendChild(block);
+      } else if (filtered.length === 0) {
+        const msg = document.createElement("div");
+        msg.className = "omx-mv-mention-popover__empty";
+        msg.textContent = "没有匹配的素材";
+        list.appendChild(msg);
+      } else {
+        filtered.forEach((item, idx) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.id = `omx-mv-mention-listbox-opt-${idx}`;
+          btn.setAttribute("role", "option");
+          btn.setAttribute("aria-selected", String(idx === state.activeIndex));
+          btn.title = `${primaryLabel(item)} (${item.label})`;
+          btn.className = `omx-mv-mention-item${idx === state.activeIndex ? " omx-mv-mention-item--highlighted" : ""}`;
+          btn.addEventListener("mouseenter", () => {
+            state.activeIndex = idx;
+            render();
+          });
+          btn.addEventListener("click", () => {
+            state.activeIndex = idx;
+            render();
+          });
+
+          if (item.thumb) {
+            const wrap = document.createElement("span");
+            wrap.className = "omx-mv-mention-item__thumb-wrap";
+            const img = document.createElement("img");
+            img.src = item.thumb;
+            img.alt = "";
+            img.className = "omx-mv-mention-item__thumb";
+            wrap.appendChild(img);
+            btn.appendChild(wrap);
+          } else {
+            const box = document.createElement("span");
+            box.className = "omx-mv-mention-item__icon-box";
+            box.innerHTML = iconSvg(item.type);
+            btn.appendChild(box);
+          }
+
+          const textCol = document.createElement("span");
+          textCol.className = "omx-mv-mention-item__text";
+          const nameEl = document.createElement("span");
+          nameEl.className = "omx-mv-mention-item__name";
+          nameEl.appendChild(highlightHtml(primaryLabel(item), q));
+          textCol.appendChild(nameEl);
+
+          const meta = secondaryText(item, q);
+          if (meta) {
+            const metaEl = document.createElement("span");
+            metaEl.className = "omx-mv-mention-item__meta";
+            metaEl.appendChild(highlightHtml(meta, q));
+            textCol.appendChild(metaEl);
+          }
+          btn.appendChild(textCol);
+
+          const role = roleText(item);
+          if (role) {
+            const roleEl = document.createElement("span");
+            roleEl.className = "omx-mv-mention-item__role";
+            roleEl.textContent = role;
+            btn.appendChild(roleEl);
+          }
+
+          const kbd = document.createElement("span");
+          kbd.className = "omx-mv-mention-item__kbd";
+          kbd.setAttribute("aria-hidden", "true");
+          kbd.innerHTML = RETURN_SVG;
+          btn.appendChild(kbd);
+
+          list.appendChild(btn);
+        });
+      }
+
+      document.getElementById("prompt-anchor").setAttribute(
+        "aria-activedescendant",
+        filtered.length > 0 ? `omx-mv-mention-listbox-opt-${state.activeIndex}` : ""
+      );
+      requestAnimationFrame(positionPopover);
+    }
+
+    function syncButtons() {
+      document.querySelectorAll("[data-scene]").forEach((btn) => {
+        btn.classList.toggle("is-active", btn.dataset.scene === state.scene);
+      });
+      document.getElementById("placement-toggle").textContent = state.placement === "top" ? "向下展开" : "向上展开";
+      document.getElementById("theme-toggle").textContent = state.dark ? "浅色主题" : "深色主题";
+    }
+
+    document.querySelectorAll("[data-scene]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.scene = btn.dataset.scene;
+        state.activeIndex = 0;
+        if (state.scene !== "nomatch") {
+          document.getElementById("query-box").value = state.query;
+        }
+        syncButtons();
+        render();
+      });
+    });
+
+    document.getElementById("query-box").addEventListener("input", (event) => {
+      state.query = event.target.value;
+      state.activeIndex = 0;
+      if (state.scene === "nomatch" && state.query) state.scene = "default";
+      syncButtons();
+      render();
+    });
+
+    document.getElementById("placement-toggle").addEventListener("click", () => {
+      state.placement = state.placement === "top" ? "bottom" : "top";
+      syncButtons();
+      render();
+    });
+
+    document.getElementById("theme-toggle").addEventListener("click", () => {
+      state.dark = !state.dark;
+      if (state.dark) {
+        document.body.setAttribute("data-ds-dark-theme", "true");
+        document.documentElement.setAttribute("data-theme", "dark");
+      } else {
+        document.body.removeAttribute("data-ds-dark-theme");
+        document.documentElement.removeAttribute("data-theme");
+      }
+      syncButtons();
+      render();
+    });
+
+    document.addEventListener("keydown", (event) => {
+      const items = document.querySelectorAll("#mention-list [role='option']");
+      if (items.length === 0) return;
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        state.activeIndex = (state.activeIndex + 1) % items.length;
+        render();
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        state.activeIndex = (state.activeIndex - 1 + items.length) % items.length;
+        render();
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        state.activeIndex = 0;
+        render();
+      } else if (event.key === "End") {
+        event.preventDefault();
+        state.activeIndex = items.length - 1;
+        render();
+      }
+    });
+
+    window.addEventListener("resize", positionPopover);
+    syncButtons();
+    render();
+  </script>
+</body>
+</html>

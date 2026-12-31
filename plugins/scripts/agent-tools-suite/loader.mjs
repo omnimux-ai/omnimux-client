@@ -3,7 +3,9 @@
  * @description 全局工具动态加载器：从各插件中扫描并收集全量 DSH Agent 工具
  */
 
+import { randomBytes } from 'node:crypto';
 import { readdirSync, existsSync, readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,6 +15,14 @@ const DEFAULT_PLUGINS_WORKSPACE = resolve(dirname(fileURLToPath(import.meta.url)
 const ISOLATED_ENV_DELETE = ['OMNIMUX_API_KEY', 'OMNIMUX_TOKEN', 'OMNIMUX_ACCESS_TOKEN'];
 
 const CLIP_PLUGIN = 'omnimux-clip';
+const BOTS_PLUGIN = 'omnimux-bots';
+const BROWSER_PLUGIN = 'omnimux-browser';
+const MIN_BOTS_TOOLS = 33;
+const MIN_BROWSER_TOOLS = 27;
+export const BOTS_FIXTURE = Object.freeze({
+  botId: 'bot_fixture_main',
+  sessionId: 'budget-probe',
+});
 const CLIP_TOOL_NAMES = [
   'clip_list', 'clip_create', 'clip_open', 'clip_get', 'clip_edit',
   'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export',
@@ -70,6 +80,262 @@ async function mountClipFixture(pluginDir, ctx) {
   } catch (error) {
     cleanup();
     throw new Error('Could not load the Clip Host with an isolated native project', { cause: error });
+  }
+}
+
+async function mountBotsFixture(pluginDir, ctx, rootDir) {
+  const versionPath = resolve(rootDir, '..', 'dsh-version.json');
+  const { dsh } = JSON.parse(readFileSync(versionPath, 'utf-8'));
+  ctx.clientModules = {
+    graph: () => ({ release: { version: dsh.runtimePackageVersion, commit: dsh.commit.slice(0, 7) } }),
+  };
+  ctx.reflect = { provide: (name, api) => ctx.provide(name, api) };
+  ctx.storageDomain = {
+    open: async (spec) => {
+      const store = new Map();
+      const base = spec?.global ? structuredClone(spec.global.initial) : undefined;
+      let globalValue = base ? {
+        ...base,
+        mainBotIds: [BOTS_FIXTURE.botId],
+        bots: {
+          [BOTS_FIXTURE.botId]: {
+            id: BOTS_FIXTURE.botId,
+            name: 'Fixture Main Bot',
+            role: 'Coordinator',
+            instructions: 'Fixture Bot for isolated tool contract and budget verification.',
+            sessionId: BOTS_FIXTURE.sessionId,
+            workDir: ctx.workspaceDir,
+            segments: [],
+            tasks: [],
+            createdAt: 1,
+          },
+        },
+      } : undefined;
+      return {
+        ...(spec?.global === undefined ? {} : {
+          global: {
+            get: () => globalValue,
+            set: async (value) => { globalValue = value; },
+          },
+        }),
+        table: () => ({
+          get: (k) => store.get(k),
+          set: (k, v) => { store.set(k, v); },
+          put: (k, v) => { store.set(k, v); },
+          delete: (k) => store.delete(k),
+          entries: () => store.entries(),
+        }),
+        close: async () => {},
+      };
+    },
+  };
+  ctx.agents = {
+    roots: () => [],
+    list: () => [],
+    get: () => undefined,
+    create: async () => ({ agent: { session: {}, whenIdle: async () => {} } }),
+    withoutInitiator: async (fn) => fn?.(),
+    events: { on: () => () => {} },
+  };
+  ctx.sessions = { flush: async () => {}, list: () => [], get: () => undefined };
+  ctx.sessionQuery = { list: () => [], get: () => undefined };
+  ctx.sessionController = {
+    cancel: async () => {},
+    resolveAgent: async () => undefined,
+    selectModel: async () => {},
+    prompt: async () => {},
+    rename: async () => {},
+    events: { on: () => () => {} },
+  };
+  ctx.workspaceRegistry = { get: () => undefined, list: () => [], resolveByPath: async () => undefined };
+  ctx.llm = { listProviders: () => [], listModels: async () => [] };
+
+  const entryFile = join(pluginDir, 'src/index.js');
+  const mod = await import(pathToFileURL(entryFile).href);
+  if (typeof mod.apply !== 'function') {
+    throw new Error('omnimux-bots entry does not export apply');
+  }
+  await mod.apply(ctx);
+  const tools = ctx.tools.list();
+  if (tools.length < MIN_BOTS_TOOLS) {
+    throw new Error(`omnimux-bots registered ${tools.length} tools, expected at least ${MIN_BOTS_TOOLS}`);
+  }
+  for (const tool of tools) {
+    tool._securitySessionId = BOTS_FIXTURE.sessionId;
+  }
+  return { dynamicSuccess: true };
+}
+
+async function mountBrowserFixture(pluginDir, ctx) {
+  const entryFile = packageEntry(pluginDir);
+  if (!entryFile || !existsSync(entryFile)) {
+    return {
+      dynamicSuccess: false,
+      loadError: `入口产物不存在: ${entryFile || join(pluginDir, 'lib/index.js')}`,
+    };
+  }
+  const upgradeRoutes = [];
+  const server = createServer();
+  server.on('upgrade', (req, socket, head) => {
+    for (const route of upgradeRoutes) {
+      if (typeof route?.handler === 'function') {
+        route.handler(req, socket, head);
+        return;
+      }
+    }
+    socket.destroy();
+  });
+  let ws;
+  let closed = false;
+  const streamAbort = new AbortController();
+  const probeToken = randomBytes(24).toString('hex');
+  const closeFixture = () => {
+    if (closed) return;
+    closed = true;
+    streamAbort.abort();
+    if (ws && (ws.readyState === globalThis.WebSocket.OPEN || ws.readyState === globalThis.WebSocket.CONNECTING)) {
+      ws.close();
+    }
+    if (server.listening) {
+      server.closeAllConnections?.();
+      server.close();
+    }
+  };
+  try {
+    await new Promise((resolveListen, rejectListen) => {
+      server.once('error', rejectListen);
+      server.listen(0, '127.0.0.1', () => {
+        server.removeListener('error', rejectListen);
+        resolveListen();
+      });
+    });
+    server.unref();
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    ctx.webServer = {
+      port,
+      register: () => () => {},
+      registerUpgrade: (route) => {
+        upgradeRoutes.push(route);
+        return () => {
+          const idx = upgradeRoutes.indexOf(route);
+          if (idx >= 0) upgradeRoutes.splice(idx, 1);
+        };
+      },
+    };
+    ctx.agents = { get: () => undefined, list: () => [] };
+    ctx.provide('systemPrompt', ctx.systemPrompt);
+    ctx.provide('typertGateway', {
+      wireStream: {
+        open: async (_endpoint, _payload, arg3, _arg4, arg5) => {
+          const signal = arg5 ?? arg3;
+          return {
+            async *[Symbol.asyncIterator]() {
+              await new Promise((resolveWait) => {
+                if (streamAbort.signal.aborted || signal?.aborted) {
+                  resolveWait();
+                  return;
+                }
+                const done = () => {
+                  streamAbort.signal.removeEventListener('abort', done);
+                  signal?.removeEventListener?.('abort', done);
+                  resolveWait();
+                };
+                streamAbort.signal.addEventListener('abort', done, { once: true });
+                signal?.addEventListener?.('abort', done, { once: true });
+              });
+            },
+          };
+        },
+        failure: (err) => ({ code: 'internal', message: String(err), details: {} }),
+      },
+      invoke: async () => undefined,
+    });
+    ctx.provide('connection', {
+      createSharedFetchHandler: () => ({ fetch: async () => new Response('not found', { status: 404 }) }),
+    });
+
+    const mod = await import(pathToFileURL(entryFile).href);
+    if (typeof mod.apply !== 'function') {
+      throw new Error('omnimux-browser entry does not export apply');
+    }
+    await mod.apply(ctx, {
+      token: probeToken,
+      toolTimeoutMs: 500,
+      snapshotMaxChars: 32_000,
+      maxInteractiveItems: 60,
+      sessionWorkspacePath: '',
+    });
+
+    if (typeof globalThis.WebSocket !== 'function') {
+      throw new Error('globalThis.WebSocket is unavailable in this Node runtime');
+    }
+    ws = new globalThis.WebSocket(`ws://127.0.0.1:${port}/ext/bridge`);
+    await new Promise((resolveReady, rejectReady) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        rejectReady(new Error('omnimux-browser fixture hello.ok timed out'));
+      }, 2000);
+      timer.unref?.();
+      const settle = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn(value);
+      };
+      ws.addEventListener('open', () => {
+        ws.send(JSON.stringify({
+          t: 'hello',
+          token: probeToken,
+          caps: {
+            textOnly: true,
+            snapshotMaxChars: 12_000,
+            maxInteractiveItems: 60,
+            screenshot: true,
+            devTools: true,
+          },
+        }));
+      });
+      ws.addEventListener('message', (event) => {
+        let msg;
+        try {
+          msg = JSON.parse(String(event.data));
+        } catch (err) {
+          settle(rejectReady, new Error(`omnimux-browser fixture received malformed frame: ${String(err?.message || err)}`));
+          return;
+        }
+        if (msg.t === 'hello.ok') {
+          settle(resolveReady, msg);
+        } else if (msg.t === 'tool.call') {
+          ws.send(JSON.stringify({
+            t: 'tool.result',
+            id: msg.id,
+            ok: false,
+            error: { code: 'no-controlled-tab', message: 'Offline suite fixture has no controlled browser tab' },
+          }));
+        } else if (msg.t === 'ping') {
+          ws.send(JSON.stringify({ t: 'pong' }));
+        }
+      });
+      ws.addEventListener('close', () => {
+        settle(rejectReady, new Error('omnimux-browser fixture WebSocket closed before hello.ok'));
+      }, { once: true });
+      ws.addEventListener('error', (err) => {
+        settle(rejectReady, new Error(String(err?.message || 'omnimux-browser fixture WebSocket error')));
+      });
+    });
+
+    ctx.effect(() => closeFixture);
+    const tools = ctx.tools.list();
+    if (tools.length < MIN_BROWSER_TOOLS) {
+      throw new Error(`omnimux-browser registered ${tools.length} tools, expected at least ${MIN_BROWSER_TOOLS}`);
+    }
+    return { dynamicSuccess: true };
+  } catch (error) {
+    closeFixture();
+    throw error;
   }
 }
 
@@ -238,6 +504,22 @@ export async function loadAllPluginSurfaces(rootDir = DEFAULT_PLUGINS_WORKSPACE)
       if (isClip) {
         await mountClipFixture(pluginDir, mockCtx);
         dynamicSuccess = true;
+      } else if (pluginName === BOTS_PLUGIN) {
+        try {
+          const mounted = await mountBotsFixture(pluginDir, mockCtx, rootDir);
+          dynamicSuccess = mounted.dynamicSuccess;
+          loadError = mounted.loadError;
+        } catch (err) {
+          loadError = String(err?.message || err).split('\n')[0].slice(0, 160);
+        }
+      } else if (pluginName === BROWSER_PLUGIN) {
+        try {
+          const mounted = await mountBrowserFixture(pluginDir, mockCtx);
+          dynamicSuccess = mounted.dynamicSuccess;
+          loadError = mounted.loadError;
+        } catch (err) {
+          loadError = String(err?.message || err).split('\n')[0].slice(0, 160);
+        }
       } else {
         const pkgEntry = packageEntry(pluginDir);
         const candidates = [...new Set([

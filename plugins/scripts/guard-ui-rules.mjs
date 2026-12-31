@@ -120,6 +120,42 @@ export function isTargetUIFile(filePath, repoRoot = process.cwd()) {
   return true
 }
 
+export function isCanvasUIFile(filePath, repoRoot = process.cwd()) {
+  if (!filePath || typeof filePath !== 'string') return false
+  const normalized = filePath.replace(/\\/g, '/')
+  const rel = repoRoot ? relative(repoRoot, normalized).replace(/\\/g, '/') : normalized
+  const ext = extname(rel).toLowerCase()
+  if (!['.tsx', '.jsx'].includes(ext)) return false
+  if (!/(?:^|\/)plugins\/omnimux-workflow\/src\/canvas\//.test(rel)) return false
+  if (/(?:^|\/)(?:__tests__|tests|fixtures|test-mocks|lib|dist|dist-harness|node_modules)(?:\/|$)/.test(rel)) return false
+  if (/\.(?:test|spec)\.[^/]+$/i.test(rel)) return false
+  return true
+}
+
+export function inspectCanvasNativeSelect(codeContent, filePath = '', lineOffset = 0) {
+  const violations = []
+  if (!codeContent || typeof codeContent !== 'string') return violations
+  const lines = codeContent.split('\n')
+  lines.forEach((lineText, idx) => {
+    const trimmed = lineText.trim()
+    if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('/*') || trimmed.startsWith('*')) return
+    if (lineText.includes('exempt-ui01')) return
+    if (/<select\b/.test(lineText)) {
+      violations.push({
+        ruleCode: 'UI01',
+        ruleName: '画布禁用原生 <select>',
+        severity: 'error',
+        lineNum: idx + 1 + lineOffset,
+        lineText,
+        message: '检测到画布原生 `<select>` 控件，请改用 `CustomSelect`（`src/canvas/ui`）',
+        fix: '替换为 `CustomSelect`（`src/canvas/ui`），遵循 32px 高 / 12px 圆角 / 13px 字号 / L2 不透明浮层契约',
+        designSection: '[DESIGN.md](DESIGN.md) §6.2 & §6.3',
+      })
+    }
+  })
+  return violations
+}
+
 /**
  * 核心规则审查引擎：检查代码文本行，产出违规项列表（PreToolUse Hook 与静态扫描门禁唯一真源）
  * @param {string} codeContent 待检查的代码字符串（write 的 content 或 edit 的 new_string）

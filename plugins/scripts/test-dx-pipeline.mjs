@@ -45,21 +45,47 @@ test('desktop Dev restart uses the installed Dev bundle explicitly', async () =>
   const fixture = mkdtempSync(join(tmpdir(), 'omnimux-dev-restart-'))
   try {
     const trace = join(fixture, 'argv')
-    for (const command of ['pkill', 'sleep', 'open']) {
+    const runningMarker = join(fixture, 'dev-running')
+    for (const command of ['pkill', 'sleep']) {
       writeFileSync(join(fixture, command), `#!/bin/sh\nprintf '%s\\n' '${command}' "$@" >> "$OMNIMUX_RESTART_TRACE"\n`, { mode: 0o700 })
     }
+    writeFileSync(
+      join(fixture, 'open'),
+      '#!/bin/sh\nprintf \'%s\\n\' \'open\' "$@" >> "$OMNIMUX_RESTART_TRACE"\n: > "$OMNIMUX_DEV_RUNNING"\n',
+      { mode: 0o700 },
+    )
+    writeFileSync(
+      join(fixture, 'osascript'),
+      '#!/bin/sh\nprintf \'%s\\n\' \'osascript\' "$@" >> "$OMNIMUX_RESTART_TRACE"\n/bin/rm -f "$OMNIMUX_DEV_RUNNING"\n',
+      { mode: 0o700 },
+    )
+    writeFileSync(
+      join(fixture, 'pgrep'),
+      '#!/bin/sh\nif [ -f "$OMNIMUX_DEV_RUNNING" ]; then echo 4242; exit 0; fi\nexit 1\n',
+      { mode: 0o700 },
+    )
+    writeFileSync(
+      join(fixture, 'ps'),
+      '#!/bin/sh\nif [ "$2" = "4242" ]; then echo "/Applications/OmniMux Dev.app/Contents/MacOS/OmniMux"; exit 0; fi\nexit 1\n',
+      { mode: 0o700 },
+    )
     const script = join(root, '..', 'app', 'scripts', 'omnimux.mjs')
-    const baseEnv = { ...process.env, HOME: fixture, PATH: fixture, OMNIMUX_RESTART_TRACE: trace }
+    const baseEnv = {
+      ...process.env,
+      HOME: fixture,
+      PATH: `${fixture}:${dirname(process.execPath)}:/usr/bin:/bin`,
+      OMNIMUX_RESTART_TRACE: trace,
+      OMNIMUX_DEV_RUNNING: runningMarker,
+    }
     const result = spawnSync(process.execPath, [script, 'restart', 'dev'], {
       cwd: root,
       encoding: 'utf8',
       env: baseEnv,
     })
     assert.equal(result.status, 0, result.stderr)
-    assert.deepEqual(readFileSync(trace, 'utf8').trimEnd().split('\n'), [
-      'pkill', '-f', '^/Applications/OmniMux Dev[.]app/Contents/MacOS/OmniMux([[:space:]]|$)',
-      'sleep', '1', 'open', '-a', '/Applications/OmniMux Dev.app',
-    ])
+    const initialTrace = readFileSync(trace, 'utf8')
+    assert.equal(initialTrace.includes('pkill'), false, 'restart dev must never invoke pkill')
+    assert.equal(initialTrace.includes('open\n-a\nOmniMux Dev'), true, 'restart dev should launch OmniMux Dev via open')
 
     const lockDir = join(fixture, '.omnimux-dev-upgrade-control', 'data-directory')
     mkdirSync(lockDir, { recursive: true })
@@ -80,7 +106,8 @@ test('desktop Dev restart uses the installed Dev bundle explicitly', async () =>
     assert.equal(locked.status, 1)
     assert.match(locked.stderr, /升级|operation\.lock/u)
 
-    // --wait waits out a short-lived active lock holder and succeeds.
+    // --wait waits out a short-lived active lock holder and gracefully restarts via osascript + open.
+    writeFileSync(trace, '')
     const holder = spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(0), 250)'], { stdio: 'ignore' })
     writeFileSync(
       join(lockDir, 'operation.lock'),
@@ -104,6 +131,10 @@ test('desktop Dev restart uses the installed Dev bundle explicitly', async () =>
       child.on('exit', (status) => resolve({ status, stdout, stderr }))
     })
     assert.equal(waited.status, 0, waited.stderr)
+    const waitedTrace = readFileSync(trace, 'utf8')
+    assert.equal(waitedTrace.includes('pkill'), false, 'restart dev --wait must never invoke pkill')
+    assert.equal(waitedTrace.includes('osascript'), true, 'restart dev --wait should quit running Dev via osascript')
+    assert.equal(waitedTrace.includes('open\n-a\nOmniMux Dev'), true, 'restart dev --wait should relaunch OmniMux Dev via open')
     await new Promise((resolve) => (holder.exitCode !== null ? resolve() : holder.once('exit', resolve)))
 
     // Symlinked lock fails immediately even with --wait.

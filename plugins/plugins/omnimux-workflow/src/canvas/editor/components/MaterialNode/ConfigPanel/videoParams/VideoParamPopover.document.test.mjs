@@ -16,7 +16,7 @@ const { outputFiles } = await build({
       builder.onLoad({ filter: /.*/, namespace: 'test-react' }, (args) => {
         if (args.path === 'react') return { contents: 'export const useMemo = fn => fn();' };
         if (args.path === 'lucide-react') return { contents: 'export const FileText = "FileText"; export const X = "X";' };
-        return { contents: 'export const jsx = (type, props) => ({type, props}); export const jsxs = jsx;' };
+        return { contents: 'export const Fragment = "Fragment"; export const jsx = (type, props) => ({type, props}); export const jsxs = jsx;' };
       });
       builder.onResolve({
         filter: /ui\/index\.ts$|CfgPopoverShell\.tsx$|CfgSegment\.tsx$|AspectCardGrid\.tsx$|DurationGrid\.tsx$|SegmentControls\.tsx$/,
@@ -85,7 +85,6 @@ function render(params = {}, extraProps = {}) {
     onClose() {},
     params: { ...baseParams, ...params },
     schema: extraProps.schema ?? {},
-    referenceDurationAlignment: extraProps.referenceDurationAlignment,
     estimatedCost: extraProps.estimatedCost,
     onParamChange: (...args) => changes.push(args),
   });
@@ -170,7 +169,7 @@ test('webpage_to_video keeps its plain link input and never renders the document
   assert.equal(urlInput?.props?.value, 'https://example.com/article');
 });
 
-test('reference duration alignment button clicks target duration, reflects active/disabled states, and renders live cost footer', () => {
+test('video duration popover renders CustomSlider with limits, omits reference auto-align button, and renders live cost footer', () => {
   const durationSchema = { duration: { range: { min: 4, max: 30, step: 1 }, defaultValue: 4 } };
   const refOp = { ...documentOperation, id: 'video_multi_ref', label: '全能参考', slots: [] };
 
@@ -178,53 +177,19 @@ test('reference duration alignment button clicks target duration, reflects activ
     { operation: 'video_multi_ref', operationLabel: '全能参考', effectiveOperations: [refOp], duration: 4 },
     {
       schema: durationSchema,
-      referenceDurationAlignment: {
-        available: true,
-        disabled: false,
-        targetDuration: 15,
-        maxRefDurationSec: 14.2,
-        clamped: false,
-        clampedBy: null,
-        label: '自动 (15s)',
-        alreadyAligned: false,
-      },
       estimatedCost: { mode: 'exact', points: 12, text: '12' },
     },
   );
-  const alignBtn = active.byTestId('wf-video-duration-align-btn');
-  assert.ok(alignBtn);
-  assert.equal(alignBtn.props.children, '自动 (15s)');
-  assert.equal(alignBtn.props['aria-pressed'], false);
-  alignBtn.props.onClick();
+  assert.equal(active.byTestId('wf-video-duration-align-btn'), undefined);
+  const slider = active.nodes.find((node) => node.type === 'CustomSlider');
+  assert.ok(slider);
+  assert.equal(slider.props.showLimits, true);
+  assert.equal(slider.props.value, 4);
+  slider.props.onChange(15);
   assert.deepEqual(active.changes, [['duration', 15]]);
   const costRow = active.byTestId('wf-video-cost-estimate');
   assert.ok(costRow);
   assert.equal(textOf(costRow), '预估消耗≈12 积分');
-
-  const disabled = render(
-    { operation: 'video_multi_ref', operationLabel: '全能参考', effectiveOperations: [refOp], duration: 4 },
-    {
-      schema: durationSchema,
-      referenceDurationAlignment: {
-        available: true,
-        disabled: true,
-        targetDuration: null,
-        maxRefDurationSec: 18,
-        clamped: true,
-        clampedBy: 'combined_limit',
-        label: '自动 (18s)',
-        alreadyAligned: false,
-        reason: 'combined_limit_exceeded',
-        message: '参考视频总时长已超出模型联合上限',
-      },
-      estimatedCost: null,
-    },
-  );
-  const disabledBtn = disabled.byTestId('wf-video-duration-align-btn');
-  assert.equal(disabledBtn.props.disabled, true);
-  disabledBtn.props.onClick();
-  assert.deepEqual(disabled.changes, []);
-  assert.equal(disabled.byTestId('wf-video-cost-estimate'), undefined);
 
   const autoRate = render(
     { operation: 'video_multi_ref', operationLabel: '全能参考', effectiveOperations: [refOp], duration: -1 },

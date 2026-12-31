@@ -5,6 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createManagedMediaDirProvider, sniffManagedMediaMime } from '../../plugins/omnimux/lib/host-kit.js'
+import { createMediaViewerStore, MEDIA_VIEWER_STORAGE_KEY } from '../../packages/client-shared/src/media-viewer-store.js'
+import { submitDirectMediaGeneration } from '../../plugins/omnimux-viewer/src/media-viewer/direct-submit.js'
+import { runGenerationTask } from '../../plugins/omnimux-viewer/src/media-viewer/generation-runner.js'
+import { mountHostInjectedRoutes } from '../../plugins/omnimux/src/host/http-wiring.js'
+import { clearGatewayUploadCache } from '../../plugins/omnimux/src/media/gateway-upload.js'
+import { Readable } from 'node:stream'
 import { createLibraryMediaProvider } from '../../plugins/omnimux-assets/src/media-provider.js'
 import { validateUploadPaths } from '../../plugins/omnimux-browser/src/upload-security.ts'
 import { validateMotionRenderInput } from '../../plugins/omnimux-clip/src/motion/sceneValidator.js'
@@ -458,4 +464,240 @@ test('producer-to-consumer virtual handle handoff matrix ensures clip, video, an
     () => assertLocalVideo('@/etc/passwd', { sessionId: 'sess-handoff', mediaResolver: resolver }),
     (err) => !String(err?.message || '').includes(root),
   )
+})
+
+test('desktop dsh-app://app direct submission and legacy retry work end-to-end through real mountHostInjectedRoutes', async (t) => {
+  clearGatewayUploadCache()
+  const prevHome = process.env.DSH_HOME
+  const prevWindow = globalThis.window
+  const prevFileReader = globalThis.FileReader
+  const prevFetch = globalThis.fetch
+  const tempHome = makeRoot(t)
+  process.env.DSH_HOME = tempHome
+  t.after(() => {
+    clearGatewayUploadCache()
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    if (prevWindow === undefined) delete globalThis.window
+    else globalThis.window = prevWindow
+    if (prevFileReader === undefined) delete globalThis.FileReader
+    else globalThis.FileReader = prevFileReader
+    globalThis.fetch = prevFetch
+  })
+
+  const generationsDir = join(tempHome, 'omnimux', 'generations')
+  mkdirSync(generationsDir, { recursive: true })
+  const mediaResolver = createMediaResolver()
+  mediaResolver.registerProvider(createManagedMediaDirProvider({
+    scope: 'hub-generation',
+    roots: generationsDir,
+    urlPrefix: '/omnimux/api/media/file?name=',
+  }))
+
+  const routes = new Map()
+  const connection = { requestRejection: () => undefined }
+  const hostCtx = {
+    inject(deps, callback) {
+      if (Array.isArray(deps) && deps.length === 1 && deps.at(0) === 'webServer') {
+        callback({
+          webServer: {
+            register(def) {
+              routes.set(def.path, def)
+              return () => { routes.delete(def.path) }
+            },
+          },
+          effect(factory) { factory() },
+          get(name) {
+            if (name === 'connection') return connection
+            if (name === 'mediaResolver') return mediaResolver
+            return undefined
+          },
+        })
+      }
+    },
+    get(name) {
+      if (name === 'connection') return connection
+      if (name === 'mediaResolver') return mediaResolver
+      return undefined
+    },
+  }
+
+  const fakeStore = { resolve: async () => 'sk-matrix-fixture', read: async () => undefined, write: async () => {} }
+  mountHostInjectedRoutes(hostCtx, {
+    hub: {
+      media: undefined,
+      gate: undefined,
+      official: { mount: false },
+      apps: { bundledDir: '' },
+    },
+    store: fakeStore,
+    hubEvents: { emit() {} },
+    mailbox: {},
+    httpDeps: {
+      hub: {
+        media: undefined,
+        gate: undefined,
+        official: { mount: false },
+        apps: { bundledDir: '' },
+      },
+      store: fakeStore,
+      identity: {},
+      siteBaseUrl: 'https://omnimux.ai',
+      homeDir: tempHome,
+      profile: 'test',
+      appsStore: { view: () => ({ apps: [] }) },
+      tabsStore: { remove() {} },
+      hubEvents: { emit() {} },
+      getCredentials: () => ({ resolve: async () => ({ value: 'sk-matrix-fixture' }) }),
+      resolveOfficialApiKey: async () => 'sk-matrix-fixture',
+      getConnection: () => connection,
+    },
+    ffmpegResolver: null,
+    mediaResolver,
+    sessionModelPreference: {},
+    readReferenceStorageConfig: () => undefined,
+  })
+
+  const storageEntries = new Map()
+  globalThis.window = {
+    location: { origin: 'dsh-app://app' },
+    localStorage: {
+      getItem: (key) => (storageEntries.has(key) ? storageEntries.get(key) : null),
+      setItem: (key, val) => { storageEntries.set(key, String(val)) },
+      removeItem: (key) => { storageEntries.delete(key) },
+    },
+  }
+  const pngDataUrl = `data:image/png;base64,${PNG.toString('base64')}`
+  const jpegBytes = Buffer.from([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46,
+    0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01,
+    0x00, 0x01, 0x00, 0x00, 0xff, 0xd9,
+  ])
+  const jpegDataUrl = `data:image/jpeg;base64,${jpegBytes.toString('base64')}`
+  globalThis.FileReader = class MockReader {
+    readAsDataURL(file) {
+      this.result = file?.type === 'image/jpeg' ? jpegDataUrl : pngDataUrl
+      this.onload?.()
+    }
+  }
+
+  let gatewayUploads = 0
+  globalThis.fetch = async (input) => {
+    const url = String(input)
+    if (url.endsWith('/files/upload/presign')) {
+      return new Response(JSON.stringify({ msg: 'not supported' }), {
+        status: 501,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    if (url.endsWith('/files/upload/stream')) {
+      gatewayUploads += 1
+      return new Response(JSON.stringify({
+        data: { file_url: `https://assets.example.test/e2e-${gatewayUploads}.png` },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.includes('/images/')) {
+      return new Response(JSON.stringify({
+        data: [{ b64_json: PNG.toString('base64') }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    throw new Error(`unexpected gateway fetch: ${url}`)
+  }
+
+  const forwardedGenerateBodies = []
+  const routeFetch = async (url, init) => {
+    const route = routes.get(String(url))
+    assert.ok(route, `expected route for ${url}`)
+    const rawBody = String(init?.body || '{}')
+    if (String(url) === '/omnimux/api/media/generate') {
+      forwardedGenerateBodies.push(JSON.parse(rawBody))
+    }
+    const req = Readable.from([Buffer.from(rawBody)])
+    req.method = init?.method || 'POST'
+    req.url = String(url)
+    req.headers = { 'content-type': 'application/json' }
+    let status = 0
+    let body = ''
+    await route.handler(req, {
+      writeHead(code) { status = code },
+      end(text) { body = text || '' },
+    })
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => JSON.parse(body || '{}'),
+    }
+  }
+
+  // Flow 1: fresh desktop 2-image reference submission
+  const store = createMediaViewerStore()
+  const submitResult = await submitDirectMediaGeneration({
+    store,
+    sessionId: 'sess-desktop-e2e',
+    fetchImpl: routeFetch,
+    payload: {
+      prompt: 'desktop two refs',
+      kind: 'image',
+      operation: 'image_to_image',
+      activeOperation: {
+        id: 'image_to_image',
+        inputs: [{ slot: 'reference_image', type: 'image', role: 'reference' }],
+      },
+      model: 'muse-image',
+      channel: 'pool',
+      params: { aspectRatio: '9:16', batch: 1 },
+      assets: [
+        { type: 'image', slot: 'reference_image', role: 'reference', file: { name: 'a.png', type: 'image/png', size: PNG.length } },
+        { type: 'image', slot: 'reference_image', role: 'reference', file: { name: 'b.jpg', type: 'image/jpeg', size: jpegBytes.length } },
+      ],
+    },
+  })
+  assert.equal(submitResult.ok, true)
+  assert.equal(submitResult.completedCount, 1)
+  assert.equal(submitResult.failedCount, 0)
+  assert.equal(gatewayUploads, 2)
+  const freshRefs = forwardedGenerateBodies.at(0).references
+  assert.equal(freshRefs.length, 2)
+  for (const ref of freshRefs) {
+    assert.equal(ref.url.startsWith('/omnimux/api/media/file?name=refs%2F'), true)
+    assert.equal(ref.pathOrUrl, ref.url)
+  }
+
+  // Flow 2: pre-existing failed card persisted with legacy dsh-app://app prefix
+  const persistedUrl = freshRefs.at(0).url
+  storageEntries.set(MEDIA_VIEWER_STORAGE_KEY, JSON.stringify({
+    mediaList: [
+      {
+        id: 'm_legacy_card',
+        type: 'image',
+        status: 'failed',
+        requestKey: 'm_legacy_card',
+        requestReplayable: true,
+        failure: { reason: '生成失败，请稍后重试', retryable: true },
+        request: {
+          prompt: 'legacy card retry',
+          kind: 'image',
+          model: 'muse-image',
+          channel: 'pool',
+          operation: 'image_to_image',
+          references: [
+            {
+              slot: 'reference_image',
+              type: 'image',
+              role: 'reference',
+              url: `dsh-app://app${persistedUrl}`,
+              pathOrUrl: `dsh-app://app${persistedUrl}`,
+            },
+          ],
+        },
+      },
+    ],
+  }))
+  const reloadedStore = createMediaViewerStore()
+  await runGenerationTask('m_legacy_card', { store: reloadedStore, fetchImpl: routeFetch })
+  const retriedItem = reloadedStore.getSnapshot().mediaList.find((item) => item.id === 'm_legacy_card')
+  assert.equal(retriedItem.status, 'completed')
+  const retryRefs = forwardedGenerateBodies.at(1).references
+  assert.equal(retryRefs.at(0).url, persistedUrl)
+  assert.equal(retryRefs.at(0).pathOrUrl, persistedUrl)
 })

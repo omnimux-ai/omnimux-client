@@ -7,6 +7,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+export const TOOL_SOURCE_DEFINITIONS = Symbol.for('omnimux.toolSource.definitions');
+
 /**
  * 创建隔离的测试上下文
  * @param {object} [options]
@@ -21,11 +23,26 @@ export function createMockToolContext(options = {}) {
 
   const logs = [];
   const registeredTools = new Map();
+  const includedSources = new Set();
   const providedServices = new Map();
   const eventListeners = new Map();
   const disposers = [];
   // 插件注册的系统提示词贡献（section 与 context），供第 5 层上下文预算度量
   const promptContributions = [];
+
+  const collectTools = () => {
+    const merged = new Map(registeredTools);
+    for (const source of includedSources) {
+      const definitions = source?.[TOOL_SOURCE_DEFINITIONS];
+      if (!Array.isArray(definitions)) continue;
+      for (const tool of definitions) {
+        if (tool && typeof tool.name === 'string' && !merged.has(tool.name)) {
+          merged.set(tool.name, tool);
+        }
+      }
+    }
+    return merged;
+  };
 
   const recordPrompt = (kind) => (contribution) => {
     if (contribution && typeof contribution.name === 'string') {
@@ -46,14 +63,26 @@ export function createMockToolContext(options = {}) {
         registeredTools.set(tool.name, tool);
         return () => registeredTools.delete(tool.name);
       },
+      include(source) {
+        if (!source || typeof source !== 'object') {
+          throw new TypeError('tools.include requires a tool source object');
+        }
+        includedSources.add(source);
+        return () => {
+          includedSources.delete(source);
+        };
+      },
       get(name) {
-        return registeredTools.get(name);
+        return collectTools().get(name);
       },
       has(name) {
-        return registeredTools.has(name);
+        return collectTools().has(name);
       },
       list() {
-        return [...registeredTools.values()];
+        return [...collectTools().values()];
+      },
+      getAll() {
+        return [...collectTools().values()];
       },
     },
     systemPrompt: {
@@ -121,6 +150,7 @@ export function createMockToolContext(options = {}) {
     // DSH ToolRunContext 标准契约接口
     signal: new AbortController().signal,
     agent: {
+      id: sessionId,
       session: {
         id: sessionId,
         header: {
@@ -135,11 +165,17 @@ export function createMockToolContext(options = {}) {
     cleanup() {
       for (const dispose of disposers.splice(0).reverse()) {
         try {
-          dispose();
-        } catch {
-          // ignore cleanup errors from mock plugins
+          const result = dispose();
+          if (result && typeof result.then === 'function') {
+            result.catch((err) => {
+              logs.push({ level: 'warn', args: ['cleanup disposer rejected', String(err?.message || err)] });
+            });
+          }
+        } catch (err) {
+          logs.push({ level: 'warn', args: ['cleanup disposer failed', String(err?.message || err)] });
         }
       }
+      includedSources.clear();
       eventListeners.clear();
       try {
         rmSync(tempDir, { recursive: true, force: true });

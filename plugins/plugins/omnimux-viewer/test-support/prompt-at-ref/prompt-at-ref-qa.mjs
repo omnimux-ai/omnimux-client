@@ -33,7 +33,7 @@ body {
   --dsw-alias-bg-layer-1: rgb(255, 255, 255);
   --dsw-alias-bg-layer-2: rgb(245, 247, 250);
   --dsw-alias-bg-layer-3: rgb(235, 238, 242);
-  --dsw-specific-menu: rgb(255, 255, 255);
+  --dsw-specific-menu: rgba(252, 253, 254, 0.7);
   --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.45);
   --dsw-alias-bg-mask-3: rgba(0, 0, 0, 0.48);
   --dsw-alias-bg-mask-photo: rgba(0, 0, 0, 0.88);
@@ -61,7 +61,7 @@ body[data-ds-dark-theme] {
   --dsw-alias-bg-layer-1: rgb(35, 35, 36);
   --dsw-alias-bg-layer-2: rgb(44, 44, 46);
   --dsw-alias-bg-layer-3: rgb(53, 54, 56);
-  --dsw-specific-menu: rgb(46, 47, 51);
+  --dsw-specific-menu: rgba(48, 49, 54, 0.64);
   --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.72);
   --dsw-alias-bg-mask-3: rgba(0, 0, 0, 0.48);
   --dsw-alias-bg-mask-photo: rgba(0, 0, 0, 0.88);
@@ -113,8 +113,10 @@ import {
   compileSlotPromptForSubmit,
   syncPromptRefsOnSlotChange,
 } from './plugins/omnimux-viewer/src/media-viewer/prompt-token-compiler.js';
+import { ensureAccentTokens } from './packages/dsh-ui-kit/src/theme/accent.ts';
 import { injectMediaViewerStyles } from './plugins/omnimux-viewer/src/media-viewer/styles.js';
 
+ensureAccentTokens();
 injectMediaViewerStyles();
 
 const mockCatalog = {
@@ -238,6 +240,14 @@ function App() {
         setVidItems([{ id: 'vid-1', name: '运镜参考.mp4', type: 'video/mp4', url: 'https://example.test/cam.mp4', posterUrl: PNG_2 }]);
         setAudItems([{ id: 'aud-1', name: '口播配音.wav', type: 'audio/wav', url: 'https://example.test/voice.wav' }]);
       },
+      setHashPair: () => {
+        setImgItems([
+          { id: 'hash-1', name: 'ce98c9ff18bd269dbb91f19e0081447c.png', type: 'image/png', url: PNG_1 },
+          { id: 'img-2', name: 'image.png', type: 'image/png', url: PNG_2 },
+        ]);
+        setVidItems([]);
+        setAudItems([]);
+      },
       setPrompt: (text) => {
         promptRef.current = text;
         setPrompt(text);
@@ -305,6 +315,7 @@ createRoot(document.getElementById('root')).render(<App />);
     format: 'iife',
     outfile: bundleOut,
     alias: {
+      'dsh-ui-kit/duration-control': join(pluginsRoot, 'packages/dsh-ui-kit/lib/duration-control.js'),
       'dsh-ui-kit/model-brands': join(pluginsRoot, 'packages/dsh-ui-kit/src/model-brands.js'),
       'dsh-ui-kit': join(pluginsRoot, 'packages/dsh-ui-kit/lib/index.js'),
       '@omnimux/client-shared/media-viewer-store': join(pluginsRoot, 'packages/client-shared/src/media-viewer-store.js'),
@@ -329,6 +340,18 @@ createRoot(document.getElementById('root')).render(<App />);
   <title>Prompt @ Ref QA</title>
   <style>
 ${theme.css}
+    /* Hostile cross-plugin collision simulation matching omnimux-bots global rule */
+    .omx-mention-popover {
+      position: fixed;
+      z-index: 980;
+      top: 320px;
+      left: 24px;
+      width: 280px;
+      display: grid;
+      gap: 2px;
+      overflow-x: hidden;
+      padding: 6px;
+    }
     html, body {
       margin: 0; padding: 0; box-sizing: border-box;
       background: var(--dsw-alias-bg-base);
@@ -554,7 +577,7 @@ export async function runPromptAtRefBrowserQa({ screenshotDir = null, evidencePa
     await evaluate(`window.__qaApi.setMixed(); window.__qaApi.setPrompt('参考 @素材1，动作 @Video1，配音 @音频1，保留【分节标题】与 @Image9。');`);
     await wait(200);
     const mixedPills = await snapshotTokens(evaluate);
-    const pillsDarkMentionOpen = await evaluate('Boolean(document.querySelector(".omx-mention-popover"))');
+    const pillsDarkMentionOpen = await evaluate('Boolean(document.querySelector(".omx-mv-mention-popover"))');
     const pillsDarkShot = await capturePng(send, screenshotDir, 'prompt-at-ref-qa-pills-dark.png');
 
     // Submit compilation check
@@ -570,33 +593,94 @@ export async function runPromptAtRefBrowserQa({ screenshotDir = null, evidencePa
     await wait(80);
     await send('Input.insertText', { text: 'user@image1.com ' });
     await wait(120);
-    const emailPopoverOpen = await evaluate('Boolean(document.querySelector(".omx-mention-popover"))');
+    const emailPopoverOpen = await evaluate('Boolean(document.querySelector(".omx-mv-mention-popover"))');
 
-    // 6. @ Mention popover open, filter, keyboard select (no submit), atomic Backspace
-    await send('Input.insertText', { text: '@' });
-    await waitFor(evaluate, 'document.querySelector(".omx-mention-popover")', '@ mention popover open');
-    const popoverDark = await evaluate(`(() => {
-      const pop = document.querySelector('.omx-mention-popover');
+    const measurePopover = () => evaluate(`(async () => {
+      const pop = document.querySelector('.omx-mv-mention-popover');
+      if (pop && typeof pop.getAnimations === 'function') {
+        const anims = pop.getAnimations();
+        if (anims.length > 0) {
+          await Promise.race([
+            Promise.allSettled(anims.map((a) => a.finished)),
+            new Promise((r) => setTimeout(r, 400)),
+          ]);
+        }
+      }
+      const ed = document.querySelector('.qa-composer .omx-mv-prompt-textarea');
       const cs = getComputedStyle(pop);
+      const parseAlpha = (bg) => {
+        const s = String(bg || '').trim().toLowerCase();
+        if (!s || s === 'transparent') return 0;
+        const legacy = s.match(/^rgba?\\([^,]+,[^,]+,[^,]+,\\s*([^)]+)\\)$/);
+        if (legacy) return Number.parseFloat(legacy[1]);
+        const modern = s.match(/\\/\\s*([^\\s)]+)\\)$/);
+        if (modern) return modern[1].endsWith('%') ? Number.parseFloat(modern[1]) / 100 : Number.parseFloat(modern[1]);
+        return /^rgb\\(/.test(s) ? 1 : 0;
+      };
+      const popRect = pop.getBoundingClientRect();
+      const edRect = ed.getBoundingClientRect();
+      const sel = window.getSelection();
+      let anchorTop = edRect.top;
+      if (sel && sel.rangeCount > 0) {
+        const r = sel.getRangeAt(0);
+        const cr = (typeof r.getClientRects === 'function' ? r.getClientRects()[0] : null) || r.getBoundingClientRect();
+        if (cr && (cr.width > 0 || cr.height > 0)) anchorTop = cr.top;
+      }
+      const options = Array.from(pop.querySelectorAll('[role="option"]'));
+      const optionHeights = options.map((el) => Math.round(el.getBoundingClientRect().height));
+      const metaTexts = options.map((el) => el.querySelector('.omx-mv-mention-item__meta')?.textContent || '');
+      const roleLabels = options.map((el) => el.querySelector('.omx-mv-mention-item__role')?.textContent || '');
+      const thumbEl = pop.querySelector('img.omx-mv-mention-item__thumb');
+      const thumbRect = thumbEl ? thumbEl.getBoundingClientRect() : null;
+      const activeDesc = ed.getAttribute('aria-activedescendant') || '';
       return {
         zIndex: Number(cs.zIndex),
         backdropFilter: cs.backdropFilter,
         backgroundColor: cs.backgroundColor,
-        optionCount: pop.querySelectorAll('[role="option"]').length,
+        backgroundAlpha: parseAlpha(cs.backgroundColor),
+        opacity: Number.parseFloat(cs.opacity),
+        display: cs.display,
+        placement: pop.getAttribute('data-placement') || '',
+        gapPx: Math.round(anchorTop - popRect.bottom),
+        optionCount: options.length,
+        optionHeights,
+        metaTexts,
+        roleLabels,
+        thumbWidth: thumbRect ? Math.round(thumbRect.width) : 0,
+        thumbHeight: thumbRect ? Math.round(thumbRect.height) : 0,
+        hasMiddleDot: (pop.textContent || '').includes('·'),
+        ariaLinked: Boolean(
+          ed.getAttribute('aria-controls') === pop.id
+          && ed.getAttribute('aria-expanded') === 'true'
+          && activeDesc
+          && document.getElementById(activeDesc)?.getAttribute('aria-selected') === 'true'
+        ),
+        activeOptionId: activeDesc,
         overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
       };
     })()`);
+
+    // 6. @ Mention popover open, filter, Home/End navigation, keyboard select (no submit), atomic Backspace
+    await send('Input.insertText', { text: '@' });
+    await waitFor(evaluate, 'document.querySelector(".omx-mv-mention-popover")', '@ mention popover open');
+    const popoverDark = await measurePopover();
     const popoverDarkShot = await capturePng(send, screenshotDir, 'prompt-at-ref-qa-popover-dark.png');
+
+    // Home / End keyboard navigation check
+    await pressKey(send, 'End', 'End', 35);
+    const activeAfterEnd = await evaluate('document.querySelector(".qa-composer .omx-mv-prompt-textarea").getAttribute("aria-activedescendant") || ""');
+    await pressKey(send, 'Home', 'Home', 36);
+    const activeAfterHome = await evaluate('document.querySelector(".qa-composer .omx-mv-prompt-textarea").getAttribute("aria-activedescendant") || ""');
 
     // Filter with alias 'video1'
     await send('Input.insertText', { text: 'video1' });
     await wait(120);
-    const filteredCount = await evaluate('document.querySelectorAll(".omx-mention-popover [role=\\"option\\"]").length');
+    const filteredCount = await evaluate('document.querySelectorAll(".omx-mv-mention-popover [role=\\"option\\"]").length');
     const submissionsBeforeSelect = await evaluate('window.__submissions.length');
     await pressKey(send, 'Enter', 'Enter', 13, '\r');
     await wait(140);
     const afterMentionSelect = await evaluate(`(() => ({
-      popoverOpen: Boolean(document.querySelector('.omx-mention-popover')),
+      popoverOpen: Boolean(document.querySelector('.omx-mv-mention-popover')),
       submissionsLen: window.__submissions.length,
       tokenCount: document.querySelectorAll('.qa-composer .omx-prompt-token').length,
       lastTokenLabel: Array.from(document.querySelectorAll('.qa-composer .omx-prompt-token__label')).at(-1)?.textContent || '',
@@ -609,22 +693,51 @@ export async function runPromptAtRefBrowserQa({ screenshotDir = null, evidencePa
     await wait(120);
     const afterAtomicBackspace = await evaluate('document.querySelectorAll(".qa-composer .omx-prompt-token").length');
 
-    // 7. Light theme popover screenshot
+    // 7. Light theme popover screenshot + opacity check
     await evaluate('document.body.removeAttribute("data-ds-dark-theme")');
     await wait(100);
     await evaluate('document.querySelector(".qa-composer .omx-mv-prompt-textarea").focus()');
     await send('Input.insertText', { text: ' @' });
-    await waitFor(evaluate, 'document.querySelector(".omx-mention-popover")', 'light popover open');
+    await waitFor(evaluate, 'document.querySelector(".omx-mv-mention-popover")', 'light popover open');
+    const popoverLight = await measurePopover();
     const popoverLightShot = await capturePng(send, screenshotDir, 'prompt-at-ref-qa-popover-light.png');
     await pressKey(send, 'Escape', 'Escape', 27);
     await evaluate('document.body.setAttribute("data-ds-dark-theme", "true")');
 
-    // 8. Narrow 390px viewport screenshot
+    // 7b. Hash filename suppression at rest & reveal on matching query
+    await evaluate(`window.__qaApi.setHashPair(); window.__qaApi.setPrompt('');`);
+    await wait(120);
+    await evaluate('document.querySelector(".qa-composer .omx-mv-prompt-textarea").focus()');
+    await send('Input.insertText', { text: '@' });
+    await waitFor(evaluate, 'document.querySelector(".omx-mv-mention-popover")', 'hash pair popover open');
+    const hashAtRest = await measurePopover();
+    const hashDarkShot = await capturePng(send, screenshotDir, 'prompt-at-ref-qa-hash-dark.png');
+    await send('Input.insertText', { text: 'ce98' });
+    await wait(120);
+    const hashOnSearch = await measurePopover();
+    await pressKey(send, 'Escape', 'Escape', 27);
+
+    // 8. Narrow 390px viewport screenshot (mixed pills + open popover)
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 640, deviceScaleFactor: 2, mobile: true });
-    await evaluate(`window.__qaApi.setPrompt('参考 @素材1，动作 @Video1，配音 @音频1。');`);
+    await evaluate(`window.__qaApi.setMixed(); window.__qaApi.setPrompt('参考 @素材1，动作 @Video1，配音 @音频1。');`);
     await wait(160);
     const narrowState = await snapshotTokens(evaluate);
     const narrowShot = await capturePng(send, screenshotDir, 'prompt-at-ref-qa-narrow.png');
+    await evaluate(`(() => {
+      const ed = document.querySelector('.qa-composer .omx-mv-prompt-textarea');
+      ed.focus();
+      const range = document.createRange();
+      range.selectNodeContents(ed);
+      range.collapse(false);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    })()`);
+    await send('Input.insertText', { text: ' @' });
+    await waitFor(evaluate, 'document.querySelector(".omx-mv-mention-popover")', 'narrow popover open');
+    const narrowPopover = await measurePopover();
+    const narrowPopoverShot = await capturePng(send, screenshotDir, 'prompt-at-ref-qa-narrow-popover.png');
+    await pressKey(send, 'Escape', 'Escape', 27);
 
     // 9. Fullscreen preview Escape isolation: Escape closes ONLY mention popover, keeping fullscreen open
     await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 2, mobile: false });
@@ -635,26 +748,26 @@ export async function runPromptAtRefBrowserQa({ screenshotDir = null, evidencePa
     await evaluate('document.querySelector(".omx-fp-overlay .omx-fp-composer-dock .omx-mv-prompt-textarea").focus()');
     await wait(80);
     await send('Input.insertText', { text: '@' });
-    await waitFor(evaluate, 'document.querySelector(".omx-mention-popover")', 'fullscreen mention popover open');
-    const fpPopZ = await evaluate('Number(getComputedStyle(document.querySelector(".omx-mention-popover")).zIndex)');
+    await waitFor(evaluate, 'document.querySelector(".omx-mv-mention-popover")', 'fullscreen mention popover open');
+    const fpPopZ = await evaluate('Number(getComputedStyle(document.querySelector(".omx-mv-mention-popover")).zIndex)');
     const fpOverlayZ = await evaluate('Number(getComputedStyle(document.querySelector(".omx-fp-overlay")).zIndex)');
     await pressKey(send, 'Escape', 'Escape', 27);
     await wait(160);
     const afterFpMentionEscape = await evaluate(`({
-      mentionOpen: Boolean(document.querySelector('.omx-mention-popover')),
+      mentionOpen: Boolean(document.querySelector('.omx-mv-mention-popover')),
       fullscreenOpen: Boolean(document.querySelector('.omx-fp-overlay')),
     })`);
 
     const report = {
-      task: 'viewer-prompt-at-ref',
-      issue: '#1672',
+      task: 'viewer-mention-popover-apple-hig',
+      issue: '#1727',
       verifiedAt: new Date().toISOString(),
       environment: 'headless-chromium',
       themeSource: built.themeSource,
       themeFiles: built.themeFiles,
       themesTested: ['dark', 'light'],
       narrowViewportTested: '390x640',
-      screenshots: [pillsDarkShot, popoverDarkShot, popoverLightShot, narrowShot].filter(Boolean),
+      screenshots: [pillsDarkShot, popoverDarkShot, popoverLightShot, hashDarkShot, narrowShot, narrowPopoverShot].filter(Boolean),
       scenarios: {
         pasteOneImage,
         afterAddImg2,
@@ -664,11 +777,22 @@ export async function runPromptAtRefBrowserQa({ screenshotDir = null, evidencePa
         submittedMixed,
         emailPopoverOpen,
         popoverDark,
+        popoverLight,
+        homeEndNavigation: {
+          initial: popoverDark.activeOptionId,
+          afterEnd: activeAfterEnd,
+          afterHome: activeAfterHome,
+        },
+        hashFilenameSuppression: {
+          atRest: hashAtRest,
+          onSearch: hashOnSearch,
+        },
         filteredCount,
         submissionsBeforeSelect,
         afterMentionSelect,
         afterAtomicBackspace,
         narrowState,
+        narrowPopover,
         fullscreenEscapeIsolation: {
           fpPopZ,
           fpOverlayZ,
