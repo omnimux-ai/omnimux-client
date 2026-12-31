@@ -31,6 +31,7 @@ export interface CustomSelectProps<T = string | number> {
   popupMatchSelectWidth?: boolean;
   placeholder?: string;
   variant?: 'pill' | 'ghost' | 'standard';
+  triggerProps?: Record<`data-${string}`, string | undefined>;
 }
 
 export function CustomSelect<T extends string | number = string>({
@@ -45,6 +46,7 @@ export function CustomSelect<T extends string | number = string>({
   popupMatchSelectWidth = true,
   placeholder,
   variant = 'pill',
+  triggerProps,
 }: CustomSelectProps<T>) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -143,6 +145,17 @@ export function CustomSelect<T extends string | number = string>({
     [disabled],
   );
 
+  const handleTriggerKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLButtonElement>) => {
+      if (disabled || open) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        setOpen(true);
+      }
+    },
+    [disabled, open],
+  );
+
   const handleSelect = useCallback(
     (optValue: T, optDisabled?: boolean) => {
       if (optDisabled) return;
@@ -165,17 +178,19 @@ export function CustomSelect<T extends string | number = string>({
   return (
     <>
       <button
+        {...triggerProps}
         ref={triggerRef}
         id={id}
         type="button"
         className={triggerClassName}
         disabled={disabled}
         onClick={handleToggle}
+        onKeyDown={handleTriggerKeyDown}
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
       >
-        <span className="wf-custom-select-label">
+        <span className={`wf-custom-select-label${!selectedOption ? ' wf-custom-select-label--placeholder' : ''}`}>
           {selectedOption
             ? (selectedOption.triggerLabel ?? selectedOption.label)
             : placeholder ?? String(value ?? '')}

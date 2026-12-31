@@ -36,6 +36,7 @@ test('buildGatePlan covers every fast pre-push gate and references existing scri
     'fix-regression-test',
     'decision-research',
     'silent-catch-diff',
+    'canvas-no-native-select-diff',
     'tracked-media-diff',
     'doc-lint',
     'plugin-agent-tools',

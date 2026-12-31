@@ -5729,6 +5729,10 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
   white-space: nowrap;
 }
 
+.wf-custom-select-label--placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
 .wf-custom-select-chevron {
   color: var(--wb-text-muted);
   transition: transform 150ms ease;

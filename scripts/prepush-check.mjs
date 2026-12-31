@@ -126,6 +126,13 @@ export function buildGatePlan({ base = 'origin/main', head = 'HEAD', strictResea
       hint: 'Handle or explicitly justify any newly added empty/comment-only catch blocks.',
     },
     {
+      id: 'canvas-no-native-select-diff',
+      cwd: 'plugins',
+      command: process.execPath,
+      args: ['scripts/verify-canvas-no-native-select.mjs', '--diff', '--base', base, '--head', head],
+      hint: 'Replace newly added native <select> in omnimux-workflow/src/canvas/ with CustomSelect from src/canvas/ui (DESIGN.md).',
+    },
+    {
       id: 'tracked-media-diff',
       cwd: 'plugins',
       command: process.execPath,

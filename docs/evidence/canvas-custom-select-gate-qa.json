@@ -1,0 +1,38 @@
+{
+  "task": "canvas-custom-select-gate",
+  "issue": 1711,
+  "browser": "ego-browser",
+  "viewportStates": [
+    "dark-collapsed (960x760)",
+    "dark-expanded (960x760)",
+    "dark-stale-expanded (960x760)",
+    "light-expanded (960x760)",
+    "narrow-390-expanded (390x820)"
+  ],
+  "computedMetrics": {
+    "nativeSelectCount": 0,
+    "triggerHeight": "32px",
+    "triggerBorderRadius": "12px",
+    "triggerFontSize": "13px",
+    "triggerFontWeight": "500",
+    "triggerTextAlign": "left",
+    "ariaHasPopup": "listbox",
+    "darkDropdownBackground": "rgb(35, 35, 36)",
+    "lightDropdownBackground": "rgb(255, 255, 255)",
+    "dropdownBorderRadius": "12px",
+    "escapeClosesAndRestoresFocus": true,
+    "narrowViewportOverflowRight": false,
+    "narrowDocumentOverflow": false
+  },
+  "legacyInventory": {
+    "remainingFiles": 12,
+    "remainingHits": 18,
+    "migratedPanels": [
+      "VideoUpscaleConfigPanel.tsx",
+      "ImageUpscaleConfigPanel.tsx"
+    ]
+  },
+  "visualFindingsFixed": [
+    "Added explicit text-align: left on upscale CustomSelect triggers after initial QA screenshot revealed default button center alignment."
+  ]
+}
