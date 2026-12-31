@@ -27,6 +27,7 @@ const SIPS_TIMEOUT_MS = 10_000
 const TOUCH_INTERVAL_MS = 60 * 60 * 1000
 const PRUNE_MIN_INTERVAL_MS = 30 * 1000
 const PRUNE_EVERY_WRITES = 32
+const TMP_ORPHAN_MAX_AGE_MS = 10 * 60 * 1000
 const CACHE_KEY_VERSION = 'v1'
 
 const THUMBNAILABLE_IMAGE_MIMES = new Set([
@@ -290,8 +291,21 @@ export function createMediaThumbnailCache(opts = {}) {
     const entries = []
     let totalBytes = 0
     for (const name of names) {
-      if (!CACHE_FILE_EXT_RE.test(name) || name.startsWith('.tmp-')) continue
       const fullPath = join(cacheDir, name)
+      if (name.startsWith('.tmp-')) {
+        try {
+          const info = await stat(fullPath)
+          if (info.isFile() && Date.now() - (Number(info.mtimeMs) || 0) > TMP_ORPHAN_MAX_AGE_MS) {
+            await rm(fullPath, { force: true }).catch((err) => {
+              if (err?.code !== 'ENOENT') warn('cache orphan tmp rm failed:', err)
+            })
+          }
+        } catch (err) {
+          if (err?.code !== 'ENOENT') warn('cache orphan tmp stat failed:', err)
+        }
+        continue
+      }
+      if (!CACHE_FILE_EXT_RE.test(name)) continue
       try {
         const info = await stat(fullPath)
         if (!info.isFile()) continue
@@ -464,6 +478,7 @@ export function createMediaThumbnailCache(opts = {}) {
     const key = makeCacheKey(req.sourcePath, sourceSize, req.mtimeMs, width)
     const cached = await probeCached(key)
     if (cached) return cached
+    if (req.signal?.aborted) return null
 
     const existing = inFlight.get(key)
     if (existing) return waitForCaller(existing, req.signal)

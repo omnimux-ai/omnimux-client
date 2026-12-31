@@ -892,6 +892,7 @@ export function ReferencePickerPopover({
               className={`omx-ref-picker-tab${activeTab === tab.id ? ' is-active' : ''}`}
               onClick={() => {
                 setActiveTab(tab.id);
+                setRenderLimit(INITIAL_RENDER_BATCH);
                 setVariantAsset(null);
               }}
             >

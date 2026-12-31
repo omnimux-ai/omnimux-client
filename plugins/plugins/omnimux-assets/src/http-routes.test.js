@@ -3173,8 +3173,52 @@ describe('quick prompts HTTP routes', () => {
       const svgRes = await fetch(svgThumbUrl)
       assert.equal(svgRes.status, 200)
       assert.equal(svgRes.headers.get('content-type'), 'image/svg+xml')
+      assert.equal(svgRes.headers.get('cache-control'), 'private, max-age=300', 'SVG fallback must keep default 300s cache')
       await svgRes.arrayBuffer()
       assert.equal(thumbCalls, callsBeforeArt304, 'SVG must never invoke thumbnail cache')
+
+      // Client abort during thumbnail lookup returns 499 aborted instead of streaming original.
+      const abortCtrl = new AbortController()
+      const abortedRes = await dispatcher.dispatch({
+        method: 'GET',
+        url: `/omnimux/assets/library/preview?id=${asset.id}&file=${fileId}&w=320`,
+        signal: abortCtrl.signal,
+      })
+      assert.equal(abortedRes.status, 200)
+      abortCtrl.abort()
+      const preAborted = await dispatcher.dispatch({
+        method: 'GET',
+        url: `/omnimux/assets/library/preview?id=${asset.id}&file=${fileId}&w=320`,
+        signal: abortCtrl.signal,
+      })
+      assert.equal(preAborted.status, 499)
+      assert.equal(preAborted.aborted, true)
+      assert.equal(preAborted.stream, undefined)
+
+      // Thumbnail encode failure fallback must not pin original bytes as immutable or 24h cached.
+      const failDispatcher = createAssetsDispatcher({
+        mappings,
+        library,
+        artifacts,
+        paths: { dir: storeDir },
+        thumbCache: { async getThumbnail() { return null } },
+      })
+      const failRoutes = await openRegisteredRoutes(failDispatcher)
+      try {
+        const failBase = `http://127.0.0.1:${failRoutes.port}`
+        const libFallback = await fetch(`${failBase}/omnimux/assets/library/preview?id=${asset.id}&file=${fileId}&w=320`)
+        assert.equal(libFallback.status, 200)
+        assert.equal(libFallback.headers.get('cache-control'), 'private, max-age=300')
+        assert.equal(Buffer.from(await libFallback.arrayBuffer()).length, originalPng.length)
+
+        const artFallback = await fetch(`${failBase}/omnimux/assets/artifacts/preview?id=${artifact.id}&w=320`)
+        assert.equal(artFallback.status, 200)
+        assert.equal(artFallback.headers.get('cache-control'), 'private, max-age=300')
+        assert.match(artFallback.headers.get('etag') || '', /^"art-[a-f0-9]{24}"$/)
+        await artFallback.arrayBuffer()
+      } finally {
+        await failRoutes.close()
+      }
     } finally {
       await close()
     }

@@ -2056,5 +2056,32 @@ describe('ProductsDispatcher multi-format staging, asset-ref routes, range & tex
     const thumb304 = await callPreview(thumb.stream, { 'if-none-match': '"prod-w384"' })
     assert.equal(thumb304.status, 304)
     assert.equal(thumb304.body.length, 0)
+
+    // Client abort must return 499 aborted instead of streaming the full original.
+    const abortedCtrl = new AbortController()
+    abortedCtrl.abort()
+    const abortedRes = await dispatcher.dispatch({
+      method: 'GET',
+      url: `/omnimux/products/${created.id}?preview=${mediaId}&w=320`,
+      signal: abortedCtrl.signal,
+    })
+    assert.equal(abortedRes.status, 499)
+    assert.equal(abortedRes.aborted, true)
+    assert.equal(abortedRes.stream, undefined)
+
+    // Encode failure fallback keeps default 300s cache, never 86400s.
+    const failDispatcher = createProductsDispatcher({
+      library,
+      paths: { dir: prodRoot, mediaDir },
+      thumbCache: { async getThumbnail() { return null } },
+    })
+    const fallback = await failDispatcher.dispatch({
+      method: 'GET',
+      url: `/omnimux/products/${created.id}?preview=${mediaId}&w=320`,
+    })
+    assert.equal(fallback.status, 200)
+    const fallbackResp = await callPreview(fallback.stream)
+    assert.equal(fallbackResp.headers['Cache-Control'], 'private, max-age=300')
+    assert.equal(fallbackResp.body.length, origBytes.length)
   })
 })

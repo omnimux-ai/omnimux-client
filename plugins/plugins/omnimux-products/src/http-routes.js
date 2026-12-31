@@ -493,7 +493,8 @@ export function createProductsDispatcher(deps) {
     ? createMediaThumbnailCache({ cacheDir: join(thumbCacheRoot, '.thumb-cache') })
     : null)
 
-  async function maybeThumbnailStream(stream, url, signal, cacheControl) {
+  async function maybeThumbnailStream(stream, url, signal, thumbCacheControl) {
+    if (signal?.aborted) return null
     const width = parseThumbWidth(url.searchParams.get('w'))
     if (width && thumbCache && isThumbnailableImageMime(stream.mime)) {
       let size = Number.isFinite(stream.size) ? Number(stream.size) : NaN
@@ -509,6 +510,7 @@ export function createProductsDispatcher(deps) {
           console.warn('[omnimux-products] thumbnail stat failed:', err instanceof Error ? err.message : String(err))
         }
       }
+      if (signal?.aborted) return null
       const thumb = await thumbCache.getThumbnail({
         sourcePath: stream.absolutePath,
         mime: stream.mime,
@@ -517,6 +519,7 @@ export function createProductsDispatcher(deps) {
         width,
         signal,
       })
+      if (signal?.aborted) return null
       if (thumb) {
         return {
           absolutePath: thumb.absolutePath,
@@ -524,11 +527,11 @@ export function createProductsDispatcher(deps) {
           size: thumb.size,
           mtimeMs: thumb.mtimeMs,
           etag: thumb.etag,
-          ...(cacheControl ? { cacheControl } : {}),
+          ...(thumbCacheControl ? { cacheControl: thumbCacheControl } : {}),
         }
       }
     }
-    return cacheControl ? { ...stream, cacheControl } : stream
+    return stream
   }
   // 草稿媒体只读通路：导入写盘后登记 id → 路径，创建态就能看截图。
   const drafts = deps.draftMedia ?? createDraftMediaRegistry({
@@ -1067,10 +1070,12 @@ export function createProductsDispatcher(deps) {
         const subPath = url.searchParams.get('path') || ''
         const resolved = library.resolvePreview(parsed.id, parsed.mediaId, subPath)
         const width = parseThumbWidth(url.searchParams.get('w'))
-        const stream = width
-          ? await maybeThumbnailStream(resolved, url, req.signal, 'private, max-age=86400')
-          : resolved
-        return { status: 200, stream }
+        if (width) {
+          const stream = await maybeThumbnailStream(resolved, url, req.signal, 'private, max-age=86400')
+          if (stream === null || req.signal?.aborted) return { status: 499, aborted: true }
+          return { status: 200, stream }
+        }
+        return { status: 200, stream: resolved }
       }
 
       if (method === 'GET' && parsed.kind === 'draft-media-files') {
@@ -1101,10 +1106,12 @@ export function createProductsDispatcher(deps) {
         const resolved = drafts.resolvePreview(parsed.id, subPath)
         if (!resolved) throw new ProductsError('draft-media-not-found', 'draft media not found')
         const width = parseThumbWidth(url.searchParams.get('w'))
-        const stream = width
-          ? await maybeThumbnailStream(resolved, url, req.signal, 'private, max-age=86400')
-          : resolved
-        return { status: 200, stream }
+        if (width) {
+          const stream = await maybeThumbnailStream(resolved, url, req.signal, 'private, max-age=86400')
+          if (stream === null || req.signal?.aborted) return { status: 499, aborted: true }
+          return { status: 200, stream }
+        }
+        return { status: 200, stream: resolved }
       }
 
       if ((method === 'GET' || method === 'HEAD') && parsed.kind === 'item') {
@@ -1113,10 +1120,12 @@ export function createProductsDispatcher(deps) {
           const subPath = url.searchParams.get('path') || ''
           const resolved = library.resolvePreview(parsed.id, preview, subPath)
           const width = parseThumbWidth(url.searchParams.get('w'))
-          const stream = width
-            ? await maybeThumbnailStream(resolved, url, req.signal, 'private, max-age=86400')
-            : resolved
-          return { status: 200, stream }
+          if (width) {
+            const stream = await maybeThumbnailStream(resolved, url, req.signal, 'private, max-age=86400')
+            if (stream === null || req.signal?.aborted) return { status: 499, aborted: true }
+            return { status: 200, stream }
+          }
+          return { status: 200, stream: resolved }
         }
         // Editing must retain persisted references even when files or linked assets are unavailable.
         const product = url.searchParams.get('view') === 'edit'

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import { createRequire } from 'node:module'
 import {
@@ -12,10 +13,18 @@ import {
 } from '../src/media-thumbnail.js'
 
 const pluginRequire = createRequire(import.meta.url)
+const testDir = dirname(fileURLToPath(import.meta.url))
 
 function loadRealSharp() {
   try {
-    const mod = pluginRequire(pluginRequire.resolve('sharp', { paths: [join(process.cwd(), 'plugins', 'plugins', 'omnimux'), join(process.cwd(), '..', 'omnimux')] }))
+    const resolved = pluginRequire.resolve('sharp', {
+      paths: [
+        resolve(testDir, '../../../plugins/omnimux'),
+        resolve(testDir, '../../..'),
+        resolve(testDir, '..'),
+      ],
+    })
+    const mod = pluginRequire(resolved)
     return mod?.default ?? mod
   } catch {
     return null
@@ -305,7 +314,7 @@ describe('@omnimux/host-kit media-thumbnail', () => {
   it('produces a significantly smaller WebP when real sharp is present', async (t) => {
     const sharpFn = loadRealSharp()
     if (!sharpFn) {
-      t.skip('sharp unavailable in this environment')
+      t.skip('[environment-unavailable] sharp unavailable in this environment')
       return
     }
     const raw = Buffer.alloc(1200 * 900 * 3)

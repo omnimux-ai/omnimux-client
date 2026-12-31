@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: f1b63e6e007caa8e2a70bcfb9d4c0c323d669c233370dbed615ab904dd5dd425
+// Generated from @omnimux/host-kit; source-sha256: 7cbfc0e2db55b62c116d466f52ac810f1b91adc6af6346af6b8589e79d8f561d
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -2651,6 +2651,7 @@ var SIPS_TIMEOUT_MS = 1e4;
 var TOUCH_INTERVAL_MS = 60 * 60 * 1e3;
 var PRUNE_MIN_INTERVAL_MS = 30 * 1e3;
 var PRUNE_EVERY_WRITES = 32;
+var TMP_ORPHAN_MAX_AGE_MS = 10 * 60 * 1e3;
 var CACHE_KEY_VERSION = "v1";
 var THUMBNAILABLE_IMAGE_MIMES = /* @__PURE__ */ new Set([
   "image/png",
@@ -2859,8 +2860,21 @@ function createMediaThumbnailCache(opts = {}) {
     const entries = [];
     let totalBytes = 0;
     for (const name of names) {
-      if (!CACHE_FILE_EXT_RE.test(name) || name.startsWith(".tmp-")) continue;
       const fullPath = join6(cacheDir, name);
+      if (name.startsWith(".tmp-")) {
+        try {
+          const info = await stat3(fullPath);
+          if (info.isFile() && Date.now() - (Number(info.mtimeMs) || 0) > TMP_ORPHAN_MAX_AGE_MS) {
+            await rm2(fullPath, { force: true }).catch((err) => {
+              if (err?.code !== "ENOENT") warn("cache orphan tmp rm failed:", err);
+            });
+          }
+        } catch (err) {
+          if (err?.code !== "ENOENT") warn("cache orphan tmp stat failed:", err);
+        }
+        continue;
+      }
+      if (!CACHE_FILE_EXT_RE.test(name)) continue;
       try {
         const info = await stat3(fullPath);
         if (!info.isFile()) continue;
@@ -3009,6 +3023,7 @@ function createMediaThumbnailCache(opts = {}) {
     const key = makeCacheKey(req.sourcePath, sourceSize, req.mtimeMs, width);
     const cached = await probeCached(key);
     if (cached) return cached;
+    if (req.signal?.aborted) return null;
     const existing = inFlight.get(key);
     if (existing) return waitForCaller(existing, req.signal);
     const flight = {

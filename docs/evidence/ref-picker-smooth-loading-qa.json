@@ -1,7 +1,7 @@
 {
   "task": "ref-picker-smooth-loading",
   "issue": "#1744",
-  "verifiedAt": "2026-12-31T08:52:00.000Z",
+  "verifiedAt": "2026-12-31T09:02:00.000Z",
   "environment": "ego-browser-chromium",
   "themesTested": [
     "dark",
@@ -19,22 +19,19 @@
     "avgOrigBytes": 2976049,
     "avgThumbBytes": 5685,
     "savingsPct": 99.8,
-    "initialThumbReqCount": 24,
+    "rootMargin": "90px 0px",
+    "eagerThumbCount": 12,
+    "initialThumbReqCount": 18,
     "initialThumbTypes": [
       "image/webp"
     ],
-    "initialThumbAvgMs": 29.7,
-    "initialStateReq": {
-      "url": "/omnimux/assets/state",
-      "status": 200,
-      "ms": 8.7
-    }
+    "initialThumbAvgMs": 43.5
   },
   "scenarios": {
     "initialDom": {
       "cardCount": 24,
-      "mountedImgCount": 24,
-      "loadedImgCount": 24,
+      "mountedImgCount": 18,
+      "loadedImgCount": 18,
       "brokenCount": 0,
       "scrollHeight": 390,
       "clientHeight": 190,
@@ -43,15 +40,17 @@
     },
     "scrollExpansion": {
       "step1Cards": 48,
-      "step1MountedImgs": 36,
+      "step1MountedImgs": 30,
       "step2Cards": 60,
-      "step2MountedImgs": 60,
+      "step2MountedImgs": 54,
+      "step3Cards": 60,
+      "step3MountedImgs": 60,
       "finalLoadedImgs": 60,
       "brokenCount": 0
     },
     "reopenIncrementalSwr": {
-      "loadedImgsImmediately": 24,
-      "mountedImgs": 24,
+      "loadedImgsImmediately": 18,
+      "mountedImgs": 18,
       "requests": [
         {
           "url": "/omnimux/assets/state?lrev=60&arev=0",
