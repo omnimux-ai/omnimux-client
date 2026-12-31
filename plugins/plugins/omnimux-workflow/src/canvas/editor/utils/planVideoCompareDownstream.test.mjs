@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   VIDEO_COMPARE_ORIGIN,
+  planVideoCompareDualDraft,
   planVideoCompareProvisioning,
   planVideoCompareSettlement,
   planVideoSlowmoCompareDraft,
@@ -150,4 +151,38 @@ test('planVideoSlowmoCompareDraft creates an empty idle reveal_slowmo draft node
   assert.equal(prov.mode, 'update');
   assert.equal(prov.nodePatches[0].data.status, 'generating');
   assert.equal(prov.nodePatches[0].data.compareDraft.zoomFactor, 2);
+});
+
+test('planVideoCompareDualDraft creates empty idle dual compare draft node with workspaceId and guarded edges', () => {
+  const va = { id: 'va', type: 'material', parentId: 'grp_1', position: { x: 20, y: 20 }, data: { materialType: 'video' } };
+  const vb = { id: 'vb', type: 'material', parentId: 'grp_1', position: { x: 20, y: 300 }, data: { materialType: 'video' } };
+  const grp = { id: 'grp_1', type: 'group', position: { x: 0, y: 0 }, width: 420, height: 640, data: {} };
+
+  const plan = planVideoCompareDualDraft({
+    sourceVideoNodeIds: ['va', 'vb'],
+    sourceVideoPaths: ['/ws/a.mp4', '/ws/b.mp4'],
+    workspaceId: 'ws_dual',
+    parentGroupId: 'grp_1',
+    label: '分屏对比 左右分屏',
+    currentNodes: [grp, va, vb],
+    createNodeId: () => 'cmp_dual_1',
+  });
+  assert.equal(plan.mode, 'create');
+  assert.equal(plan.targetNodeId, 'cmp_dual_1');
+  const created = plan.addNodes[0];
+  assert.equal(created.parentId, 'grp_1');
+  assert.equal(created.data.origin, VIDEO_COMPARE_ORIGIN);
+  assert.equal(created.data.compareMode, 'compare');
+  assert.equal(created.data.__workspaceId, 'ws_dual');
+  assert.equal(created.data.status, 'empty');
+  assert.equal(created.data.executionStatus, 'idle');
+  assert.deepEqual(plan.addEdges.map((e) => e.source), ['va', 'vb']);
+
+  const orphan = planVideoCompareDualDraft({
+    sourceVideoNodeIds: ['va', 'ghost'],
+    sourceVideoPaths: ['/ws/a.mp4', '/ws/g.mp4'],
+    currentNodes: [va],
+    createNodeId: () => 'cmp_dual_2',
+  });
+  assert.deepEqual(orphan.addEdges.map((e) => e.source), ['va']);
 });

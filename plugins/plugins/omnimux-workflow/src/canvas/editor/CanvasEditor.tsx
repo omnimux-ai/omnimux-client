@@ -77,9 +77,7 @@ import {
 } from './utils/planMultiSelectActions.ts';
 import { isDerivedTargetStillActive } from './utils/derivedTaskActivity.ts';
 import { useVideoMergeAction } from './hooks/useVideoMergeAction';
-import type { VideoCompareClipSummary } from '../../shared/videoTools/videoCompareContract.ts';
 import { useVideoCompareAction } from './hooks/useVideoCompareAction';
-import { VideoCompareModal } from './components/VideoTools/VideoCompareModal';
 import type {
   ImageSlideshowAudioSummary,
   ImageSlideshowImageSummary,
@@ -450,8 +448,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       ),
     [selectedRegularNodes, nodes],
   );
-  const [compareModalClips, setCompareModalClips] = useState<[VideoCompareClipSummary, VideoCompareClipSummary] | null>(null);
-  const compareModalWorkspaceIdRef = useRef<string | null>(null);
 
   const slideshowPlan = useMemo(
     () =>
@@ -479,8 +475,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   const lipSyncModalWorkspaceIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    setCompareModalClips(null);
-    compareModalWorkspaceIdRef.current = null;
     setSlideshowModalState(null);
     slideshowModalWorkspaceIdRef.current = null;
     setLipSyncModalPair(null);
@@ -561,9 +555,8 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       toast.warning(t('multiSelect.toast.needTwoReadyCompareVideos'));
       return;
     }
-    compareModalWorkspaceIdRef.current = workspaceIdRef.current;
-    setCompareModalClips(plan.readyClips);
-  }, [hiddenNodeIds, t]);
+    videoCompareAction.spawnCompareDualDraft(plan.readyClips);
+  }, [hiddenNodeIds, t, videoCompareAction]);
 
   const handleOpenMergeVideosModal = useCallback(() => {
     const liveState = useCanvasStore.getState();
@@ -2198,22 +2191,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
             : ''}
         </p>
       </CustomModal>
-
-      <VideoCompareModal
-        open={compareModalClips !== null}
-        clips={compareModalClips ?? []}
-        onConfirm={(orderedClips, draft) => {
-          const openedWs = compareModalWorkspaceIdRef.current;
-          setCompareModalClips(null);
-          compareModalWorkspaceIdRef.current = null;
-          if (!openedWs || openedWs !== workspaceIdRef.current) return;
-          void videoCompareAction.runCompareVideos(orderedClips, draft);
-        }}
-        onClose={() => {
-          setCompareModalClips(null);
-          compareModalWorkspaceIdRef.current = null;
-        }}
-      />
 
       <ImageSlideshowModal
         open={slideshowModalState !== null}
