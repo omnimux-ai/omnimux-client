@@ -55,8 +55,8 @@ superseded_by: null
 | 统计指标 | 数值 | 说明 |
 |---|---|---|
 | **活跃插件总数** | 15 个 | 当前工作区包含 `ctx.tools` 工具注册的活跃产品插件与中枢 |
-| **已注册 Agent 工具总数** | 249 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
-| **中枢与核心域插件** | 5 个 | `omnimux` (59 tools), `omnimux-bots` (33 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (15 tools), `omnimux-clip` (18 tools) |
+| **已注册 Agent 工具总数** | 250 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
+| **中枢与核心域插件** | 5 个 | `omnimux` (59 tools), `omnimux-bots` (33 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (16 tools), `omnimux-clip` (18 tools) |
 | **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-social` (15), `omnimux-inspiration` (12), `omnimux-influencer` (10), `omnimux-assets` (10), `omnimux-products` (8), `omnimux-video` (5), `omnimux-analytics` (3), `omnimux-viewer` (1) |
 
 ---
@@ -211,7 +211,8 @@ superseded_by: null
 ### 3.6 `omnimux-workflow`（工作流无限画布）
 - **功能域**：React Flow DAG 画布编排、物料节点 CRUD、连线规则校验、异步执行与 TableNode 数据表。
 - **存储**：`$DSH_HOME/omnimux/workflow/` 保存未绑定画布、执行记录和全局状态。绑定画布的权威快照位于默认项目库或已登记的外部项目目录。项目内的分镜表可以引用 Host 全局媒体目录中的抽帧图片。
-- **工具注册**：Host 注册 15 个工具，参数与行为以[注册源码](../../plugins/omnimux-workflow/src/workflow/agent/agentTools.ts)为准。
+- **工具注册**：Host 注册 16 个工具，参数与行为以[注册源码](../../plugins/omnimux-workflow/src/workflow/agent/agentTools.ts)为准。
+- **并发与增量同步**：画布支持多 Agent 与打开的界面并发编辑；HTTP 层提供 `PATCH /omnimux-workflow/api/workspaces/:id`（实体级增量三路合并与合并前历史快照）、`GET /omnimux-workflow/api/workspaces/:id/events`（实时 SSE 更新流）、`GET /omnimux-workflow/api/workspaces/:id/history` 与 `POST /omnimux-workflow/api/workspaces/:id/history/:snapshotId/restore`（历史快照列表与一键恢复）。
 - **视频模式**：画布与 Agent 共用[画布生成契约](canvas-generation.md)。界面按目录中的 `modeKind` 显示名称，`workflow_run` 和节点参数使用原 operation ID。已接入分组能力的节点按有效组合查组、方式、参数和槽位。生产范围以实际验收为准。
 - **生成输入**：节点提交与 `workflow_run` 共用[当前方式和线路的素材分配](canvas-generation.md#选择和素材)，按当次分配的素材、角色和顺序执行。Agent 通过 `workflow_node_update` 修改提示词，通过 `workflow_connect` 和 `workflow_disconnect` 调整供给边。
 - 画布剪辑使用下节的 `clip_*` 工具。Workflow 的 Host 服务按工作区、节点和工程核对绑定，用同一画布版本提交草稿指针、成片引用或下游节点和连线。[画布剪辑契约](clip-live-control.md#mp4-与画布提交)
@@ -226,6 +227,7 @@ superseded_by: null
 | 向画布添加物料/AI生成节点（支持通过 `source` 导入本地路径/URL/`assetId`/`fileId` 媒体并校验非文本 `content`） | 左侧物料库拖拽入画布 | `workflow_node_add` | L1 | `Implemented` | 否 |
 | 更新指定节点的参数与配置。线路分组的选择、默认值及参数校验遵循[画布生成契约](canvas-generation.md#选择和素材)。图片节点的生成方式由参考图绑定派生，不在 patch 中单独选择。支持 `patch.set_media`（将空/生成/导入媒体节点原地导入或替换为本地路径/URL/`assetId`/`fileId`）与 `patch.relink`（恢复断链或重链既有媒体节点），同时拒绝非文本节点误传 `patch.content`；可用 `patch.swap_reference_images` 交换有序参考图卡槽的起始图 | 节点右侧属性面板、导入/替换/重新链接与参考图卡槽的起始图设置 | `workflow_node_update` | L1 | `Implemented` | 否 |
 | 移除画布上的指定节点及其相连边 | 节点选中按 Delete 键 | `workflow_node_remove` | L1 | `Implemented` | 否（可撤销画布编辑） |
+| 单次原子批量增改删节点与连线（支持 `ref_id` 同批连线、`operation_id` 幂等、`expected_node_hashes` 实体指纹校验与事务内避障排布） | `PATCH /omnimux-workflow/api/workspaces/:id` | `workflow_graph_mutate` | L2 | `Implemented` | 否（可撤销与历史快照恢复） |
 | 通过自连、重复边、节点存在、环及固定端口校验后保存供给边，重算当前槽位 | 鼠标拖拽连线 | `workflow_connect` | L1 | `Implemented` | 否 |
 | 按当前具名槽筛选并绑定已有素材或桌面本地文件，添加和替换各写入一次 | 具名卡槽「添加」、预览「替换」、系统文件选择或拖入 | — | UI-Only | `UI-Only` | 豁免（桌面文件选择与画布撤销） |
 | 将系统本地文件直接拖放到无限画布空白处自动创建对应节点（`#1153`） | 画布外部文件拖放（`useCanvasFileDrop.ts` / `canvasDropPolicy.ts` / `tableFileParser.ts`） | — | UI-Only | `UI-Only` | 豁免（交互导入入口，Agent 创建节点走 `workflow_node_add`） |

@@ -30,6 +30,7 @@ import {
   createWorkflowNodeAddTool,
   createWorkflowNodeUpdateTool,
   createWorkflowNodeRemoveTool,
+  createWorkflowGraphMutateTool,
 } from './agentWriteTools.ts';
 import {
   createWorkflowConnectTool,
@@ -64,7 +65,7 @@ Workspace targeting (CRITICAL):
 5. Do NOT call workflow_list merely to rediscover the current canvas. Never invent node/edge ids — read workflow_snapshot (include_nodes=true) before editing an existing graph.
 
 Reading: workflow_snapshot returns the workspace graph and can list the published video group choices for one node with node_id. workflow_run starts an execution (full or subset with node_ids). Pass the returned executionId as execution_id to check or wait for the same run. For a wait timeout, keep following that execution_id without starting a new run.
-Editing: workflow_create makes a new empty canvas; workflow_node_add adds a material node (returns its id; for text, content sets manual text while prompt sets model generation; for image/video/audio, source imports local path/URL/assetId/fileId with nodeKind="import"); workflow_node_update patches label/prompt/content/tool/params/position, or sets set_media/relink on media nodes; workflow_node_remove deletes nodes (edges cascade); workflow_connect / workflow_disconnect wire and unwire edges. Write tools fail with a structured error (invalid-args / no-current-workspace / node-not-found / mutation-rejected with reasonCode like cycle or type_contract) — fix the arguments and retry, do not work around the validation. After each edit the response carries the new workspace version; the open canvas refreshes itself within a few seconds.
+Editing: workflow_create makes a new empty canvas; workflow_graph_mutate atomically applies batches of add/update/remove nodes and edges (use ref_id to wire newly added nodes in one commit, operation_id for safe retries, expected_node_hashes for entity conflict checks, and server-side collision-free placement). Single-entity tools: workflow_node_add, workflow_node_update (merges partial params; pass null to delete a key; set_media/relink on media nodes), workflow_node_remove (edges cascade), workflow_connect / workflow_disconnect. Multiple agents and the open UI can safely edit the same canvas concurrently via entity-level merge and live SSE updates; always use workflow tools rather than editing canvas JSON files directly. Write tools fail with a structured error (invalid-args / no-current-workspace / node-not-found / entity_conflict / operation_id_conflict / mutation-rejected with reasonCode like cycle or type_contract) — fix the arguments and retry.
 To change the start image in an ordered reference slot, read workflow_snapshot with include_nodes=true. In workflow_node_update, send patch.swap_reference_images alone with the slot name, the current start image edge as first_edge_id, and the image to move to the start as second_edge_id. Refresh the snapshot on input_changed before deciding whether to swap.
 Control: workflow_execution_control pauses / resumes / cancels a live execution by executionId (from workflow_run).
 Templates: use workflow_templates (list / get / instantiate / save / delete) to search the 10 built-in DAG presets and user-saved canvas templates or instantiate one directly onto a canvas; delete requires confirm=true.
@@ -92,6 +93,7 @@ export function registerWorkflowAgentSeats(
       createWorkflowNodeAddTool(deps),
       createWorkflowNodeUpdateTool(deps),
       createWorkflowNodeRemoveTool(deps),
+      createWorkflowGraphMutateTool(deps),
       createWorkflowConnectTool(deps),
       createWorkflowDisconnectTool(deps),
       createWorkflowExecutionControlTool(deps),

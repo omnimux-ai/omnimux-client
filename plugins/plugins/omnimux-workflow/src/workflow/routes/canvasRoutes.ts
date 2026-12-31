@@ -28,6 +28,7 @@ import {
 import { WorkflowStoreError } from '../workspace/WorkspaceStore';
 import { ProjectPathError } from '../../projects/paths';
 import { createSSEPublisher } from '../execution/ExecutionSSE';
+import { createWorkspaceSSEPublisher } from '../workspace/WorkspaceSSE.ts';
 import { createMediaRevision, createListMediaRevision, createProjectMediaResolver, type ResolveCanvasProject } from '../../projects/mediaRevision.ts';
 import { createProjectDispatcher } from '../../projects/routes';
 import type {
@@ -77,6 +78,10 @@ const STATUS_BY_CODE: Record<string, number> = {
   'name-too-long': 400,
   'body-too-large': 413,
   'version_conflict': 409,
+  'operation_id_conflict': 409,
+  'entity_conflict': 409,
+  'mutation-rejected': 400,
+  'history-not-found': 404,
   'workspace-not-found': 404,
   'cannot-delete-last-page': 400,
   'project-root-missing': 404,
@@ -264,6 +269,7 @@ export function createWorkflowDispatcher(deps: WorkflowDispatcherDeps) {
             error: error.code,
             message: error.message,
             ...(conflict && error.current !== undefined ? { current: error.current } : {}),
+            ...(error.details ? { details: error.details } : {}),
           },
         };
       }
@@ -419,6 +425,10 @@ export function registerWorkflowRoutes(
           // connection stays open until the client disconnects (the
           // publisher cleans up on res 'close').
           createSSEPublisher(res, result.sse.context, { replay: result.sse.eventLog });
+          return;
+        }
+        if ('workspaceSse' in result) {
+          createWorkspaceSSEPublisher(res, result.workspaceSse);
           return;
         }
         if ('rawJson' in result) {

@@ -192,6 +192,7 @@ test('agent seats register the fourteen tools + workflow:ops prompt section', ()
         'workflow_director',
         'workflow_disconnect',
         'workflow_execution_control',
+        'workflow_graph_mutate',
         'workflow_list',
         'workflow_node_add',
         'workflow_node_remove',
@@ -208,9 +209,9 @@ test('agent seats register the fourteen tools + workflow:ops prompt section', ()
       h.tools.map(({ name }) => name).sort(),
       'manifest tool names must match the actual Host registrations',
     );
-    assert.equal(h.tools.length, 15);
+    assert.equal(h.tools.length, 16);
     assert.deepEqual(
-      h.tools.map((t) => t.name).filter((name) => name !== 'workflow_director').sort(),
+      h.tools.map((t) => t.name).filter((name) => name !== 'workflow_director' && name !== 'workflow_graph_mutate').sort(),
       LEGACY_AGENT_TOOL_NAMES,
     );
     for (const tool of h.tools) {
@@ -743,6 +744,7 @@ test('pinned schemas: workflow_* tool names and parameter contracts remain equal
       'workflow_director',
       'workflow_disconnect',
       'workflow_execution_control',
+      'workflow_graph_mutate',
       'workflow_list',
       'workflow_node_add',
       'workflow_node_remove',
@@ -753,8 +755,11 @@ test('pinned schemas: workflow_* tool names and parameter contracts remain equal
       'workflow_templates',
     ]);
 
-    assert.equal(names.length, 13);
-    assert.deepEqual(names.filter((name) => name !== 'workflow_director'), LEGACY_WORKFLOW_TOOL_NAMES);
+    assert.equal(names.length, 14);
+    assert.deepEqual(
+      names.filter((name) => name !== 'workflow_director' && name !== 'workflow_graph_mutate'),
+      LEGACY_WORKFLOW_TOOL_NAMES,
+    );
 
     const toolMap = new Map(workflowTools.map((t) => [t.name, t]));
 
@@ -789,6 +794,10 @@ test('pinned schemas: workflow_* tool names and parameter contracts remain equal
 
     assert.deepEqual(toolMap.get('workflow_execution_control').parameters.required, ['execution_id', 'action']);
     assert.deepEqual(toolMap.get('workflow_execution_control').parameters.properties.action.enum, ['pause', 'resume', 'cancel']);
+
+    assert.ok(toolMap.get('workflow_graph_mutate').parameters.properties.workspace_id);
+    assert.ok(toolMap.get('workflow_graph_mutate').parameters.properties.operation_id);
+    assert.ok(toolMap.get('workflow_graph_mutate').parameters.properties.expected_node_hashes);
 
     // Check that descriptions are non-empty strings and untouched
     for (const tool of workflowTools) {

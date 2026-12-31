@@ -4,7 +4,12 @@
  */
 
 import { resolveTableAbsPath, TablePathError } from '../storage/tablePath.ts';
-import { mutateWorkspaceGraph } from '../graph/GraphMutator.ts';
+import { mutateWorkspaceGraph, type GraphMutationError } from '../graph/GraphMutator.ts';
+import {
+  defaultNonOverlappingPosition,
+  estimateNodeSize,
+  planNonOverlappingPositions,
+} from '../graph/agentLayout.ts';
 import { createMaterialNode } from '../../shared/graph/nodeFactory.ts';
 import { isValidMaxParallel } from '../../shared/canvasTypes.ts';
 import { resolveNodeKind, type MaterialType, type MaterialTool } from '../../shared/graph/materialNode.ts';
@@ -41,6 +46,8 @@ import {
   bindCanvasWorkspaceProject,
   extractSessionContext,
 } from './agentToolShared.ts';
+import type { SerializedCanvasEdge, SerializedCanvasNode } from '../../shared/canvasTypes.ts';
+import { normalizeCanvasEdge } from '../../shared/graph/canvasConnectionUtils.ts';
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -255,6 +262,45 @@ function isRelinkEligible(data: Record<string, unknown> | undefined): boolean {
     )
     || (Array.isArray(data.mediaAssets) && data.mediaAssets.length > 0)
   );
+}
+
+/** Merge partial params onto the freshly read node params (null deletes a key). */
+function mergePartialParams(
+  existing: Record<string, unknown> | undefined,
+  override: Record<string, unknown>,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...(existing ?? {}) };
+  for (const [key, value] of Object.entries(override)) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    if (value === null) {
+      delete merged[key];
+    } else {
+      merged[key] = value;
+    }
+  }
+  return merged;
+}
+
+const MAX_BATCH_NODES = 100;
+const MAX_BATCH_EDGES = 200;
+const MEDIA_RESOLVE_CONCURRENCY = 4;
+
+async function resolveWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    for (;;) {
+      const idx = nextIndex++;
+      if (idx >= items.length) return;
+      results[idx] = await worker(items[idx]!, idx);
+    }
+  });
+  await Promise.all(runners);
+  return results;
 }
 
 /** Validate and parse patch payload for workflow_node_update. */
@@ -496,6 +542,7 @@ export function createWorkflowNodeAddTool(deps: WorkflowAgentDeps): AgentToolSpe
         description: 'Direct text content (material_type="text" only; errors on media types). Non-empty text enters manual edit mode.',
       },
       source: MEDIA_SOURCE_SCHEMA,
+      operation_id: { type: 'string', description: 'Optional idempotency key for safe retries' },
     }),
     output: jsonOut,
     async execute(args, exec?: unknown) {
@@ -540,63 +587,102 @@ export function createWorkflowNodeAddTool(deps: WorkflowAgentDeps): AgentToolSpe
       });
       if ('error' in target) return target;
       const { workspaceId } = target;
+      const operationId = readString(args, 'operation_id');
+      const label = readString(args, 'label');
+      const prompt = readString(args, 'prompt');
+      const content = readString(args, 'content');
+      const explicitPosition = readPosition(args);
 
-      return await withWorkspace(store, workspaceId, async (snapshot) => {
-        const label = readString(args, 'label');
-        const prompt = readString(args, 'prompt');
-        const content = readString(args, 'content');
+      const overrides: Record<string, unknown> = {
+        selectedTool: toolResolved.tool,
+        ...(label !== undefined ? { label } : {}),
+      };
 
-        const overrides: Record<string, unknown> = {
-          selectedTool: toolResolved.tool,
-          ...(label !== undefined ? { label } : {}),
-        };
-
-        if (materialType === 'text') {
-          if (content !== undefined && content.trim()) {
-            overrides.content = content;
-            overrides.status = 'ready';
-            overrides.nodeKind = 'import';
-            overrides.selectedTool = 'text-editor';
-          } else if (prompt !== undefined && prompt.trim()) {
-            overrides.prompt = prompt;
-            overrides.status = 'empty';
-            overrides.nodeKind = 'generate';
-            overrides.selectedTool = toolResolved.tool === 'text-editor' ? 'text-to-text' : toolResolved.tool;
-          }
-        } else if (hasSource) {
-          const resolved = await resolveMediaSource(args.source, {
-            workspaceId,
-            materialType,
-            assetsStore: deps.assetsStore,
-            fetchLibraryDetail: deps.fetchLibraryDetail,
-            resolveMediaReference: deps.resolveMediaReference,
-            resolveProjectRoot: deps.resolveAssetsRoot ?? (deps.projectStore
-              ? (id) => deps.projectStore!.findByCanvasWorkspaceId(id)
-              : undefined),
-          });
-          if (!resolved.ok) {
-            return errorBody(resolved.error, resolved.message);
-          }
-          Object.assign(overrides, resolved.data);
-          if (label !== undefined) {
-            overrides.label = label;
-          }
-        } else if (toolResolved.tool === 'import') {
+      if (materialType === 'text') {
+        if (content !== undefined && content.trim()) {
+          overrides.content = content;
+          overrides.status = 'ready';
           overrides.nodeKind = 'import';
-          overrides.selectedTool = 'import';
+          overrides.selectedTool = 'text-editor';
+        } else if (prompt !== undefined && prompt.trim()) {
+          overrides.prompt = prompt;
           overrides.status = 'empty';
-        } else {
-          if (prompt !== undefined) overrides.prompt = prompt;
+          overrides.nodeKind = 'generate';
+          overrides.selectedTool = toolResolved.tool === 'text-editor' ? 'text-to-text' : toolResolved.tool;
         }
+      } else if (hasSource) {
+        // Resolve media BEFORE acquiring the latest snapshot for placement so
+        // concurrent async imports never compute stale overlapping coordinates.
+        const resolved = await resolveMediaSource(args.source, {
+          workspaceId,
+          materialType,
+          assetsStore: deps.assetsStore,
+          fetchLibraryDetail: deps.fetchLibraryDetail,
+          resolveMediaReference: deps.resolveMediaReference,
+          resolveProjectRoot: deps.resolveAssetsRoot ?? (deps.projectStore
+            ? (id) => deps.projectStore!.findByCanvasWorkspaceId(id)
+            : undefined),
+        });
+        if (!resolved.ok) {
+          return errorBody(resolved.error, resolved.message);
+        }
+        Object.assign(overrides, resolved.data);
+        if (label !== undefined) {
+          overrides.label = label;
+        }
+      } else if (toolResolved.tool === 'import') {
+        overrides.nodeKind = 'import';
+        overrides.selectedTool = 'import';
+        overrides.status = 'empty';
+      } else {
+        if (prompt !== undefined) overrides.prompt = prompt;
+      }
 
-        const node = createMaterialNode(materialType, readPosition(args) ?? defaultNodePosition(snapshot), overrides);
-
-        const result = mutateWorkspaceGraph(store, workspaceId, { addNodes: [node] }, mutationContext(deps));
-        if (!result.ok) return errorBody(result.error, result.message);
-        // 会话默认画布上首次落内容时也要登记（Issue #2104）；副作用不阻塞写入回执。
-        void bindCanvasWorkspaceProject(deps, workspaceId, label ?? null, sessionContext);
-        return { workspace: workspaceSummary(result.snapshot), node: result.snapshot.nodes.find((row) => row.id === node.id), workspaceSource: target.source };
-      });
+      let addedNodeId = '';
+      const result = mutateWorkspaceGraph(
+        store,
+        workspaceId,
+        null,
+        mutationContext(deps),
+        {
+          ...(operationId ? { operationId } : {}),
+          idempotencyPayload: {
+            op: 'workflow_node_add',
+            materialType,
+            tool: toolResolved.tool,
+            label,
+            prompt,
+            content,
+            source: args.source,
+            position: explicitPosition,
+          },
+          actor: sessionContext.sessionId,
+          planOnLatest: (latest) => {
+            const estimatedSize = estimateNodeSize({ type: 'material', data: { materialType } });
+            const pos = explicitPosition ?? defaultNonOverlappingPosition(latest, { nodeSize: estimatedSize });
+            const node = createMaterialNode(materialType, pos, overrides);
+            addedNodeId = node.id;
+            return { addNodes: [node] };
+          },
+        },
+      );
+      if (!result.ok) {
+        return {
+          ...errorBody(result.error, result.message),
+          ...(result.reasonCode ? { reasonCode: result.reasonCode } : {}),
+        };
+      }
+      // 会话默认画布上首次落内容时也要登记（Issue #2104）；副作用不阻塞写入回执。
+      void bindCanvasWorkspaceProject(deps, workspaceId, label ?? null, sessionContext);
+      const addedNode = result.replayed && operationId
+        ? result.snapshot.nodes.at(-1)
+        : result.snapshot.nodes.find((row) => row.id === addedNodeId);
+      return {
+        workspace: workspaceSummary(result.snapshot),
+        node: addedNode,
+        workspaceSource: target.source,
+        ...(result.replayed ? { replayed: true } : {}),
+      };
     },
   };
 }
@@ -651,6 +737,7 @@ export function createWorkflowNodeUpdateTool(deps: WorkflowAgentDeps): AgentTool
         additionalProperties: false,
         description: 'Fields to patch; at least one required',
       },
+      operation_id: { type: 'string', description: 'Optional idempotency key for safe retries' },
     }),
     output: jsonOut,
     async execute(args, exec?: unknown) {
@@ -672,6 +759,7 @@ export function createWorkflowNodeUpdateTool(deps: WorkflowAgentDeps): AgentTool
       });
       if ('error' in target) return target;
       const { workspaceId } = target;
+      const operationId = readString(args, 'operation_id');
 
       return await withWorkspace(store, workspaceId, async (snapshot) => {
         const node = snapshot.nodes.find((row) => row.id === nodeId);
@@ -722,83 +810,121 @@ export function createWorkflowNodeUpdateTool(deps: WorkflowAgentDeps): AgentTool
             return errorBody(resolved.error, resolved.message);
           }
 
-          return withWorkspace(store, workspaceId, (latest) => {
-            const latestNode = latest.nodes.find((row) => row.id === nodeId);
-            if (!latestNode) {
-              return errorBody('node-not-found', `node ${nodeId} not found in workspace ${workspaceId}`);
-            }
-            const latestData = asRecord(latestNode.data);
-            if (latestNode.type !== 'material' || latestData?.materialType !== materialType) {
-              return { ...errorBody('mutation-rejected', 'node material type changed during media resolution'), reasonCode: 'input_changed' };
-            }
-            if (isNodeBusy(latestData)) {
-              return { ...errorBody('mutation-rejected', 'cannot modify node media while generation is active'), reasonCode: 'node_generating' };
-            }
-            if (mediaOp === 'relink' && !isRelinkEligible(latestData)) {
-              return errorBody('invalid-args', 'patch.relink requires an existing or offline media node; use patch.set_media for empty nodes');
-            }
-
-            const existingLabel = typeof latestData?.label === 'string' && latestData.label.trim() ? latestData.label : undefined;
-            const nextData: Record<string, unknown> = {
-              ...CLEARED_MEDIA_NODE_DATA,
-              ...(mediaOp === 'set_media' ? CLEARED_MEDIA_PROVENANCE_DATA : {}),
-              ...resolved.data,
-              ...(spec.label !== undefined
-                ? { label: spec.label }
-                : existingLabel
-                  ? { label: existingLabel }
-                  : {}),
-            };
-            const incomingEdgeIds = latest.edges
-              .filter((edge) => edge.target === nodeId)
-              .map((edge) => edge.id);
-
-            const result = mutateWorkspaceGraph(
-              store,
-              workspaceId,
-              {
-                nodePatches: [{
-                  nodeId,
-                  data: nextData,
-                  ...(posResult ? { node: { position: posResult.position } } : {}),
-                }],
-                ...(incomingEdgeIds.length > 0 ? { removeEdgeIds: incomingEdgeIds } : {}),
+          const mediaResult = mutateWorkspaceGraph(
+            store,
+            workspaceId,
+            null,
+            mutationContext(deps),
+            {
+              ...(operationId ? { operationId } : {}),
+              idempotencyPayload: { op: 'workflow_node_update', nodeId, patch: spec },
+              actor: sessionContext.sessionId,
+              planOnLatest: (latest) => {
+                const latestNode = latest.nodes.find((row) => row.id === nodeId);
+                if (!latestNode) {
+                  return { ok: false, error: 'node-not-found', message: `node ${nodeId} not found in workspace ${workspaceId}` };
+                }
+                const latestData = asRecord(latestNode.data);
+                if (latestNode.type !== 'material' || latestData?.materialType !== materialType) {
+                  return { ok: false, error: 'mutation-rejected', message: 'node material type changed during media resolution', reasonCode: 'input_changed' };
+                }
+                if (isNodeBusy(latestData)) {
+                  return { ok: false, error: 'mutation-rejected', message: 'cannot modify node media while generation is active', reasonCode: 'node_generating' };
+                }
+                if (mediaOp === 'relink' && !isRelinkEligible(latestData)) {
+                  return { ok: false, error: 'invalid-args', message: 'patch.relink requires an existing or offline media node; use patch.set_media for empty nodes' };
+                }
+                const existingLabel = typeof latestData?.label === 'string' && latestData.label.trim() ? latestData.label : undefined;
+                const nextData: Record<string, unknown> = {
+                  ...CLEARED_MEDIA_NODE_DATA,
+                  ...(mediaOp === 'set_media' ? CLEARED_MEDIA_PROVENANCE_DATA : {}),
+                  ...resolved.data,
+                  ...(spec.label !== undefined
+                    ? { label: spec.label }
+                    : existingLabel
+                      ? { label: existingLabel }
+                      : {}),
+                };
+                const incomingEdgeIds = latest.edges
+                  .filter((edge) => edge.target === nodeId)
+                  .map((edge) => edge.id);
+                return {
+                  nodePatches: [{
+                    nodeId,
+                    data: nextData,
+                    ...(posResult ? { node: { position: posResult.position } } : {}),
+                  }],
+                  ...(incomingEdgeIds.length > 0 ? { removeEdgeIds: incomingEdgeIds } : {}),
+                };
               },
-              mutationContext(deps),
-            );
-            if (!result.ok) {
-              return errorBody(result.error, result.message);
-            }
+            },
+          );
+          if (!mediaResult.ok) {
             return {
-              workspace: workspaceSummary(result.snapshot),
-              node: result.snapshot.nodes.find((row) => row.id === nodeId),
+              ...errorBody(mediaResult.error, mediaResult.message),
+              ...(mediaResult.reasonCode ? { reasonCode: mediaResult.reasonCode } : {}),
             };
-          });
+          }
+          return {
+            workspace: workspaceSummary(mediaResult.snapshot),
+            node: mediaResult.snapshot.nodes.find((row) => row.id === nodeId),
+            ...(mediaResult.replayed ? { replayed: true } : {}),
+          };
         }
 
-        const mutation = parseNodeMutation(nodeId, node, spec);
-        if ('error' in mutation) return mutation;
         const context = mutationContext(deps);
-        const data = mutation.nodePatches?.[0]?.data;
-        const params = asRecord(data?.params);
-        if (data && params && node.data?.materialType === 'video' && resolveNodeKind({ ...node.data, ...data }) === 'generate') {
-          const managed = prepareManagedVideoUpdate(context.catalog, asRecord(node.data.params) ?? {}, params);
-          if (managed && 'error' in managed) return managed;
-          if (managed) {
-            data.params = managed.params;
-            data.autoOperationId = null;
-          }
-        }
-        const result = mutateWorkspaceGraph(store, workspaceId, mutation, context);
+        const result = mutateWorkspaceGraph(
+          store,
+          workspaceId,
+          null,
+          context,
+          {
+            ...(operationId ? { operationId } : {}),
+            idempotencyPayload: { op: 'workflow_node_update', nodeId, patch: spec },
+            actor: sessionContext.sessionId,
+            planOnLatest: (latest) => {
+              const latestNode = latest.nodes.find((row) => row.id === nodeId);
+              if (!latestNode) {
+                return { ok: false, error: 'node-not-found', message: `node ${nodeId} not found in workspace ${workspaceId}` };
+              }
+              const mutation = parseNodeMutation(nodeId, latestNode, spec);
+              if ('error' in mutation) {
+                return { ok: false, error: mutation.error, message: mutation.message };
+              }
+              const data = mutation.nodePatches?.[0]?.data;
+              const patchParams = asRecord(data?.params);
+              if (data && patchParams) {
+                const existingParams = asRecord(latestNode.data?.params) ?? {};
+                const mergedParams = mergePartialParams(existingParams, patchParams);
+                if (latestNode.data?.materialType === 'video' && resolveNodeKind({ ...latestNode.data, ...data }) === 'generate') {
+                  const managed = prepareManagedVideoUpdate(context.catalog, existingParams, patchParams);
+                  if (managed && 'error' in managed) {
+                    return { ok: false, error: managed.error, message: managed.message, reasonCode: (managed as { reasonCode?: string }).reasonCode };
+                  }
+                  if (managed) {
+                    data.params = managed.params;
+                    data.autoOperationId = null;
+                  } else {
+                    data.params = mergedParams;
+                  }
+                } else {
+                  data.params = mergedParams;
+                }
+              }
+              return mutation;
+            },
+          },
+        );
         if (!result.ok) {
           return {
             ...errorBody(result.error, result.message),
-            ...(mutation.orderedSlotSwap && result.reasonCode ? { reasonCode: result.reasonCode } : {}),
+            ...(result.reasonCode ? { reasonCode: result.reasonCode } : {}),
           };
         }
         return {
           workspace: workspaceSummary(result.snapshot),
           node: result.snapshot.nodes.find((row) => row.id === nodeId),
+          ...(result.replayed ? { replayed: true } : {}),
         };
       });
     },
@@ -865,6 +991,368 @@ export function createWorkflowNodeRemoveTool(deps: WorkflowAgentDeps): AgentTool
           removedEdges: snapshot.edges.length - result.snapshot.edges.length,
         };
       });
+    },
+  };
+}
+
+interface PreparedBatchNodeAdd {
+  refId?: string;
+  materialType: MaterialType;
+  overrides: Record<string, unknown>;
+  position?: { x: number; y: number };
+}
+
+export function createWorkflowGraphMutateTool(deps: WorkflowAgentDeps): AgentToolSpec {
+  const { store, getActiveView } = deps;
+  return {
+    name: 'workflow_graph_mutate',
+    description:
+      'Atomically add/update/remove nodes and edges in one commit with collision-free layout, partial params merge, idempotency, and optional node hash guards. Use ref_id in add_nodes to wire new edges in the same batch.',
+    parameters: objectParams({
+      workspace_id: { type: 'string', description: WORKSPACE_ID_PARAM_DESC },
+      operation_id: { type: 'string', description: 'Idempotency key for safe retries' },
+      expected_node_hashes: { type: 'object', additionalProperties: true, description: 'Optional map nodeId->hash' },
+      add_nodes: {
+        type: 'array',
+        description: 'Nodes to add (max 100): {ref_id?, material_type, tool?, label?, prompt?, content?, source?, params?, position?}',
+        items: { type: 'object', additionalProperties: true },
+      },
+      update_nodes: {
+        type: 'array',
+        description: 'Patches (max 100): {node_id, patch:{label?, prompt?, content?, tool?, params?, position?}}',
+        items: { type: 'object', additionalProperties: true },
+      },
+      remove_node_ids: {
+        type: 'array',
+        description: 'Node ids to delete (max 100)',
+        items: { type: 'string' },
+      },
+      add_edges: {
+        type: 'array',
+        description: 'Edges (max 200): {source, target, source_handle?, target_handle?}; supports ref_id',
+        items: { type: 'object', additionalProperties: true },
+      },
+      remove_edge_ids: {
+        type: 'array',
+        description: 'Edge ids to delete (max 200)',
+        items: { type: 'string' },
+      },
+    }),
+    output: jsonOut,
+    async execute(args, exec?: unknown) {
+      const addNodesRaw = args.add_nodes === undefined ? [] : args.add_nodes;
+      const updateNodesRaw = args.update_nodes === undefined ? [] : args.update_nodes;
+      const removeNodeIdsRaw = args.remove_node_ids === undefined ? [] : args.remove_node_ids;
+      const addEdgesRaw = args.add_edges === undefined ? [] : args.add_edges;
+      const removeEdgeIdsRaw = args.remove_edge_ids === undefined ? [] : args.remove_edge_ids;
+
+      if (
+        !Array.isArray(addNodesRaw) || !Array.isArray(updateNodesRaw)
+        || !Array.isArray(removeNodeIdsRaw) || !Array.isArray(addEdgesRaw) || !Array.isArray(removeEdgeIdsRaw)
+      ) {
+        return errorBody('invalid-args', 'add_nodes, update_nodes, remove_node_ids, add_edges, remove_edge_ids must be arrays');
+      }
+      if (addNodesRaw.length > MAX_BATCH_NODES || updateNodesRaw.length > MAX_BATCH_NODES || removeNodeIdsRaw.length > MAX_BATCH_NODES) {
+        return errorBody('invalid-args', `node operations exceed max batch size (${MAX_BATCH_NODES})`);
+      }
+      if (addEdgesRaw.length > MAX_BATCH_EDGES || removeEdgeIdsRaw.length > MAX_BATCH_EDGES) {
+        return errorBody('invalid-args', `edge operations exceed max batch size (${MAX_BATCH_EDGES})`);
+      }
+      if (
+        addNodesRaw.length === 0 && updateNodesRaw.length === 0
+        && removeNodeIdsRaw.length === 0 && addEdgesRaw.length === 0 && removeEdgeIdsRaw.length === 0
+      ) {
+        return errorBody('invalid-args', 'provide at least one graph mutation operation');
+      }
+
+      let expectedNodeFingerprints: Record<string, string> | undefined;
+      if (args.expected_node_hashes !== undefined) {
+        const rawMap = asRecord(args.expected_node_hashes);
+        if (!rawMap) return errorBody('invalid-args', 'expected_node_hashes must be an object');
+        expectedNodeFingerprints = {};
+        for (const [nodeId, hash] of Object.entries(rawMap)) {
+          if (typeof hash !== 'string' || !hash.trim()) {
+            return errorBody('invalid-args', `expected_node_hashes.${nodeId} must be a non-empty string`);
+          }
+          expectedNodeFingerprints[nodeId] = hash.trim();
+        }
+      }
+
+      const sessionContext = extractSessionContext(exec);
+      const target = resolveTargetWorkspaceId(store, args, {
+        getActiveView,
+        projectStore: deps.projectStore,
+        sessionPageStore: deps.sessionPageStore,
+        resolveSessionWorkspaceDir: deps.resolveSessionWorkspaceDir,
+        sessionContext,
+      });
+      if ('error' in target) return target;
+      const { workspaceId } = target;
+      const operationId = readString(args, 'operation_id');
+
+      // Validate and resolve media sources concurrently BEFORE reading latest snapshot.
+      const seenRefs = new Set<string>();
+      const preparedAdds: Array<PreparedBatchNodeAdd | { error: string; message: string }> = await resolveWithConcurrency(
+        addNodesRaw,
+        MEDIA_RESOLVE_CONCURRENCY,
+        async (entry, idx) => {
+          const item = asRecord(entry);
+          if (!item) return errorBody('invalid-args', `add_nodes[${idx}] must be an object`);
+          const refId = readString(item, 'ref_id');
+          if (refId) {
+            if (seenRefs.has(refId)) return errorBody('invalid-args', `duplicate ref_id: ${refId}`);
+            seenRefs.add(refId);
+          }
+          const materialType = readString(item, 'material_type') as MaterialType | undefined;
+          if (!materialType || !MATERIAL_TYPE_ENUM.includes(materialType)) {
+            return errorBody('invalid-args', `add_nodes[${idx}].material_type must be one of ${MATERIAL_TYPE_ENUM.join(', ')}`);
+          }
+          if (item.content !== undefined && materialType !== 'text') {
+            return errorBody('invalid-args', `add_nodes[${idx}].content is only supported for material_type="text"`);
+          }
+          if (item.content !== undefined && typeof item.content !== 'string') {
+            return errorBody('invalid-args', `add_nodes[${idx}].content must be a string`);
+          }
+          const hasSource = item.source !== undefined;
+          if (hasSource && materialType === 'text') {
+            return errorBody('invalid-args', `add_nodes[${idx}].source is only supported for media nodes`);
+          }
+          const requestedTool = hasSource && item.tool === undefined ? 'import' : item.tool;
+          const toolResolved = resolveTool(materialType, requestedTool);
+          if ('error' in toolResolved) return toolResolved;
+          if (hasSource && toolResolved.tool !== 'import') {
+            return errorBody('invalid-args', `add_nodes[${idx}].source requires tool="import"`);
+          }
+          const posParsed = parseValidPosition(item.position, `add_nodes[${idx}].position`);
+          if (posParsed && 'error' in posParsed) return posParsed;
+          const label = readString(item, 'label');
+          const prompt = readString(item, 'prompt');
+          const content = readString(item, 'content');
+          const overrides: Record<string, unknown> = {
+            selectedTool: toolResolved.tool,
+            ...(label !== undefined ? { label } : {}),
+            ...(item.params && typeof item.params === 'object' && !Array.isArray(item.params) ? { params: item.params } : {}),
+          };
+          if (materialType === 'text') {
+            if (content !== undefined && content.trim()) {
+              overrides.content = content;
+              overrides.status = 'ready';
+              overrides.nodeKind = 'import';
+              overrides.selectedTool = 'text-editor';
+            } else if (prompt !== undefined && prompt.trim()) {
+              overrides.prompt = prompt;
+              overrides.status = 'empty';
+              overrides.nodeKind = 'generate';
+              overrides.selectedTool = toolResolved.tool === 'text-editor' ? 'text-to-text' : toolResolved.tool;
+            }
+          } else if (hasSource) {
+            const resolved = await resolveMediaSource(item.source, {
+              workspaceId,
+              materialType,
+              assetsStore: deps.assetsStore,
+              fetchLibraryDetail: deps.fetchLibraryDetail,
+              resolveMediaReference: deps.resolveMediaReference,
+              resolveProjectRoot: deps.resolveAssetsRoot ?? (deps.projectStore
+                ? (id) => deps.projectStore!.findByCanvasWorkspaceId(id)
+                : undefined),
+            });
+            if (!resolved.ok) return errorBody(resolved.error, resolved.message);
+            Object.assign(overrides, resolved.data);
+            if (label !== undefined) overrides.label = label;
+          } else if (toolResolved.tool === 'import') {
+            overrides.nodeKind = 'import';
+            overrides.selectedTool = 'import';
+            overrides.status = 'empty';
+          } else if (prompt !== undefined) {
+            overrides.prompt = prompt;
+          }
+          return {
+            ...(refId ? { refId } : {}),
+            materialType,
+            overrides,
+            ...(posParsed ? { position: posParsed.position } : {}),
+          };
+        },
+      );
+
+      const firstAddError = preparedAdds.find((item): item is { error: string; message: string } => 'error' in item);
+      if (firstAddError) return firstAddError;
+      const validAdds = preparedAdds as PreparedBatchNodeAdd[];
+
+      const removeNodeIds = normalizeNodeIds(removeNodeIdsRaw);
+      const removeEdgeIds = normalizeNodeIds(removeEdgeIdsRaw);
+      const updateSpecs: Array<{ nodeId: string; patch: Record<string, unknown> }> = [];
+      for (let idx = 0; idx < updateNodesRaw.length; idx += 1) {
+        const item = asRecord(updateNodesRaw[idx]);
+        const nodeId = item ? readString(item, 'node_id') : undefined;
+        const patchObj = item ? asRecord(item.patch) : undefined;
+        if (!item || !nodeId || !patchObj) {
+          return errorBody('invalid-args', `update_nodes[${idx}] requires node_id and patch object`);
+        }
+        updateSpecs.push({ nodeId, patch: patchObj });
+      }
+      const edgeSpecs: Array<{ source: string; target: string; sourceHandle?: string; targetHandle?: string }> = [];
+      for (let idx = 0; idx < addEdgesRaw.length; idx += 1) {
+        const item = asRecord(addEdgesRaw[idx]);
+        const source = item ? readString(item, 'source') : undefined;
+        const targetId = item ? readString(item, 'target') : undefined;
+        if (!item || !source || !targetId) {
+          return errorBody('invalid-args', `add_edges[${idx}] requires source and target`);
+        }
+        edgeSpecs.push({
+          source,
+          target: targetId,
+          sourceHandle: readString(item, 'source_handle'),
+          targetHandle: readString(item, 'target_handle'),
+        });
+      }
+
+      const context = mutationContext(deps);
+      let refMap: Record<string, string> = {};
+      let createdNodeIds: string[] = [];
+      let addedEdgesCount = 0;
+      let skippedEdgesCount = 0;
+
+      const result = mutateWorkspaceGraph(
+        store,
+        workspaceId,
+        null,
+        context,
+        {
+          ...(operationId ? { operationId } : {}),
+          idempotencyPayload: {
+            op: 'workflow_graph_mutate',
+            addNodes: addNodesRaw,
+            updateNodes: updateNodesRaw,
+            removeNodeIds,
+            addEdges: addEdgesRaw,
+            removeEdgeIds,
+            expectedNodeFingerprints,
+          },
+          expectedNodeFingerprints,
+          actor: sessionContext.sessionId,
+          buildResultMeta: () => ({
+            createdNodeIds,
+            refMap,
+            addedEdges: addedEdgesCount,
+            skippedEdges: skippedEdgesCount,
+          }),
+          planOnLatest: (latest): CanvasInputMutation | GraphMutationError => {
+            refMap = {};
+            createdNodeIds = [];
+            addedEdgesCount = 0;
+            skippedEdgesCount = 0;
+
+            const autoCount = validAdds.filter((item) => !item.position).length;
+            const autoSizes = validAdds
+              .filter((item) => !item.position)
+              .map((item) => estimateNodeSize({ type: 'material', data: { materialType: item.materialType } }));
+            const autoPositions = planNonOverlappingPositions(latest.nodes, autoCount, { nodeSizes: autoSizes });
+            let autoIdx = 0;
+
+            const addNodes: SerializedCanvasNode[] = validAdds.map((item) => {
+              const pos = item.position ?? autoPositions[autoIdx++]!;
+              const node = createMaterialNode(item.materialType, pos, item.overrides);
+              if (item.refId) refMap[item.refId] = node.id;
+              createdNodeIds.push(node.id);
+              return node as SerializedCanvasNode;
+            });
+
+            const existingById = new Map(latest.nodes.map((node) => [node.id, node]));
+            const nodePatches = [];
+            for (const spec of updateSpecs) {
+              const existingNode = existingById.get(spec.nodeId);
+              if (!existingNode) {
+                return { ok: false, error: 'node-not-found', message: `node ${spec.nodeId} not found in workspace ${workspaceId}` };
+              }
+              const parsed = parseNodePatch(spec.nodeId, existingNode, spec.patch);
+              if ('error' in parsed) {
+                return { ok: false, error: parsed.error, message: parsed.message };
+              }
+              const patchParams = asRecord(parsed.data.params);
+              if (patchParams) {
+                const existingParams = asRecord(existingNode.data?.params) ?? {};
+                if (existingNode.data?.materialType === 'video' && resolveNodeKind({ ...existingNode.data, ...parsed.data }) === 'generate') {
+                  const managed = prepareManagedVideoUpdate(context.catalog, existingParams, patchParams);
+                  if (managed && 'error' in managed) {
+                    return { ok: false, error: managed.error, message: managed.message, reasonCode: (managed as { reasonCode?: string }).reasonCode };
+                  }
+                  if (managed) {
+                    parsed.data.params = managed.params;
+                    parsed.data.autoOperationId = null;
+                  } else {
+                    parsed.data.params = mergePartialParams(existingParams, patchParams);
+                  }
+                } else {
+                  parsed.data.params = mergePartialParams(existingParams, patchParams);
+                }
+              }
+              nodePatches.push({
+                nodeId: spec.nodeId,
+                data: parsed.data,
+                ...(parsed.position !== undefined ? { node: { position: parsed.position } } : {}),
+              });
+            }
+
+            const existingEdgePairs = new Set(latest.edges.map((edge) => `${edge.source}\0${edge.target}`));
+            const addEdges: SerializedCanvasEdge[] = [];
+            for (const edge of edgeSpecs) {
+              const resolvedSource = refMap[edge.source] ?? edge.source;
+              const resolvedTarget = refMap[edge.target] ?? edge.target;
+              const pairKey = `${resolvedSource}\0${resolvedTarget}`;
+              if (existingEdgePairs.has(pairKey)) {
+                skippedEdgesCount += 1;
+                continue;
+              }
+              existingEdgePairs.add(pairKey);
+              addEdges.push(normalizeCanvasEdge({
+                source: resolvedSource,
+                target: resolvedTarget,
+                sourceHandle: edge.sourceHandle,
+                targetHandle: edge.targetHandle,
+              }) as SerializedCanvasEdge);
+              addedEdgesCount += 1;
+            }
+
+            return {
+              ...(addNodes.length > 0 ? { addNodes } : {}),
+              ...(nodePatches.length > 0 ? { nodePatches } : {}),
+              ...(removeNodeIds.length > 0 ? { removeNodeIds } : {}),
+              ...(addEdges.length > 0 ? { addEdges } : {}),
+              ...(removeEdgeIds.length > 0 ? { removeEdgeIds } : {}),
+            };
+          },
+        },
+      );
+
+      if (!result.ok) {
+        return {
+          ...errorBody(result.error, result.message),
+          ...(result.reasonCode ? { reasonCode: result.reasonCode } : {}),
+          ...(result.conflicts ? { conflicts: result.conflicts } : {}),
+          ...(result.currentVersion !== undefined ? { currentVersion: result.currentVersion } : {}),
+        };
+      }
+      if (addNodesRaw.length > 0) {
+        void bindCanvasWorkspaceProject(deps, workspaceId, null, sessionContext);
+      }
+      const meta = result.meta as {
+        createdNodeIds?: string[];
+        refMap?: Record<string, string>;
+        addedEdges?: number;
+        skippedEdges?: number;
+      } | undefined;
+      return {
+        workspace: workspaceSummary(result.snapshot),
+        createdNodeIds: meta?.createdNodeIds ?? createdNodeIds,
+        refMap: meta?.refMap ?? refMap,
+        updatedNodes: updateSpecs.length,
+        removedNodes: removeNodeIds.length,
+        addedEdges: meta?.addedEdges ?? addedEdgesCount,
+        skippedEdges: meta?.skippedEdges ?? skippedEdgesCount,
+        removedEdges: removeEdgeIds.length,
+        ...(result.replayed ? { replayed: true } : {}),
+      };
     },
   };
 }

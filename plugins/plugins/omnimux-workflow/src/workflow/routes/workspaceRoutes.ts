@@ -3,7 +3,7 @@
  * creation page bindings.
  */
 import { WORKFLOW_ROUTE_PREFIX } from '../../shared/api.ts';
-import type { SaveCanvasWorkspacePayload } from '../../shared/canvasTypes.ts';
+import type { SaveCanvasWorkspacePayload, WorkspacePatchPayload } from '../../shared/canvasTypes.ts';
 import { jsonBodyProblem, messageOf } from '../../http/helpers.ts';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
 import type { ProjectRecord, ProjectStore } from '../../projects/ProjectStore.ts';
@@ -29,6 +29,9 @@ export function createWorkspaceRoutes(
   // bump the version without the open canvas noticing — the island polls
   // this and rehydrates when it falls behind).
   const workspaceVersionRouteRe = new RegExp(`^${WORKFLOW_ROUTE_PREFIX}/api/workspaces/([^/]+)/version$`);
+  const workspaceEventsRouteRe = new RegExp(`^${WORKFLOW_ROUTE_PREFIX}/api/workspaces/([^/]+)/events$`);
+  const workspaceHistoryRouteRe = new RegExp(`^${WORKFLOW_ROUTE_PREFIX}/api/workspaces/([^/]+)/history$`);
+  const workspaceHistoryRestoreRouteRe = new RegExp(`^${WORKFLOW_ROUTE_PREFIX}/api/workspaces/([^/]+)/history/([^/]+)/restore$`);
   const projectPagesRe = new RegExp(`^${WORKFLOW_ROUTE_PREFIX}/api/workspaces/([^/]+)/project-pages$`);
   const projectPageItemRe = new RegExp(`^${WORKFLOW_ROUTE_PREFIX}/api/workspaces/([^/]+)/project-pages/([^/]+)$`);
   const sessionCanvasPageRe = new RegExp(`^${WORKFLOW_ROUTE_PREFIX}/api/sessions/([^/]+)/canvas-page$`);
@@ -544,6 +547,43 @@ export function createWorkspaceRoutes(
       return { status: 200, body: { id: snapshot.id, version: snapshot.version } };
     }
 
+    const eventsMatch = workspaceEventsRouteRe.exec(path);
+    if (eventsMatch) {
+      if (method !== 'GET') return notFound();
+      const snapshot = store.get(eventsMatch[1] ?? '');
+      return {
+        status: 200,
+        workspaceSse: {
+          workspaceId: snapshot.id,
+          currentVersion: snapshot.version,
+          events: store.events,
+        },
+      };
+    }
+
+    const historyRestoreMatch = workspaceHistoryRestoreRouteRe.exec(path);
+    if (historyRestoreMatch) {
+      if (method !== 'POST') return notFound();
+      const workspaceId = historyRestoreMatch[1] ?? '';
+      const snapshotId = historyRestoreMatch[2] ?? '';
+      const restored = store.restoreHistorySnapshot(workspaceId, snapshotId, { actor: 'ui-restore' });
+      return { status: 200, body: restored };
+    }
+
+    const historyMatch = workspaceHistoryRouteRe.exec(path);
+    if (historyMatch) {
+      if (method !== 'GET') return notFound();
+      const workspaceId = historyMatch[1] ?? '';
+      const snapshot = store.get(workspaceId);
+      return {
+        status: 200,
+        body: {
+          snapshots: store.history.list(workspaceId),
+          currentVersion: snapshot.version,
+        },
+      };
+    }
+
     if (path === workspacesPath) {
       if (method === 'GET') {
         return { status: 200, body: { workspaces: store.list() } };
@@ -574,6 +614,16 @@ export function createWorkspaceRoutes(
         }
         const result = store.save(id, payload);
         return { status: 200, body: { workspace: result.snapshot } };
+      }
+      if (method === 'PATCH') {
+        const problem = jsonBodyProblem(req.body);
+        if (problem) return problem;
+        const payload = req.body as WorkspacePatchPayload;
+        if (typeof payload.baseVersion !== 'number' || !Number.isSafeInteger(payload.baseVersion) || payload.baseVersion < 0) {
+          return { status: 400, body: { error: 'version-required', message: 'baseVersion is required for patch saves' } };
+        }
+        const result = store.patch(id, payload);
+        return { status: 200, body: result };
       }
       if (method === 'DELETE') {
         store.remove(id);

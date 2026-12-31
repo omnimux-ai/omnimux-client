@@ -114,6 +114,7 @@ export const MANAGED_DOMAIN_RULES: Readonly<Record<ExpertToolDomain, ManagedDoma
       'workflow_node_add',
       'workflow_node_update',
       'workflow_node_remove',
+      'workflow_graph_mutate',
       'workflow_director',
       'workflow_templates',
       'canvas_write_table_node',
