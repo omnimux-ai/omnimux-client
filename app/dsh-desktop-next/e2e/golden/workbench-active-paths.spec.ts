@@ -5,14 +5,13 @@ import { expect, it } from 'vitest'
 import {
   BOTS_E2E_DIAGNOSTIC_PATTERNS,
   BOTS_E2E_ORACLE_OPTIONS,
-  completeByokOpenAiOnboarding,
   enableBundleInProfileManifest,
   sendComposerPrompt,
   waitForResponseText,
 } from '../support/bots-m1-flow.ts'
 import { ensureWorkspaceComposer } from '../support/choose-workspace.ts'
 import { createGoldenSandbox, launchGoldenElectron, type GoldenElectronSession } from '../support/electron-harness.ts'
-import { assertPinnedHost, signInOfficial } from '../support/product-plugin-runtime.ts'
+import { assertPinnedHost, hostJson, signInOfficial } from '../support/product-plugin-runtime.ts'
 import { getTurnPromptText, ScriptedGateway, type RecordedChatRequest } from '../support/scripted-gateway.ts'
 
 const WAIT_MS = 20_000
@@ -178,18 +177,8 @@ async function assertSocialAnalytics(session: GoldenElectronSession, gateway: Sc
   oracle.assertClean('after checking the narrow growth review layout')
 }
 
-function launchActivePaths(
-  sandbox: ReturnType<typeof createGoldenSandbox>,
-  gateway: ScriptedGateway,
-): Promise<GoldenElectronSession> {
-  return launchGoldenElectron(sandbox, {
-    gatewayBaseUrl: gateway.baseUrl,
-    oracleOptions: BOTS_E2E_ORACLE_OPTIONS,
-  })
-}
-
-it('prefills and undoes replication from the visible homepage trend card', async () => {
-  const sandbox = createGoldenSandbox('workbench-active-paths-home')
+it('prefills and undoes replication from the visible homepage trend card, then opens growth review through the workbench tool', async () => {
+  const sandbox = createGoldenSandbox('workbench-active-paths')
   let gateway: ScriptedGateway | undefined
   let session: GoldenElectronSession | undefined
   try {
@@ -207,35 +196,14 @@ it('prefills and undoes replication from the visible homepage trend card', async
       page_size: 48,
     })
 
-    session = await launchActivePaths(sandbox, gateway)
+    session = await launchGoldenElectron(sandbox, {
+      gatewayBaseUrl: gateway.baseUrl,
+      oracleOptions: BOTS_E2E_ORACLE_OPTIONS,
+    })
     await signInOfficial(session, gateway)
     await session.page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
     await session.page.setViewportSize({ width: 1440, height: 900 })
     await assertHomeTrending(session.page, gateway)
-    await session.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
-  } catch (error) {
-    if (!session) throw error
-    const artifacts = await session.captureFailureArtifacts('workbench-active-paths-home')
-    throw new Error(`${String(error)}\nFailure artifacts saved to: ${artifacts}`, { cause: error })
-  } finally {
-    try { await session?.close({ skipOracleAssert: true, skipDiagnosticsAssert: true }) }
-    finally {
-      try { await gateway?.close() }
-      finally { await sandbox.cleanup() }
-    }
-  }
-}, 120_000)
-
-it('opens growth review through the real workbench tool when the Social Ops tab is new or reused', async () => {
-  const sandbox = createGoldenSandbox('workbench-active-paths-social')
-  let gateway: ScriptedGateway | undefined
-  let session: GoldenElectronSession | undefined
-  try {
-    gateway = await ScriptedGateway.start()
-    session = await launchActivePaths(sandbox, gateway)
-    await assertPinnedHost(session.page)
-    await session.dismissPreviewNoticeIfPresent()
-    await completeByokOpenAiOnboarding(session.page, gateway)
     await session.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
 
     const socialDir = join(sandbox.desktopNextHome, 'omnimux', 'social')
@@ -246,16 +214,41 @@ it('opens growth review through the real workbench tool when the Social Ops tab 
     }), { mode: 0o600 })
     enableBundleInProfileManifest(sandbox, 'omnimux-social')
 
-    session = await launchActivePaths(sandbox, gateway)
+    session = await launchGoldenElectron(sandbox, {
+      gatewayBaseUrl: gateway.baseUrl,
+      oracleOptions: BOTS_E2E_ORACLE_OPTIONS,
+    })
     await assertPinnedHost(session.page)
     await session.page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
     await session.page.setViewportSize({ width: 1440, height: 900 })
+    session.oracle.assertClean('after relaunching with Social Ops enabled')
+
+    const { revision } = await hostJson<{ revision: number }>(session.page, '/omnimux/byok/config')
+    const configured = await hostJson<{ saved: boolean; composerRouteId?: string }>(
+      session.page,
+      '/omnimux/byok/config',
+      {
+        provider: 'custom',
+        endpoint: `${gateway.baseUrl}/v1`,
+        apiKey: gateway.apiKey,
+        models: { text: 'gpt-5-mini' },
+        capabilities: ['text'],
+        scenarioBindings: { text: { channel: 'byok', provider: 'custom' } },
+        expectedRevision: revision,
+      },
+      'PUT',
+    )
+    expect(configured.saved).toBe(true)
+    expect(configured.composerRouteId).toBeTruthy()
+    await hostJson(session.page, '/omnimux/runtime/mode', { mode: 'key' }, 'PUT')
+    session.oracle.assertClean('after routing chat to the scripted gateway')
+
     await assertSocialAnalytics(session, gateway)
     expect(gateway.getUnexpectedRequests().map(({ method, pathname }) => ({ method, pathname }))).toEqual([])
     await session.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
   } catch (error) {
     if (!session) throw error
-    const artifacts = await session.captureFailureArtifacts('workbench-active-paths-social')
+    const artifacts = await session.captureFailureArtifacts('workbench-active-paths')
     throw new Error(`${String(error)}\nFailure artifacts saved to: ${artifacts}`, { cause: error })
   } finally {
     try { await session?.close({ skipOracleAssert: true, skipDiagnosticsAssert: true }) }
@@ -264,4 +257,4 @@ it('opens growth review through the real workbench tool when the Social Ops tab 
       finally { await sandbox.cleanup() }
     }
   }
-}, 180_000)
+}, 240_000)

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-31T02:05:48.697Z",
+  "updatedAt": "2026-12-31T10:08:14.216Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 247,
+      "totalTools": 248,
       "totalSeams": 21
     }
   },
@@ -442,7 +442,7 @@
           },
           {
             "name": "workbench_open_tab",
-            "summary": "打开或切换右侧工作台指定功能选项卡",
+            "summary": "打开或切换右侧工作台选项卡，支持进入社媒运营的增长复盘",
             "category": "workbench",
             "isWriteOperation": true,
             "requiresAuth": false
@@ -612,6 +612,13 @@
             "category": "library",
             "isWriteOperation": true,
             "requiresAuth": false
+          },
+          {
+            "name": "assets_quick_prompts",
+            "summary": "管理常用提示词（本地提示词分类下的独立 .md 文件）与导入导出",
+            "category": "library",
+            "isWriteOperation": true,
+            "requiresAuth": false
           }
         ],
         "seamsProvided": [
@@ -642,6 +649,16 @@
             "target": "sidebarRightTabs",
             "tabId": "ASSET_HUB_TAB_ID",
             "componentPath": "src/asset-hub/AssetHubPanel.jsx"
+          },
+          {
+            "target": "conversation.input.dock",
+            "id": "omnimux-quick-prompts-bar",
+            "componentPath": "src/client/quick-prompts/QuickPromptsFloatRow.jsx"
+          },
+          {
+            "target": "conversation.input.right",
+            "id": "omnimux-quick-prompts-trigger",
+            "componentPath": "src/client/quick-prompts/QuickPromptsTrigger.jsx"
           }
         ],
         "storageDomains": [
