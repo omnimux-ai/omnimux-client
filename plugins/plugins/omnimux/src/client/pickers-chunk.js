@@ -12,3 +12,4 @@ export { TurnFailureRecoveryCard } from './failure-recovery/TurnFailureRecoveryC
 export { FailedSendRecoveryBar } from './failure-recovery/FailedSendRecoveryBar.jsx'
 export { RewindConfirmDialog } from './rewind/RewindConfirmDialog.jsx'
 export { SocialConnectActionCard } from './action-cards/SocialConnectActionCard.jsx'
+export { ComposerSwitcherPopover } from './composer-switcher/ComposerSwitcherPopover.jsx'

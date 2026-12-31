@@ -785,6 +785,8 @@ export function installNavRail(doc = resolveDoc()) {
     }
     hostTriggers.openSettings()
   }
+  const openSettingsFromSeam = () => { hostTriggers.openSettings() }
+  if (win) win.__omnimuxOpenSettings = openSettingsFromSeam
 
   const onPointerDownMore = () => {
     const officialMore = findOfficialMoreTrigger(doc)
@@ -1037,6 +1039,9 @@ export function installNavRail(doc = resolveDoc()) {
     unsubExploreItems?.()
     overlays.dispose()
     hostTriggers.dispose()
+    if (win?.__omnimuxOpenSettings === openSettingsFromSeam) {
+      delete win.__omnimuxOpenSettings
+    }
     for (const observer of observers) observer.disconnect()
     footerObserver?.disconnect()
     footerObserver = null

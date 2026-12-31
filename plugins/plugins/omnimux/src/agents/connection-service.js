@@ -32,6 +32,8 @@ import {
   sameCliAccount,
 } from './text-binding.js'
 import { createUpdateChecker, detectInstallShape, runAgentUpdate } from './updates.js'
+import { evaluateCliModelRequirements } from './cli-model-requirements.js'
+import { probeAntigravityAuthMethods } from './antigravity-auth-probe.js'
 
 const COMPOSER_CATALOG_RETRIES = [0, 30, 150, 400, 800, 1000]
 
@@ -299,6 +301,25 @@ export function createAgentConnectionService(deps = {}) {
         const { liveModels, isChatDefault } = routeConfigured && locallyAvailable
           ? await composerState(acp.providerId, readCliComposerCatalog)
           : { liveModels: [], isChatDefault: false }
+        const finalAuth = cliReady && acp.allowUnverifiedAuth
+          ? { state: 'signed-in', method: 'acp', loginSupported }
+          : auth
+        let authMethods = null
+        if (agent?.id === 'antigravity' && row.installed === true) {
+          let byokGeminiConfigured = false
+          try {
+            const credInfo = await credentials?.describe?.('OMNIMUX_MEDIA_KEY_GOOGLE')
+            byokGeminiConfigured = credInfo?.configured === true
+          } catch (error) {
+            console.debug('[omnimux:antigravity-auth] BYOK Google credential describe skipped:', error?.code || error?.name || 'error')
+          }
+          authMethods = await probeAntigravityAuthMethods({
+            authState: finalAuth.state,
+            version: row.version,
+            byokGeminiConfigured,
+            ...(typeof deps.antigravityAuthProbeOptions === 'function' ? deps.antigravityAuthProbeOptions() : {}),
+          })
+        }
         return {
           ...scanRow,
           ...cliCatalog,
@@ -306,9 +327,8 @@ export function createAgentConnectionService(deps = {}) {
             ? { models: [], modelsSource: 'pending' }
             : (!cliAuthorized ? { models: cliModels, modelsSource: cliModelsSource } : {})),
           ...(routeConfigured ? { models: liveModels, modelsSource: liveModels.length ? 'live' : (cliModelsPending && !locallyAvailable ? 'pending' : 'unavailable') } : {}),
-          auth: cliReady && acp.allowUnverifiedAuth
-            ? { state: 'signed-in', method: 'acp', loginSupported }
-            : auth,
+          auth: finalAuth,
+          ...(authMethods ? { authMethods } : {}),
           subscription: {
             supported: false,
             ...(acp ? { usesLocalCli: true } : {}),
@@ -396,6 +416,14 @@ export function createAgentConnectionService(deps = {}) {
         : { supported: true, importable: false, source: 'none', reason: 'missing' }
       const activeOAuth = oauthManager.status({ agentId: agent.id })
 
+      const effectiveModels = replaceCliModels
+        ? (liveModels.length > 0 ? liveModels : (!routeConfigured && !cliModelsPending ? (row.models ?? []) : []))
+        : (cliModelsPending ? [] : (row.models ?? []))
+      const skipCliUpdatePrompt = cliModelsPending && effectiveModels.length === 0
+      const cliUpdatePrompt = row.installed === true && !skipCliUpdatePrompt
+        ? evaluateCliModelRequirements(agent.id, row.version, effectiveModels)
+        : null
+
       return {
         ...scanRow,
         ...cliCatalog,
@@ -403,6 +431,7 @@ export function createAgentConnectionService(deps = {}) {
           ? { models: liveModels, modelsSource: liveModels.length ? 'live' : 'unavailable' }
           : (cliModelsPending ? { models: [], modelsSource: 'pending' } : {})),
         auth,
+        ...(cliUpdatePrompt ? { cliUpdatePrompt } : {}),
         subscription: {
           supported: true,
           providerId: spec.providerId,

@@ -56,6 +56,8 @@ import { NeedsYouIsland } from './creative-question/NeedsYouIsland.jsx'
 import { OMNIMUX_APPROVAL_KIND, getGlobalInteractiveConfirmStore } from './interactive-confirm/store.js'
 import { RewindActionButton } from './rewind/RewindActionButton.jsx'
 import { getGlobalRewindStore } from './rewind/store.js'
+import { ComposerSwitcherTrigger } from './composer-switcher/ComposerSwitcherTrigger.jsx'
+import { ComposerAuthChip } from './composer-switcher/ComposerAuthChip.jsx'
 
 const OMNIMUX_SOCIAL_TOOLVIEW_KEYS = Object.freeze([
   'omnimux_x_search', 'omnimux_x_posts', 'omnimux_x_tweet',
@@ -714,6 +716,55 @@ export function apply(ctx) {
       },
     }),
   }, AttachmentTray))
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['slots', 'modelDirectories', 'sessions'], (modelScope) => {
+      const models = modelScope?.modelDirectories
+      const sessions = modelScope?.sessions
+      if (!modelScope?.slots || !models || !sessions) return
+      modelScope.slots.inject('conversation.input.model', () => modelScope.slots.register({
+        name: 'conversation.input.model',
+        id: 'omnimux-composer-agent-switcher',
+        priority: -10,
+        locale: NS,
+        inject: (sessionId) => {
+          const directory = models.directoryFor(sessionId)
+          const address = sessions.subagentAddress(sessionId)
+          const available = address === undefined || address.mode === 'continuable'
+          return {
+            available,
+            sessionId,
+            directory: directory.store,
+            load: () => {
+              if (available) directory.load().catch(() => { /* surfaced on store */ })
+            },
+            select: (selection) => (available
+              ? directory.select(selection)
+              : Promise.resolve(undefined)),
+            refreshCatalog: () => models.refreshCatalog?.(),
+            isBlank: () => Boolean(sessions.binding?.(sessionId)?.session?.getSnapshot?.()?.blank),
+            t,
+          }
+        },
+      }, ComposerSwitcherTrigger))
+      modelScope.slots.inject('conversation.composer.dock', () => modelScope.slots.register({
+        name: 'conversation.composer.dock',
+        id: 'omnimux-composer-auth-chip',
+        order: 20,
+        locale: NS,
+        inject: (sessionId) => {
+          const directory = models.directoryFor(sessionId)
+          const address = sessions.subagentAddress(sessionId)
+          const available = address === undefined || address.mode === 'continuable'
+          return {
+            available,
+            directory: directory.store,
+            refreshCatalog: () => models.refreshCatalog?.(),
+            t,
+          }
+        },
+      }, ComposerAuthChip))
+    })
+  }
 
   ctx.inject(['connection'], (connectionCtx) => {
     connectionCtx.effect(() => {
