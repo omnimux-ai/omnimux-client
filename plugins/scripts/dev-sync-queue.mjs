@@ -18,16 +18,19 @@ import {
   closeSync,
   constants,
   fstatSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
   readSync,
+  realpathSync,
   renameSync,
   rmSync,
   unlinkSync,
   writeSync,
 } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   defaultDevHomeDir,
@@ -37,13 +40,13 @@ import {
 import {
   RUNTIME_LEASE_ENV_VAR,
   acquireDevRuntimeLeaseAsync,
+  resolveActiveDevProfileDir,
 } from './dev-runtime-lease.mjs'
 import { restartDesktopApp } from './app-restart.mjs'
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const SYNC_SCRIPT = join(SCRIPTS_DIR, 'sync-to-app.sh')
 const PROFILE_LOCK_SCRIPT = join(SCRIPTS_DIR, 'profile-lock-archive.py')
-const PLUGIN_LIFECYCLE_SCRIPT = join(SCRIPTS_DIR, 'plugin-lifecycle.mjs')
 const DEFAULT_PLUGINS = Object.freeze([
   'omnimux',
   'omnimux-analytics',
@@ -61,9 +64,18 @@ const DEFAULT_PLUGINS = Object.freeze([
 const DEFAULT_DEBOUNCE_MS = 8_000
 const DEFAULT_WAIT_MS = 900_000
 const MAX_QUEUE_BYTES = 512 * 1024
-const MAX_RETAINED_FINISHED = 50
+const MAX_QUEUE_LOCK_BYTES = 1024
+const MAX_RETAINED_FINISHED = 200
 const FINISHED_TTL_MS = 24 * 60 * 60 * 1000
-const QUEUE_LOCK_STALE_MS = 10_000
+const WAIT_LOG_INTERVAL_MS = 30_000
+const SAFE_PLUGIN_NAME_RE = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/iu
+const STRIPPED_SYNC_ENV_VARS = Object.freeze([
+  'OMNIMUX_SYNC_TARGETS',
+  'OMNIMUX_ALLOW_UNMERGED_TARGET',
+  'OMNIMUX_ALLOW_UNMERGED_MATERIALIZE',
+  'OMNIMUX_SYNC_FORCE',
+  'OMNIMUX_SYNC_ISOLATED_ACTIVE',
+])
 const UNSAFE_OR_INVALID_REASONS = new Set([
   'unsafe-lease',
   'invalid-lease',
@@ -103,49 +115,143 @@ function ensureSafeControlDir(controlDir) {
   }
 }
 
-async function withQueueFileLock(devHome, fn, sleep = defaultAsyncSleep) {
+function unlinkIfExists(path) {
+  try {
+    unlinkSync(path)
+    return true
+  } catch (error) {
+    return error?.code === 'ENOENT'
+  }
+}
+
+function canonicalPath(candidate) {
+  let current = resolve(candidate)
+  const suffix = []
+  for (;;) {
+    try {
+      return resolve(realpathSync.native(current), ...suffix)
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+      const parent = dirname(current)
+      if (parent === current) throw error
+      suffix.unshift(current.slice(parent.length).replace(/^[\\/]+/u, ''))
+      current = parent
+    }
+  }
+}
+
+function isProdHomePath(candidate, env = process.env) {
+  const prodHome = canonicalPath(join(env?.HOME || homedir(), '.omnimux'))
+  const target = canonicalPath(candidate)
+  const rel = relative(prodHome, target)
+  return target === prodHome || (rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+}
+
+function parseStrictNonNegNumber(raw) {
+  const text = String(raw ?? '')
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(text)) return null
+  const value = Number(text)
+  if (!Number.isFinite(value) || !Number.isFinite(value * 1000) || value < 0) return null
+  return value
+}
+
+function readQueueLockFile(lockPath) {
+  let fd
+  try {
+    fd = openSync(lockPath, constants.O_RDONLY | constants.O_NOFOLLOW)
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { missing: true }
+    throw new Error(`无法安全读取同步队列锁: ${lockPath}`)
+  }
+  try {
+    const info = fstatSync(fd)
+    if (!info.isFile() || info.size > MAX_QUEUE_LOCK_BYTES) {
+      throw new Error(`同步队列锁文件状态不安全或超限: ${lockPath}`)
+    }
+    const buf = Buffer.alloc(MAX_QUEUE_LOCK_BYTES + 1)
+    let offset = 0
+    while (offset < buf.length) {
+      const read = readSync(fd, buf, offset, buf.length - offset, null)
+      if (read === 0) break
+      offset += read
+    }
+    if (offset > MAX_QUEUE_LOCK_BYTES) {
+      throw new Error(`同步队列锁超出大小上限: ${lockPath}`)
+    }
+    let parsed
+    try {
+      parsed = JSON.parse(buf.subarray(0, offset).toString('utf8'))
+    } catch {
+      throw new Error(`同步队列锁 JSON 解析失败: ${lockPath}`)
+    }
+    if (
+      !parsed
+      || typeof parsed !== 'object'
+      || Array.isArray(parsed)
+      || !Number.isSafeInteger(parsed.pid)
+      || parsed.pid <= 0
+      || typeof parsed.token !== 'string'
+      || parsed.token.length === 0
+    ) {
+      throw new Error(`同步队列锁字段无效: ${lockPath}`)
+    }
+    return { valid: true, lock: parsed }
+  } finally {
+    closeSync(fd)
+  }
+}
+
+async function withQueueFileLock(devHome, fn, sleep = defaultAsyncSleep, isAlive = isProcessAlive) {
   const controlDir = devUpgradeControlDir(devHome)
   ensureSafeControlDir(controlDir)
   const lockPath = devSyncQueueLockPath(devHome)
   const deadline = Date.now() + 15_000
+  const token = randomUUID()
+  const tmpPath = `${lockPath}.${process.pid}-${token.slice(0, 8)}.tmp`
 
-  let fd = null
-  for (;;) {
-    try {
-      fd = openSync(
-        lockPath,
-        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-        0o600,
-      )
-      writeSync(fd, `${JSON.stringify({ pid: process.pid, at: Date.now() })}\n`)
-      break
-    } catch (error) {
-      if (error?.code !== 'EEXIST') throw error
-      const probe = lstatOptional(lockPath)
-      if (!probe.exists) continue
-      if (probe.error || !probe.stat || probe.stat.isSymbolicLink() || !probe.stat.isFile()) {
-        throw new Error(`同步队列锁文件状态不安全: ${lockPath}`)
+  const fd = openSync(
+    tmpPath,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+    0o600,
+  )
+  try {
+    writeSync(fd, `${JSON.stringify({ pid: process.pid, token, at: Date.now() })}\n`)
+  } finally {
+    closeSync(fd)
+  }
+
+  let acquired = false
+  try {
+    for (;;) {
+      try {
+        linkSync(tmpPath, lockPath)
+        acquired = true
+        break
+      } catch (error) {
+        if (error?.code !== 'EEXIST') throw error
       }
-      let stale = Date.now() - probe.stat.mtimeMs > QUEUE_LOCK_STALE_MS
-      if (!stale) {
+      const existing = readQueueLockFile(lockPath)
+      if (existing.missing) continue
+      if (!isAlive(existing.lock.pid)) {
+        // Dead PID only: rename aside and confirm token before discarding.
+        const graveyard = `${lockPath}.reclaim-${process.pid}-${randomUUID().slice(0, 8)}`
         try {
-          const readFd = openSync(lockPath, constants.O_RDONLY | constants.O_NOFOLLOW)
-          try {
-            const buf = Buffer.alloc(512)
-            const read = readSync(readFd, buf, 0, buf.length, null)
-            const parsed = JSON.parse(buf.subarray(0, read).toString('utf8'))
-            if (Number.isSafeInteger(parsed?.pid) && !isProcessAlive(parsed.pid)) {
-              stale = true
-            }
-          } finally {
-            closeSync(readFd)
-          }
-        } catch {
-          stale = Date.now() - probe.stat.mtimeMs > 1000
+          renameSync(lockPath, graveyard)
+        } catch (renameError) {
+          if (renameError?.code === 'ENOENT') continue
+          throw renameError
         }
-      }
-      if (stale) {
-        try { unlinkSync(lockPath) } catch {}
+        const moved = readQueueLockFile(graveyard)
+        if (moved.valid && moved.lock.token === existing.lock.token) {
+          unlinkIfExists(graveyard)
+          continue
+        }
+        try {
+          linkSync(graveyard, lockPath)
+        } catch (restoreError) {
+          if (restoreError?.code !== 'EEXIST') throw restoreError
+        }
+        unlinkIfExists(graveyard)
         continue
       }
       if (Date.now() >= deadline) {
@@ -153,15 +259,24 @@ async function withQueueFileLock(devHome, fn, sleep = defaultAsyncSleep) {
       }
       await sleep(25)
     }
+  } finally {
+    unlinkIfExists(tmpPath)
   }
 
   try {
     return await fn()
   } finally {
-    if (fd !== null) {
-      try { closeSync(fd) } catch {}
+    if (acquired) {
+      let current = null
+      try {
+        current = readQueueLockFile(lockPath)
+      } catch (error) {
+        if (error) current = null
+      }
+      if (current?.valid && current.lock.pid === process.pid && current.lock.token === token) {
+        unlinkIfExists(lockPath)
+      }
     }
-    try { unlinkSync(lockPath) } catch {}
   }
 }
 
@@ -248,9 +363,11 @@ function defaultResolveTargetSha({ repoRoot }) {
   return rev.stdout.trim()
 }
 
-function defaultCheckSyncCoverage({ targetSha, plugins, fullScope, devHome, repoRoot }) {
+function defaultCheckSyncCoverage({ targetSha, plugins, fullScope, devHome, repoRoot, env }) {
   if (!targetSha || !/^[0-9a-f]{40}$/.test(targetSha)) return { covered: false }
-  const profileDir = join(devHome, 'profiles', 'omnimux')
+  const resolvedProfile = resolveActiveDevProfileDir({ devHome, env })
+  if (!resolvedProfile.ok) return { covered: false, reason: resolvedProfile.detail }
+  const profileDir = resolvedProfile.profileDir
   const requested = fullScope ? [...DEFAULT_PLUGINS] : plugins
   const payload = {
     repoRoot,
@@ -262,10 +379,6 @@ function defaultCheckSyncCoverage({ targetSha, plugins, fullScope, devHome, repo
       plugins: requested,
       fullScope: Boolean(fullScope),
     }],
-  }
-  // Keep alpha list check best-effort parity check purely read-only.
-  if (fullScope) {
-    spawnSync(process.execPath, [PLUGIN_LIFECYCLE_SCRIPT, 'list-alpha-plugins'], { encoding: 'utf8', timeout: 5_000 })
   }
   const res = spawnSync('python3', [PROFILE_LOCK_SCRIPT, 'check-sync-source'], {
     input: JSON.stringify(payload),
@@ -281,14 +394,37 @@ function defaultCheckSyncCoverage({ targetSha, plugins, fullScope, devHome, repo
   }
 }
 
-function defaultRunIsolatedSync({ plugins, fullScope, force, inheritedLeaseId, waitMs }) {
-  const args = [SYNC_SCRIPT, '--isolated', '--wait', String(Math.max(1, Math.ceil((waitMs || DEFAULT_WAIT_MS) / 1000)))]
+export function buildIsolatedSyncInvocation({ plugins = [], fullScope = true, force = false, inheritedLeaseId, devHome, env = process.env, waitMs = DEFAULT_WAIT_MS } = {}) {
+  const targetHome = devHome ?? defaultDevHomeDir(env)
+  if (isProdHomePath(targetHome, env)) {
+    return { ok: false, error: 'refusing-prod-target' }
+  }
+  const childEnv = { ...env }
+  for (const key of STRIPPED_SYNC_ENV_VARS) {
+    delete childEnv[key]
+  }
+  const waitSec = String(Math.max(1, Math.ceil((waitMs || DEFAULT_WAIT_MS) / 1000)))
+  const isDefaultDev = canonicalPath(targetHome) === canonicalPath(defaultDevHomeDir(childEnv))
+  const args = [SYNC_SCRIPT, '--isolated', '--wait', waitSec]
+  if (isDefaultDev) {
+    args.push('--dev')
+    if (inheritedLeaseId) childEnv[RUNTIME_LEASE_ENV_VAR] = inheritedLeaseId
+  } else {
+    args.push(`--target=${targetHome}`)
+    delete childEnv[RUNTIME_LEASE_ENV_VAR]
+  }
   if (force) args.push('--force')
   if (!fullScope && plugins.length > 0) args.push(...plugins)
-  const childEnv = { ...process.env }
-  if (inheritedLeaseId) childEnv[RUNTIME_LEASE_ENV_VAR] = inheritedLeaseId
-  const res = spawnSync('bash', args, {
-    env: childEnv,
+  return { ok: true, args, env: childEnv }
+}
+
+function defaultRunIsolatedSync(opts) {
+  const invocation = buildIsolatedSyncInvocation(opts)
+  if (!invocation.ok) {
+    return { ok: false, error: invocation.error }
+  }
+  const res = spawnSync('bash', invocation.args, {
+    env: invocation.env,
     stdio: 'inherit',
   })
   if (res.status !== 0) {
@@ -297,9 +433,10 @@ function defaultRunIsolatedSync({ plugins, fullScope, force, inheritedLeaseId, w
   return { ok: true, syncAction: 'materialized' }
 }
 
-function defaultRunConditionalRestart({ plugins, force, inheritedLeaseId, devHome, waitMs }) {
+function defaultRunConditionalRestart({ plugins, force, inheritedLeaseId, devHome, env, waitMs }) {
   const res = restartDesktopApp('dev', {
     devHome,
+    env,
     plugins,
     force,
     inheritedLeaseId,
@@ -311,14 +448,32 @@ function defaultRunConditionalRestart({ plugins, force, inheritedLeaseId, devHom
   return { ok: true, status: res.status, detail: res.detail }
 }
 
-function normalizePlugins(plugins) {
+export function normalizePlugins(plugins) {
   if (!Array.isArray(plugins)) return []
-  return [...new Set(plugins.map((item) => String(item || '').trim()).filter(Boolean))].sort()
+  const cleaned = []
+  for (const raw of plugins) {
+    const item = String(raw || '').trim()
+    if (!item) continue
+    if (
+      item.startsWith('-')
+      || item.includes('..')
+      || item.includes('\\')
+      || item.split('/').some((seg) => !seg || seg === '.' || seg === '..')
+      || !SAFE_PLUGIN_NAME_RE.test(item)
+    ) {
+      throw new Error(`无效插件名: ${item}`)
+    }
+    cleaned.push(item)
+  }
+  return [...new Set(cleaned)].sort()
 }
 
 export async function runCoalescedDevSync(options = {}) {
   const env = options.env ?? process.env
   const devHome = options.devHome ?? defaultDevHomeDir(env)
+  if (isProdHomePath(devHome, env)) {
+    throw new Error('dev-sync-queue 禁止指向正式版目录 (~/.omnimux)')
+  }
   const repoRoot = options.repoRoot ?? resolve(SCRIPTS_DIR, '../..')
   const normalizedPlugins = normalizePlugins(options.plugins)
   const fullScope = normalizedPlugins.length === 0
@@ -330,6 +485,7 @@ export async function runCoalescedDevSync(options = {}) {
   const sleep = options.sleep ?? defaultAsyncSleep
   const now = options.now ?? Date.now
   const isAlive = options.isAlive ?? isProcessAlive
+  const onWait = options.onWait
   const requester = String(options.requester || `pid:${process.pid}`).slice(0, 80)
 
   const resolveTargetSha = options.resolveTargetSha ?? defaultResolveTargetSha
@@ -356,9 +512,22 @@ export async function runCoalescedDevSync(options = {}) {
     const state = readQueueState(devHome)
     state.entries.push(entry)
     writeQueueState(devHome, state, now())
-  }, sleep)
+  }, sleep, isAlive)
+
+  const markCancelled = async (reason) => {
+    await withQueueFileLock(devHome, async () => {
+      const state = readQueueState(devHome)
+      const mine = state.entries.find((item) => item.id === requestId)
+      if (!mine || mine.status !== 'pending') return
+      mine.status = 'cancelled'
+      mine.error = reason
+      mine.finishedAt = new Date(now()).toISOString()
+      writeQueueState(devHome, state, now())
+    }, sleep, isAlive)
+  }
 
   const deadline = now() + waitMs
+  let lastLogAt = 0
   for (;;) {
     // Check whether our request was already completed or failed by another Leader.
     const selfState = await withQueueFileLock(devHome, async () => {
@@ -376,7 +545,7 @@ export async function runCoalescedDevSync(options = {}) {
       if (mutated) writeQueueState(devHome, state, now())
       const mine = state.entries.find((item) => item.id === requestId)
       return mine ? { ...mine } : null
-    }, sleep)
+    }, sleep, isAlive)
 
     if (!selfState) {
       return { ok: false, role: 'unknown', error: 'queue-entry-missing' }
@@ -416,7 +585,6 @@ export async function runCoalescedDevSync(options = {}) {
 
     if (leaseHandle.acquired) {
       try {
-        // Short check: if our single request is already covered and not forced, check if anyone else needs syncing.
         if (debounceMs > 0) {
           let remainingDebounce = debounceMs
           while (remainingDebounce > 0) {
@@ -441,13 +609,12 @@ export async function runCoalescedDevSync(options = {}) {
           }
           writeQueueState(devHome, state, now())
           return claimedList
-        }, sleep)
+        }, sleep, isAlive)
 
         if (claimed.length === 0) {
           continue
         }
 
-        const batchSha = await resolveTargetSha({ repoRoot, devHome })
         const batchFullScope = claimed.some((item) => item.fullScope)
         const mergedPlugins = batchFullScope
           ? []
@@ -455,12 +622,14 @@ export async function runCoalescedDevSync(options = {}) {
         const batchForce = claimed.some((item) => item.force)
         const batchNeedsRestart = claimed.some((item) => !item.noRestart)
 
+        let batchSha = null
         let syncRes
         let restartRes = { ok: true, status: 'skipped-no-restart' }
         let batchError = null
         let syncAction = 'materialized'
 
         try {
+          batchSha = await resolveTargetSha({ repoRoot, devHome })
           const alreadyCovered = !batchForce
             ? checkSyncCoverage({
               targetSha: batchSha,
@@ -468,6 +637,7 @@ export async function runCoalescedDevSync(options = {}) {
               fullScope: batchFullScope,
               devHome,
               repoRoot,
+              env,
             })
             : { covered: false }
 
@@ -482,6 +652,7 @@ export async function runCoalescedDevSync(options = {}) {
               force: batchForce,
               inheritedLeaseId: leaseHandle.lease.leaseId,
               devHome,
+              env,
               repoRoot,
               waitMs,
             })
@@ -496,6 +667,7 @@ export async function runCoalescedDevSync(options = {}) {
               force: batchForce,
               inheritedLeaseId: leaseHandle.lease.leaseId,
               devHome,
+              env,
               waitMs,
             })
             if (!restartRes?.ok) {
@@ -521,7 +693,7 @@ export async function runCoalescedDevSync(options = {}) {
             item.finishedAt = finishedAt
           }
           writeQueueState(devHome, state, now())
-        }, sleep)
+        }, sleep, isAlive)
 
         if (batchError) {
           return {
@@ -552,6 +724,13 @@ export async function runCoalescedDevSync(options = {}) {
     }
 
     if (UNSAFE_OR_INVALID_REASONS.has(leaseHandle.reason)) {
+      try {
+        await markCancelled(leaseHandle.reason)
+      } catch (cancelError) {
+        if (cancelError) {
+          // Preserve the original unsafe/invalid lease error.
+        }
+      }
       return {
         ok: false,
         role: 'follower',
@@ -559,7 +738,9 @@ export async function runCoalescedDevSync(options = {}) {
         detail: leaseHandle.detail,
       }
     }
-    if (now() >= deadline) {
+    const remaining = deadline - now()
+    if (remaining <= 0) {
+      await markCancelled('queue-wait-timeout')
       return {
         ok: false,
         role: 'follower',
@@ -567,7 +748,11 @@ export async function runCoalescedDevSync(options = {}) {
         detail: leaseHandle.detail || '等待共享 Dev 同步批次超时',
       }
     }
-    await sleep(Math.min(pollMs, Math.max(0, deadline - now())))
+    if (onWait && (lastLogAt === 0 || now() - lastLogAt >= WAIT_LOG_INTERVAL_MS)) {
+      onWait(leaseHandle, remaining)
+      lastLogAt = now()
+    }
+    await sleep(Math.min(pollMs, Math.max(0, remaining)))
   }
 }
 
@@ -575,8 +760,10 @@ function parseCliArgs(argv) {
   let force = false
   let noRestart = false
   const envDebounceRaw = process.env.OMNIMUX_SYNC_DEBOUNCE_MS
-  const envDebounce = envDebounceRaw !== undefined && envDebounceRaw !== '' ? Number(envDebounceRaw) : Number.NaN
-  let debounceMs = Number.isFinite(envDebounce) && envDebounce >= 0 ? envDebounce : DEFAULT_DEBOUNCE_MS
+  const envDebounce = envDebounceRaw !== undefined && envDebounceRaw !== ''
+    ? parseStrictNonNegNumber(envDebounceRaw)
+    : null
+  let debounceMs = envDebounce !== null ? envDebounce : DEFAULT_DEBOUNCE_MS
   let waitSeconds = DEFAULT_WAIT_MS / 1000
   let devHome
   let requester
@@ -588,23 +775,23 @@ function parseCliArgs(argv) {
     if (token === '--no-restart') { noRestart = true; continue }
     if (token === '--no-wait') { waitSeconds = 0; continue }
     if (token === '--debounce-ms') {
-      const next = Number(argv.at(i + 1))
-      if (!Number.isFinite(next) || next < 0) throw new Error('--debounce-ms 必须为非负数字')
+      const next = parseStrictNonNegNumber(argv.at(i + 1))
+      if (next === null) throw new Error('--debounce-ms 必须为非负数字')
       debounceMs = next
       i += 1
       continue
     }
     if (token.startsWith('--debounce-ms=')) {
-      const parsed = Number(token.slice('--debounce-ms='.length))
-      if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`无效 --debounce-ms: ${token}`)
+      const parsed = parseStrictNonNegNumber(token.slice('--debounce-ms='.length))
+      if (parsed === null) throw new Error(`无效 --debounce-ms: ${token}`)
       debounceMs = parsed
       continue
     }
     if (token === '--wait') {
       const next = argv.at(i + 1)
       if (next !== undefined && !next.startsWith('-')) {
-        const parsed = Number(next)
-        if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`无效 --wait 秒数: ${next}`)
+        const parsed = parseStrictNonNegNumber(next)
+        if (parsed === null) throw new Error(`无效 --wait 秒数: ${next}`)
         waitSeconds = parsed
         i += 1
       } else {
@@ -613,8 +800,8 @@ function parseCliArgs(argv) {
       continue
     }
     if (token.startsWith('--wait=')) {
-      const parsed = Number(token.slice('--wait='.length))
-      if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`无效 --wait: ${token}`)
+      const parsed = parseStrictNonNegNumber(token.slice('--wait='.length))
+      if (parsed === null) throw new Error(`无效 --wait: ${token}`)
       waitSeconds = parsed
       continue
     }
@@ -651,7 +838,12 @@ if (invokedPath === fileURLToPath(import.meta.url)) {
       )
       process.exit(0)
     }
-    const result = await runCoalescedDevSync(cli)
+    const result = await runCoalescedDevSync({
+      ...cli,
+      onWait: (busy, remaining) => {
+        process.stderr.write(`⏳ 等待共享 Dev 同步批次/租约释放（剩余上限 ${Math.ceil(remaining / 1000)}s）：${busy.detail || busy.reason}\n`)
+      },
+    })
     if (!result.ok) {
       process.stderr.write(`✗ 共享 Dev 合并同步失败 (${result.role}): ${result.error}${result.detail ? ` — ${result.detail}` : ''}\n`)
       process.exit(1)

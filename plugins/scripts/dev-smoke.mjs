@@ -171,12 +171,21 @@ export function inspectMaterializedPlugin(
   const entrySha256 = shaOf(entry);
   const clientEntry = CLIENT_ENTRY_CANDIDATES.find((candidate) => safeRegularFileInside(realPkgDir, candidate, MAX_PLUGIN_FILE_BYTES, io) !== null) ?? null;
   const clientSha256 = shaOf(clientEntry);
+  const clientFullPath = clientEntry ? resolve(realPkgDir, clientEntry) : null;
+  const clientMapFullPath = clientFullPath ? `${clientFullPath}.map` : null;
 
   let newestMs = pkgFile.mtimeMs || 0;
-  for (const rel of [entry, clientEntry]) {
-    if (!rel) continue;
-    const f = safeRegularFileInside(realPkgDir, rel, MAX_PLUGIN_FILE_BYTES, io);
-    if (f && f.mtimeMs > newestMs) newestMs = f.mtimeMs;
+  let newestHostMs = pkgFile.mtimeMs || 0;
+  if (entry) {
+    const entryFile = safeRegularFileInside(realPkgDir, entry, MAX_PLUGIN_FILE_BYTES, io);
+    if (entryFile) {
+      if (entryFile.mtimeMs > newestMs) newestMs = entryFile.mtimeMs;
+      if (entryFile.mtimeMs > newestHostMs) newestHostMs = entryFile.mtimeMs;
+    }
+  }
+  if (clientEntry) {
+    const clientFile = safeRegularFileInside(realPkgDir, clientEntry, MAX_PLUGIN_FILE_BYTES, io);
+    if (clientFile && clientFile.mtimeMs > newestMs) newestMs = clientFile.mtimeMs;
   }
   const stack = MTIME_SCAN_DIRS
     .map((dir) => resolve(realPkgDir, dir))
@@ -206,6 +215,10 @@ export function inspectMaterializedPlugin(
         try {
           const st = io.lstatSync(full);
           if (st.mtimeMs > newestMs) newestMs = st.mtimeMs;
+          const resolvedFull = resolve(full);
+          if (resolvedFull !== clientFullPath && resolvedFull !== clientMapFullPath && st.mtimeMs > newestHostMs) {
+            newestHostMs = st.mtimeMs;
+          }
         } catch { continue; }
       }
     }
@@ -219,6 +232,7 @@ export function inspectMaterializedPlugin(
     clientEntry,
     clientSha256,
     mtimeSec: newestMs > 0 ? Math.floor(newestMs / 1000) : null,
+    hostMtimeSec: newestHostMs > 0 ? Math.floor(newestHostMs / 1000) : null,
   };
 }
 
@@ -603,7 +617,12 @@ export function createDevSmoke(deps = {}) {
       if (mode === 'cdp') {
         if (!deps.probeCdp) {
           const leaseStatus = inspectDevRuntimeLease();
-          if (leaseStatus.busy) {
+          const inheritedId = process.env.OMNIMUX_DEV_RUNTIME_LEASE_ID || '';
+          const isInheritedSelf = leaseStatus.busy
+            && leaseStatus.reason === 'active-lease'
+            && Boolean(inheritedId)
+            && leaseStatus.owner?.leaseId === inheritedId;
+          if (leaseStatus.busy && !isInheritedSelf) {
             report.status = 'blocked';
             report.blockedReason = `共享 Dev 当前忙（${leaseStatus.reason}）：${leaseStatus.detail || ''}`;
             push('runtime-lease', false, report.blockedReason);

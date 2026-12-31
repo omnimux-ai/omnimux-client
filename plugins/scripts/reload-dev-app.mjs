@@ -26,7 +26,7 @@ import { spawnSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { acquireDevRuntimeLeaseAsync } from './dev-runtime-lease.mjs';
+import { acquireDevRuntimeLeaseAsync, inspectDevRuntimeLease } from './dev-runtime-lease.mjs';
 import { isDesktopMainProcessCommand, launchApp } from './dev-launch-env.mjs';
 
 export { devLaunchEnv } from './dev-launch-env.mjs';
@@ -297,8 +297,19 @@ export async function restartDevApp(opts = {}) {
  * 页面刷新：Client 产物按请求从磁盘读取，刷新即可取得新版。
  * @param {number} port
  */
-export async function reloadDevApp(port = CDP_PORT) {
+export async function reloadDevApp(port = CDP_PORT, opts = {}) {
   try {
+    if (opts.skipLeaseCheck !== true) {
+      const leaseStatus = inspectDevRuntimeLease({ devHome: opts.devHome });
+      const inheritedId = opts.inheritedLeaseId || process.env.OMNIMUX_DEV_RUNTIME_LEASE_ID || '';
+      const isInheritedSelf = leaseStatus.busy
+        && leaseStatus.reason === 'active-lease'
+        && Boolean(inheritedId)
+        && leaseStatus.owner?.leaseId === inheritedId;
+      if (leaseStatus.busy && !isInheritedSelf) {
+        return { reloaded: false, reason: 'dev-lease-busy', detail: leaseStatus.detail };
+      }
+    }
     const targets = await defaultProbePort(port);
 
     if (!Array.isArray(targets)) {

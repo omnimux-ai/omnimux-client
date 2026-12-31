@@ -11,16 +11,18 @@
  * so a parent holding Level 2 can invoke child helpers without deadlocking or
  * deleting the parent lease on exit.
  */
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   closeSync,
   constants,
   fstatSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
   readSync,
+  renameSync,
   unlinkSync,
   writeSync,
 } from 'node:fs'
@@ -37,7 +39,11 @@ export const RUNTIME_LEASE_OPERATIONS = Object.freeze(['sync', 'restart', 'cdp-v
 export const RUNTIME_LEASE_ENV_VAR = 'OMNIMUX_DEV_RUNTIME_LEASE_ID'
 export const DEFAULT_LEASE_TTL_MS = 15 * 60 * 1000
 const MAX_LEASE_BYTES = 8 * 1024
-const CLAIM_STALE_MS = 10_000
+const MAX_CLAIM_BYTES = 1024
+const MAX_PROFILE_JSON_BYTES = 1024 * 1024
+const PROFILE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u
+const RESERVED_PROFILE_NAME_RE = /^(?:node_modules|con|prn|aux|nul|com[1-9]|lpt[1-9])$/iu
+const REQUIRED_WEB_BUNDLES = Object.freeze(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'])
 const WAIT_LOG_INTERVAL_MS = 30_000
 const DEFAULT_WAIT_SECONDS = 900
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
@@ -132,8 +138,169 @@ function readLeaseJson(leasePath) {
   }
 }
 
+function unlinkIfExists(path) {
+  try {
+    unlinkSync(path)
+    return true
+  } catch (error) {
+    return error?.code === 'ENOENT'
+  }
+}
+
+function isValidProfileName(value) {
+  return typeof value === 'string' && PROFILE_NAME_RE.test(value) && !RESERVED_PROFILE_NAME_RE.test(value)
+}
+
+function readBoundedJsonFile(filePath, maxBytes, label) {
+  let fd
+  try {
+    fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW)
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { missing: true }
+    return { valid: false, reason: 'unsafe-lock', detail: `无法安全读取 ${label}: ${filePath}` }
+  }
+  try {
+    const info = fstatSync(fd)
+    if (!info.isFile() || info.size > maxBytes) {
+      return { valid: false, reason: 'invalid-lock', detail: `${label} 必须是小于 ${maxBytes} bytes 的普通文件: ${filePath}` }
+    }
+    const buf = Buffer.alloc(maxBytes + 1)
+    let offset = 0
+    while (offset < buf.length) {
+      const read = readSync(fd, buf, offset, buf.length - offset, null)
+      if (read === 0) break
+      offset += read
+    }
+    if (offset > maxBytes) {
+      return { valid: false, reason: 'invalid-lock', detail: `${label} 超出大小上限: ${filePath}` }
+    }
+    const raw = buf.subarray(0, offset).toString('utf8').replace(/^\uFEFF/u, '')
+    try {
+      return { valid: true, value: JSON.parse(raw) }
+    } catch {
+      return { valid: false, reason: 'invalid-lock', detail: `${label} JSON 解析失败: ${filePath}` }
+    }
+  } finally {
+    closeSync(fd)
+  }
+}
+
 /**
- * Non-mutating probe for `.materialize.lock` on a Dev profile via `profile-lock-archive.py`.
+ * Resolve active Dev profile directory matching `resolve-omnimux-profile.sh`.
+ * Fails closed on symlinks, non-directories, or invalid `desktop-next.json`.
+ */
+export function resolveActiveDevProfileDir({ devHome, env = process.env } = {}) {
+  const targetHome = devHome ?? defaultDevHomeDir(env)
+  const profilesRoot = join(targetHome, 'profiles')
+  const profilesProbe = lstatOptional(profilesRoot)
+  if (profilesProbe.exists && (profilesProbe.error || !profilesProbe.stat || profilesProbe.stat.isSymbolicLink() || !profilesProbe.stat.isDirectory())) {
+    return { ok: false, reason: 'unsafe-lock', lockPath: profilesRoot, detail: `profiles 目录状态不安全或为软链: ${profilesRoot}` }
+  }
+
+  const configPath = join(targetHome, 'desktop-next.json')
+  const configProbe = lstatOptional(configPath)
+  if (configProbe.exists) {
+    if (configProbe.error || !configProbe.stat || configProbe.stat.isSymbolicLink() || !configProbe.stat.isFile()) {
+      return { ok: false, reason: 'invalid-lock', lockPath: configPath, detail: `desktop-next.json 必须是普通非链接文件: ${configPath}` }
+    }
+    const parsedConfig = readBoundedJsonFile(configPath, MAX_PROFILE_JSON_BYTES, 'desktop-next.json')
+    if (!parsedConfig.valid) {
+      return { ok: false, reason: parsedConfig.reason, lockPath: configPath, detail: parsedConfig.detail }
+    }
+    const cfg = parsedConfig.value
+    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg) || !isValidProfileName(cfg.active)) {
+      return { ok: false, reason: 'invalid-lock', lockPath: configPath, detail: `desktop-next.json 的 active 字段无效: ${configPath}` }
+    }
+    const activeDir = join(profilesRoot, cfg.active)
+    const activeProbe = lstatOptional(activeDir)
+    if (activeProbe.exists && (activeProbe.error || !activeProbe.stat || activeProbe.stat.isSymbolicLink() || !activeProbe.stat.isDirectory())) {
+      return { ok: false, reason: 'unsafe-lock', lockPath: activeDir, detail: `目标 Profile 目录状态不安全或为软链: ${activeDir}` }
+    }
+    return { ok: true, profileDir: activeDir, profileName: cfg.active }
+  }
+
+  const legacyDir = join(profilesRoot, 'omnimux')
+  const legacyProbe = lstatOptional(legacyDir)
+  if (legacyProbe.exists) {
+    if (legacyProbe.error || !legacyProbe.stat || legacyProbe.stat.isSymbolicLink() || !legacyProbe.stat.isDirectory()) {
+      return { ok: false, reason: 'unsafe-lock', lockPath: legacyDir, detail: `profiles/omnimux 目录状态不安全或为软链: ${legacyDir}` }
+    }
+    const legacyPkg = readBoundedJsonFile(join(legacyDir, 'package.json'), MAX_PROFILE_JSON_BYTES, 'profiles/omnimux/package.json')
+    if (legacyPkg.valid && legacyPkg.value && typeof legacyPkg.value === 'object' && !Array.isArray(legacyPkg.value)) {
+      const bundles = legacyPkg.value?.dsh?.profile?.bundles
+      if (
+        Array.isArray(bundles)
+        && bundles.every((item) => typeof item === 'string')
+        && REQUIRED_WEB_BUNDLES.every((bundle) => bundles.includes(bundle))
+      ) {
+        return { ok: true, profileDir: legacyDir, profileName: 'omnimux' }
+      }
+    }
+  }
+
+  const desktopDir = join(profilesRoot, 'desktop')
+  const desktopProbe = lstatOptional(desktopDir)
+  if (desktopProbe.exists) {
+    if (desktopProbe.error || !desktopProbe.stat || desktopProbe.stat.isSymbolicLink() || !desktopProbe.stat.isDirectory()) {
+      return { ok: false, reason: 'unsafe-lock', lockPath: desktopDir, detail: `profiles/desktop 目录状态不安全或为软链: ${desktopDir}` }
+    }
+    const desktopManifest = lstatOptional(join(desktopDir, 'package.json'))
+    if (desktopManifest.exists && !desktopManifest.error && desktopManifest.stat && !desktopManifest.stat.isSymbolicLink() && desktopManifest.stat.isFile()) {
+      return { ok: true, profileDir: desktopDir, profileName: 'desktop' }
+    }
+  }
+
+  return { ok: true, profileDir: legacyDir, profileName: 'omnimux' }
+}
+
+/**
+ * Verify that an inherited lease ID matches the currently active, unexpired,
+ * live-PID lease and that Level 1 `operation.lock` is clear.
+ */
+export function verifyInheritedDevRuntimeLease({
+  leaseId,
+  devHome,
+  env = process.env,
+  isAlive = isProcessAlive,
+  now = Date.now,
+  inspectUpgradeLock,
+} = {}) {
+  const candidate = String(leaseId ?? '')
+  if (!candidate) {
+    return { valid: false, reason: 'missing-lease-id', detail: 'inherited lease ID is empty' }
+  }
+  const targetHome = devHome ?? defaultDevHomeDir(env)
+  const checkUpgrade = inspectUpgradeLock ?? (() => inspectDevUpgradeLock({ devHome: targetHome, env, isAlive }))
+  const upgrade = checkUpgrade()
+  if (upgrade?.busy) {
+    return {
+      valid: false,
+      reason: upgrade.reason === 'unsafe-lock' || upgrade.reason === 'invalid-lock' ? upgrade.reason : 'upgrade-lock',
+      detail: upgrade.detail,
+    }
+  }
+  const leasePath = devRuntimeLeasePath(targetHome)
+  const existing = readLeaseJson(leasePath)
+  if (existing.missing) {
+    return { valid: false, reason: 'missing-lease', detail: `运行时租约不存在: ${leasePath}` }
+  }
+  if (!existing.valid) {
+    return { valid: false, reason: existing.reason, detail: existing.detail }
+  }
+  if (existing.lease.leaseId !== candidate) {
+    return { valid: false, reason: 'lease-mismatch', detail: '运行时租约 ID 不匹配' }
+  }
+  if (!isAlive(existing.lease.pid)) {
+    return { valid: false, reason: 'dead-lease-owner', detail: `运行时租约持有进程已退出 (PID ${existing.lease.pid})` }
+  }
+  if (Date.parse(existing.lease.expiresAt) <= now()) {
+    return { valid: false, reason: 'expired-lease', detail: `运行时租约已过期 (${existing.lease.expiresAt})` }
+  }
+  return { valid: true, lease: existing.lease, leasePath }
+}
+
+/**
+ * Non-mutating probe for `.materialize.lock` on the active Dev profile via `profile-lock-archive.py`.
  * Never creates `.materialize.lock` or any directory.
  */
 export function probeProfileMaterializeLock({
@@ -143,7 +310,19 @@ export function probeProfileMaterializeLock({
   pythonBin = 'python3',
 } = {}) {
   const targetHome = devHome ?? defaultDevHomeDir(env)
-  const targetProfile = profileDir ?? join(targetHome, 'profiles', 'omnimux')
+  let targetProfile = profileDir
+  if (!targetProfile) {
+    const resolved = resolveActiveDevProfileDir({ devHome: targetHome, env })
+    if (!resolved.ok) {
+      return {
+        busy: true,
+        reason: resolved.reason,
+        lockPath: resolved.lockPath || join(targetHome, 'desktop-next.json'),
+        detail: resolved.detail,
+      }
+    }
+    targetProfile = resolved.profileDir
+  }
   const probe = lstatOptional(targetProfile)
   if (!probe.exists) return { busy: false }
   if (probe.error || !probe.stat || probe.stat.isSymbolicLink() || !probe.stat.isDirectory()) {
@@ -323,58 +502,116 @@ function defaultAsyncSleep(ms) {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, Math.max(0, ms)))
 }
 
-function tryAcquireClaimFile(claimPath, nowMs) {
-  const writeClaim = () => {
-    const fd = openSync(
-      claimPath,
-      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-      0o600,
-    )
-    try {
-      const payload = JSON.stringify({ pid: process.pid, at: nowMs })
-      writeSync(fd, `${payload}\n`)
-    } finally {
-      closeSync(fd)
-    }
-    return true
+function readClaimFile(claimPath) {
+  let fd
+  try {
+    fd = openSync(claimPath, constants.O_RDONLY | constants.O_NOFOLLOW)
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { missing: true }
+    return { valid: false, reason: 'unsafe-lease', detail: `无法安全读取租约认领锁: ${claimPath}` }
   }
   try {
-    return writeClaim()
-  } catch (error) {
-    if (error?.code !== 'EEXIST') throw error
-    const probe = lstatOptional(claimPath)
-    if (!probe.exists) {
-      try { return writeClaim() } catch { return false }
+    const info = fstatSync(fd)
+    if (!info.isFile() || info.size > MAX_CLAIM_BYTES) {
+      return { valid: false, reason: 'unsafe-lease', detail: `租约认领锁状态不安全或超限: ${claimPath}` }
     }
-    if (probe.error || !probe.stat || probe.stat.isSymbolicLink() || !probe.stat.isFile()) {
-      return false
+    const buf = Buffer.alloc(MAX_CLAIM_BYTES + 1)
+    let offset = 0
+    while (offset < buf.length) {
+      const read = readSync(fd, buf, offset, buf.length - offset, null)
+      if (read === 0) break
+      offset += read
     }
-    let staleClaim = nowMs - probe.stat.mtimeMs > CLAIM_STALE_MS
-    if (!staleClaim) {
-      try {
-        const fd = openSync(claimPath, constants.O_RDONLY | constants.O_NOFOLLOW)
-        try {
-          const buf = Buffer.alloc(1024)
-          const read = readSync(fd, buf, 0, buf.length, null)
-          const parsed = JSON.parse(buf.subarray(0, read).toString('utf8'))
-          if (Number.isSafeInteger(parsed?.pid) && !isProcessAlive(parsed.pid)) {
-            staleClaim = true
-          }
-        } finally {
-          closeSync(fd)
-        }
-      } catch {
-        staleClaim = nowMs - probe.stat.mtimeMs > 1000
-      }
+    if (offset > MAX_CLAIM_BYTES) {
+      return { valid: false, reason: 'unsafe-lease', detail: `租约认领锁超出大小上限: ${claimPath}` }
     }
-    if (!staleClaim) return false
-    try { unlinkSync(claimPath) } catch { return false }
-    try { return writeClaim() } catch { return false }
+    let parsed
+    try {
+      parsed = JSON.parse(buf.subarray(0, offset).toString('utf8'))
+    } catch {
+      return { valid: false, reason: 'invalid-lease', detail: `租约认领锁 JSON 无效: ${claimPath}` }
+    }
+    if (
+      !parsed
+      || typeof parsed !== 'object'
+      || Array.isArray(parsed)
+      || !Number.isSafeInteger(parsed.pid)
+      || parsed.pid <= 0
+      || typeof parsed.token !== 'string'
+      || parsed.token.length === 0
+    ) {
+      return { valid: false, reason: 'invalid-lease', detail: `租约认领锁字段无效: ${claimPath}` }
+    }
+    return { valid: true, claim: parsed }
+  } finally {
+    closeSync(fd)
   }
 }
 
-function releaseClaimFile(claimPath) {
-  try { unlinkSync(claimPath) } catch {}
+function ownsClaimFile(claimPath, expectedToken) {
+  const current = readClaimFile(claimPath)
+  return Boolean(current.valid && current.claim.pid === process.pid && current.claim.token === expectedToken)
+}
+
+function tryAcquireClaimFile(claimPath, nowMs, isAlive = isProcessAlive) {
+  const token = randomUUID()
+  const tmpPath = `${claimPath}.${process.pid}-${token.slice(0, 8)}.tmp`
+  const fd = openSync(
+    tmpPath,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+    0o600,
+  )
+  try {
+    writeSync(fd, `${JSON.stringify({ pid: process.pid, token, at: nowMs })}\n`)
+  } finally {
+    closeSync(fd)
+  }
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        linkSync(tmpPath, claimPath)
+        return { acquired: true, token }
+      } catch (error) {
+        if (error?.code !== 'EEXIST') throw error
+      }
+      const existing = readClaimFile(claimPath)
+      if (existing.missing) continue
+      if (!existing.valid) {
+        return { acquired: false, unsafe: true, reason: existing.reason, detail: existing.detail }
+      }
+      if (isAlive(existing.claim.pid)) {
+        return { acquired: false, unsafe: false }
+      }
+      // Dead PID only: rename aside and confirm token before discarding.
+      const graveyard = `${claimPath}.reclaim-${process.pid}-${randomUUID().slice(0, 8)}`
+      try {
+        renameSync(claimPath, graveyard)
+      } catch (renameError) {
+        if (renameError?.code === 'ENOENT') continue
+        return { acquired: false, unsafe: false }
+      }
+      const moved = readClaimFile(graveyard)
+      if (moved.valid && moved.claim.token === existing.claim.token) {
+        unlinkIfExists(graveyard)
+        continue
+      }
+      try {
+        linkSync(graveyard, claimPath)
+      } catch (restoreError) {
+        if (restoreError?.code !== 'EEXIST') throw restoreError
+      }
+      unlinkIfExists(graveyard)
+      return { acquired: false, unsafe: false }
+    }
+    return { acquired: false, unsafe: false }
+  } finally {
+    unlinkIfExists(tmpPath)
+  }
+}
+
+function releaseClaimFile(claimPath, expectedToken) {
+  if (!expectedToken || !ownsClaimFile(claimPath, expectedToken)) return
+  unlinkIfExists(claimPath)
 }
 
 function writeLeaseExclusive(leasePath, leaseRecord) {
@@ -535,8 +772,12 @@ function attemptAcquireOnce({
         detail: `共享 Dev 正在执行 "${existing.lease.operation}"（owner=${existing.lease.owner}，PID ${existing.lease.pid}，租约至 ${existing.lease.expiresAt}）`,
       }
     }
-    // Safe stale reclamation guarded by claim lock + identity re-check.
-    if (!tryAcquireClaimFile(claimPath, nowMs)) {
+    // Safe stale reclamation guarded by dead-PID claim lock + ownership verification.
+    const claim = tryAcquireClaimFile(claimPath, nowMs, isAlive)
+    if (!claim.acquired) {
+      if (claim.unsafe) {
+        return { acquired: false, busy: true, reason: claim.reason, leasePath, detail: claim.detail }
+      }
       return { acquired: false, busy: true, reason: 'contention', leasePath, detail: '正在回收陈旧运行时租约' }
     }
     try {
@@ -552,7 +793,10 @@ function attemptAcquireOnce({
         if (!stillSameStale) {
           return { acquired: false, busy: true, reason: 'contention', leasePath, detail: '租约状态已变更，等待重试' }
         }
-        try { unlinkSync(leasePath) } catch {}
+        if (!ownsClaimFile(claimPath, claim.token)) {
+          return { acquired: false, busy: true, reason: 'contention', leasePath, detail: '认领锁归属已变化，放弃回收' }
+        }
+        unlinkIfExists(leasePath)
       }
       try {
         writeLeaseExclusive(leasePath, leaseRecord)
@@ -563,7 +807,7 @@ function attemptAcquireOnce({
         throw retryError
       }
     } finally {
-      releaseClaimFile(claimPath)
+      releaseClaimFile(claimPath, claim.token)
     }
   }
 
@@ -679,6 +923,7 @@ function parseNonNegNumber(raw) {
 function parseCliArgs(argv) {
   let mode = 'status'
   let devHome
+  let inheritedId
   let waitSeconds = 0
   let ttlSeconds = DEFAULT_LEASE_TTL_MS / 1000
   let operation = 'sync'
@@ -701,6 +946,13 @@ function parseCliArgs(argv) {
     if (token === '--status') { mode = 'status'; continue }
     if (token === '--check') { mode = 'check'; continue }
     if (token === '--exec') { mode = 'exec'; continue }
+    if (token === '--verify-inherited') {
+      inheritedId = argv.at(i + 1)
+      if (!inheritedId) throw new Error('--verify-inherited 缺少租约 ID')
+      mode = 'verify-inherited'
+      i += 1
+      continue
+    }
     if (token === '--json') { json = true; continue }
     if (token === '--no-wait') { waitSeconds = 0; continue }
     if (token === '--home') {
@@ -754,7 +1006,7 @@ function parseCliArgs(argv) {
     }
     throw new Error(`未知参数: ${token}`)
   }
-  return { mode, devHome, waitSeconds, ttlSeconds, operation, owner, json, command }
+  return { mode, devHome, inheritedId, waitSeconds, ttlSeconds, operation, owner, json, command }
 }
 
 const invokedPath = process.argv[1] ? resolve(process.argv[1]) : null
@@ -766,8 +1018,17 @@ if (invokedPath === fileURLToPath(import.meta.url)) {
         'Usage:\n'
         + '  dev-runtime-lease.mjs --status [--home <dev-home>] [--json]\n'
         + '  dev-runtime-lease.mjs --check [--home <dev-home>] [--wait [seconds]]\n'
+        + '  dev-runtime-lease.mjs --verify-inherited <lease-id> [--home <dev-home>]\n'
         + '  dev-runtime-lease.mjs --exec --operation <sync|restart|cdp-verify|unlock> [--owner <name>] [--ttl <sec>] [--wait [sec]] -- <cmd...>\n',
       )
+      process.exit(0)
+    }
+    if (cli.mode === 'verify-inherited') {
+      const check = verifyInheritedDevRuntimeLease({ leaseId: cli.inheritedId, devHome: cli.devHome })
+      if (!check.valid) {
+        process.stderr.write(`✗ 继承租约无效 (${check.reason}): ${check.detail}\n`)
+        process.exit(3)
+      }
       process.exit(0)
     }
     const pollRaw = Number(process.env.OMNIMUX_LOCK_POLL_MS || '1000')
@@ -810,23 +1071,47 @@ if (invokedPath === fileURLToPath(import.meta.url)) {
       process.stderr.write(`✗ 无法获取共享 Dev 运行时租约: ${handle.detail}\n`)
       process.exit(3)
     }
-    const onSignal = (signal) => {
-      handle.release()
-      process.exit(signal === 'SIGINT' ? 130 : 143)
-    }
-    process.once('SIGINT', onSignal)
-    process.once('SIGTERM', onSignal)
     let exitCode = 1
+    let receivedSignal = null
+    const childEnv = { ...process.env, [RUNTIME_LEASE_ENV_VAR]: handle.lease.leaseId }
+    const child = spawn(cli.command.at(0), cli.command.slice(1), {
+      env: childEnv,
+      stdio: 'inherit',
+    })
+    const onSignal = (signal) => {
+      receivedSignal = signal
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill(signal)
+      }
+    }
+    process.on('SIGINT', onSignal)
+    process.on('SIGTERM', onSignal)
+    process.on('SIGHUP', onSignal)
     try {
-      const childEnv = { ...process.env, [RUNTIME_LEASE_ENV_VAR]: handle.lease.leaseId }
-      const result = spawnSync(cli.command.at(0), cli.command.slice(1), {
-        env: childEnv,
-        stdio: 'inherit',
+      exitCode = await new Promise((resolveExit) => {
+        let settled = false
+        const done = (code) => {
+          if (settled) return
+          settled = true
+          resolveExit(code)
+        }
+        child.once('error', (error) => {
+          process.stderr.write(`✗ dev-runtime-lease 子进程启动失败: ${error?.message || String(error)}\n`)
+          done(1)
+        })
+        child.once('exit', (code, signal) => {
+          if (code !== null) {
+            done(code)
+            return
+          }
+          const sig = signal || receivedSignal
+          done(sig === 'SIGINT' ? 130 : sig === 'SIGHUP' ? 129 : 143)
+        })
       })
-      exitCode = result.status === null ? 1 : result.status
     } finally {
       process.removeListener('SIGINT', onSignal)
       process.removeListener('SIGTERM', onSignal)
+      process.removeListener('SIGHUP', onSignal)
       handle.release()
     }
     process.exit(exitCode)

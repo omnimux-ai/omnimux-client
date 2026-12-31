@@ -15,15 +15,19 @@
  * Runner, launcher and sleep are injectable so tests never touch a real app.
  */
 import { spawnSync } from 'node:child_process'
-import { dirname, join, resolve } from 'node:path'
+import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defaultDevHomeDir } from './dev-upgrade-lock.mjs'
-import { acquireDevRuntimeLease } from './dev-runtime-lease.mjs'
-import { inspectMaterializedPlugin, readRuntimeHealthManifest } from './dev-smoke.mjs'
-import { isDesktopMainProcessCommand, launchApp } from './dev-launch-env.mjs'
+import { acquireDevRuntimeLease, resolveActiveDevProfileDir } from './dev-runtime-lease.mjs'
+import { inspectMaterializedPlugin, readRuntimeHealthManifest, verifyHealthProcessLiveness } from './dev-smoke.mjs'
+import { isDesktopMainProcessCommand, launchApp, sanitizedDesktopLaunchEnv } from './dev-launch-env.mjs'
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const RELOAD_SCRIPT = join(SCRIPTS_DIR, 'reload-dev-app.mjs')
+const MAX_PROFILE_MANIFEST_BYTES = 256 * 1024
+const SAFE_PACKAGE_NAME_RE = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/iu
+const SHARED_UI_KIT_NAMES = Object.freeze(['@omnimux/dsh-ui-kit', 'dsh-ui-kit'])
 
 export const DESKTOP_APPS = Object.freeze({
   dev: Object.freeze({ name: 'OmniMux Dev', bundle: '/Applications/OmniMux Dev.app' }),
@@ -115,6 +119,54 @@ function pollPids(run, bundle, done, wait) {
   return inspected
 }
 
+function readProfileDeclaredPlugins(profileDir) {
+  const pkgPath = join(profileDir, 'package.json')
+  let fd
+  try {
+    fd = openSync(pkgPath, constants.O_RDONLY | constants.O_NOFOLLOW)
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { ok: true, missing: true, names: [] }
+    return { ok: false }
+  }
+  try {
+    const info = fstatSync(fd)
+    if (!info.isFile() || info.size > MAX_PROFILE_MANIFEST_BYTES) return { ok: false }
+    const buf = Buffer.alloc(MAX_PROFILE_MANIFEST_BYTES + 1)
+    let offset = 0
+    while (offset < buf.length) {
+      const read = readSync(fd, buf, offset, buf.length - offset, null)
+      if (read === 0) break
+      offset += read
+    }
+    if (offset > MAX_PROFILE_MANIFEST_BYTES) return { ok: false }
+    let parsed
+    try {
+      parsed = JSON.parse(buf.subarray(0, offset).toString('utf8').replace(/^\uFEFF/u, ''))
+    } catch {
+      return { ok: false }
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ok: false }
+    const names = new Set()
+    const bundles = parsed?.dsh?.profile?.bundles
+    if (Array.isArray(bundles)) {
+      for (const bundle of bundles) {
+        if (typeof bundle === 'string' && SAFE_PACKAGE_NAME_RE.test(bundle)) names.add(bundle)
+      }
+    }
+    for (const depMap of [parsed.dependencies, parsed.optionalDependencies]) {
+      if (!depMap || typeof depMap !== 'object' || Array.isArray(depMap)) continue
+      for (const name of Object.keys(depMap)) {
+        if ((name === 'omnimux' || name.startsWith('omnimux-')) && SAFE_PACKAGE_NAME_RE.test(name)) {
+          names.add(name)
+        }
+      }
+    }
+    return { ok: true, missing: false, names: [...names].sort() }
+  } finally {
+    closeSync(fd)
+  }
+}
+
 /**
  * Compare running Dev `runtime-health.json` plugin fingerprints against disk.
  * Returns `{ action: 'skip' | 'reload-client' | 'restart', reason, hostChanged, clientChanged }`.
@@ -127,6 +179,8 @@ export function evaluateDevRestartNeed({
   plugins = [],
   readHealthManifest = readRuntimeHealthManifest,
   inspectPlugin = inspectMaterializedPlugin,
+  verifyHealthProcess = verifyHealthProcessLiveness,
+  readProfilePlugins = readProfileDeclaredPlugins,
   mainPid,
 } = {}) {
   const targetHome = devHome ?? defaultDevHomeDir(env)
@@ -136,12 +190,42 @@ export function evaluateDevRestartNeed({
     return { action: 'restart', reason: 'health-unconfirmed', hostChanged: [], clientChanged: [] }
   }
   const manifest = readRes.manifest
+  const startEpoch = Number.isFinite(manifest.processStartEpochSec) && manifest.processStartEpochSec > 0
+    ? manifest.processStartEpochSec
+    : null
   if (
     manifest.status !== 'ready'
+    || (manifest.hostPhase !== undefined && manifest.hostPhase !== 'ready')
+    || manifest.safeMode === true
+    || manifest.recoveryMode === true
+    || Number(manifest.bootErrorCount ?? 0) > 0
+    || startEpoch === null
     || (mainPid !== undefined && Number(manifest.pid) !== Number(mainPid))
   ) {
     return { action: 'restart', reason: 'health-unconfirmed', hostChanged: [], clientChanged: [] }
   }
+  const liveness = verifyHealthProcess(manifest)
+  if (!liveness || liveness.alive !== true) {
+    return { action: 'restart', reason: 'health-unconfirmed', hostChanged: [], clientChanged: [] }
+  }
+
+  let resolvedProfileDir
+  let resolvedPluginsDir
+  if (profilePlugins) {
+    resolvedPluginsDir = profilePlugins
+    resolvedProfileDir = dirname(profilePlugins)
+  } else {
+    const resolved = resolveActiveDevProfileDir({ devHome: targetHome, env })
+    if (!resolved.ok) {
+      return { action: 'restart', reason: 'profile-unconfirmed', hostChanged: [], clientChanged: [] }
+    }
+    if (typeof manifest.profile === 'string' && manifest.profile && manifest.profile !== resolved.profileName) {
+      return { action: 'restart', reason: 'profile-switched', hostChanged: [], clientChanged: [] }
+    }
+    resolvedProfileDir = resolved.profileDir
+    resolvedPluginsDir = join(resolvedProfileDir, 'node_modules')
+  }
+
   const manifestPlugins = new Map(
     (Array.isArray(manifest.plugins) ? manifest.plugins : [])
       .filter((entry) => entry && typeof entry.name === 'string')
@@ -150,19 +234,34 @@ export function evaluateDevRestartNeed({
   const requested = Array.isArray(plugins)
     ? plugins.map((name) => String(name || '').trim()).filter(Boolean)
     : []
-  const targets = requested.length > 0
-    ? [...new Set(requested)]
-    : [...manifestPlugins.keys()]
+  let targetSet
+  if (requested.length > 0) {
+    targetSet = new Set(requested)
+  } else {
+    targetSet = new Set(manifestPlugins.keys())
+    const diskDeclared = readProfilePlugins(resolvedProfileDir)
+    if (!diskDeclared || !diskDeclared.ok) {
+      return { action: 'restart', reason: 'profile-unconfirmed', hostChanged: [], clientChanged: [] }
+    }
+    for (const name of diskDeclared.names) {
+      targetSet.add(name)
+    }
+  }
+  const targets = [...targetSet]
   if (targets.length === 0) {
     return { action: 'restart', reason: 'no-plugin-manifest', hostChanged: [], clientChanged: [] }
   }
 
-  const profileName = typeof manifest.profile === 'string' && /^[a-z0-9._-]+$/iu.test(manifest.profile)
-    ? manifest.profile
-    : 'omnimux'
-  const resolvedPluginsDir = profilePlugins ?? join(targetHome, 'profiles', profileName, 'node_modules')
   const hostChanged = []
   const clientChanged = []
+
+  // Shared UI kit changes can affect host/client contracts outside individual plugin entry hashes.
+  for (const kitName of SHARED_UI_KIT_NAMES) {
+    const kit = inspectPlugin(kitName, resolvedPluginsDir)
+    if (kit && kit.mtimeSec !== null && kit.mtimeSec > startEpoch) {
+      hostChanged.push(kitName)
+    }
+  }
 
   for (const name of targets) {
     const loaded = manifestPlugins.get(name)
@@ -171,16 +270,32 @@ export function evaluateDevRestartNeed({
       hostChanged.push(name)
       continue
     }
-    const diskEntry = disk.entrySha256 ?? null
-    const loadedEntry = loaded.entrySha256 ?? null
-    if (diskEntry !== loadedEntry) {
+    if ((disk.version ?? null) !== (loaded.version ?? null)) {
+      hostChanged.push(name)
+      continue
+    }
+    if (!disk.entrySha256 || !loaded.entrySha256 || disk.entrySha256 !== loaded.entrySha256) {
+      hostChanged.push(name)
+      continue
+    }
+    const hostMtime = disk.hostMtimeSec !== undefined ? disk.hostMtimeSec : disk.mtimeSec
+    if (hostMtime !== null && hostMtime !== undefined && hostMtime > startEpoch) {
       hostChanged.push(name)
       continue
     }
     const diskClient = disk.clientSha256 ?? null
     const loadedClient = loaded.clientSha256 ?? null
     if (diskClient !== loadedClient) {
+      const hostProvenClean = disk.hostMtimeSec !== undefined && (disk.hostMtimeSec === null || disk.hostMtimeSec <= startEpoch)
+      if (!hostProvenClean) {
+        hostChanged.push(name)
+        continue
+      }
       clientChanged.push(name)
+      continue
+    }
+    if (disk.mtimeSec !== null && disk.mtimeSec !== undefined && disk.mtimeSec > startEpoch) {
+      hostChanged.push(name)
     }
   }
 
@@ -217,6 +332,7 @@ function defaultReloadClientSync(inheritedLeaseId) {
  *   launchWaitMs?: number,
  *   pollMs?: number,
  *   devHome?: string,
+ *   env?: NodeJS.ProcessEnv,
  *   waitLockMs?: number,
  *   waitLockPollMs?: number,
  *   inheritedLeaseId?: string,
@@ -226,6 +342,8 @@ function defaultReloadClientSync(inheritedLeaseId) {
  *   profilePlugins?: string,
  *   readHealthManifest?: Function,
  *   inspectMaterializedPlugin?: Function,
+ *   verifyHealthProcess?: Function,
+ *   readProfilePlugins?: Function,
  *   evaluateRestartNeed?: Function,
  *   reloadClient?: (opts: { inheritedLeaseId?: string, changedClientPlugins: string[] }) => { reloaded: boolean, reason?: string },
  *   noRestartFallbackOnReloadUnavailable?: boolean,
@@ -289,7 +407,9 @@ export function restartDesktopApp(target, deps = {}) {
     )
 
     const launchAndConfirm = (statusWhenRunning) => {
-      const launched = launch(app.name)
+      const launched = deps.launch
+        ? launch(app.name)
+        : launch(app.name, { env: sanitizedDesktopLaunchEnv(deps.env ?? process.env) })
       if (launched?.status !== 0) {
         return { ok: false, status: 'launch-failed', detail: `open -a "${app.name}" 返回非 0` }
       }
@@ -319,11 +439,14 @@ export function restartDesktopApp(target, deps = {}) {
       const decide = deps.evaluateRestartNeed ?? evaluateDevRestartNeed
       const need = decide({
         devHome: deps.devHome,
+        env: deps.env,
         healthFile: deps.healthFile,
         profilePlugins: deps.profilePlugins,
         plugins: deps.plugins,
         readHealthManifest: deps.readHealthManifest,
         inspectPlugin: deps.inspectMaterializedPlugin,
+        verifyHealthProcess: deps.verifyHealthProcess,
+        readProfilePlugins: deps.readProfilePlugins,
         mainPid: pid,
       })
       if (need?.action === 'skip') {

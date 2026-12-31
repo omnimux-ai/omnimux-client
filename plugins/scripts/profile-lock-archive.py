@@ -1255,6 +1255,12 @@ def main() -> int:
     if action == "probe-locks":
         raw_profiles = sys.argv[2:]
         for raw_profile in raw_profiles:
+            try:
+                raw_info = os.lstat(raw_profile)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(raw_info.st_mode) or not stat.S_ISDIR(raw_info.st_mode):
+                raise ValueError(f"profile directory is unsafe or symlink: {raw_profile}")
             resolved = os.path.realpath(raw_profile)
             lock_path = pathlib.Path(resolved) / ".materialize.lock"
             try:
@@ -1269,7 +1275,7 @@ def main() -> int:
                 if not stat.S_ISREG(opened.st_mode):
                     raise ValueError(f"materialize lock changed during probe: {lock_path}")
                 try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
                 except BlockingIOError:
                     print(json.dumps({
                         "busy": True,

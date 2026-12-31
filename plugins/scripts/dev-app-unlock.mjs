@@ -15,7 +15,7 @@
  * - 仅在用户明确授权后由脚本/命令执行。
  */
 import http from 'node:http';
-import { acquireDevRuntimeLeaseAsync } from './dev-runtime-lease.mjs';
+import { acquireDevRuntimeLeaseAsync, withDevRuntimeLeaseAsync } from './dev-runtime-lease.mjs';
 import {
   verifiedDevMainPids,
   verifiedDevAppPids,
@@ -236,7 +236,7 @@ export async function unlockDevApp(port = CDP_PORT, deps = {}) {
     // 4. 重启就绪后，对新拉起的实例再次确保清缓存与刷新页面
     console.log('== 步骤 3/3: 确保新页面环境洁净 ==');
     await clearCanvasCache(port);
-    await reloadDevApp(port);
+    await reloadDevApp(port, { inheritedLeaseId: leaseHandle.lease.leaseId, devHome: deps.devHome });
     console.log('  ✓ 页面已自动刷新完成');
 
     console.log('\n🎉 解锁完成！最新模型契约与所有音色已 100% 装载生效。');
@@ -256,9 +256,16 @@ if (process.argv[1] && process.argv[1].endsWith('dev-app-unlock.mjs')) {
       process.exit(0);
     });
   } else if (arg === '--clear-cache') {
-    clearCanvasCache().then((r) => {
-      console.log(r.detail);
-      process.exit(r.cleared ? 0 : 1);
+    withDevRuntimeLeaseAsync(
+      { operation: 'unlock', owner: 'dev-app-unlock:clear-cache', waitMs: 0 },
+      () => clearCanvasCache(),
+    ).then((res) => {
+      if (!res.ok) {
+        console.error(`✗ 共享 Dev 忙，拒绝清理缓存：${res.detail || res.reason}`);
+        process.exit(1);
+      }
+      console.log(res.value.detail);
+      process.exit(res.value.cleared ? 0 : 1);
     });
   } else if (arg === '--restart') {
     restartDevApp().then((r) => {

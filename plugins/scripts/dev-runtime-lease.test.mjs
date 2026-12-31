@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -9,9 +9,12 @@ import {
   RUNTIME_LEASE_ENV_VAR,
   acquireDevRuntimeLease,
   acquireDevRuntimeLeaseAsync,
+  devRuntimeClaimPath,
   devRuntimeLeasePath,
   inspectDevRuntimeLease,
   probeProfileMaterializeLock,
+  resolveActiveDevProfileDir,
+  verifyInheritedDevRuntimeLease,
   withDevRuntimeLeaseAsync,
 } from './dev-runtime-lease.mjs'
 
@@ -307,6 +310,10 @@ test('verify-dev-cdp exits 2 with BLOCKED when shared Dev runtime lease is busy'
   const ctx = makeScratch()
   try {
     const script = join(scriptsDir, 'verify-dev-cdp.mjs')
+    const src = readFileSync(script, 'utf8')
+    const finallyIdx = src.indexOf('leaseHandle.release();')
+    const exitIdx = src.indexOf('if (!ok) process.exit(1);')
+    assert.ok(finallyIdx > 0 && exitIdx > finallyIdx, 'FAIL exit must happen after finally releases runtime lease')
     const lease = acquireDevRuntimeLease({
       operation: 'sync',
       owner: 'busy-sync',
@@ -322,6 +329,282 @@ test('verify-dev-cdp exits 2 with BLOCKED when shared Dev runtime lease is busy'
       assert.equal(res.status, 2)
       assert.ok(res.stderr.includes('BLOCKED'), 'should report BLOCKED when runtime lease is busy')
       assert.ok(res.stderr.includes('busy-sync'), 'should identify active lease owner')
+    } finally {
+      lease.release()
+    }
+    // Unreachable port exits non-zero and must still release its own lease.
+    const failRun = spawnSync(process.execPath, [script, '--out', join(ctx.root, 'out2.json')], {
+      env: { ...process.env, HOME: ctx.root, OMNIMUX_CDP_PORT: '59998' },
+      encoding: 'utf8',
+    })
+    assert.equal(failRun.status, 2)
+    assert.equal(existsSync(devRuntimeLeasePath(ctx.devHome)), false, 'lease must be released after failure')
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('dev-runtime-lease resolves desktop-next.json active profile and fails closed on corrupt or symlink config', async () => {
+  const ctx = makeScratch()
+  try {
+    const desktopDir = join(ctx.devHome, 'profiles', 'desktop')
+    mkdirSync(desktopDir, { recursive: true })
+    writeFileSync(join(ctx.devHome, 'desktop-next.json'), JSON.stringify({ active: 'desktop' }))
+    const resolved = resolveActiveDevProfileDir({ devHome: ctx.devHome })
+    assert.equal(resolved.ok, true)
+    assert.equal(resolved.profileName, 'desktop')
+    assert.equal(resolved.profileDir, desktopDir)
+
+    const holder = spawn('python3', [
+      profileLockScript,
+      'lock',
+      desktopDir,
+      '--',
+      process.execPath,
+      '-e',
+      'setTimeout(() => process.exit(0), 600)',
+    ], { stdio: 'ignore' })
+    const deadline = Date.now() + 3000
+    let sawBusy = false
+    while (Date.now() < deadline) {
+      const probe = probeProfileMaterializeLock({ devHome: ctx.devHome })
+      if (probe.busy && probe.reason === 'materialize-lock-active') {
+        sawBusy = true
+        break
+      }
+      await new Promise((r) => setTimeout(r, 40))
+    }
+    assert.equal(sawBusy, true, 'must probe profiles/desktop/.materialize.lock when desktop-next.json selects desktop')
+    if (holder.exitCode === null && holder.signalCode === null) {
+      await new Promise((resolveExit) => holder.once('exit', resolveExit))
+    }
+
+    // Two concurrent read-only probes must both succeed (LOCK_SH, not LOCK_EX).
+    const probeRuns = await Promise.all([1, 2].map(() => new Promise((resolveDone) => {
+      const child = spawn('python3', [profileLockScript, 'probe-locks', desktopDir], { stdio: ['ignore', 'pipe', 'pipe'] })
+      let stdout = ''
+      child.stdout.on('data', (chunk) => { stdout += chunk.toString() })
+      child.once('exit', (code) => resolveDone({ code, stdout }))
+    })))
+    for (const run of probeRuns) {
+      assert.equal(run.code, 0)
+      assert.equal(JSON.parse(run.stdout.trim()).busy, false)
+    }
+
+    // Symlinked profile directory passed directly to probe-locks must fail closed.
+    const linkedProfile = join(ctx.root, 'linked-profile')
+    symlinkSync(desktopDir, linkedProfile)
+    const symlinkProbe = spawnSync('python3', [profileLockScript, 'probe-locks', linkedProfile], { encoding: 'utf8' })
+    assert.notEqual(symlinkProbe.status, 0)
+
+    // Corrupt desktop-next.json fails closed.
+    writeFileSync(join(ctx.devHome, 'desktop-next.json'), '{bad-json')
+    assert.equal(resolveActiveDevProfileDir({ devHome: ctx.devHome }).ok, false)
+    assert.equal(probeProfileMaterializeLock({ devHome: ctx.devHome }).busy, true)
+
+    // Symlinked desktop-next.json fails closed.
+    rmSync(join(ctx.devHome, 'desktop-next.json'))
+    const decoy = join(ctx.root, 'cfg.json')
+    writeFileSync(decoy, JSON.stringify({ active: 'desktop' }))
+    symlinkSync(decoy, join(ctx.devHome, 'desktop-next.json'))
+    assert.equal(resolveActiveDevProfileDir({ devHome: ctx.devHome }).ok, false)
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('dev-runtime-lease never steals a live-PID claim file even when older than 10s', () => {
+  const ctx = makeScratch()
+  try {
+    const leasePath = devRuntimeLeasePath(ctx.devHome)
+    const claimPath = devRuntimeClaimPath(ctx.devHome)
+    mkdirSync(dirname(leasePath), { recursive: true })
+    writeFileSync(leasePath, `${JSON.stringify({
+      schemaVersion: 1,
+      leaseId: 'dead-lease',
+      owner: 'dead-owner',
+      operation: 'sync',
+      pid: 9999999,
+      acquiredAt: new Date(Date.now() - 60_000).toISOString(),
+      expiresAt: new Date(Date.now() - 1000).toISOString(),
+    })}\n`)
+    writeFileSync(claimPath, `${JSON.stringify({ pid: process.pid, token: 'live-claim-token', at: Date.now() - 60_000 })}\n`)
+    const past = new Date(Date.now() - 60_000)
+    utimesSync(claimPath, past, past)
+
+    const res = acquireDevRuntimeLease({
+      operation: 'restart',
+      owner: 'contender',
+      devHome: ctx.devHome,
+      ignoreMaterializeLock: true,
+      isAlive: (pid) => pid === process.pid,
+    })
+    assert.equal(res.acquired, false)
+    assert.equal(res.reason, 'contention')
+    assert.equal(JSON.parse(readFileSync(claimPath, 'utf8')).token, 'live-claim-token')
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('--verify-inherited and sync-to-app.sh enforce canonical Dev home and verified inherited lease ID', () => {
+  const ctx = makeScratch()
+  try {
+    const lease = acquireDevRuntimeLease({
+      operation: 'sync',
+      owner: 'holder',
+      devHome: ctx.devHome,
+      ignoreMaterializeLock: true,
+    })
+    assert.equal(lease.acquired, true)
+    try {
+      assert.equal(verifyInheritedDevRuntimeLease({ leaseId: lease.lease.leaseId, devHome: ctx.devHome }).valid, true)
+      assert.equal(verifyInheritedDevRuntimeLease({ leaseId: 'forged-id', devHome: ctx.devHome }).valid, false)
+
+      const okCli = spawnSync(process.execPath, [leaseScript, '--verify-inherited', lease.lease.leaseId, '--home', ctx.devHome], { encoding: 'utf8' })
+      assert.equal(okCli.status, 0)
+      const badCli = spawnSync(process.execPath, [leaseScript, '--verify-inherited', 'forged-id', '--home', ctx.devHome], { encoding: 'utf8' })
+      assert.equal(badCli.status, 3)
+
+      const expiredPath = devRuntimeLeasePath(ctx.devHome)
+      const origContent = readFileSync(expiredPath, 'utf8')
+      const expired = JSON.parse(origContent)
+      expired.expiresAt = new Date(Date.now() - 1000).toISOString()
+      writeFileSync(expiredPath, JSON.stringify(expired))
+      assert.equal(verifyInheritedDevRuntimeLease({ leaseId: lease.lease.leaseId, devHome: ctx.devHome }).valid, false)
+      writeFileSync(expiredPath, origContent)
+
+      const syncScript = join(scriptsDir, 'sync-to-app.sh')
+      const blocked = spawnSync('bash', [syncScript, '--isolated', '--no-wait', `--target=${ctx.devHome}/`], {
+        env: { ...process.env, HOME: ctx.root, [RUNTIME_LEASE_ENV_VAR]: 'forged-id' },
+        encoding: 'utf8',
+      })
+      assert.equal(blocked.status, 3, blocked.stderr)
+      assert.match(blocked.stderr, /无法获取共享 Dev 运行时租约/)
+    } finally {
+      lease.release()
+    }
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('dev-runtime-lease --exec forwards SIGTERM and holds lease until child exits', async () => {
+  const ctx = makeScratch()
+  try {
+    const marker = join(ctx.root, 'child-events')
+    const childCode = [
+      "import { appendFileSync, existsSync } from 'node:fs';",
+      "const [marker, leasePath] = process.argv.slice(1);",
+      "appendFileSync(marker, 'ready\\n');",
+      "process.on('SIGTERM', () => {",
+      "  setTimeout(() => {",
+      "    appendFileSync(marker, `leaseAlive=${existsSync(leasePath)}\\n`);",
+      '    process.exit(0);',
+      '  }, 150);',
+      '});',
+      'setTimeout(() => process.exit(9), 5000);',
+    ].join('\n')
+    const leasePath = devRuntimeLeasePath(ctx.devHome)
+    const proc = spawn(process.execPath, [
+      leaseScript,
+      '--exec',
+      '--operation', 'sync',
+      '--owner', 'sig-test',
+      '--home', ctx.devHome,
+      '--',
+      process.execPath,
+      '--input-type=module',
+      '-e',
+      childCode,
+      marker,
+      leasePath,
+    ], { stdio: 'pipe' })
+
+    const deadline = Date.now() + 3000
+    while (Date.now() < deadline && (!existsSync(marker) || !readFileSync(marker, 'utf8').includes('ready'))) {
+      await new Promise((r) => setTimeout(r, 30))
+    }
+    assert.ok(readFileSync(marker, 'utf8').includes('ready'), 'child should become ready')
+    proc.kill('SIGTERM')
+    const exitCode = await new Promise((resolveExit) => proc.once('exit', (code) => resolveExit(code)))
+    assert.equal(exitCode, 0)
+    assert.ok(readFileSync(marker, 'utf8').includes('leaseAlive=true'), 'lease must remain held until child exits')
+    assert.equal(existsSync(leasePath), false, 'lease must be released after child exits')
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('app/scripts/omnimux.mjs restart dev strips DSH_* and ELECTRON_RUN_AS_NODE before open', () => {
+  const ctx = makeScratch()
+  try {
+    const fakeBin = join(ctx.root, 'bin')
+    const envDump = join(ctx.root, 'open-env.txt')
+    const marker = join(ctx.root, 'running')
+    mkdirSync(fakeBin, { recursive: true })
+    writeFileSync(join(fakeBin, 'open'), '#!/bin/sh\nenv > "$OMNIMUX_ENV_DUMP"\n: > "$OMNIMUX_DEV_RUNNING"\n', { mode: 0o700 })
+    writeFileSync(join(fakeBin, 'pgrep'), '#!/bin/sh\nif [ -f "$OMNIMUX_DEV_RUNNING" ]; then echo 4242; exit 0; fi\nexit 1\n', { mode: 0o700 })
+    writeFileSync(join(fakeBin, 'ps'), '#!/bin/sh\nif [ "$2" = "4242" ]; then echo "/Applications/OmniMux Dev.app/Contents/MacOS/OmniMux"; exit 0; fi\nexit 1\n', { mode: 0o700 })
+
+    const appCli = join(scriptsDir, '..', '..', 'app', 'scripts', 'omnimux.mjs')
+    const res = spawnSync(process.execPath, [appCli, 'restart', 'dev'], {
+      env: {
+        ...process.env,
+        HOME: ctx.root,
+        PATH: `${fakeBin}:${dirname(process.execPath)}:/usr/bin:/bin`,
+        OMNIMUX_ENV_DUMP: envDump,
+        OMNIMUX_DEV_RUNNING: marker,
+        DSH_HOME: '/should/be/stripped',
+        DSH_PROFILE: 'prod',
+        DSH_PROFILE_DIR: '/should/be/stripped',
+        DSH_SESSION_ID: 'sess-123',
+        DSH_SHELL: '1',
+        DSH_WEB_URL: 'http://127.0.0.1:9999',
+        DSH_DESKTOP_NEXT_HOME: '/should/be/stripped',
+        ELECTRON_RUN_AS_NODE: '1',
+      },
+      encoding: 'utf8',
+    })
+    assert.equal(res.status, 0, res.stderr)
+    const dumped = readFileSync(envDump, 'utf8')
+    for (const key of ['DSH_HOME', 'DSH_PROFILE', 'DSH_PROFILE_DIR', 'DSH_SESSION_ID', 'DSH_SHELL', 'DSH_WEB_URL', 'DSH_DESKTOP_NEXT_HOME', 'ELECTRON_RUN_AS_NODE']) {
+      assert.equal(dumped.includes(`${key}=`), false, `${key} must be stripped before open`)
+    }
+  } finally {
+    ctx.cleanup()
+  }
+})
+
+test('dev-smoke.mjs cdp mode honors matching inherited runtime lease while blocking unrelated lease', () => {
+  const ctx = makeScratch()
+  try {
+    const smokeScript = join(scriptsDir, 'dev-smoke.mjs')
+    const lease = acquireDevRuntimeLease({
+      operation: 'sync',
+      owner: 'parent-holder',
+      devHome: ctx.devHome,
+      ignoreMaterializeLock: true,
+    })
+    assert.equal(lease.acquired, true)
+    try {
+      const blocked = spawnSync(process.execPath, [smokeScript, '--cdp', '--evidence-root', ctx.root], {
+        env: { ...process.env, HOME: ctx.root, OMNIMUX_CDP_PORT: '59998' },
+        encoding: 'utf8',
+      })
+      assert.equal(blocked.status, 2)
+      const blockedReport = JSON.parse(readFileSync(join(ctx.root, '.workbuddy', 'evidence', 'dev-smoke', 'dev-smoke-report.json'), 'utf8'))
+      assert.equal(blockedReport.status, 'blocked')
+      assert.equal(blockedReport.assertions.at(0).name, 'runtime-lease')
+
+      const allowed = spawnSync(process.execPath, [smokeScript, '--cdp', '--evidence-root', ctx.root], {
+        env: { ...process.env, HOME: ctx.root, OMNIMUX_CDP_PORT: '59998', [RUNTIME_LEASE_ENV_VAR]: lease.lease.leaseId },
+        encoding: 'utf8',
+      })
+      assert.equal(allowed.status, 2)
+      const allowedReport = JSON.parse(readFileSync(join(ctx.root, '.workbuddy', 'evidence', 'dev-smoke', 'dev-smoke-report.json'), 'utf8'))
+      assert.equal(allowedReport.status, 'blocked')
+      assert.equal(allowedReport.assertions.at(0).name, 'cdp-targets')
     } finally {
       lease.release()
     }

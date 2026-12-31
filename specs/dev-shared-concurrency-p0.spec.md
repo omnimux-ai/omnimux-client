@@ -46,3 +46,29 @@
   - 原断言：严格比对 `pkill -f`、`sleep 1`、`open -a /Applications/OmniMux Dev.app` 的旧命令行轨迹。
   - 必须改的理由：`app/scripts/omnimux.mjs` 的 `restart dev` 已统一委托 `restartDesktopApp('dev', ...)`，不再执行裸 `pkill -f`，改为基于 `pgrep`/`ps`/`osascript`/`open` 的优雅重启与启动确认。
   - 新期望证据：改用带状态标记文件的 `open`/`osascript`/`pgrep`/`ps` 假命令并保留 `pkill` 陷阱，验证未运行时通过 `open -a OmniMux Dev` 拉起、运行中 `--wait` 等待锁释放后经 `osascript` 退出再 `open` 拉起、全程不调用 `pkill`，且软链锁仍零等待失败。
+
+## 回归验证
+
+### 多文件宿主改动与健康校验
+
+- 输入范围：`runtime-health.json` 状态与 `processStartEpochSec`、插件 `version`、`entrySha256`、`clientSha256`、`hostMtimeSec`、`mtimeSec`、新增未列入清单的插件以及存活校验结果（覆盖正常一致、仅前端产物变化、入口哈希不变但宿主 mtime 晚于进程启动、版本不一致、入口哈希缺失、新增磁盘插件与 PID 复用）。
+- 性质：仅在进程存活匹配且宿主侧指纹未变时允许跳过重启或降级为页面刷新；其余任意宿主侧变更或状态不确定均 fail-closed 触发重启。
+- 属性用例：`plugins/scripts/app-restart.test.mjs`
+- 撤回后失败：在内存将 `plugins/scripts/app-restart.mjs` 暂退回 `HEAD~1` 实现并运行 `node --test plugins/scripts/app-restart.test.mjs`，`evaluateDevRestartNeed skips when up-to-date, reloads on client-only drift, and restarts on host drift` 退出码为 1 并报 `AssertionError [ERR_ASSERTION]`。
+- 恢复后通过：写回修复后同一命令 18/18 全部通过，退出码为 0。
+
+### 存活进程认领锁不得被时间阈值抢占
+
+- 输入范围：`runtime-lease.claim` 记录的持有 PID 仍存活且文件 mtime 被拨回 60s 以前（超过原 10s 阈值），伴随死 PID 陈旧租约。
+- 性质：持有进程存活时不得抢占认领锁，竞争方必须返回 `contention` 并保留原 `token`。
+- 属性用例：`plugins/scripts/dev-runtime-lease.test.mjs`
+- 撤回后失败：在内存仅禁用 `plugins/scripts/dev-runtime-lease.mjs` 的 `isAlive(existing.claim.pid)` 拦截并运行 `dev-runtime-lease never steals a live-PID claim file even when older than 10s`，退出码为 1，`AssertionError [ERR_ASSERTION]` 显示 `actual: true, expected: false`。
+- 恢复后通过：写回修复后同一用例 1/1 通过，完整文件 12/12 通过，退出码为 0。
+
+### 同步队列锁不得抢占存活进程
+
+- 输入范围：`sync-queue.lock` 记录的持有 PID 仍存活且文件 mtime 被拨回 60s 以前，使用推进的时钟触发获取超时边界。
+- 性质：队列锁持有进程存活时不得被窃取删锁，竞争方应在等待超时后抛错且保留原锁 `token`。
+- 属性用例：`plugins/scripts/dev-sync-queue.test.mjs`
+- 撤回后失败：在内存仅禁用 `plugins/scripts/dev-sync-queue.mjs` 的 `!isAlive(existing.lock.pid)` 守卫并运行 `dev-sync-queue never steals a live-PID sync-queue.lock even when older than 10s`，退出码为 1，`AssertionError [ERR_ASSERTION]: Missing expected rejection`（预期匹配 `/获取同步队列锁超时/`）。
+- 恢复后通过：写回修复后同一用例 1/1 通过，完整文件 6/6 通过，退出码为 0。
