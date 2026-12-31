@@ -14,6 +14,7 @@ import {
   type VideoSceneSplitSegment,
 } from '../../../shared/videoTools/videoSceneSplitContract.ts';
 import {
+  isDerivedTargetStillActive,
   isDerivedTaskActive,
   registerDerivedTask,
   releaseDerivedTask,
@@ -41,6 +42,7 @@ export interface UseVideoSceneSplitActionInput {
   aspectWidth?: number;
   aspectHeight?: number;
   getWorkspaceId: () => string | null;
+  getLiveWorkspaceId?: () => string | null;
   isTargetActive: (workspaceId: string, nodeId: string) => boolean;
   applyCanvasInputMutation: ReturnType<typeof useCanvasStore.getState>['applyCanvasInputMutation'];
   onSelectTarget: (targetNodeId: string) => void;
@@ -77,6 +79,7 @@ export function useVideoSceneSplitAction(input: UseVideoSceneSplitActionInput) {
     aspectWidth,
     aspectHeight,
     getWorkspaceId,
+    getLiveWorkspaceId,
     isTargetActive,
     applyCanvasInputMutation,
     onSelectTarget,
@@ -213,7 +216,7 @@ export function useVideoSceneSplitAction(input: UseVideoSceneSplitActionInput) {
     const edgesWithoutDraft = store.edges.filter((e) => e.source !== nodeId && e.target !== nodeId);
 
     const provision = planVideoSceneSplitProvisioning({
-      videoNodeId: resolvedSourceId || nodeId,
+      videoNodeId: sourceNode ? resolvedSourceId : '',
       videoPosition: sourceNode?.position ?? draftNode.position ?? { x: 0, y: 0 },
       videoNodeWidth: readPositiveNumber(sourceData?.nodeWidth) ?? nodeWidth,
       parentGroupId: sourceNode?.parentId ?? draftNode.parentId,
@@ -270,6 +273,13 @@ export function useVideoSceneSplitAction(input: UseVideoSceneSplitActionInput) {
         keepAudio,
       });
 
+      const isClipStillActive = (clipId: string) => isDerivedTargetStillActive({
+        workspaceId,
+        targetNodeId: clipId,
+        currentWorkspaceId: (getLiveWorkspaceId ?? getWorkspaceId)() ?? null,
+        currentNodes: useCanvasStore.getState().nodes as Array<{ id: string; data?: Record<string, unknown> }>,
+      });
+
       if (!res.ok || !res.body?.data?.segments) {
         const errKey = resolveSceneSplitErrorKey(res.body?.error);
         const message = errKey ? t(errKey) : t('videoSceneSplit.toast.failed');
@@ -277,7 +287,7 @@ export function useVideoSceneSplitAction(input: UseVideoSceneSplitActionInput) {
           targetNodeIds: targetIds,
           error: message,
           fallbackError: t('videoSceneSplit.toast.failed'),
-          isNodeStillActive: (id) => isTargetActive(workspaceId, id),
+          isNodeStillActive: isClipStillActive,
         });
         if (patches.length) {
           applyCanvasInputMutation({ nodePatches: patches as any });
@@ -290,7 +300,7 @@ export function useVideoSceneSplitAction(input: UseVideoSceneSplitActionInput) {
         targetNodeIds: targetIds,
         clips: res.body.data.segments,
         fallbackError: t('videoSceneSplit.toast.failed'),
-        isNodeStillActive: (id) => isTargetActive(workspaceId, id),
+        isNodeStillActive: isClipStillActive,
       });
       if (patches.length) {
         applyCanvasInputMutation({ nodePatches: patches as any });
@@ -301,11 +311,17 @@ export function useVideoSceneSplitAction(input: UseVideoSceneSplitActionInput) {
       return true;
     } catch {
       const message = t('videoSceneSplit.toast.failed');
+      const isClipStillActive = (clipId: string) => isDerivedTargetStillActive({
+        workspaceId,
+        targetNodeId: clipId,
+        currentWorkspaceId: (getLiveWorkspaceId ?? getWorkspaceId)() ?? null,
+        currentNodes: useCanvasStore.getState().nodes as Array<{ id: string; data?: Record<string, unknown> }>,
+      });
       const patches = planVideoSceneSplitBatchSettlement({
         targetNodeIds: targetIds,
         error: message,
         fallbackError: message,
-        isNodeStillActive: (id) => isTargetActive(workspaceId, id),
+        isNodeStillActive: isClipStillActive,
       });
       if (patches.length) {
         applyCanvasInputMutation({ nodePatches: patches as any });
@@ -319,8 +335,8 @@ export function useVideoSceneSplitAction(input: UseVideoSceneSplitActionInput) {
     applyCanvasInputMutation,
     aspectHeight,
     aspectWidth,
+    getLiveWorkspaceId,
     getWorkspaceId,
-    isTargetActive,
     nodeId,
     nodeWidth,
     onSelectTarget,

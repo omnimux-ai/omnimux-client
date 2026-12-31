@@ -90,6 +90,7 @@ export const VideoSceneSplitConfigPanel: React.FC<VideoSceneSplitConfigPanelProp
   const abortRef = useRef<AbortController | null>(null);
   const mountedWsRef = useRef<string | null>(workspaceId);
   const didInitialDetectRef = useRef(false);
+  const [wsMismatch, setWsMismatch] = useState(false);
 
   const effectiveVideoPath = useMemo(
     () => pickLocalVideoPath({ realPath: rawVideoPath }),
@@ -98,6 +99,12 @@ export const VideoSceneSplitConfigPanel: React.FC<VideoSceneSplitConfigPanelProp
 
   const runDetect = useCallback(async (nextSensitivity: VideoSceneSplitSensitivity, nextMinShot: number) => {
     abortRef.current?.abort();
+    if (mountedWsRef.current && workspaceId !== mountedWsRef.current) {
+      setDetectError(t('videoSceneSplit.errCode.workspaceNotFound'));
+      setShotState({ shots: [], selected: new Set() });
+      setDetecting(false);
+      return;
+    }
     if (!workspaceId || !effectiveVideoPath) {
       setDetectError(t(!workspaceId ? 'videoSceneSplit.noWorkspace' : 'videoSceneSplit.noVideo'));
       setShotState({ shots: [], selected: new Set() });
@@ -128,10 +135,13 @@ export const VideoSceneSplitConfigPanel: React.FC<VideoSceneSplitConfigPanelProp
       setShotState({ shots: nextShots, selected: new Set(nextShots.map((s) => s.index)) });
       setDetectedDuration(nextDur);
       setDetectedDims({ width: nextW, height: nextH });
-      onUpdateNodeData({
+      const metaPatch: Partial<MaterialNodeData> = {
         ...(nextDur ? { sourceVideoDuration: nextDur } : {}),
         ...(nextW && nextH ? { sourceVideoDimensions: { width: nextW, height: nextH } } : {}),
-      });
+      };
+      if (Object.keys(metaPatch).length > 0) {
+        onUpdateNodeData(metaPatch);
+      }
     } catch {
       if (controller.signal.aborted) return;
       setDetectError(t('videoSceneSplit.detectFailed'));
@@ -159,9 +169,9 @@ export const VideoSceneSplitConfigPanel: React.FC<VideoSceneSplitConfigPanelProp
     if (mountedWsRef.current && workspaceId !== mountedWsRef.current) {
       abortRef.current?.abort();
       abortRef.current = null;
-      mountedWsRef.current = workspaceId;
+      setWsMismatch(true);
       setShotState({ shots: [], selected: new Set() });
-      setDetectError(t('videoSceneSplit.noWorkspace'));
+      setDetectError(t('videoSceneSplit.errCode.workspaceNotFound'));
       setDetecting(false);
     }
   }, [minShotSeconds, runDetect, sensitivity, t, workspaceId]);
@@ -237,7 +247,7 @@ export const VideoSceneSplitConfigPanel: React.FC<VideoSceneSplitConfigPanelProp
   }, [keepAudio, onUpdateNodeData]);
 
   const handleConfirm = useCallback(() => {
-    if (busy || detecting || Boolean(detectError)) return;
+    if (busy || detecting || wsMismatch || Boolean(detectError)) return;
     if (mountedWsRef.current && mountedWsRef.current !== workspaceId) return;
     const check = validateSceneSplitSelection(selectedSegments, detectedDuration);
     if (!check.ok) return;
@@ -268,6 +278,7 @@ export const VideoSceneSplitConfigPanel: React.FC<VideoSceneSplitConfigPanelProp
     detectedDims.width,
     detectedDuration,
     detecting,
+    wsMismatch,
     keepAudio,
     minShotSeconds,
     nodeId,
@@ -313,7 +324,7 @@ export const VideoSceneSplitConfigPanel: React.FC<VideoSceneSplitConfigPanelProp
         <button
           type="button"
           className="wf-vsplit-panel__ghost-btn"
-          disabled={busy || detecting}
+          disabled={busy || detecting || wsMismatch}
           onClick={() => void runDetect(sensitivity, minShotSeconds)}
         >
           <RefreshCw size={12} aria-hidden="true" />
@@ -460,7 +471,7 @@ export const VideoSceneSplitConfigPanel: React.FC<VideoSceneSplitConfigPanelProp
           className="wf-video-tools-btn wf-video-tools-btn--primary wf-vsplit-panel__submit"
           aria-label={t('videoSceneSplit.confirm').replace('{count}', String(selectedSegments.length))}
           title={t('videoSceneSplit.confirm').replace('{count}', String(selectedSegments.length))}
-          disabled={busy || detecting || Boolean(detectError) || !validation.ok}
+          disabled={busy || detecting || wsMismatch || Boolean(detectError) || !validation.ok}
           onClick={handleConfirm}
         >
           <ArrowUp size={15} aria-hidden="true" />

@@ -303,7 +303,9 @@ export function planVideoSceneSplitProvisioning(
         params: {},
       },
     });
-    addEdges.push(buildLineageEdge(input.videoNodeId, newNodeId));
+    if (input.currentNodes.some((n) => n.id === input.videoNodeId)) {
+      addEdges.push(buildLineageEdge(input.videoNodeId, newNodeId));
+    }
     targetNodeIds.push(newNodeId);
   }
 

@@ -130,3 +130,20 @@ test('planVideoSceneSplitDraft creates an empty idle draft node with VIDEO_SCENE
   assert.equal(plan.nodePatches.length, 1);
   assert.equal(plan.nodePatches[0].nodeId, 'grp_1');
 });
+
+test('planVideoSceneSplitProvisioning omits dangling lineage edges when source node is missing in create mode', () => {
+  const plan = planVideoSceneSplitProvisioning({
+    videoNodeId: 'deleted_src',
+    videoPosition: { x: 0, y: 0 },
+    videoNodeWidth: 320,
+    sourceVideoPath: '/tmp/clip.mp4',
+    segments: [{ index: 1, startSeconds: 0, endSeconds: 2 }],
+    keepAudio: true,
+    currentNodes: [],
+    currentEdges: [],
+    createNodeId: (i) => `orphan_split_${i + 1}`,
+  });
+  assert.equal(plan.mode, 'create');
+  assert.equal(plan.addNodes.length, 1);
+  assert.equal(plan.addEdges.length, 0);
+});

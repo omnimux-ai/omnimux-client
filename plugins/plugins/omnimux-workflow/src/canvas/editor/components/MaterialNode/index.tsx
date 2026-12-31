@@ -199,7 +199,6 @@ import { useImageSlideshowAction } from '../../hooks/useImageSlideshowAction';
 import { IMAGE_SLIDESHOW_ORIGIN } from '../../utils/planImageSlideshowDownstream.ts';
 import type { ImageSlideshowDraft } from '../../../../shared/videoTools/imageSlideshowContract.ts';
 import { useVideoSceneSplitAction } from '../../hooks/useVideoSceneSplitAction';
-import { pickLocalVideoPath } from '../../../../shared/videoTools/videoSceneSplitContract.ts';
 import { VIDEO_SCENE_SPLIT_DRAFT_ORIGIN, VIDEO_SCENE_SPLIT_ORIGIN, type SceneSplitSavedSegment } from '../../utils/planVideoSceneSplitDownstream.ts';
 import { useVideoDubbingAction } from '../../hooks/useVideoDubbingAction';
 import { VIDEO_DUBBING_ORIGIN, type DubbingSavedParams } from '../../utils/planVideoDubbingDownstream.ts';
@@ -2045,6 +2044,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
     aspectWidth: nodeData.dimensions?.width,
     aspectHeight: nodeData.dimensions?.height,
     getWorkspaceId: () => resolvedWorkspaceIdRef.current ?? null,
+    getLiveWorkspaceId,
     isTargetActive,
     applyCanvasInputMutation,
     onSelectTarget: (targetNodeId) => selectTargetNode(targetNodeId, setNodes),
