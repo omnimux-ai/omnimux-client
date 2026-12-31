@@ -35,21 +35,46 @@ export function createPortalSafe(children, container) {
 // R9 补 loading 语义：生产 isDisabled = Boolean(disabled) || loading 并置
 // aria-busy——InspirationPreviewModal 等确实传 loading={analyzing}，
 // shim 完全吞掉会让「loading 时按钮不可点 / busy 态」在装置里不可断言。
-export const Button = React.forwardRef(function Button({ children, leadingIcon, disabled, loading, ...rest }, ref) { return h(
-  'button',
-  {
-    type: 'button',
-    ref,
-    disabled: Boolean(disabled) || Boolean(loading),
-    'aria-busy': Boolean(loading) || undefined,
-    'aria-disabled': (Boolean(disabled) || Boolean(loading)) || undefined,
-    ...rest,
-  },
-  leadingIcon != null && !loading ? h('span', { className: 'slot', 'aria-hidden': 'true' }, leadingIcon) : null,
-  children != null && children !== ''
-    ? h('span', { className: `label${loading ? ' label-loading' : ''}` }, children)
-    : null,
-) })
+const hasMultipleElements = (children) => {
+  const count = (node) => {
+    if (node == null || typeof node !== 'object') return 0
+    if (React.isValidElement(node)) {
+      return node.type === React.Fragment ? count(node.props?.children) : 1
+    }
+    if (Symbol.iterator in node) {
+      let total = 0
+      for (const item of node) {
+        total += count(item)
+        if (total >= 2) return total
+      }
+      return total
+    }
+    return 0
+  }
+  return count(children) >= 2
+}
+
+export const Button = React.forwardRef(function Button({ children, leadingIcon, disabled, loading, staticScale: _staticScale, shape: _shape, ...rest }, ref) {
+  const multiElement = hasMultipleElements(children)
+  return h(
+    'button',
+    {
+      type: 'button',
+      ref,
+      disabled: Boolean(disabled) || Boolean(loading),
+      'aria-busy': Boolean(loading) || undefined,
+      'aria-disabled': (Boolean(disabled) || Boolean(loading)) || undefined,
+      ...rest,
+    },
+    leadingIcon != null && !loading ? h('span', { className: 'slot', 'aria-hidden': 'true' }, leadingIcon) : null,
+    children != null && children !== ''
+      ? h('span', {
+        className: `label${multiElement ? ' labelContents' : ''}${loading ? ' label-loading' : ''}`,
+        style: multiElement ? { display: 'contents' } : undefined,
+      }, children)
+      : null,
+  )
+})
 
 export const Divider = () => h('hr', null)
 
