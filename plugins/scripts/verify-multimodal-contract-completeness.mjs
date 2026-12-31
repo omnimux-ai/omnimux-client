@@ -61,14 +61,20 @@ export function verifyMultimodalContracts({
   // Select from the gateway declaration before projection so a missing row cannot reduce its own coverage.
   for (const [id, model] of usableSnapshotModels(snapshot)) {
     if (model.contract?.schemaVersion !== GATEWAY_CONTRACT_SCHEMA_VERSION) continue;
-    const operations = array(model.contract.operations).filter((op) =>
-      op?.executable === true && op.output?.type === 'text' && imageInputs(op).length > 0);
+    const textOperations = array(model.contract.operations).filter((op) =>
+      op?.executable === true && op.output?.type === 'text');
+    const operations = textOperations.filter((op) => imageInputs(op).length > 0);
+    const liveText = model.contract.family === 'llm' && model.contract.execution_status === 'live';
+    if ((liveText || textOperations.length > 0) && array(model.contract.input_modalities).includes('image')
+        && operations.length === 0) {
+      errors.push(`[GATEWAY_IMAGE_INPUT_MISSING] ${id} 声明支持图片，但没有可接收图片的可执行文本操作`);
+    }
     if (operations.length > 0) candidates.push({ id, operations });
   }
   if (candidates.length === 0) {
     return {
       ok: false,
-      errors: ['[NO_MULTIMODAL_MODELS] 网关快照中没有声明图片输入的可执行文本模型'],
+      errors: [...errors, '[NO_MULTIMODAL_MODELS] 网关快照中没有声明图片输入的可执行文本模型'],
       checkedModelIds,
       unsupportedModelIds,
     };

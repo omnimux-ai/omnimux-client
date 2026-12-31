@@ -207,3 +207,17 @@ test('verifyMultimodalContracts: 目录换代发现新模型并排除下架和�
   assert.equal(result.checkedModelIds.includes(source.id), false);
   assert.equal(result.checkedModelIds.includes(textOnlyId), false);
 });
+
+test('verifyMultimodalContracts: 模型仍声明支持图片时，操作丢失图片输入不能缩小检查范围', () => {
+  const snapshot = bundledSnapshot();
+  const { id } = fixtureModel(snapshot);
+  const model = snapshot.models.find((row) => row.id === id);
+  assert.ok(model.contract.input_modalities.includes('image'));
+  for (const operation of model.contract.operations) {
+    operation.inputs = operation.inputs.filter((input) => input.type !== 'image');
+  }
+
+  const result = verifyMultimodalContracts({ snapshot });
+  assert.equal(result.ok, false, '总表与可执行操作不一致时必须失败');
+  assert.ok(result.errors.some((message) => message.includes('[GATEWAY_IMAGE_INPUT_MISSING]') && message.includes(id)));
+});
