@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
@@ -491,5 +491,160 @@ describe('omnimux-products product-media provider and managed media resolver', (
       (err) => err.code === 'access-denied',
     )
     assert.ok(library)
+  })
+
+  it('returns not-managed for outside paths and fails closed for inside paths, virtual refs, and symlink loops when mediaDir is unconfigured, non-directory, or unreadable', async () => {
+    const { home, paths, library } = makeWorkspace()
+    const validPng = join(paths.mediaDir, 'virtual-ref-check.png')
+    writeFileSync(validPng, Buffer.concat([PNG_MAGIC, Buffer.from('virtual-ref-bytes')]))
+    const product = library.add({
+      name: '不可用根目录回归商品',
+      selling_points: '验证根目录异常判定',
+      media: [{ real_path: validPng, original_name: 'virtual-ref-check.png' }],
+    })
+    const mediaId = product.media[0].id
+    const outsideFile = join(home, 'external-outside.mp4')
+    writeFileSync(outsideFile, MP4_MAGIC)
+
+    // Root path itself must fail closed with path-denied (not not-managed).
+    const normalSelf = verifyContainedProductMediaFile(paths.mediaDir, paths.mediaDir)
+    assert.equal(normalSelf.ok, false)
+    assert.equal(normalSelf.reason, 'path-denied')
+    assert.equal(normalSelf.message, 'product media path must point to a file')
+    const missingRoot = join(home, 'missing-media-root')
+    const missingSelf = verifyContainedProductMediaFile(missingRoot, missingRoot)
+    assert.equal(missingSelf.ok, false)
+    assert.equal(missingSelf.reason, 'path-denied')
+    assert.equal(missingSelf.message, 'product media path must point to a file')
+    const symSelfRoot = join(home, 'sym-self-root')
+    symlinkSync(paths.mediaDir, symSelfRoot)
+    const symSelf = verifyContainedProductMediaFile(symSelfRoot, symSelfRoot)
+    assert.equal(symSelf.ok, false)
+    assert.equal(symSelf.reason, 'path-denied')
+    assert.equal(symSelf.message, 'symlinked product media root is not allowed')
+
+    // Unconfigured mediaDir: outside raw path returns not-managed; explicit @product ref fails closed.
+    const unconfiguredCheck = verifyContainedProductMediaFile(outsideFile, '')
+    assert.equal(unconfiguredCheck.ok, false)
+    assert.equal(unconfiguredCheck.reason, 'not-managed')
+    assert.equal(unconfiguredCheck.message.includes(home), false)
+
+    const unconfiguredRaw = resolveProductManagedMedia({ library, paths: {} }, outsideFile)
+    assert.equal(unconfiguredRaw.ok, false)
+    assert.equal(unconfiguredRaw.reason, 'not-managed')
+    assert.equal(unconfiguredRaw.message.includes(home), false)
+
+    const unconfiguredRef = resolveProductManagedMedia({ library, paths: {} }, `@product/${product.id}`)
+    assert.equal(unconfiguredRef.ok, false)
+    assert.equal(unconfiguredRef.reason, 'path-denied')
+
+    // Non-directory ancestor (ENOTDIR): outside path returns not-managed; inside/self path and provider stat/open fail closed.
+    const fileAncestor = join(home, 'file-parent')
+    writeFileSync(fileAncestor, 'not-a-directory')
+    const notDirRoot = join(fileAncestor, 'media')
+
+    const notDirOutside = verifyContainedProductMediaFile(outsideFile, notDirRoot)
+    assert.equal(notDirOutside.ok, false)
+    assert.equal(notDirOutside.reason, 'not-managed')
+    assert.equal(notDirOutside.message.includes(home), false)
+
+    const notDirResolved = resolveProductManagedMedia({ library, paths: { mediaDir: notDirRoot } }, outsideFile)
+    assert.equal(notDirResolved.ok, false)
+    assert.equal(notDirResolved.reason, 'not-managed')
+    assert.equal(notDirResolved.message.includes(home), false)
+
+    const notDirInside = verifyContainedProductMediaFile(join(notDirRoot, 'item.mp4'), notDirRoot)
+    assert.equal(notDirInside.ok, false)
+    assert.equal(notDirInside.reason, 'path-denied')
+    assert.equal(notDirInside.message, 'product media directory unavailable')
+    assert.equal(notDirInside.message.includes(home), false)
+
+    const notDirSelf = verifyContainedProductMediaFile(notDirRoot, notDirRoot)
+    assert.equal(notDirSelf.ok, false)
+    assert.equal(notDirSelf.reason, 'path-denied')
+    assert.equal(notDirSelf.message, 'product media directory unavailable')
+
+    const notDirProvider = createProductMediaProvider({ library, paths: { mediaDir: notDirRoot } })
+    const handle = { v: 1, scope: 'product-media', productId: product.id, mediaId }
+    assert.equal((await notDirProvider.stat(handle)).status, 'access_denied')
+    await assert.rejects(() => notDirProvider.open(handle), (err) => err.code === 'access-denied')
+
+    // Regular file as root itself: outside path returns not-managed; inside/self path fails closed.
+    const fileRoot = join(home, 'media-as-file')
+    writeFileSync(fileRoot, 'file-not-dir')
+
+    const fileRootOutside = verifyContainedProductMediaFile(outsideFile, fileRoot)
+    assert.equal(fileRootOutside.ok, false)
+    assert.equal(fileRootOutside.reason, 'not-managed')
+    assert.equal(fileRootOutside.message.includes(home), false)
+
+    const fileRootInside = verifyContainedProductMediaFile(join(fileRoot, 'item.mp4'), fileRoot)
+    assert.equal(fileRootInside.ok, false)
+    assert.equal(fileRootInside.reason, 'path-denied')
+    assert.equal(fileRootInside.message, 'product media directory unavailable')
+    assert.equal(fileRootInside.message.includes(home), false)
+
+    const fileRootSelf = verifyContainedProductMediaFile(fileRoot, fileRoot)
+    assert.equal(fileRootSelf.ok, false)
+    assert.equal(fileRootSelf.reason, 'path-denied')
+    assert.equal(fileRootSelf.message, 'product media directory unavailable')
+
+    // Permission-denied parent (EACCES): outside path returns not-managed; inside/self path and stat/open fail closed.
+    const lockedParent = join(home, 'locked-parent')
+    const lockedRoot = join(lockedParent, 'media')
+    mkdirSync(lockedRoot, { recursive: true })
+    const isPosixNonRoot = process.platform !== 'win32' && process.getuid?.() !== 0
+    if (isPosixNonRoot) {
+      chmodSync(lockedParent, 0o000)
+      try {
+        const lockedOutside = verifyContainedProductMediaFile(outsideFile, lockedRoot)
+        assert.equal(lockedOutside.ok, false)
+        assert.equal(lockedOutside.reason, 'not-managed')
+        assert.equal(lockedOutside.message.includes(home), false)
+
+        const lockedResolved = resolveProductManagedMedia({ library, paths: { mediaDir: lockedRoot } }, outsideFile)
+        assert.equal(lockedResolved.ok, false)
+        assert.equal(lockedResolved.reason, 'not-managed')
+        assert.equal(lockedResolved.message.includes(home), false)
+
+        const lockedInside = verifyContainedProductMediaFile(join(lockedRoot, 'item.mp4'), lockedRoot)
+        assert.equal(lockedInside.ok, false)
+        assert.equal(lockedInside.reason, 'path-denied')
+        assert.equal(lockedInside.message, 'product media directory unavailable')
+        assert.equal(lockedInside.message.includes(home), false)
+
+        const lockedSelf = verifyContainedProductMediaFile(lockedRoot, lockedRoot)
+        assert.equal(lockedSelf.ok, false)
+        assert.equal(lockedSelf.reason, 'path-denied')
+        assert.equal(lockedSelf.message, 'product media directory unavailable')
+
+        const lockedProvider = createProductMediaProvider({ library, paths: { mediaDir: lockedRoot } })
+        assert.equal((await lockedProvider.stat(handle)).status, 'access_denied')
+        await assert.rejects(() => lockedProvider.open(handle), (err) => err.code === 'access-denied')
+      } finally {
+        chmodSync(lockedParent, 0o700)
+      }
+    }
+
+    // Symlink loop (ELOOP) and non-OS symlink pointing to a regular file must still fail closed.
+    const loopA = join(home, 'loop-a')
+    const loopB = join(home, 'loop-b')
+    symlinkSync(loopB, loopA)
+    symlinkSync(loopA, loopB)
+    const loopCheck = verifyContainedProductMediaFile(outsideFile, loopA)
+    assert.equal(loopCheck.ok, false)
+    assert.equal(loopCheck.reason, 'path-denied')
+    assert.equal(loopCheck.message.includes(home), false)
+
+    const loopProvider = createProductMediaProvider({ library, paths: { mediaDir: loopA } })
+    assert.equal((await loopProvider.stat(handle)).status, 'access_denied')
+    await assert.rejects(() => loopProvider.open(handle), (err) => err.code === 'access-denied')
+
+    const symToFile = join(home, 'sym-to-file')
+    symlinkSync(fileAncestor, symToFile)
+    const symToFileCheck = verifyContainedProductMediaFile(outsideFile, join(symToFile, 'media'))
+    assert.equal(symToFileCheck.ok, false)
+    assert.equal(symToFileCheck.reason, 'path-denied')
+    assert.equal(symToFileCheck.message.includes(home), false)
   })
 })

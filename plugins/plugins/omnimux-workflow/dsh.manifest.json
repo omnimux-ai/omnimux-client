@@ -66,6 +66,13 @@
         "requiresAuth": false
       },
       {
+        "name": "workflow_graph_mutate",
+        "summary": "单次原子批量增改删节点与连线（支持幂等与实体指纹校验）",
+        "category": "graph",
+        "isWriteOperation": true,
+        "requiresAuth": false
+      },
+      {
         "name": "workflow_connect",
         "summary": "在两个节点端口之间建立连线",
         "category": "graph",

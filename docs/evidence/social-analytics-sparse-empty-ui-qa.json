@@ -1,0 +1,104 @@
+{
+  "slug": "social-analytics-sparse-empty-ui",
+  "issue": 1781,
+  "component": "omnimux-social/AnalyticsTab",
+  "viewportStates": [
+    {
+      "name": "qa-01-single-high-er-dark.png",
+      "scenario": "single-high-er",
+      "theme": "dark",
+      "viewport": "1440x1080@2x",
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "clipped": false,
+      "svgHeight": 172,
+      "axisFontBoxHeight": 14,
+      "yAxisTicks": ["0%", "1500%", "3000%"],
+      "directValuePill": "2103.33%",
+      "hbarFillHeight": 8,
+      "heatmapEmpty": true,
+      "singlePeriodNote": true,
+      "middotCount": 0,
+      "visuallyInspected": true
+    },
+    {
+      "name": "qa-02-all-zero-metric-dark.png",
+      "scenario": "single-high-er-comments-zero",
+      "theme": "dark",
+      "viewport": "1440x1080@2x",
+      "allZeroEmptyState": true,
+      "allZeroMetricLabel": "当前周期评论均为 0",
+      "visuallyInspected": true
+    },
+    {
+      "name": "qa-03-single-high-er-light.png",
+      "scenario": "single-high-er",
+      "theme": "light",
+      "viewport": "1440x1080@2x",
+      "clipped": false,
+      "yAxisTicks": ["0%", "1500%", "3000%"],
+      "directValuePill": "2103.33%",
+      "visuallyInspected": true
+    },
+    {
+      "name": "qa-04-window-empty-dark.png",
+      "scenario": "window-empty",
+      "theme": "dark",
+      "viewport": "1440x1080@2x",
+      "consolidatedWindowEmpty": true,
+      "svgChartCount": 0,
+      "heatmapCells": 0,
+      "followerState": "empty",
+      "strategyDisclosureCount": 0,
+      "platformTableEmpty": true,
+      "mutedEmptyKpiCount": 3,
+      "visuallyInspected": true
+    },
+    {
+      "name": "qa-05-sparse-zero-light.png",
+      "scenario": "sparse-zero",
+      "theme": "light",
+      "viewport": "1440x1080@2x",
+      "areaGradientResolved": true,
+      "likesZeroEmptyLabel": "当前作品暂无点赞记录",
+      "cadenceBarTicks": ["0", "1", "2"],
+      "heatmapLegendMarginTop": "8px",
+      "heatmapSparseNote": true,
+      "visuallyInspected": true
+    },
+    {
+      "name": "qa-06-dense-dark.png",
+      "scenario": "dense",
+      "theme": "dark",
+      "viewport": "1440x1080@2x",
+      "areaGradientStopColor": "rgb(176, 178, 255)",
+      "hbarShares": ["47%", "27%", "17%", "10%", "55%", "26%", "14%", "6%"],
+      "heatmapLegendMarginTop": "8px",
+      "hoverReadoutVerified": true,
+      "visuallyInspected": true
+    },
+    {
+      "name": "qa-07-narrow-390-dark.png",
+      "scenario": "single-high-er",
+      "theme": "dark",
+      "viewport": "390x1080@2x",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "clipped": false,
+      "svgHeight": 172,
+      "bestCardGridColumn": "1 / -1",
+      "visuallyInspected": true
+    },
+    {
+      "name": "qa-08-narrow-390-light.png",
+      "scenario": "single-high-er",
+      "theme": "light",
+      "viewport": "390x1080@2x",
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "clipped": false,
+      "visuallyInspected": true
+    }
+  ],
+  "notes": "Verified compiled AnalyticsTab with STYLES and DESIGN.md v3.0 light/dark CSS tokens in ego-browser. Fixed defects found during visual QA and independent review: SVG linearGradient stop-color inheritance and custom single-series platform tint, reserved chart meta row preventing hover layout shift, heatmap legend top spacing (8px), widow wrapping in anaWindowEmptyDesc, penultimate X-axis label crowding guard, keyboard focus readout, honest all-zero followers and Day-2+ no-overlap copy, sparse direct-label clamping, and narrow 3-bar geometry fit. Screenshots inspected outside git."
+}

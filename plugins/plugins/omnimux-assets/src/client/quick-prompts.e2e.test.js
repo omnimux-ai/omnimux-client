@@ -205,6 +205,8 @@ test('QUICK_PROMPTS_CSS style contract keeps L2 popover opaque, zero backdrop-fi
   assert.equal(probe.fileDisplay, 'none')
 })
 
+let registeredDockOrder = null
+
 test('apply(ctx) registers Quick Prompts dock and toolbar slots with expected IDs and order', async () => {
   const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', { url: 'http://127.0.0.1/' })
   installDomGlobals(dom)
@@ -236,7 +238,21 @@ test('apply(ctx) registers Quick Prompts dock and toolbar slots with expected ID
     const dock = registrations.find((r) => r.meta.id === 'omnimux-quick-prompts-bar')
     const trigger = registrations.find((r) => r.meta.id === 'omnimux-quick-prompts-trigger')
     assert.equal(dock.meta.name, 'conversation.input.dock')
-    assert.equal(dock.meta.order, 90)
+    assert.equal(dock.meta.order, -10)
+    assert.ok(dock.meta.order < 0, 'quick prompts bar must precede todo (0) and all 5..20 dock bars')
+    registeredDockOrder = dock.meta.order
+    const peers = [
+      { id: dock.meta.id, order: dock.meta.order ?? 0 },
+      { id: 'task-panel', order: 0 },
+      { id: 'worktree-ui.progress', order: 5 },
+      { id: 'omnimux-failed-send-bar', order: 5 },
+      { id: 'goal', order: 10 },
+      { id: 'omnimux-bots-room-approval-dock', order: 15 },
+      { id: 'queue', order: 20 },
+    ].sort((a, b) => a.order - b.order)
+    assert.equal(peers[0].id, 'omnimux-quick-prompts-bar')
+    assert.equal(peers[1].id, 'task-panel')
+    assert.equal(peers.at(-1).id, 'queue')
     assert.equal(typeof dock.component, 'function')
     assert.equal(trigger.meta.name, 'conversation.input.right')
     assert.equal(trigger.meta.order, 15)
@@ -370,9 +386,23 @@ test('Quick Prompts end-to-end client flow against real store and dispatcher', a
       await flushMicrotasks()
     })
 
-    // 1. Seeded pinned chips & insert via inputActions
-    await waitForActCondition(act, () => getChips().length === 4, { label: 'seeded chips' })
+    // 1. Default hidden float bar & unchecked toggle, then opt in to show seeded pinned chips & insert via inputActions
+    await act(async () => {
+      win.document.querySelector('[data-omx-qp-trigger="true"]').click()
+    })
+    await waitForActCondition(act, () => Boolean(getPop()?.querySelector('[data-omx-qp-float-toggle="true"]')) && getTitles().length === 4, { label: 'popover loaded for default toggle check' })
+    assert.equal(win.document.querySelector('[data-omx-qp-float-row="true"]'), null)
+    assert.equal(getPop().querySelector('[data-omx-qp-float-toggle="true"]').checked, false)
+    await act(async () => {
+      getPop().querySelector('[data-omx-qp-float-toggle="true"]').click()
+    })
+    await waitForActCondition(act, () => getChips().length === 4, { label: 'seeded chips after opt-in' })
+    assert.equal(getPop().querySelector('[data-omx-qp-float-toggle="true"]').checked, true)
     assert.deepEqual(getChips(), ['先分析别改代码', '代码审查', '精简总结', '定位报错'])
+    await act(async () => {
+      win.document.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    await waitForActCondition(act, () => getPop() === null, { label: 'close popover after opt-in' })
     await act(async () => {
       win.document.querySelector('[data-omx-qp-float-row="true"] .omx-qp-chip').click()
       await flushMicrotasks()
@@ -684,6 +714,249 @@ test('QuickPromptsPopover renders recoverable error alert and retries on load fa
     })
     await waitForActCondition(act, () => getPop()?.textContent.includes('恢复后条目'), { label: 'recovered row' })
     assert.equal(getPop().querySelector('[role="alert"]'), null)
+  } finally {
+    await act(async () => {
+      rootHandle.unmount()
+    })
+    mod.resetGlobalQuickPromptsStore()
+    globalThis.fetch = originalFetch
+    dom.window.close()
+  }
+})
+
+test('Quick Prompts dock order renders strictly above task, goal, queue, and hero dock bars', async () => {
+  assert.equal(typeof registeredDockOrder, 'number', 'expected dock order captured from apply(ctx) test')
+  const dockOrder = registeredDockOrder
+
+  const heroBlockMatch = QUICK_PROMPTS_CSS.match(/\[data-phase='hero'\]\s+\.omx-qp-float-row\s*\{([^}]*)\}/)
+  assert.ok(heroBlockMatch, 'expected hero rule block for .omx-qp-float-row')
+  assert.equal(/\border\s*:/.test(heroBlockMatch[1]), false, 'hero .omx-qp-float-row must not override flex order')
+  assert.match(heroBlockMatch[1], /margin-top:\s*4px/)
+  assert.match(QUICK_PROMPTS_CSS, /max-height:\s*min\(560px,\s*calc\(100vh\s*-\s*var\(--omnimux-qp-bottom,\s*88px\)\s*-\s*16px\)\)/)
+
+  const layoutProbe = (name, { phase, starterHost, includeHeroRows }) => {
+    const entries = [
+      { id: 'omnimux-quick-prompts-bar', order: dockOrder, html: '<div class="omx-qp-float-row" data-omx-qp-float-row="true"><button type="button" class="omx-qp-chip">先分析</button></div>' },
+      { id: 'task-panel', order: 0, html: '<div class="task-bar" data-testid="todo-panel">任务</div>' },
+      ...(phase === 'active'
+        ? [
+            { id: 'goal', order: 10, html: '<div class="goal-bar" data-testid="goal-panel">目标</div>' },
+            { id: 'queue', order: 20, html: '<div class="queue-bar" data-testid="queue-panel">队列</div>' },
+          ]
+        : [
+            { id: 'omnimux-quick-shortcuts', order: 105, html: '<div class="omx-quick-shortcuts" data-testid="hero-shortcuts">快捷方式</div>' },
+          ]),
+    ].sort((a, b) => a.order - b.order)
+
+    return runStyleDomProbe({
+      name,
+      styles: `
+        :root {
+          --dsh-composer-card-max-width: 712px;
+          --dsh-composer-side-clearance: 16px;
+          --dsw-alias-interactive-bg-hover: rgba(255,255,255,0.08);
+          --dsw-alias-label-secondary: #cfd3d6;
+        }
+        * { box-sizing: border-box; }
+        body { margin: 0; }
+        .composerStack { --dsh-composer-stack-gap: 6px; display: flex; flex-direction: column; gap: var(--dsh-composer-stack-gap); width: 744px; margin: 0 auto; }
+        .heroWorkspaceRow { height: 28px; margin-bottom: -8px !important; }
+        .task-bar, .goal-bar, .queue-bar, .omx-quick-shortcuts { height: 32px; width: 680px; margin: 0 auto; }
+        .queue-bar { margin-bottom: calc(0px - var(--dsh-composer-stack-gap) - 3px); }
+        [data-omnimux-starter-host] [data-slot="conversation.composer.bar"] > * { order: 2; }
+        [data-phase='hero'] .omx-quick-shortcuts { order: 3; }
+        [data-composer-card] { height: 96px; width: 712px; margin: 0 auto; }
+        ${QUICK_PROMPTS_CSS}
+      `,
+      html: `
+        <div data-phase="${phase}" ${starterHost ? 'data-omnimux-starter-host=""' : ''}>
+          <div data-composer-seat="">
+            <div class="composerStack">
+              ${includeHeroRows ? '<div class="heroWorkspaceRow" data-testid="ws-row">选择工作区</div>' : ''}
+              <div data-slot="conversation.input.dock" style="display:contents">
+                ${entries.map((entry) => `<div data-slot-item="" style="display:contents">${entry.html}</div>`).join('\n')}
+              </div>
+              <div data-slot="conversation.composer.bar" style="display:contents">
+                <div data-composer-card="">输入框</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `,
+      measure: () => {
+        const rect = (sel) => {
+          const el = document.querySelector(sel)
+          if (!el) return null
+          const b = el.getBoundingClientRect()
+          return { top: b.top, bottom: b.bottom }
+        }
+        return {
+          wsRow: rect('[data-testid="ws-row"]'),
+          floatRow: rect('[data-omx-qp-float-row="true"]'),
+          taskBar: rect('[data-testid="todo-panel"]'),
+          goal: rect('[data-testid="goal-panel"]'),
+          queue: rect('[data-testid="queue-panel"]'),
+          card: rect('[data-composer-card]'),
+          shortcuts: rect('[data-testid="hero-shortcuts"]'),
+        }
+      },
+    })
+  }
+
+  const active = layoutProbe('qp-dock-active-order', { phase: 'active', starterHost: false, includeHeroRows: false })
+  assert.ok(active.floatRow.bottom <= active.taskBar.top, `active floatRow (${active.floatRow.bottom}) must be above task bar (${active.taskBar.top})`)
+  assert.ok(active.taskBar.bottom <= active.goal.top, `active task bar (${active.taskBar.bottom}) must be above goal (${active.goal.top})`)
+  assert.ok(active.goal.bottom <= active.queue.top, `active goal (${active.goal.bottom}) must be above queue (${active.queue.top})`)
+  assert.ok(active.queue.top < active.card.top, `active queue (${active.queue.top}) must be above card (${active.card.top})`)
+
+  for (const [label, starterHost] of [['hero-nonstarter', false], ['hero-starter', true]]) {
+    const hero = layoutProbe(`qp-dock-${label}`, { phase: 'hero', starterHost, includeHeroRows: true })
+    assert.ok(hero.wsRow.bottom <= hero.floatRow.top, `${label} wsRow (${hero.wsRow.bottom}) must not overlap floatRow (${hero.floatRow.top})`)
+    assert.ok(hero.floatRow.bottom <= hero.taskBar.top, `${label} floatRow (${hero.floatRow.bottom}) must be above task bar (${hero.taskBar.top})`)
+    assert.ok(hero.taskBar.bottom <= hero.card.top, `${label} task bar (${hero.taskBar.bottom}) must be above card (${hero.card.top})`)
+    assert.ok(hero.card.bottom <= hero.shortcuts.top, `${label} card (${hero.card.bottom}) must be above shortcuts (${hero.shortcuts.top})`)
+  }
+})
+
+test('QuickPromptsPopover anchors above visible dock bars and clamps bottomOffset on short viewports', async () => {
+  const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', {
+    url: 'http://127.0.0.1/',
+    pretendToBeVisual: true,
+  })
+  const win = installDomGlobals(dom)
+  const originalFetch = globalThis.fetch
+  let collapsed = false
+  globalThis.fetch = async (url, init = {}) => {
+    const method = String(init.method || 'GET').toUpperCase()
+    if (method === 'POST') {
+      const body = JSON.parse(String(init.body || '{}'))
+      if (body.action === 'set_ui') collapsed = Boolean(body.collapsed)
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        version: 1,
+        rev: 1,
+        ui: { collapsed },
+        items: [{ id: 'qp-pos-1', title: '定位项', group: '通用', pinned: true, content: '定位内容' }],
+      }),
+    }
+  }
+  const React = pluginRequire('react')
+  const { act } = React
+  const { createRoot } = pluginRequire('react-dom/client')
+  const mod = await bundleEntry(`
+    export { QuickPromptsFloatRow } from './quick-prompts/QuickPromptsFloatRow.jsx'
+    export { QuickPromptsTrigger } from './quick-prompts/QuickPromptsTrigger.jsx'
+    export { resetGlobalQuickPromptsStore } from './quick-prompts/store.js'
+    export { zh } from './locales.js'
+  `)
+  const dict = new Map(Object.entries(mod.zh))
+  const t = (key) => (dict.has(key) ? dict.get(key) : key)
+  const mockRect = (top, bottom, left = 100, right = 700) => ({
+    top,
+    bottom,
+    left,
+    right,
+    width: right - left,
+    height: bottom - top,
+    x: left,
+    y: top,
+    toJSON() {},
+  })
+
+  let floatTop = 408
+  let taskBarTop = 440
+  let cardTop = 670
+  win.innerHeight = 800
+  win.innerWidth = 1280
+
+  const App = () => React.createElement(
+    'div',
+    { 'data-composer-seat': '', 'data-phase': 'active' },
+    React.createElement(
+      'div',
+      { 'data-slot': 'conversation.input.dock' },
+      React.createElement(
+        'div',
+        { 'data-slot-item': '' },
+        React.createElement(mod.QuickPromptsFloatRow, { sessionId: 's-pos', t }),
+      ),
+      React.createElement(
+        'div',
+        { 'data-slot-item': '' },
+        React.createElement('div', { 'data-testid': 'todo-panel' }, '任务'),
+      ),
+      React.createElement(
+        'div',
+        { 'data-slot-item': '' },
+        React.createElement('div', { 'data-testid': 'below-shortcuts' }, '快捷方式'),
+      ),
+    ),
+    React.createElement(
+      'div',
+      { 'data-composer-card': '' },
+      React.createElement(mod.QuickPromptsTrigger, { sessionId: 's-pos', t }),
+    ),
+  )
+
+  const rootHandle = createRoot(win.document.getElementById('root'))
+  const getPop = () => win.document.querySelector('[data-omx-qp-popover="true"]')
+  const patchRects = () => {
+    const floatEl = win.document.querySelector('[data-omx-qp-float-row="true"]')
+    if (floatEl) {
+      floatEl.getClientRects = () => [mockRect(floatTop, floatTop + 26)]
+      floatEl.getBoundingClientRect = () => mockRect(floatTop, floatTop + 26)
+    }
+    const taskBarEl = win.document.querySelector('[data-testid="todo-panel"]')
+    taskBarEl.getClientRects = () => [mockRect(taskBarTop, taskBarTop + 148)]
+    taskBarEl.getBoundingClientRect = () => mockRect(taskBarTop, taskBarTop + 148)
+    const belowEl = win.document.querySelector('[data-testid="below-shortcuts"]')
+    belowEl.getClientRects = () => [mockRect(cardTop + 120, cardTop + 150)]
+    belowEl.getBoundingClientRect = () => mockRect(cardTop + 120, cardTop + 150)
+    const cardEl = win.document.querySelector('[data-composer-card]')
+    cardEl.getBoundingClientRect = () => mockRect(cardTop, cardTop + 110)
+    const trigEl = win.document.querySelector('[data-omx-qp-trigger="true"]')
+    trigEl.getBoundingClientRect = () => mockRect(cardTop + 70, cardTop + 98, 600, 628)
+  }
+
+  try {
+    await act(async () => {
+      rootHandle.render(React.createElement(App))
+      await flushMicrotasks()
+    })
+    await waitForActCondition(act, () => Boolean(win.document.querySelector('[data-omx-qp-float-row="true"]')), { label: 'float row ready' })
+    patchRects()
+
+    await act(async () => {
+      win.document.querySelector('[data-omx-qp-trigger="true"]').click()
+    })
+    await waitForActCondition(act, () => getPop()?.style.getPropertyValue('--omnimux-qp-bottom') === `${800 - floatTop + 8}px`, { label: 'popover positioned with float row' })
+    assert.equal(getPop().style.getPropertyValue('--omnimux-qp-bottom'), `${800 - floatTop + 8}px`)
+
+    // Collapse float row; anchor should still clear TodoPanel top (440) rather than dropping to cardTop (670)
+    await act(async () => {
+      getPop().querySelector('[data-omx-qp-float-toggle="true"]').click()
+    })
+    await waitForActCondition(act, () => !win.document.querySelector('[data-omx-qp-float-row="true"]'), { label: 'float row collapsed' })
+    patchRects()
+    await act(async () => {
+      win.dispatchEvent(new win.Event('resize'))
+    })
+    await waitForActCondition(act, () => getPop()?.style.getPropertyValue('--omnimux-qp-bottom') === `${800 - taskBarTop + 8}px`, { label: 'popover clears task bar after collapse' })
+    assert.equal(getPop().style.getPropertyValue('--omnimux-qp-bottom'), `${800 - taskBarTop + 8}px`)
+
+    // Short viewport clamp: innerHeight=500, taskBarTop=120 -> 500 - 120 + 8 = 388 clamped to 500 - 220 = 280px
+    win.innerHeight = 500
+    taskBarTop = 120
+    cardTop = 380
+    patchRects()
+    await act(async () => {
+      win.dispatchEvent(new win.Event('resize'))
+    })
+    await waitForActCondition(act, () => getPop()?.style.getPropertyValue('--omnimux-qp-bottom') === '280px', { label: 'popover clamped on short viewport' })
+    assert.equal(getPop().style.getPropertyValue('--omnimux-qp-bottom'), '280px')
   } finally {
     await act(async () => {
       rootHandle.unmount()

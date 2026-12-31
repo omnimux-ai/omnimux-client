@@ -950,6 +950,8 @@ test('assets_quick_prompts supports full CRUD, import/export, lossless JSON, and
 
   const uiRes = await qp.execute({ action: 'set_ui', collapsed: true })
   assert.equal(uiRes.ui.collapsed, true)
+  const uiOpen = await qp.execute({ action: 'set_ui', collapsed: false })
+  assert.equal(uiOpen.ui.collapsed, false)
 
   const exported = await qp.execute({ action: 'export' })
   assertLosslessJson(exported, 'assets_quick_prompts export')
@@ -983,4 +985,30 @@ test('assets_quick_prompts supports full CRUD, import/export, lossless JSON, and
     data: [{ id: 'only-one', title: '唯一项', group: '通用', pinned: true, content: '保留内容。' }],
   })
   assert.equal(replaced.total, 1)
+})
+
+test('assets_search matches narrow Chinese e-commerce synonyms against shipped cloud catalog', async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'assets-zh-synonym-test-'))
+  const catalogDir = makeTempCatalog(tmp)
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  t.after(() => {
+    if (prevHome !== undefined) process.env.DSH_HOME = prevHome
+    else delete process.env.DSH_HOME
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const registered = new Map()
+  apply({
+    tools: { register: (tool) => registered.set(tool.name, tool) },
+    provide: () => {},
+    systemPrompt: { section() {} },
+  }, { catalogDir })
+
+  const searchTool = registered.get('assets_search')
+  for (const term of ['玻尿酸', '茶室', '客厅', '降噪耳机']) {
+    const res = await searchTool.execute({ query: term, limit: 5, include_cloud: true })
+    assert.ok(res.cloud_total > 0, `expected shipped cloud assets to match ${term}, got cloud_total=${res.cloud_total}`)
+    assert.ok(res.cloud_assets?.length > 0, `expected non-empty cloud_assets for ${term}`)
+  }
 })

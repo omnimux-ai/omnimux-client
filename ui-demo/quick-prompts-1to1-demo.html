@@ -401,18 +401,99 @@
       max-width: 680px;
       display: flex;
       flex-direction: column;
+      gap: 6px;
     }
 
-    /* ── 输入框上方悬浮置顶提示词条（1:1 对齐原插件） ── */
+    /* ── 输入框上方悬浮置顶提示词条（位于任务栏/队列栏之上） ── */
     .omx-qp-float-row {
       display: flex;
       align-items: center;
       gap: 5px;
       width: 100%;
-      padding: 0 4px 5px;
+      padding: 0 4px 2px;
       overflow-x: auto;
       scrollbar-width: none;
       user-select: none;
+    }
+    .omx-demo-dock-item {
+      width: calc(100% - 32px);
+      margin: 0 auto;
+      border-radius: 12px;
+      background: var(--dsw-alias-bg-layer-2);
+      border: 1px solid var(--dsw-alias-border-l1);
+      color: var(--dsw-alias-label-primary);
+      font-size: 13px;
+      overflow: hidden;
+    }
+    .omx-demo-dock-item[hidden] {
+      display: none !important;
+    }
+    .omx-demo-todo-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 6px 12px;
+      border: none;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+    .omx-demo-todo-progress {
+      flex: 1 1 auto;
+      min-width: 0;
+      font-size: 12px;
+      color: var(--dsw-alias-label-tertiary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .omx-demo-todo-list {
+      margin: 0;
+      padding: 0 12px 10px;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--dsw-alias-label-secondary);
+    }
+    .omx-demo-todo-list[hidden] {
+      display: none !important;
+    }
+    .omx-demo-todo-list li {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .omx-demo-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 9999px;
+      flex: 0 0 auto;
+      background: var(--dsw-alias-label-tertiary);
+    }
+    .omx-demo-dot[data-state="done"] {
+      background: var(--dsw-alias-state-success-primary);
+    }
+    .omx-demo-dot[data-state="active"] {
+      background: var(--omnimux-accent-solid);
+    }
+    .omx-demo-queue {
+      width: calc(100% - 32px);
+      margin: 0 auto -9px;
+      padding: 6px 12px 9px;
+      border-radius: 12px 12px 0 0;
+      border: 1px solid var(--dsw-alias-border-l1);
+      border-bottom: none;
+      background: var(--dsw-alias-bg-layer-2);
+      color: var(--dsw-alias-label-secondary);
+      font-size: 12px;
+    }
+    .omx-demo-queue[hidden] {
+      display: none !important;
     }
     .omx-qp-float-row::-webkit-scrollbar {
       display: none;
@@ -635,7 +716,7 @@
       position: fixed;
       width: 500px;
       max-width: calc(100vw - 24px);
-      max-height: min(560px, calc(100vh - 110px));
+      max-height: min(560px, calc(100vh - var(--omnimux-qp-bottom, 88px) - 16px));
       display: flex;
       flex-direction: column;
       border-radius: 14px;
@@ -1253,6 +1334,9 @@
     <button type="button" class="demo-btn" id="btn-view-chat" aria-pressed="true">对话输入框</button>
     <button type="button" class="demo-btn" id="btn-view-split" aria-pressed="false">并排联动资产库</button>
     <span class="demo-toolbar-sep" aria-hidden="true"></span>
+    <button type="button" class="demo-btn" id="btn-toggle-todo" aria-pressed="true">任务栏</button>
+    <button type="button" class="demo-btn" id="btn-toggle-queue" aria-pressed="false">队列栏</button>
+    <span class="demo-toolbar-sep" aria-hidden="true"></span>
     <button type="button" class="demo-btn" id="btn-open-pop">打开浮层</button>
     <button type="button" class="demo-btn" id="btn-new-prompt">新建提示词</button>
     <button type="button" class="demo-btn" id="btn-edit-sample">编辑示例</button>
@@ -1308,6 +1392,20 @@
           <div class="omx-composer-seat">
             <div class="omx-composer-stack" id="composer-stack">
               <div class="omx-qp-float-row" id="qp-float-row" data-testid="omx-qp-float-row" data-hidden="false"></div>
+              <section class="omx-demo-dock-item" id="demo-todo-panel" aria-label="任务栏预览">
+                <button type="button" class="omx-demo-todo-head" id="demo-todo-toggle" aria-expanded="false">
+                  <span style="font-weight:500;">任务</span>
+                  <span class="omx-demo-todo-progress">1 已完成 1 进行中 2 待处理</span>
+                  <span id="demo-todo-chevron" aria-hidden="true">^</span>
+                </button>
+                <ul class="omx-demo-todo-list" id="demo-todo-list" hidden>
+                  <li><span class="omx-demo-dot" data-state="done"></span><span>核查停靠插槽排序规则</span></li>
+                  <li><span class="omx-demo-dot" data-state="active"></span><span>调整提示词预选栏位于任务栏上方</span></li>
+                  <li><span class="omx-demo-dot" data-state="idle"></span><span>验证深浅双主题与窄屏布局</span></li>
+                  <li><span class="omx-demo-dot" data-state="idle"></span><span>补充回归断言并复测</span></li>
+                </ul>
+              </section>
+              <div class="omx-demo-queue" id="demo-queue-panel" hidden>待发送队列 1 条</div>
 
               <div class="omx-composer-card" id="composer-card">
                 <div class="omx-composer-editor-wrap">
@@ -1440,7 +1538,7 @@
 
       let state = {
         version: 1,
-        ui: { collapsed: false },
+        ui: { collapsed: true },
         items: cloneItems(DEFAULT_ITEMS),
       };
 
@@ -1674,14 +1772,25 @@
         if (!popoverEl) return;
         const cardRect = composerCardEl.getBoundingClientRect();
         const floatVisible = floatRowEl.getAttribute('data-hidden') !== 'true';
-        const topAnchor = floatVisible
+        let topAnchor = floatVisible
           ? Math.min(cardRect.top, floatRowEl.getBoundingClientRect().top)
           : cardRect.top;
+        for (const id of ['demo-todo-panel', 'demo-queue-panel']) {
+          const node = document.getElementById(id);
+          if (node && !node.hidden) {
+            const rect = node.getBoundingClientRect();
+            if (rect.height > 0 && rect.top < cardRect.top) {
+              topAnchor = Math.min(topAnchor, rect.top);
+            }
+          }
+        }
         const btnRect = triggerBtnEl.getBoundingClientRect();
         const popWidth = Math.min(500, window.innerWidth - 24);
         const idealLeft = btnRect.right - popWidth + 24;
         const left = Math.max(12, Math.min(idealLeft, window.innerWidth - popWidth - 12));
-        const bottomOffset = Math.max(12, window.innerHeight - topAnchor + 8);
+        const maxBottom = Math.max(12, window.innerHeight - 220);
+        const bottomOffset = Math.max(12, Math.min(maxBottom, window.innerHeight - topAnchor + 8));
+        popoverEl.style.setProperty('--omnimux-qp-bottom', `${Math.round(bottomOffset)}px`);
         popoverEl.style.width = `${Math.round(popWidth)}px`;
         popoverEl.style.left = `${Math.round(left)}px`;
         popoverEl.style.bottom = `${Math.round(bottomOffset)}px`;
@@ -2430,6 +2539,34 @@
         renderAssetsPane();
         if (popoverOpen) requestAnimationFrame(positionPopover);
       });
+      const demoTodoPanel = document.getElementById('demo-todo-panel');
+      const demoTodoToggle = document.getElementById('demo-todo-toggle');
+      const demoTodoList = document.getElementById('demo-todo-list');
+      const demoTodoChevron = document.getElementById('demo-todo-chevron');
+      const demoQueuePanel = document.getElementById('demo-queue-panel');
+      const btnToggleTodo = document.getElementById('btn-toggle-todo');
+      const btnToggleQueue = document.getElementById('btn-toggle-queue');
+
+      btnToggleTodo.addEventListener('click', () => {
+        const nextShow = demoTodoPanel.hidden;
+        demoTodoPanel.hidden = !nextShow;
+        btnToggleTodo.setAttribute('aria-pressed', nextShow ? 'true' : 'false');
+        if (popoverOpen) requestAnimationFrame(positionPopover);
+      });
+      btnToggleQueue.addEventListener('click', () => {
+        const nextShow = demoQueuePanel.hidden;
+        demoQueuePanel.hidden = !nextShow;
+        btnToggleQueue.setAttribute('aria-pressed', nextShow ? 'true' : 'false');
+        if (popoverOpen) requestAnimationFrame(positionPopover);
+      });
+      demoTodoToggle.addEventListener('click', () => {
+        const expanded = demoTodoList.hidden;
+        demoTodoList.hidden = !expanded;
+        demoTodoToggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        demoTodoChevron.textContent = expanded ? 'v' : '^';
+        if (popoverOpen) requestAnimationFrame(positionPopover);
+      });
+
       document.getElementById('btn-open-pop').addEventListener('click', () => {
         if (!popoverOpen) openPopover();
         else {
@@ -2453,7 +2590,7 @@
         }
       });
       document.getElementById('btn-reset').addEventListener('click', () => {
-        state = { version: 1, ui: { collapsed: false }, items: cloneItems(DEFAULT_ITEMS) };
+        state = { version: 1, ui: { collapsed: true }, items: cloneItems(DEFAULT_ITEMS) };
         activeGroup = '全部';
         searchQuery = '';
         activeIndex = 0;

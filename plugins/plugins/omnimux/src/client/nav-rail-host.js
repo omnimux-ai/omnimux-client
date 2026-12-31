@@ -17,7 +17,11 @@ import {
   activateExploreItem,
   resolveExploreMenuItems,
 } from './sidebar-coordinator.js'
-import { MORE_MENU_SELECTOR } from './sidebar-panel-chrome.js'
+import {
+  MORE_MENU_SELECTOR,
+  RIGHTBAR_GUIDE_MORE_MENU_SELECTOR,
+  isRightbarGuideMoreMenu,
+} from './sidebar-panel-chrome.js'
 import { triggerClick } from './sidebar-toggle-topbar.js'
 import {
   getWorkbenchLayout,
@@ -215,6 +219,7 @@ export function findAccountMenuElement(doc) {
     if (menu.id === NAV_RAIL_MORE_FALLBACK_ID || menu.id === NAV_RAIL_PIN_CONTEXT_MENU_ID) continue
     if (menu.closest?.(`#${NAV_RAIL_MORE_FALLBACK_ID}`) || menu.closest?.(`#${NAV_RAIL_PIN_CONTEXT_MENU_ID}`)) continue
     if (menu.matches?.(MORE_MENU_SELECTOR) || menu.closest?.(MORE_MENU_SELECTOR)) continue
+    if (isRightbarGuideMoreMenu(menu) || menu.closest?.(RIGHTBAR_GUIDE_MORE_MENU_SELECTOR)) continue
     return menu
   }
   return null
@@ -241,7 +246,7 @@ export function findRemoteControlTrigger(doc) {
 export function findOfficialMoreTrigger(doc) {
   const candidates = doc?.querySelectorAll?.('[class*="panelList"] [class*="moreAnchor"] button[aria-haspopup="menu"], [class*="moreAnchor"] button[aria-haspopup="menu"]') || []
   for (const el of candidates) {
-    if (!el.closest?.(`#${NAV_RAIL_ID}`)) return el
+    if (!el.closest?.(`#${NAV_RAIL_ID}, [data-sidebar-right-guide], [data-sidebar-right-panel], [data-sidebar-right-session]`)) return el
   }
   return null
 }

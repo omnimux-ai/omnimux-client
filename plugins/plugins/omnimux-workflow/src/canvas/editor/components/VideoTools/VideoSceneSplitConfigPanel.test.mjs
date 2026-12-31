@@ -255,7 +255,7 @@ describe('VideoSceneSplitConfigPanel', () => {
 
     const start = cssSrc.indexOf('/* 视频按镜头自动拆段底部配置面板 (VideoSceneSplitConfigPanel) */');
     assert.ok(start >= 0, 'missing VideoSceneSplitConfigPanel CSS section');
-    const end = cssSrc.indexOf('/* ==================== 对口型快捷创建弹窗', start);
+    const end = cssSrc.indexOf('.wf-atrans-card {', start);
     const section = cssSrc.slice(start, end > start ? end : start + 5000);
     assert.match(section, /\.wf-vsplit-panel__segmented\s*\{[^}]*--dsw-alias-bg-module-platform/s);
     assert.match(section, /\.wf-vsplit-panel__seg-btn--active\s*\{[^}]*border-color:\s*var\(--dsw-alias-border-l2\)/s);

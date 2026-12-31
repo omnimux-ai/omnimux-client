@@ -1,6 +1,6 @@
 /**
- * Facade installing local CLI agents (Claude Code, Codex CLI, 27 built-in ACP CLIs,
- * custom ACP definitions, and isolated profiles), loopback MCP & 28th approval tool
+ * Facade installing local CLI agents (Claude Code, Codex CLI, Pi, Muse, ZCode, 27 built-in
+ * ACP CLIs, custom ACP definitions, and isolated profiles), loopback MCP & 28th approval tool
  * `omnimux_bot_approve_cli_action`, lazy probing, and HTTP/route registration.
  */
 import { randomUUID } from 'node:crypto'
@@ -16,6 +16,9 @@ import { BotError } from '../state.js'
 import { createLocalAgentAdapter } from './adapter.js'
 import { AcpEngine } from './acp.js'
 import { CodexEngine } from './codex.js'
+import { PiEngine } from './pi.js'
+import { MuseEngine } from './muse.js'
+import { ZcodeEngine } from './zcode.js'
 import { findExecutable, probeSignIn, probeVersion, refreshSearchDirs, runProbeCommand, scanBuiltInEngines } from './discover.js'
 import {
   DEFAULT_CUSTOM_ACP_PERMISSION_MODES,
@@ -682,6 +685,51 @@ export function installLocalAgents(rt, opts = {}) {
       signal?.addEventListener('abort', onAbort, { once: true })
       try {
         models = await eng.listModels(extraEnv, { signal })
+      } finally {
+        signal?.removeEventListener('abort', onAbort)
+        activeProbeEngines.delete(eng)
+        eng.dispose()
+      }
+    } else if (meta.spec.kind === 'pi') {
+      const eng = new PiEngine(meta.spec, meta.executable, {
+        isProbe: true,
+        ...(opts.spawnChild ? { spawnChild: opts.spawnChild } : {}),
+      })
+      activeProbeEngines.add(eng)
+      const onAbort = () => eng.dispose()
+      signal?.addEventListener('abort', onAbort, { once: true })
+      try {
+        models = await eng.listModels(extraEnv)
+      } finally {
+        signal?.removeEventListener('abort', onAbort)
+        activeProbeEngines.delete(eng)
+        eng.dispose()
+      }
+    } else if (meta.spec.kind === 'muse') {
+      const eng = new MuseEngine(meta.spec, meta.executable, {
+        isProbe: true,
+        ...(opts.spawnChild ? { spawnChild: opts.spawnChild } : {}),
+      })
+      activeProbeEngines.add(eng)
+      const onAbort = () => eng.dispose()
+      signal?.addEventListener('abort', onAbort, { once: true })
+      try {
+        models = await eng.listModels(extraEnv)
+      } finally {
+        signal?.removeEventListener('abort', onAbort)
+        activeProbeEngines.delete(eng)
+        eng.dispose()
+      }
+    } else if (meta.spec.kind === 'zcode') {
+      const eng = new ZcodeEngine(meta.spec, meta.executable, {
+        isProbe: true,
+        ...(opts.spawnChild ? { spawnChild: opts.spawnChild } : {}),
+      })
+      activeProbeEngines.add(eng)
+      const onAbort = () => eng.dispose()
+      signal?.addEventListener('abort', onAbort, { once: true })
+      try {
+        models = await eng.listModels(extraEnv, cwd)
       } finally {
         signal?.removeEventListener('abort', onAbort)
         activeProbeEngines.delete(eng)

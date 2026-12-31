@@ -1,6 +1,6 @@
 /**
- * Overlay / canvas-portal store. Sidebar clicks MUST NOT call `open()`.
- * They go through `window.__omnimuxWorkbench` (see workbench-store.js).
+ * The standalone editor uses the native workbench tab registered in index.js.
+ * Sidebar actions must not call `open()`, which would also claim the product stage.
  * Canvas sessions are bucketed per `sessionId` so opening a composition node
  * in Session A stays scoped to Session A and switching to Session B in the
  * same workspace returns Session B to the canvas.

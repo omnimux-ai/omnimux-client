@@ -1,0 +1,115 @@
+{
+  "task": "social-header-status-dot-only",
+  "verifiedAt": "2026-12-31T12:42:00Z",
+  "baseCommit": "c69a5f055",
+  "stylesUnchangedSinceVisualPass": true,
+  "harness": "isolated ego-browser session rendering real omnimux-social styles.js, dsh-ui-kit PageHeader/Tabs/Button/Badge CSS modules, and DESIGN.md light/dark host tokens",
+  "viewports": [
+    {
+      "width": 1280,
+      "height": 800,
+      "runningDark": {
+        "headerText": "社媒运营 环境设置",
+        "headerHasRunningText": false,
+        "dotText": "",
+        "role": "status",
+        "ariaLabel": "内核就绪",
+        "nativeTitle": null,
+        "dotWidth": 7,
+        "dotHeight": 7,
+        "wrapWidth": 17,
+        "wrapHeight": 17,
+        "gapFromTitle": 8,
+        "midDiff": 0,
+        "webkitAppRegion": "no-drag",
+        "tooltipDisplayedOnHover": true,
+        "tooltipText": "内核就绪",
+        "drawerStatusText": "内核就绪",
+        "overflowX": false
+      },
+      "runningLight": {
+        "headerText": "社媒运营 环境设置",
+        "headerHasRunningText": false,
+        "dotText": "",
+        "role": "status",
+        "ariaLabel": "内核就绪",
+        "nativeTitle": null,
+        "dotWidth": 7,
+        "dotHeight": 7,
+        "wrapWidth": 17,
+        "wrapHeight": 17,
+        "gapFromTitle": 8,
+        "midDiff": 0,
+        "webkitAppRegion": "no-drag",
+        "tooltipDisplayedOnHover": true,
+        "tooltipText": "内核就绪",
+        "drawerStatusText": "内核就绪",
+        "overflowX": false
+      },
+      "stoppedDark": {
+        "headerText": "社媒运营 未启动 环境设置",
+        "overflowX": false
+      },
+      "errorDark": {
+        "headerText": "社媒运营 运行异常 环境设置",
+        "overflowX": false
+      }
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "runningDark": {
+        "headerText": "社媒运营 环境设置",
+        "headerHasRunningText": false,
+        "dotText": "",
+        "role": "status",
+        "ariaLabel": "内核就绪",
+        "nativeTitle": null,
+        "dotWidth": 7,
+        "dotHeight": 7,
+        "wrapWidth": 17,
+        "wrapHeight": 17,
+        "gapFromTitle": 8,
+        "midDiff": 0,
+        "webkitAppRegion": "no-drag",
+        "drawerStatusText": "内核就绪",
+        "overflowX": false
+      },
+      "runningLight": {
+        "headerText": "社媒运营 环境设置",
+        "headerHasRunningText": false,
+        "dotText": "",
+        "role": "status",
+        "ariaLabel": "内核就绪",
+        "nativeTitle": null,
+        "dotWidth": 7,
+        "dotHeight": 7,
+        "wrapWidth": 17,
+        "wrapHeight": 17,
+        "gapFromTitle": 8,
+        "midDiff": 0,
+        "webkitAppRegion": "no-drag",
+        "drawerStatusText": "内核就绪",
+        "overflowX": false
+      },
+      "stoppedDark": {
+        "headerText": "社媒运营 未启动 环境设置",
+        "overflowX": false
+      },
+      "errorDark": {
+        "headerText": "社媒运营 运行异常 环境设置",
+        "overflowX": false
+      }
+    }
+  ],
+  "notes": [
+    "Hover tooltip bubble in the standalone HTML preview was simulated for visual verification because the task worktree does not check out the upstream ui-primitives submodule; real Tooltip prop wiring (label, side='right', delayMs=240, portal) is covered by header-status-dot.e2e.test.js.",
+    "Non-running badge states (stopped, error) and the EnvSettingsDrawer card status retain their visible text labels.",
+    "Not yet tested against live backend API or packaged Electron desktop Dev runtime; visual evidence covers isolated rendered HTML with real plugin styles and dsh-ui-kit CSS modules."
+  ],
+  "summary": {
+    "totalChecks": 8,
+    "passed": 8,
+    "failed": 0
+  }
+}

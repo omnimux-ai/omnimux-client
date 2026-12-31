@@ -477,6 +477,7 @@ export interface FacetCountEntry {
 
 export function normalizeSearchText(input: unknown): string
 export function tokenizeBilingualQuery(query: unknown): ParsedBilingualQuery
+export function getBilingualFallbackQuery(query: unknown): string
 export function scoreCatalogItem(fields: CatalogSearchField[], parsedOrRaw: ParsedBilingualQuery | string): CatalogSearchScore
 export function rankCatalogItems<T>(items: readonly T[], query: unknown, options: RankCatalogItemsOptions<T>): Array<RankedCatalogEntry<T>>
 export function buildFacetCounts<T>(

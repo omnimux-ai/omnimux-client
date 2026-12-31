@@ -46,6 +46,9 @@ export const AGENT_BRAND_MARK_IDS = Object.freeze([
   'local-mistral-vibe',
   'local-junie',
   'local-iflow',
+  'local-pi',
+  'local-muse',
+  'local-zcode',
 ])
 
 // simple-icons (CC0-1.0) monochrome paths, 24x24 canonical grid.
@@ -330,6 +333,53 @@ function renderCustomGlyph(base, size, className) {
             d="M3.6 15.6c2.2-4.6 5.4-6.9 9.5-6.9 2.3 0 4.3.7 6.1 2l1.4-2.3c-2.2-1.7-4.7-2.6-7.5-2.6-5.3 0-9.6 3.1-12.2 8.7l2.7 1.1Zm2.6 2.8c1.9-3.1 4.4-4.7 7.6-4.7 1.9 0 3.6.6 5.1 1.7l1.5-2.4c-1.9-1.4-4.1-2.2-6.6-2.2-4.3 0-7.7 2.2-10.1 6.2l2.5 1.4Z"
           />
           <circle cx="18.2" cy="5.2" r="2.2" fill="currentColor" />
+        </svg>
+      )
+    case 'local-pi':
+      // Crisp geometric pi symbol with clean rounded hook stem.
+      return (
+        <svg {...props}>
+          <path
+            d="M4.6 6.4h14.8M8.8 6.4v11.6M15.4 6.4v8.7c0 1.6.9 2.7 2.4 2.7"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )
+    case 'local-muse':
+      // Clean geometric M-arch with central pulse dot.
+      return (
+        <svg {...props}>
+          <path
+            d="M4 18V7.2c0-1.3 1.5-1.9 2.4-.9L12 12.6l5.6-6.3c.9-1 2.4-.4 2.4.9V18"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="12" cy="17.4" r="1.6" fill="currentColor" />
+        </svg>
+      )
+    case 'local-zcode':
+      // Angled Z stroke paired with a right code chevron (distinct from GLM Z-prism).
+      return (
+        <svg {...props}>
+          <path
+            d="M4.2 6.2h9.2L4.2 17.8h9.2"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="m16.2 8.6 3.6 3.4-3.6 3.4"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
         </svg>
       )
     default:

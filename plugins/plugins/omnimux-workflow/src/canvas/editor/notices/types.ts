@@ -11,6 +11,7 @@ export type NoticeKind =
   | 'mode_consumption_changed'
   | 'line_recovery'
   | 'compat_action'
+  | 'merge_overlap_saved'
   | 'persistence_conflict';
 
 export type NoticeLevel = 'info' | 'success' | 'warning' | 'error';
@@ -70,6 +71,7 @@ export const NOTICE_DEFAULT_TTL_MS: Readonly<Record<NoticeKind, number>> = Objec
   mode_consumption_changed: 5000,
   line_recovery: 0,
   compat_action: 0,
+  merge_overlap_saved: 12000,
   persistence_conflict: 0,
 });
 
@@ -81,5 +83,6 @@ export const NOTICE_DEFAULT_LEVEL: Readonly<Record<NoticeKind, NoticeLevel>> = O
   mode_consumption_changed: 'info',
   line_recovery: 'warning',
   compat_action: 'warning',
+  merge_overlap_saved: 'warning',
   persistence_conflict: 'error',
 });

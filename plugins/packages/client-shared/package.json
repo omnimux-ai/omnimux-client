@@ -126,7 +126,6 @@
       "import": "./src/skills/featured-skills.js",
       "default": "./src/skills/featured-skills.js"
     },
-    "./featured-skills.json": "./src/skills/featured-skills.json",
     "./featured-skills-data": {
       "types": "./types/skills/featured-skills-data.d.ts",
       "import": "./src/skills/featured-skills-data.js",
@@ -197,20 +196,10 @@
       "import": "./src/library-flow/UniversalLibraryCard.jsx",
       "default": "./src/library-flow/UniversalLibraryCard.jsx"
     },
-    "./library-flow/columns": {
-      "types": "./types/library-flow/use-flow-columns.d.ts",
-      "import": "./src/library-flow/useFlowColumns.js",
-      "default": "./src/library-flow/useFlowColumns.js"
-    },
     "./presets": {
       "types": "./types/presets/creative-presets-modal.d.ts",
       "import": "./src/presets/CreativePresetsModal.jsx",
       "default": "./src/presets/CreativePresetsModal.jsx"
-    },
-    "./presets/catalog": {
-      "types": "./types/presets/catalog.d.ts",
-      "import": "./src/presets/catalog.js",
-      "default": "./src/presets/catalog.js"
     },
     "./presets/compiler": {
       "types": "./types/presets/compiler.d.ts",
@@ -221,11 +210,6 @@
       "types": "./types/presets/presets-store.d.ts",
       "import": "./src/presets/presets-store.js",
       "default": "./src/presets/presets-store.js"
-    },
-    "./presets/media-resolver": {
-      "types": "./types/presets/media-resolver.d.ts",
-      "import": "./src/presets/media-resolver.js",
-      "default": "./src/presets/media-resolver.js"
     },
     "./model-contracts": {
       "types": "./types/model-contracts.d.ts",

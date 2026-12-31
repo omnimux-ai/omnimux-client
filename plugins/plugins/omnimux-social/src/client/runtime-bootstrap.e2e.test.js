@@ -141,16 +141,23 @@ describe('SocialStage runtime auto-start, one-click bootstrap progress & Runtime
 
       assert.equal(runtimeCalls.length, 1)
       assert.deepEqual(runtimeCalls[0], { action: 'ensure_ready', autoInstall: false })
-      assert.ok(host.textContent.includes(zh.statusRunning))
+      const headerEl = host.querySelector('header')
+      const headerDot = host.querySelector('header .omnimux-social-status-dot[data-tone="success"][data-icon-only="true"]')
+      assert.ok(headerDot, 'header must render icon-only running status dot')
+      assert.equal(headerDot.getAttribute('role'), 'status')
+      assert.equal(headerDot.getAttribute('aria-label'), zh.statusRunning)
+      assert.equal(headerDot.textContent.trim(), '')
+      assert.equal(headerEl?.textContent.includes(zh.statusRunning), false)
       assert.equal(host.textContent.includes(zh.setupReadyHint), false)
       assert.equal(host.textContent.includes(zh.setupOneClick), false)
       assert.equal(host.querySelectorAll('.omnimux-social-toast').length, 0)
 
-      // Open EnvSettingsDrawer and verify source badges & autoStartSidecar switch
+      // Open EnvSettingsDrawer and verify source badges, autoStartSidecar switch & visible RuntimeEnvTab status text
       const openEnvBtn = host.querySelector('[data-open-env-settings="true"]')
       assert.ok(openEnvBtn)
       await act(async () => { openEnvBtn.click() })
       await flushUi()
+      assert.equal(document.body.querySelector('[data-env-settings-drawer="true"]')?.textContent.includes(zh.statusRunning), true)
       assert.ok(document.body.textContent.includes(zh.sourceStandalone))
       assert.ok(document.body.textContent.includes(zh.sourceLegacy))
     } finally {

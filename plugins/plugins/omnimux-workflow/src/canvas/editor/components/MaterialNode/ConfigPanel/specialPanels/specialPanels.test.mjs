@@ -276,6 +276,20 @@ function setInputValue(el, value) {
   el.dispatchEvent(new globalThis.Event(eventType, { bubbles: true }));
 }
 
+async function pickCustomSelectOption(rootEl, triggerSelector, matchText) {
+  await act(async () => {
+    rootEl.querySelector(triggerSelector).click();
+  });
+  const options = [...document.querySelectorAll('.wf-custom-select-dropdown [role="option"]')];
+  const option = matchText === ''
+    ? options[0]
+    : options.find((el) => el.textContent.includes(matchText));
+  assert.ok(option, `expected CustomSelect option "${matchText}" for ${triggerSelector}`);
+  await act(async () => {
+    option.click();
+  });
+}
+
 test('registerImageSpecialPanels binds expected panel widths and planners tolerate model: null', async () => {
   const mod = await bundleSpecialPanels();
   assert.equal(mod.resolveConfigPanelShellWidth({ origin: 'image_hd_upscale' }), 420);
@@ -679,10 +693,8 @@ test('LipSyncConfigPanel shows [1] image slot, Video output badge, gates Generat
     }));
   });
 
-  const audioSelect = rootEl.querySelector('[data-lipsync-audio-select="true"]');
-  await act(async () => {
-    setInputValue(audioSelect, 'aud-src');
-  });
+  assert.equal(rootEl.querySelectorAll('select').length, 0, 'LipSyncConfigPanel must not render native <select>');
+  await pickCustomSelectOption(rootEl, '[data-lipsync-audio-select="true"]', 'Voiceover (8.2s)');
 
   const afterState = useCanvasStore.getState();
   const updatedLip = afterState.nodes.find((n) => n.id === 'lip-1');
@@ -729,23 +741,74 @@ test('LipSyncConfigPanel shows [1] image slot, Video output badge, gates Generat
       execBusy: false,
     }));
   });
-  await act(async () => {
-    setInputValue(rootEl.querySelector('[data-lipsync-audio-select="true"]'), 'aud-src-2');
-  });
+  await pickCustomSelectOption(rootEl, '[data-lipsync-audio-select="true"]', 'Voiceover 2');
   const switchedLip = useCanvasStore.getState().nodes.find((n) => n.id === 'lip-1');
   assert.equal(switchedLip.data.sourceAudioNodeId, 'aud-src-2');
   assert.equal(switchedLip.data.params.duration, 5);
   assert.equal(useCanvasStore.getState().edges.some((e) => e.source === 'aud-src' && e.target === 'lip-1'), false);
   assert.equal(useCanvasStore.getState().edges.some((e) => e.source === 'aud-src-2' && e.target === 'lip-1'), true);
 
-  // Clearing audio removes edge, slotBindings, and sourceAudioNodeId
-  await act(async () => {
-    setInputValue(rootEl.querySelector('[data-lipsync-audio-select="true"]'), '');
-  });
+  // Clearing audio removes edge, slotBindings, and sourceAudioNodeId without touching image edge
+  await pickCustomSelectOption(rootEl, '[data-lipsync-audio-select="true"]', '');
   const clearedLip = useCanvasStore.getState().nodes.find((n) => n.id === 'lip-1');
   assert.equal(clearedLip.data.sourceAudioNodeId, undefined);
   assert.deepEqual(clearedLip.data.slotBindings.reference_audio ?? [], []);
   assert.equal(useCanvasStore.getState().edges.some((e) => e.source === 'aud-src-2' && e.target === 'lip-1'), false);
+  assert.equal(useCanvasStore.getState().edges.some((e) => e.source === 'img-src' && e.target === 'lip-1'), true);
+
+  // Clearing image via symmetric handlePickImage removes only image edge and leaves upload picker accessible
+  const imgNode2 = {
+    id: 'img-src-2',
+    type: 'material',
+    position: { x: 0, y: 480 },
+    data: { label: 'Portrait 2', materialType: 'image', status: 'completed', mediaUrl: 'https://example.com/p2.png' },
+  };
+  await act(async () => {
+    useCanvasStore.setState({ nodes: [...useCanvasStore.getState().nodes, imgNode2] });
+  });
+  await act(async () => {
+    activeRoot.render(React.createElement(LipSyncConfigPanel, {
+      nodeId: 'lip-1',
+      nodeData: clearedLip.data,
+      catalog: makeLipSyncCatalog(),
+      onUpdateNodeData: (u) => updates.push(u),
+      onGenerate: () => { generateCount += 1; },
+      execBusy: false,
+      onOpenResourcePicker: (req) => { pickerCalls.push(req); },
+    }));
+  });
+  await pickCustomSelectOption(rootEl, '[data-lipsync-image-select="true"]', 'Portrait 2');
+  const swappedImgLip = useCanvasStore.getState().nodes.find((n) => n.id === 'lip-1');
+  assert.equal(swappedImgLip.data.sourceImageNodeId, 'img-src-2');
+  assert.equal(useCanvasStore.getState().edges.some((e) => e.source === 'img-src' && e.target === 'lip-1'), false);
+  assert.equal(useCanvasStore.getState().edges.some((e) => e.source === 'img-src-2' && e.target === 'lip-1'), true);
+  await act(async () => {
+    rootEl.querySelector('[data-lipsync-upload-image="true"]').click();
+  });
+  assert.equal(pickerCalls.at(-1).targetSlot, 'reference_image');
+  assert.deepEqual(pickerCalls.at(-1).acceptedTypes, ['image']);
+
+  // Finite durationRange uses DurationControl and multi-model selector uses CustomSelect
+  const rangeCatalog = makeLipSyncCatalog();
+  rangeCatalog.models[0].operations[0].parameters.duration = { type: 'integer', range: { min: 1, max: 15, step: 1 }, defaultValue: 5 };
+  rangeCatalog.models.push({
+    ...rangeCatalog.models[0],
+    id: 'dh-model-2',
+    label: 'Digital Human 2',
+  });
+  await act(async () => {
+    activeRoot.render(React.createElement(LipSyncConfigPanel, {
+      nodeId: 'lip-1',
+      nodeData: { ...swappedImgLip.data, params: { operation: 'digital_human', model: 'dh-model-1', duration: 6 } },
+      catalog: rangeCatalog,
+      onUpdateNodeData: (u) => updates.push(u),
+      onGenerate: () => {},
+      execBusy: false,
+    }));
+  });
+  assert.ok(Boolean(rootEl.querySelector('[data-testid="wf-lipsync-duration-input"]')));
+  await pickCustomSelectOption(rootEl, '[data-lipsync-model-select="true"]', 'Digital Human 2');
+  assert.equal(updates.at(-1).params.model, 'dh-model-2');
 });
 
 test('image-tools.css keeps box-sizing: border-box on .wf-imgtool-cutout-input and qualifies cutout card specificity', () => {

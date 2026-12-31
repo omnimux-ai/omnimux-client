@@ -337,6 +337,44 @@ const App: React.FC<CanvasAppProps> = ({
     };
   }, [boot.phase, persistence.status, persistence.resolveConflict, persistence.reloadFromServer, t]);
 
+  const mergeOverlapScopeKey = 'canvas:merge-overlap';
+  useEffect(() => {
+    const notice = persistence.mergeNotice;
+    if (boot.phase !== 'ready' || !notice) {
+      canvasNoticeService.dismissScope(mergeOverlapScopeKey);
+      return undefined;
+    }
+    canvasNoticeService.publish({
+      kind: 'merge_overlap_saved',
+      level: 'warning',
+      scopeKey: mergeOverlapScopeKey,
+      dedupeKey: `${mergeOverlapScopeKey}:${notice.snapshotId}`,
+      testId: 'wf-canvas-merge-overlap-notice',
+      message: t('app.mergeOverlapNotice'),
+      dismissible: true,
+      actions: [
+        {
+          id: 'restore-pre-merge',
+          label: t('app.mergeOverlapRestore'),
+          variant: 'secondary',
+          testId: 'wf-canvas-merge-overlap-restore',
+          onClick: () => {
+            void persistence.restoreHistorySnapshot(notice.snapshotId).then((ok) => {
+              if (ok) {
+                toast.success(t('app.mergeOverlapRestored'));
+              } else {
+                toast.error(t('app.mergeOverlapRestoreFailed'));
+              }
+            });
+          },
+        },
+      ],
+    });
+    return () => {
+      canvasNoticeService.dismissScope(mergeOverlapScopeKey);
+    };
+  }, [boot.phase, persistence.mergeNotice, persistence.restoreHistorySnapshot, t]);
+
   if (boot.phase === 'loading') {
     // 与宿主 CanvasBridge 加载态同构：一道 1.6px 细弧 + 一行说明，单一动效。
     // 两棵 React 树只共享视觉契约（DOM 结构 + CSS），不共享组件。

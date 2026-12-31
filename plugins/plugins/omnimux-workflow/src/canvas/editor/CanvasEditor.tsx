@@ -78,8 +78,7 @@ import { isDerivedTargetStillActive } from './utils/derivedTaskActivity.ts';
 import { useVideoMergeAction } from './hooks/useVideoMergeAction';
 import { useVideoCompareAction } from './hooks/useVideoCompareAction';
 import { useImageSlideshowAction } from './hooks/useImageSlideshowAction';
-import { VideoLipSyncModal } from './components/VideoTools/VideoLipSyncModal';
-import type { LipSyncCanvasCandidate } from '../../shared/videoTools/lipSyncContract.ts';
+import { createInitialLipSyncDraft, listLipSyncModels, validateLipSyncSelection } from '../../shared/videoTools/lipSyncContract.ts';
 import { commitLipSyncNode } from './utils/commitLipSyncNode.ts';
 import { deliverToConversation } from '../hooks/useAddToConversation';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
@@ -456,16 +455,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     () => planQuickLipSync(selectedRegularNodes as unknown as CanvasNode[]),
     [selectedRegularNodes],
   );
-  const [lipSyncModalPair, setLipSyncModalPair] = useState<{
-    image: LipSyncCanvasCandidate;
-    audio: LipSyncCanvasCandidate;
-  } | null>(null);
-  const lipSyncModalWorkspaceIdRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    setLipSyncModalPair(null);
-    lipSyncModalWorkspaceIdRef.current = null;
-  }, [workspaceId]);
 
   const isMergeTargetActive = useCallback(
     (targetWorkspaceId: string, targetNodeId: string) =>
@@ -560,8 +549,22 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       toast.warning(t('multiSelect.toast.needReadyImageAndAudio'));
       return;
     }
-    lipSyncModalWorkspaceIdRef.current = workspaceIdRef.current;
-    setLipSyncModalPair({ image: plan.image, audio: plan.audio });
+    const models = listLipSyncModels(liveState.catalogRuntime);
+    const model = models[0] ?? null;
+    const validation = model
+      ? validateLipSyncSelection(model, createInitialLipSyncDraft(model, plan.audio.durationSeconds))
+      : null;
+    const validatedParams = validation?.ok ? validation.params : {};
+    commitLipSyncNode({
+      workspaceId: workspaceIdRef.current,
+      imageNodeId: plan.image.nodeId,
+      audioNodeId: plan.audio.nodeId,
+      label: plan.image.label ? `${plan.image.label} ${t('videoLipSync.nodeLabel')}` : t('videoLipSync.nodeLabel'),
+      model,
+      validatedParams,
+      noWorkspaceMessage: t('videoLipSync.noWorkspace'),
+      createFailedMessage: t('videoLipSync.createFailed'),
+    });
   }, [hiddenNodeIds, t]);
 
   useCanvasDismissLayer({
@@ -2167,43 +2170,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
             : ''}
         </p>
       </CustomModal>
-
-      <VideoLipSyncModal
-        open={lipSyncModalPair !== null}
-        workspaceId={workspaceId ?? null}
-        lockedImage={lipSyncModalPair?.image ?? null}
-        lockedAudio={lipSyncModalPair?.audio ?? null}
-        onSubmit={(payload) => {
-          const openedWs = lipSyncModalWorkspaceIdRef.current;
-          if (!openedWs) {
-            toast.error(t('videoLipSync.noWorkspace'));
-            return;
-          }
-          if (openedWs !== workspaceIdRef.current) {
-            setLipSyncModalPair(null);
-            lipSyncModalWorkspaceIdRef.current = null;
-            return;
-          }
-          const ok = commitLipSyncNode({
-            workspaceId: openedWs,
-            imageNodeId: payload.imageNodeId,
-            audioNodeId: payload.audioNodeId,
-            label: t('videoLipSync.nodeLabel'),
-            model: payload.model,
-            validatedParams: payload.validatedParams,
-            noWorkspaceMessage: t('videoLipSync.noWorkspace'),
-            createFailedMessage: t('videoLipSync.createFailed'),
-          });
-          if (ok) {
-            setLipSyncModalPair(null);
-            lipSyncModalWorkspaceIdRef.current = null;
-          }
-        }}
-        onClose={() => {
-          setLipSyncModalPair(null);
-          lipSyncModalWorkspaceIdRef.current = null;
-        }}
-      />
     </div>
   );
 };

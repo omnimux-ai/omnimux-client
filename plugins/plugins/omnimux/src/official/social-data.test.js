@@ -696,6 +696,35 @@ describe('research video routing and fallback in fetchSocialData', () => {
     assert.equal(noQueryCursor.extras.cursor, undefined)
   })
 
+  it('propagates dedicated research-video channel-unavailable message for primary research platforms', async () => {
+    const client = createOfficialClient({
+      siteBaseUrl: 'https://site.example',
+      apiBaseUrl: 'https://api.example',
+      resolveApiKey: () => '',
+      resolveAccess: async () => ({ token: 'pat-tok', userId: 42 }),
+      fetcher: async () => Response.json({
+        error: { message: '当前分组 auto 下模型 research-video 无可用渠道 (distributor)' },
+      }, { status: 503 }),
+    })
+
+    await assert.rejects(
+      () => fetchSocialData(client, {
+        platform: 'xiaohongshu',
+        capability: 'video',
+        url: 'https://www.xiaohongshu.com/explore/sample123',
+      }),
+      (err) => {
+        assert.ok(err instanceof OmnimuxError)
+        assert.equal(err.code, 'CHANNEL_UNAVAILABLE')
+        assert.equal(err.status, 503)
+        assert.equal(err.retryable, true)
+        assert.equal(err.message, '社媒视频解析通道暂不可用，请稍后重试')
+        assert.equal(err.message.includes('该模型当前不可用'), false)
+        return true
+      },
+    )
+  })
+
   it('normalizes HTTP 405 route-method failures across search capabilities as non-retryable with remediation in message', async () => {
     const cases = [
       { platform: 'x', capability: 'search', model: 'x-search', field: 'keyword', query: '(from:sample_author) (device OR hardware) -filter:replies' },

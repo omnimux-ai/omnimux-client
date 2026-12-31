@@ -10,7 +10,7 @@ export const ROUTE_PREFIX = 'local-'
 export const CUSTOM_PREFIX = 'local-acp-'
 export const PROFILE_SEPARATOR = '@'
 export const PROFILE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/u
-export const KINDS = Object.freeze(['acp', 'codex', 'claude'])
+export const KINDS = Object.freeze(['acp', 'codex', 'claude', 'pi', 'muse', 'zcode'])
 export const MODES = Object.freeze(['read-only', 'workspace-write', 'danger-full-access'])
 export const EFFORT_ORDER = Object.freeze(['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
 
@@ -464,6 +464,38 @@ export const ENGINES = Object.freeze({
     railOrder: 32,
     permissionModes: ['read-only', 'ask', 'danger-full-access'],
     signIn: 'junie login',
+  },
+  'local-pi': {
+    id: 'local-pi',
+    name: 'Pi',
+    kind: 'pi',
+    cmd: 'pi',
+    args: ['--mode', 'rpc'],
+    railOrder: 7,
+    permissionModes: [],
+    signIn: 'pi',
+    signedIn: { fallback: { type: 'file', parts: ['.pi', 'agent', 'auth.json'], jsonNonEmptyObject: true } },
+  },
+  'local-muse': {
+    id: 'local-muse',
+    name: 'Muse',
+    kind: 'muse',
+    cmd: 'muse',
+    args: ['serve'],
+    env: { MUSE_NO_AUTO_UPDATE: '1', MUSE_LOGIN: '0', MUSE_LAUNCHER_INSTALL: '0' },
+    railOrder: 25,
+    permissionModes: ['read-only', 'ask', 'workspace-write', 'review', 'danger-full-access'],
+    signIn: 'muse login',
+  },
+  'local-zcode': {
+    id: 'local-zcode',
+    name: 'ZCode',
+    kind: 'zcode',
+    cmd: 'zcode',
+    args: ['app-server', '--stdio'],
+    railOrder: 28,
+    permissionModes: ['read-only', 'ask', 'workspace-write', 'danger-full-access'],
+    signIn: 'zcode login',
   },
   'local-iflow': {
     id: 'local-iflow',

@@ -9,6 +9,7 @@ import {
   SIDEBAR_GLOBAL,
 } from './sidebar-coordinator.js'
 import { installSidebarPanelChrome, MORE_MENU_SELECTOR } from './sidebar-panel-chrome.js'
+import { findAccountMenuElement, findOfficialMoreTrigger } from './nav-rail-host.js'
 import {
   getBusinessForcedLeftCollapse,
   getExplicitLeftCollapseIntent,
@@ -2330,5 +2331,49 @@ describe('nav-rail 固定左侧导航轨', () => {
       ),
       { numRuns: 16 },
     )
+  })
+
+  it('兄弟路径隔离：findOfficialMoreTrigger 与 findAccountMenuElement 忽略右侧栏引导页菜单与触发器', () => {
+    const { doc } = setupDom({ withOfficialMore: true })
+    const rightPanel = doc.createElement('section')
+    rightPanel.setAttribute('data-sidebar-right-panel', 'push')
+    const guideHost = doc.createElement('div')
+    guideHost.setAttribute('data-sidebar-right-guide', '')
+    const rightAnchor = doc.createElement('span')
+    rightAnchor.className = 'GuideBody_moreAnchor__i2jkG'
+    const rightBtn = doc.createElement('button')
+    rightBtn.type = 'button'
+    rightBtn.setAttribute('aria-haspopup', 'menu')
+    rightBtn.textContent = '更多工具'
+    rightAnchor.appendChild(rightBtn)
+    guideHost.appendChild(rightAnchor)
+    rightPanel.appendChild(guideHost)
+    doc.body.insertBefore(rightPanel, doc.body.firstChild)
+
+    const resolvedTrigger = findOfficialMoreTrigger(doc)
+    assert.equal(Boolean(resolvedTrigger), true)
+    assert.equal(resolvedTrigger?.getAttribute('aria-label') ?? null, '更多')
+
+    // 仅存在右侧栏触发器时必须返回 null，不得误选右侧栏按钮
+    for (const el of doc.querySelectorAll('nav[class*="panelList"] [class*="moreAnchor"]')) {
+      el.remove()
+    }
+    assert.equal(findOfficialMoreTrigger(doc), null)
+
+    // 已打开的右侧栏「更多工具」菜单不得被识别为左侧账户菜单
+    const rightMenu = doc.createElement('div')
+    rightMenu.setAttribute('role', 'menu')
+    rightMenu.setAttribute('data-menu-material', 'translucent')
+    rightMenu.setAttribute('data-match-anchor-width', '')
+    rightMenu.setAttribute('data-anchor-align', 'end')
+    rightMenu.className = 'GuideBody_moreMenu__i2jkG'
+    doc.body.appendChild(rightMenu)
+    assert.equal(findAccountMenuElement(doc), null)
+
+    const accountMenu = doc.createElement('div')
+    accountMenu.setAttribute('role', 'menu')
+    accountMenu.setAttribute('data-account-menu', 'true')
+    doc.body.appendChild(accountMenu)
+    assert.equal(findAccountMenuElement(doc)?.getAttribute('data-account-menu') ?? null, 'true')
   })
 })

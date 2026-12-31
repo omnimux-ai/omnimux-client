@@ -24,11 +24,21 @@ import {
   isValidMaxParallel,
   type CanvasWorkspaceSnapshot,
   type SaveCanvasWorkspacePayload,
+  type WorkspaceHistoryRestoreResult,
+  type WorkspacePatchPayload,
+  type WorkspacePatchResult,
   type WorkspaceSummary,
 } from '../../shared/canvasTypes.ts';
 import { workspaceSnapshotSchema } from './snapshotSchema.ts';
 import { WorkflowStoreError } from './WorkflowStoreError.ts';
 import { migrateSnapshot } from './snapshotMigration.ts';
+import { createWorkspaceEventBus, type WorkspaceEventBus } from './WorkspaceEventBus.ts';
+import {
+  createWorkspaceHistoryStore,
+  hashOperationPayload,
+  type WorkspaceHistoryStore,
+} from './WorkspaceHistoryStore.ts';
+import { applyWorkspacePatch } from './workspacePatchMerge.ts';
 
 /** Mirrors the snapshot schema name cap (workspaceSnapshotSchema). */
 const MAX_WORKSPACE_NAME_LENGTH = 200;
@@ -48,6 +58,10 @@ export type ResolveProjectRoot = (workspaceId: string) => ProjectRootRecord | nu
 export interface WorkspaceStore {
   /** Absolute workspaces root; sibling stores (assets.json) share this. */
   readonly workspacesDir: string;
+  /** Per-workspace live update event bus consumed by WorkspaceSSE. */
+  readonly events: WorkspaceEventBus;
+  /** Recoverable pre-merge / pre-restore snapshots and bounded idempotency log. */
+  readonly history: WorkspaceHistoryStore;
   /** Bound-project lookup; null when the canvas is not a local project. */
   resolveProjectRoot(workspaceId: string): ProjectRootRecord | null;
   /** Absolute canvas.json path after lazy migrate. */
@@ -55,8 +69,12 @@ export interface WorkspaceStore {
   list(): WorkspaceSummary[];
   create(name: string | undefined, id?: string, options?: { maxParallel?: number }): CanvasWorkspaceSnapshot;
   get(id: string): CanvasWorkspaceSnapshot;
-  save(id: string, payload: SaveCanvasWorkspacePayload): WorkspaceSaveResult;
+  save(id: string, payload: SaveCanvasWorkspacePayload, opts?: { actor?: string }): WorkspaceSaveResult;
+  patch(id: string, payload: WorkspacePatchPayload): WorkspacePatchResult;
   restoreSnapshot(snapshot: CanvasWorkspaceSnapshot, opts?: { projectRoot?: string }): CanvasWorkspaceSnapshot;
+  restoreHistorySnapshot(id: string, snapshotId: string, opts?: { actor?: string }): WorkspaceHistoryRestoreResult;
+  /** Serialize async multi-step mutations per workspace without blocking unrelated canvases. */
+  enqueueWrite<T>(id: string, fn: () => Promise<T> | T): Promise<T>;
   existsInProject(projectRoot: string, id: string): boolean;
   removeFromProject(projectRoot: string, id: string): void;
   remove(id: string): void;
@@ -147,6 +165,9 @@ export function createWorkspaceStore(opts: {
 }): WorkspaceStore {
   const { workspacesDir, resolveProjectRoot } = opts;
   mkdirSync(workspacesDir, { recursive: true });
+  const events = createWorkspaceEventBus();
+  const history = createWorkspaceHistoryStore({ workspacesDir, resolveProjectRoot });
+  const writeChains = new Map<string, Promise<void>>();
 
   const fileOf = (id: string) =>
     resolveCanvasFilePath({ workspacesDir, workspaceId: id, resolveProjectRoot });
@@ -164,6 +185,8 @@ export function createWorkspaceStore(opts: {
 
   return {
     workspacesDir,
+    events,
+    history,
     resolveProjectRoot(workspaceId: string): ProjectRootRecord | null {
       return resolveProjectRoot?.(workspaceId) ?? null;
     },
@@ -233,7 +256,7 @@ export function createWorkspaceStore(opts: {
       return requireSnapshot(id);
     },
 
-    save(id: string, payload: SaveCanvasWorkspacePayload): WorkspaceSaveResult {
+    save(id: string, payload: SaveCanvasWorkspacePayload, saveOpts?: { actor?: string }): WorkspaceSaveResult {
       const current = requireSnapshot(id);
       if (
         typeof payload.expectedVersion === 'number' &&
@@ -280,7 +303,130 @@ export function createWorkspaceStore(opts: {
       // measured/dragging/positionAbsolute 等瞬时键常驻 canvas.json。
       const cleaned = strict.data as CanvasWorkspaceSnapshot;
       atomicWriteJson(fileOf(id), cleaned);
+      events.emit({
+        workspaceId: id,
+        version: cleaned.version,
+        updatedAt: cleaned.metadata.updatedAt,
+        ...(saveOpts?.actor ? { actor: saveOpts.actor } : {}),
+      });
       return { snapshot: cleaned };
+    },
+
+    patch(id: string, payload: WorkspacePatchPayload): WorkspacePatchResult {
+      if (!isWorkspaceId(id)) {
+        throw new WorkflowStoreError('invalid-id', `invalid workspace id ${id}`);
+      }
+      if (
+        typeof payload.baseVersion !== 'number'
+        || !Number.isSafeInteger(payload.baseVersion)
+        || payload.baseVersion < 0
+      ) {
+        throw new WorkflowStoreError('invalid-args', 'baseVersion must be a non-negative integer');
+      }
+      const operationId = typeof payload.operationId === 'string' && payload.operationId.trim()
+        ? payload.operationId.trim()
+        : undefined;
+      let payloadHash: string | undefined;
+      if (operationId) {
+        const { operationId: _ignored, ...hashable } = payload;
+        payloadHash = hashOperationPayload(hashable);
+        const prior = history.readIdempotency(id, operationId);
+        if (prior) {
+          if (prior.payloadHash !== payloadHash) {
+            throw new WorkflowStoreError(
+              'operation_id_conflict',
+              `operationId ${operationId} was already used with a different payload`,
+              { operationId, version: prior.version },
+            );
+          }
+          const cached = prior.result as WorkspacePatchResult | undefined;
+          const live = readSnapshotFile(fileOf(id)) ?? cached?.workspace;
+          if (!live) {
+            throw new WorkflowStoreError('workspace-not-found', `workspace ${id} not found`);
+          }
+          return {
+            workspace: cached?.workspace ?? live,
+            serverAdvanced: cached?.serverAdvanced ?? false,
+            overlapped: cached?.overlapped ?? false,
+            overlapNodeIds: cached?.overlapNodeIds ?? [],
+            snapshotCaptured: cached?.snapshotCaptured ?? false,
+            ...(cached?.historySnapshot ? { historySnapshot: cached.historySnapshot } : {}),
+            replayed: true,
+          };
+        }
+      }
+
+      const current = requireSnapshot(id);
+      const merged = applyWorkspacePatch(current, payload);
+      if (!merged.changed) {
+        const result: WorkspacePatchResult = {
+          workspace: current,
+          serverAdvanced: merged.serverAdvanced,
+          overlapped: merged.overlapped,
+          overlapNodeIds: merged.overlapNodeIds,
+          snapshotCaptured: false,
+        };
+        if (operationId && payloadHash) {
+          history.recordIdempotency(id, {
+            operationId,
+            payloadHash,
+            version: current.version,
+            createdAt: new Date().toISOString(),
+            result,
+          });
+        }
+        return result;
+      }
+
+      const strict = workspaceSnapshotSchema.safeParse(merged.next);
+      if (!strict.success) {
+        throw new WorkflowStoreError(
+          'invalid-snapshot',
+          `snapshot failed schema validation: ${strict.error.issues
+            .slice(0, 3)
+            .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+            .join('; ')}`,
+        );
+      }
+
+      let historySnapshot: WorkspacePatchResult['historySnapshot'];
+      if (merged.overlapped || payload.forceHistorySnapshot) {
+        historySnapshot = history.capture(id, current, {
+          reason: 'before_merge',
+          overlapNodeIds: merged.overlapNodeIds,
+        });
+      }
+
+      const cleaned = strict.data as CanvasWorkspaceSnapshot;
+      atomicWriteJson(fileOf(id), cleaned);
+
+      const result: WorkspacePatchResult = {
+        workspace: cleaned,
+        serverAdvanced: merged.serverAdvanced,
+        overlapped: merged.overlapped,
+        overlapNodeIds: merged.overlapNodeIds,
+        snapshotCaptured: Boolean(historySnapshot),
+        ...(historySnapshot ? { historySnapshot } : {}),
+      };
+      if (operationId && payloadHash) {
+        history.recordIdempotency(id, {
+          operationId,
+          payloadHash,
+          version: cleaned.version,
+          createdAt: cleaned.metadata.updatedAt,
+          result,
+        });
+      }
+      events.emit({
+        workspaceId: id,
+        version: cleaned.version,
+        updatedAt: cleaned.metadata.updatedAt,
+        ...(payload.actor ? { actor: payload.actor } : {}),
+        ...(merged.changedNodeIds.length > 0 ? { changedNodeIds: merged.changedNodeIds } : {}),
+        ...(merged.changedEdgeIds.length > 0 ? { changedEdgeIds: merged.changedEdgeIds } : {}),
+        ...(operationId ? { operationId } : {}),
+      });
+      return result;
     },
 
     restoreSnapshot(snapshot: CanvasWorkspaceSnapshot, opts?: { projectRoot?: string }): CanvasWorkspaceSnapshot {
@@ -302,7 +448,78 @@ export function createWorkspaceStore(opts: {
         ? projectCanvasFile(opts.projectRoot, cleaned.id)
         : fileOf(cleaned.id);
       atomicWriteJson(targetFile, cleaned);
+      events.emit({
+        workspaceId: cleaned.id,
+        version: cleaned.version,
+        updatedAt: cleaned.metadata.updatedAt,
+      });
       return cleaned;
+    },
+
+    restoreHistorySnapshot(id: string, snapshotId: string, restoreOpts?: { actor?: string }): WorkspaceHistoryRestoreResult {
+      const current = requireSnapshot(id);
+      const stored = history.get(id, snapshotId);
+      if (!stored) {
+        throw new WorkflowStoreError('history-not-found', `history snapshot ${snapshotId} not found for workspace ${id}`);
+      }
+      const backupSnapshot = history.capture(id, current, {
+        reason: 'before_restore',
+      });
+      const now = new Date().toISOString();
+      const restored: CanvasWorkspaceSnapshot = {
+        schemaVersion: SNAPSHOT_SCHEMA_VERSION,
+        id: current.id,
+        name: stored.snapshot.name,
+        version: current.version + 1,
+        nodes: stored.snapshot.nodes,
+        edges: stored.snapshot.edges,
+        settings: stored.snapshot.settings,
+        metadata: {
+          createdAt: current.metadata.createdAt,
+          updatedAt: now,
+          nodeCount: stored.snapshot.nodes.length,
+        },
+      };
+      const strict = workspaceSnapshotSchema.safeParse(restored);
+      if (!strict.success) {
+        throw new WorkflowStoreError(
+          'invalid-snapshot',
+          `restored snapshot failed schema validation: ${strict.error.issues
+            .slice(0, 3)
+            .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+            .join('; ')}`,
+        );
+      }
+      const cleaned = strict.data as CanvasWorkspaceSnapshot;
+      atomicWriteJson(fileOf(id), cleaned);
+      events.emit({
+        workspaceId: id,
+        version: cleaned.version,
+        updatedAt: cleaned.metadata.updatedAt,
+        ...(restoreOpts?.actor ? { actor: restoreOpts.actor } : {}),
+        changedNodeIds: cleaned.nodes.map((node) => node.id),
+      });
+      return {
+        workspace: cleaned,
+        restoredFromSnapshotId: snapshotId,
+        backupSnapshot,
+      };
+    },
+
+    enqueueWrite<T>(id: string, fn: () => Promise<T> | T): Promise<T> {
+      const previous = writeChains.get(id) ?? Promise.resolve();
+      const run = previous.then(fn, fn);
+      const tail = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      writeChains.set(id, tail);
+      void tail.finally(() => {
+        if (writeChains.get(id) === tail) {
+          writeChains.delete(id);
+        }
+      });
+      return run;
     },
 
     existsInProject(projectRoot: string, id: string): boolean {
@@ -337,6 +554,7 @@ export function createWorkspaceStore(opts: {
       if (existsSync(homeDir)) {
         rmSync(homeDir, { recursive: true, force: true });
       }
+      history.removeAll(id);
     },
   };
 }

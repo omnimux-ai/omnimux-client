@@ -36,7 +36,7 @@ import { registerInspirationSkills } from './inspiration-skills.js'
 import { createTextCompleteAdapter, createVideoAnalyzeAdapter } from './hub-tools.js'
 import { resolveInspirationLocalVideo } from './resolve-local-video.js'
 import { createInspirationMediaProvider, resolveInspirationManagedMedia } from './media-provider.js'
-import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, objectParams, requestRejection, sanitizeLosslessJson } from '../lib/host-kit.js'
+import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, getBilingualFallbackQuery, objectParams, requestRejection, sanitizeLosslessJson } from '../lib/host-kit.js'
 
 export const name = 'omnimux-inspiration'
 export const inject = ['tools']
@@ -593,7 +593,39 @@ export function apply(ctx) {
         }, timeoutMs)
         timer.unref?.()
       }
-      let onRaceAbort = null
+      const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : 0
+      const raceWithAbort = async (task) => {
+        if (timeoutMs <= 0 && !exec?.signal) return task
+        if (controller.signal.aborted) {
+          throw controller.signal.reason || createAbortError('cloud inspiration search aborted')
+        }
+        const observed = Promise.resolve(task)
+        observed.then(undefined, (err) => {
+          if (controller.signal.aborted) {
+            console.debug?.('[omnimux-inspiration] cloud inspiration promise settled after abort/timeout:', err instanceof Error ? err.message : String(err))
+          }
+        })
+        let localOnAbort = null
+        try {
+          return await Promise.race([
+            observed,
+            new Promise((_, reject) => {
+              localOnAbort = () => {
+                reject(controller.signal.reason || createAbortError('cloud inspiration search aborted'))
+              }
+              if (controller.signal.aborted) {
+                localOnAbort()
+                return
+              }
+              controller.signal.addEventListener('abort', localOnAbort, { once: true })
+            }),
+          ])
+        } finally {
+          if (localOnAbort) {
+            controller.signal.removeEventListener('abort', localOnAbort)
+          }
+        }
+      }
       try {
         if (controller.signal.aborted) {
           extraCloud.cloud_status = timedOut ? 'timeout' : 'aborted'
@@ -612,7 +644,7 @@ export function apply(ctx) {
             ...extraCloud,
           }, { undefinedProperty: 'null', nullishFallback: {} })
         }
-        const listPromise = catalog.listItems({
+        const baseQuery = {
           q: safeArgs.query,
           type: safeArgs.type,
           tag: safeArgs.tag,
@@ -625,29 +657,24 @@ export function apply(ctx) {
           duration_max: safeArgs.duration_max,
           page,
           page_size: pageSize,
-        }, { signal: controller.signal })
-        const cloudRes = timeoutMs > 0 || exec?.signal
-          ? await Promise.race([
-              listPromise,
-              new Promise((_, reject) => {
-                onRaceAbort = () => {
-                  reject(controller.signal.reason || createAbortError('cloud inspiration search aborted'))
-                }
-                if (controller.signal.aborted) {
-                  onRaceAbort()
-                  return
-                }
-                controller.signal.addEventListener('abort', onRaceAbort, { once: true })
-              }),
-            ])
-          : await listPromise
+        }
+        let cloudRes = await raceWithAbort(catalog.listItems(baseQuery, { signal: controller.signal }))
+        let cloudRows = Array.isArray(cloudRes?.items) ? cloudRes.items : []
+        const trimmedQuery = typeof safeArgs.query === 'string' ? safeArgs.query.trim() : ''
+        const hasRemainingBudget = deadline === 0 || deadline - Date.now() > 300
+        if (cloudRows.length === 0 && trimmedQuery && !controller.signal.aborted && hasRemainingBudget) {
+          const fallbackQ = getBilingualFallbackQuery(trimmedQuery)
+          if (fallbackQ && fallbackQ !== trimmedQuery.toLowerCase()) {
+            cloudRes = await raceWithAbort(catalog.listItems({ ...baseQuery, q: fallbackQ }, { signal: controller.signal }))
+            cloudRows = Array.isArray(cloudRes?.items) ? cloudRes.items : []
+          }
+        }
         const localByCloudId = new Map()
         for (const localRow of store.readAll()) {
           if (typeof localRow?.cloud_id === 'string' && localRow.cloud_id.trim()) {
             localByCloudId.set(localRow.cloud_id.trim(), localRow.id)
           }
         }
-        const cloudRows = Array.isArray(cloudRes?.items) ? cloudRes.items : []
         const cloudItems = cloudRows.map((row) => {
           const rawId = row?.id != null ? String(row.id).trim() : ''
           const mediaUrls = Array.isArray(row?.media_urls) ? row.media_urls : []
@@ -698,7 +725,6 @@ export function apply(ctx) {
           extraCloud.cloud_total = 0
         }
       } finally {
-        if (onRaceAbort) controller.signal.removeEventListener('abort', onRaceAbort)
         if (timer) clearTimeout(timer)
         if (exec?.signal) exec.signal.removeEventListener?.('abort', onOuterAbort)
       }

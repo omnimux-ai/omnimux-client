@@ -27,6 +27,7 @@ export function createWorkflowConnectTool(deps: WorkflowAgentDeps): AgentToolSpe
       target: { type: 'string', required: true, description: 'Target (downstream) node id' },
       source_handle: { type: 'string', description: 'Source handle (default out)' },
       target_handle: { type: 'string', description: 'Target handle (default in)' },
+      operation_id: { type: 'string', description: 'Optional idempotency key for safe retries' },
     }),
     output: jsonOut,
     async execute(args, exec?: unknown) {
@@ -46,21 +47,41 @@ export function createWorkflowConnectTool(deps: WorkflowAgentDeps): AgentToolSpe
       });
       if ('error' in resolved) return resolved;
       const { workspaceId } = resolved;
+      const operationId = readString(args, 'operation_id');
 
       return withWorkspace(store, workspaceId, (_snapshot) => {
-        const result = mutateWorkspaceGraph(store, workspaceId, {
-          addEdges: [{
-            source,
-            target,
-            sourceHandle: readString(args, 'source_handle'),
-            targetHandle: readString(args, 'target_handle'),
-          }],
-        }, mutationContext(deps));
-        if (!result.ok) return errorBody(result.error, result.message);
+        const result = mutateWorkspaceGraph(
+          store,
+          workspaceId,
+          {
+            addEdges: [{
+              source,
+              target,
+              sourceHandle: readString(args, 'source_handle'),
+              targetHandle: readString(args, 'target_handle'),
+            }],
+          },
+          mutationContext(deps),
+          {
+            ...(operationId ? { operationId } : {}),
+            idempotencyPayload: { op: 'workflow_connect', source, target, sourceHandle: readString(args, 'source_handle'), targetHandle: readString(args, 'target_handle') },
+            actor: sessionContext.sessionId,
+          },
+        );
+        if (!result.ok) {
+          return {
+            ...errorBody(result.error, result.message),
+            ...(result.reasonCode ? { reasonCode: result.reasonCode } : {}),
+          };
+        }
         const edge = result.snapshot.edges.find(
           (row) => row.source === source && row.target === target,
         );
-        return { workspace: workspaceSummary(result.snapshot), edge };
+        return {
+          workspace: workspaceSummary(result.snapshot),
+          edge,
+          ...(result.replayed ? { replayed: true } : {}),
+        };
       });
     },
   };

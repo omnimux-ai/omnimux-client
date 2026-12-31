@@ -35,6 +35,7 @@ export const RESEARCH_PRIMARY_PLATFORMS = Object.freeze(
 
 const H264_CODEC_RE = /^(?:h264|avc1?|avc3)/i
 const RESEARCH_MEDIA_PATHNAME = '/api/research/v1/media'
+export const RESEARCH_VIDEO_CHANNEL_UNAVAILABLE_MESSAGE = '社媒视频解析通道暂不可用，请稍后重试'
 
 /**
  * Resolve a signed `/api/research/v1/media?...` path against `siteBaseUrl` with
@@ -249,11 +250,25 @@ export async function fetchResearchVideo(client, args, options = {}) {
     ? args.quality.trim()
     : 'highest'
 
-  const json = await client.withPat('/api/research/v1/video', {
-    method: 'POST',
-    ...(options.signal ? { signal: options.signal } : {}),
-    body: { url, quality },
-  })
+  let json
+  try {
+    json = await client.withPat('/api/research/v1/video', {
+      method: 'POST',
+      ...(options.signal ? { signal: options.signal } : {}),
+      body: { url, quality },
+    })
+  } catch (error) {
+    if (options.signal?.aborted || error?.name === 'AbortError' || error?.code === 'ABORT_ERR') {
+      throw error
+    }
+    if (error?.code === 'CHANNEL_UNAVAILABLE') {
+      throw new OmnimuxError('CHANNEL_UNAVAILABLE', RESEARCH_VIDEO_CHANNEL_UNAVAILABLE_MESSAGE, {
+        status: typeof error.status === 'number' ? error.status : 503,
+        retryable: true,
+      })
+    }
+    throw error
+  }
 
   const row = json && typeof json === 'object' ? /** @type {Record<string, unknown>} */ (json) : {}
   const hasError = row.error && typeof row.error === 'object'
@@ -261,6 +276,12 @@ export async function fetchResearchVideo(client, args, options = {}) {
     : Boolean(row.error)
   if (row.success === false || row.ok === false || hasError || !row.data || typeof row.data !== 'object') {
     const failure = classifyQuotaFailure({ body: row })
+    if (failure.kind === 'channel-unavailable') {
+      throw new OmnimuxError(failure.code, RESEARCH_VIDEO_CHANNEL_UNAVAILABLE_MESSAGE, {
+        status: failure.status || 503,
+        retryable: true,
+      })
+    }
     const code = failure.kind === 'other' ? 'omnimux-request-failed' : failure.code
     throw new OmnimuxError(code, failure.message || '社媒视频解析失败，请稍后重试', {
       ...(failure.status ? { status: failure.status } : {}),

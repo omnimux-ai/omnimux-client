@@ -111,6 +111,8 @@ export function refreshSearchDirs({ platform = process.platform, env = process.e
     '.qoder-cn/bin',
     '.qoder-cn/entry',
     '.hermes/bin',
+    '.muse/bin',
+    '.zcode/bin',
     '.bun/bin',
     '.cargo/bin',
     '.npm-global/bin',
@@ -1056,7 +1058,16 @@ export async function probeSignIn(executable, check, {
       targetPath = join(home, ...check.parts)
     }
     if (existsSync(targetPath)) {
-      if (Array.isArray(check.jsonKeys) && check.jsonKeys.length > 0) {
+      if (check.jsonNonEmptyObject === true) {
+        try {
+          const parsed = JSON.parse(readFileSync(targetPath, 'utf8').replace(/^\uFEFF/u, ''))
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.keys(parsed).length > 0) {
+            return true
+          }
+        } catch (err) {
+          debug('probe auth json parse skipped', err)
+        }
+      } else if (Array.isArray(check.jsonKeys) && check.jsonKeys.length > 0) {
         if (readJsonHasAnyKey(targetPath, check.jsonKeys)) return true
       } else {
         return true

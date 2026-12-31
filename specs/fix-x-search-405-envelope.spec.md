@@ -27,4 +27,4 @@
 - 性质：搜索能力维持 `POST /v1/chat/completions` 契约，遇到 HTTP 405（含 HTTP 200 `{ code: 405 }` 信封）时恒抛 `status: 405`、`retryable: false` 的 `OmnimuxError`，消息与 `remediation` 均含 `HTTP 405`、对应模型名及禁改词重试或 shell 绕行提示且不含“请稍后重试”；`canFallbackToResearch` 拦截 `retryable === false`，兄弟能力 `video`/`post`/`tweet` 在 HTTP 405 时不调用 `withPat`。
 - 属性用例：`plugins/plugins/omnimux/src/official/social-data.test.js`
 - 撤回后失败：运行 `node --test plugins/plugins/omnimux/src/official/social-data.test.js`，首轮基线抛出裸 `OmnimuxError: Method Not Allowed`（缺 `retryable: false`、`HTTP 405` 与 `x-search` 提示）；复审补强兄弟回退断言后，未校验 `retryable !== false` 的旧代码在 `tiktok/video` HTTP 405 时触发 `withPat`（`true !== false`，25 项中 1 项失败）。
-- 恢复后通过：运行 `node --test plugins/plugins/omnimux/src/official/social-data.test.js`，25/25 全部通过，退出码为 0。
+- 恢复后通过：运行 `node --test plugins/plugins/omnimux/src/official/social-data.test.js`，26/26 全部通过，退出码为 0。

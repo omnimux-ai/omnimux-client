@@ -39,12 +39,30 @@ import {
 } from './persistPolicy';
 import { decideRemoteVersionAdvance, type GraphReconcileDecision } from './persistConflict';
 import { sanitizeEdges, sanitizeNodes, signatureOf } from './persistSanitize';
+import { planClipWriteRebase } from './rebaseClipWrite';
 import { planHostWriteRebase, rebaseHostWrite, type HostWriteRebase } from './rebaseExecutionWrite';
+import { rebaseGraphThreeWay } from './rebaseGraphThreeWay';
+import { buildWorkspacePatch } from './workspacePatch';
+import {
+  patchWorkspace,
+  restoreWorkspaceHistory,
+  subscribeWorkspaceEvents,
+} from './workspaceSyncClient';
+import type { WorkspaceHistorySummary } from '../../shared/canvasTypes';
 
 const AUTOSAVE_DEBOUNCE_MS = 1000;
 const SAVED_BADGE_MS = 2500;
 /** PR3: external-edit version poll interval (visible tab only). */
 const EXTERNAL_WATCH_INTERVAL_MS = 3000;
+const EXTERNAL_WATCH_SSE_FALLBACK_MS = 15_000;
+const SSE_REFRESH_DEBOUNCE_MS = 120;
+
+export interface MergeOverlapNotice {
+  snapshotId: string;
+  version: number;
+  overlapNodeIds: string[];
+  createdAt: string;
+}
 
 export type AutosaveStatus =
   | 'idle'
@@ -77,6 +95,11 @@ export interface PersistenceController {
   resolveConflict: () => Promise<void>;
   /** Discard local changes and re-hydrate from the server snapshot. */
   reloadFromServer: () => Promise<void>;
+  /** Lightweight Strategy-A notice when a same-field merge captured a backup snapshot. */
+  mergeNotice: MergeOverlapNotice | null;
+  dismissMergeNotice: () => void;
+  /** Restore a pre-merge history snapshot by advancing workspace version monotonically. */
+  restoreHistorySnapshot: (snapshotId: string) => Promise<boolean>;
 }
 
 export interface UseWorkspacePersistenceOptions {
@@ -129,6 +152,36 @@ function installClipGraph(graph: GraphCapture, plan: HostWriteRebase) {
   useCanvasStore.setState({ ...graph, ...history });
 }
 
+function composeThreeWayAndClipRebase(args: {
+  savedBase: GraphCapture;
+  patchBase: GraphCapture;
+  local: GraphCapture;
+  remote: CanvasWorkspaceSnapshot;
+  workspaceId: string;
+}) {
+  const clipPlan = planClipWriteRebase(args.savedBase, args.remote, args.workspaceId, 'keep-local');
+  // Apply durable Clip protection to the live graph BEFORE generic 3-way rebase so
+  // a stale local delete of an obsolete Clip output does not drop a refreshed export
+  // during a mixed remote advance (Clip export + unrelated Agent edit).
+  const liveLocal = clipPlan ? (clipPlan.apply(args.local) ?? args.local) : args.local;
+  const threeWay = rebaseGraphThreeWay({
+    base: args.patchBase,
+    local: liveLocal,
+    remote: args.remote,
+    workspaceId: args.workspaceId,
+  });
+  const replayHistory = clipPlan
+    ? (frame: GraphCapture) => {
+        // Run clipPlan BEFORE threeWay: if threeWay inserts a newly exported
+        // Clip material first, planClipWriteRebase sees `existing && !baseNodes.has(node.id)`
+        // and returns undefined.
+        const afterClip = clipPlan.replayHistory(frame) ?? frame;
+        return threeWay.replayHistory(afterClip) ?? afterClip;
+      }
+    : threeWay.replayHistory;
+  return { ...threeWay, replayHistory };
+}
+
 export function useWorkspacePersistence(
   workspace: CanvasWorkspaceSnapshot | null,
   opts: UseWorkspacePersistenceOptions = {},
@@ -136,8 +189,13 @@ export function useWorkspacePersistence(
   const enabled = opts.enabled !== false;
   const [status, setStatus] = useState<AutosaveStatus>('idle');
   const [isDirty, setIsDirty] = useState(false);
+  const [mergeNotice, setMergeNotice] = useState<MergeOverlapNotice | null>(null);
 
   const workspaceRef = useRef<CanvasWorkspaceSnapshot | null>(workspace);
+  const pendingForceHistorySnapshotRef = useRef(false);
+  const sseConnectedRef = useRef(false);
+  const patchSupportedRef = useRef(true);
+  const sseRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scopeRef = useRef({ workspaceId: workspace?.id ?? null });
   if (scopeRef.current.workspaceId !== (workspace?.id ?? null)) {
     scopeRef.current = { workspaceId: workspace?.id ?? null };
@@ -196,6 +254,9 @@ export function useWorkspacePersistence(
     if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
     savedBadgeTimerRef.current = null;
     conflictRef.current = false;
+    pendingForceHistorySnapshotRef.current = false;
+    patchSupportedRef.current = true;
+    setMergeNotice(null);
     // 以磁盘/服务端快照为 last-saved，不读可能已被 reset 的 store
     rememberSaved(confirmedSnapshot(workspace));
     setIsDirty(false);
@@ -284,6 +345,26 @@ export function useWorkspacePersistence(
         onSavedRef.current?.(snapshot);
       }
       return { graph: rebased, saved, clipWrite: { base, remote: snapshot, mode } };
+    }
+    if (decision === 'conflict' && !keepLocal && typeof globalThis.fetch === 'function' && patchSupportedRef.current) {
+      const threeWay = composeThreeWayAndClipRebase({
+        savedBase: base,
+        patchBase: base,
+        local: current,
+        remote: snapshot,
+        workspaceId: ws.id,
+      });
+      if (threeWay.overlapped) {
+        pendingForceHistorySnapshotRef.current = true;
+      }
+      const historyPatch = useCanvasStore.getState().rebaseHistory?.(threeWay.replayHistory);
+      useCanvasStore.setState({ ...threeWay.graph, ...historyPatch });
+      rememberSaved(saved);
+      const dirty = graphSig(threeWay.graph.nodes, threeWay.graph.edges) !== saved.signature;
+      setIsDirty(dirty);
+      setStatus(dirty ? 'pending' : 'idle');
+      onSavedRef.current?.(snapshot);
+      return { graph: threeWay.graph, saved };
     }
     if (keepLocal && !plan) {
       rememberSaved(saved);
@@ -377,6 +458,26 @@ export function useWorkspacePersistence(
         edges: sanitizeEdges(value.edges),
         expectedVersion: saved.version,
       });
+      const publishHistoryNotice = (summary: WorkspaceHistorySummary | undefined) => {
+        if (!summary || !isCurrentScope(scope)) return;
+        setMergeNotice({
+          snapshotId: summary.id,
+          version: summary.version,
+          overlapNodeIds: summary.overlapNodeIds ?? [],
+          createdAt: summary.createdAt,
+        });
+      };
+      const newOpId = () => (
+        typeof globalThis.crypto?.randomUUID === 'function'
+          ? `op_${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`
+          : `op_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+      );
+      const canUsePatch = () => (
+        typeof globalThis.fetch === 'function'
+        && patchSupportedRef.current
+        && !keepLocal
+        && saved.graph !== undefined
+      );
       const readLatest = async (): Promise<CanvasWorkspaceSnapshot | undefined> => {
         const latest = await getWorkspace(ws.id).catch(() => undefined);
         const snapshot = latest?.ok ? latest.body.workspace : undefined;
@@ -427,6 +528,105 @@ export function useWorkspacePersistence(
           return resolution ? complete(resolution) : saved;
         }
         if (current) setStatus('saving');
+        if (canUsePatch()) {
+          const applyPatchSuccess = (
+            patchedBody: {
+              workspace: CanvasWorkspaceSnapshot;
+              serverAdvanced?: boolean;
+              snapshotCaptured?: boolean;
+              historySnapshot?: WorkspaceHistorySummary;
+            },
+            patchBase: GraphCapture,
+            savedBase: GraphCapture,
+          ) => {
+            if (isCurrentScope(scope)) pendingForceHistorySnapshotRef.current = false;
+            if (patchedBody.snapshotCaptured && patchedBody.historySnapshot) {
+              publishHistoryNotice(patchedBody.historySnapshot);
+            }
+            const persisted = patchedBody.workspace;
+            if (patchedBody.serverAdvanced && isCurrentScope(scope)) {
+              const liveNow = readStoreCapture();
+              const rebased = composeThreeWayAndClipRebase({
+                savedBase,
+                patchBase,
+                local: liveNow,
+                remote: persisted,
+                workspaceId: ws.id,
+              });
+              const historyPatch = useCanvasStore.getState().rebaseHistory?.(rebased.replayHistory);
+              useCanvasStore.setState({ ...rebased.graph, ...historyPatch });
+              if (rebased.overlapped) {
+                pendingForceHistorySnapshotRef.current = true;
+              }
+            }
+            return complete(persisted);
+          };
+          const forceHistorySnapshot = isCurrentScope(scope) && pendingForceHistorySnapshotRef.current;
+          const opId = newOpId();
+          const patchPayload = buildWorkspacePatch(saved.graph, decision.snapshot, {
+            workspaceId: ws.id,
+            baseVersion: saved.version,
+            operationId: opId,
+            actor: 'ui',
+            forceHistorySnapshot,
+          });
+          if (!patchPayload) {
+            if (isCurrentScope(scope)) {
+              const canonicalSig = signatureOf(decision.snapshot.nodes, decision.snapshot.edges, { workspaceId: ws.id });
+              rememberSaved({ ...saved, signature: canonicalSig });
+              pendingForceHistorySnapshotRef.current = false;
+              clearAutosaveTimer();
+              setIsDirty(false);
+              setStatus('idle');
+            }
+            return saved;
+          }
+          const patched = await patchWorkspace(ws.id, patchPayload);
+          if (patched.status === 404 || patched.status === 405) {
+            if (isCurrentScope(scope)) patchSupportedRef.current = false;
+          } else if (patched.ok && patched.body.workspace?.id === ws.id) {
+            return applyPatchSuccess(patched.body, decision.snapshot, saved.graph);
+          } else if (!patched.ok) {
+            if (patched.status === 409) {
+              // Retry once against a fresh server snapshot via 3-way merge.
+              const remote = await readLatest();
+              if (remote && isCurrentScope(scope)) {
+                const latest = resolveRemoteAdvance(remote);
+                if (typeof latest === 'object') {
+                  reconcile(latest);
+                  cause = inferPersistCause(graph.nodes.length);
+                  const retryDecision = decide(graph, cause);
+                  if (!retryDecision.snapshot) {
+                    if (retryDecision.reason === 'unchanged') {
+                      pendingForceHistorySnapshotRef.current = false;
+                      return complete(remote);
+                    }
+                  } else {
+                    const retryPatch = buildWorkspacePatch(saved.graph, retryDecision.snapshot, {
+                      workspaceId: ws.id,
+                      baseVersion: saved.version,
+                      operationId: newOpId(),
+                      actor: 'ui',
+                      forceHistorySnapshot: isCurrentScope(scope) && pendingForceHistorySnapshotRef.current,
+                    });
+                    if (!retryPatch) {
+                      pendingForceHistorySnapshotRef.current = false;
+                      return complete(remote);
+                    }
+                    const retried = await patchWorkspace(ws.id, retryPatch);
+                    if (retried.ok && retried.body.workspace?.id === ws.id) {
+                      return applyPatchSuccess(retried.body, retryDecision.snapshot, saved.graph);
+                    }
+                  }
+                } else if (latest === 'reload' || latest === 'adopt') {
+                  return complete(remote);
+                }
+              }
+            }
+            if (isCurrentScope(scope)) setStatus(conflictRef.current ? 'conflict' : 'error');
+            return { error: patched.body.message ?? '画布保存失败，请重试', saved: { ...saved, clipWrites } };
+          }
+        }
         let result = await put(decision.snapshot);
         if (result.status === 409) {
           // One automatic retry. Further contention leaves the conflict
@@ -504,6 +704,7 @@ export function useWorkspacePersistence(
       if (conflictRef.current) return;
       if (!dirty) {
         clearAutosaveTimer();
+        pendingForceHistorySnapshotRef.current = false;
         setStatus((prev) => (prev === 'pending' ? 'idle' : prev));
         return;
       }
@@ -645,6 +846,8 @@ export function useWorkspacePersistence(
         return;
       }
       conflictRef.current = false;
+      pendingForceHistorySnapshotRef.current = false;
+      setMergeNotice(null);
       const saved = confirmedSnapshot(snapshot);
       rememberSaved(saved);
       useCanvasStore.getState().hydrateGraph(snapshot.nodes, snapshot.edges);
@@ -656,14 +859,95 @@ export function useWorkspacePersistence(
     }
   }, [clearAutosaveTimer, rememberSaved]);
 
-  // PR3 external-edit watcher: agent tools bump version without this window
-  // noticing. Poll /version while visible; same-graph advances adopt the
-  // remote version, clean local reloads, only a real split surfaces conflict.
+  const dismissMergeNotice = useCallback(() => {
+    setMergeNotice(null);
+  }, []);
+
+  const restoreHistorySnapshot = useCallback(async (snapshotId: string): Promise<boolean> => {
+    const ws = workspaceRef.current;
+    const scope = scopeRef.current;
+    if (!ws || !snapshotId) return false;
+    clearAutosaveTimer();
+    try {
+      if (savingRef.current) await savingRef.current;
+      if (!isCurrentScope(scope)) return false;
+      const result = await restoreWorkspaceHistory(ws.id, snapshotId);
+      if (!isCurrentScope(scope)) return false;
+      if (!result.ok || result.body.workspace?.id !== ws.id) {
+        return false;
+      }
+      const restored = result.body.workspace;
+      conflictRef.current = false;
+      pendingForceHistorySnapshotRef.current = false;
+      setMergeNotice(null);
+      rememberSaved(confirmedSnapshot(restored));
+      useCanvasStore.getState().hydrateGraph(restored.nodes, restored.edges);
+      setIsDirty(false);
+      setStatus('idle');
+      onSavedRef.current?.(restored);
+      return true;
+    } catch (error) {
+      console.debug(
+        '[omnimux-workflow/persistence] restoreHistorySnapshot failed:',
+        error instanceof Error ? error.message : String(error),
+      );
+      return false;
+    }
+  }, [clearAutosaveTimer, rememberSaved]);
+
+  // Real-time workspace SSE + adaptive polling fallback:
+  // Agent writes broadcast `workspace_updated` immediately (120ms debounce);
+  // polling drops to 15s while SSE is live and falls back to 3s otherwise.
   useEffect(() => {
     if (!enabled) return;
     let inFlight = false;
+    let disposed = false;
+    const syncLatest = async () => {
+      if (disposed || inFlight) return;
+      if (!enabledRef.current) return;
+      const ws = workspaceRef.current;
+      const scope = scopeRef.current;
+      if (!ws || savingRef.current || conflictRef.current) return;
+      inFlight = true;
+      try {
+        const latest = await getWorkspace(ws.id);
+        if (disposed || !isCurrentScope(scope) || savingRef.current || conflictRef.current) return;
+        if (!latest.ok || !latest.body.workspace) {
+          setStatus('error');
+          return;
+        }
+        const decision = resolveRemoteAdvance(latest.body.workspace);
+        if (typeof decision === 'object' && !decision.clipWrite && !timerRef.current) {
+          armAutosave(decision.graph, inferPersistCause(decision.graph.nodes.length));
+        } else if (typeof decision === 'object' && decision.clipWrite && timerRef.current) {
+          const dirty = graphSig(decision.graph.nodes, decision.graph.edges) !== decision.saved.signature;
+          if (dirty) armAutosave(decision.graph, inferPersistCause(decision.graph.nodes.length));
+          else clearAutosaveTimer();
+        }
+      } catch (error) {
+        console.debug(
+          '[omnimux-workflow/persistence] syncLatest failed:',
+          error instanceof Error ? error.message : String(error),
+        );
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    let pollInterval: ReturnType<typeof setInterval> | null = null;
+    const resetPollInterval = () => {
+      if (disposed) return;
+      if (pollInterval !== null) clearInterval(pollInterval);
+      const delay = sseConnectedRef.current
+        ? EXTERNAL_WATCH_SSE_FALLBACK_MS
+        : EXTERNAL_WATCH_INTERVAL_MS;
+      pollInterval = setInterval(() => {
+        void tick();
+      }, delay);
+    };
+
     const tick = async () => {
-      if (inFlight) return;
+      if (inFlight || disposed) return;
       if (!enabledRef.current) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const ws = workspaceRef.current;
@@ -672,40 +956,80 @@ export function useWorkspacePersistence(
       inFlight = true;
       try {
         const probe = await getWorkspaceVersion(ws.id);
-        if (!isCurrentScope(scope)) return;
-        // 两次 await 期间可能有自己的保存开始/完成：它已经处理过版本，
-        // 这里再判会用旧快照覆盖新版本。
+        if (disposed || !isCurrentScope(scope)) return;
         if (savingRef.current || conflictRef.current) return;
         if (!probe.ok || typeof probe.body.version !== 'number') return;
         if (probe.body.version <= serverVersionRef.current) return;
         const latest = await getWorkspace(ws.id);
-        if (!isCurrentScope(scope) || savingRef.current || conflictRef.current) return;
+        if (disposed || !isCurrentScope(scope) || savingRef.current || conflictRef.current) return;
         if (!latest.ok || !latest.body.workspace) {
           setStatus('error');
           return;
         }
         const decision = resolveRemoteAdvance(latest.body.workspace);
-        // Issue #3595: a version-only advance still needs the local save.
         if (typeof decision === 'object' && !decision.clipWrite && !timerRef.current) {
           armAutosave(decision.graph, inferPersistCause(decision.graph.nodes.length));
         } else if (typeof decision === 'object' && decision.clipWrite && timerRef.current) {
-          // A queued debounce timer captured pre-rebase state; re-arm with the
-          // merged graph (or cancel if clean) so it cannot revert the Host write.
           const dirty = graphSig(decision.graph.nodes, decision.graph.edges) !== decision.saved.signature;
           if (dirty) armAutosave(decision.graph, inferPersistCause(decision.graph.nodes.length));
           else clearAutosaveTimer();
         }
-      } catch {
-        // Probe failures are silent — the next tick retries.
+      } catch (error) {
+        console.debug(
+          '[omnimux-workflow/persistence] poll tick failed:',
+          error instanceof Error ? error.message : String(error),
+        );
       } finally {
         inFlight = false;
       }
     };
-    const timer = setInterval(() => {
-      void tick();
-    }, EXTERNAL_WATCH_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [armAutosave, enabled, resolveRemoteAdvance]);
 
-  return { status, isDirty, saveNow, flushPendingSave, resolveConflict, reloadFromServer };
+    const wsId = workspaceRef.current?.id;
+    const unsubscribeSse = typeof globalThis.fetch === 'function' && wsId
+      ? subscribeWorkspaceEvents(
+        wsId,
+        ({ version }) => {
+          if (disposed) return;
+          if (version !== undefined && version <= serverVersionRef.current) return;
+          if (sseRefreshTimerRef.current) clearTimeout(sseRefreshTimerRef.current);
+          sseRefreshTimerRef.current = setTimeout(() => {
+            sseRefreshTimerRef.current = null;
+            if (!disposed) void syncLatest();
+          }, SSE_REFRESH_DEBOUNCE_MS);
+        },
+        {
+          onConnectionChange(connected) {
+            if (sseConnectedRef.current === connected) return;
+            sseConnectedRef.current = connected;
+            resetPollInterval();
+          },
+        },
+      )
+      : () => {};
+
+    resetPollInterval();
+
+    return () => {
+      disposed = true;
+      if (sseRefreshTimerRef.current) {
+        clearTimeout(sseRefreshTimerRef.current);
+        sseRefreshTimerRef.current = null;
+      }
+      if (pollInterval !== null) clearInterval(pollInterval);
+      unsubscribeSse();
+      sseConnectedRef.current = false;
+    };
+  }, [armAutosave, clearAutosaveTimer, enabled, resolveRemoteAdvance, workspace?.id]);
+
+  return {
+    status,
+    isDirty,
+    saveNow,
+    flushPendingSave,
+    resolveConflict,
+    reloadFromServer,
+    mergeNotice,
+    dismissMergeNotice,
+    restoreHistorySnapshot,
+  };
 }

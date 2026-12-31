@@ -278,9 +278,14 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
       await flushUi()
 
-      // 1. Header uses calm status dot instead of loud pill when running
-      const headerDot = host.querySelector('header .omnimux-social-status-dot[data-tone="success"]')
-      assert.ok(headerDot && headerDot.textContent.includes(zh.statusRunning), 'header must use status dot when running')
+      // 1. Header uses icon-only green status dot without visible text when running
+      const headerEl = host.querySelector('header')
+      const headerDot = host.querySelector('header .omnimux-social-status-dot[data-tone="success"][data-icon-only="true"]')
+      assert.ok(headerDot, 'header must render icon-only success status dot when running')
+      assert.equal(headerDot.getAttribute('role'), 'status')
+      assert.equal(headerDot.getAttribute('aria-label'), zh.statusRunning)
+      assert.equal(headerDot.textContent.trim(), '', 'header running status dot must omit visible text label')
+      assert.equal(headerEl?.textContent.includes(zh.statusRunning), false, 'header must not show visible statusRunning text')
 
       // Switch to 账号矩阵 space (default entry is now 内容排期)
       const accountsTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAccounts))
@@ -974,7 +979,13 @@ describe('omnimux-social visual simplification & convergence contracts', () => {
       act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
       await flushUi()
 
-      assert.ok(host.textContent.includes(zh.statusRunning), 'header badge must reflect live runtime even if /accounts fails')
+      const headerEl = host.querySelector('header')
+      const headerDot = host.querySelector('header .omnimux-social-status-dot[data-tone="success"][data-icon-only="true"]')
+      assert.ok(headerDot, 'header badge must reflect live runtime even if /accounts fails')
+      assert.equal(headerDot.getAttribute('role'), 'status')
+      assert.equal(headerDot.getAttribute('aria-label'), zh.statusRunning)
+      assert.equal(headerDot.textContent.trim(), '')
+      assert.equal(headerEl?.textContent.includes(zh.statusRunning), false)
       assert.equal(host.textContent.includes(zh.statusWaitingInit), false)
       assert.equal(host.textContent.includes(zh.serviceOfflineTitle), false)
       assert.equal(host.textContent.includes(zh.emptyAccountsTitle), false, 'must not render empty accounts CTA when /accounts failed')
