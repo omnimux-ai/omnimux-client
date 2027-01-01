@@ -93,6 +93,10 @@ it('retains presented product topics and applies an explicit selection across co
     await session.dismissPreviewNoticeIfPresent()
     await completeByokOpenAiOnboarding(page, gateway)
     await navigateHome(page)
+    // Before initial restoration registers the workspace the picker can only add a folder.
+    const restored = page.locator('[data-composer-card] [contenteditable="true"]:visible')
+    const workspace = page.getByRole('treeitem').filter({ hasText: /默认工作区|Default workspace/u })
+    await restored.or(workspace).first().waitFor({ state: 'visible', ...wait })
     await ensureWorkspaceComposer(page)
 
     const rail = page.locator('[data-omnimux-rail-item="assets"]')
