@@ -121,7 +121,7 @@ test('blocks private ops refs, signing identities, Keychain services, bundled re
     writeFileSync(join(root, path), contents)
   }
   git(['init', '--quiet'])
-  write('README.md', `Ref: ${['omnimux', 'ops'].join('-')}\n`)
+  write('README.md', `Ref: ${['omnimux', 'audit', 'fixture', 'infra'].join('-')}\n`)
   write('package.json', `Developer ID Application: Test Dev (${['XYZ', '9876543'].join('')})\n`)
   write('app/tests/sign.spec.ts', `Developer ID Application: Example (${['EXAMPLE', '123'].join('')})\n`)
   write('docs/kc.md', `service ${['omnimux', 'production', 'admin_password'].join('/')}\n`)
@@ -143,4 +143,36 @@ test('blocks private ops refs, signing identities, Keychain services, bundled re
   write('clean.txt', 'ok\n')
   git(['add', 'clean.txt'])
   assert.deepEqual(verifyPublicBoundaries(root, { staged: true }), [])
+})
+
+test('redacts restricted match text and a restricted filename from diagnostics', t => {
+  const root = mkdtempSync(join(tmpdir(), 'public-boundaries-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const git = args => execFileSync('git', args, { cwd: root, stdio: 'ignore' })
+  const sample = '30% approved ' + 'margin'
+  const restrictedFile = `${sample}.md`
+  const restrictedRoute = `plugins/plugins/example/src/${sample}.ts`
+  const signedFile = `CSC_NAME='Sample Team (${['XYZ', '9876543'].join('')})'.md`
+  const restrictedCatalog = 'plugins/plugins/omnimux/src/catalog/specs/渠' + '道 700123.yaml'
+  const bundledPath = 'plugins/plugins/omnimux/src/catalog/cloud/bundled/pricing.json'
+  git(['init', '--quiet'])
+  writeFileSync(join(root, 'notice.md'), sample)
+  writeFileSync(join(root, restrictedFile), sample)
+  mkdirSync(dirname(join(root, restrictedRoute)), { recursive: true })
+  writeFileSync(join(root, restrictedRoute), 'webServer.register({ handler() {} })')
+  mkdirSync(dirname(join(root, restrictedCatalog)), { recursive: true })
+  writeFileSync(join(root, restrictedCatalog), '{}')
+  writeFileSync(join(root, signedFile), sample)
+  mkdirSync(dirname(join(root, bundledPath)), { recursive: true })
+  writeFileSync(join(root, bundledPath), '{"note":"渠' + '道 700123"}')
+  git(['add', '--all'])
+  const failures = verifyPublicBoundaries(root)
+  const output = failures.join('\n')
+  assert.ok(output.includes('"notice.md":1'))
+  assert.ok(output.includes(bundledPath))
+  assert.ok(output.includes('[restricted path]: webServer.register'))
+  assert.equal(failures.filter(error => error.endsWith('(file name)')).length, 4)
+  assert.equal(output.includes(sample), false)
+  assert.equal(output.includes('700123'), false)
+  assert.equal(output.includes(signedFile), false)
 })

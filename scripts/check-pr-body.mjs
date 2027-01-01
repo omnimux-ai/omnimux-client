@@ -9,7 +9,6 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const SELF_EXEMPT = true
 const HOST_USER_PREFIX = ['', 'Users', ''].join('/')
 
 const RULES = [
@@ -20,7 +19,7 @@ const RULES = [
   {
     label: 'private ops/infra reference',
     regex:
-      /omnimux-ops|railway-verify=[0-9a-f]{32,}|\/Volumes\/[^/\s]+\/[^/\s]+\/backups\//i,
+      /omnimux-(?:ops|(?:[a-z0-9]+-)*infra)|railway-verify=[0-9a-f]{32,}|\/Volumes\/[^/\s]+\/[^/\s]+\/backups\//i,
   },
   {
     label: 'Apple Developer signing identity / Team ID',
@@ -75,9 +74,8 @@ export function checkPrBodyPublicBoundary(body) {
   }
 
   for (const rule of RULES) {
-    const hit = text.match(rule.regex)
-    if (hit) {
-      failures.push(`public-boundary violation: contains ${rule.label} (${hit[0]})`)
+    if (rule.regex.test(text)) {
+      failures.push(`public-boundary violation: contains ${rule.label}`)
     }
   }
 
@@ -85,7 +83,6 @@ export function checkPrBodyPublicBoundary(body) {
 }
 
 function main(argv) {
-  if (!SELF_EXEMPT) return 1
   const fileIdx = argv.indexOf('--file')
   if (fileIdx === -1 || !argv[fileIdx + 1]) {
     console.error('usage: node scripts/check-pr-body.mjs --file <path|->')
