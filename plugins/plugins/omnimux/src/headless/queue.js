@@ -35,14 +35,14 @@ export function inferModality(request) {
 
 /**
  * Build an idempotent deduplication key when caller supplies target identity and input fingerprint.
- * @param {{ ownerPlugin?: string, targetId?: string, skillName?: string, inputFingerprint?: string }} meta
+ * @param {{ ownerPlugin?: string, targetId?: string, skillName?: string, inputFingerprint?: string, verifiedModel?: string }} meta
  * @returns {string | null}
  */
 export function buildDedupKey(meta) {
   if (!meta?.ownerPlugin || !meta?.targetId || !meta?.skillName || !meta?.inputFingerprint) {
     return null
   }
-  return `${meta.ownerPlugin}::${meta.targetId}::${meta.skillName}::${meta.inputFingerprint}`
+  return JSON.stringify([meta.ownerPlugin, meta.targetId, meta.skillName, meta.inputFingerprint, meta.verifiedModel ?? null])
 }
 
 /**
@@ -133,6 +133,7 @@ export function createHeadlessJobManager(options = {}) {
    *   ownerPlugin?: string,
    *   targetId?: string,
    *   inputFingerprint?: string,
+   *   verifiedModel?: string,
    *   signal?: AbortSignal,
    * }} meta
    * @param {(handle: {

@@ -50,6 +50,7 @@ export const MANAGED_DOMAIN_RULES = Object.freeze({
             'products_create',
             'products_update',
             'products_delete',
+            'products_topics',
         ]),
     }),
     assets: Object.freeze({

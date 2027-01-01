@@ -9,6 +9,7 @@ import {
   PRODUCTS_PHYSICAL_IMPORT_SKILL,
   PRODUCTS_SKILL_PROVIDER_NAME,
   PRODUCTS_SKILL_RANK,
+  PRODUCTS_TOPICS_SKILL,
   loadBundledProductsSkills,
   registerProductsSkills,
 } from './products-skills.js'
@@ -16,11 +17,11 @@ import {
 const DSH_MUSTACHE = /\{\{[A-Za-z_][A-Za-z0-9_]*\}\}/
 
 describe('products-skills · bundled SKILL.md source of truth', () => {
-  it('loads both bundled product analysis skills with clean frontmatter and body', () => {
+  it('loads all bundled product analysis skills with clean frontmatter and body', () => {
     const skills = loadBundledProductsSkills()
     assert.deepEqual(
       skills.map((entry) => entry.name),
-      [PRODUCTS_BRAND_STRATEGY_SKILL, PRODUCTS_DIGITAL_BASICS_SKILL, PRODUCTS_PHYSICAL_IMPORT_SKILL],
+      [PRODUCTS_BRAND_STRATEGY_SKILL, PRODUCTS_DIGITAL_BASICS_SKILL, PRODUCTS_PHYSICAL_IMPORT_SKILL, PRODUCTS_TOPICS_SKILL],
     )
 
     for (const entry of skills) {
@@ -82,7 +83,7 @@ describe('products-skills · bundled SKILL.md source of truth', () => {
     assert.equal(provider.name, PRODUCTS_SKILL_PROVIDER_NAME)
 
     const candidates = await provider.list()
-    assert.equal(candidates.length, 3)
+    assert.equal(candidates.length, 4)
     for (const candidate of candidates) {
       assert.equal(candidate.rank, PRODUCTS_SKILL_RANK)
       assert.equal(candidate.rank, 600)
@@ -116,7 +117,7 @@ describe('products-skills · bundled SKILL.md source of truth', () => {
     })
     assert.deepEqual(
       registered.map((entry) => entry.name),
-      [PRODUCTS_BRAND_STRATEGY_SKILL, PRODUCTS_DIGITAL_BASICS_SKILL, PRODUCTS_PHYSICAL_IMPORT_SKILL],
+      [PRODUCTS_BRAND_STRATEGY_SKILL, PRODUCTS_DIGITAL_BASICS_SKILL, PRODUCTS_PHYSICAL_IMPORT_SKILL, PRODUCTS_TOPICS_SKILL],
     )
   })
 
@@ -144,7 +145,7 @@ describe('products-skills · bundled SKILL.md source of truth', () => {
     const candidates = await factories[0]().list()
     assert.deepEqual(
       candidates.map((c) => c.name),
-      ['products-brand-strategy', 'products-digital-basics', 'products-physical-import'],
+      ['products-brand-strategy', 'products-digital-basics', 'products-physical-import', 'products-topics'],
     )
     assert.ok(candidates.every((c) => c.rank === 600))
   })

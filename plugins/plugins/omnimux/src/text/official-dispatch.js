@@ -212,6 +212,7 @@ export async function dispatchOfficialChat({
     credentials: input.credentials,
     settings: input.settings,
     resolveOfficialApiKey: input.resolveOfficialApiKey,
+    requiredModel: input.requiredModel,
     ...(declaredReasoning ? { reasoningEffort: declaredReasoning.wire } : {}),
   })
   assertGuardOutput(guardPlan, result, { capability: 'text' })
@@ -255,6 +256,7 @@ export async function dispatchOfficialStream({
   const streamed = await streamTextReply(input.llm, {
     provider,
     model: modelId,
+    requiredModel: input.requiredModel,
     prompt,
     system,
     maxTokens,

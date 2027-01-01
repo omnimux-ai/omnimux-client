@@ -6,7 +6,8 @@
  */
 import * as fsp from 'node:fs/promises'
 import { dirname, extname, join, posix, relative, resolve, sep } from 'node:path'
-import { ProductsError } from './library.js'
+import { ProductsError } from './errors.js'
+import { cleanupRemovedManagedMedia } from './local-media-ingest.js'
 
 const PREVIEW_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif'])
 
@@ -32,8 +33,8 @@ async function resolveContainedFile(candidate, rootDir) {
 }
 
 /**
- * Move a product record and its managed media copies into Hub Trash.
- * Fails closed when `assetTrash.moveToTrash` throws.
+ * Archive a product and its managed copies before removing live records.
+ * Products with topic data require a confirmed Hub Trash snapshot.
  * @param {{
  *   assetTrash?: { moveToTrash?: Function } | null,
  *   library: ReturnType<import('./library.js').createLibraryStore>,
@@ -42,12 +43,27 @@ async function resolveContainedFile(candidate, rootDir) {
  * }} input
  */
 export async function moveProductToTrash({ assetTrash, library, paths, id }) {
-  const raw = library.getRaw(id)
-  if (!raw) throw new ProductsError('product-not-found', `no product ${id}`)
+  const product = library.getRaw(id)
+  if (!product) throw new ProductsError('product-not-found', 'product not found')
+  const { mediaDir, trustedRoot } = paths ?? {}
+  return library.topics.archive(product.id, {
+    stage(topicSnapshot) {
+      const raw = library.getRaw(product.id)
+      return stageProductSnapshot({ assetTrash, raw, mediaDir, topicSnapshot })
+    },
+    removeProduct: () => library.remove(product.id),
+    async discardStaged({ trashedId }) {
+      if (trashedId) await assetTrash.purge(trashedId)
+    },
+    afterRemove: ({ raw }) => cleanupRemovedManagedMedia(raw.media, { mediaDir, trustedRoot }),
+  })
+}
+
+async function stageProductSnapshot({ assetTrash, raw, mediaDir, topicSnapshot }) {
   if (!assetTrash || typeof assetTrash.moveToTrash !== 'function') {
+    if (topicSnapshot) throw new ProductsError('trash-unavailable', 'cannot remove product topics without Trash')
     return { raw, trashedId: null }
   }
-  const mediaDir = paths?.mediaDir
   const stagedFiles = []
   /** @type {Record<string, string>} */
   const managedFilesMap = {}
@@ -80,9 +96,11 @@ export async function moveProductToTrash({ assetTrash, library, paths, id }) {
     category: raw.kind || 'physical',
     ...(stagedFiles.length > 0 ? { trustedRoot: mediaDir, stagedFiles } : {}),
     ...(previewSourcePath ? { trustedRoot: mediaDir, previewSourcePath } : {}),
-    payload: { record: raw, managedFilesMap },
+    payload: { record: raw, managedFilesMap, ...(topicSnapshot ? { topicSnapshot } : {}) },
   })
-  return { raw, trashedId: moved?.item?.id ?? null }
+  const trashedId = moved?.item?.id
+  if (!trashedId) throw new ProductsError('trash-unavailable', 'Trash did not confirm the product snapshot')
+  return { raw, trashedId }
 }
 
 /**
@@ -98,52 +116,57 @@ export function registerProductsTrashRestorer({ assetTrash, library, paths }) {
   return assetTrash.registerRestorer('product', {
     async restore(record, ctx) {
       const raw = record?.payload?.record
-      if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !/^prd_[A-Za-z0-9_-]+$/.test(raw.id)) {
+      if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !/^prd_[A-Za-z0-9_-]+$/.test(raw.id)
+        || (record.originalId && record.originalId !== raw.id)) {
         throw new ProductsError('trash-corrupt', '产品垃圾箱数据损坏，无法还原')
       }
-      const mediaDir = paths?.mediaDir
-      const managedFilesMap = record?.payload?.managedFilesMap && typeof record.payload.managedFilesMap === 'object'
-        ? record.payload.managedFilesMap
-        : {}
-      if (ctx?.stagedDir && mediaDir) {
-        const filesRoot = join(ctx.stagedDir, 'files')
-        await fsp.mkdir(mediaDir, { recursive: true, mode: 0o700 })
-        const mediaRootReal = await fsp.realpath(mediaDir)
-        for (const rawRel of new Set(Object.values(managedFilesMap))) {
-          if (typeof rawRel !== 'string' || !rawRel.trim()) continue
-          const safeRel = posix.normalize(rawRel.replace(/\\/g, '/').replace(/^\/+/, ''))
-          if (!safeRel || safeRel === '.' || safeRel.startsWith('..')) continue
-          const srcPath = resolve(filesRoot, safeRel)
-          const filesRootAbs = resolve(filesRoot)
-          if (!srcPath.startsWith(filesRootAbs + sep)) continue
-          let st
-          try {
-            st = await fsp.lstat(srcPath)
-          } catch {
-            continue
-          }
-          if (st.isSymbolicLink() || !st.isFile()) continue
-          const dstPath = resolve(mediaRootReal, safeRel)
-          if (!dstPath.startsWith(mediaRootReal + sep)) continue
-          await fsp.mkdir(dirname(dstPath), { recursive: true, mode: 0o700 })
-          const realDstDir = await fsp.realpath(dirname(dstPath))
-          if (realDstDir !== mediaRootReal && !realDstDir.startsWith(mediaRootReal + sep)) {
-            throw new ProductsError('path-denied', 'restore destination escapes managed media directory')
-          }
-          try {
-            const dstStat = await fsp.lstat(dstPath)
-            if (dstStat.isSymbolicLink()) {
-              throw new ProductsError('path-denied', 'refusing to overwrite symlink in managed media directory')
-            }
-          } catch (err) {
-            if (err instanceof ProductsError) throw err
-            if (err?.code !== 'ENOENT') throw err
-          }
-          await fsp.copyFile(srcPath, dstPath)
+      return library.topics.restore(raw.id, record.payload.topicSnapshot, async () => {
+        if (library.getRaw(raw.id)?.id !== raw.id) {
+          await restoreProductMedia(record.payload.managedFilesMap, ctx?.stagedDir, paths?.mediaDir)
         }
-      }
-      const restored = library.restoreRecord(raw)
-      return { id: restored.id }
+        const restored = library.restoreRecord(raw)
+        return { id: restored.id }
+      })
     },
   })
+}
+
+async function restoreProductMedia(rawMap, stagedDir, mediaDir) {
+  if (!stagedDir || !mediaDir) return
+  const managedFilesMap = rawMap && typeof rawMap === 'object' ? rawMap : {}
+  const filesRoot = join(stagedDir, 'files')
+  await fsp.mkdir(mediaDir, { recursive: true, mode: 0o700 })
+  const mediaRootReal = await fsp.realpath(mediaDir)
+  for (const rawRel of new Set(Object.values(managedFilesMap))) {
+    if (typeof rawRel !== 'string' || !rawRel.trim()) continue
+    const safeRel = posix.normalize(rawRel.replace(/\\/g, '/').replace(/^\/+/, ''))
+    if (!safeRel || safeRel === '.' || safeRel.startsWith('..')) continue
+    const srcPath = resolve(filesRoot, safeRel)
+    const filesRootAbs = resolve(filesRoot)
+    if (!srcPath.startsWith(filesRootAbs + sep)) continue
+    let st
+    try {
+      st = await fsp.lstat(srcPath)
+    } catch {
+      continue
+    }
+    if (st.isSymbolicLink() || !st.isFile()) continue
+    const dstPath = resolve(mediaRootReal, safeRel)
+    if (!dstPath.startsWith(mediaRootReal + sep)) continue
+    await fsp.mkdir(dirname(dstPath), { recursive: true, mode: 0o700 })
+    const realDstDir = await fsp.realpath(dirname(dstPath))
+    if (realDstDir !== mediaRootReal && !realDstDir.startsWith(mediaRootReal + sep)) {
+      throw new ProductsError('path-denied', 'restore destination escapes managed media directory')
+    }
+    try {
+      const dstStat = await fsp.lstat(dstPath)
+      if (dstStat.isSymbolicLink()) {
+        throw new ProductsError('path-denied', 'refusing to overwrite symlink in managed media directory')
+      }
+    } catch (err) {
+      if (err instanceof ProductsError) throw err
+      if (err?.code !== 'ENOENT') throw err
+    }
+    await fsp.copyFile(srcPath, dstPath)
+  }
 }

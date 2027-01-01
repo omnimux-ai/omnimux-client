@@ -55,9 +55,9 @@ superseded_by: null
 | 统计指标 | 数值 | 说明 |
 |---|---|---|
 | **活跃插件总数** | 15 个 | 当前工作区包含 `ctx.tools` 工具注册的活跃产品插件与中枢 |
-| **已注册 Agent 工具总数** | 250 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
+| **已注册 Agent 工具总数** | 251 个 | 源码静态扫描真源计数（详见 `pnpm verify:tools`） |
 | **中枢与核心域插件** | 5 个 | `omnimux` (59 tools), `omnimux-bots` (33 tools), `omnimux-browser` (27 tools), `omnimux-workflow` (16 tools), `omnimux-clip` (18 tools) |
-| **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-social` (15), `omnimux-inspiration` (12), `omnimux-influencer` (10), `omnimux-assets` (10), `omnimux-products` (8), `omnimux-video` (5), `omnimux-analytics` (3), `omnimux-viewer` (1) |
+| **垂直应用与平台插件** | 10 个 | `omnimux-tiktok-selection` (18), `omnimux-market` (15), `omnimux-social` (15), `omnimux-inspiration` (12), `omnimux-influencer` (10), `omnimux-assets` (10), `omnimux-products` (9), `omnimux-video` (5), `omnimux-analytics` (3), `omnimux-viewer` (1) |
 
 ---
 
@@ -162,7 +162,7 @@ superseded_by: null
 ### 3.3 `omnimux-products`（产品库）
 - **功能域**：要卖的货（商品名称、卖点、目标受众、品牌策略、主图引用、多格式素材与链接自动解析）。`media[]` 支持受管本地文件/文件夹（文本、图片、视频、音频与文档）及资产库关联索引（`source: "asset-ref"`，`asset_ref: { asset_id, file_id?, sub_path? }`，零复制，读取时实时追踪源资产状态；源资产被移除或服务不可用时显式标注 `missing` / `unavailable` 并写入脱敏 `missing_media` 诊断）。
 - **存储**：`$DSH_HOME/omnimux/products/library.json`。
-- **状态**：已实装 8 个工具（列表/搜索紧凑摘要与 `kind`/`status` 筛选、详情与断链 `missing_media` 诊断、读取媒体、链接解析/建档/更新/重试与增改删齐备）。
+- **状态**：已实装 9 个工具，覆盖档案列表、搜索、详情、媒体、链接导入、增改删，以及按产品管理关键词、选题历史和采纳。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
@@ -174,9 +174,12 @@ superseded_by: null
 | 创建新商品与带货策略（拒绝未知 `brand_strategy` 模块键） | 新增商品表单 / `POST /omnimux/products` | `products_create` | L1 | `Implemented` | 否 |
 | 更新商品信息、局部合并品牌战略、增量增删素材与独立换封面（支持 `@产品/{name}`） | 编辑商品表单 / `PUT /omnimux/products/:id` | `products_update` | L1 | `Implemented` | 否 |
 | 删除指定商品条目（移入回收站并清理托管副本，不删外部原文件） | 商品卡片删除按钮 / `DELETE /omnimux/products/:id` | `products_delete` | L1 | `Implemented` | 是 (`confirm: true`) |
+| 按产品读取选题摘要与详情、管理关键词、生成选题、按需研究、确认或撤销采纳（`action` 为 `list`、`get`、`keyword`、`generate`、`research`、`adopt`） | 产品卡片「关键词与选题」 / `GET/POST /omnimux/products/:id/topics` | `products_topics` | L1 | `Implemented` | 采纳或撤销均须有明确的用户决定 |
 | 原生系统文件/文件夹选择弹窗 | 选择文件按钮 / `POST /omnimux/products/pick` | — | UI-Only | `UI-Only` | 豁免 (原生桌面选择器交互) |
 | 拖拽/选择本地文件后的草稿暂存与预览流 | 表单素材暂存 / `POST /omnimux/products/media/stage` / `GET /omnimux/products/draft-media/:id` | — | UI-Only | `UI-Only` | 豁免 (保存前浏览器预览暂存) |
 | 商品多选状态维护 | 表格 Checkbox | — | UI-Only | `UI-Only` | 豁免 (前端纯交互状态) |
+
+产品界面与工具共用关键词和选题服务。生成选题提交后，只保存实际关联到选题的词。仅查资料、试写文案与生成候选均不记为采纳。归档关键词时保留既有选题关联。
 
 ---
 

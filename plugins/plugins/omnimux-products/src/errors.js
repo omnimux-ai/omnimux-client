@@ -13,6 +13,10 @@ export class ProductsError extends Error {
   }
 }
 
+// Credential forms recognized across product storage and response boundaries.
+export const SECRET_PATTERN =
+  /\baccess_token\b|\bBearer\s+[A-Za-z0-9._-]{16,}|(?:^|[^A-Za-z0-9_-])sk-(?:(?:ant-api\d+|or-v\d+|proj|live|test|svcacct|admin)-[A-Za-z0-9_-]{16,}|[A-Za-z0-9_]{16,})/
+
 const IMPORT_DIAGNOSTIC_CODES = new Set([
   'ABORT_ERR',
   'EAI_AGAIN',

@@ -221,6 +221,12 @@
           "products_import_from_link"
         ]
       },
+      "POST kind:topics": {
+        "kind": "tool",
+        "tools": [
+          "products_topics"
+        ]
+      },
       "PUT kind:item": {
         "kind": "tool",
         "tools": [

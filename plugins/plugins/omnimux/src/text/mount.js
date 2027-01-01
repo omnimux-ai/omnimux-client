@@ -54,7 +54,7 @@ export function mountTextComplete(ctx, hub, jsonOut, onError, deps = {}) {
 
   const api = {
     /**
-     * @param {{ prompt: string, model?: string, operation?: string, references?: import('./references.js').TextReference[], image?: string, video?: string, audio?: string, audioTrack?: object, assetMeta?: object, system?: string, maxTokens?: number, signal?: AbortSignal }} req
+     * @param {{ prompt: string, model?: string, requireModelReceipt?: boolean, operation?: string, references?: import('./references.js').TextReference[], image?: string, video?: string, audio?: string, audioTrack?: object, assetMeta?: object, system?: string, maxTokens?: number, signal?: AbortSignal }} req
      */
     execute(req) {
       assertCapabilityEnabled(gate, 'omnimux_text_complete', 'tool')

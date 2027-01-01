@@ -87,12 +87,13 @@ function ProductChatButton({ translate, product, onAddToChat }) {
  *   showEmptyAction?: boolean,
  *   onEmptyAction?: () => void,
  *   onOpen?: (product: any) => void,
+ *   onOpenTopics?: (product: any, trigger: HTMLButtonElement) => void,
  *   onAddToChat?: (product: any) => any,
  *   selectedIds?: Set<string>,
  *   onToggleSelect?: (product: any) => void,
  * }} props
  */
-export function ProductGrid({ t, products, emptyLabel, emptyActionLabel, emptyAction, showEmptyAction = true, onEmptyAction, onOpen, onAddToChat, onRetryImport, onDeleteProduct, selectedIds, onToggleSelect }) {
+export function ProductGrid({ t, products, emptyLabel, emptyActionLabel, emptyAction, showEmptyAction = true, onEmptyAction, onOpen, onOpenTopics, onAddToChat, onRetryImport, onDeleteProduct, selectedIds, onToggleSelect }) {
   const translate = typeof t === 'function' ? t : () => ''
   const safeEmptyLabel = emptyLabel || translate('empty.all')
   const safeEmptyActionLabel = emptyActionLabel ?? translate('add.button')
@@ -180,6 +181,20 @@ export function ProductGrid({ t, products, emptyLabel, emptyActionLabel, emptyAc
                   </Button>
                 ) : null}
               </div>
+            ) : onOpenTopics && !isImporting && !isImportFailed ? (
+              <Button
+                variant="ghost"
+                size="xs"
+                className="omnimux-products-topics-entry"
+                aria-label={translate('topics.openFor').replace('{name}', () => product.name)}
+                onKeyDown={stopCardActivation}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onOpenTopics(product, event.currentTarget)
+                }}
+              >
+                {translate('topics.title')}
+              </Button>
             ) : undefined}
           />
         )

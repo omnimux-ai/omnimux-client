@@ -42,7 +42,7 @@ function normalizedKind(value) {
 /**
  * 资产库「产品库」Tab 的内容区。
  *
- * 视图状态机：`view = { name: 'list' } | { name: 'form', mode, kind, product }`。
+ * 二级视图分为产品表单和关键词与选题管理，列表保持挂载。
  * 二级页是**同一 Tab 内的覆盖层**（`position:absolute; inset:0`），不是弹窗，也不再
  * 跳去另一个工作台 Tab —— 因此「返回」回到的就是用户点进来的这个产品库列表，
  * 而不是另一个页面里的同名列表。
@@ -155,6 +155,12 @@ export function ProductTab(props) {
       if (request === editRequest.current) setBusy(false)
     }
   }, [t])
+
+  const openTopics = useCallback((product, trigger) => {
+    editRequest.current += 1
+    setBusy(false)
+    setView({ name: 'topics', product, trigger })
+  }, [])
 
   const leaveForm = useCallback(() => {
     editRequest.current += 1
@@ -274,7 +280,9 @@ export function ProductTab(props) {
           onLeave: leaveForm,
           onPick: handlePick,
         }
-      : null)
+      : view.name === 'topics'
+          ? { ...view, onLeave: leaveForm }
+          : null)
   }, [view, formError, formBusy, onViewChange, handleSubmitForm, leaveForm, handlePick])
 
   const handleRetryImport = useCallback(async (product) => {
@@ -313,7 +321,7 @@ export function ProductTab(props) {
     }
   }, [refreshState, t])
 
-  const onOpen = view.name === 'form'
+  const onOpen = view.name !== 'list'
     ? null
     : (product) => {
         if (product?.status === 'importing' || product?.status === 'import_failed') return
@@ -333,6 +341,7 @@ export function ProductTab(props) {
         showEmptyAction={!keyword}
         emptyAction={<CreateProductMenu t={t} onSelect={handleCreate} />}
         onOpen={onOpen}
+        onOpenTopics={view.name === 'list' ? openTopics : undefined}
         onAddToChat={(product) => deliverProductReference(product)}
         onRetryImport={handleRetryImport}
         onDeleteProduct={handleDeleteSingle}

@@ -13,6 +13,7 @@ import { LinkImportError, importProductFromUrl } from './link-importer.js'
 import { PRODUCT_KINDS, PRODUCT_STATUSES, createLibraryStore, listViewOf, toolListViewOf, ProductsError } from './library.js'
 import { cleanupRemovedManagedMedia, copyProductMediaList, isAssetRefItem, isManagedMediaPath } from './local-media-ingest.js'
 import { normalizeImportUrl } from './page-source-fetcher.js'
+import { createTopicService } from './topic-service.js'
 import { moveProductToTrash, registerProductsTrashRestorer } from './trash.js'
 import { createProductMediaProvider, resolveProductManagedMedia } from './media-provider.js'
 import { assetRefKeyOf, normalizeSubPath } from './media-types.js'
@@ -32,6 +33,7 @@ When given a product or brand URL, call products_import_from_link first (default
 Materials support multi-format local files/folders and zero-copy Asset Library links ({ source: 'asset-ref', asset_ref: { asset_id, file_id?, sub_path? } } or @asset/... / @角色/... refs), tracked live on read.
 Physical goods need selling_points or description. Digital goods (kind=digital) need link, brand_strategy, selling_points, or description (no SKU/price/promotion).
 products_update accepts id, handle, or @产品/{name}; merges brand_strategy modules by default (replace overwrites, null clears) and rejects unknown module keys. Use add_media/remove_media_ids and cover_media_id/cover_index for incremental edits.
+For product copy, consult products_topics(list/get). For proposals use products_topics(generate); show every returned title exactly in order as "1. **title**" on its own line, then unnumbered details. Use research for public research only. Adopt only on explicit user choice, never on trial writing, copying, drafting or publishing. If numbers are ambiguous ask for an exact title in 《》. Respect offline requests. Never claim a save until list verifies it.
 products_delete requires confirm=true (moves record to trash, cleans managed copies, keeps external originals and linked Asset Library items). Never modify/delete a product real_path or linked asset. After writes, point users to the 资产库 page.`
 
 const STRATEGY_MODULES_HINT = BRAND_STRATEGY_MODULE_KEYS.join(', ')
@@ -185,7 +187,9 @@ export function apply(ctx) {
     captureScreenshots: captureSiteScreenshots,
     persistProductImages,
   })
+  const topicService = createTopicService({ library, ctx })
   const dispatcher = createProductsDispatcher({
+    topicService,
     library,
     ctx,
     hub,
@@ -940,11 +944,31 @@ export function apply(ctx) {
         paths,
         id,
       })
-      library.remove(raw.id)
-      if (raw.media?.length) {
-        await cleanupRemovedManagedMedia(raw.media, { mediaDir: paths.mediaDir, trustedRoot: paths.trustedRoot })
-      }
       return { ok: true, id: raw.id, deleted: true, trashedId }
+    },
+  })
+
+  ctx.tools.register({
+    name: 'products_topics',
+    description: 'Topics: list/get; keyword edits with revision; generate from brief (1–5); research public brief; adopt only on explicit user choice.',
+    parameters: objectParams({
+      id: { type: 'string', required: true },
+      action: { type: 'string', enum: ['list', 'get', 'keyword', 'generate', 'research', 'adopt'], required: true },
+      brief: { type: 'string' },
+      count: { type: 'integer' },
+      offline: { type: 'boolean' },
+      offset: { type: 'integer' },
+      keywordId: { type: 'string' },
+      term: { type: 'string' },
+      archived: { type: 'boolean' },
+      topicId: { type: 'string' },
+      adopted: { type: 'boolean' },
+      expectedRevision: { type: 'integer' },
+    }),
+    output: jsonOut,
+    async execute(args, exec) {
+      const safe = asPlainObject(args) ?? {}
+      return topicService.fromAgent(safe.id, safe, exec)
     },
   })
 
@@ -955,7 +979,7 @@ export function apply(ctx) {
   })
 }
 
-/** Test helper: the eight live tool names, in register order. */
+/** Test helper: the live tool names, in register order. */
 export const PRODUCT_TOOL_NAMES = Object.freeze([
   'products_list',
   'products_search',
@@ -965,4 +989,5 @@ export const PRODUCT_TOOL_NAMES = Object.freeze([
   'products_create',
   'products_update',
   'products_delete',
+  'products_topics',
 ])

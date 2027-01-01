@@ -42,7 +42,7 @@ describe('Product library integration into Assets stage', () => {
   })
 
   it('mounts ProductTab under AssetsBody when sourceTab is product', () => {
-    assert.match(stageJsx, /if \(sourceTab === 'product'\) \{\s*return \(\s*<div className="omnimux-assets-body">\s*<div className="omnimux-assets-main">\s*<ProductTab/)
+    assert.match(stageJsx, /if \(sourceTab === 'product'\) \{\s*return \(\s*<div className="omnimux-assets-body" inert=\{productTopicsOpen\}>\s*<div className="omnimux-assets-main">\s*<ProductTab/)
   })
 
   it('mounts ProductCategoryNav under AssetsFilterBar when sourceTab is product', () => {

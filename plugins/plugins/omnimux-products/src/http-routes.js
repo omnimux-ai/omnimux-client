@@ -9,6 +9,7 @@ import { createReadStream } from 'node:fs'
 import { lstat, realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { createDraftMediaRegistry } from './draft-media.js'
+import { SECRET_PATTERN } from './errors.js'
 import { LinkImportError, importProductFromUrl } from './link-importer.js'
 import { PRODUCT_KINDS, listViewOf, ProductsError } from './library.js'
 import {
@@ -18,6 +19,7 @@ import {
   isAssetRefItem,
   isManagedMediaPath,
 } from './local-media-ingest.js'
+import { createTopicService } from './topic-service.js'
 import { moveProductToTrash } from './trash.js'
 import { normalizeImportUrl } from './page-source-fetcher.js'
 import { mediaDirOf } from './paths.js'
@@ -76,6 +78,15 @@ const STATUS_BY_CODE = {
   'path-not-dir': 400,
   'folder-too-large': 413,
   'name-conflict': 409,
+  'topic-not-found': 404,
+  'topic-conflict': 409,
+  'topic-product-busy': 409,
+  'topic-store-corrupt': 500,
+  'topic-storage-failed': 500,
+  'topic-unavailable': 503,
+  'topic-model-failed': 502,
+  'topic-search-failed': 502,
+  'trash-unavailable': 503,
   'not-local': 403,
 }
 
@@ -189,13 +200,7 @@ export function sendText(res, status, text, headers = {}) {
   res.end(payload)
 }
 
-/**
- * A key shape, not the two letters `sk`. An import now answers page-derived and
- * model-authored copy, where `risk-free` / `task-focused` and slug segments like
- * `mask-hyaluronic-acid-serum` are ordinary copy; matching those would fail a good import with a 500.
- */
-export const SECRET_PATTERN =
-  /\baccess_token\b|\bBearer\s+[A-Za-z0-9._-]{16,}|(?:^|[^A-Za-z0-9_-])sk-(?:(?:ant-api\d+|or-v\d+|proj|live|test|svcacct|admin)-[A-Za-z0-9_-]{16,}|[A-Za-z0-9_]{16,})/
+export { SECRET_PATTERN } from './errors.js'
 
 export function sendJson(res, status, body) {
   hostKitSendJson(res, status, body, {
@@ -407,6 +412,8 @@ function parseProductPath(pathname) {
   if (pathname === `${PREFIX}/import-jobs`) return { kind: 'import-jobs' }
   if (!pathname.startsWith(`${PREFIX}/`)) return { kind: 'unknown' }
   const rest = pathname.slice(`${PREFIX}/`.length)
+  const topicPath = rest.match(/^([^/]+)\/topics$/)
+  if (topicPath) return { kind: 'topics', id: decodeURIComponent(topicPath[1]) }
   const retryImport = rest.match(/^([^/]+)\/retry-import$/)
   if (retryImport) return { kind: 'retry-import', id: decodeURIComponent(retryImport[1]) }
   const draftFiles = rest.match(/^draft-media\/([^/]+)\/files$/)
@@ -484,6 +491,7 @@ function placeholderNameFromUrl(urlStr) {
 
 export function createProductsDispatcher(deps) {
   const { library } = deps
+  const topicService = deps.topicService ?? createTopicService({ library, ctx: deps.ctx })
   const picker = deps.picker ?? nativePickerFromSeam(deps.getService)
   const importFromUrl = deps.importFromUrl ?? importProductFromUrl
   const mediaDir = deps.mediaDir ?? mediaDirOf(deps.paths)
@@ -781,10 +789,11 @@ export function createProductsDispatcher(deps) {
    * @returns {Promise<{ status: number, body?: unknown, stream?: unknown }>}
    */
   async function dispatch(req) {
+    let parsed
     try {
       const url = new URL(req.url, 'http://127.0.0.1')
       const method = (req.method || 'GET').toUpperCase()
-      const parsed = parseProductPath(url.pathname)
+      parsed = parseProductPath(url.pathname)
 
       if (method === 'POST' || method === 'PUT' || method === 'DELETE') {
         try {
@@ -794,6 +803,14 @@ export function createProductsDispatcher(deps) {
         }
       }
 
+      if (method === 'GET' && parsed.kind === 'topics') {
+        return { status: 200, body: await topicService.fromPage(parsed.id, { action: 'list' }, req.signal) }
+      }
+      if (method === 'POST' && parsed.kind === 'topics') {
+        const problem = jsonBodyProblem(req)
+        if (problem) return problem
+        return { status: 200, body: await topicService.fromPage(parsed.id, req.body, req.signal) }
+      }
       if (method === 'GET' && parsed.kind === 'state') {
         return stateRoute(url)
       }
@@ -1165,22 +1182,19 @@ export function createProductsDispatcher(deps) {
           active.abort()
           activeImports.delete(parsed.id)
         }
-        const { raw, trashedId } = await moveProductToTrash({
+        const { trashedId } = await moveProductToTrash({
           assetTrash: deps.getService?.('assetTrash'),
           library,
-          paths: deps.paths ?? { mediaDir },
+          paths: deps.paths ?? { mediaDir, trustedRoot },
           id: parsed.id,
         })
-        library.remove(raw.id)
-        if (raw?.media?.length) {
-          await cleanupRemovedManagedMedia(raw.media, { mediaDir, trustedRoot })
-        }
         return { status: 200, body: { revision: library.revision(), trashedId } }
       }
 
       return { status: 404, body: { error: 'not-found', message: 'unknown route' } }
     } catch (error) {
       if (error?.name === 'AbortError' || (error instanceof LinkImportError && error.code === 'link-import-aborted') || req.signal?.aborted) {
+        if (parsed?.kind === 'topics') return { status: 499, body: { error: 'topic-aborted', message: '已取消选题操作。' } }
         return { status: 499, body: { error: 'link-import-aborted', message: 'product link import aborted' } }
       }
       if (error instanceof ProductsError || isPickerCode(error) || error instanceof LinkImportError) {

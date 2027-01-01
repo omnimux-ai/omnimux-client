@@ -1,6 +1,7 @@
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { readPiAiProviderProfile } from '../settings/pi-ai-store.js'
 import { saveProbedTextImage } from './image.js'
+import { assertRequestedModel, verifyModelReceipt } from './model-receipt.js'
 
 /** 识别已知思考通道引导词/纯思考断言的前缀特征 */
 const REASONING_PREAMBLE_RE = /^(?:i['’]?m\s+thinking\s+through|let\s+me\s+think|thinking\s+process|thought\s*:)/i
@@ -134,9 +135,11 @@ export async function buildStreamContent(prompt, probed, attachments) {
  * both paths.
  *
  * @param {{ stream: (options: object) => AsyncIterable<object>, prepareCall?: (config: object, signal: AbortSignal | undefined, configure: (controls: object, model: object) => object) => Promise<{ config: object, stream: (options: object) => AsyncIterable<object> }> }} llm
- * @param {{ provider: string, model: string, prompt: string, system: string, maxTokens?: number, content: Array<object>, signal?: AbortSignal, sessionId?: unknown, reasoningPolicy?: string, preferredEffort?: string }} input
+ * @param {{ provider: string, model: string, requiredModel?: string, prompt: string, system: string, maxTokens?: number, content: Array<object>, signal?: AbortSignal, sessionId?: unknown, reasoningPolicy?: string, preferredEffort?: string }} input
  */
 export async function streamTextReply(llm, input) {
+  const { requiredModel } = input
+  assertRequestedModel(requiredModel, input.model)
   const policy = normalizeReasoningPolicy(input.reasoningPolicy)
   const config = { provider: input.provider, model: input.model, maxTokens: input.maxTokens }
   const request = {
@@ -158,6 +161,7 @@ export async function streamTextReply(llm, input) {
       appliedEffort = effort
       return { ...controls, reasoningEffort: effort }
     })
+    assertRequestedModel(requiredModel, prepared.config.model)
     stream = prepared.stream({ ...prepared.config, ...request })
   } else {
     // Legacy or test hosts expose only `stream`; keep the untouched call.
@@ -213,10 +217,18 @@ export async function streamTextReply(llm, input) {
       ? '模型只返回了思考过程，没有给出正文，请重试或降低推理等级'
       : 'text complete produced no text')
   }
+  let modelReceipt
+  if (requiredModel) {
+    const receipt = finish?.replayState?.response
+    // Pi AI retains the provider-reported identity separately from the dispatched model.
+    const reported = receipt?.kind === 'pi-ai' && receipt.version === 2 ? receipt : undefined
+    modelReceipt = verifyModelReceipt(requiredModel, reported?.model, [reported?.responseModel])
+  }
   return {
     mode: 'live',
     model: input.model,
     text: assembled,
+    ...(modelReceipt ? { modelReceipt } : {}),
     ...(policy === 'inherit' ? {} : { reasoningEffort: appliedEffort }),
   }
 }

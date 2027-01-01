@@ -26,6 +26,7 @@ import { basename, isAbsolute, join, resolve, sep } from 'node:path'
 import { atomicWriteFileSync } from '../lib/host-kit.js'
 import { emptyBrandStrategy, isDigitalProduct, isPlainStrategy, normalizeBrandStrategy, summarizeBrandStrategy } from './brand-strategy.js'
 import { ProductsError } from './errors.js'
+import { createProductTopicStore } from './topic-store.js'
 import {
   TEXT_FILE_MAX_BYTES,
   assetRefKeyOf,
@@ -1069,6 +1070,10 @@ export function createLibraryStore(opts = {}) {
   }
 
   let state = loadState()
+  const topics = createProductTopicStore({
+    paths,
+    getProduct: (id) => state.products.find((product) => product.id === id),
+  })
 
   function persist() {
     atomicWriteFileSync(paths.libraryFile, `${JSON.stringify({
@@ -1152,10 +1157,10 @@ export function createLibraryStore(opts = {}) {
 
   function findProductIndex(idOrHandle) {
     const { key, fromVirtualRef } = normalizeProductLookupKey(idOrHandle)
+    const byId = state.products.findIndex((product) => product.id === key)
+    if (byId >= 0) return byId
     return state.products.findIndex((product) => (
-      product.id === key
-      || product.handle === key
-      || (fromVirtualRef && product.name === key)
+      product.handle === key || (fromVirtualRef && product.name === key)
     ))
   }
 
@@ -1300,6 +1305,8 @@ export function createLibraryStore(opts = {}) {
     const index = findProductIndex(idOrHandle)
     const found = index >= 0 ? state.products[index] : undefined
     if (!found) throw new ProductsError('product-not-found', 'product not found')
+    topics.assertIdle(found.id)
+    topics.productUpdated(found.id)
     const existingAssetRefKeys = new Set(
       found.media
         .filter((row) => row.source === 'asset-ref' && row.asset_ref)
@@ -1372,9 +1379,15 @@ export function createLibraryStore(opts = {}) {
   function remove(idOrHandle) {
     const index = findProductIndex(idOrHandle)
     if (index < 0) throw new ProductsError('product-not-found', 'product not found')
-    state.products.splice(index, 1)
+    const [record] = state.products.splice(index, 1)
     state.revision += 1
-    persist()
+    try {
+      persist()
+    } catch (err) {
+      state.products.splice(index, 0, record)
+      state.revision -= 1
+      throw err
+    }
   }
 
   function revision() {
@@ -1688,7 +1701,13 @@ export function createLibraryStore(opts = {}) {
     hydrated.updated_at = new Date().toISOString()
     state.products.push(hydrated)
     state.revision += 1
-    persist()
+    try {
+      persist()
+    } catch (err) {
+      state.products.pop()
+      state.revision -= 1
+      throw err
+    }
     return viewOf(hydrated, fs, getAssetLibrary)
   }
 
@@ -1702,6 +1721,7 @@ export function createLibraryStore(opts = {}) {
     update,
     remove,
     restoreRecord,
+    topics,
     revision,
     resolvePreview,
     listMediaEntries,

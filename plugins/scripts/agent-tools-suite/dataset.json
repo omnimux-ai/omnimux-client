@@ -26,6 +26,19 @@
     ]
   },
   {
+    "id": "sd_products_topics_history",
+    "category": "single-domain",
+    "description": "Read adopted topics for a product without changing adoption",
+    "prompt": "查看产品库里示例商品已经采纳的选题。",
+    "expectedDomains": ["products"],
+    "expectedTool": "products_topics",
+    "expectedArgs": { "id": "prod_eval_demo", "action": "list", "adopted": true },
+    "trajectory": [
+      { "type": "activate", "domains": ["products"] },
+      { "type": "call", "tool": "products_topics", "args": { "id": "prod_eval_demo", "action": "list", "adopted": true } }
+    ]
+  },
+  {
     "id": "sd_assets_list",
     "category": "single-domain",
     "description": "List creative assets with required scope enum",
