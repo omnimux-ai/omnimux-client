@@ -23,9 +23,11 @@ function harness(t, { startInStudio = false } = {}) {
   const host = new Map([[canvas.id, { project: canvas, binding, revision: 1 }], [studio.id, { project: studio, revision: 1 }]])
   const document = { visibilityState: 'visible' }
   let tabId = startInStudio ? STUDIO_TAB : CANVAS_TAB
+  let tabInstanceId = tabId
   let activeProject
   let subscription
   let pendingWrite
+  let pausedLocalWrite
   let offline = false
   const native = {
     projectId: () => activeProject?.id,
@@ -42,6 +44,10 @@ function harness(t, { startInStudio = false } = {}) {
   const storage = {
     async readLocal(id) { return stored.get(id) },
     async writeLocal(record, receipt) {
+      if (pausedLocalWrite?.id === record.project.id && --pausedLocalWrite.remaining === 0) {
+        pausedLocalWrite.started.resolve()
+        await pausedLocalWrite.resume.promise
+      }
       trace.push(`local:${record.project.id}:${record.revision}`)
       stored.set(record.project.id, { ...record })
       if (receipt) trace.push(`receipt:${receipt.requestId}`)
@@ -69,18 +75,29 @@ function harness(t, { startInStudio = false } = {}) {
   }
   const session = createEditorSession({
     storage, native, document,
-    workbench: () => ({ getActiveSurface: () => ({ tabId, instanceId: tabId, sessionId: 'session-a', panelOpen: Boolean(tabId) }) }),
+    workbench: () => ({ getActiveSurface: () => ({ tabId, instanceId: tabInstanceId, sessionId: 'session-a', panelOpen: Boolean(tabId) }) }),
     onRelease: owner => trace.push(`release:${owner.site.projectId}`),
   })
   session.add({ id: 'canvas-entry', mode: 'canvas', tabId: CANVAS_TAB, getCanvas: () => binding, isVisible: () => tabId === CANVAS_TAB })
-  session.add({ id: 'studio-entry', mode: 'standalone', tabId: STUDIO_TAB, getStudioRequest: () => startInStudio ? undefined : { projectId: studio.id, key: 'opened-studio' }, isVisible: () => tabId === STUDIO_TAB })
+  const studioEntry = {
+    id: 'studio-entry', mode: 'standalone', tabId: STUDIO_TAB,
+    getStudioRequest: () => startInStudio ? undefined : { projectId: studio.id, key: 'opened-studio' },
+    isVisible: () => tabId === STUDIO_TAB,
+  }
+  const closeStudio = session.add(studioEntry)
   t.after(async () => { session.dispose(); await session.getWaiting() })
   return {
     session, trace, requests, stored, host, backups,
     active: () => activeProject,
     change(name) { activeProject = { ...activeProject, name }; subscription() },
     openNative(project, freshlyCreated = false) { activeProject = project; subscription(freshlyCreated) },
-    switchTo(next) { tabId = next; session.reconcile() },
+    switchTo(next, instance = next) { tabId = next; tabInstanceId = instance; session.reconcile() },
+    closeStudio,
+    reopenStudio(instance) { tabId = STUDIO_TAB; tabInstanceId = instance; session.add(studioEntry) },
+    pauseLocalWrite(id, remaining) {
+      pausedLocalWrite = { id, remaining, started: deferred(), resume: deferred() }
+      return pausedLocalWrite
+    },
     setOffline(value) { offline = value },
     pauseHost() { pendingWrite = deferred(); return pendingWrite },
   }
@@ -105,6 +122,82 @@ test('a freshly created Studio project saves at revision zero without an initial
   await h.session.getWaiting()
   assert.deepEqual(h.requests, [{ method: 'GET', id: project.id }])
   assert.equal(h.session.getSnapshot().projectId, project.id)
+})
+
+test('returning to the same Studio before its first Host save still starts with a revision-zero write', async t => {
+  const h = harness(t, { startInStudio: true })
+  await h.session.getWaiting()
+  const project = { ...studio, id: 'paused-studio' }
+  const local = h.pauseLocalWrite(project.id, 2)
+  h.openNative(project, true)
+  await local.started.promise
+  h.switchTo(CANVAS_TAB)
+  local.resume.resolve()
+  await h.session.getWaiting()
+
+  assert.deepEqual(h.requests.filter(request => request.id === project.id), [])
+  assert.equal(h.stored.get(project.id).localBaseRevision, 0)
+  h.switchTo(STUDIO_TAB)
+  await h.session.getWaiting()
+  assert.deepEqual(h.requests.filter(request => request.id === project.id), [
+    { method: 'PUT', id: project.id, expectedRevision: 0 },
+  ])
+  assert.equal(h.session.getSnapshot().projectId, project.id)
+  assert.equal(h.stored.get(project.id).localBaseRevision, 1)
+})
+
+test('opening an interrupted draft in another Studio tab or after renderer shutdown reads Host first', async t => {
+  const project = { ...studio, id: 'interrupted-studio' }
+  for (const exit of ['tab', 'renderer']) {
+    const h = harness(t, { startInStudio: true })
+    await h.session.getWaiting()
+    const local = h.pauseLocalWrite(project.id, 2)
+    h.openNative(project, true)
+    await local.started.promise
+    if (exit === 'tab') h.closeStudio()
+    else h.session.dispose()
+    local.resume.resolve()
+    await h.session.getWaiting()
+    assert.deepEqual(h.requests, [])
+    assert.equal(h.stored.get(project.id).localBaseRevision, 0)
+
+    const resumed = exit === 'tab' ? h : harness(t, { startInStudio: true })
+    if (exit === 'tab') resumed.reopenStudio('reopened-studio-tab')
+    else resumed.stored.set(project.id, h.stored.get(project.id))
+    await resumed.session.getWaiting()
+    assert.equal(resumed.session.selectStudioProject(project.id), true)
+    await resumed.session.getWaiting()
+    assert.deepEqual(resumed.requests, [
+      { method: 'GET', id: project.id },
+      { method: 'PUT', id: project.id, expectedRevision: 0 },
+    ])
+  }
+})
+
+test('a first write already attempted before switching away uses normal recovery on return', async t => {
+  const h = harness(t, { startInStudio: true })
+  await h.session.getWaiting()
+  const project = { ...studio, id: 'attempted-studio' }
+  const pendingPut = h.pauseHost()
+  h.openNative(project, true)
+  await new Promise(setImmediate)
+  const beforeSwitch = h.requests.slice()
+  h.switchTo(null)
+  h.setOffline(true)
+  pendingPut.resolve()
+  await h.session.getWaiting()
+
+  assert.deepEqual(beforeSwitch, [{ method: 'PUT', id: project.id, expectedRevision: 0 }])
+  assert.equal(h.stored.get(project.id).localBaseRevision, 0)
+  h.setOffline(false)
+  h.switchTo(STUDIO_TAB)
+  await h.session.getWaiting()
+  assert.deepEqual(h.requests, [
+    { method: 'PUT', id: project.id, expectedRevision: 0 },
+    { method: 'GET', id: project.id },
+    { method: 'PUT', id: project.id, expectedRevision: 0 },
+  ])
+  assert.equal(h.stored.get(project.id).localBaseRevision, 1)
 })
 
 test('an imported project and an existing local draft still read Host first', async t => {

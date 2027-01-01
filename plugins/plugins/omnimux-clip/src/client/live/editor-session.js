@@ -206,7 +206,7 @@ export function createEditorSession({ storage, native, workbench, document, onEr
     if (!saveTimer && owns(owner) && needsSave(owner) && !owner.conflict && !owner.retryOnViewport) scheduleSave(owner)
   }
 
-  async function flush(owner, receipt, canWrite = () => true) {
+  async function flush(owner, receipt, canWrite = () => true, initialDraft = null) {
     if (!owner.record) return { persisted: true, synchronized: true }
     const snapshot = owner.record
     await storage.writeLocal(snapshot, receipt)
@@ -295,6 +295,11 @@ export function createEditorSession({ storage, native, workbench, document, onEr
           await storage.writeLocal(outgoing, receipt)
         }
       }
+    }
+    if (initialDraft) {
+      // A canceled handoff keeps an unsent first save eligible when the same Studio resumes.
+      if (!canWrite()) return { persisted: true, synchronized: false }
+      if (pendingNative === initialDraft) pendingNative = null
     }
     let result
     try {
@@ -455,8 +460,8 @@ export function createEditorSession({ storage, native, workbench, document, onEr
       owner.revisionEpoch = isClipRevision(local?.revisionEpoch) ? local.revisionEpoch : 0
       owner.record = { ...owner.record, project: loaded.project, media: loaded.media, revisionEpoch: owner.revisionEpoch }
       owner.ingesting = site.hasReturnedMedia || site.hasUpstream && !loaded.project.omnimuxCanvasInitialized
-      if (pendingNative === pending) pendingNative = null
-      await flush(owner, undefined, stillDesired)
+      if (!firstSave && pendingNative === pending) pendingNative = null
+      await flush(owner, undefined, stillDesired, firstSave ? pending : null)
       if (!stillDesired()) return
       current = owner
       rememberCanvas(site)
