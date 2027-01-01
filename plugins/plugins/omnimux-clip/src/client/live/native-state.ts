@@ -2,7 +2,7 @@ import type { MediaItem, Project } from '@openreel/core'
 import { canvasWorkspaceMediaUrl, mediaContentDigest, normalizeMediaHandle, reconnectMediaUrl, workspaceMediaDigest } from '../../timeline/nativeProjectFields.js'
 import { nativeProjectView } from '../../timeline/nativeProjectView.js'
 import { calculateProjectDuration } from '../openreel/core/timeline/project-duration'
-import { useProjectStore } from '../openreel/web/stores/project-store'
+import { isNewlyCreatedProject, useProjectStore } from '../openreel/web/stores/project-store'
 import { useTimelineStore } from '../openreel/web/stores/timeline-store'
 import { useUIStore } from '../openreel/web/stores/ui-store'
 import { useEngineStore } from '../openreel/web/stores/engine-store'
@@ -170,9 +170,12 @@ export const nativeEditorState = {
     const state = useProjectStore.getState()
     return state.hasOpenProject ? state.project.id : null
   },
-  subscribe(callback: () => void) {
+  subscribe(callback: (newlyCreated: boolean) => void) {
     return useProjectStore.subscribe((next, old) => {
-      if (next.project !== old.project || next.hasOpenProject !== old.hasOpenProject) callback()
+      const changedProject = next.project !== old.project
+      if (changedProject || next.hasOpenProject !== old.hasOpenProject) {
+        callback(changedProject && isNewlyCreatedProject(next.project))
+      }
     })
   },
   subscribeContext(callback: () => void) {

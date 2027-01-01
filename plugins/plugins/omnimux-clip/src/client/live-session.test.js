@@ -15,13 +15,14 @@ function deferred() {
   return { promise, resolve }
 }
 
-function harness(t) {
+function harness(t, { startInStudio = false } = {}) {
   const trace = []
+  const requests = []
   const stored = new Map()
   const backups = []
   const host = new Map([[canvas.id, { project: canvas, binding, revision: 1 }], [studio.id, { project: studio, revision: 1 }]])
   const document = { visibilityState: 'visible' }
-  let tabId = CANVAS_TAB
+  let tabId = startInStudio ? STUDIO_TAB : CANVAS_TAB
   let activeProject
   let subscription
   let pendingWrite
@@ -47,11 +48,13 @@ function harness(t) {
     },
     async backupLocal(record) { backups.push(record) },
     async readHost(id) {
+      requests.push({ method: 'GET', id })
       if (offline) throw new LiveClipError('EDITOR_OFFLINE', 'offline')
       return host.get(id)
     },
     async writeHost(record, options) {
       const { project, binding } = record
+      requests.push({ method: 'PUT', id: project.id, expectedRevision: options?.expectedRevision ?? record.localBaseRevision })
       trace.push(`put:${project.id}:${record.revision}`)
       if (pendingWrite) await pendingWrite.promise
       if (offline) throw new LiveClipError('EDITOR_OFFLINE', 'offline')
@@ -70,17 +73,84 @@ function harness(t) {
     onRelease: owner => trace.push(`release:${owner.site.projectId}`),
   })
   session.add({ id: 'canvas-entry', mode: 'canvas', tabId: CANVAS_TAB, getCanvas: () => binding, isVisible: () => tabId === CANVAS_TAB })
-  session.add({ id: 'studio-entry', mode: 'standalone', tabId: STUDIO_TAB, getStudioRequest: () => ({ projectId: studio.id, key: 'opened-studio' }), isVisible: () => tabId === STUDIO_TAB })
+  session.add({ id: 'studio-entry', mode: 'standalone', tabId: STUDIO_TAB, getStudioRequest: () => startInStudio ? undefined : { projectId: studio.id, key: 'opened-studio' }, isVisible: () => tabId === STUDIO_TAB })
   t.after(async () => { session.dispose(); await session.getWaiting() })
   return {
-    session, trace, stored, host, backups,
+    session, trace, requests, stored, host, backups,
     active: () => activeProject,
     change(name) { activeProject = { ...activeProject, name }; subscription() },
+    openNative(project, freshlyCreated = false) { activeProject = project; subscription(freshlyCreated) },
     switchTo(next) { tabId = next; session.reconcile() },
     setOffline(value) { offline = value },
     pauseHost() { pendingWrite = deferred(); return pendingWrite },
   }
 }
+
+test('a freshly created Studio project saves at revision zero without an initial Host read', async t => {
+  const h = harness(t, { startInStudio: true })
+  await h.session.getWaiting()
+  assert.equal(h.session.getSnapshot().phase, 'welcome')
+  const project = { ...studio, id: 'new-studio' }
+  h.openNative(project, true)
+  await h.session.getWaiting()
+
+  assert.deepEqual(h.requests, [{ method: 'PUT', id: project.id, expectedRevision: 0 }])
+  assert.equal(h.host.get(project.id).revision, 1)
+  assert.equal(h.stored.get(project.id).localBaseRevision, 1)
+
+  h.switchTo(CANVAS_TAB)
+  await h.session.getWaiting()
+  h.requests.length = 0
+  h.switchTo(STUDIO_TAB)
+  await h.session.getWaiting()
+  assert.deepEqual(h.requests, [{ method: 'GET', id: project.id }])
+  assert.equal(h.session.getSnapshot().projectId, project.id)
+})
+
+test('an imported project and an existing local draft still read Host first', async t => {
+  const importHarness = harness(t, { startInStudio: true })
+  await importHarness.session.getWaiting()
+  importHarness.openNative({ ...studio, name: 'Imported Studio' })
+  await importHarness.session.getWaiting()
+  assert.deepEqual(importHarness.requests, [
+    { method: 'GET', id: studio.id },
+    { method: 'PUT', id: studio.id, expectedRevision: 0 },
+    { method: 'GET', id: studio.id },
+  ])
+  assert.equal(importHarness.host.get(studio.id).project.name, studio.name)
+  assert.equal(importHarness.session.getSnapshot().conflict, true)
+
+  const localHarness = harness(t, { startInStudio: true })
+  await localHarness.session.getWaiting()
+  const localProject = { ...studio, name: 'Older Studio draft' }
+  localHarness.stored.set(studio.id, { project: localProject, media: {}, revision: 2, localBaseRevision: 1 })
+  localHarness.openNative({ ...studio, name: 'New Studio' }, true)
+  await localHarness.session.getWaiting()
+  assert.deepEqual(localHarness.requests, [
+    { method: 'GET', id: studio.id },
+    { method: 'PUT', id: studio.id, expectedRevision: 1 },
+  ])
+  assert.equal(localHarness.host.get(studio.id).project.name, localProject.name)
+})
+
+test('a competing first save preserves the Host project and exposes a conflict', async t => {
+  const h = harness(t, { startInStudio: true })
+  await h.session.getWaiting()
+  const pendingPut = h.pauseHost()
+  const local = { ...studio, id: 'competing-studio', name: 'Local draft' }
+  const remote = { ...local, name: 'Saved from another window' }
+  h.openNative(local, true)
+  await new Promise(setImmediate)
+  const beforeConflict = h.requests.slice()
+  h.host.set(remote.id, { project: remote, revision: 1 })
+  pendingPut.resolve()
+  await h.session.getWaiting()
+  assert.deepEqual(beforeConflict, [{ method: 'PUT', id: local.id, expectedRevision: 0 }])
+  assert.deepEqual(h.requests.at(-1), { method: 'GET', id: remote.id })
+  assert.equal(h.session.getSnapshot().conflict, true)
+  assert.equal(h.stored.get(local.id).project.name, local.name)
+  assert.equal(h.host.get(remote.id).project.name, remote.name)
+})
 
 test('handover invalidates the old execution immediately and saves before releasing and loading', async t => {
   const h = harness(t)

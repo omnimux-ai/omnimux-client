@@ -813,6 +813,12 @@ export function registerSmoothKeyframeRefresh(refresh: SmoothKeyframeRefresh): v
 }
 const hasSmoothSide = (key: Keyframe): boolean => key.interpolationIn !== undefined || key.interpolationOut !== undefined;
 
+const newlyCreatedProjects = new WeakSet<Project>();
+
+export function isNewlyCreatedProject(project: Project): boolean {
+  return newlyCreatedProjects.has(project);
+}
+
 export const useProjectStore = create<ProjectState>()(
   subscribeWithSelector((set, get) => {
     const actionHistory = new ActionHistory();
@@ -1932,6 +1938,7 @@ export const useProjectStore = create<ProjectState>()(
         graphicsEngine?.loadStickerClips([]);
 
         projectManager.releaseCurrentFileHandle();
+        newlyCreatedProjects.add(nextProject);
         set({
           project: nextProject,
           hasOpenProject: true,
