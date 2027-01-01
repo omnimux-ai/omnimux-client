@@ -7,7 +7,7 @@
 | 工具 / 子能力 | 输出重点 | 典型时机 |
 | --- | --- | --- |
 | `video_process` (`video_forensics`) | 容器取证（`transcoded`、`aigc_declared`、拍摄设备）、24→30 重复帧检测、11 类转场、常驻叠加框、复用镜 `sameClipAs`、`still-motion` 运动估计、光线色板线索与 11 类制作方式启发式预测 | 拆解阶段最先运行，为 `video_analyze` 提供客观事实底座 |
-| `video_process` (`video_survey`) | `overview` / `zoom` 自适应接触表（含帧数降级标记）与 `pack_ir` 分层 `VIDEO.md` 中间表示 | 长片或镜头密集片快速定位关键段与疑点帧 |
+| `video_process` (`video_survey`) | `overview` / `zoom` 自适应接触表（含帧数降级标记）与 `pack_ir` 分层 `VIDEO.md` 中间表示（须传顶层 `dest` 输出目录） | 长片或镜头密集片快速定位关键段与疑点帧 |
 | `video_process` (`audio_analyze`) | 纯 JS FFT/STFT/HPSS：人声/歌唱风格、BPM/拍点/卡点率/调性/段落变化、24 频段底噪跳变 `perClipAudio`、非拍点音效候选与概率化 `soundSources` | 拆解音频节奏与音轨来源时运行；无音轨自动返回 `no_audio_stream: true` |
 | `video_process` (`audio_stems`) | 可选 `uv` 托管 ONNX（`UVR-MDX-NET-Inst_HQ_3.onnx`）分离 `vocals.wav` / `music.wav` / `other` | `audio_analyze` 提示混音人声可靠性低或需单独核验伴奏时按需调用 |
 | `video_process` (`video_clean_region`) | `auto`（复用叠加框检测）或手动框选清除烧录字幕/角标/水印；按边界余量自动选 `delogo` 或 `boxblur` | 制备干净首帧与动作驱动参考片前运行 |

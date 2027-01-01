@@ -27,7 +27,7 @@ description: 将参考短视频逆向拆解为适用于 Seedance 及主流 I2V�
    - 声音/对白要求：`video_reverse_prompt` 默认执行**静默表演硬约束**（人物不张嘴说话、无口播对白，纯靠微表情、动作与氛围推进）；只有当用户明确要求生成口播/对白版本时，才在 `notes` 中显式说明。
 3. **调用 `video_reverse_prompt` 生成结构化提示词**：
    - 传入 `video`、`identity_mode`，以及可选的 `duration`、`aspect`、`product_or_prop_swap`、`notes`、`dest`、`appendix_dest`。
-   - 需要同时为下游 I2V 抽取参考首帧或切镜关键帧时，可按需调用 `video_process`（`capability: "video_thumbnail_extract"` 或 `"video_scene_detect"`）。
+   - 需要同时为下游 I2V 抽取参考首帧或切镜关键帧时，可按需调用 `video_process`（`capability: "video_thumbnail_extract"` 传顶层 `dest` 文件路径，或 `"video_scene_detect"` 抽帧传顶层 `dest` 目录路径、仅要切点传 `extractFrames: false`）。
 
 ## I2V 提示词写作分工与质量守则（对齐 `video_reverse_prompt` 真源契约）
 
