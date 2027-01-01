@@ -140,7 +140,7 @@ interface SerializedColorGrading {
  * - 11.1: Update effect order in clip's effect list
  * - 11.2: Process effects in new order after reordering
  */
-class EffectsBridgeDisposedError extends Error {
+export class EffectsBridgeDisposedError extends Error {
   constructor() {
     super("EffectsBridge was disposed during initialization");
   }
@@ -239,7 +239,12 @@ export class EffectsBridge {
         this.videoEffectsEngine = null;
       }
       // Keep the disposal type so callers can tell a cancelled init from a failure.
-      if (error instanceof EffectsBridgeDisposedError) throw error;
+      if (
+        error instanceof EffectsBridgeDisposedError ||
+        generation !== this.initializationGeneration
+      ) {
+        throw new EffectsBridgeDisposedError();
+      }
       const errorMessage =
         error instanceof Error ? error.message : "Unknown initialization error";
       throw new Error(`EffectsBridge initialization failed: ${errorMessage}`);
