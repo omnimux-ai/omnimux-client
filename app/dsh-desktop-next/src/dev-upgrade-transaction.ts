@@ -618,7 +618,6 @@ async function beginCutover(options: DevUpgradeOptions, device: number): Promise
     if (archives.some(({ root }) => archiveIdentity(archivePath(options, root)) !== identities.get(root))) {
       throw new Error('Recovery archive changed before cutover')
     }
-    if (version === 1) writeRecord(activePath(paths), { id, recoveryDir })
     setPhase(options, device, receipt, 'switching')
     // A Dock launch can race a slow network flush without taking our lock.
     options.confirmStopped()
@@ -629,19 +628,23 @@ async function beginCutover(options: DevUpgradeOptions, device: number): Promise
       const previous = cutoverPath(paths, receipt)
       if (lstatSync(previous, { throwIfNoEntry: false })) throw new Error('Dev cutover path already exists')
       renameSync(paths.appPath, previous)
+    } else {
+      // A full restore replaces user data. Only activate it once the last
+      // process check has passed and we are ready to mutate the installation.
+      writeRecord(activePath(paths), { id, recoveryDir })
     }
     return receipt
   } catch (error) {
-    if (version === 2) {
-      try {
+    try {
+      if (version === 2) {
         if (lstatSync(recoveryDir, { bigint: true }).ino !== batch.ino) throw new Error('Recovery batch changed')
         releaseArchives(options, device)
-        if (lstatSync(activePath(paths), { throwIfNoEntry: false })?.isFile() && readActive(paths)?.id === id) {
-          removeActive(paths)
-        }
-      } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], 'Dev archive preparation failed and could not clean its NAS files', { cause: error })
       }
+      if (lstatSync(activePath(paths), { throwIfNoEntry: false })?.isFile() && readActive(paths)?.id === id) {
+        removeActive(paths)
+      }
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Dev archive preparation failed and cleanup was incomplete', { cause: error })
     }
     throw error
   }

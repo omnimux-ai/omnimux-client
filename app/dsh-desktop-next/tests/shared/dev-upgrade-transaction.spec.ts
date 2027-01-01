@@ -168,6 +168,29 @@ describe.skipIf(process.platform !== 'darwin')('macOS Dev archive cutover', () =
     expect(readFileSync(join(fixture.paths.appPath, 'binary'), 'utf8')).toBe('new-app')
     expect(readFileSync(join(fixture.profileDir, 'package.json'), 'utf8')).toBe('new-graph')
   })
+
+  test('a relaunch before full cutover cannot authorize a whole-profile restore', async () => {
+    const fixture = makeFixture()
+    const receipt = join(fixture.recoveryDir, 'receipt.json')
+    await expect(upgradeDevWithRecovery({
+      ...fixture,
+      fullBackup: true,
+      confirmStopped: () => {
+        if (existsSync(receipt) && JSON.parse(readFileSync(receipt, 'utf8')).phase === 'switching') {
+          throw new Error('Dev relaunched before full cutover')
+        }
+      },
+    })).rejects.toThrow(/relaunched/)
+    const project = join(fixture.paths.homeDir, 'later-project')
+    writeFileSync(project, 'work after aborted full upgrade')
+    await expect(recoverDevFromArchive(fixture)).rejects.toThrow(/not the active Dev upgrade/)
+    expect(readFileSync(project, 'utf8')).toBe('work after aborted full upgrade')
+    expect(readFileSync(join(fixture.paths.appPath, 'binary'), 'utf8')).toBe('old-app')
+    expect(readFileSync(join(fixture.profileDir, 'package.json'), 'utf8')).toBe('old-graph')
+    expect(existsSync(join(fixture.recoveryDir, 'appPath.tar'))).toBe(true)
+    expect(inspectDevUpgrade({ ...fixture, recoveryDir: fixture.recoveryDir + '-next' }).recoveryDir)
+      .toBe(fixture.recoveryDir + '-next')
+  })
 })
 
 function writeDevHomeConfig(fixture: ReturnType<typeof makeFixture>) {
