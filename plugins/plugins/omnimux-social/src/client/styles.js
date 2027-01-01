@@ -424,6 +424,7 @@ export const STYLES = `
   gap: 6px;
   flex: 1 1 240px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .omnimux-social-progress-track {
   width: 100%;
@@ -2852,6 +2853,7 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   gap: 2px;
   min-width: 0;
   flex: 1 1 240px;
+  overflow-wrap: anywhere;
 }
 .omnimux-social-banner-title {
   font-size: 13px;
@@ -4002,6 +4004,15 @@ button.omnimux-social-switch[aria-checked="true"]:hover:not(:disabled):not([aria
   flex-direction: column;
   gap: 10px;
   z-index: 40;
+}
+@container omnimux-social-header (max-width: 480px) {
+  .omnimux-social-header .omnimux-social-activity-anchor {
+    position: static;
+  }
+  .omnimux-social-header .omnimux-social-activity-popover {
+    inset-inline-end: 20px;
+    inline-size: min(360px, calc(100% - 40px));
+  }
 }
 .omnimux-social-activity-head {
   display: flex;
@@ -5928,6 +5939,23 @@ button.omnimux-social-evidence-thumb-btn {
   }
 }
 /* P0 4-space shell, pulse bar, env drawer, content calendar, and live safe-zone preview */
+.omnimux-social-header {
+  flex-wrap: wrap;
+  row-gap: 8px;
+  position: relative;
+  container: omnimux-social-header / inline-size;
+}
+.omnimux-social-header > * {
+  max-inline-size: 100%;
+}
+.omnimux-social-header h1 {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.omnimux-social-header:has(.omnimux-social-activity-popover) {
+  /* The task panel must remain above the sticky tabs. */
+  z-index: 21;
+}
 .omnimux-social-header-actions {
   display: inline-flex;
   align-items: center;

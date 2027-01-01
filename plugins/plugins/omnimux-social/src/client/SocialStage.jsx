@@ -282,6 +282,7 @@ export function SocialStage({ t, visible = true, tab, scope }) {
     >
       <div className="omnimux-social-stage-body omx-stage-scroll">
         <PageHeader
+          className="omnimux-social-header"
           title={t('title')}
           badge={resolveHeaderBadge(overview, t, bootstrapping)}
           actions={
