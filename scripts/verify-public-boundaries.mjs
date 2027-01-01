@@ -205,9 +205,8 @@ function importedFactory(module, name) {
     && statement.specifiers.some(specifier => specifier.imported?.name === name && specifier.local.name === name))
 }
 
-export function routeAuthErrors(file, source, pairingSource) {
+export function routeAuthErrors(file, source, pairingSource, displayPath = /[\r\n]/.test(file) ? JSON.stringify(file) : file) {
   const errors = []
-  const displayPath = /[\r\n]/.test(file) ? JSON.stringify(file) : file
   let ast
   let pairingModule
   try {
@@ -243,9 +242,20 @@ export function verifyPublicBoundaries(root = ROOT, { staged = false } = {}) {
   const APPLE_SIGNING_ID_RE =
     /(?:Developer ID Application:\s*[^\n"']*?|CSC_NAME\s*[:=]\s*['"][^$'"]+)\(([A-Z0-9]{10})\)/g
   const GLOBAL_PRIVATE_RE =
-    /omnimux-ops|railway-verify=[0-9a-f]{32,}|\/Volumes\/[^/\s]+\/[^/\s]+\/backups\/|omnimux\/(?:production|staging)\/[A-Za-z0-9_.-]+|cloudflare\/omnimux-[A-Za-z0-9_.-]+|omnimux-cloudflare-[A-Za-z0-9_.-]+|\b\d+%\s*(?:approved\s+)?margin\b|margin\s+pricing|(?<!产品)毛利率?\s*[:：]?\s*\d+%|上游参考成本|上游成本\s*[:：=]?\s*[$¥￥]?\s*\d+|采购底价/i
+    /omnimux-(?:ops|(?:[a-z0-9]+-)*infra)|railway-verify=[0-9a-f]{32,}|\/Volumes\/[^/\s]+\/[^/\s]+\/backups\/|omnimux\/(?:production|staging)\/[A-Za-z0-9_.-]+|cloudflare\/omnimux-[A-Za-z0-9_.-]+|omnimux-cloudflare-[A-Za-z0-9_.-]+|\b\d+%\s*(?:approved\s+)?margin\b|margin\s+pricing|(?<!产品)毛利率?\s*[:：]?\s*\d+%|上游参考成本|上游成本\s*[:：=]?\s*[$¥￥]?\s*\d+|采购底价/i
   const BUNDLED_HYGIENE_RE =
     /\b(?:pidoi|weijinapi|weijin|apikeyfun|evolink|apimart|goeasyapi|runninghub|tikhub|tokens-flow|muse2api|geelark|autodl)\b|渠道\s*\d+|scripts\/ops\/(?:config-baseline|pricing-ledger|model-audit-ledger)/i
+
+  function restrictedPath(file) {
+    return GLOBAL_PRIVATE_RE.test(file)
+      || hasOperatorHome(file, file)
+      || file.search(APPLE_SIGNING_ID_RE) !== -1
+      || (BUNDLED_CATALOG_SURFACE_RE.test(file) && BUNDLED_HYGIENE_RE.test(file))
+  }
+
+  function location(file) {
+    return restrictedPath(file) ? '[restricted path]' : JSON.stringify(file)
+  }
 
   const stagedSet = staged
     ? new Set(
@@ -264,8 +274,11 @@ export function verifyPublicBoundaries(root = ROOT, { staged = false } = {}) {
     const [mode, oid, stage] = entry.slice(0, tab).split(' ')
     const file = entry.slice(tab + 1)
     if (stage !== '0') {
-      errors.push(`${JSON.stringify(file)}: unresolved index entry`)
+      errors.push(`${location(file)}: unresolved index entry`)
       continue
+    }
+    if ((!stagedSet || stagedSet.has(file)) && restrictedPath(file)) {
+      errors.push('[restricted path]: public-boundary violation (file name)')
     }
     allEntries.set(file, { mode, oid })
     if (mode === '120000') trackedLinks.set(file, git(root, ['cat-file', 'blob', oid]))
@@ -277,14 +290,14 @@ export function verifyPublicBoundaries(root = ROOT, { staged = false } = {}) {
   for (const [file, target] of trackedLinks) {
     if (stagedSet && !stagedSet.has(file)) continue
     if (isOutsideLink(file, target, trackedLinks)) {
-      errors.push(`${JSON.stringify(file)}: tracked symlink points outside the repository or cannot be resolved`)
+      errors.push(`${location(file)}: tracked symlink points outside the repository or cannot be resolved`)
     }
   }
 
   const homeHits = git(root, ['grep', '--cached', '--no-recurse-submodules', '-I', '-n', '-z', '-Ei', '-e', HOME_CANDIDATES], true)
   for (const [, file, line, body] of homeHits.matchAll(/([^\0]+)\0(\d+)\0([^\n]*)\n/g)) {
     if (stagedSet && !stagedSet.has(file)) continue
-    if (hasOperatorHome(file, body)) errors.push(`${JSON.stringify(file)}:${line}: operator home path in tracked text`)
+    if (hasOperatorHome(file, body)) errors.push(`${location(file)}:${line}: operator home path in tracked text`)
   }
 
   const candidateFiles = git(root, ['grep', '--cached', '--no-recurse-submodules', '-I', '-l', '-z', '-F', '-e', 'webServer', '--', SOURCE_PATHSPEC], true)
@@ -294,11 +307,12 @@ export function verifyPublicBoundaries(root = ROOT, { staged = false } = {}) {
     if (!oid) continue
     const pairingOid = file === BROWSER_ENTRY ? trackedSources.get(BROWSER_PAIRING) : undefined
     const pairingSource = pairingOid ? git(root, ['cat-file', 'blob', pairingOid]) : undefined
-    errors.push(...routeAuthErrors(file, git(root, ['cat-file', 'blob', oid]), pairingSource))
+    const displayPath = restrictedPath(file) ? '[restricted path]' : undefined
+    errors.push(...routeAuthErrors(file, git(root, ['cat-file', 'blob', oid]), pairingSource, displayPath))
   }
 
   const globalGrepPattern =
-    'omnimux-ops|railway-verify=|/Volumes/|Developer ID Application:|CSC_NAME|omnimux/production/|omnimux/staging/|cloudflare/omnimux-|omnimux-cloudflare-|approved[[:space:]]+margin|margin[[:space:]]+pricing|毛利|采购底价|上游参考成本|上游成本'
+    'omnimux-(ops|([a-z0-9]+-)*infra)|railway-verify=|/Volumes/|Developer ID Application:|CSC_NAME|omnimux/production/|omnimux/staging/|cloudflare/omnimux-|omnimux-cloudflare-|approved[[:space:]]+margin|margin[[:space:]]+pricing|毛利|采购底价|上游参考成本|上游成本'
   const globalHitFiles = git(root, ['grep', '--cached', '--no-recurse-submodules', '-I', '-l', '-z', '-Ei', '-e', globalGrepPattern], true)
   for (const file of globalHitFiles.split('\0')) {
     if (!file || SELF_BOUNDARY_EXEMPT.has(file)) continue
@@ -308,12 +322,13 @@ export function verifyPublicBoundaries(root = ROOT, { staged = false } = {}) {
     const content = git(root, ['cat-file', 'blob', entry.oid])
     const lines = content.split('\n')
     for (let i = 0; i < lines.length; i += 1) {
-      const m = lines[i].match(GLOBAL_PRIVATE_RE)
-      if (m) errors.push(`${JSON.stringify(file)}:${i + 1}: public-boundary violation (${m[0]})`)
+      if (GLOBAL_PRIVATE_RE.test(lines[i])) {
+        errors.push(`${location(file)}:${i + 1}: public-boundary violation (restricted text)`)
+      }
       APPLE_SIGNING_ID_RE.lastIndex = 0
       for (const sm of lines[i].matchAll(APPLE_SIGNING_ID_RE)) {
         if (TEST_EXTENSION.test(file) && SYNTHETIC_TEAM_IDS.has(sm[1])) continue
-        errors.push(`${JSON.stringify(file)}:${i + 1}: public-boundary violation (Apple signing identity / Team ID)`)
+        errors.push(`${location(file)}:${i + 1}: public-boundary violation (Apple signing identity / Team ID)`)
       }
     }
   }
@@ -325,8 +340,9 @@ export function verifyPublicBoundaries(root = ROOT, { staged = false } = {}) {
     const lines = content.split('\n')
     for (let i = 0; i < lines.length; i += 1) {
       const scrubbed = lines[i].replaceAll('/v1/tasks/autodl', '<route>')
-      const m = scrubbed.match(BUNDLED_HYGIENE_RE)
-      if (m) errors.push(`${JSON.stringify(file)}:${i + 1}: bundled catalog/schema boundary violation (${m[0]})`)
+      if (BUNDLED_HYGIENE_RE.test(scrubbed)) {
+        errors.push(`${location(file)}:${i + 1}: bundled catalog/schema boundary violation`)
+      }
     }
   }
 
