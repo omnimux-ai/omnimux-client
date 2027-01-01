@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(git rev-parse --show-toplevel)"
+if ! command -v node >/dev/null 2>&1 || ! command -v gitleaks >/dev/null 2>&1; then
+  printf '%s\n' 'outgoing privacy: install Node.js and Gitleaks before pushing' >&2
+  exit 1
+fi
+cd "$root"
+exec node scripts/check-outgoing-privacy.mjs "$2" "$root/.gitleaks.toml"

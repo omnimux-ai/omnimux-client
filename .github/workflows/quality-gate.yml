@@ -688,9 +688,12 @@ jobs:
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/gitleaks" git . --config .gitleaks.toml \
-            --log-opts="${BASE_SHA}..${HEAD_SHA}" --redact --no-banner --exit-code 1
+            --log-opts="${BASE_SHA}..${HEAD_SHA}" --redact=100 --no-banner --exit-code 1 >/dev/null 2>&1 || {
+              echo '::error::Outgoing commits triggered a privacy rule or could not be scanned.'
+              exit 1
+            }
 
-      # 只打印命中的提交与文件，绝不打印命中的行或 secret 本身。
+      # 只打印命中的提交编号。文件名本身也可能含受限内容。
       - name: Private denylist on added lines
         env:
           LEAK_DENYLIST_REGEX: ${{ secrets.LEAK_DENYLIST_REGEX }}
@@ -726,17 +729,16 @@ jobs:
           awk -v hits="$hit_file" '
             BEGIN { while ((getline n < hits) > 0) hit[n] = 1 }
             /^commit [0-9a-f]+$/ { commit = substr($2, 1, 12); inhunk = 0; next }
-            /^diff --git / { inhunk = 0; file = ""; next }
-            !inhunk && /^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); next }
+            /^diff --git / { inhunk = 0; next }
             /^@@ / { inhunk = 1; next }
-            inhunk && /^\+/ && (FNR in hit) { print commit " " file }
+            inhunk && /^\+/ && (FNR in hit) { print commit }
           ' "$diff_file" > "$located"
           count="$(wc -l < "$located" | tr -d ' ')"
           if [ "$count" = 0 ]; then
             echo "denylist: no added line matches"
             exit 0
           fi
-          echo "::error::${count} added line(s) match the private denylist (values not printed). Remove them from these commits/files:"
+          echo "::error::${count} added line(s) match the private denylist (values not printed). Review these commits using the private rules:"
           sort -u "$located" | sed 's/^/  /'
           exit 1
 

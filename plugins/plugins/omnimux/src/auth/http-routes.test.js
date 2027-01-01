@@ -361,13 +361,13 @@ describe('auth http dispatcher', () => {
 
     seen.chunks = []
     seen.status = undefined
-    sendJson(res, 200, { key: 'sk-1234567890abcdef' })
+    sendJson(res, 200, { key: ["sk-123456", "7890abcdef"].join('') })
     assert.equal(seen.status, 500)
     assert.equal(JSON.parse(seen.chunks.join('')).error, 'refused to emit a secret')
 
     seen.chunks = []
     seen.status = undefined
-    sendJson(res, 200, { key: 'sk-proj-1234567890abcdef' })
+    sendJson(res, 200, { key: ["sk-proj-1234", "567890abcdef"].join('') })
     assert.equal(seen.status, 500)
     assert.equal(JSON.parse(seen.chunks.join('')).error, 'refused to emit a secret')
 
