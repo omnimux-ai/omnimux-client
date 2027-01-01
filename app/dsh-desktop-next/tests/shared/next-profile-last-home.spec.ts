@@ -23,7 +23,7 @@ import {
   writeDesktopNextActiveProfile,
   writeDesktopNextLastHome,
 } from '../../scripts/next-profile-upgrade.ts'
-import { runDevProfileUpgrade } from '../../scripts/rebuild-managed-profile.ts'
+import { parseProfileArguments, runDevProfileUpgrade } from '../../scripts/rebuild-managed-profile.ts'
 
 const roots: string[] = []
 
@@ -237,6 +237,19 @@ describe('upgrade-dev desktop-next-last-home.json calibration & safety boundarie
     }
   })
 
+  it('accepts a single full backup option only when upgrading Dev', () => {
+    const { candidateApp: app, recoveryDir } = makeIsolatedUpgradeFixture()
+    const upgrade = ['upgrade-dev', '--app', app, '--recovery-dir', recoveryDir]
+    expect(parseProfileArguments([...upgrade, '--full-backup', '--dry-run'])).toEqual({
+      command: 'upgrade-dev', app, recoveryDir, fullBackup: true, dryRun: true,
+    })
+    expect(() => parseProfileArguments([...upgrade, '--full-backup', '--full-backup'])).toThrow('usage:')
+    expect(() => parseProfileArguments(['rebuild', '--app', app, '--target', 'prod', '--full-backup'])).toThrow('usage:')
+    for (const command of ['recover-dev', 'accept-dev']) {
+      expect(() => parseProfileArguments([command, '--recovery-dir', recoveryDir, '--full-backup'])).toThrow('usage:')
+    }
+  })
+
   it.each(['managed', 'full'] as const)('reports %s scope in preflight and writes configuration during cutover', async (backupScope) => {
     const fixture = makeIsolatedUpgradeFixture()
     const paths = {
@@ -244,10 +257,13 @@ describe('upgrade-dev desktop-next-last-home.json calibration & safety boundarie
       homeDir: fixture.homeDir,
       userDataDir: fixture.devUserDataDir,
     }
-    const upgrade = {
-      app: fixture.candidateApp, recoveryDir: fixture.recoveryDir,
-      ...(backupScope === 'full' ? { fullBackup: true as const } : {}),
-    }
+    const argv = ['upgrade-dev', '--app', fixture.candidateApp, '--recovery-dir', fixture.recoveryDir]
+    if (backupScope === 'full') argv.push('--full-backup')
+    const upgrade = parseProfileArguments(argv)
+    const preflight = parseProfileArguments([...argv, '--dry-run'])
+    if (upgrade.command !== 'upgrade-dev' || preflight.command !== 'upgrade-dev') throw new Error('Unexpected command')
+    expect(upgrade.dryRun).toBe(false)
+    expect(preflight.dryRun).toBe(true)
     const baseHooks = {
       verifySignature: () => {},
       inspect: () => ({ ok: true } as never),
@@ -260,14 +276,14 @@ describe('upgrade-dev desktop-next-last-home.json calibration & safety boundarie
     }
 
     // 1. --dry-run must never touch desktop-next-last-home.json or desktop-next.json.
-    await expect(runDevProfileUpgrade({ ...upgrade, dryRun: true }, paths, baseHooks))
+    await expect(runDevProfileUpgrade(preflight, paths, baseHooks))
       .resolves.toMatchObject({ backupScope })
     expect(JSON.parse(readFileSync(fixture.devLastHomePath, 'utf8'))).toEqual({ home: fixture.staleHome })
     expect(existsSync(join(fixture.homeDir, 'desktop-next.json'))).toBe(false)
 
     // 2. Failed/aborted upgrade transaction must not overwrite desktop-next-last-home.json prematurely.
     await expect(runDevProfileUpgrade(
-      { ...upgrade, dryRun: false },
+      upgrade,
       paths,
       {
         ...baseHooks,
@@ -279,7 +295,7 @@ describe('upgrade-dev desktop-next-last-home.json calibration & safety boundarie
 
     // 3. Committed upgrade calibrates Dev desktop-next-last-home.json and desktop-next.json, leaving prod untouched.
     const result = await runDevProfileUpgrade(
-      { ...upgrade, dryRun: false },
+      upgrade,
       paths,
       {
         ...baseHooks,
