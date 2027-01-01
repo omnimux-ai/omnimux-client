@@ -1,5 +1,5 @@
 diff --git a/lib/profile-boot-Dpu3FVYA.js b/lib/profile-boot-Dpu3FVYA.js
-index 4eefb69..f4aee5c 100644
+index 4eefb69..ff58409 100644
 --- a/lib/profile-boot-Dpu3FVYA.js
 +++ b/lib/profile-boot-Dpu3FVYA.js
 @@ -273,7 +273,7 @@ async function runProfile(options) {
@@ -11,24 +11,26 @@ index 4eefb69..f4aee5c 100644
  			await release();
  		} catch (error) {
  			failures.push(error);
-@@ -304,6 +304,7 @@ async function runProfile(options) {
+@@ -304,6 +304,8 @@ async function runProfile(options) {
  			name: options.profile,
  			runtimeVersion: getDshRuntimeVersion(),
  			...options.packageManager === void 0 ? {} : { packageManager: options.packageManager },
 +			...options.resolvedProfile?.readPatches === void 0 ? {} : { readPatches: options.resolvedProfile.readPatches },
++			...options.resolvedProfile?.inventoryBundleDir === void 0 ? {} : { inventoryBundleDir: options.resolvedProfile.inventoryBundleDir },
  			dir: composed.profile.dir,
  			patchPath: composed.profile.patchPath,
  			installAnchor: options.resolvedProfile?.installAnchor ?? INSTALL_ANCHOR,
 diff --git a/lib/types/profile-boot.d.ts b/lib/types/profile-boot.d.ts
-index b4131a6..e74242c 100644
+index b4131a6..9e908e4 100644
 --- a/lib/types/profile-boot.d.ts
 +++ b/lib/types/profile-boot.d.ts
-@@ -65,9 +65,13 @@ export interface ResolvedProfileRuntime {
+@@ -65,9 +65,14 @@ export interface ResolvedProfileRuntime {
      profile: Profile;
      /** Absolute package.json path of the application's dsh installation. */
      installAnchor: string;
 +    /** Application-owned composition for subsequent configuration edits and HMR. */
 +    readPatches?: ProfileContext['readPatches'];
++    inventoryBundleDir?: ProfileContext['inventoryBundleDir'];
  }
  /** Options for {@link runProfile}. */
  export interface RunProfileOptions {

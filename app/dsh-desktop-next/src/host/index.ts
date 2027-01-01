@@ -7,7 +7,7 @@ import { runProfile } from '@deepseek-ai/dsh/profile-boot'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { installOfficeSkillResolution, installOfficialCuaResolution, hostLaunchUrl, hostOperationDiagnostics, installHostFileDragResources, webIndexInjections } from '../upstream-family.ts'
-import { installPackagedHubResolution, loadNextProfile, NEXT_PACKAGE, readNextProfilePatches } from '../profiles.ts'
+import { installPackagedHubResolution, loadNextProfile, NEXT_PACKAGE, nextProfileRuntime } from '../profiles.ts'
 import { bundledPnpmInvocation } from '../bundled-pnpm.ts'
 import { configureNextBrowserAccess } from '../desktop-browser-access.ts'
 import { configureNextReleaseChannel } from '../deep-link.ts'
@@ -119,15 +119,14 @@ export async function main(): Promise<void> {
   })
   // Announced before the profile starts, so a startup failure and this run's plugin operations share one run identity.
   const operations = hostOperationDiagnostics?.(send, (key, active) => { hostHealth.activity(key, active) })
+  const patchFiles = [join(runtimeDir, 'host.cordis.patch.yml'), join(projectDir, 'desktop-next.cordis.patch.json'), runtimePatch]
   const application = runProfile({
     environment, profile: basename(projectDir),
     // The Host owns this transport until the full plugin tree has finished disposal.
     // An unconsumed response must not keep a retired Profile alive past the IPC deadline.
     cancelPendingHttpOnShutdown: true,
-    resolvedProfile: { profile, installAnchor: NEXT_PACKAGE,
-      readPatches: profilePatches => readNextProfilePatches(projectDir, home,
-        [join(runtimeDir, 'host.cordis.patch.yml'), join(projectDir, 'desktop-next.cordis.patch.json'), runtimePatch], profilePatches, releaseChannel) },
-    patchFiles: [join(runtimeDir, 'host.cordis.patch.yml'), join(projectDir, 'desktop-next.cordis.patch.json'), runtimePatch], args: ['--no-open', '--port', String(preferences.port)],
+    resolvedProfile: nextProfileRuntime(profile, home, patchFiles, releaseChannel),
+    patchFiles, args: ['--no-open', '--port', String(preferences.port)],
     packageManager,
   })
   // Native file drags borrow only the workspace files this Host authorizes, where the followed DSH release drags
