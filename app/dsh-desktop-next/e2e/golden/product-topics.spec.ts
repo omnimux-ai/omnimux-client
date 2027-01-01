@@ -4,6 +4,7 @@ import {
   BOTS_E2E_DIAGNOSTIC_PATTERNS,
   BOTS_E2E_ORACLE_OPTIONS,
   completeByokOpenAiOnboarding,
+  configureFixtureWorkspaceDirectory,
   navigateHome,
   sendComposerPrompt,
   waitForResponseText,
@@ -84,10 +85,18 @@ it('retains presented product topics and applies an explicit selection across co
       match: request => request.model === 'gpt-6.3-astra' && /"phase"\s*:\s*"generate"/u.test(request.lastUserText),
       chunks: [JSON.stringify({ topics: fixtures })],
     })
-    session = await launchGoldenElectron(sandbox, {
+    const launch = () => launchGoldenElectron(sandbox, {
       gatewayBaseUrl: gateway.baseUrl, oracleOptions: BOTS_E2E_ORACLE_OPTIONS,
       env: { DEEPSEEK_API_KEY: undefined, DEEPSEEK_BASE_URL: undefined, OMNIMUX_BASE_URL: undefined },
     })
+    session = await launch()
+    await assertPinnedHost(session.page)
+    await session.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
+    session = undefined
+
+    // Configure the materialized test profile before onboarding can open a workspace.
+    configureFixtureWorkspaceDirectory(sandbox)
+    session = await launch()
     const { page } = session
     await assertPinnedHost(page)
     await session.dismissPreviewNoticeIfPresent()
