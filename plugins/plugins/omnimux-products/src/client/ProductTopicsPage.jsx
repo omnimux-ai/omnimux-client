@@ -119,12 +119,12 @@ function TopicCard({ t, item, keywords, writable, onRelated, onAdopt }) {
         })}
         {hasDate ? <time dateTime={date.toISOString()}>{date.toLocaleDateString()}</time> : null}
       </div>
-      <TopicDetails t={t} item={item} />
+      <TopicDetails t={t} item={item} keywords={keywords} />
     </article>
   )
 }
 
-function TopicDetails({ t, item }) {
+function TopicDetails({ t, item, keywords }) {
   const details = ['audience', 'hook', 'demo'].filter((key) => item[key])
   if (!details.length) return null
   return (
@@ -137,6 +137,15 @@ function TopicDetails({ t, item }) {
             <dd>{item[key]}</dd>
           </div>
         ))}
+        {keywords && item.sources.map(({ keywordId, url }) => {
+          const href = publicUrl(url)
+          return href ? (
+            <div key={keywordId + href}>
+              <dt>{t('topics.source')}</dt>
+              <dd><a href={href} target="_blank" rel="noopener noreferrer">{keywords.get(keywordId)?.term} ({new URL(href).hostname})</a></dd>
+            </div>
+          ) : null
+        })}
       </dl>
     </details>
   )

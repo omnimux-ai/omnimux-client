@@ -126,6 +126,57 @@ test('research does not write; only results selected by index can become keyword
   assert.ok((await get()).body.keywords.every(word => word.url === source.url && word.source === 'search'))
 })
 
+test('reusing a manual keyword keeps the specific source of each topic on both surfaces', async t => {
+  const { fake, post, get, tool } = await fixture(t)
+  const { keyword } = await tool({ action: 'keyword', term: '场景0' })
+  fake.query = '跟练教程'
+  const results = []
+  for (const page of ['morning', 'evening']) {
+    const url = 'https://example.org/' + page
+    fake.sources = [{ ...source, url }]
+    const { body } = await post({ ...generation, count: 1, requestId: page })
+    results.push({ topicId: body.topics[0].id, url })
+  }
+  const snapshot = (await get()).body
+  assert.equal(snapshot.keywords.length, 1)
+  assert.equal(snapshot.keywords[0].source, 'manual')
+  assert.equal(snapshot.keywords[0].uses, 2)
+  for (const { topicId, url } of results) {
+    const { topic } = await tool({ action: 'get', topicId })
+    assert.deepEqual(topic.sources, [{ keywordId: keyword.id, url }])
+    assert.deepEqual(snapshot.topics.find(row => row.id === topicId).sources, topic.sources)
+  }
+})
+
+test('search rejects verbatim private details before sending a public query', async t => {
+  const { fake, post, library, id, queries } = await fixture(t)
+  library.update(id, {
+    description: '面向创作者的产品，测试代号紫罗兰灰度小组还未上线',
+    selling_points: 'Hidden Lantern Preview',
+    brand_strategy: { identity_and_product: { unique_advantage: ['晚星专项计划'] } },
+  })
+  const research = { action: 'research', brief: '查近期案例，项目是春季洽谈名单' }
+  for (const query of ['新趋势 紫罗兰灰度小组', 'hiDDen lantern preview', '示 例 相 机',
+    '晚星专项计划', '春季洽谈名单 近期案例']) {
+    fake.query = query
+    assert.equal((await post(research)).status, 502, query)
+  }
+  assert.equal(queries.length, 0)
+  fake.query = '创作者 拍摄趋势'
+  assert.equal((await post(research)).status, 200)
+  assert.equal(queries.length, 1)
+})
+
+test('research needs at least one citation and all citations must point to the returned source list', async t => {
+  const { fake, post, get } = await fixture(t)
+  fake.query = '近期拍摄趋势'
+  for (const research of ['没有引用', '错误来源 [42]', '错误混用 [1][2]', '编号不存在 [0]', '混用 [1][1,2]']) {
+    fake.transform = data => data.research ? { research } : data
+    assert.equal((await post({ action: 'research', brief: '查近期案例' })).status, 502, research)
+  }
+  assert.deepEqual((await get()).body.topics, [])
+})
+
 test('refuses missing evidence, private queries, unavailable search, bad receipt and explicit offline research', async t => {
   const { fake, get, post, queries } = await fixture(t)
   const online = { ...generation, brief: '最新案例' }

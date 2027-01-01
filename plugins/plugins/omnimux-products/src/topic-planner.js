@@ -83,14 +83,34 @@ async function runSkill(ctx, task, outputSchema, { id, sessionId, signal }) {
   return answer.data
 }
 
+const compact = value => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+
+function copiesContext(query, { product, history, keywords, brief }) {
+  const key = compact(query)
+  if ([product.name, ...history.map(row => row.title)].some(name => {
+    const value = compact(name || '')
+    return value.length > 1 && key.includes(value)
+  })) return true
+
+  // Preserve short industry terms. Reject copied passages, including when
+  // spacing or punctuation changes, across the same fields sent to the planner.
+  const passages = Array.from(key.matchAll(/(?=([a-z0-9]{12}|[\p{L}\p{N}]{6}))/gu), match => match[1])
+    .filter(part => !/^[a-z0-9]{6}$/.test(part))
+  function copied(field) {
+    if (typeof field === 'string') {
+      const value = compact(field)
+      return (value.length >= 4 && key.includes(value)) || passages.some(part => value.includes(part))
+    }
+    return field && typeof field === 'object' && Object.values(field).some(copied)
+  }
+  return copied([product, history, keywords, brief])
+}
+
 function publicQuery(query, context) {
   const normalized = query.normalize('NFKC').trim().replace(/ +/g, ' ')
   if (!normalized) return ''
-  // A model-proposed query crosses a separate provider boundary. Reject identifiers,
-  // addresses, and copied names or unpublished titles before contacting search.
-  const privateText = [context.product.name, ...context.history.map(row => row.title)]
   if (!/^[\p{L}\p{N}\p{M} ]{2,80}$/u.test(normalized) || /\d{6}|[a-z0-9]{24}/i.test(normalized)
-    || privateText.some(value => value?.length > 1 && normalized.toLowerCase().includes(value.normalize('NFKC').toLowerCase()))) {
+    || copiesContext(normalized, context)) {
     throw new ProductsError('topic-search-failed', '查询包含非公开内容或特殊符号，已停止搜索。请换用公开行业词。')
   }
   return normalized
@@ -133,7 +153,7 @@ export async function planTopics(ctx, product, snapshot, request) {
   let sources = []
   if (!offline) {
     const plan = await runSkill(ctx, { ...base, phase: 'plan', mustSearch }, record({ query: { type: 'string', maxLength: 80 } }), request)
-    const query = publicQuery(plan.query, context)
+    const query = publicQuery(plan.query, base)
     if (!query && mustSearch) throw new ProductsError('topic-search-failed', '未能确定公开检索词，请细化研究方向后重试。')
     if (query) sources = await search(ctx, query, signal)
   }
@@ -142,7 +162,11 @@ export async function planTopics(ctx, product, snapshot, request) {
   const input = { ...base, phase: action, untrustedPublicSources: materials }
   if (action === 'research') {
     const { research } = await runSkill(ctx, input, record({ research: text(3000) }), request)
-    if (!research.trim() || /https?:\/\//i.test(research)) throw invalidResult()
+    const citationText = research.normalize('NFKC')
+    const marker = /\[([1-9]\d*)\]/g
+    const citations = [...citationText.matchAll(marker)]
+    if (!citations.length || citations.some(match => Number(match[1]) > sources.length)
+      || /[\[\]]|https?:\/\//i.test(citationText.replace(marker, ''))) throw invalidResult()
     return { research, sources: sources.map(({ title, url }) => ({ title, url })) }
   }
 

@@ -49,6 +49,12 @@ function mountProducts(profile) {
   let routes
   const origin = 'http://localhost'
   const connection = { requestRejection: req => req.headers.origin === origin ? undefined : 401 }
+  const deepseekSearch = {
+    search: async () => ({
+      provider: 'deepseek-search-api',
+      sources: [{ title: '练习教程', url: 'https://example.org/lesson', snippet: '练习动作' }],
+    }),
+  }
   const headlessSkill = {
     async run(request) {
       const model = 'gpt-6.3-astra'
@@ -56,9 +62,9 @@ function mountProducts(profile) {
       assert.equal(request.requireModelReceipt, true)
       return {
         mode: 'live', modelReceipt: { requestedModel: model, returnedModel: model },
-        data: { topics: [{
+        data: JSON.parse(request.input.split('\n')[0]).phase === 'plan' ? { query: '拍摄教程' } : { topics: [{
           title: topicTitle, idea: '使用同一角色', audience: '创作者', hook: '展示复用', demo: '对比前后画面',
-          keywords: [{ term, sourceIndex: 0 }],
+          keywords: [{ term, sourceIndex: 1 }],
         }] },
       }
     },
@@ -69,7 +75,7 @@ function mountProducts(profile) {
     applyProducts({
       tools: { register: tool => tools.set(tool.name, tool) },
       webServer: { register: route => { routes = route; return () => {} } },
-      get: name => ({ connection, headlessSkill })[name],
+      get: name => ({ connection, headlessSkill, deepseekSearch })[name],
     })
   } finally {
     if (oldHome === undefined) delete process.env.DSH_HOME
@@ -120,9 +126,10 @@ test('产品卡返回保留入口和滚动，采纳与撤销由同一产品记�
   try {
     const products = mountProducts(profile)
     const { product } = await products.call('products_create', { kind: 'digital', name: '测试产品', description: '拍摄动作' })
+    await products.call('products_topics', { id: product.id, action: 'keyword', term })
     const generated = await products.request(`/omnimux/products/${product.id}/topics`, {
       method: 'POST', body: JSON.stringify({
-        action: 'generate', brief: '生成一条选题', count: 1, offline: true, requestId: 'seed-topic',
+        action: 'generate', brief: '生成一条选题', count: 1, requestId: 'seed-topic',
       }),
     })
     assert.equal(generated.status, 200)
@@ -163,6 +170,9 @@ test('产品卡返回保留入口和滚动，采纳与撤销由同一产品记�
 
     find(`button[aria-label="查看关键词 ${term} 的关联选题"]`).click()
     const adopt = await until(() => find(`button[aria-label="采纳选题 ${topicTitle}"]`), 'linked topic is actionable')
+    find('.omnimux-products-topics-details summary').click()
+    assert.equal(find('.omnimux-products-topics-details a').href, 'https://example.org/lesson')
+    assert.equal((await readTopic()).keywords[0].source, 'manual')
     assert.equal((await readTopic()).topic.adopted, false)
     adopt.click()
     const revoke = await until(() => find(`button[aria-label="撤销采纳选题 ${topicTitle}"]`), 'adoption refreshes the real product record')

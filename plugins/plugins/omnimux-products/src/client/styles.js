@@ -364,6 +364,7 @@ html body .omnimux-products-subscreen[data-window-drag-exclude] [role="button"],
   margin-top: 8px;
 }
 .omnimux-products-topics-meta a,
+.omnimux-products-topics-details a,
 .omnimux-products-topics-sources a,
 .omnimux-products-topics-table a {
   color: var(--dsw-alias-brand-text);

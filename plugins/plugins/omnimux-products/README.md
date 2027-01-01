@@ -21,13 +21,13 @@ OmniMux **产品库**（P0）：一条产品是名称 + 怎么卖 + 可选主图
 
 | action | 输入与行为 |
 | --- | --- |
-| list / get | 默认返回近期摘要，按 offset 翻页，可筛 keywordId、adopted 和 archived。用 topicId 获取详情。 |
+| list / get | 默认返回近期摘要，按 offset 翻页，可筛 keywordId、adopted 和 archived。用 topicId 获取详情。选题的 sources 保留当次引用的 keywordId 与 url，复用已有词时不改词条的初始来源。 |
 | keyword | term 添加词条。修改或归档同时传 keywordId 和 expectedRevision，避免覆盖新版本。 |
 | generate | brief 描述目标，count 为 1 到 5，offline 限定不搜索。页面重试沿用原 requestId。对话只在完整展示按原顺序编号的标题且正常结束后记录。若列表回报未保存，可省略 brief 在原会话重试保存。 |
 | research | 只查询公开资料，返回摘要和来源，不修改产品记录。 |
 | adopt | topicId 和 adopted 表示决定。页面提交修订号和请求标识。对话由宿主核对实际用户消息、选题回执和已展示顺序。试写、复制和发布都不构成采纳。 |
 
-内置选题技能使用 GPT-6.3 Astra。每次调用核实上游回执。只有需要公开材料时才经宿主 deepseekSearch 调用 DeepSeek 官方搜索，不传产品档案或对话。指定能力不可用、来源无效或模型不匹配时明确报错。
+内置选题技能使用 GPT-6.3 Astra。每次调用核实上游回执。只有需要公开材料时才经宿主 deepseekSearch 调用 DeepSeek 官方搜索。仅发送筛查后的短查询，不附产品档案或对话。检查会拒绝产品名、历史题名、资料原文片段和疑似标识符，不能识别所有改写后的敏感信息。研究摘要中的引用编号须能对应本次返回的来源。指定能力不可用、来源无效或模型不匹配时明确报错。
 
 ## 安装与验证
 

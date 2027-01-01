@@ -123,7 +123,10 @@ function validState(state, productId) {
           || (topic.decisionAt !== null && !hasDecisionTime(topic.decisionAt))
           || !Array.isArray(topic.keywordIds) || topic.keywordIds.length > MAX_TOPIC_KEYWORDS
           || new Set(topic.keywordIds).size !== topic.keywordIds.length
-          || !topic.keywordIds.every((id) => keywordIds.has(id))) throw corrupt()
+          || !topic.keywordIds.every((id) => keywordIds.has(id))
+          || !Array.isArray(topic.sources) || topic.sources.length > MAX_TOPIC_KEYWORDS
+          || !topic.sources.every(link => isRow(link) && topic.keywordIds.includes(link.keywordId)
+            && typeof link.url === 'string' && sourceUrl(link.url) === link.url)) throw corrupt()
         candidateTopic({ ...topic, keywords: [] })
         topics.set(topic.id, topic)
       }
@@ -153,7 +156,8 @@ function validState(state, productId) {
 
 function topicView(row) {
   const { id, batchId, position, title, idea, audience, hook, demo, keywordIds, adopted, revision, createdAt, decisionAt } = row
-  return { id, batchId, position, title, idea, audience, hook, demo, keywordIds: [...keywordIds], adopted, revision, createdAt, decisionAt }
+  const sources = row.sources.map(({ keywordId, url }) => ({ keywordId, url }))
+  return { id, batchId, position, title, idea, audience, hook, demo, keywordIds: [...keywordIds], sources, adopted, revision, createdAt, decisionAt }
 }
 
 function topicList(state) {
@@ -372,6 +376,7 @@ export function createProductTopicStore({ paths, getProduct }) {
       const createdAt = new Date().toISOString()
       const rows = candidates.map(({ keywords, ...fields }, index) => {
         const keywordIds = new Set()
+        const sources = []
         for (const candidate of keywords) {
           const key = keyOf(candidate.term)
           let keyword = keywordByTerm.get(key)
@@ -381,10 +386,14 @@ export function createProductTopicStore({ paths, getProduct }) {
             state.keywords.push(keyword)
           }
           keywordIds.add(keyword.id)
+          // The keyword's original provenance can differ from the evidence used by this topic.
+          if (candidate.source === 'search' && !sources.some(link => link.keywordId === keyword.id && link.url === candidate.url)) {
+            sources.push({ keywordId: keyword.id, url: candidate.url })
+          }
         }
         return {
           id: topicIds?.[index] ?? `top_${randomUUID()}`, batchId, position: index + 1, ...fields,
-          keywordIds: [...keywordIds], adopted: false, revision: 1, createdAt, decisionAt: null,
+          keywordIds: [...keywordIds], sources, adopted: false, revision: 1, createdAt, decisionAt: null,
         }
       })
       state.batches.push({ id: batchId, digest, topics: rows })
