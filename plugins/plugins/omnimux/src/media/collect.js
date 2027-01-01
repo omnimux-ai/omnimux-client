@@ -13,6 +13,8 @@ import { pickMediaUrls, pickTaskStatus, taskDetailUrl, taskPathFor } from './ven
 import { assertGuardOutput } from '../catalog/contract/submit-guard/index.js'
 import { recordMediaCollectionFailure, updateMediaTaskRecord } from './task-store.js'
 import { appendMediaTaskLog } from './task-log.js'
+
+const STALE_SKIP_SENTINEL = Symbol('omnimux.stale-skip-only')
 import { getModelChannelGroups } from '../catalog/serving/channel-groups.js'
 import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
 import { findSnapshotModel, snapshotGroupRatio } from '../catalog/cloud/view.js'
@@ -210,11 +212,13 @@ export async function finishMediaTask(capability, route, input) {
         })
         const detailStatus = pickTaskStatus(detail)
         const fallbackUrls = ['failed', 'error', 'failure'].includes(detailStatus) ? [] : pickMediaUrls(detail)
+        // Only inspect index 0: pickMediaUrls preserves multi-layer ordering, so
+        // promoting index 1 would mislabel a secondary layer as the primary output.
         if (fallbackUrls[0] && !attemptedUrls.has(fallbackUrls[0])) {
           fallback = { url: fallbackUrls[0], urls: fallbackUrls }
         }
       } catch (lookupError) {
-        if (input.signal?.aborted || lookupError?.code === 'omnimux-aborted') throw lookupError
+        const isDefinitiveAbsence = lookupError?.status === 404 || lookupError?.status === 410
         void appendMediaTaskLog({
           event: 'retrieve.detail-fallback-failed',
           taskRef: input.taskRef,
@@ -223,11 +227,15 @@ export async function finishMediaTask(capability, route, input) {
           upstreamCode: typeof lookupError?.code === 'string' ? lookupError.code : undefined,
           message: lookupError instanceof Error ? lookupError.message : String(lookupError),
         })
+        if (!isDefinitiveAbsence) throw lookupError
       }
     }
   }
   if (!fallback) {
-    throw primaryError ?? artifactUnavailableError('Artifact content is no longer available')
+    if (primaryError) throw primaryError
+    const staleErr = artifactUnavailableError('Artifact content is no longer available')
+    staleErr[STALE_SKIP_SENTINEL] = true
+    throw staleErr
   }
   assertGuardOutput(
     { operation: { output: { type: capability } } },
@@ -394,7 +402,7 @@ export async function collectMediaTask({
   } catch (error) {
     const useStaleError = Boolean(staleUrlError) && (
       (error?.code === 'omnimux-invalid-request' && (error?.status === 404 || error?.status === 410))
-      || (error?.code === 'omnimux-artifact-unavailable' && error?.details === undefined)
+      || Boolean(error?.[STALE_SKIP_SENTINEL])
     )
     const enriched = useStaleError
       ? staleUrlError

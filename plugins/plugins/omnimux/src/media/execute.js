@@ -377,7 +377,7 @@ export async function executeOmnimuxMedia(capability, input) {
         if (!existingRecord.upstreamTaskId && !existingRecord.artifact?.sourceUrl) throw new OmnimuxError('omnimux-artifact-unavailable', '原生成文件已不可用；不会自动重新生成')
         return executeOmnimuxMedia(capability, { ...input, taskRef: existingRecord.taskRef, taskId: existingRecord.upstreamTaskId })
       }
-      if (existingRecord.status === 'failed' && existingRecord.upstreamTaskId) {
+      if (existingRecord.status === 'failed' && (existingRecord.upstreamTaskId || existingRecord.artifact?.sourceUrl)) {
         throw new OmnimuxError('omnimux-task-conflict', '原任务结果需按任务引用核实，不能以相同请求标识重新提交')
       }
       if (existingRecord.status === 'submitted' || (existingRecord.status === 'submitting' && existingRecord.upstreamTaskId)) {

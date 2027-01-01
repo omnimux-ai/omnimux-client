@@ -21,16 +21,17 @@
 
 ### `omnimux_image_submit` 与 `downloadMediaFile` HTTP 410 失效产物契约
 
-- 输入范围：脱敏隔离的 `DSH_HOME` 与注入式 `fetcher`（无网络、无本机绝对路径、无真实凭据），覆盖 `isDownloadRetryable`、`downloadMediaFile` 返回 HTTP `410`（JSON `{ error: { message } }`）、`executeOmnimuxMedia('image', { taskId, dest, wait: true })` 无账本直连与带账本过期 `sourceUrl` 场景（含 `/v1/tasks/:id` 返回新直链恢复、`status: 'FAILURE'` 详情记录忽略脏 URL、返回相同死链不重复下载、回查 `401` 保持可恢复态、上游 `404` 终态收口），以及同步直出 `url` 返回 `410` 与 `task-store.js` 终态/恢复判断。
-- 性质：HTTP `410` 不重试、不落盘、不自动 `POST` 重提；若重轮询或官方图像 `GET /v1/tasks/:id`（且非 `failed/error/failure` 终态）提供不同于死链的有效 URL（且不向第三方 CDN 泄漏官方 `Authorization` 头），则下载落盘并标记 `ready`；若确认无替代地址，则抛出 `OmnimuxError('omnimux-artifact-unavailable')`，包含 `status: 410`、`retryable: false`、`nextAction: 'resubmit_without_task_handle'`、保留 `410` 与上游原文的可行动指引，并将账本记录收口为 `status: 'failed'`、`canRecoverMediaTask === false`；若回查阶段遭遇非终态错误（如 `401 needs-omnimux`），则保留 `status: 'submitted'` 可恢复态并透传该错误。
+- 输入范围：脱敏隔离的 `DSH_HOME` 与注入式 `fetcher`（无网络、无本机绝对路径、无真实凭据），覆盖 `isDownloadRetryable`、`downloadMediaFile` 返回 HTTP `410`（JSON `{ error: { message } }`）、`executeOmnimuxMedia('image', { taskId, dest, wait: true })` 无账本直连与带账本过期 `sourceUrl` 场景（含 `/v1/tasks/:id` 返回新直链恢复、`status: 'FAILURE'` 详情记录忽略脏 URL、返回相同死链不重复下载、回查 `401` / `/v1/tasks/:id` 返回 `401`/`503` 保持可恢复态、`retrieve.source-url-expired` 与 `retrieve.detail-fallback-failed` 落盘日志、上游 `404` 终态收口），以及无 `task_id` 同步直出 `url` 返回 `410` 后的 `requestKey` 防重提冲突拦截与 `task-store.js` 终态/恢复判断。
+- 性质：HTTP `410` 不重试、不落盘、不自动 `POST` 重提；若重轮询或官方图像 `GET /v1/tasks/:id`（且非 `failed/error/failure` 终态）提供不同于死链的有效首层 URL（且不向第三方 CDN 泄漏官方 `Authorization` 头），则下载落盘并标记 `ready`；若确认无替代地址（含详情端点返回 `404/410`），则抛出 `OmnimuxError('omnimux-artifact-unavailable')`，包含 `status: 410`、`retryable: false`、`nextAction: 'resubmit_without_task_handle'`、保留 `410` 与上游原文的可行动指引，并将账本记录收口为 `status: 'failed'`、`canRecoverMediaTask === false`；若回查阶段遭遇非终态错误（如 `401 needs-omnimux` 或 `503`），则保留 `status: 'submitted'` 可恢复态并透传该错误；无 `task_id` 同步 `410` 后同 `requestKey` 重放报 `omnimux-task-conflict` 且不二次 `POST`；多图层场景下不将 `fallbackUrls[1]` 误作首层替代。
 - 属性用例：`plugins/plugins/omnimux/src/media/download-410-contract.test.mjs`
-- 撤回后失败：在隔离工作树暂存改动后回退 `job.js`、`task-store.js`、`collect.js`、`execute.js` 至 `HEAD` 并运行 `node --import ./plugins/plugins/omnimux/scripts/test-network-guard.mjs --test plugins/plugins/omnimux/src/media/download-410-contract.test.mjs`，`REVERT_EXIT=1`（`tests 8 / pass 0 / fail 8`）。
-- 恢复后通过：从内存写回原改动并重跑同一命令，`RESTORE_EXIT=0`（`tests 8 / pass 8 / fail 0`）。
+- 撤回后失败：在隔离工作树暂存改动后回退 `job.js`、`task-store.js`、`collect.js`、`execute.js`、`task-log.js` 至 `origin/main` 并运行 `node --import ./plugins/plugins/omnimux/scripts/test-network-guard.mjs --test plugins/plugins/omnimux/src/media/download-410-contract.test.mjs`，`REVERT_EXIT=1`（`tests 9 / pass 0 / fail 9`）。
+- 恢复后通过：从内存写回原改动并重跑上述 9 项及相关媒体测试共 9 个文件，`RESTORE_EXIT=0`（`tests 72 / pass 72 / fail 0`）。
 
 ## 兄弟路径排查
 
 - `plugins/plugins/omnimux/src/media/video.js` 与 `plugins/plugins/omnimux/src/media/audio.js` 均直接重导出 `job.js:downloadMediaFile`，自动继承 HTTP `410` 错误契约。
-- `plugins/plugins/omnimux/src/media/execute.js` 同步直出 URL 下载、`collect.js` 的 `finishMediaTask` 与 `collectMediaTask` 均复用 `downloadMediaFile`；`persistSubmitFailure` 同步改为复用 `isTerminalMediaFailure(submitError)`，避免与 `recordMediaCollectionFailure` 的终态判定漂移。
+- `plugins/plugins/omnimux/src/media/execute.js` 同步直出 URL 下载、`collect.js` 的 `finishMediaTask` 与 `collectMediaTask` 均复用 `downloadMediaFile`；`persistSubmitFailure` 同步改为复用 `isTerminalMediaFailure(submitError)`，重放查重同步覆盖 `existingRecord.artifact?.sourceUrl`，与 `direct-http.js` 保持一致。
+- `plugins/plugins/omnimux/src/media/task-log.js` 的 `MEDIA_LOG_EVENTS` 已登记 `retrieve.source-url-expired` 与 `retrieve.detail-fallback-failed`，避免新诊断事件被静默丢弃。
 - `plugins/plugins/omnimux/src/media/task-deadline.js` 对轮询端点本身的 `404/410` 继续保持 `omnimux-invalid-request`（未知任务，供工作流 `upstreamReconcile` 判断），未改动。
 - `plugins/plugins/omnimux/src/media/stt-audio.js` 使用 `fetchPublicRemoteMedia` 读取用户传入音频源地址（由 `omnimux-workflow` 映射 `502`），不属于生成产物下载路径，未改动。
 - `plugins/plugins/omnimux/src/media/mount.js` 工具 Schema 未改动，不增加工具上下文预算。

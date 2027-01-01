@@ -15,6 +15,8 @@ import {
   recordMediaCollectionFailure,
   saveMediaTaskRecord,
 } from './task-store.js'
+import { flushMediaTaskLog, mediaLogDir, resetMediaLogState } from './task-log.js'
+import { readdirSync } from 'node:fs'
 
 const PNG_BYTES = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -25,13 +27,29 @@ async function withIsolatedHome(run) {
   const home = mkdtempSync(join(tmpdir(), 'omnimux-download-410-'))
   const previous = process.env.DSH_HOME
   process.env.DSH_HOME = home
+  resetMediaLogState()
   try {
     return await run(home)
   } finally {
+    await flushMediaTaskLog()
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
     rmSync(home, { recursive: true, force: true })
   }
+}
+
+function readLoggedEvents() {
+  const dir = mediaLogDir()
+  if (!existsSync(dir)) return []
+  const events = []
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.ndjson')) continue
+    for (const line of readFileSync(join(dir, name), 'utf8').split('\n')) {
+      if (!line.trim()) continue
+      events.push(JSON.parse(line).event)
+    }
+  }
+  return events
 }
 
 function jsonResponse(body, status = 200) {
@@ -304,7 +322,46 @@ describe('media artifact download HTTP 410 contract', () => {
       assert.equal(reloaded.status, 'failed')
       assert.equal(reloaded.errorCode, 'omnimux-artifact-unavailable')
       assert.equal(canRecoverMediaTask(reloaded), false)
+      await flushMediaTaskLog()
+      const events = readLoggedEvents()
+      assert.ok(events.includes('retrieve.source-url-expired'), `expected retrieve.source-url-expired in ${events}`)
     })
+  })
+
+  it('preserves recoverability when GET /v1/tasks/:id fallback fails with non-terminal 401 or 503', async () => {
+    for (const [status, expectedCode] of [[401, 'needs-omnimux'], [503, 'omnimux-request-failed']]) {
+      await withIsolatedHome(async (home) => {
+        const staleUrl = 'https://api.omnimux.ai/v1/images/task_image_410_fixture/content'
+        const record = seedImageTask({ requestKey: `req-detail-${status}`, artifact: { sourceUrl: staleUrl } })
+        await assert.rejects(
+          () => executeOmnimuxMedia('image', {
+            taskId: record.upstreamTaskId,
+            dest: join(home, 'objects.png'),
+            wait: true,
+            env: { OMNIMUX_API_KEY: 'sk-fixture' },
+            fetcher: async (url) => {
+              const target = String(url)
+              if (target === staleUrl) return goneResponse()
+              if (target.endsWith(`/images/generations/${record.upstreamTaskId}`)) {
+                return jsonResponse({ status: 'succeeded', data: { url: staleUrl } })
+              }
+              if (target === `https://api.omnimux.ai/v1/tasks/${record.upstreamTaskId}`) {
+                return jsonResponse({ error: { message: `detail status ${status}` } }, status)
+              }
+              throw new Error(`unexpected request: ${target}`)
+            },
+          }),
+          { code: expectedCode },
+        )
+        const reloaded = getMediaTaskRecord(record.taskRef)
+        assert.equal(reloaded.status, 'submitted', `status ${status} must not mark task permanently failed`)
+        assert.equal(reloaded.collectionErrorCode, expectedCode)
+        assert.equal(canRecoverMediaTask(reloaded), true)
+        await flushMediaTaskLog()
+        const events = readLoggedEvents()
+        assert.ok(events.includes('retrieve.detail-fallback-failed'), `expected retrieve.detail-fallback-failed in ${events}`)
+      })
+    }
   })
 
   it('preserves recoverability when fallback re-poll fails with a non-terminal auth error', async () => {
@@ -378,6 +435,23 @@ describe('media artifact download HTTP 410 contract', () => {
       assert.equal(syncRecord.status, 'failed')
       assert.equal(syncRecord.errorCode, 'omnimux-artifact-unavailable')
       assert.equal(canRecoverMediaTask(syncRecord), false)
+
+      await assert.rejects(
+        () => executeOmnimuxMedia('image', {
+          model: 'gpt-image-2.5',
+          operation: 'text_to_image',
+          prompt: 'minimal object collage',
+          requestKey: 'req-sync-410-fixture',
+          dest: join(home, 'sync-replay.png'),
+          env: { OMNIMUX_API_KEY: 'sk-fixture' },
+          fetcher: async (_url, init = {}) => {
+            if (init.method === 'POST') posts += 1
+            return goneResponse()
+          },
+        }),
+        { code: 'omnimux-task-conflict' },
+      )
+      assert.equal(posts, 1, 'replaying requestKey after task_id-less sync 410 must not issue a second POST')
     })
   })
 })
