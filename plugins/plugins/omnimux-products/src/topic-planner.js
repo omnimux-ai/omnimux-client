@@ -92,18 +92,24 @@ function copiesContext(query, { product, history, keywords, brief }) {
     return value.length > 1 && key.includes(value)
   })) return true
 
-  // Preserve short industry terms. Reject copied passages, including when
-  // spacing or punctuation changes, across the same fields sent to the planner.
-  const passages = Array.from(key.matchAll(/(?=([a-z0-9]{12}|[\p{L}\p{N}]{6}))/gu), match => match[1])
-    .filter(part => !/^[a-z0-9]{6}$/.test(part))
+  // Normalize separators before checking overlaps. Explicitly labelled internal
+  // names need protection even when shorter than an ordinary industry phrase.
+  const passages = Array.from(key.matchAll(/(?=([a-z0-9]{6}|[\p{L}\p{N}]{4}))/gu), match => match[1])
+    .filter(part => !/^[a-z0-9]{4}$/.test(part))
+  const labelled = /(?:代号|代稱|代称|暗号|内部项目|未公开项目|code\s*name|internal project|private project)(?:为|是)?[\s:：="'“「【]*([a-z0-9]+|[\p{L}\p{N}]+)/giu
   function copied(field) {
     if (typeof field === 'string') {
       const value = compact(field)
+      for (const [, name] of field.matchAll(labelled)) {
+        const term = /^[a-z0-9]+$/i.test(name) ? compact(name) : compact(name).slice(0, 2)
+        if (term.length >= 2 && key.includes(term)) return true
+      }
       return (value.length >= 4 && key.includes(value)) || passages.some(part => value.includes(part))
     }
     return field && typeof field === 'object' && Object.values(field).some(copied)
   }
-  return copied([product, history, keywords, brief])
+  const { description, features, selling_points, target_audience, positioning } = product
+  return copied([description, features, selling_points, target_audience, positioning, history, keywords, brief])
 }
 
 function publicQuery(query, context) {

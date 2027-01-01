@@ -167,6 +167,21 @@ test('search rejects verbatim private details before sending a public query', as
   assert.equal(queries.length, 1)
 })
 
+test('private project names inside prose stay local while public product classifications can be searched', async t => {
+  const { fake, post, library, id, queries } = await fixture(t)
+  library.update(id, { description: '内部代号：苍羽。测试中的北斗计划和 Project Orchid 都未公开。Codename Vela.' })
+  const research = { action: 'research', brief: '近期行业变化' }
+  for (const query of ['digital video editing', '移动 摄影']) {
+    fake.query = query
+    assert.equal((await post(research)).status, 200, query)
+  }
+  for (const query of ['Orchid rollout', '北斗计划 最新', '苍 羽 试用', 'Vela demo']) {
+    fake.query = query
+    assert.equal((await post(research)).status, 502, query)
+  }
+  assert.deepEqual(queries.map(row => row.query), ['digital video editing', '移动 摄影'])
+})
+
 test('research needs at least one citation and all citations must point to the returned source list', async t => {
   const { fake, post, get } = await fixture(t)
   fake.query = '近期拍摄趋势'
