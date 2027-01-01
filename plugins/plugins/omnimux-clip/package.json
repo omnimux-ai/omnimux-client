@@ -23,6 +23,7 @@
     "lib/openreel-headless-edit.js",
     "lib/openreel-headless-snapshot.js",
     "scripts/build-client.mjs",
+    "scripts/mediabunny-singleton.mjs",
     "scripts/scope-openreel-css.mjs",
     "tailwind.openreel.config.js",
     "skills",

@@ -8,6 +8,7 @@ import postcss from 'postcss'
 import tailwindcss from 'tailwindcss'
 import autoprefixer from 'autoprefixer'
 import { scopeOpenReelCss } from './scope-openreel-css.mjs'
+import { createMediabunnySingletonPlugin } from './mediabunny-singleton.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const outFile = join(root, 'lib', 'client.js')
@@ -286,6 +287,7 @@ const split = await buildSplitClientBundles({
         },
         plugins: [
           openreelAliasPlugin,
+          createMediabunnySingletonPlugin(),
           tailwindPlugin,
           browserAssetsPlugin,
           stubPlugin(/^posthog-js/, 'export default { init() {}, capture() {}, identify() {} }; export const usePostHog = () => ({ capture() {} });'),
