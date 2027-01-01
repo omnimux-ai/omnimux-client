@@ -140,7 +140,13 @@ async function resolvePresentedBatch(session, turnStart, productId, topics, deci
       turn = []
       if (!shown?.topics.some(topic => decision.position
         ? topic.position === decision.position : normalizedText(topic.title) === decision.title)) continue
-      if (batch) throw confirmationRequired()
+      // A save retry can present the same receipt twice. Only identical
+      // product, batch and ordered topic identities denote a single choice.
+      if (batch && (batch.productId !== shown.productId || batch.batchId !== shown.batchId
+        || batch.topics.length !== shown.topics.length || batch.topics.some((prior, index) => {
+          const current = shown.topics[index]
+          return prior.id !== current.id || prior.position !== current.position || prior.title !== current.title
+        }))) throw confirmationRequired()
       batch = shown
     }
   }

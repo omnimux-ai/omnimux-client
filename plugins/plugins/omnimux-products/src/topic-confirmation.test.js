@@ -91,10 +91,12 @@ function fixture({
   if (otherBatch) {
     start(nextTurn)
     generate(nextTurn, 'other-call')
-    const other = defaultTopics.map(row => ({ ...row, title: '再次拍摄' + row.position, id: 'other_' + row.id }))
+    const other = otherBatch === 'retry' ? defaultTopics : defaultTopics.map(row => ({
+      ...row, title: otherBatch === 'duplicate-title' ? row.title : '再次拍摄' + row.position, id: 'other_' + row.id,
+    }))
     push('tool/result', { turn: nextTurn, message: {
       role: 'tool', source: { kind: 'tool' }, toolCallId: 'other-call',
-      content: textContent(JSON.stringify({ ok: true, productId, batchId: 'other', topics: other })),
+      content: textContent(JSON.stringify({ ok: true, productId, batchId: otherBatch === 'retry' ? batchId : 'other', topics: other })),
     } })
     assistant(nextTurn, other.map(row => row.position + '. ' + row.title).join('\n'))
     end(nextTurn, 'completed')
@@ -230,6 +232,16 @@ test('reused numbers require clarification but an exact earlier title resolves t
   await rejectsConfirmation(fixture({ otherBatch: true }).confirm())
   const named = fixture({ otherBatch: true, text: '就用《手一遮镜头，女主角就换装》' })
   assert.equal((await named.confirm()).topicId, 'topic_2')
+})
+
+test('a re-displayed save retry preserves a unique choice but a namesake in a separate batch does not', async () => {
+  const text = '就用《手一遮镜头，女主角就换装》'
+  const retry = fixture({ otherBatch: 'retry', text })
+  assert.equal((await retry.confirm()).topicId, 'topic_2')
+  await rejectsConfirmation(fixture({ otherBatch: 'duplicate-title', text }).confirm())
+  const replaced = defaultTopics.map(row => ({ ...row, id: 'replaced_' + row.id }))
+  await rejectsConfirmation(fixture({ otherBatch: 'retry', text, receiptTopics: replaced }).confirm())
+  await rejectsConfirmation(fixture({ otherBatch: 'retry', text, receiptProduct: 'prd_other' }).confirm())
 })
 
 test('older choices stay available without assigning a reused number to the latest batch after many events', async () => {
