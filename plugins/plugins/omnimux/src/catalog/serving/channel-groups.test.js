@@ -153,6 +153,26 @@ describe('OmniMux Model Channel Groups & Routing Strategies', () => {
       }
     })
 
+    it('keeps bundled gateway group labels consistent with authored line tiers', () => {
+      // The gateway publishes usable labels that already pass its own naming gate, so the
+      // offline copy mirrors them; where an authored fallback line exists, both must agree.
+      const { snapshot } = readBundledSnapshot()
+      const bundledLabels = new Map(Object.entries(snapshot.groups?.usable || {}))
+      let compared = 0
+      for (const [modelId, authoredLines] of Object.entries(MODEL_CHANNEL_GROUPS)) {
+        for (const group of authoredLines) {
+          const bundledLabel = bundledLabels.get(group.id) ?? bundledLabels.get(group.wireGroup)
+          if (!bundledLabel) continue
+          compared += 1
+          assert.ok(
+            bundledLabel.endsWith(group.label),
+            `${modelId}@${group.id}: bundled "${bundledLabel}" disagrees with authored "${group.label}"`,
+          )
+        }
+      }
+      assert.ok(compared > 0)
+    })
+
     it('strips shared parent prefixes for 4-word sub-variants sharing an eco group', () => {
       const makeSnap = (modelId, displayName) => ({
         groups: {
