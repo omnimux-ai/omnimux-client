@@ -137,6 +137,64 @@ async function openGrowthReviewByTool(page: Page, gateway: ScriptedGateway, id: 
   await waitForResponseText(page, done, WAIT_MS)
 }
 
+async function socialLayoutFailures(page: Page, narrow: boolean): Promise<string[]> {
+  const stage = page.locator('.omnimux-social-stage:visible')
+  const heading = stage.getByRole('heading', { name: /^(?:社媒运营|Social Ops)$/u })
+  const diagnostic = stage.locator('[data-stage-runtime-error="true"]')
+  await heading.waitFor({ state: 'visible', timeout: WAIT_MS })
+  await diagnostic.waitFor({ state: 'visible', timeout: WAIT_MS })
+  const failures = await stage.evaluate((root, narrow) => {
+    const header = root.querySelector('header')
+    const heading = header?.querySelector('h1')
+    const actions = header?.querySelector('.omnimux-social-header-actions')
+    const detail = root.querySelector('[data-stage-runtime-error="true"]')
+    const notice = detail?.closest('[role="alert"]')
+    if (!heading || !actions || !detail || !notice) throw new Error('Missing social layout anchors')
+
+    function overflows(text: Element, boundary: Element): boolean {
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      const frame = boundary.getBoundingClientRect()
+      return Array.from(range.getClientRects()).some(rect => rect.left < frame.left - 1 || rect.right > frame.right + 1)
+    }
+
+    const problems: string[] = []
+    if (overflows(heading, heading)) problems.push('标题被截断')
+    if (overflows(detail, notice)) problems.push('诊断文本越过提示框')
+    const titleRect = heading.getBoundingClientRect()
+    const actionsRect = actions.getBoundingClientRect()
+    if (!narrow && (actionsRect.left < titleRect.right || actionsRect.top >= titleRect.bottom)) {
+      problems.push('普通宽度的页头失去单行布局')
+    }
+    return problems
+  }, narrow)
+
+  if (narrow) {
+    const activity = stage.locator('[data-activity-trigger="true"]')
+    const panel = stage.locator('[data-activity-popover="true"]')
+    await activity.click({ timeout: WAIT_MS })
+    await panel.waitFor({ state: 'visible', timeout: WAIT_MS })
+    const panelFits = await panel.evaluate(node => {
+      const stage = node.closest('.omnimux-social-stage')?.getBoundingClientRect()
+      const panel = node.getBoundingClientRect()
+      return Boolean(stage && panel.left >= stage.left && panel.right <= stage.right &&
+        node.contains(document.elementFromPoint(panel.left + 12, panel.top + 12)))
+    })
+    if (!panelFits) failures.push('后台任务浮层离开社媒工作台或被遮挡')
+    await page.keyboard.press('Escape')
+    await panel.waitFor({ state: 'hidden', timeout: WAIT_MS })
+
+    const drawer = page.locator('[data-env-settings-drawer="true"]')
+    for (const open of [stage.locator('[data-open-env-settings="true"]'), stage.getByRole('button', { name: /^(?:前往运行(?:设置|环境)|Open runtime)$/u })]) {
+      await open.click({ timeout: WAIT_MS })
+      await drawer.waitFor({ state: 'visible', timeout: WAIT_MS })
+      await page.keyboard.press('Escape')
+      await drawer.waitFor({ state: 'hidden', timeout: WAIT_MS })
+    }
+  }
+  return failures
+}
+
 async function assertSocialAnalytics(session: GoldenElectronSession, gateway: ScriptedGateway): Promise<void> {
   const { page, oracle } = session
   await ensureWorkspaceComposer(page)
@@ -156,6 +214,7 @@ async function assertSocialAnalytics(session: GoldenElectronSession, gateway: Sc
   expect(originalOccurrence).toBeTypeOf('string')
   oracle.assertClean('after the first growth review navigation')
   await capture(page, 'growth-review-light')
+  const wideLayout = await socialLayoutFailures(page, false)
 
   await scheduleTab.click({ timeout: WAIT_MS })
   await stage.locator('[data-active-tab="publish"]').waitFor({ state: 'visible', timeout: WAIT_MS })
@@ -174,7 +233,13 @@ async function assertSocialAnalytics(session: GoldenElectronSession, gateway: Sc
   await analytics.waitFor({ state: 'visible', timeout: WAIT_MS })
   await growthTab.click({ trial: true, timeout: WAIT_MS })
   await capture(page, 'growth-review-narrow')
+  const darkLayout = await socialLayoutFailures(page, true)
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.waitForFunction(() => !document.body.hasAttribute('data-ds-dark-theme'), undefined, { timeout: WAIT_MS })
+  const lightLayout = await socialLayoutFailures(page, true)
+  await capture(page, 'growth-review-narrow-light')
   oracle.assertClean('after checking the narrow growth review layout')
+  expect({ wideLayout, darkLayout, lightLayout }).toEqual({ wideLayout: [], darkLayout: [], lightLayout: [] })
 }
 
 it('prefills and undoes replication from the visible homepage trend card, then opens growth review through the workbench tool', async () => {
@@ -209,7 +274,11 @@ it('prefills and undoes replication from the visible homepage trend card, then o
     const socialDir = join(sandbox.desktopNextHome, 'omnimux', 'social')
     await mkdir(socialDir, { recursive: true, mode: 0o700 })
     await writeFile(join(socialDir, 'config.json'), JSON.stringify({
-      agentPath: join(sandbox.tmpDir, process.platform === 'win32' ? 'fury-agent.exe' : 'fury-agent'),
+      agentPath: join(
+        sandbox.tmpDir,
+        `isolated-browser-${'x'.repeat(150)}`,
+        process.platform === 'win32' ? 'fury-agent.exe' : 'fury-agent',
+      ),
       autoRegisterMcp: false,
     }), { mode: 0o600 })
     enableBundleInProfileManifest(sandbox, 'omnimux-social')
