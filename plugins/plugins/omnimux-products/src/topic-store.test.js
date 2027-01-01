@@ -320,3 +320,15 @@ test('Trash restore is retriable after in-flight deletion cleanup has finished',
   assert.equal((await service.restore(trashedId)).ok, true)
   assert.deepEqual((await store.snapshot(product.id)).keywords.map(({ term }) => term), ['恢复后应存在'])
 })
+
+test('a verified user message replay with a newly inferred revision returns the original write without changing its version', async t => {
+  const { library, product } = await fixture(t)
+  const store = library.topics
+  const [topic] = await store.saveBatch(product.id, { batchId: 'chat', topics: [idea('预览', [keyword('跟练')])] })
+  const pick = { topicId: topic.id, requestId: 'owner-selection', adopted: true, expectedRevision: topic.revision }
+  const accepted = await store.setAdoption(product.id, pick, { inferredRevision: true })
+  const repeated = { ...pick, expectedRevision: accepted.revision }
+  assert.deepEqual(await store.setAdoption(product.id, repeated, { inferredRevision: true }), accepted)
+  await assert.rejects(store.setAdoption(product.id, repeated), { code: 'topic-conflict' })
+  await assert.rejects(store.setAdoption(product.id, { ...repeated, adopted: false }, { inferredRevision: true }), { code: 'topic-conflict' })
+})

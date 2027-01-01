@@ -105,7 +105,7 @@ function fixture({
       return events.slice(from, to)
     },
   }
-  const ctx = { agents: { turnBoundaryOf: () => ({ openTurnStartSeq: currentTurnStart, lastTurn: nextTurn }) } }
+  const ctx = { get: name => name === 'agents' ? { turnBoundaryOf: () => ({ openTurnStartSeq: currentTurnStart, lastTurn: nextTurn }) } : undefined }
   const exec = { agent: { id: session.id, session }, callId: 'adopt-call', signal: new AbortController().signal }
   const args = { productId, topics: topicList, topicId: 'topic_2', adopted: true }
   const confirm = extra => confirmTopicAdoption({ ...args, ctx, exec, ...extra })

@@ -46,7 +46,7 @@ function batchIdFor(request, args, exec, fromAgent, ctx) {
   let key = args.requestId
   if (fromAgent) {
     const session = exec?.agent?.session
-    const agents = ctx?.agents ?? ctx?.get?.('agents')
+    const agents = ctx?.get?.('agents')
     const turn = session && agents?.turnBoundaryOf?.(session)?.openTurnStartSeq
     key = sessionId && Number.isSafeInteger(turn) ? String(turn) : exec?.callId
   }
@@ -127,7 +127,9 @@ export function createTopicService({ library, ctx }) {
           })
           : args
         signal?.throwIfAborted()
-        return { ...result, topic: await store.setAdoption(productId, decision) }
+        // The same user message may be replayed after its first write advanced the revision.
+        const inferredRevision = fromAgent && args.expectedRevision === undefined
+        return { ...result, topic: await store.setAdoption(productId, decision, { inferredRevision }) }
       }
       case 'research':
       case 'generate': {

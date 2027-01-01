@@ -276,6 +276,19 @@ html body .omnimux-products-subscreen[data-window-drag-exclude] [role="button"],
   min-width: 0;
   max-width: 100%;
 }
+.omnimux-products-topics-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+.omnimux-products-topics-filter > span {
+  flex: none;
+}
+.omnimux-products-topics-filter > :last-child {
+  min-width: 0;
+}
 .omnimux-products-topics-actions {
   justify-content: flex-end;
 }

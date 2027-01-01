@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button, DropdownSelect, EmptyState, IconButton, InputField, ModalDialog, PageHeader, SearchField, Tabs } from 'dsh-ui-kit'
 import { BackIcon, PlusIcon } from './icons.jsx'
 import { useProductTopics } from './useProductTopics.js'
@@ -143,6 +143,7 @@ function TopicDetails({ t, item }) {
 }
 
 function KeywordEditor({ t, item, onClose, submit, writable, busy }) {
+  const formId = useId()
   const [term, setTerm] = useState(item?.term ?? '')
   const [error, setError] = useState('')
   const canSave = writable && term.trim() && term.trim() !== item?.term
@@ -166,19 +167,22 @@ function KeywordEditor({ t, item, onClose, submit, writable, busy }) {
       title={t(item ? 'topics.editKeyword' : 'topics.addKeyword')}
       onClose={() => { if (!busy) onClose() }}
       closeLabel={t('topics.close')}
-    >
-      <form className="omnimux-products-topics-dialog" onSubmit={save}>
-        <InputField label={t('topics.keywords')} value={term} maxLength={TERM_LIMIT} required onChange={(event) => setTerm(event.target.value)} disabled={busy} error={error ? t(error) : undefined} />
+      footer={(
         <div className="omnimux-products-topics-actions">
           <Button variant="outline" onClick={onClose} disabled={busy}>{t('topics.cancel')}</Button>
-          <Button variant="primary" type="submit" loading={busy} disabled={!canSave}>{t('topics.save')}</Button>
+          <Button variant="primary" type="submit" form={formId} loading={busy} disabled={!canSave}>{t('topics.save')}</Button>
         </div>
+      )}
+    >
+      <form id={formId} className="omnimux-products-topics-dialog" onSubmit={save}>
+        <InputField label={t('topics.keywords')} value={term} maxLength={TERM_LIMIT} required onChange={(event) => setTerm(event.target.value)} disabled={busy} error={error ? t(error) : undefined} />
       </form>
     </ModalDialog>
   )
 }
 
 function DirectionRequest({ t, action, retryRef, submit, onClose, onGenerated, cancelOperation, busy, writable }) {
+  const formId = useId()
   const [brief, setBrief] = useState('')
   const [count, setCount] = useState(5)
   const [offline, setOffline] = useState(false)
@@ -211,7 +215,20 @@ function DirectionRequest({ t, action, retryRef, submit, onClose, onGenerated, c
     else onGenerated()
   }
   return (
-    <ModalDialog open title={label} onClose={close} closeLabel={t('topics.close')}>
+    <ModalDialog
+      open
+      title={label}
+      onClose={close}
+      closeLabel={t('topics.close')}
+      footer={(
+        <div className="omnimux-products-topics-actions">
+          {research ? <Button onClick={close}>{t('topics.close')}</Button> : <>
+            <Button variant="outline" onClick={close}>{t('topics.cancel')}</Button>
+            <Button variant="primary" type="submit" form={formId} disabled={!writable || !brief.trim()} loading={busy}>{error ? t('topics.retry') : label}</Button>
+          </>}
+        </div>
+      )}
+    >
       {research ? (
         <div className="omnimux-products-topics-dialog">
           <div className="omnimux-products-topics-research">{research.research}</div>
@@ -223,12 +240,9 @@ function DirectionRequest({ t, action, retryRef, submit, onClose, onGenerated, c
               })}
             </ul>
           ) : null}
-          <div className="omnimux-products-topics-actions">
-            <Button onClick={close}>{t('topics.close')}</Button>
-          </div>
         </div>
       ) : (
-        <form className="omnimux-products-topics-dialog" onSubmit={run}>
+        <form id={formId} className="omnimux-products-topics-dialog" onSubmit={run}>
           <label className="omnimux-products-topics-goal">
             {t('topics.goal')}
             <textarea value={brief} maxLength={GOAL_LIMIT} placeholder={t('topics.goalPlaceholder')} onChange={(event) => setBrief(event.target.value)} required disabled={busy} rows={4} />
@@ -259,10 +273,6 @@ function DirectionRequest({ t, action, retryRef, submit, onClose, onGenerated, c
               ))}
             </ol>
           ) : null}
-          <div className="omnimux-products-topics-actions">
-            <Button variant="outline" onClick={close}>{t('topics.cancel')}</Button>
-            <Button variant="primary" type="submit" disabled={!writable || !brief.trim()} loading={busy}>{error ? t('topics.retry') : label}</Button>
-          </div>
         </form>
       )}
     </ModalDialog>
@@ -417,13 +427,23 @@ export function ProductTopicsPage({ t, product, onLeave }) {
           <>
             {showKeywordFilters || topics.length > 0 || adoptedFilter !== ALL ? (
               <div className="omnimux-products-topics-filters">
-                {showKeywordFilters ? <DropdownSelect value={related?.id ?? ALL} options={keywordOptions} onChange={filterKeyword} searchable aria-label={t('topics.filterKeyword')} /> : null}
-                {topics.length > 0 || adoptedFilter !== ALL ? <DropdownSelect
-                  value={adoptedFilter}
-                  options={regularOptions.concat([{ value: 'adopted', label: t('topics.adopted') }])}
-                  onChange={setAdoptedFilter}
-                  aria-label={t('topics.filterAdoption')}
-                /> : null}
+                {showKeywordFilters ? (
+                  <div className="omnimux-products-topics-filter">
+                    <span>{t('topics.keywords')}</span>
+                    <DropdownSelect value={related?.id ?? ALL} options={keywordOptions} onChange={filterKeyword} searchable aria-label={t('topics.filterKeyword')} />
+                  </div>
+                ) : null}
+                {topics.length > 0 || adoptedFilter !== ALL ? (
+                  <div className="omnimux-products-topics-filter">
+                    <span>{t('topics.adoptions')}</span>
+                    <DropdownSelect
+                      value={adoptedFilter}
+                      options={regularOptions.concat([{ value: 'adopted', label: t('topics.adopted') }])}
+                      onChange={setAdoptedFilter}
+                      aria-label={t('topics.filterAdoption')}
+                    />
+                  </div>
+                ) : null}
               </div>
             ) : null}
             {related ? (

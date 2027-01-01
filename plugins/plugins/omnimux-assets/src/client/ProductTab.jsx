@@ -341,7 +341,7 @@ export function ProductTab(props) {
         showEmptyAction={!keyword}
         emptyAction={<CreateProductMenu t={t} onSelect={handleCreate} />}
         onOpen={onOpen}
-        onOpenTopics={view.name === 'list' ? openTopics : undefined}
+        onOpenTopics={openTopics}
         onAddToChat={(product) => deliverProductReference(product)}
         onRetryImport={handleRetryImport}
         onDeleteProduct={handleDeleteSingle}

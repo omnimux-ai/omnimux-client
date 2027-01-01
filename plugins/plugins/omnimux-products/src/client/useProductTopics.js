@@ -75,7 +75,7 @@ export function useProductTopics(productId) {
           ? result.body.preview
           : null
         const error = errorKey(result)
-        const explain = ['topics.modelFailed', 'topics.searchFailed', 'topics.serviceUnavailable', 'topics.saveFailed'].includes(error)
+        const explain = ['topics.modelFailed', 'topics.searchFailed', 'topics.serviceUnavailable'].includes(error)
         const detail = explain && typeof result.body?.message === 'string' ? result.body.message : ''
         return { error, preview, detail }
       }

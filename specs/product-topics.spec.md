@@ -52,3 +52,30 @@
 ## 交付边界
 
 功能验证通过后交付。真人运营人员对照试用与改稿效率评估独立进行，不将模型评分计为真人采纳。外部平台发帖、效果归因、自动重排和定期刷新均不在本次范围。
+
+## 旧标准变更
+
+资产库挂载断言原先只匹配普通容器。打开选题页时保留列表滚动位置并隔离底层键盘焦点，要求原容器显式接入 inert。
+
+- `plugins/plugins/omnimux-assets/src/client/ProductsIntegration.test.js` :: `mounts ProductTab under AssetsBody when sourceTab is product`
+
+内置技能从三项增为四项，各注册路径仍逐一比较完整清单、排序和正文，新增产品选题技能。
+
+- `plugins/plugins/omnimux-products/src/products-skills.test.js` :: `falls back to skills.register for minimal test registries`
+- `plugins/plugins/omnimux-products/src/products-skills.test.js` :: `loads both bundled product analysis skills with clean frontmatter and body`
+- `plugins/plugins/omnimux-products/src/products-skills.test.js` :: `registers provider at rank 600 via ctx.inject(["skills"])`
+- `plugins/plugins/omnimux-products/src/products-skills.test.js` :: `wires bundled skill provider registration inside plugin apply(ctx)`
+
+原测试名与实际注册数不一致。新增聚合工具后继续精确匹配所有工具和顺序，单独断言选题与删除入口都在。
+
+- `plugins/plugins/omnimux-products/src/tools.test.js` :: `registers all seven tools including products_delete`
+
+桌面提供的服务列表增加官方搜索。默认、禁用部分能力与注册顺序用例仍精确比较完整列表，保留原有服务与工具检查。
+
+- `plugins/plugins/omnimux/src/host/apply.test.js` :: `fine-grained disables media, text models, and official tools via gate`
+- `plugins/plugins/omnimux/src/host/apply.test.js` :: `registers all 56 tools and every provided seam by default`
+- `plugins/plugins/omnimux/src/host/apply.test.js` :: `registers media, text, identity, attachments, and catalog seams in a stable order`
+
+产品导入与选题均为按需加载。保留原冷启动隐藏以及激活后可用的断言，增加选题工具同样的可见性验证。
+
+- `plugins/plugins/omnimux/src/tools/activation.test.js` :: `hides products_import_from_link at omni-agent cold start and unlocks it on products domain activation`

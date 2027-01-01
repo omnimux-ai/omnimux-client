@@ -22,6 +22,22 @@ function planningContext(product, snapshot) {
   for (const key of ['name', 'kind', 'description', 'selling_points', 'target_audience', 'features', 'language']) {
     if (typeof product[key] === 'string') facts[key] = product[key].slice(0, 800)
   }
+  const strategy = product.brand_strategy
+  if (strategy) {
+    const identity = strategy.identity_and_product
+    const sample = rows => rows.slice(0, 4).map(row => row.slice(0, 160))
+    facts.positioning = {
+      category: strategy.brand_basic_info.product.category.slice(0, 100),
+      identity: identity.core_identity.slice(0, 400),
+      offering: sample(identity.product_offering),
+      advantages: sample(identity.unique_advantage),
+      problems: sample(identity.problems_solved),
+      solutions: sample(identity.solutions),
+      segments: sample(strategy.market_and_competition.customer_segments.map(row => row.name)),
+      mission: strategy.mission_and_positioning.mission.slice(0, 300),
+      angles: sample(strategy.content_angles.map(row => row.title)),
+    }
+  }
   const keywords = snapshot.keywords.filter(word => !word.archived).slice(0, 40).map(word => word.term)
   const recent = snapshot.topics.slice(0, 20)
   const selected = snapshot.topics.slice(20).filter(topic => topic.adopted).slice(0, 5)

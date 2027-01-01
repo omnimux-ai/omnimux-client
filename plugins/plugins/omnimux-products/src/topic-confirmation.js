@@ -142,7 +142,7 @@ function resolvePresentedBatch(events, productId, topics, decision) {
  */
 export async function confirmTopicAdoption({ ctx, exec, productId, topics, topicId, adopted, expectedRevision }) {
   const session = exec?.agent?.session
-  const agents = ctx?.agents ?? ctx?.get?.('agents')
+  const agents = ctx?.get?.('agents')
   if (!session || exec.parent || session.header?.origin === 'subagent' || session.header?.origin === 'side'
     || typeof session.readEvents !== 'function' || typeof agents?.turnBoundaryOf !== 'function') {
     throw confirmationRequired()

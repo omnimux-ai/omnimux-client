@@ -51,7 +51,11 @@ async function fixture(t) {
   }
   const events = new Map()
   const agents = { turnBoundaryOf: () => ({ lastTurn: 1, openTurnStartSeq: 0 }) }
-  const ctx = { agents, on(name, listener) { events.set(name, listener) }, get: name => ['headlessSkill', 'deepseekSearch'].includes(name) ? fake : undefined }
+  const ctx = {
+    get agents() { throw new Error('cannot read a property that is not declared in inject') },
+    on(name, listener) { events.set(name, listener) },
+    get: name => name === 'agents' ? agents : ['headlessSkill', 'deepseekSearch'].includes(name) ? fake : undefined,
+  }
   const topicService = createTopicService({ library, ctx })
   const dispatcher = createProductsDispatcher({ library, ctx, topicService })
   const url = '/omnimux/products/' + id + '/topics'
@@ -212,4 +216,21 @@ test('blocks credential-shaped task data before the first model invocation', asy
   const { post, runs } = await fixture(t)
   assert.equal((await post({ ...generation, brief: 'access_token' })).status, 400)
   assert.equal(runs.length, 0)
+})
+
+test('a strategy-only digital profile grounds planning without sending competitor or company metadata', async t => {
+  const { library, id, post, runs } = await fixture(t)
+  library.update(id, {
+    description: '',
+    brand_strategy: {
+      identity_and_product: { product_offering: ['绘制课件'] },
+      brand_basic_info: { company: { website: 'https://example.org/private' } },
+      market_and_competition: { customer_segments: [{ name: '艺术教师' }], competitors: [{ name: '样品竞品' }] },
+    },
+  })
+  assert.equal((await post({ ...generation, offline: true })).status, 200)
+  const { product } = JSON.parse(runs[0].input)
+  assert.deepEqual(product.positioning.offering, ['绘制课件'])
+  assert.deepEqual(product.positioning.segments, ['艺术教师'])
+  assert.doesNotMatch(runs[0].input, /样品竞品|example\.org/)
 })

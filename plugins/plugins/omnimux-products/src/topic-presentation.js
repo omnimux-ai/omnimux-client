@@ -29,7 +29,7 @@ export function createTopicPresentation(ctx, store) {
   ctx?.on?.('session/flush', session => writes.get(session))
 
   function stage(session, productId, batchId, topics, fence) {
-    const agents = ctx?.agents ?? ctx?.get?.('agents')
+    const agents = ctx?.get?.('agents')
     const boundary = agents?.turnBoundaryOf?.(session)
     if (typeof ctx?.on !== 'function' || !Number.isSafeInteger(boundary?.openTurnStartSeq)) {
       throw new ProductsError('topic-unavailable', '无法核实对话，请从产品页生成选题。')

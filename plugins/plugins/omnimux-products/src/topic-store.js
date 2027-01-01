@@ -396,7 +396,7 @@ export function createProductTopicStore({ paths, getProduct }) {
     })
   }
 
-  async function setAdoption(productId, { topicId, adopted, expectedRevision, requestId } = {}) {
+  async function setAdoption(productId, { topicId, adopted, expectedRevision, requestId } = {}, { inferredRevision = false } = {}) {
     if (typeof topicId !== 'string' || !TOPIC_ID.test(topicId) || typeof adopted !== 'boolean') {
       throw invalid('adoption requires a topic ID and a boolean choice')
     }
@@ -407,7 +407,7 @@ export function createProductTopicStore({ paths, getProduct }) {
       if (!topic) throw error('topic-not-found', 'topic not found')
       const prior = state.decisions.find((row) => row.id === requestId)
       if (prior) {
-        if (prior.topicId !== topicId || prior.adopted !== adopted || prior.expectedRevision !== expectedRevision) {
+        if (prior.topicId !== topicId || prior.adopted !== adopted || (!inferredRevision && prior.expectedRevision !== expectedRevision)) {
           throw error('topic-conflict', 'request ID already belongs to a different adoption decision')
         }
         return topicView(topic)
