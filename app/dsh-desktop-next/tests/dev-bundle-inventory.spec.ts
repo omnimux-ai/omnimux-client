@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import { initProfile, loadProfileDirectory, type ProfileContext } from '@deepseek-ai/dsh-app-boot'
+import {
+  boot, initProfile, loadProfileDirectory, PluginPackages, ProfileRuntimeResolution, readProfilePatches, recomposeProfile,
+  type ProfileContext,
+} from '@deepseek-ai/dsh-app-boot'
 import PluginManager from '@deepseek-ai/dsh-plugin-manager'
 import { afterEach, expect, it } from 'vitest'
 import { applyProfileLocalBundleOverrides, NEXT_PACKAGE, nextProfileRuntime } from '../src/profiles.ts'
@@ -71,7 +74,7 @@ it.each(['0.1.10', '0.1.11', '0.1.12'])('reads the selected Dev bundle at %s wit
 it('ignores the local copy of a disabled Dev bundle', () => exercise('development', '0.1.12', false))
 it('keeps the packaged stable bundle when an older local copy exists', () => exercise('stable', '0.1.10', true))
 
-it('updates the selected directory on recomposition, never on a speculative edit or from an unrelated package', () => {
+it('only publishes the matching applied generation, never an edit, read, failure or restart request', async () => {
   const home = mkdtempSync(join(tmpdir(), 'inventory-reload-'))
   roots.push(home)
   const dir = join(home, 'profiles', 'desktop')
@@ -82,18 +85,66 @@ it('updates the selected directory on recomposition, never on a speculative edit
   const select = (bundles: string[]) => writeFileSync(join(dir, 'package.json'), JSON.stringify({
     name: 'desktop', dsh: { profile: { bundles } },
   }))
-  expect(runtime.inventoryBundleDir!(name)).toBeUndefined()
-  select([name])
-  runtime.readPatches!([])
-  expect(runtime.inventoryBundleDir!(name)).toBeUndefined()
-  runtime.readPatches!()
-  expect(runtime.inventoryBundleDir!(name)).toBe(local)
-  expect(runtime.inventoryBundleDir!('@deepseek-ai/dsh-base')).toBeUndefined()
-  const second = nextProfileRuntime(profile, home, [], 'development')
-  second.readPatches!()
-  expect(second.inventoryBundleDir!(name)).toBe(local)
-  select([])
-  runtime.readPatches!()
-  expect(runtime.inventoryBundleDir!(name)).toBeUndefined()
-  expect(second.inventoryBundleDir!(name)).toBe(local)
+  const tree = join(dir, 'cordis.yml')
+  writeFileSync(tree, '[]')
+  writeFileSync(join(local, 'local.mjs'), 'export function apply() {}')
+  writeFileSync(join(local, 'local.yml'), JSON.stringify([{ insert: [{ id: 'local', name: './local.mjs' }] }]))
+  function contextFor(instance: typeof runtime): ProfileContext {
+    return {
+      name: 'desktop', dir, home, cwd: home, installAnchor: NEXT_PACKAGE, patchPath: profile.patchPath,
+      startedBundles: [], overlayPaths: [], telemetryDisabledEnv: undefined,
+      inventoryBundleDir: instance.inventoryBundleDir,
+      // Mount just the fixture's entry in this real root Include, without launching unrelated desktop services.
+      readPatches: (staged, onApplied) => instance.readPatches!(staged, onApplied)
+        .filter(patch => patch.insert?.some(row => row.id === 'local')),
+    }
+  }
+  const first = contextFor(runtime)
+  const second = contextFor(nextProfileRuntime(profile, home, [], 'development'))
+  const launch = (context: ProfileContext) => boot('dsh', tree, [], ctx => { ctx.provide('profileContext', context) })
+  const ctx = await launch(first)
+  const other = await launch(second)
+  try {
+    expect(first.inventoryBundleDir!(name)).toBeUndefined()
+    select([name])
+    readProfilePatches('dsh', first, profile)
+    expect(first.inventoryBundleDir!(name)).toBeUndefined()
+    const pending = readProfilePatches('dsh', first)
+    expect(first.inventoryBundleDir!(name)).toBeUndefined()
+    const cached = readProfilePatches('dsh', second)
+    expect(second.inventoryBundleDir!(name)).toBeUndefined()
+    const failed = readProfilePatches('dsh', first)
+    failed.push({ insert: [{ id: 'bad-group', name: 'cordis:group', group: true }] })
+    await expect(recomposeProfile(ctx, failed, 'dsh')).rejects.toThrow('bad-group')
+    expect(first.inventoryBundleDir!(name)).toBeUndefined()
+
+    select([])
+    const drop = readProfilePatches('dsh', first)
+    await recomposeProfile(ctx, pending, 'dsh')
+    expect([...ctx.loader.entries()].some(entry => entry.options.id === 'local')).toBe(true)
+    expect(first.inventoryBundleDir!(name)).toBe(local)
+    expect(first.inventoryBundleDir!('@deepseek-ai/dsh-base')).toBeUndefined()
+    expect(second.inventoryBundleDir!(name)).toBeUndefined()
+    await recomposeProfile(other, cached, 'dsh')
+    expect(second.inventoryBundleDir!(name)).toBe(local)
+    await recomposeProfile(ctx, drop, 'dsh')
+    expect(first.inventoryBundleDir!(name)).toBeUndefined()
+    expect(second.inventoryBundleDir!(name)).toBe(local)
+
+    const source = { installAnchor: NEXT_PACKAGE, home, profileDir: dir }
+    const table = (packageDir: string) => ({
+      profilesDir: join(home, 'profiles'), profileDir: dir, localPackageNames: [], linkedRoots: [],
+      entries: [{ name, packageDir, version: '0.1.12', declarer: join(packageDir, 'package.json'), scope: 'profile' as const }],
+    })
+    const moved = bundle(join(home, 'other'), '0.1.12', 'other')
+    class MovingResolution extends ProfileRuntimeResolution {
+      override async computeLatestResolution() { return new ProfileRuntimeResolution(source, table(moved)) }
+    }
+    await other.plugin(PluginPackages, { resolution: new MovingResolution(source, table(local)) })
+    expect(await recomposeProfile(other, readProfilePatches('dsh', second), 'dsh')).toMatchObject({ restartReason: 'package-moved' })
+    expect(second.inventoryBundleDir!(name)).toBe(local)
+  } finally {
+    await other.fiber.dispose()
+    await ctx.fiber.dispose()
+  }
 })

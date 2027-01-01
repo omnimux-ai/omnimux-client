@@ -58,3 +58,11 @@
 - 属性用例：`app/dsh-desktop-next/tests/dev-bundle-inventory.spec.ts`
 - 撤回后失败：只撤回启动时已选目录的传入，在 app 下运行 `corepack yarn workspace dsh-desktop-next test tests/dev-bundle-inventory.spec.ts`，6 项中 3 项失败。两个不同版本均错误报告 0.1.11，同版时描述和声明行仍取安装包。
 - 恢复后通过：原样恢复启动时的目录选择，同一文件 6 项全部通过。连同配置、覆盖策略、更新器与打包准备共 144 项通过。另用真实管理器核对安装保护与开发版同步保护。未更改上游子模块、稳定版覆盖策略和管理动作。
+
+### 只读查询与被拒的重载提前改变清单
+
+- 输入范围：同一配置先后被两个运行上下文读到，期间发起试算和只读查询，另测缓存命中、激活失败、重载成功、移除以及包目录迁移需重启。
+- 性质：只有对应上下文实际应用成功的那组配置可以切换清单。先读取、后应用时，期间的其他读取不能取代已应用的内容。
+- 属性用例：`app/dsh-desktop-next/tests/dev-bundle-inventory.spec.ts`
+- 撤回后失败：只撤回成功应用后再发布的约束，运行 `corepack yarn workspace dsh-desktop-next test tests/dev-bundle-inventory.spec.ts`，6 项中 1 项失败。读取待应用配置后本应仍未选择本地副本，却立即得到了本地目录。
+- 恢复后通过：相同命令 6 项通过。两个独立的真实 Loader 实例分别应用读取结果，拒绝错误的分组配置，保留等待重启的旧选层，未应用的清单不变。

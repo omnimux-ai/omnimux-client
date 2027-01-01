@@ -851,8 +851,8 @@ export function nextProfileRuntime(
   return {
     profile, installAnchor: NEXT_PACKAGE,
     ...(dev ? { inventoryBundleDir: (name: string) => directories?.get(name) } : {}),
-    readPatches: staged => readNextProfilePatches(profile.dir, home, overlays, staged, releaseChannel,
-      next => { directories = next }),
+    readPatches: (staged, onApplied) => readNextProfilePatches(profile.dir, home, overlays, staged, releaseChannel,
+      next => onApplied?.(() => { directories = next })),
   }
 }
 
@@ -936,7 +936,7 @@ export function readNextProfilePatches(
       patches.push(appCast)
     }
   }
-  // A config editor preview is not a new selection. Publish only completed, non-staged compositions.
+  // A staged config edit is speculative. Other reads may be applied later by the Loader.
   const directories = profilePatches === undefined && releaseChannel === 'development'
     ? selectedProductOverrides(profile) : undefined
   if (directories) onSelection?.(directories)

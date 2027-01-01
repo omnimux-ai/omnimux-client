@@ -1,5 +1,5 @@
 diff --git a/lib/index.js b/lib/index.js
-index 2a07d0d..7f673a7 100644
+index 2a07d0d..23c33e6 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -536,6 +536,7 @@ function applyPatches(data, patches, warn = () => {}) {
@@ -160,22 +160,48 @@ index 2a07d0d..7f673a7 100644
  		const state = { route: { kind: "native" } };
  		parentRoutes.requests.set(request, state);
  		return state;
-@@ -3164,6 +3218,10 @@ function telemetrySelection(binName, raw, warn) {
+@@ -3155,6 +3209,7 @@
+ 		product: channels.has("PRODUCT")
+ 	};
+ }
++const appliedSelections = new WeakMap();
+ /** Read current bundle, user, and command-line overlay layers.
+ * @param binName Diagnostic prefix for malformed or missing configuration.
+ * @param context Data supplied by the profile launcher.
+@@ -3164,6 +3219,15 @@
  * @throws When a present patch file or any overlay file is missing, unreadable, or not a patch list.
  */
  function readProfilePatches(binName, context, initialProfile, warn) {
 +	// Embedded launchers own their filtered bundle graph and final platform overlays.
 +	// A pending patch document still has to reach them: the config editor composes
 +	// its edit before persisting it, and judges the write against that composition.
-+	if (context.readPatches !== void 0) return structuredClone(context.readPatches(initialProfile?.patches));
++	if (context.readPatches !== void 0) {
++		let commit;
++		const patches = structuredClone(context.readPatches(initialProfile?.patches, (apply) => { commit = apply; }));
++		if (commit) appliedSelections.set(patches, { context, commit });
++		return patches;
++	}
  	const patches = structuredClone([
  		...readBundlePatches(binName, context, initialProfile),
  		...initialProfile?.patches ?? loadOptionalPatches(binName, context.patchPath) ?? [],
+@@ -5128,6 +5192,12 @@
+ 			return !previousFailures.some((previous) => sameFailure(previous, failure));
+ 		});
+ 		if (introduced.length > 0) throw new Error(activationDiagnostic(binName, introduced, false).trimEnd());
++		// Reads and rejected resolutions never publish a new inventory. Match the applied generation by identity.
++		const selection = appliedSelections.get(patches);
++		if (selection && selection.context === ctx.get("profileContext")) {
++			appliedSelections.delete(patches);
++			selection.commit();
++		}
+ 		ctx.emit("app-boot/config-reload");
+ 		return { warnings: failures.map(reloadDiagnostic) };
+ 	} finally {
 diff --git a/lib/types/profile-context.d.ts b/lib/types/profile-context.d.ts
-index 2cee9c7..357e407 100644
+index 2cee9c7..a026b1d 100644
 --- a/lib/types/profile-context.d.ts
 +++ b/lib/types/profile-context.d.ts
-@@ -8,6 +8,14 @@ export interface ProfilePnpmInvocation {
+@@ -8,6 +8,15 @@
  }
  /** Current profile facts; scheduling and mutation belong to their callers. */
  export interface ProfileContext {
@@ -183,8 +209,9 @@ index 2cee9c7..357e407 100644
 +     * Embedded launcher composition, shared by management operations and HMR.
 +     * @param profilePatches Pending profile patch document to compose instead of
 +     * the one on disk; omitted by callers that have not staged an edit.
++     * @param onApplied Register a callback for successful application of this exact patch array.
 +     */
-+    readonly readPatches?: (profilePatches?: readonly PatchOptions[]) => readonly PatchOptions[];
++    readonly readPatches?: (profilePatches?: readonly PatchOptions[], onApplied?: (apply: () => void) => void) => readonly PatchOptions[];
 +    /** Read-only metadata for an application-selected bundle. Package operations retain the installation anchor. */
 +    readonly inventoryBundleDir?: (name: string) => string | undefined;
      readonly name: string;
