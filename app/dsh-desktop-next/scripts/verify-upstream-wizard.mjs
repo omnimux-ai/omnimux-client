@@ -66,7 +66,7 @@ try {
   })
   await context.exposeFunction('__standaloneState', () => ({
     selected: 'desktop', profiles: ['desktop'], unavailableProfiles: [], features: { market: true, remoteControl: false },
-    preferences: { browserAccess: false, networkExposure: 'loopback' }, phase: 'starting', busy: false, failure: '', safeMode: false, onboarding: true, onboardingComputerUse: false, logs: '',
+    preferences: { browserAccess: false, networkExposure: 'loopback', macosMaterial: 'off' }, phase: 'starting', busy: false, failure: '', safeMode: false, onboarding: true, onboardingComputerUse: false, logs: '',
   }))
   await context.exposeFunction('__standaloneCommand', command => {
     if (command?.type === 'confirm-lan') {
@@ -156,6 +156,20 @@ try {
   await shell.getByRole('switch').check()
   assert.equal(await shell.getByRole('switch').evaluate(node => getComputedStyle(node).getPropertyValue('-webkit-app-region')), 'no-drag')
   assert.equal(await shell.locator('img').evaluateAll(images => images.every(image => image.complete && image.naturalWidth > 0)), true)
+  const tablet = shell.locator('.next-onboarding-tablet')
+  assert.equal(await tablet.evaluate(element => element.tagName), 'DIV')
+  assert.ok((await tablet.boundingBox())?.width > 0)
+  const darkTablet = await tablet.evaluate(node => getComputedStyle(node).backgroundColor)
+  await captureAccount('onboarding-remote-control-dark.png')
+  await page.emulateMedia({ colorScheme: 'light' })
+  assert.notEqual(await tablet.evaluate(node => getComputedStyle(node).backgroundColor), darkTablet)
+  await captureAccount('onboarding-remote-control.png')
+  await page.setViewportSize({ width: 390, height: 740 })
+  assert.equal(await tablet.isVisible(), false)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+  await captureAccount('onboarding-remote-control-narrow.png')
+  await page.setViewportSize({ width: 1040, height: 720 })
+  await page.emulateMedia({ colorScheme: 'dark' })
   await back()
   assert.equal(await shell.getByRole('radio', { name: 'dsh-market', exact: true }).isChecked(), true)
   await next()
