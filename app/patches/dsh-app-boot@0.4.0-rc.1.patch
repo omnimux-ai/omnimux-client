@@ -172,10 +172,10 @@ index 2a07d0d..7f673a7 100644
  		...readBundlePatches(binName, context, initialProfile),
  		...initialProfile?.patches ?? loadOptionalPatches(binName, context.patchPath) ?? [],
 diff --git a/lib/types/profile-context.d.ts b/lib/types/profile-context.d.ts
-index 2cee9c7..d2a85b3 100644
+index 2cee9c7..357e407 100644
 --- a/lib/types/profile-context.d.ts
 +++ b/lib/types/profile-context.d.ts
-@@ -8,6 +8,12 @@ export interface ProfilePnpmInvocation {
+@@ -8,6 +8,14 @@ export interface ProfilePnpmInvocation {
  }
  /** Current profile facts; scheduling and mutation belong to their callers. */
  export interface ProfileContext {
@@ -185,6 +185,8 @@ index 2cee9c7..d2a85b3 100644
 +     * the one on disk; omitted by callers that have not staged an edit.
 +     */
 +    readonly readPatches?: (profilePatches?: readonly PatchOptions[]) => readonly PatchOptions[];
++    /** Read-only metadata for an application-selected bundle. Package operations retain the installation anchor. */
++    readonly inventoryBundleDir?: (name: string) => string | undefined;
      readonly name: string;
      /** Running dsh release when provided by the launcher. */
      readonly runtimeVersion?: string;

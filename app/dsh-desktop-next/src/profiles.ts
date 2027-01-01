@@ -23,6 +23,7 @@ import {
   type ProfilePnpmInvocation,
 } from '@deepseek-ai/dsh-app-boot'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
+import type { ResolvedProfileRuntime } from '@deepseek-ai/dsh/profile-boot'
 import { atomicJson, atomicText, readPrivateFile, removePrivateFileBom } from './private-files.ts'
 import { NextRecovery } from './recovery.ts'
 import { DEFAULT_PROFILE } from './desktop-contract.ts'
@@ -828,7 +829,38 @@ function archivedAgentsAnywhereConfig(installAnchor: string): { connectorSourceD
   return config
 }
 
-const profilePatchesCache = new Map<string, { sig: string; patches: ReturnType<typeof readProfilePatches> }>()
+type BundleDirectories = ReadonlyMap<string, string>
+
+function selectedProductOverrides(profile: Profile): BundleDirectories {
+  const directories = new Map<string, string>()
+  for (const { packageName, packageDir } of profile.layers) {
+    if (OMNIMUX_BUNDLED_PRODUCT_BUNDLES.includes(packageName)
+      && packageDir === join(profile.dir, 'node_modules', packageName)) {
+      directories.set(packageName, packageDir)
+    }
+  }
+  return directories
+}
+
+/** The inventory follows Dev's selected layers. The installation remains the owner of shipped bundles. */
+export function nextProfileRuntime(
+  profile: Profile, home: string, overlays: readonly string[], releaseChannel?: string,
+): ResolvedProfileRuntime {
+  const dev = releaseChannel === 'development'
+  let directories = dev ? selectedProductOverrides(profile) : undefined
+  return {
+    profile, installAnchor: NEXT_PACKAGE,
+    ...(dev ? { inventoryBundleDir: (name: string) => directories?.get(name) } : {}),
+    readPatches: staged => readNextProfilePatches(profile.dir, home, overlays, staged, releaseChannel,
+      next => { directories = next }),
+  }
+}
+
+const profilePatchesCache = new Map<string, {
+  sig: string
+  patches: ReturnType<typeof readProfilePatches>
+  directories?: BundleDirectories
+}>()
 
 function fileStatKey(path: string): string {
   try {
@@ -870,12 +902,16 @@ export function readNextProfilePatches(
   overlays: readonly string[],
   profilePatches?: readonly Profile['patches'][number][],
   releaseChannel?: string,
+  onSelection?: (directories: BundleDirectories) => void,
 ) {
   const cacheKey = `${projectDir}\0${home}\0${releaseChannel ?? ''}\0${overlays.join('\0')}`
   const sig = profilePatches === undefined ? patchesCacheSignature(projectDir, home, overlays, releaseChannel) : ''
   if (profilePatches === undefined) {
     const hit = profilePatchesCache.get(cacheKey)
-    if (hit && hit.sig === sig && !sig.includes('error')) return [...hit.patches]
+    if (hit && hit.sig === sig && !sig.includes('error')) {
+      if (hit.directories) onSelection?.(hit.directories)
+      return [...hit.patches]
+    }
   }
   const profile = loadProfileDirectory('dsh-desktop-next', projectDir, NEXT_PACKAGE, { userLayer: false })
   filterRetiredProfileLayers(profile, projectDir, NEXT_PACKAGE)
@@ -900,10 +936,14 @@ export function readNextProfilePatches(
       patches.push(appCast)
     }
   }
+  // A config editor preview is not a new selection. Publish only completed, non-staged compositions.
+  const directories = profilePatches === undefined && releaseChannel === 'development'
+    ? selectedProductOverrides(profile) : undefined
+  if (directories) onSelection?.(directories)
   if (profilePatches === undefined && !sig.includes('error')) {
     const nextSig = patchesCacheSignature(projectDir, home, overlays, releaseChannel)
     if (!nextSig.includes('error')) {
-      profilePatchesCache.set(cacheKey, { sig: nextSig, patches: [...patches] })
+      profilePatchesCache.set(cacheKey, { sig: nextSig, patches: [...patches], ...(directories ? { directories } : {}) })
     }
   }
   return patches
