@@ -12,9 +12,7 @@ import { OFFICIAL_PLUGIN_INDEX } from '../upstream-family-labels.ts'
 import './onboarding.css'
 import brandLogo from './assets/omnimux-logo.svg'
 import brandWordmark from './assets/omnimux-wordmark.webp'
-// Reuse the portable device family artwork and composition from the AA landing page.
 import phoneArtwork from './assets/agents-anywhere-phone.webp'
-import tabletArtwork from './assets/agents-anywhere-tablet.webp'
 type Market = 'community' | 'dsh'
 // Keep official dialog dependencies out of recovery and the earlier setup pages.
 const DesktopPermissionsButton = lazy(() => import('../client/permissions.tsx').then(module => ({ default: module.DesktopPermissionsButton })))
@@ -159,7 +157,10 @@ export function Onboarding({ state, locale, bridge }: { state: Pick<DesktopState
             </RadioGroup>
           </div>}
           {page === 2 && <figure className="next-onboarding-devices" aria-hidden="true">
-            <img className="next-onboarding-tablet" src={tabletArtwork} width="1500" height="1067" alt="" draggable={false} />
+            <div className="next-onboarding-tablet">
+              <div className="next-onboarding-tablet-sidebar"><i /><i /><i /></div>
+              <div className="next-onboarding-tablet-conversation"><i /><i /><i /></div>
+            </div>
             <img className="next-onboarding-phone" src={phoneArtwork} width="720" height="1487" alt="" draggable={false} />
           </figure>}
           {page === 3 && <figure className="next-onboarding-computer" data-enabled={computerUse} aria-hidden="true">
