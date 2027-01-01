@@ -196,6 +196,30 @@ function stagedApp(fixture: ReturnType<typeof makeFixture>) {
 }
 
 describe.skipIf(process.platform !== 'darwin')('macOS Dev scoped recovery', () => {
+  test.each(['switching', 'recovering'])('blocks a relaunch during the last network write before %s', async phase => {
+    const fixture = makeFixture()
+    const receipt = join(fixture.recoveryDir, 'receipt.json')
+    const confirmStopped = () => {
+      if (existsSync(receipt) && JSON.parse(readFileSync(receipt, 'utf8')).phase === phase) {
+        throw new Error('Dev relaunched during receipt write')
+      }
+    }
+    if (phase === 'switching') {
+      await expect(upgradeDevWithRecovery({ ...fixture, confirmStopped })).rejects.toThrow(/relaunched/)
+      expect(readFileSync(join(fixture.paths.appPath, 'binary'), 'utf8')).toBe('old-app')
+      expect(readFileSync(join(fixture.profileDir, 'package.json'), 'utf8')).toBe('old-graph')
+      expectOnlyReceipt(fixture.recoveryDir)
+    } else {
+      await upgradeDevWithRecovery(fixture)
+      await expect(recoverDevFromArchive({ ...fixture, confirmStopped })).rejects.toThrow(/relaunched/)
+      expect(readFileSync(join(fixture.paths.appPath, 'binary'), 'utf8')).toBe('new-app')
+      expect(readFileSync(join(fixture.profileDir, 'package.json'), 'utf8')).toBe('new-graph')
+      await recoverDevFromArchive(fixture)
+      expect(readFileSync(join(fixture.paths.appPath, 'binary'), 'utf8')).toBe('old-app')
+      expectOnlyReceipt(fixture.recoveryDir)
+    }
+  })
+
   test('keeps the original App inode and archives only the managed data until acceptance', async () => {
     const fixture = makeFixture()
     const { homeLocation } = writeDevHomeConfig(fixture)
@@ -515,7 +539,9 @@ describe.skipIf(process.platform !== 'darwin')('macOS Dev scoped recovery', () =
     await expect(recoverDevFromArchive({
       ...fixture,
       confirmStopped: () => {
-        if (!existsSync(fixture.paths.appPath)) throw new Error('interrupted recovery')
+        if (!existsSync(fixture.paths.appPath) && readFileSync(join(fixture.profileDir, 'package.json'), 'utf8') === 'old-graph') {
+          throw new Error('interrupted recovery')
+        }
       },
     })).rejects.toThrow(/interrupted recovery/)
     renameSync(previous, fixture.paths.appPath)

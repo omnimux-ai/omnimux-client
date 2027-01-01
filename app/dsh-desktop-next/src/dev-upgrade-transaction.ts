@@ -618,16 +618,18 @@ async function beginCutover(options: DevUpgradeOptions, device: number): Promise
     if (archives.some(({ root }) => archiveIdentity(archivePath(options, root)) !== identities.get(root))) {
       throw new Error('Recovery archive changed before cutover')
     }
-    if (version === 2) {
-      assertOriginal(paths.appPath, receipt)
-      if (lstatSync(cutoverPath(paths, receipt), { throwIfNoEntry: false })) throw new Error('Dev cutover path already exists')
-    } else {
-      writeRecord(activePath(paths), { id, recoveryDir })
-    }
+    if (version === 1) writeRecord(activePath(paths), { id, recoveryDir })
     setPhase(options, device, receipt, 'switching')
+    // A Dock launch can race a slow network flush without taking our lock.
+    options.confirmStopped()
     // The first live mutation is the last fallible step in the preparation
     // scope. From here on an interruption must preserve the rollback material.
-    if (version === 2) renameSync(paths.appPath, cutoverPath(paths, receipt))
+    if (version === 2) {
+      assertOriginal(paths.appPath, receipt)
+      const previous = cutoverPath(paths, receipt)
+      if (lstatSync(previous, { throwIfNoEntry: false })) throw new Error('Dev cutover path already exists')
+      renameSync(paths.appPath, previous)
+    }
     return receipt
   } catch (error) {
     if (version === 2) {
@@ -678,6 +680,7 @@ export async function upgradeDevWithRecovery(options: DevUpgradeOptions): Promis
       // open either shell against a hybrid Profile.
       if (captured.version === 1) rmSync(paths.appPath, { recursive: true })
       syncFile(dirname(paths.appPath))
+      options.confirmStopped()
       for (const name of MANAGED_GRAPH_ENTRIES) {
         const target = join(profileDir, name)
         rmSync(target, { recursive: true, force: true })
@@ -774,15 +777,16 @@ export async function recoverDevFromArchive(options: DevRollbackOptions): Promis
         if (root === 'appPath') checkApp(source)
       }
       if (receipt.version === 2) await verifyOriginal(previous)
-      options.confirmStopped()
       if (validatePaths(options, false) !== device) throw new Error('Recovery share changed before restore')
       if (receipt.version === 2) physicalDirectory(join(options.paths.homeDir, PROFILE))
       for (const { target, members } of staging) {
         if (members) existingMembers(target, members)
       }
       setPhase(options, device, receipt, 'recovering')
+      options.confirmStopped()
       rmSync(appPath, { recursive: true, force: true })
       syncFile(dirname(appPath))
+      if (receipt.version === 2) options.confirmStopped()
       for (const { source, target, members } of staging) {
         if (target === appPath) continue
         if (members) {
@@ -793,8 +797,8 @@ export async function recoverDevFromArchive(options: DevRollbackOptions): Promis
         renameSync(source, target)
         syncFile(dirname(target))
       }
-      options.confirmStopped()
       assertBatch(options, device)
+      options.confirmStopped()
       if (receipt.version === 2) assertOriginal(previous, receipt)
       const original = receipt.version === 2 ? previous : staging.find(({ target }) => target === appPath)!.source
       renameSync(original, appPath)
