@@ -66,3 +66,11 @@
 - 属性用例：`app/dsh-desktop-next/tests/dev-bundle-inventory.spec.ts`
 - 撤回后失败：只撤回成功应用后再发布的约束，运行 `corepack yarn workspace dsh-desktop-next test tests/dev-bundle-inventory.spec.ts`，6 项中 1 项失败。读取待应用配置后本应仍未选择本地副本，却立即得到了本地目录。
 - 恢复后通过：相同命令 6 项通过。两个独立的真实 Loader 实例分别应用读取结果，拒绝错误的分组配置，保留等待重启的旧选层，未应用的清单不变。
+
+### 禁用开关已保存但暂未应用时清单读错目录
+
+- 输入范围：桌面正在使用 0.1.12，随包版本为 0.1.11，保存禁用开关但未完成重载。另测冷启动已禁用的插件。
+- 性质：开关反映磁盘选择，清单和详情读取最后成功选中的目录。目录内安装文件的版本与已运行代码的指纹分别核对，清单不缓存已经被覆盖的旧文件。
+- 属性用例：`app/dsh-desktop-next/tests/dev-bundle-inventory.spec.ts`
+- 撤回后失败：在启用字段会重复筛选目录的实现上，运行 `corepack yarn workspace dsh-desktop-next test tests/dev-bundle-inventory.spec.ts`。7 项中 1 项失败，已禁用但仍在使用本地层时读到 0.1.11，预期 0.1.12。
+- 恢复后通过：同一组 7 项全部通过，真实管理器显示开关已关闭，同时保留已应用版本 0.1.12、声明行和对应说明文档。未曾启用的插件仍显示随包版本。

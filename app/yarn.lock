@@ -5335,7 +5335,7 @@ __metadata:
 
 "@deepseek-ai/dsh-plugin-manager@patch:@deepseek-ai/dsh-plugin-manager@file%3Avendor/dsh-runtime/0.4.0-rc.1/deepseek-ai-dsh-plugin-manager-0.4.0-rc.1.tgz#./patches/dsh-plugin-manager@0.4.0-rc.1.patch::locator=deepseek-harness-desktop%40workspace%3A.":
   version: 0.4.0-rc.1
-  resolution: "@deepseek-ai/dsh-plugin-manager@patch:@deepseek-ai/dsh-plugin-manager@file%3Avendor/dsh-runtime/0.4.0-rc.1/deepseek-ai-dsh-plugin-manager-0.4.0-rc.1.tgz%23vendor/dsh-runtime/0.4.0-rc.1/deepseek-ai-dsh-plugin-manager-0.4.0-rc.1.tgz%3A%3Ahash=607ecd&locator=deepseek-harness-desktop%2540workspace%253A.#./patches/dsh-plugin-manager@0.4.0-rc.1.patch::version=0.4.0-rc.1&hash=f7283f&locator=deepseek-harness-desktop%40workspace%3A."
+  resolution: "@deepseek-ai/dsh-plugin-manager@patch:@deepseek-ai/dsh-plugin-manager@file%3Avendor/dsh-runtime/0.4.0-rc.1/deepseek-ai-dsh-plugin-manager-0.4.0-rc.1.tgz%23vendor/dsh-runtime/0.4.0-rc.1/deepseek-ai-dsh-plugin-manager-0.4.0-rc.1.tgz%3A%3Ahash=607ecd&locator=deepseek-harness-desktop%2540workspace%253A.#./patches/dsh-plugin-manager@0.4.0-rc.1.patch::version=0.4.0-rc.1&hash=a621d0&locator=deepseek-harness-desktop%40workspace%3A."
   dependencies:
     "@deepseek-ai/dsh-app-boot": "npm:0.4.0-rc.1"
     "@deepseek-ai/dsh-atomic-write": "npm:0.4.0-rc.1"
@@ -5367,7 +5367,7 @@ __metadata:
       optional: true
     "@deepseek-ai/dsh-user-approval":
       optional: true
-  checksum: 10c0/ae1957b9ac20bdd8c8cb55f3ffe15d43ac4123ba33219b2f932cdccfee13f861fe3b2dfb4b6b540bd266929a1854af36d313a04d2f7038926a8058f3a1f68956
+  checksum: 10c0/54cb99ea68366d5437cf14c714c07372c6da89191e3b64682deaac3f2dd5dde6e485c5d240347c2d5b45fc6e235bdadecfc17b9de2f3ec20fe30b44cbf054b34
   languageName: node
   linkType: hard
 

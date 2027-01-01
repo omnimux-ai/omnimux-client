@@ -28,7 +28,7 @@ function bundle(root: string, version: string, label: string) {
   return folder
 }
 
-async function exercise(channel: 'stable' | 'development', version: string, enabled: boolean) {
+async function exercise(channel: 'stable' | 'development', version: string, enabled: boolean, pendingDisable = false) {
   const home = mkdtempSync(join(tmpdir(), 'inventory-'))
   roots.push(home)
   const dir = join(home, 'profiles', 'desktop')
@@ -63,6 +63,14 @@ async function exercise(channel: 'stable' | 'development', version: string, enab
     })
     expect((await ctx.pluginManager.listBundles()).find(item => item.name === name)).toEqual(row)
     expect(await ctx.pluginManager.readBundleDetail(name, 'en')).toMatchObject({ status: 'found', markdown: '# ' + expected })
+    if (pendingDisable) {
+      // Persisting a toggle precedes activation. It cannot change the selected directory by itself.
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'desktop', dsh: { profile: { bundles: [] } } }))
+      expect((await ctx.pluginManager.listBundles({ names: [name] }))[0]).toMatchObject({
+        enabled: false, version, description: 'local', rows: [{ rowId: 'local' }],
+      })
+      expect(await ctx.pluginManager.readBundleDetail(name, 'en')).toMatchObject({ status: 'found', markdown: '# local' })
+    }
   } finally {
     await ctx.fiber.dispose()
   }
@@ -72,6 +80,7 @@ it.each(['0.1.10', '0.1.11', '0.1.12'])('reads the selected Dev bundle at %s wit
   await exercise('development', version, true)
 })
 it('ignores the local copy of a disabled Dev bundle', () => exercise('development', '0.1.12', false))
+it('keeps the applied bundle when a pending disable has only changed the manifest', () => exercise('development', '0.1.12', true, true))
 it('keeps the packaged stable bundle when an older local copy exists', () => exercise('stable', '0.1.10', true))
 
 it('only publishes the matching applied generation, never an edit, read, failure or restart request', async () => {

@@ -1,5 +1,5 @@
 diff --git a/lib/index.js b/lib/index.js
-index e46d5b6..a6c0d0a 100644
+index e46d5b6..4024bd2 100644
 --- a/lib/index.js
 +++ b/lib/index.js
 @@ -38,7 +38,7 @@
@@ -7,7 +7,7 @@ index e46d5b6..a6c0d0a 100644
  		let dir;
  		try {
 -			dir = resolveBundleDir("dsh", bundle.name, options.profile.installAnchor, options.profile.dir);
-+			dir = inventoryDir(options.profile, bundle.name, bundle.enabled);
++			dir = inventoryDir(options.profile, bundle.name);
  		} catch (error) {
  			throw new RemoteError("plugin-manager/unknown-bundle", error.message, { name: bundle.name }, { cause: error });
  		}
@@ -18,30 +18,21 @@ index e46d5b6..a6c0d0a 100644
 -	const manifest = readProfileManifest("dsh", resolveBundleDir("dsh", name, anchor, dir));
 +	return bundleManifestAt(resolveBundleDir("dsh", name, anchor, dir));
 +}
-+function inventoryDir(profile, name, enabled) {
-+	const selected = enabled ? profile.inventoryBundleDir?.(name) : void 0;
-+	return selected ?? resolveBundleDir("dsh", name, profile.installAnchor, profile.dir);
++function inventoryDir(profile, name) {
++	// The saved toggle can change before the Loader applies it.
++	return profile.inventoryBundleDir?.(name) ?? resolveBundleDir("dsh", name, profile.installAnchor, profile.dir);
 +}
 +function bundleManifestAt(dir) {
 +	const manifest = readProfileManifest("dsh", dir);
  	return manifest.dsh?.bundle?.patch === void 0 ? void 0 : manifest;
  }
  /** Atomically save a profile manifest while retaining unrelated fields.
-@@ -1379,7 +1386,7 @@
- 		rows: [],
- 		error: "not a bundle in this profile"
- 	};
--	const resolved = bundle.availability === "missing" ? void 0 : realDirectory(() => bundleDir(packageName));
-+	const resolved = bundle.availability === "missing" ? void 0 : realDirectory(() => bundleDir(packageName, bundle.enabled));
- 	const live = new Map(inventory.entries.map((entry) => [String(entry.entryId), entry]));
- 	const error = bundle.error === void 0 ? bundle.availability !== "missing" && resolved === void 0 ? "package directory cannot be resolved" : void 0 : bundle.error.code;
- 	return {
 @@ -2341,7 +2348,7 @@
  			ctx.effect(() => installPluginReference(ctx, {
  				listBundles: (names) => this.listBundles({ names }),
  				readInventory: () => readPluginInventory(ctx, (specifier, parentURL) => this.metaOf(specifier, parentURL)),
 -				bundleDir: (name) => resolveBundleDir("dsh", name, this.profile.installAnchor, this.profile.dir),
-+				bundleDir: (name, enabled) => inventoryDir(this.profile, name, enabled),
++				bundleDir: (name) => inventoryDir(this.profile, name),
  				profile: this.profile
  			}), "plugin-manager: plugin references");
  			ctx.inject(["connection"], (scope) => {
@@ -73,7 +64,7 @@ index e46d5b6..a6c0d0a 100644
  				let listing = {};
  				try {
 -					const info = bundleManifest(name, this.profile.dir, this.profile.installAnchor);
-+					const dir = inventoryDir(this.profile, name, enabled);
++					const dir = inventoryDir(this.profile, name);
 +					const info = bundleManifestAt(dir);
  					availability = shipped ? "installation" : "profile";
  					if (info === void 0) {
