@@ -21,14 +21,18 @@ function bundle(root: string, version: string, label: string) {
   const folder = join(root, 'node_modules', name)
   mkdirSync(folder, { recursive: true })
   writeFileSync(join(folder, 'package.json'), JSON.stringify({
-    name, version, description: label, dsh: { bundle: { patch: label + '.yml' } },
+    name, version, description: label, exports: { '.': './index.js', './locale/*.json': './locale/*.json' },
+    dsh: { bundle: { patch: label + '.yml' } },
   }))
+  writeFileSync(join(folder, 'index.js'), 'export function apply() {}')
+  mkdirSync(join(folder, 'locale'), { recursive: true })
+  writeFileSync(join(folder, 'locale', 'en.json'), JSON.stringify({ meta: { title: label, description: label + ' text' } }))
   writeFileSync(join(folder, label + '.yml'), JSON.stringify([{ insert: [{ id: label, name }] }]))
   writeFileSync(join(folder, 'README.md'), '# ' + label)
   return folder
 }
 
-async function exercise(channel: 'stable' | 'development', version: string, enabled: boolean, pendingDisable = false) {
+async function exercise(channel: 'stable' | 'development', version: string, enabled: boolean, change?: 'disable' | 'replace') {
   const home = mkdtempSync(join(tmpdir(), 'inventory-'))
   roots.push(home)
   const dir = join(home, 'profiles', 'desktop')
@@ -52,18 +56,27 @@ async function exercise(channel: 'stable' | 'development', version: string, enab
       ...(runtime.inventoryBundleDir ? { inventoryBundleDir: runtime.inventoryBundleDir } : {}),
     }
     ctx.provide('profileContext', context)
+    await ctx.plugin(PluginPackages, {})
     await ctx.plugin(PluginManager, {})
     const expected = selected ? 'local' : 'shipped'
     const [row] = await ctx.pluginManager.listBundles({ names: [name] })
     expect(row?.error).toBeUndefined()
     expect(row?.version).toBe(selected ? version : '0.1.11')
     expect(row).toMatchObject({
-      description: expected, enabled, optional: true, removable: false, availability: 'installation',
+      description: expected, meta: { description: { en: expected + ' text' } }, enabled, optional: true, removable: false, availability: 'installation',
       rows: [{ rowId: expected, moduleName: name }],
     })
     expect((await ctx.pluginManager.listBundles()).find(item => item.name === name)).toEqual(row)
     expect(await ctx.pluginManager.readBundleDetail(name, 'en')).toMatchObject({ status: 'found', markdown: '# ' + expected })
-    if (pendingDisable) {
+    if (change === 'replace') {
+      bundle(dir, '0.1.13', 'replacement')
+      expect((await ctx.pluginManager.listBundles({ names: [name] }))[0]).toMatchObject({
+        version: '0.1.13', description: 'replacement', meta: { description: { en: 'replacement text' } },
+        rows: [{ rowId: 'replacement' }],
+      })
+      expect(await ctx.pluginManager.readBundleDetail(name, 'en')).toMatchObject({ status: 'found', markdown: '# replacement' })
+    }
+    if (change === 'disable') {
       // Persisting a toggle precedes activation. It cannot change the selected directory by itself.
       writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'desktop', dsh: { profile: { bundles: [] } } }))
       expect((await ctx.pluginManager.listBundles({ names: [name] }))[0]).toMatchObject({
@@ -79,11 +92,12 @@ async function exercise(channel: 'stable' | 'development', version: string, enab
 it.each(['0.1.10', '0.1.11', '0.1.12'])('reads the selected Dev bundle at %s without transferring ownership', async version => {
   await exercise('development', version, true)
 })
+it('refreshes translated metadata with the selected package files', () => exercise('development', '0.1.12', true, 'replace'))
 it('ignores the local copy of a disabled Dev bundle', () => exercise('development', '0.1.12', false))
-it('keeps the applied bundle when a pending disable has only changed the manifest', () => exercise('development', '0.1.12', true, true))
+it('keeps the applied bundle when a pending disable has only changed the manifest', () => exercise('development', '0.1.12', true, 'disable'))
 it('keeps the packaged stable bundle when an older local copy exists', () => exercise('stable', '0.1.10', true))
 
-it('only publishes the matching applied generation, never an edit, read, failure or restart request', async () => {
+it('follows the applied Loader tree across reads, partial activation and rejected resolutions', async () => {
   const home = mkdtempSync(join(tmpdir(), 'inventory-reload-'))
   roots.push(home)
   const dir = join(home, 'profiles', 'desktop')
@@ -122,13 +136,35 @@ it('only publishes the matching applied generation, never an edit, read, failure
     expect(first.inventoryBundleDir!(name)).toBeUndefined()
     const cached = readProfilePatches('dsh', second)
     expect(second.inventoryBundleDir!(name)).toBeUndefined()
+    const unmounted = new Context()
+    try {
+      await expect(recomposeProfile(unmounted, readProfilePatches('dsh', first), 'dsh')).rejects.toThrow('root Include')
+      expect(first.inventoryBundleDir!(name)).toBeUndefined()
+    } finally {
+      await unmounted.fiber.dispose()
+    }
     const failed = readProfilePatches('dsh', first)
     failed.push({ insert: [{ id: 'bad-group', name: 'cordis:group', group: true }] })
     await expect(recomposeProfile(ctx, failed, 'dsh')).rejects.toThrow('bad-group')
+    const activeLocal = () => [...ctx.loader.entries()].find(item => item.options.id === 'local')?.fiber?.state
+    expect(activeLocal()).toBe(ctx.fiber.state)
+    expect(first.inventoryBundleDir!(name)).toBe(local)
+
+    select([])
+    await recomposeProfile(ctx, readProfilePatches('dsh', first), 'dsh')
     expect(first.inventoryBundleDir!(name)).toBeUndefined()
+    select([name])
+    writeFileSync(join(dir, 'broken.mjs'), 'export function apply() { throw new Error("sibling failed") }')
+    const partial = readProfilePatches('dsh', first)
+    partial.push({ insert: [{ id: 'broken', name: './broken.mjs' }] })
+    await expect(recomposeProfile(ctx, partial, 'dsh')).rejects.toThrow('sibling failed')
+    expect(activeLocal()).toBe(ctx.fiber.state)
+    expect(first.inventoryBundleDir!(name)).toBe(local)
 
     select([])
     const drop = readProfilePatches('dsh', first)
+    await recomposeProfile(ctx, readProfilePatches('dsh', first), 'dsh')
+    expect(first.inventoryBundleDir!(name)).toBeUndefined()
     await recomposeProfile(ctx, pending, 'dsh')
     expect([...ctx.loader.entries()].some(entry => entry.options.id === 'local')).toBe(true)
     expect(first.inventoryBundleDir!(name)).toBe(local)
