@@ -19,3 +19,19 @@ Tracking Issue: [#1804](https://github.com/omnimux-ai/omnimux-client/issues/1804
 - 属性用例：`plugins/scripts/live-qa.test.mjs`
 - 撤回后失败：运行 `node --test plugins/scripts/live-qa.test.mjs`，内存暂存移除 `live-stage-contracts.mjs` 中 `defsByKind.has(target.tabId)` 断言后，用例 `stage selection and actual runtime discovery reject empty or unknown targets` 失败（`AssertionError [ERR_ASSERTION]: Missing expected rejection.`），退出码 `1`。
 - 恢复后通过：恢复源码后同一命令全部通过（10/10），退出码 `0`。
+
+### 弹出层 JS 字符串字面量顶层逗号拆分
+
+- 输入范围：同一条 JS 字符串字面量中同时包含带鉴别属性的 `moreMenu` 分支与裸 `moreMenu` 分支、两条分支均带鉴别属性、以及 `:is([data-match-anchor-width], [data-anchor-align="end"])` 组合写法。
+- 性质：`auditJsQueries` 必须按顶层逗号逐段检查 `moreMenu` 弹出层选择器字面量，防止同串中带鉴别的兄弟分支掩盖未限定的分支，同时放行所有合法全鉴别写法。
+- 属性用例：`plugins/scripts/verify-next-shell-selectors.test.mjs`
+- 撤回后失败：运行 `node --test plugins/scripts/verify-next-shell-selectors.test.mjs`，内存暂存回退为对整个 `lit.text` 判定 `PORTALED_DISCRIMINATOR_RE` 后，用例 `splits portaled JS literals on top-level commas without flagging fully discriminated branches` 失败（`AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:`），退出码 `1`。
+- 恢复后通过：恢复源码后同一命令全部通过（16/16），退出码 `0`。
+
+### CSS 模板识别剥离块注释防 JS 关键字误排除
+
+- 输入范围：顶部 `/* ... */` 注释包含 `document.body`、`return value` 或 `left => right` 的 CSS 模板字面量，其后紧跟裸 `[class*="moreAnchor"] { left: 0; }` 规则。
+- 性质：`looksLikeCssTemplate` 在检查 JS 关键字排除前须先剥离 CSS 块注释，确保合法 CSS 模板仍交由 `auditCssBlock` 检查，不因注释措辞静默漏检。
+- 属性用例：`plugins/scripts/verify-next-shell-selectors.test.mjs`
+- 撤回后失败：运行 `node --test plugins/scripts/verify-next-shell-selectors.test.mjs`，内存暂存移除 `looksLikeCssTemplate` 中的 `stripBlockComments(...)` 后，用例 `ignores JS-like keywords inside CSS block comments when detecting CSS templates` 失败（`AssertionError [ERR_ASSERTION]: expected violation for comment /* portaled to document.body */`），退出码 `1`。
+- 恢复后通过：恢复源码后同一命令全部通过（16/16），退出码 `0`。

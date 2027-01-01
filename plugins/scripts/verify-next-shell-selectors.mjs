@@ -243,14 +243,14 @@ function scanTemplateLiteral(source, openIndex) {
 }
 
 function looksLikeCssTemplate(body) {
-  const stripped = body.replace(/\$\{[^}]*\}/g, (m) => m.replace(/[^\n]/g, '_'))
+  const stripped = stripBlockComments(body.replace(/\$\{[^}]*\}/g, (m) => m.replace(/[^\n]/g, '_')))
   if (!/\{[^{}]*:[^}]*\}/.test(stripped)) return false
   if (/\.dshDesktop|data-dsh-desktop-platform/.test(stripped)) return true
   if (/\b(?:querySelector(?:All)?|document\.|const\s+\w+\s*=|let\s+\w+\s*=|return\s+)\b|=>/.test(stripped)) {
     return false
   }
   return /\[class\*=/.test(stripped)
-    && /(?:^|[\n;{}])\s*(?:\/\*[\s\S]*?\*\/|\s)*(?:[.#:\[*@]|(?:html|body)(?![\w-]))[^{};]*\{[^{}]*:[^}]*\}/.test(stripped)
+    && /(?:^|[\n;{}])\s*(?:[.#:\[*@]|(?:html|body)(?![\w-]))[^{};]*\{[^{}]*:[^}]*\}/.test(stripped)
 }
 
 /**
@@ -575,18 +575,23 @@ function auditJsQueries(originalSource, codeWithoutComments, filePath, violation
     }
   }
 
-  // Portaled shared classes (e.g. moreMenu): inspect each literal itself so nearby unrelated lines cannot bleed in.
+  // Portaled shared classes (e.g. moreMenu): inspect each top-level comma branch of each literal
+  // so nearby unrelated lines or a discriminated sibling branch cannot mask an unscoped branch.
   for (const lit of collectStringLiteralsWithOffsets(codeWithoutComments)) {
     for (const cls of portaledClasses) {
-      if (!buildClassAttrRe(cls).test(lit.text)) continue
+      const clsRe = buildClassAttrRe(cls)
+      if (!clsRe.test(lit.text)) continue
       const lineNum = lineNumberAt(originalSource, lit.start)
       if (isCrossRegionExempt(origLines, lineNum)) continue
-      if (PORTALED_DISCRIMINATOR_RE.test(lit.text)) continue
+      const unscopedBranch = splitTopLevelCommas(lit.text).find(
+        (branch) => clsRe.test(branch) && !PORTALED_DISCRIMINATOR_RE.test(branch),
+      )
+      if (!unscopedBranch) continue
       violations.push({
         file: filePath,
         line: lineNum,
         rule: 'js-cross-region-portaled-selector-unscoped',
-        selector: (origLines[lineNum - 1] || '').trim().slice(0, 180),
+        selector: unscopedBranch.replace(/\s+/g, ' ').slice(0, 180),
         hint: `Portaled class "${cls}" collides between DSH ui-sidebar and ui-sidebar-right; add a discriminator (data-match-anchor-width / data-anchor-align / data-omnimux-guide-more-item) or // cross-region-intentional: <reason>`,
       })
     }

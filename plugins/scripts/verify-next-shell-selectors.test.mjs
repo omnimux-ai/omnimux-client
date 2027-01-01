@@ -290,4 +290,33 @@ export function f(doc) {
     const shortConstLiteral = `const A = '[class*="moreAnchor"]'\nexport function f(doc) { return doc.querySelector('[data-x="A"]') }\n`
     assert.deepEqual(auditSource(shortConstLiteral, 'sample.js'), [])
   })
+
+  it('splits portaled JS literals on top-level commas without flagging fully discriminated branches', () => {
+    const mixed = `export const MIXED = '[class*="moreMenu"][data-match-anchor-width], [class*="moreMenu"]'\n`
+    assert.deepEqual(
+      auditSource(mixed, 'sample.js').map((v) => v.rule),
+      ['js-cross-region-portaled-selector-unscoped'],
+    )
+
+    const bothDiscriminated = `export const GOOD = '[class*="moreMenu"][data-match-anchor-width], [class*="moreMenu"][data-anchor-align="end"]'\n`
+    assert.deepEqual(auditSource(bothDiscriminated, 'sample.js'), [])
+
+    const isGroup = `export const GOOD_IS = '[class*="moreMenu"]:is([data-match-anchor-width], [data-anchor-align="end"])'\n`
+    assert.deepEqual(auditSource(isGroup, 'sample.js'), [])
+  })
+
+  it('ignores JS-like keywords inside CSS block comments when detecting CSS templates', () => {
+    for (const comment of [
+      '/* portaled to document.body */',
+      '/* return value via translate */',
+      '/* left => right */',
+    ]) {
+      const css = `export const CSS = \`\n${comment}\n[class*="moreAnchor"] { left: 0; }\n\`\n`
+      assert.deepEqual(
+        auditSource(css, 'sample.js').map((v) => v.rule),
+        ['css-cross-region-selector-unscoped'],
+        `expected violation for comment ${comment}`,
+      )
+    }
+  })
 })
