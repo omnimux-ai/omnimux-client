@@ -129,7 +129,7 @@ test('产品卡返回保留入口和滚动，采纳与撤销由同一产品记�
     await products.call('products_topics', { id: product.id, action: 'keyword', term })
     const generated = await products.request(`/omnimux/products/${product.id}/topics`, {
       method: 'POST', body: JSON.stringify({
-        action: 'generate', brief: '生成一条选题', count: 1, requestId: 'seed-topic',
+        action: 'generate', brief: '生成一条最新选题', count: 1, requestId: 'seed-topic',
       }),
     })
     assert.equal(generated.status, 200)

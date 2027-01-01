@@ -41,7 +41,8 @@ async function fixture(t) {
         title: '展示' + term, audience: '创作者', idea: '连续动作', hook: '切换视角', demo: '同步播放',
         keywords: [{ term, sourceIndex: untrustedPublicSources?.length || 0 }],
       }))
-      const data = phase === 'plan' ? { query: fake.query } : phase === 'research' ? { research: '动作练习 [1]' } : { topics }
+      const data = phase === 'decide' ? { search: Boolean(fake.query) }
+        : phase === 'plan' ? { query: fake.query } : phase === 'research' ? { research: '动作练习 [1]' } : { topics }
       return { mode: 'live', modelReceipt: fake.receipt, data: fake.transform?.(data) ?? data }
     },
     async search(request) {
@@ -124,6 +125,29 @@ test('research does not write; only results selected by index can become keyword
   assert.doesNotMatch(runs[1].input, /<\/source>/)
   assert.equal((await post(generation)).status, 200)
   assert.ok((await get()).body.keywords.every(word => word.url === source.url && word.source === 'search'))
+})
+
+test('only a boolean can pass from private planning into the separate public query step', async t => {
+  const { fake, post, tool, runs, queries, library, id } = await fixture(t)
+  library.update(id, { description: 'Our unpublished project Iris starts next month.' })
+  await tool({ action: 'keyword', term: '内部关键词' })
+  await post({ ...generation, offline: true, requestId: 'prior' })
+  const intent = '请检索日本短剧发行的公开行业报道'
+  fake.query = '日本短剧 发行'
+  assert.equal((await post({ ...generation, brief: intent })).status, 200)
+  const [decision, plan, output] = runs.slice(1).map(run => JSON.parse(run.input.split('\n')[0]))
+  assert.equal(decision.phase, 'decide')
+  assert.match(decision.product.description, /Iris/)
+  assert.ok(decision.keywords.includes('内部关键词'))
+  assert.equal(decision.history.length, 5)
+  assert.deepEqual(plan, { phase: 'plan', brief: intent, today: decision.today })
+  assert.equal(runs[2].sessionId, undefined)
+  assert.equal(output.phase, 'generate')
+  assert.equal(queries[0].query, fake.query)
+  fake.query = 'Iris release'
+  assert.equal((await post({ action: 'research', brief: '查近期案例' })).status, 502)
+  assert.equal(queries.length, 1)
+  assert.deepEqual(Object.keys(JSON.parse(runs.at(-1).input)).sort(), ['brief', 'phase', 'today'])
 })
 
 test('reusing a manual keyword keeps the specific source of each topic on both surfaces', async t => {

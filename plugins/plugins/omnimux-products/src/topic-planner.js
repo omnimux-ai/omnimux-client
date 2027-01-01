@@ -62,7 +62,7 @@ async function runSkill(ctx, task, outputSchema, { id, sessionId, signal }) {
       modality: 'text', label: task.phase === 'research' ? '产品研究' : '产品选题',
       model: MODEL, requireModelReceipt: true, maxRepairAttempts: 0, sessionId, signal,
       input: input + web,
-      outputSchema, maxTokens: task.phase === 'plan' ? 1600 : 6000,
+      outputSchema, maxTokens: ['decide', 'plan'].includes(task.phase) ? 1600 : 6000,
     })
   } catch (error) {
     signal?.throwIfAborted()
@@ -94,22 +94,25 @@ function copiesContext(query, { product, history, keywords, brief }) {
 
   // Normalize separators before checking overlaps. Explicitly labelled internal
   // names need protection even when shorter than an ordinary industry phrase.
-  const passages = Array.from(key.matchAll(/(?=([a-z0-9]{6}|[\p{L}\p{N}]{4}))/gu), match => match[1])
-    .filter(part => !/^[a-z0-9]{4}$/.test(part))
-  const labelled = /(?:代号|代稱|代称|暗号|内部项目|未公开项目|code\s*name|internal project|private project)(?:为|是)?[\s:：="'“「【]*([a-z0-9]+|[\p{L}\p{N}]+)/giu
+  const passages = Array.from(key.matchAll(/(?=([\p{L}\p{N}]{4}))/gu), match => match[1])
+  const labelled = /(?:代号|代称|暗号|项目|code\s*name|project)(?:为|是)?[\s:：="'“「【]*([a-z0-9]+|[\p{L}\p{N}]+)/giu
+  function containsName(field) {
+    for (const [, name] of field.matchAll(labelled)) {
+      const term = /^[a-z0-9]+$/i.test(name) ? compact(name) : compact(name).slice(0, 2)
+      if (term.length >= 2 && key.includes(term)) return true
+    }
+    return false
+  }
   function copied(field) {
     if (typeof field === 'string') {
       const value = compact(field)
-      for (const [, name] of field.matchAll(labelled)) {
-        const term = /^[a-z0-9]+$/i.test(name) ? compact(name) : compact(name).slice(0, 2)
-        if (term.length >= 2 && key.includes(term)) return true
-      }
-      return (value.length >= 4 && key.includes(value)) || passages.some(part => value.includes(part))
+      return containsName(field) || passages.some(part => value.includes(part))
     }
     return field && typeof field === 'object' && Object.values(field).some(copied)
   }
   const { description, features, selling_points, target_audience, positioning } = product
-  return copied([description, features, selling_points, target_audience, positioning, history, keywords, brief])
+  return containsName(brief) || key === compact(brief)
+    || copied([description, features, selling_points, target_audience, positioning, history, keywords])
 }
 
 function publicQuery(query, context) {
@@ -158,10 +161,17 @@ export async function planTopics(ctx, product, snapshot, request) {
   if (offline && mustSearch) throw new ProductsError('topic-invalid', '离线时无法核实近期资料，请调整任务或允许搜索。')
   let sources = []
   if (!offline) {
-    const plan = await runSkill(ctx, { ...base, phase: 'plan', mustSearch }, record({ query: { type: 'string', maxLength: 80 } }), request)
-    const query = publicQuery(plan.query, base)
-    if (!query && mustSearch) throw new ProductsError('topic-search-failed', '未能确定公开检索词，请细化研究方向后重试。')
-    if (query) sources = await search(ctx, query, signal)
+    // Only a boolean can leave the private planning step. The query writer
+    // receives no prior conversation, product fields, saved terms or titles.
+    const needsSearch = mustSearch || (await runSkill(ctx, { ...base, phase: 'decide' },
+      record({ search: { type: 'boolean' } }), request)).search
+    if (needsSearch) {
+      const plan = await runSkill(ctx, { phase: 'plan', brief, today: base.today },
+        record({ query: { type: 'string', maxLength: 80 } }), { id: request.id, signal })
+      const query = publicQuery(plan.query, base)
+      if (!query) throw new ProductsError('topic-search-failed', '未能确定公开检索词，请细化研究方向后重试。')
+      sources = await search(ctx, query, signal)
+    }
   }
 
   const materials = sources.map(({ excerpt, title, publishedAt }, index) => ({ index: index + 1, title, excerpt, publishedAt }))
