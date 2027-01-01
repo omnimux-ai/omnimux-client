@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { renameSync } from 'node:fs'
+import { existsSync, renameSync } from 'node:fs'
 import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -331,4 +331,27 @@ test('a verified user message replay with a newly inferred revision returns the 
   assert.deepEqual(await store.setAdoption(product.id, repeated, { inferredRevision: true }), accepted)
   await assert.rejects(store.setAdoption(product.id, repeated), { code: 'topic-conflict' })
   await assert.rejects(store.setAdoption(product.id, { ...repeated, adopted: false }, { inferredRevision: true }), { code: 'topic-conflict' })
+})
+
+test('the product index disappears before topic cleanup, and divergent restore data is never silently discarded', async t => {
+  const { library, product, filePath, restart } = await fixture(t)
+  const store = library.topics
+  await store.saveKeyword(product.id, { term: '原记录' })
+  const original = JSON.parse(await readFile(filePath, 'utf8'))
+  await store.saveKeyword(product.id, { term: '更新记录' })
+  await assert.rejects(store.restore(product.id, original, () => library.restoreRecord(product)), { code: 'topic-conflict' })
+  let atRemoval
+  await store.archive(product.id, {
+    stage: async snapshot => snapshot,
+    removeProduct: () => {
+      atRemoval = library.getRaw(product.id)
+      assert.ok(existsSync(filePath))
+      library.remove(product.id)
+    },
+    afterRemove: async () => {},
+    discardStaged: async () => {},
+  })
+  assert.equal(atRemoval.id, product.id)
+  assert.equal(restart().get(product.id), null)
+  await assert.rejects(access(filePath), { code: 'ENOENT' })
 })

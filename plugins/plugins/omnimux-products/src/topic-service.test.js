@@ -234,3 +234,18 @@ test('a strategy-only digital profile grounds planning without sending competito
   assert.deepEqual(product.positioning.segments, ['艺术教师'])
   assert.doesNotMatch(runs[0].input, /样品竞品|example\.org/)
 })
+
+test('restoring a namesake never redirects a chat reference to the replacement product', async t => {
+  const { id, library } = await fixture(t)
+  const original = library.getRaw(id)
+  library.remove(id)
+  const replacement = library.add({ kind: original.kind, name: original.name })
+  const restored = library.restoreRecord(original)
+  assert.notEqual(restored.cite, replacement.cite)
+  const service = createTopicService({ library })
+  const add = { action: 'keyword', term: '保留在原档案' }
+  await assert.rejects(service.fromAgent('@产品/' + original.name, add), { code: 'topic-conflict' })
+  assert.equal((await service.fromAgent(restored.cite, add)).productId, id)
+  assert.equal((await service.fromAgent(restored.ref, { action: 'list' })).totalKeywords, 1)
+  assert.equal((await service.fromAgent(replacement.id, { action: 'list' })).totalKeywords, 0)
+})

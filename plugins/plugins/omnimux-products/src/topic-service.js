@@ -100,7 +100,7 @@ export function createTopicService({ library, ctx }) {
 
   async function run(id, args, { fromAgent, exec, signal }) {
     signal?.throwIfAborted()
-    const product = typeof id === 'string' && id && library.get(id)
+    const product = typeof id === 'string' && id && library.get(id, { requireUnique: true })
     if (!product || (!fromAgent && product.id !== id)) throw new ProductsError('product-not-found', '找不到该产品。')
     if (product.status !== 'active') throw new ProductsError('topic-product-busy', '请先完成产品建档。')
     const productId = product.id

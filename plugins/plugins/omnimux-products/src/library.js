@@ -192,7 +192,7 @@ export function normalizeCategories(categories) {
 }
 
 /**
- * Handle used in @产品/名称 citations. Same display name shares one handle.
+ * A restored product may retain its name but receive a distinct handle.
  * @param {string} name
  */
 export function handleOf(name) {
@@ -869,7 +869,7 @@ function viewOf(product, fs, getAssetLibrary) {
     missing_media_count: missingLocalCount + missingAssetCount,
     missing_media: missingMedia,
     brand_strategy: cloneStrategy(product.brand_strategy),
-    cite: citeOf(product.name),
+    cite: citeOf(product.handle || product.name),
   }
 }
 
@@ -1155,10 +1155,13 @@ export function createLibraryStore(opts = {}) {
     return { key, fromVirtualRef: false }
   }
 
-  function findProductIndex(idOrHandle) {
+  function findProductIndex(idOrHandle, requireUnique = false) {
     const { key, fromVirtualRef } = normalizeProductLookupKey(idOrHandle)
     const byId = state.products.findIndex((product) => product.id === key)
     if (byId >= 0) return byId
+    if (requireUnique && state.products.filter(row => row.handle === key || row.name === key).length > 1) {
+      throw new ProductsError('topic-conflict', '同名产品有多条记录，请按卡片的产品标识操作。')
+    }
     return state.products.findIndex((product) => (
       product.handle === key || (fromVirtualRef && product.name === key)
     ))
@@ -1166,9 +1169,10 @@ export function createLibraryStore(opts = {}) {
 
   /**
    * @param {string} idOrHandle
+   * @param {{ requireUnique?: boolean }} [options]
    */
-  function get(idOrHandle) {
-    const index = findProductIndex(idOrHandle)
+  function get(idOrHandle, options) {
+    const index = findProductIndex(idOrHandle, options?.requireUnique)
     const found = index >= 0 ? state.products[index] : undefined
     return found
       ? {

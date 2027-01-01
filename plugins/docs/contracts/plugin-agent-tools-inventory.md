@@ -161,7 +161,7 @@ superseded_by: null
 
 ### 3.3 `omnimux-products`（产品库）
 - **功能域**：要卖的货（商品名称、卖点、目标受众、品牌策略、主图引用、多格式素材与链接自动解析）。`media[]` 支持受管本地文件/文件夹（文本、图片、视频、音频与文档）及资产库关联索引（`source: "asset-ref"`，`asset_ref: { asset_id, file_id?, sub_path? }`，零复制，读取时实时追踪源资产状态；源资产被移除或服务不可用时显式标注 `missing` / `unavailable` 并写入脱敏 `missing_media` 诊断）。
-- **存储**：`$DSH_HOME/omnimux/products/library.json`。
+- **存储**：`$DSH_HOME/omnimux/products/library.json` 保存产品档案，同目录的 `topics/<product-id>.json` 保存各产品的关键词、选题历史与采纳记录。
 - **状态**：已实装 9 个工具，覆盖档案列表、搜索、详情、媒体、链接导入、增改删，以及按产品管理关键词、选题历史和采纳。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |

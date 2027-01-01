@@ -437,22 +437,19 @@ export function createProductTopicStore({ paths, getProduct }) {
     })
     try {
       const result = await stage(snapshot)
-      let removedTopics = false
+      // Publish the index removal first. A crash must never expose a live product
+      // with empty history. Trash owns recovery once the index commit succeeds.
       try {
-        if (snapshot) {
-          await removeState(productId)
-          removedTopics = true
-        }
         removeProduct()
       } catch (err) {
         try {
-          if (removedTopics) await writeState(productId, snapshot)
           await discardStaged(result)
         } catch (recoveryError) {
           throw new AggregateError([err, recoveryError], 'product deletion failed and the recovery snapshot remains in Trash')
         }
         throw err
       }
+      if (snapshot) await removeState(productId)
       await afterRemove(result)
       return result
     } finally {
@@ -465,6 +462,9 @@ export function createProductTopicStore({ paths, getProduct }) {
       checkIdle(productId)
       const snapshot = archived == null ? null : validState(archived, productId)
       const activeState = snapshot && await readState(productId)
+      if (activeState && JSON.stringify(activeState) !== JSON.stringify(snapshot)) {
+        throw error('topic-conflict', 'different topic history exists for this product; recovery snapshot retained')
+      }
       if (snapshot && !activeState) await writeState(productId, snapshot)
       try {
         return await restoreProduct()

@@ -94,24 +94,40 @@ export function presentedInOrder(message, topics) {
     row.position === index + 1 && row.title === normalizedText(topics[index].title))
 }
 
-function resolvePresentedBatch(events, productId, topics, decision) {
-  const generation = events.findLast(isGenerateCall)
-  if (!generation) throw confirmationRequired()
-
-  const turn = generation.data.turn
-  const sameTurn = events.filter(event => event.data?.turn === turn)
+function presentedBatch(sameTurn) {
+  const calls = sameTurn.filter(isGenerateCall)
   const end = sameTurn.find(event => event.type === 'turn/end')
-  if (end?.data?.reason?.kind !== 'completed' || sameTurn.filter(isGenerateCall).length !== 1) {
-    throw confirmationRequired()
-  }
-  const result = sameTurn.find(event => event.type === 'tool/result' && event.seq > generation.seq
-    && event.data?.message?.toolCallId === generation.data.callId)
+  if (end?.data?.reason?.kind !== 'completed' || !calls.length) return null
+  const result = sameTurn.findLast(event => event.type === 'tool/result' && calls.some(call =>
+    event.seq > call.seq && event.data?.message?.toolCallId === call.data.callId))
   const message = result?.data?.message
   const batch = message?.role === 'tool' && message.source?.kind === 'tool' && !message.isError
     ? jsonObject(plainText(message.content))
     : null
-  if (batch?.ok !== true || batch.productId !== productId || typeof batch.batchId !== 'string'
-    || !Array.isArray(batch.topics) || batch.topics.length === 0) throw confirmationRequired()
+  if (batch?.ok !== true || typeof batch.batchId !== 'string' || !Array.isArray(batch.topics)
+    || !batch.topics.length || batch.topics.some(topic => typeof topic?.title !== 'string')) return null
+  const answer = sameTurn.findLast(event => event.type === 'assistant/message'
+    && event.seq > result.seq && event.seq < end.seq && !event.data.interrupted)
+  return presentedInOrder(answer?.data?.message, batch.topics) ? { batch, end } : null
+}
+
+function resolvePresentedBatch(events, productId, topics, decision) {
+  const groups = new Map()
+  for (const event of events) {
+    if (event.data?.turn == null) continue
+    if (!groups.has(event.data.turn)) groups.set(event.data.turn, [])
+    groups.get(event.data.turn).push(event)
+  }
+
+  const matches = [...groups.values()].map(presentedBatch).filter(entry => entry && entry.batch.topics.some(topic =>
+    decision.position ? topic.position === decision.position : normalizedText(topic.title) === decision.title))
+  if (matches.length !== 1) throw confirmationRequired()
+  const { batch, end } = matches[0]
+  if (batch.productId !== productId) throw confirmationRequired()
+  if (decision.position && events.some(event => event.seq > end.seq && (isGenerateCall(event)
+    || (event.type === 'assistant/message' && displayedNumberedTitles(event.data?.message).length > 1)))) {
+    throw confirmationRequired()
+  }
 
   const savedTopics = topics.filter(topic => topic.batchId === batch.batchId)
     .sort((a, b) => a.position - b.position)
@@ -120,18 +136,6 @@ function resolvePresentedBatch(events, productId, topics, decision) {
     return topic.position !== i + 1 || !receipt || receipt.id !== topic.id
       || receipt.position !== topic.position || receipt.title !== topic.title
   })) throw confirmationRequired()
-
-  // A successful tool receipt can survive even when the answer never showed the numbered topics.
-  const answer = sameTurn.findLast(event => event.type === 'assistant/message'
-    && event.seq > result.seq && event.seq < end.seq && event.data.interrupted !== true)
-  if (!presentedInOrder(answer?.data?.message, savedTopics)) throw confirmationRequired()
-  if (decision.position && events.some(event => isGenerateCall(event) && event.seq < generation.seq)) {
-    throw confirmationRequired()
-  }
-
-  // A later list may have reused the same numbers during a trial edit or another task.
-  if (decision.position && events.some(event => event.type === 'assistant/message' && event.seq > end.seq
-    && displayedNumberedTitles(event.data?.message).length > 1)) throw confirmationRequired()
 
   return savedTopics
 }

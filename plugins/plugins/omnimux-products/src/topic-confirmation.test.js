@@ -39,6 +39,7 @@ function fixture({
   interrupted = false,
   trialAnswer,
   trialGenerate = false,
+  otherBatch = false,
   additionalMessage,
   inherited = false,
   origin,
@@ -77,6 +78,18 @@ function fixture({
   end(1, finish)
 
   let nextTurn = 2
+  if (otherBatch) {
+    start(nextTurn)
+    generate(nextTurn, 'other-call')
+    const other = defaultTopics.map(row => ({ ...row, title: '再次拍摄' + row.position, id: 'other_' + row.id }))
+    push('tool/result', { turn: nextTurn, message: {
+      role: 'tool', source: { kind: 'tool' }, toolCallId: 'other-call',
+      content: textContent(JSON.stringify({ ok: true, productId, batchId: 'other', topics: other })),
+    } })
+    assistant(nextTurn, other.map(row => row.position + '. ' + row.title).join('\n'))
+    end(nextTurn, 'completed')
+    nextTurn += 1
+  }
   if (trialAnswer !== undefined || trialGenerate) {
     start(nextTurn)
     push('user/message', userMessage('先按第 3 条写一版', { kind: 'user', rpcId: 'trial-rpc' }, 'message-trial'))
@@ -201,4 +214,10 @@ test('protects newer decisions and lets the same command retry idempotently', as
 
 test('rejects a turn that closed while the host log was being read', async () => {
   await rejectsConfirmation(fixture({ beforeRead: close => close() }).confirm())
+})
+
+test('reused numbers require clarification but an exact earlier title resolves the intended batch', async () => {
+  await rejectsConfirmation(fixture({ otherBatch: true }).confirm())
+  const named = fixture({ otherBatch: true, text: '就用《手一遮镜头，女主角就换装》' })
+  assert.equal((await named.confirm()).topicId, 'topic_2')
 })
