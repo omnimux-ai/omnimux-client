@@ -264,6 +264,7 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
 
       - name: Check PR body public boundaries
         if: github.event_name == 'pull_request'
@@ -273,12 +274,13 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           LIVE_BODY="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.body // ""' 2>/dev/null || printf '%s' "$PR_BODY")"
-          printf '%s' "$LIVE_BODY" | node scripts/check-pr-body.mjs --file -
+          if ! printf '%s' "$LIVE_BODY" | node scripts/check-pr-body.mjs --file - >/dev/null 2>&1; then
+            echo '::error::The pull request text triggered a privacy rule or could not be scanned.'
+            exit 1
+          fi
 
-      # A public repository must never carry a credential, an internal endpoint
-      # or an operator home path. The reviewed allowlist lives in .gitleaks.toml.
-      - name: Scan for committed secrets
-        timeout-minutes: 5
+      - name: Install pinned Gitleaks
+        timeout-minutes: 3
         env:
           GITLEAKS_VERSION: 8.30.1
           GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
@@ -287,10 +289,22 @@ jobs:
           f="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
           curl -fsSL --retry 3 --max-time 60 -o "$RUNNER_TEMP/$f" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$f"
           echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$f" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/$f" gitleaks
-          ./gitleaks detect --no-git --source . --config .gitleaks.toml --redact --no-banner \
-            --report-format json --report-path leaks.json || {
-              echo '::error::committed secret or private value found'
-              cat leaks.json
-              exit 1
-            }
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP" gitleaks
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Test outgoing privacy checks
+        run: node --test scripts/check-outgoing-privacy.test.mjs
+
+      - name: Scan PR or merge candidate history
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          OMNIMUX_PRIVACY_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          OMNIMUX_PRIVACY_HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: node scripts/check-outgoing-privacy.mjs --ci
+
+      - name: Scan checked-out files
+        run: |
+          gitleaks dir . --config .gitleaks.toml --redact=100 --no-banner >/dev/null 2>&1 || {
+            echo '::error::Committed content triggered a privacy rule or could not be scanned.'
+            exit 1
+          }

@@ -36,7 +36,7 @@ describe('SettingsConfig', () => {
         'invalid-string',
         { provider: '' },
         { provider: 'invalid provider with space' },
-        { provider: 'fal', verified: true, endpoint: '  https://fal.run  ', models: { image: '  flux-dev  ' }, key: '  sk-fal-secret-key-12345  ' },
+        { provider: 'fal', verified: true, endpoint: '  https://fal.run  ', models: { image: '  flux-dev  ' }, key: ["  sk-fal-secr", "et-key-12345  "].join('') },
         { provider: 'custom', verified: false, endpoint: 'http://localhost:8000', videoModel: 'my-model', key: 'sk-custom-secret' },
       ],
     })

@@ -32,6 +32,8 @@
     "build-all.mjs",
     "bundle-lock.mjs",
     "bundle-lock.test.mjs",
+    "check-outgoing-privacy.mjs",
+    "check-outgoing-privacy.test.mjs",
     "check-pr-body.mjs",
     "check-pr-body.test.mjs",
     "check-tracked-artifacts.mjs",

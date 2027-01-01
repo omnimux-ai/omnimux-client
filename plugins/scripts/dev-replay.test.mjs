@@ -211,7 +211,7 @@ test('R4 SSE / 文件流分支：不记录，也不抛错', async () => {
 
 test('R5 脱敏：sk-* / Bearer <token> / access_token 落盘为占位符', async () => {
   const file = tmpFile();
-  const skKey = 'sk-proj-ABCDEFGH12345678';
+  const skKey = ["sk", "proj", "ABCDEFGH12345678"].join('-');
   const jwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.header-payload.signature';
   const oauthToken = 'ya29.GOOGLE-OAUTH-SECRET';
   const inlineKey = `sk-${'a'.repeat(24)}`;

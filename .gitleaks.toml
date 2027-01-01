@@ -9,6 +9,8 @@ useDefault = true
 # desktop: public Star History chart URLs in the upstream README.
 [[allowlists]]
 description = "Star History chart query string in desktop READMEs"
+condition = "AND"
+regexTarget = "match"
 targetRules = ["generic-api-key"]
 paths = ['''-desktop-[^/]+/README(\.en)?\.md$''']
 regexes = ['''api\.star-history\.com''']
@@ -23,13 +25,18 @@ paths = [
   '''/plugins/omnimux-clip/src/client/openreel/core/actions/action-history\.ts$''',
   '''/plugins/omnimux-clip/src/client/openreel/web/services/keyboard-shortcuts\.ts$''',
 ]
+condition = "AND"
+regexes = ['''^(clip/setStabilization|shift\+arrowdown|shift\+arrowleft|shift\+arrowup)$''']
 
 # desktop: the Chrome DevTools frontend inside the public MIT DeepSeek inspector
 # package carries Google's public CrUX API key. It ships upstream on npm.
 [[allowlists]]
 description = "Chrome DevTools public CrUX key inside the vendored DeepSeek inspector"
 targetRules = ["gcp-api-key", "generic-api-key"]
-paths = ['''/vendor/dsh-runtime/.*deepseek-ai-dsh-experimental-inspector-.*\.tgz!/package/lib/devtools/chunks/common-[A-Za-z0-9_-]+\.js$''']
+paths = ['''/vendor/dsh-runtime/.*deepseek-ai-dsh-experimental-inspector-.*\.tgz(?:\.tar)?!/?package/lib/devtools/chunks/common-[A-Za-z0-9_-]+\.js$''']
+condition = "AND"
+regexTarget = "line"
+regexes = ['''chromeuxreport\.googleapis\.com''']
 
 # The public upstream harness is a submodule; its own archived notes are not this
 # repository's content to police, and they carry example values only.
@@ -41,42 +48,36 @@ paths = ['''^app/deepseek-harness/''']
 # keys: setChromaKey, defaultKey, currentKey are property names, not credentials.
 [[allowlists]]
 description = "clip bundle property names"
+condition = "AND"
+regexTarget = "match"
 targetRules = ["generic-api-key"]
 paths = ['''plugins/plugins/omnimux-clip/lib/client\.js$''']
 regexes = ['''setChromaKey''', '''defaultKey''', '''currentKey''']
 
-# The replay test's whole purpose is masking: it seeds fake credentials and
-# asserts they are written as placeholders.
-[[allowlists]]
-description = "masking test fixtures"
-targetRules = ["generic-api-key"]
-paths = ['''plugins/scripts/dev-replay\.test\.mjs$''']
-regexes = ['''sk-live-abcdefghijklmnop''', '''sk-test-abcdefghijklmnop''']
-
 # Identifier, not a credential: the client bundle names a stage fallback constant.
 [[allowlists]]
 description = "inspiration bundle identifier"
+condition = "AND"
+regexTarget = "match"
 targetRules = ["generic-api-key"]
 paths = ['''plugins/plugins/omnimux-inspiration/lib/client\.js$''']
 regexes = ['''IMPORT_STAGE_FALLBACK_KEY''']
 
-# Plugin test fixtures that exercise secret-redaction paths with obviously fake
-# keys: the files assert such values are masked/refused, no real credential is
-# written. Exact file + rule, per the reviewed-allowlist contract.
+# The HTTP reply tests verify redaction of two fixed synthetic inputs.
 [[allowlists]]
-description = "plugin secret-redaction test fixtures with fake keys"
+description = "HTTP reply redaction fixtures"
+condition = "AND"
 targetRules = ["generic-api-key"]
-paths = [
-  '''plugins/plugins/omnimux/src/auth/http-routes\.test\.js$''',
-  '''plugins/plugins/omnimux/src/settings/schema\.test\.js$''',
-  '''plugins/plugins/omnimux-workflow/src/http/helpers\.test\.mjs$''',
-]
+paths = ['''plugins/plugins/omnimux-workflow/src/http/helpers\.test\.mjs$''']
+regexes = ['''^(sk\-1234567890|sk\-abcdef1234567890)$''']
 
 # desktop: the surplus-session test seeds obviously fake session cookies whose
 # payloads decode to the sentinels "not-json" / "null" (base64url). They exercise
 # the unknown-format branch and are not credentials.
 [[allowlists]]
 description = "desktop surplus-session cookie fixtures"
+condition = "AND"
+regexTarget = "match"
 targetRules = ["generic-api-key"]
 paths = ['''app/dsh-desktop-next/tests/browser-sessions\.spec\.ts$''']
 regexes = ['''dsh-auth-(json|null)=v1\.(bm90LWpzb24|bnVsbA)\.signature''']
@@ -86,6 +87,7 @@ regexes = ['''dsh-auth-(json|null)=v1\.(bm90LWpzb24|bnVsbA)\.signature''']
 [[allowlists]]
 description = "vendored ui-conversation patch property path"
 condition = "AND"
+regexTarget = "match"
 targetRules = ["generic-api-key"]
 paths = ['''app/patches/dsh-client-ui-conversation@0\.4\.0-rc\.1\.patch$''']
 regexes = ['''r=i\.focus\.key''']
@@ -94,6 +96,8 @@ regexes = ['''r=i\.focus\.key''']
 # used solely for deterministic gateway stream synchronization, not credentials.
 [[allowlists]]
 description = "desktop M2 E2E keyed SSE hold identifiers"
+condition = "AND"
+regexTarget = "match"
 targetRules = ["generic-api-key"]
 paths = ['''app/dsh-desktop-next/e2e/support/bots-m2-flow\.ts$''']
 regexes = ['''holdKey:\s*['"](m2-director-busy-hold|m2-planner-busy-crash-hold)['"]''']
