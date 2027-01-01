@@ -1,6 +1,7 @@
 import { resolveExplicitOfficialApiKey } from '../auth/api-key.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { hasChannelEvidence, hasGroupFailoverEvidence } from '../errors/channel-classifier.js'
+import { assertRequestedModel, requestModelId, verifyModelReceipt } from './model-receipt.js'
 
 const DEFAULT_CHAT_BASE = 'https://api.omnimux.ai/v1'
 const DEFAULT_UA =
@@ -19,6 +20,7 @@ const DEFAULT_UA =
  * for the default official API address. Identity tokens never enter this lane.
  * @param {{
  *   model: string,
+ *   requiredModel?: string,
  *   group?: string,
  *   prompt: string,
  *   system?: string,
@@ -40,6 +42,15 @@ const DEFAULT_UA =
  * }} input
  */
 export async function completeTextViaChat(input) {
+  const { requiredModel } = input
+  const routedModels = Array.isArray(input.candidates) && input.candidates.length > 0
+    ? input.candidates.slice(0, 4)
+    : [input.model]
+  const candidates = requiredModel
+    ? routedModels.filter((model) => requestModelId(model) === requiredModel)
+    : routedModels
+  if (!candidates.length) assertRequestedModel(requiredModel, undefined)
+
   const env = input.env ?? process.env
   let apiKey = (typeof input.apiKey === 'string' && input.apiKey.trim()) || ''
   let baseUrl = (typeof input.baseUrl === 'string' && input.baseUrl.trim()) || ''
@@ -101,9 +112,6 @@ export async function completeTextViaChat(input) {
   const routingGroup = typeof rawGroup === 'string' ? rawGroup.trim() : ''
   const fetcher = input.fetcher ?? fetch
   const requestHeaders = buildRequestHeaders(apiKey, input.headers, routingGroup)
-  const candidates = Array.isArray(input.candidates) && input.candidates.length > 0
-    ? input.candidates.slice(0, 4)
-    : [input.model]
   if (routingGroup && candidates.some((candidate) => typeof candidate === 'string' && candidate.includes('@'))) {
     throw new OmnimuxError('omnimux-invalid-request', 'cannot combine group header with @group candidates')
   }
@@ -142,7 +150,7 @@ export async function completeTextViaChat(input) {
       )
     }
 
-    const { payload, sseText, sawSseReasoning, sseErrorPayload } = await readChatResponse(response)
+    const { payload, sseText, sawSseReasoning, sseErrorPayload, sseModels } = await readChatResponse(response, Boolean(requiredModel))
     if (!response.ok) {
       const message = safeErrorMessage(pickErrorMessage(payload), apiKey) || `text complete HTTP ${response.status}`
       // 401 pins the credential, not the channel; a group switch cannot fix it.
@@ -164,8 +172,9 @@ export async function completeTextViaChat(input) {
       }
       throw new OmnimuxError('omnimux-failed', message)
     }
-    if (sseErrorPayload) {
-      const streamError = safeErrorMessage(pickErrorMessage(sseErrorPayload), apiKey) || 'text complete stream failed'
+    if (sseErrorPayload || (requiredModel && payload.error)) {
+      const streamError = safeErrorMessage(pickErrorMessage(sseErrorPayload ?? payload), apiKey)
+        || (sseErrorPayload ? 'text complete stream failed' : 'text completion failed')
       throw new OmnimuxError('omnimux-failed', streamError)
     }
     const text = sseText || extractAssistantText(payload)
@@ -178,7 +187,10 @@ export async function completeTextViaChat(input) {
           : 'text complete produced no text',
       )
     }
-    const out = { mode: 'live', model: input.model, text }
+    const modelReceipt = requiredModel
+      ? verifyModelReceipt(requiredModel, candidateModel, sseModels ?? [payload.model])
+      : null
+    const out = { mode: 'live', model: input.model, text, ...(modelReceipt ? { modelReceipt } : {}) }
     if (candidateModel !== input.model) {
       out.routedModel = candidateModel
     }
@@ -283,9 +295,10 @@ function hasReasoningInPayload(payload) {
  * Some gateways stream `chat.completion.chunk` deltas even when `stream: false`
  * is requested; deltas are concatenated verbatim to preserve JSON formatting.
  * @param {string} rawText
+ * @param {Set<unknown>} [reportedModels]
  * @returns {{ isSse: boolean, text: string, sawReasoning: boolean, errorPayload: Record<string, unknown> | null }}
  */
-export function extractAssistantTextFromSse(rawText) {
+export function extractAssistantTextFromSse(rawText, reportedModels) {
   let isSse = false
   let assembled = ''
   let sawReasoning = false
@@ -308,6 +321,10 @@ export function extractAssistantTextFromSse(rawText) {
     }
     if (!parsed || typeof parsed !== 'object') return
     const row = /** @type {Record<string, unknown>} */ (parsed)
+    if (reportedModels && Object.hasOwn(row, 'model')
+      && (Array.isArray(row.choices) || row.object === 'chat.completion.chunk' || row.object === 'chat.completion')) {
+      reportedModels.add(row.model)
+    }
     if (row.error) {
       errorPayload = row
     }
@@ -372,9 +389,10 @@ export function extractAssistantTextFromSse(rawText) {
  * Read a chat-completion HTTP response supporting both JSON payloads and
  * `text/event-stream` fallbacks while staying compatible with `{ json() }` mocks.
  * @param {any} response
- * @returns {Promise<{ payload: Record<string, unknown>, sseText: string, sawSseReasoning: boolean, sseErrorPayload: Record<string, unknown> | null }>}
+ * @param {boolean} collectModels
+ * @returns {Promise<{ payload: Record<string, unknown>, sseText: string, sawSseReasoning: boolean, sseErrorPayload: Record<string, unknown> | null, sseModels?: unknown[] }>}
  */
-async function readChatResponse(response) {
+async function readChatResponse(response, collectModels) {
   const empty = { payload: {}, sseText: '', sawSseReasoning: false, sseErrorPayload: null }
   const contentType = typeof response?.headers?.get === 'function'
     ? String(response.headers.get('content-type') || '').toLowerCase()
@@ -397,13 +415,15 @@ async function readChatResponse(response) {
         console.debug('omnimux:chat JSON parse failed, checking SSE fallback', cause instanceof Error ? cause.name : 'ParseError')
       }
     }
-    const sse = extractAssistantTextFromSse(rawText)
+    const models = collectModels ? new Set() : undefined
+    const sse = extractAssistantTextFromSse(rawText, models)
     if (sse.isSse) {
       return {
         payload: sse.errorPayload ?? {},
         sseText: sse.text,
         sawSseReasoning: sse.sawReasoning,
         sseErrorPayload: sse.errorPayload,
+        ...(models ? { sseModels: [...models] } : {}),
       }
     }
     if (looksSse && trimmed) {

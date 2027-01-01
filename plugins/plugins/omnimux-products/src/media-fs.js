@@ -68,7 +68,7 @@ async function inspectMediaDir(dir, { trustedRoot, create = false } = {}) {
   return { dirReal, dev: verified.dev, ino: verified.ino }
 }
 
-async function verifyExistingDirSafe(dir, opts = {}) {
+export async function verifyExistingDirSafe(dir, opts = {}) {
   const verified = await inspectMediaDir(dir, opts)
   if (opts.expectedIdentity && (verified.dev !== opts.expectedIdentity.dev || verified.ino !== opts.expectedIdentity.ino)) {
     throw new Error('media directory identity changed during write')

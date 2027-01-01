@@ -70,6 +70,8 @@ interface HeadlessSkillRunRequest<T = Record<string, unknown>> {
   reasoning?: 'inherit' | 'minimal'
   /** 可选模型覆盖、会话标识、工作目录、最大输出与超时控制 */
   model?: string
+  /** 显式型号校验。开启时每次调用均需上游确认，无法验证的通道报错。 */
+  requireModelReceipt?: boolean
   toolModel?: string
   sessionId?: unknown
   cwd?: string
@@ -85,6 +87,7 @@ interface HeadlessSkillRunResult<T = Record<string, unknown>> {
   jobId: string
   skillName: string
   model: string
+  modelReceipt?: { requestedModel: string, returnedModel: string }
   data: T
   repaired: boolean
   /**
@@ -107,6 +110,7 @@ interface HeadlessSkillRunResult<T = Record<string, unknown>> {
 
 ### 标准错误码
 
+- `omnimux-model-receipt-missing`、`omnimux-model-receipt-mismatch`：指定型号缺少上游回执，或派发和回执与请求不一致。请求参数和本地目录都不能作为实际型号回执。
 - `headless-skill-invalid-request`：缺少 `skillName`、`input` 或合法 `outputSchema`
 - `headless-skill-not-found`：`ctx.skills` 中不存在目标技能或技能正文为空
 - `headless-skill-empty-response`：模型返回空响应或非实时响应

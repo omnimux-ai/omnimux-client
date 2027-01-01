@@ -147,7 +147,7 @@ function loadRemovalStage() {
     './use-cloud-manifest.js': 'export const prefetchCloudManifest = () => {}; export const useCloudManifest = () => ({ manifest: null })',
     './ProductCategoryNav.jsx': 'export const ProductCategoryNav = () => null',
     './ProductTab.jsx': 'export const ProductTab = () => null',
-    'omnimux-products/ui': 'export const ProductFormPage = () => null',
+    'omnimux-products/ui': 'export const ProductFormPage = () => null; export const ProductTopicsPage = () => null',
     './CreateProductMenu.jsx': 'export const CreateProductMenu = () => null',
     './GenerationsView.jsx': 'export const GenerationsCategoryNav = () => null; export const GenerationsView = () => null',
   })
@@ -1240,7 +1240,7 @@ describe('UX overhaul regression: omnimux-assets', () => {
       './AssetBrowse.jsx': noopComp('AssetBrowse'),
       './AssetGrid.jsx': noopComp('AssetGrid'),
       './AddAssetDialog.jsx': "export const ASSET_TYPE_KEYS = ['character', 'scene', 'style', 'prop', 'knowledge', 'custom']; export function AddAssetDialog() { return null }",
-      'omnimux-products/ui': noopComp('ProductFormPage'),
+      'omnimux-products/ui': [noopComp('ProductFormPage'), noopComp('ProductTopicsPage')].join('; '),
       './use-cloud-save.js': 'export function useCloudSave() { return {} }',
       './use-cloud-manifest.js': 'export function prefetchCloudManifest() {} export function useCloudManifest() { return { manifest: null } }',
     }

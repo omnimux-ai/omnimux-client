@@ -160,11 +160,12 @@ function hasUndefined(val) {
 }
 
 describe('products tools', () => {
-  it('registers all seven tools including products_delete', () => {
+  it('registers product tools including topics and confirmed deletion', () => {
     const promptSections = []
     const tools = harness(promptSections)
     assert.deepEqual([...tools.keys()], [...PRODUCT_TOOL_NAMES])
     assert.equal(tools.has('products_delete'), true)
+    assert.equal(tools.has('products_topics'), true)
     assert.equal(promptSections.length, 1)
     assert.equal(promptSections[0].name, 'products:ops')
     assert.equal(promptSections[0].order, 70)

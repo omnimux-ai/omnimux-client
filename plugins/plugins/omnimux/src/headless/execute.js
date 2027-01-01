@@ -1,4 +1,5 @@
 import { OmnimuxError } from '../errors/omnimux-error.js'
+import { resolveRequiredModel, verifyModelReceipt } from '../text/model-receipt.js'
 import {
   assertValidOutputSchema,
   buildRepairPrompt,
@@ -130,7 +131,7 @@ function createTimedSignal(parentSignal, timeoutMs) {
  *
  * @param {{
  *   skills?: { get?: (name: string, options?: { cwd?: string, signal?: AbortSignal }) => Promise<{ name?: string, content?: string } | null> },
- *   textComplete?: { execute?: (req: Record<string, unknown>) => Promise<{ mode?: string, text?: string, model?: string }> },
+ *   textComplete?: { execute?: (req: Record<string, unknown>) => Promise<{ mode?: string, text?: string, model?: string, reasoningEffort?: string, modelReceipt?: { requestedModel: string, returnedModel: string } }> },
  *   manager: ReturnType<import('./queue.js').createHeadlessJobManager>,
  *   defaultTimeoutMs?: number,
  * }} deps
@@ -146,6 +147,7 @@ function createTimedSignal(parentSignal, timeoutMs) {
  *   inputFingerprint?: string,
  *   verifyFingerprint?: () => boolean | Promise<boolean>,
  *   model?: string,
+ *   requireModelReceipt?: boolean,
  *   toolModel?: string,
  *   sessionId?: unknown,
  *   cwd?: string,
@@ -164,6 +166,7 @@ export async function executeHeadlessSkill(deps, request) {
   const input = normalizeInput(request.input)
   assertValidOutputSchema(request.outputSchema)
   const modality = inferModality(request)
+  const requiredModel = resolveRequiredModel(request, 'headless-skill-invalid-request')
   const maxRepairAttempts = normalizeMaxRepair(request.maxRepairAttempts)
   const hasExplicitRequestTimeout = typeof request.timeoutMs === 'number' && Number.isFinite(request.timeoutMs) && request.timeoutMs > 0
   const hasConfiguredDefault = typeof deps.defaultTimeoutMs === 'number' && Number.isFinite(deps.defaultTimeoutMs) && deps.defaultTimeoutMs > 0
@@ -192,6 +195,7 @@ export async function executeHeadlessSkill(deps, request) {
       ownerPlugin: request.ownerPlugin,
       targetId: request.targetId,
       inputFingerprint: request.inputFingerprint,
+      ...(requiredModel ? { verifiedModel: request.model.trim() } : {}),
       signal: request.signal,
     },
     async ({ jobId, signal, update }) => {
@@ -258,7 +262,11 @@ export async function executeHeadlessSkill(deps, request) {
 
         currentStage = 'executing'
         update({ stage: currentStage })
-        const initial = await runCompletion(deps.textComplete, {
+        const complete = (options) => runCompletion(deps.textComplete, {
+          ...options,
+          ...(requiredModel ? { requireModelReceipt: true } : {}),
+        }, activeTimed, makeTimeoutError, recordModel, signal, requiredModel)
+        const initial = await complete({
           system: systemPrompt,
           prompt: structuredPrompt,
           references: transport.references,
@@ -270,9 +278,12 @@ export async function executeHeadlessSkill(deps, request) {
           ...(request.reasoning !== undefined ? { reasoning: request.reasoning } : {}),
           maxTokens,
           signal: activeTimed.signal,
-        }, activeTimed, makeTimeoutError, recordModel, signal)
+        })
 
-        const modelUsed = typeof initial?.model === 'string' ? initial.model : (request.model || '')
+        let modelReceipt = initial.modelReceipt
+        const modelUsed = requiredModel
+          ? modelReceipt.returnedModel
+          : (typeof initial.model === 'string' ? initial.model : (request.model || ''))
         recordModel(modelUsed)
         /** Effective level of the call whose text was accepted. */
         let reasoningEffort = typeof initial?.reasoningEffort === 'string' ? initial.reasoningEffort : null
@@ -299,7 +310,7 @@ export async function executeHeadlessSkill(deps, request) {
           // and it is purely mechanical: shape the already-written answer to the
           // schema. Asking for the cheapest level here keeps a thinking preamble
           // from eating the whole token budget without weakening any judgement.
-          const fixed = await runCompletion(deps.textComplete, {
+          const fixed = await complete({
             system: systemPrompt,
             prompt: repairPrompt,
             model: request.model,
@@ -308,7 +319,8 @@ export async function executeHeadlessSkill(deps, request) {
             reasoning: 'minimal',
             maxTokens,
             signal: activeTimed.signal,
-          }, activeTimed, makeTimeoutError, recordModel, signal)
+          })
+          modelReceipt = fixed.modelReceipt
           rawText = typeof fixed?.text === 'string' ? fixed.text : ''
           validation = parseAndValidate(rawText, request.outputSchema)
           repaired = validation.ok
@@ -344,6 +356,7 @@ export async function executeHeadlessSkill(deps, request) {
           jobId,
           skillName,
           model: modelUsed,
+          ...(requiredModel ? { modelReceipt } : {}),
           data: validation.data,
           repaired,
           ...(reasoningEffort !== null ? { reasoningEffort } : {}),
@@ -366,9 +379,9 @@ export async function executeHeadlessSkill(deps, request) {
   )
 }
 
-async function runCompletion(textComplete, req, timed, makeTimeoutError, recordModel, parentSignal) {
+async function runCompletion(textComplete, req, timed, makeTimeoutError, recordModel, parentSignal, requiredModel) {
   const response = await textComplete.execute(req)
-  recordModel?.(response?.model)
+  if (!requiredModel) recordModel?.(response?.model)
   if (parentSignal?.aborted) {
     throw parentSignal.reason instanceof OmnimuxError
       ? parentSignal.reason
@@ -380,7 +393,11 @@ async function runCompletion(textComplete, req, timed, makeTimeoutError, recordM
   if (!response || response.mode !== 'live' || typeof response.text !== 'string' || !response.text.trim()) {
     throw new OmnimuxError('headless-skill-empty-response', 'Model returned an empty or non-live response')
   }
-  return response
+  if (!requiredModel) return response
+  const receipt = response.modelReceipt
+  const modelReceipt = verifyModelReceipt(requiredModel, receipt?.requestedModel, [receipt?.returnedModel])
+  recordModel?.(modelReceipt.returnedModel)
+  return { ...response, modelReceipt }
 }
 
 function parseAndValidate(rawText, outputSchema) {

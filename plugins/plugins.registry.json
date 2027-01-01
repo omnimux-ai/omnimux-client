@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-31T16:25:59.062Z",
+  "updatedAt": "2027-01-01T05:26:21.028Z",
   "topology": {
     "tiers": [
       {
@@ -24,8 +24,8 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 250,
-      "totalSeams": 21
+      "totalTools": 251,
+      "totalSeams": 22
     }
   },
   "plugins": [
@@ -482,6 +482,10 @@
           {
             "name": "decisions",
             "interfaceDoc": "ctx.get('decisions').evaluate(params)"
+          },
+          {
+            "name": "deepseekSearch",
+            "interfaceDoc": "ctx.get('deepseekSearch').search({ query, maxResults?, signal? }) → { provider, sources, truncated }"
           },
           {
             "name": "pageFetch",
@@ -1963,6 +1967,13 @@
             "category": "ecommerce",
             "isWriteOperation": true,
             "requiresAuth": false
+          },
+          {
+            "name": "products_topics",
+            "summary": "查询关键词和选题历史，维护关键词，研究、生成选题并按明确选择记录或撤销采纳",
+            "category": "ecommerce",
+            "isWriteOperation": true,
+            "requiresAuth": false
           }
         ],
         "seamsProvided": [
@@ -1974,6 +1985,7 @@
         "seamsConsumed": [
           "assetLibrary",
           "assetTrash",
+          "deepseekSearch",
           "headlessSkill",
           "mediaResolver",
           "pageFetch",
@@ -1987,7 +1999,8 @@
       "skills": [
         "skills/products-brand-strategy/SKILL.md",
         "skills/products-digital-basics/SKILL.md",
-        "skills/products-physical-import/SKILL.md"
+        "skills/products-physical-import/SKILL.md",
+        "skills/products-topics/SKILL.md"
       ],
       "dependencies": {
         "requiredPlugins": [
@@ -2007,6 +2020,11 @@
           "owner": "omnimux-products"
         },
         "products-physical-import": {
+          "origin": "first-party",
+          "license": "SEE LICENSE IN LICENSE",
+          "owner": "omnimux-products"
+        },
+        "products-topics": {
           "origin": "first-party",
           "license": "SEE LICENSE IN LICENSE",
           "owner": "omnimux-products"

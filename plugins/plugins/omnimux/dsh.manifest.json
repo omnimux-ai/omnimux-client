@@ -453,6 +453,10 @@
         "interfaceDoc": "ctx.get('decisions').evaluate(params)"
       },
       {
+        "name": "deepseekSearch",
+        "interfaceDoc": "ctx.get('deepseekSearch').search({ query, maxResults?, signal? }) → { provider, sources, truncated }"
+      },
+      {
         "name": "pageFetch",
         "interfaceDoc": "ctx.get('pageFetch').fetch({ url }) → { mode, model, url, title, pageContent }"
       },

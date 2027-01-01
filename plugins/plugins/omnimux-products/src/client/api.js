@@ -38,6 +38,14 @@ export function getProductForEdit(id) {
   return productsRequest(`/omnimux/products/${encodeURIComponent(id)}?view=edit`)
 }
 
+export function getProductTopics(productId, signal) {
+  return productsRequest(`/omnimux/products/${encodeURIComponent(productId)}/topics`, { signal })
+}
+
+export function writeProductTopics(productId, body, signal) {
+  return productsRequest(`/omnimux/products/${encodeURIComponent(productId)}/topics`, { method: 'POST', body, signal })
+}
+
 /**
  * @param {Record<string, unknown>} body
  */

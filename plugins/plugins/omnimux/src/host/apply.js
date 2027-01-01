@@ -22,6 +22,7 @@ import { parseHubConfig } from '../config.js'
 import { mountDecisions } from '../decisions/mount.js'
 import { createHubEventBus } from '../events/hub-event-bus.js'
 import { createFfmpegResolver } from '../ffmpeg/resolver.js'
+import { isGateActive } from '../gate/guard.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { mountHeadlessSkill } from '../headless/mount.js'
 import { executeOmnimuxAudio } from '../media/audio.js'
@@ -41,6 +42,7 @@ import { mountOfficial } from '../official/mount.js'
 import { mountCatalogSearchTool } from '../catalog-search/register.js'
 import { mountPresetsTools } from '../presets/register.js'
 import { mountReader } from '../reader/mount.js'
+import { mountDeepSeekSearch } from '../search/deepseek.js'
 import { mountSessionModelInjector } from '../session/context-injector.js'
 import { mountCacheTelemetry } from '../session/cache-telemetry.js'
 import { mountCatalogTelemetry } from '../session/catalog-telemetry.js'
@@ -456,6 +458,7 @@ export function apply(ctx, config = {}) {
     rethrow,
     resolveApiKey: resolveOfficialApiKey,
   })
+  if (isGateActive(hub.gate)) mountDeepSeekSearch(ctx)
   mountReader(ctx, {
     hub,
     objectParams,

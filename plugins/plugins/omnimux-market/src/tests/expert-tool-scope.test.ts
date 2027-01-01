@@ -60,6 +60,8 @@ async function createRealToolsHarness() {
 test('resolveManagedToolDomain and computeDeniedTools classify all managed OmniMux domains, keep Hub core utilities unmanaged, and pass through third-party plugins & MCP tools', () => {
   assert.equal(resolveManagedToolDomain('tiktok_selection_create_task'), 'tiktok_selection')
   assert.equal(resolveManagedToolDomain('products_list'), 'products')
+  assert.equal(resolveManagedToolDomain('products_topics'), 'products')
+  assert.deepEqual(computeDeniedTools(['products_topics'], ['assets']), ['products_topics'])
   assert.equal(resolveManagedToolDomain('clip_export'), 'clip')
   assert.equal(resolveManagedToolDomain('workflow_run'), 'workflow')
   assert.equal(resolveManagedToolDomain('publish_submit'), 'publish_accounts')
@@ -129,6 +131,7 @@ test('real Cordis + dsh-tools: expert-tool-scope hides out-of-domain Host tools 
 
   const hostTools = [
     'products_list',
+    'products_topics',
     'assets_list',
     'workflow_run',
     'omnimux_image_submit',
@@ -176,6 +179,7 @@ test('real Cordis + dsh-tools: expert-tool-scope hides out-of-domain Host tools 
 
   // Allowed OmniMux domains remain visible
   assert.equal(visibleNames.has('products_list'), true)
+  assert.equal(visibleNames.has('products_topics'), true)
   assert.equal(visibleNames.has('assets_list'), true)
   assert.equal(visibleNames.has('workflow_run'), true)
   assert.equal(visibleNames.has('omnimux_image_submit'), true)

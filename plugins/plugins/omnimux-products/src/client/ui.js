@@ -10,6 +10,7 @@
  */
 
 export { ProductFormPage } from './ProductFormPage.jsx'
+export { ProductTopicsPage } from './ProductTopicsPage.jsx'
 export { ProductGrid } from './ProductGrid.jsx'
 export { CreateProductMenu, CREATE_KINDS, OPEN_DELAY_MS, CLOSE_DELAY_MS } from './CreateProductMenu.jsx'
 export { useProductFormState } from './useProductFormState.js'

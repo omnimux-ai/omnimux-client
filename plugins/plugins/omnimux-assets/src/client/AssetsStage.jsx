@@ -1,6 +1,6 @@
 import { cloudSaveKey, isCloudAssetSaved } from './cloud-save-flight.js'
 import { permitsCloudAction } from './cloud-feed-helpers.js'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import { Button, ConfirmModal, EmptyState, FilterBar, IconButton, InputField, ModalDialog, PageHeader, SearchField, Tabs } from 'dsh-ui-kit'
@@ -28,7 +28,7 @@ import { injectAssetsStyles } from './styles.js'
 import { useAssetsFeed } from './use-assets-feed.js'
 import { ProductCategoryNav } from './ProductCategoryNav.jsx'
 import { ProductTab } from './ProductTab.jsx'
-import { ProductFormPage } from 'omnimux-products/ui'
+import { ProductFormPage, ProductTopicsPage } from 'omnimux-products/ui'
 import { CreateProductMenu } from './CreateProductMenu.jsx'
 import { GenerationsCategoryNav, GenerationsView } from './GenerationsView.jsx'
 import { TrashView } from './TrashView.jsx'
@@ -68,17 +68,18 @@ export const ensureCloudPreconnect = (targetDoc) => {
 }
 
 function AssetsHeader(props) {
-  const { t } = props
+  const { t, inert } = props
 
   return (
     <PageHeader
       title={t('stage.title')}
+      inert={inert}
     />
   )
 }
 
 function AssetsActionRow(props) {
-  const { t, feed, sourceTab, onOpenCreateProduct, onOpenProductConversation, onOpenImageGeneration } = props
+  const { t, feed, sourceTab, inert, onOpenCreateProduct, onOpenProductConversation, onOpenImageGeneration } = props
   if (sourceTab === 'generations') {
     return (
       <div className="omnimux-assets-action-row">
@@ -100,7 +101,7 @@ function AssetsActionRow(props) {
   }
 
   return (
-    <div className="omnimux-assets-action-row">
+    <div className="omnimux-assets-action-row" inert={inert}>
       {sourceTab === 'product' ? (
         <>
           <CreateProductMenu t={t} onSelect={onOpenCreateProduct} label={t('product.create')} />
@@ -539,6 +540,7 @@ function AssetsBody(props) {
     productKindTab,
     productIntent,
     onProductViewChange,
+    productTopicsOpen,
     onOpenProductConversation,
     onEditDetail,
     onBatchReplicate,
@@ -609,7 +611,7 @@ function AssetsBody(props) {
 
   if (sourceTab === 'product') {
     return (
-      <div className="omnimux-assets-body">
+      <div className="omnimux-assets-body" inert={productTopicsOpen}>
         <div className="omnimux-assets-main">
           <ProductTab
             t={productT}
@@ -927,6 +929,20 @@ export function AssetsStage(props) {
 
   const stageRootRef = useRef(null)
   const railRef = useRef(null)
+  const productTopicsOpen = sourceTab === 'product' && productView?.name === 'topics'
+  const topicTrigger = productTopicsOpen ? productView.trigger : null
+
+  useLayoutEffect(() => {
+    if (!productTopicsOpen) return undefined
+    const stage = stageRootRef.current
+    if (!stage) return undefined
+    const scrollTop = stage.scrollTop
+    stage.scrollTop = 0
+    return () => {
+      stage.scrollTop = scrollTop
+      globalThis.queueMicrotask(() => topicTrigger?.focus({ preventScroll: true }))
+    }
+  }, [productTopicsOpen, topicTrigger])
 
   // 云端分类行吸附在一级工具栏之下：偏移跟随工具栏实测高度（骨架契约 §二·补）
   useEffect(() => {
@@ -1186,11 +1202,12 @@ export function AssetsStage(props) {
       aria-hidden={visible ? undefined : 'true'}
       className="omnimux-assets-stage omx-stage-scroll"
       data-visible={visible ? 'true' : 'false'}
-      style={{ display: visible ? 'flex' : 'none', position: 'relative', width: '100%', height: '100%', flexDirection: 'column', overflowY: 'auto', overflowX: 'hidden' }} /* exempt-ui02: Stage 根容器布局 */
+      style={{ display: visible ? 'flex' : 'none', position: 'relative', width: '100%', height: '100%', flexDirection: 'column', overflowY: productTopicsOpen ? 'hidden' : 'auto', overflowX: 'hidden' }} /* exempt-ui02: Stage 根容器布局 */
     >
-      <AssetsHeader t={t} />
+      <AssetsHeader t={t} inert={productTopicsOpen} />
       <AssetsActionRow
         t={t}
+        inert={productTopicsOpen}
         feed={feed}
         sourceTab={sourceTab}
         onOpenCreateProduct={handleOpenCreateProduct}
@@ -1198,7 +1215,7 @@ export function AssetsStage(props) {
         onOpenImageGeneration={handleOpenImageGeneration}
       />
       {/* 吸附栈：一级 Tab + 二级分类行，随整页滚动到顶后固定（骨架契约 §二·补，Issue 1977） */}
-      <div className="omx-stage-sticky" ref={railRef}>
+      <div className="omx-stage-sticky" ref={railRef} inert={productTopicsOpen}>
       <AssetsFilterBar t={t} feed={feed} sourceTab={sourceTab} onSourceTabChange={setSourceTab} />
       {sourceTab === 'local' ? (
         // The local tab draws its own category row synced with cloud categories,
@@ -1254,6 +1271,7 @@ export function AssetsStage(props) {
         productKindTab={productKindTab}
         productIntent={productIntent}
         onProductViewChange={setProductView}
+        productTopicsOpen={productTopicsOpen}
         onOpenProductConversation={handleOpenProductConversation}
         onEditDetail={() => {
           feed.setFormError('')
@@ -1351,6 +1369,14 @@ export function AssetsStage(props) {
         />
       ) : null}
       {/* 产品二级页：挂在 Stage 根上铺满整个区域，与旧产品页同一几何。 */}
+      {productTopicsOpen ? (
+        <ProductTopicsPage
+          key={productView.product.id}
+          t={productT}
+          product={productView.product}
+          onLeave={productView.onLeave}
+        />
+      ) : null}
       {sourceTab === 'product' && productView && productView.name === 'form' ? (
         <ProductFormPage
           t={productT}

@@ -24,6 +24,7 @@ import {
   resolveSessionModel,
 } from './pinned-lane.js'
 import { executeAgentTextLane } from './agent-lane.js'
+import { resolveRequiredModel } from './model-receipt.js'
 
 function safeReadScenarioSettings(settingsService) {
   try {
@@ -65,6 +66,7 @@ function isSelectableCatalogRow(row) {
  * @param {{
  *   prompt?: string,
  *   model?: string,
+ *   requireModelReceipt?: boolean,
  *   operation?: string,
  *   image?: string,
  *   video?: string,
@@ -96,6 +98,8 @@ function isSelectableCatalogRow(row) {
  * }} input
  */
 export async function executeOmnimuxText(input) {
+  const requiredModel = resolveRequiredModel(input)
+  input = { ...input, requiredModel }
   if (input.model === '@agent' || input.model === '@local') {
     const alias = input.model.slice(1)
     if (input.group && !['agent', 'local'].includes(input.group)) throw new OmnimuxError('omnimux-invalid-request', '本机助手与所选渠道相互冲突')
@@ -403,6 +407,7 @@ export async function executeOmnimuxText(input) {
       fetcher: input.fetcher,
       signal: input.signal,
       apiKey: byokKey,
+      requiredModel,
       credentialScope: 'byok',
       baseUrl: byokEndpoint,
       credentials: input.credentials,
