@@ -1,10 +1,15 @@
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { OmnimuxError } from './errors.js'
-import { downloadMediaFile } from './job.js'
+import {
+  artifactUnavailableError,
+  downloadMediaFile,
+  getJson,
+  isOfficialOmniMuxOrigin,
+} from './job.js'
 import { pollOpenAiMediaTask, withRoutingGroup } from './protocols/openai-media.js'
 import { resolveMediaAuth, resolveMediaRoute } from './route.js'
-import { pickMediaUrls, taskPathFor } from './vendors/omnimux.js'
+import { pickMediaUrls, pickTaskStatus, taskDetailUrl, taskPathFor } from './vendors/omnimux.js'
 import { assertGuardOutput } from '../catalog/contract/submit-guard/index.js'
 import { recordMediaCollectionFailure, updateMediaTaskRecord } from './task-store.js'
 import { appendMediaTaskLog } from './task-log.js'
@@ -138,8 +143,9 @@ export async function finishMediaTask(capability, route, input) {
     })
     apiKey = auth.apiKey
   }
+  const routingFetcher = withRoutingGroup(input.fetcher ?? fetch, route.group).fetcher
   const done = await pollOpenAiMediaTask({
-    fetcher: withRoutingGroup(input.fetcher ?? fetch, route.group).fetcher,
+    fetcher: routingFetcher,
     baseUrl: route.baseUrl,
     apiKey,
     taskId: input.taskId,
@@ -170,16 +176,75 @@ export async function finishMediaTask(capability, route, input) {
     { mode: 'live', outputs: urls.map((item) => ({ type: capability, url: item })) },
     { capability },
   )
+  const attemptedUrls = new Set(input.skipUrls instanceof Set ? input.skipUrls : [])
+  let primaryError = null
+  if (!attemptedUrls.has(url)) {
+    attemptedUrls.add(url)
+    try {
+      await downloadMediaFile({
+        dest: input.dest,
+        url,
+        capability,
+        apiKey,
+        providerId: route.providerId,
+        taskRef: input.taskRef,
+        fetcher: input.fetcher,
+        signal: input.signal,
+      })
+      return { mode: 'live', taskId: input.taskId, url, ...(urls.length > 1 ? { urls } : {}) }
+    } catch (err) {
+      if (err?.code !== 'omnimux-artifact-unavailable' || err?.status !== 410) throw err
+      primaryError = err
+    }
+  }
+  // Official image /content proxies can expire with 410 while GET /v1/tasks/:id
+  // still holds the provider's output URLs; perform one read-only lookup before
+  // declaring the artifact permanently unavailable.
+  let fallback = null
+  if (capability === 'image' && isOfficialOmniMuxOrigin(route.baseUrl)) {
+    const detailUrl = taskDetailUrl(done, { capability, baseUrl: route.baseUrl, taskId: input.taskId })
+    if (detailUrl && isOfficialOmniMuxOrigin(detailUrl)) {
+      try {
+        const detail = await getJson(routingFetcher, detailUrl, apiKey, input.signal, {
+          requestTimeoutMs: input.requestTimeoutMs,
+        })
+        const detailStatus = pickTaskStatus(detail)
+        const fallbackUrls = ['failed', 'error', 'failure'].includes(detailStatus) ? [] : pickMediaUrls(detail)
+        if (fallbackUrls[0] && !attemptedUrls.has(fallbackUrls[0])) {
+          fallback = { url: fallbackUrls[0], urls: fallbackUrls }
+        }
+      } catch (lookupError) {
+        if (input.signal?.aborted || lookupError?.code === 'omnimux-aborted') throw lookupError
+        void appendMediaTaskLog({
+          event: 'retrieve.detail-fallback-failed',
+          taskRef: input.taskRef,
+          capability,
+          httpStatus: typeof lookupError?.status === 'number' ? lookupError.status : undefined,
+          upstreamCode: typeof lookupError?.code === 'string' ? lookupError.code : undefined,
+          message: lookupError instanceof Error ? lookupError.message : String(lookupError),
+        })
+      }
+    }
+  }
+  if (!fallback) {
+    throw primaryError ?? artifactUnavailableError('Artifact content is no longer available')
+  }
+  assertGuardOutput(
+    { operation: { output: { type: capability } } },
+    { mode: 'live', outputs: fallback.urls.map((item) => ({ type: capability, url: item })) },
+    { capability },
+  )
   await downloadMediaFile({
     dest: input.dest,
-    url,
+    url: fallback.url,
     capability,
     apiKey,
     providerId: route.providerId,
+    taskRef: input.taskRef,
     fetcher: input.fetcher,
     signal: input.signal,
   })
-  return { mode: 'live', taskId: input.taskId, url, ...(urls.length > 1 ? { urls } : {}) }
+  return { mode: 'live', taskId: input.taskId, url: fallback.url, ...(fallback.urls.length > 1 ? { urls: fallback.urls } : {}) }
 }
 
 /**
@@ -270,42 +335,72 @@ export async function collectMediaTask({
   setActiveRoute?.(route)
   const auth = await resolveTaskAuth(route, effectiveInput, accountView)
   if (taskRecord?.accountViewKey) requireTaskAccountView(taskRecord.accountViewKey)
-  if (taskRecord?.artifact?.sourceUrl) {
+  let staleUrlError = null
+  const cachedSourceUrl = taskRecord?.artifact?.sourceUrl
+  if (cachedSourceUrl) {
     try {
-      await downloadMediaFile({ dest: effectiveInput.dest, url: taskRecord.artifact.sourceUrl, capability, apiKey: auth.apiKey, providerId: route.providerId, fetcher: effectiveInput.fetcher, signal: effectiveInput.signal })
+      await downloadMediaFile({
+        dest: effectiveInput.dest,
+        url: cachedSourceUrl,
+        capability,
+        apiKey: auth.apiKey,
+        providerId: route.providerId,
+        taskRef: taskRecord.taskRef,
+        fetcher: effectiveInput.fetcher,
+        signal: effectiveInput.signal,
+      })
+      updateMediaTaskRecord(taskRecord.taskRef, {
+        status: 'ready', collectionError: undefined, collectionErrorCode: undefined,
+        artifact: { ...taskRecord.artifact, cachePath: effectiveInput.dest },
+      })
+      return { mode: 'live', taskId: effectiveTaskId || null, taskRef: taskRecord.taskRef, url: cachedSourceUrl }
     } catch (error) {
       const enriched = enrichFailure(error, {
         operation: taskRecord.operation ?? (typeof effectiveInput.operation === 'string' ? effectiveInput.operation : undefined),
       })
-      recordMediaCollectionFailure(taskRecord.taskRef, enriched)
-      void appendMediaTaskLog({
-        event: 'retrieve.failed',
-        taskRef: taskRecord.taskRef,
-        capability,
-        message: enriched instanceof Error ? enriched.message : String(enriched),
-      })
-      throw enriched
+      if (effectiveTaskId && error?.code === 'omnimux-artifact-unavailable' && error?.status === 410) {
+        staleUrlError = enriched
+        void appendMediaTaskLog({
+          event: 'retrieve.source-url-expired',
+          taskRef: taskRecord.taskRef,
+          capability,
+          httpStatus: 410,
+          message: 'cached artifact sourceUrl returned 410; re-polling upstream task for replacement URL',
+        })
+      } else {
+        recordMediaCollectionFailure(taskRecord.taskRef, enriched)
+        void appendMediaTaskLog({
+          event: 'retrieve.failed',
+          taskRef: taskRecord.taskRef,
+          capability,
+          message: enriched instanceof Error ? enriched.message : String(enriched),
+        })
+        throw enriched
+      }
     }
-    updateMediaTaskRecord(taskRecord.taskRef, {
-      status: 'ready', collectionError: undefined, collectionErrorCode: undefined,
-      artifact: { ...taskRecord.artifact, cachePath: effectiveInput.dest },
-    })
-    return { mode: 'live', taskId: effectiveTaskId || null, taskRef: taskRecord.taskRef, url: taskRecord.artifact.sourceUrl }
   }
   let result
   try {
     result = await finishMediaTask(capability, route, {
       ...effectiveInput,
       taskId: effectiveTaskId,
+      taskRef: taskRecord?.taskRef,
       taskPath: taskRecord?.taskPath || effectiveInput.taskPath,
       submittedAt: taskRecord?.submittedAt ?? effectiveInput.submittedAt,
       deadlineMs: taskRecord?.deadlineMs ?? effectiveInput.deadlineMs,
       authKey: auth.apiKey,
+      ...(staleUrlError ? { skipUrls: new Set([cachedSourceUrl]) } : {}),
     })
   } catch (error) {
-    const enriched = enrichFailure(error, {
-      operation: taskRecord?.operation ?? (typeof effectiveInput.operation === 'string' ? effectiveInput.operation : undefined),
-    })
+    const useStaleError = Boolean(staleUrlError) && (
+      (error?.code === 'omnimux-invalid-request' && (error?.status === 404 || error?.status === 410))
+      || (error?.code === 'omnimux-artifact-unavailable' && error?.details === undefined)
+    )
+    const enriched = useStaleError
+      ? staleUrlError
+      : enrichFailure(error, {
+        operation: taskRecord?.operation ?? (typeof effectiveInput.operation === 'string' ? effectiveInput.operation : undefined),
+      })
     if (taskRecord) recordMediaCollectionFailure(taskRecord.taskRef, enriched)
     void appendMediaTaskLog({
       event: 'retrieve.failed',
@@ -319,7 +414,13 @@ export async function collectMediaTask({
     updateMediaTaskRecord(taskRecord.taskRef, {
       status: 'ready', error: undefined, errorCode: undefined,
       collectionError: undefined, collectionErrorCode: undefined,
-      artifact: { cachePath: effectiveInput.dest, mimeType: `${capability}/${effectiveInput.dest.split('.').pop() || 'octet-stream'}`, sizeBytes: 0 },
+      artifact: {
+        ...(taskRecord.artifact ?? {}),
+        ...(result.url ? { sourceUrl: result.url } : {}),
+        cachePath: effectiveInput.dest,
+        mimeType: `${capability}/${effectiveInput.dest.split('.').pop() || 'octet-stream'}`,
+        sizeBytes: 0,
+      },
     })
     result.taskRef = taskRecord.taskRef
   }

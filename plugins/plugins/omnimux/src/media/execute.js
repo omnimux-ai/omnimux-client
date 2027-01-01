@@ -29,6 +29,7 @@ import {
   acquireMediaTaskLock,
   recordMediaCollectionFailure,
   isAmbiguousMediaTask,
+  isTerminalMediaFailure,
 } from './task-store.js'
 import {
   EXTERNAL_MEDIA_PROVIDERS,
@@ -123,7 +124,7 @@ function persistSubmitFailure(pendingTaskRecord, submitError) {
       recordMediaCollectionFailure(pendingTaskRecord.taskRef, submitError)
       if (submitError && typeof submitError === 'object') {
         submitError.taskRef = pendingTaskRecord.taskRef
-        submitError.recoverable = submitError.code !== 'omnimux-failed'
+        submitError.recoverable = !isTerminalMediaFailure(submitError)
       }
     } else {
       const ambiguous = submitError?.ambiguous === true || isAmbiguousSubmitError(submitError, { submitted: false })
@@ -761,6 +762,7 @@ export async function executeOmnimuxMedia(capability, input) {
       capability,
       apiKey: auth.apiKey,
       providerId: route.providerId,
+      taskRef: pendingTaskRecord.taskRef,
       fetcher: input.fetcher,
       signal: input.signal,
       sleep: input.sleep,

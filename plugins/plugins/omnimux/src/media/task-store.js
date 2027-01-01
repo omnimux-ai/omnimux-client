@@ -5,9 +5,9 @@ import { hubHomeDir } from '../host/paths.js'
 import { atomicWriteFileSync } from '../auth/atomic-write.js'
 import { DEFAULT_TASK_DEADLINE_MS } from './task-deadline.js'
 
-/** 仅当确认服务端/模型终态失败（或确定未送达）才按 failed 收口。 */
+/** 仅当确认服务端/模型终态失败或产物已确认不可用（不可恢复）才按 failed 收口。 */
 export function isTerminalMediaFailure(error) {
-  return error?.code === 'omnimux-failed'
+  return error?.code === 'omnimux-failed' || error?.code === 'omnimux-artifact-unavailable'
 }
 
 /** 判别账本记录是否处于「扣费或受理状态不明」的歧义锁定状态。 */
