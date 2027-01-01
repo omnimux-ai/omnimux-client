@@ -1,6 +1,6 @@
 import { mkdir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Locator, Page } from 'playwright'
+import type { Locator, Page, Request } from 'playwright'
 import { expect, it } from 'vitest'
 import {
   createGoldenSandbox,
@@ -132,14 +132,44 @@ function catalogLabels(rows: unknown, mode: string): string[] {
   return labels
 }
 
-async function assertClipAndGeneration(page: Page): Promise<void> {
+const CLIP_PROJECT_NAME = 'Golden Clip Preview'
+const CLIP_PROJECT_ROUTE = /^\/omnimux-clip\/api\/projects\/[^/]+$/u
+
+async function assertClipAndGeneration(page: Page): Promise<string> {
   await openMoreItem(page, /^(?:视频剪辑|Video Editing)$/iu)
   const studio = page.locator('.omnimux-clip-studio-entry')
   await studio.waitFor({ state: 'visible', timeout: WAIT_MS })
   expect(await studio.getAttribute('data-clip-mode')).toBe('standalone')
   const clipName = studio.locator('#omnimux-clip-project-name')
-  await clipName.fill('Golden Clip Preview', { timeout: WAIT_MS })
-  expect(await clipName.inputValue()).toBe('Golden Clip Preview')
+  await clipName.fill(CLIP_PROJECT_NAME, { timeout: WAIT_MS })
+  expect(await clipName.inputValue()).toBe(CLIP_PROJECT_NAME)
+  const readsBeforeSave = new Set<string>()
+  const trackProjectRead = (request: Request) => {
+    const { pathname } = new URL(request.url())
+    if (request.method() === 'GET' && CLIP_PROJECT_ROUTE.test(pathname)) readsBeforeSave.add(pathname)
+  }
+  page.on('request', trackProjectRead)
+  let projectId: string
+  try {
+    const [saved] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'PUT'
+        && CLIP_PROJECT_ROUTE.test(new URL(response.url()).pathname), { timeout: 30_000 }),
+      studio.getByRole('button', { name: /^(?:创建并进入编辑器|Create and open editor)$/u }).click({ timeout: WAIT_MS }),
+    ])
+    const { pathname } = new URL(saved.url())
+    expect(saved.status()).toBe(200)
+    expect(saved.request().postDataJSON()).toMatchObject({ expectedRevision: 0 })
+    expect(readsBeforeSave.has(pathname), 'Host reads before the first Clip save').toBe(false)
+    const stored = await hostJson<{ project: { id: string; name: string }; revision: number }>(page, pathname)
+    const id = pathname.split('/').at(-1)
+    expect(id).toBeTruthy()
+    expect(stored.project).toMatchObject({ id, name: CLIP_PROJECT_NAME })
+    expect(stored.revision).toBeGreaterThan(0)
+    projectId = stored.project.id
+    await studio.locator('.workspace-timeline-toolbar').waitFor({ state: 'visible', timeout: 30_000 })
+  } finally {
+    page.off('request', trackProjectRead)
+  }
   expect(await studio.locator('.omnimux-clip-error-boundary').count()).toBe(0)
   await returnHome(page, 'omnimux-clip:studio')
 
@@ -165,6 +195,24 @@ async function assertClipAndGeneration(page: Page): Promise<void> {
   expect(await videoMode.getAttribute('aria-selected')).toBe('true')
   await expect.poll(() => model.getAttribute('title'), { timeout: WAIT_MS }).toBeOneOf(videoLabels)
   await returnHome(page, 'omnimux:media-viewer')
+  return projectId
+}
+
+async function reopenClipProject(page: Page, projectId: string, output?: string) {
+  await openMoreItem(page, /^(?:视频剪辑|Video Editing)$/iu)
+  const studio = page.locator('.omnimux-clip-studio-entry')
+  const timeline = studio.locator('.workspace-timeline-toolbar')
+  const existing = studio.locator('.omnimux-clip-existing-projects')
+  await existing.or(timeline).first().waitFor({ state: 'visible', timeout: WAIT_MS })
+  if (await existing.isVisible()) {
+    await existing.getByRole('button', { name: /^(?:全部|All)$/u }).click({ timeout: WAIT_MS })
+    await existing.getByRole('button').filter({
+      has: page.getByText(CLIP_PROJECT_NAME, { exact: true }),
+    }).click({ timeout: WAIT_MS })
+  }
+  await timeline.waitFor({ state: 'visible', timeout: 30_000 })
+  expect(await studio.getAttribute('data-clip-project-id')).toBe(projectId)
+  if (output) await page.screenshot({ path: join(output, 'clip-reopened.png'), animations: 'disabled' })
 }
 
 async function assertLocalHostEntries(page: Page): Promise<void> {
@@ -347,7 +395,7 @@ it('opens core preview stages from the signed-in desktop and reads their local H
     await assertProjects(session.page)
     await assertAssetsAndProducts(session.page)
     await assertInspiration(session.page, gateway)
-    await assertClipAndGeneration(session.page)
+    const clipProjectId = await assertClipAndGeneration(session.page)
     await assertLocalHostEntries(session.page)
     const project = await createProductProject(session.page, PROJECT_NAME)
     const workspaceId = await executeCanvasNode(session.page)
@@ -362,6 +410,9 @@ it('opens core preview stages from the signed-in desktop and reads their local H
     await rail(session.page, 'home').waitFor({ state: 'visible', timeout: 30_000 })
     await assertLocalRecordsAfterRestart(session.page, records)
     await reopenCanvasNode(session.page, PROJECT_NAME, workspaceId)
+    await returnHome(session.page, 'omnimux-workflow:canvas')
+    await reopenClipProject(session.page, clipProjectId, output)
+    session.oracle.assertClean('after reopening the saved Clip project')
     expect(gateway.getUnexpectedRequests().map(({ method, pathname }) => ({ method, pathname }))).toEqual([])
     await session.close({ allowedDiagnosticPatterns: [DEFERRED_RESIZE_DIAGNOSTIC] })
   } catch (error) {

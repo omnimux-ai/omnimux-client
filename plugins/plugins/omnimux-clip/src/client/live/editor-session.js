@@ -206,7 +206,7 @@ export function createEditorSession({ storage, native, workbench, document, onEr
     if (!saveTimer && owns(owner) && needsSave(owner) && !owner.conflict && !owner.retryOnViewport) scheduleSave(owner)
   }
 
-  async function flush(owner, receipt, canWrite = () => true) {
+  async function flush(owner, receipt, canWrite = () => true, initialDraft = null) {
     if (!owner.record) return { persisted: true, synchronized: true }
     const snapshot = owner.record
     await storage.writeLocal(snapshot, receipt)
@@ -295,6 +295,11 @@ export function createEditorSession({ storage, native, workbench, document, onEr
           await storage.writeLocal(outgoing, receipt)
         }
       }
+    }
+    if (initialDraft) {
+      // A canceled handoff keeps an unsent first save eligible when the same Studio resumes.
+      if (!canWrite()) return { persisted: true, synchronized: false }
+      if (pendingNative === initialDraft) pendingNative = null
     }
     let result
     try {
@@ -390,7 +395,10 @@ export function createEditorSession({ storage, native, workbench, document, onEr
     if (!stillDesired()) return
     const token = new AbortController()
     const owner = { site, token, record: null, fingerprint: '', status: undefined, conflict: null, revisionEpoch: 0 }
-    const opening = pendingNative?.project.id === site.projectId ? pendingNative : null
+    const pending = pendingNative?.record.project.id === site.projectId && pendingNative?.studioKey === site.studioKey
+      ? pendingNative
+      : null
+    const opening = pending?.record
     let pendingDraft = Boolean(site.projectId)
     try {
       if (!site.projectId) {
@@ -404,9 +412,12 @@ export function createEditorSession({ storage, native, workbench, document, onEr
       const local = await storage.readLocal(site.projectId)
       pendingDraft = Boolean(opening || local && local.revision > local.localBaseRevision)
       if (!stillDesired()) return
+      // A new local ID starts with a revision-zero write. The Host still checks for concurrent saves.
+      const firstSave = pending?.firstSave && local?.revision === opening.revision
+        && local.localBaseRevision === 0 && !local.binding
       let host
       try {
-        host = await storage.readHost(site.projectId)
+        if (!firstSave) host = await storage.readHost(site.projectId)
         if (site.binding && stillDesired() && ((!host && !local) || (host && !host.binding))) host = await storage.materialize(site)
       } catch (error) {
         if (!awaitingConnection(error.code) || (!local && !opening)) throw error
@@ -449,8 +460,8 @@ export function createEditorSession({ storage, native, workbench, document, onEr
       owner.revisionEpoch = isClipRevision(local?.revisionEpoch) ? local.revisionEpoch : 0
       owner.record = { ...owner.record, project: loaded.project, media: loaded.media, revisionEpoch: owner.revisionEpoch }
       owner.ingesting = site.hasReturnedMedia || site.hasUpstream && !loaded.project.omnimuxCanvasInitialized
-      pendingNative = pendingNative === opening ? null : pendingNative
-      await flush(owner, undefined, stillDesired)
+      if (!firstSave && pendingNative === pending) pendingNative = null
+      await flush(owner, undefined, stillDesired, firstSave ? pending : null)
       if (!stillDesired()) return
       current = owner
       rememberCanvas(site)
@@ -534,7 +545,7 @@ export function createEditorSession({ storage, native, workbench, document, onEr
     void enqueue(() => advance())
   }
 
-  function projectChanged() {
+  function projectChanged(newlyCreated) {
     const owner = current
     if (owner?.adoptingMedia || !owns(owner, { requireProject: false })) return
     const id = native.projectId()
@@ -549,9 +560,12 @@ export function createEditorSession({ storage, native, workbench, document, onEr
         updatedAt: new Date().toISOString(),
         ...(ownerSessionId ? { ownerSessionId } : {}),
       }
-      pendingNative = created
+      const pending = { record: created, studioKey: owner.site.studioKey, firstSave: false }
+      pendingNative = pending
       void enqueue(async () => {
-        if (!await storage.readLocal(id)) await storage.writeLocal(created)
+        if (await storage.readLocal(id)) return
+        await storage.writeLocal(created)
+        pending.firstSave = newlyCreated === true
       })
       const saved = studioProjects.get(owner.site.studioKey)
       studioProjects.set(owner.site.studioKey, { ...saved, projectId: id })
