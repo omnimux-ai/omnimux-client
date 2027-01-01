@@ -40,6 +40,8 @@ function fixture({
   trialAnswer,
   trialGenerate = false,
   otherBatch = false,
+  interveningEvents = 0,
+  failedRetry = false,
   additionalMessage,
   inherited = false,
   origin,
@@ -74,10 +76,18 @@ function fixture({
       },
     })
   }
+  if (failedRetry) {
+    generate(1, 'rejected-call')
+    push('tool/result', { turn: 1, message: {
+      role: 'tool', source: { kind: 'tool' }, toolCallId: 'rejected-call', isError: true,
+      content: textContent('conflict'),
+    } })
+  }
   assistant(1, answer, interrupted)
   end(1, finish)
 
   let nextTurn = 2
+  for (let index = 0; index < interveningEvents; index++) push('session/metadata', {})
   if (otherBatch) {
     start(nextTurn)
     generate(nextTurn, 'other-call')
@@ -220,4 +230,18 @@ test('reused numbers require clarification but an exact earlier title resolves t
   await rejectsConfirmation(fixture({ otherBatch: true }).confirm())
   const named = fixture({ otherBatch: true, text: '就用《手一遮镜头，女主角就换装》' })
   assert.equal((await named.confirm()).topicId, 'topic_2')
+})
+
+test('older choices stay available without assigning a reused number to the latest batch after many events', async () => {
+  const long = { otherBatch: true, interveningEvents: 2200 }
+  await rejectsConfirmation(fixture(long).confirm())
+  const named = fixture({ ...long, text: 'Adopt 《手一遮镜头，女主角就换装》' })
+  assert.equal((await named.confirm()).topicId, 'topic_2')
+  assert.ok(named.read.length > 4)
+  assert.ok(named.read.slice(1).every(([start, end]) => end - start <= 512))
+})
+
+test('a later failed tool call in the same turn cannot erase the successfully presented options', async () => {
+  const shown = fixture({ failedRetry: true, text: '就用《手一遮镜头，女主角就换装》' })
+  assert.equal((await shown.confirm()).topicId, 'topic_2')
 })

@@ -3,12 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import { build } from 'esbuild'
 import { JSDOM } from 'jsdom'
-import { createProductsDispatcher } from '../../../omnimux-products/src/http-routes.js'
-import { createLibraryStore } from '../../../omnimux-products/src/library.js'
-import { resolveProductsPaths } from '../../../omnimux-products/src/paths.js'
+import { apply as applyProducts } from 'omnimux-products'
 import { zh as productLabels } from 'omnimux-products/locales'
 import { zh as assetLabels } from './locales.js'
 
@@ -45,6 +44,65 @@ async function until(read, description) {
   assert.fail(description)
 }
 
+function mountProducts(profile) {
+  const tools = new Map()
+  let routes
+  const origin = 'http://localhost'
+  const connection = { requestRejection: req => req.headers.origin === origin ? undefined : 401 }
+  const headlessSkill = {
+    async run(request) {
+      const model = 'gpt-6.3-astra'
+      assert.equal(request.model, model)
+      assert.equal(request.requireModelReceipt, true)
+      return {
+        mode: 'live', modelReceipt: { requestedModel: model, returnedModel: model },
+        data: { topics: [{
+          title: topicTitle, idea: '使用同一角色', audience: '创作者', hook: '展示复用', demo: '对比前后画面',
+          keywords: [{ term, sourceIndex: 0 }],
+        }] },
+      }
+    },
+  }
+  const oldHome = process.env.DSH_HOME
+  process.env.DSH_HOME = profile
+  try {
+    applyProducts({
+      tools: { register: tool => tools.set(tool.name, tool) },
+      webServer: { register: route => { routes = route; return () => {} } },
+      get: name => ({ connection, headlessSkill })[name],
+    })
+  } finally {
+    if (oldHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = oldHome
+  }
+  assert.equal(routes?.auth, 'required')
+  const call = (name, args) => tools.get(name).execute(args)
+  async function request(url, opts = {}) {
+    opts.signal?.throwIfAborted()
+    const req = Readable.from(opts.body === undefined ? [] : [Buffer.from(opts.body)])
+    Object.assign(req, { url, method: opts.method ?? 'GET', headers: { origin, host: 'localhost', 'sec-fetch-site': 'same-origin' } })
+    let response
+    const res = {
+      writableEnded: false,
+      writeHead(status, headers) { this.status = status; this.headers = headers },
+      end(body) {
+        this.writableEnded = true
+        response = new Response(body, { status: this.status, headers: this.headers })
+      },
+    }
+    const abort = () => req.emit('aborted')
+    opts.signal?.addEventListener('abort', abort, { once: true })
+    try {
+      await routes.handler(req, res)
+    } finally {
+      opts.signal?.removeEventListener('abort', abort)
+    }
+    assert.ok(response, 'registered product route returns a response')
+    return response
+  }
+  return { call, request }
+}
+
 test('产品卡返回保留入口和滚动，采纳与撤销由同一产品记录确认', async () => {
   const profile = await mkdtemp(join(tmpdir(), 'product-topics-views-'))
   const dom = new JSDOM('<!doctype html><html><body><main></main></body></html>', { url: 'http://localhost/', pretendToBeVisual: true })
@@ -60,14 +118,17 @@ test('产品卡返回保留入口和滚动，采纳与撤销由同一产品记�
   const container = dom.window.document.querySelector('main')
   let root
   try {
-    const paths = resolveProductsPaths({ homeDir: profile })
-    const library = createLibraryStore({ paths })
-    const product = library.add({ kind: 'digital', name: '测试产品', description: '拍摄动作' })
-    const [topic] = await library.topics.saveBatch(product.id, { batchId: 'first', topics: [{
-      title: topicTitle, idea: '使用同一角色', audience: '创作者', hook: '展示复用', demo: '对比前后画面',
-      keywords: [{ term, source: 'product' }],
-    }] })
-    const dispatcher = createProductsDispatcher({ library, paths })
+    const products = mountProducts(profile)
+    const { product } = await products.call('products_create', { kind: 'digital', name: '测试产品', description: '拍摄动作' })
+    const generated = await products.request(`/omnimux/products/${product.id}/topics`, {
+      method: 'POST', body: JSON.stringify({
+        action: 'generate', brief: '生成一条选题', count: 1, offline: true, requestId: 'seed-topic',
+      }),
+    })
+    assert.equal(generated.status, 200)
+    const { ok, topics: [topic] } = await generated.json()
+    assert.equal(ok, true)
+    const readTopic = () => products.call('products_topics', { id: product.id, action: 'get', topicId: topic.id })
     const requests = []
     globalThis.fetch = async (url, opts = {}) => {
       const path = String(url)
@@ -75,8 +136,7 @@ test('产品卡返回保留入口和滚动，采纳与撤销由同一产品记�
       if (path.startsWith('/omnimux/products')) {
         const body = opts.body === undefined ? undefined : JSON.parse(opts.body)
         requests.push({ path, method, body })
-        const response = await dispatcher.dispatch({ method, url: path, body, signal: opts.signal })
-        return Response.json(response.body, { status: response.status })
+        return products.request(path, opts)
       }
       if (path.startsWith('/omnimux/assets/state')) return Response.json({ assets: [], categories: [], lrev: 0, arev: 0 })
       return Response.json({ error: 'fixture-path-not-found' }, { status: 404 })
@@ -103,15 +163,15 @@ test('产品卡返回保留入口和滚动，采纳与撤销由同一产品记�
 
     find(`button[aria-label="查看关键词 ${term} 的关联选题"]`).click()
     const adopt = await until(() => find(`button[aria-label="采纳选题 ${topicTitle}"]`), 'linked topic is actionable')
-    assert.equal((await library.topics.snapshot(product.id)).topics[0].adopted, false)
+    assert.equal((await readTopic()).topic.adopted, false)
     adopt.click()
     const revoke = await until(() => find(`button[aria-label="撤销采纳选题 ${topicTitle}"]`), 'adoption refreshes the real product record')
-    const adopted = await library.topics.snapshot(product.id)
-    assert.equal(adopted.topics[0].adopted, true)
+    const adopted = await readTopic()
+    assert.equal(adopted.topic.adopted, true)
     assert.equal(adopted.keywords[0].adoptions, 1)
     revoke.click()
     await until(() => find(`button[aria-label="采纳选题 ${topicTitle}"]`), 'undo refreshes the real product record')
-    const undone = await library.topics.snapshot(product.id)
+    const undone = await readTopic()
     assert.equal(undone.keywords[0].adoptions, 0)
     assert.deepEqual(requests.filter(row => row.method === 'POST').map(({ body }) => ({
       action: body.action, topicId: body.topicId, adopted: body.adopted, expectedRevision: body.expectedRevision,

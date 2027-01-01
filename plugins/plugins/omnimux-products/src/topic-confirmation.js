@@ -1,7 +1,7 @@
 import { ProductsError } from './errors.js'
 
 const TOPICS_TOOL = 'products_topics'
-const LOOKBACK_EVENTS = 2048
+const EVENT_PAGE_SIZE = 512
 const EXTERNAL_REQUEST = /^(?:api|im|via|kickoff):/i
 const CHINESE_NUMBERS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
 
@@ -47,6 +47,8 @@ function parseDecision(message) {
     const position = number === '两' ? 2 : CHINESE_NUMBERS.indexOf(number) + 1 || Number(number)
     return { adopted, position }
   }
+  const named = /^(use|pick|choose|adopt|go with|undo adoption of|withdraw adoption of)\s+《([^《》\r\n]+)》$/iu.exec(text)
+  if (named) return { adopted: !/^(?:undo|withdraw)/i.test(named[1]), title: normalizedText(named[2]) }
   const english = /^(?:(use|pick|choose|adopt|go with)|(undo adoption of|withdraw adoption of))\s+(?:topic|option)\s+([1-9]\d?)$/i.exec(text)
   if (english) return { adopted: english[1] !== undefined, position: Number(english[3]) }
   return null
@@ -98,36 +100,51 @@ function presentedBatch(sameTurn) {
   const calls = sameTurn.filter(isGenerateCall)
   const end = sameTurn.find(event => event.type === 'turn/end')
   if (end?.data?.reason?.kind !== 'completed' || !calls.length) return null
-  const result = sameTurn.findLast(event => event.type === 'tool/result' && calls.some(call =>
-    event.seq > call.seq && event.data?.message?.toolCallId === call.data.callId))
-  const message = result?.data?.message
-  const batch = message?.role === 'tool' && message.source?.kind === 'tool' && !message.isError
-    ? jsonObject(plainText(message.content))
-    : null
-  if (batch?.ok !== true || typeof batch.batchId !== 'string' || !Array.isArray(batch.topics)
-    || !batch.topics.length || batch.topics.some(topic => typeof topic?.title !== 'string')) return null
   const answer = sameTurn.findLast(event => event.type === 'assistant/message'
-    && event.seq > result.seq && event.seq < end.seq && !event.data.interrupted)
-  return presentedInOrder(answer?.data?.message, batch.topics) ? { batch, end } : null
+    && event.seq < end.seq && !event.data.interrupted)
+  if (!answer) return null
+  const callSeqs = new Map(calls.map(call => [call.data.callId, call.seq]))
+  for (const event of sameTurn) {
+    if (event.type !== 'tool/result' || event.seq >= answer.seq) continue
+    const message = event.data?.message
+    const start = callSeqs.get(message?.toolCallId)
+    if (start === undefined || event.seq <= start || message.role !== 'tool'
+      || message.source?.kind !== 'tool' || message.isError) continue
+    const batch = jsonObject(plainText(message.content))
+    if (batch?.ok === true && typeof batch.batchId === 'string' && Array.isArray(batch.topics)
+      && batch.topics.length && batch.topics.every(topic => typeof topic?.title === 'string')
+      && presentedInOrder(answer.data.message, batch.topics)) return batch
+  }
+  return null
 }
 
-function resolvePresentedBatch(events, productId, topics, decision) {
-  const groups = new Map()
-  for (const event of events) {
-    if (event.data?.turn == null) continue
-    if (!groups.has(event.data.turn)) groups.set(event.data.turn, [])
-    groups.get(event.data.turn).push(event)
+// Only retain the pending turn and one match. A fixed lookback could make an
+// older use of the same number silently disappear in a long conversation.
+async function resolvePresentedBatch(session, turnStart, productId, topics, decision, signal) {
+  let turn = []
+  let batch
+  for (let start = session.inheritedEventCount; start < turnStart; start += EVENT_PAGE_SIZE) {
+    signal?.throwIfAborted()
+    const page = await session.readEvents(start, Math.min(start + EVENT_PAGE_SIZE, turnStart))
+    for (const event of page) {
+      if (event.type === 'turn/start') turn = []
+      if (decision.position && batch && (isGenerateCall(event)
+        || (event.type === 'assistant/message' && displayedNumberedTitles(event.data?.message).length > 1))) {
+        throw confirmationRequired()
+      }
+      if (isGenerateCall(event)) turn.push(event)
+      else if (turn.length && event.data?.turn === turn[0].data.turn
+        && ['tool/result', 'assistant/message', 'turn/end'].includes(event.type)) turn.push(event)
+      if (event.type !== 'turn/end' || !turn.length) continue
+      const shown = presentedBatch(turn)
+      turn = []
+      if (!shown?.topics.some(topic => decision.position
+        ? topic.position === decision.position : normalizedText(topic.title) === decision.title)) continue
+      if (batch) throw confirmationRequired()
+      batch = shown
+    }
   }
-
-  const matches = [...groups.values()].map(presentedBatch).filter(entry => entry && entry.batch.topics.some(topic =>
-    decision.position ? topic.position === decision.position : normalizedText(topic.title) === decision.title))
-  if (matches.length !== 1) throw confirmationRequired()
-  const { batch, end } = matches[0]
-  if (batch.productId !== productId) throw confirmationRequired()
-  if (decision.position && events.some(event => event.seq > end.seq && (isGenerateCall(event)
-    || (event.type === 'assistant/message' && displayedNumberedTitles(event.data?.message).length > 1)))) {
-    throw confirmationRequired()
-  }
+  if (!batch || batch.productId !== productId) throw confirmationRequired()
 
   const savedTopics = topics.filter(topic => topic.batchId === batch.batchId)
     .sort((a, b) => a.position - b.position)
@@ -157,8 +174,7 @@ export async function confirmTopicAdoption({ ctx, exec, productId, topics, topic
   if (!Number.isSafeInteger(turnStart) || !Number.isSafeInteger(session.seq)) throw confirmationRequired()
   const inheritedEventCount = session.inheritedEventCount
   if (!Number.isSafeInteger(inheritedEventCount) || turnStart < inheritedEventCount) throw confirmationRequired()
-  const eventStart = Math.max(inheritedEventCount, turnStart - LOOKBACK_EVENTS)
-  const events = await session.readEvents(eventStart, session.seq)
+  const events = await session.readEvents(turnStart, session.seq)
   exec.signal?.throwIfAborted()
   if (agents.turnBoundaryOf(session).openTurnStartSeq !== turnStart) throw confirmationRequired()
   const invocation = events.find(event => event.seq >= turnStart && event.type === 'tool/call'
@@ -173,7 +189,9 @@ export async function confirmTopicAdoption({ ctx, exec, productId, topics, topic
   const decision = parseDecision(prompt.data)
   if (!decision || adopted !== decision.adopted) throw confirmationRequired()
 
-  const batch = resolvePresentedBatch(events.filter(event => event.seq < turnStart), productId, topics, decision)
+  const batch = await resolvePresentedBatch(session, turnStart, productId, topics, decision, exec.signal)
+  exec.signal?.throwIfAborted()
+  if (agents.turnBoundaryOf(session).openTurnStartSeq !== turnStart) throw confirmationRequired()
   const chosen = batch.filter(topic => decision.position !== undefined
     ? topic.position === decision.position
     : normalizedText(topic.title) === decision.title)
