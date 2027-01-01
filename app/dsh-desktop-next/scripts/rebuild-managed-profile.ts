@@ -10,6 +10,8 @@ import { resolveDesktopDataDirectory } from '../src/desktop-data-directory.ts'
 import { installDesktopPnpmRuntime } from '../src/desktop-runtime-environment.ts'
 import {
   acceptDevUpgrade,
+  DEV_ACTIVE_PROFILE_FILE,
+  DEV_LAST_HOME_FILE,
   inspectDevUpgrade,
   recoverDevFromArchive,
   upgradeDevWithRecovery,
@@ -44,13 +46,13 @@ type ProfileTarget = keyof typeof PROFILE_TARGETS
 
 type Arguments =
   | { readonly command: 'rebuild'; readonly target: ProfileTarget; readonly app: string }
-  | { readonly command: 'upgrade-dev'; readonly app: string; readonly recoveryDir: string; readonly dryRun: boolean }
+  | { readonly command: 'upgrade-dev'; readonly app: string; readonly recoveryDir: string; readonly dryRun: boolean; readonly fullBackup?: true }
   | { readonly command: 'recover-dev' | 'accept-dev'; readonly recoveryDir: string }
 
 function usage(): never {
   throw new Error([
     'usage: yarn omnimux:profile rebuild --target dev|prod --app <frozen-candidate.app>',
-    '       yarn omnimux:profile upgrade-dev --app <frozen-dev.app> --recovery-dir <nas-batch-dir> [--dry-run]',
+    '       yarn omnimux:profile upgrade-dev --app <frozen-dev.app> --recovery-dir <nas-batch-dir> [--dry-run] [--full-backup]',
     '       yarn omnimux:profile recover-dev|accept-dev --recovery-dir <nas-batch-dir>',
   ].join('\n'))
 }
@@ -60,10 +62,15 @@ export function parseProfileArguments(argv: readonly string[]): Arguments {
   if (command !== 'rebuild' && command !== 'upgrade-dev' && command !== 'recover-dev' && command !== 'accept-dev') usage()
   const flags = new Map<string, string>()
   let dryRun = false
+  let fullBackup = false
   for (let index = 1; index < argv.length; index += 1) {
     const flag = argv[index]!
     if (flag === '--dry-run' && command === 'upgrade-dev' && !dryRun) {
       dryRun = true
+      continue
+    }
+    if (flag === '--full-backup' && command === 'upgrade-dev' && !fullBackup) {
+      fullBackup = true
       continue
     }
     const value = argv[index + 1]
@@ -83,7 +90,9 @@ export function parseProfileArguments(argv: readonly string[]): Arguments {
   if (command === 'recover-dev' || command === 'accept-dev') return { command, recoveryDir: recoveryDir! }
   const app = flags.get('--app')
   if (app === undefined || !isAbsolute(app) || !app.endsWith('.app')) usage()
-  if (command === 'upgrade-dev') return { command, app, recoveryDir: recoveryDir!, dryRun }
+  if (command === 'upgrade-dev') {
+    return { command, app, recoveryDir: recoveryDir!, dryRun, ...(fullBackup ? { fullBackup: true } : {}) }
+  }
   const target = flags.get('--target')
   if (target !== 'dev' && target !== 'prod') usage()
   return { command, target, app }
@@ -265,7 +274,7 @@ export interface DevProfileUpgradeHooks {
 }
 
 export async function runDevProfileUpgrade(
-  args: Pick<Extract<Arguments, { command: 'upgrade-dev' }>, 'app' | 'recoveryDir' | 'dryRun'>,
+  args: Pick<Extract<Arguments, { command: 'upgrade-dev' }>, 'app' | 'recoveryDir' | 'dryRun' | 'fullBackup'>,
   paths: DevUpgradePaths = sharedDevPaths(),
   hooks: DevProfileUpgradeHooks = {},
 ): Promise<unknown> {
@@ -274,12 +283,14 @@ export async function runDevProfileUpgrade(
   const profileDir = join(paths.homeDir, 'profiles', 'omnimux')
   const recovery = { paths, recoveryDir: args.recoveryDir }
   const preflight = (hooks.inspect ?? inspectDevUpgrade)(recovery)
+  const fullBackup = args.fullBackup === true
+  const backupScope = fullBackup ? 'full' : 'managed'
 
   const nextLayout = nextCandidateLayout(app)
   if (nextLayout !== null) {
     const build = readNextDevBuild(app, hooks.verifySignature ? { verifySignature: hooks.verifySignature } : {})
     if (paths.appPath === SHARED_DEV_APP_PATH) assertMergedBuild(build.commit)
-    if (args.dryRun) return { build, shell: nextLayout.shell, preflight }
+    if (args.dryRun) return { build, shell: nextLayout.shell, preflight, backupScope }
 
     const confirmStopped = hooks.confirmStopped ?? (() => assertDevStopped(paths))
     confirmStopped()
@@ -335,10 +346,21 @@ export async function runDevProfileUpgrade(
             profileDir,
             graph: { candidateDir: graph.candidateDir, entries: MANAGED_GRAPH_ENTRIES, verify: graph.verify },
             confirmStopped,
+            fullBackup,
+            writeConfiguration: () => {
+              writeDesktopNextActiveProfile(paths.homeDir, 'omnimux')
+              writeDesktopNextLastHome(paths.userDataDir, paths.homeDir)
+            },
           })
-          const activeConfig = writeDesktopNextActiveProfile(paths.homeDir, 'omnimux')
-          const lastHomeConfig = writeDesktopNextLastHome(paths.userDataDir, paths.homeDir)
-          return { status: 'switched', recoveryDir: args.recoveryDir, build, graph: graph.result, activeConfig, lastHomeConfig }
+          return {
+            status: 'switched',
+            recoveryDir: args.recoveryDir,
+            build,
+            graph: graph.result,
+            backupScope,
+            activeConfig: join(paths.homeDir, DEV_ACTIVE_PROFILE_FILE),
+            lastHomeConfig: join(paths.userDataDir, 'home', DEV_LAST_HOME_FILE),
+          }
         } finally {
           graph.dispose()
         }
@@ -354,7 +376,7 @@ export async function runDevProfileUpgrade(
   const build = readDevBuild(app, layout.presetDir)
   if (paths.appPath === SHARED_DEV_APP_PATH) assertMergedBuild(build.commit)
   const sources = inspectDevProfileSources(profileDir, layout.presetDir, readOwnedPackages(layout.presetDir))
-  if (args.dryRun) return { build, sources, preflight }
+  if (args.dryRun) return { build, sources, preflight, backupScope }
 
   const confirmStopped = () => assertDevStopped(paths)
   confirmStopped()
@@ -367,8 +389,9 @@ export async function runDevProfileUpgrade(
         profileDir,
         graph: { candidateDir: graph.candidateDir, entries: MANAGED_GRAPH_ENTRIES, verify: graph.verify },
         confirmStopped,
+        fullBackup,
       })
-      return { status: 'switched', recoveryDir: args.recoveryDir, build, graph: graph.result }
+      return { status: 'switched', recoveryDir: args.recoveryDir, build, graph: graph.result, backupScope }
     } finally {
       graph.dispose()
     }

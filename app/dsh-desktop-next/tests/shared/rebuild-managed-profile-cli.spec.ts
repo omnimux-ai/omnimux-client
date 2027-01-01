@@ -18,6 +18,18 @@ describe('managed Profile command', () => {
       .toThrow('usage:')
   })
 
+  it('accepts a single full backup option only when upgrading Dev', () => {
+    const upgrade = ['upgrade-dev', '--app', app, '--recovery-dir', recoveryDir]
+    expect(parseProfileArguments([...upgrade, '--full-backup', '--dry-run'])).toEqual({
+      command: 'upgrade-dev', app, recoveryDir, fullBackup: true, dryRun: true,
+    })
+    expect(() => parseProfileArguments([...upgrade, '--full-backup', '--full-backup'])).toThrow('usage:')
+    expect(() => parseProfileArguments(['rebuild', '--app', app, '--target', 'prod', '--full-backup'])).toThrow('usage:')
+    for (const command of ['recover-dev', 'accept-dev']) {
+      expect(() => parseProfileArguments([command, '--recovery-dir', recoveryDir, '--full-backup'])).toThrow('usage:')
+    }
+  })
+
   it('can recover without the candidate App and keeps the existing rebuild command', () => {
     expect(parseProfileArguments(['recover-dev', '--recovery-dir', recoveryDir])).toEqual({ command: 'recover-dev', recoveryDir })
     expect(parseProfileArguments(['rebuild', '--target', 'prod', '--app', app])).toEqual({ command: 'rebuild', target: 'prod', app })
