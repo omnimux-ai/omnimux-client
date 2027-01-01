@@ -36,6 +36,7 @@
 
 1. 展示名归一化仅作用于面向用户的显示文本，不影响 `id`、`wireGroup`、选择载荷与执行路由。
 2. 网关全局名遵循 `[模型名] [规格] [档位]`，通用组不带模型名前缀；剥离当前模型/家族前缀后剩余部分（如 `标准版`、`经济版`、`720p 全能版`、`数字人口播`）在同一模型内仍具唯一可辨识性。
+3. 离线快照 `bundled/pricing.json` 的 `groups.usable` 只镜像网关已发布的分组名（网关侧命名门禁已禁止括号、中点、斜杠与 `档`/`池` 后缀，`仅限CC` 等短限定词已由网关改为 `旗舰版`/`专用版` 等档位词），因此离线快照与线上接口按同一格式规则校验；「保留 `<= 5` 字符短限定词」只约束客户端对尚未规范化的网关名的剥离行为，不要求离线快照保留旧括注。同一线路若同时存在静态兜底声明，离线快照档位词须与静态声明一致。该文件保留原 `generatedAt`，因为模型列表、倍率与默认值仍是当时生成的数据，仅分组展示名按线上口径对齐。
 
 ## 证伪方式
 
@@ -101,6 +102,10 @@
   - 原断言：`seedance25Groups` 第四项标签断言为 `'优选版'`。
   - 修改理由：与中枢静态兜底和离线快照统一为 `'全能版'`，保持跨插件逐字一致。
   - 新期望证据：断言 `seedance25Groups.map((g) => g.label)` 为 `['标准版', '经济版', '旗舰版', '全能版']`。
+- `plugins/packages/client-shared/test/model-contracts.test.mjs` :: `normalizes gateway channel group display labels across models and edge cases`
+  - 原断言：`'Seedance 2.6 720p 全能版'` 配 `Seedance 2.6 Pro Max` 断言为 `'720p 全能版'`。
+  - 修改理由：该样本只命中 2 词前缀 `Seedance 2.6`，在多词父级前缀修复前后结果相同，没有覆盖 3 词以上路径。
+  - 新期望证据：改为 `'Seedance 2.6 Pro 720p 全能版'`（3 词父级前缀）与 `'Seedance 2.6 Pro Max 720p 旗舰版'`（4 词父级前缀），分别断言 `'720p 全能版'` 与 `'720p 旗舰版'`；在 `5a28f66e9` 旧逻辑上两条均原样返回（实测），当前逻辑均正确剥离。
 
 ## 回归验证
 
@@ -114,8 +119,8 @@
 
 ### 多词子型号共享父级前缀剥离与括号防回落
 
-- 输入范围：`GPT Image 2.6 Flare`、`GPT Image 2.6 Sunburst`（含仅传 `modelId` 场景）复用 `GPT Image 2.6 经济版`，5 词虚构子型号 `Seedance 2.6 Pro Max` 复用 `Seedance 2.6 720p 全能版`，以及 `H3 视频（高速）` 与 `H3 视频` 边界写法。
+- 输入范围：`GPT Image 2.6 Flare`、`GPT Image 2.6 Sunburst`（含仅传 `modelId` 场景）复用 `GPT Image 2.6 经济版`，虚构子型号 `Seedance 2.6 Pro Max` 复用 `Seedance 2.6 Pro 720p 全能版`（3 词父级前缀）、`Seedance 2.6 Pro Max Turbo` 复用 `Seedance 2.6 Pro Max 720p 旗舰版`（4 词父级前缀），以及 `H3 视频（高速）` 与 `H3 视频` 边界写法。
 - 性质：共享归一化函数 `formatChannelGroupDisplayLabel` 按词数从长到短尝试全部父级多词前缀（`tokens.length - 1` 至 `2`），并在长前缀精确命中或紧跟括号时中止匹配，阻止回落到短前缀造成残缺文案。
 - 属性用例：`plugins/packages/client-shared/test/model-contracts.test.mjs`
-- 撤回后失败：在工作树临时恢复 `plugins/packages/client-shared/src/model-contracts.js` 至 `origin/main`（`5a28f66e9`），运行 `node --test plugins/packages/client-shared/test/model-contracts.test.mjs`，结果 `tests 8, pass 7, fail 1`，报 `AssertionError [ERR_ASSERTION]: actual: 'GPT Image 2.6 经济版', expected: '经济版'`。
+- 撤回后失败：在工作树临时恢复 `plugins/packages/client-shared/src/model-contracts.js` 至修复前提交 `5a28f66e9`，运行 `node --test plugins/packages/client-shared/test/model-contracts.test.mjs`，结果 `tests 8, pass 7, fail 1`，报 `AssertionError [ERR_ASSERTION]: actual: 'GPT Image 2.6 经济版', expected: '经济版'`。
 - 恢复后通过：恢复修复代码后重跑同一命令（基于本次提交），结果 `tests 8, pass 8, fail 0`（退出码 0）。
