@@ -371,7 +371,10 @@ describe.skipIf(process.platform !== 'darwin')('macOS Dev scoped recovery', () =
     await expect(upgradeDevWithRecovery({
       ...fixture,
       confirmStopped: () => {
-        if (existsSync(join(fixture.recoveryDir, 'receipt.json'))) mkdirSync(blocked)
+        if (existsSync(join(fixture.recoveryDir, 'homeDir.tar'))) {
+          rmSync(blocked, { force: true })
+          mkdirSync(blocked)
+        }
       },
     })).rejects.toThrow()
     expectOnlyReceipt(fixture.recoveryDir)
@@ -473,7 +476,39 @@ describe.skipIf(process.platform !== 'darwin')('macOS Dev scoped recovery', () =
     expectOnlyReceipt(fixture.recoveryDir)
   })
 
-  test('checks original contents when resuming after the final App rename', async () => {
+  test('allows cleanup after termination during preparation without replacing live files', async () => {
+    const fixture = makeFixture()
+    const active = join(fixture.paths.homeDir + '-upgrade-control', 'active.json')
+    const receipt = join(fixture.recoveryDir, 'receipt.json')
+    let pending = ''
+    let record = ''
+    await expect(upgradeDevWithRecovery({
+      ...fixture,
+      confirmStopped: () => {
+        if (existsSync(join(fixture.recoveryDir, 'homeDir.tar'))) {
+          pending = readFileSync(active, 'utf8')
+          record = readFileSync(receipt, 'utf8')
+          throw new Error('simulated archive interruption')
+        }
+      },
+    })).rejects.toThrow(/simulated archive interruption/)
+    // Replay the durable state left when the process cannot run its exception handler.
+    expect(JSON.parse(pending).phase).toBe('prepared')
+    writeFileSync(active, pending)
+    writeFileSync(receipt, record)
+    writeFileSync(join(fixture.recoveryDir, 'homeDir.tar'), 'one complete archive')
+    writeFileSync(join(fixture.recoveryDir, 'userDataDir.tar.partial'), 'interrupted')
+    const profile = join(fixture.profileDir, 'package.json')
+    const original = lstatSync(profile)
+    await recoverDevFromArchive(fixture)
+    expect(lstatSync(profile).ino).toBe(original.ino)
+    expect(readFileSync(join(fixture.paths.appPath, 'binary'), 'utf8')).toBe('old-app')
+    expect(existsSync(active)).toBe(false)
+    expectOnlyReceipt(fixture.recoveryDir)
+    await recoverDevFromArchive(fixture)
+  })
+
+  test.each(['recovering', 'restored'])('checks original contents after the final App rename while %s', async phase => {
     const fixture = makeFixture()
     await upgradeDevWithRecovery(fixture)
     const previous = stagedApp(fixture)
@@ -484,6 +519,10 @@ describe.skipIf(process.platform !== 'darwin')('macOS Dev scoped recovery', () =
       },
     })).rejects.toThrow(/interrupted recovery/)
     renameSync(previous, fixture.paths.appPath)
+    const active = join(fixture.paths.homeDir + '-upgrade-control', 'active.json')
+    const local = JSON.parse(readFileSync(active, 'utf8'))
+    expect(local.phase).toBe('recovering')
+    if (phase === 'restored') writeFileSync(active, JSON.stringify({ ...local, phase }))
     const binary = join(fixture.paths.appPath, 'binary')
     writeFileSync(binary, 'modified')
     await expect(recoverDevFromArchive(fixture)).rejects.toThrow(/content changed/)

@@ -238,21 +238,25 @@ function assertBatch(options: DevRecoveryOptions, device: number): void {
 function setPhase(options: DevRecoveryOptions, device: number, receipt: Receipt, phase: Phase): Receipt {
   const next: Receipt = { ...receipt, phase }
   assertBatch(options, device)
-  // Persist the decision locally before releasing any rollback material.
-  // A stale NAS receipt must never authorize cleanup after an interruption.
-  if (receipt.version === 2 && phase !== 'prepared') {
+  // During preparation the NAS must have a readable receipt before we bind
+  // the local record to it. After cutover the local decision takes precedence.
+  const preparing = phase === 'prepared' || phase === 'switching'
+  if (preparing) writeRecord(receiptPath(options), next)
+  if (receipt.version === 2) {
     writeRecord(activePath(options.paths), {
       id: receipt.id, recoveryDir: options.recoveryDir, managedDigest: managedDigest(receipt), phase,
     })
   }
-  writeRecord(receiptPath(options), next)
+  if (!preparing) writeRecord(receiptPath(options), next)
   return next
 }
 
 function readReceipt(options: DevRecoveryOptions, device: number): Receipt {
   assertBatch(options, device)
   const result = readJson(receiptPath(options)) as Partial<Receipt> | null
-  const expected = result?.version === 2 ? MANAGED_ROOTS : ROOT_KEYS
+  const noArchives = result?.version === 2 && (result.phase === 'prepared' || result.phase === 'restored') &&
+    result.archives?.length === 0
+  const expected = noArchives ? [] : result?.version === 2 ? MANAGED_ROOTS : ROOT_KEYS
   if (!result || (result.version !== 1 && result.version !== 2) || typeof result.id !== 'string' || !result.paths ||
       (result.version === 2 && (!/^[0-9a-f-]{36}$/.test(result.id) || !result.originalApp ||
         !HASH.test(result.originalApp.content) || typeof result.originalApp.identity !== 'string')) ||
@@ -274,8 +278,11 @@ function managedDigest(receipt: Receipt): string | undefined {
 
 function requireActiveBatch(options: DevRecoveryOptions, receipt: Receipt): Phase {
   const current = readActive(options.paths)
+  // The verified checksums may have reached the NAS just before the local
+  // switch record. The prepared record may only cancel, never restore data.
+  const bound = current?.phase === 'prepared' ? { ...receipt, archives: [] } : receipt
   if (current?.id !== receipt.id || current.recoveryDir !== options.recoveryDir ||
-      current.managedDigest !== managedDigest(receipt)) {
+      current.managedDigest !== managedDigest(bound)) {
     throw new Error('Recovery batch is not the active Dev upgrade')
   }
   if (receipt.version === 1) return receipt.phase
@@ -595,12 +602,15 @@ async function beginCutover(options: DevUpgradeOptions, device: number): Promise
     const originalApp = version === 2 ? {
       identity: appIdentity(paths.appPath), content: treeHash(await readTree(paths.appPath)),
     } : undefined
+    const receipt: Receipt = { version, id, paths, phase: 'prepared', archives, originalApp }
+    // Record ownership before the first large write, even if the process
+    // terminates without running the cleanup handler.
+    if (version === 2) setPhase(options, device, receipt, 'prepared')
     for (const root of version === 2 ? MANAGED_ROOTS : ROOT_KEYS) {
       archives.push(await capture(options, device, root, version))
       identities.set(root, archiveIdentity(archivePath(options, root)))
     }
-    const receipt: Receipt = { version, id, paths, phase: 'prepared', archives, originalApp }
-    setPhase(options, device, receipt, 'prepared')
+    if (version === 1) setPhase(options, device, receipt, 'prepared')
     options.confirmStopped()
     ensureProfileGraph(options)
     if (validatePaths(options, true) !== device) throw new Error('Recovery share changed before cutover')
@@ -721,7 +731,7 @@ export async function recoverDevFromArchive(options: DevRollbackOptions): Promis
     const phase = requireActiveBatch(options, receipt)
     options.confirmStopped()
 
-    if (phase === 'prepared' || phase === 'restored') {
+    if (receipt.version === 1 && (phase === 'prepared' || phase === 'restored')) {
       finish(options, device, receipt, 'restored')
       return
     }
@@ -737,10 +747,11 @@ export async function recoverDevFromArchive(options: DevRollbackOptions): Promis
       checkApp(path)
     }
     const previous = cutoverPath(options.paths, receipt)
-    if (receipt.version === 2 && !lstatSync(previous, { throwIfNoEntry: false })) {
+    if (receipt.version === 2 && (phase === 'prepared' || phase === 'restored' ||
+        !lstatSync(previous, { throwIfNoEntry: false }))) {
       // Interruption immediately before the first rename or after the last one.
       // Only the exact original in its live position proves there is no work left.
-      if (phase !== 'switching' && phase !== 'recovering') throw new Error('Missing original Dev App')
+      if (phase === 'switched') throw new Error('Missing original Dev App')
       await verifyOriginal(appPath)
       finish(options, device, receipt, 'restored')
       return
