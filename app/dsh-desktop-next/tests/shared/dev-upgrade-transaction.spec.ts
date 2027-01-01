@@ -364,6 +364,23 @@ describe.skipIf(process.platform !== 'darwin')('macOS Dev scoped recovery', () =
     expect(readFileSync(externalFile, 'utf8')).toBe('{"home":"outside data"}')
   })
 
+  test('cleans both scoped archives if publishing the local transaction record fails', async () => {
+    const fixture = makeFixture()
+    const control = fixture.paths.homeDir + '-upgrade-control'
+    const blocked = join(control, 'active.json')
+    await expect(upgradeDevWithRecovery({
+      ...fixture,
+      confirmStopped: () => {
+        if (existsSync(join(fixture.recoveryDir, 'receipt.json'))) mkdirSync(blocked)
+      },
+    })).rejects.toThrow()
+    expectOnlyReceipt(fixture.recoveryDir)
+    expect(lstatSync(blocked).isDirectory()).toBe(true)
+    expect(readdirSync(control).filter(name => name.endsWith('.partial'))).toEqual([])
+    expect(readFileSync(join(fixture.paths.appPath, 'binary'), 'utf8')).toBe('old-app')
+    expect(readFileSync(join(fixture.profileDir, 'package.json'), 'utf8')).toBe('old-graph')
+  })
+
   test('leaves the new installation untouched when a scoped archive is corrupted', async () => {
     const fixture = makeFixture()
     const { activeConfig } = writeDevHomeConfig(fixture)
@@ -453,6 +470,26 @@ describe.skipIf(process.platform !== 'darwin')('macOS Dev scoped recovery', () =
     writeFileSync(receiptFile, rawReceipt)
     await recoverDevFromArchive(fixture)
     expect(readFileSync(join(fixture.paths.appPath, 'binary'), 'utf8')).toBe('old-app')
+    expectOnlyReceipt(fixture.recoveryDir)
+  })
+
+  test('checks original contents when resuming after the final App rename', async () => {
+    const fixture = makeFixture()
+    await upgradeDevWithRecovery(fixture)
+    const previous = stagedApp(fixture)
+    await expect(recoverDevFromArchive({
+      ...fixture,
+      confirmStopped: () => {
+        if (!existsSync(fixture.paths.appPath)) throw new Error('interrupted recovery')
+      },
+    })).rejects.toThrow(/interrupted recovery/)
+    renameSync(previous, fixture.paths.appPath)
+    const binary = join(fixture.paths.appPath, 'binary')
+    writeFileSync(binary, 'modified')
+    await expect(recoverDevFromArchive(fixture)).rejects.toThrow(/content changed/)
+    expect(existsSync(join(fixture.recoveryDir, 'homeDir.tar'))).toBe(true)
+    writeFileSync(binary, 'old-app')
+    await recoverDevFromArchive(fixture)
     expectOnlyReceipt(fixture.recoveryDir)
   })
 })

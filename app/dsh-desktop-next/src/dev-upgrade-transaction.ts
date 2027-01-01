@@ -210,12 +210,17 @@ function writeRecord(path: string, value: unknown): void {
   const temporary = join(dirname(path), '.' + randomUUID() + '.partial')
   const descriptor = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600)
   try {
-    writeFileSync(descriptor, JSON.stringify(value) + '\n')
-    fsyncSync(descriptor)
-  } finally {
-    closeSync(descriptor)
+    try {
+      writeFileSync(descriptor, JSON.stringify(value) + '\n')
+      fsyncSync(descriptor)
+    } finally {
+      closeSync(descriptor)
+    }
+    renameSync(temporary, path)
+  } catch (error) {
+    rmSync(temporary, { force: true })
+    throw error
   }
-  renameSync(temporary, path)
   syncFile(dirname(path))
 }
 
@@ -569,7 +574,7 @@ function finish(options: DevRecoveryOptions, device: number, receipt: Receipt, p
   removeActive(options.paths)
 }
 
-async function prepareRecovery(options: DevUpgradeOptions, device: number): Promise<Receipt> {
+async function beginCutover(options: DevUpgradeOptions, device: number): Promise<Receipt> {
   const { paths, recoveryDir } = options
   const version = options.fullBackup ? 1 : 2
   if (version === 2) {
@@ -583,6 +588,7 @@ async function prepareRecovery(options: DevUpgradeOptions, device: number): Prom
   }
   assertBatch(options, device)
   const batch = lstatSync(recoveryDir, { bigint: true })
+  const id = randomUUID()
   try {
     const archives: ArchiveReceipt[] = []
     const identities = new Map<RootKey, string>()
@@ -593,7 +599,7 @@ async function prepareRecovery(options: DevUpgradeOptions, device: number): Prom
       archives.push(await capture(options, device, root, version))
       identities.set(root, archiveIdentity(archivePath(options, root)))
     }
-    const receipt: Receipt = { version, id: randomUUID(), paths, phase: 'prepared', archives, originalApp }
+    const receipt: Receipt = { version, id, paths, phase: 'prepared', archives, originalApp }
     setPhase(options, device, receipt, 'prepared')
     options.confirmStopped()
     ensureProfileGraph(options)
@@ -605,13 +611,22 @@ async function prepareRecovery(options: DevUpgradeOptions, device: number): Prom
     if (version === 2) {
       assertOriginal(paths.appPath, receipt)
       if (lstatSync(cutoverPath(paths, receipt), { throwIfNoEntry: false })) throw new Error('Dev cutover path already exists')
+    } else {
+      writeRecord(activePath(paths), { id, recoveryDir })
     }
+    setPhase(options, device, receipt, 'switching')
+    // The first live mutation is the last fallible step in the preparation
+    // scope. From here on an interruption must preserve the rollback material.
+    if (version === 2) renameSync(paths.appPath, cutoverPath(paths, receipt))
     return receipt
   } catch (error) {
     if (version === 2) {
       try {
         if (lstatSync(recoveryDir, { bigint: true }).ino !== batch.ino) throw new Error('Recovery batch changed')
         releaseArchives(options, device)
+        if (lstatSync(activePath(paths), { throwIfNoEntry: false })?.isFile() && readActive(paths)?.id === id) {
+          removeActive(paths)
+        }
       } catch (cleanupError) {
         throw new AggregateError([error, cleanupError], 'Dev archive preparation failed and could not clean its NAS files', { cause: error })
       }
@@ -634,7 +649,7 @@ export async function upgradeDevWithRecovery(options: DevUpgradeOptions): Promis
     inspectDevUpgrade(options)
     options.confirmStopped()
     ensureProfileGraph(options)
-    const { paths, recoveryDir, candidateApp, profileDir, graph } = options
+    const { paths, candidateApp, profileDir, graph } = options
     const checkApp = options.hooks?.verifyApp ?? verifyApp
     physicalDirectory(candidateApp)
     if (!candidateApp.endsWith('.app') || ROOT_KEYS.some(key => inside(paths[key], candidateApp) || inside(candidateApp, paths[key]))) {
@@ -648,15 +663,10 @@ export async function upgradeDevWithRecovery(options: DevUpgradeOptions): Promis
       checkApp(stagedApp)
       options.confirmStopped()
       const device = validatePaths(options, true)
-      const captured = await prepareRecovery(options, device)
-      // The local pointer contains only transaction metadata. It blocks a second cutover until
-      // acceptance or recovery even if the process dies after deleting the first live entry.
-      if (captured.version === 1) writeRecord(activePath(paths), { id: captured.id, recoveryDir })
-      setPhase(options, device, captured, 'switching')
+      const captured = await beginCutover(options, device)
       // Leave the shared App path absent throughout publication. A Dock launch must not
       // open either shell against a hybrid Profile.
-      if (captured.version === 2) renameSync(paths.appPath, cutoverPath(paths, captured))
-      else rmSync(paths.appPath, { recursive: true })
+      if (captured.version === 1) rmSync(paths.appPath, { recursive: true })
       syncFile(dirname(paths.appPath))
       for (const name of MANAGED_GRAPH_ENTRIES) {
         const target = join(profileDir, name)
@@ -719,13 +729,19 @@ export async function recoverDevFromArchive(options: DevRollbackOptions): Promis
 
     const { appPath } = options.paths
     const checkApp = options.hooks?.verifyApp ?? verifyApp
+    const verifyOriginal = async (path: string) => {
+      assertOriginal(path, receipt)
+      if (treeHash(await readTree(path, undefined, basename(appPath))) !== receipt.originalApp?.content) {
+        throw new Error('Original Dev App content changed')
+      }
+      checkApp(path)
+    }
     const previous = cutoverPath(options.paths, receipt)
     if (receipt.version === 2 && !lstatSync(previous, { throwIfNoEntry: false })) {
       // Interruption immediately before the first rename or after the last one.
       // Only the exact original in its live position proves there is no work left.
       if (phase !== 'switching' && phase !== 'recovering') throw new Error('Missing original Dev App')
-      assertOriginal(appPath, receipt)
-      checkApp(appPath)
+      await verifyOriginal(appPath)
       finish(options, device, receipt, 'restored')
       return
     }
@@ -746,13 +762,7 @@ export async function recoverDevFromArchive(options: DevRollbackOptions): Promis
         if (treeHash(await readTree(source, members)) !== content) throw new Error('Restored Dev data differs from the NAS archive')
         if (root === 'appPath') checkApp(source)
       }
-      if (receipt.version === 2) {
-        assertOriginal(previous, receipt)
-        if (treeHash(await readTree(previous, undefined, basename(appPath))) !== receipt.originalApp?.content) {
-          throw new Error('Original Dev App content changed')
-        }
-        checkApp(previous)
-      }
+      if (receipt.version === 2) await verifyOriginal(previous)
       options.confirmStopped()
       if (validatePaths(options, false) !== device) throw new Error('Recovery share changed before restore')
       if (receipt.version === 2) physicalDirectory(join(options.paths.homeDir, PROFILE))
