@@ -169,6 +169,46 @@ function sleepWithSignal(ms, signal) {
   })
 }
 
+export const ARTIFACT_UNAVAILABLE_REMEDIATION = '上游产物已过期或被清理，重试原 task_id/task_ref 或直接下载原地址均无法恢复；如需该产物，请在不带 task_id/task_ref 的情况下重新提交生成（可能产生新扣费），或改用其他素材。'
+
+/**
+ * True for official OmniMux HTTPS origins without explicit port or userinfo.
+ * @param {string} urlString
+ * @returns {boolean}
+ */
+export function isOfficialOmniMuxOrigin(urlString) {
+  try {
+    const target = new URL(urlString)
+    return target.protocol === 'https:' && !target.port && !target.username && !target.password
+      && (target.hostname === 'api.omnimux.ai' || target.hostname === 'omnimux.ai')
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Build the terminal HTTP 410 artifact-unavailable error with actionable remediation.
+ * @param {string} [detailMessage]
+ * @param {unknown} [details]
+ * @returns {OmnimuxError}
+ */
+export function artifactUnavailableError(detailMessage, details) {
+  const cleanDetail = typeof detailMessage === 'string' && detailMessage.trim()
+    ? ` (${detailMessage.trim()})`
+    : ''
+  return new OmnimuxError(
+    'omnimux-artifact-unavailable',
+    `download failed: 410${cleanDetail} — ${ARTIFACT_UNAVAILABLE_REMEDIATION}`,
+    {
+      status: 410,
+      retryable: false,
+      remediation: ARTIFACT_UNAVAILABLE_REMEDIATION,
+      nextAction: 'resubmit_without_task_handle',
+      ...(details !== undefined ? { details } : {}),
+    },
+  )
+}
+
 /**
  * @param {{
  *   dest: string,
@@ -176,6 +216,7 @@ function sleepWithSignal(ms, signal) {
  *   capability?: 'video' | 'image' | 'audio',
  *   apiKey?: string,
  *   providerId?: string,
+ *   taskRef?: string,
  *   fetcher?: typeof fetch,
  *   signal?: AbortSignal,
  *   maxRetries?: number,
@@ -202,7 +243,7 @@ export async function downloadMediaFile(options) {
     const fetcher = options.fetcher ?? fetch
     /** @type {Record<string, string>} */
     const headers = {}
-    let isOfficialDownload = false
+    const isOfficialDownload = isOfficialOmniMuxOrigin(url)
     // A local provider authenticates its own artifact download (Issue #3167).
     // The key is attached only when the caller names the exact origin it is
     // willing to send it to, so a bare loopback URL never inherits a credential
@@ -210,12 +251,10 @@ export async function downloadMediaFile(options) {
     let matchesCredentialOrigin = false
     try {
       const target = new URL(url)
-      isOfficialDownload = target.protocol === 'https:' && !target.port && !target.username && !target.password
-        && (target.hostname === 'api.omnimux.ai' || target.hostname === 'omnimux.ai')
       matchesCredentialOrigin = Boolean(options.credentialOrigin)
         && target.origin === String(options.credentialOrigin).replace(/\/+$/, '')
     } catch {
-      // Relative or malformed URLs have no verified official credential recipient.
+      // Relative or malformed URLs have no verified credential recipient.
     }
     if (options.apiKey?.trim() && (!options.providerId || options.providerId === 'omnimux') && isOfficialDownload) {
       headers.authorization = `Bearer ${options.apiKey.trim()}`
@@ -252,11 +291,29 @@ export async function downloadMediaFile(options) {
             if (headers.authorization) throw credentialRejectedError(options.apiKey, response.status)
             throw new OmnimuxError('needs-omnimux', classified.message, { status: response.status })
           }
+          const rawFailureDetail = typeof body === 'object' && body !== null
+            ? (typeof body?.error?.message === 'string' && body.error.message.trim()
+              ? body.error.message.trim()
+              : (typeof body?.message === 'string' && body.message.trim() ? body.message.trim() : ''))
+            : ''
+          if (response.status === 410) {
+            const err = artifactUnavailableError(rawFailureDetail, body)
+            void appendMediaTaskLog({
+              event: 'download.failed',
+              taskRef: options.taskRef,
+              capability: options.capability,
+              attempt,
+              upstreamCode: err.code,
+              httpStatus: 410,
+              message: err.message,
+            })
+            throw err
+          }
           if (attempt < maxRetries && isDownloadRetryable({ status: response.status, body })) {
             await sleep(retryDelayMs)
             continue
           }
-          const failureDetail = typeof body === 'object' && body !== null && body?.error?.message ? ` (${body.error.message})` : ''
+          const failureDetail = rawFailureDetail ? ` (${rawFailureDetail})` : ''
           throw new OmnimuxError('omnimux-download-failed', `download failed: ${response.status}${failureDetail}`, {
             status: response.status,
             details: body,
@@ -308,7 +365,11 @@ export async function downloadMediaFile(options) {
         if (err?.code === 'quota-exceeded' || err?.code === 'needs-omnimux' || err?.code === 'CHANNEL_UNAVAILABLE') {
           throw err
         }
-        if (err instanceof OmnimuxError && (err.code === 'omnimux-download-failed' || err.code === 'omnimux-download-too-large')) {
+        if (err instanceof OmnimuxError && (
+          err.code === 'omnimux-download-failed'
+          || err.code === 'omnimux-download-too-large'
+          || err.code === 'omnimux-artifact-unavailable'
+        )) {
           throw err
         }
         if (attempt < maxRetries && isDownloadRetryable({ error: err })) {

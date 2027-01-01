@@ -35,6 +35,8 @@ export const MEDIA_LOG_EVENTS = Object.freeze([
   'poll.unknown-task',
   'poll.terminal-failure',
   'retrieve.failed',
+  'retrieve.source-url-expired',
+  'retrieve.detail-fallback-failed',
   'download.failed',
   'request.failed',
 ])
