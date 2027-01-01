@@ -186,17 +186,21 @@ async function processFrame(item: QueuedFrame) {
     return;
   }
 
+  let videoSample: InstanceType<typeof import("mediabunny").VideoSample> | null = null;
+  let frameClosed = false;
   try {
     const { VideoSample } = mediabunny;
 
-    const videoSample = new VideoSample(item.frame, {
+    videoSample = new VideoSample(item.frame, {
       timestamp: item.timestamp,
       duration: 1 / item.frameRate,
     });
 
     await videoSource.add(videoSample);
     videoSample.close();
+    videoSample = null;
     item.frame.close();
+    frameClosed = true;
 
     postMessage({
       type: "progress",
@@ -208,11 +212,15 @@ async function processFrame(item: QueuedFrame) {
 
     postMessage({ type: "frameProcessed" } as WorkerResponse);
   } catch (error) {
-    item.frame.close();
     postMessage({
       type: "error",
       error: error instanceof Error ? error.message : "Failed to encode frame",
     } as WorkerResponse);
+  } finally {
+    videoSample?.close();
+    if (!frameClosed) {
+      item.frame.close();
+    }
   }
 }
 
@@ -223,6 +231,10 @@ function queueFrame(
   totalFrames: number,
   frameRate: number,
 ) {
+  if (cancelled) {
+    frame.close();
+    return;
+  }
   frameQueue.push({ frame, frameIndex, timestamp, totalFrames, frameRate });
   processFrameQueue();
 }

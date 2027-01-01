@@ -4053,20 +4053,22 @@ export class VideoEngine {
         return null;
       }
 
-      // Drawn through VideoSample.draw so the file's rotation metadata is applied.
-      let imageBitmap: ImageBitmap | null;
       try {
-        imageBitmap = await sampleToUprightBitmap(sample);
-      } catch {
-        imageBitmap = null;
-      }
-      if (!imageBitmap) {
-        sample.close();
-        return null;
-      }
+        // Drawn through VideoSample.draw so the file's rotation metadata is applied.
+        let imageBitmap: ImageBitmap | null;
+        try {
+          imageBitmap = await sampleToUprightBitmap(sample);
+        } catch {
+          imageBitmap = null;
+        }
+        if (!imageBitmap) {
+          return null;
+        }
 
-      sample.close();
-      return imageBitmap;
+        return imageBitmap;
+      } finally {
+        sample.close();
+      }
     } finally {
       input[Symbol.dispose]?.();
     }
@@ -4431,19 +4433,20 @@ export class VideoEngine {
       for await (const sample of sink.samplesAtTimestamps(timestamps)) {
         if (!sample) continue;
 
-        // Upright (rotation metadata applied), unlike createImageBitmap(frame).
-        const imageBitmap = await sampleToUprightBitmap(sample);
-        if (!imageBitmap) {
+        try {
+          // Upright (rotation metadata applied), unlike createImageBitmap(frame).
+          const imageBitmap = await sampleToUprightBitmap(sample);
+          if (!imageBitmap) {
+            continue;
+          }
+          const cacheKey = this.getCacheKey(
+            mediaItem.id,
+            sample.timestamp / 1_000_000,
+          );
+          this.cacheFrame(cacheKey, imageBitmap, mediaItem.id);
+        } finally {
           sample.close();
-          continue;
         }
-        const cacheKey = this.getCacheKey(
-          mediaItem.id,
-          sample.timestamp / 1_000_000,
-        );
-        this.cacheFrame(cacheKey, imageBitmap, mediaItem.id);
-
-        sample.close();
       }
     } finally {
       input[Symbol.dispose]?.();
@@ -4521,19 +4524,20 @@ export class VideoEngine {
       for await (const sample of sink.samplesAtTimestamps(timestamps)) {
         if (!sample) continue;
 
-        // Upright (rotation metadata applied), unlike createImageBitmap(frame).
-        const imageBitmap = await sampleToUprightBitmap(sample);
-        if (!imageBitmap) {
+        try {
+          // Upright (rotation metadata applied), unlike createImageBitmap(frame).
+          const imageBitmap = await sampleToUprightBitmap(sample);
+          if (!imageBitmap) {
+            continue;
+          }
+          const cacheKey = this.getCacheKey(
+            mediaId,
+            sample.timestamp / 1_000_000,
+          );
+          this.cacheFrame(cacheKey, imageBitmap, mediaId);
+        } finally {
           sample.close();
-          continue;
         }
-        const cacheKey = this.getCacheKey(
-          mediaId,
-          sample.timestamp / 1_000_000,
-        );
-        this.cacheFrame(cacheKey, imageBitmap, mediaId);
-
-        sample.close();
       }
     } finally {
       input[Symbol.dispose]?.();
