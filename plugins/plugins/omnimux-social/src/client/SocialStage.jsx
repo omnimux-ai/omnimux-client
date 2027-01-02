@@ -429,7 +429,7 @@ export function SocialStage({ t, visible = true, tab, scope }) {
                         <span className="omnimux-social-field-label">{t('wsLocalMatrixLabel')}</span>
                         <span className="omnimux-social-subline">{t('wsLocalMatrixDesc')}</span>
                       </div>
-                      <button
+                      <button /* exempt-ui01: 工作区本地矩阵模式切换开关 (role=switch) */
                         type="button"
                         role="switch"
                         aria-checked={localMatrixEnabled}

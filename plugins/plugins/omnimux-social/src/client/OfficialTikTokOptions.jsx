@@ -46,7 +46,7 @@ function CheckGlyph() {
 
 function CustomCheckbox({ checked, disabled, label, onToggle, testId }) {
   return (
-    <button
+    <button /* exempt-ui01: TikTok 合规自定义复选框控件 (role=checkbox) */
       type="button"
       role="checkbox"
       aria-checked={Boolean(checked)}
@@ -69,7 +69,7 @@ function CustomCheckbox({ checked, disabled, label, onToggle, testId }) {
 
 function CustomSwitch({ checked, disabled, label, onToggle, testId }) {
   return (
-    <button
+    <button /* exempt-ui01: TikTok 合规开关控件 (role=switch) */
       type="button"
       role="switch"
       aria-checked={Boolean(checked)}
@@ -248,7 +248,7 @@ export function OfficialTikTokOptions({
               )}
             </div>
             <div className="omnimux-social-tt-select-wrap" ref={privacyAnchorRef}>
-              <button
+              <button /* exempt-ui01: TikTok 隐私下拉触发器 (aria-haspopup=listbox) */
                 type="button"
                 data-tt-privacy-trigger="true"
                 aria-haspopup="listbox"
@@ -269,7 +269,7 @@ export function OfficialTikTokOptions({
                     const label = t(PRIVACY_LABEL_KEYS[level] || level)
                     const selected = opts.privacy_level === level
                     const optionNode = (
-                      <button
+                      <button /* exempt-ui01: TikTok 隐私下拉选项 (role=option，支持禁用项独立右侧 Tooltip) */
                         key={level}
                         type="button"
                         role="option"

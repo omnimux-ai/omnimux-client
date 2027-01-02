@@ -63,3 +63,11 @@
   - 原断言：校验 `mountOfficial` 提供的 Cordis 接缝列表为原有 9 项。
   - 变更理由：新增能力受控接缝 `omnimuxOfficialSocial` 供桌面端 `omnimux-social` 安全复用 Hub 官方账号与发布能力，原有 9 个接缝与 42 个工具名全部保留且零删除。
   - 新期望证据：断言接缝列表包含全部 10 项，并新增独立测试验证签名头透传、凭据隔离与 UI/Agent 权限边界，`social-seams.test.js` 3/3 通过。
+- `plugins/plugins/omnimux/src/host/apply.test.js` :: `registers all 56 tools and every provided seam by default`
+  - 原断言：校验 `apply()` 默认提供的接缝列表不包含 `omnimuxOfficialSocial`。
+  - 变更理由：新增能力受控接缝 `omnimuxOfficialSocial` 供桌面端 `omnimux-social` 复用官方账号与发布后端能力，原有全部接缝与 59 个工具保持不变且零删除。
+  - 新期望证据：在 `omnimuxAccounts` 之后纳入 `omnimuxOfficialSocial`，`apply.test.js` 全量通过。
+- `plugins/plugins/omnimux/src/host/apply.test.js` :: `fine-grained disables media, text models, and official tools via gate`
+  - 原断言：校验细粒度 gate 关闭部分能力后的接缝列表不包含 `omnimuxOfficialSocial`。
+  - 变更理由：该用例保持 `omnimux_accounts_list` 开启，因此受其门控的 `omnimuxOfficialSocial` 接缝按契约同步暴露，其余被关闭能力仍被隐藏。
+  - 新期望证据：在 `omnimuxAccounts` 之后纳入 `omnimuxOfficialSocial`，`apply.test.js` 全量通过。
