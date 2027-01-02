@@ -25,10 +25,10 @@ export function claimCanvasClipNavigation({ sessionId, tabId, binding, pageId, c
   const mounted = sidebarRight?.mounted?.getSnapshot?.()
   const activeSession = mounted !== undefined ? mounted : workbench.getCurrentSessionId?.()
   if (activeSession !== undefined && activeSession !== sessionId) return false
-  const overlayMeta = typeof workbench.getTabOverlay === 'function' ? workbench.getTabOverlay(tabId)?.meta : undefined
+  const overlayMeta = typeof workbench.getTabOverlay === 'function' ? workbench.getTabOverlay(tabId, sessionId)?.meta : undefined
   const liveMeta = overlayMeta !== undefined ? { ...(currentMeta || {}), ...overlayMeta } : currentMeta
   if (!sameClipBinding(readCanvasClipNavigation(liveMeta), binding)) return false
   const meta = { ...liveMeta, clip: null, ...(pageId ? { pageId } : {}) }
   if (meta.extra?.clip) meta.extra = { ...meta.extra, clip: null }
-  return workbench.updateTab(tabId, { meta }) !== false
+  return workbench.updateTab(tabId, { meta }, sessionId) !== false
 }

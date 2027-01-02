@@ -395,3 +395,98 @@ test('createNativeTabOverlayStore increments metaRevision only when meta changes
   assert.equal(store.getMetaRevision('tab-2'), preRev)
   ac2.abort()
 })
+
+test('Issue #1881: overlay store isolates identical tabIds across sessions for title, revision, meta, and abort', () => {
+  const prevWin = globalThis.window
+  const store = createNativeTabOverlayStore()
+  const acS1 = new AbortController()
+  const acS2 = new AbortController()
+
+  // (a) S1 tab1 (项目, rev 1) and S2 tab1 (创作画布, rev 1) coexist without dropping S2 sync.
+  assert.equal(store.syncFromNavigation('tab1', {
+    revision: 1,
+    params: { title: '项目', meta: { library: true, pageId: 'p-s1' } },
+  }, acS1.signal, 'sess-1'), true)
+  assert.equal(store.syncFromNavigation('tab1', {
+    revision: 1,
+    params: { title: '创作画布', meta: { canvasWorkspaceId: 'ws-s2', pageId: 'p-s2' } },
+  }, acS2.signal, 'sess-2'), true)
+  assert.equal(store.get('tab1', 'sess-1').title, '项目')
+  assert.equal(store.get('tab1', 'sess-2').title, '创作画布')
+
+  // Unscoped lookup does not match either session-scoped bucket.
+  assert.equal(store.get('tab1'), undefined)
+
+  // (b) Meta and title mutations on S1 tab1 never leak to S2 tab1 (and vice versa).
+  const s2MetaRevBefore = store.getMetaRevision('tab1', 'sess-2')
+  assert.equal(store.updateTab('tab1', { title: '项目', meta: { canvasWorkspaceId: 'ws-s1-leak', extra: 's1' } }, 'sess-1'), true)
+  assert.equal(store.get('tab1', 'sess-2').title, '创作画布')
+  assert.deepEqual(store.get('tab1', 'sess-2').meta, { canvasWorkspaceId: 'ws-s2', pageId: 'p-s2' })
+  assert.equal(store.getMetaRevision('tab1', 'sess-2'), s2MetaRevBefore)
+
+  assert.equal(store.updateTab('tab1', { meta: { pageId: 'p-s2-updated' } }, 'sess-2'), true)
+  assert.equal(store.get('tab1', 'sess-1').meta.pageId, 'p-s1')
+  assert.equal(store.get('tab1', 'sess-2').meta.pageId, 'p-s2-updated')
+
+  // Verify NativeTabTitleBridge & NativeTabBodyBridge pass sessionId for both foreground and background tabs.
+  globalThis.window = {
+    __omnimuxWorkbench: {
+      getTabOverlay: (id, sid) => store.get(id, sid),
+      subscribeTabOverlay: (fn) => store.subscribe(fn),
+      syncNativeTabNavigation: (id, nav, sig, sid) => store.syncFromNavigation(id, nav, sig, sid),
+    },
+  }
+  try {
+    const { ctx, slots } = createMockCtx({ active: 'zh' })
+    registerNativeWorkbenchTab(ctx, {
+      id: 'omnimux-workflow:library',
+      title: () => '项目',
+      component: (props) => React.createElement('div', null, `${props.tab.title}:${props.tab.meta?.pageId}`),
+    })
+    registerNativeWorkbenchTab(ctx, {
+      id: 'omnimux-workflow:canvas',
+      title: () => '创作画布',
+      component: (props) => React.createElement('div', null, `${props.tab.title}:${props.tab.meta?.pageId}`),
+    })
+    const libTitle = slots.find((s) => s.opts.name === 'sidebar.right.pane.tab.title' && s.opts.key === 'omnimux-tab:omnimux-workflow:library')
+    const libBody = slots.find((s) => s.opts.name === 'sidebar.right.pane.tab' && s.opts.key === 'omnimux-tab:omnimux-workflow:library')
+    const canvasTitle = slots.find((s) => s.opts.name === 'sidebar.right.pane.tab.title' && s.opts.key === 'omnimux-tab:omnimux-workflow:canvas')
+    const canvasBody = slots.find((s) => s.opts.name === 'sidebar.right.pane.tab' && s.opts.key === 'omnimux-tab:omnimux-workflow:canvas')
+
+    const makeUseTabInfo = (kind, title, pageId, signal, visible) => () => ({
+      tab: { id: 'tab1', kind, title, visible, navigation: { revision: 1, params: { title, meta: { pageId } } }, signal, actions: { close() {} } },
+    })
+
+    // S1 tab1 renders 项目 even while marked background/hidden (visible: false).
+    assert.equal(renderToStaticMarkup(React.createElement(libTitle.component, {
+      sessionId: 'sess-1',
+      useTabInfo: makeUseTabInfo('omnimux-workflow:library', '项目', 'p-s1', acS1.signal, false),
+    })), '项目')
+    assert.match(renderToStaticMarkup(React.createElement(libBody.component, {
+      sessionId: 'sess-1',
+      useTabInfo: makeUseTabInfo('omnimux-workflow:library', '项目', 'p-s1', acS1.signal, false),
+    })), /项目:p-s1/)
+
+    // S2 tab1 renders 创作画布 instead of inheriting S1's 项目.
+    assert.equal(renderToStaticMarkup(React.createElement(canvasTitle.component, {
+      sessionId: 'sess-2',
+      useTabInfo: makeUseTabInfo('omnimux-workflow:canvas', '创作画布', 'p-s2', acS2.signal, true),
+    })), '创作画布')
+    assert.match(renderToStaticMarkup(React.createElement(canvasBody.component, {
+      sessionId: 'sess-2',
+      useTabInfo: makeUseTabInfo('omnimux-workflow:canvas', '创作画布', 'p-s2', acS2.signal, true),
+    })), /创作画布:p-s2-updated/)
+  } finally {
+    globalThis.window = prevWin
+  }
+
+  // (c) Aborting S1 tab1 removes only S1's entry and does not poison S2 tab1.
+  acS1.abort()
+  assert.equal(store.get('tab1', 'sess-1'), undefined)
+  assert.equal(store.updateTab('tab1', { title: 'After Abort' }, 'sess-1'), false)
+  assert.equal(store.get('tab1', 'sess-2').title, '创作画布')
+  assert.equal(store.updateTab('tab1', { title: '创作画布 2', meta: { pageId: 'p-s2-after' } }, 'sess-2'), true)
+  assert.equal(store.get('tab1', 'sess-2').title, '创作画布 2')
+  assert.equal(store.get('tab1', 'sess-2').meta.pageId, 'p-s2-after')
+  acS2.abort()
+})

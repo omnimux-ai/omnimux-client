@@ -409,7 +409,7 @@ function findOpenAppTabId(sidebarRight, appId, win = resolveHostWindow()) {
   const getOverlay = win?.__omnimuxWorkbench?.getTabOverlay
   for (const row of openTabs) {
     if (row?.kind !== APP_TAB_ID || !row.tabId) continue
-    if (typeof getOverlay === 'function' && getOverlay(row.tabId)?.meta?.appId === appId) {
+    if (typeof getOverlay === 'function' && getOverlay(row.tabId, mountedId)?.meta?.appId === appId) {
       return row.tabId
     }
   }
@@ -452,7 +452,7 @@ export function openAppTab(manifest = {}, opts = {}) {
       expandIfCollapsed(sidebarRight)
     }
     if (appId) registerOpenAppTab(existingTabId, appId)
-    win?.__omnimuxWorkbench?.updateTab?.(existingTabId, { title, meta: { appId } })
+    win?.__omnimuxWorkbench?.updateTab?.(existingTabId, { title, meta: { appId } }, targetSessionId)
     announceAppOpen(appId, title, manifest, existingTabId)
     enterFullscreenWhenBlankConversation()
     return true
@@ -471,7 +471,7 @@ export function openAppTab(manifest = {}, opts = {}) {
   const openedTabId = active?.kind === APP_TAB_ID && active.id ? active.id : undefined
   if (openedTabId) {
     if (appId) registerOpenAppTab(openedTabId, appId)
-    win?.__omnimuxWorkbench?.updateTab?.(openedTabId, { title, meta: { appId } })
+    win?.__omnimuxWorkbench?.updateTab?.(openedTabId, { title, meta: { appId } }, targetSessionId)
   }
   if (!openedTabId || !isTabRenderedInFloat(openedTabId, mountedId, win?.document)) {
     expandIfCollapsed(sidebarRight)
@@ -640,7 +640,7 @@ export async function activateProjectCanvas(ctx, opts = {}) {
     const win = resolveHostWindow()
     const tabId = preferredTabId || findCanvasTabId()
     if (tabId && Object.keys(nextMeta).length > 0) {
-      win?.__omnimuxWorkbench?.updateTab?.(tabId, { meta: nextMeta })
+      win?.__omnimuxWorkbench?.updateTab?.(tabId, { meta: nextMeta }, sessionId || canvasSessionId || mountedSessionOf({ sidebarRight }).sessionId)
     }
     if (!floating) expandIfCollapsed(sidebarRight)
     const workbench = win?.__omnimuxWorkbench

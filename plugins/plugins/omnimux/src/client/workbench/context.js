@@ -176,7 +176,7 @@ export function getUiContext() {
   const conversationCollapsed = Boolean(getConversationCollapsed())
   const overlayTitleOf = (id, fallback) => {
     try {
-      const overlay = hostWindow()?.__omnimuxWorkbench?.getTabOverlay?.(id)
+      const overlay = hostWindow()?.__omnimuxWorkbench?.getTabOverlay?.(id, sessionId)
       return (typeof overlay?.title === 'string' && overlay.title.trim()) ? overlay.title : fallback
     } catch {
       return fallback
