@@ -40,7 +40,7 @@
 - 证据引用：https://github.com/dannndouglas/dsh-antigravity-acp
 - 证据等级：official-doc
 - 许可证核验：开源社区 DSH 插件；仅参考其公开文档中针对官方 `agy acp` 通道的 192 KB 截断护栏、保守 `contextWindow` 声明与本地回环 MCP 权限收口原则，未引入依赖或复制源码。
-- 借鉴点：走官方未修改 CLI 协议避免私有接口风控；将 Antigravity 约 192 KB 尾部静默截断转化为约 180 KB 前置保护线与保守上下文窗口声明以倒逼 DSH 自动压缩提前介入；禁用原生 ACP 文件/终端能力并将 DSH 工具经本地回环 MCP 回流统一审批。
+- 借鉴点：走官方未修改 CLI 协议避免私有接口风控；将 Antigravity 约 192 KiB 尾部静默截断转化为约 180 KiB 前置保护线与保守上下文窗口声明以倒逼 DSH 自动压缩提前介入；禁用原生 ACP 文件/终端能力并将 DSH 工具经本地回环 MCP 回流统一审批。
 - 不采用及原因：不直接依赖外部社区插件或其专有工具搜索封装；OmniMux 已有自有回环 MCP 桥与 Hub 运行时权限护栏，须在仓内同源治理。
 - 反面样本或已知限制：社区单品牌插件的私有会话存储与工具分页策略仅围绕单一代理构建，直接依赖会引入上游漂移与供应链风险；仅保留工具往返态时仍需精细管理历史去重。
 
@@ -53,20 +53,20 @@
 - 许可证核验：AGPL-3.0（本仓自有源码，同源对齐）。
 - 借鉴点：吸收 Bots 侧已验证的 `session/load` 与 `session/new` 会话复用、Turn-1/Turn-N 增量游标与失败回滚（`rollbackIfPreAnswer`）、回环 MCP 工具桥与审批回流设计。
 - 不采用及原因：第 0 步暂不合并或改写两套运行时源码，先以契约、声明式元数据、静态门禁与契约测试框架锁定边界，再由第 1 期按垂直切片落地运行时升级。
-- 反面样本或已知限制：当前主聊天 `acp-cli.js` 仍为每轮新建沙箱进程的全量 JSON 重放且未声明 `contextWindow`，连续刷新技能目录时会在约 192 KB 处触发静默尾部截断并跳过 DSH 自动压缩；Bots 侧则未覆盖主聊天特有的跨云端/本地模型自由互切与撤回分叉。
+- 反面样本或已知限制：当前主聊天 `acp-cli.js` 仍为每轮新建沙箱进程的全量 JSON 重放且未声明 `contextWindow`，连续刷新技能目录时会在约 192 KiB 处触发静默尾部截断并跳过 DSH 自动压缩；Bots 侧则未覆盖主聊天特有的跨云端/本地模型自由互切与撤回分叉。
 
 ### 备选方案与权衡
 
 | 方案 | 核心收益 | 代价与风险 | 反例与失效边界 | 结论 |
 | --- | --- | --- | --- | --- |
-| 方案 A（基于现状最小改动：仅在文档口头提醒 192 KB 限制，不设注册表声明字段与 CI 门禁） | 改动最小 | 无法阻止新接入 ACP 品牌遗漏容量声明或安全上限，两周内易退化 | 新增 ACP 品牌漏填容量上限或放宽 native fs 权限时 CI 仍绿 | 放弃 |
-| 方案 B（推荐方案：第 0 步先立规——决策规格 + 升级活契约 + cli-registry 声明式治理元数据 + 静态门禁入 prepush/CI + 可执行契约测试与 192 KB 复现夹具） | 零线上运行时风险，先将 7 条不变量与 8 类契约用例钉入自动门禁，后续第 1/2 期按契约分期交付 | 需维护静态门禁脚本、governance-manifest 登记与契约测试同步 | 若第 1 期切入有状态实现时未同步翻转 sessionMode 或跳过真机验收，仍需真机清单兜底 | 采用 |
+| 方案 A（基于现状最小改动：仅在文档口头提醒 192 KiB 限制，不设注册表声明字段与 CI 门禁） | 改动最小 | 无法阻止新接入 ACP 品牌遗漏容量声明或安全上限，两周内易退化 | 新增 ACP 品牌漏填容量上限或放宽 native fs 权限时 CI 仍绿 | 放弃 |
+| 方案 B（推荐方案：第 0 步先立规——决策规格 + 升级活契约 + cli-registry 声明式治理元数据 + 静态门禁入 prepush/CI + 可执行契约测试与 192 KiB 复现夹具） | 零线上运行时风险，先将 7 条不变量与 8 类契约用例钉入自动门禁，后续第 1/2 期按契约分期交付 | 需维护静态门禁脚本、governance-manifest 登记与契约测试同步 | 若第 1 期切入有状态实现时未同步翻转 sessionMode 或跳过真机验收，仍需真机清单兜底 | 采用 |
 | 方案 C（跳过立规，一步到位重构主聊天 ACP 运行时、合并 Bots 引擎并接入全量业务工具桥） | 单次交付功能最全 | 改动横跨主聊天、Bots、审批与多模态，回滚面大且缺乏前置契约标尺 | 双大脑工具归属与跨模型撤回边界未对齐即编码，极易引发隐蔽状态错乱 | 放弃 |
 
 ### 证伪条件与最小验证
 
-- 推翻条件：若新增静态门禁在变异缺省字段（缺失 `defaultContextWindow`、Antigravity `maxPromptBytes` 越界、允许 native fs/terminal 或遗漏契约登记）时仍返回退出码 0，或 192 KB 截断复现夹具在超限载荷下无法复现尾部截断与最新用户消息丢失，或 `prepush`、`governance-registry`、`doc-lint` 任一失败，则第 0 步门禁有效性假设不成立。
-- 最小实验：在隔离工作树运行 `verify-local-cli-acp-contract.mjs`、`verify-local-cli-acp-contract.test.mjs`（含变异负例）、`acp-channel-contract.test.js`（含 192 KB 反向对照）、`verify-governance-registry.test.mjs`、`verify-agents-md.test.mjs`、严格模式 `verify-decision-research.mjs` 与 `prepush:check --strict-research`。
+- 推翻条件：若新增静态门禁在变异缺省字段（缺失 `defaultContextWindow`、Antigravity `maxPromptBytes` 越界、允许 native fs/terminal 或遗漏契约登记）时仍返回退出码 0，或 192 KiB 截断复现夹具在超限载荷下无法复现尾部截断与最新用户消息丢失，或 `prepush`、`governance-registry`、`doc-lint` 任一失败，则第 0 步门禁有效性假设不成立。
+- 最小实验：在隔离工作树运行 `verify-local-cli-acp-contract.mjs`、`verify-local-cli-acp-contract.test.mjs`（含变异负例）、`acp-channel-contract.test.js`（含 192 KiB 反向对照）、`verify-governance-registry.test.mjs`、`verify-agents-md.test.mjs`、严格模式 `verify-decision-research.mjs` 与 `prepush:check --strict-research`。
 - 原创与许可证声明：本阶段新增规格、契约章节、静态门禁脚本、单测与契约夹具均为本仓原创编写（AGPL-3.0），未复制任何第三方源码或资产。
 
 ## 分期演进路线（第 0 步 / 第 1 期 / 第 2 期）

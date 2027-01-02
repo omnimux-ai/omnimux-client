@@ -298,9 +298,10 @@ jobs:
           node scripts/auto-qa-gate.mjs . --diff --base "$QA_BASE" --json --output "$GITHUB_WORKSPACE/.workbuddy/evidence/auto-qa-report.json"
 
       - name: Verify protected session prefill handoff
-        run: |
-          node --test plugins/omnimux/src/client/session-prefill/*.test.js
-          node --test plugins/omnimux/src/agents/acp-channel-contract.test.js
+        run: node --test plugins/omnimux/src/client/session-prefill/*.test.js
+
+      - name: Verify local CLI ACP channel contract
+        run: node --test plugins/omnimux/src/agents/acp-channel-contract.test.js
 
       - name: Run regression tests
         run: |

@@ -81,7 +81,7 @@ Cursor Agent、Antigravity CLI 和 Grok Build 的登录由厂商 CLI 完成。ma
 | `antigravity` | `antigravity-cli` | `stateless-replay` | `110000` | `184320`（180 KiB） | 10 分钟，强制杀进程组 | 禁原生 fs/terminal，启用安全模式 |
 | `grok` | `grok-cli` | `stateless-replay` | `128000` | `262144`（256 KiB） | 10 分钟，强制杀进程组 | 禁原生 fs/terminal，启用安全模式 |
 
-- **Antigravity 180 KiB 护栏依据**：Antigravity 官方 CLI 在单条输入超过约 192 KiB 时会从末尾静默截断，多轮刷新全量技能目录时容易丢失用户最新提问；注册表强制将 `antigravity` 的 `maxPromptBytes` 封顶在 `184320` 字节（180 KiB），并声明保守上下文容量 `110000` 供后续自动压缩提前介入。
+- **Antigravity 180 KiB 护栏依据**：Antigravity 官方 CLI 在单条输入超过约 192 KiB 时会从末尾静默截断，多轮刷新全量技能目录时容易丢失用户最新提问；注册表强制将 `antigravity`（含 `antigravity-cli`）的 `maxPromptBytes` 封顶在 `184320` 字节（180 KiB），并声明保守上下文容量 `110000` 供后续自动压缩提前介入。当前 `security.safeModeEnforced: true` 表示品牌契约要求启用安全模式约束（其中 `cursor` 已在运行时设置 `requireSafeMode: true`，其余品牌是否升级为缺模式即拒将在第 1 期收口）。
 - **静态门禁**：[verify-local-cli-acp-contract.mjs](../../scripts/verify-local-cli-acp-contract.mjs) 已接入本地推前预检与云端必过流水线，校验注册表必填字段与数值范围、Antigravity `<= 180 KiB` 封顶、本文档覆盖全部已登记品牌及状态标注、适配器禁止声明原生 `fs`/`terminal` 能力并保留 `MAX_PROTOCOL_BYTES` 与进程组清理、以及契约测试零 `skip` 且动态遍历 `KNOWN_AGENTS`。
 - **可执行契约测试**：[acp-channel-contract.test.js](../../plugins/omnimux/src/agents/acp-channel-contract.test.js) 内置 192 KiB 静默尾部截断模拟夹具（复现 229 → 197 → 183 多轮技能目录刷新场景），验证品牌元数据完整性、敌对原生能力拒绝、正常完成与中途取消后的进程及临时目录清理，并按 `sessionMode === 'stateful-delta'` 预留第 1 期增量与容量断言入口。
 

@@ -162,9 +162,9 @@ async function serveContractAcpFixture() {
   }
 }
 
-function makeFixtureHarness(scenario, truncateLimit = TRUNCATE_LIMIT_BYTES) {
+function makeFixtureHarness(scenario, truncateLimit = TRUNCATE_LIMIT_BYTES, specOverride = undefined) {
   const recorded = { cwds: [], children: [] }
-  const spec = {
+  const spec = specOverride ?? {
     name: 'Contract Fixture ACP',
     args: ['acp', '--sandbox'],
     safeModes: ['plan'],
@@ -265,10 +265,11 @@ test('reversibility control: 192 KiB truncating fixture drops trailing user prom
   assert.equal(report.mode, 'plan')
   assert.equal(report.model, SELECTED_MODEL)
   await assert.rejects(() => stat(recorded.cwds[0]), { code: 'ENOENT' })
+  assert.ok(recorded.children[0].exitCode !== null || recorded.children[0].signalCode !== null, 'child must exit after completion')
 })
 
 test('payloads within Antigravity 180 KiB budget preserve trailing user message intact', async () => {
-  const { adapter } = makeFixtureHarness('truncate', TRUNCATE_LIMIT_BYTES)
+  const { adapter, recorded } = makeFixtureHarness('truncate', TRUNCATE_LIMIT_BYTES)
   const sentinel = 'FINAL_SENTINEL_WITHIN_180K'
   const antigravity = KNOWN_AGENTS.find((agent) => agent.id === 'antigravity')
   const { text, finish } = await collectText(adapter, {
@@ -285,6 +286,8 @@ test('payloads within Antigravity 180 KiB budget preserve trailing user message 
   assert.ok(report.totalBytes <= antigravity.acp.maxPromptBytes, `expected <= ${antigravity.acp.maxPromptBytes}, got ${report.totalBytes}`)
   assert.equal(report.dropped, 0)
   assert.equal(report.sentinelSurvived, true)
+  await assert.rejects(() => stat(recorded.cwds[0]), { code: 'ENOENT' })
+  assert.ok(recorded.children[0].exitCode !== null || recorded.children[0].signalCode !== null, 'child must exit after completion')
 })
 
 test('security boundary: adapter rejects native fs, terminal, and permission escalation requests', async () => {
@@ -339,22 +342,47 @@ test('phase-1 readiness gate: stateful-delta brands declare contextWindow and su
   // In Step 0 all brands remain 'stateless-replay'. Once Phase 1 flips a brand
   // to 'stateful-delta', the assertions below activate automatically.
   for (const agent of stateful) {
-    const { adapter } = makeFixtureHarness('truncate', TRUNCATE_LIMIT_BYTES)
+    const { adapter } = makeFixtureHarness('truncate', TRUNCATE_LIMIT_BYTES, { name: agent.name, ...agent.acp })
     const info = await adapter.resolveModel(agent.acp.providerId, SELECTED_MODEL)
     assert.ok(
       Number.isInteger(info.contextWindow) && info.contextWindow >= 32_000,
       `${agent.id}: stateful-delta adapter must report contextWindow from resolveModel()`,
     )
-    const sentinel = 'FINAL_SENTINEL_STATEFUL_TURN3'
-    const { text } = await collectText(adapter, {
-      provider: agent.acp.providerId,
-      model: SELECTED_MODEL,
-      system: 'S'.repeat(40 * 1024),
-      messages: buildMultiTurnSkillRefreshMessages(sentinel),
-    })
-    const report = JSON.parse(text)
-    assert.ok(report.totalBytes <= agent.acp.maxPromptBytes, `${agent.id}: stateful prompt must respect maxPromptBytes`)
-    assert.equal(report.dropped, 0, `${agent.id}: stateful prompt must not truncate`)
-    assert.equal(report.sentinelSurvived, true, `${agent.id}: trailing user message must survive`)
+    const turnSnapshots = [
+      {
+        sentinel: 'FINAL_SENTINEL_STATEFUL_TURN1',
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: `<system-reminder>\nWorkspace rules:\n${'R'.repeat(22 * 1024)}\n</system-reminder>` }] },
+          { role: 'user', content: [{ type: 'text', text: buildSyntheticSkillCatalog(229, 'rev1') }] },
+          { role: 'user', content: [{ type: 'text', text: 'Turn 1 check FINAL_SENTINEL_STATEFUL_TURN1' }] },
+        ],
+      },
+      {
+        sentinel: 'FINAL_SENTINEL_STATEFUL_TURN2',
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: `<system-reminder>\nWorkspace rules:\n${'R'.repeat(22 * 1024)}\n</system-reminder>` }] },
+          { role: 'user', content: [{ type: 'text', text: buildSyntheticSkillCatalog(229, 'rev1') }] },
+          { role: 'assistant', content: [{ type: 'text', text: 'Turn 1 ok.' }] },
+          { role: 'user', content: [{ type: 'text', text: buildSyntheticSkillCatalog(197, 'rev2') }] },
+          { role: 'user', content: [{ type: 'text', text: 'Turn 2 check FINAL_SENTINEL_STATEFUL_TURN2' }] },
+        ],
+      },
+      {
+        sentinel: 'FINAL_SENTINEL_STATEFUL_TURN3',
+        messages: buildMultiTurnSkillRefreshMessages('FINAL_SENTINEL_STATEFUL_TURN3'),
+      },
+    ]
+    for (const turn of turnSnapshots) {
+      const { text } = await collectText(adapter, {
+        provider: agent.acp.providerId,
+        model: SELECTED_MODEL,
+        system: 'S'.repeat(40 * 1024),
+        messages: turn.messages,
+      })
+      const report = JSON.parse(text)
+      assert.ok(report.totalBytes <= agent.acp.maxPromptBytes, `${agent.id}: stateful prompt must respect maxPromptBytes`)
+      assert.equal(report.dropped, 0, `${agent.id}: stateful prompt must not truncate`)
+      assert.equal(report.sentinelSurvived, true, `${agent.id}: trailing user message (${turn.sentinel}) must survive`)
+    }
   }
 })

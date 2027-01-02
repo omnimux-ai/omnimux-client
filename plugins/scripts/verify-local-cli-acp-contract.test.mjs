@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   ANTIGRAVITY_MAX_PROMPT_BYTES_CEILING,
   runLocalCliAcpContractCheck,
+  scanJsSource,
   validateAcpAdapterSecurityBoundaries,
   validateAcpContractDoc,
   validateAcpRegistryEntries,
@@ -27,57 +28,88 @@ function validAgent(overrides = {}) {
   }
 }
 
+const VALID_ADAPTER_SRC = [
+  'const MAX_PROTOCOL_BYTES = 1024',
+  'function check(n) { return n > MAX_PROTOCOL_BYTES }',
+  'function signalChildTree(c, s) { c.kill(s) }',
+  'async function init(client) { return client.call("initialize", { protocolVersion: 1, clientCapabilities: {} }) }',
+].join('\n')
+
+const VALID_TEST_SRC = [
+  "import { KNOWN_AGENTS } from './cli-registry.js'",
+  'test("ok", () => { assert.ok(KNOWN_AGENTS.length > 0) })',
+].join('\n')
+
 test('real repository passes Step 0 local CLI ACP governance gate', () => {
   const result = runLocalCliAcpContractCheck()
   assert.equal(result.ok, true, result.errors.join('\n'))
   assert.deepEqual([...result.acpAgentIds].sort(), ['antigravity', 'cursor', 'grok', 'qwen'])
 })
 
+test('scanJsSource preserves URL strings and ignores comment markers inside string literals', () => {
+  const sample = 'const url = "https://example.com"; const a = "/*"; const live = 1; const b = "*/"; // real comment\n'
+  const { codeOnly, codeWithoutStrings } = scanJsSource(sample)
+  assert.match(codeOnly, /https:\/\/example\.com/)
+  assert.match(codeOnly, /const live = 1/)
+  assert.doesNotMatch(codeOnly, /real comment/)
+  assert.doesNotMatch(codeWithoutStrings, /example\.com/)
+  assert.match(codeWithoutStrings, /const live = 1/)
+})
+
 test('validateAcpRegistryEntries rejects missing contextWindow, invalid sessionMode, missing maxPromptBytes, and duplicate providerId', () => {
-  const missingWindow = validAgent({ defaultContextWindow: undefined })
-  assert.match(validateAcpRegistryEntries([missingWindow]).errors.join('\n'), /defaultContextWindow/)
-
-  const tinyWindow = validAgent({ defaultContextWindow: 1024 })
-  assert.match(validateAcpRegistryEntries([tinyWindow]).errors.join('\n'), /defaultContextWindow/)
-
-  const missingBytes = validAgent({ maxPromptBytes: undefined })
-  assert.match(validateAcpRegistryEntries([missingBytes]).errors.join('\n'), /maxPromptBytes/)
-
-  const badMode = validAgent({ sessionMode: 'yolo-replay' })
-  assert.match(validateAcpRegistryEntries([badMode]).errors.join('\n'), /sessionMode/)
+  assert.match(validateAcpRegistryEntries([validAgent({ defaultContextWindow: undefined })]).errors.join('\n'), /defaultContextWindow/)
+  assert.match(validateAcpRegistryEntries([validAgent({ defaultContextWindow: 1024 })]).errors.join('\n'), /defaultContextWindow/)
+  assert.match(validateAcpRegistryEntries([validAgent({ maxPromptBytes: undefined })]).errors.join('\n'), /maxPromptBytes/)
+  assert.match(validateAcpRegistryEntries([validAgent({ sessionMode: 'yolo-replay' })]).errors.join('\n'), /sessionMode/)
 
   const dupA = validAgent({ providerId: 'dup-cli' })
   const dupB = { ...validAgent({ providerId: 'dup-cli' }), id: 'fixture-b' }
   assert.match(validateAcpRegistryEntries([dupA, dupB]).errors.join('\n'), /duplicate acp\.providerId/)
 })
 
-test('validateAcpRegistryEntries enforces Antigravity 180 KiB prompt ceiling below 192 KiB truncation cliff', () => {
-  const overCeiling = { ...validAgent({ maxPromptBytes: 192 * 1024 }), id: 'antigravity' }
-  const errors192 = validateAcpRegistryEntries([overCeiling]).errors
-  assert.ok(errors192.some((msg) => msg.includes(String(ANTIGRAVITY_MAX_PROMPT_BYTES_CEILING))))
+test('validateAcpRegistryEntries enforces Antigravity 180 KiB ceiling by id or providerId', () => {
+  const overById = { ...validAgent({ maxPromptBytes: 192 * 1024 }), id: 'antigravity' }
+  assert.ok(validateAcpRegistryEntries([overById]).errors.some((msg) => msg.includes(String(ANTIGRAVITY_MAX_PROMPT_BYTES_CEILING))))
 
-  const overCeiling256 = { ...validAgent({ maxPromptBytes: 256 * 1024 }), id: 'antigravity' }
-  assert.ok(validateAcpRegistryEntries([overCeiling256]).errors.some((msg) => msg.includes('180 KiB')))
+  const overByProvider = { ...validAgent({ providerId: 'antigravity-cli', maxPromptBytes: 256 * 1024 }), id: 'agy-alt' }
+  assert.ok(validateAcpRegistryEntries([overByProvider]).errors.some((msg) => msg.includes('180 KiB')))
 
-  const exactCeiling = { ...validAgent({ maxPromptBytes: 180 * 1024 }), id: 'antigravity' }
+  const exactCeiling = { ...validAgent({ providerId: 'antigravity-cli', maxPromptBytes: 180 * 1024 }), id: 'antigravity' }
   assert.deepEqual(validateAcpRegistryEntries([exactCeiling]).errors, [])
 })
 
-test('validateAcpRegistryEntries rejects unsafe cleanup and native fs/terminal capability flags', () => {
-  const noKillGroup = validAgent({ cleanupPolicy: { idleTimeoutMs: 600_000, killProcessGroup: false } })
-  assert.match(validateAcpRegistryEntries([noKillGroup]).errors.join('\n'), /killProcessGroup/)
-
-  const allowFs = validAgent({ security: { allowNativeFs: true, allowNativeTerminal: false, safeModeEnforced: true } })
-  assert.match(validateAcpRegistryEntries([allowFs]).errors.join('\n'), /allowNativeFs/)
-
-  const allowTerm = validAgent({ security: { allowNativeFs: false, allowNativeTerminal: true, safeModeEnforced: true } })
-  assert.match(validateAcpRegistryEntries([allowTerm]).errors.join('\n'), /allowNativeTerminal/)
-
-  const noSafeGuard = validAgent({ args: ['acp'], safeModes: [], requireSafeMode: false })
-  assert.match(validateAcpRegistryEntries([noSafeGuard]).errors.join('\n'), /safe mode/)
+test('validateAcpRegistryEntries rejects unsafe cleanup, native fs/terminal flags, and unsafe --permission-mode values', () => {
+  assert.match(
+    validateAcpRegistryEntries([validAgent({ cleanupPolicy: { idleTimeoutMs: 600_000, killProcessGroup: false } })]).errors.join('\n'),
+    /killProcessGroup/,
+  )
+  assert.match(
+    validateAcpRegistryEntries([validAgent({ security: { allowNativeFs: true, allowNativeTerminal: false, safeModeEnforced: true } })]).errors.join('\n'),
+    /allowNativeFs/,
+  )
+  assert.match(
+    validateAcpRegistryEntries([validAgent({ security: { allowNativeFs: false, allowNativeTerminal: true, safeModeEnforced: true } })]).errors.join('\n'),
+    /allowNativeTerminal/,
+  )
+  assert.match(
+    validateAcpRegistryEntries([validAgent({ args: ['acp'], safeModes: [], requireSafeMode: false })]).errors.join('\n'),
+    /safe mode/,
+  )
+  assert.match(
+    validateAcpRegistryEntries([validAgent({ args: ['acp', '--permission-mode', 'yolo'], safeModes: [], requireSafeMode: false })]).errors.join('\n'),
+    /--permission-mode/,
+  )
+  assert.match(
+    validateAcpRegistryEntries([validAgent({ args: ['acp', '--permission-mode=bypassPermissions'], safeModes: [], requireSafeMode: false })]).errors.join('\n'),
+    /--permission-mode/,
+  )
+  assert.deepEqual(
+    validateAcpRegistryEntries([validAgent({ args: ['acp', '--permission-mode', 'plan'], safeModes: [], requireSafeMode: false })]).errors,
+    [],
+  )
 })
 
-test('validateAcpContractDoc catches missing brand entries and missing implemented/planned markers', () => {
+test('validateAcpContractDoc uses whole-token matching and requires status markers', () => {
   const validDoc = [
     '## 有状态本地 ACP 模型通道契约',
     '### 当前已实现',
@@ -88,6 +120,11 @@ test('validateAcpContractDoc catches missing brand entries and missing implement
   const agents = [validAgent()]
   assert.deepEqual(validateAcpContractDoc(validDoc, agents), [])
 
+  // providerId "antigravity-cli" must not satisfy missing standalone "antigravity" token.
+  const shadowedDoc = validDoc.replace('`fixture` (`fixture-cli`)', '`antigravity-cli`')
+  const shadowedErrors = validateAcpContractDoc(shadowedDoc, [{ id: 'antigravity', acp: { providerId: 'antigravity-cli' } }])
+  assert.ok(shadowedErrors.some((msg) => msg.includes('brand id "antigravity"')))
+
   const missingBrand = validateAcpContractDoc(validDoc, [...agents, { id: 'newbrand', acp: { providerId: 'newbrand-cli' } }])
   assert.ok(missingBrand.some((msg) => msg.includes('newbrand-cli')))
 
@@ -96,25 +133,41 @@ test('validateAcpContractDoc catches missing brand entries and missing implement
   assert.ok(missingStatus.some((msg) => msg.includes('规划中')))
 })
 
-test('validateAcpAdapterSecurityBoundaries and validateContractTestSuite reject capability leaks and skipped tests', () => {
-  const cleanAdapter = [
-    'const MAX_PROTOCOL_BYTES = 1024',
-    'function check(n) { return n > MAX_PROTOCOL_BYTES }',
+test('validateAcpAdapterSecurityBoundaries blocks comment-masking bypasses, URL false positives, and non-false capability flags', () => {
+  assert.deepEqual(validateAcpAdapterSecurityBoundaries(VALID_ADAPTER_SRC), [])
+
+  const withUrl = `const docUrl = "https://example.com";\n${VALID_ADAPTER_SRC}`
+  assert.deepEqual(validateAcpAdapterSecurityBoundaries(withUrl), [])
+
+  const stringCommentBypass = [
+    'const MAX_PROTOCOL_BYTES = 1024; function check(n) { return n > MAX_PROTOCOL_BYTES }',
     'function signalChildTree(c, s) { c.kill(s) }',
-    'const init = { protocolVersion: 1, clientCapabilities: {} }',
+    'const a = "/*";',
+    'async function init(client) { return client.call("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: !0 }, terminal: Boolean(1) } }) }',
+    'const b = "*/";',
+    'const decoy = { clientCapabilities: {} }',
   ].join('\n')
-  assert.deepEqual(validateAcpAdapterSecurityBoundaries(cleanAdapter), [])
+  const bypassErrors = validateAcpAdapterSecurityBoundaries(stringCommentBypass)
+  assert.ok(bypassErrors.some((msg) => msg.includes('initialize call must send empty clientCapabilities')))
+  assert.ok(bypassErrors.some((msg) => msg.includes('readTextFile')))
+  assert.ok(bypassErrors.some((msg) => msg.includes('terminal')))
 
-  const leakyAdapter = cleanAdapter.replace('clientCapabilities: {}', 'clientCapabilities: { fs: { readTextFile: true }, terminal: true }')
-  const leakyErrors = validateAcpAdapterSecurityBoundaries(leakyAdapter)
-  assert.ok(leakyErrors.some((msg) => msg.includes('clientCapabilities')))
-  assert.ok(leakyErrors.some((msg) => msg.includes('readTextFile')))
+  const stringOnlyLimit = VALID_ADAPTER_SRC.replace('return n > MAX_PROTOCOL_BYTES', 'return "MAX_PROTOCOL_BYTES"')
+  assert.ok(validateAcpAdapterSecurityBoundaries(stringOnlyLimit).some((msg) => msg.includes('MAX_PROTOCOL_BYTES')))
+})
 
-  const missingLimit = cleanAdapter.replace('const MAX_PROTOCOL_BYTES = 1024', 'const LIMIT = 1024')
-  assert.ok(validateAcpAdapterSecurityBoundaries(missingLimit).some((msg) => msg.includes('MAX_PROTOCOL_BYTES')))
+test('validateContractTestSuite rejects all node:test skip/only/todo variants, string-literal KNOWN_AGENTS, and comment-masking bypasses', () => {
+  assert.deepEqual(validateContractTestSuite(VALID_TEST_SRC), [])
 
-  assert.deepEqual(validateContractTestSuite('import { KNOWN_AGENTS } from "./cli-registry.js"\ntest("ok", () => {})'), [])
-  assert.ok(validateContractTestSuite('test("ok", () => {})').some((msg) => msg.includes('KNOWN_AGENTS')))
-  const skipErr = validateContractTestSuite('const x = KNOWN_AGENTS; test.skip("bad", () => {})')
-  assert.ok(skipErr.some((msg) => msg.includes('skipped')))
+  const bypassSamples = [
+    `${VALID_TEST_SRC}\nconst a = "/*"; test.skip("bad", () => {}); const b = "*/"`,
+    `${VALID_TEST_SRC}\ntest("foo", { skip: "not ready" }, () => {})`,
+    `${VALID_TEST_SRC}\ntest("foo", (t) => { t.skip("env") })`,
+    `${VALID_TEST_SRC}\ntest("foo", { todo: true }, () => {})`,
+    `${VALID_TEST_SRC}\ntest.only("foo", () => {})`,
+    'const msg = "KNOWN_AGENTS"; test("empty", () => {})',
+  ]
+  for (const sample of bypassSamples) {
+    assert.ok(validateContractTestSuite(sample).length > 0, `expected rejection for sample: ${sample}`)
+  }
 })
