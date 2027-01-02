@@ -1,8 +1,12 @@
 import { VideoError } from '../errors.js'
 
 const MODEL_MODALITY_UNSUPPORTED_REASON = 'model-modality-unsupported'
-const VIDEO_UNSUPPORTED_EN_RE = /\b(?:does not (?:accept|support) video input|video input is not supported)\b/i
-const VIDEO_UNSUPPORTED_ZH_RE = /(?:当前|所选|默认|可用|目标)?模型[^\n。；;]*不支持\s*(?:(?:图片|音频|文档|image|audio|document)(?:[、/\s]+|[和与或])\s*)*(?:视频|video)(?:[（(](?:video|视频)[）)])?(?:\s*(?:[、/\s]+|[和与或])\s*(?:图片|音频|文档|image|audio|document))*\s*输入/i
+const VIDEO_UNSUPPORTED_EN_RE = /\b(?:does not (?:accept|support)\s+(?:(?:text|image|audio|document)(?:\s*,\s*|\s+(?:and|or)\s+|\s+))*video\s+input|video\s+input\s+is\s+not\s+supported)\b/i
+const MODALITY_TOKEN_ZH = '(?:图片|音频|文档|文本|image|audio|document|text)'
+const VIDEO_UNSUPPORTED_ZH_RE = new RegExp(
+  `(?:当前|所选|默认|可用|目标)?模型(?:（[^）]*）|\\([^)]*\\)|'[^']*'|"[^"]*"|\\s+[A-Za-z0-9._:@-]+)?(?:均)?不支持\\s*(?:${MODALITY_TOKEN_ZH}(?:[、/\\s]+|[和与或])\\s*)*(?:视频|video)(?:[（(](?:video|视频)[）)])?(?:\\s*(?:[、/\\s]+|[和与或])\\s*${MODALITY_TOKEN_ZH})*(?:[（(](?:video|视频)[）)])?\\s*输入`,
+  'i',
+)
 
 function isVideoUnsupportedError(error, code, message) {
   if (code !== 'omnimux-invalid-request' && code !== MODEL_MODALITY_UNSUPPORTED_REASON) {
@@ -17,9 +21,6 @@ function isVideoUnsupportedError(error, code, message) {
       const mods = /** @type {{ unsupportedModalities?: unknown }} */ (details).unsupportedModalities
       return !Array.isArray(mods) || mods.length === 0 || mods.includes('video')
     }
-  }
-  if (code === MODEL_MODALITY_UNSUPPORTED_REASON) {
-    return true
   }
   return VIDEO_UNSUPPORTED_EN_RE.test(message) || VIDEO_UNSUPPORTED_ZH_RE.test(message)
 }
@@ -57,7 +58,7 @@ export function mapHubError(error, fallbackCode = 'video-analyze-failed') {
       ...(remediation ? { hint: remediation } : {}),
     })
   }
-  if (code === 'unknown-model' || code === 'omnimux-invalid-request') {
+  if (code === 'unknown-model' || code === 'omnimux-invalid-request' || code === MODEL_MODALITY_UNSUPPORTED_REASON) {
     return new VideoError('video-invalid-input', message, {
       upstreamCode: code,
       ...(remediation ? { hint: remediation } : {}),

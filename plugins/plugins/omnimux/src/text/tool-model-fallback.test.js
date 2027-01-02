@@ -823,10 +823,11 @@ test('non-omnimux openai-completions complex media preserves non-/v1 baseURL, fo
 })
 
 test('modality rejections emit structured metadata and actionable guidance without switching models or suggesting CLI frame-stitching', async () => {
-  const assertGuidance = (err, expectedModality, expectVideoAntiWorkaround) => {
+  const assertGuidance = (err, expectedModality, expectVideoAntiWorkaround, expectedModel) => {
     assert.ok(err instanceof OmnimuxError)
     strictEqual(err.code, 'omnimux-invalid-request')
     strictEqual(err.details?.reason, 'model-modality-unsupported')
+    strictEqual(err.details?.model, expectedModel)
     assert.ok(Array.isArray(err.details?.unsupportedModalities) && err.details.unsupportedModalities.includes(expectedModality))
     strictEqual(err.nextAction, 'omnimux_models_list')
     assert.ok(typeof err.remediation === 'string' && err.remediation.length > 0)
@@ -860,7 +861,7 @@ test('modality rejections emit structured metadata and actionable guidance witho
       fetcher,
       env: {},
     }),
-    (err) => assertGuidance(err, 'video', true),
+    (err) => assertGuidance(err, 'video', true, 'omnimux:deepseek-v4-flash'),
   )
 
   // 2. Unlisted official session model rejecting image (non-video must not mention frame-stitching).
@@ -874,23 +875,23 @@ test('modality rejections emit structured metadata and actionable guidance witho
       fetcher,
       env: {},
     }),
-    (err) => assertGuidance(err, 'image', false),
+    (err) => assertGuidance(err, 'image', false, 'omnimux:deepseek-v4-pro'),
   )
 
-  // 3. Non-omnimux anthropic-messages session model rejecting video.
+  // 3. Non-omnimux anthropic-messages session model rejecting video (including slash in model id).
   await assert.rejects(
     () => executeOmnimuxText({
       prompt: '拆解视频',
       video: MP4_DATA_URI,
       settings: settingsWith(
         { toolModel: 'auto' },
-        { 'my-anthropic': { api: 'anthropic-messages', baseURL: 'https://anthropic.example', apiKeyEnv: 'ANTHROPIC_KEY' } },
+        { openrouter: { api: 'anthropic-messages', baseURL: 'https://openrouter.example', apiKeyEnv: 'OPENROUTER_KEY' } },
       ),
-      agentDefaultModel: { currentSelection: () => ({ provider: 'my-anthropic', model: 'claude-sonnet' }) },
+      agentDefaultModel: { currentSelection: () => ({ provider: 'openrouter', model: 'anthropic/claude-3.7-sonnet' }) },
       fetcher,
       env: {},
     }),
-    (err) => assertGuidance(err, 'video', true),
+    (err) => assertGuidance(err, 'video', true, 'openrouter:anthropic/claude-3.7-sonnet'),
   )
 
   // 4. Mutated snapshot where whitelisted model drops video input rejects with same structured contract.
@@ -936,7 +937,7 @@ test('modality rejections emit structured metadata and actionable guidance witho
       fetcher,
       env: {},
     }),
-    (err) => assertGuidance(err, 'video', true),
+    (err) => assertGuidance(err, 'video', true, 'gemini-3.8-flash'),
   )
 
   // 5. Default official pool with no video-capable model rejects with /video/ preserved and full guidance.
@@ -979,7 +980,7 @@ test('modality rejections emit structured metadata and actionable guidance witho
       fetcher,
       env: {},
     }),
-    (err) => assertGuidance(err, 'video', true) && /video/.test(err.message),
+    (err) => assertGuidance(err, 'video', true, undefined) && /video/.test(err.message),
   )
 
   strictEqual(httpCalls, 0)

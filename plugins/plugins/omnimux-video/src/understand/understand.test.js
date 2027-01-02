@@ -536,6 +536,10 @@ describe('mapHubError model modality classification', () => {
       '当前模型（omnimux:demo）不支持图片、视频输入，不会自动切换模型',
       '当前模型（omnimux:demo）不支持图片 / 视频输入，不会自动切换模型',
       '当前可用默认模型均不支持视频（video）输入，不会自动切换模型',
+      '当前可用默认模型均不支持视频、音频（video）输入，不会自动切换模型',
+      '当前可用默认模型均不支持视频、图片（video）输入，不会自动切换模型',
+      '当前可用默认模型均不支持图片、视频、音频、文档（video）输入，不会自动切换模型',
+      '当前模型不支持文本和视频输入',
       '模型不支持视频或音频输入',
     ]
     for (const msg of zhSamples) {
@@ -548,6 +552,7 @@ describe('mapHubError model modality classification', () => {
     const enSamples = [
       "model 'grok-4.6' does not accept video input",
       "model 'text-only' does not support video input",
+      "model 'foo' does not support image or video input",
       'video input is not supported by text-only-model',
     ]
     for (const msg of enSamples) {
@@ -579,9 +584,25 @@ describe('mapHubError model modality classification', () => {
     })
     assert.equal(mapHubError(structuredImageOnly).code, 'video-invalid-input')
 
+    const directImageOnly = Object.assign(new Error('image unsupported'), {
+      code: 'model-modality-unsupported',
+      details: {
+        reason: 'model-modality-unsupported',
+        unsupportedModalities: ['image'],
+      },
+    })
+    assert.equal(mapHubError(directImageOnly).code, 'video-invalid-input')
+
+    const directNoDetailsImage = Object.assign(new Error('image unsupported'), {
+      code: 'model-modality-unsupported',
+    })
+    assert.equal(mapHubError(directNoDetailsImage).code, 'video-invalid-input')
+
     const fileErrors = [
       '视频文件格式不支持输入',
       '不支持该视频编码格式输入',
+      '当前模型拒绝请求：视频文件损坏，不支持视频输入',
+      '当前模型参数错误：该文件格式不支持视频输入',
       'tool model only accepts text and image input',
       'video exceeds 20971520 bytes',
     ]
@@ -597,8 +618,13 @@ describe('mapHubError model modality classification', () => {
     try {
       const video = tinyMp4(dir)
       const zhMsg = '当前模型（omnimux:deepseek-v4-flash）不支持视频输入，不会自动切换模型；请先调用 omnimux_models_list 查看支持视频的模型后显式传入 model 参数，或在插件设置中指定工具模型（toolModel）后重试，请勿退回命令行拼帧绕行。'
+      const remediation = '请先调用 omnimux_models_list 查看支持视频的模型后显式传入 model 参数'
       const failingHeadless = fakeHeadless(async () => {
-        throw Object.assign(new Error(zhMsg), { code: 'omnimux-invalid-request' })
+        throw Object.assign(new Error(zhMsg), {
+          code: 'omnimux-invalid-request',
+          details: { reason: 'model-modality-unsupported', unsupportedModalities: ['video'] },
+          remediation,
+        })
       })
 
       await assert.rejects(
@@ -606,6 +632,7 @@ describe('mapHubError model modality classification', () => {
         (error) => error instanceof VideoError
           && error.code === 'video-understand-unsupported'
           && error.upstreamCode === 'omnimux-invalid-request'
+          && error.hint === remediation
           && error.message === zhMsg,
       )
       await assert.rejects(
@@ -613,6 +640,7 @@ describe('mapHubError model modality classification', () => {
         (error) => error instanceof VideoError
           && error.code === 'video-understand-unsupported'
           && error.upstreamCode === 'omnimux-invalid-request'
+          && error.hint === remediation
           && error.message === zhMsg,
       )
     } finally {

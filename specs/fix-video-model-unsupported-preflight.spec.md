@@ -24,21 +24,21 @@
 - 性质：模型不支持视频输入时稳定映射为 `video-understand-unsupported`（保留 `upstreamCode`、原文 `message` 与可选 `hint`），仅不支持图片或视频文件自身不合规时保持 `video-invalid-input`。
 - 属性用例：`plugins/plugins/omnimux-video/src/understand/understand.test.js`
 - 撤回后失败：修复前运行 `node --test plugins/plugins/omnimux-video/src/understand/understand.test.js`，退出码 1（19 通过 / 2 失败）：中文样本返回 `video-invalid-input` 而非预期的 `video-understand-unsupported`。
-- 恢复后通过：同一命令退出码 0（21/21 通过）；`npm --prefix plugins/plugins/omnimux-video test` 全量 317/317 通过，`hub-errors.test.mjs` 7/7 通过。
+- 恢复后通过：同一命令退出码 0（21/21 通过，补充了多模态 `defaults` 尾部 `（video）`、文本模态、`model-modality-unsupported` 非视频与无 `details` 边界、`：`/文件损坏防误判及 `VideoError.hint` 透传）；`npm --prefix plugins/plugins/omnimux-video test` 全量 317/317 通过，`hub-errors.test.mjs` 7/7 通过。
 
 ### headlessSkill 大视频读取与压缩前置模型校验
 
-- 输入范围：10MB 本地 MP4，分别搭配未列名官方会话模型 `omnimux:deepseek-v4-flash`、非官方 `anthropic-messages` 会话模型、显式覆盖的非视频 `toolModel`，以及在变异 Contract v2 快照中新增的未知视频模型 `video-preview-2027` 显式覆盖纯文本会话模型。
-- 性质：目标锁定模型不支持视频输入时，在 `prepareHeadlessTransport` 执行本地读取与 `video_inline_analysis_prepare` 压缩之前立即失败并返回可执行中文引导（`videoProcess.execute` 调用 0 次且不发出 `preparing-media` 事件）；显式传入支持视频的模型时正常通过前置校验并执行媒体准备。
+- 输入范围：10MB 本地 MP4，分别搭配未列名官方会话模型 `omnimux:deepseek-v4-flash`、非官方 `anthropic-messages` 会话模型、显式覆盖的非视频 `toolModel`，省略 `request.snapshot` 复用前置校验返回的单份快照，以及在变异 Contract v2 快照中新增的未知视频模型 `video-preview-2027` 显式覆盖纯文本会话模型。
+- 性质：目标锁定模型不支持视频输入时，在 `prepareHeadlessTransport` 执行本地读取与 `video_inline_analysis_prepare` 压缩之前立即失败并返回可执行中文引导（`videoProcess.execute` 调用 0 次且不发出 `preparing-media` 事件）；未显式传 `snapshot` 时前置校验与执行/修复复用同一份网关快照；显式传入支持视频的模型时正常通过前置校验并执行媒体准备。
 - 属性用例：`plugins/plugins/omnimux/src/headless/headless.test.js`
 - 撤回后失败：修复前运行 `node --test plugins/plugins/omnimux/src/headless/headless.test.js`，退出码 1（21 通过 / 1 失败）：未在前置阶段拒绝，返回错误缺少 `details.reason === 'model-modality-unsupported'`（实际为 `undefined`）。
-- 恢复后通过：同一命令退出码 0（22/22 通过）；3 种不支持视频的目标模型场景均满足 `videoProcess.execute` 调用 0 次且不发出 `preparing-media` 事件，变异快照新增未知视频模型场景通过前置校验并正常触发媒体准备与执行。
+- 恢复后通过：同一命令退出码 0（22/22 通过）；3 种不支持视频的目标模型场景均满足 `videoProcess.execute` 调用 0 次且不发出 `preparing-media` 事件（场景 1 另断言 `httpCalls === 0`），单快照复用与变异快照新增未知视频模型场景均通过。
 
 ### 执行中枢结构化模态错误与可执行引导文案
 
-- 输入范围：未列名官方模型拒收视频、未列名官方模型拒收图片、非官方 `anthropic-messages` 拒收视频、变异 Contract v2 快照中白名单模型移除视频输入、以及默认池无任何视频模型可用 5 条路径。
-- 性质：保持不自动切换模型与零 HTTP 调用，统一抛出携带 `details.reason: 'model-modality-unsupported'`、`details.unsupportedModalities`、`remediation` 与 `nextAction: 'omnimux_models_list'` 的 `omnimux-invalid-request`；文案含 `omnimux_models_list`、`model`、`toolModel`、`不会自动切换模型`，视频场景另含 `请勿退回命令行拼帧绕行`（非视频场景不含 `拼帧`），不含 `/` 或 `·`，长度不超过 200 字符（默认池保留 `video` 关键词）。
+- 输入范围：未列名官方模型拒收视频、未列名官方模型拒收图片、非官方 `anthropic-messages`（含模型 ID 中 `/`）拒收视频、变异 Contract v2 快照中白名单模型移除视频输入、以及默认池无任何视频模型可用 5 条路径。
+- 性质：保持不自动切换模型与零 HTTP 调用，统一抛出携带 `details.reason: 'model-modality-unsupported'`、`details.model`（保留原始值）、`details.unsupportedModalities`、`remediation` 与 `nextAction: 'omnimux_models_list'` 的 `omnimux-invalid-request`；文案含 `omnimux_models_list`、`model`、`toolModel`、`不会自动切换模型`，视频场景另含 `请勿退回命令行拼帧绕行`（非视频场景不含 `拼帧`），不含 `/`（模型 ID 中 `/` 在文案展示时转为空格以防下游脱敏正则截断引导句）或 `·`，长度不超过 200 字符（默认池保留 `video` 关键词）。
 - 属性用例：`plugins/plugins/omnimux/src/text/tool-model-fallback.test.js`
 - 撤回后失败：修复前运行 `node --test plugins/plugins/omnimux/src/text/tool-model-fallback.test.js`，退出码 1（16 通过 / 1 失败）：实际错误缺少 `details.reason === 'model-modality-unsupported'`（实际为 `undefined`）。
-- 恢复后通过：同一命令退出码 0（17/17 通过）；5 条模态拒绝路径均通过结构化字段、引导文案与零 HTTP 调用断言。
+- 恢复后通过：同一命令退出码 0（17/17 通过）；5 条模态拒绝路径均通过 `details.model`、结构化字段、引导文案（含 `/` 模型名防截断）与零 HTTP 调用断言。
 - 兄弟路径排查：已检索全仓 `headlessSkill.run` 与模型不支持多模态报错站点，所有消费者均经 Hub `headlessSkill` 执行并在前置校验阶段统一拦截；`catalog.js` 与 `pinned-lane.js` 的 4 处模态拒绝全部收口至 `modality-error.js`；`omnimux-video` 的 `analyze.js` 与 `reverse.js` 均经 `mapHubError` 统一归类；`omnimux-workflow/src/workflow/videoAnalyzeFailure.ts` 已原生处理 `video-understand-unsupported` 并透传 200 字符无 `/` 脱敏摘要。

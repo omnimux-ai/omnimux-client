@@ -173,7 +173,7 @@ function resolveOfficialDefaultText({ text, references, explicitUserDefault, get
 export function preflightOmnimuxTextModalities(rawInput) {
   const input = normalizeAgentAlias(rawInput)
   const references = normalizeTextReferences(input)
-  if (references.length === 0) return
+  if (references.length === 0) return undefined
   const text = parseTextConfig(input.text)
   const gate = input.gate ?? input.hub?.gate
   const hasComplexMedia = references.some((asset) =>
@@ -189,9 +189,31 @@ export function preflightOmnimuxTextModalities(rawInput) {
       input,
       snapshot: state.snapshot,
     })
-    return
+    return { snapshot: state.snapshot }
   }
-  if (state.explicitUserDefault !== null) return
+  if (state.explicitUserDefault !== null) {
+    if (state.explicitUserDefault.row.source !== 'custom') {
+      const gatewayTextRows = getGatewayTextRows({
+        ...(input.catalogIndex ? { localIndex: input.catalogIndex } : {}),
+        snapshot: state.snapshot,
+      })
+      const officialText = resolveOfficialDefaultText({
+        text,
+        references,
+        explicitUserDefault: state.explicitUserDefault,
+        getCatalog: state.getCatalog,
+      })
+      resolveTextRoute({
+        model: input.model,
+        references,
+        strategy: input.strategy,
+        group: input.group,
+        allowedGroups: input.allowedGroups,
+        snapshot: state.snapshot,
+      }, officialText, state.effectiveEnv, gate, gatewayTextRows, state.snapshot)
+    }
+    return { snapshot: state.snapshot }
+  }
   if (state.sessionTarget !== null) {
     validatePinnedTargetModalities({
       pinnedTarget: state.sessionTarget,
@@ -202,7 +224,7 @@ export function preflightOmnimuxTextModalities(rawInput) {
       input,
       snapshot: state.snapshot,
     })
-    return
+    return { snapshot: state.snapshot }
   }
 
   const gatewayTextRows = getGatewayTextRows({
@@ -230,8 +252,17 @@ export function preflightOmnimuxTextModalities(rawInput) {
       scenarioBindings: { ...state.runtimeSettings.scenarioBindings, [scenario]: binding },
     }
   }
+  if (targetChannel && !channelIntent.isByokChannel && !channelIntent.isOfficialChannel) {
+    throw new OmnimuxError('unknown-group', '所选文字渠道不可用')
+  }
   const choice = resolveScenarioChoice(scenarioSettings, scenario)
-  if (!choice.configured || choice.channel === 'byok') return
+  if (!choice.configured) {
+    if (choice.channel === 'pending') {
+      throw new OmnimuxError('analysis-service-unconfigured', '素材理解服务尚未确认，请选择分析服务')
+    }
+    throw new OmnimuxError('omnimux-unconfigured', choice.reason || '此用途尚未配置')
+  }
+  if (choice.channel === 'byok') return { snapshot: state.snapshot }
   if (choice.channel === 'agent') {
     throw new OmnimuxError('omnimux-invalid-request', '本机助手只承接纯文字，请配置素材理解服务')
   }
@@ -246,6 +277,7 @@ export function preflightOmnimuxTextModalities(rawInput) {
     allowedGroups: input.allowedGroups,
     snapshot: state.snapshot,
   }, officialText, state.effectiveEnv, gate, gatewayTextRows, state.snapshot)
+  return { snapshot: state.snapshot }
 }
 
 /**

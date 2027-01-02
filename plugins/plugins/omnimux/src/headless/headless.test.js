@@ -1247,6 +1247,7 @@ describe('headlessSkill timeout budgets and stage diagnostics', () => {
       (err) => assertActionableVideoRejection(err, 'omnimux:deepseek-v4-flash'),
     )
     assert.equal(officialSession.getVideoProcessCalls(), 0)
+    assert.equal(officialSession.getHttpCalls(), 0)
     assert.equal(
       officialSession.events.some((ev) => ev.type === HEADLESS_SKILL_EVENT_TYPE && ev.payload.stage === 'preparing-media'),
       false,
@@ -1272,6 +1273,10 @@ describe('headlessSkill timeout budgets and stage diagnostics', () => {
       (err) => assertActionableVideoRejection(err, 'my-anthropic:claude-sonnet'),
     )
     assert.equal(anthropicSession.getVideoProcessCalls(), 0)
+    assert.equal(
+      anthropicSession.events.some((ev) => ev.type === HEADLESS_SKILL_EVENT_TYPE && ev.payload.stage === 'preparing-media'),
+      false,
+    )
 
     // 3. Explicit non-video toolModel overrides a video-capable session model and rejects before videoProcess.execute.
     const pinnedToolModel = createWired({
@@ -1290,6 +1295,47 @@ describe('headlessSkill timeout budgets and stage diagnostics', () => {
       (err) => assertActionableVideoRejection(err, 'omnimux:deepseek-v4-flash'),
     )
     assert.equal(pinnedToolModel.getVideoProcessCalls(), 0)
+    assert.equal(
+      pinnedToolModel.events.some((ev) => ev.type === HEADLESS_SKILL_EVENT_TYPE && ev.payload.stage === 'preparing-media'),
+      false,
+    )
+
+    // 3b. Omitted request.snapshot reuses the single snapshot returned by preflight across execution.
+    const seenSnapshots = []
+    const sharedSnapshotApi = mountHeadlessSkill(
+      {
+        provide() {},
+        get(name) {
+          if (name === 'skills') return { get: async () => ({ name: 'video-analyze', content: 'Return JSON.' }) }
+          return undefined
+        },
+        effect() {},
+      },
+      {
+        textComplete: {
+          preflight() {
+            return { snapshot: mutatedSnapshot }
+          },
+          async execute(req) {
+            seenSnapshots.push(req.snapshot)
+            return {
+              mode: 'live',
+              model: unseenVideoModelId,
+              text: JSON.stringify({ hook: 'single-snap', structure: 's', shots: [] }),
+            }
+          },
+        },
+      },
+    )
+    const reused = await sharedSnapshotApi.run({
+      skillName: 'video-analyze',
+      input: 'Check single snapshot propagation',
+      references: [{ type: 'video', pathOrUrl: 'data:video/mp4;base64,AAAA' }],
+      outputSchema: BREAKDOWN_SCHEMA,
+      modality: 'video',
+    })
+    assert.equal(reused.data.hook, 'single-snap')
+    assert.equal(seenSnapshots.at(0), mutatedSnapshot)
 
     // 4. Explicit mutated-snapshot video model overrides a text-only session model and proceeds through media prep.
     const explicitOk = createWired({

@@ -44,9 +44,10 @@ export function createUnsupportedMediaError({ model, types, scope = 'model' }) {
   const guidance = includesVideo
     ? '不会自动切换模型；请先调用 omnimux_models_list 查看支持视频的模型后显式传入 model 参数，或在插件设置中指定工具模型（toolModel）后重试，请勿退回命令行拼帧绕行。'
     : '不会自动切换模型；请先调用 omnimux_models_list 查看支持该模态的模型后显式传入 model 参数，或在插件设置中指定工具模型（toolModel）后重试。'
+  const safeModelLabel = typeof model === 'string' ? model.replaceAll('/', ' ') : model
   const prefix = scope === 'defaults'
     ? `当前可用默认模型均不支持${label}输入`
-    : `当前模型（${model}）不支持${label}输入`
+    : `当前模型（${safeModelLabel}）不支持${label}输入`
   return new OmnimuxError(
     'omnimux-invalid-request',
     `${prefix}，${guidance}`,
