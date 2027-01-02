@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { executeJevDecision } from '../decisions/execute.js'
 import { postReader } from '../reader/client.js'
+import { createSessionFailureTracker } from '../session/failure-context.js'
 import { OmnimuxError } from './errors.js'
 import { executeOmnimuxMedia } from './execute.js'
 import { downloadMediaFile, getJson } from './job.js'
@@ -190,6 +191,33 @@ describe('client-version-too-old classification across hub HTTP clients', () => 
     assert.equal(terminalCalls, 1)
   })
 
+  it('pollOpenAiMediaTask propagates client-version-too-old from AutoDL /artifacts on attempt 1', async () => {
+    for (const capability of ['video', 'audio']) {
+      let artifactCalls = 0
+      await assert.rejects(
+        () => pollOpenAiMediaTask({
+          fetcher: async (url) => {
+            if (String(url).endsWith('/artifacts')) {
+              artifactCalls += 1
+              return jsonResponse(versionTooOldBody('0.3.5'), 426)
+            }
+            return jsonResponse({ status: 'succeeded' })
+          },
+          baseUrl: 'https://api.omnimux.ai/v1',
+          apiKey: 'sk-fixture',
+          taskId: 'task_ver_fixture',
+          capability,
+          taskPath: 'tasks/autodl',
+          deadlineMs: 5000,
+          pollIntervalMs: 1,
+          sleep: async () => { throw new Error('AutoDL client-version-too-old must not sleep or retry') },
+        }),
+        (err) => assertVersionTooOld(err, { status: 426, minVersion: '0.3.5' }),
+      )
+      assert.equal(artifactCalls, 1, `AutoDL ${capability} /artifacts must stop on attempt 1`)
+    }
+  })
+
   it('executeOmnimuxMedia preserves recoverability when GET /v1/tasks/:id returns 404 or 426 CLIENT_VERSION_TOO_OLD', async () => {
     for (const status of [404, 426]) {
       await withIsolatedHome(async (home) => {
@@ -283,5 +311,24 @@ describe('client-version-too-old classification across hub HTTP clients', () => 
         (err) => assertVersionTooOld(err, { status: 426, minVersion }),
       )
     }
+  })
+
+  it('createSessionFailureTracker canonicalizes HTTP 426 and CLIENT_VERSION_TOO_OLD to client-version-too-old', () => {
+    const tracker = createSessionFailureTracker()
+    const bare426 = tracker.recordRequestFailure({
+      sessionId: 'sess-fixture',
+      seq: 1,
+      status: 426,
+      message: 'Upgrade Required',
+    })
+    assert.equal(bare426.code, 'client-version-too-old')
+    const coded404 = tracker.recordRequestFailure({
+      sessionId: 'sess-fixture',
+      seq: 2,
+      status: 404,
+      code: 'CLIENT_VERSION_TOO_OLD',
+      message: 'Please upgrade OmniMux client',
+    })
+    assert.equal(coded404.code, 'client-version-too-old')
   })
 })

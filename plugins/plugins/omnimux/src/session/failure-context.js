@@ -278,6 +278,7 @@ function normalizeFailureCode(rawCode, rawMessage, rawError, status) {
     message: rawMessage,
     error: rawError,
   })
+  if (quota.kind === 'client-version-too-old') return 'client-version-too-old'
   if (quota.kind === 'quota-exceeded') return 'quota-exceeded'
   if (quota.kind === 'needs-omnimux') return 'needs-omnimux'
   if (quota.kind === 'channel-unavailable') return 'CHANNEL_UNAVAILABLE'

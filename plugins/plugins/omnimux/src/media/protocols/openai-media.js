@@ -230,6 +230,7 @@ export async function pollOpenAiMediaTask(options) {
                 }
               }
             } catch (error) {
+              if (error?.code === 'client-version-too-old') throw error
               if (options.capability === 'video' && (error?.status === 401 || error?.status === 403 || options.signal?.aborted)) throw error
               if (isRetryablePollError(error)) {
                 lastReadFailure = error
