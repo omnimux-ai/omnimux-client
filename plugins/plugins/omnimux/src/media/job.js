@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { OmnimuxError } from './errors.js'
+import { OmnimuxError, clientVersionTooOldError } from './errors.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
 import { DEFAULT_REQUEST_TIMEOUT_MS, RETRYABLE_STATUS } from './task-deadline.js'
 import { appendMediaTaskLog } from './task-log.js'
@@ -86,6 +86,9 @@ export async function getJson(fetcher, url, apiKey, callerSignal, options = {}) 
   }
   if (!response.ok) {
     const classified = classifyQuotaFailure({ status: response.status, body })
+    if (classified.kind === 'client-version-too-old') {
+      throw clientVersionTooOldError(classified, { status: response.status })
+    }
     if (classified.kind === 'channel-unavailable') {
       throw new OmnimuxError(classified.code, classified.message, { status: response.status })
     }
@@ -281,6 +284,9 @@ export async function downloadMediaFile(options) {
             try { body = await response.clone().text() } catch { body = null }
           }
           const classified = classifyQuotaFailure({ status: response.status, body })
+          if (classified.kind === 'client-version-too-old') {
+            throw clientVersionTooOldError(classified, { status: response.status })
+          }
           if (classified.kind === 'channel-unavailable') {
             throw new OmnimuxError(classified.code, classified.message, { status: response.status })
           }
@@ -362,7 +368,12 @@ export async function downloadMediaFile(options) {
         if (err?.code === 'omnimux-aborted' || options.signal?.aborted) {
           throw err
         }
-        if (err?.code === 'quota-exceeded' || err?.code === 'needs-omnimux' || err?.code === 'CHANNEL_UNAVAILABLE') {
+        if (
+          err?.code === 'client-version-too-old'
+          || err?.code === 'quota-exceeded'
+          || err?.code === 'needs-omnimux'
+          || err?.code === 'CHANNEL_UNAVAILABLE'
+        ) {
           throw err
         }
         if (err instanceof OmnimuxError && (

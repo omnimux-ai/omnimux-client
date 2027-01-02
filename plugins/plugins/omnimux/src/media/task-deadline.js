@@ -271,7 +271,7 @@ export function isRetryablePollError(error) {
   const coded = /** @type {{ code?: unknown, status?: unknown, name?: unknown, retryable?: unknown }} */ (error)
   if (coded.code === 'omnimux-aborted') return false
   if (coded.code === TASK_TIMEOUT_CODE) return false
-  if (coded.code === 'quota-exceeded' || coded.code === 'needs-omnimux'
+  if (coded.code === 'client-version-too-old' || coded.code === 'quota-exceeded' || coded.code === 'needs-omnimux'
     || coded.code === 'CHANNEL_UNAVAILABLE' || coded.code === 'omnimux-failed'
     || coded.code === 'omnimux-invalid-request' || coded.code === 'omnimux-invalid-response') return false
   // A per-request timeout (`AbortSignal.timeout`) is a transient failure.

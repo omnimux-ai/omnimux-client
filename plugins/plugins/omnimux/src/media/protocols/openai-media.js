@@ -5,7 +5,7 @@ import {
   createProviderRuntime,
   withRetry,
 } from 'aigc-provider-runtime-kit/runtime'
-import { OmnimuxError } from '../errors.js'
+import { OmnimuxError, clientVersionTooOldError } from '../errors.js'
 import { parseUpstreamStructuredError } from '../generation-error-detail.js'
 import { classifyQuotaFailure } from '../../errors/quota-classifier.js'
 import { officialClientHeaders } from '../../client-version.js'
@@ -260,6 +260,9 @@ export async function pollOpenAiMediaTask(options) {
         })
         const upstreamDetails = parseUpstreamStructuredError(json)
         const classified = classifyQuotaFailure({ body: json })
+        if (classified.kind === 'client-version-too-old') {
+          throw clientVersionTooOldError(classified, { details: upstreamDetails })
+        }
         if (classified.kind === 'channel-unavailable') {
           throw new OmnimuxError(
             classified.code,
@@ -383,14 +386,7 @@ export function createOpenAiMediaRuntime(options) {
         const upstreamDetails = parseUpstreamStructuredError(body)
         const failure = classifyQuotaFailure({ status: response.status, body })
         if (failure.kind === 'client-version-too-old') {
-          throw new OmnimuxError('client-version-too-old', failure.message, {
-            status: response.status,
-            retryable: false,
-            details: {
-              ...(upstreamDetails || {}),
-              ...(failure.minVersion ? { minVersion: failure.minVersion } : {}),
-            },
-          })
+          throw clientVersionTooOldError(failure, { status: response.status, details: upstreamDetails })
         }
         if (failure.kind === 'channel-unavailable') {
           throw new OmnimuxError(failure.code, failure.message, {

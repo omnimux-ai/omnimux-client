@@ -21,7 +21,7 @@ export function canRecoverMediaTask(record) {
   if (record.status !== 'failed') return true
   return ['needs-omnimux', 'omnimux-unconfigured', 'omnimux-request-failed',
     'omnimux-download-failed', 'omnimux-aborted', 'omnimux-task-timeout',
-    'quota-exceeded', 'CHANNEL_UNAVAILABLE', 'omnimux-invalid-response'].includes(record.errorCode)
+    'client-version-too-old', 'quota-exceeded', 'CHANNEL_UNAVAILABLE', 'omnimux-invalid-response'].includes(record.errorCode)
 }
 
 /** Persist collection diagnostics without replacing an upstream task's truth. */

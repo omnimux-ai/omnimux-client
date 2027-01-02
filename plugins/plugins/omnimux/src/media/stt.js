@@ -1,4 +1,4 @@
-import { OmnimuxError } from './errors.js'
+import { OmnimuxError, clientVersionTooOldError } from './errors.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
 import { assertGuardOutput, assertGuardSubmit } from '../catalog/contract/submit-guard/index.js'
 import { getRuntimeContractIndex } from '../catalog/runtime-index.js'
@@ -189,6 +189,9 @@ export async function transcribeSpeechToTextRequest(input) {
     input.signal?.throwIfAborted()
     if (!response.ok) {
       const classified = classifyQuotaFailure({ status: response.status, body })
+      if (classified.kind === 'client-version-too-old') {
+        throw clientVersionTooOldError(classified, { status: response.status })
+      }
       if (classified.kind === 'quota-exceeded') {
         throw new OmnimuxError('quota-exceeded', classified.message, { status: response.status, details: classified })
       }
