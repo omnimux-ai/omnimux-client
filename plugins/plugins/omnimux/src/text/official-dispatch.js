@@ -10,23 +10,7 @@ import { loadTextVideo, toVideoImageUrlPart } from './video.js'
 import { loadTextAudio, toAudioImageUrlPart } from './audio.js'
 import { loadTextDocument, toDocumentImageUrlPart } from './document.js'
 import { buildStreamContent, streamTextReply } from './stream-reply.js'
-
-export const MEDIA_TYPE_LABELS = Object.freeze({
-  image: '图片',
-  video: '视频',
-  audio: '音频',
-  document: '文档',
-})
-
-/**
- * Format a human-readable list of reference media modalities for error messages.
- * @param {Array<{ type: string }>} references
- * @returns {string}
- */
-export function describeMediaTypes(references) {
-  const labels = [...new Set(references.map((asset) => MEDIA_TYPE_LABELS[asset.type] || asset.type))]
-  return labels.join(' / ') || '多模态'
-}
+export { MEDIA_TYPE_LABELS, describeMediaTypes } from './modality-error.js'
 
 /**
  * Probe and normalize every multimodal reference asset for a text request.

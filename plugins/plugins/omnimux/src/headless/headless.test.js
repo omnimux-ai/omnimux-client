@@ -8,6 +8,10 @@ import { HEADLESS_SKILL_EVENT_TYPE } from './queue.js'
 import { extractJsonPayload, validateAgainstSchema } from './schema.js'
 import { INLINE_REQUEST_BYTES, prepareHeadlessTransport } from './transport.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
+import { readBundledSnapshot } from '../catalog/cloud/bundled.js'
+import { normalizePricingPayload } from '../catalog/cloud/snapshot.js'
+import { parseTextConfig } from '../text/catalog.js'
+import { mountTextComplete } from '../text/mount.js'
 
 const BREAKDOWN_SCHEMA = {
   type: 'object',
@@ -1115,5 +1119,205 @@ describe('headlessSkill timeout budgets and stage diagnostics', () => {
     const cancelledJob = cancelApi.listJobs().at(0)
     assert.equal(cancelledJob.status, 'cancelled')
     assert.equal(cancelledJob.errorCode, 'headless-skill-cancelled')
+  })
+
+  it('rejects unsupported video target models before local media reading or FFmpeg preparation', async () => {
+    const bigVideo = tempVideoFile(10 * 1024 * 1024)
+    const baseSnapshot = readBundledSnapshot().snapshot
+    const unseenVideoModelId = 'video-preview-2027'
+    const mutatedSnapshot = normalizePricingPayload({
+      data: [{
+        model_name: unseenVideoModelId,
+        supported_endpoint_types: ['openai'],
+        enable_groups: ['default'],
+        billing_mode: 'tiered_expr',
+        model_price: 0,
+        model_ratio: 1,
+        quota_type: 0,
+        billing_expr: 'tier("base", p + c)',
+        contract: {
+          model_id: unseenVideoModelId,
+          schemaVersion: '2.0',
+          contractVersion: 'v2-fixture',
+          execution_status: 'live',
+          family: 'llm',
+          status: 'documented',
+          operation_ids: ['chat'],
+          operations: [{
+            id: 'chat',
+            executable: true,
+            inputs: [
+              { slot: 'prompt', type: 'text', required: true },
+              { slot: 'media', type: 'video', required: false },
+            ],
+            output: { type: 'text' },
+          }],
+        },
+      }],
+      usable_group: { default: 'Default' },
+      group_ratio: { default: 1 },
+    }).snapshot
+
+    const createWired = ({ settingsObj, selection, piAiProviders = {} }) => {
+      const events = []
+      let videoProcessCalls = 0
+      let httpCalls = 0
+      const services = new Map([
+        ['skills', { get: async () => ({ name: 'video-analyze', content: 'Return JSON.' }) }],
+        ['hubEvents', { emit: (ev) => events.push(ev) }],
+        ['settings', {
+          get(section) {
+            if (section === 'omnimux') return settingsObj
+            if (section === 'llm-pi-ai') return { providers: piAiProviders }
+            return {}
+          },
+          describe() {
+            return [
+              { ns: 'omnimux', value: settingsObj, user: settingsObj },
+              { ns: 'llm-pi-ai', base: { providers: piAiProviders }, user: {} },
+            ]
+          },
+        }],
+        ['agentDefaultModel', { currentSelection: () => selection }],
+      ])
+      const ctx = {
+        tools: { register: () => () => {} },
+        provide: (name, value) => services.set(name, value),
+        get: (name) => services.get(name),
+        effect() {},
+      }
+      const textComplete = mountTextComplete(ctx, { text: parseTextConfig(undefined) }, {}, (err) => { throw err }, {
+        resolveOfficialApiKey: async () => 'sk-test-preflight-key',
+      })
+      const api = mountHeadlessSkill(ctx, {
+        textComplete,
+        videoProcess: {
+          async execute(req) {
+            videoProcessCalls += 1
+            writeFileSync(req.dest, Buffer.from([0, 0, 0, 16, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0, 0, 0, 0]))
+            return {
+              mode: 'live',
+              files: [{ path: req.dest, kind: 'video', meta: { preserveTimeline: true, keepAudio: true } }],
+            }
+          },
+        },
+      })
+      return {
+        api,
+        events,
+        getVideoProcessCalls: () => videoProcessCalls,
+        getHttpCalls: () => httpCalls,
+        bumpHttp: () => { httpCalls += 1 },
+      }
+    }
+
+    const assertActionableVideoRejection = (err, expectedModel) => {
+      assert.ok(err instanceof OmnimuxError)
+      assert.equal(err.code, 'omnimux-invalid-request')
+      assert.equal(err.details?.reason, 'model-modality-unsupported')
+      assert.ok(Array.isArray(err.details?.unsupportedModalities) && err.details.unsupportedModalities.includes('video'))
+      assert.equal(err.nextAction, 'omnimux_models_list')
+      assert.equal(typeof err.remediation, 'string')
+      assert.ok(err.message.includes(expectedModel), err.message)
+      assert.match(err.message, /不会自动切换模型/)
+      assert.match(err.message, /omnimux_models_list/)
+      assert.match(err.message, /\bmodel\b/)
+      assert.match(err.message, /toolModel/)
+      assert.match(err.message, /请勿退回命令行拼帧绕行/)
+      assert.equal(err.message.includes('/'), false)
+      assert.equal(err.message.includes('·'), false)
+      assert.ok(err.message.length <= 200, `message too long: ${err.message.length}`)
+      return true
+    }
+
+    // 1. Unlisted official session model (deepseek-v4-flash) rejects before videoProcess.execute.
+    const officialSession = createWired({
+      settingsObj: { toolModel: 'auto' },
+      selection: { provider: 'omnimux', model: 'deepseek-v4-flash' },
+    })
+    await assert.rejects(
+      () => officialSession.api.run({
+        skillName: 'video-analyze',
+        input: 'Analyze huge clip',
+        references: [{ type: 'video', pathOrUrl: bigVideo }],
+        outputSchema: BREAKDOWN_SCHEMA,
+        modality: 'video',
+        snapshot: baseSnapshot,
+      }),
+      (err) => assertActionableVideoRejection(err, 'omnimux:deepseek-v4-flash'),
+    )
+    assert.equal(officialSession.getVideoProcessCalls(), 0)
+    assert.equal(
+      officialSession.events.some((ev) => ev.type === HEADLESS_SKILL_EVENT_TYPE && ev.payload.stage === 'preparing-media'),
+      false,
+    )
+
+    // 2. Non-omnimux anthropic-messages session model rejects before videoProcess.execute.
+    const anthropicSession = createWired({
+      settingsObj: { toolModel: 'auto' },
+      selection: { provider: 'my-anthropic', model: 'claude-sonnet' },
+      piAiProviders: {
+        'my-anthropic': { api: 'anthropic-messages', baseURL: 'https://anthropic.example', apiKeyEnv: 'ANTHROPIC_KEY' },
+      },
+    })
+    await assert.rejects(
+      () => anthropicSession.api.run({
+        skillName: 'video-analyze',
+        input: 'Analyze huge clip',
+        references: [{ type: 'video', pathOrUrl: bigVideo }],
+        outputSchema: BREAKDOWN_SCHEMA,
+        modality: 'video',
+        snapshot: baseSnapshot,
+      }),
+      (err) => assertActionableVideoRejection(err, 'my-anthropic:claude-sonnet'),
+    )
+    assert.equal(anthropicSession.getVideoProcessCalls(), 0)
+
+    // 3. Explicit non-video toolModel overrides a video-capable session model and rejects before videoProcess.execute.
+    const pinnedToolModel = createWired({
+      settingsObj: { toolModel: 'omnimux:deepseek-v4-flash' },
+      selection: { provider: 'omnimux', model: 'gemini-3.8-flash' },
+    })
+    await assert.rejects(
+      () => pinnedToolModel.api.run({
+        skillName: 'video-analyze',
+        input: 'Analyze huge clip',
+        references: [{ type: 'video', pathOrUrl: bigVideo }],
+        outputSchema: BREAKDOWN_SCHEMA,
+        modality: 'video',
+        snapshot: baseSnapshot,
+      }),
+      (err) => assertActionableVideoRejection(err, 'omnimux:deepseek-v4-flash'),
+    )
+    assert.equal(pinnedToolModel.getVideoProcessCalls(), 0)
+
+    // 4. Explicit mutated-snapshot video model overrides a text-only session model and proceeds through media prep.
+    const explicitOk = createWired({
+      settingsObj: { toolModel: 'auto' },
+      selection: { provider: 'omnimux', model: 'deepseek-v4-flash' },
+    })
+    const prevFetch = globalThis.fetch
+    globalThis.fetch = async () => {
+      explicitOk.bumpHttp()
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({ hook: 'ok', structure: 's', shots: [] }) } }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    try {
+      const result = await explicitOk.api.run({
+        skillName: 'video-analyze',
+        input: 'Analyze huge clip with explicit model',
+        references: [{ type: 'video', pathOrUrl: bigVideo }],
+        outputSchema: BREAKDOWN_SCHEMA,
+        modality: 'video',
+        model: unseenVideoModelId,
+        snapshot: mutatedSnapshot,
+      })
+      assert.equal(result.mode, 'live')
+      assert.equal(explicitOk.getVideoProcessCalls(), 1)
+      assert.equal(explicitOk.getHttpCalls(), 1)
+    } finally {
+      globalThis.fetch = prevFetch
+    }
   })
 })

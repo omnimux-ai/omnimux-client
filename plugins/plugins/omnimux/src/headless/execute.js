@@ -223,6 +223,22 @@ export async function executeHeadlessSkill(deps, request) {
         const systemPrompt = skill.content.trim()
         const structuredPrompt = buildStructuredPrompt({ input, outputSchema: request.outputSchema })
 
+        // Reject unsupported target models before local media inspection or FFmpeg compression.
+        if (
+          typeof deps.textComplete.preflight === 'function'
+          && Array.isArray(request.references)
+          && request.references.length > 0
+        ) {
+          await deps.textComplete.preflight({
+            references: request.references,
+            model: request.model,
+            ...(request.toolModel !== undefined ? { toolModel: request.toolModel } : {}),
+            ...(request.sessionId !== undefined ? { sessionId: request.sessionId } : {}),
+            ...(request.snapshot !== undefined ? { snapshot: request.snapshot } : {}),
+            ...(request.snapshot !== undefined ? { snapshot: request.snapshot } : {}),
+          })
+        }
+
         const videoProcess = typeof deps.videoProcess === 'function' ? deps.videoProcess() : deps.videoProcess
         transport = await prepareHeadlessTransport(
           { system: systemPrompt, prompt: structuredPrompt, references: Array.isArray(request.references) ? request.references : undefined },
@@ -273,6 +289,7 @@ export async function executeHeadlessSkill(deps, request) {
           model: request.model,
           ...(request.toolModel !== undefined ? { toolModel: request.toolModel } : {}),
           ...(request.sessionId !== undefined ? { sessionId: request.sessionId } : {}),
+          ...(request.snapshot !== undefined ? { snapshot: request.snapshot } : {}),
           // The policy is the caller's decision: complex analysis keeps the
           // route default, and only the mechanical stages below ask for less.
           ...(request.reasoning !== undefined ? { reasoning: request.reasoning } : {}),
@@ -316,6 +333,7 @@ export async function executeHeadlessSkill(deps, request) {
             model: request.model,
             ...(request.toolModel !== undefined ? { toolModel: request.toolModel } : {}),
             ...(request.sessionId !== undefined ? { sessionId: request.sessionId } : {}),
+            ...(request.snapshot !== undefined ? { snapshot: request.snapshot } : {}),
             reasoning: 'minimal',
             maxTokens,
             signal: activeTimed.signal,

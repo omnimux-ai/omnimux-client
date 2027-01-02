@@ -7,7 +7,7 @@ import { usableSnapshotModels } from '../catalog/cloud/view.js'
 import { enabledTextModels } from './catalog.js'
 import { getGatewayTextRows } from '../catalog/runtime-index.js'
 import { normalizeTextReferences } from './references.js'
-import { executeOmnimuxText } from './execute.js'
+import { executeOmnimuxText, preflightOmnimuxTextModalities } from './execute.js'
 
 /**
  * Resolve the live `omnimux_text_complete` model enum from enabled local/gateway
@@ -53,6 +53,22 @@ export function mountTextComplete(ctx, hub, jsonOut, onError, deps = {}) {
   const gate = hub.gate ?? ctx.get?.('gate')
 
   const api = {
+    preflight(req) {
+      assertCapabilityEnabled(gate, 'omnimux_text_complete', 'tool')
+      if (req.model) {
+        const baseModel = String(req.model).split('@')[0].trim()
+        assertCapabilityEnabled(gate, baseModel || req.model, 'model')
+      }
+      return preflightOmnimuxTextModalities({
+        ...req,
+        text: hub.text,
+        gate,
+        settings: ctx.get?.('settings'),
+        agents: req.agents ?? ctx.get?.('agents'),
+        agentDefaultModel: req.agentDefaultModel ?? ctx.get?.('agentDefaultModel'),
+        env: req.env ?? process.env,
+      })
+    },
     /**
      * @param {{ prompt: string, model?: string, requireModelReceipt?: boolean, operation?: string, references?: import('./references.js').TextReference[], image?: string, video?: string, audio?: string, audioTrack?: object, assetMeta?: object, system?: string, maxTokens?: number, signal?: AbortSignal }} req
      */
